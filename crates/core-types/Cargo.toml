@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "core-types"
-description = "Otopilot çekirdeğinin ortak tipleri: zaman, birimler, Inputs/Outputs. Sıfır bağımlılık."
+description = "Otopilot çekirdeğinin ortak tipleri: zaman, birimler, Inputs/Outputs. Sıfır zorunlu bağımlılık."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true
@@ -13,3 +13,10 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+# Opsiyoneldir ve varsayılan olarak KAPALIDIR: host araçları (log çözücü,
+# senaryo okuyucu, replay) için açılır, Tier 0 firmware'ine girmez.
+serde = { workspace = true, optional = true }
+
+[features]
+default = []
+serde = ["dep:serde"]

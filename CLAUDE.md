@@ -1,0 +1,73 @@
+# Oxipilot — çalışma notları
+
+Hava/kara/deniz için tek çekirdekten çalışan Rust otopilot. Rust 1.94 pinli,
+hedefler: host (test) + `thumbv7em-none-eabihf` (F405).
+
+## Nereye bakmalı
+
+| Soru | Dosya |
+|---|---|
+| Ne yapıyoruz, hangi paket sırada | `docs/is-paketleri.md` ← **önce buraya bak** |
+| Bir karar neden böyle verildi | `docs/adr/` (0001..0009) |
+| Bütün plan (892 satır, pazar + regülasyon + yol haritası) | `docs/plan/otopilot-proje-plani.md` |
+| Lisans hangi crate'te ne | `docs/lisanslama.md` |
+| Kod kopyalama kuralları | `docs/temiz-oda-politikasi.md` |
+
+Planın tamamını her oturumda okumak gerekmez; `docs/is-paketleri.md` + ilgili
+ADR yeterlidir.
+
+## Bağlayıcı kurallar (öneri değil, CI kapısı)
+
+1. **Çekirdek HAL'i göremez.** `core-*` crate'lerinin bağımlılık ağacında
+   `oxi-hal`, `platform-*`, `embassy-*` bulunamaz (ADR-0003).
+2. **Zaman argümandır.** Çekirdekte `now()`, `Instant::now()`, `millis()` yok.
+   Zaman `step()`'e parametre girer. `core-types::time` bilinçli olarak bir
+   `now()` sunmaz.
+3. **Global değiştirilebilir durum yok.** `static mut`, singleton, `lazy_static`
+   yok — iki otopilot örneği aynı süreçte yan yana koşabilmeli.
+4. **Init sonrası tahsis yok.** `alloc` kullanan crate çekirdeğe girmez.
+5. **`f64` yok.** F405 FPU'su tek duyarlıklı. Enlem/boylam tamsayı ölçekli
+   (`lat_1e7`).
+6. **Çekirdekte panik yok.** Sınır dışı indeks `None` döner, sıfıra bölme
+   nötr değer üretir, `NaN` girdi güvenli tarafa çekilir.
+7. **F405 boyut bütçesi.** Aşılırsa PR reddedilir. Taban ölçüm: flash 1148 B,
+   RAM 0 B (boş firmware).
+8. **Kontrol döngüsü async değildir** (ADR-0002). Async yalnızca I/O için.
+
+## Komutlar
+
+```
+cargo test                                   # host testleri (workspace)
+cargo clippy --all-targets -- -D warnings    # lint kapısı
+cargo check -p <crate> --target thumbv7em-none-eabihf   # no_std doğrulaması
+cd crates/firmware && cargo build --release  # F405 binary
+```
+
+`crates/firmware` ve `crates/platform-embassy` ana workspace'in **dışındadır**
+(farklı hedefe derlenir, `exclude` listesinde).
+
+Boyut ölçümü:
+
+```
+llvm-size -A crates/firmware/target/thumbv7em-none-eabihf/release/firmware
+# llvm-size: ~/.rustup/toolchains/1.94.0-*/lib/rustlib/*/bin/llvm-size.exe
+```
+
+## Kod stili ve dil
+
+- Doküman yorumları, commit mesajları ve testler **Türkçe**; kod tanımlayıcıları
+  İngilizce (`gyro_rps`, `allows_arm`).
+- Her kaynak dosyanın ilk satırı SPDX başlığı: çekirdek `GPL-3.0-or-later`,
+  arayüz/araç/veri `Apache-2.0`.
+- Birim, alan adının son ekinde: `_rps`, `_mps2`, `_pa`, `_m`, `_mm`, `_1e7`.
+  Newtype sarmalayıcı kullanılmıyor (matris matematiğinde sürtünme yaratıyor).
+- Çerçeve de alan adında: `_ned` (dünya) veya `_body` (gövde).
+- Testler davranışı anlatır, alan atamasını değil: "sıfıra bölme panik etmez",
+  "bilinmeyen konum izin değildir".
+
+## Bilinen ortam tuzakları
+
+- Bash heredoc içinde backtick veya çok satırlı markdown kod bloğu ayrıştırma
+  hatası veriyor; dosya yazarken Write/Edit kullan.
+- `.gitignore`'da `target/` (kök `/target` değil): `crates/firmware/target`
+  ayrı bir dizin.
