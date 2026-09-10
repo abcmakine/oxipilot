@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "platform-embassy"
+description = "Embassy tabanlı platform katmanı: async I/O yolu. Çekirdek bu crate'i görmez."
+license = "GPL-3.0-or-later"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.94"
+repository = "https://github.com/abcmakine/oxipilot"
+
+[dependencies]
+core-types = { path = "../core-types" }
+oxi-hal = { path = "../hal" }
