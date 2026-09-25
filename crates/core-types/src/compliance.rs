@@ -151,7 +151,10 @@ mod tests {
 
     #[test]
     fn yaklasma_otonoma_izin_verir_serbest_harekete_vermez() {
-        let v = GeofenceVerdict::Approaching { margin_m: 12.0, zone: 1 };
+        let v = GeofenceVerdict::Approaching {
+            margin_m: 12.0,
+            zone: 1,
+        };
         assert!(v.allows_autonomous());
         assert!(!v.allows_free_motion());
     }

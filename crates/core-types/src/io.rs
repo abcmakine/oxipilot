@@ -33,9 +33,7 @@ use crate::event::EventQueue;
 use crate::mode::{ControlMode, FlightMode};
 use crate::param::ParamUpdate;
 use crate::rc::RcInput;
-use crate::sensor::{
-    AirspeedSample, BaroSample, GnssFix, ImuSample, MagSample, RangeSample,
-};
+use crate::sensor::{AirspeedSample, BaroSample, GnssFix, ImuSample, MagSample, RangeSample};
 use crate::state::State;
 use crate::time::{Duration, Timestamp};
 use crate::vehicle_spec::Wrench;
@@ -89,7 +87,10 @@ impl<'a> Inputs<'a> {
     /// Yalnızca IMU örnekleri içeren girdi (en sık kullanılan test kurulumu).
     #[must_use]
     pub const fn with_imu(imu: &'a [ImuSample]) -> Self {
-        Self { imu, ..Self::empty() }
+        Self {
+            imu,
+            ..Self::empty()
+        }
     }
 
     /// Herhangi bir sensör örneği var mı.
@@ -119,7 +120,10 @@ impl<'a> Inputs<'a> {
 /// Çekirdek hiçbir şey yazmaz, göndermez, kaydetmez: ne yapılması gerektiğini
 /// buraya koyar. Aktüatörlere yazmak, telemetri göndermek ve loga yazmak
 /// platform katmanının işidir.
-#[derive(Clone, Copy, Debug)]
+///
+/// `PartialEq` determinizm testleri içindir: aynı girdi dizisi iki ayrı
+/// `Autopilot` örneğinde birebir aynı çıktıyı üretmelidir (ADR-0006).
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Outputs {
     /// Aktüatörlere yazılacak komutlar.
     pub actuators: ActuatorSet,
@@ -164,7 +168,10 @@ impl Outputs {
     /// panik yoktur, bu nedenle "cevaplanamayan" bir adım güvenli çıktı üretir.
     #[must_use]
     pub fn safe(t: Timestamp) -> Self {
-        let state = State { t, ..State::default() };
+        let state = State {
+            t,
+            ..State::default()
+        };
         Self {
             actuators: ActuatorSet::disarmed(),
             state,

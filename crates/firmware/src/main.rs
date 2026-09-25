@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Firmware giriş noktası.
 //!
-//! Faz 0 kapısı: F405'te derlenen boş firmware + ölçülmüş taban flash/RAM
-//! tüketimi. Bu dosya bilinçli olarak neredeyse boştur: gerçek başlatma
-//! platform katmanına (`platform-embassy`) girecek, çekirdek ise donanımı
-//! hiç görmeyecek (bkz. docs/adr/0003-cekirdek-rtos-bagimsizligi.md).
+//! Faz 0 kapısı: F405'te derlenen firmware + ölçülmüş flash/RAM tüketimi.
+//! Gerçek başlatma platform katmanına (`platform-embassy`) girecek, çekirdek
+//! ise donanımı hiç görmeyecek (bkz. docs/adr/0003-cekirdek-rtos-bagimsizligi.md).
+//!
+//! A2 itibarıyla `Autopilot::step()` binary'e bağlıdır; amaç çalışan bir
+//! uçuş döngüsü değil, çekirdeğin boyut bütçesine ilk gerçek ölçümüdür.
 #![no_std]
 #![no_main]
 
 use core::panic::PanicInfo;
+use core_autopilot::{Autopilot, Config};
+use core_types::{Duration, Inputs, Timestamp};
 use cortex_m_rt::entry;
 
 /// Panik davranışı: uçuşta yeniden başlatma yerine güvenli durdurma.
@@ -22,7 +26,16 @@ fn panic(_info: &PanicInfo) -> ! {
 
 #[entry]
 fn main() -> ! {
+    let mut ap = Autopilot::new(Config::multirotor_default());
+    let dt = Duration::from_hz(ap.config().loop_rate_hz);
+    let mut t = Timestamp::ZERO;
+    // GEÇİCİ (Faz 1): Bu döngü timer kesmesine taşınacak ve zaman donanım
+    // sayacından gelecek (ADR-0002). Şimdilik zaman yapay olarak ilerletilir;
+    // aktüatörlere hiçbir şey yazılmaz. `black_box`, LTO'nun çekirdeği ölü kod
+    // diye silip boyut ölçümünü anlamsızlaştırmasını engeller.
     loop {
-        cortex_m::asm::wfi();
+        let out = ap.step(t, &Inputs::empty());
+        core::hint::black_box(&out);
+        t = t + dt;
     }
 }

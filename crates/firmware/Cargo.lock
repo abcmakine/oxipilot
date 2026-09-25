@@ -18,6 +18,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "46afbd2983a5d5a7bd740ccb198caf5b82f45c40c09c0eed36052d91cb92e719"
 
 [[package]]
+name = "core-autopilot"
+version = "0.0.1"
+dependencies = [
+ "core-types",
+]
+
+[[package]]
 name = "core-types"
 version = "0.0.1"
 
@@ -93,6 +100,7 @@ checksum = "361a90feb7004eca4019fb28352a9465666b24f840f5c3cddf0ff13920590b89"
 name = "firmware"
 version = "0.0.1"
 dependencies = [
+ "core-autopilot",
  "core-types",
  "cortex-m",
  "cortex-m-rt",

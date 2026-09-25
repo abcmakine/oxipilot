@@ -104,7 +104,13 @@ mod tests {
 
     #[test]
     fn ayni_isim_ayni_kimlik() {
-        assert_eq!(ParamId::from_name("MOT_SPIN_MIN"), ParamId::from_name("MOT_SPIN_MIN"));
-        assert_ne!(ParamId::from_name("MOT_SPIN_MIN"), ParamId::from_name("MOT_SPIN_MAX"));
+        assert_eq!(
+            ParamId::from_name("MOT_SPIN_MIN"),
+            ParamId::from_name("MOT_SPIN_MIN")
+        );
+        assert_ne!(
+            ParamId::from_name("MOT_SPIN_MIN"),
+            ParamId::from_name("MOT_SPIN_MAX")
+        );
     }
 }

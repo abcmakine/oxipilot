@@ -82,6 +82,15 @@ pub enum Event {
         /// Hangi parametre.
         id: ParamId,
     },
+    /// `step()` bir öncekinden daha eski bir zaman damgasıyla çağrıldı.
+    ///
+    /// Monotonik saatin geri gitmesi platform katmanında bir hatadır (taşma,
+    /// yanlış saat kaynağı, replay'de bozuk log). Çekirdek bu adımda durumunu
+    /// ilerletmez; geri giden bir zamanla entegrasyon yapmak kestirimi bozar.
+    TimeRegression {
+        /// Ne kadar geri gitti, mikrosaniye (u32 sınırında doyurulur).
+        by_us: u32,
+    },
     /// RC bağlantısı kesildi.
     RcLost,
     /// RC bağlantısı geri geldi.
@@ -103,6 +112,7 @@ impl Event {
             | Self::GeofenceBreach { .. }
             | Self::EstimatorDiverged
             | Self::LoopOverrun { .. }
+            | Self::TimeRegression { .. }
             | Self::RcLost => Severity::Critical,
         }
     }
@@ -157,7 +167,7 @@ pub enum RejectReason {
 }
 
 /// Sabit kapasiteli olay kuyruğu.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct EventQueue {
     items: [Option<(Timestamp, Event)>; MAX_EVENTS_PER_STEP],
     len: usize,

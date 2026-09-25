@@ -3,6 +3,7 @@
 resolver = "3"
 members = [
     "crates/core-types",
+    "crates/core-autopilot",
     "crates/core-math",
     "crates/core-estimator",
     "crates/core-control",
@@ -42,6 +43,7 @@ authors = ["Oxipilot katkıcıları"]
 
 [workspace.dependencies]
 core-types = { path = "crates/core-types" }
+core-autopilot = { path = "crates/core-autopilot" }
 core-math = { path = "crates/core-math" }
 core-estimator = { path = "crates/core-estimator" }
 core-control = { path = "crates/core-control" }

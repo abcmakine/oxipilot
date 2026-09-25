@@ -12,6 +12,8 @@ hedefler: host (test) + `thumbv7em-none-eabihf` (F405).
 | Bütün plan (892 satır, pazar + regülasyon + yol haritası) | `docs/plan/otopilot-proje-plani.md` |
 | Lisans hangi crate'te ne | `docs/lisanslama.md` |
 | Kod kopyalama kuralları | `docs/temiz-oda-politikasi.md` |
+| Çekirdeğin giriş noktası (`Autopilot::step`) | `crates/core-autopilot` |
+| Ortak tipler (`Inputs`/`Outputs`, zaman, olaylar) | `crates/core-types` |
 
 Planın tamamını her oturumda okumak gerekmez; `docs/is-paketleri.md` + ilgili
 ADR yeterlidir.
@@ -30,8 +32,8 @@ ADR yeterlidir.
    (`lat_1e7`).
 6. **Çekirdekte panik yok.** Sınır dışı indeks `None` döner, sıfıra bölme
    nötr değer üretir, `NaN` girdi güvenli tarafa çekilir.
-7. **F405 boyut bütçesi.** Aşılırsa PR reddedilir. Taban ölçüm: flash 1148 B,
-   RAM 0 B (boş firmware).
+7. **F405 boyut bütçesi.** Aşılırsa PR reddedilir. Son ölçüm ve geçmiş:
+   `docs/is-paketleri.md` → "Boyut ölçüm geçmişi".
 8. **Kontrol döngüsü async değildir** (ADR-0002). Async yalnızca I/O için.
 
 ## Komutlar

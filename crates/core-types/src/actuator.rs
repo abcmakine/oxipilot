@@ -125,7 +125,11 @@ impl ActuatorSet {
             *m = if m.is_nan() { 0.0 } else { clamp(*m, 0.0, 1.0) };
         }
         for s in &mut self.servos {
-            *s = if s.is_nan() { 0.0 } else { clamp(*s, -1.0, 1.0) };
+            *s = if s.is_nan() {
+                0.0
+            } else {
+                clamp(*s, -1.0, 1.0)
+            };
         }
     }
 
@@ -212,7 +216,10 @@ mod tests {
 
     #[test]
     fn moment_doyumu_itkiden_ayri() {
-        let s = SaturationFlags { thrust_upper: true, ..SaturationFlags::default() };
+        let s = SaturationFlags {
+            thrust_upper: true,
+            ..SaturationFlags::default()
+        };
         assert!(s.any());
         assert!(!s.any_torque());
     }

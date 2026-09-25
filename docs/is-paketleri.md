@@ -13,8 +13,8 @@ Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ter
 |---|---|---|---|
 | A0 | Depo iskeleti, lisans katmanları, ADR'ler | **bitti** | 26 crate'lik workspace, ADR-0001..0009, SPDX politikası, F405'te derlenen boş firmware (flash 1148 B / RAM 0 B) |
 | A1 | `core-types`: zaman, birimler, `Inputs`/`Outputs` | **bitti** | 14 modül, 54 test, `no_std` + thumbv7em doğrulandı |
-| A2 | `Autopilot::step()` sözleşmesi (boş iskelet) | sırada | `core-app` veya `firmware` içinde tek giriş noktası |
-| A3 | HAL trait yüzeyi (8 trait / ~40 fonksiyon) | bekliyor | `crates/hal`: Clock, Gpio, SerialPort, SpiBus, I2cBus, PwmOut, Storage, Rng+UniqueId |
+| A2 | `Autopilot::step()` sözleşmesi (iskelet) | **bitti** | Yeni `core-autopilot` crate'i, 13 test; firmware'e bağlı, flash 3284 B / statik RAM 0 B |
+| A3 | HAL trait yüzeyi (8 trait / ~40 fonksiyon) | sırada | `crates/hal`: Clock, Gpio, SerialPort, SpiBus, I2cBus, PwmOut, Storage, Rng+UniqueId |
 | A4 | Statik mesaj bus | bekliyor | Derleme zamanı pub/sub, sabit ring buffer, ~300-500 satır |
 | A5 | `sim/physics` + `sim/runner` | bekliyor | Rijit cisim, lockstep, hızlandırılmış zaman, `no_std` (SIH için şart) |
 | A6 | Girdi-tam log şeması + `logdec` + `replay` | bekliyor | ADR-0006: `Inputs`'un tamamı loglanır |
@@ -27,6 +27,26 @@ Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ter
 **Faz 0 kapısı:** F405'te derlenen boş firmware ✔, ölçülmüş taban bütçe ✔,
 çalışan boyut bütçesi kapısı (A10), SITL'de doğrulanmış InEKF (A11), lint'lenen
 ilk kart tanımı (A8).
+
+## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
+
+| Paket | Flash | Statik RAM | Not |
+|---|---|---|---|
+| A0 | 1148 B | 0 B | Boş firmware (vector table 1024 + text 124) |
+| A2 | 3284 B | 0 B | `Autopilot::step()` bağlı (text 2244 + rodata 16); `Autopilot` yığında |
+
+Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her pakette tekrarlanır; A10'da bu
+tablo CI kapısına dönüşür.
+
+## A2 notları
+
+- `Autopilot::step()` kestirimci olmadan dürüst davranır: arm ve uçuş komutları
+  `EstimatorNotReady` ile reddedilir, aktüatörler daima güvenli durumdadır.
+  Katmanlar eklendikçe yalnızca bu reddin koşulu daralır.
+- Parametre tablosu yok: değişiklikler `ParamRejected` üretir (sessizce
+  yutulmaz). Tablo A6 log şemasıyla birlikte gelecek.
+- Firmware döngüsündeki yapay zaman **geçicidir** (Faz 1'de timer kesmesine
+  taşınacak, ADR-0002); firmware şu hâliyle kart üstünde anlamlı bir iş yapmaz.
 
 ## Bana kapalı, proje sahibine ait paketler
 

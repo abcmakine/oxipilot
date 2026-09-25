@@ -89,7 +89,11 @@ impl Timestamp {
     #[must_use]
     pub const fn checked_add(self, d: Duration) -> Option<Self> {
         let sum = self.micros as i64 + d.micros;
-        if sum < 0 { None } else { Some(Self { micros: sum as u64 }) }
+        if sum < 0 {
+            None
+        } else {
+            Some(Self { micros: sum as u64 })
+        }
     }
 }
 
@@ -289,7 +293,10 @@ mod tests {
     #[test]
     fn timestamp_negatife_dusmez() {
         let t = Timestamp::from_micros(100);
-        assert_eq!(t.saturating_add(Duration::from_micros(-500)), Timestamp::ZERO);
+        assert_eq!(
+            t.saturating_add(Duration::from_micros(-500)),
+            Timestamp::ZERO
+        );
         assert_eq!(t.checked_add(Duration::from_micros(-500)), None);
     }
 }

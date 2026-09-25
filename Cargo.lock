@@ -11,6 +11,13 @@ name = "core-allocation"
 version = "0.0.1"
 
 [[package]]
+name = "core-autopilot"
+version = "0.0.1"
+dependencies = [
+ "core-types",
+]
+
+[[package]]
 name = "core-compliance"
 version = "0.0.1"
 

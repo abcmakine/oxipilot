@@ -32,7 +32,11 @@ pub struct Vec3 {
 
 impl Vec3 {
     /// Sıfır vektörü.
-    pub const ZERO: Self = Self { x: 0.0, y: 0.0, z: 0.0 };
+    pub const ZERO: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    };
 
     /// Yeni vektör.
     #[must_use]
@@ -72,7 +76,11 @@ impl Vec3 {
     /// Bileşen bazında mutlak değer.
     #[must_use]
     pub fn abs(self) -> Self {
-        Self { x: self.x.abs(), y: self.y.abs(), z: self.z.abs() }
+        Self {
+            x: self.x.abs(),
+            y: self.y.abs(),
+            z: self.z.abs(),
+        }
     }
 
     /// En büyük bileşenin mutlak değeri (sonsuz norm). Doyum tespitinde
@@ -96,7 +104,11 @@ impl Vec3 {
                 v
             }
         };
-        Self { x: c(self.x), y: c(self.y), z: c(self.z) }
+        Self {
+            x: c(self.x),
+            y: c(self.y),
+            z: c(self.z),
+        }
     }
 
     /// Tüm bileşenler sonlu mu (NaN ve sonsuz değil).
@@ -119,7 +131,11 @@ impl Vec3 {
     /// Diziden kurar.
     #[must_use]
     pub const fn from_array(a: [f32; 3]) -> Self {
-        Self { x: a[0], y: a[1], z: a[2] }
+        Self {
+            x: a[0],
+            y: a[1],
+            z: a[2],
+        }
     }
 }
 
@@ -203,7 +219,12 @@ pub struct Quat {
 
 impl Quat {
     /// Birim (dönmesiz) kuaterniyon.
-    pub const IDENTITY: Self = Self { w: 1.0, x: 0.0, y: 0.0, z: 0.0 };
+    pub const IDENTITY: Self = Self {
+        w: 1.0,
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+    };
 
     /// Bileşenlerden kurar. Normalize edildiği **varsayılmaz**; normalizasyon
     /// `core-math` sorumluluğundadır.
@@ -215,7 +236,12 @@ impl Quat {
     /// Eşlenik (birim kuaterniyon için ters dönme).
     #[must_use]
     pub const fn conjugate(self) -> Self {
-        Self { w: self.w, x: -self.x, y: -self.y, z: -self.z }
+        Self {
+            w: self.w,
+            x: -self.x,
+            y: -self.y,
+            z: -self.z,
+        }
     }
 
     /// Vektör kısmı.

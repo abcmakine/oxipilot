@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Otopilot çekirdeğinin tek giriş noktası.
+//!
+//! ```text
+//! impl Autopilot {
+//!     pub fn step(&mut self, t: Timestamp, input: &Inputs<'_>) -> Outputs;
+//! }
+//! ```
+//!
+//! SITL, SIH, HIL ve gerçek uçuş bu fonksiyonu çağırır; aralarındaki tek fark
+//! `step`'i kimin çağırdığı ve `Inputs`'u kimin doldurduğudur (ADR-0003).
+//!
+//! # Faz 0 iskeleti
+//!
+//! Bu sürümde kestirimci, kontrolcü ve tahsis katmanı **yoktur**. İskelet
+//! bilinçli olarak dürüsttür: kestirim hazır olmadığı için arm ve tüm uçuş
+//! komutları [`RejectReason::EstimatorNotReady`] ile reddedilir ve aktüatörler
+//! daima güvenli durumdadır. Kestirim hazır olmadan motorun dönmemesi bir
+//! eksiklik değil, korunması gereken bir güvenlik özelliğidir; katmanlar
+//! eklendikçe yalnızca bu reddin koşulu daralır.
+//!
+//! İskeletin şimdiden garanti ettikleri:
+//! - Zaman geri giderse durum ilerlemez ve kritik olay üretilir.
+//! - Makul olmayan sensör örneği sessizce geçmez, olay üretir.
+//! - Her red bir olay üretir; kapasiteyi aşan komutlar da sessizce düşmez.
+//! - Disarm ve onaylı acil durdurma her koşulda kabul edilir.
+//! - Çıkıştaki aktüatör komutları koşulsuz temizlenir (`NaN` ESC'ye ulaşmaz).
+//! - Global durum yok: iki örnek aynı süreçte birbirini etkilemeden koşar.
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+use core_types::{
+    ActuatorSet, Command, CommandSource, DofSpec, Event, EventQueue, FlightMode, Inputs,
+    MAX_COMMANDS_PER_STEP, MAX_PARAM_UPDATES_PER_STEP, Outputs, RejectReason, SensorKind,
+    StampedCommand, Timestamp,
+};
+
+/// Otopilot örneğinin başlangıç yapılandırması.
+///
+/// Yalnızca derleme/başlatma anında belli olan ve uçuş boyunca değişmeyen
+/// bilgiler burada durur. Uçuşta değişebilen her şey parametre tablosuna aittir.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Config {
+    /// Kontrol döngüsünün nominal frekansı, Hz.
+    pub loop_rate_hz: f32,
+    /// Araç tipinin serbestlik tanımı.
+    pub dof: DofSpec,
+    /// Deterministik RNG tohumu. Log başlığına yazılır (ADR-0006): replay'in
+    /// aynı sonucu üretmesi için rastgelelik içeren her bileşen bu tohumdan
+    /// türetilir.
+    pub rng_seed: u64,
+}
+
+impl Config {
+    /// 1 kHz döngülü multikopter varsayılanı.
+    #[must_use]
+    pub const fn multirotor_default() -> Self {
+        Self {
+            loop_rate_hz: 1000.0,
+            dof: DofSpec::multirotor(),
+            rng_seed: 0,
+        }
+    }
+}
+
+/// Otopilot çekirdeği. Tüm durum bu yapının içindedir; `static` yoktur.
+#[derive(Clone, Debug)]
+pub struct Autopilot {
+    config: Config,
+    mode: FlightMode,
+    last_t: Option<Timestamp>,
+    steps: u64,
+}
+
+impl Autopilot {
+    /// Yeni örnek. Başlangıç modu daima [`FlightMode::Disarmed`].
+    #[must_use]
+    pub const fn new(config: Config) -> Self {
+        Self {
+            config,
+            mode: FlightMode::Disarmed,
+            last_t: None,
+            steps: 0,
+        }
+    }
+
+    /// Başlangıç yapılandırması.
+    #[must_use]
+    pub const fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Geçerli mod.
+    #[must_use]
+    pub const fn mode(&self) -> FlightMode {
+        self.mode
+    }
+
+    /// Kabul edilmiş (zamanı ilerletmiş) adım sayısı.
+    #[must_use]
+    pub const fn step_count(&self) -> u64 {
+        self.steps
+    }
+
+    /// Bir kontrol adımı.
+    ///
+    /// Yan etki yok, I/O yok, uyku yok, tahsis yok, panik yok. Aynı `t` ve
+    /// `input` dizisi daima aynı `Outputs` dizisini üretir.
+    pub fn step(&mut self, t: Timestamp, input: &Inputs<'_>) -> Outputs {
+        let mut out = Outputs::safe(t);
+
+        // 1. Zaman. Eşit zaman damgası kabul edilir (aynı anda iki olay
+        //    işlenebilir); geri giden zaman kabul edilmez.
+        if let Some(prev) = self.last_t
+            && t < prev
+        {
+            let by = prev.duration_since(t).as_micros();
+            out.events.push(
+                t,
+                Event::TimeRegression {
+                    by_us: u32::try_from(by).unwrap_or(u32::MAX),
+                },
+            );
+            out.mode = self.mode;
+            return out;
+        }
+        self.last_t = Some(t);
+        self.steps = self.steps.saturating_add(1);
+
+        // 2. Sensör sağlığı. Kestirimci gelene kadar yalnızca makullük testi;
+        //    reddedilen örnek kestirime hiçbir zaman girmeyecek.
+        for s in input.imu {
+            if !s.is_plausible() {
+                out.events.push(
+                    t,
+                    Event::SensorRejected {
+                        id: s.id,
+                        kind: SensorKind::Imu,
+                    },
+                );
+            }
+        }
+
+        // 3. Parametreler. Parametre tablosu henüz yok: değişiklik reddedilir,
+        //    sessizce yutulmaz.
+        for p in input.params.iter().take(MAX_PARAM_UPDATES_PER_STEP) {
+            out.events.push(t, Event::ParamRejected { id: p.id });
+        }
+
+        // 4. Komutlar. Kapasite üstü komutlar tek bir red olayıyla bildirilir.
+        for c in input.commands.iter().take(MAX_COMMANDS_PER_STEP) {
+            self.handle_command(t, c, &mut out.events);
+        }
+        if input.commands.len() > MAX_COMMANDS_PER_STEP {
+            out.events.push(
+                t,
+                Event::CommandRejected {
+                    reason: RejectReason::OutOfRange,
+                },
+            );
+        }
+
+        // 5. Çıktı. Kontrol katmanı yokken aktüatörler güvenli durumda kalır.
+        out.mode = self.mode;
+        out.actuators = ActuatorSet::disarmed();
+        out.actuators.sanitize();
+        out
+    }
+
+    fn handle_command(&mut self, t: Timestamp, c: &StampedCommand, events: &mut EventQueue) {
+        match c.command {
+            Command::Disarm | Command::SetMode(FlightMode::Disarmed) => {
+                if self.mode == FlightMode::Disarmed {
+                    events.push(
+                        t,
+                        Event::CommandRejected {
+                            reason: RejectReason::AlreadyInState,
+                        },
+                    );
+                } else {
+                    self.set_mode(t, FlightMode::Disarmed, events);
+                }
+            }
+            Command::EmergencyStop { confirm } => {
+                if !confirm {
+                    events.push(
+                        t,
+                        Event::CommandRejected {
+                            reason: RejectReason::ConfirmationRequired,
+                        },
+                    );
+                } else if !matches!(c.source, CommandSource::Rc | CommandSource::GroundStation) {
+                    events.push(
+                        t,
+                        Event::CommandRejected {
+                            reason: RejectReason::UnauthorizedSource,
+                        },
+                    );
+                } else if self.mode != FlightMode::Disarmed {
+                    self.set_mode(t, FlightMode::Disarmed, events);
+                }
+            }
+            Command::Arm => {
+                events.push(
+                    t,
+                    Event::ArmRejected {
+                        reason: RejectReason::EstimatorNotReady,
+                    },
+                );
+            }
+            Command::SetMode(_)
+            | Command::Takeoff { .. }
+            | Command::Land
+            | Command::ReturnToLaunch
+            | Command::MissionStart { .. }
+            | Command::MissionPause => {
+                events.push(
+                    t,
+                    Event::CommandRejected {
+                        reason: RejectReason::EstimatorNotReady,
+                    },
+                );
+            }
+        }
+    }
+
+    fn set_mode(&mut self, t: Timestamp, to: FlightMode, events: &mut EventQueue) {
+        let from = self.mode;
+        self.mode = to;
+        events.push(t, Event::ModeChanged { from, to });
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -68,25 +68,45 @@ impl DofSpec {
     /// Standart bir multikopter.
     #[must_use]
     pub const fn multirotor() -> Self {
-        Self { translational: 3, rotational: 3, holonomic: true, domain: Domain::Air }
+        Self {
+            translational: 3,
+            rotational: 3,
+            holonomic: true,
+            domain: Domain::Air,
+        }
     }
 
     /// Sabit kanat: itki tek eksende, dönüş koordineli manevra gerektirir.
     #[must_use]
     pub const fn fixed_wing() -> Self {
-        Self { translational: 1, rotational: 3, holonomic: false, domain: Domain::Air }
+        Self {
+            translational: 1,
+            rotational: 3,
+            holonomic: false,
+            domain: Domain::Air,
+        }
     }
 
     /// Diferansiyel veya Ackermann kara aracı.
     #[must_use]
     pub const fn ground_rover() -> Self {
-        Self { translational: 1, rotational: 1, holonomic: false, domain: Domain::Ground }
+        Self {
+            translational: 1,
+            rotational: 1,
+            holonomic: false,
+            domain: Domain::Ground,
+        }
     }
 
     /// Tek pervaneli/dümenli su üstü aracı.
     #[must_use]
     pub const fn surface_vessel() -> Self {
-        Self { translational: 1, rotational: 1, holonomic: false, domain: Domain::Surface }
+        Self {
+            translational: 1,
+            rotational: 1,
+            holonomic: false,
+            domain: Domain::Surface,
+        }
     }
 
     /// Bu araç dikey hareketi kontrol ediyor mu.
@@ -120,7 +140,10 @@ pub struct Wrench {
 
 impl Wrench {
     /// Sıfır kuvvet ve moment.
-    pub const ZERO: Self = Self { force_n: Vec3::ZERO, torque_nm: Vec3::ZERO };
+    pub const ZERO: Self = Self {
+        force_n: Vec3::ZERO,
+        torque_nm: Vec3::ZERO,
+    };
 
     /// Tüm bileşenler sonlu mu.
     #[must_use]
@@ -160,7 +183,10 @@ mod tests {
     #[test]
     fn wrench_sagligi() {
         assert!(Wrench::ZERO.is_finite());
-        let bad = Wrench { force_n: Vec3::new(f32::NAN, 0.0, 0.0), torque_nm: Vec3::ZERO };
+        let bad = Wrench {
+            force_n: Vec3::new(f32::NAN, 0.0, 0.0),
+            torque_nm: Vec3::ZERO,
+        };
         assert!(!bad.is_finite());
     }
 }

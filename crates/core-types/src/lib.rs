@@ -59,4 +59,4 @@ pub use sensor::{
 pub use state::{State, StateFlags};
 pub use time::{Duration, Timestamp};
 pub use vec::{Quat, Vec3};
-pub use vehicle_spec::{Domain, DofSpec, Wrench};
+pub use vehicle_spec::{DofSpec, Domain, Wrench};
