@@ -8,8 +8,12 @@ politikadır. Karar gerekçesi: [ADR-0004](adr/0004-lisans-katmanlari.md).
 | Kapsam | Lisans | Gerekçe |
 |---|---|---|
 | `crates/core-*`, `bus`, `params`, `log`, `drivers`, `platform-*`, `firmware` | GPL-3.0-or-later + ticari | Asıl değer; ticari lisansın konusu |
+| `sim/runner`, `tools/replay` | GPL-3.0-or-later | Çekirdeği link ederler; çekirdeğe bağlanan binary GPL yükümlülüğü taşır |
 | `crates/hal`, `crates/board` | Apache-2.0 | Arayüz katmanı; eklenti yazarları copyleft korkusu yaşamasın |
-| `sim/*`, `tools/*` | Apache-2.0 | Akademik kullanım ve test kolaylığı |
+| `sim/physics`, `sim/sensors`, `sim/vehicles`, diğer `tools/*` | Apache-2.0 | Akademik kullanım ve test kolaylığı |
+
+**Kural:** Apache-2.0 bir crate GPL bir crate'e bağımlı olamaz. Bir aracın
+çekirdeği çalıştırması gerekiyorsa o araç GPL'dir (ADR-0004 güncellemesi).
 | `boards/*`, `mcu/*` | Apache-2.0 | Üreticilerin kart eklemesini sürtünmesiz kılmak |
 
 Her kaynak dosyanın ilk satırı bir SPDX tanımlayıcısıdır:

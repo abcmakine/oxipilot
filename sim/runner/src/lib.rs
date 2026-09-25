@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! SITL koşucusu.
+//!
+//! Fizik, araç modeli, sensör modelleri ve çekirdek **lockstep** koşar: her
+//! adımda sensörler örneklenir, `Autopilot::step()` çağrılır, çıkan motor
+//! komutları araç modeline, oradan fiziğe gider. Gerçek zaman beklenmez;
+//! simülasyon işlemcinin izin verdiği hızda ilerler (hızlandırılmış zaman).
+//! Bu, ADR-0003'ün "zaman argümandır" kuralının doğrudan kazancıdır.
+//!
+//! Simülasyon tipleri (Apache `sim-*`) ile çekirdek tipleri (GPL
+//! `core-types`) arasındaki dönüşüm bu crate'te yapılır; bu yüzden bu crate
+//! GPL'dir (ADR-0004 güncellemesi).
+//!
+//! Şimdilik fizik ve kontrol aynı frekansta (1:1) koşar. Fizik alt adımları
+//! (ör. 4 kHz fizik / 1 kHz kontrol) gerektiğinde eklenecek.
+
+use core_autopilot::{Autopilot, Config};
+use core_types::{
+    BaroSample, GnssFix, GnssFixType, ImuSample, Inputs, MagSample, Outputs, SensorId, Severity,
+    Timestamp, Vec3,
+};
+use sim_physics::{BodyState, Environment, V3};
+use sim_sensors::{BaroReading, GeoOrigin, GnssReading, ImuReading, MagReading, SensorSuite};
+use sim_vehicles::{QuadParams, QuadX};
+
+/// Koşu yapılandırması.
+#[derive(Clone, Copy, Debug)]
+pub struct SimConfig {
+    /// Simüle edilecek süre, s.
+    pub duration_s: f32,
+    /// Ana tohum: sensör gürültüleri ve çekirdek RNG'si bundan türetilir.
+    pub seed: u64,
+    /// Başlangıç yüksekliği, m.
+    pub initial_alt_m: f32,
+    /// Kontrol ve fizik frekansı, Hz.
+    pub rate_hz: f32,
+    /// Yerel NED başlangıcı.
+    pub origin: GeoOrigin,
+    /// Ortam.
+    pub env: Environment,
+    /// Araç.
+    pub quad: QuadParams,
+}
+
+impl Default for SimConfig {
+    fn default() -> Self {
+        Self {
+            duration_s: 10.0,
+            seed: 1,
+            initial_alt_m: 0.0,
+            rate_hz: 1000.0,
+            origin: GeoOrigin::default(),
+            env: Environment::default(),
+            quad: QuadParams::quad_x_2kg(),
+        }
+    }
+}
+
+/// Bir adımın kaydı.
+#[derive(Clone, Copy, Debug)]
+pub struct StepRecord {
+    /// Adım zamanı, µs.
+    pub t_us: u64,
+    /// Adım sonrası gerçek durum.
+    pub truth: BodyState,
+    /// Bu adımda çekirdeğe verilen IMU örneği.
+    pub imu: Option<ImuSample>,
+    /// Çekirdeğin çıktısı.
+    pub outputs: Outputs,
+    /// Bu adımda yere değdiyse çarpma hızı, m/s.
+    pub impact_speed_mps: Option<f32>,
+}
+
+/// Koşu özeti.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Summary {
+    /// Adım sayısı.
+    pub steps: u64,
+    /// Simüle edilen süre, s.
+    pub sim_time_s: f32,
+    /// İlk yere değme: `(zaman s, çarpma hızı m/s)`.
+    pub touchdown: Option<(f32, f32)>,
+    /// Ulaşılan en yüksek irtifa, m.
+    pub max_alt_m: f32,
+    /// Önem derecesine göre olay sayıları: `[bilgi, uyarı, kritik]`.
+    pub events: [u32; 3],
+    /// Kapasite aşımıyla düşen olay sayısı.
+    pub dropped_events: u32,
+    /// Çekirdeğe verilen örnek sayıları: `[imu, baro, gnss, mag]`.
+    pub samples: [u64; 4],
+    /// Görülen en büyük motor komutu.
+    pub max_motor_cmd: f32,
+}
+
+/// Lockstep simülasyon.
+pub struct Sim {
+    cfg: SimConfig,
+    body: BodyState,
+    quad: QuadX,
+    sensors: SensorSuite,
+    ap: Autopilot,
+    period_us: u64,
+    k: u64,
+    sample_counts: [u64; 4],
+}
+
+impl Sim {
+    /// Kurar.
+    #[must_use]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "periyot pozitif"
+    )]
+    pub fn new(cfg: SimConfig) -> Self {
+        let ap_cfg = Config {
+            loop_rate_hz: cfg.rate_hz,
+            rng_seed: cfg.seed,
+            ..Config::multirotor_default()
+        };
+        Self {
+            body: BodyState::at_altitude(cfg.initial_alt_m),
+            quad: QuadX::new(cfg.quad),
+            sensors: SensorSuite::new(cfg.seed, cfg.origin),
+            ap: Autopilot::new(ap_cfg),
+            period_us: (1e6 / cfg.rate_hz) as u64,
+            k: 0,
+            sample_counts: [0; 4],
+            cfg,
+        }
+    }
+
+    /// Gerçek durum.
+    #[must_use]
+    pub const fn truth(&self) -> &BodyState {
+        &self.body
+    }
+
+    /// Araç modeli.
+    #[must_use]
+    pub const fn vehicle(&self) -> &QuadX {
+        &self.quad
+    }
+
+    /// Sensör takımı (arıza enjeksiyonu için değiştirilebilir).
+    pub fn sensors_mut(&mut self) -> &mut SensorSuite {
+        &mut self.sensors
+    }
+
+    /// Bir lockstep adımı.
+    #[allow(clippy::cast_precision_loss, reason = "periyot küçük")]
+    pub fn step(&mut self) -> StepRecord {
+        let t_us = self.k * self.period_us;
+        let dt = self.period_us as f32 * 1e-6;
+        let env = self.cfg.env;
+
+        let r = self.sensors.sample(t_us, &self.body, &env);
+        for (n, got) in self.sample_counts.iter_mut().zip([
+            r.imu.is_some(),
+            r.baro.is_some(),
+            r.gnss.is_some(),
+            r.mag.is_some(),
+        ]) {
+            *n += u64::from(got);
+        }
+        let imu = r.imu.map(to_imu);
+        let (imu_a, baro_a, gnss_a, mag_a) = (
+            imu.map(|s| [s]),
+            r.baro.map(|s| [to_baro(s)]),
+            r.gnss.map(|s| [to_gnss(s)]),
+            r.mag.map(|s| [to_mag(s)]),
+        );
+        let inputs = Inputs {
+            imu: imu_a.as_ref().map_or(&[], |a| a),
+            baro: baro_a.as_ref().map_or(&[], |a| a),
+            gnss: gnss_a.as_ref().map_or(&[], |a| a),
+            mag: mag_a.as_ref().map_or(&[], |a| a),
+            ..Inputs::empty()
+        };
+
+        let outputs = self.ap.step(Timestamp::from_micros(t_us), &inputs);
+
+        let m = &outputs.actuators.motors;
+        let wrench = self
+            .quad
+            .update([m[0], m[1], m[2], m[3]], &self.body, &env, dt);
+        let info = sim_physics::step(&mut self.body, &self.quad.body_params(), &env, &wrench, dt);
+
+        self.k += 1;
+        StepRecord {
+            t_us,
+            truth: self.body,
+            imu,
+            outputs,
+            impact_speed_mps: info.touched_down.then_some(info.impact_speed_mps),
+        }
+    }
+
+    /// Yapılandırılan süre boyunca koşar.
+    pub fn run(&mut self) -> Summary {
+        self.run_with(|_| {})
+    }
+
+    /// Koşar ve her adımın kaydını `on_step`'e verir.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "adım sayısı ve süreler küçük"
+    )]
+    pub fn run_with(&mut self, mut on_step: impl FnMut(&StepRecord)) -> Summary {
+        let steps = (self.cfg.duration_s * self.cfg.rate_hz) as u64;
+        let mut sum = Summary {
+            max_alt_m: self.body.altitude_m(),
+            ..Summary::default()
+        };
+        for _ in 0..steps {
+            let rec = self.step();
+            let o = &rec.outputs;
+            sum.steps += 1;
+            sum.max_alt_m = sum.max_alt_m.max(rec.truth.altitude_m());
+            if let (None, Some(v)) = (sum.touchdown, rec.impact_speed_mps) {
+                sum.touchdown = Some((rec.t_us as f32 * 1e-6, v));
+            }
+            for (_, e) in o.events.iter() {
+                let i = match e.severity() {
+                    Severity::Info => 0,
+                    Severity::Warning => 1,
+                    Severity::Critical => 2,
+                };
+                sum.events[i] += 1;
+            }
+            sum.dropped_events += u32::from(o.events.dropped());
+            sum.max_motor_cmd = o
+                .actuators
+                .motors
+                .iter()
+                .fold(sum.max_motor_cmd, |a, &b| a.max(b));
+            on_step(&rec);
+        }
+        sum.sim_time_s = sum.steps as f32 / self.cfg.rate_hz;
+        sum.samples = self.sample_counts;
+        sum
+    }
+}
+
+// ------------------------------------------------------------ tip dönüşümü
+
+fn v3(v: V3) -> Vec3 {
+    Vec3::new(v.x, v.y, v.z)
+}
+
+fn to_imu(r: ImuReading) -> ImuSample {
+    ImuSample {
+        t: Timestamp::from_micros(r.t_us),
+        id: SensorId(0),
+        gyro_rps: v3(r.gyro_rps),
+        accel_mps2: v3(r.accel_mps2),
+        temp_c: r.temp_c,
+    }
+}
+
+fn to_baro(r: BaroReading) -> BaroSample {
+    BaroSample {
+        t: Timestamp::from_micros(r.t_us),
+        id: SensorId(0),
+        pressure_pa: r.pressure_pa,
+        temp_c: r.temp_c,
+    }
+}
+
+fn to_gnss(r: GnssReading) -> GnssFix {
+    GnssFix {
+        t: Timestamp::from_micros(r.t_us),
+        id: SensorId(0),
+        fix_type: GnssFixType::Fix3d,
+        lat_1e7: r.lat_1e7,
+        lon_1e7: r.lon_1e7,
+        alt_mm: r.alt_mm,
+        vel_ned_mps: v3(r.vel_ned_mps),
+        h_acc_m: r.h_acc_m,
+        v_acc_m: r.v_acc_m,
+        s_acc_mps: r.s_acc_mps,
+        satellites: r.satellites,
+        // Simülasyonda UTC yok; Remote ID testleri geldiğinde senaryo verecek.
+        utc_us: 0,
+    }
+}
+
+fn to_mag(r: MagReading) -> MagSample {
+    MagSample {
+        t: Timestamp::from_micros(r.t_us),
+        id: SensorId(0),
+        field_gauss: v3(r.field_gauss),
+    }
+}
+
+#[cfg(test)]
+mod tests;

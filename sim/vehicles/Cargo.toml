@@ -13,3 +13,5 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+libm.workspace = true
+sim-physics.workspace = true

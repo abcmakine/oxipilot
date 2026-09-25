@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "sim-runner"
-description = "SITL/SIH koşucusu: lockstep senaryo yürütme ve hızlandırılmış zaman."
-license = "Apache-2.0"
+description = "SITL koşucusu: fizik, sensör modelleri ve çekirdeği lockstep koşturur; zaman hızlandırılmıştır. GPL: çekirdeği link eder."
+license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,3 +13,8 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+core-types.workspace = true
+core-autopilot.workspace = true
+sim-physics.workspace = true
+sim-sensors.workspace = true
+sim-vehicles.workspace = true

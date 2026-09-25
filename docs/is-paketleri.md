@@ -16,8 +16,8 @@ Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ter
 | A2 | `Autopilot::step()` sözleşmesi (iskelet) | **bitti** | Yeni `core-autopilot` crate'i, 13 test; firmware'e bağlı, flash 3284 B / statik RAM 0 B |
 | A3 | HAL trait yüzeyi | **bitti** | `oxi-hal`: 8 grup, zorunlu ~25 fonksiyon; embedded-hal/io yeniden kullanıldı (ADR-0010); mock'lar; 15 test |
 | A4 | Statik mesaj bus | **bitti** | `oxi-bus`: konu = struct alanı, halka arabellek, abone başına imleç, kayıp sayacı; 10 test; firmware'e bağlı |
-| A5 | `sim/physics` + `sim/runner` | sırada | Rijit cisim, lockstep, hızlandırılmış zaman, `no_std` (SIH için şart) |
-| A6 | Girdi-tam log şeması + `logdec` + `replay` | bekliyor | ADR-0006: `Inputs`'un tamamı loglanır |
+| A5 | `sim/physics` + `sim/runner` | **bitti** | 6DOF fizik, X-quad modeli, IMU/baro/GNSS/mag modelleri, lockstep koşucu (~1800x gerçek zaman); 31 test |
+| A6 | Girdi-tam log şeması + `logdec` + `replay` | sırada | ADR-0006: `Inputs`'un tamamı loglanır |
 | A7 | Senaryo formatı + koşucu + arıza enjeksiyonu | bekliyor | TOML senaryolar, Rust bilmeden katkı |
 | A8 | Kart tanımı + `mcu/stm32f405.toml` + `boardlint` | bekliyor | ADR-0008 üç seviyeli doğrulama |
 | A9 | Sürücü manifesti + `build.rs` enum üretici | bekliyor | ADR-0007 enum dispatch |
@@ -72,6 +72,25 @@ tablo CI kapısına dönüşür.
   (şu an 1136 B). Çözüm `MaybeUninit` ile `.bss`'e almak ve `unsafe`
   gerektiriyor; boyut kapısı kurulurken ölçümle karar verilecek.
 
+## A5 notları
+
+- Doğrulama analitik: 10 m serbest düşüş 1.444 s / 13.67 m/s (sürüklemesiz
+  analitik 1.428 s / 14.0 m/s); düşüşte IMU ağırlıksızlık, yerde -9.81 okuyor;
+  hover komutu 5 s'de irtifayı ±5 cm tutuyor; roll/pitch/yaw işaretleri testli.
+- Hız (release, iskelet çekirdekle): 10 dk uçuş 0.33 s'de, ~1800x. Kestirimci
+  ve kontrolcü geldikçe düşecek; her pakette yeniden ölçülecek.
+- Determinizm: aynı tohum → adım adım aynı IMU, `Outputs` ve gerçek durum.
+  Her sensörün kendi üreteci var; bir sensörü kapatmak diğerlerinin gürültü
+  dizisini değiştirmiyor (testli).
+- Arıza enjeksiyonu kancası hazır: her sensörde `enabled` ve `dropout_prob`
+  çalışma zamanında değiştirilebilir (A7 senaryoları bunu kullanacak).
+- **Açık:** motor yerleşimi `sim-vehicles::QUAD_X_*` tablosunda; `core-vehicle`
+  tahsis geometrisi yazıldığında ikisini bağlayan tutarlılık testi eklenmeli.
+- **Henüz modellenmeyen:** GNSS gecikmesi, ölçek hatası, kuantalama, sıcaklık
+  bias'ı, yerde sekme/devrilme/sürtünme. Fizik ve kontrol 1:1 (alt adım yok).
+- SIH: fizik `no_std` ve thumbv7em'de derleniyor, ama henüz MCU üzerinde
+  koşturulmadı (gerçek kart gerektirir).
+
 ## Bana kapalı, proje sahibine ait paketler
 
 Bunlar kod işi değildir ve yazılım tarafından tamamlanamaz. Kod tarafındaki
@@ -97,11 +116,7 @@ Bunlar şimdi karara bağlanmaz, ölçümle kapanır:
    netleşir (ADR-0007).
 3. **İHATTYS protokolü** yayımlanmadı; adaptör sınırı çizildi, içi boş.
 
-## A5/A6'da karara bağlanacak
+## Karara bağlananlar
 
-- **`sim-runner` ve `replay` lisansı.** ADR-0004 `sim/*` ve `tools/*`'u
-  Apache-2.0 sayıyor; ancak bu iki araç GPL çekirdeği (`core-autopilot`)
-  çalıştırmak zorunda ve çekirdeğe bağlanan binary GPL yükümlülüğü taşır.
-  Seçenekler: (a) bu iki crate GPL olur, çekirdeğe bağlanmayan `sim-physics` ve
-  `sim-sensors` Apache kalır; (b) runner çekirdeği ayrı süreçte koşturur. (a)
-  daha basit; ADR-0004 buna göre güncellenecek.
+- **`sim-runner` ve `replay` lisansı (2026-09-25, proje sahibi onayı):** GPL.
+  Fizik, sensör ve araç modelleri Apache kalır. ADR-0004'e güncelleme eklendi.

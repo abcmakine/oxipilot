@@ -71,6 +71,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
 name = "logdec"
 version = "0.0.1"
 
@@ -172,18 +178,36 @@ dependencies = [
 [[package]]
 name = "sim-physics"
 version = "0.0.1"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "sim-runner"
 version = "0.0.1"
+dependencies = [
+ "core-autopilot",
+ "core-types",
+ "sim-physics",
+ "sim-sensors",
+ "sim-vehicles",
+]
 
 [[package]]
 name = "sim-sensors"
 version = "0.0.1"
+dependencies = [
+ "libm",
+ "sim-physics",
+]
 
 [[package]]
 name = "sim-vehicles"
 version = "0.0.1"
+dependencies = [
+ "libm",
+ "sim-physics",
+]
 
 [[package]]
 name = "sizecheck"
