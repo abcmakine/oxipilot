@@ -14,6 +14,7 @@ hedefler: host (test) + `thumbv7em-none-eabihf` (F405).
 | Kod kopyalama kuralları | `docs/temiz-oda-politikasi.md` |
 | Çekirdeğin giriş noktası (`Autopilot::step`) | `crates/core-autopilot` |
 | Ortak tipler (`Inputs`/`Outputs`, zaman, olaylar) | `crates/core-types` |
+| Donanım yüzeyi (port sözleşmesi) | `crates/hal` + ADR-0010 |
 
 Planın tamamını her oturumda okumak gerekmez; `docs/is-paketleri.md` + ilgili
 ADR yeterlidir.
@@ -21,7 +22,11 @@ ADR yeterlidir.
 ## Bağlayıcı kurallar (öneri değil, CI kapısı)
 
 1. **Çekirdek HAL'i göremez.** `core-*` crate'lerinin bağımlılık ağacında
-   `oxi-hal`, `platform-*`, `embassy-*` bulunamaz (ADR-0003).
+   `oxi-hal`, `platform-*`, `embassy-*` bulunamaz (ADR-0003). Ters yönde de:
+   Apache-2.0 arayüz crate'leri (`oxi-hal`, `oxi-board`) GPL crate'e bağımlı
+   olamaz — HAL bu yüzden `Timestamp` değil `u64` µs kullanır (ADR-0010).
+   Çekirdeği çalıştıran araçlar (`sim-runner`, `replay`) istisnadır ve lisans
+   kararı A5/A6'da verilecek (bkz. `docs/is-paketleri.md` açık sorular).
 2. **Zaman argümandır.** Çekirdekte `now()`, `Instant::now()`, `millis()` yok.
    Zaman `step()`'e parametre girer. `core-types::time` bilinçli olarak bir
    `now()` sunmaz.

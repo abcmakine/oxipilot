@@ -14,8 +14,8 @@ Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ter
 | A0 | Depo iskeleti, lisans katmanları, ADR'ler | **bitti** | 26 crate'lik workspace, ADR-0001..0009, SPDX politikası, F405'te derlenen boş firmware (flash 1148 B / RAM 0 B) |
 | A1 | `core-types`: zaman, birimler, `Inputs`/`Outputs` | **bitti** | 14 modül, 54 test, `no_std` + thumbv7em doğrulandı |
 | A2 | `Autopilot::step()` sözleşmesi (iskelet) | **bitti** | Yeni `core-autopilot` crate'i, 13 test; firmware'e bağlı, flash 3284 B / statik RAM 0 B |
-| A3 | HAL trait yüzeyi (8 trait / ~40 fonksiyon) | sırada | `crates/hal`: Clock, Gpio, SerialPort, SpiBus, I2cBus, PwmOut, Storage, Rng+UniqueId |
-| A4 | Statik mesaj bus | bekliyor | Derleme zamanı pub/sub, sabit ring buffer, ~300-500 satır |
+| A3 | HAL trait yüzeyi | **bitti** | `oxi-hal`: 8 grup, zorunlu ~25 fonksiyon; embedded-hal/io yeniden kullanıldı (ADR-0010); mock'lar; 15 test |
+| A4 | Statik mesaj bus | sırada | Derleme zamanı pub/sub, sabit ring buffer, ~300-500 satır |
 | A5 | `sim/physics` + `sim/runner` | bekliyor | Rijit cisim, lockstep, hızlandırılmış zaman, `no_std` (SIH için şart) |
 | A6 | Girdi-tam log şeması + `logdec` + `replay` | bekliyor | ADR-0006: `Inputs`'un tamamı loglanır |
 | A7 | Senaryo formatı + koşucu + arıza enjeksiyonu | bekliyor | TOML senaryolar, Rust bilmeden katkı |
@@ -48,6 +48,15 @@ tablo CI kapısına dönüşür.
 - Firmware döngüsündeki yapay zaman **geçicidir** (Faz 1'de timer kesmesine
   taşınacak, ADR-0002); firmware şu hâliyle kart üstünde anlamlı bir iş yapmaz.
 
+## A3 notları
+
+- `oxi-hal` Apache-2.0 ve GPL crate'e bağımlı olamaz; bu yüzden zaman `u64` µs
+  (ADR-0010). Bağımlılık ağacı: yalnızca `embedded-hal` 1.0 + `embedded-io` 0.6.
+- DShot 1..=47 ESC komut aralığı gaz yolundan reddedilir; geçersiz yazma kısmi
+  uygulanmaz. Bu kural trait sözleşmesindedir ve mock'ta testlidir.
+- `hal-conformance` (hedefte koşan uygunluk paketi) henüz yok: gerçek bir MCU
+  portu gerektirir, Faz 1 STM32F4 portuyla birlikte gelecek.
+
 ## Bana kapalı, proje sahibine ait paketler
 
 Bunlar kod işi değildir ve yazılım tarafından tamamlanamaz. Kod tarafındaki
@@ -72,3 +81,12 @@ Bunlar şimdi karara bağlanmaz, ölçümle kapanır:
 2. **Tier 0 sürücü paketi kaç sürücü taşıyabilir?** Boyut kapısı ölçtükçe
    netleşir (ADR-0007).
 3. **İHATTYS protokolü** yayımlanmadı; adaptör sınırı çizildi, içi boş.
+
+## A5/A6'da karara bağlanacak
+
+- **`sim-runner` ve `replay` lisansı.** ADR-0004 `sim/*` ve `tools/*`'u
+  Apache-2.0 sayıyor; ancak bu iki araç GPL çekirdeği (`core-autopilot`)
+  çalıştırmak zorunda ve çekirdeğe bağlanan binary GPL yükümlülüğü taşır.
+  Seçenekler: (a) bu iki crate GPL olur, çekirdeğe bağlanmayan `sim-physics` ve
+  `sim-sensors` Apache kalır; (b) runner çekirdeği ayrı süreçte koşturur. (a)
+  daha basit; ADR-0004 buna göre güncellenecek.

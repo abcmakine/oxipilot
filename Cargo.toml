@@ -62,6 +62,8 @@ sim-physics = { path = "sim/physics" }
 sim-sensors = { path = "sim/sensors" }
 sim-vehicles = { path = "sim/vehicles" }
 libm = "0.2"
+embedded-hal = "1.0"
+embedded-io = "0.6"
 serde = { version = "1", default-features = false, features = ["derive"] }
 toml = "0.9"
 anyhow = "1"

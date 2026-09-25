@@ -12,4 +12,17 @@ authors.workspace = true
 [lints]
 workspace = true
 
+# LİSANS KURALI: bu crate Apache-2.0'dır ve GPL lisanslı hiçbir crate'e
+# (core-types dahil) bağımlı OLAMAZ; aksi halde arayüz katmanı copyleft'e
+# bağlanır (ADR-0004, ADR-0010).
 [dependencies]
+embedded-hal.workspace = true
+embedded-io.workspace = true
+
+[features]
+default = []
+# Opsiyonel çevre birimleri: desteklemeyen MCU portu bu özellikleri açmaz.
+adc = []
+can = []
+# Host testleri ve simülasyon için bellek içi sahte implementasyonlar.
+mock = []
