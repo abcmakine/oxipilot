@@ -15,8 +15,8 @@ Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ter
 | A1 | `core-types`: zaman, birimler, `Inputs`/`Outputs` | **bitti** | 14 modül, 54 test, `no_std` + thumbv7em doğrulandı |
 | A2 | `Autopilot::step()` sözleşmesi (iskelet) | **bitti** | Yeni `core-autopilot` crate'i, 13 test; firmware'e bağlı, flash 3284 B / statik RAM 0 B |
 | A3 | HAL trait yüzeyi | **bitti** | `oxi-hal`: 8 grup, zorunlu ~25 fonksiyon; embedded-hal/io yeniden kullanıldı (ADR-0010); mock'lar; 15 test |
-| A4 | Statik mesaj bus | sırada | Derleme zamanı pub/sub, sabit ring buffer, ~300-500 satır |
-| A5 | `sim/physics` + `sim/runner` | bekliyor | Rijit cisim, lockstep, hızlandırılmış zaman, `no_std` (SIH için şart) |
+| A4 | Statik mesaj bus | **bitti** | `oxi-bus`: konu = struct alanı, halka arabellek, abone başına imleç, kayıp sayacı; 10 test; firmware'e bağlı |
+| A5 | `sim/physics` + `sim/runner` | sırada | Rijit cisim, lockstep, hızlandırılmış zaman, `no_std` (SIH için şart) |
 | A6 | Girdi-tam log şeması + `logdec` + `replay` | bekliyor | ADR-0006: `Inputs`'un tamamı loglanır |
 | A7 | Senaryo formatı + koşucu + arıza enjeksiyonu | bekliyor | TOML senaryolar, Rust bilmeden katkı |
 | A8 | Kart tanımı + `mcu/stm32f405.toml` + `boardlint` | bekliyor | ADR-0008 üç seviyeli doğrulama |
@@ -34,6 +34,7 @@ ilk kart tanımı (A8).
 |---|---|---|---|
 | A0 | 1148 B | 0 B | Boş firmware (vector table 1024 + text 124) |
 | A2 | 3284 B | 0 B | `Autopilot::step()` bağlı (text 2244 + rodata 16); `Autopilot` yığında |
+| A4 | 4516 B | 1136 B | + `static Topic<Outputs, 2>` (text 2340, data 1136); `Outputs` ≈ 568 B |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her pakette tekrarlanır; A10'da bu
 tablo CI kapısına dönüşür.
@@ -56,6 +57,20 @@ tablo CI kapısına dönüşür.
   uygulanmaz. Bu kural trait sözleşmesindedir ve mock'ta testlidir.
 - `hal-conformance` (hedefte koşan uygunluk paketi) henüz yok: gerçek bir MCU
   portu gerektirir, Faz 1 STM32F4 portuyla birlikte gelecek.
+
+## A4 notları
+
+- Bus çekirdeğin dışındadır: çekirdek `Inputs`/`Outputs` görür, bus platform
+  görevlerini bağlar (sürücü → kontrol kesmesi → `Inputs`; `Outputs` →
+  telemetri/log).
+- Eşzamanlılık `critical-section` ile; `unsafe` yok. Kritik bölüm bir mesaj
+  kopyası kadar sürer — `Outputs` (~568 B) için bu süre SIH'te ölçülecek.
+- Eşzamanlı yayım/okuma testi release modda 30 koşuda kararlı: her mesaj ya
+  alınıyor ya kayıp sayılıyor, sıra bozulmuyor.
+- **A10'a devredilen bulgu:** `static` konular `.data`'ya düşüyor (başlangıç
+  değeri `None` sıfır bit deseni değil), yani RAM kadar flash da harcanıyor
+  (şu an 1136 B). Çözüm `MaybeUninit` ile `.bss`'e almak ve `unsafe`
+  gerektiriyor; boyut kapısı kurulurken ölçümle karar verilecek.
 
 ## Bana kapalı, proje sahibine ait paketler
 

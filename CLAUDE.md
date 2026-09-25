@@ -15,6 +15,7 @@ hedefler: host (test) + `thumbv7em-none-eabihf` (F405).
 | Çekirdeğin giriş noktası (`Autopilot::step`) | `crates/core-autopilot` |
 | Ortak tipler (`Inputs`/`Outputs`, zaman, olaylar) | `crates/core-types` |
 | Donanım yüzeyi (port sözleşmesi) | `crates/hal` + ADR-0010 |
+| Görevler arası mesajlaşma (platform tarafı; çekirdek görmez) | `crates/bus` |
 
 Planın tamamını her oturumda okumak gerekmez; `docs/is-paketleri.md` + ilgili
 ADR yeterlidir.

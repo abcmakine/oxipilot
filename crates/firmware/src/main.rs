@@ -12,8 +12,14 @@
 
 use core::panic::PanicInfo;
 use core_autopilot::{Autopilot, Config};
-use core_types::{Duration, Inputs, Timestamp};
+use core_types::{Duration, Inputs, Outputs, Timestamp};
 use cortex_m_rt::entry;
+use oxi_bus::Topic;
+
+/// Son `Outputs`; telemetri ve log görevleri buradan okuyacak (Faz 1).
+/// `static` ama `static mut` değil: `Topic` kendi içinde kritik bölümle
+/// korunur. Çekirdekte `static` yoktur; bu, platform tarafındadır.
+static OUTPUTS: Topic<Outputs, 2> = Topic::new();
 
 /// Panik davranışı: uçuşta yeniden başlatma yerine güvenli durdurma.
 /// Faz 1'de failsafe durum makinesine bağlanacak.
@@ -34,8 +40,8 @@ fn main() -> ! {
     // aktüatörlere hiçbir şey yazılmaz. `black_box`, LTO'nun çekirdeği ölü kod
     // diye silip boyut ölçümünü anlamsızlaştırmasını engeller.
     loop {
-        let out = ap.step(t, &Inputs::empty());
-        core::hint::black_box(&out);
+        OUTPUTS.publish(ap.step(t, &Inputs::empty()));
+        core::hint::black_box(OUTPUTS.latest());
         t = t + dt;
     }
 }
