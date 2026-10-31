@@ -116,6 +116,12 @@ dependencies = [
 [[package]]
 name = "oxi-drivers"
 version = "0.0.1"
+dependencies = [
+ "core-types",
+ "oxi-hal",
+ "serde",
+ "toml",
+]
 
 [[package]]
 name = "oxi-hal"

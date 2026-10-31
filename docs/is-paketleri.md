@@ -20,7 +20,7 @@ Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ter
 | A6 | Girdi-tam log şeması + `logdec` + `replay` | **bitti** (`logdec` ertelendi) | `oxi-log`: elle yazılmış ikili şema, CRC'li çerçeve, bozuk bölümden kurtarma; `sim-runner --log`; `replay` (tolerans bantlı karşılaştırma); 15 test |
 | A7 | Senaryo formatı + koşucu + arıza enjeksiyonu | **bitti** | TOML senaryo şeması (`[scenario]`/`[[events]]`/`[[assert]]`), `sim-runner --scenario`, sensör kapatma/dropout/bozma, 4 regresyon senaryosu, `senaryo` CI kapısı; 13 test |
 | A8 | Kart tanımı + `mcu/stm32f405.toml` + `boardlint` | bekliyor | ADR-0008 üç seviyeli doğrulama |
-| A9 | Sürücü manifesti + `build.rs` enum üretici | bekliyor | ADR-0007 enum dispatch |
+| A9 | Sürücü manifesti + `build.rs` enum üretici | **bitti** (gerçek sürücü yok) | `oxi-drivers`: `Imu` trait'i, `manifest.toml` → `ImuDevice` enum + `create()` + match blokları, `tier0`/`tier1` filtresi, bus işlem izi oynatıcısı (`TraceSpi`), mock IMU; 14 test; `nostd` kapısında |
 | A10 | CI kapıları | **kısmen** | `tools/ci/kapilar.sh` + GitHub Actions: biçim, clippy, test, no_std, bağımlılık yönü, lisans, yasaklı kalıplar, F405 boyutu. Boardlint/senaryo/golden kapıları A6–A8 ile gelecek |
 | A11 | `core-math` + InEKF (host'ta, SITL doğrulamalı) | bekliyor | Faz 0'ın son maddesi: altyapı bitmeden başlanmaz |
 
@@ -168,6 +168,37 @@ ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
 - `StepRecord`'a adım başına örnek bayrağı (`sampled`) eklendi; özet
   biriktirme `Summary::record` olarak ayrıldı (serbest koşu ve senaryo
   aynı kodu kullanır).
+
+## A9 notları
+
+- Manifest şeması (`crates/drivers/manifest.toml`): `id`, `module`, `bus`
+  (`spi`|`i2c`), `tier` (0|1) veya `test_only = true`. Bilinmeyen alan veya
+  tür anahtarı, geçersiz `id`, tekrar eden `id` derleme hatasıdır. `id`
+  kararlıdır (küçük harf, rakam, tekil tire), tüm türler arasında tekildir ve
+  kart TOML'undaki sensör `type` alanı buna bakar (A8 boardlint).
+- Üretici `build/gen.rs`'tedir; `build.rs` onu çağırır ve aynı dosya lib
+  testlerine dahil edilir (şema kuralları `cargo test` ile denenir).
+  Modül sözleşmesi: `module` yolu `pub struct Driver<B>` ve
+  `Driver::new(bus, sensor)` (I2C: `new(bus, addr, sensor)`) sunar.
+- Tier filtresi toplanabilir cargo özellikleridir: `tier1` ⊃ `tier0`,
+  varsayılan `tier1`. Firmware `default-features = false, features =
+  ["tier0"]` ile bağlanacak. Filtre dışı kalan kimlik için `create()`
+  `NotCompiled`, manifest'te olmayan için `UnknownDriver` döner (plan §6.6
+  açılış doğrulaması: okunabilir hata); hata bus'ı geri verir.
+- Plan §6.6'dan sapma: trait `init(&mut self, bus)` değil, sürücü bus'ını
+  (`SpiDevice` veya `I2c` + adres) sahiplenir. Enum varyantı bus tipini
+  taşır (`ImuDevice<S, I>`); CS ve paylaşımlı bus platform katmanında.
+  Varyantsız yapılandırma da derlenir (gizli `Infallible` varyantı).
+- İz biçimi: `> W reg b...`, `> R reg -> b...`, `#` yorum. Register bayraksız
+  yazılır, okuma bayrağı `TraceSpi::new(iz, 0x80)` ile verilir. İlk sapma
+  kaydedilir, bus hata döner, `finish()` satır numarasıyla `Err` verir;
+  eksik ve fazla işlem de yakalanır. Tahsis yok, `mock` özelliği arkasında.
+- Gerçek sensör sürücüsü yazılmadı: veri sayfası erişimi yoktu (temiz oda).
+  `mock-imu` uydurma bir register haritası kullanır. ICM-42688-P vb. ilk
+  gerçek sürücü veri sayfasıyla ve donanımdan kaydedilmiş izle gelmeli.
+- Açık: kart rotasyonu sürücü katmanına (`sensor.rs` dokümanı) henüz
+  bağlanmadı; baro/mag/GNSS türleri `gen.rs`'e birer `Kind` ekleyerek gelir.
+  Faz 1: izi gerçek bus'tan kaydeden enstrümante `SpiDevice` sarmalayıcısı.
 
 ## Bana kapalı, proje sahibine ait paketler
 
