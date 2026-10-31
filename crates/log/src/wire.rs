@@ -1,0 +1,692 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Elle yazılmış ikili kodlama.
+//!
+//! Tüm sayılar little-endian, `f32` bit deseniyle (`to_bits`) yazılır: `NaN`
+//! dahil her değer birebir geri gelir. Değişken uzunluklu tamsayı veya sıkıştırma
+//! yoktur; Tier 0 bant genişliği ölçüldüğünde ayrı bir şema sürümüyle gelecek.
+//!
+//! # Şema kararlılığı
+//!
+//! Enum etiketleri (aşağıdaki sayılar) log şemasının parçasıdır ve **asla
+//! yeniden numaralandırılmaz**. Kodlama tarafındaki `match` ifadeleri joker kol
+//! içermez: `core-types`'a yeni bir varyant eklendiğinde bu dosya derlenmez ve
+//! şemanın bilinçli olarak güncellenmesi gerekir.
+
+use core_types::{
+    ActuatorSet, AirspeedSample, BaroSample, Command, CommandSource, ComplianceVerdict,
+    ControlMode, DofSpec, Domain, Duration, Event, EventQueue, FlightMode, GeofenceVerdict,
+    GnssFix, GnssFixType, ImuSample, LinkQuality, MAX_EVENTS_PER_STEP, MagSample, Outputs, ParamId,
+    ParamUpdate, ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdStatus,
+    SaturationFlags, SensorId, SensorKind, StampedCommand, State, StateFlags, Timestamp,
+    TrafficServiceStatus, Vec3, Wrench,
+};
+
+/// Çözme hatası.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DecodeError {
+    /// Veri beklenenden önce bitti.
+    Truncated,
+    /// Bilinmeyen enum etiketi.
+    BadTag(u8),
+    /// Bir sayaç izin verilen kapasiteyi aşıyor.
+    TooMany,
+    /// Yük çözüldükten sonra bayt arttı: şema uyuşmazlığı.
+    TrailingBytes,
+    /// Başlık sihirli baytları veya şema sürümü uyuşmuyor.
+    BadHeader,
+}
+
+/// Sabit arabelleğe yazan, panik etmeyen yazıcı. Arabellek yetmezse
+/// [`Writer::overflowed`] işaretlenir ve sonraki yazmalar yok sayılır.
+pub struct Writer<'a> {
+    buf: &'a mut [u8],
+    pos: usize,
+    overflow: bool,
+}
+
+impl<'a> Writer<'a> {
+    /// Yeni yazıcı.
+    pub fn new(buf: &'a mut [u8]) -> Self {
+        Self {
+            buf,
+            pos: 0,
+            overflow: false,
+        }
+    }
+
+    /// Ham bayt yazar.
+    pub fn bytes(&mut self, b: &[u8]) {
+        if self.overflow {
+            return;
+        }
+        match self.buf.get_mut(self.pos..self.pos + b.len()) {
+            Some(dst) => {
+                dst.copy_from_slice(b);
+                self.pos += b.len();
+            }
+            None => self.overflow = true,
+        }
+    }
+
+    /// Yazılan bayt sayısı.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.pos
+    }
+
+    /// Hiç yazılmadı mı.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.pos == 0
+    }
+
+    /// Arabellek taştı mı.
+    #[must_use]
+    pub const fn overflowed(&self) -> bool {
+        self.overflow
+    }
+}
+
+/// Dilimden okuyan okuyucu.
+pub struct Reader<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    /// Yeni okuyucu.
+    #[must_use]
+    pub const fn new(buf: &'a [u8]) -> Self {
+        Self { buf, pos: 0 }
+    }
+
+    /// `n` bayt okur.
+    ///
+    /// # Errors
+    ///
+    /// Yeterli veri yoksa [`DecodeError::Truncated`].
+    pub fn bytes(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
+        let b = self
+            .buf
+            .get(self.pos..self.pos + n)
+            .ok_or(DecodeError::Truncated)?;
+        self.pos += n;
+        Ok(b)
+    }
+
+    /// Okunmamış bayt kaldıysa hata verir.
+    ///
+    /// # Errors
+    ///
+    /// Bayt kaldıysa [`DecodeError::TrailingBytes`].
+    pub const fn finish(&self) -> Result<(), DecodeError> {
+        if self.pos == self.buf.len() {
+            Ok(())
+        } else {
+            Err(DecodeError::TrailingBytes)
+        }
+    }
+}
+
+/// Log şemasına kodlanabilen tip.
+pub trait Wire: Sized {
+    /// Kodlar.
+    fn put(&self, w: &mut Writer<'_>);
+    /// Çözer.
+    ///
+    /// # Errors
+    ///
+    /// Bozuk veya şemayla uyuşmayan veri.
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError>;
+}
+
+macro_rules! wire_int {
+    ($($t:ty),*) => {$(
+        impl Wire for $t {
+            fn put(&self, w: &mut Writer<'_>) {
+                w.bytes(&self.to_le_bytes());
+            }
+            fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+                let mut a = [0u8; size_of::<$t>()];
+                a.copy_from_slice(r.bytes(size_of::<$t>())?);
+                Ok(<$t>::from_le_bytes(a))
+            }
+        }
+    )*};
+}
+wire_int!(u8, u16, u32, u64, i16, i32, i64);
+
+impl Wire for f32 {
+    fn put(&self, w: &mut Writer<'_>) {
+        self.to_bits().put(w);
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        u32::get(r).map(f32::from_bits)
+    }
+}
+
+impl Wire for bool {
+    fn put(&self, w: &mut Writer<'_>) {
+        u8::from(*self).put(w);
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        match u8::get(r)? {
+            0 => Ok(false),
+            1 => Ok(true),
+            t => Err(DecodeError::BadTag(t)),
+        }
+    }
+}
+
+impl<T: Wire> Wire for Option<T> {
+    fn put(&self, w: &mut Writer<'_>) {
+        match self {
+            None => 0u8.put(w),
+            Some(v) => {
+                1u8.put(w);
+                v.put(w);
+            }
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        match u8::get(r)? {
+            0 => Ok(None),
+            1 => T::get(r).map(Some),
+            t => Err(DecodeError::BadTag(t)),
+        }
+    }
+}
+
+impl<T: Wire + Copy + Default, const N: usize> Wire for [T; N] {
+    fn put(&self, w: &mut Writer<'_>) {
+        for v in self {
+            v.put(w);
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let mut a = [T::default(); N];
+        for v in &mut a {
+            *v = T::get(r)?;
+        }
+        Ok(a)
+    }
+}
+
+impl Wire for Timestamp {
+    fn put(&self, w: &mut Writer<'_>) {
+        self.as_micros().put(w);
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        u64::get(r).map(Timestamp::from_micros)
+    }
+}
+
+impl Wire for Duration {
+    fn put(&self, w: &mut Writer<'_>) {
+        self.as_micros().put(w);
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        i64::get(r).map(Duration::from_micros)
+    }
+}
+
+impl Wire for SensorId {
+    fn put(&self, w: &mut Writer<'_>) {
+        self.0.put(w);
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        u8::get(r).map(SensorId)
+    }
+}
+
+impl Wire for ParamId {
+    fn put(&self, w: &mut Writer<'_>) {
+        w.bytes(self.as_bytes());
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        <[u8; 16]>::get(r).map(ParamId::from_bytes)
+    }
+}
+
+/// Alanları sırayla kodlanan yapılar. Alan sırası şemadır.
+macro_rules! wire_struct {
+    ($t:ident { $($f:ident),* $(,)? }) => {
+        impl Wire for $t {
+            fn put(&self, w: &mut Writer<'_>) {
+                $( self.$f.put(w); )*
+            }
+            fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+                Ok(Self { $( $f: Wire::get(r)?, )* })
+            }
+        }
+    };
+}
+
+/// Veri taşımayan enum'lar: varyant başına sabit bir `u8` etiketi.
+macro_rules! wire_enum {
+    ($t:ident { $($v:ident = $n:literal),* $(,)? }) => {
+        impl Wire for $t {
+            fn put(&self, w: &mut Writer<'_>) {
+                let tag: u8 = match self { $( $t::$v => $n, )* };
+                tag.put(w);
+            }
+            fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+                match u8::get(r)? {
+                    $( $n => Ok($t::$v), )*
+                    t => Err(DecodeError::BadTag(t)),
+                }
+            }
+        }
+    };
+}
+
+wire_struct!(Vec3 { x, y, z });
+wire_struct!(Quat { w, x, y, z });
+wire_struct!(ImuSample {
+    t,
+    id,
+    gyro_rps,
+    accel_mps2,
+    temp_c
+});
+wire_struct!(MagSample { t, id, field_gauss });
+wire_struct!(BaroSample {
+    t,
+    id,
+    pressure_pa,
+    temp_c
+});
+wire_struct!(GnssFix {
+    t,
+    id,
+    fix_type,
+    lat_1e7,
+    lon_1e7,
+    alt_mm,
+    vel_ned_mps,
+    h_acc_m,
+    v_acc_m,
+    s_acc_mps,
+    satellites,
+    utc_us
+});
+wire_struct!(AirspeedSample {
+    t,
+    id,
+    diff_pressure_pa,
+    temp_c
+});
+wire_struct!(RangeSample {
+    t,
+    id,
+    distance_m,
+    quality,
+    direction_body
+});
+wire_struct!(LinkQuality {
+    rssi_dbm,
+    lq_percent,
+    failsafe,
+    lost_frames
+});
+wire_struct!(RcInput {
+    t,
+    channels,
+    channel_count,
+    link
+});
+wire_struct!(StampedCommand { t, source, command });
+wire_struct!(ParamUpdate { t, id, value });
+wire_struct!(DofSpec {
+    translational,
+    rotational,
+    holonomic,
+    domain
+});
+wire_struct!(Wrench { force_n, torque_nm });
+wire_struct!(SaturationFlags {
+    roll,
+    pitch,
+    yaw,
+    thrust_upper,
+    thrust_lower
+});
+wire_struct!(ActuatorSet {
+    motors,
+    servos,
+    motor_count,
+    servo_count,
+    saturation
+});
+wire_struct!(StateFlags {
+    attitude_valid,
+    horizontal_velocity_valid,
+    horizontal_position_valid,
+    vertical_valid,
+    heading_valid,
+    initialized
+});
+wire_struct!(State {
+    t,
+    pos_ned_m,
+    vel_ned_mps,
+    att,
+    gyro_rps,
+    gyro_bias_rps,
+    accel_bias_mps2,
+    wind_ned_mps,
+    origin_lat_1e7,
+    origin_lon_1e7,
+    origin_alt_mm,
+    flags
+});
+wire_struct!(ComplianceVerdict {
+    t,
+    geofence,
+    remote_id,
+    traffic_service,
+    max_speed_mps,
+    max_alt_m
+});
+wire_struct!(Outputs {
+    actuators,
+    state,
+    mode,
+    control_mode,
+    demanded_wrench,
+    compliance,
+    events,
+    step_duration
+});
+
+wire_enum!(GnssFixType {
+    NoFix = 0,
+    Fix2d = 1,
+    Fix3d = 2,
+    Dgps = 3,
+    RtkFloat = 4,
+    RtkFixed = 5,
+});
+wire_enum!(CommandSource {
+    Rc = 0,
+    GroundStation = 1,
+    Onboard = 2,
+    Compliance = 3,
+    Failsafe = 4,
+});
+wire_enum!(ControlMode {
+    Passthrough = 0,
+    RateControl = 1,
+    AttitudeControl = 2,
+    VelocityControl = 3,
+    PositionControl = 4,
+});
+wire_enum!(FlightMode {
+    Disarmed = 0,
+    Manual = 1,
+    Stabilize = 2,
+    AltHold = 3,
+    PositionHold = 4,
+    Mission = 5,
+    ReturnToLaunch = 6,
+    Land = 7,
+    SafetyOverride = 8,
+});
+wire_enum!(SensorKind {
+    Imu = 0,
+    Mag = 1,
+    Baro = 2,
+    Gnss = 3,
+    Airspeed = 4,
+    Range = 5,
+});
+wire_enum!(RejectReason {
+    EstimatorNotReady = 0,
+    ModeUnsupportedForVehicle = 1,
+    MissingSensorForMode = 2,
+    ComplianceDenied = 3,
+    FailsafeActive = 4,
+    AlreadyInState = 5,
+    UnauthorizedSource = 6,
+    ConfirmationRequired = 7,
+    OutOfRange = 8,
+    TypeMismatch = 9,
+    ClockFault = 10,
+});
+wire_enum!(Domain {
+    Air = 0,
+    Ground = 1,
+    Surface = 2,
+    Underwater = 3,
+});
+wire_enum!(RemoteIdStatus {
+    NotRequired = 0,
+    Pending = 1,
+    Broadcasting = 2,
+    Failed = 3,
+});
+wire_enum!(TrafficServiceStatus {
+    NotRequired = 0,
+    Disconnected = 1,
+    Connected = 2,
+    Degraded = 3,
+});
+
+impl Wire for ParamValue {
+    fn put(&self, w: &mut Writer<'_>) {
+        match self {
+            Self::Bool(v) => {
+                0u8.put(w);
+                v.put(w);
+            }
+            Self::I32(v) => {
+                1u8.put(w);
+                v.put(w);
+            }
+            Self::F32(v) => {
+                2u8.put(w);
+                v.put(w);
+            }
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(match u8::get(r)? {
+            0 => Self::Bool(Wire::get(r)?),
+            1 => Self::I32(Wire::get(r)?),
+            2 => Self::F32(Wire::get(r)?),
+            t => return Err(DecodeError::BadTag(t)),
+        })
+    }
+}
+
+impl Wire for Command {
+    fn put(&self, w: &mut Writer<'_>) {
+        match self {
+            Self::Arm => 0u8.put(w),
+            Self::Disarm => 1u8.put(w),
+            Self::SetMode(m) => {
+                2u8.put(w);
+                m.put(w);
+            }
+            Self::Takeoff { alt_m } => {
+                3u8.put(w);
+                alt_m.put(w);
+            }
+            Self::Land => 4u8.put(w),
+            Self::ReturnToLaunch => 5u8.put(w),
+            Self::MissionStart { from_item } => {
+                6u8.put(w);
+                from_item.put(w);
+            }
+            Self::MissionPause => 7u8.put(w),
+            Self::EmergencyStop { confirm } => {
+                8u8.put(w);
+                confirm.put(w);
+            }
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(match u8::get(r)? {
+            0 => Self::Arm,
+            1 => Self::Disarm,
+            2 => Self::SetMode(Wire::get(r)?),
+            3 => Self::Takeoff {
+                alt_m: Wire::get(r)?,
+            },
+            4 => Self::Land,
+            5 => Self::ReturnToLaunch,
+            6 => Self::MissionStart {
+                from_item: Wire::get(r)?,
+            },
+            7 => Self::MissionPause,
+            8 => Self::EmergencyStop {
+                confirm: Wire::get(r)?,
+            },
+            t => return Err(DecodeError::BadTag(t)),
+        })
+    }
+}
+
+impl Wire for GeofenceVerdict {
+    fn put(&self, w: &mut Writer<'_>) {
+        match self {
+            Self::Unknown => 0u8.put(w),
+            Self::Inside => 1u8.put(w),
+            Self::Approaching { margin_m, zone } => {
+                2u8.put(w);
+                margin_m.put(w);
+                zone.put(w);
+            }
+            Self::Outside { zone } => {
+                3u8.put(w);
+                zone.put(w);
+            }
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(match u8::get(r)? {
+            0 => Self::Unknown,
+            1 => Self::Inside,
+            2 => Self::Approaching {
+                margin_m: Wire::get(r)?,
+                zone: Wire::get(r)?,
+            },
+            3 => Self::Outside {
+                zone: Wire::get(r)?,
+            },
+            t => return Err(DecodeError::BadTag(t)),
+        })
+    }
+}
+
+impl Wire for Event {
+    fn put(&self, w: &mut Writer<'_>) {
+        match self {
+            Self::ModeChanged { from, to } => {
+                0u8.put(w);
+                from.put(w);
+                to.put(w);
+            }
+            Self::ArmRejected { reason } => {
+                1u8.put(w);
+                reason.put(w);
+            }
+            Self::CommandRejected { reason } => {
+                2u8.put(w);
+                reason.put(w);
+            }
+            Self::SensorRejected { id, kind } => {
+                3u8.put(w);
+                id.put(w);
+                kind.put(w);
+            }
+            Self::SensorTimeout { id, kind } => {
+                4u8.put(w);
+                id.put(w);
+                kind.put(w);
+            }
+            Self::GeofenceBreach { zone } => {
+                5u8.put(w);
+                zone.put(w);
+            }
+            Self::EstimatorDiverged => 6u8.put(w),
+            Self::ActuatorSaturated => 7u8.put(w),
+            Self::LoopOverrun { overrun_us } => {
+                8u8.put(w);
+                overrun_us.put(w);
+            }
+            Self::ParamRejected { id } => {
+                9u8.put(w);
+                id.put(w);
+            }
+            Self::TimeRegression { by_us } => {
+                10u8.put(w);
+                by_us.put(w);
+            }
+            Self::RcLost => 11u8.put(w),
+            Self::RcRestored => 12u8.put(w),
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(match u8::get(r)? {
+            0 => Self::ModeChanged {
+                from: Wire::get(r)?,
+                to: Wire::get(r)?,
+            },
+            1 => Self::ArmRejected {
+                reason: Wire::get(r)?,
+            },
+            2 => Self::CommandRejected {
+                reason: Wire::get(r)?,
+            },
+            3 => Self::SensorRejected {
+                id: Wire::get(r)?,
+                kind: Wire::get(r)?,
+            },
+            4 => Self::SensorTimeout {
+                id: Wire::get(r)?,
+                kind: Wire::get(r)?,
+            },
+            5 => Self::GeofenceBreach {
+                zone: Wire::get(r)?,
+            },
+            6 => Self::EstimatorDiverged,
+            7 => Self::ActuatorSaturated,
+            8 => Self::LoopOverrun {
+                overrun_us: Wire::get(r)?,
+            },
+            9 => Self::ParamRejected { id: Wire::get(r)? },
+            10 => Self::TimeRegression {
+                by_us: Wire::get(r)?,
+            },
+            11 => Self::RcLost,
+            12 => Self::RcRestored,
+            t => return Err(DecodeError::BadTag(t)),
+        })
+    }
+}
+
+impl Wire for EventQueue {
+    fn put(&self, w: &mut Writer<'_>) {
+        // Uzunluk MAX_EVENTS_PER_STEP ile sınırlı; u8'e sığar.
+        u8::try_from(self.len()).unwrap_or(u8::MAX).put(w);
+        for (t, e) in self.iter() {
+            t.put(w);
+            e.put(w);
+        }
+        self.dropped().put(w);
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let n = usize::from(u8::get(r)?);
+        if n > MAX_EVENTS_PER_STEP {
+            return Err(DecodeError::TooMany);
+        }
+        let mut q = Self::new();
+        for _ in 0..n {
+            let t = Timestamp::get(r)?;
+            q.push(t, Event::get(r)?);
+        }
+        q.add_dropped(u16::get(r)?);
+        Ok(q)
+    }
+}

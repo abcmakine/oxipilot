@@ -230,6 +230,14 @@ impl EventQueue {
         self.dropped
     }
 
+    /// Taşma sayacına `n` ekler.
+    ///
+    /// Log çözücünün kaydedilmiş bir kuyruğu birebir yeniden kurması içindir;
+    /// çekirdek taşmayı yalnızca [`push`](Self::push) üzerinden sayar.
+    pub fn add_dropped(&mut self, n: u16) {
+        self.dropped = self.dropped.saturating_add(n);
+    }
+
     /// Olaylar üzerinde sırayla yineler.
     pub fn iter(&self) -> impl Iterator<Item = (Timestamp, Event)> + '_ {
         self.items[..self.len].iter().filter_map(|e| *e)

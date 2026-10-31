@@ -17,7 +17,7 @@ Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ter
 | A3 | HAL trait yüzeyi | **bitti** | `oxi-hal`: 8 grup, zorunlu ~25 fonksiyon; embedded-hal/io yeniden kullanıldı (ADR-0010); mock'lar; 15 test |
 | A4 | Statik mesaj bus | **bitti** | `oxi-bus`: konu = struct alanı, halka arabellek, abone başına imleç, kayıp sayacı; 10 test; firmware'e bağlı |
 | A5 | `sim/physics` + `sim/runner` | **bitti** | 6DOF fizik, X-quad modeli, IMU/baro/GNSS/mag modelleri, lockstep koşucu (~1800x gerçek zaman); 31 test |
-| A6 | Girdi-tam log şeması + `logdec` + `replay` | sırada | ADR-0006: `Inputs`'un tamamı loglanır |
+| A6 | Girdi-tam log şeması + `logdec` + `replay` | **bitti** (`logdec` ertelendi) | `oxi-log`: elle yazılmış ikili şema, CRC'li çerçeve, bozuk bölümden kurtarma; `sim-runner --log`; `replay` (tolerans bantlı karşılaştırma); 15 test |
 | A7 | Senaryo formatı + koşucu + arıza enjeksiyonu | bekliyor | TOML senaryolar, Rust bilmeden katkı |
 | A8 | Kart tanımı + `mcu/stm32f405.toml` + `boardlint` | bekliyor | ADR-0008 üç seviyeli doğrulama |
 | A9 | Sürücü manifesti + `build.rs` enum üretici | bekliyor | ADR-0007 enum dispatch |
@@ -93,6 +93,29 @@ ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
 - SIH: fizik `no_std` ve thumbv7em'de derleniyor, ama henüz MCU üzerinde
   koşturulmadı (gerçek kart gerektirir).
 
+## A6 notları
+
+- Kodlama elle yazılmıştır (proje sahibi kararı, 2026-10-31): dış bağımlılık
+  yok. Little-endian, `f32` bit deseniyle (NaN dahil birebir). Enum etiketleri
+  şemanın parçasıdır; kodlayıcıdaki `match`'ler joker kolsuzdur, yani
+  `core-types`'a eklenen her varyant log şeması güncellenmeden derlenmez.
+- Çerçeve: `A5 4C | tür | uzunluk u16 | yük | CRC-32`. Bozuk çerçeve atlanır,
+  sonraki senkron aranır, atlanan bayt raporlanır. Kayıtlar: başlık (şema
+  sürümü, döngü frekansı, RNG tohumu, DofSpec), adım (`t` + `Inputs`),
+  `Outputs` (seyreltilebilir; yalnızca karşılaştırma için).
+- Kodlama `no_std` ve tahsissizdir; adımı vektörlere çözmek (`LoggedStep`)
+  `alloc` özelliği arkasındadır, firmware açmaz.
+- `replay DOSYA [--tol X]`: çıkış 0 aynı, 1 fark, 2 bozuk/okunamaz.
+  `step_duration` karşılaştırılmaz (platform ölçümü, deterministik değil).
+  SITL→replay uçtan uca testi `cargo test` içinde koşar; ayrı CI kapısı
+  gerekmedi.
+- **Bant genişliği:** SITL'de adım başına ~330 B (çoğu `Outputs`), 1 kHz'de
+  ~330 KB/s. Tier 0 için fazla: Faz 1'de `Outputs` seyreltilecek ve şema v2'de
+  delta/değişken uzunluklu kodlama değerlendirilecek.
+- **`logdec` ertelendi:** Apache-2.0 ve GPL `core-types` şemasını okuyamaz
+  (ADR-0004). GPL'e geçirmek veya şemayı ayırmak proje sahibinin kararı.
+- `EventQueue::add_dropped` eklendi: çözücü taşma sayacını birebir kurabilsin.
+
 ## A10 notları
 
 - Kapıların mantığı `tools/ci/kapilar.sh` içindedir; GitHub Actions yalnızca
@@ -136,6 +159,7 @@ Bunlar şimdi karara bağlanmaz, ölçümle kapanır:
 2. **Tier 0 sürücü paketi kaç sürücü taşıyabilir?** Boyut kapısı ölçtükçe
    netleşir (ADR-0007).
 3. **İHATTYS protokolü** yayımlanmadı; adaptör sınırı çizildi, içi boş.
+4. **`logdec` lisansı:** GPL'e mi geçecek, şema mı ayrılacak (A6 notları).
 
 ## Karara bağlananlar
 

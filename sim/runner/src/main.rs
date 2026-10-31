@@ -2,19 +2,26 @@
 //! SITL koşucusu komut satırı aracı.
 //!
 //! ```text
-//! sim-runner [--duration S] [--seed N] [--alt M]
+//! sim-runner [--duration S] [--seed N] [--alt M] [--log DOSYA]
 //! ```
 //!
 //! Senaryo dosyaları (TOML) A7 paketinde gelecek; şimdilik başlangıç
-//! yüksekliği, süre ve tohum komut satırından verilir.
+//! yüksekliği, süre ve tohum komut satırından verilir. `--log` girdi-tam logu
+//! yazar; `replay DOSYA` onu çekirdekte yeniden koşturur.
 
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
 use sim_runner::{Sim, SimConfig};
 
-fn parse() -> Result<SimConfig, String> {
+const KULLANIM: &str = "kullanım: sim-runner [--duration S] [--seed N] [--alt M] [--log DOSYA]";
+
+fn parse() -> Result<(SimConfig, Option<PathBuf>), String> {
     let mut cfg = SimConfig::default();
+    let mut log = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().ok_or_else(|| format!("{a} için değer eksik"));
@@ -24,26 +31,37 @@ fn parse() -> Result<SimConfig, String> {
             }
             "--seed" => cfg.seed = val()?.parse().map_err(|e| format!("--seed: {e}"))?,
             "--alt" => cfg.initial_alt_m = val()?.parse().map_err(|e| format!("--alt: {e}"))?,
-            "-h" | "--help" => {
-                return Err("kullanım: sim-runner [--duration S] [--seed N] [--alt M]".into());
-            }
-            _ => return Err(format!("bilinmeyen argüman: {a}")),
+            "--log" => log = Some(PathBuf::from(val()?)),
+            "-h" | "--help" => return Err(KULLANIM.into()),
+            _ => return Err(format!("bilinmeyen argüman: {a}\n{KULLANIM}")),
         }
     }
-    Ok(cfg)
+    Ok((cfg, log))
 }
 
 fn main() -> ExitCode {
-    let cfg = match parse() {
+    let (cfg, log) = match parse() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::FAILURE;
         }
     };
+    let mut sim = Sim::new(cfg);
+    if let Some(p) = &log {
+        let opened = File::create(p).and_then(|f| sim.set_log(Box::new(BufWriter::new(f))));
+        if let Err(e) = opened {
+            eprintln!("{}: {e}", p.display());
+            return ExitCode::FAILURE;
+        }
+    }
     let wall = Instant::now();
-    let s = Sim::new(cfg).run();
+    let s = sim.run();
     let wall_s = wall.elapsed().as_secs_f32();
+    if let Err(e) = sim.finish_log() {
+        eprintln!("log yazılamadı: {e}");
+        return ExitCode::FAILURE;
+    }
 
     println!(
         "simüle edilen süre : {:.3} s ({} adım)",

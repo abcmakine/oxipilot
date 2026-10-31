@@ -13,3 +13,10 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+core-types.workspace = true
+
+[features]
+default = []
+# Adım kayıtlarını sahiplenilmiş vektörlere çözmek için (host araçları).
+# Firmware yalnızca yazar ve bu özelliği açmaz.
+alloc = []

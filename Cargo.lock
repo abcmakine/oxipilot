@@ -106,6 +106,9 @@ dependencies = [
 [[package]]
 name = "oxi-log"
 version = "0.0.1"
+dependencies = [
+ "core-types",
+]
 
 [[package]]
 name = "oxi-params"
@@ -144,6 +147,12 @@ dependencies = [
 [[package]]
 name = "replay"
 version = "0.0.1"
+dependencies = [
+ "core-autopilot",
+ "core-types",
+ "oxi-log",
+ "sim-runner",
+]
 
 [[package]]
 name = "serde"
@@ -188,6 +197,7 @@ version = "0.0.1"
 dependencies = [
  "core-autopilot",
  "core-types",
+ "oxi-log",
  "sim-physics",
  "sim-sensors",
  "sim-vehicles",

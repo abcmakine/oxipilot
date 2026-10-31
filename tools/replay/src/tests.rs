@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Replay testleri: SITL logu uçtan uca, kurcalanmış ve bozuk loglar.
+
+use super::*;
+use core_types::{Command, CommandSource, DofSpec, FlightMode, Inputs, StampedCommand};
+use std::cell::RefCell;
+use std::io::{self, Write};
+use std::rc::Rc;
+
+/// `Sim::set_log`'a verilip sonra okunabilen paylaşımlı arabellek.
+#[derive(Clone, Default)]
+struct Paylasimli(Rc<RefCell<Vec<u8>>>);
+
+impl Write for Paylasimli {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn sitl_logu(sure_s: f32, seed: u64) -> Vec<u8> {
+    let buf = Paylasimli::default();
+    let mut sim = sim_runner::Sim::new(sim_runner::SimConfig {
+        duration_s: sure_s,
+        initial_alt_m: 10.0,
+        seed,
+        ..sim_runner::SimConfig::default()
+    });
+    sim.set_log(Box::new(buf.clone())).unwrap();
+    let _ = sim.run();
+    sim.finish_log().unwrap();
+    buf.0.take()
+}
+
+const BASLIK: LogHeader = LogHeader {
+    loop_rate_hz: 1000.0,
+    rng_seed: 7,
+    dof: DofSpec::multirotor(),
+};
+
+/// Elle log kurar: başlık + her adım için (adım, gerçek çıktı) kaydı.
+/// `boz` bir adımın logdaki çıktısını değiştirmek içindir.
+fn elle_log(adimlar: &[(u64, &[StampedCommand])], boz: impl Fn(usize, &mut Outputs)) -> Vec<u8> {
+    let mut log = Vec::new();
+    let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
+    let n = oxi_log::write_header(&BASLIK, &mut buf).unwrap();
+    log.extend_from_slice(&buf[..n]);
+    let mut ap = Autopilot::new(Config {
+        loop_rate_hz: BASLIK.loop_rate_hz,
+        dof: BASLIK.dof,
+        rng_seed: BASLIK.rng_seed,
+    });
+    for (i, (us, cmds)) in adimlar.iter().enumerate() {
+        let t = Timestamp::from_micros(*us);
+        let inp = Inputs {
+            commands: cmds,
+            ..Inputs::empty()
+        };
+        let mut out = ap.step(t, &inp);
+        boz(i, &mut out);
+        let n = oxi_log::write_step(t, &inp, &mut buf).unwrap();
+        log.extend_from_slice(&buf[..n]);
+        let n = oxi_log::write_outputs(&out, &mut buf).unwrap();
+        log.extend_from_slice(&buf[..n]);
+    }
+    log
+}
+
+fn arm() -> [StampedCommand; 1] {
+    [StampedCommand {
+        t: Timestamp::ZERO,
+        source: CommandSource::GroundStation,
+        command: Command::Arm,
+    }]
+}
+
+#[test]
+fn sitl_logu_birebir_yeniden_kosar() {
+    let log = sitl_logu(2.0, 3);
+    let r = replay(&log, DEFAULT_TOL).unwrap();
+    assert_eq!(r.steps, 2000);
+    assert_eq!(r.compared, 2000);
+    assert!(r.is_clean(), "{r:#?}");
+    assert_eq!(r.header.rng_seed, 3);
+}
+
+#[test]
+fn kurcalanmis_cikti_yakalanir() {
+    let a = arm();
+    let adimlar: Vec<(u64, &[StampedCommand])> = (0..10).map(|i| (i * 1000, &a[..])).collect();
+    let log = elle_log(&adimlar, |i, o| {
+        if i == 6 {
+            o.mode = FlightMode::Stabilize;
+            o.actuators.motors[0] = 0.3;
+        }
+    });
+    let r = replay(&log, DEFAULT_TOL).unwrap();
+    assert_eq!(r.compared, 10);
+    assert_eq!(r.mismatch_count, 2);
+    let alanlar: Vec<_> = r.mismatches.iter().map(|m| (m.step, m.field)).collect();
+    assert!(alanlar.contains(&(6, "mode")));
+    assert!(alanlar.contains(&(6, "actuators.motors")));
+    assert!(!r.is_clean());
+}
+
+#[test]
+fn tolerans_icindeki_fark_kabul_edilir() {
+    let log = elle_log(&[(0, &[]), (1000, &[])], |_, o| {
+        o.state.pos_ned_m.x += 1e-6;
+    });
+    assert!(replay(&log, DEFAULT_TOL).unwrap().is_clean());
+    assert_eq!(replay(&log, 0.0).unwrap().mismatch_count, 2);
+}
+
+#[test]
+fn bozuk_log_raporlanir_geri_kalani_kosar() {
+    let mut log = sitl_logu(0.5, 1);
+    let orta = log.len() / 2;
+    log[orta] ^= 0xFF;
+    let r = replay(&log, DEFAULT_TOL).unwrap();
+    assert!(r.skipped_bytes > 0);
+    assert!(!r.is_clean());
+    // Tek bir bozuk çerçeve dışında her şey karşılaştırıldı.
+    assert!(r.compared >= 498, "{}", r.compared);
+    assert_eq!(r.mismatch_count, 0);
+}
+
+#[test]
+fn basliksiz_log_reddedilir() {
+    let log = elle_log(&[(0, &[])], |_, _| {});
+    let (ilk, _) = log.split_at(0);
+    assert_eq!(replay(ilk, DEFAULT_TOL), Err(ReplayError::NoHeader));
+    // Başlık çerçevesini kes: ilk geçerli kayıt adım olur.
+    let mut fr = Frames::new(&log);
+    let h = fr.next().unwrap();
+    let basliksiz = &log[h.payload.len() + oxi_log::FRAME_OVERHEAD..];
+    assert_eq!(replay(basliksiz, DEFAULT_TOL), Err(ReplayError::NoHeader));
+}

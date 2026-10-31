@@ -18,3 +18,4 @@ core-autopilot.workspace = true
 sim-physics.workspace = true
 sim-sensors.workspace = true
 sim-vehicles.workspace = true
+oxi-log.workspace = true

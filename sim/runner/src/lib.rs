@@ -13,6 +13,12 @@
 //!
 //! Şimdilik fizik ve kontrol aynı frekansta (1:1) koşar. Fizik alt adımları
 //! (ör. 4 kHz fizik / 1 kHz kontrol) gerektiğinde eklenecek.
+//!
+//! [`Sim::set_log`] verilirse her adımın girdisi ve çıktısı girdi-tam log
+//! şemasında (`oxi-log`, ADR-0006) yazılır; `replay` aracı bu logu çekirdekte
+//! yeniden koşturur.
+
+use std::io::{self, Write};
 
 use core_autopilot::{Autopilot, Config};
 use core_types::{
@@ -102,6 +108,30 @@ pub struct Sim {
     period_us: u64,
     k: u64,
     sample_counts: [u64; 4],
+    log: Option<LogSink>,
+}
+
+/// Log hedefi. İlk yazma hatasından sonra yazmayı bırakır ve hatayı
+/// [`Sim::finish_log`]'a saklar: simülasyon log yüzünden durmaz, ama hata
+/// sessizce kaybolmaz.
+struct LogSink {
+    w: Box<dyn Write>,
+    err: Option<io::Error>,
+}
+
+impl LogSink {
+    fn write(&mut self, enc: impl FnOnce(&mut [u8]) -> Result<usize, oxi_log::EncodeError>) {
+        if self.err.is_some() {
+            return;
+        }
+        let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
+        let r = enc(&mut buf)
+            .map_err(|e| io::Error::other(format!("log kodlama: {e:?}")))
+            .and_then(|n| self.w.write_all(&buf[..n]));
+        if let Err(e) = r {
+            self.err = Some(e);
+        }
+    }
 }
 
 impl Sim {
@@ -126,7 +156,46 @@ impl Sim {
             period_us: (1e6 / cfg.rate_hz) as u64,
             k: 0,
             sample_counts: [0; 4],
+            log: None,
             cfg,
+        }
+    }
+
+    /// Bundan sonraki adımları `w`'ye girdi-tam log olarak yazar. Başlık
+    /// hemen yazılır.
+    ///
+    /// # Errors
+    ///
+    /// Başlık yazılamazsa.
+    pub fn set_log(&mut self, w: Box<dyn Write>) -> io::Result<()> {
+        let c = self.ap.config();
+        let h = oxi_log::LogHeader {
+            loop_rate_hz: c.loop_rate_hz,
+            rng_seed: c.rng_seed,
+            dof: c.dof,
+        };
+        let mut sink = LogSink { w, err: None };
+        sink.write(|b| oxi_log::write_header(&h, b));
+        if let Some(e) = sink.err.take() {
+            return Err(e);
+        }
+        self.log = Some(sink);
+        Ok(())
+    }
+
+    /// Logu boşaltır ve kapatır; koşu sırasında oluşan ilk yazma hatasını
+    /// döner.
+    ///
+    /// # Errors
+    ///
+    /// Koşu sırasında veya boşaltırken oluşan yazma hatası.
+    pub fn finish_log(&mut self) -> io::Result<()> {
+        match self.log.take() {
+            None => Ok(()),
+            Some(mut s) => match s.err {
+                Some(e) => Err(e),
+                None => s.w.flush(),
+            },
         }
     }
 
@@ -178,7 +247,12 @@ impl Sim {
             ..Inputs::empty()
         };
 
-        let outputs = self.ap.step(Timestamp::from_micros(t_us), &inputs);
+        let t = Timestamp::from_micros(t_us);
+        let outputs = self.ap.step(t, &inputs);
+        if let Some(log) = &mut self.log {
+            log.write(|b| oxi_log::write_step(t, &inputs, b));
+            log.write(|b| oxi_log::write_outputs(&outputs, b));
+        }
 
         let m = &outputs.actuators.motors;
         let wrench = self
