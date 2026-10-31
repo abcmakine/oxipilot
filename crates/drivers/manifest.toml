@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Sürücü manifesti (ADR-0007, plan §6.6). build.rs bu dosyadan her sensör
+# türü için bir enum (`ImuDevice` ...), `create()` fabrikasını ve trait
+# impl'lerinin `match` bloklarını üretir. Enum elle yazılmaz.
+#
+# Alanlar:
+#   id        kararlı kimlik; küçük harf, rakam ve tire (`icm42688p`,
+#             `mock-imu`). Kart tanımındaki sensör `type` alanı buna bakar;
+#             değiştirmek kart dosyalarını bozar. Tüm türler arasında tekil.
+#   module    crate köküne göre modül yolu (`imu::mock`). Modül
+#             `pub struct Driver<B>` ve `Driver::new(...)` sunar:
+#               spi: Driver::new(bus, sensor)
+#               i2c: Driver::new(bus, addr, sensor)
+#   bus       "spi" | "i2c"
+#   tier      0 = varsayılan F405 paketi, 1 = geniş paket. `tier0`/`tier1`
+#             cargo özellikleri hangi tier'ların derleneceğini seçer.
+#   test_only true ise tier yok sayılır; sürücü yalnızca `cfg(test)` veya
+#             `mock` özelliğiyle derlenir (firmware'e girmez).
+
+[[imu]]
+id        = "mock-imu"
+module    = "imu::mock"
+bus       = "spi"
+test_only = true
