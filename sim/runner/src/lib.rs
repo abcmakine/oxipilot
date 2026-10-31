@@ -109,6 +109,7 @@ pub struct Sim {
     k: u64,
     sample_counts: [u64; 4],
     log: Option<LogSink>,
+    motor_override: Option<[f32; 4]>,
 }
 
 /// Log hedefi. İlk yazma hatasından sonra yazmayı bırakır ve hatayı
@@ -157,6 +158,7 @@ impl Sim {
             k: 0,
             sample_counts: [0; 4],
             log: None,
+            motor_override: None,
             cfg,
         }
     }
@@ -211,6 +213,22 @@ impl Sim {
         &self.quad
     }
 
+    /// Araç modeli (ör. testte motorları hover hızından başlatmak için).
+    pub fn vehicle_mut(&mut self) -> &mut QuadX {
+        &mut self.quad
+    }
+
+    /// Motor komutlarını çekirdekten bağımsız olarak sabitler (`None`:
+    /// çekirdeğin komutu geçerli).
+    ///
+    /// Kontrolcü yokken (Faz 0) kestirimciyi uçuşta doğrulamanın yolu budur:
+    /// "hover komutu ile sabit motor" senaryosu. Çekirdeğin girdisi ve çıktısı
+    /// değişmez, log ve replay etkilenmez; yalnızca araç modeline giden komut
+    /// değişir.
+    pub fn set_motor_override(&mut self, cmd: Option<[f32; 4]>) {
+        self.motor_override = cmd;
+    }
+
     /// Sensör takımı (arıza enjeksiyonu için değiştirilebilir).
     pub fn sensors_mut(&mut self) -> &mut SensorSuite {
         &mut self.sensors
@@ -255,9 +273,8 @@ impl Sim {
         }
 
         let m = &outputs.actuators.motors;
-        let wrench = self
-            .quad
-            .update([m[0], m[1], m[2], m[3]], &self.body, &env, dt);
+        let cmd = self.motor_override.unwrap_or([m[0], m[1], m[2], m[3]]);
+        let wrench = self.quad.update(cmd, &self.body, &env, dt);
         let info = sim_physics::step(&mut self.body, &self.quad.body_params(), &env, &wrench, dt);
 
         self.k += 1;
@@ -371,3 +388,5 @@ fn to_mag(r: MagReading) -> MagSample {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_estimator;

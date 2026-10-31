@@ -19,3 +19,6 @@ sim-physics.workspace = true
 sim-sensors.workspace = true
 sim-vehicles.workspace = true
 oxi-log.workspace = true
+
+[dev-dependencies]
+core-math.workspace = true

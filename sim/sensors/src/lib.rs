@@ -321,6 +321,12 @@ impl ImuModel {
         self.gyro_bias
     }
 
+    /// Gerçek ivmeölçer bias'ı (kestirimci doğrulaması için).
+    #[must_use]
+    pub const fn true_accel_bias(&self) -> V3 {
+        self.accel_bias
+    }
+
     /// Örnek üretir.
     #[allow(clippy::cast_precision_loss, reason = "µs farkı küçük")]
     pub fn sample(&mut self, t_us: u64, s: &BodyState, env: &Environment) -> Option<ImuReading> {

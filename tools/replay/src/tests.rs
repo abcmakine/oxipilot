@@ -22,10 +22,14 @@ impl Write for Paylasimli {
 }
 
 fn sitl_logu(sure_s: f32, seed: u64) -> Vec<u8> {
+    sitl_logu_irtifa(sure_s, seed, 10.0)
+}
+
+fn sitl_logu_irtifa(sure_s: f32, seed: u64, alt_m: f32) -> Vec<u8> {
     let buf = Paylasimli::default();
     let mut sim = sim_runner::Sim::new(sim_runner::SimConfig {
         duration_s: sure_s,
-        initial_alt_m: 10.0,
+        initial_alt_m: alt_m,
         seed,
         ..sim_runner::SimConfig::default()
     });
@@ -85,6 +89,28 @@ fn sitl_logu_birebir_yeniden_kosar() {
     assert_eq!(r.compared, 2000);
     assert!(r.is_clean(), "{r:#?}");
     assert_eq!(r.header.rng_seed, 3);
+}
+
+#[test]
+fn kestirimli_sitl_logu_toleranssiz_birebir_yeniden_kosar() {
+    // Yerde durağan: kestirimci başlar, GNSS/baro/manyetometre füzyonu koşar.
+    // Kestirim deterministik olduğundan replay bit düzeyinde aynı olmalı.
+    let mut sim = sim_runner::Sim::new(sim_runner::SimConfig {
+        duration_s: 3.0,
+        seed: 21,
+        ..sim_runner::SimConfig::default()
+    });
+    let mut hazir = 0u32;
+    let _ = sim.run_with(|r| hazir += u32::from(r.outputs.state.flags.supports_position_control()));
+    assert!(
+        hazir > 1000,
+        "kestirim koşunun çoğunda hazır olmalı: {hazir}"
+    );
+
+    let log = sitl_logu_irtifa(3.0, 21, 0.0);
+    let r = replay(&log, 0.0).unwrap();
+    assert_eq!(r.compared, 3000);
+    assert!(r.is_clean(), "{r:#?}");
 }
 
 #[test]
