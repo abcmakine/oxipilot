@@ -9,10 +9,10 @@
 #     bash tools/ci/kapilar.sh            # tüm kapılar
 #     bash tools/ci/kapilar.sh bagimlilik # yalnızca biri
 #
-# Kapılar: bicim, lint, test, nostd, bagimlilik, lisans, yasakli, boyut, senaryo
+# Kapılar: bicim, lint, test, nostd, bagimlilik, lisans, yasakli, boyut, senaryo,
+# boardlint
 #
-# Henüz olmayan kapılar (ilgili paketle gelecek): boardlint (A8), golden log
-# replay (A6).
+# Henüz olmayan kapılar (ilgili paketle gelecek): golden log replay (A6).
 
 set -uo pipefail
 
@@ -83,7 +83,7 @@ kapi_nostd() {
     # std'ye ve alloc'a erişim burada derleme hatasına döner.
     bolum "no_std ($HEDEF)"
     local args=()
-    for c in $(cekirdek_crateleri) oxi-bus oxi-hal oxi-drivers sim-physics sim-sensors sim-vehicles; do
+    for c in $(cekirdek_crateleri) oxi-bus oxi-hal oxi-drivers oxi-board sim-physics sim-sensors sim-vehicles; do
         args+=(-p "$c")
     done
     cargo check --target "$HEDEF" "${args[@]}" || hata "no_std derlemesi"
@@ -195,7 +195,20 @@ kapi_boyut() {
     ((ram <= RAM_BUTCE_B)) || hata "RAM bütçesi aşıldı: $ram > $RAM_BUTCE_B"
 }
 
-TUM_KAPILAR=(bicim lint test nostd bagimlilik lisans yasakli boyut senaryo)
+kapi_boardlint() {
+    # ADR-0008 seviye 1-2: depodaki TÜM kart tanımları her PR'da lint'lenir;
+    # bir MCU tablosu düzeltildiğinde bozulan eski kartlar burada görünür.
+    bolum "kart tanımları (boardlint)"
+    local kartlar=(boards/*.toml)
+    if [[ ! -e "${kartlar[0]}" ]]; then
+        hata "boards/ altında kart tanımı yok"
+        return
+    fi
+    cargo run --quiet --release -p boardlint -- --mcu-dir mcu "${kartlar[@]}" ||
+        hata "boardlint: kart tanımı reddedildi"
+}
+
+TUM_KAPILAR=(bicim lint test nostd bagimlilik lisans yasakli boyut senaryo boardlint)
 SECILEN=("$@")
 [[ ${#SECILEN[@]} -eq 0 ]] && SECILEN=("${TUM_KAPILAR[@]}")
 

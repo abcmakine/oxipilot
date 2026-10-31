@@ -5,6 +5,9 @@ version = 4
 [[package]]
 name = "boardlint"
 version = "0.0.1"
+dependencies = [
+ "oxi-board",
+]
 
 [[package]]
 name = "core-allocation"
@@ -105,6 +108,10 @@ version = "0.0.1"
 [[package]]
 name = "oxi-board"
 version = "0.0.1"
+dependencies = [
+ "serde",
+ "toml",
+]
 
 [[package]]
 name = "oxi-bus"

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Kasıtlı hata: PB8 pininde spi1_sck yok.
+[board]
+name = "Test"
+mcu = "stm32f405"
+uid = "test"
+
+[bus.spi1]
+sck = "PB8"
+miso = "PA6"
+mosi = "PA7"

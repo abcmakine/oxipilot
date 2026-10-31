@@ -12,4 +12,12 @@ authors.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Varsayılan kapalı: firmware yalnızca `no_std` değer tiplerini (pin, rotasyon,
+# protokol) görür. TOML ayrıştırma ve lint `std` arkasındadır (boardlint, test).
+default = []
+std = ["dep:serde", "serde/std", "dep:toml"]
+
 [dependencies]
+serde = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }

@@ -19,7 +19,7 @@ Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ter
 | A5 | `sim/physics` + `sim/runner` | **bitti** | 6DOF fizik, X-quad modeli, IMU/baro/GNSS/mag modelleri, lockstep koşucu (~1800x gerçek zaman); 31 test |
 | A6 | Girdi-tam log şeması + `logdec` + `replay` | **bitti** (`logdec` ertelendi) | `oxi-log`: elle yazılmış ikili şema, CRC'li çerçeve, bozuk bölümden kurtarma; `sim-runner --log`; `replay` (tolerans bantlı karşılaştırma); 15 test |
 | A7 | Senaryo formatı + koşucu + arıza enjeksiyonu | **bitti** | TOML senaryo şeması (`[scenario]`/`[[events]]`/`[[assert]]`), `sim-runner --scenario`, sensör kapatma/dropout/bozma, 4 regresyon senaryosu, `senaryo` CI kapısı; 13 test |
-| A8 | Kart tanımı + `mcu/stm32f405.toml` + `boardlint` | bekliyor | ADR-0008 üç seviyeli doğrulama |
+| A8 | Kart tanımı + `mcu/stm32f405.toml` + `boardlint` | **bitti** (MCU tablosu doğrulanmadı) | `oxi-board` şeması (`no_std` değer tipleri + `std` ayrıştırma/lint), ADR-0008 seviye 1-2, timer/DMA kısıt araması, `boards/ornek-f405.toml`, `boardlint` CI kapısı; 23 test |
 | A9 | Sürücü manifesti + `build.rs` enum üretici | **bitti** (gerçek sürücü yok) | `oxi-drivers`: `Imu` trait'i, `manifest.toml` → `ImuDevice` enum + `create()` + match blokları, `tier0`/`tier1` filtresi, bus işlem izi oynatıcısı (`TraceSpi`), mock IMU; 14 test; `nostd` kapısında |
 | A10 | CI kapıları | **kısmen** | `tools/ci/kapilar.sh` + GitHub Actions: biçim, clippy, test, no_std, bağımlılık yönü, lisans, yasaklı kalıplar, F405 boyutu. Boardlint/senaryo/golden kapıları A6–A8 ile gelecek |
 | A11 | `core-math` + InEKF (host'ta, SITL doğrulamalı) | bekliyor | Faz 0'ın son maddesi: altyapı bitmeden başlanmaz |
@@ -199,6 +199,39 @@ ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
 - Açık: kart rotasyonu sürücü katmanına (`sensor.rs` dokümanı) henüz
   bağlanmadı; baro/mag/GNSS türleri `gen.rs`'e birer `Kind` ekleyerek gelir.
   Faz 1: izi gerçek bus'tan kaydeden enstrümante `SpiDevice` sarmalayıcısı.
+
+## A8 notları
+
+- **Katman kararı:** `oxi-board` varsayılan olarak `no_std`, tahsissiz değer
+  tipleri sunar (`Pin`, `Rotation`, `MotorProtocol`, `DmaSlot`); firmware
+  seviye 3 açılış doğrulamasında bunları kullanacak. TOML şeması ve lint
+  `std` özelliği arkasındadır (`serde` + `toml`, ikisi de workspace'te
+  tanımlıydı): kart dosyası insan yazımıdır, hata mesajı adları geri
+  göstermeli, MCU'da TOML ayrıştırmak tahsis ister. Firmware'e giden derlenmiş
+  sabit tablo biçimi Faz 1 işidir. `oxi-board` no_std kapısına eklendi.
+- **Kaynak atama:** SPI rx/tx ve DShot çıkışlarının timer kanalı + DMA akışı
+  seçimi küçük bir kısıt aramasıdır (akış ve timer kanalı tek sahipli; bir
+  timer'ın kanalları aynı protokolü paylaşır). Arama deterministik; `-v` ile
+  bulunan atama yazılır. Çözüm yoksa çözümsüz en kısa önek bulunur ve son
+  isteğin her seçeneği için kaynağı tutan istek gösterilir.
+- **Çıkış kodu:** 0 geçti (uyarı olabilir), 1 kart reddedildi (TOML/şema
+  hatası dahil), 2 kullanım hatası, okunamayan dosya, olmayan/bozuk MCU
+  tablosu. Bilinmeyen alan reddedilir (`deny_unknown_fields`).
+- **`mcu/stm32f405.toml` DOĞRULANMADI:** ST belgelerine (DS8626, RM0090) bu
+  pakette erişilemedi. Tablo yalnızca örnek kartın kullandığı 13 pin ve 10 DMA
+  isteğiyle sınırlı, tüm girdiler `verified = false`; boardlint bunu her
+  kartta uyarı olarak basar. Belgeyle satır satır karşılaştırıp
+  `verified = true` yapmak açık iştir; donanımda denenmeden önce şart.
+- **A9'a bağlı:** sensör `type` alanı şimdilik `lint::KNOWN_SENSOR_TYPES`
+  listesine karşı doğrulanır. A9 manifesti birleşince liste kaldırılıp
+  manifestteki `id` ile değiştirilecek (ADR-0008 seviye 1'in son maddesi).
+- **Kapsam dışı:** UART/I2C DMA'sı (kesmeyle sürülür varsayıldı), EXTI hattı
+  çakışması (aynı numaralı iki `int` pini), timer'ın başka işe (ör. LED,
+  PPM) ayrılması, ADC pinleri. Gerçek ihtiyaç doğunca eklenecek.
+- **Ortam notu:** worktree ana deponun içinde olduğunda (`.claude/worktrees`)
+  `crates/firmware` kendini kök `Cargo.toml` workspace'inde sanar ve boyut
+  kapısı derlenmez. Depo dışındaki kopyada ölçüldü: flash 4968 B / RAM 1136 B
+  (A10 ile aynı; firmware `oxi-board`'u kullanmıyor).
 
 ## Bana kapalı, proje sahibine ait paketler
 

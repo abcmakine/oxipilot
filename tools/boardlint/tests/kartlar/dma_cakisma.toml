@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Kasıtlı hata: iki DShot çıkışı tek DMA akışına muhtaç (deneme tablosu).
+[board]
+name = "Test"
+mcu = "deneme"
+uid = "test"
+
+[out.motor]
+pins = ["PA0", "PA1"]
+protocol = "dshot600"

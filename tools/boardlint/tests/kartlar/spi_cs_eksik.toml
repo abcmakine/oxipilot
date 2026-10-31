@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Kasıtlı hata: SPI sensörü cs olmadan, bilinmeyen sensör tipi.
+[board]
+name = "Test"
+mcu = "stm32f405"
+uid = "test"
+
+[bus.spi1]
+sck = "PA5"
+miso = "PA6"
+mosi = "PA7"
+[sensor.imu0]
+type = "mpu9999"
+bus = "spi1"

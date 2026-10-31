@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Kasıtlı hata: PB0 MCU tablosunda yok.
+[board]
+name = "Test"
+mcu = "stm32f405"
+uid = "test"
+
+[out.motor]
+pins = ["PB0"]
+protocol = "pwm"

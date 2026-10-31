@@ -13,3 +13,4 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+oxi-board = { workspace = true, features = ["std"] }
