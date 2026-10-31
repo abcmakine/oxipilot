@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Örnek F405 kartı — HAYALİ bir kart. Gerçek bir ürünün pin dizilimi değildir;
+# formatı ve boardlint'i sınamak için yazıldı (A8). Gerçek kartta test
+# edilmedi.
+
+[board]
+name = "Örnek F405 Geliştirme Kartı"
+mcu = "stm32f405"
+uid = "ornek-f405"
+
+[bus.spi1]
+sck = "PA5"
+miso = "PA6"
+mosi = "PA7"
+
+[bus.i2c1]
+scl = "PB8"
+sda = "PB9"
+
+[uart.usart1]
+tx = "PA9"
+rx = "PA10"
+default = "mavlink2"
+
+[sensor.imu0]
+type = "icm42688p"
+bus = "spi1"
+cs = "PA4"
+int = "PC4"
+rotation = "yaw90"
+
+[sensor.baro0]
+type = "bmp280"
+bus = "i2c1"
+addr = 0x76
+
+[out.motor]
+pins = ["PC6", "PC7", "PC8", "PC9"]
+protocol = "dshot600"

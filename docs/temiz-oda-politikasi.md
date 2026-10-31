@@ -32,6 +32,8 @@ Bu politika projeye katkı veren herkes tarafından okunur ve kabul edilir.
 | Tarih | Kişi | Okunan kaynak | Yazılan modül | Not |
 |---|---|---|---|---|
 | 2026-09-10 | (proje sahibi) | Betaflight unified target — yalnızca format yaklaşımı | `boards/` TOML şeması | Kod okunmadı, yalnızca konfigürasyonla kart tanımlama fikri referans alındı |
+| 2026-11-01 | Claude (A8) | ST DS8626 (alternate function mapping), ST RM0090 (DMA request mapping) — belgeler bu oturumda açılamadı, yazarın ST belgeleri bilgisinden | `mcu/stm32f405.toml` | Başka otopilot projesinin hedef/pin dosyası okunmadı. Tüm girdiler `verified = false`; belgeyle karşılaştırılmadan donanıma gitmez |
+| 2026-11-01 | Claude (A8) | Plan §5.3 ve §6.6 (proje içi) | `oxi-board`, `tools/boardlint`, `boards/ornek-f405.toml` | Örnek kart hayalidir; pin dizilimi gerçek bir ürününkinden alınmadı |
 
 ## Bağımlılık ekleme kuralı
 

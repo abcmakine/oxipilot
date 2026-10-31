@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# STM32F405 yetenek tablosu (ADR-0008, seviye 2 lint'i bu dosyaya bakar).
+#
+# KAYNAK: ST belgeleri — DS8626 (STM32F405xx/F407xx veri sayfası),
+# "Alternate function mapping" tablosu; RM0090 (STM32F405/415, 407/417, 427/437,
+# 429/439 referans kılavuzu), DMA1/DMA2 "request mapping" tabloları.
+# Başka bir otopilot projesinin (Betaflight, ArduPilot, PX4, INAV) hedef/pin
+# dosyalarından veri ALINMAZ (docs/temiz-oda-politikasi.md).
+#
+# DURUM (2026-11-01, A8): Bu oturumda ST belgelerine erişilemedi (st.com
+# zaman aşımı). Girdiler yazarın ST belgeleri bilgisinden yazıldı ve belgeyle
+# satır satır KARŞILAŞTIRILMADI; bu yüzden hepsi `verified = false`. boardlint
+# bunları kullanan kartı uyarıyla işaretler. Doğrulayan kişi DS8626/RM0090
+# sürümünü aşağıya yazar, girdiyi karşılaştırır ve `verified = true` yapar.
+#
+# KAPSAM: Bilinçli olarak dar — yalnızca boards/ornek-f405.toml'un kullandığı
+# pinler ve DMA istekleri. Her pinde yalnızca kartın kullandığı sinyaller ve
+# motor pinlerinde timer seçenekleri listelenir; pinin diğer alternate
+# function'ları eksiktir (tablo "pinde yok" demez, "tabloda yok" der).
+# Yeni pin gerektiren kart, önce bu tabloya belgeden doğrulanmış girdi ekler.
+#
+# Biçim:
+#   [pin.PXn]   af = { <periferik>_<sinyal> = <AF numarası> }; boş = yalnız GPIO
+#   [dma.<istek>] options = [ { dma, stream, channel } ]
+
+[mcu]
+name = "stm32f405"
+source = "ST DS8626 (alternate function mapping), ST RM0090 (DMA request mapping) — belge sürümü doğrulamada yazılacak"
+
+# --- SPI1 (IMU) ---
+
+[pin.PA4]
+af = {} # kartta GPIO chip-select
+verified = false
+
+[pin.PA5]
+af = { spi1_sck = 5 }
+verified = false
+
+[pin.PA6]
+af = { spi1_miso = 5 }
+verified = false
+
+[pin.PA7]
+af = { spi1_mosi = 5 }
+verified = false
+
+[pin.PC4]
+af = {} # kartta GPIO kesme girişi
+verified = false
+
+# --- I2C1 (barometre) ---
+
+[pin.PB8]
+af = { i2c1_scl = 4 }
+verified = false
+
+[pin.PB9]
+af = { i2c1_sda = 4 }
+verified = false
+
+# --- USART1 (telemetri) ---
+
+[pin.PA9]
+af = { usart1_tx = 7 }
+verified = false
+
+[pin.PA10]
+af = { usart1_rx = 7 }
+verified = false
+
+# --- Motor çıkışları: TIM3 (AF2) veya TIM8 (AF3) ---
+
+[pin.PC6]
+af = { tim3_ch1 = 2, tim8_ch1 = 3 }
+verified = false
+
+[pin.PC7]
+af = { tim3_ch2 = 2, tim8_ch2 = 3 }
+verified = false
+
+[pin.PC8]
+af = { tim3_ch3 = 2, tim8_ch3 = 3 }
+verified = false
+
+[pin.PC9]
+af = { tim3_ch4 = 2, tim8_ch4 = 3 }
+verified = false
+
+# --- DMA istekleri (RM0090) ---
+
+[dma.spi1_rx]
+options = [{ dma = 2, stream = 0, channel = 3 }, { dma = 2, stream = 2, channel = 3 }]
+verified = false
+
+[dma.spi1_tx]
+options = [{ dma = 2, stream = 3, channel = 3 }, { dma = 2, stream = 5, channel = 3 }]
+verified = false
+
+[dma.tim3_ch1]
+options = [{ dma = 1, stream = 4, channel = 5 }]
+verified = false
+
+[dma.tim3_ch2]
+options = [{ dma = 1, stream = 5, channel = 5 }]
+verified = false
+
+[dma.tim3_ch3]
+options = [{ dma = 1, stream = 7, channel = 5 }]
+verified = false
+
+[dma.tim3_ch4]
+options = [{ dma = 1, stream = 2, channel = 5 }]
+verified = false
+
+[dma.tim8_ch1]
+options = [{ dma = 2, stream = 2, channel = 0 }, { dma = 2, stream = 2, channel = 7 }]
+verified = false
+
+[dma.tim8_ch2]
+options = [{ dma = 2, stream = 2, channel = 0 }, { dma = 2, stream = 3, channel = 7 }]
+verified = false
+
+[dma.tim8_ch3]
+options = [{ dma = 2, stream = 2, channel = 0 }, { dma = 2, stream = 4, channel = 7 }]
+verified = false
+
+[dma.tim8_ch4]
+options = [{ dma = 2, stream = 7, channel = 7 }]
+verified = false

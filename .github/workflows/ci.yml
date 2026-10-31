@@ -52,3 +52,5 @@ jobs:
         run: bash tools/ci/kapilar.sh nostd
       - name: F405 boyut bütçesi
         run: bash tools/ci/kapilar.sh boyut
+      - name: Kart tanımları (boardlint)
+        run: bash tools/ci/kapilar.sh boardlint

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# Sentetik test tablosu: gerçek bir MCU değildir. İki timer kanalı aynı ve
+# tek DMA akışına bağlanabilir; iki DShot çıkışı birlikte atanamaz.
+[mcu]
+name = "deneme"
+source = "test verisi"
+
+[pin.PA0]
+af = { tim1_ch1 = 1 }
+verified = true
+
+[pin.PA1]
+af = { tim1_ch2 = 1 }
+verified = true
+
+[dma.tim1_ch1]
+options = [{ dma = 1, stream = 0, channel = 1 }]
+verified = true
+
+[dma.tim1_ch2]
+options = [{ dma = 1, stream = 0, channel = 2 }]
+verified = true
