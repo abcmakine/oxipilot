@@ -38,9 +38,12 @@ fn main() -> ! {
     // GEÇİCİ (Faz 1): Bu döngü timer kesmesine taşınacak ve zaman donanım
     // sayacından gelecek (ADR-0002). Şimdilik zaman yapay olarak ilerletilir;
     // aktüatörlere hiçbir şey yazılmaz. `black_box`, LTO'nun çekirdeği ölü kod
-    // diye silip boyut ölçümünü anlamsızlaştırmasını engeller.
+    // diye silip boyut ölçümünü anlamsızlaştırmasını engeller. Girdi de
+    // `black_box`'tan geçer: aksi hâlde derleyici boş dilimleri görüp
+    // kestirimcinin öngörü/düzeltme yollarını (A11) ölçümden düşürür.
     loop {
-        OUTPUTS.publish(ap.step(t, &Inputs::empty()));
+        let input = core::hint::black_box(Inputs::empty());
+        OUTPUTS.publish(ap.step(t, &input));
         core::hint::black_box(OUTPUTS.latest());
         t = t + dt;
     }

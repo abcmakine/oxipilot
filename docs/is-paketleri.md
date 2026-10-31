@@ -22,7 +22,7 @@ Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ter
 | A8 | Kart tanımı + `mcu/stm32f405.toml` + `boardlint` | **bitti** (MCU tablosu doğrulanmadı) | `oxi-board` şeması (`no_std` değer tipleri + `std` ayrıştırma/lint), ADR-0008 seviye 1-2, timer/DMA kısıt araması, `boards/ornek-f405.toml`, `boardlint` CI kapısı; 23 test |
 | A9 | Sürücü manifesti + `build.rs` enum üretici | **bitti** (gerçek sürücü yok) | `oxi-drivers`: `Imu` trait'i, `manifest.toml` → `ImuDevice` enum + `create()` + match blokları, `tier0`/`tier1` filtresi, bus işlem izi oynatıcısı (`TraceSpi`), mock IMU; 14 test; `nostd` kapısında |
 | A10 | CI kapıları | **kısmen** | `tools/ci/kapilar.sh` + GitHub Actions: biçim, clippy, test, no_std, bağımlılık yönü, lisans, yasaklı kalıplar, F405 boyutu. Boardlint/senaryo/golden kapıları A6–A8 ile gelecek |
-| A11 | `core-math` + InEKF (host'ta, SITL doğrulamalı) | bekliyor | Faz 0'ın son maddesi: altyapı bitmeden başlanmaz |
+| A11 | `core-math` + InEKF (host'ta, SITL doğrulamalı) | **bitti** | `core-math` (Mat, SO(3), SE₂(3), 22 test); `core-estimator`: SE₂(3) üzerinde sağ-değişmez EKF + gyro/ivme bias'ı, GNSS/baro/mag füzyonu, ıraksama tespiti (12 test); `step()`'e bağlı; SITL'de gerçek duruma karşı 5 test, replay toleranssız birebir |
 
 **Faz 0 kapısı:** F405'te derlenen boş firmware ✔, ölçülmüş taban bütçe ✔,
 çalışan boyut bütçesi kapısı ✔ (A10; eşik şimdilik fiziksel sınır), SITL'de doğrulanmış InEKF (A11), lint'lenen
@@ -36,6 +36,7 @@ ilk kart tanımı (A8).
 | A2 | 3284 B | 0 B | `Autopilot::step()` bağlı (text 2244 + rodata 16); `Autopilot` yığında |
 | A4 | 4516 B | 1136 B | + `static Topic<Outputs, 2>` (text 2340, data 1136); `Outputs` ≈ 568 B |
 | A10 | 4968 B | 1136 B | + saat gerilemesinde durdurma komutlarının işlenmesi (text 2792) |
+| A11 | 27820 B | 1136 B | + InEKF + `core-math` + `libm` (text 23964 + rodata 1696); firmware girdisi `black_box`'a alındı, aksi hâlde kestirimci ölü kod sayılıp ölçülmüyordu. Kestirimci `Autopilot` içinde yığında (~1.2 KB) |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -232,6 +233,52 @@ ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
   `crates/firmware` kendini kök `Cargo.toml` workspace'inde sanar ve boyut
   kapısı derlenmez. Depo dışındaki kopyada ölçüldü: flash 4968 B / RAM 1136 B
   (A10 ile aynı; firmware `oxi-board`'u kullanmıyor).
+
+## A11 notları
+
+- **Matris tipi:** `nalgebra` eklenmedi; `core-math::Mat<R, C>` (const
+  generic, yığında) yeterli oldu: çarpım, devrik, blok, simetrikleştirme,
+  Cholesky. Dışa açık indeksleme `get` ile, sınır dışı `None`.
+- **Sağ-değişmez seçimi:** bias'sız çekirdek blokta hata dinamiği yalnızca
+  `g`'ye bağlı (yörüngeden bağımsız); gözlemlenemeyen yaw dünya z ekseninde
+  temiz ayrılır; bayraklar doğrudan kovaryanstan okunur. Bedeli GNSS
+  Jacobian'larının `p̂^`/`v̂^` ile duruma bağlı olması. Türetim
+  `core-estimator` modül dokümanında; Jacobian'lar sayısal türevle testli.
+- Düzeltmeler sıralı skaler (matris tersi yok), Joseph biçimi, her skalerde
+  5σ χ² kapısı. Manyetometre yalnızca yaw'u düzeltir (eğim kuplajı bilinçli
+  sıfır: manyetik bozulma roll/pitch'i bozmasın).
+- **Iraksama:** durum/kovaryans sonlu değil, köşegen negatif veya fiziksel
+  sınır dışı → `Event::EstimatorDiverged` + filtre sıfırdan başlar. GNSS
+  konumu 5 s boyunca sürekli reddedilirse konum/hız GNSS'e sıfırlanır (aynı
+  olay). Uçuşta sıfırdan başlama durağanlık bekler, yani havada yeniden
+  başlatma **yok**: Faz 1 failsafe kararı.
+- **Arm hâlâ reddedilir.** Kestirim yönelim kontrolüne yeterliyse neden
+  `ModeUnsupportedForVehicle` (kontrol katmanı yok), değilse
+  `EstimatorNotReady`. Yeni `RejectReason` eklenmedi (log şeması değişmesin).
+- **SITL doğrulaması** (sim-runner `tests_estimator`, ilk 10 s yakınsama
+  hariç en kötü değerler): yerde 60 s eğim ≈0.5°, yaw ≈0.4°, hız 0.07 m/s,
+  konum 0.46 m, gyro bias <1.5e-3 rad/s, düşey ivme bias'ı <0.03 m/s²;
+  sabit motorla hover ve hover'dan serbest düşüş (yönelim ≈1°, hız 0.1 m/s,
+  konum 0.23 m). Eğim tabanı ~0.3°/eksen: durağanken yatay ivme bias'ı
+  eğimden ayırt edilemez (gözlemlenemez), filtre hatası değil.
+- Kontrolcü olmadığından hover senaryosu için `Sim::set_motor_override`
+  eklendi; çekirdeğin girdisini/çıktısını değiştirmez, log/replay etkilenmez.
+  `sim-sensors`'a `true_accel_bias()` eklendi.
+- Determinizm: aynı tohum → aynı kestirim (bit düzeyinde); kestirimli SITL
+  logu `replay`'de **tolerans 0** ile birebir.
+- **Hız:** SITL 10 dk uçuş 5.6 s (~107x; A5'te ~1800x). Adım başına
+  15×15 kovaryans öngörüsü baskın. F405'te 1 kHz'e sığdığı SIH'te
+  ölçülmeli; gerekirse Φ'nin seyrekliği tam kullanılır (sol çarpım sıfırları
+  zaten atlıyor) veya kovaryans öngörüsü alt-örneklenir.
+- **Açık:** manyetik sapma (declination) çekirdekte parametre değil
+  (varsayılan 0). Sim'in varsayılan alanı ~4.4° sapmalı; doğruluk testleri
+  sapmasız alan kullanır, sapmanın yaw'a etkisi ayrı testte belgelendi.
+  Parametre tablosu (veya WMM) ile Faz 1'de kapanır. Baro bias/kayması
+  durumda yok; GNSS gecikmesi telafi edilmiyor (sim de modellemiyor);
+  rüzgâr durumu yok (`wind_ned_mps` sıfır).
+- **Ortam:** `.claude/worktrees` altındaki worktree'de boyut kapısı
+  derlenmiyor (firmware dış kök `Cargo.toml`'u workspace sanıyor); ölçüm
+  depo dışı kopyada yapıldı, diğer kapılar worktree'de yeşil.
 
 ## Bana kapalı, proje sahibine ait paketler
 

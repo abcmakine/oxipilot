@@ -392,3 +392,91 @@ fn ayni_girdi_ayni_cikti_ve_ornekler_birbirini_etkilemez() {
     }
     assert_eq!(a.step_count(), b.step_count());
 }
+
+/// Durağan araç: 1 kHz IMU + manyetometre + 10 Hz GNSS (kuzeye `gnss_n_m`
+/// kaydırılmış). `k0`. adımdan `n` adım koşar; ıraksama olayı sayısını ve son
+/// çıktıyı döner.
+fn duragan_kos(a: &mut Autopilot, k0: u64, n: u64, gnss_n_m: f32) -> (u32, Outputs) {
+    let mut iraksama = 0;
+    let mut son = Outputs::default();
+    for k in k0..k0 + n {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::ZERO);
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+        let imu_a = [s];
+        let mag = [core_types::MagSample {
+            t: ts,
+            id: SensorId(0),
+            field_gauss: Vec3::new(0.26, 0.0, 0.37),
+        }];
+        #[allow(clippy::cast_possible_truncation, reason = "test")]
+        let gnss = [core_types::GnssFix {
+            t: ts,
+            id: SensorId(0),
+            fix_type: core_types::GnssFixType::Fix3d,
+            lat_1e7: 399_334_000 + (gnss_n_m * 89.83) as i32,
+            lon_1e7: 328_597_000,
+            alt_mm: 938_000,
+            vel_ned_mps: Vec3::ZERO,
+            h_acc_m: 0.5,
+            v_acc_m: 0.8,
+            s_acc_mps: 0.1,
+            satellites: 14,
+            utc_us: 0,
+        }];
+        let o = a.step(
+            ts,
+            &Inputs {
+                imu: &imu_a,
+                mag: &mag,
+                gnss: if k % 100 == 0 { &gnss } else { &[] },
+                ..Inputs::empty()
+            },
+        );
+        iraksama += u32::from(events(&o).any(|e| e == Event::EstimatorDiverged));
+        son = o;
+    }
+    (iraksama, son)
+}
+
+#[test]
+fn kestirim_hazirken_de_arm_reddedilir_neden_degisir() {
+    let mut a = ap();
+    let (iraksama, o) = duragan_kos(&mut a, 0, 500, 0.0);
+    assert_eq!(iraksama, 0);
+    assert!(o.state.flags.supports_attitude_control());
+    assert!(o.state.is_finite());
+    let c = [cmd(CommandSource::GroundStation, Command::Arm)];
+    let o = a.step(
+        t(500_000),
+        &Inputs {
+            commands: &c,
+            ..Inputs::empty()
+        },
+    );
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(o.actuators.motors.iter().all(|m| *m == 0.0));
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::ModeUnsupportedForVehicle
+        }));
+    assert!(!events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::EstimatorNotReady
+        }));
+}
+
+#[test]
+fn kestirimci_iraksamasi_olay_uretir() {
+    let mut a = ap();
+    let (iraksama, o) = duragan_kos(&mut a, 0, 3000, 0.0);
+    assert_eq!(iraksama, 0);
+    assert!(o.state.flags.supports_position_control());
+    // GNSS 1 km kayar ve öyle kalır: kapı reddeder, 5 s sonra filtre GNSS'e
+    // sıfırlanır ve bu tek bir ıraksama olayı olarak raporlanır.
+    let (iraksama, o) = duragan_kos(&mut a, 3000, 6000, 1000.0);
+    assert_eq!(iraksama, 1);
+    assert!((o.state.pos_ned_m.x - 1000.0).abs() < 5.0);
+    assert!(o.state.is_finite());
+}

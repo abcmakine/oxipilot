@@ -21,3 +21,6 @@ sim-vehicles.workspace = true
 oxi-log.workspace = true
 serde = { workspace = true, features = ["std"] }
 toml.workspace = true
+
+[dev-dependencies]
+core-math.workspace = true

@@ -12,16 +12,22 @@
 //!
 //! # Faz 0 iskeleti
 //!
-//! Bu sürümde kestirimci, kontrolcü ve tahsis katmanı **yoktur**. İskelet
-//! bilinçli olarak dürüsttür: kestirim hazır olmadığı için arm ve tüm uçuş
-//! komutları [`RejectReason::EstimatorNotReady`] ile reddedilir ve aktüatörler
-//! daima güvenli durumdadır. Kestirim hazır olmadan motorun dönmemesi bir
-//! eksiklik değil, korunması gereken bir güvenlik özelliğidir; katmanlar
-//! eklendikçe yalnızca bu reddin koşulu daralır.
+//! Bu sürümde kestirimci (`core-estimator`, InEKF) vardır; kontrolcü ve
+//! tahsis katmanı **yoktur**. İskelet bilinçli olarak dürüsttür: arm ve tüm
+//! uçuş komutları reddedilir ve aktüatörler daima güvenli durumdadır. Red
+//! nedeni kestirim hazır değilken [`RejectReason::EstimatorNotReady`],
+//! hazırken [`RejectReason::ModeUnsupportedForVehicle`]'dir (kontrol katmanı
+//! olmadığı için bu araçta hiçbir uçuş modu desteklenmiyor). Motorun
+//! kontrolcü olmadan dönmemesi bir eksiklik değil, korunması gereken bir
+//! güvenlik özelliğidir; katmanlar eklendikçe yalnızca bu reddin koşulu
+//! daralır.
 //!
 //! İskeletin şimdiden garanti ettikleri:
 //! - Zaman geri giderse durum ilerlemez ve kritik olay üretilir.
-//! - Makul olmayan sensör örneği sessizce geçmez, olay üretir.
+//! - Makul olmayan sensör örneği sessizce geçmez, olay üretir ve kestirime
+//!   girmez.
+//! - Kestirimci ıraksarsa [`Event::EstimatorDiverged`] üretilir ve filtre
+//!   sıfırdan başlar; ıraksamış durum kontrol katmanına hiçbir zaman çıkmaz.
 //! - Her red bir olay üretir; kapasiteyi aşan komutlar da sessizce düşmez.
 //! - Disarm ve onaylı acil durdurma her koşulda kabul edilir; saat geri
 //!   gittiği adım da buna dahildir.
@@ -31,6 +37,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+use core_estimator::{Estimator, EstimatorConfig};
 use core_types::{
     ActuatorSet, Command, CommandSource, DofSpec, Event, EventQueue, FlightMode, Inputs,
     MAX_COMMANDS_PER_STEP, MAX_PARAM_UPDATES_PER_STEP, Outputs, RejectReason, SensorKind,
@@ -72,6 +79,7 @@ pub struct Autopilot {
     mode: FlightMode,
     last_t: Option<Timestamp>,
     steps: u64,
+    estimator: Estimator,
 }
 
 impl Autopilot {
@@ -83,6 +91,7 @@ impl Autopilot {
             mode: FlightMode::Disarmed,
             last_t: None,
             steps: 0,
+            estimator: Estimator::new(EstimatorConfig::multirotor_default()),
         }
     }
 
@@ -102,6 +111,12 @@ impl Autopilot {
     #[must_use]
     pub const fn step_count(&self) -> u64 {
         self.steps
+    }
+
+    /// Kestirimci (tanılama ve testler için salt okunur).
+    #[must_use]
+    pub const fn estimator(&self) -> &Estimator {
+        &self.estimator
     }
 
     /// Bir kontrol adımı.
@@ -133,8 +148,8 @@ impl Autopilot {
         self.last_t = Some(t);
         self.steps = self.steps.saturating_add(1);
 
-        // 2. Sensör sağlığı. Kestirimci gelene kadar yalnızca makullük testi;
-        //    reddedilen örnek kestirime hiçbir zaman girmeyecek.
+        // 2. Sensör sağlığı. Makul olmayan örnek olay üretir; kestirimci aynı
+        //    testi uygular ve örneği filtreye almaz.
         for s in input.imu {
             if !s.is_plausible() {
                 out.events.push(
@@ -147,14 +162,21 @@ impl Autopilot {
             }
         }
 
-        // 3. Parametreler. Parametre tablosu henüz yok: değişiklik reddedilir,
+        // 3. Kestirim. Iraksama olay üretir; filtre kendini sıfırlar ve
+        //    bayraklar düşer, yani aşağıdaki komut kararları da bunu görür.
+        if self.estimator.update(t, input).diverged {
+            out.events.push(t, Event::EstimatorDiverged);
+        }
+        out.state = self.estimator.state(t);
+
+        // 4. Parametreler. Parametre tablosu henüz yok: değişiklik reddedilir,
         //    sessizce yutulmaz.
         Self::reject_params(t, input, &mut out.events);
 
-        // 4. Komutlar.
+        // 5. Komutlar.
         self.handle_commands(t, input, false, &mut out.events);
 
-        // 5. Çıktı. Kontrol katmanı yokken aktüatörler güvenli durumda kalır.
+        // 6. Çıktı. Kontrol katmanı yokken aktüatörler güvenli durumda kalır.
         out.mode = self.mode;
         out.actuators = ActuatorSet::disarmed();
         out.actuators.sanitize();
@@ -241,7 +263,7 @@ impl Autopilot {
                 events.push(
                     t,
                     Event::ArmRejected {
-                        reason: RejectReason::EstimatorNotReady,
+                        reason: self.flight_reject_reason(),
                     },
                 );
             }
@@ -254,10 +276,28 @@ impl Autopilot {
                 events.push(
                     t,
                     Event::CommandRejected {
-                        reason: RejectReason::EstimatorNotReady,
+                        reason: self.flight_reject_reason(),
                     },
                 );
             }
+        }
+    }
+
+    /// Arm ve uçuş komutlarının red nedeni. Kontrol katmanı olmadığı için
+    /// bu komutlar **her koşulda** reddedilir; yalnızca neden değişir:
+    /// kestirim yönelim kontrolüne yetmiyorsa `EstimatorNotReady`, yetiyorsa
+    /// `ModeUnsupportedForVehicle` (bu yazılım sürümünde hiçbir uçuş modu
+    /// desteklenmiyor).
+    fn flight_reject_reason(&self) -> RejectReason {
+        if self
+            .estimator
+            .state(Timestamp::ZERO)
+            .flags
+            .supports_attitude_control()
+        {
+            RejectReason::ModeUnsupportedForVehicle
+        } else {
+            RejectReason::EstimatorNotReady
         }
     }
 

@@ -17,6 +17,7 @@ version = "0.0.1"
 name = "core-autopilot"
 version = "0.0.1"
 dependencies = [
+ "core-estimator",
  "core-types",
 ]
 
@@ -31,6 +32,11 @@ version = "0.0.1"
 [[package]]
 name = "core-estimator"
 version = "0.0.1"
+dependencies = [
+ "core-math",
+ "core-types",
+ "libm",
+]
 
 [[package]]
 name = "core-failsafe"
@@ -39,6 +45,10 @@ version = "0.0.1"
 [[package]]
 name = "core-math"
 version = "0.0.1"
+dependencies = [
+ "core-types",
+ "libm",
+]
 
 [[package]]
 name = "core-mission"
@@ -240,6 +250,7 @@ name = "sim-runner"
 version = "0.0.1"
 dependencies = [
  "core-autopilot",
+ "core-math",
  "core-types",
  "oxi-log",
  "serde",
