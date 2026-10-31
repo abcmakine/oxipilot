@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# IMU örnekleri 0.5 s boyunca NaN gelir. Çekirdeğin makullük testi her
+# bozuk örneği `SensorRejected` olarak raporlamalı; bozulma bitince olay
+# kesilmeli. Bozuk örnek kestirime hiçbir zaman girmez.
+
+[scenario]
+name = "imu_bozulmasi"
+description = "NaN IMU örnekleri SensorRejected uyarısı üretir, düzelince durur"
+vehicle = "quad_x_2kg"
+duration_s = 2.0
+seed = 5
+
+[[events]]
+t_s = 1.0
+kind = "sensor_fault"
+target = "imu0"
+mode = "corrupt"
+
+[[events]]
+t_s = 1.5
+kind = "sensor_restore"
+target = "imu0"
+
+[[assert]]
+check = "events"
+event = "SensorRejected"
+to_s = 0.9995
+max = 0
+
+[[assert]]
+check = "events"
+event = "SensorRejected"
+severity = "warning"
+from_s = 1.0
+to_s = 1.4995
+min = 500
+max = 500
+
+[[assert]]
+check = "events"
+event = "SensorRejected"
+from_s = 1.5
+max = 0
+
+# Örnek sayısı düşmez: bozuk örnek de bir örnektir, reddi çekirdek verir.
+[[assert]]
+check = "samples"
+sensor = "imu0"
+min = 2000
+max = 2000
+
+[[assert]]
+check = "dropped_events"
+max = 0

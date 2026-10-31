@@ -54,6 +54,7 @@ cd crates/firmware && cargo build --release  # F405 binary
 cargo run --release -p sim-runner -- --alt 10 --duration 3   # SITL
 cargo run --release -p sim-runner -- --duration 3 --log target/u.oxl   # SITL + girdi-tam log
 cargo run --release -p replay -- target/u.oxl   # logu çekirdekte yeniden koştur
+cargo run --release -p sim-runner -- --scenario scenarios   # TOML senaryoları (0 geçti / 1 kaldı / 2 geçersiz)
 bash tools/ci/kapilar.sh [kapı...]           # CI kapılarının tamamı veya biri
 ```
 

@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+# IMU 1 s boyunca örneklerinin yarısını kaybeder, sonra düzelir. Kayıp
+# örnekler "sonra gelmez": 1 kHz'de pencerede ~500 örnek beklenir.
+#
+# Not: çekirdek henüz kestirimci taşımadığı için IMU sessizliğinde
+# `SensorTimeout` üretmiyor. Kestirimci geldiğinde (A11 sonrası) buraya
+# `event = "SensorTimeout"` doğrulaması eklenmeli.
+
+[scenario]
+name = "imu_dropout"
+description = "IMU %50 dropout penceresinde örnek sayısı düşer, sonra geri gelir"
+vehicle = "quad_x_2kg"
+duration_s = 3.0
+seed = 3
+
+[[events]]
+t_s = 1.0
+kind = "sensor_fault"
+target = "imu0"
+mode = "dropout"
+prob = 0.5
+
+[[events]]
+t_s = 2.0
+kind = "sensor_restore"
+target = "imu0"
+
+[[assert]]
+check = "samples"
+sensor = "imu0"
+to_s = 0.9995
+min = 1000
+max = 1000
+
+[[assert]]
+check = "samples"
+sensor = "imu0"
+from_s = 1.0
+to_s = 1.9995
+min = 420
+max = 580
+
+[[assert]]
+check = "samples"
+sensor = "imu0"
+from_s = 2.0
+min = 1000
+max = 1000
+
+# Diğer sensörler etkilenmez.
+[[assert]]
+check = "samples"
+sensor = "baro0"
+min = 150
+max = 150
+
+[[assert]]
+check = "events"
+severity = "critical"
+max = 0

@@ -18,7 +18,7 @@ Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ter
 | A4 | Statik mesaj bus | **bitti** | `oxi-bus`: konu = struct alanı, halka arabellek, abone başına imleç, kayıp sayacı; 10 test; firmware'e bağlı |
 | A5 | `sim/physics` + `sim/runner` | **bitti** | 6DOF fizik, X-quad modeli, IMU/baro/GNSS/mag modelleri, lockstep koşucu (~1800x gerçek zaman); 31 test |
 | A6 | Girdi-tam log şeması + `logdec` + `replay` | **bitti** (`logdec` ertelendi) | `oxi-log`: elle yazılmış ikili şema, CRC'li çerçeve, bozuk bölümden kurtarma; `sim-runner --log`; `replay` (tolerans bantlı karşılaştırma); 15 test |
-| A7 | Senaryo formatı + koşucu + arıza enjeksiyonu | bekliyor | TOML senaryolar, Rust bilmeden katkı |
+| A7 | Senaryo formatı + koşucu + arıza enjeksiyonu | **bitti** | TOML senaryo şeması (`[scenario]`/`[[events]]`/`[[assert]]`), `sim-runner --scenario`, sensör kapatma/dropout/bozma, 4 regresyon senaryosu, `senaryo` CI kapısı; 13 test |
 | A8 | Kart tanımı + `mcu/stm32f405.toml` + `boardlint` | bekliyor | ADR-0008 üç seviyeli doğrulama |
 | A9 | Sürücü manifesti + `build.rs` enum üretici | bekliyor | ADR-0007 enum dispatch |
 | A10 | CI kapıları | **kısmen** | `tools/ci/kapilar.sh` + GitHub Actions: biçim, clippy, test, no_std, bağımlılık yönü, lisans, yasaklı kalıplar, F405 boyutu. Boardlint/senaryo/golden kapıları A6–A8 ile gelecek |
@@ -134,6 +134,40 @@ ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
   durdurma komutları (yetki ve onay kontrolleriyle) işlenir, diğer komutlar
   `RejectReason::ClockFault` ile, parametre değişiklikleri `ParamRejected` ile
   reddedilir; durum yine ilerlemez. 3 test eklendi.
+
+## A7 notları
+
+- Koşucu ayrı crate değil, `sim-runner`'ın `scenario` modülü ve
+  `--scenario DOSYA|DİZİN` bayrağıdır. Gerekçe: lisans aynı (GPL, çekirdeği
+  koşturur), arıza kancaları `Sim`'in iç alanlarına erişiyor, ayrı ikili
+  aynı kurulum kodunu kopyalardı. Bağımlılık: `toml` + `serde` (workspace'te
+  zaten tanımlı, MIT/Apache); `toml` yalnızca host aracında.
+- Şema plan §6.5 örneğini izler; iki bilinçli sapma: zaman alanları birim
+  ekli (`t_s`, `from_s`, `to_s`) ve doğrulamalar serbest metin ifade değil
+  yapılandırılmış alanlar (`check`, `min`/`max`, `equals`, `sensor`,
+  `severity`, `event`, pencere). Bilinmeyen anahtar ve ilgisiz alan hatadır:
+  yazım hatası "her zaman geçen" doğrulamaya dönüşmez. Mod/olay adları
+  çekirdekteki varyant adlarıdır; eşleme joker kolsuzdur, çekirdeğe eklenen
+  varyant senaryo şemasında adlandırılmadan derlenmez.
+- Doğrulamalar: `mode`, `events`, `dropped_events`, `samples`, `max_alt_m`,
+  `min_alt_m`, `touchdown_time_s`, `touchdown_speed_mps`, `no_touchdown`,
+  `max_motor_cmd`. Çekirdek arm olmadığı için eğim/konum hatası gibi uçuş
+  doğrulamaları kontrolcüyle birlikte eklenecek.
+- Arızalar: `off`, `dropout` (`prob`), `corrupt` (yalnızca `imu0`: örnek
+  çekirdeğe NaN gider, `Sim::set_imu_corrupt`), `sensor_restore`. Rüzgâr
+  sabit; esinti (`gust`) henüz modellenmiyor.
+- Çıkış kodu `replay` ile aynı düzende: 0 geçti, 1 doğrulama kaldı, 2 geçersiz
+  veya okunamayan senaryo. `--log` tek dosyalı senaryoda girdi-tam log yazar.
+- Senaryolar (`scenarios/regression/`): serbest düşüş (analitik iniş),
+  IMU %50 dropout (pencerede ~500/1000 örnek), IMU bozulması (500
+  `SensorRejected`), GNSS kapatma (pencerede 0 fix, diğer sensörler
+  etkilenmez). Dört senaryo release'te ~0.05 s.
+- **Açık:** çekirdek sensör sessizliğinde henüz `SensorTimeout` üretmiyor;
+  IMU dropout senaryosu bu yüzden yalnızca örnek sayısını doğruluyor.
+  Kestirimci gelince (A11 sonrası) senaryoya olay doğrulaması eklenmeli.
+- `StepRecord`'a adım başına örnek bayrağı (`sampled`) eklendi; özet
+  biriktirme `Summary::record` olarak ayrıldı (serbest koşu ve senaryo
+  aynı kodu kullanır).
 
 ## Bana kapalı, proje sahibine ait paketler
 
