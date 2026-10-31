@@ -17,6 +17,9 @@
 //! [`Sim::set_log`] verilirse her adımın girdisi ve çıktısı girdi-tam log
 //! şemasında (`oxi-log`, ADR-0006) yazılır; `replay` aracı bu logu çekirdekte
 //! yeniden koşturur.
+//!
+//! [`scenario`] modülü TOML senaryo dosyalarını (zamanlı arıza enjeksiyonu +
+//! yapılandırılmış doğrulamalar) bu simülasyon üzerinde koşturur.
 
 use std::io::{self, Write};
 
@@ -75,6 +78,8 @@ pub struct StepRecord {
     pub outputs: Outputs,
     /// Bu adımda yere değdiyse çarpma hızı, m/s.
     pub impact_speed_mps: Option<f32>,
+    /// Bu adımda çekirdeğe örnek verildi mi: `[imu, baro, gnss, mag]`.
+    pub sampled: [bool; 4],
 }
 
 /// Koşu özeti.
@@ -108,6 +113,7 @@ pub struct Sim {
     period_us: u64,
     k: u64,
     sample_counts: [u64; 4],
+    imu_corrupt: bool,
     log: Option<LogSink>,
 }
 
@@ -156,6 +162,7 @@ impl Sim {
             period_us: (1e6 / cfg.rate_hz) as u64,
             k: 0,
             sample_counts: [0; 4],
+            imu_corrupt: false,
             log: None,
             cfg,
         }
@@ -216,6 +223,13 @@ impl Sim {
         &mut self.sensors
     }
 
+    /// `true` iken IMU örnekleri çekirdeğe bozuk (NaN) verilir: çekirdeğin
+    /// makullük testini sınayan arıza enjeksiyonu. Sensör modelinin gürültü
+    /// dizisi değişmez; bozulma çekirdeğe giden yolda uygulanır.
+    pub fn set_imu_corrupt(&mut self, on: bool) {
+        self.imu_corrupt = on;
+    }
+
     /// Bir lockstep adımı.
     #[allow(clippy::cast_precision_loss, reason = "periyot küçük")]
     pub fn step(&mut self) -> StepRecord {
@@ -224,15 +238,22 @@ impl Sim {
         let env = self.cfg.env;
 
         let r = self.sensors.sample(t_us, &self.body, &env);
-        for (n, got) in self.sample_counts.iter_mut().zip([
+        let sampled = [
             r.imu.is_some(),
             r.baro.is_some(),
             r.gnss.is_some(),
             r.mag.is_some(),
-        ]) {
+        ];
+        for (n, got) in self.sample_counts.iter_mut().zip(sampled) {
             *n += u64::from(got);
         }
-        let imu = r.imu.map(to_imu);
+        let corrupt = self.imu_corrupt;
+        let imu = r.imu.map(to_imu).map(|mut s| {
+            if corrupt {
+                s.gyro_rps = Vec3::new(f32::NAN, f32::NAN, f32::NAN);
+            }
+            s
+        });
         let (imu_a, baro_a, gnss_a, mag_a) = (
             imu.map(|s| [s]),
             r.baro.map(|s| [to_baro(s)]),
@@ -267,6 +288,7 @@ impl Sim {
             imu,
             outputs,
             impact_speed_mps: info.touched_down.then_some(info.impact_speed_mps),
+            sampled,
         }
     }
 
@@ -279,42 +301,60 @@ impl Sim {
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        clippy::cast_precision_loss,
-        reason = "adım sayısı ve süreler küçük"
+        reason = "adım sayısı küçük"
     )]
     pub fn run_with(&mut self, mut on_step: impl FnMut(&StepRecord)) -> Summary {
         let steps = (self.cfg.duration_s * self.cfg.rate_hz) as u64;
-        let mut sum = Summary {
-            max_alt_m: self.body.altitude_m(),
-            ..Summary::default()
-        };
+        let mut sum = Summary::start(self);
         for _ in 0..steps {
             let rec = self.step();
-            let o = &rec.outputs;
-            sum.steps += 1;
-            sum.max_alt_m = sum.max_alt_m.max(rec.truth.altitude_m());
-            if let (None, Some(v)) = (sum.touchdown, rec.impact_speed_mps) {
-                sum.touchdown = Some((rec.t_us as f32 * 1e-6, v));
-            }
-            for (_, e) in o.events.iter() {
-                let i = match e.severity() {
-                    Severity::Info => 0,
-                    Severity::Warning => 1,
-                    Severity::Critical => 2,
-                };
-                sum.events[i] += 1;
-            }
-            sum.dropped_events += u32::from(o.events.dropped());
-            sum.max_motor_cmd = o
-                .actuators
-                .motors
-                .iter()
-                .fold(sum.max_motor_cmd, |a, &b| a.max(b));
+            sum.record(&rec);
             on_step(&rec);
         }
-        sum.sim_time_s = sum.steps as f32 / self.cfg.rate_hz;
-        sum.samples = self.sample_counts;
+        sum.finish(self);
         sum
+    }
+}
+
+impl Summary {
+    /// Koşu başında, `sim`'in mevcut durumuyla.
+    fn start(sim: &Sim) -> Self {
+        Self {
+            max_alt_m: sim.body.altitude_m(),
+            ..Self::default()
+        }
+    }
+
+    /// Bir adımı özete katar.
+    #[allow(clippy::cast_precision_loss, reason = "süreler küçük")]
+    fn record(&mut self, rec: &StepRecord) {
+        let o = &rec.outputs;
+        self.steps += 1;
+        self.max_alt_m = self.max_alt_m.max(rec.truth.altitude_m());
+        if let (None, Some(v)) = (self.touchdown, rec.impact_speed_mps) {
+            self.touchdown = Some((rec.t_us as f32 * 1e-6, v));
+        }
+        for (_, e) in o.events.iter() {
+            let i = match e.severity() {
+                Severity::Info => 0,
+                Severity::Warning => 1,
+                Severity::Critical => 2,
+            };
+            self.events[i] += 1;
+        }
+        self.dropped_events += u32::from(o.events.dropped());
+        self.max_motor_cmd = o
+            .actuators
+            .motors
+            .iter()
+            .fold(self.max_motor_cmd, |a, &b| a.max(b));
+    }
+
+    /// Koşu sonunda süreyi ve örnek sayılarını yazar.
+    #[allow(clippy::cast_precision_loss, reason = "adım sayısı küçük")]
+    fn finish(&mut self, sim: &Sim) {
+        self.sim_time_s = self.steps as f32 / sim.cfg.rate_hz;
+        self.samples = sim.sample_counts;
     }
 }
 
@@ -368,6 +408,8 @@ fn to_mag(r: MagReading) -> MagSample {
         field_gauss: v3(r.field_gauss),
     }
 }
+
+pub mod scenario;
 
 #[cfg(test)]
 mod tests;

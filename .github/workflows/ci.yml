@@ -48,6 +48,8 @@ jobs:
         run: bash tools/ci/kapilar.sh lint
       - name: Host testleri
         run: bash tools/ci/kapilar.sh test
+      - name: Regresyon senaryoları
+        run: bash tools/ci/kapilar.sh senaryo
       - name: no_std (thumbv7em)
         run: bash tools/ci/kapilar.sh nostd
       - name: F405 boyut bütçesi

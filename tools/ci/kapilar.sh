@@ -9,10 +9,10 @@
 #     bash tools/ci/kapilar.sh            # tüm kapılar
 #     bash tools/ci/kapilar.sh bagimlilik # yalnızca biri
 #
-# Kapılar: bicim, lint, test, nostd, bagimlilik, lisans, yasakli, boyut
+# Kapılar: bicim, lint, test, nostd, bagimlilik, lisans, yasakli, boyut, senaryo
 #
-# Henüz olmayan kapılar (ilgili paketle gelecek): boardlint (A8), regresyon
-# senaryoları (A7), golden log replay (A6).
+# Henüz olmayan kapılar (ilgili paketle gelecek): boardlint (A8), golden log
+# replay (A6).
 
 set -uo pipefail
 
@@ -69,6 +69,13 @@ kapi_lint() {
 kapi_test() {
     bolum "host testleri"
     cargo test --workspace || hata "testler başarısız"
+}
+
+kapi_senaryo() {
+    # scenarios/ altındaki tüm TOML senaryoları (A7). Çıkış 1 = doğrulama
+    # kaldı, 2 = geçersiz senaryo; ikisi de kapıyı kırar.
+    bolum "regresyon senaryoları"
+    cargo run --release -q -p sim-runner -- --scenario scenarios || hata "senaryolar başarısız"
 }
 
 kapi_nostd() {
@@ -188,7 +195,7 @@ kapi_boyut() {
     ((ram <= RAM_BUTCE_B)) || hata "RAM bütçesi aşıldı: $ram > $RAM_BUTCE_B"
 }
 
-TUM_KAPILAR=(bicim lint test nostd bagimlilik lisans yasakli boyut)
+TUM_KAPILAR=(bicim lint test nostd bagimlilik lisans yasakli boyut senaryo)
 SECILEN=("$@")
 [[ ${#SECILEN[@]} -eq 0 ]] && SECILEN=("${TUM_KAPILAR[@]}")
 

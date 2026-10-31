@@ -19,3 +19,5 @@ sim-physics.workspace = true
 sim-sensors.workspace = true
 sim-vehicles.workspace = true
 oxi-log.workspace = true
+serde = { workspace = true, features = ["std"] }
+toml.workspace = true
