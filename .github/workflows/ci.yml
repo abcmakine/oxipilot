@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# CI kapıları (plan §6.5, A10). Kapıların mantığı tools/ci/kapilar.sh
+# içindedir; burada yalnızca sırayla çağrılır. Böylece yerelde aynı komutla
+# aynı sonuç alınır.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  kapilar:
+    name: Kapılar
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # Sürüm, bileşenler ve thumbv7em hedefi rust-toolchain.toml'dan gelir.
+      - name: Araç zinciri
+        run: rustup toolchain install && rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            crates/firmware
+
+      - name: Biçim
+        run: bash tools/ci/kapilar.sh bicim
+      - name: Bağımlılık yönü
+        run: bash tools/ci/kapilar.sh bagimlilik
+      - name: Üçüncü taraf lisansları
+        run: bash tools/ci/kapilar.sh lisans
+      - name: Çekirdekte yasaklı kalıplar
+        run: bash tools/ci/kapilar.sh yasakli
+      - name: Lint
+        run: bash tools/ci/kapilar.sh lint
+      - name: Host testleri
+        run: bash tools/ci/kapilar.sh test
+      - name: no_std (thumbv7em)
+        run: bash tools/ci/kapilar.sh nostd
+      - name: F405 boyut bütçesi
+        run: bash tools/ci/kapilar.sh boyut

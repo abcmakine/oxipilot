@@ -23,7 +23,8 @@
 //! - Zaman geri giderse durum ilerlemez ve kritik olay üretilir.
 //! - Makul olmayan sensör örneği sessizce geçmez, olay üretir.
 //! - Her red bir olay üretir; kapasiteyi aşan komutlar da sessizce düşmez.
-//! - Disarm ve onaylı acil durdurma her koşulda kabul edilir.
+//! - Disarm ve onaylı acil durdurma her koşulda kabul edilir; saat geri
+//!   gittiği adım da buna dahildir.
 //! - Çıkıştaki aktüatör komutları koşulsuz temizlenir (`NaN` ESC'ye ulaşmaz).
 //! - Global durum yok: iki örnek aynı süreçte birbirini etkilemeden koşar.
 #![no_std]
@@ -111,7 +112,9 @@ impl Autopilot {
         let mut out = Outputs::safe(t);
 
         // 1. Zaman. Eşit zaman damgası kabul edilir (aynı anda iki olay
-        //    işlenebilir); geri giden zaman kabul edilmez.
+        //    işlenebilir); geri giden zaman kabul edilmez: durum ilerlemez.
+        //    Ama durdurma yolu kapanmaz. Saat bozulduğunda aracı durdurmanın
+        //    da engellenmesi, bozuk saati uçuş kaybına çevirir.
         if let Some(prev) = self.last_t
             && t < prev
         {
@@ -122,6 +125,8 @@ impl Autopilot {
                     by_us: u32::try_from(by).unwrap_or(u32::MAX),
                 },
             );
+            Self::reject_params(t, input, &mut out.events);
+            self.handle_commands(t, input, true, &mut out.events);
             out.mode = self.mode;
             return out;
         }
@@ -144,28 +149,59 @@ impl Autopilot {
 
         // 3. Parametreler. Parametre tablosu henüz yok: değişiklik reddedilir,
         //    sessizce yutulmaz.
-        for p in input.params.iter().take(MAX_PARAM_UPDATES_PER_STEP) {
-            out.events.push(t, Event::ParamRejected { id: p.id });
-        }
+        Self::reject_params(t, input, &mut out.events);
 
-        // 4. Komutlar. Kapasite üstü komutlar tek bir red olayıyla bildirilir.
-        for c in input.commands.iter().take(MAX_COMMANDS_PER_STEP) {
-            self.handle_command(t, c, &mut out.events);
-        }
-        if input.commands.len() > MAX_COMMANDS_PER_STEP {
-            out.events.push(
-                t,
-                Event::CommandRejected {
-                    reason: RejectReason::OutOfRange,
-                },
-            );
-        }
+        // 4. Komutlar.
+        self.handle_commands(t, input, false, &mut out.events);
 
         // 5. Çıktı. Kontrol katmanı yokken aktüatörler güvenli durumda kalır.
         out.mode = self.mode;
         out.actuators = ActuatorSet::disarmed();
         out.actuators.sanitize();
         out
+    }
+
+    /// Bu adımdaki parametre değişikliklerini reddeder (parametre tablosu
+    /// henüz yok). Saatin geri gittiği adımda da çağrılır: değişiklik orada da
+    /// sessizce yutulmaz.
+    fn reject_params(t: Timestamp, input: &Inputs<'_>, events: &mut EventQueue) {
+        for p in input.params.iter().take(MAX_PARAM_UPDATES_PER_STEP) {
+            events.push(t, Event::ParamRejected { id: p.id });
+        }
+    }
+
+    /// Bu adımın komutlarını işler. Kapasite üstü komutlar tek bir red
+    /// olayıyla bildirilir.
+    ///
+    /// `clock_fault` ise yalnızca aracı durduran komutlar işlenir, diğerleri
+    /// [`RejectReason::ClockFault`] ile reddedilir.
+    fn handle_commands(
+        &mut self,
+        t: Timestamp,
+        input: &Inputs<'_>,
+        clock_fault: bool,
+        events: &mut EventQueue,
+    ) {
+        for c in input.commands.iter().take(MAX_COMMANDS_PER_STEP) {
+            if clock_fault && !is_stop_command(c.command) {
+                events.push(
+                    t,
+                    Event::CommandRejected {
+                        reason: RejectReason::ClockFault,
+                    },
+                );
+            } else {
+                self.handle_command(t, c, events);
+            }
+        }
+        if input.commands.len() > MAX_COMMANDS_PER_STEP {
+            events.push(
+                t,
+                Event::CommandRejected {
+                    reason: RejectReason::OutOfRange,
+                },
+            );
+        }
     }
 
     fn handle_command(&mut self, t: Timestamp, c: &StampedCommand, events: &mut EventQueue) {
@@ -230,6 +266,15 @@ impl Autopilot {
         self.mode = to;
         events.push(t, Event::ModeChanged { from, to });
     }
+}
+
+/// Aracı durduran komut mu. Bu komutların kabul yolu hiçbir koşulda
+/// kapanmaz; yetki ve onay kontrolleri yine `handle_command` içinde yapılır.
+fn is_stop_command(c: Command) -> bool {
+    matches!(
+        c,
+        Command::Disarm | Command::SetMode(FlightMode::Disarmed) | Command::EmergencyStop { .. }
+    )
 }
 
 #[cfg(test)]

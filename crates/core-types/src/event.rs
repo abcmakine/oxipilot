@@ -164,6 +164,13 @@ pub enum RejectReason {
     OutOfRange,
     /// Parametre tipi uyuşmuyor.
     TypeMismatch,
+    /// Platform saati geri gitti (`TimeRegression`).
+    ///
+    /// O adımda yalnızca aracı durduran komutlar (disarm, onaylı acil
+    /// durdurma) işlenir; geri kalan her şey bu nedenle reddedilir. Bozuk bir
+    /// saat aracı durdurmanın önüne geçmemeli, ama başka bir şeyi de
+    /// başlatmamalıdır.
+    ClockFault,
 }
 
 /// Sabit kapasiteli olay kuyruğu.

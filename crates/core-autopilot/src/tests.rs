@@ -109,6 +109,96 @@ fn zaman_geri_giderse_durum_ilerlemez() {
 }
 
 #[test]
+fn zaman_geri_gitse_de_disarm_kabul_edilir() {
+    for durdur in [
+        Command::Disarm,
+        Command::SetMode(FlightMode::Disarmed),
+        Command::EmergencyStop { confirm: true },
+    ] {
+        let mut a = ap();
+        let _ = a.step(t(5_000), &Inputs::empty());
+        a.mode = FlightMode::Stabilize; // arm edilmiş bir aracı taklit et
+        let c = [cmd(CommandSource::Rc, durdur)];
+        let o = a.step(
+            t(4_000),
+            &Inputs {
+                commands: &c,
+                ..Inputs::empty()
+            },
+        );
+        assert_eq!(a.mode(), FlightMode::Disarmed, "komut: {durdur:?}");
+        assert_eq!(o.mode, FlightMode::Disarmed);
+        assert!(events(&o).any(|e| e == Event::TimeRegression { by_us: 1_000 }));
+        // Durum yine de ilerlemez.
+        assert_eq!(a.step_count(), 1);
+    }
+}
+
+#[test]
+fn zaman_geri_giderken_acil_durdurma_kontrolleri_gevsemez() {
+    let mut a = ap();
+    let _ = a.step(t(5_000), &Inputs::empty());
+    a.mode = FlightMode::Stabilize;
+    let c = [
+        cmd(CommandSource::Rc, Command::EmergencyStop { confirm: false }),
+        cmd(
+            CommandSource::Onboard,
+            Command::EmergencyStop { confirm: true },
+        ),
+    ];
+    let o = a.step(
+        t(4_000),
+        &Inputs {
+            commands: &c,
+            ..Inputs::empty()
+        },
+    );
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    assert!(events(&o).any(|e| e
+        == Event::CommandRejected {
+            reason: RejectReason::ConfirmationRequired
+        }));
+    assert!(events(&o).any(|e| e
+        == Event::CommandRejected {
+            reason: RejectReason::UnauthorizedSource
+        }));
+}
+
+#[test]
+fn zaman_geri_giderken_diger_komut_ve_parametreler_sessizce_dusmez() {
+    let mut a = ap();
+    let _ = a.step(t(5_000), &Inputs::empty());
+    let c = [
+        cmd(CommandSource::GroundStation, Command::Arm),
+        cmd(CommandSource::Rc, Command::SetMode(FlightMode::Stabilize)),
+    ];
+    let id = ParamId::from_name("ATC_RAT_RLL_P");
+    let p = [ParamUpdate {
+        t: Timestamp::ZERO,
+        id,
+        value: ParamValue::F32(0.1),
+    }];
+    let o = a.step(
+        t(4_000),
+        &Inputs {
+            commands: &c,
+            params: &p,
+            ..Inputs::empty()
+        },
+    );
+    let saat_reddi = events(&o)
+        .filter(|e| {
+            *e == Event::CommandRejected {
+                reason: RejectReason::ClockFault,
+            }
+        })
+        .count();
+    assert_eq!(saat_reddi, 2);
+    assert!(events(&o).any(|e| e == Event::ParamRejected { id }));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+#[test]
 fn ayni_zaman_damgasi_kabul_edilir() {
     let mut a = ap();
     let _ = a.step(t(100), &Inputs::empty());

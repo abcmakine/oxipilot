@@ -21,11 +21,11 @@ Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ter
 | A7 | Senaryo formatı + koşucu + arıza enjeksiyonu | bekliyor | TOML senaryolar, Rust bilmeden katkı |
 | A8 | Kart tanımı + `mcu/stm32f405.toml` + `boardlint` | bekliyor | ADR-0008 üç seviyeli doğrulama |
 | A9 | Sürücü manifesti + `build.rs` enum üretici | bekliyor | ADR-0007 enum dispatch |
-| A10 | CI kapıları | bekliyor | Plan §6.5 tablosunun tamamı |
+| A10 | CI kapıları | **kısmen** | `tools/ci/kapilar.sh` + GitHub Actions: biçim, clippy, test, no_std, bağımlılık yönü, lisans, yasaklı kalıplar, F405 boyutu. Boardlint/senaryo/golden kapıları A6–A8 ile gelecek |
 | A11 | `core-math` + InEKF (host'ta, SITL doğrulamalı) | bekliyor | Faz 0'ın son maddesi: altyapı bitmeden başlanmaz |
 
 **Faz 0 kapısı:** F405'te derlenen boş firmware ✔, ölçülmüş taban bütçe ✔,
-çalışan boyut bütçesi kapısı (A10), SITL'de doğrulanmış InEKF (A11), lint'lenen
+çalışan boyut bütçesi kapısı ✔ (A10; eşik şimdilik fiziksel sınır), SITL'de doğrulanmış InEKF (A11), lint'lenen
 ilk kart tanımı (A8).
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
@@ -35,9 +35,11 @@ ilk kart tanımı (A8).
 | A0 | 1148 B | 0 B | Boş firmware (vector table 1024 + text 124) |
 | A2 | 3284 B | 0 B | `Autopilot::step()` bağlı (text 2244 + rodata 16); `Autopilot` yığında |
 | A4 | 4516 B | 1136 B | + `static Topic<Outputs, 2>` (text 2340, data 1136); `Outputs` ≈ 568 B |
+| A10 | 4968 B | 1136 B | + saat gerilemesinde durdurma komutlarının işlenmesi (text 2792) |
 
-Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her pakette tekrarlanır; A10'da bu
-tablo CI kapısına dönüşür.
+Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
+ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
+(`FLASH_BUTCE_B`, `RAM_BUTCE_B`); daraltmak bir bütçe kararıdır.
 
 ## A2 notları
 
@@ -90,6 +92,25 @@ tablo CI kapısına dönüşür.
   bias'ı, yerde sekme/devrilme/sürtünme. Fizik ve kontrol 1:1 (alt adım yok).
 - SIH: fizik `no_std` ve thumbv7em'de derleniyor, ama henüz MCU üzerinde
   koşturulmadı (gerçek kart gerektirir).
+
+## A10 notları
+
+- Kapıların mantığı `tools/ci/kapilar.sh` içindedir; GitHub Actions yalnızca
+  sırayla çağırır. Yerelde `bash tools/ci/kapilar.sh [kapı...]`.
+- Bağımlılık kapısı üç kuralı zorlar: `core-*` → `oxi-hal`/`platform-*`/
+  `embassy*` yok; `core-compliance` yalnızca `core-types`'a bağımlı; Apache
+  crate'lerin ağacında GPL yok. Her kural bilerek ihlal edilerek denendi ve
+  yakalandı (dolaylı bağımlılık dahil).
+- Lisans kapısı `cargo tree` lisans alanına bakar (GPL/MPL/SSPL/BUSL/EUPL/CDDL
+  ve lisanssız paket reddedilir). `cargo-deny` daha ayrıntılıdır; bağımlılık
+  sayısı arttığında geçilebilir.
+- No-alloc doğrulaması şimdilik iki katmanlı: çekirdek `thumbv7em`'de
+  global allocator olmadan derlenir ve `alloc` kullanımı yasaklı kalıptır.
+- **Güvenlik düzeltmesi (A2 iskeleti):** saat geri gittiğinde `step()` erken
+  dönüyor ve disarm/acil durdurma dahil hiçbir komutu işlemiyordu. Artık
+  durdurma komutları (yetki ve onay kontrolleriyle) işlenir, diğer komutlar
+  `RejectReason::ClockFault` ile, parametre değişiklikleri `ParamRejected` ile
+  reddedilir; durum yine ilerlemez. 3 test eklendi.
 
 ## Bana kapalı, proje sahibine ait paketler
 

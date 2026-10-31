@@ -52,7 +52,11 @@ cargo clippy --all-targets -- -D warnings    # lint kapısı
 cargo check -p <crate> --target thumbv7em-none-eabihf   # no_std doğrulaması
 cd crates/firmware && cargo build --release  # F405 binary
 cargo run --release -p sim-runner -- --alt 10 --duration 3   # SITL
+bash tools/ci/kapilar.sh [kapı...]           # CI kapılarının tamamı veya biri
 ```
+
+CI (`.github/workflows/ci.yml`) yalnızca bu betiği çağırır; yeni bir kapı
+betiğe eklenir, iş akışına bir adım olarak bağlanır.
 
 `crates/firmware` ve `crates/platform-embassy` ana workspace'in **dışındadır**
 (farklı hedefe derlenir, `exclude` listesinde).
