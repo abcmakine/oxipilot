@@ -21,12 +21,12 @@ Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ter
 | A7 | Senaryo formatı + koşucu + arıza enjeksiyonu | **bitti** | TOML senaryo şeması (`[scenario]`/`[[events]]`/`[[assert]]`), `sim-runner --scenario`, sensör kapatma/dropout/bozma, 4 regresyon senaryosu, `senaryo` CI kapısı; 13 test |
 | A8 | Kart tanımı + `mcu/stm32f405.toml` + `boardlint` | **bitti** (MCU tablosu doğrulanmadı) | `oxi-board` şeması (`no_std` değer tipleri + `std` ayrıştırma/lint), ADR-0008 seviye 1-2, timer/DMA kısıt araması, `boards/ornek-f405.toml`, `boardlint` CI kapısı; 23 test |
 | A9 | Sürücü manifesti + `build.rs` enum üretici | **bitti** (gerçek sürücü yok) | `oxi-drivers`: `Imu` trait'i, `manifest.toml` → `ImuDevice` enum + `create()` + match blokları, `tier0`/`tier1` filtresi, bus işlem izi oynatıcısı (`TraceSpi`), mock IMU; 14 test; `nostd` kapısında |
-| A10 | CI kapıları | **kısmen** | `tools/ci/kapilar.sh` + GitHub Actions: biçim, clippy, test, no_std, bağımlılık yönü, lisans, yasaklı kalıplar, F405 boyutu. Boardlint/senaryo/golden kapıları A6–A8 ile gelecek |
+| A10 | CI kapıları | **kısmen** | `tools/ci/kapilar.sh` + GitHub Actions: biçim, clippy, test, no_std, bağımlılık yönü, lisans, yasaklı kalıplar, F405 boyutu; A7/A8 ile senaryo ve boardlint kapıları eklendi. Golden log kapısı, ilk gerçek uçuş logları gelince |
 | A11 | `core-math` + InEKF (host'ta, SITL doğrulamalı) | **bitti** | `core-math` (Mat, SO(3), SE₂(3), 22 test); `core-estimator`: SE₂(3) üzerinde sağ-değişmez EKF + gyro/ivme bias'ı, GNSS/baro/mag füzyonu, ıraksama tespiti (12 test); `step()`'e bağlı; SITL'de gerçek duruma karşı 5 test, replay toleranssız birebir |
 
 **Faz 0 kapısı:** F405'te derlenen boş firmware ✔, ölçülmüş taban bütçe ✔,
-çalışan boyut bütçesi kapısı ✔ (A10; eşik şimdilik fiziksel sınır), SITL'de doğrulanmış InEKF (A11), lint'lenen
-ilk kart tanımı (A8).
+çalışan boyut bütçesi kapısı ✔ (A10; eşik şimdilik fiziksel sınır), SITL'de doğrulanmış InEKF ✔ (A11), lint'lenen
+ilk kart tanımı ✔ (A8; MCU tablosu ST belgelerine karşı henüz doğrulanmadı).
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
