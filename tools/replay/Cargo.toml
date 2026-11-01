@@ -18,4 +18,5 @@ core-autopilot.workspace = true
 oxi-log = { workspace = true, features = ["alloc"] }
 
 [dev-dependencies]
+core-vehicle.workspace = true
 sim-runner = { path = "../../sim/runner" }

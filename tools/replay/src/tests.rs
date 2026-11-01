@@ -2,7 +2,8 @@
 //! Replay testleri: SITL logu uçtan uca, kurcalanmış ve bozuk loglar.
 
 use super::*;
-use core_types::{Command, CommandSource, DofSpec, FlightMode, Inputs, StampedCommand};
+use core_types::{Command, CommandSource, ComplianceVerdict, FlightMode, Inputs, StampedCommand};
+use core_vehicle::{QuadXParams, Vehicle};
 use std::cell::RefCell;
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -42,7 +43,15 @@ fn sitl_logu_irtifa(sure_s: f32, seed: u64, alt_m: f32) -> Vec<u8> {
 const BASLIK: LogHeader = LogHeader {
     loop_rate_hz: 1000.0,
     rng_seed: 7,
-    dof: DofSpec::multirotor(),
+    vehicle: Vehicle::QuadX(QuadXParams::quad_x_2kg()),
+    compliance_placeholder: ComplianceVerdict {
+        t: Timestamp::ZERO,
+        geofence: core_types::GeofenceVerdict::Unknown,
+        remote_id: core_types::RemoteIdStatus::NotRequired,
+        traffic_service: core_types::TrafficServiceStatus::NotRequired,
+        max_speed_mps: None,
+        max_alt_m: None,
+    },
 };
 
 /// Elle log kurar: başlık + her adım için (adım, gerçek çıktı) kaydı.
@@ -54,8 +63,9 @@ fn elle_log(adimlar: &[(u64, &[StampedCommand])], boz: impl Fn(usize, &mut Outpu
     log.extend_from_slice(&buf[..n]);
     let mut ap = Autopilot::new(Config {
         loop_rate_hz: BASLIK.loop_rate_hz,
-        dof: BASLIK.dof,
         rng_seed: BASLIK.rng_seed,
+        vehicle: BASLIK.vehicle,
+        compliance_placeholder: BASLIK.compliance_placeholder,
     });
     for (i, (us, cmds)) in adimlar.iter().enumerate() {
         let t = Timestamp::from_micros(*us);
@@ -110,6 +120,37 @@ fn kestirimli_sitl_logu_toleranssiz_birebir_yeniden_kosar() {
     let log = sitl_logu_irtifa(3.0, 21, 0.0);
     let r = replay(&log, 0.0).unwrap();
     assert_eq!(r.compared, 3000);
+    assert!(r.is_clean(), "{r:#?}");
+}
+
+#[test]
+fn kapali_cevrim_ucus_logu_birebir_yeniden_kosar() {
+    let buf = Paylasimli::default();
+    let mut sim = sim_runner::Sim::new(sim_runner::SimConfig {
+        duration_s: 0.0,
+        seed: 21,
+        ..sim_runner::SimConfig::default()
+    });
+    sim.set_log(Box::new(buf.clone())).unwrap();
+    sim.set_rc(Some([1500, 1500, 1000, 1500]));
+    for _ in 0..5000 {
+        let _ = sim.step();
+    }
+    sim.send_command(Command::Arm);
+    for _ in 0..500 {
+        let _ = sim.step();
+    }
+    sim.set_rc(Some([1600, 1450, 1480, 1550]));
+    for _ in 0..2500 {
+        let _ = sim.step();
+    }
+    assert_eq!(sim.autopilot().mode(), FlightMode::Stabilize);
+    assert!(sim.truth().altitude_m() > 1.0);
+    sim.finish_log().unwrap();
+    let log = buf.0.take();
+    // Kestirim + kontrol + tahsis: toleranssız, bit düzeyinde aynı.
+    let r = replay(&log, 0.0).unwrap();
+    assert_eq!(r.steps, 8000);
     assert!(r.is_clean(), "{r:#?}");
 }
 

@@ -24,5 +24,7 @@
 pub mod body;
 pub mod math;
 
-pub use body::{BodyParams, BodyState, Environment, StepInfo, Wrench, step};
+pub use body::{
+    BodyParams, BodyState, Environment, MAX_CONTACT_DECEL_MPS2, StepInfo, Wrench, step,
+};
 pub use math::{Quat, V3};

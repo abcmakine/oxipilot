@@ -25,8 +25,8 @@ use std::io::{self, Write};
 
 use core_autopilot::{Autopilot, Config};
 use core_types::{
-    BaroSample, GnssFix, GnssFixType, ImuSample, Inputs, MagSample, Outputs, SensorId, Severity,
-    Timestamp, Vec3,
+    BaroSample, Command, CommandSource, GnssFix, GnssFixType, ImuSample, Inputs, MagSample,
+    Outputs, RcInput, SensorId, Severity, StampedCommand, Timestamp, Vec3,
 };
 use sim_physics::{BodyState, Environment, V3};
 use sim_sensors::{BaroReading, GeoOrigin, GnssReading, ImuReading, MagReading, SensorSuite};
@@ -116,7 +116,13 @@ pub struct Sim {
     imu_corrupt: bool,
     log: Option<LogSink>,
     motor_override: Option<[f32; 4]>,
+    rc_sticks: Option<[u16; 4]>,
+    rc_next_us: u64,
+    pending: Vec<StampedCommand>,
 }
+
+/// RC çerçeve periyodu (50 Hz, SBUS/CRSF'nin alt sınırı).
+const RC_PERIOD_US: u64 = 20_000;
 
 /// Log hedefi. İlk yazma hatasından sonra yazmayı bırakır ve hatayı
 /// [`Sim::finish_log`]'a saklar: simülasyon log yüzünden durmaz, ama hata
@@ -153,7 +159,7 @@ impl Sim {
         let ap_cfg = Config {
             loop_rate_hz: cfg.rate_hz,
             rng_seed: cfg.seed,
-            ..Config::multirotor_default()
+            ..Config::sitl()
         };
         Self {
             body: BodyState::at_altitude(cfg.initial_alt_m),
@@ -166,6 +172,9 @@ impl Sim {
             imu_corrupt: false,
             log: None,
             motor_override: None,
+            rc_sticks: None,
+            rc_next_us: 0,
+            pending: Vec::new(),
             cfg,
         }
     }
@@ -181,7 +190,8 @@ impl Sim {
         let h = oxi_log::LogHeader {
             loop_rate_hz: c.loop_rate_hz,
             rng_seed: c.rng_seed,
-            dof: c.dof,
+            vehicle: c.vehicle,
+            compliance_placeholder: c.compliance_placeholder,
         };
         let mut sink = LogSink { w, err: None };
         sink.write(|b| oxi_log::write_header(&h, b));
@@ -214,6 +224,12 @@ impl Sim {
         &self.body
     }
 
+    /// Çekirdek (tanılama ve testler için salt okunur).
+    #[must_use]
+    pub const fn autopilot(&self) -> &Autopilot {
+        &self.ap
+    }
+
     /// Araç modeli.
     #[must_use]
     pub const fn vehicle(&self) -> &QuadX {
@@ -234,6 +250,22 @@ impl Sim {
     /// değişir.
     pub fn set_motor_override(&mut self, cmd: Option<[f32; 4]>) {
         self.motor_override = cmd;
+    }
+
+    /// RC vericisini ayarlar: AETR sırasında (roll, pitch, gaz, yaw) µs
+    /// değerleri, 1000..2000. `None` verici kapalı demektir (çerçeve gelmez;
+    /// RC kaybı senaryoları). Çerçeveler 50 Hz'de çekirdeğe gider.
+    pub fn set_rc(&mut self, sticks: Option<[u16; 4]>) {
+        self.rc_sticks = sticks;
+    }
+
+    /// Bir sonraki adımda çekirdeğe yer istasyonu komutu gönderir.
+    pub fn send_command(&mut self, command: Command) {
+        self.pending.push(StampedCommand {
+            t: Timestamp::from_micros(self.k * self.period_us),
+            source: CommandSource::GroundStation,
+            command,
+        });
     }
 
     /// Sensör takımı (arıza enjeksiyonu için değiştirilebilir).
@@ -278,11 +310,27 @@ impl Sim {
             r.gnss.map(|s| [to_gnss(s)]),
             r.mag.map(|s| [to_mag(s)]),
         );
+        let rc = match self.rc_sticks {
+            Some(sticks) if t_us >= self.rc_next_us => {
+                self.rc_next_us = t_us + RC_PERIOD_US;
+                let mut r = RcInput {
+                    t: Timestamp::from_micros(t_us),
+                    channel_count: 4,
+                    ..RcInput::default()
+                };
+                r.channels[..4].copy_from_slice(&sticks);
+                Some(r)
+            }
+            _ => None,
+        };
+        let commands = core::mem::take(&mut self.pending);
         let inputs = Inputs {
             imu: imu_a.as_ref().map_or(&[], |a| a),
             baro: baro_a.as_ref().map_or(&[], |a| a),
             gnss: gnss_a.as_ref().map_or(&[], |a| a),
             mag: mag_a.as_ref().map_or(&[], |a| a),
+            rc,
+            commands: &commands,
             ..Inputs::empty()
         };
 
@@ -432,3 +480,5 @@ pub mod scenario;
 mod tests;
 #[cfg(test)]
 mod tests_estimator;
+#[cfg(test)]
+mod tests_flight;

@@ -18,6 +18,7 @@
 #![deny(missing_docs)]
 
 pub mod ext;
+pub mod filter;
 pub mod mat;
 pub mod se23;
 pub mod so3;

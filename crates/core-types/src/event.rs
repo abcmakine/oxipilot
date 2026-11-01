@@ -171,6 +171,12 @@ pub enum RejectReason {
     /// saat aracı durdurmanın önüne geçmemeli, ama başka bir şeyi de
     /// başlatmamalıdır.
     ClockFault,
+    /// RC bağlantısı yok veya zaman aşımında; arm ve manuel modlar RC ister.
+    RcMissing,
+    /// Arm için gaz kolu en altta olmalı.
+    ThrottleNotLow,
+    /// İstenen mod yalnızca arm iken seçilebilir.
+    NotArmed,
 }
 
 /// Sabit kapasiteli olay kuyruğu.

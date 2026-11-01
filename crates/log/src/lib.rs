@@ -2,7 +2,8 @@
 //! Girdi-tam ikili uçuş logu (ADR-0006).
 //!
 //! Log, çekirdeği yeniden koşturmaya yetecek kadar **girdi** taşır: başlıkta
-//! `Autopilot` yapılandırması (döngü frekansı, RNG tohumu, serbestlik tanımı),
+//! `Autopilot` yapılandırması (döngü frekansı, RNG tohumu, araç parametreleri,
+//! sabit uyum kararı),
 //! her adımda `step()`'e verilen zaman ve `Inputs`'un tamamı. `Outputs`
 //! ayrı bir kayıttır ve seyreltilebilir; replay onu yalnızca karşılaştırma için
 //! kullanır.
@@ -34,13 +35,14 @@ extern crate std;
 
 pub mod wire;
 
-use core_types::{DofSpec, Inputs, Outputs, Timestamp};
+use core_types::{ComplianceVerdict, Inputs, Outputs, Timestamp};
+use core_vehicle::Vehicle;
 use wire::{Reader, Wire, Writer};
 
 pub use wire::DecodeError;
 
 /// Log şeması sürümü. Kodlamada geriye uyumsuz her değişiklikte artırılır.
-pub const SCHEMA_VERSION: u16 = 1;
+pub const SCHEMA_VERSION: u16 = 2;
 
 /// Başlık kaydının ilk dört baytı.
 pub const MAGIC: [u8; 4] = *b"OXIL";
@@ -81,8 +83,10 @@ pub struct LogHeader {
     pub loop_rate_hz: f32,
     /// Çekirdeğin RNG tohumu.
     pub rng_seed: u64,
-    /// Araç tipinin serbestlik tanımı.
-    pub dof: DofSpec,
+    /// Araç eklentisi ve parametreleri.
+    pub vehicle: Vehicle,
+    /// Uyum modülü gelene kadar çekirdeğin kullandığı sabit uyum kararı.
+    pub compliance_placeholder: ComplianceVerdict,
 }
 
 impl LogHeader {
@@ -99,7 +103,8 @@ impl LogHeader {
         let h = Self {
             loop_rate_hz: Wire::get(&mut r)?,
             rng_seed: Wire::get(&mut r)?,
-            dof: Wire::get(&mut r)?,
+            vehicle: Wire::get(&mut r)?,
+            compliance_placeholder: Wire::get(&mut r)?,
         };
         r.finish()?;
         Ok(h)
@@ -117,7 +122,8 @@ pub fn write_header(h: &LogHeader, out: &mut [u8]) -> Result<usize, EncodeError>
         SCHEMA_VERSION.put(w);
         h.loop_rate_hz.put(w);
         h.rng_seed.put(w);
-        h.dof.put(w);
+        h.vehicle.put(w);
+        h.compliance_placeholder.put(w);
     })
 }
 

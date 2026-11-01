@@ -28,7 +28,19 @@ pub struct BodyState {
     pub accel_ned_mps2: V3,
     /// Yerde mi.
     pub on_ground: bool,
+    /// Temas anında sıfırlanan ama ivmeölçere henüz yansımamış hız, NED, m/s.
+    ///
+    /// Esnek olmayan temas hızı tek adımda sıfırlar; gerçek bir IMU ise bu
+    /// darbeyi (iniş takımının birkaç ms'lik sönümlemesi) ölçer. Bu alan
+    /// darbeyi sonraki adımların ivmesine, [`MAX_CONTACT_DECEL_MPS2`] ile
+    /// sınırlı olarak yayar; aksi hâlde kestirimci yere değdiğini yalnızca
+    /// GNSS/baro üzerinden, saniyeler içinde öğrenir.
+    pub contact_impulse_ned_mps: V3,
 }
+
+/// Temas darbesinin ivmeölçere yansıtıldığı en büyük ivme, m/s² (~15 g;
+/// tipik MEMS ±16 g aralığının içinde, makullük eşiğinin altında).
+pub const MAX_CONTACT_DECEL_MPS2: f32 = 150.0;
 
 impl BodyState {
     /// Verilen yükseklikte (m), durağan ve düz başlangıç.
@@ -147,12 +159,28 @@ pub fn step(s: &mut BodyState, p: &BodyParams, env: &Environment, w: &Wrench, dt
             info.impact_speed_mps = s.vel_ned_mps.z.max(0.0);
         }
         s.pos_ned_m.z = env.ground_z_m;
+        if !s.on_ground {
+            s.contact_impulse_ned_mps = s.vel_ned_mps;
+        }
         s.vel_ned_mps = V3::ZERO;
         s.omega_body_rps = V3::ZERO;
         s.accel_ned_mps2 = V3::ZERO;
         s.on_ground = true;
+        // Darbe, sınırlı yavaşlama olarak IMU'nun gördüğü ivmeye yayılır.
+        let imp = s.contact_impulse_ned_mps;
+        let n = imp.norm();
+        if n > 0.0 && dt > 0.0 {
+            let dv = n.min(MAX_CONTACT_DECEL_MPS2 * dt);
+            s.accel_ned_mps2 = imp * (-dv / (n * dt));
+            s.contact_impulse_ned_mps = if dv >= n {
+                V3::ZERO
+            } else {
+                imp * (1.0 - dv / n)
+            };
+        }
     } else {
         s.on_ground = false;
+        s.contact_impulse_ned_mps = V3::ZERO;
     }
     info
 }
@@ -218,6 +246,32 @@ mod tests {
         assert!(s.on_ground);
         let f = s.specific_force_body(&env);
         assert!((f.z + 9.806_65).abs() < 1e-4 && f.x.abs() < 1e-6, "{f:?}");
+    }
+
+    #[test]
+    fn carpma_darbesi_ivmeolcere_sinirli_yansir() {
+        let env = Environment::default();
+        let mut s = BodyState::at_altitude(1.0);
+        let mut carpma = 0.0;
+        let mut dv = 0.0;
+        let mut en_buyuk: f32 = 0.0;
+        for _ in 0..2000 {
+            let info = step(&mut s, &kutu(), &env, &Wrench::default(), DT);
+            if info.touched_down {
+                carpma = info.impact_speed_mps;
+            }
+            if s.on_ground {
+                let a = s.accel_ned_mps2.norm();
+                en_buyuk = en_buyuk.max(a);
+                dv += a * DT;
+            }
+        }
+        assert!(carpma > 4.0, "{carpma}");
+        // Kaybolan hızın tamamı IMU'ya yansıdı, sınır aşılmadı.
+        assert!((dv - carpma).abs() < 1e-3, "dv {dv} çarpma {carpma}");
+        assert!(en_buyuk <= MAX_CONTACT_DECEL_MPS2 + 1e-3);
+        // Darbe bitince yerde durağan okuma geri gelir.
+        assert!((s.specific_force_body(&env).z + 9.806_65).abs() < 1e-4);
     }
 
     #[test]

@@ -28,6 +28,15 @@ Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ter
 çalışan boyut bütçesi kapısı ✔ (A10; eşik şimdilik fiziksel sınır), SITL'de doğrulanmış InEKF ✔ (A11), lint'lenen
 ilk kart tanımı ✔ (A8; MCU tablosu ST belgelerine karşı henüz doğrulanmadı).
 
+## Faz 1 — İlk uçuş
+
+Donanım gerektiren kalemler (STM32F4 portu, sürücüler, uçuş) proje sahibinin
+tezgâhını bekler; SITL'de yapılabilenler önce gelir.
+
+| # | Paket | Durum | Çıktı |
+|---|---|---|---|
+| F1 | Stabilize: araç + tahsis + INDI + arm/RC failsafe (SITL) | **bitti** | `core-vehicle` (QuadX, motor modeli, güvenli durum), `core-allocation` (öncelikli doyum), `core-control` (yönelim P + INDI + dikey hız PI), arm koşulları, RC kaybında kontrollü iniş + otomatik disarm; SITL'de gerçek duruma karşı 4 uçuş testi; log şeması v2 |
+
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
 | Paket | Flash | Statik RAM | Not |
@@ -37,6 +46,7 @@ ilk kart tanımı ✔ (A8; MCU tablosu ST belgelerine karşı henüz doğrulanma
 | A4 | 4516 B | 1136 B | + `static Topic<Outputs, 2>` (text 2340, data 1136); `Outputs` ≈ 568 B |
 | A10 | 4968 B | 1136 B | + saat gerilemesinde durdurma komutlarının işlenmesi (text 2792) |
 | A11 | 27820 B | 1136 B | + InEKF + `core-math` + `libm` (text 23964 + rodata 1696); firmware girdisi `black_box`'a alındı, aksi hâlde kestirimci ölü kod sayılıp ölçülmüyordu. Kestirimci `Autopilot` içinde yığında (~1.2 KB) |
+| F1 | 36584 B | 1136 B | + araç, tahsis, INDI/dikey hız kontrolcüleri, Butterworth filtreleri |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -279,6 +289,51 @@ ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
 - **Ortam:** `.claude/worktrees` altındaki worktree'de boyut kapısı
   derlenmiyor (firmware dış kök `Cargo.toml`'u workspace sanıyor); ölçüm
   depo dışı kopyada yapıldı, diğer kapılar worktree'de yeşil.
+
+## F1 notları
+
+- **Zincir:** InEKF → yönelim P (`att_p` 7/7/3) → açısal hız INDI
+  (`rate_k` 25/25/12, 30 Hz 2. derece Butterworth jiroskop ve moment
+  tahmini için **aynı** filtre) → X-quad tahsisi. Moment tahmini, ESC hız
+  geri bildirimi olmadığı için önceki komutun motor gecikme modelinden
+  (`core-vehicle::MotorModel`) gelir. Kazançlar kod sabiti; parametre
+  tablosuyla taşınacak.
+- **Tahsis önceliği:** roll/pitch (yön korunarak küçültülür) → kolektif
+  kaydırma → yaw. Her feda `SaturationFlags` ile bildirilir; moment
+  doyumunda `ActuatorSaturated` olayı.
+- **Arm koşulları** sırayla: kestirim yönelime yeterli, uyum kararı izin
+  veriyor, RC bağlı, gaz en altta. Yeni red nedenleri: `RcMissing`,
+  `ThrottleNotLow`, `NotArmed` (log şeması etiketleri 11–13).
+- **Uyum modülü yok:** `Config::compliance_placeholder` her adımda çıktıya
+  yazılır. `Config::multirotor_default` (firmware) arm'a **izin vermez**;
+  yalnızca `Config::sitl` verir. Gerçek kart `core-compliance` gelmeden
+  uçamaz — bilinçli.
+- **RC kaybı** (0.5 s veya alıcı failsafe bayrağı): `SafetyOverride`, yatay
+  yönelim, 0.7 m/s iniş; iniş "iniş istenirken dikey hız ~0" ile 0.3 s'de
+  tespit edilir (moment kesilir, motorlar rölantiye), 1 s sonra disarm.
+  İtkiye bakılmaz: yerde INDI moment biriktirir, tahsis itkiyi yükseltir.
+- **Disarm çıkışı** artık "4 motor, hepsi 0" (`Vehicle::safe_state`):
+  kanal sayısı 0 olan çıktı, yalnızca etkin kanalları yazan bir platformda
+  motoru son değerinde bırakabilirdi. Saat geri gittiği adımda arm iken son
+  aktüatör komutu korunur (önceden 1 ms'lik motor kesintisi vardı).
+- **Log şeması v2:** başlıkta `DofSpec` yerine araç parametreleri ve sabit
+  uyum kararı; replay çekirdeği birebir kurar. Kapalı çevrim uçuş logu
+  replay'de **tolerans 0** ile birebir.
+- **SITL sonuçları** (`sim-runner` `tests_flight`, gerçek duruma karşı):
+  hover'da 10 s en büyük eğim < 2°, yaw kayması < 3°; roll çubuğu yarıda
+  15° ± 1.5°; RC kaybında 5+ m'den iniş < 1.5 m/s ve disarm; çekirdek ile
+  simülasyonun araç parametreleri/işaret tabloları birebir (tutarlılık
+  testi; A5'in açık maddesi kapandı).
+- **Simülasyon düzeltmesi:** yere çarpma hızı anında sıfırlıyor ama IMU'ya
+  yansımıyordu; kestirimci yere değdiğini saniyeler sonra öğreniyordu.
+  Kaybolan hız artık en çok 150 m/s² ile birkaç ms'ye yayılarak ivmeye
+  yansır (`BodyState::contact_impulse_ned_mps`).
+- **Açık:** Stabilize'da irtifa tutma yok (AltHold sırada). Yerde gaz rölanti
+  üstündeyken INDI birikir; kalkış/iniş tespiti (land detector) Stabilize'a
+  da uygulanmalı. Yönelim kestirimi uçuşta kaybolursa yalnızca açısal hız
+  sönümlemesi + %90 hover itkisi var; tam failsafe matrisi Faz 1 sonu.
+  Rüzgâr/esinti altında INDI performansı ölçülmedi (sim esintiyi
+  modellemiyor).
 
 ## Bana kapalı, proje sahibine ait paketler
 

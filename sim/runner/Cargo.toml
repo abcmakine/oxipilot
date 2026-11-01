@@ -24,3 +24,5 @@ toml.workspace = true
 
 [dev-dependencies]
 core-math.workspace = true
+core-vehicle.workspace = true
+libm.workspace = true

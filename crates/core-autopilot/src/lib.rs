@@ -10,64 +10,128 @@
 //! SITL, SIH, HIL ve gerçek uçuş bu fonksiyonu çağırır; aralarındaki tek fark
 //! `step`'i kimin çağırdığı ve `Inputs`'u kimin doldurduğudur (ADR-0003).
 //!
-//! # Faz 0 iskeleti
+//! # Faz 1: Stabilize
 //!
-//! Bu sürümde kestirimci (`core-estimator`, InEKF) vardır; kontrolcü ve
-//! tahsis katmanı **yoktur**. İskelet bilinçli olarak dürüsttür: arm ve tüm
-//! uçuş komutları reddedilir ve aktüatörler daima güvenli durumdadır. Red
-//! nedeni kestirim hazır değilken [`RejectReason::EstimatorNotReady`],
-//! hazırken [`RejectReason::ModeUnsupportedForVehicle`]'dir (kontrol katmanı
-//! olmadığı için bu araçta hiçbir uçuş modu desteklenmiyor). Motorun
-//! kontrolcü olmadan dönmemesi bir eksiklik değil, korunması gereken bir
-//! güvenlik özelliğidir; katmanlar eklendikçe yalnızca bu reddin koşulu
-//! daralır.
+//! Zincir: InEKF kestirimi → yönelim (P) + açısal hız (INDI) kontrolü →
+//! X-quad tahsisi. Desteklenen tek uçuş modu [`FlightMode::Stabilize`]'dır:
+//! RC çubukları eğim açısı, yaw hızı ve kolektif itkiyi verir.
 //!
-//! İskeletin şimdiden garanti ettikleri:
-//! - Zaman geri giderse durum ilerlemez ve kritik olay üretilir.
+//! **Arm koşulları** (her red bir olay üretir): kestirim yönelim kontrolüne
+//! yeterli, uyum kararı arm'a izin veriyor, RC bağlı ve gaz kolu en altta.
+//!
+//! **RC kaybı** (0.5 s çerçeve yok veya alıcı failsafe bayrağı):
+//! [`FlightMode::SafetyOverride`] — yatay yönelim, 0.7 m/s kontrollü iniş,
+//! yere değdikten 1 s sonra otomatik disarm. Operatör RC geri geldiğinde
+//! Stabilize'ı yeniden seçebilir. Yönelim kestirimi uçuşta kaybolursa aynı
+//! moda geçilir; yönelim olmadan araç yalnızca açısal hız sönümlemesiyle ve
+//! hover itkisinin %90'ıyla alçalır (tam failsafe matrisi Faz 1 sonu).
+//!
+//! **Uyum modülü** (`core-compliance`) henüz yoktur; her adımda
+//! [`Config::compliance_placeholder`] kullanılır. Firmware varsayılanı
+//! ([`Config::multirotor_default`]) arm'a **izin vermez**; yalnızca
+//! [`Config::sitl`] verir. Gerçek kart uyum modülü gelmeden arm olamaz.
+//!
+//! Değişmeyen garantiler:
+//! - Zaman geri giderse durum ilerlemez ve kritik olay üretilir; o adımda
+//!   aktüatörler son komutta kalır (uçuşta 1 ms'lik motor kesintisi yok).
 //! - Makul olmayan sensör örneği sessizce geçmez, olay üretir ve kestirime
 //!   girmez.
-//! - Kestirimci ıraksarsa [`Event::EstimatorDiverged`] üretilir ve filtre
-//!   sıfırdan başlar; ıraksamış durum kontrol katmanına hiçbir zaman çıkmaz.
 //! - Her red bir olay üretir; kapasiteyi aşan komutlar da sessizce düşmez.
-//! - Disarm ve onaylı acil durdurma her koşulda kabul edilir; saat geri
-//!   gittiği adım da buna dahildir.
-//! - Çıkıştaki aktüatör komutları koşulsuz temizlenir (`NaN` ESC'ye ulaşmaz).
+//! - Disarm ve onaylı acil durdurma her koşulda kabul edilir.
+//! - Çıkıştaki aktüatör komutları koşulsuz temizlenir (`NaN` ESC'ye ulaşmaz);
+//!   disarm çıkışı tüm motor kanallarını açıkça sıfıra yazar.
 //! - Global durum yok: iki örnek aynı süreçte birbirini etkilemeden koşar.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use core_estimator::{Estimator, EstimatorConfig};
-use core_types::{
-    ActuatorSet, Command, CommandSource, DofSpec, Event, EventQueue, FlightMode, Inputs,
-    MAX_COMMANDS_PER_STEP, MAX_PARAM_UPDATES_PER_STEP, Outputs, RejectReason, SensorKind,
-    StampedCommand, Timestamp,
+use core_allocation::allocate_quad_x;
+use core_control::{
+    AttitudeController, AttitudeGains, AttitudeSetpoint, ClimbRateController, attitude_from_euler,
+    tilt_compensate,
 };
+use core_estimator::{Estimator, EstimatorConfig};
+use core_math::QuatExt;
+use core_math::ext::wrap_pi;
+use core_types::{
+    ActuatorSet, Command, CommandSource, ComplianceVerdict, ControlMode, DofSpec, Duration, Event,
+    EventQueue, FlightMode, Inputs, MAX_COMMANDS_PER_STEP, MAX_PARAM_UPDATES_PER_STEP, Outputs,
+    RcInput, RejectReason, RemoteIdStatus, SaturationFlags, SensorKind, StampedCommand, Timestamp,
+    TrafficServiceStatus, Vec3, Wrench,
+};
+use core_vehicle::{MotorModel, QuadXParams, Vehicle};
+
+/// RC kanal sırası (AETR): roll, pitch, gaz, yaw.
+const RC_ROLL: usize = 0;
+const RC_PITCH: usize = 1;
+const RC_THROTTLE: usize = 2;
+const RC_YAW: usize = 3;
+/// Bu süre RC çerçevesi gelmezse bağlantı kayıp sayılır.
+const RC_TIMEOUT: Duration = Duration::from_millis(500);
+/// Arm için ve "rölanti" sayılmak için gaz üst sınırı (`[0, 1]`).
+const THROTTLE_IDLE_MAX: f32 = 0.05;
+/// Arm iken motorların düşmeyeceği komut.
+const IDLE_CMD: f32 = 0.08;
+/// Stabilize'da en büyük eğim, rad (30°).
+const MAX_TILT_RAD: f32 = core::f32::consts::FRAC_PI_6;
+/// Stabilize'da en büyük yaw hızı, rad/s.
+const MAX_YAW_RATE_RPS: f32 = 2.0;
+/// SafetyOverride iniş hızı, m/s.
+const FAILSAFE_DESCENT_MPS: f32 = 0.7;
+/// Yere iniş sayılmak için bu süre boyunca durağan ve düşük itki.
+const LANDED_HOLD: Duration = Duration::from_millis(1000);
+const GRAVITY_MPS2: f32 = 9.806_65;
 
 /// Otopilot örneğinin başlangıç yapılandırması.
 ///
 /// Yalnızca derleme/başlatma anında belli olan ve uçuş boyunca değişmeyen
 /// bilgiler burada durur. Uçuşta değişebilen her şey parametre tablosuna aittir.
+/// Tamamı log başlığına yazılır: replay çekirdeği birebir aynı kurar.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Config {
     /// Kontrol döngüsünün nominal frekansı, Hz.
     pub loop_rate_hz: f32,
-    /// Araç tipinin serbestlik tanımı.
-    pub dof: DofSpec,
-    /// Deterministik RNG tohumu. Log başlığına yazılır (ADR-0006): replay'in
-    /// aynı sonucu üretmesi için rastgelelik içeren her bileşen bu tohumdan
-    /// türetilir.
+    /// Deterministik RNG tohumu (ADR-0006).
     pub rng_seed: u64,
+    /// Araç eklentisi.
+    pub vehicle: Vehicle,
+    /// Uyum modülü gelene kadar her adımda kullanılan sabit uyum kararı.
+    pub compliance_placeholder: ComplianceVerdict,
 }
 
 impl Config {
-    /// 1 kHz döngülü multikopter varsayılanı.
+    /// 1 kHz döngülü 2 kg X-quad. Uyum kararı varsayılandır (Remote ID
+    /// bekleniyor): **arm'a izin vermez.** Firmware bunu kullanır.
     #[must_use]
-    pub const fn multirotor_default() -> Self {
+    pub fn multirotor_default() -> Self {
         Self {
             loop_rate_hz: 1000.0,
-            dof: DofSpec::multirotor(),
             rng_seed: 0,
+            vehicle: Vehicle::QuadX(QuadXParams::quad_x_2kg()),
+            compliance_placeholder: ComplianceVerdict::default(),
+        }
+    }
+
+    /// Simülasyon: uyum kararı "gerekmiyor"; arm'a izin verir.
+    #[must_use]
+    pub fn sitl() -> Self {
+        let mut c = Self::multirotor_default();
+        c.compliance_placeholder.remote_id = RemoteIdStatus::NotRequired;
+        c.compliance_placeholder.traffic_service = TrafficServiceStatus::NotRequired;
+        c
+    }
+
+    /// Araç tipinin serbestlik tanımı.
+    #[must_use]
+    pub const fn dof(&self) -> DofSpec {
+        self.vehicle.dof()
+    }
+
+    fn dt_s(&self) -> f32 {
+        if self.loop_rate_hz > 0.0 {
+            1.0 / self.loop_rate_hz
+        } else {
+            0.0
         }
     }
 }
@@ -80,18 +144,43 @@ pub struct Autopilot {
     last_t: Option<Timestamp>,
     steps: u64,
     estimator: Estimator,
+    att_ctrl: AttitudeController,
+    climb_ctrl: ClimbRateController,
+    motors: MotorModel,
+    last_actuators: ActuatorSet,
+    last_sat: SaturationFlags,
+    rc: Option<RcInput>,
+    rc_t: Option<Timestamp>,
+    rc_lost: bool,
+    att_was_valid: bool,
+    yaw_sp: f32,
+    landed_since: Option<Timestamp>,
 }
 
 impl Autopilot {
     /// Yeni örnek. Başlangıç modu daima [`FlightMode::Disarmed`].
     #[must_use]
-    pub const fn new(config: Config) -> Self {
+    pub fn new(config: Config) -> Self {
         Self {
-            config,
             mode: FlightMode::Disarmed,
             last_t: None,
             steps: 0,
             estimator: Estimator::new(EstimatorConfig::multirotor_default()),
+            att_ctrl: AttitudeController::new(
+                AttitudeGains::multirotor_default(),
+                config.loop_rate_hz,
+            ),
+            climb_ctrl: ClimbRateController::multirotor_default(),
+            motors: MotorModel::new(),
+            last_actuators: config.vehicle.safe_state(),
+            last_sat: SaturationFlags::default(),
+            rc: None,
+            rc_t: None,
+            rc_lost: false,
+            att_was_valid: false,
+            yaw_sp: 0.0,
+            landed_since: None,
+            config,
         }
     }
 
@@ -125,11 +214,10 @@ impl Autopilot {
     /// `input` dizisi daima aynı `Outputs` dizisini üretir.
     pub fn step(&mut self, t: Timestamp, input: &Inputs<'_>) -> Outputs {
         let mut out = Outputs::safe(t);
+        out.compliance = self.config.compliance_placeholder;
 
-        // 1. Zaman. Eşit zaman damgası kabul edilir (aynı anda iki olay
-        //    işlenebilir); geri giden zaman kabul edilmez: durum ilerlemez.
-        //    Ama durdurma yolu kapanmaz. Saat bozulduğunda aracı durdurmanın
-        //    da engellenmesi, bozuk saati uçuş kaybına çevirir.
+        // 1. Zaman. Geri giden zaman kabul edilmez: durum ilerlemez, ama
+        //    durdurma yolu kapanmaz ve aktüatörler son komutta kalır.
         if let Some(prev) = self.last_t
             && t < prev
         {
@@ -143,13 +231,18 @@ impl Autopilot {
             Self::reject_params(t, input, &mut out.events);
             self.handle_commands(t, input, true, &mut out.events);
             out.mode = self.mode;
+            out.actuators = if self.mode.allows_armed() {
+                self.last_actuators
+            } else {
+                self.config.vehicle.safe_state()
+            };
+            out.actuators.sanitize();
             return out;
         }
         self.last_t = Some(t);
         self.steps = self.steps.saturating_add(1);
 
-        // 2. Sensör sağlığı. Makul olmayan örnek olay üretir; kestirimci aynı
-        //    testi uygular ve örneği filtreye almaz.
+        // 2. Sensör sağlığı.
         for s in input.imu {
             if !s.is_plausible() {
                 out.events.push(
@@ -162,25 +255,208 @@ impl Autopilot {
             }
         }
 
-        // 3. Kestirim. Iraksama olay üretir; filtre kendini sıfırlar ve
-        //    bayraklar düşer, yani aşağıdaki komut kararları da bunu görür.
+        // 3. Kestirim.
         if self.estimator.update(t, input).diverged {
             out.events.push(t, Event::EstimatorDiverged);
         }
         out.state = self.estimator.state(t);
 
-        // 4. Parametreler. Parametre tablosu henüz yok: değişiklik reddedilir,
-        //    sessizce yutulmaz.
-        Self::reject_params(t, input, &mut out.events);
+        // 4. RC girdisi komutlardan önce: aynı adımdaki arm güncel gazı görür.
+        if let Some(rc) = input.rc {
+            self.rc = Some(rc);
+            self.rc_t = Some(t);
+        }
 
-        // 5. Komutlar.
+        // 5. Parametreler (tablo henüz yok) ve komutlar.
+        Self::reject_params(t, input, &mut out.events);
         self.handle_commands(t, input, false, &mut out.events);
 
-        // 6. Çıktı. Kontrol katmanı yokken aktüatörler güvenli durumda kalır.
+        // 6. Failsafe geçişleri.
+        self.supervise(t, &mut out.events);
+
+        // 7. Kontrol ve tahsis.
+        self.control(t, &mut out);
         out.mode = self.mode;
-        out.actuators = ActuatorSet::disarmed();
-        out.actuators.sanitize();
         out
+    }
+
+    /// RC kaybı ve kestirim kaybı geçişleri (yalnızca arm iken).
+    fn supervise(&mut self, t: Timestamp, events: &mut EventQueue) {
+        let att_ok = self.attitude_ok(t);
+        if !self.mode.allows_armed() {
+            self.rc_lost = false;
+            self.att_was_valid = att_ok;
+            return;
+        }
+        let rc_ok = self.rc_ok(t);
+        if !rc_ok && !self.rc_lost {
+            self.rc_lost = true;
+            events.push(t, Event::RcLost);
+            if self.mode == FlightMode::Stabilize {
+                self.enter_failsafe(t, events);
+            }
+        } else if rc_ok && self.rc_lost {
+            self.rc_lost = false;
+            events.push(t, Event::RcRestored);
+        }
+        if self.att_was_valid && !att_ok && self.mode == FlightMode::Stabilize {
+            self.enter_failsafe(t, events);
+        }
+        self.att_was_valid = att_ok;
+    }
+
+    fn enter_failsafe(&mut self, t: Timestamp, events: &mut EventQueue) {
+        self.climb_ctrl.reset();
+        self.landed_since = None;
+        self.set_mode(t, FlightMode::SafetyOverride, events);
+    }
+
+    fn control(&mut self, t: Timestamp, out: &mut Outputs) {
+        let Vehicle::QuadX(p) = self.config.vehicle;
+        let dt = self.config.dt_s();
+        let st = out.state;
+        let inertia = self.config.vehicle.inertia_kgm2();
+        let mass = self.config.vehicle.mass_kg();
+
+        // Motorların şu an fiilen ürettiği moment (önceki komut + gecikme).
+        let thrust_now = self
+            .motors
+            .update(&p, self.last_actuators.active_motors(), dt);
+        let torque_est = p.torque_from_thrusts(&thrust_now);
+
+        let (collective, torque, control_mode) = match self.mode {
+            FlightMode::Stabilize => {
+                let thr = self.stick(RC_THROTTLE).map_or(0.0, |v| 0.5 * (v + 1.0));
+                if thr < THROTTLE_IDLE_MAX {
+                    // Yerde rölanti: moment yok, yaw hedefi mevcut yön.
+                    self.hold_idle(st.gyro_rps, torque_est, st.att);
+                    (0.0, Vec3::ZERO, ControlMode::AttitudeControl)
+                } else {
+                    let roll = self.stick(RC_ROLL).unwrap_or(0.0) * MAX_TILT_RAD;
+                    let pitch = -self.stick(RC_PITCH).unwrap_or(0.0) * MAX_TILT_RAD;
+                    let yaw_rate = self.stick(RC_YAW).unwrap_or(0.0) * MAX_YAW_RATE_RPS;
+                    self.yaw_sp = wrap_pi(self.yaw_sp + yaw_rate * dt);
+                    let sp = AttitudeSetpoint {
+                        att: attitude_from_euler(roll, pitch, self.yaw_sp),
+                        yaw_rate_ff_rps: yaw_rate,
+                    };
+                    let tq = self
+                        .att_ctrl
+                        .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
+                    let collective = tilt_compensate(thr * 4.0 * p.max_thrust_n, st.att);
+                    (collective, tq, ControlMode::AttitudeControl)
+                }
+            }
+            FlightMode::SafetyOverride => {
+                let hover = mass * GRAVITY_MPS2;
+                let climb = st.climb_rate_mps();
+                if self.landing_detected(t, climb, &mut out.events) {
+                    // Yere değdi: moment kesilir (yerde INDI birikir), motorlar
+                    // rölantiye iner; süre dolunca disarm edilmiştir.
+                    self.hold_idle(st.gyro_rps, torque_est, st.att);
+                    (0.0, Vec3::ZERO, ControlMode::VelocityControl)
+                } else if st.flags.supports_attitude_control() && st.flags.vertical_valid {
+                    let sp = AttitudeSetpoint {
+                        att: attitude_from_euler(0.0, 0.0, self.yaw_sp),
+                        yaw_rate_ff_rps: 0.0,
+                    };
+                    let tq = self
+                        .att_ctrl
+                        .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
+                    let a = self
+                        .climb_ctrl
+                        .update(-FAILSAFE_DESCENT_MPS, climb, dt, self.last_sat);
+                    let collective = tilt_compensate(mass * (GRAVITY_MPS2 + a), st.att);
+                    (collective, tq, ControlMode::VelocityControl)
+                } else {
+                    // Yönelim yok: yalnızca açısal hız sönümlemesi.
+                    let tq =
+                        self.att_ctrl
+                            .update_rate(st.gyro_rps, Vec3::ZERO, torque_est, inertia);
+                    (0.9 * hover, tq, ControlMode::RateControl)
+                }
+            }
+            _ => {
+                // Disarmed (veya bu sürümde ulaşılamayan bir mod): güvenli çıkış.
+                self.motors.reset();
+                self.att_ctrl.reset(st.gyro_rps, Vec3::ZERO);
+                self.climb_ctrl.reset();
+                self.yaw_sp = st.att.to_euler().z;
+                self.last_sat = SaturationFlags::default();
+                self.last_actuators = self.config.vehicle.safe_state();
+                out.actuators = self.last_actuators;
+                out.control_mode = ControlMode::Passthrough;
+                return;
+            }
+        };
+
+        // Arm iken kontrol mantığı disarm'a geçmiş olabilir (iniş tespiti).
+        if !self.mode.allows_armed() {
+            self.last_actuators = self.config.vehicle.safe_state();
+            out.actuators = self.last_actuators;
+            out.control_mode = ControlMode::Passthrough;
+            return;
+        }
+
+        let alloc = allocate_quad_x(&p, collective, torque, IDLE_CMD);
+        if alloc.actuators.saturation.any_torque() {
+            out.events.push(t, Event::ActuatorSaturated);
+        }
+        self.last_sat = alloc.actuators.saturation;
+        self.last_actuators = alloc.actuators;
+        out.actuators = alloc.actuators;
+        out.actuators.sanitize();
+        out.control_mode = control_mode;
+        out.demanded_wrench = Wrench {
+            force_n: Vec3::new(0.0, 0.0, -collective),
+            torque_nm: torque,
+        };
+    }
+
+    fn hold_idle(&mut self, gyro: Vec3, torque_est: Vec3, att: core_types::Quat) {
+        self.att_ctrl.reset(gyro, torque_est);
+        self.yaw_sp = att.to_euler().z;
+    }
+
+    /// Yere iniş tespiti (yalnızca kontrollü inişte çağrılır).
+    ///
+    /// 0.7 m/s iniş istenirken dikey hızın sıfırda kalması, aracı yerin
+    /// tuttuğu anlamına gelir. İtkiye bakılmaz: yerde INDI momenti biriktirir
+    /// ve tahsis buna yer açmak için itkiyi yükseltir, "düşük itki" koşulu
+    /// hiç oluşmayabilir. İlk tespitte `true` döner (çağıran moment ve itkiyi
+    /// keser); koşul `LANDED_HOLD` boyunca sürerse disarm edilir.
+    fn landing_detected(&mut self, t: Timestamp, climb: f32, events: &mut EventQueue) -> bool {
+        // NaN dikey hız "durağan" sayılmaz.
+        if climb.is_nan() || climb.abs() >= 0.15 {
+            self.landed_since = None;
+            return false;
+        }
+        let since = *self.landed_since.get_or_insert(t);
+        // Kısa bir duraksama (iniş başlangıcı, tepe noktası) iniş sayılmaz.
+        if t.duration_since(since) < Duration::from_millis(300) {
+            return false;
+        }
+        if t.duration_since(since) >= LANDED_HOLD {
+            self.set_mode(t, FlightMode::Disarmed, events);
+            self.landed_since = None;
+        }
+        true
+    }
+
+    fn attitude_ok(&self, t: Timestamp) -> bool {
+        self.estimator.state(t).flags.supports_attitude_control()
+    }
+
+    fn rc_ok(&self, t: Timestamp) -> bool {
+        match (self.rc, self.rc_t) {
+            (Some(rc), Some(at)) => !rc.link.failsafe && t.duration_since(at) <= RC_TIMEOUT,
+            _ => false,
+        }
+    }
+
+    /// RC çubuğu `[-1, 1]`. Kanal yoksa `None`.
+    fn stick(&self, ch: usize) -> Option<f32> {
+        self.rc.and_then(|r| r.normalized(ch))
     }
 
     /// Bu adımdaki parametre değişikliklerini reddeder (parametre tablosu
@@ -227,45 +503,52 @@ impl Autopilot {
     }
 
     fn handle_command(&mut self, t: Timestamp, c: &StampedCommand, events: &mut EventQueue) {
+        let reject = |events: &mut EventQueue, reason| {
+            events.push(t, Event::CommandRejected { reason });
+        };
         match c.command {
             Command::Disarm | Command::SetMode(FlightMode::Disarmed) => {
                 if self.mode == FlightMode::Disarmed {
-                    events.push(
-                        t,
-                        Event::CommandRejected {
-                            reason: RejectReason::AlreadyInState,
-                        },
-                    );
+                    reject(events, RejectReason::AlreadyInState);
                 } else {
                     self.set_mode(t, FlightMode::Disarmed, events);
                 }
             }
             Command::EmergencyStop { confirm } => {
                 if !confirm {
-                    events.push(
-                        t,
-                        Event::CommandRejected {
-                            reason: RejectReason::ConfirmationRequired,
-                        },
-                    );
+                    reject(events, RejectReason::ConfirmationRequired);
                 } else if !matches!(c.source, CommandSource::Rc | CommandSource::GroundStation) {
-                    events.push(
-                        t,
-                        Event::CommandRejected {
-                            reason: RejectReason::UnauthorizedSource,
-                        },
-                    );
+                    reject(events, RejectReason::UnauthorizedSource);
                 } else if self.mode != FlightMode::Disarmed {
                     self.set_mode(t, FlightMode::Disarmed, events);
                 }
             }
-            Command::Arm => {
-                events.push(
-                    t,
-                    Event::ArmRejected {
-                        reason: self.flight_reject_reason(),
-                    },
-                );
+            Command::Arm => match self.arm_reject_reason(t) {
+                Some(reason) => events.push(t, Event::ArmRejected { reason }),
+                None => {
+                    let st = self.estimator.state(t);
+                    self.yaw_sp = st.att.to_euler().z;
+                    self.climb_ctrl.reset();
+                    self.motors.reset();
+                    self.att_ctrl.reset(st.gyro_rps, Vec3::ZERO);
+                    self.rc_lost = false;
+                    self.set_mode(t, FlightMode::Stabilize, events);
+                }
+            },
+            Command::SetMode(FlightMode::Stabilize) => {
+                if !self.attitude_ok(t) {
+                    reject(events, RejectReason::EstimatorNotReady);
+                } else if !self.mode.allows_armed() {
+                    reject(events, RejectReason::NotArmed);
+                } else if self.mode == FlightMode::Stabilize {
+                    reject(events, RejectReason::AlreadyInState);
+                } else if !self.rc_ok(t) {
+                    reject(events, RejectReason::RcMissing);
+                } else {
+                    let st = self.estimator.state(t);
+                    self.yaw_sp = st.att.to_euler().z;
+                    self.set_mode(t, FlightMode::Stabilize, events);
+                }
             }
             Command::SetMode(_)
             | Command::Takeoff { .. }
@@ -273,31 +556,33 @@ impl Autopilot {
             | Command::ReturnToLaunch
             | Command::MissionStart { .. }
             | Command::MissionPause => {
-                events.push(
-                    t,
-                    Event::CommandRejected {
-                        reason: self.flight_reject_reason(),
-                    },
-                );
+                let reason = if self.attitude_ok(t) {
+                    RejectReason::ModeUnsupportedForVehicle
+                } else {
+                    RejectReason::EstimatorNotReady
+                };
+                reject(events, reason);
             }
         }
     }
 
-    /// Arm ve uçuş komutlarının red nedeni. Kontrol katmanı olmadığı için
-    /// bu komutlar **her koşulda** reddedilir; yalnızca neden değişir:
-    /// kestirim yönelim kontrolüne yetmiyorsa `EstimatorNotReady`, yetiyorsa
-    /// `ModeUnsupportedForVehicle` (bu yazılım sürümünde hiçbir uçuş modu
-    /// desteklenmiyor).
-    fn flight_reject_reason(&self) -> RejectReason {
-        if self
-            .estimator
-            .state(Timestamp::ZERO)
-            .flags
-            .supports_attitude_control()
+    /// Arm reddi nedeni; `None` arm'a izin var demektir.
+    fn arm_reject_reason(&self, t: Timestamp) -> Option<RejectReason> {
+        if self.mode != FlightMode::Disarmed {
+            Some(RejectReason::AlreadyInState)
+        } else if !self.attitude_ok(t) {
+            Some(RejectReason::EstimatorNotReady)
+        } else if !self.config.compliance_placeholder.allows_arm() {
+            Some(RejectReason::ComplianceDenied)
+        } else if !self.rc_ok(t) {
+            Some(RejectReason::RcMissing)
+        } else if self
+            .stick(RC_THROTTLE)
+            .is_none_or(|v| 0.5 * (v + 1.0) >= THROTTLE_IDLE_MAX)
         {
-            RejectReason::ModeUnsupportedForVehicle
+            Some(RejectReason::ThrottleNotLow)
         } else {
-            RejectReason::EstimatorNotReady
+            None
         }
     }
 

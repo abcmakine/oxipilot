@@ -2,7 +2,9 @@
 //! `Autopilot::step()` sözleşme testleri.
 
 use super::*;
-use core_types::{Duration, ImuSample, ParamId, ParamUpdate, ParamValue, SensorId, Severity, Vec3};
+use core_types::{
+    Duration, ImuSample, ParamId, ParamUpdate, ParamValue, RcInput, SensorId, Severity, Vec3,
+};
 
 fn ap() -> Autopilot {
     Autopilot::new(Config::multirotor_default())
@@ -266,6 +268,7 @@ fn kapasite_ustu_komut_sessizce_dusmez() {
 fn onaysiz_acil_durdurma_reddedilir() {
     let mut a = ap();
     a.mode = FlightMode::Stabilize; // arm edilmiş bir aracı taklit et
+    rc_bagla(&mut a, 0);
     let c = [cmd(
         CommandSource::Rc,
         Command::EmergencyStop { confirm: false },
@@ -288,6 +291,7 @@ fn onaysiz_acil_durdurma_reddedilir() {
 fn acil_durdurma_yalnizca_rc_ve_yer_istasyonundan() {
     let mut a = ap();
     a.mode = FlightMode::Stabilize;
+    rc_bagla(&mut a, 0);
     let c = [cmd(
         CommandSource::Onboard,
         Command::EmergencyStop { confirm: true },
@@ -440,31 +444,124 @@ fn duragan_kos(a: &mut Autopilot, k0: u64, n: u64, gnss_n_m: f32) -> (u32, Outpu
     (iraksama, son)
 }
 
+/// RC çerçevesi: çubuklar ortada, gaz `gaz_us` (1000 = en alt).
+fn rc(gaz_us: u16) -> RcInput {
+    let mut r = RcInput::default();
+    r.channels[..4].copy_from_slice(&[1500, 1500, gaz_us, 1500]);
+    r.channel_count = 4;
+    r
+}
+
+/// Arm iken RC bağlıymış gibi kurar (testler modu doğrudan ayarlar).
+fn rc_bagla(a: &mut Autopilot, at: u64) {
+    a.rc = Some(rc(1000));
+    a.rc_t = Some(t(at));
+}
+
 #[test]
-fn kestirim_hazirken_de_arm_reddedilir_neden_degisir() {
+fn kestirim_hazirken_arm_kosullari_sirayla_denetlenir() {
+    // Firmware varsayılanı: uyum modülü yok, Remote ID bekleniyor → red.
     let mut a = ap();
     let (iraksama, o) = duragan_kos(&mut a, 0, 500, 0.0);
     assert_eq!(iraksama, 0);
     assert!(o.state.flags.supports_attitude_control());
-    assert!(o.state.is_finite());
-    let c = [cmd(CommandSource::GroundStation, Command::Arm)];
-    let o = a.step(
+    let arm = [cmd(CommandSource::GroundStation, Command::Arm)];
+    let girdi = |r: Option<RcInput>| Inputs {
+        commands: &arm,
+        rc: r,
+        ..Inputs::empty()
+    };
+    let o = a.step(t(500_000), &girdi(Some(rc(1000))));
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::ComplianceDenied
+        }));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(o.actuators.active_motors().iter().all(|m| *m == 0.0));
+    assert_eq!(
+        o.actuators.motor_count, 4,
+        "disarm çıkışı kanalları açıkça yazar"
+    );
+
+    // SITL yapılandırması: sıradaki koşullar.
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let o = a.step(t(500_000), &girdi(None));
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::RcMissing
+        }));
+    let o = a.step(t(501_000), &girdi(Some(rc(1600))));
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::ThrottleNotLow
+        }));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    let o = a.step(t(502_000), &girdi(Some(rc(1000))));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    assert!(events(&o).any(|e| e
+        == Event::ModeChanged {
+            from: FlightMode::Disarmed,
+            to: FlightMode::Stabilize
+        }));
+    // Gaz en altta: motorlar rölantide, moment yok.
+    assert!(
+        o.actuators
+            .active_motors()
+            .iter()
+            .all(|m| (*m - 0.08).abs() < 1e-3)
+    );
+}
+
+#[test]
+fn arm_iken_rc_kesilirse_kontrollu_inise_gecer() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let arm = [cmd(CommandSource::Rc, Command::Arm)];
+    let _ = a.step(
         t(500_000),
         &Inputs {
-            commands: &c,
+            commands: &arm,
+            rc: Some(rc(1000)),
             ..Inputs::empty()
         },
     );
-    assert_eq!(a.mode(), FlightMode::Disarmed);
-    assert!(o.actuators.motors.iter().all(|m| *m == 0.0));
-    assert!(events(&o).any(|e| e
-        == Event::ArmRejected {
-            reason: RejectReason::ModeUnsupportedForVehicle
-        }));
-    assert!(!events(&o).any(|e| e
-        == Event::ArmRejected {
-            reason: RejectReason::EstimatorNotReady
-        }));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // 0.5 s içinde RC yok: henüz kayıp değil.
+    let o = a.step(t(1_000_000), &Inputs::empty());
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    assert!(!events(&o).any(|e| e == Event::RcLost));
+    let o = a.step(t(1_000_001), &Inputs::empty());
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+    assert!(events(&o).any(|e| e == Event::RcLost));
+    // RC geri gelir: olay üretilir, mod operatör seçene kadar değişmez.
+    let o = a.step(
+        t(1_001_000),
+        &Inputs {
+            rc: Some(rc(1000)),
+            ..Inputs::empty()
+        },
+    );
+    assert!(events(&o).any(|e| e == Event::RcRestored));
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+}
+
+#[test]
+fn saat_geri_giderken_arm_cikisi_korunur() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let arm = [cmd(CommandSource::Rc, Command::Arm)];
+    let o1 = a.step(
+        t(500_000),
+        &Inputs {
+            commands: &arm,
+            rc: Some(rc(1000)),
+            ..Inputs::empty()
+        },
+    );
+    let o2 = a.step(t(400_000), &Inputs::empty());
+    assert_eq!(o2.actuators.motors, o1.actuators.motors);
+    assert!(o2.actuators.active_motors().iter().all(|m| *m > 0.0));
 }
 
 #[test]

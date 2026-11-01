@@ -58,7 +58,9 @@ fn main() -> ExitCode {
 
     println!(
         "başlık        : {} Hz, tohum {}, {:?}",
-        r.header.loop_rate_hz, r.header.rng_seed, r.header.dof.domain
+        r.header.loop_rate_hz,
+        r.header.rng_seed,
+        r.header.vehicle.dof().domain
     );
     println!("adım          : {}", r.steps);
     println!("karşılaştırma : {} (tolerans {tol:e})", r.compared);

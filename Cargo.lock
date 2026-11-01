@@ -12,13 +12,21 @@ dependencies = [
 [[package]]
 name = "core-allocation"
 version = "0.0.1"
+dependencies = [
+ "core-types",
+ "core-vehicle",
+]
 
 [[package]]
 name = "core-autopilot"
 version = "0.0.1"
 dependencies = [
+ "core-allocation",
+ "core-control",
  "core-estimator",
+ "core-math",
  "core-types",
+ "core-vehicle",
 ]
 
 [[package]]
@@ -28,6 +36,10 @@ version = "0.0.1"
 [[package]]
 name = "core-control"
 version = "0.0.1"
+dependencies = [
+ "core-math",
+ "core-types",
+]
 
 [[package]]
 name = "core-estimator"
@@ -64,6 +76,10 @@ dependencies = [
 [[package]]
 name = "core-vehicle"
 version = "0.0.1"
+dependencies = [
+ "core-types",
+ "libm",
+]
 
 [[package]]
 name = "critical-section"
@@ -153,6 +169,7 @@ name = "oxi-log"
 version = "0.0.1"
 dependencies = [
  "core-types",
+ "core-vehicle",
 ]
 
 [[package]]
@@ -195,6 +212,7 @@ version = "0.0.1"
 dependencies = [
  "core-autopilot",
  "core-types",
+ "core-vehicle",
  "oxi-log",
  "sim-runner",
 ]
@@ -252,6 +270,8 @@ dependencies = [
  "core-autopilot",
  "core-math",
  "core-types",
+ "core-vehicle",
+ "libm",
  "oxi-log",
  "serde",
  "sim-physics",

@@ -95,8 +95,9 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
     let header = LogHeader::decode(first.payload).map_err(ReplayError::BadHeader)?;
     let mut ap = Autopilot::new(Config {
         loop_rate_hz: header.loop_rate_hz,
-        dof: header.dof,
         rng_seed: header.rng_seed,
+        vehicle: header.vehicle,
+        compliance_placeholder: header.compliance_placeholder,
     });
 
     let mut rep = Report {

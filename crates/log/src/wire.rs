@@ -20,6 +20,7 @@ use core_types::{
     SaturationFlags, SensorId, SensorKind, StampedCommand, State, StateFlags, Timestamp,
     TrafficServiceStatus, Vec3, Wrench,
 };
+use core_vehicle::{QuadXParams, Vehicle};
 
 /// Çözme hatası.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -343,6 +344,14 @@ wire_struct!(DofSpec {
     holonomic,
     domain
 });
+wire_struct!(QuadXParams {
+    mass_kg,
+    inertia_kgm2,
+    arm_m,
+    max_thrust_n,
+    yaw_moment_per_thrust_m,
+    motor_tau_s
+});
 wire_struct!(Wrench { force_n, torque_nm });
 wire_struct!(SaturationFlags {
     roll,
@@ -452,6 +461,9 @@ wire_enum!(RejectReason {
     OutOfRange = 8,
     TypeMismatch = 9,
     ClockFault = 10,
+    RcMissing = 11,
+    ThrottleNotLow = 12,
+    NotArmed = 13,
 });
 wire_enum!(Domain {
     Air = 0,
@@ -688,5 +700,22 @@ impl Wire for EventQueue {
         }
         q.add_dropped(u16::get(r)?);
         Ok(q)
+    }
+}
+
+impl Wire for Vehicle {
+    fn put(&self, w: &mut Writer<'_>) {
+        match self {
+            Self::QuadX(p) => {
+                0u8.put(w);
+                p.put(w);
+            }
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        match u8::get(r)? {
+            0 => Ok(Self::QuadX(Wire::get(r)?)),
+            t => Err(DecodeError::BadTag(t)),
+        }
     }
 }

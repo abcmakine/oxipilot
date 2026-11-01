@@ -118,9 +118,10 @@ fn baslik_gidip_gelir() {
     let h = LogHeader {
         loop_rate_hz: 1000.0,
         rng_seed: 0xDEAD_BEEF_0042,
-        dof: DofSpec::surface_vessel(),
+        vehicle: core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::quad_x_2kg()),
+        compliance_placeholder: core_types::ComplianceVerdict::default(),
     };
-    let mut buf = [0u8; 64];
+    let mut buf = [0u8; 256];
     let n = write_header(&h, &mut buf).unwrap();
     let c = tek_cerceve(&buf[..n]);
     assert_eq!(c.kind, kind::HEADER);
@@ -132,9 +133,10 @@ fn farkli_sema_surumu_reddedilir() {
     let h = LogHeader {
         loop_rate_hz: 400.0,
         rng_seed: 1,
-        dof: DofSpec::multirotor(),
+        vehicle: core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::quad_x_2kg()),
+        compliance_placeholder: core_types::ComplianceVerdict::default(),
     };
-    let mut buf = [0u8; 64];
+    let mut buf = [0u8; 256];
     let n = write_header(&h, &mut buf).unwrap();
     let mut payload = tek_cerceve(&buf[..n]).payload.to_vec();
     payload[4] = payload[4].wrapping_add(1); // sürüm alanı
