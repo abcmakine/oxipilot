@@ -150,3 +150,93 @@ fn cekirdek_ve_simulasyon_arac_modeli_ayni() {
     );
     assert_eq!(core_vehicle::QUAD_X_YAW_SIGN, sim_vehicles::QUAD_X_YAW_SIGN);
 }
+
+/// Stabilize'da kalkıp AltHold'a geçer; gaz çubuğu ortada.
+fn althold_hover(s: &mut Sim, irtifa_m: f32) {
+    kalk(s, irtifa_m);
+    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
+    s.send_command(Command::SetMode(FlightMode::AltHold));
+    kos(s, 0.1, |_| {});
+    assert_eq!(
+        s.autopilot().mode(),
+        FlightMode::AltHold,
+        "AltHold seçilemedi"
+    );
+}
+
+#[test]
+fn althold_irtifayi_tutar() {
+    let mut s = sim(14);
+    althold_hover(&mut s, 3.0);
+    // Stabilize'dan gelen tırmanma hızı sönsün.
+    kos(&mut s, 4.0, |_| {});
+    let hedef = s.truth().altitude_m();
+    let mut en_sapma: f32 = 0.0;
+    kos(&mut s, 10.0, |r| {
+        en_sapma = en_sapma.max((r.truth.altitude_m() - hedef).abs());
+    });
+    assert!(en_sapma < 0.3, "irtifa sapması {en_sapma:.3} m");
+    assert!(egim_deg(s.truth()) < 2.0);
+    assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
+}
+
+#[test]
+fn althold_cubukla_tirmanir_iner_ve_disarm_olur() {
+    let mut s = sim(15);
+    althold_hover(&mut s, 3.0);
+    kos(&mut s, 3.0, |_| {});
+    // Tam çubuk yukarı: 2.5 m/s tırmanma.
+    s.set_rc(Some([ORTA, ORTA, 2000, ORTA]));
+    kos(&mut s, 3.0, |_| {});
+    let tirmanma = -s.truth().vel_ned_mps.z;
+    assert!((tirmanma - 2.5).abs() < 0.4, "tırmanma {tirmanma:.2} m/s");
+    // Çubuk bırakılınca bulunduğu irtifada durur.
+    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
+    kos(&mut s, 4.0, |_| {});
+    assert!(
+        s.truth().vel_ned_mps.z.abs() < 0.2,
+        "{:?}",
+        s.truth().vel_ned_mps
+    );
+    // Tam çubuk aşağı: 1.5 m/s iniş, yere değiş, 5 s sonra disarm.
+    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+    let mut carpma = None;
+    kos(&mut s, 25.0, |r| {
+        if let Some(v) = r.impact_speed_mps {
+            carpma.get_or_insert(v);
+        }
+    });
+    let v = carpma.expect("yere inmedi");
+    assert!(v < 1.9, "çarpma hızı {v:.2} m/s");
+    assert_eq!(
+        s.autopilot().mode(),
+        FlightMode::Disarmed,
+        "yerde disarm olmadı"
+    );
+}
+
+#[test]
+fn yerde_gaz_rolanti_ustundeyken_moment_birikmez() {
+    let mut s = sim(16);
+    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+    kos(&mut s, 5.0, |_| {});
+    s.send_command(Command::Arm);
+    kos(&mut s, 0.5, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
+    // Gaz kalkışın altında ama rölantinin üstünde; çubuklar sağa yatık.
+    s.set_rc(Some([1800, ORTA, 1250, ORTA]));
+    let mut en_moment: f32 = 0.0;
+    kos(&mut s, 5.0, |r| {
+        en_moment = en_moment.max(r.outputs.demanded_wrench.torque_nm.max_abs());
+    });
+    assert_eq!(en_moment, 0.0, "yerde moment komutlandı");
+    assert!(s.truth().on_ground);
+    assert!(egim_deg(s.truth()) < 0.5);
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize, "erken disarm");
+    // Gaz en altta: 5 s sonra otomatik disarm.
+    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+    kos(&mut s, 4.5, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
+    kos(&mut s, 1.0, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
+}

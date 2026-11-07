@@ -36,6 +36,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | # | Paket | Durum | Çıktı |
 |---|---|---|---|
 | F1 | Stabilize: araç + tahsis + INDI + arm/RC failsafe (SITL) | **bitti** | `core-vehicle` (QuadX, motor modeli, güvenli durum), `core-allocation` (öncelikli doyum), `core-control` (yönelim P + INDI + dikey hız PI), arm koşulları, RC kaybında kontrollü iniş + otomatik disarm; SITL'de gerçek duruma karşı 4 uçuş testi; log şeması v2 |
+| F2 | AltHold + genel iniş/kalkış tespiti + otomatik disarm | **bitti** | AltHold (çubuk ortada irtifa tutma, dışında 2.5/1.5 m/s hız), Stabilize/AltHold/failsafe ortak iniş tespiti, yerde moment kesme, rölantide 5 s sonra disarm; 3 yeni SITL testi |
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
@@ -47,6 +48,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | A10 | 4968 B | 1136 B | + saat gerilemesinde durdurma komutlarının işlenmesi (text 2792) |
 | A11 | 27820 B | 1136 B | + InEKF + `core-math` + `libm` (text 23964 + rodata 1696); firmware girdisi `black_box`'a alındı, aksi hâlde kestirimci ölü kod sayılıp ölçülmüyordu. Kestirimci `Autopilot` içinde yığında (~1.2 KB) |
 | F1 | 36584 B | 1136 B | + araç, tahsis, INDI/dikey hız kontrolcüleri, Butterworth filtreleri |
+| F2 | 37640 B | 1136 B | + AltHold, iniş/kalkış tespiti |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -334,6 +336,33 @@ ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
   sönümlemesi + %90 hover itkisi var; tam failsafe matrisi Faz 1 sonu.
   Rüzgâr/esinti altında INDI performansı ölçülmedi (sim esintiyi
   modellemiyor).
+
+## F2 notları
+
+- **AltHold:** gaz çubuğu ±%10 ölü bölgede irtifa P döngüsü (1.5 1/s, hız
+  hedefi ±1 m/s), dışında çubuk dikey hız verir (tam çubuk 2.5 m/s yukarı,
+  1.5 m/s aşağı) ve irtifa hedefi mevcut irtifayı izler. Roll/pitch/yaw
+  Stabilize ile aynı. Seçim için arm, RC ve dikey kestirim gerekir
+  (`MissingSensorForMode`); AltHold'da dikey kestirim kaybolursa failsafe.
+- **İniş/kalkış tespiti** artık üç modda ortak (`update_landed`): iniş
+  isteniyorken (Stabilize'da itki < 0.6 hover, AltHold'da hız hedefi
+  < -0.3 m/s, failsafe'te daima) dikey hız 0.3 s boyunca < 0.15 m/s ise
+  yerde sayılır. Kalkış: istek (itki ≥ 0.9 hover veya hız hedefi > 0.3)
+  veya belirgin tırmanma. Arm anında araç yerde başlar.
+- **Yerdeyken** moment sıfırdır ve INDI sıfırlanır: F1'in açık maddesi
+  (rölanti üstü gazda yerde INDI birikmesi) kapandı. AltHold'da kalkış
+  isteği yoksa motorlar rölantidedir.
+- **Otomatik disarm:** yerde ve düşük itkide operatör modlarında 5 s,
+  kontrollü inişte 1 s.
+- **SITL** (gerçek duruma karşı): AltHold'da 10 s irtifa sapması < 0.3 m;
+  tam çubukta tırmanma 2.5 ± 0.4 m/s, bırakınca dikey hız < 0.2 m/s;
+  tam çubuk aşağı iniş < 1.9 m/s ve disarm; yerde gaz kalkış altında,
+  çubuk yatıkken 5 s boyunca moment tam sıfır, eğim < 0.5°.
+- **Simülasyon hakkında:** testler projenin kendi SITL'inde koşar; araç
+  modeli çekirdeğin parametreleriyle birebir aynıdır, esinti, titreşim,
+  pervane aerodinamiği ve sensör gecikmesi yoktur. Sonuçlar kontrol
+  mantığını doğrular, gerçek araç performansını değil. Dış simülatör
+  köprüsü (Gazebo) sıradaki paket.
 
 ## Bana kapalı, proje sahibine ait paketler
 
