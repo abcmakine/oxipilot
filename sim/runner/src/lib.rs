@@ -474,6 +474,7 @@ fn to_mag(r: MagReading) -> MagSample {
     }
 }
 
+pub mod external;
 pub mod scenario;
 
 #[cfg(test)]

@@ -24,6 +24,7 @@ members = [
     "sim/sensors",
     "sim/vehicles",
     "sim/runner",
+    "sim/simlink",
     "tools/logdec",
     "tools/replay",
     "tools/paramgen",
@@ -61,6 +62,7 @@ oxi-drivers = { path = "crates/drivers" }
 sim-physics = { path = "sim/physics" }
 sim-sensors = { path = "sim/sensors" }
 sim-vehicles = { path = "sim/vehicles" }
+oxi-simlink = { path = "sim/simlink" }
 libm = "0.2"
 embedded-hal = "1.0"
 embedded-io = "0.6"

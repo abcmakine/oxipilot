@@ -10,7 +10,7 @@
 #     bash tools/ci/kapilar.sh bagimlilik # yalnızca biri
 #
 # Kapılar: bicim, lint, test, nostd, bagimlilik, lisans, yasakli, boyut, senaryo,
-# boardlint
+# boardlint, jsbsim
 #
 # Henüz olmayan kapılar (ilgili paketle gelecek): golden log replay (A6).
 
@@ -83,7 +83,7 @@ kapi_nostd() {
     # std'ye ve alloc'a erişim burada derleme hatasına döner.
     bolum "no_std ($HEDEF)"
     local args=()
-    for c in $(cekirdek_crateleri) oxi-bus oxi-hal oxi-drivers oxi-board sim-physics sim-sensors sim-vehicles; do
+    for c in $(cekirdek_crateleri) oxi-bus oxi-hal oxi-drivers oxi-board oxi-simlink sim-physics sim-sensors sim-vehicles; do
         args+=(-p "$c")
     done
     cargo check --target "$HEDEF" "${args[@]}" || hata "no_std derlemesi"
@@ -208,7 +208,50 @@ kapi_boardlint() {
         hata "boardlint: kart tanımı reddedildi"
 }
 
-TUM_KAPILAR=(bicim lint test nostd bagimlilik lisans yasakli boyut senaryo boardlint)
+kapi_jsbsim() {
+    # Dış simülatör köprüsü (oxi-simlink) bağımsız bir fizik motoruyla:
+    # JSBSim'de AltHold profili uçulur, log replay'de tolerans 0 ile aynı
+    # kalmalıdır. JSBSim (LGPL) ayrı süreçtir; projeye bağımlılık değildir.
+    bolum "JSBSim köprüsü"
+    local venv=target/simvenv py=""
+    for c in "$venv/bin/python" "$venv/Scripts/python.exe"; do
+        [[ -x "$c" ]] && py="$c"
+    done
+    if [[ -z "$py" ]]; then
+        local sys_py
+        sys_py="$(command -v python3 || command -v python)" || {
+            hata "jsbsim: python bulunamadı"
+            return
+        }
+        "$sys_py" -m venv "$venv" || {
+            hata "jsbsim: sanal ortam kurulamadı"
+            return
+        }
+        for c in "$venv/bin/python" "$venv/Scripts/python.exe"; do
+            [[ -x "$c" ]] && py="$c"
+        done
+    fi
+    "$py" -c "import jsbsim" 2>/dev/null ||
+        "$py" -m pip install -q --only-binary :all: "jsbsim==${JSBSIM_SURUM:-1.3.3}" || {
+        hata "jsbsim: paket kurulamadı"
+        return
+    }
+    cargo build --quiet --release -p sim-runner -p replay || {
+        hata "jsbsim: derleme"
+        return
+    }
+    local ext="" port="${JSBSIM_PORT:-9002}" log=target/jsbsim.oxl
+    [[ -x target/release/sim-runner.exe ]] && ext=.exe
+    "target/release/sim-runner$ext" --external "127.0.0.1:$port" --expect-hover --log "$log" &
+    local pid=$!
+    "$py" sim/jsbsim/oxi_jsbsim.py --server "127.0.0.1:$port" --duration 40 >/dev/null ||
+        hata "jsbsim: adaptör hata verdi"
+    wait "$pid" || hata "jsbsim: hover ölçütleri tutmadı"
+    "target/release/replay$ext" "$log" --tol 0 | tail -1 ||
+        hata "jsbsim: log replay'de birebir değil"
+}
+
+TUM_KAPILAR=(bicim lint test nostd bagimlilik lisans yasakli boyut senaryo boardlint jsbsim)
 SECILEN=("$@")
 [[ ${#SECILEN[@]} -eq 0 ]] && SECILEN=("${TUM_KAPILAR[@]}")
 

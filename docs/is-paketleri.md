@@ -37,6 +37,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 |---|---|---|---|
 | F1 | Stabilize: araç + tahsis + INDI + arm/RC failsafe (SITL) | **bitti** | `core-vehicle` (QuadX, motor modeli, güvenli durum), `core-allocation` (öncelikli doyum), `core-control` (yönelim P + INDI + dikey hız PI), arm koşulları, RC kaybında kontrollü iniş + otomatik disarm; SITL'de gerçek duruma karşı 4 uçuş testi; log şeması v2 |
 | F2 | AltHold + genel iniş/kalkış tespiti + otomatik disarm | **bitti** | AltHold (çubuk ortada irtifa tutma, dışında 2.5/1.5 m/s hız), Stabilize/AltHold/failsafe ortak iniş tespiti, yerde moment kesme, rölantide 5 s sonra disarm; 3 yeni SITL testi |
+| F3 | Dış simülatör köprüsü (`oxi-simlink`) + JSBSim | **bitti** (Gazebo bekliyor) | Lockstep UDP protokolü (Apache), `sim-runner --external` + yerleşik AltHold profili, referans adaptör (CI), JSBSim quad modeli + Python adaptörü; JSBSim'de tam profil uçuldu, log replay'de tolerans 0; `jsbsim` CI kapısı |
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
@@ -363,6 +364,38 @@ ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
   pervane aerodinamiği ve sensör gecikmesi yoktur. Sonuçlar kontrol
   mantığını doğrular, gerçek araç performansını değil. Dış simülatör
   köprüsü (Gazebo) sıradaki paket.
+
+## F3 notları
+
+- **Protokol** (`sim/simlink`, Apache-2.0, `no_std`): sabit uzunluklu
+  little-endian çerçeveler (sensör 148 B, aktüatör 104 B), `MAGIC` + sürüm +
+  tür başlığı. Simülatör `SensorFrame(seq, t_us)` gönderir, aynı `seq`'li
+  `ActuatorFrame`'i bekler; zaman yalnızca simülatörde akar. Çerçeveler NED
+  dünya / FRD gövde; ENU/FLU dönüşümü adaptörün işi. Sonlu olmayan veya
+  kapasite dışı aktüatör komutu çözülmez (motora gitmez).
+- **Otopilot tarafı** (`sim-runner --external ADRES`): aynı `step()`, aynı
+  girdi-tam log. Dış simülatörde RC olmadığından yerleşik profil (yerde 5 s →
+  arm → AltHold 5 m → 15 s tut → in → disarm) çekirdeğin kestirimine göre
+  ilerler; doğrulama simülatörün gerçek durumuyla yapılır. Aynı zaman
+  damgalı yeniden gönderim çekirdeği iki kez koşturmaz. Çözülemeyen paketler
+  sayılır ve ilk nedeni raporlanır.
+- **Referans adaptör** (`external::reference_client`): projenin kendi
+  fiziğini protokol üzerinden sürer; protokolü CI'da dış araç olmadan sınar.
+- **JSBSim** (`sim/jsbsim`): `oxiquad.xml` (rotorlar ve yaw kuvvet çifti dış
+  kuvvet, dört yay-sönümleyici ayak), `oxi_jsbsim.py` (motor modeli, sensör
+  üretimi ve gürültü, lockstep). Model tek başına doğrulandı: yerde özgül
+  kuvvet -9.80, 1.2× itkide -11.77 m/s², roll/yaw işaretleri doğru.
+- **Sonuç (JSBSim, Windows):** 40 s profil 21 s duvar saatinde; en yüksek
+  5.34 m, tutma sapması 0.08 m (çubuk bırakıldıktan 3 s sonrasından), eğim
+  0.20°, yere değiş 1.56 m/s, disarm. Log `replay --tol 0` ile birebir.
+- **Windows tuzağı:** kapanmış/henüz dinlenmeyen UDP portuna gönderim,
+  sonraki okumada `ConnectionReset` (10054) döndürür; ayrıca yeni derlenen
+  `.exe` ilk açılışta geç başlayabilir. İki taraf da bunu "tekrar dene" sayar
+  ve yeniden denemeler süreye bağlıdır (ilk çerçeve 15 s).
+- **Lisans:** JSBSim LGPL-2.1'dir; ayrı süreçtir, crate bağımlılığı değildir.
+- **Açık:** Gazebo Harmonic eklentisi (WSL2 kurulunca; ENU/FLU dönüşümü
+  eklentide). JSBSim'de rotor modeli ve araç parametreleri çekirdekle aynı;
+  sapmalı parametrelerle dayanıklılık denemesi ve esinti sırada.
 
 ## Bana kapalı, proje sahibine ait paketler
 

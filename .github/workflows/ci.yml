@@ -56,3 +56,5 @@ jobs:
         run: bash tools/ci/kapilar.sh boyut
       - name: Kart tanımları (boardlint)
         run: bash tools/ci/kapilar.sh boardlint
+      - name: JSBSim köprüsü
+        run: bash tools/ci/kapilar.sh jsbsim

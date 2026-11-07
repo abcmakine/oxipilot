@@ -177,6 +177,10 @@ name = "oxi-params"
 version = "0.0.1"
 
 [[package]]
+name = "oxi-simlink"
+version = "0.0.1"
+
+[[package]]
 name = "paramgen"
 version = "0.0.1"
 
@@ -273,6 +277,7 @@ dependencies = [
  "core-vehicle",
  "libm",
  "oxi-log",
+ "oxi-simlink",
  "serde",
  "sim-physics",
  "sim-sensors",

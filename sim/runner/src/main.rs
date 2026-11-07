@@ -4,7 +4,13 @@
 //! ```text
 //! sim-runner [--duration S] [--seed N] [--alt M] [--log DOSYA]
 //! sim-runner --scenario DOSYA|DİZİN [--log DOSYA]
+//! sim-runner --external ADRES [--log DOSYA] [--expect-hover]
 //! ```
+//!
+//! `--external` dış simülatör adaptörünü (`oxi-simlink`, ör. JSBSim) `ADRES`
+//! (ör. `127.0.0.1:9002`) üzerinde bekler ve yerleşik profili uçar: arm →
+//! AltHold'da 5 m → 15 s tut → in → disarm. `--expect-hover` ölçütler
+//! tutmazsa çıkış kodu 1 verir (CI kapısı).
 //!
 //! Bayraklarla tek bir serbest koşu yapılır. `--scenario` TOML senaryo
 //! dosyasını (veya bir dizindeki tüm `.toml` dosyalarını) koşar, doğrulamaları
@@ -18,21 +24,26 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use sim_runner::{Sim, SimConfig, scenario};
+use sim_runner::{Sim, SimConfig, external, scenario};
 
 const KULLANIM: &str = "kullanım: sim-runner [--duration S] [--seed N] [--alt M] [--log DOSYA]
-       sim-runner --scenario DOSYA|DİZİN [--log DOSYA]";
+       sim-runner --scenario DOSYA|DİZİN [--log DOSYA]
+       sim-runner --external ADRES [--log DOSYA] [--expect-hover]";
 
 struct Args {
     cfg: SimConfig,
     log: Option<PathBuf>,
     scenario: Option<PathBuf>,
+    external: Option<std::net::SocketAddr>,
+    expect_hover: bool,
 }
 
 fn parse() -> Result<Args, String> {
     let mut cfg = SimConfig::default();
     let mut log = None;
     let mut scenario = None;
+    let mut external = None;
+    let mut expect_hover = false;
     let mut free_flags = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -46,6 +57,10 @@ fn parse() -> Result<Args, String> {
             "--alt" => cfg.initial_alt_m = val()?.parse().map_err(|e| format!("--alt: {e}"))?,
             "--log" => log = Some(PathBuf::from(val()?)),
             "--scenario" => scenario = Some(PathBuf::from(val()?)),
+            "--external" => {
+                external = Some(val()?.parse().map_err(|e| format!("--external: {e}"))?);
+            }
+            "--expect-hover" => expect_hover = true,
             "-h" | "--help" => return Err(KULLANIM.into()),
             _ => return Err(format!("bilinmeyen argüman: {a}\n{KULLANIM}")),
         }
@@ -56,7 +71,16 @@ fn parse() -> Result<Args, String> {
                 .into(),
         );
     }
-    Ok(Args { cfg, log, scenario })
+    if external.is_some() && (free_flags || scenario.is_some()) {
+        return Err("--external yalnızca --log ve --expect-hover ile birlikte verilebilir".into());
+    }
+    Ok(Args {
+        cfg,
+        log,
+        scenario,
+        external,
+        expect_hover,
+    })
 }
 
 fn main() -> ExitCode {
@@ -67,9 +91,60 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(addr) = a.external {
+        return run_external(addr, a.log.as_deref(), a.expect_hover);
+    }
     match a.scenario {
         Some(p) => run_scenarios(&p, a.log.as_deref()),
         None => run_free(a.cfg, a.log.as_deref()),
+    }
+}
+
+fn run_external(addr: std::net::SocketAddr, log: Option<&Path>, expect: bool) -> ExitCode {
+    let w = match log.map(open_log).transpose() {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("log açılamadı: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let prof = external::HoverProfile::default();
+    eprintln!("dış simülatör bekleniyor: {addr}");
+    let s = match external::run_external(addr, prof, w, std::time::Duration::from_secs(10)) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("bağlantı hatası: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    println!("çerçeve            : {}", s.frames);
+    if s.rejected > 0 {
+        println!(
+            "reddedilen paket   : {} (ilk: {:?})",
+            s.rejected, s.first_reject
+        );
+    }
+    println!("arm / AltHold      : {} / {}", s.armed, s.althold);
+    println!("en yüksek irtifa   : {:.2} m", s.max_alt_m);
+    println!("tutma sapması      : {:.3} m", s.hold_dev_m);
+    println!("tutmada en büyük eğim: {:.2}°", s.hold_tilt_deg);
+    match s.touchdown_mps {
+        Some(v) => println!("yere değiş         : {v:.2} m/s"),
+        None => println!("yere değiş         : yok"),
+    }
+    println!("son mod            : {:?}", s.final_mode);
+    if !expect {
+        return ExitCode::SUCCESS;
+    }
+    let f = s.hover_failures(&prof);
+    if f.is_empty() {
+        println!("sonuç              : geçti");
+        ExitCode::SUCCESS
+    } else {
+        for x in &f {
+            println!("KALDI: {x}");
+        }
+        ExitCode::from(1)
     }
 }
 

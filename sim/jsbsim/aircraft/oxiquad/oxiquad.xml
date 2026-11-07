@@ -1,0 +1,117 @@
+<?xml version="1.0"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!--
+  Oxipilot 2 kg X-quad, JSBSim modeli.
+
+  Rotor itkileri ve yaw momenti dış kuvvetlerle (external_reactions) uygulanır;
+  büyüklükleri her adımda oxi_jsbsim.py adaptörü yazar (lbf). Motor gecikmesi
+  ve itki eğrisi adaptördedir.
+
+  JSBSim yapısal çerçevesi: X geriye, Y sağa, Z yukarı. Kuvvet yönleri gövde
+  çerçevesindedir (X ileri, Y sağ, Z aşağı).
+
+  Rotor yerleşimi (core-vehicle QUAD_X_POSITION_SIGN ile aynı), kol 0.25 m,
+  eksen kolu 0.25/√2 = 0.1768 m:
+    0 ön sağ (CCW), 1 arka sol (CCW), 2 ön sol (CW), 3 arka sağ (CW)
+-->
+<fdm_config name="oxiquad" version="2.0" release="ALPHA">
+  <fileheader>
+    <author>Oxipilot katkıcıları</author>
+    <description>2 kg X-quad; rotorlar dış kuvvet, Oxipilot SITL köprüsü için</description>
+  </fileheader>
+
+  <metrics>
+    <wingarea unit="M2">0.1</wingarea>
+    <wingspan unit="M">0.5</wingspan>
+    <chord unit="M">0.2</chord>
+    <location name="AERORP" unit="M"><x>0</x><y>0</y><z>0</z></location>
+    <location name="EYEPOINT" unit="M"><x>0</x><y>0</y><z>0</z></location>
+    <location name="VRP" unit="M"><x>0</x><y>0</y><z>0</z></location>
+  </metrics>
+
+  <mass_balance>
+    <ixx unit="KG*M2">0.02</ixx>
+    <iyy unit="KG*M2">0.02</iyy>
+    <izz unit="KG*M2">0.04</izz>
+    <emptywt unit="KG">2.0</emptywt>
+    <location name="CG" unit="M"><x>0</x><y>0</y><z>0</z></location>
+  </mass_balance>
+
+  <ground_reactions>
+    <contact type="STRUCTURE" name="AYAK_ON_SAG">
+      <location unit="M"><x>-0.15</x><y>0.15</y><z>-0.10</z></location>
+      <static_friction>0.8</static_friction>
+      <dynamic_friction>0.5</dynamic_friction>
+      <spring_coeff unit="N/M">2000</spring_coeff>
+      <damping_coeff unit="N/M/SEC">200</damping_coeff>
+    </contact>
+    <contact type="STRUCTURE" name="AYAK_ON_SOL">
+      <location unit="M"><x>-0.15</x><y>-0.15</y><z>-0.10</z></location>
+      <static_friction>0.8</static_friction>
+      <dynamic_friction>0.5</dynamic_friction>
+      <spring_coeff unit="N/M">2000</spring_coeff>
+      <damping_coeff unit="N/M/SEC">200</damping_coeff>
+    </contact>
+    <contact type="STRUCTURE" name="AYAK_ARKA_SAG">
+      <location unit="M"><x>0.15</x><y>0.15</y><z>-0.10</z></location>
+      <static_friction>0.8</static_friction>
+      <dynamic_friction>0.5</dynamic_friction>
+      <spring_coeff unit="N/M">2000</spring_coeff>
+      <damping_coeff unit="N/M/SEC">200</damping_coeff>
+    </contact>
+    <contact type="STRUCTURE" name="AYAK_ARKA_SOL">
+      <location unit="M"><x>0.15</x><y>-0.15</y><z>-0.10</z></location>
+      <static_friction>0.8</static_friction>
+      <dynamic_friction>0.5</dynamic_friction>
+      <spring_coeff unit="N/M">2000</spring_coeff>
+      <damping_coeff unit="N/M/SEC">200</damping_coeff>
+    </contact>
+  </ground_reactions>
+
+  <propulsion/>
+
+  <external_reactions>
+    <force name="rotor0" frame="BODY">
+      <location unit="M"><x>-0.1768</x><y>0.1768</y><z>0</z></location>
+      <direction><x>0</x><y>0</y><z>-1</z></direction>
+    </force>
+    <force name="rotor1" frame="BODY">
+      <location unit="M"><x>0.1768</x><y>-0.1768</y><z>0</z></location>
+      <direction><x>0</x><y>0</y><z>-1</z></direction>
+    </force>
+    <force name="rotor2" frame="BODY">
+      <location unit="M"><x>-0.1768</x><y>-0.1768</y><z>0</z></location>
+      <direction><x>0</x><y>0</y><z>-1</z></direction>
+    </force>
+    <force name="rotor3" frame="BODY">
+      <location unit="M"><x>0.1768</x><y>0.1768</y><z>0</z></location>
+      <direction><x>0</x><y>0</y><z>-1</z></direction>
+    </force>
+    <!-- Yaw momenti: ağırlık merkezinden ±0.2 m'de zıt yönlü kuvvet çifti.
+         M_z = -2·d·F  →  F = -M_z / (2·d). -->
+    <force name="yaw_sag" frame="BODY">
+      <location unit="M"><x>0</x><y>0.2</y><z>0</z></location>
+      <direction><x>1</x><y>0</y><z>0</z></direction>
+    </force>
+    <force name="yaw_sol" frame="BODY">
+      <location unit="M"><x>0</x><y>-0.2</y><z>0</z></location>
+      <direction><x>-1</x><y>0</y><z>0</z></direction>
+    </force>
+    <!-- Doğrusal hava sürüklemesi adaptörde hesaplanır, ağırlık merkezine
+         gövde çerçevesinde uygulanır. -->
+    <force name="drag_x" frame="BODY">
+      <location unit="M"><x>0</x><y>0</y><z>0</z></location>
+      <direction><x>1</x><y>0</y><z>0</z></direction>
+    </force>
+    <force name="drag_y" frame="BODY">
+      <location unit="M"><x>0</x><y>0</y><z>0</z></location>
+      <direction><x>0</x><y>1</y><z>0</z></direction>
+    </force>
+    <force name="drag_z" frame="BODY">
+      <location unit="M"><x>0</x><y>0</y><z>0</z></location>
+      <direction><x>0</x><y>0</y><z>1</z></direction>
+    </force>
+  </external_reactions>
+
+  <aerodynamics/>
+</fdm_config>

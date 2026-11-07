@@ -56,6 +56,7 @@ cargo run --release -p sim-runner -- --duration 3 --log target/u.oxl   # SITL + 
 cargo run --release -p replay -- target/u.oxl   # logu çekirdekte yeniden koştur
 cargo run --release -p sim-runner -- --scenario scenarios   # TOML senaryoları (0 geçti / 1 kaldı / 2 geçersiz)
 bash tools/ci/kapilar.sh [kapı...]           # CI kapılarının tamamı veya biri
+bash tools/ci/kapilar.sh jsbsim              # JSBSim'de uçuş (venv: target/simvenv)
 ```
 
 CI (`.github/workflows/ci.yml`) yalnızca bu betiği çağırır; yeni bir kapı
