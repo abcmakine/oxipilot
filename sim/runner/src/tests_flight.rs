@@ -240,3 +240,172 @@ fn yerde_gaz_rolanti_ustundeyken_moment_birikmez() {
     kos(&mut s, 1.0, |_| {});
     assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
 }
+
+// ------------------------------------------------- dayanıklılık (F4)
+//
+// Simülasyondaki araç ve ortam bilerek bozulur; çekirdek nominal 2 kg
+// X-quad'ı bilmeye devam eder (`Config::sitl`).
+
+/// Nominal araca göre bozulmuş araç: +%20 kütle, +%30 atalet, -%15 itki,
+/// +%50 motor gecikmesi.
+fn bozuk_arac() -> sim_vehicles::QuadParams {
+    let n = sim_vehicles::QuadParams::quad_x_2kg();
+    sim_vehicles::QuadParams {
+        mass_kg: n.mass_kg * 1.2,
+        inertia_kgm2: n.inertia_kgm2 * 1.3,
+        max_thrust_n: n.max_thrust_n * 0.85,
+        motor_tau_s: n.motor_tau_s * 1.5,
+        ..n
+    }
+}
+
+fn sim_ile(seed: u64, quad: sim_vehicles::QuadParams, wind: V3, gust: GustConfig) -> Sim {
+    let d = SimConfig::default();
+    Sim::new(SimConfig {
+        duration_s: 0.0,
+        seed,
+        quad,
+        env: sim_physics::Environment {
+            wind_ned_mps: wind,
+            ..d.env
+        },
+        gust,
+        ..d
+    })
+}
+
+/// Yerden doğrudan AltHold ile kalkış (gaz farkını integratör kapatır).
+fn althold_kalk(s: &mut Sim, irtifa_m: f32) {
+    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+    kos(s, 5.0, |_| {});
+    s.send_command(Command::Arm);
+    kos(s, 0.3, |_| {});
+    s.send_command(Command::SetMode(FlightMode::AltHold));
+    kos(s, 0.1, |_| {});
+    assert_eq!(
+        s.autopilot().mode(),
+        FlightMode::AltHold,
+        "AltHold seçilemedi"
+    );
+    s.set_rc(Some([ORTA, ORTA, 1900, ORTA]));
+    let mut adim = 0;
+    while s.truth().altitude_m() < irtifa_m {
+        let _ = s.step();
+        adim += 1;
+        assert!(adim < 20_000, "20 s'de {irtifa_m} m'ye çıkamadı");
+    }
+    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
+}
+
+/// AltHold'da `sure_s` boyunca (ilk 4 s oturma hariç) en büyük irtifa
+/// sapması ve eğim.
+fn tutma_olc(s: &mut Sim, sure_s: f32) -> (f32, f32) {
+    kos(s, 4.0, |_| {});
+    let hedef = s.truth().altitude_m();
+    let (mut sapma, mut egim): (f32, f32) = (0.0, 0.0);
+    kos(s, sure_s, |r| {
+        sapma = sapma.max((r.truth.altitude_m() - hedef).abs());
+        egim = egim.max(egim_deg(&r.truth));
+    });
+    (sapma, egim)
+}
+
+#[test]
+fn model_hatasinda_althold_tutar() {
+    let mut s = sim_ile(21, bozuk_arac(), V3::ZERO, GustConfig::default());
+    althold_kalk(&mut s, 3.0);
+    let (sapma, egim) = tutma_olc(&mut s, 10.0);
+    assert!(sapma < 0.4, "irtifa sapması {sapma:.3} m");
+    assert!(egim < 3.0, "eğim {egim:.2}°");
+    assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
+}
+
+#[test]
+fn model_hatasinda_roll_cubugu_calisir() {
+    let mut s = sim_ile(22, bozuk_arac(), V3::ZERO, GustConfig::default());
+    althold_kalk(&mut s, 3.0);
+    kos(&mut s, 3.0, |_| {});
+    s.set_rc(Some([1750, ORTA, ORTA, ORTA]));
+    kos(&mut s, 2.0, |_| {});
+    let roll = roll_deg(s.truth());
+    assert!((roll - 15.0).abs() < 2.0, "roll {roll:.2}°");
+}
+
+/// Gerçekçi sürüklemeli nominal araç (0.5 N/(m/s); varsayılan 0.1 rüzgârı
+/// neredeyse etkisiz bırakır).
+fn surukleyen_arac() -> sim_vehicles::QuadParams {
+    sim_vehicles::QuadParams {
+        drag_ns_per_m: 0.5,
+        ..sim_vehicles::QuadParams::quad_x_2kg()
+    }
+}
+
+/// 8 m/s ortalama rüzgâr + σ = 3 m/s esinti.
+const SERT_ESINTI: GustConfig = GustConfig {
+    sigma_mps: 3.0,
+    tau_s: 2.0,
+};
+
+#[test]
+fn sert_esintide_irtifa_ve_yonelim_sinirli_kalir() {
+    let mut s = sim_ile(23, surukleyen_arac(), V3::new(8.0, 2.0, 0.0), SERT_ESINTI);
+    althold_kalk(&mut s, 5.0);
+    let (sapma, egim) = tutma_olc(&mut s, 20.0);
+    assert!(sapma < 0.6, "irtifa sapması {sapma:.3} m");
+    assert!(egim < 5.0, "eğim {egim:.2}°");
+}
+
+#[test]
+fn bir_motor_zayifken_indi_dengeyi_korur() {
+    // Ön sağ motor %15 eksik itki (hasarlı pervane). Çekirdek bilmez; INDI
+    // ölçülen açısal ivmeden farkı görüp telafi etmeli.
+    let mut q = sim_vehicles::QuadParams::quad_x_2kg();
+    q.thrust_scale[0] = 0.85;
+    let mut s = sim_ile(25, q, V3::ZERO, GustConfig::default());
+    althold_kalk(&mut s, 3.0);
+    let (sapma, egim) = tutma_olc(&mut s, 10.0);
+    assert!(egim < 2.0, "eğim {egim:.2}°");
+    assert!(sapma < 0.4, "irtifa sapması {sapma:.3} m");
+}
+
+#[test]
+fn bozuk_arac_esintide_rc_kaybinda_iner() {
+    let gust = SERT_ESINTI;
+    let mut s = sim_ile(
+        24,
+        sim_vehicles::QuadParams {
+            drag_ns_per_m: 0.5,
+            ..bozuk_arac()
+        },
+        V3::new(8.0, 0.0, 0.0),
+        gust,
+    );
+    althold_kalk(&mut s, 5.0);
+    kos(&mut s, 3.0, |_| {});
+    s.set_rc(None);
+    let mut carpma = None;
+    kos(&mut s, 30.0, |r| {
+        if let Some(v) = r.impact_speed_mps {
+            carpma.get_or_insert(v);
+        }
+    });
+    let v = carpma.expect("yere inmedi");
+    assert!(v < 2.0, "çarpma hızı {v:.2} m/s");
+    assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn esinti_deterministiktir() {
+    let gust = GustConfig {
+        sigma_mps: 2.0,
+        tau_s: 1.0,
+    };
+    let mut a = sim_ile(5, sim_vehicles::QuadParams::quad_x_2kg(), V3::ZERO, gust);
+    let mut b = sim_ile(5, sim_vehicles::QuadParams::quad_x_2kg(), V3::ZERO, gust);
+    a.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+    b.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+    for _ in 0..2000 {
+        let (ra, rb) = (a.step(), b.step());
+        assert_eq!(ra.truth, rb.truth);
+    }
+}

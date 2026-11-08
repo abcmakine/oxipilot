@@ -50,6 +50,10 @@ pub struct QuadParams {
     pub yaw_moment_per_thrust_m: f32,
     /// Hava göreli hıza orantılı doğrusal sürükleme, N/(m/s).
     pub drag_ns_per_m: f32,
+    /// Motor başına itki çarpanı (1.0 nominal). Hasarlı pervane veya
+    /// motorlar arası verim farkı gibi model hatalarını sınamak içindir;
+    /// çekirdek bunu bilmez.
+    pub thrust_scale: [f32; 4],
 }
 
 impl QuadParams {
@@ -64,6 +68,7 @@ impl QuadParams {
             motor_tau_s: 0.03,
             yaw_moment_per_thrust_m: 0.016,
             drag_ns_per_m: 0.1,
+            thrust_scale: [1.0; 4],
         }
     }
 }
@@ -131,7 +136,8 @@ impl QuadX {
                 cmd[i].clamp(0.0, 1.0)
             };
             self.motor_speed[i] += (c - self.motor_speed[i]) * alpha;
-            let thrust = p.max_thrust_n * self.motor_speed[i] * self.motor_speed[i];
+            let thrust =
+                p.thrust_scale[i] * p.max_thrust_n * self.motor_speed[i] * self.motor_speed[i];
             let (sx, sy) = QUAD_X_POSITION_SIGN[i];
             let pos = V3::new(sx * r, sy * r, 0.0);
             let f = V3::new(0.0, 0.0, -thrust);

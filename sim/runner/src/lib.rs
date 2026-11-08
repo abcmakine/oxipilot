@@ -49,6 +49,21 @@ pub struct SimConfig {
     pub env: Environment,
     /// Araç.
     pub quad: QuadParams,
+    /// Rüzgâr esintisi (ortalama rüzgâr `env.wind_ned_mps` üstüne).
+    pub gust: GustConfig,
+}
+
+/// Esinti modeli: eksen başına birinci derece Gauss-Markov süreci.
+///
+/// `x_{k+1} = a·x_k + σ·√(1−a²)·n_k`, `a = e^{−dt/τ}`: durağan standart
+/// sapma `σ`, korelasyon süresi `τ`. Dikey eksen yatayın yarısı σ ile.
+/// Tohumludur (koşu tohumundan türetilir), yani deterministiktir.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct GustConfig {
+    /// Yatay esinti standart sapması, m/s (0: esinti yok).
+    pub sigma_mps: f32,
+    /// Korelasyon süresi, s.
+    pub tau_s: f32,
 }
 
 impl Default for SimConfig {
@@ -61,6 +76,7 @@ impl Default for SimConfig {
             origin: GeoOrigin::default(),
             env: Environment::default(),
             quad: QuadParams::quad_x_2kg(),
+            gust: GustConfig::default(),
         }
     }
 }
@@ -117,6 +133,8 @@ pub struct Sim {
     log: Option<LogSink>,
     motor_override: Option<[f32; 4]>,
     rc_sticks: Option<[u16; 4]>,
+    gust: V3,
+    gust_rng: sim_sensors::SimRng,
     rc_next_us: u64,
     pending: Vec<StampedCommand>,
 }
@@ -173,6 +191,8 @@ impl Sim {
             log: None,
             motor_override: None,
             rc_sticks: None,
+            gust: V3::ZERO,
+            gust_rng: sim_sensors::SimRng::new(cfg.seed ^ 0x6057_0000_0000_0001),
             rc_next_us: 0,
             pending: Vec::new(),
             cfg,
@@ -285,7 +305,19 @@ impl Sim {
     pub fn step(&mut self) -> StepRecord {
         let t_us = self.k * self.period_us;
         let dt = self.period_us as f32 * 1e-6;
-        let env = self.cfg.env;
+        let mut env = self.cfg.env;
+        let g = self.cfg.gust;
+        if g.sigma_mps > 0.0 && g.tau_s > 0.0 {
+            let a = (-dt / g.tau_s).exp();
+            let b = g.sigma_mps * (1.0 - a * a).sqrt();
+            let n = V3::new(
+                self.gust_rng.gaussian(),
+                self.gust_rng.gaussian(),
+                0.5 * self.gust_rng.gaussian(),
+            );
+            self.gust = self.gust * a + n * b;
+            env.wind_ned_mps += self.gust;
+        }
 
         let r = self.sensors.sample(t_us, &self.body, &env);
         let sampled = [

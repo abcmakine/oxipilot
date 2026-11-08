@@ -38,6 +38,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F1 | Stabilize: araç + tahsis + INDI + arm/RC failsafe (SITL) | **bitti** | `core-vehicle` (QuadX, motor modeli, güvenli durum), `core-allocation` (öncelikli doyum), `core-control` (yönelim P + INDI + dikey hız PI), arm koşulları, RC kaybında kontrollü iniş + otomatik disarm; SITL'de gerçek duruma karşı 4 uçuş testi; log şeması v2 |
 | F2 | AltHold + genel iniş/kalkış tespiti + otomatik disarm | **bitti** | AltHold (çubuk ortada irtifa tutma, dışında 2.5/1.5 m/s hız), Stabilize/AltHold/failsafe ortak iniş tespiti, yerde moment kesme, rölantide 5 s sonra disarm; 3 yeni SITL testi |
 | F3 | Dış simülatör köprüsü (`oxi-simlink`) + JSBSim | **bitti** (Gazebo bekliyor) | Lockstep UDP protokolü (Apache), `sim-runner --external` + yerleşik AltHold profili, referans adaptör (CI), JSBSim quad modeli + Python adaptörü; JSBSim'de tam profil uçuldu, log replay'de tolerans 0; `jsbsim` CI kapısı |
+| F4 | Model hatası ve esinti dayanıklılığı (SITL) | **bitti** | Sim'e tohumlu Gauss-Markov esinti (`SimConfig.gust`) ve motor başına itki çarpanı (`QuadParams.thrust_scale`); bozuk araç, sert esinti, zayıf motor ve RC kaybı testleri; çekirdek nominal aracı bilir |
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
@@ -396,6 +397,40 @@ ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
 - **Açık:** Gazebo Harmonic eklentisi (WSL2 kurulunca; ENU/FLU dönüşümü
   eklentide). JSBSim'de rotor modeli ve araç parametreleri çekirdekle aynı;
   sapmalı parametrelerle dayanıklılık denemesi ve esinti sırada.
+
+## F4 notları
+
+- **Yöntem:** simülasyondaki araç ve ortam bilerek bozulur, çekirdek nominal
+  2 kg X-quad'ı bilmeye devam eder (`Config::sitl`). Kalkış yerden doğrudan
+  AltHold ile yapılır: bozuk araçta hover gazı sabit bir değerden uzaklaşır,
+  farkı dikey hız integratörü kapatır.
+- **Esinti modeli** (`sim-runner`, `GustConfig`): eksen başına birinci
+  derece Gauss-Markov, durağan σ ve korelasyon süresi τ; dikey eksen yatayın
+  yarısı σ ile. Koşu tohumundan türetilir, deterministiktir (testli).
+- **Motor dengesizliği** (`sim-vehicles`, `QuadParams::thrust_scale`):
+  motor başına itki çarpanı; yalnızca simülasyonda, çekirdek bilmez.
+- **Ölçümler** (AltHold 5 m, 20 s, ilk 4 s oturma hariç, tohum 23):
+
+  | Durum | İrtifa sapması | En büyük eğim |
+  |---|---|---|
+  | Nominal | 0.090 m | 0.46° |
+  | Bozuk araç (+%20 kütle, +%30 atalet, -%15 itki, +%50 motor τ) | 0.131 m | 0.54° |
+  | Sert esinti (sürükleme 0.5 N/(m/s), 8 m/s ortalama, σ 3 m/s) | 0.246 m | 1.54° |
+  | Bozuk araç + sert esinti | 0.266 m | 1.44° |
+  | Ön sağ motor %15 zayıf | 0.103 m | 0.48° |
+
+  Test eşikleri: sapma < 0.4 m (esintide < 0.6 m), eğim < 2–5°. Bozuk araç
+  sert esintide RC kaybında < 2 m/s iner ve disarm olur.
+- **Bulgu: varsayılan sim sürüklemesi çok düşük.** 0.1 N/(m/s) ile 3 m/s
+  rüzgâr araca ~0.3 N uygular; esintili koşuda eğim nominalden ayırt
+  edilemiyordu (0.56°). Esinti testleri bu yüzden 0.5 N/(m/s) kullanır.
+  Varsayılan değiştirilmedi: önceki paketlerin (A5, F1, F2) referans
+  değerleri bu modele göre ölçüldü. Varsayılanı gerçekçi değere çekmek ayrı
+  bir karar ve yeniden ölçüm işidir.
+- **Sınırlar:** rotor aerodinamiği (yer etkisi, girdap halkası, rotor
+  sürüklemesi), titreşim ve sensör gecikmesi modellenmiyor. Model hatası
+  yalnızca kendi SITL'imizde denendi; JSBSim adaptörüne `--thrust-scale` /
+  `--drag` bayrakları eklemek olası sonraki adım.
 
 ## Bana kapalı, proje sahibine ait paketler
 
