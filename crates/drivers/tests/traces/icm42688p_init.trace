@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# ICM-42688-P boot sequence (bank 0, soft reset, id, config, power on).
+# Written from the datasheet; to be replaced by a recording from hardware.
+> W 0x76 0x00            # REG_BANK_SEL = bank 0
+> W 0x11 0x01            # DEVICE_CONFIG: soft reset
+> D 1000000              # 1 ms
+> R 0x75 -> 0x47         # WHO_AM_I
+> W 0x4F 0x06            # GYRO_CONFIG0: +-2000 dps, 1 kHz
+> W 0x50 0x06            # ACCEL_CONFIG0: +-16 g, 1 kHz
+> W 0x4E 0x0F            # PWR_MGMT0: gyro + accel low noise
+> D 200000               # 200 us

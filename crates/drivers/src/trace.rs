@@ -1,60 +1,61 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Bus işlem izi (transaction trace) ile donanımsız sürücü testi (plan §6.6).
+//! Hardware-free driver tests from a bus transaction trace (plan §6.6).
 //!
-//! İz bir metin dosyasıdır; her satır bir SPI işlemidir (`transaction`):
+//! A trace is a text file; each line is one bus transaction:
 //!
 //! ```text
-//! # yorum
-//! > W 0x10 0x01          # [0x10, 0x01] yaz
-//! > R 0x0F -> 0x4F       # [0x0F | okuma bayrağı] yaz, 1 bayt oku -> 0x4F
+//! # comment
+//! > W 0x10 0x01          # write [0x10, 0x01]
+//! > R 0x0F -> 0x4F       # write [0x0F | read flag], read 1 byte -> 0x4F
+//! > D 1000000            # SPI only: a transaction that only delays 1 ms
 //! ```
 //!
-//! [`TraceSpi`] izi sırayla oynatır. Sürücü beklenenden farklı bir işlem
-//! yaparsa (yanlış register, yanlış değer, fazladan veya eksik işlem) ilk
-//! sapma kaydedilir, bus hata döner ve [`TraceSpi::finish`] `Err` verir.
-//! İzler gerçek donanımdan bir kez kaydedilir (logic analyzer veya
-//! enstrümante bus), sonra kalıcı regresyon testi olur.
+//! [`TraceSpi`] and [`TraceI2c`] replay the trace in order. When the driver
+//! does anything else (wrong register, wrong value, extra or missing
+//! transaction, wrong I2C address) the first deviation is recorded, the bus
+//! returns an error and `finish()` returns `Err`. Traces are recorded once
+//! from real hardware (logic analyzer or an instrumented bus) and then stay
+//! as permanent regression tests.
 //!
-//! Tahsis yapmaz: iz metni satır satır, istendikçe ayrıştırılır.
+//! Allocation-free: the trace text is parsed line by line, on demand.
 
 use core::str::Lines;
 
 use oxi_hal::i2c;
 use oxi_hal::spi::{self, Operation, SpiDevice};
 
-/// Bir satırdaki en fazla veri baytı.
+/// Maximum data bytes on one line.
 pub const MAX_BYTES: usize = 32;
 
-/// İzden ilk sapma. `line` iz dosyasındaki 1 tabanlı satır numarasıdır.
+/// First deviation from the trace. `line` is the 1-based trace line.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Deviation {
-    /// Sürücü `line`'daki işlemden farklı bir şey yaptı. `got`: sürücünün
-    /// yazdığı ilk bayt (varsa).
+    /// The driver did something other than the transaction on `line`.
     Unexpected {
-        /// Beklenen işlemin satırı.
+        /// Line of the expected transaction.
         line: usize,
-        /// Sürücünün yazdığı ilk bayt.
+        /// First byte the driver wrote, if any.
         got: Option<u8>,
     },
-    /// İz bitti ama sürücü işlem yapmaya devam etti.
+    /// The trace ended but the driver kept going.
     Extra {
-        /// Sürücünün yazdığı ilk bayt.
+        /// First byte the driver wrote, if any.
         got: Option<u8>,
     },
-    /// Sürücü `line`'daki işleme gelmeden durdu.
+    /// The driver stopped before the transaction on `line`.
     Missing {
-        /// Yapılmayan ilk işlemin satırı.
+        /// First transaction not performed.
         line: usize,
     },
-    /// İz satırı ayrıştırılamadı (iz dosyası hatalı).
+    /// A trace line could not be parsed (broken trace file).
     BadTrace {
-        /// Hatalı satır.
+        /// Offending line.
         line: usize,
     },
 }
 
-/// İz oynatıcının bus hatası. Sürücüye yalnızca "bus arızalı" görünür;
-/// ayrıntı [`TraceSpi::finish`]'tedir.
+/// Bus error of the trace player. The driver only sees "bus failed"; the
+/// details are in `finish()`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TraceError;
 
@@ -64,16 +65,24 @@ impl spi::Error for TraceError {
     }
 }
 
+impl i2c::Error for TraceError {
+    fn kind(&self) -> i2c::ErrorKind {
+        i2c::ErrorKind::Other
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Dir {
     Write,
     Read,
+    Delay,
 }
 
 struct Step {
     line: usize,
     dir: Dir,
     reg: u8,
+    delay_ns: u32,
     data: [u8; MAX_BYTES],
     len: usize,
 }
@@ -84,31 +93,23 @@ impl Step {
     }
 }
 
-/// İzi oynatan sahte SPI cihazı.
-pub struct TraceSpi<'a> {
+/// Shared replay state of both bus players.
+struct Player<'a> {
     lines: Lines<'a>,
     line: usize,
-    read_flag: u8,
     deviation: Option<Deviation>,
 }
 
-impl<'a> TraceSpi<'a> {
-    /// `read_flag`: okuma işleminde register adresine OR'lanan bayrak (çoğu
-    /// SPI sensörde `0x80`). İz dosyası register'ı bayraksız yazar.
-    pub fn new(trace: &'a str, read_flag: u8) -> Self {
+impl<'a> Player<'a> {
+    fn new(trace: &'a str) -> Self {
         Self {
             lines: trace.lines(),
             line: 0,
-            read_flag,
             deviation: None,
         }
     }
 
-    /// Oynatmayı bitirir: iz tamamen ve sapmasız tüketildiyse `Ok`.
-    ///
-    /// # Errors
-    /// İlk sapma veya tüketilmemiş ilk işlem.
-    pub fn finish(mut self) -> Result<(), Deviation> {
+    fn finish(mut self) -> Result<(), Deviation> {
         if let Some(d) = self.deviation {
             return Err(d);
         }
@@ -131,55 +132,56 @@ impl<'a> TraceSpi<'a> {
         }
     }
 
-    fn check(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), Deviation> {
-        let got = match ops.first() {
-            Some(Operation::Write(w)) => w.first().copied(),
-            _ => None,
-        };
-        let step = match self.next_step() {
-            None => return Err(Deviation::Extra { got }),
-            Some(s) => s?,
-        };
-        let unexpected = Deviation::Unexpected {
-            line: step.line,
-            got,
-        };
-        match (step.dir, ops) {
-            (Dir::Write, [Operation::Write(w)])
-                if w.first() == Some(&step.reg) && &w[1..] == step.data() =>
-            {
-                Ok(())
-            }
-            (Dir::Read, [Operation::Write(w), Operation::Read(r)])
-                if *w == [step.reg | self.read_flag] && r.len() == step.len =>
-            {
-                r.copy_from_slice(step.data());
-                Ok(())
-            }
-            _ => Err(unexpected),
+    /// Runs `check` against the next step and latches the first deviation.
+    fn play(
+        &mut self,
+        got: Option<u8>,
+        check: impl FnOnce(&Step) -> bool,
+    ) -> Result<(), TraceError> {
+        if self.deviation.is_some() {
+            return Err(TraceError);
         }
+        let result = match self.next_step() {
+            None => Err(Deviation::Extra { got }),
+            Some(Err(d)) => Err(d),
+            Some(Ok(step)) if check(&step) => Ok(()),
+            Some(Ok(step)) => Err(Deviation::Unexpected {
+                line: step.line,
+                got,
+            }),
+        };
+        result.map_err(|d| {
+            self.deviation = Some(d);
+            TraceError
+        })
     }
 }
 
-/// `W reg b...` veya `R reg -> b...`; başta `>` zorunlu.
+/// `W reg b...`, `R reg -> b...` or `D ns`; the leading `>` is required.
 fn parse(text: &str, line: usize) -> Option<Step> {
     let mut tok = text.strip_prefix('>')?.split_whitespace();
     let dir = match tok.next()? {
         "W" => Dir::Write,
         "R" => Dir::Read,
+        "D" => Dir::Delay,
         _ => return None,
     };
-    let reg = byte(tok.next()?)?;
-    if dir == Dir::Read && tok.next()? != "->" {
-        return None;
-    }
     let mut step = Step {
         line,
         dir,
-        reg,
+        reg: 0,
+        delay_ns: 0,
         data: [0; MAX_BYTES],
         len: 0,
     };
+    if dir == Dir::Delay {
+        step.delay_ns = tok.next()?.parse().ok()?;
+        return tok.next().is_none().then_some(step);
+    }
+    step.reg = byte(tok.next()?)?;
+    if dir == Dir::Read && tok.next()? != "->" {
+        return None;
+    }
     for t in tok {
         *step.data.get_mut(step.len)? = byte(t)?;
         step.len += 1;
@@ -197,24 +199,138 @@ fn byte(t: &str) -> Option<u8> {
     }
 }
 
+/// Fake SPI device replaying a trace.
+pub struct TraceSpi<'a> {
+    player: Player<'a>,
+    read_flag: u8,
+}
+
+impl<'a> TraceSpi<'a> {
+    /// `read_flag`: OR-ed into the register address on reads (`0x80` on
+    /// most SPI sensors). The trace file writes the register without it.
+    pub fn new(trace: &'a str, read_flag: u8) -> Self {
+        Self {
+            player: Player::new(trace),
+            read_flag,
+        }
+    }
+
+    /// Ends the replay: `Ok` if the whole trace was consumed without
+    /// deviation.
+    ///
+    /// # Errors
+    /// The first deviation or the first unconsumed transaction.
+    pub fn finish(self) -> Result<(), Deviation> {
+        self.player.finish()
+    }
+}
+
 impl spi::ErrorType for TraceSpi<'_> {
     type Error = TraceError;
 }
 
 impl SpiDevice for TraceSpi<'_> {
     fn transaction(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), TraceError> {
-        if self.deviation.is_some() {
-            return Err(TraceError);
+        let got = match ops.first() {
+            Some(Operation::Write(w)) => w.first().copied(),
+            _ => None,
+        };
+        let flag = self.read_flag;
+        let mut source = [0u8; MAX_BYTES];
+        let mut source_len = 0;
+        self.player.play(got, |step| match (step.dir, &*ops) {
+            (Dir::Write, [Operation::Write(w)]) => {
+                w.first() == Some(&step.reg) && &w[1..] == step.data()
+            }
+            (Dir::Read, [Operation::Write(w), Operation::Read(r)]) => {
+                let ok = *w == [step.reg | flag] && r.len() == step.len;
+                if ok {
+                    source[..step.len].copy_from_slice(step.data());
+                    source_len = step.len;
+                }
+                ok
+            }
+            (Dir::Delay, [Operation::DelayNs(ns)]) => *ns == step.delay_ns,
+            _ => false,
+        })?;
+        if let [Operation::Write(_), Operation::Read(r)] = ops {
+            r.copy_from_slice(&source[..source_len]);
         }
-        self.check(ops).map_err(|d| {
-            self.deviation = Some(d);
-            TraceError
-        })
+        Ok(())
     }
 }
 
-/// Kurulamayan I2C tipi: yalnızca SPI sürücüleri test edilirken
-/// `ImuDevice<S, I>`'nın `I` parametresini doldurur.
+/// Fake I2C bus replaying a trace for one device address.
+///
+/// `W reg b...` is a plain write of `[reg, b...]`; `R reg -> b...` is a
+/// write-read (`[reg]` written, `b...` read back). There is no read flag on
+/// I2C and no delay step.
+pub struct TraceI2c<'a> {
+    player: Player<'a>,
+    address: u8,
+}
+
+impl<'a> TraceI2c<'a> {
+    /// Replays `trace` for the device at 7-bit `address`.
+    pub fn new(trace: &'a str, address: u8) -> Self {
+        Self {
+            player: Player::new(trace),
+            address,
+        }
+    }
+
+    /// Ends the replay; see [`TraceSpi::finish`].
+    ///
+    /// # Errors
+    /// The first deviation or the first unconsumed transaction.
+    pub fn finish(self) -> Result<(), Deviation> {
+        self.player.finish()
+    }
+}
+
+impl i2c::ErrorType for TraceI2c<'_> {
+    type Error = TraceError;
+}
+
+impl i2c::I2c for TraceI2c<'_> {
+    fn transaction(
+        &mut self,
+        address: u8,
+        ops: &mut [i2c::Operation<'_>],
+    ) -> Result<(), TraceError> {
+        let got = match ops.first() {
+            Some(i2c::Operation::Write(w)) => w.first().copied(),
+            _ => None,
+        };
+        let right_device = address == self.address;
+        let mut source = [0u8; MAX_BYTES];
+        let mut source_len = 0;
+        self.player.play(got, |step| {
+            right_device
+                && match (step.dir, &*ops) {
+                    (Dir::Write, [i2c::Operation::Write(w)]) => {
+                        w.first() == Some(&step.reg) && &w[1..] == step.data()
+                    }
+                    (Dir::Read, [i2c::Operation::Write(w), i2c::Operation::Read(r)]) => {
+                        let ok = *w == [step.reg] && r.len() == step.len;
+                        if ok {
+                            source[..step.len].copy_from_slice(step.data());
+                            source_len = step.len;
+                        }
+                        ok
+                    }
+                    _ => false,
+                }
+        })?;
+        if let [i2c::Operation::Write(_), i2c::Operation::Read(r)] = ops {
+            r.copy_from_slice(&source[..source_len]);
+        }
+        Ok(())
+    }
+}
+
+/// Uninhabited I2C type: fills the `I` parameter of `ImuDevice<S, I>` while
+/// only SPI drivers are tested.
 pub enum NoI2c {}
 
 impl i2c::ErrorType for NoI2c {
@@ -227,6 +343,20 @@ impl i2c::I2c for NoI2c {
         _address: u8,
         _operations: &mut [i2c::Operation<'_>],
     ) -> Result<(), Self::Error> {
+        match *self {}
+    }
+}
+
+/// Uninhabited SPI type: fills the `S` parameter while only I2C drivers are
+/// tested.
+pub enum NoSpi {}
+
+impl spi::ErrorType for NoSpi {
+    type Error = core::convert::Infallible;
+}
+
+impl SpiDevice for NoSpi {
+    fn transaction(&mut self, _ops: &mut [Operation<'_, u8>]) -> Result<(), Self::Error> {
         match *self {}
     }
 }

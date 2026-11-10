@@ -20,6 +20,8 @@ extern crate std;
 #[cfg(feature = "std")]
 pub mod board;
 #[cfg(feature = "std")]
+pub mod drivers;
+#[cfg(feature = "std")]
 pub mod lint;
 #[cfg(feature = "std")]
 pub mod mcu;

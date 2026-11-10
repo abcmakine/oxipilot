@@ -1,20 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Manifest'ten sürücü enum'larını üreten kod (ADR-0007).
+//! Driver enum generator (ADR-0007): `manifest.toml` -> `devices.rs`.
 //!
-//! `build.rs` bunu çağırır; aynı dosya lib testlerine de dahil edilir ki şema
-//! kuralları cargo test ile denenebilsin. Host'ta koşar, `std` kullanır.
+//! Shared by `build.rs` and the library's unit tests (schema tests), so it
+//! must only use `std` + `serde` + `toml`.
+//!
+//! Two kinds of driver families exist:
+//! - **attached** (`imu`, `baro`): a register-mapped chip on SPI or I2C. The
+//!   generated enum is generic over the bus types and `create()` takes a
+//!   `BusHandle`.
+//! - **stream** (`gnss`, `rc`): a byte-stream protocol on a UART. The
+//!   platform owns the UART and feeds bytes; `create()` takes no bus.
+//!
+//! Adding a new family = one `Kind` constant + one manifest table + the
+//! trait module. Adding a driver to an existing family = module + manifest
+//! entry only.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use serde::Deserialize;
 
-/// Manifest'in kökü. Bilinmeyen tür anahtarı (ör. `[[imuu]]`) hatadır.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
     #[serde(default)]
     imu: Vec<Entry>,
+    #[serde(default)]
+    baro: Vec<Entry>,
+    #[serde(default)]
+    gnss: Vec<Entry>,
+    #[serde(default)]
+    rc: Vec<Entry>,
 }
 
 #[derive(Deserialize)]
@@ -28,13 +44,21 @@ struct Entry {
     test_only: bool,
 }
 
-/// Bir sensör türünün üretim tarifi.
+/// How a driver family reaches its hardware.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Attach {
+    /// SPI device or I2C bus + address.
+    Bus,
+    /// UART byte stream owned by the platform.
+    Stream,
+}
+
 struct Kind {
-    /// Manifest anahtarı.
     key: &'static str,
     enum_name: &'static str,
     trait_path: &'static str,
-    /// Trait metodları: (imza, çağrı). `caps` gibi `&self` alanlar da olur.
+    attach: Attach,
+    /// `(signature, call)` pairs forwarded by the generated trait impl.
     methods: &'static [(&'static str, &'static str)],
 }
 
@@ -42,6 +66,7 @@ const IMU: Kind = Kind {
     key: "imu",
     enum_name: "ImuDevice",
     trait_path: "crate::imu::Imu",
+    attach: Attach::Bus,
     methods: &[
         ("fn init(&mut self) -> Result<(), DriverError>", "init()"),
         (
@@ -52,11 +77,56 @@ const IMU: Kind = Kind {
     ],
 };
 
-/// Desteklenen en yüksek tier. Yeni tier eklemek Cargo.toml'a özellik ister.
+const BARO: Kind = Kind {
+    key: "baro",
+    enum_name: "BaroDevice",
+    trait_path: "crate::baro::Baro",
+    attach: Attach::Bus,
+    methods: &[
+        ("fn init(&mut self) -> Result<(), DriverError>", "init()"),
+        (
+            "fn read(&mut self, t: Timestamp) -> Result<BaroSample, DriverError>",
+            "read(t)",
+        ),
+        ("fn caps(&self) -> BaroCaps", "caps()"),
+    ],
+};
+
+const GNSS: Kind = Kind {
+    key: "gnss",
+    enum_name: "GnssDevice",
+    trait_path: "crate::gnss::Gnss",
+    attach: Attach::Stream,
+    methods: &[
+        (
+            "fn configure(&self, out: &mut [u8]) -> usize",
+            "configure(out)",
+        ),
+        (
+            "fn push(&mut self, byte: u8, t: Timestamp) -> Option<GnssFix>",
+            "push(byte, t)",
+        ),
+    ],
+};
+
+const RC: Kind = Kind {
+    key: "rc",
+    enum_name: "RcDevice",
+    trait_path: "crate::rc::Rc",
+    attach: Attach::Stream,
+    methods: &[
+        (
+            "fn push(&mut self, byte: u8, t: Timestamp) -> Option<RcInput>",
+            "push(byte, t)",
+        ),
+        ("fn idle(&mut self)", "idle()"),
+    ],
+};
+
+/// Highest supported tier.
 const MAX_TIER: u8 = 1;
 
-/// Seçilen tier'lardan hangisinin derleneceği. `None`: hiçbir tier (yalnızca
-/// test sürücüleri).
+/// Tier selected by cargo features; `None` = only test drivers.
 pub fn selected_tier(tier0: bool, tier1: bool) -> Option<u8> {
     if tier1 {
         Some(1)
@@ -67,23 +137,34 @@ pub fn selected_tier(tier0: bool, tier1: bool) -> Option<u8> {
     }
 }
 
-/// Manifest metnini doğrular ve üretilen Rust kaynağını döndürür.
+/// Generates `devices.rs` from the manifest text.
+///
+/// # Errors
+/// Schema violation, with the offending table and id in the message.
 pub fn generate(manifest: &str, max_tier: Option<u8>) -> Result<String, String> {
     let m: Manifest = toml::from_str(manifest).map_err(|e| format!("manifest.toml: {e}"))?;
+    let kinds: [(&Kind, &Vec<Entry>); 4] = [
+        (&IMU, &m.imu),
+        (&BARO, &m.baro),
+        (&GNSS, &m.gnss),
+        (&RC, &m.rc),
+    ];
 
     let mut seen = BTreeSet::new();
-    for (kind, entries) in [(&IMU, &m.imu)] {
+    for (kind, entries) in kinds {
         for e in entries {
             validate(kind, e)?;
             if !seen.insert(e.id.clone()) {
-                return Err(format!("manifest.toml: `{}` iki kez tanımlı", e.id));
+                return Err(format!("manifest.toml: `{}` is defined twice", e.id));
             }
         }
     }
 
     let mut out = String::new();
-    out.push_str("// manifest.toml'dan build.rs ile üretildi; elle düzenlemeyin.\n\n");
-    emit_kind(&mut out, &IMU, &m.imu, max_tier);
+    out.push_str("// Generated by build.rs from manifest.toml; do not edit.\n\n");
+    for (kind, entries) in kinds {
+        emit_kind(&mut out, kind, entries, max_tier);
+    }
     Ok(out)
 }
 
@@ -98,7 +179,7 @@ fn validate(kind: &Kind, e: &Entry) -> Result<(), String> {
         });
     if !id_ok {
         return Err(format!(
-            "{at}: id küçük harfle başlamalı, yalnızca [a-z0-9] ve tekil tire içermeli"
+            "{at}: id must start with a lowercase letter and contain only [a-z0-9] and single dashes"
         ));
     }
     let module_ok = e.module.split("::").all(|p| {
@@ -108,26 +189,30 @@ fn validate(kind: &Kind, e: &Entry) -> Result<(), String> {
     });
     if !module_ok {
         return Err(format!(
-            "{at}: module crate köküne göre yol olmalı (ör. `imu::mock`)"
+            "{at}: module must be a path from the crate root (e.g. `imu::mock`)"
         ));
     }
-    if e.bus != "spi" && e.bus != "i2c" {
-        return Err(format!(
-            "{at}: bus \"spi\" veya \"i2c\" olmalı, `{}` verildi",
-            e.bus
-        ));
+    let bus_ok = match kind.attach {
+        Attach::Bus => e.bus == "spi" || e.bus == "i2c",
+        Attach::Stream => e.bus == "uart",
+    };
+    if !bus_ok {
+        let allowed = match kind.attach {
+            Attach::Bus => "\"spi\" or \"i2c\"",
+            Attach::Stream => "\"uart\"",
+        };
+        return Err(format!("{at}: bus must be {allowed}, got `{}`", e.bus));
     }
     match (e.tier, e.test_only) {
-        (Some(_), true) => Err(format!("{at}: test_only sürücüye tier verilmez")),
-        (None, false) => Err(format!("{at}: tier eksik")),
+        (Some(_), true) => Err(format!("{at}: a test_only driver takes no tier")),
+        (None, false) => Err(format!("{at}: missing tier")),
         (Some(t), false) if t > MAX_TIER => {
-            Err(format!("{at}: tier {t} desteklenmiyor (0..={MAX_TIER})"))
+            Err(format!("{at}: tier {t} is not supported (0..={MAX_TIER})"))
         }
         _ => Ok(()),
     }
 }
 
-/// `mock-imu` -> `MockImu`, `icm42688p` -> `Icm42688p`.
 fn variant_name(id: &str) -> String {
     id.split('-')
         .map(|p| {
@@ -140,8 +225,6 @@ fn variant_name(id: &str) -> String {
 }
 
 fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<u8>) {
-    // Tier filtresi burada uygulanır; test sürücüleri cfg ile kapılanır
-    // çünkü build.rs `cfg(test)`'i göremez.
     let compiled: Vec<&Entry> = entries
         .iter()
         .filter(|e| e.test_only || e.tier.is_some_and(|t| max_tier.is_some_and(|m| t <= m)))
@@ -154,37 +237,53 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
         }
     };
     let en = kind.enum_name;
+    let bus = kind.attach == Attach::Bus;
+    // Generic parameters on the enum and its impls.
+    let (params, bounds) = if bus {
+        ("<S, I>", "<S: SpiDevice, I: I2c>")
+    } else {
+        ("", "")
+    };
 
     let _ = writeln!(
         out,
-        "/// Derlemeye giren `{key}` sürücüleri; `S` SPI, `I` I2C cihaz tipidir.\n\
-         ///\n\
-         /// Varyantlar `manifest.toml`'dan üretilir (ADR-0007): vtable yok, tahsis yok.\n\
-         pub enum {en}<S, I> {{",
-        key = kind.key
+        "/// Compiled-in `{key}` drivers{note}.\npub enum {en}{params} {{",
+        key = kind.key,
+        note = if bus {
+            "; `S` is the SPI and `I` the I2C device type"
+        } else {
+            ""
+        },
     );
     for e in &compiled {
-        let ty = if e.bus == "spi" { "S" } else { "I" };
+        let ty = match (bus, e.bus.as_str()) {
+            (true, "spi") => "<S>",
+            (true, _) => "<I>",
+            (false, _) => "",
+        };
         let _ = writeln!(
             out,
-            "    /// `{id}` (`{bus}`)\n    {g}    {v}(crate::{m}::Driver<{ty}>),",
+            "    /// `{id}` (`{b}`)\n    {g}    {v}(crate::{m}::Driver{ty}),",
             id = e.id,
-            bus = e.bus,
+            b = e.bus,
             g = gate(e),
             v = variant_name(&e.id),
             m = e.module
         );
     }
-    out.push_str(
-        "    #[doc(hidden)]\n    \
-         __Never(core::convert::Infallible, core::marker::PhantomData<(S, I)>),\n}\n\n",
-    );
+    if bus {
+        out.push_str(
+            "    #[doc(hidden)]\n    \
+             __Never(core::convert::Infallible, core::marker::PhantomData<(S, I)>),\n}\n\n",
+        );
+    } else {
+        out.push_str("    #[doc(hidden)]\n    __Never(core::convert::Infallible),\n}\n\n");
+    }
 
-    // Kimlik listeleri ve fabrika.
     let _ = writeln!(
         out,
-        "impl<S: SpiDevice, I: I2c> {en}<S, I> {{\n    \
-         /// Bu binary'de derli sürücü kimlikleri.\n    \
+        "impl{bounds} {en}{params} {{\n    \
+         /// Ids compiled into this binary.\n    \
          pub const IDS: &'static [&'static str] = &["
     );
     for e in &compiled {
@@ -192,58 +291,89 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
     }
     out.push_str(
         "    ];\n\n    \
-         /// Manifest'teki tüm kimlikler (tier filtresinden bağımsız).\n    \
+         /// All ids in the manifest, compiled in or not.\n    \
          pub const MANIFEST_IDS: &'static [&'static str] = &[",
     );
     for e in entries {
         let _ = write!(out, "\"{}\", ", e.id);
     }
-    out.push_str(
-        "];\n\n    \
-         /// Kimliği verilen sürücüyü verilen bus üzerinde kurar (init etmez).\n    \
-         ///\n    \
-         /// Hata durumunda bus geri verilir; platform başka bir sürücüyü\n    \
-         /// deneyebilir.\n    \
-         #[allow(unused_variables)]\n    \
-         pub fn create(\n        id: &str,\n        bus: BusHandle<S, I>,\n        \
-         sensor: SensorId,\n    ) -> Result<Self, (DriverError, BusHandle<S, I>)> {\n        \
-         match (id, bus) {\n",
-    );
-    for e in &compiled {
-        let v = variant_name(&e.id);
-        let arm = if e.bus == "spi" {
-            format!(
-                "BusHandle::Spi(b)) => Ok(Self::{v}(crate::{}::Driver::new(b, sensor)))",
+    out.push_str("];\n\n");
+
+    if bus {
+        out.push_str(
+            "    /// Builds the driver named by `id` on `bus`; on failure the bus is\n    \
+             /// handed back.\n    \
+             ///\n    \
+             /// # Errors\n    \
+             /// Unknown id, id not compiled in, or wrong bus type.\n    \
+             #[allow(unused_variables)]\n    \
+             pub fn create(\n        id: &str,\n        bus: BusHandle<S, I>,\n        \
+             sensor: SensorId,\n    ) -> Result<Self, (DriverError, BusHandle<S, I>)> {\n        \
+             match (id, bus) {\n",
+        );
+        for e in &compiled {
+            let v = variant_name(&e.id);
+            let arm = if e.bus == "spi" {
+                format!(
+                    "BusHandle::Spi(b)) => Ok(Self::{v}(crate::{}::Driver::new(b, sensor)))",
+                    e.module
+                )
+            } else {
+                format!(
+                    "BusHandle::I2c(b, addr)) => Ok(Self::{v}(crate::{}::Driver::new(b, addr, sensor)))",
+                    e.module
+                )
+            };
+            let _ = writeln!(
+                out,
+                "            {}(\"{}\", {arm},",
+                gate(e).trim_end(),
+                e.id
+            );
+        }
+        out.push_str(
+            "            (id, bus) if Self::IDS.contains(&id) => Err((DriverError::BusMismatch, bus)),\n            \
+             (id, bus) if Self::MANIFEST_IDS.contains(&id) => Err((DriverError::NotCompiled, bus)),\n            \
+             (_, bus) => Err((DriverError::UnknownDriver, bus)),\n        }\n    }\n}\n\n",
+        );
+    } else {
+        out.push_str(
+            "    /// Builds the protocol driver named by `id`.\n    \
+             ///\n    \
+             /// # Errors\n    \
+             /// Unknown id or id not compiled in.\n    \
+             #[allow(unused_variables)]\n    \
+             pub fn create(id: &str, sensor: SensorId) -> Result<Self, DriverError> {\n        \
+             match id {\n",
+        );
+        for e in &compiled {
+            let _ = writeln!(
+                out,
+                "            {}\"{}\" => Ok(Self::{}(crate::{}::Driver::new(sensor))),",
+                gate(e).trim_end(),
+                e.id,
+                variant_name(&e.id),
                 e.module
-            )
-        } else {
-            format!(
-                "BusHandle::I2c(b, addr)) => Ok(Self::{v}(crate::{}::Driver::new(b, addr, sensor)))",
-                e.module
-            )
-        };
-        let _ = writeln!(
-            out,
-            "            {}(\"{}\", {arm},",
-            gate(e).trim_end(),
-            e.id
+            );
+        }
+        out.push_str(
+            "            id if Self::MANIFEST_IDS.contains(&id) => Err(DriverError::NotCompiled),\n            \
+             _ => Err(DriverError::UnknownDriver),\n        }\n    }\n}\n\n",
         );
     }
-    out.push_str(
-        "            (id, bus) if Self::IDS.contains(&id) => Err((DriverError::BusMismatch, bus)),\n            \
-         (id, bus) if Self::MANIFEST_IDS.contains(&id) => Err((DriverError::NotCompiled, bus)),\n            \
-         (_, bus) => Err((DriverError::UnknownDriver, bus)),\n        }\n    }\n}\n\n",
-    );
 
-    // Trait impl: her metot için bir match.
-    // Varyantsız yapılandırmada (ör. yalnızca tier0, tier0 sürücüsü yok)
-    // argümanlar kullanılmaz.
+    // Trait impl: one match per method. With no variants (e.g. tier0 only
+    // and no tier0 driver in this family) the arguments are unused.
     let _ = writeln!(
         out,
-        "#[allow(unused_variables)]
-impl<S: SpiDevice, I: I2c> {} for {en}<S, I> {{",
+        "#[allow(unused_variables)]\nimpl{bounds} {} for {en}{params} {{",
         kind.trait_path
     );
+    let never = if bus {
+        "Self::__Never(n, _)"
+    } else {
+        "Self::__Never(n)"
+    };
     for (sig, call) in kind.methods {
         let _ = writeln!(out, "    {sig} {{\n        match self {{");
         for e in &compiled {
@@ -254,7 +384,10 @@ impl<S: SpiDevice, I: I2c> {} for {en}<S, I> {{",
                 variant_name(&e.id)
             );
         }
-        out.push_str("            Self::__Never(n, _) => match *n {},\n        }\n    }\n");
+        let _ = writeln!(
+            out,
+            "            {never} => match *n {{}},\n        }}\n    }}"
+        );
     }
-    out.push_str("}\n");
+    out.push_str("}\n\n");
 }

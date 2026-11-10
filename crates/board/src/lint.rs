@@ -21,12 +21,8 @@ use std::vec::Vec;
 
 use crate::Pin;
 use crate::board::BoardDef;
+use crate::drivers::{DriverCatalog, family_of};
 use crate::mcu::McuDef;
-
-/// Sürücü manifesti (A9) birleşene kadar bilinen sensör tipleri.
-///
-/// A9 gelince bu liste kaldırılır ve tip, manifestteki `id` ile doğrulanır.
-pub const KNOWN_SENSOR_TYPES: &[&str] = &["icm42688p", "bmi270", "bmp280", "dps310"];
 
 /// Bulgunun ağırlığı.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,13 +124,62 @@ struct Choice {
     res: Vec<Res>,
 }
 
+/// Level 1: every driver id on the board exists in the driver manifest.
+fn check_drivers(board: &BoardDef, drivers: &DriverCatalog, r: &mut Report) {
+    for (name, s) in &board.sensor {
+        check_driver(r, drivers, name, &s.kind, bus_kind(&s.bus));
+    }
+    for (name, u) in &board.uart {
+        if let Some(f) = &u.default {
+            let known = drivers.uart_functions();
+            if !known.contains(&f.as_str()) {
+                r.schema(format!(
+                    "uart.{name}.default = \"{f}\": unknown UART function (known: {})",
+                    known.join(", ")
+                ));
+            }
+        }
+    }
+}
+
+/// Sensor `type` must be a board-usable driver of the family named by the
+/// sensor key, on the bus kind the driver expects.
+fn check_driver(r: &mut Report, drivers: &DriverCatalog, key: &str, id: &str, bus: Option<&str>) {
+    let family = family_of(key);
+    if !drivers.has_family(family) {
+        r.schema(format!(
+            "sensor.{key}: no driver family `{family}` in the driver manifest"
+        ));
+        return;
+    }
+    match drivers.get(family, id) {
+        Some(d) if d.test_only => r.schema(format!(
+            "sensor.{key}.type = \"{id}\": test-only driver, not usable on a board"
+        )),
+        Some(d) => {
+            if let Some(b) = bus
+                && b != d.bus
+            {
+                r.schema(format!(
+                    "sensor.{key}.type = \"{id}\": driver expects a {} bus, sensor is on {b}",
+                    d.bus
+                ));
+            }
+        }
+        None => r.schema(format!(
+            "sensor.{key}.type = \"{id}\": unknown {family} driver (known: {})",
+            drivers.ids(family).join(", ")
+        )),
+    }
+}
+
 struct Request {
     name: String,
     options: Vec<Choice>,
 }
 
-/// Kartı MCU tablosuna karşı doğrular.
-pub fn lint(board: &BoardDef, mcu: &McuDef) -> Report {
+/// Checks a board against its MCU table and the driver manifest.
+pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
     let mut r = Report::default();
 
     if board.board.mcu != mcu.mcu.name {
@@ -157,6 +202,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef) -> Report {
     let usages = collect_usages(board, mcu, &mut r);
     check_conflicts(&usages, mcu, &mut r);
     check_i2c_addresses(board, &mut r);
+    check_drivers(board, drivers, &mut r);
     let requests = build_requests(board, mcu, &mut r);
     if !r.has_errors() {
         solve_and_report(&requests, &mut r);
@@ -250,13 +296,6 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
     }
 
     for (name, s) in &board.sensor {
-        if !KNOWN_SENSOR_TYPES.contains(&s.kind.as_str()) {
-            r.schema(format!(
-                "sensor.{name}.type = \"{}\": bilinmeyen sensör (bilinen: {})",
-                s.kind,
-                KNOWN_SENSOR_TYPES.join(", ")
-            ));
-        }
         match board.bus.get(&s.bus).map(|_| bus_kind(&s.bus)) {
             None => r.schema(format!(
                 "sensor.{name}.bus = \"{}\": böyle bir [bus.{}] tanımlı değil",
@@ -597,7 +636,10 @@ verified = true
     fn kos(kart: &str) -> Report {
         let mcu = crate::mcu::parse(MCU).unwrap();
         let text = std::format!("[board]\nname = \"T\"\nmcu = \"deneme\"\nuid = \"t\"\n{kart}");
-        lint(&crate::board::parse(&text).unwrap(), &mcu)
+        let drivers =
+            crate::drivers::DriverCatalog::parse(include_str!("../../drivers/manifest.toml"))
+                .unwrap();
+        lint(&crate::board::parse(&text).unwrap(), &mcu, &drivers)
     }
 
     #[test]

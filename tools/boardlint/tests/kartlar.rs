@@ -14,6 +14,8 @@ fn kos(mcu_dir: &Path, dosyalar: &[PathBuf]) -> (i32, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_boardlint"))
         .arg("--mcu-dir")
         .arg(mcu_dir)
+        .arg("--drivers")
+        .arg(kok().join("crates/drivers/manifest.toml"))
         .args(dosyalar)
         .output()
         .expect("boardlint çalıştırılamadı");
@@ -122,7 +124,7 @@ fn spi_sensoru_cs_ister_ve_bilinmeyen_tip_reddedilir() {
     hatali(
         "spi_cs_eksik",
         gercek_mcu(),
-        &["cs pini ister", "\"mpu9999\"", "bilinmeyen sensör"],
+        &["cs pini ister", "\"mpu9999\"", "unknown imu driver"],
     );
 }
 
@@ -153,4 +155,19 @@ fn olmayan_mcu_tablosu_kullanim_hatasidir() {
 fn dosya_verilmezse_kullanim_hatasidir() {
     let (kod, _) = kos(&gercek_mcu(), &[]);
     assert_eq!(kod, 2);
+}
+
+#[test]
+fn driver_must_match_family_bus_and_be_board_usable() {
+    hatali(
+        "wrong_driver",
+        gercek_mcu(),
+        &[
+            "sensor.baro0.type = \"icm42688p\": unknown baro driver",
+            "sensor.imu1.type = \"mock-imu\": test-only driver",
+            "sensor.baro1.type = \"dps310\": driver expects a i2c bus, sensor is on spi",
+            "no driver family `lidar`",
+            "uart.usart2.default = \"ppm\": unknown UART function",
+        ],
+    );
 }
