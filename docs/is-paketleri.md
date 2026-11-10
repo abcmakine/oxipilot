@@ -45,6 +45,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F8 | Multikopter sürükleme füzyonu (GNSS'siz hız bilgisi) | **bitti** | Yatay özgül kuvvet = -k·(Rᵀv)ₓᵧ + b_a; sayısal Jacobian (analitikle testli); uzun GNSS kaybında eğim hatası 8.4° → 0.26°; 2 SITL testi |
 | F9 | Manyetometre kurtarması + jiroskop doyumu (x-io Fusion fikirleri) | **bitti** | 5 s kesintisiz manyetometre reddinde yaw sıfırlama + `HeadingReset` olayı; doymuş jiroskopta yönelim belirsizliği büyütülür; 2 birim testi; log şeması v4 |
 | F10 | Return (RTL) + RC kaybı zincirinde Return | **bitti** | Ev konumu (arm anında veya yerde ilk geçerli konum), tırman → eve dön → bekle → in → disarm; RC kaybında Hold → Return → (yapılamıyorsa) Land/Descend; dönüşte konum kaybında yerinde alçalma; 4 yeni SITL testi |
+| F11 | MAVLink 2 katmanı + SITL yer istasyonu bağlantısı | **bitti** | `oxi-mavlink` (Apache, no_std): çerçeve, CRC, kurtarmalı ayrıştırıcı, 7 mesaj; `sim-runner --mavlink` ile QGC/GCS bağlantısı (arm, mod, joystick, telemetri); 11 test. Gerçek QGC ile denenmedi |
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
@@ -630,6 +631,37 @@ sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
 - **Açık:** dönüş irtifası, hız ve bekleme süresi kod sabiti (parametre
   tablosu bekliyor); engel/arazi farkındalığı yok; batarya ve geofence
   failsafe'leri Return'ü henüz tetiklemiyor.
+
+## F11 notları — MAVLink 2
+
+- **`crates/mavlink` (`oxi-mavlink`, Apache-2.0, `no_std`, tahsissiz):**
+  spesifikasyondan yazıldı (mavlink.io paket serileştirme + `common.xml`,
+  MIT); üretilmiş kod veya başka otopilotun MAVLink katmanı kullanılmadı.
+  v2 imzasız çerçeve, CRC-16/MCRF4XX + CRC_EXTRA, sondaki sıfır kesme.
+  `CRC_EXTRA` sabitleri ezberden değil, alan tanımlarından hesaplanıp
+  testle doğrulandı (7/7). Mesajlar: HEARTBEAT, SET_MODE, ATTITUDE,
+  GLOBAL_POSITION_INT, MANUAL_CONTROL, COMMAND_LONG, COMMAND_ACK.
+- **Ayrıştırıcı:** çöpten ve bozuk çerçeveden kurtarır, atılan baytı sayar.
+  Çöpteki yanlış `0xFD` büyük uzunluk iddia ederse akış ayrıştırıcısı o
+  kadar bayt bekler; UDP'de datagram sınırı bu beklemeyi
+  `end_of_datagram()` ile keser (çerçeve datagramlar arasında bölünmez).
+- **`custom_mode` sözleşmesi:** uçuş modu sırası (log şemasındaki
+  etiketlerle aynı); `oxi_mavlink::custom_mode`. HEARTBEAT `MAV_TYPE`
+  quadrotor, `MAV_AUTOPILOT_GENERIC`; QGC'de "generic" görünür.
+- **`sim-runner --mavlink GCS_ADRESİ`** (QGC: `127.0.0.1:14550`): gerçek
+  zamanlı (`--fast` hızlandırılmış). Gelen: COMPONENT_ARM_DISARM, NAV_LAND,
+  NAV_RETURN_TO_LAUNCH, DO_SET_MODE, SET_MODE, MANUAL_CONTROL (joystick →
+  RC; 0.5 s susarsa RC kesilir → failsafe, PX4'te manuel kontrol kaybı da
+  RC kaybıdır). Giden: HEARTBEAT 1 Hz, ATTITUDE 50 Hz, GLOBAL_POSITION_INT
+  10 Hz, her komuta COMMAND_ACK (çekirdeğin red olayına göre ACCEPTED /
+  DENIED; tanınmayan komuta UNSUPPORTED).
+- **Testler:** sahte GCS arm + AltHold + joystick ile 3 m'nin üstüne çıkar,
+  telemetrideki irtifa gerçek durumla 0.5 m içinde; gaz yukarıdayken arm
+  DENIED; joystick susunca SafetyOverride; gerçek UDP soketinde heartbeat.
+- **Açık:** gerçek QGroundControl ile denenmedi (bu makinede yok).
+  Parametre protokolü (PARAM_*), görev yükleme (MISSION_*), SYS_STATUS,
+  imzalı çerçeveler ve firmware tarafı UART bağlantısı sonraki paketler.
+  GCS (`gcs/`) bu crate'e doğrudan bağımlı olabilir (Apache).
 
 ## Bana kapalı, proje sahibine ait paketler
 
