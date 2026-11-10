@@ -661,7 +661,8 @@ sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
 - **Açık:** gerçek QGroundControl ile denenmedi (bu makinede yok).
   Parametre protokolü (PARAM_*), görev yükleme (MISSION_*), SYS_STATUS,
   imzalı çerçeveler ve firmware tarafı UART bağlantısı sonraki paketler.
-  GCS (`gcs/`) bu crate'e doğrudan bağımlı olabilir (Apache).
+  Yer istasyonu OxiDeck ayrı depoda (`abcmakine/oxideck`, ADR-0011) ve
+  bu crate'e doğrudan bağımlı olabilir (Apache).
 
 ## Bana kapalı, proje sahibine ait paketler
 

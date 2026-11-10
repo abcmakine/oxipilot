@@ -8,7 +8,7 @@ hedefler: host (test) + `thumbv7em-none-eabihf` (F405).
 | Soru | Dosya |
 |---|---|
 | Ne yapıyoruz, hangi paket sırada | `docs/is-paketleri.md` ← **önce buraya bak** |
-| Bir karar neden böyle verildi | `docs/adr/` (0001..0009) |
+| Bir karar neden böyle verildi | `docs/adr/` (0001..0011) |
 | Bütün plan (892 satır, pazar + regülasyon + yol haritası) | `docs/plan/otopilot-proje-plani.md` |
 | Lisans hangi crate'te ne | `docs/lisanslama.md` |
 | Kod kopyalama kuralları | `docs/temiz-oda-politikasi.md` |
@@ -17,6 +17,7 @@ hedefler: host (test) + `thumbv7em-none-eabihf` (F405).
 | Donanım yüzeyi (port sözleşmesi) | `crates/hal` + ADR-0010 |
 | Görevler arası mesajlaşma (platform tarafı; çekirdek görmez) | `crates/bus` |
 | Simülasyon (fizik/araç/sensör Apache; koşucu GPL) | `sim/*`, koşucu: `sim/runner` |
+| Yer istasyonu (GCS) | ayrı depo `abcmakine/oxideck` (ADR-0011); sözleşme MAVLink 2 |
 
 Planın tamamını her oturumda okumak gerekmez; `docs/is-paketleri.md` + ilgili
 ADR yeterlidir.
@@ -74,8 +75,11 @@ llvm-size -A crates/firmware/target/thumbv7em-none-eabihf/release/firmware
 
 ## Kod stili ve dil
 
-- Doküman yorumları, commit mesajları ve testler **Türkçe**; kod tanımlayıcıları
-  İngilizce (`gyro_rps`, `allows_arm`).
+- **Everything public-facing is English** (decided 2026-11-10): file/dir/script
+  names, identifiers, test names, doc and code comments, `docs/`, ADRs, README,
+  commit messages, PR text, log/error strings. Existing Turkish content
+  (`kapilar.sh`, test names, comments, docs…) is migrated gradually: no bulk
+  pass; translate what you touch or what stands out. Conversation with the owner stays Turkish.
 - Her kaynak dosyanın ilk satırı SPDX başlığı: çekirdek `GPL-3.0-or-later`,
   arayüz/araç/veri `Apache-2.0`.
 - Birim, alan adının son ekinde: `_rps`, `_mps2`, `_pa`, `_m`, `_mm`, `_1e7`.
