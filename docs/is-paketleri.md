@@ -40,6 +40,8 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F3 | Dış simülatör köprüsü (`oxi-simlink`) + JSBSim | **bitti** (Gazebo bekliyor) | Lockstep UDP protokolü (Apache), `sim-runner --external` + yerleşik AltHold profili, referans adaptör (CI), JSBSim quad modeli + Python adaptörü; JSBSim'de tam profil uçuldu, log replay'de tolerans 0; `jsbsim` CI kapısı |
 | F4 | Model hatası ve esinti dayanıklılığı (SITL) | **bitti** | Sim'e tohumlu Gauss-Markov esinti (`SimConfig.gust`) ve motor başına itki çarpanı (`QuadParams.thrust_scale`); bozuk araç, sert esinti, zayıf motor ve RC kaybı testleri; çekirdek nominal aracı bilir |
 | F5 | PositionHold + konumda failsafe inişi | **bitti** | Konum P → yatay hız PI → ivme → eğim kaskadı, çubukla 5 m/s hız, GNSS kaybında AltHold'a düşüş, RC kaybında olduğu yere iniş; 4 SITL testi; JSBSim profili PositionHold'a geçti |
+| F6 | GNSS'siz yönelim: yardımcı ölçüm yokken sahte ölçümler | **bitti** | Yerde durağanken sıfır hız (ZUPT), uçuşta gevşek sabit konum; yatay bayraklar yalnızca gerçek GNSS'e bağlı; GNSS'siz arm + AltHold uçuşu; 2 SITL testi |
+| F7 | PX4 ile davranış eşliği: failsafe zinciri ve kayıp geçişleri | **kısmen** | RC kaybında 5 s Hold (RC dönerse mod iadesi) → Land → Descend; konum kaybında Altitude/Stabilized, yükseklik kaybında Stabilized; 3 SITL testi. Return ve sürükleme füzyonu açık |
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
@@ -53,6 +55,8 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F1 | 36584 B | 1136 B | + araç, tahsis, INDI/dikey hız kontrolcüleri, Butterworth filtreleri |
 | F2 | 37640 B | 1136 B | + AltHold, iniş/kalkış tespiti |
 | F5 | 39256 B | 1136 B | + PositionHold (yatay hız PI, ivmeden eğim) |
+| F6 | 39960 B | 1136 B | + GNSS yokken sahte ölçümler (ZUPT, sabit konum) |
+| F7 | 40224 B | 1136 B | + failsafe Hold aşaması ve mod iadesi |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -463,6 +467,78 @@ ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
   arm ve Stabilize imkânsız. Çözüm adayı: başka hız/konum kaynağı yokken
   düşük güvenli sıfır hız/sabit konum sahte ölçümü (yerde ve durağanken);
   kestirimci paketi olarak ele alınmalı.
+
+## F6 notları
+
+- **Sorun (F5'te bulundu):** GNSS konum/hız yokken InEKF'te roll/pitch
+  belirsizliği küçülmüyordu; `attitude_valid` hiç kalkmadığından GNSS'siz
+  (kapalı alan) arm ve Stabilize imkânsızdı.
+- **Diğer kontrolcülerin yaklaşımı** (yalnızca belgeler, kod okunmadı):
+  PX4 EKF2 GNSS kaybında son bilinen konumla "statik konum" moduna döner ve
+  yerde durağanken son konuma sentetik ölçüm uygular ("constant position
+  fusion"); ArduPilot EKF3 GNSS'siz açılışta "sabit konum modu"nda
+  (`CONST_POS_MODE`/`AID_NONE`) yönelimi kestirir, yatay konum bayrağını
+  kaldırmaz. Betaflight/INAV tamamlayıcı filtreyle hız ölçümü gerektirmez.
+- **Çözüm** (`core-estimator::fuse_pseudo`, 10 Hz): gerçek GNSS konum/hız
+  yokken (a) çekirdek "yerde" ipucu verdiyse ve IMU 0.5 s durağansa sıfır
+  hız (3 eksen, σ 0.2 m/s), (b) aksi hâlde son konuma yatay sabit konum
+  (σ 10 m; kapıdan reddedilirse referans taşınır). "Yerde" ipucu çekirdekten
+  gelir (disarm veya iniş tespiti): hover da IMU'ya durağan görünür, rüzgârla
+  sürüklenen araca "hızın sıfır" denmemeli. Yatay konum/hız bayrakları
+  yalnızca gerçek GNSS ölçümüne bağlı kaldı (zaten öyleydi): PositionHold
+  uydurma konumla uçmaz.
+- **Ölçüm** (SITL, gerçek duruma karşı; en büyük eğim hatası):
+
+  | | Yerde | Uçuşta | AltHold 20 s yatay kayma |
+  |---|---|---|---|
+  | GNSS var | 0.32° | 0.42° | 7.5 m |
+  | GNSS yok | 0.14° | 1.38° | 17.9 m |
+
+  GNSS'siz uçuşta eğim hatasının artması ve kayma, hız gözlenmemesinin
+  doğal bedelidir; araç arm olur, AltHold'da 0.5 m içinde irtifa tutar,
+  iner ve disarm olur. GNSS varken davranış değişmedi (sahte ölçüm yolu
+  gerçek ölçüm varken çalışmaz).
+- **Açık:** yerdeki ZUPT eğimi GNSS'li durumdan bile iyi yakınsatıyor
+  (0.14° / 0.32°); GNSS varken de yerde uygulamak değerlendirilebilir
+  (A11 referans değerleri değişeceği için ayrı karar). Optik akış / görsel
+  odometri gibi GNSS dışı hız kaynakları Faz 2.
+
+## F7 notları — PX4 davranış eşliği
+
+İlke (proje sahibi kararı, 2026-11-10): iç gerçekleme bizimdir, **neden →
+sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
+(docs.px4.io "Safety (Failsafe) Configuration"); kod okunmadı.
+
+| Tetikleyici | PX4 (belgelenmiş) | Oxipilot |
+|---|---|---|
+| PositionHold'da konum kaybı | Altitude, yükseklik yoksa Stabilized | aynı ✔ |
+| AltHold'da yükseklik kaybı | Stabilized | aynı ✔ |
+| RC kaybı | Hold (`COM_FAIL_ACT_T`, RC dönerse iade) → `NAV_RCL_ACT` (Return) → Land → Descend | Hold 5 s + iade ✔ → **Return yok** → Land (konumda) ✔ → Descend ✔ |
+| Eylem sırasında RC dönerse | çubuk kontrolü almaz; mod RC/GCS'ten değiştirilir | aynı ✔ |
+| GNSS'siz arm | izin verir | aynı ✔ (F6) |
+| Yönelim kaybı | — (belgede ayrı satır yok) | beklemeden Descend |
+| Veri bağı (GCS) kaybı, düşük batarya, geofence | ayrı failsafe'ler | **yok** (MAVLink, batarya, uyum modülü gelince) |
+
+- **Doğrulanamayan varsayılanlar:** `COM_FAIL_ACT_T` (Hold süresi; biz 5 s),
+  `COM_DISARM_LAND` (inişte disarm; biz operatör modunda 5 s, failsafe'te
+  1 s), `NAV_RCL_ACT` varsayılanı (bir üçüncü taraf listesinde Return).
+  Resmî parametre referansından teyit edilmeli.
+- **SITL:** RC kaybında 4 s boyunca yatay < 0.5 m, dikey < 0.4 m tutma; Hold
+  içinde RC dönünce PositionHold iadesi; Hold sonrası RC dönse de iniş
+  sürer, mod açıkça seçilince kontrol operatöre geçer; GNSS'siz AltHold'da
+  barometre kesilince Stabilize'a geçiş.
+- **Açık — uzun GNSS kaybında eğim hatası (güvenlik):** uçuşta GNSS 2 dk
+  kesilince eğim hatası ~8°'ye büyüyor, yönelim bayrağı ise geçerli kalıyor
+  (aşırı özgüven); AltHold'da araç 13 m/s'ye ivmelenip 233 m sürükleniyor.
+  Uçuştaki sabit konum sahte ölçümü olmadan da benzer (6°, 710 m, sonunda
+  failsafe): sorun F6 öncesinde de vardı, 30 s'lik testte görünmüyordu.
+  Kök neden: hız ölçümü yokken jiroskop bias'ının roll/pitch bileşeni
+  gözlenemiyor (~0.05°/s). PX4'teki eşdeğer çözüm **multikopter sürükleme
+  füzyonu** (`EKF2_DRAG_CTRL`): yatay ivme rotor sürüklemesiyle havaya göre
+  hızla orantılıdır, GNSS'siz hız bilgisi verir. Sıradaki kestirimci paketi.
+  Test `uzun_gnss_kaybinda_yonelim_gecerli_kalir` gerekçesiyle `#[ignore]`.
+- **Açık:** Return (RTL) modu — PX4'te RC kaybının varsayılan eylemi; ev
+  konumu ve navigasyon gerektirir.
 
 ## Bana kapalı, proje sahibine ait paketler
 

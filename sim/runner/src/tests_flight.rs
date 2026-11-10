@@ -557,3 +557,181 @@ fn ucusta_gnss_kaybinda_althold_a_duser_ve_poshold_reddedilir() {
     assert!(red, "MissingSensorForMode reddi yok");
     assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
 }
+
+// ------------------------------------------------- GNSS'siz uçuş (F6)
+
+/// Kestirilen ile gerçek eğim (yer çekimi yönü) arasındaki açı, derece.
+fn egim_hatasi_deg(s: &Sim) -> f32 {
+    use core_math::QuatExt;
+    let t = core_types::Timestamp::ZERO;
+    let est = s.autopilot().estimator().state(t).att;
+    let tr = s.truth().att;
+    let tr = core_types::Quat::new(tr.w, tr.x, tr.y, tr.z);
+    let z = core_types::Vec3::new(0.0, 0.0, 1.0);
+    let a = est.rotate(z);
+    let b = tr.rotate(z);
+    let c = (a.x * b.x + a.y * b.y + a.z * b.z).clamp(-1.0, 1.0);
+    libm::acosf(c).to_degrees()
+}
+
+fn gnss_siz(seed: u64) -> Sim {
+    let mut s = sim(seed);
+    s.sensors_mut().gnss.cfg.common.enabled = false;
+    s
+}
+
+#[test]
+fn gnss_olmadan_yerde_yonelim_gecerli_ve_dogru() {
+    let mut s = gnss_siz(41);
+    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+    kos(&mut s, 5.0, |_| {});
+    let f = s
+        .autopilot()
+        .estimator()
+        .state(core_types::Timestamp::ZERO)
+        .flags;
+    assert!(f.supports_attitude_control(), "{f:?}");
+    assert!(
+        !f.horizontal_position_valid && !f.horizontal_velocity_valid,
+        "{f:?}"
+    );
+    let mut en: f32 = 0.0;
+    kos(&mut s, 30.0, |_| {});
+    for _ in 0..30 {
+        kos(&mut s, 1.0, |_| {});
+        en = en.max(egim_hatasi_deg(&s));
+    }
+    assert!(en < 1.0, "yerde eğim hatası {en:.3}°");
+}
+
+#[test]
+fn gnss_olmadan_arm_olur_althold_ile_ucar_poshold_reddedilir() {
+    let mut s = gnss_siz(42);
+    althold_kalk(&mut s, 3.0);
+    let mut en_hata: f32 = 0.0;
+    let mut konum_bayragi = false;
+    kos(&mut s, 4.0, |_| {});
+    let hedef = s.truth().altitude_m();
+    let mut sapma: f32 = 0.0;
+    for _ in 0..20 {
+        kos(&mut s, 1.0, |r| {
+            sapma = sapma.max((r.truth.altitude_m() - hedef).abs());
+            konum_bayragi |= r.outputs.state.flags.horizontal_position_valid;
+        });
+        en_hata = en_hata.max(egim_hatasi_deg(&s));
+    }
+    assert_eq!(
+        s.autopilot().mode(),
+        FlightMode::AltHold,
+        "uçuşta moddan düştü"
+    );
+    assert!(en_hata < 2.0, "uçuşta eğim hatası {en_hata:.3}°");
+    assert!(sapma < 0.5, "irtifa sapması {sapma:.3} m");
+    assert!(!konum_bayragi, "sahte ölçüm yatay konum bayrağını kaldırdı");
+    s.send_command(Command::SetMode(FlightMode::PositionHold));
+    let mut red = false;
+    kos(&mut s, 0.1, |r| {
+        red |= r.outputs.events.iter().any(|(_, e)| {
+            e == Event::CommandRejected {
+                reason: core_types::RejectReason::MissingSensorForMode,
+            }
+        });
+    });
+    assert!(red);
+    // İniş: tam çubuk aşağı, yere değiş ve disarm.
+    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+    let mut carpma = None;
+    kos(&mut s, 15.0, |r| {
+        if let Some(v) = r.impact_speed_mps {
+            carpma.get_or_insert(v);
+        }
+    });
+    assert!(carpma.expect("yere inmedi") < 2.0);
+    assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
+}
+
+// ------------------------------------------------- PX4 davranış eşliği
+
+#[test]
+fn rc_kaybinda_once_hold_rc_donerse_mod_iade_edilir() {
+    let mut s = sim(51);
+    poshold_kalk(&mut s, 5.0);
+    kos(&mut s, 3.0, |_| {});
+    let nokta = yatay(s.truth());
+    let irtifa = s.truth().altitude_m();
+    s.set_rc(None);
+    // Hold: 4 s boyunca yerinde ve irtifada kalır.
+    let (mut en_yatay, mut en_dikey): (f32, f32) = (0.0, 0.0);
+    kos(&mut s, 4.0, |r| {
+        en_yatay = en_yatay.max(uzaklik(yatay(&r.truth), nokta));
+        en_dikey = en_dikey.max((r.truth.altitude_m() - irtifa).abs());
+    });
+    assert_eq!(s.autopilot().mode(), FlightMode::SafetyOverride);
+    assert!(
+        en_yatay < 0.5 && en_dikey < 0.4,
+        "Hold: yatay {en_yatay:.2} m, dikey {en_dikey:.2} m"
+    );
+    // Hold içinde RC döner: önceki mod (PositionHold) iade edilir.
+    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
+    kos(&mut s, 0.1, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::PositionHold);
+}
+
+#[test]
+fn rc_kaybinda_hold_sonrasi_iner_rc_donse_de_eylem_surer() {
+    let mut s = sim(52);
+    poshold_kalk(&mut s, 5.0);
+    kos(&mut s, 3.0, |_| {});
+    let irtifa = s.truth().altitude_m();
+    s.set_rc(None);
+    kos(&mut s, 7.0, |_| {});
+    // Hold (5 s) bitti, iniş başladı.
+    assert!(s.truth().altitude_m() < irtifa - 0.5, "inmeye başlamadı");
+    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
+    kos(&mut s, 0.5, |_| {});
+    assert_eq!(
+        s.autopilot().mode(),
+        FlightMode::SafetyOverride,
+        "eylem iptal edildi"
+    );
+    // Operatör modu açıkça seçerse kontrolü alır (PX4: modu RC/GCS'ten değiştir).
+    s.send_command(Command::SetMode(FlightMode::PositionHold));
+    kos(&mut s, 0.1, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::PositionHold);
+}
+
+#[test]
+fn althold_yukseklik_kaybinda_stabilize_e_duser() {
+    // GNSS yok (F6): AltHold barometreyle; sonra barometre de kesilir.
+    let mut s = gnss_siz(53);
+    althold_kalk(&mut s, 3.0);
+    kos(&mut s, 3.0, |_| {});
+    s.sensors_mut().baro.cfg.common.enabled = false;
+    let mut gecis = false;
+    kos(&mut s, 3.0, |r| {
+        gecis |= r.outputs.mode == FlightMode::Stabilize
+    });
+    assert!(gecis, "yükseklik kaybında Stabilize'a geçilmedi");
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
+}
+
+#[test]
+#[ignore = "açık sorun: hız ölçümü yokken eğim hatası büyüyor (120 s'de ~8°); sürükleme füzyonu gerekli, docs/is-paketleri.md F7 notları"]
+fn uzun_gnss_kaybinda_yonelim_gecerli_kalir() {
+    let mut s = sim(54);
+    poshold_kalk(&mut s, 5.0);
+    kos(&mut s, 3.0, |_| {});
+    s.sensors_mut().gnss.cfg.common.enabled = false;
+    let mut gecersiz = false;
+    let mut en_hata: f32 = 0.0;
+    for _ in 0..120 {
+        kos(&mut s, 1.0, |r| {
+            gecersiz |= !r.outputs.state.flags.supports_attitude_control();
+        });
+        en_hata = en_hata.max(egim_hatasi_deg(&s));
+    }
+    assert!(!gecersiz, "2 dakikalık GNSS kaybında yönelim geçersiz oldu");
+    assert!(en_hata < 2.0, "eğim hatası {en_hata:.2}°");
+    assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
+    assert!(s.truth().altitude_m() > 3.0);
+}

@@ -76,6 +76,10 @@ const IDLE_CMD: f32 = 0.08;
 const MAX_TILT_RAD: f32 = core::f32::consts::FRAC_PI_6;
 /// Stabilize'da en büyük yaw hızı, rad/s.
 const MAX_YAW_RATE_RPS: f32 = 2.0;
+/// Failsafe eylemi öncesi Hold süresi (PX4 `COM_FAIL_ACT_T` eşdeğeri;
+/// PX4 varsayılanı belgelerden doğrulanamadı). RC kaybında bu sürede RC
+/// dönerse kontrol önceki moda iade edilir.
+const FAILSAFE_HOLD: Duration = Duration::from_millis(5000);
 /// SafetyOverride iniş hızı, m/s.
 const FAILSAFE_DESCENT_MPS: f32 = 0.7;
 /// İniş sayılmak için "iniş isteniyor ama dikey hız ~0" koşulunun süresi.
@@ -185,6 +189,11 @@ pub struct Autopilot {
     yaw_sp: f32,
     /// Araç yerde mi (iniş/kalkış tespiti). Arm anında `true`.
     landed: bool,
+    /// Failsafe'in başladığı an ve öncesindeki mod (RC dönerse iade).
+    fs_since: Option<Timestamp>,
+    fs_prior: FlightMode,
+    /// Failsafe Hold aşamasında mı (eylemden önce bekleme).
+    fs_hold: bool,
     /// "İniş isteniyor, dikey hız ~0" koşulunun başladığı an.
     landing_since: Option<Timestamp>,
     /// Yerde ve düşük itkide kalınan sürenin başladığı an (otomatik disarm).
@@ -216,6 +225,9 @@ impl Autopilot {
             att_was_valid: false,
             yaw_sp: 0.0,
             landed: true,
+            fs_since: None,
+            fs_prior: FlightMode::Disarmed,
+            fs_hold: false,
             landing_since: None,
             idle_since: None,
             alt_sp: 0.0,
@@ -297,7 +309,10 @@ impl Autopilot {
             }
         }
 
-        // 3. Kestirim.
+        // 3. Kestirim. "Yerde" ipucu: yardımcı ölçüm yokken sıfır hız sahte
+        //    ölçümü yalnızca yerde yapılır (hover da IMU'ya durağan görünür).
+        self.estimator
+            .set_ground_hint(!self.mode.allows_armed() || self.landed);
         if self.estimator.update(t, input).diverged {
             out.events.push(t, Event::EstimatorDiverged);
         }
@@ -335,36 +350,62 @@ impl Autopilot {
             self.rc_lost = true;
             events.push(t, Event::RcLost);
             if is_operator_mode(self.mode) {
-                self.enter_failsafe(t, events);
+                // PX4: önce Hold (RC'nin dönmesi beklenir), sonra eylem.
+                self.enter_failsafe(t, true, events);
             }
         } else if rc_ok && self.rc_lost {
             self.rc_lost = false;
             events.push(t, Event::RcRestored);
+            // Hold süresinde RC döndü: kontrol önceki moda iade edilir.
+            if self.mode == FlightMode::SafetyOverride && self.fs_hold {
+                let prior = self.fs_prior;
+                self.fs_since = None;
+                self.fs_hold = false;
+                self.set_mode(t, prior, events);
+            }
+        }
+        if self.mode == FlightMode::SafetyOverride
+            && self.fs_hold
+            && self
+                .fs_since
+                .is_some_and(|s| t.duration_since(s) >= FAILSAFE_HOLD)
+        {
+            // Hold bitti: eylem (Land; konum yoksa Descend).
+            self.fs_hold = false;
         }
         if self.att_was_valid && !att_ok && is_operator_mode(self.mode) {
-            self.enter_failsafe(t, events);
+            // Yönelim gitti: beklemeden alçalma.
+            self.enter_failsafe(t, false, events);
         }
         let flags = self.estimator.state(t).flags;
         if self.mode == FlightMode::PositionHold && !flags.supports_position_control() {
             // Yatay konum gitti: dikey hâlâ varsa irtifa tutmaya düşülür
             // (operatör yatayı çubukla sürer), yoksa failsafe.
+            // PX4 ile aynı: yükseklik kestirimi varsa Altitude, yoksa
+            // Stabilized (operatör gazı ve yatayı çubukla sürer).
             if flags.vertical_valid {
                 self.alt_sp = self.estimator.state(t).altitude_m();
                 self.set_mode(t, FlightMode::AltHold, events);
             } else {
-                self.enter_failsafe(t, events);
+                self.set_mode(t, FlightMode::Stabilize, events);
             }
         }
         if self.mode == FlightMode::AltHold && !flags.vertical_valid {
-            self.enter_failsafe(t, events);
+            self.set_mode(t, FlightMode::Stabilize, events);
         }
         self.att_was_valid = att_ok;
     }
 
-    fn enter_failsafe(&mut self, t: Timestamp, events: &mut EventQueue) {
-        // Konum kestirimi varsa olduğu yere iner (rüzgârda sürüklenmez).
+    /// Failsafe'e girer. `hold`: eylemden önce `FAILSAFE_HOLD` boyunca
+    /// konum/irtifa tutulur (yükseklik kestirimi yoksa beklenmez).
+    fn enter_failsafe(&mut self, t: Timestamp, hold: bool, events: &mut EventQueue) {
+        // Konum kestirimi varsa olduğu yerde tutar ve oraya iner.
         let st = self.estimator.state(t);
         self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
+        self.alt_sp = st.altitude_m();
+        self.fs_prior = self.mode;
+        self.fs_since = Some(t);
+        self.fs_hold = hold && st.flags.vertical_valid;
         self.vel_ctrl.reset();
         self.climb_ctrl.reset();
         self.landing_since = None;
@@ -444,7 +485,8 @@ impl Autopilot {
                 }
             }
             FlightMode::SafetyOverride => {
-                self.update_landed(t, climb, false, true);
+                // Hold aşamasında iniş istenmez; eylemde (Land/Descend) istenir.
+                self.update_landed(t, climb, false, !self.fs_hold);
                 if self.landed {
                     // Yere değdi: moment kesilir, motorlar rölantiye iner.
                     self.hold_idle(st.gyro_rps, torque_est, st.att);
@@ -462,9 +504,17 @@ impl Autopilot {
                     let tq = self
                         .att_ctrl
                         .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
-                    let a = self
-                        .climb_ctrl
-                        .update(-FAILSAFE_DESCENT_MPS, climb, dt, self.last_sat);
+                    let v_sp = if self.fs_hold {
+                        let v = ALT_P * (self.alt_sp - st.altitude_m());
+                        if v.is_finite() {
+                            v.clamp(-ALT_HOLD_MAX_MPS, ALT_HOLD_MAX_MPS)
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        -FAILSAFE_DESCENT_MPS
+                    };
+                    let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
                     let collective = tilt_compensate(mass * (GRAVITY_MPS2 + a), st.att);
                     (collective, tq, ControlMode::VelocityControl)
                 } else {

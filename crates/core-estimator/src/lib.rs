@@ -143,6 +143,19 @@ pub struct EstimatorConfig {
     pub sensor_timeout_us: i64,
     /// GNSS konumu bu süre boyunca sürekli reddedilirse konum sıfırlanır, µs.
     pub gnss_reset_after_us: i64,
+    /// Yardımcı ölçüm yokken (GNSS konum/hız gelmiyor) uçuşta son konuma
+    /// uygulanan sabit konum sahte ölçümünün gürültüsü (1σ), m. Büyük tutulur:
+    /// amaç konumu bilmek değil, hızın sınırsız kaymasını önleyip eğimi
+    /// gözlemlenebilir tutmaktır.
+    pub no_aid_pos_noise_m: f32,
+    /// Yardımcı ölçüm yokken, yerde ve durağanken sıfır hız sahte ölçümünün
+    /// gürültüsü (1σ), m/s.
+    pub zupt_vel_noise_mps: f32,
+    /// Sahte ölçümlerin uygulanma periyodu, µs. Her adımda uygulanırsa
+    /// etkin belirsizlik yapılandırılandan çok küçük olurdu.
+    pub pseudo_period_us: i64,
+    /// Durağan sayılmak için IMU'nun bu süre durağan kalması gerekir, µs.
+    pub still_confirm_us: i64,
 }
 
 impl EstimatorConfig {
@@ -165,6 +178,10 @@ impl EstimatorConfig {
             max_imu_gap_us: 50_000,
             sensor_timeout_us: 1_000_000,
             gnss_reset_after_us: 5_000_000,
+            no_aid_pos_noise_m: 10.0,
+            zupt_vel_noise_mps: 0.2,
+            pseudo_period_us: 100_000,
+            still_confirm_us: 500_000,
         }
     }
 }
@@ -285,6 +302,14 @@ pub struct Estimator {
     t_gnss_pos: Option<Timestamp>,
     t_gnss_vel: Option<Timestamp>,
     gnss_reject_since: Option<Timestamp>,
+    /// Çağıranın bildirdiği "araç yerde" ipucu (disarm veya iniş tespiti).
+    ground_hint: bool,
+    /// IMU'nun kesintisiz durağan olduğu ilk an.
+    still_since: Option<Timestamp>,
+    /// Yardımcı ölçüm yokken sabit konum referansı (yatay).
+    no_aid_ref: Option<Vec3>,
+    /// Son sahte ölçüm anı.
+    t_pseudo: Option<Timestamp>,
 }
 
 impl Estimator {
@@ -308,7 +333,21 @@ impl Estimator {
             t_gnss_pos: None,
             t_gnss_vel: None,
             gnss_reject_since: None,
+            ground_hint: false,
+            still_since: None,
+            no_aid_ref: None,
+            t_pseudo: None,
         }
+    }
+
+    /// "Araç yerde" ipucu. Çekirdek her adımda verir (disarm veya iniş
+    /// tespit edilmişse `true`).
+    ///
+    /// Durağan IMU tek başına yeterli değildir: hover da IMU'ya durağan
+    /// görünür, rüzgârda sabit hızla sürüklenen bir araca "hızın sıfır"
+    /// denmemelidir. Sıfır hız sahte ölçümü yalnızca bu ipucu açıkken yapılır.
+    pub fn set_ground_hint(&mut self, on_ground: bool) {
+        self.ground_hint = on_ground;
     }
 
     /// Yapılandırma.
@@ -365,6 +404,7 @@ impl Estimator {
         {
             rep.diverged |= self.fuse_gnss(t, g);
         }
+        self.fuse_pseudo(t);
         if !self.healthy() {
             rep.diverged = true;
             *self = Self::new(self.cfg);
@@ -434,6 +474,13 @@ impl Estimator {
         };
         self.last_imu_t = Some(s.t);
         self.gyro_raw = s.gyro_rps;
+        let still = (s.gyro_rps - self.nav.bg).norm() < 0.05
+            && (s.accel_mps2.norm() - self.cfg.gravity_mps2).abs() < 0.3;
+        if still {
+            self.still_since.get_or_insert(s.t);
+        } else {
+            self.still_since = None;
+        }
         if !self.running {
             self.accumulate_init(s);
             return;
@@ -608,6 +655,64 @@ impl Estimator {
         if self.fuse_scalar(&pos_row(&self.nav, 2), r, sd * sd, &mut dx) {
             self.apply(&dx);
             self.t_vert = Some(t);
+        }
+    }
+
+    /// Yardımcı ölçüm yokken sahte ölçümler (PX4'ün "sabit konum füzyonu" ve
+    /// ArduPilot'un "sabit konum modu" ile aynı fikir; belgelerden).
+    ///
+    /// GNSS konum/hız gelmiyorsa hız ve konum gözlenmez; o zaman ivmeölçerin
+    /// yer çekimi yönünü ayırt etmesi için gereken "araç sınırsız
+    /// ivmelenmiyor" bilgisi de yoktur ve eğim belirsizliği küçülmez (GNSS'siz
+    /// arm imkânsızdı). İki sahte ölçüm bu bilgiyi verir:
+    ///
+    /// - **Yerde ve durağan:** sıfır hız (3 eksen, σ = `zupt_vel_noise_mps`).
+    /// - **Diğer durumlar:** son konuma yatay sabit konum
+    ///   (σ = `no_aid_pos_noise_m`). Kapıdan reddedilirse referans mevcut
+    ///   konuma taşınır; filtre gerçek hareketle kavga etmez.
+    ///
+    /// Sahte ölçümler yatay konum/hız bayraklarını **kaldırmaz**: bayraklar
+    /// yalnızca gerçek GNSS ölçümüne bağlıdır; PositionHold uydurma bir
+    /// konumla uçmaz.
+    fn fuse_pseudo(&mut self, t: Timestamp) {
+        let aided = self.recent(self.t_gnss_pos, t) || self.recent(self.t_gnss_vel, t);
+        if aided {
+            self.no_aid_ref = None;
+            return;
+        }
+        let due = self
+            .t_pseudo
+            .is_none_or(|l| t < l || t.duration_since(l).as_micros() >= self.cfg.pseudo_period_us);
+        if !due {
+            return;
+        }
+        self.t_pseudo = Some(t);
+        let still = self.ground_hint
+            && self.still_since.is_some_and(|s| {
+                t >= s && t.duration_since(s).as_micros() >= self.cfg.still_confirm_us
+            });
+        let prior = self.nav;
+        let mut dx = [0.0; N];
+        if still {
+            let sd = self.cfg.zupt_vel_noise_mps;
+            for i in 0..3 {
+                let r = prior.v.to_array()[i];
+                let _ = self.fuse_scalar(&vel_row(&prior, i), r, sd * sd, &mut dx);
+            }
+            self.apply(&dx);
+            self.no_aid_ref = Some(self.nav.p);
+            return;
+        }
+        let reference = *self.no_aid_ref.get_or_insert(prior.p);
+        let sd = self.cfg.no_aid_pos_noise_m;
+        let rp = prior.p - reference;
+        let mut ok = true;
+        for i in 0..2 {
+            ok &= self.fuse_scalar(&pos_row(&prior, i), rp.to_array()[i], sd * sd, &mut dx);
+        }
+        self.apply(&dx);
+        if !ok {
+            self.no_aid_ref = Some(self.nav.p);
         }
     }
 

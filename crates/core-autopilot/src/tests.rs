@@ -534,7 +534,7 @@ fn arm_iken_rc_kesilirse_kontrollu_inise_gecer() {
     let o = a.step(t(1_000_001), &Inputs::empty());
     assert_eq!(a.mode(), FlightMode::SafetyOverride);
     assert!(events(&o).any(|e| e == Event::RcLost));
-    // RC geri gelir: olay üretilir, mod operatör seçene kadar değişmez.
+    // Hold süresinde RC geri gelir: PX4 gibi kontrol önceki moda iade edilir.
     let o = a.step(
         t(1_001_000),
         &Inputs {
@@ -543,7 +543,9 @@ fn arm_iken_rc_kesilirse_kontrollu_inise_gecer() {
         },
     );
     assert!(events(&o).any(|e| e == Event::RcRestored));
-    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // Hold sonrası RC dönüşü havada anlamlıdır: SITL testinde sınanır
+    // (yerde failsafe 1 s'de disarm eder).
 }
 
 #[test]
