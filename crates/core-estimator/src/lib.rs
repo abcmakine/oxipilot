@@ -156,6 +156,12 @@ pub struct EstimatorConfig {
     pub pseudo_period_us: i64,
     /// Durağan sayılmak için IMU'nun bu süre durağan kalması gerekir, µs.
     pub still_confirm_us: i64,
+    /// Multikopter sürükleme katsayısı / kütle, 1/s (0: sürükleme füzyonu
+    /// kapalı). Çekirdek araç eklentisinden doldurur.
+    pub drag_coeff_per_s: f32,
+    /// Sürükleme füzyonunda ortalanmış yatay özgül kuvvetin gürültüsü
+    /// (model hatası dahil, 1σ), m/s².
+    pub drag_noise_mps2: f32,
 }
 
 impl EstimatorConfig {
@@ -182,6 +188,8 @@ impl EstimatorConfig {
             zupt_vel_noise_mps: 0.2,
             pseudo_period_us: 100_000,
             still_confirm_us: 500_000,
+            drag_coeff_per_s: 0.0,
+            drag_noise_mps2: 0.02,
         }
     }
 }
@@ -310,6 +318,9 @@ pub struct Estimator {
     no_aid_ref: Option<Vec3>,
     /// Son sahte ölçüm anı.
     t_pseudo: Option<Timestamp>,
+    /// Sürükleme füzyonu için son periyottaki yatay özgül kuvvet toplamı.
+    acc_xy_sum: [f32; 2],
+    acc_n: u32,
 }
 
 impl Estimator {
@@ -337,6 +348,8 @@ impl Estimator {
             still_since: None,
             no_aid_ref: None,
             t_pseudo: None,
+            acc_xy_sum: [0.0; 2],
+            acc_n: 0,
         }
     }
 
@@ -488,6 +501,9 @@ impl Estimator {
         if dt_us > self.cfg.max_imu_gap_us {
             return;
         }
+        self.acc_xy_sum[0] += s.accel_mps2.x;
+        self.acc_xy_sum[1] += s.accel_mps2.y;
+        self.acc_n = self.acc_n.saturating_add(1);
         #[allow(clippy::cast_precision_loss, reason = "dt_us ≤ max_imu_gap_us")]
         let dt = dt_us as f32 * 1e-6;
         let g = Vec3::new(0.0, 0.0, self.cfg.gravity_mps2);
@@ -687,6 +703,8 @@ impl Estimator {
             return;
         }
         self.t_pseudo = Some(t);
+        let acc_n = core::mem::take(&mut self.acc_n);
+        let acc_sum = core::mem::take(&mut self.acc_xy_sum);
         let still = self.ground_hint
             && self.still_since.is_some_and(|s| {
                 t >= s && t.duration_since(s).as_micros() >= self.cfg.still_confirm_us
@@ -702,6 +720,21 @@ impl Estimator {
             self.apply(&dx);
             self.no_aid_ref = Some(self.nav.p);
             return;
+        }
+        // Havada: sürükleme füzyonu (araç tanımlıysa). Multikopterde itki
+        // gövde z'si boyuncadır; yatay özgül kuvvet yalnızca sürüklemedir:
+        // f_xy = -k·(Rᵀv)_xy + b_a,xy. Hız gözlenir, eğim de onunla.
+        if self.cfg.drag_coeff_per_s > 0.0 && acc_n > 0 && !self.ground_hint {
+            #[allow(clippy::cast_precision_loss, reason = "örnek sayısı küçük")]
+            let inv = 1.0 / acc_n as f32;
+            let z = [acc_sum[0] * inv, acc_sum[1] * inv];
+            let k = self.cfg.drag_coeff_per_s;
+            let pred = drag_prediction(&prior, k);
+            let rows = numeric_rows(&prior, |x| drag_prediction(x, k));
+            let sd = self.cfg.drag_noise_mps2;
+            for i in 0..2 {
+                let _ = self.fuse_scalar(&rows[i], pred[i] - z[i], sd * sd, &mut dx);
+            }
         }
         let reference = *self.no_aid_ref.get_or_insert(prior.p);
         let sd = self.cfg.no_aid_pos_noise_m;
@@ -859,6 +892,35 @@ fn dot(a: &[f32; N], b: &[f32; N]) -> f32 {
 }
 
 /// GNSS konum Jacobian'ının `i`. satırı: `[-p̂^  0  I  0  0]`.
+/// Sürükleme modelinin öngördüğü yatay özgül kuvvet (gövde), m/s².
+fn drag_prediction(nav: &Nav, k: f32) -> [f32; 2] {
+    let vb = nav.q.rotate_inv(nav.v);
+    [-k * vb.x + nav.ba.x, -k * vb.y + nav.ba.y]
+}
+
+/// Ölçüm fonksiyonunun hata durumuna göre sayısal Jacobian'ı (ileri fark).
+///
+/// Satırlar analitik satırlarla aynı kuraldadır (`∂h/∂ξ`, `x = exp(ξ)·x̂`):
+/// `Nav::correct(dx)` durumu `exp(-dx)` ile düzelttiği için pertürbasyon
+/// `correct(-ε·e_j)` ile uygulanır. Elle türetmenin işaret hatası riskini
+/// ortadan kaldırır; `vel_row` ile eşitliği testlidir.
+fn numeric_rows<const M: usize>(nav: &Nav, h: impl Fn(&Nav) -> [f32; M]) -> [[f32; N]; M] {
+    const EPS: f32 = 1e-3;
+    let h0 = h(nav);
+    let mut rows = [[0.0; N]; M];
+    for j in 0..N {
+        let mut d = [0.0; N];
+        d[j] = -EPS;
+        let mut x = *nav;
+        x.correct(&d);
+        let h1 = h(&x);
+        for (row, (a, b)) in rows.iter_mut().zip(h1.iter().zip(h0.iter())) {
+            row[j] = (a - b) / EPS;
+        }
+    }
+    rows
+}
+
 fn pos_row(nav: &Nav, i: usize) -> [f32; N] {
     world_row(Mat3::skew(nav.p), IP, i)
 }

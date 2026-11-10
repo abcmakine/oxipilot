@@ -53,6 +53,10 @@ pub struct QuadXParams {
     pub yaw_moment_per_thrust_m: f32,
     /// Motor hızının birinci derece zaman sabiti, s.
     pub motor_tau_s: f32,
+    /// Hava göreli hıza orantılı doğrusal sürükleme (gövde yatay
+    /// eksenleri), N/(m/s). Kestirimci GNSS yokken bunu hız bilgisi olarak
+    /// kullanır (sürükleme füzyonu).
+    pub drag_ns_per_m: f32,
 }
 
 impl QuadXParams {
@@ -66,6 +70,7 @@ impl QuadXParams {
             max_thrust_n: 12.0,
             yaw_moment_per_thrust_m: 0.016,
             motor_tau_s: 0.03,
+            drag_ns_per_m: 0.1,
         }
     }
 
@@ -184,6 +189,16 @@ impl Vehicle {
     pub const fn inertia_kgm2(&self) -> Vec3 {
         match self {
             Self::QuadX(p) => p.inertia_kgm2,
+        }
+    }
+
+    /// Sürükleme katsayısı / kütle, 1/s: yatay özgül kuvvet
+    /// `f_xy ≈ -k · v_hava,gövde,xy`.
+    #[must_use]
+    pub fn drag_coeff_per_s(&self) -> f32 {
+        match self {
+            Self::QuadX(p) if p.mass_kg > 0.0 => p.drag_ns_per_m / p.mass_kg,
+            Self::QuadX(_) => 0.0,
         }
     }
 

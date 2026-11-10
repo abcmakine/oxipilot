@@ -458,3 +458,27 @@ fn global_konum_donusumu_tutarli() {
     let e = o.to_ned(0, -1_799_999_000, 0).y;
     assert!(e > 0.0 && e < 30.0, "{e}");
 }
+
+#[test]
+fn sayisal_jacobian_analitik_hiz_satiriyla_ayni() {
+    use core_math::QuatExt;
+    let nav = Nav {
+        q: Quat::from_euler(0.3, -0.2, 1.1).normalize(),
+        v: Vec3::new(2.0, -1.0, 0.5),
+        p: Vec3::new(10.0, -4.0, -3.0),
+        bg: Vec3::new(0.01, -0.02, 0.005),
+        ba: Vec3::new(0.1, -0.05, 0.02),
+    };
+    let num = numeric_rows(&nav, |x| x.v.to_array());
+    for (i, row) in num.iter().enumerate() {
+        let ana = vel_row(&nav, i);
+        for j in 0..N {
+            assert!(
+                (row[j] - ana[j]).abs() < 5e-3,
+                "satır {i} sütun {j}: {} / {}",
+                row[j],
+                ana[j]
+            );
+        }
+    }
+}

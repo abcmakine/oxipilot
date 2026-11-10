@@ -144,6 +144,7 @@ fn cekirdek_ve_simulasyon_arac_modeli_ayni() {
     assert_eq!(c.max_thrust_n, m.max_thrust_n);
     assert_eq!(c.yaw_moment_per_thrust_m, m.yaw_moment_per_thrust_m);
     assert_eq!(c.motor_tau_s, m.motor_tau_s);
+    assert_eq!(c.drag_ns_per_m, m.drag_ns_per_m);
     assert_eq!(
         core_vehicle::QUAD_X_POSITION_SIGN,
         sim_vehicles::QUAD_X_POSITION_SIGN
@@ -716,7 +717,6 @@ fn althold_yukseklik_kaybinda_stabilize_e_duser() {
 }
 
 #[test]
-#[ignore = "açık sorun: hız ölçümü yokken eğim hatası büyüyor (120 s'de ~8°); sürükleme füzyonu gerekli, docs/is-paketleri.md F7 notları"]
 fn uzun_gnss_kaybinda_yonelim_gecerli_kalir() {
     let mut s = sim(54);
     poshold_kalk(&mut s, 5.0);
@@ -731,7 +731,34 @@ fn uzun_gnss_kaybinda_yonelim_gecerli_kalir() {
         en_hata = en_hata.max(egim_hatasi_deg(&s));
     }
     assert!(!gecersiz, "2 dakikalık GNSS kaybında yönelim geçersiz oldu");
-    assert!(en_hata < 2.0, "eğim hatası {en_hata:.2}°");
+    // Sürükleme füzyonu öncesi 120 s'de ~8°'ydi (F7 notları); şimdi ~0.3°.
+    assert!(en_hata < 1.0, "eğim hatası {en_hata:.2}°");
     assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
     assert!(s.truth().altitude_m() > 3.0);
+}
+
+#[test]
+fn uzun_gnss_kaybinda_surukleme_hatasi_ve_ruzgarda_sinirli() {
+    // Gerçek sürükleme çekirdeğin bildiğinin 5 katı ve 5 m/s rüzgâr:
+    // sürükleme füzyonu havaya göre hızı ve yanlış katsayıyı görür.
+    let mut s = sim_ile(
+        55,
+        surukleyen_arac(),
+        V3::new(5.0, 0.0, 0.0),
+        GustConfig::default(),
+    );
+    poshold_kalk(&mut s, 5.0);
+    kos(&mut s, 3.0, |_| {});
+    s.sensors_mut().gnss.cfg.common.enabled = false;
+    let mut gecersiz = false;
+    let mut en_hata: f32 = 0.0;
+    for _ in 0..120 {
+        kos(&mut s, 1.0, |r| {
+            gecersiz |= !r.outputs.state.flags.supports_attitude_control();
+        });
+        en_hata = en_hata.max(egim_hatasi_deg(&s));
+    }
+    assert!(!gecersiz);
+    assert!(en_hata < 3.0, "eğim hatası {en_hata:.2}°");
+    assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
 }

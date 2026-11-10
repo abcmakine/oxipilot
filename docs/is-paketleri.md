@@ -42,6 +42,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F5 | PositionHold + konumda failsafe inişi | **bitti** | Konum P → yatay hız PI → ivme → eğim kaskadı, çubukla 5 m/s hız, GNSS kaybında AltHold'a düşüş, RC kaybında olduğu yere iniş; 4 SITL testi; JSBSim profili PositionHold'a geçti |
 | F6 | GNSS'siz yönelim: yardımcı ölçüm yokken sahte ölçümler | **bitti** | Yerde durağanken sıfır hız (ZUPT), uçuşta gevşek sabit konum; yatay bayraklar yalnızca gerçek GNSS'e bağlı; GNSS'siz arm + AltHold uçuşu; 2 SITL testi |
 | F7 | PX4 ile davranış eşliği: failsafe zinciri ve kayıp geçişleri | **kısmen** | RC kaybında 5 s Hold (RC dönerse mod iadesi) → Land → Descend; konum kaybında Altitude/Stabilized, yükseklik kaybında Stabilized; 3 SITL testi. Return ve sürükleme füzyonu açık |
+| F8 | Multikopter sürükleme füzyonu (GNSS'siz hız bilgisi) | **bitti** | Yatay özgül kuvvet = -k·(Rᵀv)ₓᵧ + b_a; sayısal Jacobian (analitikle testli); uzun GNSS kaybında eğim hatası 8.4° → 0.26°; 2 SITL testi |
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
@@ -57,6 +58,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F5 | 39256 B | 1136 B | + PositionHold (yatay hız PI, ivmeden eğim) |
 | F6 | 39960 B | 1136 B | + GNSS yokken sahte ölçümler (ZUPT, sabit konum) |
 | F7 | 40224 B | 1136 B | + failsafe Hold aşaması ve mod iadesi |
+| F8 | 40936 B | 1136 B | + sürükleme füzyonu, sayısal Jacobian |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -527,7 +529,7 @@ sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
   içinde RC dönünce PositionHold iadesi; Hold sonrası RC dönse de iniş
   sürer, mod açıkça seçilince kontrol operatöre geçer; GNSS'siz AltHold'da
   barometre kesilince Stabilize'a geçiş.
-- **Açık — uzun GNSS kaybında eğim hatası (güvenlik):** uçuşta GNSS 2 dk
+- **Kapandı (F8) — uzun GNSS kaybında eğim hatası (güvenlik):** uçuşta GNSS 2 dk
   kesilince eğim hatası ~8°'ye büyüyor, yönelim bayrağı ise geçerli kalıyor
   (aşırı özgüven); AltHold'da araç 13 m/s'ye ivmelenip 233 m sürükleniyor.
   Uçuştaki sabit konum sahte ölçümü olmadan da benzer (6°, 710 m, sonunda
@@ -536,9 +538,46 @@ sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
   gözlenemiyor (~0.05°/s). PX4'teki eşdeğer çözüm **multikopter sürükleme
   füzyonu** (`EKF2_DRAG_CTRL`): yatay ivme rotor sürüklemesiyle havaya göre
   hızla orantılıdır, GNSS'siz hız bilgisi verir. Sıradaki kestirimci paketi.
-  Test `uzun_gnss_kaybinda_yonelim_gecerli_kalir` gerekçesiyle `#[ignore]`.
+  F8'de sürükleme füzyonuyla kapandı; test yeniden etkin.
 - **Açık:** Return (RTL) modu — PX4'te RC kaybının varsayılan eylemi; ev
   konumu ve navigasyon gerektirir.
+
+## F8 notları — sürükleme füzyonu
+
+- **Fizik:** multikopterde itki gövde z'si boyuncadır; ivmeölçerin yatay
+  bileşenleri yalnızca sürüklemeyi ölçer: `f_xy ≈ -k·(Rᵀ·v_hava)_xy + b_a`,
+  `k = c/m`. GNSS yokken bu hız (dolayısıyla eğim) bilgisidir. PX4'teki
+  eşdeğer mekanizma `EKF2_DRAG_CTRL` (yalnızca belgeden; kod okunmadı).
+- **Uygulama:** yalnızca gerçek GNSS konum/hız yokken ve araç havadayken,
+  IMU örnekleri 10 Hz pencerede ortalanır (σ 0.02 m/s²). GNSS varken
+  davranış değişmez (A11 referansları korunur). `k` araç eklentisinden:
+  `QuadXParams::drag_ns_per_m` (0.1, simülasyonla tutarlılık testli).
+  Log şeması v3 (araç parametresine alan eklendi).
+- **Jacobian sayısal:** `numeric_rows`, ölçüm fonksiyonunu filtrenin kendi
+  `correct` işlemiyle pertürbe eder; elle türetmenin işaret riski yoktur.
+  Hız satırıyla analitik eşitliği testlidir.
+- **Ölçüm** (uçuşta 2 dk GNSS kaybı, AltHold, gerçek duruma karşı):
+
+  | | Eğim hatası | Gerçek hız | Yatay kayma |
+  |---|---|---|---|
+  | F7 (sabit konum) | 8.41° | 13 m/s | 233 m |
+  | sahte ölçüm yok | 6.09° (failsafe) | 15.5 m/s | 711 m |
+  | **F8 sürükleme** | **0.26°** | **0.7 m/s** | **45 m** |
+
+  Model hatası: gerçek sürükleme 5× → 0.33°; 5 m/s rüzgâr → 1.48°; ikisi
+  → 1.56° (son hız rüzgâr hızı: araç rüzgârla sürüklenir, beklenen).
+  Yönelim hiçbir durumda geçersiz olmadı.
+- **Açık:** rüzgâr durumu kestirilmiyor (sürükleme havaya göre hızı ölçer);
+  GNSS varken de sürükleme füzyonu rüzgâr kestirimi için kullanılabilir
+  (PX4 bunu yapar) — A11 referanslarını değiştireceği için ayrı karar.
+
+## F9 adayları — x-io Fusion'dan fikirler (yalnızca README; MIT)
+
+- **Manyetometre reddinde kurtarma:** uzun süre (5 s'de %90+) reddedilen
+  manyetometre yeniden kabul edilir. Bizde yalnızca 5σ kapısı var; yaw bir
+  kez büyük kayarsa manyetometre hep reddedilip yön hiç düzelmeyebilir.
+- **Jiroskop doyumu:** ölçüm aralığının %98'i aşılınca yönelim güvenilmez
+  sayılmalı; bizde doyan örnek atılıyor ama kovaryans büyütülmüyor.
 
 ## Bana kapalı, proje sahibine ait paketler
 

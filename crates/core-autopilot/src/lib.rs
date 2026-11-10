@@ -210,7 +210,10 @@ impl Autopilot {
             mode: FlightMode::Disarmed,
             last_t: None,
             steps: 0,
-            estimator: Estimator::new(EstimatorConfig::multirotor_default()),
+            estimator: Estimator::new(EstimatorConfig {
+                drag_coeff_per_s: config.vehicle.drag_coeff_per_s(),
+                ..EstimatorConfig::multirotor_default()
+            }),
             att_ctrl: AttitudeController::new(
                 AttitudeGains::multirotor_default(),
                 config.loop_rate_hz,

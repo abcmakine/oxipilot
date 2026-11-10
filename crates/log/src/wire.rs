@@ -350,7 +350,8 @@ wire_struct!(QuadXParams {
     arm_m,
     max_thrust_n,
     yaw_moment_per_thrust_m,
-    motor_tau_s
+    motor_tau_s,
+    drag_ns_per_m
 });
 wire_struct!(Wrench { force_n, torque_nm });
 wire_struct!(SaturationFlags {
