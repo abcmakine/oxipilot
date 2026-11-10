@@ -332,6 +332,7 @@ pub enum EventName {
     LoopOverrun,
     ParamRejected,
     TimeRegression,
+    HeadingReset,
     RcLost,
     RcRestored,
 }
@@ -351,6 +352,7 @@ impl EventName {
             Event::LoopOverrun { .. } => Self::LoopOverrun,
             Event::ParamRejected { .. } => Self::ParamRejected,
             Event::TimeRegression { .. } => Self::TimeRegression,
+            Event::HeadingReset => Self::HeadingReset,
             Event::RcLost => Self::RcLost,
             Event::RcRestored => Self::RcRestored,
         }

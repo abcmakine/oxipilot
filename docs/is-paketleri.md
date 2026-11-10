@@ -43,6 +43,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F6 | GNSS'siz yönelim: yardımcı ölçüm yokken sahte ölçümler | **bitti** | Yerde durağanken sıfır hız (ZUPT), uçuşta gevşek sabit konum; yatay bayraklar yalnızca gerçek GNSS'e bağlı; GNSS'siz arm + AltHold uçuşu; 2 SITL testi |
 | F7 | PX4 ile davranış eşliği: failsafe zinciri ve kayıp geçişleri | **kısmen** | RC kaybında 5 s Hold (RC dönerse mod iadesi) → Land → Descend; konum kaybında Altitude/Stabilized, yükseklik kaybında Stabilized; 3 SITL testi. Return ve sürükleme füzyonu açık |
 | F8 | Multikopter sürükleme füzyonu (GNSS'siz hız bilgisi) | **bitti** | Yatay özgül kuvvet = -k·(Rᵀv)ₓᵧ + b_a; sayısal Jacobian (analitikle testli); uzun GNSS kaybında eğim hatası 8.4° → 0.26°; 2 SITL testi |
+| F9 | Manyetometre kurtarması + jiroskop doyumu (x-io Fusion fikirleri) | **bitti** | 5 s kesintisiz manyetometre reddinde yaw sıfırlama + `HeadingReset` olayı; doymuş jiroskopta yönelim belirsizliği büyütülür; 2 birim testi; log şeması v4 |
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
@@ -59,6 +60,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F6 | 39960 B | 1136 B | + GNSS yokken sahte ölçümler (ZUPT, sabit konum) |
 | F7 | 40224 B | 1136 B | + failsafe Hold aşaması ve mod iadesi |
 | F8 | 40936 B | 1136 B | + sürükleme füzyonu, sayısal Jacobian |
+| F9 | 41296 B | 1136 B | + manyetometre kurtarması, jiroskop doyumu |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -571,13 +573,27 @@ sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
   GNSS varken de sürükleme füzyonu rüzgâr kestirimi için kullanılabilir
   (PX4 bunu yapar) — A11 referanslarını değiştireceği için ayrı karar.
 
-## F9 adayları — x-io Fusion'dan fikirler (yalnızca README; MIT)
+## F9 notları — x-io Fusion'dan fikirler (yalnızca README; MIT; kod okunmadı)
 
 - **Manyetometre reddinde kurtarma:** uzun süre (5 s'de %90+) reddedilen
   manyetometre yeniden kabul edilir. Bizde yalnızca 5σ kapısı var; yaw bir
   kez büyük kayarsa manyetometre hep reddedilip yön hiç düzelmeyebilir.
 - **Jiroskop doyumu:** ölçüm aralığının %98'i aşılınca yönelim güvenilmez
   sayılmalı; bizde doyan örnek atılıyor ama kovaryans büyütülmüyor.
+- **Uygulama — manyetometre:** 5 s kesintisiz red (GNSS konum sıfırlamasıyla
+  aynı mantık; Fusion'ın oran tabanlı tetikleyicisi yerine süre) → yaw,
+  ölçülen manyetik yöne dünya z'si etrafında döndürülür, roll/pitch, hız ve
+  konum korunur, yaw kovaryansı yeniden kurulur, `Event::HeadingReset`
+  (Uyarı). Testte 90° kaydırılan yön 5 s sonra 0.1 rad içine döndü.
+- **Uygulama — jiroskop doyumu:** sonlu ama `gyro_range_rps` (35 rad/s)
+  üstü örnek entegre edilmez; yönelimin diğer durumlarla ilişkisi kesilir,
+  varyansı her örnekte σ 0.3 rad büyütülür (eğim ≤ 0.25 rad², yaw ≤ 1 rad²:
+  `healthy()` sınırının altında, filtre sıfırlanmaz). Yönelim geçersiz olur,
+  çekirdek failsafe'e geçer; GNSS ile yeniden yakınsar (testli). Fusion
+  aynı durumda algoritmayı yeniden başlatır; biz kestirimin geri kalanını
+  koruyoruz.
+- Senaryo şeması da yeni olayı adlandırmadan derlenmedi (A7'nin joker kolsuz
+  eşlemesi): `heading_reset`.
 
 ## Bana kapalı, proje sahibine ait paketler
 

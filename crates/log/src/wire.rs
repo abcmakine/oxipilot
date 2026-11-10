@@ -638,6 +638,7 @@ impl Wire for Event {
             }
             Self::RcLost => 11u8.put(w),
             Self::RcRestored => 12u8.put(w),
+            Self::HeadingReset => 13u8.put(w),
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -674,6 +675,7 @@ impl Wire for Event {
             },
             11 => Self::RcLost,
             12 => Self::RcRestored,
+            13 => Self::HeadingReset,
             t => return Err(DecodeError::BadTag(t)),
         })
     }

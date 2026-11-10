@@ -482,3 +482,67 @@ fn sayisal_jacobian_analitik_hiz_satiriyla_ayni() {
         }
     }
 }
+
+#[test]
+fn manyetometre_surekli_reddedilirse_yon_sifirlanir() {
+    use core_math::QuatExt;
+    let mut sc = Senaryo::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    assert!(yon_hatasi(&est, &sc.truth) < 0.05);
+    // Yön 90° kayar (ör. kalkış öncesi demir yapı yanında yanlış başlatma).
+    est.nav.q = Quat::from_rotvec(Vec3::new(0.0, 0.0, 1.57))
+        .compose(est.nav.q)
+        .normalize();
+    let mut sifirlama = 0;
+    for _ in 0..4900 {
+        sifirlama += u32::from(sc.step(&mut est, Vec3::ZERO, Vec3::ZERO).heading_reset);
+    }
+    assert_eq!(sifirlama, 0, "5 s dolmadan sıfırlanmamalı");
+    assert!(
+        yon_hatasi(&est, &sc.truth) > 1.0,
+        "kapı büyük hatayı düzeltemez"
+    );
+    for _ in 0..300 {
+        sifirlama += u32::from(sc.step(&mut est, Vec3::ZERO, Vec3::ZERO).heading_reset);
+    }
+    assert_eq!(sifirlama, 1);
+    assert!(
+        yon_hatasi(&est, &sc.truth) < 0.1,
+        "yön {}",
+        yon_hatasi(&est, &sc.truth)
+    );
+    assert!(est.covariance().cholesky().is_some());
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+}
+
+#[test]
+fn jiroskop_doyumunda_yonelim_gecersiz_sonra_yeniden_yakinsar() {
+    let mut sc = Senaryo::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+    // 20 ms boyunca jiroskop ölçüm aralığının dışında (ör. sert çarpma).
+    for _ in 0..20 {
+        let t = sc.t();
+        let imu = [ImuSample {
+            t,
+            id: SensorId(0),
+            gyro_rps: Vec3::new(40.0, 0.0, 0.0),
+            accel_mps2: Vec3::new(0.0, 0.0, -G),
+            temp_c: 25.0,
+        }];
+        let _ = est.update(t, &Inputs::with_imu(&imu));
+        sc.k += 1;
+    }
+    let f = est.state(sc.t()).flags;
+    assert!(
+        !f.attitude_valid,
+        "doyumdan sonra yönelim geçerli kalmamalı"
+    );
+    assert!(est.nav.is_finite() && est.covariance().cholesky().is_some());
+    // Normal ölçümlerle yeniden yakınsar.
+    sc.run(&mut est, 10_000);
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+    assert!(yon_hatasi(&est, &sc.truth) < 0.05);
+}

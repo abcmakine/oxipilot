@@ -162,6 +162,13 @@ pub struct EstimatorConfig {
     /// Sürükleme füzyonunda ortalanmış yatay özgül kuvvetin gürültüsü
     /// (model hatası dahil, 1σ), m/s².
     pub drag_noise_mps2: f32,
+    /// Manyetometre bu süre kesintisiz reddedilirse yön ona sıfırlanır, µs.
+    pub mag_reset_after_us: i64,
+    /// Jiroskop ölçüm aralığı, rad/s (her eksen). Bunu aşan örnekte o anki
+    /// dönüş bilinmez.
+    pub gyro_range_rps: f32,
+    /// Doymuş her jiroskop örneğinde yönelim varyansına eklenen, rad (1σ).
+    pub gyro_saturation_att_sd_rad: f32,
 }
 
 impl EstimatorConfig {
@@ -190,6 +197,9 @@ impl EstimatorConfig {
             still_confirm_us: 500_000,
             drag_coeff_per_s: 0.0,
             drag_noise_mps2: 0.02,
+            mag_reset_after_us: 5_000_000,
+            gyro_range_rps: 35.0,
+            gyro_saturation_att_sd_rad: 0.3,
         }
     }
 }
@@ -205,6 +215,8 @@ impl Default for EstimatorConfig {
 pub struct Report {
     /// Filtre bu adımda ıraksadı (ve sıfırlandı).
     pub diverged: bool,
+    /// Yön bu adımda manyetometreye sıfırlandı.
+    pub heading_reset: bool,
 }
 
 /// Başlatma birikimi: durağan pencere boyunca IMU ortalaması.
@@ -321,6 +333,8 @@ pub struct Estimator {
     /// Sürükleme füzyonu için son periyottaki yatay özgül kuvvet toplamı.
     acc_xy_sum: [f32; 2],
     acc_n: u32,
+    /// Manyetometrenin kesintisiz reddedildiği ilk an.
+    mag_reject_since: Option<Timestamp>,
 }
 
 impl Estimator {
@@ -350,6 +364,7 @@ impl Estimator {
             t_pseudo: None,
             acc_xy_sum: [0.0; 2],
             acc_n: 0,
+            mag_reject_since: None,
         }
     }
 
@@ -404,7 +419,7 @@ impl Estimator {
             return rep;
         }
         if let Some(m) = mag {
-            self.fuse_mag(t, m);
+            rep.heading_reset |= self.fuse_mag(t, m);
         }
         if let Some(h) = baro {
             self.fuse_baro(t, h);
@@ -478,6 +493,7 @@ impl Estimator {
 
     fn on_imu(&mut self, s: &ImuSample) {
         if !s.is_plausible() {
+            self.on_gyro_saturation(s);
             return;
         }
         let dt_us = match self.last_imu_t {
@@ -639,12 +655,48 @@ impl Estimator {
         self.cov.symmetrize();
     }
 
-    fn fuse_mag(&mut self, t: Timestamp, m_body: Vec3) {
+    /// Jiroskop ölçüm aralığını aşan (sonlu) örnek: o anki dönüş bilinmez.
+    ///
+    /// Örnek entegre edilmez (değeri yanlış), ama yönelim belirsizliği
+    /// dürüstçe büyütülür: aksi hâlde filtre kaçırdığı dönüşü bilmeden
+    /// "geçerli" kalır. Yönelim bayrağı düşer, çekirdek failsafe'e geçer;
+    /// GNSS/sahte ölçümler yönelimi yeniden yakınsatır. (x-io Fusion aynı
+    /// durumda algoritmayı yeniden başlatır; fikir README'sinden.)
+    fn on_gyro_saturation(&mut self, s: &ImuSample) {
+        let g = s.gyro_rps;
+        let saturated = g.is_finite() && g.max_abs() >= self.cfg.gyro_range_rps;
+        if !(self.running && saturated) {
+            return;
+        }
+        // Kaçırılan dönüş eski hatadan bağımsız yeni bir hatadır: yönelimin
+        // diğer durumlarla ilişkisi kesilir, varyansı büyütülür. (Yalnızca
+        // köşegeni büyütmek f32'de koşullanmayı bozup Cholesky'yi düşürüyor.)
+        let sd = self.cfg.gyro_saturation_att_sd_rad;
+        for i in IR..IR + 3 {
+            let v = self.cov.get(i, i).unwrap_or(0.0);
+            for j in 0..N {
+                if !(IR..IR + 3).contains(&j) {
+                    let _ = self.cov.set(i, j, 0.0);
+                    let _ = self.cov.set(j, i, 0.0);
+                }
+            }
+            // Eğim σ ≤ ~29°, yaw σ ≤ 1 rad: yönelim açıkça geçersizdir ama
+            // `healthy()` sınırının (eğim varyansı toplamı < 1) altında kalınır;
+            // aksi hâlde filtre ıraksamış sayılıp sıfırdan başlardı.
+            let cap = if i == IR + 2 { 1.0 } else { 0.25 };
+            let _ = self.cov.set(i, i, (v + sd * sd).min(cap));
+        }
+        // Zaman damgası ilerler: doymuş aralık sonrasında entegre edilmez.
+        self.last_imu_t = Some(s.t);
+    }
+
+    /// Manyetometre füzyonu. Yön sıfırlandıysa `true`.
+    fn fuse_mag(&mut self, t: Timestamp, m_body: Vec3) -> bool {
         let w = self.nav.q.rotate(m_body);
         let horiz = libm::sqrtf(w.x * w.x + w.y * w.y);
         // Manyetik kutuplara yakın (yatay bileşen zayıf) yön tanımsızdır.
         if horiz < 0.1 * w.norm() || horiz <= 0.0 {
-            return;
+            return false;
         }
         let r = wrap_pi(libm::atan2f(w.y, w.x) - self.cfg.mag_declination_rad);
         let mut h = [0.0; N];
@@ -654,7 +706,29 @@ impl Estimator {
         if self.fuse_scalar(&h, r, sd * sd, &mut dx) {
             self.apply(&dx);
             self.t_mag = Some(t);
+            self.mag_reject_since = None;
+            return false;
         }
+        // Kesintisiz red: yön büyük kaymış olabilir ve kapı onu hiç
+        // düzeltmez. Süre dolunca yön ölçülen manyetik yöne sıfırlanır
+        // (GNSS konum sıfırlamasıyla aynı mantık; x-io Fusion'ın manyetik
+        // kurtarma fikri). Roll/pitch korunur, yalnızca dünya z'si etrafında
+        // döndürülür; hız ve konum dünya vektörleridir, değişmez.
+        let since = *self.mag_reject_since.get_or_insert(t);
+        if t < since || t.duration_since(since).as_micros() < self.cfg.mag_reset_after_us {
+            return false;
+        }
+        self.nav.q = Quat::from_rotvec(Vec3::new(0.0, 0.0, -r))
+            .compose(self.nav.q)
+            .normalize();
+        for j in 0..N {
+            let _ = self.cov.set(IR + 2, j, 0.0);
+            let _ = self.cov.set(j, IR + 2, 0.0);
+        }
+        let _ = self.cov.set(IR + 2, IR + 2, sd * sd);
+        self.t_mag = Some(t);
+        self.mag_reject_since = None;
+        true
     }
 
     fn fuse_baro(&mut self, t: Timestamp, alt_m: f32) {

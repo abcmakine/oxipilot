@@ -42,7 +42,7 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log şeması sürümü. Kodlamada geriye uyumsuz her değişiklikte artırılır.
-pub const SCHEMA_VERSION: u16 = 3;
+pub const SCHEMA_VERSION: u16 = 4;
 
 /// Başlık kaydının ilk dört baytı.
 pub const MAGIC: [u8; 4] = *b"OXIL";

@@ -91,6 +91,9 @@ pub enum Event {
         /// Ne kadar geri gitti, mikrosaniye (u32 sınırında doyurulur).
         by_us: u32,
     },
+    /// Kestirimci yönü (yaw) manyetometreye sıfırladı: manyetometre uzun
+    /// süre kesintisiz reddedildi (yön büyük kaymış veya manyetik bozulma).
+    HeadingReset,
     /// RC bağlantısı kesildi.
     RcLost,
     /// RC bağlantısı geri geldi.
@@ -107,7 +110,8 @@ impl Event {
             | Self::CommandRejected { .. }
             | Self::SensorRejected { .. }
             | Self::ParamRejected { .. }
-            | Self::ActuatorSaturated => Severity::Warning,
+            | Self::ActuatorSaturated
+            | Self::HeadingReset => Severity::Warning,
             Self::SensorTimeout { .. }
             | Self::GeofenceBreach { .. }
             | Self::EstimatorDiverged

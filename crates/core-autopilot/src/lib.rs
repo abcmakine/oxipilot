@@ -316,8 +316,12 @@ impl Autopilot {
         //    ölçümü yalnızca yerde yapılır (hover da IMU'ya durağan görünür).
         self.estimator
             .set_ground_hint(!self.mode.allows_armed() || self.landed);
-        if self.estimator.update(t, input).diverged {
+        let rep = self.estimator.update(t, input);
+        if rep.diverged {
             out.events.push(t, Event::EstimatorDiverged);
+        }
+        if rep.heading_reset {
+            out.events.push(t, Event::HeadingReset);
         }
         out.state = self.estimator.state(t);
 
