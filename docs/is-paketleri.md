@@ -39,6 +39,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F2 | AltHold + genel iniş/kalkış tespiti + otomatik disarm | **bitti** | AltHold (çubuk ortada irtifa tutma, dışında 2.5/1.5 m/s hız), Stabilize/AltHold/failsafe ortak iniş tespiti, yerde moment kesme, rölantide 5 s sonra disarm; 3 yeni SITL testi |
 | F3 | Dış simülatör köprüsü (`oxi-simlink`) + JSBSim | **bitti** (Gazebo bekliyor) | Lockstep UDP protokolü (Apache), `sim-runner --external` + yerleşik AltHold profili, referans adaptör (CI), JSBSim quad modeli + Python adaptörü; JSBSim'de tam profil uçuldu, log replay'de tolerans 0; `jsbsim` CI kapısı |
 | F4 | Model hatası ve esinti dayanıklılığı (SITL) | **bitti** | Sim'e tohumlu Gauss-Markov esinti (`SimConfig.gust`) ve motor başına itki çarpanı (`QuadParams.thrust_scale`); bozuk araç, sert esinti, zayıf motor ve RC kaybı testleri; çekirdek nominal aracı bilir |
+| F5 | PositionHold + konumda failsafe inişi | **bitti** | Konum P → yatay hız PI → ivme → eğim kaskadı, çubukla 5 m/s hız, GNSS kaybında AltHold'a düşüş, RC kaybında olduğu yere iniş; 4 SITL testi; JSBSim profili PositionHold'a geçti |
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
@@ -51,6 +52,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | A11 | 27820 B | 1136 B | + InEKF + `core-math` + `libm` (text 23964 + rodata 1696); firmware girdisi `black_box`'a alındı, aksi hâlde kestirimci ölü kod sayılıp ölçülmüyordu. Kestirimci `Autopilot` içinde yığında (~1.2 KB) |
 | F1 | 36584 B | 1136 B | + araç, tahsis, INDI/dikey hız kontrolcüleri, Butterworth filtreleri |
 | F2 | 37640 B | 1136 B | + AltHold, iniş/kalkış tespiti |
+| F5 | 39256 B | 1136 B | + PositionHold (yatay hız PI, ivmeden eğim) |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -431,6 +433,36 @@ ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
   sürüklemesi), titreşim ve sensör gecikmesi modellenmiyor. Model hatası
   yalnızca kendi SITL'imizde denendi; JSBSim adaptörüne `--thrust-scale` /
   `--drag` bayrakları eklemek olası sonraki adım.
+
+## F5 notları
+
+- **Kaskad:** konum hatası × 1.0 1/s (hız hedefi ±3 m/s) → yatay hız PI
+  (kp 2.0, ki 0.6, ivme ≤ 5 m/s²) → ivme yaw çerçevesine çevrilip eğime
+  (`core-control::tilt_from_accel`, ≤ 25°) → mevcut INDI. Eğim sınırına
+  dayanılınca hız integratörü büyümez. Dikey eksen AltHold'la aynı.
+- **Çubuklar:** roll/pitch ölü bölge dışında aracın yaw yönüne göre hız
+  komutlar (tam çubuk 5 m/s) ve konum hedefi aracı izler; bırakınca durur,
+  yeni noktayı tutar.
+- **Geçişler:** seçim arm + RC + `supports_position_control` ister
+  (`MissingSensorForMode`). Uçuşta yatay konum kestirimi düşerse AltHold'a
+  (dikey de yoksa failsafe). RC kaybında `SafetyOverride` konum kestirimi
+  varsa **olduğu yere** iner (önceden rüzgârla sürükleniyordu).
+- **SITL** (gerçek duruma karşı; sürükleme 0.5 N/(m/s), 8 m/s rüzgâr + σ3
+  esinti): PositionHold 20 s en büyük yatay sapma **0.92 m**; aynı koşulda
+  AltHold **137 m** sürüklendi. Tam ileri çubukta 5 ± 0.8 m/s, bırakınca
+  < 0.3 m/s ve 0.5 m içinde tutma. RC kaybında iniş noktası kayıp
+  noktasından 0.06 m, yere değiş 0.74 m/s. Uçuşta GNSS kesilince ~1.2 s'de
+  AltHold'a geçiş, irtifa korunur.
+- **JSBSim:** dış simülatör profili artık PositionHold uçar ve yatay sapmayı
+  ölçer (ölçüt < 1 m): irtifa sapması 0.054 m, yatay 0.18 m, eğim 1.3°.
+  Kapı, otopilot "bekleniyor" yazana kadar adaptörü başlatmaz; otopilot ilk
+  çerçeveyi 60 s bekler (Windows'ta yeni .exe'nin ilk açılışı gecikebiliyor).
+- **Bulunan kısıt (sıradaki paket adayı):** GNSS yokken InEKF yönelimi hiç
+  "geçerli" saymıyor (`attitude_valid` hiç kalkmıyor): hız/konum ölçümü
+  olmadan roll/pitch belirsizliği küçülmüyor. Sonuç: GNSS'siz (kapalı alan)
+  arm ve Stabilize imkânsız. Çözüm adayı: başka hız/konum kaynağı yokken
+  düşük güvenli sıfır hız/sabit konum sahte ölçümü (yerde ve durağanken);
+  kestirimci paketi olarak ele alınmalı.
 
 ## Bana kapalı, proje sahibine ait paketler
 

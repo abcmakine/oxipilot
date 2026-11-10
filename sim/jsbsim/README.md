@@ -22,8 +22,8 @@ aynıdır: `sim-runner --external`.
 
 Ya da tek komutla, CI'daki gibi: `bash tools/ci/kapilar.sh jsbsim`.
 
-Profil: yerde 5 s → arm → AltHold'da 5 m'ye tırman → 15 s tut → in → disarm.
-`--expect-hover` ölçütleri: hedef irtifanın %80'i, tutma sapması < 0.5 m,
+Profil: yerde 5 s → arm → PositionHold'da 5 m'ye tırman → 15 s tut → in → disarm.
+`--expect-hover` ölçütleri: hedef irtifanın %80'i, tutma sapması < 0.5 m, yatay < 1 m,
 eğim < 5°, yere değiş < 2 m/s, sonunda disarm.
 
 ## Lisans

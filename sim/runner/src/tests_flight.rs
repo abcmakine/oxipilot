@@ -409,3 +409,151 @@ fn esinti_deterministiktir() {
         assert_eq!(ra.truth, rb.truth);
     }
 }
+
+// ------------------------------------------------- PositionHold (F5)
+
+/// Gerçek yatay konum `[kuzey, doğu]`, m.
+fn yatay(b: &BodyState) -> [f32; 2] {
+    [b.pos_ned_m.x, b.pos_ned_m.y]
+}
+
+fn uzaklik(a: [f32; 2], b: [f32; 2]) -> f32 {
+    libm::sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]))
+}
+
+/// AltHold'da kalkıp PositionHold'a geçer.
+fn poshold_kalk(s: &mut Sim, irtifa_m: f32) {
+    althold_kalk(s, irtifa_m);
+    kos(s, 1.0, |_| {});
+    s.send_command(Command::SetMode(FlightMode::PositionHold));
+    kos(s, 0.1, |_| {});
+    assert_eq!(
+        s.autopilot().mode(),
+        FlightMode::PositionHold,
+        "PositionHold seçilemedi"
+    );
+}
+
+/// `sure_s` boyunca (ilk `oturma_s` hariç) referans noktasından en büyük
+/// yatay sapma.
+fn yatay_sapma(s: &mut Sim, oturma_s: f32, sure_s: f32) -> f32 {
+    kos(s, oturma_s, |_| {});
+    let ref_ = yatay(s.truth());
+    let mut en: f32 = 0.0;
+    kos(s, sure_s, |r| en = en.max(uzaklik(yatay(&r.truth), ref_)));
+    en
+}
+
+#[test]
+fn poshold_sert_ruzgarda_konumu_tutar_althold_suruklenir() {
+    let ruzgar = V3::new(8.0, 2.0, 0.0);
+    let mut s = sim_ile(31, surukleyen_arac(), ruzgar, SERT_ESINTI);
+    poshold_kalk(&mut s, 5.0);
+    let sapma = yatay_sapma(&mut s, 5.0, 20.0);
+    assert!(sapma < 1.5, "PositionHold yatay sapma {sapma:.2} m");
+    // 8 m/s rüzgâr × 0.5 N/(m/s) ≈ 4 N: tutmak için kalıcı ~11.5° eğim
+    // gerekir, esintide daha fazlası. Ölçüt PositionHold'un eğim sınırı.
+    assert!(egim_deg(s.truth()) < 25.0, "eğim {}", egim_deg(s.truth()));
+
+    // Aynı koşullarda AltHold: rüzgârla sürüklenir (karşılaştırma).
+    let mut a = sim_ile(31, surukleyen_arac(), ruzgar, SERT_ESINTI);
+    althold_kalk(&mut a, 5.0);
+    let surukleme = yatay_sapma(&mut a, 5.0, 20.0);
+    assert!(
+        surukleme > 5.0 * sapma,
+        "AltHold {surukleme:.2} m, PositionHold {sapma:.2} m"
+    );
+}
+
+#[test]
+fn poshold_cubukla_ilerler_ve_birakinca_durur() {
+    let mut s = sim_ile(
+        32,
+        sim_vehicles::QuadParams::quad_x_2kg(),
+        V3::ZERO,
+        GustConfig::default(),
+    );
+    poshold_kalk(&mut s, 5.0);
+    kos(&mut s, 3.0, |_| {});
+    let yaw = yaw_deg(s.truth()).to_radians();
+    // Tam ileri çubuk: aracın baktığı yönde 5 m/s.
+    s.set_rc(Some([ORTA, 2000, ORTA, ORTA]));
+    kos(&mut s, 5.0, |_| {});
+    let v = s.truth().vel_ned_mps;
+    let ileri = v.x * libm::cosf(yaw) + v.y * libm::sinf(yaw);
+    assert!(
+        (ileri - 5.0).abs() < 0.8,
+        "ileri hız {ileri:.2} m/s ({v:?})"
+    );
+    // Bırakınca durur ve yeni noktayı tutar.
+    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
+    kos(&mut s, 5.0, |_| {});
+    let v = s.truth().vel_ned_mps;
+    assert!(libm::sqrtf(v.x * v.x + v.y * v.y) < 0.3, "{v:?}");
+    let sapma = yatay_sapma(&mut s, 0.0, 5.0);
+    assert!(sapma < 0.5, "durduktan sonra sapma {sapma:.2} m");
+    assert!(
+        s.truth().altitude_m() > 4.0,
+        "irtifa {}",
+        s.truth().altitude_m()
+    );
+}
+
+#[test]
+fn poshold_rc_kaybinda_ruzgarda_yerinde_iner() {
+    let mut s = sim_ile(33, surukleyen_arac(), V3::new(8.0, 0.0, 0.0), SERT_ESINTI);
+    poshold_kalk(&mut s, 5.0);
+    kos(&mut s, 5.0, |_| {});
+    let kayip_noktasi = yatay(s.truth());
+    s.set_rc(None);
+    let mut carpma = None;
+    let mut inis_noktasi = [0.0; 2];
+    kos(&mut s, 30.0, |r| {
+        if let Some(v) = r.impact_speed_mps
+            && carpma.is_none()
+        {
+            carpma = Some(v);
+            inis_noktasi = yatay(&r.truth);
+        }
+    });
+    let v = carpma.expect("yere inmedi");
+    assert!(v < 2.0, "çarpma hızı {v:.2} m/s");
+    let d = uzaklik(inis_noktasi, kayip_noktasi);
+    assert!(d < 2.0, "iniş noktası kayıp noktasından {d:.2} m uzakta");
+    assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn ucusta_gnss_kaybinda_althold_a_duser_ve_poshold_reddedilir() {
+    let mut s = sim(34);
+    poshold_kalk(&mut s, 5.0);
+    kos(&mut s, 3.0, |_| {});
+    s.sensors_mut().gnss.cfg.common.enabled = false;
+    // Yatay konum kestirimi bayrağı düşünce AltHold'a geçilir.
+    let mut gecis = None;
+    kos(&mut s, 30.0, |r| {
+        if gecis.is_none() && r.outputs.mode == FlightMode::AltHold {
+            gecis = Some(r.t_us);
+        }
+    });
+    let gecis = gecis.expect("GNSS kaybında AltHold'a geçilmedi");
+    // GNSS zaman aşımı + kovaryans büyümesi: birkaç saniye içinde.
+    assert!(gecis > 0);
+    assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
+    assert!(
+        s.truth().altitude_m() > 3.0,
+        "irtifa {}",
+        s.truth().altitude_m()
+    );
+    s.send_command(Command::SetMode(FlightMode::PositionHold));
+    let mut red = false;
+    kos(&mut s, 0.1, |r| {
+        red |= r.outputs.events.iter().any(|(_, e)| {
+            e == Event::CommandRejected {
+                reason: core_types::RejectReason::MissingSensorForMode,
+            }
+        });
+    });
+    assert!(red, "MissingSensorForMode reddi yok");
+    assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
+}

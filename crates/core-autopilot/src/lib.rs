@@ -47,8 +47,8 @@
 
 use core_allocation::allocate_quad_x;
 use core_control::{
-    AttitudeController, AttitudeGains, AttitudeSetpoint, ClimbRateController, attitude_from_euler,
-    tilt_compensate,
+    AttitudeController, AttitudeGains, AttitudeSetpoint, ClimbRateController,
+    HorizontalVelocityController, attitude_from_euler, tilt_compensate, tilt_from_accel,
 };
 use core_estimator::{Estimator, EstimatorConfig};
 use core_math::QuatExt;
@@ -97,6 +97,14 @@ const ALT_P: f32 = 1.5;
 /// AltHold: irtifa tutarken dikey hız hedefi sınırı, m/s.
 const ALT_HOLD_MAX_MPS: f32 = 1.0;
 const GRAVITY_MPS2: f32 = 9.806_65;
+/// PositionHold: konum hatası → yatay hız kazancı, 1/s.
+const POS_P: f32 = 1.0;
+/// PositionHold: konum tutarken yatay hız hedefi sınırı, m/s.
+const POS_HOLD_MAX_MPS: f32 = 3.0;
+/// PositionHold: tam çubukta yatay hız, m/s.
+const POS_MAX_SPEED_MPS: f32 = 5.0;
+/// PositionHold: en büyük eğim, rad (25°).
+const POS_MAX_TILT_RAD: f32 = 0.436;
 
 /// Otopilot örneğinin başlangıç yapılandırması.
 ///
@@ -162,6 +170,11 @@ pub struct Autopilot {
     estimator: Estimator,
     att_ctrl: AttitudeController,
     climb_ctrl: ClimbRateController,
+    vel_ctrl: HorizontalVelocityController,
+    /// PositionHold yatay konum hedefi, yerel NED `[kuzey, doğu]`, m.
+    pos_sp_ne: [f32; 2],
+    /// Önceki adımda konum kontrolü eğim sınırına dayandı mı (windup).
+    tilt_sat: bool,
     motors: MotorModel,
     last_actuators: ActuatorSet,
     last_sat: SaturationFlags,
@@ -206,6 +219,9 @@ impl Autopilot {
             landing_since: None,
             idle_since: None,
             alt_sp: 0.0,
+            vel_ctrl: HorizontalVelocityController::multirotor_default(),
+            pos_sp_ne: [0.0; 2],
+            tilt_sat: false,
             config,
         }
     }
@@ -328,13 +344,28 @@ impl Autopilot {
         if self.att_was_valid && !att_ok && is_operator_mode(self.mode) {
             self.enter_failsafe(t, events);
         }
-        if self.mode == FlightMode::AltHold && !self.estimator.state(t).flags.vertical_valid {
+        let flags = self.estimator.state(t).flags;
+        if self.mode == FlightMode::PositionHold && !flags.supports_position_control() {
+            // Yatay konum gitti: dikey hâlâ varsa irtifa tutmaya düşülür
+            // (operatör yatayı çubukla sürer), yoksa failsafe.
+            if flags.vertical_valid {
+                self.alt_sp = self.estimator.state(t).altitude_m();
+                self.set_mode(t, FlightMode::AltHold, events);
+            } else {
+                self.enter_failsafe(t, events);
+            }
+        }
+        if self.mode == FlightMode::AltHold && !flags.vertical_valid {
             self.enter_failsafe(t, events);
         }
         self.att_was_valid = att_ok;
     }
 
     fn enter_failsafe(&mut self, t: Timestamp, events: &mut EventQueue) {
+        // Konum kestirimi varsa olduğu yere iner (rüzgârda sürüklenmez).
+        let st = self.estimator.state(t);
+        self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
+        self.vel_ctrl.reset();
         self.climb_ctrl.reset();
         self.landing_since = None;
         self.idle_since = None;
@@ -357,8 +388,12 @@ impl Autopilot {
         let hover = mass * GRAVITY_MPS2;
         let climb = st.climb_rate_mps();
         let (collective, torque, control_mode) = match self.mode {
-            FlightMode::Stabilize | FlightMode::AltHold => {
-                let sp = self.stick_attitude_setpoint(dt);
+            FlightMode::Stabilize | FlightMode::AltHold | FlightMode::PositionHold => {
+                let sp = if self.mode == FlightMode::PositionHold {
+                    self.position_attitude_setpoint(&st, dt, true)
+                } else {
+                    self.stick_attitude_setpoint(dt)
+                };
                 let (collective, mode, wants_up, wants_down) = if self.mode == FlightMode::Stabilize
                 {
                     let thr = self.stick(RC_THROTTLE).map_or(0.0, |v| 0.5 * (v + 1.0));
@@ -377,7 +412,12 @@ impl Autopilot {
                     let v_sp = self.althold_climb_setpoint(st.altitude_m());
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
                     let c = tilt_compensate(mass * (GRAVITY_MPS2 + a), st.att);
-                    (c, ControlMode::VelocityControl, v_sp > 0.3, v_sp < -0.3)
+                    let m = if self.mode == FlightMode::PositionHold {
+                        ControlMode::PositionControl
+                    } else {
+                        ControlMode::VelocityControl
+                    };
+                    (c, m, v_sp > 0.3, v_sp < -0.3)
                 };
                 self.update_landed(t, climb, wants_up, wants_down);
                 let low = collective < 0.6 * hover;
@@ -387,8 +427,10 @@ impl Autopilot {
                     // yön. AltHold'da kalkış isteği yoksa motorlar rölantide.
                     self.hold_idle(st.gyro_rps, torque_est, st.att);
                     self.climb_ctrl.reset();
+                    self.vel_ctrl.reset();
                     self.alt_sp = st.altitude_m();
-                    let c = if self.mode == FlightMode::AltHold {
+                    self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
+                    let c = if self.mode != FlightMode::Stabilize {
                         0.0
                     } else {
                         collective
@@ -409,9 +451,13 @@ impl Autopilot {
                     self.update_idle_disarm(t, true, FAILSAFE_DISARM_AFTER, &mut out.events);
                     (0.0, Vec3::ZERO, ControlMode::VelocityControl)
                 } else if st.flags.supports_attitude_control() && st.flags.vertical_valid {
-                    let sp = AttitudeSetpoint {
-                        att: attitude_from_euler(0.0, 0.0, self.yaw_sp),
-                        yaw_rate_ff_rps: 0.0,
+                    let sp = if st.flags.supports_position_control() {
+                        self.position_attitude_setpoint(&st, dt, false)
+                    } else {
+                        AttitudeSetpoint {
+                            att: attitude_from_euler(0.0, 0.0, self.yaw_sp),
+                            yaw_rate_ff_rps: 0.0,
+                        }
                     };
                     let tq = self
                         .att_ctrl
@@ -477,6 +523,64 @@ impl Autopilot {
         let pitch = -self.stick(RC_PITCH).unwrap_or(0.0) * MAX_TILT_RAD;
         let yaw_rate = self.stick(RC_YAW).unwrap_or(0.0) * MAX_YAW_RATE_RPS;
         self.yaw_sp = wrap_pi(self.yaw_sp + yaw_rate * dt);
+        AttitudeSetpoint {
+            att: attitude_from_euler(roll, pitch, self.yaw_sp),
+            yaw_rate_ff_rps: yaw_rate,
+        }
+    }
+
+    /// PositionHold yönelim hedefi: konum → hız → ivme → eğim.
+    ///
+    /// `sticks` ise roll/pitch çubukları ölü bölge dışındayken yaw
+    /// çerçevesinde hız komutlar (ileri/sağ, en çok `POS_MAX_SPEED_MPS`) ve
+    /// konum hedefi mevcut konumu izler; çubuk bırakılınca araç durup orayı
+    /// tutar. `sticks == false` (failsafe) yalnızca hedefi tutar.
+    fn position_attitude_setpoint(
+        &mut self,
+        st: &core_types::State,
+        dt: f32,
+        sticks: bool,
+    ) -> AttitudeSetpoint {
+        let yaw_rate = if sticks {
+            self.stick(RC_YAW).unwrap_or(0.0) * MAX_YAW_RATE_RPS
+        } else {
+            0.0
+        };
+        self.yaw_sp = wrap_pi(self.yaw_sp + yaw_rate * dt);
+        let pos = [st.pos_ned_m.x, st.pos_ned_m.y];
+        let vel = [st.vel_ned_mps.x, st.vel_ned_mps.y];
+        let (sr, sp) = if sticks {
+            (
+                self.stick(RC_ROLL).unwrap_or(0.0),
+                self.stick(RC_PITCH).unwrap_or(0.0),
+            )
+        } else {
+            (0.0, 0.0)
+        };
+        let yaw = st.att.to_euler().z;
+        let v_sp = if sr.abs() > ALT_DEADBAND || sp.abs() > ALT_DEADBAND {
+            self.pos_sp_ne = pos;
+            // Çubuk: ileri = pitch çubuğu yukarı, sağ = roll çubuğu sağa.
+            let (fwd, right) = (sp * POS_MAX_SPEED_MPS, sr * POS_MAX_SPEED_MPS);
+            let (s, c) = (libm::sinf(yaw), libm::cosf(yaw));
+            [c * fwd - s * right, s * fwd + c * right]
+        } else {
+            let v = [
+                POS_P * (self.pos_sp_ne[0] - pos[0]),
+                POS_P * (self.pos_sp_ne[1] - pos[1]),
+            ];
+            let n = libm::sqrtf(v[0] * v[0] + v[1] * v[1]);
+            if n > POS_HOLD_MAX_MPS && n.is_finite() {
+                [v[0] * POS_HOLD_MAX_MPS / n, v[1] * POS_HOLD_MAX_MPS / n]
+            } else if n.is_finite() {
+                v
+            } else {
+                [0.0; 2]
+            }
+        };
+        let a = self.vel_ctrl.update(v_sp, vel, dt, self.tilt_sat);
+        let (roll, pitch, sat) = tilt_from_accel(a, yaw, GRAVITY_MPS2, POS_MAX_TILT_RAD);
+        self.tilt_sat = sat;
         AttitudeSetpoint {
             att: attitude_from_euler(roll, pitch, self.yaw_sp),
             yaw_rate_ff_rps: yaw_rate,
@@ -651,6 +755,28 @@ impl Autopilot {
                     self.set_mode(t, FlightMode::Stabilize, events);
                 }
             },
+            Command::SetMode(FlightMode::PositionHold) => {
+                let flags = self.estimator.state(t).flags;
+                if !self.attitude_ok(t) {
+                    reject(events, RejectReason::EstimatorNotReady);
+                } else if !self.mode.allows_armed() {
+                    reject(events, RejectReason::NotArmed);
+                } else if self.mode == FlightMode::PositionHold {
+                    reject(events, RejectReason::AlreadyInState);
+                } else if !self.rc_ok(t) {
+                    reject(events, RejectReason::RcMissing);
+                } else if !flags.supports_position_control() {
+                    reject(events, RejectReason::MissingSensorForMode);
+                } else {
+                    let st = self.estimator.state(t);
+                    self.yaw_sp = st.att.to_euler().z;
+                    self.alt_sp = st.altitude_m();
+                    self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
+                    self.climb_ctrl.reset();
+                    self.vel_ctrl.reset();
+                    self.set_mode(t, FlightMode::PositionHold, events);
+                }
+            }
             Command::SetMode(FlightMode::AltHold) => {
                 if !self.attitude_ok(t) {
                     reject(events, RejectReason::EstimatorNotReady);
@@ -730,7 +856,10 @@ impl Autopilot {
 
 /// Operatörün RC ile sürdüğü mod mu (RC/kestirim kaybında failsafe'e düşer).
 fn is_operator_mode(m: FlightMode) -> bool {
-    matches!(m, FlightMode::Stabilize | FlightMode::AltHold)
+    matches!(
+        m,
+        FlightMode::Stabilize | FlightMode::AltHold | FlightMode::PositionHold
+    )
 }
 
 /// Aracı durduran komut mu. Bu komutların kabul yolu hiçbir koşulda

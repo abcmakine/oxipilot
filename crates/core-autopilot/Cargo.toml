@@ -19,3 +19,4 @@ core-allocation.workspace = true
 core-control.workspace = true
 core-math.workspace = true
 core-vehicle.workspace = true
+libm.workspace = true

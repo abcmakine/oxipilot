@@ -6,7 +6,7 @@
 //! [`ActuatorFrame`] döner. Zaman simülatörden gelir; lockstep'tir.
 //!
 //! Dış simülatörlerde RC yoktur. RC çubuklarını ve komutları yerleşik bir
-//! **uçuş profili** üretir ([`HoverProfile`]): yerde bekle → arm → AltHold'da
+//! **uçuş profili** üretir ([`HoverProfile`]): yerde bekle → arm → PositionHold'da
 //! hedef irtifaya tırman → tut → in → disarm. Profil, çekirdeğin kestirimine
 //! göre ilerler (gerçek pilot gibi); doğrulama ise simülatörün gönderdiği
 //! gerçek durumla (truth) yapılır.
@@ -22,7 +22,7 @@ use core_types::{
 };
 use oxi_simlink::{ACTUATOR_FRAME_LEN, ActuatorFrame, SensorFrame, flag};
 
-/// Yerleşik uçuş profili: AltHold'da kalkış, tutma, iniş.
+/// Yerleşik uçuş profili: PositionHold'da kalkış, konum tutma, iniş.
 #[derive(Clone, Copy, Debug)]
 pub struct HoverProfile {
     /// Arm öncesi yerde bekleme (kestirim yakınsaması), s.
@@ -64,13 +64,15 @@ pub struct ExternalSummary {
     pub first_reject: Option<(usize, oxi_simlink::Error)>,
     /// Arm olundu mu.
     pub armed: bool,
-    /// AltHold'a geçildi mi.
-    pub althold: bool,
+    /// PositionHold'a geçildi mi.
+    pub poshold: bool,
     /// En yüksek gerçek irtifa, m.
     pub max_alt_m: f32,
     /// Tutma fazında (ilk 3 s'lik oturma hariç) gerçek irtifanın en büyük
     /// sapması, m.
     pub hold_dev_m: f32,
+    /// Tutma fazında (ilk 3 s hariç) gerçek yatay konumun en büyük sapması, m.
+    pub hold_horiz_m: f32,
     /// Tutma fazında en büyük gerçek eğim, derece.
     pub hold_tilt_deg: f32,
     /// İnişte yere değme hızı (gerçek), m/s.
@@ -89,8 +91,8 @@ impl ExternalSummary {
         if !self.armed {
             f.push("arm olunamadı".into());
         }
-        if !self.althold {
-            f.push("AltHold'a geçilemedi".into());
+        if !self.poshold {
+            f.push("PositionHold'a geçilemedi".into());
         }
         if self.max_alt_m < 0.8 * p.target_alt_m {
             f.push(format!(
@@ -100,6 +102,9 @@ impl ExternalSummary {
         }
         if self.hold_dev_m > 0.5 {
             f.push(format!("tutma sapması {:.2} m > 0.5 m", self.hold_dev_m));
+        }
+        if self.hold_horiz_m > 1.0 {
+            f.push(format!("yatay sapma {:.2} m > 1.0 m", self.hold_horiz_m));
         }
         if self.hold_tilt_deg > 5.0 {
             f.push(format!("tutmada eğim {:.1}° > 5°", self.hold_tilt_deg));
@@ -124,6 +129,7 @@ struct ProfileState {
     phase: Phase,
     phase_t_us: u64,
     hold_ref: f32,
+    hold_ref_ne: [f32; 2],
     next_rc_us: u64,
 }
 
@@ -150,7 +156,7 @@ impl ProfileState {
                 go(&mut self.phase, Phase::Arming, &mut self.phase_t_us);
             }
             Phase::Arming if mode == FlightMode::Stabilize && since >= s(0.3) => {
-                cmds.push(Command::SetMode(FlightMode::AltHold));
+                cmds.push(Command::SetMode(FlightMode::PositionHold));
                 go(&mut self.phase, Phase::Climb, &mut self.phase_t_us);
             }
             Phase::Arming if since >= s(2.0) => {
@@ -200,7 +206,9 @@ pub fn run_external(
     idle_timeout: StdDuration,
 ) -> io::Result<ExternalSummary> {
     let sock = UdpSocket::bind(bind)?;
-    sock.set_read_timeout(Some(idle_timeout))?;
+    // İlk çerçeve için daha uzun beklenir: adaptör (JSBSim yükleme, Windows'ta
+    // yeni .exe'nin ilk açılış taraması) geç başlayabilir.
+    sock.set_read_timeout(Some(idle_timeout.max(StdDuration::from_secs(60))))?;
     let mut ap = Autopilot::new(Config::sitl());
     let mut log = log;
     if let Some(w) = &mut log {
@@ -218,6 +226,7 @@ pub fn run_external(
         phase: Phase::Ground,
         phase_t_us: 0,
         hold_ref: f32::NAN,
+        hold_ref_ne: [0.0; 2],
         next_rc_us: 0,
     };
     let mut sum = ExternalSummary::default();
@@ -261,6 +270,9 @@ pub fn run_external(
             continue;
         }
         last_t = Some(f.t_us);
+        if sum.frames == 0 {
+            sock.set_read_timeout(Some(idle_timeout))?;
+        }
         sum.frames += 1;
 
         let (rc, cmds) = prof.inputs(f.t_us, last.as_ref());
@@ -292,7 +304,7 @@ pub fn run_external(
 
         // Özet: gerçek duruma göre.
         sum.armed |= out.mode.allows_armed();
-        sum.althold |= out.mode == FlightMode::AltHold;
+        sum.poshold |= out.mode == FlightMode::PositionHold;
         sum.final_mode = out.mode;
         if f.has(flag::TRUTH) {
             let alt = -f.truth_pos_ned_m[2];
@@ -305,11 +317,15 @@ pub fn run_external(
             // istenen aşım değil, tutma hatasıdır.
             let settled = f.t_us.saturating_sub(prof.phase_t_us) >= 3_000_000;
             if prof.phase == Phase::Hold && settled {
+                let ne = [f.truth_pos_ned_m[0], f.truth_pos_ned_m[1]];
                 if prof.hold_ref.is_nan() {
                     prof.hold_ref = alt;
+                    prof.hold_ref_ne = ne;
                 }
                 sum.hold_dev_m = sum.hold_dev_m.max((alt - prof.hold_ref).abs());
                 sum.hold_tilt_deg = sum.hold_tilt_deg.max(tilt_deg(f.truth_att));
+                let (dn, de) = (ne[0] - prof.hold_ref_ne[0], ne[1] - prof.hold_ref_ne[1]);
+                sum.hold_horiz_m = sum.hold_horiz_m.max((dn * dn + de * de).sqrt());
             }
             if airborne && sum.touchdown_mps.is_none() && alt < 0.05 {
                 sum.touchdown_mps = Some(f.truth_vel_ned_mps[2].max(0.0));

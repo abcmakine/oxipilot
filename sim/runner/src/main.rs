@@ -9,7 +9,7 @@
 //!
 //! `--external` dış simülatör adaptörünü (`oxi-simlink`, ör. JSBSim) `ADRES`
 //! (ör. `127.0.0.1:9002`) üzerinde bekler ve yerleşik profili uçar: arm →
-//! AltHold'da 5 m → 15 s tut → in → disarm. `--expect-hover` ölçütler
+//! PositionHold'da 5 m → 15 s tut → in → disarm. `--expect-hover` ölçütler
 //! tutmazsa çıkış kodu 1 verir (CI kapısı).
 //!
 //! Bayraklarla tek bir serbest koşu yapılır. `--scenario` TOML senaryo
@@ -124,9 +124,12 @@ fn run_external(addr: std::net::SocketAddr, log: Option<&Path>, expect: bool) ->
             s.rejected, s.first_reject
         );
     }
-    println!("arm / AltHold      : {} / {}", s.armed, s.althold);
+    println!("arm / PositionHold : {} / {}", s.armed, s.poshold);
     println!("en yüksek irtifa   : {:.2} m", s.max_alt_m);
-    println!("tutma sapması      : {:.3} m", s.hold_dev_m);
+    println!(
+        "tutma sapması      : {:.3} m (yatay {:.3} m)",
+        s.hold_dev_m, s.hold_horiz_m
+    );
     println!("tutmada en büyük eğim: {:.2}°", s.hold_tilt_deg);
     match s.touchdown_mps {
         Some(v) => println!("yere değiş         : {v:.2} m/s"),

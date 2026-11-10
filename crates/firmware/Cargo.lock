@@ -35,6 +35,7 @@ dependencies = [
  "core-math",
  "core-types",
  "core-vehicle",
+ "libm",
 ]
 
 [[package]]
@@ -43,6 +44,7 @@ version = "0.0.1"
 dependencies = [
  "core-math",
  "core-types",
+ "libm",
 ]
 
 [[package]]

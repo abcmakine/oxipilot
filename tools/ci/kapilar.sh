@@ -242,11 +242,21 @@ kapi_jsbsim() {
     }
     local ext="" port="${JSBSIM_PORT:-9002}" log=target/jsbsim.oxl
     [[ -x target/release/sim-runner.exe ]] && ext=.exe
-    "target/release/sim-runner$ext" --external "127.0.0.1:$port" --expect-hover --log "$log" &
+    local cikti=target/jsbsim_otopilot.txt
+    "target/release/sim-runner$ext" --external "127.0.0.1:$port" --expect-hover --log "$log" \
+        >"$cikti" 2>&1 &
     local pid=$!
+    # Otopilot soketi açıp hazır olduğunu yazana kadar adaptör başlatılmaz
+    # (yeni derlenen .exe Windows'ta ilk açılışta geç başlayabilir).
+    local i
+    for i in $(seq 1 300); do
+        grep -q "bekleniyor" "$cikti" 2>/dev/null && break
+        sleep 0.1
+    done
     "$py" sim/jsbsim/oxi_jsbsim.py --server "127.0.0.1:$port" --duration 40 >/dev/null ||
         hata "jsbsim: adaptör hata verdi"
     wait "$pid" || hata "jsbsim: hover ölçütleri tutmadı"
+    grep -E "tutma|eğim|değiş|sonuç|KALDI" "$cikti"
     "target/release/replay$ext" "$log" --tol 0 | tail -1 ||
         hata "jsbsim: log replay'de birebir değil"
 }

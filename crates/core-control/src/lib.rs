@@ -220,6 +220,98 @@ impl ClimbRateController {
     }
 }
 
+/// Yatay hız (NED kuzey/doğu) PI kontrolcüsü; çıktı istenen yatay ivme.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct HorizontalVelocityController {
+    kp: f32,
+    ki: f32,
+    integ: [f32; 2],
+    integ_max: f32,
+    accel_max: f32,
+}
+
+impl HorizontalVelocityController {
+    /// Multikopter varsayılanı.
+    #[must_use]
+    pub const fn multirotor_default() -> Self {
+        Self {
+            kp: 2.0,
+            ki: 0.6,
+            integ: [0.0; 2],
+            integ_max: 3.0,
+            accel_max: 5.0,
+        }
+    }
+
+    /// İntegratörü sıfırlar.
+    pub fn reset(&mut self) {
+        self.integ = [0.0; 2];
+    }
+
+    /// İstenen yatay ivme `[kuzey, doğu]`, m/s² (büyüklüğü `accel_max` ile
+    /// sınırlı). `saturated`: önceki adımda eğim sınırına dayanıldı; o zaman
+    /// integratör büyümez (windup yok).
+    pub fn update(
+        &mut self,
+        sp_ne: [f32; 2],
+        v_ne: [f32; 2],
+        dt_s: f32,
+        saturated: bool,
+    ) -> [f32; 2] {
+        let e = [sp_ne[0] - v_ne[0], sp_ne[1] - v_ne[1]];
+        if !(e[0].is_finite() && e[1].is_finite()) {
+            return [0.0; 2];
+        }
+        if !saturated {
+            for (i, ei) in self.integ.iter_mut().zip(e) {
+                *i = clamp_sym(*i + self.ki * ei * dt_s, self.integ_max);
+            }
+        }
+        let a = [
+            self.kp * e[0] + self.integ[0],
+            self.kp * e[1] + self.integ[1],
+        ];
+        let n = libm::sqrtf(a[0] * a[0] + a[1] * a[1]);
+        if n > self.accel_max && n > 0.0 {
+            let k = self.accel_max / n;
+            [a[0] * k, a[1] * k]
+        } else {
+            a
+        }
+    }
+}
+
+/// İstenen yatay ivmeden (NED, m/s²) roll/pitch açıları, rad.
+///
+/// İvme önce yaw çerçevesine çevrilir (ileri, sağ); ileri ivme burun aşağı
+/// (negatif pitch), sağa ivme sağa yatma (pozitif roll) ister. Toplam eğim
+/// `max_tilt_rad` ile sınırlanır; sınırlandıysa üçüncü değer `true`.
+#[must_use]
+pub fn tilt_from_accel(
+    accel_ne: [f32; 2],
+    yaw_rad: f32,
+    g: f32,
+    max_tilt_rad: f32,
+) -> (f32, f32, bool) {
+    let (s, c) = (libm::sinf(yaw_rad), libm::cosf(yaw_rad));
+    let fwd = c * accel_ne[0] + s * accel_ne[1];
+    let right = -s * accel_ne[0] + c * accel_ne[1];
+    let mut pitch = -libm::atan2f(fwd, g);
+    let mut roll = libm::atan2f(right, g);
+    let tilt = libm::sqrtf(roll * roll + pitch * pitch);
+    let sat = tilt > max_tilt_rad;
+    if sat {
+        let k = max_tilt_rad / tilt;
+        roll *= k;
+        pitch *= k;
+    }
+    if roll.is_finite() && pitch.is_finite() {
+        (roll, pitch, sat)
+    } else {
+        (0.0, 0.0, false)
+    }
+}
+
 /// Eğim telafili kolektif itki: yatayken `m·(g + a_up)`, eğimde dikey bileşen
 /// korunacak şekilde büyütülür (eğim 45°'de sınırlanır).
 #[must_use]
@@ -355,6 +447,38 @@ mod tests {
         assert_eq!(v.integ, 0.0);
         let _ = v.update(2.0, 0.0, 1e-3, SaturationFlags::default());
         assert!(v.integ > 0.0);
+    }
+
+    #[test]
+    fn ileri_ivme_burun_asagi_saga_ivme_saga_yatma() {
+        // Yaw 0: kuzey = ileri.
+        let (r, p, sat) = tilt_from_accel([2.0, 0.0], 0.0, 9.8, 0.5);
+        assert!(p < -0.1 && r.abs() < 1e-6 && !sat, "{r} {p}");
+        let (r, p, _) = tilt_from_accel([0.0, 2.0], 0.0, 9.8, 0.5);
+        assert!(r > 0.1 && p.abs() < 1e-6, "{r} {p}");
+        // Yaw 90° (doğuya bakıyor): doğuya ivme ileri demektir.
+        let (r, p, _) = tilt_from_accel([0.0, 2.0], core::f32::consts::FRAC_PI_2, 9.8, 0.5);
+        assert!(p < -0.1 && r.abs() < 1e-5, "{r} {p}");
+    }
+
+    #[test]
+    fn egim_siniri_yonu_korur() {
+        let (r, p, sat) = tilt_from_accel([20.0, 20.0], 0.0, 9.8, 0.3);
+        assert!(sat);
+        assert!((libm::sqrtf(r * r + p * p) - 0.3).abs() < 1e-5);
+        assert!((r + p).abs() < 1e-5, "kuzeydoğu: roll = -pitch");
+    }
+
+    #[test]
+    fn yatay_hiz_integratoru_doyumda_buyumez_ivme_sinirli() {
+        let mut v = HorizontalVelocityController::multirotor_default();
+        for _ in 0..1000 {
+            let _ = v.update([10.0, 0.0], [0.0, 0.0], 1e-3, true);
+        }
+        assert_eq!(v.integ, [0.0; 2]);
+        let a = v.update([10.0, 10.0], [0.0, 0.0], 1e-3, false);
+        assert!((libm::sqrtf(a[0] * a[0] + a[1] * a[1]) - 5.0).abs() < 1e-4);
+        assert_eq!(v.update([f32::NAN, 0.0], [0.0, 0.0], 1e-3, false), [0.0; 2]);
     }
 
     #[test]

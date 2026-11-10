@@ -15,3 +15,4 @@ workspace = true
 [dependencies]
 core-types.workspace = true
 core-math.workspace = true
+libm.workspace = true
