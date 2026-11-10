@@ -6,7 +6,7 @@
 //! (2 kg, 4×12 N): `0.408 × 48 N ≈ 19.6 N`.
 
 use super::*;
-use core_types::{Event, FlightMode};
+use core_types::{Event, FlightMode, RejectReason};
 use sim_physics::V3;
 
 const ORTA: u16 = 1500;
@@ -384,8 +384,9 @@ fn bozuk_arac_esintide_rc_kaybinda_iner() {
     althold_kalk(&mut s, 5.0);
     kos(&mut s, 3.0, |_| {});
     s.set_rc(None);
+    // Hold → Return (ev + 10 m'ye tırman, eve dön) → iniş.
     let mut carpma = None;
-    kos(&mut s, 30.0, |r| {
+    kos(&mut s, 90.0, |r| {
         if let Some(v) = r.impact_speed_mps {
             carpma.get_or_insert(v);
         }
@@ -501,15 +502,15 @@ fn poshold_cubukla_ilerler_ve_birakinca_durur() {
 }
 
 #[test]
-fn poshold_rc_kaybinda_ruzgarda_yerinde_iner() {
+fn poshold_rc_kaybinda_ruzgarda_eve_doner_ve_iner() {
     let mut s = sim_ile(33, surukleyen_arac(), V3::new(8.0, 0.0, 0.0), SERT_ESINTI);
+    let ev = yatay(s.truth());
     poshold_kalk(&mut s, 5.0);
     kos(&mut s, 5.0, |_| {});
-    let kayip_noktasi = yatay(s.truth());
     s.set_rc(None);
     let mut carpma = None;
     let mut inis_noktasi = [0.0; 2];
-    kos(&mut s, 30.0, |r| {
+    kos(&mut s, 60.0, |r| {
         if let Some(v) = r.impact_speed_mps
             && carpma.is_none()
         {
@@ -519,8 +520,8 @@ fn poshold_rc_kaybinda_ruzgarda_yerinde_iner() {
     });
     let v = carpma.expect("yere inmedi");
     assert!(v < 2.0, "çarpma hızı {v:.2} m/s");
-    let d = uzaklik(inis_noktasi, kayip_noktasi);
-    assert!(d < 2.0, "iniş noktası kayıp noktasından {d:.2} m uzakta");
+    let d = uzaklik(inis_noktasi, ev);
+    assert!(d < 2.0, "iniş noktası evden {d:.2} m uzakta");
     assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
 }
 
@@ -679,20 +680,24 @@ fn rc_kaybinda_once_hold_rc_donerse_mod_iade_edilir() {
 }
 
 #[test]
-fn rc_kaybinda_hold_sonrasi_iner_rc_donse_de_eylem_surer() {
+fn rc_kaybinda_hold_sonrasi_eve_doner_rc_donse_de_eylem_surer() {
     let mut s = sim(52);
     poshold_kalk(&mut s, 5.0);
     kos(&mut s, 3.0, |_| {});
     let irtifa = s.truth().altitude_m();
     s.set_rc(None);
     kos(&mut s, 7.0, |_| {});
-    // Hold (5 s) bitti, iniş başladı.
-    assert!(s.truth().altitude_m() < irtifa - 0.5, "inmeye başlamadı");
+    // Hold (5 s) bitti, eylem (Return) başladı: dönüş irtifasına tırmanıyor.
+    assert_eq!(s.autopilot().mode(), FlightMode::ReturnToLaunch);
+    assert!(
+        s.truth().altitude_m() > irtifa + 0.5,
+        "tırmanmaya başlamadı"
+    );
     s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
     kos(&mut s, 0.5, |_| {});
     assert_eq!(
         s.autopilot().mode(),
-        FlightMode::SafetyOverride,
+        FlightMode::ReturnToLaunch,
         "eylem iptal edildi"
     );
     // Operatör modu açıkça seçerse kontrolü alır (PX4: modu RC/GCS'ten değiştir).
@@ -761,4 +766,121 @@ fn uzun_gnss_kaybinda_surukleme_hatasi_ve_ruzgarda_sinirli() {
     assert!(!gecersiz);
     assert!(en_hata < 3.0, "eğim hatası {en_hata:.2}°");
     assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
+}
+
+// ------------------------------------------------- Return (RTL)
+
+/// PositionHold'da kalkar, ileri çubukla evden uzaklaşır ve durur.
+/// Dönüş: gerçek ev konumu (kalkış noktası).
+fn uzaklas(s: &mut Sim, irtifa_m: f32, sure_s: f32) -> [f32; 2] {
+    let ev = yatay(s.truth());
+    poshold_kalk(s, irtifa_m);
+    kos(s, 2.0, |_| {});
+    s.set_rc(Some([ORTA, 2000, ORTA, ORTA]));
+    kos(s, sure_s, |_| {});
+    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
+    kos(s, 4.0, |_| {});
+    assert!(
+        uzaklik(yatay(s.truth()), ev) > 10.0,
+        "evden yeterince uzaklaşmadı"
+    );
+    ev
+}
+
+/// Dönüş boyunca en yüksek irtifa, ilk yere değme konumu ve hızı.
+fn donusu_izle(s: &mut Sim, sure_s: f32) -> (f32, Option<([f32; 2], f32)>) {
+    let mut en_yuksek: f32 = 0.0;
+    let mut temas = None;
+    kos(s, sure_s, |r| {
+        en_yuksek = en_yuksek.max(r.truth.altitude_m());
+        if let Some(v) = r.impact_speed_mps {
+            temas.get_or_insert((yatay(&r.truth), v));
+        }
+    });
+    (en_yuksek, temas)
+}
+
+#[test]
+fn rtl_komutuyla_tirmanir_eve_doner_iner_ve_disarm_olur() {
+    let mut s = sim(41);
+    let ev = uzaklas(&mut s, 5.0, 3.0);
+    s.send_command(Command::ReturnToLaunch);
+    kos(&mut s, 0.1, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::ReturnToLaunch);
+    let (en_yuksek, temas) = donusu_izle(&mut s, 60.0);
+    // 5 m'den başladı: ev + 10 m dönüş irtifasına tırmandı.
+    assert!(en_yuksek > 9.3, "dönüş irtifası {en_yuksek:.2} m");
+    let (yer, v) = temas.expect("yere inmedi");
+    assert!(
+        uzaklik(yer, ev) < 1.5,
+        "evden {:.2} m uzağa indi",
+        uzaklik(yer, ev)
+    );
+    assert!(v < 1.5, "yere değiş {v:.2} m/s");
+    assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn rtl_yuksekteyken_alcalmadan_doner() {
+    let mut s = sim(42);
+    let ev = uzaklas(&mut s, 14.0, 3.0);
+    let baslangic = s.truth().altitude_m();
+    s.send_command(Command::ReturnToLaunch);
+    // Eve yatay dönüş sırasında irtifa korunmalı.
+    let mut en_dusuk = f32::INFINITY;
+    let mut adim = 0;
+    while uzaklik(yatay(s.truth()), ev) > 2.0 {
+        let _ = s.step();
+        en_dusuk = en_dusuk.min(s.truth().altitude_m());
+        adim += 1;
+        assert!(adim < 40_000, "eve dönmedi");
+    }
+    assert!(
+        en_dusuk > baslangic - 0.8,
+        "dönüşte alçaldı: {baslangic:.2} → {en_dusuk:.2} m"
+    );
+}
+
+#[test]
+fn rc_kaybinda_hold_sonra_eve_doner() {
+    let mut s = sim(43);
+    let ev = uzaklas(&mut s, 5.0, 3.0);
+    let ayrilis = yatay(s.truth());
+    s.set_rc(None);
+    // Hold: 5 s boyunca yerinde.
+    kos(&mut s, 4.5, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::SafetyOverride);
+    assert!(uzaklik(yatay(s.truth()), ayrilis) < 0.6);
+    kos(&mut s, 1.0, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::ReturnToLaunch);
+    let (_, temas) = donusu_izle(&mut s, 60.0);
+    let (yer, v) = temas.expect("yere inmedi");
+    assert!(
+        uzaklik(yer, ev) < 1.5,
+        "evden {:.2} m uzağa indi",
+        uzaklik(yer, ev)
+    );
+    assert!(v < 1.5, "yere değiş {v:.2} m/s");
+    assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn konum_yokken_rtl_reddedilir() {
+    let mut s = gnss_siz(44);
+    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+    kos(&mut s, 5.0, |_| {});
+    s.send_command(Command::Arm);
+    kos(&mut s, 0.3, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
+    s.send_command(Command::ReturnToLaunch);
+    let mut red = false;
+    kos(&mut s, 0.1, |r| {
+        red |= r.outputs.events.iter().any(|(_, e)| {
+            e == Event::CommandRejected {
+                reason: RejectReason::MissingSensorForMode,
+            }
+        });
+    });
+    assert!(red, "RTL konum yokken reddedilmedi");
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
 }

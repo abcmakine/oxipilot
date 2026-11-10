@@ -44,6 +44,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F7 | PX4 ile davranış eşliği: failsafe zinciri ve kayıp geçişleri | **kısmen** | RC kaybında 5 s Hold (RC dönerse mod iadesi) → Land → Descend; konum kaybında Altitude/Stabilized, yükseklik kaybında Stabilized; 3 SITL testi. Return ve sürükleme füzyonu açık |
 | F8 | Multikopter sürükleme füzyonu (GNSS'siz hız bilgisi) | **bitti** | Yatay özgül kuvvet = -k·(Rᵀv)ₓᵧ + b_a; sayısal Jacobian (analitikle testli); uzun GNSS kaybında eğim hatası 8.4° → 0.26°; 2 SITL testi |
 | F9 | Manyetometre kurtarması + jiroskop doyumu (x-io Fusion fikirleri) | **bitti** | 5 s kesintisiz manyetometre reddinde yaw sıfırlama + `HeadingReset` olayı; doymuş jiroskopta yönelim belirsizliği büyütülür; 2 birim testi; log şeması v4 |
+| F10 | Return (RTL) + RC kaybı zincirinde Return | **bitti** | Ev konumu (arm anında veya yerde ilk geçerli konum), tırman → eve dön → bekle → in → disarm; RC kaybında Hold → Return → (yapılamıyorsa) Land/Descend; dönüşte konum kaybında yerinde alçalma; 4 yeni SITL testi |
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
@@ -61,6 +62,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F7 | 40224 B | 1136 B | + failsafe Hold aşaması ve mod iadesi |
 | F8 | 40936 B | 1136 B | + sürükleme füzyonu, sayısal Jacobian |
 | F9 | 41296 B | 1136 B | + manyetometre kurtarması, jiroskop doyumu |
+| F10 | 42376 B | 1136 B | + Return (RTL), ev konumu |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -517,7 +519,7 @@ sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
 |---|---|---|
 | PositionHold'da konum kaybı | Altitude, yükseklik yoksa Stabilized | aynı ✔ |
 | AltHold'da yükseklik kaybı | Stabilized | aynı ✔ |
-| RC kaybı | Hold (`COM_FAIL_ACT_T`, RC dönerse iade) → `NAV_RCL_ACT` (Return) → Land → Descend | Hold 5 s + iade ✔ → **Return yok** → Land (konumda) ✔ → Descend ✔ |
+| RC kaybı | Hold (`COM_FAIL_ACT_T`, RC dönerse iade) → `NAV_RCL_ACT` (Return) → Land → Descend | Hold 5 s + iade ✔ → Return ✔ (F10) → Land (konumda) ✔ → Descend ✔ |
 | Eylem sırasında RC dönerse | çubuk kontrolü almaz; mod RC/GCS'ten değiştirilir | aynı ✔ |
 | GNSS'siz arm | izin verir | aynı ✔ (F6) |
 | Yönelim kaybı | — (belgede ayrı satır yok) | beklemeden Descend |
@@ -541,7 +543,7 @@ sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
   füzyonu** (`EKF2_DRAG_CTRL`): yatay ivme rotor sürüklemesiyle havaya göre
   hızla orantılıdır, GNSS'siz hız bilgisi verir. Sıradaki kestirimci paketi.
   F8'de sürükleme füzyonuyla kapandı; test yeniden etkin.
-- **Açık:** Return (RTL) modu — PX4'te RC kaybının varsayılan eylemi; ev
+- **Kapandı (F10):** Return (RTL) modu — PX4'te RC kaybının varsayılan eylemi; ev
   konumu ve navigasyon gerektirir.
 
 ## F8 notları — sürükleme füzyonu
@@ -594,6 +596,40 @@ sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
   koruyoruz.
 - Senaryo şeması da yeni olayı adlandırmadan derlenmedi (A7'nin joker kolsuz
   eşlemesi): `heading_reset`.
+
+## F10 notları — Return (RTL)
+
+- **Akış:** dönüş irtifasına yerinde tırman (ev irtifası + 10 m; araç zaten
+  daha yüksekteyse mevcut irtifa, alçalmaz) → eve git (konum kaskadı, en çok
+  3 m/s, varış: < 1 m ve < 0.5 m/s) → evin üstünde 2 s bekle → 0.7 m/s in →
+  yerde 1 s sonra disarm. Dikey hız integratörü girişte sıfırlanmaz (hover
+  itkisi korunur).
+- **Ev konumu:** arm anında yatay konum geçerliyse kaydedilir; değilse
+  araç yerdeyken konum ilk geçerli olduğunda. GNSS'siz arm edilip havada
+  GNSS gelirse ev **yoktur** (yanlış yere dönmektense dönmemek).
+- **Giriş:** `Command::ReturnToLaunch` veya `SetMode(ReturnToLaunch)`; arm,
+  yönelim, ev ve yatay konum gerekir (yoksa `NotArmed` /
+  `EstimatorNotReady` / `MissingSensorForMode`). Yerdeyken seçilirse araç
+  yerde kalır ve disarm olur.
+- **RC kaybı zinciri (PX4 ile aynı sıra):** Hold 5 s (RC dönerse iade) →
+  Return → Return yapılamıyorsa yerinde Land → konum da yoksa Descend. Return
+  sırasında RC dönse de eylem sürer; operatör modu açıkça seçince kontrolü
+  alır. Return sırasında konum kaybolursa beklemeden yerinde alçalma;
+  yönelim kaybolursa Descend.
+- **Log şeması değişmedi:** yeni olay veya red nedeni yok
+  (`FlightMode::ReturnToLaunch` etiketi zaten vardı).
+- **SITL** (gerçek duruma karşı): komutla dönüşte dönüş irtifası > 9.3 m
+  (5 m'den başlayıp), iniş evden < 1.5 m, yere değiş < 1.5 m/s, disarm;
+  14 m'den dönüşte alçalmadan (≤ 0.8 m kayıp) eve gider; RC kaybında 5 s
+  yerinde Hold, sonra Return ve eve iniş; GNSS'siz RTL reddedilir.
+- **Bilinçli davranış değişikliği:** RC kaybında artık yerinde değil eve
+  inilir. Üç eski test buna göre güncellendi: F4 bozuk araç testi (gözlem
+  süresi 90 s), F5 "rüzgârda yerinde iner" → "rüzgârda eve döner, evden
+  < 2 m'ye iner", F7 "Hold sonrası iner" → "Hold sonrası Return, RC dönse de
+  sürer".
+- **Açık:** dönüş irtifası, hız ve bekleme süresi kod sabiti (parametre
+  tablosu bekliyor); engel/arazi farkındalığı yok; batarya ve geofence
+  failsafe'leri Return'ü henüz tetiklemiyor.
 
 ## Bana kapalı, proje sahibine ait paketler
 

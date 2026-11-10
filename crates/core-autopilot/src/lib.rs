@@ -109,6 +109,30 @@ const POS_HOLD_MAX_MPS: f32 = 3.0;
 const POS_MAX_SPEED_MPS: f32 = 5.0;
 /// PositionHold: en büyük eğim, rad (25°).
 const POS_MAX_TILT_RAD: f32 = 0.436;
+/// Return: ev konumunun bu kadar üstüne tırmanılır; araç zaten daha
+/// yüksekteyse mevcut irtifada döner, m.
+const RTL_RETURN_ALT_M: f32 = 10.0;
+/// Return: eve varış yarıçapı, m.
+const RTL_ARRIVE_RADIUS_M: f32 = 1.0;
+/// Return: varışta bu hızın altına inilmiş olmalı, m/s.
+const RTL_ARRIVE_SPEED_MPS: f32 = 0.5;
+/// Return: evin üstünde inişten önce bekleme.
+const RTL_LOITER: Duration = Duration::from_millis(2000);
+/// Return: tırmanma hızı sınırı, m/s.
+const RTL_CLIMB_MPS: f32 = 2.5;
+
+/// Return (RTL) aşamaları.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RtlPhase {
+    /// Dönüş irtifasına tırman (yatayda yerinde).
+    Climb,
+    /// Dönüş irtifasında eve git.
+    Return,
+    /// Evin üstünde bekle.
+    Loiter,
+    /// Eve in; yerde disarm.
+    Descend,
+}
 
 /// Otopilot örneğinin başlangıç yapılandırması.
 ///
@@ -200,6 +224,15 @@ pub struct Autopilot {
     idle_since: Option<Timestamp>,
     /// AltHold irtifa hedefi, m.
     alt_sp: f32,
+    /// Ev konumu, yerel NED `[kuzey, doğu]`, m. Arm anında (konum geçerliyse)
+    /// veya yerdeyken konum ilk geçerli olduğunda kaydedilir.
+    home_ne: Option<[f32; 2]>,
+    /// Ev irtifası (yerel), m.
+    home_alt_m: f32,
+    /// Return aşaması, aşamanın başladığı an ve dönüş irtifası.
+    rtl_phase: RtlPhase,
+    rtl_phase_since: Timestamp,
+    rtl_alt_m: f32,
 }
 
 impl Autopilot {
@@ -237,6 +270,11 @@ impl Autopilot {
             vel_ctrl: HorizontalVelocityController::multirotor_default(),
             pos_sp_ne: [0.0; 2],
             tilt_sat: false,
+            home_ne: None,
+            home_alt_m: 0.0,
+            rtl_phase: RtlPhase::Climb,
+            rtl_phase_since: Timestamp::ZERO,
+            rtl_alt_m: 0.0,
             config,
         }
     }
@@ -377,14 +415,31 @@ impl Autopilot {
                 .fs_since
                 .is_some_and(|s| t.duration_since(s) >= FAILSAFE_HOLD)
         {
-            // Hold bitti: eylem (Land; konum yoksa Descend).
+            // Hold bitti: eylem. PX4 sırası: Return; yapılamıyorsa (ev veya
+            // konum yok) yerinde Land; konum da yoksa Descend.
             self.fs_hold = false;
+            if self.can_return(t) && !self.landed {
+                self.enter_return(t, events);
+            }
         }
-        if self.att_was_valid && !att_ok && is_operator_mode(self.mode) {
+        if self.att_was_valid
+            && !att_ok
+            && (is_operator_mode(self.mode) || self.mode == FlightMode::ReturnToLaunch)
+        {
             // Yönelim gitti: beklemeden alçalma.
             self.enter_failsafe(t, false, events);
         }
         let flags = self.estimator.state(t).flags;
+        if self.home_ne.is_none() && self.landed && flags.supports_position_control() {
+            // Arm anında konum yoktu: yerdeyken ilk geçerli konum ev olur.
+            let st = self.estimator.state(t);
+            self.home_ne = Some([st.pos_ned_m.x, st.pos_ned_m.y]);
+            self.home_alt_m = st.altitude_m();
+        }
+        if self.mode == FlightMode::ReturnToLaunch && !flags.supports_position_control() {
+            // Dönüşte konum gitti: olduğu yerde alçalma (beklemeden).
+            self.enter_failsafe(t, false, events);
+        }
         if self.mode == FlightMode::PositionHold && !flags.supports_position_control() {
             // Yatay konum gitti: dikey hâlâ varsa irtifa tutmaya düşülür
             // (operatör yatayı çubukla sürer), yoksa failsafe.
@@ -418,6 +473,60 @@ impl Autopilot {
         self.landing_since = None;
         self.idle_since = None;
         self.set_mode(t, FlightMode::SafetyOverride, events);
+    }
+
+    /// Return'e girilebilir mi: ev konumu ve yatay konum kestirimi gerekir.
+    fn can_return(&self, t: Timestamp) -> bool {
+        self.home_ne.is_some() && self.estimator.state(t).flags.supports_position_control()
+    }
+
+    /// Return'e girer: olduğu yerde dönüş irtifasına tırmanır, sonra eve
+    /// gider, üstünde bekler, iner ve yerde disarm olur.
+    ///
+    /// Dönüş irtifası ev irtifasının `RTL_RETURN_ALT_M` üstüdür; araç zaten
+    /// daha yüksekteyse alçalmadan mevcut irtifada döner. Dikey hız
+    /// integratörü sıfırlanmaz (hover itkisi korunur, giriş anında sarkma
+    /// olmaz).
+    fn enter_return(&mut self, t: Timestamp, events: &mut EventQueue) {
+        let st = self.estimator.state(t);
+        self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
+        self.rtl_alt_m = st.altitude_m().max(self.home_alt_m + RTL_RETURN_ALT_M);
+        self.alt_sp = self.rtl_alt_m;
+        self.rtl_phase = RtlPhase::Climb;
+        self.rtl_phase_since = t;
+        self.vel_ctrl.reset();
+        self.landing_since = None;
+        self.idle_since = None;
+        self.set_mode(t, FlightMode::ReturnToLaunch, events);
+    }
+
+    /// Return aşama geçişleri.
+    fn advance_return(&mut self, t: Timestamp, st: &core_types::State) {
+        let Some(home) = self.home_ne else {
+            return;
+        };
+        let next = match self.rtl_phase {
+            RtlPhase::Climb if st.altitude_m() >= self.rtl_alt_m - 0.5 => {
+                self.pos_sp_ne = home;
+                Some(RtlPhase::Return)
+            }
+            RtlPhase::Return => {
+                let d = libm::sqrtf(
+                    (st.pos_ned_m.x - home[0]) * (st.pos_ned_m.x - home[0])
+                        + (st.pos_ned_m.y - home[1]) * (st.pos_ned_m.y - home[1]),
+                );
+                let v = libm::sqrtf(st.ground_speed_squared());
+                (d < RTL_ARRIVE_RADIUS_M && v < RTL_ARRIVE_SPEED_MPS).then_some(RtlPhase::Loiter)
+            }
+            RtlPhase::Loiter if t.duration_since(self.rtl_phase_since) >= RTL_LOITER => {
+                Some(RtlPhase::Descend)
+            }
+            _ => None,
+        };
+        if let Some(n) = next {
+            self.rtl_phase = n;
+            self.rtl_phase_since = t;
+        }
     }
 
     fn control(&mut self, t: Timestamp, out: &mut Outputs) {
@@ -489,6 +598,36 @@ impl Autopilot {
                         .att_ctrl
                         .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
                     (collective, tq, mode)
+                }
+            }
+            FlightMode::ReturnToLaunch => {
+                // Yalnızca iniş aşamasında iniş istenir. Return yerdeyken
+                // seçilirse araç yerde kalır ve disarm olur (ev zaten burası).
+                let descending = self.rtl_phase == RtlPhase::Descend;
+                self.update_landed(t, climb, false, descending);
+                if self.landed {
+                    self.hold_idle(st.gyro_rps, torque_est, st.att);
+                    self.update_idle_disarm(t, true, FAILSAFE_DISARM_AFTER, &mut out.events);
+                    (0.0, Vec3::ZERO, ControlMode::PositionControl)
+                } else {
+                    self.advance_return(t, &st);
+                    let sp = self.position_attitude_setpoint(&st, dt, false);
+                    let tq = self
+                        .att_ctrl
+                        .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
+                    let v_sp = if descending {
+                        -FAILSAFE_DESCENT_MPS
+                    } else {
+                        let v = ALT_P * (self.alt_sp - st.altitude_m());
+                        if v.is_finite() {
+                            v.clamp(-ALT_HOLD_MAX_MPS, RTL_CLIMB_MPS)
+                        } else {
+                            0.0
+                        }
+                    };
+                    let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
+                    let collective = tilt_compensate(mass * (GRAVITY_MPS2 + a), st.att);
+                    (collective, tq, ControlMode::PositionControl)
                 }
             }
             FlightMode::SafetyOverride => {
@@ -809,6 +948,11 @@ impl Autopilot {
                     self.landed = true;
                     self.landing_since = None;
                     self.idle_since = None;
+                    self.home_ne = st
+                        .flags
+                        .supports_position_control()
+                        .then_some([st.pos_ned_m.x, st.pos_ned_m.y]);
+                    self.home_alt_m = st.altitude_m();
                     self.set_mode(t, FlightMode::Stabilize, events);
                 }
             },
@@ -868,10 +1012,22 @@ impl Autopilot {
                     self.set_mode(t, FlightMode::Stabilize, events);
                 }
             }
+            Command::ReturnToLaunch | Command::SetMode(FlightMode::ReturnToLaunch) => {
+                if !self.attitude_ok(t) {
+                    reject(events, RejectReason::EstimatorNotReady);
+                } else if !self.mode.allows_armed() {
+                    reject(events, RejectReason::NotArmed);
+                } else if self.mode == FlightMode::ReturnToLaunch {
+                    reject(events, RejectReason::AlreadyInState);
+                } else if !self.can_return(t) {
+                    reject(events, RejectReason::MissingSensorForMode);
+                } else {
+                    self.enter_return(t, events);
+                }
+            }
             Command::SetMode(_)
             | Command::Takeoff { .. }
             | Command::Land
-            | Command::ReturnToLaunch
             | Command::MissionStart { .. }
             | Command::MissionPause => {
                 let reason = if self.attitude_ok(t) {
