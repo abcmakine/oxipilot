@@ -175,6 +175,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxi-mavlink"
+version = "0.0.1"
+
+[[package]]
 name = "oxi-params"
 version = "0.0.1"
 
@@ -279,6 +283,7 @@ dependencies = [
  "core-vehicle",
  "libm",
  "oxi-log",
+ "oxi-mavlink",
  "oxi-simlink",
  "serde",
  "sim-physics",

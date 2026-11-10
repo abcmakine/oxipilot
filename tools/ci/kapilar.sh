@@ -83,7 +83,7 @@ kapi_nostd() {
     # std'ye ve alloc'a erişim burada derleme hatasına döner.
     bolum "no_std ($HEDEF)"
     local args=()
-    for c in $(cekirdek_crateleri) oxi-bus oxi-hal oxi-drivers oxi-board oxi-simlink sim-physics sim-sensors sim-vehicles; do
+    for c in $(cekirdek_crateleri) oxi-bus oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-simlink sim-physics sim-sensors sim-vehicles; do
         args+=(-p "$c")
     done
     cargo check --target "$HEDEF" "${args[@]}" || hata "no_std derlemesi"

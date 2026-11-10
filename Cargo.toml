@@ -17,6 +17,7 @@ members = [
     "crates/log",
     "crates/board",
     "crates/hal",
+    "crates/mavlink",
     "crates/drivers",
     "crates/platform-host",
     "crates/platform-hil",
@@ -58,6 +59,7 @@ oxi-params = { path = "crates/params" }
 oxi-log = { path = "crates/log" }
 oxi-board = { path = "crates/board" }
 oxi-hal = { path = "crates/hal" }
+oxi-mavlink = { path = "crates/mavlink" }
 oxi-drivers = { path = "crates/drivers" }
 sim-physics = { path = "sim/physics" }
 sim-sensors = { path = "sim/sensors" }

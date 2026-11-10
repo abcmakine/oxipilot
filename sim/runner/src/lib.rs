@@ -279,6 +279,12 @@ impl Sim {
         self.rc_sticks = sticks;
     }
 
+    /// Bir sonraki adımın zamanı, µs.
+    #[must_use]
+    pub const fn step_index_us(&self) -> u64 {
+        self.k * self.period_us
+    }
+
     /// Bir sonraki adımda çekirdeğe yer istasyonu komutu gönderir.
     pub fn send_command(&mut self, command: Command) {
         self.pending.push(StampedCommand {
@@ -507,6 +513,7 @@ fn to_mag(r: MagReading) -> MagSample {
 }
 
 pub mod external;
+pub mod mavlink_link;
 pub mod scenario;
 
 #[cfg(test)]

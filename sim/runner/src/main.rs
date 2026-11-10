@@ -5,7 +5,13 @@
 //! sim-runner [--duration S] [--seed N] [--alt M] [--log DOSYA]
 //! sim-runner --scenario DOSYA|DİZİN [--log DOSYA]
 //! sim-runner --external ADRES [--log DOSYA] [--expect-hover]
+//! sim-runner --mavlink GCS_ADRESİ [--duration S] [--seed N] [--fast]
 //! ```
+//!
+//! `--mavlink` SITL'i bir yer istasyonuna bağlar (QGroundControl:
+//! `127.0.0.1:14550`); gerçek zamanlı koşar (`--fast` ile hızlandırılmış),
+//! `--duration` verilmezse süresiz. Joystick `MANUAL_CONTROL` ile gelir; arm,
+//! mod ve iniş komutları `COMMAND_LONG`/`SET_MODE` ile.
 //!
 //! `--external` dış simülatör adaptörünü (`oxi-simlink`, ör. JSBSim) `ADRES`
 //! (ör. `127.0.0.1:9002`) üzerinde bekler ve yerleşik profili uçar: arm →
@@ -24,11 +30,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use sim_runner::{Sim, SimConfig, external, scenario};
+use sim_runner::{Sim, SimConfig, external, mavlink_link, scenario};
 
 const KULLANIM: &str = "kullanım: sim-runner [--duration S] [--seed N] [--alt M] [--log DOSYA]
        sim-runner --scenario DOSYA|DİZİN [--log DOSYA]
-       sim-runner --external ADRES [--log DOSYA] [--expect-hover]";
+       sim-runner --external ADRES [--log DOSYA] [--expect-hover]
+       sim-runner --mavlink GCS_ADRESİ [--duration S] [--seed N] [--fast]";
 
 struct Args {
     cfg: SimConfig,
@@ -36,6 +43,9 @@ struct Args {
     scenario: Option<PathBuf>,
     external: Option<std::net::SocketAddr>,
     expect_hover: bool,
+    mavlink: Option<std::net::SocketAddr>,
+    fast: bool,
+    duration_given: bool,
 }
 
 fn parse() -> Result<Args, String> {
@@ -44,11 +54,15 @@ fn parse() -> Result<Args, String> {
     let mut scenario = None;
     let mut external = None;
     let mut expect_hover = false;
+    let mut mavlink = None;
+    let mut fast = false;
+    let mut duration_given = false;
     let mut free_flags = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().ok_or_else(|| format!("{a} için değer eksik"));
         free_flags |= matches!(a.as_str(), "--duration" | "--seed" | "--alt");
+        duration_given |= a == "--duration";
         match a.as_str() {
             "--duration" => {
                 cfg.duration_s = val()?.parse().map_err(|e| format!("--duration: {e}"))?
@@ -61,6 +75,10 @@ fn parse() -> Result<Args, String> {
                 external = Some(val()?.parse().map_err(|e| format!("--external: {e}"))?);
             }
             "--expect-hover" => expect_hover = true,
+            "--mavlink" => {
+                mavlink = Some(val()?.parse().map_err(|e| format!("--mavlink: {e}"))?);
+            }
+            "--fast" => fast = true,
             "-h" | "--help" => return Err(KULLANIM.into()),
             _ => return Err(format!("bilinmeyen argüman: {a}\n{KULLANIM}")),
         }
@@ -80,6 +98,9 @@ fn parse() -> Result<Args, String> {
         scenario,
         external,
         expect_hover,
+        mavlink,
+        fast,
+        duration_given,
     })
 }
 
@@ -91,6 +112,24 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(gcs) = a.mavlink {
+        let duration = a.duration_given.then_some(a.cfg.duration_s);
+        eprintln!(
+            "MAVLink: telemetri {gcs} adresine, {} koşu",
+            if a.fast {
+                "hızlandırılmış"
+            } else {
+                "gerçek zamanlı"
+            }
+        );
+        return match mavlink_link::run(Sim::new(a.cfg), gcs, !a.fast, duration) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("MAVLink bağlantı hatası: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
     if let Some(addr) = a.external {
         return run_external(addr, a.log.as_deref(), a.expect_hover);
     }
