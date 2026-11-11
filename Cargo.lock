@@ -145,6 +145,16 @@ name = "logdec"
 version = "0.0.1"
 
 [[package]]
+name = "msp-bench"
+version = "0.0.1"
+dependencies = [
+ "core-autopilot",
+ "core-math",
+ "core-types",
+ "oxi-log",
+]
+
+[[package]]
 name = "oxi-board"
 version = "0.0.1"
 dependencies = [

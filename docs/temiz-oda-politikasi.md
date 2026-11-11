@@ -36,6 +36,8 @@ Bu politika projeye katkı veren herkes tarafından okunur ve kabul edilir.
 | 2026-11-01 | Claude (A8) | Plan §5.3 ve §6.6 (proje içi) | `oxi-board`, `tools/boardlint`, `boards/ornek-f405.toml` | Örnek kart hayalidir; pin dizilimi gerçek bir ürününkinden alınmadı |
 | 2026-11-11 | Claude (F12) | Public datasheets: TDK ICM-42688-P, Infineon DPS310, Bosch BMP280; u-blox interface descriptions; public SBUS/CRSF/DShot frame descriptions | `crates/drivers` | No driver code of another project read; ICM-42688-P and DPS310 traces written from datasheets, to be replaced by hardware recordings |
 | 2026-11-11 | Claude (F13) | PX4 and ArduPilot user documentation on geofence actions (from prior knowledge) | `core-compliance` | Cause and effect only; no source file read |
+| 2026-11-11 | Claude (owner decision) | INAV `src/main/target/GEPRCF405/target.h` and `target.c` (GPL-3.0), read only as a hint of which MCU pin each part of the GEPRC F405 board is wired to | `boards/geprc-f405-hd.toml`, new pin/DMA entries in `mcu/stm32f405.toml` | Owner decided on 2026-11-11 that reading the board's wiring as a hint is not copying. Nothing copied: the TOML uses Oxipilot's own schema; alternate functions and DMA come from ST DS8626/RM0090 knowledge (verified = false); every connection is to be confirmed on hardware by Oxipilot's own probe. Board identity read from the board itself (Betaflight `version`/`status`: ICM-42688-P, DPS310). |
+| 2026-11-11 | Claude | MSP v1 framing and the `MSP_RAW_IMU`/`MSP_ATTITUDE`/`MSP_ALTITUDE` payloads as publicly documented | `tools/msp-bench` | Protocol facts only; no Betaflight code read. Accelerometer scale measured on the board (2048 counts per g in Betaflight 2025.12). |
 
 ## Bağımlılık ekleme kuralı
 

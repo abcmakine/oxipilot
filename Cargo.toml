@@ -31,6 +31,7 @@ members = [
     "tools/paramgen",
     "tools/sizecheck",
     "tools/boardlint",
+    "tools/msp-bench",
 ]
 # firmware ve platform-embassy ayrı hedefe (thumbv7em) derlenir; ana workspace
 # host testlerini kırmasın diye dışarıda tutulur, kendi workspace'lerini kurar.
