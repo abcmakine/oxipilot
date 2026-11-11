@@ -167,6 +167,8 @@ pub struct BoardImage {
     pub uid: Name,
     /// MCU name (`stm32f405`).
     pub mcu: Name,
+    /// External crystal, MHz (`NONE`: none).
+    pub hse_mhz: u8,
     /// Buses.
     pub buses: [Option<Bus>; MAX_BUSES],
     /// UARTs.
@@ -309,6 +311,7 @@ impl BoardImage {
         let mut out = Self {
             uid: r.name()?,
             mcu: r.name()?,
+            hse_mhz: r.u8()?,
             buses: [None; MAX_BUSES],
             uarts: [None; MAX_UARTS],
             sensors: [None; MAX_SENSORS],
@@ -463,6 +466,7 @@ mod build {
         let mut p = Vec::new();
         name(&mut p, &board.board.uid)?;
         name(&mut p, &mcu.mcu.name)?;
+        p.push(board.board.hse_mhz.unwrap_or(NONE));
 
         let buses: Vec<(&String, _)> = board.bus.iter().collect();
         p.push(u8::try_from(buses.len()).map_err(|e| e.to_string())?);
@@ -571,6 +575,7 @@ mod tests {
         let b = BoardImage::decode(&img).unwrap();
         assert_eq!(b.uid.as_str(), "geprc-f405-hd");
         assert_eq!(b.mcu.as_str(), "stm32f405");
+        assert_eq!(b.hse_mhz, 8);
         let imu = b.sensors().find(|s| s.family.as_str() == "imu").unwrap();
         assert_eq!(imu.driver.as_str(), "icm42688p");
         assert_eq!(imu.cs, pin_code(crate::Pin::parse("PA15")));

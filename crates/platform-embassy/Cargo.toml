@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "platform-embassy"
-description = "Embassy tabanlı platform katmanı: async I/O yolu. Çekirdek bu crate'i görmez."
+description = "STM32F4 platform layer: peripherals configured from the board image at boot, Embassy for I/O."
 license = "GPL-3.0-or-later"
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.94"
-repository = "https://github.com/abcmakine/oxipilot"
+publish = false
 
 [dependencies]
 core-types = { path = "../core-types" }
 oxi-hal = { path = "../hal" }
+oxi-board = { path = "../board", default-features = false }
+embassy-stm32 = { version = "0.6.0", features = ["stm32f405rg", "unstable-pac"] }
+cortex-m = "0.7"

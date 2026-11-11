@@ -17,6 +17,7 @@
 name = "GEPRC GEP-F405-HD v1"
 mcu = "stm32f405"
 uid = "geprc-f405-hd"
+hse_mhz = 8  # Betaflight reports PLLP-HSE; 8 MHz assumed, check at first flash (USB enumerates only if right)
 
 [bus.spi3]
 sck = "PB3"
