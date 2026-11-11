@@ -1,70 +1,86 @@
 # Oxipilot
 
-Hava, kara ve deniz araçları için tek çekirdekten çalışan, Rust ile yazılmış
-açık kaynak otopilot.
+An open-source autopilot written in Rust, with one core for air, land and sea
+vehicles.
 
-**Durum:** Faz 0 (temel altyapı). Henüz uçmaz. İlk gerçek algoritma yazılmadan
-önce onu test edecek ve tekrar oynatacak altyapı kuruluyor; bu sıra bilinçlidir
-(bkz. docs/plan altındaki proje planı, Faz 0).
+**Status:** Phase 1 in software-in-the-loop (SITL). Stabilize, AltHold,
+PositionHold, Return-to-launch, the PX4-equivalent failsafe chain, GNSS-free
+flight, MAVLink 2 and the sensor drivers are implemented and tested in
+simulation (built-in physics and JSBSim). It has **not flown on hardware
+yet**. Progress: [`docs/is-paketleri.md`](docs/is-paketleri.md).
 
-## Neden
+## Why
 
-- **Tek binary, konfigürasyonla kart desteği.** Yeni uçuş kontrolcüsü eklemek
-  bir TOML dosyası yazmaktır; kod değişikliği ve yeniden derleme gerekmez.
-- **Kademeli yetenek, tek kod tabanı.** F405'ten Cortex-A'ya kadar aynı kaynak;
-  derleme zamanı özellik seçimiyle ölçeklenir. Tier 0 kırpılmış sürüm değildir.
-- **Alan-bağımsız çekirdek.** InEKF kestirimci + INDI/MPC kontrolcü. Araç tipi
-  yalnızca araç eklentisi katmanında yaşar: quadrotor, sabit kanat, rover, USV.
-- **Doğuştan mevzuat uyumlu.** Geofence, Remote ID ve İHATTYS entegrasyonu
-  izole, ayrıca doğrulanabilir bir modüldür; kontrol döngüsüne serpiştirilmez.
+- **One binary, boards by configuration.** Adding a flight controller is one
+  TOML file, checked against the MCU capability table and the driver
+  manifest; no code change, no rebuild.
+- **Tiered capability, one code base.** The same source from STM32F405 up to
+  Cortex-A, scaled by compile-time features. Tier 0 is not a stripped-down
+  fork.
+- **Domain-independent core.** An invariant EKF (InEKF) estimator and INDI
+  control. The vehicle type lives only in the vehicle plug-in layer:
+  multirotor, fixed wing, rover, USV.
+- **Compliance by design.** Geofence, Remote ID and traffic-management
+  integration are an isolated module that can be verified on its own, not
+  sprinkled through the control loop.
+- **Deterministic and replayable.** `Autopilot::step(t, &Inputs) -> Outputs`
+  is a pure function: time is an argument, there is no global state and no
+  allocation after init. Input-complete logs replay bit for bit.
 
-## Kademeli profiller
+## Tier profiles
 
 | | Tier 0 | Tier 1 | Tier 2 |
 |---|---|---|---|
-| Hedef | F405/F411 | F7/H7 | Linux / Cortex-A |
-| Kestirim | İndirgenmiş InEKF (15 durum) | Tam InEKF | VIO / SLAM füzyonu |
-| Kontrol | INDI + kaskad | INDI + TinyMPC | + öğrenilmiş politika |
-| Uyum modülü | tam | tam | tam |
+| Target | F405/F411 | F7/H7 | Linux / Cortex-A |
+| Estimation | Reduced InEKF (15 states) | Full InEKF | VIO / SLAM fusion |
+| Control | INDI + cascade | INDI + TinyMPC | + learned policy |
+| Compliance module | full | full | full |
 
-## Depo yapısı
+## Repository layout
 
-    crates/core-*          çekirdek: kestirim, kontrol, tahsis, görev, uyum
-                           no_std, HAL bağımlılığı YOK, host'ta test edilir
-    crates/hal             yalnızca trait'ler (Apache-2.0)
-    crates/drivers         hal trait'leri üzerinde jenerik sürücüler
-    crates/platform-*      host / hil / embassy adaptörleri
-    crates/firmware        binary: her şeyi bağlayan tek yer
-    sim/                   fizik, sensör modelleri, koşucu
-    scenarios/             regresyon, stres, golden log setleri
+    crates/core-*          core: estimation, control, allocation, mission, compliance
+                           no_std, NO HAL dependency, tested on the host
+    crates/hal             traits only (Apache-2.0)
+    crates/drivers         drivers generic over the HAL traits (imu, baro, gnss, rc, esc)
+    crates/mavlink         MAVLink 2 framing and messages (Apache-2.0)
+    crates/platform-*      host / HIL / Embassy adapters
+    crates/firmware        binary: the only place everything is wired together
+    sim/                   physics, sensor models, runner, JSBSim bridge
+    scenarios/             regression and stress scenarios
     tools/                 logdec, replay, paramgen, sizecheck, boardlint
-    boards/                kart tanım TOML'ları
-    mcu/                   MCU yetenek tabloları
-    docs/adr/              mimari karar kayıtları
+    boards/                board definition TOMLs
+    mcu/                   MCU capability tables
+    docs/adr/              architecture decision records
 
-## Bağlayıcı kurallar
+The ground control station, **OxiDeck**, lives in its own repository and
+talks to the autopilot only over MAVLink 2 (ADR-0011).
 
-Bunlar öneri değil, CI kapısıdır (ADR-0002, ADR-0003):
+## Binding rules
 
-1. Çekirdek crate'ler HAL'i göremez.
-2. Zaman argümandır, çağrı değil: çekirdekte now() yasak.
-3. Global değiştirilebilir durum yok; iki otopilot örneği yan yana koşabilir.
-4. Init sonrası dinamik bellek tahsisi yok.
-5. F405 boyut bütçesi aşılırsa PR reddedilir.
+These are CI gates, not suggestions (ADR-0002, ADR-0003):
 
-## Geliştirme
+1. Core crates cannot see the HAL.
+2. Time is an argument, not a call: no `now()` in the core.
+3. No global mutable state; two autopilot instances can run side by side.
+4. No dynamic allocation after init; no `f64`; no panics in the core.
+5. A PR that exceeds the F405 size budget is rejected.
 
-    cargo test                      # host testleri
-    cargo clippy --all-targets      # lint
-    cargo run -p boardlint -- boards/    # kart tanımlarını doğrula
-    cd crates/firmware && cargo build --release   # F405 hedefi
+## Development
 
-Araç zinciri rust-toolchain.toml ile pinlenmiştir; deterministik derleme
-golden-log karşılaştırmasının önkoşuludur.
+    cargo test                                        # host tests
+    cargo clippy --all-targets -- -D warnings         # lint
+    bash tools/ci/kapilar.sh                          # every CI gate
+    cargo run --release -p sim-runner -- --alt 10 --duration 3    # SITL flight
+    cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14550 # SITL + QGC/OxiDeck
+    cd crates/firmware && cargo build --release       # F405 binary
 
-## Lisans
+The toolchain is pinned in `rust-toolchain.toml`; deterministic builds are a
+precondition for golden-log comparison.
 
-İki katman: çekirdek **GPL-3.0-or-later** (ticari lisans ayrıca mevcuttur),
-arayüz ve araç katmanı **Apache-2.0**. Ayrıntı: docs/lisanslama.md ve ADR-0004.
+## License
 
-Katkı göndermek için CLA imzası gereklidir (CONTRIBUTING.md).
+Two layers: the core is **GPL-3.0-or-later** (a commercial license is also
+available), the interface and tooling layer is **Apache-2.0**. Details:
+`docs/lisanslama.md` and ADR-0004.
+
+Contributions require a signed CLA (`CONTRIBUTING.md`).
