@@ -1,0 +1,7 @@
+# Depoda satır sonu daima LF; checkout'ta platform yerlisine bırakılmaz.
+# Golden log karşılaştırması ve deterministik derleme için tutarlılık gerekir.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.oxl binary
+*.x text eol=lf

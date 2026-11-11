@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "sim-runner"
+description = "SITL koşucusu: fizik, sensör modelleri ve çekirdeği lockstep koşturur; zaman hızlandırılmıştır. GPL: çekirdeği link eder."
+license = "GPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+core-types.workspace = true
+core-autopilot.workspace = true
+sim-physics.workspace = true
+sim-sensors.workspace = true
+sim-vehicles.workspace = true
+oxi-log.workspace = true
+oxi-simlink.workspace = true
+oxi-mavlink.workspace = true
+core-math.workspace = true
+serde = { workspace = true, features = ["std"] }
+toml.workspace = true
+
+[dev-dependencies]
+core-vehicle.workspace = true
+libm.workspace = true

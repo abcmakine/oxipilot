@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "firmware"
+description = "Otopilot firmware binary'si: platform katmanını çekirdeğe bağlayan tek yer."
+license = "GPL-3.0-or-later"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.94"
+repository = "https://github.com/abcmakine/oxipilot"
+
+[dependencies]
+core-types = { path = "../core-types" }
+core-autopilot = { path = "../core-autopilot" }
+oxi-bus = { path = "../bus" }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+
+[features]
+default = ["tier0"]
+# Kademeli yetenek profilleri (plan §5.5). Tier 0 birinci sınıf vatandaştır.
+tier0 = []
+tier1 = []
+tier2 = []
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+overflow-checks = true

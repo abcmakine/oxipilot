@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# One sample after init: 25 C, accel (0, 0, +1 g), gyro (+10, -10, 0) deg/s.
+> W 0x76 0x00            # REG_BANK_SEL = bank 0
+> W 0x11 0x01            # DEVICE_CONFIG: soft reset
+> D 1000000              # 1 ms
+> R 0x75 -> 0x47         # WHO_AM_I
+> W 0x4F 0x06            # GYRO_CONFIG0: +-2000 dps, 1 kHz
+> W 0x50 0x06            # ACCEL_CONFIG0: +-16 g, 1 kHz
+> W 0x4E 0x0F            # PWR_MGMT0: gyro + accel low noise
+> D 200000               # 200 us
+> R 0x2D -> 0x08         # INT_STATUS: data ready
+#          temp      ax        ay        az        gx        gy        gz
+> R 0x1D -> 0x00 0x00 0x00 0x00 0x00 0x00 0x08 0x00 0x00 0xA4 0xFF 0x5C 0x00 0x00

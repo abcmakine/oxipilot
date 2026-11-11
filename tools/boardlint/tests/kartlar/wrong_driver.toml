@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# Deliberate errors: driver ids checked against crates/drivers/manifest.toml.
+[board]
+name = "Test"
+mcu = "stm32f405"
+uid = "test"
+
+[bus.spi1]
+sck = "PA5"
+miso = "PA6"
+mosi = "PA7"
+
+[bus.i2c1]
+scl = "PB8"
+sda = "PB9"
+
+[uart.usart2]
+tx = "PA2"
+rx = "PA3"
+default = "ppm"           # not a manifest uart driver
+
+[sensor.imu0]
+type = "icm42688p"
+bus = "spi1"
+cs = "PA4"
+
+[sensor.baro0]
+type = "icm42688p"        # an imu id in the baro family
+bus = "i2c1"
+addr = 0x76
+
+[sensor.imu1]
+type = "mock-imu"         # test-only driver
+bus = "spi1"
+cs = "PC4"
+
+[sensor.baro1]
+type = "dps310"           # i2c driver on an spi bus
+bus = "spi1"
+cs = "PC5"
+
+[sensor.lidar0]
+type = "tfmini"           # no such family
+bus = "i2c1"
+addr = 0x10

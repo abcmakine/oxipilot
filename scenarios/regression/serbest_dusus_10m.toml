@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Çekirdek arm olmadan araç 10 m'den serbest düşer. Sürüklemesiz analitik
+# sonuç √(2h/g) = 1.428 s, √(2gh) = 14.0 m/s; doğrusal sürükleme inişi
+# hafifçe geciktirir ve yavaşlatır.
+
+[scenario]
+name = "serbest_dusus_10m"
+description = "Arm yok, 10 m serbest düşüş analitik zamanda ve hızda yere iner"
+vehicle = "quad_x_2kg"
+duration_s = 3.0
+seed = 1
+initial_alt_m = 10.0
+
+[[assert]]
+check = "touchdown_time_s"
+min = 1.42
+max = 1.50
+
+[[assert]]
+check = "touchdown_speed_mps"
+min = 13.0
+max = 14.05
+
+[[assert]]
+check = "max_alt_m"
+min = 9.999
+max = 10.001
+
+# Yere iniş öncesinde yere değme olmamalı (erken çarpma = fizik hatası).
+[[assert]]
+check = "no_touchdown"
+to_s = 1.40
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 0.0
+
+# Arm yokken motorlar dönmez.
+[[assert]]
+check = "max_motor_cmd"
+max = 0.0
+
+[[assert]]
+check = "events"
+severity = "critical"
+max = 0

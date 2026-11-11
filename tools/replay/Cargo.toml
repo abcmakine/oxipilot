@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "replay"
+description = "Girdi-tam logu çekirdekte yeniden koşturur (replay/regresyon)."
+license = "GPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+core-types.workspace = true
+core-autopilot.workspace = true
+oxi-log = { workspace = true, features = ["alloc"] }
+
+[dev-dependencies]
+core-vehicle.workspace = true
+sim-runner = { path = "../../sim/runner" }

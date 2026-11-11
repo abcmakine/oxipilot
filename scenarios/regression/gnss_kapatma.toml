@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+# GNSS 1–2 s arasında tamamen susar, sonra geri açılır. Kapalıyken hiç fix
+# gelmemeli; geri açılınca 10 Hz akış sürmeli; diğer sensörler etkilenmemeli.
+# Rüzgâr, sensör kapatmanın fiziği değiştirmediğini de sınar (araç yerde).
+
+[scenario]
+name = "gnss_kapatma"
+description = "GNSS kapalıyken fix yok, açılınca akış geri gelir"
+vehicle = "quad_x_2kg"
+duration_s = 3.0
+seed = 11
+wind_ned_mps = [5.0, -2.0, 0.0]
+
+[[events]]
+t_s = 1.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 2.0
+kind = "sensor_restore"
+target = "gnss0"
+
+[[assert]]
+check = "samples"
+sensor = "gnss0"
+to_s = 0.9995
+min = 10
+max = 10
+
+[[assert]]
+check = "samples"
+sensor = "gnss0"
+from_s = 1.0
+to_s = 1.9995
+max = 0
+
+[[assert]]
+check = "samples"
+sensor = "gnss0"
+from_s = 2.0
+min = 10
+max = 10
+
+[[assert]]
+check = "samples"
+sensor = "imu0"
+min = 3000
+max = 3000
+
+[[assert]]
+check = "samples"
+sensor = "mag0"
+min = 300
+max = 300
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

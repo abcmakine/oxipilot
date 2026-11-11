@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Kasıtlı hata: PA4 hiçbir timer kanalına düşmüyor.
+[board]
+name = "Test"
+mcu = "stm32f405"
+uid = "test"
+
+[out.motor]
+pins = ["PC6", "PA4"]
+protocol = "dshot300"

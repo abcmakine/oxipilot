@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "core-autopilot"
+description = "Çekirdeğin tek giriş noktası: Autopilot::step(). Kestirim, kontrol, tahsis ve uyum katmanlarını birleştirir; HAL görmez."
+license = "GPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+core-types.workspace = true
+core-estimator.workspace = true
+core-allocation.workspace = true
+core-control.workspace = true
+core-math.workspace = true
+core-vehicle.workspace = true
+libm.workspace = true

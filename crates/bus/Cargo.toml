@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "oxi-bus"
+description = "Derleme zamanında çözümlenen statik mesaj bus'ı: sabit halka arabellekli konular, abone başına imleç."
+license = "GPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Implementasyonu binary sağlar: firmware'de cortex-m "critical-section-single-core",
+# host'ta critical-section "std".
+critical-section.workspace = true
+
+[dev-dependencies]
+critical-section = { workspace = true, features = ["std"] }

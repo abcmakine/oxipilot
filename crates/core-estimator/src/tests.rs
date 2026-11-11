@@ -1,0 +1,548 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Kestirimci birim testleri: Jacobian'ların sayısal doğrulaması ve
+//! yapay (analitik) sensör verisiyle davranış testleri. Gerçekçi fizikle
+//! uçtan uca doğrulama `sim-runner` testlerindedir.
+
+use super::*;
+use core_math::Se23;
+use core_types::{GnssFixType, SensorId};
+
+const G: f32 = 9.806_65;
+const FIELD: Vec3 = Vec3::new(0.26, 0.0, 0.37);
+const LAT0: i32 = 399_334_000;
+const LON0: i32 = 328_597_000;
+const ALT0: i32 = 938_000;
+
+/// Deterministik gürültü üreteci (dış bağımlılık yok).
+struct Lcg(u32);
+impl Lcg {
+    fn f(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        #[allow(clippy::cast_precision_loss, reason = "test üreteci")]
+        let u = (self.0 >> 8) as f32 / (1u32 << 24) as f32;
+        2.0 * u - 1.0
+    }
+    /// Yaklaşık normal (dört düzgün dağılımın toplamı), σ ≈ s.
+    fn n(&mut self, s: f32) -> f32 {
+        (self.f() + self.f() + self.f() + self.f()) * s * 0.866
+    }
+    fn v(&mut self, s: f32) -> Vec3 {
+        Vec3::new(self.n(s), self.n(s), self.n(s))
+    }
+}
+
+/// Analitik gerçek yörünge + sensör üreteci.
+struct Senaryo {
+    truth: Nav,
+    k: u64,
+    rng: Lcg,
+    noise: bool,
+    gnss_offset: Vec3,
+}
+
+const DT_US: u64 = 1000;
+
+impl Senaryo {
+    fn new(q: Quat, bg: Vec3, ba: Vec3, noise: bool) -> Self {
+        Self {
+            truth: Nav {
+                q,
+                bg,
+                ba,
+                ..Nav::ZERO
+            },
+            k: 0,
+            rng: Lcg(42),
+            noise,
+            gnss_offset: Vec3::ZERO,
+        }
+    }
+
+    fn t(&self) -> Timestamp {
+        Timestamp::from_micros(self.k * DT_US)
+    }
+
+    /// Bir adım: gerçek durumu `omega` (gövde) ve `a_ned` (kinematik ivme)
+    /// ile ilerletir, filtreyi o adımın örnekleriyle besler.
+    fn step(&mut self, est: &mut Estimator, omega: Vec3, a_ned: Vec3) -> Report {
+        let t = self.t();
+        let sf = self.truth.q.rotate_inv(a_ned - Vec3::new(0.0, 0.0, G));
+        let (gn, an, mn, bn, pn, vn) = if self.noise {
+            (
+                self.rng.v(0.003),
+                self.rng.v(0.03),
+                self.rng.v(0.005),
+                self.rng.n(0.25),
+                self.rng.v(0.5),
+                self.rng.v(0.1),
+            )
+        } else {
+            (
+                Vec3::ZERO,
+                Vec3::ZERO,
+                Vec3::ZERO,
+                0.0,
+                Vec3::ZERO,
+                Vec3::ZERO,
+            )
+        };
+        let imu = [ImuSample {
+            t,
+            id: SensorId(0),
+            gyro_rps: omega + self.truth.bg + gn,
+            accel_mps2: sf + self.truth.ba + an,
+            temp_c: 25.0,
+        }];
+        let mag = [MagSample {
+            t,
+            id: SensorId(0),
+            field_gauss: self.truth.q.rotate_inv(FIELD) + mn,
+        }];
+        let alt = -self.truth.p.z + bn + 938.0;
+        let baro = [BaroSample {
+            t,
+            id: SensorId(0),
+            pressure_pa: 101_325.0 * libm::powf(1.0 - 2.255_77e-5 * alt, 5.255_88),
+            temp_c: 25.0,
+        }];
+        let gnss = [self.gnss(t, self.truth.p + pn + self.gnss_offset, self.truth.v + vn)];
+        let k = self.k;
+        let input = Inputs {
+            imu: &imu,
+            mag: if k.is_multiple_of(10) { &mag } else { &[] },
+            baro: if k.is_multiple_of(20) { &baro } else { &[] },
+            gnss: if k.is_multiple_of(100) { &gnss } else { &[] },
+            ..Inputs::empty()
+        };
+        let rep = est.update(t, &input);
+        let dt = DT_US as f32 * 1e-6;
+        let q = self
+            .truth
+            .q
+            .compose(Quat::from_rotvec(omega * dt))
+            .normalize();
+        self.truth.p = self.truth.p + self.truth.v * dt + a_ned * (0.5 * dt * dt);
+        self.truth.v += a_ned * dt;
+        self.truth.q = q;
+        self.k += 1;
+        rep
+    }
+
+    #[allow(clippy::cast_possible_truncation, reason = "test dönüşümü")]
+    fn gnss(&self, t: Timestamp, p: Vec3, v: Vec3) -> GnssFix {
+        let o = Origin::new(LAT0, LON0, ALT0);
+        GnssFix {
+            t,
+            id: SensorId(0),
+            fix_type: GnssFixType::Fix3d,
+            lat_1e7: LAT0 + libm::roundf(p.x / o.m_per_lat) as i32,
+            lon_1e7: LON0 + libm::roundf(p.y / o.m_per_lon) as i32,
+            alt_mm: ALT0 - libm::roundf(p.z * 1000.0) as i32,
+            vel_ned_mps: v,
+            h_acc_m: 0.5,
+            v_acc_m: 0.8,
+            s_acc_mps: 0.1,
+            satellites: 14,
+            utc_us: 0,
+        }
+    }
+
+    fn run(&mut self, est: &mut Estimator, n: u64) {
+        for _ in 0..n {
+            let _ = self.step(est, Vec3::ZERO, Vec3::ZERO);
+        }
+    }
+}
+
+fn yon_hatasi(est: &Estimator, truth: &Nav) -> f32 {
+    est.nav.q.angle_to(truth.q)
+}
+
+// ------------------------------------------------------- Jacobian doğrulama
+
+/// `ξ = Log(X̂·X⁻¹)` ve bias hatası.
+fn hata(est: &Nav, truth: &Nav) -> [f32; N] {
+    let eta = est.group().compose(&truth.group().inverse()).log();
+    let mut e = [0.0; N];
+    e[..9].copy_from_slice(&eta);
+    let (zg, za) = (est.bg - truth.bg, est.ba - truth.ba);
+    e[IBG..IBG + 3].copy_from_slice(&zg.to_array());
+    e[IBA..IBA + 3].copy_from_slice(&za.to_array());
+    e
+}
+
+/// Kestirimi gerçek durumdan `ξ` kadar sapmış kurar: `X̂ = Exp(ξ)·X`.
+fn sapmis(truth: &Nav, xi: &[f32; N]) -> Nav {
+    let mut tan = [0.0; 9];
+    tan.copy_from_slice(&xi[..9]);
+    let x: Se23 = Se23::exp(&tan).compose(&truth.group());
+    Nav {
+        q: Quat::from_mat3(&x.rot),
+        v: x.vel,
+        p: x.pos,
+        bg: truth.bg + Vec3::new(xi[IBG], xi[IBG + 1], xi[IBG + 2]),
+        ba: truth.ba + Vec3::new(xi[IBA], xi[IBA + 1], xi[IBA + 2]),
+    }
+}
+
+#[test]
+fn hata_dinamigi_jacobiani_sayisal_turevle_ayni() {
+    // Hız ve konum sıfırdan uzak: v̂^R̂ ve p̂^R̂ terimleri sınansın.
+    let truth = Nav {
+        q: Quat::from_euler(0.3, -0.2, 1.1),
+        v: Vec3::new(3.0, -2.0, 1.0),
+        p: Vec3::new(5.0, -3.0, -10.0),
+        bg: Vec3::new(0.01, -0.02, 0.005),
+        ba: Vec3::new(0.1, 0.05, -0.08),
+    };
+    let gyro = Vec3::new(0.4, -0.3, 0.2);
+    let accel = Vec3::new(0.5, 0.2, -9.0);
+    let g = Vec3::new(0.0, 0.0, G);
+    let dt = 1e-3;
+    let eps = 1e-2;
+    for k in 0..N {
+        let mut xi0 = [0.0; N];
+        xi0[k] = eps;
+        let est = sapmis(&truth, &xi0);
+        let phi = nav::transition(&est, g, dt);
+        let beklenen = phi.mul_vec(&xi0);
+        // Gerçek sensör (gerçek bias'larla) her iki yörüngeyi de besler.
+        let t1 = nav::propagate(&truth, gyro, accel, g, dt);
+        let e1 = nav::propagate(&est, gyro, accel, g, dt);
+        let olcu = hata(&e1, &t1);
+        for i in 0..N {
+            // Türev karşılaştırması: (ξ(dt) - ξ0)/dt ≈ A·ξ0.
+            let d_olcu = (olcu[i] - xi0[i]) / dt;
+            let d_bek = (beklenen[i] - xi0[i]) / dt;
+            let tol = 0.02 + 0.05 * d_bek.abs();
+            assert!(
+                (d_olcu - d_bek).abs() < tol,
+                "sütun {k}, satır {i}: sayısal {d_olcu}, analitik {d_bek}"
+            );
+        }
+    }
+}
+
+#[test]
+fn gnss_jacobianlari_sayisal_turevle_ayni() {
+    let truth = Nav {
+        q: Quat::from_euler(-0.2, 0.1, 2.0),
+        v: Vec3::new(4.0, 1.0, -0.5),
+        p: Vec3::new(20.0, -8.0, -15.0),
+        ..Nav::ZERO
+    };
+    let eps = 1e-3;
+    for k in 0..9 {
+        let mut xi = [0.0; N];
+        xi[k] = eps;
+        let est = sapmis(&truth, &xi);
+        let rp = est.p - truth.p;
+        let rv = est.v - truth.v;
+        for i in 0..3 {
+            let hp = dot(&pos_row(&est, i), &xi);
+            let hv = dot(&vel_row(&est, i), &xi);
+            assert!((rp.to_array()[i] - hp).abs() < 2e-4, "konum k={k} i={i}");
+            assert!((rv.to_array()[i] - hv).abs() < 2e-4, "hız k={k} i={i}");
+        }
+    }
+}
+
+// -------------------------------------------------------------- başlatma
+
+#[test]
+fn durağanken_baslar_egim_ve_yaw_dogru() {
+    let q = Quat::from_euler(0.1, -0.05, 1.0);
+    let mut sc = Senaryo::new(q, Vec3::new(0.004, -0.003, 0.002), Vec3::ZERO, false);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 150);
+    assert!(!est.is_initialized(), "pencere dolmadan başlamamalı");
+    sc.run(&mut est, 100);
+    assert!(est.is_initialized());
+    assert!(
+        yon_hatasi(&est, &sc.truth) < 2e-3,
+        "{}",
+        yon_hatasi(&est, &sc.truth)
+    );
+    assert!((est.nav.bg - sc.truth.bg).max_abs() < 1e-5);
+    let f = est.state(sc.t()).flags;
+    assert!(f.attitude_valid && f.heading_valid && f.initialized);
+}
+
+#[test]
+fn hareket_halindeyken_baslamaz() {
+    let mut sc = Senaryo::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    for _ in 0..1000 {
+        let _ = sc.step(&mut est, Vec3::new(0.0, 0.0, 1.0), Vec3::ZERO);
+    }
+    assert!(!est.is_initialized());
+    assert!(!est.state(sc.t()).flags.supports_attitude_control());
+}
+
+#[test]
+fn manyetometresiz_baslatmada_yon_gecersiz_egim_gecerli() {
+    let mut est = Estimator::new(EstimatorConfig::default());
+    for k in 0..300u64 {
+        let t = Timestamp::from_micros(k * DT_US);
+        let imu = [ImuSample {
+            t,
+            id: SensorId(0),
+            gyro_rps: Vec3::ZERO,
+            accel_mps2: Vec3::new(0.0, 0.0, -G),
+            temp_c: 25.0,
+        }];
+        let _ = est.update(t, &Inputs::with_imu(&imu));
+    }
+    let f = est.state(Timestamp::from_micros(300_000)).flags;
+    assert!(f.initialized && f.attitude_valid);
+    assert!(!f.heading_valid);
+    assert!(!f.horizontal_position_valid && !f.vertical_valid);
+}
+
+// -------------------------------------------------------- yakınsama, sağlık
+
+#[test]
+fn uzun_durağan_kosuda_bias_yakinsar_kovaryans_saglikli() {
+    let bg = Vec3::new(0.006, -0.004, 0.003);
+    let ba = Vec3::new(0.05, -0.04, 0.08);
+    let mut sc = Senaryo::new(Quat::from_euler(0.02, 0.03, -0.7), bg, ba, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 60_000);
+    assert!(est.is_initialized());
+    let e = est.nav.bg - bg;
+    assert!(e.max_abs() < 1e-3, "gyro bias hatası {e:?}");
+    // Durağanken yalnızca düşey ivme bias'ı gözlemlenebilir (yatay bileşen
+    // eğimle ayırt edilemez).
+    assert!((est.nav.ba.z - ba.z).abs() < 0.03, "{:?}", est.nav.ba);
+    assert!(yon_hatasi(&est, &sc.truth) < 0.02);
+    assert!(est.nav.p.max_abs() < 1.0 && est.nav.v.max_abs() < 0.2);
+    let p = est.covariance();
+    assert_eq!(p.asymmetry(), 0.0, "kovaryans simetrik değil");
+    assert!(p.cholesky().is_some(), "kovaryans pozitif tanımlı değil");
+    let f = est.state(sc.t()).flags;
+    assert!(f.supports_position_control() && f.heading_valid);
+}
+
+#[test]
+fn sabit_ivmeli_hareketi_izler() {
+    let mut sc = Senaryo::new(
+        Quat::IDENTITY,
+        Vec3::new(0.003, 0.0, -0.002),
+        Vec3::ZERO,
+        true,
+    );
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    // 10 s boyunca kuzeye 1 m/s² ivme ve yavaş yaw dönmesi.
+    for _ in 0..10_000 {
+        let _ = sc.step(&mut est, Vec3::new(0.0, 0.0, 0.2), Vec3::new(1.0, 0.0, 0.0));
+    }
+    assert!(
+        (est.nav.v - sc.truth.v).max_abs() < 0.3,
+        "{:?} vs {:?}",
+        est.nav.v,
+        sc.truth.v
+    );
+    assert!((est.nav.p - sc.truth.p).max_abs() < 1.5);
+    assert!(yon_hatasi(&est, &sc.truth) < 0.03);
+    assert!(est.covariance().cholesky().is_some());
+}
+
+#[test]
+fn nan_ornek_filtreye_girmez() {
+    let mut sc = Senaryo::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 1000);
+    let once = est.nav;
+    let t = Timestamp::from_micros(1_000_500);
+    let imu = [ImuSample {
+        t,
+        id: SensorId(0),
+        gyro_rps: Vec3::new(f32::NAN, 0.0, 0.0),
+        accel_mps2: Vec3::new(0.0, 0.0, -G),
+        temp_c: 25.0,
+    }];
+    let mag = [MagSample {
+        t,
+        id: SensorId(0),
+        field_gauss: Vec3::new(f32::NAN, 0.0, 0.0),
+    }];
+    let baro = [BaroSample {
+        t,
+        id: SensorId(0),
+        pressure_pa: f32::NAN,
+        temp_c: 25.0,
+    }];
+    let mut fix = sc.gnss(t, Vec3::ZERO, Vec3::ZERO);
+    fix.vel_ned_mps.x = f32::INFINITY;
+    let gnss = [fix];
+    let input = Inputs {
+        imu: &imu,
+        mag: &mag,
+        baro: &baro,
+        gnss: &gnss,
+        ..Inputs::empty()
+    };
+    let rep = est.update(t, &input);
+    assert!(!rep.diverged);
+    assert_eq!(est.nav, once, "geçersiz örnek durumu değiştirdi");
+    assert!(est.state(t).is_finite());
+}
+
+#[test]
+fn bozuk_kovaryans_iraksama_raporlar_ve_sifirlar() {
+    let mut sc = Senaryo::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 1000);
+    assert!(est.is_initialized());
+    let _ = est.cov.set(IV, IP, f32::NAN);
+    let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+    assert!(rep.diverged);
+    assert!(!est.is_initialized(), "ıraksayan filtre sıfırlanmalı");
+    let s = est.state(sc.t());
+    assert!(s.is_finite());
+    assert!(!s.flags.supports_attitude_control());
+    // Durağan kaldığı için yeniden başlar.
+    sc.run(&mut est, 500);
+    assert!(est.is_initialized());
+}
+
+#[test]
+fn gnss_surekli_reddedilirse_konum_sifirlanir() {
+    let mut sc = Senaryo::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    // GNSS çözümü aniden 1 km kayıyor (ör. sahte sinyal veya alıcı arızası).
+    sc.gnss_offset = Vec3::new(1000.0, 0.0, 0.0);
+    let mut iraksama = 0;
+    for _ in 0..4900 {
+        iraksama += u32::from(sc.step(&mut est, Vec3::ZERO, Vec3::ZERO).diverged);
+    }
+    assert_eq!(iraksama, 0, "5 s dolmadan sıfırlanmamalı");
+    assert!(est.nav.p.x.abs() < 5.0, "kapı sıçramayı reddetmeli");
+    assert!(!est.state(sc.t()).flags.horizontal_position_valid);
+    for _ in 0..300 {
+        iraksama += u32::from(sc.step(&mut est, Vec3::ZERO, Vec3::ZERO).diverged);
+    }
+    assert_eq!(iraksama, 1);
+    assert!((est.nav.p.x - 1000.0).abs() < 3.0);
+    assert!(est.covariance().cholesky().is_some());
+}
+
+#[test]
+fn ayni_girdi_ayni_kestirim() {
+    let kos = || {
+        let mut sc = Senaryo::new(
+            Quat::from_euler(0.1, 0.0, 0.5),
+            Vec3::splat(0.003),
+            Vec3::ZERO,
+            true,
+        );
+        let mut est = Estimator::new(EstimatorConfig::default());
+        sc.run(&mut est, 3000);
+        est.state(sc.t())
+    };
+    assert_eq!(kos(), kos());
+}
+
+#[test]
+fn global_konum_donusumu_tutarli() {
+    let o = Origin::new(LAT0, LON0, ALT0);
+    let sc = Senaryo::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
+    let p = Vec3::new(123.4, -56.7, -8.9);
+    let f = sc.gnss(Timestamp::ZERO, p, Vec3::ZERO);
+    let back = o.to_ned(f.lat_1e7, f.lon_1e7, f.alt_mm);
+    assert!((back - p).max_abs() < 0.02, "{back:?}");
+    // Boylam ±180° sarması.
+    let o = Origin::new(0, 1_799_999_000, 0);
+    let e = o.to_ned(0, -1_799_999_000, 0).y;
+    assert!(e > 0.0 && e < 30.0, "{e}");
+}
+
+#[test]
+fn sayisal_jacobian_analitik_hiz_satiriyla_ayni() {
+    use core_math::QuatExt;
+    let nav = Nav {
+        q: Quat::from_euler(0.3, -0.2, 1.1).normalize(),
+        v: Vec3::new(2.0, -1.0, 0.5),
+        p: Vec3::new(10.0, -4.0, -3.0),
+        bg: Vec3::new(0.01, -0.02, 0.005),
+        ba: Vec3::new(0.1, -0.05, 0.02),
+    };
+    let num = numeric_rows(&nav, |x| x.v.to_array());
+    for (i, row) in num.iter().enumerate() {
+        let ana = vel_row(&nav, i);
+        for j in 0..N {
+            assert!(
+                (row[j] - ana[j]).abs() < 5e-3,
+                "satır {i} sütun {j}: {} / {}",
+                row[j],
+                ana[j]
+            );
+        }
+    }
+}
+
+#[test]
+fn manyetometre_surekli_reddedilirse_yon_sifirlanir() {
+    use core_math::QuatExt;
+    let mut sc = Senaryo::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    assert!(yon_hatasi(&est, &sc.truth) < 0.05);
+    // Yön 90° kayar (ör. kalkış öncesi demir yapı yanında yanlış başlatma).
+    est.nav.q = Quat::from_rotvec(Vec3::new(0.0, 0.0, 1.57))
+        .compose(est.nav.q)
+        .normalize();
+    let mut sifirlama = 0;
+    for _ in 0..4900 {
+        sifirlama += u32::from(sc.step(&mut est, Vec3::ZERO, Vec3::ZERO).heading_reset);
+    }
+    assert_eq!(sifirlama, 0, "5 s dolmadan sıfırlanmamalı");
+    assert!(
+        yon_hatasi(&est, &sc.truth) > 1.0,
+        "kapı büyük hatayı düzeltemez"
+    );
+    for _ in 0..300 {
+        sifirlama += u32::from(sc.step(&mut est, Vec3::ZERO, Vec3::ZERO).heading_reset);
+    }
+    assert_eq!(sifirlama, 1);
+    assert!(
+        yon_hatasi(&est, &sc.truth) < 0.1,
+        "yön {}",
+        yon_hatasi(&est, &sc.truth)
+    );
+    assert!(est.covariance().cholesky().is_some());
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+}
+
+#[test]
+fn jiroskop_doyumunda_yonelim_gecersiz_sonra_yeniden_yakinsar() {
+    let mut sc = Senaryo::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+    // 20 ms boyunca jiroskop ölçüm aralığının dışında (ör. sert çarpma).
+    for _ in 0..20 {
+        let t = sc.t();
+        let imu = [ImuSample {
+            t,
+            id: SensorId(0),
+            gyro_rps: Vec3::new(40.0, 0.0, 0.0),
+            accel_mps2: Vec3::new(0.0, 0.0, -G),
+            temp_c: 25.0,
+        }];
+        let _ = est.update(t, &Inputs::with_imu(&imu));
+        sc.k += 1;
+    }
+    let f = est.state(sc.t()).flags;
+    assert!(
+        !f.attitude_valid,
+        "doyumdan sonra yönelim geçerli kalmamalı"
+    );
+    assert!(est.nav.is_finite() && est.covariance().cholesky().is_some());
+    // Normal ölçümlerle yeniden yakınsar.
+    sc.run(&mut est, 10_000);
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+    assert!(yon_hatasi(&est, &sc.truth) < 0.05);
+}

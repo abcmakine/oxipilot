@@ -1,0 +1,734 @@
+# İş paketleri panosu
+
+Planın (`docs/plan/otopilot-proje-plani.md`) Faz 0 maddeleri uygulanabilir iş
+paketlerine bölünmüştür. **Bu dosya projenin tek doğruluk kaynağıdır:** bir
+paketin durumu burada güncellenmeden kapatılmış sayılmaz.
+
+Paket sırası bağlayıcıdır (plan §7): altyapı önce, algoritma sonra. Ters
+çevrildiğinde altyapı hiçbir zaman geri dönüp yazılmıyor.
+
+## Faz 0 — Temel
+
+| # | Paket | Durum | Çıktı |
+|---|---|---|---|
+| A0 | Depo iskeleti, lisans katmanları, ADR'ler | **bitti** | 26 crate'lik workspace, ADR-0001..0009, SPDX politikası, F405'te derlenen boş firmware (flash 1148 B / RAM 0 B) |
+| A1 | `core-types`: zaman, birimler, `Inputs`/`Outputs` | **bitti** | 14 modül, 54 test, `no_std` + thumbv7em doğrulandı |
+| A2 | `Autopilot::step()` sözleşmesi (iskelet) | **bitti** | Yeni `core-autopilot` crate'i, 13 test; firmware'e bağlı, flash 3284 B / statik RAM 0 B |
+| A3 | HAL trait yüzeyi | **bitti** | `oxi-hal`: 8 grup, zorunlu ~25 fonksiyon; embedded-hal/io yeniden kullanıldı (ADR-0010); mock'lar; 15 test |
+| A4 | Statik mesaj bus | **bitti** | `oxi-bus`: konu = struct alanı, halka arabellek, abone başına imleç, kayıp sayacı; 10 test; firmware'e bağlı |
+| A5 | `sim/physics` + `sim/runner` | **bitti** | 6DOF fizik, X-quad modeli, IMU/baro/GNSS/mag modelleri, lockstep koşucu (~1800x gerçek zaman); 31 test |
+| A6 | Girdi-tam log şeması + `logdec` + `replay` | **bitti** (`logdec` ertelendi) | `oxi-log`: elle yazılmış ikili şema, CRC'li çerçeve, bozuk bölümden kurtarma; `sim-runner --log`; `replay` (tolerans bantlı karşılaştırma); 15 test |
+| A7 | Senaryo formatı + koşucu + arıza enjeksiyonu | **bitti** | TOML senaryo şeması (`[scenario]`/`[[events]]`/`[[assert]]`), `sim-runner --scenario`, sensör kapatma/dropout/bozma, 4 regresyon senaryosu, `senaryo` CI kapısı; 13 test |
+| A8 | Kart tanımı + `mcu/stm32f405.toml` + `boardlint` | **bitti** (MCU tablosu doğrulanmadı) | `oxi-board` şeması (`no_std` değer tipleri + `std` ayrıştırma/lint), ADR-0008 seviye 1-2, timer/DMA kısıt araması, `boards/ornek-f405.toml`, `boardlint` CI kapısı; 23 test |
+| A9 | Sürücü manifesti + `build.rs` enum üretici | **bitti** (gerçek sürücü yok) | `oxi-drivers`: `Imu` trait'i, `manifest.toml` → `ImuDevice` enum + `create()` + match blokları, `tier0`/`tier1` filtresi, bus işlem izi oynatıcısı (`TraceSpi`), mock IMU; 14 test; `nostd` kapısında |
+| A10 | CI kapıları | **kısmen** | `tools/ci/kapilar.sh` + GitHub Actions: biçim, clippy, test, no_std, bağımlılık yönü, lisans, yasaklı kalıplar, F405 boyutu; A7/A8 ile senaryo ve boardlint kapıları eklendi. Golden log kapısı, ilk gerçek uçuş logları gelince |
+| A11 | `core-math` + InEKF (host'ta, SITL doğrulamalı) | **bitti** | `core-math` (Mat, SO(3), SE₂(3), 22 test); `core-estimator`: SE₂(3) üzerinde sağ-değişmez EKF + gyro/ivme bias'ı, GNSS/baro/mag füzyonu, ıraksama tespiti (12 test); `step()`'e bağlı; SITL'de gerçek duruma karşı 5 test, replay toleranssız birebir |
+
+**Faz 0 kapısı:** F405'te derlenen boş firmware ✔, ölçülmüş taban bütçe ✔,
+çalışan boyut bütçesi kapısı ✔ (A10; eşik şimdilik fiziksel sınır), SITL'de doğrulanmış InEKF ✔ (A11), lint'lenen
+ilk kart tanımı ✔ (A8; MCU tablosu ST belgelerine karşı henüz doğrulanmadı).
+
+## Faz 1 — İlk uçuş
+
+Donanım gerektiren kalemler (STM32F4 portu, sürücüler, uçuş) proje sahibinin
+tezgâhını bekler; SITL'de yapılabilenler önce gelir.
+
+| # | Paket | Durum | Çıktı |
+|---|---|---|---|
+| F1 | Stabilize: araç + tahsis + INDI + arm/RC failsafe (SITL) | **bitti** | `core-vehicle` (QuadX, motor modeli, güvenli durum), `core-allocation` (öncelikli doyum), `core-control` (yönelim P + INDI + dikey hız PI), arm koşulları, RC kaybında kontrollü iniş + otomatik disarm; SITL'de gerçek duruma karşı 4 uçuş testi; log şeması v2 |
+| F2 | AltHold + genel iniş/kalkış tespiti + otomatik disarm | **bitti** | AltHold (çubuk ortada irtifa tutma, dışında 2.5/1.5 m/s hız), Stabilize/AltHold/failsafe ortak iniş tespiti, yerde moment kesme, rölantide 5 s sonra disarm; 3 yeni SITL testi |
+| F3 | Dış simülatör köprüsü (`oxi-simlink`) + JSBSim | **bitti** (Gazebo bekliyor) | Lockstep UDP protokolü (Apache), `sim-runner --external` + yerleşik AltHold profili, referans adaptör (CI), JSBSim quad modeli + Python adaptörü; JSBSim'de tam profil uçuldu, log replay'de tolerans 0; `jsbsim` CI kapısı |
+| F4 | Model hatası ve esinti dayanıklılığı (SITL) | **bitti** | Sim'e tohumlu Gauss-Markov esinti (`SimConfig.gust`) ve motor başına itki çarpanı (`QuadParams.thrust_scale`); bozuk araç, sert esinti, zayıf motor ve RC kaybı testleri; çekirdek nominal aracı bilir |
+| F5 | PositionHold + konumda failsafe inişi | **bitti** | Konum P → yatay hız PI → ivme → eğim kaskadı, çubukla 5 m/s hız, GNSS kaybında AltHold'a düşüş, RC kaybında olduğu yere iniş; 4 SITL testi; JSBSim profili PositionHold'a geçti |
+| F6 | GNSS'siz yönelim: yardımcı ölçüm yokken sahte ölçümler | **bitti** | Yerde durağanken sıfır hız (ZUPT), uçuşta gevşek sabit konum; yatay bayraklar yalnızca gerçek GNSS'e bağlı; GNSS'siz arm + AltHold uçuşu; 2 SITL testi |
+| F7 | PX4 ile davranış eşliği: failsafe zinciri ve kayıp geçişleri | **kısmen** | RC kaybında 5 s Hold (RC dönerse mod iadesi) → Land → Descend; konum kaybında Altitude/Stabilized, yükseklik kaybında Stabilized; 3 SITL testi. Return ve sürükleme füzyonu açık |
+| F8 | Multikopter sürükleme füzyonu (GNSS'siz hız bilgisi) | **bitti** | Yatay özgül kuvvet = -k·(Rᵀv)ₓᵧ + b_a; sayısal Jacobian (analitikle testli); uzun GNSS kaybında eğim hatası 8.4° → 0.26°; 2 SITL testi |
+| F9 | Manyetometre kurtarması + jiroskop doyumu (x-io Fusion fikirleri) | **bitti** | 5 s kesintisiz manyetometre reddinde yaw sıfırlama + `HeadingReset` olayı; doymuş jiroskopta yönelim belirsizliği büyütülür; 2 birim testi; log şeması v4 |
+| F10 | Return (RTL) + RC kaybı zincirinde Return | **bitti** | Ev konumu (arm anında veya yerde ilk geçerli konum), tırman → eve dön → bekle → in → disarm; RC kaybında Hold → Return → (yapılamıyorsa) Land/Descend; dönüşte konum kaybında yerinde alçalma; 4 yeni SITL testi |
+| F11 | MAVLink 2 katmanı + SITL yer istasyonu bağlantısı | **bitti** | `oxi-mavlink` (Apache, no_std): çerçeve, CRC, kurtarmalı ayrıştırıcı, 7 mesaj; `sim-runner --mavlink` ile QGC/GCS bağlantısı (arm, mod, joystick, telemetri); 11 test. Gerçek QGC ile denenmedi |
+| F12 | Drivers: ICM-42688-P, DPS310, BMP280, UBX, CRSF, SBUS, DShot | **done** (not on hardware) | Four manifest families (imu, baro, gnss, rc) generated by build.rs; trace player gained I2C and delay steps; boardlint checks sensor types and UART functions against the manifest; 55 driver tests + 1 boardlint test. Firmware does not use them yet (F15) |
+
+## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
+
+| Paket | Flash | Statik RAM | Not |
+|---|---|---|---|
+| A0 | 1148 B | 0 B | Boş firmware (vector table 1024 + text 124) |
+| A2 | 3284 B | 0 B | `Autopilot::step()` bağlı (text 2244 + rodata 16); `Autopilot` yığında |
+| A4 | 4516 B | 1136 B | + `static Topic<Outputs, 2>` (text 2340, data 1136); `Outputs` ≈ 568 B |
+| A10 | 4968 B | 1136 B | + saat gerilemesinde durdurma komutlarının işlenmesi (text 2792) |
+| A11 | 27820 B | 1136 B | + InEKF + `core-math` + `libm` (text 23964 + rodata 1696); firmware girdisi `black_box`'a alındı, aksi hâlde kestirimci ölü kod sayılıp ölçülmüyordu. Kestirimci `Autopilot` içinde yığında (~1.2 KB) |
+| F1 | 36584 B | 1136 B | + araç, tahsis, INDI/dikey hız kontrolcüleri, Butterworth filtreleri |
+| F2 | 37640 B | 1136 B | + AltHold, iniş/kalkış tespiti |
+| F5 | 39256 B | 1136 B | + PositionHold (yatay hız PI, ivmeden eğim) |
+| F6 | 39960 B | 1136 B | + GNSS yokken sahte ölçümler (ZUPT, sabit konum) |
+| F7 | 40224 B | 1136 B | + failsafe Hold aşaması ve mod iadesi |
+| F8 | 40936 B | 1136 B | + sürükleme füzyonu, sayısal Jacobian |
+| F9 | 41296 B | 1136 B | + manyetometre kurtarması, jiroskop doyumu |
+| F10 | 42376 B | 1136 B | + Return (RTL), ev konumu |
+
+Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
+ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
+(`FLASH_BUTCE_B`, `RAM_BUTCE_B`); daraltmak bir bütçe kararıdır.
+
+## A2 notları
+
+- `Autopilot::step()` kestirimci olmadan dürüst davranır: arm ve uçuş komutları
+  `EstimatorNotReady` ile reddedilir, aktüatörler daima güvenli durumdadır.
+  Katmanlar eklendikçe yalnızca bu reddin koşulu daralır.
+- Parametre tablosu yok: değişiklikler `ParamRejected` üretir (sessizce
+  yutulmaz). Tablo A6 log şemasıyla birlikte gelecek.
+- Firmware döngüsündeki yapay zaman **geçicidir** (Faz 1'de timer kesmesine
+  taşınacak, ADR-0002); firmware şu hâliyle kart üstünde anlamlı bir iş yapmaz.
+
+## A3 notları
+
+- `oxi-hal` Apache-2.0 ve GPL crate'e bağımlı olamaz; bu yüzden zaman `u64` µs
+  (ADR-0010). Bağımlılık ağacı: yalnızca `embedded-hal` 1.0 + `embedded-io` 0.6.
+- DShot 1..=47 ESC komut aralığı gaz yolundan reddedilir; geçersiz yazma kısmi
+  uygulanmaz. Bu kural trait sözleşmesindedir ve mock'ta testlidir.
+- `hal-conformance` (hedefte koşan uygunluk paketi) henüz yok: gerçek bir MCU
+  portu gerektirir, Faz 1 STM32F4 portuyla birlikte gelecek.
+
+## A4 notları
+
+- Bus çekirdeğin dışındadır: çekirdek `Inputs`/`Outputs` görür, bus platform
+  görevlerini bağlar (sürücü → kontrol kesmesi → `Inputs`; `Outputs` →
+  telemetri/log).
+- Eşzamanlılık `critical-section` ile; `unsafe` yok. Kritik bölüm bir mesaj
+  kopyası kadar sürer — `Outputs` (~568 B) için bu süre SIH'te ölçülecek.
+- Eşzamanlı yayım/okuma testi release modda 30 koşuda kararlı: her mesaj ya
+  alınıyor ya kayıp sayılıyor, sıra bozulmuyor.
+- **A10'a devredilen bulgu:** `static` konular `.data`'ya düşüyor (başlangıç
+  değeri `None` sıfır bit deseni değil), yani RAM kadar flash da harcanıyor
+  (şu an 1136 B). Çözüm `MaybeUninit` ile `.bss`'e almak ve `unsafe`
+  gerektiriyor; boyut kapısı kurulurken ölçümle karar verilecek.
+
+## A5 notları
+
+- Doğrulama analitik: 10 m serbest düşüş 1.444 s / 13.67 m/s (sürüklemesiz
+  analitik 1.428 s / 14.0 m/s); düşüşte IMU ağırlıksızlık, yerde -9.81 okuyor;
+  hover komutu 5 s'de irtifayı ±5 cm tutuyor; roll/pitch/yaw işaretleri testli.
+- Hız (release, iskelet çekirdekle): 10 dk uçuş 0.33 s'de, ~1800x. Kestirimci
+  ve kontrolcü geldikçe düşecek; her pakette yeniden ölçülecek.
+- Determinizm: aynı tohum → adım adım aynı IMU, `Outputs` ve gerçek durum.
+  Her sensörün kendi üreteci var; bir sensörü kapatmak diğerlerinin gürültü
+  dizisini değiştirmiyor (testli).
+- Arıza enjeksiyonu kancası hazır: her sensörde `enabled` ve `dropout_prob`
+  çalışma zamanında değiştirilebilir (A7 senaryoları bunu kullanacak).
+- **Açık:** motor yerleşimi `sim-vehicles::QUAD_X_*` tablosunda; `core-vehicle`
+  tahsis geometrisi yazıldığında ikisini bağlayan tutarlılık testi eklenmeli.
+- **Henüz modellenmeyen:** GNSS gecikmesi, ölçek hatası, kuantalama, sıcaklık
+  bias'ı, yerde sekme/devrilme/sürtünme. Fizik ve kontrol 1:1 (alt adım yok).
+- SIH: fizik `no_std` ve thumbv7em'de derleniyor, ama henüz MCU üzerinde
+  koşturulmadı (gerçek kart gerektirir).
+
+## A6 notları
+
+- Kodlama elle yazılmıştır (proje sahibi kararı, 2026-10-31): dış bağımlılık
+  yok. Little-endian, `f32` bit deseniyle (NaN dahil birebir). Enum etiketleri
+  şemanın parçasıdır; kodlayıcıdaki `match`'ler joker kolsuzdur, yani
+  `core-types`'a eklenen her varyant log şeması güncellenmeden derlenmez.
+- Çerçeve: `A5 4C | tür | uzunluk u16 | yük | CRC-32`. Bozuk çerçeve atlanır,
+  sonraki senkron aranır, atlanan bayt raporlanır. Kayıtlar: başlık (şema
+  sürümü, döngü frekansı, RNG tohumu, DofSpec), adım (`t` + `Inputs`),
+  `Outputs` (seyreltilebilir; yalnızca karşılaştırma için).
+- Kodlama `no_std` ve tahsissizdir; adımı vektörlere çözmek (`LoggedStep`)
+  `alloc` özelliği arkasındadır, firmware açmaz.
+- `replay DOSYA [--tol X]`: çıkış 0 aynı, 1 fark, 2 bozuk/okunamaz.
+  `step_duration` karşılaştırılmaz (platform ölçümü, deterministik değil).
+  SITL→replay uçtan uca testi `cargo test` içinde koşar; ayrı CI kapısı
+  gerekmedi.
+- **Bant genişliği:** SITL'de adım başına ~330 B (çoğu `Outputs`), 1 kHz'de
+  ~330 KB/s. Tier 0 için fazla: Faz 1'de `Outputs` seyreltilecek ve şema v2'de
+  delta/değişken uzunluklu kodlama değerlendirilecek.
+- **`logdec` ertelendi:** Apache-2.0 ve GPL `core-types` şemasını okuyamaz
+  (ADR-0004). GPL'e geçirmek veya şemayı ayırmak proje sahibinin kararı.
+- `EventQueue::add_dropped` eklendi: çözücü taşma sayacını birebir kurabilsin.
+
+## A10 notları
+
+- Kapıların mantığı `tools/ci/kapilar.sh` içindedir; GitHub Actions yalnızca
+  sırayla çağırır. Yerelde `bash tools/ci/kapilar.sh [kapı...]`.
+- Bağımlılık kapısı üç kuralı zorlar: `core-*` → `oxi-hal`/`platform-*`/
+  `embassy*` yok; `core-compliance` yalnızca `core-types`'a bağımlı; Apache
+  crate'lerin ağacında GPL yok. Her kural bilerek ihlal edilerek denendi ve
+  yakalandı (dolaylı bağımlılık dahil).
+- Lisans kapısı `cargo tree` lisans alanına bakar (GPL/MPL/SSPL/BUSL/EUPL/CDDL
+  ve lisanssız paket reddedilir). `cargo-deny` daha ayrıntılıdır; bağımlılık
+  sayısı arttığında geçilebilir.
+- No-alloc doğrulaması şimdilik iki katmanlı: çekirdek `thumbv7em`'de
+  global allocator olmadan derlenir ve `alloc` kullanımı yasaklı kalıptır.
+- **Güvenlik düzeltmesi (A2 iskeleti):** saat geri gittiğinde `step()` erken
+  dönüyor ve disarm/acil durdurma dahil hiçbir komutu işlemiyordu. Artık
+  durdurma komutları (yetki ve onay kontrolleriyle) işlenir, diğer komutlar
+  `RejectReason::ClockFault` ile, parametre değişiklikleri `ParamRejected` ile
+  reddedilir; durum yine ilerlemez. 3 test eklendi.
+
+## A7 notları
+
+- Koşucu ayrı crate değil, `sim-runner`'ın `scenario` modülü ve
+  `--scenario DOSYA|DİZİN` bayrağıdır. Gerekçe: lisans aynı (GPL, çekirdeği
+  koşturur), arıza kancaları `Sim`'in iç alanlarına erişiyor, ayrı ikili
+  aynı kurulum kodunu kopyalardı. Bağımlılık: `toml` + `serde` (workspace'te
+  zaten tanımlı, MIT/Apache); `toml` yalnızca host aracında.
+- Şema plan §6.5 örneğini izler; iki bilinçli sapma: zaman alanları birim
+  ekli (`t_s`, `from_s`, `to_s`) ve doğrulamalar serbest metin ifade değil
+  yapılandırılmış alanlar (`check`, `min`/`max`, `equals`, `sensor`,
+  `severity`, `event`, pencere). Bilinmeyen anahtar ve ilgisiz alan hatadır:
+  yazım hatası "her zaman geçen" doğrulamaya dönüşmez. Mod/olay adları
+  çekirdekteki varyant adlarıdır; eşleme joker kolsuzdur, çekirdeğe eklenen
+  varyant senaryo şemasında adlandırılmadan derlenmez.
+- Doğrulamalar: `mode`, `events`, `dropped_events`, `samples`, `max_alt_m`,
+  `min_alt_m`, `touchdown_time_s`, `touchdown_speed_mps`, `no_touchdown`,
+  `max_motor_cmd`. Çekirdek arm olmadığı için eğim/konum hatası gibi uçuş
+  doğrulamaları kontrolcüyle birlikte eklenecek.
+- Arızalar: `off`, `dropout` (`prob`), `corrupt` (yalnızca `imu0`: örnek
+  çekirdeğe NaN gider, `Sim::set_imu_corrupt`), `sensor_restore`. Rüzgâr
+  sabit; esinti (`gust`) henüz modellenmiyor.
+- Çıkış kodu `replay` ile aynı düzende: 0 geçti, 1 doğrulama kaldı, 2 geçersiz
+  veya okunamayan senaryo. `--log` tek dosyalı senaryoda girdi-tam log yazar.
+- Senaryolar (`scenarios/regression/`): serbest düşüş (analitik iniş),
+  IMU %50 dropout (pencerede ~500/1000 örnek), IMU bozulması (500
+  `SensorRejected`), GNSS kapatma (pencerede 0 fix, diğer sensörler
+  etkilenmez). Dört senaryo release'te ~0.05 s.
+- **Açık:** çekirdek sensör sessizliğinde henüz `SensorTimeout` üretmiyor;
+  IMU dropout senaryosu bu yüzden yalnızca örnek sayısını doğruluyor.
+  Kestirimci gelince (A11 sonrası) senaryoya olay doğrulaması eklenmeli.
+- `StepRecord`'a adım başına örnek bayrağı (`sampled`) eklendi; özet
+  biriktirme `Summary::record` olarak ayrıldı (serbest koşu ve senaryo
+  aynı kodu kullanır).
+
+## A9 notları
+
+- Manifest şeması (`crates/drivers/manifest.toml`): `id`, `module`, `bus`
+  (`spi`|`i2c`), `tier` (0|1) veya `test_only = true`. Bilinmeyen alan veya
+  tür anahtarı, geçersiz `id`, tekrar eden `id` derleme hatasıdır. `id`
+  kararlıdır (küçük harf, rakam, tekil tire), tüm türler arasında tekildir ve
+  kart TOML'undaki sensör `type` alanı buna bakar (A8 boardlint).
+- Üretici `build/gen.rs`'tedir; `build.rs` onu çağırır ve aynı dosya lib
+  testlerine dahil edilir (şema kuralları `cargo test` ile denenir).
+  Modül sözleşmesi: `module` yolu `pub struct Driver<B>` ve
+  `Driver::new(bus, sensor)` (I2C: `new(bus, addr, sensor)`) sunar.
+- Tier filtresi toplanabilir cargo özellikleridir: `tier1` ⊃ `tier0`,
+  varsayılan `tier1`. Firmware `default-features = false, features =
+  ["tier0"]` ile bağlanacak. Filtre dışı kalan kimlik için `create()`
+  `NotCompiled`, manifest'te olmayan için `UnknownDriver` döner (plan §6.6
+  açılış doğrulaması: okunabilir hata); hata bus'ı geri verir.
+- Plan §6.6'dan sapma: trait `init(&mut self, bus)` değil, sürücü bus'ını
+  (`SpiDevice` veya `I2c` + adres) sahiplenir. Enum varyantı bus tipini
+  taşır (`ImuDevice<S, I>`); CS ve paylaşımlı bus platform katmanında.
+  Varyantsız yapılandırma da derlenir (gizli `Infallible` varyantı).
+- İz biçimi: `> W reg b...`, `> R reg -> b...`, `#` yorum. Register bayraksız
+  yazılır, okuma bayrağı `TraceSpi::new(iz, 0x80)` ile verilir. İlk sapma
+  kaydedilir, bus hata döner, `finish()` satır numarasıyla `Err` verir;
+  eksik ve fazla işlem de yakalanır. Tahsis yok, `mock` özelliği arkasında.
+- Gerçek sensör sürücüsü yazılmadı: veri sayfası erişimi yoktu (temiz oda).
+  `mock-imu` uydurma bir register haritası kullanır. ICM-42688-P vb. ilk
+  gerçek sürücü veri sayfasıyla ve donanımdan kaydedilmiş izle gelmeli.
+- Açık: kart rotasyonu sürücü katmanına (`sensor.rs` dokümanı) henüz
+  bağlanmadı; baro/mag/GNSS türleri `gen.rs`'e birer `Kind` ekleyerek gelir.
+  Faz 1: izi gerçek bus'tan kaydeden enstrümante `SpiDevice` sarmalayıcısı.
+
+## A8 notları
+
+- **Katman kararı:** `oxi-board` varsayılan olarak `no_std`, tahsissiz değer
+  tipleri sunar (`Pin`, `Rotation`, `MotorProtocol`, `DmaSlot`); firmware
+  seviye 3 açılış doğrulamasında bunları kullanacak. TOML şeması ve lint
+  `std` özelliği arkasındadır (`serde` + `toml`, ikisi de workspace'te
+  tanımlıydı): kart dosyası insan yazımıdır, hata mesajı adları geri
+  göstermeli, MCU'da TOML ayrıştırmak tahsis ister. Firmware'e giden derlenmiş
+  sabit tablo biçimi Faz 1 işidir. `oxi-board` no_std kapısına eklendi.
+- **Kaynak atama:** SPI rx/tx ve DShot çıkışlarının timer kanalı + DMA akışı
+  seçimi küçük bir kısıt aramasıdır (akış ve timer kanalı tek sahipli; bir
+  timer'ın kanalları aynı protokolü paylaşır). Arama deterministik; `-v` ile
+  bulunan atama yazılır. Çözüm yoksa çözümsüz en kısa önek bulunur ve son
+  isteğin her seçeneği için kaynağı tutan istek gösterilir.
+- **Çıkış kodu:** 0 geçti (uyarı olabilir), 1 kart reddedildi (TOML/şema
+  hatası dahil), 2 kullanım hatası, okunamayan dosya, olmayan/bozuk MCU
+  tablosu. Bilinmeyen alan reddedilir (`deny_unknown_fields`).
+- **`mcu/stm32f405.toml` DOĞRULANMADI:** ST belgelerine (DS8626, RM0090) bu
+  pakette erişilemedi. Tablo yalnızca örnek kartın kullandığı 13 pin ve 10 DMA
+  isteğiyle sınırlı, tüm girdiler `verified = false`; boardlint bunu her
+  kartta uyarı olarak basar. Belgeyle satır satır karşılaştırıp
+  `verified = true` yapmak açık iştir; donanımda denenmeden önce şart.
+- **A9'a bağlı:** sensör `type` alanı şimdilik `lint::KNOWN_SENSOR_TYPES`
+  listesine karşı doğrulanır. A9 manifesti birleşince liste kaldırılıp
+  manifestteki `id` ile değiştirilecek (ADR-0008 seviye 1'in son maddesi).
+- **Kapsam dışı:** UART/I2C DMA'sı (kesmeyle sürülür varsayıldı), EXTI hattı
+  çakışması (aynı numaralı iki `int` pini), timer'ın başka işe (ör. LED,
+  PPM) ayrılması, ADC pinleri. Gerçek ihtiyaç doğunca eklenecek.
+- **Ortam notu:** worktree ana deponun içinde olduğunda (`.claude/worktrees`)
+  `crates/firmware` kendini kök `Cargo.toml` workspace'inde sanar ve boyut
+  kapısı derlenmez. Depo dışındaki kopyada ölçüldü: flash 4968 B / RAM 1136 B
+  (A10 ile aynı; firmware `oxi-board`'u kullanmıyor).
+
+## A11 notları
+
+- **Matris tipi:** `nalgebra` eklenmedi; `core-math::Mat<R, C>` (const
+  generic, yığında) yeterli oldu: çarpım, devrik, blok, simetrikleştirme,
+  Cholesky. Dışa açık indeksleme `get` ile, sınır dışı `None`.
+- **Sağ-değişmez seçimi:** bias'sız çekirdek blokta hata dinamiği yalnızca
+  `g`'ye bağlı (yörüngeden bağımsız); gözlemlenemeyen yaw dünya z ekseninde
+  temiz ayrılır; bayraklar doğrudan kovaryanstan okunur. Bedeli GNSS
+  Jacobian'larının `p̂^`/`v̂^` ile duruma bağlı olması. Türetim
+  `core-estimator` modül dokümanında; Jacobian'lar sayısal türevle testli.
+- Düzeltmeler sıralı skaler (matris tersi yok), Joseph biçimi, her skalerde
+  5σ χ² kapısı. Manyetometre yalnızca yaw'u düzeltir (eğim kuplajı bilinçli
+  sıfır: manyetik bozulma roll/pitch'i bozmasın).
+- **Iraksama:** durum/kovaryans sonlu değil, köşegen negatif veya fiziksel
+  sınır dışı → `Event::EstimatorDiverged` + filtre sıfırdan başlar. GNSS
+  konumu 5 s boyunca sürekli reddedilirse konum/hız GNSS'e sıfırlanır (aynı
+  olay). Uçuşta sıfırdan başlama durağanlık bekler, yani havada yeniden
+  başlatma **yok**: Faz 1 failsafe kararı.
+- **Arm hâlâ reddedilir.** Kestirim yönelim kontrolüne yeterliyse neden
+  `ModeUnsupportedForVehicle` (kontrol katmanı yok), değilse
+  `EstimatorNotReady`. Yeni `RejectReason` eklenmedi (log şeması değişmesin).
+- **SITL doğrulaması** (sim-runner `tests_estimator`, ilk 10 s yakınsama
+  hariç en kötü değerler): yerde 60 s eğim ≈0.5°, yaw ≈0.4°, hız 0.07 m/s,
+  konum 0.46 m, gyro bias <1.5e-3 rad/s, düşey ivme bias'ı <0.03 m/s²;
+  sabit motorla hover ve hover'dan serbest düşüş (yönelim ≈1°, hız 0.1 m/s,
+  konum 0.23 m). Eğim tabanı ~0.3°/eksen: durağanken yatay ivme bias'ı
+  eğimden ayırt edilemez (gözlemlenemez), filtre hatası değil.
+- Kontrolcü olmadığından hover senaryosu için `Sim::set_motor_override`
+  eklendi; çekirdeğin girdisini/çıktısını değiştirmez, log/replay etkilenmez.
+  `sim-sensors`'a `true_accel_bias()` eklendi.
+- Determinizm: aynı tohum → aynı kestirim (bit düzeyinde); kestirimli SITL
+  logu `replay`'de **tolerans 0** ile birebir.
+- **Hız:** SITL 10 dk uçuş 5.6 s (~107x; A5'te ~1800x). Adım başına
+  15×15 kovaryans öngörüsü baskın. F405'te 1 kHz'e sığdığı SIH'te
+  ölçülmeli; gerekirse Φ'nin seyrekliği tam kullanılır (sol çarpım sıfırları
+  zaten atlıyor) veya kovaryans öngörüsü alt-örneklenir.
+- **Açık:** manyetik sapma (declination) çekirdekte parametre değil
+  (varsayılan 0). Sim'in varsayılan alanı ~4.4° sapmalı; doğruluk testleri
+  sapmasız alan kullanır, sapmanın yaw'a etkisi ayrı testte belgelendi.
+  Parametre tablosu (veya WMM) ile Faz 1'de kapanır. Baro bias/kayması
+  durumda yok; GNSS gecikmesi telafi edilmiyor (sim de modellemiyor);
+  rüzgâr durumu yok (`wind_ned_mps` sıfır).
+- **Ortam:** `.claude/worktrees` altındaki worktree'de boyut kapısı
+  derlenmiyor (firmware dış kök `Cargo.toml`'u workspace sanıyor); ölçüm
+  depo dışı kopyada yapıldı, diğer kapılar worktree'de yeşil.
+
+## F1 notları
+
+- **Zincir:** InEKF → yönelim P (`att_p` 7/7/3) → açısal hız INDI
+  (`rate_k` 25/25/12, 30 Hz 2. derece Butterworth jiroskop ve moment
+  tahmini için **aynı** filtre) → X-quad tahsisi. Moment tahmini, ESC hız
+  geri bildirimi olmadığı için önceki komutun motor gecikme modelinden
+  (`core-vehicle::MotorModel`) gelir. Kazançlar kod sabiti; parametre
+  tablosuyla taşınacak.
+- **Tahsis önceliği:** roll/pitch (yön korunarak küçültülür) → kolektif
+  kaydırma → yaw. Her feda `SaturationFlags` ile bildirilir; moment
+  doyumunda `ActuatorSaturated` olayı.
+- **Arm koşulları** sırayla: kestirim yönelime yeterli, uyum kararı izin
+  veriyor, RC bağlı, gaz en altta. Yeni red nedenleri: `RcMissing`,
+  `ThrottleNotLow`, `NotArmed` (log şeması etiketleri 11–13).
+- **Uyum modülü yok:** `Config::compliance_placeholder` her adımda çıktıya
+  yazılır. `Config::multirotor_default` (firmware) arm'a **izin vermez**;
+  yalnızca `Config::sitl` verir. Gerçek kart `core-compliance` gelmeden
+  uçamaz — bilinçli.
+- **RC kaybı** (0.5 s veya alıcı failsafe bayrağı): `SafetyOverride`, yatay
+  yönelim, 0.7 m/s iniş; iniş "iniş istenirken dikey hız ~0" ile 0.3 s'de
+  tespit edilir (moment kesilir, motorlar rölantiye), 1 s sonra disarm.
+  İtkiye bakılmaz: yerde INDI moment biriktirir, tahsis itkiyi yükseltir.
+- **Disarm çıkışı** artık "4 motor, hepsi 0" (`Vehicle::safe_state`):
+  kanal sayısı 0 olan çıktı, yalnızca etkin kanalları yazan bir platformda
+  motoru son değerinde bırakabilirdi. Saat geri gittiği adımda arm iken son
+  aktüatör komutu korunur (önceden 1 ms'lik motor kesintisi vardı).
+- **Log şeması v2:** başlıkta `DofSpec` yerine araç parametreleri ve sabit
+  uyum kararı; replay çekirdeği birebir kurar. Kapalı çevrim uçuş logu
+  replay'de **tolerans 0** ile birebir.
+- **SITL sonuçları** (`sim-runner` `tests_flight`, gerçek duruma karşı):
+  hover'da 10 s en büyük eğim < 2°, yaw kayması < 3°; roll çubuğu yarıda
+  15° ± 1.5°; RC kaybında 5+ m'den iniş < 1.5 m/s ve disarm; çekirdek ile
+  simülasyonun araç parametreleri/işaret tabloları birebir (tutarlılık
+  testi; A5'in açık maddesi kapandı).
+- **Simülasyon düzeltmesi:** yere çarpma hızı anında sıfırlıyor ama IMU'ya
+  yansımıyordu; kestirimci yere değdiğini saniyeler sonra öğreniyordu.
+  Kaybolan hız artık en çok 150 m/s² ile birkaç ms'ye yayılarak ivmeye
+  yansır (`BodyState::contact_impulse_ned_mps`).
+- **Açık:** Stabilize'da irtifa tutma yok (AltHold sırada). Yerde gaz rölanti
+  üstündeyken INDI birikir; kalkış/iniş tespiti (land detector) Stabilize'a
+  da uygulanmalı. Yönelim kestirimi uçuşta kaybolursa yalnızca açısal hız
+  sönümlemesi + %90 hover itkisi var; tam failsafe matrisi Faz 1 sonu.
+  Rüzgâr/esinti altında INDI performansı ölçülmedi (sim esintiyi
+  modellemiyor).
+
+## F2 notları
+
+- **AltHold:** gaz çubuğu ±%10 ölü bölgede irtifa P döngüsü (1.5 1/s, hız
+  hedefi ±1 m/s), dışında çubuk dikey hız verir (tam çubuk 2.5 m/s yukarı,
+  1.5 m/s aşağı) ve irtifa hedefi mevcut irtifayı izler. Roll/pitch/yaw
+  Stabilize ile aynı. Seçim için arm, RC ve dikey kestirim gerekir
+  (`MissingSensorForMode`); AltHold'da dikey kestirim kaybolursa failsafe.
+- **İniş/kalkış tespiti** artık üç modda ortak (`update_landed`): iniş
+  isteniyorken (Stabilize'da itki < 0.6 hover, AltHold'da hız hedefi
+  < -0.3 m/s, failsafe'te daima) dikey hız 0.3 s boyunca < 0.15 m/s ise
+  yerde sayılır. Kalkış: istek (itki ≥ 0.9 hover veya hız hedefi > 0.3)
+  veya belirgin tırmanma. Arm anında araç yerde başlar.
+- **Yerdeyken** moment sıfırdır ve INDI sıfırlanır: F1'in açık maddesi
+  (rölanti üstü gazda yerde INDI birikmesi) kapandı. AltHold'da kalkış
+  isteği yoksa motorlar rölantidedir.
+- **Otomatik disarm:** yerde ve düşük itkide operatör modlarında 5 s,
+  kontrollü inişte 1 s.
+- **SITL** (gerçek duruma karşı): AltHold'da 10 s irtifa sapması < 0.3 m;
+  tam çubukta tırmanma 2.5 ± 0.4 m/s, bırakınca dikey hız < 0.2 m/s;
+  tam çubuk aşağı iniş < 1.9 m/s ve disarm; yerde gaz kalkış altında,
+  çubuk yatıkken 5 s boyunca moment tam sıfır, eğim < 0.5°.
+- **Simülasyon hakkında:** testler projenin kendi SITL'inde koşar; araç
+  modeli çekirdeğin parametreleriyle birebir aynıdır, esinti, titreşim,
+  pervane aerodinamiği ve sensör gecikmesi yoktur. Sonuçlar kontrol
+  mantığını doğrular, gerçek araç performansını değil. Dış simülatör
+  köprüsü (Gazebo) sıradaki paket.
+
+## F3 notları
+
+- **Protokol** (`sim/simlink`, Apache-2.0, `no_std`): sabit uzunluklu
+  little-endian çerçeveler (sensör 148 B, aktüatör 104 B), `MAGIC` + sürüm +
+  tür başlığı. Simülatör `SensorFrame(seq, t_us)` gönderir, aynı `seq`'li
+  `ActuatorFrame`'i bekler; zaman yalnızca simülatörde akar. Çerçeveler NED
+  dünya / FRD gövde; ENU/FLU dönüşümü adaptörün işi. Sonlu olmayan veya
+  kapasite dışı aktüatör komutu çözülmez (motora gitmez).
+- **Otopilot tarafı** (`sim-runner --external ADRES`): aynı `step()`, aynı
+  girdi-tam log. Dış simülatörde RC olmadığından yerleşik profil (yerde 5 s →
+  arm → AltHold 5 m → 15 s tut → in → disarm) çekirdeğin kestirimine göre
+  ilerler; doğrulama simülatörün gerçek durumuyla yapılır. Aynı zaman
+  damgalı yeniden gönderim çekirdeği iki kez koşturmaz. Çözülemeyen paketler
+  sayılır ve ilk nedeni raporlanır.
+- **Referans adaptör** (`external::reference_client`): projenin kendi
+  fiziğini protokol üzerinden sürer; protokolü CI'da dış araç olmadan sınar.
+- **JSBSim** (`sim/jsbsim`): `oxiquad.xml` (rotorlar ve yaw kuvvet çifti dış
+  kuvvet, dört yay-sönümleyici ayak), `oxi_jsbsim.py` (motor modeli, sensör
+  üretimi ve gürültü, lockstep). Model tek başına doğrulandı: yerde özgül
+  kuvvet -9.80, 1.2× itkide -11.77 m/s², roll/yaw işaretleri doğru.
+- **Sonuç (JSBSim, Windows):** 40 s profil 21 s duvar saatinde; en yüksek
+  5.34 m, tutma sapması 0.08 m (çubuk bırakıldıktan 3 s sonrasından), eğim
+  0.20°, yere değiş 1.56 m/s, disarm. Log `replay --tol 0` ile birebir.
+- **Windows tuzağı:** kapanmış/henüz dinlenmeyen UDP portuna gönderim,
+  sonraki okumada `ConnectionReset` (10054) döndürür; ayrıca yeni derlenen
+  `.exe` ilk açılışta geç başlayabilir. İki taraf da bunu "tekrar dene" sayar
+  ve yeniden denemeler süreye bağlıdır (ilk çerçeve 15 s).
+- **Lisans:** JSBSim LGPL-2.1'dir; ayrı süreçtir, crate bağımlılığı değildir.
+- **Açık:** Gazebo Harmonic eklentisi (WSL2 kurulunca; ENU/FLU dönüşümü
+  eklentide). JSBSim'de rotor modeli ve araç parametreleri çekirdekle aynı;
+  sapmalı parametrelerle dayanıklılık denemesi ve esinti sırada.
+
+## F4 notları
+
+- **Yöntem:** simülasyondaki araç ve ortam bilerek bozulur, çekirdek nominal
+  2 kg X-quad'ı bilmeye devam eder (`Config::sitl`). Kalkış yerden doğrudan
+  AltHold ile yapılır: bozuk araçta hover gazı sabit bir değerden uzaklaşır,
+  farkı dikey hız integratörü kapatır.
+- **Esinti modeli** (`sim-runner`, `GustConfig`): eksen başına birinci
+  derece Gauss-Markov, durağan σ ve korelasyon süresi τ; dikey eksen yatayın
+  yarısı σ ile. Koşu tohumundan türetilir, deterministiktir (testli).
+- **Motor dengesizliği** (`sim-vehicles`, `QuadParams::thrust_scale`):
+  motor başına itki çarpanı; yalnızca simülasyonda, çekirdek bilmez.
+- **Ölçümler** (AltHold 5 m, 20 s, ilk 4 s oturma hariç, tohum 23):
+
+  | Durum | İrtifa sapması | En büyük eğim |
+  |---|---|---|
+  | Nominal | 0.090 m | 0.46° |
+  | Bozuk araç (+%20 kütle, +%30 atalet, -%15 itki, +%50 motor τ) | 0.131 m | 0.54° |
+  | Sert esinti (sürükleme 0.5 N/(m/s), 8 m/s ortalama, σ 3 m/s) | 0.246 m | 1.54° |
+  | Bozuk araç + sert esinti | 0.266 m | 1.44° |
+  | Ön sağ motor %15 zayıf | 0.103 m | 0.48° |
+
+  Test eşikleri: sapma < 0.4 m (esintide < 0.6 m), eğim < 2–5°. Bozuk araç
+  sert esintide RC kaybında < 2 m/s iner ve disarm olur.
+- **Bulgu: varsayılan sim sürüklemesi çok düşük.** 0.1 N/(m/s) ile 3 m/s
+  rüzgâr araca ~0.3 N uygular; esintili koşuda eğim nominalden ayırt
+  edilemiyordu (0.56°). Esinti testleri bu yüzden 0.5 N/(m/s) kullanır.
+  Varsayılan değiştirilmedi: önceki paketlerin (A5, F1, F2) referans
+  değerleri bu modele göre ölçüldü. Varsayılanı gerçekçi değere çekmek ayrı
+  bir karar ve yeniden ölçüm işidir.
+- **Sınırlar:** rotor aerodinamiği (yer etkisi, girdap halkası, rotor
+  sürüklemesi), titreşim ve sensör gecikmesi modellenmiyor. Model hatası
+  yalnızca kendi SITL'imizde denendi; JSBSim adaptörüne `--thrust-scale` /
+  `--drag` bayrakları eklemek olası sonraki adım.
+
+## F5 notları
+
+- **Kaskad:** konum hatası × 1.0 1/s (hız hedefi ±3 m/s) → yatay hız PI
+  (kp 2.0, ki 0.6, ivme ≤ 5 m/s²) → ivme yaw çerçevesine çevrilip eğime
+  (`core-control::tilt_from_accel`, ≤ 25°) → mevcut INDI. Eğim sınırına
+  dayanılınca hız integratörü büyümez. Dikey eksen AltHold'la aynı.
+- **Çubuklar:** roll/pitch ölü bölge dışında aracın yaw yönüne göre hız
+  komutlar (tam çubuk 5 m/s) ve konum hedefi aracı izler; bırakınca durur,
+  yeni noktayı tutar.
+- **Geçişler:** seçim arm + RC + `supports_position_control` ister
+  (`MissingSensorForMode`). Uçuşta yatay konum kestirimi düşerse AltHold'a
+  (dikey de yoksa failsafe). RC kaybında `SafetyOverride` konum kestirimi
+  varsa **olduğu yere** iner (önceden rüzgârla sürükleniyordu).
+- **SITL** (gerçek duruma karşı; sürükleme 0.5 N/(m/s), 8 m/s rüzgâr + σ3
+  esinti): PositionHold 20 s en büyük yatay sapma **0.92 m**; aynı koşulda
+  AltHold **137 m** sürüklendi. Tam ileri çubukta 5 ± 0.8 m/s, bırakınca
+  < 0.3 m/s ve 0.5 m içinde tutma. RC kaybında iniş noktası kayıp
+  noktasından 0.06 m, yere değiş 0.74 m/s. Uçuşta GNSS kesilince ~1.2 s'de
+  AltHold'a geçiş, irtifa korunur.
+- **JSBSim:** dış simülatör profili artık PositionHold uçar ve yatay sapmayı
+  ölçer (ölçüt < 1 m): irtifa sapması 0.054 m, yatay 0.18 m, eğim 1.3°.
+  Kapı, otopilot "bekleniyor" yazana kadar adaptörü başlatmaz; otopilot ilk
+  çerçeveyi 60 s bekler (Windows'ta yeni .exe'nin ilk açılışı gecikebiliyor).
+- **Bulunan kısıt (sıradaki paket adayı):** GNSS yokken InEKF yönelimi hiç
+  "geçerli" saymıyor (`attitude_valid` hiç kalkmıyor): hız/konum ölçümü
+  olmadan roll/pitch belirsizliği küçülmüyor. Sonuç: GNSS'siz (kapalı alan)
+  arm ve Stabilize imkânsız. Çözüm adayı: başka hız/konum kaynağı yokken
+  düşük güvenli sıfır hız/sabit konum sahte ölçümü (yerde ve durağanken);
+  kestirimci paketi olarak ele alınmalı.
+
+## F6 notları
+
+- **Sorun (F5'te bulundu):** GNSS konum/hız yokken InEKF'te roll/pitch
+  belirsizliği küçülmüyordu; `attitude_valid` hiç kalkmadığından GNSS'siz
+  (kapalı alan) arm ve Stabilize imkânsızdı.
+- **Diğer kontrolcülerin yaklaşımı** (yalnızca belgeler, kod okunmadı):
+  PX4 EKF2 GNSS kaybında son bilinen konumla "statik konum" moduna döner ve
+  yerde durağanken son konuma sentetik ölçüm uygular ("constant position
+  fusion"); ArduPilot EKF3 GNSS'siz açılışta "sabit konum modu"nda
+  (`CONST_POS_MODE`/`AID_NONE`) yönelimi kestirir, yatay konum bayrağını
+  kaldırmaz. Betaflight/INAV tamamlayıcı filtreyle hız ölçümü gerektirmez.
+- **Çözüm** (`core-estimator::fuse_pseudo`, 10 Hz): gerçek GNSS konum/hız
+  yokken (a) çekirdek "yerde" ipucu verdiyse ve IMU 0.5 s durağansa sıfır
+  hız (3 eksen, σ 0.2 m/s), (b) aksi hâlde son konuma yatay sabit konum
+  (σ 10 m; kapıdan reddedilirse referans taşınır). "Yerde" ipucu çekirdekten
+  gelir (disarm veya iniş tespiti): hover da IMU'ya durağan görünür, rüzgârla
+  sürüklenen araca "hızın sıfır" denmemeli. Yatay konum/hız bayrakları
+  yalnızca gerçek GNSS ölçümüne bağlı kaldı (zaten öyleydi): PositionHold
+  uydurma konumla uçmaz.
+- **Ölçüm** (SITL, gerçek duruma karşı; en büyük eğim hatası):
+
+  | | Yerde | Uçuşta | AltHold 20 s yatay kayma |
+  |---|---|---|---|
+  | GNSS var | 0.32° | 0.42° | 7.5 m |
+  | GNSS yok | 0.14° | 1.38° | 17.9 m |
+
+  GNSS'siz uçuşta eğim hatasının artması ve kayma, hız gözlenmemesinin
+  doğal bedelidir; araç arm olur, AltHold'da 0.5 m içinde irtifa tutar,
+  iner ve disarm olur. GNSS varken davranış değişmedi (sahte ölçüm yolu
+  gerçek ölçüm varken çalışmaz).
+- **Açık:** yerdeki ZUPT eğimi GNSS'li durumdan bile iyi yakınsatıyor
+  (0.14° / 0.32°); GNSS varken de yerde uygulamak değerlendirilebilir
+  (A11 referans değerleri değişeceği için ayrı karar). Optik akış / görsel
+  odometri gibi GNSS dışı hız kaynakları Faz 2.
+
+## F7 notları — PX4 davranış eşliği
+
+İlke (proje sahibi kararı, 2026-11-10): iç gerçekleme bizimdir, **neden →
+sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
+(docs.px4.io "Safety (Failsafe) Configuration"); kod okunmadı.
+
+| Tetikleyici | PX4 (belgelenmiş) | Oxipilot |
+|---|---|---|
+| PositionHold'da konum kaybı | Altitude, yükseklik yoksa Stabilized | aynı ✔ |
+| AltHold'da yükseklik kaybı | Stabilized | aynı ✔ |
+| RC kaybı | Hold (`COM_FAIL_ACT_T`, RC dönerse iade) → `NAV_RCL_ACT` (Return) → Land → Descend | Hold 5 s + iade ✔ → Return ✔ (F10) → Land (konumda) ✔ → Descend ✔ |
+| Eylem sırasında RC dönerse | çubuk kontrolü almaz; mod RC/GCS'ten değiştirilir | aynı ✔ |
+| GNSS'siz arm | izin verir | aynı ✔ (F6) |
+| Yönelim kaybı | — (belgede ayrı satır yok) | beklemeden Descend |
+| Veri bağı (GCS) kaybı, düşük batarya, geofence | ayrı failsafe'ler | **yok** (MAVLink, batarya, uyum modülü gelince) |
+
+- **Doğrulanamayan varsayılanlar:** `COM_FAIL_ACT_T` (Hold süresi; biz 5 s),
+  `COM_DISARM_LAND` (inişte disarm; biz operatör modunda 5 s, failsafe'te
+  1 s), `NAV_RCL_ACT` varsayılanı (bir üçüncü taraf listesinde Return).
+  Resmî parametre referansından teyit edilmeli.
+- **SITL:** RC kaybında 4 s boyunca yatay < 0.5 m, dikey < 0.4 m tutma; Hold
+  içinde RC dönünce PositionHold iadesi; Hold sonrası RC dönse de iniş
+  sürer, mod açıkça seçilince kontrol operatöre geçer; GNSS'siz AltHold'da
+  barometre kesilince Stabilize'a geçiş.
+- **Kapandı (F8) — uzun GNSS kaybında eğim hatası (güvenlik):** uçuşta GNSS 2 dk
+  kesilince eğim hatası ~8°'ye büyüyor, yönelim bayrağı ise geçerli kalıyor
+  (aşırı özgüven); AltHold'da araç 13 m/s'ye ivmelenip 233 m sürükleniyor.
+  Uçuştaki sabit konum sahte ölçümü olmadan da benzer (6°, 710 m, sonunda
+  failsafe): sorun F6 öncesinde de vardı, 30 s'lik testte görünmüyordu.
+  Kök neden: hız ölçümü yokken jiroskop bias'ının roll/pitch bileşeni
+  gözlenemiyor (~0.05°/s). PX4'teki eşdeğer çözüm **multikopter sürükleme
+  füzyonu** (`EKF2_DRAG_CTRL`): yatay ivme rotor sürüklemesiyle havaya göre
+  hızla orantılıdır, GNSS'siz hız bilgisi verir. Sıradaki kestirimci paketi.
+  F8'de sürükleme füzyonuyla kapandı; test yeniden etkin.
+- **Kapandı (F10):** Return (RTL) modu — PX4'te RC kaybının varsayılan eylemi; ev
+  konumu ve navigasyon gerektirir.
+
+## F8 notları — sürükleme füzyonu
+
+- **Fizik:** multikopterde itki gövde z'si boyuncadır; ivmeölçerin yatay
+  bileşenleri yalnızca sürüklemeyi ölçer: `f_xy ≈ -k·(Rᵀ·v_hava)_xy + b_a`,
+  `k = c/m`. GNSS yokken bu hız (dolayısıyla eğim) bilgisidir. PX4'teki
+  eşdeğer mekanizma `EKF2_DRAG_CTRL` (yalnızca belgeden; kod okunmadı).
+- **Uygulama:** yalnızca gerçek GNSS konum/hız yokken ve araç havadayken,
+  IMU örnekleri 10 Hz pencerede ortalanır (σ 0.02 m/s²). GNSS varken
+  davranış değişmez (A11 referansları korunur). `k` araç eklentisinden:
+  `QuadXParams::drag_ns_per_m` (0.1, simülasyonla tutarlılık testli).
+  Log şeması v3 (araç parametresine alan eklendi).
+- **Jacobian sayısal:** `numeric_rows`, ölçüm fonksiyonunu filtrenin kendi
+  `correct` işlemiyle pertürbe eder; elle türetmenin işaret riski yoktur.
+  Hız satırıyla analitik eşitliği testlidir.
+- **Ölçüm** (uçuşta 2 dk GNSS kaybı, AltHold, gerçek duruma karşı):
+
+  | | Eğim hatası | Gerçek hız | Yatay kayma |
+  |---|---|---|---|
+  | F7 (sabit konum) | 8.41° | 13 m/s | 233 m |
+  | sahte ölçüm yok | 6.09° (failsafe) | 15.5 m/s | 711 m |
+  | **F8 sürükleme** | **0.26°** | **0.7 m/s** | **45 m** |
+
+  Model hatası: gerçek sürükleme 5× → 0.33°; 5 m/s rüzgâr → 1.48°; ikisi
+  → 1.56° (son hız rüzgâr hızı: araç rüzgârla sürüklenir, beklenen).
+  Yönelim hiçbir durumda geçersiz olmadı.
+- **Açık:** rüzgâr durumu kestirilmiyor (sürükleme havaya göre hızı ölçer);
+  GNSS varken de sürükleme füzyonu rüzgâr kestirimi için kullanılabilir
+  (PX4 bunu yapar) — A11 referanslarını değiştireceği için ayrı karar.
+
+## F9 notları — x-io Fusion'dan fikirler (yalnızca README; MIT; kod okunmadı)
+
+- **Manyetometre reddinde kurtarma:** uzun süre (5 s'de %90+) reddedilen
+  manyetometre yeniden kabul edilir. Bizde yalnızca 5σ kapısı var; yaw bir
+  kez büyük kayarsa manyetometre hep reddedilip yön hiç düzelmeyebilir.
+- **Jiroskop doyumu:** ölçüm aralığının %98'i aşılınca yönelim güvenilmez
+  sayılmalı; bizde doyan örnek atılıyor ama kovaryans büyütülmüyor.
+- **Uygulama — manyetometre:** 5 s kesintisiz red (GNSS konum sıfırlamasıyla
+  aynı mantık; Fusion'ın oran tabanlı tetikleyicisi yerine süre) → yaw,
+  ölçülen manyetik yöne dünya z'si etrafında döndürülür, roll/pitch, hız ve
+  konum korunur, yaw kovaryansı yeniden kurulur, `Event::HeadingReset`
+  (Uyarı). Testte 90° kaydırılan yön 5 s sonra 0.1 rad içine döndü.
+- **Uygulama — jiroskop doyumu:** sonlu ama `gyro_range_rps` (35 rad/s)
+  üstü örnek entegre edilmez; yönelimin diğer durumlarla ilişkisi kesilir,
+  varyansı her örnekte σ 0.3 rad büyütülür (eğim ≤ 0.25 rad², yaw ≤ 1 rad²:
+  `healthy()` sınırının altında, filtre sıfırlanmaz). Yönelim geçersiz olur,
+  çekirdek failsafe'e geçer; GNSS ile yeniden yakınsar (testli). Fusion
+  aynı durumda algoritmayı yeniden başlatır; biz kestirimin geri kalanını
+  koruyoruz.
+- Senaryo şeması da yeni olayı adlandırmadan derlenmedi (A7'nin joker kolsuz
+  eşlemesi): `heading_reset`.
+
+## F10 notları — Return (RTL)
+
+- **Akış:** dönüş irtifasına yerinde tırman (ev irtifası + 10 m; araç zaten
+  daha yüksekteyse mevcut irtifa, alçalmaz) → eve git (konum kaskadı, en çok
+  3 m/s, varış: < 1 m ve < 0.5 m/s) → evin üstünde 2 s bekle → 0.7 m/s in →
+  yerde 1 s sonra disarm. Dikey hız integratörü girişte sıfırlanmaz (hover
+  itkisi korunur).
+- **Ev konumu:** arm anında yatay konum geçerliyse kaydedilir; değilse
+  araç yerdeyken konum ilk geçerli olduğunda. GNSS'siz arm edilip havada
+  GNSS gelirse ev **yoktur** (yanlış yere dönmektense dönmemek).
+- **Giriş:** `Command::ReturnToLaunch` veya `SetMode(ReturnToLaunch)`; arm,
+  yönelim, ev ve yatay konum gerekir (yoksa `NotArmed` /
+  `EstimatorNotReady` / `MissingSensorForMode`). Yerdeyken seçilirse araç
+  yerde kalır ve disarm olur.
+- **RC kaybı zinciri (PX4 ile aynı sıra):** Hold 5 s (RC dönerse iade) →
+  Return → Return yapılamıyorsa yerinde Land → konum da yoksa Descend. Return
+  sırasında RC dönse de eylem sürer; operatör modu açıkça seçince kontrolü
+  alır. Return sırasında konum kaybolursa beklemeden yerinde alçalma;
+  yönelim kaybolursa Descend.
+- **Log şeması değişmedi:** yeni olay veya red nedeni yok
+  (`FlightMode::ReturnToLaunch` etiketi zaten vardı).
+- **SITL** (gerçek duruma karşı): komutla dönüşte dönüş irtifası > 9.3 m
+  (5 m'den başlayıp), iniş evden < 1.5 m, yere değiş < 1.5 m/s, disarm;
+  14 m'den dönüşte alçalmadan (≤ 0.8 m kayıp) eve gider; RC kaybında 5 s
+  yerinde Hold, sonra Return ve eve iniş; GNSS'siz RTL reddedilir.
+- **Bilinçli davranış değişikliği:** RC kaybında artık yerinde değil eve
+  inilir. Üç eski test buna göre güncellendi: F4 bozuk araç testi (gözlem
+  süresi 90 s), F5 "rüzgârda yerinde iner" → "rüzgârda eve döner, evden
+  < 2 m'ye iner", F7 "Hold sonrası iner" → "Hold sonrası Return, RC dönse de
+  sürer".
+- **Açık:** dönüş irtifası, hız ve bekleme süresi kod sabiti (parametre
+  tablosu bekliyor); engel/arazi farkındalığı yok; batarya ve geofence
+  failsafe'leri Return'ü henüz tetiklemiyor.
+
+## F11 notları — MAVLink 2
+
+- **`crates/mavlink` (`oxi-mavlink`, Apache-2.0, `no_std`, tahsissiz):**
+  spesifikasyondan yazıldı (mavlink.io paket serileştirme + `common.xml`,
+  MIT); üretilmiş kod veya başka otopilotun MAVLink katmanı kullanılmadı.
+  v2 imzasız çerçeve, CRC-16/MCRF4XX + CRC_EXTRA, sondaki sıfır kesme.
+  `CRC_EXTRA` sabitleri ezberden değil, alan tanımlarından hesaplanıp
+  testle doğrulandı (7/7). Mesajlar: HEARTBEAT, SET_MODE, ATTITUDE,
+  GLOBAL_POSITION_INT, MANUAL_CONTROL, COMMAND_LONG, COMMAND_ACK.
+- **Ayrıştırıcı:** çöpten ve bozuk çerçeveden kurtarır, atılan baytı sayar.
+  Çöpteki yanlış `0xFD` büyük uzunluk iddia ederse akış ayrıştırıcısı o
+  kadar bayt bekler; UDP'de datagram sınırı bu beklemeyi
+  `end_of_datagram()` ile keser (çerçeve datagramlar arasında bölünmez).
+- **`custom_mode` sözleşmesi:** uçuş modu sırası (log şemasındaki
+  etiketlerle aynı); `oxi_mavlink::custom_mode`. HEARTBEAT `MAV_TYPE`
+  quadrotor, `MAV_AUTOPILOT_GENERIC`; QGC'de "generic" görünür.
+- **`sim-runner --mavlink GCS_ADRESİ`** (QGC: `127.0.0.1:14550`): gerçek
+  zamanlı (`--fast` hızlandırılmış). Gelen: COMPONENT_ARM_DISARM, NAV_LAND,
+  NAV_RETURN_TO_LAUNCH, DO_SET_MODE, SET_MODE, MANUAL_CONTROL (joystick →
+  RC; 0.5 s susarsa RC kesilir → failsafe, PX4'te manuel kontrol kaybı da
+  RC kaybıdır). Giden: HEARTBEAT 1 Hz, ATTITUDE 50 Hz, GLOBAL_POSITION_INT
+  10 Hz, her komuta COMMAND_ACK (çekirdeğin red olayına göre ACCEPTED /
+  DENIED; tanınmayan komuta UNSUPPORTED).
+- **Testler:** sahte GCS arm + AltHold + joystick ile 3 m'nin üstüne çıkar,
+  telemetrideki irtifa gerçek durumla 0.5 m içinde; gaz yukarıdayken arm
+  DENIED; joystick susunca SafetyOverride; gerçek UDP soketinde heartbeat.
+- **Açık:** gerçek QGroundControl ile denenmedi (bu makinede yok).
+  Parametre protokolü (PARAM_*), görev yükleme (MISSION_*), SYS_STATUS,
+  imzalı çerçeveler ve firmware tarafı UART bağlantısı sonraki paketler.
+  Yer istasyonu OxiDeck ayrı depoda (`abcmakine/oxideck`, ADR-0011) ve
+  bu crate'e doğrudan bağımlı olabilir (Apache).
+
+## F12 notes — drivers
+
+- **Layout (plan §6.6, ADR-0007):** one directory per family, one file per
+  chip/protocol: `imu/icm42688p.rs`, `baro/{dps310,bmp280}.rs`,
+  `gnss/ubx.rs`, `rc/{crsf,sbus}.rs`, `esc/dshot.rs`. Each family has a
+  trait (`Imu`, `Baro`, `Gnss`, `Rc`) and a generated enum
+  (`ImuDevice`, `BaroDevice`, `GnssDevice`, `RcDevice`). New driver =
+  module + manifest entry; new family = trait module + one `Kind` in
+  `build/gen.rs` + manifest table.
+- **Two attachment kinds:** register chips (`spi`/`i2c`, `create(id, bus,
+  sensor)`) and UART stream protocols (`uart`, `create(id, sensor)`, the
+  platform feeds bytes with `push(byte, t)` and reports the idle line with
+  `idle()`). ESC encoding is not a family: there is nothing to dispatch on.
+- **Linkage:** `oxi-board::drivers::DriverCatalog` reads
+  `crates/drivers/manifest.toml` as data (Apache crate, GPL driver crate:
+  no linking). boardlint rejects a sensor whose `type` is not a driver of
+  the family named by its key (`imu0` -> `imu`), a test-only driver, a
+  driver on the wrong bus kind, an unknown family, and an unknown UART
+  `default`. The old hard-coded `KNOWN_SENSOR_TYPES` list is gone.
+- **Sources:** public datasheets / interface descriptions only (clean
+  room). Test vectors: BMP280 datasheet worked example (25.08 C,
+  100653.27 Pa), CRC-8/DVB-S2 catalogue check value, hand-computed DShot
+  and UBX checksums. ICM-42688-P and DPS310 traces are written from the
+  datasheets and must be replaced by recordings from hardware.
+- **Choices:** ICM-42688-P ±2000 °/s, ±16 g, 1 kHz, data-ready polled;
+  DPS310 32 Hz 8x pressure / 1x temperature; BMP280 normal mode 16x/2x,
+  IIR 16 (~26 Hz); UBX NAV-PVT at 10 Hz, configured with both CFG-VALSET
+  (M9/M10) and legacy CFG-MSG/CFG-RATE (M8); SBUS 18 channels with
+  failsafe/frame-lost; CRSF 16 channels + link statistics (RSSI, LQ,
+  LQ 0 = failsafe).
+- **Open:** DPS310 temperature erratum, BMP280 soft reset (needs a delay
+  on I2C), UART baud configuration of the GNSS, CRSF telemetry, DShot
+  telemetry decoding, the F405 MCU table lacks USART2/3 pins (so the
+  sample board cannot show CRSF/UBX ports yet), sensor behaviour models in
+  `sim/sensors` per driver (plan acceptance rule), firmware integration
+  and size measurement (F15).
+
+## Bana kapalı, proje sahibine ait paketler
+
+Bunlar kod işi değildir ve yazılım tarafından tamamlanamaz. Kod tarafındaki
+yerleri hazırlanmıştır (dosya ve politika iskeletleri mevcut).
+
+| Paket | Neden dışarıda | Hazırlanan yer |
+|---|---|---|
+| CLA metninin FSEK uyumlu yazdırılması | Fikri mülkiyet avukatı gerekir; şablon kopyalanmayacak | `CONTRIBUTING.md` (gereksinimler yazılı) |
+| Bağlama istisnası (linking exception) metni | Aynı | `docs/lisanslama.md` §5 |
+| TÜRKPATENT marka başvurusu (Sınıf 9 + 42) | Resmî başvuru | `docs/lisanslama.md` §6 |
+| SHGM ile ilk temas, sertifikasyon test kapsamı sorgusu | Kurumsal yazışma | `core-compliance` izole tutuldu |
+| Gerçek F405 kartında flash ve uçuş testi | Fiziksel donanım | `crates/firmware` derleniyor, flash edilmeye hazır |
+| HIL test tezgâhı kurulumu | Fiziksel donanım | `crates/platform-hil` iskeleti |
+| Ferrocene ticari lisansı | Satın alma; Faz 3 kalemi | `rust-toolchain.toml` pinli, sürüm uyumu izlenebilir |
+
+## Faz 1'e taşınan açık sorular
+
+Bunlar şimdi karara bağlanmaz, ölçümle kapanır:
+
+1. **Embassy WCET'i yeterli mi?** Faz 1 sonunda ölçülür; yetersizse RTIC'e
+   geçilir (ADR-0002 yedek planı).
+2. **Tier 0 sürücü paketi kaç sürücü taşıyabilir?** Boyut kapısı ölçtükçe
+   netleşir (ADR-0007).
+3. **İHATTYS protokolü** yayımlanmadı; adaptör sınırı çizildi, içi boş.
+4. **`logdec` lisansı:** GPL'e mi geçecek, şema mı ayrılacak (A6 notları).
+
+## Karara bağlananlar
+
+- **`sim-runner` ve `replay` lisansı (2026-09-25, proje sahibi onayı):** GPL.
+  Fizik, sensör ve araç modelleri Apache kalır. ADR-0004'e güncelleme eklendi.

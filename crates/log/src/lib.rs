@@ -1,0 +1,403 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Girdi-tam ikili uçuş logu (ADR-0006).
+//!
+//! Log, çekirdeği yeniden koşturmaya yetecek kadar **girdi** taşır: başlıkta
+//! `Autopilot` yapılandırması (döngü frekansı, RNG tohumu, araç parametreleri,
+//! sabit uyum kararı),
+//! her adımda `step()`'e verilen zaman ve `Inputs`'un tamamı. `Outputs`
+//! ayrı bir kayıttır ve seyreltilebilir; replay onu yalnızca karşılaştırma için
+//! kullanır.
+//!
+//! # Çerçeve
+//!
+//! ```text
+//! A5 4C | tür: u8 | uzunluk: u16 LE | yük | CRC-32 (tür+uzunluk+yük) LE
+//! ```
+//!
+//! Kaza sonrası log bozuk olabilir (yarım yazılmış son kayıt, bozulmuş flash
+//! sayfası). Çözücü bozuk bir çerçeveyi atlar, bir sonraki senkron baytlarını
+//! arar ve atladığı bayt sayısını raporlar ([`Frames::skipped`]); tek bir bozuk
+//! sayfa logun geri kalanını okunmaz yapmaz.
+//!
+//! # Tahsis
+//!
+//! Kodlama `no_std` ve tahsissizdir: çağıran bir arabellek verir. Adım
+//! kayıtlarını sahiplenilmiş vektörlere çözmek ([`LoggedStep`]) yalnızca host
+//! araçları içindir ve `alloc` özelliği arkasındadır.
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+#[cfg(any(feature = "alloc", test))]
+extern crate alloc;
+#[cfg(test)]
+extern crate std;
+
+pub mod wire;
+
+use core_types::{ComplianceVerdict, Inputs, Outputs, Timestamp};
+use core_vehicle::Vehicle;
+use wire::{Reader, Wire, Writer};
+
+pub use wire::DecodeError;
+
+/// Log şeması sürümü. Kodlamada geriye uyumsuz her değişiklikte artırılır.
+pub const SCHEMA_VERSION: u16 = 4;
+
+/// Başlık kaydının ilk dört baytı.
+pub const MAGIC: [u8; 4] = *b"OXIL";
+
+/// Çerçeve senkron baytları.
+pub const SYNC: [u8; 2] = [0xA5, 0x4C];
+
+/// Senkron + tür + uzunluk + CRC: yük dışındaki çerçeve baytları.
+pub const FRAME_OVERHEAD: usize = 2 + 1 + 2 + 4;
+
+/// Tek bir çerçeve için önerilen arabellek boyutu. Bir `Outputs` kaydı ~800
+/// bayttır; bir adımda tipik sensör yükü bunun çok altındadır.
+pub const RECOMMENDED_BUF: usize = 4096;
+
+/// Kayıt türleri. Sayılar şemanın parçasıdır.
+pub mod kind {
+    /// [`crate::LogHeader`].
+    pub const HEADER: u8 = 0;
+    /// Bir `step()` çağrısının zamanı ve `Inputs`'u.
+    pub const STEP: u8 = 1;
+    /// O adımın `Outputs`'u (karşılaştırma için; seyreltilebilir).
+    pub const OUTPUTS: u8 = 2;
+}
+
+/// Kodlama hatası.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EncodeError {
+    /// Arabellek kaydı almıyor.
+    BufferTooSmall,
+    /// Yük veya bir dilim şema sınırını (`u16`) aşıyor.
+    TooLarge,
+}
+
+/// Logun ilk kaydı: çekirdeği aynı biçimde yeniden kurmak için gereken her şey.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct LogHeader {
+    /// Kontrol döngüsünün nominal frekansı, Hz.
+    pub loop_rate_hz: f32,
+    /// Çekirdeğin RNG tohumu.
+    pub rng_seed: u64,
+    /// Araç eklentisi ve parametreleri.
+    pub vehicle: Vehicle,
+    /// Uyum modülü gelene kadar çekirdeğin kullandığı sabit uyum kararı.
+    pub compliance_placeholder: ComplianceVerdict,
+}
+
+impl LogHeader {
+    /// Başlık yükünü çözer; sihirli baytları ve şema sürümünü doğrular.
+    ///
+    /// # Errors
+    ///
+    /// Farklı şema sürümü veya sihirli bayt: [`DecodeError::BadHeader`].
+    pub fn decode(payload: &[u8]) -> Result<Self, DecodeError> {
+        let mut r = Reader::new(payload);
+        if r.bytes(4)? != MAGIC || u16::get(&mut r)? != SCHEMA_VERSION {
+            return Err(DecodeError::BadHeader);
+        }
+        let h = Self {
+            loop_rate_hz: Wire::get(&mut r)?,
+            rng_seed: Wire::get(&mut r)?,
+            vehicle: Wire::get(&mut r)?,
+            compliance_placeholder: Wire::get(&mut r)?,
+        };
+        r.finish()?;
+        Ok(h)
+    }
+}
+
+/// Başlık kaydını `out`'a yazar; yazılan bayt sayısını döner.
+///
+/// # Errors
+///
+/// Arabellek yetmezse [`EncodeError::BufferTooSmall`].
+pub fn write_header(h: &LogHeader, out: &mut [u8]) -> Result<usize, EncodeError> {
+    write_frame(kind::HEADER, out, |w| {
+        w.bytes(&MAGIC);
+        SCHEMA_VERSION.put(w);
+        h.loop_rate_hz.put(w);
+        h.rng_seed.put(w);
+        h.vehicle.put(w);
+        h.compliance_placeholder.put(w);
+    })
+}
+
+/// Bir adım kaydını (`t` ve `Inputs`'un tamamı) `out`'a yazar.
+///
+/// # Errors
+///
+/// Arabellek yetmezse `BufferTooSmall`; bir dilim 65535 öğeyi aşarsa
+/// `TooLarge`.
+pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<usize, EncodeError> {
+    let lens = [
+        input.imu.len(),
+        input.mag.len(),
+        input.baro.len(),
+        input.gnss.len(),
+        input.airspeed.len(),
+        input.range.len(),
+        input.commands.len(),
+        input.params.len(),
+    ];
+    if lens.iter().any(|&n| u16::try_from(n).is_err()) {
+        return Err(EncodeError::TooLarge);
+    }
+    write_frame(kind::STEP, out, |w| {
+        t.put(w);
+        put_slice(w, input.imu);
+        put_slice(w, input.mag);
+        put_slice(w, input.baro);
+        put_slice(w, input.gnss);
+        put_slice(w, input.airspeed);
+        put_slice(w, input.range);
+        input.rc.put(w);
+        put_slice(w, input.commands);
+        put_slice(w, input.params);
+    })
+}
+
+/// Bir `Outputs` kaydını `out`'a yazar.
+///
+/// # Errors
+///
+/// Arabellek yetmezse [`EncodeError::BufferTooSmall`].
+pub fn write_outputs(o: &Outputs, out: &mut [u8]) -> Result<usize, EncodeError> {
+    write_frame(kind::OUTPUTS, out, |w| o.put(w))
+}
+
+/// `Outputs` kaydının yükünü çözer.
+///
+/// # Errors
+///
+/// Bozuk veya şemayla uyuşmayan yük.
+pub fn decode_outputs(payload: &[u8]) -> Result<Outputs, DecodeError> {
+    let mut r = Reader::new(payload);
+    let o = Outputs::get(&mut r)?;
+    r.finish()?;
+    Ok(o)
+}
+
+fn put_slice<T: Wire>(w: &mut Writer<'_>, s: &[T]) {
+    // Uzunluk write_step başında doğrulandı.
+    u16::try_from(s.len()).unwrap_or(u16::MAX).put(w);
+    for v in s {
+        v.put(w);
+    }
+}
+
+fn write_frame(
+    kind: u8,
+    out: &mut [u8],
+    f: impl FnOnce(&mut Writer<'_>),
+) -> Result<usize, EncodeError> {
+    let cap = out
+        .len()
+        .checked_sub(FRAME_OVERHEAD)
+        .ok_or(EncodeError::BufferTooSmall)?;
+    let n = {
+        let mut w = Writer::new(&mut out[5..5 + cap]);
+        f(&mut w);
+        if w.overflowed() {
+            return Err(EncodeError::BufferTooSmall);
+        }
+        w.len()
+    };
+    let len = u16::try_from(n).map_err(|_| EncodeError::TooLarge)?;
+    out[..2].copy_from_slice(&SYNC);
+    out[2] = kind;
+    out[3..5].copy_from_slice(&len.to_le_bytes());
+    let crc = crc32(&out[2..5 + n]);
+    out[5 + n..9 + n].copy_from_slice(&crc.to_le_bytes());
+    Ok(n + FRAME_OVERHEAD)
+}
+
+/// CRC-32 (IEEE 802.3, yansıtılmış 0xEDB88320). Tablosuz: Tier 0'da 1 KB
+/// tablo yerine birkaç döngü harcanır.
+#[must_use]
+pub fn crc32(data: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+/// Doğrulanmış bir çerçeve.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Frame<'a> {
+    /// Kayıt türü ([`kind`]).
+    pub kind: u8,
+    /// CRC'si doğrulanmış yük.
+    pub payload: &'a [u8],
+}
+
+/// Bir log baytı dizisindeki çerçeveler üzerinde yineler; bozuk bölümleri
+/// atlayıp sayar.
+pub struct Frames<'a> {
+    buf: &'a [u8],
+    pos: usize,
+    skipped: usize,
+}
+
+impl<'a> Frames<'a> {
+    /// Yeni yineleyici.
+    #[must_use]
+    pub const fn new(buf: &'a [u8]) -> Self {
+        Self {
+            buf,
+            pos: 0,
+            skipped: 0,
+        }
+    }
+
+    /// Şimdiye kadar geçerli bir çerçeveye ait olmadığı için atlanan bayt.
+    ///
+    /// Sıfırdan farklıysa log bozuktur veya yarım kalmıştır; replay bunu
+    /// raporlar, sessizce geçmez.
+    #[must_use]
+    pub const fn skipped(&self) -> usize {
+        self.skipped
+    }
+
+    fn skip_one(&mut self) {
+        self.pos += 1;
+        self.skipped += 1;
+    }
+}
+
+impl<'a> Iterator for Frames<'a> {
+    type Item = Frame<'a>;
+
+    fn next(&mut self) -> Option<Frame<'a>> {
+        loop {
+            let rest = self.buf.get(self.pos..)?;
+            if rest.len() < FRAME_OVERHEAD {
+                self.skipped += rest.len();
+                self.pos = self.buf.len();
+                return None;
+            }
+            if rest[..2] != SYNC {
+                self.skip_one();
+                continue;
+            }
+            let len = usize::from(u16::from_le_bytes([rest[3], rest[4]]));
+            let end = len + FRAME_OVERHEAD;
+            let Some(frame) = rest.get(..end) else {
+                // Yarım kalmış çerçeve ya da bozuk uzunluk alanı.
+                self.skip_one();
+                continue;
+            };
+            let mut stored = [0u8; 4];
+            stored.copy_from_slice(&frame[5 + len..]);
+            if crc32(&frame[2..5 + len]) != u32::from_le_bytes(stored) {
+                self.skip_one();
+                continue;
+            }
+            self.pos += end;
+            return Some(Frame {
+                kind: frame[2],
+                payload: &frame[5..5 + len],
+            });
+        }
+    }
+}
+
+#[cfg(any(feature = "alloc", test))]
+mod owned {
+    use super::{DecodeError, Inputs, Reader, Timestamp, Wire};
+    use alloc::vec::Vec;
+    use core_types::{
+        AirspeedSample, BaroSample, GnssFix, ImuSample, MagSample, ParamUpdate, RangeSample,
+        RcInput, StampedCommand,
+    };
+
+    /// Çözülmüş adım kaydı: `Inputs`'un sahiplenilmiş karşılığı.
+    #[derive(Clone, PartialEq, Debug, Default)]
+    pub struct LoggedStep {
+        /// `step()`'e verilen zaman.
+        pub t: Timestamp,
+        /// IMU örnekleri.
+        pub imu: Vec<ImuSample>,
+        /// Manyetometre örnekleri.
+        pub mag: Vec<MagSample>,
+        /// Barometre örnekleri.
+        pub baro: Vec<BaroSample>,
+        /// GNSS çözümleri.
+        pub gnss: Vec<GnssFix>,
+        /// Hava hızı örnekleri.
+        pub airspeed: Vec<AirspeedSample>,
+        /// Mesafe örnekleri.
+        pub range: Vec<RangeSample>,
+        /// RC çerçevesi.
+        pub rc: Option<RcInput>,
+        /// Komutlar.
+        pub commands: Vec<StampedCommand>,
+        /// Parametre değişiklikleri.
+        pub params: Vec<ParamUpdate>,
+    }
+
+    impl LoggedStep {
+        /// Adım kaydının yükünü çözer.
+        ///
+        /// # Errors
+        ///
+        /// Bozuk veya şemayla uyuşmayan yük.
+        pub fn decode(payload: &[u8]) -> Result<Self, DecodeError> {
+            let mut r = Reader::new(payload);
+            let s = Self {
+                t: Wire::get(&mut r)?,
+                imu: get_vec(&mut r)?,
+                mag: get_vec(&mut r)?,
+                baro: get_vec(&mut r)?,
+                gnss: get_vec(&mut r)?,
+                airspeed: get_vec(&mut r)?,
+                range: get_vec(&mut r)?,
+                rc: Wire::get(&mut r)?,
+                commands: get_vec(&mut r)?,
+                params: get_vec(&mut r)?,
+            };
+            r.finish()?;
+            Ok(s)
+        }
+
+        /// `step()`'e verilecek girdi.
+        #[must_use]
+        pub fn inputs(&self) -> Inputs<'_> {
+            Inputs {
+                imu: &self.imu,
+                mag: &self.mag,
+                baro: &self.baro,
+                gnss: &self.gnss,
+                airspeed: &self.airspeed,
+                range: &self.range,
+                rc: self.rc,
+                commands: &self.commands,
+                params: &self.params,
+            }
+        }
+    }
+
+    fn get_vec<T: Wire>(r: &mut Reader<'_>) -> Result<Vec<T>, DecodeError> {
+        let n = usize::from(u16::get(r)?);
+        let mut v = Vec::with_capacity(n);
+        for _ in 0..n {
+            v.push(T::get(r)?);
+        }
+        Ok(v)
+    }
+}
+
+#[cfg(any(feature = "alloc", test))]
+pub use owned::LoggedStep;
+
+#[cfg(test)]
+mod tests;

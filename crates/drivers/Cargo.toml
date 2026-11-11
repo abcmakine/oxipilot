@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "oxi-drivers"
+description = "HAL trait'leri üzerinde jenerik sensör/aktüatör sürücüleri."
+license = "GPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+core-types.workspace = true
+oxi-hal.workspace = true
+
+[build-dependencies]
+serde = { workspace = true, features = ["std"] }
+toml.workspace = true
+
+[dev-dependencies]
+# build/gen.rs üreticisi lib testlerine de dahil edilir (şema testleri).
+serde = { workspace = true, features = ["std"] }
+toml.workspace = true
+
+[features]
+# Hangi manifest tier'larının enum'a gireceği (ADR-0007). Toplanabilirdir:
+# tier1 tier0'ı içerir. F405 firmware'i `default-features = false` ile
+# yalnızca `tier0` açar.
+default = ["tier1"]
+tier0 = []
+tier1 = ["tier0"]
+# Test sürücüleri (manifest'te `test_only = true`) ve bus işlem izi
+# altyapısı. Host testleri ve HIL içindir; firmware'e girmez.
+mock = []

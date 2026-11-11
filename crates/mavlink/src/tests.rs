@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+//! MAVLink çerçeveleme ve mesaj testleri.
+
+use super::*;
+
+const BIZ: Endpoint = Endpoint {
+    sysid: 1,
+    compid: 1,
+};
+
+#[test]
+fn crc_bilinen_kontrol_degeri() {
+    // CRC-16/MCRF4XX kontrol değeri.
+    assert_eq!(crc(b"123456789"), 0x6F91);
+}
+
+#[test]
+fn crc_extra_sabitleri_tanimlardan_hesaplanir() {
+    // Alanlar kablo sırasında (boyuta göre azalan, uzantılar hariç),
+    // common.xml'deki c türü ve adlarıyla.
+    let hb = [
+        ("uint32_t", "custom_mode", 0),
+        ("uint8_t", "type", 0),
+        ("uint8_t", "autopilot", 0),
+        ("uint8_t", "base_mode", 0),
+        ("uint8_t", "system_status", 0),
+        ("uint8_t", "mavlink_version", 0),
+    ];
+    assert_eq!(crc_extra("HEARTBEAT", &hb), Heartbeat::CRC_EXTRA);
+    let sm = [
+        ("uint32_t", "custom_mode", 0),
+        ("uint8_t", "target_system", 0),
+        ("uint8_t", "base_mode", 0),
+    ];
+    assert_eq!(crc_extra("SET_MODE", &sm), SetMode::CRC_EXTRA);
+    let at = [
+        ("uint32_t", "time_boot_ms", 0),
+        ("float", "roll", 0),
+        ("float", "pitch", 0),
+        ("float", "yaw", 0),
+        ("float", "rollspeed", 0),
+        ("float", "pitchspeed", 0),
+        ("float", "yawspeed", 0),
+    ];
+    assert_eq!(crc_extra("ATTITUDE", &at), Attitude::CRC_EXTRA);
+    let gp = [
+        ("uint32_t", "time_boot_ms", 0),
+        ("int32_t", "lat", 0),
+        ("int32_t", "lon", 0),
+        ("int32_t", "alt", 0),
+        ("int32_t", "relative_alt", 0),
+        ("int16_t", "vx", 0),
+        ("int16_t", "vy", 0),
+        ("int16_t", "vz", 0),
+        ("uint16_t", "hdg", 0),
+    ];
+    assert_eq!(
+        crc_extra("GLOBAL_POSITION_INT", &gp),
+        GlobalPositionInt::CRC_EXTRA
+    );
+    let mc = [
+        ("int16_t", "x", 0),
+        ("int16_t", "y", 0),
+        ("int16_t", "z", 0),
+        ("int16_t", "r", 0),
+        ("uint16_t", "buttons", 0),
+        ("uint8_t", "target", 0),
+    ];
+    assert_eq!(crc_extra("MANUAL_CONTROL", &mc), ManualControl::CRC_EXTRA);
+    let cl = [
+        ("float", "param1", 0),
+        ("float", "param2", 0),
+        ("float", "param3", 0),
+        ("float", "param4", 0),
+        ("float", "param5", 0),
+        ("float", "param6", 0),
+        ("float", "param7", 0),
+        ("uint16_t", "command", 0),
+        ("uint8_t", "target_system", 0),
+        ("uint8_t", "target_component", 0),
+        ("uint8_t", "confirmation", 0),
+    ];
+    assert_eq!(crc_extra("COMMAND_LONG", &cl), CommandLong::CRC_EXTRA);
+    let ca = [("uint16_t", "command", 0), ("uint8_t", "result", 0)];
+    assert_eq!(crc_extra("COMMAND_ACK", &ca), CommandAck::CRC_EXTRA);
+}
+
+fn gidip_gel<M: Message + PartialEq + core::fmt::Debug + Copy>(m: M) {
+    let mut out = [0u8; MAX_FRAME_LEN];
+    let n = encode(&m, 7, BIZ, &mut out);
+    let mut p = Parser::new();
+    let mut got = None;
+    for &b in &out[..n] {
+        if let Some(f) = p.push(b) {
+            got = Some(f);
+        }
+    }
+    let f = got.expect("çerçeve çözülmedi");
+    assert_eq!(f.seq, 7);
+    assert_eq!(f.from, BIZ);
+    assert_eq!(f.parse::<M>(), Some(m));
+    assert_eq!(p.dropped(), 0);
+}
+
+#[test]
+fn tum_mesajlar_gidip_gelir() {
+    gidip_gel(Heartbeat {
+        custom_mode: custom_mode::ALT_HOLD,
+        mav_type: 2,
+        autopilot: 0,
+        base_mode: mode_flag::CUSTOM_MODE_ENABLED | mode_flag::SAFETY_ARMED,
+        system_status: state::ACTIVE,
+        mavlink_version: 3,
+    });
+    gidip_gel(SetMode {
+        custom_mode: 4,
+        target_system: 1,
+        base_mode: 1,
+    });
+    gidip_gel(Attitude {
+        time_boot_ms: 123_456,
+        roll: 0.1,
+        pitch: -0.2,
+        yaw: 3.0,
+        rollspeed: 0.01,
+        pitchspeed: 0.02,
+        yawspeed: -0.03,
+    });
+    gidip_gel(GlobalPositionInt {
+        time_boot_ms: 9,
+        lat: 410_000_000,
+        lon: -290_000_000,
+        alt: 120_000,
+        relative_alt: 5_000,
+        vx: -120,
+        vy: 30,
+        vz: -50,
+        hdg: 27_000,
+    });
+    gidip_gel(ManualControl {
+        x: 1000,
+        y: -500,
+        z: 400,
+        r: 0,
+        buttons: 0,
+        target: 1,
+    });
+    gidip_gel(CommandLong {
+        param1: 1.0,
+        command: cmd::COMPONENT_ARM_DISARM,
+        target_system: 1,
+        target_component: 1,
+        ..CommandLong::default()
+    });
+    gidip_gel(CommandAck {
+        command: cmd::COMPONENT_ARM_DISARM,
+        result: result::DENIED,
+    });
+}
+
+#[test]
+fn sondaki_sifirlar_kesilir_alici_tamamlar() {
+    let m = CommandLong {
+        param1: 1.0,
+        ..CommandLong::default()
+    };
+    let mut out = [0u8; MAX_FRAME_LEN];
+    let n = encode(&m, 0, BIZ, &mut out);
+    // param1 dışında her şey sıfır: yük 4 bayta iner.
+    assert_eq!(out[1], 4);
+    assert_eq!(n, HEADER_LEN + 4 + 2);
+    let mut p = Parser::new();
+    let f = out[..n].iter().find_map(|&b| p.push(b)).unwrap();
+    assert_eq!(f.parse::<CommandLong>(), Some(m));
+    // Tamamen sıfır mesaj en az bir bayt taşır.
+    let n = encode(&CommandAck::default(), 0, BIZ, &mut out);
+    assert_eq!(out[1], 1);
+    assert_eq!(n, HEADER_LEN + 1 + 2);
+}
+
+#[test]
+fn copten_ve_bozuk_cerceveden_kurtulur() {
+    let hb = Heartbeat {
+        mav_type: 6,
+        mavlink_version: 3,
+        ..Heartbeat::default()
+    };
+    let mut a = [0u8; MAX_FRAME_LEN];
+    let n = encode(&hb, 1, BIZ, &mut a);
+    let mut akim = [0u8; 3 * MAX_FRAME_LEN];
+    let mut k = 0;
+    for b in [0x11, 0xFD, 0x22, 0x33] {
+        akim[k] = b; // çöp (yanlış STX dahil)
+        k += 1;
+    }
+    let bozuk_bas = k;
+    akim[k..k + n].copy_from_slice(&a[..n]);
+    k += n;
+    akim[bozuk_bas + 12] ^= 0xFF; // ilk kopyanın yükü bozuk
+    akim[k..k + n].copy_from_slice(&a[..n]);
+    k += n;
+    let mut p = Parser::new();
+    let mut alinan = akim[..k].iter().filter_map(|&b| p.push(b)).count();
+    // Yanlış STX'in uzunluğu akışın sonunu bekletebilir; UDP'de datagram
+    // sınırı bu beklemeyi keser.
+    while p.end_of_datagram().is_some() {
+        alinan += 1;
+    }
+    assert_eq!(alinan, 1, "yalnızca sağlam kopya");
+    assert!(p.dropped() > 0);
+}
+
+#[test]
+fn bilinmeyen_mesaj_atlanir_sonraki_okunur() {
+    // Kimliği bilinmeyen (ör. #147 BATTERY_STATUS) çerçeve doğrulanamaz.
+    let mut x = [STX_V2, 2, 0, 0, 0, 1, 1, 147, 0, 0, 0xAA, 0xBB, 0x12, 0x34];
+    x[1] = 2;
+    let mut a = [0u8; MAX_FRAME_LEN];
+    let n = encode(
+        &CommandAck {
+            command: 400,
+            result: 0,
+        },
+        2,
+        BIZ,
+        &mut a,
+    );
+    let mut p = Parser::new();
+    let mut alinan = 0;
+    for &b in x.iter().chain(&a[..n]) {
+        alinan += usize::from(p.push(b).is_some());
+    }
+    assert_eq!(alinan, 1);
+}

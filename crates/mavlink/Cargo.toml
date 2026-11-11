@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "oxi-mavlink"
+description = "MAVLink 2 çerçeveleme, CRC ve Oxipilot'un kullandığı mesajlar. no_std, tahsissiz; yer istasyonları copyleft'siz kullanabilsin diye Apache-2.0."
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

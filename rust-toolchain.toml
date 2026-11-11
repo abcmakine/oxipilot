@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Araç zinciri pinlenmiştir: deterministik derleme ve golden-log karşılaştırması
+# ancak sabit derleyici sürümüyle anlamlıdır (bkz. docs/adr/0006-determinizm.md).
+[toolchain]
+channel = "1.94.0"
+components = ["rustfmt", "clippy", "llvm-tools"]
+targets = ["thumbv7em-none-eabihf"]
+profile = "minimal"

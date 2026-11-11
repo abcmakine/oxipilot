@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+[workspace]
+resolver = "3"
+members = [
+    "crates/core-types",
+    "crates/core-autopilot",
+    "crates/core-math",
+    "crates/core-estimator",
+    "crates/core-control",
+    "crates/core-allocation",
+    "crates/core-vehicle",
+    "crates/core-mission",
+    "crates/core-failsafe",
+    "crates/core-compliance",
+    "crates/bus",
+    "crates/params",
+    "crates/log",
+    "crates/board",
+    "crates/hal",
+    "crates/mavlink",
+    "crates/drivers",
+    "crates/platform-host",
+    "crates/platform-hil",
+    "sim/physics",
+    "sim/sensors",
+    "sim/vehicles",
+    "sim/runner",
+    "sim/simlink",
+    "tools/logdec",
+    "tools/replay",
+    "tools/paramgen",
+    "tools/sizecheck",
+    "tools/boardlint",
+]
+# firmware ve platform-embassy ayrı hedefe (thumbv7em) derlenir; ana workspace
+# host testlerini kırmasın diye dışarıda tutulur, kendi workspace'lerini kurar.
+exclude = ["crates/firmware", "crates/platform-embassy"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.94"
+repository = "https://github.com/abcmakine/oxipilot"
+authors = ["Oxipilot katkıcıları"]
+
+[workspace.dependencies]
+core-types = { path = "crates/core-types" }
+core-autopilot = { path = "crates/core-autopilot" }
+core-math = { path = "crates/core-math" }
+core-estimator = { path = "crates/core-estimator" }
+core-control = { path = "crates/core-control" }
+core-allocation = { path = "crates/core-allocation" }
+core-vehicle = { path = "crates/core-vehicle" }
+core-mission = { path = "crates/core-mission" }
+core-failsafe = { path = "crates/core-failsafe" }
+core-compliance = { path = "crates/core-compliance" }
+oxi-bus = { path = "crates/bus" }
+oxi-params = { path = "crates/params" }
+oxi-log = { path = "crates/log" }
+oxi-board = { path = "crates/board" }
+oxi-hal = { path = "crates/hal" }
+oxi-mavlink = { path = "crates/mavlink" }
+oxi-drivers = { path = "crates/drivers" }
+sim-physics = { path = "sim/physics" }
+sim-sensors = { path = "sim/sensors" }
+sim-vehicles = { path = "sim/vehicles" }
+oxi-simlink = { path = "sim/simlink" }
+libm = "0.2"
+embedded-hal = "1.0"
+embedded-io = "0.6"
+critical-section = "1"
+serde = { version = "1", default-features = false, features = ["derive"] }
+toml = "0.9"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "warn"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+mem_forget = "deny"
+# f32 disiplini: f64 kaçakları ayrıca CI'da (tools/sizecheck ve grep kapısı) taranır.
+cast_possible_truncation = "warn"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = 2          # defmt/log çözümlemesi için sembol tut, binary'e girmez
+overflow-checks = true
+
+[profile.dev]
+opt-level = 1

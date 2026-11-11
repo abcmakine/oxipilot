@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Driver manifest (ADR-0007, plan §6.6). build.rs turns every table into an
+# enum per driver family (`ImuDevice`, `BaroDevice`, `GnssDevice`,
+# `RcDevice`), its `create()` factory and the forwarding trait impl. The
+# enums are never written by hand. Board files (`boards/*.toml`) refer to
+# drivers by `id`; boardlint checks those ids against this file.
+#
+# Families:
+#   imu, baro   register-mapped chips; bus = "spi" | "i2c"
+#   gnss, rc    UART byte-stream protocols; bus = "uart"
+#
+# Fields:
+#   id        stable id: lowercase letters, digits and single dashes
+#             (`icm42688p`, `mock-imu`). Unique across all families;
+#             renaming one breaks board files.
+#   module    module path from the crate root (`imu::icm42688p`). The module
+#             exposes `pub struct Driver` and `Driver::new(...)`:
+#               spi:  Driver::new(bus, sensor)
+#               i2c:  Driver::new(bus, addr, sensor)
+#               uart: Driver::new(sensor)
+#   bus       see families above
+#   tier      0 = default F405 package, 1 = wide package. The `tier0` /
+#             `tier1` cargo features choose which tiers are compiled in.
+#   test_only true: tier is ignored and the driver is only compiled with
+#             `cfg(test)` or the `mock` feature (never in firmware).
+
+[[imu]]
+id        = "mock-imu"
+module    = "imu::mock"
+bus       = "spi"
+test_only = true
+
+[[imu]]
+id     = "icm42688p"
+module = "imu::icm42688p"
+bus    = "spi"
+tier   = 0
+
+[[baro]]
+id     = "dps310"
+module = "baro::dps310"
+bus    = "i2c"
+tier   = 0
+
+[[baro]]
+id     = "bmp280"
+module = "baro::bmp280"
+bus    = "i2c"
+tier   = 0
+
+[[gnss]]
+id     = "ubx"
+module = "gnss::ubx"
+bus    = "uart"
+tier   = 0
+
+[[rc]]
+id     = "crsf"
+module = "rc::crsf"
+bus    = "uart"
+tier   = 0
+
+[[rc]]
+id     = "sbus"
+module = "rc::sbus"
+bus    = "uart"
+tier   = 0

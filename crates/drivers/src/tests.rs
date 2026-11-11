@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Tests of the manifest -> enum -> driver -> trace chain.
+
+use core_types::{SensorId, Timestamp, Vec3};
+
+use crate::generator::{generate, selected_tier};
+use crate::imu::mock;
+use crate::trace::{Deviation, NoI2c, NoSpi, TraceI2c, TraceSpi};
+use crate::{
+    Baro, BaroDevice, BusHandle, DriverError, Gnss, GnssDevice, Imu, ImuDevice, Rc, RcDevice,
+};
+
+const INIT: &str = include_str!("../tests/traces/mock_imu_init.trace");
+const READ: &str = include_str!("../tests/traces/mock_imu_read.trace");
+
+fn near(a: Vec3, b: Vec3) -> bool {
+    (a - b).max_abs() < 1e-5
+}
+
+#[test]
+fn mock_imu_follows_its_boot_trace() {
+    let mut d = mock::Driver::new(TraceSpi::new(INIT, mock::READ), SensorId(0));
+    assert_eq!(d.init(), Ok(()));
+    assert_eq!(d.release().finish(), Ok(()));
+}
+
+#[test]
+fn sample_is_converted_to_si_units() {
+    let mut d = mock::Driver::new(TraceSpi::new(READ, mock::READ), SensorId(2));
+    d.init().unwrap();
+    let s = d.read(Timestamp::from_micros(1234)).unwrap();
+    assert_eq!(s.t, Timestamp::from_micros(1234));
+    assert_eq!(s.id, SensorId(2));
+    assert!(near(s.gyro_rps, Vec3::new(0.1, -0.1, 0.0)));
+    assert!(near(s.accel_mps2, Vec3::new(0.0, 0.0, -9.81)));
+    assert!((s.temp_c - 25.0).abs() < 1e-4);
+    assert!(s.is_plausible());
+    assert_eq!(d.release().finish(), Ok(()));
+}
+
+#[test]
+fn deviating_from_the_trace_fails_the_test() {
+    // The trace expects 0x03 in CTRL, the driver writes 0x01.
+    let trace = "> R 0x0F -> 0x4F\n> W 0x10 0x03\n";
+    let mut d = mock::Driver::new(TraceSpi::new(trace, mock::READ), SensorId(0));
+    assert!(matches!(d.init(), Err(DriverError::Spi(_))));
+    assert_eq!(
+        d.release().finish(),
+        Err(Deviation::Unexpected {
+            line: 2,
+            got: Some(mock::CTRL)
+        })
+    );
+}
+
+#[test]
+fn missing_and_extra_transactions_are_caught() {
+    let mut d = mock::Driver::new(TraceSpi::new(READ, mock::READ), SensorId(0));
+    d.init().unwrap();
+    assert_eq!(d.release().finish(), Err(Deviation::Missing { line: 6 }));
+
+    let mut d = mock::Driver::new(TraceSpi::new("> R 0x0F -> 0x4F\n", mock::READ), SensorId(0));
+    assert!(d.init().is_err());
+    assert_eq!(
+        d.release().finish(),
+        Err(Deviation::Extra {
+            got: Some(mock::CTRL)
+        })
+    );
+}
+
+#[test]
+fn malformed_trace_line_is_reported() {
+    let mut d = mock::Driver::new(TraceSpi::new("> R 0x0F 0x4F\n", mock::READ), SensorId(0));
+    assert!(d.init().is_err());
+    assert_eq!(d.release().finish(), Err(Deviation::BadTrace { line: 1 }));
+}
+
+#[test]
+fn wrong_identity_is_rejected() {
+    let mut d = mock::Driver::new(TraceSpi::new("> R 0x0F -> 0x47\n", mock::READ), SensorId(0));
+    assert_eq!(
+        d.init(),
+        Err(DriverError::WhoAmI {
+            expected: mock::WHO_AM_I_VALUE,
+            got: 0x47
+        })
+    );
+    // No configuration is written after a wrong id: the trace is consumed.
+    assert_eq!(d.release().finish(), Ok(()));
+}
+
+#[test]
+fn read_without_init_does_not_touch_the_bus() {
+    let mut d = mock::Driver::new(TraceSpi::new("", mock::READ), SensorId(0));
+    assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::NotInitialized));
+    assert_eq!(d.release().finish(), Ok(()));
+}
+
+#[test]
+fn no_sample_when_data_is_not_ready() {
+    let trace = "> R 0x0F -> 0x4F\n> W 0x10 0x01\n> R 0x1F -> 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n";
+    let mut d = mock::Driver::new(TraceSpi::new(trace, mock::READ), SensorId(0));
+    d.init().unwrap();
+    assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::DataNotReady));
+}
+
+#[test]
+fn i2c_trace_checks_the_device_address() {
+    use oxi_hal::i2c::I2c as _;
+    let mut bus = TraceI2c::new("> W 0x10 0x01\n", 0x76);
+    assert!(bus.write(0x77, &[0x10, 0x01]).is_err());
+    assert_eq!(
+        bus.finish(),
+        Err(Deviation::Unexpected {
+            line: 1,
+            got: Some(0x10)
+        })
+    );
+}
+
+type Imus<'a> = ImuDevice<TraceSpi<'a>, NoI2c>;
+type Baros<'a> = BaroDevice<NoSpi, TraceI2c<'a>>;
+
+#[test]
+fn factory_builds_the_enum_from_a_manifest_id() {
+    assert!(Imus::IDS.contains(&"mock-imu"));
+    let Ok(mut dev) = Imus::create(
+        "mock-imu",
+        BusHandle::Spi(TraceSpi::new(READ, mock::READ)),
+        SensorId(1),
+    ) else {
+        panic!("mock-imu must be created");
+    };
+    dev.init().unwrap();
+    let s = dev.read(Timestamp::ZERO).unwrap();
+    assert_eq!(s.id, SensorId(1));
+    assert!(dev.caps().gyro_range_rps > 30.0);
+}
+
+#[test]
+fn unknown_id_hands_the_bus_back() {
+    let Err((e, BusHandle::Spi(spi))) = Imus::create(
+        "no-such-imu",
+        BusHandle::Spi(TraceSpi::new("", 0x80)),
+        SensorId(0),
+    ) else {
+        panic!("an unknown id must not be created");
+    };
+    assert_eq!(e, DriverError::UnknownDriver);
+    assert_eq!(spi.finish(), Ok(()));
+}
+
+#[test]
+fn i2c_driver_on_an_spi_handle_is_a_bus_mismatch() {
+    let Err((e, _)) = BaroDevice::<TraceSpi<'_>, NoI2c>::create(
+        "dps310",
+        BusHandle::Spi(TraceSpi::new("", 0x80)),
+        SensorId(0),
+    ) else {
+        panic!("dps310 is an I2C driver");
+    };
+    assert_eq!(e, DriverError::BusMismatch);
+}
+
+#[test]
+fn every_family_dispatches_through_its_enum() {
+    let Ok(mut baro) = Baros::create(
+        "bmp280",
+        BusHandle::I2c(TraceI2c::new("> R 0xD0 -> 0x60\n", 0x76), 0x76),
+        SensorId(0),
+    ) else {
+        panic!("bmp280 must be created");
+    };
+    assert!(matches!(
+        baro.init(),
+        Err(DriverError::WhoAmI { got: 0x60, .. })
+    ));
+
+    let mut gnss = GnssDevice::create("ubx", SensorId(0)).unwrap();
+    let mut buf = [0u8; 128];
+    assert!(gnss.configure(&mut buf) > 0);
+    assert_eq!(gnss.push(0xB5, Timestamp::ZERO), None);
+
+    let mut rc = RcDevice::create("crsf", SensorId(0)).unwrap();
+    rc.idle();
+    assert_eq!(rc.push(0xC8, Timestamp::ZERO), None);
+    assert!(matches!(
+        RcDevice::create("ppm", SensorId(0)),
+        Err(DriverError::UnknownDriver)
+    ));
+}
+
+const SAMPLE: &str = r#"
+[[imu]]
+id = "spi-imu"
+module = "imu::a"
+bus = "spi"
+tier = 0
+
+[[imu]]
+id = "wide-imu"
+module = "imu::b"
+bus = "i2c"
+tier = 1
+
+[[rc]]
+id = "proto"
+module = "rc::p"
+bus = "uart"
+tier = 0
+"#;
+
+#[test]
+fn tier_filter_selects_variants() {
+    let t0 = generate(SAMPLE, Some(0)).unwrap();
+    assert!(t0.contains("SpiImu(crate::imu::a::Driver<S>)"));
+    assert!(!t0.contains("WideImu("));
+    // A filtered driver is still a known manifest id (NotCompiled).
+    assert!(t0.contains("\"wide-imu\", ];"));
+    assert!(t0.contains("Proto(crate::rc::p::Driver),"));
+    assert!(t0.contains("\"proto\" => Ok(Self::Proto(crate::rc::p::Driver::new(sensor)))"));
+
+    let t1 = generate(SAMPLE, Some(1)).unwrap();
+    assert!(t1.contains("WideImu(crate::imu::b::Driver<I>)"));
+    assert!(t1.contains("Driver::new(b, addr, sensor)"));
+
+    let none = generate(SAMPLE, None).unwrap();
+    assert!(!none.contains("SpiImu("));
+}
+
+#[test]
+fn tier_features_are_additive() {
+    assert_eq!(selected_tier(false, false), None);
+    assert_eq!(selected_tier(true, false), Some(0));
+    assert_eq!(selected_tier(true, true), Some(1));
+}
+
+#[test]
+fn schema_errors_are_rejected() {
+    let entry = |table: &str, id: &str, bus: &str, extra: &str| {
+        format!("[[{table}]]\nid = \"{id}\"\nmodule = \"x::y\"\nbus = \"{bus}\"\n{extra}\n")
+    };
+    for (text, expected) in [
+        (entry("imu", "Upper", "spi", "tier = 0"), "id"),
+        (entry("imu", "double--dash", "spi", "tier = 0"), "id"),
+        (entry("imu", "x", "uart", "tier = 0"), "bus"),
+        (entry("rc", "x", "spi", "tier = 0"), "bus"),
+        (entry("imu", "x", "spi", ""), "missing tier"),
+        (entry("imu", "x", "spi", "tier = 2"), "tier 2"),
+        (
+            entry("imu", "x", "spi", "tier = 0\ntest_only = true"),
+            "test_only",
+        ),
+        (entry("imu", "x", "spi", "tier = 0\ncolor = 1"), "color"),
+        (
+            format!(
+                "{}{}",
+                entry("imu", "x", "spi", "tier = 0"),
+                entry("baro", "x", "i2c", "tier = 1")
+            ),
+            "defined twice",
+        ),
+        ("[[imuu]]\nid = \"x\"\n".to_string(), "imuu"),
+    ] {
+        let e = generate(&text, Some(1)).expect_err(&text);
+        assert!(e.contains(expected), "{text} -> {e}");
+    }
+}
+
+#[test]
+fn repository_manifest_is_valid() {
+    let m = include_str!("../manifest.toml");
+    assert!(generate(m, Some(1)).is_ok());
+}
