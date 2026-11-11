@@ -204,7 +204,8 @@ kapi_boardlint() {
         hata "boards/ altında kart tanımı yok"
         return
     fi
-    cargo run --quiet --release -p boardlint -- --mcu-dir mcu "${kartlar[@]}" ||
+    mkdir -p target/boards
+    cargo run --quiet --release -p boardlint -- --mcu-dir mcu --image-dir target/boards "${kartlar[@]}" ||
         hata "boardlint: kart tanımı reddedildi"
 }
 

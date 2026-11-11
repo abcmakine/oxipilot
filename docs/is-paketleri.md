@@ -51,6 +51,8 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F14a | Parameter table + MAVLink parameter protocol | **done** (SITL) | `oxi-params` (typed table, range/type/armed checks, CRC-checked storage image); 13 autopilot parameters (tilt, speeds, Return, failsafe, RC timeout) replacing constants; changes go through `Inputs::params` (logged); log schema v6 carries start-up values; PARAM_REQUEST_LIST/READ, PARAM_SET, PARAM_VALUE in `oxi-mavlink` and the SITL bridge; 10 + 3 unit, 5 SITL/bridge tests |
 | F14b | Mission upload (MISSION_*) + Mission mode | **done** (SITL) | `core-mission` (atomic, validated store of up to 64 items: Takeoff, Waypoint, Land, Return); Mission mode in the core (PX4 rules: take-off first on the ground, RC loss -> failsafe, position loss -> land, hold at the end); shared global->local projection (`core_types::geo`); log schema v7; MAVLink upload/download/clear, MISSION_START, MISSION_CURRENT; 4 unit, 4 SITL, 3 bridge tests |
 | B1 | Bench: real GEPRC F405 board (Betaflight) feeding the host core over MSP | **in progress** | Board identified (STM32F405, ICM-42688-P, DPS310, 16 MB flash, MAX7456); Betaflight config backed up to `Desktop/betaflight-yedek`; `boards/geprc-f405-hd.toml` passes boardlint; `tools/msp-bench` runs the estimator on the board's sensors over MSP (~46 Hz; Betaflight 2025 sends raw counts: 2048 per g, 16.4 per deg/s). Hand tilt: roll and pitch agree with Betaflight within 0.5 deg at rest (28.1 vs 28.0, 30.5 vs 30.5); logs replay bit-exact. Open: on-board probe of each pin, then F15 |
+| F15a | Board image (ADR-0008 runtime board definition) | **done** | `oxi_board::image`: the host turns a linted board TOML into a CRC-checked binary image carrying every pin's alternate function and each motor's timer, channel and DMA slot from the boardlint solver; `no_std` decoder for the firmware; `boardlint --image-dir` writes one per board (CI builds them every PR). GEPRC image 173 B |
+| F15b | Firmware on Embassy: boot reads the board image, sensors + 1 kHz loop + USB MAVLink, motors off | next | |
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
@@ -809,6 +811,26 @@ sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
   `MIS_SPEED` parameter; yaw along the track; loiter/spline/DO_* items;
   mission persistence across reboot; geofence and rally items over the
   mission protocol (`mission_type`); a real QGC test.
+
+## F15 notes — firmware, checked against the plan
+
+- **Plan check (2026-11-11):** core purity, enum dispatch, tiers, async-free
+  control loop (ADR-0002) hold. ADR-0008 says **one binary, board behaviour
+  from a runtime definition**: the firmware must not hard-code a board's
+  pins. F15 therefore starts with the board image (F15a); F15b configures
+  peripherals from it at boot. Plan §6.6 boot check (driver compiled in,
+  WHO_AM_I, readable error on the GCS) is part of F15b.
+- **Board image** (`OXB1`, version 1): uid, MCU, buses (kind, instance,
+  pins with AF, SPI DMA), UARTs (pins with AF, boot function), sensors
+  (family, driver id, bus, cs/int, I2C address, rotation), outputs (group,
+  protocol, pin with AF, timer, channel, DMA). The firmware needs neither
+  the MCU table nor the solver: boardlint already decided everything. The
+  image goes to its own flash sector, so a new board needs no rebuild.
+- **Embassy version:** the plan says "pin to a git revision" (pre-1.0);
+  crates.io releases (embassy-stm32 0.6, embassy-executor 0.10) with the
+  committed `crates/firmware/Cargo.lock` give the same reproducibility.
+- **Order:** F15b motors stay off (first flash is sensors and telemetry
+  only); DShot output is F15c after a props-off bench check.
 
 ## Bana kapalı, proje sahibine ait paketler
 

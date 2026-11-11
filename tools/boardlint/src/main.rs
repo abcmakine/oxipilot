@@ -19,7 +19,8 @@ use oxi_board::lint::Severity;
 use oxi_board::mcu::McuDef;
 use oxi_board::{board, lint, mcu};
 
-const USAGE: &str = "usage: boardlint [--mcu-dir DIR] [--drivers MANIFEST] [-v] BOARD.toml...";
+const USAGE: &str =
+    "usage: boardlint [--mcu-dir DIR] [--drivers MANIFEST] [--image-dir DIR] [-v] BOARD.toml...";
 
 /// Bir kartın sonucu.
 enum Outcome {
@@ -32,6 +33,7 @@ enum Outcome {
 fn main() -> ExitCode {
     let mut mcu_dir = PathBuf::from("mcu");
     let mut manifest = PathBuf::from("crates/drivers/manifest.toml");
+    let mut image_dir: Option<PathBuf> = None;
     let mut verbose = false;
     let mut files = Vec::new();
     let mut args = std::env::args().skip(1);
@@ -40,6 +42,10 @@ fn main() -> ExitCode {
             "--mcu-dir" => match args.next() {
                 Some(d) => mcu_dir = d.into(),
                 None => return usage("--mcu-dir bir dizin ister"),
+            },
+            "--image-dir" => match args.next() {
+                Some(d) => image_dir = Some(d.into()),
+                None => return usage("--image-dir needs a directory"),
             },
             "--drivers" => match args.next() {
                 Some(f) => manifest = f.into(),
@@ -72,7 +78,14 @@ fn main() -> ExitCode {
     let mut mcus: BTreeMap<String, Result<McuDef, String>> = BTreeMap::new();
     let (mut rejected, mut broken) = (0, 0);
     for f in &files {
-        match check(f, &mcu_dir, &drivers, &mut mcus, verbose) {
+        match check(
+            f,
+            &mcu_dir,
+            &drivers,
+            &mut mcus,
+            verbose,
+            image_dir.as_deref(),
+        ) {
             Outcome::Ok => {}
             Outcome::Rejected => rejected += 1,
             Outcome::Broken => broken += 1,
@@ -103,6 +116,7 @@ fn check(
     drivers: &DriverCatalog,
     mcus: &mut BTreeMap<String, Result<McuDef, String>>,
     verbose: bool,
+    image_dir: Option<&Path>,
 ) -> Outcome {
     let p = path.display();
     let text = match std::fs::read_to_string(path) {
@@ -146,6 +160,20 @@ fn check(
         return Outcome::Rejected;
     }
     println!("{p}: geçti ({})", def.board.uid);
+    if let Some(dir) = image_dir {
+        // Board image for the firmware (ADR-0008): written only for boards
+        // that passed.
+        let out = dir.join(format!("{}.oxb", def.board.uid));
+        let written = oxi_board::image::build(&def, table, &report)
+            .and_then(|img| std::fs::write(&out, img).map_err(|e| e.to_string()));
+        match written {
+            Ok(()) => println!("{p}: image {}", out.display()),
+            Err(e) => {
+                eprintln!("{p}: image not written: {e}");
+                return Outcome::Broken;
+            }
+        }
+    }
     if verbose {
         for (req, choice) in &report.assignment {
             println!("  {req} -> {choice}");
