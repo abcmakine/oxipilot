@@ -26,10 +26,18 @@
 //! moda geçilir; yönelim olmadan araç yalnızca açısal hız sönümlemesiyle ve
 //! hover itkisinin %90'ıyla alçalır (tam failsafe matrisi Faz 1 sonu).
 //!
-//! **Uyum modülü** (`core-compliance`) henüz yoktur; her adımda
-//! [`Config::compliance_placeholder`] kullanılır. Firmware varsayılanı
-//! ([`Config::multirotor_default`]) arm'a **izin vermez**; yalnızca
-//! [`Config::sitl`] verir. Gerçek kart uyum modülü gelmeden arm olamaz.
+//! **Compliance** (`core-compliance`, F13) is evaluated every step after the
+//! estimator and before commands, so arming sees the current decision:
+//! - Arming is refused outside the geofence and while a required Remote ID
+//!   broadcast is not confirmed. The firmware default
+//!   ([`Config::multirotor_default`]) requires Remote ID; [`Config::sitl`]
+//!   does not.
+//! - In AltHold, PositionHold and Return the climb rate and the outward
+//!   horizontal speed are limited so the vehicle stops inside the fence.
+//! - A breach (possible in Stabilize, or by wind/overshoot) forces the
+//!   configured action (Return, else Land). While the vehicle is outside,
+//!   the operator cannot switch to a manual mode; back inside, control is
+//!   handed back on request.
 //!
 //! Değişmeyen garantiler:
 //! - Zaman geri giderse durum ilerlemez ve kritik olay üretilir; o adımda
@@ -46,6 +54,7 @@
 #![deny(missing_docs)]
 
 use core_allocation::allocate_quad_x;
+use core_compliance::{Compliance, FenceInput, StepResult};
 use core_control::{
     AttitudeController, AttitudeGains, AttitudeSetpoint, ClimbRateController,
     HorizontalVelocityController, attitude_from_euler, tilt_compensate, tilt_from_accel,
@@ -54,10 +63,10 @@ use core_estimator::{Estimator, EstimatorConfig};
 use core_math::QuatExt;
 use core_math::ext::wrap_pi;
 use core_types::{
-    ActuatorSet, Command, CommandSource, ComplianceVerdict, ControlMode, DofSpec, Duration, Event,
-    EventQueue, FlightMode, Inputs, MAX_COMMANDS_PER_STEP, MAX_PARAM_UPDATES_PER_STEP, Outputs,
-    RcInput, RejectReason, RemoteIdStatus, SaturationFlags, SensorKind, StampedCommand, Timestamp,
-    TrafficServiceStatus, Vec3, Wrench,
+    ActuatorSet, Command, CommandSource, ComplianceConfig, ControlMode, DofSpec, Duration, Event,
+    EventQueue, FenceAction, FlightMode, Inputs, MAX_COMMANDS_PER_STEP, MAX_PARAM_UPDATES_PER_STEP,
+    Outputs, RcInput, RejectReason, SaturationFlags, SensorKind, StampedCommand, Timestamp, Vec3,
+    Wrench,
 };
 use core_vehicle::{MotorModel, QuadXParams, Vehicle};
 
@@ -147,30 +156,31 @@ pub struct Config {
     pub rng_seed: u64,
     /// Araç eklentisi.
     pub vehicle: Vehicle,
-    /// Uyum modülü gelene kadar her adımda kullanılan sabit uyum kararı.
-    pub compliance_placeholder: ComplianceVerdict,
+    /// Compliance module configuration (geofence, Remote ID policy).
+    pub compliance: ComplianceConfig,
 }
 
 impl Config {
-    /// 1 kHz döngülü 2 kg X-quad. Uyum kararı varsayılandır (Remote ID
-    /// bekleniyor): **arm'a izin vermez.** Firmware bunu kullanır.
+    /// 1 kHz 2 kg X-quad with regulated compliance: geofence on and Remote ID
+    /// required, so it **does not arm** until a transmitter reports healthy.
+    /// The firmware uses this.
     #[must_use]
     pub fn multirotor_default() -> Self {
         Self {
             loop_rate_hz: 1000.0,
             rng_seed: 0,
             vehicle: Vehicle::QuadX(QuadXParams::quad_x_2kg()),
-            compliance_placeholder: ComplianceVerdict::default(),
+            compliance: ComplianceConfig::regulated(),
         }
     }
 
-    /// Simülasyon: uyum kararı "gerekmiyor"; arm'a izin verir.
+    /// Simulation: geofence on, no Remote ID transmitter required.
     #[must_use]
     pub fn sitl() -> Self {
-        let mut c = Self::multirotor_default();
-        c.compliance_placeholder.remote_id = RemoteIdStatus::NotRequired;
-        c.compliance_placeholder.traffic_service = TrafficServiceStatus::NotRequired;
-        c
+        Self {
+            compliance: ComplianceConfig::sitl(),
+            ..Self::multirotor_default()
+        }
     }
 
     /// Araç tipinin serbestlik tanımı.
@@ -233,6 +243,14 @@ pub struct Autopilot {
     rtl_phase: RtlPhase,
     rtl_phase_since: Timestamp,
     rtl_alt_m: f32,
+    compliance: Compliance,
+    /// This step's compliance decision and transitions.
+    fence_step: StepResult,
+    /// Where the vehicle is relative to home (compliance input).
+    fence_input: FenceInput,
+    /// The fence action is in force: manual modes are refused until the
+    /// vehicle is back inside.
+    fence_forced: bool,
 }
 
 impl Autopilot {
@@ -275,6 +293,10 @@ impl Autopilot {
             rtl_phase: RtlPhase::Climb,
             rtl_phase_since: Timestamp::ZERO,
             rtl_alt_m: 0.0,
+            compliance: Compliance::new(config.compliance),
+            fence_step: StepResult::default(),
+            fence_input: FenceInput::default(),
+            fence_forced: false,
             config,
         }
     }
@@ -309,7 +331,7 @@ impl Autopilot {
     /// `input` dizisi daima aynı `Outputs` dizisini üretir.
     pub fn step(&mut self, t: Timestamp, input: &Inputs<'_>) -> Outputs {
         let mut out = Outputs::safe(t);
-        out.compliance = self.config.compliance_placeholder;
+        out.compliance = self.fence_step.verdict;
 
         // 1. Zaman. Geri giden zaman kabul edilmez: durum ilerlemez, ama
         //    durdurma yolu kapanmaz ve aktüatörler son komutta kalır.
@@ -362,6 +384,16 @@ impl Autopilot {
             out.events.push(t, Event::HeadingReset);
         }
         out.state = self.estimator.state(t);
+
+        // 3b. Compliance, before commands: arming sees the current decision.
+        self.fence_input = self.fence_input_from(&out.state);
+        self.fence_step = self
+            .compliance
+            .evaluate(t, &self.fence_input, input.remote_id);
+        out.compliance = self.fence_step.verdict;
+        if self.fence_step.remote_id_failed {
+            out.events.push(t, Event::RemoteIdFailed);
+        }
 
         // 4. RC girdisi komutlardan önce: aynı adımdaki arm güncel gazı görür.
         if let Some(rc) = input.rc {
@@ -455,7 +487,46 @@ impl Autopilot {
         if self.mode == FlightMode::AltHold && !flags.vertical_valid {
             self.set_mode(t, FlightMode::Stabilize, events);
         }
+        self.supervise_fence(t, events);
         self.att_was_valid = att_ok;
+    }
+
+    /// Geofence breach and restore (armed only).
+    ///
+    /// On a breach in the air the configured action is forced; on the
+    /// ground only the event is raised and the landed vehicle disarms as
+    /// usual.
+    fn supervise_fence(&mut self, t: Timestamp, events: &mut EventQueue) {
+        if let Some(zone) = self.fence_step.breached {
+            events.push(t, Event::GeofenceBreach { zone });
+            let action = self.compliance.config().geofence.action;
+            if !self.landed && action != FenceAction::Warn {
+                self.fence_forced = true;
+                if action == FenceAction::Return && self.can_return(t) {
+                    if self.mode != FlightMode::ReturnToLaunch {
+                        self.enter_return(t, events);
+                    }
+                } else if self.mode != FlightMode::SafetyOverride || self.fs_hold {
+                    self.enter_failsafe(t, false, events);
+                }
+            }
+        }
+        if self.fence_step.restored {
+            events.push(t, Event::GeofenceRestored);
+            self.fence_forced = false;
+        }
+    }
+
+    /// Compliance input from the estimate and home.
+    fn fence_input_from(&self, st: &core_types::State) -> FenceInput {
+        let home = self.home_ne;
+        FenceInput {
+            home_set: home.is_some(),
+            horizontal_valid: st.flags.supports_position_control(),
+            vertical_valid: st.flags.vertical_valid,
+            offset_ne_m: home.map_or([0.0; 2], |h| [st.pos_ned_m.x - h[0], st.pos_ned_m.y - h[1]]),
+            height_m: st.altitude_m() - self.home_alt_m,
+        }
     }
 
     /// Failsafe'e girer. `hold`: eylemden önce `FAILSAFE_HOLD` boyunca
@@ -491,6 +562,10 @@ impl Autopilot {
         let st = self.estimator.state(t);
         self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
         self.rtl_alt_m = st.altitude_m().max(self.home_alt_m + RTL_RETURN_ALT_M);
+        if let Some(ceiling) = self.compliance.ceiling_m() {
+            // Never return above the fence ceiling.
+            self.rtl_alt_m = self.rtl_alt_m.min(self.home_alt_m + ceiling);
+        }
         self.alt_sp = self.rtl_alt_m;
         self.rtl_phase = RtlPhase::Climb;
         self.rtl_phase_since = t;
@@ -567,6 +642,7 @@ impl Autopilot {
                     )
                 } else {
                     let v_sp = self.althold_climb_setpoint(st.altitude_m());
+                    let v_sp = self.compliance.limit_climb(&self.fence_input, v_sp);
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
                     let c = tilt_compensate(mass * (GRAVITY_MPS2 + a), st.att);
                     let m = if self.mode == FlightMode::PositionHold {
@@ -619,11 +695,12 @@ impl Autopilot {
                         -FAILSAFE_DESCENT_MPS
                     } else {
                         let v = ALT_P * (self.alt_sp - st.altitude_m());
-                        if v.is_finite() {
+                        let v = if v.is_finite() {
                             v.clamp(-ALT_HOLD_MAX_MPS, RTL_CLIMB_MPS)
                         } else {
                             0.0
-                        }
+                        };
+                        self.compliance.limit_climb(&self.fence_input, v)
                     };
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
                     let collective = tilt_compensate(mass * (GRAVITY_MPS2 + a), st.att);
@@ -774,6 +851,8 @@ impl Autopilot {
                 [0.0; 2]
             }
         };
+        // Geofence: the outward speed is capped so the vehicle stops inside.
+        let v_sp = self.compliance.limit_velocity_ne(&self.fence_input, v_sp);
         let a = self.vel_ctrl.update(v_sp, vel, dt, self.tilt_sat);
         let (roll, pitch, sat) = tilt_from_accel(a, yaw, GRAVITY_MPS2, POS_MAX_TILT_RAD);
         self.tilt_sat = sat;
@@ -927,6 +1006,13 @@ impl Autopilot {
                     self.set_mode(t, FlightMode::Disarmed, events);
                 }
             }
+            Command::SetMode(
+                FlightMode::Stabilize | FlightMode::AltHold | FlightMode::PositionHold,
+            ) if self.fence_forced && self.mode.allows_armed() => {
+                // SHT-İHA: the geofence action cannot be overridden while
+                // the vehicle is outside.
+                reject(events, RejectReason::ComplianceDenied);
+            }
             Command::EmergencyStop { confirm } => {
                 if !confirm {
                     reject(events, RejectReason::ConfirmationRequired);
@@ -1046,7 +1132,7 @@ impl Autopilot {
             Some(RejectReason::AlreadyInState)
         } else if !self.attitude_ok(t) {
             Some(RejectReason::EstimatorNotReady)
-        } else if !self.config.compliance_placeholder.allows_arm() {
+        } else if !self.fence_step.verdict.allows_arm() {
             Some(RejectReason::ComplianceDenied)
         } else if !self.rc_ok(t) {
             Some(RejectReason::RcMissing)
@@ -1061,6 +1147,9 @@ impl Autopilot {
     }
 
     fn set_mode(&mut self, t: Timestamp, to: FlightMode, events: &mut EventQueue) {
+        if to == FlightMode::Disarmed {
+            self.fence_forced = false;
+        }
         let from = self.mode;
         self.mode = to;
         events.push(t, Event::ModeChanged { from, to });

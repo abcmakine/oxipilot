@@ -30,11 +30,20 @@ name = "core-autopilot"
 version = "0.0.1"
 dependencies = [
  "core-allocation",
+ "core-compliance",
  "core-control",
  "core-estimator",
  "core-math",
  "core-types",
  "core-vehicle",
+ "libm",
+]
+
+[[package]]
+name = "core-compliance"
+version = "0.0.1"
+dependencies = [
+ "core-types",
  "libm",
 ]
 

@@ -28,7 +28,7 @@
 
 use crate::actuator::ActuatorSet;
 use crate::command::StampedCommand;
-use crate::compliance::ComplianceVerdict;
+use crate::compliance::{ComplianceVerdict, RemoteIdReport};
 use crate::event::EventQueue;
 use crate::mode::{ControlMode, FlightMode};
 use crate::param::ParamUpdate;
@@ -65,6 +65,10 @@ pub struct Inputs<'a> {
     pub commands: &'a [StampedCommand],
     /// Bu adımda uygulanacak parametre değişiklikleri.
     pub params: &'a [ParamUpdate],
+    /// Latest Remote ID transmitter report. `None` means "no new report
+    /// this step", not a failure; the compliance module decides on a
+    /// timeout.
+    pub remote_id: Option<RemoteIdReport>,
 }
 
 impl<'a> Inputs<'a> {
@@ -81,6 +85,7 @@ impl<'a> Inputs<'a> {
             rc: None,
             commands: &[],
             params: &[],
+            remote_id: None,
         }
     }
 

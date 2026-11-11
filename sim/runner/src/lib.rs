@@ -25,8 +25,9 @@ use std::io::{self, Write};
 
 use core_autopilot::{Autopilot, Config};
 use core_types::{
-    BaroSample, Command, CommandSource, GnssFix, GnssFixType, ImuSample, Inputs, MagSample,
-    Outputs, RcInput, SensorId, Severity, StampedCommand, Timestamp, Vec3,
+    BaroSample, Command, CommandSource, ComplianceConfig, GnssFix, GnssFixType, ImuSample, Inputs,
+    MagSample, Outputs, RcInput, RemoteIdReport, SensorId, Severity, StampedCommand, Timestamp,
+    Vec3,
 };
 use sim_physics::{BodyState, Environment, V3};
 use sim_sensors::{BaroReading, GeoOrigin, GnssReading, ImuReading, MagReading, SensorSuite};
@@ -51,6 +52,8 @@ pub struct SimConfig {
     pub quad: QuadParams,
     /// Rüzgâr esintisi (ortalama rüzgâr `env.wind_ned_mps` üstüne).
     pub gust: GustConfig,
+    /// Compliance configuration of the autopilot (geofence, Remote ID).
+    pub compliance: ComplianceConfig,
 }
 
 /// Esinti modeli: eksen başına birinci derece Gauss-Markov süreci.
@@ -77,6 +80,7 @@ impl Default for SimConfig {
             env: Environment::default(),
             quad: QuadParams::quad_x_2kg(),
             gust: GustConfig::default(),
+            compliance: ComplianceConfig::sitl(),
         }
     }
 }
@@ -133,6 +137,7 @@ pub struct Sim {
     log: Option<LogSink>,
     motor_override: Option<[f32; 4]>,
     rc_sticks: Option<[u16; 4]>,
+    remote_id: Option<RemoteIdReport>,
     gust: V3,
     gust_rng: sim_sensors::SimRng,
     rc_next_us: u64,
@@ -177,6 +182,7 @@ impl Sim {
         let ap_cfg = Config {
             loop_rate_hz: cfg.rate_hz,
             rng_seed: cfg.seed,
+            compliance: cfg.compliance,
             ..Config::sitl()
         };
         Self {
@@ -191,6 +197,7 @@ impl Sim {
             log: None,
             motor_override: None,
             rc_sticks: None,
+            remote_id: None,
             gust: V3::ZERO,
             gust_rng: sim_sensors::SimRng::new(cfg.seed ^ 0x6057_0000_0000_0001),
             rc_next_us: 0,
@@ -211,7 +218,7 @@ impl Sim {
             loop_rate_hz: c.loop_rate_hz,
             rng_seed: c.rng_seed,
             vehicle: c.vehicle,
-            compliance_placeholder: c.compliance_placeholder,
+            compliance: c.compliance,
         };
         let mut sink = LogSink { w, err: None };
         sink.write(|b| oxi_log::write_header(&h, b));
@@ -277,6 +284,12 @@ impl Sim {
     /// RC kaybı senaryoları). Çerçeveler 50 Hz'de çekirdeğe gider.
     pub fn set_rc(&mut self, sticks: Option<[u16; 4]>) {
         self.rc_sticks = sticks;
+    }
+
+    /// Simulated Remote ID transmitter: the report given to the core every
+    /// step; `None` = no transmitter (silence).
+    pub fn set_remote_id(&mut self, report: Option<RemoteIdReport>) {
+        self.remote_id = report;
     }
 
     /// Bir sonraki adımın zamanı, µs.
@@ -369,6 +382,7 @@ impl Sim {
             mag: mag_a.as_ref().map_or(&[], |a| a),
             rc,
             commands: &commands,
+            remote_id: self.remote_id,
             ..Inputs::empty()
         };
 
@@ -518,6 +532,8 @@ pub mod scenario;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_compliance;
 #[cfg(test)]
 mod tests_estimator;
 #[cfg(test)]

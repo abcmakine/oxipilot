@@ -94,6 +94,10 @@ pub enum Event {
     /// Kestirimci yönü (yaw) manyetometreye sıfırladı: manyetometre uzun
     /// süre kesintisiz reddedildi (yön büyük kaymış veya manyetik bozulma).
     HeadingReset,
+    /// The Remote ID transmitter failed or went silent (was broadcasting).
+    RemoteIdFailed,
+    /// The vehicle is back inside the geofence after a breach.
+    GeofenceRestored,
     /// RC bağlantısı kesildi.
     RcLost,
     /// RC bağlantısı geri geldi.
@@ -105,7 +109,7 @@ impl Event {
     #[must_use]
     pub fn severity(&self) -> Severity {
         match self {
-            Self::ModeChanged { .. } | Self::RcRestored => Severity::Info,
+            Self::ModeChanged { .. } | Self::RcRestored | Self::GeofenceRestored => Severity::Info,
             Self::ArmRejected { .. }
             | Self::CommandRejected { .. }
             | Self::SensorRejected { .. }
@@ -117,7 +121,8 @@ impl Event {
             | Self::EstimatorDiverged
             | Self::LoopOverrun { .. }
             | Self::TimeRegression { .. }
-            | Self::RcLost => Severity::Critical,
+            | Self::RcLost
+            | Self::RemoteIdFailed => Severity::Critical,
         }
     }
 }

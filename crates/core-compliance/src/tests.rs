@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Compliance module behaviour.
+
+use super::*;
+use core_types::FenceAction;
+
+fn fence(n: f32, e: f32, h: f32) -> FenceInput {
+    FenceInput {
+        home_set: true,
+        horizontal_valid: true,
+        vertical_valid: true,
+        offset_ne_m: [n, e],
+        height_m: h,
+    }
+}
+
+fn small() -> ComplianceConfig {
+    ComplianceConfig {
+        geofence: GeofenceConfig {
+            enabled: true,
+            max_radius_m: 50.0,
+            max_alt_m: 30.0,
+            margin_m: 5.0,
+            action: FenceAction::Return,
+        },
+        remote_id_required: false,
+        traffic_required: false,
+    }
+}
+
+fn at(ms: u64) -> Timestamp {
+    Timestamp::from_millis(ms)
+}
+
+#[test]
+fn cylinder_classifies_inside_approaching_and_outside() {
+    let g = small().geofence;
+    assert_eq!(
+        classify(&g, &fence(10.0, 0.0, 5.0)),
+        GeofenceVerdict::Inside
+    );
+    assert_eq!(
+        classify(&g, &fence(30.0, 41.0, 5.0)),
+        GeofenceVerdict::Outside {
+            zone: GeofenceConfig::ZONE_RADIUS
+        }
+    );
+    assert!(matches!(
+        classify(&g, &fence(0.0, 47.0, 5.0)),
+        GeofenceVerdict::Approaching { zone: 0, margin_m } if (margin_m - 3.0).abs() < 1e-4
+    ));
+    assert_eq!(
+        classify(&g, &fence(0.0, 0.0, 31.0)),
+        GeofenceVerdict::Outside {
+            zone: GeofenceConfig::ZONE_CEILING
+        }
+    );
+}
+
+#[test]
+fn closest_boundary_is_reported_when_approaching() {
+    let g = small().geofence;
+    // 2 m under the ceiling, 4 m inside the radius: the ceiling is closer.
+    assert!(matches!(
+        classify(&g, &fence(46.0, 0.0, 28.0)),
+        GeofenceVerdict::Approaching { zone: 1, .. }
+    ));
+}
+
+#[test]
+fn missing_home_or_position_is_unknown_not_inside() {
+    let g = small().geofence;
+    let mut f = fence(0.0, 0.0, 1.0);
+    f.home_set = false;
+    assert_eq!(classify(&g, &f), GeofenceVerdict::Unknown);
+    let mut f = fence(0.0, 0.0, 1.0);
+    f.horizontal_valid = false;
+    assert_eq!(classify(&g, &f), GeofenceVerdict::Unknown);
+    let f = fence(f32::NAN, 0.0, 1.0);
+    assert_eq!(classify(&g, &f), GeofenceVerdict::Unknown);
+}
+
+#[test]
+fn a_known_breach_wins_over_an_unknown_zone() {
+    let g = small().geofence;
+    let mut f = fence(0.0, 0.0, 40.0);
+    f.horizontal_valid = false;
+    assert!(classify(&g, &f).is_outside());
+}
+
+#[test]
+fn disabled_fence_never_restricts() {
+    let mut c = small();
+    c.geofence.enabled = false;
+    let m = Compliance::new(c);
+    let f = fence(500.0, 0.0, 400.0);
+    assert_eq!(classify(&c.geofence, &f), GeofenceVerdict::Inside);
+    assert_eq!(m.limit_climb(&f, 3.0), 3.0);
+    assert_eq!(m.limit_velocity_ne(&f, [5.0, 0.0]), [5.0, 0.0]);
+    assert_eq!(m.ceiling_m(), None);
+}
+
+#[test]
+fn breach_and_restore_are_reported_once() {
+    let mut m = Compliance::new(small());
+    assert_eq!(
+        m.evaluate(at(0), &fence(10.0, 0.0, 5.0), None).breached,
+        None
+    );
+    let r = m.evaluate(at(1), &fence(51.0, 0.0, 5.0), None);
+    assert_eq!(r.breached, Some(0));
+    assert!(!r.verdict.allows_arm());
+    assert_eq!(
+        m.evaluate(at(2), &fence(52.0, 0.0, 5.0), None).breached,
+        None
+    );
+    let r = m.evaluate(at(3), &fence(48.0, 0.0, 5.0), None);
+    assert!(r.restored);
+    assert!(!m.evaluate(at(4), &fence(40.0, 0.0, 5.0), None).restored);
+}
+
+#[test]
+fn outward_speed_is_cut_near_the_radius_and_tangential_kept() {
+    let m = Compliance::new(small());
+    // 10 m from home: far inside, untouched.
+    assert_eq!(
+        m.limit_velocity_ne(&fence(10.0, 0.0, 5.0), [5.0, 2.0]),
+        [5.0, 2.0]
+    );
+    // 46 m out (stop line at 47.5 m): outward allowed 1.5 m/s.
+    let v = m.limit_velocity_ne(&fence(46.0, 0.0, 5.0), [5.0, 2.0]);
+    assert!(
+        (v[0] - 1.5).abs() < 1e-4 && (v[1] - 2.0).abs() < 1e-6,
+        "{v:?}"
+    );
+    // Inward motion is never limited.
+    assert_eq!(
+        m.limit_velocity_ne(&fence(46.0, 0.0, 5.0), [-5.0, 0.0]),
+        [-5.0, 0.0]
+    );
+    // Beyond the stop line a hold (zero) becomes a push back in.
+    let v = m.limit_velocity_ne(&fence(49.5, 0.0, 5.0), [0.0, 0.0]);
+    assert!(v[0] < -1.9, "{v:?}");
+}
+
+#[test]
+fn climb_is_capped_under_the_ceiling() {
+    let m = Compliance::new(small());
+    assert_eq!(m.limit_climb(&fence(0.0, 0.0, 5.0), 2.5), 2.5);
+    assert!((m.limit_climb(&fence(0.0, 0.0, 26.5), 2.5) - 1.0).abs() < 1e-4);
+    assert!(m.limit_climb(&fence(0.0, 0.0, 29.0), 0.0) < 0.0);
+    assert_eq!(m.limit_climb(&fence(0.0, 0.0, 29.0), -1.0), -1.5);
+    assert_eq!(m.ceiling_m(), Some(25.0));
+}
+
+#[test]
+fn limits_do_nothing_without_a_usable_estimate() {
+    let m = Compliance::new(small());
+    let mut f = fence(49.0, 0.0, 29.0);
+    f.vertical_valid = false;
+    f.horizontal_valid = false;
+    assert_eq!(m.limit_climb(&f, 2.0), 2.0);
+    assert_eq!(m.limit_velocity_ne(&f, [3.0, 0.0]), [3.0, 0.0]);
+}
+
+#[test]
+fn required_remote_id_must_report_before_arming() {
+    let mut c = small();
+    c.remote_id_required = true;
+    let mut m = Compliance::new(c);
+    let f = fence(0.0, 0.0, 0.0);
+    let r = m.evaluate(at(0), &f, None);
+    assert_eq!(r.verdict.remote_id, RemoteIdStatus::Pending);
+    assert!(!r.verdict.allows_arm());
+    let r = m.evaluate(at(10), &f, Some(RemoteIdReport { healthy: true }));
+    assert_eq!(r.verdict.remote_id, RemoteIdStatus::Broadcasting);
+    assert!(r.verdict.allows_arm());
+}
+
+#[test]
+fn silent_or_failing_transmitter_fails_once() {
+    let mut c = small();
+    c.remote_id_required = true;
+    let mut m = Compliance::new(c);
+    let f = fence(0.0, 0.0, 0.0);
+    let _ = m.evaluate(at(0), &f, Some(RemoteIdReport { healthy: true }));
+    assert!(!m.evaluate(at(2999), &f, None).remote_id_failed);
+    let r = m.evaluate(at(3000), &f, None);
+    assert!(r.remote_id_failed);
+    assert_eq!(r.verdict.remote_id, RemoteIdStatus::Failed);
+    assert!(!m.evaluate(at(3001), &f, None).remote_id_failed);
+    // Recovers on a healthy report, fails again on an explicit error.
+    let _ = m.evaluate(at(4000), &f, Some(RemoteIdReport { healthy: true }));
+    assert!(
+        m.evaluate(at(4001), &f, Some(RemoteIdReport { healthy: false }))
+            .remote_id_failed
+    );
+}
+
+#[test]
+fn pending_transmitter_does_not_time_out_into_failed() {
+    let mut c = small();
+    c.remote_id_required = true;
+    let mut m = Compliance::new(c);
+    let r = m.evaluate(at(60_000), &fence(0.0, 0.0, 0.0), None);
+    assert_eq!(r.verdict.remote_id, RemoteIdStatus::Pending);
+    assert!(!r.remote_id_failed);
+}
+
+#[test]
+fn verdict_reports_the_ceiling_and_traffic_requirement() {
+    let mut c = small();
+    c.traffic_required = true;
+    let mut m = Compliance::new(c);
+    let v = m.evaluate(at(0), &fence(0.0, 0.0, 0.0), None).verdict;
+    assert_eq!(v.max_alt_m, Some(30.0));
+    assert_eq!(v.traffic_service, TrafficServiceStatus::Disconnected);
+    assert_eq!(v.t, at(0));
+}

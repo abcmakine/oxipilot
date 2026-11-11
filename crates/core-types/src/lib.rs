@@ -46,7 +46,10 @@ pub mod vehicle_spec;
 
 pub use actuator::{ActuatorSet, SaturationFlags};
 pub use command::{Command, CommandSource, StampedCommand};
-pub use compliance::{ComplianceVerdict, GeofenceVerdict, RemoteIdStatus, TrafficServiceStatus};
+pub use compliance::{
+    ComplianceConfig, ComplianceVerdict, FenceAction, GeofenceConfig, GeofenceVerdict,
+    RemoteIdReport, RemoteIdStatus, TrafficServiceStatus,
+};
 pub use event::{Event, EventQueue, RejectReason, SensorKind, Severity};
 pub use io::{Inputs, Outputs};
 pub use limits::*;

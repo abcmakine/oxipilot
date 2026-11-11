@@ -1,141 +1,255 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Uyum modülünün kararlarını taşıyan tipler.
+//! Types carrying the compliance module's configuration and decisions.
 //!
-//! Bu tipler `core-types` içinde durur ki `core-compliance` crate'i diğer
-//! çekirdek crate'lerine bağımlı olmasın: SHGM yazılım sertifikasyonunda uyum
-//! modülünün **bağımsız analiz edilebilmesi** şartı, bağımlılık yönünü
-//! belirleyen mimari kısıttır (plan §6.4).
+//! These types live in `core-types` so that `core-compliance` depends on no
+//! other core crate: SHGM software certification requires the compliance
+//! module to be **analysable on its own**, and that requirement fixes the
+//! dependency direction (plan §6.4).
 //!
-//! Kontrol katmanı uyum kararını bir *girdi* olarak alır ve ona uymak
-//! zorundadır; kararın nasıl üretildiğini bilmez.
+//! The control layer receives the compliance decision as an *input* and must
+//! obey it; it does not know how the decision was made.
 
 use crate::time::Timestamp;
 
-/// Geofence değerlendirmesi.
+/// Geofence evaluation.
 ///
-/// SHT-İHA geofence'in yalnızca uyarmasını değil **fiilen engellemesini**
-/// istediği için karar üç değerlidir: içeride, tampon bölgede (yaklaşıyor) ve
-/// dışarıda. Tampon bölge, engellemenin sert bir duvara çarpmak gibi değil
-/// yumuşak bir yavaşlama olarak uygulanmasını sağlar.
-// `Eq` yok: `Approaching` bir `f32` marj taşır. Karar tiplerinde marjı tamsayı
-// santimetreye çevirip `Eq` kazanmak mümkündü, ama uyum kararının okunabilirliği
-// sertifikasyon incelemesinde daha değerli.
+/// SHT-İHA requires the geofence to **actually prevent** a breach, not only
+/// warn, so the verdict has three levels: inside, in the buffer zone
+/// (approaching) and outside. The buffer turns enforcement into a smooth
+/// slow-down instead of hitting a hard wall.
+// No `Eq`: `Approaching` carries an `f32` margin. Converting it to integer
+// centimetres would gain `Eq`, but readability of the compliance decision in
+// a certification review is worth more.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum GeofenceVerdict {
-    /// Değerlendirme yapılamadı: konum kaynağı yok.
+    /// Could not be evaluated: no home or no position.
     ///
-    /// **Bu durum "izin verildi" anlamına gelmez.** Konum bilinmiyorsa
-    /// otonom modlara girilmez; failsafe politikası devreye girer.
+    /// **This is not a permission.** Without a known position autonomous
+    /// modes are not entered; the failsafe policy applies.
     #[default]
     Unknown,
-    /// İzinli alanın içinde.
+    /// Inside the allowed volume.
     Inside,
-    /// Sınıra yaklaşıldı; hız sınırlanır ve sınıra doğru hareket kısıtlanır.
+    /// Close to a boundary; speed towards it is limited.
     Approaching {
-        /// Sınıra kalan en kısa mesafe, metre.
+        /// Shortest distance to the boundary, m.
         margin_m: f32,
-        /// Hangi bölgeye yaklaşılıyor.
+        /// Which zone is being approached.
         zone: u8,
     },
-    /// Sınır dışında; sınırdan uzaklaşma dışındaki hareketler engellenir.
+    /// Outside; only motion back towards the allowed volume is permitted.
     Outside {
-        /// Hangi bölge ihlal edildi.
+        /// Which zone is breached.
         zone: u8,
     },
 }
 
 impl GeofenceVerdict {
-    /// Sınıra doğru serbest hareket izinli mi.
+    /// Is free motion towards the boundary allowed.
     #[must_use]
     pub fn allows_free_motion(self) -> bool {
         matches!(self, Self::Inside)
     }
 
-    /// Otonom moda girmek için yeterli mi.
+    /// Is this enough to enter an autonomous mode.
     ///
-    /// `Unknown` yeterli değildir: konum bilinmeden geofence uygulanamaz ve
-    /// uygulanamayan bir geofence mevzuat açısından yok sayılır.
+    /// `Unknown` is not: a geofence that cannot be applied counts as absent
+    /// for the regulation.
     #[must_use]
     pub fn allows_autonomous(self) -> bool {
         matches!(self, Self::Inside | Self::Approaching { .. })
     }
+
+    /// Is the vehicle outside a zone.
+    #[must_use]
+    pub fn is_outside(self) -> bool {
+        matches!(self, Self::Outside { .. })
+    }
 }
 
-/// Uzaktan tanımlama (Remote ID) yayın durumu.
+/// Remote ID broadcast state.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RemoteIdStatus {
-    /// Bu yapılandırmada gerekli değil (örn. kara aracı).
+    /// Not required in this configuration (e.g. a ground vehicle, SITL).
     NotRequired,
-    /// Gerekli ama henüz yayın başlamadı.
+    /// Required, broadcast not confirmed yet.
     #[default]
     Pending,
-    /// Yayında.
+    /// Broadcasting.
     Broadcasting,
-    /// Gerekli ve başarısız: yayın yapılamıyor.
+    /// Required and failing: the transmitter reported an error or went
+    /// silent.
     ///
-    /// Kayıt yükümlülüğüne tabi bir İHA'da bu durum kalkışı engeller.
+    /// On a UAS subject to registration this blocks take-off.
     Failed,
 }
 
 impl RemoteIdStatus {
-    /// Kalkışa/arm'a izin veriyor mu.
+    /// Does it allow arming / take-off.
     #[must_use]
     pub fn allows_arm(self) -> bool {
         matches!(self, Self::NotRequired | Self::Broadcasting)
     }
 }
 
-/// Trafik yönetim sistemi (İHATTYS) bağlantı durumu.
+/// Traffic management system (İHATTYS) link state.
 ///
-/// Protokol henüz yayımlanmadığı için burada yalnızca bağlantı durumu
-/// modellenir; protokole özel alanlar `core-compliance` içindeki adaptörde
-/// yaşar. Protokol yayımlandığında yalnızca o adaptör değişir.
+/// The protocol is not published yet, so only the link state is modelled
+/// here; protocol-specific fields live in the adapter inside
+/// `core-compliance`. When the protocol is published only that adapter
+/// changes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum TrafficServiceStatus {
-    /// Bu operasyon için gerekli değil.
+    /// Not required for this operation.
     NotRequired,
-    /// Bağlantı kurulmadı.
+    /// No link.
     #[default]
     Disconnected,
-    /// Bağlantı kurulu ve bildirim akıyor.
+    /// Linked and reporting.
     Connected,
-    /// Bağlantı koptu; yerel politika devrede.
+    /// Link lost; local policy applies.
     Degraded,
 }
 
-/// Uyum modülünün bir `step` için verdiği toplu karar.
+/// The compliance module's combined decision for one `step`.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ComplianceVerdict {
-    /// Kararın üretildiği an.
+    /// When the decision was made.
     pub t: Timestamp,
-    /// Geofence değerlendirmesi.
+    /// Geofence evaluation.
     pub geofence: GeofenceVerdict,
-    /// Remote ID durumu.
+    /// Remote ID state.
     pub remote_id: RemoteIdStatus,
-    /// Trafik yönetim sistemi durumu.
+    /// Traffic management state.
     pub traffic_service: TrafficServiceStatus,
-    /// Uyum modülünün dayattığı azami yatay hız, m/s. `None` ise sınır yok.
+    /// Horizontal speed limit imposed by compliance, m/s; `None` = none.
     pub max_speed_mps: Option<f32>,
-    /// Uyum modülünün dayattığı azami yükseklik (yerden), metre.
+    /// Height limit above home imposed by compliance, m.
     pub max_alt_m: Option<f32>,
 }
 
 impl ComplianceVerdict {
-    /// Arm/kalkış uyum açısından serbest mi.
+    /// Is arming / take-off allowed by compliance.
     ///
-    /// Geofence'in `Unknown` olması arm'ı engellemez: GNSS henüz sabitlenmemiş
-    /// bir araç yerde manuel modda arm edilebilir. Engellenen şey `Unknown`
-    /// ile **otonom moda girmek**tir (bkz.
-    /// [`GeofenceVerdict::allows_autonomous`]). Sınır dışında arm ise her
-    /// hâlükârda reddedilir.
+    /// An `Unknown` geofence does not block arming: a vehicle without a GNSS
+    /// fix yet may be armed on the ground in a manual mode. What `Unknown`
+    /// blocks is **entering an autonomous mode** (see
+    /// [`GeofenceVerdict::allows_autonomous`]). Arming outside the fence is
+    /// always refused.
     #[must_use]
     pub fn allows_arm(&self) -> bool {
-        self.remote_id.allows_arm() && !matches!(self.geofence, GeofenceVerdict::Outside { .. })
+        self.remote_id.allows_arm() && !self.geofence.is_outside()
     }
+}
+
+/// What the autopilot does when the vehicle leaves the fence.
+///
+/// Mirrors PX4 `GF_ACTION` / ArduPilot `FENCE_ACTION` in cause and effect.
+/// The action is forced: while the vehicle is outside, the operator cannot
+/// switch back to a manual mode (SHT-İHA "actually prevents").
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum FenceAction {
+    /// Breach event only (testing; not acceptable for regulated flight).
+    Warn,
+    /// Return to home; if that is impossible, land in place.
+    #[default]
+    Return,
+    /// Land in place.
+    Land,
+}
+
+/// Geofence configuration: a cylinder around home.
+///
+/// Zone 0 is the horizontal radius, zone 1 the height ceiling above home.
+/// Polygons and exclusion zones come later
+/// ([`MAX_GEOFENCE_ZONES`](crate::limits::MAX_GEOFENCE_ZONES)).
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct GeofenceConfig {
+    /// Fence active.
+    pub enabled: bool,
+    /// Maximum horizontal distance from home, m.
+    pub max_radius_m: f32,
+    /// Maximum height above home, m.
+    pub max_alt_m: f32,
+    /// Width of the buffer zone inside the boundary, m.
+    pub margin_m: f32,
+    /// Action on breach.
+    pub action: FenceAction,
+}
+
+impl GeofenceConfig {
+    /// Zone index of the horizontal radius.
+    pub const ZONE_RADIUS: u8 = 0;
+    /// Zone index of the height ceiling.
+    pub const ZONE_CEILING: u8 = 1;
+
+    /// 300 m radius, 120 m ceiling, 5 m buffer, return on breach.
+    #[must_use]
+    pub const fn default_cylinder() -> Self {
+        Self {
+            enabled: true,
+            max_radius_m: 300.0,
+            max_alt_m: 120.0,
+            margin_m: 5.0,
+            action: FenceAction::Return,
+        }
+    }
+}
+
+impl Default for GeofenceConfig {
+    fn default() -> Self {
+        Self::default_cylinder()
+    }
+}
+
+/// Start-up configuration of the compliance module (part of the autopilot
+/// `Config`, written to the log header).
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ComplianceConfig {
+    /// Geofence.
+    pub geofence: GeofenceConfig,
+    /// A Remote ID broadcast must be confirmed before arming.
+    pub remote_id_required: bool,
+    /// A traffic management link is required.
+    pub traffic_required: bool,
+}
+
+impl ComplianceConfig {
+    /// Regulated flight: geofence on, Remote ID and traffic link required.
+    #[must_use]
+    pub const fn regulated() -> Self {
+        Self {
+            geofence: GeofenceConfig::default_cylinder(),
+            remote_id_required: true,
+            traffic_required: false,
+        }
+    }
+
+    /// Simulation: geofence on, no Remote ID transmitter required.
+    #[must_use]
+    pub const fn sitl() -> Self {
+        Self {
+            geofence: GeofenceConfig::default_cylinder(),
+            remote_id_required: false,
+            traffic_required: false,
+        }
+    }
+}
+
+/// Health report of the Remote ID transmitter, delivered by the platform
+/// (MAVLink `OPEN_DRONE_ID_ARM_STATUS`, a Bluetooth/Wi-Fi module, ...).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct RemoteIdReport {
+    /// The transmitter is broadcasting and ready.
+    pub healthy: bool,
 }
 
 #[cfg(test)]
@@ -143,14 +257,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bilinmeyen_konum_izin_degildir() {
+    fn unknown_position_is_not_a_permission() {
         let v = GeofenceVerdict::Unknown;
         assert!(!v.allows_free_motion());
         assert!(!v.allows_autonomous());
     }
 
     #[test]
-    fn yaklasma_otonoma_izin_verir_serbest_harekete_vermez() {
+    fn approaching_allows_autonomy_but_not_free_motion() {
         let v = GeofenceVerdict::Approaching {
             margin_m: 12.0,
             zone: 1,
@@ -160,13 +274,14 @@ mod tests {
     }
 
     #[test]
-    fn disari_cikma_otonomu_engeller() {
+    fn outside_blocks_autonomy() {
         let v = GeofenceVerdict::Outside { zone: 2 };
         assert!(!v.allows_autonomous());
+        assert!(v.is_outside());
     }
 
     #[test]
-    fn remote_id_basarisizsa_arm_yok() {
+    fn failing_remote_id_blocks_arming() {
         assert!(!RemoteIdStatus::Failed.allows_arm());
         assert!(!RemoteIdStatus::Pending.allows_arm());
         assert!(RemoteIdStatus::Broadcasting.allows_arm());
@@ -174,12 +289,15 @@ mod tests {
     }
 
     #[test]
-    fn varsayilanlar_guvenli_taraftadir() {
+    fn defaults_are_on_the_safe_side() {
         let v = ComplianceVerdict::default();
-        // Varsayılan hâl "bilinmiyor / beklemede" olmalı ki eksik yapılandırma
-        // kazara izin vermesin.
+        // The default must be "unknown / pending" so a missing configuration
+        // never grants permission by accident.
         assert_eq!(v.geofence, GeofenceVerdict::Unknown);
         assert_eq!(v.remote_id, RemoteIdStatus::Pending);
         assert!(!v.allows_arm());
+        let c = ComplianceConfig::default();
+        assert!(c.geofence.enabled);
+        assert_eq!(c.geofence.action, FenceAction::Return);
     }
 }

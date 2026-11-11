@@ -13,12 +13,12 @@
 //! şemanın bilinçli olarak güncellenmesi gerekir.
 
 use core_types::{
-    ActuatorSet, AirspeedSample, BaroSample, Command, CommandSource, ComplianceVerdict,
-    ControlMode, DofSpec, Domain, Duration, Event, EventQueue, FlightMode, GeofenceVerdict,
-    GnssFix, GnssFixType, ImuSample, LinkQuality, MAX_EVENTS_PER_STEP, MagSample, Outputs, ParamId,
-    ParamUpdate, ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdStatus,
-    SaturationFlags, SensorId, SensorKind, StampedCommand, State, StateFlags, Timestamp,
-    TrafficServiceStatus, Vec3, Wrench,
+    ActuatorSet, AirspeedSample, BaroSample, Command, CommandSource, ComplianceConfig,
+    ComplianceVerdict, ControlMode, DofSpec, Domain, Duration, Event, EventQueue, FenceAction,
+    FlightMode, GeofenceConfig, GeofenceVerdict, GnssFix, GnssFixType, ImuSample, LinkQuality,
+    MAX_EVENTS_PER_STEP, MagSample, Outputs, ParamId, ParamUpdate, ParamValue, Quat, RangeSample,
+    RcInput, RejectReason, RemoteIdReport, RemoteIdStatus, SaturationFlags, SensorId, SensorKind,
+    StampedCommand, State, StateFlags, Timestamp, TrafficServiceStatus, Vec3, Wrench,
 };
 use core_vehicle::{QuadXParams, Vehicle};
 
@@ -337,6 +337,24 @@ wire_struct!(RcInput {
     link
 });
 wire_struct!(StampedCommand { t, source, command });
+wire_struct!(RemoteIdReport { healthy });
+wire_enum!(FenceAction {
+    Warn = 0,
+    Return = 1,
+    Land = 2,
+});
+wire_struct!(GeofenceConfig {
+    enabled,
+    max_radius_m,
+    max_alt_m,
+    margin_m,
+    action,
+});
+wire_struct!(ComplianceConfig {
+    geofence,
+    remote_id_required,
+    traffic_required,
+});
 wire_struct!(ParamUpdate { t, id, value });
 wire_struct!(DofSpec {
     translational,
@@ -639,6 +657,8 @@ impl Wire for Event {
             Self::RcLost => 11u8.put(w),
             Self::RcRestored => 12u8.put(w),
             Self::HeadingReset => 13u8.put(w),
+            Self::RemoteIdFailed => 14u8.put(w),
+            Self::GeofenceRestored => 15u8.put(w),
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -676,6 +696,8 @@ impl Wire for Event {
             11 => Self::RcLost,
             12 => Self::RcRestored,
             13 => Self::HeadingReset,
+            14 => Self::RemoteIdFailed,
+            15 => Self::GeofenceRestored,
             t => return Err(DecodeError::BadTag(t)),
         })
     }

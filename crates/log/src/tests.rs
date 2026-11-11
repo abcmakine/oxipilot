@@ -96,6 +96,7 @@ fn dolu_adim() -> LoggedStep {
             id: ParamId::from_name("ATC_RAT_RLL_P"),
             value: ParamValue::F32(0.15),
         }],
+        remote_id: Some(core_types::RemoteIdReport { healthy: true }),
     }
 }
 
@@ -119,7 +120,7 @@ fn baslik_gidip_gelir() {
         loop_rate_hz: 1000.0,
         rng_seed: 0xDEAD_BEEF_0042,
         vehicle: core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::quad_x_2kg()),
-        compliance_placeholder: core_types::ComplianceVerdict::default(),
+        compliance: core_types::ComplianceConfig::regulated(),
     };
     let mut buf = [0u8; 256];
     let n = write_header(&h, &mut buf).unwrap();
@@ -134,7 +135,7 @@ fn farkli_sema_surumu_reddedilir() {
         loop_rate_hz: 400.0,
         rng_seed: 1,
         vehicle: core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::quad_x_2kg()),
-        compliance_placeholder: core_types::ComplianceVerdict::default(),
+        compliance: core_types::ComplianceConfig::regulated(),
     };
     let mut buf = [0u8; 256];
     let n = write_header(&h, &mut buf).unwrap();

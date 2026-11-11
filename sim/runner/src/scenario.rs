@@ -335,6 +335,8 @@ pub enum EventName {
     HeadingReset,
     RcLost,
     RcRestored,
+    RemoteIdFailed,
+    GeofenceRestored,
 }
 
 impl EventName {
@@ -355,6 +357,8 @@ impl EventName {
             Event::HeadingReset => Self::HeadingReset,
             Event::RcLost => Self::RcLost,
             Event::RcRestored => Self::RcRestored,
+            Event::RemoteIdFailed => Self::RemoteIdFailed,
+            Event::GeofenceRestored => Self::GeofenceRestored,
         }
     }
 }
