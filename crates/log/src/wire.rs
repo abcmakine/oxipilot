@@ -13,10 +13,11 @@
 //! şemanın bilinçli olarak güncellenmesi gerekir.
 
 use core_types::{
-    ActuatorSet, AirspeedSample, BaroSample, Command, CommandSource, ComplianceVerdict,
-    ControlMode, DofSpec, Domain, Duration, Event, EventQueue, FlightMode, GeofenceVerdict,
-    GnssFix, GnssFixType, ImuSample, LinkQuality, MAX_EVENTS_PER_STEP, MagSample, Outputs, ParamId,
-    ParamUpdate, ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdStatus,
+    ActuatorSet, AirspeedSample, BaroSample, Command, CommandSource, ComplianceConfig,
+    ComplianceVerdict, ControlMode, DofSpec, Domain, Duration, Event, EventQueue, FenceAction,
+    FlightMode, GeofenceConfig, GeofenceVerdict, GnssFix, GnssFixType, ImuSample, LinkQuality,
+    MAX_EVENTS_PER_STEP, MagSample, MissionError, MissionItem, Outputs, ParamId, ParamUpdate,
+    ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdReport, RemoteIdStatus,
     SaturationFlags, SensorId, SensorKind, StampedCommand, State, StateFlags, Timestamp,
     TrafficServiceStatus, Vec3, Wrench,
 };
@@ -35,6 +36,8 @@ pub enum DecodeError {
     TrailingBytes,
     /// Başlık sihirli baytları veya şema sürümü uyuşmuyor.
     BadHeader,
+    /// A logged parameter is not in this build's table or fails validation.
+    BadParam,
 }
 
 /// Sabit arabelleğe yazan, panik etmeyen yazıcı. Arabellek yetmezse
@@ -337,7 +340,117 @@ wire_struct!(RcInput {
     link
 });
 wire_struct!(StampedCommand { t, source, command });
+wire_struct!(RemoteIdReport { healthy });
+
+impl Wire for MissionItem {
+    fn put(&self, w: &mut Writer<'_>) {
+        match *self {
+            Self::Takeoff { alt_m } => {
+                0u8.put(w);
+                alt_m.put(w);
+            }
+            Self::Waypoint {
+                lat_1e7,
+                lon_1e7,
+                alt_m,
+                hold_s,
+                accept_radius_m,
+            } => {
+                1u8.put(w);
+                lat_1e7.put(w);
+                lon_1e7.put(w);
+                alt_m.put(w);
+                hold_s.put(w);
+                accept_radius_m.put(w);
+            }
+            Self::Land => 2u8.put(w),
+            Self::ReturnToLaunch => 3u8.put(w),
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(match u8::get(r)? {
+            0 => Self::Takeoff {
+                alt_m: Wire::get(r)?,
+            },
+            1 => Self::Waypoint {
+                lat_1e7: Wire::get(r)?,
+                lon_1e7: Wire::get(r)?,
+                alt_m: Wire::get(r)?,
+                hold_s: Wire::get(r)?,
+                accept_radius_m: Wire::get(r)?,
+            },
+            2 => Self::Land,
+            3 => Self::ReturnToLaunch,
+            t => return Err(DecodeError::BadTag(t)),
+        })
+    }
+}
+
+impl Wire for MissionError {
+    fn put(&self, w: &mut Writer<'_>) {
+        match *self {
+            Self::TooManyItems => 0u8.put(w),
+            Self::InvalidItem { index } => {
+                1u8.put(w);
+                index.put(w);
+            }
+            Self::Busy => 2u8.put(w),
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(match u8::get(r)? {
+            0 => Self::TooManyItems,
+            1 => Self::InvalidItem {
+                index: Wire::get(r)?,
+            },
+            2 => Self::Busy,
+            t => return Err(DecodeError::BadTag(t)),
+        })
+    }
+}
+wire_enum!(FenceAction {
+    Warn = 0,
+    Return = 1,
+    Land = 2,
+});
+wire_struct!(GeofenceConfig {
+    enabled,
+    max_radius_m,
+    max_alt_m,
+    margin_m,
+    action,
+});
+wire_struct!(ComplianceConfig {
+    geofence,
+    remote_id_required,
+    traffic_required,
+});
 wire_struct!(ParamUpdate { t, id, value });
+
+/// The parameter table as `(name, value)` pairs, so a log stays readable when
+/// the table order changes; unknown or invalid entries fail decoding.
+impl Wire for core_autopilot::params::Params {
+    fn put(&self, w: &mut Writer<'_>) {
+        u16::try_from(self.len()).unwrap_or(u16::MAX).put(w);
+        for (i, d) in self.defs().iter().enumerate() {
+            ParamId::from_name(d.name).put(w);
+            self.get(i).unwrap_or(d.default).put(w);
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let mut p = Self::new(&core_autopilot::params::DEFS);
+        let n = u16::get(r)?;
+        if usize::from(n) > p.len() {
+            return Err(DecodeError::TooMany);
+        }
+        for _ in 0..n {
+            let id = ParamId::get(r)?;
+            let v = ParamValue::get(r)?;
+            p.set(&id, v, false).map_err(|_| DecodeError::BadParam)?;
+        }
+        Ok(p)
+    }
+}
 wire_struct!(DofSpec {
     translational,
     rotational,
@@ -639,6 +752,21 @@ impl Wire for Event {
             Self::RcLost => 11u8.put(w),
             Self::RcRestored => 12u8.put(w),
             Self::HeadingReset => 13u8.put(w),
+            Self::RemoteIdFailed => 14u8.put(w),
+            Self::GeofenceRestored => 15u8.put(w),
+            Self::MissionAccepted { count } => {
+                16u8.put(w);
+                count.put(w);
+            }
+            Self::MissionRejected { reason } => {
+                17u8.put(w);
+                reason.put(w);
+            }
+            Self::MissionItemStarted { index } => {
+                18u8.put(w);
+                index.put(w);
+            }
+            Self::MissionFinished => 19u8.put(w),
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -676,6 +804,18 @@ impl Wire for Event {
             11 => Self::RcLost,
             12 => Self::RcRestored,
             13 => Self::HeadingReset,
+            14 => Self::RemoteIdFailed,
+            15 => Self::GeofenceRestored,
+            16 => Self::MissionAccepted {
+                count: Wire::get(r)?,
+            },
+            17 => Self::MissionRejected {
+                reason: Wire::get(r)?,
+            },
+            18 => Self::MissionItemStarted {
+                index: Wire::get(r)?,
+            },
+            19 => Self::MissionFinished,
             t => return Err(DecodeError::BadTag(t)),
         })
     }

@@ -22,17 +22,24 @@ name = "core-autopilot"
 version = "0.0.1"
 dependencies = [
  "core-allocation",
+ "core-compliance",
  "core-control",
  "core-estimator",
  "core-math",
+ "core-mission",
  "core-types",
  "core-vehicle",
  "libm",
+ "oxi-params",
 ]
 
 [[package]]
 name = "core-compliance"
 version = "0.0.1"
+dependencies = [
+ "core-types",
+ "libm",
+]
 
 [[package]]
 name = "core-control"
@@ -67,11 +74,15 @@ dependencies = [
 [[package]]
 name = "core-mission"
 version = "0.0.1"
+dependencies = [
+ "core-types",
+]
 
 [[package]]
 name = "core-types"
 version = "0.0.1"
 dependencies = [
+ "libm",
  "serde",
 ]
 
@@ -170,6 +181,7 @@ dependencies = [
 name = "oxi-log"
 version = "0.0.1"
 dependencies = [
+ "core-autopilot",
  "core-types",
  "core-vehicle",
 ]
@@ -181,6 +193,9 @@ version = "0.0.1"
 [[package]]
 name = "oxi-params"
 version = "0.0.1"
+dependencies = [
+ "core-types",
+]
 
 [[package]]
 name = "oxi-simlink"

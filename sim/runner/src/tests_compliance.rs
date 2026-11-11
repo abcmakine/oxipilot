@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Closed-loop compliance tests (F13): the geofence actually prevents a
+//! breach in position modes, forces Return after a breach in Stabilize, and
+//! Remote ID gates arming.
+//!
+//! RC order AETR in µs: `[roll, pitch, throttle, yaw]`.
+
+use super::*;
+use core_types::{Event, FenceAction, FlightMode, GeofenceConfig, RejectReason, RemoteIdStatus};
+
+const MID: u16 = 1500;
+const THROTTLE_LOW: u16 = 1000;
+
+/// 40 m radius, 20 m ceiling, 5 m buffer, Return on breach.
+fn fenced(seed: u64, remote_id_required: bool) -> Sim {
+    Sim::new(SimConfig {
+        duration_s: 0.0,
+        seed,
+        compliance: ComplianceConfig {
+            geofence: GeofenceConfig {
+                enabled: true,
+                max_radius_m: 40.0,
+                max_alt_m: 20.0,
+                margin_m: 5.0,
+                action: FenceAction::Return,
+            },
+            remote_id_required,
+            traffic_required: false,
+        },
+        ..SimConfig::default()
+    })
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "short positive test durations"
+)]
+fn run(s: &mut Sim, seconds: f32, mut each: impl FnMut(&StepRecord)) {
+    for _ in 0..(seconds * 1000.0) as usize {
+        let r = s.step();
+        each(&r);
+    }
+}
+
+fn horizontal_m(s: &Sim) -> f32 {
+    let p = s.truth().pos_ned_m;
+    libm::sqrtf(p.x * p.x + p.y * p.y)
+}
+
+fn arm(s: &mut Sim) {
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    run(s, 5.0, |_| {});
+    s.send_command(Command::Arm);
+    run(s, 0.3, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize, "not armed");
+}
+
+fn take_off_in(s: &mut Sim, mode: FlightMode, alt_m: f32) {
+    arm(s);
+    s.send_command(Command::SetMode(FlightMode::AltHold));
+    run(s, 0.1, |_| {});
+    s.set_rc(Some([MID, MID, 1900, MID]));
+    let mut steps = 0;
+    while s.truth().altitude_m() < alt_m {
+        let _ = s.step();
+        steps += 1;
+        assert!(steps < 20_000, "could not reach {alt_m} m in 20 s");
+    }
+    s.set_rc(Some([MID, MID, MID, MID]));
+    run(s, 1.0, |_| {});
+    if mode != FlightMode::AltHold {
+        s.send_command(Command::SetMode(mode));
+        run(s, 0.1, |_| {});
+    }
+    assert_eq!(s.autopilot().mode(), mode);
+}
+
+#[test]
+fn position_hold_stops_at_the_radius_with_full_stick() {
+    let mut s = fenced(41, false);
+    take_off_in(&mut s, FlightMode::PositionHold, 5.0);
+    // Full forward stick for 25 s (5 m/s would be 125 m).
+    s.set_rc(Some([MID, 2000, MID, MID]));
+    let mut farthest: f32 = 0.0;
+    let mut breached = false;
+    run(&mut s, 25.0, |r| {
+        farthest = farthest.max(libm::sqrtf(
+            r.truth.pos_ned_m.x * r.truth.pos_ned_m.x + r.truth.pos_ned_m.y * r.truth.pos_ned_m.y,
+        ));
+        breached |= r.outputs.compliance.geofence.is_outside();
+    });
+    assert!(!breached, "fence breached");
+    assert!(farthest < 40.0, "reached {farthest:.1} m");
+    assert!(farthest > 34.0, "stopped too early at {farthest:.1} m");
+    assert_eq!(s.autopilot().mode(), FlightMode::PositionHold);
+    // Stick released: holds there; stick back: flies home normally.
+    s.set_rc(Some([MID, 1000, MID, MID]));
+    run(&mut s, 4.0, |_| {});
+    assert!(
+        horizontal_m(&s) < 30.0,
+        "inward motion limited: {}",
+        horizontal_m(&s)
+    );
+}
+
+#[test]
+fn althold_stops_under_the_ceiling() {
+    let mut s = fenced(42, false);
+    take_off_in(&mut s, FlightMode::AltHold, 3.0);
+    s.set_rc(Some([MID, MID, 2000, MID]));
+    let mut highest: f32 = 0.0;
+    run(&mut s, 20.0, |r| {
+        highest = highest.max(r.truth.altitude_m())
+    });
+    assert!(highest < 20.0, "climbed to {highest:.1} m");
+    assert!(highest > 16.0, "stopped too early at {highest:.1} m");
+    assert!(matches!(s.autopilot().mode(), FlightMode::AltHold));
+}
+
+#[test]
+fn stabilize_breach_forces_return_and_blocks_manual_modes() {
+    let mut s = fenced(43, false);
+    take_off_in(&mut s, FlightMode::Stabilize, 5.0);
+    // Stabilize cannot be limited: pitch forward and hold altitude roughly.
+    s.set_rc(Some([MID, 1650, 1440, MID]));
+    let mut breach = None;
+    let mut steps = 0;
+    while breach.is_none() {
+        let r = s.step();
+        breach = r
+            .outputs
+            .events
+            .iter()
+            .find(|(_, e)| matches!(e, Event::GeofenceBreach { .. }))
+            .map(|(_, e)| e);
+        steps += 1;
+        assert!(steps < 40_000, "no breach in 40 s ({} m)", horizontal_m(&s));
+    }
+    assert!(matches!(breach, Some(Event::GeofenceBreach { .. })));
+    assert_eq!(s.autopilot().mode(), FlightMode::ReturnToLaunch);
+
+    // Outside: the operator cannot take over.
+    s.set_rc(Some([MID, MID, MID, MID]));
+    s.send_command(Command::SetMode(FlightMode::Stabilize));
+    let r = s.step();
+    assert!(r.outputs.events.iter().any(|(_, e)| matches!(
+        e,
+        Event::CommandRejected {
+            reason: RejectReason::ComplianceDenied
+        }
+    )));
+    assert_eq!(s.autopilot().mode(), FlightMode::ReturnToLaunch);
+
+    // Back inside: restored, and control can be taken back.
+    let mut restored = false;
+    run(&mut s, 30.0, |r| {
+        restored |= r
+            .outputs
+            .events
+            .iter()
+            .any(|(_, e)| matches!(e, Event::GeofenceRestored));
+    });
+    assert!(restored, "never back inside ({} m)", horizontal_m(&s));
+    assert!(s.truth().altitude_m() < 20.0);
+    s.send_command(Command::SetMode(FlightMode::PositionHold));
+    run(&mut s, 0.1, |_| {});
+    if s.autopilot().mode() != FlightMode::Disarmed {
+        assert_eq!(s.autopilot().mode(), FlightMode::PositionHold);
+    }
+}
+
+#[test]
+fn required_remote_id_gates_arming() {
+    let mut s = fenced(45, true);
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    run(&mut s, 5.0, |_| {});
+    s.send_command(Command::Arm);
+    let r = s.step();
+    assert!(r.outputs.events.iter().any(|(_, e)| matches!(
+        e,
+        Event::ArmRejected {
+            reason: RejectReason::ComplianceDenied
+        }
+    )));
+    assert_eq!(r.outputs.compliance.remote_id, RemoteIdStatus::Pending);
+
+    s.set_remote_id(Some(RemoteIdReport { healthy: true }));
+    run(&mut s, 0.1, |_| {});
+    s.send_command(Command::Arm);
+    run(&mut s, 0.1, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
+
+    // Transmitter goes silent in flight: alarm once, no forced action.
+    s.set_remote_id(None);
+    let mut failed = 0;
+    run(&mut s, 4.0, |r| {
+        failed += r
+            .outputs
+            .events
+            .iter()
+            .filter(|(_, e)| matches!(e, Event::RemoteIdFailed))
+            .count();
+    });
+    assert_eq!(failed, 1);
+    assert_eq!(
+        s.step().outputs.compliance.remote_id,
+        RemoteIdStatus::Failed
+    );
+}

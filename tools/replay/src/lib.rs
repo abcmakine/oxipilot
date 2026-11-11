@@ -97,7 +97,8 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
         loop_rate_hz: header.loop_rate_hz,
         rng_seed: header.rng_seed,
         vehicle: header.vehicle,
-        compliance_placeholder: header.compliance_placeholder,
+        compliance: header.compliance,
+        params: header.params,
     });
 
     let mut rep = Report {

@@ -33,8 +33,10 @@ pub mod actuator;
 pub mod command;
 pub mod compliance;
 pub mod event;
+pub mod geo;
 pub mod io;
 pub mod limits;
+pub mod mission;
 pub mod mode;
 pub mod param;
 pub mod rc;
@@ -46,10 +48,14 @@ pub mod vehicle_spec;
 
 pub use actuator::{ActuatorSet, SaturationFlags};
 pub use command::{Command, CommandSource, StampedCommand};
-pub use compliance::{ComplianceVerdict, GeofenceVerdict, RemoteIdStatus, TrafficServiceStatus};
+pub use compliance::{
+    ComplianceConfig, ComplianceVerdict, FenceAction, GeofenceConfig, GeofenceVerdict,
+    RemoteIdReport, RemoteIdStatus, TrafficServiceStatus,
+};
 pub use event::{Event, EventQueue, RejectReason, SensorKind, Severity};
 pub use io::{Inputs, Outputs};
 pub use limits::*;
+pub use mission::{MissionError, MissionItem};
 pub use mode::{ControlMode, FlightMode};
 pub use param::{ParamId, ParamUpdate, ParamValue};
 pub use rc::{LinkQuality, RcInput};

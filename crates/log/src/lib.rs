@@ -35,14 +35,14 @@ extern crate std;
 
 pub mod wire;
 
-use core_types::{ComplianceVerdict, Inputs, Outputs, Timestamp};
+use core_types::{ComplianceConfig, Inputs, Outputs, Timestamp};
 use core_vehicle::Vehicle;
 use wire::{Reader, Wire, Writer};
 
 pub use wire::DecodeError;
 
 /// Log şeması sürümü. Kodlamada geriye uyumsuz her değişiklikte artırılır.
-pub const SCHEMA_VERSION: u16 = 4;
+pub const SCHEMA_VERSION: u16 = 7;
 
 /// Başlık kaydının ilk dört baytı.
 pub const MAGIC: [u8; 4] = *b"OXIL";
@@ -85,8 +85,10 @@ pub struct LogHeader {
     pub rng_seed: u64,
     /// Araç eklentisi ve parametreleri.
     pub vehicle: Vehicle,
-    /// Uyum modülü gelene kadar çekirdeğin kullandığı sabit uyum kararı.
-    pub compliance_placeholder: ComplianceVerdict,
+    /// Compliance module configuration (geofence, Remote ID policy).
+    pub compliance: ComplianceConfig,
+    /// Parameter values at start-up.
+    pub params: core_autopilot::params::Params,
 }
 
 impl LogHeader {
@@ -104,7 +106,8 @@ impl LogHeader {
             loop_rate_hz: Wire::get(&mut r)?,
             rng_seed: Wire::get(&mut r)?,
             vehicle: Wire::get(&mut r)?,
-            compliance_placeholder: Wire::get(&mut r)?,
+            compliance: Wire::get(&mut r)?,
+            params: Wire::get(&mut r)?,
         };
         r.finish()?;
         Ok(h)
@@ -123,7 +126,8 @@ pub fn write_header(h: &LogHeader, out: &mut [u8]) -> Result<usize, EncodeError>
         h.loop_rate_hz.put(w);
         h.rng_seed.put(w);
         h.vehicle.put(w);
-        h.compliance_placeholder.put(w);
+        h.compliance.put(w);
+        h.params.put(w);
     })
 }
 
@@ -143,6 +147,7 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         input.range.len(),
         input.commands.len(),
         input.params.len(),
+        input.mission.map_or(0, <[_]>::len),
     ];
     if lens.iter().any(|&n| u16::try_from(n).is_err()) {
         return Err(EncodeError::TooLarge);
@@ -158,6 +163,14 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         input.rc.put(w);
         put_slice(w, input.commands);
         put_slice(w, input.params);
+        input.remote_id.put(w);
+        match input.mission {
+            None => 0u8.put(w),
+            Some(items) => {
+                1u8.put(w);
+                put_slice(w, items);
+            }
+        }
     })
 }
 
@@ -316,8 +329,8 @@ mod owned {
     use super::{DecodeError, Inputs, Reader, Timestamp, Wire};
     use alloc::vec::Vec;
     use core_types::{
-        AirspeedSample, BaroSample, GnssFix, ImuSample, MagSample, ParamUpdate, RangeSample,
-        RcInput, StampedCommand,
+        AirspeedSample, BaroSample, GnssFix, ImuSample, MagSample, MissionItem, ParamUpdate,
+        RangeSample, RcInput, RemoteIdReport, StampedCommand,
     };
 
     /// Çözülmüş adım kaydı: `Inputs`'un sahiplenilmiş karşılığı.
@@ -343,6 +356,10 @@ mod owned {
         pub commands: Vec<StampedCommand>,
         /// Parametre değişiklikleri.
         pub params: Vec<ParamUpdate>,
+        /// Remote ID transmitter report.
+        pub remote_id: Option<RemoteIdReport>,
+        /// Mission upload (`Some(vec![])` clears).
+        pub mission: Option<Vec<MissionItem>>,
     }
 
     impl LoggedStep {
@@ -364,6 +381,12 @@ mod owned {
                 rc: Wire::get(&mut r)?,
                 commands: get_vec(&mut r)?,
                 params: get_vec(&mut r)?,
+                remote_id: Wire::get(&mut r)?,
+                mission: match u8::get(&mut r)? {
+                    0 => None,
+                    1 => Some(get_vec(&mut r)?),
+                    t => return Err(DecodeError::BadTag(t)),
+                },
             };
             r.finish()?;
             Ok(s)
@@ -382,6 +405,8 @@ mod owned {
                 rc: self.rc,
                 commands: &self.commands,
                 params: &self.params,
+                remote_id: self.remote_id,
+                mission: self.mission.as_deref(),
             }
         }
     }

@@ -25,8 +25,9 @@ use std::io::{self, Write};
 
 use core_autopilot::{Autopilot, Config};
 use core_types::{
-    BaroSample, Command, CommandSource, GnssFix, GnssFixType, ImuSample, Inputs, MagSample,
-    Outputs, RcInput, SensorId, Severity, StampedCommand, Timestamp, Vec3,
+    BaroSample, Command, CommandSource, ComplianceConfig, GnssFix, GnssFixType, ImuSample, Inputs,
+    MagSample, MissionItem, Outputs, ParamId, ParamUpdate, ParamValue, RcInput, RemoteIdReport,
+    SensorId, Severity, StampedCommand, Timestamp, Vec3,
 };
 use sim_physics::{BodyState, Environment, V3};
 use sim_sensors::{BaroReading, GeoOrigin, GnssReading, ImuReading, MagReading, SensorSuite};
@@ -51,6 +52,8 @@ pub struct SimConfig {
     pub quad: QuadParams,
     /// Rüzgâr esintisi (ortalama rüzgâr `env.wind_ned_mps` üstüne).
     pub gust: GustConfig,
+    /// Compliance configuration of the autopilot (geofence, Remote ID).
+    pub compliance: ComplianceConfig,
 }
 
 /// Esinti modeli: eksen başına birinci derece Gauss-Markov süreci.
@@ -77,6 +80,7 @@ impl Default for SimConfig {
             env: Environment::default(),
             quad: QuadParams::quad_x_2kg(),
             gust: GustConfig::default(),
+            compliance: ComplianceConfig::sitl(),
         }
     }
 }
@@ -133,10 +137,13 @@ pub struct Sim {
     log: Option<LogSink>,
     motor_override: Option<[f32; 4]>,
     rc_sticks: Option<[u16; 4]>,
+    remote_id: Option<RemoteIdReport>,
     gust: V3,
     gust_rng: sim_sensors::SimRng,
     rc_next_us: u64,
     pending: Vec<StampedCommand>,
+    pending_params: Vec<ParamUpdate>,
+    pending_mission: Option<Vec<MissionItem>>,
 }
 
 /// RC çerçeve periyodu (50 Hz, SBUS/CRSF'nin alt sınırı).
@@ -177,6 +184,7 @@ impl Sim {
         let ap_cfg = Config {
             loop_rate_hz: cfg.rate_hz,
             rng_seed: cfg.seed,
+            compliance: cfg.compliance,
             ..Config::sitl()
         };
         Self {
@@ -191,10 +199,13 @@ impl Sim {
             log: None,
             motor_override: None,
             rc_sticks: None,
+            remote_id: None,
             gust: V3::ZERO,
             gust_rng: sim_sensors::SimRng::new(cfg.seed ^ 0x6057_0000_0000_0001),
             rc_next_us: 0,
             pending: Vec::new(),
+            pending_params: Vec::new(),
+            pending_mission: None,
             cfg,
         }
     }
@@ -211,7 +222,8 @@ impl Sim {
             loop_rate_hz: c.loop_rate_hz,
             rng_seed: c.rng_seed,
             vehicle: c.vehicle,
-            compliance_placeholder: c.compliance_placeholder,
+            compliance: c.compliance,
+            params: c.params,
         };
         let mut sink = LogSink { w, err: None };
         sink.write(|b| oxi_log::write_header(&h, b));
@@ -279,6 +291,12 @@ impl Sim {
         self.rc_sticks = sticks;
     }
 
+    /// Simulated Remote ID transmitter: the report given to the core every
+    /// step; `None` = no transmitter (silence).
+    pub fn set_remote_id(&mut self, report: Option<RemoteIdReport>) {
+        self.remote_id = report;
+    }
+
     /// Bir sonraki adımın zamanı, µs.
     #[must_use]
     pub const fn step_index_us(&self) -> u64 {
@@ -291,6 +309,21 @@ impl Sim {
             t: Timestamp::from_micros(self.k * self.period_us),
             source: CommandSource::GroundStation,
             command,
+        });
+    }
+
+    /// Uploads a mission at the next step (ground station MISSION_*).
+    pub fn upload_mission(&mut self, items: Vec<MissionItem>) {
+        self.pending_mission = Some(items);
+    }
+
+    /// Queues a parameter change for the next step (ground station
+    /// `PARAM_SET`).
+    pub fn set_param(&mut self, id: ParamId, value: ParamValue) {
+        self.pending_params.push(ParamUpdate {
+            t: Timestamp::from_micros(self.k * self.period_us),
+            id,
+            value,
         });
     }
 
@@ -362,6 +395,8 @@ impl Sim {
             _ => None,
         };
         let commands = core::mem::take(&mut self.pending);
+        let params = core::mem::take(&mut self.pending_params);
+        let mission = self.pending_mission.take();
         let inputs = Inputs {
             imu: imu_a.as_ref().map_or(&[], |a| a),
             baro: baro_a.as_ref().map_or(&[], |a| a),
@@ -369,6 +404,9 @@ impl Sim {
             mag: mag_a.as_ref().map_or(&[], |a| a),
             rc,
             commands: &commands,
+            params: &params,
+            remote_id: self.remote_id,
+            mission: mission.as_deref(),
             ..Inputs::empty()
         };
 
@@ -519,6 +557,10 @@ pub mod scenario;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_compliance;
+#[cfg(test)]
 mod tests_estimator;
 #[cfg(test)]
 mod tests_flight;
+#[cfg(test)]
+mod tests_mission;

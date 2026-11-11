@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "oxi-params"
-description = "Parametre tablosu ve kalıcı saklama."
+description = "Parameter table and persistent storage format."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true
@@ -13,3 +13,4 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+core-types.workspace = true

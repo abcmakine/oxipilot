@@ -217,7 +217,8 @@ pub fn run_external(
             loop_rate_hz: c.loop_rate_hz,
             rng_seed: c.rng_seed,
             vehicle: c.vehicle,
-            compliance_placeholder: c.compliance_placeholder,
+            compliance: c.compliance,
+            params: c.params,
         };
         write_frame(w.as_mut(), |b| oxi_log::write_header(&h, b))?;
     }

@@ -2,7 +2,7 @@
 //! Replay testleri: SITL logu uçtan uca, kurcalanmış ve bozuk loglar.
 
 use super::*;
-use core_types::{Command, CommandSource, ComplianceVerdict, FlightMode, Inputs, StampedCommand};
+use core_types::{Command, CommandSource, FlightMode, Inputs, StampedCommand};
 use core_vehicle::{QuadXParams, Vehicle};
 use std::cell::RefCell;
 use std::io::{self, Write};
@@ -44,14 +44,8 @@ const BASLIK: LogHeader = LogHeader {
     loop_rate_hz: 1000.0,
     rng_seed: 7,
     vehicle: Vehicle::QuadX(QuadXParams::quad_x_2kg()),
-    compliance_placeholder: ComplianceVerdict {
-        t: Timestamp::ZERO,
-        geofence: core_types::GeofenceVerdict::Unknown,
-        remote_id: core_types::RemoteIdStatus::NotRequired,
-        traffic_service: core_types::TrafficServiceStatus::NotRequired,
-        max_speed_mps: None,
-        max_alt_m: None,
-    },
+    compliance: core_types::ComplianceConfig::sitl(),
+    params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
 };
 
 /// Elle log kurar: başlık + her adım için (adım, gerçek çıktı) kaydı.
@@ -65,7 +59,8 @@ fn elle_log(adimlar: &[(u64, &[StampedCommand])], boz: impl Fn(usize, &mut Outpu
         loop_rate_hz: BASLIK.loop_rate_hz,
         rng_seed: BASLIK.rng_seed,
         vehicle: BASLIK.vehicle,
-        compliance_placeholder: BASLIK.compliance_placeholder,
+        compliance: BASLIK.compliance,
+        params: BASLIK.params,
     });
     for (i, (us, cmds)) in adimlar.iter().enumerate() {
         let t = Timestamp::from_micros(*us);

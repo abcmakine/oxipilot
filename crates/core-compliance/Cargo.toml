@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "core-compliance"
-description = "Uyum modülü: geofence, Remote ID, İHATTYS adaptörü. Yalnızca core-types'a bağımlıdır."
+description = "Compliance module: geofence, Remote ID, traffic management adapter. Depends on core-types only."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true
@@ -13,3 +13,5 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+core-types.workspace = true
+libm.workspace = true

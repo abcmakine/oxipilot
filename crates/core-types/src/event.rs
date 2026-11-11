@@ -94,6 +94,27 @@ pub enum Event {
     /// Kestirimci yönü (yaw) manyetometreye sıfırladı: manyetometre uzun
     /// süre kesintisiz reddedildi (yön büyük kaymış veya manyetik bozulma).
     HeadingReset,
+    /// The Remote ID transmitter failed or went silent (was broadcasting).
+    RemoteIdFailed,
+    /// The vehicle is back inside the geofence after a breach.
+    GeofenceRestored,
+    /// An uploaded mission was stored.
+    MissionAccepted {
+        /// Number of items.
+        count: u16,
+    },
+    /// An uploaded mission was refused; the stored one is unchanged.
+    MissionRejected {
+        /// Why.
+        reason: crate::mission::MissionError,
+    },
+    /// The mission advanced to item `index` (MAVLink MISSION_CURRENT).
+    MissionItemStarted {
+        /// Item index.
+        index: u16,
+    },
+    /// The last mission item was completed; the vehicle holds position.
+    MissionFinished,
     /// RC bağlantısı kesildi.
     RcLost,
     /// RC bağlantısı geri geldi.
@@ -105,19 +126,26 @@ impl Event {
     #[must_use]
     pub fn severity(&self) -> Severity {
         match self {
-            Self::ModeChanged { .. } | Self::RcRestored => Severity::Info,
+            Self::ModeChanged { .. }
+            | Self::RcRestored
+            | Self::GeofenceRestored
+            | Self::MissionAccepted { .. }
+            | Self::MissionItemStarted { .. }
+            | Self::MissionFinished => Severity::Info,
             Self::ArmRejected { .. }
             | Self::CommandRejected { .. }
             | Self::SensorRejected { .. }
             | Self::ParamRejected { .. }
             | Self::ActuatorSaturated
-            | Self::HeadingReset => Severity::Warning,
+            | Self::HeadingReset
+            | Self::MissionRejected { .. } => Severity::Warning,
             Self::SensorTimeout { .. }
             | Self::GeofenceBreach { .. }
             | Self::EstimatorDiverged
             | Self::LoopOverrun { .. }
             | Self::TimeRegression { .. }
-            | Self::RcLost => Severity::Critical,
+            | Self::RcLost
+            | Self::RemoteIdFailed => Severity::Critical,
         }
     }
 }

@@ -99,11 +99,6 @@ use core_types::{
 };
 use nav::{Cov, IBA, IBG, IP, IR, IV, N, Nav};
 
-/// WGS-84 ekvator yarıçapı; yerel düzlem (flat-earth) dönüşümü için.
-const EARTH_RADIUS_M: f32 = 6_378_137.0;
-/// 1e-7 derecenin radyan karşılığı.
-const RAD_PER_1E7DEG: f32 = core::f32::consts::PI / 180.0 * 1e-7;
-
 /// Kestirimci yapılandırması.
 ///
 /// Gürültü yoğunlukları sürekli zaman birimindedir; örnekleme hızından
@@ -237,54 +232,7 @@ impl InitAccum {
     };
 }
 
-/// GNSS ile sabitlenen yerel NED başlangıcı.
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct Origin {
-    lat_1e7: i32,
-    lon_1e7: i32,
-    alt_mm: i32,
-    /// 1e-7 derece başına kuzey metresi.
-    m_per_lat: f32,
-    /// 1e-7 derece başına doğu metresi (`cos(enlem)` dahil).
-    m_per_lon: f32,
-}
-
-impl Origin {
-    fn new(lat_1e7: i32, lon_1e7: i32, alt_mm: i32) -> Self {
-        #[allow(
-            clippy::cast_precision_loss,
-            reason = "enlem 1e-7 derece; f32 açı için yeterli"
-        )]
-        let lat_rad = lat_1e7 as f32 * RAD_PER_1E7DEG;
-        let m_per_lat = EARTH_RADIUS_M * RAD_PER_1E7DEG;
-        Self {
-            lat_1e7,
-            lon_1e7,
-            alt_mm,
-            m_per_lat,
-            m_per_lon: m_per_lat * libm::cosf(lat_rad),
-        }
-    }
-
-    /// Küresel konumu yerel NED'e çevirir. Farklar `i64`'te alınır
-    /// (taşma yok), boylam ±180°'de sarılır.
-    #[allow(clippy::cast_precision_loss, reason = "farklar küçük; f32 yeterli")]
-    fn to_ned(self, lat: i32, lon: i32, alt_mm: i32) -> Vec3 {
-        let dlat = i64::from(lat) - i64::from(self.lat_1e7);
-        let mut dlon = i64::from(lon) - i64::from(self.lon_1e7);
-        if dlon > 1_800_000_000 {
-            dlon -= 3_600_000_000;
-        } else if dlon < -1_800_000_000 {
-            dlon += 3_600_000_000;
-        }
-        let dalt = i64::from(alt_mm) - i64::from(self.alt_mm);
-        Vec3::new(
-            dlat as f32 * self.m_per_lat,
-            dlon as f32 * self.m_per_lon,
-            -(dalt as f32) * 1e-3,
-        )
-    }
-}
+use core_types::geo::LocalOrigin as Origin;
 
 /// Barometrik yükseklik (ISA, deniz seviyesi standart), m. Basınç
 /// geçersizse `None`.

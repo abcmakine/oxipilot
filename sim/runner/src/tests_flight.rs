@@ -107,6 +107,21 @@ fn roll_cubugu_istenen_egimi_verir() {
 }
 
 #[test]
+fn tilt_parameter_changed_in_flight_changes_the_stick_response() {
+    let mut s = sim(13);
+    kalk(&mut s, 3.0);
+    s.set_param(
+        core_types::ParamId::from_name("STAB_TILT_MAX"),
+        core_types::ParamValue::F32(10.0),
+    );
+    // Half stick: 5 degrees with the new 10 degree maximum (was 15).
+    s.set_rc(Some([1750, ORTA, GAZ_HOVER, ORTA]));
+    kos(&mut s, 1.5, |_| {});
+    let roll = roll_deg(s.truth());
+    assert!((roll - 5.0).abs() < 1.0, "roll {roll:.2}°");
+}
+
+#[test]
 fn rc_kaybinda_yumusak_iner_ve_disarm_olur() {
     let mut s = sim(13);
     kalk(&mut s, 5.0);

@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Mission items as the core sees them.
+//!
+//! A mission is uploaded as a whole (`Inputs::mission`) and is therefore in
+//! the log. Positions are global (`lat_1e7`, `lon_1e7`); heights are above
+//! home, like MAVLink `MAV_FRAME_GLOBAL_RELATIVE_ALT`.
+
+/// One mission step.
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum MissionItem {
+    /// Climb in place to `alt_m` above home (required first item when the
+    /// mission is started on the ground).
+    Takeoff {
+        /// Height above home, m.
+        alt_m: f32,
+    },
+    /// Fly to a position and optionally wait there.
+    Waypoint {
+        /// Latitude, 1e-7 degree.
+        lat_1e7: i32,
+        /// Longitude, 1e-7 degree.
+        lon_1e7: i32,
+        /// Height above home, m.
+        alt_m: f32,
+        /// Time to wait after arriving, s.
+        hold_s: f32,
+        /// Horizontal distance that counts as arrived, m.
+        accept_radius_m: f32,
+    },
+    /// Land where the vehicle is, then disarm.
+    Land,
+    /// Return to home and land (the mission ends).
+    ReturnToLaunch,
+}
+
+/// Why an uploaded mission was refused.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum MissionError {
+    /// More items than [`MAX_MISSION_ITEMS`](crate::limits::MAX_MISSION_ITEMS).
+    TooManyItems,
+    /// An item has a non-finite or out-of-range value.
+    InvalidItem {
+        /// Index of the first bad item.
+        index: u16,
+    },
+    /// A mission cannot be replaced while it is being flown.
+    Busy,
+}

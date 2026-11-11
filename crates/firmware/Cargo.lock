@@ -30,11 +30,22 @@ name = "core-autopilot"
 version = "0.0.1"
 dependencies = [
  "core-allocation",
+ "core-compliance",
  "core-control",
  "core-estimator",
  "core-math",
+ "core-mission",
  "core-types",
  "core-vehicle",
+ "libm",
+ "oxi-params",
+]
+
+[[package]]
+name = "core-compliance"
+version = "0.0.1"
+dependencies = [
+ "core-types",
  "libm",
 ]
 
@@ -65,8 +76,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-mission"
+version = "0.0.1"
+dependencies = [
+ "core-types",
+]
+
+[[package]]
 name = "core-types"
 version = "0.0.1"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "core-vehicle"
@@ -181,6 +202,13 @@ name = "oxi-bus"
 version = "0.0.1"
 dependencies = [
  "critical-section",
+]
+
+[[package]]
+name = "oxi-params"
+version = "0.0.1"
+dependencies = [
+ "core-types",
 ]
 
 [[package]]

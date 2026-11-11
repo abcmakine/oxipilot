@@ -96,6 +96,18 @@ fn dolu_adim() -> LoggedStep {
             id: ParamId::from_name("ATC_RAT_RLL_P"),
             value: ParamValue::F32(0.15),
         }],
+        remote_id: Some(core_types::RemoteIdReport { healthy: true }),
+        mission: Some(alloc::vec![
+            core_types::MissionItem::Takeoff { alt_m: 10.0 },
+            core_types::MissionItem::Waypoint {
+                lat_1e7: 410_000_000,
+                lon_1e7: 290_000_000,
+                alt_m: 15.0,
+                hold_s: 2.0,
+                accept_radius_m: 1.5,
+            },
+            core_types::MissionItem::ReturnToLaunch,
+        ]),
     }
 }
 
@@ -119,9 +131,10 @@ fn baslik_gidip_gelir() {
         loop_rate_hz: 1000.0,
         rng_seed: 0xDEAD_BEEF_0042,
         vehicle: core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::quad_x_2kg()),
-        compliance_placeholder: core_types::ComplianceVerdict::default(),
+        compliance: core_types::ComplianceConfig::regulated(),
+        params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
     };
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; 1024];
     let n = write_header(&h, &mut buf).unwrap();
     let c = tek_cerceve(&buf[..n]);
     assert_eq!(c.kind, kind::HEADER);
@@ -134,9 +147,10 @@ fn farkli_sema_surumu_reddedilir() {
         loop_rate_hz: 400.0,
         rng_seed: 1,
         vehicle: core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::quad_x_2kg()),
-        compliance_placeholder: core_types::ComplianceVerdict::default(),
+        compliance: core_types::ComplianceConfig::regulated(),
+        params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
     };
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; 1024];
     let n = write_header(&h, &mut buf).unwrap();
     let mut payload = tek_cerceve(&buf[..n]).payload.to_vec();
     payload[4] = payload[4].wrapping_add(1); // sürüm alanı
