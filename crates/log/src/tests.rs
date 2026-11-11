@@ -121,8 +121,9 @@ fn baslik_gidip_gelir() {
         rng_seed: 0xDEAD_BEEF_0042,
         vehicle: core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::quad_x_2kg()),
         compliance: core_types::ComplianceConfig::regulated(),
+        params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
     };
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; 1024];
     let n = write_header(&h, &mut buf).unwrap();
     let c = tek_cerceve(&buf[..n]);
     assert_eq!(c.kind, kind::HEADER);
@@ -136,8 +137,9 @@ fn farkli_sema_surumu_reddedilir() {
         rng_seed: 1,
         vehicle: core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::quad_x_2kg()),
         compliance: core_types::ComplianceConfig::regulated(),
+        params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
     };
-    let mut buf = [0u8; 256];
+    let mut buf = [0u8; 1024];
     let n = write_header(&h, &mut buf).unwrap();
     let mut payload = tek_cerceve(&buf[..n]).payload.to_vec();
     payload[4] = payload[4].wrapping_add(1); // sürüm alanı

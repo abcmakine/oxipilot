@@ -37,6 +37,7 @@ dependencies = [
  "core-types",
  "core-vehicle",
  "libm",
+ "oxi-params",
 ]
 
 [[package]]
@@ -190,6 +191,13 @@ name = "oxi-bus"
 version = "0.0.1"
 dependencies = [
  "critical-section",
+]
+
+[[package]]
+name = "oxi-params"
+version = "0.0.1"
+dependencies = [
+ "core-types",
 ]
 
 [[package]]

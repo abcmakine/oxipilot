@@ -26,8 +26,8 @@ use std::io::{self, Write};
 use core_autopilot::{Autopilot, Config};
 use core_types::{
     BaroSample, Command, CommandSource, ComplianceConfig, GnssFix, GnssFixType, ImuSample, Inputs,
-    MagSample, Outputs, RcInput, RemoteIdReport, SensorId, Severity, StampedCommand, Timestamp,
-    Vec3,
+    MagSample, Outputs, ParamId, ParamUpdate, ParamValue, RcInput, RemoteIdReport, SensorId,
+    Severity, StampedCommand, Timestamp, Vec3,
 };
 use sim_physics::{BodyState, Environment, V3};
 use sim_sensors::{BaroReading, GeoOrigin, GnssReading, ImuReading, MagReading, SensorSuite};
@@ -142,6 +142,7 @@ pub struct Sim {
     gust_rng: sim_sensors::SimRng,
     rc_next_us: u64,
     pending: Vec<StampedCommand>,
+    pending_params: Vec<ParamUpdate>,
 }
 
 /// RC çerçeve periyodu (50 Hz, SBUS/CRSF'nin alt sınırı).
@@ -202,6 +203,7 @@ impl Sim {
             gust_rng: sim_sensors::SimRng::new(cfg.seed ^ 0x6057_0000_0000_0001),
             rc_next_us: 0,
             pending: Vec::new(),
+            pending_params: Vec::new(),
             cfg,
         }
     }
@@ -219,6 +221,7 @@ impl Sim {
             rng_seed: c.rng_seed,
             vehicle: c.vehicle,
             compliance: c.compliance,
+            params: c.params,
         };
         let mut sink = LogSink { w, err: None };
         sink.write(|b| oxi_log::write_header(&h, b));
@@ -307,6 +310,16 @@ impl Sim {
         });
     }
 
+    /// Queues a parameter change for the next step (ground station
+    /// `PARAM_SET`).
+    pub fn set_param(&mut self, id: ParamId, value: ParamValue) {
+        self.pending_params.push(ParamUpdate {
+            t: Timestamp::from_micros(self.k * self.period_us),
+            id,
+            value,
+        });
+    }
+
     /// Sensör takımı (arıza enjeksiyonu için değiştirilebilir).
     pub fn sensors_mut(&mut self) -> &mut SensorSuite {
         &mut self.sensors
@@ -375,6 +388,7 @@ impl Sim {
             _ => None,
         };
         let commands = core::mem::take(&mut self.pending);
+        let params = core::mem::take(&mut self.pending_params);
         let inputs = Inputs {
             imu: imu_a.as_ref().map_or(&[], |a| a),
             baro: baro_a.as_ref().map_or(&[], |a| a),
@@ -382,6 +396,7 @@ impl Sim {
             mag: mag_a.as_ref().map_or(&[], |a| a),
             rc,
             commands: &commands,
+            params: &params,
             remote_id: self.remote_id,
             ..Inputs::empty()
         };

@@ -83,6 +83,66 @@ fn crc_extra_sabitleri_tanimlardan_hesaplanir() {
     assert_eq!(crc_extra("COMMAND_LONG", &cl), CommandLong::CRC_EXTRA);
     let ca = [("uint16_t", "command", 0), ("uint8_t", "result", 0)];
     assert_eq!(crc_extra("COMMAND_ACK", &ca), CommandAck::CRC_EXTRA);
+    let prr = [
+        ("int16_t", "param_index", 0),
+        ("uint8_t", "target_system", 0),
+        ("uint8_t", "target_component", 0),
+        ("char", "param_id", 16),
+    ];
+    assert_eq!(
+        crc_extra("PARAM_REQUEST_READ", &prr),
+        ParamRequestRead::CRC_EXTRA
+    );
+    let prl = [
+        ("uint8_t", "target_system", 0),
+        ("uint8_t", "target_component", 0),
+    ];
+    assert_eq!(
+        crc_extra("PARAM_REQUEST_LIST", &prl),
+        ParamRequestList::CRC_EXTRA
+    );
+    let pv = [
+        ("float", "param_value", 0),
+        ("uint16_t", "param_count", 0),
+        ("uint16_t", "param_index", 0),
+        ("char", "param_id", 16),
+        ("uint8_t", "param_type", 0),
+    ];
+    assert_eq!(crc_extra("PARAM_VALUE", &pv), ParamValue::CRC_EXTRA);
+    let ps = [
+        ("float", "param_value", 0),
+        ("uint8_t", "target_system", 0),
+        ("uint8_t", "target_component", 0),
+        ("char", "param_id", 16),
+        ("uint8_t", "param_type", 0),
+    ];
+    assert_eq!(crc_extra("PARAM_SET", &ps), ParamSet::CRC_EXTRA);
+}
+
+#[test]
+fn param_value_round_trips_with_its_name() {
+    let m = ParamValue {
+        param_value: 12.5,
+        param_count: 13,
+        param_index: 6,
+        param_id: Name16::from_name("RTL_RETURN_ALT"),
+        param_type: param_type::REAL32,
+    };
+    let mut b = [0u8; MAX_FRAME_LEN];
+    let n = encode(
+        &m,
+        3,
+        Endpoint {
+            sysid: 1,
+            compid: 1,
+        },
+        &mut b,
+    );
+    let mut p = Parser::new();
+    let f = b[..n].iter().find_map(|&x| p.push(x)).expect("frame");
+    let back = f.parse::<ParamValue>().expect("PARAM_VALUE");
+    assert_eq!(back, m);
+    assert_eq!(back.param_id.as_str(), Some("RTL_RETURN_ALT"));
 }
 
 fn gidip_gel<M: Message + PartialEq + core::fmt::Debug + Copy>(m: M) {

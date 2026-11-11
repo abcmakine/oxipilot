@@ -218,6 +218,7 @@ pub fn run_external(
             rng_seed: c.rng_seed,
             vehicle: c.vehicle,
             compliance: c.compliance,
+            params: c.params,
         };
         write_frame(w.as_mut(), |b| oxi_log::write_header(&h, b))?;
     }

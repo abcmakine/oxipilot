@@ -29,6 +29,7 @@ dependencies = [
  "core-types",
  "core-vehicle",
  "libm",
+ "oxi-params",
 ]
 
 [[package]]
@@ -175,6 +176,7 @@ dependencies = [
 name = "oxi-log"
 version = "0.0.1"
 dependencies = [
+ "core-autopilot",
  "core-types",
  "core-vehicle",
 ]
@@ -186,6 +188,9 @@ version = "0.0.1"
 [[package]]
 name = "oxi-params"
 version = "0.0.1"
+dependencies = [
+ "core-types",
+]
 
 [[package]]
 name = "oxi-simlink"

@@ -6,6 +6,12 @@
 //! `SET_MODE`, `MANUAL_CONTROL` (joystick → RC kanalları). Giden: HEARTBEAT
 //! 1 Hz, ATTITUDE 50 Hz, GLOBAL_POSITION_INT 10 Hz, her komuta `COMMAND_ACK`.
 //!
+//! Parameters: `PARAM_REQUEST_LIST` sends every `PARAM_VALUE`,
+//! `PARAM_REQUEST_READ` one (by index or name), `PARAM_SET` goes through the
+//! core (logged, validated) and is answered after the step with the value
+//! now in effect, so a refused change reads back the old value (MAVLink
+//! parameter protocol).
+//!
 //! `MANUAL_CONTROL` 0.5 s gelmezse RC çerçeveleri kesilir: çekirdek bunu RC
 //! kaybı olarak görür ve failsafe zinciri işler (PX4'te manuel kontrol kaybı
 //! da RC kaybıdır).
@@ -17,12 +23,13 @@ use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use std::time::{Duration as StdDuration, Instant};
 
+use core_autopilot::params::Params;
 use core_math::QuatExt;
-use core_types::{Command, Event, FlightMode, Outputs};
+use core_types::{Command, Event, FlightMode, Outputs, ParamId, ParamValue as Value};
 use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Endpoint, Frame, GlobalPositionInt, Heartbeat,
-    MAX_FRAME_LEN, ManualControl, Message, Parser, SetMode, cmd, custom_mode, encode, mode_flag,
-    result, state,
+    MAX_FRAME_LEN, ManualControl, Message, Name16, ParamRequestList, ParamRequestRead, ParamSet,
+    ParamValue, Parser, SetMode, cmd, custom_mode, encode, mode_flag, param_type, result, state,
 };
 
 use crate::{Sim, StepRecord};
@@ -77,6 +84,8 @@ pub struct MavlinkBridge {
     last_manual_us: Option<u64>,
     /// Bu adımda çekirdeğe giden ve yanıt bekleyen komutlar.
     pending: Vec<u16>,
+    /// Parameters changed this step; their value is sent after the step.
+    param_replies: Vec<usize>,
     /// Gönderilmeye hazır çerçeveler.
     outbox: Vec<Vec<u8>>,
 }
@@ -98,6 +107,7 @@ impl MavlinkBridge {
             next_pos_us: 0,
             last_manual_us: None,
             pending: Vec::new(),
+            param_replies: Vec::new(),
             outbox: Vec::new(),
         }
     }
@@ -148,6 +158,35 @@ impl MavlinkBridge {
         } else if let Some(m) = f.parse::<ManualControl>() {
             sim.set_rc(Some(manual_to_rc(&m)));
             self.last_manual_us = Some(t_us);
+        } else if f.parse::<ParamRequestList>().is_some() {
+            let p = *sim.autopilot().params();
+            for i in 0..p.len() {
+                self.push_param(&p, i);
+            }
+        } else if let Some(r) = f.parse::<ParamRequestRead>() {
+            let p = *sim.autopilot().params();
+            let i = usize::try_from(r.param_index)
+                .ok()
+                .or_else(|| index_by_name(&p, r.param_id));
+            if let Some(i) = i {
+                self.push_param(&p, i);
+            }
+        } else if let Some(s) = f.parse::<ParamSet>() {
+            let p = *sim.autopilot().params();
+            // Unknown names get no answer (MAVLink parameter protocol).
+            if let Some(i) = index_by_name(&p, s.param_id) {
+                sim.set_param(
+                    ParamId::from_bytes(s.param_id.0),
+                    to_value(&p, i, s.param_value),
+                );
+                self.param_replies.push(i);
+            }
+        }
+    }
+
+    fn push_param(&mut self, p: &Params, i: usize) {
+        if let Some(m) = param_value(p, i) {
+            self.push(&m);
         }
     }
 
@@ -166,6 +205,12 @@ impl MavlinkBridge {
             };
             for command in core::mem::take(&mut self.pending) {
                 self.push(&CommandAck { command, result: r });
+            }
+        }
+        if !self.param_replies.is_empty() {
+            let p = *sim.autopilot().params();
+            for i in core::mem::take(&mut self.param_replies) {
+                self.push_param(&p, i);
             }
         }
         if self
@@ -188,6 +233,39 @@ impl MavlinkBridge {
             self.push(&global_position(o, t));
         }
     }
+}
+
+fn index_by_name(p: &Params, name: Name16) -> Option<usize> {
+    p.index_of(&ParamId::from_bytes(name.0))
+}
+
+/// The value as the table's type; integers arrive C-cast in the float.
+fn to_value(p: &Params, i: usize, v: f32) -> Value {
+    #[allow(clippy::cast_possible_truncation, reason = "validated by the core")]
+    match p.defs().get(i).map(|d| d.default) {
+        Some(Value::I32(_)) => Value::I32(v as i32),
+        Some(Value::Bool(_)) => Value::Bool(v != 0.0),
+        _ => Value::F32(v),
+    }
+}
+
+/// `PARAM_VALUE` for index `i`.
+#[must_use]
+pub fn param_value(p: &Params, i: usize) -> Option<ParamValue> {
+    let d = p.defs().get(i)?;
+    #[allow(clippy::cast_precision_loss, reason = "small integers")]
+    let (value, ty) = match p.get(i)? {
+        Value::F32(f) => (f, param_type::REAL32),
+        Value::I32(n) => (n as f32, param_type::INT32),
+        Value::Bool(b) => (if b { 1.0 } else { 0.0 }, param_type::INT32),
+    };
+    Some(ParamValue {
+        param_value: value,
+        param_count: u16::try_from(p.len()).ok()?,
+        param_index: u16::try_from(i).ok()?,
+        param_id: Name16::from_name(d.name),
+        param_type: ty,
+    })
 }
 
 /// Joystick → RC (AETR, µs). x: ileri (pitch çubuğu yukarı), y: sağa

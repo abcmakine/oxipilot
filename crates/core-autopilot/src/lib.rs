@@ -69,42 +69,27 @@ use core_types::{
     Wrench,
 };
 use core_vehicle::{MotorModel, QuadXParams, Vehicle};
+use params::Params;
+
+pub mod params;
 
 /// RC kanal sırası (AETR): roll, pitch, gaz, yaw.
 const RC_ROLL: usize = 0;
 const RC_PITCH: usize = 1;
 const RC_THROTTLE: usize = 2;
 const RC_YAW: usize = 3;
-/// Bu süre RC çerçevesi gelmezse bağlantı kayıp sayılır.
-const RC_TIMEOUT: Duration = Duration::from_millis(500);
 /// Arm için ve "rölanti" sayılmak için gaz üst sınırı (`[0, 1]`).
 const THROTTLE_IDLE_MAX: f32 = 0.05;
 /// Arm iken motorların düşmeyeceği komut.
 const IDLE_CMD: f32 = 0.08;
-/// Stabilize'da en büyük eğim, rad (30°).
-const MAX_TILT_RAD: f32 = core::f32::consts::FRAC_PI_6;
-/// Stabilize'da en büyük yaw hızı, rad/s.
-const MAX_YAW_RATE_RPS: f32 = 2.0;
-/// Failsafe eylemi öncesi Hold süresi (PX4 `COM_FAIL_ACT_T` eşdeğeri;
-/// PX4 varsayılanı belgelerden doğrulanamadı). RC kaybında bu sürede RC
-/// dönerse kontrol önceki moda iade edilir.
-const FAILSAFE_HOLD: Duration = Duration::from_millis(5000);
-/// SafetyOverride iniş hızı, m/s.
-const FAILSAFE_DESCENT_MPS: f32 = 0.7;
 /// İniş sayılmak için "iniş isteniyor ama dikey hız ~0" koşulunun süresi.
 const LANDING_CONFIRM: Duration = Duration::from_millis(300);
 /// Kontrollü inişte (failsafe) yere değdikten sonra disarm gecikmesi.
 const FAILSAFE_DISARM_AFTER: Duration = Duration::from_millis(1000);
-/// Operatör modlarında yerde rölantide kalınca otomatik disarm gecikmesi.
-const IDLE_DISARM_AFTER: Duration = Duration::from_millis(5000);
 /// Bu dikey hızın altı "durağan" sayılır, m/s.
 const STILL_CLIMB_MPS: f32 = 0.15;
 /// AltHold: gaz çubuğu ölü bölgesi (`[-1, 1]` ölçeğinde).
 const ALT_DEADBAND: f32 = 0.1;
-/// AltHold: tam çubukta tırmanma hızı, m/s.
-const ALT_MAX_UP_MPS: f32 = 2.5;
-/// AltHold: tam çubukta alçalma hızı, m/s.
-const ALT_MAX_DOWN_MPS: f32 = 1.5;
 /// AltHold: irtifa hatası → dikey hız kazancı, 1/s.
 const ALT_P: f32 = 1.5;
 /// AltHold: irtifa tutarken dikey hız hedefi sınırı, m/s.
@@ -114,21 +99,10 @@ const GRAVITY_MPS2: f32 = 9.806_65;
 const POS_P: f32 = 1.0;
 /// PositionHold: konum tutarken yatay hız hedefi sınırı, m/s.
 const POS_HOLD_MAX_MPS: f32 = 3.0;
-/// PositionHold: tam çubukta yatay hız, m/s.
-const POS_MAX_SPEED_MPS: f32 = 5.0;
-/// PositionHold: en büyük eğim, rad (25°).
-const POS_MAX_TILT_RAD: f32 = 0.436;
-/// Return: ev konumunun bu kadar üstüne tırmanılır; araç zaten daha
-/// yüksekteyse mevcut irtifada döner, m.
-const RTL_RETURN_ALT_M: f32 = 10.0;
 /// Return: eve varış yarıçapı, m.
 const RTL_ARRIVE_RADIUS_M: f32 = 1.0;
 /// Return: varışta bu hızın altına inilmiş olmalı, m/s.
 const RTL_ARRIVE_SPEED_MPS: f32 = 0.5;
-/// Return: evin üstünde inişten önce bekleme.
-const RTL_LOITER: Duration = Duration::from_millis(2000);
-/// Return: tırmanma hızı sınırı, m/s.
-const RTL_CLIMB_MPS: f32 = 2.5;
 
 /// Return (RTL) aşamaları.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -158,6 +132,9 @@ pub struct Config {
     pub vehicle: Vehicle,
     /// Compliance module configuration (geofence, Remote ID policy).
     pub compliance: ComplianceConfig,
+    /// Parameter values at start-up (from storage or defaults); changes in
+    /// flight arrive through `Inputs::params`.
+    pub params: Params,
 }
 
 impl Config {
@@ -171,6 +148,7 @@ impl Config {
             rng_seed: 0,
             vehicle: Vehicle::QuadX(QuadXParams::quad_x_2kg()),
             compliance: ComplianceConfig::regulated(),
+            params: Params::new(&params::DEFS),
         }
     }
 
@@ -244,6 +222,8 @@ pub struct Autopilot {
     rtl_phase_since: Timestamp,
     rtl_alt_m: f32,
     compliance: Compliance,
+    /// Active parameter values.
+    params: Params,
     /// This step's compliance decision and transitions.
     fence_step: StepResult,
     /// Where the vehicle is relative to home (compliance input).
@@ -294,6 +274,7 @@ impl Autopilot {
             rtl_phase_since: Timestamp::ZERO,
             rtl_alt_m: 0.0,
             compliance: Compliance::new(config.compliance),
+            params: config.params,
             fence_step: StepResult::default(),
             fence_input: FenceInput::default(),
             fence_forced: false,
@@ -401,8 +382,8 @@ impl Autopilot {
             self.rc_t = Some(t);
         }
 
-        // 5. Parametreler (tablo henüz yok) ve komutlar.
-        Self::reject_params(t, input, &mut out.events);
+        // 5. Parameters, then commands.
+        self.apply_params(t, input, &mut out.events);
         self.handle_commands(t, input, false, &mut out.events);
 
         // 6. Failsafe geçişleri.
@@ -443,9 +424,9 @@ impl Autopilot {
         }
         if self.mode == FlightMode::SafetyOverride
             && self.fs_hold
-            && self
-                .fs_since
-                .is_some_and(|s| t.duration_since(s) >= FAILSAFE_HOLD)
+            && self.fs_since.is_some_and(|s| {
+                t.duration_since(s) >= params::seconds(&self.params, params::FS_HOLD_T)
+            })
         {
             // Hold bitti: eylem. PX4 sırası: Return; yapılamıyorsa (ev veya
             // konum yok) yerinde Land; konum da yoksa Descend.
@@ -529,7 +510,7 @@ impl Autopilot {
         }
     }
 
-    /// Failsafe'e girer. `hold`: eylemden önce `FAILSAFE_HOLD` boyunca
+    /// Failsafe'e girer. `hold`: eylemden önce `FS_HOLD_T` boyunca
     /// konum/irtifa tutulur (yükseklik kestirimi yoksa beklenmez).
     fn enter_failsafe(&mut self, t: Timestamp, hold: bool, events: &mut EventQueue) {
         // Konum kestirimi varsa olduğu yerde tutar ve oraya iner.
@@ -554,14 +535,16 @@ impl Autopilot {
     /// Return'e girer: olduğu yerde dönüş irtifasına tırmanır, sonra eve
     /// gider, üstünde bekler, iner ve yerde disarm olur.
     ///
-    /// Dönüş irtifası ev irtifasının `RTL_RETURN_ALT_M` üstüdür; araç zaten
+    /// Dönüş irtifası ev irtifasının `RTL_RETURN_ALT` üstüdür; araç zaten
     /// daha yüksekteyse alçalmadan mevcut irtifada döner. Dikey hız
     /// integratörü sıfırlanmaz (hover itkisi korunur, giriş anında sarkma
     /// olmaz).
     fn enter_return(&mut self, t: Timestamp, events: &mut EventQueue) {
         let st = self.estimator.state(t);
         self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
-        self.rtl_alt_m = st.altitude_m().max(self.home_alt_m + RTL_RETURN_ALT_M);
+        self.rtl_alt_m = st
+            .altitude_m()
+            .max(self.home_alt_m + self.params.f32(params::RTL_RETURN_ALT));
         if let Some(ceiling) = self.compliance.ceiling_m() {
             // Never return above the fence ceiling.
             self.rtl_alt_m = self.rtl_alt_m.min(self.home_alt_m + ceiling);
@@ -593,7 +576,10 @@ impl Autopilot {
                 let v = libm::sqrtf(st.ground_speed_squared());
                 (d < RTL_ARRIVE_RADIUS_M && v < RTL_ARRIVE_SPEED_MPS).then_some(RtlPhase::Loiter)
             }
-            RtlPhase::Loiter if t.duration_since(self.rtl_phase_since) >= RTL_LOITER => {
+            RtlPhase::Loiter
+                if t.duration_since(self.rtl_phase_since)
+                    >= params::seconds(&self.params, params::RTL_LOITER_T) =>
+            {
                 Some(RtlPhase::Descend)
             }
             _ => None,
@@ -654,7 +640,12 @@ impl Autopilot {
                 };
                 self.update_landed(t, climb, wants_up, wants_down);
                 let low = collective < 0.6 * hover;
-                self.update_idle_disarm(t, low, IDLE_DISARM_AFTER, &mut out.events);
+                self.update_idle_disarm(
+                    t,
+                    low,
+                    params::seconds(&self.params, params::DISARM_IDLE_T),
+                    &mut out.events,
+                );
                 if self.landed {
                     // Yerde: moment yok (yerde INDI birikir), yaw hedefi mevcut
                     // yön. AltHold'da kalkış isteği yoksa motorlar rölantide.
@@ -692,11 +683,11 @@ impl Autopilot {
                         .att_ctrl
                         .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
                     let v_sp = if descending {
-                        -FAILSAFE_DESCENT_MPS
+                        -self.params.f32(params::FS_DESCENT_VEL)
                     } else {
                         let v = ALT_P * (self.alt_sp - st.altitude_m());
                         let v = if v.is_finite() {
-                            v.clamp(-ALT_HOLD_MAX_MPS, RTL_CLIMB_MPS)
+                            v.clamp(-ALT_HOLD_MAX_MPS, self.params.f32(params::RTL_CLIMB_VEL))
                         } else {
                             0.0
                         };
@@ -735,7 +726,7 @@ impl Autopilot {
                             0.0
                         }
                     } else {
-                        -FAILSAFE_DESCENT_MPS
+                        -self.params.f32(params::FS_DESCENT_VEL)
                     };
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
                     let collective = tilt_compensate(mass * (GRAVITY_MPS2 + a), st.att);
@@ -792,9 +783,12 @@ impl Autopilot {
 
     /// RC çubuklarından yönelim hedefi (Stabilize ve AltHold ortak).
     fn stick_attitude_setpoint(&mut self, dt: f32) -> AttitudeSetpoint {
-        let roll = self.stick(RC_ROLL).unwrap_or(0.0) * MAX_TILT_RAD;
-        let pitch = -self.stick(RC_PITCH).unwrap_or(0.0) * MAX_TILT_RAD;
-        let yaw_rate = self.stick(RC_YAW).unwrap_or(0.0) * MAX_YAW_RATE_RPS;
+        let roll = self.stick(RC_ROLL).unwrap_or(0.0)
+            * params::radians(&self.params, params::STAB_TILT_MAX);
+        let pitch = -self.stick(RC_PITCH).unwrap_or(0.0)
+            * params::radians(&self.params, params::STAB_TILT_MAX);
+        let yaw_rate = self.stick(RC_YAW).unwrap_or(0.0)
+            * params::radians(&self.params, params::STAB_YAW_RATE);
         self.yaw_sp = wrap_pi(self.yaw_sp + yaw_rate * dt);
         AttitudeSetpoint {
             att: attitude_from_euler(roll, pitch, self.yaw_sp),
@@ -805,7 +799,7 @@ impl Autopilot {
     /// PositionHold yönelim hedefi: konum → hız → ivme → eğim.
     ///
     /// `sticks` ise roll/pitch çubukları ölü bölge dışındayken yaw
-    /// çerçevesinde hız komutlar (ileri/sağ, en çok `POS_MAX_SPEED_MPS`) ve
+    /// çerçevesinde hız komutlar (ileri/sağ, en çok `POS_VEL_MAX`) ve
     /// konum hedefi mevcut konumu izler; çubuk bırakılınca araç durup orayı
     /// tutar. `sticks == false` (failsafe) yalnızca hedefi tutar.
     fn position_attitude_setpoint(
@@ -815,7 +809,7 @@ impl Autopilot {
         sticks: bool,
     ) -> AttitudeSetpoint {
         let yaw_rate = if sticks {
-            self.stick(RC_YAW).unwrap_or(0.0) * MAX_YAW_RATE_RPS
+            self.stick(RC_YAW).unwrap_or(0.0) * params::radians(&self.params, params::STAB_YAW_RATE)
         } else {
             0.0
         };
@@ -834,7 +828,10 @@ impl Autopilot {
         let v_sp = if sr.abs() > ALT_DEADBAND || sp.abs() > ALT_DEADBAND {
             self.pos_sp_ne = pos;
             // Çubuk: ileri = pitch çubuğu yukarı, sağ = roll çubuğu sağa.
-            let (fwd, right) = (sp * POS_MAX_SPEED_MPS, sr * POS_MAX_SPEED_MPS);
+            let (fwd, right) = (
+                sp * self.params.f32(params::POS_VEL_MAX),
+                sr * self.params.f32(params::POS_VEL_MAX),
+            );
             let (s, c) = (libm::sinf(yaw), libm::cosf(yaw));
             [c * fwd - s * right, s * fwd + c * right]
         } else {
@@ -854,7 +851,12 @@ impl Autopilot {
         // Geofence: the outward speed is capped so the vehicle stops inside.
         let v_sp = self.compliance.limit_velocity_ne(&self.fence_input, v_sp);
         let a = self.vel_ctrl.update(v_sp, vel, dt, self.tilt_sat);
-        let (roll, pitch, sat) = tilt_from_accel(a, yaw, GRAVITY_MPS2, POS_MAX_TILT_RAD);
+        let (roll, pitch, sat) = tilt_from_accel(
+            a,
+            yaw,
+            GRAVITY_MPS2,
+            params::radians(&self.params, params::POS_TILT_MAX),
+        );
         self.tilt_sat = sat;
         AttitudeSetpoint {
             att: attitude_from_euler(roll, pitch, self.yaw_sp),
@@ -880,9 +882,9 @@ impl Autopilot {
             self.alt_sp = alt_m;
             let k = (s.abs() - ALT_DEADBAND) / (1.0 - ALT_DEADBAND);
             if s > 0.0 {
-                k * ALT_MAX_UP_MPS
+                k * self.params.f32(params::ALT_VEL_UP)
             } else {
-                -k * ALT_MAX_DOWN_MPS
+                -k * self.params.f32(params::ALT_VEL_DOWN)
             }
         }
     }
@@ -941,7 +943,10 @@ impl Autopilot {
 
     fn rc_ok(&self, t: Timestamp) -> bool {
         match (self.rc, self.rc_t) {
-            (Some(rc), Some(at)) => !rc.link.failsafe && t.duration_since(at) <= RC_TIMEOUT,
+            (Some(rc), Some(at)) => {
+                !rc.link.failsafe
+                    && t.duration_since(at) <= params::seconds(&self.params, params::RC_TIMEOUT_T)
+            }
             _ => false,
         }
     }
@@ -954,6 +959,26 @@ impl Autopilot {
     /// Bu adımdaki parametre değişikliklerini reddeder (parametre tablosu
     /// henüz yok). Saatin geri gittiği adımda da çağrılır: değişiklik orada da
     /// sessizce yutulmaz.
+    /// Applies this step's parameter changes; a refused change raises
+    /// `ParamRejected` and leaves the value as it was.
+    fn apply_params(&mut self, t: Timestamp, input: &Inputs<'_>, events: &mut EventQueue) {
+        let armed = self.mode.allows_armed();
+        for p in input.params.iter().take(MAX_PARAM_UPDATES_PER_STEP) {
+            if self.params.set(&p.id, p.value, armed).is_err() {
+                events.push(t, Event::ParamRejected { id: p.id });
+            }
+        }
+        for p in input.params.iter().skip(MAX_PARAM_UPDATES_PER_STEP) {
+            events.push(t, Event::ParamRejected { id: p.id });
+        }
+    }
+
+    /// Active parameter values (ground station readback, tests).
+    #[must_use]
+    pub const fn params(&self) -> &Params {
+        &self.params
+    }
+
     fn reject_params(t: Timestamp, input: &Inputs<'_>, events: &mut EventQueue) {
         for p in input.params.iter().take(MAX_PARAM_UPDATES_PER_STEP) {
             events.push(t, Event::ParamRejected { id: p.id });

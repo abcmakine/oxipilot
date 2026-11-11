@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The autopilot's parameter table (schema).
+//!
+//! Order is part of the log and MAVLink schema (`param_index`); append new
+//! parameters at the end. Names are Oxipilot's own; where a PX4 parameter
+//! has the same cause and effect it is named in the description.
+
+use core_types::{Duration, ParamValue};
+use oxi_params::{ParamDef, ParamSet};
+
+/// Number of parameters.
+pub const COUNT: usize = 13;
+
+/// Parameter set of this autopilot.
+pub type Params = ParamSet<COUNT>;
+
+/// Stabilize: maximum tilt.
+pub const STAB_TILT_MAX: usize = 0;
+/// Stabilize/AltHold: yaw rate at full stick.
+pub const STAB_YAW_RATE: usize = 1;
+/// AltHold: climb rate at full stick.
+pub const ALT_VEL_UP: usize = 2;
+/// AltHold: descent rate at full stick.
+pub const ALT_VEL_DOWN: usize = 3;
+/// PositionHold: horizontal speed at full stick.
+pub const POS_VEL_MAX: usize = 4;
+/// PositionHold/Return: maximum tilt.
+pub const POS_TILT_MAX: usize = 5;
+/// Return: height above home to return at.
+pub const RTL_RETURN_ALT: usize = 6;
+/// Return: loiter over home before landing.
+pub const RTL_LOITER_T: usize = 7;
+/// Return: climb rate.
+pub const RTL_CLIMB_VEL: usize = 8;
+/// Failsafe: hold before the action.
+pub const FS_HOLD_T: usize = 9;
+/// Failsafe: descent rate.
+pub const FS_DESCENT_VEL: usize = 10;
+/// Idle on the ground this long: disarm.
+pub const DISARM_IDLE_T: usize = 11;
+/// RC frames missing this long: RC lost.
+pub const RC_TIMEOUT_T: usize = 12;
+
+const fn f(
+    name: &'static str,
+    default: f32,
+    min: f32,
+    max: f32,
+    disarmed_only: bool,
+    unit: &'static str,
+    doc: &'static str,
+) -> ParamDef {
+    ParamDef {
+        name,
+        default: ParamValue::F32(default),
+        min,
+        max,
+        disarmed_only,
+        unit,
+        doc,
+    }
+}
+
+/// The table.
+pub static DEFS: [ParamDef; COUNT] = [
+    f(
+        "STAB_TILT_MAX",
+        30.0,
+        5.0,
+        60.0,
+        false,
+        "deg",
+        "Stabilize: tilt at full roll/pitch stick",
+    ),
+    f(
+        "STAB_YAW_RATE",
+        115.0,
+        10.0,
+        360.0,
+        false,
+        "deg/s",
+        "Yaw rate at full yaw stick",
+    ),
+    f(
+        "ALT_VEL_UP",
+        2.5,
+        0.5,
+        8.0,
+        false,
+        "m/s",
+        "AltHold: climb rate at full stick (PX4 MPC_Z_VEL_MAX_UP)",
+    ),
+    f(
+        "ALT_VEL_DOWN",
+        1.5,
+        0.3,
+        5.0,
+        false,
+        "m/s",
+        "AltHold: descent rate at full stick (PX4 MPC_Z_VEL_MAX_DN)",
+    ),
+    f(
+        "POS_VEL_MAX",
+        5.0,
+        0.5,
+        15.0,
+        false,
+        "m/s",
+        "PositionHold: speed at full stick",
+    ),
+    f(
+        "POS_TILT_MAX",
+        25.0,
+        5.0,
+        45.0,
+        false,
+        "deg",
+        "PositionHold/Return: maximum tilt (PX4 MPC_TILTMAX_AIR)",
+    ),
+    f(
+        "RTL_RETURN_ALT",
+        10.0,
+        2.0,
+        120.0,
+        false,
+        "m",
+        "Return: height above home (PX4 RTL_RETURN_ALT)",
+    ),
+    f(
+        "RTL_LOITER_T",
+        2.0,
+        0.0,
+        60.0,
+        false,
+        "s",
+        "Return: loiter over home before landing",
+    ),
+    f(
+        "RTL_CLIMB_VEL",
+        2.5,
+        0.5,
+        8.0,
+        false,
+        "m/s",
+        "Return: climb rate",
+    ),
+    f(
+        "FS_HOLD_T",
+        5.0,
+        0.0,
+        30.0,
+        false,
+        "s",
+        "Failsafe: hold before the action (PX4 COM_FAIL_ACT_T)",
+    ),
+    f(
+        "FS_DESCENT_VEL",
+        0.7,
+        0.3,
+        3.0,
+        false,
+        "m/s",
+        "Failsafe/Return: landing descent rate",
+    ),
+    f(
+        "DISARM_IDLE_T",
+        5.0,
+        1.0,
+        60.0,
+        false,
+        "s",
+        "Disarm after idling on the ground (PX4 COM_DISARM_LAND)",
+    ),
+    f(
+        "RC_TIMEOUT_T",
+        0.5,
+        0.1,
+        5.0,
+        true,
+        "s",
+        "RC lost after this long without frames (PX4 COM_RC_LOSS_T)",
+    ),
+];
+
+/// A parameter in seconds as a [`Duration`].
+#[must_use]
+pub fn seconds(p: &Params, index: usize) -> Duration {
+    let s = p.f32(index);
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "validated range, at most 60 s"
+    )]
+    let us = if s.is_finite() && s > 0.0 {
+        (s * 1e6) as i64
+    } else {
+        0
+    };
+    Duration::from_micros(us)
+}
+
+/// A parameter in degrees as radians.
+#[must_use]
+pub fn radians(p: &Params, index: usize) -> f32 {
+    p.f32(index).to_radians()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_default_is_valid_and_names_fit_mavlink() {
+        let p = Params::new(&DEFS);
+        for (i, d) in DEFS.iter().enumerate() {
+            assert!(d.name.len() <= 16 && d.name.is_ascii(), "{}", d.name);
+            let mut q = p;
+            assert_eq!(
+                q.set(&core_types::ParamId::from_name(d.name), d.default, false),
+                Ok(i),
+                "{}",
+                d.name
+            );
+        }
+    }
+
+    #[test]
+    fn names_are_unique() {
+        for (i, a) in DEFS.iter().enumerate() {
+            assert!(DEFS[i + 1..].iter().all(|b| b.name != a.name), "{}", a.name);
+        }
+    }
+
+    #[test]
+    fn unit_helpers_convert() {
+        let p = Params::new(&DEFS);
+        assert_eq!(seconds(&p, FS_HOLD_T), Duration::from_millis(5000));
+        assert!((radians(&p, STAB_TILT_MAX) - core::f32::consts::FRAC_PI_6).abs() < 1e-6);
+    }
+}

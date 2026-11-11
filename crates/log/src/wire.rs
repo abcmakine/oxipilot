@@ -35,6 +35,8 @@ pub enum DecodeError {
     TrailingBytes,
     /// Başlık sihirli baytları veya şema sürümü uyuşmuyor.
     BadHeader,
+    /// A logged parameter is not in this build's table or fails validation.
+    BadParam,
 }
 
 /// Sabit arabelleğe yazan, panik etmeyen yazıcı. Arabellek yetmezse
@@ -356,6 +358,31 @@ wire_struct!(ComplianceConfig {
     traffic_required,
 });
 wire_struct!(ParamUpdate { t, id, value });
+
+/// The parameter table as `(name, value)` pairs, so a log stays readable when
+/// the table order changes; unknown or invalid entries fail decoding.
+impl Wire for core_autopilot::params::Params {
+    fn put(&self, w: &mut Writer<'_>) {
+        u16::try_from(self.len()).unwrap_or(u16::MAX).put(w);
+        for (i, d) in self.defs().iter().enumerate() {
+            ParamId::from_name(d.name).put(w);
+            self.get(i).unwrap_or(d.default).put(w);
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let mut p = Self::new(&core_autopilot::params::DEFS);
+        let n = u16::get(r)?;
+        if usize::from(n) > p.len() {
+            return Err(DecodeError::TooMany);
+        }
+        for _ in 0..n {
+            let id = ParamId::get(r)?;
+            let v = ParamValue::get(r)?;
+            p.set(&id, v, false).map_err(|_| DecodeError::BadParam)?;
+        }
+        Ok(p)
+    }
+}
 wire_struct!(DofSpec {
     translational,
     rotational,

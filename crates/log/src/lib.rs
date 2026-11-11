@@ -42,7 +42,7 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log şeması sürümü. Kodlamada geriye uyumsuz her değişiklikte artırılır.
-pub const SCHEMA_VERSION: u16 = 5;
+pub const SCHEMA_VERSION: u16 = 6;
 
 /// Başlık kaydının ilk dört baytı.
 pub const MAGIC: [u8; 4] = *b"OXIL";
@@ -87,6 +87,8 @@ pub struct LogHeader {
     pub vehicle: Vehicle,
     /// Compliance module configuration (geofence, Remote ID policy).
     pub compliance: ComplianceConfig,
+    /// Parameter values at start-up.
+    pub params: core_autopilot::params::Params,
 }
 
 impl LogHeader {
@@ -105,6 +107,7 @@ impl LogHeader {
             rng_seed: Wire::get(&mut r)?,
             vehicle: Wire::get(&mut r)?,
             compliance: Wire::get(&mut r)?,
+            params: Wire::get(&mut r)?,
         };
         r.finish()?;
         Ok(h)
@@ -124,6 +127,7 @@ pub fn write_header(h: &LogHeader, out: &mut [u8]) -> Result<usize, EncodeError>
         h.rng_seed.put(w);
         h.vehicle.put(w);
         h.compliance.put(w);
+        h.params.put(w);
     })
 }
 

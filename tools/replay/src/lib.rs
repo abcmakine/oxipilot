@@ -98,6 +98,7 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
         rng_seed: header.rng_seed,
         vehicle: header.vehicle,
         compliance: header.compliance,
+        params: header.params,
     });
 
     let mut rep = Report {
