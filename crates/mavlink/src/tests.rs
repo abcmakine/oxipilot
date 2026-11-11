@@ -117,6 +117,64 @@ fn crc_extra_sabitleri_tanimlardan_hesaplanir() {
         ("uint8_t", "param_type", 0),
     ];
     assert_eq!(crc_extra("PARAM_SET", &ps), ParamSet::CRC_EXTRA);
+    // Extensions (mission_type, ...) are not part of CRC_EXTRA.
+    let tgt = [
+        ("uint8_t", "target_system", 0),
+        ("uint8_t", "target_component", 0),
+    ];
+    assert_eq!(
+        crc_extra("MISSION_CURRENT", &[("uint16_t", "seq", 0)]),
+        MissionCurrent::CRC_EXTRA
+    );
+    assert_eq!(
+        crc_extra("MISSION_REQUEST_LIST", &tgt),
+        MissionRequestList::CRC_EXTRA
+    );
+    assert_eq!(
+        crc_extra("MISSION_CLEAR_ALL", &tgt),
+        MissionClearAll::CRC_EXTRA
+    );
+    let mc = [
+        ("uint16_t", "count", 0),
+        ("uint8_t", "target_system", 0),
+        ("uint8_t", "target_component", 0),
+    ];
+    assert_eq!(crc_extra("MISSION_COUNT", &mc), MissionCount::CRC_EXTRA);
+    let ma = [
+        ("uint8_t", "target_system", 0),
+        ("uint8_t", "target_component", 0),
+        ("uint8_t", "type", 0),
+    ];
+    assert_eq!(crc_extra("MISSION_ACK", &ma), MissionAck::CRC_EXTRA);
+    let mr = [
+        ("uint16_t", "seq", 0),
+        ("uint8_t", "target_system", 0),
+        ("uint8_t", "target_component", 0),
+    ];
+    assert_eq!(
+        crc_extra("MISSION_REQUEST_INT", &mr),
+        MissionRequestInt::CRC_EXTRA
+    );
+    let mi = [
+        ("float", "param1", 0),
+        ("float", "param2", 0),
+        ("float", "param3", 0),
+        ("float", "param4", 0),
+        ("int32_t", "x", 0),
+        ("int32_t", "y", 0),
+        ("float", "z", 0),
+        ("uint16_t", "seq", 0),
+        ("uint16_t", "command", 0),
+        ("uint8_t", "target_system", 0),
+        ("uint8_t", "target_component", 0),
+        ("uint8_t", "frame", 0),
+        ("uint8_t", "current", 0),
+        ("uint8_t", "autocontinue", 0),
+    ];
+    assert_eq!(
+        crc_extra("MISSION_ITEM_INT", &mi),
+        MissionItemInt::CRC_EXTRA
+    );
 }
 
 #[test]

@@ -337,6 +337,10 @@ pub enum EventName {
     RcRestored,
     RemoteIdFailed,
     GeofenceRestored,
+    MissionAccepted,
+    MissionRejected,
+    MissionItemStarted,
+    MissionFinished,
 }
 
 impl EventName {
@@ -359,6 +363,10 @@ impl EventName {
             Event::RcRestored => Self::RcRestored,
             Event::RemoteIdFailed => Self::RemoteIdFailed,
             Event::GeofenceRestored => Self::GeofenceRestored,
+            Event::MissionAccepted { .. } => Self::MissionAccepted,
+            Event::MissionRejected { .. } => Self::MissionRejected,
+            Event::MissionItemStarted { .. } => Self::MissionItemStarted,
+            Event::MissionFinished => Self::MissionFinished,
         }
     }
 }

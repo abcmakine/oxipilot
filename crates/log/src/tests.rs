@@ -97,6 +97,17 @@ fn dolu_adim() -> LoggedStep {
             value: ParamValue::F32(0.15),
         }],
         remote_id: Some(core_types::RemoteIdReport { healthy: true }),
+        mission: Some(alloc::vec![
+            core_types::MissionItem::Takeoff { alt_m: 10.0 },
+            core_types::MissionItem::Waypoint {
+                lat_1e7: 410_000_000,
+                lon_1e7: 290_000_000,
+                alt_m: 15.0,
+                hold_s: 2.0,
+                accept_radius_m: 1.5,
+            },
+            core_types::MissionItem::ReturnToLaunch,
+        ]),
     }
 }
 

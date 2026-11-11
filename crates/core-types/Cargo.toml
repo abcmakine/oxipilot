@@ -16,6 +16,7 @@ workspace = true
 # Opsiyoneldir ve varsayılan olarak KAPALIDIR: host araçları (log çözücü,
 # senaryo okuyucu, replay) için açılır, Tier 0 firmware'ine girmez.
 serde = { workspace = true, optional = true }
+libm.workspace = true
 
 [features]
 default = []

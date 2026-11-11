@@ -30,6 +30,7 @@ use crate::actuator::ActuatorSet;
 use crate::command::StampedCommand;
 use crate::compliance::{ComplianceVerdict, RemoteIdReport};
 use crate::event::EventQueue;
+use crate::mission::MissionItem;
 use crate::mode::{ControlMode, FlightMode};
 use crate::param::ParamUpdate;
 use crate::rc::RcInput;
@@ -69,6 +70,9 @@ pub struct Inputs<'a> {
     /// this step", not a failure; the compliance module decides on a
     /// timeout.
     pub remote_id: Option<RemoteIdReport>,
+    /// A new mission replacing the stored one (`Some(&[])` clears it);
+    /// `None` = no upload this step.
+    pub mission: Option<&'a [MissionItem]>,
 }
 
 impl<'a> Inputs<'a> {
@@ -86,6 +90,7 @@ impl<'a> Inputs<'a> {
             commands: &[],
             params: &[],
             remote_id: None,
+            mission: None,
         }
     }
 

@@ -42,7 +42,7 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log şeması sürümü. Kodlamada geriye uyumsuz her değişiklikte artırılır.
-pub const SCHEMA_VERSION: u16 = 6;
+pub const SCHEMA_VERSION: u16 = 7;
 
 /// Başlık kaydının ilk dört baytı.
 pub const MAGIC: [u8; 4] = *b"OXIL";
@@ -147,6 +147,7 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         input.range.len(),
         input.commands.len(),
         input.params.len(),
+        input.mission.map_or(0, <[_]>::len),
     ];
     if lens.iter().any(|&n| u16::try_from(n).is_err()) {
         return Err(EncodeError::TooLarge);
@@ -163,6 +164,13 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         put_slice(w, input.commands);
         put_slice(w, input.params);
         input.remote_id.put(w);
+        match input.mission {
+            None => 0u8.put(w),
+            Some(items) => {
+                1u8.put(w);
+                put_slice(w, items);
+            }
+        }
     })
 }
 
@@ -321,8 +329,8 @@ mod owned {
     use super::{DecodeError, Inputs, Reader, Timestamp, Wire};
     use alloc::vec::Vec;
     use core_types::{
-        AirspeedSample, BaroSample, GnssFix, ImuSample, MagSample, ParamUpdate, RangeSample,
-        RcInput, RemoteIdReport, StampedCommand,
+        AirspeedSample, BaroSample, GnssFix, ImuSample, MagSample, MissionItem, ParamUpdate,
+        RangeSample, RcInput, RemoteIdReport, StampedCommand,
     };
 
     /// Çözülmüş adım kaydı: `Inputs`'un sahiplenilmiş karşılığı.
@@ -350,6 +358,8 @@ mod owned {
         pub params: Vec<ParamUpdate>,
         /// Remote ID transmitter report.
         pub remote_id: Option<RemoteIdReport>,
+        /// Mission upload (`Some(vec![])` clears).
+        pub mission: Option<Vec<MissionItem>>,
     }
 
     impl LoggedStep {
@@ -372,6 +382,11 @@ mod owned {
                 commands: get_vec(&mut r)?,
                 params: get_vec(&mut r)?,
                 remote_id: Wire::get(&mut r)?,
+                mission: match u8::get(&mut r)? {
+                    0 => None,
+                    1 => Some(get_vec(&mut r)?),
+                    t => return Err(DecodeError::BadTag(t)),
+                },
             };
             r.finish()?;
             Ok(s)
@@ -391,6 +406,7 @@ mod owned {
                 commands: &self.commands,
                 params: &self.params,
                 remote_id: self.remote_id,
+                mission: self.mission.as_deref(),
             }
         }
     }

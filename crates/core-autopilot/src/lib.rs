@@ -62,12 +62,14 @@ use core_control::{
 use core_estimator::{Estimator, EstimatorConfig};
 use core_math::QuatExt;
 use core_math::ext::wrap_pi;
+use core_mission::Mission;
 use core_types::{
     ActuatorSet, Command, CommandSource, ComplianceConfig, ControlMode, DofSpec, Duration, Event,
     EventQueue, FenceAction, FlightMode, Inputs, MAX_COMMANDS_PER_STEP, MAX_PARAM_UPDATES_PER_STEP,
     Outputs, RcInput, RejectReason, SaturationFlags, SensorKind, StampedCommand, Timestamp, Vec3,
     Wrench,
 };
+use core_types::{MissionError, MissionItem};
 use core_vehicle::{MotorModel, QuadXParams, Vehicle};
 use params::Params;
 
@@ -224,6 +226,13 @@ pub struct Autopilot {
     compliance: Compliance,
     /// Active parameter values.
     params: Params,
+    /// Stored mission and the item being flown.
+    mission: Mission,
+    mis_index: usize,
+    /// When the current waypoint was reached (hold timer).
+    mis_reached: Option<Timestamp>,
+    /// The last item is done; the vehicle holds where it is.
+    mis_done: bool,
     /// This step's compliance decision and transitions.
     fence_step: StepResult,
     /// Where the vehicle is relative to home (compliance input).
@@ -275,6 +284,10 @@ impl Autopilot {
             rtl_alt_m: 0.0,
             compliance: Compliance::new(config.compliance),
             params: config.params,
+            mission: Mission::new(),
+            mis_index: 0,
+            mis_reached: None,
+            mis_done: false,
             fence_step: StepResult::default(),
             fence_input: FenceInput::default(),
             fence_forced: false,
@@ -382,8 +395,11 @@ impl Autopilot {
             self.rc_t = Some(t);
         }
 
-        // 5. Parameters, then commands.
+        // 5. Parameters, mission upload, then commands.
         self.apply_params(t, input, &mut out.events);
+        if let Some(items) = input.mission {
+            self.upload_mission(t, items, &mut out.events);
+        }
         self.handle_commands(t, input, false, &mut out.events);
 
         // 6. Failsafe geçişleri.
@@ -407,7 +423,7 @@ impl Autopilot {
         if !rc_ok && !self.rc_lost {
             self.rc_lost = true;
             events.push(t, Event::RcLost);
-            if is_operator_mode(self.mode) {
+            if is_operator_mode(self.mode) || self.mode == FlightMode::Mission {
                 // PX4: önce Hold (RC'nin dönmesi beklenir), sonra eylem.
                 self.enter_failsafe(t, true, events);
             }
@@ -437,7 +453,8 @@ impl Autopilot {
         }
         if self.att_was_valid
             && !att_ok
-            && (is_operator_mode(self.mode) || self.mode == FlightMode::ReturnToLaunch)
+            && (is_operator_mode(self.mode)
+                || matches!(self.mode, FlightMode::ReturnToLaunch | FlightMode::Mission))
         {
             // Yönelim gitti: beklemeden alçalma.
             self.enter_failsafe(t, false, events);
@@ -449,7 +466,9 @@ impl Autopilot {
             self.home_ne = Some([st.pos_ned_m.x, st.pos_ned_m.y]);
             self.home_alt_m = st.altitude_m();
         }
-        if self.mode == FlightMode::ReturnToLaunch && !flags.supports_position_control() {
+        if matches!(self.mode, FlightMode::ReturnToLaunch | FlightMode::Mission)
+            && !flags.supports_position_control()
+        {
             // Dönüşte konum gitti: olduğu yerde alçalma (beklemeden).
             self.enter_failsafe(t, false, events);
         }
@@ -683,6 +702,39 @@ impl Autopilot {
                         .att_ctrl
                         .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
                     let v_sp = if descending {
+                        -self.params.f32(params::FS_DESCENT_VEL)
+                    } else {
+                        let v = ALT_P * (self.alt_sp - st.altitude_m());
+                        let v = if v.is_finite() {
+                            v.clamp(-ALT_HOLD_MAX_MPS, self.params.f32(params::RTL_CLIMB_VEL))
+                        } else {
+                            0.0
+                        };
+                        self.compliance.limit_climb(&self.fence_input, v)
+                    };
+                    let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
+                    let collective = tilt_compensate(mass * (GRAVITY_MPS2 + a), st.att);
+                    (collective, tq, ControlMode::PositionControl)
+                }
+            }
+            FlightMode::Mission => {
+                let item = self.current_item();
+                let landing = matches!(item, Some(MissionItem::Land));
+                let taking_off = matches!(item, Some(MissionItem::Takeoff { .. }));
+                self.update_landed(t, climb, taking_off, landing);
+                if self.landed {
+                    self.hold_idle(st.gyro_rps, torque_est, st.att);
+                    let after = params::seconds(&self.params, params::DISARM_IDLE_T)
+                        .min(Duration::from_millis(1000));
+                    self.update_idle_disarm(t, true, after, &mut out.events);
+                    (0.0, Vec3::ZERO, ControlMode::PositionControl)
+                } else {
+                    self.advance_mission(t, &st, &mut out.events);
+                    let sp = self.position_attitude_setpoint(&st, dt, false);
+                    let tq = self
+                        .att_ctrl
+                        .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
+                    let v_sp = if landing {
                         -self.params.f32(params::FS_DESCENT_VEL)
                     } else {
                         let v = ALT_P * (self.alt_sp - st.altitude_m());
@@ -973,6 +1025,160 @@ impl Autopilot {
         }
     }
 
+    /// Replaces the stored mission (atomic); not while it is being flown.
+    fn upload_mission(&mut self, t: Timestamp, items: &[MissionItem], events: &mut EventQueue) {
+        let result = if self.mode == FlightMode::Mission {
+            Err(MissionError::Busy)
+        } else {
+            self.mission.replace(items)
+        };
+        match result {
+            Ok(()) => {
+                self.mis_index = 0;
+                self.mis_done = false;
+                events.push(
+                    t,
+                    Event::MissionAccepted {
+                        count: u16::try_from(items.len()).unwrap_or(u16::MAX),
+                    },
+                );
+            }
+            Err(reason) => events.push(t, Event::MissionRejected { reason }),
+        }
+    }
+
+    /// Stored mission (ground station download, tests).
+    #[must_use]
+    pub const fn mission(&self) -> &Mission {
+        &self.mission
+    }
+
+    /// Index of the item being flown.
+    #[must_use]
+    pub const fn mission_index(&self) -> usize {
+        self.mis_index
+    }
+
+    fn current_item(&self) -> Option<MissionItem> {
+        if self.mis_done {
+            None
+        } else {
+            self.mission.get(self.mis_index)
+        }
+    }
+
+    /// Enters Mission at item `from` if everything an autonomous flight
+    /// needs is there.
+    fn start_mission(&mut self, t: Timestamp, from: usize, events: &mut EventQueue) {
+        let reject = |events: &mut EventQueue, reason| {
+            events.push(t, Event::CommandRejected { reason });
+        };
+        let first = self.mission.get(from);
+        if !self.attitude_ok(t) {
+            reject(events, RejectReason::EstimatorNotReady);
+        } else if !self.mode.allows_armed() {
+            reject(events, RejectReason::NotArmed);
+        } else if self.mode == FlightMode::Mission {
+            reject(events, RejectReason::AlreadyInState);
+        } else if first.is_none() {
+            reject(events, RejectReason::OutOfRange);
+        } else if !self.can_return(t) {
+            reject(events, RejectReason::MissingSensorForMode);
+        } else if self.fence_forced || !self.fence_step.verdict.geofence.allows_autonomous() {
+            reject(events, RejectReason::ComplianceDenied);
+        } else if self.landed && !matches!(first, Some(MissionItem::Takeoff { .. })) {
+            // PX4: a mission started on the ground must begin with a take-off.
+            reject(events, RejectReason::OutOfRange);
+        } else {
+            self.vel_ctrl.reset();
+            self.landing_since = None;
+            self.idle_since = None;
+            self.set_mode(t, FlightMode::Mission, events);
+            self.begin_item(t, from, events);
+        }
+    }
+
+    /// Sets the targets of item `i`.
+    fn begin_item(&mut self, t: Timestamp, i: usize, events: &mut EventQueue) {
+        self.mis_index = i;
+        self.mis_reached = None;
+        self.mis_done = false;
+        events.push(
+            t,
+            Event::MissionItemStarted {
+                index: u16::try_from(i).unwrap_or(u16::MAX),
+            },
+        );
+        let st = self.estimator.state(t);
+        match self.mission.get(i) {
+            Some(MissionItem::Takeoff { alt_m }) => {
+                self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
+                self.alt_sp = self.home_alt_m + alt_m;
+            }
+            Some(MissionItem::Waypoint {
+                lat_1e7,
+                lon_1e7,
+                alt_m,
+                ..
+            }) => match core_mission::local_target(&st, self.home_alt_m, lat_1e7, lon_1e7, alt_m) {
+                Some(p) => {
+                    self.pos_sp_ne = [p.x, p.y];
+                    self.alt_sp = -p.z;
+                }
+                None => self.enter_failsafe(t, false, events),
+            },
+            Some(MissionItem::Land) => {
+                self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
+            }
+            Some(MissionItem::ReturnToLaunch) => self.enter_return(t, events),
+            None => {}
+        }
+        if let Some(c) = self.compliance.ceiling_m() {
+            self.alt_sp = self.alt_sp.min(self.home_alt_m + c);
+        }
+    }
+
+    /// Moves to the next item when the current one is done.
+    fn advance_mission(&mut self, t: Timestamp, st: &core_types::State, events: &mut EventQueue) {
+        let done = match self.current_item() {
+            Some(MissionItem::Takeoff { .. }) => st.altitude_m() >= self.alt_sp - 0.5,
+            Some(MissionItem::Waypoint {
+                hold_s,
+                accept_radius_m,
+                ..
+            }) => {
+                let dn = st.pos_ned_m.x - self.pos_sp_ne[0];
+                let de = st.pos_ned_m.y - self.pos_sp_ne[1];
+                let there = libm::sqrtf(dn * dn + de * de)
+                    < core_mission::accept_radius(accept_radius_m)
+                    && (st.altitude_m() - self.alt_sp).abs() < 1.0;
+                if there && self.mis_reached.is_none() {
+                    self.mis_reached = Some(t);
+                }
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "validated hold, at most an hour"
+                )]
+                let hold = Duration::from_micros((hold_s * 1e6) as i64);
+                self.mis_reached
+                    .is_some_and(|r| t.duration_since(r) >= hold)
+            }
+            // Land ends on the ground (disarm); nothing to advance.
+            _ => false,
+        };
+        if !done {
+            return;
+        }
+        let next = self.mis_index + 1;
+        if next < self.mission.len() {
+            self.begin_item(t, next, events);
+        } else {
+            self.mis_done = true;
+            events.push(t, Event::MissionFinished);
+        }
+    }
+
     /// Active parameter values (ground station readback, tests).
     #[must_use]
     pub const fn params(&self) -> &Params {
@@ -1136,11 +1342,31 @@ impl Autopilot {
                     self.enter_return(t, events);
                 }
             }
-            Command::SetMode(_)
-            | Command::Takeoff { .. }
-            | Command::Land
-            | Command::MissionStart { .. }
-            | Command::MissionPause => {
+            Command::MissionStart { from_item } => {
+                self.start_mission(t, usize::from(from_item), events);
+            }
+            Command::SetMode(FlightMode::Mission) => {
+                // PX4: switching to Mission resumes at the current item.
+                let from = if self.mis_index < self.mission.len() {
+                    self.mis_index
+                } else {
+                    0
+                };
+                self.start_mission(t, from, events);
+            }
+            Command::MissionPause => {
+                if self.mode != FlightMode::Mission {
+                    reject(events, RejectReason::AlreadyInState);
+                } else if !self.rc_ok(t) {
+                    reject(events, RejectReason::RcMissing);
+                } else {
+                    let st = self.estimator.state(t);
+                    self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
+                    self.alt_sp = st.altitude_m();
+                    self.set_mode(t, FlightMode::PositionHold, events);
+                }
+            }
+            Command::SetMode(_) | Command::Takeoff { .. } | Command::Land => {
                 let reason = if self.attitude_ok(t) {
                     RejectReason::ModeUnsupportedForVehicle
                 } else {

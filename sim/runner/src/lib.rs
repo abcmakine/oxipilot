@@ -26,8 +26,8 @@ use std::io::{self, Write};
 use core_autopilot::{Autopilot, Config};
 use core_types::{
     BaroSample, Command, CommandSource, ComplianceConfig, GnssFix, GnssFixType, ImuSample, Inputs,
-    MagSample, Outputs, ParamId, ParamUpdate, ParamValue, RcInput, RemoteIdReport, SensorId,
-    Severity, StampedCommand, Timestamp, Vec3,
+    MagSample, MissionItem, Outputs, ParamId, ParamUpdate, ParamValue, RcInput, RemoteIdReport,
+    SensorId, Severity, StampedCommand, Timestamp, Vec3,
 };
 use sim_physics::{BodyState, Environment, V3};
 use sim_sensors::{BaroReading, GeoOrigin, GnssReading, ImuReading, MagReading, SensorSuite};
@@ -143,6 +143,7 @@ pub struct Sim {
     rc_next_us: u64,
     pending: Vec<StampedCommand>,
     pending_params: Vec<ParamUpdate>,
+    pending_mission: Option<Vec<MissionItem>>,
 }
 
 /// RC çerçeve periyodu (50 Hz, SBUS/CRSF'nin alt sınırı).
@@ -204,6 +205,7 @@ impl Sim {
             rc_next_us: 0,
             pending: Vec::new(),
             pending_params: Vec::new(),
+            pending_mission: None,
             cfg,
         }
     }
@@ -310,6 +312,11 @@ impl Sim {
         });
     }
 
+    /// Uploads a mission at the next step (ground station MISSION_*).
+    pub fn upload_mission(&mut self, items: Vec<MissionItem>) {
+        self.pending_mission = Some(items);
+    }
+
     /// Queues a parameter change for the next step (ground station
     /// `PARAM_SET`).
     pub fn set_param(&mut self, id: ParamId, value: ParamValue) {
@@ -389,6 +396,7 @@ impl Sim {
         };
         let commands = core::mem::take(&mut self.pending);
         let params = core::mem::take(&mut self.pending_params);
+        let mission = self.pending_mission.take();
         let inputs = Inputs {
             imu: imu_a.as_ref().map_or(&[], |a| a),
             baro: baro_a.as_ref().map_or(&[], |a| a),
@@ -398,6 +406,7 @@ impl Sim {
             commands: &commands,
             params: &params,
             remote_id: self.remote_id,
+            mission: mission.as_deref(),
             ..Inputs::empty()
         };
 
@@ -553,3 +562,5 @@ mod tests_compliance;
 mod tests_estimator;
 #[cfg(test)]
 mod tests_flight;
+#[cfg(test)]
+mod tests_mission;

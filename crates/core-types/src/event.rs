@@ -98,6 +98,23 @@ pub enum Event {
     RemoteIdFailed,
     /// The vehicle is back inside the geofence after a breach.
     GeofenceRestored,
+    /// An uploaded mission was stored.
+    MissionAccepted {
+        /// Number of items.
+        count: u16,
+    },
+    /// An uploaded mission was refused; the stored one is unchanged.
+    MissionRejected {
+        /// Why.
+        reason: crate::mission::MissionError,
+    },
+    /// The mission advanced to item `index` (MAVLink MISSION_CURRENT).
+    MissionItemStarted {
+        /// Item index.
+        index: u16,
+    },
+    /// The last mission item was completed; the vehicle holds position.
+    MissionFinished,
     /// RC bağlantısı kesildi.
     RcLost,
     /// RC bağlantısı geri geldi.
@@ -109,13 +126,19 @@ impl Event {
     #[must_use]
     pub fn severity(&self) -> Severity {
         match self {
-            Self::ModeChanged { .. } | Self::RcRestored | Self::GeofenceRestored => Severity::Info,
+            Self::ModeChanged { .. }
+            | Self::RcRestored
+            | Self::GeofenceRestored
+            | Self::MissionAccepted { .. }
+            | Self::MissionItemStarted { .. }
+            | Self::MissionFinished => Severity::Info,
             Self::ArmRejected { .. }
             | Self::CommandRejected { .. }
             | Self::SensorRejected { .. }
             | Self::ParamRejected { .. }
             | Self::ActuatorSaturated
-            | Self::HeadingReset => Severity::Warning,
+            | Self::HeadingReset
+            | Self::MissionRejected { .. } => Severity::Warning,
             Self::SensorTimeout { .. }
             | Self::GeofenceBreach { .. }
             | Self::EstimatorDiverged

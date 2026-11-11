@@ -16,9 +16,10 @@ use core_types::{
     ActuatorSet, AirspeedSample, BaroSample, Command, CommandSource, ComplianceConfig,
     ComplianceVerdict, ControlMode, DofSpec, Domain, Duration, Event, EventQueue, FenceAction,
     FlightMode, GeofenceConfig, GeofenceVerdict, GnssFix, GnssFixType, ImuSample, LinkQuality,
-    MAX_EVENTS_PER_STEP, MagSample, Outputs, ParamId, ParamUpdate, ParamValue, Quat, RangeSample,
-    RcInput, RejectReason, RemoteIdReport, RemoteIdStatus, SaturationFlags, SensorId, SensorKind,
-    StampedCommand, State, StateFlags, Timestamp, TrafficServiceStatus, Vec3, Wrench,
+    MAX_EVENTS_PER_STEP, MagSample, MissionError, MissionItem, Outputs, ParamId, ParamUpdate,
+    ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdReport, RemoteIdStatus,
+    SaturationFlags, SensorId, SensorKind, StampedCommand, State, StateFlags, Timestamp,
+    TrafficServiceStatus, Vec3, Wrench,
 };
 use core_vehicle::{QuadXParams, Vehicle};
 
@@ -340,6 +341,73 @@ wire_struct!(RcInput {
 });
 wire_struct!(StampedCommand { t, source, command });
 wire_struct!(RemoteIdReport { healthy });
+
+impl Wire for MissionItem {
+    fn put(&self, w: &mut Writer<'_>) {
+        match *self {
+            Self::Takeoff { alt_m } => {
+                0u8.put(w);
+                alt_m.put(w);
+            }
+            Self::Waypoint {
+                lat_1e7,
+                lon_1e7,
+                alt_m,
+                hold_s,
+                accept_radius_m,
+            } => {
+                1u8.put(w);
+                lat_1e7.put(w);
+                lon_1e7.put(w);
+                alt_m.put(w);
+                hold_s.put(w);
+                accept_radius_m.put(w);
+            }
+            Self::Land => 2u8.put(w),
+            Self::ReturnToLaunch => 3u8.put(w),
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(match u8::get(r)? {
+            0 => Self::Takeoff {
+                alt_m: Wire::get(r)?,
+            },
+            1 => Self::Waypoint {
+                lat_1e7: Wire::get(r)?,
+                lon_1e7: Wire::get(r)?,
+                alt_m: Wire::get(r)?,
+                hold_s: Wire::get(r)?,
+                accept_radius_m: Wire::get(r)?,
+            },
+            2 => Self::Land,
+            3 => Self::ReturnToLaunch,
+            t => return Err(DecodeError::BadTag(t)),
+        })
+    }
+}
+
+impl Wire for MissionError {
+    fn put(&self, w: &mut Writer<'_>) {
+        match *self {
+            Self::TooManyItems => 0u8.put(w),
+            Self::InvalidItem { index } => {
+                1u8.put(w);
+                index.put(w);
+            }
+            Self::Busy => 2u8.put(w),
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(match u8::get(r)? {
+            0 => Self::TooManyItems,
+            1 => Self::InvalidItem {
+                index: Wire::get(r)?,
+            },
+            2 => Self::Busy,
+            t => return Err(DecodeError::BadTag(t)),
+        })
+    }
+}
 wire_enum!(FenceAction {
     Warn = 0,
     Return = 1,
@@ -686,6 +754,19 @@ impl Wire for Event {
             Self::HeadingReset => 13u8.put(w),
             Self::RemoteIdFailed => 14u8.put(w),
             Self::GeofenceRestored => 15u8.put(w),
+            Self::MissionAccepted { count } => {
+                16u8.put(w);
+                count.put(w);
+            }
+            Self::MissionRejected { reason } => {
+                17u8.put(w);
+                reason.put(w);
+            }
+            Self::MissionItemStarted { index } => {
+                18u8.put(w);
+                index.put(w);
+            }
+            Self::MissionFinished => 19u8.put(w),
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -725,6 +806,16 @@ impl Wire for Event {
             13 => Self::HeadingReset,
             14 => Self::RemoteIdFailed,
             15 => Self::GeofenceRestored,
+            16 => Self::MissionAccepted {
+                count: Wire::get(r)?,
+            },
+            17 => Self::MissionRejected {
+                reason: Wire::get(r)?,
+            },
+            18 => Self::MissionItemStarted {
+                index: Wire::get(r)?,
+            },
+            19 => Self::MissionFinished,
             t => return Err(DecodeError::BadTag(t)),
         })
     }

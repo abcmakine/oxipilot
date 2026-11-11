@@ -162,6 +162,13 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         ParamRequestList::ID => Some(ParamRequestList::CRC_EXTRA),
         ParamValue::ID => Some(ParamValue::CRC_EXTRA),
         ParamSet::ID => Some(ParamSet::CRC_EXTRA),
+        MissionCurrent::ID => Some(MissionCurrent::CRC_EXTRA),
+        MissionRequestList::ID => Some(MissionRequestList::CRC_EXTRA),
+        MissionCount::ID => Some(MissionCount::CRC_EXTRA),
+        MissionClearAll::ID => Some(MissionClearAll::CRC_EXTRA),
+        MissionAck::ID => Some(MissionAck::CRC_EXTRA),
+        MissionRequestInt::ID => Some(MissionRequestInt::CRC_EXTRA),
+        MissionItemInt::ID => Some(MissionItemInt::CRC_EXTRA),
         _ => None,
     }
 }
@@ -593,6 +600,142 @@ msg!(
     }
 );
 
+msg!(
+    /// MISSION_CURRENT (#42): item being flown (extensions omitted).
+    MissionCurrent, id = 42, crc = 28, len = 2, {
+        /// Sequence number.
+        seq: u16,
+    }
+);
+
+msg!(
+    /// MISSION_REQUEST_LIST (#43): ground station asks for the mission.
+    MissionRequestList, id = 43, crc = 132, len = 3, {
+        /// Target system.
+        target_system: u8,
+        /// Target component.
+        target_component: u8,
+        /// `MAV_MISSION_TYPE` (extension; 0 = mission).
+        mission_type: u8,
+    }
+);
+
+msg!(
+    /// MISSION_COUNT (#44): number of items (start of upload or download).
+    MissionCount, id = 44, crc = 221, len = 5, {
+        /// Number of items.
+        count: u16,
+        /// Target system.
+        target_system: u8,
+        /// Target component.
+        target_component: u8,
+        /// `MAV_MISSION_TYPE` (extension).
+        mission_type: u8,
+    }
+);
+
+msg!(
+    /// MISSION_CLEAR_ALL (#45).
+    MissionClearAll, id = 45, crc = 232, len = 3, {
+        /// Target system.
+        target_system: u8,
+        /// Target component.
+        target_component: u8,
+        /// `MAV_MISSION_TYPE` (extension).
+        mission_type: u8,
+    }
+);
+
+msg!(
+    /// MISSION_ACK (#47): end of a transfer, with `MAV_MISSION_RESULT`.
+    MissionAck, id = 47, crc = 153, len = 4, {
+        /// Target system.
+        target_system: u8,
+        /// Target component.
+        target_component: u8,
+        /// `MAV_MISSION_RESULT` ([`mission_result`]).
+        result: u8,
+        /// `MAV_MISSION_TYPE` (extension).
+        mission_type: u8,
+    }
+);
+
+msg!(
+    /// MISSION_REQUEST_INT (#51): request item `seq`.
+    MissionRequestInt, id = 51, crc = 196, len = 5, {
+        /// Sequence number.
+        seq: u16,
+        /// Target system.
+        target_system: u8,
+        /// Target component.
+        target_component: u8,
+        /// `MAV_MISSION_TYPE` (extension).
+        mission_type: u8,
+    }
+);
+
+msg!(
+    /// MISSION_ITEM_INT (#73): one item, positions as 1e-7 degree integers.
+    MissionItemInt, id = 73, crc = 38, len = 38, {
+        /// Command parameter 1 (waypoint: hold time, s).
+        param1: f32,
+        /// Command parameter 2 (waypoint: acceptance radius, m).
+        param2: f32,
+        /// Command parameter 3.
+        param3: f32,
+        /// Command parameter 4 (yaw).
+        param4: f32,
+        /// Latitude, 1e-7 degree.
+        x: i32,
+        /// Longitude, 1e-7 degree.
+        y: i32,
+        /// Altitude, m (frame dependent).
+        z: f32,
+        /// Sequence number.
+        seq: u16,
+        /// `MAV_CMD`.
+        command: u16,
+        /// Target system.
+        target_system: u8,
+        /// Target component.
+        target_component: u8,
+        /// `MAV_FRAME`.
+        frame: u8,
+        /// Current item flag.
+        current: u8,
+        /// Continue automatically.
+        autocontinue: u8,
+        /// `MAV_MISSION_TYPE` (extension).
+        mission_type: u8,
+    }
+);
+
+/// `MAV_MISSION_RESULT` values.
+pub mod mission_result {
+    /// Accepted.
+    pub const ACCEPTED: u8 = 0;
+    /// Generic error.
+    pub const ERROR: u8 = 1;
+    /// Frame not supported.
+    pub const UNSUPPORTED_FRAME: u8 = 2;
+    /// Command not supported.
+    pub const UNSUPPORTED: u8 = 3;
+    /// Too many items.
+    pub const NO_SPACE: u8 = 4;
+    /// An item is invalid.
+    pub const INVALID: u8 = 5;
+    /// Not accepted now (e.g. mission is being flown).
+    pub const DENIED: u8 = 14;
+}
+
+/// `MAV_FRAME` values used for mission items.
+pub mod frame {
+    /// Global, altitude relative to home (float lat/lon variant).
+    pub const GLOBAL_RELATIVE_ALT: u8 = 3;
+    /// Global, altitude relative to home, integer lat/lon.
+    pub const GLOBAL_RELATIVE_ALT_INT: u8 = 6;
+}
+
 /// `MAV_PARAM_TYPE` values used by Oxipilot. Integers are sent C-cast into
 /// the float field (the value, not its bits).
 pub mod param_type {
@@ -612,6 +755,10 @@ pub mod cmd {
     pub const NAV_TAKEOFF: u16 = 22;
     /// DO_SET_MODE (param1 base_mode, param2 custom_mode).
     pub const DO_SET_MODE: u16 = 176;
+    /// `MAV_CMD_NAV_WAYPOINT`.
+    pub const NAV_WAYPOINT: u16 = 16;
+    /// `MAV_CMD_MISSION_START` (param1: first item).
+    pub const MISSION_START: u16 = 300;
     /// COMPONENT_ARM_DISARM (param1: 1 arm, 0 disarm).
     pub const COMPONENT_ARM_DISARM: u16 = 400;
 }

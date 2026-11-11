@@ -12,6 +12,13 @@
 //! now in effect, so a refused change reads back the old value (MAVLink
 //! parameter protocol).
 //!
+//! Missions: upload (`MISSION_COUNT` -> `MISSION_REQUEST_INT` per item ->
+//! `MISSION_ITEM_INT`) is collected here and handed to the core as one
+//! list; `MISSION_ACK` follows the core's accept/reject event. Download
+//! (`MISSION_REQUEST_LIST`), `MISSION_CLEAR_ALL`, `MAV_CMD_MISSION_START`
+//! and `MISSION_CURRENT` on every item change. Sequence 0 is the first item
+//! (PX4 convention, no home item).
+//!
 //! `MANUAL_CONTROL` 0.5 s gelmezse RC çerçeveleri kesilir: çekirdek bunu RC
 //! kaybı olarak görür ve failsafe zinciri işler (PX4'te manuel kontrol kaybı
 //! da RC kaybıdır).
@@ -25,11 +32,15 @@ use std::time::{Duration as StdDuration, Instant};
 
 use core_autopilot::params::Params;
 use core_math::QuatExt;
-use core_types::{Command, Event, FlightMode, Outputs, ParamId, ParamValue as Value};
+use core_types::{
+    Command, Event, FlightMode, MissionError, MissionItem, Outputs, ParamId, ParamValue as Value,
+};
 use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Endpoint, Frame, GlobalPositionInt, Heartbeat,
-    MAX_FRAME_LEN, ManualControl, Message, Name16, ParamRequestList, ParamRequestRead, ParamSet,
-    ParamValue, Parser, SetMode, cmd, custom_mode, encode, mode_flag, param_type, result, state,
+    MAX_FRAME_LEN, ManualControl, Message, MissionAck, MissionClearAll, MissionCount,
+    MissionCurrent, MissionItemInt, MissionRequestInt, MissionRequestList, Name16,
+    ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode, cmd, custom_mode,
+    encode, frame, mission_result, mode_flag, param_type, result, state,
 };
 
 use crate::{Sim, StepRecord};
@@ -86,6 +97,10 @@ pub struct MavlinkBridge {
     pending: Vec<u16>,
     /// Parameters changed this step; their value is sent after the step.
     param_replies: Vec<usize>,
+    /// Mission upload in progress: expected count and items so far.
+    upload: Option<(u16, Vec<MissionItem>)>,
+    /// A mission was handed to the core; answer with its event.
+    upload_pending: bool,
     /// Gönderilmeye hazır çerçeveler.
     outbox: Vec<Vec<u8>>,
 }
@@ -108,6 +123,8 @@ impl MavlinkBridge {
             last_manual_us: None,
             pending: Vec::new(),
             param_replies: Vec::new(),
+            upload: None,
+            upload_pending: false,
             outbox: Vec::new(),
         }
     }
@@ -136,6 +153,14 @@ impl MavlinkBridge {
                 #[allow(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
+                    reason = "item index in param1"
+                )]
+                cmd::MISSION_START => Some(Command::MissionStart {
+                    from_item: c.param1.max(0.0) as u16,
+                }),
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
                     reason = "custom_mode param2'de küçük tamsayı"
                 )]
                 cmd::DO_SET_MODE => custom_to_mode(c.param2 as u32).map(Command::SetMode),
@@ -158,6 +183,30 @@ impl MavlinkBridge {
         } else if let Some(m) = f.parse::<ManualControl>() {
             sim.set_rc(Some(manual_to_rc(&m)));
             self.last_manual_us = Some(t_us);
+        } else if let Some(c) = f.parse::<MissionCount>() {
+            if c.count == 0 {
+                sim.upload_mission(Vec::new());
+                self.upload_pending = true;
+            } else {
+                self.upload = Some((c.count, Vec::new()));
+                self.push(&request(0));
+            }
+        } else if let Some(m) = f.parse::<MissionItemInt>() {
+            self.on_item(&m, sim);
+        } else if f.parse::<MissionClearAll>().is_some() {
+            sim.upload_mission(Vec::new());
+            self.upload_pending = true;
+        } else if f.parse::<MissionRequestList>().is_some() {
+            let n = sim.autopilot().mission().len();
+            self.push(&MissionCount {
+                count: u16::try_from(n).unwrap_or(u16::MAX),
+                target_system: 255,
+                ..MissionCount::default()
+            });
+        } else if let Some(r) = f.parse::<MissionRequestInt>() {
+            if let Some(item) = sim.autopilot().mission().get(usize::from(r.seq)) {
+                self.push(&to_mavlink(r.seq, item));
+            }
         } else if f.parse::<ParamRequestList>().is_some() {
             let p = *sim.autopilot().params();
             for i in 0..p.len() {
@@ -184,6 +233,37 @@ impl MavlinkBridge {
         }
     }
 
+    /// One uploaded item: store it and request the next, or hand the whole
+    /// list to the core.
+    fn on_item(&mut self, m: &MissionItemInt, sim: &mut Sim) {
+        let Some((count, items)) = &mut self.upload else {
+            return;
+        };
+        if usize::from(m.seq) != items.len() {
+            // Out of order: ask again for the one we need.
+            let next = u16::try_from(items.len()).unwrap_or(u16::MAX);
+            self.push(&request(next));
+            return;
+        }
+        match from_mavlink(m) {
+            Ok(item) => items.push(item),
+            Err(code) => {
+                self.upload = None;
+                self.push(&ack(code));
+                return;
+            }
+        }
+        if items.len() == usize::from(*count) {
+            let list = core::mem::take(items);
+            self.upload = None;
+            sim.upload_mission(list);
+            self.upload_pending = true;
+        } else {
+            let next = u16::try_from(items.len()).unwrap_or(u16::MAX);
+            self.push(&request(next));
+        }
+    }
+
     fn push_param(&mut self, p: &Params, i: usize) {
         if let Some(m) = param_value(p, i) {
             self.push(&m);
@@ -205,6 +285,24 @@ impl MavlinkBridge {
             };
             for command in core::mem::take(&mut self.pending) {
                 self.push(&CommandAck { command, result: r });
+            }
+        }
+        for (_, e) in o.events.iter() {
+            match e {
+                Event::MissionAccepted { .. } if self.upload_pending => {
+                    self.upload_pending = false;
+                    self.push(&ack(mission_result::ACCEPTED));
+                }
+                Event::MissionRejected { reason } if self.upload_pending => {
+                    self.upload_pending = false;
+                    self.push(&ack(match reason {
+                        MissionError::TooManyItems => mission_result::NO_SPACE,
+                        MissionError::InvalidItem { .. } => mission_result::INVALID,
+                        MissionError::Busy => mission_result::DENIED,
+                    }));
+                }
+                Event::MissionItemStarted { index } => self.push(&MissionCurrent { seq: index }),
+                _ => {}
             }
         }
         if !self.param_replies.is_empty() {
@@ -232,6 +330,89 @@ impl MavlinkBridge {
             self.next_pos_us = t + 100_000;
             self.push(&global_position(o, t));
         }
+    }
+}
+
+fn request(seq: u16) -> MissionRequestInt {
+    MissionRequestInt {
+        seq,
+        target_system: 255,
+        ..MissionRequestInt::default()
+    }
+}
+
+fn ack(result: u8) -> MissionAck {
+    MissionAck {
+        target_system: 255,
+        result,
+        ..MissionAck::default()
+    }
+}
+
+fn relative_frame(f: u8) -> bool {
+    matches!(
+        f,
+        frame::GLOBAL_RELATIVE_ALT | frame::GLOBAL_RELATIVE_ALT_INT
+    )
+}
+
+/// MAVLink item -> core item; `Err(MAV_MISSION_RESULT)` if unsupported.
+pub fn from_mavlink(m: &MissionItemInt) -> Result<MissionItem, u8> {
+    match m.command {
+        cmd::NAV_WAYPOINT if relative_frame(m.frame) => Ok(MissionItem::Waypoint {
+            lat_1e7: m.x,
+            lon_1e7: m.y,
+            alt_m: m.z,
+            hold_s: m.param1,
+            accept_radius_m: m.param2,
+        }),
+        cmd::NAV_TAKEOFF if relative_frame(m.frame) => Ok(MissionItem::Takeoff { alt_m: m.z }),
+        cmd::NAV_WAYPOINT | cmd::NAV_TAKEOFF => Err(mission_result::UNSUPPORTED_FRAME),
+        cmd::NAV_LAND => Ok(MissionItem::Land),
+        cmd::NAV_RETURN_TO_LAUNCH => Ok(MissionItem::ReturnToLaunch),
+        _ => Err(mission_result::UNSUPPORTED),
+    }
+}
+
+/// Core item -> MAVLink item `seq` (download).
+#[must_use]
+pub fn to_mavlink(seq: u16, item: MissionItem) -> MissionItemInt {
+    let base = MissionItemInt {
+        seq,
+        target_system: 255,
+        frame: frame::GLOBAL_RELATIVE_ALT_INT,
+        autocontinue: 1,
+        ..MissionItemInt::default()
+    };
+    match item {
+        MissionItem::Waypoint {
+            lat_1e7,
+            lon_1e7,
+            alt_m,
+            hold_s,
+            accept_radius_m,
+        } => MissionItemInt {
+            command: cmd::NAV_WAYPOINT,
+            x: lat_1e7,
+            y: lon_1e7,
+            z: alt_m,
+            param1: hold_s,
+            param2: accept_radius_m,
+            ..base
+        },
+        MissionItem::Takeoff { alt_m } => MissionItemInt {
+            command: cmd::NAV_TAKEOFF,
+            z: alt_m,
+            ..base
+        },
+        MissionItem::Land => MissionItemInt {
+            command: cmd::NAV_LAND,
+            ..base
+        },
+        MissionItem::ReturnToLaunch => MissionItemInt {
+            command: cmd::NAV_RETURN_TO_LAUNCH,
+            ..base
+        },
     }
 }
 
