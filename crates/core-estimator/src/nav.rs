@@ -162,3 +162,92 @@ pub fn process_noise(nav: &Nav, q_gyro: f32, q_accel: f32, q_bg: f32, q_ba: f32,
     }
     q
 }
+
+/// The non-identity 3x3 blocks of `Φ = I + A` as `(row block, column block,
+/// block)`, the same entries as [`transition`].
+///
+/// The covariance prediction is the most expensive part of a control step
+/// (measured on an STM32F405); Φ has only 7 non-zero 3x3 blocks besides the
+/// identity, so [`propagate_cov`] multiplies those instead of two dense
+/// 15x15 matrices.
+#[must_use]
+pub fn transition_blocks(nav: &Nav, g_ned: Vec3, dt: f32) -> [(usize, usize, Mat3); 7] {
+    let r = nav.q.to_mat3();
+    let gx = Mat3::skew(g_ned);
+    [
+        (IR, IBG, r.scale(-dt)),
+        (IV, IR, gx.scale(dt)),
+        (IV, IBG, (Mat3::skew(nav.v) * r).scale(-dt)),
+        (IV, IBA, r.scale(-dt)),
+        (IP, IR, gx.scale(0.5 * dt * dt)),
+        (IP, IV, Mat3::IDENTITY.scale(dt)),
+        (IP, IBG, (Mat3::skew(nav.p) * r).scale(-dt)),
+    ]
+}
+
+/// `Φ·P·Φᵀ` for `Φ = I + A` with `A` given as 3x3 blocks:
+/// `M = P + A·P`, then `M·Φᵀ = M + M·Aᵀ` (identical result, without the
+/// multiplications by zero). Not symmetrised.
+#[must_use]
+pub fn propagate_cov(p: &Cov, blocks: &[(usize, usize, Mat3)]) -> Cov {
+    let mut m = *p;
+    for &(rb, cb, ref b) in blocks {
+        for (i, brow) in b.m.iter().enumerate() {
+            for (k, &a) in brow.iter().enumerate() {
+                if a == 0.0 {
+                    continue;
+                }
+                let src = p.m[cb + k];
+                for (d, s) in m.m[rb + i].iter_mut().zip(src.iter()) {
+                    *d += a * s;
+                }
+            }
+        }
+    }
+    let mut out = m;
+    for &(rb, cb, ref b) in blocks {
+        for (i, brow) in b.m.iter().enumerate() {
+            for (k, &a) in brow.iter().enumerate() {
+                if a == 0.0 {
+                    continue;
+                }
+                for (orow, mrow) in out.m.iter_mut().zip(m.m.iter()) {
+                    orow[rb + i] += a * mrow[cb + k];
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Adds the discrete process noise of [`process_noise`] to `p` in place
+/// (no 15x15 temporary, no full-matrix addition).
+pub fn add_process_noise(
+    p: &mut Cov,
+    nav: &Nav,
+    q_gyro: f32,
+    q_accel: f32,
+    q_bg: f32,
+    q_ba: f32,
+    dt: f32,
+) {
+    let r = nav.q.to_mat3();
+    let blocks = [r, Mat3::skew(nav.v) * r, Mat3::skew(nav.p) * r];
+    let s = q_gyro * dt;
+    // (G·Gᵀ)_{ab} for the 9 rows of G = [R; v^R; p^R].
+    for (bi, gi) in blocks.iter().enumerate() {
+        for (bj, gj) in blocks.iter().enumerate() {
+            let gg = gi.mul_transpose(gj);
+            for i in 0..3 {
+                for j in 0..3 {
+                    p.m[3 * bi + i][3 * bj + j] += s * gg.m[i][j];
+                }
+            }
+        }
+    }
+    for i in 0..3 {
+        p.m[IV + i][IV + i] += q_accel * dt;
+        p.m[IBG + i][IBG + i] += q_bg * dt;
+        p.m[IBA + i][IBA + i] += q_ba * dt;
+    }
+}

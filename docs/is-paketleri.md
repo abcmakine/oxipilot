@@ -849,9 +849,19 @@ sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
   | Build | typical | worst | overruns |
   |---|---|---|---|
   | all `opt-level = "z"` | 2031 us | 3115 us | many |
-  | control crates `opt-level = 3` | 632 us | 869 us | 0 |
+  | control crates `opt-level = 3` | 632 us | 869 us (1025 after ~1 h) | 0 at first |
+  | + block-sparse covariance prediction | 403 us | 789 us | 0 |
 
-  The control path now fits the 1 ms period with ~13 % margin at worst.
+  Host profiling (sim-runner `timing` test) showed `Φ·P·Φᵀ` taking about
+  two thirds of a step: two dense 15x15 products although Φ has only 7
+  non-zero 3x3 blocks besides the identity. `nav::propagate_cov` multiplies
+  those blocks (`M = P + A·P`, `M + M·Aᵀ`) and `nav::add_process_noise`
+  adds Q in place; both are tested equal to the dense forms. The worst
+  case (about twice the typical step) likely comes from the 100 ms pseudo
+  updates with numeric Jacobians; next candidate.
+
+  The control path now fits the 1 ms period with ~20 % margin at worst
+  and ~60 % typical.
   Margin will shrink with baro/GNSS/mag updates; next: profile the
   estimator update and consider a lower estimator rate or fewer numeric
   Jacobians before adding sensors.

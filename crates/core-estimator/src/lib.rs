@@ -471,18 +471,23 @@ impl Estimator {
         #[allow(clippy::cast_precision_loss, reason = "dt_us ≤ max_imu_gap_us")]
         let dt = dt_us as f32 * 1e-6;
         let g = Vec3::new(0.0, 0.0, self.cfg.gravity_mps2);
-        let phi = nav::transition(&self.nav, g, dt);
+        // Φ and Q are linearised at the state before this step.
+        let prior = self.nav;
+        let phi = nav::transition_blocks(&prior, g, dt);
+        self.nav = nav::propagate(&prior, s.gyro_rps, s.accel_mps2, g, dt);
+        // Block-sparse Φ·P·Φᵀ + Q: the same result as the dense product,
+        // a third of the work (it dominated the step on the F405).
+        self.cov = nav::propagate_cov(&self.cov, &phi);
         let c = &self.cfg;
-        let q = nav::process_noise(
-            &self.nav,
+        nav::add_process_noise(
+            &mut self.cov,
+            &prior,
             c.gyro_noise_density * c.gyro_noise_density,
             c.accel_noise_density * c.accel_noise_density,
             c.gyro_bias_walk * c.gyro_bias_walk,
             c.accel_bias_walk * c.accel_bias_walk,
             dt,
         );
-        self.nav = nav::propagate(&self.nav, s.gyro_rps, s.accel_mps2, g, dt);
-        self.cov = phi.mul_mat(&self.cov).mul_transpose(&phi) + q;
         self.cov.symmetrize();
     }
 
