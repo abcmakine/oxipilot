@@ -52,7 +52,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F14b | Mission upload (MISSION_*) + Mission mode | **done** (SITL) | `core-mission` (atomic, validated store of up to 64 items: Takeoff, Waypoint, Land, Return); Mission mode in the core (PX4 rules: take-off first on the ground, RC loss -> failsafe, position loss -> land, hold at the end); shared global->local projection (`core_types::geo`); log schema v7; MAVLink upload/download/clear, MISSION_START, MISSION_CURRENT; 4 unit, 4 SITL, 3 bridge tests |
 | B1 | Bench: real GEPRC F405 board (Betaflight) feeding the host core over MSP | **in progress** | Board identified (STM32F405, ICM-42688-P, DPS310, 16 MB flash, MAX7456); Betaflight config backed up to `Desktop/betaflight-yedek`; `boards/geprc-f405-hd.toml` passes boardlint; `tools/msp-bench` runs the estimator on the board's sensors over MSP (~46 Hz; Betaflight 2025 sends raw counts: 2048 per g, 16.4 per deg/s). Hand tilt: roll and pitch agree with Betaflight within 0.5 deg at rest (28.1 vs 28.0, 30.5 vs 30.5); logs replay bit-exact. Open: on-board probe of each pin, then F15 |
 | F15a | Board image (ADR-0008 runtime board definition) | **done** | `oxi_board::image`: the host turns a linted board TOML into a CRC-checked binary image carrying every pin's alternate function and each motor's timer, channel and DMA slot from the boardlint solver; `no_std` decoder for the firmware; `boardlint --image-dir` writes one per board (CI builds them every PR). GEPRC image 173 B |
-| F15b | Firmware on Embassy: boot reads the board image, IMU + 1 kHz loop + USB MAVLink, motors off | **built, not flashed** | platform-embassy: register-level GPIO/SPI from image pins+AF, image in flash sector 11, reboot-to-DFU; firmware: clocks from image crystal (hse_mhz), IMU from manifest + WHO_AM_I, TIM6 1 kHz step(), USB CDC MAVLink (heartbeat, attitude, STATUSTEXT boot status, reboot to bootloader); flash 80.6 KB, RAM 10.4 KB. Open: DFU tool on the PC, first flash, baro I2C, parameter storage |
+| F15b | Firmware on Embassy: boot reads the board image, IMU + 1 kHz loop + USB MAVLink, motors off | **done, flashed on GEPRC F405** | Boots from the board image (8 MHz crystal confirmed by USB working), ICM-42688-P created from the manifest and WHO_AM_I-checked, TIM6 1 kHz `step()` without async, USB CDC MAVLink (heartbeat, attitude 25 Hz, STATUSTEXT boot status + loop timing), reboot-to-DFU over MAVLink works. Measured step: 632 us typical, 869 us worst, 0 overruns (control crates at opt-level 3). Open: baro I2C, parameter storage |
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
@@ -74,6 +74,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F13 | 43928 B | 1136 B | + compliance module (geofence, Remote ID); drivers not linked yet |
 | F14a | 48708 B | 1136 B | + parameter table (names and descriptions are in flash), parameter checks |
 | F14b | 50988 B | 1136 B | + mission store and Mission mode |
+| F15b | 101204 B | 10352 B | real firmware: Embassy, USB, platform layer, drivers; control crates at opt-level 3 for speed (the earlier rows measured the core alone at "z") |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -831,6 +832,34 @@ sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
   committed `crates/firmware/Cargo.lock` give the same reproducibility.
 - **Order:** F15b motors stay off (first flash is sensors and telemetry
   only); DShot output is F15c after a props-off bench check.
+
+## F15b notes — first flash and WCET
+
+- **First flash (2026-11-12, GEPRC GEP-F405-HD v1):** dfu-util 0.11 outside
+  the repository, WinUSB on the STM32 bootloader (installed by the owner
+  with Zadig). Board image to `0x080E0000`, firmware to `0x08000000`.
+- **Bug found on hardware:** the control interrupt ran `step()` inside a
+  global critical section, blocking USB for the whole step; Windows saw
+  the CDC port vanish. Fixed: the control state is owned by the TIM6
+  handler alone (handed over once before the timer starts), no critical
+  section; TIM6 priority above USB (ADR-0002).
+- **WCET (plan Faz 1 open question 1), measured with the DWT cycle
+  counter, board at rest, IMU only:**
+
+  | Build | typical | worst | overruns |
+  |---|---|---|---|
+  | all `opt-level = "z"` | 2031 us | 3115 us | many |
+  | control crates `opt-level = 3` | 632 us | 869 us | 0 |
+
+  The control path now fits the 1 ms period with ~13 % margin at worst.
+  Margin will shrink with baro/GNSS/mag updates; next: profile the
+  estimator update and consider a lower estimator rate or fewer numeric
+  Jacobians before adding sensors.
+- **Overrun guard:** a step that outlasts its period drops the missed
+  period and leaves the next one empty, so I/O always runs and the
+  overrun count reaches the ground station.
+- **Reboot to DFU** over MAVLink (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`,
+  param1 3) works: later flashes need no BOOT button.
 
 ## Bana kapalı, proje sahibine ait paketler
 

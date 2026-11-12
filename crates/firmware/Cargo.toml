@@ -43,3 +43,17 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 overflow-checks = true
+
+# The control path (estimator, control, allocation) is built for speed:
+# measured on the GEPRC F405 a step took ~2 ms at opt-level "z", over the
+# 1 ms period. Everything else stays size-optimised.
+[profile.release.package.core-estimator]
+opt-level = 3
+[profile.release.package.core-control]
+opt-level = 3
+[profile.release.package.core-allocation]
+opt-level = 3
+[profile.release.package.core-math]
+opt-level = 3
+[profile.release.package.core-autopilot]
+opt-level = 3

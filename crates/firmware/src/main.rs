@@ -16,14 +16,14 @@
 #![no_std]
 #![no_main]
 
-use core::cell::RefCell;
+use core::cell::UnsafeCell;
+use core::fmt::Write as _;
 use core::panic::PanicInfo;
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use core_autopilot::{Autopilot, Config};
 use core_math::QuatExt;
 use core_types::{ImuSample, Inputs, Outputs, SensorId, Timestamp};
-use critical_section::Mutex;
 use embassy_executor::Spawner;
 use embassy_stm32::pac::interrupt;
 use embassy_stm32::rcc::{
@@ -74,7 +74,23 @@ struct Ctrl {
     t0_us: u64,
 }
 
-static CTRL: Mutex<RefCell<Option<Ctrl>>> = Mutex::new(RefCell::new(None));
+/// The control state. Written once by `main` before the loop timer is
+/// enabled; from then on only the TIM6 handler touches it. That handler
+/// cannot re-enter itself, so no critical section is needed around
+/// `step()` - which would block USB and every other interrupt for the
+/// whole step (seen on the first flash: USB starved).
+struct IsrCell(UnsafeCell<Option<Ctrl>>);
+// SAFETY: see the type's documentation - a single owner at a time.
+unsafe impl Sync for IsrCell {}
+static CTRL: IsrCell = IsrCell(UnsafeCell::new(None));
+
+/// Control loop timing (DWT cycle counter), microseconds.
+static LOOP_LAST_US: AtomicU32 = AtomicU32::new(0);
+static LOOP_MAX_US: AtomicU32 = AtomicU32::new(0);
+/// Periods missed because a step outlasted 1 ms.
+static OVERRUNS: AtomicU32 = AtomicU32::new(0);
+/// After an overrun the next period is left empty so I/O still runs.
+static SKIP_NEXT: AtomicBool = AtomicBool::new(false);
 static OUTPUTS: Topic<Outputs, 2> = Topic::new();
 /// Boot status code, reported as STATUSTEXT ([`boot_text`]).
 static BOOT: AtomicU8 = AtomicU8::new(BOOT_OK);
@@ -165,10 +181,15 @@ fn start_loop_timer() {
     t.arr().write(|w| w.set_arr(999)); // 1 kHz
     t.dier().modify(|w| w.set_uie(true));
     t.cr1().modify(|w| w.set_cen(true));
-    // SAFETY: the handler only touches state behind critical sections.
+    // SAFETY: core peripherals are configured once here, before the
+    // handler can run. The control loop gets the highest priority
+    // (ADR-0002); USB is lowered below it so it can never delay a step.
     unsafe {
-        let mut nvic = cortex_m::Peripherals::steal().NVIC;
-        nvic.set_priority(pac::Interrupt::TIM6_DAC, 0x10);
+        let mut cp = cortex_m::Peripherals::steal();
+        cp.DCB.enable_trace();
+        cp.DWT.enable_cycle_counter();
+        cp.NVIC.set_priority(pac::Interrupt::TIM6_DAC, 0x10);
+        cp.NVIC.set_priority(pac::Interrupt::OTG_FS, 0x60);
         cortex_m::peripheral::NVIC::unmask(pac::Interrupt::TIM6_DAC);
     }
 }
@@ -176,9 +197,14 @@ fn start_loop_timer() {
 #[interrupt]
 fn TIM6_DAC() {
     pac::TIM6.sr().modify(|w| w.set_uif(false));
+    if SKIP_NEXT.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let start = cortex_m::peripheral::DWT::cycle_count();
     let now_us = embassy_time::Instant::now().as_micros();
-    critical_section::with(|cs| {
-        let mut slot = CTRL.borrow(cs).borrow_mut();
+    // SAFETY: only this handler uses CTRL once the timer runs (IsrCell).
+    let slot = unsafe { &mut *CTRL.0.get() };
+    {
         let Some(c) = slot.as_mut() else { return };
         let t = Timestamp::from_micros(now_us.saturating_sub(c.t0_us));
         let mut sample: Option<ImuSample> = None;
@@ -201,7 +227,18 @@ fn TIM6_DAC() {
             ..Inputs::empty()
         };
         OUTPUTS.publish(c.ap.step(t, &inputs));
-    });
+    }
+    let us = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(start) / 168;
+    LOOP_LAST_US.store(us, Ordering::Relaxed);
+    LOOP_MAX_US.fetch_max(us, Ordering::Relaxed);
+    if pac::TIM6.sr().read().uif() {
+        // The next period already elapsed during this step: drop it and
+        // leave the one after empty, so USB and telemetry keep running
+        // and the overrun is visible on the ground station.
+        pac::TIM6.sr().modify(|w| w.set_uif(false));
+        let _ = OVERRUNS.fetch_add(1, Ordering::Relaxed);
+        SKIP_NEXT.store(true, Ordering::Relaxed);
+    }
 }
 
 #[embassy_executor::main]
@@ -235,7 +272,8 @@ async fn main(spawner: Spawner) {
         rotation,
         t0_us: embassy_time::Instant::now().as_micros(),
     };
-    critical_section::with(|cs| CTRL.borrow(cs).replace(Some(ctrl)));
+    // SAFETY: the timer (the only other user) is not running yet.
+    unsafe { *CTRL.0.get() = Some(ctrl) };
     start_loop_timer();
 
     // USB CDC (MCU-fixed pins PA12/PA11, not board-specific).
@@ -312,7 +350,8 @@ async fn mavlink_link(
             if tick % 25 == 0 {
                 let hb = heartbeat();
                 add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
-                let st = status();
+                // Alternate the boot status and the loop timing.
+                let st = if tick % 50 == 0 { status() } else { timing() };
                 add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
             }
             tick = tick.wrapping_add(1);
@@ -414,6 +453,40 @@ fn status() -> StatusText {
             severity::CRITICAL
         },
         text: Text50::from_text(boot_text(code)),
+    }
+}
+
+/// Fixed-buffer text for STATUSTEXT without allocation.
+struct TextBuf {
+    b: [u8; 50],
+    n: usize,
+}
+
+impl core::fmt::Write for TextBuf {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        for &c in s.as_bytes() {
+            if self.n < 50 {
+                self.b[self.n] = c;
+                self.n += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn timing() -> StatusText {
+    let mut t = TextBuf { b: [0; 50], n: 0 };
+    let _ = write!(
+        t,
+        "loop us last {} max {} overruns {} imu err {}",
+        LOOP_LAST_US.load(Ordering::Relaxed),
+        LOOP_MAX_US.load(Ordering::Relaxed),
+        OVERRUNS.load(Ordering::Relaxed),
+        IMU_ERRORS.load(Ordering::Relaxed),
+    );
+    StatusText {
+        severity: severity::INFO,
+        text: Text50(t.b),
     }
 }
 
