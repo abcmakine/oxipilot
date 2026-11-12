@@ -609,3 +609,43 @@ fn in_place_process_noise_equals_the_dense_q() {
         }
     }
 }
+
+// ------------------------------------------------ rate split (ADR-0012)
+
+/// Same accelerating, turning flight with the covariance predicted every
+/// sample and every fourth: the decimated filter tracks as well and its
+/// covariance stays within a few percent of the per-sample one.
+#[test]
+fn covariance_every_fourth_sample_matches_every_sample() {
+    let run = |k: u8| {
+        let mut sc = Senaryo::new(
+            Quat::IDENTITY,
+            Vec3::new(0.003, 0.0, -0.002),
+            Vec3::ZERO,
+            true,
+        );
+        let mut est = Estimator::new(EstimatorConfig {
+            cov_every_n_imu: k,
+            ..EstimatorConfig::default()
+        });
+        sc.run(&mut est, 5000);
+        for _ in 0..10_000 {
+            let _ = sc.step(
+                &mut est,
+                Vec3::new(0.1, -0.05, 0.2),
+                Vec3::new(1.0, 0.3, 0.0),
+            );
+        }
+        (est, sc)
+    };
+    let (one, _) = run(1);
+    let (four, sc) = run(4);
+    assert!((four.nav.v - sc.truth.v).max_abs() < 0.3);
+    assert!(yon_hatasi(&four, &sc.truth) < 0.03);
+    let (d1, d4) = (one.covariance().diagonal(), four.covariance().diagonal());
+    for i in 0..N {
+        let rel = (d4[i] - d1[i]).abs() / d1[i].max(1e-12);
+        assert!(rel < 0.05, "state {i}: {} vs {}", d4[i], d1[i]);
+    }
+    assert!(four.covariance().cholesky().is_some());
+}

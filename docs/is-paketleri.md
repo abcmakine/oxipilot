@@ -75,6 +75,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F14a | 48708 B | 1136 B | + parameter table (names and descriptions are in flash), parameter checks |
 | F14b | 50988 B | 1136 B | + mission store and Mission mode |
 | F15b | 101204 B | 10352 B | real firmware: Embassy, USB, platform layer, drivers; control crates at opt-level 3 for speed (the earlier rows measured the core alone at "z") |
+| F15e | 100996 B | 10436 B | estimator rate split (ADR-0012) |
 | F15d | 99812 B | 10364 B | + IWDG watchdog and reset cause (after the block-sparse covariance, which shrank the step) |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
@@ -891,9 +892,10 @@ than the others' estimator-only replay). Order before the first flight:
    `Sim::hang_core` injects a stall, the autopilot restarts disarmed with
    motors stopped and refuses to arm. Open: in-air restart policy (ArduPilot
    resumes armed after an in-flight watchdog reset) is a later decision.
-2. **Estimator rate split (ADR-0012, proposed)** - state propagation and
-   INDI at 1 kHz, covariance prediction and fusion at 200-250 Hz on
-   accumulated IMU (PX4 EKF2 ~100 Hz, ArduPilot F405 main loop 400 Hz).
+2. **Estimator rate split - done (F15e, ADR-0012 accepted).** State and
+   control at 1 kHz, covariance every 4th sample, brought up to date before
+   any fusion. F405: typical step 405 -> 181 us, worst case still ~790 us
+   (pseudo-measurement fusion; see the ADR).
 3. **Bench profile** - the regulated config requires Remote ID, so the
    board can never arm on the bench; an explicit, logged bench profile
    (board image or parameter), never a silent bypass.

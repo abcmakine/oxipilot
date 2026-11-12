@@ -17,9 +17,9 @@ use core_types::{
     ComplianceVerdict, ControlMode, DofSpec, Domain, Duration, Event, EventQueue, FenceAction,
     FlightMode, GeofenceConfig, GeofenceVerdict, GnssFix, GnssFixType, ImuSample, LinkQuality,
     MAX_EVENTS_PER_STEP, MagSample, MissionError, MissionItem, Outputs, ParamId, ParamUpdate,
-    ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdReport, ResetCause, RemoteIdStatus,
-    SaturationFlags, SensorId, SensorKind, StampedCommand, State, StateFlags, Timestamp,
-    TrafficServiceStatus, Vec3, Wrench,
+    ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdReport, RemoteIdStatus,
+    ResetCause, SaturationFlags, SensorId, SensorKind, StampedCommand, State, StateFlags,
+    Timestamp, TrafficServiceStatus, Vec3, Wrench,
 };
 use core_vehicle::{QuadXParams, Vehicle};
 

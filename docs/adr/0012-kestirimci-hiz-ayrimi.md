@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0012: Estimator rate split - fast state, slower covariance and fusion
 
-**Status:** Proposed (2026-11-12)
+**Status:** Accepted (2026-11-13), implemented in F15e
 
 ## Context
 The InEKF propagates its 15x15 covariance on every IMU sample (1 kHz). On
@@ -17,18 +17,28 @@ main loop on F405 runs at 400 Hz. Fast rate control uses the gyro directly.
 1. **1 kHz (every IMU sample):** nominal state propagation (`nav::propagate`)
    and the control chain (attitude P, INDI, allocation) - cheap and needed
    for rate control.
-2. **Every k samples (k = 4 or 5, i.e. 200-250 Hz):** covariance prediction
-   with the transition over the accumulated interval, process noise for
-   that interval, and measurement fusion (baro, GNSS, mag, pseudo).
-3. `k` is a start-up configuration value (logged in the header), so replay
-   stays bit-exact.
+2. **Every k samples (`EstimatorConfig::cov_every_n_imu`, k = 4, 250 Hz):**
+   covariance prediction with the transition over the accumulated interval,
+   linearised at the state at its start (the right-invariant transition
+   depends on the state, not on the IMU readings), and process noise for
+   that interval.
+3. **Fusion is not delayed:** before any measurement (mag, baro, GNSS,
+   pseudo) or a gyro-saturation inflation the pending covariance interval
+   is predicted first, so a fusion always sees an up-to-date covariance.
+4. `k` is a constant of the build's estimator configuration, so replay
+   with the same build stays bit-exact.
 
 ## Consequences
-- Roughly halves the step's typical cost and its worst case; leaves room for
-  sensors on Tier 0.
-- Covariance is first-order accurate over the longer interval; tests must
-  show the SITL flights and the Jacobian checks unchanged within tolerance.
-- Fusion latency up to k ms; acceptable for baro/GNSS (tens of ms delayed).
+Measured on the GEPRC F405 (IMU only, 1 kHz): typical step 405 -> 181 us;
+steps with a covariance prediction stay ~408 us; the worst case is
+unchanged at ~790 us. Host: estimator update 4.9 -> 1.3 us.
+- The typical budget is freed for sensors; the **worst case is set by the
+  100 ms pseudo-measurement fusion** (numeric Jacobians) plus a covariance
+  prediction, not by the prediction alone. Next lever: analytic rows for
+  the pseudo updates, or spreading them off prediction steps.
+- Covariance diagonal within 5 % of the per-sample filter after a 10 s
+  accelerating turn (test `covariance_every_fourth_sample_matches_every_sample`);
+  all SITL flights unchanged.
 
 ## Alternatives
 - Keep 1 kHz everywhere and optimise further: margins stay thin.

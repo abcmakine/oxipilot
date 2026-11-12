@@ -164,6 +164,10 @@ pub struct EstimatorConfig {
     pub gyro_range_rps: f32,
     /// Doymuş her jiroskop örneğinde yönelim varyansına eklenen, rad (1σ).
     pub gyro_saturation_att_sd_rad: f32,
+    /// Covariance prediction every this many IMU samples (ADR-0012); the
+    /// state itself is propagated on every sample. 1 = every sample. The
+    /// covariance is always brought up to date before a fusion.
+    pub cov_every_n_imu: u8,
 }
 
 impl EstimatorConfig {
@@ -195,6 +199,7 @@ impl EstimatorConfig {
             mag_reset_after_us: 5_000_000,
             gyro_range_rps: 35.0,
             gyro_saturation_att_sd_rad: 0.3,
+            cov_every_n_imu: 4,
         }
     }
 }
@@ -283,6 +288,11 @@ pub struct Estimator {
     acc_n: u32,
     /// Manyetometrenin kesintisiz reddedildiği ilk an.
     mag_reject_since: Option<Timestamp>,
+    /// State at the start of the covariance interval not yet predicted.
+    cov_from: Nav,
+    /// Length of that interval, s, and its IMU sample count.
+    cov_dt: f32,
+    cov_n: u8,
 }
 
 impl Estimator {
@@ -313,6 +323,9 @@ impl Estimator {
             acc_xy_sum: [0.0; 2],
             acc_n: 0,
             mag_reject_since: None,
+            cov_from: Nav::ZERO,
+            cov_dt: 0.0,
+            cov_n: 0,
         }
     }
 
@@ -365,6 +378,9 @@ impl Estimator {
             }
             self.try_finish_init();
             return rep;
+        }
+        if mag.is_some() || baro.is_some() || !input.gnss.is_empty() {
+            self.flush_cov();
         }
         if let Some(m) = mag {
             rep.heading_reset |= self.fuse_mag(t, m);
@@ -471,17 +487,36 @@ impl Estimator {
         #[allow(clippy::cast_precision_loss, reason = "dt_us ≤ max_imu_gap_us")]
         let dt = dt_us as f32 * 1e-6;
         let g = Vec3::new(0.0, 0.0, self.cfg.gravity_mps2);
-        // Φ and Q are linearised at the state before this step.
-        let prior = self.nav;
-        let phi = nav::transition_blocks(&prior, g, dt);
-        self.nav = nav::propagate(&prior, s.gyro_rps, s.accel_mps2, g, dt);
+        if self.cov_n == 0 {
+            self.cov_from = self.nav;
+        }
+        self.nav = nav::propagate(&self.nav, s.gyro_rps, s.accel_mps2, g, dt);
+        self.cov_dt += dt;
+        self.cov_n = self.cov_n.saturating_add(1);
+        if self.cov_n >= self.cfg.cov_every_n_imu {
+            self.flush_cov();
+        }
+    }
+
+    /// Covariance prediction over the samples since the last one (ADR-0012):
+    /// Φ and Q over the whole interval, linearised at the state at its start.
+    /// The right-invariant Φ depends on the state, not on the IMU readings,
+    /// so one first-order step stands for the interval.
+    fn flush_cov(&mut self) {
+        if self.cov_n == 0 {
+            return;
+        }
+        let g = Vec3::new(0.0, 0.0, self.cfg.gravity_mps2);
+        let dt = self.cov_dt;
+        let from = self.cov_from;
+        let phi = nav::transition_blocks(&from, g, dt);
         // Block-sparse Φ·P·Φᵀ + Q: the same result as the dense product,
-        // a third of the work (it dominated the step on the F405).
+        // a third of the work.
         self.cov = nav::propagate_cov(&self.cov, &phi);
         let c = &self.cfg;
         nav::add_process_noise(
             &mut self.cov,
-            &prior,
+            &from,
             c.gyro_noise_density * c.gyro_noise_density,
             c.accel_noise_density * c.accel_noise_density,
             c.gyro_bias_walk * c.gyro_bias_walk,
@@ -489,6 +524,8 @@ impl Estimator {
             dt,
         );
         self.cov.symmetrize();
+        self.cov_n = 0;
+        self.cov_dt = 0.0;
     }
 
     // ----------------------------------------------------------- başlatma
@@ -621,6 +658,7 @@ impl Estimator {
         if !(self.running && saturated) {
             return;
         }
+        self.flush_cov();
         // Kaçırılan dönüş eski hatadan bağımsız yeni bir hatadır: yönelimin
         // diğer durumlarla ilişkisi kesilir, varyansı büyütülür. (Yalnızca
         // köşegeni büyütmek f32'de koşullanmayı bozup Cholesky'yi düşürüyor.)
@@ -729,6 +767,7 @@ impl Estimator {
         if !due {
             return;
         }
+        self.flush_cov();
         self.t_pseudo = Some(t);
         let acc_n = core::mem::take(&mut self.acc_n);
         let acc_sum = core::mem::take(&mut self.acc_xy_sum);

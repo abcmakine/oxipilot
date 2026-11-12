@@ -66,8 +66,8 @@ use core_mission::Mission;
 use core_types::{
     ActuatorSet, Command, CommandSource, ComplianceConfig, ControlMode, DofSpec, Duration, Event,
     EventQueue, FenceAction, FlightMode, Inputs, MAX_COMMANDS_PER_STEP, MAX_PARAM_UPDATES_PER_STEP,
-    Outputs, RcInput, RejectReason, ResetCause, SaturationFlags, SensorKind, StampedCommand, Timestamp, Vec3,
-    Wrench,
+    Outputs, RcInput, RejectReason, ResetCause, SaturationFlags, SensorKind, StampedCommand,
+    Timestamp, Vec3, Wrench,
 };
 use core_types::{MissionError, MissionItem};
 use core_vehicle::{MotorModel, QuadXParams, Vehicle};
