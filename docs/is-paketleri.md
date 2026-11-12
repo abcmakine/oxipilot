@@ -871,6 +871,32 @@ sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
 - **Reboot to DFU** over MAVLink (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`,
   param1 3) works: later flashes need no BOOT button.
 
+## Road to first flight (agreed 2026-11-12)
+
+Boot sequence compared with Betaflight/INAV, ArduPilot and PX4: the plan's
+binding decisions hold (runtime board image, async-free 1 kHz loop, core
+without HAL, boot check with readable errors, full-core replay - stronger
+than the others' estimator-only replay). Order before the first flight:
+
+1. **Watchdog (IWDG)** - none today; a hung firmware stays hung (seen on the
+   first flash). Feed it from the control loop, report a watchdog reset at
+   boot, refuse arming after an in-air reset until acknowledged.
+2. **Estimator rate split (ADR-0012, proposed)** - state propagation and
+   INDI at 1 kHz, covariance prediction and fusion at 200-250 Hz on
+   accumulated IMU (PX4 EKF2 ~100 Hz, ArduPilot F405 main loop 400 Hz).
+3. **Bench profile** - the regulated config requires Remote ID, so the
+   board can never arm on the bench; an explicit, logged bench profile
+   (board image or parameter), never a silent bypass.
+4. **RC input** - ELRS receiver (CRSF) on USART2 from the board image.
+5. **DShot (F15c)** - props off, bench first.
+
+Also open: baro over I2C, parameters in flash sector 10, on-board flight
+log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
+worst-case step (~2x typical, likely the 100 ms pseudo updates). Design
+watch: Betaflight moved from one binary + runtime config to per-board
+builds because of flash size; the plan's custom-build path (Faz 2) is the
+answer when the driver set outgrows Tier 0 flash.
+
 ## Bana kapalı, proje sahibine ait paketler
 
 Bunlar kod işi değildir ve yazılım tarafından tamamlanamaz. Kod tarafındaki

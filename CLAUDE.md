@@ -8,7 +8,7 @@ hedefler: host (test) + `thumbv7em-none-eabihf` (F405).
 | Soru | Dosya |
 |---|---|
 | Ne yapıyoruz, hangi paket sırada | `docs/is-paketleri.md` ← **önce buraya bak** |
-| Bir karar neden böyle verildi | `docs/adr/` (0001..0011) |
+| Bir karar neden böyle verildi | `docs/adr/` (0001..0012) |
 | Bütün plan (892 satır, pazar + regülasyon + yol haritası) | `docs/plan/otopilot-proje-plani.md` |
 | Lisans hangi crate'te ne | `docs/lisanslama.md` |
 | Kod kopyalama kuralları | `docs/temiz-oda-politikasi.md` |
