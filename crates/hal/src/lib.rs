@@ -51,6 +51,7 @@ pub mod mock;
 pub mod pwm;
 pub mod serial;
 pub mod storage;
+pub mod watchdog;
 
 pub use clock::Clock;
 pub use error::{Error, ErrorKind};
@@ -58,6 +59,7 @@ pub use id::{Rng, UniqueId};
 pub use pwm::{OutputProtocol, PwmOut};
 pub use serial::{SerialConfig, SerialPort};
 pub use storage::{Region, Storage};
+pub use watchdog::{ResetCause, Watchdog};
 
 /// GPIO: `embedded-hal` 1.0 dijital pin trait'leri.
 pub mod gpio {

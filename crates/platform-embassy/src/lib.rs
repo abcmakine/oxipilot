@@ -15,6 +15,7 @@ pub mod board;
 pub mod dfu;
 pub mod gpio;
 pub mod spi;
+pub mod watchdog;
 
 /// Core clock after `embassy_stm32::init` with the PLL at 168 MHz.
 pub const SYSCLK_HZ: u32 = 168_000_000;

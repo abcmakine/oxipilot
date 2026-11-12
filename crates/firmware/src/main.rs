@@ -23,7 +23,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use core_autopilot::{Autopilot, Config};
 use core_math::QuatExt;
-use core_types::{ImuSample, Inputs, Outputs, SensorId, Timestamp};
+use core_types::{ImuSample, Inputs, Outputs, ResetCause, SensorId, Timestamp};
 use embassy_executor::Spawner;
 use embassy_stm32::pac::interrupt;
 use embassy_stm32::rcc::{
@@ -42,7 +42,9 @@ use oxi_mavlink::{
     StatusText, Text50, cmd, encode, mode_flag, result, severity, state,
 };
 use platform_embassy::gpio::Pin;
+use oxi_hal::Watchdog as _;
 use platform_embassy::spi::{SpiBus, SpiDev};
+use platform_embassy::watchdog::Iwdg;
 use static_cell::StaticCell;
 
 bind_interrupts!(struct Irqs {
@@ -72,6 +74,8 @@ struct Ctrl {
     imu: Option<ImuDev>,
     rotation: u8,
     t0_us: u64,
+    /// Fed after every completed step: a stalled loop resets the board.
+    wdg: Iwdg,
 }
 
 /// The control state. Written once by `main` before the loop timer is
@@ -96,6 +100,9 @@ static OUTPUTS: Topic<Outputs, 2> = Topic::new();
 static BOOT: AtomicU8 = AtomicU8::new(BOOT_OK);
 static IMU_ERRORS: AtomicU8 = AtomicU8::new(0);
 static WANT_DFU: AtomicBool = AtomicBool::new(false);
+/// Bench test: the control loop stops (spins) so the watchdog must reset.
+static HANG_TEST: AtomicBool = AtomicBool::new(false);
+static RESET: AtomicU8 = AtomicU8::new(0);
 
 const BOOT_OK: u8 = 0;
 const BOOT_NO_IMAGE: u8 = 1;
@@ -197,6 +204,13 @@ fn start_loop_timer() {
 #[interrupt]
 fn TIM6_DAC() {
     pac::TIM6.sr().modify(|w| w.set_uif(false));
+    if HANG_TEST.load(Ordering::Relaxed) {
+        // Deliberate stall at the highest priority: nothing feeds the
+        // watchdog any more, it must reset the MCU within ~50 ms.
+        loop {
+            cortex_m::asm::nop();
+        }
+    }
     if SKIP_NEXT.swap(false, Ordering::Relaxed) {
         return;
     }
@@ -227,6 +241,7 @@ fn TIM6_DAC() {
             ..Inputs::empty()
         };
         OUTPUTS.publish(c.ap.step(t, &inputs));
+        c.wdg.feed();
     }
     let us = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(start) / 168;
     LOOP_LAST_US.store(us, Ordering::Relaxed);
@@ -244,6 +259,8 @@ fn TIM6_DAC() {
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     platform_embassy::dfu::check();
+    let reset = core_reset(platform_embassy::watchdog::take_reset_cause());
+    RESET.store(reset as u8, Ordering::Relaxed);
     let image = platform_embassy::board::load();
     let hse = image.ok().map(|b| b.hse_mhz).filter(|&m| m != NONE);
     let p = embassy_stm32::init(clocks(hse));
@@ -267,10 +284,14 @@ async fn main(spawner: Spawner) {
     }
     BOOT.store(boot, Ordering::Relaxed);
     let ctrl = Ctrl {
-        ap: Autopilot::new(Config::multirotor_default()),
+        ap: Autopilot::new(Config {
+            reset_cause: reset,
+            ..Config::multirotor_default()
+        }),
         imu,
         rotation,
         t0_us: embassy_time::Instant::now().as_micros(),
+        wdg: Iwdg::start(),
     };
     // SAFETY: the timer (the only other user) is not running yet.
     unsafe { *CTRL.0.get() = Some(ctrl) };
@@ -347,11 +368,11 @@ async fn mavlink_link(
             if let Some(o) = o {
                 add(0, &|b, s| encode(&attitude(&o), s, VEHICLE, b), &mut seq);
             }
-            if tick % 25 == 0 {
+            if tick.is_multiple_of(25) {
                 let hb = heartbeat();
                 add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
                 // Alternate the boot status and the loop timing.
-                let st = if tick % 50 == 0 { status() } else { timing() };
+                let st = if tick.is_multiple_of(50) { status() } else { timing() };
                 add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
             }
             tick = tick.wrapping_add(1);
@@ -394,9 +415,14 @@ async fn handle_command(
     class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
     seq: &mut u8,
 ) {
+    let reboot = c.command == cmd::PREFLIGHT_REBOOT_SHUTDOWN;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
-    let r = if c.command == cmd::PREFLIGHT_REBOOT_SHUTDOWN && c.param1 == 3.0 {
+    let hang = reboot && c.param1 == HANG_TEST_PARAM1;
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    let r = if reboot && c.param1 == 3.0 {
         WANT_DFU.store(true, Ordering::Relaxed);
+        result::ACCEPTED
+    } else if hang {
         result::ACCEPTED
     } else {
         result::UNSUPPORTED
@@ -413,6 +439,37 @@ async fn handle_command(
     );
     *seq = seq.wrapping_add(1);
     let _ = write(class, &b[..n]).await;
+    if hang {
+        // After the ACK is out, so the ground station sees it accepted.
+        embassy_time::Timer::after_millis(20).await;
+        HANG_TEST.store(true, Ordering::Relaxed);
+    }
+}
+
+/// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 value for the bench
+/// watchdog test (not a MAVLink value; the vehicle cannot arm here).
+const HANG_TEST_PARAM1: f32 = 99.0;
+
+const fn core_reset(c: oxi_hal::ResetCause) -> ResetCause {
+    match c {
+        oxi_hal::ResetCause::PowerOn => ResetCause::PowerOn,
+        oxi_hal::ResetCause::Pin => ResetCause::Pin,
+        oxi_hal::ResetCause::Software => ResetCause::Software,
+        oxi_hal::ResetCause::Watchdog => ResetCause::Watchdog,
+        oxi_hal::ResetCause::Brownout => ResetCause::Brownout,
+        oxi_hal::ResetCause::Unknown => ResetCause::Unknown,
+    }
+}
+
+fn reset_name(code: u8) -> &'static str {
+    match code {
+        x if x == ResetCause::PowerOn as u8 => "power-on",
+        x if x == ResetCause::Pin as u8 => "pin",
+        x if x == ResetCause::Software as u8 => "software",
+        x if x == ResetCause::Watchdog as u8 => "WATCHDOG",
+        x if x == ResetCause::Brownout as u8 => "BROWNOUT",
+        _ => "unknown",
+    }
 }
 
 /// Writes a frame in 64-byte USB packets.
@@ -423,7 +480,7 @@ async fn write(
     for chunk in bytes.chunks(64) {
         class.write_packet(chunk).await?;
     }
-    if bytes.len() % 64 == 0 {
+    if bytes.len().is_multiple_of(64) {
         class.write_packet(&[]).await?;
     }
     Ok(())
@@ -446,12 +503,22 @@ fn heartbeat() -> Heartbeat {
 
 fn status() -> StatusText {
     let code = BOOT.load(Ordering::Relaxed);
+    let reset = RESET.load(Ordering::Relaxed);
+    let fault = reset == ResetCause::Watchdog as u8 || reset == ResetCause::Brownout as u8;
+    if code == BOOT_OK {
+        let mut t = TextBuf { b: [0; 50], n: 0 };
+        let _ = write!(t, "Oxipilot ready, motors off, reset: {}", reset_name(reset));
+        return StatusText {
+            severity: if fault {
+                severity::CRITICAL
+            } else {
+                severity::INFO
+            },
+            text: Text50(t.b),
+        };
+    }
     StatusText {
-        severity: if code == BOOT_OK {
-            severity::INFO
-        } else {
-            severity::CRITICAL
-        },
+        severity: severity::CRITICAL,
         text: Text50::from_text(boot_text(code)),
     }
 }

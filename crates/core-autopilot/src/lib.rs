@@ -66,7 +66,7 @@ use core_mission::Mission;
 use core_types::{
     ActuatorSet, Command, CommandSource, ComplianceConfig, ControlMode, DofSpec, Duration, Event,
     EventQueue, FenceAction, FlightMode, Inputs, MAX_COMMANDS_PER_STEP, MAX_PARAM_UPDATES_PER_STEP,
-    Outputs, RcInput, RejectReason, SaturationFlags, SensorKind, StampedCommand, Timestamp, Vec3,
+    Outputs, RcInput, RejectReason, ResetCause, SaturationFlags, SensorKind, StampedCommand, Timestamp, Vec3,
     Wrench,
 };
 use core_types::{MissionError, MissionItem};
@@ -137,6 +137,9 @@ pub struct Config {
     /// Parameter values at start-up (from storage or defaults); changes in
     /// flight arrive through `Inputs::params`.
     pub params: Params,
+    /// Why the processor started (from the platform's reset flags). A fault
+    /// reset blocks arming until a deliberate restart.
+    pub reset_cause: ResetCause,
 }
 
 impl Config {
@@ -151,6 +154,7 @@ impl Config {
             vehicle: Vehicle::QuadX(QuadXParams::quad_x_2kg()),
             compliance: ComplianceConfig::regulated(),
             params: Params::new(&params::DEFS),
+            reset_cause: ResetCause::PowerOn,
         }
     }
 
@@ -1381,6 +1385,8 @@ impl Autopilot {
     fn arm_reject_reason(&self, t: Timestamp) -> Option<RejectReason> {
         if self.mode != FlightMode::Disarmed {
             Some(RejectReason::AlreadyInState)
+        } else if self.config.reset_cause.is_fault() {
+            Some(RejectReason::UnexpectedReset)
         } else if !self.attitude_ok(t) {
             Some(RejectReason::EstimatorNotReady)
         } else if !self.fence_step.verdict.allows_arm() {

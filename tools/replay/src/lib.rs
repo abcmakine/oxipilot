@@ -99,6 +99,7 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
         vehicle: header.vehicle,
         compliance: header.compliance,
         params: header.params,
+        reset_cause: header.reset_cause,
     });
 
     let mut rep = Report {

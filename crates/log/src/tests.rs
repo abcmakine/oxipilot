@@ -133,6 +133,7 @@ fn baslik_gidip_gelir() {
         vehicle: core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::quad_x_2kg()),
         compliance: core_types::ComplianceConfig::regulated(),
         params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
+        reset_cause: core_types::ResetCause::Watchdog,
     };
     let mut buf = [0u8; 1024];
     let n = write_header(&h, &mut buf).unwrap();
@@ -149,6 +150,7 @@ fn farkli_sema_surumu_reddedilir() {
         vehicle: core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::quad_x_2kg()),
         compliance: core_types::ComplianceConfig::regulated(),
         params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
+        reset_cause: core_types::ResetCause::PowerOn,
     };
     let mut buf = [0u8; 1024];
     let n = write_header(&h, &mut buf).unwrap();

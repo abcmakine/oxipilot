@@ -219,6 +219,7 @@ pub fn run_external(
             vehicle: c.vehicle,
             compliance: c.compliance,
             params: c.params,
+            reset_cause: c.reset_cause,
         };
         write_frame(w.as_mut(), |b| oxi_log::write_header(&h, b))?;
     }

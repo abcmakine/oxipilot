@@ -152,6 +152,7 @@ fn run() -> Result<(), String> {
                 vehicle: c.vehicle,
                 compliance: c.compliance,
                 params: c.params,
+                reset_cause: c.reset_cause,
             };
             let mut b = vec![0u8; oxi_log::RECOMMENDED_BUF];
             let n = oxi_log::write_header(&h, &mut b).map_err(|e| format!("{e:?}"))?;

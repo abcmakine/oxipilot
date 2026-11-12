@@ -75,6 +75,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F14a | 48708 B | 1136 B | + parameter table (names and descriptions are in flash), parameter checks |
 | F14b | 50988 B | 1136 B | + mission store and Mission mode |
 | F15b | 101204 B | 10352 B | real firmware: Embassy, USB, platform layer, drivers; control crates at opt-level 3 for speed (the earlier rows measured the core alone at "z") |
+| F15d | 99812 B | 10364 B | + IWDG watchdog and reset cause (after the block-sparse covariance, which shrank the step) |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -878,9 +879,18 @@ binding decisions hold (runtime board image, async-free 1 kHz loop, core
 without HAL, boot check with readable errors, full-core replay - stronger
 than the others' estimator-only replay). Order before the first flight:
 
-1. **Watchdog (IWDG)** - none today; a hung firmware stays hung (seen on the
-   first flash). Feed it from the control loop, report a watchdog reset at
-   boot, refuse arming after an in-air reset until acknowledged.
+1. **Watchdog - done (F15d, 2026-11-13).** Hardware: IWDG, 50 ms nominal
+   (LSI, 34-94 ms), fed after every completed control step, so a stalled
+   loop resets the board and a stalled USB task does not. The reset cause
+   (RCC_CSR) goes to the core as `Config::reset_cause` and into the log
+   header (schema 8); after a watchdog or brown-out reset arming is refused
+   (`UnexpectedReset`) until a deliberate restart; STATUSTEXT reports it.
+   Bench test: `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 = 99 spins the
+   loop; verified on the GEPRC F405 (`reset: WATCHDOG` after the hang).
+   Virtual: `sim-runner` models the same watchdog on simulated time;
+   `Sim::hang_core` injects a stall, the autopilot restarts disarmed with
+   motors stopped and refuses to arm. Open: in-air restart policy (ArduPilot
+   resumes armed after an in-flight watchdog reset) is a later decision.
 2. **Estimator rate split (ADR-0012, proposed)** - state propagation and
    INDI at 1 kHz, covariance prediction and fusion at 200-250 Hz on
    accumulated IMU (PX4 EKF2 ~100 Hz, ArduPilot F405 main loop 400 Hz).

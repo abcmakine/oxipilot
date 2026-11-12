@@ -209,6 +209,9 @@ pub enum RejectReason {
     ThrottleNotLow,
     /// İstenen mod yalnızca arm iken seçilebilir.
     NotArmed,
+    /// The last start was a watchdog or brown-out reset; arming needs a
+    /// deliberate restart (power cycle or reboot command).
+    UnexpectedReset,
 }
 
 /// Sabit kapasiteli olay kuyruğu.

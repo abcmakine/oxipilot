@@ -17,7 +17,7 @@ use core_types::{
     ComplianceVerdict, ControlMode, DofSpec, Domain, Duration, Event, EventQueue, FenceAction,
     FlightMode, GeofenceConfig, GeofenceVerdict, GnssFix, GnssFixType, ImuSample, LinkQuality,
     MAX_EVENTS_PER_STEP, MagSample, MissionError, MissionItem, Outputs, ParamId, ParamUpdate,
-    ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdReport, RemoteIdStatus,
+    ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdReport, ResetCause, RemoteIdStatus,
     SaturationFlags, SensorId, SensorKind, StampedCommand, State, StateFlags, Timestamp,
     TrafficServiceStatus, Vec3, Wrench,
 };
@@ -578,6 +578,15 @@ wire_enum!(RejectReason {
     RcMissing = 11,
     ThrottleNotLow = 12,
     NotArmed = 13,
+    UnexpectedReset = 14,
+});
+wire_enum!(ResetCause {
+    PowerOn = 0,
+    Pin = 1,
+    Software = 2,
+    Watchdog = 3,
+    Brownout = 4,
+    Unknown = 5,
 });
 wire_enum!(Domain {
     Air = 0,
