@@ -16,6 +16,8 @@
 #![no_std]
 #![no_main]
 
+mod params;
+
 use core::cell::UnsafeCell;
 use core::fmt::Write as _;
 use core::panic::PanicInfo;
@@ -39,8 +41,9 @@ use oxi_bus::Topic;
 use oxi_drivers::{Baro, BaroDevice, BusHandle, Imu, ImuDevice};
 use oxi_hal::Watchdog as _;
 use oxi_mavlink::{
-    Attitude, CommandAck, CommandLong, Endpoint, Heartbeat, MAX_FRAME_LEN, Message, Parser,
-    StatusText, Text50, cmd, encode, mode_flag, result, severity, state,
+    Attitude, CommandAck, CommandLong, Endpoint, Frame, Heartbeat, MAX_FRAME_LEN, Message,
+    ParamRequestList, ParamRequestRead, ParamSet, Parser, StatusText, Text50, cmd, encode,
+    mode_flag, result, severity, state,
 };
 use platform_embassy::gpio::Pin;
 use platform_embassy::i2c::I2cBus;
@@ -95,6 +98,10 @@ struct Ctrl {
     wdg: Iwdg,
     /// `BARO.published()` already handed to the core.
     baro_seen: u64,
+    /// Parameter changes from the ground.
+    param_rx: oxi_bus::Subscriber<'static, core_types::ParamUpdate, 4>,
+    /// Steps since the table was last published.
+    since_table: u16,
 }
 
 /// The control state. Written once by `main` before the loop timer is
@@ -349,12 +356,27 @@ fn TIM6_DAC() {
             c.baro_seen = n;
             BARO.latest()
         };
+        let mut ups = [core_types::ParamUpdate {
+            t,
+            id: core_types::ParamId::from_bytes([0; 16]),
+            value: core_types::ParamValue::Bool(false),
+        }; 4];
+        let k = c.param_rx.drain_into(&mut ups);
+        for u in &mut ups[..k] {
+            u.t = t;
+        }
         let inputs = Inputs {
             imu,
             baro: baro.as_slice(),
+            params: &ups[..k],
             ..Inputs::empty()
         };
         OUTPUTS.publish(c.ap.step(t, &inputs));
+        c.since_table = c.since_table.saturating_add(1);
+        if k > 0 || c.since_table >= 250 {
+            params::TABLE.publish(*c.ap.params());
+            c.since_table = 0;
+        }
         c.wdg.feed();
     }
     let us = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(start) / 168;
@@ -374,6 +396,8 @@ fn TIM6_DAC() {
 async fn main(spawner: Spawner) {
     platform_embassy::dfu::check();
     let reset = core_reset(platform_embassy::watchdog::take_reset_cause());
+    // Before the watchdog: a pending save erases flash (the CPU stalls).
+    let table = params::boot();
     RESET.store(reset as u8, Ordering::Relaxed);
     let image = platform_embassy::board::load();
     let hse = image.ok().map(|b| b.hse_mhz).filter(|&m| m != NONE);
@@ -404,6 +428,7 @@ async fn main(spawner: Spawner) {
     let ctrl = Ctrl {
         ap: Autopilot::new(Config {
             reset_cause: reset,
+            params: table,
             ..Config::multirotor_default()
         }),
         imu,
@@ -411,7 +436,10 @@ async fn main(spawner: Spawner) {
         t0_us: embassy_time::Instant::now().as_micros(),
         wdg: Iwdg::start(),
         baro_seen: 0,
+        param_rx: params::CHANGES.subscribe(),
+        since_table: 250,
     };
+    params::TABLE.publish(table);
     let t0_us = ctrl.t0_us;
     // SAFETY: the timer (the only other user) is not running yet.
     unsafe { *CTRL.0.get() = Some(ctrl) };
@@ -499,10 +527,14 @@ async fn mavlink_link(
                 let hb = heartbeat();
                 add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
                 // Rotate the boot status, the loop timing and the baro.
-                let st = match (tick / 25) % 3 {
+                let st = match (tick / 25) % 4 {
                     0 => status(),
                     1 => timing(),
-                    _ => baro_status(),
+                    2 => baro_status(),
+                    _ => StatusText {
+                        severity: severity::INFO,
+                        text: Text50::from_text(params::boot_text()),
+                    },
                 };
                 add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
             }
@@ -526,10 +558,12 @@ async fn mavlink_link(
             .await
             {
                 for &b in &rx[..n] {
-                    if let Some(f) = parser.push(b)
-                        && let Some(c) = f.parse::<CommandLong>()
-                    {
-                        handle_command(&c, &mut class, &mut seq).await;
+                    if let Some(f) = parser.push(b) {
+                        if let Some(c) = f.parse::<CommandLong>() {
+                            handle_command(&c, &mut class, &mut seq).await;
+                        } else {
+                            handle_params(&f, &mut class, &mut seq).await;
+                        }
                     }
                 }
             }
@@ -541,12 +575,55 @@ async fn mavlink_link(
     }
 }
 
+/// PARAM_REQUEST_LIST / PARAM_REQUEST_READ / PARAM_SET.
+async fn handle_params(
+    f: &Frame,
+    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+    seq: &mut u8,
+) {
+    let reply = if f.parse::<ParamRequestList>().is_some() {
+        for i in 0..params::count() {
+            send_param(params::value(i), class, seq).await;
+        }
+        None
+    } else if let Some(r) = f.parse::<ParamRequestRead>() {
+        usize::try_from(r.param_index)
+            .ok()
+            .or_else(|| params::index_of(r.param_id))
+    } else if let Some(s) = f.parse::<ParamSet>() {
+        let i = params::request_set(s.param_id, s.param_value);
+        // The answer carries the value in effect: let the loop apply it.
+        embassy_time::Timer::after_millis(5).await;
+        i
+    } else {
+        None
+    };
+    if let Some(i) = reply {
+        send_param(params::value(i), class, seq).await;
+    }
+}
+
+async fn send_param(
+    m: Option<oxi_mavlink::ParamValue>,
+    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+    seq: &mut u8,
+) {
+    let Some(m) = m else { return };
+    let mut b = [0u8; MAX_FRAME_LEN];
+    let n = encode(&m, *seq, VEHICLE, &mut b);
+    *seq = seq.wrapping_add(1);
+    let _ = write(class, &b[..n]).await;
+}
+
 async fn handle_command(
     c: &CommandLong,
     class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
     seq: &mut u8,
 ) {
     let reboot = c.command == cmd::PREFLIGHT_REBOOT_SHUTDOWN;
+    let armed = OUTPUTS.latest().is_some_and(|o| o.is_armed());
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    let save = c.command == cmd::PREFLIGHT_STORAGE && c.param1 == 1.0;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     let hang = reboot && c.param1 == HANG_TEST_PARAM1;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
@@ -554,6 +631,10 @@ async fn handle_command(
         WANT_DFU.store(true, Ordering::Relaxed);
         result::ACCEPTED
     } else if hang {
+        result::ACCEPTED
+    } else if save && armed {
+        result::DENIED
+    } else if save {
         result::ACCEPTED
     } else {
         result::UNSUPPORTED
@@ -570,6 +651,12 @@ async fn handle_command(
     );
     *seq = seq.wrapping_add(1);
     let _ = write(class, &b[..n]).await;
+    if save && !armed {
+        // Across a reset: the next boot erases and writes sector 10
+        // before the control loop and the watchdog start.
+        embassy_time::Timer::after_millis(50).await;
+        params::save();
+    }
     if hang {
         // After the ACK is out, so the ground station sees it accepted.
         embassy_time::Timer::after_millis(20).await;

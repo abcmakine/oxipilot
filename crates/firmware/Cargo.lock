@@ -662,6 +662,7 @@ dependencies = [
  "oxi-drivers",
  "oxi-hal",
  "oxi-mavlink",
+ "oxi-params",
  "platform-embassy",
  "static_cell",
 ]

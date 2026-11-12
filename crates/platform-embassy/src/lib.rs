@@ -15,6 +15,7 @@ pub mod board;
 pub mod dfu;
 pub mod gpio;
 pub mod i2c;
+pub mod param_flash;
 pub mod spi;
 pub mod watchdog;
 

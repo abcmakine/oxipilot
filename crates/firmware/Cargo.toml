@@ -11,6 +11,7 @@ repository = "https://github.com/abcmakine/oxipilot"
 [dependencies]
 core-types = { path = "../core-types" }
 core-autopilot = { path = "../core-autopilot" }
+oxi-params = { path = "../params" }
 oxi-bus = { path = "../bus" }
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7"

@@ -819,6 +819,8 @@ pub mod cmd {
     pub const DO_SET_MODE: u16 = 176;
     /// `MAV_CMD_NAV_WAYPOINT`.
     pub const NAV_WAYPOINT: u16 = 16;
+    /// `MAV_CMD_PREFLIGHT_STORAGE` (param1 1: write parameters).
+    pub const PREFLIGHT_STORAGE: u16 = 245;
     /// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` (param1 3: stay in bootloader).
     pub const PREFLIGHT_REBOOT_SHUTDOWN: u16 = 246;
     /// `MAV_CMD_MISSION_START` (param1: first item).

@@ -75,6 +75,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F14a | 48708 B | 1136 B | + parameter table (names and descriptions are in flash), parameter checks |
 | F14b | 50988 B | 1136 B | + mission store and Mission mode |
 | F15b | 101204 B | 10352 B | real firmware: Embassy, USB, platform layer, drivers; control crates at opt-level 3 for speed (the earlier rows measured the core alone at "z") |
+| F15g | 110140 B | 12136 B | + parameter protocol and flash storage (RAM incl. 1 KB reset-surviving save buffer) |
 | F15f | 105996 B | 10760 B | + I2C master, DPS310/BMP280 drivers, baro I/O task |
 | F15e | 100996 B | 10436 B | estimator rate split (ADR-0012) |
 | F15d | 99812 B | 10364 B | + IWDG watchdog and reset cause (after the block-sparse covariance, which shrank the step) |
@@ -912,7 +913,16 @@ read at 32 Hz in an async I/O task and handed to the 1 kHz loop through a
 (ADR-0012) is now the next performance item. Open check: the chip reports
 ~6 C, to be compared with the room.
 
-Also open: parameters in flash sector 10, on-board flight
+Parameters on the board - done (F15g, 2026-11-13): MAVLink parameter
+protocol (list, read, set; same mapping as the SITL link) and storage in
+flash sector 10. The F405 has one flash bank, so erasing stalls code fetch
+for 1-2 s and the watchdog would fire: `MAV_CMD_PREFLIGHT_STORAGE`
+(param1 = 1, refused while armed) puts the encoded table in reset-surviving
+RAM and resets; the next boot writes it before the watchdog and the loop
+start, then loads it. Verified on the GEPRC F405: a changed value survives
+the reset ("params: saved and loaded").
+
+Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
 worst-case step (~2x typical, likely the 100 ms pseudo updates). Design
 watch: Betaflight moved from one binary + runtime config to per-board
