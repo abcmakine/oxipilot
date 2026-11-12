@@ -102,7 +102,10 @@ mod tests {
 
     #[test]
     fn power_on_wins_over_its_brownout_flag() {
-        assert_eq!(decode(CSR_PORRSTF | CSR_BORRSTF | CSR_PINRSTF), ResetCause::PowerOn);
+        assert_eq!(
+            decode(CSR_PORRSTF | CSR_BORRSTF | CSR_PINRSTF),
+            ResetCause::PowerOn
+        );
         assert_eq!(decode(CSR_BORRSTF | CSR_PINRSTF), ResetCause::Brownout);
         assert_eq!(decode(CSR_SFTRSTF | CSR_PINRSTF), ResetCause::Software);
         assert_eq!(decode(0), ResetCause::Unknown);

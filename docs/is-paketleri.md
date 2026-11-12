@@ -75,6 +75,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F14a | 48708 B | 1136 B | + parameter table (names and descriptions are in flash), parameter checks |
 | F14b | 50988 B | 1136 B | + mission store and Mission mode |
 | F15b | 101204 B | 10352 B | real firmware: Embassy, USB, platform layer, drivers; control crates at opt-level 3 for speed (the earlier rows measured the core alone at "z") |
+| F15f | 105996 B | 10760 B | + I2C master, DPS310/BMP280 drivers, baro I/O task |
 | F15e | 100996 B | 10436 B | estimator rate split (ADR-0012) |
 | F15d | 99812 B | 10364 B | + IWDG watchdog and reset cause (after the block-sparse covariance, which shrank the step) |
 
@@ -902,7 +903,16 @@ than the others' estimator-only replay). Order before the first flight:
 4. **RC input** - ELRS receiver (CRSF) on USART2 from the board image.
 5. **DShot (F15c)** - props off, bench first.
 
-Also open: baro over I2C, parameters in flash sector 10, on-board flight
+Baro over I2C - done (F15f, 2026-11-13): register-level F4 I2C master
+(400 kHz, bounded waits, reference-manual read endings so the control
+interrupt cannot cause an extra ACK) from the board image; the DPS310 is
+read at 32 Hz in an async I/O task and handed to the 1 kHz loop through a
+`Topic` (ADR-0002). GEPRC F405: 99.4 kPa, 0 errors. The worst step rose to
+~930 us with baro fusion (still 0 overruns): the pseudo/fusion worst case
+(ADR-0012) is now the next performance item. Open check: the chip reports
+~6 C, to be compared with the room.
+
+Also open: parameters in flash sector 10, on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
 worst-case step (~2x typical, likely the 100 ms pseudo updates). Design
 watch: Betaflight moved from one binary + runtime config to per-board

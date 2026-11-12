@@ -23,7 +23,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use core_autopilot::{Autopilot, Config};
 use core_math::QuatExt;
-use core_types::{ImuSample, Inputs, Outputs, ResetCause, SensorId, Timestamp};
+use core_types::{BaroSample, ImuSample, Inputs, Outputs, ResetCause, SensorId, Timestamp};
 use embassy_executor::Spawner;
 use embassy_stm32::pac::interrupt;
 use embassy_stm32::rcc::{
@@ -36,13 +36,14 @@ use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_usb::driver::EndpointError;
 use oxi_board::image::{BoardImage, NONE};
 use oxi_bus::Topic;
-use oxi_drivers::{BusHandle, Imu, ImuDevice};
+use oxi_drivers::{Baro, BaroDevice, BusHandle, Imu, ImuDevice};
+use oxi_hal::Watchdog as _;
 use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Endpoint, Heartbeat, MAX_FRAME_LEN, Message, Parser,
     StatusText, Text50, cmd, encode, mode_flag, result, severity, state,
 };
 use platform_embassy::gpio::Pin;
-use oxi_hal::Watchdog as _;
+use platform_embassy::i2c::I2cBus;
 use platform_embassy::spi::{SpiBus, SpiDev};
 use platform_embassy::watchdog::Iwdg;
 use static_cell::StaticCell;
@@ -68,6 +69,22 @@ impl oxi_hal::i2c::I2c for NoI2c {
 
 type ImuDev = ImuDevice<SpiDev, NoI2c>;
 
+/// Placeholder SPI type for drivers on I2C.
+enum NoSpi {}
+impl oxi_hal::spi::ErrorType for NoSpi {
+    type Error = core::convert::Infallible;
+}
+impl oxi_hal::spi::SpiDevice for NoSpi {
+    fn transaction(
+        &mut self,
+        _: &mut [oxi_hal::spi::Operation<'_, u8>],
+    ) -> Result<(), Self::Error> {
+        match *self {}
+    }
+}
+
+type BaroDev = BaroDevice<NoSpi, I2cBus>;
+
 /// State owned by the control interrupt.
 struct Ctrl {
     ap: Autopilot,
@@ -76,6 +93,8 @@ struct Ctrl {
     t0_us: u64,
     /// Fed after every completed step: a stalled loop resets the board.
     wdg: Iwdg,
+    /// `BARO.published()` already handed to the core.
+    baro_seen: u64,
 }
 
 /// The control state. Written once by `main` before the loop timer is
@@ -96,6 +115,18 @@ static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// After an overrun the next period is left empty so I/O still runs.
 static SKIP_NEXT: AtomicBool = AtomicBool::new(false);
 static OUTPUTS: Topic<Outputs, 2> = Topic::new();
+/// Barometer samples from the I/O task to the control loop.
+static BARO: Topic<BaroSample, 2> = Topic::new();
+static BARO_STATE: AtomicU8 = AtomicU8::new(BARO_NONE);
+static BARO_ERRORS: AtomicU32 = AtomicU32::new(0);
+const BARO_NONE: u8 = 0;
+const BARO_STARTING: u8 = 1;
+const BARO_RUNNING: u8 = 2;
+const BARO_NOT_IN_IMAGE: u8 = 3;
+const BARO_NO_BUS: u8 = 4;
+const BARO_BAD_INSTANCE: u8 = 5;
+const BARO_BAD_PIN: u8 = 6;
+const BARO_NO_DRIVER: u8 = 7;
 /// Boot status code, reported as STATUSTEXT ([`boot_text`]).
 static BOOT: AtomicU8 = AtomicU8::new(BOOT_OK);
 static IMU_ERRORS: AtomicU8 = AtomicU8::new(0);
@@ -180,6 +211,81 @@ fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
     Ok((imu, s.rotation))
 }
 
+/// Creates the barometer named by the image (not initialised yet: the
+/// chip may still be booting; the I/O task retries).
+fn setup_baro(b: &BoardImage) -> Result<BaroDev, u8> {
+    let s = b
+        .sensors()
+        .find(|s| s.family.as_str() == "baro")
+        .ok_or(BARO_NOT_IN_IMAGE)?;
+    let bus = b.bus_of(s).ok_or(BARO_NO_BUS)?;
+    let i2c = I2cBus::init(bus).map_err(|e| match e {
+        platform_embassy::i2c::I2cSetupError::BadInstance => BARO_BAD_INSTANCE,
+        platform_embassy::i2c::I2cSetupError::MissingPin => BARO_BAD_PIN,
+    })?;
+    BaroDev::create(s.driver.as_str(), BusHandle::I2c(i2c, s.addr), SensorId(0))
+        .map_err(|_| BARO_NO_DRIVER)
+}
+
+/// Barometer I/O (ADR-0002: I/O is async, the control loop is not): init
+/// until the chip answers, then a sample every 31 ms (32 Hz chip rate) to
+/// the control loop. A bus error is counted and the read retried.
+#[embassy_executor::task]
+async fn baro_task(mut dev: BaroDev, t0_us: u64) -> ! {
+    while dev.init().is_err() {
+        let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
+        embassy_time::Timer::after_millis(100).await;
+    }
+    BARO_STATE.store(BARO_RUNNING, Ordering::Relaxed);
+    loop {
+        embassy_time::Timer::after_millis(31).await;
+        let now = embassy_time::Instant::now().as_micros();
+        let t = Timestamp::from_micros(now.saturating_sub(t0_us));
+        match dev.read(t) {
+            Ok(s) => BARO.publish(s),
+            Err(oxi_drivers::DriverError::DataNotReady) => {}
+            Err(_) => {
+                let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+fn baro_status() -> StatusText {
+    let mut t = TextBuf { b: [0; 50], n: 0 };
+    let errs = BARO_ERRORS.load(Ordering::Relaxed);
+    let _ = match (BARO_STATE.load(Ordering::Relaxed), BARO.latest()) {
+        (BARO_RUNNING, Some(s)) => {
+            // Integers only: float formatting would cost ~10 KB of flash.
+            #[allow(clippy::cast_possible_truncation, reason = "plausible ranges")]
+            let (pa, dc) = (s.pressure_pa as i32, (s.temp_c * 10.0) as i32);
+            write!(
+                t,
+                "baro {pa} Pa {}.{} C err {errs}",
+                dc / 10,
+                (dc % 10).abs()
+            )
+        }
+        (BARO_STARTING | BARO_RUNNING, _) => write!(t, "baro: starting, err {errs}"),
+        (code, _) => write!(
+            t,
+            "baro: {}",
+            match code {
+                BARO_NOT_IN_IMAGE => "not in board image",
+                BARO_NO_BUS => "its bus is not in the image",
+                BARO_BAD_INSTANCE => "bus is not i2c1..3",
+                BARO_BAD_PIN => "bus pin invalid",
+                BARO_NO_DRIVER => "driver not in this firmware",
+                _ => "none",
+            }
+        ),
+    };
+    StatusText {
+        severity: severity::INFO,
+        text: Text50(t.b),
+    }
+}
+
 /// TIM6 update interrupt at 1 kHz (APB1 timer clock 84 MHz).
 fn start_loop_timer() {
     pac::RCC.apb1enr().modify(|w| w.set_tim6en(true));
@@ -236,8 +342,16 @@ fn TIM6_DAC() {
             }
         }
         let imu = sample.as_slice();
+        let n = BARO.published();
+        let baro = if n == c.baro_seen {
+            None
+        } else {
+            c.baro_seen = n;
+            BARO.latest()
+        };
         let inputs = Inputs {
             imu,
+            baro: baro.as_slice(),
             ..Inputs::empty()
         };
         OUTPUTS.publish(c.ap.step(t, &inputs));
@@ -283,6 +397,10 @@ async fn main(spawner: Spawner) {
         boot = BOOT_NO_HSE;
     }
     BOOT.store(boot, Ordering::Relaxed);
+    let baro = match &image {
+        Ok(b) => setup_baro(b),
+        Err(_) => Err(BARO_NOT_IN_IMAGE),
+    };
     let ctrl = Ctrl {
         ap: Autopilot::new(Config {
             reset_cause: reset,
@@ -292,7 +410,9 @@ async fn main(spawner: Spawner) {
         rotation,
         t0_us: embassy_time::Instant::now().as_micros(),
         wdg: Iwdg::start(),
+        baro_seen: 0,
     };
+    let t0_us = ctrl.t0_us;
     // SAFETY: the timer (the only other user) is not running yet.
     unsafe { *CTRL.0.get() = Some(ctrl) };
     start_loop_timer();
@@ -328,6 +448,13 @@ async fn main(spawner: Spawner) {
     let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), 64);
     let usb = builder.build();
     spawner.spawn(usb_task(usb).unwrap());
+    match baro {
+        Ok(b) => {
+            BARO_STATE.store(BARO_STARTING, Ordering::Relaxed);
+            spawner.spawn(baro_task(b, t0_us).unwrap());
+        }
+        Err(code) => BARO_STATE.store(code, Ordering::Relaxed),
+    }
     mavlink_link(class).await;
 }
 
@@ -371,8 +498,12 @@ async fn mavlink_link(
             if tick.is_multiple_of(25) {
                 let hb = heartbeat();
                 add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
-                // Alternate the boot status and the loop timing.
-                let st = if tick.is_multiple_of(50) { status() } else { timing() };
+                // Rotate the boot status, the loop timing and the baro.
+                let st = match (tick / 25) % 3 {
+                    0 => status(),
+                    1 => timing(),
+                    _ => baro_status(),
+                };
                 add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
             }
             tick = tick.wrapping_add(1);
@@ -507,7 +638,11 @@ fn status() -> StatusText {
     let fault = reset == ResetCause::Watchdog as u8 || reset == ResetCause::Brownout as u8;
     if code == BOOT_OK {
         let mut t = TextBuf { b: [0; 50], n: 0 };
-        let _ = write!(t, "Oxipilot ready, motors off, reset: {}", reset_name(reset));
+        let _ = write!(
+            t,
+            "Oxipilot ready, motors off, reset: {}",
+            reset_name(reset)
+        );
         return StatusText {
             severity: if fault {
                 severity::CRITICAL

@@ -80,5 +80,7 @@ pub mod spi {
 
 /// I2C: `embedded-hal` 1.0.
 pub mod i2c {
-    pub use embedded_hal::i2c::{Error, ErrorKind, ErrorType, I2c, Operation, SevenBitAddress};
+    pub use embedded_hal::i2c::{
+        Error, ErrorKind, ErrorType, I2c, NoAcknowledgeSource, Operation, SevenBitAddress,
+    };
 }

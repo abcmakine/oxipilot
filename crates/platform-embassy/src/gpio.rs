@@ -66,6 +66,19 @@ impl Pin {
     }
 
     /// Push-pull output, starting at `high`.
+    /// Alternate function, open-drain with the internal pull-up (I2C).
+    pub fn alternate_open_drain(self, af: u8) {
+        self.enable_clock();
+        let r = self.regs();
+        let n = usize::from(self.num);
+        r.afr(n / 8).modify(|w| w.set_afr(n % 8, af));
+        r.otyper().modify(|w| w.set_ot(n, Ot::OPEN_DRAIN));
+        r.ospeedr()
+            .modify(|w| w.set_ospeedr(n, Ospeedr::HIGH_SPEED));
+        r.pupdr().modify(|w| w.set_pupdr(n, Pupdr::PULL_UP));
+        r.moder().modify(|w| w.set_moder(n, Moder::ALTERNATE));
+    }
+
     pub fn output(self, high: bool) {
         self.enable_clock();
         self.set(high);
