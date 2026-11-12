@@ -75,6 +75,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F14a | 48708 B | 1136 B | + parameter table (names and descriptions are in flash), parameter checks |
 | F14b | 50988 B | 1136 B | + mission store and Mission mode |
 | F15b | 101204 B | 10352 B | real firmware: Embassy, USB, platform layer, drivers; control crates at opt-level 3 for speed (the earlier rows measured the core alone at "z") |
+| F15h | 110920 B | 12136 B | + firmware integrity stamp and boot CRC check |
 | F15g | 110140 B | 12136 B | + parameter protocol and flash storage (RAM incl. 1 KB reset-surviving save buffer) |
 | F15f | 105996 B | 10760 B | + I2C master, DPS310/BMP280 drivers, baro I/O task |
 | F15e | 100996 B | 10436 B | estimator rate split (ADR-0012) |
@@ -921,6 +922,14 @@ for 1-2 s and the watchdog would fire: `MAV_CMD_PREFLIGHT_STORAGE`
 RAM and resets; the next boot writes it before the watchdog and the loop
 start, then loads it. Verified on the GEPRC F405: a changed value survives
 the reset ("params: saved and loaded").
+
+Firmware CRC - done (F15h, 2026-11-13): the firmware carries a stamp
+(`oxi_board::fwstamp`); `fwstamp <bin>` writes the image length and CRC-32
+after the build, and the board checks its own flash at boot (~20 ms).
+A mismatch is a CRITICAL STATUSTEXT and a critical heartbeat; an unstamped
+development flash is reported as such. Verified on the GEPRC F405 with a
+good and a deliberately corrupted image. Flash flow: build -> objcopy ->
+`cargo run -p fwstamp -- <bin>` -> dfu-util.
 
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the

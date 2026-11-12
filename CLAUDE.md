@@ -52,6 +52,7 @@ cargo test                                   # host testleri (workspace)
 cargo clippy --all-targets -- -D warnings    # lint kapısı
 cargo check -p <crate> --target thumbv7em-none-eabihf   # no_std doğrulaması
 cd crates/firmware && cargo build --release  # F405 binary
+cargo run --release -p fwstamp -- target/flash/oxipilot-f405.bin   # stamp length + CRC (after objcopy)
 cargo run --release -p sim-runner -- --alt 10 --duration 3   # SITL
 cargo run --release -p sim-runner -- --duration 3 --log target/u.oxl   # SITL + girdi-tam log
 cargo run --release -p replay -- target/u.oxl   # logu çekirdekte yeniden koştur

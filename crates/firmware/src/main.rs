@@ -36,6 +36,7 @@ use embassy_stm32::time::Hertz;
 use embassy_stm32::{bind_interrupts, pac, peripherals, usb};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_usb::driver::EndpointError;
+use oxi_board::fwstamp;
 use oxi_board::image::{BoardImage, NONE};
 use oxi_bus::Topic;
 use oxi_drivers::{Baro, BaroDevice, BusHandle, Imu, ImuDevice};
@@ -141,6 +142,39 @@ static WANT_DFU: AtomicBool = AtomicBool::new(false);
 /// Bench test: the control loop stops (spins) so the watchdog must reset.
 static HANG_TEST: AtomicBool = AtomicBool::new(false);
 static RESET: AtomicU8 = AtomicU8::new(0);
+
+/// Integrity stamp, filled after the build by `fwstamp` (`oxi_board::fwstamp`).
+#[used]
+static FW_STAMP: fwstamp::Stamp = fwstamp::Stamp::PLACEHOLDER;
+/// Boot check result: 0 ok, 1 unstamped, 2 mismatch.
+static FW_CRC: AtomicU8 = AtomicU8::new(1);
+const FLASH_BASE: usize = 0x0800_0000;
+/// Firmware sectors 0-9 (memory.x).
+const FIRMWARE_MAX: usize = 768 * 1024;
+
+/// Checks the flashed image against its stamp (~20 ms at 168 MHz).
+fn check_firmware() {
+    // SAFETY: a read of our own static; volatile so the compiler cannot use
+    // the placeholder it was built with instead of what `fwstamp` wrote.
+    let s = unsafe { core::ptr::read_volatile(&raw const FW_STAMP) };
+    let at = (&raw const FW_STAMP as usize).wrapping_sub(FLASH_BASE);
+    // SAFETY: the firmware region of this MCU's flash, read-only.
+    let flash = unsafe { core::slice::from_raw_parts(FLASH_BASE as *const u8, FIRMWARE_MAX) };
+    let v = match fwstamp::verify(flash, at, &s) {
+        fwstamp::Verdict::Ok => 0,
+        fwstamp::Verdict::Unstamped => 1,
+        fwstamp::Verdict::Mismatch => 2,
+    };
+    FW_CRC.store(v, Ordering::Relaxed);
+}
+
+fn firmware_text() -> &'static str {
+    match FW_CRC.load(Ordering::Relaxed) {
+        0 => "firmware crc ok",
+        2 => "FIRMWARE CRC MISMATCH: reflash",
+        _ => "firmware not stamped (dev build)",
+    }
+}
 
 const BOOT_OK: u8 = 0;
 const BOOT_NO_IMAGE: u8 = 1;
@@ -402,6 +436,7 @@ async fn main(spawner: Spawner) {
     let image = platform_embassy::board::load();
     let hse = image.ok().map(|b| b.hse_mhz).filter(|&m| m != NONE);
     let p = embassy_stm32::init(clocks(hse));
+    check_firmware();
 
     let mut boot = BOOT_OK;
     let (imu, rotation) = match &image {
@@ -527,13 +562,21 @@ async fn mavlink_link(
                 let hb = heartbeat();
                 add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
                 // Rotate the boot status, the loop timing and the baro.
-                let st = match (tick / 25) % 4 {
+                let st = match (tick / 25) % 5 {
                     0 => status(),
                     1 => timing(),
                     2 => baro_status(),
-                    _ => StatusText {
+                    3 => StatusText {
                         severity: severity::INFO,
                         text: Text50::from_text(params::boot_text()),
+                    },
+                    _ => StatusText {
+                        severity: if FW_CRC.load(Ordering::Relaxed) == 2 {
+                            severity::CRITICAL
+                        } else {
+                            severity::INFO
+                        },
+                        text: Text50::from_text(firmware_text()),
                     },
                 };
                 add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
@@ -710,7 +753,9 @@ fn heartbeat() -> Heartbeat {
         mav_type: 2,
         autopilot: 0,
         base_mode: mode_flag::CUSTOM_MODE_ENABLED,
-        system_status: if BOOT.load(Ordering::Relaxed) == BOOT_OK {
+        system_status: if BOOT.load(Ordering::Relaxed) == BOOT_OK
+            && FW_CRC.load(Ordering::Relaxed) != 2
+        {
             state::STANDBY
         } else {
             state::CRITICAL
