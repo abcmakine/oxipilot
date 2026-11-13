@@ -896,9 +896,10 @@ than the others' estimator-only replay). Order before the first flight:
    motors stopped and refuses to arm. Open: in-air restart policy (ArduPilot
    resumes armed after an in-flight watchdog reset) is a later decision.
 2. **Estimator rate split - done (F15e, ADR-0012 accepted).** State and
-   control at 1 kHz, covariance every 4th sample, brought up to date before
-   any fusion. F405: typical step 405 -> 181 us, worst case still ~790 us
-   (pseudo-measurement fusion; see the ADR).
+   control at 1 kHz, covariance every 4th sample. F405: typical step
+   405 -> 181 us. Worst case (F15i, measured on the board with the boot
+   bench): a fusion no longer forces a prediction and never shares a step
+   with one; worst step 837 -> 697 us with baro, 800 -> 584 us without.
 3. **Bench profile** - the regulated config requires Remote ID, so the
    board can never arm on the bench; an explicit, logged bench profile
    (board image or parameter), never a silent bypass.
@@ -910,8 +911,8 @@ Baro over I2C - done (F15f, 2026-11-13): register-level F4 I2C master
 interrupt cannot cause an extra ACK) from the board image; the DPS310 is
 read at 32 Hz in an async I/O task and handed to the 1 kHz loop through a
 `Topic` (ADR-0002). GEPRC F405: 99.4 kPa, 0 errors. The worst step rose to
-~930 us with baro fusion (still 0 overruns): the pseudo/fusion worst case
-(ADR-0012) is now the next performance item. Open check: the chip reports
+~930 us with baro fusion (still 0 overruns); fixed in F15i (697 us).
+Open check: the chip reports
 ~6 C, to be compared with the room.
 
 Parameters on the board - done (F15g, 2026-11-13): MAVLink parameter

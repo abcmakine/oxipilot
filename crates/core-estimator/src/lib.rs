@@ -165,8 +165,10 @@ pub struct EstimatorConfig {
     /// Doymuş her jiroskop örneğinde yönelim varyansına eklenen, rad (1σ).
     pub gyro_saturation_att_sd_rad: f32,
     /// Covariance prediction every this many IMU samples (ADR-0012); the
-    /// state itself is propagated on every sample. 1 = every sample. The
-    /// covariance is always brought up to date before a fusion.
+    /// state itself is propagated on every sample. 1 = every sample. A
+    /// fusion uses the covariance as last predicted (at most this many
+    /// samples old), and a step with a fusion postpones the prediction to
+    /// the next step, so the two costs never add up in one step.
     pub cov_every_n_imu: u8,
 }
 
@@ -364,11 +366,15 @@ impl Estimator {
     /// olmayan örnek filtreye girmez.
     pub fn update(&mut self, t: Timestamp, input: &Inputs<'_>) -> Report {
         let mut rep = Report::default();
-        for s in input.imu {
-            self.on_imu(s);
-        }
         let mag = latest_mag(input.mag);
         let baro = latest_baro(input.baro);
+        // A step that fuses does not also predict the covariance (ADR-0012):
+        // the prediction waits one step, bounded at twice the interval.
+        let fusing = self.running
+            && (mag.is_some() || baro.is_some() || !input.gnss.is_empty() || self.pseudo_due(t));
+        for s in input.imu {
+            self.on_imu(s, fusing);
+        }
         if !self.running {
             if mag.is_some() {
                 self.last_mag = mag;
@@ -378,9 +384,6 @@ impl Estimator {
             }
             self.try_finish_init();
             return rep;
-        }
-        if mag.is_some() || baro.is_some() || !input.gnss.is_empty() {
-            self.flush_cov();
         }
         if let Some(m) = mag {
             rep.heading_reset |= self.fuse_mag(t, m);
@@ -455,7 +458,7 @@ impl Estimator {
 
     // ------------------------------------------------------------- öngörü
 
-    fn on_imu(&mut self, s: &ImuSample) {
+    fn on_imu(&mut self, s: &ImuSample, fusing: bool) {
         if !s.is_plausible() {
             self.on_gyro_saturation(s);
             return;
@@ -493,7 +496,8 @@ impl Estimator {
         self.nav = nav::propagate(&self.nav, s.gyro_rps, s.accel_mps2, g, dt);
         self.cov_dt += dt;
         self.cov_n = self.cov_n.saturating_add(1);
-        if self.cov_n >= self.cfg.cov_every_n_imu {
+        let k = self.cfg.cov_every_n_imu;
+        if self.cov_n >= k && (!fusing || self.cov_n >= k.saturating_mul(2)) {
             self.flush_cov();
         }
     }
@@ -755,6 +759,16 @@ impl Estimator {
     /// Sahte ölçümler yatay konum/hız bayraklarını **kaldırmaz**: bayraklar
     /// yalnızca gerçek GNSS ölçümüne bağlıdır; PositionHold uydurma bir
     /// konumla uçmaz.
+    /// Whether [`Self::fuse_pseudo`] will fuse at `t` (same tests, no
+    /// side effects).
+    fn pseudo_due(&self, t: Timestamp) -> bool {
+        let aided = self.recent(self.t_gnss_pos, t) || self.recent(self.t_gnss_vel, t);
+        !aided
+            && self.t_pseudo.is_none_or(|l| {
+                t < l || t.duration_since(l).as_micros() >= self.cfg.pseudo_period_us
+            })
+    }
+
     fn fuse_pseudo(&mut self, t: Timestamp) {
         let aided = self.recent(self.t_gnss_pos, t) || self.recent(self.t_gnss_vel, t);
         if aided {
@@ -767,7 +781,6 @@ impl Estimator {
         if !due {
             return;
         }
-        self.flush_cov();
         self.t_pseudo = Some(t);
         let acc_n = core::mem::take(&mut self.acc_n);
         let acc_sum = core::mem::take(&mut self.acc_xy_sum);

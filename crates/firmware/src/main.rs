@@ -16,6 +16,7 @@
 #![no_std]
 #![no_main]
 
+mod bench;
 mod params;
 
 use core::cell::UnsafeCell;
@@ -118,6 +119,9 @@ static CTRL: IsrCell = IsrCell(UnsafeCell::new(None));
 /// Control loop timing (DWT cycle counter), microseconds.
 static LOOP_LAST_US: AtomicU32 = AtomicU32::new(0);
 static LOOP_MAX_US: AtomicU32 = AtomicU32::new(0);
+/// Worst step with a barometer sample, and without, µs.
+static BARO_STEP_MAX_US: AtomicU32 = AtomicU32::new(0);
+static PLAIN_STEP_MAX_US: AtomicU32 = AtomicU32::new(0);
 /// Periods missed because a step outlasted 1 ms.
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// After an overrun the next period is left empty so I/O still runs.
@@ -362,6 +366,7 @@ fn TIM6_DAC() {
         return;
     }
     let start = cortex_m::peripheral::DWT::cycle_count();
+    let had_baro;
     let now_us = embassy_time::Instant::now().as_micros();
     // SAFETY: only this handler uses CTRL once the timer runs (IsrCell).
     let slot = unsafe { &mut *CTRL.0.get() };
@@ -399,6 +404,7 @@ fn TIM6_DAC() {
         for u in &mut ups[..k] {
             u.t = t;
         }
+        had_baro = baro.is_some();
         let inputs = Inputs {
             imu,
             baro: baro.as_slice(),
@@ -416,6 +422,11 @@ fn TIM6_DAC() {
     let us = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(start) / 168;
     LOOP_LAST_US.store(us, Ordering::Relaxed);
     LOOP_MAX_US.fetch_max(us, Ordering::Relaxed);
+    if had_baro {
+        BARO_STEP_MAX_US.fetch_max(us, Ordering::Relaxed);
+    } else {
+        PLAIN_STEP_MAX_US.fetch_max(us, Ordering::Relaxed);
+    }
     if pac::TIM6.sr().read().uif() {
         // The next period already elapsed during this step: drop it and
         // leave the one after empty, so USB and telemetry keep running
@@ -437,6 +448,7 @@ async fn main(spawner: Spawner) {
     let hse = image.ok().map(|b| b.hse_mhz).filter(|&m| m != NONE);
     let p = embassy_stm32::init(clocks(hse));
     check_firmware();
+    bench::run();
 
     let mut boot = BOOT_OK;
     let (imu, rotation) = match &image {
@@ -562,7 +574,28 @@ async fn mavlink_link(
                 let hb = heartbeat();
                 add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
                 // Rotate the boot status, the loop timing and the baro.
-                let st = match (tick / 25) % 5 {
+                let st = match (tick / 25) % 7 {
+                    5 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        bench::text(&mut t);
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
+                    6 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        let _ = write!(
+                            t,
+                            "step max us baro {} plain {}",
+                            BARO_STEP_MAX_US.load(Ordering::Relaxed),
+                            PLAIN_STEP_MAX_US.load(Ordering::Relaxed)
+                        );
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
                     0 => status(),
                     1 => timing(),
                     2 => baro_status(),

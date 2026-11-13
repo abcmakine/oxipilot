@@ -645,6 +645,7 @@ name = "firmware"
 version = "0.0.1"
 dependencies = [
  "core-autopilot",
+ "core-estimator",
  "core-math",
  "core-types",
  "cortex-m",
