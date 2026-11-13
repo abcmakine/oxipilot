@@ -424,6 +424,7 @@ wire_struct!(ComplianceConfig {
     geofence,
     remote_id_required,
     traffic_required,
+    bench_profile,
 });
 wire_struct!(ParamUpdate { t, id, value });
 

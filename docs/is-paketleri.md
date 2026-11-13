@@ -900,9 +900,15 @@ than the others' estimator-only replay). Order before the first flight:
    405 -> 181 us. Worst case (F15i, measured on the board with the boot
    bench): a fusion no longer forces a prediction and never shares a step
    with one; worst step 837 -> 697 us with baro, 800 -> 584 us without.
-3. **Bench profile** - the regulated config requires Remote ID, so the
-   board can never arm on the bench; an explicit, logged bench profile
-   (board image or parameter), never a silent bypass.
+3. **Bench profile - done (F15j, 2026-11-13, owner's choices).** Parameter
+   `BENCH_PROFILE` (disarmed only, takes effect at the next boot, stored in
+   flash). `ComplianceConfig::bench()`: regulated geofence, Remote ID not
+   required, `bench_profile` recorded in the log header (schema 9). The
+   core caps motors at 30 % (`BENCH_MOTOR_MAX`) and disarms after 60 s
+   armed (`BENCH_ARM_LIMIT`); the firmware sends a WARNING STATUSTEXT every
+   other second while it is on. SITL: arms without Remote ID, full throttle
+   stays at 30 % and does not lift off, disarms at 60 s; the regulated
+   profile still refuses. Not yet checked on the board (it was unplugged).
 4. **RC input** - ELRS receiver (CRSF) on USART2 from the board image.
 5. **DShot (F15c)** - props off, bench first.
 

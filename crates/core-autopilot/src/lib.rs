@@ -86,6 +86,11 @@ const THROTTLE_IDLE_MAX: f32 = 0.05;
 const IDLE_CMD: f32 = 0.08;
 /// İniş sayılmak için "iniş isteniyor ama dikey hız ~0" koşulunun süresi.
 const LANDING_CONFIRM: Duration = Duration::from_millis(300);
+/// Bench profile: motor command cap (`[0, 1]`). Enough to spin props-off
+/// motors and check direction and ESC response, not to lift a vehicle.
+pub const BENCH_MOTOR_MAX: f32 = 0.3;
+/// Bench profile: armed time after which the vehicle disarms.
+pub const BENCH_ARM_LIMIT: Duration = Duration::from_millis(60_000);
 /// Kontrollü inişte (failsafe) yere değdikten sonra disarm gecikmesi.
 const FAILSAFE_DISARM_AFTER: Duration = Duration::from_millis(1000);
 /// Bu dikey hızın altı "durağan" sayılır, m/s.
@@ -216,6 +221,8 @@ pub struct Autopilot {
     landing_since: Option<Timestamp>,
     /// Yerde ve düşük itkide kalınan sürenin başladığı an (otomatik disarm).
     idle_since: Option<Timestamp>,
+    /// When the vehicle was armed (bench profile time limit).
+    armed_at: Option<Timestamp>,
     /// AltHold irtifa hedefi, m.
     alt_sp: f32,
     /// Ev konumu, yerel NED `[kuzey, doğu]`, m. Arm anında (konum geçerliyse)
@@ -277,6 +284,7 @@ impl Autopilot {
             fs_hold: false,
             landing_since: None,
             idle_since: None,
+            armed_at: None,
             alt_sp: 0.0,
             vel_ctrl: HorizontalVelocityController::multirotor_default(),
             pos_sp_ne: [0.0; 2],
@@ -356,6 +364,16 @@ impl Autopilot {
         }
         self.last_t = Some(t);
         self.steps = self.steps.saturating_add(1);
+
+        // Bench profile: arming is timed.
+        if self.config.compliance.bench_profile
+            && self.mode.allows_armed()
+            && self
+                .armed_at
+                .is_some_and(|a| t.duration_since(a).as_micros() >= BENCH_ARM_LIMIT.as_micros())
+        {
+            self.set_mode(t, FlightMode::Disarmed, &mut out.events);
+        }
 
         // 2. Sensör sağlığı.
         for s in input.imu {
@@ -822,8 +840,14 @@ impl Autopilot {
             out.events.push(t, Event::ActuatorSaturated);
         }
         self.last_sat = alloc.actuators.saturation;
-        self.last_actuators = alloc.actuators;
-        out.actuators = alloc.actuators;
+        let mut act = alloc.actuators;
+        if self.config.compliance.bench_profile {
+            for m in &mut act.motors {
+                *m = m.min(BENCH_MOTOR_MAX);
+            }
+        }
+        self.last_actuators = act;
+        out.actuators = act;
         out.actuators.sanitize();
         out.control_mode = control_mode;
         out.demanded_wrench = Wrench {
@@ -1274,6 +1298,7 @@ impl Autopilot {
                         .supports_position_control()
                         .then_some([st.pos_ned_m.x, st.pos_ned_m.y]);
                     self.home_alt_m = st.altitude_m();
+                    self.armed_at = Some(t);
                     self.set_mode(t, FlightMode::Stabilize, events);
                 }
             },

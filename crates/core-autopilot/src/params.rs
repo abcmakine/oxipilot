@@ -9,7 +9,7 @@ use core_types::{Duration, ParamValue};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 13;
+pub const COUNT: usize = 14;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -40,6 +40,9 @@ pub const FS_DESCENT_VEL: usize = 10;
 pub const DISARM_IDLE_T: usize = 11;
 /// RC frames missing this long: RC lost.
 pub const RC_TIMEOUT_T: usize = 12;
+/// Bench profile at the next boot (the platform reads it before it builds
+/// the compliance configuration).
+pub const BENCH_PROFILE: usize = 13;
 
 const fn f(
     name: &'static str,
@@ -180,6 +183,15 @@ pub static DEFS: [ParamDef; COUNT] = [
         "s",
         "RC lost after this long without frames (PX4 COM_RC_LOSS_T)",
     ),
+    ParamDef {
+        name: "BENCH_PROFILE",
+        default: ParamValue::Bool(false),
+        min: 0.0,
+        max: 1.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Bench profile from the next boot: no Remote ID, motors capped, timed arm",
+    },
 ];
 
 /// A parameter in seconds as a [`Duration`].

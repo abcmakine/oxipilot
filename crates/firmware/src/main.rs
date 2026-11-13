@@ -146,6 +146,8 @@ static WANT_DFU: AtomicBool = AtomicBool::new(false);
 /// Bench test: the control loop stops (spins) so the watchdog must reset.
 static HANG_TEST: AtomicBool = AtomicBool::new(false);
 static RESET: AtomicU8 = AtomicU8::new(0);
+/// Bench profile chosen at this boot (parameter `BENCH_PROFILE`).
+static BENCH: AtomicBool = AtomicBool::new(false);
 
 /// Integrity stamp, filled after the build by `fwstamp` (`oxi_board::fwstamp`).
 #[used]
@@ -443,6 +445,11 @@ async fn main(spawner: Spawner) {
     let reset = core_reset(platform_embassy::watchdog::take_reset_cause());
     // Before the watchdog: a pending save erases flash (the CPU stalls).
     let table = params::boot();
+    let bench = matches!(
+        table.get(core_autopilot::params::BENCH_PROFILE),
+        Some(core_types::ParamValue::Bool(true))
+    );
+    BENCH.store(bench, Ordering::Relaxed);
     RESET.store(reset as u8, Ordering::Relaxed);
     let image = platform_embassy::board::load();
     let hse = image.ok().map(|b| b.hse_mhz).filter(|&m| m != NONE);
@@ -476,6 +483,11 @@ async fn main(spawner: Spawner) {
         ap: Autopilot::new(Config {
             reset_cause: reset,
             params: table,
+            compliance: if bench {
+                core_types::ComplianceConfig::bench()
+            } else {
+                core_types::ComplianceConfig::regulated()
+            },
             ..Config::multirotor_default()
         }),
         imu,
@@ -574,7 +586,13 @@ async fn mavlink_link(
                 let hb = heartbeat();
                 add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
                 // Rotate the boot status, the loop timing and the baro.
+                // While the bench profile is on, every other message says so.
+                let bench_warning = BENCH.load(Ordering::Relaxed) && (tick / 25) % 2 == 1;
                 let st = match (tick / 25) % 7 {
+                    _ if bench_warning => StatusText {
+                        severity: severity::WARNING,
+                        text: Text50::from_text("BENCH PROFILE: no Remote ID, motors 30%, 60 s"),
+                    },
                     5 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         bench::text(&mut t);
