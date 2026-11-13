@@ -209,6 +209,19 @@ kapi_boardlint() {
         hata "boardlint: kart tanımı reddedildi"
 }
 
+kapi_docs() {
+    # The developer guide (docs/book): generated reference pages must match
+    # the code, and the book must build (mdBook, pinned in CI).
+    bolum "developer guide (docs)"
+    cargo run --quiet -p paramgen -- --check docs/book/src/reference/parameters.md ||
+        hata "docs: parameter reference is stale"
+    if command -v mdbook >/dev/null; then
+        mdbook build docs/book >/dev/null || hata "docs: mdbook build failed"
+    else
+        hata "docs: mdbook not installed (cargo install mdbook --locked --version 0.4.40)"
+    fi
+}
+
 kapi_jsbsim() {
     # Dış simülatör köprüsü (oxi-simlink) bağımsız bir fizik motoruyla:
     # JSBSim'de AltHold profili uçulur, log replay'de tolerans 0 ile aynı
@@ -262,7 +275,7 @@ kapi_jsbsim() {
         hata "jsbsim: log replay'de birebir değil"
 }
 
-TUM_KAPILAR=(bicim lint test nostd bagimlilik lisans yasakli boyut senaryo boardlint jsbsim)
+TUM_KAPILAR=(bicim lint test nostd bagimlilik lisans yasakli boyut senaryo boardlint docs jsbsim)
 SECILEN=("$@")
 [[ ${#SECILEN[@]} -eq 0 ]] && SECILEN=("${TUM_KAPILAR[@]}")
 

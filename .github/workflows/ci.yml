@@ -56,5 +56,9 @@ jobs:
         run: bash tools/ci/kapilar.sh boyut
       - name: Kart tanımları (boardlint)
         run: bash tools/ci/kapilar.sh boardlint
+      - name: mdBook
+        run: cargo install mdbook --locked --version 0.4.40
+      - name: Developer guide (docs)
+        run: bash tools/ci/kapilar.sh docs
       - name: JSBSim köprüsü
         run: bash tools/ci/kapilar.sh jsbsim

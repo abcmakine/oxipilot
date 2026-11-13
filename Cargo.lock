@@ -221,6 +221,10 @@ version = "0.0.1"
 [[package]]
 name = "paramgen"
 version = "0.0.1"
+dependencies = [
+ "core-autopilot",
+ "core-types",
+]
 
 [[package]]
 name = "platform-hil"

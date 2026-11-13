@@ -1,0 +1,38 @@
+# Timing: control loop and I/O
+
+## The rule (plan §6.1, ADR-0002)
+
+**The control loop is not async.** It runs in a hardware timer interrupt
+at a fixed rate; async (Embassy) is used only for I/O. A slow USB transfer
+or a sensor bus retry can therefore never delay a control step.
+
+## On the F405
+
+| Context | Priority | Work |
+|---|---|---|
+| TIM6 interrupt, 1 kHz | highest (`0x10`) | read the IMU (SPI), take the newest baro sample and parameter changes, `Autopilot::step`, publish outputs, feed the watchdog |
+| USB (OTG_FS) interrupt | lower (`0x60`) | USB stack |
+| Embassy tasks | thread mode | MAVLink link, barometer over I2C (32 Hz), parameter protocol |
+
+The control state is owned by the interrupt (`IsrCell`): `main` writes it
+once before the timer starts, then only the handler touches it. There is
+no critical section around `step` (an early version had one and starved
+USB). Tasks and the interrupt exchange data through `oxi-bus` topics:
+fixed ring buffers with a cursor per subscriber, safe from an interrupt.
+
+**Overrun guard:** if the next period already elapsed when a step ends,
+that period is dropped and the one after is skipped, so I/O keeps
+running and the overrun is counted and reported.
+
+## Measured cost (GEPRC F405, 168 MHz)
+
+Measured on the board with the DWT cycle counter, never estimated from
+host timings (see [Testing and measuring](../contributing/testing.md)).
+
+| | Typical | Worst |
+|---|---|---|
+| Control step, IMU + 32 Hz baro (F15i) | ~200 us | ~700 us |
+
+The estimator's covariance prediction runs every fourth IMU sample and
+never in the same step as a fusion ([ADR-0012](../subsystems/estimator.md#rate-split)).
+History of every measurement: `docs/is-paketleri.md`.

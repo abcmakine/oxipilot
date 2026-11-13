@@ -8,6 +8,7 @@ hedefler: host (test) + `thumbv7em-none-eabihf` (F405).
 | Soru | Dosya |
 |---|---|
 | Ne yapıyoruz, hangi paket sırada | `docs/is-paketleri.md` ← **önce buraya bak** |
+| Sistem bugün nasıl çalışıyor (geliştirici kitabı, İngilizce) | `docs/book/` (mdBook; `mdbook serve docs/book`) |
 | Bir karar neden böyle verildi | `docs/adr/` (0001..0012) |
 | Bütün plan (892 satır, pazar + regülasyon + yol haritası) | `docs/plan/otopilot-proje-plani.md` |
 | Lisans hangi crate'te ne | `docs/lisanslama.md` |
@@ -61,6 +62,10 @@ cargo run --release -p sim-runner -- --scenario scenarios   # TOML senaryoları 
 bash tools/ci/kapilar.sh [kapı...]           # CI kapılarının tamamı veya biri
 bash tools/ci/kapilar.sh jsbsim              # JSBSim'de uçuş (venv: target/simvenv)
 ```
+
+Her pakette geliştirici kitabının ilgili sayfası aynı PR'da güncellenir;
+parametre sayfası elle yazılmaz: `cargo run -p paramgen -- --write
+docs/book/src/reference/parameters.md`. `docs` kapısı ikisini de denetler.
 
 CI (`.github/workflows/ci.yml`) yalnızca bu betiği çağırır; yeni bir kapı
 betiğe eklenir, iş akışına bir adım olarak bağlanır.

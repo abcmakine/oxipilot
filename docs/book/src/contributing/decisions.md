@@ -1,0 +1,29 @@
+# Decisions (ADRs)
+
+Every architecture decision is a short numbered file in `docs/adr/`
+(template `0000-sablon.md`): context, decision, consequences,
+alternatives. They answer "why did we do it this way" six months later and
+serve as requirement rationale in certification (plan §6.4). A decision
+that changes is updated in place with the reason, not silently.
+
+| ADR | Decision |
+|---|---|
+| 0001 | Rust as the language |
+| 0002 | The control loop runs outside the async executor |
+| 0003 | The core is independent of the RTOS and the HAL |
+| 0004 | License layers (GPL core, Apache interfaces and models) |
+| 0005 | Zephyr not used |
+| 0006 | Determinism and replay |
+| 0007 | Enum dispatch for drivers and vehicles |
+| 0008 | Unified target: one binary, board definition at runtime |
+| 0009 | Tier profiles |
+| 0010 | HAL surface |
+| 0011 | The ground station in its own repository |
+| 0012 | Estimator rate split |
+
+The ADR files are in the repository: `docs/adr/` (file names are still
+Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).
+
+Plan conformance: at the start of each work package the relevant ADRs and
+the plan are checked, and a deviation is stated **before** code is
+written.

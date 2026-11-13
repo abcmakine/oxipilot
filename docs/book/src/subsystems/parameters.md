@@ -1,0 +1,38 @@
+# Parameters and storage
+
+Crates: `oxi-params` (table and storage format), `core-autopilot::params`
+(the core's table), firmware `params.rs`, `platform-embassy::param_flash`.
+
+## Table
+
+A fixed list of definitions (`ParamDef`: name, default and type, range,
+disarmed-only flag, unit, description) and a value array of the same
+length: no allocation, `Copy`. The definitions are the schema, and the
+[reference page](../reference/parameters.md) is generated from them.
+
+A change enters the core through `Inputs::params`, so it is in the log and
+replay knows the value in effect at every step. It is applied only when
+the name is known, the type matches exactly (no silent conversion), the
+value is finite and in range, and - for disarmed-only parameters - the
+vehicle is disarmed. Otherwise an event says why.
+
+## Storage format
+
+`ParamSet::encode` / `load`: magic `OXP1`, count, entries (16-byte name,
+type tag, 4-byte value), CRC-32. Names are stored with values, so a table
+that gained or lost parameters still loads what it recognises.
+
+## On the F405: saving across a reset
+
+The F405 has one flash bank. Erasing the 128 KB parameter sector stalls
+code fetch for 1-2 s: the control loop would stop and the watchdog reset
+the board in the middle of the erase. So a save is done across a reset:
+
+1. `MAV_CMD_PREFLIGHT_STORAGE` with `param1 = 1` (refused while armed).
+2. The table in effect is encoded into RAM that survives a reset, and the
+   board resets.
+3. First thing at boot, before the watchdog and the loop start, the
+   sector is erased and written, then loaded.
+
+STATUSTEXT reports the outcome: loaded, saved and loaded, defaults, store
+corrupt, or save failed.
