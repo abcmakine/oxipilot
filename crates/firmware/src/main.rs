@@ -19,6 +19,7 @@
 mod bench;
 mod motors;
 mod params;
+mod rc;
 
 use core::cell::UnsafeCell;
 use core::fmt::Write as _;
@@ -369,6 +370,28 @@ fn start_loop_timer() {
     }
 }
 
+/// RC USART receive interrupts (whichever instance the image names);
+/// below the control loop's priority.
+#[interrupt]
+fn USART1() {
+    rc::on_interrupt();
+}
+
+#[interrupt]
+fn USART2() {
+    rc::on_interrupt();
+}
+
+#[interrupt]
+fn USART3() {
+    rc::on_interrupt();
+}
+
+#[interrupt]
+fn USART6() {
+    rc::on_interrupt();
+}
+
 #[interrupt]
 fn TIM6_DAC() {
     pac::TIM6.sr().modify(|w| w.set_uif(false));
@@ -564,6 +587,22 @@ async fn main(spawner: Spawner) {
     let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), 64);
     let usb = builder.build();
     spawner.spawn(usb_task(usb).unwrap());
+    if let Some(u) = image.as_ref().ok().and_then(rc::setup) {
+        let irq = match rc::INSTANCE.load(Ordering::Relaxed) {
+            1 => pac::Interrupt::USART1,
+            2 => pac::Interrupt::USART2,
+            3 => pac::Interrupt::USART3,
+            _ => pac::Interrupt::USART6,
+        };
+        // SAFETY: priority below the control loop (0x10), above USB (0x60);
+        // the handler only moves bytes into a ring.
+        unsafe {
+            let mut cp = cortex_m::Peripherals::steal();
+            cp.NVIC.set_priority(irq, 0x40);
+            cortex_m::peripheral::NVIC::unmask(irq);
+        }
+        spawner.spawn(rc::task(u).unwrap());
+    }
     match baro {
         Ok(b) => {
             BARO_STATE.store(BARO_STARTING, Ordering::Relaxed);
@@ -617,7 +656,19 @@ async fn mavlink_link(
                 // Rotate the boot status, the loop timing and the baro.
                 // While the bench profile is on, every other message says so.
                 let bench_warning = BENCH.load(Ordering::Relaxed) && (tick / 25) % 2 == 1;
-                let st = match (tick / 25) % 8 {
+                let st = match (tick / 25) % 10 {
+                    8 | 9 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        if (tick / 25) % 10 == 8 {
+                            rc::link_text(&mut t);
+                        } else {
+                            rc::device_text(&mut t);
+                        }
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
                     7 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         let _ = write!(
