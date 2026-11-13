@@ -34,6 +34,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod block;
+pub mod store;
 pub mod wire;
 
 use core_types::{ComplianceConfig, Inputs, Outputs, Timestamp};
@@ -68,6 +69,8 @@ pub mod kind {
     pub const OUTPUTS: u8 = 2;
     /// Consecutive steps in one frame, lossless (ADR-0013, [`crate::block`]).
     pub const BLOCK: u8 = 3;
+    /// A logger note: inputs off, frames dropped (ADR-0013).
+    pub const NOTE: u8 = 4;
 }
 
 /// Kodlama hatası.
@@ -179,6 +182,38 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
             }
         }
     })
+}
+
+/// Why the logger wrote a note.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum NoteReason {
+    /// The flight ran out of room for inputs; outputs continue (ADR-0013).
+    InputsOff = 1,
+    /// The queue to the storage was full; `count` frames were lost.
+    Dropped = 2,
+}
+
+/// Writes a `NOTE` frame (`reason`, `count`).
+///
+/// # Errors
+/// [`EncodeError::BufferTooSmall`] when `out` is too small.
+pub fn write_note(reason: NoteReason, count: u32, out: &mut [u8]) -> Result<usize, EncodeError> {
+    write_frame(kind::NOTE, out, |w| {
+        (reason as u8).put(w);
+        count.put(w);
+    })
+}
+
+/// Decodes a `NOTE` payload into `(reason code, count)`.
+///
+/// # Errors
+/// A truncated or longer payload.
+pub fn decode_note(payload: &[u8]) -> Result<(u8, u32), DecodeError> {
+    let mut r = Reader::new(payload);
+    let v = (u8::get(&mut r)?, u32::get(&mut r)?);
+    r.finish()?;
+    Ok(v)
 }
 
 /// Bir `Outputs` kaydını `out`'a yazar.

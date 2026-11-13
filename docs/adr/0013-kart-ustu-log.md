@@ -68,6 +68,10 @@
 Replay of both logs: identical (0 differences in 10 000 and 200
 comparisons). `STEP` frames stay valid; `replay` reads both.
 
+Step 2 (writer policy, `oxi_log::store`): flights, oldest-first erase,
+inputs-off tail ring with a `NOTE` at the start of every tail unit;
+host tests on the HAL's in-memory NOR model.
+
 ## Order of work
 1. Block format and its SITL measurement. 2. Writer policy with a RAM
 `Storage` in host tests. 3. W25Q128 driver, SPI2 on the board, firmware

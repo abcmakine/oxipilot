@@ -16,9 +16,13 @@ workspace = true
 core-types.workspace = true
 core-vehicle.workspace = true
 core-autopilot.workspace = true
+oxi-hal.workspace = true
 
 [features]
 default = []
 # Adım kayıtlarını sahiplenilmiş vektörlere çözmek için (host araçları).
 # Firmware yalnızca yazar ve bu özelliği açmaz.
 alloc = []
+
+[dev-dependencies]
+oxi-hal = { workspace = true, features = ["mock"] }

@@ -21,7 +21,9 @@
 
 use core_types::{ImuSample, Inputs, Timestamp};
 
-use crate::wire::{DecodeError, Reader, Wire, Writer};
+#[cfg(any(feature = "alloc", test))]
+use crate::wire::{DecodeError, Reader};
+use crate::wire::{Wire, Writer};
 use crate::{EncodeError, FRAME_OVERHEAD, SYNC, crc32, kind};
 
 const IMU: u16 = 1 << 0;
@@ -35,6 +37,7 @@ const PARAMS: u16 = 1 << 7;
 const MISSION: u16 = 1 << 8;
 const RC: u16 = 1 << 9;
 const REMOTE_ID: u16 = 1 << 10;
+#[cfg(any(feature = "alloc", test))]
 const KNOWN: u16 = (1 << 11) - 1;
 
 pub(crate) fn put_varint(w: &mut Writer<'_>, mut v: u64) {
@@ -50,6 +53,7 @@ pub(crate) fn put_varint(w: &mut Writer<'_>, mut v: u64) {
     }
 }
 
+#[cfg(any(feature = "alloc", test))]
 pub(crate) fn get_varint(r: &mut Reader<'_>) -> Result<u64, DecodeError> {
     let mut v = 0u64;
     for shift in (0..64).step_by(7) {
@@ -68,6 +72,7 @@ const fn zigzag(v: i64) -> u64 {
     z
 }
 
+#[cfg(any(feature = "alloc", test))]
 const fn unzigzag(z: u64) -> i64 {
     #[allow(clippy::cast_possible_wrap, reason = "zigzag decoding")]
     let v = ((z >> 1) as i64) ^ -((z & 1) as i64);

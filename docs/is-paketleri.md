@@ -976,7 +976,10 @@ On-board log, step 1 (ADR-0013 accepted, 2026-11-14): lossless `BLOCK`
 frames in `oxi-log` (schema 10) - one framing per block, delta times, a
 presence mask. SITL 10 s: inputs 76.5 -> 39 B/step; with outputs at
 20 Hz 44.2 KB/s, ~6.3 min on 16 MB; replay identical. `sim-runner
---log-out-every N`. Next: writer policy, W25Q128 driver, download, logdec.
+--log-out-every N`. Step 2: writer policy `oxi_log::store` over the HAL
+`Storage` (flights, oldest erased first, inputs-off tail ring, `NOTE`
+frames), host-tested on the in-memory NOR model. Next: W25Q128 driver and
+SPI2 on the board, firmware wiring, download over MAVLink, logdec.
 
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
