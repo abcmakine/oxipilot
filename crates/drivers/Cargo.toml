@@ -21,6 +21,7 @@ serde = { workspace = true, features = ["std"] }
 toml.workspace = true
 
 [dev-dependencies]
+oxi-log.workspace = true
 # build/gen.rs üreticisi lib testlerine de dahil edilir (şema testleri).
 serde = { workspace = true, features = ["std"] }
 toml.workspace = true

@@ -225,3 +225,29 @@ verified = false
 [dma.tim1_ch3]
 options = [{ dma = 2, stream = 6, channel = 6 }, { dma = 2, stream = 6, channel = 0 }]
 verified = false
+
+# SPI2 (GEPRC F405: 16 MB log flash, W25Q128), from DS8626 knowledge.
+[pin.PB12]
+af = {} # GPIO chip-select of the log flash
+verified = false
+
+[pin.PB13]
+af = { spi2_sck = 5 }
+verified = false
+
+[pin.PB14]
+af = { spi2_miso = 5 }
+verified = false
+
+[pin.PB15]
+af = { spi2_mosi = 5 }
+verified = false
+
+# SPI2 DMA requests (RM0090 DMA1 request mapping).
+[dma.spi2_rx]
+options = [{ dma = 1, stream = 3, channel = 0 }]
+verified = false
+
+[dma.spi2_tx]
+options = [{ dma = 1, stream = 4, channel = 0 }]
+verified = false
