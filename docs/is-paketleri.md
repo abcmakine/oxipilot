@@ -919,15 +919,16 @@ interrupt cannot cause an extra ACK) from the board image; the DPS310 is
 read at 32 Hz in an async I/O task and handed to the 1 kHz loop through a
 `Topic` (ADR-0002). GEPRC F405: 99.4 kPa, 0 errors. The worst step rose to
 ~930 us with baro fusion (still 0 overruns); fixed in F15i (697 us).
-**Open: DPS310 temperature source.**
-On the GEPRC F405 the chip reads 3.2 C with the IMU at 25.5 C. A one-off
-experiment (not committed) with the temperature sensor opposite to the
-one `COEF_SRCE` names gave 30.3 C (IMU 27.0 C) and 337 Pa more pressure.
-So the coefficient-source bit and the coefficients disagree on this chip;
-this is not the documented ~60 C errata. Next: read `COEF_SRCE` on the
-board and decide the rule (e.g. check both sources at init against a
-plausibility window) instead of flipping the bit. Altitude is relative to
-the boot reference, so flight is not affected; absolute pressure is.
+**DPS310 temperature on this chip (2026-11-13):** reads ~7 C with the
+IMU at ~29 C. `COEF_SRCE` reads 0x2E (bit 7 = 0: coefficients for the
+internal sensor); with the external sensor (one-off experiment) it reads
+30 C and pressure is 337 Pa higher. Infineon's fuse-bit workaround (as in
+INAV and ArduPilot, now in our driver) and an extra flushed temperature
+measurement do not change it. Betaflight, INAV, PX4 and ArduPilot all
+follow `COEF_SRCE`, so they would show the same. Flight is not affected:
+altitude is relative to the boot reference. Absolute pressure is off by
+~340 Pa; an override (e.g. pick the sensor whose temperature agrees with
+the IMU) is an open, owner-level choice.
 
 Parameters on the board - done (F15g, 2026-11-13): MAVLink parameter
 protocol (list, read, set; same mapping as the SITL link) and storage in
