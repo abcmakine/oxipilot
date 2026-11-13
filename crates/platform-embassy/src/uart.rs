@@ -23,7 +23,10 @@ const SR_TXE: u32 = 1 << 7;
 const CR1_RE: u32 = 1 << 2;
 const CR1_TE: u32 = 1 << 3;
 const CR1_UE: u32 = 1 << 13;
+const CR2: usize = 0x10;
+const CR2_STOP_2: u32 = 0b10 << 12;
 const CR3: usize = 0x14;
+const CR3_HDSEL: u32 = 1 << 3;
 const CR3_DMAR: u32 = 1 << 6;
 const RCC_AHB1ENR: *mut u32 = 0x4002_3830 as *mut u32;
 const DMA_CR_EN: u32 = 1 << 0;
@@ -36,6 +39,17 @@ const PCLK1_HZ: u32 = 42_000_000;
 const PCLK2_HZ: u32 = 84_000_000;
 /// Spins for one transmitted byte before giving up (~1 ms).
 const TX_SPIN: u32 = 40_000;
+
+/// Line options beyond 8N1.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Options {
+    /// One wire on the TX pin for both directions (SmartAudio).
+    pub half_duplex: bool,
+    /// Two stop bits.
+    pub two_stop_bits: bool,
+    /// Pull the line down (SmartAudio transmitters expect it).
+    pub pull_down: bool,
+}
 
 /// Why the USART could not be set up.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,6 +73,15 @@ impl Uart {
     /// # Errors
     /// Unknown instance or an invalid pin.
     pub fn init(u: &ImageUart, baud: u32) -> Result<Self, UartError> {
+        Self::init_with(u, baud, Options::default())
+    }
+
+    /// As [`Self::init`] with line [`Options`]. In half-duplex only the TX
+    /// pin is configured.
+    ///
+    /// # Errors
+    /// Unknown instance or an invalid pin.
+    pub fn init_with(u: &ImageUart, baud: u32, opt: Options) -> Result<Self, UartError> {
         // SAFETY: RCC enable bits of this USART only.
         let (base, clk) = unsafe {
             match u.instance {
@@ -81,16 +104,26 @@ impl Uart {
                 _ => return Err(UartError::BadInstance),
             }
         };
-        for p in [u.tx, u.rx] {
+        let pins: &[_] = if opt.half_duplex {
+            &[u.tx]
+        } else {
+            &[u.tx, u.rx]
+        };
+        for p in pins {
             if p.pin == NONE {
                 continue;
             }
-            Pin::from_code(p.pin)
-                .ok_or(UartError::MissingPin)?
-                .alternate(p.af);
+            let pin = Pin::from_code(p.pin).ok_or(UartError::MissingPin)?;
+            if opt.pull_down {
+                pin.alternate_pull_down(p.af);
+            } else {
+                pin.alternate(p.af);
+            }
         }
         let s = Self { base };
         s.wr(CR1, 0);
+        s.wr(CR2, if opt.two_stop_bits { CR2_STOP_2 } else { 0 });
+        s.wr(CR3, if opt.half_duplex { CR3_HDSEL } else { 0 });
         // Oversampling by 16: BRR = clock / baud (mantissa and fraction).
         s.wr(BRR, (clk + baud / 2) / baud.max(1));
         s.wr(CR1, CR1_UE | CR1_TE | CR1_RE);

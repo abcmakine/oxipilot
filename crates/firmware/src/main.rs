@@ -20,6 +20,7 @@ mod bench;
 mod motors;
 mod params;
 mod rc;
+mod vtx;
 
 use core::cell::UnsafeCell;
 use core::fmt::Write as _;
@@ -568,6 +569,9 @@ async fn main(spawner: Spawner) {
     if let Some((u, rx)) = image.as_ref().ok().and_then(rc::setup) {
         spawner.spawn(rc::task(u, rx).unwrap());
     }
+    if let Some((u, rx)) = image.as_ref().ok().and_then(vtx::setup) {
+        spawner.spawn(vtx::task(u, rx).unwrap());
+    }
     match baro {
         Ok(b) => {
             BARO_STATE.store(BARO_STARTING, Ordering::Relaxed);
@@ -621,7 +625,15 @@ async fn mavlink_link(
                 // Rotate the boot status, the loop timing and the baro.
                 // While the bench profile is on, every other message says so.
                 let bench_warning = BENCH.load(Ordering::Relaxed) && (tick / 25) % 2 == 1;
-                let st = match (tick / 25) % 10 {
+                let st = match (tick / 25) % 11 {
+                    10 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        vtx::text(&mut t);
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
                     8 | 9 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         if (tick / 25) % 10 == 8 {

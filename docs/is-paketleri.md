@@ -75,6 +75,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F14a | 48708 B | 1136 B | + parameter table (names and descriptions are in flash), parameter checks |
 | F14b | 50988 B | 1136 B | + mission store and Mission mode |
 | F15b | 101204 B | 10352 B | real firmware: Embassy, USB, platform layer, drivers; control crates at opt-level 3 for speed (the earlier rows measured the core alone at "z") |
+| F15l | 120448 B | 13844 B | + SmartAudio VTX control, UART half-duplex options |
 | F15k | 117616 B | 13412 B | + register-level USART with circular DMA, CRSF device ping/info, RC link telemetry |
 | F15c | 114700 B | 12572 B | + DShot600 output (bitbang), ESC beep command, on-board bench and step timing |
 | F15h | 110920 B | 12136 B | + firmware integrity stamp and boot CRC check |
@@ -918,6 +919,14 @@ than the others' estimator-only replay). Order before the first flight:
    pings the receiver; it answers "BFPV Nano 2G4RX", ExpressLRS 4.0.0,
    every ping, 0 bad frames, without a bound transmitter. Next: channels
    into the core, arm switch, motor order/direction with props off.
+
+VTX over SmartAudio - done (F15l, 2026-11-14): the GEPRC F405's analog
+VTX is on USART1 (Betaflight `serial UART1 2048`; the board file said
+mavlink2, corrected). One wire, 4800 baud, 2 stop bits, pull-down, DMA
+receive. At boot the firmware lowers the power to the lowest listed level:
+29 dBm (800 mW) -> 14 dBm (25 mW) on the bench, confirmed by the VTX's own
+power LEDs. Betaflight's and INAV's SmartAudio line settings were read
+(reading log). Open: a flight-power parameter.
 5. **DShot (F15c) - done on the bench (2026-11-13).** DShot600 on the four
    motor pins of the board image, CPU-timed GPIO in the control interrupt
    (~27 us per frame; the encoder's timer + DMA design can replace it).

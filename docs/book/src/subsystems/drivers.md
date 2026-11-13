@@ -13,6 +13,7 @@ ADR-0007), and `create(id, bus)` builds the one the board image names.
 | Barometer | DPS310, BMP280 | DPS310 on I2C2, 32 Hz |
 | GNSS | u-blox (UBX) | Host tests only |
 | RC | SBUS, CRSF | CRSF link on USART2 (420 kbaud, DMA): receiver answers pings; channels not yet given to the core |
+| VTX | SmartAudio 1 / 2 / 2.1 | USART1, one wire: set to the lowest power at boot |
 | ESC | DShot | DShot600 on 4 outputs, ESC beep verified with a battery |
 
 Driver tests replay register traces (`TraceI2c` and friends) written from
@@ -61,6 +62,21 @@ answered, 0 bad frames.
 quality into `Inputs::rc`, the arm switch, then motor order and direction
 with props off. An unbound ExpressLRS receiver enters bind mode on its own
 at power-up; that is expected.
+
+## Video transmitter (SmartAudio)
+
+`oxi_drivers::vtx::smartaudio` builds requests and parses replies; it is a
+plain module like DShot, not a manifest family, and `smartaudio` is a
+built-in UART function of the board format. The line is one wire on the
+TX pin: 4800 baud, 2 stop bits, push-pull with a pull-down (the settings
+Betaflight uses; INAV uses no pull), received by DMA. Our own request comes
+back on the shared wire and is told apart by its odd command byte.
+
+At boot the firmware asks for the settings and, when the reported power is
+above the lowest level the transmitter lists, sets that lowest level
+(SmartAudio 2.1 sets power in dBm). GEPRC F405 bench: 5865 MHz, 29 dBm
+(800 mW, the Betaflight setting, warm on the desk) lowered to 14 dBm
+(25 mW), 0 bad replies. A parameter for the flight power is open.
 
 ## Known chip behaviour
 

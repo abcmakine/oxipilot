@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! TBS SmartAudio (analog video transmitter control), versions 1, 2, 2.1.
+//!
+//! Written from the public SmartAudio description; Betaflight's driver was
+//! read for the line settings and frame details (see the reading log in
+//! `docs/temiz-oda-politikasi.md`), no code copied.
+//!
+//! Line: one wire, half duplex, 4800 baud, 8 data bits, 2 stop bits.
+//! Request: `AA 55 (cmd << 1 | 1) len payload crc`, CRC-8 (poly 0xD5)
+//! over everything from `AA`. Reply: `AA 55 cmd len payload crc`, CRC over
+//! `cmd len payload`. On the shared wire our own request comes back too;
+//! its odd command byte tells it apart.
+
+use crate::rc::crsf::crc8;
+
+const GET_SETTINGS: u8 = 0x01;
+const SET_POWER: u8 = 0x02;
+/// Version byte of a v2 / v2.1 settings reply.
+const SETTINGS_V2: u8 = 0x09;
+const SETTINGS_V21: u8 = 0x11;
+/// Longest reply payload accepted.
+const MAX_PAYLOAD: usize = 24;
+
+fn request<const N: usize>(cmd: u8, payload: &[u8]) -> [u8; N] {
+    // Leading 0x00: a wake-up byte many transmitters need on an idle-low
+    // line; not part of the frame.
+    let mut f = [0u8; N];
+    f[1] = 0xAA;
+    f[2] = 0x55;
+    f[3] = (cmd << 1) | 1;
+    f[4] = u8::try_from(payload.len()).unwrap_or(0);
+    f[5..5 + payload.len()].copy_from_slice(payload);
+    f[N - 1] = crc8(&f[1..N - 1]);
+    f
+}
+
+/// "Report your settings".
+#[must_use]
+pub fn get_settings() -> [u8; 6] {
+    request(GET_SETTINGS, &[])
+}
+
+/// Set the output power in dBm (SmartAudio 2.1). `0` dBm is pit mode on
+/// 2.1 transmitters.
+#[must_use]
+pub fn set_power_dbm(dbm: u8) -> [u8; 7] {
+    request(SET_POWER, &[dbm | 0x80])
+}
+
+/// A transmitter's settings.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Settings {
+    /// SmartAudio version: 1, 2 or 3 (= 2.1).
+    pub version: u8,
+    /// Channel index (band * 8 + channel).
+    pub channel: u8,
+    /// Power as the transmitter reports it (index, or dBm on 2.1).
+    pub power: u8,
+    /// Mode flags (pit mode, ...).
+    pub mode: u8,
+    /// Frequency, MHz.
+    pub freq_mhz: u16,
+    /// Current power, dBm (2.1 only).
+    pub dbm: Option<u8>,
+    /// Supported power levels, dBm (2.1 only), first `n_levels` valid.
+    pub levels: [u8; 8],
+    /// Number of valid `levels`.
+    pub n_levels: u8,
+}
+
+impl Settings {
+    /// Lowest supported power above pit mode, dBm (2.1).
+    #[must_use]
+    pub fn lowest_dbm(&self) -> Option<u8> {
+        self.levels[..usize::from(self.n_levels).min(8)]
+            .iter()
+            .copied()
+            .filter(|&d| d > 0)
+            .min()
+    }
+}
+
+/// What a reply said.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reply {
+    /// Answer to [`get_settings`].
+    Settings(Settings),
+    /// Answer to [`set_power_dbm`]: the power now set.
+    Power(u8),
+}
+
+/// Byte-stream reply parser.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Parser {
+    state: u8,
+    cmd: u8,
+    len: u8,
+    buf: [u8; MAX_PAYLOAD],
+    n: usize,
+    /// Replies with a bad CRC.
+    pub bad_crc: u32,
+}
+
+impl Parser {
+    /// A parser waiting for a frame.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            state: 0,
+            cmd: 0,
+            len: 0,
+            buf: [0; MAX_PAYLOAD],
+            n: 0,
+            bad_crc: 0,
+        }
+    }
+
+    /// Feeds one byte; returns a decoded reply when one is complete.
+    pub fn push(&mut self, b: u8) -> Option<Reply> {
+        match self.state {
+            0 => self.state = u8::from(b == 0xAA),
+            1 => self.state = if b == 0x55 { 2 } else { u8::from(b == 0xAA) },
+            2 => {
+                self.cmd = b;
+                self.state = 3;
+            }
+            3 => {
+                self.len = b;
+                self.n = 0;
+                self.state = if usize::from(b) > MAX_PAYLOAD {
+                    0
+                } else if b == 0 {
+                    5
+                } else {
+                    4
+                };
+            }
+            4 => {
+                self.buf[self.n] = b;
+                self.n += 1;
+                if self.n == usize::from(self.len) {
+                    self.state = 5;
+                }
+            }
+            _ => {
+                self.state = 0;
+                return self.finish(b);
+            }
+        }
+        None
+    }
+
+    fn finish(&mut self, crc: u8) -> Option<Reply> {
+        let p = &self.buf[..self.n];
+        // Our own request echoed on the wire (odd command byte, CRC over
+        // the header too): ignore without counting it as an error.
+        if self.cmd & 1 == 1 && self.cmd != SETTINGS_V2 && self.cmd != SETTINGS_V21 {
+            return None;
+        }
+        let mut body = [0u8; MAX_PAYLOAD + 2];
+        body[0] = self.cmd;
+        body[1] = self.len;
+        body[2..2 + p.len()].copy_from_slice(p);
+        if crc8(&body[..2 + p.len()]) != crc {
+            if self.cmd & 1 == 0 || p.len() >= 5 {
+                self.bad_crc = self.bad_crc.saturating_add(1);
+            }
+            return None;
+        }
+        match self.cmd {
+            GET_SETTINGS | SETTINGS_V2 | SETTINGS_V21 if p.len() >= 5 => {
+                let mut s = Settings {
+                    version: match self.cmd {
+                        GET_SETTINGS => 1,
+                        SETTINGS_V2 => 2,
+                        _ => 3,
+                    },
+                    channel: p[0],
+                    power: p[1],
+                    mode: p[2],
+                    freq_mhz: u16::from_be_bytes([p[3], p[4]]),
+                    ..Settings::default()
+                };
+                if s.version == 3 && p.len() >= 7 {
+                    s.dbm = Some(p[5]);
+                    let n = usize::from(p[6]).min(8).min(p.len() - 7);
+                    s.levels[..n].copy_from_slice(&p[7..7 + n]);
+                    s.n_levels = u8::try_from(n).unwrap_or(0);
+                }
+                Some(Reply::Settings(s))
+            }
+            SET_POWER if !p.is_empty() => Some(Reply::Power(p[0])),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply(cmd: u8, payload: &[u8]) -> Vec<u8> {
+        let mut body = vec![cmd, u8::try_from(payload.len()).unwrap()];
+        body.extend_from_slice(payload);
+        let mut f = vec![0xAA, 0x55];
+        f.extend_from_slice(&body);
+        f.push(crc8(&body));
+        f
+    }
+
+    fn feed(p: &mut Parser, bytes: &[u8]) -> Vec<Reply> {
+        bytes.iter().filter_map(|&b| p.push(b)).collect()
+    }
+
+    #[test]
+    fn requests_carry_the_header_crc_and_a_wake_up_byte() {
+        let g = get_settings();
+        assert_eq!(g[..5], [0x00, 0xAA, 0x55, 0x03, 0x00]);
+        assert_eq!(g[5], crc8(&g[1..5]));
+        let p = set_power_dbm(14);
+        assert_eq!(p[..6], [0x00, 0xAA, 0x55, 0x05, 0x01, 14 | 0x80]);
+    }
+
+    #[test]
+    fn a_v21_settings_reply_gives_power_levels() {
+        // channel 0, power 29 dBm index, mode 0, 5865 MHz, current 29 dBm,
+        // 4 levels: 14 23 27 29 (25/200/500/800 mW).
+        let f = reply(SETTINGS_V21, &[0, 3, 0, 0x16, 0xE9, 29, 4, 14, 23, 27, 29]);
+        let r = feed(&mut Parser::new(), &f);
+        let Some(Reply::Settings(s)) = r.first().copied() else {
+            panic!("{r:?}");
+        };
+        assert_eq!(s.version, 3);
+        assert_eq!(s.freq_mhz, 5865);
+        assert_eq!(s.dbm, Some(29));
+        assert_eq!(s.lowest_dbm(), Some(14));
+    }
+
+    #[test]
+    fn our_own_echo_is_ignored_and_the_reply_after_it_is_read() {
+        let mut bytes = get_settings()[1..].to_vec();
+        bytes.extend(reply(SET_POWER, &[14]));
+        let mut p = Parser::new();
+        assert_eq!(feed(&mut p, &bytes), vec![Reply::Power(14)]);
+        assert_eq!(p.bad_crc, 0);
+    }
+
+    #[test]
+    fn a_corrupted_reply_is_counted() {
+        let mut f = reply(SET_POWER, &[14]);
+        let last = f.len() - 1;
+        f[last] ^= 0x55;
+        let mut p = Parser::new();
+        assert!(feed(&mut p, &f).is_empty());
+        assert_eq!(p.bad_crc, 1);
+    }
+}

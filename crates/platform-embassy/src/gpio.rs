@@ -77,7 +77,16 @@ impl Pin {
         r.moder().modify(|w| w.set_moder(n, Moder::ALTERNATE));
     }
 
-    /// Push-pull output, starting at `high`.
+    /// Alternate function, push-pull with the internal pull-down
+    /// (SmartAudio's one-wire line).
+    pub fn alternate_pull_down(self, af: u8) {
+        self.alternate(af);
+        let n = usize::from(self.num);
+        self.regs()
+            .pupdr()
+            .modify(|w| w.set_pupdr(n, Pupdr::PULL_DOWN));
+    }
+
     /// Alternate function, open-drain with the internal pull-up (I2C).
     pub fn alternate_open_drain(self, af: u8) {
         self.enable_clock();
@@ -91,6 +100,7 @@ impl Pin {
         r.moder().modify(|w| w.set_moder(n, Moder::ALTERNATE));
     }
 
+    /// Push-pull output, starting at `high`.
     pub fn output(self, high: bool) {
         self.enable_clock();
         self.set(high);
