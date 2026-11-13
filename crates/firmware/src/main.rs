@@ -131,6 +131,9 @@ static OUTPUTS: Topic<Outputs, 2> = Topic::new();
 static BARO: Topic<BaroSample, 2> = Topic::new();
 static BARO_STATE: AtomicU8 = AtomicU8::new(BARO_NONE);
 static BARO_ERRORS: AtomicU32 = AtomicU32::new(0);
+/// Last IMU die temperature, 0.1 C: a second thermometer to cross-check
+/// the barometer's temperature.
+static IMU_TEMP_DC: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(i32::MIN);
 const BARO_NONE: u8 = 0;
 const BARO_STARTING: u8 = 1;
 const BARO_RUNNING: u8 = 2;
@@ -306,11 +309,14 @@ fn baro_status() -> StatusText {
             // Integers only: float formatting would cost ~10 KB of flash.
             #[allow(clippy::cast_possible_truncation, reason = "plausible ranges")]
             let (pa, dc) = (s.pressure_pa as i32, (s.temp_c * 10.0) as i32);
+            let it = IMU_TEMP_DC.load(Ordering::Relaxed);
             write!(
                 t,
-                "baro {pa} Pa {}.{} C err {errs}",
+                "baro {pa} Pa {}.{} C imu {}.{} C err {errs}",
                 dc / 10,
-                (dc % 10).abs()
+                (dc % 10).abs(),
+                it / 10,
+                (it % 10).abs()
             )
         }
         (BARO_STARTING | BARO_RUNNING, _) => write!(t, "baro: starting, err {errs}"),
@@ -379,6 +385,8 @@ fn TIM6_DAC() {
         if let Some(imu) = c.imu.as_mut() {
             match imu.read(t) {
                 Ok(mut s) => {
+                    #[allow(clippy::cast_possible_truncation, reason = "plausible range")]
+                    IMU_TEMP_DC.store((s.temp_c * 10.0) as i32, Ordering::Relaxed);
                     s.gyro_rps = platform_embassy::board::rotate(c.rotation, s.gyro_rps);
                     s.accel_mps2 = platform_embassy::board::rotate(c.rotation, s.accel_mps2);
                     sample = Some(s);
