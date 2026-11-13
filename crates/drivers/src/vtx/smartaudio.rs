@@ -69,6 +69,19 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The highest supported level (dBm) whose power is at most `mw`, or the
+    /// lowest level when even that is above `mw` (2.1).
+    #[must_use]
+    pub fn level_for_mw(&self, mw: u16) -> Option<u8> {
+        let levels = &self.levels[..usize::from(self.n_levels).min(8)];
+        levels
+            .iter()
+            .copied()
+            .filter(|&d| d > 0 && dbm_to_mw(d) <= mw)
+            .max()
+            .or_else(|| self.lowest_dbm())
+    }
+
     /// Lowest supported power above pit mode, dBm (2.1).
     #[must_use]
     pub fn lowest_dbm(&self) -> Option<u8> {
@@ -78,6 +91,16 @@ impl Settings {
             .filter(|&d| d > 0)
             .min()
     }
+}
+
+/// dBm to mW, rounded (`10^(dBm/10)`), for 0..=30 dBm; above, 1000.
+#[must_use]
+pub fn dbm_to_mw(dbm: u8) -> u16 {
+    const MW: [u16; 31] = [
+        1, 1, 2, 2, 3, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 32, 40, 50, 63, 79, 100, 126, 158, 200,
+        251, 316, 398, 501, 631, 794, 1000,
+    ];
+    MW.get(usize::from(dbm)).copied().unwrap_or(1000)
 }
 
 /// What a reply said.
@@ -234,6 +257,19 @@ mod tests {
         assert_eq!(s.freq_mhz, 5865);
         assert_eq!(s.dbm, Some(29));
         assert_eq!(s.lowest_dbm(), Some(14));
+    }
+
+    #[test]
+    fn a_power_in_mw_rounds_down_to_a_level_the_vtx_has() {
+        let mut s = Settings {
+            n_levels: 4,
+            ..Settings::default()
+        };
+        s.levels[..4].copy_from_slice(&[14, 23, 27, 29]);
+        assert_eq!(s.level_for_mw(25), Some(14));
+        assert_eq!(s.level_for_mw(400), Some(23));
+        assert_eq!(s.level_for_mw(800), Some(29));
+        assert_eq!(s.level_for_mw(5), Some(14), "below every level: the lowest");
     }
 
     #[test]

@@ -2,10 +2,10 @@
 //! Analog video transmitter over SmartAudio, on the UART the board image
 //! names `smartaudio`.
 //!
-//! At boot the transmitter is asked for its settings and, when it reports
-//! a power above its lowest level, set to that lowest level (SmartAudio
-//! 2.1, dBm). On the bench a VTX at 800 mW without airflow heats up; a
-//! parameter for the flight power is an open item.
+//! The power follows two parameters, as in Betaflight and ArduPilot:
+//! `VTX_LOW_DISARM` (lowest level while disarmed: on the bench a VTX at
+//! 800 mW without airflow heats up) and `VTX_POWER` (mW when armed,
+//! rounded down to a level the VTX has). SmartAudio 2.1 sets power in dBm.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -62,13 +62,32 @@ async fn ask(
     got
 }
 
-/// Queries the transmitter, lowers its power once, then reports it.
+/// The power the parameters ask for now: the lowest level while disarmed
+/// (when `VTX_LOW_DISARM`), else `VTX_POWER` rounded down to a level the
+/// transmitter has.
+fn wanted_dbm(s: &Settings) -> Option<u8> {
+    use core_autopilot::params::{VTX_LOW_DISARM, VTX_POWER};
+    use core_types::ParamValue;
+    let table = crate::params::TABLE.latest()?;
+    let armed = crate::OUTPUTS.latest().is_some_and(|o| o.is_armed());
+    let low_disarm = !matches!(table.get(VTX_LOW_DISARM), Some(ParamValue::Bool(false)));
+    if !armed && low_disarm {
+        return s.lowest_dbm();
+    }
+    let mw = match table.get(VTX_POWER) {
+        Some(ParamValue::I32(v)) => u16::try_from(v.clamp(0, 1000)).unwrap_or(25),
+        _ => 25,
+    };
+    s.level_for_mw(mw)
+}
+
+/// Queries the transmitter once a second and sets the power the
+/// parameters and the arm state ask for (SmartAudio 2.1).
 #[embassy_executor::task]
 pub async fn task(uart: Uart, mut rx: DmaRx) -> ! {
     let mut parser = Parser::new();
     // The transmitter needs a moment after power-up.
     embassy_time::Timer::after_millis(2000).await;
-    let mut lowered = false;
     loop {
         if let Some(Reply::Settings(s)) = ask(
             &uart,
@@ -80,25 +99,22 @@ pub async fn task(uart: Uart, mut rx: DmaRx) -> ! {
         .await
         {
             SETTINGS.publish(s);
-            if !lowered
-                && let (Some(now), Some(low)) = (s.dbm, s.lowest_dbm())
-                && now > low
+            if let (Some(now), Some(want)) = (s.dbm, wanted_dbm(&s))
+                && now != want
             {
                 let _ = ask(
                     &uart,
                     &mut rx,
                     &mut parser,
-                    &smartaudio::set_power_dbm(low),
+                    &smartaudio::set_power_dbm(want),
                     300,
                 )
                 .await;
-                SET_TO.store(u32::from(low), Ordering::Relaxed);
-                lowered = true;
+                SET_TO.store(u32::from(want), Ordering::Relaxed);
                 continue;
             }
-            lowered = true;
         }
-        embassy_time::Timer::after_millis(if lowered { 5000 } else { 1000 }).await;
+        embassy_time::Timer::after_millis(1000).await;
     }
 }
 

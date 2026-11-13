@@ -132,7 +132,7 @@ static PLAIN_STEP_MAX_US: AtomicU32 = AtomicU32::new(0);
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// After an overrun the next period is left empty so I/O still runs.
 static SKIP_NEXT: AtomicBool = AtomicBool::new(false);
-static OUTPUTS: Topic<Outputs, 2> = Topic::new();
+pub static OUTPUTS: Topic<Outputs, 2> = Topic::new();
 /// Barometer samples from the I/O task to the control loop.
 static BARO: Topic<BaroSample, 2> = Topic::new();
 static BARO_STATE: AtomicU8 = AtomicU8::new(BARO_NONE);

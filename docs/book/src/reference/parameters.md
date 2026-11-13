@@ -25,3 +25,5 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `DISARM_IDLE_T` | float | 5 | 1 .. 60 | s | no | Disarm after idling on the ground (PX4 COM_DISARM_LAND) |
 | `RC_TIMEOUT_T` | float | 0.5 | 0.1 .. 5 | s | yes | RC lost after this long without frames (PX4 COM_RC_LOSS_T) |
 | `BENCH_PROFILE` | bool | false | - | - | yes | Bench profile from the next boot: no Remote ID, motors capped, timed arm |
+| `VTX_POWER` | int32 | 25 | 0 .. 1000 | mW | no | VTX power when armed, rounded down to a level the VTX has (ArduPilot VTX_POWER); 25 mW is the 5.8 GHz limit in TR/EU |
+| `VTX_LOW_DISARM` | bool | true | - | - | no | VTX at its lowest power while disarmed (Betaflight vtx_low_power_disarm) |

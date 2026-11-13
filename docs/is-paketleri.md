@@ -926,7 +926,9 @@ mavlink2, corrected). One wire, 4800 baud, 2 stop bits, pull-down, DMA
 receive. At boot the firmware lowers the power to the lowest listed level:
 29 dBm (800 mW) -> 14 dBm (25 mW) on the bench, confirmed by the VTX's own
 power LEDs. Betaflight's and INAV's SmartAudio line settings were read
-(reading log). Open: a flight-power parameter.
+(reading log). F15m: the power follows `VTX_POWER` (mW, default 25, rounded
+down to a VTX level, as ArduPilot) and `VTX_LOW_DISARM` (lowest while
+disarmed, as Betaflight); live change 14 -> 23 -> 14 dBm verified.
 5. **DShot (F15c) - done on the bench (2026-11-13).** DShot600 on the four
    motor pins of the board image, CPU-timed GPIO in the control interrupt
    (~27 us per frame; the encoder's timer + DMA design can replace it).

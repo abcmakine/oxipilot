@@ -13,7 +13,7 @@ ADR-0007), and `create(id, bus)` builds the one the board image names.
 | Barometer | DPS310, BMP280 | DPS310 on I2C2, 32 Hz |
 | GNSS | u-blox (UBX) | Host tests only |
 | RC | SBUS, CRSF | CRSF link on USART2 (420 kbaud, DMA): receiver answers pings; channels not yet given to the core |
-| VTX | SmartAudio 1 / 2 / 2.1 | USART1, one wire: set to the lowest power at boot |
+| VTX | SmartAudio 1 / 2 / 2.1 | USART1, one wire: power from `VTX_POWER` / `VTX_LOW_DISARM` |
 | ESC | DShot | DShot600 on 4 outputs, ESC beep verified with a battery |
 
 Driver tests replay register traces (`TraceI2c` and friends) written from
@@ -72,11 +72,22 @@ TX pin: 4800 baud, 2 stop bits, push-pull with a pull-down (the settings
 Betaflight uses; INAV uses no pull), received by DMA. Our own request comes
 back on the shared wire and is told apart by its odd command byte.
 
-At boot the firmware asks for the settings and, when the reported power is
-above the lowest level the transmitter lists, sets that lowest level
-(SmartAudio 2.1 sets power in dBm). GEPRC F405 bench: 5865 MHz, 29 dBm
-(800 mW, the Betaflight setting, warm on the desk) lowered to 14 dBm
-(25 mW), 0 bad replies. A parameter for the flight power is open.
+The power follows two parameters, as Betaflight, ArduPilot and PX4 do it
+(all three use parameters, not a separate tool):
+
+- `VTX_POWER` (mW, default 25 - the 5.8 GHz limit in Turkey and the EU):
+  the power when armed, rounded down to a level the transmitter lists
+  (ArduPilot's rule).
+- `VTX_LOW_DISARM` (default on): the lowest level while disarmed
+  (Betaflight's `vtx_low_power_disarm`); on the desk a VTX without airflow
+  heats up.
+
+The firmware asks for the settings once a second and sets the power when
+it differs (SmartAudio 2.1 sets power in dBm). GEPRC F405 bench: 29 dBm
+(800 mW, the old Betaflight setting) lowered to 14 dBm at boot; with
+`VTX_LOW_DISARM = 0` and `VTX_POWER = 200` it went to 23 dBm and back to
+14 dBm when restored, the VTX's LEDs following. Band, channel and
+frequency stay as the VTX has them (parameters can follow).
 
 ## Known chip behaviour
 
