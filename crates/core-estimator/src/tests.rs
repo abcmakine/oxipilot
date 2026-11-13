@@ -649,3 +649,29 @@ fn covariance_every_fourth_sample_matches_every_sample() {
     }
     assert!(four.covariance().cholesky().is_some());
 }
+
+/// The analytic drag rows equal the numeric derivative of the prediction,
+/// in a tilted, turned, moving state with biases.
+#[test]
+fn drag_jacobian_matches_the_numeric_derivative() {
+    let nav = Nav {
+        q: Quat::from_euler(0.2, -0.15, 1.1),
+        v: Vec3::new(4.0, -2.0, 0.5),
+        p: Vec3::new(10.0, 5.0, -20.0),
+        bg: Vec3::new(0.01, -0.02, 0.005),
+        ba: Vec3::new(0.1, -0.05, 0.02),
+    };
+    let k = 0.35;
+    let num = numeric_rows(&nav, |x| drag_prediction(x, k));
+    let ana = drag_rows(&nav, k);
+    for (a, n) in ana.iter().zip(num.iter()) {
+        for j in 0..N {
+            assert!(
+                (a[j] - n[j]).abs() < 2e-2,
+                "column {j}: {} vs {}",
+                a[j],
+                n[j]
+            );
+        }
+    }
+}

@@ -809,7 +809,7 @@ impl Estimator {
             let z = [acc_sum[0] * inv, acc_sum[1] * inv];
             let k = self.cfg.drag_coeff_per_s;
             let pred = drag_prediction(&prior, k);
-            let rows = numeric_rows(&prior, |x| drag_prediction(x, k));
+            let rows = drag_rows(&prior, k);
             let sd = self.cfg.drag_noise_mps2;
             for i in 0..2 {
                 let _ = self.fuse_scalar(&rows[i], pred[i] - z[i], sd * sd, &mut dx);
@@ -977,12 +977,36 @@ fn drag_prediction(nav: &Nav, k: f32) -> [f32; 2] {
     [-k * vb.x + nav.ba.x, -k * vb.y + nav.ba.y]
 }
 
+/// Analytic Jacobian of [`drag_prediction`] (`x = exp(ξ)·x̂`).
+///
+/// With the right-invariant error, `R = Exp(φ)R̂` and `v ≈ Exp(φ)v̂ + ν`, so
+/// the body velocity `Rᵀv ≈ R̂ᵀv̂ + R̂ᵀν` does not depend on the attitude
+/// error at first order: `∂h_i/∂ν = -k·(R̂ e_i)ᵀ`, `∂h_i/∂δb_a,i = 1`, every
+/// other entry zero. Replaces 15 perturbed evaluations; equal to the
+/// numeric rows in a test.
+fn drag_rows(nav: &Nav, k: f32) -> [[f32; N]; 2] {
+    let mut rows = [[0.0; N]; 2];
+    for (i, (row, e)) in rows
+        .iter_mut()
+        .zip([Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)])
+        .enumerate()
+    {
+        let c = nav.q.rotate(e);
+        row[IV] = -k * c.x;
+        row[IV + 1] = -k * c.y;
+        row[IV + 2] = -k * c.z;
+        row[IBA + i] = 1.0;
+    }
+    rows
+}
+
 /// Ölçüm fonksiyonunun hata durumuna göre sayısal Jacobian'ı (ileri fark).
 ///
 /// Satırlar analitik satırlarla aynı kuraldadır (`∂h/∂ξ`, `x = exp(ξ)·x̂`):
 /// `Nav::correct(dx)` durumu `exp(-dx)` ile düzelttiği için pertürbasyon
 /// `correct(-ε·e_j)` ile uygulanır. Elle türetmenin işaret hatası riskini
 /// ortadan kaldırır; `vel_row` ile eşitliği testlidir.
+#[cfg(test)]
 fn numeric_rows<const M: usize>(nav: &Nav, h: impl Fn(&Nav) -> [f32; M]) -> [[f32; N]; M] {
     const EPS: f32 = 1e-3;
     let h0 = h(nav);
