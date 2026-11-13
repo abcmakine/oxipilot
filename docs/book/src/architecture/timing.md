@@ -10,7 +10,7 @@ or a sensor bus retry can therefore never delay a control step.
 
 | Context | Priority | Work |
 |---|---|---|
-| TIM6 interrupt, 1 kHz | highest (`0x10`) | read the IMU (SPI), take the newest baro sample and parameter changes, `Autopilot::step`, publish outputs, feed the watchdog |
+| TIM6 interrupt, 1 kHz | highest (`0x10`) | read the IMU (SPI), take the newest baro sample and parameter changes, `Autopilot::step`, send the DShot frames, publish outputs, feed the watchdog |
 | USB (OTG_FS) interrupt | lower (`0x60`) | USB stack |
 | Embassy tasks | thread mode | MAVLink link, barometer over I2C (32 Hz), parameter protocol |
 
@@ -32,6 +32,7 @@ host timings (see [Testing and measuring](../contributing/testing.md)).
 | | Typical | Worst |
 |---|---|---|
 | Control step, IMU + 32 Hz baro (F15i) | ~200 us | ~700 us |
+| + DShot600 to 4 ESCs (F15c) | ~250 us | ~750 us |
 
 The estimator's covariance prediction runs every fourth IMU sample and
 never in the same step as a fusion ([ADR-0012](../subsystems/estimator.md#rate-split)).

@@ -13,6 +13,7 @@
 
 pub mod board;
 pub mod dfu;
+pub mod dshot;
 pub mod gpio;
 pub mod i2c;
 pub mod param_flash;

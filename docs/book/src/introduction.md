@@ -28,13 +28,13 @@ so.
 | Phase 1 item | Status |
 |---|---|
 | HAL: STM32F4 port | Running on a GEPRC F405: clocks, SPI, I2C, USB, timers, flash, watchdog |
-| Drivers: ICM-42688-P, BMP280/DPS310, u-blox, SBUS/CRSF, DShot | IMU and DPS310 on the board; GNSS, RC and DShot in SITL/host only |
+| Drivers: ICM-42688-P, BMP280/DPS310, u-blox, SBUS/CRSF, DShot | IMU, DPS310 and DShot (stop frames and beeps; throttle only when armed) on the board; GNSS and RC in SITL/host only |
 | Reduced InEKF, SITL then replay | Done; rate split (ADR-0012) measured on the board |
 | INDI attitude control | Done in SITL and JSBSim |
 | Quadrotor vehicle plug-in | Done |
 | MAVLink 2 + QGroundControl compatibility | MAVLink 2 with OxiDeck (ADR-0011); QGroundControl not yet verified |
 | Compliance v1: geofence, basic Remote ID | Done; bench profile for the desk |
 | Binary logging + host decoder | Input-complete log, replay and `logdec` on the host; no on-board log yet |
-| **Gate:** stabilize and position-hold flight on an F405 | **Not yet flown** - RC input and DShot on the board come next |
+| **Gate:** stabilize and position-hold flight on an F405 | **Not yet flown** - RC input on the board comes next, then motor order and direction checks |
 
 The work log with every package and measurement is `docs/is-paketleri.md`.

@@ -17,6 +17,7 @@
 #![no_main]
 
 mod bench;
+mod motors;
 mod params;
 
 use core::cell::UnsafeCell;
@@ -100,6 +101,9 @@ struct Ctrl {
     wdg: Iwdg,
     /// `BARO.published()` already handed to the core.
     baro_seen: u64,
+    /// ESC outputs (DShot) from the board image; see `motors.rs` for the
+    /// safety rules.
+    motors: Option<motors::Motors>,
     /// Parameter changes from the ground.
     param_rx: oxi_bus::Subscriber<'static, core_types::ParamUpdate, 4>,
     /// Steps since the table was last published.
@@ -149,6 +153,11 @@ static WANT_DFU: AtomicBool = AtomicBool::new(false);
 /// Bench test: the control loop stops (spins) so the watchdog must reset.
 static HANG_TEST: AtomicBool = AtomicBool::new(false);
 static RESET: AtomicU8 = AtomicU8::new(0);
+/// Motor outputs found in the board image.
+static MOTOR_COUNT: AtomicU8 = AtomicU8::new(0);
+/// `MAV_CMD_USER_1`: bench beep on every ESC, param1 = tone 1..=5; refused
+/// while armed (Oxipilot use, not a standard MAVLink meaning).
+const CMD_ESC_BEEP: u16 = 31_010;
 /// Bench profile chosen at this boot (parameter `BENCH_PROFILE`).
 static BENCH: AtomicBool = AtomicBool::new(false);
 
@@ -421,7 +430,11 @@ fn TIM6_DAC() {
             params: &ups[..k],
             ..Inputs::empty()
         };
-        OUTPUTS.publish(c.ap.step(t, &inputs));
+        let o = c.ap.step(t, &inputs);
+        if let Some(m) = &c.motors {
+            m.update(&o);
+        }
+        OUTPUTS.publish(o);
         c.since_table = c.since_table.saturating_add(1);
         if k > 0 || c.since_table >= 250 {
             params::TABLE.publish(*c.ap.params());
@@ -487,6 +500,13 @@ async fn main(spawner: Spawner) {
         Ok(b) => setup_baro(b),
         Err(_) => Err(BARO_NOT_IN_IMAGE),
     };
+    let motors = image.as_ref().ok().and_then(motors::Motors::from_image);
+    MOTOR_COUNT.store(
+        motors
+            .as_ref()
+            .map_or(0, |m| u8::try_from(m.len()).unwrap_or(u8::MAX)),
+        Ordering::Relaxed,
+    );
     let ctrl = Ctrl {
         ap: Autopilot::new(Config {
             reset_cause: reset,
@@ -502,6 +522,7 @@ async fn main(spawner: Spawner) {
         rotation,
         t0_us: embassy_time::Instant::now().as_micros(),
         wdg: Iwdg::start(),
+        motors,
         baro_seen: 0,
         param_rx: params::CHANGES.subscribe(),
         since_table: 250,
@@ -596,7 +617,20 @@ async fn mavlink_link(
                 // Rotate the boot status, the loop timing and the baro.
                 // While the bench profile is on, every other message says so.
                 let bench_warning = BENCH.load(Ordering::Relaxed) && (tick / 25) % 2 == 1;
-                let st = match (tick / 25) % 7 {
+                let st = match (tick / 25) % 8 {
+                    7 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        let _ = write!(
+                            t,
+                            "motors {} dshot frames {}",
+                            MOTOR_COUNT.load(Ordering::Relaxed),
+                            motors::FRAMES.load(Ordering::Relaxed)
+                        );
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
                     _ if bench_warning => StatusText {
                         severity: severity::WARNING,
                         text: Text50::from_text("BENCH PROFILE: no Remote ID, motors 30%, 60 s"),
@@ -736,6 +770,20 @@ async fn handle_command(
         result::ACCEPTED
     } else if save && armed {
         result::DENIED
+    } else if c.command == CMD_ESC_BEEP {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "checked range"
+        )]
+        let tone = c.param1 as u8;
+        if armed || !(1.0..=5.0).contains(&c.param1) {
+            result::DENIED
+        } else {
+            motors::BEEP_TONE.store(tone, Ordering::Relaxed);
+            motors::BEEP_LEFT.store(motors::BEEP_FRAMES, Ordering::Relaxed);
+            result::ACCEPTED
+        }
     } else if save {
         result::ACCEPTED
     } else {

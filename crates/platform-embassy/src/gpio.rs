@@ -30,6 +30,18 @@ impl Pin {
         }
     }
 
+    /// Port index: A = 0, B = 1, ...
+    #[must_use]
+    pub const fn port(self) -> u8 {
+        self.port
+    }
+
+    /// Pin number within the port, 0..=15.
+    #[must_use]
+    pub const fn num(self) -> u8 {
+        self.num
+    }
+
     fn regs(self) -> pac::gpio::Gpio {
         // SAFETY: the address is a GPIO port block of this MCU (A..K are
         // 0x400 apart); register access is volatile through the PAC.
