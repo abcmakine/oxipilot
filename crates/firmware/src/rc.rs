@@ -14,15 +14,15 @@ use oxi_board::image::BoardImage;
 use oxi_bus::Topic;
 use oxi_drivers::Rc as _;
 use oxi_drivers::rc::crsf::{self, DeviceInfo};
-use platform_embassy::uart::{IDLE, Ring, Uart};
+use platform_embassy::uart::{DmaRx, Uart};
+use static_cell::StaticCell;
 
 /// CRSF on ExpressLRS receivers (default; configurable on the receiver).
 pub const BAUD: u32 = 420_000;
 
-/// Bytes from the USART interrupt.
-pub static RX: Ring<512> = Ring::new();
-/// Register block of the RC USART (0: none), for the interrupt handler.
-pub static BASE: AtomicUsize = AtomicUsize::new(0);
+/// DMA buffer for the RC USART.
+static RX_BUF: StaticCell<[u8; 512]> = StaticCell::new();
+static RX_COUNT: AtomicU32 = AtomicU32::new(0);
 static GOOD: AtomicU32 = AtomicU32::new(0);
 static BAD: AtomicU32 = AtomicU32::new(0);
 static INFOS: AtomicU32 = AtomicU32::new(0);
@@ -32,44 +32,33 @@ static CH: [AtomicU16; 4] = [const { AtomicU16::new(0) }; 4];
 /// USART instance in use (0: none found).
 pub static INSTANCE: AtomicUsize = AtomicUsize::new(0);
 
-/// The USART for RC from the image, set up at [`BAUD`].
-pub fn setup(b: &BoardImage) -> Option<Uart> {
+/// The USART for RC from the image, set up at [`BAUD`], receiving by DMA.
+pub fn setup(b: &BoardImage) -> Option<(Uart, DmaRx)> {
     let u = b
         .uarts
         .iter()
         .flatten()
         .find(|u| u.function.as_str() == "crsf")?;
     let uart = Uart::init(u, BAUD).ok()?;
-    BASE.store(uart.base(), Ordering::Release);
+    let rx = uart.start_rx_dma(RX_BUF.init([0; 512]))?;
     INSTANCE.store(usize::from(u.instance), Ordering::Relaxed);
-    Some(uart)
-}
-
-/// Interrupt body for whichever USART carries RC.
-pub fn on_interrupt() {
-    let base = BASE.load(Ordering::Acquire);
-    if base != 0 {
-        Uart::from_base(base).on_interrupt(&RX);
-    }
+    Some((uart, rx))
 }
 
 /// Parses the stream and pings the receiver once a second.
 #[embassy_executor::task]
-pub async fn task(uart: Uart) -> ! {
+pub async fn task(uart: Uart, mut rx: DmaRx) -> ! {
     let mut parser = crsf::Driver::new(core_types::SensorId(0));
     let mut tick: u32 = 0;
     loop {
-        while let Some(v) = RX.pop() {
-            if v == IDLE {
-                parser.idle();
-                continue;
-            }
-            if let Some(rc) = parser.push(v.to_le_bytes()[0], core_types::Timestamp::ZERO) {
+        while let Some(b) = rx.pop() {
+            if let Some(rc) = parser.push(b, core_types::Timestamp::ZERO) {
                 for (slot, &us) in CH.iter().zip(rc.channels.iter()) {
                     slot.store(us, Ordering::Relaxed);
                 }
             }
         }
+        RX_COUNT.store(rx.received(), Ordering::Relaxed);
         let c = parser.counters();
         GOOD.store(c.good, Ordering::Relaxed);
         BAD.store(c.bad_crc, Ordering::Relaxed);
@@ -92,7 +81,7 @@ pub fn link_text(t: &mut impl core::fmt::Write) {
         t,
         "rc usart{} rx {} ok {} bad {} ping {} info {}",
         INSTANCE.load(Ordering::Relaxed),
-        RX.received(),
+        RX_COUNT.load(Ordering::Relaxed),
         GOOD.load(Ordering::Relaxed),
         BAD.load(Ordering::Relaxed),
         PINGS.load(Ordering::Relaxed),

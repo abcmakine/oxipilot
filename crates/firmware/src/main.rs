@@ -370,28 +370,6 @@ fn start_loop_timer() {
     }
 }
 
-/// RC USART receive interrupts (whichever instance the image names);
-/// below the control loop's priority.
-#[interrupt]
-fn USART1() {
-    rc::on_interrupt();
-}
-
-#[interrupt]
-fn USART2() {
-    rc::on_interrupt();
-}
-
-#[interrupt]
-fn USART3() {
-    rc::on_interrupt();
-}
-
-#[interrupt]
-fn USART6() {
-    rc::on_interrupt();
-}
-
 #[interrupt]
 fn TIM6_DAC() {
     pac::TIM6.sr().modify(|w| w.set_uif(false));
@@ -587,21 +565,8 @@ async fn main(spawner: Spawner) {
     let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), 64);
     let usb = builder.build();
     spawner.spawn(usb_task(usb).unwrap());
-    if let Some(u) = image.as_ref().ok().and_then(rc::setup) {
-        let irq = match rc::INSTANCE.load(Ordering::Relaxed) {
-            1 => pac::Interrupt::USART1,
-            2 => pac::Interrupt::USART2,
-            3 => pac::Interrupt::USART3,
-            _ => pac::Interrupt::USART6,
-        };
-        // SAFETY: priority below the control loop (0x10), above USB (0x60);
-        // the handler only moves bytes into a ring.
-        unsafe {
-            let mut cp = cortex_m::Peripherals::steal();
-            cp.NVIC.set_priority(irq, 0x40);
-            cortex_m::peripheral::NVIC::unmask(irq);
-        }
-        spawner.spawn(rc::task(u).unwrap());
+    if let Some((u, rx)) = image.as_ref().ok().and_then(rc::setup) {
+        spawner.spawn(rc::task(u, rx).unwrap());
     }
     match baro {
         Ok(b) => {

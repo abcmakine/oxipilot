@@ -53,5 +53,7 @@ applied or refused it.
 Rotates once per second: boot result and reset cause; loop timing
 (last, max, overruns, IMU errors); barometer with the IMU temperature;
 parameter storage outcome; firmware CRC; on-board estimator bench; worst
-step with and without baro; motor outputs and DShot frames sent. With the bench profile on, every other
+step with and without baro; motor outputs and DShot frames sent; RC link
+counters (bytes, good and bad frames, pings, answers) and the receiver's
+name, version and first four channels. With the bench profile on, every other
 message is the bench warning (WARNING severity).

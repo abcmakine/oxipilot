@@ -2,15 +2,14 @@
 //! Register-level USART for the STM32F4, configured from the board image
 //! (instance, TX/RX pins and their alternate function).
 //!
-//! Receive: the USART interrupt moves each byte (and each idle-line event,
-//! the frame boundary of streaming protocols) into a [`Ring`]; an I/O task
-//! drains it. Transmit: blocking, for short frames from an I/O task. The
-//! interrupt runs below the control loop's priority, so a byte stream can
-//! never delay a control step.
+//! Receive: by **DMA** into a circular buffer ([`DmaRx`]); an I/O task
+//! reads what the DMA has written. The USART has a one-byte buffer and at
+//! 420 kbaud a byte arrives every 24 us, while the control interrupt runs
+//! for up to ~750 us and the DShot frame masks interrupts for ~27 us: an
+//! interrupt-driven receiver lost bytes on the bench. DMA is not delayed
+//! by either. Transmit: blocking, for short frames from an I/O task.
 
-use core::cell::UnsafeCell;
 use core::ptr::{read_volatile, write_volatile};
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use oxi_board::image::{NONE, Uart as ImageUart};
 
@@ -20,15 +19,16 @@ const SR: usize = 0x00;
 const DR: usize = 0x04;
 const BRR: usize = 0x08;
 const CR1: usize = 0x0C;
-const SR_ORE: u32 = 1 << 3;
-const SR_IDLE: u32 = 1 << 4;
-const SR_RXNE: u32 = 1 << 5;
 const SR_TXE: u32 = 1 << 7;
 const CR1_RE: u32 = 1 << 2;
 const CR1_TE: u32 = 1 << 3;
-const CR1_IDLEIE: u32 = 1 << 4;
-const CR1_RXNEIE: u32 = 1 << 5;
 const CR1_UE: u32 = 1 << 13;
+const CR3: usize = 0x14;
+const CR3_DMAR: u32 = 1 << 6;
+const RCC_AHB1ENR: *mut u32 = 0x4002_3830 as *mut u32;
+const DMA_CR_EN: u32 = 1 << 0;
+const DMA_CR_CIRC: u32 = 1 << 8;
+const DMA_CR_MINC: u32 = 1 << 10;
 const RCC_APB1ENR: *mut u32 = 0x4002_3840 as *mut u32;
 const RCC_APB2ENR: *mut u32 = 0x4002_3844 as *mut u32;
 /// Peripheral clocks with a 168 MHz system clock.
@@ -36,8 +36,6 @@ const PCLK1_HZ: u32 = 42_000_000;
 const PCLK2_HZ: u32 = 84_000_000;
 /// Spins for one transmitted byte before giving up (~1 ms).
 const TX_SPIN: u32 = 40_000;
-/// Ring entry for an idle line (not a byte value).
-pub const IDLE: u16 = 0x100;
 
 /// Why the USART could not be set up.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,8 +53,8 @@ pub struct Uart {
 }
 
 impl Uart {
-    /// Clock on, pins to their alternate function (RX with pull-up), 8N1 at
-    /// `baud`, receive interrupts enabled. The NVIC line is the caller's.
+    /// Clock on, pins to their alternate function, 8N1 at `baud`; no
+    /// interrupts (receive with [`Self::start_rx_dma`]).
     ///
     /// # Errors
     /// Unknown instance or an invalid pin.
@@ -95,8 +93,50 @@ impl Uart {
         s.wr(CR1, 0);
         // Oversampling by 16: BRR = clock / baud (mantissa and fraction).
         s.wr(BRR, (clk + baud / 2) / baud.max(1));
-        s.wr(CR1, CR1_UE | CR1_TE | CR1_RE | CR1_RXNEIE | CR1_IDLEIE);
+        s.wr(CR1, CR1_UE | CR1_TE | CR1_RE);
         Ok(s)
+    }
+
+    /// Starts circular DMA reception into `buf` (STM32F405 request map:
+    /// USART1 DMA2 S2 ch4, USART2 DMA1 S5 ch4, USART3 DMA1 S1 ch4, USART6
+    /// DMA2 S1 ch5). `buf` must be in SRAM (not CCM), at most 65535 bytes.
+    pub fn start_rx_dma(&self, buf: &'static mut [u8]) -> Option<DmaRx> {
+        let (dma, stream, ch, en_bit) = match self.base {
+            0x4001_1000 => (0x4002_6400, 2, 4, 22),
+            0x4000_4400 => (0x4002_6000, 5, 4, 21),
+            0x4000_4800 => (0x4002_6000, 1, 4, 21),
+            0x4001_1400 => (0x4002_6400, 1, 5, 22),
+            _ => return None,
+        };
+        let len = u32::try_from(buf.len())
+            .ok()
+            .filter(|&n| n > 0 && n <= 0xFFFF)?;
+        let s = dma + 0x10 + 0x18 * stream;
+        // SAFETY: the DMA controller's clock bit and this stream's
+        // registers, configured while the stream is disabled; the buffer
+        // is 'static and handed to the DMA for good.
+        unsafe {
+            write_volatile(RCC_AHB1ENR, read_volatile(RCC_AHB1ENR) | (1 << en_bit));
+            write_volatile(s as *mut u32, 0);
+            while read_volatile(s as *const u32) & DMA_CR_EN != 0 {}
+            write_volatile((s + 0x08) as *mut u32, (self.base + DR) as u32);
+            write_volatile((s + 0x0C) as *mut u32, buf.as_mut_ptr() as u32);
+            write_volatile((s + 0x04) as *mut u32, len);
+            write_volatile((s + 0x14) as *mut u32, 0); // direct mode
+            write_volatile(s as *mut u32, (ch << 25) | DMA_CR_MINC | DMA_CR_CIRC);
+            write_volatile(
+                s as *mut u32,
+                (ch << 25) | DMA_CR_MINC | DMA_CR_CIRC | DMA_CR_EN,
+            );
+        }
+        self.wr(CR3, self.rd(CR3) | CR3_DMAR);
+        Some(DmaRx {
+            stream: s,
+            buf: buf.as_ptr(),
+            len: len as usize,
+            read: 0,
+            received: 0,
+        })
     }
 
     /// The register block address (to find this USART from an interrupt).
@@ -121,19 +161,6 @@ impl Uart {
         unsafe { write_volatile((self.base + off) as *mut u32, v) }
     }
 
-    /// Interrupt body: moves a received byte or an idle event into `ring`.
-    /// Reading SR then DR clears RXNE, ORE and IDLE.
-    pub fn on_interrupt<const N: usize>(&self, ring: &Ring<N>) {
-        let sr = self.rd(SR);
-        if sr & (SR_RXNE | SR_ORE) != 0 {
-            let b = self.rd(DR).to_le_bytes()[0];
-            ring.push(u16::from(b));
-        } else if sr & SR_IDLE != 0 {
-            let _ = self.rd(DR);
-            ring.push(IDLE);
-        }
-    }
-
     /// Sends `bytes`, waiting for room; gives up on a stuck transmitter.
     pub fn write(&self, bytes: &[u8]) {
         for &b in bytes {
@@ -149,76 +176,42 @@ impl Uart {
     }
 }
 
-/// Single-producer (interrupt), single-consumer (task) ring of received
-/// bytes and idle events. Full: the newest entry is dropped and counted.
-pub struct Ring<const N: usize> {
-    buf: UnsafeCell<[u16; N]>,
-    head: AtomicUsize,
-    tail: AtomicUsize,
-    dropped: AtomicU32,
-    received: AtomicU32,
+/// Circular DMA reception: the DMA writes, [`DmaRx::pop`] reads behind it.
+/// If the reader falls a whole buffer behind, old bytes are overwritten;
+/// streaming protocols resynchronise on their next frame.
+pub struct DmaRx {
+    stream: usize,
+    buf: *const u8,
+    len: usize,
+    read: usize,
+    received: u32,
 }
 
-// SAFETY: one writer (`push`, from one interrupt) and one reader (`pop`,
-// from one task); a slot is written before `head` is published (Release)
-// and read after `head` is observed (Acquire), and the reader frees it by
-// publishing `tail`.
-unsafe impl<const N: usize> Sync for Ring<N> {}
+// SAFETY: owned by one task; the pointer is the 'static DMA buffer.
+unsafe impl Send for DmaRx {}
 
-impl<const N: usize> Ring<N> {
-    /// An empty ring.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            buf: UnsafeCell::new([0; N]),
-            head: AtomicUsize::new(0),
-            tail: AtomicUsize::new(0),
-            dropped: AtomicU32::new(0),
-            received: AtomicU32::new(0),
-        }
+impl DmaRx {
+    fn write_pos(&self) -> usize {
+        // SAFETY: NDTR of this stream (bytes left until the wrap).
+        let left = unsafe { read_volatile((self.stream + 0x04) as *const u32) } as usize;
+        (self.len - left.min(self.len)) % self.len
     }
 
-    fn push(&self, v: u16) {
-        let h = self.head.load(Ordering::Relaxed);
-        let next = (h + 1) % N;
-        if next == self.tail.load(Ordering::Acquire) {
-            let _ = self.dropped.fetch_add(1, Ordering::Relaxed);
-            return;
-        }
-        // SAFETY: slot `h` is not readable by the consumer until `head`
-        // moves past it below.
-        unsafe { (*self.buf.get())[h] = v };
-        self.head.store(next, Ordering::Release);
-        if v != IDLE {
-            let _ = self.received.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
-    /// Next byte (`0..=255`) or [`IDLE`].
-    pub fn pop(&self) -> Option<u16> {
-        let t = self.tail.load(Ordering::Relaxed);
-        if t == self.head.load(Ordering::Acquire) {
+    /// Next received byte.
+    pub fn pop(&mut self) -> Option<u8> {
+        if self.read == self.write_pos() {
             return None;
         }
-        // SAFETY: the producer published slot `t` before moving `head`.
-        let v = unsafe { (*self.buf.get())[t] };
-        self.tail.store((t + 1) % N, Ordering::Release);
-        Some(v)
+        // SAFETY: an index inside the DMA buffer; the DMA wrote it already.
+        let b = unsafe { read_volatile(self.buf.add(self.read)) };
+        self.read = (self.read + 1) % self.len;
+        self.received = self.received.wrapping_add(1);
+        Some(b)
     }
 
-    /// Bytes received since start.
-    pub fn received(&self) -> u32 {
-        self.received.load(Ordering::Relaxed)
-    }
-
-    /// Entries lost because the ring was full.
-    pub fn dropped(&self) -> u32 {
-        self.dropped.load(Ordering::Relaxed)
-    }
-}
-
-impl<const N: usize> Default for Ring<N> {
-    fn default() -> Self {
-        Self::new()
+    /// Bytes read since start.
+    #[must_use]
+    pub const fn received(&self) -> u32 {
+        self.received
     }
 }

@@ -75,6 +75,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F14a | 48708 B | 1136 B | + parameter table (names and descriptions are in flash), parameter checks |
 | F14b | 50988 B | 1136 B | + mission store and Mission mode |
 | F15b | 101204 B | 10352 B | real firmware: Embassy, USB, platform layer, drivers; control crates at opt-level 3 for speed (the earlier rows measured the core alone at "z") |
+| F15k | 117616 B | 13412 B | + register-level USART with circular DMA, CRSF device ping/info, RC link telemetry |
 | F15c | 114700 B | 12572 B | + DShot600 output (bitbang), ESC beep command, on-board bench and step timing |
 | F15h | 110920 B | 12136 B | + firmware integrity stamp and boot CRC check |
 | F15g | 110140 B | 12136 B | + parameter protocol and flash storage (RAM incl. 1 KB reset-surviving save buffer) |
@@ -911,7 +912,12 @@ than the others' estimator-only replay). Order before the first flight:
    stays at 30 % and does not lift off, disarms at 60 s; the regulated
    profile still refuses. Board (2026-11-13): BENCH_PROFILE set and saved,
    after the reset the WARNING STATUSTEXT comes; off again, it stops.
-4. **RC input** - ELRS receiver (CRSF) on USART2 from the board image.
+4. **RC input - link proven (2026-11-14).** CRSF on USART2 from the board
+   image, 420 kbaud, circular DMA (an interrupt receiver lost bytes: one-byte
+   USART buffer vs ~750 us control steps and the ~27 us DShot mask). The FC
+   pings the receiver; it answers "BFPV Nano 2G4RX", ExpressLRS 4.0.0,
+   every ping, 0 bad frames, without a bound transmitter. Next: channels
+   into the core, arm switch, motor order/direction with props off.
 5. **DShot (F15c) - done on the bench (2026-11-13).** DShot600 on the four
    motor pins of the board image, CPU-timed GPIO in the control interrupt
    (~27 us per frame; the encoder's timer + DMA design can replace it).

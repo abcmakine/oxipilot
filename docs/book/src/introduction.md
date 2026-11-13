@@ -28,7 +28,7 @@ so.
 | Phase 1 item | Status |
 |---|---|
 | HAL: STM32F4 port | Running on a GEPRC F405: clocks, SPI, I2C, USB, timers, flash, watchdog |
-| Drivers: ICM-42688-P, BMP280/DPS310, u-blox, SBUS/CRSF, DShot | IMU, DPS310 and DShot (stop frames and beeps; throttle only when armed) on the board; GNSS and RC in SITL/host only |
+| Drivers: ICM-42688-P, BMP280/DPS310, u-blox, SBUS/CRSF, DShot | IMU, DPS310 and DShot (stop frames and beeps; throttle only when armed) on the board; RC: CRSF link to the receiver proven (channels not yet to the core); GNSS in SITL/host only |
 | Reduced InEKF, SITL then replay | Done; rate split (ADR-0012) measured on the board |
 | INDI attitude control | Done in SITL and JSBSim |
 | Quadrotor vehicle plug-in | Done |

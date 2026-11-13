@@ -12,7 +12,7 @@ ADR-0007), and `create(id, bus)` builds the one the board image names.
 | IMU | ICM-42688-P | Yes, SPI3, 1 kHz |
 | Barometer | DPS310, BMP280 | DPS310 on I2C2, 32 Hz |
 | GNSS | u-blox (UBX) | Host tests only |
-| RC | SBUS, CRSF | Host tests only |
+| RC | SBUS, CRSF | CRSF link on USART2 (420 kbaud, DMA): receiver answers pings; channels not yet given to the core |
 | ESC | DShot | DShot600 on 4 outputs, ESC beep verified with a battery |
 
 Driver tests replay register traces (`TraceI2c` and friends) written from
@@ -41,6 +41,26 @@ spin a motor. The output is built so that cannot happen by mistake:
 
 Open before the first arm (props off): motor order against the core's
 X-quad numbering, and spin direction.
+
+## RC link (CRSF / ExpressLRS)
+
+The board image names the UART with function `crsf` (USART2 on the
+GEPRC F405). Reception is by **circular DMA** (`platform_embassy::uart`):
+the USART holds one byte and at 420 kbaud a byte arrives every 24 us,
+while the control interrupt runs up to ~750 us and the DShot frame masks
+interrupts for ~27 us. The first, interrupt-driven version lost bytes
+(every frame failed its CRC); with DMA no frame is bad.
+
+The flight controller pings the receiver once a second (`DEVICE_PING`,
+0x28) and keeps its `DEVICE_INFO` (0x29) answer. That works without a
+bound transmitter, so it proves wiring and baud rate in both directions.
+GEPRC F405 bench: "BFPV Nano 2G4RX", ExpressLRS 4.0.0, every ping
+answered, 0 bad frames.
+
+**Channels are not handed to the core yet.** Next: channels and link
+quality into `Inputs::rc`, the arm switch, then motor order and direction
+with props off. An unbound ExpressLRS receiver enters bind mode on its own
+at power-up; that is expected.
 
 ## Known chip behaviour
 
