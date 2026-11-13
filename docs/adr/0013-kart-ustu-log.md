@@ -72,6 +72,16 @@ Step 2 (writer policy, `oxi_log::store`): flights, oldest-first erase,
 inputs-off tail ring with a `NOTE` at the start of every tail unit;
 host tests on the HAL's in-memory NOR model.
 
+Step 3 (GEPRC F405, firmware): W25Q128 on SPI2 through `FlashStorage`;
+the writer runs in thread mode and every other task on an interrupt
+executor above it, so flash waits hold up only the log. The control loop
+feeds 10-step blocks and 20 Hz outputs into a 16 KB ring. Measured: ~40
+KB/s written, 0 drops, ring high water ~10.7 KB. The first version cost
+up to 1.08 ms per step (bitwise CRC-32, `opt-level = "z"`; overruns): a
+table CRC and `opt-level = 3` for `oxi-log` brought the feed to 311 us
+worst and the step to 823 us worst, 0 overruns. Next lever: encode the
+outputs in the writer instead of the control loop.
+
 ## Order of work
 1. Block format and its SITL measurement. 2. Writer policy with a RAM
 `Storage` in host tests. 3. W25Q128 driver, SPI2 on the board, firmware

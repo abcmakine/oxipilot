@@ -10,9 +10,10 @@ or a sensor bus retry can therefore never delay a control step.
 
 | Context | Priority | Work |
 |---|---|---|
-| TIM6 interrupt, 1 kHz | highest (`0x10`) | read the IMU (SPI), take the newest baro sample and parameter changes, `Autopilot::step`, send the DShot frames, publish outputs, feed the watchdog |
-| USB (OTG_FS) interrupt | lower (`0x60`) | USB stack |
-| Embassy tasks | thread mode | MAVLink link, barometer over I2C (32 Hz), parameter protocol |
+| TIM6 interrupt, 1 kHz | highest (`0x10`) | read the IMU (SPI), take the newest baro sample and parameter changes, `Autopilot::step`, feed the flight log, send the DShot frames, publish outputs, feed the watchdog |
+| USB (OTG_FS) interrupt | `0x60` | USB stack |
+| I/O executor (interrupt `UART4` as software interrupt) | `0x70` | USB device, MAVLink link, RC, barometer, VTX tasks |
+| Thread mode | lowest | flight log writer: waits for the flash (a 64 KB erase ~150 ms) hold up nothing else (ADR-0013) |
 
 The control state is owned by the interrupt (`IsrCell`): `main` writes it
 once before the timer starts, then only the handler touches it. There is
@@ -33,6 +34,7 @@ host timings (see [Testing and measuring](../contributing/testing.md)).
 |---|---|---|
 | Control step, IMU + 32 Hz baro (F15i) | ~200 us | ~700 us |
 | + DShot600 to 4 ESCs (F15c) | ~250 us | ~750 us |
+| + flight log feed (ADR-0013) | ~265 us | ~823 us |
 
 The estimator's covariance prediction runs every fourth IMU sample and
 never in the same step as a fusion ([ADR-0012](../subsystems/estimator.md#rate-split)).
