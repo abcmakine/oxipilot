@@ -908,7 +908,8 @@ than the others' estimator-only replay). Order before the first flight:
    armed (`BENCH_ARM_LIMIT`); the firmware sends a WARNING STATUSTEXT every
    other second while it is on. SITL: arms without Remote ID, full throttle
    stays at 30 % and does not lift off, disarms at 60 s; the regulated
-   profile still refuses. Not yet checked on the board (it was unplugged).
+   profile still refuses. Board (2026-11-13): BENCH_PROFILE set and saved,
+   after the reset the WARNING STATUSTEXT comes; off again, it stops.
 4. **RC input** - ELRS receiver (CRSF) on USART2 from the board image.
 5. **DShot (F15c)** - props off, bench first.
 
@@ -918,8 +919,15 @@ interrupt cannot cause an extra ACK) from the board image; the DPS310 is
 read at 32 Hz in an async I/O task and handed to the 1 kHz loop through a
 `Topic` (ADR-0002). GEPRC F405: 99.4 kPa, 0 errors. The worst step rose to
 ~930 us with baro fusion (still 0 overruns); fixed in F15i (697 us).
-Open check: the chip reports
-~6 C, to be compared with the room.
+**Open: DPS310 temperature source.**
+On the GEPRC F405 the chip reads 3.2 C with the IMU at 25.5 C. A one-off
+experiment (not committed) with the temperature sensor opposite to the
+one `COEF_SRCE` names gave 30.3 C (IMU 27.0 C) and 337 Pa more pressure.
+So the coefficient-source bit and the coefficients disagree on this chip;
+this is not the documented ~60 C errata. Next: read `COEF_SRCE` on the
+board and decide the rule (e.g. check both sources at init against a
+plausibility window) instead of flipping the bit. Altitude is relative to
+the boot reference, so flight is not affected; absolute pressure is.
 
 Parameters on the board - done (F15g, 2026-11-13): MAVLink parameter
 protocol (list, read, set; same mapping as the SITL link) and storage in
