@@ -34,7 +34,7 @@ so.
 | Quadrotor vehicle plug-in | Done |
 | MAVLink 2 + QGroundControl compatibility | MAVLink 2 with OxiDeck (ADR-0011); QGroundControl not yet verified |
 | Compliance v1: geofence, basic Remote ID | Done; bench profile for the desk |
-| Binary logging + host decoder | Input-complete log, replay and `logdec` on the host; no on-board log yet |
+| Binary logging + host decoder | Input-complete log and replay on the host; **the decoder `logdec` is not implemented yet**; no on-board log yet |
 | **Gate:** stabilize and position-hold flight on an F405 | **Not yet flown** - RC input on the board comes next, then motor order and direction checks |
 
 The work log with every package and measurement is `docs/is-paketleri.md`.

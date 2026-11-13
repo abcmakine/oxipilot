@@ -972,6 +972,12 @@ development flash is reported as such. Verified on the GEPRC F405 with a
 good and a deliberately corrupted image. Flash flow: build -> objcopy ->
 `cargo run -p fwstamp -- <bin>` -> dfu-util.
 
+On-board log, step 1 (ADR-0013 accepted, 2026-11-14): lossless `BLOCK`
+frames in `oxi-log` (schema 10) - one framing per block, delta times, a
+presence mask. SITL 10 s: inputs 76.5 -> 39 B/step; with outputs at
+20 Hz 44.2 KB/s, ~6.3 min on 16 MB; replay identical. `sim-runner
+--log-out-every N`. Next: writer policy, W25Q128 driver, download, logdec.
+
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
 worst-case step (~2x typical, likely the 100 ms pseudo updates). Design

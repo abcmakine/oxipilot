@@ -279,3 +279,78 @@ fn crc32_bilinen_deger() {
     // IEEE CRC-32 kontrol değeri.
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
 }
+
+// ------------------------------------------------- step blocks (ADR-0013)
+
+fn imu_only(us: u64) -> LoggedStep {
+    LoggedStep {
+        t: ts(us),
+        imu: alloc::vec![imu(us)],
+        ..LoggedStep::default()
+    }
+}
+
+fn block_of(steps: &[LoggedStep]) -> Vec<u8> {
+    let mut b = BlockWriter::<8192>::new();
+    for s in steps {
+        b.push(s.t, &s.inputs()).unwrap();
+    }
+    b.finish().to_vec()
+}
+
+#[test]
+fn a_block_gives_back_every_step_exactly() {
+    let mut full = dolu_adim();
+    full.t = ts(10_000);
+    let steps = [
+        imu_only(9_000),
+        full,
+        LoggedStep {
+            t: ts(11_000),
+            ..LoggedStep::default()
+        },
+        imu_only(12_000),
+    ];
+    let bytes = block_of(&steps);
+    let f = tek_cerceve(&bytes);
+    assert_eq!(f.kind, kind::BLOCK);
+    assert_eq!(decode_block(f.payload).unwrap(), steps.to_vec());
+}
+
+#[test]
+fn a_block_is_smaller_than_one_frame_per_step() {
+    let steps: Vec<LoggedStep> = (1..=50).map(|k| imu_only(1000 * k)).collect();
+    let framed: usize = steps.iter().map(|s| yaz_adim(s).len()).sum();
+    let block = block_of(&steps).len();
+    assert!(
+        block * 10 < framed * 6,
+        "block {block} B vs frames {framed} B"
+    );
+}
+
+#[test]
+fn a_full_block_refuses_a_step_and_stays_valid() {
+    let mut b = BlockWriter::<120>::new();
+    let mut k = 1;
+    while b.push(ts(1000 * k), &imu_only(1000 * k).inputs()).is_ok() {
+        k += 1;
+    }
+    let pushed = b.steps();
+    let frame = b.finish().to_vec();
+    let steps = decode_block(tek_cerceve(&frame).payload).unwrap();
+    assert_eq!(steps.len(), pushed as usize);
+    assert_eq!(b.steps(), 0, "finish starts a new block");
+}
+
+#[test]
+fn time_going_backwards_is_refused_in_a_block() {
+    let mut b = BlockWriter::<512>::new();
+    b.push(ts(2000), &imu_only(2000).inputs()).unwrap();
+    assert!(b.push(ts(1000), &imu_only(1000).inputs()).is_err());
+    assert_eq!(b.steps(), 1);
+}
+
+#[test]
+fn an_empty_block_writes_nothing() {
+    assert!(BlockWriter::<64>::new().finish().is_empty());
+}

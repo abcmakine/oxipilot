@@ -20,6 +20,7 @@ that changes is updated in place with the reason, not silently.
 | 0010 | HAL surface |
 | 0011 | The ground station in its own repository |
 | 0012 | Estimator rate split |
+| 0013 | Flight logging: one format, one policy, pluggable storage |
 
 The ADR files are in the repository: `docs/adr/` (file names are still
 Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).

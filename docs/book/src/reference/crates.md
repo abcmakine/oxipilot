@@ -25,5 +25,6 @@
 | `sim-physics`, `sim-sensors`, `sim-vehicles` | `sim/*` | Apache-2.0 | Physics, sensor and vehicle models |
 | `oxi-simlink` | `sim/simlink` | Apache-2.0 | External simulator bridge protocol |
 | `sim-runner` | `sim/runner` | GPL-3.0-or-later | SITL runner, MAVLink link, scenarios |
-| `boardlint`, `fwstamp`, `logdec`, `sizecheck` | `tools/*` | Apache-2.0 | Board lint and image, firmware stamp, log decoder, size gate |
+| `boardlint`, `fwstamp` | `tools/*` | Apache-2.0 | Board lint and image, firmware stamp |
+| `logdec`, `sizecheck` | `tools/*` | Apache-2.0 | Log decoder and size tool: **placeholders, not implemented yet** (the size gate is in `tools/ci/kapilar.sh`) |
 | `replay`, `paramgen`, `msp-bench` | `tools/*` | GPL-3.0-or-later | Log replay, parameter reference, Betaflight bench |

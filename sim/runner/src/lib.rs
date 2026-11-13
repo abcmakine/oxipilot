@@ -161,9 +161,42 @@ const RC_PERIOD_US: u64 = 20_000;
 struct LogSink {
     w: Box<dyn Write>,
     err: Option<io::Error>,
+    /// Steps go into blocks (ADR-0013); a block ends before each `OUTPUTS`.
+    block: Box<oxi_log::BlockWriter<{ oxi_log::RECOMMENDED_BUF }>>,
+    /// `OUTPUTS` every this many steps (1: every step).
+    out_every: u64,
+    k: u64,
 }
 
 impl LogSink {
+    fn raw(&mut self, bytes: &[u8]) {
+        if self.err.is_none()
+            && let Err(e) = self.w.write_all(bytes)
+        {
+            self.err = Some(e);
+        }
+    }
+
+    fn flush_block(&mut self) {
+        let frame = self.block.finish().to_vec();
+        self.raw(&frame);
+    }
+
+    /// One step; outputs when due.
+    fn step(&mut self, t: Timestamp, inputs: &Inputs<'_>, o: &Outputs) {
+        if self.block.push(t, inputs).is_err() {
+            self.flush_block();
+            if self.block.push(t, inputs).is_err() {
+                self.err = Some(io::Error::other("log: one step does not fit a block"));
+            }
+        }
+        self.k += 1;
+        if self.k.is_multiple_of(self.out_every.max(1)) {
+            self.flush_block();
+            self.write(|b| oxi_log::write_outputs(o, b));
+        }
+    }
+
     fn write(&mut self, enc: impl FnOnce(&mut [u8]) -> Result<usize, oxi_log::EncodeError>) {
         if self.err.is_some() {
             return;
@@ -236,13 +269,27 @@ impl Sim {
             params: c.params,
             reset_cause: c.reset_cause,
         };
-        let mut sink = LogSink { w, err: None };
+        let mut sink = LogSink {
+            w,
+            err: None,
+            block: Box::default(),
+            out_every: 1,
+            k: 0,
+        };
         sink.write(|b| oxi_log::write_header(&h, b));
         if let Some(e) = sink.err.take() {
             return Err(e);
         }
         self.log = Some(sink);
         Ok(())
+    }
+
+    /// Writes `OUTPUTS` only every `n`-th step (ADR-0013 thinning; 1, the
+    /// default, keeps every step's outputs for an exact comparison).
+    pub fn set_log_outputs_every(&mut self, n: u64) {
+        if let Some(l) = &mut self.log {
+            l.out_every = n.max(1);
+        }
     }
 
     /// Logu boşaltır ve kapatır; koşu sırasında oluşan ilk yazma hatasını
@@ -254,10 +301,14 @@ impl Sim {
     pub fn finish_log(&mut self) -> io::Result<()> {
         match self.log.take() {
             None => Ok(()),
-            Some(mut s) => match s.err {
-                Some(e) => Err(e),
-                None => s.w.flush(),
-            },
+            Some(mut s) => {
+                // The last block has no OUTPUTS after it; write it now.
+                s.flush_block();
+                match s.err {
+                    Some(e) => Err(e),
+                    None => s.w.flush(),
+                }
+            }
         }
     }
 
@@ -464,8 +515,7 @@ impl Sim {
             let o = self.ap.step(t, &inputs);
             self.watchdog.feed(t_us);
             if let Some(log) = &mut self.log {
-                log.write(|b| oxi_log::write_step(t, &inputs, b));
-                log.write(|b| oxi_log::write_outputs(&o, b));
+                log.step(t, &inputs, &o);
             }
             self.last_outputs = o;
             o

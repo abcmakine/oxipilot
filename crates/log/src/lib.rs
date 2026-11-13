@@ -33,6 +33,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod block;
 pub mod wire;
 
 use core_types::{ComplianceConfig, Inputs, Outputs, Timestamp};
@@ -42,7 +43,7 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log şeması sürümü. Kodlamada geriye uyumsuz her değişiklikte artırılır.
-pub const SCHEMA_VERSION: u16 = 9;
+pub const SCHEMA_VERSION: u16 = 10;
 
 /// Başlık kaydının ilk dört baytı.
 pub const MAGIC: [u8; 4] = *b"OXIL";
@@ -65,6 +66,8 @@ pub mod kind {
     pub const STEP: u8 = 1;
     /// O adımın `Outputs`'u (karşılaştırma için; seyreltilebilir).
     pub const OUTPUTS: u8 = 2;
+    /// Consecutive steps in one frame, lossless (ADR-0013, [`crate::block`]).
+    pub const BLOCK: u8 = 3;
 }
 
 /// Kodlama hatası.
@@ -425,6 +428,9 @@ mod owned {
     }
 }
 
+pub use block::BlockWriter;
+#[cfg(any(feature = "alloc", test))]
+pub use block::decode_block;
 #[cfg(any(feature = "alloc", test))]
 pub use owned::LoggedStep;
 

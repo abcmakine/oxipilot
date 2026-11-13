@@ -32,7 +32,8 @@ use std::time::Instant;
 
 use sim_runner::{Sim, SimConfig, external, mavlink_link, scenario};
 
-const KULLANIM: &str = "kullanım: sim-runner [--duration S] [--seed N] [--alt M] [--log DOSYA]
+const KULLANIM: &str =
+    "kullanım: sim-runner [--duration S] [--seed N] [--alt M] [--log DOSYA] [--log-out-every N]
        sim-runner --scenario DOSYA|DİZİN [--log DOSYA]
        sim-runner --external ADRES [--log DOSYA] [--expect-hover]
        sim-runner --mavlink GCS_ADRESİ [--duration S] [--seed N] [--fast]";
@@ -40,6 +41,8 @@ const KULLANIM: &str = "kullanım: sim-runner [--duration S] [--seed N] [--alt M
 struct Args {
     cfg: SimConfig,
     log: Option<PathBuf>,
+    /// Outputs in the log every N steps (ADR-0013 thinning; default 1).
+    log_out_every: u64,
     scenario: Option<PathBuf>,
     external: Option<std::net::SocketAddr>,
     expect_hover: bool,
@@ -51,6 +54,7 @@ struct Args {
 fn parse() -> Result<Args, String> {
     let mut cfg = SimConfig::default();
     let mut log = None;
+    let mut log_out_every = 1;
     let mut scenario = None;
     let mut external = None;
     let mut expect_hover = false;
@@ -70,6 +74,11 @@ fn parse() -> Result<Args, String> {
             "--seed" => cfg.seed = val()?.parse().map_err(|e| format!("--seed: {e}"))?,
             "--alt" => cfg.initial_alt_m = val()?.parse().map_err(|e| format!("--alt: {e}"))?,
             "--log" => log = Some(PathBuf::from(val()?)),
+            "--log-out-every" => {
+                log_out_every = val()?
+                    .parse()
+                    .map_err(|_| "--log-out-every: a positive integer".to_string())?;
+            }
             "--scenario" => scenario = Some(PathBuf::from(val()?)),
             "--external" => {
                 external = Some(val()?.parse().map_err(|e| format!("--external: {e}"))?);
@@ -93,6 +102,7 @@ fn parse() -> Result<Args, String> {
         return Err("--external yalnızca --log ve --expect-hover ile birlikte verilebilir".into());
     }
     Ok(Args {
+        log_out_every,
         cfg,
         log,
         scenario,
@@ -135,7 +145,7 @@ fn main() -> ExitCode {
     }
     match a.scenario {
         Some(p) => run_scenarios(&p, a.log.as_deref()),
-        None => run_free(a.cfg, a.log.as_deref()),
+        None => run_free(a.cfg, a.log.as_deref(), a.log_out_every),
     }
 }
 
@@ -257,7 +267,7 @@ fn run_scenarios(path: &Path, log: Option<&Path>) -> ExitCode {
     }
 }
 
-fn run_free(cfg: SimConfig, log: Option<&Path>) -> ExitCode {
+fn run_free(cfg: SimConfig, log: Option<&Path>, log_out_every: u64) -> ExitCode {
     let mut sim = Sim::new(cfg);
     if let Some(p) = log {
         let opened = open_log(p).and_then(|w| sim.set_log(w));
@@ -265,6 +275,7 @@ fn run_free(cfg: SimConfig, log: Option<&Path>) -> ExitCode {
             eprintln!("{}: {e}", p.display());
             return ExitCode::FAILURE;
         }
+        sim.set_log_outputs_every(log_out_every);
     }
     let wall = Instant::now();
     let s = sim.run();
