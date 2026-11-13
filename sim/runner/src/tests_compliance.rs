@@ -26,6 +26,7 @@ fn fenced(seed: u64, remote_id_required: bool) -> Sim {
             },
             remote_id_required,
             traffic_required: false,
+            bench_profile: false,
         },
         ..SimConfig::default()
     })
@@ -207,4 +208,71 @@ fn required_remote_id_gates_arming() {
         s.step().outputs.compliance.remote_id,
         RemoteIdStatus::Failed
     );
+}
+
+// ---------------------------------------------------------- bench profile
+
+fn bench() -> Sim {
+    Sim::new(SimConfig {
+        initial_alt_m: 0.0,
+        compliance: ComplianceConfig::bench(),
+        ..SimConfig::default()
+    })
+}
+
+#[test]
+fn the_bench_profile_arms_without_remote_id_and_caps_the_motors() {
+    let mut s = bench();
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    run(&mut s, 5.0, |_| {});
+    s.send_command(Command::Arm);
+    run(&mut s, 0.3, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
+    s.set_rc(Some([MID, MID, 2000, MID]));
+    let mut max = 0.0f32;
+    let mut alt = 0.0f32;
+    run(&mut s, 3.0, |r| {
+        max = r
+            .outputs
+            .actuators
+            .motors
+            .iter()
+            .copied()
+            .fold(max, f32::max);
+        alt = alt.max(-r.truth.pos_ned_m.z);
+    });
+    assert!(max <= core_autopilot::BENCH_MOTOR_MAX, "motor {max}");
+    assert!(
+        alt < 0.05,
+        "a capped bench vehicle must not lift off: {alt} m"
+    );
+}
+
+#[test]
+fn the_bench_profile_disarms_after_its_time_limit() {
+    let mut s = bench();
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    run(&mut s, 5.0, |_| {});
+    s.send_command(Command::Arm);
+    run(&mut s, 0.3, |_| {});
+    // Full (capped) throttle: not idle, so only the time limit can end it.
+    s.set_rc(Some([MID, MID, 2000, MID]));
+    run(&mut s, 59.0, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
+    run(&mut s, 1.5, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn the_regulated_profile_still_refuses_arming_without_remote_id() {
+    let mut s = Sim::new(SimConfig {
+        initial_alt_m: 0.0,
+        compliance: ComplianceConfig::regulated(),
+        ..SimConfig::default()
+    });
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    run(&mut s, 5.0, |_| {});
+    s.send_command(Command::Arm);
+    run(&mut s, 0.3, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
 }

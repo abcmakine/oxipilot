@@ -25,6 +25,7 @@ fn small() -> ComplianceConfig {
         },
         remote_id_required: false,
         traffic_required: false,
+        bench_profile: false,
     }
 }
 

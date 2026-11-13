@@ -50,6 +50,9 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F13 | Compliance v1: geofence that prevents breaches + Remote ID gate | **done** (SITL) | `core-compliance`: cylinder around home (zone 0 radius, zone 1 ceiling), buffer zone, speed/climb limits in AltHold/PositionHold/Return, forced Return (else Land) on breach with manual modes refused while outside, Remote ID Pending/Broadcasting/Failed gating arming; log schema v5; 13 unit + 4 SITL tests |
 | F14a | Parameter table + MAVLink parameter protocol | **done** (SITL) | `oxi-params` (typed table, range/type/armed checks, CRC-checked storage image); 13 autopilot parameters (tilt, speeds, Return, failsafe, RC timeout) replacing constants; changes go through `Inputs::params` (logged); log schema v6 carries start-up values; PARAM_REQUEST_LIST/READ, PARAM_SET, PARAM_VALUE in `oxi-mavlink` and the SITL bridge; 10 + 3 unit, 5 SITL/bridge tests |
 | F14b | Mission upload (MISSION_*) + Mission mode | **done** (SITL) | `core-mission` (atomic, validated store of up to 64 items: Takeoff, Waypoint, Land, Return); Mission mode in the core (PX4 rules: take-off first on the ground, RC loss -> failsafe, position loss -> land, hold at the end); shared global->local projection (`core_types::geo`); log schema v7; MAVLink upload/download/clear, MISSION_START, MISSION_CURRENT; 4 unit, 4 SITL, 3 bridge tests |
+| B1 | Bench: real GEPRC F405 board (Betaflight) feeding the host core over MSP | **in progress** | Board identified (STM32F405, ICM-42688-P, DPS310, 16 MB flash, MAX7456); Betaflight config backed up to `Desktop/betaflight-yedek`; `boards/geprc-f405-hd.toml` passes boardlint; `tools/msp-bench` runs the estimator on the board's sensors over MSP (~46 Hz; Betaflight 2025 sends raw counts: 2048 per g, 16.4 per deg/s). Hand tilt: roll and pitch agree with Betaflight within 0.5 deg at rest (28.1 vs 28.0, 30.5 vs 30.5); logs replay bit-exact. Open: on-board probe of each pin, then F15 |
+| F15a | Board image (ADR-0008 runtime board definition) | **done** | `oxi_board::image`: the host turns a linted board TOML into a CRC-checked binary image carrying every pin's alternate function and each motor's timer, channel and DMA slot from the boardlint solver; `no_std` decoder for the firmware; `boardlint --image-dir` writes one per board (CI builds them every PR). GEPRC image 173 B |
+| F15b | Firmware on Embassy: boot reads the board image, IMU + 1 kHz loop + USB MAVLink, motors off | **done, flashed on GEPRC F405** | Boots from the board image (8 MHz crystal confirmed by USB working), ICM-42688-P created from the manifest and WHO_AM_I-checked, TIM6 1 kHz `step()` without async, USB CDC MAVLink (heartbeat, attitude 25 Hz, STATUSTEXT boot status + loop timing), reboot-to-DFU over MAVLink works. Measured step: 632 us typical, 869 us worst, 0 overruns (control crates at opt-level 3). Open: baro I2C, parameter storage |
 
 ## Boyut ölçüm geçmişi (F405, release, `opt-level = "z"`, LTO)
 
@@ -71,6 +74,12 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F13 | 43928 B | 1136 B | + compliance module (geofence, Remote ID); drivers not linked yet |
 | F14a | 48708 B | 1136 B | + parameter table (names and descriptions are in flash), parameter checks |
 | F14b | 50988 B | 1136 B | + mission store and Mission mode |
+| F15b | 101204 B | 10352 B | real firmware: Embassy, USB, platform layer, drivers; control crates at opt-level 3 for speed (the earlier rows measured the core alone at "z") |
+| F15h | 110920 B | 12136 B | + firmware integrity stamp and boot CRC check |
+| F15g | 110140 B | 12136 B | + parameter protocol and flash storage (RAM incl. 1 KB reset-surviving save buffer) |
+| F15f | 105996 B | 10760 B | + I2C master, DPS310/BMP280 drivers, baro I/O task |
+| F15e | 100996 B | 10436 B | estimator rate split (ADR-0012) |
+| F15d | 99812 B | 10364 B | + IWDG watchdog and reset cause (after the block-sparse covariance, which shrank the step) |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -808,6 +817,142 @@ sonuç ilişkisi PX4 ile aynı** olur. Kaynak yalnızca PX4 belgeleridir
   `MIS_SPEED` parameter; yaw along the track; loiter/spline/DO_* items;
   mission persistence across reboot; geofence and rally items over the
   mission protocol (`mission_type`); a real QGC test.
+
+## F15 notes — firmware, checked against the plan
+
+- **Plan check (2026-11-11):** core purity, enum dispatch, tiers, async-free
+  control loop (ADR-0002) hold. ADR-0008 says **one binary, board behaviour
+  from a runtime definition**: the firmware must not hard-code a board's
+  pins. F15 therefore starts with the board image (F15a); F15b configures
+  peripherals from it at boot. Plan §6.6 boot check (driver compiled in,
+  WHO_AM_I, readable error on the GCS) is part of F15b.
+- **Board image** (`OXB1`, version 1): uid, MCU, buses (kind, instance,
+  pins with AF, SPI DMA), UARTs (pins with AF, boot function), sensors
+  (family, driver id, bus, cs/int, I2C address, rotation), outputs (group,
+  protocol, pin with AF, timer, channel, DMA). The firmware needs neither
+  the MCU table nor the solver: boardlint already decided everything. The
+  image goes to its own flash sector, so a new board needs no rebuild.
+- **Embassy version:** the plan says "pin to a git revision" (pre-1.0);
+  crates.io releases (embassy-stm32 0.6, embassy-executor 0.10) with the
+  committed `crates/firmware/Cargo.lock` give the same reproducibility.
+- **Order:** F15b motors stay off (first flash is sensors and telemetry
+  only); DShot output is F15c after a props-off bench check.
+
+## F15b notes — first flash and WCET
+
+- **First flash (2026-11-12, GEPRC GEP-F405-HD v1):** dfu-util 0.11 outside
+  the repository, WinUSB on the STM32 bootloader (installed by the owner
+  with Zadig). Board image to `0x080E0000`, firmware to `0x08000000`.
+- **Bug found on hardware:** the control interrupt ran `step()` inside a
+  global critical section, blocking USB for the whole step; Windows saw
+  the CDC port vanish. Fixed: the control state is owned by the TIM6
+  handler alone (handed over once before the timer starts), no critical
+  section; TIM6 priority above USB (ADR-0002).
+- **WCET (plan Faz 1 open question 1), measured with the DWT cycle
+  counter, board at rest, IMU only:**
+
+  | Build | typical | worst | overruns |
+  |---|---|---|---|
+  | all `opt-level = "z"` | 2031 us | 3115 us | many |
+  | control crates `opt-level = 3` | 632 us | 869 us (1025 after ~1 h) | 0 at first |
+  | + block-sparse covariance prediction | 403 us | 789 us | 0 |
+
+  Host profiling (sim-runner `timing` test) showed `Φ·P·Φᵀ` taking about
+  two thirds of a step: two dense 15x15 products although Φ has only 7
+  non-zero 3x3 blocks besides the identity. `nav::propagate_cov` multiplies
+  those blocks (`M = P + A·P`, `M + M·Aᵀ`) and `nav::add_process_noise`
+  adds Q in place; both are tested equal to the dense forms. The worst
+  case (about twice the typical step) likely comes from the 100 ms pseudo
+  updates with numeric Jacobians; next candidate.
+
+  The control path now fits the 1 ms period with ~20 % margin at worst
+  and ~60 % typical.
+  Margin will shrink with baro/GNSS/mag updates; next: profile the
+  estimator update and consider a lower estimator rate or fewer numeric
+  Jacobians before adding sensors.
+- **Overrun guard:** a step that outlasts its period drops the missed
+  period and leaves the next one empty, so I/O always runs and the
+  overrun count reaches the ground station.
+- **Reboot to DFU** over MAVLink (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`,
+  param1 3) works: later flashes need no BOOT button.
+
+## Road to first flight (agreed 2026-11-12)
+
+Boot sequence compared with Betaflight/INAV, ArduPilot and PX4: the plan's
+binding decisions hold (runtime board image, async-free 1 kHz loop, core
+without HAL, boot check with readable errors, full-core replay - stronger
+than the others' estimator-only replay). Order before the first flight:
+
+1. **Watchdog - done (F15d, 2026-11-13).** Hardware: IWDG, 50 ms nominal
+   (LSI, 34-94 ms), fed after every completed control step, so a stalled
+   loop resets the board and a stalled USB task does not. The reset cause
+   (RCC_CSR) goes to the core as `Config::reset_cause` and into the log
+   header (schema 8); after a watchdog or brown-out reset arming is refused
+   (`UnexpectedReset`) until a deliberate restart; STATUSTEXT reports it.
+   Bench test: `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 = 99 spins the
+   loop; verified on the GEPRC F405 (`reset: WATCHDOG` after the hang).
+   Virtual: `sim-runner` models the same watchdog on simulated time;
+   `Sim::hang_core` injects a stall, the autopilot restarts disarmed with
+   motors stopped and refuses to arm. Open: in-air restart policy (ArduPilot
+   resumes armed after an in-flight watchdog reset) is a later decision.
+2. **Estimator rate split - done (F15e, ADR-0012 accepted).** State and
+   control at 1 kHz, covariance every 4th sample. F405: typical step
+   405 -> 181 us. Worst case (F15i, measured on the board with the boot
+   bench): a fusion no longer forces a prediction and never shares a step
+   with one; worst step 837 -> 697 us with baro, 800 -> 584 us without.
+3. **Bench profile - done (F15j, 2026-11-13, owner's choices).** Parameter
+   `BENCH_PROFILE` (disarmed only, takes effect at the next boot, stored in
+   flash). `ComplianceConfig::bench()`: regulated geofence, Remote ID not
+   required, `bench_profile` recorded in the log header (schema 9). The
+   core caps motors at 30 % (`BENCH_MOTOR_MAX`) and disarms after 60 s
+   armed (`BENCH_ARM_LIMIT`); the firmware sends a WARNING STATUSTEXT every
+   other second while it is on. SITL: arms without Remote ID, full throttle
+   stays at 30 % and does not lift off, disarms at 60 s; the regulated
+   profile still refuses. Board (2026-11-13): BENCH_PROFILE set and saved,
+   after the reset the WARNING STATUSTEXT comes; off again, it stops.
+4. **RC input** - ELRS receiver (CRSF) on USART2 from the board image.
+5. **DShot (F15c)** - props off, bench first.
+
+Baro over I2C - done (F15f, 2026-11-13): register-level F4 I2C master
+(400 kHz, bounded waits, reference-manual read endings so the control
+interrupt cannot cause an extra ACK) from the board image; the DPS310 is
+read at 32 Hz in an async I/O task and handed to the 1 kHz loop through a
+`Topic` (ADR-0002). GEPRC F405: 99.4 kPa, 0 errors. The worst step rose to
+~930 us with baro fusion (still 0 overruns); fixed in F15i (697 us).
+**DPS310 temperature on this chip (2026-11-13):** reads ~7 C with the
+IMU at ~29 C. `COEF_SRCE` reads 0x2E (bit 7 = 0: coefficients for the
+internal sensor); with the external sensor (one-off experiment) it reads
+30 C and pressure is 337 Pa higher. Infineon's fuse-bit workaround (as in
+INAV and ArduPilot, now in our driver) and an extra flushed temperature
+measurement do not change it. Betaflight, INAV, PX4 and ArduPilot all
+follow `COEF_SRCE`, so they would show the same. Flight is not affected:
+altitude is relative to the boot reference. Absolute pressure is off by
+~340 Pa; an override (e.g. pick the sensor whose temperature agrees with
+the IMU) is an open, owner-level choice.
+
+Parameters on the board - done (F15g, 2026-11-13): MAVLink parameter
+protocol (list, read, set; same mapping as the SITL link) and storage in
+flash sector 10. The F405 has one flash bank, so erasing stalls code fetch
+for 1-2 s and the watchdog would fire: `MAV_CMD_PREFLIGHT_STORAGE`
+(param1 = 1, refused while armed) puts the encoded table in reset-surviving
+RAM and resets; the next boot writes it before the watchdog and the loop
+start, then loads it. Verified on the GEPRC F405: a changed value survives
+the reset ("params: saved and loaded").
+
+Firmware CRC - done (F15h, 2026-11-13): the firmware carries a stamp
+(`oxi_board::fwstamp`); `fwstamp <bin>` writes the image length and CRC-32
+after the build, and the board checks its own flash at boot (~20 ms).
+A mismatch is a CRITICAL STATUSTEXT and a critical heartbeat; an unstamped
+development flash is reported as such. Verified on the GEPRC F405 with a
+good and a deliberately corrupted image. Flash flow: build -> objcopy ->
+`cargo run -p fwstamp -- <bin>` -> dfu-util.
+
+Also open: on-board flight
+log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
+worst-case step (~2x typical, likely the 100 ms pseudo updates). Design
+watch: Betaflight moved from one binary + runtime config to per-board
+builds because of flash size; the plan's custom-build path (Faz 2) is the
+answer when the driver set outgrows Tier 0 flash.
 
 ## Bana kapalı, proje sahibine ait paketler
 

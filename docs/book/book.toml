@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+[book]
+title = "Oxipilot Developer Guide"
+description = "How the Oxipilot autopilot is built, why, and how to work on it."
+authors = ["Oxipilot contributors"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "../../target/book"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/abcmakine/oxipilot"
+edit-url-template = "https://github.com/abcmakine/oxipilot/edit/main/docs/book/{path}"

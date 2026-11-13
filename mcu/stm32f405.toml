@@ -63,21 +63,21 @@ verified = false
 # --- USART1 (telemetri) ---
 
 [pin.PA9]
-af = { usart1_tx = 7 }
+af = { usart1_tx = 7, tim1_ch2 = 1 }
 verified = false
 
 [pin.PA10]
-af = { usart1_rx = 7 }
+af = { usart1_rx = 7, tim1_ch3 = 1 }
 verified = false
 
 # --- Motor çıkışları: TIM3 (AF2) veya TIM8 (AF3) ---
 
 [pin.PC6]
-af = { tim3_ch1 = 2, tim8_ch1 = 3 }
+af = { tim3_ch1 = 2, tim8_ch1 = 3, usart6_tx = 8 }
 verified = false
 
 [pin.PC7]
-af = { tim3_ch2 = 2, tim8_ch2 = 3 }
+af = { tim3_ch2 = 2, tim8_ch2 = 3, usart6_rx = 8 }
 verified = false
 
 [pin.PC8]
@@ -86,6 +86,82 @@ verified = false
 
 [pin.PC9]
 af = { tim3_ch4 = 2, tim8_ch4 = 3 }
+verified = false
+
+# --- Added 2026-11-11 for boards/geprc-f405-hd.toml (same source rule as the
+# header: written from knowledge of ST DS8626 / RM0090, not taken from another
+# project; verified = false until compared with the documents). ---
+
+# SPI3 (IMU on GEPRC F405)
+[pin.PA15]
+af = {} # GPIO chip-select on the board
+verified = false
+
+[pin.PB3]
+af = { spi3_sck = 6 }
+verified = false
+
+[pin.PB4]
+af = { spi3_miso = 6 }
+verified = false
+
+[pin.PB5]
+af = { spi3_mosi = 6 }
+verified = false
+
+# I2C2 (barometer); PB10/PB11 are also USART3 (AF7)
+[pin.PB10]
+af = { i2c2_scl = 4, usart3_tx = 7 }
+verified = false
+
+[pin.PB11]
+af = { i2c2_sda = 4, usart3_rx = 7 }
+verified = false
+
+# USART1 on PB6/PB7, USART2, USART3 on PC10/PC11, UART4, UART5, USART6
+[pin.PB6]
+af = { usart1_tx = 7 }
+verified = false
+
+[pin.PB7]
+af = { usart1_rx = 7 }
+verified = false
+
+[pin.PA2]
+af = { usart2_tx = 7 }
+verified = false
+
+[pin.PA3]
+af = { usart2_rx = 7 }
+verified = false
+
+[pin.PC10]
+af = { usart3_tx = 7, uart4_tx = 8 }
+verified = false
+
+[pin.PC11]
+af = { usart3_rx = 7, uart4_rx = 8 }
+verified = false
+
+[pin.PA0]
+af = { uart4_tx = 8 }
+verified = false
+
+[pin.PA1]
+af = { uart4_rx = 8 }
+verified = false
+
+[pin.PC12]
+af = { uart5_tx = 8 }
+verified = false
+
+[pin.PD2]
+af = { uart5_rx = 8 }
+verified = false
+
+# Motor output on TIM1 (AF1)
+[pin.PA8]
+af = { tim1_ch1 = 1 }
 verified = false
 
 # --- DMA istekleri (RM0090) ---
@@ -128,4 +204,24 @@ verified = false
 
 [dma.tim8_ch4]
 options = [{ dma = 2, stream = 7, channel = 7 }]
+verified = false
+
+[dma.spi3_rx]
+options = [{ dma = 1, stream = 0, channel = 0 }, { dma = 1, stream = 2, channel = 0 }]
+verified = false
+
+[dma.spi3_tx]
+options = [{ dma = 1, stream = 5, channel = 0 }, { dma = 1, stream = 7, channel = 0 }]
+verified = false
+
+[dma.tim1_ch1]
+options = [{ dma = 2, stream = 1, channel = 6 }, { dma = 2, stream = 3, channel = 6 }, { dma = 2, stream = 6, channel = 0 }]
+verified = false
+
+[dma.tim1_ch2]
+options = [{ dma = 2, stream = 2, channel = 6 }, { dma = 2, stream = 6, channel = 0 }]
+verified = false
+
+[dma.tim1_ch3]
+options = [{ dma = 2, stream = 6, channel = 6 }, { dma = 2, stream = 6, channel = 0 }]
 verified = false

@@ -46,6 +46,7 @@ const BASLIK: LogHeader = LogHeader {
     vehicle: Vehicle::QuadX(QuadXParams::quad_x_2kg()),
     compliance: core_types::ComplianceConfig::sitl(),
     params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
+    reset_cause: core_types::ResetCause::PowerOn,
 };
 
 /// Elle log kurar: başlık + her adım için (adım, gerçek çıktı) kaydı.
@@ -61,6 +62,7 @@ fn elle_log(adimlar: &[(u64, &[StampedCommand])], boz: impl Fn(usize, &mut Outpu
         vehicle: BASLIK.vehicle,
         compliance: BASLIK.compliance,
         params: BASLIK.params,
+        reset_cause: BASLIK.reset_cause,
     });
     for (i, (us, cmds)) in adimlar.iter().enumerate() {
         let t = Timestamp::from_micros(*us);

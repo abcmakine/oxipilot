@@ -11,9 +11,26 @@ repository = "https://github.com/abcmakine/oxipilot"
 [dependencies]
 core-types = { path = "../core-types" }
 core-autopilot = { path = "../core-autopilot" }
+oxi-params = { path = "../params" }
+core-estimator = { path = "../core-estimator" }
 oxi-bus = { path = "../bus" }
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7"
+embassy-stm32 = { version = "0.6.0", features = ["stm32f405rg", "time-driver-tim5", "unstable-pac", "rt"] }  # memory.x is ours (flash layout)
+embassy-time = "0.5.1"
+embassy-sync = "0.8.0"
+embassy-futures = "0.1.2"
+embassy-usb = "0.6.0"
+static_cell = "2.1.1"
+embedded-hal = "1"
+embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread"] }
+oxi-board = { version = "0.0.1", path = "../board", default-features = false }
+oxi-drivers = { version = "0.0.1", path = "../drivers", default-features = false, features = ["tier0"] }
+oxi-mavlink = { version = "0.0.1", path = "../mavlink" }
+oxi-hal = { version = "0.0.1", path = "../hal" }
+platform-embassy = { version = "0.0.1", path = "../platform-embassy" }
+core-math = { version = "0.0.1", path = "../core-math" }
+critical-section = "1.2.0"
 
 [features]
 default = ["tier0"]
@@ -28,3 +45,17 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 overflow-checks = true
+
+# The control path (estimator, control, allocation) is built for speed:
+# measured on the GEPRC F405 a step took ~2 ms at opt-level "z", over the
+# 1 ms period. Everything else stays size-optimised.
+[profile.release.package.core-estimator]
+opt-level = 3
+[profile.release.package.core-control]
+opt-level = 3
+[profile.release.package.core-allocation]
+opt-level = 3
+[profile.release.package.core-math]
+opt-level = 3
+[profile.release.package.core-autopilot]
+opt-level = 3

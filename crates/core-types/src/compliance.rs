@@ -219,6 +219,13 @@ pub struct ComplianceConfig {
     pub remote_id_required: bool,
     /// A traffic management link is required.
     pub traffic_required: bool,
+    /// Bench profile (props off, on the desk): Remote ID is not required,
+    /// and the autopilot caps the motors at
+    /// `core_autopilot::BENCH_MOTOR_MAX` and disarms after
+    /// `core_autopilot::BENCH_ARM_LIMIT`, so the profile cannot stand in for
+    /// a regulated flight. Chosen at boot (parameter `BENCH_PROFILE`) and
+    /// recorded in the log header.
+    pub bench_profile: bool,
 }
 
 impl ComplianceConfig {
@@ -229,6 +236,18 @@ impl ComplianceConfig {
             geofence: GeofenceConfig::default_cylinder(),
             remote_id_required: true,
             traffic_required: false,
+            bench_profile: false,
+        }
+    }
+
+    /// Bench profile: regulated geofence, no Remote ID, limited outputs.
+    #[must_use]
+    pub const fn bench() -> Self {
+        Self {
+            geofence: GeofenceConfig::default_cylinder(),
+            remote_id_required: false,
+            traffic_required: false,
+            bench_profile: true,
         }
     }
 
@@ -239,6 +258,7 @@ impl ComplianceConfig {
             geofence: GeofenceConfig::default_cylinder(),
             remote_id_required: false,
             traffic_required: false,
+            bench_profile: false,
         }
     }
 }

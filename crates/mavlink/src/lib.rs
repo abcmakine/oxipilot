@@ -169,6 +169,7 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         MissionAck::ID => Some(MissionAck::CRC_EXTRA),
         MissionRequestInt::ID => Some(MissionRequestInt::CRC_EXTRA),
         MissionItemInt::ID => Some(MissionItemInt::CRC_EXTRA),
+        StatusText::ID => Some(StatusText::CRC_EXTRA),
         _ => None,
     }
 }
@@ -710,6 +711,67 @@ msg!(
     }
 );
 
+/// A fixed 50-byte, NUL-padded text (`char[50]`, STATUSTEXT).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Text50(pub [u8; 50]);
+
+impl Default for Text50 {
+    fn default() -> Self {
+        Self([0; 50])
+    }
+}
+
+impl Text50 {
+    /// From ASCII text; longer text is cut at 50 bytes.
+    #[must_use]
+    pub fn from_text(text: &str) -> Self {
+        let mut b = [0u8; 50];
+        for (d, s) in b.iter_mut().zip(text.bytes()) {
+            *d = s;
+        }
+        Self(b)
+    }
+
+    /// The text without padding; `None` if not UTF-8.
+    #[must_use]
+    pub fn as_str(&self) -> Option<&str> {
+        let end = self.0.iter().position(|&c| c == 0).unwrap_or(50);
+        core::str::from_utf8(&self.0[..end]).ok()
+    }
+
+    const fn to_le_bytes(self) -> [u8; 50] {
+        self.0
+    }
+    const fn from_le_bytes(b: [u8; 50]) -> Self {
+        Self(b)
+    }
+}
+
+msg!(
+    /// STATUSTEXT (#253): human-readable message to the ground station
+    /// (extensions omitted).
+    StatusText, id = 253, crc = 83, len = 51, {
+        /// `MAV_SEVERITY` ([`severity`]).
+        severity: u8,
+        /// Text.
+        text: Text50,
+    }
+);
+
+/// `MAV_SEVERITY` values.
+pub mod severity {
+    /// System is unusable.
+    pub const CRITICAL: u8 = 2;
+    /// Error.
+    pub const ERROR: u8 = 3;
+    /// Warning.
+    pub const WARNING: u8 = 4;
+    /// Normal but significant.
+    pub const NOTICE: u8 = 5;
+    /// Informational.
+    pub const INFO: u8 = 6;
+}
+
 /// `MAV_MISSION_RESULT` values.
 pub mod mission_result {
     /// Accepted.
@@ -757,6 +819,10 @@ pub mod cmd {
     pub const DO_SET_MODE: u16 = 176;
     /// `MAV_CMD_NAV_WAYPOINT`.
     pub const NAV_WAYPOINT: u16 = 16;
+    /// `MAV_CMD_PREFLIGHT_STORAGE` (param1 1: write parameters).
+    pub const PREFLIGHT_STORAGE: u16 = 245;
+    /// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` (param1 3: stay in bootloader).
+    pub const PREFLIGHT_REBOOT_SHUTDOWN: u16 = 246;
     /// `MAV_CMD_MISSION_START` (param1: first item).
     pub const MISSION_START: u16 = 300;
     /// COMPONENT_ARM_DISARM (param1: 1 arm, 0 disarm).

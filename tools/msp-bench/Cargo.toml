@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "msp-bench"
+description = "Bench tool: a Betaflight board's sensors over MSP feed the Oxipilot core on the host."
+license = "GPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+core-types.workspace = true
+core-autopilot.workspace = true
+core-math.workspace = true
+oxi-log.workspace = true

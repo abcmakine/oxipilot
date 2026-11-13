@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "paramgen"
-description = "Parametre tablosu ve dokümantasyon üreticisi."
-license = "Apache-2.0"
+description = "Generates the parameter reference page from the core's parameter table."
+license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,3 +13,5 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+core-autopilot.workspace = true
+core-types.workspace = true

@@ -44,6 +44,20 @@ const PRS_32HZ_8X: u8 = 0x53;
 const TMP_32HZ_1X: u8 = 0x50;
 /// Continuous pressure and temperature.
 const MEAS_CONTINUOUS: u8 = 0x07;
+/// Infineon's workaround for chips with a faulty fuse bit, whose
+/// temperature reads wrong (e.g. 3 C in a 25 C room on a GEPRC F405):
+/// writes to undocumented registers, applied by Infineon's own library and
+/// harmless on correct chips. Public vendor knowledge (see the reading log
+/// in `docs/temiz-oda-politikasi.md`).
+const TEMP_FIX: [(u8, u8); 5] = [
+    (0x0E, 0xA5),
+    (0x0F, 0x96),
+    (0x62, 0x02),
+    (0x0E, 0x00),
+    (0x0F, 0x00),
+];
+/// Idle (no measurement); the workaround is written in this state.
+const MEAS_IDLE: u8 = 0x00;
 const COEF_READY: u8 = 0x80;
 const SENSOR_READY: u8 = 0x40;
 const TMP_READY: u8 = 0x20;
@@ -169,6 +183,11 @@ impl<B: I2c> Baro for Driver<B> {
         }
         let mut raw = [0u8; 18];
         self.read_regs(COEF, &mut raw)?;
+        self.write_reg(MEAS_CFG, MEAS_IDLE)?;
+        for (reg, value) in TEMP_FIX {
+            self.write_reg(reg, value)?;
+        }
+        // The sensor choice is read after the workaround, as Infineon does.
         let mut src = [0u8];
         self.read_regs(COEF_SRCE, &mut src)?;
         self.write_reg(PRS_CFG, PRS_32HZ_8X)?;
@@ -254,6 +273,12 @@ mod tests {
     const BOOT: &str = "> R 0x0D -> 0x10
 > R 0x08 -> 0xC0
 > R 0x10 -> 0x19 0x0F 0xEF 0x18 0x6A 0x00 0 0 0 0 0 0 0 0 0 0 0 0
+> W 0x08 0x00
+> W 0x0E 0xA5
+> W 0x0F 0x96
+> W 0x62 0x02
+> W 0x0E 0x00
+> W 0x0F 0x00
 > R 0x28 -> 0x80
 > W 0x06 0x53
 > W 0x07 0xD0
@@ -262,7 +287,7 @@ mod tests {
 ";
 
     #[test]
-    fn boot_uses_the_calibrated_temperature_sensor() {
+    fn boot_applies_the_temperature_fix_and_uses_the_calibrated_sensor() {
         let mut d = Driver::new(TraceI2c::new(BOOT, 0x77), 0x77, SensorId(0));
         assert_eq!(d.init(), Ok(()));
         assert_eq!(d.release().finish(), Ok(()));

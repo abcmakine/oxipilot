@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! GPIO at register level, addressed by the board image's pin byte
+//! (`(port - 'A') << 4 | number`).
+
+use embassy_stm32::pac;
+use embassy_stm32::pac::gpio::vals::{Moder, Ospeedr, Ot, Pupdr};
+
+/// Base address of GPIOA; ports are 0x400 apart on the F4.
+const GPIO_BASE: usize = 0x4002_0000;
+
+/// One GPIO pin.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Pin {
+    port: u8,
+    num: u8,
+}
+
+impl Pin {
+    /// From a board-image pin byte; `None` for "no pin" or a port past K.
+    #[must_use]
+    pub const fn from_code(code: u8) -> Option<Self> {
+        let port = code >> 4;
+        if code == oxi_board::image::NONE || port > 10 {
+            None
+        } else {
+            Some(Self {
+                port,
+                num: code & 0x0F,
+            })
+        }
+    }
+
+    fn regs(self) -> pac::gpio::Gpio {
+        // SAFETY: the address is a GPIO port block of this MCU (A..K are
+        // 0x400 apart); register access is volatile through the PAC.
+        unsafe { pac::gpio::Gpio::from_ptr((GPIO_BASE + 0x400 * usize::from(self.port)) as _) }
+    }
+
+    fn enable_clock(self) {
+        pac::RCC.ahb1enr().modify(|w| match self.port {
+            0 => w.set_gpioaen(true),
+            1 => w.set_gpioben(true),
+            2 => w.set_gpiocen(true),
+            3 => w.set_gpioden(true),
+            4 => w.set_gpioeen(true),
+            5 => w.set_gpiofen(true),
+            6 => w.set_gpiogen(true),
+            7 => w.set_gpiohen(true),
+            8 => w.set_gpioien(true),
+            9 => w.set_gpiojen(true),
+            _ => w.set_gpioken(true),
+        });
+    }
+
+    /// Alternate function `af`, push-pull, very high speed.
+    pub fn alternate(self, af: u8) {
+        self.enable_clock();
+        let r = self.regs();
+        let n = usize::from(self.num);
+        r.afr(n / 8).modify(|w| w.set_afr(n % 8, af));
+        r.otyper().modify(|w| w.set_ot(n, Ot::PUSH_PULL));
+        r.ospeedr()
+            .modify(|w| w.set_ospeedr(n, Ospeedr::VERY_HIGH_SPEED));
+        r.pupdr().modify(|w| w.set_pupdr(n, Pupdr::FLOATING));
+        r.moder().modify(|w| w.set_moder(n, Moder::ALTERNATE));
+    }
+
+    /// Push-pull output, starting at `high`.
+    /// Alternate function, open-drain with the internal pull-up (I2C).
+    pub fn alternate_open_drain(self, af: u8) {
+        self.enable_clock();
+        let r = self.regs();
+        let n = usize::from(self.num);
+        r.afr(n / 8).modify(|w| w.set_afr(n % 8, af));
+        r.otyper().modify(|w| w.set_ot(n, Ot::OPEN_DRAIN));
+        r.ospeedr()
+            .modify(|w| w.set_ospeedr(n, Ospeedr::HIGH_SPEED));
+        r.pupdr().modify(|w| w.set_pupdr(n, Pupdr::PULL_UP));
+        r.moder().modify(|w| w.set_moder(n, Moder::ALTERNATE));
+    }
+
+    pub fn output(self, high: bool) {
+        self.enable_clock();
+        self.set(high);
+        let r = self.regs();
+        let n = usize::from(self.num);
+        r.otyper().modify(|w| w.set_ot(n, Ot::PUSH_PULL));
+        r.ospeedr()
+            .modify(|w| w.set_ospeedr(n, Ospeedr::VERY_HIGH_SPEED));
+        r.moder().modify(|w| w.set_moder(n, Moder::OUTPUT));
+    }
+
+    /// Drives the pin (output mode).
+    pub fn set(self, high: bool) {
+        let n = usize::from(self.num);
+        self.regs().bsrr().write(|w| {
+            if high {
+                w.set_bs(n, true);
+            } else {
+                w.set_br(n, true);
+            }
+        });
+    }
+}

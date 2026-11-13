@@ -164,6 +164,12 @@ pub struct EstimatorConfig {
     pub gyro_range_rps: f32,
     /// Doymuş her jiroskop örneğinde yönelim varyansına eklenen, rad (1σ).
     pub gyro_saturation_att_sd_rad: f32,
+    /// Covariance prediction every this many IMU samples (ADR-0012); the
+    /// state itself is propagated on every sample. 1 = every sample. A
+    /// fusion uses the covariance as last predicted (at most this many
+    /// samples old), and a step with a fusion postpones the prediction to
+    /// the next step, so the two costs never add up in one step.
+    pub cov_every_n_imu: u8,
 }
 
 impl EstimatorConfig {
@@ -195,6 +201,7 @@ impl EstimatorConfig {
             mag_reset_after_us: 5_000_000,
             gyro_range_rps: 35.0,
             gyro_saturation_att_sd_rad: 0.3,
+            cov_every_n_imu: 4,
         }
     }
 }
@@ -283,6 +290,11 @@ pub struct Estimator {
     acc_n: u32,
     /// Manyetometrenin kesintisiz reddedildiği ilk an.
     mag_reject_since: Option<Timestamp>,
+    /// State at the start of the covariance interval not yet predicted.
+    cov_from: Nav,
+    /// Length of that interval, s, and its IMU sample count.
+    cov_dt: f32,
+    cov_n: u8,
 }
 
 impl Estimator {
@@ -313,6 +325,9 @@ impl Estimator {
             acc_xy_sum: [0.0; 2],
             acc_n: 0,
             mag_reject_since: None,
+            cov_from: Nav::ZERO,
+            cov_dt: 0.0,
+            cov_n: 0,
         }
     }
 
@@ -351,11 +366,15 @@ impl Estimator {
     /// olmayan örnek filtreye girmez.
     pub fn update(&mut self, t: Timestamp, input: &Inputs<'_>) -> Report {
         let mut rep = Report::default();
-        for s in input.imu {
-            self.on_imu(s);
-        }
         let mag = latest_mag(input.mag);
         let baro = latest_baro(input.baro);
+        // A step that fuses does not also predict the covariance (ADR-0012):
+        // the prediction waits one step, bounded at twice the interval.
+        let fusing = self.running
+            && (mag.is_some() || baro.is_some() || !input.gnss.is_empty() || self.pseudo_due(t));
+        for s in input.imu {
+            self.on_imu(s, fusing);
+        }
         if !self.running {
             if mag.is_some() {
                 self.last_mag = mag;
@@ -439,7 +458,7 @@ impl Estimator {
 
     // ------------------------------------------------------------- öngörü
 
-    fn on_imu(&mut self, s: &ImuSample) {
+    fn on_imu(&mut self, s: &ImuSample, fusing: bool) {
         if !s.is_plausible() {
             self.on_gyro_saturation(s);
             return;
@@ -471,19 +490,46 @@ impl Estimator {
         #[allow(clippy::cast_precision_loss, reason = "dt_us ≤ max_imu_gap_us")]
         let dt = dt_us as f32 * 1e-6;
         let g = Vec3::new(0.0, 0.0, self.cfg.gravity_mps2);
-        let phi = nav::transition(&self.nav, g, dt);
+        if self.cov_n == 0 {
+            self.cov_from = self.nav;
+        }
+        self.nav = nav::propagate(&self.nav, s.gyro_rps, s.accel_mps2, g, dt);
+        self.cov_dt += dt;
+        self.cov_n = self.cov_n.saturating_add(1);
+        let k = self.cfg.cov_every_n_imu;
+        if self.cov_n >= k && (!fusing || self.cov_n >= k.saturating_mul(2)) {
+            self.flush_cov();
+        }
+    }
+
+    /// Covariance prediction over the samples since the last one (ADR-0012):
+    /// Φ and Q over the whole interval, linearised at the state at its start.
+    /// The right-invariant Φ depends on the state, not on the IMU readings,
+    /// so one first-order step stands for the interval.
+    fn flush_cov(&mut self) {
+        if self.cov_n == 0 {
+            return;
+        }
+        let g = Vec3::new(0.0, 0.0, self.cfg.gravity_mps2);
+        let dt = self.cov_dt;
+        let from = self.cov_from;
+        let phi = nav::transition_blocks(&from, g, dt);
+        // Block-sparse Φ·P·Φᵀ + Q: the same result as the dense product,
+        // a third of the work.
+        self.cov = nav::propagate_cov(&self.cov, &phi);
         let c = &self.cfg;
-        let q = nav::process_noise(
-            &self.nav,
+        nav::add_process_noise(
+            &mut self.cov,
+            &from,
             c.gyro_noise_density * c.gyro_noise_density,
             c.accel_noise_density * c.accel_noise_density,
             c.gyro_bias_walk * c.gyro_bias_walk,
             c.accel_bias_walk * c.accel_bias_walk,
             dt,
         );
-        self.nav = nav::propagate(&self.nav, s.gyro_rps, s.accel_mps2, g, dt);
-        self.cov = phi.mul_mat(&self.cov).mul_transpose(&phi) + q;
         self.cov.symmetrize();
+        self.cov_n = 0;
+        self.cov_dt = 0.0;
     }
 
     // ----------------------------------------------------------- başlatma
@@ -616,6 +662,7 @@ impl Estimator {
         if !(self.running && saturated) {
             return;
         }
+        self.flush_cov();
         // Kaçırılan dönüş eski hatadan bağımsız yeni bir hatadır: yönelimin
         // diğer durumlarla ilişkisi kesilir, varyansı büyütülür. (Yalnızca
         // köşegeni büyütmek f32'de koşullanmayı bozup Cholesky'yi düşürüyor.)
@@ -712,6 +759,16 @@ impl Estimator {
     /// Sahte ölçümler yatay konum/hız bayraklarını **kaldırmaz**: bayraklar
     /// yalnızca gerçek GNSS ölçümüne bağlıdır; PositionHold uydurma bir
     /// konumla uçmaz.
+    /// Whether [`Self::fuse_pseudo`] will fuse at `t` (same tests, no
+    /// side effects).
+    fn pseudo_due(&self, t: Timestamp) -> bool {
+        let aided = self.recent(self.t_gnss_pos, t) || self.recent(self.t_gnss_vel, t);
+        !aided
+            && self.t_pseudo.is_none_or(|l| {
+                t < l || t.duration_since(l).as_micros() >= self.cfg.pseudo_period_us
+            })
+    }
+
     fn fuse_pseudo(&mut self, t: Timestamp) {
         let aided = self.recent(self.t_gnss_pos, t) || self.recent(self.t_gnss_vel, t);
         if aided {
@@ -752,7 +809,7 @@ impl Estimator {
             let z = [acc_sum[0] * inv, acc_sum[1] * inv];
             let k = self.cfg.drag_coeff_per_s;
             let pred = drag_prediction(&prior, k);
-            let rows = numeric_rows(&prior, |x| drag_prediction(x, k));
+            let rows = drag_rows(&prior, k);
             let sd = self.cfg.drag_noise_mps2;
             for i in 0..2 {
                 let _ = self.fuse_scalar(&rows[i], pred[i] - z[i], sd * sd, &mut dx);
@@ -920,12 +977,36 @@ fn drag_prediction(nav: &Nav, k: f32) -> [f32; 2] {
     [-k * vb.x + nav.ba.x, -k * vb.y + nav.ba.y]
 }
 
+/// Analytic Jacobian of [`drag_prediction`] (`x = exp(ξ)·x̂`).
+///
+/// With the right-invariant error, `R = Exp(φ)R̂` and `v ≈ Exp(φ)v̂ + ν`, so
+/// the body velocity `Rᵀv ≈ R̂ᵀv̂ + R̂ᵀν` does not depend on the attitude
+/// error at first order: `∂h_i/∂ν = -k·(R̂ e_i)ᵀ`, `∂h_i/∂δb_a,i = 1`, every
+/// other entry zero. Replaces 15 perturbed evaluations; equal to the
+/// numeric rows in a test.
+fn drag_rows(nav: &Nav, k: f32) -> [[f32; N]; 2] {
+    let mut rows = [[0.0; N]; 2];
+    for (i, (row, e)) in rows
+        .iter_mut()
+        .zip([Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)])
+        .enumerate()
+    {
+        let c = nav.q.rotate(e);
+        row[IV] = -k * c.x;
+        row[IV + 1] = -k * c.y;
+        row[IV + 2] = -k * c.z;
+        row[IBA + i] = 1.0;
+    }
+    rows
+}
+
 /// Ölçüm fonksiyonunun hata durumuna göre sayısal Jacobian'ı (ileri fark).
 ///
 /// Satırlar analitik satırlarla aynı kuraldadır (`∂h/∂ξ`, `x = exp(ξ)·x̂`):
 /// `Nav::correct(dx)` durumu `exp(-dx)` ile düzelttiği için pertürbasyon
 /// `correct(-ε·e_j)` ile uygulanır. Elle türetmenin işaret hatası riskini
 /// ortadan kaldırır; `vel_row` ile eşitliği testlidir.
+#[cfg(test)]
 fn numeric_rows<const M: usize>(nav: &Nav, h: impl Fn(&Nav) -> [f32; M]) -> [[f32; N]; M] {
     const EPS: f32 = 1e-3;
     let h0 = h(nav);

@@ -40,6 +40,7 @@ pub mod mission;
 pub mod mode;
 pub mod param;
 pub mod rc;
+pub mod reset;
 pub mod sensor;
 pub mod state;
 pub mod time;
@@ -59,6 +60,7 @@ pub use mission::{MissionError, MissionItem};
 pub use mode::{ControlMode, FlightMode};
 pub use param::{ParamId, ParamUpdate, ParamValue};
 pub use rc::{LinkQuality, RcInput};
+pub use reset::ResetCause;
 pub use sensor::{
     AirspeedSample, BaroSample, GnssFix, GnssFixType, ImuSample, MagSample, RangeSample, SensorId,
 };

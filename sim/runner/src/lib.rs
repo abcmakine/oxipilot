@@ -144,6 +144,12 @@ pub struct Sim {
     pending: Vec<StampedCommand>,
     pending_params: Vec<ParamUpdate>,
     pending_mission: Option<Vec<MissionItem>>,
+    watchdog: watchdog::VirtualWatchdog,
+    /// Fault injection: the core is not stepped before this time (a hang).
+    hung_until_us: Option<u64>,
+    /// Last core output; held on the actuators while the core hangs.
+    last_outputs: Outputs,
+    watchdog_resets: u32,
 }
 
 /// RC çerçeve periyodu (50 Hz, SBUS/CRSF'nin alt sınırı).
@@ -206,6 +212,10 @@ impl Sim {
             pending: Vec::new(),
             pending_params: Vec::new(),
             pending_mission: None,
+            watchdog: watchdog::VirtualWatchdog::new(watchdog::WATCHDOG_TIMEOUT_US, 0),
+            hung_until_us: None,
+            last_outputs: Outputs::default(),
+            watchdog_resets: 0,
             cfg,
         }
     }
@@ -224,6 +234,7 @@ impl Sim {
             vehicle: c.vehicle,
             compliance: c.compliance,
             params: c.params,
+            reset_cause: c.reset_cause,
         };
         let mut sink = LogSink { w, err: None };
         sink.write(|b| oxi_log::write_header(&h, b));
@@ -339,6 +350,35 @@ impl Sim {
         self.imu_corrupt = on;
     }
 
+    /// Fault injection: the core stops running for `for_us` from the next
+    /// step (a hung loop). Actuators hold the last output, as a stuck MCU's
+    /// timers would. Longer than the watchdog timeout, the virtual watchdog
+    /// restarts the autopilot.
+    pub fn hang_core(&mut self, for_us: u64) {
+        self.hung_until_us = Some(self.k * self.period_us + for_us);
+    }
+
+    /// How many times the virtual watchdog restarted the autopilot.
+    #[must_use]
+    pub const fn watchdog_resets(&self) -> u32 {
+        self.watchdog_resets
+    }
+
+    /// Restart after a watchdog expiry: a fresh core told why it started,
+    /// motors stopped. The input log ends here (a new boot is a new log).
+    fn watchdog_restart(&mut self, t_us: u64) {
+        let cfg = Config {
+            reset_cause: core_types::ResetCause::Watchdog,
+            ..*self.ap.config()
+        };
+        self.ap = Autopilot::new(cfg);
+        self.hung_until_us = None;
+        self.last_outputs = Outputs::default();
+        self.watchdog.feed(t_us);
+        self.watchdog_resets += 1;
+        self.log = None;
+    }
+
     /// Bir lockstep adımı.
     #[allow(clippy::cast_precision_loss, reason = "periyot küçük")]
     pub fn step(&mut self) -> StepRecord {
@@ -411,11 +451,25 @@ impl Sim {
         };
 
         let t = Timestamp::from_micros(t_us);
-        let outputs = self.ap.step(t, &inputs);
-        if let Some(log) = &mut self.log {
-            log.write(|b| oxi_log::write_step(t, &inputs, b));
-            log.write(|b| oxi_log::write_outputs(&outputs, b));
+        let hung = self.hung_until_us.is_some_and(|until| t_us < until);
+        if !hung {
+            self.hung_until_us = None;
         }
+        if hung && self.watchdog.expired(t_us) {
+            self.watchdog_restart(t_us);
+        }
+        let outputs = if self.hung_until_us.is_some() {
+            self.last_outputs
+        } else {
+            let o = self.ap.step(t, &inputs);
+            self.watchdog.feed(t_us);
+            if let Some(log) = &mut self.log {
+                log.write(|b| oxi_log::write_step(t, &inputs, b));
+                log.write(|b| oxi_log::write_outputs(&o, b));
+            }
+            self.last_outputs = o;
+            o
+        };
 
         let m = &outputs.actuators.motors;
         let cmd = self.motor_override.unwrap_or([m[0], m[1], m[2], m[3]]);
@@ -553,6 +607,7 @@ fn to_mag(r: MagReading) -> MagSample {
 pub mod external;
 pub mod mavlink_link;
 pub mod scenario;
+pub mod watchdog;
 
 #[cfg(test)]
 mod tests;
@@ -564,3 +619,7 @@ mod tests_estimator;
 mod tests_flight;
 #[cfg(test)]
 mod tests_mission;
+#[cfg(test)]
+mod tests_timing;
+#[cfg(test)]
+mod tests_watchdog;

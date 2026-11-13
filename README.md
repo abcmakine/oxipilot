@@ -8,6 +8,8 @@ PositionHold, Return-to-launch, the PX4-equivalent failsafe chain, GNSS-free
 flight, MAVLink 2 and the sensor drivers are implemented and tested in
 simulation (built-in physics and JSBSim). It has **not flown on hardware
 yet**. Progress: [`docs/is-paketleri.md`](docs/is-paketleri.md).
+How it works and how to contribute: the developer guide in
+[`docs/book`](docs/book/src/SUMMARY.md) (`mdbook serve docs/book`).
 
 ## Why
 

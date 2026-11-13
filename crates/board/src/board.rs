@@ -47,6 +47,10 @@ pub struct BoardInfo {
     pub mcu: String,
     /// Kararlı kimlik (`[a-z0-9-]`); GCS ve log bunu kullanır.
     pub uid: String,
+    /// External crystal frequency, MHz (`None`: internal oscillator; USB
+    /// needs a crystal).
+    #[serde(default)]
+    pub hse_mhz: Option<u8>,
 }
 
 /// SPI veya I2C bus pinleri. Türü anahtarın önekinden gelir; türe uymayan

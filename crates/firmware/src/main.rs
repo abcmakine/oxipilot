@@ -1,50 +1,906 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Firmware giriş noktası.
+//! Oxipilot firmware for STM32F405 boards (F15b: sensors, control loop,
+//! USB MAVLink; motors off).
 //!
-//! Faz 0 kapısı: F405'te derlenen firmware + ölçülmüş flash/RAM tüketimi.
-//! Gerçek başlatma platform katmanına (`platform-embassy`) girecek, çekirdek
-//! ise donanımı hiç görmeyecek (bkz. docs/adr/0003-cekirdek-rtos-bagimsizligi.md).
+//! Boot (ADR-0008, plan §6.6):
+//! 1. a pending "reboot to bootloader" request jumps to USB DFU;
+//! 2. the board image is read from flash sector 11; its crystal frequency
+//!    sets the clock tree (168 MHz, 48 MHz for USB);
+//! 3. the IMU named by the image is created from the driver manifest on the
+//!    image's SPI pins and must answer its WHO_AM_I;
+//! 4. every failure becomes a STATUSTEXT on USB; the firmware never fails
+//!    silently and stays reachable for a new image.
 //!
-//! A2 itibarıyla `Autopilot::step()` binary'e bağlıdır; amaç çalışan bir
-//! uçuş döngüsü değil, çekirdeğin boyut bütçesine ilk gerçek ölçümüdür.
+//! Control loop (ADR-0002): TIM6 interrupt at 1 kHz reads the IMU and calls
+//! `Autopilot::step()` - no async. Embassy runs only USB I/O.
 #![no_std]
 #![no_main]
 
+mod bench;
+mod params;
+
+use core::cell::UnsafeCell;
+use core::fmt::Write as _;
 use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+
 use core_autopilot::{Autopilot, Config};
-use core_types::{Duration, Inputs, Outputs, Timestamp};
-use cortex_m_rt::entry;
+use core_math::QuatExt;
+use core_types::{BaroSample, ImuSample, Inputs, Outputs, ResetCause, SensorId, Timestamp};
+use embassy_executor::Spawner;
+use embassy_stm32::pac::interrupt;
+use embassy_stm32::rcc::{
+    AHBPrescaler, APBPrescaler, Hse, HseMode, Pll, PllMul, PllPDiv, PllPreDiv, PllQDiv, PllSource,
+    Sysclk,
+};
+use embassy_stm32::time::Hertz;
+use embassy_stm32::{bind_interrupts, pac, peripherals, usb};
+use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
+use embassy_usb::driver::EndpointError;
+use oxi_board::fwstamp;
+use oxi_board::image::{BoardImage, NONE};
 use oxi_bus::Topic;
+use oxi_drivers::{Baro, BaroDevice, BusHandle, Imu, ImuDevice};
+use oxi_hal::Watchdog as _;
+use oxi_mavlink::{
+    Attitude, CommandAck, CommandLong, Endpoint, Frame, Heartbeat, MAX_FRAME_LEN, Message,
+    ParamRequestList, ParamRequestRead, ParamSet, Parser, StatusText, Text50, cmd, encode,
+    mode_flag, result, severity, state,
+};
+use platform_embassy::gpio::Pin;
+use platform_embassy::i2c::I2cBus;
+use platform_embassy::spi::{SpiBus, SpiDev};
+use platform_embassy::watchdog::Iwdg;
+use static_cell::StaticCell;
 
-/// Son `Outputs`; telemetri ve log görevleri buradan okuyacak (Faz 1).
-/// `static` ama `static mut` değil: `Topic` kendi içinde kritik bölümle
-/// korunur. Çekirdekte `static` yoktur; bu, platform tarafındadır.
+bind_interrupts!(struct Irqs {
+    OTG_FS => usb::InterruptHandler<peripherals::USB_OTG_FS>;
+});
+
+/// No I2C drivers yet in this build step (baro follows); fills `I`.
+enum NoI2c {}
+impl oxi_hal::i2c::ErrorType for NoI2c {
+    type Error = core::convert::Infallible;
+}
+impl oxi_hal::i2c::I2c for NoI2c {
+    fn transaction(
+        &mut self,
+        _: u8,
+        _: &mut [oxi_hal::i2c::Operation<'_>],
+    ) -> Result<(), Self::Error> {
+        match *self {}
+    }
+}
+
+type ImuDev = ImuDevice<SpiDev, NoI2c>;
+
+/// Placeholder SPI type for drivers on I2C.
+enum NoSpi {}
+impl oxi_hal::spi::ErrorType for NoSpi {
+    type Error = core::convert::Infallible;
+}
+impl oxi_hal::spi::SpiDevice for NoSpi {
+    fn transaction(
+        &mut self,
+        _: &mut [oxi_hal::spi::Operation<'_, u8>],
+    ) -> Result<(), Self::Error> {
+        match *self {}
+    }
+}
+
+type BaroDev = BaroDevice<NoSpi, I2cBus>;
+
+/// State owned by the control interrupt.
+struct Ctrl {
+    ap: Autopilot,
+    imu: Option<ImuDev>,
+    rotation: u8,
+    t0_us: u64,
+    /// Fed after every completed step: a stalled loop resets the board.
+    wdg: Iwdg,
+    /// `BARO.published()` already handed to the core.
+    baro_seen: u64,
+    /// Parameter changes from the ground.
+    param_rx: oxi_bus::Subscriber<'static, core_types::ParamUpdate, 4>,
+    /// Steps since the table was last published.
+    since_table: u16,
+}
+
+/// The control state. Written once by `main` before the loop timer is
+/// enabled; from then on only the TIM6 handler touches it. That handler
+/// cannot re-enter itself, so no critical section is needed around
+/// `step()` - which would block USB and every other interrupt for the
+/// whole step (seen on the first flash: USB starved).
+struct IsrCell(UnsafeCell<Option<Ctrl>>);
+// SAFETY: see the type's documentation - a single owner at a time.
+unsafe impl Sync for IsrCell {}
+static CTRL: IsrCell = IsrCell(UnsafeCell::new(None));
+
+/// Control loop timing (DWT cycle counter), microseconds.
+static LOOP_LAST_US: AtomicU32 = AtomicU32::new(0);
+static LOOP_MAX_US: AtomicU32 = AtomicU32::new(0);
+/// Worst step with a barometer sample, and without, µs.
+static BARO_STEP_MAX_US: AtomicU32 = AtomicU32::new(0);
+static PLAIN_STEP_MAX_US: AtomicU32 = AtomicU32::new(0);
+/// Periods missed because a step outlasted 1 ms.
+static OVERRUNS: AtomicU32 = AtomicU32::new(0);
+/// After an overrun the next period is left empty so I/O still runs.
+static SKIP_NEXT: AtomicBool = AtomicBool::new(false);
 static OUTPUTS: Topic<Outputs, 2> = Topic::new();
+/// Barometer samples from the I/O task to the control loop.
+static BARO: Topic<BaroSample, 2> = Topic::new();
+static BARO_STATE: AtomicU8 = AtomicU8::new(BARO_NONE);
+static BARO_ERRORS: AtomicU32 = AtomicU32::new(0);
+/// Last IMU die temperature, 0.1 C: a second thermometer to cross-check
+/// the barometer's temperature.
+static IMU_TEMP_DC: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(i32::MIN);
+const BARO_NONE: u8 = 0;
+const BARO_STARTING: u8 = 1;
+const BARO_RUNNING: u8 = 2;
+const BARO_NOT_IN_IMAGE: u8 = 3;
+const BARO_NO_BUS: u8 = 4;
+const BARO_BAD_INSTANCE: u8 = 5;
+const BARO_BAD_PIN: u8 = 6;
+const BARO_NO_DRIVER: u8 = 7;
+/// Boot status code, reported as STATUSTEXT ([`boot_text`]).
+static BOOT: AtomicU8 = AtomicU8::new(BOOT_OK);
+static IMU_ERRORS: AtomicU8 = AtomicU8::new(0);
+static WANT_DFU: AtomicBool = AtomicBool::new(false);
+/// Bench test: the control loop stops (spins) so the watchdog must reset.
+static HANG_TEST: AtomicBool = AtomicBool::new(false);
+static RESET: AtomicU8 = AtomicU8::new(0);
+/// Bench profile chosen at this boot (parameter `BENCH_PROFILE`).
+static BENCH: AtomicBool = AtomicBool::new(false);
 
-/// Panik davranışı: uçuşta yeniden başlatma yerine güvenli durdurma.
-/// Faz 1'de failsafe durum makinesine bağlanacak.
+/// Integrity stamp, filled after the build by `fwstamp` (`oxi_board::fwstamp`).
+#[used]
+static FW_STAMP: fwstamp::Stamp = fwstamp::Stamp::PLACEHOLDER;
+/// Boot check result: 0 ok, 1 unstamped, 2 mismatch.
+static FW_CRC: AtomicU8 = AtomicU8::new(1);
+const FLASH_BASE: usize = 0x0800_0000;
+/// Firmware sectors 0-9 (memory.x).
+const FIRMWARE_MAX: usize = 768 * 1024;
+
+/// Checks the flashed image against its stamp (~20 ms at 168 MHz).
+fn check_firmware() {
+    // SAFETY: a read of our own static; volatile so the compiler cannot use
+    // the placeholder it was built with instead of what `fwstamp` wrote.
+    let s = unsafe { core::ptr::read_volatile(&raw const FW_STAMP) };
+    let at = (&raw const FW_STAMP as usize).wrapping_sub(FLASH_BASE);
+    // SAFETY: the firmware region of this MCU's flash, read-only.
+    let flash = unsafe { core::slice::from_raw_parts(FLASH_BASE as *const u8, FIRMWARE_MAX) };
+    let v = match fwstamp::verify(flash, at, &s) {
+        fwstamp::Verdict::Ok => 0,
+        fwstamp::Verdict::Unstamped => 1,
+        fwstamp::Verdict::Mismatch => 2,
+    };
+    FW_CRC.store(v, Ordering::Relaxed);
+}
+
+fn firmware_text() -> &'static str {
+    match FW_CRC.load(Ordering::Relaxed) {
+        0 => "firmware crc ok",
+        2 => "FIRMWARE CRC MISMATCH: reflash",
+        _ => "firmware not stamped (dev build)",
+    }
+}
+
+const BOOT_OK: u8 = 0;
+const BOOT_NO_IMAGE: u8 = 1;
+const BOOT_NO_IMU: u8 = 2;
+const BOOT_IMU_BUS: u8 = 3;
+const BOOT_IMU_DRIVER: u8 = 4;
+const BOOT_IMU_INIT: u8 = 5;
+const BOOT_NO_HSE: u8 = 6;
+
+fn boot_text(code: u8) -> &'static str {
+    match code {
+        BOOT_NO_IMAGE => "no board image in flash sector 11 (0x080E0000)",
+        BOOT_NO_IMU => "board image has no imu sensor",
+        BOOT_IMU_BUS => "imu bus could not be configured",
+        BOOT_IMU_DRIVER => "imu driver not in this firmware",
+        BOOT_IMU_INIT => "imu did not answer (WHO_AM_I)",
+        BOOT_NO_HSE => "board image has no crystal; USB clock inexact",
+        _ => "Oxipilot F15b ready (motors disabled)",
+    }
+}
+
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
+    // Motors are never driven in this build; stop and wait for a reset.
     loop {
         cortex_m::asm::nop();
     }
 }
 
-#[entry]
-fn main() -> ! {
-    let mut ap = Autopilot::new(Config::multirotor_default());
-    let dt = Duration::from_hz(ap.config().loop_rate_hz);
-    let mut t = Timestamp::ZERO;
-    // GEÇİCİ (Faz 1): Bu döngü timer kesmesine taşınacak ve zaman donanım
-    // sayacından gelecek (ADR-0002). Şimdilik zaman yapay olarak ilerletilir;
-    // aktüatörlere hiçbir şey yazılmaz. `black_box`, LTO'nun çekirdeği ölü kod
-    // diye silip boyut ölçümünü anlamsızlaştırmasını engeller. Girdi de
-    // `black_box`'tan geçer: aksi hâlde derleyici boş dilimleri görüp
-    // kestirimcinin öngörü/düzeltme yollarını (A11) ölçümden düşürür.
+/// 168 MHz from the crystal named by the board image (1 MHz PLL input);
+/// internal 16 MHz oscillator if there is none.
+fn clocks(hse_mhz: Option<u8>) -> embassy_stm32::Config {
+    let mut c = embassy_stm32::Config::default();
+    let (src, prediv) = match hse_mhz {
+        Some(m @ 4..=26) => {
+            c.rcc.hse = Some(Hse {
+                freq: Hertz(u32::from(m) * 1_000_000),
+                mode: HseMode::Oscillator,
+            });
+            (PllSource::HSE, m)
+        }
+        _ => (PllSource::HSI, 16),
+    };
+    c.rcc.pll_src = src;
+    c.rcc.pll = Some(Pll {
+        prediv: PllPreDiv::from_bits(prediv),
+        mul: PllMul::MUL336,
+        divp: Some(PllPDiv::DIV2),
+        divq: Some(PllQDiv::DIV7),
+        divr: None,
+    });
+    c.rcc.ahb_pre = AHBPrescaler::DIV1;
+    c.rcc.apb1_pre = APBPrescaler::DIV4;
+    c.rcc.apb2_pre = APBPrescaler::DIV2;
+    c.rcc.sys = Sysclk::PLL1_P;
+    c
+}
+
+/// Creates and initialises the IMU named by the image.
+fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
+    let s = b
+        .sensors()
+        .find(|s| s.family.as_str() == "imu")
+        .ok_or(BOOT_NO_IMU)?;
+    let bus = b.bus_of(s).ok_or(BOOT_IMU_BUS)?;
+    let spi = SpiBus::init(bus).map_err(|_| BOOT_IMU_BUS)?;
+    let cs = Pin::from_code(s.cs).ok_or(BOOT_IMU_BUS)?;
+    let mut imu = ImuDev::create(
+        s.driver.as_str(),
+        BusHandle::Spi(spi.device(cs)),
+        SensorId(0),
+    )
+    .map_err(|_| BOOT_IMU_DRIVER)?;
+    imu.init().map_err(|_| BOOT_IMU_INIT)?;
+    Ok((imu, s.rotation))
+}
+
+/// Creates the barometer named by the image (not initialised yet: the
+/// chip may still be booting; the I/O task retries).
+fn setup_baro(b: &BoardImage) -> Result<BaroDev, u8> {
+    let s = b
+        .sensors()
+        .find(|s| s.family.as_str() == "baro")
+        .ok_or(BARO_NOT_IN_IMAGE)?;
+    let bus = b.bus_of(s).ok_or(BARO_NO_BUS)?;
+    let i2c = I2cBus::init(bus).map_err(|e| match e {
+        platform_embassy::i2c::I2cSetupError::BadInstance => BARO_BAD_INSTANCE,
+        platform_embassy::i2c::I2cSetupError::MissingPin => BARO_BAD_PIN,
+    })?;
+    BaroDev::create(s.driver.as_str(), BusHandle::I2c(i2c, s.addr), SensorId(0))
+        .map_err(|_| BARO_NO_DRIVER)
+}
+
+/// Barometer I/O (ADR-0002: I/O is async, the control loop is not): init
+/// until the chip answers, then a sample every 31 ms (32 Hz chip rate) to
+/// the control loop. A bus error is counted and the read retried.
+#[embassy_executor::task]
+async fn baro_task(mut dev: BaroDev, t0_us: u64) -> ! {
+    while dev.init().is_err() {
+        let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
+        embassy_time::Timer::after_millis(100).await;
+    }
+    BARO_STATE.store(BARO_RUNNING, Ordering::Relaxed);
     loop {
-        let input = core::hint::black_box(Inputs::empty());
-        OUTPUTS.publish(ap.step(t, &input));
-        core::hint::black_box(OUTPUTS.latest());
-        t = t + dt;
+        embassy_time::Timer::after_millis(31).await;
+        let now = embassy_time::Instant::now().as_micros();
+        let t = Timestamp::from_micros(now.saturating_sub(t0_us));
+        match dev.read(t) {
+            Ok(s) => BARO.publish(s),
+            Err(oxi_drivers::DriverError::DataNotReady) => {}
+            Err(_) => {
+                let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
+            }
+        }
     }
 }
+
+fn baro_status() -> StatusText {
+    let mut t = TextBuf { b: [0; 50], n: 0 };
+    let errs = BARO_ERRORS.load(Ordering::Relaxed);
+    let _ = match (BARO_STATE.load(Ordering::Relaxed), BARO.latest()) {
+        (BARO_RUNNING, Some(s)) => {
+            // Integers only: float formatting would cost ~10 KB of flash.
+            #[allow(clippy::cast_possible_truncation, reason = "plausible ranges")]
+            let (pa, dc) = (s.pressure_pa as i32, (s.temp_c * 10.0) as i32);
+            let it = IMU_TEMP_DC.load(Ordering::Relaxed);
+            write!(
+                t,
+                "baro {pa} Pa {}.{} C imu {}.{} C err {errs}",
+                dc / 10,
+                (dc % 10).abs(),
+                it / 10,
+                (it % 10).abs()
+            )
+        }
+        (BARO_STARTING | BARO_RUNNING, _) => write!(t, "baro: starting, err {errs}"),
+        (code, _) => write!(
+            t,
+            "baro: {}",
+            match code {
+                BARO_NOT_IN_IMAGE => "not in board image",
+                BARO_NO_BUS => "its bus is not in the image",
+                BARO_BAD_INSTANCE => "bus is not i2c1..3",
+                BARO_BAD_PIN => "bus pin invalid",
+                BARO_NO_DRIVER => "driver not in this firmware",
+                _ => "none",
+            }
+        ),
+    };
+    StatusText {
+        severity: severity::INFO,
+        text: Text50(t.b),
+    }
+}
+
+/// TIM6 update interrupt at 1 kHz (APB1 timer clock 84 MHz).
+fn start_loop_timer() {
+    pac::RCC.apb1enr().modify(|w| w.set_tim6en(true));
+    let t = pac::TIM6;
+    t.psc().write_value(83); // 1 MHz
+    t.arr().write(|w| w.set_arr(999)); // 1 kHz
+    t.dier().modify(|w| w.set_uie(true));
+    t.cr1().modify(|w| w.set_cen(true));
+    // SAFETY: core peripherals are configured once here, before the
+    // handler can run. The control loop gets the highest priority
+    // (ADR-0002); USB is lowered below it so it can never delay a step.
+    unsafe {
+        let mut cp = cortex_m::Peripherals::steal();
+        cp.DCB.enable_trace();
+        cp.DWT.enable_cycle_counter();
+        cp.NVIC.set_priority(pac::Interrupt::TIM6_DAC, 0x10);
+        cp.NVIC.set_priority(pac::Interrupt::OTG_FS, 0x60);
+        cortex_m::peripheral::NVIC::unmask(pac::Interrupt::TIM6_DAC);
+    }
+}
+
+#[interrupt]
+fn TIM6_DAC() {
+    pac::TIM6.sr().modify(|w| w.set_uif(false));
+    if HANG_TEST.load(Ordering::Relaxed) {
+        // Deliberate stall at the highest priority: nothing feeds the
+        // watchdog any more, it must reset the MCU within ~50 ms.
+        loop {
+            cortex_m::asm::nop();
+        }
+    }
+    if SKIP_NEXT.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let start = cortex_m::peripheral::DWT::cycle_count();
+    let had_baro;
+    let now_us = embassy_time::Instant::now().as_micros();
+    // SAFETY: only this handler uses CTRL once the timer runs (IsrCell).
+    let slot = unsafe { &mut *CTRL.0.get() };
+    {
+        let Some(c) = slot.as_mut() else { return };
+        let t = Timestamp::from_micros(now_us.saturating_sub(c.t0_us));
+        let mut sample: Option<ImuSample> = None;
+        if let Some(imu) = c.imu.as_mut() {
+            match imu.read(t) {
+                Ok(mut s) => {
+                    #[allow(clippy::cast_possible_truncation, reason = "plausible range")]
+                    IMU_TEMP_DC.store((s.temp_c * 10.0) as i32, Ordering::Relaxed);
+                    s.gyro_rps = platform_embassy::board::rotate(c.rotation, s.gyro_rps);
+                    s.accel_mps2 = platform_embassy::board::rotate(c.rotation, s.accel_mps2);
+                    sample = Some(s);
+                }
+                Err(oxi_drivers::DriverError::DataNotReady) => {}
+                Err(_) => {
+                    let _ = IMU_ERRORS.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+        let imu = sample.as_slice();
+        let n = BARO.published();
+        let baro = if n == c.baro_seen {
+            None
+        } else {
+            c.baro_seen = n;
+            BARO.latest()
+        };
+        let mut ups = [core_types::ParamUpdate {
+            t,
+            id: core_types::ParamId::from_bytes([0; 16]),
+            value: core_types::ParamValue::Bool(false),
+        }; 4];
+        let k = c.param_rx.drain_into(&mut ups);
+        for u in &mut ups[..k] {
+            u.t = t;
+        }
+        had_baro = baro.is_some();
+        let inputs = Inputs {
+            imu,
+            baro: baro.as_slice(),
+            params: &ups[..k],
+            ..Inputs::empty()
+        };
+        OUTPUTS.publish(c.ap.step(t, &inputs));
+        c.since_table = c.since_table.saturating_add(1);
+        if k > 0 || c.since_table >= 250 {
+            params::TABLE.publish(*c.ap.params());
+            c.since_table = 0;
+        }
+        c.wdg.feed();
+    }
+    let us = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(start) / 168;
+    LOOP_LAST_US.store(us, Ordering::Relaxed);
+    LOOP_MAX_US.fetch_max(us, Ordering::Relaxed);
+    if had_baro {
+        BARO_STEP_MAX_US.fetch_max(us, Ordering::Relaxed);
+    } else {
+        PLAIN_STEP_MAX_US.fetch_max(us, Ordering::Relaxed);
+    }
+    if pac::TIM6.sr().read().uif() {
+        // The next period already elapsed during this step: drop it and
+        // leave the one after empty, so USB and telemetry keep running
+        // and the overrun is visible on the ground station.
+        pac::TIM6.sr().modify(|w| w.set_uif(false));
+        let _ = OVERRUNS.fetch_add(1, Ordering::Relaxed);
+        SKIP_NEXT.store(true, Ordering::Relaxed);
+    }
+}
+
+#[embassy_executor::main]
+async fn main(spawner: Spawner) {
+    platform_embassy::dfu::check();
+    let reset = core_reset(platform_embassy::watchdog::take_reset_cause());
+    // Before the watchdog: a pending save erases flash (the CPU stalls).
+    let table = params::boot();
+    let bench = matches!(
+        table.get(core_autopilot::params::BENCH_PROFILE),
+        Some(core_types::ParamValue::Bool(true))
+    );
+    BENCH.store(bench, Ordering::Relaxed);
+    RESET.store(reset as u8, Ordering::Relaxed);
+    let image = platform_embassy::board::load();
+    let hse = image.ok().map(|b| b.hse_mhz).filter(|&m| m != NONE);
+    let p = embassy_stm32::init(clocks(hse));
+    check_firmware();
+    bench::run();
+
+    let mut boot = BOOT_OK;
+    let (imu, rotation) = match &image {
+        Ok(b) => match setup_imu(b) {
+            Ok((imu, r)) => (Some(imu), r),
+            Err(code) => {
+                boot = code;
+                (None, 0)
+            }
+        },
+        Err(_) => {
+            boot = BOOT_NO_IMAGE;
+            (None, 0)
+        }
+    };
+    if boot == BOOT_OK && hse.is_none() {
+        boot = BOOT_NO_HSE;
+    }
+    BOOT.store(boot, Ordering::Relaxed);
+    let baro = match &image {
+        Ok(b) => setup_baro(b),
+        Err(_) => Err(BARO_NOT_IN_IMAGE),
+    };
+    let ctrl = Ctrl {
+        ap: Autopilot::new(Config {
+            reset_cause: reset,
+            params: table,
+            compliance: if bench {
+                core_types::ComplianceConfig::bench()
+            } else {
+                core_types::ComplianceConfig::regulated()
+            },
+            ..Config::multirotor_default()
+        }),
+        imu,
+        rotation,
+        t0_us: embassy_time::Instant::now().as_micros(),
+        wdg: Iwdg::start(),
+        baro_seen: 0,
+        param_rx: params::CHANGES.subscribe(),
+        since_table: 250,
+    };
+    params::TABLE.publish(table);
+    let t0_us = ctrl.t0_us;
+    // SAFETY: the timer (the only other user) is not running yet.
+    unsafe { *CTRL.0.get() = Some(ctrl) };
+    start_loop_timer();
+
+    // USB CDC (MCU-fixed pins PA12/PA11, not board-specific).
+    static EP_OUT: StaticCell<[u8; 256]> = StaticCell::new();
+    static CONFIG_DESC: StaticCell<[u8; 256]> = StaticCell::new();
+    static BOS_DESC: StaticCell<[u8; 256]> = StaticCell::new();
+    static CONTROL_BUF: StaticCell<[u8; 64]> = StaticCell::new();
+    static CDC_STATE: StaticCell<State> = StaticCell::new();
+    let mut usb_cfg = usb::Config::default();
+    usb_cfg.vbus_detection = false;
+    let driver = usb::Driver::new_fs(
+        p.USB_OTG_FS,
+        Irqs,
+        p.PA12,
+        p.PA11,
+        EP_OUT.init([0; 256]),
+        usb_cfg,
+    );
+    let mut dev_cfg = embassy_usb::Config::new(0x1209, 0x0001);
+    dev_cfg.manufacturer = Some("Oxipilot");
+    dev_cfg.product = Some("Oxipilot FC");
+    dev_cfg.serial_number = Some("0001");
+    let mut builder = embassy_usb::Builder::new(
+        driver,
+        dev_cfg,
+        CONFIG_DESC.init([0; 256]),
+        BOS_DESC.init([0; 256]),
+        &mut [],
+        CONTROL_BUF.init([0; 64]),
+    );
+    let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), 64);
+    let usb = builder.build();
+    spawner.spawn(usb_task(usb).unwrap());
+    match baro {
+        Ok(b) => {
+            BARO_STATE.store(BARO_STARTING, Ordering::Relaxed);
+            spawner.spawn(baro_task(b, t0_us).unwrap());
+        }
+        Err(code) => BARO_STATE.store(code, Ordering::Relaxed),
+    }
+    mavlink_link(class).await;
+}
+
+#[embassy_executor::task]
+async fn usb_task(
+    mut dev: embassy_usb::UsbDevice<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+) -> ! {
+    dev.run().await
+}
+
+const VEHICLE: Endpoint = Endpoint {
+    sysid: 1,
+    compid: 1,
+};
+
+/// MAVLink over USB: heartbeat 1 Hz, attitude 25 Hz, boot status 1 Hz,
+/// reboot-to-bootloader command.
+async fn mavlink_link(
+    mut class: CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+) -> ! {
+    let mut seq: u8 = 0;
+    let mut parser = Parser::new();
+    let mut rx = [0u8; 64];
+    loop {
+        class.wait_connection().await;
+        let mut tick: u32 = 0;
+        loop {
+            let o = OUTPUTS.latest();
+            let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 3] = [None; 3];
+            let mut lens = [0usize; 3];
+            let mut add =
+                |k: usize, m: &dyn Fn(&mut [u8; MAX_FRAME_LEN], u8) -> usize, seq: &mut u8| {
+                    let mut b = [0u8; MAX_FRAME_LEN];
+                    lens[k] = m(&mut b, *seq);
+                    *seq = seq.wrapping_add(1);
+                    frames[k] = Some(b);
+                };
+            if let Some(o) = o {
+                add(0, &|b, s| encode(&attitude(&o), s, VEHICLE, b), &mut seq);
+            }
+            if tick.is_multiple_of(25) {
+                let hb = heartbeat();
+                add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
+                // Rotate the boot status, the loop timing and the baro.
+                // While the bench profile is on, every other message says so.
+                let bench_warning = BENCH.load(Ordering::Relaxed) && (tick / 25) % 2 == 1;
+                let st = match (tick / 25) % 7 {
+                    _ if bench_warning => StatusText {
+                        severity: severity::WARNING,
+                        text: Text50::from_text("BENCH PROFILE: no Remote ID, motors 30%, 60 s"),
+                    },
+                    5 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        bench::text(&mut t);
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
+                    6 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        let _ = write!(
+                            t,
+                            "step max us baro {} plain {}",
+                            BARO_STEP_MAX_US.load(Ordering::Relaxed),
+                            PLAIN_STEP_MAX_US.load(Ordering::Relaxed)
+                        );
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
+                    0 => status(),
+                    1 => timing(),
+                    2 => baro_status(),
+                    3 => StatusText {
+                        severity: severity::INFO,
+                        text: Text50::from_text(params::boot_text()),
+                    },
+                    _ => StatusText {
+                        severity: if FW_CRC.load(Ordering::Relaxed) == 2 {
+                            severity::CRITICAL
+                        } else {
+                            severity::INFO
+                        },
+                        text: Text50::from_text(firmware_text()),
+                    },
+                };
+                add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+            }
+            tick = tick.wrapping_add(1);
+            let mut broken = false;
+            for (f, n) in frames.iter().zip(lens) {
+                if let Some(f) = f
+                    && write(&mut class, &f[..n]).await.is_err()
+                {
+                    broken = true;
+                }
+            }
+            if broken {
+                break;
+            }
+            // Incoming: poll briefly so the 25 Hz pace holds.
+            if let Ok(Ok(n)) = embassy_time::with_timeout(
+                embassy_time::Duration::from_millis(40),
+                class.read_packet(&mut rx),
+            )
+            .await
+            {
+                for &b in &rx[..n] {
+                    if let Some(f) = parser.push(b) {
+                        if let Some(c) = f.parse::<CommandLong>() {
+                            handle_command(&c, &mut class, &mut seq).await;
+                        } else {
+                            handle_params(&f, &mut class, &mut seq).await;
+                        }
+                    }
+                }
+            }
+            if WANT_DFU.load(Ordering::Relaxed) {
+                embassy_time::Timer::after_millis(50).await;
+                platform_embassy::dfu::reboot_to_bootloader();
+            }
+        }
+    }
+}
+
+/// PARAM_REQUEST_LIST / PARAM_REQUEST_READ / PARAM_SET.
+async fn handle_params(
+    f: &Frame,
+    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+    seq: &mut u8,
+) {
+    let reply = if f.parse::<ParamRequestList>().is_some() {
+        for i in 0..params::count() {
+            send_param(params::value(i), class, seq).await;
+        }
+        None
+    } else if let Some(r) = f.parse::<ParamRequestRead>() {
+        usize::try_from(r.param_index)
+            .ok()
+            .or_else(|| params::index_of(r.param_id))
+    } else if let Some(s) = f.parse::<ParamSet>() {
+        let i = params::request_set(s.param_id, s.param_value);
+        // The answer carries the value in effect: let the loop apply it.
+        embassy_time::Timer::after_millis(5).await;
+        i
+    } else {
+        None
+    };
+    if let Some(i) = reply {
+        send_param(params::value(i), class, seq).await;
+    }
+}
+
+async fn send_param(
+    m: Option<oxi_mavlink::ParamValue>,
+    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+    seq: &mut u8,
+) {
+    let Some(m) = m else { return };
+    let mut b = [0u8; MAX_FRAME_LEN];
+    let n = encode(&m, *seq, VEHICLE, &mut b);
+    *seq = seq.wrapping_add(1);
+    let _ = write(class, &b[..n]).await;
+}
+
+async fn handle_command(
+    c: &CommandLong,
+    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+    seq: &mut u8,
+) {
+    let reboot = c.command == cmd::PREFLIGHT_REBOOT_SHUTDOWN;
+    let armed = OUTPUTS.latest().is_some_and(|o| o.is_armed());
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    let save = c.command == cmd::PREFLIGHT_STORAGE && c.param1 == 1.0;
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    let hang = reboot && c.param1 == HANG_TEST_PARAM1;
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    let r = if reboot && c.param1 == 3.0 {
+        WANT_DFU.store(true, Ordering::Relaxed);
+        result::ACCEPTED
+    } else if hang {
+        result::ACCEPTED
+    } else if save && armed {
+        result::DENIED
+    } else if save {
+        result::ACCEPTED
+    } else {
+        result::UNSUPPORTED
+    };
+    let mut b = [0u8; MAX_FRAME_LEN];
+    let n = encode(
+        &CommandAck {
+            command: c.command,
+            result: r,
+        },
+        *seq,
+        VEHICLE,
+        &mut b,
+    );
+    *seq = seq.wrapping_add(1);
+    let _ = write(class, &b[..n]).await;
+    if save && !armed {
+        // Across a reset: the next boot erases and writes sector 10
+        // before the control loop and the watchdog start.
+        embassy_time::Timer::after_millis(50).await;
+        params::save();
+    }
+    if hang {
+        // After the ACK is out, so the ground station sees it accepted.
+        embassy_time::Timer::after_millis(20).await;
+        HANG_TEST.store(true, Ordering::Relaxed);
+    }
+}
+
+/// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 value for the bench
+/// watchdog test (not a MAVLink value; the vehicle cannot arm here).
+const HANG_TEST_PARAM1: f32 = 99.0;
+
+const fn core_reset(c: oxi_hal::ResetCause) -> ResetCause {
+    match c {
+        oxi_hal::ResetCause::PowerOn => ResetCause::PowerOn,
+        oxi_hal::ResetCause::Pin => ResetCause::Pin,
+        oxi_hal::ResetCause::Software => ResetCause::Software,
+        oxi_hal::ResetCause::Watchdog => ResetCause::Watchdog,
+        oxi_hal::ResetCause::Brownout => ResetCause::Brownout,
+        oxi_hal::ResetCause::Unknown => ResetCause::Unknown,
+    }
+}
+
+fn reset_name(code: u8) -> &'static str {
+    match code {
+        x if x == ResetCause::PowerOn as u8 => "power-on",
+        x if x == ResetCause::Pin as u8 => "pin",
+        x if x == ResetCause::Software as u8 => "software",
+        x if x == ResetCause::Watchdog as u8 => "WATCHDOG",
+        x if x == ResetCause::Brownout as u8 => "BROWNOUT",
+        _ => "unknown",
+    }
+}
+
+/// Writes a frame in 64-byte USB packets.
+async fn write(
+    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+    bytes: &[u8],
+) -> Result<(), EndpointError> {
+    for chunk in bytes.chunks(64) {
+        class.write_packet(chunk).await?;
+    }
+    if bytes.len().is_multiple_of(64) {
+        class.write_packet(&[]).await?;
+    }
+    Ok(())
+}
+
+fn heartbeat() -> Heartbeat {
+    Heartbeat {
+        custom_mode: 0,
+        mav_type: 2,
+        autopilot: 0,
+        base_mode: mode_flag::CUSTOM_MODE_ENABLED,
+        system_status: if BOOT.load(Ordering::Relaxed) == BOOT_OK
+            && FW_CRC.load(Ordering::Relaxed) != 2
+        {
+            state::STANDBY
+        } else {
+            state::CRITICAL
+        },
+        mavlink_version: 3,
+    }
+}
+
+fn status() -> StatusText {
+    let code = BOOT.load(Ordering::Relaxed);
+    let reset = RESET.load(Ordering::Relaxed);
+    let fault = reset == ResetCause::Watchdog as u8 || reset == ResetCause::Brownout as u8;
+    if code == BOOT_OK {
+        let mut t = TextBuf { b: [0; 50], n: 0 };
+        let _ = write!(
+            t,
+            "Oxipilot ready, motors off, reset: {}",
+            reset_name(reset)
+        );
+        return StatusText {
+            severity: if fault {
+                severity::CRITICAL
+            } else {
+                severity::INFO
+            },
+            text: Text50(t.b),
+        };
+    }
+    StatusText {
+        severity: severity::CRITICAL,
+        text: Text50::from_text(boot_text(code)),
+    }
+}
+
+/// Fixed-buffer text for STATUSTEXT without allocation.
+struct TextBuf {
+    b: [u8; 50],
+    n: usize,
+}
+
+impl core::fmt::Write for TextBuf {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        for &c in s.as_bytes() {
+            if self.n < 50 {
+                self.b[self.n] = c;
+                self.n += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn timing() -> StatusText {
+    let mut t = TextBuf { b: [0; 50], n: 0 };
+    let _ = write!(
+        t,
+        "loop us last {} max {} overruns {} imu err {}",
+        LOOP_LAST_US.load(Ordering::Relaxed),
+        LOOP_MAX_US.load(Ordering::Relaxed),
+        OVERRUNS.load(Ordering::Relaxed),
+        IMU_ERRORS.load(Ordering::Relaxed),
+    );
+    StatusText {
+        severity: severity::INFO,
+        text: Text50(t.b),
+    }
+}
+
+fn attitude(o: &Outputs) -> Attitude {
+    let e = o.state.att.to_euler();
+    let ms = o.state.t.as_micros() / 1000;
+    Attitude {
+        time_boot_ms: u32::try_from(ms).unwrap_or(u32::MAX),
+        roll: e.x,
+        pitch: e.y,
+        yaw: e.z,
+        rollspeed: o.state.gyro_rps.x,
+        pitchspeed: o.state.gyro_rps.y,
+        yawspeed: o.state.gyro_rps.z,
+    }
+}
+
+// `Message` is used through `encode`'s bound.
+#[allow(dead_code)]
+fn _uses(_: &dyn Fn() -> u32) {}
+const _: fn() = || {
+    fn is_msg<M: Message>() {}
+    is_msg::<Heartbeat>();
+};

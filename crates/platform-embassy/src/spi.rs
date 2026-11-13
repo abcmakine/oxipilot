@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Blocking SPI master at register level, configured from the board image.
+//!
+//! Implements `embedded-hal`'s `SpiDevice` (one chip select per device), so
+//! the generic drivers in `oxi-drivers` run on it unchanged. Mode 3
+//! (CPOL 1, CPHA 1) at APB/8: 10.5 MHz on SPI1 (APB2 84 MHz) and 5.25 MHz
+//! on SPI2/3 (APB1 42 MHz), inside every Tier 0 IMU's limit.
+
+use core::convert::Infallible;
+
+use embassy_stm32::pac;
+use embassy_stm32::pac::spi::vals::{Br, Cpha, Cpol, Mstr};
+use oxi_board::image::{Bus, BusKind};
+use oxi_hal::spi::{ErrorType, Operation, SpiDevice};
+
+use crate::gpio::Pin;
+
+/// Why a bus could not be set up.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BusError {
+    /// Not an SPI bus, or an instance this MCU does not have.
+    BadInstance,
+    /// A pin of the bus is missing in the image.
+    MissingPin,
+}
+
+/// An SPI peripheral with its pins configured.
+#[derive(Clone, Copy)]
+pub struct SpiBus {
+    regs: pac::spi::Spi,
+}
+
+impl SpiBus {
+    /// Enables and configures the bus described by the image.
+    ///
+    /// # Errors
+    /// See [`BusError`].
+    pub fn init(bus: &Bus) -> Result<Self, BusError> {
+        if bus.kind != BusKind::Spi {
+            return Err(BusError::BadInstance);
+        }
+        let regs = match bus.instance {
+            1 => {
+                pac::RCC.apb2enr().modify(|w| w.set_spi1en(true));
+                pac::SPI1
+            }
+            2 => {
+                pac::RCC.apb1enr().modify(|w| w.set_spi2en(true));
+                pac::SPI2
+            }
+            3 => {
+                pac::RCC.apb1enr().modify(|w| w.set_spi3en(true));
+                pac::SPI3
+            }
+            _ => return Err(BusError::BadInstance),
+        };
+        for p in &bus.pins {
+            let pin = Pin::from_code(p.pin).ok_or(BusError::MissingPin)?;
+            pin.alternate(p.af);
+        }
+        regs.cr1().write(|w| {
+            w.set_mstr(Mstr::MASTER);
+            w.set_br(Br::DIV8);
+            w.set_cpol(Cpol::IDLE_HIGH);
+            w.set_cpha(Cpha::SECOND_EDGE);
+            w.set_ssm(true);
+            w.set_ssi(true);
+        });
+        regs.cr1().modify(|w| w.set_spe(true));
+        Ok(Self { regs })
+    }
+
+    fn transfer_byte(&self, b: u8) -> u8 {
+        while !self.regs.sr().read().txe() {}
+        self.regs.dr().write(|w| w.set_dr(u16::from(b)));
+        while !self.regs.sr().read().rxne() {}
+        #[allow(clippy::cast_possible_truncation, reason = "8-bit frames")]
+        let v = self.regs.dr().read().dr() as u8;
+        v
+    }
+
+    fn wait_idle(&self) {
+        while self.regs.sr().read().bsy() {}
+    }
+
+    /// A device on this bus with chip select `cs` (GPIO, active low).
+    #[must_use]
+    pub fn device(self, cs: Pin) -> SpiDev {
+        cs.output(true);
+        SpiDev { bus: self, cs }
+    }
+}
+
+/// One chip on an [`SpiBus`].
+pub struct SpiDev {
+    bus: SpiBus,
+    cs: Pin,
+}
+
+impl ErrorType for SpiDev {
+    type Error = Infallible;
+}
+
+impl SpiDevice for SpiDev {
+    fn transaction(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), Infallible> {
+        self.cs.set(false);
+        for op in ops {
+            match op {
+                Operation::Write(w) => {
+                    for &b in w.iter() {
+                        let _ = self.bus.transfer_byte(b);
+                    }
+                }
+                Operation::Read(r) => {
+                    for b in r.iter_mut() {
+                        *b = self.bus.transfer_byte(0);
+                    }
+                }
+                Operation::Transfer(r, w) => {
+                    for i in 0..r.len().max(w.len()) {
+                        let v = self.bus.transfer_byte(w.get(i).copied().unwrap_or(0));
+                        if let Some(x) = r.get_mut(i) {
+                            *x = v;
+                        }
+                    }
+                }
+                Operation::TransferInPlace(buf) => {
+                    for b in buf.iter_mut() {
+                        *b = self.bus.transfer_byte(*b);
+                    }
+                }
+                Operation::DelayNs(ns) => {
+                    self.bus.wait_idle();
+                    crate::delay_ns(*ns);
+                }
+            }
+        }
+        self.bus.wait_idle();
+        self.cs.set(true);
+        Ok(())
+    }
+}

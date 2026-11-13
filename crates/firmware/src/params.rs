@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Parameters on the board: load at boot, MAVLink parameter protocol,
+//! save across a reset (see `platform_embassy::param_flash`).
+//!
+//! The MAVLink mapping (integers C-cast in the float, booleans as INT32,
+//! unknown names unanswered) is the same contract as `sim-runner`'s
+//! `mavlink_link`, so the ground station sees one behaviour.
+
+use core::sync::atomic::{AtomicU8, Ordering};
+
+use core_autopilot::params::{DEFS, Params};
+use core_types::{ParamId, ParamUpdate, ParamValue as Value, Timestamp};
+use oxi_bus::Topic;
+use oxi_mavlink::{Name16, ParamValue, param_type};
+use platform_embassy::param_flash;
+
+/// Table in effect, published by the control loop.
+pub static TABLE: Topic<Params, 1> = Topic::new();
+/// Changes from the ground, drained by the control loop.
+pub static CHANGES: Topic<ParamUpdate, 4> = Topic::new();
+
+/// What happened to the stored table at boot.
+pub static BOOT: AtomicU8 = AtomicU8::new(0);
+const DEFAULTS: u8 = 0;
+const LOADED: u8 = 1;
+const STORE_INVALID: u8 = 2;
+const SAVE_FAILED: u8 = 3;
+const SAVED: u8 = 4;
+
+/// Writes a pending save, then loads the stored table over the defaults.
+/// Call before the watchdog starts.
+pub fn boot() -> Params {
+    let saved = param_flash::commit_pending();
+    let mut p = Params::new(&DEFS);
+    let loaded = p.load(param_flash::stored());
+    let code = match (saved, loaded) {
+        (Some(Err(_)), _) => SAVE_FAILED,
+        (Some(Ok(())), Ok(_)) => SAVED,
+        (None, Ok(_)) => LOADED,
+        (_, Err(oxi_params::StorageError::BadChecksum)) => STORE_INVALID,
+        (_, Err(_)) => DEFAULTS,
+    };
+    BOOT.store(code, Ordering::Relaxed);
+    p
+}
+
+/// Boot outcome for STATUSTEXT.
+pub fn boot_text() -> &'static str {
+    match BOOT.load(Ordering::Relaxed) {
+        LOADED => "params: loaded from flash",
+        SAVED => "params: saved and loaded",
+        STORE_INVALID => "params: stored table corrupt, defaults",
+        SAVE_FAILED => "params: SAVE FAILED, previous table",
+        _ => "params: defaults (nothing stored)",
+    }
+}
+
+/// Encodes the table in effect and saves it across a reset; returns only
+/// when there is no table yet or it does not fit.
+pub fn save() {
+    let Some(p) = TABLE.latest() else { return };
+    let mut b = [0u8; param_flash::MAX_LEN];
+    if p.encoded_len() > b.len() {
+        return;
+    }
+    let n = p.encode(&mut b);
+    let _ = param_flash::request_save(&b[..n]);
+}
+
+/// A ground request to change `name`; unknown names are dropped.
+pub fn request_set(name: Name16, v: f32) -> Option<usize> {
+    let p = TABLE.latest()?;
+    let id = ParamId::from_bytes(name.0);
+    let i = p.index_of(&id)?;
+    #[allow(clippy::cast_possible_truncation, reason = "validated by the core")]
+    let value = match p.defs().get(i).map(|d| d.default) {
+        Some(Value::I32(_)) => Value::I32(v as i32),
+        Some(Value::Bool(_)) => Value::Bool(v != 0.0),
+        _ => Value::F32(v),
+    };
+    CHANGES.publish(ParamUpdate {
+        t: Timestamp::ZERO,
+        id,
+        value,
+    });
+    Some(i)
+}
+
+/// Index of `name` in the table, if known.
+pub fn index_of(name: Name16) -> Option<usize> {
+    TABLE.latest()?.index_of(&ParamId::from_bytes(name.0))
+}
+
+/// `PARAM_VALUE` for index `i` of the table in effect.
+pub fn value(i: usize) -> Option<ParamValue> {
+    let p = TABLE.latest()?;
+    let d = p.defs().get(i)?;
+    #[allow(clippy::cast_precision_loss, reason = "small integers")]
+    let (v, ty) = match p.get(i)? {
+        Value::F32(f) => (f, param_type::REAL32),
+        Value::I32(n) => (n as f32, param_type::INT32),
+        Value::Bool(b) => (if b { 1.0 } else { 0.0 }, param_type::INT32),
+    };
+    Some(ParamValue {
+        param_value: v,
+        param_count: u16::try_from(p.len()).ok()?,
+        param_index: u16::try_from(i).ok()?,
+        param_id: Name16::from_name(d.name),
+        param_type: ty,
+    })
+}
+
+/// Number of parameters.
+pub const fn count() -> usize {
+    DEFS.len()
+}

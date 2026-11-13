@@ -8,7 +8,8 @@ hedefler: host (test) + `thumbv7em-none-eabihf` (F405).
 | Soru | Dosya |
 |---|---|
 | Ne yapıyoruz, hangi paket sırada | `docs/is-paketleri.md` ← **önce buraya bak** |
-| Bir karar neden böyle verildi | `docs/adr/` (0001..0011) |
+| Sistem bugün nasıl çalışıyor (geliştirici kitabı, İngilizce) | `docs/book/` (mdBook; `mdbook serve docs/book`) |
+| Bir karar neden böyle verildi | `docs/adr/` (0001..0012) |
 | Bütün plan (892 satır, pazar + regülasyon + yol haritası) | `docs/plan/otopilot-proje-plani.md` |
 | Lisans hangi crate'te ne | `docs/lisanslama.md` |
 | Kod kopyalama kuralları | `docs/temiz-oda-politikasi.md` |
@@ -52,13 +53,19 @@ cargo test                                   # host testleri (workspace)
 cargo clippy --all-targets -- -D warnings    # lint kapısı
 cargo check -p <crate> --target thumbv7em-none-eabihf   # no_std doğrulaması
 cd crates/firmware && cargo build --release  # F405 binary
+cargo run --release -p fwstamp -- target/flash/oxipilot-f405.bin   # stamp length + CRC (after objcopy)
 cargo run --release -p sim-runner -- --alt 10 --duration 3   # SITL
 cargo run --release -p sim-runner -- --duration 3 --log target/u.oxl   # SITL + girdi-tam log
 cargo run --release -p replay -- target/u.oxl   # logu çekirdekte yeniden koştur
+cargo run --release -p msp-bench -- --port COM6 --seconds 20   # Betaflight board sensors into the host core (bench)
 cargo run --release -p sim-runner -- --scenario scenarios   # TOML senaryoları (0 geçti / 1 kaldı / 2 geçersiz)
 bash tools/ci/kapilar.sh [kapı...]           # CI kapılarının tamamı veya biri
 bash tools/ci/kapilar.sh jsbsim              # JSBSim'de uçuş (venv: target/simvenv)
 ```
+
+Her pakette geliştirici kitabının ilgili sayfası aynı PR'da güncellenir;
+parametre sayfası elle yazılmaz: `cargo run -p paramgen -- --write
+docs/book/src/reference/parameters.md`. `docs` kapısı ikisini de denetler.
 
 CI (`.github/workflows/ci.yml`) yalnızca bu betiği çağırır; yeni bir kapı
 betiğe eklenir, iş akışına bir adım olarak bağlanır.

@@ -21,6 +21,8 @@ extern crate std;
 pub mod board;
 #[cfg(feature = "std")]
 pub mod drivers;
+pub mod fwstamp;
+pub mod image;
 #[cfg(feature = "std")]
 pub mod lint;
 #[cfg(feature = "std")]

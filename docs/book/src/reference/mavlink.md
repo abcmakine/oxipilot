@@ -1,0 +1,56 @@
+# MAVLink contract
+
+Oxipilot speaks MAVLink 2 (`oxi-mavlink`, Apache-2.0, `no_std`, no
+allocation). It is the contract with ground stations; OxiDeck, the
+project's ground station, lives in its own repository (ADR-0011).
+
+## Flight modes (`HEARTBEAT.custom_mode`)
+
+| Value | Mode |
+|---|---|
+| 0 | Disarmed |
+| 1 | Manual |
+| 2 | Stabilize |
+| 3 | AltHold |
+| 4 | PositionHold |
+| 5 | Mission |
+| 6 | Return |
+| 7 | Land |
+| 8 | SafetyOverride |
+
+## Messages by side
+
+| Message | SITL link (`sim-runner`) | Board firmware |
+|---|---|---|
+| `HEARTBEAT` | out | out, 1 Hz; CRITICAL on a boot or firmware CRC failure |
+| `ATTITUDE` | out | out, 25 Hz |
+| `STATUSTEXT` | out (events) | out, rotating status (see below) |
+| `COMMAND_LONG` / `COMMAND_ACK` | in / out | in / out |
+| `SET_MODE` | in | - |
+| `MANUAL_CONTROL` | in (joystick to RC) | - |
+| `PARAM_REQUEST_LIST`, `PARAM_REQUEST_READ`, `PARAM_SET` / `PARAM_VALUE` | in / out | in / out |
+| Mission protocol (`MISSION_COUNT`, `..._REQUEST_INT`, `..._ITEM_INT`, `..._ACK`, `..._CLEAR_ALL`, `..._REQUEST_LIST`) | in / out | - |
+
+Parameter mapping: integers and booleans travel as `INT32` (the value
+C-cast in the float), floats as `REAL32`; an unknown name gets no answer;
+`PARAM_SET` is answered with the value **in effect** after the core
+applied or refused it.
+
+## Commands (`COMMAND_LONG`)
+
+| Command | Meaning |
+|---|---|
+| `COMPONENT_ARM_DISARM` (400) | param1 1 arm, 0 disarm (SITL) |
+| `DO_SET_MODE` (176) | param2 = `custom_mode` (SITL) |
+| `NAV_TAKEOFF` (22), `NAV_LAND` (21), `MISSION_START` (300) | SITL |
+| `PREFLIGHT_STORAGE` (245) | param1 1: save parameters across a reset; refused while armed (board) |
+| `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 3: reboot into the USB bootloader (board) |
+| `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 99: **bench test** - stall the control loop so the watchdog resets the board (not a MAVLink value; the vehicle cannot arm) |
+
+## Board STATUSTEXT
+
+Rotates once per second: boot result and reset cause; loop timing
+(last, max, overruns, IMU errors); barometer with the IMU temperature;
+parameter storage outcome; firmware CRC; on-board estimator bench; worst
+step with and without baro. With the bench profile on, every other
+message is the bench warning (WARNING severity).

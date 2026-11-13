@@ -18,8 +18,8 @@ use core_types::{
     FlightMode, GeofenceConfig, GeofenceVerdict, GnssFix, GnssFixType, ImuSample, LinkQuality,
     MAX_EVENTS_PER_STEP, MagSample, MissionError, MissionItem, Outputs, ParamId, ParamUpdate,
     ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdReport, RemoteIdStatus,
-    SaturationFlags, SensorId, SensorKind, StampedCommand, State, StateFlags, Timestamp,
-    TrafficServiceStatus, Vec3, Wrench,
+    ResetCause, SaturationFlags, SensorId, SensorKind, StampedCommand, State, StateFlags,
+    Timestamp, TrafficServiceStatus, Vec3, Wrench,
 };
 use core_vehicle::{QuadXParams, Vehicle};
 
@@ -424,6 +424,7 @@ wire_struct!(ComplianceConfig {
     geofence,
     remote_id_required,
     traffic_required,
+    bench_profile,
 });
 wire_struct!(ParamUpdate { t, id, value });
 
@@ -578,6 +579,15 @@ wire_enum!(RejectReason {
     RcMissing = 11,
     ThrottleNotLow = 12,
     NotArmed = 13,
+    UnexpectedReset = 14,
+});
+wire_enum!(ResetCause {
+    PowerOn = 0,
+    Pin = 1,
+    Software = 2,
+    Watchdog = 3,
+    Brownout = 4,
+    Unknown = 5,
 });
 wire_enum!(Domain {
     Air = 0,

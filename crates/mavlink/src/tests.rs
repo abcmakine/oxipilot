@@ -175,6 +175,8 @@ fn crc_extra_sabitleri_tanimlardan_hesaplanir() {
         crc_extra("MISSION_ITEM_INT", &mi),
         MissionItemInt::CRC_EXTRA
     );
+    let st = [("uint8_t", "severity", 0), ("char", "text", 50)];
+    assert_eq!(crc_extra("STATUSTEXT", &st), StatusText::CRC_EXTRA);
 }
 
 #[test]
