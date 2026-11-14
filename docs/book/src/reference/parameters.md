@@ -33,3 +33,6 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `SER4_FUNC` | int32 | -1 | -1 .. 5 | - | yes | UART4 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio |
 | `SER5_FUNC` | int32 | -1 | -1 .. 5 | - | yes | UART5 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio |
 | `SER6_FUNC` | int32 | -1 | -1 .. 5 | - | yes | UART6 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio |
+| `VEH_MASS` | float | 2 | 0.05 .. 50 | kg | yes | Take-off mass with battery, from the next boot; the controller scales every motor command with it |
+| `VEH_ARM` | float | 0.25 | 0.02 .. 2 | m | yes | Distance from the centre to a motor axis, from the next boot (half the diagonal motor-to-motor size) |
+| `VEH_THRUST_MAX` | float | 12 | 0.2 .. 500 | N | yes | Thrust of one motor at full command, from the next boot (9.81 N per kgf on the motor's data sheet) |

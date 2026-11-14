@@ -22,7 +22,7 @@ project's ground station, lives in its own repository (ADR-0011).
 
 | Message | SITL link (`sim-runner`) | Board firmware |
 |---|---|---|
-| `HEARTBEAT` | out | out, 1 Hz; CRITICAL on a boot or firmware CRC failure |
+| `HEARTBEAT` | out | out, 1 Hz; armed flag and `custom_mode` from the core; ACTIVE while armed, CRITICAL on a boot or firmware CRC failure and in SafetyOverride |
 | `ATTITUDE` | out | out, 25 Hz |
 | `RC_CHANNELS` | - | out, ~8 Hz: 16 CRSF channels while frames arrive, `chancount` 0 otherwise, link quality in `rssi` (0..254) |
 | `STATUSTEXT` | out (events) | out, rotating status (see below) |

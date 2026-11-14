@@ -29,8 +29,8 @@ spin a motor. The output is built so that cannot happen by mistake:
   output gets `0` (motor stop). Only the beep commands (1..=5) pass the
   disarmed path; spin direction, 3D mode and save commands are never sent.
   A non-finite command is the lowest throttle.
-- **Arming needs RC**, and there is no RC on the board yet, so today only
-  stop frames and beeps can leave the board.
+- **Arming needs RC**, and the receiver's channels are not handed to the
+  core yet, so today only stop frames and beeps can leave the board.
 - **Pins start low** (no signal, never throttle).
 - **Transport:** CPU-timed GPIO in the control interrupt
   (`platform_embassy::dshot`): all motors in parallel, bit timing from the

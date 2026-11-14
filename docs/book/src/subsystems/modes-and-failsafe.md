@@ -33,4 +33,18 @@ available sensors allow (Return, Land, or SafetyOverride descent at
 `FS_DESCENT_VEL`), mirroring PX4's failsafe chain. On the ground the
 vehicle disarms after `DISARM_IDLE_T` at idle.
 
+What SafetyOverride does depends on what the estimator still offers:
+
+| Attitude | Height | Behaviour |
+|---|---|---|
+| valid | valid | level (or hold position), hold then descend at `FS_DESCENT_VEL`, disarm on the ground |
+| valid | lost | level, open-loop descent at 90 % of hover thrust; landing is **not** detected (a climb rate that means nothing must not cut the motors in the air), the operator disarms |
+| lost | - | angular-rate damping only, 90 % of hover thrust |
+
+Position modes (PositionHold, Return, Mission) need a valid **heading** as
+well as position and velocity: a velocity command becomes a tilt in the
+body frame, so with an unknown heading the vehicle accelerates the wrong
+way. On a board without a magnetometer the heading becomes valid only
+once GNSS velocity has made it observable.
+
 Parameter details: [Parameters](../reference/parameters.md).

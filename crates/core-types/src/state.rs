@@ -45,7 +45,11 @@ impl StateFlags {
     /// Konum tutma için yeterli mi.
     #[must_use]
     pub fn supports_position_control(self) -> bool {
+        // Heading too: a velocity command is turned into a tilt in the
+        // body frame, so with an unknown heading the vehicle accelerates
+        // in the wrong direction and the loop is unstable.
         self.supports_attitude_control()
+            && self.heading_valid
             && self.horizontal_position_valid
             && self.horizontal_velocity_valid
             && self.vertical_valid
@@ -172,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn konum_kontrolu_yonelim_gerektirir() {
+    fn position_control_needs_attitude_and_heading() {
         let mut f = StateFlags {
             initialized: true,
             horizontal_position_valid: true,
@@ -180,9 +184,13 @@ mod tests {
             vertical_valid: true,
             ..StateFlags::default()
         };
-        // Yönelim geçersizken konum kontrolü kabul edilmemeli.
+        // No position control without a valid attitude...
         assert!(!f.supports_position_control());
         f.attitude_valid = true;
+        // ...nor with an unknown heading: the velocity command would be
+        // turned into a tilt in the wrong direction.
+        assert!(!f.supports_position_control());
+        f.heading_valid = true;
         assert!(f.supports_position_control());
     }
 

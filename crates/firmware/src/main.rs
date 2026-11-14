@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Oxipilot firmware for STM32F405 boards (F15b: sensors, control loop,
-//! USB MAVLink; motors off).
+//! Oxipilot firmware for STM32F405 boards: sensors, control loop, DShot
+//! outputs (see `motors.rs` for the safety rules), USB MAVLink.
 //!
 //! Boot (ADR-0008, plan §6.6):
 //! 1. a pending "reboot to bootloader" request jumps to USB DFU;
@@ -31,7 +31,9 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use core_autopilot::{Autopilot, Config};
 use core_math::QuatExt;
-use core_types::{BaroSample, ImuSample, Inputs, Outputs, ResetCause, SensorId, Timestamp};
+use core_types::{
+    BaroSample, FlightMode, ImuSample, Inputs, Outputs, ResetCause, SensorId, Timestamp,
+};
 use embassy_executor::Spawner;
 use embassy_stm32::pac::interrupt;
 use embassy_stm32::rcc::{
@@ -49,8 +51,8 @@ use oxi_drivers::{Baro, BaroDevice, BusHandle, Imu, ImuDevice};
 use oxi_hal::Watchdog as _;
 use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Endpoint, Frame, Heartbeat, MAX_FRAME_LEN, Message,
-    ParamRequestList, ParamRequestRead, ParamSet, Parser, StatusText, Text50, cmd, encode,
-    mode_flag, result, severity, state,
+    ParamRequestList, ParamRequestRead, ParamSet, Parser, StatusText, Text50, cmd, custom_mode,
+    encode, mode_flag, result, severity, state,
 };
 use platform_embassy::gpio::Pin;
 use platform_embassy::i2c::I2cBus;
@@ -216,13 +218,19 @@ fn boot_text(code: u8) -> &'static str {
         BOOT_IMU_DRIVER => "imu driver not in this firmware",
         BOOT_IMU_INIT => "imu did not answer (WHO_AM_I)",
         BOOT_NO_HSE => "board image has no crystal; USB clock inexact",
-        _ => "Oxipilot F15b ready (motors disabled)",
+        _ => "Oxipilot ready",
     }
 }
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
-    // Motors are never driven in this build; stop and wait for a reset.
+    // Interrupts off: the control loop stops with everything else, so no
+    // DShot frame goes out (an ESC without frames stops its motor) and
+    // nothing feeds the watchdog. It resets the MCU within 50 ms, and a
+    // watchdog reset blocks arming until a deliberate restart. Without
+    // this a panic in an I/O task left the control loop flying with no
+    // RC and no telemetry.
+    cortex_m::interrupt::disable();
     loop {
         cortex_m::asm::nop();
     }
@@ -327,10 +335,12 @@ fn baro_status() -> StatusText {
             let it = IMU_TEMP_DC.load(Ordering::Relaxed);
             write!(
                 t,
-                "baro {pa} Pa {}.{} C imu {}.{} C err {errs}",
-                dc / 10,
+                "baro {pa} Pa {}{}.{} C imu {}{}.{} C err {errs}",
+                if dc < 0 { "-" } else { "" },
+                (dc / 10).abs(),
                 (dc % 10).abs(),
-                it / 10,
+                if it < 0 { "-" } else { "" },
+                (it / 10).abs(),
                 (it % 10).abs()
             )
         }
@@ -527,6 +537,9 @@ async fn main(_thread: Spawner) {
     let config = Config {
         reset_cause: reset,
         params: table,
+        // The real airframe, not the 2 kg reference: the controller turns
+        // torques into motor commands with this mass, arm and thrust.
+        vehicle: core_autopilot::params::vehicle(&table),
         compliance: if bench {
             core_types::ComplianceConfig::bench()
         } else {
@@ -688,7 +701,8 @@ async fn mavlink_link(
                 // Rotate the boot status, the loop timing and the baro.
                 // While the bench profile is on, every other message says so.
                 let bench_warning = BENCH.load(Ordering::Relaxed) && (tick / 25) % 2 == 1;
-                let st = match (tick / 25) % 13 {
+                let slot = (tick / 25) % 13;
+                let st = match slot {
                     12 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         ports::text(&mut t);
@@ -715,7 +729,7 @@ async fn mavlink_link(
                     }
                     8 | 9 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
-                        if (tick / 25) % 10 == 8 {
+                        if slot == 8 {
                             rc::link_text(&mut t);
                         } else {
                             rc::device_text(&mut t);
@@ -870,7 +884,11 @@ async fn handle_command(
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     let hang = reboot && c.param1 == HANG_TEST_PARAM1;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
-    let r = if reboot && c.param1 == 3.0 {
+    let dfu = reboot && c.param1 == 3.0;
+    let r = if (dfu || hang) && armed {
+        // Both stop the control loop: never in flight.
+        result::DENIED
+    } else if dfu {
         WANT_DFU.store(true, Ordering::Relaxed);
         result::ACCEPTED
     } else if hang {
@@ -914,7 +932,7 @@ async fn handle_command(
         embassy_time::Timer::after_millis(50).await;
         params::save();
     }
-    if hang {
+    if hang && !armed {
         // After the ACK is out, so the ground station sees it accepted.
         embassy_time::Timer::after_millis(20).await;
         HANG_TEST.store(true, Ordering::Relaxed);
@@ -922,7 +940,7 @@ async fn handle_command(
 }
 
 /// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 value for the bench
-/// watchdog test (not a MAVLink value; the vehicle cannot arm here).
+/// watchdog test (not a MAVLink value; refused while armed).
 const HANG_TEST_PARAM1: f32 = 99.0;
 
 const fn core_reset(c: oxi_hal::ResetCause) -> ResetCause {
@@ -961,18 +979,39 @@ async fn write(
     Ok(())
 }
 
+/// Flight mode as `custom_mode` (the contract `sim-runner` uses too).
+const fn mode_to_custom(m: FlightMode) -> u32 {
+    match m {
+        FlightMode::Disarmed => custom_mode::DISARMED,
+        FlightMode::Manual => custom_mode::MANUAL,
+        FlightMode::Stabilize => custom_mode::STABILIZE,
+        FlightMode::AltHold => custom_mode::ALT_HOLD,
+        FlightMode::PositionHold => custom_mode::POSITION_HOLD,
+        FlightMode::Mission => custom_mode::MISSION,
+        FlightMode::ReturnToLaunch => custom_mode::RETURN_TO_LAUNCH,
+        FlightMode::Land => custom_mode::LAND,
+        FlightMode::SafetyOverride => custom_mode::SAFETY_OVERRIDE,
+    }
+}
+
+/// The vehicle's heartbeat: armed flag and flight mode from the core's
+/// latest outputs, so the ground station never shows an armed vehicle as
+/// disarmed.
 fn heartbeat() -> Heartbeat {
+    let o = OUTPUTS.latest();
+    let armed = o.as_ref().is_some_and(Outputs::is_armed);
+    let healthy = BOOT.load(Ordering::Relaxed) == BOOT_OK && FW_CRC.load(Ordering::Relaxed) != 2;
     Heartbeat {
-        custom_mode: 0,
+        custom_mode: o.map_or(custom_mode::DISARMED, |o| mode_to_custom(o.mode)),
         mav_type: 2,
         autopilot: 0,
-        base_mode: mode_flag::CUSTOM_MODE_ENABLED,
-        system_status: if BOOT.load(Ordering::Relaxed) == BOOT_OK
-            && FW_CRC.load(Ordering::Relaxed) != 2
-        {
-            state::STANDBY
-        } else {
+        base_mode: mode_flag::CUSTOM_MODE_ENABLED | if armed { mode_flag::SAFETY_ARMED } else { 0 },
+        system_status: if !healthy || o.is_some_and(|o| o.mode == FlightMode::SafetyOverride) {
             state::CRITICAL
+        } else if armed {
+            state::ACTIVE
+        } else {
+            state::STANDBY
         },
         mavlink_version: 3,
     }
@@ -984,11 +1023,7 @@ fn status() -> StatusText {
     let fault = reset == ResetCause::Watchdog as u8 || reset == ResetCause::Brownout as u8;
     if code == BOOT_OK {
         let mut t = TextBuf { b: [0; 50], n: 0 };
-        let _ = write!(
-            t,
-            "Oxipilot ready, motors off, reset: {}",
-            reset_name(reset)
-        );
+        let _ = write!(t, "Oxipilot ready, reset: {}", reset_name(reset));
         return StatusText {
             severity: if fault {
                 severity::CRITICAL

@@ -774,13 +774,33 @@ impl Autopilot {
             }
             FlightMode::SafetyOverride => {
                 // Hold aşamasında iniş istenmez; eylemde (Land/Descend) istenir.
-                self.update_landed(t, climb, false, !self.fs_hold);
+                // Without a vertical estimate the climb rate means nothing:
+                // "still" would be read as "on the ground" in the air and
+                // the motors cut. Landing is then not detected; the
+                // operator disarms.
+                self.update_landed(t, climb, false, !self.fs_hold && st.flags.vertical_valid);
                 if self.landed {
                     // Yere değdi: moment kesilir, motorlar rölantiye iner.
                     self.hold_idle(st.gyro_rps, torque_est, st.att);
                     self.update_idle_disarm(t, true, FAILSAFE_DISARM_AFTER, &mut out.events);
                     (0.0, Vec3::ZERO, ControlMode::VelocityControl)
-                } else if st.flags.supports_attitude_control() && st.flags.vertical_valid {
+                } else if st.flags.supports_attitude_control() && !st.flags.vertical_valid {
+                    // Attitude but no height: level the vehicle (it would
+                    // otherwise keep the tilt it had and drift away) and
+                    // descend open-loop at slightly less than hover thrust.
+                    let sp = AttitudeSetpoint {
+                        att: attitude_from_euler(0.0, 0.0, self.yaw_sp),
+                        yaw_rate_ff_rps: 0.0,
+                    };
+                    let tq = self
+                        .att_ctrl
+                        .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
+                    (
+                        tilt_compensate(0.9 * hover, st.att),
+                        tq,
+                        ControlMode::AttitudeControl,
+                    )
+                } else if st.flags.supports_attitude_control() {
                     let sp = if st.flags.supports_position_control() {
                         self.position_attitude_setpoint(&st, dt, false)
                     } else {
