@@ -38,6 +38,7 @@
 pub mod baro;
 pub mod error;
 pub mod esc;
+pub mod flash;
 pub mod gnss;
 pub mod imu;
 pub mod rc;
@@ -57,7 +58,7 @@ mod devices {
     use crate::error::{BusHandle, DriverError};
     use crate::imu::ImuCaps;
     #[allow(unused_imports)]
-    use crate::{baro::Baro as _, gnss::Gnss as _, imu::Imu as _, rc::Rc as _};
+    use crate::{baro::Baro as _, flash::Flash as _, gnss::Gnss as _, imu::Imu as _, rc::Rc as _};
     use core_types::{BaroSample, GnssFix, ImuSample, RcInput, SensorId, Timestamp};
     use oxi_hal::i2c::I2c;
     use oxi_hal::spi::SpiDevice;
@@ -65,7 +66,8 @@ mod devices {
     include!(concat!(env!("OUT_DIR"), "/devices.rs"));
 }
 
-pub use devices::{BaroDevice, GnssDevice, ImuDevice, RcDevice};
+pub use devices::{BaroDevice, FlashDevice, GnssDevice, ImuDevice, RcDevice};
+pub use flash::{Flash, FlashStorage};
 
 #[cfg(test)]
 #[path = "../build/gen.rs"]

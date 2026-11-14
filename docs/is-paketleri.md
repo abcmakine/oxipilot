@@ -75,6 +75,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F14a | 48708 B | 1136 B | + parameter table (names and descriptions are in flash), parameter checks |
 | F14b | 50988 B | 1136 B | + mission store and Mission mode |
 | F15b | 101204 B | 10352 B | real firmware: Embassy, USB, platform layer, drivers; control crates at opt-level 3 for speed (the earlier rows measured the core alone at "z") |
+| F15n | 135492 B | 35252 B | + on-board flight log (W25Q, writer in thread mode, I/O executor, 16 KB ring) |
 | F15l | 120448 B | 13844 B | + SmartAudio VTX control, UART half-duplex options |
 | F15k | 117616 B | 13412 B | + register-level USART with circular DMA, CRSF device ping/info, RC link telemetry |
 | F15c | 114700 B | 12572 B | + DShot600 output (bitbang), ESC beep command, on-board bench and step timing |
@@ -971,6 +972,19 @@ A mismatch is a CRITICAL STATUSTEXT and a critical heartbeat; an unstamped
 development flash is reported as such. Verified on the GEPRC F405 with a
 good and a deliberately corrupted image. Flash flow: build -> objcopy ->
 `cargo run -p fwstamp -- <bin>` -> dfu-util.
+
+On-board log, step 1 (ADR-0013 accepted, 2026-11-14): lossless `BLOCK`
+frames in `oxi-log` (schema 10) - one framing per block, delta times, a
+presence mask. SITL 10 s: inputs 76.5 -> 39 B/step; with outputs at
+20 Hz 44.2 KB/s, ~6.3 min on 16 MB; replay identical. `sim-runner
+--log-out-every N`. Step 2: writer policy `oxi_log::store` over the HAL
+`Storage` (flights, oldest erased first, inputs-off tail ring, `NOTE`
+frames), host-tested on the in-memory NOR model. Step 3: W25Q driver
+(flash family), `FlashStorage`, SPI2 + `flash0` on the GEPRC board; the
+firmware logs from boot (writer in thread mode, I/O tasks on an interrupt
+executor). Measured: ~40 KB/s, 0 drops; a bitwise CRC first cost 1.08 ms
+per step (overruns), table CRC + opt-level 3 -> feed 311 us, step 823 us
+worst, 0 overruns. Next: download over MAVLink, logdec, LOG_MODE.
 
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the

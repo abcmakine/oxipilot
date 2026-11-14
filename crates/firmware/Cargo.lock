@@ -662,6 +662,7 @@ dependencies = [
  "oxi-bus",
  "oxi-drivers",
  "oxi-hal",
+ "oxi-log",
  "oxi-mavlink",
  "oxi-params",
  "platform-embassy",
@@ -893,6 +894,16 @@ version = "0.0.1"
 dependencies = [
  "embedded-hal 1.0.0",
  "embedded-io 0.6.1",
+]
+
+[[package]]
+name = "oxi-log"
+version = "0.0.1"
+dependencies = [
+ "core-autopilot",
+ "core-types",
+ "core-vehicle",
+ "oxi-hal",
 ]
 
 [[package]]

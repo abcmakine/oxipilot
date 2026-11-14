@@ -17,6 +17,7 @@
 #![no_main]
 
 mod bench;
+mod log;
 mod motors;
 mod params;
 mod rc;
@@ -61,7 +62,7 @@ bind_interrupts!(struct Irqs {
 });
 
 /// No I2C drivers yet in this build step (baro follows); fills `I`.
-enum NoI2c {}
+pub(crate) enum NoI2c {}
 impl oxi_hal::i2c::ErrorType for NoI2c {
     type Error = core::convert::Infallible;
 }
@@ -106,6 +107,8 @@ struct Ctrl {
     /// ESC outputs (DShot) from the board image; see `motors.rs` for the
     /// safety rules.
     motors: Option<motors::Motors>,
+    /// Flight log feed (ADR-0013).
+    log: log::Feed,
     /// Parameter changes from the ground.
     param_rx: oxi_bus::Subscriber<'static, core_types::ParamUpdate, 4>,
     /// Steps since the table was last published.
@@ -433,6 +436,12 @@ fn TIM6_DAC() {
             ..Inputs::empty()
         };
         let o = c.ap.step(t, &inputs);
+        let c0 = cortex_m::peripheral::DWT::cycle_count();
+        c.log.step(t, &inputs, &o);
+        log::FEED_MAX_US.fetch_max(
+            cortex_m::peripheral::DWT::cycle_count().wrapping_sub(c0) / 168,
+            Ordering::Relaxed,
+        );
         if let Some(m) = &c.motors {
             m.update(&o);
         }
@@ -463,7 +472,7 @@ fn TIM6_DAC() {
 }
 
 #[embassy_executor::main]
-async fn main(spawner: Spawner) {
+async fn main(_thread: Spawner) {
     platform_embassy::dfu::check();
     let reset = core_reset(platform_embassy::watchdog::take_reset_cause());
     // Before the watchdog: a pending save erases flash (the CPU stalls).
@@ -509,17 +518,27 @@ async fn main(spawner: Spawner) {
             .map_or(0, |m| u8::try_from(m.len()).unwrap_or(u8::MAX)),
         Ordering::Relaxed,
     );
+    let config = Config {
+        reset_cause: reset,
+        params: table,
+        compliance: if bench {
+            core_types::ComplianceConfig::bench()
+        } else {
+            core_types::ComplianceConfig::regulated()
+        },
+        ..Config::multirotor_default()
+    };
+    let feed = log::Feed::new(&oxi_log::LogHeader {
+        loop_rate_hz: config.loop_rate_hz,
+        rng_seed: config.rng_seed,
+        vehicle: config.vehicle,
+        compliance: config.compliance,
+        params: config.params,
+        reset_cause: config.reset_cause,
+    });
     let ctrl = Ctrl {
-        ap: Autopilot::new(Config {
-            reset_cause: reset,
-            params: table,
-            compliance: if bench {
-                core_types::ComplianceConfig::bench()
-            } else {
-                core_types::ComplianceConfig::regulated()
-            },
-            ..Config::multirotor_default()
-        }),
+        ap: Autopilot::new(config),
+        log: feed,
         imu,
         rotation,
         t0_us: embassy_time::Instant::now().as_micros(),
@@ -535,6 +554,37 @@ async fn main(spawner: Spawner) {
     unsafe { *CTRL.0.get() = Some(ctrl) };
     start_loop_timer();
 
+    // Every I/O task runs on an executor above thread mode; thread mode is
+    // left to the flight log writer, whose flash waits then hold up only
+    // the log (ADR-0013). Priority 0x70: below USB (0x60) and the control
+    // loop (0x10).
+    // SAFETY: UART4 is unused on this platform and serves only as the
+    // executor's software interrupt.
+    unsafe {
+        let mut cp = cortex_m::Peripherals::steal();
+        cp.NVIC.set_priority(pac::Interrupt::UART4, 0x70);
+    }
+    let io = IO_EXECUTOR.start(pac::Interrupt::UART4);
+    io.spawn(io_main(p.USB_OTG_FS, p.PA12, p.PA11, image.ok(), baro, t0_us).unwrap());
+    log::run(image.ok()).await
+}
+
+/// Starts every I/O task on the I/O executor. Only `Send` values cross
+/// into it (peripheral singletons, the board image, the baro driver); the
+/// USB stack is built here, inside the executor that runs it.
+#[embassy_executor::task]
+async fn io_main(
+    usb_otg: embassy_stm32::Peri<'static, peripherals::USB_OTG_FS>,
+    dp: embassy_stm32::Peri<'static, peripherals::PA12>,
+    dm: embassy_stm32::Peri<'static, peripherals::PA11>,
+    image: Option<BoardImage>,
+    baro: Result<BaroDev, u8>,
+    t0_us: u64,
+) -> ! {
+    // SAFETY: awaited in an Embassy task on the I/O executor (the case the
+    // API exists for); the spawner stays on that executor.
+    let spawner = unsafe { Spawner::for_current_executor() }.await;
+
     // USB CDC (MCU-fixed pins PA12/PA11, not board-specific).
     static EP_OUT: StaticCell<[u8; 256]> = StaticCell::new();
     static CONFIG_DESC: StaticCell<[u8; 256]> = StaticCell::new();
@@ -543,14 +593,7 @@ async fn main(spawner: Spawner) {
     static CDC_STATE: StaticCell<State> = StaticCell::new();
     let mut usb_cfg = usb::Config::default();
     usb_cfg.vbus_detection = false;
-    let driver = usb::Driver::new_fs(
-        p.USB_OTG_FS,
-        Irqs,
-        p.PA12,
-        p.PA11,
-        EP_OUT.init([0; 256]),
-        usb_cfg,
-    );
+    let driver = usb::Driver::new_fs(usb_otg, Irqs, dp, dm, EP_OUT.init([0; 256]), usb_cfg);
     let mut dev_cfg = embassy_usb::Config::new(0x1209, 0x0001);
     dev_cfg.manufacturer = Some("Oxipilot");
     dev_cfg.product = Some("Oxipilot FC");
@@ -566,10 +609,10 @@ async fn main(spawner: Spawner) {
     let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), 64);
     let usb = builder.build();
     spawner.spawn(usb_task(usb).unwrap());
-    if let Some((u, rx)) = image.as_ref().ok().and_then(rc::setup) {
+    if let Some((u, rx)) = image.as_ref().and_then(rc::setup) {
         spawner.spawn(rc::task(u, rx).unwrap());
     }
-    if let Some((u, rx)) = image.as_ref().ok().and_then(vtx::setup) {
+    if let Some((u, rx)) = image.as_ref().and_then(vtx::setup) {
         spawner.spawn(vtx::task(u, rx).unwrap());
     }
     match baro {
@@ -579,7 +622,17 @@ async fn main(spawner: Spawner) {
         }
         Err(code) => BARO_STATE.store(code, Ordering::Relaxed),
     }
-    mavlink_link(class).await;
+    mavlink_link(class).await
+}
+
+/// Executor for every I/O task (see `main`).
+static IO_EXECUTOR: embassy_executor::InterruptExecutor =
+    embassy_executor::InterruptExecutor::new();
+
+#[interrupt]
+fn UART4() {
+    // SAFETY: the executor's own interrupt, started once in `main`.
+    unsafe { IO_EXECUTOR.on_interrupt() }
 }
 
 #[embassy_executor::task]
@@ -625,7 +678,15 @@ async fn mavlink_link(
                 // Rotate the boot status, the loop timing and the baro.
                 // While the bench profile is on, every other message says so.
                 let bench_warning = BENCH.load(Ordering::Relaxed) && (tick / 25) % 2 == 1;
-                let st = match (tick / 25) % 11 {
+                let st = match (tick / 25) % 12 {
+                    11 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        log::text(&mut t);
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
                     10 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         vtx::text(&mut t);

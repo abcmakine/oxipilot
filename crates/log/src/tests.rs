@@ -279,3 +279,215 @@ fn crc32_bilinen_deger() {
     // IEEE CRC-32 kontrol değeri.
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
 }
+
+// ------------------------------------------------- step blocks (ADR-0013)
+
+fn imu_only(us: u64) -> LoggedStep {
+    LoggedStep {
+        t: ts(us),
+        imu: alloc::vec![imu(us)],
+        ..LoggedStep::default()
+    }
+}
+
+fn block_of(steps: &[LoggedStep]) -> Vec<u8> {
+    let mut b = BlockWriter::<8192>::new();
+    for s in steps {
+        b.push(s.t, &s.inputs()).unwrap();
+    }
+    b.finish().to_vec()
+}
+
+#[test]
+fn a_block_gives_back_every_step_exactly() {
+    let mut full = dolu_adim();
+    full.t = ts(10_000);
+    let steps = [
+        imu_only(9_000),
+        full,
+        LoggedStep {
+            t: ts(11_000),
+            ..LoggedStep::default()
+        },
+        imu_only(12_000),
+    ];
+    let bytes = block_of(&steps);
+    let f = tek_cerceve(&bytes);
+    assert_eq!(f.kind, kind::BLOCK);
+    assert_eq!(decode_block(f.payload).unwrap(), steps.to_vec());
+}
+
+#[test]
+fn a_block_is_smaller_than_one_frame_per_step() {
+    let steps: Vec<LoggedStep> = (1..=50).map(|k| imu_only(1000 * k)).collect();
+    let framed: usize = steps.iter().map(|s| yaz_adim(s).len()).sum();
+    let block = block_of(&steps).len();
+    assert!(
+        block * 10 < framed * 6,
+        "block {block} B vs frames {framed} B"
+    );
+}
+
+#[test]
+fn a_full_block_refuses_a_step_and_stays_valid() {
+    let mut b = BlockWriter::<120>::new();
+    let mut k = 1;
+    while b.push(ts(1000 * k), &imu_only(1000 * k).inputs()).is_ok() {
+        k += 1;
+    }
+    let pushed = b.steps();
+    let frame = b.finish().to_vec();
+    let steps = decode_block(tek_cerceve(&frame).payload).unwrap();
+    assert_eq!(steps.len(), pushed as usize);
+    assert_eq!(b.steps(), 0, "finish starts a new block");
+}
+
+#[test]
+fn time_going_backwards_is_refused_in_a_block() {
+    let mut b = BlockWriter::<512>::new();
+    b.push(ts(2000), &imu_only(2000).inputs()).unwrap();
+    assert!(b.push(ts(1000), &imu_only(1000).inputs()).is_err());
+    assert_eq!(b.steps(), 1);
+}
+
+#[test]
+fn an_empty_block_writes_nothing() {
+    assert!(BlockWriter::<64>::new().finish().is_empty());
+}
+
+// ------------------------------------------- flight logs on storage (ADR-0013)
+
+use crate::store::{Appended, FlightWriter, flight_units, read_head};
+use oxi_hal::mock::MemStorage;
+use oxi_hal::storage::{Region, Storage};
+
+/// 16 units of 4 KB.
+type Mem = MemStorage<0, 65_536>;
+
+fn new_mem() -> Mem {
+    MemStorage::new(4096)
+}
+
+fn frame_of(kind_byte: u8, fill: u8, len: usize) -> Vec<u8> {
+    // A valid-looking frame: SYNC, kind, length, payload, CRC.
+    let mut out = alloc::vec![0u8; len + FRAME_OVERHEAD];
+    let n = write_frame(kind_byte, &mut out, |w| w.bytes(&alloc::vec![fill; len])).unwrap();
+    out.truncate(n);
+    out
+}
+
+fn read_flight(s: &mut Mem, flight: u32) -> Vec<u8> {
+    let mut units = [(0u32, 0u32); 32];
+    let n = flight_units(s, flight, &mut units).unwrap();
+    let mut bytes = Vec::new();
+    for &(_, u) in &units[..n] {
+        let mut b = alloc::vec![0u8; 4096];
+        s.read(Region::Log, u * 4096, &mut b).unwrap();
+        bytes.extend_from_slice(&b[16..]);
+    }
+    bytes
+}
+
+fn kinds(bytes: &[u8]) -> Vec<u8> {
+    Frames::new(bytes).map(|f| f.kind).collect()
+}
+
+#[test]
+fn a_new_flight_reads_back_frame_for_frame() {
+    let mut w = FlightWriter::open(new_mem(), 2).unwrap().unwrap();
+    assert_eq!(w.flight(), 1);
+    for k in 0..20u8 {
+        let input = k % 2 == 0;
+        let f = frame_of(if input { kind::BLOCK } else { kind::OUTPUTS }, k, 600);
+        assert_eq!(w.append(&f, input).unwrap(), Appended::Written);
+    }
+    let mut s = w.into_inner();
+    let back = kinds(&read_flight(&mut s, 1));
+    assert_eq!(back.len(), 20);
+    assert_eq!(back.iter().filter(|&&k| k == kind::BLOCK).count(), 10);
+}
+
+#[test]
+fn a_long_flight_keeps_its_start_and_its_end_with_inputs_off() {
+    let mut w = FlightWriter::open(new_mem(), 2).unwrap().unwrap();
+    let block = frame_of(kind::BLOCK, 1, 1000);
+    let mut k = 0u8;
+    while w.inputs_on() {
+        w.append(&block, true).unwrap();
+        w.append(&frame_of(kind::OUTPUTS, k, 200), false).unwrap();
+        k = k.wrapping_add(1);
+    }
+    // Long after: outputs only, numbered so the end can be recognised.
+    let dropped_at_switch = w.inputs_dropped();
+    for i in 0..400u32 {
+        assert_eq!(w.append(&block, true).unwrap(), Appended::InputsOff);
+        let f = frame_of(kind::OUTPUTS, (i % 251) as u8, 200);
+        assert_eq!(w.append(&f, false).unwrap(), Appended::Written);
+    }
+    assert_eq!(w.inputs_dropped(), dropped_at_switch + 400);
+    let mut s = w.into_inner();
+    let bytes = read_flight(&mut s, 1);
+    let frames: Vec<_> = Frames::new(&bytes).collect();
+    // The start is intact: the first frame is the first block.
+    assert_eq!(frames[0].kind, kind::BLOCK);
+    // The switch is marked, and the last frame is the last output written.
+    assert!(frames.iter().any(|f| f.kind == kind::NOTE
+        && decode_note(f.payload).unwrap().0 == NoteReason::InputsOff as u8));
+    let last = frames.last().unwrap();
+    assert_eq!(last.kind, kind::OUTPUTS);
+    assert_eq!(last.payload[0], (399 % 251) as u8);
+}
+
+#[test]
+fn the_next_flight_erases_the_oldest_never_itself() {
+    let mut s = new_mem();
+    // Each flight: 10 frames of ~1.5 KB, two per unit, 5 units; the ring
+    // has 16, so the fourth flight must erase units of the first.
+    for expected in 1..=4u32 {
+        let mut w = FlightWriter::open(s, 2).unwrap().unwrap();
+        assert_eq!(w.flight(), expected, "flight numbers grow across boots");
+        for _ in 0..10 {
+            assert_eq!(
+                w.append(&frame_of(kind::BLOCK, 7, 1500), true).unwrap(),
+                Appended::Written
+            );
+        }
+        s = w.into_inner();
+    }
+    assert_eq!(
+        kinds(&read_flight(&mut s, 4)).len(),
+        10,
+        "the current flight is whole"
+    );
+    assert_eq!(
+        kinds(&read_flight(&mut s, 2)).len(),
+        10,
+        "a newer old flight is untouched"
+    );
+    let mut f1 = [(0, 0); 32];
+    let n1 = flight_units(&mut s, 1, &mut f1).unwrap();
+    let mut f2 = [(0, 0); 32];
+    let n2 = flight_units(&mut s, 2, &mut f2).unwrap();
+    assert!(
+        n1 < n2 || n1 == 0,
+        "oldest erased first: f1 {n1} units, f2 {n2}"
+    );
+}
+
+#[test]
+fn a_frame_larger_than_a_unit_is_refused_not_split() {
+    let mut w = FlightWriter::open(new_mem(), 2).unwrap().unwrap();
+    assert_eq!(
+        w.append(&frame_of(kind::BLOCK, 0, 5000), true).unwrap(),
+        Appended::TooLarge
+    );
+}
+
+#[test]
+fn unit_heads_name_flight_and_sequence() {
+    let w = FlightWriter::open(new_mem(), 2).unwrap().unwrap();
+    let mut s = w.into_inner();
+    let h = read_head(&mut s, 4096, 0).unwrap().unwrap();
+    assert_eq!((h.flight, h.seq, h.tail), (1, 0, false));
+    assert!(read_head(&mut s, 4096, 1).unwrap().is_none());
+}

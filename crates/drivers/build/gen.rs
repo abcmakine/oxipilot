@@ -31,6 +31,8 @@ struct Manifest {
     gnss: Vec<Entry>,
     #[serde(default)]
     rc: Vec<Entry>,
+    #[serde(default)]
+    flash: Vec<Entry>,
 }
 
 #[derive(Deserialize)]
@@ -92,6 +94,30 @@ const BARO: Kind = Kind {
     ],
 };
 
+const FLASH: Kind = Kind {
+    key: "flash",
+    enum_name: "FlashDevice",
+    trait_path: "crate::flash::Flash",
+    attach: Attach::Bus,
+    methods: &[
+        ("fn init(&mut self) -> Result<(), DriverError>", "init()"),
+        ("fn capacity(&self) -> u32", "capacity()"),
+        ("fn busy(&mut self) -> Result<bool, DriverError>", "busy()"),
+        (
+            "fn read(&mut self, addr: u32, buf: &mut [u8]) -> Result<(), DriverError>",
+            "read(addr, buf)",
+        ),
+        (
+            "fn program(&mut self, addr: u32, data: &[u8]) -> Result<(), DriverError>",
+            "program(addr, data)",
+        ),
+        (
+            "fn erase_block(&mut self, addr: u32) -> Result<(), DriverError>",
+            "erase_block(addr)",
+        ),
+    ],
+};
+
 const GNSS: Kind = Kind {
     key: "gnss",
     enum_name: "GnssDevice",
@@ -143,11 +169,12 @@ pub fn selected_tier(tier0: bool, tier1: bool) -> Option<u8> {
 /// Schema violation, with the offending table and id in the message.
 pub fn generate(manifest: &str, max_tier: Option<u8>) -> Result<String, String> {
     let m: Manifest = toml::from_str(manifest).map_err(|e| format!("manifest.toml: {e}"))?;
-    let kinds: [(&Kind, &Vec<Entry>); 4] = [
+    let kinds: [(&Kind, &Vec<Entry>); 5] = [
         (&IMU, &m.imu),
         (&BARO, &m.baro),
         (&GNSS, &m.gnss),
         (&RC, &m.rc),
+        (&FLASH, &m.flash),
     ];
 
     let mut seen = BTreeSet::new();

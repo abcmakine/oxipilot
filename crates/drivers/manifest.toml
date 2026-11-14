@@ -66,3 +66,9 @@ id     = "sbus"
 module = "rc::sbus"
 bus    = "uart"
 tier   = 0
+
+[[flash]]
+id     = "w25q"
+module = "flash::w25q"
+bus    = "spi"
+tier   = 0

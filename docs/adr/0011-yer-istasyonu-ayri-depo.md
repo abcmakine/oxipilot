@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0011: Ground station (OxiDeck) lives in its own repository; the contract is MAVLink 2
 
-**Status:** Accepted (acceptance of MPL-2.0 is pending the project owner)
+**Status:** Accepted; licensing updated 2026-11-14 (see the end)
 **Date:** 2026-11-10
 
 ## Context
@@ -38,3 +38,15 @@ audience than the autopilot.
   against `sim-runner --mavlink` (next work package).
 - OxiDeck has no `.oxl` log viewer (`oxi-log` is GPL); if needed it will be
   solved with a separate converter tool.
+
+## Update 2026-11-14: OxiDeck relicensed (owner's decision)
+OxiDeck moved from Apache-2.0 to **GPL-3.0-or-later plus a commercial
+licence**, the same model as this repository's core (`docs/lisanslama.md`
+§8), merged as `abcmakine/oxideck#1`. The open MPL-2.0 question is
+settled there: the only MPL crate in the shipped binary (`option-ext`) is
+replaced by a clean-room crate of OxiDeck's own, and MPL-2.0 remains only
+in four named build-time crates that never reach the executable;
+OxiDeck's own licence gate (`tools/lisans-kapisi.sh`) checks it.
+Contributions to OxiDeck need a CLA. The decisions above stand: separate
+repository, MAVLink 2 as the contract, and this repository's licence policy
+unchanged. OxiDeck can still use the Apache-2.0 `oxi-mavlink`.

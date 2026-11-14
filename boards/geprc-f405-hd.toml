@@ -10,7 +10,7 @@
 # hardware by Oxipilot's own probe before it is marked verified.
 #
 # Not listed (no Oxipilot driver yet): MAX7456 OSD (SPI1, CS PA4),
-# 16 MB SPI flash (SPI2, CS PB12), LED strip (PB1), beeper (PC13),
+# LED strip (PB1), beeper (PC13),
 # ADC (battery PC1, current PC0, RSSI PC2), magnetometer bus I2C1 (PB8/PB9).
 
 [board]
@@ -23,6 +23,11 @@ hse_mhz = 8  # Betaflight reports PLLP-HSE; 8 MHz assumed, check at first flash 
 sck = "PB3"
 miso = "PB4"
 mosi = "PB5"
+
+[bus.spi2]  # 16 MB log flash (Betaflight: FLASH JEDEC ID 0xef4018)
+sck = "PB13"
+miso = "PB14"
+mosi = "PB15"
 
 [bus.i2c2]
 scl = "PB10"
@@ -53,6 +58,11 @@ rotation = "yaw180"
 type = "dps310"
 bus = "i2c2"
 addr = 0x76
+
+[sensor.flash0]  # flight log storage (ADR-0013)
+type = "w25q"
+bus = "spi2"
+cs = "PB12"
 
 [out.motor]
 pins = ["PA8", "PA9", "PA10", "PC8"]

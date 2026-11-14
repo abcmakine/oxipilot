@@ -182,6 +182,7 @@ version = "0.0.1"
 dependencies = [
  "core-types",
  "oxi-hal",
+ "oxi-log",
  "serde",
  "toml",
 ]
@@ -201,6 +202,7 @@ dependencies = [
  "core-autopilot",
  "core-types",
  "core-vehicle",
+ "oxi-hal",
 ]
 
 [[package]]

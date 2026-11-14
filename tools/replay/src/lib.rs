@@ -132,6 +132,19 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
                     last = None;
                 }
             },
+            kind::BLOCK => match oxi_log::decode_block(f.payload) {
+                Ok(steps) => {
+                    for s in &steps {
+                        let out = ap.step(s.t, &s.inputs());
+                        last = Some((rep.steps, s.t, out));
+                        rep.steps += 1;
+                    }
+                }
+                Err(_) => {
+                    rep.decode_errors += 1;
+                    last = None;
+                }
+            },
             kind::OUTPUTS => match (decode_outputs(f.payload), last.take()) {
                 (Err(_), _) => rep.decode_errors += 1,
                 (Ok(_), None) => rep.orphan_outputs += 1,
