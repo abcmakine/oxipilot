@@ -28,7 +28,11 @@ static BAD: AtomicU32 = AtomicU32::new(0);
 static INFOS: AtomicU32 = AtomicU32::new(0);
 static PINGS: AtomicU32 = AtomicU32::new(0);
 static DEVICE: Topic<DeviceInfo, 1> = Topic::new();
-static CH: [AtomicU16; 4] = [const { AtomicU16::new(0) }; 4];
+static CH: [AtomicU16; 16] = [const { AtomicU16::new(0) }; 16];
+/// Link quality, percent (255: not reported yet).
+static LQ: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(255);
+/// When the last channel frame arrived, ms since boot (0: never).
+static LAST_MS: AtomicU32 = AtomicU32::new(0);
 /// USART instance in use (0: none found).
 pub static INSTANCE: AtomicUsize = AtomicUsize::new(0);
 
@@ -56,6 +60,14 @@ pub async fn task(uart: Uart, mut rx: DmaRx) -> ! {
                 for (slot, &us) in CH.iter().zip(rc.channels.iter()) {
                     slot.store(us, Ordering::Relaxed);
                 }
+                if let Some(lq) = rc.link.lq_percent {
+                    LQ.store(lq, Ordering::Relaxed);
+                }
+                let now = embassy_time::Instant::now().as_millis();
+                LAST_MS.store(
+                    u32::try_from(now).unwrap_or(u32::MAX).max(1),
+                    Ordering::Relaxed,
+                );
             }
         }
         RX_COUNT.store(rx.received(), Ordering::Relaxed);
@@ -118,5 +130,49 @@ pub fn device_text(t: &mut impl core::fmt::Write) {
                 ch(3)
             );
         }
+    }
+}
+
+/// `RC_CHANNELS` for the ground station: the 16 CRSF channels while frames
+/// arrive (within 500 ms), `chancount = 0` otherwise; link quality as
+/// `rssi` scaled to 0..=254.
+pub fn channels_message() -> oxi_mavlink::RcChannels {
+    let now = u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX);
+    let last = LAST_MS.load(Ordering::Relaxed);
+    let live = last != 0 && now.saturating_sub(last) <= 500;
+    let ch = |i: usize| {
+        if live {
+            CH[i].load(Ordering::Relaxed)
+        } else {
+            u16::MAX
+        }
+    };
+    let lq = LQ.load(Ordering::Relaxed);
+    oxi_mavlink::RcChannels {
+        time_boot_ms: now,
+        chan1_raw: ch(0),
+        chan2_raw: ch(1),
+        chan3_raw: ch(2),
+        chan4_raw: ch(3),
+        chan5_raw: ch(4),
+        chan6_raw: ch(5),
+        chan7_raw: ch(6),
+        chan8_raw: ch(7),
+        chan9_raw: ch(8),
+        chan10_raw: ch(9),
+        chan11_raw: ch(10),
+        chan12_raw: ch(11),
+        chan13_raw: ch(12),
+        chan14_raw: ch(13),
+        chan15_raw: ch(14),
+        chan16_raw: ch(15),
+        chan17_raw: u16::MAX,
+        chan18_raw: u16::MAX,
+        chancount: if live { 16 } else { 0 },
+        rssi: if live && lq <= 100 {
+            u8::try_from(u16::from(lq) * 254 / 100).unwrap_or(254)
+        } else {
+            255
+        },
     }
 }

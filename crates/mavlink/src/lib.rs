@@ -170,6 +170,7 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         MissionRequestInt::ID => Some(MissionRequestInt::CRC_EXTRA),
         MissionItemInt::ID => Some(MissionItemInt::CRC_EXTRA),
         StatusText::ID => Some(StatusText::CRC_EXTRA),
+        RcChannels::ID => Some(RcChannels::CRC_EXTRA),
         _ => None,
     }
 }
@@ -382,6 +383,54 @@ macro_rules! msg {
         }
     };
 }
+
+msg!(
+    /// RC_CHANNELS (#65): the receiver's channels as the vehicle sees them.
+    RcChannels, id = 65, crc = 118, len = 42, {
+        /// Since boot, ms.
+        time_boot_ms: u32,
+        /// Channel 1, us (`u16::MAX`: unused).
+        chan1_raw: u16,
+        /// Channel 2, us (`u16::MAX`: unused).
+        chan2_raw: u16,
+        /// Channel 3, us (`u16::MAX`: unused).
+        chan3_raw: u16,
+        /// Channel 4, us (`u16::MAX`: unused).
+        chan4_raw: u16,
+        /// Channel 5, us (`u16::MAX`: unused).
+        chan5_raw: u16,
+        /// Channel 6, us (`u16::MAX`: unused).
+        chan6_raw: u16,
+        /// Channel 7, us (`u16::MAX`: unused).
+        chan7_raw: u16,
+        /// Channel 8, us (`u16::MAX`: unused).
+        chan8_raw: u16,
+        /// Channel 9, us (`u16::MAX`: unused).
+        chan9_raw: u16,
+        /// Channel 10, us (`u16::MAX`: unused).
+        chan10_raw: u16,
+        /// Channel 11, us (`u16::MAX`: unused).
+        chan11_raw: u16,
+        /// Channel 12, us (`u16::MAX`: unused).
+        chan12_raw: u16,
+        /// Channel 13, us (`u16::MAX`: unused).
+        chan13_raw: u16,
+        /// Channel 14, us (`u16::MAX`: unused).
+        chan14_raw: u16,
+        /// Channel 15, us (`u16::MAX`: unused).
+        chan15_raw: u16,
+        /// Channel 16, us (`u16::MAX`: unused).
+        chan16_raw: u16,
+        /// Channel 17, us (`u16::MAX`: unused).
+        chan17_raw: u16,
+        /// Channel 18, us (`u16::MAX`: unused).
+        chan18_raw: u16,
+        /// Channels the receiver delivers (0: no RC).
+        chancount: u8,
+        /// Link quality 0..=254 (255: unknown).
+        rssi: u8,
+    }
+);
 
 msg!(
     /// HEARTBEAT (#0): araç tipi, mod, arm durumu; 1 Hz.
