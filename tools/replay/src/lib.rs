@@ -32,6 +32,9 @@ pub enum ReplayError {
     NoHeader,
     /// Başlık çözülemedi (farklı şema sürümü dahil).
     BadHeader(DecodeError),
+    /// The log was written with `LOG_MODE` 1 (normal): inputs are thinned,
+    /// the core cannot be run again from it. Set `LOG_MODE` 2 for replay.
+    NotReplayable,
 }
 
 /// Bir fark.
@@ -93,6 +96,14 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
         return Err(ReplayError::NoHeader);
     }
     let header = LogHeader::decode(first.payload).map_err(ReplayError::BadHeader)?;
+    // Logs written before LOG_MODE existed have no such parameter: replay.
+    if header
+        .params
+        .get(core_autopilot::params::LOG_MODE)
+        .is_some_and(|v| v != core_types::ParamValue::I32(2))
+    {
+        return Err(ReplayError::NotReplayable);
+    }
     let mut ap = Autopilot::new(Config {
         loop_rate_hz: header.loop_rate_hz,
         rng_seed: header.rng_seed,

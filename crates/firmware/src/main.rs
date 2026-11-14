@@ -481,7 +481,7 @@ fn TIM6_DAC() {
                 reason = "wraps after 49 days, test ends first"
             )]
             let now_ms = (now_us / 1000) as u32;
-            m.update(&o, now_ms, rc::channel_up(thr));
+            m.update(&o, now_ms, rc::channel_up(thr), c.ap.params());
         }
         OUTPUTS.publish(o);
         c.since_table = c.since_table.saturating_add(1);
@@ -577,14 +577,17 @@ async fn main(_thread: Spawner) {
         },
         ..Config::multirotor_default()
     };
-    let feed = log::Feed::new(&oxi_log::LogHeader {
-        loop_rate_hz: config.loop_rate_hz,
-        rng_seed: config.rng_seed,
-        vehicle: config.vehicle,
-        compliance: config.compliance,
-        params: config.params,
-        reset_cause: config.reset_cause,
-    });
+    let feed = log::Feed::new(
+        &oxi_log::LogHeader {
+            loop_rate_hz: config.loop_rate_hz,
+            rng_seed: config.rng_seed,
+            vehicle: config.vehicle,
+            compliance: config.compliance,
+            params: config.params,
+            reset_cause: config.reset_cause,
+        },
+        log::Mode::from_param(table.i32(core_autopilot::params::LOG_MODE)),
+    );
     let ctrl = Ctrl {
         ap: Autopilot::new(config),
         log: feed,
@@ -659,6 +662,7 @@ async fn io_main(
     let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), 64);
     let usb = builder.build();
     spawner.spawn(usb_task(usb).unwrap());
+    spawner.spawn(log::encoder().unwrap());
     if let Some((u, rx)) = ports.rc.as_ref().and_then(rc::setup) {
         spawner.spawn(rc::task(u, rx).unwrap());
     }

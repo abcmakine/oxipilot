@@ -261,12 +261,13 @@ impl Sim {
     /// Başlık yazılamazsa.
     pub fn set_log(&mut self, w: Box<dyn Write>) -> io::Result<()> {
         let c = self.ap.config();
+        let params = core_autopilot::params::for_replay_log(&c.params);
         let h = oxi_log::LogHeader {
             loop_rate_hz: c.loop_rate_hz,
             rng_seed: c.rng_seed,
             vehicle: c.vehicle,
             compliance: c.compliance,
-            params: c.params,
+            params,
             reset_cause: c.reset_cause,
         };
         let mut sink = LogSink {

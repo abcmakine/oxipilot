@@ -218,7 +218,7 @@ pub fn run_external(
             rng_seed: c.rng_seed,
             vehicle: c.vehicle,
             compliance: c.compliance,
-            params: c.params,
+            params: core_autopilot::params::for_replay_log(&c.params),
             reset_cause: c.reset_cause,
         };
         write_frame(w.as_mut(), |b| oxi_log::write_header(&h, b))?;

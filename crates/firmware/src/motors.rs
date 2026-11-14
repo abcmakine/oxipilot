@@ -102,9 +102,24 @@ impl Motors {
                 rate = r;
             }
         }
+        if n == 0 {
+            return None;
+        }
+        let mut m = Self {
+            out: Dshot::new(&pins[..n], rate),
+            map: [None; MAX_MOTORS],
+            reversed: 0,
+            idle_frames: 0,
+        };
+        m.follow(table);
+        Some(m)
+    }
+
+    /// Takes the output roles and directions from `table`; a new direction
+    /// starts a burst of direction commands at once.
+    fn follow(&mut self, table: &Params) {
         let roles = params::motor_outputs(table);
-        let mut map = [None; MAX_MOTORS];
-        for (slot, role) in map.iter_mut().zip(roles) {
+        for (slot, role) in self.map.iter_mut().zip(roles) {
             *slot = role;
         }
         #[allow(
@@ -113,12 +128,10 @@ impl Motors {
             reason = "0..=255"
         )]
         let reversed = table.i32(params::MOT_REV).clamp(0, 255) as u8;
-        (n > 0).then(|| Self {
-            out: Dshot::new(&pins[..n], rate),
-            map,
-            reversed,
-            idle_frames: 0,
-        })
+        if reversed != self.reversed {
+            self.reversed = reversed;
+            self.idle_frames = 0;
+        }
     }
 
     /// Number of motors.
@@ -129,8 +142,14 @@ impl Motors {
     /// Sends this step's frames. Called from the control interrupt after
     /// `step`; the decision itself is `dshot::esc_frames` (host-tested).
     /// `throttle_up`: a live receiver has the throttle stick up.
-    pub fn update(&mut self, o: &Outputs, now_ms: u32, throttle_up: bool) {
+    /// `table`: `OUTn_FUNC` and `MOT_REV` take effect at once while disarmed
+    /// (the core only lets them change then), so the motor test shows a
+    /// change before it is saved.
+    pub fn update(&mut self, o: &Outputs, now_ms: u32, throttle_up: bool, table: &Params) {
         let armed = o.is_armed();
+        if !armed {
+            self.follow(table);
+        }
         let disarmed = if armed {
             stop_test();
             BEEP_LEFT.store(0, Ordering::Relaxed);

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0013: Flight logging - one format, one policy, pluggable storage
 
-**Status:** Accepted (2026-11-14)
+**Status:** Accepted (2026-11-14); amended 2026-11-15 (`LOG_MODE`, see "Amendment")
 
 ## Context
 - Plan Phase 1: a binary flight log and a host decoder. Plan §5.2: the
@@ -87,6 +87,31 @@ outputs in the writer instead of the control loop.
 `Storage` in host tests. 3. W25Q128 driver, SPI2 on the board, firmware
 wiring, download over MAVLink. 4. `logdec`. 5. MAVLink stream backend and
 OxiDeck side.
+
+## Amendment (2026-11-15): `LOG_MODE`, normal by default
+Measured on the GEPRC F405 with the vehicle armed: the log feed took up
+to ~460 us of the control interrupt (block CRC and outputs encoding),
+the step reached 1087 us and the loop overran 88 times; a loop that keeps
+overrunning starves USB and every task below it. The owner asked for the
+log rates of PX4 and the other systems. PX4's default profile logs the
+IMU (`sensor_combined`) at its integrated rate and attitude, position and
+motors at 10-50 Hz; logging every sample for replay is a separate,
+opt-in profile.
+
+`LOG_MODE` (next boot): 0 off; **1 normal (default)**: IMU from every
+fourth step (250 Hz), RC at most 10 Hz (PX4: 2 Hz), baro and parameter
+changes whenever they arrive; the control interrupt only copies them
+into a queue and an encoder task on the I/O executor builds the blocks;
+outputs at 25 Hz encoded by the log writer task; 2 replay: every input
+of every step and outputs at 20 Hz, as before. The header carries the
+parameter table, so `replay` refuses a normal-mode log
+(`NotReplayable`); SITL logs are written as replay logs. In replay mode
+the block CRC and the outputs encoding no longer share a step: the
+outputs of a block's last step are encoded one step later, before the
+next block can be flushed, so the order in the log is unchanged.
+
+This gives up "every flight is replayable" (ADR-0006) by default: a
+flight to be replayed is flown with `LOG_MODE` 2, as with PX4.
 
 ## Alternatives
 - Ring buffer keeping only the last minutes: replay would start

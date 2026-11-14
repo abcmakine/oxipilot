@@ -9,7 +9,7 @@ use core_types::{Duration, FlightMode, ParamValue};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 44;
+pub const COUNT: usize = 45;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -67,6 +67,8 @@ pub const RC_MODE_CH: usize = 37;
 pub const RC_MODE_FIRST: usize = 38;
 /// Positions of the mode switch.
 pub const MODE_POSITIONS: usize = 6;
+/// Flight log content (platform, ADR-0013): 0 off, 1 normal, 2 replay.
+pub const LOG_MODE: usize = 44;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -489,7 +491,30 @@ pub static DEFS: [ParamDef; COUNT] = [
         unit: "",
         doc: "Flight mode at mode switch position 6: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
     },
+    ParamDef {
+        name: "LOG_MODE",
+        default: ParamValue::I32(1),
+        min: 0.0,
+        max: 2.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Flight log from the next boot: 0 off, 1 normal (IMU 250 Hz, state 25 Hz, every other input; PX4's default profile), 2 replay (every input of every step, for exact replay; PX4 SDLOG_PROFILE replay)",
+    },
 ];
+
+/// `p` as the header of a log that holds every input of every step
+/// (`LOG_MODE` 2): what host tools (SITL, the JSBSim bridge, the MSP bench)
+/// write, so `replay` accepts their logs. The core does not read `LOG_MODE`.
+#[must_use]
+pub fn for_replay_log(p: &Params) -> Params {
+    let mut out = *p;
+    let _ = out.set(
+        &core_types::ParamId::from_name("LOG_MODE"),
+        ParamValue::I32(2),
+        false,
+    );
+    out
+}
 
 /// `OUTn_FUNC = -1`: the quad-X numbering most boards are printed and wired
 /// for (Betaflight's: M1 rear right, M2 front right, M3 rear left, M4 front

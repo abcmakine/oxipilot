@@ -1079,6 +1079,16 @@ not ArduPilot's separate binaries; ADR-0007/0008 already plan for it):
 frame tables (quad +, hexa, octo) for `OUTn_FUNC`, then plane and rover
 output roles.
 
+Loop overruns while armed (2026-11-15): with RC arming on the board,
+the armed loop reached 1087 us, 88 overruns, log feed ~460 us; the
+earlier "board silent, OxiDeck cannot connect" is most likely a loop
+that kept overrunning and starved USB. `LOG_MODE` added (ADR-0013
+amendment): normal (default, PX4-like rates, outputs encoded by the
+writer) and replay (every input). Normal mode then copies the step's
+inputs into a queue and an encoder task builds the blocks: feed 331 ->
+20 us, log ~13 KB/s, disarmed loop max ~790 us (baro steps), 0 overruns.
+Armed loop not measured again yet (needs RC arming on the board).
+
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
 worst-case step (~2x typical, likely the 100 ms pseudo updates). Design

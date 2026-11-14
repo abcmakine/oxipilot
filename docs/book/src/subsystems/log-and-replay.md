@@ -47,11 +47,27 @@ flash; an SD backend fits), over the HAL's `Storage` (`Region::Log`):
 
 The `flash` device of the board image (a W25Q128 on SPI2, driver
 `oxi_drivers::flash::w25q`, presented as `Storage` by `FlashStorage`).
-The control loop feeds 10-step blocks and every 50th step's outputs into a
-16 KB ring and never waits; the writer runs in thread mode, below every
-other task. Measured: ~40 KB/s, 0 drops, feed at most 311 us per step
-(after a table CRC; the bitwise CRC cost 1 ms and caused overruns).
-Download over MAVLink comes next.
+The control loop feeds blocks into a 16 KB ring and never waits; the
+writer (`crates/firmware/src/log.rs`, `run`) runs in thread mode, below
+every other task. What is logged is `LOG_MODE` (next boot, ADR-0013
+amendment):
+
+| `LOG_MODE` | Inputs | Outputs | Replay |
+|---|---|---|---|
+| 0 off | - | - | - |
+| 1 normal (default) | IMU from every 4th step (250 Hz), RC at most 10 Hz, baro and parameter changes whenever they arrive; copied out of the control interrupt (`RawStep`, 32-step queue) and encoded by the `encoder` task | 25 Hz, encoded by the writer task | no: `replay` refuses it (`NotReplayable`) |
+| 2 replay | every input of every step | 20 Hz, from the control interrupt; a block's last step, encoded one step after the block's CRC | yes |
+
+Normal mode is PX4's default profile in spirit (IMU at its integrated
+rate, the state at 10-50 Hz); replay mode is PX4's opt-in replay profile.
+The parameter table, `LOG_MODE` included, is in the log header, so a
+reader knows which kind it has. SITL (`sim-runner --log`) always writes
+replay logs.
+
+Measured with the vehicle armed (2026-11-15) when every step was encoded
+in the control interrupt: the feed took up to ~460 us and the loop
+overran; that is why normal is the default. In normal mode the feed is
+now ~20 us (a copy), the log ~13 KB/s. Download over MAVLink comes next.
 
 `logdec` (log to CSV/JSON) is planned but **not implemented yet**. An on-board flight log (the GEPRC
 board has 16 MB of SPI flash) is an open item; until then the ground
