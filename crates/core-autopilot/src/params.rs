@@ -9,7 +9,7 @@ use core_types::{Duration, ParamValue};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 14;
+pub const COUNT: usize = 16;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -43,6 +43,12 @@ pub const RC_TIMEOUT_T: usize = 12;
 /// Bench profile at the next boot (the platform reads it before it builds
 /// the compliance configuration).
 pub const BENCH_PROFILE: usize = 13;
+/// Video transmitter flight power, mW. Read by the platform's VTX task;
+/// the core does not use it (one table for every parameter, as in
+/// ArduPilot and PX4).
+pub const VTX_POWER: usize = 14;
+/// Video transmitter at its lowest power while disarmed (platform).
+pub const VTX_LOW_DISARM: usize = 15;
 
 const fn f(
     name: &'static str,
@@ -191,6 +197,24 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Bench profile from the next boot: no Remote ID, motors capped, timed arm",
+    },
+    ParamDef {
+        name: "VTX_POWER",
+        default: ParamValue::I32(25),
+        min: 0.0,
+        max: 1000.0,
+        disarmed_only: false,
+        unit: "mW",
+        doc: "VTX power when armed, rounded down to a level the VTX has (ArduPilot VTX_POWER); 25 mW is the 5.8 GHz limit in TR/EU",
+    },
+    ParamDef {
+        name: "VTX_LOW_DISARM",
+        default: ParamValue::Bool(true),
+        min: 0.0,
+        max: 1.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "VTX at its lowest power while disarmed (Betaflight vtx_low_power_disarm)",
     },
 ];
 

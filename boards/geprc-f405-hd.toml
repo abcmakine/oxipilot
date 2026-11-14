@@ -31,7 +31,7 @@ sda = "PB11"
 [uart.usart1]
 tx = "PB6"
 rx = "PB7"
-default = "mavlink2"
+default = "smartaudio"  # analog VTX control (Betaflight: serial UART1 2048 = SmartAudio)
 
 [uart.usart2]
 tx = "PA2"

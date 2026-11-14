@@ -17,7 +17,10 @@
 #![no_main]
 
 mod bench;
+mod motors;
 mod params;
+mod rc;
+mod vtx;
 
 use core::cell::UnsafeCell;
 use core::fmt::Write as _;
@@ -100,6 +103,9 @@ struct Ctrl {
     wdg: Iwdg,
     /// `BARO.published()` already handed to the core.
     baro_seen: u64,
+    /// ESC outputs (DShot) from the board image; see `motors.rs` for the
+    /// safety rules.
+    motors: Option<motors::Motors>,
     /// Parameter changes from the ground.
     param_rx: oxi_bus::Subscriber<'static, core_types::ParamUpdate, 4>,
     /// Steps since the table was last published.
@@ -126,7 +132,7 @@ static PLAIN_STEP_MAX_US: AtomicU32 = AtomicU32::new(0);
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// After an overrun the next period is left empty so I/O still runs.
 static SKIP_NEXT: AtomicBool = AtomicBool::new(false);
-static OUTPUTS: Topic<Outputs, 2> = Topic::new();
+pub static OUTPUTS: Topic<Outputs, 2> = Topic::new();
 /// Barometer samples from the I/O task to the control loop.
 static BARO: Topic<BaroSample, 2> = Topic::new();
 static BARO_STATE: AtomicU8 = AtomicU8::new(BARO_NONE);
@@ -149,6 +155,11 @@ static WANT_DFU: AtomicBool = AtomicBool::new(false);
 /// Bench test: the control loop stops (spins) so the watchdog must reset.
 static HANG_TEST: AtomicBool = AtomicBool::new(false);
 static RESET: AtomicU8 = AtomicU8::new(0);
+/// Motor outputs found in the board image.
+static MOTOR_COUNT: AtomicU8 = AtomicU8::new(0);
+/// `MAV_CMD_USER_1`: bench beep on every ESC, param1 = tone 1..=5; refused
+/// while armed (Oxipilot use, not a standard MAVLink meaning).
+const CMD_ESC_BEEP: u16 = 31_010;
 /// Bench profile chosen at this boot (parameter `BENCH_PROFILE`).
 static BENCH: AtomicBool = AtomicBool::new(false);
 
@@ -421,7 +432,11 @@ fn TIM6_DAC() {
             params: &ups[..k],
             ..Inputs::empty()
         };
-        OUTPUTS.publish(c.ap.step(t, &inputs));
+        let o = c.ap.step(t, &inputs);
+        if let Some(m) = &c.motors {
+            m.update(&o);
+        }
+        OUTPUTS.publish(o);
         c.since_table = c.since_table.saturating_add(1);
         if k > 0 || c.since_table >= 250 {
             params::TABLE.publish(*c.ap.params());
@@ -487,6 +502,13 @@ async fn main(spawner: Spawner) {
         Ok(b) => setup_baro(b),
         Err(_) => Err(BARO_NOT_IN_IMAGE),
     };
+    let motors = image.as_ref().ok().and_then(motors::Motors::from_image);
+    MOTOR_COUNT.store(
+        motors
+            .as_ref()
+            .map_or(0, |m| u8::try_from(m.len()).unwrap_or(u8::MAX)),
+        Ordering::Relaxed,
+    );
     let ctrl = Ctrl {
         ap: Autopilot::new(Config {
             reset_cause: reset,
@@ -502,6 +524,7 @@ async fn main(spawner: Spawner) {
         rotation,
         t0_us: embassy_time::Instant::now().as_micros(),
         wdg: Iwdg::start(),
+        motors,
         baro_seen: 0,
         param_rx: params::CHANGES.subscribe(),
         since_table: 250,
@@ -543,6 +566,12 @@ async fn main(spawner: Spawner) {
     let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), 64);
     let usb = builder.build();
     spawner.spawn(usb_task(usb).unwrap());
+    if let Some((u, rx)) = image.as_ref().ok().and_then(rc::setup) {
+        spawner.spawn(rc::task(u, rx).unwrap());
+    }
+    if let Some((u, rx)) = image.as_ref().ok().and_then(vtx::setup) {
+        spawner.spawn(vtx::task(u, rx).unwrap());
+    }
     match baro {
         Ok(b) => {
             BARO_STATE.store(BARO_STARTING, Ordering::Relaxed);
@@ -596,7 +625,40 @@ async fn mavlink_link(
                 // Rotate the boot status, the loop timing and the baro.
                 // While the bench profile is on, every other message says so.
                 let bench_warning = BENCH.load(Ordering::Relaxed) && (tick / 25) % 2 == 1;
-                let st = match (tick / 25) % 7 {
+                let st = match (tick / 25) % 11 {
+                    10 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        vtx::text(&mut t);
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
+                    8 | 9 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        if (tick / 25) % 10 == 8 {
+                            rc::link_text(&mut t);
+                        } else {
+                            rc::device_text(&mut t);
+                        }
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
+                    7 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        let _ = write!(
+                            t,
+                            "motors {} dshot frames {}",
+                            MOTOR_COUNT.load(Ordering::Relaxed),
+                            motors::FRAMES.load(Ordering::Relaxed)
+                        );
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
                     _ if bench_warning => StatusText {
                         severity: severity::WARNING,
                         text: Text50::from_text("BENCH PROFILE: no Remote ID, motors 30%, 60 s"),
@@ -736,6 +798,20 @@ async fn handle_command(
         result::ACCEPTED
     } else if save && armed {
         result::DENIED
+    } else if c.command == CMD_ESC_BEEP {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "checked range"
+        )]
+        let tone = c.param1 as u8;
+        if armed || !(1.0..=5.0).contains(&c.param1) {
+            result::DENIED
+        } else {
+            motors::BEEP_TONE.store(tone, Ordering::Relaxed);
+            motors::BEEP_LEFT.store(motors::BEEP_FRAMES, Ordering::Relaxed);
+            result::ACCEPTED
+        }
     } else if save {
         result::ACCEPTED
     } else {

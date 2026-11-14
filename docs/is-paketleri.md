@@ -75,6 +75,9 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F14a | 48708 B | 1136 B | + parameter table (names and descriptions are in flash), parameter checks |
 | F14b | 50988 B | 1136 B | + mission store and Mission mode |
 | F15b | 101204 B | 10352 B | real firmware: Embassy, USB, platform layer, drivers; control crates at opt-level 3 for speed (the earlier rows measured the core alone at "z") |
+| F15l | 120448 B | 13844 B | + SmartAudio VTX control, UART half-duplex options |
+| F15k | 117616 B | 13412 B | + register-level USART with circular DMA, CRSF device ping/info, RC link telemetry |
+| F15c | 114700 B | 12572 B | + DShot600 output (bitbang), ESC beep command, on-board bench and step timing |
 | F15h | 110920 B | 12136 B | + firmware integrity stamp and boot CRC check |
 | F15g | 110140 B | 12136 B | + parameter protocol and flash storage (RAM incl. 1 KB reset-surviving save buffer) |
 | F15f | 105996 B | 10760 B | + I2C master, DPS310/BMP280 drivers, baro I/O task |
@@ -910,8 +913,30 @@ than the others' estimator-only replay). Order before the first flight:
    stays at 30 % and does not lift off, disarms at 60 s; the regulated
    profile still refuses. Board (2026-11-13): BENCH_PROFILE set and saved,
    after the reset the WARNING STATUSTEXT comes; off again, it stops.
-4. **RC input** - ELRS receiver (CRSF) on USART2 from the board image.
-5. **DShot (F15c)** - props off, bench first.
+4. **RC input - link proven (2026-11-14).** CRSF on USART2 from the board
+   image, 420 kbaud, circular DMA (an interrupt receiver lost bytes: one-byte
+   USART buffer vs ~750 us control steps and the ~27 us DShot mask). The FC
+   pings the receiver; it answers "BFPV Nano 2G4RX", ExpressLRS 4.0.0,
+   every ping, 0 bad frames, without a bound transmitter. Next: channels
+   into the core, arm switch, motor order/direction with props off.
+
+VTX over SmartAudio - done (F15l, 2026-11-14): the GEPRC F405's analog
+VTX is on USART1 (Betaflight `serial UART1 2048`; the board file said
+mavlink2, corrected). One wire, 4800 baud, 2 stop bits, pull-down, DMA
+receive. At boot the firmware lowers the power to the lowest listed level:
+29 dBm (800 mW) -> 14 dBm (25 mW) on the bench, confirmed by the VTX's own
+power LEDs. Betaflight's and INAV's SmartAudio line settings were read
+(reading log). F15m: the power follows `VTX_POWER` (mW, default 25, rounded
+down to a VTX level, as ArduPilot) and `VTX_LOW_DISARM` (lowest while
+disarmed, as Betaflight); live change 14 -> 23 -> 14 dBm verified.
+5. **DShot (F15c) - done on the bench (2026-11-13).** DShot600 on the four
+   motor pins of the board image, CPU-timed GPIO in the control interrupt
+   (~27 us per frame; the encoder's timer + DMA design can replace it).
+   One host-tested decision (`esc_frames`): throttle only while armed,
+   otherwise stop; only beeps on the disarmed command path. With a battery
+   and props off the ESCs recognise the signal and beep on
+   `COMMAND_LONG` 31010 (one command, one beep). Worst step ~750 us, 0
+   overruns. Open before the first arm: motor order and spin direction.
 
 Baro over I2C - done (F15f, 2026-11-13): register-level F4 I2C master
 (400 kHz, bounded waits, reference-manual read endings so the control

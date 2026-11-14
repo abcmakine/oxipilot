@@ -43,6 +43,7 @@ pub mod imu;
 pub mod rc;
 #[cfg(any(test, feature = "mock"))]
 pub mod trace;
+pub mod vtx;
 
 pub use baro::{Baro, BaroCaps};
 pub use error::{BusHandle, DriverError};

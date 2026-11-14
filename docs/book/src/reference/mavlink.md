@@ -43,6 +43,7 @@ applied or refused it.
 | `COMPONENT_ARM_DISARM` (400) | param1 1 arm, 0 disarm (SITL) |
 | `DO_SET_MODE` (176) | param2 = `custom_mode` (SITL) |
 | `NAV_TAKEOFF` (22), `NAV_LAND` (21), `MISSION_START` (300) | SITL |
+| `USER_1` (31010) | param1 1..5: **bench** beep on every ESC (DShot beep command); refused while armed (board) |
 | `PREFLIGHT_STORAGE` (245) | param1 1: save parameters across a reset; refused while armed (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 3: reboot into the USB bootloader (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 99: **bench test** - stall the control loop so the watchdog resets the board (not a MAVLink value; the vehicle cannot arm) |
@@ -52,5 +53,8 @@ applied or refused it.
 Rotates once per second: boot result and reset cause; loop timing
 (last, max, overruns, IMU errors); barometer with the IMU temperature;
 parameter storage outcome; firmware CRC; on-board estimator bench; worst
-step with and without baro. With the bench profile on, every other
+step with and without baro; motor outputs and DShot frames sent; RC link
+counters (bytes, good and bad frames, pings, answers) and the receiver's
+name, version and first four channels; VTX SmartAudio version, frequency
+and power. With the bench profile on, every other
 message is the bench warning (WARNING severity).

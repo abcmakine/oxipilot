@@ -13,10 +13,12 @@
 
 pub mod board;
 pub mod dfu;
+pub mod dshot;
 pub mod gpio;
 pub mod i2c;
 pub mod param_flash;
 pub mod spi;
+pub mod uart;
 pub mod watchdog;
 
 /// Core clock after `embassy_stm32::init` with the PLL at 168 MHz.

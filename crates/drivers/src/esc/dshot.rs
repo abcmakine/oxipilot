@@ -117,9 +117,97 @@ pub fn pulse_widths(f: u16, period_ticks: u16) -> [u16; FRAME_BITS + RESET_SLOTS
     out
 }
 
+/// What may go to the ESCs this step: the single safety decision.
+///
+/// - Armed: each motor command `[0, 1]` becomes throttle `48..=2047`; a
+///   non-finite command is the lowest throttle.
+/// - Disarmed: `0` (motor stop) on every output, or a beep command when
+///   one is requested. Only beeps (1..=5) are accepted here; any other
+///   command is sent as stop. A beep is ignored while armed.
+///
+/// `out` gets one encoded frame per output; outputs without a motor
+/// command get stop.
+pub fn esc_frames(armed: bool, motors: &[f32], beep: Option<Command>, out: &mut [u16]) {
+    let beep = beep.filter(|c| (1..=5).contains(&(*c as u16)));
+    for (i, f) in out.iter_mut().enumerate() {
+        *f = match (armed, beep) {
+            (true, _) => frame(throttle(motors.get(i).copied().unwrap_or(0.0)), false),
+            (false, Some(c)) => command_frame(c),
+            (false, None) => frame(0, false),
+        };
+    }
+}
+
+/// Motor command `[0, 1]` to throttle `48..=2047`.
+fn throttle(m: f32) -> u16 {
+    let m = if m.is_finite() {
+        m.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let span = f32::from(MAX_VALUE - MIN_THROTTLE);
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to [0, span]"
+    )]
+    let v = (m * span) as u16;
+    MIN_THROTTLE + v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn value(f: u16) -> u16 {
+        f >> 5
+    }
+
+    #[test]
+    fn disarmed_never_sends_throttle_whatever_the_commands() {
+        let mut out = [0u16; 4];
+        esc_frames(false, &[1.0, 0.5, f32::NAN, 2.0], None, &mut out);
+        assert!(out.iter().all(|&f| value(f) == 0 && checksum_ok(f)));
+    }
+
+    #[test]
+    fn a_beep_is_sent_only_while_disarmed() {
+        let mut out = [0u16; 4];
+        esc_frames(false, &[0.0; 4], Some(Command::Beep3), &mut out);
+        assert!(out.iter().all(|&f| value(f) == 3));
+        esc_frames(true, &[0.0; 4], Some(Command::Beep3), &mut out);
+        assert!(out.iter().all(|&f| value(f) == MIN_THROTTLE));
+    }
+
+    #[test]
+    fn only_beeps_pass_the_disarmed_command_path() {
+        let mut out = [0u16; 2];
+        esc_frames(
+            false,
+            &[0.0; 2],
+            Some(Command::SpinDirectionReversed),
+            &mut out,
+        );
+        assert!(out.iter().all(|&f| value(f) == 0));
+    }
+
+    #[test]
+    fn armed_commands_map_to_the_throttle_range_and_nan_is_lowest() {
+        let mut out = [0u16; 5];
+        esc_frames(true, &[0.0, 1.0, 0.5, f32::NAN, -1.0], None, &mut out);
+        assert_eq!(value(out[0]), MIN_THROTTLE);
+        assert_eq!(value(out[1]), MAX_VALUE);
+        assert!((1040..=1050).contains(&value(out[2])));
+        assert_eq!(value(out[3]), MIN_THROTTLE);
+        assert_eq!(value(out[4]), MIN_THROTTLE);
+    }
+
+    #[test]
+    fn an_output_without_a_motor_command_idles_when_armed() {
+        let mut out = [0u16; 3];
+        esc_frames(true, &[0.4], None, &mut out);
+        assert_eq!(value(out[2]), MIN_THROTTLE);
+    }
 
     #[test]
     fn frame_matches_a_hand_computed_value() {
