@@ -580,6 +580,7 @@ wire_enum!(RejectReason {
     ThrottleNotLow = 12,
     NotArmed = 13,
     UnexpectedReset = 14,
+    MotorOutputs = 15,
 });
 wire_enum!(ResetCause {
     PowerOn = 0,

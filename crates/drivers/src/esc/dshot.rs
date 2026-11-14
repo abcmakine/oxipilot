@@ -117,23 +117,56 @@ pub fn pulse_widths(f: u16, period_ticks: u16) -> [u16; FRAME_BITS + RESET_SLOTS
     out
 }
 
+/// What a disarmed output may get instead of "stop" (ADR-0015).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Disarmed {
+    /// Motor stop on every output.
+    Stop,
+    /// A beep (tone 1..=5) on every output; any other command is stop.
+    Beep(Command),
+    /// Spin direction: bit `k` set sends "reversed" to output `k`, clear
+    /// sends "normal". Never turns a motor.
+    Direction(u8),
+    /// Motor test: `throttle` (`[0, 1]`) on one output, stop on the others.
+    /// The platform enforces the test's limits (disarmed, time, link).
+    Test {
+        /// The output that spins.
+        output: usize,
+        /// Its throttle.
+        throttle: f32,
+    },
+}
+
 /// What may go to the ESCs this step: the single safety decision.
 ///
-/// - Armed: each motor command `[0, 1]` becomes throttle `48..=2047`; a
-///   non-finite command is the lowest throttle.
-/// - Disarmed: `0` (motor stop) on every output, or a beep command when
-///   one is requested. Only beeps (1..=5) are accepted here; any other
-///   command is sent as stop. A beep is ignored while armed.
+/// - Armed: each output with a motor gets its command `[0, 1]` as throttle
+///   `48..=2047` (a non-finite command is the lowest throttle); an output
+///   without a motor (`None`) gets stop. `disarmed` is ignored.
+/// - Disarmed: stop on every output, except what `disarmed` allows: a beep,
+///   the spin-direction commands, or one output's motor test.
 ///
-/// `out` gets one encoded frame per output; outputs without a motor
-/// command get stop.
-pub fn esc_frames(armed: bool, motors: &[f32], beep: Option<Command>, out: &mut [u16]) {
-    let beep = beep.filter(|c| (1..=5).contains(&(*c as u16)));
+/// `out` gets one encoded frame per output.
+pub fn esc_frames(armed: bool, motors: &[Option<f32>], disarmed: Disarmed, out: &mut [u16]) {
     for (i, f) in out.iter_mut().enumerate() {
-        *f = match (armed, beep) {
-            (true, _) => frame(throttle(motors.get(i).copied().unwrap_or(0.0)), false),
-            (false, Some(c)) => command_frame(c),
-            (false, None) => frame(0, false),
+        *f = if armed {
+            match motors.get(i).copied().flatten() {
+                Some(m) => frame(throttle(m), false),
+                None => frame(0, false),
+            }
+        } else {
+            match disarmed {
+                Disarmed::Beep(c) if (1..=5).contains(&(c as u16)) => command_frame(c),
+                Disarmed::Direction(mask) => command_frame(if i < 8 && mask & (1 << i) != 0 {
+                    Command::SpinDirectionReversed
+                } else {
+                    Command::SpinDirectionNormal
+                }),
+                Disarmed::Test {
+                    output,
+                    throttle: t,
+                } if output == i => frame(throttle(t), false),
+                _ => frame(0, false),
+            }
         };
     }
 }
@@ -166,35 +199,91 @@ mod tests {
     #[test]
     fn disarmed_never_sends_throttle_whatever_the_commands() {
         let mut out = [0u16; 4];
-        esc_frames(false, &[1.0, 0.5, f32::NAN, 2.0], None, &mut out);
+        esc_frames(
+            false,
+            &[Some(1.0), Some(0.5), Some(f32::NAN), Some(2.0)],
+            Disarmed::Stop,
+            &mut out,
+        );
         assert!(out.iter().all(|&f| value(f) == 0 && checksum_ok(f)));
     }
 
     #[test]
     fn a_beep_is_sent_only_while_disarmed() {
         let mut out = [0u16; 4];
-        esc_frames(false, &[0.0; 4], Some(Command::Beep3), &mut out);
+        esc_frames(
+            false,
+            &[Some(0.0); 4],
+            Disarmed::Beep(Command::Beep3),
+            &mut out,
+        );
         assert!(out.iter().all(|&f| value(f) == 3));
-        esc_frames(true, &[0.0; 4], Some(Command::Beep3), &mut out);
+        esc_frames(
+            true,
+            &[Some(0.0); 4],
+            Disarmed::Beep(Command::Beep3),
+            &mut out,
+        );
         assert!(out.iter().all(|&f| value(f) == MIN_THROTTLE));
     }
 
     #[test]
-    fn only_beeps_pass_the_disarmed_command_path() {
+    fn the_disarmed_path_passes_beeps_but_no_other_command_as_a_beep() {
         let mut out = [0u16; 2];
         esc_frames(
             false,
-            &[0.0; 2],
-            Some(Command::SpinDirectionReversed),
+            &[Some(0.0); 2],
+            Disarmed::Beep(Command::SpinDirectionReversed),
             &mut out,
         );
         assert!(out.iter().all(|&f| value(f) == 0));
     }
 
     #[test]
+    fn direction_commands_follow_the_mask_and_only_while_disarmed() {
+        let mut out = [0u16; 4];
+        esc_frames(
+            false,
+            &[Some(0.0); 4],
+            Disarmed::Direction(0b0101),
+            &mut out,
+        );
+        let v: [u16; 4] = core::array::from_fn(|i| value(out[i]));
+        assert_eq!(v, [21, 20, 21, 20]);
+        assert!(
+            out.iter().all(|&f| f & 0x10 != 0),
+            "commands ask for telemetry"
+        );
+        esc_frames(true, &[Some(0.0); 4], Disarmed::Direction(0b0101), &mut out);
+        assert!(out.iter().all(|&f| value(f) == MIN_THROTTLE));
+    }
+
+    #[test]
+    fn a_motor_test_spins_one_output_and_stops_the_others() {
+        let mut out = [0u16; 4];
+        let test = Disarmed::Test {
+            output: 2,
+            throttle: 0.5,
+        };
+        esc_frames(false, &[Some(0.0); 4], test, &mut out);
+        assert_eq!(value(out[0]), 0);
+        assert_eq!(value(out[1]), 0);
+        assert!((1040..=1050).contains(&value(out[2])));
+        assert_eq!(value(out[3]), 0);
+        // A non-finite test throttle is the lowest throttle, never more.
+        let nan = Disarmed::Test {
+            output: 0,
+            throttle: f32::NAN,
+        };
+        esc_frames(false, &[Some(0.0); 4], nan, &mut out);
+        assert_eq!(value(out[0]), MIN_THROTTLE);
+    }
+
+    #[test]
     fn armed_commands_map_to_the_throttle_range_and_nan_is_lowest() {
         let mut out = [0u16; 5];
-        esc_frames(true, &[0.0, 1.0, 0.5, f32::NAN, -1.0], None, &mut out);
+        let m = [Some(0.0), Some(1.0), Some(0.5), Some(f32::NAN), Some(-1.0)];
+        esc_frames(true, &m, Disarmed::Stop, &mut out);
         assert_eq!(value(out[0]), MIN_THROTTLE);
         assert_eq!(value(out[1]), MAX_VALUE);
         assert!((1040..=1050).contains(&value(out[2])));
@@ -203,10 +292,12 @@ mod tests {
     }
 
     #[test]
-    fn an_output_without_a_motor_command_idles_when_armed() {
+    fn an_output_without_a_motor_is_stopped_even_when_armed() {
         let mut out = [0u16; 3];
-        esc_frames(true, &[0.4], None, &mut out);
-        assert_eq!(value(out[2]), MIN_THROTTLE);
+        esc_frames(true, &[Some(0.4), None], Disarmed::Stop, &mut out);
+        assert!(value(out[0]) > MIN_THROTTLE);
+        assert_eq!(value(out[1]), 0);
+        assert_eq!(value(out[2]), 0);
     }
 
     #[test]

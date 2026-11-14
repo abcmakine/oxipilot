@@ -618,3 +618,148 @@ fn failsafe_without_a_height_estimate_levels_and_keeps_the_motors_running() {
     assert_eq!(o.control_mode, ControlMode::AttitudeControl);
     assert!(o.actuators.active_motors().iter().all(|m| *m > 0.3));
 }
+
+/// An RC frame with eight channels: sticks centred, throttle, arm switch
+/// (channel 5) and mode switch (channel 6).
+fn rc8(throttle_us: u16, arm_us: u16, mode_us: u16) -> RcInput {
+    let mut r = RcInput::default();
+    r.channels[..6].copy_from_slice(&[1500, 1500, throttle_us, 1500, arm_us, mode_us]);
+    r.channel_count = 8;
+    r
+}
+
+/// A SITL autopilot with a converged estimate, stepped with `r` from `k`.
+fn rc_step(a: &mut Autopilot, k: u64, r: RcInput) -> Outputs {
+    let ts = t(k * 1000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            rc: Some(r),
+            ..Inputs::empty()
+        },
+    )
+}
+
+#[test]
+fn the_arm_switch_arms_on_a_rising_edge_and_must_be_cycled_when_high_at_start() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    // Switch already high at the first frame: no arming.
+    let _ = rc_step(&mut a, 500, rc8(1000, 2000, 1000));
+    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    // Cycled: low, then high arms.
+    let _ = rc_step(&mut a, 502, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 503, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // Low again on the ground disarms.
+    let _ = rc_step(&mut a, 504, rc8(1000, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    // Between the thresholds nothing changes.
+    let _ = rc_step(&mut a, 505, rc8(1000, 1500, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn the_arm_switch_refuses_with_throttle_up_and_does_not_retry_until_cycled() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1600, 1000, 1000));
+    let o = rc_step(&mut a, 501, rc8(1600, 2000, 1000));
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::ThrottleNotLow
+        }));
+    // Throttle down with the switch still high: still disarmed.
+    let _ = rc_step(&mut a, 502, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn a_bumped_arm_switch_does_not_cut_the_motors_in_flight() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    a.landed = false;
+    // Switch low with the throttle up in the air: keeps flying.
+    let _ = rc_step(&mut a, 502, rc8(1600, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // Throttle to the bottom: now it disarms.
+    let _ = rc_step(&mut a, 503, rc8(1000, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn the_mode_switch_selects_the_mode_of_its_position_after_arming() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    // Middle position (AltHold by default) while disarmed: nothing yet.
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1500));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    // Arming applies the switch position.
+    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1500));
+    let _ = rc_step(&mut a, 502, rc8(1000, 2000, 1500));
+    assert_eq!(a.mode(), FlightMode::AltHold);
+    // Low position: Stabilize.
+    let _ = rc_step(&mut a, 503, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // A ground station mode stays until the switch moves.
+    a.mode = FlightMode::AltHold;
+    let _ = rc_step(&mut a, 504, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::AltHold);
+    // A mode that cannot start (Mission without a mission) is refused
+    // and the old mode stays.
+    a.params
+        .set(
+            &core_types::ParamId::from_name("RC_MODE6"),
+            core_types::ParamValue::I32(5),
+            false,
+        )
+        .unwrap();
+    let o = rc_step(&mut a, 505, rc8(1000, 2000, 2000));
+    assert_eq!(a.mode(), FlightMode::AltHold);
+    assert!(events(&o).any(|e| matches!(e, Event::CommandRejected { .. })));
+}
+
+#[test]
+fn arming_is_refused_when_a_motor_position_has_no_output() {
+    let mut a = Autopilot::new(Config::sitl());
+    a.params
+        .set(
+            &core_types::ParamId::from_name("OUT3_FUNC"),
+            core_types::ParamValue::I32(0),
+            false,
+        )
+        .unwrap();
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let o = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::MotorOutputs
+        }));
+}
+
+#[test]
+fn the_sticks_follow_the_channel_map() {
+    let mut a = Autopilot::new(Config::sitl());
+    for (name, ch) in [("RC_MAP_THR", 1), ("RC_MAP_ROLL", 3)] {
+        a.params
+            .set(
+                &core_types::ParamId::from_name(name),
+                core_types::ParamValue::I32(ch),
+                false,
+            )
+            .unwrap();
+    }
+    a.rc = Some(rc8(1000, 1000, 1000));
+    // TAER-like: throttle on channel 1 (1500), roll on channel 3 (1000).
+    assert_eq!(a.stick(RC_THROTTLE), Some(0.0));
+    assert_eq!(a.stick(RC_ROLL), Some(-1.0));
+}

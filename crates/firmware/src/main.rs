@@ -19,6 +19,7 @@
 mod bench;
 mod log;
 mod motors;
+mod notices;
 mod params;
 mod ports;
 mod rc;
@@ -107,6 +108,8 @@ struct Ctrl {
     wdg: Iwdg,
     /// `BARO.published()` already handed to the core.
     baro_seen: u64,
+    /// `rc::FRAME.published()` already handed to the core.
+    rc_seen: u64,
     /// ESC outputs (DShot) from the board image; see `motors.rs` for the
     /// safety rules.
     motors: Option<motors::Motors>,
@@ -166,6 +169,10 @@ static MOTOR_COUNT: AtomicU8 = AtomicU8::new(0);
 /// `MAV_CMD_USER_1`: bench beep on every ESC, param1 = tone 1..=5; refused
 /// while armed (Oxipilot use, not a standard MAVLink meaning).
 const CMD_ESC_BEEP: u16 = 31_010;
+/// `MAV_CMD_DO_MOTOR_TEST` (ADR-0015): param1 output (1-based, board
+/// order), param2 throttle type (0 = percent only), param3 percent, param4
+/// timeout s (at most 3); a throttle of 0 stops the test.
+const CMD_MOTOR_TEST: u16 = 209;
 /// Bench profile chosen at this boot (parameter `BENCH_PROFILE`).
 static BENCH: AtomicBool = AtomicBool::new(false);
 
@@ -440,9 +447,20 @@ fn TIM6_DAC() {
             u.t = t;
         }
         had_baro = baro.is_some();
+        let n = rc::FRAME.published();
+        let rc_in = if n == c.rc_seen {
+            None
+        } else {
+            c.rc_seen = n;
+            rc::FRAME.latest().map(|mut r| {
+                r.t = t;
+                r
+            })
+        };
         let inputs = Inputs {
             imu,
             baro: baro.as_slice(),
+            rc: rc_in,
             params: &ups[..k],
             ..Inputs::empty()
         };
@@ -453,8 +471,17 @@ fn TIM6_DAC() {
             cortex_m::peripheral::DWT::cycle_count().wrapping_sub(c0) / 168,
             Ordering::Relaxed,
         );
-        if let Some(m) = &c.motors {
-            m.update(&o);
+        notices::scan(&o);
+        if let Some(m) = c.motors.as_mut() {
+            let thr =
+                usize::try_from(c.ap.params().i32(core_autopilot::params::RC_MAP_FIRST + 2) - 1)
+                    .unwrap_or(2);
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "wraps after 49 days, test ends first"
+            )]
+            let now_ms = (now_us / 1000) as u32;
+            m.update(&o, now_ms, rc::channel_up(thr));
         }
         OUTPUTS.publish(o);
         c.since_table = c.since_table.saturating_add(1);
@@ -527,7 +554,10 @@ async fn main(_thread: Spawner) {
         .ok()
         .map(|b| ports::assign(b, &table))
         .unwrap_or_default();
-    let motors = image.as_ref().ok().and_then(motors::Motors::from_image);
+    let motors = image
+        .as_ref()
+        .ok()
+        .and_then(|b| motors::Motors::from_image(b, &table));
     MOTOR_COUNT.store(
         motors
             .as_ref()
@@ -564,6 +594,7 @@ async fn main(_thread: Spawner) {
         wdg: Iwdg::start(),
         motors,
         baro_seen: 0,
+        rc_seen: 0,
         param_rx: params::CHANGES.subscribe(),
         since_table: 250,
     };
@@ -695,7 +726,11 @@ async fn mavlink_link(
                 let rc = rc::channels_message();
                 add(3, &|b, s| encode(&rc, s, VEHICLE, b), &mut seq);
             }
-            if tick.is_multiple_of(25) {
+            if let Some(st) = notices::take() {
+                // An arm refusal or a mode change at once, not in the 1 Hz
+                // rotation; the rotation slot this tick is skipped.
+                add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+            } else if tick.is_multiple_of(25) {
                 let hb = heartbeat();
                 add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
                 // Rotate the boot status, the loop timing and the baro.
@@ -805,6 +840,7 @@ async fn mavlink_link(
                 }
             }
             if broken {
+                motors::stop_test();
                 break;
             }
             // Incoming: poll briefly so the 25 Hz pace holds.
@@ -872,6 +908,41 @@ async fn send_param(
     let _ = write(class, &b[..n]).await;
 }
 
+/// Starts, renews or stops a motor test; the limits that hold while it
+/// runs are enforced in `motors.rs`.
+fn motor_test(c: &CommandLong, armed: bool) -> u8 {
+    let now = u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX);
+    let count = f32::from(MOTOR_COUNT.load(Ordering::Relaxed));
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    let ok = !armed
+        && now >= motors::TEST_NOT_BEFORE_MS
+        && c.param2 == 0.0
+        && c.param1 >= 1.0
+        && c.param1 <= count
+        && (0.0..=100.0).contains(&c.param3)
+        && c.param4 > 0.0;
+    if !ok {
+        motors::stop_test();
+        return result::DENIED;
+    }
+    if c.param3 == 0.0 {
+        motors::stop_test();
+        return result::ACCEPTED;
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "checked ranges"
+    )]
+    {
+        let ms = ((c.param4 * 1000.0) as u32).min(motors::TEST_MAX_MS);
+        motors::TEST_PERMILLE.store((c.param3 * 10.0) as u16, Ordering::Relaxed);
+        motors::TEST_UNTIL_MS.store(now.saturating_add(ms), Ordering::Relaxed);
+        motors::TEST_OUTPUT.store(c.param1 as u8, Ordering::Relaxed);
+    }
+    result::ACCEPTED
+}
+
 async fn handle_command(
     c: &CommandLong,
     class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
@@ -895,6 +966,8 @@ async fn handle_command(
         result::ACCEPTED
     } else if save && armed {
         result::DENIED
+    } else if c.command == CMD_MOTOR_TEST {
+        motor_test(c, armed)
     } else if c.command == CMD_ESC_BEEP {
         #[allow(
             clippy::cast_possible_truncation,

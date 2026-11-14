@@ -1064,6 +1064,21 @@ flight starts from the model and learns within about a second); frames
 that are not geometrically similar and other motor time constants are
 not covered by the simulator runs.
 
+Motor outputs, motor test, RC arm and modes (ADR-0015, 2026-11-14):
+`OUT1_FUNC`..`OUT8_FUNC` (motor position per output, default Betaflight
+numbering; arming refused unless each position has one output),
+`MOT_REV` (DShot direction commands every 2 s while disarmed),
+`MAV_CMD_DO_MOTOR_TEST` with the owner's limits (no throttle cap; one
+output, disarmed, 3 s, stops on link loss, arming, throttle up; OxiDeck
+asks for a "propellers removed" switch). RC frames now reach the core:
+`RC_MAP_*`, arm switch `RC_ARM_CH`, mode switch `RC_MODE_CH` +
+`RC_MODE1..6`. Arm refusals and mode changes are STATUSTEXT. 44 core
+parameters. Not yet tested with a battery on the board. Next for other
+frames: one firmware, the vehicle type chosen by a parameter (as INAV,
+not ArduPilot's separate binaries; ADR-0007/0008 already plan for it):
+frame tables (quad +, hexa, octo) for `OUTn_FUNC`, then plane and rover
+output roles.
+
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
 worst-case step (~2x typical, likely the 100 ms pseudo updates). Design

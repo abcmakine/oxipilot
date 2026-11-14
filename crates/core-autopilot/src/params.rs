@@ -5,11 +5,11 @@
 //! parameters at the end. Names are Oxipilot's own; where a PX4 parameter
 //! has the same cause and effect it is named in the description.
 
-use core_types::{Duration, ParamValue};
+use core_types::{Duration, FlightMode, ParamValue};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 23;
+pub const COUNT: usize = 44;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -51,6 +51,22 @@ pub const VTX_POWER: usize = 14;
 pub const VTX_LOW_DISARM: usize = 15;
 /// Receiver protocol on the port with the RC role (ADR-0014).
 pub const RC_PROTO: usize = 22;
+/// `OUT1_FUNC`: the first of [`OUTPUTS`] per-output roles (ADR-0015).
+pub const OUT_FUNC_FIRST: usize = 23;
+/// Outputs a role can be given to.
+pub const OUTPUTS: usize = 8;
+/// Spin direction reversed, a bit per output (platform, ADR-0015).
+pub const MOT_REV: usize = 31;
+/// `RC_MAP_ROLL`, then pitch, throttle, yaw: 1-based receiver channels.
+pub const RC_MAP_FIRST: usize = 32;
+/// Arm switch channel, 1-based (0: none).
+pub const RC_ARM_CH: usize = 36;
+/// Mode switch channel, 1-based (0: none).
+pub const RC_MODE_CH: usize = 37;
+/// `RC_MODE1`: the first of [`MODE_POSITIONS`] modes of the mode switch.
+pub const RC_MODE_FIRST: usize = 38;
+/// Positions of the mode switch.
+pub const MODE_POSITIONS: usize = 6;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -284,7 +300,252 @@ pub static DEFS: [ParamDef; COUNT] = [
         unit: "",
         doc: "Receiver protocol on the RC port, from the next boot: 0 board default, 1 CRSF / ExpressLRS, 2 SBUS",
     },
+    ParamDef {
+        name: "OUT1_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 8.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Output M1 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+    },
+    ParamDef {
+        name: "OUT2_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 8.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Output M2 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+    },
+    ParamDef {
+        name: "OUT3_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 8.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Output M3 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+    },
+    ParamDef {
+        name: "OUT4_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 8.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Output M4 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+    },
+    ParamDef {
+        name: "OUT5_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 8.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Output M5 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+    },
+    ParamDef {
+        name: "OUT6_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 8.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Output M6 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+    },
+    ParamDef {
+        name: "OUT7_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 8.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Output M7 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+    },
+    ParamDef {
+        name: "OUT8_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 8.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Output M8 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+    },
+    ParamDef {
+        name: "MOT_REV",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 255.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Motor spin reversed, a bit per output (bit 0 = M1); sent to the ESCs as DShot commands while disarmed",
+    },
+    ParamDef {
+        name: "RC_MAP_ROLL",
+        default: ParamValue::I32(1),
+        min: 1.0,
+        max: 16.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Receiver channel of the roll stick",
+    },
+    ParamDef {
+        name: "RC_MAP_PITCH",
+        default: ParamValue::I32(2),
+        min: 1.0,
+        max: 16.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Receiver channel of the pitch stick",
+    },
+    ParamDef {
+        name: "RC_MAP_THR",
+        default: ParamValue::I32(3),
+        min: 1.0,
+        max: 16.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Receiver channel of the throttle stick",
+    },
+    ParamDef {
+        name: "RC_MAP_YAW",
+        default: ParamValue::I32(4),
+        min: 1.0,
+        max: 16.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Receiver channel of the yaw stick",
+    },
+    ParamDef {
+        name: "RC_ARM_CH",
+        default: ParamValue::I32(5),
+        min: 0.0,
+        max: 16.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Arm switch channel (0: none): arms on low-to-high with throttle low, disarms when low on the ground or at low throttle",
+    },
+    ParamDef {
+        name: "RC_MODE_CH",
+        default: ParamValue::I32(6),
+        min: 0.0,
+        max: 16.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "Mode switch channel (0: none); six positions, RC_MODE1..6",
+    },
+    ParamDef {
+        name: "RC_MODE1",
+        default: ParamValue::I32(2),
+        min: 2.0,
+        max: 6.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "Flight mode at mode switch position 1: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+    },
+    ParamDef {
+        name: "RC_MODE2",
+        default: ParamValue::I32(2),
+        min: 2.0,
+        max: 6.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "Flight mode at mode switch position 2: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+    },
+    ParamDef {
+        name: "RC_MODE3",
+        default: ParamValue::I32(3),
+        min: 2.0,
+        max: 6.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "Flight mode at mode switch position 3: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+    },
+    ParamDef {
+        name: "RC_MODE4",
+        default: ParamValue::I32(3),
+        min: 2.0,
+        max: 6.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "Flight mode at mode switch position 4: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+    },
+    ParamDef {
+        name: "RC_MODE5",
+        default: ParamValue::I32(4),
+        min: 2.0,
+        max: 6.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "Flight mode at mode switch position 5: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+    },
+    ParamDef {
+        name: "RC_MODE6",
+        default: ParamValue::I32(4),
+        min: 2.0,
+        max: 6.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "Flight mode at mode switch position 6: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+    },
 ];
+
+/// `OUTn_FUNC = -1`: the quad-X numbering most boards are printed and wired
+/// for (Betaflight's: M1 rear right, M2 front right, M3 rear left, M4 front
+/// left), as core positions (1 front right, 2 rear left, 3 front left,
+/// 4 rear right).
+const DEFAULT_OUT: [i32; OUTPUTS] = [4, 1, 2, 3, 0, 0, 0, 0];
+
+/// Motors of the frame (quad X today; ADR-0015 leaves room for more).
+pub const FRAME_MOTORS: usize = 4;
+
+/// The core motor index (0-based) each output drives, `None` for none or
+/// for a position the frame does not have.
+#[must_use]
+pub fn motor_outputs(p: &Params) -> [Option<usize>; OUTPUTS] {
+    let mut out = [None; OUTPUTS];
+    for (k, slot) in out.iter_mut().enumerate() {
+        let v = match p.i32(OUT_FUNC_FIRST + k) {
+            -1 => DEFAULT_OUT[k],
+            v => v,
+        };
+        *slot = usize::try_from(v - 1).ok().filter(|&m| m < FRAME_MOTORS);
+    }
+    out
+}
+
+/// Every motor position of the frame is driven by exactly one output, and
+/// no output names a position the frame does not have.
+#[must_use]
+pub fn motor_outputs_valid(p: &Params) -> bool {
+    let mut seen = [0u8; FRAME_MOTORS];
+    for (k, default) in DEFAULT_OUT.iter().enumerate() {
+        let v = match p.i32(OUT_FUNC_FIRST + k) {
+            -1 => *default,
+            v => v,
+        };
+        match usize::try_from(v - 1) {
+            Ok(m) if m < FRAME_MOTORS => seen[m] += 1,
+            Ok(_) => return false,
+            Err(_) => {}
+        }
+    }
+    seen.iter().all(|&n| n == 1)
+}
+
+/// The flight mode of an `RC_MODEn` value (the heartbeat's mode numbers).
+#[must_use]
+pub const fn mode_from_code(c: i32) -> Option<FlightMode> {
+    match c {
+        2 => Some(FlightMode::Stabilize),
+        3 => Some(FlightMode::AltHold),
+        4 => Some(FlightMode::PositionHold),
+        5 => Some(FlightMode::Mission),
+        6 => Some(FlightMode::ReturnToLaunch),
+        _ => None,
+    }
+}
 
 /// A parameter in seconds as a [`Duration`].
 #[must_use]
@@ -326,6 +587,39 @@ mod tests {
                 d.name
             );
         }
+    }
+
+    #[test]
+    fn the_default_outputs_give_each_motor_position_one_output() {
+        let p = Params::new(&DEFS);
+        assert!(motor_outputs_valid(&p));
+        // M1 rear right, M2 front right, M3 rear left, M4 front left.
+        assert_eq!(
+            motor_outputs(&p),
+            [Some(3), Some(0), Some(1), Some(2), None, None, None, None]
+        );
+    }
+
+    #[test]
+    fn a_motor_position_without_an_output_or_with_two_is_not_valid() {
+        let mut p = Params::new(&DEFS);
+        let set = |p: &mut Params, name: &str, v: i32| {
+            p.set(
+                &core_types::ParamId::from_name(name),
+                ParamValue::I32(v),
+                false,
+            )
+            .unwrap();
+        };
+        set(&mut p, "OUT1_FUNC", 1);
+        assert!(
+            !motor_outputs_valid(&p),
+            "front right twice, rear right none"
+        );
+        set(&mut p, "OUT2_FUNC", 4);
+        assert!(motor_outputs_valid(&p), "swapped is fine");
+        set(&mut p, "OUT3_FUNC", 0);
+        assert!(!motor_outputs_valid(&p), "rear left has no output");
     }
 
     #[test]

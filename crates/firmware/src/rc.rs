@@ -32,6 +32,8 @@ static CH: [AtomicU16; 16] = [const { AtomicU16::new(0) }; 16];
 static LQ: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(255);
 /// When the last channel frame arrived, ms since boot (0: never).
 static LAST_MS: AtomicU32 = AtomicU32::new(0);
+/// Every decoded frame, for the control loop (the core takes RC from here).
+pub static FRAME: Topic<core_types::RcInput, 1> = Topic::new();
 /// USART instance in use (0: none found).
 pub static INSTANCE: AtomicUsize = AtomicUsize::new(0);
 
@@ -51,6 +53,7 @@ pub async fn task(uart: Uart, mut rx: DmaRx) -> ! {
     loop {
         while let Some(b) = rx.pop() {
             if let Some(rc) = parser.push(b, core_types::Timestamp::ZERO) {
+                FRAME.publish(rc);
                 for (slot, &us) in CH.iter().zip(rc.channels.iter()) {
                     slot.store(us, Ordering::Relaxed);
                 }
@@ -79,6 +82,15 @@ pub async fn task(uart: Uart, mut rx: DmaRx) -> ! {
         tick = tick.wrapping_add(1);
         embassy_time::Timer::after_millis(1).await;
     }
+}
+
+/// Whether a live receiver reports channel `ch` (0-based) above 1100 us:
+/// the motor test stops while the throttle stick is up.
+pub fn channel_up(ch: usize) -> bool {
+    let now = u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX);
+    let last = LAST_MS.load(Ordering::Relaxed);
+    let live = last != 0 && now.saturating_sub(last) <= 500;
+    live && CH.get(ch).is_some_and(|c| c.load(Ordering::Relaxed) > 1100)
 }
 
 /// `rc usart2 rx B ok G bad X ping P info I`.

@@ -34,3 +34,24 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `SER5_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART5 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
 | `SER6_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART6 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
 | `RC_PROTO` | int32 | 0 | 0 .. 2 | - | yes | Receiver protocol on the RC port, from the next boot: 0 board default, 1 CRSF / ExpressLRS, 2 SBUS |
+| `OUT1_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M1 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT2_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M2 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT3_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M3 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT4_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M4 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT5_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M5 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT6_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M6 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT7_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M7 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT8_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M8 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `MOT_REV` | int32 | 0 | 0 .. 255 | - | yes | Motor spin reversed, a bit per output (bit 0 = M1); sent to the ESCs as DShot commands while disarmed |
+| `RC_MAP_ROLL` | int32 | 1 | 1 .. 16 | - | yes | Receiver channel of the roll stick |
+| `RC_MAP_PITCH` | int32 | 2 | 1 .. 16 | - | yes | Receiver channel of the pitch stick |
+| `RC_MAP_THR` | int32 | 3 | 1 .. 16 | - | yes | Receiver channel of the throttle stick |
+| `RC_MAP_YAW` | int32 | 4 | 1 .. 16 | - | yes | Receiver channel of the yaw stick |
+| `RC_ARM_CH` | int32 | 5 | 0 .. 16 | - | yes | Arm switch channel (0: none): arms on low-to-high with throttle low, disarms when low on the ground or at low throttle |
+| `RC_MODE_CH` | int32 | 6 | 0 .. 16 | - | no | Mode switch channel (0: none); six positions, RC_MODE1..6 |
+| `RC_MODE1` | int32 | 2 | 2 .. 6 | - | no | Flight mode at mode switch position 1: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
+| `RC_MODE2` | int32 | 2 | 2 .. 6 | - | no | Flight mode at mode switch position 2: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
+| `RC_MODE3` | int32 | 3 | 2 .. 6 | - | no | Flight mode at mode switch position 3: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
+| `RC_MODE4` | int32 | 3 | 2 .. 6 | - | no | Flight mode at mode switch position 4: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
+| `RC_MODE5` | int32 | 4 | 2 .. 6 | - | no | Flight mode at mode switch position 5: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
+| `RC_MODE6` | int32 | 4 | 2 .. 6 | - | no | Flight mode at mode switch position 6: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |

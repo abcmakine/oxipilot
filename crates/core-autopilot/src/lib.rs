@@ -234,6 +234,10 @@ pub struct Autopilot {
     landing_since: Option<Timestamp>,
     /// Thrust scale during a suspected touchdown, 1 (normal) to 0.
     touchdown: f32,
+    /// Arm switch state (`None` until the first reading).
+    arm_sw: Option<bool>,
+    /// Mode switch position acted on (`None`: act on the next reading).
+    mode_pos: Option<usize>,
     /// Real thrust per commanded thrust, learned in flight: the vehicle's
     /// thrust-to-weight ratio over the model's. 1 until first airborne.
     thrust_gain: f32,
@@ -304,6 +308,8 @@ impl Autopilot {
             fs_hold: false,
             landing_since: None,
             touchdown: 1.0,
+            arm_sw: None,
+            mode_pos: None,
             thrust_gain: 1.0,
             accel_z_mps2: f32::NAN,
             idle_since: None,
@@ -455,6 +461,9 @@ impl Autopilot {
             self.upload_mission(t, items, &mut out.events);
         }
         self.handle_commands(t, input, false, &mut out.events);
+        if input.rc.is_some() {
+            self.rc_switches(t, &mut out.events);
+        }
 
         // 6. Failsafe geçişleri.
         self.supervise(t, &mut out.events);
@@ -1147,9 +1156,77 @@ impl Autopilot {
         }
     }
 
-    /// RC çubuğu `[-1, 1]`. Kanal yoksa `None`.
-    fn stick(&self, ch: usize) -> Option<f32> {
-        self.rc.and_then(|r| r.normalized(ch))
+    /// An RC stick `[-1, 1]`; `axis` is `RC_ROLL` .. `RC_YAW`, the
+    /// receiver channel comes from `RC_MAP_*`. `None` without the channel.
+    fn stick(&self, axis: usize) -> Option<f32> {
+        let ch = self.params.i32(params::RC_MAP_FIRST + axis) - 1;
+        self.rc
+            .and_then(|r| r.normalized(usize::try_from(ch).ok()?))
+    }
+
+    /// A raw receiver channel, 1-based as in the parameters; `None` for 0,
+    /// a missing channel, or a lost link.
+    fn rc_channel_us(&self, ch: i32) -> Option<u16> {
+        let rc = self.rc?;
+        if rc.link.failsafe {
+            return None;
+        }
+        rc.raw(usize::try_from(ch - 1).ok()?)
+    }
+
+    /// The arm and mode switches (ADR-0015), on every fresh RC frame. They
+    /// act through `handle_command`, so a switch gets exactly the checks a
+    /// ground station command gets.
+    fn rc_switches(&mut self, t: Timestamp, events: &mut EventQueue) {
+        let cmd = |command| StampedCommand {
+            t,
+            source: CommandSource::Rc,
+            command,
+        };
+        // Arm switch: high above 1700 us, low below 1300 us, unchanged in
+        // between (no chatter at the edge).
+        if let Some(us) = self.rc_channel_us(self.params.i32(params::RC_ARM_CH)) {
+            let high = match us {
+                0..1300 => false,
+                1700.. => true,
+                _ => self.arm_sw.unwrap_or(false),
+            };
+            // The first reading sets the state without an edge: a switch
+            // already high at boot must be cycled.
+            let rising = self.arm_sw == Some(false) && high;
+            self.arm_sw = Some(high);
+            if rising && self.mode == FlightMode::Disarmed {
+                self.handle_command(t, &cmd(Command::Arm), events);
+                // A refused arm keeps the switch high: cycle it to retry.
+            } else if !high && self.mode.allows_armed() {
+                // A bumped switch does not cut the motors in flight: low
+                // disarms on the ground or with the throttle at the bottom.
+                let throttle_low = self
+                    .stick(RC_THROTTLE)
+                    .is_some_and(|v| 0.5 * (v + 1.0) < THROTTLE_IDLE_MAX);
+                if self.landed || throttle_low {
+                    self.handle_command(t, &cmd(Command::Disarm), events);
+                }
+            }
+        }
+        // Mode switch: acts on a change of position, and once after arming.
+        if !self.mode.allows_armed() || self.mode == FlightMode::SafetyOverride {
+            self.mode_pos = None;
+            return;
+        }
+        let Some(us) = self.rc_channel_us(self.params.i32(params::RC_MODE_CH)) else {
+            return;
+        };
+        let pos = mode_switch_position(us);
+        if self.mode_pos == Some(pos) {
+            return;
+        }
+        self.mode_pos = Some(pos);
+        if let Some(m) = params::mode_from_code(self.params.i32(params::RC_MODE_FIRST + pos))
+            && m != self.mode
+        {
+            self.handle_command(t, &cmd(Command::SetMode(m)), events);
+        }
     }
 
     /// Bu adımdaki parametre değişikliklerini reddeder (parametre tablosu
@@ -1528,6 +1605,8 @@ impl Autopilot {
             Some(RejectReason::AlreadyInState)
         } else if self.config.reset_cause.is_fault() {
             Some(RejectReason::UnexpectedReset)
+        } else if !params::motor_outputs_valid(&self.params) {
+            Some(RejectReason::MotorOutputs)
         } else if !self.attitude_ok(t) {
             Some(RejectReason::EstimatorNotReady)
         } else if !self.fence_step.verdict.allows_arm() {
@@ -1551,6 +1630,21 @@ impl Autopilot {
         let from = self.mode;
         self.mode = to;
         events.push(t, Event::ModeChanged { from, to });
+    }
+}
+
+/// Position 0..=5 of a six-position mode switch. The boundaries are the
+/// midpoints between the pulse widths six-position switches commonly send
+/// (1165, 1295, 1425, 1555, 1685, 1815 us), so a 3-position switch lands
+/// on 0, 3 and 5.
+const fn mode_switch_position(us: u16) -> usize {
+    match us {
+        0..1230 => 0,
+        1230..1360 => 1,
+        1360..1490 => 2,
+        1490..1620 => 3,
+        1620..1750 => 4,
+        _ => 5,
     }
 }
 
