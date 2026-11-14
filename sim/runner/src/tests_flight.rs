@@ -899,3 +899,97 @@ fn konum_yokken_rtl_reddedilir() {
     assert!(red, "RTL konum yokken reddedilmedi");
     assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
 }
+
+/// A simulated vehicle of another mass, size and motor thrust; the core
+/// keeps its reference model. Inertia follows mass and arm squared.
+fn other_vehicle(mass_kg: f32, arm_m: f32, max_thrust_n: f32) -> QuadParams {
+    let r = QuadParams::quad_x_2kg();
+    let k = (mass_kg / r.mass_kg) * (arm_m / r.arm_m) * (arm_m / r.arm_m);
+    QuadParams {
+        mass_kg,
+        arm_m,
+        max_thrust_n,
+        inertia_kgm2: V3::new(0.02 * k, 0.02 * k, 0.04 * k),
+        yaw_moment_per_thrust_m: r.yaw_moment_per_thrust_m * arm_m / r.arm_m,
+        ..r
+    }
+}
+
+/// The core keeps its 2 kg reference model; nobody told it the mass, the
+/// size or the motor thrust of the vehicle. It learns the thrust gain in
+/// flight (as PX4 and ArduPilot learn a hover throttle), so a height mode
+/// works on all of these. Before the gain was learned and before a
+/// touchdown had to survive a thrust ramp, AltHold cut the motors in the
+/// air at thrust-to-weight 3.6 and ran away to 90 m at 6.5.
+#[test]
+fn vehicles_the_model_does_not_describe_fly_and_land_in_althold() {
+    for (name, mass, arm, thrust) in [
+        ("reference", 2.0f32, 0.25f32, 12.0f32),
+        ("weak, thrust-to-weight 1.6", 2.0, 0.25, 8.0),
+        ("strong, thrust-to-weight 4.9", 2.0, 0.25, 24.0),
+        ("5 inch, 0.6 kg, thrust-to-weight 6.1", 0.6, 0.11, 9.0),
+        ("3 inch, 0.25 kg, thrust-to-weight 6.5", 0.25, 0.065, 4.0),
+        ("heavy, 4 kg, thrust-to-weight 2.0", 4.0, 0.35, 20.0),
+    ] {
+        let mut s = Sim::new(SimConfig {
+            duration_s: 0.0,
+            seed: 14,
+            quad: other_vehicle(mass, arm, thrust),
+            ..SimConfig::default()
+        });
+        s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+        kos(&mut s, 5.0, |_| {});
+        s.send_command(Command::Arm);
+        kos(&mut s, 0.5, |_| {});
+        s.send_command(Command::SetMode(FlightMode::AltHold));
+        // Take off from the ground in AltHold: the worst case, nothing
+        // learned yet.
+        s.set_rc(Some([ORTA, ORTA, 1650, ORTA]));
+        let mut n = 0;
+        while s.truth().altitude_m() < 3.0 {
+            let _ = s.step();
+            n += 1;
+            assert!(n < 20_000, "{name}: did not reach 3 m in 20 s");
+        }
+        s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
+        let mut top: f32 = 0.0;
+        kos(&mut s, 4.0, |r| top = top.max(r.truth.altitude_m()));
+        assert!(top < 3.5, "{name}: overshoot to {top:.2} m");
+        let hold = s.truth().altitude_m();
+        assert!(hold > 2.5, "{name}: sank to {hold:.2} m");
+        let mut dev: f32 = 0.0;
+        kos(&mut s, 5.0, |r| {
+            dev = dev.max((r.truth.altitude_m() - hold).abs())
+        });
+        assert!(dev < 0.15, "{name}: height wanders {dev:.3} m");
+        // What was learned is the vehicle's thrust-to-weight over the model's.
+        let truth = (4.0 * thrust / mass) / (4.0 * 12.0 / 2.0);
+        let gain = s.autopilot().thrust_gain();
+        assert!(
+            (gain / truth - 1.0).abs() < 0.1,
+            "{name}: gain {gain:.2}, vehicle {truth:.2}"
+        );
+        // The attitude loop does not mind the size either.
+        s.set_rc(Some([1700, ORTA, ORTA, ORTA]));
+        kos(&mut s, 1.5, |_| {});
+        let roll = roll_deg(s.truth()).abs();
+        assert!((10.0..13.5).contains(&roll), "{name}: roll {roll:.1} deg");
+        s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
+        kos(&mut s, 2.0, |_| {});
+        // Down with the stick: lands, and the touchdown does not teach the
+        // gain anything (the ground, not the motors, carries the vehicle).
+        s.set_rc(Some([ORTA, ORTA, 1100, ORTA]));
+        let mut i = 0;
+        while s.autopilot().mode() != FlightMode::Disarmed {
+            let _ = s.step();
+            i += 1;
+            assert!(i < 20_000, "{name}: did not land and disarm in 20 s");
+        }
+        assert!(s.truth().altitude_m() < 0.05, "{name}: disarmed in the air");
+        let after = s.autopilot().thrust_gain();
+        assert!(
+            (after / gain - 1.0).abs() < 0.1,
+            "{name}: touchdown moved the gain {gain:.2} -> {after:.2}"
+        );
+    }
+}

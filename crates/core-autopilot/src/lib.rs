@@ -86,6 +86,19 @@ const THROTTLE_IDLE_MAX: f32 = 0.05;
 const IDLE_CMD: f32 = 0.08;
 /// İniş sayılmak için "iniş isteniyor ama dikey hız ~0" koşulunun süresi.
 const LANDING_CONFIRM: Duration = Duration::from_millis(300);
+/// After the confirm time the thrust is ramped to zero over this long
+/// before the vehicle counts as landed (see `update_landed`).
+const TOUCHDOWN_RAMP_S: f32 = 0.7;
+/// The thrust comes back this fast when the vehicle turns out to be flying.
+const TOUCHDOWN_RECOVER_S: f32 = 0.15;
+/// Time constant of the thrust gain estimate, s.
+const THRUST_GAIN_TC_S: f32 = 1.0;
+/// Bounds of the thrust gain (real thrust-to-weight over the model's).
+const THRUST_GAIN_MIN: f32 = 0.3;
+const THRUST_GAIN_MAX: f32 = 5.0;
+/// The gain is learned only above this fraction of the model's hover
+/// thrust: below it the ratio is noise over a small number.
+const THRUST_GAIN_MIN_HOVER_FRACTION: f32 = 0.1;
 /// Bench profile: motor command cap (`[0, 1]`). Enough to spin props-off
 /// motors and check direction and ESC response, not to lift a vehicle.
 pub const BENCH_MOTOR_MAX: f32 = 0.3;
@@ -219,6 +232,13 @@ pub struct Autopilot {
     fs_hold: bool,
     /// "İniş isteniyor, dikey hız ~0" koşulunun başladığı an.
     landing_since: Option<Timestamp>,
+    /// Thrust scale during a suspected touchdown, 1 (normal) to 0.
+    touchdown: f32,
+    /// Real thrust per commanded thrust, learned in flight: the vehicle's
+    /// thrust-to-weight ratio over the model's. 1 until first airborne.
+    thrust_gain: f32,
+    /// Latest specific force along body z (down), m/s^2.
+    accel_z_mps2: f32,
     /// Yerde ve düşük itkide kalınan sürenin başladığı an (otomatik disarm).
     idle_since: Option<Timestamp>,
     /// When the vehicle was armed (bench profile time limit).
@@ -283,6 +303,9 @@ impl Autopilot {
             fs_prior: FlightMode::Disarmed,
             fs_hold: false,
             landing_since: None,
+            touchdown: 1.0,
+            thrust_gain: 1.0,
+            accel_z_mps2: f32::NAN,
             idle_since: None,
             armed_at: None,
             alt_sp: 0.0,
@@ -311,6 +334,14 @@ impl Autopilot {
     #[must_use]
     pub const fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Real thrust per commanded thrust, learned in flight (1 until the
+    /// vehicle has been airborne): its thrust-to-weight ratio over the
+    /// model's.
+    #[must_use]
+    pub const fn thrust_gain(&self) -> f32 {
+        self.thrust_gain
     }
 
     /// Geçerli mod.
@@ -377,6 +408,7 @@ impl Autopilot {
 
         // 2. Sensör sağlığı.
         for s in input.imu {
+            self.accel_z_mps2 = s.accel_mps2.z;
             if !s.is_plausible() {
                 out.events.push(
                     t,
@@ -632,11 +664,14 @@ impl Autopilot {
     }
 
     fn control(&mut self, t: Timestamp, out: &mut Outputs) {
-        let Vehicle::QuadX(p) = self.config.vehicle;
+        let Vehicle::QuadX(mut p) = self.config.vehicle;
         let dt = self.config.dt_s();
         let st = out.state;
         let inertia = self.config.vehicle.inertia_kgm2();
         let mass = self.config.vehicle.mass_kg();
+        // The model's motors, corrected by what the vehicle showed in
+        // flight: everything below works in real newtons.
+        p.max_thrust_n *= self.thrust_gain;
 
         // Motorların şu an fiilen ürettiği moment (önceki komut + gecikme).
         let thrust_now = self
@@ -645,6 +680,7 @@ impl Autopilot {
         let torque_est = p.torque_from_thrusts(&thrust_now);
 
         let hover = mass * GRAVITY_MPS2;
+        self.learn_thrust_gain(&thrust_now, st.accel_bias_mps2.z, hover, dt);
         let climb = st.climb_rate_mps();
         let (collective, torque, control_mode) = match self.mode {
             FlightMode::Stabilize | FlightMode::AltHold | FlightMode::PositionHold => {
@@ -680,7 +716,10 @@ impl Autopilot {
                     (c, m, v_sp > 0.3, v_sp < -0.3)
                 };
                 self.update_landed(t, climb, wants_up, wants_down);
-                let low = collective < 0.6 * hover;
+                // On the ground with an automatic throttle the motors idle
+                // whatever the climb controller asks for.
+                let low =
+                    collective < 0.6 * hover || (self.landed && self.mode != FlightMode::Stabilize);
                 self.update_idle_disarm(
                     t,
                     low,
@@ -855,6 +894,13 @@ impl Autopilot {
             return;
         }
 
+        // A suspected touchdown lowers the thrust before it is believed.
+        // Not with a manual throttle: the pilot's hand is the thrust.
+        let collective = if self.mode == FlightMode::Stabilize {
+            collective
+        } else {
+            collective * self.touchdown
+        };
         let alloc = allocate_quad_x(&p, collective, torque, IDLE_CMD);
         if alloc.actuators.saturation.any_torque() {
             out.events.push(t, Event::ActuatorSaturated);
@@ -989,18 +1035,61 @@ impl Autopilot {
         }
     }
 
-    /// İniş/kalkış tespiti.
+    /// Learns the thrust gain: the specific force the motors produced over
+    /// the one the model expected for the same commands.
     ///
-    /// **Kalkış:** kalkış isteği (`wants_up`) veya belirgin tırmanma yerdeki
-    /// durumu sonlandırır. **İniş:** iniş isteniyorken (`wants_down`: düşük
-    /// itki veya negatif hız hedefi) dikey hızın `LANDING_CONFIRM` boyunca
-    /// ~0 kalması, aracı yerin tuttuğu anlamına gelir. İtkinin kendisine
-    /// bakılmaz: yerde INDI moment biriktirir ve tahsis buna yer açmak için
-    /// itkiyi yükseltebilir.
+    /// The accelerometer's body z axis sees the thrust alone (gravity is
+    /// not a specific force, drag is small along z), whatever the tilt, so
+    /// `gain = -accel_z * mass / thrust`. Not on the ground, where the
+    /// ground carries the vehicle and the accelerometer reads 1 g for any
+    /// thrust. This replaces asking the user for mass and motor thrust
+    /// (PX4 and ArduPilot learn a hover throttle for the same reason).
+    fn learn_thrust_gain(&mut self, thrust_now: &[f32; 4], accel_bias_z: f32, hover: f32, dt: f32) {
+        // Nor while a touchdown is suspected: the ground may already be
+        // carrying the vehicle.
+        if self.landed || self.touchdown < 1.0 || self.landing_since.is_some() {
+            return;
+        }
+        // `thrust_now` already carries the current gain; take it out.
+        let model: f32 = thrust_now.iter().sum::<f32>() / self.thrust_gain;
+        let up = -(self.accel_z_mps2 - accel_bias_z);
+        // Above 3 g it is an impact, not the motors.
+        if !(model > THRUST_GAIN_MIN_HOVER_FRACTION * hover
+            && up.is_finite()
+            && up > 0.0
+            && up < 3.0 * GRAVITY_MPS2)
+        {
+            return;
+        }
+        let meas = (up * hover / (GRAVITY_MPS2 * model)).clamp(THRUST_GAIN_MIN, THRUST_GAIN_MAX);
+        self.thrust_gain += dt / (dt + THRUST_GAIN_TC_S) * (meas - self.thrust_gain);
+    }
+
+    /// Landing and take-off detection.
+    ///
+    /// **Take-off:** a take-off request (`wants_up`) or a clear climb ends
+    /// the landed state. **Landing:** while a descent is wanted
+    /// (`wants_down`: low thrust or a negative climb setpoint), a vertical
+    /// speed of about zero for `LANDING_CONFIRM` *suggests* the ground is
+    /// holding the vehicle. It is not proof: a vehicle whose climb is
+    /// turning into a descent is just as still for a moment (measured:
+    /// with a model 50 % off, AltHold cut the motors at the top of an
+    /// overshoot). So with an automatic throttle the thrust is then ramped
+    /// to zero over `TOUCHDOWN_RAMP_S`: in the air the vehicle starts to
+    /// sink within a few centimetres, is no longer still, and gets its
+    /// thrust back; on the ground it stays still and is landed when the
+    /// ramp ends. PX4 (ground contact, maybe landed, landed) and ArduPilot
+    /// (motors at the lower limit before land complete) stage it the same
+    /// way. With a manual throttle (Stabilize) landed does not cut the
+    /// motors, so the confirm time alone decides.
+    /// The thrust itself is not looked at: on the ground INDI accumulates
+    /// torque and the allocation may raise the thrust to make room.
     fn update_landed(&mut self, t: Timestamp, climb: f32, wants_up: bool, wants_down: bool) {
-        // NaN dikey hız "durağan" sayılmaz.
+        // A NaN vertical speed is not "still".
         let still = !climb.is_nan() && climb.abs() < STILL_CLIMB_MPS;
+        let dt = self.config.dt_s();
         if self.landed {
+            self.touchdown = 1.0;
             if wants_up || climb > 2.0 * STILL_CLIMB_MPS {
                 self.landed = false;
                 self.landing_since = None;
@@ -1009,13 +1098,20 @@ impl Autopilot {
         }
         if !(wants_down && still) {
             self.landing_since = None;
+            self.touchdown = (self.touchdown + dt / TOUCHDOWN_RECOVER_S).min(1.0);
             return;
         }
         let since = *self.landing_since.get_or_insert(t);
-        if t.duration_since(since) >= LANDING_CONFIRM {
-            self.landed = true;
-            self.landing_since = None;
+        if t.duration_since(since) < LANDING_CONFIRM {
+            return;
         }
+        if self.mode != FlightMode::Stabilize && self.touchdown > 0.0 {
+            self.touchdown = (self.touchdown - dt / TOUCHDOWN_RAMP_S).max(0.0);
+            return;
+        }
+        self.landed = true;
+        self.landing_since = None;
+        self.touchdown = 1.0;
     }
 
     /// Yerde ve düşük itkide `after` boyunca kalınırsa disarm eder.

@@ -33,6 +33,27 @@ available sensors allow (Return, Land, or SafetyOverride descent at
 `FS_DESCENT_VEL`), mirroring PX4's failsafe chain. On the ground the
 vehicle disarms after `DISARM_IDLE_T` at idle.
 
+### Landing detection
+
+`Autopilot::update_landed` decides whether the ground is holding the
+vehicle; the modes use it to idle the motors and start the disarm timer.
+
+1. **Suspicion:** a descent is wanted (negative climb setpoint, or low
+   throttle in Stabilize) and the vertical speed stays within 0.15 m/s
+   for 300 ms. This is not proof: a climb turning into a descent is just
+   as still for a moment.
+2. **Test (automatic throttle only):** the thrust is ramped to zero over
+   0.7 s. In the air the vehicle sinks within centimetres, is no longer
+   still, and the thrust comes back in 0.15 s. On the ground it stays
+   still.
+3. **Landed** when the ramp ends: motors idle, controllers reset, and the
+   vehicle disarms after `DISARM_IDLE_T`.
+
+In Stabilize the pilot's hand is the thrust: no ramp, landed after the
+300 ms, and landed does not cut the motors. A take-off request or a clear
+climb ends the landed state. PX4 (ground contact, maybe landed, landed)
+and ArduPilot (motors at the lower limit first) stage it the same way.
+
 What SafetyOverride does depends on what the estimator still offers:
 
 | Attitude | Height | Behaviour |

@@ -1017,6 +1017,52 @@ control loop run on unsynchronised 1 kHz clocks, telemetry rates follow
 the loop count not time, `Uart::write` timeout is marginal at 4800 baud,
 two devices on one SPI bus are not guarded (boardlint should refuse).
 
+Vehicle model without asking the user (owner's decision, 2026-11-14).
+Principle: Oxipilot sits between hobby and industry, and setup must not
+ask for what the vehicle can find out itself; PX4 and ArduPilot do not
+ask for mass, arm or motor thrust (they learn the hover throttle), so
+neither do we. `VEH_MASS`, `VEH_ARM` and `VEH_THRUST_MAX` are interim and
+must not become a setup step in the ground station.
+Measured in the simulator (core keeps the 2 kg reference model, the
+simulated vehicle differs, AltHold climb to 3 m, hold, 15 degree roll step):
+
+| Simulated vehicle | Result |
+|---|---|
+| 0.6 kg / 0.11 m and 0.25 kg / 0.065 m, same thrust-to-weight (2.4) | as the reference: height within 0.07 m, roll step 11.6 degrees |
+| 4 kg / 0.35 m, thrust-to-weight 2.0 | flies; height within 0.03 m |
+| reference size, thrust-to-weight 1.6 | flies; slow climb, 8 degrees of tilt on the way up |
+| reference size, thrust-to-weight 3.6 and 4.9 | AltHold fails: ends on the ground |
+| 0.25 kg, thrust-to-weight 6.5 | runs away to 90 m |
+
+So size does not matter (for geometrically similar frames) and one number
+does: thrust-to-weight, that is the hover thrust fraction. Not covered:
+frames that are not geometrically similar, other motor time constants.
+Done (same day), after reading how PX4 and ArduPilot do it (read log in
+`docs/temiz-oda-politikasi.md`):
+1. Cause of "ends on the ground": landing detection, not the height loop.
+   "Descent wanted and vertical speed about zero for 300 ms" is also true
+   at the top of an overshoot, and AltHold then cut the motors in the air.
+   Now a suspected touchdown ramps the thrust to zero over 0.7 s first: in
+   the air the vehicle sinks, is no longer still and gets its thrust back;
+   on the ground it stays still and is landed (`update_landed`).
+2. Thrust gain learned in flight (`learn_thrust_gain`): specific force on
+   the body z axis over the thrust the model expected, first-order filter
+   of 1 s, bounds 0.3 .. 5, not on the ground and not during a suspected
+   touchdown. It scales the model's motor thrust, so height loop, INDI
+   and allocation all use real newtons.
+3. On the ground with an automatic throttle the idle-disarm timer runs
+   whatever the climb controller asks (AltHold with the stick at 1100 us
+   used to sit armed for ever).
+Simulator, AltHold take-off from the ground with nothing learned, hold,
+roll step, land (`vehicles_the_model_does_not_describe_fly_and_land_in_althold`):
+thrust-to-weight 1.6 to 6.5, 0.25 kg to 4 kg: all hold height within
+0.1 m, overshoot under 0.25 m, gain within 5 % of the truth, land and
+disarm. F405: text 127 908 B (+744), rodata 7 844 B. Still open here: the gain is not stored across boots (every
+flight starts from the model and learns within about a second);
+`VEH_*` leave the user's view once this has flown on the board; frames
+that are not geometrically similar and other motor time constants are
+not covered by the simulator runs.
+
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
 worst-case step (~2x typical, likely the 100 ms pseudo updates). Design
