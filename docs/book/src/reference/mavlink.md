@@ -31,6 +31,11 @@ project's ground station, lives in its own repository (ADR-0011).
 | `PARAM_REQUEST_LIST`, `PARAM_REQUEST_READ`, `PARAM_SET` / `PARAM_VALUE` | in / out | in / out |
 | Mission protocol (`MISSION_COUNT`, `..._REQUEST_INT`, `..._ITEM_INT`, `..._ACK`, `..._CLEAR_ALL`, `..._REQUEST_LIST`) | in / out | - |
 
+The board adds read-only `SER1_ALLOW` .. `SER6_ALLOW` after the core's
+parameters (ADR-0014): which functions each UART can carry, bit per
+`SERn_FUNC` code; setting them is answered with the value and changes
+nothing.
+
 Parameter mapping: integers and booleans travel as `INT32` (the value
 C-cast in the float), floats as `REAL32`; an unknown name gets no answer;
 `PARAM_SET` is answered with the value **in effect** after the core

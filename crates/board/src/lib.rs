@@ -27,6 +27,7 @@ pub mod image;
 pub mod lint;
 #[cfg(feature = "std")]
 pub mod mcu;
+pub mod ports;
 
 use core::fmt;
 

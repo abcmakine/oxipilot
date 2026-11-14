@@ -27,3 +27,30 @@ builds for the same reason).
 
 The reference board file `boards/geprc-f405-hd.toml` documents where its
 pin assignments came from.
+
+## Serial ports: what a port can do, what the user chose (ADR-0014)
+
+The board file describes each UART physically - which pins reach a pad,
+`rx_inverted` (a hardware inverter on the RX pad, as for SBUS) and the
+silkscreen `label` - and the MCU table says whether the MCU's UART can
+invert by itself (`uart_invert`; STM32F4 cannot). One rule,
+`oxi_board::ports::check`, decides what fits:
+
+| Function | Needs |
+|---|---|
+| MAVLink 2, UBX | TX and RX, a normal RX |
+| CRSF | a normal RX (TX optional, for telemetry) |
+| SBUS | an inverted RX: an inverter pad, or an MCU that inverts |
+| SmartAudio | TX only (one wire) |
+
+The board's `default` is only a suggestion. The user's choice is the
+parameter `SERn_FUNC` for UART n (-1 board default, 0 none, 1 MAVLink 2,
+2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio), stored in flash and applied at the
+next boot. At boot the firmware checks it against the port; an unfit
+choice leaves the port off with the reason in STATUSTEXT (for example
+`port 6: sbus needs an inverted RX`), and a function claimed twice runs on
+the first port only. The firmware publishes what each port can carry as
+read-only `SERn_ALLOW` parameters (a bit per function code), so the ground
+station offers only those - no copy of the board file needed.
+`boardlint` applies the same rule to the board's defaults. Board image
+version 2 carries the flags.

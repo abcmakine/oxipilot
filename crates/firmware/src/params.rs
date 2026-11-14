@@ -67,8 +67,30 @@ pub fn save() {
     let _ = param_flash::request_save(&b[..n]);
 }
 
+/// Read-only platform parameters after the core's: `SERn_ALLOW`, the
+/// functions UART n can carry (bit per `SERn_FUNC` code; 0 = no such port).
+const INFO: usize = crate::ports::PORTS;
+
+fn info_name(k: usize) -> Name16 {
+    let mut b = [0u8; 16];
+    b[..3].copy_from_slice(b"SER");
+    b[3] = b'1' + u8::try_from(k).unwrap_or(0);
+    b[4..10].copy_from_slice(b"_ALLOW");
+    Name16(b)
+}
+
+fn info_index(name: Name16) -> Option<usize> {
+    (0..INFO)
+        .find(|&k| info_name(k).0 == name.0)
+        .map(|k| DEFS.len() + k)
+}
+
 /// A ground request to change `name`; unknown names are dropped.
 pub fn request_set(name: Name16, v: f32) -> Option<usize> {
+    if let Some(i) = info_index(name) {
+        // Read-only: answered with its value, never changed.
+        return Some(i);
+    }
     let p = TABLE.latest()?;
     let id = ParamId::from_bytes(name.0);
     let i = p.index_of(&id)?;
@@ -88,11 +110,22 @@ pub fn request_set(name: Name16, v: f32) -> Option<usize> {
 
 /// Index of `name` in the table, if known.
 pub fn index_of(name: Name16) -> Option<usize> {
-    TABLE.latest()?.index_of(&ParamId::from_bytes(name.0))
+    info_index(name).or_else(|| TABLE.latest()?.index_of(&ParamId::from_bytes(name.0)))
 }
 
 /// `PARAM_VALUE` for index `i` of the table in effect.
 pub fn value(i: usize) -> Option<ParamValue> {
+    if let Some(k) = i.checked_sub(DEFS.len()).filter(|&k| k < INFO) {
+        #[allow(clippy::cast_precision_loss, reason = "a small bitmask")]
+        let mask = crate::ports::ALLOW[k].load(Ordering::Relaxed) as f32;
+        return Some(ParamValue {
+            param_value: mask,
+            param_count: u16::try_from(count()).ok()?,
+            param_index: u16::try_from(i).ok()?,
+            param_id: info_name(k),
+            param_type: param_type::INT32,
+        });
+    }
     let p = TABLE.latest()?;
     let d = p.defs().get(i)?;
     #[allow(clippy::cast_precision_loss, reason = "small integers")]
@@ -103,7 +136,7 @@ pub fn value(i: usize) -> Option<ParamValue> {
     };
     Some(ParamValue {
         param_value: v,
-        param_count: u16::try_from(p.len()).ok()?,
+        param_count: u16::try_from(count()).ok()?,
         param_index: u16::try_from(i).ok()?,
         param_id: Name16::from_name(d.name),
         param_type: ty,
@@ -112,5 +145,5 @@ pub fn value(i: usize) -> Option<ParamValue> {
 
 /// Number of parameters.
 pub const fn count() -> usize {
-    DEFS.len()
+    DEFS.len() + INFO
 }

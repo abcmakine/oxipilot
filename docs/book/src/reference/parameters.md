@@ -27,3 +27,9 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `BENCH_PROFILE` | bool | false | - | - | yes | Bench profile from the next boot: no Remote ID, motors capped, timed arm |
 | `VTX_POWER` | int32 | 25 | 0 .. 1000 | mW | no | VTX power when armed, rounded down to a level the VTX has (ArduPilot VTX_POWER); 25 mW is the 5.8 GHz limit in TR/EU |
 | `VTX_LOW_DISARM` | bool | true | - | - | no | VTX at its lowest power while disarmed (Betaflight vtx_low_power_disarm) |
+| `SER1_FUNC` | int32 | -1 | -1 .. 5 | - | yes | UART1 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio |
+| `SER2_FUNC` | int32 | -1 | -1 .. 5 | - | yes | UART2 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio |
+| `SER3_FUNC` | int32 | -1 | -1 .. 5 | - | yes | UART3 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio |
+| `SER4_FUNC` | int32 | -1 | -1 .. 5 | - | yes | UART4 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio |
+| `SER5_FUNC` | int32 | -1 | -1 .. 5 | - | yes | UART5 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio |
+| `SER6_FUNC` | int32 | -1 | -1 .. 5 | - | yes | UART6 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio |

@@ -10,7 +10,6 @@
 
 use core::sync::atomic::{AtomicU16, AtomicU32, AtomicUsize, Ordering};
 
-use oxi_board::image::BoardImage;
 use oxi_bus::Topic;
 use oxi_drivers::Rc as _;
 use oxi_drivers::rc::crsf::{self, DeviceInfo};
@@ -33,12 +32,7 @@ static CH: [AtomicU16; 4] = [const { AtomicU16::new(0) }; 4];
 pub static INSTANCE: AtomicUsize = AtomicUsize::new(0);
 
 /// The USART for RC from the image, set up at [`BAUD`], receiving by DMA.
-pub fn setup(b: &BoardImage) -> Option<(Uart, DmaRx)> {
-    let u = b
-        .uarts
-        .iter()
-        .flatten()
-        .find(|u| u.function.as_str() == "crsf")?;
+pub fn setup(u: &oxi_board::image::Uart) -> Option<(Uart, DmaRx)> {
     let uart = Uart::init(u, BAUD).ok()?;
     let rx = uart.start_rx_dma(RX_BUF.init([0; 512]))?;
     INSTANCE.store(usize::from(u.instance), Ordering::Relaxed);

@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Serial port assignment at boot (ADR-0014).
+//!
+//! For every UART of the board image: the function is the user's
+//! `SERn_FUNC` (or the board's default when it is -1), checked against what
+//! the port physically offers (`oxi_board::ports::check`). A port whose
+//! choice does not fit stays off, and the reason is reported; a function
+//! claimed by two ports runs on the first one only. What each port could
+//! carry is published as `SERn_ALLOW` for the ground station.
+
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+
+use core_autopilot::params::{Params, SER_FUNC_FIRST};
+use core_types::ParamValue;
+use oxi_board::image::{BoardImage, Uart};
+use oxi_board::ports::{Incompatible, UartFunction, allowed, check};
+
+/// UART instances 1..=6 (index 0 = UART 1).
+pub const PORTS: usize = 6;
+
+/// Bitmask of functions each UART can carry (0: no such port).
+pub static ALLOW: [AtomicU32; PORTS] = [const { AtomicU32::new(0) }; PORTS];
+/// Per UART: the function code in the low nibble, the state above.
+static STATE: [AtomicU8; PORTS] = [const { AtomicU8::new(0) }; PORTS];
+/// Per UART: an `Incompatible` reason (1..) when the choice does not fit.
+static WHY: [AtomicU8; PORTS] = [const { AtomicU8::new(0) }; PORTS];
+
+const ABSENT: u8 = 0;
+const RUNNING: u8 = 1;
+const UNFIT: u8 = 2;
+const DUPLICATE: u8 = 3;
+const NO_TASK: u8 = 4;
+
+/// The ports the I/O tasks get.
+#[derive(Clone, Copy, Default)]
+pub struct Assignment {
+    /// CRSF receiver.
+    pub rc: Option<Uart>,
+    /// SmartAudio video transmitter.
+    pub vtx: Option<Uart>,
+}
+
+fn choice(table: &Params, u: &Uart) -> Option<UartFunction> {
+    let idx = SER_FUNC_FIRST + usize::from(u.instance).checked_sub(1)?;
+    match table.get(idx) {
+        Some(ParamValue::I32(-1)) | None => UartFunction::from_name(u.function.as_str()),
+        Some(ParamValue::I32(c)) => UartFunction::from_code(c),
+        _ => None,
+    }
+}
+
+/// Resolves every port of `b`; call once at boot.
+pub fn assign(b: &BoardImage, table: &Params) -> Assignment {
+    let mut a = Assignment::default();
+    let mut taken = 0u32;
+    for u in b.uarts.iter().flatten() {
+        let Some(slot) = usize::from(u.instance)
+            .checked_sub(1)
+            .filter(|&i| i < PORTS)
+        else {
+            continue;
+        };
+        ALLOW[slot].store(allowed(u.caps()), Ordering::Relaxed);
+        let Some(f) = choice(table, u) else {
+            continue;
+        };
+        let code = f as u8;
+        let state = if let Err(why) = check(f, u.caps()) {
+            WHY[slot].store(why as u8 + 1, Ordering::Relaxed);
+            UNFIT
+        } else if f != UartFunction::None && taken & (1 << code) != 0 {
+            DUPLICATE
+        } else {
+            taken |= 1 << code;
+            match f {
+                UartFunction::Crsf => {
+                    a.rc = Some(*u);
+                    RUNNING
+                }
+                UartFunction::SmartAudio => {
+                    a.vtx = Some(*u);
+                    RUNNING
+                }
+                UartFunction::None => RUNNING,
+                // MAVLink on a UART, SBUS and GNSS have no task yet.
+                _ => NO_TASK,
+            }
+        };
+        STATE[slot].store((state << 4) | code, Ordering::Relaxed);
+    }
+    a
+}
+
+const fn short(code: u8) -> &'static str {
+    match code {
+        0 => "off",
+        1 => "mav",
+        2 => "crsf",
+        3 => "sbus",
+        4 => "ubx",
+        5 => "sa",
+        _ => "?",
+    }
+}
+
+fn reason(code: u8) -> &'static str {
+    [
+        Incompatible::NeedsRx,
+        Incompatible::NeedsTx,
+        Incompatible::NeedsInvertedRx,
+        Incompatible::RxBehindInverter,
+    ]
+    .into_iter()
+    .find(|w| *w as u8 + 1 == code)
+    .map_or("unfit", Incompatible::text)
+}
+
+/// `ports 1:sa 2:crsf 6:ubx-` (`-`: no task yet), or the first problem.
+pub fn text(t: &mut impl core::fmt::Write) {
+    for (i, st) in STATE.iter().enumerate() {
+        let s = st.load(Ordering::Relaxed);
+        let (state, code) = (s >> 4, s & 0x0F);
+        if state == UNFIT {
+            let _ = write!(
+                t,
+                "port {}: {} {}",
+                i + 1,
+                short(code),
+                reason(WHY[i].load(Ordering::Relaxed))
+            );
+            return;
+        }
+        if state == DUPLICATE {
+            let _ = write!(t, "port {}: {} already on another port", i + 1, short(code));
+            return;
+        }
+    }
+    let _ = write!(t, "ports");
+    for (i, st) in STATE.iter().enumerate() {
+        let s = st.load(Ordering::Relaxed);
+        let (state, code) = (s >> 4, s & 0x0F);
+        if state != ABSENT {
+            let _ = write!(
+                t,
+                " {}:{}{}",
+                i + 1,
+                short(code),
+                if state == NO_TASK { "-" } else { "" }
+            );
+        }
+    }
+}

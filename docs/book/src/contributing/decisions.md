@@ -21,6 +21,7 @@ that changes is updated in place with the reason, not silently.
 | 0011 | The ground station in its own repository |
 | 0012 | Estimator rate split |
 | 0013 | Flight logging: one format, one policy, pluggable storage |
+| 0014 | Serial ports: the board states what each port can do, the user chooses |
 
 The ADR files are in the repository: `docs/adr/` (file names are still
 Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).
