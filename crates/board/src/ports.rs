@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Which UART function a port can carry (ADR-0014).
 //!
-//! A board file states what each UART physically is (which pins reach a
+//! The user assigns a [`Role`] to a port (receiver, GNSS, ...); the
+//! protocol is a setting of the device, and [`UartFunction`] is that
+//! protocol. A board file states what each UART physically is (which pins reach a
 //! pad, whether the RX pin goes through a hardware inverter); the MCU table
 //! states whether the MCU's UART can invert by itself (STM32F4: no;
 //! F7/H7: yes). From that, [`check`] says whether a function fits the port
@@ -9,8 +11,8 @@
 //! board's default), the firmware (the user's choice, at boot) and the
 //! ground station (the list it offers, from [`allowed`]).
 
-/// A function a UART can carry. The numbers are stable: they are parameter
-/// values (`SERn_FUNC`) and bits of [`allowed`].
+/// A protocol a UART can carry. The numbers are stable: they are bits of
+/// [`allowed`] (`SERn_ALLOW`) and, for receivers, values of `RC_PROTO`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
 pub enum UartFunction {
@@ -65,6 +67,63 @@ impl UartFunction {
     #[must_use]
     pub fn from_code(c: i32) -> Option<Self> {
         Self::ALL.into_iter().find(|f| *f as i32 == c)
+    }
+}
+
+/// What a port is for, as the user sees it (`SERn_FUNC`). The user picks a
+/// role per port; which protocol the device speaks is a setting of that
+/// device (`RC_PROTO`), not of the port. The numbers are stable.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Role {
+    /// Nothing.
+    None = 0,
+    /// Telemetry to a ground station or companion.
+    Telemetry = 1,
+    /// Radio control receiver.
+    Rc = 2,
+    /// GNSS receiver.
+    Gps = 3,
+    /// Video transmitter control.
+    Vtx = 4,
+}
+
+impl Role {
+    /// Every role, in code order.
+    pub const ALL: [Self; 5] = [Self::None, Self::Telemetry, Self::Rc, Self::Gps, Self::Vtx];
+
+    /// From a parameter value.
+    #[must_use]
+    pub fn from_code(c: i32) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| *r as i32 == c)
+    }
+
+    /// The protocol this role speaks on the wire; `rc` is the receiver
+    /// protocol the user chose. Roles with one protocol so far have no
+    /// choice.
+    #[must_use]
+    pub const fn protocol(self, rc: UartFunction) -> UartFunction {
+        match self {
+            Self::None => UartFunction::None,
+            Self::Telemetry => UartFunction::Mavlink2,
+            Self::Rc => rc,
+            Self::Gps => UartFunction::Ubx,
+            Self::Vtx => UartFunction::SmartAudio,
+        }
+    }
+}
+
+impl UartFunction {
+    /// The role a protocol belongs to.
+    #[must_use]
+    pub const fn role(self) -> Role {
+        match self {
+            Self::None => Role::None,
+            Self::Mavlink2 => Role::Telemetry,
+            Self::Crsf | Self::Sbus => Role::Rc,
+            Self::Ubx => Role::Gps,
+            Self::SmartAudio => Role::Vtx,
+        }
     }
 }
 
@@ -227,6 +286,18 @@ mod tests {
             Err(Incompatible::NeedsRx)
         );
         assert_eq!(allowed(tx_only), (1 << 0) | (1 << 5));
+    }
+
+    #[test]
+    fn every_protocol_has_a_role_and_the_role_leads_back() {
+        for f in UartFunction::ALL {
+            let r = f.role();
+            assert_eq!(Role::from_code(r as i32), Some(r));
+            // The receiver protocol is the user's; the others are fixed.
+            assert_eq!(r.protocol(f), f, "{f:?}");
+        }
+        assert_eq!(Role::Rc.protocol(UartFunction::Sbus), UartFunction::Sbus);
+        assert_eq!(Role::from_code(5), None);
     }
 
     #[test]

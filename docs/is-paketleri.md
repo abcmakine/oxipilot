@@ -993,6 +993,12 @@ ground station). User choice `SER1_FUNC`..`SER6_FUNC` (next boot), board
 capability `SERn_ALLOW` (read-only). Board image v2. GEPRC F405: ports 1,
 2, 6 allow none/MAVLink/CRSF/UBX/SmartAudio (no SBUS: no inverter, F4
 cannot invert); SBUS chosen on port 6 is refused at boot with the reason.
+Amended the same day: `SERn_FUNC` is a role (0 none, 1 telemetry, 2 RC,
+3 GPS, 4 VTX) and the receiver protocol moved to `RC_PROTO` (0 board
+default, 1 CRSF, 2 SBUS), as in Betaflight/INAV; `SERn_ALLOW` stays a
+protocol mask, board files and the rule are unchanged. 26 core parameters.
+Board: 32 parameters, `RC_PROTO = 2` gives `port 2: sbus needs an inverted
+RX`. F405: text 127 164 B, rodata 7 844 B; loop max 786 us, 0 overruns.
 
 Pre-flight review (2026-11-14), a read of firmware, platform layer, core,
 estimator, controllers and the main drivers before the first arm. Fixed:

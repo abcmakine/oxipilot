@@ -43,14 +43,32 @@ invert by itself (`uart_invert`; STM32F4 cannot). One rule,
 | SBUS | an inverted RX: an inverter pad, or an MCU that inverts |
 | SmartAudio | TX only (one wire) |
 
-The board's `default` is only a suggestion. The user's choice is the
-parameter `SERn_FUNC` for UART n (-1 board default, 0 none, 1 MAVLink 2,
-2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio), stored in flash and applied at the
-next boot. At boot the firmware checks it against the port; an unfit
-choice leaves the port off with the reason in STATUSTEXT (for example
-`port 6: sbus needs an inverted RX`), and a function claimed twice runs on
-the first port only. The firmware publishes what each port can carry as
-read-only `SERn_ALLOW` parameters (a bit per function code), so the ground
-station offers only those - no copy of the board file needed.
+The board's `default` is only a suggestion. The user answers two separate
+questions, as in Betaflight's Ports and Receiver tabs:
+
+- **What is plugged into the port** - a role, `SERn_FUNC` for UART n:
+  -1 board default, 0 none, 1 telemetry, 2 RC receiver, 3 GPS, 4 VTX
+  (`oxi_board::ports::Role`).
+- **Which protocol that device speaks** - a setting of the device:
+  `RC_PROTO` (0 board default, 1 CRSF, 2 SBUS). Telemetry is MAVLink 2,
+  GPS is UBX and VTX is SmartAudio; a role gets its own `*_PROTO` when a
+  second protocol arrives (`Role::protocol`).
+
+Both are stored in flash and applied at the next boot. The flow at boot
+(`crates/firmware/src/ports.rs`, `assign`):
+
+1. role = `SERn_FUNC`, or the role of the board's default when it is -1;
+2. protocol = `Role::protocol` (for a receiver: `RC_PROTO`, else the
+   protocol the board file names on its receiver port, else CRSF);
+3. `oxi_board::ports::check(protocol, port)`: an unfit choice leaves the
+   port off with the reason in STATUSTEXT (for example
+   `port 6: sbus needs an inverted RX`);
+4. a role claimed twice runs on the first port only;
+5. the task for the protocol gets the port (`Assignment`).
+
+The firmware publishes what each port can carry as read-only `SERn_ALLOW`
+parameters (a bit per protocol code: 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX,
+5 SmartAudio), so the ground station offers only the roles and protocols
+that fit - no copy of the board file needed.
 `boardlint` applies the same rule to the board's defaults. Board image
 version 2 carries the flags.
