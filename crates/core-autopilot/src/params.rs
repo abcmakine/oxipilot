@@ -9,7 +9,7 @@ use core_types::{Duration, ParamValue};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 26;
+pub const COUNT: usize = 23;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -50,16 +50,10 @@ pub const VTX_POWER: usize = 14;
 /// Video transmitter at its lowest power while disarmed (platform).
 pub const VTX_LOW_DISARM: usize = 15;
 /// Receiver protocol on the port with the RC role (ADR-0014).
-pub const RC_PROTO: usize = 25;
+pub const RC_PROTO: usize = 22;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
-/// Take-off mass, kg.
-pub const VEH_MASS: usize = 22;
-/// Distance from the centre to a motor, m.
-pub const VEH_ARM: usize = 23;
-/// Thrust of one motor at full command, N.
-pub const VEH_THRUST_MAX: usize = 24;
 
 const fn f(
     name: &'static str,
@@ -281,33 +275,6 @@ pub static DEFS: [ParamDef; COUNT] = [
         unit: "",
         doc: "UART6 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX",
     },
-    f(
-        "VEH_MASS",
-        2.0,
-        0.05,
-        50.0,
-        true,
-        "kg",
-        "Take-off mass with battery, from the next boot; the controller scales every motor command with it",
-    ),
-    f(
-        "VEH_ARM",
-        0.25,
-        0.02,
-        2.0,
-        true,
-        "m",
-        "Distance from the centre to a motor axis, from the next boot (half the diagonal motor-to-motor size)",
-    ),
-    f(
-        "VEH_THRUST_MAX",
-        12.0,
-        0.2,
-        500.0,
-        true,
-        "N",
-        "Thrust of one motor at full command, from the next boot (9.81 N per kgf on the motor's data sheet)",
-    ),
     ParamDef {
         name: "RC_PROTO",
         default: ParamValue::I32(0),
@@ -318,20 +285,6 @@ pub static DEFS: [ParamDef; COUNT] = [
         doc: "Receiver protocol on the RC port, from the next boot: 0 board default, 1 CRSF / ExpressLRS, 2 SBUS",
     },
 ];
-
-/// The vehicle the table describes (`VEH_*`); read once at boot.
-///
-/// The moments of inertia are not asked for (few users can measure them):
-/// they scale with mass and arm squared from the reference 2 kg / 0.25 m
-/// vehicle, which is exact for geometrically similar frames.
-#[must_use]
-pub fn vehicle(p: &Params) -> core_vehicle::Vehicle {
-    core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::scaled(
-        p.f32(VEH_MASS),
-        p.f32(VEH_ARM),
-        p.f32(VEH_THRUST_MAX),
-    ))
-}
 
 /// A parameter in seconds as a [`Duration`].
 #[must_use]
@@ -373,37 +326,6 @@ mod tests {
                 d.name
             );
         }
-    }
-
-    #[test]
-    fn default_vehicle_parameters_give_the_reference_vehicle() {
-        let v = vehicle(&Params::new(&DEFS));
-        assert_eq!(
-            v,
-            core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::quad_x_2kg())
-        );
-    }
-
-    #[test]
-    fn a_light_vehicle_gets_proportionally_less_inertia() {
-        let mut p = Params::new(&DEFS);
-        for (name, v) in [
-            ("VEH_MASS", 0.6),
-            ("VEH_ARM", 0.11),
-            ("VEH_THRUST_MAX", 9.0),
-        ] {
-            p.set(
-                &core_types::ParamId::from_name(name),
-                ParamValue::F32(v),
-                false,
-            )
-            .unwrap();
-        }
-        let core_vehicle::Vehicle::QuadX(q) = vehicle(&p);
-        assert!((q.mass_kg - 0.6).abs() < 1e-6 && (q.max_thrust_n - 9.0).abs() < 1e-6);
-        // 0.02 * (0.6 / 2) * (0.11 / 0.25)^2
-        assert!((q.inertia_kgm2.x - 0.001_161_6).abs() < 1e-6);
-        assert!((q.inertia_kgm2.z - 2.0 * q.inertia_kgm2.x).abs() < 1e-7);
     }
 
     #[test]
