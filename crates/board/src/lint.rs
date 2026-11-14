@@ -142,6 +142,29 @@ fn check_drivers(board: &BoardDef, drivers: &DriverCatalog, r: &mut Report) {
     }
 }
 
+/// ADR-0014: the board's default function must fit the port it names.
+fn check_port_functions(board: &BoardDef, mcu: &McuDef, r: &mut Report) {
+    use crate::ports::{PortCaps, UartFunction, check};
+    for (name, u) in &board.uart {
+        let Some(f) = &u.default else { continue };
+        let Some(func) = UartFunction::from_name(f) else {
+            r.schema(format!(
+                "uart.{name}.default = \"{f}\": no port rule for this function (crates/board/src/ports.rs)"
+            ));
+            continue;
+        };
+        let caps = PortCaps {
+            tx: u.tx.is_some(),
+            rx: u.rx.is_some(),
+            rx_inverted: u.rx_inverted,
+            mcu_invert: mcu.mcu.uart_invert,
+        };
+        if let Err(why) = check(func, caps) {
+            r.schema(format!("uart.{name}.default = \"{f}\": {}", why.text()));
+        }
+    }
+}
+
 /// Sensor `type` must be a board-usable driver of the family named by the
 /// sensor key, on the bus kind the driver expects.
 fn check_driver(r: &mut Report, drivers: &DriverCatalog, key: &str, id: &str, bus: Option<&str>) {
@@ -203,6 +226,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
     check_conflicts(&usages, mcu, &mut r);
     check_i2c_addresses(board, &mut r);
     check_drivers(board, drivers, &mut r);
+    check_port_functions(board, mcu, &mut r);
     let requests = build_requests(board, mcu, &mut r);
     if !r.has_errors() {
         solve_and_report(&requests, &mut r);

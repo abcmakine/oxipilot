@@ -17,7 +17,7 @@
 /// Magic bytes.
 pub const MAGIC: [u8; 4] = *b"OXB1";
 /// Format version.
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 /// "No pin" / "no value" marker.
 pub const NONE: u8 = 0xFF;
 /// Capacity limits (Tier 0).
@@ -121,7 +121,25 @@ pub struct Uart {
     /// Receive pin.
     pub rx: PinAf,
     /// Function at boot (`mavlink2`, `crsf`, `ubx`, ...); empty = none.
+    /// The user's choice (`SERn_FUNC`) overrides it (ADR-0014).
     pub function: Name,
+    /// The RX pad goes through a hardware inverter on the board.
+    pub rx_inverted: bool,
+    /// The MCU's UART can invert by itself.
+    pub mcu_invert: bool,
+}
+
+impl Uart {
+    /// What the port physically offers (ADR-0014).
+    #[must_use]
+    pub const fn caps(&self) -> crate::ports::PortCaps {
+        crate::ports::PortCaps {
+            tx: self.tx.pin != NONE,
+            rx: self.rx.pin != NONE,
+            rx_inverted: self.rx_inverted,
+            mcu_invert: self.mcu_invert,
+        }
+    }
 }
 
 /// One sensor.
@@ -331,11 +349,18 @@ impl BoardImage {
             });
         }
         for slot in out.uarts.iter_mut().take(r.count(MAX_UARTS)?) {
+            let instance = r.u8()?;
+            let tx = r.pin_af()?;
+            let rx = r.pin_af()?;
+            let function = r.name()?;
+            let flags = r.u8()?;
             *slot = Some(Uart {
-                instance: r.u8()?,
-                tx: r.pin_af()?,
-                rx: r.pin_af()?,
-                function: r.name()?,
+                instance,
+                tx,
+                rx,
+                function,
+                rx_inverted: flags & 1 != 0,
+                mcu_invert: flags & 2 != 0,
             });
         }
         for slot in out.sensors.iter_mut().take(r.count(MAX_SENSORS)?) {
@@ -495,6 +520,7 @@ mod build {
             pin_af(&mut p, mcu, u.tx.as_deref(), &format!("{key}_tx"))?;
             pin_af(&mut p, mcu, u.rx.as_deref(), &format!("{key}_rx"))?;
             name(&mut p, u.default.as_deref().unwrap_or(""))?;
+            p.push(u8::from(u.rx_inverted) | (u8::from(mcu.mcu.uart_invert) << 1));
         }
 
         p.push(u8::try_from(board.sensor.len()).map_err(|e| e.to_string())?);

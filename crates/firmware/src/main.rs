@@ -20,6 +20,7 @@ mod bench;
 mod log;
 mod motors;
 mod params;
+mod ports;
 mod rc;
 mod vtx;
 
@@ -511,6 +512,11 @@ async fn main(_thread: Spawner) {
         Ok(b) => setup_baro(b),
         Err(_) => Err(BARO_NOT_IN_IMAGE),
     };
+    let assignment = image
+        .as_ref()
+        .ok()
+        .map(|b| ports::assign(b, &table))
+        .unwrap_or_default();
     let motors = image.as_ref().ok().and_then(motors::Motors::from_image);
     MOTOR_COUNT.store(
         motors
@@ -565,7 +571,7 @@ async fn main(_thread: Spawner) {
         cp.NVIC.set_priority(pac::Interrupt::UART4, 0x70);
     }
     let io = IO_EXECUTOR.start(pac::Interrupt::UART4);
-    io.spawn(io_main(p.USB_OTG_FS, p.PA12, p.PA11, image.ok(), baro, t0_us).unwrap());
+    io.spawn(io_main(p.USB_OTG_FS, p.PA12, p.PA11, assignment, baro, t0_us).unwrap());
     log::run(image.ok()).await
 }
 
@@ -577,7 +583,7 @@ async fn io_main(
     usb_otg: embassy_stm32::Peri<'static, peripherals::USB_OTG_FS>,
     dp: embassy_stm32::Peri<'static, peripherals::PA12>,
     dm: embassy_stm32::Peri<'static, peripherals::PA11>,
-    image: Option<BoardImage>,
+    ports: ports::Assignment,
     baro: Result<BaroDev, u8>,
     t0_us: u64,
 ) -> ! {
@@ -609,10 +615,10 @@ async fn io_main(
     let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), 64);
     let usb = builder.build();
     spawner.spawn(usb_task(usb).unwrap());
-    if let Some((u, rx)) = image.as_ref().and_then(rc::setup) {
+    if let Some((u, rx)) = ports.rc.as_ref().and_then(rc::setup) {
         spawner.spawn(rc::task(u, rx).unwrap());
     }
-    if let Some((u, rx)) = image.as_ref().and_then(vtx::setup) {
+    if let Some((u, rx)) = ports.vtx.as_ref().and_then(vtx::setup) {
         spawner.spawn(vtx::task(u, rx).unwrap());
     }
     match baro {
@@ -682,7 +688,15 @@ async fn mavlink_link(
                 // Rotate the boot status, the loop timing and the baro.
                 // While the bench profile is on, every other message says so.
                 let bench_warning = BENCH.load(Ordering::Relaxed) && (tick / 25) % 2 == 1;
-                let st = match (tick / 25) % 12 {
+                let st = match (tick / 25) % 13 {
+                    12 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        ports::text(&mut t);
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
                     11 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         log::text(&mut t);

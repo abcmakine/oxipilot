@@ -34,16 +34,19 @@ scl = "PB10"
 sda = "PB11"
 
 [uart.usart1]
+label = "T1/R1"
 tx = "PB6"
 rx = "PB7"
 default = "smartaudio"  # analog VTX control (Betaflight: serial UART1 2048 = SmartAudio)
 
 [uart.usart2]
+label = "T2/R2"
 tx = "PA2"
 rx = "PA3"
 default = "crsf"
 
 [uart.usart6]
+label = "T6/R6"
 tx = "PC6"
 rx = "PC7"
 default = "ubx"

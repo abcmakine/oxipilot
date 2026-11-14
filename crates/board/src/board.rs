@@ -93,8 +93,17 @@ pub struct UartDef {
     pub tx: Option<String>,
     /// Alma pini.
     pub rx: Option<String>,
-    /// Açılıştaki varsayılan protokol (`mavlink2`, `crsf`...).
+    /// Açılıştaki varsayılan protokol (`mavlink2`, `crsf`...). The user's
+    /// choice (parameter `SERn_FUNC`) overrides it (ADR-0014).
     pub default: Option<String>,
+    /// The RX pad goes through a hardware inverter on the board (an SBUS
+    /// pad): normal UART signals do not work there on an MCU that cannot
+    /// invert by itself.
+    #[serde(default)]
+    pub rx_inverted: bool,
+    /// What the board's silkscreen calls the pads (`T2/R2`, `RX2`, ...),
+    /// shown by the ground station.
+    pub label: Option<String>,
 }
 
 /// Sensör örneği.

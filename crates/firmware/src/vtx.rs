@@ -9,7 +9,6 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use oxi_board::image::BoardImage;
 use oxi_bus::Topic;
 use oxi_drivers::vtx::smartaudio::{self, Parser, Reply, Settings};
 use platform_embassy::uart::{DmaRx, Options, Uart};
@@ -23,12 +22,7 @@ static SET_TO: AtomicU32 = AtomicU32::new(0);
 
 /// SmartAudio UART from the image: 4800 baud, one wire, 2 stop bits,
 /// pull-down.
-pub fn setup(b: &BoardImage) -> Option<(Uart, DmaRx)> {
-    let u = b
-        .uarts
-        .iter()
-        .flatten()
-        .find(|u| u.function.as_str() == "smartaudio")?;
+pub fn setup(u: &oxi_board::image::Uart) -> Option<(Uart, DmaRx)> {
     let opt = Options {
         half_duplex: true,
         two_stop_bits: true,

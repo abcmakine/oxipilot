@@ -986,6 +986,14 @@ executor). Measured: ~40 KB/s, 0 drops; a bitwise CRC first cost 1.08 ms
 per step (overruns), table CRC + opt-level 3 -> feed 311 us, step 823 us
 worst, 0 overruns. Next: download over MAVLink, logdec, LOG_MODE.
 
+Serial ports, ADR-0014 (2026-11-14): the board file states what each UART
+physically is (pins, `rx_inverted`, `label`), the MCU table whether it can
+invert; `oxi_board::ports::check` is the one rule (boardlint, firmware,
+ground station). User choice `SER1_FUNC`..`SER6_FUNC` (next boot), board
+capability `SERn_ALLOW` (read-only). Board image v2. GEPRC F405: ports 1,
+2, 6 allow none/MAVLink/CRSF/UBX/SmartAudio (no SBUS: no inverter, F4
+cannot invert); SBUS chosen on port 6 is refused at boot with the reason.
+
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
 worst-case step (~2x typical, likely the 100 ms pseudo updates). Design

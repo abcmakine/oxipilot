@@ -9,7 +9,7 @@ use core_types::{Duration, ParamValue};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 16;
+pub const COUNT: usize = 22;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -49,6 +49,9 @@ pub const BENCH_PROFILE: usize = 13;
 pub const VTX_POWER: usize = 14;
 /// Video transmitter at its lowest power while disarmed (platform).
 pub const VTX_LOW_DISARM: usize = 15;
+/// `SER1_FUNC`: the first of six per-UART function choices (ADR-0014),
+/// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
+pub const SER_FUNC_FIRST: usize = 16;
 
 const fn f(
     name: &'static str,
@@ -215,6 +218,60 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "VTX at its lowest power while disarmed (Betaflight vtx_low_power_disarm)",
+    },
+    ParamDef {
+        name: "SER1_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 5.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "UART1 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio",
+    },
+    ParamDef {
+        name: "SER2_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 5.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "UART2 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio",
+    },
+    ParamDef {
+        name: "SER3_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 5.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "UART3 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio",
+    },
+    ParamDef {
+        name: "SER4_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 5.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "UART4 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio",
+    },
+    ParamDef {
+        name: "SER5_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 5.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "UART5 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio",
+    },
+    ParamDef {
+        name: "SER6_FUNC",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 5.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "UART6 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio",
     },
 ];
 

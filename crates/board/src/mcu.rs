@@ -36,6 +36,10 @@ pub struct McuInfo {
     pub name: String,
     /// Verinin çıkarıldığı belge(ler).
     pub source: String,
+    /// The MCU's UARTs can invert their signals by themselves (STM32F7/H7:
+    /// yes; STM32F4: no). Decides whether SBUS needs an inverter pad.
+    #[serde(default)]
+    pub uart_invert: bool,
 }
 
 /// Bir pinin yetenekleri.
