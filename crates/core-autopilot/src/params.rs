@@ -9,7 +9,7 @@ use core_types::{Duration, ParamValue};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 25;
+pub const COUNT: usize = 26;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -49,7 +49,9 @@ pub const BENCH_PROFILE: usize = 13;
 pub const VTX_POWER: usize = 14;
 /// Video transmitter at its lowest power while disarmed (platform).
 pub const VTX_LOW_DISARM: usize = 15;
-/// `SER1_FUNC`: the first of six per-UART function choices (ADR-0014),
+/// Receiver protocol on the port with the RC role (ADR-0014).
+pub const RC_PROTO: usize = 25;
+/// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
 /// Take-off mass, kg.
@@ -229,55 +231,55 @@ pub static DEFS: [ParamDef; COUNT] = [
         name: "SER1_FUNC",
         default: ParamValue::I32(-1),
         min: -1.0,
-        max: 5.0,
+        max: 4.0,
         disarmed_only: true,
         unit: "",
-        doc: "UART1 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio",
+        doc: "UART1 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX",
     },
     ParamDef {
         name: "SER2_FUNC",
         default: ParamValue::I32(-1),
         min: -1.0,
-        max: 5.0,
+        max: 4.0,
         disarmed_only: true,
         unit: "",
-        doc: "UART2 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio",
+        doc: "UART2 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX",
     },
     ParamDef {
         name: "SER3_FUNC",
         default: ParamValue::I32(-1),
         min: -1.0,
-        max: 5.0,
+        max: 4.0,
         disarmed_only: true,
         unit: "",
-        doc: "UART3 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio",
+        doc: "UART3 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX",
     },
     ParamDef {
         name: "SER4_FUNC",
         default: ParamValue::I32(-1),
         min: -1.0,
-        max: 5.0,
+        max: 4.0,
         disarmed_only: true,
         unit: "",
-        doc: "UART4 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio",
+        doc: "UART4 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX",
     },
     ParamDef {
         name: "SER5_FUNC",
         default: ParamValue::I32(-1),
         min: -1.0,
-        max: 5.0,
+        max: 4.0,
         disarmed_only: true,
         unit: "",
-        doc: "UART5 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio",
+        doc: "UART5 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX",
     },
     ParamDef {
         name: "SER6_FUNC",
         default: ParamValue::I32(-1),
         min: -1.0,
-        max: 5.0,
+        max: 4.0,
         disarmed_only: true,
         unit: "",
-        doc: "UART6 function from the next boot: -1 board default, 0 none, 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio",
+        doc: "UART6 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX",
     },
     f(
         "VEH_MASS",
@@ -306,6 +308,15 @@ pub static DEFS: [ParamDef; COUNT] = [
         "N",
         "Thrust of one motor at full command, from the next boot (9.81 N per kgf on the motor's data sheet)",
     ),
+    ParamDef {
+        name: "RC_PROTO",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 2.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Receiver protocol on the RC port, from the next boot: 0 board default, 1 CRSF / ExpressLRS, 2 SBUS",
+    },
 ];
 
 /// The vehicle the table describes (`VEH_*`); read once at boot.

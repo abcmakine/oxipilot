@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Serial port assignment at boot (ADR-0014).
 //!
-//! For every UART of the board image: the function is the user's
-//! `SERn_FUNC` (or the board's default when it is -1), checked against what
+//! For every UART of the board image: the role is the user's `SERn_FUNC`
+//! (or the role of the board's default when it is -1); the protocol follows
+//! from the role (`RC_PROTO` for a receiver) and is checked against what
 //! the port physically offers (`oxi_board::ports::check`). A port whose
-//! choice does not fit stays off, and the reason is reported; a function
+//! choice does not fit stays off, and the reason is reported; a role
 //! claimed by two ports runs on the first one only. What each port could
 //! carry is published as `SERn_ALLOW` for the ground station.
 
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
-use core_autopilot::params::{Params, SER_FUNC_FIRST};
+use core_autopilot::params::{Params, RC_PROTO, SER_FUNC_FIRST};
 use core_types::ParamValue;
 use oxi_board::image::{BoardImage, Uart};
-use oxi_board::ports::{Incompatible, UartFunction, allowed, check};
+use oxi_board::ports::{Incompatible, Role, UartFunction, allowed, check};
 
 /// UART instances 1..=6 (index 0 = UART 1).
 pub const PORTS: usize = 6;
@@ -40,12 +41,30 @@ pub struct Assignment {
     pub vtx: Option<Uart>,
 }
 
-fn choice(table: &Params, u: &Uart) -> Option<UartFunction> {
+fn choice(table: &Params, u: &Uart) -> Option<Role> {
     let idx = SER_FUNC_FIRST + usize::from(u.instance).checked_sub(1)?;
     match table.get(idx) {
-        Some(ParamValue::I32(-1)) | None => UartFunction::from_name(u.function.as_str()),
-        Some(ParamValue::I32(c)) => UartFunction::from_code(c),
+        Some(ParamValue::I32(-1)) | None => {
+            UartFunction::from_name(u.function.as_str()).map(UartFunction::role)
+        }
+        Some(ParamValue::I32(c)) => Role::from_code(c),
         _ => None,
+    }
+}
+
+/// The receiver protocol: the user's `RC_PROTO`, else the one the board
+/// file names on its receiver port, else CRSF.
+fn rc_protocol(b: &BoardImage, table: &Params) -> UartFunction {
+    match table.get(RC_PROTO) {
+        Some(ParamValue::I32(1)) => UartFunction::Crsf,
+        Some(ParamValue::I32(2)) => UartFunction::Sbus,
+        _ => b
+            .uarts
+            .iter()
+            .flatten()
+            .filter_map(|u| UartFunction::from_name(u.function.as_str()))
+            .find(|f| f.role() == Role::Rc)
+            .unwrap_or(UartFunction::Crsf),
     }
 }
 
@@ -53,6 +72,7 @@ fn choice(table: &Params, u: &Uart) -> Option<UartFunction> {
 pub fn assign(b: &BoardImage, table: &Params) -> Assignment {
     let mut a = Assignment::default();
     let mut taken = 0u32;
+    let rc = rc_protocol(b, table);
     for u in b.uarts.iter().flatten() {
         let Some(slot) = usize::from(u.instance)
             .checked_sub(1)
@@ -61,17 +81,19 @@ pub fn assign(b: &BoardImage, table: &Params) -> Assignment {
             continue;
         };
         ALLOW[slot].store(allowed(u.caps()), Ordering::Relaxed);
-        let Some(f) = choice(table, u) else {
+        let Some(role) = choice(table, u) else {
             continue;
         };
+        let f = role.protocol(rc);
         let code = f as u8;
+        let claim = 1 << role as u32;
         let state = if let Err(why) = check(f, u.caps()) {
             WHY[slot].store(why as u8 + 1, Ordering::Relaxed);
             UNFIT
-        } else if f != UartFunction::None && taken & (1 << code) != 0 {
+        } else if role != Role::None && taken & claim != 0 {
             DUPLICATE
         } else {
-            taken |= 1 << code;
+            taken |= claim;
             match f {
                 UartFunction::Crsf => {
                     a.rc = Some(*u);

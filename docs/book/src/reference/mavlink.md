@@ -33,8 +33,8 @@ project's ground station, lives in its own repository (ADR-0011).
 | Mission protocol (`MISSION_COUNT`, `..._REQUEST_INT`, `..._ITEM_INT`, `..._ACK`, `..._CLEAR_ALL`, `..._REQUEST_LIST`) | in / out | - |
 
 The board adds read-only `SER1_ALLOW` .. `SER6_ALLOW` after the core's
-parameters (ADR-0014): which functions each UART can carry, bit per
-`SERn_FUNC` code; setting them is answered with the value and changes
+parameters (ADR-0014): which protocols each UART can carry (bit 1 MAVLink 2,
+2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio); setting them is answered with the value and changes
 nothing.
 
 Parameter mapping: integers and booleans travel as `INT32` (the value
