@@ -21,6 +21,13 @@ setpoint (sticks / hold / mission) -> attitude P -> angular rate INDI -> torque 
   saturation handling: torque is kept before thrust, saturation is
   reported as an event.
 
+The firmware builds the vehicle from the parameters `VEH_MASS`,
+`VEH_ARM` and `VEH_THRUST_MAX` at boot (`core_autopilot::params::vehicle`).
+INDI turns torques into motor commands with the mass, lever and thrust of
+the model, so these must describe the real airframe before the first
+arm; the defaults are the 2 kg reference vehicle of the simulator. The
+moments of inertia are scaled from the reference with `mass * arm^2`.
+
 The vehicle type lives **only** here (vehicle plug-in and allocation):
 the estimator and the rest of the core are vehicle-independent. TinyMPC
 and the safety filter of plan §5.1 are not implemented yet.

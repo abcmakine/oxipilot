@@ -994,6 +994,23 @@ capability `SERn_ALLOW` (read-only). Board image v2. GEPRC F405: ports 1,
 2, 6 allow none/MAVLink/CRSF/UBX/SmartAudio (no SBUS: no inverter, F4
 cannot invert); SBUS chosen on port 6 is refused at boot with the reason.
 
+Pre-flight review (2026-11-14), a read of firmware, platform layer, core,
+estimator, controllers and the main drivers before the first arm. Fixed:
+vehicle model from `VEH_MASS`/`VEH_ARM`/`VEH_THRUST_MAX` instead of the
+fixed 2 kg reference; DFU reboot and the watchdog test refused while
+armed; heartbeat carries the armed flag and flight mode; position modes
+need a valid heading; failsafe with attitude but no height levels the
+vehicle and does not mistake a meaningless climb rate for a landing; a
+panic stops the control loop (watchdog reset blocks arming) instead of
+leaving it flying without I/O; status rotation picked the RC lines with
+the wrong modulus. F405 after this: text 126 988 B, rodata 7 688 B.
+Still open from the review: motor order and direction against the
+core's order (props-off test), a mission waypoint is skipped after an RC
+hold, home stays in the old local frame after an estimator reset, IMU and
+control loop run on unsynchronised 1 kHz clocks, telemetry rates follow
+the loop count not time, `Uart::write` timeout is marginal at 4800 baud,
+two devices on one SPI bus are not guarded (boardlint should refuse).
+
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
 worst-case step (~2x typical, likely the 100 ms pseudo updates). Design

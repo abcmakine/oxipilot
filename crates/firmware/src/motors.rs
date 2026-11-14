@@ -5,12 +5,14 @@
 //! battery a wrong frame can spin a motor):
 //! 1. A throttle frame goes out only while the core reports armed
 //!    (`Outputs::is_armed`); every other case sends `0` (motor stop).
-//! 2. The core starts disarmed and cannot arm without RC; today there is
-//!    no RC on the board, so only `0` and beeps can go out.
+//! 2. The core starts disarmed and cannot arm without RC; until RC is
+//!    handed to the core only `0` and beeps can go out.
 //! 3. ESC commands (beeps) are sent only while disarmed, and only the
 //!    beep commands 1..=5, which never turn a motor.
-//! 4. A non-finite or negative command is `0`; the bench profile's cap
-//!    (30 %) is applied by the core before this.
+//! 4. While armed a non-finite or negative command becomes the lowest
+//!    throttle value (the motor keeps idling, it is never a full-scale
+//!    frame); the bench profile's cap (30 %) is applied by the core
+//!    before this.
 //!
 //! Motor order and spin direction must be checked with props off before
 //! the first arm (open item).

@@ -579,3 +579,42 @@ fn kestirimci_iraksamasi_olay_uretir() {
     assert!((o.state.pos_ned_m.x - 1000.0).abs() < 5.0);
     assert!(o.state.is_finite());
 }
+
+#[test]
+fn failsafe_without_a_height_estimate_levels_and_keeps_the_motors_running() {
+    // IMU only: the attitude becomes valid on the ground, the height never.
+    let mut a = Autopilot::new(Config::sitl());
+    let step = |a: &mut Autopilot, k: u64| {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::ZERO);
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+        a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                ..Inputs::empty()
+            },
+        )
+    };
+    let mut o = Outputs::default();
+    for k in 0..1500 {
+        o = step(&mut a, k);
+    }
+    assert!(o.state.flags.supports_attitude_control());
+    assert!(!o.state.flags.vertical_valid);
+    // In the air in Stabilize, then the RC link is gone.
+    a.mode = FlightMode::Stabilize;
+    a.landed = false;
+    // Throttle above hover, so Stabilize itself does not see a landing.
+    a.rc = Some(rc(1600));
+    a.rc_t = Some(t(1_500_000));
+    for k in 1500..3500 {
+        o = step(&mut a, k);
+    }
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+    // Levelled by the attitude loop, not only rate damping; and a climb
+    // rate that means nothing is not read as "landed": no motor cut.
+    assert_eq!(o.control_mode, ControlMode::AttitudeControl);
+    assert!(o.actuators.active_motors().iter().all(|m| *m > 0.3));
+}
