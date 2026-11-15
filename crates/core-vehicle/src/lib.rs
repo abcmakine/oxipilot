@@ -74,31 +74,6 @@ impl QuadXParams {
         }
     }
 
-    /// A quad of the given mass, arm and motor thrust; everything else
-    /// follows the reference vehicle ([`Self::quad_x_2kg`]): inertia scales
-    /// with `mass * arm^2`, the yaw moment per thrust with the arm (propeller
-    /// size follows the frame). Non-finite or non-positive inputs fall back
-    /// to the reference value.
-    #[must_use]
-    pub fn scaled(mass_kg: f32, arm_m: f32, max_thrust_n: f32) -> Self {
-        let r = Self::quad_x_2kg();
-        let ok = |v: f32, d: f32| if v.is_finite() && v > 0.0 { v } else { d };
-        let (m, a, t) = (
-            ok(mass_kg, r.mass_kg),
-            ok(arm_m, r.arm_m),
-            ok(max_thrust_n, r.max_thrust_n),
-        );
-        let k = (m / r.mass_kg) * (a / r.arm_m) * (a / r.arm_m);
-        Self {
-            mass_kg: m,
-            inertia_kgm2: r.inertia_kgm2 * k,
-            arm_m: a,
-            max_thrust_n: t,
-            yaw_moment_per_thrust_m: r.yaw_moment_per_thrust_m * (a / r.arm_m),
-            ..r
-        }
-    }
-
     /// Motorun eksenlere dik moment kolu, m (`arm / √2`).
     #[must_use]
     pub fn lever_m(&self) -> f32 {

@@ -21,16 +21,13 @@ setpoint (sticks / hold / mission) -> attitude P -> angular rate INDI -> torque 
   saturation handling: torque is kept before thrust, saturation is
   reported as an event.
 
-The firmware builds the vehicle from the parameters `VEH_MASS`,
-`VEH_ARM` and `VEH_THRUST_MAX` at boot (`core_autopilot::params::vehicle`).
-INDI turns torques into motor commands with the mass, lever and thrust of
-the model, so these must describe the real airframe before the first
-arm; the defaults are the 2 kg reference vehicle of the simulator. The
-moments of inertia are scaled from the reference with `mass * arm^2`.
-
-These three parameters are interim and the user is not to be asked for
-them. Only the thrust-to-weight ratio turned out to matter, and the core
-learns it in flight.
+INDI and the allocation turn torques and thrust into motor commands with
+a vehicle model. The user is not asked for mass, arm or motor thrust
+(PX4 and ArduPilot do not ask either): the firmware runs on the 2 kg
+reference quad of the simulator (`QuadXParams::quad_x_2kg`), and the core
+corrects the one number that turned out to matter, the thrust-to-weight
+ratio, in flight. The parameters `VEH_MASS`, `VEH_ARM` and
+`VEH_THRUST_MAX` existed briefly and were removed for this reason.
 
 ### Thrust gain: the model corrected in flight
 

@@ -1021,8 +1021,10 @@ Vehicle model without asking the user (owner's decision, 2026-11-14).
 Principle: Oxipilot sits between hobby and industry, and setup must not
 ask for what the vehicle can find out itself; PX4 and ArduPilot do not
 ask for mass, arm or motor thrust (they learn the hover throttle), so
-neither do we. `VEH_MASS`, `VEH_ARM` and `VEH_THRUST_MAX` are interim and
-must not become a setup step in the ground station.
+neither do we. `VEH_MASS`, `VEH_ARM` and `VEH_THRUST_MAX` were removed the
+same day (23 core parameters); the firmware runs on the reference model
+and the learned thrust gain. Board: 29 parameters served, saved
+choices kept (stored by name); text 127 492 B, rodata 7 384 B.
 Measured in the simulator (core keeps the 2 kg reference model, the
 simulated vehicle differs, AltHold climb to 3 m, hold, 15 degree roll step):
 
@@ -1058,8 +1060,7 @@ roll step, land (`vehicles_the_model_does_not_describe_fly_and_land_in_althold`)
 thrust-to-weight 1.6 to 6.5, 0.25 kg to 4 kg: all hold height within
 0.1 m, overshoot under 0.25 m, gain within 5 % of the truth, land and
 disarm. F405: text 127 908 B (+744), rodata 7 844 B. Still open here: the gain is not stored across boots (every
-flight starts from the model and learns within about a second);
-`VEH_*` leave the user's view once this has flown on the board; frames
+flight starts from the model and learns within about a second); frames
 that are not geometrically similar and other motor time constants are
 not covered by the simulator runs.
 
