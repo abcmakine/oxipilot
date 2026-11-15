@@ -30,13 +30,13 @@ so.
 | Phase 1 item | Status |
 |---|---|
 | HAL: STM32F4 port | Running on a GEPRC F405: clocks, SPI, I2C, USB, timers, flash, watchdog |
-| Drivers: ICM-42688-P, BMP280/DPS310, u-blox, SBUS/CRSF, DShot | IMU, DPS310 and DShot (stop frames and beeps; throttle only when armed) on the board; RC: CRSF link to the receiver proven (channels not yet to the core); GNSS in SITL/host only |
+| Drivers: ICM-42688-P, BMP280/DPS310, u-blox, SBUS/CRSF, DShot | IMU, DPS310, CRSF (channels to the core, arm and mode switches) and DShot (motor order, direction and motor test checked props off) on the board; GNSS in SITL/host only |
 | Reduced InEKF, SITL then replay | Done; rate split (ADR-0012) measured on the board |
 | INDI attitude control | Done in SITL and JSBSim |
-| Quadrotor vehicle plug-in | Done |
+| Quadrotor vehicle plug-in | Done; quad +, hexa X/+, octo X/+ as well, one firmware (ADR-0016) |
 | MAVLink 2 + QGroundControl compatibility | MAVLink 2 with OxiDeck (ADR-0011); QGroundControl not yet verified |
 | Compliance v1: geofence, basic Remote ID | Done; bench profile for the desk |
-| Binary logging + host decoder | Input-complete log and replay on the host; **the decoder `logdec` is not implemented yet**; no on-board log yet |
-| **Gate:** stabilize and position-hold flight on an F405 | **Not yet flown** - RC input on the board comes next, then motor order and direction checks |
+| Binary logging + host decoder | On-board flight log on the SPI flash (`LOG_MODE`: normal PX4-like rates, or replay with every input) and replay on the host; **the decoder `logdec` and download over MAVLink are not implemented yet** |
+| **Gate:** stabilize and position-hold flight on an F405 | **Not yet flown** - arming from the transmitter, motor order and direction are done on the bench; next: `BENCH_PROFILE` off and a first hover in Stabilize |
 
 The work log with every package and measurement is `docs/is-paketleri.md`.

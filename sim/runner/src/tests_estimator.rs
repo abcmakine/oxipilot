@@ -119,8 +119,8 @@ fn sim(alt: f32, seed: u64) -> Sim {
 /// Motorları hover hızında başlatır ve orada sabitler.
 fn hover(s: &mut Sim) {
     let h = s.vehicle().hover_command(&Environment::default());
-    s.vehicle_mut().set_motor_speeds([h; 4]);
-    s.set_motor_override(Some([h; 4]));
+    s.vehicle_mut().set_motor_speeds(&[h; 4]);
+    s.set_motor_override(Some([h, h, h, h, 0.0, 0.0, 0.0, 0.0]));
 }
 
 #[allow(
@@ -209,7 +209,7 @@ fn hoverdan_serbest_dususte_kestirim_izler() {
     let mut iraksama = 0;
     for k in 0..adim(20.0) {
         if k == kes {
-            s.set_motor_override(Some([0.0; 4]));
+            s.set_motor_override(Some([0.0; 8]));
         }
         let rec = s.step();
         iraksama += iraksama_say(&rec);

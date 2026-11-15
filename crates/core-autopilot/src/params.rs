@@ -6,10 +6,11 @@
 //! has the same cause and effect it is named in the description.
 
 use core_types::{Duration, FlightMode, ParamValue};
+use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 45;
+pub const COUNT: usize = 46;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -69,6 +70,8 @@ pub const RC_MODE_FIRST: usize = 38;
 pub const MODE_POSITIONS: usize = 6;
 /// Flight log content (platform, ADR-0013): 0 off, 1 normal, 2 replay.
 pub const LOG_MODE: usize = 44;
+/// Multirotor frame (ADR-0016), read by the platform at boot.
+pub const FRAME_TYPE: usize = 45;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -500,6 +503,15 @@ pub static DEFS: [ParamDef; COUNT] = [
         unit: "",
         doc: "Flight log from the next boot: 0 off, 1 normal (IMU 250 Hz, state 25 Hz, every other input; PX4's default profile), 2 replay (every input of every step, for exact replay; PX4 SDLOG_PROFILE replay)",
     },
+    ParamDef {
+        name: "FRAME_TYPE",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 5.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Multirotor frame from the next boot: 0 quad X, 1 quad +, 2 hexa X, 3 hexa +, 4 octo X, 5 octo +",
+    },
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -516,47 +528,68 @@ pub fn for_replay_log(p: &Params) -> Params {
     out
 }
 
-/// `OUTn_FUNC = -1`: the quad-X numbering most boards are printed and wired
-/// for (Betaflight's: M1 rear right, M2 front right, M3 rear left, M4 front
-/// left), as core positions (1 front right, 2 rear left, 3 front left,
-/// 4 rear right).
-const DEFAULT_OUT: [i32; OUTPUTS] = [4, 1, 2, 3, 0, 0, 0, 0];
-
-/// Motors of the frame (quad X today; ADR-0015 leaves room for more).
-pub const FRAME_MOTORS: usize = 4;
-
-/// The core motor index (0-based) each output drives, `None` for none or
-/// for a position the frame does not have.
+/// The frame `FRAME_TYPE` names (quad X for an unknown value).
 #[must_use]
-pub fn motor_outputs(p: &Params) -> [Option<usize>; OUTPUTS] {
+pub fn frame(p: &Params) -> Frame {
+    Frame::from_code(p.i32(FRAME_TYPE)).unwrap_or(Frame::QuadX)
+}
+
+/// `OUTn_FUNC = -1` for output `k` (0-based) on `frame`. Quad X: the
+/// numbering most boards are printed and wired for (Betaflight's: M1 rear
+/// right, M2 front right, M3 rear left, M4 front left) as core positions
+/// (1 front right, 2 rear left, 3 front left, 4 rear right). The other
+/// frames list their motors in Betaflight's order already: output n drives
+/// motor n.
+fn default_out(frame: Frame, k: usize) -> i32 {
+    const QUAD_X: [i32; 4] = [4, 1, 2, 3];
+    match frame {
+        Frame::QuadX => QUAD_X.get(k).copied().unwrap_or(0),
+        f if k < f.motors() => i32::try_from(k + 1).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// The resolved `OUTn_FUNC` of output `k` (0-based).
+fn out_code(p: &Params, frame: Frame, k: usize) -> i32 {
+    match p.i32(OUT_FUNC_FIRST + k) {
+        -1 => default_out(frame, k),
+        v => v,
+    }
+}
+
+/// The core motor index (0-based) each output drives on `frame`, `None`
+/// for none or for a position the frame does not have.
+#[must_use]
+pub fn motor_outputs(p: &Params, frame: Frame) -> [Option<usize>; OUTPUTS] {
     let mut out = [None; OUTPUTS];
     for (k, slot) in out.iter_mut().enumerate() {
-        let v = match p.i32(OUT_FUNC_FIRST + k) {
-            -1 => DEFAULT_OUT[k],
-            v => v,
-        };
-        *slot = usize::try_from(v - 1).ok().filter(|&m| m < FRAME_MOTORS);
+        *slot = usize::try_from(out_code(p, frame, k) - 1)
+            .ok()
+            .filter(|&m| m < frame.motors());
     }
     out
 }
 
-/// Every motor position of the frame is driven by exactly one output, and
-/// no output names a position the frame does not have.
+/// Every motor position of `frame` is driven by exactly one output, no
+/// output names a position the frame does not have, and none drives a
+/// motor from an output the board does not have (`board_outputs`; 0: not
+/// known, not checked).
 #[must_use]
-pub fn motor_outputs_valid(p: &Params) -> bool {
-    let mut seen = [0u8; FRAME_MOTORS];
-    for (k, default) in DEFAULT_OUT.iter().enumerate() {
-        let v = match p.i32(OUT_FUNC_FIRST + k) {
-            -1 => *default,
-            v => v,
-        };
-        match usize::try_from(v - 1) {
-            Ok(m) if m < FRAME_MOTORS => seen[m] += 1,
+pub fn motor_outputs_valid(p: &Params, frame: Frame, board_outputs: u8) -> bool {
+    let mut seen = [0u8; MAX_FRAME_MOTORS];
+    for k in 0..OUTPUTS {
+        match usize::try_from(out_code(p, frame, k) - 1) {
+            Ok(m) if m < frame.motors() => {
+                if board_outputs != 0 && k >= usize::from(board_outputs) {
+                    return false;
+                }
+                seen[m] += 1;
+            }
             Ok(_) => return false,
             Err(_) => {}
         }
     }
-    seen.iter().all(|&n| n == 1)
+    seen[..frame.motors()].iter().all(|&n| n == 1)
 }
 
 /// The flight mode of an `RC_MODEn` value (the heartbeat's mode numbers).
@@ -617,10 +650,10 @@ mod tests {
     #[test]
     fn the_default_outputs_give_each_motor_position_one_output() {
         let p = Params::new(&DEFS);
-        assert!(motor_outputs_valid(&p));
+        assert!(motor_outputs_valid(&p, Frame::QuadX, 0));
         // M1 rear right, M2 front right, M3 rear left, M4 front left.
         assert_eq!(
-            motor_outputs(&p),
+            motor_outputs(&p, Frame::QuadX),
             [Some(3), Some(0), Some(1), Some(2), None, None, None, None]
         );
     }
@@ -638,13 +671,39 @@ mod tests {
         };
         set(&mut p, "OUT1_FUNC", 1);
         assert!(
-            !motor_outputs_valid(&p),
+            !motor_outputs_valid(&p, Frame::QuadX, 0),
             "front right twice, rear right none"
         );
         set(&mut p, "OUT2_FUNC", 4);
-        assert!(motor_outputs_valid(&p), "swapped is fine");
+        assert!(motor_outputs_valid(&p, Frame::QuadX, 0), "swapped is fine");
         set(&mut p, "OUT3_FUNC", 0);
-        assert!(!motor_outputs_valid(&p), "rear left has no output");
+        assert!(
+            !motor_outputs_valid(&p, Frame::QuadX, 0),
+            "rear left has no output"
+        );
+    }
+
+    #[test]
+    fn other_frames_default_to_output_n_drives_motor_n_and_check_the_board() {
+        let p = Params::new(&DEFS);
+        assert!(motor_outputs_valid(&p, Frame::HexX, 0));
+        assert_eq!(
+            motor_outputs(&p, Frame::HexX),
+            [
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(4),
+                Some(5),
+                None,
+                None
+            ]
+        );
+        // A hexa on a board with four motor outputs cannot arm.
+        assert!(!motor_outputs_valid(&p, Frame::HexX, 4));
+        assert!(motor_outputs_valid(&p, Frame::QuadX, 4));
+        assert!(motor_outputs_valid(&p, Frame::OctoPlus, 8));
     }
 
     #[test]

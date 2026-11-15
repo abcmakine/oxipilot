@@ -12,7 +12,7 @@ ADR-0007), and `create(id, bus)` builds the one the board image names.
 | IMU | ICM-42688-P | Yes, SPI3, 1 kHz |
 | Barometer | DPS310, BMP280 | DPS310 on I2C2, 32 Hz |
 | GNSS | u-blox (UBX) | Host tests only |
-| RC | SBUS, CRSF | CRSF link on USART2 (420 kbaud, DMA): receiver answers pings; channels not yet given to the core |
+| RC | SBUS, CRSF | CRSF on USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches verified on the bench; SBUS has no task yet |
 | VTX | SmartAudio 1 / 2 / 2.1 | USART1, one wire: power from `VTX_POWER` / `VTX_LOW_DISARM` |
 | ESC | DShot | DShot600 on 4 outputs, ESC beep verified with a battery |
 
@@ -51,9 +51,10 @@ spin a motor. The output is built so that cannot happen by mistake:
   -1 board default, 0 none, 1..8 the motor position of the frame (quad X:
   1 front right, 2 rear left, 3 front left, 4 rear right; the core's
   allocation order). The default maps Betaflight's printed numbering (M1
-  rear right, M2 front right, M3 rear left, M4 front left). The core
-  refuses to arm (`MotorOutputs`) unless every position has exactly one
-  output.
+  rear right, M2 front right, M3 rear left, M4 front left); on the other
+  frames output n drives motor n (ADR-0016). The core refuses to arm
+  (`MotorOutputs`) unless every motor of the frame has exactly one output
+  and none is beyond the board's motor outputs.
 - **Spin direction** is `MOT_REV`, a bit per output. While disarmed the
   firmware sends a burst of ten "normal"/"reversed" commands every 2 s:
   ESCs are usually powered after the board (USB first, battery later).
@@ -80,10 +81,14 @@ bound transmitter, so it proves wiring and baud rate in both directions.
 GEPRC F405 bench: "BFPV Nano 2G4RX", ExpressLRS 4.0.0, every ping
 answered, 0 bad frames.
 
-**Channels are not handed to the core yet.** Next: channels and link
-quality into `Inputs::rc`, the arm switch, then motor order and direction
-with props off. An unbound ExpressLRS receiver enters bind mode on its own
-at power-up; that is expected.
+Every decoded frame is published on `rc::FRAME`; the control interrupt
+hands each new one to the core as `Inputs::rc` (sticks through
+`RC_MAP_*`, the arm and mode switches of
+[Modes, arming and failsafe](modes-and-failsafe.md)). The same channels go
+to the ground station as `RC_CHANNELS`. An unbound ExpressLRS receiver
+enters bind mode on its own at power-up; that is expected. After the
+board restarts, the transmitter link takes a few seconds: until then the
+receiver answers pings but sends no channels (`rc dev ... ch 0 0 0 0`).
 
 ## Video transmitter (SmartAudio)
 

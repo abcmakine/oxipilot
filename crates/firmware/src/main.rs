@@ -567,9 +567,13 @@ async fn main(_thread: Spawner) {
     let config = Config {
         reset_cause: reset,
         params: table,
-        // The vehicle model stays the reference quad: the user is not asked
-        // for mass, arm or motor thrust; the core learns the thrust gain
-        // in flight (`Autopilot::thrust_gain`).
+        // The reference vehicle on the frame the user chose (ADR-0016): the
+        // user is not asked for mass, arm or motor thrust; the core learns
+        // the thrust gain in flight (`Autopilot::thrust_gain`).
+        vehicle: core_vehicle::Vehicle::Multirotor(core_vehicle::MultirotorParams::reference_on(
+            core_autopilot::params::frame(&table),
+        )),
+        board_outputs: MOTOR_COUNT.load(Ordering::Relaxed),
         compliance: if bench {
             core_types::ComplianceConfig::bench()
         } else {
@@ -585,6 +589,7 @@ async fn main(_thread: Spawner) {
             compliance: config.compliance,
             params: config.params,
             reset_cause: config.reset_cause,
+            board_outputs: config.board_outputs,
         },
         log::Mode::from_param(table.i32(core_autopilot::params::LOG_MODE)),
     );

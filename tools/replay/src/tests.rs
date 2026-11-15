@@ -3,7 +3,7 @@
 
 use super::*;
 use core_types::{Command, CommandSource, FlightMode, Inputs, StampedCommand};
-use core_vehicle::{QuadXParams, Vehicle};
+use core_vehicle::{MultirotorParams, Vehicle};
 use std::cell::RefCell;
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -53,10 +53,11 @@ fn baslik() -> LogHeader {
     LogHeader {
         loop_rate_hz: 1000.0,
         rng_seed: 7,
-        vehicle: Vehicle::QuadX(QuadXParams::quad_x_2kg()),
+        vehicle: Vehicle::Multirotor(MultirotorParams::quad_x_2kg()),
         compliance: core_types::ComplianceConfig::sitl(),
         params,
         reset_cause: core_types::ResetCause::PowerOn,
+        board_outputs: 0,
     }
 }
 
@@ -75,6 +76,7 @@ fn elle_log(adimlar: &[(u64, &[StampedCommand])], boz: impl Fn(usize, &mut Outpu
         compliance: h.compliance,
         params: h.params,
         reset_cause: h.reset_cause,
+        board_outputs: h.board_outputs,
     });
     for (i, (us, cmds)) in adimlar.iter().enumerate() {
         let t = Timestamp::from_micros(*us);

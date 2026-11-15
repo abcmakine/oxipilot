@@ -18,29 +18,129 @@
 
 use core_types::{ActuatorSet, DofSpec, Vec3};
 
-/// X-quad motor yerleşimi: `(ileri, sağ)` işaretleri; kol uzunluğunun `1/√2`
-/// katıyla ölçeklenir.
-///
-/// | İndeks | Konum | Dönüş (üstten) |
-/// |---|---|---|
-/// | 0 | ön sağ | saat yönü tersi (CCW) |
-/// | 1 | arka sol | CCW |
-/// | 2 | ön sol | saat yönü (CW) |
-/// | 3 | arka sağ | CW |
-///
-/// Simülasyon (`sim-vehicles::QUAD_X_*`) bu tabloyla birebir aynı olmak
-/// zorundadır; `sim-runner` içindeki tutarlılık testi bunu zorlar. Aksi hâlde
-/// simülasyon "doğru" uçar ama gerçek araç ters tepki verir.
-pub const QUAD_X_POSITION_SIGN: [(f32, f32); 4] =
-    [(1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0)];
+/// Motors a frame can have.
+pub const MAX_FRAME_MOTORS: usize = 8;
 
-/// Motor başına yaw reaksiyon momentinin işareti: CCW pervane gövdeye CW
-/// (pozitif) moment uygular.
-pub const QUAD_X_YAW_SIGN: [f32; 4] = [1.0, 1.0, -1.0, -1.0];
+/// Multirotor frame geometry (ADR-0016). One firmware flies every frame;
+/// `FRAME_TYPE` picks it at boot. The numbers are stable (parameter values,
+/// log wire).
+///
+/// Positions are unit vectors in the body frame, `(forward, right)`, scaled
+/// by the arm length; the yaw sign is the reaction torque of the motor's
+/// spin (+1: the propeller turns counter-clockwise seen from above and
+/// pushes the body clockwise). Quad X keeps the core's original order;
+/// every other frame lists its motors in Betaflight's order, so a board
+/// wired for Betaflight works with the default output assignment.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Frame {
+    /// Quad X: front right, rear left, front left, rear right.
+    QuadX = 0,
+    /// Quad +: rear, right, left, front.
+    QuadPlus = 1,
+    /// Hexa X: rear right, front right, rear left, front left, right, left.
+    HexX = 2,
+    /// Hexa +: rear right, front right, rear left, front left, front, rear.
+    HexPlus = 3,
+    /// Octo X (flat): mid-front left, front right, mid-rear right, rear left,
+    /// front left, mid-front right, rear right, mid-rear left.
+    OctoX = 4,
+    /// Octo + (flat): front left, front right, rear right, rear left, front,
+    /// right, rear, left.
+    OctoPlus = 5,
+}
 
-/// X-quad fiziksel parametreleri.
+const H: f32 = core::f32::consts::FRAC_1_SQRT_2;
+const C30: f32 = 0.866_025_4;
+const C22: f32 = 0.923_879_5;
+const S22: f32 = 0.382_683_43;
+
+const QUAD_X: [(f32, f32, f32); 4] = [(H, H, 1.0), (-H, -H, 1.0), (H, -H, -1.0), (-H, H, -1.0)];
+const QUAD_PLUS: [(f32, f32, f32); 4] = [
+    (-1.0, 0.0, -1.0),
+    (0.0, 1.0, 1.0),
+    (0.0, -1.0, 1.0),
+    (1.0, 0.0, -1.0),
+];
+const HEX_X: [(f32, f32, f32); 6] = [
+    (-C30, 0.5, 1.0),
+    (C30, 0.5, 1.0),
+    (-C30, -0.5, -1.0),
+    (C30, -0.5, -1.0),
+    (0.0, 1.0, -1.0),
+    (0.0, -1.0, 1.0),
+];
+const HEX_PLUS: [(f32, f32, f32); 6] = [
+    (-0.5, C30, 1.0),
+    (0.5, C30, -1.0),
+    (-0.5, -C30, 1.0),
+    (0.5, -C30, -1.0),
+    (1.0, 0.0, 1.0),
+    (-1.0, 0.0, -1.0),
+];
+const OCTO_X: [(f32, f32, f32); 8] = [
+    (S22, -C22, 1.0),
+    (C22, S22, 1.0),
+    (-S22, C22, 1.0),
+    (-C22, -S22, 1.0),
+    (C22, -S22, -1.0),
+    (S22, C22, -1.0),
+    (-C22, S22, -1.0),
+    (-S22, -C22, -1.0),
+];
+const OCTO_PLUS: [(f32, f32, f32); 8] = [
+    (H, -H, 1.0),
+    (H, H, 1.0),
+    (-H, H, 1.0),
+    (-H, -H, 1.0),
+    (1.0, 0.0, -1.0),
+    (0.0, 1.0, -1.0),
+    (-1.0, 0.0, -1.0),
+    (0.0, -1.0, -1.0),
+];
+
+impl Frame {
+    /// Every frame, in code order.
+    pub const ALL: [Self; 6] = [
+        Self::QuadX,
+        Self::QuadPlus,
+        Self::HexX,
+        Self::HexPlus,
+        Self::OctoX,
+        Self::OctoPlus,
+    ];
+
+    /// From a `FRAME_TYPE` value.
+    #[must_use]
+    pub fn from_code(c: i32) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| *f as i32 == c)
+    }
+
+    /// `(forward, right, yaw sign)` of each motor, unit arm.
+    #[must_use]
+    pub const fn geometry(self) -> &'static [(f32, f32, f32)] {
+        match self {
+            Self::QuadX => &QUAD_X,
+            Self::QuadPlus => &QUAD_PLUS,
+            Self::HexX => &HEX_X,
+            Self::HexPlus => &HEX_PLUS,
+            Self::OctoX => &OCTO_X,
+            Self::OctoPlus => &OCTO_PLUS,
+        }
+    }
+
+    /// Number of motors.
+    #[must_use]
+    pub const fn motors(self) -> usize {
+        self.geometry().len()
+    }
+}
+
+/// Multirotor physical parameters (the reference is a 2 kg quad X).
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct QuadXParams {
+pub struct MultirotorParams {
+    /// Frame geometry.
+    pub frame: Frame,
     /// Kütle, kg.
     pub mass_kg: f32,
     /// Asal atalet momentleri (köşegen), kg·m².
@@ -59,11 +159,12 @@ pub struct QuadXParams {
     pub drag_ns_per_m: f32,
 }
 
-impl QuadXParams {
+impl MultirotorParams {
     /// 2 kg sınıfı X-quad (itki/ağırlık ≈ 2.4).
     #[must_use]
     pub const fn quad_x_2kg() -> Self {
         Self {
+            frame: Frame::QuadX,
             mass_kg: 2.0,
             inertia_kgm2: Vec3::new(0.02, 0.02, 0.04),
             arm_m: 0.25,
@@ -74,10 +175,19 @@ impl QuadXParams {
         }
     }
 
-    /// Motorun eksenlere dik moment kolu, m (`arm / √2`).
+    /// The reference vehicle on another frame (same motors, mass and arm;
+    /// the core learns the real thrust in flight).
     #[must_use]
-    pub fn lever_m(&self) -> f32 {
-        self.arm_m * core::f32::consts::FRAC_1_SQRT_2
+    pub const fn reference_on(frame: Frame) -> Self {
+        let mut p = Self::quad_x_2kg();
+        p.frame = frame;
+        p
+    }
+
+    /// Number of motors.
+    #[must_use]
+    pub const fn motors(&self) -> usize {
+        self.frame.motors()
     }
 
     /// Normalize komut (`[0, 1]`) → motor itkisi, N.
@@ -104,16 +214,15 @@ impl QuadXParams {
 
     /// Motor itkilerinin gövdeye uyguladığı moment, N·m.
     #[must_use]
-    pub fn torque_from_thrusts(&self, t: &[f32; 4]) -> Vec3 {
-        let r = self.lever_m();
+    pub fn torque_from_thrusts(&self, t: &[f32]) -> Vec3 {
+        let a = self.arm_m;
         let k = self.yaw_moment_per_thrust_m;
         let mut m = Vec3::ZERO;
-        for i in 0..4 {
-            let (sx, sy) = QUAD_X_POSITION_SIGN[i];
-            // pos × (0, 0, -T) = (-sy·r·T, sx·r·T, 0)
-            m.x -= sy * r * t[i];
-            m.y += sx * r * t[i];
-            m.z += QUAD_X_YAW_SIGN[i] * k * t[i];
+        for (&(fx, fy, s), &ti) in self.frame.geometry().iter().zip(t) {
+            // pos × (0, 0, -T) = (-y·T, x·T, 0)
+            m.x -= fy * a * ti;
+            m.y += fx * a * ti;
+            m.z += s * k * ti;
         }
         m
     }
@@ -127,30 +236,38 @@ impl QuadXParams {
 /// modeliyle aynı biçimdedir (birinci derece hız, itki ∝ hız²).
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct MotorModel {
-    speed: [f32; 4],
+    speed: [f32; MAX_FRAME_MOTORS],
 }
 
 impl MotorModel {
     /// Motorlar durmuş.
     #[must_use]
     pub const fn new() -> Self {
-        Self { speed: [0.0; 4] }
+        Self {
+            speed: [0.0; MAX_FRAME_MOTORS],
+        }
     }
 
     /// Motor hızlarını sıfırlar (disarm).
     pub fn reset(&mut self) {
-        self.speed = [0.0; 4];
+        self.speed = [0.0; MAX_FRAME_MOTORS];
     }
 
     /// `cmds` komutlarıyla `dt_s` ilerletir; tahmini itkileri (N) döner.
-    pub fn update(&mut self, p: &QuadXParams, cmds: &[f32], dt_s: f32) -> [f32; 4] {
+    pub fn update(
+        &mut self,
+        p: &MultirotorParams,
+        cmds: &[f32],
+        dt_s: f32,
+    ) -> [f32; MAX_FRAME_MOTORS] {
         let alpha = if p.motor_tau_s > 0.0 && dt_s > 0.0 {
             1.0 - libm::expf(-dt_s / p.motor_tau_s)
         } else {
             1.0
         };
-        let mut t = [0.0; 4];
-        for (i, (speed, thrust)) in self.speed.iter_mut().zip(&mut t).enumerate() {
+        let mut t = [0.0; MAX_FRAME_MOTORS];
+        let n = p.motors();
+        for (i, (speed, thrust)) in self.speed.iter_mut().zip(&mut t).enumerate().take(n) {
             let c = cmds.get(i).copied().unwrap_or(0.0);
             let c = if c.is_nan() { 0.0 } else { c.clamp(0.0, 1.0) };
             *speed += (c - *speed) * alpha;
@@ -163,8 +280,8 @@ impl MotorModel {
 /// Derlemeye giren araç tipleri.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Vehicle {
-    /// X yerleşimli quadrotor.
-    QuadX(QuadXParams),
+    /// Multirotor of any [`Frame`].
+    Multirotor(MultirotorParams),
 }
 
 impl Vehicle {
@@ -172,7 +289,7 @@ impl Vehicle {
     #[must_use]
     pub const fn dof(&self) -> DofSpec {
         match self {
-            Self::QuadX(_) => DofSpec::multirotor(),
+            Self::Multirotor(_) => DofSpec::multirotor(),
         }
     }
 
@@ -180,7 +297,7 @@ impl Vehicle {
     #[must_use]
     pub const fn mass_kg(&self) -> f32 {
         match self {
-            Self::QuadX(p) => p.mass_kg,
+            Self::Multirotor(p) => p.mass_kg,
         }
     }
 
@@ -188,7 +305,7 @@ impl Vehicle {
     #[must_use]
     pub const fn inertia_kgm2(&self) -> Vec3 {
         match self {
-            Self::QuadX(p) => p.inertia_kgm2,
+            Self::Multirotor(p) => p.inertia_kgm2,
         }
     }
 
@@ -197,8 +314,16 @@ impl Vehicle {
     #[must_use]
     pub fn drag_coeff_per_s(&self) -> f32 {
         match self {
-            Self::QuadX(p) if p.mass_kg > 0.0 => p.drag_ns_per_m / p.mass_kg,
-            Self::QuadX(_) => 0.0,
+            Self::Multirotor(p) if p.mass_kg > 0.0 => p.drag_ns_per_m / p.mass_kg,
+            Self::Multirotor(_) => 0.0,
+        }
+    }
+
+    /// The multirotor frame.
+    #[must_use]
+    pub const fn frame(&self) -> Frame {
+        match self {
+            Self::Multirotor(p) => p.frame,
         }
     }
 
@@ -206,7 +331,7 @@ impl Vehicle {
     #[must_use]
     pub const fn motor_count(&self) -> usize {
         match self {
-            Self::QuadX(_) => 4,
+            Self::Multirotor(p) => p.motors(),
         }
     }
 
@@ -230,8 +355,8 @@ impl Vehicle {
 mod tests {
     use super::*;
 
-    fn p() -> QuadXParams {
-        QuadXParams::quad_x_2kg()
+    fn p() -> MultirotorParams {
+        MultirotorParams::quad_x_2kg()
     }
 
     #[test]
@@ -262,8 +387,22 @@ mod tests {
     }
 
     #[test]
+    fn every_frame_is_balanced_so_equal_thrust_makes_no_torque() {
+        for f in Frame::ALL {
+            let p = MultirotorParams::reference_on(f);
+            let m = p.torque_from_thrusts(&[3.0; MAX_FRAME_MOTORS][..f.motors()]);
+            assert!(m.max_abs() < 1e-5, "{f:?}: {m:?}");
+            assert_eq!(Frame::from_code(f as i32), Some(f));
+            // Unit arms.
+            for &(x, y, _) in f.geometry() {
+                assert!(((x * x + y * y) - 1.0).abs() < 1e-5, "{f:?}");
+            }
+        }
+    }
+
+    #[test]
     fn guvenli_durum_kanallari_doldurur() {
-        let a = Vehicle::QuadX(p()).safe_state();
+        let a = Vehicle::Multirotor(p()).safe_state();
         assert_eq!(a.motor_count, 4);
         assert!(a.active_motors().iter().all(|m| *m == 0.0));
     }

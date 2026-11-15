@@ -44,7 +44,7 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log şeması sürümü. Kodlamada geriye uyumsuz her değişiklikte artırılır.
-pub const SCHEMA_VERSION: u16 = 10;
+pub const SCHEMA_VERSION: u16 = 11;
 
 /// Başlık kaydının ilk dört baytı.
 pub const MAGIC: [u8; 4] = *b"OXIL";
@@ -58,6 +58,9 @@ pub const FRAME_OVERHEAD: usize = 2 + 1 + 2 + 4;
 /// Tek bir çerçeve için önerilen arabellek boyutu. Bir `Outputs` kaydı ~800
 /// bayttır; bir adımda tipik sensör yükü bunun çok altındadır.
 pub const RECOMMENDED_BUF: usize = 4096;
+/// The largest frame the firmware passes through its log ring (the header
+/// with the whole parameter table is the largest; a test keeps it below).
+pub const MAX_FIRMWARE_FRAME: usize = 2048;
 
 /// Kayıt türleri. Sayılar şemanın parçasıdır.
 pub mod kind {
@@ -97,6 +100,8 @@ pub struct LogHeader {
     pub params: core_autopilot::params::Params,
     /// Why the processor started (blocks arming after a fault reset).
     pub reset_cause: core_types::ResetCause,
+    /// Motor outputs of the board (0: not known).
+    pub board_outputs: u8,
 }
 
 impl LogHeader {
@@ -117,6 +122,7 @@ impl LogHeader {
             compliance: Wire::get(&mut r)?,
             params: Wire::get(&mut r)?,
             reset_cause: Wire::get(&mut r)?,
+            board_outputs: Wire::get(&mut r)?,
         };
         r.finish()?;
         Ok(h)
@@ -138,6 +144,7 @@ pub fn write_header(h: &LogHeader, out: &mut [u8]) -> Result<usize, EncodeError>
         h.compliance.put(w);
         h.params.put(w);
         h.reset_cause.put(w);
+        h.board_outputs.put(w);
     })
 }
 

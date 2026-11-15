@@ -70,7 +70,7 @@ use core_types::{
     Timestamp, Vec3, Wrench,
 };
 use core_types::{MissionError, MissionItem};
-use core_vehicle::{MotorModel, QuadXParams, Vehicle};
+use core_vehicle::{MotorModel, MultirotorParams, Vehicle};
 use params::Params;
 
 pub mod params;
@@ -158,6 +158,9 @@ pub struct Config {
     /// Why the processor started (from the platform's reset flags). A fault
     /// reset blocks arming until a deliberate restart.
     pub reset_cause: ResetCause,
+    /// Motor outputs the board has (0: not known; SITL). A motor assigned
+    /// to an output beyond them blocks arming.
+    pub board_outputs: u8,
 }
 
 impl Config {
@@ -169,10 +172,11 @@ impl Config {
         Self {
             loop_rate_hz: 1000.0,
             rng_seed: 0,
-            vehicle: Vehicle::QuadX(QuadXParams::quad_x_2kg()),
+            vehicle: Vehicle::Multirotor(MultirotorParams::quad_x_2kg()),
             compliance: ComplianceConfig::regulated(),
             params: Params::new(&params::DEFS),
             reset_cause: ResetCause::PowerOn,
+            board_outputs: 0,
         }
     }
 
@@ -673,7 +677,7 @@ impl Autopilot {
     }
 
     fn control(&mut self, t: Timestamp, out: &mut Outputs) {
-        let Vehicle::QuadX(mut p) = self.config.vehicle;
+        let Vehicle::Multirotor(mut p) = self.config.vehicle;
         let dt = self.config.dt_s();
         let st = out.state;
         let inertia = self.config.vehicle.inertia_kgm2();
@@ -704,7 +708,9 @@ impl Autopilot {
                     let c = if thr < THROTTLE_IDLE_MAX {
                         0.0
                     } else {
-                        tilt_compensate(thr * 4.0 * p.max_thrust_n, st.att)
+                        #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
+                        let full = p.motors() as f32 * p.max_thrust_n;
+                        tilt_compensate(thr * full, st.att)
                     };
                     (
                         c,
@@ -1053,7 +1059,7 @@ impl Autopilot {
     /// ground carries the vehicle and the accelerometer reads 1 g for any
     /// thrust. This replaces asking the user for mass and motor thrust
     /// (PX4 and ArduPilot learn a hover throttle for the same reason).
-    fn learn_thrust_gain(&mut self, thrust_now: &[f32; 4], accel_bias_z: f32, hover: f32, dt: f32) {
+    fn learn_thrust_gain(&mut self, thrust_now: &[f32], accel_bias_z: f32, hover: f32, dt: f32) {
         // Nor while a touchdown is suspected: the ground may already be
         // carrying the vehicle.
         if self.landed || self.touchdown < 1.0 || self.landing_since.is_some() {
@@ -1605,7 +1611,11 @@ impl Autopilot {
             Some(RejectReason::AlreadyInState)
         } else if self.config.reset_cause.is_fault() {
             Some(RejectReason::UnexpectedReset)
-        } else if !params::motor_outputs_valid(&self.params) {
+        } else if !params::motor_outputs_valid(
+            &self.params,
+            self.config.vehicle.frame(),
+            self.config.board_outputs,
+        ) {
             Some(RejectReason::MotorOutputs)
         } else if !self.attitude_ok(t) {
             Some(RejectReason::EstimatorNotReady)

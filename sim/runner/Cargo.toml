@@ -22,10 +22,10 @@ oxi-log.workspace = true
 oxi-simlink.workspace = true
 oxi-mavlink.workspace = true
 core-math.workspace = true
+core-vehicle.workspace = true
 serde = { workspace = true, features = ["std"] }
 toml.workspace = true
 
 [dev-dependencies]
 core-estimator.workspace = true
-core-vehicle.workspace = true
 libm.workspace = true

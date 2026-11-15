@@ -135,7 +135,7 @@ pub struct Sim {
     sample_counts: [u64; 4],
     imu_corrupt: bool,
     log: Option<LogSink>,
-    motor_override: Option<[f32; 4]>,
+    motor_override: Option<[f32; 8]>,
     rc_sticks: Option<[u16; 4]>,
     remote_id: Option<RemoteIdReport>,
     gust: V3,
@@ -220,10 +220,17 @@ impl Sim {
         reason = "periyot pozitif"
     )]
     pub fn new(cfg: SimConfig) -> Self {
+        // The core knows the frame (as FRAME_TYPE tells the firmware), not
+        // the simulated vehicle's mass or motors.
+        let frame = core_vehicle::Frame::from_code(i32::from(cfg.quad.frame))
+            .unwrap_or(core_vehicle::Frame::QuadX);
         let ap_cfg = Config {
             loop_rate_hz: cfg.rate_hz,
             rng_seed: cfg.seed,
             compliance: cfg.compliance,
+            vehicle: core_vehicle::Vehicle::Multirotor(
+                core_vehicle::MultirotorParams::reference_on(frame),
+            ),
             ..Config::sitl()
         };
         Self {
@@ -269,6 +276,7 @@ impl Sim {
             compliance: c.compliance,
             params,
             reset_cause: c.reset_cause,
+            board_outputs: c.board_outputs,
         };
         let mut sink = LogSink {
             w,
@@ -343,7 +351,7 @@ impl Sim {
     /// "hover komutu ile sabit motor" senaryosu. Çekirdeğin girdisi ve çıktısı
     /// değişmez, log ve replay etkilenmez; yalnızca araç modeline giden komut
     /// değişir.
-    pub fn set_motor_override(&mut self, cmd: Option<[f32; 4]>) {
+    pub fn set_motor_override(&mut self, cmd: Option<[f32; 8]>) {
         self.motor_override = cmd;
     }
 
@@ -523,8 +531,11 @@ impl Sim {
         };
 
         let m = &outputs.actuators.motors;
-        let cmd = self.motor_override.unwrap_or([m[0], m[1], m[2], m[3]]);
-        let wrench = self.quad.update(cmd, &self.body, &env, dt);
+        let n = sim_vehicles::frames::geometry(self.quad.params.frame).len();
+        let mut cmd = [0.0f32; 8];
+        cmd[..n].copy_from_slice(&m[..n]);
+        let cmd = self.motor_override.unwrap_or(cmd);
+        let wrench = self.quad.update(&cmd[..n], &self.body, &env, dt);
         let info = sim_physics::step(&mut self.body, &self.quad.body_params(), &env, &wrench, dt);
 
         self.k += 1;

@@ -148,7 +148,7 @@ fn rc_kaybinda_yumusak_iner_ve_disarm_olur() {
 
 #[test]
 fn cekirdek_ve_simulasyon_arac_modeli_ayni() {
-    let c = core_vehicle::QuadXParams::quad_x_2kg();
+    let c = core_vehicle::MultirotorParams::quad_x_2kg();
     let m = sim_vehicles::QuadParams::quad_x_2kg();
     assert_eq!(c.mass_kg, m.mass_kg);
     assert_eq!(
@@ -160,11 +160,15 @@ fn cekirdek_ve_simulasyon_arac_modeli_ayni() {
     assert_eq!(c.yaw_moment_per_thrust_m, m.yaw_moment_per_thrust_m);
     assert_eq!(c.motor_tau_s, m.motor_tau_s);
     assert_eq!(c.drag_ns_per_m, m.drag_ns_per_m);
-    assert_eq!(
-        core_vehicle::QUAD_X_POSITION_SIGN,
-        sim_vehicles::QUAD_X_POSITION_SIGN
-    );
-    assert_eq!(core_vehicle::QUAD_X_YAW_SIGN, sim_vehicles::QUAD_X_YAW_SIGN);
+    // Every frame: same motor positions and spins on both sides, or the
+    // simulator flies "right" while the real vehicle reacts the wrong way.
+    for f in core_vehicle::Frame::ALL {
+        assert_eq!(
+            f.geometry(),
+            sim_vehicles::frames::geometry(f as u8),
+            "{f:?}"
+        );
+    }
 }
 
 /// Stabilize'da kalkıp AltHold'a geçer; gaz çubuğu ortada.
@@ -991,5 +995,58 @@ fn vehicles_the_model_does_not_describe_fly_and_land_in_althold() {
             (after / gain - 1.0).abs() < 0.1,
             "{name}: touchdown moved the gain {gain:.2} -> {after:.2}"
         );
+    }
+}
+
+/// One firmware, every frame (ADR-0016): the core is told the frame, the
+/// simulator flies that geometry. Each takes off in AltHold from the
+/// ground, holds height, follows a roll step and lands.
+#[test]
+fn every_frame_takes_off_holds_height_and_lands() {
+    for code in 0..6u8 {
+        let mut s = Sim::new(SimConfig {
+            duration_s: 0.0,
+            seed: 21,
+            quad: QuadParams {
+                frame: code,
+                ..QuadParams::quad_x_2kg()
+            },
+            ..SimConfig::default()
+        });
+        s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+        kos(&mut s, 5.0, |_| {});
+        s.send_command(Command::Arm);
+        kos(&mut s, 0.5, |_| {});
+        s.send_command(Command::SetMode(FlightMode::AltHold));
+        s.set_rc(Some([ORTA, ORTA, 1650, ORTA]));
+        let mut n = 0;
+        while s.truth().altitude_m() < 3.0 {
+            let _ = s.step();
+            n += 1;
+            assert!(n < 20_000, "frame {code}: did not reach 3 m");
+        }
+        s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
+        kos(&mut s, 4.0, |_| {});
+        let hold = s.truth().altitude_m();
+        let mut dev: f32 = 0.0;
+        let mut tilt: f32 = 0.0;
+        kos(&mut s, 5.0, |r| {
+            dev = dev.max((r.truth.altitude_m() - hold).abs());
+            tilt = tilt.max(egim_deg(&r.truth));
+        });
+        assert!(dev < 0.15, "frame {code}: height wanders {dev:.3} m");
+        assert!(tilt < 3.0, "frame {code}: tilt {tilt:.2} deg in hover");
+        s.set_rc(Some([1700, ORTA, ORTA, ORTA]));
+        kos(&mut s, 1.5, |_| {});
+        let roll = roll_deg(s.truth()).abs();
+        assert!((10.0..13.5).contains(&roll), "frame {code}: roll {roll:.1}");
+        s.set_rc(Some([ORTA, ORTA, 1100, ORTA]));
+        let mut i = 0;
+        while s.autopilot().mode() != FlightMode::Disarmed {
+            let _ = s.step();
+            i += 1;
+            assert!(i < 20_000, "frame {code}: did not land");
+        }
+        assert!(s.truth().altitude_m() < 0.05);
     }
 }

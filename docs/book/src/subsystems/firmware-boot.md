@@ -2,6 +2,31 @@
 
 Crates: `crates/firmware` (the binary), `crates/platform-embassy`.
 
+## Where things are (`crates/firmware/src`)
+
+Three execution contexts, by priority (ADR-0002):
+
+| Context | Runs | Must not |
+|---|---|---|
+| TIM6 interrupt, 1 kHz, priority 0x10 | IMU read, `Autopilot::step`, DShot frames, log copy | wait, allocate, or take more than ~0.85 ms (measured armed; an overrun skips a step and starves everything below) |
+| I/O executor (UART4 interrupt, 0x70) | USB and MAVLink, RC, VTX, baro, log encoder | block the control loop (they only exchange data through topics, atomics and SPSC queues) |
+| Thread mode | flight-log writer (flash erase and program) | - (lowest; stalls here only fill the ring) |
+
+| File | What it does |
+|---|---|
+| `main.rs` | Boot sequence below, the TIM6 handler (`TIM6_DAC`), the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters), heartbeat contract |
+| `params.rs` | Parameter table at boot and save across a reset; read-only `SERn_ALLOW` served after the core's parameters |
+| `ports.rs` | Serial port roles at boot (ADR-0014): `SERn_FUNC` + `RC_PROTO` checked against the board, `Assignment` for the tasks |
+| `rc.rs` | CRSF task: DMA receive, parse, ping; `FRAME` topic to the core, `RC_CHANNELS` |
+| `vtx.rs` | SmartAudio task: power from `VTX_POWER` / `VTX_LOW_DISARM` |
+| `motors.rs` | The one place that decides what goes to the ESCs: output roles (`OUTn_FUNC`), direction (`MOT_REV`), motor test, beeps (ADR-0015) |
+| `notices.rs` | Arm refusals, refused commands and mode changes as one-shot STATUSTEXT |
+| `log.rs` | Flight log: feed in the control interrupt, `encoder` task, `run` writer, `LOG_MODE` (ADR-0013) |
+| `bench.rs` | Boot-time timing of the estimator on the board |
+
+Board-specific facts (pins, buses, sensors, ports, motor pins) never live
+here: they come from the board image ([board definition](board-image.md)).
+
 ## Boot sequence (GEPRC F405)
 
 1. **DFU request?** A magic word in reset-surviving RAM means "enter the
@@ -21,7 +46,8 @@ Crates: `crates/firmware` (the binary), `crates/platform-embassy`.
 7. **Sensors from the image:** IMU on SPI (WHO_AM_I checked), barometer on
    I2C (initialised by its I/O task, retried while the chip boots).
 8. **Core:** `Autopilot::new(Config)` with the reset cause, the loaded
-   parameters and the compliance profile.
+   parameters, the compliance profile, the vehicle on the `FRAME_TYPE`
+   frame and the board's motor output count.
 9. **Watchdog starts**, then the 1 kHz control timer; then USB and the
    MAVLink link.
 

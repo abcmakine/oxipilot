@@ -56,3 +56,4 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `RC_MODE5` | int32 | 4 | 2 .. 6 | - | no | Flight mode at mode switch position 5: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
 | `RC_MODE6` | int32 | 4 | 2 .. 6 | - | no | Flight mode at mode switch position 6: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
 | `LOG_MODE` | int32 | 1 | 0 .. 2 | - | yes | Flight log from the next boot: 0 off, 1 normal (IMU 250 Hz, state 25 Hz, every other input; PX4's default profile), 2 replay (every input of every step, for exact replay; PX4 SDLOG_PROFILE replay) |
+| `FRAME_TYPE` | int32 | 0 | 0 .. 5 | - | yes | Multirotor frame from the next boot: 0 quad X, 1 quad +, 2 hexa X, 3 hexa +, 4 octo X, 5 octo + |

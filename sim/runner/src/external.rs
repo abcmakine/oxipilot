@@ -220,6 +220,7 @@ pub fn run_external(
             compliance: c.compliance,
             params: core_autopilot::params::for_replay_log(&c.params),
             reset_cause: c.reset_cause,
+            board_outputs: c.board_outputs,
         };
         write_frame(w.as_mut(), |b| oxi_log::write_header(&h, b))?;
     }
@@ -545,7 +546,7 @@ pub fn reference_client(server: SocketAddr, duration_s: f32, seed: u64) -> io::R
         } else {
             [0.0; 4]
         };
-        let w = quad.update(cmd, &body, &env, dt);
+        let w = quad.update(&cmd, &body, &env, dt);
         sim_physics::step(&mut body, &quad.body_params(), &env, &w, dt);
     }
     Ok(())
