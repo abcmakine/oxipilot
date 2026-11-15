@@ -69,6 +69,7 @@ in the control interrupt: the feed took up to ~460 us and the loop
 overran; that is why normal is the default. In normal mode the feed is
 now ~20 us (a copy), the log ~13 KB/s. Download over MAVLink comes next.
 
-`logdec` (log to CSV/JSON) is planned but **not implemented yet**. An on-board flight log (the GEPRC
-board has 16 MB of SPI flash) is an open item; until then the ground
-station records its own log (OxiDeck, `.tlog`).
+`logdec` (log to CSV/JSON) and downloading the log over MAVLink are
+planned but **not implemented yet**; today the on-board log stays on the
+flash, and the ground station records its own log as well (OxiDeck,
+`.tlog`).
