@@ -28,6 +28,19 @@ builds for the same reason).
 The reference board file `boards/geprc-f405-hd.toml` documents where its
 pin assignments came from.
 
+## IMU axes and `rotation`
+
+A sensor's `rotation` is its mounting as Betaflight writes it (`yaw180` is
+Betaflight's `CW180_DEG`), in the chip's own frame: right-handed, z out of
+the package top, so x forward, y left, z up. `platform_embassy::board::
+rotate` applies the mounting and then turns that frame into the body frame
+the core uses (FRD: x forward, y right, z down) by 180 degrees about x.
+Check on a new board: level on the desk the estimate reads roll and pitch
+near 0 (not 180); tilted right roll is positive, nose up pitch is
+positive. Until 2026-11-16 the last turn was missing and the GEPRC F405
+estimate held the vehicle upside down on the desk (roll 179 deg); arming
+is now refused when the vehicle is not level (`NotLevel`).
+
 ## Status LED
 
 `[board] led = "PC14"` (and `led_active_low`, default true) names the

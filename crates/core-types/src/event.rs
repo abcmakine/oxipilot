@@ -219,6 +219,8 @@ pub enum RejectReason {
     RcChannels,
     /// The kill switch is on.
     KillSwitch,
+    /// The vehicle is tilted more than `STAB_TILT_MAX` (or upside down).
+    NotLevel,
 }
 
 /// Sabit kapasiteli olay kuyruğu.

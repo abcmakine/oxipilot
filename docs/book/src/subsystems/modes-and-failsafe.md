@@ -7,6 +7,7 @@ Crates: `core-autopilot`, `core-failsafe`.
 | Mode | Needs | Behaviour |
 |---|---|---|
 | Disarmed | - | Motors at zero |
+| Manual | RC | Rate mode: sticks give body rates (`ACRO_RATE` roll/pitch, `ACRO_YAW_RATE` yaw, shaped by `ACRO_EXPO` / `ACRO_EXPO_Y`: `(1 - e) x + e x^3`, PX4's curve) and collective thrust; nothing levels the vehicle (PX4's Acro) |
 | Stabilize | attitude, RC | Sticks give tilt, yaw rate and collective thrust |
 | AltHold | + vertical estimate | Throttle stick is a climb rate |
 | PositionHold | + horizontal position (real GNSS) | Holds position and altitude |
@@ -23,8 +24,10 @@ Refused, each time with an `ArmRejected` event and a reason, when: the
 last start was a watchdog or brown-out reset (`UnexpectedReset`), the
 estimator is not ready, compliance denies it (outside the fence, Remote
 ID required but not confirmed), RC is missing, the throttle is not low, or
-a motor position has no output (`MotorOutputs`, see Drivers), or two RC
-functions share a channel (`RcChannels`). The ground station can arm,
+a motor position has no output (`MotorOutputs`, see Drivers), two RC
+functions share a channel (`RcChannels`), or the vehicle is tilted more
+than `STAB_TILT_MAX` or upside down (`NotLevel`, as PX4 and ArduPilot; a
+wrong IMU rotation in a board file shows up here first). The ground station can arm,
 disarm and change mode on the board too (`COMMAND_LONG`, see the MAVLink
 contract): the firmware hands the command to the core through
 `COMMANDS`, where it gets the same checks.

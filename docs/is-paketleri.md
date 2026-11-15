@@ -88,6 +88,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | LOG_MODE (2026-11-15) | 132940 B + 11672 B | 27568 B bss | log encoding out of the control interrupt |
 | ADR-0016 (2026-11-15) | 135500 B + 12252 B | 28600 B bss | frames |
 | ADR-0017 (2026-11-16) | 141444 B + 13656 B | 28824 B bss | Tramp, SmartAudio 1/2, VTX levels, Return/Kill switches, UART4/5, LED |
+| IMU frame, Manual (2026-11-16) | 144700 B + 14360 B | 29144 B bss | IMU FRD fix, NotLevel, Manual + expo, SERVO_OUTPUT_RAW, bench scaling |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -1137,6 +1138,24 @@ switches.
 Board: image v3 and firmware flashed, 60 parameters, `ports 1:sa 2:crsf
 3:off 4:off 5:off 6:ubx-`, all six `SERn_ALLOW` 119, saved settings kept;
 text 141 444 B, rodata 13 656 B, bss 28 824 B.
+
+IMU axes, motor response and Manual mode (2026-11-16): the motor response
+test on the bench showed roll/pitch answered backwards and the outputs
+swinging with the sticks centred; the board's estimate read roll 179 deg
+level on the desk. Cause: the IMU chip's z-up frame was never turned into
+the core's FRD frame (`platform_embassy::board::rotate`; SITL sensors are
+FRD already, so tests could not see it). Fixed and checked by hand: tilt
+right roll +94, left -85, nose down pitch -88, up +77. Arming is refused
+when not level (`NotLevel`). The bench limit now scales motor commands
+into idle..30 % instead of cutting at 30 % (cutting hid every difference
+at mid throttle). Motor outputs go out as `SERVO_OUTPUT_RAW`. New mode
+Manual (rate, `ACRO_RATE`, mode code 1). Board, after the fix: every stick
+in Stabilize and Manual moves the right motors (roll right: left up, right
+down; pitch forward: rear up, front down; yaw right: front right and rear
+left up). Every earlier board test ran on an upside-down estimate.
+Rates and expo for Manual (`ACRO_RATE`, `ACRO_YAW_RATE`, `ACRO_EXPO`,
+`ACRO_EXPO_Y`, PX4's curve). 58 core parameters. F405: text 144 700 B,
+rodata 14 360 B, bss 29 144 B.
 
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the

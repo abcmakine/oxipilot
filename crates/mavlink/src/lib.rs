@@ -171,6 +171,7 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         MissionItemInt::ID => Some(MissionItemInt::CRC_EXTRA),
         StatusText::ID => Some(StatusText::CRC_EXTRA),
         RcChannels::ID => Some(RcChannels::CRC_EXTRA),
+        ServoOutputRaw::ID => Some(ServoOutputRaw::CRC_EXTRA),
         _ => None,
     }
 }
@@ -383,6 +384,33 @@ macro_rules! msg {
         }
     };
 }
+
+msg!(
+    /// SERVO_OUTPUT_RAW (#36): what goes to the first eight outputs, us
+    /// (1000 = stop/idle .. 2000 = full); the extension fields are not sent.
+    ServoOutputRaw, id = 36, crc = 222, len = 21, {
+        /// Since boot, us (wraps).
+        time_usec: u32,
+        /// Output 1, us.
+        servo1_raw: u16,
+        /// Output 2, us.
+        servo2_raw: u16,
+        /// Output 3, us.
+        servo3_raw: u16,
+        /// Output 4, us.
+        servo4_raw: u16,
+        /// Output 5, us.
+        servo5_raw: u16,
+        /// Output 6, us.
+        servo6_raw: u16,
+        /// Output 7, us.
+        servo7_raw: u16,
+        /// Output 8, us.
+        servo8_raw: u16,
+        /// Output bank (0: outputs 1..8).
+        port: u8,
+    }
+);
 
 msg!(
     /// RC_CHANNELS (#65): the receiver's channels as the vehicle sees them.

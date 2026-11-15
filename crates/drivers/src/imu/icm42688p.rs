@@ -10,8 +10,9 @@
 //! first, then the 14 data bytes (temperature, accel, gyro) are read in one
 //! burst.
 //!
-//! Axes are the sensor's own; the board's `rotation` is applied by the
-//! platform.
+//! Axes are the sensor's own (right-handed, z out of the package top); the
+//! board's `rotation` and the change to the body frame (FRD) are applied
+//! by the platform (`platform_embassy::board::rotate`).
 
 use core_types::{ImuSample, SensorId, Timestamp, Vec3};
 use oxi_hal::spi::{Operation, SpiDevice};

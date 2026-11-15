@@ -745,8 +745,8 @@ async fn mavlink_link(
         let mut tick: u32 = 0;
         loop {
             let o = OUTPUTS.latest();
-            let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 4] = [None; 4];
-            let mut lens = [0usize; 4];
+            let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 5] = [None; 5];
+            let mut lens = [0usize; 5];
             let mut add =
                 |k: usize, m: &dyn Fn(&mut [u8; MAX_FRAME_LEN], u8) -> usize, seq: &mut u8| {
                     let mut b = [0u8; MAX_FRAME_LEN];
@@ -760,6 +760,10 @@ async fn mavlink_link(
             if tick.is_multiple_of(3) {
                 let rc = rc::channels_message();
                 add(3, &|b, s| encode(&rc, s, VEHICLE, b), &mut seq);
+            }
+            if tick % 3 == 1 {
+                let so = motors::output_message();
+                add(4, &|b, s| encode(&so, s, VEHICLE, b), &mut seq);
             }
             if tick.is_multiple_of(25) {
                 let hb = heartbeat();

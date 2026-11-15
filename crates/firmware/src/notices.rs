@@ -63,7 +63,7 @@ pub fn take() -> Option<StatusText> {
 }
 
 fn reason(code: u32) -> &'static str {
-    const ALL: [RejectReason; 18] = [
+    const ALL: [RejectReason; 19] = [
         RejectReason::EstimatorNotReady,
         RejectReason::ModeUnsupportedForVehicle,
         RejectReason::MissingSensorForMode,
@@ -82,6 +82,7 @@ fn reason(code: u32) -> &'static str {
         RejectReason::MotorOutputs,
         RejectReason::RcChannels,
         RejectReason::KillSwitch,
+        RejectReason::NotLevel,
     ];
     match ALL.into_iter().find(|r| *r as u32 == code) {
         Some(RejectReason::EstimatorNotReady) => "estimator not ready",
@@ -102,6 +103,7 @@ fn reason(code: u32) -> &'static str {
         Some(RejectReason::MotorOutputs) => "motor outputs (OUTn_FUNC)",
         Some(RejectReason::RcChannels) => "two RC functions on one channel",
         Some(RejectReason::KillSwitch) => "kill switch is on",
+        Some(RejectReason::NotLevel) => "not level (or IMU rotation wrong)",
         None => "?",
     }
 }

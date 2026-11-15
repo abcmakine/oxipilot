@@ -28,9 +28,24 @@ pub fn load() -> Result<BoardImage, ImageError> {
 }
 
 /// Applies a board-image rotation code (see `oxi_board::image::rotation_code`)
-/// to a sensor vector, giving the vehicle body frame.
+/// to a sensor vector, giving the vehicle body frame (FRD: x forward, y
+/// right, z down).
+///
+/// IMU chips report in their own right-handed frame with z out of the top
+/// of the package; with the chip's x forward that is forward-left-up. The
+/// board file's rotation (Betaflight's `CW180_DEG` is our `yaw180`) is the
+/// chip's mounting in that z-up frame, so it is applied first; then
+/// forward-left-up becomes FRD by turning 180 degrees about x. Without
+/// that last step a level board read +1 g on z and the estimator held the
+/// vehicle upside down (measured on the GEPRC F405, 2026-11-16).
 #[must_use]
 pub fn rotate(code: u8, v: Vec3) -> Vec3 {
+    let m = mount(code, v);
+    Vec3::new(m.x, -m.y, -m.z)
+}
+
+/// The chip's mounting, in the chip's z-up frame.
+fn mount(code: u8, v: Vec3) -> Vec3 {
     let yawed = |v: Vec3, k: u8| match k {
         1 => Vec3::new(-v.y, v.x, v.z),
         2 => Vec3::new(-v.x, -v.y, v.z),

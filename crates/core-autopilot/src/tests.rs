@@ -853,3 +853,110 @@ fn the_return_switch_asks_for_return_and_gives_the_mode_switch_back() {
     let _ = rc_step(&mut a, 506, rc_sw(1000, 2000, 1000, 1000, 1000));
     assert_eq!(a.mode(), FlightMode::Stabilize);
 }
+
+#[test]
+fn the_bench_limit_scales_so_motor_differences_stay_visible() {
+    assert_eq!(bench_scale(0.0), 0.0);
+    assert_eq!(bench_scale(IDLE_CMD), IDLE_CMD);
+    assert!((bench_scale(1.0) - BENCH_MOTOR_MAX).abs() < 1e-6);
+    // Two motors the controller wants apart stay apart (cutting at 0.3
+    // made both 0.3).
+    let (a, b) = (bench_scale(0.7), bench_scale(0.8));
+    assert!(a < b && b <= BENCH_MOTOR_MAX, "{a} {b}");
+    assert!(bench_scale(f32::NAN).is_nan() || bench_scale(f32::NAN) <= BENCH_MOTOR_MAX);
+}
+
+/// A SITL autopilot whose IMU says it lies at `roll` (rad) on the ground.
+fn tilted(roll: f32) -> Autopilot {
+    let mut a = Autopilot::new(Config::sitl());
+    for k in 0..800u64 {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::ZERO);
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(
+            0.0,
+            9.806_65 * libm::sinf(roll),
+            -9.806_65 * libm::cosf(roll),
+        );
+        let _ = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                ..Inputs::empty()
+            },
+        );
+    }
+    a
+}
+
+#[test]
+fn arming_is_refused_upside_down_or_tilted_and_allowed_level() {
+    for (roll, ok) in [
+        (0.0f32, true),
+        (0.2, true),
+        (0.8, false),
+        (core::f32::consts::PI, false),
+    ] {
+        let mut a = tilted(roll);
+        let ts = t(800_000);
+        let mut s = imu(Vec3::ZERO);
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(
+            0.0,
+            9.806_65 * libm::sinf(roll),
+            -9.806_65 * libm::cosf(roll),
+        );
+        let arm = [cmd(CommandSource::GroundStation, Command::Arm)];
+        let o = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                rc: Some(rc(1000)),
+                commands: &arm,
+                ..Inputs::empty()
+            },
+        );
+        let refused = events(&o).any(|e| {
+            e == Event::ArmRejected {
+                reason: RejectReason::NotLevel,
+            }
+        });
+        assert_eq!(!refused, ok, "roll {roll}");
+    }
+}
+
+#[test]
+fn manual_mode_commands_rates_from_the_sticks() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    a.handle_command(
+        t(502_000),
+        &cmd(CommandSource::Rc, Command::SetMode(FlightMode::Manual)),
+        &mut EventQueue::default(),
+    );
+    assert_eq!(a.mode(), FlightMode::Manual);
+    a.landed = false;
+    // Roll right at mid throttle: the right motors (front right 0, rear
+    // right 3) slow down, the left ones speed up.
+    let mut r = rc8(1550, 2000, 1000);
+    r.channels[0] = 1800;
+    let mut o = Outputs::default();
+    for k in 503..520 {
+        o = rc_step(&mut a, k, r);
+    }
+    let m = o.actuators.motors;
+    assert_eq!(o.control_mode, ControlMode::RateControl);
+    assert!(m[1] > m[0] && m[2] > m[3], "{m:?}");
+}
+
+#[test]
+fn expo_keeps_the_ends_and_softens_the_centre() {
+    assert_eq!(expo(1.0, 0.7), 1.0);
+    assert_eq!(expo(-1.0, 0.7), -1.0);
+    assert_eq!(expo(0.0, 0.7), 0.0);
+    assert!((expo(0.5, 0.0) - 0.5).abs() < 1e-6, "0 is linear");
+    assert!(expo(0.5, 1.0) < 0.2, "1 is cubic: 0.125");
+    assert!(expo(0.3, 0.5) < 0.3);
+}

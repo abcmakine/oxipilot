@@ -699,14 +699,16 @@ impl Autopilot {
         self.learn_thrust_gain(&thrust_now, st.accel_bias_mps2.z, hover, dt);
         let climb = st.climb_rate_mps();
         let (collective, torque, control_mode) = match self.mode {
-            FlightMode::Stabilize | FlightMode::AltHold | FlightMode::PositionHold => {
+            FlightMode::Manual
+            | FlightMode::Stabilize
+            | FlightMode::AltHold
+            | FlightMode::PositionHold => {
                 let sp = if self.mode == FlightMode::PositionHold {
                     self.position_attitude_setpoint(&st, dt, true)
                 } else {
                     self.stick_attitude_setpoint(dt)
                 };
-                let (collective, mode, wants_up, wants_down) = if self.mode == FlightMode::Stabilize
-                {
+                let (collective, mode, wants_up, wants_down) = if self.manual_throttle() {
                     let thr = self.stick(RC_THROTTLE).map_or(0.0, |v| 0.5 * (v + 1.0));
                     let c = if thr < THROTTLE_IDLE_MAX {
                         0.0
@@ -717,7 +719,11 @@ impl Autopilot {
                     };
                     (
                         c,
-                        ControlMode::AttitudeControl,
+                        if self.mode == FlightMode::Manual {
+                            ControlMode::RateControl
+                        } else {
+                            ControlMode::AttitudeControl
+                        },
                         c >= 0.9 * hover,
                         c < 0.6 * hover,
                     )
@@ -736,8 +742,7 @@ impl Autopilot {
                 self.update_landed(t, climb, wants_up, wants_down);
                 // On the ground with an automatic throttle the motors idle
                 // whatever the climb controller asks for.
-                let low =
-                    collective < 0.6 * hover || (self.landed && self.mode != FlightMode::Stabilize);
+                let low = collective < 0.6 * hover || (self.landed && !self.manual_throttle());
                 self.update_idle_disarm(
                     t,
                     low,
@@ -752,12 +757,29 @@ impl Autopilot {
                     self.vel_ctrl.reset();
                     self.alt_sp = st.altitude_m();
                     self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
-                    let c = if self.mode != FlightMode::Stabilize {
-                        0.0
-                    } else {
+                    let c = if self.manual_throttle() {
                         collective
+                    } else {
+                        0.0
                     };
                     (c, Vec3::ZERO, mode)
+                } else if self.mode == FlightMode::Manual {
+                    // Rate mode: the sticks command body rates; nothing
+                    // levels the vehicle.
+                    let rate = params::radians(&self.params, params::ACRO_RATE);
+                    let yaw_rate = params::radians(&self.params, params::ACRO_YAW_RATE);
+                    let e = self.params.f32(params::ACRO_EXPO);
+                    let ey = self.params.f32(params::ACRO_EXPO_Y);
+                    let s = |axis| self.stick(axis).unwrap_or(0.0);
+                    let w_sp = Vec3::new(
+                        expo(s(RC_ROLL), e) * rate,
+                        -expo(s(RC_PITCH), e) * rate,
+                        expo(s(RC_YAW), ey) * yaw_rate,
+                    );
+                    let tq = self
+                        .att_ctrl
+                        .update_rate(st.gyro_rps, w_sp, torque_est, inertia);
+                    (collective, tq, mode)
                 } else {
                     let tq = self
                         .att_ctrl
@@ -914,7 +936,7 @@ impl Autopilot {
 
         // A suspected touchdown lowers the thrust before it is believed.
         // Not with a manual throttle: the pilot's hand is the thrust.
-        let collective = if self.mode == FlightMode::Stabilize {
+        let collective = if self.manual_throttle() {
             collective
         } else {
             collective * self.touchdown
@@ -927,7 +949,7 @@ impl Autopilot {
         let mut act = alloc.actuators;
         if self.config.compliance.bench_profile {
             for m in &mut act.motors {
-                *m = m.min(BENCH_MOTOR_MAX);
+                *m = bench_scale(*m);
             }
         }
         self.last_actuators = act;
@@ -1123,7 +1145,7 @@ impl Autopilot {
         if t.duration_since(since) < LANDING_CONFIRM {
             return;
         }
-        if self.mode != FlightMode::Stabilize && self.touchdown > 0.0 {
+        if !self.manual_throttle() && self.touchdown > 0.0 {
             self.touchdown = (self.touchdown - dt / TOUCHDOWN_RAMP_S).max(0.0);
             return;
         }
@@ -1149,6 +1171,23 @@ impl Autopilot {
             self.idle_since = None;
             self.set_mode(t, FlightMode::Disarmed, events);
         }
+    }
+
+    /// Angle between the body's z axis and the vertical, rad.
+    fn tilt_rad(&self, t: Timestamp) -> f32 {
+        let z = self
+            .estimator
+            .state(t)
+            .att
+            .rotate(Vec3::new(0.0, 0.0, 1.0))
+            .z
+            .clamp(-1.0, 1.0);
+        libm::acosf(z)
+    }
+
+    /// The pilot's stick is the thrust (Stabilize, Manual).
+    fn manual_throttle(&self) -> bool {
+        matches!(self.mode, FlightMode::Stabilize | FlightMode::Manual)
     }
 
     fn attitude_ok(&self, t: Timestamp) -> bool {
@@ -1228,7 +1267,7 @@ impl Autopilot {
                 // at the bottom (the motors are at idle then anyway). With
                 // an automatic throttle the stick at the bottom is a normal
                 // descent, so only the ground counts.
-                let throttle_low = self.mode == FlightMode::Stabilize
+                let throttle_low = self.manual_throttle()
                     && self
                         .stick(RC_THROTTLE)
                         .is_some_and(|v| 0.5 * (v + 1.0) < THROTTLE_IDLE_MAX);
@@ -1582,6 +1621,19 @@ impl Autopilot {
                     self.set_mode(t, FlightMode::AltHold, events);
                 }
             }
+            Command::SetMode(FlightMode::Manual) => {
+                if !self.mode.allows_armed() {
+                    reject(events, RejectReason::NotArmed);
+                } else if self.mode == FlightMode::Manual {
+                    reject(events, RejectReason::AlreadyInState);
+                } else if !self.rc_ok(t) {
+                    reject(events, RejectReason::RcMissing);
+                } else {
+                    self.att_ctrl
+                        .reset(self.estimator.state(t).gyro_rps, Vec3::ZERO);
+                    self.set_mode(t, FlightMode::Manual, events);
+                }
+            }
             Command::SetMode(FlightMode::Stabilize) => {
                 if !self.attitude_ok(t) {
                     reject(events, RejectReason::EstimatorNotReady);
@@ -1659,6 +1711,10 @@ impl Autopilot {
             Some(RejectReason::MotorOutputs)
         } else if !self.attitude_ok(t) {
             Some(RejectReason::EstimatorNotReady)
+        } else if self.tilt_rad(t) > params::radians(&self.params, params::STAB_TILT_MAX) {
+            // Not on a level surface, or upside down (as PX4 and
+            // ArduPilot refuse): a wrong board rotation shows up here too.
+            Some(RejectReason::NotLevel)
         } else if !self.fence_step.verdict.allows_arm() {
             Some(RejectReason::ComplianceDenied)
         } else if !self.rc_ok(t) {
@@ -1685,6 +1741,32 @@ impl Autopilot {
     }
 }
 
+/// The bench profile's motor limit: the command between idle and full is
+/// squeezed into idle .. `BENCH_MOTOR_MAX`, not cut there. Cutting made
+/// every motor sit at the limit at mid throttle, so the differences the
+/// controller asks for (roll, pitch, yaw) could not be seen on the bench;
+/// scaling keeps them, and the highest output is the same.
+fn bench_scale(m: f32) -> f32 {
+    if !m.is_finite() || m <= IDLE_CMD {
+        return m.min(BENCH_MOTOR_MAX);
+    }
+    let k = (BENCH_MOTOR_MAX - IDLE_CMD) / (1.0 - IDLE_CMD);
+    (IDLE_CMD + (m.min(1.0) - IDLE_CMD) * k).min(BENCH_MOTOR_MAX)
+}
+
+/// Stick expo as in PX4: `(1 - e) x + e x^3`, so the full stick still
+/// gives the full rate while the centre is softer. `e` outside 0..=1 is
+/// clamped.
+fn expo(x: f32, e: f32) -> f32 {
+    let e = if e.is_finite() {
+        e.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let x = x.clamp(-1.0, 1.0);
+    (1.0 - e) * x + e * x * x * x
+}
+
 /// Position 0..=5 of a six-position mode switch. The boundaries are the
 /// midpoints between the pulse widths six-position switches commonly send
 /// (1165, 1295, 1425, 1555, 1685, 1815 us), so a 3-position switch lands
@@ -1704,7 +1786,7 @@ const fn mode_switch_position(us: u16) -> usize {
 fn is_operator_mode(m: FlightMode) -> bool {
     matches!(
         m,
-        FlightMode::Stabilize | FlightMode::AltHold | FlightMode::PositionHold
+        FlightMode::Manual | FlightMode::Stabilize | FlightMode::AltHold | FlightMode::PositionHold
     )
 }
 

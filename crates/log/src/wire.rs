@@ -584,6 +584,7 @@ wire_enum!(RejectReason {
     MotorOutputs = 15,
     RcChannels = 16,
     KillSwitch = 17,
+    NotLevel = 18,
 });
 wire_enum!(Frame {
     QuadX = 0,
