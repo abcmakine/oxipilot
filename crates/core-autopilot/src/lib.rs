@@ -240,6 +240,8 @@ pub struct Autopilot {
     touchdown: f32,
     /// Arm switch state (`None` until the first reading).
     arm_sw: Option<bool>,
+    /// Return switch state (`None` until the first reading).
+    rtl_sw: Option<bool>,
     /// Mode switch position acted on (`None`: act on the next reading).
     mode_pos: Option<usize>,
     /// Real thrust per commanded thrust, learned in flight: the vehicle's
@@ -313,6 +315,7 @@ impl Autopilot {
             landing_since: None,
             touchdown: 1.0,
             arm_sw: None,
+            rtl_sw: None,
             mode_pos: None,
             thrust_gain: 1.0,
             accel_z_mps2: f32::NAN,
@@ -1189,6 +1192,14 @@ impl Autopilot {
             source: CommandSource::Rc,
             command,
         };
+        // Kill switch (PX4's kill switch): high stops the motors at once,
+        // wherever the vehicle is, and keeps it from arming.
+        let killed = self
+            .rc_channel_us(self.params.i32(params::RC_KILL_CH))
+            .is_some_and(|us| us >= 1700);
+        if killed && self.mode.allows_armed() {
+            self.handle_command(t, &cmd(Command::EmergencyStop { confirm: true }), events);
+        }
         // Arm switch: high above 1700 us, low below 1300 us, unchanged in
         // between (no chatter at the edge).
         if let Some(us) = self.rc_channel_us(self.params.i32(params::RC_ARM_CH)) {
@@ -1201,7 +1212,14 @@ impl Autopilot {
             // already high at boot must be cycled.
             let rising = self.arm_sw == Some(false) && high;
             self.arm_sw = Some(high);
-            if rising && self.mode == FlightMode::Disarmed {
+            if rising && self.mode == FlightMode::Disarmed && killed {
+                events.push(
+                    t,
+                    Event::ArmRejected {
+                        reason: RejectReason::KillSwitch,
+                    },
+                );
+            } else if rising && self.mode == FlightMode::Disarmed {
                 self.handle_command(t, &cmd(Command::Arm), events);
                 // A refused arm keeps the switch high: cycle it to retry.
             } else if !high && self.mode.allows_armed() {
@@ -1223,6 +1241,24 @@ impl Autopilot {
         if !self.mode.allows_armed() || self.mode == FlightMode::SafetyOverride {
             self.mode_pos = None;
             return;
+        }
+        // Return switch: high starts Return; back to low hands the mode
+        // back to the mode switch's position.
+        if let Some(us) = self.rc_channel_us(self.params.i32(params::RC_RTL_CH)) {
+            let high = match us {
+                0..1300 => false,
+                1700.. => true,
+                _ => self.rtl_sw.unwrap_or(false),
+            };
+            let was = self.rtl_sw.replace(high);
+            if high && was != Some(true) {
+                self.handle_command(t, &cmd(Command::ReturnToLaunch), events);
+            } else if !high && was == Some(true) {
+                self.mode_pos = None;
+            }
+            if high {
+                return;
+            }
         }
         let Some(us) = self.rc_channel_us(self.params.i32(params::RC_MODE_CH)) else {
             return;

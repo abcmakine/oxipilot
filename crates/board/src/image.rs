@@ -17,7 +17,7 @@
 /// Magic bytes.
 pub const MAGIC: [u8; 4] = *b"OXB1";
 /// Format version.
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 /// "No pin" / "no value" marker.
 pub const NONE: u8 = 0xFF;
 /// Capacity limits (Tier 0).
@@ -187,6 +187,10 @@ pub struct BoardImage {
     pub mcu: Name,
     /// External crystal, MHz (`NONE`: none).
     pub hse_mhz: u8,
+    /// Status LED pin code (`NONE`: none).
+    pub led: u8,
+    /// The LED lights when its pin is low.
+    pub led_active_low: bool,
     /// Buses.
     pub buses: [Option<Bus>; MAX_BUSES],
     /// UARTs.
@@ -330,6 +334,8 @@ impl BoardImage {
             uid: r.name()?,
             mcu: r.name()?,
             hse_mhz: r.u8()?,
+            led: r.u8()?,
+            led_active_low: r.u8()? != 0,
             buses: [None; MAX_BUSES],
             uarts: [None; MAX_UARTS],
             sensors: [None; MAX_SENSORS],
@@ -492,6 +498,8 @@ mod build {
         name(&mut p, &board.board.uid)?;
         name(&mut p, &mcu.mcu.name)?;
         p.push(board.board.hse_mhz.unwrap_or(NONE));
+        p.push(pin_code(board.board.led.as_deref().map(pin).transpose()?));
+        p.push(u8::from(board.board.led_active_low));
 
         let buses: Vec<(&String, _)> = board.bus.iter().collect();
         p.push(u8::try_from(buses.len()).map_err(|e| e.to_string())?);
@@ -602,6 +610,8 @@ mod tests {
         assert_eq!(b.uid.as_str(), "geprc-f405-hd");
         assert_eq!(b.mcu.as_str(), "stm32f405");
         assert_eq!(b.hse_mhz, 8);
+        assert_eq!(b.led, pin_code(crate::Pin::parse("PC14")));
+        assert!(b.led_active_low);
         let imu = b.sensors().find(|s| s.family.as_str() == "imu").unwrap();
         assert_eq!(imu.driver.as_str(), "icm42688p");
         assert_eq!(imu.cs, pin_code(crate::Pin::parse("PA15")));

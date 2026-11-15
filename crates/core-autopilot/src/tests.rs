@@ -783,3 +783,73 @@ fn in_a_height_mode_the_arm_switch_disarms_only_on_the_ground() {
     let _ = rc_step(&mut a, 504, rc8(1000, 1000, 1000));
     assert_eq!(a.mode(), FlightMode::Disarmed);
 }
+
+/// `rc8` with a Return switch on channel 7 and a kill switch on channel 8.
+fn rc_sw(throttle: u16, arm: u16, mode: u16, rtl: u16, kill: u16) -> RcInput {
+    let mut r = rc8(throttle, arm, mode);
+    r.channels[6] = rtl;
+    r.channels[7] = kill;
+    r
+}
+
+fn with_switches() -> Autopilot {
+    let mut a = Autopilot::new(Config::sitl());
+    for (name, ch) in [("RC_RTL_CH", 7), ("RC_KILL_CH", 8)] {
+        a.params
+            .set(
+                &core_types::ParamId::from_name(name),
+                core_types::ParamValue::I32(ch),
+                false,
+            )
+            .unwrap();
+    }
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    a
+}
+
+#[test]
+fn the_kill_switch_stops_the_motors_in_the_air_and_blocks_arming() {
+    let mut a = with_switches();
+    let _ = rc_step(&mut a, 500, rc_sw(1000, 1000, 1000, 1000, 1000));
+    let _ = rc_step(&mut a, 501, rc_sw(1000, 2000, 1000, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    a.landed = false;
+    let o = rc_step(&mut a, 502, rc_sw(1600, 2000, 1000, 1000, 2000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(o.actuators.active_motors().iter().all(|m| *m == 0.0));
+    // Arm switch cycled with the kill switch still on: refused, with the
+    // reason.
+    let _ = rc_step(&mut a, 503, rc_sw(1000, 1000, 1000, 1000, 2000));
+    let o = rc_step(&mut a, 504, rc_sw(1000, 2000, 1000, 1000, 2000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::KillSwitch
+        }));
+}
+
+#[test]
+fn the_return_switch_asks_for_return_and_gives_the_mode_switch_back() {
+    let mut a = with_switches();
+    let _ = rc_step(&mut a, 500, rc_sw(1000, 1000, 1500, 1000, 1000));
+    let _ = rc_step(&mut a, 501, rc_sw(1000, 2000, 1500, 1000, 1000));
+    let _ = rc_step(&mut a, 502, rc_sw(1000, 2000, 1500, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::AltHold);
+    // High: Return is asked for (this test has no position, so the core
+    // refuses it; what matters is that the switch asked).
+    let o = rc_step(&mut a, 503, rc_sw(1000, 2000, 1500, 2000, 1000));
+    assert!(events(&o).any(|e| matches!(
+        e,
+        Event::CommandRejected { .. }
+            | Event::ModeChanged {
+                to: FlightMode::ReturnToLaunch,
+                ..
+            }
+    )));
+    // While high the mode switch is ignored; back to low it applies again.
+    let _ = rc_step(&mut a, 504, rc_sw(1000, 2000, 1000, 2000, 1000));
+    assert_ne!(a.mode(), FlightMode::Stabilize);
+    let _ = rc_step(&mut a, 505, rc_sw(1000, 2000, 1000, 1000, 1000));
+    let _ = rc_step(&mut a, 506, rc_sw(1000, 2000, 1000, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+}

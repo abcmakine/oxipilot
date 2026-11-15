@@ -11,7 +11,7 @@
 
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
-use core_autopilot::params::{Params, RC_PROTO, SER_FUNC_FIRST};
+use core_autopilot::params::{Params, RC_PROTO, SER_FUNC_FIRST, VTX_PROTO};
 use core_types::ParamValue;
 use oxi_board::image::{BoardImage, Uart};
 use oxi_board::ports::{Incompatible, Role, UartFunction, allowed, check};
@@ -37,8 +37,8 @@ const NO_TASK: u8 = 4;
 pub struct Assignment {
     /// CRSF receiver.
     pub rc: Option<Uart>,
-    /// SmartAudio video transmitter.
-    pub vtx: Option<Uart>,
+    /// Video transmitter port and its protocol (SmartAudio or Tramp).
+    pub vtx: Option<(Uart, UartFunction)>,
 }
 
 fn choice(table: &Params, u: &Uart) -> Option<Role> {
@@ -68,11 +68,28 @@ fn rc_protocol(b: &BoardImage, table: &Params) -> UartFunction {
     }
 }
 
+/// The video transmitter protocol: the user's `VTX_PROTO`, else the one
+/// the board file names on its VTX port, else SmartAudio.
+fn vtx_protocol(b: &BoardImage, table: &Params) -> UartFunction {
+    match table.get(VTX_PROTO) {
+        Some(ParamValue::I32(1)) => UartFunction::SmartAudio,
+        Some(ParamValue::I32(2)) => UartFunction::Tramp,
+        _ => b
+            .uarts
+            .iter()
+            .flatten()
+            .filter_map(|u| UartFunction::from_name(u.function.as_str()))
+            .find(|f| f.role() == Role::Vtx)
+            .unwrap_or(UartFunction::SmartAudio),
+    }
+}
+
 /// Resolves every port of `b`; call once at boot.
 pub fn assign(b: &BoardImage, table: &Params) -> Assignment {
     let mut a = Assignment::default();
     let mut taken = 0u32;
     let rc = rc_protocol(b, table);
+    let vtx = vtx_protocol(b, table);
     for u in b.uarts.iter().flatten() {
         let Some(slot) = usize::from(u.instance)
             .checked_sub(1)
@@ -84,7 +101,7 @@ pub fn assign(b: &BoardImage, table: &Params) -> Assignment {
         let Some(role) = choice(table, u) else {
             continue;
         };
-        let f = role.protocol(rc);
+        let f = role.protocol(rc, vtx);
         let code = f as u8;
         let claim = 1 << role as u32;
         let state = if let Err(why) = check(f, u.caps()) {
@@ -99,8 +116,8 @@ pub fn assign(b: &BoardImage, table: &Params) -> Assignment {
                     a.rc = Some(*u);
                     RUNNING
                 }
-                UartFunction::SmartAudio => {
-                    a.vtx = Some(*u);
+                UartFunction::SmartAudio | UartFunction::Tramp => {
+                    a.vtx = Some((*u, f));
                     RUNNING
                 }
                 UartFunction::None => RUNNING,
@@ -121,6 +138,7 @@ const fn short(code: u8) -> &'static str {
         3 => "sbus",
         4 => "ubx",
         5 => "sa",
+        6 => "tramp",
         _ => "?",
     }
 }

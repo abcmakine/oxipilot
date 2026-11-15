@@ -34,7 +34,7 @@ project's ground station, lives in its own repository (ADR-0011).
 
 The board adds read-only `SER1_ALLOW` .. `SER6_ALLOW` after the core's
 parameters (ADR-0014): which protocols each UART can carry (bit 1 MAVLink 2,
-2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio); setting them is answered with the value and changes
+2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio, 6 Tramp); setting them is answered with the value and changes
 nothing.
 
 Parameter mapping: integers and booleans travel as `INT32` (the value

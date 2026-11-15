@@ -59,3 +59,9 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `FRAME_TYPE` | int32 | 0 | 0 .. 5 | - | yes | Multirotor frame from the next boot: 0 quad X, 1 quad +, 2 hexa X, 3 hexa +, 4 octo X, 5 octo + |
 | `VTX_BAND` | int32 | 0 | 0 .. 5 | - | no | VTX band: 0 leave the transmitter as it is, 1 A, 2 B, 3 E, 4 F (Fatshark), 5 R (Raceband) |
 | `VTX_CHANNEL` | int32 | 1 | 1 .. 8 | - | no | VTX channel in VTX_BAND, 1..8 (used when VTX_BAND is not 0) |
+| `VTX_PROTO` | int32 | 0 | 0 .. 2 | - | yes | VTX protocol on the VTX port, from the next boot: 0 board default, 1 SmartAudio, 2 IRC Tramp |
+| `VTX_FREQ` | int32 | 0 | 0 .. 6000 | MHz | no | VTX frequency set directly (custom band tables); 0: use VTX_BAND and VTX_CHANNEL |
+| `VTX_LEVEL` | int32 | 0 | 0 .. 8 | - | no | VTX power level by number (1 = the transmitter's lowest); 0: choose by VTX_POWER |
+| `VTX_PIT` | bool | false | - | - | no | VTX pit mode while disarmed where the transmitter supports it (SmartAudio 2.1, Tramp); otherwise VTX_LOW_DISARM applies |
+| `RC_RTL_CH` | int32 | 0 | 0 .. 16 | - | yes | Return switch channel (0: none): high starts Return, low gives the mode switch back |
+| `RC_KILL_CH` | int32 | 0 | 0 .. 16 | - | yes | Kill switch channel (0: none): high stops the motors at once, also in the air; arming is refused while it is high |

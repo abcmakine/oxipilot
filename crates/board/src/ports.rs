@@ -28,17 +28,20 @@ pub enum UartFunction {
     Ubx = 4,
     /// SmartAudio video transmitter control (one wire, TX pin).
     SmartAudio = 5,
+    /// IRC Tramp video transmitter control (one wire, TX pin).
+    Tramp = 6,
 }
 
 impl UartFunction {
     /// Every function, in code order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::None,
         Self::Mavlink2,
         Self::Crsf,
         Self::Sbus,
         Self::Ubx,
         Self::SmartAudio,
+        Self::Tramp,
     ];
 
     /// The name used in board files and the driver manifest.
@@ -51,6 +54,7 @@ impl UartFunction {
             Self::Sbus => "sbus",
             Self::Ubx => "ubx",
             Self::SmartAudio => "smartaudio",
+            Self::Tramp => "tramp",
         }
     }
 
@@ -98,17 +102,17 @@ impl Role {
         Self::ALL.into_iter().find(|r| *r as i32 == c)
     }
 
-    /// The protocol this role speaks on the wire; `rc` is the receiver
-    /// protocol the user chose. Roles with one protocol so far have no
-    /// choice.
+    /// The protocol this role speaks on the wire; `rc` and `vtx` are the
+    /// receiver and video transmitter protocols the user chose. Roles with
+    /// one protocol so far have no choice.
     #[must_use]
-    pub const fn protocol(self, rc: UartFunction) -> UartFunction {
+    pub const fn protocol(self, rc: UartFunction, vtx: UartFunction) -> UartFunction {
         match self {
             Self::None => UartFunction::None,
             Self::Telemetry => UartFunction::Mavlink2,
             Self::Rc => rc,
             Self::Gps => UartFunction::Ubx,
-            Self::Vtx => UartFunction::SmartAudio,
+            Self::Vtx => vtx,
         }
     }
 }
@@ -122,7 +126,7 @@ impl UartFunction {
             Self::Mavlink2 => Role::Telemetry,
             Self::Crsf | Self::Sbus => Role::Rc,
             Self::Ubx => Role::Gps,
-            Self::SmartAudio => Role::Vtx,
+            Self::SmartAudio | Self::Tramp => Role::Vtx,
         }
     }
 }
@@ -178,7 +182,7 @@ pub const fn check(f: UartFunction, caps: PortCaps) -> Result<(), Incompatible> 
     let inverted_rx = caps.rx_inverted || caps.mcu_invert;
     match f {
         UartFunction::None => Ok(()),
-        UartFunction::SmartAudio => {
+        UartFunction::SmartAudio | UartFunction::Tramp => {
             if caps.tx {
                 Ok(())
             } else {
@@ -285,7 +289,7 @@ mod tests {
             check(UartFunction::Mavlink2, tx_only),
             Err(Incompatible::NeedsRx)
         );
-        assert_eq!(allowed(tx_only), (1 << 0) | (1 << 5));
+        assert_eq!(allowed(tx_only), (1 << 0) | (1 << 5) | (1 << 6));
     }
 
     #[test]
@@ -294,9 +298,16 @@ mod tests {
             let r = f.role();
             assert_eq!(Role::from_code(r as i32), Some(r));
             // The receiver protocol is the user's; the others are fixed.
-            assert_eq!(r.protocol(f), f, "{f:?}");
+            assert_eq!(r.protocol(f, f), f, "{f:?}");
         }
-        assert_eq!(Role::Rc.protocol(UartFunction::Sbus), UartFunction::Sbus);
+        assert_eq!(
+            Role::Rc.protocol(UartFunction::Sbus, UartFunction::Tramp),
+            UartFunction::Sbus
+        );
+        assert_eq!(
+            Role::Vtx.protocol(UartFunction::Sbus, UartFunction::Tramp),
+            UartFunction::Tramp
+        );
         assert_eq!(Role::from_code(5), None);
     }
 

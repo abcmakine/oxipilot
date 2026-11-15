@@ -9,8 +9,14 @@
 # docs/temiz-oda-politikasi.md). Each connection is to be confirmed on
 # hardware by Oxipilot's own probe before it is marked verified.
 #
+# The UARTs, the LEDs and the further motor pads were checked against
+# Betaflight's target config for this board (betaflight/config,
+# configs/GEPR/GEPRCF405; reading log). Every UART the board brings out is
+# listed, used or not: the ground station offers them all (ADR-0014).
+#
 # Not listed (no Oxipilot driver yet): MAX7456 OSD (SPI1, CS PA4),
-# LED strip (PB1), beeper (PC13),
+# LED strip (PB1), beeper (PC13, inverted), second LED (PC15), motor pads
+# M5 (PC9), M6 (PB0), M7 (PB1), soft serial (PB2/PC5),
 # ADC (battery PC1, current PC0, RSSI PC2), magnetometer bus I2C1 (PB8/PB9).
 
 [board]
@@ -18,6 +24,7 @@ name = "GEPRC GEP-F405-HD v1"
 mcu = "stm32f405"
 uid = "geprc-f405-hd"
 hse_mhz = 8  # Betaflight reports PLLP-HSE; 8 MHz assumed, check at first flash (USB enumerates only if right)
+led = "PC14"  # LED0, lights when low
 
 [bus.spi3]
 sck = "PB3"
@@ -44,6 +51,21 @@ label = "T2/R2"
 tx = "PA2"
 rx = "PA3"
 default = "crsf"
+
+[uart.usart3]  # free on the owner's vehicle
+label = "T3/R3"
+tx = "PC10"
+rx = "PC11"
+
+[uart.uart4]  # free
+label = "T4/R4"
+tx = "PA0"
+rx = "PA1"
+
+[uart.uart5]  # free
+label = "T5/R5"
+tx = "PC12"
+rx = "PD2"
 
 [uart.usart6]
 label = "T6/R6"

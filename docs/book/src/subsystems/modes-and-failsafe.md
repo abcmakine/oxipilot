@@ -54,6 +54,16 @@ ground station sends, so they get the same checks:
   stays until the switch moves; a mode that cannot start is refused and
   the old one stays. Not while the failsafe holds the vehicle.
 
+- **Return switch** `RC_RTL_CH` (default 0, not used; ADR-0017): high
+  asks for Return; low hands the mode back to the mode switch's slot.
+- **Kill switch** `RC_KILL_CH` (default 0, not used): high stops the
+  motors at once, also in the air (an emergency stop from the RC source),
+  and arming is refused while it is high (`KillSwitch`).
+
+The channels are read every step, so a change applies at once. OxiDeck
+finds a channel by watching which one moves when the user presses
+*Detect* and moves the switch (VEHICLE → Radio).
+
 The firmware reports an arm refusal, a refused command and a mode change
 at once as STATUSTEXT (`crates/firmware/src/notices.rs`), for example
 `arm refused: throttle not low`.

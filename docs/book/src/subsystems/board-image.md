@@ -28,7 +28,29 @@ builds for the same reason).
 The reference board file `boards/geprc-f405-hd.toml` documents where its
 pin assignments came from.
 
+## Status LED
+
+`[board] led = "PC14"` (and `led_active_low`, default true) names the
+board's status LED; image version 3 carries it. The firmware's `led.rs`
+shows the vehicle state on it:
+
+| Pattern | Meaning |
+|---|---|
+| short flash once a second | disarmed, ready |
+| two short flashes a second | disarmed, motor test running or bench profile on |
+| on | armed |
+| fast blink (5 Hz) | failsafe (SafetyOverride) |
+| very fast blink (10 Hz) | boot or firmware check failed: do not fly |
+
 ## Serial ports: what a port can do, what the user chose (ADR-0014)
+
+A board file lists **every** UART the board brings out, used on the
+maker's reference build or not (the GEPRC F405: USART1, 2, 3, UART4, 5,
+USART6); a port without a `default` is simply free. The ground station
+shows them all, so a user never wonders whether a pad exists.
+`platform-embassy` drives USART1/2/3/6 and UART4/5 (polling transmit,
+DMA receive, no UART interrupt).
+
 
 The board file describes each UART physically - which pins reach a pad,
 `rx_inverted` (a hardware inverter on the RX pad, as for SBUS) and the
@@ -41,7 +63,7 @@ invert by itself (`uart_invert`; STM32F4 cannot). One rule,
 | MAVLink 2, UBX | TX and RX, a normal RX |
 | CRSF | a normal RX (TX optional, for telemetry) |
 | SBUS | an inverted RX: an inverter pad, or an MCU that inverts |
-| SmartAudio | TX only (one wire) |
+| SmartAudio, Tramp | TX only (one wire) |
 
 The board's `default` is only a suggestion. The user answers two separate
 questions, as in Betaflight's Ports and Receiver tabs:
@@ -68,7 +90,7 @@ Both are stored in flash and applied at the next boot. The flow at boot
 
 The firmware publishes what each port can carry as read-only `SERn_ALLOW`
 parameters (a bit per protocol code: 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX,
-5 SmartAudio), so the ground station offers only the roles and protocols
+5 SmartAudio, 6 Tramp), so the ground station offers only the roles and protocols
 that fit - no copy of the board file needed.
 `boardlint` applies the same rule to the board's defaults. Board image
 version 2 carries the flags.

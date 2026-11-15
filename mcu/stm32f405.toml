@@ -251,3 +251,9 @@ verified = false
 [dma.spi2_tx]
 options = [{ dma = 1, stream = 4, channel = 0 }]
 verified = false
+
+# Plain GPIO (status LED on many F405 boards; shares the LSE pins, no
+# alternate function used here).
+[pin.PC14]
+af = {}
+verified = false
