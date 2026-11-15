@@ -73,6 +73,9 @@ pub struct Motors {
     map: [Option<usize>; MAX_MOTORS],
     /// `MOT_REV`.
     reversed: u8,
+    /// The frame the core flies (`FRAME_TYPE` at boot; a change waits for
+    /// the next boot on both sides).
+    frame: core_vehicle::Frame,
     /// Disarmed frames since boot (direction burst timing).
     idle_frames: u32,
 }
@@ -110,6 +113,7 @@ impl Motors {
             map: [None; MAX_MOTORS],
             reversed: 0,
             idle_frames: 0,
+            frame: params::frame(table),
         };
         m.follow(table);
         Some(m)
@@ -118,7 +122,7 @@ impl Motors {
     /// Takes the output roles and directions from `table`; a new direction
     /// starts a burst of direction commands at once.
     fn follow(&mut self, table: &Params) {
-        let roles = params::motor_outputs(table);
+        let roles = params::motor_outputs(table, self.frame);
         for (slot, role) in self.map.iter_mut().zip(roles) {
             *slot = role;
         }

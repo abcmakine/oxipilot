@@ -139,7 +139,9 @@ fn mode() -> Mode {
 /// Units (64 KB) kept for the outputs-only end of a long flight (1 MB).
 const TAIL_UNITS: u32 = 16;
 /// Largest frame through the ring.
-const MAX_FRAME: usize = 1024;
+// The header carries the whole parameter table: 1046 B at 46 parameters,
+// more than the 1024 B this was (the log then had no header).
+const MAX_FRAME: usize = oxi_log::MAX_FIRMWARE_FRAME;
 
 /// Frames from the control loop to the writer: `u16` length, then bytes.
 /// One producer (the control interrupt), one consumer (the writer).

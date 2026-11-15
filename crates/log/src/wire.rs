@@ -21,7 +21,7 @@ use core_types::{
     ResetCause, SaturationFlags, SensorId, SensorKind, StampedCommand, State, StateFlags,
     Timestamp, TrafficServiceStatus, Vec3, Wrench,
 };
-use core_vehicle::{QuadXParams, Vehicle};
+use core_vehicle::{Frame, MultirotorParams, Vehicle};
 
 /// Çözme hatası.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -458,7 +458,8 @@ wire_struct!(DofSpec {
     holonomic,
     domain
 });
-wire_struct!(QuadXParams {
+wire_struct!(MultirotorParams {
+    frame,
     mass_kg,
     inertia_kgm2,
     arm_m,
@@ -581,6 +582,14 @@ wire_enum!(RejectReason {
     NotArmed = 13,
     UnexpectedReset = 14,
     MotorOutputs = 15,
+});
+wire_enum!(Frame {
+    QuadX = 0,
+    QuadPlus = 1,
+    HexX = 2,
+    HexPlus = 3,
+    OctoX = 4,
+    OctoPlus = 5,
 });
 wire_enum!(ResetCause {
     PowerOn = 0,
@@ -860,7 +869,7 @@ impl Wire for EventQueue {
 impl Wire for Vehicle {
     fn put(&self, w: &mut Writer<'_>) {
         match self {
-            Self::QuadX(p) => {
+            Self::Multirotor(p) => {
                 0u8.put(w);
                 p.put(w);
             }
@@ -868,7 +877,7 @@ impl Wire for Vehicle {
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         match u8::get(r)? {
-            0 => Ok(Self::QuadX(Wire::get(r)?)),
+            0 => Ok(Self::Multirotor(Wire::get(r)?)),
             t => Err(DecodeError::BadTag(t)),
         }
     }

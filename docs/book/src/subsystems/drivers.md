@@ -51,9 +51,10 @@ spin a motor. The output is built so that cannot happen by mistake:
   -1 board default, 0 none, 1..8 the motor position of the frame (quad X:
   1 front right, 2 rear left, 3 front left, 4 rear right; the core's
   allocation order). The default maps Betaflight's printed numbering (M1
-  rear right, M2 front right, M3 rear left, M4 front left). The core
-  refuses to arm (`MotorOutputs`) unless every position has exactly one
-  output.
+  rear right, M2 front right, M3 rear left, M4 front left); on the other
+  frames output n drives motor n (ADR-0016). The core refuses to arm
+  (`MotorOutputs`) unless every motor of the frame has exactly one output
+  and none is beyond the board's motor outputs.
 - **Spin direction** is `MOT_REV`, a bit per output. While disarmed the
   firmware sends a burst of ten "normal"/"reversed" commands every 2 s:
   ESCs are usually powered after the board (USB first, battery later).

@@ -130,13 +130,22 @@ fn baslik_gidip_gelir() {
     let h = LogHeader {
         loop_rate_hz: 1000.0,
         rng_seed: 0xDEAD_BEEF_0042,
-        vehicle: core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::quad_x_2kg()),
+        vehicle: core_vehicle::Vehicle::Multirotor(core_vehicle::MultirotorParams::reference_on(
+            core_vehicle::Frame::HexX,
+        )),
         compliance: core_types::ComplianceConfig::regulated(),
         params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
         reset_cause: core_types::ResetCause::Watchdog,
+        board_outputs: 4,
     };
-    let mut buf = [0u8; 1024];
+    let mut buf = [0u8; RECOMMENDED_BUF];
     let n = write_header(&h, &mut buf).unwrap();
+    // The firmware writes the header through its frame buffer; a header
+    // that does not fit leaves the flight log without one.
+    assert!(
+        n <= MAX_FIRMWARE_FRAME,
+        "header {n} B no longer fits the firmware's frame"
+    );
     let c = tek_cerceve(&buf[..n]);
     assert_eq!(c.kind, kind::HEADER);
     assert_eq!(LogHeader::decode(c.payload), Ok(h));
@@ -147,13 +156,20 @@ fn farkli_sema_surumu_reddedilir() {
     let h = LogHeader {
         loop_rate_hz: 400.0,
         rng_seed: 1,
-        vehicle: core_vehicle::Vehicle::QuadX(core_vehicle::QuadXParams::quad_x_2kg()),
+        vehicle: core_vehicle::Vehicle::Multirotor(core_vehicle::MultirotorParams::quad_x_2kg()),
         compliance: core_types::ComplianceConfig::regulated(),
         params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
         reset_cause: core_types::ResetCause::PowerOn,
+        board_outputs: 0,
     };
-    let mut buf = [0u8; 1024];
+    let mut buf = [0u8; RECOMMENDED_BUF];
     let n = write_header(&h, &mut buf).unwrap();
+    // The firmware writes the header through its frame buffer; a header
+    // that does not fit leaves the flight log without one.
+    assert!(
+        n <= MAX_FIRMWARE_FRAME,
+        "header {n} B no longer fits the firmware's frame"
+    );
     let mut payload = tek_cerceve(&buf[..n]).payload.to_vec();
     payload[4] = payload[4].wrapping_add(1); // sürüm alanı
     assert_eq!(LogHeader::decode(&payload), Err(DecodeError::BadHeader));

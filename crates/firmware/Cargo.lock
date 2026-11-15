@@ -648,6 +648,7 @@ dependencies = [
  "core-estimator",
  "core-math",
  "core-types",
+ "core-vehicle",
  "cortex-m",
  "cortex-m-rt",
  "critical-section",

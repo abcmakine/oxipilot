@@ -1092,6 +1092,15 @@ Armed with RC (bench profile, no battery): loop max 845 us, 0 overruns over
 AltHold, PositionHold refused without a position ("no position for this
 mode"), heartbeat carries armed + mode.
 
+Frame types (ADR-0016, 2026-11-15): one firmware, `FRAME_TYPE` 0 quad X,
+1 quad +, 2 hexa X, 3 hexa +, 4 octo X, 5 octo +; geometry tables in core
+and sim (Betaflight motor order), least-squares allocation for any
+balanced frame, `OUTn_FUNC` defaults per frame, arming refused when a
+motor has no output or one beyond the board's outputs. SITL: every frame
+takes off in AltHold, holds height within 0.15 m, follows a roll step and
+lands. Log schema 11. Not done: tricopter, Y6/X8 coaxial, vehicle
+classes (plane, VTOL, rover).
+
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
 worst-case step (~2x typical, likely the 100 ms pseudo updates). Design
