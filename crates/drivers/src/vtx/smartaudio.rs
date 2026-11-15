@@ -16,6 +16,7 @@ use crate::rc::crsf::crc8;
 const GET_SETTINGS: u8 = 0x01;
 const SET_POWER: u8 = 0x02;
 const SET_CHANNEL: u8 = 0x03;
+const SET_FREQUENCY: u8 = 0x04;
 /// Channels per band, and bands of the standard 5.8 GHz table (A, B, E,
 /// F, R).
 pub const CHANNELS_PER_BAND: u8 = 8;
@@ -73,6 +74,20 @@ pub fn channel_index(band: i32, channel: i32) -> Option<u8> {
     Some(b * CHANNELS_PER_BAND + c)
 }
 
+/// Set the frequency directly, MHz (any band table; some transmitters
+/// need user frequencies unlocked first).
+#[must_use]
+pub fn set_frequency(mhz: u16) -> [u8; 8] {
+    request(SET_FREQUENCY, &mhz.to_be_bytes())
+}
+
+/// Set the power by its wire value from [`Settings::levels`]: a table
+/// value on version 1, an index on version 2, dBm with bit 7 on 2.1.
+#[must_use]
+pub fn set_power_raw(raw: u16) -> [u8; 7] {
+    request(SET_POWER, &[u8::try_from(raw & 0xFF).unwrap_or(0)])
+}
+
 /// A transmitter's settings.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Settings {
@@ -95,6 +110,66 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The power levels of this transmitter. 2.1 lists its own (dBm);
+    /// versions 1 and 2 have the four classic levels, selected by a table
+    /// value (v1) or an index (v2).
+    #[must_use]
+    pub fn power_levels(&self) -> super::Levels {
+        const CLASSIC_MW: [u16; 4] = [25, 200, 500, 800];
+        const V1_RAW: [u16; 4] = [7, 16, 25, 40];
+        let mut pairs = [(0u16, 0u16); 8];
+        let n = match self.version {
+            3 => {
+                let n = usize::from(self.n_levels).min(8);
+                for (slot, dbm) in pairs.iter_mut().zip(&self.levels[..n]) {
+                    *slot = (dbm_to_mw(*dbm), u16::from(*dbm | 0x80));
+                }
+                n
+            }
+            v => {
+                for (i, slot) in pairs.iter_mut().take(4).enumerate() {
+                    *slot = (
+                        CLASSIC_MW[i],
+                        if v == 1 {
+                            V1_RAW[i]
+                        } else {
+                            u16::try_from(i).unwrap_or(0)
+                        },
+                    );
+                }
+                4
+            }
+        };
+        // 2.1 lists 0 dBm (pit mode) as a level: it is not a power.
+        let mut l = super::Levels::default();
+        for (mw, raw) in pairs[..n].iter().filter(|(_, raw)| *raw != 0x80) {
+            let i = usize::from(l.n);
+            l.mw[i] = *mw;
+            l.raw[i] = *raw;
+            l.n += 1;
+        }
+        l
+    }
+
+    /// The level (index into [`Self::power_levels`]) in effect, when it is
+    /// one of them.
+    #[must_use]
+    pub fn level_now(&self) -> Option<usize> {
+        let l = self.power_levels();
+        let now = match (self.version, self.dbm) {
+            (3, Some(d)) => u16::from(d | 0x80),
+            (3, None) => return None,
+            _ => u16::from(self.power),
+        };
+        l.raw[..usize::from(l.n)].iter().position(|r| *r == now)
+    }
+
+    /// Pit mode (2.1 reports it as 0 dBm; older versions as a mode flag).
+    #[must_use]
+    pub fn pit(&self) -> bool {
+        self.dbm == Some(0) || self.mode & 0x02 != 0
+    }
+
     /// The highest supported level (dBm) whose power is at most `mw`, or the
     /// lowest level when even that is above `mw` (2.1).
     #[must_use]
@@ -296,6 +371,42 @@ mod tests {
         let f = set_channel(27);
         assert_eq!(&f[1..6], &[0xAA, 0x55, 0x07, 0x01, 27]);
         assert_eq!(f[6], crc8(&f[1..6]));
+    }
+
+    #[test]
+    fn every_version_has_levels_and_tells_which_one_is_in_effect() {
+        // 2.1 with levels 0 (pit), 14, 20, 26 dBm, now at 20 dBm.
+        let mut s = Settings {
+            version: 3,
+            dbm: Some(20),
+            n_levels: 4,
+            ..Settings::default()
+        };
+        s.levels[..4].copy_from_slice(&[0, 14, 20, 26]);
+        let l = s.power_levels();
+        assert_eq!(&l.mw[..usize::from(l.n)], &[25, 100, 398]);
+        assert_eq!(l.raw[0], 14 | 0x80);
+        assert_eq!(s.level_now(), Some(1));
+        assert!(!s.pit());
+        s.dbm = Some(0);
+        assert!(s.pit());
+        // Version 2: index. Version 1: table value.
+        let v2 = Settings {
+            version: 2,
+            power: 2,
+            ..Settings::default()
+        };
+        assert_eq!(v2.power_levels().mw[..4], [25, 200, 500, 800]);
+        assert_eq!(v2.level_now(), Some(2));
+        let v1 = Settings {
+            version: 1,
+            power: 16,
+            ..Settings::default()
+        };
+        assert_eq!(v1.power_levels().raw[..4], [7, 16, 25, 40]);
+        assert_eq!(v1.level_now(), Some(1));
+        assert_eq!(set_power_raw(16)[5], 16);
+        assert_eq!(&set_frequency(5800)[4..7], &[2, 0x16, 0xA8]);
     }
 
     #[test]

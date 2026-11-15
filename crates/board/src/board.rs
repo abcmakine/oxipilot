@@ -51,6 +51,16 @@ pub struct BoardInfo {
     /// needs a crystal).
     #[serde(default)]
     pub hse_mhz: Option<u8>,
+    /// Status LED pin (`PC14`), when the board has one.
+    #[serde(default)]
+    pub led: Option<String>,
+    /// The LED lights when the pin is low (the usual wiring). Default true.
+    #[serde(default = "yes")]
+    pub led_active_low: bool,
+}
+
+const fn yes() -> bool {
+    true
 }
 
 /// SPI veya I2C bus pinleri. Türü anahtarın önekinden gelir; türe uymayan

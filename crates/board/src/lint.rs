@@ -356,6 +356,10 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
         }
     }
 
+    if let Some(led) = &board.board.led {
+        add(r, led, "board.led".to_string(), None);
+    }
+
     for (name, o) in &board.out {
         if o.pins.is_empty() {
             r.schema(format!("out.{name}.pins: boş"));

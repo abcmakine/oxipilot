@@ -17,6 +17,7 @@
 #![no_main]
 
 mod bench;
+mod led;
 mod log;
 mod motors;
 mod notices;
@@ -640,7 +641,8 @@ async fn main(_thread: Spawner) {
         cp.NVIC.set_priority(pac::Interrupt::UART4, 0x70);
     }
     let io = IO_EXECUTOR.start(pac::Interrupt::UART4);
-    io.spawn(io_main(p.USB_OTG_FS, p.PA12, p.PA11, assignment, baro, t0_us).unwrap());
+    let led = image.as_ref().ok().and_then(led::Led::from_image);
+    io.spawn(io_main(p.USB_OTG_FS, p.PA12, p.PA11, assignment, baro, t0_us, led).unwrap());
     log::run(image.ok()).await
 }
 
@@ -655,6 +657,7 @@ async fn io_main(
     ports: ports::Assignment,
     baro: Result<BaroDev, u8>,
     t0_us: u64,
+    led: Option<led::Led>,
 ) -> ! {
     // SAFETY: awaited in an Embassy task on the I/O executor (the case the
     // API exists for); the spawner stays on that executor.
@@ -685,11 +688,17 @@ async fn io_main(
     let usb = builder.build();
     spawner.spawn(usb_task(usb).unwrap());
     spawner.spawn(log::encoder().unwrap());
+    if let Some(l) = led {
+        spawner.spawn(led::task(l).unwrap());
+    }
     if let Some((u, rx)) = ports.rc.as_ref().and_then(rc::setup) {
         spawner.spawn(rc::task(u, rx).unwrap());
     }
-    if let Some((u, rx)) = ports.vtx.as_ref().and_then(vtx::setup) {
-        spawner.spawn(vtx::task(u, rx).unwrap());
+    if let Some((u, f)) = ports.vtx.as_ref() {
+        let tramp = *f == oxi_board::ports::UartFunction::Tramp;
+        if let Some((u, rx)) = vtx::setup(u, tramp) {
+            spawner.spawn(vtx::task(u, rx, tramp).unwrap());
+        }
     }
     match baro {
         Ok(b) => {
@@ -765,8 +774,16 @@ async fn mavlink_link(
                 // Rotate the boot status, the loop timing and the baro.
                 // While the bench profile is on, every other message says so.
                 let bench_warning = BENCH.load(Ordering::Relaxed) && (tick / 25) % 2 == 1;
-                let slot = (tick / 25) % 13;
+                let slot = (tick / 25) % 14;
                 let st = match slot {
+                    13 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        vtx::levels_text(&mut t);
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
                     12 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         ports::text(&mut t);

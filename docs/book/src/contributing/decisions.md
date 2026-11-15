@@ -24,6 +24,7 @@ that changes is updated in place with the reason, not silently.
 | 0014 | Serial ports: the board states what each port can do, the user chooses |
 | 0015 | Motor outputs, motor test, and RC arm and mode switches |
 | 0016 | One firmware for every frame; the frame is a parameter |
+| 0017 | Transmitter switches as in PX4; video transmitter control for any transmitter |
 
 The ADR files are in the repository: `docs/adr/` (file names are still
 Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).

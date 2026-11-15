@@ -97,6 +97,14 @@ impl Uart {
                     write_volatile(RCC_APB1ENR, read_volatile(RCC_APB1ENR) | (1 << 18));
                     (0x4000_4800, PCLK1_HZ)
                 }
+                4 => {
+                    write_volatile(RCC_APB1ENR, read_volatile(RCC_APB1ENR) | (1 << 19));
+                    (0x4000_4C00, PCLK1_HZ)
+                }
+                5 => {
+                    write_volatile(RCC_APB1ENR, read_volatile(RCC_APB1ENR) | (1 << 20));
+                    (0x4000_5000, PCLK1_HZ)
+                }
                 6 => {
                     write_volatile(RCC_APB2ENR, read_volatile(RCC_APB2ENR) | (1 << 5));
                     (0x4001_1400, PCLK2_HZ)
@@ -138,6 +146,11 @@ impl Uart {
             0x4001_1000 => (0x4002_6400, 2, 4, 22),
             0x4000_4400 => (0x4002_6000, 5, 4, 21),
             0x4000_4800 => (0x4002_6000, 1, 4, 21),
+            // UART4 DMA1 S2 ch4, UART5 DMA1 S0 ch4. The driver uses no
+            // UART interrupt, so the firmware's use of the UART4 vector for
+            // its I/O executor does not collide with UART4 as a port.
+            0x4000_4C00 => (0x4002_6000, 2, 4, 21),
+            0x4000_5000 => (0x4002_6000, 0, 4, 21),
             0x4001_1400 => (0x4002_6400, 1, 5, 22),
             _ => return None,
         };

@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 48;
+pub const COUNT: usize = 54;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -76,6 +76,19 @@ pub const FRAME_TYPE: usize = 45;
 pub const VTX_BAND: usize = 46;
 /// Video transmitter channel in the band, 1..=8 (platform).
 pub const VTX_CHANNEL: usize = 47;
+/// Video transmitter protocol on the VTX port: 0 board default, 1
+/// SmartAudio, 2 IRC Tramp (platform, next boot).
+pub const VTX_PROTO: usize = 48;
+/// Video transmitter frequency, MHz; 0: use `VTX_BAND`/`VTX_CHANNEL`.
+pub const VTX_FREQ: usize = 49;
+/// Video transmitter power level, 1-based; 0: choose by `VTX_POWER`.
+pub const VTX_LEVEL: usize = 50;
+/// Pit mode while disarmed, where the transmitter supports it.
+pub const VTX_PIT: usize = 51;
+/// Return switch channel, 1-based (0: none).
+pub const RC_RTL_CH: usize = 52;
+/// Kill switch channel, 1-based (0: none).
+pub const RC_KILL_CH: usize = 53;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -534,6 +547,60 @@ pub static DEFS: [ParamDef; COUNT] = [
         unit: "",
         doc: "VTX channel in VTX_BAND, 1..8 (used when VTX_BAND is not 0)",
     },
+    ParamDef {
+        name: "VTX_PROTO",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 2.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "VTX protocol on the VTX port, from the next boot: 0 board default, 1 SmartAudio, 2 IRC Tramp",
+    },
+    ParamDef {
+        name: "VTX_FREQ",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 6000.0,
+        disarmed_only: false,
+        unit: "MHz",
+        doc: "VTX frequency set directly (custom band tables); 0: use VTX_BAND and VTX_CHANNEL",
+    },
+    ParamDef {
+        name: "VTX_LEVEL",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 8.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "VTX power level by number (1 = the transmitter's lowest); 0: choose by VTX_POWER",
+    },
+    ParamDef {
+        name: "VTX_PIT",
+        default: ParamValue::Bool(false),
+        min: 0.0,
+        max: 1.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "VTX pit mode while disarmed where the transmitter supports it (SmartAudio 2.1, Tramp); otherwise VTX_LOW_DISARM applies",
+    },
+    ParamDef {
+        name: "RC_RTL_CH",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 16.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Return switch channel (0: none): high starts Return, low gives the mode switch back",
+    },
+    ParamDef {
+        name: "RC_KILL_CH",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 16.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Kill switch channel (0: none): high stops the motors at once, also in the air; arming is refused while it is high",
+    },
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -619,9 +686,12 @@ pub fn motor_outputs_valid(p: &Params, frame: Frame, board_outputs: u8) -> bool 
 #[must_use]
 pub fn rc_channels_valid(p: &Params) -> bool {
     let mut used = 0u32;
-    let chans = (0..4)
-        .map(|k| p.i32(RC_MAP_FIRST + k))
-        .chain([p.i32(RC_ARM_CH), p.i32(RC_MODE_CH)]);
+    let chans = (0..4).map(|k| p.i32(RC_MAP_FIRST + k)).chain([
+        p.i32(RC_ARM_CH),
+        p.i32(RC_MODE_CH),
+        p.i32(RC_RTL_CH),
+        p.i32(RC_KILL_CH),
+    ]);
     for c in chans {
         if c == 0 {
             continue;

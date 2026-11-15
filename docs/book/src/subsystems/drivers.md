@@ -13,7 +13,7 @@ ADR-0007), and `create(id, bus)` builds the one the board image names.
 | Barometer | DPS310, BMP280 | DPS310 on I2C2, 32 Hz |
 | GNSS | u-blox (UBX) | Host tests only |
 | RC | SBUS, CRSF | CRSF on USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches verified on the bench; SBUS has no task yet |
-| VTX | SmartAudio 1 / 2 / 2.1 | USART1, one wire: power from `VTX_POWER` / `VTX_LOW_DISARM`, channel from `VTX_BAND` / `VTX_CHANNEL` |
+| VTX | SmartAudio 1 / 2 / 2.1, IRC Tramp | USART1, one wire: frequency, power level and pit mode from the `VTX_*` parameters; SmartAudio 2.1 on the board, the rest host-tested |
 | ESC | DShot | DShot600 on 4 outputs, ESC beep verified with a battery |
 
 Driver tests replay register traces (`TraceI2c` and friends) written from
@@ -90,39 +90,55 @@ enters bind mode on its own at power-up; that is expected. After the
 board restarts, the transmitter link takes a few seconds: until then the
 receiver answers pings but sends no channels (`rc dev ... ch 0 0 0 0`).
 
-## Video transmitter (SmartAudio)
+## Video transmitter (SmartAudio and Tramp, ADR-0017)
 
-`oxi_drivers::vtx::smartaudio` builds requests and parses replies; it is a
-plain module like DShot, not a manifest family, and `smartaudio` is a
-built-in UART function of the board format. The line is one wire on the
-TX pin: 4800 baud, 2 stop bits, push-pull with a pull-down (the settings
-Betaflight uses; INAV uses no pull), received by DMA. Our own request comes
-back on the shared wire and is told apart by its odd command byte.
+`oxi_drivers::vtx` (plain modules like DShot, not a manifest family):
+`smartaudio` (versions 1, 2, 2.1) and `tramp`. `smartaudio` and `tramp`
+are board-file UART functions; the port with the VTX role speaks the one
+`VTX_PROTO` names. Both are one wire, half duplex: SmartAudio 4800 baud
+with 2 stop bits and a pull-down, Tramp 9600 baud 8N1.
 
-The power follows two parameters, as Betaflight, ArduPilot and PX4 do it
-(all three use parameters, not a separate tool):
+Everything a transmitter-specific table would hold is reduced to three
+things in `vtx/mod.rs`:
 
-- `VTX_POWER` (mW, default 25 - the 5.8 GHz limit in Turkey and the EU):
-  the power when armed, rounded down to a level the transmitter lists
-  (ArduPilot's rule).
-- `VTX_LOW_DISARM` (default on): the lowest level while disarmed
-  (Betaflight's `vtx_low_power_disarm`); on the desk a VTX without airflow
-  heats up.
+- **a frequency** (MHz). `BANDS_MHZ` is the standard five-band table,
+  used to turn `VTX_BAND`/`VTX_CHANNEL` into a frequency and to print the
+  channel name;
+- **`Levels`**: the power levels the transmitter has, as mW and as the
+  value that selects each on the wire. SmartAudio 2.1 reports its own
+  (dBm); versions 1 and 2 have 25/200/500/800 mW by a table value (v1)
+  or an index (v2); Tramp has 25/100/200/400/600 mW capped by the limit
+  it reports. `Levels::pick` chooses by `VTX_LEVEL` or rounds `VTX_POWER`
+  down;
+- **pit mode**.
 
-The firmware asks for the settings once a second and sets the power when
-it differs (SmartAudio 2.1 sets power in dBm). GEPRC F405 bench: 29 dBm
-(800 mW, the old Betaflight setting) lowered to 14 dBm at boot; with
-`VTX_LOW_DISARM = 0` and `VTX_POWER = 200` it went to 23 dBm and back to
-14 dBm when restored, the VTX's LEDs following.
+The firmware task (`crates/firmware/src/vtx.rs`) asks the transmitter once
+a second and sends one correction when the report differs from what the
+parameters and the arm state ask for:
 
-- `VTX_BAND` (0 leave the transmitter as it is, 1 A, 2 B, 3 E, 4 F, 5 R)
-  and `VTX_CHANNEL` (1..8): the channel of the standard 5.8 GHz table.
-  With a band chosen the firmware sends "set channel" (index
-  `(band - 1) * 8 + channel - 1`) whenever the transmitter reports another
-  one; with 0 the channel set on the transmitter's own button stays. The
-  status line shows what the transmitter reports
-  (`vtx sa2.1 A1 5865MHz 14dBm ...`). Host-tested; **not yet tried on the
-  transmitter**. OxiDeck: VEHICLE → VTX.
+| Parameter | Meaning |
+|---|---|
+| `VTX_PROTO` | 0 board default, 1 SmartAudio, 2 Tramp (next boot) |
+| `VTX_FREQ` | frequency in MHz; 0: use the next two |
+| `VTX_BAND`, `VTX_CHANNEL` | standard table (A, B, E, F, R; 1..8); band 0 leaves the transmitter alone |
+| `VTX_LEVEL` | the transmitter's nth power level; 0: by `VTX_POWER` |
+| `VTX_POWER` | mW, rounded down to a level (default 25, the limit in TR/EU) |
+| `VTX_LOW_DISARM` | lowest level while disarmed (default on) |
+| `VTX_PIT` | pit mode while disarmed (SmartAudio 2.1, Tramp) |
+
+SmartAudio is told the table channel when the frequency is in the
+standard table (works with locked user frequencies) and the frequency
+otherwise; Tramp always the frequency. Status lines:
+`vtx sa2.1 A1 5865MHz 25mW L1/4 q N bad B` and
+`vtx levels 25 100 400 800 mW`.
+
+The band table with its names and the power labels live in the ground
+station (OxiDeck: VEHICLE → VTX, standard table or an imported Betaflight
+VTX table file), not in the vehicle.
+
+Measured on the GEPRC F405 with a SmartAudio 2.1 transmitter: power
+29 dBm → 14 dBm at boot and back by parameter. **Host-tested only:**
+Tramp, SmartAudio 1/2 power, frequency, channel and pit commands.
 
 ## Known chip behaviour
 

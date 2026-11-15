@@ -87,6 +87,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | ADR-0014/0015 (2026-11-14) | 131540 B text + 11420 B rodata | - | ports, motor outputs, motor test, RC arm and modes |
 | LOG_MODE (2026-11-15) | 132940 B + 11672 B | 27568 B bss | log encoding out of the control interrupt |
 | ADR-0016 (2026-11-15) | 135500 B + 12252 B | 28600 B bss | frames |
+| ADR-0017 (2026-11-16) | 141444 B + 13656 B | 28824 B bss | Tramp, SmartAudio 1/2, VTX levels, Return/Kill switches, UART4/5, LED |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -1121,6 +1122,21 @@ Board: disarm and DO_SET_MODE from the ground get the core's answer
 (`refused: already so`, `refused: not armed`), save works with the
 larger store, 54 parameters, loop max 773 us, 0 overruns; text 137 092 B,
 rodata 12 556 B.
+
+ADR-0017 (2026-11-16): PX4-style switches (`RC_RTL_CH`, `RC_KILL_CH`
+added; OxiDeck finds channels by "Detect") and VTX control for any
+transmitter: SmartAudio 1/2/2.1 and IRC Tramp (`VTX_PROTO`), power by
+level (`VTX_LEVEL`) from the levels the transmitter reports, frequency
+(`VTX_FREQ`) besides the standard table, pit mode (`VTX_PIT`); the VTX
+table (bands, labels) lives in OxiDeck and imports Betaflight VTX table
+files. Board file: every UART of the GEPRC F405 listed (USART3, UART4,
+UART5 were missing; platform drives UART4/5 now), status LED (`[board]
+led`, image v3, `led.rs` patterns). 54 core parameters. Host-tested only:
+Tramp, SmartAudio 1/2, frequency and pit commands, Return and Kill
+switches.
+Board: image v3 and firmware flashed, 60 parameters, `ports 1:sa 2:crsf
+3:off 4:off 5:off 6:ubx-`, all six `SERn_ALLOW` 119, saved settings kept;
+text 141 444 B, rodata 13 656 B, bss 28 824 B.
 
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the

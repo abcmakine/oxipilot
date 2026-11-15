@@ -217,6 +217,8 @@ pub enum RejectReason {
     /// Two RC functions share a channel (`RC_MAP_*`, `RC_ARM_CH`,
     /// `RC_MODE_CH`).
     RcChannels,
+    /// The kill switch is on.
+    KillSwitch,
 }
 
 /// Sabit kapasiteli olay kuyruğu.
