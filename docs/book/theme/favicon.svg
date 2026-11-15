@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Oxipilot logo: rounded diamond with two orange rings and a dark field;
+     inside, a bar through a tilted ring, interlocked (the bar goes over the
+     ring at the upper left, the ring over the bar at the lower right). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="field" cx="256" cy="256" r="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#03060c"/>
+      <stop offset="0.55" stop-color="#0c0a0b"/>
+      <stop offset="1" stop-color="#1c0f07"/>
+    </radialGradient>
+    <!-- Mark in a frame turned 45 degrees: local x runs along the bar
+         (upper left to lower right), local y along the ring's long axis. -->
+    <mask id="ring-cut" maskUnits="userSpaceOnUse" x="-200" y="-200" width="400" height="400">
+      <rect x="-200" y="-200" width="400" height="400" fill="#fff"/>
+      <!-- the bar passes over the ring at the upper left: gap in the ring -->
+      <rect x="-90" y="-19" width="60" height="38" fill="#000"/>
+    </mask>
+    <clipPath id="lower-right">
+      <rect x="20" y="-200" width="180" height="400"/>
+    </clipPath>
+    <mask id="bar-cut" maskUnits="userSpaceOnUse" x="-200" y="-200" width="400" height="400">
+      <rect x="-200" y="-200" width="400" height="400" fill="#fff"/>
+      <!-- the ring passes over the bar at the lower right: gap in the bar -->
+      <ellipse cx="0" cy="0" rx="53" ry="110" fill="none" stroke="#000" stroke-width="37"
+               clip-path="url(#lower-right)"/>
+    </mask>
+  </defs>
+
+  <g transform="rotate(45 256 256)">
+    <rect x="64.9" y="64.9" width="382.2" height="382.2" rx="85" fill="#ffa50c"/>
+    <rect x="89.3" y="89.3" width="333.4" height="333.4" rx="61" fill="#ff7a00"/>
+    <rect x="110" y="110" width="292" height="292" rx="40" fill="url(#field)"/>
+  </g>
+
+  <g transform="translate(256 258) rotate(45)" fill="none" stroke="#e8ebee" stroke-width="21">
+    <ellipse cx="0" cy="0" rx="53" ry="110" mask="url(#ring-cut)"/>
+    <line x1="-109" y1="0" x2="109" y2="0" stroke-linecap="round" mask="url(#bar-cut)"/>
+  </g>
+</svg>
