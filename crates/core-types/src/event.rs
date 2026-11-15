@@ -212,6 +212,8 @@ pub enum RejectReason {
     /// The last start was a watchdog or brown-out reset; arming needs a
     /// deliberate restart (power cycle or reboot command).
     UnexpectedReset,
+    /// A motor position of the frame has no output, or two (`OUTn_FUNC`).
+    MotorOutputs,
 }
 
 /// Sabit kapasiteli olay kuyruğu.

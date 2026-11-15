@@ -151,7 +151,7 @@ fn run() -> Result<(), String> {
                 rng_seed: c.rng_seed,
                 vehicle: c.vehicle,
                 compliance: c.compliance,
-                params: c.params,
+                params: core_autopilot::params::for_replay_log(&c.params),
                 reset_cause: c.reset_cause,
             };
             let mut b = vec![0u8; oxi_log::RECOMMENDED_BUF];

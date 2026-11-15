@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/logo.svg" width="128" alt="Oxipilot logo"></p>
+
 # Oxipilot
 
 An open-source autopilot written in Rust, with one core for air, land and sea

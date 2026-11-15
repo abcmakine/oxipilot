@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Oxipilot mark for small sizes: the bar through the tilted ring, in
+     currentColor, on a transparent background (same geometry as logo.svg). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="132 134 248 248" width="248" height="248">
+  <defs>
+    <mask id="ring-cut" maskUnits="userSpaceOnUse" x="-200" y="-200" width="400" height="400">
+      <rect x="-200" y="-200" width="400" height="400" fill="#fff"/>
+      <rect x="-90" y="-19" width="60" height="38" fill="#000"/>
+    </mask>
+    <clipPath id="lower-right">
+      <rect x="20" y="-200" width="180" height="400"/>
+    </clipPath>
+    <mask id="bar-cut" maskUnits="userSpaceOnUse" x="-200" y="-200" width="400" height="400">
+      <rect x="-200" y="-200" width="400" height="400" fill="#fff"/>
+      <ellipse cx="0" cy="0" rx="53" ry="110" fill="none" stroke="#000" stroke-width="37"
+               clip-path="url(#lower-right)"/>
+    </mask>
+  </defs>
+  <g transform="translate(256 258) rotate(45)" fill="none" stroke="currentColor" stroke-width="21">
+    <ellipse cx="0" cy="0" rx="53" ry="110" mask="url(#ring-cut)"/>
+    <line x1="-109" y1="0" x2="109" y2="0" stroke-linecap="round" mask="url(#bar-cut)"/>
+  </g>
+</svg>

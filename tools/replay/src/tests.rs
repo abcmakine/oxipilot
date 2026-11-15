@@ -40,29 +40,41 @@ fn sitl_logu_irtifa(sure_s: f32, seed: u64, alt_m: f32) -> Vec<u8> {
     buf.0.take()
 }
 
-const BASLIK: LogHeader = LogHeader {
-    loop_rate_hz: 1000.0,
-    rng_seed: 7,
-    vehicle: Vehicle::QuadX(QuadXParams::quad_x_2kg()),
-    compliance: core_types::ComplianceConfig::sitl(),
-    params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
-    reset_cause: core_types::ResetCause::PowerOn,
-};
+/// A log header as the firmware writes it with `LOG_MODE` 2 (replay).
+fn baslik() -> LogHeader {
+    let mut params = core_autopilot::params::Params::new(&core_autopilot::params::DEFS);
+    params
+        .set(
+            &core_types::ParamId::from_name("LOG_MODE"),
+            core_types::ParamValue::I32(2),
+            false,
+        )
+        .unwrap();
+    LogHeader {
+        loop_rate_hz: 1000.0,
+        rng_seed: 7,
+        vehicle: Vehicle::QuadX(QuadXParams::quad_x_2kg()),
+        compliance: core_types::ComplianceConfig::sitl(),
+        params,
+        reset_cause: core_types::ResetCause::PowerOn,
+    }
+}
 
 /// Elle log kurar: başlık + her adım için (adım, gerçek çıktı) kaydı.
 /// `boz` bir adımın logdaki çıktısını değiştirmek içindir.
 fn elle_log(adimlar: &[(u64, &[StampedCommand])], boz: impl Fn(usize, &mut Outputs)) -> Vec<u8> {
     let mut log = Vec::new();
     let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
-    let n = oxi_log::write_header(&BASLIK, &mut buf).unwrap();
+    let h = baslik();
+    let n = oxi_log::write_header(&h, &mut buf).unwrap();
     log.extend_from_slice(&buf[..n]);
     let mut ap = Autopilot::new(Config {
-        loop_rate_hz: BASLIK.loop_rate_hz,
-        rng_seed: BASLIK.rng_seed,
-        vehicle: BASLIK.vehicle,
-        compliance: BASLIK.compliance,
-        params: BASLIK.params,
-        reset_cause: BASLIK.reset_cause,
+        loop_rate_hz: h.loop_rate_hz,
+        rng_seed: h.rng_seed,
+        vehicle: h.vehicle,
+        compliance: h.compliance,
+        params: h.params,
+        reset_cause: h.reset_cause,
     });
     for (i, (us, cmds)) in adimlar.iter().enumerate() {
         let t = Timestamp::from_micros(*us);
@@ -202,4 +214,22 @@ fn basliksiz_log_reddedilir() {
     let h = fr.next().unwrap();
     let basliksiz = &log[h.payload.len() + oxi_log::FRAME_OVERHEAD..];
     assert_eq!(replay(basliksiz, DEFAULT_TOL), Err(ReplayError::NoHeader));
+}
+
+#[test]
+fn a_normal_mode_log_is_refused_because_its_inputs_are_thinned() {
+    let mut h = baslik();
+    h.params
+        .set(
+            &core_types::ParamId::from_name("LOG_MODE"),
+            core_types::ParamValue::I32(1),
+            false,
+        )
+        .unwrap();
+    let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
+    let n = oxi_log::write_header(&h, &mut buf).unwrap();
+    assert_eq!(
+        replay(&buf[..n], DEFAULT_TOL),
+        Err(ReplayError::NotReplayable)
+    );
 }

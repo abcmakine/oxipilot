@@ -14,7 +14,9 @@
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
-use core_types::{Inputs, Outputs, SensorId, Timestamp};
+use core_types::{
+    BaroSample, ImuSample, Inputs, Outputs, ParamUpdate, RcInput, SensorId, Timestamp,
+};
 use oxi_board::image::BoardImage;
 use oxi_drivers::{BusHandle, Flash as _, FlashDevice, FlashStorage};
 use oxi_log::store::FlightWriter;
@@ -24,10 +26,116 @@ use platform_embassy::spi::{SpiBus, SpiDev};
 
 use crate::NoI2c;
 
-/// Steps per block.
+/// Logged steps per block.
 const BLOCK_STEPS: u32 = 10;
-/// `OUTPUTS` every this many steps (20 Hz at 1 kHz).
+/// Replay mode: `OUTPUTS` every this many steps (20 Hz at 1 kHz), from the
+/// control interrupt, paired with the step that ends a block.
 const OUTPUT_EVERY: u32 = 50;
+/// Normal mode: IMU samples from every this many steps (250 Hz at 1 kHz).
+const IMU_EVERY: u32 = 4;
+/// Normal mode: the writer logs the latest outputs this often, ms (25 Hz).
+const NORMAL_OUTPUT_MS: u64 = 40;
+/// Normal mode: an RC frame at most this often, steps (10 Hz; PX4 logs
+/// `input_rc` at 2 Hz by default).
+const RC_EVERY: u32 = 100;
+/// Normal mode: parameter changes one step can carry.
+const MAX_PARAMS: usize = 4;
+
+/// One normal-mode step's inputs, copied out of the control interrupt so
+/// the encoding (varints, block CRC: measured up to ~330 us) runs in the
+/// encoder task instead. Only what the firmware feeds the core exists.
+#[derive(Clone, Copy)]
+pub struct RawStep {
+    t: Timestamp,
+    imu: Option<ImuSample>,
+    baro: Option<BaroSample>,
+    rc: Option<RcInput>,
+    params: [Option<ParamUpdate>; MAX_PARAMS],
+}
+
+/// Raw steps from the control interrupt to the encoder task: one
+/// producer, one consumer, no waiting; a full queue drops the step and
+/// counts it with the ring's drops.
+pub struct StepQueue<const N: usize> {
+    buf: UnsafeCell<[Option<RawStep>; N]>,
+    head: AtomicUsize,
+    tail: AtomicUsize,
+}
+
+// SAFETY: as `FrameRing`: one writer (`push`, control interrupt), one
+// reader (`pop`, encoder task); a slot is written before `head` is
+// published (Release) and read after it is observed (Acquire).
+unsafe impl<const N: usize> Sync for StepQueue<N> {}
+
+impl<const N: usize> StepQueue<N> {
+    const fn new() -> Self {
+        Self {
+            buf: UnsafeCell::new([None; N]),
+            head: AtomicUsize::new(0),
+            tail: AtomicUsize::new(0),
+        }
+    }
+
+    fn push(&self, s: RawStep) -> bool {
+        let h = self.head.load(Ordering::Relaxed);
+        let t = self.tail.load(Ordering::Acquire);
+        if h.wrapping_sub(t) >= N {
+            return false;
+        }
+        // SAFETY: slot `h % N` is not visible to the reader until `head`
+        // moves past it.
+        unsafe { (*self.buf.get())[h % N] = Some(s) };
+        self.head.store(h.wrapping_add(1), Ordering::Release);
+        true
+    }
+
+    fn pop(&self) -> Option<RawStep> {
+        let t = self.tail.load(Ordering::Relaxed);
+        if t == self.head.load(Ordering::Acquire) {
+            return None;
+        }
+        // SAFETY: the writer finished slot `t % N` before publishing head.
+        let s = unsafe { (*self.buf.get())[t % N] };
+        self.tail.store(t.wrapping_add(1), Ordering::Release);
+        s
+    }
+}
+
+/// ~70 ms of normal-mode steps (~400 a second).
+static STEPS: StepQueue<32> = StepQueue::new();
+static STEPS_DROPPED: AtomicU32 = AtomicU32::new(0);
+
+/// What the log holds (`LOG_MODE`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// No log.
+    Off,
+    /// IMU at 250 Hz, every other input (baro, GNSS, RC, parameters,
+    /// commands) as it comes, outputs at 25 Hz encoded by the writer: as
+    /// PX4's default profile, and almost nothing in the control interrupt.
+    /// Not replayable (`replay` refuses it).
+    Normal,
+    /// Every input of every step and outputs at 20 Hz: exact replay
+    /// (ADR-0006), ~44 KB/s and up to ~0.4 ms per step.
+    Replay,
+}
+
+impl Mode {
+    /// From `LOG_MODE`.
+    pub const fn from_param(v: i32) -> Self {
+        match v {
+            0 => Self::Off,
+            2 => Self::Replay,
+            _ => Self::Normal,
+        }
+    }
+}
+
+static MODE: AtomicU8 = AtomicU8::new(1);
+
+fn mode() -> Mode {
+    Mode::from_param(i32::from(MODE.load(Ordering::Relaxed)))
+}
 /// Units (64 KB) kept for the outputs-only end of a long flight (1 MB).
 const TAIL_UNITS: u32 = 16;
 /// Largest frame through the ring.
@@ -122,18 +230,41 @@ pub static RING: FrameRing<16384> = FrameRing::new();
 pub struct Feed {
     block: BlockWriter<512>,
     k: u32,
+    /// Outputs of a step that ended a block, encoded one step later: the
+    /// block's CRC and the outputs' encoding never share a control step
+    /// (measured armed: together up to ~460 us, enough to overrun 1 ms).
+    /// The order in the log stays block, then its last step's outputs,
+    /// because the next block is not flushed before step k + 10.
+    deferred: Option<Outputs>,
+    /// Normal mode: step of the last logged RC frame.
+    rc_at: u32,
 }
 
 impl Feed {
     /// Starts the log with its header (call before the control loop runs).
-    pub fn new(header: &oxi_log::LogHeader) -> Self {
+    /// The header carries the parameter table, `LOG_MODE` included, so a
+    /// reader knows whether the log is replayable.
+    pub fn new(header: &oxi_log::LogHeader, m: Mode) -> Self {
+        #[allow(clippy::cast_possible_truncation, reason = "0..=2")]
+        MODE.store(
+            match m {
+                Mode::Off => 0,
+                Mode::Normal => 1,
+                Mode::Replay => 2,
+            },
+            Ordering::Relaxed,
+        );
         let mut b = [0u8; MAX_FRAME];
-        if let Ok(n) = oxi_log::write_header(header, &mut b) {
+        if m != Mode::Off
+            && let Ok(n) = oxi_log::write_header(header, &mut b)
+        {
             let _ = RING.push(&b[..n]);
         }
         Self {
             block: BlockWriter::new(),
             k: 0,
+            deferred: None,
+            rc_at: 0,
         }
     }
 
@@ -146,6 +277,20 @@ impl Feed {
 
     /// One control step: its inputs, and its outputs when due.
     pub fn step(&mut self, t: Timestamp, inputs: &Inputs<'_>, o: &Outputs) {
+        match mode() {
+            Mode::Off => return,
+            Mode::Normal => {
+                self.step_normal(t, inputs);
+                return;
+            }
+            Mode::Replay => {}
+        }
+        if let Some(prev) = self.deferred.take() {
+            let mut b = [0u8; 300];
+            if let Ok(n) = oxi_log::write_outputs(&prev, &mut b) {
+                let _ = RING.push(&b[..n]);
+            }
+        }
         if self.block.push(t, inputs).is_err() {
             self.flush();
             let _ = self.block.push(t, inputs);
@@ -155,10 +300,43 @@ impl Feed {
             self.flush();
         }
         if self.k.is_multiple_of(OUTPUT_EVERY) {
-            let mut b = [0u8; 300];
-            if let Ok(n) = oxi_log::write_outputs(o, &mut b) {
-                let _ = RING.push(&b[..n]);
+            self.deferred = Some(*o);
+        }
+    }
+
+    /// Normal mode: the IMU from every `IMU_EVERY`th step, the RC frame
+    /// at most every `RC_EVERY`th, the other inputs whenever they come;
+    /// copied into the step queue, encoded by [`encoder`].
+    fn step_normal(&mut self, t: Timestamp, inputs: &Inputs<'_>) {
+        self.k = self.k.wrapping_add(1);
+        let imu = if self.k.is_multiple_of(IMU_EVERY) {
+            inputs.imu.first().copied()
+        } else {
+            None
+        };
+        let rc = match inputs.rc {
+            Some(r) if self.k.wrapping_sub(self.rc_at) >= RC_EVERY => {
+                self.rc_at = self.k;
+                Some(r)
             }
+            _ => None,
+        };
+        let baro = inputs.baro.first().copied();
+        let mut params = [None; MAX_PARAMS];
+        for (slot, p) in params.iter_mut().zip(inputs.params) {
+            *slot = Some(*p);
+        }
+        if imu.is_none() && rc.is_none() && baro.is_none() && params[0].is_none() {
+            return;
+        }
+        if !STEPS.push(RawStep {
+            t,
+            imu,
+            baro,
+            rc,
+            params,
+        }) {
+            let _ = STEPS_DROPPED.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
@@ -190,9 +368,58 @@ fn open_flash(b: &BoardImage) -> Option<FlashDev> {
     Some(dev)
 }
 
+/// Normal mode: encodes the raw steps into blocks, below the control
+/// interrupt (on the I/O executor) and above the writer.
+#[embassy_executor::task]
+pub async fn encoder() -> ! {
+    let mut block: BlockWriter<512> = BlockWriter::new();
+    let mut n: u32 = 0;
+    loop {
+        while let Some(s) = STEPS.pop() {
+            let mut ps = [ParamUpdate {
+                t: s.t,
+                id: core_types::ParamId::from_bytes([0; 16]),
+                value: core_types::ParamValue::Bool(false),
+            }; MAX_PARAMS];
+            let mut k = 0;
+            for p in s.params.iter().flatten() {
+                ps[k] = *p;
+                k += 1;
+            }
+            let inputs = Inputs {
+                imu: s.imu.as_slice(),
+                baro: s.baro.as_slice(),
+                rc: s.rc,
+                params: &ps[..k],
+                ..Inputs::empty()
+            };
+            if block.push(s.t, &inputs).is_err() {
+                let f = block.finish();
+                if !f.is_empty() {
+                    let _ = RING.push(f);
+                }
+                let _ = block.push(s.t, &inputs);
+            }
+            n = n.wrapping_add(1);
+            if n.is_multiple_of(BLOCK_STEPS) {
+                let f = block.finish();
+                if !f.is_empty() {
+                    let _ = RING.push(f);
+                }
+            }
+        }
+        embassy_time::Timer::after_millis(2).await;
+    }
+}
+
 /// The writer: runs forever in the lowest-priority context.
 pub async fn run(image: Option<BoardImage>) -> ! {
-    let Some(dev) = image.as_ref().and_then(open_flash) else {
+    let dev = if mode() == Mode::Off {
+        None
+    } else {
+        image.as_ref().and_then(open_flash)
+    };
+    let Some(dev) = dev else {
         STATE.store(NO_FLASH, Ordering::Relaxed);
         loop {
             // Nothing to write to: keep the ring empty.
@@ -212,7 +439,22 @@ pub async fn run(image: Option<BoardImage>) -> ! {
     let mut written: u64 = 0;
     let mut noted_drops = 0;
     let mut f = [0u8; MAX_FRAME];
+    let mut next_out = embassy_time::Instant::now();
     loop {
+        // Normal mode: the outputs are encoded here, at 25 Hz, not in the
+        // control interrupt.
+        if mode() == Mode::Normal && embassy_time::Instant::now() >= next_out {
+            next_out += embassy_time::Duration::from_millis(NORMAL_OUTPUT_MS);
+            if let Some(o) = crate::OUTPUTS.latest() {
+                let mut b = [0u8; 300];
+                if let Ok(n) = oxi_log::write_outputs(&o, &mut b) {
+                    if w.append(&b[..n], false).is_err() {
+                        STATE.store(FAILED, Ordering::Relaxed);
+                    }
+                    written += n as u64;
+                }
+            }
+        }
         while let Some(n) = RING.pop(&mut f) {
             // Frame kind is byte 2; inputs are what replay needs.
             let input = !matches!(f.get(2), Some(&kind::OUTPUTS) | Some(&kind::NOTE));
@@ -246,7 +488,7 @@ pub fn text(t: &mut impl core::fmt::Write) {
             "log f{} {}KB drop {} hi {} off {} feed {}us",
             FLIGHT.load(Ordering::Relaxed),
             WRITTEN_KB.load(Ordering::Relaxed),
-            RING.dropped(),
+            RING.dropped() + STEPS_DROPPED.load(Ordering::Relaxed),
             RING.high(),
             INPUTS_OFF.load(Ordering::Relaxed),
             FEED_MAX_US.load(Ordering::Relaxed)

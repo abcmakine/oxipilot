@@ -1064,6 +1064,34 @@ flight starts from the model and learns within about a second); frames
 that are not geometrically similar and other motor time constants are
 not covered by the simulator runs.
 
+Motor outputs, motor test, RC arm and modes (ADR-0015, 2026-11-14):
+`OUT1_FUNC`..`OUT8_FUNC` (motor position per output, default Betaflight
+numbering; arming refused unless each position has one output),
+`MOT_REV` (DShot direction commands every 2 s while disarmed),
+`MAV_CMD_DO_MOTOR_TEST` with the owner's limits (no throttle cap; one
+output, disarmed, 3 s, stops on link loss, arming, throttle up; OxiDeck
+asks for a "propellers removed" switch). RC frames now reach the core:
+`RC_MAP_*`, arm switch `RC_ARM_CH`, mode switch `RC_MODE_CH` +
+`RC_MODE1..6`. Arm refusals and mode changes are STATUSTEXT. 44 core
+parameters. Not yet tested with a battery on the board. Next for other
+frames: one firmware, the vehicle type chosen by a parameter (as INAV,
+not ArduPilot's separate binaries; ADR-0007/0008 already plan for it):
+frame tables (quad +, hexa, octo) for `OUTn_FUNC`, then plane and rover
+output roles.
+
+Loop overruns while armed (2026-11-15): with RC arming on the board,
+the armed loop reached 1087 us, 88 overruns, log feed ~460 us; the
+earlier "board silent, OxiDeck cannot connect" is most likely a loop
+that kept overrunning and starved USB. `LOG_MODE` added (ADR-0013
+amendment): normal (default, PX4-like rates, outputs encoded by the
+writer) and replay (every input). Normal mode then copies the step's
+inputs into a queue and an encoder task builds the blocks: feed 331 ->
+20 us, log ~13 KB/s, disarmed loop max ~790 us (baro steps), 0 overruns.
+Armed with RC (bench profile, no battery): loop max 845 us, 0 overruns over
+3 minutes of arm/disarm and mode changes; mode switch gives Stabilize and
+AltHold, PositionHold refused without a position ("no position for this
+mode"), heartbeat carries armed + mode.
+
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
 worst-case step (~2x typical, likely the 100 ms pseudo updates). Design

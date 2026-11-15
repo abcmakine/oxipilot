@@ -14,14 +14,24 @@
 //!    frame); the bench profile's cap (30 %) is applied by the core
 //!    before this.
 //!
-//! Motor order and spin direction must be checked with props off before
-//! the first arm (open item).
+//! 5. The motor test (ADR-0015) is the one exception to rule 1: one
+//!    output, while disarmed, not in the first 10 s after boot, for at
+//!    most 3 s per command, stopped by arming, by the throttle stick up,
+//!    or by the USB link going away. The ground station repeats the
+//!    command while its button is held, so a lost link ends the test
+//!    within the command's own timeout.
+//!
+//! Which core motor each output drives is `OUTn_FUNC` (the core checks
+//! that every position has one output before it arms); spin direction is
+//! `MOT_REV`, sent as DShot commands every 2 s while disarmed because the
+//! ESCs are often powered after the flight controller.
 
-use core::sync::atomic::{AtomicU8, AtomicU16, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
 
+use core_autopilot::params::{self, Params};
 use core_types::Outputs;
 use oxi_board::image::{BoardImage, NONE};
-use oxi_drivers::esc::dshot::{self, Command};
+use oxi_drivers::esc::dshot::{self, Command, Disarmed};
 use platform_embassy::dshot::{Dshot, MAX_MOTORS};
 use platform_embassy::gpio::Pin;
 
@@ -35,14 +45,42 @@ pub static FRAMES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32
 /// One beep request lasts this many frames (ms at 1 kHz).
 pub const BEEP_FRAMES: u16 = 50;
 
+/// Motor test: output + 1 (0: none), set by the command handler.
+pub static TEST_OUTPUT: AtomicU8 = AtomicU8::new(0);
+/// Motor test throttle, per mille.
+pub static TEST_PERMILLE: AtomicU16 = AtomicU16::new(0);
+/// Motor test end, ms since boot.
+pub static TEST_UNTIL_MS: AtomicU32 = AtomicU32::new(0);
+/// A motor test command lasts at most this long.
+pub const TEST_MAX_MS: u32 = 3_000;
+/// No motor test before this long after boot (ESCs initialising).
+pub const TEST_NOT_BEFORE_MS: u32 = 10_000;
+
+/// Direction commands are sent in a burst of this many frames...
+const DIRECTION_FRAMES: u32 = 10;
+/// ...every this many frames (2 s at 1 kHz) while disarmed.
+const DIRECTION_PERIOD: u32 = 2_000;
+
+/// Stops a running motor test.
+pub fn stop_test() {
+    TEST_OUTPUT.store(0, Ordering::Relaxed);
+}
+
 /// DShot outputs of the board.
 pub struct Motors {
     out: Dshot,
+    /// Core motor index per output (`OUTn_FUNC`).
+    map: [Option<usize>; MAX_MOTORS],
+    /// `MOT_REV`.
+    reversed: u8,
+    /// Disarmed frames since boot (direction burst timing).
+    idle_frames: u32,
 }
 
 impl Motors {
-    /// From the image's motor group (DShot only); `None` without motors.
-    pub fn from_image(b: &BoardImage) -> Option<Self> {
+    /// From the image's motor group (DShot only) and the output roles of
+    /// `table`; `None` without motors.
+    pub fn from_image(b: &BoardImage, table: &Params) -> Option<Self> {
         // Filler for the fixed array; only the first `n` entries are used.
         let filler = Pin::from_code(0)?;
         let mut pins = [filler; MAX_MOTORS];
@@ -64,9 +102,36 @@ impl Motors {
                 rate = r;
             }
         }
-        (n > 0).then(|| Self {
+        if n == 0 {
+            return None;
+        }
+        let mut m = Self {
             out: Dshot::new(&pins[..n], rate),
-        })
+            map: [None; MAX_MOTORS],
+            reversed: 0,
+            idle_frames: 0,
+        };
+        m.follow(table);
+        Some(m)
+    }
+
+    /// Takes the output roles and directions from `table`; a new direction
+    /// starts a burst of direction commands at once.
+    fn follow(&mut self, table: &Params) {
+        let roles = params::motor_outputs(table);
+        for (slot, role) in self.map.iter_mut().zip(roles) {
+            *slot = role;
+        }
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "0..=255"
+        )]
+        let reversed = table.i32(params::MOT_REV).clamp(0, 255) as u8;
+        if reversed != self.reversed {
+            self.reversed = reversed;
+            self.idle_frames = 0;
+        }
     }
 
     /// Number of motors.
@@ -76,26 +141,65 @@ impl Motors {
 
     /// Sends this step's frames. Called from the control interrupt after
     /// `step`; the decision itself is `dshot::esc_frames` (host-tested).
-    pub fn update(&self, o: &Outputs) {
+    /// `throttle_up`: a live receiver has the throttle stick up.
+    /// `table`: `OUTn_FUNC` and `MOT_REV` take effect at once while disarmed
+    /// (the core only lets them change then), so the motor test shows a
+    /// change before it is saved.
+    pub fn update(&mut self, o: &Outputs, now_ms: u32, throttle_up: bool, table: &Params) {
         let armed = o.is_armed();
-        let beep = if armed || BEEP_LEFT.load(Ordering::Relaxed) == 0 {
+        if !armed {
+            self.follow(table);
+        }
+        let disarmed = if armed {
+            stop_test();
             BEEP_LEFT.store(0, Ordering::Relaxed);
-            None
+            self.idle_frames = 0;
+            Disarmed::Stop
         } else {
-            let _ = BEEP_LEFT.fetch_sub(1, Ordering::Relaxed);
-            match BEEP_TONE.load(Ordering::Relaxed) {
-                1 => Some(Command::Beep1),
-                2 => Some(Command::Beep2),
-                3 => Some(Command::Beep3),
-                4 => Some(Command::Beep4),
-                5 => Some(Command::Beep5),
-                _ => None,
-            }
+            self.idle_frames = self.idle_frames.wrapping_add(1);
+            self.disarmed_action(now_ms, throttle_up)
         };
-        let mut frames = [0u16; MAX_MOTORS];
+        let mut motors = [None; MAX_MOTORS];
         let n = self.out.len();
-        dshot::esc_frames(armed, &o.actuators.motors, beep, &mut frames[..n]);
+        for (k, m) in motors.iter_mut().enumerate().take(n) {
+            *m = self.map[k].map(|i| o.actuators.motors.get(i).copied().unwrap_or(0.0));
+        }
+        let mut frames = [0u16; MAX_MOTORS];
+        dshot::esc_frames(armed, &motors[..n], disarmed, &mut frames[..n]);
         self.out.send(&frames[..n]);
         let _ = FRAMES.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// What a disarmed step sends: motor test, beep, direction burst, stop.
+    fn disarmed_action(&self, now_ms: u32, throttle_up: bool) -> Disarmed {
+        let out = usize::from(TEST_OUTPUT.load(Ordering::Relaxed));
+        if out != 0 {
+            let ok = now_ms < TEST_UNTIL_MS.load(Ordering::Relaxed)
+                && now_ms >= TEST_NOT_BEFORE_MS
+                && !throttle_up
+                && out <= self.out.len();
+            if ok {
+                return Disarmed::Test {
+                    output: out - 1,
+                    throttle: f32::from(TEST_PERMILLE.load(Ordering::Relaxed)) / 1000.0,
+                };
+            }
+            stop_test();
+        }
+        if BEEP_LEFT.load(Ordering::Relaxed) > 0 {
+            let _ = BEEP_LEFT.fetch_sub(1, Ordering::Relaxed);
+            let tone = match BEEP_TONE.load(Ordering::Relaxed) {
+                1 => Command::Beep1,
+                2 => Command::Beep2,
+                3 => Command::Beep3,
+                4 => Command::Beep4,
+                _ => Command::Beep5,
+            };
+            return Disarmed::Beep(tone);
+        }
+        if self.idle_frames % DIRECTION_PERIOD < DIRECTION_FRAMES {
+            return Disarmed::Direction(self.reversed);
+        }
+        Disarmed::Stop
     }
 }

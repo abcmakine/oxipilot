@@ -25,12 +25,14 @@ The board is powered through its ESCs, so with a battery a wrong frame can
 spin a motor. The output is built so that cannot happen by mistake:
 
 - **One decision, host-tested:** `oxi_drivers::esc::dshot::esc_frames`.
-  Throttle goes out only while the core reports armed; otherwise every
-  output gets `0` (motor stop). Only the beep commands (1..=5) pass the
-  disarmed path; spin direction, 3D mode and save commands are never sent.
-  A non-finite command is the lowest throttle.
-- **Arming needs RC**, and the receiver's channels are not handed to the
-  core yet, so today only stop frames and beeps can leave the board.
+  Armed: each output with a motor gets its throttle, an output without a
+  motor gets stop. Disarmed: stop, except what `Disarmed` allows - a beep
+  (1..=5), the spin-direction commands (20/21), or one output's motor
+  test. 3D mode and save commands are never sent. A non-finite command is
+  the lowest throttle.
+- **Arming needs RC** (the arm switch, ADR-0015) and passes the core's
+  checks, Remote ID included, so on the bench `BENCH_PROFILE` is needed
+  (motors capped at 30 %, 60 s).
 - **Pins start low** (no signal, never throttle).
 - **Transport:** CPU-timed GPIO in the control interrupt
   (`platform_embassy::dshot`): all motors in parallel, bit timing from the
@@ -40,8 +42,28 @@ spin a motor. The output is built so that cannot happen by mistake:
 - **Bench check:** `COMMAND_LONG` 31010 (`MAV_CMD_USER_1`, param1 = tone
   1..5) beeps every ESC, refused while armed.
 
-Open before the first arm (props off): motor order against the core's
-X-quad numbering, and spin direction.
+### Motor outputs, direction and the motor test (ADR-0015)
+
+`crates/firmware/src/motors.rs`, with the rules in the core
+(`core_autopilot::params::motor_outputs`):
+
+- **Which motor an output drives** is `OUTn_FUNC` (n = the board's M1..M8):
+  -1 board default, 0 none, 1..8 the motor position of the frame (quad X:
+  1 front right, 2 rear left, 3 front left, 4 rear right; the core's
+  allocation order). The default maps Betaflight's printed numbering (M1
+  rear right, M2 front right, M3 rear left, M4 front left). The core
+  refuses to arm (`MotorOutputs`) unless every position has exactly one
+  output.
+- **Spin direction** is `MOT_REV`, a bit per output. While disarmed the
+  firmware sends a burst of ten "normal"/"reversed" commands every 2 s:
+  ESCs are usually powered after the board (USB first, battery later).
+  Nothing is stored in the ESC.
+- **Motor test** (`MAV_CMD_DO_MOTOR_TEST`, 209: param1 output, param2 0 =
+  percent, param3 percent, param4 seconds): one output while disarmed,
+  not in the first 10 s after boot, at most 3 s per command, stopped by
+  arming, by the throttle stick above 1100 us and by the USB link going
+  away. OxiDeck repeats it every 250 ms with 0.5 s while its button is
+  held, so a lost link stops the motor within 0.5 s.
 
 ## RC link (CRSF / ExpressLRS)
 

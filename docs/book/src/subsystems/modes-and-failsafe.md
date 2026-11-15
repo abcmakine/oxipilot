@@ -22,8 +22,35 @@ The MAVLink `custom_mode` numbers are in the [MAVLink contract](../reference/mav
 Refused, each time with an `ArmRejected` event and a reason, when: the
 last start was a watchdog or brown-out reset (`UnexpectedReset`), the
 estimator is not ready, compliance denies it (outside the fence, Remote
-ID required but not confirmed), RC is missing, or the throttle is not low.
+ID required but not confirmed), RC is missing, the throttle is not low, or
+a motor position has no output (`MotorOutputs`, see Drivers).
 **Disarm and a confirmed emergency stop are always accepted.**
+
+### From the transmitter (ADR-0015)
+
+The firmware hands every receiver frame to the core (`rc::FRAME`), and
+`Autopilot::rc_switches` turns two switches into the same commands a
+ground station sends, so they get the same checks:
+
+- **Sticks** come from `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_THR`,
+  `RC_MAP_YAW` (1-based; default AETR, ExpressLRS/CRSF order).
+- **Arm switch** `RC_ARM_CH` (default 5, AUX1; 0 none): high above
+  1700 us, low below 1300 us, unchanged in between. Low to high arms; a
+  switch already high at the first frame, or after a refusal, must be
+  cycled. Low disarms on the ground or with the throttle at the bottom,
+  so a bumped switch does not cut the motors in flight.
+- **Mode switch** `RC_MODE_CH` (default 6, AUX2) with six positions, the
+  mode of each in `RC_MODE1` .. `RC_MODE6` (2 Stabilize, 3 AltHold,
+  4 PositionHold, 5 Mission, 6 Return). The bands are the midpoints of the
+  pulses six-position switches commonly send, so a 3-position switch gives
+  positions 1, 4, 6: by default Stabilize, AltHold, PositionHold. It acts
+  on a change of position and once after arming; a ground station mode
+  stays until the switch moves; a mode that cannot start is refused and
+  the old one stays. Not while the failsafe holds the vehicle.
+
+The firmware reports an arm refusal, a refused command and a mode change
+at once as STATUSTEXT (`crates/firmware/src/notices.rs`), for example
+`arm refused: throttle not low`.
 
 ## Failsafe
 
