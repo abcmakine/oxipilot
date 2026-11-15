@@ -22,6 +22,14 @@ vehicle is disarmed. Otherwise an event says why.
 type tag, 4-byte value), CRC-32. Names are stored with values, so a table
 that gained or lost parameters still loads what it recognises.
 
+The store holds `param_flash::MAX_LEN` bytes (2048: 97 parameters at 21
+bytes each). A table that outgrows it fails the firmware build
+(`crates/firmware/src/params.rs`), and a save that cannot be done answers
+FAILED; before this check a 49th parameter would have made saving do
+nothing while still answering "accepted". The flight-log header carries
+the same table and has the same kind of guard
+(`oxi_log::MAX_FIRMWARE_FRAME`).
+
 ## On the F405: saving across a reset
 
 The F405 has one flash bank. Erasing the 128 KB parameter sector stalls

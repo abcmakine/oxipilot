@@ -17,7 +17,7 @@ pub const BASE: usize = 0x080C_0000;
 /// Sector number for the erase command.
 const SECTOR: u32 = 10;
 /// Bytes kept for the blob (the table needs a few hundred).
-pub const MAX_LEN: usize = 1024;
+pub const MAX_LEN: usize = 2048;
 
 const FLASH: usize = 0x4002_3C00;
 const KEYR: *mut u32 = (FLASH + 0x04) as *mut u32;

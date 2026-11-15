@@ -763,3 +763,23 @@ fn the_sticks_follow_the_channel_map() {
     assert_eq!(a.stick(RC_THROTTLE), Some(0.0));
     assert_eq!(a.stick(RC_ROLL), Some(-1.0));
 }
+
+#[test]
+fn in_a_height_mode_the_arm_switch_disarms_only_on_the_ground() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // In the air in AltHold, throttle stick at the bottom (a descent),
+    // and the arm switch is bumped: the motors must keep running.
+    a.mode = FlightMode::AltHold;
+    a.landed = false;
+    let _ = rc_step(&mut a, 502, rc8(1000, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::AltHold);
+    // On the ground the same switch disarms.
+    a.landed = true;
+    let _ = rc_step(&mut a, 503, rc8(1000, 2000, 1000));
+    let _ = rc_step(&mut a, 504, rc8(1000, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}

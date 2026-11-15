@@ -13,7 +13,7 @@ ADR-0007), and `create(id, bus)` builds the one the board image names.
 | Barometer | DPS310, BMP280 | DPS310 on I2C2, 32 Hz |
 | GNSS | u-blox (UBX) | Host tests only |
 | RC | SBUS, CRSF | CRSF on USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches verified on the bench; SBUS has no task yet |
-| VTX | SmartAudio 1 / 2 / 2.1 | USART1, one wire: power from `VTX_POWER` / `VTX_LOW_DISARM` |
+| VTX | SmartAudio 1 / 2 / 2.1 | USART1, one wire: power from `VTX_POWER` / `VTX_LOW_DISARM`, channel from `VTX_BAND` / `VTX_CHANNEL` |
 | ESC | DShot | DShot600 on 4 outputs, ESC beep verified with a battery |
 
 Driver tests replay register traces (`TraceI2c` and friends) written from
@@ -113,8 +113,16 @@ The firmware asks for the settings once a second and sets the power when
 it differs (SmartAudio 2.1 sets power in dBm). GEPRC F405 bench: 29 dBm
 (800 mW, the old Betaflight setting) lowered to 14 dBm at boot; with
 `VTX_LOW_DISARM = 0` and `VTX_POWER = 200` it went to 23 dBm and back to
-14 dBm when restored, the VTX's LEDs following. Band, channel and
-frequency stay as the VTX has them (parameters can follow).
+14 dBm when restored, the VTX's LEDs following.
+
+- `VTX_BAND` (0 leave the transmitter as it is, 1 A, 2 B, 3 E, 4 F, 5 R)
+  and `VTX_CHANNEL` (1..8): the channel of the standard 5.8 GHz table.
+  With a band chosen the firmware sends "set channel" (index
+  `(band - 1) * 8 + channel - 1`) whenever the transmitter reports another
+  one; with 0 the channel set on the transmitter's own button stays. The
+  status line shows what the transmitter reports
+  (`vtx sa2.1 A1 5865MHz 14dBm ...`). Host-tested; **not yet tried on the
+  transmitter**. OxiDeck: VEHICLE → VTX.
 
 ## Known chip behaviour
 

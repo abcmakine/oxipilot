@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 46;
+pub const COUNT: usize = 48;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -72,6 +72,10 @@ pub const MODE_POSITIONS: usize = 6;
 pub const LOG_MODE: usize = 44;
 /// Multirotor frame (ADR-0016), read by the platform at boot.
 pub const FRAME_TYPE: usize = 45;
+/// Video transmitter band (platform): 0 leave as it is, 1 A .. 5 R.
+pub const VTX_BAND: usize = 46;
+/// Video transmitter channel in the band, 1..=8 (platform).
+pub const VTX_CHANNEL: usize = 47;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -512,6 +516,24 @@ pub static DEFS: [ParamDef; COUNT] = [
         unit: "",
         doc: "Multirotor frame from the next boot: 0 quad X, 1 quad +, 2 hexa X, 3 hexa +, 4 octo X, 5 octo +",
     },
+    ParamDef {
+        name: "VTX_BAND",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 5.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "VTX band: 0 leave the transmitter as it is, 1 A, 2 B, 3 E, 4 F (Fatshark), 5 R (Raceband)",
+    },
+    ParamDef {
+        name: "VTX_CHANNEL",
+        default: ParamValue::I32(1),
+        min: 1.0,
+        max: 8.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "VTX channel in VTX_BAND, 1..8 (used when VTX_BAND is not 0)",
+    },
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -590,6 +612,29 @@ pub fn motor_outputs_valid(p: &Params, frame: Frame, board_outputs: u8) -> bool 
         }
     }
     seen[..frame.motors()].iter().all(|&n| n == 1)
+}
+
+/// The four sticks and the two switches each have their own channel
+/// (a switch set to 0 is unused).
+#[must_use]
+pub fn rc_channels_valid(p: &Params) -> bool {
+    let mut used = 0u32;
+    let chans = (0..4)
+        .map(|k| p.i32(RC_MAP_FIRST + k))
+        .chain([p.i32(RC_ARM_CH), p.i32(RC_MODE_CH)]);
+    for c in chans {
+        if c == 0 {
+            continue;
+        }
+        let Some(bit) = u32::try_from(c).ok().filter(|c| *c < 32).map(|c| 1 << c) else {
+            return false;
+        };
+        if used & bit != 0 {
+            return false;
+        }
+        used |= bit;
+    }
+    true
 }
 
 /// The flight mode of an `RC_MODEn` value (the heartbeat's mode numbers).
@@ -704,6 +749,29 @@ mod tests {
         assert!(!motor_outputs_valid(&p, Frame::HexX, 4));
         assert!(motor_outputs_valid(&p, Frame::QuadX, 4));
         assert!(motor_outputs_valid(&p, Frame::OctoPlus, 8));
+    }
+
+    #[test]
+    fn two_rc_functions_on_one_channel_are_not_valid() {
+        let mut p = Params::new(&DEFS);
+        assert!(rc_channels_valid(&p));
+        let set = |p: &mut Params, name: &str, v: i32| {
+            p.set(
+                &core_types::ParamId::from_name(name),
+                ParamValue::I32(v),
+                false,
+            )
+            .unwrap();
+        };
+        set(&mut p, "RC_MODE_CH", 5);
+        assert!(
+            !rc_channels_valid(&p),
+            "arm and mode switch share channel 5"
+        );
+        set(&mut p, "RC_MODE_CH", 0);
+        assert!(rc_channels_valid(&p), "an unused switch does not count");
+        set(&mut p, "RC_MAP_YAW", 3);
+        assert!(!rc_channels_valid(&p), "yaw and throttle share channel 3");
     }
 
     #[test]

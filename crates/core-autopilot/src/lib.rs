@@ -1206,10 +1206,14 @@ impl Autopilot {
                 // A refused arm keeps the switch high: cycle it to retry.
             } else if !high && self.mode.allows_armed() {
                 // A bumped switch does not cut the motors in flight: low
-                // disarms on the ground or with the throttle at the bottom.
-                let throttle_low = self
-                    .stick(RC_THROTTLE)
-                    .is_some_and(|v| 0.5 * (v + 1.0) < THROTTLE_IDLE_MAX);
+                // disarms on the ground, or in Stabilize with the throttle
+                // at the bottom (the motors are at idle then anyway). With
+                // an automatic throttle the stick at the bottom is a normal
+                // descent, so only the ground counts.
+                let throttle_low = self.mode == FlightMode::Stabilize
+                    && self
+                        .stick(RC_THROTTLE)
+                        .is_some_and(|v| 0.5 * (v + 1.0) < THROTTLE_IDLE_MAX);
                 if self.landed || throttle_low {
                     self.handle_command(t, &cmd(Command::Disarm), events);
                 }
@@ -1623,6 +1627,8 @@ impl Autopilot {
             Some(RejectReason::ComplianceDenied)
         } else if !self.rc_ok(t) {
             Some(RejectReason::RcMissing)
+        } else if !params::rc_channels_valid(&self.params) {
+            Some(RejectReason::RcChannels)
         } else if self
             .stick(RC_THROTTLE)
             .is_none_or(|v| 0.5 * (v + 1.0) >= THROTTLE_IDLE_MAX)

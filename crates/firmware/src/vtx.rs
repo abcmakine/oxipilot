@@ -75,8 +75,16 @@ fn wanted_dbm(s: &Settings) -> Option<u8> {
     s.level_for_mw(mw)
 }
 
-/// Queries the transmitter once a second and sets the power the
-/// parameters and the arm state ask for (SmartAudio 2.1).
+/// The channel index the parameters ask for; `None` when `VTX_BAND` is 0
+/// (leave the transmitter as it is).
+fn wanted_channel() -> Option<u8> {
+    use core_autopilot::params::{VTX_BAND, VTX_CHANNEL};
+    let table = crate::params::TABLE.latest()?;
+    smartaudio::channel_index(table.i32(VTX_BAND), table.i32(VTX_CHANNEL))
+}
+
+/// Queries the transmitter once a second and sets the channel and the
+/// power the parameters and the arm state ask for (SmartAudio 2.1).
 #[embassy_executor::task]
 pub async fn task(uart: Uart, mut rx: DmaRx) -> ! {
     let mut parser = Parser::new();
@@ -93,6 +101,19 @@ pub async fn task(uart: Uart, mut rx: DmaRx) -> ! {
         .await
         {
             SETTINGS.publish(s);
+            if let Some(want) = wanted_channel()
+                && s.channel != want
+            {
+                let _ = ask(
+                    &uart,
+                    &mut rx,
+                    &mut parser,
+                    &smartaudio::set_channel(want),
+                    300,
+                )
+                .await;
+                continue;
+            }
             if let (Some(now), Some(want)) = (s.dbm, wanted_dbm(&s))
                 && now != want
             {
@@ -123,7 +144,19 @@ pub fn text(t: &mut impl core::fmt::Write) {
                 2 => "2",
                 _ => "2.1",
             };
-            let _ = write!(t, "vtx sa{} {}MHz", ver, s.freq_mhz);
+            // Band letter and channel number of the standard table.
+            let band = [b'A', b'B', b'E', b'F', b'R']
+                .get(usize::from(s.channel / 8))
+                .copied()
+                .unwrap_or(b'?');
+            let _ = write!(
+                t,
+                "vtx sa{} {}{} {}MHz",
+                ver,
+                band as char,
+                s.channel % 8 + 1,
+                s.freq_mhz
+            );
             match s.dbm {
                 Some(d) => {
                     let _ = write!(t, " {d}dBm");

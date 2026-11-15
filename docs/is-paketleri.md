@@ -84,6 +84,9 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | F15f | 105996 B | 10760 B | + I2C master, DPS310/BMP280 drivers, baro I/O task |
 | F15e | 100996 B | 10436 B | estimator rate split (ADR-0012) |
 | F15d | 99812 B | 10364 B | + IWDG watchdog and reset cause (after the block-sparse covariance, which shrank the step) |
+| ADR-0014/0015 (2026-11-14) | 131540 B text + 11420 B rodata | - | ports, motor outputs, motor test, RC arm and modes |
+| LOG_MODE (2026-11-15) | 132940 B + 11672 B | 27568 B bss | log encoding out of the control interrupt |
+| ADR-0016 (2026-11-15) | 135500 B + 12252 B | 28600 B bss | frames |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -1100,6 +1103,24 @@ motor has no output or one beyond the board's outputs. SITL: every frame
 takes off in AltHold, holds height within 0.15 m, follows a roll step and
 lands. Log schema 11. Not done: tricopter, Y6/X8 coaxial, vehicle
 classes (plane, VTOL, rover).
+
+Audit of the code against plan and book (2026-11-15), fixed: the board
+took no arm, disarm or mode command from the ground station (now through
+`COMMANDS` into the core; disarm no longer depends on RC); parameter
+saving would have silently stopped at the 49th parameter (store 1024 ->
+2048 B, build-time check, FAILED instead of a false ACCEPTED); in a
+height mode a bumped arm switch with the stick at the bottom disarmed in
+the air (now only on the ground); a notice could displace a heartbeat;
+arming refused when two RC functions share a channel (`RcChannels`).
+OxiDeck: frame table self-check, channel clash warning. VTX band and
+channel (`VTX_BAND`, `VTX_CHANNEL`, SmartAudio set channel) and the
+OxiDeck VTX section. 48 core parameters. Never verified on hardware and
+still open: `MOT_REV`, RC-loss failsafe while armed, frames other than
+quad X, VTX channel change.
+Board: disarm and DO_SET_MODE from the ground get the core's answer
+(`refused: already so`, `refused: not armed`), save works with the
+larger store, 54 parameters, loop max 773 us, 0 overruns; text 137 092 B,
+rodata 12 556 B.
 
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the

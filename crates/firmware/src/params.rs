@@ -55,6 +55,22 @@ pub fn boot_text() -> &'static str {
     }
 }
 
+// The table must fit the store, or saving would silently do nothing: 46
+// parameters take 976 of the 1024 bytes the store had. Adding parameters
+// beyond this fails the build, not a flight.
+const _: () = assert!(
+    oxi_params::STORAGE_OVERHEAD + core_autopilot::params::COUNT * oxi_params::ENTRY_LEN
+        <= param_flash::MAX_LEN
+);
+
+/// Whether the table in effect can be saved (see the assertion above; kept
+/// as a run-time answer for the command handler).
+pub fn fits() -> bool {
+    TABLE
+        .latest()
+        .is_some_and(|p| p.encoded_len() <= param_flash::MAX_LEN)
+}
+
 /// Encodes the table in effect and saves it across a reset; returns only
 /// when there is no table yet or it does not fit.
 pub fn save() {

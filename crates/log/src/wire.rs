@@ -582,6 +582,7 @@ wire_enum!(RejectReason {
     NotArmed = 13,
     UnexpectedReset = 14,
     MotorOutputs = 15,
+    RcChannels = 16,
 });
 wire_enum!(Frame {
     QuadX = 0,

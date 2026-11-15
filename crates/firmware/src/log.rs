@@ -51,6 +51,8 @@ pub struct RawStep {
     baro: Option<BaroSample>,
     rc: Option<RcInput>,
     params: [Option<ParamUpdate>; MAX_PARAMS],
+    /// The step's first command (they come one at a time from the ground).
+    command: Option<core_types::StampedCommand>,
 }
 
 /// Raw steps from the control interrupt to the encoder task: one
@@ -328,7 +330,13 @@ impl Feed {
         for (slot, p) in params.iter_mut().zip(inputs.params) {
             *slot = Some(*p);
         }
-        if imu.is_none() && rc.is_none() && baro.is_none() && params[0].is_none() {
+        let command = inputs.commands.first().copied();
+        if imu.is_none()
+            && rc.is_none()
+            && baro.is_none()
+            && params[0].is_none()
+            && command.is_none()
+        {
             return;
         }
         if !STEPS.push(RawStep {
@@ -337,6 +345,7 @@ impl Feed {
             baro,
             rc,
             params,
+            command,
         }) {
             let _ = STEPS_DROPPED.fetch_add(1, Ordering::Relaxed);
         }
@@ -393,6 +402,7 @@ pub async fn encoder() -> ! {
                 baro: s.baro.as_slice(),
                 rc: s.rc,
                 params: &ps[..k],
+                commands: s.command.as_slice(),
                 ..Inputs::empty()
             };
             if block.push(s.t, &inputs).is_err() {
