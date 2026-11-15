@@ -886,6 +886,8 @@ pub mod result {
     pub const TEMPORARILY_REJECTED: u8 = 1;
     /// Reddedildi.
     pub const DENIED: u8 = 2;
+    /// Accepted but could not be done.
+    pub const FAILED: u8 = 4;
     /// Desteklenmiyor.
     pub const UNSUPPORTED: u8 = 3;
 }

@@ -117,6 +117,8 @@ struct Ctrl {
     log: log::Feed,
     /// Parameter changes from the ground.
     param_rx: oxi_bus::Subscriber<'static, core_types::ParamUpdate, 4>,
+    /// Arm, disarm and mode commands from the ground.
+    cmd_rx: oxi_bus::Subscriber<'static, core_types::StampedCommand, 4>,
     /// Steps since the table was last published.
     since_table: u16,
 }
@@ -142,6 +144,10 @@ static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// After an overrun the next period is left empty so I/O still runs.
 static SKIP_NEXT: AtomicBool = AtomicBool::new(false);
 pub static OUTPUTS: Topic<Outputs, 2> = Topic::new();
+/// Commands for the core from the ground station (arm, disarm, mode); the
+/// control interrupt hands them to `step`, where they get the core's
+/// checks. Disarm is among them: it must not depend on the RC link.
+pub static COMMANDS: Topic<core_types::StampedCommand, 4> = Topic::new();
 /// Barometer samples from the I/O task to the control loop.
 static BARO: Topic<BaroSample, 2> = Topic::new();
 static BARO_STATE: AtomicU8 = AtomicU8::new(BARO_NONE);
@@ -446,6 +452,15 @@ fn TIM6_DAC() {
         for u in &mut ups[..k] {
             u.t = t;
         }
+        let mut cmds = [core_types::StampedCommand {
+            t,
+            source: core_types::CommandSource::GroundStation,
+            command: core_types::Command::Disarm,
+        }; 2];
+        let nc = c.cmd_rx.drain_into(&mut cmds);
+        for x in &mut cmds[..nc] {
+            x.t = t;
+        }
         had_baro = baro.is_some();
         let n = rc::FRAME.published();
         let rc_in = if n == c.rc_seen {
@@ -462,6 +477,7 @@ fn TIM6_DAC() {
             baro: baro.as_slice(),
             rc: rc_in,
             params: &ups[..k],
+            commands: &cmds[..nc],
             ..Inputs::empty()
         };
         let o = c.ap.step(t, &inputs);
@@ -604,6 +620,7 @@ async fn main(_thread: Spawner) {
         baro_seen: 0,
         rc_seen: 0,
         param_rx: params::CHANGES.subscribe(),
+        cmd_rx: COMMANDS.subscribe(),
         since_table: 250,
     };
     params::TABLE.publish(table);
@@ -735,13 +752,16 @@ async fn mavlink_link(
                 let rc = rc::channels_message();
                 add(3, &|b, s| encode(&rc, s, VEHICLE, b), &mut seq);
             }
-            if let Some(st) = notices::take() {
-                // An arm refusal or a mode change at once, not in the 1 Hz
-                // rotation; the rotation slot this tick is skipped.
-                add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
-            } else if tick.is_multiple_of(25) {
+            if tick.is_multiple_of(25) {
                 let hb = heartbeat();
                 add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
+            }
+            if let Some(st) = notices::take() {
+                // An arm refusal or a mode change at once, not in the 1 Hz
+                // rotation; only the rotation's text slot gives way, never
+                // the heartbeat.
+                add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+            } else if tick.is_multiple_of(25) {
                 // Rotate the boot status, the loop timing and the baro.
                 // While the bench profile is on, every other message says so.
                 let bench_warning = BENCH.load(Ordering::Relaxed) && (tick / 25) % 2 == 1;
@@ -917,6 +937,31 @@ async fn send_param(
     let _ = write(class, &b[..n]).await;
 }
 
+/// The core command a `COMMAND_LONG` asks for: arm and disarm
+/// (`COMPONENT_ARM_DISARM`), a flight mode (`DO_SET_MODE`, param2 =
+/// `custom_mode`; 0 disarms).
+fn core_command(c: &CommandLong) -> Option<core_types::Command> {
+    use core_types::Command;
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    if c.command == cmd::COMPONENT_ARM_DISARM {
+        return Some(if c.param1 == 1.0 {
+            Command::Arm
+        } else {
+            Command::Disarm
+        });
+    }
+    if c.command == cmd::DO_SET_MODE {
+        #[allow(clippy::cast_possible_truncation, reason = "small protocol values")]
+        let code = c.param2 as i32;
+        return if code == 0 {
+            Some(Command::Disarm)
+        } else {
+            core_autopilot::params::mode_from_code(code).map(Command::SetMode)
+        };
+    }
+    None
+}
+
 /// Starts, renews or stops a motor test; the limits that hold while it
 /// runs are enforced in `motors.rs`.
 fn motor_test(c: &CommandLong, armed: bool) -> u8 {
@@ -975,6 +1020,19 @@ async fn handle_command(
         result::ACCEPTED
     } else if save && armed {
         result::DENIED
+    } else if let Some(command) = core_command(c) {
+        // Accepted here means "handed to the core"; the core's answer
+        // (armed, refused and why) follows as STATUSTEXT and heartbeat.
+        motors::stop_test();
+        COMMANDS.publish(core_types::StampedCommand {
+            t: Timestamp::ZERO,
+            source: core_types::CommandSource::GroundStation,
+            command,
+        });
+        result::ACCEPTED
+    } else if save && !params::fits() {
+        // Never claim a save that cannot happen.
+        result::FAILED
     } else if c.command == CMD_MOTOR_TEST {
         motor_test(c, armed)
     } else if c.command == CMD_ESC_BEEP {
@@ -1008,7 +1066,7 @@ async fn handle_command(
     );
     *seq = seq.wrapping_add(1);
     let _ = write(class, &b[..n]).await;
-    if save && !armed {
+    if save && !armed && params::fits() {
         // Across a reset: the next boot erases and writes sector 10
         // before the control loop and the watchdog start.
         embassy_time::Timer::after_millis(50).await;

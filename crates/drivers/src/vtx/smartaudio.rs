@@ -15,6 +15,12 @@ use crate::rc::crsf::crc8;
 
 const GET_SETTINGS: u8 = 0x01;
 const SET_POWER: u8 = 0x02;
+const SET_CHANNEL: u8 = 0x03;
+/// Channels per band, and bands of the standard 5.8 GHz table (A, B, E,
+/// F, R).
+pub const CHANNELS_PER_BAND: u8 = 8;
+/// Bands of the standard table.
+pub const BANDS: u8 = 5;
 /// Version byte of a v2 / v2.1 settings reply.
 const SETTINGS_V2: u8 = 0x09;
 const SETTINGS_V21: u8 = 0x11;
@@ -45,6 +51,26 @@ pub fn get_settings() -> [u8; 6] {
 #[must_use]
 pub fn set_power_dbm(dbm: u8) -> [u8; 7] {
     request(SET_POWER, &[dbm | 0x80])
+}
+
+/// Select a channel of the standard 5.8 GHz table by index
+/// (`band * 8 + channel`, both 0-based; bands A, B, E, F, R). The reply's
+/// command byte is odd like our own echo, so it is not parsed: the next
+/// settings query shows the channel in effect.
+#[must_use]
+pub fn set_channel(index: u8) -> [u8; 7] {
+    request(SET_CHANNEL, &[index])
+}
+
+/// The table index of `band` (1 = A .. 5 = R) and `channel` (1..=8), as
+/// the parameters give them; `None` outside the table.
+#[must_use]
+pub fn channel_index(band: i32, channel: i32) -> Option<u8> {
+    let b = u8::try_from(band - 1).ok().filter(|b| *b < BANDS)?;
+    let c = u8::try_from(channel - 1)
+        .ok()
+        .filter(|c| *c < CHANNELS_PER_BAND)?;
+    Some(b * CHANNELS_PER_BAND + c)
 }
 
 /// A transmitter's settings.
@@ -257,6 +283,19 @@ mod tests {
         assert_eq!(s.freq_mhz, 5865);
         assert_eq!(s.dbm, Some(29));
         assert_eq!(s.lowest_dbm(), Some(14));
+    }
+
+    #[test]
+    fn band_and_channel_give_the_table_index_and_the_request_carries_it() {
+        assert_eq!(channel_index(1, 1), Some(0)); // A1
+        assert_eq!(channel_index(5, 8), Some(39)); // R8
+        assert_eq!(channel_index(4, 4), Some(27)); // F4
+        assert_eq!(channel_index(0, 1), None);
+        assert_eq!(channel_index(6, 1), None);
+        assert_eq!(channel_index(1, 9), None);
+        let f = set_channel(27);
+        assert_eq!(&f[1..6], &[0xAA, 0x55, 0x07, 0x01, 27]);
+        assert_eq!(f[6], crc8(&f[1..6]));
     }
 
     #[test]

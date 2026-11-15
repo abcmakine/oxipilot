@@ -5,10 +5,13 @@
 An open-source autopilot written in Rust, with one core for air, land and sea
 vehicles.
 
-**Status:** Phase 1 in software-in-the-loop (SITL). Stabilize, AltHold,
-PositionHold, Return-to-launch, the PX4-equivalent failsafe chain, GNSS-free
-flight, MAVLink 2 and the sensor drivers are implemented and tested in
-simulation (built-in physics and JSBSim). It has **not flown on hardware
+**Status:** Phase 1. Stabilize, AltHold, PositionHold, Return-to-launch,
+the PX4-equivalent failsafe chain, GNSS-free flight, MAVLink 2 and the
+sensor drivers are implemented and tested in simulation (built-in physics
+and JSBSim). The firmware runs on an STM32F405 board (GEPRC F405): 1 kHz
+loop, IMU, barometer, ExpressLRS receiver with arm and mode switches,
+DShot motors (order and direction set on the bench), on-board log, VTX
+control; no GNSS on the board yet. It has **not flown on hardware
 yet**. Progress: [`docs/is-paketleri.md`](docs/is-paketleri.md).
 How it works and how to contribute: the developer guide in
 [`docs/book`](docs/book/src/SUMMARY.md) (`mdbook serve docs/book`).

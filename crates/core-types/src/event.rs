@@ -214,6 +214,9 @@ pub enum RejectReason {
     UnexpectedReset,
     /// A motor position of the frame has no output, or two (`OUTn_FUNC`).
     MotorOutputs,
+    /// Two RC functions share a channel (`RC_MAP_*`, `RC_ARM_CH`,
+    /// `RC_MODE_CH`).
+    RcChannels,
 }
 
 /// Sabit kapasiteli olay kuyruğu.

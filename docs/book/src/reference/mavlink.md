@@ -46,11 +46,12 @@ applied or refused it.
 
 | Command | Meaning |
 |---|---|
-| `COMPONENT_ARM_DISARM` (400) | param1 1 arm, 0 disarm (SITL) |
-| `DO_SET_MODE` (176) | param2 = `custom_mode` (SITL) |
+| `COMPONENT_ARM_DISARM` (400) | param1 1 arm, 0 disarm (SITL and board). On the board ACCEPTED means "handed to the core": the core's answer follows as STATUSTEXT (`arm refused: ...`, `mode ... -> ...`) and in the heartbeat. Disarm from the ground station does not depend on the RC link |
+| `DO_SET_MODE` (176) | param2 = `custom_mode` 2..6 (SITL and board; 0 disarms on the board) |
+| `DO_MOTOR_TEST` (209) | param1 output (1-based, board order), param2 0 (percent), param3 throttle %, param4 seconds (at most 3); param3 0 stops. One output while disarmed, see Drivers (board) |
 | `NAV_TAKEOFF` (22), `NAV_LAND` (21), `MISSION_START` (300) | SITL |
 | `USER_1` (31010) | param1 1..5: **bench** beep on every ESC (DShot beep command); refused while armed (board) |
-| `PREFLIGHT_STORAGE` (245) | param1 1: save parameters across a reset; refused while armed (board) |
+| `PREFLIGHT_STORAGE` (245) | param1 1: save parameters across a reset; refused while armed, FAILED when the table does not fit the store (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 3: reboot into the USB bootloader (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 99: **bench test** - stall the control loop so the watchdog resets the board (not a MAVLink value; the vehicle cannot arm) |
 

@@ -23,7 +23,11 @@ Refused, each time with an `ArmRejected` event and a reason, when: the
 last start was a watchdog or brown-out reset (`UnexpectedReset`), the
 estimator is not ready, compliance denies it (outside the fence, Remote
 ID required but not confirmed), RC is missing, the throttle is not low, or
-a motor position has no output (`MotorOutputs`, see Drivers).
+a motor position has no output (`MotorOutputs`, see Drivers), or two RC
+functions share a channel (`RcChannels`). The ground station can arm,
+disarm and change mode on the board too (`COMMAND_LONG`, see the MAVLink
+contract): the firmware hands the command to the core through
+`COMMANDS`, where it gets the same checks.
 **Disarm and a confirmed emergency stop are always accepted.**
 
 ### From the transmitter (ADR-0015)
@@ -37,8 +41,10 @@ ground station sends, so they get the same checks:
 - **Arm switch** `RC_ARM_CH` (default 5, AUX1; 0 none): high above
   1700 us, low below 1300 us, unchanged in between. Low to high arms; a
   switch already high at the first frame, or after a refusal, must be
-  cycled. Low disarms on the ground or with the throttle at the bottom,
-  so a bumped switch does not cut the motors in flight.
+  cycled. Low disarms on the ground, or in Stabilize with the throttle at
+  the bottom; in a height mode the stick at the bottom is a normal
+  descent, so there only the ground counts. A bumped switch does not cut
+  the motors in flight.
 - **Mode switch** `RC_MODE_CH` (default 6, AUX2) with six positions, the
   mode of each in `RC_MODE1` .. `RC_MODE6` (2 Stabilize, 3 AltHold,
   4 PositionHold, 5 Mission, 6 Return). The bands are the midpoints of the
