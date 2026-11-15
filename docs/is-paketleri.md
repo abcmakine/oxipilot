@@ -1087,7 +1087,10 @@ amendment): normal (default, PX4-like rates, outputs encoded by the
 writer) and replay (every input). Normal mode then copies the step's
 inputs into a queue and an encoder task builds the blocks: feed 331 ->
 20 us, log ~13 KB/s, disarmed loop max ~790 us (baro steps), 0 overruns.
-Armed loop not measured again yet (needs RC arming on the board).
+Armed with RC (bench profile, no battery): loop max 845 us, 0 overruns over
+3 minutes of arm/disarm and mode changes; mode switch gives Stabilize and
+AltHold, PositionHold refused without a position ("no position for this
+mode"), heartbeat carries armed + mode.
 
 Also open: on-board flight
 log, firmware CRC check (ArduPilot/PX4 bootloaders verify the app), the
