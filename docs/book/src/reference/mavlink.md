@@ -59,6 +59,7 @@ DENIED.
 | `DO_MOTOR_TEST` (209) | param1 output (1-based, board order), param2 0 (percent), param3 throttle %, param4 seconds (at most 3); param3 0 stops. One output while disarmed, see Drivers (board) |
 | `NAV_TAKEOFF` (22), `NAV_LAND` (21), `MISSION_START` (300) | SITL |
 | `USER_1` (31010) | param1 1..5: **bench** beep on every ESC (DShot beep command); refused while armed (board) |
+| `PREFLIGHT_CALIBRATION` (241) | param1 exactly 1: gyro calibration (`Command::CalibrateGyro`), see Estimator; ACCEPTED means started, the result follows as STATUSTEXT "gyro calibration done" or "gyro calibration failed: vehicle moved"; refused while armed ("refused: disarm first"); any other param1 is UNSUPPORTED on the board |
 | `PREFLIGHT_STORAGE` (245) | param1 1: save parameters across a reset; refused while armed, FAILED when the table does not fit the store (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 3: reboot into the USB bootloader (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 99: **bench test** - stall the control loop so the watchdog resets the board (not a MAVLink value; the vehicle cannot arm) |

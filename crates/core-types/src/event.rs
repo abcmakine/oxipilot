@@ -91,6 +91,12 @@ pub enum Event {
         /// Ne kadar geri gitti, mikrosaniye (u32 sınırında doyurulur).
         by_us: u32,
     },
+    /// A gyro calibration (`Command::CalibrateGyro`) ended.
+    GyroCalibration {
+        /// The vehicle stayed still and the estimator took the new bias;
+        /// `false`: it moved (or armed) and nothing changed.
+        ok: bool,
+    },
     /// Kestirimci yönü (yaw) manyetometreye sıfırladı: manyetometre uzun
     /// süre kesintisiz reddedildi (yön büyük kaymış veya manyetik bozulma).
     HeadingReset,
@@ -131,13 +137,15 @@ impl Event {
             | Self::GeofenceRestored
             | Self::MissionAccepted { .. }
             | Self::MissionItemStarted { .. }
-            | Self::MissionFinished => Severity::Info,
+            | Self::MissionFinished
+            | Self::GyroCalibration { ok: true } => Severity::Info,
             Self::ArmRejected { .. }
             | Self::CommandRejected { .. }
             | Self::SensorRejected { .. }
             | Self::ParamRejected { .. }
             | Self::ActuatorSaturated
             | Self::HeadingReset
+            | Self::GyroCalibration { ok: false }
             | Self::MissionRejected { .. } => Severity::Warning,
             Self::SensorTimeout { .. }
             | Self::GeofenceBreach { .. }
@@ -231,6 +239,8 @@ pub enum RejectReason {
     /// forced disarm (`EmergencyStop` with confirmation; MAVLink param2
     /// 21196) and the RC switches are not refused.
     NotLanded,
+    /// The command needs a disarmed vehicle (gyro calibration).
+    NotDisarmed,
 }
 
 /// Sabit kapasiteli olay kuyruğu.

@@ -31,10 +31,11 @@ pub enum CommandSource {
 
 /// Çekirdeğe verilebilecek komutlar.
 ///
-/// Bu liste bilinçli olarak küçüktür ve Faz 1 kapsamını yansıtır. Görev
-/// yükleme, kalibrasyon ve parametre işlemleri komut değil ayrı kanallardır
-/// (`ParamUpdate` ve görev yükleme protokolü), çünkü bunlar kontrol döngüsünün
-/// bir adımında tamamlanamaz.
+/// The list is small on purpose. Mission upload and parameter changes are
+/// not commands but channels of their own (`ParamUpdate`, the mission
+/// protocol), because one control step cannot finish them. A command may
+/// start something the core then carries over many steps (take-off, the
+/// gyro calibration) and reports with an event.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Command {
@@ -69,6 +70,12 @@ pub enum Command {
         /// Açık onay biti. `false` ise komut reddedilir.
         confirm: bool,
     },
+    /// Measure the gyro bias again: the vehicle must be disarmed and
+    /// still. The command only starts it; the core averages the gyro over
+    /// the next steps and reports with `Event::GyroCalibration`. Nothing
+    /// is stored: the estimator measures the bias at every boot and
+    /// tracks it in flight, this repeats the boot measurement on request.
+    CalibrateGyro,
 }
 
 /// Zaman damgalı ve kaynaklı komut.

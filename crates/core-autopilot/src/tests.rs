@@ -1465,3 +1465,103 @@ fn a_platform_fault_blocks_every_arm() {
     let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
     assert_eq!(a.mode(), FlightMode::Stabilize);
 }
+
+/// `n` disarmed steps from step `k0` with this gyro reading: whether a
+/// calibration ended, and how.
+fn gyro_steps(
+    a: &mut Autopilot,
+    k0: u64,
+    n: u64,
+    gyro: impl Fn(u64) -> Vec3,
+) -> (Option<bool>, Outputs) {
+    let mut result = None;
+    let mut last = Outputs::default();
+    for k in k0..k0 + n {
+        let ts = t(k * 1000);
+        let mut s = imu(gyro(k));
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+        let o = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                ..Inputs::empty()
+            },
+        );
+        for e in events(&o) {
+            if let Event::GyroCalibration { ok } = e {
+                assert!(result.is_none(), "one result per calibration");
+                result = Some(ok);
+            }
+        }
+        last = o;
+    }
+    (result, last)
+}
+
+fn start_gyro_cal(a: &mut Autopilot, k: u64) -> Outputs {
+    let ts = t(k * 1000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            commands: &[cmd(CommandSource::GroundStation, Command::CalibrateGyro)],
+            ..Inputs::empty()
+        },
+    )
+}
+
+#[test]
+fn a_gyro_calibration_on_a_still_vehicle_takes_the_new_bias() {
+    let mut a = ap();
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    // The sensor has drifted since the start-up measured it.
+    let drift = Vec3::new(0.02, -0.01, 0.015);
+    let _ = start_gyro_cal(&mut a, 500);
+    let (result, o) = gyro_steps(&mut a, 501, 2100, |_| drift);
+    assert_eq!(result, Some(true));
+    let st = o.state;
+    assert!(
+        (st.gyro_bias_rps - drift).max_abs() < 3e-3,
+        "{:?}",
+        st.gyro_bias_rps
+    );
+    assert!(st.gyro_rps.max_abs() < 3e-3, "the rate reads zero again");
+}
+
+#[test]
+fn a_gyro_calibration_fails_when_the_vehicle_is_moved() {
+    let mut a = ap();
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = start_gyro_cal(&mut a, 500);
+    // Someone turns the frame half way through.
+    let (moved, _) = gyro_steps(&mut a, 501, 2100, |k| {
+        if (1200..1400).contains(&k) {
+            Vec3::new(0.5, 0.0, 0.0)
+        } else {
+            Vec3::ZERO
+        }
+    });
+    assert_eq!(moved, Some(false));
+}
+
+#[test]
+fn a_gyro_calibration_is_refused_while_armed() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    let o = flying_step(
+        &mut a,
+        502,
+        &[cmd(CommandSource::GroundStation, Command::CalibrateGyro)],
+    );
+    assert!(events(&o).any(|e| e
+        == Event::CommandRejected {
+            reason: RejectReason::NotDisarmed
+        }));
+}

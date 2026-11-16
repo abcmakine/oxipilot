@@ -158,6 +158,8 @@ impl MavlinkBridge {
                     Some(Command::EmergencyStop { confirm: true })
                 }
                 cmd::COMPONENT_ARM_DISARM => Some(Command::Disarm),
+                #[allow(clippy::float_cmp, reason = "exact protocol value")]
+                cmd::PREFLIGHT_CALIBRATION if c.param1 == 1.0 => Some(Command::CalibrateGyro),
                 cmd::NAV_LAND => Some(Command::Land),
                 cmd::NAV_RETURN_TO_LAUNCH => Some(Command::ReturnToLaunch),
                 #[allow(

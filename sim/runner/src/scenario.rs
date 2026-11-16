@@ -341,6 +341,7 @@ pub enum EventName {
     MissionRejected,
     MissionItemStarted,
     MissionFinished,
+    GyroCalibration,
 }
 
 impl EventName {
@@ -367,6 +368,7 @@ impl EventName {
             Event::MissionRejected { .. } => Self::MissionRejected,
             Event::MissionItemStarted { .. } => Self::MissionItemStarted,
             Event::MissionFinished => Self::MissionFinished,
+            Event::GyroCalibration { .. } => Self::GyroCalibration,
         }
     }
 }

@@ -587,6 +587,7 @@ wire_enum!(RejectReason {
     NotLevel = 18,
     PlatformFault = 19,
     NotLanded = 20,
+    NotDisarmed = 21,
 });
 wire_enum!(Frame {
     QuadX = 0,
@@ -674,6 +675,7 @@ impl Wire for Command {
                 8u8.put(w);
                 confirm.put(w);
             }
+            Self::CalibrateGyro => 9u8.put(w),
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -693,6 +695,7 @@ impl Wire for Command {
             8 => Self::EmergencyStop {
                 confirm: Wire::get(r)?,
             },
+            9 => Self::CalibrateGyro,
             t => return Err(DecodeError::BadTag(t)),
         })
     }
@@ -792,6 +795,10 @@ impl Wire for Event {
                 index.put(w);
             }
             Self::MissionFinished => 19u8.put(w),
+            Self::GyroCalibration { ok } => {
+                20u8.put(w);
+                ok.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -841,6 +848,7 @@ impl Wire for Event {
                 index: Wire::get(r)?,
             },
             19 => Self::MissionFinished,
+            20 => Self::GyroCalibration { ok: Wire::get(r)? },
             t => return Err(DecodeError::BadTag(t)),
         })
     }

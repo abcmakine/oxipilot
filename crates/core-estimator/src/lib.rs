@@ -353,6 +353,15 @@ impl Estimator {
         self.running
     }
 
+    /// Takes a freshly measured gyro bias (the mean of a still window),
+    /// as the start-up does. Limited like every bias correction; a value
+    /// that is not finite changes nothing.
+    pub fn set_gyro_bias(&mut self, bias_rps: Vec3) {
+        if bias_rps.is_finite() {
+            self.nav.bg = bias_rps.clamp_symmetric(0.2);
+        }
+    }
+
     /// Kovaryans (iç gösterim; testler ve tanılama için).
     #[must_use]
     pub const fn covariance(&self) -> &Cov {

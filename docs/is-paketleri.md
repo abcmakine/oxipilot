@@ -112,6 +112,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | ADR-0017 (2026-11-16) | 141444 B + 13656 B | 28824 B bss | Tramp, SmartAudio 1/2, VTX levels, Return/Kill switches, UART4/5, LED |
 | IMU frame, Manual (2026-11-16) | 144700 B + 14360 B | 29144 B bss | IMU FRD fix, NotLevel, Manual + expo, SERVO_OUTPUT_RAW, bench scaling |
 | Audit 2 (2026-11-16) | 146476 B + 14464 B | 29144 B bss | platform-fault arming block, in-air disarm rule, audit fixes (not flashed) |
+| Gyro calibration (2026-11-16) | 147596 B + 14536 B | 29144 B bss | calibration command, event and notices (not flashed) |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -1229,6 +1230,18 @@ IMU orientation with the renamed `cw180` code (roll right +, nose down
 output order with every motor connected; the UART TX bound at 4800 baud
 (SmartAudio) and 420 kbaud (CRSF); Land from the ground station. F405:
 text 146 476 B, rodata 14 464 B, bss 29 144 B.
+
+Gyro calibration on request (2026-11-16): the owner asked for a gyro
+calibration area in the ground station. The estimator already measures
+the gyro bias at every start and tracks it, so no parameter was added
+(nothing the vehicle can learn is asked or stored). New
+`Command::CalibrateGyro` (wire tag 9; the note in `command.rs` that
+calibration is not a command no longer holds for this one-shot),
+`Event::GyroCalibration { ok }` (wire tag 20), `RejectReason::NotDisarmed`
+(21), `Estimator::set_gyro_bias`; MAVLink `PREFLIGHT_CALIBRATION` param1 1
+on the board and in SITL. OxiDeck: VEHICLE, Sensors: live body rates and
+the button. Host tests only; not flashed. F405: text 147 596 B, rodata
+14 536 B, bss 29 144 B.
 
 Also open: the worst-case step. F15i keeps fusions and the covariance
 prediction in separate steps (worst 697 us with baro), but the worst step

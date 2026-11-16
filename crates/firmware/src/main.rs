@@ -1006,8 +1006,18 @@ async fn send_param(
 /// (`DO_SET_MODE`, param2 = `custom_mode`, an exact integer 1..=7).
 /// `None` when the command is not one of these; `Some(Err(result))` when
 /// it is but its values are not accepted. Mode 0 never disarms here.
+/// `PREFLIGHT_CALIBRATION` with param1 exactly 1 starts a gyro
+/// calibration; every other calibration is not supported.
 fn core_command(c: &CommandLong) -> Option<Result<core_types::Command, u8>> {
     use core_types::{Command, FlightMode};
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    if c.command == cmd::PREFLIGHT_CALIBRATION {
+        return Some(if c.param1 == 1.0 {
+            Ok(Command::CalibrateGyro)
+        } else {
+            Err(result::UNSUPPORTED)
+        });
+    }
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     if c.command == cmd::COMPONENT_ARM_DISARM {
         // As PX4 and ArduPilot: param2 21196 forces a disarm (the core

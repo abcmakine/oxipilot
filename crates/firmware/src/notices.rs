@@ -18,6 +18,7 @@ static SENT: AtomicU32 = AtomicU32::new(0);
 const ARM_REFUSED: u32 = 1;
 const COMMAND_REFUSED: u32 = 2;
 const MODE: u32 = 3;
+const GYRO_CAL: u32 = 4;
 
 /// Keeps the step's last notice; called from the control interrupt.
 pub fn scan(o: &Outputs) {
@@ -26,6 +27,7 @@ pub fn scan(o: &Outputs) {
             Event::ArmRejected { reason } => ARM_REFUSED << 16 | (reason as u32) << 8,
             Event::CommandRejected { reason } => COMMAND_REFUSED << 16 | (reason as u32) << 8,
             Event::ModeChanged { from, to } => MODE << 16 | (from as u32) << 8 | to as u32,
+            Event::GyroCalibration { ok } => GYRO_CAL << 16 | u32::from(ok),
             _ => continue,
         };
         LATEST.store(v, Ordering::Relaxed);
@@ -51,6 +53,14 @@ pub fn take() -> Option<StatusText> {
             let _ = write!(t, "refused: {}", reason(a));
             severity::WARNING
         }
+        GYRO_CAL if b == 1 => {
+            let _ = write!(t, "gyro calibration done");
+            severity::INFO
+        }
+        GYRO_CAL => {
+            let _ = write!(t, "gyro calibration failed: vehicle moved");
+            severity::WARNING
+        }
         _ => {
             let _ = write!(t, "mode {} -> {}", mode(a), mode(b));
             severity::INFO
@@ -63,7 +73,7 @@ pub fn take() -> Option<StatusText> {
 }
 
 fn reason(code: u32) -> &'static str {
-    const ALL: [RejectReason; 21] = [
+    const ALL: [RejectReason; 22] = [
         RejectReason::EstimatorNotReady,
         RejectReason::ModeUnsupportedForVehicle,
         RejectReason::MissingSensorForMode,
@@ -85,6 +95,7 @@ fn reason(code: u32) -> &'static str {
         RejectReason::NotLevel,
         RejectReason::PlatformFault,
         RejectReason::NotLanded,
+        RejectReason::NotDisarmed,
     ];
     match ALL.into_iter().find(|r| *r as u32 == code) {
         Some(RejectReason::EstimatorNotReady) => "estimator not ready",
@@ -109,6 +120,7 @@ fn reason(code: u32) -> &'static str {
         // Which fault, from the platform's boot state.
         Some(RejectReason::PlatformFault) => crate::platform_fault_text(),
         Some(RejectReason::NotLanded) => "in the air (force: param2 21196)",
+        Some(RejectReason::NotDisarmed) => "disarm first",
         None => "?",
     }
 }

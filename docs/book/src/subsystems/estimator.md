@@ -22,6 +22,28 @@ serves air, land and sea vehicles - only measurement models change.
 Jacobians are analytic and checked against numeric derivatives in tests
 (for drag the right-invariant error makes the attitude column vanish).
 
+## Gyro bias and calibration
+
+There is no stored gyro offset and no calibration step in the setup. The
+start-up (`accumulate_init` / `try_finish_init`) waits for a still window,
+takes the mean gyro reading as the bias `bg` and the filter tracks it from
+then on (limited to 0.2 rad/s). `State::gyro_rps` is the reading with the
+bias taken off; `State::gyro_bias_rps` is the bias.
+
+`Command::CalibrateGyro` (MAVLink `PREFLIGHT_CALIBRATION` param1 1, the
+ground station's Sensors page) repeats that measurement on request, for a
+vehicle that was moved while starting or has warmed up. The core
+(`core-autopilot`, `GyroCal`) does it, not the estimator: disarmed only
+(`NotDisarmed`), it sums the plausible gyro samples for `GYRO_CAL_T`
+(2 s) and keeps each axis' minimum and maximum. The window counts as
+still when no axis spread exceeds `GYRO_CAL_SPREAD_RPS` (0.05 rad/s) and
+the mean is below `GYRO_CAL_MAX_RPS` (0.2 rad/s); then
+`Estimator::set_gyro_bias` takes the mean. Otherwise, or when the vehicle
+arms meanwhile, nothing changes. Either way one `Event::GyroCalibration {
+ok }` reports it (the firmware sends it as a STATUSTEXT). Nothing is
+written to the parameter store, so replaying a log reproduces it from the
+logged command.
+
 ## Rate split
 
 ADR-0012. State propagation and the control chain run at 1 kHz; the

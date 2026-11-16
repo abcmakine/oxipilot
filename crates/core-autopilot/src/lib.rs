@@ -120,6 +120,60 @@ const ARM_TILT_MAX_RAD: f32 = 30.0 * core::f32::consts::PI / 180.0;
 /// Manual (rate) mode needs only the gyro: without a plausible IMU sample
 /// for this long the gyro counts as lost and the failsafe takes over.
 const GYRO_LOSS_T: Duration = Duration::from_millis(100);
+/// How long a gyro calibration averages (Betaflight and PX4 take 1-2 s).
+const GYRO_CAL_T: Duration = Duration::from_millis(2000);
+/// Largest spread (max - min) of one gyro axis over the window that still
+/// counts as "not moved", rad/s (about 3 deg/s: well above sensor noise,
+/// well below a hand on the frame).
+const GYRO_CAL_SPREAD_RPS: f32 = 0.05;
+/// Largest mean that is still a bias and not a rotation, rad/s (the
+/// estimator's own limit on the gyro bias).
+const GYRO_CAL_MAX_RPS: f32 = 0.2;
+/// Fewest samples a calibration accepts.
+const GYRO_CAL_MIN_SAMPLES: u32 = 50;
+
+/// A gyro calibration in progress: the still window's sum and extremes.
+#[derive(Clone, Copy, Debug)]
+struct GyroCal {
+    start: Timestamp,
+    sum: Vec3,
+    lo: Vec3,
+    hi: Vec3,
+    n: u32,
+}
+
+impl GyroCal {
+    fn new(start: Timestamp) -> Self {
+        Self {
+            start,
+            sum: Vec3::ZERO,
+            lo: Vec3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY),
+            hi: Vec3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY),
+            n: 0,
+        }
+    }
+
+    fn add(&mut self, g: Vec3) {
+        self.sum += g;
+        self.lo = Vec3::new(self.lo.x.min(g.x), self.lo.y.min(g.y), self.lo.z.min(g.z));
+        self.hi = Vec3::new(self.hi.x.max(g.x), self.hi.y.max(g.y), self.hi.z.max(g.z));
+        self.n = self.n.saturating_add(1);
+    }
+
+    /// The bias when the vehicle stayed still over the window.
+    fn bias(&self) -> Option<Vec3> {
+        if self.n < GYRO_CAL_MIN_SAMPLES {
+            return None;
+        }
+        let d = self.hi - self.lo;
+        let still =
+            d.x < GYRO_CAL_SPREAD_RPS && d.y < GYRO_CAL_SPREAD_RPS && d.z < GYRO_CAL_SPREAD_RPS;
+        #[allow(clippy::cast_precision_loss, reason = "a few thousand samples")]
+        let mean = self.sum * (1.0 / self.n as f32);
+        (still && mean.is_finite() && mean.norm_squared() < GYRO_CAL_MAX_RPS * GYRO_CAL_MAX_RPS)
+            .then_some(mean)
+    }
+}
 /// AltHold: gaz çubuğu ölü bölgesi (`[-1, 1]` ölçeğinde).
 const ALT_DEADBAND: f32 = 0.1;
 /// AltHold: irtifa hatası → dikey hız kazancı, 1/s.
@@ -271,6 +325,8 @@ pub struct Autopilot {
     accel_z_mps2: f32,
     /// When the last plausible IMU sample arrived (gyro health, Manual).
     imu_ok_t: Option<Timestamp>,
+    /// A gyro calibration in progress (`Command::CalibrateGyro`).
+    gyro_cal: Option<GyroCal>,
     /// Height the vehicle last idled at on the ground (manual throttle
     /// take-off detection), m.
     landed_alt_m: f32,
@@ -345,6 +401,7 @@ impl Autopilot {
             thrust_gain: 1.0,
             accel_z_mps2: f32::NAN,
             imu_ok_t: None,
+            gyro_cal: None,
             landed_alt_m: 0.0,
             idle_since: None,
             armed_at: None,
@@ -451,6 +508,9 @@ impl Autopilot {
             self.accel_z_mps2 = s.accel_mps2.z;
             if s.is_plausible() {
                 self.imu_ok_t = Some(t);
+                if let Some(c) = self.gyro_cal.as_mut() {
+                    c.add(s.gyro_rps);
+                }
             } else {
                 out.events.push(
                     t,
@@ -459,6 +519,21 @@ impl Autopilot {
                         kind: SensorKind::Imu,
                     },
                 );
+            }
+        }
+
+        // Gyro calibration: ends after its window, or at once when the
+        // vehicle arms. Only a still window changes the bias.
+        if let Some(c) = self.gyro_cal {
+            let armed = self.mode.allows_armed();
+            if armed || t.duration_since(c.start) >= GYRO_CAL_T {
+                let bias = if armed { None } else { c.bias() };
+                if let Some(b) = bias {
+                    self.estimator.set_gyro_bias(b);
+                }
+                self.gyro_cal = None;
+                out.events
+                    .push(t, Event::GyroCalibration { ok: bias.is_some() });
             }
         }
 
@@ -1649,6 +1724,18 @@ impl Autopilot {
             events.push(t, Event::CommandRejected { reason });
         };
         match c.command {
+            Command::CalibrateGyro => {
+                if self.mode != FlightMode::Disarmed {
+                    reject(events, RejectReason::NotDisarmed);
+                } else if !self.estimator.is_initialized() {
+                    // The start-up is measuring the bias itself.
+                    reject(events, RejectReason::EstimatorNotReady);
+                } else if self.gyro_cal.is_some() {
+                    reject(events, RejectReason::AlreadyInState);
+                } else {
+                    self.gyro_cal = Some(GyroCal::new(t));
+                }
+            }
             Command::Disarm | Command::SetMode(FlightMode::Disarmed) => {
                 if self.mode == FlightMode::Disarmed {
                     reject(events, RejectReason::AlreadyInState);
