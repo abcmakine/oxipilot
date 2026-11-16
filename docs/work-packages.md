@@ -125,7 +125,7 @@ owner's bench; what can be done in SITL comes first.
 | Audit 2 (2026-11-16) | 146476 B + 14464 B | 29144 B bss | platform-fault arming block, in-air disarm rule, audit fixes (not flashed) |
 | Gyro calibration (2026-11-16) | 147596 B + 14536 B | 29144 B bss | calibration command, event and notices (not flashed) |
 | Accel calibration (2026-11-16) | 150644 B + 15784 B | 29192 B bss | six-side calibration, 6 parameters (64) |
-| Audit 3 (2026-11-16) | 151964 B + 15896 B | 29224 B bss | operator Land, notice queue, ACK verdicts, audit fixes (not flashed) |
+| Audit 3 (2026-11-16) | 151964 B + 15896 B | 29224 B bss | operator Land, notice queue, ACK verdicts, audit fixes |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1347,7 +1347,14 @@ it works. F405: text
 not mounted flat), compass calibration when a compass is fitted.
 
 Audit 3 (2026-11-16): operator Land and a set of audit fixes, in one
-working tree. **Not flashed or verified on the board yet.**
+working tree. Flashed to the GEPRC F405 the same day (USB power, no
+battery): clean boot, "firmware crc ok", parameters loaded from flash; a
+ground-station Land while disarmed gets COMMAND_ACK DENIED and "refused:
+not armed"; a gyro calibration right after it is ACCEPTED and reports
+"gyro calibration done" (two notices in a row both arrive); the loop,
+parameter and step-time STATUSTEXT lines now appear with the bench
+profile on ("notices lost 0"). Not verified yet: Land in the air, the
+ACK for a refused arm, `RC_MODEn` = 7.
 Core: **Land works** ("land here, now", PX4 Land / ArduPilot LAND).
 `Command::Land` and `SetMode(Land)` from any armed mode (a failsafe hold
 included) enter `FlightMode::Land` (`enter_land`); it is flown by the
