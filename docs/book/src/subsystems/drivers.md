@@ -39,6 +39,14 @@ spin a motor. The output is built so that cannot happen by mistake:
   cycle counter, ~27 us per frame at DShot600 with interrupts masked. The
   DShot encoder's comments describe a timer + DMA transport; that can
   replace this one later without changing the caller.
+- **Edges independent of code speed:** each of the 48 edges waits for its
+  absolute time, then runs the same four BSRR writes from a table built at
+  construction, and a warm-up pass runs that code once before the frame so
+  no edge waits on a flash-cache miss. Without this, turning the flash
+  cache on made the first two rising edges late (a 1 bit 159 instead of
+  210 of 280 cycles high) and the ESCs rejected every frame. Status slot 7
+  reports `edge spread`, the largest spread of edge lateness in one frame
+  (CPU cycles; ~4 when nominal).
 - **Bench check:** `COMMAND_LONG` 31010 (`MAV_CMD_USER_1`, param1 = tone
   1..5) beeps every ESC, refused while armed.
 

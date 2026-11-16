@@ -913,9 +913,10 @@ async fn mavlink_link(
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         let _ = write!(
                             t,
-                            "motors {} dshot frames {}",
+                            "motors {} dshot frames {} edge spread {}",
                             MOTOR_COUNT.load(Ordering::Relaxed),
-                            motors::FRAMES.load(Ordering::Relaxed)
+                            motors::FRAMES.load(Ordering::Relaxed),
+                            motors::EDGE_SPREAD_MAX.load(Ordering::Relaxed)
                         );
                         StatusText {
                             severity: severity::INFO,

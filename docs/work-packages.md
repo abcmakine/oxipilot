@@ -128,6 +128,7 @@ owner's bench; what can be done in SITL comes first.
 | Audit 3 (2026-11-16) | 151964 B + 15896 B | 29224 B bss | operator Land, notice queue, ACK verdicts, audit fixes |
 | Step timing (2026-11-16) | 151516 B + 15936 B | 29248 B bss | slowest step taken apart (slot 14), flash accelerator on |
 | Fusion turns (2026-11-16) | 153472 B + 16080 B | 29248 B bss | one fusion source a step (ADR-0012 point 4) |
+| DShot edges (2026-11-17) | 154248 B + 16156 B | 30208 B bss | DShot edge table (960 B) built at construction, cache warm-up pass, edge-spread self-check |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1418,8 +1419,32 @@ typical 280-510 us. Measured since, on the desk (USB, disarmed):
   board: worst step 553 -> 483 us, the same with and without a barometer
   sample; boot bench baro step max 253 -> 176 us. Three new estimator
   tests; all 12 gates pass.
-- Not measured yet with the fix: battery, RC, armed. B9 stays open until
-  that run shows a margin.
+- The accelerator broke the DShot output: with a battery, armed, the ESCs
+  did not spin the motors with it on and did with it off. Measured with a
+  throwaway probe (cycle counter after each BSRR write, 280-cycle bit at
+  DShot600): with it off every edge was late by the same amount, so the
+  waveform stayed nominal (high 107 / 209 cycles for 0 / 1, low gap 126).
+  With it on the first pass of each code path missed the flash cache
+  (the control step evicts it between frames): the rising edges of bits 0
+  and 1 came 96 and 58 cycles late in every frame while their falling
+  edges were on time, so high times fell to 66..111 / 159..209; a 1 bit at
+  57 % of the bit is at the decoder's threshold and the frames failed.
+  Running the loop from SRAM was tried and rejected: ~100 cycles per edge,
+  the loop could not keep a 280-cycle bit. Fix (`platform_embassy::dshot`):
+  a 48-edge table (time + one BSRR word per port) built at construction,
+  every edge runs the same wait and four writes, a warm-up pass over three
+  zero edges fills the cache first, and the first edge starts 64 cycles
+  after the start time is read. Measured: accelerator on, high 105 / 210 on
+  every bit, low gap 69, rise lateness 20..25 on all bits; accelerator off,
+  101..107 / 208..214, gap 65. Motor part of the worst step m47 -> m49 us.
+  Slot 7 now reports the largest spread of edge lateness in a frame
+  (`edge spread 4`).
+- Owner's battery run with the accelerator off (fusion turns on, armed,
+  motors spinning): worst step 840 us, 0 overruns.
+- Not measured yet: the battery run with the accelerator on and the fixed
+  DShot (motors spinning has to be confirmed by the owner); B9 stays open
+  until that run shows a margin. On the desk (USB, disarmed) with the fix:
+  worst step 475 us, 0 overruns.
 
 The F15b guess (numeric Jacobians in the 100 ms pseudo updates) no longer
 applies, since `numeric_rows` is test-only and the drag rows are analytic.
