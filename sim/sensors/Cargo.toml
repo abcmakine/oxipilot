@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "sim-sensors"
-description = "Sensör davranış modelleri: gürültü, bias, gecikme, dropout."
+description = "Sensor behaviour models: noise, bias, delay, dropout."
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true

@@ -1,0 +1,97 @@
+# Add a board
+
+A board is data, not code (ADR-0008): one TOML file, linted against the
+MCU's capability table and the driver manifest, turned into a board image
+that the one firmware binary reads at boot. Background:
+[Board definition and board image](../subsystems/board-image.md).
+
+## Steps
+
+1. **Is the MCU supported?** Only the STM32F405 has a platform layer
+   (`crates/platform-embassy`) and a capability table (`mcu/stm32f405.toml`).
+   A new MCU is a port: a platform crate, a memory layout, a table in
+   `mcu/` and a firmware build; that is far more than this guide.
+2. **Collect the facts** from the board, its schematic or the maker's
+   documentation: MCU, crystal, every SPI/I2C bus and its pins, every
+   UART that reaches a pad (with the silkscreen label), the sensors with
+   chip select or address, the motor pads in the maker's numbering, the
+   status LED. Using another firmware's target file for where a part is
+   wired is allowed as a hint only and goes into the reading log of
+   `docs/temiz-oda-politikasi.md` ([Clean-room policy](../contributing/clean-room.md)).
+   The header comment of `boards/geprc-f405-hd.toml` shows how to record
+   the sources.
+3. **Write `boards/<uid>.toml`** with the sections:
+   - `[board]`: `name`, `mcu` (the file name in `mcu/` without `.toml`),
+     `uid` (also the image file name), `hse_mhz` (crystal; missing means
+     the internal oscillator and a boot warning), `led`, `led_active_low`;
+   - `[bus.spiN]` (`sck`, `miso`, `mosi`) and `[bus.i2cN]` (`scl`, `sda`);
+   - `[uart.<instance>]` for **every** UART on a pad: `tx`, `rx`, `label`,
+     `rx_inverted` for a hardware inverter, and `default` only for the
+     maker's suggested use (`crsf`, `sbus`, `ubx`, `mavlink2`,
+     `smartaudio`, `tramp`); ADR-0014;
+   - `[sensor.<family><n>]` (`imu0`, `baro0`, `flash0`; the key's family
+     picks the driver family): `type` (a manifest id), `bus`, `cs` or
+     `addr`, and for an IMU its `rotation` (step 4);
+   - `[out.motor]`: `pins` in the maker's motor order (M1, M2, ...) and
+     `protocol` (`dshot150` / `dshot300` / `dshot600`; the firmware drives
+     only DShot).
+   Unknown fields are rejected, so a typo is an error, not a default.
+4. **IMU rotation.** Use the name Betaflight uses for this board's gyro
+   alignment (`GYRO_1_ALIGN` in its target, or `align_gyro` in a CLI dump):
+   `cw0`, `cw90`, `cw180`, `cw270`, `cw0_flip`, `cw90_flip`, `cw180_flip`,
+   `cw270_flip` mean exactly Betaflight's `sensor_align_e` values
+   (`oxi_board::image::mount_rotation`). If there is no such source,
+   derive it from the chip's pin-1 mark and the arrow on the board, then
+   verify it on the desk (step 8).
+5. **MCU table.** Every pin function the board uses must be in
+   `mcu/stm32f405.toml` (alternate function numbers, timer options of
+   motor pins, DMA requests). The table lists only what boards here use;
+   add an entry for a new pin from ST's DS8626 / RM0090. New entries stay
+   `verified = false` until compared with the documents, and boardlint
+   warns about a board that uses them.
+6. **Lint and build the image:**
+
+   ```sh
+   cargo run --release -p boardlint -- --mcu-dir mcu --image-dir target/boards boards/<uid>.toml
+   ```
+
+   boardlint checks the schema, pins against the MCU table, pin
+   conflicts, alternate functions, motor timer channels, a conflict-free
+   DMA assignment, I2C addresses, driver ids and buses against the
+   manifest, port functions against what each UART can do
+   (`oxi_board::ports::check`), and that the log flash is not on the IMU's
+   bus. It writes `target/boards/<uid>.oxb` (`OXB1`, image version 3,
+   CRC-32).
+7. **Flash** the firmware (if not already) and the image to sector 11:
+
+   ```sh
+   dfu-util -a 0 -s 0x080E0000 -D target/boards/<uid>.oxb
+   ```
+
+   The full flashing sequence is in [Running on a board](../getting-started/board.md).
+8. **Verify on the desk**, props off, before anything else:
+   - the boot STATUSTEXT is the ready message (no board image fault, IMU
+     answered); the barometer line shows a plausible pressure;
+   - level on the desk: roll and pitch near 0 (not 180) and the
+     accelerometer near -9.8 m/s^2 on body z;
+   - roll the board right: roll goes positive; lift the nose: pitch goes
+     positive; turn it clockwise seen from above: yaw rate positive. Any
+     one wrong means the rotation is wrong (arming will also refuse with
+     `NotLevel` when the estimate is tilted more than 30 degrees);
+   - RC: the receiver's ping is answered and channels move
+     (`RC_CHANNELS`);
+   - motors: with `BENCH_PROFILE` on and props off, the motor test spins
+     the motor at each output in the frame's order; fix `OUTn_FUNC` and
+     `MOT_REV` until order and direction match the frame picture.
+   Record what you verified in `docs/is-paketleri.md`.
+9. **Document** the board: a line in [Support levels](../contributing/support-levels.md)
+   (only the GEPRC F405 is run on hardware today) and in the board's file
+   header.
+
+## Gates that catch a miss
+
+| Miss | Caught by |
+|---|---|
+| Schema, pins, conflicts, DMA, drivers, ports | `boardlint` (lints every file in `boards/`) |
+| Pin function not in the MCU table | `boardlint` (error); unverified table entries: warning |
+| Rotation, motor order, crystal frequency | only the desk (a wrong crystal: USB does not enumerate) |

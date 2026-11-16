@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! İkili uçuş logu çözücüsü (log -> CSV/JSON).
+//! Binary flight-log decoder (log -> CSV/JSON).
 
 fn main() {
-    eprintln!("logdec: henüz uygulanmadı");
+    eprintln!("logdec: not implemented yet");
 }

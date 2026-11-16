@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bellek içi sahte implementasyonlar (host testleri ve SITL için).
+//! In-memory fake implementations (for host tests and SITL).
 //!
-//! `mock` özelliği ile dışa açılır. Bunlar yalnızca sözleşmeyi uygulayan
-//! referans davranışlardır; gerçek donanım sürücüsü değildir. Uygunluk testi
-//! (`hal-conformance`) aynı sözleşme testlerini hem bunlara hem gerçek porta
-//! koşturacak şekilde tasarlanır.
+//! Exposed with the `mock` feature. These are only reference behaviours that
+//! apply the contract; they are not real hardware drivers. The conformance
+//! test (`hal-conformance`) is designed to run the same contract tests on both
+//! these and a real port.
 
 use core::cell::Cell;
 
@@ -14,20 +14,20 @@ use crate::id::{Rng, UniqueId};
 use crate::pwm::{OutputProtocol, PwmOut, validate_raw};
 use crate::storage::{Region, Storage, check_erase, check_range};
 
-/// Elle ilerletilen saat. SITL'in hızlandırılmış zamanı bu şekilde üretilir.
+/// A clock advanced by hand. SITL's accelerated time is produced this way.
 #[derive(Debug, Default)]
 pub struct MockClock {
     now: Cell<u64>,
 }
 
 impl MockClock {
-    /// Sıfırdan başlayan saat.
+    /// A clock that starts from zero.
     #[must_use]
     pub const fn new() -> Self {
         Self { now: Cell::new(0) }
     }
 
-    /// Zamanı ilerletir. Monotonluk sözleşmesi gereği geri alınamaz.
+    /// Advances the time. By the monotonicity contract it cannot be moved back.
     pub fn advance_us(&self, dt_us: u64) {
         self.now.set(self.now.get().saturating_add(dt_us));
     }
@@ -43,8 +43,8 @@ impl Clock for MockClock {
     }
 }
 
-/// NOR flash semantiğiyle bellek içi depolama. `P` parametre, `L` log bölgesi
-/// boyutudur (bayt).
+/// In-memory storage with NOR flash semantics. `P` is the size of the
+/// parameter region and `L` the size of the log region (bytes).
 #[derive(Debug)]
 pub struct MemStorage<const P: usize, const L: usize> {
     params: [u8; P],
@@ -53,7 +53,7 @@ pub struct MemStorage<const P: usize, const L: usize> {
 }
 
 impl<const P: usize, const L: usize> MemStorage<P, L> {
-    /// Tamamen silinmiş (0xFF) depolama.
+    /// Fully erased (0xFF) storage.
     #[must_use]
     pub const fn new(erase_size: u32) -> Self {
         Self {
@@ -71,10 +71,7 @@ impl<const P: usize, const L: usize> MemStorage<P, L> {
     }
 }
 
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "test boyutları u32'ye sığar"
-)]
+#[allow(clippy::cast_possible_truncation, reason = "test sizes fit in u32")]
 impl<const P: usize, const L: usize> Storage for MemStorage<P, L> {
     type Error = ErrorKind;
 
@@ -115,19 +112,19 @@ impl<const P: usize, const L: usize> Storage for MemStorage<P, L> {
     }
 }
 
-/// Son yazılan değerleri kaydeden çıkış grubu.
+/// An output group that records the last written values.
 #[derive(Debug)]
 pub struct MockPwm {
     protocol: OutputProtocol,
     channels: u8,
-    /// Kanalların son ham değerleri.
+    /// The last raw values of the channels.
     pub values: [u16; 16],
-    /// Başarılı yazma sayısı.
+    /// Number of successful writes.
     pub writes: u32,
 }
 
 impl MockPwm {
-    /// `channels` kanallı (en fazla 16), durdurulmuş çıkış grubu.
+    /// A stopped output group with `channels` channels (at most 16).
     #[must_use]
     pub fn new(protocol: OutputProtocol, channels: u8) -> Self {
         Self {
@@ -179,16 +176,16 @@ impl PwmOut for MockPwm {
     }
 }
 
-/// Tohumlu, deterministik üreteç (xorshift64). Kriptografik **değildir**;
-/// yalnızca testlerde ve SITL'de donanım RNG'sinin yerini tutar.
+/// A seeded, deterministic generator (xorshift64). It is **not**
+/// cryptographic; it only stands in for the hardware RNG in tests and SITL.
 #[derive(Debug)]
 pub struct SeededRng {
     state: u64,
 }
 
 impl SeededRng {
-    /// Tohumdan kurar. Sıfır tohum xorshift'i kilitler; sabit bir değere
-    /// çevrilir.
+    /// Builds from a seed. A zero seed locks up xorshift; it is replaced with a
+    /// constant value.
     #[must_use]
     pub const fn new(seed: u64) -> Self {
         Self {
@@ -217,7 +214,7 @@ impl Rng for SeededRng {
     }
 }
 
-/// Sabit kimlik.
+/// A fixed identity.
 #[derive(Debug)]
 pub struct FixedId(pub [u8; 12]);
 
@@ -232,7 +229,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn saat_geri_gitmez() {
+    fn clock_does_not_go_back() {
         let c = MockClock::new();
         c.advance_us(500);
         c.advance_us(u64::MAX);
@@ -240,10 +237,10 @@ mod tests {
     }
 
     #[test]
-    fn gecersiz_yazma_hicbir_kanali_degistirmez() {
+    fn invalid_write_changes_no_channel() {
         let mut p = MockPwm::new(OutputProtocol::DShot600, 4);
         p.write_raw(&[100, 200, 300, 400]).unwrap();
-        // Üçüncü değer ESC komutu (7): tüm yazma reddedilmeli, kısmi yazma yok.
+        // The third value is an ESC command (7): the whole write must be rejected, no partial write.
         assert_eq!(
             p.write_raw(&[500, 600, 7, 800]),
             Err(ErrorKind::OutOfBounds)
@@ -253,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn motor_donerken_protokol_degismez() {
+    fn protocol_does_not_change_while_the_motor_spins() {
         let mut p = MockPwm::new(OutputProtocol::DShot600, 4);
         p.write_raw(&[500; 4]).unwrap();
         assert_eq!(
@@ -266,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn tohumlu_rng_deterministik() {
+    fn seeded_rng_is_deterministic() {
         let (mut a, mut b) = (SeededRng::new(42), SeededRng::new(42));
         let (mut x, mut y) = ([0u8; 13], [0u8; 13]);
         a.fill_bytes(&mut x).unwrap();

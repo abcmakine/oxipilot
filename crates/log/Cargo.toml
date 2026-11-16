@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "oxi-log"
-description = "Girdi-tam ikili uçuş logu şeması ve kodlayıcı."
+description = "Input-complete binary flight log schema and encoder."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true
@@ -20,8 +20,8 @@ oxi-hal.workspace = true
 
 [features]
 default = []
-# Adım kayıtlarını sahiplenilmiş vektörlere çözmek için (host araçları).
-# Firmware yalnızca yazar ve bu özelliği açmaz.
+# For decoding step records into owned vectors (host tools).
+# The firmware only writes and does not enable this feature.
 alloc = []
 
 [dev-dependencies]

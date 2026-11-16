@@ -1,49 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Dış simülatör köprü protokolü (`oxi-simlink`).
+//! External simulator bridge protocol (`oxi-simlink`).
 //!
-//! Gazebo, JSBSim veya başka bir simülatörü otopilota bağlamak için tek ortak
-//! sözleşme. Simülatör tarafında yalnızca ince bir adaptör yazılır; otopilot
-//! tarafı (`sim-runner --external`) her simülatör için aynıdır ve aynı
-//! `Autopilot::step()`'i, aynı girdi-tam logu kullanır.
+//! The single common contract for connecting Gazebo, JSBSim or another simulator to the autopilot.
+//! Only a thin adapter is written on the simulator side; the autopilot
+//! side (`sim-runner --external`) is the same for every simulator and uses the same
+//! `Autopilot::step()` and the same input-complete log.
 //!
-//! # Akış (lockstep)
+//! # Flow (lockstep)
 //!
 //! ```text
-//! simülatör                               otopilot (UDP sunucusu)
-//!   t_k sensörleri  ── SensorFrame(seq=k) ──▶  step(t_k)
+//! simulator                               autopilot (UDP server)
+//!   t_k sensors     ── SensorFrame(seq=k) ──▶  step(t_k)
 //!                  ◀── ActuatorFrame(seq=k) ──
-//!   komutu dt boyunca uygula, t_{k+1}'e ilerle
+//!   apply the command over dt, advance to t_{k+1}
 //! ```
 //!
-//! Zaman **yalnızca simülatörde** akar; otopilot gelen `t_us`'yi `step()`'e
-//! verir. Simülatör yanıtı beklemeden ilerlemez; böylece koşu duvar saatinden
-//! bağımsız ve tekrarlanabilirdir.
+//! Time flows **only in the simulator**; the autopilot passes the incoming `t_us` to `step()`.
+//! The simulator does not advance without waiting for the reply; this makes the run independent of
+//! the wall clock and repeatable.
 //!
-//! # Çerçeveler ve birimler
+//! # Frames and units
 //!
-//! Dünya **NED** (kuzey, doğu, aşağı), gövde **FRD** (ileri, sağ, aşağı).
-//! ENU/FLU kullanan simülatörler (Gazebo, ROS) dönüşümü adaptörde yapar. İvme
-//! **özgül kuvvettir** (yer çekimi çıkarılmamış): yerde durağan
+//! The world is **NED** (north, east, down), the body **FRD** (forward, right, down).
+//! Simulators that use ENU/FLU (Gazebo, ROS) do the conversion in the adapter. Acceleration
+//! is **specific force** (gravity not subtracted): stationary on the ground it is
 //! `(0, 0, -9.81)`.
 //!
-//! # Kodlama
+//! # Encoding
 //!
-//! Sabit uzunluklu, little-endian, hizalama boşluğu yok. C/C++ tarafında
-//! `memcpy` ile okunabilir; JSON veya protobuf bağımlılığı gerekmez. Her
-//! çerçeve `MAGIC`, `VERSION` ve tür alanıyla başlar; sürüm uyuşmazlığı açık
-//! hatadır.
+//! Fixed length, little-endian, no alignment padding. It can be read on the C/C++ side
+//! with `memcpy`; no JSON or protobuf dependency is needed. Every
+//! frame starts with `MAGIC`, `VERSION` and a kind field; a version mismatch is an explicit
+//! error.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-/// Çerçeve sihirli sayısı: `b"OXSL"` little-endian.
+/// Frame magic number: `b"OXSL"` little-endian.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"OXSL");
-/// Protokol sürümü.
+/// Protocol version.
 pub const VERSION: u16 = 1;
-/// Varsayılan otopilot UDP portu.
+/// Default autopilot UDP port.
 pub const DEFAULT_PORT: u16 = 9_002;
 
-/// Çerçeve türleri.
+/// Frame kinds.
 pub mod kind {
     /// [`crate::SensorFrame`].
     pub const SENSOR: u16 = 1;
@@ -51,101 +51,101 @@ pub mod kind {
     pub const ACTUATOR: u16 = 2;
 }
 
-/// [`SensorFrame::flags`] bitleri: bu çerçevede hangi ölçüm geçerli.
+/// [`SensorFrame::flags`] bits: which measurements are valid in this frame.
 pub mod flag {
-    /// IMU örneği var.
+    /// An IMU sample is present.
     pub const IMU: u32 = 1 << 0;
-    /// Barometre örneği var.
+    /// A barometer sample is present.
     pub const BARO: u32 = 1 << 1;
-    /// GNSS çözümü var.
+    /// A GNSS solution is present.
     pub const GNSS: u32 = 1 << 2;
-    /// Manyetometre örneği var.
+    /// A magnetometer sample is present.
     pub const MAG: u32 = 1 << 3;
-    /// Gerçek durum (ground truth) alanları dolu.
+    /// The true state (ground truth) fields are filled.
     pub const TRUTH: u32 = 1 << 4;
 }
 
-/// Motor kanalı sayısı (çekirdeğin üst sınırıyla aynı).
+/// Number of motor channels (same as the core's upper limit).
 pub const MAX_MOTORS: usize = 12;
-/// Servo kanalı sayısı.
+/// Number of servo channels.
 pub const MAX_SERVOS: usize = 8;
 
-/// Çözme hatası.
+/// Decoding error.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
-    /// Uzunluk beklenenden farklı.
+    /// The length differs from the expected one.
     BadLength,
-    /// Sihirli sayı tutmuyor (başka bir protokolün paketi).
+    /// The magic number does not match (a packet of another protocol).
     BadMagic,
-    /// Sürüm farklı.
+    /// The version differs.
     BadVersion(u16),
-    /// Tür farklı.
+    /// The kind differs.
     BadKind(u16),
-    /// Sayaç kapasiteyi aşıyor veya sayı sonlu değil.
+    /// A count exceeds the capacity or a number is not finite.
     BadValue,
 }
 
-/// Simülatörden otopilota: bir zaman adımının ölçümleri.
+/// From the simulator to the autopilot: the measurements of one time step.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct SensorFrame {
-    /// Sıra numarası; yanıt aynı numarayı taşır.
+    /// Sequence number; the reply carries the same number.
     pub seq: u32,
-    /// Simülasyon zamanı, µs (monoton).
+    /// Simulation time, µs (monotonic).
     pub t_us: u64,
-    /// Geçerli ölçümler ([`flag`]).
+    /// Valid measurements ([`flag`]).
     pub flags: u32,
-    /// Açısal hız, gövde FRD, rad/s.
+    /// Angular rate, body FRD, rad/s.
     pub gyro_rps: [f32; 3],
-    /// Özgül kuvvet, gövde FRD, m/s².
+    /// Specific force, body FRD, m/s².
     pub accel_mps2: [f32; 3],
-    /// Mutlak basınç, Pa.
+    /// Absolute pressure, Pa.
     pub pressure_pa: f32,
-    /// Sıcaklık, °C.
+    /// Temperature, °C.
     pub temp_c: f32,
-    /// Enlem, 1e-7 derece.
+    /// Latitude, 1e-7 degrees.
     pub lat_1e7: i32,
-    /// Boylam, 1e-7 derece.
+    /// Longitude, 1e-7 degrees.
     pub lon_1e7: i32,
-    /// Elipsoit üstü yükseklik, mm.
+    /// Height above the ellipsoid, mm.
     pub alt_mm: i32,
-    /// GNSS hızı, NED, m/s.
+    /// GNSS velocity, NED, m/s.
     pub gnss_vel_ned_mps: [f32; 3],
-    /// Yatay / dikey konum ve hız doğruluğu: `[h_m, v_m, s_mps]`.
+    /// Horizontal / vertical position and speed accuracy: `[h_m, v_m, s_mps]`.
     pub gnss_acc: [f32; 3],
-    /// Uydu sayısı.
+    /// Number of satellites.
     pub satellites: u8,
-    /// Manyetik alan, gövde FRD, Gauss.
+    /// Magnetic field, body FRD, Gauss.
     pub field_gauss: [f32; 3],
-    /// Gerçek konum, yerel NED, m (yalnızca log/test).
+    /// True position, local NED, m (log/test only).
     pub truth_pos_ned_m: [f32; 3],
-    /// Gerçek hız, NED, m/s.
+    /// True velocity, NED, m/s.
     pub truth_vel_ned_mps: [f32; 3],
-    /// Gerçek yönelim, gövdeden NED'e, `[w, x, y, z]`.
+    /// True attitude, body to NED, `[w, x, y, z]`.
     pub truth_att: [f32; 4],
 }
 
-/// Otopilottan simülatöre: aktüatör komutları.
+/// From the autopilot to the simulator: actuator commands.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct ActuatorFrame {
-    /// Yanıtlanan [`SensorFrame::seq`].
+    /// The [`SensorFrame::seq`] being answered.
     pub seq: u32,
-    /// Yanıtlanan [`SensorFrame::t_us`].
+    /// The [`SensorFrame::t_us`] being answered.
     pub t_us: u64,
-    /// Arm durumu: `false` iken simülatör motorları durdurmalıdır.
+    /// Arm state: while `false` the simulator must stop the motors.
     pub armed: bool,
-    /// Geçerli motor kanalı sayısı.
+    /// Number of valid motor channels.
     pub motor_count: u8,
-    /// Geçerli servo kanalı sayısı.
+    /// Number of valid servo channels.
     pub servo_count: u8,
-    /// Motor komutları, `[0, 1]`.
+    /// Motor commands, `[0, 1]`.
     pub motors: [f32; MAX_MOTORS],
-    /// Servo komutları, `[-1, 1]`.
+    /// Servo commands, `[-1, 1]`.
     pub servos: [f32; MAX_SERVOS],
 }
 
-/// [`SensorFrame`] kodlanmış uzunluğu, bayt.
+/// Encoded length of a [`SensorFrame`], bytes.
 pub const SENSOR_FRAME_LEN: usize = 24 + 24 + 8 + 40 + 12 + 40;
-/// [`ActuatorFrame`] kodlanmış uzunluğu, bayt.
+/// Encoded length of an [`ActuatorFrame`], bytes.
 pub const ACTUATOR_FRAME_LEN: usize = 24 + 4 * MAX_MOTORS + 4 * MAX_SERVOS;
 
 struct W<'a> {
@@ -201,7 +201,7 @@ impl R<'_> {
     }
 }
 
-/// Ortak başlık: magic, sürüm, tür, seq, t_us, 4 bayt türe özgü alan.
+/// Common header: magic, version, kind, seq, t_us, 4 bytes of kind-specific field.
 fn put_header(w: &mut W<'_>, kind: u16, seq: u32, t_us: u64) {
     w.put(&MAGIC.to_le_bytes());
     w.put(&VERSION.to_le_bytes());
@@ -225,8 +225,8 @@ fn check_header(r: &mut R<'_>, want: u16) -> Result<(u32, u64), Error> {
     Ok((r.u32(), r.u64()))
 }
 
-/// Paketin türü (çözmeden önce yönlendirmek için). Kısa veya yabancı pakette
-/// `None`.
+/// The kind of a packet (for routing before decoding). `None` for a short or
+/// foreign packet.
 #[must_use]
 pub fn peek_kind(b: &[u8]) -> Option<u16> {
     if b.len() < 8 || b[..4] != MAGIC.to_le_bytes() {
@@ -236,7 +236,7 @@ pub fn peek_kind(b: &[u8]) -> Option<u16> {
 }
 
 impl SensorFrame {
-    /// Kodlar.
+    /// Encodes.
     #[must_use]
     pub fn encode(&self) -> [u8; SENSOR_FRAME_LEN] {
         let mut b = [0u8; SENSOR_FRAME_LEN];
@@ -260,11 +260,11 @@ impl SensorFrame {
         b
     }
 
-    /// Çözer.
+    /// Decodes.
     ///
     /// # Errors
     ///
-    /// Uzunluk, sihirli sayı, sürüm veya tür uyuşmazsa.
+    /// If the length, magic number, version or kind does not match.
     pub fn decode(b: &[u8]) -> Result<Self, Error> {
         if b.len() != SENSOR_FRAME_LEN {
             return Err(Error::BadLength);
@@ -302,7 +302,7 @@ impl SensorFrame {
         })
     }
 
-    /// Bu çerçevede `f` ölçümü geçerli mi.
+    /// Whether measurement `f` is valid in this frame.
     #[must_use]
     pub const fn has(&self, f: u32) -> bool {
         self.flags & f != 0
@@ -310,7 +310,7 @@ impl SensorFrame {
 }
 
 impl ActuatorFrame {
-    /// Kodlar.
+    /// Encodes.
     #[must_use]
     pub fn encode(&self) -> [u8; ACTUATOR_FRAME_LEN] {
         let mut b = [0u8; ACTUATOR_FRAME_LEN];
@@ -323,12 +323,12 @@ impl ActuatorFrame {
         b
     }
 
-    /// Çözer. Kanal sayısı kapasiteyi aşarsa veya bir komut sonlu değilse
-    /// hata: simülatör belirsiz bir komutu motora uygulamamalı.
+    /// Decodes. An error if the channel count exceeds the capacity or a command is not finite:
+    /// the simulator must not apply an undefined command to a motor.
     ///
     /// # Errors
     ///
-    /// Uzunluk, başlık veya değer geçersizse.
+    /// If the length, header or a value is invalid.
     pub fn decode(b: &[u8]) -> Result<Self, Error> {
         if b.len() != ACTUATOR_FRAME_LEN {
             return Err(Error::BadLength);
@@ -362,7 +362,7 @@ impl ActuatorFrame {
 mod tests {
     use super::*;
 
-    fn ornek_sensor() -> SensorFrame {
+    fn sample_sensor() -> SensorFrame {
         SensorFrame {
             seq: 7,
             t_us: 1_234_567,
@@ -385,8 +385,8 @@ mod tests {
     }
 
     #[test]
-    fn sensor_cercevesi_gidip_gelir() {
-        let f = ornek_sensor();
+    fn sensor_frame_round_trips() {
+        let f = sample_sensor();
         let b = f.encode();
         assert_eq!(b.len(), SENSOR_FRAME_LEN);
         assert_eq!(peek_kind(&b), Some(kind::SENSOR));
@@ -395,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn aktuator_cercevesi_gidip_gelir() {
+    fn actuator_frame_round_trips() {
         let mut f = ActuatorFrame {
             seq: 7,
             t_us: 1_234_567,
@@ -411,11 +411,11 @@ mod tests {
     }
 
     #[test]
-    fn yabanci_ve_bozuk_paketler_reddedilir() {
-        let mut b = ornek_sensor().encode();
+    fn foreign_and_corrupt_packets_are_rejected() {
+        let mut b = sample_sensor().encode();
         assert_eq!(SensorFrame::decode(&b[..10]), Err(Error::BadLength));
         assert_eq!(ActuatorFrame::decode(&b), Err(Error::BadLength));
-        b[4] = 9; // sürüm
+        b[4] = 9; // version
         assert_eq!(SensorFrame::decode(&b), Err(Error::BadVersion(9)));
         b[0] = 0;
         assert_eq!(SensorFrame::decode(&b), Err(Error::BadMagic));
@@ -423,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn sonlu_olmayan_komut_motora_gitmez() {
+    fn a_non_finite_command_does_not_reach_the_motor() {
         let mut f = ActuatorFrame {
             motor_count: 4,
             ..ActuatorFrame::default()

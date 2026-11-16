@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `Autopilot::step()` sözleşme testleri.
+//! `Autopilot::step()` contract tests.
 
 use super::*;
 use core_types::{
@@ -37,7 +37,7 @@ fn events(o: &Outputs) -> impl Iterator<Item = Event> + '_ {
 }
 
 #[test]
-fn ilk_adim_guvenli_cikti_uretir() {
+fn first_step_produces_a_safe_output() {
     let mut a = ap();
     let o = a.step(t(1_000), &Inputs::empty());
     assert_eq!(o.mode, FlightMode::Disarmed);
@@ -48,7 +48,7 @@ fn ilk_adim_guvenli_cikti_uretir() {
 }
 
 #[test]
-fn kestirim_hazir_olmadan_arm_reddedilir() {
+fn arming_is_refused_before_the_estimate_is_ready() {
     let mut a = ap();
     let c = [cmd(CommandSource::GroundStation, Command::Arm)];
     let o = a.step(
@@ -66,7 +66,7 @@ fn kestirim_hazir_olmadan_arm_reddedilir() {
 }
 
 #[test]
-fn ucus_komutlari_kestirim_hazir_olmadan_reddedilir() {
+fn flight_commands_are_refused_before_the_estimate_is_ready() {
     let mut a = ap();
     let c = [
         cmd(CommandSource::Rc, Command::SetMode(FlightMode::Stabilize)),
@@ -86,41 +86,41 @@ fn ucus_komutlari_kestirim_hazir_olmadan_reddedilir() {
             ..Inputs::empty()
         },
     );
-    let red = events(&o)
+    let rejections = events(&o)
         .filter(|e| {
             *e == Event::CommandRejected {
                 reason: RejectReason::EstimatorNotReady,
             }
         })
         .count();
-    assert_eq!(red, 3);
+    assert_eq!(rejections, 3);
     assert_eq!(a.mode(), FlightMode::Disarmed);
 }
 
 #[test]
-fn zaman_geri_giderse_durum_ilerlemez() {
+fn state_does_not_advance_when_time_goes_backwards() {
     let mut a = ap();
     let _ = a.step(t(5_000), &Inputs::empty());
     let o = a.step(t(4_000), &Inputs::empty());
-    assert_eq!(a.step_count(), 1, "geri giden adım sayılmamalı");
+    assert_eq!(a.step_count(), 1, "a backwards step must not be counted");
     assert!(events(&o).any(|e| e == Event::TimeRegression { by_us: 1_000 }));
     assert!(o.events.has_at_least(Severity::Critical));
-    // Sonraki ileri adım normal devam eder; referans 5000'de kalmıştır.
+    // The next forward step continues normally; the reference stayed at 5000.
     let _ = a.step(t(6_000), &Inputs::empty());
     assert_eq!(a.step_count(), 2);
 }
 
 #[test]
-fn zaman_geri_gitse_de_disarm_kabul_edilir() {
-    for durdur in [
+fn disarm_is_accepted_even_when_time_goes_backwards() {
+    for stop in [
         Command::Disarm,
         Command::SetMode(FlightMode::Disarmed),
         Command::EmergencyStop { confirm: true },
     ] {
         let mut a = ap();
         let _ = a.step(t(5_000), &Inputs::empty());
-        a.mode = FlightMode::Stabilize; // arm edilmiş bir aracı taklit et
-        let c = [cmd(CommandSource::Rc, durdur)];
+        a.mode = FlightMode::Stabilize; // imitate an armed vehicle
+        let c = [cmd(CommandSource::Rc, stop)];
         let o = a.step(
             t(4_000),
             &Inputs {
@@ -128,16 +128,16 @@ fn zaman_geri_gitse_de_disarm_kabul_edilir() {
                 ..Inputs::empty()
             },
         );
-        assert_eq!(a.mode(), FlightMode::Disarmed, "komut: {durdur:?}");
+        assert_eq!(a.mode(), FlightMode::Disarmed, "command: {stop:?}");
         assert_eq!(o.mode, FlightMode::Disarmed);
         assert!(events(&o).any(|e| e == Event::TimeRegression { by_us: 1_000 }));
-        // Durum yine de ilerlemez.
+        // The state still does not advance.
         assert_eq!(a.step_count(), 1);
     }
 }
 
 #[test]
-fn zaman_geri_giderken_acil_durdurma_kontrolleri_gevsemez() {
+fn emergency_stop_checks_do_not_loosen_when_time_goes_backwards() {
     let mut a = ap();
     let _ = a.step(t(5_000), &Inputs::empty());
     a.mode = FlightMode::Stabilize;
@@ -167,7 +167,7 @@ fn zaman_geri_giderken_acil_durdurma_kontrolleri_gevsemez() {
 }
 
 #[test]
-fn zaman_geri_giderken_diger_komut_ve_parametreler_sessizce_dusmez() {
+fn other_commands_and_parameters_are_not_dropped_silently_when_time_goes_backwards() {
     let mut a = ap();
     let _ = a.step(t(5_000), &Inputs::empty());
     let c = [
@@ -188,20 +188,20 @@ fn zaman_geri_giderken_diger_komut_ve_parametreler_sessizce_dusmez() {
             ..Inputs::empty()
         },
     );
-    let saat_reddi = events(&o)
+    let clock_rejections = events(&o)
         .filter(|e| {
             *e == Event::CommandRejected {
                 reason: RejectReason::ClockFault,
             }
         })
         .count();
-    assert_eq!(saat_reddi, 2);
+    assert_eq!(clock_rejections, 2);
     assert!(events(&o).any(|e| e == Event::ParamRejected { id }));
     assert_eq!(a.mode(), FlightMode::Disarmed);
 }
 
 #[test]
-fn ayni_zaman_damgasi_kabul_edilir() {
+fn same_timestamp_is_accepted() {
     let mut a = ap();
     let _ = a.step(t(100), &Inputs::empty());
     let o = a.step(t(100), &Inputs::empty());
@@ -210,11 +210,11 @@ fn ayni_zaman_damgasi_kabul_edilir() {
 }
 
 #[test]
-fn makul_olmayan_imu_sessiz_gecmez() {
+fn implausible_imu_does_not_pass_silently() {
     let mut a = ap();
-    let ornekler = [imu(Vec3::ZERO), imu(Vec3::new(f32::NAN, 0.0, 0.0))];
-    let o = a.step(t(1), &Inputs::with_imu(&ornekler));
-    let red: usize = events(&o)
+    let samples = [imu(Vec3::ZERO), imu(Vec3::new(f32::NAN, 0.0, 0.0))];
+    let o = a.step(t(1), &Inputs::with_imu(&samples));
+    let rejections: usize = events(&o)
         .filter(|e| {
             matches!(
                 e,
@@ -225,11 +225,11 @@ fn makul_olmayan_imu_sessiz_gecmez() {
             )
         })
         .count();
-    assert_eq!(red, 1);
+    assert_eq!(rejections, 1);
 }
 
 #[test]
-fn parametre_tablosu_yokken_degisiklik_reddedilir() {
+fn parameter_change_is_refused_without_a_parameter_table() {
     let mut a = ap();
     let id = ParamId::from_name("ATC_RAT_RLL_P");
     let p = [ParamUpdate {
@@ -248,7 +248,7 @@ fn parametre_tablosu_yokken_degisiklik_reddedilir() {
 }
 
 #[test]
-fn kapasite_ustu_komut_sessizce_dusmez() {
+fn commands_over_capacity_are_not_dropped_silently() {
     let mut a = ap();
     let c = [cmd(CommandSource::Rc, Command::Land); MAX_COMMANDS_PER_STEP + 2];
     let o = a.step(
@@ -265,10 +265,10 @@ fn kapasite_ustu_komut_sessizce_dusmez() {
 }
 
 #[test]
-fn onaysiz_acil_durdurma_reddedilir() {
+fn unconfirmed_emergency_stop_is_refused() {
     let mut a = ap();
-    a.mode = FlightMode::Stabilize; // arm edilmiş bir aracı taklit et
-    rc_bagla(&mut a, 0);
+    a.mode = FlightMode::Stabilize; // imitate an armed vehicle
+    connect_rc(&mut a, 0);
     let c = [cmd(
         CommandSource::Rc,
         Command::EmergencyStop { confirm: false },
@@ -288,10 +288,10 @@ fn onaysiz_acil_durdurma_reddedilir() {
 }
 
 #[test]
-fn acil_durdurma_yalnizca_rc_ve_yer_istasyonundan() {
+fn emergency_stop_only_from_rc_and_ground_station() {
     let mut a = ap();
     a.mode = FlightMode::Stabilize;
-    rc_bagla(&mut a, 0);
+    connect_rc(&mut a, 0);
     let c = [cmd(
         CommandSource::Onboard,
         Command::EmergencyStop { confirm: true },
@@ -329,7 +329,7 @@ fn acil_durdurma_yalnizca_rc_ve_yer_istasyonundan() {
 }
 
 #[test]
-fn disarm_her_kaynaktan_kabul_edilir() {
+fn disarm_is_accepted_from_every_source() {
     for source in [
         CommandSource::Rc,
         CommandSource::GroundStation,
@@ -347,12 +347,12 @@ fn disarm_her_kaynaktan_kabul_edilir() {
                 ..Inputs::empty()
             },
         );
-        assert_eq!(a.mode(), FlightMode::Disarmed, "kaynak: {source:?}");
+        assert_eq!(a.mode(), FlightMode::Disarmed, "source: {source:?}");
     }
 }
 
 #[test]
-fn zaten_disarm_iken_disarm_bildirilir() {
+fn disarm_while_already_disarmed_is_reported() {
     let mut a = ap();
     let c = [cmd(CommandSource::Rc, Command::Disarm)];
     let o = a.step(
@@ -369,40 +369,40 @@ fn zaten_disarm_iken_disarm_bildirilir() {
 }
 
 #[test]
-fn ayni_girdi_ayni_cikti_ve_ornekler_birbirini_etkilemez() {
-    // ADR-0003 kural 3 + ADR-0006: global durum yok, çıktı deterministik.
+fn same_input_gives_same_output_and_instances_do_not_affect_each_other() {
+    // ADR-0003 rule 3 + ADR-0006: no global state, the output is deterministic.
     let mut a = ap();
     let mut b = ap();
     let dt = Duration::from_hz(1000.0);
     let c = [cmd(CommandSource::Rc, Command::Arm)];
-    let bozuk = [imu(Vec3::new(100.0, 0.0, 0.0))];
+    let corrupt = [imu(Vec3::new(100.0, 0.0, 0.0))];
 
     let mut ta = Timestamp::ZERO;
     for i in 0..200u32 {
-        let girdi = match i % 3 {
+        let input = match i % 3 {
             0 => Inputs {
                 commands: &c,
                 ..Inputs::empty()
             },
-            1 => Inputs::with_imu(&bozuk),
+            1 => Inputs::with_imu(&corrupt),
             _ => Inputs::empty(),
         };
-        let oa = a.step(ta, &girdi);
-        // `b`'ye araya fazladan adımlar karıştırılmadan aynı dizi verilir;
-        // `a`'nın durumu `b`'ye sızıyorsa çıktılar ayrışır.
-        let ob = b.step(ta, &girdi);
-        assert_eq!(oa, ob, "adım {i}");
+        let oa = a.step(ta, &input);
+        // `b` is given the same sequence without extra steps mixed in;
+        // if the state of `a` leaks into `b`, the outputs diverge.
+        let ob = b.step(ta, &input);
+        assert_eq!(oa, ob, "step {i}");
         ta = ta + dt;
     }
     assert_eq!(a.step_count(), b.step_count());
 }
 
-/// Durağan araç: 1 kHz IMU + manyetometre + 10 Hz GNSS (kuzeye `gnss_n_m`
-/// kaydırılmış). `k0`. adımdan `n` adım koşar; ıraksama olayı sayısını ve son
-/// çıktıyı döner.
-fn duragan_kos(a: &mut Autopilot, k0: u64, n: u64, gnss_n_m: f32) -> (u32, Outputs) {
-    let mut iraksama = 0;
-    let mut son = Outputs::default();
+/// Still vehicle: 1 kHz IMU + magnetometer + 10 Hz GNSS (shifted `gnss_n_m`
+/// to the north). Runs `n` steps from step `k0`; returns the number of divergence events and the last
+/// output.
+fn run_still(a: &mut Autopilot, k0: u64, n: u64, gnss_n_m: f32) -> (u32, Outputs) {
+    let mut divergences = 0;
+    let mut last = Outputs::default();
     for k in k0..k0 + n {
         let ts = t(k * 1000);
         let mut s = imu(Vec3::ZERO);
@@ -438,40 +438,40 @@ fn duragan_kos(a: &mut Autopilot, k0: u64, n: u64, gnss_n_m: f32) -> (u32, Outpu
                 ..Inputs::empty()
             },
         );
-        iraksama += u32::from(events(&o).any(|e| e == Event::EstimatorDiverged));
-        son = o;
+        divergences += u32::from(events(&o).any(|e| e == Event::EstimatorDiverged));
+        last = o;
     }
-    (iraksama, son)
+    (divergences, last)
 }
 
-/// RC çerçevesi: çubuklar ortada, gaz `gaz_us` (1000 = en alt).
-fn rc(gaz_us: u16) -> RcInput {
+/// RC frame: sticks centred, throttle `throttle_us` (1000 = lowest).
+fn rc(throttle_us: u16) -> RcInput {
     let mut r = RcInput::default();
-    r.channels[..4].copy_from_slice(&[1500, 1500, gaz_us, 1500]);
+    r.channels[..4].copy_from_slice(&[1500, 1500, throttle_us, 1500]);
     r.channel_count = 4;
     r
 }
 
-/// Arm iken RC bağlıymış gibi kurar (testler modu doğrudan ayarlar).
-fn rc_bagla(a: &mut Autopilot, at: u64) {
+/// Sets things up as if RC were connected while armed (tests set the mode directly).
+fn connect_rc(a: &mut Autopilot, at: u64) {
     a.rc = Some(rc(1000));
     a.rc_t = Some(t(at));
 }
 
 #[test]
-fn kestirim_hazirken_arm_kosullari_sirayla_denetlenir() {
-    // Firmware varsayılanı: uyum modülü yok, Remote ID bekleniyor → red.
+fn arm_conditions_are_checked_in_order_when_the_estimate_is_ready() {
+    // Firmware default: no compliance module, Remote ID is awaited → rejection.
     let mut a = ap();
-    let (iraksama, o) = duragan_kos(&mut a, 0, 500, 0.0);
-    assert_eq!(iraksama, 0);
+    let (divergences, o) = run_still(&mut a, 0, 500, 0.0);
+    assert_eq!(divergences, 0);
     assert!(o.state.flags.supports_attitude_control());
     let arm = [cmd(CommandSource::GroundStation, Command::Arm)];
-    let girdi = |r: Option<RcInput>| Inputs {
+    let input = |r: Option<RcInput>| Inputs {
         commands: &arm,
         rc: r,
         ..Inputs::empty()
     };
-    let o = a.step(t(500_000), &girdi(Some(rc(1000))));
+    let o = a.step(t(500_000), &input(Some(rc(1000))));
     assert!(events(&o).any(|e| e
         == Event::ArmRejected {
             reason: RejectReason::ComplianceDenied
@@ -480,31 +480,31 @@ fn kestirim_hazirken_arm_kosullari_sirayla_denetlenir() {
     assert!(o.actuators.active_motors().iter().all(|m| *m == 0.0));
     assert_eq!(
         o.actuators.motor_count, 4,
-        "disarm çıkışı kanalları açıkça yazar"
+        "the disarm output writes the channels explicitly"
     );
 
-    // SITL yapılandırması: sıradaki koşullar.
+    // SITL configuration: the next conditions.
     let mut a = Autopilot::new(Config::sitl());
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
-    let o = a.step(t(500_000), &girdi(None));
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let o = a.step(t(500_000), &input(None));
     assert!(events(&o).any(|e| e
         == Event::ArmRejected {
             reason: RejectReason::RcMissing
         }));
-    let o = a.step(t(501_000), &girdi(Some(rc(1600))));
+    let o = a.step(t(501_000), &input(Some(rc(1600))));
     assert!(events(&o).any(|e| e
         == Event::ArmRejected {
             reason: RejectReason::ThrottleNotLow
         }));
     assert_eq!(a.mode(), FlightMode::Disarmed);
-    let o = a.step(t(502_000), &girdi(Some(rc(1000))));
+    let o = a.step(t(502_000), &input(Some(rc(1000))));
     assert_eq!(a.mode(), FlightMode::Stabilize);
     assert!(events(&o).any(|e| e
         == Event::ModeChanged {
             from: FlightMode::Disarmed,
             to: FlightMode::Stabilize
         }));
-    // Gaz en altta: motorlar rölantide, moment yok.
+    // Throttle at the bottom: motors idle, no moment.
     assert!(
         o.actuators
             .active_motors()
@@ -514,9 +514,9 @@ fn kestirim_hazirken_arm_kosullari_sirayla_denetlenir() {
 }
 
 #[test]
-fn arm_iken_rc_kesilirse_kontrollu_inise_gecer() {
+fn rc_loss_while_armed_switches_to_controlled_landing() {
     let mut a = Autopilot::new(Config::sitl());
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let arm = [cmd(CommandSource::Rc, Command::Arm)];
     let _ = a.step(
         t(500_000),
@@ -527,14 +527,14 @@ fn arm_iken_rc_kesilirse_kontrollu_inise_gecer() {
         },
     );
     assert_eq!(a.mode(), FlightMode::Stabilize);
-    // 0.5 s içinde RC yok: henüz kayıp değil.
+    // No RC within 0.5 s: not yet a loss.
     let o = a.step(t(1_000_000), &Inputs::empty());
     assert_eq!(a.mode(), FlightMode::Stabilize);
     assert!(!events(&o).any(|e| e == Event::RcLost));
     let o = a.step(t(1_000_001), &Inputs::empty());
     assert_eq!(a.mode(), FlightMode::SafetyOverride);
     assert!(events(&o).any(|e| e == Event::RcLost));
-    // Hold süresinde RC geri gelir: PX4 gibi kontrol önceki moda iade edilir.
+    // RC returns during Hold: as in PX4, control is handed back to the previous mode.
     let o = a.step(
         t(1_001_000),
         &Inputs {
@@ -544,14 +544,14 @@ fn arm_iken_rc_kesilirse_kontrollu_inise_gecer() {
     );
     assert!(events(&o).any(|e| e == Event::RcRestored));
     assert_eq!(a.mode(), FlightMode::Stabilize);
-    // Hold sonrası RC dönüşü havada anlamlıdır: SITL testinde sınanır
-    // (yerde failsafe 1 s'de disarm eder).
+    // RC returning after Hold is meaningful in the air: it is tested in
+    // the SITL test (on the ground failsafe disarms at 1 s).
 }
 
 #[test]
-fn saat_geri_giderken_arm_cikisi_korunur() {
+fn arm_output_is_kept_while_the_clock_goes_backwards() {
     let mut a = Autopilot::new(Config::sitl());
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let arm = [cmd(CommandSource::Rc, Command::Arm)];
     let o1 = a.step(
         t(500_000),
@@ -567,15 +567,15 @@ fn saat_geri_giderken_arm_cikisi_korunur() {
 }
 
 #[test]
-fn kestirimci_iraksamasi_olay_uretir() {
+fn estimator_divergence_produces_an_event() {
     let mut a = ap();
-    let (iraksama, o) = duragan_kos(&mut a, 0, 3000, 0.0);
-    assert_eq!(iraksama, 0);
+    let (divergences, o) = run_still(&mut a, 0, 3000, 0.0);
+    assert_eq!(divergences, 0);
     assert!(o.state.flags.supports_position_control());
-    // GNSS 1 km kayar ve öyle kalır: kapı reddeder, 5 s sonra filtre GNSS'e
-    // sıfırlanır ve bu tek bir ıraksama olayı olarak raporlanır.
-    let (iraksama, o) = duragan_kos(&mut a, 3000, 6000, 1000.0);
-    assert_eq!(iraksama, 1);
+    // GNSS drifts 1 km and stays there: the gate rejects, after 5 s the filter is
+    // reset to GNSS and this is reported as a single divergence event.
+    let (divergences, o) = run_still(&mut a, 3000, 6000, 1000.0);
+    assert_eq!(divergences, 1);
     assert!((o.state.pos_ned_m.x - 1000.0).abs() < 5.0);
     assert!(o.state.is_finite());
 }
@@ -647,7 +647,7 @@ fn rc_step(a: &mut Autopilot, k: u64, r: RcInput) -> Outputs {
 #[test]
 fn the_arm_switch_arms_on_a_rising_edge_and_must_be_cycled_when_high_at_start() {
     let mut a = Autopilot::new(Config::sitl());
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     // Switch already high at the first frame: no arming.
     let _ = rc_step(&mut a, 500, rc8(1000, 2000, 1000));
     let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
@@ -667,7 +667,7 @@ fn the_arm_switch_arms_on_a_rising_edge_and_must_be_cycled_when_high_at_start() 
 #[test]
 fn the_arm_switch_refuses_with_throttle_up_and_does_not_retry_until_cycled() {
     let mut a = Autopilot::new(Config::sitl());
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = rc_step(&mut a, 500, rc8(1600, 1000, 1000));
     let o = rc_step(&mut a, 501, rc8(1600, 2000, 1000));
     assert!(events(&o).any(|e| e
@@ -682,7 +682,7 @@ fn the_arm_switch_refuses_with_throttle_up_and_does_not_retry_until_cycled() {
 #[test]
 fn a_bumped_arm_switch_does_not_cut_the_motors_in_flight() {
     let mut a = Autopilot::new(Config::sitl());
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
     let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
     assert_eq!(a.mode(), FlightMode::Stabilize);
@@ -698,7 +698,7 @@ fn a_bumped_arm_switch_does_not_cut_the_motors_in_flight() {
 #[test]
 fn the_mode_switch_selects_the_mode_of_its_position_after_arming() {
     let mut a = Autopilot::new(Config::sitl());
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     // Middle position (AltHold by default) while disarmed: nothing yet.
     let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1500));
     assert_eq!(a.mode(), FlightMode::Disarmed);
@@ -737,7 +737,7 @@ fn arming_is_refused_when_a_motor_position_has_no_output() {
             false,
         )
         .unwrap();
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
     let o = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
     assert!(events(&o).any(|e| e
@@ -767,7 +767,7 @@ fn the_sticks_follow_the_channel_map() {
 #[test]
 fn in_a_height_mode_the_arm_switch_disarms_only_on_the_ground() {
     let mut a = Autopilot::new(Config::sitl());
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
     let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
     assert_eq!(a.mode(), FlightMode::Stabilize);
@@ -803,7 +803,7 @@ fn with_switches() -> Autopilot {
             )
             .unwrap();
     }
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     a
 }
 
@@ -879,7 +879,7 @@ fn with_switches_and_position() -> Autopilot {
             )
             .unwrap();
     }
-    let (_, o) = duragan_kos(&mut a, 0, 3000, 0.0);
+    let (_, o) = run_still(&mut a, 0, 3000, 0.0);
     assert!(o.state.flags.supports_position_control());
     a
 }
@@ -1006,7 +1006,7 @@ fn manual_cannot_override_a_forced_fence_action() {
             false,
         )
         .unwrap();
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
     let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
     assert_eq!(a.mode(), FlightMode::Stabilize);
@@ -1131,7 +1131,7 @@ fn arming_is_refused_upside_down_or_tilted_and_allowed_level() {
 #[test]
 fn manual_mode_commands_rates_from_the_sticks() {
     let mut a = Autopilot::new(Config::sitl());
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
     let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
     a.handle_command(
@@ -1167,7 +1167,7 @@ fn expo_keeps_the_ends_and_softens_the_centre() {
 #[test]
 fn manual_pitch_forward_raises_the_rear_motors() {
     let mut a = Autopilot::new(Config::sitl());
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
     let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
     a.handle_command(
@@ -1242,7 +1242,7 @@ fn manual_collective_is_the_stick_whatever_the_attitude() {
 /// Armed in the air in `mode` at step 500 with a converged estimate.
 fn flying_in(mode: FlightMode) -> Autopilot {
     let mut a = Autopilot::new(Config::sitl());
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
     let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
     if mode != FlightMode::Stabilize {
@@ -1439,7 +1439,7 @@ fn a_platform_fault_blocks_every_arm() {
         platform_fault: true,
         ..Config::sitl()
     });
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
     let o = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
     assert_eq!(a.mode(), FlightMode::Disarmed);
@@ -1460,7 +1460,7 @@ fn a_platform_fault_blocks_every_arm() {
         }));
     // Without the fault the same sequence arms.
     let mut a = Autopilot::new(Config::sitl());
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
     let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
     assert_eq!(a.mode(), FlightMode::Stabilize);
@@ -1517,7 +1517,7 @@ fn start_gyro_cal(a: &mut Autopilot, k: u64) -> Outputs {
 #[test]
 fn a_gyro_calibration_on_a_still_vehicle_takes_the_new_bias() {
     let mut a = ap();
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     // The sensor has drifted since the start-up measured it.
     let drift = Vec3::new(0.02, -0.01, 0.015);
     let _ = start_gyro_cal(&mut a, 500);
@@ -1535,7 +1535,7 @@ fn a_gyro_calibration_on_a_still_vehicle_takes_the_new_bias() {
 #[test]
 fn a_gyro_calibration_fails_when_the_vehicle_is_moved() {
     let mut a = ap();
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = start_gyro_cal(&mut a, 500);
     // Someone turns the frame half way through.
     let (moved, _) = gyro_steps(&mut a, 501, 2100, |k| {
@@ -1551,7 +1551,7 @@ fn a_gyro_calibration_fails_when_the_vehicle_is_moved() {
 #[test]
 fn a_gyro_calibration_is_refused_while_armed() {
     let mut a = Autopilot::new(Config::sitl());
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
     let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
     assert_eq!(a.mode(), FlightMode::Stabilize);
@@ -1622,7 +1622,7 @@ fn raw_accel(truth: Vec3, offset: Vec3, scale: Vec3) -> Vec3 {
 fn the_six_side_calibration_finds_offset_and_scale() {
     const G: f32 = 9.806_65;
     let mut a = ap();
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let offset = Vec3::new(0.25, -0.4, 0.6);
     let scale = Vec3::new(1.02, 0.97, 1.05);
     let _ = start_accel_cal(&mut a, 500);
@@ -1660,7 +1660,7 @@ fn the_six_side_calibration_finds_offset_and_scale() {
 #[test]
 fn a_side_is_not_measured_while_the_vehicle_is_turned_or_tilted() {
     let mut a = ap();
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = start_accel_cal(&mut a, 500);
     // 45 degrees between two sides: no side.
     let (done, end) = accel_steps(&mut a, 501, 1500, Vec3::new(6.9, 0.0, -6.9));
@@ -1691,7 +1691,7 @@ fn a_side_is_not_measured_while_the_vehicle_is_turned_or_tilted() {
 #[test]
 fn an_accel_calibration_with_no_progress_times_out_and_changes_nothing() {
     let mut a = ap();
-    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = run_still(&mut a, 0, 500, 0.0);
     let _ = start_accel_cal(&mut a, 500);
     let (done, _) = accel_steps(&mut a, 501, 1200, Vec3::new(0.0, 0.0, -9.9));
     assert_eq!(done, 1, "level is measured");

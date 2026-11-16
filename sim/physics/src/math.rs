@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Simülasyonun küçük vektör ve kuaterniyon matematiği.
+//! The simulation's small vector and quaternion math.
 //!
-//! Çekirdekteki (`core-types`/`core-math`, GPL) karşılıklarından bilinçli
-//! olarak bağımsızdır; bkz. crate dokümantasyonundaki lisans notu.
+//! It is deliberately independent of its counterparts in the core (`core-types`/`core-math`, GPL);
+//! see the licence note in the crate documentation.
 
 use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub};
 
-/// Üç boyutlu vektör.
+/// Three-dimensional vector.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct V3 {
     /// x
@@ -18,26 +18,26 @@ pub struct V3 {
 }
 
 impl V3 {
-    /// Sıfır.
+    /// Zero.
     pub const ZERO: Self = Self {
         x: 0.0,
         y: 0.0,
         z: 0.0,
     };
 
-    /// Yeni vektör.
+    /// New vector.
     #[must_use]
     pub const fn new(x: f32, y: f32, z: f32) -> Self {
         Self { x, y, z }
     }
 
-    /// İç çarpım.
+    /// Dot product.
     #[must_use]
     pub fn dot(self, o: Self) -> f32 {
         self.x * o.x + self.y * o.y + self.z * o.z
     }
 
-    /// Dış çarpım.
+    /// Cross product.
     #[must_use]
     pub fn cross(self, o: Self) -> Self {
         Self::new(
@@ -53,7 +53,7 @@ impl V3 {
         libm::sqrtf(self.dot(self))
     }
 
-    /// Bileşen bazında çarpım (köşegen matrisle çarpım).
+    /// Component-wise product (multiplication by a diagonal matrix).
     #[must_use]
     pub fn hadamard(self, o: Self) -> Self {
         Self::new(self.x * o.x, self.y * o.y, self.z * o.z)
@@ -121,7 +121,7 @@ impl Default for Quat {
 }
 
 impl Quat {
-    /// Dönmesiz.
+    /// No rotation.
     pub const IDENTITY: Self = Self {
         w: 1.0,
         x: 0.0,
@@ -129,8 +129,8 @@ impl Quat {
         z: 0.0,
     };
 
-    /// Euler açılarından (ZYX sırası: önce yaw, sonra pitch, sonra roll),
-    /// radyan. Başlangıç koşulu vermek için.
+    /// From Euler angles (ZYX order: yaw first, then pitch, then roll),
+    /// radians. For giving an initial condition.
     #[must_use]
     pub fn from_euler(roll: f32, pitch: f32, yaw: f32) -> Self {
         let (sr, cr) = libm::sincosf(roll * 0.5);
@@ -144,7 +144,7 @@ impl Quat {
         }
     }
 
-    /// Eşlenik.
+    /// Conjugate.
     #[must_use]
     pub const fn conj(self) -> Self {
         Self {
@@ -155,7 +155,7 @@ impl Quat {
         }
     }
 
-    /// Normalize eder. Sıfır kuaterniyon birime döner.
+    /// Normalises. A zero quaternion becomes the identity.
     #[must_use]
     pub fn normalized(self) -> Self {
         let n = libm::sqrtf(self.w * self.w + self.x * self.x + self.y * self.y + self.z * self.z);
@@ -170,7 +170,7 @@ impl Quat {
         }
     }
 
-    /// Gövde çerçevesindeki vektörü dünya çerçevesine döndürür.
+    /// Rotates a vector in the body frame into the world frame.
     #[must_use]
     pub fn rotate(self, v: V3) -> V3 {
         // v' = v + 2w(q×v) + 2 q×(q×v)
@@ -179,16 +179,16 @@ impl Quat {
         v + t * self.w + q.cross(t)
     }
 
-    /// Dünya çerçevesindeki vektörü gövde çerçevesine döndürür.
+    /// Rotates a vector in the world frame into the body frame.
     #[must_use]
     pub fn rotate_inv(self, v: V3) -> V3 {
         self.conj().rotate(v)
     }
 
-    /// Gövde açısal hızıyla `dt` kadar ilerletir: `q ← q ⊗ exp(ω·dt/2)`.
+    /// Advances by `dt` with the body angular rate: `q ← q ⊗ exp(ω·dt/2)`.
     ///
-    /// Üstel eşleme kapalı formda hesaplanır; küçük açı yaklaşımı
-    /// (`q + ½ q ⊗ ω dt`) yüksek dönüş hızlarında normu hızla bozar.
+    /// The exponential map is computed in closed form; the small-angle approximation
+    /// (`q + ½ q ⊗ ω dt`) quickly degrades the norm at high rotation rates.
     #[must_use]
     pub fn integrate(self, omega_body: V3, dt: f32) -> Self {
         let angle = omega_body.norm() * dt;
@@ -209,7 +209,7 @@ impl Quat {
 
 impl Mul for Quat {
     type Output = Self;
-    /// Hamilton çarpımı.
+    /// Hamilton product.
     fn mul(self, o: Self) -> Self {
         Self {
             w: self.w * o.w - self.x * o.x - self.y * o.y - self.z * o.z,
@@ -224,20 +224,20 @@ impl Mul for Quat {
 mod tests {
     use super::*;
 
-    fn yakin(a: V3, b: V3, tol: f32) -> bool {
+    fn near(a: V3, b: V3, tol: f32) -> bool {
         (a - b).norm() < tol
     }
 
     #[test]
-    fn yaw_90_derece_kuzeyi_doguya_cevirir() {
+    fn yaw_90_degrees_turns_north_to_east() {
         let q = Quat::from_euler(0.0, 0.0, core::f32::consts::FRAC_PI_2);
-        // Gövde x (ileri) dünyada doğuyu göstermeli.
-        assert!(yakin(
+        // Body x (forward) must point east in the world.
+        assert!(near(
             q.rotate(V3::new(1.0, 0.0, 0.0)),
             V3::new(0.0, 1.0, 0.0),
             1e-6
         ));
-        assert!(yakin(
+        assert!(near(
             q.rotate_inv(V3::new(0.0, 1.0, 0.0)),
             V3::new(1.0, 0.0, 0.0),
             1e-6
@@ -245,21 +245,21 @@ mod tests {
     }
 
     #[test]
-    fn integrasyon_sabit_hizda_dogru_aciya_ulasir() {
-        // 1 rad/s'lik yaw, 1000 adım x 1 ms = 1 rad.
+    fn integration_at_a_constant_rate_reaches_the_right_angle() {
+        // A 1 rad/s yaw, 1000 steps x 1 ms = 1 rad.
         let mut q = Quat::IDENTITY;
         for _ in 0..1000 {
             q = q.integrate(V3::new(0.0, 0.0, 1.0), 1e-3);
         }
-        let hedef = Quat::from_euler(0.0, 0.0, 1.0);
+        let target = Quat::from_euler(0.0, 0.0, 1.0);
         assert!(
-            (q.w - hedef.w).abs() < 1e-4 && (q.z - hedef.z).abs() < 1e-4,
+            (q.w - target.w).abs() < 1e-4 && (q.z - target.z).abs() < 1e-4,
             "{q:?}"
         );
     }
 
     #[test]
-    fn uzun_donuste_norm_korunur() {
+    fn the_norm_is_preserved_in_a_long_rotation() {
         let mut q = Quat::from_euler(0.3, -0.2, 1.0);
         for _ in 0..200_000 {
             q = q.integrate(V3::new(7.0, -3.0, 11.0), 1e-3);

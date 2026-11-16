@@ -1,35 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bu crate'in kendi trait'leri için ortak hata sınıflandırması.
+//! The common error classification for this crate's own traits.
 //!
-//! Her implementasyon kendi hata tipini taşır; üst katmanlar ise yalnızca
-//! [`ErrorKind`]'e bakarak karar verir (tekrar dene, sensörü devre dışı bırak,
-//! failsafe'e geç). `embedded-hal` 1.0 ile aynı desen.
+//! Each implementation carries its own error type; the upper layers decide by
+//! looking only at [`ErrorKind`] (retry, disable the sensor, switch to
+//! failsafe). The same pattern as `embedded-hal` 1.0.
 
-/// Hata sınıfı.
+/// Error class.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[non_exhaustive]
 pub enum ErrorKind {
-    /// İşlem süresinde tamamlanmadı.
+    /// The operation did not complete in time.
     Timeout,
-    /// Çevre birimi meşgul; daha sonra tekrar denenebilir.
+    /// The peripheral is busy; it can be retried later.
     Busy,
-    /// Adres, uzunluk veya kanal aralık dışı.
+    /// Address, length or channel is out of range.
     OutOfBounds,
-    /// Hizalama şartı sağlanmadı (ör. silme bloğu sınırı).
+    /// An alignment requirement was not met (e.g. an erase block boundary).
     Misaligned,
-    /// Önkoşul sağlanmadı (ör. silinmemiş flash alanına yazma).
+    /// A precondition was not met (e.g. writing to an unerased flash area).
     InvalidState,
-    /// Bu MCU veya yapılandırma istenen işlemi desteklemiyor.
+    /// This MCU or configuration does not support the requested operation.
     Unsupported,
-    /// Donanım arızası (bus hatası, CRC, parite).
+    /// Hardware fault (bus error, CRC, parity).
     Hardware,
-    /// Diğer.
+    /// Other.
     Other,
 }
 
-/// Hata tipleri için ortak arayüz.
+/// The common interface for error types.
 pub trait Error: core::fmt::Debug {
-    /// Hatanın sınıfı.
+    /// The class of the error.
     fn kind(&self) -> ErrorKind;
 }
 

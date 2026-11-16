@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Statik mesaj bus'ı.
+//! Static message bus.
 //!
-//! # Mimarideki yeri
+//! # Place in the architecture
 //!
-//! Çekirdek bus'ı **görmez**: `Autopilot::step()` girdisini `Inputs`, çıktısını
-//! `Outputs` olarak alır (ADR-0003). Bus, platform tarafındaki görevleri
-//! birbirine bağlar:
+//! The core does **not** see the bus: `Autopilot::step()` takes its input as
+//! `Inputs` and its output as `Outputs` (ADR-0003). The bus connects the
+//! tasks on the platform side to each other:
 //!
 //! ```text
-//! IMU sürücüsü ──publish──▶ [imu]  ──drain──▶ kontrol kesmesi ─▶ Inputs ─▶ step()
-//! GNSS görevi  ──publish──▶ [gnss] ──drain──┘                         │
-//!                                                                    ▼
-//! telemetri, log görevleri ◀──subscribe── [outputs] ◀──publish── Outputs
+//! IMU driver   ──publish──▶ [imu]  ──drain──▶ control interrupt ─▶ Inputs ─▶ step()
+//! GNSS task    ──publish──▶ [gnss] ──drain──┘                           │
+//!                                                                      ▼
+//! telemetry, log tasks ◀──subscribe── [outputs] ◀──publish── Outputs
 //! ```
 //!
-//! # Derleme zamanı çözümleme
+//! # Compile-time resolution
 //!
-//! Bir konu (topic), bir struct'ın alanıdır. Çalışma zamanında isimle konu
-//! arama, konu kaydı veya dinamik abone listesi yoktur; yanlış yazılmış bir
-//! konu adı derleme hatasıdır. uORB'nin şiştiği yer tam olarak bu çalışma
-//! zamanı keşif mekanizmasıdır (plan §6).
+//! A topic is a field of a struct. There is no lookup of a topic by name at
+//! run time, no topic registry and no dynamic subscriber list; a misspelled
+//! topic name is a compile error. uORB bloated exactly at this run-time
+//! discovery mechanism (plan §6).
 //!
 //! ```
 //! use oxi_bus::Topic;
@@ -30,28 +30,30 @@
 //! }
 //!
 //! let bus = Bus { imu: Topic::new(), baro_pa: Topic::new() };
-//! let mut abone = bus.baro_pa.subscribe();
+//! let mut subscriber = bus.baro_pa.subscribe();
 //! bus.baro_pa.publish(101_325.0);
-//! assert_eq!(abone.try_recv(), Some(101_325.0));
+//! assert_eq!(subscriber.try_recv(), Some(101_325.0));
 //! ```
 //!
-//! # Semantik
+//! # Semantics
 //!
-//! - Yayımlama **asla beklemez**: arabellek doluysa en eski mesajın üzerine
-//!   yazılır. Yavaş bir log görevi IMU sürücüsünü durduramaz.
-//! - Her abone kendi imlecini taşır; abone sayısı sınırsızdır ve tahsis yoktur.
-//! - Geride kalan abone kaybettiği mesajları **sayar** ([`Subscriber::lost`]);
-//!   kayıp sessiz değildir.
-//! - Birden fazla yayımcı güvenlidir; sıralama kritik bölüme giriş sırasıdır.
+//! - Publishing **never waits**: if the buffer is full, the oldest message is
+//!   overwritten. A slow log task cannot stall the IMU driver.
+//! - Each subscriber carries its own cursor; the number of subscribers is
+//!   unlimited and there is no allocation.
+//! - A subscriber that falls behind **counts** the messages it lost
+//!   ([`Subscriber::lost`]); loss is not silent.
+//! - Several publishers are safe; the order is the order of entry into the
+//!   critical section.
 //!
-//! # Eşzamanlılık
+//! # Concurrency
 //!
-//! Konu içi durum `critical-section` ile korunur: yayımcı kesme bağlamında,
-//! okuyucular görevlerde olabilir. Kritik bölüm tek bir mesajın kopyalanması
-//! kadar sürer; büyük mesaj tipleri (ör. `Outputs`) için bu süre SIH zamanlama
-//! testinde ölçülür. `Topic` `Sync`'tir: platform katmanı bir bus'ı `static`
-//! olarak tutabilir — `static mut` gerekmez. Çekirdekte ise hiçbir `static`
-//! yoktur (ADR-0003 kural 3).
+//! The state inside a topic is protected with `critical-section`: the
+//! publisher may be in interrupt context, the readers in tasks. The critical
+//! section lasts as long as copying one message; for large message types
+//! (e.g. `Outputs`) this time is measured in the SIH timing test. `Topic` is
+//! `Sync`: the platform layer can keep a bus as a `static` — `static mut` is
+//! not needed. In the core there is no `static` at all (ADR-0003 rule 3).
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -61,17 +63,18 @@ use critical_section::Mutex;
 
 struct Ring<T, const N: usize> {
     slots: [Option<T>; N],
-    /// Bugüne kadar yayımlanan toplam mesaj sayısı; bir sonraki yazılacak
-    /// sıra numarası. `u64`: 8 kHz'de taşması ~73 milyon yıl sürer, sarma
-    /// aritmetiğine gerek yoktur.
+    /// Total number of messages published so far; the sequence number of the
+    /// next one to be written. `u64`: at 8 kHz it takes ~73 million years to
+    /// overflow, so wrapping arithmetic is not needed.
     written: u64,
 }
 
-/// Sabit kapasiteli yayın konusu.
+/// A publish topic with fixed capacity.
 ///
-/// `N` halka arabelleğin kapasitesidir ve sıfırdan büyük olmalıdır (sıfır
-/// kapasite derleme hatasıdır). Kapasite, en yavaş abonenin kaç mesaj geride
-/// kalabileceğini belirler; RAM bütçesi `N * size_of::<T>()` kadar büyür.
+/// `N` is the capacity of the ring buffer and must be greater than zero (zero
+/// capacity is a compile error). The capacity decides how many messages the
+/// slowest subscriber can fall behind; the RAM budget grows by
+/// `N * size_of::<T>()`.
 pub struct Topic<T: Copy, const N: usize> {
     ring: Mutex<RefCell<Ring<T, N>>>,
 }
@@ -83,10 +86,10 @@ impl<T: Copy, const N: usize> Default for Topic<T, N> {
 }
 
 impl<T: Copy, const N: usize> Topic<T, N> {
-    /// Boş konu. `const` olduğu için `static` başlatıcıda kullanılabilir.
+    /// An empty topic. Being `const`, it can be used in a `static` initializer.
     #[must_use]
     pub const fn new() -> Self {
-        const { assert!(N > 0, "Topic kapasitesi sıfır olamaz") };
+        const { assert!(N > 0, "Topic capacity cannot be zero") };
         Self {
             ring: Mutex::new(RefCell::new(Ring {
                 slots: [const { None }; N],
@@ -95,22 +98,22 @@ impl<T: Copy, const N: usize> Topic<T, N> {
         }
     }
 
-    /// Kapasite.
+    /// Capacity.
     #[must_use]
     pub const fn capacity(&self) -> usize {
         N
     }
 
-    /// Sıra numarasını halka indeksine çevirir.
+    /// Converts a sequence number to a ring index.
     #[allow(
         clippy::cast_possible_truncation,
-        reason = "mod N sonucu N'den küçüktür"
+        reason = "the result of mod N is less than N"
     )]
     const fn slot(seq: u64) -> usize {
         (seq % N as u64) as usize
     }
 
-    /// Mesaj yayımlar. Beklemez, başarısız olmaz, panik etmez.
+    /// Publishes a message. It does not wait, cannot fail and does not panic.
     pub fn publish(&self, msg: T) {
         critical_section::with(|cs| {
             let mut r = self.ring.borrow_ref_mut(cs);
@@ -120,16 +123,17 @@ impl<T: Copy, const N: usize> Topic<T, N> {
         });
     }
 
-    /// Bugüne kadar yayımlanan toplam mesaj sayısı.
+    /// Total number of messages published so far.
     #[must_use]
     pub fn published(&self) -> u64 {
         critical_section::with(|cs| self.ring.borrow_ref(cs).written)
     }
 
-    /// En son yayımlanan mesaj (imleçsiz okuma).
+    /// The most recently published message (read without a cursor).
     ///
-    /// Durum niteliğindeki konular için (ör. son `Outputs`): okuyucu yalnızca
-    /// en güncel değeri ister, aradaki mesajları kaçırması sorun değildir.
+    /// For topics that carry state (e.g. the last `Outputs`): the reader only
+    /// wants the latest value, and missing the messages in between is not a
+    /// problem.
     #[must_use]
     pub fn latest(&self) -> Option<T> {
         critical_section::with(|cs| {
@@ -142,7 +146,7 @@ impl<T: Copy, const N: usize> Topic<T, N> {
         })
     }
 
-    /// Yalnızca bundan sonra yayımlanacak mesajları görecek abone.
+    /// A subscriber that will only see messages published after this call.
     #[must_use]
     pub fn subscribe(&self) -> Subscriber<'_, T, N> {
         Subscriber {
@@ -152,10 +156,10 @@ impl<T: Copy, const N: usize> Topic<T, N> {
         }
     }
 
-    /// Arabellekte hâlâ duran en eski mesajdan başlayan abone.
+    /// A subscriber that starts at the oldest message still in the buffer.
     ///
-    /// Açılışta sonradan başlayan bir log görevinin, kendisinden önce gelen
-    /// örnekleri de yazabilmesi içindir.
+    /// This is so a log task that starts later at boot can also write the
+    /// samples that came before it.
     #[must_use]
     pub fn subscribe_from_oldest(&self) -> Subscriber<'_, T, N> {
         let written = self.published();
@@ -166,10 +170,11 @@ impl<T: Copy, const N: usize> Topic<T, N> {
         }
     }
 
-    /// `seq` numaralı mesajı okur.
+    /// Reads the message numbered `seq`.
     ///
-    /// Dönüş: `Ok(Some)` mesaj, `Ok(None)` henüz yayımlanmadı,
-    /// `Err(oldest)` mesajın üzerine yazıldı ve arabellekteki en eski sıra
+    /// Returns: `Ok(Some)` the message, `Ok(None)` not published yet,
+    /// `Err(oldest)` the message was overwritten and the oldest sequence in
+    /// the buffer is
     /// `oldest`.
     fn read(&self, seq: u64) -> Result<Option<T>, u64> {
         critical_section::with(|cs| {
@@ -186,8 +191,8 @@ impl<T: Copy, const N: usize> Topic<T, N> {
     }
 }
 
-/// Bir konunun abonesi. Kendi imlecini taşır; konuya yalnızca okuma erişimi
-/// vardır.
+/// A subscriber of a topic. It carries its own cursor; it has read-only access
+/// to the topic.
 pub struct Subscriber<'a, T: Copy, const N: usize> {
     topic: &'a Topic<T, N>,
     next: u64,
@@ -195,10 +200,11 @@ pub struct Subscriber<'a, T: Copy, const N: usize> {
 }
 
 impl<T: Copy, const N: usize> Subscriber<'_, T, N> {
-    /// Sıradaki mesaj. Yoksa `None`.
+    /// The next message, or `None` if there is none.
     ///
-    /// Abone geride kaldıysa kaçırılan mesajlar [`lost`](Self::lost) sayacına
-    /// eklenir ve okuma arabellekteki en eski mesajdan sürer.
+    /// If the subscriber fell behind, the missed messages are added to the
+    /// [`lost`](Self::lost) counter and reading continues from the oldest
+    /// message in the buffer.
     pub fn try_recv(&mut self) -> Option<T> {
         loop {
             match self.topic.read(self.next) {
@@ -215,11 +221,11 @@ impl<T: Copy, const N: usize> Subscriber<'_, T, N> {
         }
     }
 
-    /// Bekleyen mesajları `buf`'a sırayla boşaltır; yazılan sayıyı döner.
+    /// Drains the pending messages into `buf` in order; returns the number written.
     ///
-    /// Kontrol kesmesinin bir adımda gelen tüm IMU örneklerini `Inputs::imu`
-    /// dilimine toplamasının yoludur. `buf` dolarsa kalan mesajlar arabellekte
-    /// bekler, kaybolmaz.
+    /// This is how the control interrupt gathers all the IMU samples that
+    /// arrived in one step into the `Inputs::imu` slice. If `buf` fills up,
+    /// the remaining messages wait in the buffer and are not lost.
     pub fn drain_into(&mut self, buf: &mut [T]) -> usize {
         let mut n = 0;
         while n < buf.len() {
@@ -234,7 +240,7 @@ impl<T: Copy, const N: usize> Subscriber<'_, T, N> {
         n
     }
 
-    /// Bekleyen (okunmamış) mesaj sayısı; üzerine yazılmışlar dahil değil.
+    /// Number of pending (unread) messages; overwritten ones are not included.
     #[must_use]
     pub fn pending(&self) -> u64 {
         let written = self.topic.published();
@@ -242,10 +248,11 @@ impl<T: Copy, const N: usize> Subscriber<'_, T, N> {
         written - self.next.max(oldest)
     }
 
-    /// Bu abonenin şimdiye kadar kaçırdığı toplam mesaj sayısı.
+    /// Total number of messages this subscriber has missed so far.
     ///
-    /// Sıfırdan farklıysa ya konu kapasitesi yetersizdir ya da abone görevi
-    /// yetişemiyordur; her ikisi de telemetriye çıkması gereken bir bilgidir.
+    /// If it is not zero, either the topic capacity is too small or the
+    /// subscriber task cannot keep up; both are information that should go to
+    /// telemetry.
     #[must_use]
     pub const fn lost(&self) -> u64 {
         self.lost

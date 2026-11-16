@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "oxi-simlink"
-description = "Dış simülatör köprü protokolü: sensör/aktüatör çerçeveleri, lockstep. Simülatör adaptörleri copyleft'siz kullanabilsin diye Apache-2.0."
+description = "External simulator bridge protocol: sensor/actuator frames, lockstep. Apache-2.0 so simulator adapters can use it without copyleft."
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true

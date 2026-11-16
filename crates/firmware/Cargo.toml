@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "firmware"
-description = "Otopilot firmware binary'si: platform katmanını çekirdeğe bağlayan tek yer."
+description = "Autopilot firmware binary: the only place that connects the platform layer to the core."
 license = "GPL-3.0-or-later"
 version = "0.0.1"
 edition = "2024"
@@ -36,7 +36,7 @@ critical-section = "1.2.0"
 
 [features]
 default = ["tier0"]
-# Kademeli yetenek profilleri (plan §5.5). Tier 0 birinci sınıf vatandaştır.
+# Tiered capability profiles (plan §5.5). Tier 0 is a first-class citizen.
 tier0 = []
 tier1 = []
 tier2 = []

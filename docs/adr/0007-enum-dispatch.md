@@ -1,24 +1,27 @@
-# ADR-0007: Sürücü dağıtımı enum ile yapılır, vtable ile değil
+# ADR-0007: Driver dispatch uses an enum, not a vtable
 
-**Durum:** Kabul edildi
-**Tarih:** 2026-09-10
+**Status:** Accepted
+**Date:** 2026-09-10
 
-## Bağlam
-Kart desteği runtime konfigürasyonundan gelir (ADR-0008), ama init sonrası
-dinamik bellek tahsisi yasaktır. Bu ikisini bağdaştırmak gerekiyor.
+## Context
+Board support comes from runtime configuration (ADR-0008), but dynamic memory
+allocation after init is forbidden. These two have to be reconciled.
 
-## Karar
-Derlemeye giren tüm sürücüler bir enum'un varyantı olur. Enum elle yazılmaz;
-build.rs bunu drivers/manifest.toml dosyasından üretir.
+## Decision
+All drivers that go into the build become variants of one enum. The enum is
+not written by hand; build.rs generates it from the drivers/manifest.toml
+file.
 
-## Sonuçlar
-- Tahsis yok, vtable yok, çağrı statik çözülür, denetçiye gösterilebilir.
-- Sürücü eklemek = modülü yazmak + manifest'e üç satır.
-- Maliyet: derlemeye giren her sürücü binary'e girer. Tier 0'da manifest tier
-  alanı ile varsayılan paket (en yaygın 6-8 IMU, 4 baro, 3 mag, 2 GNSS
-  protokolü) sınırlanır; özel yapı yolu --board X ile açıktır.
+## Consequences
+- No allocation, no vtable, calls are resolved statically, and it can be
+  shown to an auditor.
+- Adding a driver = writing the module + three lines in the manifest.
+- Cost: every driver that goes into the build goes into the binary. In Tier 0
+  the manifest tier field limits this to a default set (the 6-8 most common
+  IMUs, 4 baros, 3 mags, 2 GNSS protocols); a custom build path with
+  --board X is open.
 
-## Alternatifler ve neden elendiler
-- Box<dyn Imu>: heap gerektirir, elenir.
-- 'static mut dyn Imu referansı: vtable üzerinden dolaylı çağrı yapar ve WCET
-  analizini zorlaştırır.
+## Alternatives and why they were rejected
+- Box<dyn Imu>: needs the heap, rejected.
+- A 'static mut dyn Imu reference: makes an indirect call through a vtable
+  and makes WCET analysis harder.

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "core-autopilot"
-description = "Çekirdeğin tek giriş noktası: Autopilot::step(). Kestirim, kontrol, tahsis ve uyum katmanlarını birleştirir; HAL görmez."
+description = "Single entry point of the core: Autopilot::step(). Combines the estimation, control, allocation and compliance layers; does not see the HAL."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true

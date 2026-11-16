@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# CI kapıları (plan §6.5, A10). Kapıların mantığı tools/ci/kapilar.sh
-# içindedir; burada yalnızca sırayla çağrılır. Böylece yerelde aynı komutla
-# aynı sonuç alınır.
+# CI gates (plan §6.5, A10). The logic of the gates lives in tools/ci/kapilar.sh;
+# it is only called in order here, so running the same command locally
+# gives the same result.
 name: ci
 
 on:
@@ -21,13 +21,13 @@ env:
 
 jobs:
   kapilar:
-    name: Kapılar
+    name: Gates
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      # Sürüm, bileşenler ve thumbv7em hedefi rust-toolchain.toml'dan gelir.
-      - name: Araç zinciri
+      # Version, components and the thumbv7em target come from rust-toolchain.toml.
+      - name: Toolchain
         run: rustup toolchain install && rustc --version
 
       - uses: Swatinem/rust-cache@v2
@@ -36,29 +36,29 @@ jobs:
             .
             crates/firmware
 
-      - name: Biçim
+      - name: Format
         run: bash tools/ci/kapilar.sh bicim
-      - name: Bağımlılık yönü
+      - name: Dependency direction
         run: bash tools/ci/kapilar.sh bagimlilik
-      - name: Üçüncü taraf lisansları
+      - name: Third-party licenses
         run: bash tools/ci/kapilar.sh lisans
-      - name: Çekirdekte yasaklı kalıplar
+      - name: Forbidden patterns in the core
         run: bash tools/ci/kapilar.sh yasakli
       - name: Lint
         run: bash tools/ci/kapilar.sh lint
       - name: Host testleri
         run: bash tools/ci/kapilar.sh test
-      - name: Regresyon senaryoları
+      - name: Regression scenarios
         run: bash tools/ci/kapilar.sh senaryo
       - name: no_std (thumbv7em)
         run: bash tools/ci/kapilar.sh nostd
-      - name: F405 boyut bütçesi
+      - name: F405 size budget
         run: bash tools/ci/kapilar.sh boyut
-      - name: Kart tanımları (boardlint)
+      - name: Board definitions (boardlint)
         run: bash tools/ci/kapilar.sh boardlint
       - name: mdBook
         run: cargo install mdbook --locked --version 0.4.40
       - name: Developer guide (docs)
         run: bash tools/ci/kapilar.sh docs
-      - name: JSBSim köprüsü
+      - name: JSBSim bridge
         run: bash tools/ci/kapilar.sh jsbsim

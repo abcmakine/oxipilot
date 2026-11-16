@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Elle yazılmış ikili kodlama.
+//! Hand-written binary encoding.
 //!
-//! Tüm sayılar little-endian, `f32` bit deseniyle (`to_bits`) yazılır: `NaN`
-//! dahil her değer birebir geri gelir. Değişken uzunluklu tamsayı veya sıkıştırma
-//! yoktur; Tier 0 bant genişliği ölçüldüğünde ayrı bir şema sürümüyle gelecek.
+//! All numbers are little-endian, and `f32` is written with its bit pattern
+//! (`to_bits`): every value, `NaN` included, comes back exactly. There are no
+//! variable-length integers and no compression; they will come with a separate
+//! schema version once the Tier 0 bandwidth is measured.
 //!
-//! # Şema kararlılığı
+//! # Schema stability
 //!
-//! Enum etiketleri (aşağıdaki sayılar) log şemasının parçasıdır ve **asla
-//! yeniden numaralandırılmaz**. Kodlama tarafındaki `match` ifadeleri joker kol
-//! içermez: `core-types`'a yeni bir varyant eklendiğinde bu dosya derlenmez ve
-//! şemanın bilinçli olarak güncellenmesi gerekir.
+//! Enum tags (the numbers below) are part of the log schema and are **never
+//! renumbered**. The `match` expressions on the encoding side contain no
+//! wildcard arm: when a new variant is added to `core-types`, this file does
+//! not compile and the schema must be updated deliberately.
 
 use core_types::{
     ActuatorSet, AirspeedSample, BaroSample, Command, CommandSource, ComplianceConfig,
@@ -23,25 +24,25 @@ use core_types::{
 };
 use core_vehicle::{Frame, MultirotorParams, Vehicle};
 
-/// Çözme hatası.
+/// Decoding error.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DecodeError {
-    /// Veri beklenenden önce bitti.
+    /// The data ended earlier than expected.
     Truncated,
-    /// Bilinmeyen enum etiketi.
+    /// Unknown enum tag.
     BadTag(u8),
-    /// Bir sayaç izin verilen kapasiteyi aşıyor.
+    /// A count exceeds the allowed capacity.
     TooMany,
-    /// Yük çözüldükten sonra bayt arttı: şema uyuşmazlığı.
+    /// Bytes were left over after the payload was decoded: a schema mismatch.
     TrailingBytes,
-    /// Başlık sihirli baytları veya şema sürümü uyuşmuyor.
+    /// The header magic bytes or the schema version do not match.
     BadHeader,
     /// A logged parameter is not in this build's table or fails validation.
     BadParam,
 }
 
-/// Sabit arabelleğe yazan, panik etmeyen yazıcı. Arabellek yetmezse
-/// [`Writer::overflowed`] işaretlenir ve sonraki yazmalar yok sayılır.
+/// A writer that writes into a fixed buffer and does not panic. If the buffer
+/// is too small, [`Writer::overflowed`] is set and later writes are ignored.
 pub struct Writer<'a> {
     buf: &'a mut [u8],
     pos: usize,
@@ -49,7 +50,7 @@ pub struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
-    /// Yeni yazıcı.
+    /// A new writer.
     pub fn new(buf: &'a mut [u8]) -> Self {
         Self {
             buf,
@@ -58,7 +59,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// Ham bayt yazar.
+    /// Writes raw bytes.
     pub fn bytes(&mut self, b: &[u8]) {
         if self.overflow {
             return;
@@ -72,43 +73,43 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// Yazılan bayt sayısı.
+    /// Number of bytes written.
     #[must_use]
     pub const fn len(&self) -> usize {
         self.pos
     }
 
-    /// Hiç yazılmadı mı.
+    /// Whether nothing was written.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.pos == 0
     }
 
-    /// Arabellek taştı mı.
+    /// Whether the buffer overflowed.
     #[must_use]
     pub const fn overflowed(&self) -> bool {
         self.overflow
     }
 }
 
-/// Dilimden okuyan okuyucu.
+/// A reader that reads from a slice.
 pub struct Reader<'a> {
     buf: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Reader<'a> {
-    /// Yeni okuyucu.
+    /// A new reader.
     #[must_use]
     pub const fn new(buf: &'a [u8]) -> Self {
         Self { buf, pos: 0 }
     }
 
-    /// `n` bayt okur.
+    /// Reads `n` bytes.
     ///
     /// # Errors
     ///
-    /// Yeterli veri yoksa [`DecodeError::Truncated`].
+    /// [`DecodeError::Truncated`] if there is not enough data.
     pub fn bytes(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
         let b = self
             .buf
@@ -118,11 +119,11 @@ impl<'a> Reader<'a> {
         Ok(b)
     }
 
-    /// Okunmamış bayt kaldıysa hata verir.
+    /// Returns an error if unread bytes are left.
     ///
     /// # Errors
     ///
-    /// Bayt kaldıysa [`DecodeError::TrailingBytes`].
+    /// [`DecodeError::TrailingBytes`] if bytes are left.
     pub const fn finish(&self) -> Result<(), DecodeError> {
         if self.pos == self.buf.len() {
             Ok(())
@@ -132,15 +133,15 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Log şemasına kodlanabilen tip.
+/// A type that can be encoded into the log schema.
 pub trait Wire: Sized {
-    /// Kodlar.
+    /// Encodes.
     fn put(&self, w: &mut Writer<'_>);
-    /// Çözer.
+    /// Decodes.
     ///
     /// # Errors
     ///
-    /// Bozuk veya şemayla uyuşmayan veri.
+    /// Corrupt data or data that does not match the schema.
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError>;
 }
 
@@ -252,7 +253,7 @@ impl Wire for ParamId {
     }
 }
 
-/// Alanları sırayla kodlanan yapılar. Alan sırası şemadır.
+/// Structs whose fields are encoded in order. The field order is the schema.
 macro_rules! wire_struct {
     ($t:ident { $($f:ident),* $(,)? }) => {
         impl Wire for $t {
@@ -266,7 +267,7 @@ macro_rules! wire_struct {
     };
 }
 
-/// Veri taşımayan enum'lar: varyant başına sabit bir `u8` etiketi.
+/// Enums that carry no data: one fixed `u8` tag per variant.
 macro_rules! wire_enum {
     ($t:ident { $($v:ident = $n:literal),* $(,)? }) => {
         impl Wire for $t {
@@ -872,7 +873,7 @@ impl Wire for Event {
 
 impl Wire for EventQueue {
     fn put(&self, w: &mut Writer<'_>) {
-        // Uzunluk MAX_EVENTS_PER_STEP ile sınırlı; u8'e sığar.
+        // The length is limited by MAX_EVENTS_PER_STEP; it fits in a u8.
         u8::try_from(self.len()).unwrap_or(u8::MAX).put(w);
         for (t, e) in self.iter() {
             t.put(w);

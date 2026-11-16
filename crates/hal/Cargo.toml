@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "oxi-hal"
-description = "Donanım soyutlama yüzeyi: yalnızca trait'ler, implementasyon yok."
+description = "Hardware abstraction surface: traits only, no implementation."
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
@@ -12,17 +12,17 @@ authors.workspace = true
 [lints]
 workspace = true
 
-# LİSANS KURALI: bu crate Apache-2.0'dır ve GPL lisanslı hiçbir crate'e
-# (core-types dahil) bağımlı OLAMAZ; aksi halde arayüz katmanı copyleft'e
-# bağlanır (ADR-0004, ADR-0010).
+# LICENSE RULE: this crate is Apache-2.0 and CANNOT depend on any GPL-licensed
+# crate (core-types included); otherwise the interface layer would be tied to
+# the copyleft (ADR-0004, ADR-0010).
 [dependencies]
 embedded-hal.workspace = true
 embedded-io.workspace = true
 
 [features]
 default = []
-# Opsiyonel çevre birimleri: desteklemeyen MCU portu bu özellikleri açmaz.
+# Optional peripherals: an MCU port that does not support them does not enable these features.
 adc = []
 can = []
-# Host testleri ve simülasyon için bellek içi sahte implementasyonlar.
+# In-memory fake implementations for host tests and simulation.
 mock = []

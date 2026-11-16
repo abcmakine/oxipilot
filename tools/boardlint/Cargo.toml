@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "boardlint"
-description = "Kart tanımlarını MCU yetenek tablosuna karşı doğrular."
+description = "Validates board definitions against the MCU capability table."
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true

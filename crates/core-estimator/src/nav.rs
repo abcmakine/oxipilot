@@ -1,48 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Seyrüsefer durumu, IMU öngörüsü ve hata dinamiği Jacobian'ı.
+//! Navigation state, IMU prediction and the error-dynamics Jacobian.
 //!
-//! Buradaki fonksiyonlar saf fonksiyonlardır (durum almaz, yan etkisiz):
-//! testler gerçek ve kestirilen yörüngeyi aynı fonksiyonla ilerletip
-//! Jacobian'ı sayısal türevle karşılaştırır.
+//! The functions here are pure functions (they take no state, no side effects):
+//! tests advance the true and the estimated trajectory with the same function and
+//! compare the Jacobian with the numerical derivative.
 
 use core_math::se23::{self, Se23, Tangent};
 use core_math::{Mat, Mat3, QuatExt};
 use core_types::{Quat, Vec3};
 
-/// Hata durumu boyutu: dönme 3 + hız 3 + konum 3 + gyro bias 3 + ivme bias 3.
+/// Error state size: rotation 3 + velocity 3 + position 3 + gyro bias 3 + acceleration bias 3.
 pub const N: usize = 15;
-/// Hata durumunda dönme bloğunun başı.
+/// Start of the rotation block in the error state.
 pub const IR: usize = 0;
-/// Hız bloğu.
+/// Velocity block.
 pub const IV: usize = 3;
-/// Konum bloğu.
+/// Position block.
 pub const IP: usize = 6;
-/// Jiroskop bias bloğu.
+/// Gyro bias block.
 pub const IBG: usize = 9;
-/// İvmeölçer bias bloğu.
+/// Accelerometer bias block.
 pub const IBA: usize = 12;
 
-/// Kovaryans matrisi.
+/// Covariance matrix.
 pub type Cov = Mat<N, N>;
 
-/// Kestirilen seyrüsefer durumu: SE₂(3) elemanı `(R, v, p)` + bias'lar.
+/// Estimated navigation state: SE₂(3) element `(R, v, p)` + biases.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Nav {
-    /// Yönelim (gövdeden NED'e). Dönme matrisi yerine kuaterniyon tutulur:
-    /// her adımda normalize etmek ortogonalliği korumanın en ucuz yolu.
+    /// Attitude (body to NED). A quaternion is kept instead of a rotation matrix:
+    /// normalizing at every step is the cheapest way to keep orthogonality.
     pub q: Quat,
-    /// Hız, NED, m/s.
+    /// Velocity, NED, m/s.
     pub v: Vec3,
-    /// Konum, yerel NED, m.
+    /// Position, local NED, m.
     pub p: Vec3,
-    /// Jiroskop bias'ı, rad/s.
+    /// Gyro bias, rad/s.
     pub bg: Vec3,
-    /// İvmeölçer bias'ı, m/s².
+    /// Accelerometer bias, m/s².
     pub ba: Vec3,
 }
 
 impl Nav {
-    /// Sıfır durum.
+    /// Zero state.
     pub const ZERO: Self = Self {
         q: Quat::IDENTITY,
         v: Vec3::ZERO,
@@ -51,7 +51,7 @@ impl Nav {
         ba: Vec3::ZERO,
     };
 
-    /// Tüm alanlar sonlu mu.
+    /// Whether all fields are finite.
     pub fn is_finite(&self) -> bool {
         self.q.is_finite()
             && self.v.is_finite()
@@ -60,7 +60,7 @@ impl Nav {
             && self.ba.is_finite()
     }
 
-    /// SE₂(3) kısmı.
+    /// The SE₂(3) part.
     pub fn group(&self) -> Se23 {
         Se23 {
             rot: self.q.to_mat3(),
@@ -69,10 +69,10 @@ impl Nav {
         }
     }
 
-    /// Düzeltme: `X⁺ = Exp(-δ)·X̂`, `b⁺ = b̂ - δ_b`.
+    /// Correction: `X⁺ = Exp(-δ)·X̂`, `b⁺ = b̂ - δ_b`.
     ///
-    /// `δ`, sağ-değişmez hata `η = X̂·X⁻¹ = Exp(ξ)`'nin kestirimidir; gerçek
-    /// durum `X = Exp(-ξ)·X̂` olduğundan düzeltme sola uygulanır.
+    /// `δ` is the estimate of the right-invariant error `η = X̂·X⁻¹ = Exp(ξ)`; since the true
+    /// state is `X = Exp(-ξ)·X̂`, the correction is applied on the left.
     pub fn correct(&mut self, dx: &[f32; N]) {
         let mut neg: Tangent = [0.0; 9];
         for (n, d) in neg.iter_mut().zip(dx.iter()) {
@@ -88,7 +88,7 @@ impl Nav {
     }
 }
 
-/// Bir IMU örneğiyle `dt` kadar öngörü (ortalama durum).
+/// Prediction by `dt` with one IMU sample (mean state).
 ///
 /// ```text
 /// R⁺ = R·Exp((ω̃ - b_g)·dt)
@@ -107,22 +107,22 @@ pub fn propagate(nav: &Nav, gyro: Vec3, accel: Vec3, g_ned: Vec3, dt: f32) -> Na
     }
 }
 
-/// Hata durumu geçiş matrisi `Φ ≈ I + A·dt` (öngörü öncesi durumda
-/// değerlendirilir).
+/// Error-state transition matrix `Φ ≈ I + A·dt` (evaluated at the state
+/// before prediction).
 ///
-/// Sağ-değişmez hata ve bias hatası `ζ = b̂ - b` için türetilen sürekli
-/// zaman hata dinamiği (modül dokümanında türetim):
+/// Continuous-time error dynamics derived for the right-invariant error and the bias
+/// error `ζ = b̂ - b` (derivation in the module docs):
 ///
 /// ```text
 /// ξ̇_R = -R̂ ζ_g
 /// ξ̇_v = g^ ξ_R - v̂^R̂ ζ_g - R̂ ζ_a
 /// ξ̇_p = ξ_v - p̂^R̂ ζ_g
-/// ζ̇   = 0 (+ rastgele yürüyüş)
+/// ζ̇   = 0 (+ random walk)
 /// ```
 ///
-/// Çekirdek blok (`ξ_R, ξ_v, ξ_p`) yalnızca `g`'ye bağlıdır, yörüngeye
-/// bağlı değildir: InEKF'in tutarlılık özelliği budur. `Φ_pR` için ikinci
-/// mertebe terim `½ g^ dt²` ucuz olduğu için eklenir.
+/// The core block (`ξ_R, ξ_v, ξ_p`) depends only on `g`, it does not depend on the
+/// trajectory: this is the InEKF's consistency property. The second-order
+/// term `½ g^ dt²` for `Φ_pR` is added because it is cheap.
 pub fn transition(nav: &Nav, g_ned: Vec3, dt: f32) -> Cov {
     let r = nav.q.to_mat3();
     let gx = Mat3::skew(g_ned);
@@ -137,11 +137,11 @@ pub fn transition(nav: &Nav, g_ned: Vec3, dt: f32) -> Cov {
     phi
 }
 
-/// Ayrık süreç gürültüsü `Q_d = G·Q_c·Gᵀ·dt`.
+/// Discrete process noise `Q_d = G·Q_c·Gᵀ·dt`.
 ///
-/// Gyro gürültüsü `n_g` hata durumuna `(R̂, v̂^R̂, p̂^R̂)` ile, ivme gürültüsü
-/// `n_a` hıza `R̂` ile girer; ikisi de izotropik olduğu için `R̂·σ²I·R̂ᵀ =
-/// σ²I` sadeleşmesi kullanılır.
+/// The gyro noise `n_g` enters the error state through `(R̂, v̂^R̂, p̂^R̂)` and the acceleration noise
+/// `n_a` enters the velocity through `R̂`; both are isotropic, so the `R̂·σ²I·R̂ᵀ =
+/// σ²I` simplification is used.
 pub fn process_noise(nav: &Nav, q_gyro: f32, q_accel: f32, q_bg: f32, q_ba: f32, dt: f32) -> Cov {
     let r = nav.q.to_mat3();
     let mut g = Mat::<9, 3>::ZERO;

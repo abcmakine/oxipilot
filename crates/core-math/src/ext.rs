@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `Vec3` ve `Quat` için `libm` gerektiren işlemler (uzantı trait'leri).
+//! Operations on `Vec3` and `Quat` that need `libm` (extension traits).
 //!
-//! Kuaterniyon kuralı: Hamilton çarpımı, `w, x, y, z` sırası, gövdeden
-//! dünyaya (NED) dönüşüm: `v_ned = q ⊗ v_body ⊗ q*`. Euler açıları
-//! havacılık sırasıdır: önce yaw (z), sonra pitch (y), sonra roll (x),
-//! yani `R = Rz(yaw)·Ry(pitch)·Rx(roll)`.
+//! Quaternion convention: Hamilton product, `w, x, y, z` order, body-to-
+//! world (NED) transform: `v_ned = q ⊗ v_body ⊗ q*`. Euler angles use
+//! the aviation order: first yaw (z), then pitch (y), then roll (x),
+//! that is `R = Rz(yaw)·Ry(pitch)·Rx(roll)`.
 
 use crate::mat::Mat3;
 use core_types::{Quat, Vec3};
 
-/// Bu eşiğin altındaki uzunluklar sıfır kabul edilir (normalizasyon nötr
-/// değer döner).
+/// Lengths below this threshold are treated as zero (normalization returns
+/// a neutral value).
 const TINY: f32 = 1e-12;
 
-/// `Vec3` uzantıları.
+/// `Vec3` extensions.
 pub trait Vec3Ext: Sized {
-    /// Öklid uzunluğu.
+    /// Euclidean length.
     fn norm(self) -> f32;
-    /// Birim vektör; sıfır veya sonlu olmayan vektör için `None`.
+    /// Unit vector; `None` for a zero or non-finite vector.
     fn try_normalize(self) -> Option<Self>;
-    /// Birim vektör; tanımsızsa sıfır vektörü (nötr değer).
+    /// Unit vector; the zero vector if undefined (neutral value).
     fn normalize_or_zero(self) -> Self;
 }
 
@@ -38,33 +38,33 @@ impl Vec3Ext for Vec3 {
     }
 }
 
-/// `Quat` uzantıları.
+/// `Quat` extensions.
 pub trait QuatExt: Sized {
-    /// Hamilton çarpımı `self ⊗ o` (önce `o`, sonra `self` dönmesi).
+    /// Hamilton product `self ⊗ o` (rotation `o` first, then `self`).
     #[must_use]
     fn compose(self, o: Self) -> Self;
-    /// Uzunluk.
+    /// Length.
     fn norm(self) -> f32;
-    /// Birim kuaterniyon; sıfır veya sonlu değilse birim (dönmesiz).
+    /// Unit quaternion; if zero or non-finite, the identity (no rotation).
     #[must_use]
     fn normalize(self) -> Self;
-    /// Gövdeden dünyaya döndürür: `q ⊗ v ⊗ q*`.
+    /// Rotates from body to world: `q ⊗ v ⊗ q*`.
     fn rotate(self, v: Vec3) -> Vec3;
-    /// Dünyadan gövdeye döndürür: `q* ⊗ v ⊗ q`.
+    /// Rotates from world to body: `q* ⊗ v ⊗ q`.
     fn rotate_inv(self, v: Vec3) -> Vec3;
-    /// Dönme vektöründen (eksen × açı) kuaterniyon: SO(3) üsteli.
+    /// Quaternion from a rotation vector (axis × angle): the SO(3) exponential.
     fn from_rotvec(phi: Vec3) -> Self;
-    /// Kuaterniyondan dönme vektörü: SO(3) logaritması, `|φ| ≤ π`.
+    /// Rotation vector from a quaternion: the SO(3) logarithm, `|φ| ≤ π`.
     fn to_rotvec(self) -> Vec3;
-    /// Dönme matrisi (gövdeden dünyaya).
+    /// Rotation matrix (body to world).
     fn to_mat3(self) -> Mat3;
-    /// Dönme matrisinden kuaterniyon (Shepperd yöntemi, her açıda kararlı).
+    /// Quaternion from a rotation matrix (Shepperd's method, stable at every angle).
     fn from_mat3(r: &Mat3) -> Self;
-    /// Euler açılarından (roll, pitch, yaw), radyan.
+    /// From Euler angles (roll, pitch, yaw), radians.
     fn from_euler(roll: f32, pitch: f32, yaw: f32) -> Self;
-    /// Euler açıları `(roll, pitch, yaw)`, radyan.
+    /// Euler angles `(roll, pitch, yaw)`, radians.
     fn to_euler(self) -> Vec3;
-    /// İki yönelim arasındaki en kısa dönme açısı, `[0, π]`.
+    /// Shortest rotation angle between two attitudes, `[0, π]`.
     fn angle_to(self, o: Self) -> f32;
 }
 
@@ -93,7 +93,7 @@ impl QuatExt for Quat {
     }
 
     fn rotate(self, v: Vec3) -> Vec3 {
-        // v' = v + 2w(u×v) + 2u×(u×v); kuaterniyon çarpımından daha ucuz.
+        // v' = v + 2w(u×v) + 2u×(u×v); cheaper than the quaternion product.
         let u = self.vector();
         let t = u.cross(v) * 2.0;
         v + t * self.w + u.cross(t)
@@ -106,7 +106,7 @@ impl QuatExt for Quat {
     fn from_rotvec(phi: Vec3) -> Self {
         let th2 = phi.norm_squared();
         let th = libm::sqrtf(th2);
-        // sin(θ/2)/θ: küçük açıda Taylor açılımı (0/0 yok).
+        // sin(θ/2)/θ: Taylor expansion at small angles (no 0/0).
         let (s, c) = if th < 1e-4 {
             (0.5 - th2 / 48.0, 1.0 - th2 / 8.0)
         } else {
@@ -117,7 +117,7 @@ impl QuatExt for Quat {
     }
 
     fn to_rotvec(self) -> Vec3 {
-        // Çift kaplama: q ve -q aynı dönme; w ≥ 0 seçilerek |φ| ≤ π tutulur.
+        // Double cover: q and -q are the same rotation; choosing w ≥ 0 keeps |φ| ≤ π.
         let q = if self.w < 0.0 {
             Self::new(-self.w, -self.x, -self.y, -self.z)
         } else {
@@ -149,7 +149,7 @@ impl QuatExt for Quat {
     fn from_mat3(r: &Mat3) -> Self {
         let m = &r.m;
         let tr = m[0][0] + m[1][1] + m[2][2];
-        // En büyük bileşen önce bulunur; böylece bölen asla küçük olmaz.
+        // The largest component is found first; so the divisor is never small.
         let q = if tr > m[0][0] && tr > m[1][1] && tr > m[2][2] {
             let s = 2.0 * libm::sqrtf((1.0 + tr).max(0.0));
             Self::new(
@@ -201,7 +201,7 @@ impl QuatExt for Quat {
     fn to_euler(self) -> Vec3 {
         let Self { w, x, y, z } = self;
         let roll = libm::atan2f(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y));
-        // asin argümanı yuvarlama ile ±1'i aşabilir; kırpılmazsa NaN olur.
+        // The asin argument can exceed ±1 through rounding; without clipping it becomes NaN.
         let sp = (2.0 * (w * y - z * x)).clamp(-1.0, 1.0);
         let pitch = libm::asinf(sp);
         let yaw = libm::atan2f(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z));
@@ -213,7 +213,7 @@ impl QuatExt for Quat {
     }
 }
 
-/// Açıyı `(-π, π]` aralığına sarar. Sonlu olmayan girdi `0` döner (nötr).
+/// Wraps an angle into the range `(-π, π]`. A non-finite input returns `0` (neutral).
 #[must_use]
 pub fn wrap_pi(a: f32) -> f32 {
     use core::f32::consts::PI;

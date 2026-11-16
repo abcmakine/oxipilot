@@ -1,31 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Parametre kimliği ve değeri.
+//! Parameter identifier and value.
 //!
-//! Parametreler `Inputs` içinde çekirdeğe girer ve loga yazılır (ADR-0006):
-//! replay sırasında "o uçuşta hangi kazanç değeri vardı" sorusu kesin
-//! cevaplanabilmelidir. Uçuş ortasında değişen bir parametre, log'da tam o anda
-//! görünür.
+//! Parameters enter the core in `Inputs` and are written to the log (ADR-0006):
+//! during replay the question "which gain value was in effect in that flight" must be
+//! answerable with certainty. A parameter that changes mid-flight shows up in the log at exactly
+//! that moment.
 
 use crate::time::Timestamp;
 
-/// Parametre kimliği: sabit uzunluklu ASCII ad.
+/// Parameter identifier: fixed-length ASCII name.
 ///
-/// MAVLink parametre protokolü 16 baytlık ad kullanır; aynı sınırı benimsemek
-/// QGroundControl uyumluluğunu bedava getirir. Ad `String` değildir çünkü
-/// çekirdekte tahsis yoktur.
+/// The MAVLink parameter protocol uses a 16-byte name; adopting the same limit
+/// brings QGroundControl compatibility for free. The name is not a `String` because
+/// there is no allocation in the core.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ParamId([u8; 16]);
 
 impl ParamId {
-    /// Bir bayt dizisinden kurar; 16 bayttan uzun ad kırpılır.
+    /// Builds from a byte array; a name longer than 16 bytes is truncated.
     #[must_use]
     pub const fn from_bytes(bytes: [u8; 16]) -> Self {
         Self(bytes)
     }
 
-    /// ASCII bir isimden kurar. 16 karakterden uzunsa kırpılır, kısaysa sıfırla
-    /// doldurulur.
+    /// Builds from an ASCII name. If longer than 16 characters it is truncated, if shorter it is
+    /// padded with zeros.
     #[must_use]
     pub fn from_name(name: &str) -> Self {
         let mut buf = [0u8; 16];
@@ -39,13 +39,13 @@ impl ParamId {
         Self(buf)
     }
 
-    /// Ham baytlar.
+    /// Raw bytes.
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; 16] {
         &self.0
     }
 
-    /// Sıfır dolgusu atılmış ad. Geçersiz UTF-8 durumunda `None`.
+    /// The name with zero padding stripped. `None` in the case of invalid UTF-8.
     #[must_use]
     pub fn as_str(&self) -> Option<&str> {
         let end = self.0.iter().position(|&b| b == 0).unwrap_or(16);
@@ -53,31 +53,31 @@ impl ParamId {
     }
 }
 
-/// Parametre değeri.
+/// Parameter value.
 ///
-/// Tip bilgisi değerin içinde taşınır; parametre tablosu her kimliğin beklenen
-/// tipini bilir ve uyuşmazlık bir olay üretir (sessiz dönüşüm yapılmaz — bir
-/// kazancın yanlışlıkla tamsayıya yuvarlanması uçuş davranışını değiştirir).
+/// Type information is carried inside the value; the parameter table knows the expected
+/// type of each identifier and a mismatch produces an event (no silent conversion: an
+/// accidental rounding of a gain to an integer changes flight behaviour).
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ParamValue {
     /// Boole.
     Bool(bool),
-    /// İşaretli tamsayı.
+    /// Signed integer.
     I32(i32),
-    /// Tek duyarlıklı kayan nokta. Çekirdekte `f64` kullanılmaz.
+    /// Single-precision floating point. `f64` is not used in the core.
     F32(f32),
 }
 
-/// Bir parametre değişikliği.
+/// A parameter change.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ParamUpdate {
-    /// Değişikliğin uygulandığı an.
+    /// The moment the change was applied.
     pub t: Timestamp,
-    /// Hangi parametre.
+    /// Which parameter.
     pub id: ParamId,
-    /// Yeni değer.
+    /// New value.
     pub value: ParamValue,
 }
 
@@ -86,24 +86,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn isimden_kurma_ve_okuma() {
+    fn build_from_name_and_read_back() {
         let id = ParamId::from_name("INS_GYRO_FILT");
         assert_eq!(id.as_str(), Some("INS_GYRO_FILT"));
     }
 
     #[test]
-    fn uzun_isim_kirpilir_panik_etmez() {
-        let id = ParamId::from_name("BU_ISIM_ON_ALTI_KARAKTERDEN_UZUN");
+    fn long_name_is_truncated_without_panic() {
+        let id = ParamId::from_name("THIS_NAME_IS_LONGER_THAN_16_CHARS");
         assert_eq!(id.as_str().map(str::len), Some(16));
     }
 
     #[test]
-    fn bos_isim() {
+    fn empty_name() {
         assert_eq!(ParamId::from_name("").as_str(), Some(""));
     }
 
     #[test]
-    fn ayni_isim_ayni_kimlik() {
+    fn same_name_same_id() {
         assert_eq!(
             ParamId::from_name("MOT_SPIN_MIN"),
             ParamId::from_name("MOT_SPIN_MIN")

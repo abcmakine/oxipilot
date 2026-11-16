@@ -1,30 +1,33 @@
-# ADR-0006: Girdi-tam log ve deterministik replay
+# ADR-0006: Input-complete log and deterministic replay
 
-**Durum:** Kabul edildi
-**Tarih:** 2026-09-10
+**Status:** Accepted
+**Date:** 2026-09-10
 
-## Bağlam
-Çoğu otopilot projesi yalnızca **çıktı** logluyor (kestirilen durum, motor
-komutları) ve bu nedenle replay yapamıyor. Replay yapılamadığında her gerçek
-uçuş tek kullanımlık bir veri noktası olarak kalıyor.
+## Context
+Most autopilot projects log only **outputs** (estimated state, motor
+commands), and so they cannot replay. When replay is impossible, every real
+flight stays a single-use data point.
 
-## Karar
-Log şeması çekirdeği yeniden koşturmaya yetecek kadar **girdi** içerir:
-Inputs'un tamamı loglanır. Ham sensör örnekleri, zaman damgaları, RC kanalları,
-gelen komutlar, parametre değişiklikleri ve RNG tohumu.
+## Decision
+The log schema holds enough **inputs** to re-run the core: the whole of
+Inputs is logged. That is raw sensor samples, timestamps, RC channels,
+incoming commands, parameter changes and the RNG seed.
 
-Determinizm kuralları:
+Determinism rules:
 
-- RNG daima tohumlu; tohum log'a yazılır.
-- HashMap yerine sıralı yapılar; iterasyon sırası davranışı etkilemesin.
-- Çekirdekte paralellik yok.
-- f32 aynı işlemler aynı sırada yapılırsa deterministiktir; ancak FMA
-  birleştirmesi ve optimizasyon seviyesi sonucu değiştirebilir. Bu nedenle
-  golden karşılaştırması **tolerans bantlı** yapılır, bit-bit eşitlik
-  beklenmez.
+- The RNG is always seeded; the seed is written to the log.
+- Ordered structures instead of HashMap; iteration order must not affect
+  behavior.
+- No parallelism in the core.
+- f32 is deterministic if the same operations are done in the same order, but
+  FMA fusion and the optimization level can change the result. For this
+  reason the golden comparison is made **with a tolerance band**; bit-for-bit
+  equality is not expected.
 
-## Sonuçlar
-- Her gerçek uçuş bir CI regresyon testine dönüşür.
-- Kestirimci değiştiğinde etkisi mevcut uçuş logları üzerinde ölçülebilir.
-- Kaza analizinde "o anda ne düşünüyordu" sorusu kesin cevaplanır.
-- Maliyet: log bant genişliği artar; Tier 0'da harici flash gerekebilir.
+## Consequences
+- Every real flight becomes a CI regression test.
+- When the estimator changes, its effect can be measured on existing flight
+  logs.
+- In accident analysis, the question "what was it thinking at that moment" is
+  answered exactly.
+- Cost: log bandwidth grows; Tier 0 may need external flash.

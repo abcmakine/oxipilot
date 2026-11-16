@@ -26,7 +26,7 @@ flash, plan Phase 2 foresees custom builds (Betaflight moved to per-board
 builds for the same reason).
 
 The reference board file `boards/geprc-f405-hd.toml` documents where its
-pin assignments came from.
+pin assignments came from. Adding a board step by step: [Add a board](../guides/add-board.md).
 
 ## IMU axes and `rotation`
 

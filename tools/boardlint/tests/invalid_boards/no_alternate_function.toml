@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Kasıtlı hata: PB8 pininde spi1_sck yok.
+# Intentional error: PB8 has no spi1_sck.
 [board]
 name = "Test"
 mcu = "stm32f405"

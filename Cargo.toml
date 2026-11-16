@@ -34,8 +34,8 @@ members = [
     "tools/msp-bench",
     "tools/fwstamp",
 ]
-# firmware ve platform-embassy ayrı hedefe (thumbv7em) derlenir; ana workspace
-# host testlerini kırmasın diye dışarıda tutulur, kendi workspace'lerini kurar.
+# firmware and platform-embassy build for a separate target (thumbv7em); they
+# are kept outside so they do not break the host tests, and set up their own workspaces.
 exclude = ["crates/firmware", "crates/platform-embassy"]
 
 [workspace.package]
@@ -43,7 +43,7 @@ version = "0.0.1"
 edition = "2024"
 rust-version = "1.94"
 repository = "https://github.com/abcmakine/oxipilot"
-authors = ["Oxipilot katkıcıları"]
+authors = ["Oxipilot contributors"]
 
 [workspace.dependencies]
 core-types = { path = "crates/core-types" }
@@ -84,7 +84,7 @@ unused_must_use = "deny"
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"
 mem_forget = "deny"
-# f32 disiplini: f64 kaçakları ayrıca CI'da (tools/sizecheck ve grep kapısı) taranır.
+# f32 discipline: f64 leaks are also scanned in CI (tools/sizecheck and the grep gate).
 cast_possible_truncation = "warn"
 
 [profile.release]
@@ -92,7 +92,7 @@ opt-level = "z"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
-debug = 2          # defmt/log çözümlemesi için sembol tut, binary'e girmez
+debug = 2          # keep symbols for defmt/log decoding; they do not go into the binary
 overflow-checks = true
 
 [profile.dev]

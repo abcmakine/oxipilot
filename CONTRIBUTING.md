@@ -1,86 +1,89 @@
-# Katkı rehberi
+# Contributing guide
 
-## Önce: CLA
+## First: the CLA
 
-Katkı gönderebilmek için Katkıcı Lisans Sözleşmesi (CLA) imzalanması gereklidir.
-Proje GPLv3 + ticari çift lisansla dağıtılır; bu ancak mali hakların tek elde
-toplanmasıyla mümkündür. CLA olmadan bir proje her katkıcıya fiilen veto hakkı
-vermiş olur.
+To submit a contribution you must sign a Contributor License Agreement (CLA).
+The project is distributed under GPLv3 plus a commercial dual licence; this is
+only possible if the economic rights are held in one hand. Without a CLA a
+project effectively gives every contributor a veto.
 
-**Durum: CLA metni henüz hazır değil.** Türkiye hukuku (FSEK) çerçevesinde
-gözetilecek noktalar:
+**Status: the CLA text is not ready yet.** Points to consider under Turkish law
+(FSEK):
 
-- Mali haklar yazılı sözleşmeyle devredilebilir ve devredilen haklar tek tek
-  sayılmalıdır (işleme, çoğaltma, yayma, temsil, umuma iletim).
-- Manevi haklar devredilemez; ancak kullanım yetkisi devredilebilir.
-- Bu nedenle "copyright assignment" yerine geniş kapsamlı, geri alınamaz, alt
-  lisans verilebilir, dünya çapında ve süresiz kullanım hakkı devri modeli
-  (Apache ICLA benzeri + yeniden lisanslama yetkisi) tercih edilir.
+- Economic rights can be assigned by a written contract, and the assigned
+  rights must be listed one by one (adaptation, reproduction, distribution,
+  representation, communication to the public).
+- Moral rights cannot be assigned; the authority to use them can be.
+- For this reason, instead of a "copyright assignment", a model of a broad,
+  irrevocable, sublicensable, worldwide and perpetual grant of rights of use
+  (similar to the Apache ICLA + the authority to relicense) is preferred.
 
-Metin bir fikri mülkiyet avukatı tarafından yazılacaktır; şablon
-kopyalanmayacaktır. CLA botu **ilk PR'dan itibaren** zorunlu olacaktır —
-sonradan geriye dönük toplamak pratikte imkânsızdır.
+The text will be written by an intellectual property lawyer; a template will
+not be copied. The CLA bot will be mandatory **from the first PR on**;
+collecting signatures retroactively later is practically impossible.
 
-## Temiz oda
+## Clean room
 
-[Temiz oda politikası](docs/temiz-oda-politikasi.md) okunmalı ve kabul
-edilmelidir. Başka otopilot projelerinden kod kopyalanamaz.
+The [clean-room policy](docs/temiz-oda-politikasi.md) must be read and
+accepted. Code cannot be copied from other autopilot projects.
 
-## Katkı türleri ve kabul kriterleri
+## Kinds of contribution and acceptance criteria
 
-### Yeni kart tanımı — hedef: saatler, kod yok
+### New board definition: target is hours, no code
 
-PR **yalnızca** `boards/` altında bir TOML dosyası ve "bu kartta test edildi"
-beyanı içerir. `boardlint` geçmelidir. Kod değişikliği gerektiren bir kart, ya
-yeni sensör ya yeni MCU demektir; ayrı iş kalemine ayrılır. Bu kural katı
-tutulur, en çok buradan kaçak olur.
+The PR contains **only** a TOML file under `boards/` and a statement that it
+"was tested on this board". `boardlint` must pass. A board that needs a code
+change means either a new sensor or a new MCU; it is split off as a separate
+work item. This rule is kept strict; it leaks most often here.
 
-### Yeni sensör sürücüsü — hedef: 1-3 gün
+### New sensor driver: target is 1-3 days
 
-Dördü birden gerekir, biri eksikse merge edilmez:
+All four are required; without one of them it is not merged:
 
-1. Sürücü modülü (HAL trait'leri üzerinde jenerik).
-2. Bus işlem izi testi (`tests/traces/` altında).
-3. Sensör davranış modeli (`sim/sensors/`): gürültü, bias, ölçek, gecikme,
+1. The driver module (generic over the HAL traits).
+2. A bus transaction trace test (under `tests/traces/`).
+3. A sensor behaviour model (`sim/sensors/`): noise, bias, scale, delay,
    dropout.
-4. `crates/drivers/manifest.toml` satırı + en az bir kart tanımında kullanım.
+4. A `crates/drivers/manifest.toml` line + use in at least one board definition.
 
-### Yeni MCU ailesi — hedef: 2-4 hafta
+### New MCU family: target is 2-4 weeks
 
-Platform crate'i + `mcu/<isim>.toml` yetenek tablosu + `hal-conformance` test
-paketini tanımlı eşiklerle geçmek. Geçmeyen port `experimental` etiketiyle merge
-edilebilir ama kart tanımları ona bağlanamaz.
+A platform crate + an `mcu/<name>.toml` capability table + passing the
+`hal-conformance` test suite at the defined thresholds. A port that does not
+pass can be merged with the `experimental` label, but board definitions cannot
+be bound to it.
 
-### Yeni senaryo
+### New scenario
 
-`scenarios/` altına bir TOML dosyası. Rust bilmek gerekmez.
+A TOML file under `scenarios/`. No Rust knowledge is needed.
 
-## Destek seviyeleri
+## Support levels
 
-Her kart, sürücü ve port dosyası `support` ve `maintainer` alanı taşır:
+Every board, driver and port file carries a `support` and a `maintainer` field:
 
-| Seviye | Şart | Söz |
+| Level | Condition | Promise |
 |---|---|---|
-| `core` | Ekip test ediyor, HIL tezgâhında var | Regresyon garantisi, sürümü bloklar |
-| `community` | Uygunluk/iz testleri geçiyor, bakımcısı var | CI'da derlenir, kırılırsa bakımcıya bildirilir |
-| `experimental` | Derleniyor, test eksik | Uyarıyla dağıtılır, sürümü bloklamaz |
-| `deprecated` | 12 ay bakımsız | Bir sürüm uyarı, sonra çıkarılır |
+| `core` | The team tests it, it is on the HIL bench | Regression guarantee, blocks the release |
+| `community` | Conformance/trace tests pass, it has a maintainer | Built in CI, the maintainer is notified if it breaks |
+| `experimental` | Builds, tests are missing | Shipped with a warning, does not block the release |
+| `deprecated` | 12 months unmaintained | One release with a warning, then removed |
 
-Bu olmadan üç yıl sonra kimsenin sahiplenmediği onlarca kart tanımıyla
-kalınır — ArduPilot'un bugün yaşadığı sorunun kaynağı tam olarak budur.
+Without this, three years from now we would be left with dozens of board
+definitions nobody owns; this is exactly the source of the problem ArduPilot
+has today.
 
-## PR kapıları
+## PR gates
 
-Aşağıdakiler kırmızıysa PR merge edilmez: `cargo test`, bağımlılık grafiği
-(çekirdek → HAL bağımlılığı yok), F405 boyut bütçesi, no-alloc doğrulaması,
-`boardlint`, regresyon senaryoları, golden log replay, SPDX ve lisans taraması.
+A PR is not merged if any of the following is red: `cargo test`, the dependency
+graph (no core → HAL dependency), the F405 size budget, the no-alloc check,
+`boardlint`, the regression scenarios, golden log replay, the SPDX and licence scan.
 
-## Kod stili
+## Code style
 
 ```
 cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 ```
 
-Çekirdek kodda `f64` kullanılmaz (F405 FPU tek duyarlıklıdır). Çekirdekte
-`now()`, `static mut` ve dinamik tahsis yasaktır (ADR-0003).
+`f64` is not used in core code (the F405 FPU is single precision). In the core,
+`now()`, `static mut` and dynamic allocation are forbidden (ADR-0003).

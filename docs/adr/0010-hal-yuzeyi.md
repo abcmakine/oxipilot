@@ -1,51 +1,57 @@
-# ADR-0010: HAL yüzeyi — standart trait'ler yeniden kullanılır, zaman `u64` µs
+# ADR-0010: HAL surface — standard traits are reused, time is `u64` µs
 
-**Durum:** Kabul edildi
-**Tarih:** 2026-09-25
+**Status:** Accepted
+**Date:** 2026-09-25
 
-## Bağlam
-Yeni MCU portlama maliyeti HAL yüzeyinin genişliğiyle doğru orantılıdır; plan
-hedefi en fazla 8 trait / ~40 fonksiyondur (plan §5.2). Rust gömülü
-ekosisteminde bu yüzeyin büyük kısmı `embedded-hal` 1.0 ve `embedded-io` ile
-standartlaşmıştır ve STM32 HAL'leri bu trait'leri zaten uygular.
+## Context
+The cost of porting a new MCU is directly proportional to the width of the
+HAL surface; the plan's target is at most 8 traits / ~40 functions (plan
+§5.2). In the Rust embedded ecosystem, most of this surface is standardized
+by `embedded-hal` 1.0 and `embedded-io`, and the STM32 HALs already
+implement these traits.
 
-İkinci kısıt lisans yönüdür: `oxi-hal` Apache-2.0'dır (ADR-0004), çekirdek
-tipleri (`core-types`) GPL'dir. Apache katmanın GPL crate'e bağımlı olması,
-arayüz katmanını fiilen copyleft'e bağlar.
+The second constraint is license direction: `oxi-hal` is Apache-2.0
+(ADR-0004), while the core types (`core-types`) are GPL. If the Apache layer
+depended on a GPL crate, the interface layer would in effect be bound to
+copyleft.
 
-## Karar
-1. **Standart karşılığı olan yerde `embedded-hal` 1.0 / `embedded-io` 0.6
-   trait'leri olduğu gibi yeniden dışa aktarılır:** GPIO, SPI (`SpiDevice`),
-   I2C, seri veri yolu. Kendi eşdeğerleri yazılmaz.
-2. **Yalnızca standart karşılığı olmayan yüzey bu crate'te tanımlanır:**
-   `Clock`, `SerialConfig`, `PwmOut` (DShot dahil), `Storage` (bölgeli, NOR
-   semantiği), `Rng`, `UniqueId`.
-3. **`oxi-hal` GPL crate'e bağımlı olamaz.** Zaman `core-types::Timestamp`
-   yerine `u64` mikrosaniye olarak verilir; `Timestamp`'e dönüşüm platform
-   katmanında yapılır.
-4. Planın "SpiBus" adı `embedded-hal`'in `SpiDevice`'ına karşılık gelir (CS
-   yönetimi dahil). `embedded-hal::SpiBus` (CS'siz ham bus) yalnızca paylaşımlı
-   bus'ı yöneten platform katmanında kullanılır.
-5. ADC ve CAN opsiyonel özelliklerdir (`adc`, `can`). USB Faz 2'ye bırakıldı.
-   `embedded-can` değerlendirildi ama `nb` tabanlı API'si DroneCAN yığınlarıyla
-   örtüşmüyor; CAN yüzeyi DroneCAN yığını seçilince yeniden ele alınacak.
+## Decision
+1. **Where a standard equivalent exists, the `embedded-hal` 1.0 /
+   `embedded-io` 0.6 traits are re-exported as they are:** GPIO, SPI
+   (`SpiDevice`), I2C, serial byte stream. We do not write our own
+   equivalents.
+2. **Only the surface with no standard equivalent is defined in this
+   crate:** `Clock`, `SerialConfig`, `PwmOut` (including DShot), `Storage`
+   (regioned, NOR semantics), `Rng`, `UniqueId`.
+3. **`oxi-hal` cannot depend on a GPL crate.** Time is given as `u64`
+   microseconds instead of `core-types::Timestamp`; the conversion to
+   `Timestamp` is done in the platform layer.
+4. The plan's "SpiBus" name corresponds to `embedded-hal`'s `SpiDevice`
+   (including CS management). `embedded-hal::SpiBus` (the raw bus without CS)
+   is used only in the platform layer that manages the shared bus.
+5. ADC and CAN are optional features (`adc`, `can`). USB is left to Phase 2.
+   `embedded-can` was evaluated, but its `nb`-based API does not match
+   DroneCAN stacks; the CAN surface will be revisited when a DroneCAN stack
+   is chosen.
 
-## Sonuçlar
-- Zorunlu yüzey ~25 fonksiyon (varsayılanlarla ~36); hedefin altında.
-- Hazır bir STM32 HAL'i GPIO/SPI/I2C/UART'ı bedavaya sağlar; port işi saat,
-  motor çıkışı, depolama ve kimliğe iner.
-- **Güvenlik kuralı trait sözleşmesinde:** DShot 1..=47 ESC komutlarıdır
-  (dönüş yönü dahil) ve `PwmOut::write_raw` bunları reddetmek zorundadır;
-  geçersiz değer içeren yazma hiçbir kanalı değiştirmez. Ortak doğrulama
-  `pwm::validate_raw` ile tek yerdedir.
-- **Maliyet:** iki dış bağımlılık (`embedded-hal`, `embedded-io`; ikisi de
-  MIT/Apache-2.0). `embedded-io` 1.0 öncesidir; `Cargo.lock` ile pinlidir,
-  yükseltme planlı iş kalemidir.
-- CI (A10) şu yönü zorlar: `core-*` → `oxi-hal` bağımlılığı yok;
-  `oxi-hal` → GPL bağımlılığı yok.
+## Consequences
+- The mandatory surface is ~25 functions (~36 with defaults); below the
+  target.
+- A ready-made STM32 HAL provides GPIO/SPI/I2C/UART for free; the port work
+  comes down to the clock, motor output, storage and identity.
+- **Safety rule in the trait contract:** DShot 1..=47 are ESC commands
+  (including rotation direction) and `PwmOut::write_raw` must reject them; a
+  write that contains an invalid value changes no channel. The shared
+  validation lives in one place, `pwm::validate_raw`.
+- **Cost:** two external dependencies (`embedded-hal`, `embedded-io`; both
+  MIT/Apache-2.0). `embedded-io` is pre-1.0; it is pinned with `Cargo.lock`,
+  and upgrading is a planned work item.
+- CI (A10) enforces this direction: no `core-*` → `oxi-hal` dependency; no
+  `oxi-hal` → GPL dependency.
 
-## Alternatifler ve neden elendiler
-- **Tüm yüzeyi kendimiz tanımlamak:** tam kontrol sağlar ama her port hazır
-  HAL'i sarmalamak için adaptör yazmak zorunda kalır; port maliyetini artırır.
-- **`embassy-*` trait'lerini doğrudan kullanmak:** HAL'i tek bir runtime'a
-  bağlar; ADR-0003'ün çekirdek/platform ayrımına ve RTIC yedek planına aykırı.
+## Alternatives and why they were rejected
+- **Defining the whole surface ourselves:** gives full control, but every
+  port would have to write adapters to wrap a ready-made HAL; this raises the
+  port cost.
+- **Using `embassy-*` traits directly:** binds the HAL to a single runtime;
+  contradicts ADR-0003's core/platform separation and the RTIC fallback plan.

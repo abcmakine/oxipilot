@@ -1,36 +1,38 @@
-# ADR-0001: Uygulama dili Rust
+# ADR-0001: Implementation language is Rust
 
-**Durum:** Kabul edildi
-**Tarih:** 2026-09-10
+**Status:** Accepted
+**Date:** 2026-09-10
 
-## Bağlam
-Otopilot yazılımı hem F405 sınıfı (1 MB flash / 192 KB RAM) donanımda çalışmak
-hem de ileride DO-178C DAL C hedefleyen bir sertifikasyon yoluna girmek
-zorunda. C/C++ bu alanda hâkim dil; ancak bellek güvenliği hataları uçuş
-kontrol yazılımında doğrudan can-mal riski.
+## Context
+The autopilot software must run on F405-class hardware (1 MB flash / 192 KB
+RAM). It must also be able to enter a certification path that targets
+DO-178C DAL C later. C/C++ is the dominant language in this field, but memory
+safety bugs in flight control software are a direct risk to life and property.
 
-2023'te "Rust ile sertifikasyon" bir risk kalemiydi. 2026'da durum değişti:
-Ferrocene TÜV SÜD tarafından nitelendirilmiş ilk Rust derleyici zinciri olarak
-ISO 26262 ASIL D, IEC 61508 SIL 3, IEC 62304 Class C kapsamına sahip ve
-DO-178C DAL C müşteri sertifikasyon çalışmalarını destekliyor. Bare metal
-Armv7E-M hedefi destekleniyor, yani STM32F4/F7/H7 doğrudan kapsamda.
+In 2023, "certification with Rust" was a risk item. In 2026 the situation has
+changed: Ferrocene, the first Rust toolchain qualified by TÜV SÜD, covers
+ISO 26262 ASIL D, IEC 61508 SIL 3 and IEC 62304 Class C, and supports
+customer certification work for DO-178C DAL C. The bare-metal Armv7E-M
+target is supported, so STM32F4/F7/H7 are directly in scope.
 
-## Karar
-Tüm çekirdek, sürücü ve platform kodu Rust ile yazılır. Unsafe kullanımı
-platform katmanına sınırlanır ve her bloğu gerekçelendirilir
-(clippy::undocumented_unsafe_blocks uyarı olarak açıktır).
+## Decision
+All core, driver and platform code is written in Rust. Use of unsafe is
+limited to the platform layer, and every block must be justified
+(clippy::undocumented_unsafe_blocks is enabled as a warning).
 
-## Sonuçlar
-- Bellek güvenliği sınıfı hatalar derleme zamanında elenir.
-- svd2rust ile yeni MCU portu ucuzlar: SVD'den PAC otomatik üretilir.
-- embedded-hal standart trait yüzeyi hazır ekosistem sağlar.
-- Maliyet: gömülü Rust geliştirici havuzu C'ye göre dar. Karşı önlem:
-  akademik iş birliği, iyi doküman, küçük "good first issue" havuzu.
-- Dil, projenin tek bilinçli kilitlenme noktasıdır. RTOS kilitlenmesi
-  ayrıca reddedilmiştir (bkz. ADR-0003).
+## Consequences
+- Memory safety bugs are eliminated at compile time.
+- svd2rust makes a new MCU port cheap: the PAC is generated automatically
+  from the SVD.
+- The embedded-hal standard trait surface gives a ready-made ecosystem.
+- Cost: the pool of embedded Rust developers is narrower than for C.
+  Countermeasure: academic collaboration, good documentation, a small pool
+  of "good first issue" tasks.
+- The language is the project's only deliberate lock-in point. Lock-in to an
+  RTOS has been rejected separately (see ADR-0003).
 
-## Alternatifler ve neden elendiler
-- C/C++: ekosistem geniş ama bellek güvenliği yok; ArduPilot ve PX4'ün
-  teknik borcu büyük ölçüde buradan besleniyor.
-- Ada/SPARK: sertifikasyon açısından güçlü, ancak sürücü ekosistemi ve
-  katkıcı havuzu bu proje için fazla dar.
+## Alternatives and why they were rejected
+- C/C++: the ecosystem is broad, but there is no memory safety. The technical
+  debt of ArduPilot and PX4 largely comes from here.
+- Ada/SPARK: strong for certification, but its driver ecosystem and
+  contributor pool are too narrow for this project.

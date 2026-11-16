@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Kasıtlı hata: PA16 diye pin yok.
+# Intentional error: there is no pin called PA16.
 [board]
 name = "Test"
 mcu = "stm32f405"

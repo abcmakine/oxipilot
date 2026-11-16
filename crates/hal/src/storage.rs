@@ -1,62 +1,65 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Kalıcı depolama: parametre alanı ve uçuş logu alanı.
+//! Persistent storage: the parameter area and the flight log area.
 //!
-//! Arka uç dahili flash, harici QSPI/SPI NOR veya SD olabilir; trait NOR flash
-//! semantiğini esas alır çünkü en kısıtlayıcı olan odur: yazmadan önce silme
-//! gerekir ve silme blok hizalıdır. SD kart gibi daha serbest bir arka uç bu
-//! sözleşmeyi kolayca sağlar; tersi doğru değildir.
+//! The back end can be internal flash, external QSPI/SPI NOR or SD; the trait
+//! is based on NOR flash semantics because that is the most restrictive: it
+//! must be erased before writing and erasing is block aligned. A freer back
+//! end such as an SD card easily provides this contract; the reverse is not
+//! true.
 
 use crate::error::{Error, ErrorKind};
 
-/// Depolama bölgesi.
+/// A storage region.
 ///
-/// İki bölge fiziksel olarak ayrı tutulur: log bölgesinin dolması veya bozulması
-/// parametreleri **asla** etkilememelidir. Bir kaza sonrası log kurtarmaya
-/// çalışırken kalibrasyonun kaybolması kabul edilemez.
+/// The two regions are kept physically separate: the log region filling up or
+/// getting corrupted must **never** affect the parameters. Losing the
+/// calibration while trying to recover the log after a crash is not
+/// acceptable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Region {
-    /// Parametre tablosu ve kalibrasyon. Küçük, seyrek yazılır.
+    /// The parameter table and calibration. Small, rarely written.
     Params,
-    /// Girdi-tam uçuş logu (ADR-0006). Büyük, sürekli yazılır.
+    /// The input-complete flight log (ADR-0006). Large, written continuously.
     Log,
 }
 
-/// Kalıcı depolama.
+/// Persistent storage.
 ///
-/// # Sözleşme
+/// # Contract
 ///
-/// - Tüm ofsetler bölge başına görelidir (`0..capacity(region)`).
-/// - `write` yalnızca silinmiş alana yapılır. Silinmemiş alana yazma
-///   `InvalidState` döndürebilir; sonucun tanımsız olmasına izin verilmez.
-/// - `erase` ofset ve uzunluğu `erase_size` katı olmalıdır; aksi hâlde
-///   `Misaligned`. Kısmi blok silme yapılmaz.
-/// - Flash yazma/silme kesmeleri kilitleyebilir. Bu süre uygunluk testiyle
-///   ölçülür ve bu işlemler **asla** kontrol döngüsünden çağrılmaz.
+/// - All offsets are relative to the region (`0..capacity(region)`).
+/// - `write` is only done to an erased area. Writing to an unerased area may
+///   return `InvalidState`; the result is not allowed to be undefined.
+/// - The offset and length of `erase` must be multiples of `erase_size`;
+///   otherwise `Misaligned`. Partial block erase is not done.
+/// - Flash write/erase can lock out interrupts. This time is measured by the
+///   conformance test, and these operations are **never** called from the
+///   control loop.
 pub trait Storage {
-    /// Hata tipi.
+    /// Error type.
     type Error: Error;
 
-    /// Bölgenin bayt cinsinden kapasitesi.
+    /// Capacity of the region in bytes.
     fn capacity(&self, region: Region) -> u32;
 
-    /// Bölgenin silme bloğu boyutu, bayt.
+    /// Erase block size of the region, in bytes.
     fn erase_size(&self, region: Region) -> u32;
 
-    /// Okur.
+    /// Reads.
     fn read(&mut self, region: Region, offset: u32, buf: &mut [u8]) -> Result<(), Self::Error>;
 
-    /// Silinmiş alana yazar.
+    /// Writes to an erased area.
     fn write(&mut self, region: Region, offset: u32, data: &[u8]) -> Result<(), Self::Error>;
 
-    /// Blok hizalı alanı siler.
+    /// Erases a block-aligned area.
     fn erase(&mut self, region: Region, offset: u32, len: u32) -> Result<(), Self::Error>;
 }
 
-/// `[offset, offset + len)` aralığının kapasite içinde olduğunu doğrular.
+/// Checks that the range `[offset, offset + len)` is within the capacity.
 ///
 /// # Errors
 ///
-/// Aralık kapasiteyi aşarsa veya toplama taşarsa [`ErrorKind::OutOfBounds`].
+/// [`ErrorKind::OutOfBounds`] if the range exceeds the capacity or the addition overflows.
 pub fn check_range(capacity: u32, offset: u32, len: usize) -> Result<(), ErrorKind> {
     let len = u32::try_from(len).map_err(|_| ErrorKind::OutOfBounds)?;
     match offset.checked_add(len) {
@@ -65,11 +68,11 @@ pub fn check_range(capacity: u32, offset: u32, len: usize) -> Result<(), ErrorKi
     }
 }
 
-/// Silme isteğini doğrular: aralık kapasite içinde ve blok hizalı olmalı.
+/// Checks an erase request: the range must be within capacity and block aligned.
 ///
 /// # Errors
 ///
-/// Kapasite dışı: `OutOfBounds`. Hizasız veya `erase_size == 0`: `Misaligned`.
+/// Outside the capacity: `OutOfBounds`. Misaligned or `erase_size == 0`: `Misaligned`.
 pub fn check_erase(capacity: u32, erase_size: u32, offset: u32, len: u32) -> Result<(), ErrorKind> {
     check_range(capacity, offset, len as usize)?;
     if erase_size == 0 || !offset.is_multiple_of(erase_size) || !len.is_multiple_of(erase_size) {
@@ -84,14 +87,14 @@ mod tests {
     use crate::mock::MemStorage;
 
     #[test]
-    fn aralik_kontrolu_tasmayi_yakalar() {
+    fn range_check_catches_overflow() {
         assert_eq!(check_range(100, 90, 10), Ok(()));
         assert_eq!(check_range(100, 90, 11), Err(ErrorKind::OutOfBounds));
         assert_eq!(check_range(100, u32::MAX, 2), Err(ErrorKind::OutOfBounds));
     }
 
     #[test]
-    fn silme_hizalamasi() {
+    fn erase_alignment() {
         assert_eq!(check_erase(4096, 1024, 1024, 2048), Ok(()));
         assert_eq!(
             check_erase(4096, 1024, 100, 1024),
@@ -106,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn silinmemis_alana_yazma_reddedilir() {
+    fn writing_to_an_unerased_area_is_rejected() {
         let mut s = MemStorage::<256, 1024>::new(64);
         s.write(Region::Params, 0, &[1, 2, 3]).unwrap();
         assert_eq!(
@@ -121,10 +124,10 @@ mod tests {
     }
 
     #[test]
-    fn log_bolgesi_parametreleri_etkilemez() {
+    fn log_region_does_not_affect_the_parameters() {
         let mut s = MemStorage::<256, 1024>::new(64);
         s.write(Region::Params, 0, &[0xAB; 16]).unwrap();
-        // Log bölgesini doldur ve tamamen sil.
+        // Fill the log region and erase it completely.
         s.write(Region::Log, 0, &[0x11; 1024]).unwrap();
         s.erase(Region::Log, 0, 1024).unwrap();
         let mut b = [0u8; 16];
@@ -133,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn bolge_disi_okuma_panik_etmez() {
+    fn read_outside_the_region_does_not_panic() {
         let mut s = MemStorage::<256, 1024>::new(64);
         let mut b = [0u8; 8];
         assert_eq!(

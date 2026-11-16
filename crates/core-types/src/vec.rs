@@ -1,62 +1,62 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Üç boyutlu vektör ve kuaterniyon **veri** tipleri.
+//! Three-dimensional vector and quaternion **data** types.
 //!
-//! Bu modül bilinçli olarak yalnızca `core` ile ifade edilebilen işlemleri
-//! içerir: toplama, çıkarma, ölçekleme, iç ve dış çarpım, karesel norm.
+//! This module deliberately contains only operations that can be expressed with `core`:
+//! addition, subtraction, scaling, dot and cross product, squared norm.
 //!
-//! `sqrt`, `sin`, `atan2` gibi aşkın fonksiyonlar `no_std` ortamında `libm`
-//! gerektirir; bu nedenle `norm()`, `normalize()` ve tüm Lie grubu işlemleri
-//! `core-math` crate'inde uzantı trait'i olarak yaşar. Böylece `core-types`
-//! sıfır bağımlılık kalır ve birim testleri hiçbir matematik kütüphanesi
-//! olmadan koşar.
+//! Transcendental functions such as `sqrt`, `sin`, `atan2` need `libm` in a `no_std`
+//! environment; therefore `norm()`, `normalize()` and all Lie group operations
+//! live in the `core-math` crate as extension traits. This way `core-types`
+//! stays zero-dependency and its unit tests run with no
+//! math library.
 
 use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 
-/// Üç bileşenli vektör. Birim, kullanıldığı alanın adında belirtilir
+/// Three-component vector. The unit is given in the name of the field it is used in
 /// (`gyro_rps`, `accel_mps2`, `pos_ned_m`).
 ///
-/// Koordinat çerçevesi de alan adında taşınır: `_ned` (North-East-Down, dünya)
-/// veya `_body` (araç gövdesi: x ileri, y sağ, z aşağı). Çerçeve dönüşümü
-/// yalnızca `core-math` içinde yapılır.
+/// The coordinate frame is also carried in the field name: `_ned` (North-East-Down, world)
+/// or `_body` (vehicle body: x forward, y right, z down). Frame conversion
+/// is done only inside `core-math`.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(C)]
 pub struct Vec3 {
-    /// Birinci bileşen.
+    /// First component.
     pub x: f32,
-    /// İkinci bileşen.
+    /// Second component.
     pub y: f32,
-    /// Üçüncü bileşen.
+    /// Third component.
     pub z: f32,
 }
 
 impl Vec3 {
-    /// Sıfır vektörü.
+    /// Zero vector.
     pub const ZERO: Self = Self {
         x: 0.0,
         y: 0.0,
         z: 0.0,
     };
 
-    /// Yeni vektör.
+    /// New vector.
     #[must_use]
     pub const fn new(x: f32, y: f32, z: f32) -> Self {
         Self { x, y, z }
     }
 
-    /// Tüm bileşenleri aynı değer.
+    /// All components the same value.
     #[must_use]
     pub const fn splat(v: f32) -> Self {
         Self { x: v, y: v, z: v }
     }
 
-    /// İç çarpım.
+    /// Dot product.
     #[must_use]
     pub fn dot(self, o: Self) -> f32 {
         self.x * o.x + self.y * o.y + self.z * o.z
     }
 
-    /// Dış çarpım.
+    /// Cross product.
     #[must_use]
     pub fn cross(self, o: Self) -> Self {
         Self {
@@ -66,14 +66,14 @@ impl Vec3 {
         }
     }
 
-    /// Karesel uzunluk. `sqrt` gerektirmediği için burada bulunur; `norm()`
-    /// `core-math` içindedir.
+    /// Squared length. It is here because it does not need `sqrt`; `norm()`
+    /// is in `core-math`.
     #[must_use]
     pub fn norm_squared(self) -> f32 {
         self.dot(self)
     }
 
-    /// Bileşen bazında mutlak değer.
+    /// Component-wise absolute value.
     #[must_use]
     pub fn abs(self) -> Self {
         Self {
@@ -83,8 +83,8 @@ impl Vec3 {
         }
     }
 
-    /// En büyük bileşenin mutlak değeri (sonsuz norm). Doyum tespitinde
-    /// `sqrt`'siz bir büyüklük ölçüsü olarak kullanılır.
+    /// Absolute value of the largest component (infinity norm). Used in saturation detection
+    /// as a magnitude measure without `sqrt`.
     #[must_use]
     pub fn max_abs(self) -> f32 {
         let a = self.abs();
@@ -92,7 +92,7 @@ impl Vec3 {
         if m > a.z { m } else { a.z }
     }
 
-    /// Bileşenleri `[-limit, limit]` aralığına kırpar.
+    /// Clips the components to the `[-limit, limit]` range.
     #[must_use]
     pub fn clamp_symmetric(self, limit: f32) -> Self {
         let c = |v: f32| {
@@ -111,24 +111,24 @@ impl Vec3 {
         }
     }
 
-    /// Tüm bileşenler sonlu mu (NaN ve sonsuz değil).
+    /// Whether all components are finite (not NaN or infinite).
     ///
-    /// Sensör sürücüleri ve kestirimci arasındaki sözleşmenin bir parçasıdır:
-    /// geçersiz örnek kestirime **girmez**, olay olarak raporlanır.
+    /// Part of the contract between sensor drivers and the estimator:
+    /// an invalid sample does **not** enter the estimator, it is reported as an event.
     ///
-    /// `is_finite` `core` içinde tanımlıdır; `libm` gerektirmez.
+    /// `is_finite` is defined in `core`; it does not need `libm`.
     #[must_use]
     pub fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
     }
 
-    /// Dizi gösterimi (matris arayüzleri ve log serileştirmesi için).
+    /// Array representation (for matrix interfaces and log serialization).
     #[must_use]
     pub const fn to_array(self) -> [f32; 3] {
         [self.x, self.y, self.z]
     }
 
-    /// Diziden kurar.
+    /// Builds from an array.
     #[must_use]
     pub const fn from_array(a: [f32; 3]) -> Self {
         Self {
@@ -176,9 +176,9 @@ impl Mul<Vec3> for f32 {
 
 impl Div<f32> for Vec3 {
     type Output = Self;
-    /// Sıfıra bölme çekirdekte panik değil `NaN` üretmemesi için engellenir:
-    /// `s == 0.0` ise sıfır vektörü döner ve çağıran taraf bunu doyum olarak
-    /// görür.
+    /// Division by zero is guarded so that the core produces neither a panic nor `NaN`:
+    /// if `s == 0.0` the zero vector is returned and the caller
+    /// sees this as saturation.
     fn div(self, s: f32) -> Self {
         if s == 0.0 {
             return Self::ZERO;
@@ -199,26 +199,26 @@ impl SubAssign for Vec3 {
     }
 }
 
-/// Birim kuaterniyon ile temsil edilen yönelim (gövdeden dünyaya dönüşüm).
+/// Attitude represented by a unit quaternion (body-to-world transform).
 ///
-/// Sıralama `w, x, y, z`. Yalnızca veri tutar; çarpım, normalizasyon, log/exp
-/// eşlemeleri ve dönme matrisine dönüşüm `core-math` içindedir.
+/// Order is `w, x, y, z`. It holds data only; the product, normalization, log/exp
+/// maps and conversion to a rotation matrix are in `core-math`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(C)]
 pub struct Quat {
-    /// Skaler bileşen.
+    /// Scalar component.
     pub w: f32,
-    /// Birinci vektör bileşeni.
+    /// First vector component.
     pub x: f32,
-    /// İkinci vektör bileşeni.
+    /// Second vector component.
     pub y: f32,
-    /// Üçüncü vektör bileşeni.
+    /// Third vector component.
     pub z: f32,
 }
 
 impl Quat {
-    /// Birim (dönmesiz) kuaterniyon.
+    /// Unit (no-rotation) quaternion.
     pub const IDENTITY: Self = Self {
         w: 1.0,
         x: 0.0,
@@ -226,14 +226,14 @@ impl Quat {
         z: 0.0,
     };
 
-    /// Bileşenlerden kurar. Normalize edildiği **varsayılmaz**; normalizasyon
-    /// `core-math` sorumluluğundadır.
+    /// Builds from components. It is **not assumed** to be normalized; normalization
+    /// is `core-math`'s responsibility.
     #[must_use]
     pub const fn new(w: f32, x: f32, y: f32, z: f32) -> Self {
         Self { w, x, y, z }
     }
 
-    /// Eşlenik (birim kuaterniyon için ters dönme).
+    /// Conjugate (inverse rotation for a unit quaternion).
     #[must_use]
     pub const fn conjugate(self) -> Self {
         Self {
@@ -244,25 +244,25 @@ impl Quat {
         }
     }
 
-    /// Vektör kısmı.
+    /// Vector part.
     #[must_use]
     pub const fn vector(self) -> Vec3 {
         Vec3::new(self.x, self.y, self.z)
     }
 
-    /// Karesel norm (`sqrt`'siz sağlık kontrolü için).
+    /// Squared norm (for a health check without `sqrt`).
     #[must_use]
     pub fn norm_squared(self) -> f32 {
         self.w * self.w + self.x * self.x + self.y * self.y + self.z * self.z
     }
 
-    /// Tüm bileşenler sonlu mu.
+    /// Whether all components are finite.
     #[must_use]
     pub fn is_finite(self) -> bool {
         self.w.is_finite() && self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
     }
 
-    /// Dizi gösterimi `[w, x, y, z]`.
+    /// Array representation `[w, x, y, z]`.
     #[must_use]
     pub const fn to_array(self) -> [f32; 4] {
         [self.w, self.x, self.y, self.z]
@@ -280,7 +280,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dis_carpim_sag_el_kurali() {
+    fn cross_product_right_hand_rule() {
         let x = Vec3::new(1.0, 0.0, 0.0);
         let y = Vec3::new(0.0, 1.0, 0.0);
         assert_eq!(x.cross(y), Vec3::new(0.0, 0.0, 1.0));
@@ -288,14 +288,14 @@ mod tests {
     }
 
     #[test]
-    fn sifira_bolme_nan_uretmez() {
+    fn division_by_zero_does_not_produce_nan() {
         let v = Vec3::new(1.0, 2.0, 3.0);
         assert_eq!(v / 0.0, Vec3::ZERO);
         assert!((v / 0.0).is_finite());
     }
 
     #[test]
-    fn gecersiz_deger_yakalanir() {
+    fn invalid_value_is_caught() {
         assert!(Vec3::new(1.0, 2.0, 3.0).is_finite());
         assert!(!Vec3::new(f32::NAN, 0.0, 0.0).is_finite());
         assert!(!Vec3::new(0.0, f32::INFINITY, 0.0).is_finite());
@@ -303,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn sonsuz_norm_ve_kirpma() {
+    fn infinity_norm_and_clipping() {
         assert_eq!(Vec3::new(-4.0, 2.0, 3.0).max_abs(), 4.0);
         assert_eq!(
             Vec3::new(-4.0, 2.0, 3.0).clamp_symmetric(2.5),
@@ -312,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn kuaterniyon_eslenigi() {
+    fn quaternion_conjugate() {
         let q = Quat::new(0.5, 0.5, 0.5, 0.5);
         assert_eq!(q.conjugate(), Quat::new(0.5, -0.5, -0.5, -0.5));
         assert!((q.norm_squared() - 1.0).abs() < 1e-6);

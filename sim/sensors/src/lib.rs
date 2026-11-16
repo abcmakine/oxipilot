@@ -1,32 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Sensör davranış modelleri.
+//! Sensor behaviour models.
 //!
-//! Her model gerçek durumdan (ground truth) bir ölçüm üretir ve üstüne gürültü,
-//! sabit ve rastgele yürüyen bias, kendi örnekleme hızı ve veri kaybı (dropout)
-//! ekler. Arıza enjeksiyonu için her modelin yapılandırması çalışma zamanında
-//! değiştirilebilir (`enabled`, `dropout_prob`); senaryo koşucusu (A7) bunu
-//! kullanır.
+//! Each model produces a measurement from the true state (ground truth) and adds noise,
+//! constant and random-walk bias, its own sampling rate and data loss (dropout)
+//! on top. For fault injection the configuration of each model can be
+//! changed at run time (`enabled`, `dropout_prob`); the scenario runner (A7)
+//! uses this.
 //!
-//! # Determinizm
+//! # Determinism
 //!
-//! Her sensörün **kendi** tohumlu üreteci vardır ve tohumu ana tohumdan sabit
-//! bir sabitle türetilir. Sonuç: aynı tohum aynı ölçüm dizisini verir ve bir
-//! sensörü açıp kapatmak diğerlerinin gürültü dizisini değiştirmez. Tek bir
-//! paylaşımlı üreteç kullanılsaydı, manyetometreyi kapatmak IMU gürültüsünü de
-//! değiştirir ve regresyon karşılaştırmalarını anlamsızlaştırırdı.
+//! Each sensor has **its own** seeded generator, and its seed is derived from the master seed with a fixed
+//! constant. The result: the same seed gives the same measurement sequence, and switching a
+//! sensor on or off does not change the noise sequence of the others. If a single
+//! shared generator were used, switching off the magnetometer would also change the IMU noise
+//! and make regression comparisons meaningless.
 //!
-//! # Henüz modellenmeyenler
+//! # Not yet modelled
 //!
-//! Ölçek hatası, kuantalama, sıcaklık bağımlı bias ve GNSS gecikmesi (tipik
-//! 50-150 ms) sonraki paketlere bırakıldı; senaryo formatı (A7) geldiğinde
-//! eklenecek.
+//! Scale error, quantisation, temperature-dependent bias and GNSS latency (typically
+//! 50-150 ms) are left to later packages; they will be added when the scenario format (A7)
+//! arrives.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 use sim_physics::{BodyState, Environment, V3};
 
-/// Tohumlu, deterministik üreteç (xorshift64*). Kriptografik değildir.
+/// Seeded, deterministic generator (xorshift64*). Not cryptographic.
 #[derive(Clone, Debug)]
 pub struct SimRng {
     state: u64,
@@ -34,7 +34,7 @@ pub struct SimRng {
 }
 
 impl SimRng {
-    /// Tohumdan kurar; sıfır tohum sabit bir değere çevrilir.
+    /// Constructs from a seed; a zero seed is turned into a fixed value.
     #[must_use]
     pub const fn new(seed: u64) -> Self {
         Self {
@@ -56,21 +56,21 @@ impl SimRng {
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
-    /// `[0, 1)` aralığında düzgün dağılımlı.
+    /// Uniformly distributed in `[0, 1)`.
     #[allow(
         clippy::cast_precision_loss,
-        reason = "üst 24 bit f32 mantisine tam sığar"
+        reason = "the upper 24 bits fit the f32 mantissa exactly"
     )]
     pub fn uniform(&mut self) -> f32 {
         (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
     }
 
-    /// Standart normal dağılım (Box-Muller).
+    /// Standard normal distribution (Box-Muller).
     pub fn gaussian(&mut self) -> f32 {
         if let Some(s) = self.spare.take() {
             return s;
         }
-        let u1 = 1.0 - self.uniform(); // (0, 1]: log(0) olmasın
+        let u1 = 1.0 - self.uniform(); // (0, 1]: so that there is no log(0)
         let u2 = self.uniform();
         let r = libm::sqrtf(-2.0 * libm::logf(u1));
         let (s, c) = libm::sincosf(2.0 * core::f32::consts::PI * u2);
@@ -87,11 +87,11 @@ impl SimRng {
     }
 }
 
-/// Sabit hızlı örnekleme zamanlayıcısı.
+/// Fixed-rate sampling scheduler.
 ///
-/// Çağrı aralığı örnekleme periyodundan uzunsa kaçırılan örnekler art arda
-/// üretilmez; zamanlayıcı ileri atlar (gerçek bir sürücünün FIFO taşmasına
-/// benzer).
+/// If the call interval is longer than the sampling period, the missed samples are not
+/// produced back to back; the scheduler jumps ahead (similar to a real driver's FIFO
+/// overflow).
 #[derive(Clone, Debug)]
 pub struct Schedule {
     period_us: u64,
@@ -99,12 +99,12 @@ pub struct Schedule {
 }
 
 impl Schedule {
-    /// Verilen frekansta; `hz <= 0` ise hiç örnek üretmez.
+    /// At the given rate; produces no samples if `hz <= 0`.
     #[must_use]
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "periyot pozitif ve u64'e sığar"
+        reason = "the period is positive and fits in u64"
     )]
     pub fn new(hz: f32) -> Self {
         let period_us = if hz > 0.0 {
@@ -118,7 +118,7 @@ impl Schedule {
         }
     }
 
-    /// `t_us` anında örnek zamanı geldi mi.
+    /// Whether it is sample time at `t_us`.
     pub fn due(&mut self, t_us: u64) -> bool {
         if self.period_us == u64::MAX || t_us < self.next_us {
             return false;
@@ -130,19 +130,19 @@ impl Schedule {
     }
 }
 
-/// Yerel NED başlangıcının coğrafi konumu.
+/// Geographic position of the local NED origin.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct GeoOrigin {
-    /// Enlem, 1e-7 derece.
+    /// Latitude, 1e-7 degrees.
     pub lat_1e7: i32,
-    /// Boylam, 1e-7 derece.
+    /// Longitude, 1e-7 degrees.
     pub lon_1e7: i32,
-    /// Deniz seviyesinden yükseklik, mm.
+    /// Height above sea level, mm.
     pub alt_mm: i32,
 }
 
 impl Default for GeoOrigin {
-    /// Ankara civarı (39.93° K, 32.86° D, 938 m).
+    /// Near Ankara (39.93° N, 32.86° E, 938 m).
     fn default() -> Self {
         Self {
             lat_1e7: 399_334_000,
@@ -152,87 +152,87 @@ impl Default for GeoOrigin {
     }
 }
 
-// ---------------------------------------------------------------- ölçümler
+// ---------------------------------------------------------------- measurements
 
-/// IMU ölçümü (gövde çerçevesi).
+/// IMU measurement (body frame).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ImuReading {
-    /// Zaman, µs.
+    /// Time, µs.
     pub t_us: u64,
-    /// Açısal hız, rad/s.
+    /// Angular rate, rad/s.
     pub gyro_rps: V3,
-    /// Özgül kuvvet, m/s².
+    /// Specific force, m/s².
     pub accel_mps2: V3,
-    /// Sıcaklık, °C.
+    /// Temperature, °C.
     pub temp_c: f32,
 }
 
-/// Barometre ölçümü.
+/// Barometer measurement.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct BaroReading {
-    /// Zaman, µs.
+    /// Time, µs.
     pub t_us: u64,
-    /// Mutlak basınç, Pa.
+    /// Absolute pressure, Pa.
     pub pressure_pa: f32,
-    /// Sıcaklık, °C.
+    /// Temperature, °C.
     pub temp_c: f32,
 }
 
-/// GNSS ölçümü.
+/// GNSS measurement.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct GnssReading {
-    /// Zaman, µs.
+    /// Time, µs.
     pub t_us: u64,
-    /// Enlem, 1e-7 derece.
+    /// Latitude, 1e-7 degrees.
     pub lat_1e7: i32,
-    /// Boylam, 1e-7 derece.
+    /// Longitude, 1e-7 degrees.
     pub lon_1e7: i32,
-    /// Deniz seviyesinden yükseklik, mm.
+    /// Height above sea level, mm.
     pub alt_mm: i32,
-    /// Hız, NED, m/s.
+    /// Velocity, NED, m/s.
     pub vel_ned_mps: V3,
-    /// Yatay doğruluk, m.
+    /// Horizontal accuracy, m.
     pub h_acc_m: f32,
-    /// Dikey doğruluk, m.
+    /// Vertical accuracy, m.
     pub v_acc_m: f32,
-    /// Hız doğruluğu, m/s.
+    /// Speed accuracy, m/s.
     pub s_acc_mps: f32,
-    /// Uydu sayısı.
+    /// Number of satellites.
     pub satellites: u8,
 }
 
-/// Manyetometre ölçümü (gövde çerçevesi).
+/// Magnetometer measurement (body frame).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct MagReading {
-    /// Zaman, µs.
+    /// Time, µs.
     pub t_us: u64,
-    /// Alan, Gauss.
+    /// Field, Gauss.
     pub field_gauss: V3,
 }
 
-/// Bir anda üretilen ölçümler.
+/// Measurements produced at one instant.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Readings {
     /// IMU.
     pub imu: Option<ImuReading>,
-    /// Barometre.
+    /// Barometer.
     pub baro: Option<BaroReading>,
     /// GNSS.
     pub gnss: Option<GnssReading>,
-    /// Manyetometre.
+    /// Magnetometer.
     pub mag: Option<MagReading>,
 }
 
-// ---------------------------------------------------------------- modeller
+// ---------------------------------------------------------------- models
 
-/// Bütün modellerde ortak arıza/zamanlama ayarları.
+/// Fault/timing settings common to all models.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Common {
-    /// Örnekleme frekansı, Hz.
+    /// Sampling rate, Hz.
     pub rate_hz: f32,
-    /// Bir örneğin kaybolma olasılığı, `[0, 1]`.
+    /// Probability that a sample is lost, `[0, 1]`.
     pub dropout_prob: f32,
-    /// `false` ise sensör hiç ölçüm üretmez (tam arıza).
+    /// If `false`, the sensor produces no measurements (total failure).
     pub enabled: bool,
 }
 
@@ -246,8 +246,8 @@ impl Common {
     }
 }
 
-/// Zamanı gelmiş ve kaybolmamış bir örnek üretilecek mi. Zamanlayıcı her
-/// durumda ilerler: kaybolan örnek "sonra gelmez".
+/// Whether a sample that is due and not lost will be produced. The scheduler advances
+/// in every case: a lost sample "does not arrive later".
 fn gate(c: &Common, sch: &mut Schedule, rng: &mut SimRng, t_us: u64) -> bool {
     if !sch.due(t_us) || !c.enabled {
         return false;
@@ -255,25 +255,25 @@ fn gate(c: &Common, sch: &mut Schedule, rng: &mut SimRng, t_us: u64) -> bool {
     !(c.dropout_prob > 0.0 && rng.uniform() < c.dropout_prob)
 }
 
-/// IMU modeli yapılandırması.
+/// IMU model configuration.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ImuConfig {
-    /// Ortak ayarlar.
+    /// Common settings.
     pub common: Common,
-    /// Jiroskop örnek başı gürültüsü (1σ), rad/s.
+    /// Per-sample gyro noise (1σ), rad/s.
     pub gyro_noise_rps: f32,
-    /// İvmeölçer örnek başı gürültüsü (1σ), m/s².
+    /// Per-sample accelerometer noise (1σ), m/s².
     pub accel_noise_mps2: f32,
-    /// Açılışta çekilen jiroskop bias'ının dağılımı (1σ), rad/s.
+    /// Distribution of the gyro bias drawn at start-up (1σ), rad/s.
     pub gyro_bias_sigma_rps: f32,
-    /// Jiroskop bias rastgele yürüyüşü, rad/s/√s.
+    /// Gyro bias random walk, rad/s/√s.
     pub gyro_bias_walk: f32,
-    /// Açılışta çekilen ivmeölçer bias'ının dağılımı (1σ), m/s².
+    /// Distribution of the accelerometer bias drawn at start-up (1σ), m/s².
     pub accel_bias_sigma_mps2: f32,
 }
 
 impl Default for ImuConfig {
-    /// ICM-42688-P sınıfı bir MEMS IMU'ya yakın değerler, 1 kHz.
+    /// Values close to an ICM-42688-P class MEMS IMU, 1 kHz.
     fn default() -> Self {
         Self {
             common: Common::at(1000.0),
@@ -286,10 +286,10 @@ impl Default for ImuConfig {
     }
 }
 
-/// IMU modeli.
+/// IMU model.
 #[derive(Clone, Debug)]
 pub struct ImuModel {
-    /// Yapılandırma (çalışma zamanında değiştirilebilir).
+    /// Configuration (can be changed at run time).
     pub cfg: ImuConfig,
     gyro_bias: V3,
     accel_bias: V3,
@@ -299,7 +299,7 @@ pub struct ImuModel {
 }
 
 impl ImuModel {
-    /// Tohumdan kurar; açılış bias'ları bu tohumdan çekilir.
+    /// Constructs from a seed; the start-up biases are drawn from this seed.
     #[must_use]
     pub fn new(cfg: ImuConfig, seed: u64) -> Self {
         let mut rng = SimRng::new(seed);
@@ -315,20 +315,20 @@ impl ImuModel {
         }
     }
 
-    /// Gerçek jiroskop bias'ı (kestirimci doğrulaması için).
+    /// True gyro bias (for estimator validation).
     #[must_use]
     pub const fn true_gyro_bias(&self) -> V3 {
         self.gyro_bias
     }
 
-    /// Gerçek ivmeölçer bias'ı (kestirimci doğrulaması için).
+    /// True accelerometer bias (for estimator validation).
     #[must_use]
     pub const fn true_accel_bias(&self) -> V3 {
         self.accel_bias
     }
 
-    /// Örnek üretir.
-    #[allow(clippy::cast_precision_loss, reason = "µs farkı küçük")]
+    /// Produces a sample.
+    #[allow(clippy::cast_precision_loss, reason = "the µs difference is small")]
     pub fn sample(&mut self, t_us: u64, s: &BodyState, env: &Environment) -> Option<ImuReading> {
         if !gate(&self.cfg.common, &mut self.sch, &mut self.rng, t_us) {
             return None;
@@ -353,14 +353,14 @@ impl ImuModel {
     }
 }
 
-/// Barometre yapılandırması.
+/// Barometer configuration.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct BaroConfig {
-    /// Ortak ayarlar.
+    /// Common settings.
     pub common: Common,
-    /// Gürültü (1σ), Pa. 3 Pa ≈ 25 cm.
+    /// Noise (1σ), Pa. 3 Pa ≈ 25 cm.
     pub noise_pa: f32,
-    /// Sabit ofset, Pa.
+    /// Constant offset, Pa.
     pub bias_pa: f32,
 }
 
@@ -374,23 +374,23 @@ impl Default for BaroConfig {
     }
 }
 
-/// Uluslararası Standart Atmosfer: deniz seviyesinden yükseklikte (m) basınç.
+/// International Standard Atmosphere: pressure at a height (m) above sea level.
 #[must_use]
 pub fn isa_pressure_pa(alt_msl_m: f32) -> f32 {
     101_325.0 * libm::powf(1.0 - 2.255_77e-5 * alt_msl_m, 5.255_88)
 }
 
-/// Barometre modeli.
+/// Barometer model.
 #[derive(Clone, Debug)]
 pub struct BaroModel {
-    /// Yapılandırma.
+    /// Configuration.
     pub cfg: BaroConfig,
     sch: Schedule,
     rng: SimRng,
 }
 
 impl BaroModel {
-    /// Kurar.
+    /// Constructs.
     #[must_use]
     pub fn new(cfg: BaroConfig, seed: u64) -> Self {
         Self {
@@ -400,8 +400,8 @@ impl BaroModel {
         }
     }
 
-    /// Örnek üretir.
-    #[allow(clippy::cast_precision_loss, reason = "mm yükseklik f32'ye sığar")]
+    /// Produces a sample.
+    #[allow(clippy::cast_precision_loss, reason = "the mm height fits in f32")]
     pub fn sample(&mut self, t_us: u64, s: &BodyState, origin: &GeoOrigin) -> Option<BaroReading> {
         if !gate(&self.cfg.common, &mut self.sch, &mut self.rng, t_us) {
             return None;
@@ -417,23 +417,23 @@ impl BaroModel {
     }
 }
 
-/// GNSS yapılandırması.
+/// GNSS configuration.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct GnssConfig {
-    /// Ortak ayarlar.
+    /// Common settings.
     pub common: Common,
-    /// Yatay konum gürültüsü (1σ), m.
+    /// Horizontal position noise (1σ), m.
     pub h_noise_m: f32,
-    /// Dikey konum gürültüsü (1σ), m.
+    /// Vertical position noise (1σ), m.
     pub v_noise_m: f32,
-    /// Hız gürültüsü (1σ), m/s.
+    /// Velocity noise (1σ), m/s.
     pub vel_noise_mps: f32,
-    /// Bildirilen uydu sayısı.
+    /// Reported number of satellites.
     pub satellites: u8,
 }
 
 impl Default for GnssConfig {
-    /// Tek frekanslı u-blox M8/M9 sınıfı alıcı, 10 Hz.
+    /// Single-band u-blox M8/M9 class receiver, 10 Hz.
     fn default() -> Self {
         Self {
             common: Common::at(10.0),
@@ -445,20 +445,20 @@ impl Default for GnssConfig {
     }
 }
 
-/// Yer yarıçapı (WGS84 büyük yarı eksen), m.
+/// Earth radius (WGS84 semi-major axis), m.
 const EARTH_RADIUS_M: f32 = 6_378_137.0;
 
-/// GNSS modeli.
+/// GNSS model.
 #[derive(Clone, Debug)]
 pub struct GnssModel {
-    /// Yapılandırma.
+    /// Configuration.
     pub cfg: GnssConfig,
     sch: Schedule,
     rng: SimRng,
 }
 
 impl GnssModel {
-    /// Kurar.
+    /// Constructs.
     #[must_use]
     pub fn new(cfg: GnssConfig, seed: u64) -> Self {
         Self {
@@ -468,15 +468,15 @@ impl GnssModel {
         }
     }
 
-    /// Örnek üretir.
+    /// Produces a sample.
     ///
-    /// Yerel NED yer değiştirmesi enlem/boylama küçük açı yaklaşımıyla
-    /// çevrilir; `f64` kullanılmaz, fark `1e-7` derece biriminde tamsayı olarak
-    /// eklenir (birkaç km'lik simülasyon alanında hata cm altıdır).
+    /// The local NED displacement is converted to latitude/longitude with the small-angle approximation;
+    /// `f64` is not used, the difference is added as an integer in units of `1e-7` degrees
+    /// (over a simulation area of a few km the error is below a cm).
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
-        reason = "birim dönüşümü, değerler i32 aralığında"
+        reason = "unit conversion, the values are within the i32 range"
     )]
     pub fn sample(&mut self, t_us: u64, s: &BodyState, origin: &GeoOrigin) -> Option<GnssReading> {
         if !gate(&self.cfg.common, &mut self.sch, &mut self.rng, t_us) {
@@ -506,19 +506,19 @@ impl GnssModel {
     }
 }
 
-/// Manyetometre yapılandırması.
+/// Magnetometer configuration.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct MagConfig {
-    /// Ortak ayarlar.
+    /// Common settings.
     pub common: Common,
-    /// Yer manyetik alanı, NED, Gauss.
+    /// Earth magnetic field, NED, Gauss.
     pub earth_field_ned_gauss: V3,
-    /// Gürültü (1σ), Gauss.
+    /// Noise (1σ), Gauss.
     pub noise_gauss: f32,
 }
 
 impl Default for MagConfig {
-    /// Ankara civarı yaklaşık alan (yatay ≈ 0.26 G, eğim ≈ 55°), 100 Hz.
+    /// Approximate field near Ankara (horizontal ≈ 0.26 G, inclination ≈ 55°), 100 Hz.
     fn default() -> Self {
         Self {
             common: Common::at(100.0),
@@ -528,17 +528,17 @@ impl Default for MagConfig {
     }
 }
 
-/// Manyetometre modeli.
+/// Magnetometer model.
 #[derive(Clone, Debug)]
 pub struct MagModel {
-    /// Yapılandırma.
+    /// Configuration.
     pub cfg: MagConfig,
     sch: Schedule,
     rng: SimRng,
 }
 
 impl MagModel {
-    /// Kurar.
+    /// Constructs.
     #[must_use]
     pub fn new(cfg: MagConfig, seed: u64) -> Self {
         Self {
@@ -548,7 +548,7 @@ impl MagModel {
         }
     }
 
-    /// Örnek üretir.
+    /// Produces a sample.
     pub fn sample(&mut self, t_us: u64, s: &BodyState) -> Option<MagReading> {
         if !gate(&self.cfg.common, &mut self.sch, &mut self.rng, t_us) {
             return None;
@@ -561,23 +561,23 @@ impl MagModel {
     }
 }
 
-/// Bir aracın sensör takımı.
+/// A vehicle's sensor suite.
 #[derive(Clone, Debug)]
 pub struct SensorSuite {
     /// IMU.
     pub imu: ImuModel,
-    /// Barometre.
+    /// Barometer.
     pub baro: BaroModel,
     /// GNSS.
     pub gnss: GnssModel,
-    /// Manyetometre.
+    /// Magnetometer.
     pub mag: MagModel,
-    /// Yerel NED başlangıcı.
+    /// Local NED origin.
     pub origin: GeoOrigin,
 }
 
 impl SensorSuite {
-    /// Varsayılan modellerle; her sensörün tohumu ana tohumdan türetilir.
+    /// With the default models; each sensor's seed is derived from the master seed.
     #[must_use]
     pub fn new(seed: u64, origin: GeoOrigin) -> Self {
         Self {
@@ -589,7 +589,7 @@ impl SensorSuite {
         }
     }
 
-    /// `t_us` anında zamanı gelen ölçümleri üretir.
+    /// Produces the measurements that are due at `t_us`.
     pub fn sample(&mut self, t_us: u64, s: &BodyState, env: &Environment) -> Readings {
         Readings {
             imu: self.imu.sample(t_us, s, env),

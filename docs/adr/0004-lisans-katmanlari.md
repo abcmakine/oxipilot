@@ -1,49 +1,52 @@
-# ADR-0004: İki lisans katmanı: GPLv3 çekirdek, Apache-2.0 arayüz
+# ADR-0004: Two license layers: GPLv3 core, Apache-2.0 interface
 
-**Durum:** Kabul edildi
-**Tarih:** 2026-09-10
+**Status:** Accepted
+**Date:** 2026-09-10
 
-## Bağlam
-İş modeli GPLv3 + ticari çift lisansa dayanıyor; bu ancak telif tek elde
-toplanırsa mümkündür (bkz. docs/lisanslama.md ve CLA). Aynı zamanda eklenti,
-yer istasyonu ve kart tanımı katkılarının copyleft korkusuyla engellenmemesi
-gerekiyor.
+## Context
+The business model rests on GPLv3 + commercial dual licensing. This is
+possible only if the copyright is held in one hand (see docs/lisanslama.md
+and the CLA). At the same time, contributions of plugins, ground station and
+board definitions must not be blocked by fear of copyleft.
 
-## Karar
-Depo içinde iki lisans katmanı bulunur:
+## Decision
+The repository has two license layers:
 
-| Kapsam | Lisans |
+| Scope | License |
 |---|---|
-| crates/core-*, bus, params, log, drivers, platform-*, firmware, sim/runner, tools/replay | GPL-3.0-or-later (+ ticari) |
-| crates/hal, crates/board, sim/physics, sim/sensors, sim/vehicles, diğer tools/*, boards/*, mcu/* | Apache-2.0 |
+| crates/core-*, bus, params, log, drivers, platform-*, firmware, sim/runner, tools/replay | GPL-3.0-or-later (+ commercial) |
+| crates/hal, crates/board, sim/physics, sim/sensors, sim/vehicles, other tools/*, boards/*, mcu/* | Apache-2.0 |
 
-Her kaynak dosya bir SPDX başlığı taşır; her Cargo.toml license alanını
-doldurur. Üçüncü taraf bağımlılıklarda yalnızca MIT / Apache-2.0 / BSD kabul
-edilir; GPL/LGPL/AGPL bağımlılık girerse CI build'i kırar.
+Every source file carries an SPDX header; every Cargo.toml fills in the
+license field. For third-party dependencies, only MIT / Apache-2.0 / BSD are
+accepted; if a GPL/LGPL/AGPL dependency comes in, CI breaks the build.
 
-## Sonuçlar
-- Arayüz katmanı permissive olduğu için eklenti ve GCS ekosistemi mümkün.
-- Çekirdek GPLv3 kaldığı için ticari lisansın satacağı bir şey vardır.
-- Kart tanımları için ayrıca CC0 kullanılmaz: tek permissive lisans yönetmek
-  daha basit ve CLA veri katkısını zaten kapsıyor.
-- GPLv3 madde 6 (anti-tivoization) tüketici ürünlerinde kurulum bilgisi
-  zorunluluğu doğurur. **Bu bir kusur değil, iş modelinin motorudur;** ticari
-  lisans tam olarak bu belirsizliği satın alır.
-- **Asla lisans değiştirilmez.** GPLv3 sözü verildiyse GPLv3 kalır.
+## Consequences
+- Because the interface layer is permissive, a plugin and GCS ecosystem is
+  possible.
+- Because the core stays GPLv3, the commercial license has something to sell.
+- CC0 is not used separately for board definitions: managing a single
+  permissive license is simpler, and the CLA already covers data
+  contributions.
+- GPLv3 section 6 (anti-tivoization) creates an obligation to provide
+  installation information in consumer products. **This is not a flaw; it is
+  the engine of the business model.** The commercial license buys exactly
+  this uncertainty.
+- **The license is never changed.** If GPLv3 was promised, it stays GPLv3.
 
-## Güncelleme — 2026-09-25: çekirdeği çalıştıran araçlar GPL'dir
+## Update — 2026-09-25: tools that run the core are GPL
 
-İlk sürüm sim/* ve tools/* dizinlerini toptan Apache-2.0 saymıştı. Ancak
-sim/runner (SITL koşucusu) ve tools/replay (log tekrar oynatıcı) GPL çekirdeği
-(core-autopilot) link etmek zorundadır; çekirdeğe bağlanan binary GPL
-yükümlülüğü taşır ve Apache olarak dağıtılamaz.
+The first version counted sim/* and tools/* wholesale as Apache-2.0. However,
+sim/runner (the SITL runner) and tools/replay (the log replayer) must link
+the GPL core (core-autopilot). A binary linked to the core carries the GPL
+obligation and cannot be distributed as Apache.
 
-Karar: bu iki crate GPL-3.0-or-later'dır. Çekirdeğe bağlanmayan sim/physics,
-sim/sensors ve sim/vehicles Apache-2.0 kalır; akademik kullanıcılar fizik ve
-sensör modellerini copyleft'siz kullanabilir. Bedeli: Apache crate'ler GPL
-core-types'ı kullanamadığı için simülasyon kendi küçük vektör/kuaterniyon
-tiplerini taşır; sim tiplerinden core-types'a dönüşüm GPL sim/runner içinde
-yapılır.
+Decision: these two crates are GPL-3.0-or-later. sim/physics, sim/sensors
+and sim/vehicles, which do not link to the core, stay Apache-2.0; academic
+users can use the physics and sensor models without copyleft. The price:
+because Apache crates cannot use the GPL core-types, the simulation carries
+its own small vector/quaternion types; the conversion from sim types to
+core-types is done inside the GPL sim/runner.
 
-Genel kural: **Apache-2.0 bir crate GPL crate'e bağımlı olamaz.** Bir aracın
-çekirdeği çalıştırması gerekiyorsa o araç GPL'dir.
+General rule: **an Apache-2.0 crate cannot depend on a GPL crate.** If a tool
+needs to run the core, that tool is GPL.

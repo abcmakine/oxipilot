@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Log şeması testleri.
+//! Log schema tests.
 
 use super::*;
 use alloc::vec::Vec;
@@ -23,8 +23,8 @@ fn imu(us: u64) -> ImuSample {
     }
 }
 
-/// Her sensör türünden, RC'den, komuttan ve parametreden örnek içeren adım.
-fn dolu_adim() -> LoggedStep {
+/// A step that contains a sample from every sensor kind, from RC, a command and a parameter.
+fn full_step() -> LoggedStep {
     let mut channels = [0u16; core_types::MAX_RC_CHANNELS];
     channels[..4].copy_from_slice(&[1500, 1000, 2000, 1234]);
     LoggedStep {
@@ -111,22 +111,22 @@ fn dolu_adim() -> LoggedStep {
     }
 }
 
-fn yaz_adim(s: &LoggedStep) -> Vec<u8> {
+fn write_step_bytes(s: &LoggedStep) -> Vec<u8> {
     let mut buf = [0u8; RECOMMENDED_BUF];
     let n = write_step(s.t, &s.inputs(), &mut buf).unwrap();
     buf[..n].to_vec()
 }
 
-fn tek_cerceve(bytes: &[u8]) -> Frame<'_> {
+fn single_frame(bytes: &[u8]) -> Frame<'_> {
     let mut f = Frames::new(bytes);
-    let c = f.next().expect("çerçeve yok");
+    let c = f.next().expect("no frame");
     assert!(f.next().is_none());
     assert_eq!(f.skipped(), 0);
     c
 }
 
 #[test]
-fn baslik_gidip_gelir() {
+fn header_round_trips() {
     let h = LogHeader {
         loop_rate_hz: 1000.0,
         rng_seed: 0xDEAD_BEEF_0042,
@@ -147,13 +147,13 @@ fn baslik_gidip_gelir() {
         n <= MAX_FIRMWARE_FRAME,
         "header {n} B no longer fits the firmware's frame"
     );
-    let c = tek_cerceve(&buf[..n]);
+    let c = single_frame(&buf[..n]);
     assert_eq!(c.kind, kind::HEADER);
     assert_eq!(LogHeader::decode(c.payload), Ok(h));
 }
 
 #[test]
-fn farkli_sema_surumu_reddedilir() {
+fn different_schema_version_is_rejected() {
     let h = LogHeader {
         loop_rate_hz: 400.0,
         rng_seed: 1,
@@ -172,35 +172,35 @@ fn farkli_sema_surumu_reddedilir() {
         n <= MAX_FIRMWARE_FRAME,
         "header {n} B no longer fits the firmware's frame"
     );
-    let mut payload = tek_cerceve(&buf[..n]).payload.to_vec();
-    payload[4] = payload[4].wrapping_add(1); // sürüm alanı
+    let mut payload = single_frame(&buf[..n]).payload.to_vec();
+    payload[4] = payload[4].wrapping_add(1); // version field
     assert_eq!(LogHeader::decode(&payload), Err(DecodeError::BadHeader));
 }
 
 #[test]
-fn adim_girdisinin_tamami_gidip_gelir() {
-    let s = dolu_adim();
-    let bytes = yaz_adim(&s);
-    let c = tek_cerceve(&bytes);
+fn whole_step_input_round_trips() {
+    let s = full_step();
+    let bytes = write_step_bytes(&s);
+    let c = single_frame(&bytes);
     assert_eq!(c.kind, kind::STEP);
     assert_eq!(LoggedStep::decode(c.payload).unwrap(), s);
 }
 
 #[test]
-fn bos_adim_gecerlidir() {
+fn empty_step_is_valid() {
     let s = LoggedStep {
         t: ts(1),
         ..LoggedStep::default()
     };
-    let bytes = yaz_adim(&s);
-    assert_eq!(LoggedStep::decode(tek_cerceve(&bytes).payload).unwrap(), s);
+    let bytes = write_step_bytes(&s);
+    assert_eq!(LoggedStep::decode(single_frame(&bytes).payload).unwrap(), s);
 }
 
 #[test]
-fn cikti_bit_bit_gidip_gelir() {
+fn output_round_trips_bit_for_bit() {
     let mut o = Outputs::safe(ts(77));
     o.actuators.set_motor(3, 0.42);
-    o.actuators.servos[1] = f32::NAN; // NaN da bit deseniyle korunmalı
+    o.actuators.servos[1] = f32::NAN; // NaN must also be kept with its bit pattern
     o.mode = FlightMode::Stabilize;
     o.compliance.geofence = GeofenceVerdict::Approaching {
         margin_m: 12.5,
@@ -225,13 +225,13 @@ fn cikti_bit_bit_gidip_gelir() {
 
     let mut buf = [0u8; RECOMMENDED_BUF];
     let n = write_outputs(&o, &mut buf).unwrap();
-    let c = tek_cerceve(&buf[..n]);
+    let c = single_frame(&buf[..n]);
     assert_eq!(c.kind, kind::OUTPUTS);
     let g = decode_outputs(c.payload).unwrap();
 
     assert!(g.actuators.servos[1].is_nan());
     assert_eq!(g.actuators.servos[1].to_bits(), f32::NAN.to_bits());
-    // NaN dışındaki her şey eşit olmalı.
+    // Everything other than the NaN must be equal.
     let mut g2 = g;
     let mut o2 = o;
     g2.actuators.servos[1] = 0.0;
@@ -241,37 +241,37 @@ fn cikti_bit_bit_gidip_gelir() {
 }
 
 #[test]
-fn fazla_bayt_sema_uyusmazligidir() {
+fn extra_bytes_are_a_schema_mismatch() {
     let mut buf = [0u8; RECOMMENDED_BUF];
     let n = write_outputs(&Outputs::safe(ts(1)), &mut buf).unwrap();
-    let mut payload = tek_cerceve(&buf[..n]).payload.to_vec();
+    let mut payload = single_frame(&buf[..n]).payload.to_vec();
     payload.push(0);
     assert_eq!(decode_outputs(&payload), Err(DecodeError::TrailingBytes));
 }
 
 #[test]
-fn bozuk_cerceve_atlanir_sonrakiler_okunur() {
-    let s = dolu_adim();
-    let a = yaz_adim(&s);
+fn corrupt_frame_is_skipped_and_later_ones_are_read() {
+    let s = full_step();
+    let a = write_step_bytes(&s);
     let mut log = Vec::new();
     log.extend_from_slice(&a);
     log.extend_from_slice(&a);
     log.extend_from_slice(&a);
-    // Ortadaki çerçevenin yükünde bir bit çevir.
+    // Flip a bit in the payload of the middle frame.
     log[a.len() + 20] ^= 0x10;
 
     let mut f = Frames::new(&log);
-    let okunan: Vec<_> = f.by_ref().collect();
-    assert_eq!(okunan.len(), 2);
+    let read: Vec<_> = f.by_ref().collect();
+    assert_eq!(read.len(), 2);
     assert_eq!(f.skipped(), a.len());
-    for c in okunan {
+    for c in read {
         assert_eq!(LoggedStep::decode(c.payload).unwrap(), s);
     }
 }
 
 #[test]
-fn yarim_kalan_son_cerceve_panik_etmez() {
-    let a = yaz_adim(&dolu_adim());
+fn half_written_last_frame_does_not_panic() {
+    let a = write_step_bytes(&full_step());
     let mut log = a.clone();
     log.extend_from_slice(&a[..a.len() / 2]);
     let mut f = Frames::new(&log);
@@ -280,21 +280,21 @@ fn yarim_kalan_son_cerceve_panik_etmez() {
 }
 
 #[test]
-fn kucuk_arabellek_hata_doner_panik_etmez() {
-    let s = dolu_adim();
+fn small_buffer_returns_an_error_and_does_not_panic() {
+    let s = full_step();
     for cap in [0, 5, FRAME_OVERHEAD, 40] {
         let mut buf = alloc::vec![0u8; cap];
         assert_eq!(
             write_step(s.t, &s.inputs(), &mut buf),
             Err(EncodeError::BufferTooSmall),
-            "kapasite {cap}"
+            "capacity {cap}"
         );
     }
 }
 
 #[test]
-fn crc32_bilinen_deger() {
-    // IEEE CRC-32 kontrol değeri.
+fn crc32_known_value() {
+    // The IEEE CRC-32 check value.
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
 }
 
@@ -318,7 +318,7 @@ fn block_of(steps: &[LoggedStep]) -> Vec<u8> {
 
 #[test]
 fn a_block_gives_back_every_step_exactly() {
-    let mut full = dolu_adim();
+    let mut full = full_step();
     full.t = ts(10_000);
     let steps = [
         imu_only(9_000),
@@ -330,7 +330,7 @@ fn a_block_gives_back_every_step_exactly() {
         imu_only(12_000),
     ];
     let bytes = block_of(&steps);
-    let f = tek_cerceve(&bytes);
+    let f = single_frame(&bytes);
     assert_eq!(f.kind, kind::BLOCK);
     assert_eq!(decode_block(f.payload).unwrap(), steps.to_vec());
 }
@@ -338,7 +338,7 @@ fn a_block_gives_back_every_step_exactly() {
 #[test]
 fn a_block_is_smaller_than_one_frame_per_step() {
     let steps: Vec<LoggedStep> = (1..=50).map(|k| imu_only(1000 * k)).collect();
-    let framed: usize = steps.iter().map(|s| yaz_adim(s).len()).sum();
+    let framed: usize = steps.iter().map(|s| write_step_bytes(s).len()).sum();
     let block = block_of(&steps).len();
     assert!(
         block * 10 < framed * 6,
@@ -355,7 +355,7 @@ fn a_full_block_refuses_a_step_and_stays_valid() {
     }
     let pushed = b.steps();
     let frame = b.finish().to_vec();
-    let steps = decode_block(tek_cerceve(&frame).payload).unwrap();
+    let steps = decode_block(single_frame(&frame).payload).unwrap();
     assert_eq!(steps.len(), pushed as usize);
     assert_eq!(b.steps(), 0, "finish starts a new block");
 }

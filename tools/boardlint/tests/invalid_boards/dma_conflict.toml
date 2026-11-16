@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# Kasıtlı hata: iki DShot çıkışı tek DMA akışına muhtaç (deneme tablosu).
+# Intentional error: two DShot outputs need a single DMA stream (test table).
 [board]
 name = "Test"
-mcu = "deneme"
+mcu = "synthetic"
 uid = "test"
 
 [out.motor]

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Araç eklentileri: araç tipine özgü bilginin yaşadığı **tek** yer (plan
+//! Vehicle plugins: the **only** place where vehicle-type-specific knowledge lives (plan
 //! §5.6).
 //!
-//! Kestirim ve kontrol araçtan habersizdir; araç tipini yalnızca bu crate
-//! bilir: geometri, aktüatör etkinliği, motor eğrisi ve güvenli durum.
-//! Dağıtım enum iledir (ADR-0007 ruhu): [`Vehicle`] derlemeye giren tüm araç
-//! tiplerinin varyantıdır, vtable ve tahsis yoktur.
+//! Estimation and control are unaware of the vehicle; only this crate knows the vehicle
+//! type: geometry, actuator effectiveness, motor curve and safe state.
+//! Dispatch is by enum (in the spirit of ADR-0007): [`Vehicle`] is a variant of every
+//! vehicle type compiled in; there is no vtable and no allocation.
 //!
-//! # Çerçeve ve işaretler
+//! # Frame and signs
 //!
-//! Gövde FRD (x ileri, y sağ, z aşağı). Pozitif roll sağ kanat aşağı, pozitif
-//! pitch burun yukarı, pozitif yaw üstten bakınca saat yönü.
+//! The body is FRD (x forward, y right, z down). Positive roll is right wing down, positive
+//! pitch is nose up, positive yaw is clockwise seen from above.
 #![no_std]
 #![forbid(unsafe_code)]
 #![forbid(clippy::mem_forget)]
@@ -141,26 +141,26 @@ impl Frame {
 pub struct MultirotorParams {
     /// Frame geometry.
     pub frame: Frame,
-    /// Kütle, kg.
+    /// Mass, kg.
     pub mass_kg: f32,
-    /// Asal atalet momentleri (köşegen), kg·m².
+    /// Principal moments of inertia (diagonal), kg·m².
     pub inertia_kgm2: Vec3,
-    /// Merkezden motora uzaklık, m.
+    /// Distance from the centre to a motor, m.
     pub arm_m: f32,
-    /// Tek motorun tam gazda itkisi, N. İtki komutun karesiyle orantılıdır.
+    /// Thrust of a single motor at full throttle, N. Thrust is proportional to the square of the command.
     pub max_thrust_n: f32,
-    /// Yaw momenti / itki oranı, m.
+    /// Yaw moment / thrust ratio, m.
     pub yaw_moment_per_thrust_m: f32,
-    /// Motor hızının birinci derece zaman sabiti, s.
+    /// First-order time constant of motor speed, s.
     pub motor_tau_s: f32,
-    /// Hava göreli hıza orantılı doğrusal sürükleme (gövde yatay
-    /// eksenleri), N/(m/s). Kestirimci GNSS yokken bunu hız bilgisi olarak
-    /// kullanır (sürükleme füzyonu).
+    /// Linear drag proportional to air-relative speed (body horizontal
+    /// axes), N/(m/s). When GNSS is absent the estimator uses this as speed
+    /// information (drag fusion).
     pub drag_ns_per_m: f32,
 }
 
 impl MultirotorParams {
-    /// 2 kg sınıfı X-quad (itki/ağırlık ≈ 2.4).
+    /// 2 kg class X-quad (thrust/weight ≈ 2.4).
     #[must_use]
     pub const fn quad_x_2kg() -> Self {
         Self {
@@ -190,7 +190,7 @@ impl MultirotorParams {
         self.frame.motors()
     }
 
-    /// Normalize komut (`[0, 1]`) → motor itkisi, N.
+    /// Normalized command (`[0, 1]`) → motor thrust, N.
     #[must_use]
     pub fn cmd_to_thrust(&self, cmd: f32) -> f32 {
         let c = if cmd.is_nan() {
@@ -201,10 +201,10 @@ impl MultirotorParams {
         self.max_thrust_n * c * c
     }
 
-    /// Motor itkisi, N → normalize komut. Aralık dışı kırpılır.
+    /// Motor thrust, N → normalized command. Out-of-range values are clipped.
     #[must_use]
     pub fn thrust_to_cmd(&self, thrust_n: f32) -> f32 {
-        // NaN de "pozitif değil" sayılır.
+        // NaN also counts as "not positive".
         let positive = |v: f32| v.is_finite() && v > 0.0;
         if !positive(thrust_n) || !positive(self.max_thrust_n) {
             return 0.0;
@@ -212,7 +212,7 @@ impl MultirotorParams {
         libm::sqrtf((thrust_n / self.max_thrust_n).min(1.0))
     }
 
-    /// Motor itkilerinin gövdeye uyguladığı moment, N·m.
+    /// Moment that motor thrusts apply to the body, N·m.
     #[must_use]
     pub fn torque_from_thrusts(&self, t: &[f32]) -> Vec3 {
         let a = self.arm_m;
@@ -228,19 +228,19 @@ impl MultirotorParams {
     }
 }
 
-/// Motorların fiilen ürettiği itkinin modeli.
+/// Model of the thrust the motors actually produce.
 ///
-/// INDI, momenti "şu an üretilen moment + artım" olarak hesaplar; ESC'den hız
-/// geri bildirimi olmayan donanımda "şu an üretilen" kısım, komutların motor
-/// gecikmesinden geçirilmesiyle tahmin edilir. Model, simülasyonun motor
-/// modeliyle aynı biçimdedir (birinci derece hız, itki ∝ hız²).
+/// INDI computes the moment as "moment produced now + increment"; on hardware with no
+/// speed feedback from the ESC, the "produced now" part is estimated by passing the commands
+/// through the motor lag. The model has the same form as the simulation's motor model
+/// (first-order speed, thrust ∝ speed²).
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct MotorModel {
     speed: [f32; MAX_FRAME_MOTORS],
 }
 
 impl MotorModel {
-    /// Motorlar durmuş.
+    /// Motors are stopped.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -248,12 +248,12 @@ impl MotorModel {
         }
     }
 
-    /// Motor hızlarını sıfırlar (disarm).
+    /// Resets motor speeds to zero (disarm).
     pub fn reset(&mut self) {
         self.speed = [0.0; MAX_FRAME_MOTORS];
     }
 
-    /// `cmds` komutlarıyla `dt_s` ilerletir; tahmini itkileri (N) döner.
+    /// Advances by `dt_s` with the `cmds` commands; returns the estimated thrusts (N).
     pub fn update(
         &mut self,
         p: &MultirotorParams,
@@ -277,7 +277,7 @@ impl MotorModel {
     }
 }
 
-/// Derlemeye giren araç tipleri.
+/// Vehicle types compiled in.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Vehicle {
     /// Multirotor of any [`Frame`].
@@ -285,7 +285,7 @@ pub enum Vehicle {
 }
 
 impl Vehicle {
-    /// Serbestlik tanımı.
+    /// Degrees-of-freedom definition.
     #[must_use]
     pub const fn dof(&self) -> DofSpec {
         match self {
@@ -293,7 +293,7 @@ impl Vehicle {
         }
     }
 
-    /// Kütle, kg.
+    /// Mass, kg.
     #[must_use]
     pub const fn mass_kg(&self) -> f32 {
         match self {
@@ -301,7 +301,7 @@ impl Vehicle {
         }
     }
 
-    /// Asal atalet momentleri, kg·m².
+    /// Principal moments of inertia, kg·m².
     #[must_use]
     pub const fn inertia_kgm2(&self) -> Vec3 {
         match self {
@@ -309,8 +309,8 @@ impl Vehicle {
         }
     }
 
-    /// Sürükleme katsayısı / kütle, 1/s: yatay özgül kuvvet
-    /// `f_xy ≈ -k · v_hava,gövde,xy`.
+    /// Drag coefficient / mass, 1/s: horizontal specific force
+    /// `f_xy ≈ -k · v_air,body,xy`.
     #[must_use]
     pub fn drag_coeff_per_s(&self) -> f32 {
         match self {
@@ -327,7 +327,7 @@ impl Vehicle {
         }
     }
 
-    /// Motor sayısı.
+    /// Number of motors.
     #[must_use]
     pub const fn motor_count(&self) -> usize {
         match self {
@@ -335,12 +335,12 @@ impl Vehicle {
         }
     }
 
-    /// Güvenli (disarm/failsafe) çıkış.
+    /// Safe (disarm/failsafe) output.
     ///
-    /// [`ActuatorSet::disarmed`]'den farkı kanal sayısının **dolu** olmasıdır:
-    /// "4 motor, hepsi durdurma değerinde". Kanal sayısı 0 olan bir çıktı,
-    /// yalnızca etkin kanalları yazan bir platform katmanında hiçbir kanalın
-    /// güncellenmemesine, yani motorun son değerinde kalmasına yol açabilirdi.
+    /// It differs from [`ActuatorSet::disarmed`] in that the channel count is **filled**:
+    /// "4 motors, all at the stop value". An output with a channel count of 0 could, on a
+    /// platform layer that writes only the active channels, leave no channel updated,
+    /// i.e. leave the motor at its last value.
     #[must_use]
     pub fn safe_state(&self) -> ActuatorSet {
         let mut a = ActuatorSet::disarmed();
@@ -360,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn itki_egrisi_ters_cevrilebilir() {
+    fn thrust_curve_can_be_inverted() {
         for c in [0.0, 0.1, 0.5, 0.639, 1.0] {
             assert!((p().thrust_to_cmd(p().cmd_to_thrust(c)) - c).abs() < 1e-5);
         }
@@ -371,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn sol_motorlar_saga_yatirir_on_motorlar_burnu_kaldirir() {
+    fn left_motors_roll_right_front_motors_raise_the_nose() {
         let m = p().torque_from_thrusts(&[0.0, 1.0, 1.0, 0.0]);
         assert!(m.x > 0.0 && m.y.abs() < 1e-6, "{m:?}");
         let m = p().torque_from_thrusts(&[1.0, 0.0, 1.0, 0.0]);
@@ -381,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn esit_itki_moment_uretmez() {
+    fn equal_thrust_produces_no_moment() {
         let m = p().torque_from_thrusts(&[3.0; 4]);
         assert!(m.x.abs() < 1e-6 && m.y.abs() < 1e-6 && m.z.abs() < 1e-6);
     }
@@ -401,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn guvenli_durum_kanallari_doldurur() {
+    fn safe_state_fills_the_channels() {
         let a = Vehicle::Multirotor(p()).safe_state();
         assert_eq!(a.motor_count, 4);
         assert!(a.active_motors().iter().all(|m| *m == 0.0));

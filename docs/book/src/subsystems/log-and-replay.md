@@ -27,7 +27,9 @@ outputs every 50th step (`sim-runner --log-out-every 50`) a flight costs
 **Schema version** (`oxi_log::SCHEMA_VERSION`, now 12: 12 added the
 header's `platform_fault`, so a replay refuses the same arms the board
 refused) changes with any field added to the header or to `Inputs`, or a
-new event or reason code; a different version is refused, never misread.
+new wire tag (an event, a reject reason, a command, a flight mode, a
+frame; `crates/log/src/wire.rs`); a different version is refused, never
+misread. A tag is never reused.
 
 ## On a block storage (`oxi_log::store`)
 

@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Ayrık zamanlı filtreler.
+//! Discrete-time filters.
 //!
-//! INDI kontrolcüsü açısal ivmeyi filtrelenmiş jiroskopun türevinden ve
-//! üretilen momenti filtrelenmiş aktüatör tahmininden alır. İki sinyal **aynı**
-//! filtreden geçmelidir; aksi hâlde aralarındaki faz farkı artımlı kontrol
-//! yasasında kalıcı bir hataya dönüşür. Bu yüzden filtre tek bir tipte ve
-//! tamamen yapılandırmasıyla belirlenir.
+//! The INDI controller takes angular acceleration from the derivative of the filtered gyro and
+//! the produced moment from the filtered actuator estimate. The two signals must pass through the **same**
+//! filter; otherwise the phase difference between them turns into a permanent error in the
+//! incremental control law. So the filter is a single type
+//! and is fully determined by its configuration.
 
 use core_types::Vec3;
 
-/// İkinci derece Butterworth alçak geçiren filtre (bilineer dönüşüm,
-/// ön-bükmeli), Direct Form II transpoze.
+/// Second-order Butterworth low-pass filter (bilinear transform,
+/// pre-warped), Direct Form II transposed.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct LowPass2 {
     b0: f32,
@@ -23,10 +23,10 @@ pub struct LowPass2 {
 }
 
 impl LowPass2 {
-    /// `cutoff_hz` kesim frekanslı, `sample_hz` örnekleme frekanslı filtre.
+    /// Filter with cutoff frequency `cutoff_hz` and sampling frequency `sample_hz`.
     ///
-    /// Geçersiz yapılandırma (sıfır/negatif/`NaN` frekans veya Nyquist'e
-    /// eşit/üstü kesim) panik etmez: filtre geçirgen olur (çıktı = girdi).
+    /// An invalid configuration (zero/negative/`NaN` frequency or a cutoff
+    /// equal to or above Nyquist) does not panic: the filter becomes transparent (output = input).
     #[must_use]
     pub fn new(cutoff_hz: f32, sample_hz: f32) -> Self {
         let valid = cutoff_hz > 0.0 && sample_hz > 0.0 && cutoff_hz < 0.5 * sample_hz;
@@ -48,7 +48,7 @@ impl LowPass2 {
         }
     }
 
-    /// Girdiyi değiştirmeden geçiren filtre.
+    /// Filter that passes the input through unchanged.
     #[must_use]
     pub const fn passthrough() -> Self {
         Self {
@@ -62,16 +62,16 @@ impl LowPass2 {
         }
     }
 
-    /// Filtreyi `x` değerinde durağan duruma getirir (adım geçişi olmadan
-    /// başlamak için).
+    /// Settles the filter to the steady state at the value `x` (to start
+    /// without a step transient).
     pub fn reset(&mut self, x: f32) {
-        // Durağan durumda y = x; DF2T durumları buna göre çözülür.
+        // In steady state y = x; the DF2T states are solved accordingly.
         self.z1 = x - self.b0 * x;
         self.z2 = self.b2 * x - self.a2 * x;
     }
 
-    /// Bir örnek uygular. `NaN` girdi filtre durumunu bozmaz: son çıktıyı
-    /// korumak yerine filtre sıfırlanır ve `0.0` döner (güvenli taraf).
+    /// Applies one sample. A `NaN` input does not corrupt the filter state: instead of keeping the last
+    /// output the filter is reset and `0.0` is returned (safe side).
     pub fn apply(&mut self, x: f32) -> f32 {
         if !x.is_finite() {
             self.reset(0.0);
@@ -84,14 +84,14 @@ impl LowPass2 {
     }
 }
 
-/// Üç eksenli [`LowPass2`].
+/// Three-axis [`LowPass2`].
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct LowPass2V3 {
     f: [LowPass2; 3],
 }
 
 impl LowPass2V3 {
-    /// Üç eksende aynı filtre.
+    /// The same filter on three axes.
     #[must_use]
     pub fn new(cutoff_hz: f32, sample_hz: f32) -> Self {
         Self {
@@ -99,14 +99,14 @@ impl LowPass2V3 {
         }
     }
 
-    /// `v` değerinde durağan duruma getirir.
+    /// Settles to the steady state at the value `v`.
     pub fn reset(&mut self, v: Vec3) {
         self.f[0].reset(v.x);
         self.f[1].reset(v.y);
         self.f[2].reset(v.z);
     }
 
-    /// Bir örnek uygular.
+    /// Applies one sample.
     pub fn apply(&mut self, v: Vec3) -> Vec3 {
         Vec3::new(
             self.f[0].apply(v.x),
@@ -121,11 +121,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dc_kazanci_birdir_ve_reset_gecis_uretmez() {
+    fn dc_gain_is_one_and_reset_produces_no_transient() {
         let mut f = LowPass2::new(30.0, 1000.0);
         f.reset(2.5);
         for _ in 0..10 {
-            // f32 katsayılarıyla DC kazancı 1'den ~1e-5 sapar.
+            // With f32 coefficients the DC gain deviates from 1 by ~1e-5.
             assert!((f.apply(2.5) - 2.5).abs() < 2e-4);
         }
         let mut g = LowPass2::new(30.0, 1000.0);
@@ -137,25 +137,25 @@ mod tests {
     }
 
     #[test]
-    fn kesim_frekansinda_yaklasik_3db() {
+    fn gain_is_about_3db_at_the_cutoff_frequency() {
         let (fc, fs) = (30.0, 1000.0);
         let mut f = LowPass2::new(fc, fs);
-        let mut tepe: f32 = 0.0;
+        let mut peak: f32 = 0.0;
         for k in 0..4000 {
             let t = k as f32 / fs;
             let y = f.apply(libm::sinf(2.0 * core::f32::consts::PI * fc * t));
             if k > 2000 {
-                tepe = tepe.max(y.abs());
+                peak = peak.max(y.abs());
             }
         }
         assert!(
-            (tepe - core::f32::consts::FRAC_1_SQRT_2).abs() < 0.02,
-            "{tepe}"
+            (peak - core::f32::consts::FRAC_1_SQRT_2).abs() < 0.02,
+            "{peak}"
         );
     }
 
     #[test]
-    fn gecersiz_yapilandirma_gecirgendir() {
+    fn invalid_configuration_is_transparent() {
         for (fc, fs) in [
             (0.0, 1000.0),
             (600.0, 1000.0),
@@ -168,7 +168,7 @@ mod tests {
     }
 
     #[test]
-    fn nan_filtreyi_bozmaz() {
+    fn nan_does_not_corrupt_the_filter() {
         let mut f = LowPass2::new(30.0, 1000.0);
         f.reset(1.0);
         assert_eq!(f.apply(f32::NAN), 0.0);

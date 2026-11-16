@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "core-failsafe"
-description = "Failsafe durum makinesi."
+description = "Failsafe state machine."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true

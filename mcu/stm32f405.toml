@@ -1,32 +1,34 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# STM32F405 yetenek tablosu (ADR-0008, seviye 2 lint'i bu dosyaya bakar).
+# STM32F405 capability table (ADR-0008; the level 2 lint reads this file).
 #
-# KAYNAK: ST belgeleri — DS8626 (STM32F405xx/F407xx veri sayfası),
-# "Alternate function mapping" tablosu; RM0090 (STM32F405/415, 407/417, 427/437,
-# 429/439 referans kılavuzu), DMA1/DMA2 "request mapping" tabloları.
-# Başka bir otopilot projesinin (Betaflight, ArduPilot, PX4, INAV) hedef/pin
-# dosyalarından veri ALINMAZ (docs/temiz-oda-politikasi.md).
+# SOURCE: ST documents — DS8626 (STM32F405xx/F407xx datasheet),
+# "Alternate function mapping" table; RM0090 (STM32F405/415, 407/417, 427/437,
+# 429/439 reference manual), DMA1/DMA2 "request mapping" tables.
+# No data is TAKEN from the target/pin files of another autopilot project
+# (Betaflight, ArduPilot, PX4, INAV) (docs/temiz-oda-politikasi.md).
 #
-# DURUM (2026-11-01, A8): Bu oturumda ST belgelerine erişilemedi (st.com
-# zaman aşımı). Girdiler yazarın ST belgeleri bilgisinden yazıldı ve belgeyle
-# satır satır KARŞILAŞTIRILMADI; bu yüzden hepsi `verified = false`. boardlint
-# bunları kullanan kartı uyarıyla işaretler. Doğrulayan kişi DS8626/RM0090
-# sürümünü aşağıya yazar, girdiyi karşılaştırır ve `verified = true` yapar.
+# STATUS (2026-11-01, A8): The ST documents could not be reached in this
+# session (st.com timed out). The entries were written from the author's
+# knowledge of the ST documents and were NOT compared line by line with the
+# documents; so all of them are `verified = false`. boardlint marks a board
+# that uses them with a warning. The person who verifies writes the
+# DS8626/RM0090 version below, compares the entry and sets `verified = true`.
 #
-# KAPSAM: Bilinçli olarak dar — yalnızca boards/ornek-f405.toml'un kullandığı
-# pinler ve DMA istekleri. Her pinde yalnızca kartın kullandığı sinyaller ve
-# motor pinlerinde timer seçenekleri listelenir; pinin diğer alternate
-# function'ları eksiktir (tablo "pinde yok" demez, "tabloda yok" der).
-# Yeni pin gerektiren kart, önce bu tabloya belgeden doğrulanmış girdi ekler.
+# SCOPE: Deliberately narrow — only the pins and DMA requests that
+# boards/ornek-f405.toml uses. For each pin only the signals the board uses
+# are listed, and for motor pins the timer options; the other alternate
+# functions of the pin are missing (the table does not say "not on the pin",
+# it says "not in the table"). A board that needs a new pin first adds an
+# entry verified against the documents to this table.
 #
-# Biçim:
-#   [pin.PXn]   af = { <periferik>_<sinyal> = <AF numarası> }; boş = yalnız GPIO
+# Format:
+#   [pin.PXn]   af = { <peripheral>_<signal> = <AF number> }; empty = GPIO only
 #   [dma.<istek>] options = [ { dma, stream, channel } ]
 
 [mcu]
 name = "stm32f405"
-source = "ST DS8626 (alternate function mapping), ST RM0090 (DMA request mapping) — belge sürümü doğrulamada yazılacak"
+source = "ST DS8626 (alternate function mapping), ST RM0090 (DMA request mapping) - document revision to be filled in at verification"
 
 # --- SPI1 (IMU) ---
 
@@ -47,10 +49,10 @@ af = { spi1_mosi = 5 }
 verified = false
 
 [pin.PC4]
-af = {} # kartta GPIO kesme girişi
+af = {} # GPIO interrupt input on the board
 verified = false
 
-# --- I2C1 (barometre) ---
+# --- I2C1 (barometer) ---
 
 [pin.PB8]
 af = { i2c1_scl = 4 }
@@ -60,7 +62,7 @@ verified = false
 af = { i2c1_sda = 4 }
 verified = false
 
-# --- USART1 (telemetri) ---
+# --- USART1 (telemetry) ---
 
 [pin.PA9]
 af = { usart1_tx = 7, tim1_ch2 = 1 }
@@ -70,7 +72,7 @@ verified = false
 af = { usart1_rx = 7, tim1_ch3 = 1 }
 verified = false
 
-# --- Motor çıkışları: TIM3 (AF2) veya TIM8 (AF3) ---
+# --- Motor outputs: TIM3 (AF2) or TIM8 (AF3) ---
 
 [pin.PC6]
 af = { tim3_ch1 = 2, tim8_ch1 = 3, usart6_tx = 8 }
@@ -164,7 +166,7 @@ verified = false
 af = { tim1_ch1 = 1 }
 verified = false
 
-# --- DMA istekleri (RM0090) ---
+# --- DMA requests (RM0090) ---
 
 [dma.spi1_rx]
 options = [{ dma = 2, stream = 0, channel = 3 }, { dma = 2, stream = 2, channel = 3 }]

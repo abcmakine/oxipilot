@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Analog-dijital çevirici (opsiyonel, `adc` özelliği).
+//! Analog-to-digital converter (optional, `adc` feature).
 //!
-//! Tipik kullanım: batarya gerilimi ve akımı, analog hava hızı sensörü, RSSI.
+//! Typical use: battery voltage and current, an analog airspeed sensor, RSSI.
 
 use crate::error::Error;
 
-/// ADC kanalları.
+/// ADC channels.
 pub trait Adc {
-    /// Hata tipi.
+    /// Error type.
     type Error: Error;
 
-    /// Kanal sayısı.
+    /// Number of channels.
     fn channel_count(&self) -> u8;
 
-    /// Bir kanalın ADC pinindeki gerilimi, milivolt.
+    /// The voltage at the ADC pin of a channel, in millivolts.
     ///
-    /// Ölçek (ör. gerilim bölücü oranı) kart tanımından gelir ve sürücü
-    /// katmanında uygulanır; HAL yalnızca pindeki gerilimi bildirir.
+    /// The scale (e.g. a voltage divider ratio) comes from the board definition
+    /// and is applied in the driver layer; the HAL only reports the voltage at
+    /// the pin.
     fn read_mv(&mut self, channel: u8) -> Result<u16, Self::Error>;
 }

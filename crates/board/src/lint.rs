@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Kart tanımı lint'i: ADR-0008'in ilk iki seviyesi.
+//! Board definition lint: the first two levels of ADR-0008.
 //!
-//! 1. **Şema:** alanlar, pin adları, MCU tablosunda pinin varlığı, referans
-//!    verilen bus, bus türüne uyan alanlar, sensör tipi.
-//! 2. **Kaynak çakışması:** aynı pin iki yerde, seçilen alternate function o
-//!    pinde var mı, motor çıkışları timer kanalına düşüyor mu, DMA akışlarına
-//!    çakışmasız bir atama var mı.
+//! 1. **Schema:** fields, pin names, whether the pin exists in the MCU table,
+//!    the referenced bus, fields that fit the bus kind, the sensor type.
+//! 2. **Resource conflict:** the same pin in two places, whether the chosen
+//!    alternate function exists on that pin, whether motor outputs land on a
+//!    timer channel, whether there is a conflict-free assignment of DMA
+//!    streams.
 //!
-//! Timer kanalı ve DMA akışı seçimi küçük bir kısıt aramasıdır: her istek
-//! (SPI rx/tx, DShot çıkışı) seçeneklerinden birini alır, seçilen kaynaklar
-//! ayrık olmalıdır. Arama sırası deterministiktir (dosya ve tablo sırası); aynı
-//! kart ve tablo her zaman aynı atamayı üretir, böylece firmware açılışta aynı
-//! algoritmayla aynı sonuca varabilir.
+//! Choosing the timer channel and the DMA stream is a small constraint
+//! search: each request (SPI rx/tx, DShot output) takes one of its options,
+//! and the chosen resources must be disjoint. The search order is
+//! deterministic (file and table order); the same board and table always give
+//! the same assignment, so the firmware can reach the same result at boot with
+//! the same algorithm.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -24,61 +26,61 @@ use crate::board::BoardDef;
 use crate::drivers::{DriverCatalog, family_of};
 use crate::mcu::McuDef;
 
-/// Bulgunun ağırlığı.
+/// Severity of a finding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
-    /// Kart reddedilir.
+    /// The board is rejected.
     Error,
-    /// Kart geçer, ama bir insan bakmalı.
+    /// The board passes, but a human should look.
     Warning,
 }
 
-/// ADR-0008 doğrulama seviyesi.
+/// ADR-0008 validation level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
-    /// Seviye 1: şema.
+    /// Level 1: schema.
     Schema,
-    /// Seviye 2: kaynak çakışması.
+    /// Level 2: resource conflict.
     Resource,
 }
 
-/// Tek bulgu.
+/// A single finding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
-    /// Ağırlık.
+    /// Severity.
     pub severity: Severity,
-    /// Seviye.
+    /// Level.
     pub level: Level,
-    /// Okunur açıklama: yer + sorun + (varsa) seçenekler.
+    /// Readable description: place + problem + (if any) options.
     pub message: String,
 }
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self.severity {
-            Severity::Error => "hata",
-            Severity::Warning => "uyarı",
+            Severity::Error => "error",
+            Severity::Warning => "warning",
         };
         let l = match self.level {
-            Level::Schema => "şema",
-            Level::Resource => "kaynak",
+            Level::Schema => "schema",
+            Level::Resource => "resource",
         };
         write!(f, "{s}[{l}]: {}", self.message)
     }
 }
 
-/// Lint sonucu.
+/// Lint result.
 #[derive(Debug, Default)]
 pub struct Report {
-    /// Bulgular, bulunma sırasıyla.
+    /// Findings, in the order they were found.
     pub diagnostics: Vec<Diagnostic>,
-    /// Başarılı kaynak ataması: `(istek, seçilen kaynak)`. Hata varsa boş
-    /// olabilir.
+    /// Successful resource assignment: `(request, chosen resource)`. Empty if there is an
+    /// error.
     pub assignment: Vec<(String, String)>,
 }
 
 impl Report {
-    /// Kart reddedildi mi.
+    /// Whether the board was rejected.
     pub fn has_errors(&self) -> bool {
         self.diagnostics
             .iter()
@@ -100,22 +102,22 @@ impl Report {
     }
 }
 
-/// Bir pinin kartta kullanıldığı yer.
+/// A place where a pin is used on the board.
 struct Usage {
     pin: Pin,
     place: String,
-    /// İstenen alternate function; `None` = GPIO (cs, int) veya timer
-    /// (çıkışlar; kanal aramada seçilir).
+    /// The requested alternate function; `None` = GPIO (cs, int) or timer
+    /// (outputs; the channel is chosen in the search).
     af: Option<String>,
 }
 
-/// Aramada seçenek başına tutulan kaynak.
+/// The resource held per option in the search.
 #[derive(Clone, PartialEq, Eq)]
 enum Res {
-    /// Tek sahibi olabilir (timer kanalı, DMA akışı).
+    /// Can have a single owner (timer channel, DMA stream).
     Exclusive(String),
-    /// Paylaşılabilir ama yalnızca aynı değerle (timer → protokol: bir
-    /// timer'ın tüm kanalları aynı frekansta koşar).
+    /// Can be shared, but only with the same value (timer -> protocol: all
+    /// channels of a timer run at the same frequency).
     Shared(String, String),
 }
 
@@ -224,7 +226,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
 
     if board.board.mcu != mcu.mcu.name {
         r.schema(format!(
-            "board.mcu = \"{}\", ama tablo \"{}\" için",
+            "board.mcu = \"{}\", but the table is for \"{}\"",
             board.board.mcu, mcu.mcu.name
         ));
     }
@@ -235,7 +237,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     {
         r.schema(format!(
-            "board.uid = \"{uid}\": yalnızca küçük harf, rakam ve '-' kullanılabilir"
+            "board.uid = \"{uid}\": only lowercase letters, digits and '-' are allowed"
         ));
     }
 
@@ -268,13 +270,13 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
     let mut add = |r: &mut Report, text: &str, place: String, af: Option<String>| {
         let Some(pin) = Pin::parse(text) else {
             r.schema(format!(
-                "{place} = \"{text}\": geçersiz pin adı (beklenen: PA0..PK15)"
+                "{place} = \"{text}\": invalid pin name (expected: PA0..PK15)"
             ));
             return;
         };
         if !mcu.pin.contains_key(text) {
             r.schema(format!(
-                "{place} = \"{text}\": pin {} tablosunda yok (pin yoksa veya tablo eksikse mcu/{}.toml düzeltilmeli)",
+                "{place} = \"{text}\": pin is not in the {} table (if the pin exists, fix mcu/{}.toml)",
                 mcu.mcu.name, mcu.mcu.name
             ));
             return;
@@ -288,7 +290,7 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
             Some(_) => (&["scl", "sda"], &["scl", "sda"]),
             None => {
                 r.schema(format!(
-                    "bus.{name}: bilinmeyen bus türü (anahtar spiN veya i2cN olmalı)"
+                    "bus.{name}: unknown bus kind (the key must be spiN or i2cN)"
                 ));
                 continue;
             }
@@ -296,14 +298,12 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
         let present: Vec<&str> = bus.signals().map(|(s, _)| s).collect();
         for s in required {
             if !present.contains(s) {
-                r.schema(format!("bus.{name}.{s}: eksik"));
+                r.schema(format!("bus.{name}.{s}: missing"));
             }
         }
         for (s, pin) in bus.signals() {
             if !allowed.contains(&s) {
-                r.schema(format!(
-                    "bus.{name}.{s}: bu bus türünde böyle bir sinyal yok"
-                ));
+                r.schema(format!("bus.{name}.{s}: no such signal on this bus kind"));
                 continue;
             }
             add(
@@ -318,12 +318,12 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
     for (name, u) in &board.uart {
         if !(name.starts_with("usart") || name.starts_with("uart")) {
             r.schema(format!(
-                "uart.{name}: anahtar periferik adı olmalı (usartN veya uartN)"
+                "uart.{name}: the key must be a peripheral name (usartN or uartN)"
             ));
             continue;
         }
         if u.tx.is_none() && u.rx.is_none() {
-            r.schema(format!("uart.{name}: tx veya rx'ten en az biri gerekli"));
+            r.schema(format!("uart.{name}: at least one of tx or rx is required"));
         }
         for (s, pin) in [("tx", &u.tx), ("rx", &u.rx)] {
             if let Some(pin) = pin {
@@ -340,30 +340,30 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
     for (name, s) in &board.sensor {
         match board.bus.get(&s.bus).map(|_| bus_kind(&s.bus)) {
             None => r.schema(format!(
-                "sensor.{name}.bus = \"{}\": böyle bir [bus.{}] tanımlı değil",
+                "sensor.{name}.bus = \"{}\": no such [bus.{}] is defined",
                 s.bus, s.bus
             )),
             Some(Some("spi")) => {
                 if s.cs.is_none() {
-                    r.schema(format!("sensor.{name}: SPI sensörü cs pini ister"));
+                    r.schema(format!("sensor.{name}: an SPI sensor needs a cs pin"));
                 }
                 if s.addr.is_some() {
-                    r.schema(format!("sensor.{name}.addr: SPI sensöründe adres olmaz"));
+                    r.schema(format!("sensor.{name}.addr: an SPI sensor has no address"));
                 }
             }
             Some(Some(_)) => {
                 match s.addr {
-                    None => r.schema(format!("sensor.{name}: I2C sensörü addr ister")),
+                    None => r.schema(format!("sensor.{name}: an I2C sensor needs addr")),
                     Some(a) if !(0x08..=0x77).contains(&a) => r.schema(format!(
-                        "sensor.{name}.addr = {a:#04x}: 7 bit I2C adresi 0x08..0x77 aralığında olmalı"
+                        "sensor.{name}.addr = {a:#04x}: a 7-bit I2C address must be in the range 0x08..0x77"
                     )),
                     Some(_) => {}
                 }
                 if s.cs.is_some() {
-                    r.schema(format!("sensor.{name}.cs: I2C sensöründe cs olmaz"));
+                    r.schema(format!("sensor.{name}.cs: an I2C sensor has no cs"));
                 }
             }
-            // Bus'ın kendisi zaten şema hatası verdi.
+            // The bus itself already gave a schema error.
             Some(None) => {}
         }
         if let Some(cs) = &s.cs {
@@ -380,7 +380,7 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
 
     for (name, o) in &board.out {
         if o.pins.is_empty() {
-            r.schema(format!("out.{name}.pins: boş"));
+            r.schema(format!("out.{name}.pins: empty"));
         }
         for (i, pin) in o.pins.iter().enumerate() {
             add(r, pin, format!("out.{name}[{i}]"), None);
@@ -394,7 +394,7 @@ fn check_conflicts(usages: &[Usage], mcu: &McuDef, r: &mut Report) {
     for u in usages {
         if let Some(first) = seen.get(&u.pin) {
             r.resource(format!(
-                "{} iki yerde kullanılıyor: {first} ve {}",
+                "{} is used in two places: {first} and {}",
                 u.pin, u.place
             ));
         } else {
@@ -406,10 +406,10 @@ fn check_conflicts(usages: &[Usage], mcu: &McuDef, r: &mut Report) {
         if !caps.af.contains_key(af) {
             let avail: Vec<&str> = caps.af.keys().map(String::as_str).collect();
             r.resource(format!(
-                "{} = {pin_name}: bu pinde {af} alternate function'ı yok (pindeki: {})",
+                "{} = {pin_name}: this pin has no {af} alternate function (on the pin: {})",
                 u.place,
                 if avail.is_empty() {
-                    "yalnızca GPIO".to_string()
+                    "GPIO only".to_string()
                 } else {
                     avail.join(", ")
                 }
@@ -424,14 +424,14 @@ fn check_i2c_addresses(board: &BoardDef, r: &mut Report) {
         let Some(a) = s.addr else { continue };
         if let Some(first) = seen.insert((&s.bus, a), name) {
             r.resource(format!(
-                "{} üzerinde {a:#04x} adresi iki sensörde: sensor.{first} ve sensor.{name}",
+                "{} has address {a:#04x} on two sensors: sensor.{first} and sensor.{name}",
                 s.bus
             ));
         }
     }
 }
 
-/// `tim8_ch1` biçimindeki AF adı timer kanalı mı (tümleyen `_ch1n` değil).
+/// Whether an AF name of the form `tim8_ch1` is a timer channel (not the complementary `_ch1n`).
 fn timer_of(af: &str) -> Option<&str> {
     let (tim, ch) = af.split_once('_')?;
     let ok = tim.len() > 3
@@ -451,7 +451,7 @@ fn build_requests(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Request
             let req = format!("{name}_{dir}");
             let Some(d) = mcu.dma.get(&req) else {
                 r.resource(format!(
-                    "bus.{name}: DMA isteği {req} {} tablosunda yok",
+                    "bus.{name}: DMA request {req} is not in the {} table",
                     mcu.mcu.name
                 ));
                 continue;
@@ -475,7 +475,7 @@ fn build_requests(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Request
         for (i, text) in o.pins.iter().enumerate() {
             let place = format!("out.{name}[{i}]");
             let Some(caps) = mcu.pin.get(text) else {
-                continue; // Şema hatası zaten yazıldı.
+                continue; // The schema error was already written.
             };
             let mut options = Vec::new();
             let mut missing_dma = Vec::new();
@@ -512,11 +512,11 @@ fn build_requests(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Request
             }
             if timers.is_empty() {
                 r.resource(format!(
-                    "{place} = {text}: pin hiçbir timer kanalına düşmüyor"
+                    "{place} = {text}: the pin maps to no timer channel"
                 ));
             } else if options.is_empty() {
                 r.resource(format!(
-                    "{place} = {text}: {proto} DMA ister, ama pindeki timer kanallarının ({}) DMA isteği tabloda yok",
+                    "{place} = {text}: {proto} needs DMA, but the DMA request of the timer channels on the pin ({}) is not in the table",
                     missing_dma.join(", ")
                 ));
             } else {
@@ -544,7 +544,7 @@ fn compatible(held: &[(Res, usize)], res: &[Res]) -> bool {
     })
 }
 
-/// İlk `reqs.len()` isteğe çakışmasız seçim; bulunursa seçenek indeksleri.
+/// A conflict-free choice for the first `reqs.len()` requests; the option indices if one is found.
 fn solve(reqs: &[Request]) -> Option<Vec<usize>> {
     fn go(reqs: &[Request], k: usize, held: &mut Vec<(Res, usize)>, pick: &mut Vec<usize>) -> bool {
         let Some(req) = reqs.get(k) else { return true };
@@ -576,8 +576,9 @@ fn solve_and_report(reqs: &[Request], r: &mut Report) {
             .collect();
         return;
     }
-    // Teşhis: çözümsüz olan en kısa öneki bul; son eklenen isteğin her
-    // seçeneği için önekin bir çözümünde o kaynağı kimin tuttuğunu yaz.
+    // Diagnosis: find the shortest unsolvable prefix; for each option of the
+    // last added request, write who holds that resource in one solution of
+    // the prefix.
     let Some(k) = (1..=reqs.len()).find(|&n| solve(&reqs[..n]).is_none()) else {
         return;
     };
@@ -597,11 +598,11 @@ fn solve_and_report(reqs: &[Request], r: &mut Report) {
                 .filter(|(h, _)| !compatible(&[(h.clone(), 0)], &c.res))
                 .map(|(_, j)| prefix[*j].name.as_str())
                 .collect();
-            format!("{} (tutan: {})", c.label, who.join(", "))
+            format!("{} (held by: {})", c.label, who.join(", "))
         })
         .collect();
     r.resource(format!(
-        "{}: çakışmasız timer/DMA seçeneği yok; seçenekler: {}",
+        "{}: no timer/DMA choice without a conflict; choices: {}",
         bad.name,
         detail.join("; ")
     ));
@@ -623,8 +624,8 @@ fn warn_unverified(
     pins.dedup();
     let pins: Vec<String> = pins.iter().map(Pin::to_string).collect();
 
-    // Kullanılan DMA istekleri: SPI rx/tx ve DShot çıkışlarının timer
-    // kanalları (atamada seçilen kanal belli değilse adayların hepsi).
+    // DMA requests in use: SPI rx/tx and the timer channels of DShot outputs
+    // (all candidates if the channel chosen in the assignment is not known).
     let mut dma: Vec<String> = reqs
         .iter()
         .filter(|q| mcu.dma.contains_key(&q.name))
@@ -646,7 +647,7 @@ fn warn_unverified(
             Severity::Warning,
             Level::Resource,
             format!(
-                "doğrulanmamış {} girdileri kullanılıyor — pin: [{}], dma: [{}]",
+                "unverified {} entries in use — pin: [{}], dma: [{}]",
                 mcu.mcu.name,
                 pins.join(", "),
                 dma.join(", ")
@@ -661,7 +662,7 @@ mod tests {
 
     const MCU: &str = r#"
 [mcu]
-name = "deneme"
+name = "testmcu"
 source = "test"
 [pin.PA0]
 af = { tim1_ch1 = 1, tim1_ch1n = 2 }
@@ -679,9 +680,10 @@ options = [{ dma = 1, stream = 1, channel = 1 }]
 verified = true
 "#;
 
-    fn kos(kart: &str) -> Report {
+    fn run(board_text: &str) -> Report {
         let mcu = crate::mcu::parse(MCU).unwrap();
-        let text = std::format!("[board]\nname = \"T\"\nmcu = \"deneme\"\nuid = \"t\"\n{kart}");
+        let text =
+            std::format!("[board]\nname = \"T\"\nmcu = \"testmcu\"\nuid = \"t\"\n{board_text}");
         let drivers =
             crate::drivers::DriverCatalog::parse(include_str!("../../drivers/manifest.toml"))
                 .unwrap();
@@ -690,7 +692,7 @@ verified = true
 
     #[test]
     fn log_flash_on_the_imu_bus_is_rejected() {
-        let r = kos("[bus.spi1]
+        let r = run("[bus.spi1]
 sck = \"PA0\"
 miso = \"PA1\"
 mosi = \"PA2\"
@@ -712,38 +714,38 @@ cs = \"PA4\"");
     }
 
     #[test]
-    fn pwm_cikisi_dma_istemez() {
-        // PA2'nin timer kanalı için DMA girdisi yok: PWM'de sorun değil.
-        let r = kos("[out.servo]\npins = [\"PA2\"]\nprotocol = \"pwm\"");
+    fn pwm_output_needs_no_dma() {
+        // PA2's timer channel has no DMA entry: not a problem for PWM.
+        let r = run("[out.servo]\npins = [\"PA2\"]\nprotocol = \"pwm\"");
         assert!(!r.has_errors(), "{:?}", r.diagnostics);
         assert_eq!(r.assignment[0].1, "tim2_ch1");
     }
 
     #[test]
-    fn dshot_cikisi_dma_girdisi_olmadan_reddedilir() {
-        let r = kos("[out.motor]\npins = [\"PA2\"]\nprotocol = \"dshot300\"");
+    fn dshot_output_without_a_dma_entry_is_rejected() {
+        let r = run("[out.motor]\npins = [\"PA2\"]\nprotocol = \"dshot300\"");
         assert!(
             r.diagnostics
                 .iter()
-                .any(|d| d.message.contains("DMA isteği tabloda yok"))
+                .any(|d| d.message.contains("is not in the table"))
         );
     }
 
     #[test]
-    fn farkli_protokoller_ayni_timeri_paylasamaz() {
-        let r = kos("[out.motor]\npins = [\"PA0\"]\nprotocol = \"dshot600\"\n\
+    fn different_protocols_cannot_share_a_timer() {
+        let r = run("[out.motor]\npins = [\"PA0\"]\nprotocol = \"dshot600\"\n\
              [out.servo]\npins = [\"PA1\"]\nprotocol = \"pwm\"");
         assert!(r.has_errors());
         assert!(
             r.diagnostics
                 .iter()
-                .any(|d| d.message.contains("tutan: out.motor[0] PA0"))
+                .any(|d| d.message.contains("held by: out.motor[0] PA0"))
         );
     }
 
     #[test]
-    fn tumleyen_kanal_motor_cikisi_sayilmaz() {
-        let r = kos("[out.motor]\npins = [\"PA0\"]\nprotocol = \"pwm\"");
+    fn complementary_channel_does_not_count_as_a_motor_output() {
+        let r = run("[out.motor]\npins = [\"PA0\"]\nprotocol = \"pwm\"");
         assert_eq!(
             r.assignment,
             std::vec![("out.motor[0] PA0".into(), "tim1_ch1".into())]
@@ -751,8 +753,8 @@ cs = \"PA4\"");
     }
 
     #[test]
-    fn dogrulanmamis_girdi_uyari_uretir_hata_degil() {
-        let r = kos("[out.servo]\npins = [\"PA2\"]\nprotocol = \"pwm\"");
+    fn unverified_entry_gives_a_warning_not_an_error() {
+        let r = run("[out.servo]\npins = [\"PA2\"]\nprotocol = \"pwm\"");
         assert!(!r.has_errors());
         let u: Vec<_> = r
             .diagnostics
@@ -764,8 +766,8 @@ cs = \"PA4\"");
     }
 
     #[test]
-    fn ayni_kart_ayni_atamayi_uretir() {
+    fn same_board_gives_the_same_assignment() {
         let k = "[out.motor]\npins = [\"PA0\", \"PA1\"]\nprotocol = \"dshot600\"";
-        assert_eq!(kos(k).assignment, kos(k).assignment);
+        assert_eq!(run(k).assignment, run(k).assignment);
     }
 }

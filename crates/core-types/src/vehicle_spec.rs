@@ -1,71 +1,71 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Araç tipinin çekirdeğe anlattığı şey: serbestlik dereceleri, alan ve
-//! genelleştirilmiş kuvvet.
+//! What the vehicle type tells the core: degrees of freedom, domain and
+//! generalized force.
 //!
-//! `Vehicle` trait'inin kendisi `core-vehicle` içindedir; burada yalnızca o
-//! trait'in döndürdüğü **veri** tipleri durur, çünkü kontrol ve tahsis
-//! katmanları bunları `core-vehicle`'a bağımlı olmadan kullanır.
+//! The `Vehicle` trait itself is in `core-vehicle`; only the **data** types the
+//! trait returns live here, because the control and allocation
+//! layers use them without depending on `core-vehicle`.
 
 use crate::vec::Vec3;
 
-/// Aracın çalıştığı ortam.
+/// The environment the vehicle operates in.
 ///
-/// Kestirim çekirdeği aynı kalır; ortam yalnızca hangi ölçüm modellerinin
-/// eklendiğini ve hangi kısıtların geçerli olduğunu belirler. InEKF'in bu
-/// projede seçilmesinin nedeni tam olarak budur: araç tipi değişince
-/// kestirimci değişmez, ölçüm modelleri değişir.
+/// The estimation core stays the same; the environment only determines which measurement models
+/// are added and which constraints apply. This is exactly the reason InEKF was chosen
+/// in this project: when the vehicle type changes the
+/// estimator does not change, the measurement models do.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Domain {
-    /// Hava: üç boyutlu hareket, yer çekimi başat kuvvet.
+    /// Air: three-dimensional motion, gravity is the dominant force.
     #[default]
     Air,
-    /// Kara: iki boyutlu hareket, zemin teması kısıtı.
+    /// Ground: two-dimensional motion, ground-contact constraint.
     Ground,
-    /// Su üstü: iki boyutlu hareket, dalga hareketi nedeniyle yönelim
-    /// ölçümü kısmi.
+    /// Surface water: two-dimensional motion, attitude
+    /// measurement is partial because of wave motion.
     Surface,
-    /// Sualtı: üç boyutlu hareket, derinlik ve DVL ölçümleri.
+    /// Underwater: three-dimensional motion, depth and DVL measurements.
     Underwater,
 }
 
 impl Domain {
-    /// Bu ortamda dikey hareket kontrol edilen bir büyüklük mü.
+    /// Whether vertical motion is a controlled quantity in this environment.
     #[must_use]
     pub fn controls_vertical(self) -> bool {
         matches!(self, Self::Air | Self::Underwater)
     }
 
-    /// Bu ortamda GNSS yükseklik ölçümü anlamlı mı.
+    /// Whether the GNSS height measurement is meaningful in this environment.
     ///
-    /// Su üstü araçlarında yükseklik neredeyse sabittir ve GNSS dikey gürültüsü
-    /// gereksiz bilgidir; sualtında GNSS hiç yoktur.
+    /// On surface vessels the height is almost constant and GNSS vertical noise
+    /// is needless information; underwater there is no GNSS at all.
     #[must_use]
     pub fn uses_gnss_altitude(self) -> bool {
         matches!(self, Self::Air)
     }
 }
 
-/// Serbestlik derecesi tanımı.
+/// Degrees-of-freedom definition.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DofSpec {
-    /// Kontrol edilebilen öteleme serbestliği sayısı (rover: 1, quad: 3).
+    /// Number of controllable translational degrees of freedom (rover: 1, quad: 3).
     pub translational: u8,
-    /// Kontrol edilebilen dönme serbestliği sayısı (rover: 1, quad: 3).
+    /// Number of controllable rotational degrees of freedom (rover: 1, quad: 3).
     pub rotational: u8,
-    /// Araç holonomik mi: her yöne bağımsız hareket edebiliyor mu.
+    /// Whether the vehicle is holonomic: whether it can move independently in every direction.
     ///
-    /// Ackermann bir rover holonomik değildir (yana gidemez); diferansiyel bir
-    /// rover da değildir (anında yana gidemez). Bu bayrak, görev katmanının
-    /// üretebileceği yörünge sınıfını belirler.
+    /// An Ackermann rover is not holonomic (it cannot move sideways); a differential
+    /// rover is not either (it cannot move sideways instantly). This flag determines the
+    /// class of trajectories the mission layer can produce.
     pub holonomic: bool,
-    /// Ortam.
+    /// Environment.
     pub domain: Domain,
 }
 
 impl DofSpec {
-    /// Standart bir multikopter.
+    /// A standard multicopter.
     #[must_use]
     pub const fn multirotor() -> Self {
         Self {
@@ -76,7 +76,7 @@ impl DofSpec {
         }
     }
 
-    /// Sabit kanat: itki tek eksende, dönüş koordineli manevra gerektirir.
+    /// Fixed-wing: thrust on a single axis, turning requires a coordinated manoeuvre.
     #[must_use]
     pub const fn fixed_wing() -> Self {
         Self {
@@ -87,7 +87,7 @@ impl DofSpec {
         }
     }
 
-    /// Diferansiyel veya Ackermann kara aracı.
+    /// Differential or Ackermann ground vehicle.
     #[must_use]
     pub const fn ground_rover() -> Self {
         Self {
@@ -98,7 +98,7 @@ impl DofSpec {
         }
     }
 
-    /// Tek pervaneli/dümenli su üstü aracı.
+    /// Single-propeller/rudder surface vessel.
     #[must_use]
     pub const fn surface_vessel() -> Self {
         Self {
@@ -109,7 +109,7 @@ impl DofSpec {
         }
     }
 
-    /// Bu araç dikey hareketi kontrol ediyor mu.
+    /// Whether this vehicle controls vertical motion.
     #[must_use]
     pub fn has_vertical_control(&self) -> bool {
         self.domain.controls_vertical() && self.translational >= 3
@@ -122,30 +122,30 @@ impl Default for DofSpec {
     }
 }
 
-/// Genelleştirilmiş kuvvet: kontrol katmanının istediği, tahsis katmanının
-/// aktüatörlere dağıttığı büyüklük.
+/// Generalized force: what the control layer requests and the allocation layer
+/// distributes to the actuators.
 ///
-/// Gövde çerçevesindedir. Kontrol katmanı bunu üretir ve **aktüatörleri
-/// bilmez**; hangi motorun ne kadar döneceğini yalnızca araç eklentisinin
-/// `allocate()` fonksiyonu bilir. Bu ayrım, aynı kontrolcünün quadrotor,
-/// hexarotor ve rover için değişmeden çalışmasını sağlar.
+/// It is in the body frame. The control layer produces it and **does not know the
+/// actuators**; which motor spins how much is known only to the vehicle plugin's
+/// `allocate()` function. This separation lets the same controller work unchanged
+/// for quadrotor, hexarotor and rover.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Wrench {
-    /// İstenen kuvvet, gövde çerçevesi, Newton.
+    /// Requested force, body frame, Newtons.
     pub force_n: Vec3,
-    /// İstenen moment, gövde çerçevesi, Newton-metre.
+    /// Requested moment, body frame, Newton-metres.
     pub torque_nm: Vec3,
 }
 
 impl Wrench {
-    /// Sıfır kuvvet ve moment.
+    /// Zero force and moment.
     pub const ZERO: Self = Self {
         force_n: Vec3::ZERO,
         torque_nm: Vec3::ZERO,
     };
 
-    /// Tüm bileşenler sonlu mu.
+    /// Whether all components are finite.
     #[must_use]
     pub fn is_finite(&self) -> bool {
         self.force_n.is_finite() && self.torque_nm.is_finite()
@@ -157,16 +157,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn quad_dikey_kontrol_eder_rover_etmez() {
+    fn quad_controls_vertical_rover_does_not() {
         assert!(DofSpec::multirotor().has_vertical_control());
         assert!(!DofSpec::ground_rover().has_vertical_control());
         assert!(!DofSpec::surface_vessel().has_vertical_control());
     }
 
     #[test]
-    fn sabit_kanat_dikey_kontrolu_uc_eksenli_degil() {
-        // Sabit kanat yükseklik değiştirir ama bunu bağımsız bir öteleme
-        // serbestliğiyle değil hız ve yönelim üzerinden yapar.
+    fn fixed_wing_vertical_control_is_not_three_axis() {
+        // Fixed-wing changes altitude but does not do it with an independent translational
+        // degree of freedom; it does it through speed and attitude.
         let fw = DofSpec::fixed_wing();
         assert!(fw.domain.controls_vertical());
         assert!(!fw.has_vertical_control());
@@ -174,14 +174,14 @@ mod tests {
     }
 
     #[test]
-    fn deniz_araci_gnss_yuksekligi_kullanmaz() {
+    fn sea_vehicle_does_not_use_gnss_height() {
         assert!(!Domain::Surface.uses_gnss_altitude());
         assert!(!Domain::Underwater.uses_gnss_altitude());
         assert!(Domain::Air.uses_gnss_altitude());
     }
 
     #[test]
-    fn wrench_sagligi() {
+    fn wrench_health() {
         assert!(Wrench::ZERO.is_finite());
         let bad = Wrench {
             force_n: Vec3::new(f32::NAN, 0.0, 0.0),

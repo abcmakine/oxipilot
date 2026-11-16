@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "sizecheck"
-description = "Flash/RAM boyut bütçesi kapısı ve no-alloc doğrulaması."
+description = "Flash/RAM size-budget gate and no-alloc verification."
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true

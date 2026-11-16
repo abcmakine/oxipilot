@@ -1,58 +1,58 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Sensör örnek tipleri.
+//! Sensor sample types.
 //!
-//! Soyutlama **ölçüm seviyesindedir**, bus seviyesinde değil. Çekirdek
-//! [`ImuSample`] tüketir, `SpiBus` değil:
+//! The abstraction is **at the measurement level**, not at the bus level. The core
+//! consumes [`ImuSample`], not `SpiBus`:
 //!
 //! ```text
-//! Gerçek uçuş:  SPI  -> ICM42688 sürücüsü -> ImuSample -> çekirdek
-//! SITL:         fizik motoru              -> ImuSample -> çekirdek
-//! HIL:          UART (host'tan)           -> ImuSample -> çekirdek (MCU'da)
+//! Real flight:  SPI  -> ICM42688 driver -> ImuSample -> core
+//! SITL:         physics engine          -> ImuSample -> core
+//! HIL:          UART (from the host)    -> ImuSample -> core (on the MCU)
 //! ```
 //!
-//! Soyutlama bus seviyesinde kalırsa HIL için sahte bir SPI cihazı simüle etmek
-//! gerekir; bu, kaçınılması gereken bilinen bir tuzaktır.
+//! If the abstraction stays at the bus level, a fake SPI device has to be simulated for HIL;
+//! this is a known trap to be avoided.
 
 use crate::time::Timestamp;
 use crate::vec::Vec3;
 
-/// Aynı türden birden fazla sensörü ayırt eden mantıksal kimlik.
+/// Logical identity that tells apart several sensors of the same kind.
 ///
-/// Kart tanımındaki `imu0`, `imu1` sırasına karşılık gelir; fiziksel bus
-/// adresine değil. Böylece bir sensör başka bir bus'a taşındığında log ve
-/// parametre uyumluluğu bozulmaz.
+/// Corresponds to the `imu0`, `imu1` order in the board definition; not to the physical bus
+/// address. This way, when a sensor is moved to another bus, log and
+/// parameter compatibility is not broken.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SensorId(pub u8);
 
-/// Eylemsizlik ölçüm birimi örneği.
+/// Inertial measurement unit sample.
 ///
-/// Gövde çerçevesindedir ve **kart rotasyonu uygulanmış** haldedir: rotasyon
-/// düzeltmesi sürücü katmanında yapılır, çekirdek daima gövde çerçevesi görür.
+/// It is in the body frame and **board rotation has been applied**: the rotation
+/// correction is done in the driver layer, the core always sees the body frame.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ImuSample {
-    /// Örneğin alındığı an.
+    /// The moment the sample was taken.
     pub t: Timestamp,
-    /// Hangi IMU.
+    /// Which IMU.
     pub id: SensorId,
-    /// Açısal hız, gövde çerçevesi, radyan/saniye.
+    /// Angular rate, body frame, radians/second.
     pub gyro_rps: Vec3,
-    /// Özgül kuvvet (proper acceleration), gövde çerçevesi, m/s².
+    /// Specific force (proper acceleration), body frame, m/s².
     ///
-    /// Yer çekimi **çıkarılmamıştır**: durağan bir araçta bu vektörün
-    /// büyüklüğü ~9.81 olur. Yer çekimini çıkarmak kestirimcinin işidir.
+    /// Gravity is **not subtracted**: for a still vehicle the magnitude of this vector
+    /// is ~9.81. Subtracting gravity is the estimator's job.
     pub accel_mps2: Vec3,
-    /// Sensör sıcaklığı (°C). Sıcaklık bağımlı bias düzeltmesi için taşınır.
+    /// Sensor temperature (°C). Carried for temperature-dependent bias correction.
     pub temp_c: f32,
 }
 
 impl ImuSample {
-    /// Örnek sağlıklı mı: tüm bileşenler sonlu ve gyro makul aralıkta.
+    /// Whether the sample is healthy: all components finite and gyro in a plausible range.
     ///
-    /// Eşik 35 rad/s (~2000 °/s) tipik MEMS jiroskop tam ölçek sınırıdır;
-    /// üzerindeki değer doyum veya bus hatası demektir ve kestirime girmemesi
-    /// gerekir.
+    /// The threshold of 35 rad/s (~2000 °/s) is the typical MEMS gyro full-scale limit;
+    /// a value above it means saturation or a bus error and must
+    /// not enter the estimator.
     #[must_use]
     pub fn is_plausible(&self) -> bool {
         self.gyro_rps.is_finite()
@@ -62,128 +62,128 @@ impl ImuSample {
     }
 }
 
-/// Manyetometre örneği.
+/// Magnetometer sample.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MagSample {
-    /// Örneğin alındığı an.
+    /// The moment the sample was taken.
     pub t: Timestamp,
-    /// Hangi manyetometre.
+    /// Which magnetometer.
     pub id: SensorId,
-    /// Manyetik alan, gövde çerçevesi, Gauss.
+    /// Magnetic field, body frame, Gauss.
     pub field_gauss: Vec3,
 }
 
-/// Barometre örneği.
+/// Barometer sample.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BaroSample {
-    /// Örneğin alındığı an.
+    /// The moment the sample was taken.
     pub t: Timestamp,
-    /// Hangi barometre.
+    /// Which barometer.
     pub id: SensorId,
-    /// Mutlak basınç, Pascal.
+    /// Absolute pressure, Pascal.
     pub pressure_pa: f32,
-    /// Sensör sıcaklığı, °C.
+    /// Sensor temperature, °C.
     pub temp_c: f32,
 }
 
-/// GNSS çözüm tipi.
+/// GNSS solution type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum GnssFixType {
-    /// Çözüm yok.
+    /// No solution.
     #[default]
     NoFix,
-    /// 2B çözüm (yükseklik güvenilmez).
+    /// 2D solution (height unreliable).
     Fix2d,
-    /// 3B çözüm.
+    /// 3D solution.
     Fix3d,
-    /// Diferansiyel düzeltmeli 3B.
+    /// Differential-corrected 3D.
     Dgps,
     /// RTK float.
     RtkFloat,
-    /// RTK sabitlenmiş.
+    /// RTK fixed.
     RtkFixed,
 }
 
 impl GnssFixType {
-    /// Yatay konum kullanılabilir mi.
+    /// Whether the horizontal position is usable.
     #[must_use]
     pub fn has_horizontal(self) -> bool {
         !matches!(self, Self::NoFix)
     }
 
-    /// Dikey konum kullanılabilir mi.
+    /// Whether the vertical position is usable.
     #[must_use]
     pub fn has_vertical(self) -> bool {
         !matches!(self, Self::NoFix | Self::Fix2d)
     }
 }
 
-/// GNSS konum çözümü.
+/// GNSS position solution.
 ///
-/// Koordinatlar tamsayı ölçeklidir. Bunun nedeni `f64` yasağıdır: 1e-7 derece
-/// çözünürlük ~1.1 cm'dir ve `i32` tüm dünyayı kapsar, oysa `f32` enlem/boylam
-/// için yalnızca ~1 m çözünürlük verir — konum tutma için yetersizdir.
+/// Coordinates are integer-scaled. The reason is the `f64` ban: 1e-7 degree
+/// resolution is ~1.1 cm and `i32` covers the whole world, whereas `f32` gives only ~1 m resolution
+/// for latitude/longitude, which is insufficient for position hold.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GnssFix {
-    /// Örneğin alındığı an (yerel monotonik zaman, GNSS zamanı değil).
+    /// The moment the sample was taken (local monotonic time, not GNSS time).
     pub t: Timestamp,
-    /// Hangi alıcı.
+    /// Which receiver.
     pub id: SensorId,
-    /// Çözüm tipi.
+    /// Solution type.
     pub fix_type: GnssFixType,
-    /// Enlem, 1e-7 derece.
+    /// Latitude, 1e-7 degrees.
     pub lat_1e7: i32,
-    /// Boylam, 1e-7 derece.
+    /// Longitude, 1e-7 degrees.
     pub lon_1e7: i32,
-    /// Elipsoit üstü yükseklik, milimetre.
+    /// Height above the ellipsoid, millimetres.
     pub alt_mm: i32,
-    /// NED çerçevesinde hız, m/s.
+    /// Velocity in the NED frame, m/s.
     pub vel_ned_mps: Vec3,
-    /// Yatay konum doğruluğu, metre.
+    /// Horizontal position accuracy, metres.
     pub h_acc_m: f32,
-    /// Dikey konum doğruluğu, metre.
+    /// Vertical position accuracy, metres.
     pub v_acc_m: f32,
-    /// Hız doğruluğu, m/s.
+    /// Velocity accuracy, m/s.
     pub s_acc_mps: f32,
-    /// Kullanılan uydu sayısı.
+    /// Number of satellites used.
     pub satellites: u8,
-    /// UTC epoch'undan itibaren mikrosaniye. Remote ID ve İHATTYS için gerekir;
-    /// kontrol döngüsü bu alanı **kullanmaz** (sıçrayabilir).
+    /// Microseconds since the UTC epoch. Needed for Remote ID and İHATTYS;
+    /// the control loop does **not use** this field (it can jump).
     pub utc_us: u64,
 }
 
-/// Hava hızı örneği (sabit kanat ve VTOL için).
+/// Airspeed sample (for fixed-wing and VTOL).
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AirspeedSample {
-    /// Örneğin alındığı an.
+    /// The moment the sample was taken.
     pub t: Timestamp,
-    /// Hangi sensör.
+    /// Which sensor.
     pub id: SensorId,
-    /// Diferansiyel basınç, Pascal.
+    /// Differential pressure, Pascal.
     pub diff_pressure_pa: f32,
-    /// Sensör sıcaklığı, °C.
+    /// Sensor temperature, °C.
     pub temp_c: f32,
 }
 
-/// Mesafe sensörü örneği (lidar, sonar; kara ve deniz araçlarında engel
-/// algılama, hava araçlarında iniş yüksekliği).
+/// Range sensor sample (lidar, sonar; obstacle
+/// detection on ground and sea vehicles, landing height on aircraft).
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct RangeSample {
-    /// Örneğin alındığı an.
+    /// The moment the sample was taken.
     pub t: Timestamp,
-    /// Hangi sensör.
+    /// Which sensor.
     pub id: SensorId,
-    /// Ölçülen mesafe, metre.
+    /// Measured distance, metres.
     pub distance_m: f32,
-    /// Sinyal kalitesi 0..=255; 0 geçersiz demektir.
+    /// Signal quality 0..=255; 0 means invalid.
     pub quality: u8,
-    /// Ölçüm yönü, gövde çerçevesinde birim vektör (aşağı bakan sensör için
+    /// Measurement direction, unit vector in the body frame (for a downward-looking sensor
     /// `(0, 0, 1)`).
     pub direction_body: Vec3,
 }
@@ -192,7 +192,7 @@ pub struct RangeSample {
 mod tests {
     use super::*;
 
-    fn ornek(gyro: Vec3, accel: Vec3) -> ImuSample {
+    fn sample(gyro: Vec3, accel: Vec3) -> ImuSample {
         ImuSample {
             t: Timestamp::ZERO,
             id: SensorId(0),
@@ -203,25 +203,25 @@ mod tests {
     }
 
     #[test]
-    fn durgun_imu_makul() {
-        let s = ornek(Vec3::ZERO, Vec3::new(0.0, 0.0, -9.81));
+    fn still_imu_is_plausible() {
+        let s = sample(Vec3::ZERO, Vec3::new(0.0, 0.0, -9.81));
         assert!(s.is_plausible());
     }
 
     #[test]
-    fn doymus_gyro_reddedilir() {
-        let s = ornek(Vec3::new(100.0, 0.0, 0.0), Vec3::new(0.0, 0.0, -9.81));
+    fn saturated_gyro_is_rejected() {
+        let s = sample(Vec3::new(100.0, 0.0, 0.0), Vec3::new(0.0, 0.0, -9.81));
         assert!(!s.is_plausible());
     }
 
     #[test]
-    fn nan_reddedilir() {
-        let s = ornek(Vec3::ZERO, Vec3::new(f32::NAN, 0.0, 0.0));
+    fn nan_is_rejected() {
+        let s = sample(Vec3::ZERO, Vec3::new(f32::NAN, 0.0, 0.0));
         assert!(!s.is_plausible());
     }
 
     #[test]
-    fn fix_tipi_yetenekleri() {
+    fn fix_type_capabilities() {
         assert!(!GnssFixType::NoFix.has_horizontal());
         assert!(GnssFixType::Fix2d.has_horizontal());
         assert!(!GnssFixType::Fix2d.has_vertical());

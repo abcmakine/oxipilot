@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "sim-vehicles"
-description = "Simülasyon araç modelleri ve parametreleri."
+description = "Simulation vehicle models and parameters."
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true

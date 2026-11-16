@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Kart tanımlarını MCU yetenek tablosuna karşı doğrular (ADR-0008, seviye 1-2).
+//! Validates board definitions against the MCU capability table (ADR-0008, levels 1-2).
 //!
 //! ```text
-//! boardlint [--mcu-dir DİZİN] [--drivers MANIFEST] [-v] KART.toml...
+//! boardlint [--mcu-dir DIR] [--drivers MANIFEST] [-v] BOARD.toml...
 //! ```
 //!
-//! Her kartın MCU tablosu `<DİZİN>/<board.mcu>.toml`'dan okunur (varsayılan
+//! Each board's MCU table is read from `<DIR>/<board.mcu>.toml` (default
 //! `mcu`); sensor types and UART functions are checked against the driver
-//! manifest (default `crates/drivers/manifest.toml`). Çıkış kodu: 0 tüm kartlar geçti (uyarı olabilir), 1 en az bir kart
-//! reddedildi, 2 kullanım hatası, okunamayan dosya veya bozuk MCU tablosu.
+//! manifest (default `crates/drivers/manifest.toml`). Exit code: 0 all boards passed (warnings possible), 1 at least one board
+//! was rejected, 2 usage error, unreadable file or corrupt MCU table.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,11 +22,11 @@ use oxi_board::{board, lint, mcu};
 const USAGE: &str =
     "usage: boardlint [--mcu-dir DIR] [--drivers MANIFEST] [--image-dir DIR] [-v] BOARD.toml...";
 
-/// Bir kartın sonucu.
+/// The result for one board.
 enum Outcome {
     Ok,
     Rejected,
-    /// Kartın suçu olmayan hata (MCU tablosu yok/bozuk, dosya okunamadı).
+    /// An error that is not the board's fault (MCU table missing/corrupt, file unreadable).
     Broken,
 }
 
@@ -41,7 +41,7 @@ fn main() -> ExitCode {
         match a.as_str() {
             "--mcu-dir" => match args.next() {
                 Some(d) => mcu_dir = d.into(),
-                None => return usage("--mcu-dir bir dizin ister"),
+                None => return usage("--mcu-dir needs a directory"),
             },
             "--image-dir" => match args.next() {
                 Some(d) => image_dir = Some(d.into()),
@@ -56,12 +56,12 @@ fn main() -> ExitCode {
                 println!("{USAGE}");
                 return ExitCode::SUCCESS;
             }
-            s if s.starts_with('-') => return usage(&format!("bilinmeyen seçenek: {s}")),
+            s if s.starts_with('-') => return usage(&format!("unknown option: {s}")),
             _ => files.push(PathBuf::from(a)),
         }
     }
     if files.is_empty() {
-        return usage("en az bir kart dosyası gerekli");
+        return usage("at least one board file is required");
     }
 
     let drivers = match std::fs::read_to_string(&manifest)
@@ -93,7 +93,7 @@ fn main() -> ExitCode {
     }
     let ok = files.len() - rejected - broken;
     println!(
-        "boardlint: {} kart, {ok} geçti, {rejected} reddedildi, {broken} okunamadı",
+        "boardlint: {} boards, {ok} passed, {rejected} rejected, {broken} unreadable",
         files.len()
     );
     if broken > 0 {
@@ -122,15 +122,15 @@ fn check(
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("{p}: okunamadı: {e}");
+            eprintln!("{p}: unreadable: {e}");
             return Outcome::Broken;
         }
     };
     let def = match board::parse(&text) {
         Ok(d) => d,
         Err(e) => {
-            // TOML/şema hatası kartın hatasıdır: seviye 1.
-            eprintln!("{p}: hata[şema]: {}", e.to_string().trim_end());
+            // A TOML/schema error is the board's fault: level 1.
+            eprintln!("{p}: error[schema]: {}", e.to_string().trim_end());
             return Outcome::Rejected;
         }
     };
@@ -156,10 +156,10 @@ fn check(
             .iter()
             .filter(|d| d.severity == Severity::Error)
             .count();
-        eprintln!("{p}: REDDEDİLDİ ({n} hata)");
+        eprintln!("{p}: REJECTED ({n} errors)");
         return Outcome::Rejected;
     }
-    println!("{p}: geçti ({})", def.board.uid);
+    println!("{p}: passed ({})", def.board.uid);
     if let Some(dir) = image_dir {
         // Board image for the firmware (ADR-0008): written only for boards
         // that passed.
@@ -184,10 +184,10 @@ fn check(
 
 fn load_mcu(path: &Path) -> Result<McuDef, String> {
     let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("MCU tablosu {} okunamadı: {e}", path.display()))?;
+        .map_err(|e| format!("MCU table {} unreadable: {e}", path.display()))?;
     mcu::parse(&text).map_err(|e| {
         format!(
-            "MCU tablosu {} bozuk: {}",
+            "MCU table {} is corrupt: {}",
             path.display(),
             e.to_string().trim_end()
         )

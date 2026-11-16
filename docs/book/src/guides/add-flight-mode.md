@@ -1,0 +1,70 @@
+# Add a flight mode
+
+A flight mode is what the operator selects; the control layer below it
+(`ControlMode`) is what the core actually runs. Background:
+[Modes, arming and failsafe](../subsystems/modes-and-failsafe.md) and
+phase 7 of [Life of a control step](../architecture/control-step.md#7-control-and-allocation).
+
+`FlightMode::Land` is the worked example of a mode that is only half
+there: it has a number everywhere (log, MAVLink, scenarios, notices) but
+no entry in `handle_command` and no branch in `control`, so every request
+for it is refused with `ModeUnsupportedForVehicle`. Finishing it follows
+these same steps.
+
+## Steps
+
+1. **Type.** `FlightMode` in `crates/core-types/src/mode.rs`; also answer
+   `is_autonomous` and `required_control` for it.
+2. **Entering it.** `Autopilot::handle_command`
+   (`crates/core-autopilot/src/lib.rs`): an arm `Command::SetMode(YourMode)`
+   that checks, in this order as the existing modes do, attitude
+   (`EstimatorNotReady`), armed (`NotArmed`), already in it
+   (`AlreadyInState`), RC if the pilot flies it (`RcMissing`), the sensors
+   it needs (`MissingSensorForMode`), then sets its setpoints and calls
+   `set_mode`. **Without this arm the request falls into the catch-all
+   and is refused.** If it is an operator mode the geofence may override,
+   add it to the `fence_forced` arm above (`ComplianceDenied`) and to
+   `is_operator_mode`.
+3. **Flying it.** `Autopilot::control`: a branch in the `match self.mode`
+   that returns `(collective, torque, ControlMode)` and calls
+   `update_landed` and `update_idle_disarm`. **The catch-all branch
+   gives the disarmed safe output**, so a mode without a branch is armed
+   with motors at zero. Decide whether the pilot's stick is the thrust
+   (`manual_throttle`): it changes landing detection, the touchdown ramp
+   and thrust-gain learning.
+4. **Leaving it.** `supervise`: what happens when RC, attitude, height or
+   position is lost in this mode (`enter_failsafe`, or a fall back as
+   PositionHold -> AltHold -> Stabilize does). RC switches: `rc_switches`
+   leaves the mode switch alone in SafetyOverride and while Return is held.
+5. **Log.** `wire_enum!(FlightMode { ... })` in `crates/log/src/wire.rs`:
+   next free number (0..=8 are taken), never reused; raise
+   `SCHEMA_VERSION`.
+6. **MAVLink number.** `custom_mode` in `crates/mavlink/src/lib.rs` (next
+   free number), `mode_to_custom` in `crates/firmware/src/main.rs`,
+   `mode_to_custom` and `custom_to_mode` in
+   `sim/runner/src/mavlink_link.rs`, and the table in
+   [MAVLink contract](../reference/mavlink.md).
+7. **Selectable from the board.** `core_command` (`DO_SET_MODE`) accepts
+   what `params::mode_from_code` returns plus Land. To put it on the
+   transmitter's mode switch, extend `mode_from_code` and raise `max` of
+   `RC_MODE1` .. `RC_MODE6` in `DEFS` (then regenerate the parameter page,
+   see [Add a parameter](add-parameter.md)).
+8. **Notices.** `crates/firmware/src/notices.rs`, `mode`: add it to `ALL`
+   (raise the array size) and give it a short name.
+9. **Scenarios.** `ModeName` in `sim/runner/src/scenario.rs` and
+   `ModeName::of` (no wildcard: does not compile until named).
+10. **OxiDeck** has its own mode mapping (`mode_from_custom` in
+    `src-tauri/src/mavlink_link.rs` of that repository).
+11. **Tests**: entering and refusing (`crates/core-autopilot/src/tests.rs`),
+    flying it in SITL (`sim/runner/src/tests_flight.rs`), losing each
+    sensor it needs, and a scenario if it has a failure path.
+12. **Document** it in the modes table, with what it needs.
+
+## Gates that catch a miss
+
+| Miss | Caught by |
+|---|---|
+| Log, notices, scenario, SITL `custom_mode` mapping, firmware `mode_to_custom` | build (exhaustive matches): `test`, `lint`, `boyut` for the firmware |
+| No `handle_command` arm or no `control` branch | only behaviour tests: both `match`es have a catch-all |
+| Notices `ALL` without the mode | nothing: the notice prints `?` |
+| `SCHEMA_VERSION` | nothing: review it |

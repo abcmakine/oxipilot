@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "core-vehicle"
-description = "Vehicle trait'i ve araç eklentileri (hava/kara/deniz)."
+description = "Vehicle trait and vehicle plugins (air/ground/sea)."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true

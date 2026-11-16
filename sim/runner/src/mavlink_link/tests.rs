@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! MAVLink köprüsü testleri: sahte bir yer istasyonu SITL'i uçurur.
+//! MAVLink bridge tests: a fake ground station flies the SITL.
 
 use super::*;
 use crate::SimConfig;
@@ -9,14 +9,14 @@ const GCS: Endpoint = Endpoint {
     compid: 190,
 };
 
-fn cerceve<M: Message>(m: &M) -> Frame {
+fn frame_of<M: Message>(m: &M) -> Frame {
     let mut b = [0u8; MAX_FRAME_LEN];
     let n = encode(m, 0, GCS, &mut b);
     let mut p = Parser::new();
-    b[..n].iter().find_map(|&x| p.push(x)).expect("çerçeve")
+    b[..n].iter().find_map(|&x| p.push(x)).expect("frame")
 }
 
-fn coz(outbox: &[Vec<u8>]) -> Vec<Frame> {
+fn decode_all(outbox: &[Vec<u8>]) -> Vec<Frame> {
     let mut p = Parser::new();
     let mut v = Vec::new();
     for d in outbox {
@@ -32,24 +32,24 @@ fn coz(outbox: &[Vec<u8>]) -> Vec<Frame> {
     v
 }
 
-/// Joystick'i 50 Hz'de sürerek `saniye` koşar; giden çerçeveleri döner.
-fn kos(sim: &mut Sim, br: &mut MavlinkBridge, saniye: f32, js: ManualControl) -> Vec<Frame> {
+/// Runs for `seconds` driving the joystick at 50 Hz; returns the outgoing frames.
+fn run_for(sim: &mut Sim, br: &mut MavlinkBridge, seconds: f32, js: ManualControl) -> Vec<Frame> {
     let mut out = Vec::new();
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "test"
     )]
-    let n = (saniye * 1000.0) as u64;
+    let n = (seconds * 1000.0) as u64;
     for i in 0..n {
         if i % 20 == 0 {
-            br.handle(&cerceve(&js), sim);
+            br.handle(&frame_of(&js), sim);
         }
         let rec = sim.step();
         br.after_step(&rec, sim);
         out.extend(br.take_outbox());
     }
-    coz(&out)
+    decode_all(&out)
 }
 
 fn joystick(x: i16, y: i16, z: i16) -> ManualControl {
@@ -63,7 +63,7 @@ fn joystick(x: i16, y: i16, z: i16) -> ManualControl {
     }
 }
 
-fn arm_komutu() -> CommandLong {
+fn arm_command() -> CommandLong {
     CommandLong {
         param1: 1.0,
         command: cmd::COMPONENT_ARM_DISARM,
@@ -73,131 +73,131 @@ fn arm_komutu() -> CommandLong {
     }
 }
 
-fn son<M: Message>(f: &[Frame]) -> Option<M> {
+fn last_of<M: Message>(f: &[Frame]) -> Option<M> {
     f.iter().rev().find_map(Frame::parse::<M>)
 }
 
 #[test]
-fn gcs_arm_eder_althold_secer_joystickle_tirmanir() {
+fn gcs_arms_selects_althold_and_climbs_with_the_joystick() {
     let mut sim = Sim::new(SimConfig::default());
     let mut br = MavlinkBridge::new();
-    let alt_gaz = joystick(0, 0, 0);
-    let f = kos(&mut sim, &mut br, 5.0, alt_gaz);
-    let hb = son::<Heartbeat>(&f).expect("heartbeat yok");
+    let low_throttle = joystick(0, 0, 0);
+    let f = run_for(&mut sim, &mut br, 5.0, low_throttle);
+    let hb = last_of::<Heartbeat>(&f).expect("no heartbeat");
     assert_eq!(hb.base_mode & mode_flag::SAFETY_ARMED, 0);
     assert_eq!(hb.system_status, state::STANDBY);
 
-    br.handle(&cerceve(&arm_komutu()), &mut sim);
-    let f = kos(&mut sim, &mut br, 0.3, alt_gaz);
-    let ack = son::<CommandAck>(&f).expect("ack yok");
+    br.handle(&frame_of(&arm_command()), &mut sim);
+    let f = run_for(&mut sim, &mut br, 0.3, low_throttle);
+    let ack = last_of::<CommandAck>(&f).expect("no ack");
     assert_eq!(ack.command, cmd::COMPONENT_ARM_DISARM);
     assert_eq!(ack.result, result::ACCEPTED);
 
     br.handle(
-        &cerceve(&SetMode {
+        &frame_of(&SetMode {
             custom_mode: custom_mode::ALT_HOLD,
             target_system: 1,
             base_mode: mode_flag::CUSTOM_MODE_ENABLED,
         }),
         &mut sim,
     );
-    // Tam gaz yukarı (AltHold: 2.5 m/s tırmanma), sonra orta.
-    let _ = kos(&mut sim, &mut br, 2.5, joystick(0, 0, 1000));
-    let f = kos(&mut sim, &mut br, 1.5, joystick(0, 0, 500));
-    let hb = son::<Heartbeat>(&f).expect("heartbeat yok");
+    // Full throttle up (AltHold: 2.5 m/s climb), then centred.
+    let _ = run_for(&mut sim, &mut br, 2.5, joystick(0, 0, 1000));
+    let f = run_for(&mut sim, &mut br, 1.5, joystick(0, 0, 500));
+    let hb = last_of::<Heartbeat>(&f).expect("no heartbeat");
     assert_ne!(hb.base_mode & mode_flag::SAFETY_ARMED, 0);
     assert_eq!(hb.custom_mode, custom_mode::ALT_HOLD);
     assert_eq!(hb.system_status, state::ACTIVE);
-    let pos = son::<GlobalPositionInt>(&f).expect("konum yok");
+    let pos = last_of::<GlobalPositionInt>(&f).expect("no position");
     assert!(
         pos.relative_alt > 3_000,
-        "göreli irtifa {} mm",
+        "relative altitude {} mm",
         pos.relative_alt
     );
-    // Telemetri gerçek durumla tutarlı (kestirim, 0.5 m içinde).
-    #[allow(clippy::cast_possible_truncation, reason = "test, küçük irtifa")]
-    let gercek_mm = (sim.truth().altitude_m() * 1000.0) as i32;
+    // Telemetry is consistent with the true state (estimate, within 0.5 m).
+    #[allow(clippy::cast_possible_truncation, reason = "test, small altitude")]
+    let true_mm = (sim.truth().altitude_m() * 1000.0) as i32;
     assert!(
-        (pos.relative_alt - gercek_mm).abs() < 500,
-        "{} / {gercek_mm}",
+        (pos.relative_alt - true_mm).abs() < 500,
+        "{} / {true_mm}",
         pos.relative_alt
     );
-    let att = son::<Attitude>(&f).expect("yönelim yok");
+    let att = last_of::<Attitude>(&f).expect("no attitude");
     assert!(att.roll.abs() < 0.05 && att.pitch.abs() < 0.05);
 }
 
 #[test]
-fn gaz_yukaridayken_arm_reddedilir_ve_bildirilir() {
+fn arm_is_refused_and_reported_with_the_throttle_up() {
     let mut sim = Sim::new(SimConfig::default());
     let mut br = MavlinkBridge::new();
-    let _ = kos(&mut sim, &mut br, 5.0, joystick(0, 0, 600));
-    br.handle(&cerceve(&arm_komutu()), &mut sim);
-    let f = kos(&mut sim, &mut br, 0.3, joystick(0, 0, 600));
-    let ack = son::<CommandAck>(&f).expect("ack yok");
+    let _ = run_for(&mut sim, &mut br, 5.0, joystick(0, 0, 600));
+    br.handle(&frame_of(&arm_command()), &mut sim);
+    let f = run_for(&mut sim, &mut br, 0.3, joystick(0, 0, 600));
+    let ack = last_of::<CommandAck>(&f).expect("no ack");
     assert_eq!(ack.result, result::DENIED);
     assert_eq!(sim.autopilot().mode(), FlightMode::Disarmed);
 }
 
 #[test]
-fn bilinmeyen_komut_desteklenmiyor_yaniti_alir() {
+fn unknown_command_gets_an_unsupported_reply() {
     let mut sim = Sim::new(SimConfig::default());
     let mut br = MavlinkBridge::new();
     br.handle(
-        &cerceve(&CommandLong {
+        &frame_of(&CommandLong {
             command: 31_000,
             ..CommandLong::default()
         }),
         &mut sim,
     );
-    let f = coz(&br.take_outbox());
+    let f = decode_all(&br.take_outbox());
     assert_eq!(
-        son::<CommandAck>(&f).map(|a| a.result),
+        last_of::<CommandAck>(&f).map(|a| a.result),
         Some(result::UNSUPPORTED)
     );
 }
 
 #[test]
-fn joystick_susarsa_rc_kaybi_failsafe_e_gecer() {
+fn joystick_silence_becomes_rc_loss_and_failsafe() {
     let mut sim = Sim::new(SimConfig::default());
     let mut br = MavlinkBridge::new();
-    let _ = kos(&mut sim, &mut br, 5.0, joystick(0, 0, 0));
-    br.handle(&cerceve(&arm_komutu()), &mut sim);
-    let _ = kos(&mut sim, &mut br, 0.3, joystick(0, 0, 0));
+    let _ = run_for(&mut sim, &mut br, 5.0, joystick(0, 0, 0));
+    br.handle(&frame_of(&arm_command()), &mut sim);
+    let _ = run_for(&mut sim, &mut br, 0.3, joystick(0, 0, 0));
     br.handle(
-        &cerceve(&SetMode {
+        &frame_of(&SetMode {
             custom_mode: custom_mode::ALT_HOLD,
             ..SetMode::default()
         }),
         &mut sim,
     );
-    let _ = kos(&mut sim, &mut br, 2.0, joystick(0, 0, 1000));
-    // Joystick susar: 0.5 s sonra RC kesilir, 0.5 s sonra çekirdek RC
-    // kaybını görür. Heartbeat 1 Hz olduğundan pencere 2.5 s.
+    let _ = run_for(&mut sim, &mut br, 2.0, joystick(0, 0, 1000));
+    // The joystick goes silent: after 0.5 s the RC is cut, and after another 0.5 s the core sees the RC
+    // loss. The heartbeat is 1 Hz, so the window is 2.5 s.
     let mut out = Vec::new();
     for _ in 0..2500 {
         let rec = sim.step();
         br.after_step(&rec, &mut sim);
         out.extend(br.take_outbox());
     }
-    let hb = son::<Heartbeat>(&coz(&out)).expect("heartbeat yok");
+    let hb = last_of::<Heartbeat>(&decode_all(&out)).expect("no heartbeat");
     assert_eq!(hb.custom_mode, custom_mode::SAFETY_OVERRIDE);
     assert_eq!(hb.system_status, state::CRITICAL);
     assert_eq!(sim.autopilot().mode(), FlightMode::SafetyOverride);
 }
 
 #[test]
-fn udp_uzerinden_heartbeat_gelir() {
+fn heartbeat_arrives_over_udp() {
     let gcs = UdpSocket::bind("127.0.0.1:0").unwrap();
     gcs.set_read_timeout(Some(StdDuration::from_secs(5)))
         .unwrap();
     let addr = gcs.local_addr().unwrap();
     let h = std::thread::spawn(move || run(Sim::new(SimConfig::default()), addr, false, Some(2.0)));
     let mut buf = [0u8; 512];
-    let (n, _) = gcs.recv_from(&mut buf).expect("datagram gelmedi");
-    let f = coz(&[buf[..n].to_vec()]);
+    let (n, _) = gcs.recv_from(&mut buf).expect("no datagram arrived");
+    let f = decode_all(&[buf[..n].to_vec()]);
     assert!(
         f.iter().any(|x| x.parse::<Heartbeat>().is_some()),
-        "ilk datagramda heartbeat yok: {f:?}"
+        "no heartbeat in the first datagram: {f:?}"
     );
     h.join().unwrap().unwrap();
 }
@@ -220,8 +220,8 @@ fn set(name: &str, value: f32) -> ParamSet {
 fn param_list_sends_every_parameter_once() {
     let mut sim = Sim::new(SimConfig::default());
     let mut br = MavlinkBridge::new();
-    br.handle(&cerceve(&ParamRequestList::default()), &mut sim);
-    let v = param_values(&coz(&br.take_outbox()));
+    br.handle(&frame_of(&ParamRequestList::default()), &mut sim);
+    let v = param_values(&decode_all(&br.take_outbox()));
     let n = sim.autopilot().params().len();
     assert_eq!(v.len(), n);
     for (i, p) in v.iter().enumerate() {
@@ -240,7 +240,7 @@ fn param_read_by_name_and_by_index() {
     let mut sim = Sim::new(SimConfig::default());
     let mut br = MavlinkBridge::new();
     br.handle(
-        &cerceve(&ParamRequestRead {
+        &frame_of(&ParamRequestRead {
             param_index: -1,
             param_id: Name16::from_name("FS_HOLD_T"),
             ..ParamRequestRead::default()
@@ -248,13 +248,13 @@ fn param_read_by_name_and_by_index() {
         &mut sim,
     );
     br.handle(
-        &cerceve(&ParamRequestRead {
+        &frame_of(&ParamRequestRead {
             param_index: 0,
             ..ParamRequestRead::default()
         }),
         &mut sim,
     );
-    let v = param_values(&coz(&br.take_outbox()));
+    let v = param_values(&decode_all(&br.take_outbox()));
     assert_eq!(v[0].param_id.as_str(), Some("FS_HOLD_T"));
     assert_eq!(v[1].param_index, 0);
 }
@@ -263,17 +263,17 @@ fn param_read_by_name_and_by_index() {
 fn param_set_goes_through_the_core_and_reads_back_the_value_in_effect() {
     let mut sim = Sim::new(SimConfig::default());
     let mut br = MavlinkBridge::new();
-    br.handle(&cerceve(&set("RTL_RETURN_ALT", 25.0)), &mut sim);
+    br.handle(&frame_of(&set("RTL_RETURN_ALT", 25.0)), &mut sim);
     let rec = sim.step();
     br.after_step(&rec, &mut sim);
-    let v = param_values(&coz(&br.take_outbox()));
+    let v = param_values(&decode_all(&br.take_outbox()));
     assert_eq!(v.len(), 1);
     assert!((v[0].param_value - 25.0).abs() < 1e-6);
     let i = usize::from(v[0].param_index);
     assert_eq!(sim.autopilot().params().f32(i), 25.0);
 
     // Out of range: refused by the core, the old value is read back.
-    br.handle(&cerceve(&set("RTL_RETURN_ALT", 500.0)), &mut sim);
+    br.handle(&frame_of(&set("RTL_RETURN_ALT", 500.0)), &mut sim);
     let rec = sim.step();
     assert!(
         rec.outputs
@@ -282,26 +282,26 @@ fn param_set_goes_through_the_core_and_reads_back_the_value_in_effect() {
             .any(|(_, e)| matches!(e, Event::ParamRejected { .. }))
     );
     br.after_step(&rec, &mut sim);
-    let v = param_values(&coz(&br.take_outbox()));
+    let v = param_values(&decode_all(&br.take_outbox()));
     assert!((v[0].param_value - 25.0).abs() < 1e-6);
 
     // Unknown name: no answer at all.
-    br.handle(&cerceve(&set("NO_SUCH_PARAM", 1.0)), &mut sim);
+    br.handle(&frame_of(&set("NO_SUCH_PARAM", 1.0)), &mut sim);
     let rec = sim.step();
     br.after_step(&rec, &mut sim);
-    assert!(param_values(&coz(&br.take_outbox())).is_empty());
+    assert!(param_values(&decode_all(&br.take_outbox())).is_empty());
 }
 
 #[test]
 fn disarmed_only_parameter_cannot_change_in_flight() {
     let mut sim = Sim::new(SimConfig::default());
     let mut br = MavlinkBridge::new();
-    let _ = kos(&mut sim, &mut br, 5.0, joystick(0, 0, 0));
-    br.handle(&cerceve(&arm_komutu()), &mut sim);
-    let _ = kos(&mut sim, &mut br, 0.3, joystick(0, 0, 0));
+    let _ = run_for(&mut sim, &mut br, 5.0, joystick(0, 0, 0));
+    br.handle(&frame_of(&arm_command()), &mut sim);
+    let _ = run_for(&mut sim, &mut br, 0.3, joystick(0, 0, 0));
     assert_ne!(sim.autopilot().mode(), FlightMode::Disarmed);
-    br.handle(&cerceve(&set("RC_TIMEOUT_T", 2.0)), &mut sim);
-    let f = kos(&mut sim, &mut br, 0.02, joystick(0, 0, 0));
+    br.handle(&frame_of(&set("RC_TIMEOUT_T", 2.0)), &mut sim);
+    let f = run_for(&mut sim, &mut br, 0.02, joystick(0, 0, 0));
     let v = param_values(&f);
     assert!(
         v.iter()
@@ -317,7 +317,7 @@ fn first<M: Message>(f: &[Frame]) -> Option<M> {
 /// GCS side of a mission upload: answers every MISSION_REQUEST_INT.
 fn upload(sim: &mut Sim, br: &mut MavlinkBridge, items: &[MissionItemInt]) -> MissionAck {
     br.handle(
-        &cerceve(&MissionCount {
+        &frame_of(&MissionCount {
             count: u16::try_from(items.len()).unwrap(),
             target_system: 1,
             ..MissionCount::default()
@@ -327,12 +327,12 @@ fn upload(sim: &mut Sim, br: &mut MavlinkBridge, items: &[MissionItemInt]) -> Mi
     for _ in 0..200 {
         let rec = sim.step();
         br.after_step(&rec, sim);
-        let f = coz(&br.take_outbox());
+        let f = decode_all(&br.take_outbox());
         if let Some(a) = first::<MissionAck>(&f) {
             return a;
         }
         if let Some(r) = first::<MissionRequestInt>(&f) {
-            br.handle(&cerceve(&items[usize::from(r.seq)]), sim);
+            br.handle(&frame_of(&items[usize::from(r.seq)]), sim);
         }
     }
     panic!("no MISSION_ACK");
@@ -365,17 +365,17 @@ fn mission_upload_is_acked_after_the_core_accepts_and_downloads_back() {
     assert_eq!(a.result, mission_result::ACCEPTED);
     assert_eq!(sim.autopilot().mission().len(), 3);
 
-    br.handle(&cerceve(&MissionRequestList::default()), &mut sim);
-    let f = coz(&br.take_outbox());
+    br.handle(&frame_of(&MissionRequestList::default()), &mut sim);
+    let f = decode_all(&br.take_outbox());
     assert_eq!(first::<MissionCount>(&f).map(|c| c.count), Some(3));
     br.handle(
-        &cerceve(&MissionRequestInt {
+        &frame_of(&MissionRequestInt {
             seq: 1,
             ..MissionRequestInt::default()
         }),
         &mut sim,
     );
-    let back = first::<MissionItemInt>(&coz(&br.take_outbox())).expect("item 1");
+    let back = first::<MissionItemInt>(&decode_all(&br.take_outbox())).expect("item 1");
     assert_eq!(
         (back.command, back.x, back.y, back.z),
         (cmd::NAV_WAYPOINT, 410_000_000, 290_000_000, 12.0)
@@ -401,19 +401,19 @@ fn unsupported_item_aborts_the_upload_and_keeps_the_old_mission() {
 fn mission_start_command_flies_and_reports_the_current_item() {
     let mut sim = Sim::new(SimConfig::default());
     let mut br = MavlinkBridge::new();
-    let _ = kos(&mut sim, &mut br, 5.0, joystick(0, 0, 0));
+    let _ = run_for(&mut sim, &mut br, 5.0, joystick(0, 0, 0));
     let a = upload(&mut sim, &mut br, &[item(0, cmd::NAV_TAKEOFF, 4.0)]);
     assert_eq!(a.result, mission_result::ACCEPTED);
-    br.handle(&cerceve(&arm_komutu()), &mut sim);
-    let _ = kos(&mut sim, &mut br, 0.3, joystick(0, 0, 0));
+    br.handle(&frame_of(&arm_command()), &mut sim);
+    let _ = run_for(&mut sim, &mut br, 0.3, joystick(0, 0, 0));
     br.handle(
-        &cerceve(&CommandLong {
+        &frame_of(&CommandLong {
             command: cmd::MISSION_START,
             ..CommandLong::default()
         }),
         &mut sim,
     );
-    let f = kos(&mut sim, &mut br, 5.0, joystick(0, 0, 0));
+    let f = run_for(&mut sim, &mut br, 5.0, joystick(0, 0, 0));
     assert_eq!(first::<MissionCurrent>(&f).map(|c| c.seq), Some(0));
     assert_eq!(
         f.iter()

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# Sentetik test tablosu: gerçek bir MCU değildir. İki timer kanalı aynı ve
-# tek DMA akışına bağlanabilir; iki DShot çıkışı birlikte atanamaz.
+# Synthetic test table: not a real MCU. Two timer channels are the same and
+# can be bound to a single DMA stream; two DShot outputs cannot be assigned together.
 [mcu]
-name = "deneme"
+name = "synthetic"
 source = "test verisi"
 
 [pin.PA0]

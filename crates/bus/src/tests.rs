@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Bus sözleşme testleri.
+//! Bus contract tests.
 
 extern crate std;
 
 use super::*;
 
 #[test]
-fn yeni_abone_yalnizca_sonraki_mesajlari_gorur() {
+fn new_subscriber_sees_only_later_messages() {
     let t: Topic<u32, 4> = Topic::new();
     t.publish(1);
     let mut s = t.subscribe();
@@ -17,7 +17,7 @@ fn yeni_abone_yalnizca_sonraki_mesajlari_gorur() {
 }
 
 #[test]
-fn en_eskiden_abone_arabellekteki_gecmisi_gorur() {
+fn subscriber_from_oldest_sees_the_buffered_history() {
     let t: Topic<u32, 4> = Topic::new();
     for i in 0..6 {
         t.publish(i);
@@ -29,12 +29,12 @@ fn en_eskiden_abone_arabellekteki_gecmisi_gorur() {
     assert_eq!(
         s.lost(),
         0,
-        "abone başladığında zaten silinmiş olanlar kayıp sayılmaz"
+        "messages already gone when the subscriber started do not count as lost"
     );
 }
 
 #[test]
-fn geride_kalan_abone_kaybini_sayar_ve_en_eskiden_surer() {
+fn lagging_subscriber_counts_its_loss_and_continues_from_the_oldest() {
     let t: Topic<u32, 4> = Topic::new();
     let mut s = t.subscribe();
     for i in 0..10 {
@@ -48,21 +48,21 @@ fn geride_kalan_abone_kaybini_sayar_ve_en_eskiden_surer() {
 }
 
 #[test]
-fn aboneler_birbirinden_bagimsizdir() {
+fn subscribers_are_independent() {
     let t: Topic<u32, 8> = Topic::new();
-    let mut hizli = t.subscribe();
-    let mut yavas = t.subscribe();
+    let mut fast = t.subscribe();
+    let mut slow = t.subscribe();
     t.publish(10);
     t.publish(20);
-    assert_eq!(hizli.try_recv(), Some(10));
-    assert_eq!(hizli.try_recv(), Some(20));
-    // Hızlı abonenin okuması yavaşın imlecini etkilemez.
-    assert_eq!(yavas.try_recv(), Some(10));
-    assert_eq!(yavas.pending(), 1);
+    assert_eq!(fast.try_recv(), Some(10));
+    assert_eq!(fast.try_recv(), Some(20));
+    // The fast subscriber's reads do not affect the slow one's cursor.
+    assert_eq!(slow.try_recv(), Some(10));
+    assert_eq!(slow.pending(), 1);
 }
 
 #[test]
-fn son_deger_imlecsiz_okunur() {
+fn last_value_is_read_without_a_cursor() {
     let t: Topic<u32, 2> = Topic::new();
     assert_eq!(t.latest(), None);
     t.publish(5);
@@ -73,7 +73,7 @@ fn son_deger_imlecsiz_okunur() {
 }
 
 #[test]
-fn bosaltma_arabellek_dolunca_kalanlari_korur() {
+fn drain_keeps_the_rest_when_the_buffer_fills() {
     let t: Topic<u32, 8> = Topic::new();
     let mut s = t.subscribe();
     for i in 0..5 {
@@ -82,14 +82,14 @@ fn bosaltma_arabellek_dolunca_kalanlari_korur() {
     let mut buf = [0; 3];
     assert_eq!(s.drain_into(&mut buf), 3);
     assert_eq!(buf, [0, 1, 2]);
-    assert_eq!(s.pending(), 2, "sığmayan mesajlar kaybolmamalı");
+    assert_eq!(s.pending(), 2, "messages that did not fit must not be lost");
     assert_eq!(s.drain_into(&mut buf), 2);
     assert_eq!(&buf[..2], &[3, 4]);
     assert_eq!(s.lost(), 0);
 }
 
 #[test]
-fn kapasite_bir_iken_calisir() {
+fn works_with_capacity_one() {
     let t: Topic<u8, 1> = Topic::new();
     let mut s = t.subscribe();
     t.publish(1);
@@ -99,8 +99,8 @@ fn kapasite_bir_iken_calisir() {
 }
 
 #[test]
-fn konu_static_olarak_tutulabilir() {
-    // Platform katmanı bus'ı `static` tutabilmeli; `static mut` gerekmemeli.
+fn topic_can_be_held_as_a_static() {
+    // The platform layer must be able to hold the bus as a `static`; `static mut` must not be needed.
     static T: Topic<u16, 4> = Topic::new();
     let mut s = T.subscribe();
     T.publish(42);
@@ -108,9 +108,10 @@ fn konu_static_olarak_tutulabilir() {
 }
 
 #[test]
-fn eszamanli_yayim_ve_okuma_sirayi_ve_hesabi_korur() {
-    // Kesme içinde yayımlayan sürücü + görevde okuyan abone senaryosunun host
-    // karşılığı: her mesaj ya alınır ya kayıp sayılır, sıra asla bozulmaz.
+fn concurrent_publish_and_read_keep_order_and_count() {
+    // The host equivalent of the scenario of a driver publishing in an interrupt
+    // + a subscriber reading in a task: every message is either received or
+    // counted as lost, and the order is never broken.
     const ADET: u64 = 50_000;
     let t: Topic<u64, 16> = Topic::new();
     let mut s = t.subscribe();
@@ -125,7 +126,7 @@ fn eszamanli_yayim_ve_okuma_sirayi_ve_hesabi_korur() {
         while son != Some(ADET - 1) {
             if let Some(m) = s.try_recv() {
                 if let Some(p) = son {
-                    assert!(m > p, "sıra bozuldu: {p} sonrası {m}");
+                    assert!(m > p, "order broken: {m} after {p}");
                 }
                 son = Some(m);
                 alinan += 1;
@@ -134,7 +135,7 @@ fn eszamanli_yayim_ve_okuma_sirayi_ve_hesabi_korur() {
         assert_eq!(
             alinan + s.lost(),
             ADET,
-            "alınan + kayıp = yayımlanan olmalı"
+            "received + lost must equal published"
         );
     });
 }

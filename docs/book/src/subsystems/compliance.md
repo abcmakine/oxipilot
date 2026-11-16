@@ -12,9 +12,14 @@ the log header.
 ## Geofence
 
 A cylinder (radius, ceiling, margin) around home. Near the boundary the
-climb rate and the outward speed are limited in the assisted modes; a
-breach forces the configured action (Return, else Land) and the operator
-cannot switch to a manual mode while outside. **An unknown position is
+climb rate and the outward speed are limited in AltHold, PositionHold,
+Return and Mission (`Compliance::limit_climb`, `limit_velocity_ne`); a
+breach in the air forces the configured action (`FenceAction::Return`
+when home and position are known, otherwise, and for
+`FenceAction::Land`, the SafetyOverride descent; `FenceAction::Warn`
+only raises the event) and the operator cannot switch to an operator
+mode, Manual included, while outside (`supervise_fence`). On the ground
+a breach only raises `GeofenceBreach`. **An unknown position is
 not a permission:** the verdict is `Unknown`, autonomous modes are not
 entered.
 

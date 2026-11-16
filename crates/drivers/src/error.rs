@@ -1,59 +1,59 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Sürücü hataları ve bus tutamacı.
+//! Driver errors and the bus handle.
 
 use oxi_hal::i2c;
 use oxi_hal::spi;
 
-/// Tüm sürücülerin ortak hata tipi.
+/// The common error type of all drivers.
 ///
-/// Bus hatası tipi jenerik değildir: `embedded-hal` hatası kendi
-/// [`ErrorKind`](spi::ErrorKind)'ına indirgenir. Böylece enum dağıtımı tek bir
-/// hata tipi döndürür ve hata loga/GCS'e taşınabilir.
+/// The bus error type is not generic: an `embedded-hal` error is reduced to its
+/// own [`ErrorKind`](spi::ErrorKind). So the enum dispatch returns a single
+/// error type and the error can be carried to the log/GCS.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DriverError {
-    /// SPI işlemi başarısız.
+    /// The SPI operation failed.
     Spi(spi::ErrorKind),
-    /// I2C işlemi başarısız.
+    /// The I2C operation failed.
     I2c(i2c::ErrorKind),
-    /// Kimlik register'ı beklenen değeri vermedi: yanlış sensör, bağlı değil
-    /// veya bus arızalı.
+    /// The identity register did not return the expected value: wrong sensor,
+    /// not connected or the bus is faulty.
     WhoAmI {
-        /// Beklenen.
+        /// Expected.
         expected: u8,
-        /// Okunan.
+        /// Read.
         got: u8,
     },
-    /// `init()` başarıyla tamamlanmadan `read()` çağrıldı.
+    /// `read()` was called before `init()` completed successfully.
     NotInitialized,
-    /// Yeni örnek henüz hazır değil; hata değil, bir sonraki çevrimde tekrar.
+    /// The new sample is not ready yet; not an error, try again in the next cycle.
     DataNotReady,
-    /// Kimlik manifest'te yok.
+    /// The id is not in the manifest.
     UnknownDriver,
-    /// Kimlik manifest'te var ama bu binary'de derli değil (tier filtresi).
+    /// The id is in the manifest but is not compiled into this binary (tier filter).
     NotCompiled,
-    /// Sürücü başka bir bus türü bekliyor (kart tanımında SPI/I2C karışıklığı).
+    /// The driver expects another bus kind (an SPI/I2C mix-up in the board definition).
     BusMismatch,
 }
 
 impl DriverError {
-    /// SPI hatasını sürücü hatasına çevirir.
+    /// Converts an SPI error to a driver error.
     pub fn spi<E: spi::Error>(e: E) -> Self {
         Self::Spi(e.kind())
     }
 
-    /// I2C hatasını sürücü hatasına çevirir.
+    /// Converts an I2C error to a driver error.
     pub fn i2c<E: i2c::Error>(e: E) -> Self {
         Self::I2c(e.kind())
     }
 }
 
-/// Sürücü fabrikasına (`create()`) verilen bus.
+/// The bus given to the driver factory (`create()`).
 ///
-/// Platform katmanı kart tanımındaki bus'ı kurar ve buraya sarar; hangi
-/// sürücünün hangi bus'ı istediğini manifest bilir.
+/// The platform layer builds the bus in the board definition and wraps it
+/// here; the manifest knows which driver wants which bus.
 pub enum BusHandle<S, I> {
-    /// Chip-select'i yönetilen SPI cihazı.
+    /// An SPI device whose chip-select is managed.
     Spi(S),
-    /// I2C bus'ı ve 7 bit cihaz adresi.
+    /// An I2C bus and the 7-bit device address.
     I2c(I, u8),
 }

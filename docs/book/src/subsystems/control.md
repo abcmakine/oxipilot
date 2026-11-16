@@ -77,8 +77,7 @@ the frame's roll/pitch effectiveness by least squares and shares yaw
 equally by spin; the simulator flies the same tables
 (`sim_vehicles::frames`, checked equal by a test) and
 `every_frame_takes_off_holds_height_and_lands` flies each frame in SITL.
-A new frame: add its table on both sides, a code in `Frame`, the wire
-enum in `oxi-log`, and the picture in OxiDeck.
+A new frame: [Add a frame type](../guides/add-frame.md).
 
 The vehicle type lives **only** here (vehicle plug-in and allocation):
 the estimator and the rest of the core are vehicle-independent. TinyMPC

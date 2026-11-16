@@ -1,29 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Girdi-tam ikili uçuş logu (ADR-0006).
+//! Input-complete binary flight log (ADR-0006).
 //!
-//! Log, çekirdeği yeniden koşturmaya yetecek kadar **girdi** taşır: başlıkta
-//! `Autopilot` yapılandırması (döngü frekansı, RNG tohumu, araç parametreleri,
-//! sabit uyum kararı),
-//! her adımda `step()`'e verilen zaman ve `Inputs`'un tamamı. `Outputs`
-//! ayrı bir kayıttır ve seyreltilebilir; replay onu yalnızca karşılaştırma için
-//! kullanır.
+//! The log carries enough **input** to run the core again: in the header the
+//! `Autopilot` configuration (loop frequency, RNG seed, vehicle parameters,
+//! the fixed compliance decision),
+//! and at every step the time given to `step()` and the whole of `Inputs`.
+//! `Outputs` is a separate record and can be thinned out; replay uses it only
+//! for comparison.
 //!
-//! # Çerçeve
+//! # Frame
 //!
 //! ```text
-//! A5 4C | tür: u8 | uzunluk: u16 LE | yük | CRC-32 (tür+uzunluk+yük) LE
+//! A5 4C | kind: u8 | length: u16 LE | payload | CRC-32 (kind+length+payload) LE
 //! ```
 //!
-//! Kaza sonrası log bozuk olabilir (yarım yazılmış son kayıt, bozulmuş flash
-//! sayfası). Çözücü bozuk bir çerçeveyi atlar, bir sonraki senkron baytlarını
-//! arar ve atladığı bayt sayısını raporlar ([`Frames::skipped`]); tek bir bozuk
-//! sayfa logun geri kalanını okunmaz yapmaz.
+//! After a crash the log can be corrupt (a half-written last record, a
+//! corrupted flash page). The decoder skips a corrupt frame, looks for the
+//! next sync bytes and reports the number of bytes it skipped
+//! ([`Frames::skipped`]); a single corrupt page does not make the rest of the
+//! log unreadable.
 //!
-//! # Tahsis
+//! # Allocation
 //!
-//! Kodlama `no_std` ve tahsissizdir: çağıran bir arabellek verir. Adım
-//! kayıtlarını sahiplenilmiş vektörlere çözmek ([`LoggedStep`]) yalnızca host
-//! araçları içindir ve `alloc` özelliği arkasındadır.
+//! Encoding is `no_std` and allocation-free: the caller gives a buffer.
+//! Decoding step records into owned vectors ([`LoggedStep`]) is only for host
+//! tools and is behind the `alloc` feature.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -43,32 +44,32 @@ use wire::{Reader, Wire, Writer};
 
 pub use wire::DecodeError;
 
-/// Log şeması sürümü. Kodlamada geriye uyumsuz her değişiklikte artırılır.
+/// Log schema version. Increased on every backward-incompatible change in the encoding.
 pub const SCHEMA_VERSION: u16 = 12;
 
-/// Başlık kaydının ilk dört baytı.
+/// The first four bytes of the header record.
 pub const MAGIC: [u8; 4] = *b"OXIL";
 
-/// Çerçeve senkron baytları.
+/// Frame sync bytes.
 pub const SYNC: [u8; 2] = [0xA5, 0x4C];
 
-/// Senkron + tür + uzunluk + CRC: yük dışındaki çerçeve baytları.
+/// Sync + kind + length + CRC: the frame bytes other than the payload.
 pub const FRAME_OVERHEAD: usize = 2 + 1 + 2 + 4;
 
-/// Tek bir çerçeve için önerilen arabellek boyutu. Bir `Outputs` kaydı ~800
-/// bayttır; bir adımda tipik sensör yükü bunun çok altındadır.
+/// The recommended buffer size for a single frame. An `Outputs` record is
+/// ~800 bytes; the typical sensor payload in one step is far below that.
 pub const RECOMMENDED_BUF: usize = 4096;
 /// The largest frame the firmware passes through its log ring (the header
 /// with the whole parameter table is the largest; a test keeps it below).
 pub const MAX_FIRMWARE_FRAME: usize = 2048;
 
-/// Kayıt türleri. Sayılar şemanın parçasıdır.
+/// Record kinds. The numbers are part of the schema.
 pub mod kind {
     /// [`crate::LogHeader`].
     pub const HEADER: u8 = 0;
-    /// Bir `step()` çağrısının zamanı ve `Inputs`'u.
+    /// The time and `Inputs` of a `step()` call.
     pub const STEP: u8 = 1;
-    /// O adımın `Outputs`'u (karşılaştırma için; seyreltilebilir).
+    /// The `Outputs` of that step (for comparison; can be thinned out).
     pub const OUTPUTS: u8 = 2;
     /// Consecutive steps in one frame, lossless (ADR-0013, [`crate::block`]).
     pub const BLOCK: u8 = 3;
@@ -76,23 +77,23 @@ pub mod kind {
     pub const NOTE: u8 = 4;
 }
 
-/// Kodlama hatası.
+/// Encoding error.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum EncodeError {
-    /// Arabellek kaydı almıyor.
+    /// The buffer cannot hold the record.
     BufferTooSmall,
-    /// Yük veya bir dilim şema sınırını (`u16`) aşıyor.
+    /// The payload or a slice exceeds the schema limit (`u16`).
     TooLarge,
 }
 
-/// Logun ilk kaydı: çekirdeği aynı biçimde yeniden kurmak için gereken her şey.
+/// The first record of the log: everything needed to rebuild the core in the same form.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct LogHeader {
-    /// Kontrol döngüsünün nominal frekansı, Hz.
+    /// Nominal frequency of the control loop, Hz.
     pub loop_rate_hz: f32,
-    /// Çekirdeğin RNG tohumu.
+    /// The RNG seed of the core.
     pub rng_seed: u64,
-    /// Araç eklentisi ve parametreleri.
+    /// The vehicle plug-in and its parameters.
     pub vehicle: Vehicle,
     /// Compliance module configuration (geofence, Remote ID policy).
     pub compliance: ComplianceConfig,
@@ -108,11 +109,11 @@ pub struct LogHeader {
 }
 
 impl LogHeader {
-    /// Başlık yükünü çözer; sihirli baytları ve şema sürümünü doğrular.
+    /// Decodes the header payload; checks the magic bytes and the schema version.
     ///
     /// # Errors
     ///
-    /// Farklı şema sürümü veya sihirli bayt: [`DecodeError::BadHeader`].
+    /// A different schema version or magic bytes: [`DecodeError::BadHeader`].
     pub fn decode(payload: &[u8]) -> Result<Self, DecodeError> {
         let mut r = Reader::new(payload);
         if r.bytes(4)? != MAGIC || u16::get(&mut r)? != SCHEMA_VERSION {
@@ -133,11 +134,11 @@ impl LogHeader {
     }
 }
 
-/// Başlık kaydını `out`'a yazar; yazılan bayt sayısını döner.
+/// Writes the header record into `out`; returns the number of bytes written.
 ///
 /// # Errors
 ///
-/// Arabellek yetmezse [`EncodeError::BufferTooSmall`].
+/// [`EncodeError::BufferTooSmall`] if the buffer is too small.
 pub fn write_header(h: &LogHeader, out: &mut [u8]) -> Result<usize, EncodeError> {
     write_frame(kind::HEADER, out, |w| {
         w.bytes(&MAGIC);
@@ -153,12 +154,12 @@ pub fn write_header(h: &LogHeader, out: &mut [u8]) -> Result<usize, EncodeError>
     })
 }
 
-/// Bir adım kaydını (`t` ve `Inputs`'un tamamı) `out`'a yazar.
+/// Writes a step record (`t` and the whole of `Inputs`) into `out`.
 ///
 /// # Errors
 ///
-/// Arabellek yetmezse `BufferTooSmall`; bir dilim 65535 öğeyi aşarsa
-/// `TooLarge`.
+/// `BufferTooSmall` if the buffer is too small; `TooLarge` if a slice exceeds
+/// 65535 elements.
 pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<usize, EncodeError> {
     let lens = [
         input.imu.len(),
@@ -228,20 +229,20 @@ pub fn decode_note(payload: &[u8]) -> Result<(u8, u32), DecodeError> {
     Ok(v)
 }
 
-/// Bir `Outputs` kaydını `out`'a yazar.
+/// Writes an `Outputs` record into `out`.
 ///
 /// # Errors
 ///
-/// Arabellek yetmezse [`EncodeError::BufferTooSmall`].
+/// [`EncodeError::BufferTooSmall`] if the buffer is too small.
 pub fn write_outputs(o: &Outputs, out: &mut [u8]) -> Result<usize, EncodeError> {
     write_frame(kind::OUTPUTS, out, |w| o.put(w))
 }
 
-/// `Outputs` kaydının yükünü çözer.
+/// Decodes the payload of an `Outputs` record.
 ///
 /// # Errors
 ///
-/// Bozuk veya şemayla uyuşmayan yük.
+/// A corrupt payload or one that does not match the schema.
 pub fn decode_outputs(payload: &[u8]) -> Result<Outputs, DecodeError> {
     let mut r = Reader::new(payload);
     let o = Outputs::get(&mut r)?;
@@ -250,7 +251,7 @@ pub fn decode_outputs(payload: &[u8]) -> Result<Outputs, DecodeError> {
 }
 
 fn put_slice<T: Wire>(w: &mut Writer<'_>, s: &[T]) {
-    // Uzunluk write_step başında doğrulandı.
+    // The length was checked at the start of write_step.
     u16::try_from(s.len()).unwrap_or(u16::MAX).put(w);
     for v in s {
         v.put(w);
@@ -283,8 +284,8 @@ fn write_frame(
     Ok(n + FRAME_OVERHEAD)
 }
 
-/// CRC-32 (IEEE 802.3, yansıtılmış 0xEDB88320). Tablosuz: Tier 0'da 1 KB
-/// tablo yerine birkaç döngü harcanır.
+/// CRC-32 (IEEE 802.3, reflected 0xEDB88320), from a 1 KB table built at
+/// compile time.
 #[must_use]
 pub fn crc32(data: &[u8]) -> u32 {
     // Table-driven (1 KB, built at compile time): the bitwise form cost
@@ -319,17 +320,17 @@ static CRC32_TABLE: [u32; 256] = {
     t
 };
 
-/// Doğrulanmış bir çerçeve.
+/// A validated frame.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Frame<'a> {
-    /// Kayıt türü ([`kind`]).
+    /// Record kind ([`kind`]).
     pub kind: u8,
-    /// CRC'si doğrulanmış yük.
+    /// The payload whose CRC was validated.
     pub payload: &'a [u8],
 }
 
-/// Bir log baytı dizisindeki çerçeveler üzerinde yineler; bozuk bölümleri
-/// atlayıp sayar.
+/// Iterates over the frames in a log byte sequence; skips corrupt sections
+/// and counts them.
 pub struct Frames<'a> {
     buf: &'a [u8],
     pos: usize,
@@ -337,7 +338,7 @@ pub struct Frames<'a> {
 }
 
 impl<'a> Frames<'a> {
-    /// Yeni yineleyici.
+    /// A new iterator.
     #[must_use]
     pub const fn new(buf: &'a [u8]) -> Self {
         Self {
@@ -347,10 +348,10 @@ impl<'a> Frames<'a> {
         }
     }
 
-    /// Şimdiye kadar geçerli bir çerçeveye ait olmadığı için atlanan bayt.
+    /// Bytes skipped so far because they did not belong to a valid frame.
     ///
-    /// Sıfırdan farklıysa log bozuktur veya yarım kalmıştır; replay bunu
-    /// raporlar, sessizce geçmez.
+    /// If it is not zero, the log is corrupt or incomplete; replay reports
+    /// this and does not pass silently.
     #[must_use]
     pub const fn skipped(&self) -> usize {
         self.skipped
@@ -380,7 +381,7 @@ impl<'a> Iterator for Frames<'a> {
             let len = usize::from(u16::from_le_bytes([rest[3], rest[4]]));
             let end = len + FRAME_OVERHEAD;
             let Some(frame) = rest.get(..end) else {
-                // Yarım kalmış çerçeve ya da bozuk uzunluk alanı.
+                // An incomplete frame or a corrupt length field.
                 self.skip_one();
                 continue;
             };
@@ -408,28 +409,28 @@ mod owned {
         RangeSample, RcInput, RemoteIdReport, StampedCommand,
     };
 
-    /// Çözülmüş adım kaydı: `Inputs`'un sahiplenilmiş karşılığı.
+    /// A decoded step record: the owned counterpart of `Inputs`.
     #[derive(Clone, PartialEq, Debug, Default)]
     pub struct LoggedStep {
-        /// `step()`'e verilen zaman.
+        /// The time given to `step()`.
         pub t: Timestamp,
-        /// IMU örnekleri.
+        /// IMU samples.
         pub imu: Vec<ImuSample>,
-        /// Manyetometre örnekleri.
+        /// Magnetometer samples.
         pub mag: Vec<MagSample>,
-        /// Barometre örnekleri.
+        /// Barometer samples.
         pub baro: Vec<BaroSample>,
-        /// GNSS çözümleri.
+        /// GNSS fixes.
         pub gnss: Vec<GnssFix>,
-        /// Hava hızı örnekleri.
+        /// Airspeed samples.
         pub airspeed: Vec<AirspeedSample>,
-        /// Mesafe örnekleri.
+        /// Range samples.
         pub range: Vec<RangeSample>,
-        /// RC çerçevesi.
+        /// The RC frame.
         pub rc: Option<RcInput>,
-        /// Komutlar.
+        /// Commands.
         pub commands: Vec<StampedCommand>,
-        /// Parametre değişiklikleri.
+        /// Parameter changes.
         pub params: Vec<ParamUpdate>,
         /// Remote ID transmitter report.
         pub remote_id: Option<RemoteIdReport>,
@@ -438,11 +439,11 @@ mod owned {
     }
 
     impl LoggedStep {
-        /// Adım kaydının yükünü çözer.
+        /// Decodes the payload of a step record.
         ///
         /// # Errors
         ///
-        /// Bozuk veya şemayla uyuşmayan yük.
+        /// A corrupt payload or one that does not match the schema.
         pub fn decode(payload: &[u8]) -> Result<Self, DecodeError> {
             let mut r = Reader::new(payload);
             let s = Self {
@@ -467,7 +468,7 @@ mod owned {
             Ok(s)
         }
 
-        /// `step()`'e verilecek girdi.
+        /// The input to give to `step()`.
         #[must_use]
         pub fn inputs(&self) -> Inputs<'_> {
             Inputs {

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "core-control"
-description = "INDI, kaskad kontrol ve MPC sarmalayıcısı."
+description = "INDI, cascaded control and MPC wrapper."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true

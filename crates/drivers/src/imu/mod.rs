@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! IMU sürücü sözleşmesi.
+//! The IMU driver contract.
 
 use core_types::{ImuSample, Timestamp};
 
@@ -9,37 +9,38 @@ pub mod icm42688p;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 
-/// Bir IMU'nun yetenekleri: kestirimci ve filtre ayarı bunlara göre yapılır.
+/// The capabilities of an IMU: the estimator and the filter tuning are set according to them.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ImuCaps {
-    /// Yapılandırılmış çıkış veri hızı, Hz.
+    /// Configured output data rate, Hz.
     pub sample_rate_hz: f32,
-    /// Jiroskop tam ölçeği, rad/s (± bu değer).
+    /// Gyroscope full scale, rad/s (± this value).
     pub gyro_range_rps: f32,
-    /// İvmeölçer tam ölçeği, m/s² (± bu değer).
+    /// Accelerometer full scale, m/s² (± this value).
     pub accel_range_mps2: f32,
-    /// Sensör içi alçak geçiren filtre kesimi, Hz; `0.0` = yok/bilinmiyor.
+    /// Cutoff of the in-sensor low-pass filter, Hz; `0.0` = none/unknown.
     pub internal_lpf_hz: f32,
 }
 
-/// IMU sürücüsü.
+/// The IMU driver.
 ///
-/// Sürücü bus'ını (SPI cihazı veya I2C bus + adres) kendisi tutar; paylaşımlı
-/// bus'ın chip-select yönetimi `SpiDevice` içinde, platform katmanındadır.
-/// Zaman argümandır: sürücü saat okumaz, örneğin damgası `read`'e girer.
+/// The driver holds its bus itself (an SPI device or an I2C bus + address); the
+/// chip-select management of a shared bus is inside `SpiDevice`, in the
+/// platform layer. Time is an argument: the driver does not read a clock, the
+/// timestamp of the sample goes into `read`.
 pub trait Imu {
-    /// Sensörü tanır (kimlik register'ı) ve yapılandırır.
+    /// Recognizes the sensor (identity register) and configures it.
     ///
     /// # Errors
-    /// Bus hatası veya kimlik uyuşmazlığı.
+    /// Bus error or identity mismatch.
     fn init(&mut self) -> Result<(), DriverError>;
 
-    /// Son örneği okur; `t` örneğe damgalanır.
+    /// Reads the latest sample; `t` is stamped on the sample.
     ///
     /// # Errors
-    /// Bus hatası, `init` yapılmamış olması veya hazır veri olmaması.
+    /// Bus error, `init` not having been done, or no data being ready.
     fn read(&mut self, t: Timestamp) -> Result<ImuSample, DriverError>;
 
-    /// Yapılandırılmış yetenekler.
+    /// The configured capabilities.
     fn caps(&self) -> ImuCaps;
 }

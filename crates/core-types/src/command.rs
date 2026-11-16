@@ -1,35 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Dışarıdan gelen komutlar.
+//! Commands that come from outside.
 //!
-//! Komutlar `Inputs` içinde çekirdeğe girer ve çekirdek bunları kabul veya
-//! reddeder. Reddetme sessiz olmaz: her red bir [`crate::event::Event`] üretir.
-//! "Neden arm olmadı" sorusunun cevabı loga yazılmalıdır, aksi halde saha
-//! desteği tahmin yürütmeye başlar.
+//! Commands enter the core in `Inputs`, and the core accepts or
+//! rejects them. Rejection is never silent: every rejection produces an [`crate::event::Event`].
+//! The answer to "why did it not arm" must be written to the log, otherwise field
+//! support starts guessing.
 
 use crate::mode::FlightMode;
 use crate::time::Timestamp;
 
-/// Komutun kaynağı.
+/// Source of the command.
 ///
-/// Uyum modülü ve failsafe için kaynak bilgisi şarttır: bir geofence
-/// zorlamasını operatör iptal edemez, ama operatör komutunu failsafe iptal
-/// edebilir.
+/// Source information is essential for the compliance module and failsafe: an operator
+/// cannot cancel a geofence enforcement, but failsafe can cancel
+/// an operator command.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum CommandSource {
-    /// RC vericisi (anahtar veya kanal).
+    /// RC transmitter (switch or channel).
     Rc,
-    /// Yer istasyonu (MAVLink).
+    /// Ground station (MAVLink).
     GroundStation,
-    /// Yerleşik bilgisayar (ROS 2 / uXRCE-DDS köprüsü).
+    /// Onboard computer (ROS 2 / uXRCE-DDS bridge).
     Onboard,
-    /// Uyum modülünün kendisi (geofence, İHATTYS talimatı).
+    /// The compliance module itself (geofence, İHATTYS instruction).
     Compliance,
-    /// Failsafe durum makinesi.
+    /// Failsafe state machine.
     Failsafe,
 }
 
-/// Çekirdeğe verilebilecek komutlar.
+/// Commands that can be given to the core.
 ///
 /// The list is small on purpose. Mission upload and parameter changes are
 /// not commands but channels of their own (`ParamUpdate`, the mission
@@ -39,35 +39,35 @@ pub enum CommandSource {
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Command {
-    /// Motorları etkinleştir.
+    /// Enable the motors.
     Arm,
-    /// Motorları kilitle.
+    /// Lock the motors.
     Disarm,
-    /// Mod değiştir.
+    /// Change mode.
     SetMode(FlightMode),
-    /// Kalkış (hava) — verilen yükseklik metre cinsinden, yerden itibaren.
+    /// Take-off (air): the given height is in metres, above ground.
     Takeoff {
-        /// Hedef yükseklik, yerden itibaren metre.
+        /// Target height, metres above ground.
         alt_m: f32,
     },
-    /// İniş / durma.
+    /// Land / stop.
     Land,
-    /// Kalkış noktasına dön.
+    /// Return to the take-off point.
     ReturnToLaunch,
-    /// Görevi belirtilen öğeden itibaren sürdür.
+    /// Continue the mission from the given item.
     MissionStart {
-        /// Kaçıncı görev öğesinden başlanacak (0 tabanlı).
+        /// Which mission item to start from (0-based).
         from_item: u16,
     },
-    /// Görevi duraklat, mevcut konumu tut.
+    /// Pause the mission, hold the current position.
     MissionPause,
-    /// Acil durdurma: aktüatörler derhal güvenli duruma gider.
+    /// Emergency stop: the actuators go to the safe state immediately.
     ///
-    /// Havada bu komut aracı düşürür; bu nedenle yalnızca `Rc` ve
-    /// `GroundStation` kaynaklarından ve yalnızca açık onay biti ile kabul
-    /// edilir. Kabul mantığı `core-failsafe` içindedir.
+    /// In the air this command drops the vehicle; therefore it is accepted only from the `Rc` and
+    /// `GroundStation` sources and only with an explicit confirmation bit.
+    /// The acceptance logic is in `core-failsafe`.
     EmergencyStop {
-        /// Açık onay biti. `false` ise komut reddedilir.
+        /// Explicit confirmation bit. If `false` the command is rejected.
         confirm: bool,
     },
     /// Measure the gyro bias again: the vehicle must be disarmed and
@@ -83,24 +83,24 @@ pub enum Command {
     CalibrateAccel,
 }
 
-/// Zaman damgalı ve kaynaklı komut.
+/// Command with a timestamp and a source.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct StampedCommand {
-    /// Komutun çekirdeğe ulaştığı an.
+    /// The moment the command reached the core.
     pub t: Timestamp,
-    /// Kim istedi.
+    /// Who requested it.
     pub source: CommandSource,
-    /// Ne istedi.
+    /// What was requested.
     pub command: Command,
 }
 
 impl CommandSource {
-    /// Bu kaynağın komutu operatör tarafından geçersiz kılınabilir mi.
+    /// Whether the operator can override the command of this source.
     ///
-    /// `Compliance` ve `Failsafe` kaynaklı kararlar operatör tarafından
-    /// geçersiz kılınamaz; SHT-İHA'nın geofence'in fiilen engellemesi şartı
-    /// budur.
+    /// Decisions from the `Compliance` and `Failsafe` sources cannot be overridden by the operator;
+    /// this is the SHT-İHA requirement that the geofence actually
+    /// blocks.
     #[must_use]
     pub fn is_operator_overridable(self) -> bool {
         matches!(self, Self::Rc | Self::GroundStation | Self::Onboard)
@@ -112,15 +112,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn uyum_karari_gecersiz_kilinamaz() {
+    fn compliance_decision_cannot_be_overridden() {
         assert!(!CommandSource::Compliance.is_operator_overridable());
         assert!(!CommandSource::Failsafe.is_operator_overridable());
         assert!(CommandSource::Rc.is_operator_overridable());
     }
 
     #[test]
-    fn acil_durdurma_onay_tasir() {
-        // Onay biti tipin içinde: "yanlışlıkla EmergencyStop" mümkün olmasın.
+    fn emergency_stop_carries_confirmation() {
+        // The confirmation bit is inside the type: so that "accidental EmergencyStop" is not possible.
         let c = Command::EmergencyStop { confirm: false };
         assert_eq!(c, Command::EmergencyStop { confirm: false });
         assert_ne!(c, Command::EmergencyStop { confirm: true });

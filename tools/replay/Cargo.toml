@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "replay"
-description = "Girdi-tam logu çekirdekte yeniden koşturur (replay/regresyon)."
+description = "Re-runs an input-complete log in the core (replay/regression)."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true

@@ -19,3 +19,6 @@ break the gate.
 The runner also speaks MAVLink 2 over UDP, so a ground station (OxiDeck)
 can fly the simulated vehicle. Fault injection is part of the runner API:
 corrupted IMU, wind gusts, a hung core (the [virtual watchdog](../subsystems/firmware-boot.md#watchdog)).
+
+What each of these proves and how to read a failure:
+[Testing and measuring](../contributing/testing.md).

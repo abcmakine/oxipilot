@@ -3,21 +3,21 @@
 <!--
   Oxipilot 2 kg X-quad, JSBSim modeli.
 
-  Rotor itkileri ve yaw momenti dış kuvvetlerle (external_reactions) uygulanır;
-  büyüklükleri her adımda oxi_jsbsim.py adaptörü yazar (lbf). Motor gecikmesi
-  ve itki eğrisi adaptördedir.
+  Rotor thrusts and the yaw moment are applied as external forces (external_reactions);
+  the oxi_jsbsim.py adapter writes their magnitudes every step (lbf). The motor lag
+  and the thrust curve are in the adapter.
 
-  JSBSim yapısal çerçevesi: X geriye, Y sağa, Z yukarı. Kuvvet yönleri gövde
-  çerçevesindedir (X ileri, Y sağ, Z aşağı).
+  JSBSim structural frame: X aft, Y right, Z up. Force directions are in the body
+  frame (X forward, Y right, Z down).
 
-  Rotor yerleşimi (core-vehicle QUAD_X_POSITION_SIGN ile aynı), kol 0.25 m,
-  eksen kolu 0.25/√2 = 0.1768 m:
-    0 ön sağ (CCW), 1 arka sol (CCW), 2 ön sol (CW), 3 arka sağ (CW)
+  Rotor layout (same as core-vehicle QUAD_X_POSITION_SIGN), arm 0.25 m,
+  axis arm 0.25/√2 = 0.1768 m:
+    0 front right (CCW), 1 rear left (CCW), 2 front left (CW), 3 rear right (CW)
 -->
 <fdm_config name="oxiquad" version="2.0" release="ALPHA">
   <fileheader>
-    <author>Oxipilot katkıcıları</author>
-    <description>2 kg X-quad; rotorlar dış kuvvet, Oxipilot SITL köprüsü için</description>
+    <author>Oxipilot contributors</author>
+    <description>2 kg X-quad; rotors as external forces, for the Oxipilot SITL bridge</description>
   </fileheader>
 
   <metrics>
@@ -87,18 +87,18 @@
       <location unit="M"><x>0.1768</x><y>0.1768</y><z>0</z></location>
       <direction><x>0</x><y>0</y><z>-1</z></direction>
     </force>
-    <!-- Yaw momenti: ağırlık merkezinden ±0.2 m'de zıt yönlü kuvvet çifti.
+    <!-- Yaw moment: opposing force pair at ±0.2 m from the centre of gravity.
          M_z = -2·d·F  →  F = -M_z / (2·d). -->
-    <force name="yaw_sag" frame="BODY">
+    <force name="yaw_right" frame="BODY">
       <location unit="M"><x>0</x><y>0.2</y><z>0</z></location>
       <direction><x>1</x><y>0</y><z>0</z></direction>
     </force>
-    <force name="yaw_sol" frame="BODY">
+    <force name="yaw_left" frame="BODY">
       <location unit="M"><x>0</x><y>-0.2</y><z>0</z></location>
       <direction><x>-1</x><y>0</y><z>0</z></direction>
     </force>
-    <!-- Doğrusal hava sürüklemesi adaptörde hesaplanır, ağırlık merkezine
-         gövde çerçevesinde uygulanır. -->
+    <!-- Linear air drag is computed in the adapter and applied at the centre of gravity
+         in the body frame. -->
     <force name="drag_x" frame="BODY">
       <location unit="M"><x>0</x><y>0</y><z>0</z></location>
       <direction><x>1</x><y>0</y><z>0</z></direction>

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Kart tanımı şeması (`boards/*.toml`).
+//! Board definition schema (`boards/*.toml`).
 //!
-//! Tablo anahtarları periferik adıdır ve anlam taşır: `[bus.spi1]` SPI1'i,
-//! `[uart.usart1]` USART1'i seçer. Pinler burada metin olarak tutulur; adın
-//! geçerliliği ve MCU tablosunda varlığı [`crate::lint`] işidir, böylece hata
-//! mesajı kartın yazdığı adı gösterebilir.
+//! Table keys are peripheral names and carry meaning: `[bus.spi1]` selects
+//! SPI1, `[uart.usart1]` selects USART1. Pins are kept here as text; whether
+//! the name is valid and whether it exists in the MCU table is the job of
+//! [`crate::lint`], so the error message can show the name the board wrote.
 //!
-//! Bilinmeyen alan reddedilir (`deny_unknown_fields`): yazım hatası sessizce
-//! yok sayılırsa kart "geçer" ama pin bağlanmaz.
+//! An unknown field is rejected (`deny_unknown_fields`): if a typo were
+//! silently ignored, the board would "pass" but the pin would not be wired.
 
 use std::collections::BTreeMap;
 use std::string::String;
@@ -17,35 +17,35 @@ use serde::Deserialize;
 
 use crate::{MotorProtocol, Rotation};
 
-/// Bir kart tanımı dosyasının tamamı.
+/// A whole board definition file.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardDef {
-    /// Kimlik ve MCU.
+    /// Identity and MCU.
     pub board: BoardInfo,
-    /// SPI/I2C bus'ları; anahtar periferik adı (`spi1`, `i2c1`).
+    /// SPI/I2C buses; the key is the peripheral name (`spi1`, `i2c1`).
     #[serde(default)]
     pub bus: BTreeMap<String, BusDef>,
-    /// Seri portlar; anahtar periferik adı (`usart1`, `uart4`).
+    /// Serial ports; the key is the peripheral name (`usart1`, `uart4`).
     #[serde(default)]
     pub uart: BTreeMap<String, UartDef>,
-    /// Sensörler; anahtar kart içi örnek adı (`imu0`, `baro0`).
+    /// Sensors; the key is the instance name on the board (`imu0`, `baro0`).
     #[serde(default)]
     pub sensor: BTreeMap<String, SensorDef>,
-    /// Çıkış grupları; anahtar grup adı (`motor`, `servo`).
+    /// Output groups; the key is the group name (`motor`, `servo`).
     #[serde(default)]
     pub out: BTreeMap<String, OutputDef>,
 }
 
-/// `[board]` bölümü.
+/// The `[board]` section.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardInfo {
-    /// İnsan okunur ad.
+    /// Human-readable name.
     pub name: String,
-    /// MCU yetenek tablosunun adı: `mcu/<mcu>.toml`.
+    /// Name of the MCU capability table: `mcu/<mcu>.toml`.
     pub mcu: String,
-    /// Kararlı kimlik (`[a-z0-9-]`); GCS ve log bunu kullanır.
+    /// Stable identity (`[a-z0-9-]`); the GCS and the log use it.
     pub uid: String,
     /// External crystal frequency, MHz (`None`: internal oscillator; USB
     /// needs a crystal).
@@ -63,25 +63,25 @@ const fn yes() -> bool {
     true
 }
 
-/// SPI veya I2C bus pinleri. Türü anahtarın önekinden gelir; türe uymayan
-/// alan (I2C'de `sck`) lint hatasıdır.
+/// SPI or I2C bus pins. The kind comes from the key prefix; a field that does
+/// not fit the kind (`sck` on I2C) is a lint error.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BusDef {
-    /// SPI saat.
+    /// SPI clock.
     pub sck: Option<String>,
-    /// SPI veri girişi.
+    /// SPI data in.
     pub miso: Option<String>,
-    /// SPI veri çıkışı.
+    /// SPI data out.
     pub mosi: Option<String>,
-    /// I2C saat.
+    /// I2C clock.
     pub scl: Option<String>,
-    /// I2C veri.
+    /// I2C data.
     pub sda: Option<String>,
 }
 
 impl BusDef {
-    /// Tanımlı sinyaller: `(sinyal adı, pin metni)`.
+    /// Defined signals: `(signal name, pin text)`.
     pub fn signals(&self) -> impl Iterator<Item = (&'static str, &str)> {
         [
             ("sck", &self.sck),
@@ -95,15 +95,15 @@ impl BusDef {
     }
 }
 
-/// Seri port.
+/// Serial port.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UartDef {
-    /// Gönderme pini.
+    /// Transmit pin.
     pub tx: Option<String>,
-    /// Alma pini.
+    /// Receive pin.
     pub rx: Option<String>,
-    /// Açılıştaki varsayılan protokol (`mavlink2`, `crsf`...). The user's
+    /// Default protocol at boot (`mavlink2`, `crsf`...). The user's
     /// choice (parameter `SERn_FUNC`) overrides it (ADR-0014).
     pub default: Option<String>,
     /// The RX pad goes through a hardware inverter on the board (an SBUS
@@ -116,38 +116,38 @@ pub struct UartDef {
     pub label: Option<String>,
 }
 
-/// Sensör örneği.
+/// Sensor instance.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SensorDef {
-    /// Sürücü kimliği (A9 manifestindeki `id`).
+    /// Driver id (the `id` in the A9 manifest).
     #[serde(rename = "type")]
     pub kind: String,
-    /// Bağlı olduğu bus (`[bus.*]` anahtarı).
+    /// The bus it is on (a `[bus.*]` key).
     pub bus: String,
-    /// SPI chip-select pini.
+    /// SPI chip-select pin.
     pub cs: Option<String>,
-    /// Kesme (data-ready) pini.
+    /// Interrupt (data-ready) pin.
     pub int: Option<String>,
-    /// I2C 7 bit adres.
+    /// I2C 7-bit address.
     pub addr: Option<u16>,
-    /// Montaj rotasyonu.
+    /// Mounting rotation.
     #[serde(default)]
     pub rotation: Rotation,
 }
 
-/// Motor veya servo çıkış grubu. Bir grubun tüm pinleri aynı protokolü
-/// konuşur.
+/// A motor or servo output group. All pins of a group speak the same
+/// protocol.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutputDef {
-    /// Çıkış sırasıyla pinler (motor 1, 2, ...).
+    /// Pins in output order (motor 1, 2, ...).
     pub pins: Vec<String>,
-    /// Protokol.
+    /// Protocol.
     pub protocol: MotorProtocol,
 }
 
-/// TOML metninden kart tanımı. Hata metni satır/sütun ve alan adını içerir.
+/// Board definition from TOML text. The error text has the line/column and the field name.
 pub fn parse(text: &str) -> Result<BoardDef, toml::de::Error> {
     toml::from_str(text)
 }

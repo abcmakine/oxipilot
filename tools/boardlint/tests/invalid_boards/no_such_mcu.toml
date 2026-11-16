@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Kullanım hatası: böyle bir MCU tablosu yok (çıkış 2).
+# Usage error: there is no such MCU table (exit 2).
 [board]
 name = "Test"
 mcu = "stm32f999"

@@ -33,9 +33,11 @@ bias taken off; `State::gyro_bias_rps` is the bias.
 `Command::CalibrateGyro` (MAVLink `PREFLIGHT_CALIBRATION` param1 1, the
 ground station's Sensors page) repeats that measurement on request, for a
 vehicle that was moved while starting or has warmed up. The core
-(`core-autopilot`, `GyroCal`) does it, not the estimator: disarmed only
-(`NotDisarmed`), it sums the plausible gyro samples for `GYRO_CAL_T`
-(2 s) and keeps each axis' minimum and maximum. The window counts as
+(`core-autopilot`, `GyroCal`) does it, not the estimator. It is refused
+while armed (`NotDisarmed`), before the estimator's own start-up has
+finished (`EstimatorNotReady`) and while one runs (`AlreadyInState`).
+It sums the plausible gyro samples for `GYRO_CAL_T` (2 s) and keeps each
+axis' minimum and maximum; fewer than 50 samples is a failure. The window counts as
 still when no axis spread exceeds `GYRO_CAL_SPREAD_RPS` (0.05 rad/s) and
 the mean is below `GYRO_CAL_MAX_RPS` (0.2 rad/s); then
 `Estimator::set_gyro_bias` takes the mean. Otherwise, or when the vehicle
@@ -56,7 +58,9 @@ PX4, ArduPilot and INAV do.
 
 `Command::CalibrateAccel` (MAVLink `PREFLIGHT_CALIBRATION` param5 1, the
 ground station's Sensors page) starts the six-side calibration in
-`core-autopilot/src/accel_cal.rs`. Disarmed only. The vehicle is held
+`core-autopilot/src/accel_cal.rs`. Disarmed only (`NotDisarmed`), one at a
+time (`AlreadyInState`). It uses the raw sample (after the board rotation,
+before the stored calibration). The vehicle is held
 still on each side, in any order; the core decides the side itself:
 
 | Side (index) | Reading (FRD specific force) |
@@ -77,6 +81,9 @@ within 3 m/s^2 and 0.8..1.2 is written to the six parameters (in effect at
 once; **Save** keeps it) and `Event::AccelCalibration { ok: true }`
 follows; an implausible result, arming, or 60 s without a new side ends it
 with `ok: false` and changes nothing.
+
+How both calibrations are built as commands that run over many steps:
+[this guide](../guides/multi-step-command.md).
 
 ## Rate split
 

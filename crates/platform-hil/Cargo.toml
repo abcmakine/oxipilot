@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "platform-hil"
-description = "HIL platform katmanı: host fiziği ile MCU çekirdeğini bağlayan köprü."
+description = "HIL platform layer: the bridge that connects host physics to the MCU core."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true

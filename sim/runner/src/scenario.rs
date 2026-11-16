@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! TOML senaryoları: zamanlı arıza enjeksiyonu ve yapılandırılmış doğrulama.
+//! TOML scenarios: timed fault injection and structured checks.
 //!
-//! Senaryolar kod değil, veridir (plan §6.5). Bir dosya üç bölümden oluşur:
+//! Scenarios are data, not code (plan §6.5). A file has three sections:
 //!
 //! ```toml
 //! [scenario]
-//! name = "imu_bozulmasi"
+//! name = "imu_corruption"
 //! vehicle = "quad_x_2kg"
 //! duration_s = 3.0
-//! seed = 7                      # isteğe bağlı, varsayılan 1
-//! initial_alt_m = 10.0          # isteğe bağlı, varsayılan 0
-//! wind_ned_mps = [3.0, 0.0, 0.0] # isteğe bağlı, sabit rüzgâr
+//! seed = 7                      # optional, default 1
+//! initial_alt_m = 10.0          # optional, default 0
+//! wind_ned_mps = [3.0, 0.0, 0.0] # optional, constant wind
 //!
 //! [[events]]
 //! t_s = 1.0
-//! kind = "sensor_fault"         # veya "sensor_restore"
+//! kind = "sensor_fault"         # or "sensor_restore"
 //! target = "imu0"               # imu0 | baro0 | gnss0 | mag0
-//! mode = "dropout"              # off | dropout | corrupt (yalnızca imu0)
-//! prob = 0.5                    # yalnızca dropout
+//! mode = "dropout"              # off | dropout | corrupt (imu0 only)
+//! prob = 0.5                    # dropout only
 //!
 //! [[assert]]
 //! check = "events"
@@ -27,14 +27,14 @@
 //! min = 1
 //! ```
 //!
-//! Doğrulamalar serbest metin ifade değil, yapılandırılmış alanlardır: ifade
-//! ayrıştırıcı yazmak ve onu belgelemek, onun yerine geçen birkaç alandan
-//! pahalıdır. Her `check`'in kabul ettiği alanlar [`Check`]'te yazılıdır;
-//! ilgisiz bir alan veya bilinmeyen bir anahtar hatadır (yazım hatası sessizce
-//! "her zaman geçen" bir doğrulamaya dönüşmesin).
+//! Checks are structured fields, not free-text expressions: writing an expression
+//! parser and documenting it is more expensive than the few fields that
+//! replace it. The fields each `check` accepts are written in [`Check`];
+//! an unrelated field or an unknown key is an error (so that a typo does not silently
+//! turn into a check that always passes).
 //!
-//! `from_s`/`to_s` penceresi verilmezse doğrulama tüm koşuyu kapsar. Adım
-//! zamanı, adımın başlangıç zamanıdır.
+//! If no `from_s`/`to_s` window is given, the check covers the whole run. A step's
+//! time is its start time.
 
 use std::fmt;
 use std::io::{self, Write};
@@ -46,49 +46,49 @@ use sim_physics::V3;
 
 use crate::{Sim, SimConfig, StepRecord, Summary};
 
-/// Senaryo süresinin üst sınırı, s. Yanlışlıkla saatlerce koşan bir CI kapısı
-/// olmasın.
+/// Upper limit of a scenario's duration, s. So that a CI gate does not
+/// accidentally run for hours.
 pub const MAX_DURATION_S: f32 = 3600.0;
 
-// ------------------------------------------------------------------ şema
+// ------------------------------------------------------------------ schema
 
-/// Bir senaryo dosyası.
+/// A scenario file.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario {
-    /// Koşu tanımı.
+    /// Run definition.
     pub scenario: Header,
-    /// Zamanlı olaylar (arıza enjeksiyonu).
+    /// Timed events (fault injection).
     #[serde(default)]
     pub events: Vec<FaultEvent>,
-    /// Koşu sonunda değerlendirilen doğrulamalar.
+    /// Checks evaluated at the end of the run.
     #[serde(default, rename = "assert")]
     pub asserts: Vec<Assert>,
 }
 
-/// `[scenario]` bölümü.
+/// The `[scenario]` section.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Header {
-    /// Senaryo adı (raporda görünür).
+    /// Scenario name (shown in the report).
     pub name: String,
-    /// Serbest açıklama.
+    /// Free-form description.
     #[serde(default)]
     pub description: String,
-    /// Araç modeli.
+    /// Vehicle model.
     pub vehicle: Vehicle,
-    /// Simüle edilecek süre, s.
+    /// Duration to simulate, s.
     pub duration_s: f32,
-    /// Ana tohum.
+    /// Master seed.
     #[serde(default = "default_seed")]
     pub seed: u64,
-    /// Başlangıç yüksekliği, m.
+    /// Initial height, m.
     #[serde(default)]
     pub initial_alt_m: f32,
-    /// Sabit rüzgâr, NED, m/s. Esinti henüz modellenmiyor.
+    /// Constant wind, NED, m/s. Gusts are not modelled yet.
     #[serde(default)]
     pub wind_ned_mps: [f32; 3],
-    /// Kontrol ve fizik frekansı, Hz; verilmezse koşucu varsayılanı.
+    /// Control and physics rate, Hz; the runner default if not given.
     #[serde(default)]
     pub rate_hz: Option<f32>,
 }
@@ -97,7 +97,7 @@ const fn default_seed() -> u64 {
     1
 }
 
-/// Araç modeli.
+/// Vehicle model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Vehicle {
     /// 2 kg X-quad (`QuadParams::quad_x_2kg`).
@@ -105,46 +105,46 @@ pub enum Vehicle {
     QuadX2kg,
 }
 
-/// `[[events]]` girdisi.
+/// `[[events]]` entry.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FaultEvent {
-    /// Uygulanma zamanı, s. Bu zamana eşit veya sonraki ilk adımdan önce
-    /// uygulanır.
+    /// Time of application, s. Applied before the first step at or after
+    /// this time.
     pub t_s: f32,
-    /// Olay türü.
+    /// Event kind.
     pub kind: EventKind,
-    /// Hedef sensör.
+    /// Target sensor.
     pub target: Target,
-    /// Arıza biçimi (`sensor_fault` için zorunlu).
+    /// Fault mode (required for `sensor_fault`).
     #[serde(default)]
     pub mode: Option<FaultMode>,
-    /// Örnek kaybolma olasılığı, `[0, 1]` (yalnızca `dropout`).
+    /// Probability that a sample is lost, `[0, 1]` (`dropout` only).
     #[serde(default)]
     pub prob: Option<f32>,
 }
 
-/// Olay türü.
+/// Event kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
-    /// Sensöre arıza uygula.
+    /// Apply a fault to the sensor.
     SensorFault,
-    /// Sensörü sağlam hâline döndür (açık, kayıpsız, bozulmasız).
+    /// Return the sensor to a healthy state (on, lossless, uncorrupted).
     SensorRestore,
 }
 
-/// Hedef sensör. Şimdilik her türden tek örnek var.
+/// Target sensor. For now there is one instance of each kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Target {
     /// IMU.
     Imu0,
-    /// Barometre.
+    /// Barometer.
     Baro0,
     /// GNSS.
     Gnss0,
-    /// Manyetometre.
+    /// Magnetometer.
     Mag0,
 }
 
@@ -168,78 +168,78 @@ impl Target {
     }
 }
 
-/// Arıza biçimi.
+/// Fault mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FaultMode {
-    /// Sensör hiç ölçüm üretmez.
+    /// The sensor produces no measurements.
     Off,
-    /// Her örnek `prob` olasılıkla kaybolur.
+    /// Each sample is lost with probability `prob`.
     Dropout,
-    /// Örnekler çekirdeğe NaN olarak gider (yalnızca `imu0`).
+    /// Samples go to the core as NaN (`imu0` only).
     Corrupt,
 }
 
-/// `[[assert]]` girdisi.
+/// `[[assert]]` entry.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Assert {
-    /// Ne ölçülüyor.
+    /// What is being measured.
     pub check: Check,
-    /// Pencere başı, s (dahil).
+    /// Window start, s (inclusive).
     #[serde(default)]
     pub from_s: Option<f32>,
-    /// Pencere sonu, s (dahil).
+    /// Window end, s (inclusive).
     #[serde(default)]
     pub to_s: Option<f32>,
-    /// Alt sınır (dahil).
+    /// Lower bound (inclusive).
     #[serde(default)]
     pub min: Option<f32>,
-    /// Üst sınır (dahil).
+    /// Upper bound (inclusive).
     #[serde(default)]
     pub max: Option<f32>,
-    /// `mode` için beklenen mod.
+    /// Expected mode for `mode`.
     #[serde(default)]
     pub equals: Option<ModeName>,
-    /// `samples` için sensör.
+    /// Sensor for `samples`.
     #[serde(default)]
     pub sensor: Option<Target>,
-    /// `events` için önem süzgeci.
+    /// Severity filter for `events`.
     #[serde(default)]
     pub severity: Option<SeverityName>,
-    /// `events` için olay türü süzgeci.
+    /// Event-kind filter for `events`.
     #[serde(default)]
     pub event: Option<EventName>,
 }
 
-/// Doğrulama türü ve kabul ettiği alanlar.
+/// Check kind and the fields it accepts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Check {
-    /// Mod pencere boyunca `equals`; pencere yoksa son adımda. Alanlar:
-    /// `equals`, pencere.
+    /// The mode equals `equals` throughout the window; at the last step if there is no window. Fields:
+    /// `equals`, window.
     Mode,
-    /// Penceredeki olay sayısı; `severity` ve/veya `event` ile süzülür.
-    /// Alanlar: `min`/`max`, `severity`, `event`, pencere.
+    /// Number of events in the window; filtered by `severity` and/or `event`.
+    /// Fields: `min`/`max`, `severity`, `event`, window.
     Events,
-    /// Kapasite aşımıyla düşen olay sayısı. Alanlar: `min`/`max`, pencere.
+    /// Number of events dropped due to capacity overflow. Fields: `min`/`max`, window.
     DroppedEvents,
-    /// Çekirdeğe verilen örnek sayısı. Alanlar: `sensor`, `min`/`max`,
-    /// pencere.
+    /// Number of samples given to the core. Fields: `sensor`, `min`/`max`,
+    /// window.
     Samples,
-    /// Penceredeki en yüksek irtifa, m. Alanlar: `min`/`max`, pencere.
+    /// Highest altitude in the window, m. Fields: `min`/`max`, window.
     MaxAltM,
-    /// Penceredeki en düşük irtifa, m. Alanlar: `min`/`max`, pencere.
+    /// Lowest altitude in the window, m. Fields: `min`/`max`, window.
     MinAltM,
-    /// Penceredeki ilk yere değme zamanı, s; yere değmezse başarısız.
-    /// Alanlar: `min`/`max`, pencere.
+    /// Time of the first touchdown in the window, s; fails if there is no touchdown.
+    /// Fields: `min`/`max`, window.
     TouchdownTimeS,
-    /// Penceredeki ilk yere değmenin çarpma hızı, m/s; yere değmezse
-    /// başarısız. Alanlar: `min`/`max`, pencere.
+    /// Impact speed of the first touchdown in the window, m/s; fails if
+    /// there is no touchdown. Fields: `min`/`max`, window.
     TouchdownSpeedMps,
-    /// Pencerede yere değme olmamalı. Alanlar: pencere.
+    /// There must be no touchdown in the window. Fields: window.
     NoTouchdown,
-    /// Penceredeki en büyük motor komutu. Alanlar: `min`/`max`, pencere.
+    /// Largest motor command in the window. Fields: `min`/`max`, window.
     MaxMotorCmd,
 }
 
@@ -264,9 +264,9 @@ impl Check {
     }
 }
 
-/// Uçuş modu adı (çekirdekteki varyant adıyla aynı).
+/// Flight mode name (same as the variant name in the core).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[allow(missing_docs, reason = "varyantlar FlightMode'un birebir aynısı")]
+#[allow(missing_docs, reason = "the variants mirror FlightMode one to one")]
 pub enum ModeName {
     Disarmed,
     Manual,
@@ -280,8 +280,8 @@ pub enum ModeName {
 }
 
 impl ModeName {
-    /// Joker kolsuz: çekirdeğe eklenen her mod burada da adlandırılmadan
-    /// derlenmez.
+    /// No wildcard arm: a mode added to the core does not
+    /// compile until it is named here too.
     const fn of(m: FlightMode) -> Self {
         match m {
             FlightMode::Disarmed => Self::Disarmed,
@@ -297,10 +297,10 @@ impl ModeName {
     }
 }
 
-/// Olay önemi.
+/// Event severity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[allow(missing_docs, reason = "varyantlar Severity'nin birebir aynısı")]
+#[allow(missing_docs, reason = "the variants mirror Severity one to one")]
 pub enum SeverityName {
     Info,
     Warning,
@@ -317,9 +317,9 @@ impl SeverityName {
     }
 }
 
-/// Olay türü adı (çekirdekteki `Event` varyant adıyla aynı).
+/// Event kind name (same as the `Event` variant name in the core).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[allow(missing_docs, reason = "varyantlar Event'in birebir aynısı")]
+#[allow(missing_docs, reason = "the variants mirror Event one to one")]
 pub enum EventName {
     ModeChanged,
     ArmRejected,
@@ -347,7 +347,7 @@ pub enum EventName {
 }
 
 impl EventName {
-    /// Joker kolsuz: bkz. [`ModeName::of`].
+    /// No wildcard arm: see [`ModeName::of`].
     const fn of(e: &Event) -> Self {
         match e {
             Event::ModeChanged { .. } => Self::ModeChanged,
@@ -377,37 +377,37 @@ impl EventName {
     }
 }
 
-// --------------------------------------------------------- okuma, denetim
+// --------------------------------------------------------- reading, validation
 
-/// Senaryo metnini ayrıştırır ve denetler.
+/// Parses and validates the scenario text.
 ///
 /// # Errors
 ///
-/// TOML hatası, bilinmeyen alan veya tutarsız değer.
+/// A TOML error, an unknown field or an inconsistent value.
 pub fn parse(text: &str) -> Result<Scenario, String> {
     let mut sc: Scenario = toml::from_str(text).map_err(|e| e.to_string())?;
     sc.validate()?;
-    // Aynı zamanlı olaylar dosyadaki sırayla uygulanır (kararlı sıralama).
+    // Events with the same time are applied in file order (stable sort).
     sc.events.sort_by(|a, b| a.t_s.total_cmp(&b.t_s));
     Ok(sc)
 }
 
-/// Dosyadan okur.
+/// Reads from a file.
 ///
 /// # Errors
 ///
-/// Okuma veya [`parse`] hatası.
+/// A read error or a [`parse`] error.
 pub fn load(path: &Path) -> Result<Scenario, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     parse(&text)
 }
 
-/// `path` bir dosyaysa onu, dizinse altındaki tüm `.toml` dosyalarını
-/// (özyinelemeli, sıralı) döner.
+/// Returns `path` if it is a file, or all `.toml` files under it
+/// (recursive, sorted) if it is a directory.
 ///
 /// # Errors
 ///
-/// Dizin okunamazsa.
+/// If the directory cannot be read.
 pub fn collect(path: &Path) -> io::Result<Vec<PathBuf>> {
     if !path.is_dir() {
         return Ok(vec![path.to_path_buf()]);
@@ -436,29 +436,27 @@ impl Scenario {
     fn validate(&self) -> Result<(), String> {
         let h = &self.scenario;
         if h.name.trim().is_empty() {
-            return Err("scenario.name boş".into());
+            return Err("scenario.name is empty".into());
         }
         if !(h.duration_s.is_finite() && h.duration_s > 0.0 && h.duration_s <= MAX_DURATION_S) {
             return Err(format!(
-                "scenario.duration_s (0, {MAX_DURATION_S}] aralığında olmalı: {}",
+                "scenario.duration_s must be in (0, {MAX_DURATION_S}]: {}",
                 h.duration_s
             ));
         }
         if !finite_in(h.initial_alt_m, 0.0, 10_000.0) {
             return Err(format!(
-                "scenario.initial_alt_m [0, 10000] aralığında olmalı: {}",
+                "scenario.initial_alt_m must be in [0, 10000]: {}",
                 h.initial_alt_m
             ));
         }
         if h.wind_ned_mps.iter().any(|w| !finite_in(*w, -100.0, 100.0)) {
-            return Err("scenario.wind_ned_mps bileşenleri [-100, 100] m/s olmalı".into());
+            return Err("scenario.wind_ned_mps components must be within [-100, 100] m/s".into());
         }
         if let Some(r) = h.rate_hz
             && !finite_in(r, 10.0, 10_000.0)
         {
-            return Err(format!(
-                "scenario.rate_hz [10, 10000] aralığında olmalı: {r}"
-            ));
+            return Err(format!("scenario.rate_hz must be in [10, 10000]: {r}"));
         }
         for (i, e) in self.events.iter().enumerate() {
             e.validate(h.duration_s)
@@ -474,32 +472,29 @@ impl Scenario {
 impl FaultEvent {
     fn validate(&self, duration_s: f32) -> Result<(), String> {
         if !finite_in(self.t_s, 0.0, duration_s) {
-            return Err(format!(
-                "t_s [0, {duration_s}] aralığında olmalı: {}",
-                self.t_s
-            ));
+            return Err(format!("t_s must be in [0, {duration_s}]: {}", self.t_s));
         }
         match (self.kind, self.mode, self.prob) {
             (EventKind::SensorRestore, None, None) => Ok(()),
-            (EventKind::SensorRestore, ..) => Err("sensor_restore mode/prob almaz".into()),
-            (EventKind::SensorFault, None, _) => Err("sensor_fault için mode zorunlu".into()),
+            (EventKind::SensorRestore, ..) => Err("sensor_restore takes no mode/prob".into()),
+            (EventKind::SensorFault, None, _) => Err("sensor_fault requires mode".into()),
             (EventKind::SensorFault, Some(FaultMode::Dropout), Some(p)) => {
                 if finite_in(p, 0.0, 1.0) {
                     Ok(())
                 } else {
-                    Err(format!("prob [0, 1] aralığında olmalı: {p}"))
+                    Err(format!("prob must be in [0, 1]: {p}"))
                 }
             }
             (EventKind::SensorFault, Some(FaultMode::Dropout), None) => {
-                Err("dropout için prob zorunlu".into())
+                Err("dropout requires prob".into())
             }
             (EventKind::SensorFault, Some(_), Some(_)) => {
-                Err("prob yalnızca dropout ile kullanılır".into())
+                Err("prob is only used with dropout".into())
             }
             (EventKind::SensorFault, Some(FaultMode::Corrupt), None)
                 if self.target != Target::Imu0 =>
             {
-                Err("corrupt şimdilik yalnızca imu0 için modelleniyor".into())
+                Err("corrupt is only modelled for imu0 for now".into())
             }
             (EventKind::SensorFault, Some(_), None) => Ok(()),
         }
@@ -526,7 +521,7 @@ impl FaultEvent {
                 c.dropout_prob = self.prob.unwrap_or(0.0);
             }
             (EventKind::SensorFault, Some(FaultMode::Corrupt)) => sim.set_imu_corrupt(true),
-            // Denetim bunu reddeder.
+            // Validation rejects this.
             (EventKind::SensorFault, None) => {}
         }
     }
@@ -537,7 +532,7 @@ impl Assert {
         let c = self.check;
         let reject = |field: &str, present: bool| {
             if present {
-                Err(format!("{} için {field} kullanılmaz", c.name()))
+                Err(format!("{field} is not used for {}", c.name()))
             } else {
                 Ok(())
             }
@@ -551,20 +546,20 @@ impl Assert {
             !c.takes_range() && (self.min.is_some() || self.max.is_some()),
         )?;
         if c == Check::Mode && self.equals.is_none() {
-            return Err("mode için equals zorunlu".into());
+            return Err("mode requires equals".into());
         }
         if c == Check::Samples && self.sensor.is_none() {
-            return Err("samples için sensor zorunlu".into());
+            return Err("samples requires sensor".into());
         }
         if c.takes_range() && self.min.is_none() && self.max.is_none() {
-            return Err(format!("{} için min veya max zorunlu", c.name()));
+            return Err(format!("{} requires min or max", c.name()));
         }
         if [self.min, self.max, self.from_s, self.to_s]
             .into_iter()
             .flatten()
             .any(|v| !v.is_finite())
         {
-            return Err("sayısal alanlar sonlu olmalı".into());
+            return Err("numeric fields must be finite".into());
         }
         if let (Some(a), Some(b)) = (self.min, self.max)
             && a > b
@@ -605,19 +600,15 @@ impl Assert {
         }
         if self.from_s.is_some() || self.to_s.is_some() {
             let f = |v: Option<f32>, d: &str| v.map_or_else(|| d.to_string(), |x| format!("{x}"));
-            s += &format!(
-                " @ {}..{} s",
-                f(self.from_s, "başlangıç"),
-                f(self.to_s, "son")
-            );
+            s += &format!(" @ {}..{} s", f(self.from_s, "start"), f(self.to_s, "end"));
         }
         s
     }
 }
 
-// ------------------------------------------------------------- koşu
+// ------------------------------------------------------------- run
 
-/// Bir doğrulamanın penceresinde biriken ölçümler.
+/// Measurements accumulated in a check's window.
 #[derive(Clone, Copy, Debug, Default)]
 struct Acc {
     steps: u64,
@@ -638,7 +629,7 @@ fn fmin(a: Option<f32>, b: f32) -> Option<f32> {
 }
 
 impl Acc {
-    #[allow(clippy::cast_precision_loss, reason = "zaman küçük")]
+    #[allow(clippy::cast_precision_loss, reason = "the time is small")]
     fn update(&mut self, a: &Assert, rec: &StepRecord) {
         let t_s = rec.t_us as f32 * 1e-6;
         if !a.in_window(t_s) {
@@ -686,28 +677,28 @@ impl Acc {
         }
     }
 
-    /// `(geçti mi, ölçülen değerin metni)`.
-    #[allow(clippy::cast_precision_loss, reason = "sayaçlar 2^24'ün altında")]
+    /// `(passed, text of the measured value)`.
+    #[allow(clippy::cast_precision_loss, reason = "the counters are below 2^24")]
     fn verdict(&self, a: &Assert) -> (bool, String) {
         if self.steps == 0 {
-            return (false, "pencerede hiç adım yok".into());
+            return (false, "no steps in the window".into());
         }
         let range = |v: f32| a.min.is_none_or(|m| v >= m) && a.max.is_none_or(|m| v <= m);
         let num = |v: Option<f32>| match v {
             Some(v) => (range(v), format!("{v:.3}")),
-            None => (false, "ölçüm yok".into()),
+            None => (false, "no measurement".into()),
         };
         match a.check {
             Check::Mode => match (self.mode_violation, self.last_mode) {
-                // Pencere verilmişse her adım; verilmemişse yalnızca son adım.
+                // Every step if a window is given; only the last step otherwise.
                 (Some((t, m)), _) if a.from_s.is_some() || a.to_s.is_some() => {
-                    (false, format!("t = {t:.3} s'de {:?}", ModeName::of(m)))
+                    (false, format!("at t = {t:.3} s: {:?}", ModeName::of(m)))
                 }
                 (_, Some(m)) => (
                     a.equals == Some(ModeName::of(m)),
                     format!("{:?}", ModeName::of(m)),
                 ),
-                (_, None) => (false, "ölçüm yok".into()),
+                (_, None) => (false, "no measurement".into()),
             },
             Check::Events | Check::DroppedEvents | Check::Samples => {
                 (range(self.count as f32), self.count.to_string())
@@ -717,39 +708,39 @@ impl Acc {
             Check::TouchdownTimeS => num(self.touchdown.map(|(t, _)| t)),
             Check::TouchdownSpeedMps => num(self.touchdown.map(|(_, v)| v)),
             Check::NoTouchdown => match self.touchdown {
-                None => (true, "yere değmedi".into()),
+                None => (true, "no touchdown".into()),
                 Some((t, v)) => (false, format!("t = {t:.3} s, {v:.2} m/s")),
             },
         }
     }
 }
 
-/// Bir doğrulamanın sonucu.
+/// The result of a check.
 #[derive(Clone, Debug)]
 pub struct AssertResult {
-    /// Okunaklı tanım.
+    /// Readable description.
     pub description: String,
-    /// Geçti mi.
+    /// Whether it passed.
     pub passed: bool,
-    /// Ölçülen değer.
+    /// Measured value.
     pub measured: String,
 }
 
-/// Bir senaryonun koşu raporu.
+/// Run report of a scenario.
 #[derive(Clone, Debug)]
 pub struct Report {
-    /// Senaryo adı.
+    /// Scenario name.
     pub name: String,
-    /// Uygulanan olay sayısı.
+    /// Number of events applied.
     pub events_applied: usize,
-    /// Koşu özeti.
+    /// Run summary.
     pub summary: Summary,
-    /// Doğrulama sonuçları, dosyadaki sırayla.
+    /// Check results, in file order.
     pub results: Vec<AssertResult>,
 }
 
 impl Report {
-    /// Tüm doğrulamalar geçti mi.
+    /// Whether all checks passed.
     #[must_use]
     pub fn passed(&self) -> bool {
         self.results.iter().all(|r| r.passed)
@@ -761,16 +752,16 @@ impl fmt::Display for Report {
         let s = &self.summary;
         writeln!(
             f,
-            "{} — {:.3} s ({} adım), {} olay uygulandı",
+            "{} — {:.3} s ({} steps), {} events applied",
             self.name, s.sim_time_s, s.steps, self.events_applied
         )?;
         writeln!(
             f,
-            "  örnekler (imu/baro/gnss/mag): {:?}, olaylar (bilgi/uyarı/kritik): {:?}",
+            "  samples (imu/baro/gnss/mag): {:?}, events (info/warning/critical): {:?}",
             s.samples, s.events
         )?;
         for r in &self.results {
-            let tag = if r.passed { "GEÇTİ" } else { "KALDI" };
+            let tag = if r.passed { "PASSED" } else { "FAILED" };
             writeln!(f, "  [{tag}] {} → {}", r.description, r.measured)?;
         }
         Ok(())
@@ -778,7 +769,7 @@ impl fmt::Display for Report {
 }
 
 impl Header {
-    /// Koşucu yapılandırması.
+    /// Runner configuration.
     #[must_use]
     pub fn sim_config(&self) -> SimConfig {
         let d = SimConfig::default();
@@ -800,15 +791,15 @@ impl Header {
     }
 }
 
-/// Senaryoyu koşar; `log` verilirse girdi-tam log yazar.
+/// Runs the scenario; writes an input-complete log if `log` is given.
 ///
 /// # Errors
 ///
-/// Log yazılamazsa.
+/// If the log cannot be written.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "süre ve zamanlar denetimden geçti: pozitif ve sınırlı"
+    reason = "durations and times passed validation: positive and bounded"
 )]
 pub fn run(sc: &Scenario, log: Option<Box<dyn Write>>) -> io::Result<Report> {
     let cfg = sc.scenario.sim_config();

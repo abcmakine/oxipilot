@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "core-estimator"
-description = "InEKF tabanlı durum kestirimi ve ölçüm modelleri."
+description = "InEKF-based state estimation and measurement models."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true

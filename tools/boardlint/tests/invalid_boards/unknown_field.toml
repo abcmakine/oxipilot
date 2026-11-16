@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Kasıtlı hata: protocol yerine protokol yazılmış.
+# Intentional error: "protocl" written instead of "protocol".
 [board]
 name = "Test"
 mcu = "stm32f405"
@@ -7,4 +7,4 @@ uid = "test"
 
 [out.motor]
 pins = ["PC6"]
-protokol = "dshot600"
+protocl = "dshot600"

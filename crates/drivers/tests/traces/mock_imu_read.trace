@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Açılış + tek örnek: 25.00 °C, gyro (0.1, -0.1, 0) rad/s, ivme (0, 0, -9.81) m/s².
+# Boot + one sample: 25.00 °C, gyro (0.1, -0.1, 0) rad/s, accel (0, 0, -9.81) m/s².
 > R 0x0F -> 0x4F
 > W 0x10 0x01
 #          STATUS temp      gx        gy        gz        ax        ay        az

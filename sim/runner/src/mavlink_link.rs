@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! MAVLink köprüsü: SITL'i bir yer istasyonuna (QGroundControl, Oxipilot
-//! GCS) bağlar.
+//! MAVLink bridge: connects the SITL to a ground station (QGroundControl, Oxipilot
+//! GCS).
 //!
-//! Gelen: `COMMAND_LONG` (arm/disarm, iniş, eve dönüş, `DO_SET_MODE`),
-//! `SET_MODE`, `MANUAL_CONTROL` (joystick → RC kanalları). Giden: HEARTBEAT
-//! 1 Hz, ATTITUDE 50 Hz, GLOBAL_POSITION_INT 10 Hz, her komuta `COMMAND_ACK`.
+//! Incoming: `COMMAND_LONG` (arm/disarm, landing, return home, `DO_SET_MODE`),
+//! `SET_MODE`, `MANUAL_CONTROL` (joystick → RC channels). Outgoing: HEARTBEAT
+//! 1 Hz, ATTITUDE 50 Hz, GLOBAL_POSITION_INT 10 Hz, and a `COMMAND_ACK` for every command.
 //!
 //! Parameters: `PARAM_REQUEST_LIST` sends every `PARAM_VALUE`,
 //! `PARAM_REQUEST_READ` one (by index or name), `PARAM_SET` goes through the
@@ -19,12 +19,12 @@
 //! and `MISSION_CURRENT` on every item change. Sequence 0 is the first item
 //! (PX4 convention, no home item).
 //!
-//! `MANUAL_CONTROL` 0.5 s gelmezse RC çerçeveleri kesilir: çekirdek bunu RC
-//! kaybı olarak görür ve failsafe zinciri işler (PX4'te manuel kontrol kaybı
-//! da RC kaybıdır).
+//! If `MANUAL_CONTROL` does not arrive for 0.5 s the RC frames are cut: the core sees this as
+//! an RC loss and the failsafe chain runs (in PX4 a loss of manual control
+//! is also an RC loss).
 //!
-//! Mantık soketten bağımsızdır ([`MavlinkBridge`]); [`run`] yalnızca UDP ve
-//! zamanlamayı ekler.
+//! The logic is independent of the socket ([`MavlinkBridge`]); [`run`] only adds UDP and
+//! timing.
 
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
@@ -45,7 +45,7 @@ use oxi_mavlink::{
 
 use crate::{Sim, StepRecord};
 
-/// Aracın MAVLink kimliği.
+/// The vehicle's MAVLink identity.
 pub const VEHICLE: Endpoint = Endpoint {
     sysid: 1,
     compid: 1,
@@ -56,7 +56,7 @@ const MANUAL_TIMEOUT_US: u64 = 500_000;
 /// `MAV_CMD_COMPONENT_ARM_DISARM` param2 value that forces a disarm.
 const FORCE_DISARM: f32 = 21196.0;
 
-/// Uçuş modu ↔ `custom_mode` (oxi-mavlink sözleşmesi).
+/// Flight mode ↔ `custom_mode` (oxi-mavlink contract).
 #[must_use]
 pub const fn mode_to_custom(m: FlightMode) -> u32 {
     match m {
@@ -72,7 +72,7 @@ pub const fn mode_to_custom(m: FlightMode) -> u32 {
     }
 }
 
-/// `custom_mode` → uçuş modu; tanımsızsa `None`.
+/// `custom_mode` → flight mode; `None` if undefined.
 #[must_use]
 pub const fn custom_to_mode(c: u32) -> Option<FlightMode> {
     Some(match c {
@@ -89,14 +89,14 @@ pub const fn custom_to_mode(c: u32) -> Option<FlightMode> {
     })
 }
 
-/// SITL ↔ yer istasyonu köprüsü.
+/// SITL ↔ ground station bridge.
 pub struct MavlinkBridge {
     seq: u8,
     next_hb_us: u64,
     next_att_us: u64,
     next_pos_us: u64,
     last_manual_us: Option<u64>,
-    /// Bu adımda çekirdeğe giden ve yanıt bekleyen komutlar.
+    /// Commands sent to the core in this step that await a reply.
     pending: Vec<u16>,
     /// Parameters changed this step; their value is sent after the step.
     param_replies: Vec<usize>,
@@ -104,7 +104,7 @@ pub struct MavlinkBridge {
     upload: Option<(u16, Vec<MissionItem>)>,
     /// A mission was handed to the core; answer with its event.
     upload_pending: bool,
-    /// Gönderilmeye hazır çerçeveler.
+    /// Frames ready to be sent.
     outbox: Vec<Vec<u8>>,
 }
 
@@ -115,7 +115,7 @@ impl Default for MavlinkBridge {
 }
 
 impl MavlinkBridge {
-    /// Yeni köprü.
+    /// New bridge.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -139,12 +139,12 @@ impl MavlinkBridge {
         self.outbox.push(b[..n].to_vec());
     }
 
-    /// Gönderilmeye hazır çerçeveleri alır.
+    /// Takes the frames ready to be sent.
     pub fn take_outbox(&mut self) -> Vec<Vec<u8>> {
         core::mem::take(&mut self.outbox)
     }
 
-    /// Yer istasyonundan gelen bir çerçeveyi işler.
+    /// Handles a frame coming from the ground station.
     pub fn handle(&mut self, f: &Frame, sim: &mut Sim) {
         let t_us = sim.step_index_us();
         if let Some(c) = f.parse::<CommandLong>() {
@@ -175,7 +175,7 @@ impl MavlinkBridge {
                 #[allow(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
-                    reason = "custom_mode param2'de küçük tamsayı"
+                    reason = "custom_mode is a small integer in param2"
                 )]
                 cmd::DO_SET_MODE => custom_to_mode(c.param2 as u32).map(Command::SetMode),
                 _ => None,
@@ -284,7 +284,7 @@ impl MavlinkBridge {
         }
     }
 
-    /// Adım sonrası: komut yanıtları, joystick zaman aşımı, telemetri.
+    /// After a step: command replies, joystick timeout, telemetry.
     pub fn after_step(&mut self, rec: &StepRecord, sim: &mut Sim) {
         let o = &rec.outputs;
         let t = rec.t_us;
@@ -463,8 +463,8 @@ pub fn param_value(p: &Params, i: usize) -> Option<ParamValue> {
     })
 }
 
-/// Joystick → RC (AETR, µs). x: ileri (pitch çubuğu yukarı), y: sağa
-/// (roll), z: gaz 0..1000, r: saat yönü yaw.
+/// Joystick → RC (AETR, µs). x: forward (pitch stick up), y: right
+/// (roll), z: throttle 0..1000, r: clockwise yaw.
 #[must_use]
 pub fn manual_to_rc(m: &ManualControl) -> [u16; 4] {
     let ch = |v: i32| u16::try_from(v.clamp(1000, 2000)).unwrap_or(1500);
@@ -494,7 +494,7 @@ fn heartbeat(o: &Outputs) -> Heartbeat {
 
 #[allow(
     clippy::cast_possible_truncation,
-    reason = "ms sayacı u32'de sarar (spesifikasyon)"
+    reason = "the ms counter wraps in u32 (per the specification)"
 )]
 fn attitude(o: &Outputs, t_us: u64) -> Attitude {
     let e = o.state.att.to_euler();
@@ -512,7 +512,7 @@ fn attitude(o: &Outputs, t_us: u64) -> Attitude {
 
 #[allow(
     clippy::cast_possible_truncation,
-    reason = "değerler sınırlı; ms sayacı u32'de sarar (spesifikasyon)"
+    reason = "values are bounded; the ms counter wraps in u32 (per the specification)"
 )]
 fn global_position(o: &Outputs, t_us: u64) -> GlobalPositionInt {
     let s = &o.state;
@@ -537,16 +537,16 @@ fn global_position(o: &Outputs, t_us: u64) -> GlobalPositionInt {
     }
 }
 
-/// SITL'i UDP üzerinden bir yer istasyonuna bağlar.
+/// Connects the SITL to a ground station over UDP.
 ///
-/// Telemetri `gcs` adresine (QGroundControl varsayılanı `127.0.0.1:14550`)
-/// ve en son mesaj gelen adrese gönderilir. `realtime` ise duvar saatine
-/// göre koşar (canlı uçuş), değilse olabildiğince hızlı. `duration_s`
-/// `None` ise süresiz.
+/// Telemetry is sent to the `gcs` address (the QGroundControl default `127.0.0.1:14550`)
+/// and to the address the most recent message came from. If `realtime`, it runs against
+/// the wall clock (live flight), otherwise as fast as possible. If `duration_s`
+/// is `None`, it runs indefinitely.
 ///
 /// # Errors
 ///
-/// Soket hatası.
+/// A socket error.
 pub fn run(
     mut sim: Sim,
     gcs: SocketAddr,
@@ -566,12 +566,12 @@ pub fn run(
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            reason = "süre pozitif"
+            reason = "the duration is positive"
         )]
         if duration_s.is_some_and(|d| t_us >= (d * 1e6) as u64) {
             return Ok(());
         }
-        // 10 ms'de bir: gelenleri işle, zamanı duvar saatine eşitle.
+        // Every 10 ms: handle incoming messages, sync the time to the wall clock.
         if k.is_multiple_of(10) {
             loop {
                 match sock.recv_from(&mut buf) {

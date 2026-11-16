@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `manifest.toml`'dan sürücü enum'larını üretir (ADR-0007).
+//! Generates the driver enums from `manifest.toml` (ADR-0007).
 
 #[path = "build/gen.rs"]
 mod generator;
@@ -19,7 +19,7 @@ fn main() -> ExitCode {
     let manifest = match fs::read_to_string("manifest.toml") {
         Ok(m) => m,
         Err(e) => {
-            println!("cargo::error=manifest.toml okunamadı: {e}");
+            println!("cargo::error=could not read manifest.toml: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -30,9 +30,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo OUT_DIR verir"));
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo provides OUT_DIR"));
     if let Err(e) = fs::write(out.join("devices.rs"), code) {
-        println!("cargo::error=devices.rs yazılamadı: {e}");
+        println!("cargo::error=could not write devices.rs: {e}");
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS

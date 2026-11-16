@@ -1,94 +1,94 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Olaylar ve sabit kapasiteli olay kuyruğu.
+//! Events and the fixed-capacity event queue.
 //!
-//! Çekirdek I/O yapmadığı için (ADR-0003) "bir şey oldu" bilgisini `Outputs`
-//! içinde geri verir. Platform katmanı bunu telemetriye ve loga aktarır.
+//! Because the core does no I/O (ADR-0003), it returns the "something happened" information in
+//! `Outputs`. The platform layer forwards it to telemetry and the log.
 //!
-//! Kapasite aşıldığında **en eski olay düşürülmez ve sayaç sıfırlanmaz**: taşma
-//! sayacı raporlanır. Bir olayın sessizce kaybolması kaza analizinde en kötü
-//! senaryodur; "log eksik" bilgisinin kendisi de bir veridir.
+//! When capacity is exceeded, **the oldest event is not dropped and the counter is not reset**: the overflow
+//! counter is reported. An event silently disappearing is the worst
+//! scenario in accident analysis; the fact that "the log is incomplete" is itself data.
 
 use crate::limits::MAX_EVENTS_PER_STEP;
 use crate::param::ParamId;
 use crate::sensor::SensorId;
 use crate::time::Timestamp;
 
-/// Olay önem derecesi.
+/// Event severity.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Severity {
-    /// Bilgi.
+    /// Information.
     Info,
-    /// Dikkat gerektirir ama uçuş sürebilir.
+    /// Needs attention but flight can continue.
     Warning,
-    /// Uçuş güvenliğini etkiler; failsafe devreye girmiş olabilir.
+    /// Affects flight safety; failsafe may have been engaged.
     Critical,
 }
 
-/// Çekirdeğin raporladığı olaylar.
+/// Events the core reports.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Event {
-    /// Mod değişti.
+    /// Mode changed.
     ModeChanged {
-        /// Önceki mod.
+        /// Previous mode.
         from: crate::mode::FlightMode,
-        /// Yeni mod.
+        /// New mode.
         to: crate::mode::FlightMode,
     },
-    /// Arm isteği reddedildi.
+    /// Arm request rejected.
     ArmRejected {
-        /// Makine tarafından okunabilir red nedeni.
+        /// Machine-readable rejection reason.
         reason: RejectReason,
     },
-    /// Komut reddedildi.
+    /// Command rejected.
     CommandRejected {
-        /// Red nedeni.
+        /// Rejection reason.
         reason: RejectReason,
     },
-    /// Bir sensör örneği makul aralık dışında olduğu için kestirime alınmadı.
+    /// A sensor sample was not fed to the estimator because it was outside the plausible range.
     SensorRejected {
-        /// Hangi sensör.
+        /// Which sensor.
         id: SensorId,
-        /// Sensör türü etiketi.
+        /// Sensor kind tag.
         kind: SensorKind,
     },
-    /// Bir sensörden beklenen süre içinde veri gelmedi.
+    /// No data arrived from a sensor within the expected time.
     SensorTimeout {
-        /// Hangi sensör.
+        /// Which sensor.
         id: SensorId,
-        /// Sensör türü etiketi.
+        /// Sensor kind tag.
         kind: SensorKind,
     },
-    /// Geofence sınırı ihlal edildi veya ihlal engellendi.
+    /// The geofence boundary was violated, or the violation was prevented.
     GeofenceBreach {
-        /// İhlal edilen bölge indeksi.
+        /// Index of the violated zone.
         zone: u8,
     },
-    /// Kestirimci yakınsamasını kaybetti (kovaryans veya artık testi).
+    /// The estimator lost convergence (covariance or residual test).
     EstimatorDiverged,
-    /// Aktüatör doyumu sürüyor: istenen kuvvet üretilemiyor.
+    /// Actuator saturation continues: the requested force cannot be produced.
     ActuatorSaturated,
-    /// Kontrol döngüsü periyodunu kaçırdı.
+    /// The control loop missed its period.
     ///
-    /// SIH zamanlama testinin yakaladığı asıl hata budur: "kod doğru ama
-    /// döngüye yetişmiyor".
+    /// This is the real fault the SIH timing test catches: "the code is correct but
+    /// cannot keep up with the loop".
     LoopOverrun {
-        /// Ne kadar gecikti, mikrosaniye.
+        /// How late it was, microseconds.
         overrun_us: u32,
     },
-    /// Parametre değişikliği reddedildi (tip uyuşmazlığı veya aralık dışı).
+    /// Parameter change rejected (type mismatch or out of range).
     ParamRejected {
-        /// Hangi parametre.
+        /// Which parameter.
         id: ParamId,
     },
-    /// `step()` bir öncekinden daha eski bir zaman damgasıyla çağrıldı.
+    /// `step()` was called with a timestamp older than the previous one.
     ///
-    /// Monotonik saatin geri gitmesi platform katmanında bir hatadır (taşma,
-    /// yanlış saat kaynağı, replay'de bozuk log). Çekirdek bu adımda durumunu
-    /// ilerletmez; geri giden bir zamanla entegrasyon yapmak kestirimi bozar.
+    /// The monotonic clock going backwards is a fault in the platform layer (overflow,
+    /// wrong clock source, corrupt log in replay). The core does not advance its state
+    /// in this step; integrating with a time that goes backwards corrupts the estimate.
     TimeRegression {
-        /// Ne kadar geri gitti, mikrosaniye (u32 sınırında doyurulur).
+        /// How far back it went, microseconds (saturates at the u32 limit).
         by_us: u32,
     },
     /// The accelerometer calibration measured one side.
@@ -112,8 +112,8 @@ pub enum Event {
         /// `false`: it moved (or armed) and nothing changed.
         ok: bool,
     },
-    /// Kestirimci yönü (yaw) manyetometreye sıfırladı: manyetometre uzun
-    /// süre kesintisiz reddedildi (yön büyük kaymış veya manyetik bozulma).
+    /// The estimator reset the heading (yaw) to the magnetometer: the magnetometer was
+    /// rejected continuously for a long time (heading drifted a lot or magnetic disturbance).
     HeadingReset,
     /// The Remote ID transmitter failed or went silent (was broadcasting).
     RemoteIdFailed,
@@ -136,14 +136,14 @@ pub enum Event {
     },
     /// The last mission item was completed; the vehicle holds position.
     MissionFinished,
-    /// RC bağlantısı kesildi.
+    /// RC link lost.
     RcLost,
-    /// RC bağlantısı geri geldi.
+    /// RC link restored.
     RcRestored,
 }
 
 impl Event {
-    /// Olayın önem derecesi.
+    /// Severity of the event.
     #[must_use]
     pub fn severity(&self) -> Severity {
         match self {
@@ -176,64 +176,64 @@ impl Event {
     }
 }
 
-/// Sensör türü etiketi (olay raporlamada tür ayrımı için).
+/// Sensor kind tag (for telling kinds apart in event reporting).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SensorKind {
-    /// Eylemsizlik ölçüm birimi.
+    /// Inertial measurement unit.
     Imu,
-    /// Manyetometre.
+    /// Magnetometer.
     Mag,
-    /// Barometre.
+    /// Barometer.
     Baro,
-    /// GNSS alıcısı.
+    /// GNSS receiver.
     Gnss,
-    /// Hava hızı.
+    /// Airspeed.
     Airspeed,
-    /// Mesafe sensörü.
+    /// Range sensor.
     Range,
 }
 
-/// Bir isteğin neden reddedildiği.
+/// Why a request was rejected.
 ///
-/// Serbest metin yerine enum kullanılır: hem `no_std` ortamında tahsis
-/// gerektirmez hem de yer istasyonu bunu yerelleştirilmiş bir mesaja
-/// çevirebilir.
+/// An enum is used instead of free text: it both needs no allocation in a `no_std`
+/// environment and lets the ground station
+/// turn it into a localized message.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RejectReason {
-    /// Kestirimci henüz hazır değil.
+    /// The estimator is not ready yet.
     EstimatorNotReady,
-    /// Mod bu araç tipinde desteklenmiyor.
+    /// The mode is not supported on this vehicle type.
     ModeUnsupportedForVehicle,
-    /// Modun gerektirdiği sensör kaynağı yok (örn. konum tutma için GNSS).
+    /// A sensor source the mode requires is missing (e.g. GNSS for position hold).
     MissingSensorForMode,
-    /// Uyum modülü izin vermiyor (geofence, İHATTYS kısıtı).
+    /// The compliance module does not allow it (geofence, İHATTYS restriction).
     ComplianceDenied,
-    /// Failsafe devrede; operatör komutu geçersiz.
+    /// Failsafe is active; the operator command is invalid.
     FailsafeActive,
-    /// Araç zaten istenen durumda.
+    /// The vehicle is already in the requested state.
     AlreadyInState,
-    /// Komut kaynağı bu komut için yetkili değil.
+    /// The command source is not authorized for this command.
     UnauthorizedSource,
-    /// Onay biti gerekliydi ve verilmemişti.
+    /// A confirmation bit was required and was not given.
     ConfirmationRequired,
-    /// Değer aralık dışı.
+    /// Value out of range.
     OutOfRange,
-    /// Parametre tipi uyuşmuyor.
+    /// Parameter type does not match.
     TypeMismatch,
-    /// Platform saati geri gitti (`TimeRegression`).
+    /// The platform clock went backwards (`TimeRegression`).
     ///
-    /// O adımda yalnızca aracı durduran komutlar (disarm, onaylı acil
-    /// durdurma) işlenir; geri kalan her şey bu nedenle reddedilir. Bozuk bir
-    /// saat aracı durdurmanın önüne geçmemeli, ama başka bir şeyi de
-    /// başlatmamalıdır.
+    /// In that step only commands that stop the vehicle (disarm, confirmed emergency
+    /// stop) are processed; everything else is therefore rejected. A corrupt
+    /// clock must not stand in the way of stopping the vehicle, but it must not
+    /// start anything else either.
     ClockFault,
-    /// RC bağlantısı yok veya zaman aşımında; arm ve manuel modlar RC ister.
+    /// RC link missing or timed out; arming and manual modes need RC.
     RcMissing,
-    /// Arm için gaz kolu en altta olmalı.
+    /// The throttle stick must be at the bottom for arming.
     ThrottleNotLow,
-    /// İstenen mod yalnızca arm iken seçilebilir.
+    /// The requested mode can only be selected while armed.
     NotArmed,
     /// The last start was a watchdog or brown-out reset; arming needs a
     /// deliberate restart (power cycle or reboot command).
@@ -261,7 +261,7 @@ pub enum RejectReason {
     NotDisarmed,
 }
 
-/// Sabit kapasiteli olay kuyruğu.
+/// Fixed-capacity event queue.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct EventQueue {
     items: [Option<(Timestamp, Event)>; MAX_EVENTS_PER_STEP],
@@ -276,7 +276,7 @@ impl Default for EventQueue {
 }
 
 impl EventQueue {
-    /// Boş kuyruk.
+    /// Empty queue.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -286,8 +286,8 @@ impl EventQueue {
         }
     }
 
-    /// Olay ekler. Kapasite dolmuşsa olay düşürülür ve taşma sayacı artar.
-    /// Panik etmez; çekirdek kodda panik yoktur.
+    /// Adds an event. If capacity is full the event is dropped and the overflow counter increases.
+    /// Does not panic; there are no panics in core code.
     pub fn push(&mut self, t: Timestamp, event: Event) {
         if self.len < MAX_EVENTS_PER_STEP {
             self.items[self.len] = Some((t, event));
@@ -297,48 +297,48 @@ impl EventQueue {
         }
     }
 
-    /// Kuyruktaki olay sayısı.
+    /// Number of events in the queue.
     #[must_use]
     pub const fn len(&self) -> usize {
         self.len
     }
 
-    /// Kuyruk boş mu.
+    /// Whether the queue is empty.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.len == 0
     }
 
-    /// Kapasite aşımı nedeniyle düşürülen olay sayısı.
+    /// Number of events dropped because capacity was exceeded.
     ///
-    /// Sıfırdan farklıysa bu bilgi telemetriye çıkar: eksik log sessizce
-    /// geçilmez.
+    /// If non-zero, this information goes out in telemetry: a missing log is not
+    /// passed over silently.
     #[must_use]
     pub const fn dropped(&self) -> u16 {
         self.dropped
     }
 
-    /// Taşma sayacına `n` ekler.
+    /// Adds `n` to the overflow counter.
     ///
-    /// Log çözücünün kaydedilmiş bir kuyruğu birebir yeniden kurması içindir;
-    /// çekirdek taşmayı yalnızca [`push`](Self::push) üzerinden sayar.
+    /// This is so the log decoder can rebuild a recorded queue exactly;
+    /// the core counts overflow only through [`push`](Self::push).
     pub fn add_dropped(&mut self, n: u16) {
         self.dropped = self.dropped.saturating_add(n);
     }
 
-    /// Olaylar üzerinde sırayla yineler.
+    /// Iterates over the events in order.
     pub fn iter(&self) -> impl Iterator<Item = (Timestamp, Event)> + '_ {
         self.items[..self.len].iter().filter_map(|e| *e)
     }
 
-    /// Kuyruğu boşaltır; taşma sayacı da sıfırlanır (bir `step` sınırında).
+    /// Empties the queue; the overflow counter is reset too (at a `step` boundary).
     pub fn clear(&mut self) {
         self.items = [None; MAX_EVENTS_PER_STEP];
         self.len = 0;
         self.dropped = 0;
     }
 
-    /// Kuyrukta belirtilen önem derecesinde veya üstünde olay var mı.
+    /// Whether the queue has an event at or above the given severity.
     #[must_use]
     pub fn has_at_least(&self, s: Severity) -> bool {
         self.iter().any(|(_, e)| e.severity() >= s)
@@ -350,7 +350,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ekleme_ve_yineleme() {
+    fn push_and_iterate() {
         let mut q = EventQueue::new();
         assert!(q.is_empty());
         q.push(Timestamp::from_micros(1), Event::RcLost);
@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn tasma_sayilir_panik_edilmez() {
+    fn overflow_is_counted_without_panic() {
         let mut q = EventQueue::new();
         for i in 0..(MAX_EVENTS_PER_STEP + 5) {
             q.push(Timestamp::from_micros(i as u64), Event::ActuatorSaturated);
@@ -371,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn onem_derecesi_siralamasi() {
+    fn severity_ordering() {
         assert!(Severity::Critical > Severity::Warning);
         assert!(Severity::Warning > Severity::Info);
         assert_eq!(Event::RcLost.severity(), Severity::Critical);
@@ -382,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn kritik_olay_sorgusu() {
+    fn critical_event_query() {
         let mut q = EventQueue::new();
         q.push(Timestamp::ZERO, Event::ActuatorSaturated);
         assert!(q.has_at_least(Severity::Warning));
@@ -392,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn temizleme() {
+    fn clearing() {
         let mut q = EventQueue::new();
         for _ in 0..(MAX_EVENTS_PER_STEP + 2) {
             q.push(Timestamp::ZERO, Event::RcLost);

@@ -1,5 +1,5 @@
-# Depoda satır sonu daima LF; checkout'ta platform yerlisine bırakılmaz.
-# Golden log karşılaştırması ve deterministik derleme için tutarlılık gerekir.
+# The repository always uses LF line endings; checkout does not leave them to the platform native.
+# Consistency is needed for golden-log comparison and deterministic builds.
 * text=auto eol=lf
 *.png binary
 *.jpg binary

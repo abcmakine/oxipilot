@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Kasıtlı hata: sensör tanımlı olmayan bir bus a bağlı.
+# Intentional error: a sensor is attached to a bus that is not defined.
 [board]
 name = "Test"
 mcu = "stm32f405"

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "oxi-mavlink"
-description = "MAVLink 2 çerçeveleme, CRC ve Oxipilot'un kullandığı mesajlar. no_std, tahsissiz; yer istasyonları copyleft'siz kullanabilsin diye Apache-2.0."
+description = "MAVLink 2 framing, CRC and the messages Oxipilot uses. no_std, allocation-free; Apache-2.0 so that ground stations can use it without copyleft."
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
