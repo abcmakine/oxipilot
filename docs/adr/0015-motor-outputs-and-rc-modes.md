@@ -17,7 +17,7 @@ from the ground station.
 
 The owner asked for this setup to be as easy as in Betaflight
 Configurator and QGroundControl, without questions the vehicle can answer
-itself (the "without asking the user" principle, `docs/is-paketleri.md`).
+itself (the "without asking the user" principle, `docs/work-packages.md`).
 
 ## Decision
 

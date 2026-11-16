@@ -8,7 +8,7 @@
 //! | two short flashes a second | disarmed, motor test or bench profile |
 //! | on | armed |
 //! | fast blink (5 Hz) | failsafe (SafetyOverride) |
-//! | very fast blink (10 Hz) | boot or firmware check failed: do not fly |
+//! | very fast blink (10 Hz) | boot or firmware check failed: do not fly (not for a board image without a crystal, a warning) |
 //!
 //! A board whose control loop has stopped shows whatever the LED had last
 //! (the task runs on the I/O executor); a frozen LED is a fault too.
@@ -48,8 +48,9 @@ impl Led {
 
 /// Whether the LED is on at `ms` into a one-second cycle.
 fn pattern(ms: u64) -> bool {
-    let faulty = crate::BOOT.load(Ordering::Relaxed) != crate::BOOT_OK
-        || crate::FW_CRC.load(Ordering::Relaxed) == 2;
+    // A board without a crystal is a warning, not a fault (`boot_fault`):
+    // it shows the normal patterns.
+    let faulty = crate::boot_fault() || crate::FW_CRC.load(Ordering::Relaxed) == 2;
     if faulty {
         return ms % 100 < 50;
     }

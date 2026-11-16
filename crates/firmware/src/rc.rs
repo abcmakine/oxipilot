@@ -2,11 +2,14 @@
 //! RC receiver link (CRSF / ExpressLRS) on the UART the board image names
 //! `crsf`.
 //!
-//! Bench stage: the bytes are parsed and counted, the receiver is pinged
-//! once a second and its `DEVICE_INFO` answer is kept, and the first four
-//! channels are shown in STATUSTEXT. **Nothing is handed to the core yet**,
-//! so RC cannot arm or move anything; that is the next step, after the link
-//! is proven.
+//! [`task`] parses the DMA stream; every decoded frame is published on
+//! [`FRAME`], which the control interrupt hands to the core
+//! (`Inputs::rc`): the sticks fly the vehicle and the arm, mode, Return and
+//! kill switches act through `Autopilot::rc_switches` (ADR-0015). The task
+//! also pings the receiver once a second and keeps its `DEVICE_INFO`
+//! answer, and keeps the channels and link quality for telemetry
+//! (`RC_CHANNELS`, the STATUSTEXT rotation) and for the motor test's
+//! throttle check ([`channel_up`]).
 
 use core::sync::atomic::{AtomicU16, AtomicU32, AtomicUsize, Ordering};
 

@@ -1699,3 +1699,270 @@ fn an_accel_calibration_with_no_progress_times_out_and_changes_nothing() {
     assert_eq!(end, Some(false));
     assert_eq!(params::vec3(a.params(), params::ACC_OFF_FIRST), Vec3::ZERO);
 }
+
+// ------------------------------------------------- Land ("land here, now")
+
+/// A SITL autopilot with position, armed by the switch with the mode
+/// switch at `mode_us`, in the air from step 3003.
+fn flying_with_position(mode_us: u16) -> Autopilot {
+    let mut a = Autopilot::new(Config::sitl());
+    let (_, o) = run_still(&mut a, 0, 3000, 0.0);
+    assert!(o.state.flags.supports_position_control());
+    let _ = rc_gnss_step(&mut a, 3000, rc8(1000, 1000, mode_us), &[]);
+    let _ = rc_gnss_step(&mut a, 3001, rc8(1000, 2000, mode_us), &[]);
+    let _ = rc_gnss_step(&mut a, 3002, rc8(1500, 2000, mode_us), &[]);
+    assert!(a.mode().allows_armed());
+    a.landed = false;
+    a
+}
+
+fn land_cmd(source: CommandSource) -> [StampedCommand; 2] {
+    [
+        cmd(source, Command::Land),
+        cmd(source, Command::SetMode(FlightMode::Land)),
+    ]
+}
+
+#[test]
+fn land_is_refused_while_disarmed_as_not_armed() {
+    // Before and after the estimate is ready: the reason is the same.
+    let mut fresh = ap();
+    let mut ready = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut ready, 0, 3000, 0.0);
+    for (a, k) in [(&mut fresh, 1u64), (&mut ready, 3000)] {
+        for source in [CommandSource::GroundStation, CommandSource::Rc] {
+            for c in land_cmd(source) {
+                let o = a.step(
+                    t(k * 1000),
+                    &Inputs {
+                        commands: &[c],
+                        ..Inputs::empty()
+                    },
+                );
+                assert!(
+                    events(&o).any(|e| e
+                        == Event::CommandRejected {
+                            reason: RejectReason::NotArmed
+                        }),
+                    "{c:?}"
+                );
+                assert_eq!(a.mode(), FlightMode::Disarmed);
+            }
+        }
+    }
+}
+
+#[test]
+fn land_from_every_flying_mode_is_accepted() {
+    for (mode_us, from) in [(1000, FlightMode::Stabilize), (1500, FlightMode::AltHold)] {
+        for c in land_cmd(CommandSource::GroundStation) {
+            let mut a = flying_with_position(mode_us);
+            assert_eq!(a.mode(), from);
+            let o = rc_gnss_step(&mut a, 3003, rc8(1500, 2000, mode_us), &[c]);
+            assert!(
+                events(&o).any(|e| e
+                    == Event::ModeChanged {
+                        from,
+                        to: FlightMode::Land
+                    }),
+                "{from:?} {c:?}"
+            );
+        }
+    }
+    // From PositionHold, Return and a failsafe hold too.
+    for from in [
+        FlightMode::PositionHold,
+        FlightMode::ReturnToLaunch,
+        FlightMode::SafetyOverride,
+    ] {
+        let mut a = flying_with_position(1000);
+        if from == FlightMode::SafetyOverride {
+            a.enter_failsafe(t(3_002_500), true, &mut EventQueue::default());
+        } else {
+            a.handle_command(
+                t(3_002_500),
+                &cmd(CommandSource::GroundStation, Command::SetMode(from)),
+                &mut EventQueue::default(),
+            );
+        }
+        assert_eq!(a.mode(), from);
+        let _ = rc_gnss_step(
+            &mut a,
+            3003,
+            rc8(1500, 2000, 1000),
+            &[cmd(CommandSource::GroundStation, Command::Land)],
+        );
+        assert_eq!(a.mode(), FlightMode::Land, "{from:?}");
+    }
+}
+
+#[test]
+fn land_descends_detects_the_touchdown_and_disarms() {
+    let mut a = flying_with_position(1500);
+    let o = rc_gnss_step(
+        &mut a,
+        3003,
+        rc8(1500, 2000, 1500),
+        &[cmd(CommandSource::GroundStation, Command::Land)],
+    );
+    assert_eq!(a.mode(), FlightMode::Land);
+    assert!(o.is_armed());
+    // Asking again is "already so".
+    let o = rc_gnss_step(
+        &mut a,
+        3004,
+        rc8(1500, 2000, 1500),
+        &[cmd(CommandSource::Rc, Command::SetMode(FlightMode::Land))],
+    );
+    assert!(events(&o).any(|e| e
+        == Event::CommandRejected {
+            reason: RejectReason::AlreadyInState
+        }));
+    // The still IMU is a vehicle on the ground: the touchdown suspicion,
+    // the thrust ramp, landed, and the disarm 1 s later, as in the
+    // failsafe landing. The mode switch at the same position and the RC
+    // link do not take it out of Land.
+    let mut disarmed_at = None;
+    for k in 3005..7000 {
+        let o = rc_gnss_step(&mut a, k, rc8(1500, 2000, 1500), &[]);
+        if !o.is_armed() {
+            disarmed_at = Some(k);
+            break;
+        }
+        assert_eq!(a.mode(), FlightMode::Land, "step {k}");
+    }
+    let k = disarmed_at.expect("did not disarm");
+    // 300 ms confirm + 700 ms ramp + 1 s on the ground.
+    assert!((5000..5200).contains(&k), "disarmed at step {k}");
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn the_pilot_leaves_land_with_the_mode_switch_or_a_command() {
+    // A ground station Land; the mode switch's next change takes over.
+    let mut a = flying_with_position(1000);
+    let _ = rc_gnss_step(
+        &mut a,
+        3003,
+        rc8(1500, 2000, 1000),
+        &[cmd(CommandSource::GroundStation, Command::Land)],
+    );
+    let _ = rc_gnss_step(&mut a, 3004, rc8(1500, 2000, 1000), &[]);
+    assert_eq!(a.mode(), FlightMode::Land);
+    let _ = rc_gnss_step(&mut a, 3005, rc8(1500, 2000, 1500), &[]);
+    assert_eq!(a.mode(), FlightMode::AltHold);
+    // A command.
+    let mut a = flying_with_position(1000);
+    let _ = rc_gnss_step(
+        &mut a,
+        3003,
+        rc8(1500, 2000, 1000),
+        &[cmd(CommandSource::GroundStation, Command::Land)],
+    );
+    let _ = rc_gnss_step(
+        &mut a,
+        3004,
+        rc8(1500, 2000, 1000),
+        &[cmd(
+            CommandSource::GroundStation,
+            Command::SetMode(FlightMode::PositionHold),
+        )],
+    );
+    assert_eq!(a.mode(), FlightMode::PositionHold);
+}
+
+#[test]
+fn land_is_a_mode_switch_slot() {
+    let mut a = Autopilot::new(Config::sitl());
+    a.params
+        .set(
+            &core_types::ParamId::from_name("RC_MODE4"),
+            core_types::ParamValue::I32(7),
+            false,
+        )
+        .unwrap();
+    assert_eq!(params::mode_from_code(7), Some(FlightMode::Land));
+    let _ = run_still(&mut a, 0, 3000, 0.0);
+    let _ = rc_gnss_step(&mut a, 3000, rc8(1000, 1000, 1000), &[]);
+    let _ = rc_gnss_step(&mut a, 3001, rc8(1000, 2000, 1000), &[]);
+    a.landed = false;
+    let _ = rc_gnss_step(&mut a, 3002, rc8(1500, 2000, 1500), &[]);
+    assert_eq!(a.mode(), FlightMode::Land);
+    let _ = rc_gnss_step(&mut a, 3003, rc8(1500, 2000, 1000), &[]);
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // 8 is still no mode.
+    assert!(
+        a.params
+            .set(
+                &core_types::ParamId::from_name("RC_MODE4"),
+                core_types::ParamValue::I32(8),
+                false,
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn a_fence_forced_landing_cannot_be_left_not_even_for_land() {
+    let mut a = flying_with_position(1000);
+    // Outside the fence in the air: the forced SafetyOverride landing.
+    a.fence_forced = true;
+    a.enter_failsafe(t(3_002_500), false, &mut EventQueue::default());
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+    for c in [
+        cmd(CommandSource::GroundStation, Command::Land),
+        cmd(CommandSource::Rc, Command::SetMode(FlightMode::Land)),
+        cmd(
+            CommandSource::GroundStation,
+            Command::SetMode(FlightMode::Stabilize),
+        ),
+    ] {
+        let mut q = EventQueue::default();
+        a.handle_command(t(3_003_000), &c, &mut q);
+        assert!(
+            q.iter().any(|(_, e)| e
+                == Event::CommandRejected {
+                    reason: RejectReason::ComplianceDenied
+                }),
+            "{c:?}"
+        );
+        assert_eq!(a.mode(), FlightMode::SafetyOverride, "{c:?}");
+    }
+    // The mode switch cannot either.
+    let _ = rc_gnss_step(&mut a, 3004, rc8(1500, 2000, 1500), &[]);
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+}
+
+#[test]
+fn land_without_a_height_estimate_is_refused() {
+    // IMU only: attitude, no height (see the failsafe test above).
+    let mut a = Autopilot::new(Config::sitl());
+    for k in 0..1500 {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::ZERO);
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+        let _ = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                ..Inputs::empty()
+            },
+        );
+    }
+    let _ = rc_step(&mut a, 1500, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 1501, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    a.landed = false;
+    let mut q = EventQueue::default();
+    a.handle_command(
+        t(1_502_000),
+        &cmd(CommandSource::GroundStation, Command::Land),
+        &mut q,
+    );
+    assert!(q.iter().any(|(_, e)| e
+        == Event::CommandRejected {
+            reason: RejectReason::MissingSensorForMode
+        }));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+}

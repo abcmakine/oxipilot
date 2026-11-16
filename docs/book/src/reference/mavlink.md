@@ -55,10 +55,11 @@ DENIED.
 
 | Command | Meaning |
 |---|---|
-| `COMPONENT_ARM_DISARM` (400) | param1 1 arm, 0 disarm (SITL and board). On the board param1 must be exactly 1.0 or 0.0; any other value is DENIED and changes nothing. ACCEPTED means "handed to the core": the core's answer follows as STATUSTEXT (`arm refused: ...`, `mode ... -> ...`) and in the heartbeat. Disarm from the ground station does not depend on the RC link. **In the air** (armed and not landed) a disarm is refused by the core (`NotLanded`, `refused: in the air (force: param2 21196)`), as PX4 and ArduPilot do; **param2 21196 forces it** (param1 0, exact value): the core takes it as a confirmed emergency stop, accepted always. COMMAND_ACK for a disarm: SITL answers with the core's verdict (DENIED on `NotLanded`); the board waits 20 ms after handing an unforced disarm of an armed vehicle to the core and answers DENIED if it is still armed. Arming is refused, among others, on a platform fault (`arm refused: firmware CRC mismatch: reflash`, `... params reset to defaults: check, Save`) |
-| `DO_SET_MODE` (176) | param2 = `custom_mode`. Board: an exact integer 1..7 (Manual, Stabilize, AltHold, PositionHold, Mission, ReturnToLaunch, Land); anything else (0, 8, 0.5, NaN) is DENIED and changes nothing. Mode 0 never disarms; disarm is `COMPONENT_ARM_DISARM`. Land is handed to the core, which refuses it (`mode not for this vehicle`): there is no Land mode yet. SITL takes any `custom_mode` 0..8 (0 asks for a disarm and gets the disarm checks) |
+| `COMPONENT_ARM_DISARM` (400) | param1 1 arm, 0 disarm (SITL and board). On the board param1 must be exactly 1.0 or 0.0; any other value is DENIED and changes nothing. The board's COMMAND_ACK is the core's answer: it waits 20 ms after handing the command over and says ACCEPTED if the vehicle is now armed (arm) or disarmed (disarm), else DENIED; the reason follows as STATUSTEXT (`arm refused: ...`, `refused: ...`) and the state in the heartbeat. Disarm from the ground station does not depend on the RC link. **In the air** (armed and not landed) a disarm is refused by the core (`NotLanded`, `refused: in the air (force: param2 21196)`), as PX4 and ArduPilot do; **param2 21196 forces it** (param1 0, exact value): the core takes it as a confirmed emergency stop, accepted always. SITL answers with the core's verdict for the step (DENIED on `NotLanded`). Arming is refused, among others, on a platform fault (`arm refused: firmware CRC mismatch: reflash`, `... params reset to defaults: check, Save`) |
+| `DO_SET_MODE` (176) | param2 = `custom_mode`. Board: an exact integer 1..7 (Manual, Stabilize, AltHold, PositionHold, Mission, ReturnToLaunch, Land); anything else (0, 8, 0.5, NaN) is DENIED and changes nothing. Mode 0 never disarms; disarm is `COMPONENT_ARM_DISARM`. The ACK says ACCEPTED when the heartbeat shows the mode 20 ms later (already in it counts), else DENIED with a `refused: <reason>` STATUSTEXT. 7 is Land, "land here, now": refused while disarmed (`refused: not armed`), without a height estimate, or while a geofence action is in force; see [Modes](../subsystems/modes-and-failsafe.md#modes). SITL takes any `custom_mode` 0..8 (0 asks for a disarm and gets the disarm checks) |
 | `DO_MOTOR_TEST` (209) | param1 output (1-based, board order), param2 0 (percent), param3 throttle %, param4 seconds (at most 3); param3 0 stops. One output while disarmed, see Drivers (board) |
-| `NAV_RETURN_TO_LAUNCH` (20), `NAV_LAND` (21), `MISSION_START` (300) | SITL only (UNSUPPORTED on the board). `NAV_LAND` becomes `Command::Land`, which the core refuses; `NAV_TAKEOFF` (22) exists only as a mission item |
+| `NAV_LAND` (21) | `Command::Land`, the same Land as `DO_SET_MODE` 7 (board and SITL); the position parameters are ignored, it lands where it is |
+| `NAV_RETURN_TO_LAUNCH` (20), `MISSION_START` (300) | SITL only (UNSUPPORTED on the board); `NAV_TAKEOFF` (22) exists only as a mission item |
 | `USER_1` (31010) | param1 1..5: **bench** beep on every ESC (DShot beep command); refused while armed (board) |
 | `PREFLIGHT_CALIBRATION` (241) | param5 exactly 1: six-side accelerometer calibration (`Command::CalibrateAccel`), see Estimator; progress and end follow as STATUSTEXT ("accel cal 3/6: nose up done [x-x--x]", flags in the order level, upside down, nose up, nose down, left, right; "accel calibration done: Save to keep it" / "accel calibration failed: nothing changed"). param1 exactly 1: gyro calibration (`Command::CalibrateGyro`), see Estimator; ACCEPTED means started, the result follows as STATUSTEXT "gyro calibration done" or "gyro calibration failed: vehicle moved"; refused while armed ("refused: disarm first"); any other param1 is UNSUPPORTED on the board |
 | `PREFLIGHT_STORAGE` (245) | param1 1: save parameters across a reset; refused while armed, FAILED when the table does not fit the store (board) |
@@ -72,12 +73,16 @@ Besides the notices, one status line goes out per second, rotating over
 and reset cause; 1 loop timing (last, max, overruns, IMU errors); 2
 barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
-baro; 7 motor outputs and DShot frames sent; 8 RC link counters (bytes,
+baro, and notices lost from the queue; 7 motor outputs and DShot frames sent; 8 RC link counters (bytes,
 good and bad frames, pings, answers); 9 the receiver's name, version and
 first four channels; 10 VTX state; 11 flight log; 12 serial port
 assignment; 13 VTX power levels. A notice takes the slot of that second.
-With the bench profile on, the bench warning (WARNING severity) replaces
-slots 1, 3 and 5, so loop timing, storage outcome and estimator bench are
-not shown while it is on.
+With the bench profile on, the bench warning (WARNING severity) goes out
+every other second and the rotation advances every two seconds, so every
+slot is still sent (a 28 s cycle).
+
+Notices (arm refusals, refused commands, mode changes, calibration
+progress) are queued in the control interrupt, 8 deep, and sent one per
+telemetry tick in the order they happened.
 
 How a command travels through these messages: [Life of a ground-station command](../architecture/ground-command.md).

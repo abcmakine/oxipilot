@@ -473,55 +473,55 @@ pub static DEFS: [ParamDef; COUNT] = [
         name: "RC_MODE1",
         default: ParamValue::I32(2),
         min: 1.0,
-        max: 6.0,
+        max: 7.0,
         disarmed_only: false,
         unit: "",
-        doc: "Flight mode at mode switch position 1: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+        doc: "Flight mode at mode switch position 1: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land",
     },
     ParamDef {
         name: "RC_MODE2",
         default: ParamValue::I32(2),
         min: 1.0,
-        max: 6.0,
+        max: 7.0,
         disarmed_only: false,
         unit: "",
-        doc: "Flight mode at mode switch position 2: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+        doc: "Flight mode at mode switch position 2: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land",
     },
     ParamDef {
         name: "RC_MODE3",
         default: ParamValue::I32(3),
         min: 1.0,
-        max: 6.0,
+        max: 7.0,
         disarmed_only: false,
         unit: "",
-        doc: "Flight mode at mode switch position 3: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+        doc: "Flight mode at mode switch position 3: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land",
     },
     ParamDef {
         name: "RC_MODE4",
         default: ParamValue::I32(3),
         min: 1.0,
-        max: 6.0,
+        max: 7.0,
         disarmed_only: false,
         unit: "",
-        doc: "Flight mode at mode switch position 4: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+        doc: "Flight mode at mode switch position 4: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land",
     },
     ParamDef {
         name: "RC_MODE5",
         default: ParamValue::I32(4),
         min: 1.0,
-        max: 6.0,
+        max: 7.0,
         disarmed_only: false,
         unit: "",
-        doc: "Flight mode at mode switch position 5: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+        doc: "Flight mode at mode switch position 5: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land",
     },
     ParamDef {
         name: "RC_MODE6",
         default: ParamValue::I32(4),
         min: 1.0,
-        max: 6.0,
+        max: 7.0,
         disarmed_only: false,
         unit: "",
-        doc: "Flight mode at mode switch position 6: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+        doc: "Flight mode at mode switch position 6: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land",
     },
     ParamDef {
         name: "LOG_MODE",
@@ -819,6 +819,7 @@ pub const fn mode_from_code(c: i32) -> Option<FlightMode> {
         4 => Some(FlightMode::PositionHold),
         5 => Some(FlightMode::Mission),
         6 => Some(FlightMode::ReturnToLaunch),
+        7 => Some(FlightMode::Land),
         _ => None,
     }
 }
@@ -885,6 +886,120 @@ mod tests {
                 d.name
             );
         }
+    }
+
+    #[test]
+    fn every_index_constant_points_at_the_parameter_of_its_name() {
+        // (index constant, the names from it on): a group constant
+        // (`*_FIRST`) names every member, so a shifted table fails here.
+        let groups: [(usize, &[&str]); 30] = [
+            (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
+            (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
+            (ALT_VEL_UP, &["ALT_VEL_UP"]),
+            (ALT_VEL_DOWN, &["ALT_VEL_DOWN"]),
+            (POS_VEL_MAX, &["POS_VEL_MAX"]),
+            (POS_TILT_MAX, &["POS_TILT_MAX"]),
+            (RTL_RETURN_ALT, &["RTL_RETURN_ALT"]),
+            (RTL_LOITER_T, &["RTL_LOITER_T"]),
+            (RTL_CLIMB_VEL, &["RTL_CLIMB_VEL"]),
+            (FS_HOLD_T, &["FS_HOLD_T"]),
+            (FS_DESCENT_VEL, &["FS_DESCENT_VEL"]),
+            (DISARM_IDLE_T, &["DISARM_IDLE_T"]),
+            (RC_TIMEOUT_T, &["RC_TIMEOUT_T"]),
+            (BENCH_PROFILE, &["BENCH_PROFILE"]),
+            (VTX_POWER, &["VTX_POWER"]),
+            (VTX_LOW_DISARM, &["VTX_LOW_DISARM"]),
+            (
+                SER_FUNC_FIRST,
+                &[
+                    "SER1_FUNC",
+                    "SER2_FUNC",
+                    "SER3_FUNC",
+                    "SER4_FUNC",
+                    "SER5_FUNC",
+                    "SER6_FUNC",
+                ],
+            ),
+            (RC_PROTO, &["RC_PROTO"]),
+            (
+                OUT_FUNC_FIRST,
+                &[
+                    "OUT1_FUNC",
+                    "OUT2_FUNC",
+                    "OUT3_FUNC",
+                    "OUT4_FUNC",
+                    "OUT5_FUNC",
+                    "OUT6_FUNC",
+                    "OUT7_FUNC",
+                    "OUT8_FUNC",
+                ],
+            ),
+            (MOT_REV, &["MOT_REV"]),
+            (
+                RC_MAP_FIRST,
+                &["RC_MAP_ROLL", "RC_MAP_PITCH", "RC_MAP_THR", "RC_MAP_YAW"],
+            ),
+            (RC_ARM_CH, &["RC_ARM_CH"]),
+            (RC_MODE_CH, &["RC_MODE_CH"]),
+            (
+                RC_MODE_FIRST,
+                &[
+                    "RC_MODE1", "RC_MODE2", "RC_MODE3", "RC_MODE4", "RC_MODE5", "RC_MODE6",
+                ],
+            ),
+            (
+                LOG_MODE,
+                &[
+                    "LOG_MODE",
+                    "FRAME_TYPE",
+                    "VTX_BAND",
+                    "VTX_CHANNEL",
+                    "VTX_PROTO",
+                    "VTX_FREQ",
+                    "VTX_LEVEL",
+                    "VTX_PIT",
+                    "RC_RTL_CH",
+                    "RC_KILL_CH",
+                ],
+            ),
+            (ACRO_RATE, &["ACRO_RATE"]),
+            (ACRO_YAW_RATE, &["ACRO_YAW_RATE"]),
+            (ACRO_EXPO, &["ACRO_EXPO", "ACRO_EXPO_Y"]),
+            (ACC_OFF_FIRST, &["ACC_OFF_X", "ACC_OFF_Y", "ACC_OFF_Z"]),
+            (
+                ACC_SCALE_FIRST,
+                &["ACC_SCALE_X", "ACC_SCALE_Y", "ACC_SCALE_Z"],
+            ),
+        ];
+        // The single constants inside the runs above, checked by name too.
+        let singles = [
+            (FRAME_TYPE, "FRAME_TYPE"),
+            (VTX_BAND, "VTX_BAND"),
+            (VTX_CHANNEL, "VTX_CHANNEL"),
+            (VTX_PROTO, "VTX_PROTO"),
+            (VTX_FREQ, "VTX_FREQ"),
+            (VTX_LEVEL, "VTX_LEVEL"),
+            (VTX_PIT, "VTX_PIT"),
+            (RC_RTL_CH, "RC_RTL_CH"),
+            (RC_KILL_CH, "RC_KILL_CH"),
+            (ACRO_EXPO_Y, "ACRO_EXPO_Y"),
+        ];
+        let mut seen = [false; COUNT];
+        for (first, names) in groups {
+            for (k, name) in names.iter().enumerate() {
+                let i = first + k;
+                assert_eq!(DEFS.get(i).map(|d| d.name), Some(*name), "index {i}");
+                assert!(!seen[i], "{name} covered twice");
+                seen[i] = true;
+            }
+        }
+        for (i, name) in singles {
+            assert_eq!(DEFS[i].name, name, "index {i}");
+        }
+        assert_eq!(OUTPUTS, 8);
+        assert_eq!(MODE_POSITIONS, 6);
+        // Every entry of the table has its constant.
+        assert!(seen.iter().all(|s| *s), "{seen:?}");
     }
 
     #[test]

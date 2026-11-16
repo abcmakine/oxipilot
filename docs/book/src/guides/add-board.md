@@ -83,7 +83,7 @@ that the one firmware binary reads at boot. Background:
    - motors: with `BENCH_PROFILE` on and props off, the motor test spins
      the motor at each output in the frame's order; fix `OUTn_FUNC` and
      `MOT_REV` until order and direction match the frame picture.
-   Record what you verified in `docs/is-paketleri.md`.
+   Record what you verified in `docs/work-packages.md`.
 9. **Document** the board: a line in [Support levels](../contributing/support-levels.md)
    (only the GEPRC F405 is run on hardware today) and in the board's file
    header.

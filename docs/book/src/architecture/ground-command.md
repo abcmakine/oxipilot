@@ -22,30 +22,38 @@ and command numbers are in the [MAVLink contract](../reference/mavlink.md).
                                  COMMANDS.publish(StampedCommand {
                                    source: GroundStation })  ------->  cmd_rx.drain_into
                                                                        Inputs::commands
-               <-- COMMAND_ACK --  ACCEPTED = "handed to the core"     Autopilot::step
-                                   (a disarm of an armed vehicle:        handle_command
-                                    answered 20 ms later from the        -> ArmRejected /
-                                    armed flag)                             CommandRejected /
+               <-- COMMAND_ACK --  arm, disarm, mode: 20 ms later,     Autopilot::step
+                                   from OUTPUTS (armed flag, mode):      handle_command
+                                   ACCEPTED or DENIED; calibrations:     -> ArmRejected /
+                                   ACCEPTED = "handed to the core"          CommandRejected /
                                                                             ModeChanged / ...
                                                                        notices::scan(&o)
-               <-- STATUSTEXT ---  notices::take()   <----------------  (latest notice)
+               <-- STATUSTEXT ---  notices::take()   <----------------  (queue of 8, in order)
                <-- HEARTBEAT ----  heartbeat(): custom_mode, armed  <-  OUTPUTS.publish(o)
 ```
 
 Three things follow from this design:
 
-- **The ACK is not the verdict** for a command the core decides. The core
-  answers with an event one step later; the firmware turns the step's
-  events into a STATUSTEXT (`crates/firmware/src/notices.rs`) and the
-  heartbeat shows the resulting mode and armed flag. Only a disarm of an
-  armed vehicle waits (20 ms) and answers from what the core did.
+- **The ACK is the core's verdict** for arm, disarm and mode commands.
+  The core answers one step later; the board waits `VERDICT_WAIT_MS`
+  (20 ms, the telemetry loop pauses that long) and answers ACCEPTED when
+  the outputs show what was asked (`Done::after` / `Done::seen` in
+  `main.rs`: armed, disarmed, or in the mode; already in it counts) and
+  DENIED otherwise. The reason comes as a STATUSTEXT
+  (`crates/firmware/src/notices.rs`). Calibrations are ACCEPTED when
+  handed over; their outcome is a STATUSTEXT. SITL answers from the
+  step's events instead (DENIED on any `ArmRejected` or
+  `CommandRejected`): the same answer unless an RC switch acts in the
+  same step.
 - **The core does not know the command came over MAVLink.** It sees a
   `StampedCommand` with `CommandSource::GroundStation`, logged like any
   other input, so `replay` re-runs the same decision.
-- **Notices are latest-wins.** `notices::scan` keeps one notice (the
-  last of the step); the telemetry loop sends it once. Two notices
-  between two telemetry ticks (~40 ms) show only the second. The events
-  themselves are all in the log.
+- **Notices are queued.** `notices::scan` puts each notice of the step
+  into a lock-free single-producer, single-consumer ring of 8
+  (`notices::QUEUE`); the telemetry loop sends one per tick (~40 ms), in
+  order. If it falls more than 8 behind, the oldest are dropped and
+  counted (`notices lost` in STATUSTEXT slot 6). The events themselves
+  are all in the log.
 
 Parameters take a parallel path (`PARAM_SET` -> `params::CHANGES` ->
 `Inputs::params`); Save, motor test, beep and reboot never reach the core.
@@ -84,16 +92,36 @@ clock fault), from `Rc` or `GroundStation` only.
 ### Mode change
 
 1. `COMMAND_LONG` 176 (`DO_SET_MODE`), param2 = `custom_mode`. The board
-   accepts an exact integer: 1..6 through `params::mode_from_code`
-   (Manual, Stabilize, AltHold, PositionHold, Mission, Return) and 7
-   (Land). 0, 8, fractions and NaN are DENIED: mode 0 never disarms.
+   accepts an exact integer 1..7 through `params::mode_from_code`
+   (Manual, Stabilize, AltHold, PositionHold, Mission, Return, Land). 0,
+   8, fractions and NaN are DENIED: mode 0 never disarms.
 2. The core checks per mode in `handle_command` (armed, attitude, RC,
    the sensors the mode needs, the geofence; see
    [Modes](../subsystems/modes-and-failsafe.md#modes)). Refused:
    `CommandRejected { reason }`, STATUSTEXT `refused: <reason>`.
    Accepted: `ModeChanged`, STATUSTEXT `mode <from> -> <to>`.
-3. **Land is accepted by the board and always refused by the core**
-   (`ModeUnsupportedForVehicle`): there is no Land mode in the core yet.
+3. The ACK follows 20 ms later: ACCEPTED if the heartbeat's mode is now
+   the one asked for, else DENIED.
+
+### Land
+
+The ground station's Land button sends `DO_SET_MODE` 7; `NAV_LAND` (21)
+gives `Command::Land` on the board and in SITL. Both reach the same arm
+of `handle_command`:
+
+1. Refused with `NotArmed` while disarmed (checked first, so the reason
+   reads right whatever the estimate), `AlreadyInState` in Land,
+   `EstimatorNotReady` without attitude, `MissingSensorForMode` without a
+   height estimate, and `ComplianceDenied` while a geofence action is in
+   force (the fence's Return or landing cannot be swapped for Land).
+2. Accepted from any armed mode, a failsafe hold included:
+   `enter_land` takes the position and height here as the targets and
+   enters `FlightMode::Land`; `control` flies it in the SafetyOverride
+   branch (hold position, else level; `FS_DESCENT_VEL`; touchdown
+   detection; disarm 1 s after landing).
+3. The ACK is ACCEPTED once the heartbeat says Land. The pilot leaves it
+   by moving the mode switch or by another mode command. See
+   [Modes](../subsystems/modes-and-failsafe.md#modes).
 
 ### Parameter set
 
@@ -190,8 +218,9 @@ contract over UDP with these differences:
 | Arm | param1 exactly 1.0 | param1 >= 0.5 |
 | `DO_SET_MODE` | exact 1..7 | any `custom_mode` 0..8 (0 is a disarm, through the same checks) |
 | `SET_MODE` | not handled | handled |
-| `NAV_LAND`, `NAV_RETURN_TO_LAUNCH`, `MISSION_START` | UNSUPPORTED | handed to the core |
-| `COMMAND_ACK` | ACCEPTED when handed over | after the step: DENIED if the step had any `ArmRejected` or `CommandRejected` |
+| `NAV_LAND` | handed to the core (`Command::Land`) | handed to the core |
+| `NAV_RETURN_TO_LAUNCH`, `MISSION_START` | UNSUPPORTED | handed to the core |
+| `COMMAND_ACK` | arm, disarm, mode: 20 ms later from the outputs (DENIED if not done); others ACCEPTED when handed over | after the step: DENIED if the step had any `ArmRejected` or `CommandRejected` |
 | Save, motor test, beep, reboot | yes | UNSUPPORTED |
 | Calibrations | yes | yes |
 | `MANUAL_CONTROL` | - | joystick to RC; 0.5 s without it is RC loss |

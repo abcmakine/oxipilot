@@ -7,10 +7,11 @@ pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
 
 | Question | File |
 |---|---|
-| What we are doing, which work package is next | `docs/is-paketleri.md` ← **look here first** |
+| What we are doing, which work package is next | `docs/work-packages.md` ← **look here first** |
+| What comes next, in phases and steps (bench, first flight, position flight, beyond) | `docs/roadmap.md` |
 | How the system works today (developer book, English) | `docs/book/` (mdBook; `mdbook serve docs/book`) |
 | Why a decision was made this way | `docs/adr/` (0001..0017) |
-| The whole plan (892 lines, market + regulation + roadmap) | `docs/plan/otopilot-proje-plani.md` |
+| The whole plan (892 lines, market + regulation + roadmap) | `docs/plan/project-plan.md` |
 | Which license applies to which crate | `docs/lisanslama.md` |
 | Code copying rules | `docs/temiz-oda-politikasi.md` |
 | The core's entry point (`Autopilot::step`) | `crates/core-autopilot` |
@@ -20,7 +21,7 @@ pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
 | Simulation (physics/vehicle/sensors Apache; runner GPL) | `sim/*`, runner: `sim/runner` |
 | Ground station (GCS) | separate repo `abcmakine/oxideck` (ADR-0011); contract is MAVLink 2 |
 
-You do not need to read the whole plan in every session; `docs/is-paketleri.md`
+You do not need to read the whole plan in every session; `docs/work-packages.md`
 plus the relevant ADR is enough.
 
 ## Binding rules (not recommendations, CI gates)
@@ -45,7 +46,7 @@ plus the relevant ADR is enough.
 6. **No panics in the core.** An out-of-range index returns `None`, division
    by zero produces a neutral value, a `NaN` input is pulled to the safe side.
 7. **F405 size budget.** If it is exceeded, the PR is rejected. Latest
-   measurement and history: `docs/is-paketleri.md` → "Size history".
+   measurement and history: `docs/work-packages.md` → "Size history".
 8. **The control loop is not async** (ADR-0002). Async is for I/O only.
 
 ## Commands

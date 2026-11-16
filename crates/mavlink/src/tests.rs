@@ -177,6 +177,95 @@ fn crc_extra_constants_are_computed_from_the_definitions() {
     );
     let st = [("uint8_t", "severity", 0), ("char", "text", 50)];
     assert_eq!(crc_extra("STATUSTEXT", &st), StatusText::CRC_EXTRA);
+    // SERVO_OUTPUT_RAW (#36): servo9..16_raw are extensions.
+    let so = [
+        ("uint32_t", "time_usec", 0),
+        ("uint16_t", "servo1_raw", 0),
+        ("uint16_t", "servo2_raw", 0),
+        ("uint16_t", "servo3_raw", 0),
+        ("uint16_t", "servo4_raw", 0),
+        ("uint16_t", "servo5_raw", 0),
+        ("uint16_t", "servo6_raw", 0),
+        ("uint16_t", "servo7_raw", 0),
+        ("uint16_t", "servo8_raw", 0),
+        ("uint8_t", "port", 0),
+    ];
+    assert_eq!(crc_extra("SERVO_OUTPUT_RAW", &so), 222);
+    assert_eq!(ServoOutputRaw::CRC_EXTRA, 222);
+    assert_eq!(ServoOutputRaw::ID, 36);
+    // RC_CHANNELS (#65).
+    let names = [
+        "chan1_raw",
+        "chan2_raw",
+        "chan3_raw",
+        "chan4_raw",
+        "chan5_raw",
+        "chan6_raw",
+        "chan7_raw",
+        "chan8_raw",
+        "chan9_raw",
+        "chan10_raw",
+        "chan11_raw",
+        "chan12_raw",
+        "chan13_raw",
+        "chan14_raw",
+        "chan15_raw",
+        "chan16_raw",
+        "chan17_raw",
+        "chan18_raw",
+    ];
+    let mut rc = [("uint16_t", "", 0u8); 21];
+    rc[0] = ("uint32_t", "time_boot_ms", 0);
+    for (f, n) in rc[1..19].iter_mut().zip(names) {
+        f.1 = n;
+    }
+    rc[19] = ("uint8_t", "chancount", 0);
+    rc[20] = ("uint8_t", "rssi", 0);
+    assert_eq!(crc_extra("RC_CHANNELS", &rc), 118);
+    assert_eq!(RcChannels::CRC_EXTRA, 118);
+    assert_eq!(RcChannels::ID, 65);
+    // The parser validates both with these values.
+    assert_eq!(known_crc_extra(36), Some(222));
+    assert_eq!(known_crc_extra(65), Some(118));
+}
+
+#[test]
+fn rc_channels_and_servo_output_round_trip() {
+    round_trip(RcChannels {
+        time_boot_ms: 123_456,
+        chan1_raw: 1000,
+        chan2_raw: 1100,
+        chan3_raw: 1200,
+        chan4_raw: 1300,
+        chan5_raw: 1400,
+        chan6_raw: 1500,
+        chan7_raw: 1600,
+        chan8_raw: 1700,
+        chan9_raw: 1800,
+        chan10_raw: 1900,
+        chan11_raw: 2000,
+        chan12_raw: 988,
+        chan13_raw: 2012,
+        chan14_raw: 1501,
+        chan15_raw: 1499,
+        chan16_raw: 1234,
+        chan17_raw: u16::MAX,
+        chan18_raw: u16::MAX,
+        chancount: 16,
+        rssi: 200,
+    });
+    round_trip(ServoOutputRaw {
+        time_usec: 4_000_000_000,
+        servo1_raw: 1000,
+        servo2_raw: 1250,
+        servo3_raw: 1500,
+        servo4_raw: 2000,
+        servo5_raw: 1001,
+        servo6_raw: 1002,
+        servo7_raw: 1003,
+        servo8_raw: 1999,
+        port: 1,
+    });
 }
 
 #[test]

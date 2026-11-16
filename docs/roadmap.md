@@ -1,0 +1,180 @@
+# Roadmap from the bench to the Phase 1 gate and beyond
+
+Written 2026-11-16. This file is the forward plan: what is still to do, in
+order, split into phases and steps. It does not replace two other files:
+
+- `docs/plan/project-plan.md` is the full project plan (market,
+  regulation, architecture, Phase 0-3). Its phases are the frame; this file
+  breaks the road to its gates into steps.
+- `docs/work-packages.md` is the record of what was done and measured. When
+  a step here is finished, its result goes there and the step is ticked
+  here.
+
+Both repositories are covered: Oxipilot (this one) and OxiDeck
+(`abcmakine/oxideck`, the ground station).
+
+## Where we are
+
+- Firmware runs on the GEPRC F405 (ICM-42688-P, DPS310, CRSF, DShot,
+  on-board log, parameters in flash, watchdog, board image).
+- Bench-verified: motor order and response in Stabilize and Manual, arming
+  from the RC switch, mode switch, six-side accelerometer calibration, gyro
+  calibration, parameter save.
+- Never done: a flight. No GNSS, no compass, no battery measurement on the
+  board yet.
+- The plan's Phase 1 gate is: stabilize and position-hold flight on the
+  F405, 20 hours of cumulative flight, flash under budget.
+
+## How to read the steps
+
+Each step has an id, what "done" means, and who can do it:
+**code** (can be finished on the host and in SITL), **board** (needs the
+board on the desk, the owner's hands, sometimes a battery), **flight**
+(needs the vehicle in the air), **owner** (not software at all).
+
+Rules that hold for every step: check the ADRs and the plan before writing
+code and state any deviation first; the book page changes in the same PR;
+measure on the board, do not estimate; propellers off for anything with a
+battery on the bench.
+
+---
+
+## Phase A - Close the bench
+
+Goal: everything that can be proven without flying is proven, and the board
+is in flight configuration.
+
+| Id | Step | Done when | Who |
+|---|---|---|---|
+| A1 | Merge and flash "Audit 3" (operator Land, notice queue, real COMMAND_ACK, OxiDeck fixes, status bar) | Both PRs merged, firmware flashed, boot clean | code, board |
+| A2 | Re-check the IMU axes after the rotation rename | Tilt right roll +, nose up pitch +, clockwise yaw rate + | board |
+| A3 | Safety switches | Kill switch high refuses every arm and stops armed motors; Return switch does not fire at arming | board |
+| A4 | RC loss while armed | Motors follow the failsafe chain and disarm; the event is in the log | board |
+| A5 | Ground station arming and disarming | OxiDeck Arm asks first and arms; Disarm on the ground works; forced disarm works; refused commands show as refused | board |
+| A6 | Land from the ground station | Refused while disarmed with a sensible text; accepted while armed | board |
+| A7 | `MOT_REV` and the motor test with every motor connected | A reversed motor turns the other way after Save; test order matches the frame picture | board, battery |
+| A8 | VTX with a battery | Band, channel, power and pit mode change on the transmitter; the full power list is shown | board, battery |
+| A9 | Status LED patterns | Each state in `board-image.md` shows its pattern | board |
+| A10 | RC switch setup with Detect | A switch is found and assigned from OxiDeck; six mode slots follow the switch | board |
+| A11 | Flight configuration | `BENCH_PROFILE` 0, `DISARM_IDLE_T` 5, calibration saved, parameters saved and reloaded after a power cycle | board |
+
+Gate A: A2-A11 ticked in `docs/work-packages.md` with what was seen.
+
+## Phase B - What a first flight needs
+
+Goal: the things that are missing for a safe first hover.
+
+| Id | Step | Done when | Who |
+|---|---|---|---|
+| B1 | Battery voltage (ADC) and current if the board has a sensor | Voltage in SYS_STATUS, shown in OxiDeck, checked against a multimeter | code, board |
+| B2 | Low-battery handling | Warning and critical levels as parameters; critical forces a landing; arming refused under the warning level; SITL test | code |
+| B3 | Log download and decoding | A flight log comes off the board (MAVLink log transfer or USB mass read) and `logdec` / `replay` read it | code, board |
+| B4 | Replay of a board log on the host | `replay` reproduces the board's outputs from a `LOG_MODE` 2 log | code, board |
+| B5 | Store the learned thrust gain | The gain learned in flight survives a restart (parameter written at disarm) | code |
+| B6 | Level trim | A board not mounted flat is trimmed by one "level" calibration step; stored | code, board |
+| B7 | Pre-flight checklist in OxiDeck | One card that goes green only when calibration, RC, switches, battery, estimator and outputs are ready | code |
+| B8 | Arming checks review | Every refusal reason has a test, a STATUSTEXT and a line on the checklist | code |
+| B9 | Worst-case step time with everything on | Measured on the board with baro, log and telemetry running; stays under the period with margin | board |
+
+Gate B: B1-B5 and B7-B9 done; B6 if the board is not flat.
+
+## Phase C - First flights without GNSS
+
+Goal: the vehicle flies in Stabilize and Manual, and the logs prove the
+controller.
+
+| Id | Step | Done when | Who |
+|---|---|---|---|
+| C1 | Restrained test with propellers | Held or tied down: throttle up, each stick moves the frame the right way, no oscillation | flight |
+| C2 | First hover in Stabilize | 30 s hover at low height, landing detected, auto-disarm | flight |
+| C3 | Thrust gain check | The learned gain settles; hover throttle in the log matches the estimate | flight |
+| C4 | INDI tuning from logs | Step responses in roll, pitch, yaw read from the log; gains adjusted by parameter only | flight, code |
+| C5 | Manual (rate) flight | Rates and expo feel right; a flip is not required | flight |
+| C6 | AltHold on the barometer | Holds height within about a metre in calm air; ground effect handled at landing | flight |
+| C7 | Failsafe in the air | RC off in a hover: the chain runs to a landing and disarm | flight |
+| C8 | Vibration and filter check | Gyro and accel spectra from a log; filter settings justified | flight, code |
+| C9 | Start the flight-hour count | Each flight's duration and log name recorded | owner |
+
+Gate C: repeated stable hovers and a clean failsafe landing, all with logs.
+
+## Phase D - Position flight
+
+Goal: the second half of the Phase 1 gate: position hold.
+
+| Id | Step | Done when | Who |
+|---|---|---|---|
+| D1 | GNSS on the board (UBX task on a UART) | Fix, satellites and accuracy in telemetry; position in the estimator | code, board |
+| D2 | Compass driver and task | Heading from the magnetometer; rejected when inconsistent | code, board |
+| D3 | Compass calibration | A rotate-the-vehicle calibration in OxiDeck, stored as parameters | code, board |
+| D4 | Estimator with real GNSS and compass | Outdoor walk test: the position trace matches the path; no divergence | board |
+| D5 | PositionHold flight | Holds position within a few metres in light wind | flight |
+| D6 | Return and Land | Return comes home and lands; Land lands where it is | flight |
+| D7 | Geofence in the air | Breach triggers the configured action; cannot be overridden by a mode change | flight |
+| D8 | Missions | Upload from OxiDeck, take-off, waypoints, landing | code, flight |
+| D9 | Map ground in OxiDeck | A tile provider chosen by the owner; vehicle, home and plan on a real map | code, owner |
+| D10 | Remote ID | A transmitter on the board or a decision recorded on how the requirement is met | code, owner |
+
+Gate D = the plan's Phase 1 gate: stabilize and position-hold flight on
+the F405, 20 hours cumulative, flash under budget. The Phase 1 open
+questions are closed by measurement here: is the Embassy worst case enough
+(or RTIC, ADR-0002), and how many drivers Tier 0 carries (ADR-0007).
+
+## Phase E - Hardening and reach
+
+Goal: other people can use it. Runs partly in parallel with C and D.
+
+| Id | Step | Done when | Who |
+|---|---|---|---|
+| E1 | Power-safe parameter store | Two slots with a sequence number; a power cut during Save keeps the old table | code |
+| E2 | Firmware flashing from OxiDeck | Firmware, board image and stamp check through DFU inside the app | code |
+| E3 | Vehicle identity | AUTOPILOT_VERSION with firmware version and board id; shown in OxiDeck | code |
+| E4 | Parameter metadata for ground stations | Units, ranges and descriptions generated from the table for OxiDeck and QGC | code |
+| E5 | QGroundControl compatibility pass | Connect, parameters, arming, missions and calibration checked against QGC; gaps listed | code, board |
+| E6 | Log viewer | OxiDeck opens an `.oxl` log: timeline, charts, events | code |
+| E7 | A second board | Another F405 board file from a Betaflight target; rotation table verified on it; UART3/4/5, Tramp and SmartAudio 1/2 tried | board |
+| E8 | MCU table verification | `mcu/stm32f405.toml` checked against the datasheet revision and marked verified | code |
+| E9 | Driver set | SBUS, BMP280 on hardware, an I2C IMU and an SPI barometer (firmware types allow both buses) | code, board |
+| E10 | In-air restart policy | Decision and ADR: what happens after a watchdog reset in flight | owner, code |
+| E11 | HIL bench | `platform-hil` runs the firmware against the simulator | code, owner |
+| E12 | Firmware build in CI | The F405 image is built and size-checked on every PR | code |
+| E13 | Translate the project plan | `docs/plan/project-plan.md` in English | code |
+
+## Phase F - More than a quadcopter (plan Phase 2)
+
+Goal: one firmware, the vehicle chosen by parameter, as INAV does.
+
+| Id | Step | Done when | Who |
+|---|---|---|---|
+| F1 | Other multirotor frames in the air | Hex and others fly, not only allocate | flight |
+| F2 | Vehicle class by parameter | Rover, plane and VTOL selectable without reflashing; the abstraction holds for a rover first | code |
+| F3 | Rover | Ackermann and differential drive on a real vehicle | code, flight |
+| F4 | Fixed wing | Stabilized flight, then navigation | code, flight |
+| F5 | VTOL transition | Transition logic and tests | code, flight |
+| F6 | Surface vehicle | Estimator measurement models for water | code |
+| F7 | H7 port and Tier 1 profile | Full estimator, room for TinyMPC | code, board |
+| F8 | Community boards | Board files contributed from outside; support levels applied | owner |
+
+Gate F = the plan's Phase 2 gate.
+
+## Phase G - Certification and business (plan Phase 3, owner-led)
+
+| Id | Step | Who |
+|---|---|---|
+| G1 | CLA text under Turkish copyright law; linking exception text | owner |
+| G2 | Trademark application | owner |
+| G3 | First contact with the civil aviation authority on the certification test scope | owner |
+| G4 | İHATTYS adapter once the protocol is published | code, owner |
+| G5 | Ferrocene, requirements traceability, structural coverage | owner, code |
+| G6 | Commercial licence programme | owner |
+| G7 | `logdec` licence decision (GPL or split schema) | owner |
+
+## Order and dependencies
+
+```
+A (bench) -> B (flight needs) -> C (first flights) -> D (position flight) = Phase 1 gate
+                    \-> E (hardening), in parallel from B onward
+D -> F (multi-vehicle) -> G (certification); G1-G3 can start any time
+```
+
+The next three steps are A1, then the board checks A2-A11 in one session,
+then B1 (battery voltage), because nothing should fly without it.

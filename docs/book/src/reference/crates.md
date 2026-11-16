@@ -42,7 +42,7 @@ crate:
 | `scenarios/regression/` | Apache-2.0 | TOML scenarios for `sim-runner --scenario` (A7): IMU dropout, IMU corruption, GNSS off, 10 m free fall. The `senaryo` gate runs them all |
 | `sim/jsbsim/` | Apache-2.0 | Not a crate: `oxi_jsbsim.py` (Python adaptor that speaks the `oxi-simlink` UDP protocol, lockstep at 1 ms, rotor model and noisy sensors), `aircraft/oxiquad/oxiquad.xml` (the JSBSim quad), `README.md`. JSBSim itself (LGPL-2.1) runs as a separate process from a venv in `target/simvenv`; the `jsbsim` gate flies the profile and replays the log with tolerance 0 |
 | `tools/ci/kapilar.sh` | Apache-2.0 | Not a crate: every CI gate as one bash script (`bash tools/ci/kapilar.sh [gate...]`); see [CI gates](gates.md) |
-| `docs/` | - | This guide (`docs/book`), ADRs (`docs/adr`), the plan (`docs/plan`), work packages (`docs/is-paketleri.md`), licensing and clean-room policy, ideas backlog |
+| `docs/` | - | This guide (`docs/book`), ADRs (`docs/adr`), the plan (`docs/plan`), work packages (`docs/work-packages.md`), licensing and clean-room policy, ideas backlog |
 
 Inside crates, besides `src/`: `crates/drivers/manifest.toml` and
 `crates/drivers/build/gen.rs` (the driver manifest and the `build.rs`

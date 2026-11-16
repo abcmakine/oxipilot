@@ -26,7 +26,7 @@ TARGET="thumbv7em-none-eabihf"
 
 # F405 size budget, bytes. For now the physical limits (1 MB flash, 128 KB
 # SRAM; CCM separate). Narrowing it is a budget decision: the value is changed
-# here or with a CI environment variable, the measurement history is in docs/is-paketleri.md.
+# here or with a CI environment variable, the measurement history is in docs/work-packages.md.
 FLASH_BUTCE_B="${FLASH_BUTCE_B:-1048576}"
 RAM_BUTCE_B="${RAM_BUTCE_B:-131072}"
 
