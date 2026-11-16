@@ -8,6 +8,7 @@ pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
 | Question | File |
 |---|---|
 | What we are doing, which work package is next | `docs/is-paketleri.md` ← **look here first** |
+| What comes next, in phases and steps (bench, first flight, position flight, beyond) | `docs/roadmap.md` |
 | How the system works today (developer book, English) | `docs/book/` (mdBook; `mdbook serve docs/book`) |
 | Why a decision was made this way | `docs/adr/` (0001..0017) |
 | The whole plan (892 lines, market + regulation + roadmap) | `docs/plan/otopilot-proje-plani.md` |
