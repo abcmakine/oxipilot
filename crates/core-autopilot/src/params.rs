@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 58;
+pub const COUNT: usize = 64;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -97,6 +97,10 @@ pub const ACRO_YAW_RATE: usize = 55;
 pub const ACRO_EXPO: usize = 56;
 /// Manual (rate) mode: expo of the yaw stick.
 pub const ACRO_EXPO_Y: usize = 57;
+/// `ACC_OFF_X`: first of three accelerometer offsets (x, y, z).
+pub const ACC_OFF_FIRST: usize = 58;
+/// `ACC_SCALE_X`: first of three accelerometer scales (x, y, z).
+pub const ACC_SCALE_FIRST: usize = 61;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -645,6 +649,60 @@ pub static DEFS: [ParamDef; COUNT] = [
         "",
         "Manual (rate) mode: yaw stick expo (PX4 MC_ACRO_EXPO_Y)",
     ),
+    f(
+        "ACC_OFF_X",
+        0.0,
+        -3.0,
+        3.0,
+        true,
+        "m/s^2",
+        "Accelerometer offset, body x: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_XOFF); 0 means not calibrated",
+    ),
+    f(
+        "ACC_OFF_Y",
+        0.0,
+        -3.0,
+        3.0,
+        true,
+        "m/s^2",
+        "Accelerometer offset, body y: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_YOFF); 0 means not calibrated",
+    ),
+    f(
+        "ACC_OFF_Z",
+        0.0,
+        -3.0,
+        3.0,
+        true,
+        "m/s^2",
+        "Accelerometer offset, body z: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_ZOFF); 0 means not calibrated",
+    ),
+    f(
+        "ACC_SCALE_X",
+        1.0,
+        0.8,
+        1.2,
+        true,
+        "",
+        "Accelerometer scale, body x (PX4 CAL_ACC0_XSCALE). Written by the six-side calibration",
+    ),
+    f(
+        "ACC_SCALE_Y",
+        1.0,
+        0.8,
+        1.2,
+        true,
+        "",
+        "Accelerometer scale, body y (PX4 CAL_ACC0_YSCALE). Written by the six-side calibration",
+    ),
+    f(
+        "ACC_SCALE_Z",
+        1.0,
+        0.8,
+        1.2,
+        true,
+        "",
+        "Accelerometer scale, body z (PX4 CAL_ACC0_ZSCALE). Written by the six-side calibration",
+    ),
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -786,6 +844,28 @@ pub fn seconds(p: &Params, index: usize) -> Duration {
 #[must_use]
 pub fn radians(p: &Params, index: usize) -> f32 {
     p.f32(index).to_radians()
+}
+
+/// Three consecutive `f32` parameters from `first` as a vector.
+#[must_use]
+pub fn vec3(p: &Params, first: usize) -> core_types::Vec3 {
+    core_types::Vec3::new(p.f32(first), p.f32(first + 1), p.f32(first + 2))
+}
+
+/// Writes a vector into three consecutive parameters (as a disarmed
+/// change); `false` when a value is out of range, and then earlier axes
+/// may already be written.
+pub fn set_vec3(p: &mut Params, first: usize, v: core_types::Vec3) -> bool {
+    [v.x, v.y, v.z].into_iter().enumerate().all(|(i, x)| {
+        DEFS.get(first + i).is_some_and(|d| {
+            p.set(
+                &core_types::ParamId::from_name(d.name),
+                ParamValue::F32(x),
+                false,
+            )
+            .is_ok()
+        })
+    })
 }
 
 #[cfg(test)]

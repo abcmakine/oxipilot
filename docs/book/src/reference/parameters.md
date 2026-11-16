@@ -69,3 +69,9 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `ACRO_YAW_RATE` | float | 150 | 30 .. 1000 | deg/s | no | Manual (rate) mode: yaw rate at full stick (PX4 MC_ACRO_Y_MAX) |
 | `ACRO_EXPO` | float | 0.3 | 0 .. 1 | - | no | Manual (rate) mode: roll and pitch stick expo, 0 linear, 1 cubic: softer around centre, same rate at full stick (PX4 MC_ACRO_EXPO) |
 | `ACRO_EXPO_Y` | float | 0.3 | 0 .. 1 | - | no | Manual (rate) mode: yaw stick expo (PX4 MC_ACRO_EXPO_Y) |
+| `ACC_OFF_X` | float | 0 | -3 .. 3 | m/s^2 | yes | Accelerometer offset, body x: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_XOFF); 0 means not calibrated |
+| `ACC_OFF_Y` | float | 0 | -3 .. 3 | m/s^2 | yes | Accelerometer offset, body y: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_YOFF); 0 means not calibrated |
+| `ACC_OFF_Z` | float | 0 | -3 .. 3 | m/s^2 | yes | Accelerometer offset, body z: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_ZOFF); 0 means not calibrated |
+| `ACC_SCALE_X` | float | 1 | 0.8 .. 1.2 | - | yes | Accelerometer scale, body x (PX4 CAL_ACC0_XSCALE). Written by the six-side calibration |
+| `ACC_SCALE_Y` | float | 1 | 0.8 .. 1.2 | - | yes | Accelerometer scale, body y (PX4 CAL_ACC0_YSCALE). Written by the six-side calibration |
+| `ACC_SCALE_Z` | float | 1 | 0.8 .. 1.2 | - | yes | Accelerometer scale, body z (PX4 CAL_ACC0_ZSCALE). Written by the six-side calibration |

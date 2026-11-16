@@ -76,6 +76,11 @@ pub enum Command {
     /// is stored: the estimator measures the bias at every boot and
     /// tracks it in flight, this repeats the boot measurement on request.
     CalibrateGyro,
+    /// Start the six-side accelerometer calibration: disarmed, the
+    /// vehicle is then held still on each of its six sides in any order.
+    /// `Event::AccelCalSide` reports each side, `Event::AccelCalibration`
+    /// the end; a good result is written to `ACC_OFF_*` / `ACC_SCALE_*`.
+    CalibrateAccel,
 }
 
 /// Zaman damgalı ve kaynaklı komut.

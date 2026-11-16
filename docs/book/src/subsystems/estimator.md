@@ -44,6 +44,40 @@ ok }` reports it (the firmware sends it as a STATUSTEXT). Nothing is
 written to the parameter store, so replaying a log reproduces it from the
 logged command.
 
+## Accelerometer calibration
+
+`ACC_OFF_X/Y/Z` (m/s^2) and `ACC_SCALE_X/Y/Z` hold the accelerometer
+calibration; the estimator uses every sample as `(raw - offset) * scale`
+(`Estimator::set_accel_cal`, set from the parameters every step; the log
+keeps the raw sample). Defaults 0 and 1 mean "not calibrated": the filter
+absorbs a small offset in its accel bias state, but not a scale error and
+not before take-off, which is why the values are measured and stored, as
+PX4, ArduPilot and INAV do.
+
+`Command::CalibrateAccel` (MAVLink `PREFLIGHT_CALIBRATION` param5 1, the
+ground station's Sensors page) starts the six-side calibration in
+`core-autopilot/src/accel_cal.rs`. Disarmed only. The vehicle is held
+still on each side, in any order; the core decides the side itself:
+
+| Side (index) | Reading (FRD specific force) |
+|---|---|
+| level (0) | z = -g |
+| upside down (1) | z = +g |
+| nose up (2) | x = +g |
+| nose down (3) | x = -g |
+| left side down (4) | y = +g |
+| right side down (5) | y = -g |
+
+A side is measured when the gyro stays under 0.1 rad/s and no accel axis
+spreads more than 0.6 m/s^2 for one second, with one axis above 7.5 m/s^2
+and the other two under 3.5 m/s^2 (about 20 degrees of tolerance). Each
+new side raises `Event::AccelCalSide { side, done }`. With all six, per
+axis: offset = (plus + minus) / 2, scale = 2 g / (plus - minus). A result
+within 3 m/s^2 and 0.8..1.2 is written to the six parameters (in effect at
+once; **Save** keeps it) and `Event::AccelCalibration { ok: true }`
+follows; an implausible result, arming, or 60 s without a new side ends it
+with `ok: false` and changes nothing.
+
 ## Rate split
 
 ADR-0012. State propagation and the control chain run at 1 kHz; the

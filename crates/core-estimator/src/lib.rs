@@ -268,6 +268,9 @@ pub struct Estimator {
     init: InitAccum,
     last_imu_t: Option<Timestamp>,
     gyro_raw: Vec3,
+    /// Accelerometer calibration: `(raw - offset) * scale` per axis.
+    accel_offset: Vec3,
+    accel_scale: Vec3,
     last_mag: Option<Vec3>,
     baro_ref_m: Option<f32>,
     last_baro_m: Option<f32>,
@@ -309,6 +312,8 @@ impl Estimator {
             init: InitAccum::EMPTY,
             last_imu_t: None,
             gyro_raw: Vec3::ZERO,
+            accel_offset: Vec3::ZERO,
+            accel_scale: Vec3::new(1.0, 1.0, 1.0),
             last_mag: None,
             baro_ref_m: None,
             last_baro_m: None,
@@ -351,6 +356,21 @@ impl Estimator {
     #[must_use]
     pub const fn is_initialized(&self) -> bool {
         self.running
+    }
+
+    /// Sets the accelerometer calibration (`ACC_OFF_*`, `ACC_SCALE_*`):
+    /// every sample is used as `(raw - offset) * scale`. Values that are
+    /// not finite, or a scale that is not positive, leave it unchanged.
+    pub fn set_accel_cal(&mut self, offset_mps2: Vec3, scale: Vec3) {
+        if offset_mps2.is_finite()
+            && scale.is_finite()
+            && scale.x > 0.0
+            && scale.y > 0.0
+            && scale.z > 0.0
+        {
+            self.accel_offset = offset_mps2;
+            self.accel_scale = scale;
+        }
     }
 
     /// Takes a freshly measured gyro bias (the mean of a still window),
@@ -472,6 +492,16 @@ impl Estimator {
             self.on_gyro_saturation(s);
             return;
         }
+        let a = s.accel_mps2 - self.accel_offset;
+        let calibrated = ImuSample {
+            accel_mps2: Vec3::new(
+                a.x * self.accel_scale.x,
+                a.y * self.accel_scale.y,
+                a.z * self.accel_scale.z,
+            ),
+            ..*s
+        };
+        let s = &calibrated;
         let dt_us = match self.last_imu_t {
             Some(prev) if s.t <= prev => return,
             Some(prev) => s.t.duration_since(prev).as_micros(),

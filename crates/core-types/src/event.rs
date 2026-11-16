@@ -91,6 +91,21 @@ pub enum Event {
         /// Ne kadar geri gitti, mikrosaniye (u32 sınırında doyurulur).
         by_us: u32,
     },
+    /// The accelerometer calibration measured one side.
+    AccelCalSide {
+        /// Which: 0 level, 1 upside down, 2 nose up, 3 nose down, 4 left
+        /// side down, 5 right side down.
+        side: u8,
+        /// Bit per side measured so far.
+        done: u8,
+    },
+    /// The accelerometer calibration (`Command::CalibrateAccel`) ended.
+    AccelCalibration {
+        /// All six sides gave a plausible result and `ACC_OFF_*` /
+        /// `ACC_SCALE_*` hold it (not saved yet); `false`: timed out,
+        /// armed, or the readings are not a sane accelerometer.
+        ok: bool,
+    },
     /// A gyro calibration (`Command::CalibrateGyro`) ended.
     GyroCalibration {
         /// The vehicle stayed still and the estimator took the new bias;
@@ -138,6 +153,8 @@ impl Event {
             | Self::MissionAccepted { .. }
             | Self::MissionItemStarted { .. }
             | Self::MissionFinished
+            | Self::AccelCalSide { .. }
+            | Self::AccelCalibration { ok: true }
             | Self::GyroCalibration { ok: true } => Severity::Info,
             Self::ArmRejected { .. }
             | Self::CommandRejected { .. }
@@ -146,6 +163,7 @@ impl Event {
             | Self::ActuatorSaturated
             | Self::HeadingReset
             | Self::GyroCalibration { ok: false }
+            | Self::AccelCalibration { ok: false }
             | Self::MissionRejected { .. } => Severity::Warning,
             Self::SensorTimeout { .. }
             | Self::GeofenceBreach { .. }

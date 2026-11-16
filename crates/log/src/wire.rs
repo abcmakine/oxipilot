@@ -676,6 +676,7 @@ impl Wire for Command {
                 confirm.put(w);
             }
             Self::CalibrateGyro => 9u8.put(w),
+            Self::CalibrateAccel => 10u8.put(w),
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -696,6 +697,7 @@ impl Wire for Command {
                 confirm: Wire::get(r)?,
             },
             9 => Self::CalibrateGyro,
+            10 => Self::CalibrateAccel,
             t => return Err(DecodeError::BadTag(t)),
         })
     }
@@ -799,6 +801,15 @@ impl Wire for Event {
                 20u8.put(w);
                 ok.put(w);
             }
+            Self::AccelCalSide { side, done } => {
+                21u8.put(w);
+                side.put(w);
+                done.put(w);
+            }
+            Self::AccelCalibration { ok } => {
+                22u8.put(w);
+                ok.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -849,6 +860,11 @@ impl Wire for Event {
             },
             19 => Self::MissionFinished,
             20 => Self::GyroCalibration { ok: Wire::get(r)? },
+            21 => Self::AccelCalSide {
+                side: Wire::get(r)?,
+                done: Wire::get(r)?,
+            },
+            22 => Self::AccelCalibration { ok: Wire::get(r)? },
             t => return Err(DecodeError::BadTag(t)),
         })
     }

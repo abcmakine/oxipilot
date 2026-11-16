@@ -73,6 +73,7 @@ use core_types::{MissionError, MissionItem};
 use core_vehicle::{MotorModel, MultirotorParams, Vehicle};
 use params::Params;
 
+mod accel_cal;
 pub mod params;
 
 /// RC kanal sırası (AETR): roll, pitch, gaz, yaw.
@@ -327,6 +328,8 @@ pub struct Autopilot {
     imu_ok_t: Option<Timestamp>,
     /// A gyro calibration in progress (`Command::CalibrateGyro`).
     gyro_cal: Option<GyroCal>,
+    /// A six-side accelerometer calibration in progress.
+    accel_cal: Option<accel_cal::AccelCal>,
     /// Height the vehicle last idled at on the ground (manual throttle
     /// take-off detection), m.
     landed_alt_m: f32,
@@ -402,6 +405,7 @@ impl Autopilot {
             accel_z_mps2: f32::NAN,
             imu_ok_t: None,
             gyro_cal: None,
+            accel_cal: None,
             landed_alt_m: 0.0,
             idle_since: None,
             armed_at: None,
@@ -511,6 +515,10 @@ impl Autopilot {
                 if let Some(c) = self.gyro_cal.as_mut() {
                     c.add(s.gyro_rps);
                 }
+                if let Some(c) = self.accel_cal.as_mut() {
+                    let p = c.add(t, s.accel_mps2, s.gyro_rps);
+                    self.accel_cal_progress(t, p, &mut out.events);
+                }
             } else {
                 out.events.push(
                     t,
@@ -536,6 +544,17 @@ impl Autopilot {
                     .push(t, Event::GyroCalibration { ok: bias.is_some() });
             }
         }
+
+        // Accelerometer calibration: arming ends it. The estimator uses
+        // the stored calibration, which a finished one has just changed.
+        if self.accel_cal.is_some() && self.mode.allows_armed() {
+            self.accel_cal = None;
+            out.events.push(t, Event::AccelCalibration { ok: false });
+        }
+        self.estimator.set_accel_cal(
+            params::vec3(&self.params, params::ACC_OFF_FIRST),
+            params::vec3(&self.params, params::ACC_SCALE_FIRST),
+        );
 
         // 3. Kestirim. "Yerde" ipucu: yardımcı ölçüm yokken sıfır hız sahte
         //    ölçümü yalnızca yerde yapılır (hover da IMU'ya durağan görünür).
@@ -1505,6 +1524,34 @@ impl Autopilot {
     /// Bu adımdaki parametre değişikliklerini reddeder (parametre tablosu
     /// henüz yok). Saatin geri gittiği adımda da çağrılır: değişiklik orada da
     /// sessizce yutulmaz.
+    /// Acts on what a sample did to the accelerometer calibration: a
+    /// measured side is reported; the end writes `ACC_OFF_*` and
+    /// `ACC_SCALE_*` (in effect at once, stored by the next save).
+    fn accel_cal_progress(
+        &mut self,
+        t: Timestamp,
+        p: accel_cal::Progress,
+        events: &mut EventQueue,
+    ) {
+        use accel_cal::Progress;
+        match p {
+            Progress::None => {}
+            Progress::Side { side, done } => events.push(t, Event::AccelCalSide { side, done }),
+            Progress::Finished(r) => {
+                self.accel_cal = None;
+                let ok = r.is_some_and(|r| {
+                    params::set_vec3(&mut self.params, params::ACC_OFF_FIRST, r.offset)
+                        && params::set_vec3(&mut self.params, params::ACC_SCALE_FIRST, r.scale)
+                });
+                events.push(t, Event::AccelCalibration { ok });
+            }
+            Progress::TimedOut => {
+                self.accel_cal = None;
+                events.push(t, Event::AccelCalibration { ok: false });
+            }
+        }
+    }
+
     /// Applies this step's parameter changes; a refused change raises
     /// `ParamRejected` and leaves the value as it was.
     fn apply_params(&mut self, t: Timestamp, input: &Inputs<'_>, events: &mut EventQueue) {
@@ -1724,6 +1771,15 @@ impl Autopilot {
             events.push(t, Event::CommandRejected { reason });
         };
         match c.command {
+            Command::CalibrateAccel => {
+                if self.mode != FlightMode::Disarmed {
+                    reject(events, RejectReason::NotDisarmed);
+                } else if self.accel_cal.is_some() {
+                    reject(events, RejectReason::AlreadyInState);
+                } else {
+                    self.accel_cal = Some(accel_cal::AccelCal::new(t));
+                }
+            }
             Command::CalibrateGyro => {
                 if self.mode != FlightMode::Disarmed {
                     reject(events, RejectReason::NotDisarmed);

@@ -1565,3 +1565,137 @@ fn a_gyro_calibration_is_refused_while_armed() {
             reason: RejectReason::NotDisarmed
         }));
 }
+
+/// `n` disarmed steps from step `k0` at rest with this raw accelerometer
+/// reading; every event.
+fn accel_steps(a: &mut Autopilot, k0: u64, n: u64, accel: Vec3) -> (u8, Option<bool>) {
+    let (mut sides, mut end) = (0, None);
+    for k in k0..k0 + n {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::ZERO);
+        s.t = ts;
+        s.accel_mps2 = accel;
+        let o = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                ..Inputs::empty()
+            },
+        );
+        for e in events(&o) {
+            match e {
+                Event::AccelCalSide { done, .. } => sides = done,
+                Event::AccelCalibration { ok } => end = Some(ok),
+                _ => {}
+            }
+        }
+    }
+    (sides, end)
+}
+
+fn start_accel_cal(a: &mut Autopilot, k: u64) -> Outputs {
+    let ts = t(k * 1000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            commands: &[cmd(CommandSource::GroundStation, Command::CalibrateAccel)],
+            ..Inputs::empty()
+        },
+    )
+}
+
+/// What a sensor with this offset and scale reads for a true specific
+/// force (the calibration model is `true = (raw - offset) * scale`).
+fn raw_accel(truth: Vec3, offset: Vec3, scale: Vec3) -> Vec3 {
+    Vec3::new(
+        truth.x / scale.x + offset.x,
+        truth.y / scale.y + offset.y,
+        truth.z / scale.z + offset.z,
+    )
+}
+
+#[test]
+fn the_six_side_calibration_finds_offset_and_scale() {
+    const G: f32 = 9.806_65;
+    let mut a = ap();
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let offset = Vec3::new(0.25, -0.4, 0.6);
+    let scale = Vec3::new(1.02, 0.97, 1.05);
+    let _ = start_accel_cal(&mut a, 500);
+    // Level, nose up, nose down, left, right, upside down: any order.
+    let sides = [
+        Vec3::new(0.0, 0.0, -G),
+        Vec3::new(G, 0.0, 0.0),
+        Vec3::new(-G, 0.0, 0.0),
+        Vec3::new(0.0, G, 0.0),
+        Vec3::new(0.0, -G, 0.0),
+        Vec3::new(0.0, 0.0, G),
+    ];
+    let mut k = 501;
+    let mut end = None;
+    for (i, side) in sides.iter().enumerate() {
+        let (done, e) = accel_steps(&mut a, k, 1200, raw_accel(*side, offset, scale));
+        k += 1200;
+        if i < 5 {
+            assert_eq!(
+                done.count_ones() as usize,
+                i + 1,
+                "side {i} is measured once"
+            );
+            assert_eq!(e, None);
+        }
+        end = e;
+    }
+    assert_eq!(end, Some(true));
+    let got_o = params::vec3(a.params(), params::ACC_OFF_FIRST);
+    let got_s = params::vec3(a.params(), params::ACC_SCALE_FIRST);
+    assert!((got_o - offset).max_abs() < 1e-3, "{got_o:?}");
+    assert!((got_s - scale).max_abs() < 1e-3, "{got_s:?}");
+}
+
+#[test]
+fn a_side_is_not_measured_while_the_vehicle_is_turned_or_tilted() {
+    let mut a = ap();
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = start_accel_cal(&mut a, 500);
+    // 45 degrees between two sides: no side.
+    let (done, end) = accel_steps(&mut a, 501, 1500, Vec3::new(6.9, 0.0, -6.9));
+    assert_eq!((done, end), (0, None));
+    // Turning: the gyro says so.
+    let mut done = 0;
+    for k in 2001..3500 {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::new(0.5, 0.0, 0.0));
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+        let o = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                ..Inputs::empty()
+            },
+        );
+        for e in events(&o) {
+            if let Event::AccelCalSide { done: d, .. } = e {
+                done = d;
+            }
+        }
+    }
+    assert_eq!(done, 0);
+}
+
+#[test]
+fn an_accel_calibration_with_no_progress_times_out_and_changes_nothing() {
+    let mut a = ap();
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = start_accel_cal(&mut a, 500);
+    let (done, _) = accel_steps(&mut a, 501, 1200, Vec3::new(0.0, 0.0, -9.9));
+    assert_eq!(done, 1, "level is measured");
+    let (_, end) = accel_steps(&mut a, 1701, 61_000, Vec3::new(0.0, 0.0, -9.9));
+    assert_eq!(end, Some(false));
+    assert_eq!(params::vec3(a.params(), params::ACC_OFF_FIRST), Vec3::ZERO);
+}

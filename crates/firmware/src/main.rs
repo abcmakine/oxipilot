@@ -1007,6 +1007,7 @@ async fn send_param(
 /// `None` when the command is not one of these; `Some(Err(result))` when
 /// it is but its values are not accepted. Mode 0 never disarms here.
 /// `PREFLIGHT_CALIBRATION` with param1 exactly 1 starts a gyro
+/// calibration, with param5 exactly 1 the six-side accelerometer
 /// calibration; every other calibration is not supported.
 fn core_command(c: &CommandLong) -> Option<Result<core_types::Command, u8>> {
     use core_types::{Command, FlightMode};
@@ -1014,6 +1015,8 @@ fn core_command(c: &CommandLong) -> Option<Result<core_types::Command, u8>> {
     if c.command == cmd::PREFLIGHT_CALIBRATION {
         return Some(if c.param1 == 1.0 {
             Ok(Command::CalibrateGyro)
+        } else if c.param5 == 1.0 {
+            Ok(Command::CalibrateAccel)
         } else {
             Err(result::UNSUPPORTED)
         });

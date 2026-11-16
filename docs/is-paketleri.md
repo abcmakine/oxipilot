@@ -113,6 +113,7 @@ tezgâhını bekler; SITL'de yapılabilenler önce gelir.
 | IMU frame, Manual (2026-11-16) | 144700 B + 14360 B | 29144 B bss | IMU FRD fix, NotLevel, Manual + expo, SERVO_OUTPUT_RAW, bench scaling |
 | Audit 2 (2026-11-16) | 146476 B + 14464 B | 29144 B bss | platform-fault arming block, in-air disarm rule, audit fixes (not flashed) |
 | Gyro calibration (2026-11-16) | 147596 B + 14536 B | 29144 B bss | calibration command, event and notices (not flashed) |
+| Accel calibration (2026-11-16) | 150644 B + 15784 B | 29192 B bss | six-side calibration, 6 parameters (64) |
 
 Bütçe: 1 MB flash / 128 KB SRAM. Ölçüm her PR'da `tools/ci/kapilar.sh boyut`
 ile yapılır ve iş özetine yazılır. Eşik şimdilik fiziksel sınırdır
@@ -1240,8 +1241,19 @@ calibration is not a command no longer holds for this one-shot),
 `Event::GyroCalibration { ok }` (wire tag 20), `RejectReason::NotDisarmed`
 (21), `Estimator::set_gyro_bias`; MAVLink `PREFLIGHT_CALIBRATION` param1 1
 on the board and in SITL. OxiDeck: VEHICLE, Sensors: live body rates and
-the button. Host tests only; not flashed. F405: text 147 596 B, rodata
-14 536 B, bss 29 144 B.
+the button. Flashed: "gyro calibration done" on the GEPRC F405. F405:
+text 147 596 B, rodata 14 536 B, bss 29 144 B.
+
+Six-side accelerometer calibration (2026-11-16): what the owner meant by
+calibration (hold the vehicle on each side, values stored on the
+controller, as PX4/QGC, ArduPilot and INAV). `accel_cal.rs` in
+`core-autopilot`, `Command::CalibrateAccel` (wire tag 10),
+`Event::AccelCalSide` (21) and `Event::AccelCalibration` (22), six new
+parameters `ACC_OFF_*` / `ACC_SCALE_*` (64 in all), applied in the
+estimator; MAVLink `PREFLIGHT_CALIBRATION` param5 1. OxiDeck: VEHICLE,
+Sensors: six tiles the vehicle ticks off, then Save. F405: text
+150 644 B, rodata 15 784 B, bss 29 192 B. Still open: level trim (board
+not mounted flat), compass calibration when a compass is fitted.
 
 Also open: the worst-case step. F15i keeps fusions and the covariance
 prediction in separate steps (worst 697 us with baro), but the worst step
