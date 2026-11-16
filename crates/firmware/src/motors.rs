@@ -68,7 +68,20 @@ const DIRECTION_PERIOD: u32 = 2_000;
 
 /// Stops a running motor test.
 pub fn stop_test() {
-    TEST_OUTPUT.store(0, Ordering::Relaxed);
+    TEST_OUTPUT.store(0, Ordering::SeqCst);
+}
+
+/// Starts or renews a motor test on `output` (1-based) at `permille`
+/// until `until_ms`. The 1 kHz interrupt can preempt this between any two
+/// stores, so the test is invalidated first and published last: the
+/// interrupt sees either no test (the safe side: stop for one frame at
+/// most) or the complete new one, never a new deadline or throttle on the
+/// old output.
+pub fn start_test(output: u8, permille: u16, until_ms: u32) {
+    TEST_OUTPUT.store(0, Ordering::SeqCst);
+    TEST_PERMILLE.store(permille, Ordering::SeqCst);
+    TEST_UNTIL_MS.store(until_ms, Ordering::SeqCst);
+    TEST_OUTPUT.store(output, Ordering::SeqCst);
 }
 
 /// DShot outputs of the board.
@@ -94,21 +107,26 @@ impl Motors {
         let mut pins = [filler; MAX_MOTORS];
         let mut n = 0;
         let mut rate = 0;
+        // Output k must stay the board file's motor k + 1 (`OUTn_FUNC`,
+        // `MOT_REV` bit, motor test index), so an output that cannot be
+        // driven ends the list instead of being skipped: the outputs after
+        // it stay silent rather than shifting down one place.
         for o in b.outputs.iter().flatten().filter(|o| o.group == 0) {
             let r = match o.protocol {
                 2 => 150_000,
                 3 => 300_000,
                 4 => 600_000,
-                _ => continue,
+                _ => break,
             };
             if o.pin.pin == NONE || n == MAX_MOTORS {
-                continue;
+                break;
             }
-            if let Some(p) = Pin::from_code(o.pin.pin) {
-                pins[n] = p;
-                n += 1;
-                rate = r;
-            }
+            let Some(p) = Pin::from_code(o.pin.pin) else {
+                break;
+            };
+            pins[n] = p;
+            n += 1;
+            rate = r;
         }
         if n == 0 {
             return None;
@@ -201,7 +219,7 @@ impl Motors {
 
     /// What a disarmed step sends: motor test, beep, direction burst, stop.
     fn disarmed_action(&self, now_ms: u32, throttle_up: bool) -> Disarmed {
-        let out = usize::from(TEST_OUTPUT.load(Ordering::Relaxed));
+        let out = usize::from(TEST_OUTPUT.load(Ordering::SeqCst));
         if out != 0 {
             let ok = now_ms < TEST_UNTIL_MS.load(Ordering::Relaxed)
                 && now_ms >= TEST_NOT_BEFORE_MS

@@ -7,31 +7,54 @@ Crates: `core-autopilot`, `core-failsafe`.
 | Mode | Needs | Behaviour |
 |---|---|---|
 | Disarmed | - | Motors at zero |
-| Manual | RC | Rate mode: sticks give body rates (`ACRO_RATE` roll/pitch, `ACRO_YAW_RATE` yaw, shaped by `ACRO_EXPO` / `ACRO_EXPO_Y`: `(1 - e) x + e x^3`, PX4's curve) and collective thrust; nothing levels the vehicle (PX4's Acro) |
+| Manual | RC | Rate mode: sticks give body rates (`ACRO_RATE` roll/pitch, `ACRO_YAW_RATE` yaw, shaped by `ACRO_EXPO` / `ACRO_EXPO_Y`: `(1 - e) x + e x^3`, PX4's curve) and collective thrust, passed straight through (no tilt compensation); nothing levels the vehicle (PX4's Acro). Flies on the gyro alone: losing the attitude estimate does not force it out, losing the gyro (no plausible IMU sample for 100 ms) does |
 | Stabilize | attitude, RC | Sticks give tilt, yaw rate and collective thrust |
 | AltHold | + vertical estimate | Throttle stick is a climb rate |
 | PositionHold | + horizontal position (real GNSS) | Holds position and altitude |
 | Mission | position, a valid mission | Flies the uploaded items ([Missions](missions.md)) |
 | Return | position, home | Back to home, hover, land, disarm |
 | Land | - | Controlled descent, disarm on the ground |
-| SafetyOverride | - | Level attitude and controlled descent when RC or attitude is lost |
+| SafetyOverride | - | Level attitude and controlled descent when RC or attitude is lost (in Manual: when the gyro is lost) |
 
 The MAVLink `custom_mode` numbers are in the [MAVLink contract](../reference/mavlink.md).
 
 ## Arming
 
 Refused, each time with an `ArmRejected` event and a reason, when: the
+kill switch is high (`KillSwitch`, whoever asks: the arm switch or the
+ground station), the
 last start was a watchdog or brown-out reset (`UnexpectedReset`), the
+platform found a fault at boot (`PlatformFault`: firmware CRC mismatch,
+board setup incomplete, or the parameter store did not give the last
+saved table; see [Firmware boot](firmware-boot.md)), the
 estimator is not ready, compliance denies it (outside the fence, Remote
 ID required but not confirmed), RC is missing, the throttle is not low, or
 a motor position has no output (`MotorOutputs`, see Drivers), two RC
 functions share a channel (`RcChannels`), or the vehicle is tilted more
-than `STAB_TILT_MAX` or upside down (`NotLevel`, as PX4 and ArduPilot; a
-wrong IMU rotation in a board file shows up here first). The ground station can arm,
+than 30 degrees or upside down (`NotLevel`, as PX4 and ArduPilot; a
+wrong IMU rotation in a board file shows up here first). The 30 degrees
+are fixed (`ARM_TILT_MAX_RAD`), not `STAB_TILT_MAX`: that is how far the
+stick tilts the vehicle, and tuning it down must not block arming on a
+slope. The ground station can arm,
 disarm and change mode on the board too (`COMMAND_LONG`, see the MAVLink
 contract): the firmware hands the command to the core through
 `COMMANDS`, where it gets the same checks.
-**Disarm and a confirmed emergency stop are always accepted.**
+
+### Disarm
+
+- **On the ground** (`landed`) a disarm is accepted from every source.
+- **In the air** a ground station or onboard disarm (`Disarm` or
+  `SetMode(Disarmed)`) is refused with `NotLanded` (`CommandRejected`;
+  MAVLink `COMMAND_ACK` DENIED), as PX4 and ArduPilot do: it would drop
+  the vehicle. A **forced** disarm, MAVLink `COMPONENT_ARM_DISARM` param1 0
+  with param2 21196, is taken as a confirmed emergency stop and always
+  works.
+- The **RC switches** keep working in the air: the arm switch low (on the
+  ground, or with a manual throttle at the bottom) and the kill switch are
+  the pilot's own cut. Failsafe and compliance disarms are not refused
+  either.
+- A confirmed emergency stop (RC or ground station) is always accepted,
+  also in a clock fault.
 
 ### From the transmitter (ADR-0015)
 
@@ -57,11 +80,16 @@ ground station sends, so they get the same checks:
   stays until the switch moves; a mode that cannot start is refused and
   the old one stays. Not while the failsafe holds the vehicle.
 
-- **Return switch** `RC_RTL_CH` (default 0, not used; ADR-0017): high
-  asks for Return; low hands the mode back to the mode switch's slot.
+- **Return switch** `RC_RTL_CH` (default 0, not used; ADR-0017): low to
+  high asks for Return; low hands the mode back to the mode switch's
+  slot. It is tracked on every frame, disarmed too, and the first reading
+  is not an edge: arming with it already high does not start Return (cycle
+  it). While Return flies the mode switch waits; a refused Return (no
+  position or home) leaves the mode switch working.
 - **Kill switch** `RC_KILL_CH` (default 0, not used): high stops the
   motors at once, also in the air (an emergency stop from the RC source),
-  and arming is refused while it is high (`KillSwitch`).
+  and every arm is refused while it is high (`KillSwitch`), a ground
+  station's too.
 
 The channels are read every step, so a change applies at once. OxiDeck
 finds a channel by watching which one moves when the user presses
@@ -79,13 +107,19 @@ available sensors allow (Return, Land, or SafetyOverride descent at
 `FS_DESCENT_VEL`), mirroring PX4's failsafe chain. On the ground the
 vehicle disarms after `DISARM_IDLE_T` at idle.
 
+A geofence breach in the air forces the configured action (Return, else
+the SafetyOverride landing). While it is in force no operator mode can be
+selected, Manual included, neither from the mode switch nor from a ground
+station (`ComplianceDenied`); back inside the fence, control is handed
+back on request.
+
 ### Landing detection
 
 `Autopilot::update_landed` decides whether the ground is holding the
 vehicle; the modes use it to idle the motors and start the disarm timer.
 
-1. **Suspicion:** a descent is wanted (negative climb setpoint, or low
-   throttle in Stabilize) and the vertical speed stays within 0.15 m/s
+1. **Suspicion:** a descent is wanted (negative climb setpoint, or the
+   throttle stick at the bottom in Stabilize and Manual) and the vertical speed stays within 0.15 m/s
    for 300 ms. This is not proof: a climb turning into a descent is just
    as still for a moment.
 2. **Test (automatic throttle only):** the thrust is ramped to zero over
@@ -95,10 +129,28 @@ vehicle; the modes use it to idle the motors and start the disarm timer.
 3. **Landed** when the ramp ends: motors idle, controllers reset, and the
    vehicle disarms after `DISARM_IDLE_T`.
 
-In Stabilize the pilot's hand is the thrust: no ramp, landed after the
-300 ms, and landed does not cut the motors. A take-off request or a clear
-climb ends the landed state. PX4 (ground contact, maybe landed, landed)
-and ArduPilot (motors at the lower limit first) stage it the same way.
+In Stabilize and Manual the pilot's hand is the thrust: no ramp, landed
+after the 300 ms, and landed does not cut the motors. The thrust in
+newtons is no guide there until the thrust gain is learned (a
+thrust-to-weight 6.5 quad hovers at 15 % stick, which the reference
+model reads as 40 % of hover; a level hover used to latch landed in the
+air and cut the torque), so with a manual throttle:
+
+- **landing** needs the stick at the bottom and a vertical estimate
+  (without one "still" means nothing, as in SafetyOverride), as PX4 and
+  ArduPilot effectively require;
+- **take-off** needs the stick above the bottom and one of: thrust at
+  90 % of the learned hover, a climb above 0.15 m/s, or a rise of 0.5 m
+  over the height the vehicle last idled at on the ground. Without a
+  vertical estimate the stick above the bottom is a take-off: losing the
+  torque in the air is the worse mistake;
+- the idle disarm timer runs only with the stick at the bottom.
+
+The thrust gain keeps learning while a manual-throttle touchdown is only
+suspected; with an automatic throttle it pauses, because there the
+suspicion is usually the ground already carrying the vehicle. PX4
+(ground contact, maybe landed, landed) and ArduPilot (motors at the lower
+limit first) stage it the same way.
 
 What SafetyOverride does depends on what the estimator still offers:
 

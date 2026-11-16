@@ -585,6 +585,8 @@ wire_enum!(RejectReason {
     RcChannels = 16,
     KillSwitch = 17,
     NotLevel = 18,
+    PlatformFault = 19,
+    NotLanded = 20,
 });
 wire_enum!(Frame {
     QuadX = 0,

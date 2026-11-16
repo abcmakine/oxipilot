@@ -108,6 +108,18 @@ pub const BENCH_ARM_LIMIT: Duration = Duration::from_millis(60_000);
 const FAILSAFE_DISARM_AFTER: Duration = Duration::from_millis(1000);
 /// Bu dikey hızın altı "durağan" sayılır, m/s.
 const STILL_CLIMB_MPS: f32 = 0.15;
+/// Manual throttle: a rise this far above the height the vehicle last
+/// idled at on the ground is a take-off, however slow the climb, m.
+const TAKEOFF_RISE_M: f32 = 0.5;
+/// Arming is refused beyond this tilt (not level, or upside down). Fixed,
+/// not `STAB_TILT_MAX`: that one is how far the stick tilts the vehicle, a
+/// handling choice that says nothing about the ground being level; tuned
+/// down to a few degrees it would block arming on any slope. 30 degrees
+/// passes uneven ground and refuses a board mounted the wrong way round.
+const ARM_TILT_MAX_RAD: f32 = 30.0 * core::f32::consts::PI / 180.0;
+/// Manual (rate) mode needs only the gyro: without a plausible IMU sample
+/// for this long the gyro counts as lost and the failsafe takes over.
+const GYRO_LOSS_T: Duration = Duration::from_millis(100);
 /// AltHold: gaz çubuğu ölü bölgesi (`[-1, 1]` ölçeğinde).
 const ALT_DEADBAND: f32 = 0.1;
 /// AltHold: irtifa hatası → dikey hız kazancı, 1/s.
@@ -161,6 +173,13 @@ pub struct Config {
     /// Motor outputs the board has (0: not known; SITL). A motor assigned
     /// to an output beyond them blocks arming.
     pub board_outputs: u8,
+    /// The platform found a fault at boot that makes the vehicle unsafe to
+    /// arm: the firmware image check failed, the board setup is incomplete,
+    /// or the parameter store did not give the last saved table (defaults
+    /// or an older table in effect). Blocks arming
+    /// ([`RejectReason::PlatformFault`]) for the whole run; in the log
+    /// header, so a replay refuses the same arms.
+    pub platform_fault: bool,
 }
 
 impl Config {
@@ -177,6 +196,7 @@ impl Config {
             params: Params::new(&params::DEFS),
             reset_cause: ResetCause::PowerOn,
             board_outputs: 0,
+            platform_fault: false,
         }
     }
 
@@ -249,6 +269,11 @@ pub struct Autopilot {
     thrust_gain: f32,
     /// Latest specific force along body z (down), m/s^2.
     accel_z_mps2: f32,
+    /// When the last plausible IMU sample arrived (gyro health, Manual).
+    imu_ok_t: Option<Timestamp>,
+    /// Height the vehicle last idled at on the ground (manual throttle
+    /// take-off detection), m.
+    landed_alt_m: f32,
     /// Yerde ve düşük itkide kalınan sürenin başladığı an (otomatik disarm).
     idle_since: Option<Timestamp>,
     /// When the vehicle was armed (bench profile time limit).
@@ -319,6 +344,8 @@ impl Autopilot {
             mode_pos: None,
             thrust_gain: 1.0,
             accel_z_mps2: f32::NAN,
+            imu_ok_t: None,
+            landed_alt_m: 0.0,
             idle_since: None,
             armed_at: None,
             alt_sp: 0.0,
@@ -422,7 +449,9 @@ impl Autopilot {
         // 2. Sensör sağlığı.
         for s in input.imu {
             self.accel_z_mps2 = s.accel_mps2.z;
-            if !s.is_plausible() {
+            if s.is_plausible() {
+                self.imu_ok_t = Some(t);
+            } else {
                 out.events.push(
                     t,
                     Event::SensorRejected {
@@ -501,7 +530,7 @@ impl Autopilot {
             self.rc_lost = false;
             events.push(t, Event::RcRestored);
             // Hold süresinde RC döndü: kontrol önceki moda iade edilir.
-            if self.mode == FlightMode::SafetyOverride && self.fs_hold {
+            if self.mode == FlightMode::SafetyOverride && self.fs_hold && !self.fence_forced {
                 let prior = self.fs_prior;
                 self.fs_since = None;
                 self.fs_hold = false;
@@ -523,10 +552,21 @@ impl Autopilot {
         }
         if self.att_was_valid
             && !att_ok
+            && self.mode != FlightMode::Manual
             && (is_operator_mode(self.mode)
                 || matches!(self.mode, FlightMode::ReturnToLaunch | FlightMode::Mission))
         {
             // Yönelim gitti: beklemeden alçalma.
+            self.enter_failsafe(t, false, events);
+        }
+        if self.mode == FlightMode::Manual
+            && self
+                .imu_ok_t
+                .is_none_or(|at| t.duration_since(at) >= GYRO_LOSS_T)
+        {
+            // Manual (rate mode, as PX4 Acro) flies on the gyro alone and
+            // keeps going without an attitude estimate; without the gyro
+            // nothing can fly it.
             self.enter_failsafe(t, false, events);
         }
         let flags = self.estimator.state(t).flags;
@@ -710,13 +750,20 @@ impl Autopilot {
                 };
                 let (collective, mode, wants_up, wants_down) = if self.manual_throttle() {
                     let thr = self.stick(RC_THROTTLE).map_or(0.0, |v| 0.5 * (v + 1.0));
-                    let c = if thr < THROTTLE_IDLE_MAX {
+                    let at_min = thr < THROTTLE_IDLE_MAX;
+                    #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
+                    let full = p.motors() as f32 * p.max_thrust_n;
+                    let c = if at_min {
                         0.0
+                    } else if self.mode == FlightMode::Manual {
+                        // Rate mode (as PX4 Acro): the stick is the thrust,
+                        // whatever the attitude.
+                        let c = thr * full;
+                        if c.is_finite() { c.max(0.0) } else { 0.0 }
                     } else {
-                        #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
-                        let full = p.motors() as f32 * p.max_thrust_n;
                         tilt_compensate(thr * full, st.att)
                     };
+                    let (up, down) = self.manual_takeoff_landing(&st, climb, at_min, c, hover);
                     (
                         c,
                         if self.mode == FlightMode::Manual {
@@ -724,8 +771,8 @@ impl Autopilot {
                         } else {
                             ControlMode::AttitudeControl
                         },
-                        c >= 0.9 * hover,
-                        c < 0.6 * hover,
+                        up,
+                        down,
                     )
                 } else {
                     let v_sp = self.althold_climb_setpoint(st.altitude_m());
@@ -740,9 +787,25 @@ impl Autopilot {
                     (c, m, v_sp > 0.3, v_sp < -0.3)
                 };
                 self.update_landed(t, climb, wants_up, wants_down);
+                if self.landed
+                    && self.manual_throttle()
+                    && self
+                        .stick(RC_THROTTLE)
+                        .is_none_or(|v| 0.5 * (v + 1.0) < THROTTLE_IDLE_MAX)
+                {
+                    // Idling on the ground: the take-off reference follows
+                    // the height estimate (baro drift is not a climb).
+                    self.landed_alt_m = st.altitude_m();
+                }
                 // On the ground with an automatic throttle the motors idle
-                // whatever the climb controller asks for.
-                let low = collective < 0.6 * hover || (self.landed && !self.manual_throttle());
+                // whatever the climb controller asks for. With a manual
+                // throttle only the stick at the bottom is idle: the
+                // thrust in newtons says nothing before the gain is learned.
+                let low = if self.manual_throttle() {
+                    collective <= 0.0
+                } else {
+                    collective < 0.6 * hover || self.landed
+                };
                 self.update_idle_disarm(
                     t,
                     low,
@@ -1085,9 +1148,17 @@ impl Autopilot {
     /// thrust. This replaces asking the user for mass and motor thrust
     /// (PX4 and ArduPilot learn a hover throttle for the same reason).
     fn learn_thrust_gain(&mut self, thrust_now: &[f32], accel_bias_z: f32, hover: f32, dt: f32) {
-        // Nor while a touchdown is suspected: the ground may already be
-        // carrying the vehicle.
-        if self.landed || self.touchdown < 1.0 || self.landing_since.is_some() {
+        // Nor while a touchdown is suspected with an automatic throttle:
+        // the ground may already be carrying the vehicle. With a manual
+        // throttle a suspected touchdown needs the stick at the bottom,
+        // where the idle thrust is below the learning floor anyway; a
+        // pending touchdown must not freeze the gain in the air (a strong
+        // vehicle at a low hover stick looked "down and still" and never
+        // learned what would have shown it is flying).
+        if self.landed
+            || self.touchdown < 1.0
+            || (self.landing_since.is_some() && !self.manual_throttle())
+        {
             return;
         }
         // `thrust_now` already carries the current gain; take it out.
@@ -1120,8 +1191,10 @@ impl Autopilot {
     /// thrust back; on the ground it stays still and is landed when the
     /// ramp ends. PX4 (ground contact, maybe landed, landed) and ArduPilot
     /// (motors at the lower limit before land complete) stage it the same
-    /// way. With a manual throttle (Stabilize) landed does not cut the
-    /// motors, so the confirm time alone decides.
+    /// way. With a manual throttle (Stabilize, Manual) landed does not cut
+    /// the motors, so the confirm time alone decides; what counts as a
+    /// take-off or landing request there is in
+    /// [`Self::manual_takeoff_landing`].
     /// The thrust itself is not looked at: on the ground INDI accumulates
     /// torque and the allocation may raise the thrust to make room.
     fn update_landed(&mut self, t: Timestamp, climb: f32, wants_up: bool, wants_down: bool) {
@@ -1152,6 +1225,40 @@ impl Autopilot {
         self.landed = true;
         self.landing_since = None;
         self.touchdown = 1.0;
+    }
+
+    /// Take-off and landing requests with a manual throttle, as
+    /// `(wants_up, wants_down)` for [`Self::update_landed`].
+    ///
+    /// The core does not know the vehicle's thrust-to-weight until it has
+    /// learned the thrust gain in flight, so the thrust `c` in newtons is
+    /// no guide to "below hover": a thrust-to-weight 6.5 quad hovers at
+    /// 15 % stick, which the reference model reads as 40 % of hover, and a
+    /// level hover looked like "wants down and still" and latched landed in
+    /// the air. So, as PX4 and ArduPilot effectively require:
+    /// - **Landing** needs the stick at the bottom (`at_min`) and a
+    ///   vertical estimate (without it "still" means nothing, as in
+    ///   SafetyOverride).
+    /// - **Take-off** needs the stick above the bottom and one of: the
+    ///   thrust at 90 % of the (learned) hover, a climb above
+    ///   `STILL_CLIMB_MPS`, or a rise of `TAKEOFF_RISE_M` over the height
+    ///   the vehicle last idled at. Without a vertical estimate nothing
+    ///   can tell the ground from the air; the stick above the bottom is
+    ///   then a take-off, because losing the torque in the air is the worse
+    ///   mistake (on the ground INDI may build up some torque).
+    fn manual_takeoff_landing(
+        &self,
+        st: &core_types::State,
+        climb: f32,
+        at_min: bool,
+        c: f32,
+        hover: f32,
+    ) -> (bool, bool) {
+        let vertical = st.flags.vertical_valid;
+        let rise = st.altitude_m() - self.landed_alt_m;
+        let up = !at_min
+            && (c >= 0.9 * hover || !vertical || climb > STILL_CLIMB_MPS || rise > TAKEOFF_RISE_M);
+        (up, at_min && vertical)
     }
 
     /// Yerde ve düşük itkide `after` boyunca kalınırsa disarm eder.
@@ -1222,6 +1329,13 @@ impl Autopilot {
         rc.raw(usize::try_from(ch - 1).ok()?)
     }
 
+    /// The kill switch is high (above 1700 us). Off without the channel or
+    /// with a lost link.
+    fn kill_switch_on(&self) -> bool {
+        self.rc_channel_us(self.params.i32(params::RC_KILL_CH))
+            .is_some_and(|us| us >= 1700)
+    }
+
     /// The arm and mode switches (ADR-0015), on every fresh RC frame. They
     /// act through `handle_command`, so a switch gets exactly the checks a
     /// ground station command gets.
@@ -1232,11 +1346,9 @@ impl Autopilot {
             command,
         };
         // Kill switch (PX4's kill switch): high stops the motors at once,
-        // wherever the vehicle is, and keeps it from arming.
-        let killed = self
-            .rc_channel_us(self.params.i32(params::RC_KILL_CH))
-            .is_some_and(|us| us >= 1700);
-        if killed && self.mode.allows_armed() {
+        // wherever the vehicle is; `arm_reject_reason` keeps it from
+        // arming, whoever asks.
+        if self.kill_switch_on() && self.mode.allows_armed() {
             self.handle_command(t, &cmd(Command::EmergencyStop { confirm: true }), events);
         }
         // Arm switch: high above 1700 us, low below 1300 us, unchanged in
@@ -1251,14 +1363,7 @@ impl Autopilot {
             // already high at boot must be cycled.
             let rising = self.arm_sw == Some(false) && high;
             self.arm_sw = Some(high);
-            if rising && self.mode == FlightMode::Disarmed && killed {
-                events.push(
-                    t,
-                    Event::ArmRejected {
-                        reason: RejectReason::KillSwitch,
-                    },
-                );
-            } else if rising && self.mode == FlightMode::Disarmed {
+            if rising && self.mode == FlightMode::Disarmed {
                 self.handle_command(t, &cmd(Command::Arm), events);
                 // A refused arm keeps the switch high: cycle it to retry.
             } else if !high && self.mode.allows_armed() {
@@ -1276,26 +1381,34 @@ impl Autopilot {
                 }
             }
         }
+        // Return switch: tracked on every frame, armed or not, and the
+        // first reading sets the state without an edge (as the arm switch):
+        // arming with it already high does not start Return.
+        let rtl = self
+            .rc_channel_us(self.params.i32(params::RC_RTL_CH))
+            .map(|us| {
+                let high = match us {
+                    0..1300 => false,
+                    1700.. => true,
+                    _ => self.rtl_sw.unwrap_or(false),
+                };
+                (high, self.rtl_sw.replace(high))
+            });
         // Mode switch: acts on a change of position, and once after arming.
         if !self.mode.allows_armed() || self.mode == FlightMode::SafetyOverride {
             self.mode_pos = None;
             return;
         }
-        // Return switch: high starts Return; back to low hands the mode
-        // back to the mode switch's position.
-        if let Some(us) = self.rc_channel_us(self.params.i32(params::RC_RTL_CH)) {
-            let high = match us {
-                0..1300 => false,
-                1700.. => true,
-                _ => self.rtl_sw.unwrap_or(false),
-            };
-            let was = self.rtl_sw.replace(high);
-            if high && was != Some(true) {
+        // Return switch: a rising edge starts Return; back to low hands the
+        // mode back to the mode switch's position. While Return flies, the
+        // mode switch waits; a refused Return does not take it away.
+        if let Some((high, was)) = rtl {
+            if high && was == Some(false) {
                 self.handle_command(t, &cmd(Command::ReturnToLaunch), events);
             } else if !high && was == Some(true) {
                 self.mode_pos = None;
             }
-            if high {
+            if high && self.mode == FlightMode::ReturnToLaunch {
                 return;
             }
         }
@@ -1539,15 +1652,30 @@ impl Autopilot {
             Command::Disarm | Command::SetMode(FlightMode::Disarmed) => {
                 if self.mode == FlightMode::Disarmed {
                     reject(events, RejectReason::AlreadyInState);
+                } else if !self.landed
+                    && matches!(
+                        c.source,
+                        CommandSource::GroundStation | CommandSource::Onboard
+                    )
+                {
+                    // As PX4 and ArduPilot: a ground station disarm in the
+                    // air drops the vehicle, so it must be forced
+                    // (`EmergencyStop`, MAVLink param2 21196). The RC
+                    // switches are the pilot's own cut and stay as they are.
+                    reject(events, RejectReason::NotLanded);
                 } else {
                     self.set_mode(t, FlightMode::Disarmed, events);
                 }
             }
             Command::SetMode(
-                FlightMode::Stabilize | FlightMode::AltHold | FlightMode::PositionHold,
+                FlightMode::Manual
+                | FlightMode::Stabilize
+                | FlightMode::AltHold
+                | FlightMode::PositionHold,
             ) if self.fence_forced && self.mode.allows_armed() => {
                 // SHT-İHA: the geofence action cannot be overridden while
-                // the vehicle is outside.
+                // the vehicle is outside, by any operator mode, whether the
+                // action is Return or the SafetyOverride landing.
                 reject(events, RejectReason::ComplianceDenied);
             }
             Command::EmergencyStop { confirm } => {
@@ -1576,6 +1704,7 @@ impl Autopilot {
                         .supports_position_control()
                         .then_some([st.pos_ned_m.x, st.pos_ned_m.y]);
                     self.home_alt_m = st.altitude_m();
+                    self.landed_alt_m = st.altitude_m();
                     self.armed_at = Some(t);
                     self.set_mode(t, FlightMode::Stabilize, events);
                 }
@@ -1629,8 +1758,10 @@ impl Autopilot {
                 } else if !self.rc_ok(t) {
                     reject(events, RejectReason::RcMissing);
                 } else {
-                    self.att_ctrl
-                        .reset(self.estimator.state(t).gyro_rps, Vec3::ZERO);
+                    // The INDI filters are not reset: they hold the trim
+                    // torque the vehicle needs now, and Manual runs the
+                    // same rate loop. Reset to zero, the trim was lost for
+                    // a filter time constant (a torque step at the switch).
                     self.set_mode(t, FlightMode::Manual, events);
                 }
             }
@@ -1701,8 +1832,14 @@ impl Autopilot {
     fn arm_reject_reason(&self, t: Timestamp) -> Option<RejectReason> {
         if self.mode != FlightMode::Disarmed {
             Some(RejectReason::AlreadyInState)
+        } else if self.kill_switch_on() {
+            // ADR-0017: the kill switch blocks every arm, the ground
+            // station's too, not only the arm switch's.
+            Some(RejectReason::KillSwitch)
         } else if self.config.reset_cause.is_fault() {
             Some(RejectReason::UnexpectedReset)
+        } else if self.config.platform_fault {
+            Some(RejectReason::PlatformFault)
         } else if !params::motor_outputs_valid(
             &self.params,
             self.config.vehicle.frame(),
@@ -1711,7 +1848,7 @@ impl Autopilot {
             Some(RejectReason::MotorOutputs)
         } else if !self.attitude_ok(t) {
             Some(RejectReason::EstimatorNotReady)
-        } else if self.tilt_rad(t) > params::radians(&self.params, params::STAB_TILT_MAX) {
+        } else if self.tilt_rad(t) > ARM_TILT_MAX_RAD {
             // Not on a level surface, or upside down (as PX4 and
             // ArduPilot refuse): a wrong board rotation shows up here too.
             Some(RejectReason::NotLevel)
@@ -1746,8 +1883,12 @@ impl Autopilot {
 /// every motor sit at the limit at mid throttle, so the differences the
 /// controller asks for (roll, pitch, yaw) could not be seen on the bench;
 /// scaling keeps them, and the highest output is the same.
+/// A non-finite command (NaN, infinity) is 0, not the limit.
 fn bench_scale(m: f32) -> f32 {
-    if !m.is_finite() || m <= IDLE_CMD {
+    if !m.is_finite() {
+        return 0.0;
+    }
+    if m <= IDLE_CMD {
         return m.min(BENCH_MOTOR_MAX);
     }
     let k = (BENCH_MOTOR_MAX - IDLE_CMD) / (1.0 - IDLE_CMD);

@@ -24,8 +24,13 @@ pub static BOOT: AtomicU8 = AtomicU8::new(0);
 const DEFAULTS: u8 = 0;
 const LOADED: u8 = 1;
 const STORE_INVALID: u8 = 2;
+/// The save failed but a valid table was still read from flash (the erase
+/// failed before anything was programmed).
 const SAVE_FAILED: u8 = 3;
 const SAVED: u8 = 4;
+/// The save failed and no valid table is left in flash (erased, partly
+/// programmed or damaged): defaults are in effect.
+const SAVE_FAILED_DEFAULTS: u8 = 5;
 
 /// Writes a pending save, then loads the stored table over the defaults.
 /// Call before the watchdog starts.
@@ -34,7 +39,10 @@ pub fn boot() -> Params {
     let mut p = Params::new(&DEFS);
     let loaded = p.load(param_flash::stored());
     let code = match (saved, loaded) {
-        (Some(Err(_)), _) => SAVE_FAILED,
+        // What is in effect after a failed save is what the load found,
+        // not "the previous table": the erase may already have removed it.
+        (Some(Err(_)), Ok(_)) => SAVE_FAILED,
+        (Some(Err(_)), Err(_)) => SAVE_FAILED_DEFAULTS,
         (Some(Ok(())), Ok(_)) => SAVED,
         (None, Ok(_)) => LOADED,
         (_, Err(oxi_params::StorageError::BadChecksum)) => STORE_INVALID,
@@ -44,13 +52,33 @@ pub fn boot() -> Params {
     p
 }
 
+/// Whether the table in effect is not the one last saved: the stored
+/// table was corrupt, or a save failed. Arming is refused
+/// (`PlatformFault`); Save is still accepted while disarmed, and a save
+/// that succeeds restarts into `SAVED`, which clears it.
+pub fn store_fault() -> bool {
+    matches!(
+        BOOT.load(Ordering::Relaxed),
+        STORE_INVALID | SAVE_FAILED | SAVE_FAILED_DEFAULTS
+    )
+}
+
+/// The arm-refusal text for a store fault (at most 37 characters).
+pub fn fault_text() -> &'static str {
+    match BOOT.load(Ordering::Relaxed) {
+        SAVE_FAILED => "param save failed: check, Save again",
+        _ => "params reset to defaults: check, Save",
+    }
+}
+
 /// Boot outcome for STATUSTEXT.
 pub fn boot_text() -> &'static str {
     match BOOT.load(Ordering::Relaxed) {
         LOADED => "params: loaded from flash",
         SAVED => "params: saved and loaded",
         STORE_INVALID => "params: stored table corrupt, defaults",
-        SAVE_FAILED => "params: SAVE FAILED, previous table",
+        SAVE_FAILED => "params: SAVE FAILED, stored table kept",
+        SAVE_FAILED_DEFAULTS => "params: SAVE FAILED, flash erased, defaults",
         _ => "params: defaults (nothing stored)",
     }
 }

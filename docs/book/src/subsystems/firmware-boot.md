@@ -28,6 +28,41 @@ Three execution contexts, by priority (ADR-0002):
 Board-specific facts (pins, buses, sensors, ports, motor pins) never live
 here: they come from the board image ([board definition](board-image.md)).
 
+Outside `src`: `memory.x` gives the linker 768 KB of flash (sectors 0-9;
+sector 10 is parameters, 11 the board image) and 128 KB SRAM; `build.rs`
+only points the linker at `memory.x`; `.cargo/config.toml` makes
+`thumbv7em-none-eabihf` the default target and links with `link.x`;
+`Cargo.toml` builds everything at `opt-level = "z"` with fat LTO except
+the control-path crates (`core-estimator`, `core-control`,
+`core-allocation`, `core-math`, `core-autopilot`, `oxi-log`) at
+`opt-level = 3`, because a step took ~2 ms at `"z"` on the board.
+
+## Platform layer (`crates/platform-embassy/src`)
+
+`#![no_std]`, GPL-3.0-or-later, outside the workspace like the firmware
+(depends on `core-types`, `oxi-hal`, `oxi-board`, `embassy-stm32` 0.6 with
+the `stm32f405rg` PAC, `cortex-m`). Every peripheral is programmed at
+register level from the pin, alternate-function and instance numbers in
+the board image; only what the MCU fixes itself (USB on PA11/PA12) is
+wired in code, and that lives in the firmware's `main.rs`, not here. The
+layer owns no interrupts and no tasks: each function runs in the context
+of whoever calls it, listed below. Clock assumptions are constants in the
+files: 168 MHz system clock, APB1 42 MHz, APB2 84 MHz (set by the
+firmware's clock configuration).
+
+| File | What it does | Hardware | Called by (context) |
+|---|---|---|---|
+| `lib.rs` | Module list, `SYSCLK_HZ` (168 MHz), `delay_ns` (busy wait on the cycle count, meant for sensor timing at boot) | - | `spi.rs` for a driver's `DelayNs` operation |
+| `board.rs` | Flash layout constants (`IMAGE_ADDR` 0x080E0000 sector 11, `PARAMS_ADDR` 0x080C0000 sector 10, `IMAGE_MAX` 2048 B); `load` decodes the board image straight from memory-mapped flash; `rotate` applies the image's rotation code in the chip's z-up frame, then turns forward-left-up into the core's FRD (x forward, y right, z down) | on-chip flash (read only) | `main` at boot (`load`); TIM6 handler on every IMU sample (`rotate`, gyro and accel) |
+| `dfu.rs` | Reboot into the ST system bootloader without the BOOT button: `reboot_to_bootloader` writes "DFU!" to a reset-surviving word (`.uninit.dfu`) and resets; `check`, first thing in `main`, clears it and jumps to system memory 0x1FFF0000 | SCB reset | `check`: `main` at boot; `reboot_to_bootloader`: MAVLink link task on `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 3 (I/O executor, refused while armed) |
+| `gpio.rs` | `Pin` from the image's pin byte (port A = 0 in the high nibble, pin number in the low nibble; `None` for "no pin" or a port past K); clock enable and modes: alternate push-pull, alternate with pull-down (SmartAudio), alternate open-drain with pull-up (I2C), push-pull output, `set` through BSRR | GPIOA..GPIOK, RCC AHB1ENR | every other file here; `led.rs`, `motors.rs`, `log.rs`, `main.rs` for chip selects and the LED |
+| `spi.rs` | Blocking polled SPI master (`SpiBus::init` from the image's bus), mode 3 at APB/8 (10.5 MHz on SPI1, 5.25 MHz on SPI2/3); `SpiDev` per chip select implements the `SpiDevice` trait, so the drivers in `oxi-drivers` run unchanged. The image's SPI DMA slots are not used yet | SPI1 (APB2), SPI2/SPI3 (APB1), no DMA, no interrupt | `main` at boot for the IMU, then the TIM6 handler reads it every step; `log.rs` for the W25Q log flash (thread-mode writer) |
+| `i2c.rs` | Register-level F4 ("v1") I2C master, 400 kHz fast mode, polled; every wait bounded (~1 ms, `SPIN_LIMIT`), a stuck bus gives `Timeout` and the peripheral is reset; reads end with RM0090's sequences (1 byte, 2 bytes with POS, n > 2 stretched on BTF) so an interrupting control step cannot make it ACK one byte too many. Implements the HAL `I2c` trait | I2C1/2/3 (APB1), critical sections two register writes long | `main` builds the bus for the barometer at boot; the baro task (I/O executor) runs every transaction. Never the control loop |
+| `uart.rs` | Register-level USART: `Uart::init`/`init_with` (8N1 or `Options`: half-duplex on TX, two stop bits, pull-down), baud from APB1/APB2; `start_rx_dma` starts **circular DMA** receive into a `'static` buffer and returns `DmaRx` (`pop` reads behind the DMA's write position, old bytes are overwritten if the reader falls a whole buffer behind); `write` is blocking with a per-byte give-up (~1 ms) | USART1/6 (APB2), USART2/3, UART4/5 (APB1); DMA2 S2 ch4 (USART1), DMA1 S5 ch4 (USART2), DMA1 S1 ch4 (USART3), DMA1 S2 ch4 (UART4), DMA1 S0 ch4 (UART5), DMA2 S1 ch5 (USART6); no UART interrupt, so the firmware can use the UART4 vector for its I/O executor | `rc.rs` (CRSF, 420 kbaud) and `vtx.rs` (SmartAudio 4800 / Tramp 9600), both tasks on the I/O executor |
+| `dshot.rs` | DShot by CPU-timed GPIO ("bitbang"): `Dshot::new` drives the motor pins low (no signal), up to 8 motors on up to 4 ports; `send` puts one 16-bit frame per motor on all pins in parallel, bit edges at 3/8 and 3/4 of the bit from the DWT cycle counter, with interrupts masked (~27 us at DShot600). Only puts frames on the wire: what is sent is decided by the caller | GPIO BSRR, DWT | `motors.rs` from the TIM6 handler, once per step |
+| `watchdog.rs` | `take_reset_cause` reads and clears RCC_CSR (watchdog beats pin, power-on beats brown-out); `Iwdg::start` starts the independent watchdog, prescaler /32, 50 ms nominal (34-94 ms over the LSI tolerance), irreversible until reset; `feed` implements the HAL `Watchdog` trait | IWDG, RCC_CSR | `main` at boot (`take_reset_cause` first, `Iwdg::start` just before the control timer); TIM6 handler feeds it after every completed step |
+| `param_flash.rs` | Parameter storage in sector 10: `stored` is the memory-mapped region (`MAX_LEN` 2048 B); `request_save` copies the encoded table into reset-surviving RAM (`.uninit.params`, magic "PSV!") and resets; `commit_pending`, at the next boot, erases the sector and programs the blob word by word before the watchdog and the loop start (the single flash bank stalls code fetch for 1-2 s during an erase). The blob format is `oxi-params`' | flash controller (FLASH_CR/SR/KEYR) | `params::boot` in `main` (`commit_pending`, `stored`); `params::save` from the MAVLink link on `MAV_CMD_PREFLIGHT_STORAGE` (`request_save`) |
+
 ## Boot sequence (GEPRC F405)
 
 1. **DFU request?** A magic word in reset-surviving RAM means "enter the
@@ -40,20 +75,35 @@ here: they come from the board image ([board definition](board-image.md)).
 4. **Board image** from sector 11; clocks from its crystal value
    (168 MHz system, 48 MHz USB).
 5. **Firmware integrity:** CRC-32 of the flash against the stamp written
-   by `fwstamp` (~20 ms). A mismatch is a CRITICAL STATUSTEXT and a
-   critical heartbeat.
+   by `fwstamp` (~20 ms). A mismatch is a CRITICAL STATUSTEXT, a
+   critical heartbeat and a platform fault (arming refused, see below).
 6. **Estimator bench:** the estimator's parts are timed on the board with
    the cycle counter (~0.5 s) and reported over MAVLink.
 7. **Sensors from the image:** IMU on SPI (WHO_AM_I checked), barometer on
    I2C (initialised by its I/O task, retried while the chip boots).
 8. **Core:** `Autopilot::new(Config)` with the reset cause, the loaded
    parameters, the compliance profile, the vehicle on the `FRAME_TYPE`
-   frame and the board's motor output count.
+   frame, the board's motor output count and `platform_fault`.
 9. **Watchdog starts**, then the 1 kHz control timer; then USB and the
    MAVLink link.
 
 A failing step is reported, not hidden: the boot code goes into
 STATUSTEXT and the heartbeat shows CRITICAL.
+
+**Boot faults block arming.** `main.rs` `platform_fault()` sets
+`Config::platform_fault` when the firmware CRC does not match its stamp
+(an unstamped development build is not a fault), the board setup did not
+finish (`boot_fault`: no board image, IMU missing or not answering; no
+crystal in the image, `BOOT_NO_HSE`, is only a warning), or the parameter store did not give
+the last saved table (`params::store_fault`: corrupt store, failed save).
+The core refuses every arm with `PlatformFault` for the whole run, and
+the arm refusal says which fault and what to do
+(`platform_fault_text`): `firmware CRC mismatch: reflash`, `board setup
+fault (boot message)`, `params reset to defaults: check, Save`. The fact
+is in the log header, so a replay refuses the same arms. Recovery: reflash
+the firmware, fix the board image, or for the parameter store check the
+values and Save ([storage](parameters.md)): the save restarts the board
+and a store that then loads valid clears the fault.
 
 ## Watchdog
 

@@ -57,7 +57,11 @@ static mut PENDING: Pending = Pending {
 pub enum FlashError {
     /// Blob longer than [`MAX_LEN`].
     TooLong,
-    /// The flash controller reported a programming or protection error.
+    /// The sector erase failed: nothing was programmed, the sector may
+    /// hold the old table, a partly erased one or nothing.
+    Erase,
+    /// Programming failed after the erase: the old table is gone and the
+    /// new one is incomplete (its CRC fails, the next load gives defaults).
     Program,
 }
 
@@ -138,7 +142,11 @@ fn write_sector(words: usize) -> Result<(), FlashError> {
         write_volatile(SR, SR_ERRORS);
         write_volatile(CR, CR_PSIZE_X32 | CR_SER | (SECTOR << 3));
         write_volatile(CR, CR_PSIZE_X32 | CR_SER | (SECTOR << 3) | CR_STRT);
-        let mut bad = wait_idle() & SR_ERRORS != 0;
+        if wait_idle() & SR_ERRORS != 0 {
+            write_volatile(CR, CR_LOCK);
+            return Err(FlashError::Erase);
+        }
+        let mut bad = false;
         write_volatile(CR, CR_PSIZE_X32 | CR_PG);
         let p = addr_of!(PENDING);
         for i in 0..words {

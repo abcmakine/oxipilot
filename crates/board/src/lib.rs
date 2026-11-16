@@ -76,7 +76,11 @@ impl fmt::Display for Pin {
     }
 }
 
-/// Sensör montaj rotasyonu (gövde çerçevesine göre).
+/// Sensor mounting rotation, named and defined exactly as Betaflight's
+/// `sensor_align_e` (`CW0_DEG` .. `CW270_DEG_FLIP`); in a board file
+/// `"cw0"`, `"cw90"`, `"cw180"`, `"cw270"`, `"cw0_flip"`, `"cw90_flip"`,
+/// `"cw180_flip"`, `"cw270_flip"`. What each one does to a chip vector is
+/// [`image::mount_rotation`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[cfg_attr(
     feature = "std",
@@ -86,14 +90,14 @@ impl fmt::Display for Pin {
 #[allow(missing_docs)]
 pub enum Rotation {
     #[default]
-    None,
-    Yaw90,
-    Yaw180,
-    Yaw270,
-    Roll180,
-    Roll180Yaw90,
-    Roll180Yaw180,
-    Roll180Yaw270,
+    Cw0,
+    Cw90,
+    Cw180,
+    Cw270,
+    Cw0Flip,
+    Cw90Flip,
+    Cw180Flip,
+    Cw270Flip,
 }
 
 /// Motor/servo çıkış protokolü.

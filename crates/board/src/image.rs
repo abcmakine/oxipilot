@@ -214,19 +214,159 @@ pub enum ImageError {
     TooMany,
 }
 
-/// Mounting rotations in image order.
+/// Mounting rotations in image order (Betaflight's `sensor_align_e` minus one).
 #[must_use]
 pub fn rotation_code(r: crate::Rotation) -> u8 {
     use crate::Rotation as R;
     match r {
-        R::None => 0,
-        R::Yaw90 => 1,
-        R::Yaw180 => 2,
-        R::Yaw270 => 3,
-        R::Roll180 => 4,
-        R::Roll180Yaw90 => 5,
-        R::Roll180Yaw180 => 6,
-        R::Roll180Yaw270 => 7,
+        R::Cw0 => 0,
+        R::Cw90 => 1,
+        R::Cw180 => 2,
+        R::Cw270 => 3,
+        R::Cw0Flip => 4,
+        R::Cw90Flip => 5,
+        R::Cw180Flip => 6,
+        R::Cw270Flip => 7,
+    }
+}
+
+/// Applies a mounting rotation code to a chip vector `[x, y, z]`, in the
+/// chip's own z-up frame. Each code means exactly what the Betaflight
+/// alignment of the same name means:
+///
+/// | code | name | result |
+/// |---|---|---|
+/// | 0 | `cw0` | `( x,  y,  z)` |
+/// | 1 | `cw90` | `( y, -x,  z)` |
+/// | 2 | `cw180` | `(-x, -y,  z)` |
+/// | 3 | `cw270` | `(-y,  x,  z)` |
+/// | 4 | `cw0_flip` | `(-x,  y, -z)` |
+/// | 5 | `cw90_flip` | `( y,  x, -z)` |
+/// | 6 | `cw180_flip` | `( x, -y, -z)` |
+/// | 7 | `cw270_flip` | `(-y, -x, -z)` |
+///
+/// The `_flip` codes are the plain ones after a 180 degree turn about y
+/// (the chip upside down). An unknown code leaves the vector unchanged.
+#[must_use]
+pub fn mount_rotation(code: u8, v: [f32; 3]) -> [f32; 3] {
+    let [x, y, z] = v;
+    match code {
+        1 => [y, -x, z],
+        2 => [-x, -y, z],
+        3 => [-y, x, z],
+        4 => [-x, y, -z],
+        5 => [y, x, -z],
+        6 => [x, -y, -z],
+        7 => [-y, -x, -z],
+        _ => v,
+    }
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    use super::mount_rotation;
+
+    /// Betaflight's `alignSensorViaRotation`, written out as a signed axis
+    /// permutation per code: `(source axis, sign)` for x, y, z of the result.
+    const BETAFLIGHT: [[(usize, f32); 3]; 8] = [
+        [(0, 1.0), (1, 1.0), (2, 1.0)],    // CW0_DEG
+        [(1, 1.0), (0, -1.0), (2, 1.0)],   // CW90_DEG
+        [(0, -1.0), (1, -1.0), (2, 1.0)],  // CW180_DEG
+        [(1, -1.0), (0, 1.0), (2, 1.0)],   // CW270_DEG
+        [(0, -1.0), (1, 1.0), (2, -1.0)],  // CW0_DEG_FLIP
+        [(1, 1.0), (0, 1.0), (2, -1.0)],   // CW90_DEG_FLIP
+        [(0, 1.0), (1, -1.0), (2, -1.0)],  // CW180_DEG_FLIP
+        [(1, -1.0), (0, -1.0), (2, -1.0)], // CW270_DEG_FLIP
+    ];
+
+    fn expect(code: usize, v: [f32; 3]) -> [f32; 3] {
+        let row = BETAFLIGHT[code];
+        [
+            row[0].1 * v[row[0].0],
+            row[1].1 * v[row[1].0],
+            row[2].1 * v[row[2].0],
+        ]
+    }
+
+    fn check(code: u8) {
+        for v in [[1.0, 2.0, 3.0], [-0.5, 9.81, -4.0]] {
+            assert_eq!(
+                mount_rotation(code, v),
+                expect(usize::from(code), v),
+                "code {code}"
+            );
+        }
+    }
+
+    #[test]
+    fn cw0_leaves_the_vector_alone() {
+        check(0);
+    }
+    #[test]
+    fn cw90_matches_betaflight() {
+        check(1);
+    }
+    #[test]
+    fn cw180_matches_betaflight_and_keeps_the_geprc_mapping() {
+        check(2);
+        assert_eq!(mount_rotation(2, [1.0, 2.0, 3.0]), [-1.0, -2.0, 3.0]);
+    }
+    #[test]
+    fn cw270_matches_betaflight() {
+        check(3);
+    }
+    #[test]
+    fn cw0_flip_matches_betaflight() {
+        check(4);
+    }
+    #[test]
+    fn cw90_flip_matches_betaflight() {
+        check(5);
+    }
+    #[test]
+    fn cw180_flip_matches_betaflight() {
+        check(6);
+    }
+    #[test]
+    fn cw270_flip_matches_betaflight() {
+        check(7);
+    }
+    #[test]
+    fn unknown_code_leaves_the_vector_alone() {
+        assert_eq!(mount_rotation(8, [1.0, 2.0, 3.0]), [1.0, 2.0, 3.0]);
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn board_file_names_map_to_the_betaflight_codes() {
+        #[derive(serde::Deserialize)]
+        struct S {
+            rotation: crate::Rotation,
+        }
+        let names = [
+            "cw0",
+            "cw90",
+            "cw180",
+            "cw270",
+            "cw0_flip",
+            "cw90_flip",
+            "cw180_flip",
+            "cw270_flip",
+        ];
+        for (code, name) in names.iter().enumerate() {
+            let s: S = toml::from_str(&std::format!("rotation = \"{name}\"")).unwrap();
+            assert_eq!(
+                usize::from(super::rotation_code(s.rotation)),
+                code,
+                "{name}"
+            );
+        }
+        for old in ["yaw90", "roll180", "none"] {
+            assert!(
+                toml::from_str::<S>(&std::format!("rotation = \"{old}\"")).is_err(),
+                "{old}"
+            );
+        }
     }
 }
 

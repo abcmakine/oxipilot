@@ -28,7 +28,7 @@ type = "icm42688p"
 bus = "spi1"
 cs = "PA4"
 int = "PC4"
-rotation = "yaw90"
+rotation = "cw90"
 
 [sensor.baro0]
 type = "bmp280"

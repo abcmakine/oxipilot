@@ -219,8 +219,18 @@ pub enum RejectReason {
     RcChannels,
     /// The kill switch is on.
     KillSwitch,
-    /// The vehicle is tilted more than `STAB_TILT_MAX` (or upside down).
+    /// The vehicle is tilted more than 30 degrees (or upside down).
     NotLevel,
+    /// The platform reported a fault at boot (`Config::platform_fault`):
+    /// firmware image check failed, board setup incomplete, or the
+    /// parameter store did not load what was last saved (defaults or the
+    /// old table in effect). Cleared by fixing it and restarting; for the
+    /// parameter store a successful Save (which restarts) clears it.
+    PlatformFault,
+    /// A ground station or onboard disarm while armed and not landed. The
+    /// forced disarm (`EmergencyStop` with confirmation; MAVLink param2
+    /// 21196) and the RC switches are not refused.
+    NotLanded,
 }
 
 /// Sabit kapasiteli olay kuyruğu.

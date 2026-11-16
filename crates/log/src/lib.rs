@@ -44,7 +44,7 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log şeması sürümü. Kodlamada geriye uyumsuz her değişiklikte artırılır.
-pub const SCHEMA_VERSION: u16 = 11;
+pub const SCHEMA_VERSION: u16 = 12;
 
 /// Başlık kaydının ilk dört baytı.
 pub const MAGIC: [u8; 4] = *b"OXIL";
@@ -102,6 +102,9 @@ pub struct LogHeader {
     pub reset_cause: core_types::ResetCause,
     /// Motor outputs of the board (0: not known).
     pub board_outputs: u8,
+    /// The platform found a fault at boot; arming is refused
+    /// (`Config::platform_fault`). Schema 12.
+    pub platform_fault: bool,
 }
 
 impl LogHeader {
@@ -123,6 +126,7 @@ impl LogHeader {
             params: Wire::get(&mut r)?,
             reset_cause: Wire::get(&mut r)?,
             board_outputs: Wire::get(&mut r)?,
+            platform_fault: Wire::get(&mut r)?,
         };
         r.finish()?;
         Ok(h)
@@ -145,6 +149,7 @@ pub fn write_header(h: &LogHeader, out: &mut [u8]) -> Result<usize, EncodeError>
         h.params.put(w);
         h.reset_cause.put(w);
         h.board_outputs.put(w);
+        h.platform_fault.put(w);
     })
 }
 

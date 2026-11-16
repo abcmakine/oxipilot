@@ -137,6 +137,7 @@ fn baslik_gidip_gelir() {
         params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
         reset_cause: core_types::ResetCause::Watchdog,
         board_outputs: 4,
+        platform_fault: true,
     };
     let mut buf = [0u8; RECOMMENDED_BUF];
     let n = write_header(&h, &mut buf).unwrap();
@@ -161,6 +162,7 @@ fn farkli_sema_surumu_reddedilir() {
         params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
         reset_cause: core_types::ResetCause::PowerOn,
         board_outputs: 0,
+        platform_fault: false,
     };
     let mut buf = [0u8; RECOMMENDED_BUF];
     let n = write_header(&h, &mut buf).unwrap();

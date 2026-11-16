@@ -5,7 +5,8 @@ ADR-0006, ADR-0013.
 
 The log records **inputs**, not just outputs: the header carries the
 whole `Config` (loop rate, RNG seed, vehicle, compliance configuration
-including the bench profile, start-up parameters, reset cause), then each
+including the bench profile, start-up parameters, reset cause, board
+motor outputs, platform fault), then each
 step's time and `Inputs`, optionally its `Outputs` for comparison. Since
 the core is pure, `replay` rebuilds the same core and re-runs every step;
 the JSBSim gate requires the replay to be identical with a tolerance of
@@ -23,9 +24,10 @@ Blocks halve the input data (76.5 -> 39 B per step in SITL); with
 outputs every 50th step (`sim-runner --log-out-every 50`) a flight costs
 ~44 KB/s, about 6 minutes on a 16 MB flash, and still replays exactly.
 
-**Schema version** (`oxi_log::SCHEMA_VERSION`, now 10) changes with any
-field added to the header or to `Inputs`; a different version is refused,
-never misread.
+**Schema version** (`oxi_log::SCHEMA_VERSION`, now 12: 12 added the
+header's `platform_fault`, so a replay refuses the same arms the board
+refused) changes with any field added to the header or to `Inputs`, or a
+new event or reason code; a different version is refused, never misread.
 
 ## On a block storage (`oxi_log::store`)
 

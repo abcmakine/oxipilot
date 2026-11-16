@@ -45,7 +45,8 @@ impl Autopilot {
 - `Outputs`: actuator commands, estimated state, mode, compliance
   decision, events.
 - `Config`: what is fixed for one run - loop rate, RNG seed, vehicle,
-  compliance configuration, start-up parameters, reset cause. It is
+  compliance configuration, start-up parameters, reset cause, board motor
+  outputs, platform fault. It is
   written in the log header, so a replay rebuilds the same core.
 
 No side effects, no I/O, no sleeping, no allocation. SITL, HIL and real

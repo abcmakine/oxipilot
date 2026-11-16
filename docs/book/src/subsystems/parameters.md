@@ -44,3 +44,18 @@ the board in the middle of the erase. So a save is done across a reset:
 
 STATUSTEXT reports the outcome: loaded, saved and loaded, defaults, store
 corrupt, or save failed.
+
+**A store fault blocks arming.** When the stored table was corrupt
+(defaults in effect) or a save failed (the old table, or defaults when the
+erase already removed it), the values in effect are not the ones last
+saved: `OUTn_FUNC`, `MOT_REV` or the RC map may be the defaults. The core
+then refuses every arm with `PlatformFault` (`Config::platform_fault`)
+and the arm refusal reads `params reset to defaults: check, Save` (or
+`param save failed: check, Save again`). Recovery without reflashing:
+
+1. Check and correct the parameters in the ground station.
+2. Save (`PREFLIGHT_STORAGE` param1 1; accepted while disarmed, the fault
+   does not block it).
+3. The board resets and writes the table; when the write succeeds the
+   boot outcome is "saved and loaded" and the fault is gone. If it fails
+   again the flash sector is suspect.

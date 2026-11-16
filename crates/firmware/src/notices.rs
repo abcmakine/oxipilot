@@ -63,7 +63,7 @@ pub fn take() -> Option<StatusText> {
 }
 
 fn reason(code: u32) -> &'static str {
-    const ALL: [RejectReason; 19] = [
+    const ALL: [RejectReason; 21] = [
         RejectReason::EstimatorNotReady,
         RejectReason::ModeUnsupportedForVehicle,
         RejectReason::MissingSensorForMode,
@@ -83,6 +83,8 @@ fn reason(code: u32) -> &'static str {
         RejectReason::RcChannels,
         RejectReason::KillSwitch,
         RejectReason::NotLevel,
+        RejectReason::PlatformFault,
+        RejectReason::NotLanded,
     ];
     match ALL.into_iter().find(|r| *r as u32 == code) {
         Some(RejectReason::EstimatorNotReady) => "estimator not ready",
@@ -104,6 +106,9 @@ fn reason(code: u32) -> &'static str {
         Some(RejectReason::RcChannels) => "two RC functions on one channel",
         Some(RejectReason::KillSwitch) => "kill switch is on",
         Some(RejectReason::NotLevel) => "not level (or IMU rotation wrong)",
+        // Which fault, from the platform's boot state.
+        Some(RejectReason::PlatformFault) => crate::platform_fault_text(),
+        Some(RejectReason::NotLanded) => "in the air (force: param2 21196)",
         None => "?",
     }
 }
