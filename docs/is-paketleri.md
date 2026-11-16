@@ -1251,7 +1251,9 @@ controller, as PX4/QGC, ArduPilot and INAV). `accel_cal.rs` in
 `Event::AccelCalSide` (21) and `Event::AccelCalibration` (22), six new
 parameters `ACC_OFF_*` / `ACC_SCALE_*` (64 in all), applied in the
 estimator; MAVLink `PREFLIGHT_CALIBRATION` param5 1. OxiDeck: VEHICLE,
-Sensors: six tiles the vehicle ticks off, then Save. F405: text
+Sensors: six tiles the vehicle ticks off, then Save. Board
+(GEPRC F405, 2026-11-16): the owner ran all six sides from OxiDeck and
+it works. F405: text
 150 644 B, rodata 15 784 B, bss 29 192 B. Still open: level trim (board
 not mounted flat), compass calibration when a compass is fitted.
 
