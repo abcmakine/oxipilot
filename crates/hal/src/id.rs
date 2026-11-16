@@ -1,28 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Rastgelelik kaynağı ve cihaz kimliği.
+//! Randomness source and device identity.
 
 use crate::error::Error;
 
-/// Donanım rastgele sayı üreteci.
+/// A hardware random number generator.
 ///
-/// **Çekirdek bu kaynağı doğrudan kullanmaz.** Determinizm kuralı (ADR-0006)
-/// gereği çekirdekteki tüm rastgelelik tek bir tohumdan türetilir; bu trait
-/// yalnızca boot'ta o tohumu üretmek (ve tohum log başlığına yazılır) ile
-/// kriptografik ihtiyaçlar (Remote ID imzası, İHATTYS oturumu) içindir.
+/// **The core does not use this source directly.** By the determinism rule
+/// (ADR-0006), all randomness in the core is derived from a single seed; this
+/// trait is only for producing that seed at boot (the seed is written to the
+/// log header) and for cryptographic needs (Remote ID signature, UAS traffic
+/// management session).
 pub trait Rng {
-    /// Hata tipi (ör. entropi kaynağı hazır değil, sağlık testi başarısız).
+    /// Error type (e.g. the entropy source is not ready, the health test
+    /// failed).
     type Error: Error;
 
-    /// Arabelleği rastgele baytlarla doldurur.
+    /// Fills the buffer with random bytes.
     fn fill_bytes(&mut self, buf: &mut [u8]) -> Result<(), Self::Error>;
 }
 
-/// Cihaza özgü, değişmez kimlik.
+/// A device-specific, immutable identity.
 ///
-/// STM32'de 96 bitlik fabrika kimliğidir. Remote ID seri numarası türetme,
-/// log dosyası eşleme ve lisans doğrulama için kullanılır.
+/// On an STM32 it is the 96-bit factory identity. It is used for deriving the
+/// Remote ID serial number, matching log files and license verification.
 pub trait UniqueId {
-    /// Ham kimlik baytları. Uzunluk MCU'ya göre değişir ama bir cihazda
-    /// sabittir.
+    /// Raw identity bytes. The length varies by MCU but is constant on one
+    /// device.
     fn unique_id(&self) -> &[u8];
 }

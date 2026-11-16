@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Kasıtlı hata: SPI sensörü cs olmadan, bilinmeyen sensör tipi.
+# Intentional error: SPI sensor without cs, unknown sensor type.
 [board]
 name = "Test"
 mcu = "stm32f405"

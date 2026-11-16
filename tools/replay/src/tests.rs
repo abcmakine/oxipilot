@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Replay testleri: SITL logu uçtan uca, kurcalanmış ve bozuk loglar.
+//! Replay tests: an SITL log end to end, tampered logs and corrupt logs.
 
 use super::*;
 use core_types::{Command, CommandSource, FlightMode, Inputs, StampedCommand};
@@ -8,11 +8,11 @@ use std::cell::RefCell;
 use std::io::{self, Write};
 use std::rc::Rc;
 
-/// `Sim::set_log`'a verilip sonra okunabilen paylaşımlı arabellek.
+/// A shared buffer that can be handed to `Sim::set_log` and read afterwards.
 #[derive(Clone, Default)]
-struct Paylasimli(Rc<RefCell<Vec<u8>>>);
+struct Shared(Rc<RefCell<Vec<u8>>>);
 
-impl Write for Paylasimli {
+impl Write for Shared {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
         self.0.borrow_mut().extend_from_slice(b);
         Ok(b.len())
@@ -22,14 +22,14 @@ impl Write for Paylasimli {
     }
 }
 
-fn sitl_logu(sure_s: f32, seed: u64) -> Vec<u8> {
-    sitl_logu_irtifa(sure_s, seed, 10.0)
+fn sitl_log(duration_s: f32, seed: u64) -> Vec<u8> {
+    sitl_log_at_altitude(duration_s, seed, 10.0)
 }
 
-fn sitl_logu_irtifa(sure_s: f32, seed: u64, alt_m: f32) -> Vec<u8> {
-    let buf = Paylasimli::default();
+fn sitl_log_at_altitude(duration_s: f32, seed: u64, alt_m: f32) -> Vec<u8> {
+    let buf = Shared::default();
     let mut sim = sim_runner::Sim::new(sim_runner::SimConfig {
-        duration_s: sure_s,
+        duration_s,
         initial_alt_m: alt_m,
         seed,
         ..sim_runner::SimConfig::default()
@@ -41,7 +41,7 @@ fn sitl_logu_irtifa(sure_s: f32, seed: u64, alt_m: f32) -> Vec<u8> {
 }
 
 /// A log header as the firmware writes it with `LOG_MODE` 2 (replay).
-fn baslik() -> LogHeader {
+fn header() -> LogHeader {
     let mut params = core_autopilot::params::Params::new(&core_autopilot::params::DEFS);
     params
         .set(
@@ -62,12 +62,15 @@ fn baslik() -> LogHeader {
     }
 }
 
-/// Elle log kurar: başlık + her adım için (adım, gerçek çıktı) kaydı.
-/// `boz` bir adımın logdaki çıktısını değiştirmek içindir.
-fn elle_log(adimlar: &[(u64, &[StampedCommand])], boz: impl Fn(usize, &mut Outputs)) -> Vec<u8> {
+/// Builds a log by hand: a header + a (step, true output) record for each step.
+/// `tamper` is for changing a step's output in the log.
+fn hand_built_log(
+    steps: &[(u64, &[StampedCommand])],
+    tamper: impl Fn(usize, &mut Outputs),
+) -> Vec<u8> {
     let mut log = Vec::new();
     let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
-    let h = baslik();
+    let h = header();
     let n = oxi_log::write_header(&h, &mut buf).unwrap();
     log.extend_from_slice(&buf[..n]);
     let mut ap = Autopilot::new(Config {
@@ -80,14 +83,14 @@ fn elle_log(adimlar: &[(u64, &[StampedCommand])], boz: impl Fn(usize, &mut Outpu
         board_outputs: h.board_outputs,
         platform_fault: h.platform_fault,
     });
-    for (i, (us, cmds)) in adimlar.iter().enumerate() {
+    for (i, (us, cmds)) in steps.iter().enumerate() {
         let t = Timestamp::from_micros(*us);
         let inp = Inputs {
             commands: cmds,
             ..Inputs::empty()
         };
         let mut out = ap.step(t, &inp);
-        boz(i, &mut out);
+        tamper(i, &mut out);
         let n = oxi_log::write_step(t, &inp, &mut buf).unwrap();
         log.extend_from_slice(&buf[..n]);
         let n = oxi_log::write_outputs(&out, &mut buf).unwrap();
@@ -105,8 +108,8 @@ fn arm() -> [StampedCommand; 1] {
 }
 
 #[test]
-fn sitl_logu_birebir_yeniden_kosar() {
-    let log = sitl_logu(2.0, 3);
+fn sitl_log_replays_identically() {
+    let log = sitl_log(2.0, 3);
     let r = replay(&log, DEFAULT_TOL).unwrap();
     assert_eq!(r.steps, 2000);
     assert_eq!(r.compared, 2000);
@@ -115,30 +118,30 @@ fn sitl_logu_birebir_yeniden_kosar() {
 }
 
 #[test]
-fn kestirimli_sitl_logu_toleranssiz_birebir_yeniden_kosar() {
-    // Yerde durağan: kestirimci başlar, GNSS/baro/manyetometre füzyonu koşar.
-    // Kestirim deterministik olduğundan replay bit düzeyinde aynı olmalı.
+fn sitl_log_with_estimation_replays_identically_without_tolerance() {
+    // Stationary on the ground: the estimator starts, GNSS/baro/magnetometer fusion runs.
+    // Since the estimate is deterministic, the replay must be identical at the bit level.
     let mut sim = sim_runner::Sim::new(sim_runner::SimConfig {
         duration_s: 3.0,
         seed: 21,
         ..sim_runner::SimConfig::default()
     });
-    let mut hazir = 0u32;
-    let _ = sim.run_with(|r| hazir += u32::from(r.outputs.state.flags.supports_position_control()));
+    let mut ready = 0u32;
+    let _ = sim.run_with(|r| ready += u32::from(r.outputs.state.flags.supports_position_control()));
     assert!(
-        hazir > 1000,
-        "kestirim koşunun çoğunda hazır olmalı: {hazir}"
+        ready > 1000,
+        "the estimate must be ready for most of the run: {ready}"
     );
 
-    let log = sitl_logu_irtifa(3.0, 21, 0.0);
+    let log = sitl_log_at_altitude(3.0, 21, 0.0);
     let r = replay(&log, 0.0).unwrap();
     assert_eq!(r.compared, 3000);
     assert!(r.is_clean(), "{r:#?}");
 }
 
 #[test]
-fn kapali_cevrim_ucus_logu_birebir_yeniden_kosar() {
-    let buf = Paylasimli::default();
+fn closed_loop_flight_log_replays_identically() {
+    let buf = Shared::default();
     let mut sim = sim_runner::Sim::new(sim_runner::SimConfig {
         duration_s: 0.0,
         seed: 21,
@@ -161,17 +164,17 @@ fn kapali_cevrim_ucus_logu_birebir_yeniden_kosar() {
     assert!(sim.truth().altitude_m() > 1.0);
     sim.finish_log().unwrap();
     let log = buf.0.take();
-    // Kestirim + kontrol + tahsis: toleranssız, bit düzeyinde aynı.
+    // Estimation + control + allocation: no tolerance, identical at the bit level.
     let r = replay(&log, 0.0).unwrap();
     assert_eq!(r.steps, 8000);
     assert!(r.is_clean(), "{r:#?}");
 }
 
 #[test]
-fn kurcalanmis_cikti_yakalanir() {
+fn tampered_output_is_caught() {
     let a = arm();
-    let adimlar: Vec<(u64, &[StampedCommand])> = (0..10).map(|i| (i * 1000, &a[..])).collect();
-    let log = elle_log(&adimlar, |i, o| {
+    let steps: Vec<(u64, &[StampedCommand])> = (0..10).map(|i| (i * 1000, &a[..])).collect();
+    let log = hand_built_log(&steps, |i, o| {
         if i == 6 {
             o.mode = FlightMode::Stabilize;
             o.actuators.motors[0] = 0.3;
@@ -180,15 +183,15 @@ fn kurcalanmis_cikti_yakalanir() {
     let r = replay(&log, DEFAULT_TOL).unwrap();
     assert_eq!(r.compared, 10);
     assert_eq!(r.mismatch_count, 2);
-    let alanlar: Vec<_> = r.mismatches.iter().map(|m| (m.step, m.field)).collect();
-    assert!(alanlar.contains(&(6, "mode")));
-    assert!(alanlar.contains(&(6, "actuators.motors")));
+    let fields: Vec<_> = r.mismatches.iter().map(|m| (m.step, m.field)).collect();
+    assert!(fields.contains(&(6, "mode")));
+    assert!(fields.contains(&(6, "actuators.motors")));
     assert!(!r.is_clean());
 }
 
 #[test]
-fn tolerans_icindeki_fark_kabul_edilir() {
-    let log = elle_log(&[(0, &[]), (1000, &[])], |_, o| {
+fn a_difference_within_tolerance_is_accepted() {
+    let log = hand_built_log(&[(0, &[]), (1000, &[])], |_, o| {
         o.state.pos_ned_m.x += 1e-6;
     });
     assert!(replay(&log, DEFAULT_TOL).unwrap().is_clean());
@@ -196,33 +199,33 @@ fn tolerans_icindeki_fark_kabul_edilir() {
 }
 
 #[test]
-fn bozuk_log_raporlanir_geri_kalani_kosar() {
-    let mut log = sitl_logu(0.5, 1);
-    let orta = log.len() / 2;
-    log[orta] ^= 0xFF;
+fn corrupt_log_is_reported_and_the_rest_runs() {
+    let mut log = sitl_log(0.5, 1);
+    let middle = log.len() / 2;
+    log[middle] ^= 0xFF;
     let r = replay(&log, DEFAULT_TOL).unwrap();
     assert!(r.skipped_bytes > 0);
     assert!(!r.is_clean());
-    // Tek bir bozuk çerçeve dışında her şey karşılaştırıldı.
+    // Everything was compared except a single corrupt frame.
     assert!(r.compared >= 498, "{}", r.compared);
     assert_eq!(r.mismatch_count, 0);
 }
 
 #[test]
-fn basliksiz_log_reddedilir() {
-    let log = elle_log(&[(0, &[])], |_, _| {});
-    let (ilk, _) = log.split_at(0);
-    assert_eq!(replay(ilk, DEFAULT_TOL), Err(ReplayError::NoHeader));
-    // Başlık çerçevesini kes: ilk geçerli kayıt adım olur.
+fn headerless_log_is_rejected() {
+    let log = hand_built_log(&[(0, &[])], |_, _| {});
+    let (first_part, _) = log.split_at(0);
+    assert_eq!(replay(first_part, DEFAULT_TOL), Err(ReplayError::NoHeader));
+    // Cut off the header frame: the first valid record becomes a step.
     let mut fr = Frames::new(&log);
     let h = fr.next().unwrap();
-    let basliksiz = &log[h.payload.len() + oxi_log::FRAME_OVERHEAD..];
-    assert_eq!(replay(basliksiz, DEFAULT_TOL), Err(ReplayError::NoHeader));
+    let headerless = &log[h.payload.len() + oxi_log::FRAME_OVERHEAD..];
+    assert_eq!(replay(headerless, DEFAULT_TOL), Err(ReplayError::NoHeader));
 }
 
 #[test]
 fn a_normal_mode_log_is_refused_because_its_inputs_are_thinned() {
-    let mut h = baslik();
+    let mut h = header();
     h.params
         .set(
             &core_types::ParamId::from_name("LOG_MODE"),

@@ -1,49 +1,49 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Altı serbestlik dereceli rijit cisim ve ortam.
+//! Six-degree-of-freedom rigid body and environment.
 
 use crate::math::{Quat, V3};
 
-/// Kütle ve atalet.
+/// Mass and inertia.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct BodyParams {
-    /// Kütle, kg.
+    /// Mass, kg.
     pub mass_kg: f32,
-    /// Asal atalet momentleri (köşegen atalet tensörü), kg·m².
+    /// Principal moments of inertia (diagonal inertia tensor), kg·m².
     pub inertia_kgm2: V3,
 }
 
-/// Cismin gerçek (ground truth) durumu.
+/// The body's true (ground truth) state.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct BodyState {
     /// Konum, NED, m.
     pub pos_ned_m: V3,
-    /// Hız, NED, m/s.
+    /// Velocity, NED, m/s.
     pub vel_ned_mps: V3,
-    /// Gövdeden dünyaya dönüşüm.
+    /// Body-to-world transform.
     pub att: Quat,
-    /// Açısal hız, gövde, rad/s.
+    /// Angular velocity, body, rad/s.
     pub omega_body_rps: V3,
-    /// Son adımda uygulanan ivme, NED, m/s². IMU modeli özgül kuvveti bundan
-    /// üretir.
+    /// Acceleration applied in the last step, NED, m/s². The IMU model derives the specific force
+    /// from it.
     pub accel_ned_mps2: V3,
     /// Yerde mi.
     pub on_ground: bool,
-    /// Temas anında sıfırlanan ama ivmeölçere henüz yansımamış hız, NED, m/s.
+    /// Velocity zeroed at contact but not yet reflected in the accelerometer, NED, m/s.
     ///
-    /// Esnek olmayan temas hızı tek adımda sıfırlar; gerçek bir IMU ise bu
-    /// darbeyi (iniş takımının birkaç ms'lik sönümlemesi) ölçer. Bu alan
-    /// darbeyi sonraki adımların ivmesine, [`MAX_CONTACT_DECEL_MPS2`] ile
-    /// sınırlı olarak yayar; aksi hâlde kestirimci yere değdiğini yalnızca
-    /// GNSS/baro üzerinden, saniyeler içinde öğrenir.
+    /// An inelastic contact zeroes the velocity in a single step; a real IMU instead measures this
+    /// impact (the few ms of damping of the landing gear). This field
+    /// spreads the impact over the acceleration of the following steps, limited by
+    /// [`MAX_CONTACT_DECEL_MPS2`]; otherwise the estimator would learn of the touchdown only
+    /// through GNSS/baro, within seconds.
     pub contact_impulse_ned_mps: V3,
 }
 
-/// Temas darbesinin ivmeölçere yansıtıldığı en büyük ivme, m/s² (~15 g;
-/// tipik MEMS ±16 g aralığının içinde, makullük eşiğinin altında).
+/// Largest acceleration at which the contact impact is reflected in the accelerometer, m/s² (~15 g;
+/// within the typical MEMS ±16 g range, below the plausibility threshold).
 pub const MAX_CONTACT_DECEL_MPS2: f32 = 150.0;
 
 impl BodyState {
-    /// Verilen yükseklikte (m), durağan ve düz başlangıç.
+    /// Start at the given height (m), stationary and level.
     #[must_use]
     pub fn at_altitude(alt_m: f32) -> Self {
         Self {
@@ -53,15 +53,15 @@ impl BodyState {
         }
     }
 
-    /// Yerden yükseklik, m.
+    /// Height above the ground, m.
     #[must_use]
     pub fn altitude_m(&self) -> f32 {
         -self.pos_ned_m.z
     }
 
-    /// Gövdede ölçülen özgül kuvvet (ivmeölçerin gerçek değeri), m/s².
+    /// Specific force measured in the body (the true accelerometer value), m/s².
     ///
-    /// Serbest düşüşte sıfır, yerde durağanken `(0, 0, -g)`.
+    /// Zero in free fall, `(0, 0, -g)` when stationary on the ground.
     #[must_use]
     pub fn specific_force_body(&self, env: &Environment) -> V3 {
         self.att.rotate_inv(self.accel_ned_mps2 - env.gravity_ned())
@@ -71,13 +71,13 @@ impl BodyState {
 /// Ortam.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Environment {
-    /// Yer çekimi ivmesi, m/s².
+    /// Gravitational acceleration, m/s².
     pub gravity_mps2: f32,
-    /// Sabit rüzgâr, NED, m/s.
+    /// Constant wind, NED, m/s.
     pub wind_ned_mps: V3,
-    /// Hava yoğunluğu, kg/m³.
+    /// Air density, kg/m³.
     pub air_density: f32,
-    /// Yer yüzeyinin NED z koordinatı.
+    /// NED z coordinate of the ground surface.
     pub ground_z_m: f32,
 }
 
@@ -93,14 +93,14 @@ impl Default for Environment {
 }
 
 impl Environment {
-    /// Yer çekimi vektörü, NED.
+    /// Gravity vector, NED.
     #[must_use]
     pub fn gravity_ned(&self) -> V3 {
         V3::new(0.0, 0.0, self.gravity_mps2)
     }
 }
 
-/// Gövdeye etkiyen toplam kuvvet ve moment (yer çekimi hariç), gövde çerçevesi.
+/// Total force and torque acting on the body (excluding gravity), body frame.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Wrench {
     /// Kuvvet, N.
@@ -109,36 +109,36 @@ pub struct Wrench {
     pub torque_body_nm: V3,
 }
 
-/// Bir adımın yan bilgisi.
+/// Side information of a step.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct StepInfo {
-    /// Bu adımda yere değdi mi (havadan yere geçiş).
+    /// Whether it touched the ground in this step (air-to-ground transition).
     pub touched_down: bool,
-    /// Temas anındaki dikey hız, m/s (aşağı pozitif). Kaza analizi ve iniş
-    /// testleri için.
+    /// Vertical speed at contact, m/s (down positive). For crash analysis and landing
+    /// tests.
     pub impact_speed_mps: f32,
 }
 
-/// Cismi `dt` kadar ilerletir (yarı örtük Euler).
+/// Advances the body by `dt` (semi-implicit Euler).
 ///
-/// Yer teması basit ve esnek olmayandır: cisim yere değdiğinde dikey hız
-/// sıfırlanır; yerdeyken net kuvvet aşağı yönlüyse yer onu taşır (ivme, hız ve
-/// açısal hız sıfır), yukarı yönlüyse kalkar. Bu model iniş/kalkış mantığını ve
-/// IMU'nun yerdeki okumasını doğru üretir; sekme, devrilme ve sürtünme
-/// dinamiği bu fazın kapsamı dışındadır.
+/// Ground contact is simple and inelastic: when the body touches the ground the vertical velocity
+/// is zeroed; on the ground, if the net force points down the ground carries it (acceleration, velocity and
+/// angular velocity are zero), and if it points up the body lifts off. This model produces the landing/take-off logic and
+/// the IMU's reading on the ground correctly; bouncing, tipping over and friction
+/// dynamics are outside the scope of this phase.
 pub fn step(s: &mut BodyState, p: &BodyParams, env: &Environment, w: &Wrench, dt: f32) -> StepInfo {
     let mut info = StepInfo::default();
 
-    // Öteleme.
+    // Translation.
     let mut accel = (s.att.rotate(w.force_body_n) / p.mass_kg) + env.gravity_ned();
 
-    // Dönme: I·ω̇ = τ − ω × (I·ω)  (köşegen atalet).
+    // Rotation: I·ω̇ = τ − ω × (I·ω)  (diagonal inertia).
     let i = p.inertia_kgm2;
     let iw = s.omega_body_rps.hadamard(i);
     let net = w.torque_body_nm - s.omega_body_rps.cross(iw);
     let mut omega_dot = V3::new(net.x / i.x, net.y / i.y, net.z / i.z);
 
-    // Yerdeyken aşağı itilen cisim yerinde kalır.
+    // A body pushed down while on the ground stays in place.
     if s.on_ground && accel.z >= 0.0 {
         accel = V3::ZERO;
         omega_dot = V3::ZERO;
@@ -152,7 +152,7 @@ pub fn step(s: &mut BodyState, p: &BodyParams, env: &Environment, w: &Wrench, dt
     s.att = s.att.integrate(s.omega_body_rps, dt);
     s.accel_ned_mps2 = accel;
 
-    // Yere nüfuz etme: temas.
+    // Penetrating the ground: contact.
     if s.pos_ned_m.z >= env.ground_z_m {
         if !s.on_ground {
             info.touched_down = true;
@@ -166,7 +166,7 @@ pub fn step(s: &mut BodyState, p: &BodyParams, env: &Environment, w: &Wrench, dt
         s.omega_body_rps = V3::ZERO;
         s.accel_ned_mps2 = V3::ZERO;
         s.on_ground = true;
-        // Darbe, sınırlı yavaşlama olarak IMU'nun gördüğü ivmeye yayılır.
+        // The impact is spread over the acceleration the IMU sees, as a limited deceleration.
         let imp = s.contact_impulse_ned_mps;
         let n = imp.norm();
         if n > 0.0 && dt > 0.0 {
@@ -191,7 +191,7 @@ mod tests {
 
     const DT: f32 = 1e-3;
 
-    fn kutu() -> BodyParams {
+    fn boxy() -> BodyParams {
         BodyParams {
             mass_kg: 2.0,
             inertia_kgm2: V3::new(0.02, 0.02, 0.04),
@@ -199,36 +199,36 @@ mod tests {
     }
 
     #[test]
-    fn serbest_dusus_analitik_sonuca_uyar() {
+    fn free_fall_matches_the_analytic_result() {
         let env = Environment::default();
         let mut s = BodyState::at_altitude(100.0);
         for _ in 0..1000 {
-            step(&mut s, &kutu(), &env, &Wrench::default(), DT);
+            step(&mut s, &boxy(), &env, &Wrench::default(), DT);
         }
-        // 1 s sonra: düşülen mesafe ½gt² ≈ 4.903 m, hız g·t.
+        // After 1 s: distance fallen ½gt² ≈ 4.903 m, speed g·t.
         assert!(
             (s.altitude_m() - (100.0 - 4.903)).abs() < 0.01,
             "{}",
             s.altitude_m()
         );
         assert!((s.vel_ned_mps.z - 9.807).abs() < 1e-3);
-        // Serbest düşüşte ivmeölçer sıfır okur.
+        // The accelerometer reads zero in free fall.
         assert!(s.specific_force_body(&env).norm() < 1e-4);
     }
 
     #[test]
-    fn yere_carpma_hizi_ve_zamani() {
+    fn ground_impact_speed_and_time() {
         let env = Environment::default();
         let mut s = BodyState::at_altitude(10.0);
-        let mut temas = None;
+        let mut contact = None;
         for k in 0..3000 {
-            let info = step(&mut s, &kutu(), &env, &Wrench::default(), DT);
+            let info = step(&mut s, &boxy(), &env, &Wrench::default(), DT);
             if info.touched_down {
-                temas = Some((k as f32 * DT, info.impact_speed_mps));
+                contact = Some((k as f32 * DT, info.impact_speed_mps));
                 break;
             }
         }
-        let (t, v) = temas.expect("yere inmedi");
+        let (t, v) = contact.expect("did not land");
         // √(2h/g) = 1.428 s, √(2gh) = 14.0 m/s.
         assert!((t - 1.428).abs() < 0.01, "t={t}");
         assert!((v - 14.0).abs() < 0.05, "v={v}");
@@ -236,11 +236,11 @@ mod tests {
     }
 
     #[test]
-    fn yerdeki_cisim_yere_gomulmez_ve_ivmeolcer_g_okur() {
+    fn a_body_on_the_ground_does_not_sink_and_the_accelerometer_reads_g() {
         let env = Environment::default();
         let mut s = BodyState::at_altitude(0.0);
         for _ in 0..500 {
-            step(&mut s, &kutu(), &env, &Wrench::default(), DT);
+            step(&mut s, &boxy(), &env, &Wrench::default(), DT);
         }
         assert_eq!(s.altitude_m(), 0.0);
         assert!(s.on_ground);
@@ -249,49 +249,49 @@ mod tests {
     }
 
     #[test]
-    fn carpma_darbesi_ivmeolcere_sinirli_yansir() {
+    fn impact_is_reflected_in_the_accelerometer_with_a_limit() {
         let env = Environment::default();
         let mut s = BodyState::at_altitude(1.0);
-        let mut carpma = 0.0;
+        let mut impact = 0.0;
         let mut dv = 0.0;
-        let mut en_buyuk: f32 = 0.0;
+        let mut max_decel: f32 = 0.0;
         for _ in 0..2000 {
-            let info = step(&mut s, &kutu(), &env, &Wrench::default(), DT);
+            let info = step(&mut s, &boxy(), &env, &Wrench::default(), DT);
             if info.touched_down {
-                carpma = info.impact_speed_mps;
+                impact = info.impact_speed_mps;
             }
             if s.on_ground {
                 let a = s.accel_ned_mps2.norm();
-                en_buyuk = en_buyuk.max(a);
+                max_decel = max_decel.max(a);
                 dv += a * DT;
             }
         }
-        assert!(carpma > 4.0, "{carpma}");
-        // Kaybolan hızın tamamı IMU'ya yansıdı, sınır aşılmadı.
-        assert!((dv - carpma).abs() < 1e-3, "dv {dv} çarpma {carpma}");
-        assert!(en_buyuk <= MAX_CONTACT_DECEL_MPS2 + 1e-3);
-        // Darbe bitince yerde durağan okuma geri gelir.
+        assert!(impact > 4.0, "{impact}");
+        // All of the lost velocity was reflected in the IMU, the limit was not exceeded.
+        assert!((dv - impact).abs() < 1e-3, "dv {dv} impact {impact}");
+        assert!(max_decel <= MAX_CONTACT_DECEL_MPS2 + 1e-3);
+        // When the impact ends, the stationary reading on the ground returns.
         assert!((s.specific_force_body(&env).z + 9.806_65).abs() < 1e-4);
     }
 
     #[test]
-    fn yeterli_itki_ile_kalkar() {
+    fn takes_off_with_sufficient_thrust() {
         let env = Environment::default();
         let mut s = BodyState::at_altitude(0.0);
-        let itki = Wrench {
+        let thrust = Wrench {
             force_body_n: V3::new(0.0, 0.0, -2.0 * 9.806_65 * 1.5),
             ..Wrench::default()
         };
         for _ in 0..500 {
-            step(&mut s, &kutu(), &env, &itki, DT);
+            step(&mut s, &boxy(), &env, &thrust, DT);
         }
         assert!(!s.on_ground);
-        // Net ivme 0.5g yukarı, 0.5 s: ½·4.9·0.25 ≈ 0.61 m.
+        // Net acceleration 0.5 g upward, 0.5 s: ½·4.9·0.25 ≈ 0.61 m.
         assert!((s.altitude_m() - 0.613).abs() < 0.01, "{}", s.altitude_m());
     }
 
     #[test]
-    fn sabit_moment_acisal_ivme_uretir() {
+    fn constant_torque_produces_angular_acceleration() {
         let env = Environment::default();
         let mut s = BodyState::at_altitude(1000.0);
         let w = Wrench {
@@ -299,7 +299,7 @@ mod tests {
             ..Wrench::default()
         };
         for _ in 0..100 {
-            step(&mut s, &kutu(), &env, &w, DT);
+            step(&mut s, &boxy(), &env, &w, DT);
         }
         // τ/I = 1 rad/s², 0.1 s -> 0.1 rad/s.
         assert!(

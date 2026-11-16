@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "logdec"
-description = "İkili uçuş logu çözücüsü (log -> CSV/JSON)."
+description = "Binary flight-log decoder (log -> CSV/JSON)."
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true

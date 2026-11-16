@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "oxi-bus"
-description = "Derleme zamanında çözümlenen statik mesaj bus'ı: sabit halka arabellekli konular, abone başına imleç."
+description = "Static message bus resolved at compile time: topics with fixed ring buffers, one cursor per subscriber."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true
@@ -13,8 +13,8 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-# Implementasyonu binary sağlar: firmware'de cortex-m "critical-section-single-core",
-# host'ta critical-section "std".
+# The binary provides the implementation: cortex-m "critical-section-single-core"
+# in the firmware, critical-section "std" on the host.
 critical-section.workspace = true
 
 [dev-dependencies]

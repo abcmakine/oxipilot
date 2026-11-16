@@ -30,8 +30,8 @@ spin a motor. The output is built so that cannot happen by mistake:
   (1..=5), the spin-direction commands (20/21), or one output's motor
   test. 3D mode and save commands are never sent. A non-finite command is
   the lowest throttle.
-- **Arming needs RC** (the arm switch, ADR-0015) and passes the core's
-  checks, Remote ID included, so on the bench `BENCH_PROFILE` is needed
+- **Arming needs a live RC link** (the arm switch or the ground station,
+  ADR-0015) and passes the core's checks, Remote ID included, so on the bench `BENCH_PROFILE` is needed
   (motors scaled to at most 30 %, 60 s).
 - **Pins start low** (no signal, never throttle).
 - **Transport:** CPU-timed GPIO in the control interrupt
@@ -148,3 +148,5 @@ Tramp, SmartAudio 1/2 power, frequency, channel and pit commands.
   ArduPilot, applied by our driver) does not change it on this chip.
   Altitude is unaffected (it is relative to the boot reference); absolute
   pressure is about 340 Pa off. Details: `docs/is-paketleri.md`.
+
+Adding a driver: [Add a sensor driver](../guides/add-sensor-driver.md).

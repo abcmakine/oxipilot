@@ -1,41 +1,41 @@
-# JSBSim köprüsü
+# JSBSim bridge
 
-Oxipilot'u [JSBSim](https://github.com/JSBSim-Team/jsbsim) ile uçurur. JSBSim
-bağımsız bir uçuş dinamiği motorudur: rijit cisim entegrasyonu, WGS84 yer
-çekimi ve geodezi, standart atmosfer ve yay-sönümleyici yer teması. Rotor ve
-motor modeli bu adaptördedir (`oxi_jsbsim.py`), uçak tanımı
+Flies Oxipilot with [JSBSim](https://github.com/JSBSim-Team/jsbsim). JSBSim
+is a standalone flight-dynamics engine: rigid-body integration, WGS84
+gravity and geodesy, the standard atmosphere and spring-damper ground contact. The rotor and
+motor model lives in this adapter (`oxi_jsbsim.py`); the aircraft definition is in
 `aircraft/oxiquad/oxiquad.xml`.
 
-Protokol: `sim/simlink` (`oxi-simlink`). Otopilot tarafı her simülatör için
-aynıdır: `sim-runner --external`.
+Protocol: `sim/simlink` (`oxi-simlink`). The autopilot side is the same for every
+simulator: `sim-runner --external`.
 
-## Çalıştırma
+## Running
 
     python -m venv target/simvenv
     target/simvenv/Scripts/python -m pip install jsbsim==1.3.3   # Linux: bin/python
 
     cargo build --release -p sim-runner
     target/release/sim-runner --external 127.0.0.1:9002 --expect-hover --log target/jsbsim.oxl
-    target/simvenv/Scripts/python sim/jsbsim/oxi_jsbsim.py --duration 40   # ikinci terminal
+    target/simvenv/Scripts/python sim/jsbsim/oxi_jsbsim.py --duration 40   # second terminal
 
     cargo run --release -p replay -- target/jsbsim.oxl --tol 0
 
-Ya da tek komutla, CI'daki gibi: `bash tools/ci/kapilar.sh jsbsim`.
+Or with a single command, as in CI: `bash tools/ci/kapilar.sh jsbsim`.
 
-Profil: yerde 5 s → arm → PositionHold'da 5 m'ye tırman → 15 s tut → in → disarm.
-`--expect-hover` ölçütleri: hedef irtifanın %80'i, tutma sapması < 0.5 m, yatay < 1 m,
-eğim < 5°, yere değiş < 2 m/s, sonunda disarm.
+Profile: 5 s on the ground → arm → climb to 5 m in PositionHold → hold 15 s → descend → disarm.
+`--expect-hover` criteria: 80% of the target altitude, hold deviation < 0.5 m, horizontal < 1 m,
+tilt < 5°, touchdown speed < 2 m/s, disarmed at the end.
 
-## Lisans
+## Licence
 
-Bu dizindeki dosyalar Apache-2.0'dır. JSBSim LGPL-2.1'dir ve **ayrı bir süreç**
-olarak çalışır, UDP üzerinden konuşur; Oxipilot'un hiçbir crate'ine bağımlılık
-olarak girmez (docs/lisanslama.md §3 etkilenmez).
+The files in this directory are Apache-2.0. JSBSim is LGPL-2.1 and runs as a **separate process**,
+talking over UDP; it does not enter any Oxipilot crate as a dependency
+(docs/lisanslama.md §3 is not affected).
 
-## Sınırlar
+## Limits
 
-- Rotor modeli (itki ∝ komut², birinci derece gecikme, yaw momenti) ve araç
-  parametreleri çekirdeğinkiyle aynıdır; model hatasına dayanıklılık henüz
-  denenmedi.
-- Esinti, titreşim ve pervane aerodinamiği yok; sensör gürültüsü basit
-  Gauss'tur.
+- The rotor model (thrust ∝ command², first-order lag, yaw moment) and the vehicle
+  parameters are the same as the core's; robustness to model error has not been
+  tried yet.
+- There are no gusts, vibration or propeller aerodynamics; sensor noise is simple
+  Gaussian.

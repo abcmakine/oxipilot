@@ -10,7 +10,7 @@ or a sensor bus retry can therefore never delay a control step.
 
 | Context | Priority | Work |
 |---|---|---|
-| TIM6 interrupt, 1 kHz | highest (`0x10`) | read the IMU (SPI), take the newest baro sample and parameter changes, `Autopilot::step`, feed the flight log, send the DShot frames, publish outputs, feed the watchdog |
+| TIM6 interrupt, 1 kHz | highest (`0x10`) | read the IMU (SPI), take the newest baro sample, RC frame, parameter changes and commands, `Autopilot::step`, feed the flight log, keep the notices, send the DShot frames, publish outputs, feed the watchdog ([Life of a control step](control-step.md)) |
 | USB (OTG_FS) interrupt | `0x60` | USB stack |
 | I/O executor (interrupt `UART4` as software interrupt) | `0x70` | USB device, MAVLink link, RC, barometer, VTX tasks |
 | Thread mode | lowest | flight log writer: waits for the flash (a 64 KB erase ~150 ms) hold up nothing else (ADR-0013) |

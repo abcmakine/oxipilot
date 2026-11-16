@@ -1,12 +1,12 @@
 target/
 **/*.rs.bk
 *.pdb
-# Üretilen kod ve raporlar
+# Generated code and reports
 /artifacts
 /reports
-# Uçuş logları (golden set hariç: scenarios/golden izlenir)
+# Flight logs (except the golden set: scenarios/golden is tracked)
 *.oxl
 !scenarios/golden/**/*.oxl
-# Editör
+# Editor
 .vscode/
 .idea/

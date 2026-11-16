@@ -20,5 +20,5 @@ that breaks one is not merged.
    division by zero gives a neutral value, a `NaN` input is pulled to the
    safe side.
 7. **F405 size budget.** Exceeding it rejects the PR; every measurement is
-   in `docs/is-paketleri.md` ("Boyut ölçüm geçmişi").
+   in `docs/is-paketleri.md` ("Size history").
 8. **The control loop is not async** (ADR-0002); async is for I/O only.

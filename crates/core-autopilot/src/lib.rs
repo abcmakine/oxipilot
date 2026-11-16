@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Otopilot çekirdeğinin tek giriş noktası.
+//! Single entry point of the autopilot core.
 //!
 //! ```text
 //! impl Autopilot {
@@ -7,24 +7,24 @@
 //! }
 //! ```
 //!
-//! SITL, SIH, HIL ve gerçek uçuş bu fonksiyonu çağırır; aralarındaki tek fark
-//! `step`'i kimin çağırdığı ve `Inputs`'u kimin doldurduğudur (ADR-0003).
+//! SITL, SIH, HIL and real flight all call this function; the only difference between them
+//! is who calls `step` and who fills `Inputs` (ADR-0003).
 //!
-//! # Faz 1: Stabilize
+//! # Phase 1: Stabilize
 //!
-//! Zincir: InEKF kestirimi → yönelim (P) + açısal hız (INDI) kontrolü →
-//! X-quad tahsisi. Desteklenen tek uçuş modu [`FlightMode::Stabilize`]'dır:
-//! RC çubukları eğim açısı, yaw hızı ve kolektif itkiyi verir.
+//! Chain: InEKF estimation → attitude (P) + angular-rate (INDI) control →
+//! X-quad allocation. The only supported flight mode is [`FlightMode::Stabilize`]:
+//! the RC sticks give tilt angle, yaw rate and collective thrust.
 //!
-//! **Arm koşulları** (her red bir olay üretir): kestirim yönelim kontrolüne
-//! yeterli, uyum kararı arm'a izin veriyor, RC bağlı ve gaz kolu en altta.
+//! **Arm conditions** (every rejection produces an event): the estimate is good enough
+//! for attitude control, the compliance decision allows arming, RC is connected and the throttle stick is at the bottom.
 //!
-//! **RC kaybı** (0.5 s çerçeve yok veya alıcı failsafe bayrağı):
-//! [`FlightMode::SafetyOverride`] — yatay yönelim, 0.7 m/s kontrollü iniş,
-//! yere değdikten 1 s sonra otomatik disarm. Operatör RC geri geldiğinde
-//! Stabilize'ı yeniden seçebilir. Yönelim kestirimi uçuşta kaybolursa aynı
-//! moda geçilir; yönelim olmadan araç yalnızca açısal hız sönümlemesiyle ve
-//! hover itkisinin %90'ıyla alçalır (tam failsafe matrisi Faz 1 sonu).
+//! **RC loss** (no frame for 0.5 s, or the receiver failsafe flag):
+//! [`FlightMode::SafetyOverride`]: level attitude, controlled descent at 0.7 m/s,
+//! automatic disarm 1 s after touchdown. The operator can select
+//! Stabilize again when RC returns. If the attitude estimate is lost in flight, the same
+//! mode is entered; without attitude the vehicle descends using only angular-rate damping and
+//! 90% of the hover thrust (full failsafe matrix at the end of Phase 1).
 //!
 //! **Compliance** (`core-compliance`, F13) is evaluated every step after the
 //! estimator and before commands, so arming sees the current decision:
@@ -39,16 +39,16 @@
 //!   the operator cannot switch to a manual mode; back inside, control is
 //!   handed back on request.
 //!
-//! Değişmeyen garantiler:
-//! - Zaman geri giderse durum ilerlemez ve kritik olay üretilir; o adımda
-//!   aktüatörler son komutta kalır (uçuşta 1 ms'lik motor kesintisi yok).
-//! - Makul olmayan sensör örneği sessizce geçmez, olay üretir ve kestirime
-//!   girmez.
-//! - Her red bir olay üretir; kapasiteyi aşan komutlar da sessizce düşmez.
-//! - Disarm ve onaylı acil durdurma her koşulda kabul edilir.
-//! - Çıkıştaki aktüatör komutları koşulsuz temizlenir (`NaN` ESC'ye ulaşmaz);
-//!   disarm çıkışı tüm motor kanallarını açıkça sıfıra yazar.
-//! - Global durum yok: iki örnek aynı süreçte birbirini etkilemeden koşar.
+//! Invariant guarantees:
+//! - If time goes backwards, the state does not advance and a critical event is produced; in that step
+//!   the actuators stay at the last command (no 1 ms motor dropout in flight).
+//! - An implausible sensor sample does not pass silently: it produces an event and does not
+//!   enter the estimator.
+//! - Every rejection produces an event; commands over capacity are not silently dropped either.
+//! - Disarm and confirmed emergency stop are accepted under every condition.
+//! - Actuator commands at the output are unconditionally sanitized (`NaN` never reaches the ESC);
+//!   the disarm output explicitly writes zero to all motor channels.
+//! - No global state: two instances run in the same process without affecting each other.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -76,16 +76,16 @@ use params::Params;
 mod accel_cal;
 pub mod params;
 
-/// RC kanal sırası (AETR): roll, pitch, gaz, yaw.
+/// RC channel order (AETR): roll, pitch, throttle, yaw.
 const RC_ROLL: usize = 0;
 const RC_PITCH: usize = 1;
 const RC_THROTTLE: usize = 2;
 const RC_YAW: usize = 3;
-/// Arm için ve "rölanti" sayılmak için gaz üst sınırı (`[0, 1]`).
+/// Upper throttle limit for arming and for counting as "idle" (`[0, 1]`).
 const THROTTLE_IDLE_MAX: f32 = 0.05;
-/// Arm iken motorların düşmeyeceği komut.
+/// Command the motors do not drop below while armed.
 const IDLE_CMD: f32 = 0.08;
-/// İniş sayılmak için "iniş isteniyor ama dikey hız ~0" koşulunun süresi.
+/// Duration of the "landing requested but vertical speed ~0" condition for counting as landed.
 const LANDING_CONFIRM: Duration = Duration::from_millis(300);
 /// After the confirm time the thrust is ramped to zero over this long
 /// before the vehicle counts as landed (see `update_landed`).
@@ -105,9 +105,9 @@ const THRUST_GAIN_MIN_HOVER_FRACTION: f32 = 0.1;
 pub const BENCH_MOTOR_MAX: f32 = 0.3;
 /// Bench profile: armed time after which the vehicle disarms.
 pub const BENCH_ARM_LIMIT: Duration = Duration::from_millis(60_000);
-/// Kontrollü inişte (failsafe) yere değdikten sonra disarm gecikmesi.
+/// Disarm delay after touchdown in a controlled landing (failsafe).
 const FAILSAFE_DISARM_AFTER: Duration = Duration::from_millis(1000);
-/// Bu dikey hızın altı "durağan" sayılır, m/s.
+/// Vertical speed below this counts as "still", m/s.
 const STILL_CLIMB_MPS: f32 = 0.15;
 /// Manual throttle: a rise this far above the height the vehicle last
 /// idled at on the ground is a take-off, however slow the climb, m.
@@ -175,47 +175,47 @@ impl GyroCal {
             .then_some(mean)
     }
 }
-/// AltHold: gaz çubuğu ölü bölgesi (`[-1, 1]` ölçeğinde).
+/// AltHold: throttle stick dead zone (on the `[-1, 1]` scale).
 const ALT_DEADBAND: f32 = 0.1;
-/// AltHold: irtifa hatası → dikey hız kazancı, 1/s.
+/// AltHold: altitude error → vertical-speed gain, 1/s.
 const ALT_P: f32 = 1.5;
-/// AltHold: irtifa tutarken dikey hız hedefi sınırı, m/s.
+/// AltHold: vertical-speed target limit while holding altitude, m/s.
 const ALT_HOLD_MAX_MPS: f32 = 1.0;
 const GRAVITY_MPS2: f32 = 9.806_65;
-/// PositionHold: konum hatası → yatay hız kazancı, 1/s.
+/// PositionHold: position error → horizontal-speed gain, 1/s.
 const POS_P: f32 = 1.0;
-/// PositionHold: konum tutarken yatay hız hedefi sınırı, m/s.
+/// PositionHold: horizontal-speed target limit while holding position, m/s.
 const POS_HOLD_MAX_MPS: f32 = 3.0;
-/// Return: eve varış yarıçapı, m.
+/// Return: arrival radius at home, m.
 const RTL_ARRIVE_RADIUS_M: f32 = 1.0;
-/// Return: varışta bu hızın altına inilmiş olmalı, m/s.
+/// Return: speed must be below this on arrival, m/s.
 const RTL_ARRIVE_SPEED_MPS: f32 = 0.5;
 
-/// Return (RTL) aşamaları.
+/// Return (RTL) phases.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum RtlPhase {
-    /// Dönüş irtifasına tırman (yatayda yerinde).
+    /// Climb to the return altitude (in place horizontally).
     Climb,
-    /// Dönüş irtifasında eve git.
+    /// Go home at the return altitude.
     Return,
-    /// Evin üstünde bekle.
+    /// Wait above home.
     Loiter,
-    /// Eve in; yerde disarm.
+    /// Land at home; disarm on the ground.
     Descend,
 }
 
-/// Otopilot örneğinin başlangıç yapılandırması.
+/// Initial configuration of an autopilot instance.
 ///
-/// Yalnızca derleme/başlatma anında belli olan ve uçuş boyunca değişmeyen
-/// bilgiler burada durur. Uçuşta değişebilen her şey parametre tablosuna aittir.
-/// Tamamı log başlığına yazılır: replay çekirdeği birebir aynı kurar.
+/// Only information that is known at build/startup time and does not change
+/// during flight lives here. Everything that can change in flight belongs to the parameter table.
+/// All of it is written to the log header: replay builds the core exactly the same way.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Config {
-    /// Kontrol döngüsünün nominal frekansı, Hz.
+    /// Nominal frequency of the control loop, Hz.
     pub loop_rate_hz: f32,
-    /// Deterministik RNG tohumu (ADR-0006).
+    /// Deterministic RNG seed (ADR-0006).
     pub rng_seed: u64,
-    /// Araç eklentisi.
+    /// Vehicle plugin.
     pub vehicle: Vehicle,
     /// Compliance module configuration (geofence, Remote ID policy).
     pub compliance: ComplianceConfig,
@@ -264,7 +264,7 @@ impl Config {
         }
     }
 
-    /// Araç tipinin serbestlik tanımı.
+    /// Degrees-of-freedom definition of the vehicle type.
     #[must_use]
     pub const fn dof(&self) -> DofSpec {
         self.vehicle.dof()
@@ -279,7 +279,7 @@ impl Config {
     }
 }
 
-/// Otopilot çekirdeği. Tüm durum bu yapının içindedir; `static` yoktur.
+/// The autopilot core. All state is inside this struct; there is no `static`.
 #[derive(Clone, Debug)]
 pub struct Autopilot {
     config: Config,
@@ -290,9 +290,9 @@ pub struct Autopilot {
     att_ctrl: AttitudeController,
     climb_ctrl: ClimbRateController,
     vel_ctrl: HorizontalVelocityController,
-    /// PositionHold yatay konum hedefi, yerel NED `[kuzey, doğu]`, m.
+    /// PositionHold horizontal position target, local NED `[north, east]`, m.
     pos_sp_ne: [f32; 2],
-    /// Önceki adımda konum kontrolü eğim sınırına dayandı mı (windup).
+    /// Whether position control hit the tilt limit in the previous step (windup).
     tilt_sat: bool,
     motors: MotorModel,
     last_actuators: ActuatorSet,
@@ -302,14 +302,14 @@ pub struct Autopilot {
     rc_lost: bool,
     att_was_valid: bool,
     yaw_sp: f32,
-    /// Araç yerde mi (iniş/kalkış tespiti). Arm anında `true`.
+    /// Whether the vehicle is on the ground (landing/takeoff detection). `true` at arming.
     landed: bool,
-    /// Failsafe'in başladığı an ve öncesindeki mod (RC dönerse iade).
+    /// The moment failsafe started and the mode before it (handed back if RC returns).
     fs_since: Option<Timestamp>,
     fs_prior: FlightMode,
-    /// Failsafe Hold aşamasında mı (eylemden önce bekleme).
+    /// Whether failsafe is in the Hold phase (waiting before the action).
     fs_hold: bool,
-    /// "İniş isteniyor, dikey hız ~0" koşulunun başladığı an.
+    /// The moment the "landing requested, vertical speed ~0" condition started.
     landing_since: Option<Timestamp>,
     /// Thrust scale during a suspected touchdown, 1 (normal) to 0.
     touchdown: f32,
@@ -333,18 +333,18 @@ pub struct Autopilot {
     /// Height the vehicle last idled at on the ground (manual throttle
     /// take-off detection), m.
     landed_alt_m: f32,
-    /// Yerde ve düşük itkide kalınan sürenin başladığı an (otomatik disarm).
+    /// The moment the time spent on the ground at low thrust started (automatic disarm).
     idle_since: Option<Timestamp>,
     /// When the vehicle was armed (bench profile time limit).
     armed_at: Option<Timestamp>,
-    /// AltHold irtifa hedefi, m.
+    /// AltHold altitude target, m.
     alt_sp: f32,
-    /// Ev konumu, yerel NED `[kuzey, doğu]`, m. Arm anında (konum geçerliyse)
-    /// veya yerdeyken konum ilk geçerli olduğunda kaydedilir.
+    /// Home position, local NED `[north, east]`, m. Recorded at arming (if the position is valid)
+    /// or, while on the ground, when the position first becomes valid.
     home_ne: Option<[f32; 2]>,
-    /// Ev irtifası (yerel), m.
+    /// Home altitude (local), m.
     home_alt_m: f32,
-    /// Return aşaması, aşamanın başladığı an ve dönüş irtifası.
+    /// Return phase, the moment the phase started, and the return altitude.
     rtl_phase: RtlPhase,
     rtl_phase_since: Timestamp,
     rtl_alt_m: f32,
@@ -368,7 +368,7 @@ pub struct Autopilot {
 }
 
 impl Autopilot {
-    /// Yeni örnek. Başlangıç modu daima [`FlightMode::Disarmed`].
+    /// New instance. The initial mode is always [`FlightMode::Disarmed`].
     #[must_use]
     pub fn new(config: Config) -> Self {
         Self {
@@ -431,7 +431,7 @@ impl Autopilot {
         }
     }
 
-    /// Başlangıç yapılandırması.
+    /// Initial configuration.
     #[must_use]
     pub const fn config(&self) -> &Config {
         &self.config
@@ -445,34 +445,34 @@ impl Autopilot {
         self.thrust_gain
     }
 
-    /// Geçerli mod.
+    /// Current mode.
     #[must_use]
     pub const fn mode(&self) -> FlightMode {
         self.mode
     }
 
-    /// Kabul edilmiş (zamanı ilerletmiş) adım sayısı.
+    /// Number of accepted steps (that advanced time).
     #[must_use]
     pub const fn step_count(&self) -> u64 {
         self.steps
     }
 
-    /// Kestirimci (tanılama ve testler için salt okunur).
+    /// The estimator (read-only, for diagnostics and tests).
     #[must_use]
     pub const fn estimator(&self) -> &Estimator {
         &self.estimator
     }
 
-    /// Bir kontrol adımı.
+    /// One control step.
     ///
-    /// Yan etki yok, I/O yok, uyku yok, tahsis yok, panik yok. Aynı `t` ve
-    /// `input` dizisi daima aynı `Outputs` dizisini üretir.
+    /// No side effects, no I/O, no sleep, no allocation, no panic. The same `t` and
+    /// `input` sequence always produces the same `Outputs` sequence.
     pub fn step(&mut self, t: Timestamp, input: &Inputs<'_>) -> Outputs {
         let mut out = Outputs::safe(t);
         out.compliance = self.fence_step.verdict;
 
-        // 1. Zaman. Geri giden zaman kabul edilmez: durum ilerlemez, ama
-        //    durdurma yolu kapanmaz ve aktüatörler son komutta kalır.
+        // 1. Time. Time going backwards is not accepted: the state does not advance, but
+        //    the stop path is not closed and the actuators stay at the last command.
         if let Some(prev) = self.last_t
             && t < prev
         {
@@ -507,7 +507,7 @@ impl Autopilot {
             self.set_mode(t, FlightMode::Disarmed, &mut out.events);
         }
 
-        // 2. Sensör sağlığı.
+        // 2. Sensor health.
         for s in input.imu {
             self.accel_z_mps2 = s.accel_mps2.z;
             if s.is_plausible() {
@@ -556,8 +556,8 @@ impl Autopilot {
             params::vec3(&self.params, params::ACC_SCALE_FIRST),
         );
 
-        // 3. Kestirim. "Yerde" ipucu: yardımcı ölçüm yokken sıfır hız sahte
-        //    ölçümü yalnızca yerde yapılır (hover da IMU'ya durağan görünür).
+        // 3. Estimation. "On the ground" hint: when there is no auxiliary measurement, the fake zero-speed
+        //    measurement is made only on the ground (hover also looks still to the IMU).
         self.estimator
             .set_ground_hint(!self.mode.allows_armed() || self.landed);
         let rep = self.estimator.update(t, input);
@@ -579,7 +579,7 @@ impl Autopilot {
             out.events.push(t, Event::RemoteIdFailed);
         }
 
-        // 4. RC girdisi komutlardan önce: aynı adımdaki arm güncel gazı görür.
+        // 4. RC input before commands: arming in the same step sees the current throttle.
         if let Some(rc) = input.rc {
             self.rc = Some(rc);
             self.rc_t = Some(t);
@@ -595,16 +595,16 @@ impl Autopilot {
             self.rc_switches(t, &mut out.events);
         }
 
-        // 6. Failsafe geçişleri.
+        // 6. Failsafe transitions.
         self.supervise(t, &mut out.events);
 
-        // 7. Kontrol ve tahsis.
+        // 7. Control and allocation.
         self.control(t, &mut out);
         out.mode = self.mode;
         out
     }
 
-    /// RC kaybı ve kestirim kaybı geçişleri (yalnızca arm iken).
+    /// RC loss and estimate loss transitions (only while armed).
     fn supervise(&mut self, t: Timestamp, events: &mut EventQueue) {
         let att_ok = self.attitude_ok(t);
         if !self.mode.allows_armed() {
@@ -617,13 +617,13 @@ impl Autopilot {
             self.rc_lost = true;
             events.push(t, Event::RcLost);
             if is_operator_mode(self.mode) || self.mode == FlightMode::Mission {
-                // PX4: önce Hold (RC'nin dönmesi beklenir), sonra eylem.
+                // PX4: Hold first (wait for RC to return), then the action.
                 self.enter_failsafe(t, true, events);
             }
         } else if rc_ok && self.rc_lost {
             self.rc_lost = false;
             events.push(t, Event::RcRestored);
-            // Hold süresinde RC döndü: kontrol önceki moda iade edilir.
+            // RC returned during Hold: control is handed back to the previous mode.
             if self.mode == FlightMode::SafetyOverride && self.fs_hold && !self.fence_forced {
                 let prior = self.fs_prior;
                 self.fs_since = None;
@@ -637,8 +637,8 @@ impl Autopilot {
                 t.duration_since(s) >= params::seconds(&self.params, params::FS_HOLD_T)
             })
         {
-            // Hold bitti: eylem. PX4 sırası: Return; yapılamıyorsa (ev veya
-            // konum yok) yerinde Land; konum da yoksa Descend.
+            // Hold finished: action. PX4 order: Return; if that is impossible (no home or
+            // position) Land in place; if there is no position either, Descend.
             self.fs_hold = false;
             if self.can_return(t) && !self.landed {
                 self.enter_return(t, events);
@@ -650,7 +650,7 @@ impl Autopilot {
             && (is_operator_mode(self.mode)
                 || matches!(self.mode, FlightMode::ReturnToLaunch | FlightMode::Mission))
         {
-            // Yönelim gitti: beklemeden alçalma.
+            // Attitude lost: descend without waiting.
             self.enter_failsafe(t, false, events);
         }
         if self.mode == FlightMode::Manual
@@ -665,7 +665,7 @@ impl Autopilot {
         }
         let flags = self.estimator.state(t).flags;
         if self.home_ne.is_none() && self.landed && flags.supports_position_control() {
-            // Arm anında konum yoktu: yerdeyken ilk geçerli konum ev olur.
+            // There was no position at arming: while on the ground, the first valid position becomes home.
             let st = self.estimator.state(t);
             self.home_ne = Some([st.pos_ned_m.x, st.pos_ned_m.y]);
             self.home_alt_m = st.altitude_m();
@@ -673,14 +673,14 @@ impl Autopilot {
         if matches!(self.mode, FlightMode::ReturnToLaunch | FlightMode::Mission)
             && !flags.supports_position_control()
         {
-            // Dönüşte konum gitti: olduğu yerde alçalma (beklemeden).
+            // Position lost during Return: descend in place (without waiting).
             self.enter_failsafe(t, false, events);
         }
         if self.mode == FlightMode::PositionHold && !flags.supports_position_control() {
-            // Yatay konum gitti: dikey hâlâ varsa irtifa tutmaya düşülür
-            // (operatör yatayı çubukla sürer), yoksa failsafe.
-            // PX4 ile aynı: yükseklik kestirimi varsa Altitude, yoksa
-            // Stabilized (operatör gazı ve yatayı çubukla sürer).
+            // Horizontal position lost: if vertical is still available, fall back to altitude hold
+            // (the operator flies horizontal with the stick), otherwise failsafe.
+            // Same as PX4: Altitude if there is a height estimate, otherwise
+            // Stabilized (the operator flies throttle and horizontal with the stick).
             if flags.vertical_valid {
                 self.alt_sp = self.estimator.state(t).altitude_m();
                 self.set_mode(t, FlightMode::AltHold, events);
@@ -733,10 +733,10 @@ impl Autopilot {
         }
     }
 
-    /// Failsafe'e girer. `hold`: eylemden önce `FS_HOLD_T` boyunca
-    /// konum/irtifa tutulur (yükseklik kestirimi yoksa beklenmez).
+    /// Enters failsafe. `hold`: for `FS_HOLD_T` before the action,
+    /// position/altitude is held (no waiting if there is no height estimate).
     fn enter_failsafe(&mut self, t: Timestamp, hold: bool, events: &mut EventQueue) {
-        // Konum kestirimi varsa olduğu yerde tutar ve oraya iner.
+        // If there is a position estimate, it holds in place and descends there.
         let st = self.estimator.state(t);
         self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
         self.alt_sp = st.altitude_m();
@@ -750,18 +750,18 @@ impl Autopilot {
         self.set_mode(t, FlightMode::SafetyOverride, events);
     }
 
-    /// Return'e girilebilir mi: ev konumu ve yatay konum kestirimi gerekir.
+    /// Whether Return can be entered: needs a home position and a horizontal position estimate.
     fn can_return(&self, t: Timestamp) -> bool {
         self.home_ne.is_some() && self.estimator.state(t).flags.supports_position_control()
     }
 
-    /// Return'e girer: olduğu yerde dönüş irtifasına tırmanır, sonra eve
-    /// gider, üstünde bekler, iner ve yerde disarm olur.
+    /// Enters Return: climbs in place to the return altitude, then goes
+    /// home, waits above it, descends and disarms on the ground.
     ///
-    /// Dönüş irtifası ev irtifasının `RTL_RETURN_ALT` üstüdür; araç zaten
-    /// daha yüksekteyse alçalmadan mevcut irtifada döner. Dikey hız
-    /// integratörü sıfırlanmaz (hover itkisi korunur, giriş anında sarkma
-    /// olmaz).
+    /// The return altitude is `RTL_RETURN_ALT` above the home altitude; if the vehicle is already
+    /// higher, it returns at the current altitude without descending. The vertical-speed
+    /// integrator is not reset (hover thrust is kept, no sag
+    /// at entry).
     fn enter_return(&mut self, t: Timestamp, events: &mut EventQueue) {
         let st = self.estimator.state(t);
         self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
@@ -781,7 +781,7 @@ impl Autopilot {
         self.set_mode(t, FlightMode::ReturnToLaunch, events);
     }
 
-    /// Return aşama geçişleri.
+    /// Return phase transitions.
     fn advance_return(&mut self, t: Timestamp, st: &core_types::State) {
         let Some(home) = self.home_ne else {
             return;
@@ -823,7 +823,7 @@ impl Autopilot {
         // flight: everything below works in real newtons.
         p.max_thrust_n *= self.thrust_gain;
 
-        // Motorların şu an fiilen ürettiği moment (önceki komut + gecikme).
+        // Moment the motors are actually producing now (previous command + lag).
         let thrust_now = self
             .motors
             .update(&p, self.last_actuators.active_motors(), dt);
@@ -907,8 +907,8 @@ impl Autopilot {
                     &mut out.events,
                 );
                 if self.landed {
-                    // Yerde: moment yok (yerde INDI birikir), yaw hedefi mevcut
-                    // yön. AltHold'da kalkış isteği yoksa motorlar rölantide.
+                    // On the ground: no moment (INDI accumulates on the ground), yaw target is the current
+                    // heading. In AltHold, if there is no takeoff request, the motors idle.
                     self.hold_idle(st.gyro_rps, torque_est, st.att);
                     self.climb_ctrl.reset();
                     self.vel_ctrl.reset();
@@ -945,8 +945,8 @@ impl Autopilot {
                 }
             }
             FlightMode::ReturnToLaunch => {
-                // Yalnızca iniş aşamasında iniş istenir. Return yerdeyken
-                // seçilirse araç yerde kalır ve disarm olur (ev zaten burası).
+                // Landing is requested only in the landing phase. If Return is
+                // selected while on the ground, the vehicle stays on the ground and disarms (home is here anyway).
                 let descending = self.rtl_phase == RtlPhase::Descend;
                 self.update_landed(t, climb, false, descending);
                 if self.landed {
@@ -1009,14 +1009,14 @@ impl Autopilot {
                 }
             }
             FlightMode::SafetyOverride => {
-                // Hold aşamasında iniş istenmez; eylemde (Land/Descend) istenir.
+                // No landing is requested in the Hold phase; it is requested in the action (Land/Descend).
                 // Without a vertical estimate the climb rate means nothing:
                 // "still" would be read as "on the ground" in the air and
                 // the motors cut. Landing is then not detected; the
                 // operator disarms.
                 self.update_landed(t, climb, false, !self.fs_hold && st.flags.vertical_valid);
                 if self.landed {
-                    // Yere değdi: moment kesilir, motorlar rölantiye iner.
+                    // Touched down: moment is cut, motors drop to idle.
                     self.hold_idle(st.gyro_rps, torque_est, st.att);
                     self.update_idle_disarm(t, true, FAILSAFE_DISARM_AFTER, &mut out.events);
                     (0.0, Vec3::ZERO, ControlMode::VelocityControl)
@@ -1062,7 +1062,7 @@ impl Autopilot {
                     let collective = tilt_compensate(mass * (GRAVITY_MPS2 + a), st.att);
                     (collective, tq, ControlMode::VelocityControl)
                 } else {
-                    // Yönelim yok: yalnızca açısal hız sönümlemesi.
+                    // No attitude: only angular-rate damping.
                     let tq =
                         self.att_ctrl
                             .update_rate(st.gyro_rps, Vec3::ZERO, torque_est, inertia);
@@ -1070,7 +1070,7 @@ impl Autopilot {
                 }
             }
             _ => {
-                // Disarmed (veya bu sürümde ulaşılamayan bir mod): güvenli çıkış.
+                // Disarmed (or a mode unreachable in this version): safe output.
                 self.motors.reset();
                 self.att_ctrl.reset(st.gyro_rps, Vec3::ZERO);
                 self.climb_ctrl.reset();
@@ -1083,7 +1083,7 @@ impl Autopilot {
             }
         };
 
-        // Arm iken kontrol mantığı disarm'a geçmiş olabilir (iniş tespiti).
+        // While armed, the control logic may have switched to disarm (landing detection).
         if !self.mode.allows_armed() {
             self.last_actuators = self.config.vehicle.safe_state();
             out.actuators = self.last_actuators;
@@ -1124,7 +1124,7 @@ impl Autopilot {
         self.yaw_sp = att.to_euler().z;
     }
 
-    /// RC çubuklarından yönelim hedefi (Stabilize ve AltHold ortak).
+    /// Attitude target from the RC sticks (shared by Stabilize and AltHold).
     fn stick_attitude_setpoint(&mut self, dt: f32) -> AttitudeSetpoint {
         let roll = self.stick(RC_ROLL).unwrap_or(0.0)
             * params::radians(&self.params, params::STAB_TILT_MAX);
@@ -1139,12 +1139,12 @@ impl Autopilot {
         }
     }
 
-    /// PositionHold yönelim hedefi: konum → hız → ivme → eğim.
+    /// PositionHold attitude target: position → speed → acceleration → tilt.
     ///
-    /// `sticks` ise roll/pitch çubukları ölü bölge dışındayken yaw
-    /// çerçevesinde hız komutlar (ileri/sağ, en çok `POS_VEL_MAX`) ve
-    /// konum hedefi mevcut konumu izler; çubuk bırakılınca araç durup orayı
-    /// tutar. `sticks == false` (failsafe) yalnızca hedefi tutar.
+    /// If `sticks` is set and the roll/pitch sticks are outside the dead zone, they
+    /// command speed in the yaw frame (forward/right, at most `POS_VEL_MAX`) and
+    /// the position target follows the current position; when the stick is released the vehicle stops and
+    /// holds there. `sticks == false` (failsafe) only holds the target.
     fn position_attitude_setpoint(
         &mut self,
         st: &core_types::State,
@@ -1170,7 +1170,7 @@ impl Autopilot {
         let yaw = st.att.to_euler().z;
         let v_sp = if sr.abs() > ALT_DEADBAND || sp.abs() > ALT_DEADBAND {
             self.pos_sp_ne = pos;
-            // Çubuk: ileri = pitch çubuğu yukarı, sağ = roll çubuğu sağa.
+            // Stick: forward = pitch stick up, right = roll stick right.
             let (fwd, right) = (
                 sp * self.params.f32(params::POS_VEL_MAX),
                 sr * self.params.f32(params::POS_VEL_MAX),
@@ -1207,11 +1207,11 @@ impl Autopilot {
         }
     }
 
-    /// AltHold dikey hız hedefi (yukarı pozitif), m/s.
+    /// AltHold vertical-speed target (up positive), m/s.
     ///
-    /// Gaz çubuğu ölü bölgedeyken irtifa tutulur (P döngüsü); dışındayken
-    /// çubuk hız verir ve irtifa hedefi mevcut irtifayı izler, böylece araç
-    /// çubuğun bırakıldığı yerde tutulur.
+    /// While the throttle stick is in the dead zone, altitude is held (P loop); outside it,
+    /// the stick gives speed and the altitude target follows the current altitude, so the vehicle
+    /// is held where the stick was released.
     fn althold_climb_setpoint(&mut self, alt_m: f32) -> f32 {
         let s = self.stick(RC_THROTTLE).unwrap_or(0.0);
         if s.abs() <= ALT_DEADBAND {
@@ -1355,7 +1355,7 @@ impl Autopilot {
         (up, at_min && vertical)
     }
 
-    /// Yerde ve düşük itkide `after` boyunca kalınırsa disarm eder.
+    /// Disarms if it stays on the ground at low thrust for `after`.
     fn update_idle_disarm(
         &mut self,
         t: Timestamp,
@@ -1521,9 +1521,9 @@ impl Autopilot {
         }
     }
 
-    /// Bu adımdaki parametre değişikliklerini reddeder (parametre tablosu
-    /// henüz yok). Saatin geri gittiği adımda da çağrılır: değişiklik orada da
-    /// sessizce yutulmaz.
+    /// Rejects the parameter changes in this step (there is no parameter table
+    /// yet). Also called in a step where the clock went backwards: the change is not
+    /// silently swallowed there either.
     /// Acts on what a sample did to the accelerometer calibration: a
     /// measured side is reported; the end writes `ACC_OFF_*` and
     /// `ACC_SCALE_*` (in effect at once, stored by the next save).
@@ -1732,11 +1732,11 @@ impl Autopilot {
         }
     }
 
-    /// Bu adımın komutlarını işler. Kapasite üstü komutlar tek bir red
-    /// olayıyla bildirilir.
+    /// Processes this step's commands. Commands over capacity are reported with a single rejection
+    /// event.
     ///
-    /// `clock_fault` ise yalnızca aracı durduran komutlar işlenir, diğerleri
-    /// [`RejectReason::ClockFault`] ile reddedilir.
+    /// If `clock_fault` is set, only commands that stop the vehicle are processed; the others
+    /// are rejected with [`RejectReason::ClockFault`].
     fn handle_commands(
         &mut self,
         t: Timestamp,
@@ -1971,7 +1971,7 @@ impl Autopilot {
         }
     }
 
-    /// Arm reddi nedeni; `None` arm'a izin var demektir.
+    /// Reason arming was rejected; `None` means arming is allowed.
     fn arm_reject_reason(&self, t: Timestamp) -> Option<RejectReason> {
         if self.mode != FlightMode::Disarmed {
             Some(RejectReason::AlreadyInState)
@@ -2066,7 +2066,7 @@ const fn mode_switch_position(us: u16) -> usize {
     }
 }
 
-/// Operatörün RC ile sürdüğü mod mu (RC/kestirim kaybında failsafe'e düşer).
+/// Whether the mode is one the operator flies with RC (falls to failsafe on RC/estimate loss).
 fn is_operator_mode(m: FlightMode) -> bool {
     matches!(
         m,
@@ -2074,8 +2074,8 @@ fn is_operator_mode(m: FlightMode) -> bool {
     )
 }
 
-/// Aracı durduran komut mu. Bu komutların kabul yolu hiçbir koşulda
-/// kapanmaz; yetki ve onay kontrolleri yine `handle_command` içinde yapılır.
+/// Whether the command stops the vehicle. The acceptance path of these commands is never
+/// closed under any condition; authority and confirmation checks are still done inside `handle_command`.
 fn is_stop_command(c: Command) -> bool {
     matches!(
         c,

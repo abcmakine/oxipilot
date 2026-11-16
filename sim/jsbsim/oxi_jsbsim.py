@@ -1,22 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
-"""JSBSim ↔ Oxipilot köprüsü (oxi-simlink adaptörü).
+"""JSBSim <-> Oxipilot bridge (oxi-simlink adapter).
 
-JSBSim rijit cisim dinamiğini, WGS84 yer çekimini/geodeziyi, standart
-atmosferi ve yay-sönümleyici yer temasını sağlar. Bu adaptör:
+JSBSim provides rigid-body dynamics, WGS84 gravity/geodesy, the standard
+atmosphere and spring-damper ground contact. This adapter:
 
-  * her 1 ms'de JSBSim durumundan sensör ölçümleri üretir (gürültülü) ve
-    otopilota ``SensorFrame`` olarak gönderir,
-  * yanıt ``ActuatorFrame``'deki motor komutlarını motor modelinden geçirip
-    rotor itkilerini ve yaw momentini JSBSim'e dış kuvvet olarak yazar,
-  * yanıt gelmeden ilerlemez (lockstep).
+  * every 1 ms derives (noisy) sensor measurements from the JSBSim state and
+    sends them to the autopilot as a ``SensorFrame``,
+  * runs the motor commands in the reply ``ActuatorFrame`` through the motor model,
+    and writes the rotor thrusts and yaw moment into JSBSim as external forces,
+  * does not advance until the reply arrives (lockstep).
 
-Kullanım (önce otopilot)::
+Usage (autopilot first)::
 
     sim-runner --external 127.0.0.1:9002 --expect-hover
     python oxi_jsbsim.py --duration 40
 
-Çerçeveler: JSBSim gövde ekseni FRD, yerel çerçeve NED'dir; protokolle
-aynıdır, dönüşüm gerekmez. Protokol tanımı: ``sim/simlink/src/lib.rs``.
+Frames: the JSBSim body axes are FRD and the local frame is NED, the same as
+the protocol, so no conversion is needed. Protocol definition: ``sim/simlink/src/lib.rs``.
 """
 
 import argparse
@@ -30,7 +30,7 @@ import time
 
 import jsbsim
 
-# --- protokol (sim/simlink ile aynı) ---------------------------------------
+# --- protocol (same as sim/simlink) ---------------------------------------
 MAGIC = int.from_bytes(b"OXSL", "little")
 VERSION = 1
 KIND_SENSOR, KIND_ACTUATOR = 1, 2
@@ -40,7 +40,7 @@ ACTUATOR_FMT = "<IHHIQBBBx12f8f"
 assert struct.calcsize(SENSOR_FMT) == 148
 assert struct.calcsize(ACTUATOR_FMT) == 104
 
-# --- araç (core-vehicle QuadXParams::quad_x_2kg ile aynı) ------------------
+# --- vehicle (same as core-vehicle QuadXParams::quad_x_2kg) ------------------
 MAX_THRUST_N = 12.0
 MOTOR_TAU_S = 0.03
 YAW_MOMENT_PER_THRUST_M = 0.016
@@ -68,7 +68,7 @@ def quat_from_euler(phi, theta, psi):
 
 
 def rotate_inv(q, v):
-    """NED vektörünü gövde çerçevesine çevirir (q: gövdeden NED'e)."""
+    """Rotates a NED vector into the body frame (q: body to NED)."""
     w, x, y, z = q
     # R^T v
     r = (
@@ -93,14 +93,14 @@ def main():
     gauss = rng.gauss
 
     here = os.path.dirname(os.path.abspath(__file__))
-    # Kök klasör bu dizin; model yolları ona göre çözülür.
+    # The root folder is this directory; model paths are resolved against it.
     fdm = jsbsim.FGFDMExec(here)
     fdm.set_debug_level(0)
     fdm.set_aircraft_path("aircraft")
     fdm.set_engine_path("aircraft")
     fdm.set_systems_path("aircraft")
     if not fdm.load_model("oxiquad"):
-        sys.exit("oxiquad modeli yüklenemedi")
+        sys.exit("failed to load the oxiquad model")
     fdm["ic/lat-geod-deg"] = a.lat
     fdm["ic/long-gc-deg"] = a.lon
     fdm["ic/terrain-elevation-ft"] = 0.0
@@ -125,7 +125,7 @@ def main():
         mass_slug = fdm["inertia/mass-slugs"]
         q = quat_from_euler(fdm["attitude/phi-rad"], fdm["attitude/theta-rad"],
                             fdm["attitude/psi-rad"])
-        # Özgül kuvvet = yer çekimi dışındaki toplam kuvvet / kütle (gövde).
+        # Specific force = total non-gravity force / mass (body frame).
         f_b = [fdm["forces/fb%s-total-lbs" % c] / mass_slug * FT for c in "xyz"]
         gyro = [fdm["velocities/%s-rad_sec" % c] for c in "pqr"]
         v_ned = [fdm["velocities/v-north-fps"] * FT, fdm["velocities/v-east-fps"] * FT,
@@ -160,9 +160,9 @@ def main():
             *gyro_n, *acc_n, pressure, temp_c, lat_e7, lon_e7, alt_mm, *gvel,
             0.5, 0.8, 0.1, 14, *mag, *pos_ned, *v_ned, *q)
 
-        # Yanıt gelene kadar aynı çerçeve yeniden gönderilir. Süreye bağlıdır:
-        # otopilot geç başlayabilir (Windows yeni .exe'yi ilk açılışta tarar);
-        # o sırada gönderilen paket ConnectionResetError döndürür.
+        # The same frame is re-sent until a reply arrives. It is bounded by time:
+        # the autopilot may start late (Windows scans a new .exe on first launch);
+        # a packet sent in the meantime raises ConnectionResetError.
         reply = None
         deadline = time.monotonic() + (15.0 if k == 0 else 2.0)
         while time.monotonic() < deadline:
@@ -181,11 +181,11 @@ def main():
                 reply = u
                 break
         if reply is None:
-            sys.exit("otopilot yanıt vermiyor (t = %.3f s)" % (t_us * 1e-6))
+            sys.exit("autopilot is not responding (t = %.3f s)" % (t_us * 1e-6))
         armed = reply[5] != 0
         motors = reply[8:12] if armed else (0.0, 0.0, 0.0, 0.0)
 
-        # Motor modeli: birinci derece hız, itki ∝ hız².
+        # Motor model: first-order speed, thrust ∝ speed².
         yaw_nm = 0.0
         for i in range(4):
             c = min(max(motors[i], 0.0), 1.0)
@@ -194,14 +194,14 @@ def main():
             fdm["external_reactions/rotor%d/magnitude" % i] = thrust * N_TO_LBF
             yaw_nm += YAW_SIGN[i] * YAW_MOMENT_PER_THRUST_M * thrust
         couple = -yaw_nm / (2.0 * YAW_COUPLE_D_M)
-        fdm["external_reactions/yaw_sag/magnitude"] = couple * N_TO_LBF
-        fdm["external_reactions/yaw_sol/magnitude"] = couple * N_TO_LBF
+        fdm["external_reactions/yaw_right/magnitude"] = couple * N_TO_LBF
+        fdm["external_reactions/yaw_left/magnitude"] = couple * N_TO_LBF
         v_body = rotate_inv(q, v_ned)
         for c, v in zip("xyz", v_body):
             fdm["external_reactions/drag_%s/magnitude" % c] = -DRAG_NS_PER_M * v * N_TO_LBF
         fdm.run()
 
-    print("JSBSim: %.1f s simüle edildi" % a.duration)
+    print("JSBSim: simulated %.1f s" % a.duration)
 
 
 if __name__ == "__main__":

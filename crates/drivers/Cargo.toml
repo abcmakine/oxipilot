@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "oxi-drivers"
-description = "HAL trait'leri üzerinde jenerik sensör/aktüatör sürücüleri."
+description = "Sensor/actuator drivers, generic over the HAL traits."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true
@@ -22,17 +22,18 @@ toml.workspace = true
 
 [dev-dependencies]
 oxi-log.workspace = true
-# build/gen.rs üreticisi lib testlerine de dahil edilir (şema testleri).
+# The build/gen.rs generator is also included in the lib tests (schema tests).
 serde = { workspace = true, features = ["std"] }
 toml.workspace = true
 
 [features]
-# Hangi manifest tier'larının enum'a gireceği (ADR-0007). Toplanabilirdir:
-# tier1 tier0'ı içerir. F405 firmware'i `default-features = false` ile
-# yalnızca `tier0` açar.
+# Which manifest tiers go into the enum (ADR-0007). They are cumulative:
+# tier1 includes tier0. The F405 firmware enables only `tier0` with
+# `default-features = false`.
 default = ["tier1"]
 tier0 = []
 tier1 = ["tier0"]
-# Test sürücüleri (manifest'te `test_only = true`) ve bus işlem izi
-# altyapısı. Host testleri ve HIL içindir; firmware'e girmez.
+# Test drivers (`test_only = true` in the manifest) and the bus transaction
+# trace infrastructure. For host tests and HIL; it does not go into the
+# firmware.
 mock = []

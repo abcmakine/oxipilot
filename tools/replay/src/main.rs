@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Replay komut satırı aracı.
+//! Replay command-line tool.
 //!
 //! ```text
-//! replay DOSYA [--tol X]
+//! replay FILE [--tol X]
 //! ```
 //!
-//! Çıkış kodu: 0 birebir aynı, 1 fark var, 2 log okunamadı veya bozuk.
+//! Exit code: 0 identical, 1 mismatches, 2 log unreadable or corrupt.
 
 use std::process::ExitCode;
 
 use replay::{DEFAULT_TOL, replay};
 
-const KULLANIM: &str = "kullanım: replay DOSYA [--tol X]";
+const USAGE: &str = "usage: replay FILE [--tol X]";
 
 fn main() -> ExitCode {
     let mut path = None;
@@ -22,23 +22,23 @@ fn main() -> ExitCode {
             "--tol" => match args.next().map(|v| v.parse::<f32>()) {
                 Some(Ok(v)) if v >= 0.0 => tol = v,
                 _ => {
-                    eprintln!("--tol: negatif olmayan bir sayı bekleniyor\n{KULLANIM}");
+                    eprintln!("--tol: expected a non-negative number\n{USAGE}");
                     return ExitCode::from(2);
                 }
             },
             "-h" | "--help" => {
-                eprintln!("{KULLANIM}");
+                eprintln!("{USAGE}");
                 return ExitCode::from(2);
             }
             _ if path.is_none() => path = Some(a),
             _ => {
-                eprintln!("fazla argüman: {a}\n{KULLANIM}");
+                eprintln!("extra argument: {a}\n{USAGE}");
                 return ExitCode::from(2);
             }
         }
     }
     let Some(path) = path else {
-        eprintln!("{KULLANIM}");
+        eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
     let bytes = match std::fs::read(&path) {
@@ -51,23 +51,23 @@ fn main() -> ExitCode {
     let r = match replay(&bytes, tol) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("{path}: replay başlatılamadı: {e:?}");
+            eprintln!("{path}: could not start replay: {e:?}");
             return ExitCode::from(2);
         }
     };
 
     println!(
-        "başlık        : {} Hz, tohum {}, {:?}",
+        "header        : {} Hz, seed {}, {:?}",
         r.header.loop_rate_hz,
         r.header.rng_seed,
         r.header.vehicle.dof().domain
     );
-    println!("adım          : {}", r.steps);
-    println!("karşılaştırma : {} (tolerans {tol:e})", r.compared);
-    println!("fark          : {}", r.mismatch_count);
+    println!("steps         : {}", r.steps);
+    println!("compared      : {} (tolerance {tol:e})", r.compared);
+    println!("mismatches    : {}", r.mismatch_count);
     for m in &r.mismatches {
         println!(
-            "  adım {} (t = {} µs) {}: {}",
+            "  step {} (t = {} µs) {}: {}",
             m.step,
             m.t.as_micros(),
             m.field,
@@ -75,22 +75,22 @@ fn main() -> ExitCode {
         );
     }
     if r.mismatch_count > r.mismatches.len() as u64 {
-        println!("  ... (ilk {} gösterildi)", r.mismatches.len());
+        println!("  ... (first {} shown)", r.mismatches.len());
     }
-    let bozuk = r.skipped_bytes > 0 || r.decode_errors > 0 || r.orphan_outputs > 0;
-    if bozuk || r.unknown_frames > 0 {
+    let damaged = r.skipped_bytes > 0 || r.decode_errors > 0 || r.orphan_outputs > 0;
+    if damaged || r.unknown_frames > 0 {
         println!(
-            "log           : atlanan {} B, çözülemeyen {}, eşsiz çıktı {}, bilinmeyen tür {}",
+            "log           : skipped {} B, undecodable {}, orphan outputs {}, unknown kinds {}",
             r.skipped_bytes, r.decode_errors, r.orphan_outputs, r.unknown_frames
         );
     }
 
-    if bozuk {
+    if damaged {
         ExitCode::from(2)
     } else if r.mismatch_count > 0 {
         ExitCode::from(1)
     } else {
-        println!("sonuç         : birebir aynı");
+        println!("result        : identical");
         ExitCode::SUCCESS
     }
 }

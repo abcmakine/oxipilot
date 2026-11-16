@@ -1,80 +1,80 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Girdi-tam logu çekirdekte yeniden koşturur (ADR-0006).
+//! Re-runs an input-complete log in the core (ADR-0006).
 //!
-//! Başlıktan `Autopilot` aynı yapılandırmayla kurulur, her adım kaydı
-//! `step()`'e verilir ve üretilen `Outputs`, logdaki `Outputs` kaydıyla
-//! karşılaştırılır. Fark varsa ya çekirdek değişmiştir (regresyon) ya da
-//! davranış deterministik değildir; ikisi de raporlanması gereken durumdur.
+//! The `Autopilot` is built from the header with the same configuration, each step record is
+//! given to `step()` and the produced `Outputs` is compared with the `Outputs` record
+//! in the log. If there is a difference, either the core has changed (a regression) or
+//! the behaviour is not deterministic; both are cases that must be reported.
 //!
-//! # Karşılaştırma
+//! # Comparison
 //!
-//! ADR-0006 gereği karşılaştırma **tolerans bantlıdır**: `f32` alanlar mutlak
-//! toleransla, diğer her şey (mod, olaylar, bayraklar, tamsayılar) birebir
-//! karşılaştırılır. İki tarafın da `NaN` olması eşitliktir.
+//! Per ADR-0006 the comparison is **tolerance-banded**: `f32` fields are compared with an absolute
+//! tolerance, everything else (mode, events, flags, integers) exactly.
+//! `NaN` on both sides counts as equal.
 //!
-//! `step_duration` karşılaştırılmaz: onu çekirdek değil platform doldurur ve
-//! ölçüm doğası gereği deterministik değildir.
+//! `step_duration` is not compared: the platform fills it, not the core, and
+//! a measurement is non-deterministic by nature.
 
 use core_autopilot::{Autopilot, Config};
 use core_types::{Outputs, Timestamp, Vec3};
 use oxi_log::{DecodeError, Frames, LogHeader, LoggedStep, kind};
 
-/// Ayrıntısı rapora yazılan en fazla fark sayısı (toplam ayrıca sayılır).
+/// The largest number of mismatches written in detail to the report (the total is counted separately).
 pub const MAX_REPORTED: usize = 20;
 
-/// Varsayılan mutlak tolerans.
+/// Default absolute tolerance.
 pub const DEFAULT_TOL: f32 = 1e-5;
 
-/// Replay başlatılamadı.
+/// The replay could not be started.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ReplayError {
-    /// İlk geçerli kayıt başlık değil.
+    /// The first valid record is not a header.
     NoHeader,
-    /// Başlık çözülemedi (farklı şema sürümü dahil).
+    /// The header could not be decoded (including a different schema version).
     BadHeader(DecodeError),
     /// The log was written with `LOG_MODE` 1 (normal): inputs are thinned,
     /// the core cannot be run again from it. Set `LOG_MODE` 2 for replay.
     NotReplayable,
 }
 
-/// Bir fark.
+/// A mismatch.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Mismatch {
-    /// Kaçıncı adım (0 tabanlı).
+    /// Which step (0-based).
     pub step: u64,
-    /// Adımın zamanı.
+    /// Time of the step.
     pub t: Timestamp,
-    /// Farklı çıkan alan.
+    /// The field that differs.
     pub field: &'static str,
-    /// Log / yeniden koşu değerleri.
+    /// Log / re-run values.
     pub detail: String,
 }
 
-/// Replay sonucu.
+/// Replay result.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Report {
-    /// Logun başlığı.
+    /// The log's header.
     pub header: LogHeader,
-    /// Yeniden koşturulan adım sayısı.
+    /// Number of steps re-run.
     pub steps: u64,
-    /// Karşılaştırılan `Outputs` kaydı sayısı.
+    /// Number of `Outputs` records compared.
     pub compared: u64,
-    /// Toplam fark sayısı.
+    /// Total number of mismatches.
     pub mismatch_count: u64,
-    /// İlk [`MAX_REPORTED`] farkın ayrıntısı.
+    /// Details of the first [`MAX_REPORTED`] mismatches.
     pub mismatches: Vec<Mismatch>,
-    /// Bozuk veya yarım olduğu için atlanan bayt.
+    /// Bytes skipped because they were corrupt or partial.
     pub skipped_bytes: usize,
-    /// CRC'si geçerli ama yükü çözülemeyen kayıt.
+    /// Records with a valid CRC whose payload could not be decoded.
     pub decode_errors: u64,
-    /// Önünde adım kaydı olmayan `Outputs` kaydı.
+    /// `Outputs` records with no step record before them.
     pub orphan_outputs: u64,
-    /// Bu sürümün tanımadığı kayıt türü (ileri uyumluluk; atlanır).
+    /// Record kinds this version does not recognise (forward compatibility; skipped).
     pub unknown_frames: u64,
 }
 
 impl Report {
-    /// Log sağlam ve yeniden koşu birebir (tolerans içinde) aynı mı.
+    /// Whether the log is intact and the re-run is identical (within tolerance).
     #[must_use]
     pub const fn is_clean(&self) -> bool {
         self.mismatch_count == 0
@@ -84,11 +84,11 @@ impl Report {
     }
 }
 
-/// Logu yeniden koşturur.
+/// Re-runs the log.
 ///
 /// # Errors
 ///
-/// Log geçerli bir başlıkla başlamıyorsa.
+/// If the log does not start with a valid header.
 pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
     let mut frames = Frames::new(log);
     let first = frames.next().ok_or(ReplayError::NoHeader)?;
@@ -126,8 +126,8 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
         orphan_outputs: 0,
         unknown_frames: 0,
     };
-    // Son yeniden koşulan adım: (indeks, zaman, çıktı). Bir `Outputs` kaydı
-    // yalnızca hemen önündeki adımla eşleşir.
+    // The last re-run step: (index, time, output). An `Outputs` record
+    // only matches the step immediately before it.
     let mut last: Option<(u64, Timestamp, Outputs)> = None;
 
     for f in frames.by_ref() {
@@ -139,8 +139,8 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
                     rep.steps += 1;
                 }
                 Err(_) => {
-                    // Atlanan bir adım sonraki her şeyi kaydırabilir; sayılır
-                    // ve eşleştirme sıfırlanır.
+                    // A skipped step can shift everything after it; it is counted
+                    // and the matching is reset.
                     rep.decode_errors += 1;
                     last = None;
                 }
@@ -176,8 +176,8 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
                     }
                 }
             },
-            // Logun ortasında ikinci bir başlık veya yeni bir kayıt türü:
-            // bu sürüm yorumlamaz, atlar.
+            // A second header or a new record kind in the middle of the log:
+            // this version does not interpret it, it skips it.
             _ => rep.unknown_frames += 1,
         }
     }
@@ -197,7 +197,7 @@ fn vclose(a: Vec3, b: Vec3, tol: f32) -> bool {
     close(a.x, b.x, tol) && close(a.y, b.y, tol) && close(a.z, b.z, tol)
 }
 
-/// `logged` (logdaki) ile `actual` (yeniden koşu) arasındaki farklar.
+/// The differences between `logged` (from the log) and `actual` (the re-run).
 #[must_use]
 pub fn compare(logged: &Outputs, actual: &Outputs, tol: f32) -> Vec<(&'static str, String)> {
     let mut d = Vec::new();

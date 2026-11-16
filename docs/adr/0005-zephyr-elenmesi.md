@@ -1,30 +1,33 @@
-# ADR-0005: Zephyr kullanılmaz (bare-metal + ince platform katmanı)
+# ADR-0005: Zephyr is not used (bare metal + thin platform layer)
 
-**Durum:** Kabul edildi
-**Tarih:** 2026-09-10
+**Status:** Accepted
+**Date:** 2026-09-10
 
-## Bağlam
-Zephyr geniş bir hazır sürücü ve kart havuzu sunar. Erken bir taslakta eleme
-gerekçesi olarak "HAL soyutlamasını sahiplenmemek çift lisansı zorlaştırır"
-yazılmıştı. **Bu gerekçe yanlıştı ve geri alındı:** Zephyr Apache-2.0'dır,
-üzerine yazılan kodun telifi tamamen projede kalır ve GPLv3 + ticari çift
-lisansı hiçbir şekilde engellemez.
+## Context
+Zephyr offers a wide pool of ready-made drivers and boards. An early draft
+gave "not owning the HAL abstraction makes dual licensing harder" as the
+reason for rejecting it. **That reason was wrong and has been withdrawn:**
+Zephyr is Apache-2.0, the copyright of the code written on top of it stays
+entirely with the project, and it does not block GPLv3 + commercial dual
+licensing in any way.
 
-## Karar
-Zephyr kullanılmaz. Gerçek gerekçe dil seçiminin (ADR-0001) sonucudur:
+## Decision
+Zephyr is not used. The real reason follows from the language choice
+(ADR-0001):
 
-- Zephyr'de Rust desteği 4.1.0 (Mart 2025) ile geldi, hâlâ opsiyonel bir modül
-  ve yalnızca sınırlı sayıda hedefi destekliyor.
-- Destek uygulama seviyesindedir: çekirdek, sürücüler ve devicetree katmanı C
-  kalır, Rust üstte uygulama yazar.
-- Yani Rust seçildiğinde Zephyr'in asıl cazibesi (hazır sürücü havuzu) FFI
-  arkasına düşer.
-- Sertifikasyonda karışık dil problemi doğar: Ferrocene Rust tarafını çözer,
-  Zephyr'in C çekirdeği için ayrı kanıt gerekir.
+- Rust support in Zephyr arrived with 4.1.0 (March 2025), is still an
+  optional module, and supports only a limited number of targets.
+- The support is at the application level: the kernel, the drivers and the
+  devicetree layer stay C, and Rust writes the application on top.
+- So once Rust is chosen, Zephyr's main attraction (the ready-made driver
+  pool) ends up behind FFI.
+- Certification gets a mixed-language problem: Ferrocene solves the Rust
+  side, but Zephyr's C kernel needs separate evidence.
 
-Karışık yol her iki tarafın maliyetini alıp faydaların yarısını verir.
+The mixed path takes on the costs of both sides and gives half the benefits.
 
-## Sonuçlar
-- Sürücüler kendimiz yazılır; bu maliyet kabul edilmiştir.
-- Çekirdek RTOS-bağımsız kaldığı için (ADR-0003) bu karar geri alınabilir:
-  gerekirse Zephyr veya RTIC platform katmanı yazılır, çekirdeğe dokunulmaz.
+## Consequences
+- We write the drivers ourselves; this cost is accepted.
+- Because the core stays RTOS-independent (ADR-0003), this decision can be
+  reversed: if needed, a Zephyr or RTIC platform layer is written and the
+  core is not touched.

@@ -1,64 +1,64 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Aktüatör komutları ve doyum bayrakları.
+//! Actuator commands and saturation flags.
 
 use crate::limits::{MAX_MOTORS, MAX_SERVOS};
 
-/// Doyum bilgisi.
+/// Saturation information.
 ///
-/// Tahsis (allocation) katmanı istenen kuvveti üretemediğinde bunu **sessizce
-/// kırpmaz**, hangi eksende ne kadar yetersiz kaldığını bildirir. INDI
-/// kontrolcüsü bu bilgiyi integrator windup'ını önlemek için kullanır; doyum
-/// bilgisi kaybolursa araç doyumdan çıktığında sert bir sıçrama yapar.
+/// When the allocation layer cannot produce the requested force, it does **not silently
+/// clip** it; it reports on which axis and by how much it fell short. The INDI
+/// controller uses this information to prevent integrator windup; if the saturation
+/// information is lost, the vehicle makes a hard jump when it leaves saturation.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SaturationFlags {
-    /// Yuvarlanma momenti doyumda.
+    /// Roll moment saturated.
     pub roll: bool,
-    /// Yükseliş momenti doyumda.
+    /// Pitch moment saturated.
     pub pitch: bool,
-    /// Sapma momenti doyumda.
+    /// Yaw moment saturated.
     pub yaw: bool,
-    /// İtki (dikey kuvvet) üst sınırda.
+    /// Thrust (vertical force) at the upper limit.
     pub thrust_upper: bool,
-    /// İtki alt sınırda.
+    /// Thrust at the lower limit.
     pub thrust_lower: bool,
 }
 
 impl SaturationFlags {
-    /// Herhangi bir eksende doyum var mı.
+    /// Whether there is saturation on any axis.
     #[must_use]
     pub fn any(self) -> bool {
         self.roll || self.pitch || self.yaw || self.thrust_upper || self.thrust_lower
     }
 
-    /// Moment eksenlerinden birinde doyum var mı.
+    /// Whether there is saturation on any of the moment axes.
     ///
-    /// Moment doyumu yönelim kontrolünü doğrudan etkiler; itki doyumu ise
-    /// yalnızca yükseklik kontrolünü etkiler. İkisi ayrı ele alınır çünkü
-    /// öncelik sırası farklıdır: moment daima itkiden önce gelir.
+    /// Moment saturation directly affects attitude control; thrust saturation affects
+    /// only altitude control. The two are handled separately because the
+    /// priority order differs: moment always comes before thrust.
     #[must_use]
     pub fn any_torque(self) -> bool {
         self.roll || self.pitch || self.yaw
     }
 }
 
-/// Aktüatörlere yazılacak komut kümesi.
+/// Command set to be written to the actuators.
 ///
-/// Motor kanalları `[0, 1]`, servo kanalları `[-1, 1]` aralığındadır. Protokole
-/// çevirme (DShot, PWM, OneShot) sürücü katmanının işidir: çekirdek fiziksel
-/// protokolü bilmez.
+/// Motor channels are in `[0, 1]`, servo channels in `[-1, 1]`. Translation to a protocol
+/// (DShot, PWM, OneShot) is the driver layer's job: the core does not know the physical
+/// protocol.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ActuatorSet {
-    /// Motor komutları, `[0, 1]`.
+    /// Motor commands, `[0, 1]`.
     pub motors: [f32; MAX_MOTORS],
-    /// Servo komutları, `[-1, 1]`.
+    /// Servo commands, `[-1, 1]`.
     pub servos: [f32; MAX_SERVOS],
-    /// Gerçekten kullanılan motor sayısı.
+    /// Number of motors actually used.
     pub motor_count: u8,
-    /// Gerçekten kullanılan servo sayısı.
+    /// Number of servos actually used.
     pub servo_count: u8,
-    /// Tahsis sırasında oluşan doyum.
+    /// Saturation that occurred during allocation.
     pub saturation: SaturationFlags,
 }
 
@@ -69,12 +69,12 @@ impl Default for ActuatorSet {
 }
 
 impl ActuatorSet {
-    /// Tüm motorlar durur, servolar nötr.
+    /// All motors stop, servos neutral.
     ///
-    /// Bu, disarm ve failsafe için **hava aracı** varsayılanıdır. Sabit kanat ve
-    /// kara/deniz araçlarında güvenli durum farklıdır (örn. rover için fren,
-    /// sabit kanat için belirli bir kumanda yüzeyi konumu); onu araç eklentisi
-    /// `safe_state()` ile tanımlar.
+    /// This is the **aircraft** default for disarm and failsafe. For fixed-wing and
+    /// ground/sea vehicles the safe state is different (e.g. a brake for a rover,
+    /// a specific control-surface position for a fixed-wing); the vehicle plugin
+    /// defines it with `safe_state()`.
     #[must_use]
     pub const fn disarmed() -> Self {
         Self {
@@ -92,19 +92,19 @@ impl ActuatorSet {
         }
     }
 
-    /// Bir motor komutunu güvenli şekilde yazar (sınır dışı indeks yok sayılır).
+    /// Writes one motor command safely (an out-of-bounds index is ignored).
     pub fn set_motor(&mut self, idx: usize, value: f32) {
         if idx < MAX_MOTORS {
             self.motors[idx] = clamp(value, 0.0, 1.0);
             if idx >= self.motor_count as usize {
-                // MAX_MOTORS < 255 olduğu için doyum pratikte imkânsız; yine de
-                // panik yolu bırakılmaz.
+                // Since MAX_MOTORS < 255 saturation is practically impossible; still,
+                // no panic path is left.
                 self.motor_count = u8::try_from(idx + 1).unwrap_or(u8::MAX);
             }
         }
     }
 
-    /// Bir servo komutunu güvenli şekilde yazar.
+    /// Writes one servo command safely.
     pub fn set_servo(&mut self, idx: usize, value: f32) {
         if idx < MAX_SERVOS {
             self.servos[idx] = clamp(value, -1.0, 1.0);
@@ -114,12 +114,12 @@ impl ActuatorSet {
         }
     }
 
-    /// Tüm değerleri geçerli aralığa kırpar ve `NaN` değerleri güvenli tarafa
-    /// çeker.
+    /// Clips all values to the valid range and pulls `NaN` values to the safe
+    /// side.
     ///
-    /// `step()` çıkışında koşulsuz uygulanır: bir `NaN` motor komutunun ESC'ye
-    /// ulaşması, ESC'nin nasıl davranacağının tanımsız olduğu bir durumdur ve
-    /// asla olmamalıdır.
+    /// Applied unconditionally on the `step()` output: a `NaN` motor command reaching
+    /// the ESC is a situation in which the ESC's behaviour is undefined, and
+    /// it must never happen.
     pub fn sanitize(&mut self) {
         for m in &mut self.motors {
             *m = if m.is_nan() { 0.0 } else { clamp(*m, 0.0, 1.0) };
@@ -133,14 +133,14 @@ impl ActuatorSet {
         }
     }
 
-    /// Kullanılan motor komutları dilimi.
+    /// Slice of the motor commands in use.
     #[must_use]
     pub fn active_motors(&self) -> &[f32] {
         let n = (self.motor_count as usize).min(MAX_MOTORS);
         &self.motors[..n]
     }
 
-    /// Kullanılan servo komutları dilimi.
+    /// Slice of the servo commands in use.
     #[must_use]
     pub fn active_servos(&self) -> &[f32] {
         let n = (self.servo_count as usize).min(MAX_SERVOS);
@@ -148,8 +148,8 @@ impl ActuatorSet {
     }
 }
 
-/// Kırpma yardımcısı. `f32::clamp` panik davranışı `NaN` içeren girdilerde
-/// tanımsız olduğu için elle yazılır.
+/// Clipping helper. Written by hand because the panic behaviour of `f32::clamp` is
+/// undefined for inputs containing `NaN`.
 fn clamp(v: f32, lo: f32, hi: f32) -> f32 {
     if v < lo {
         lo
@@ -165,7 +165,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn disarm_her_seyi_sifirlar() {
+    fn disarm_zeroes_everything() {
         let a = ActuatorSet::disarmed();
         assert!(a.motors.iter().all(|m| *m == 0.0));
         assert!(a.servos.iter().all(|s| *s == 0.0));
@@ -174,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn motor_araligi_kirpilir() {
+    fn motor_range_is_clipped() {
         let mut a = ActuatorSet::disarmed();
         a.set_motor(0, 1.7);
         a.set_motor(1, -0.4);
@@ -184,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn servo_negatif_olabilir() {
+    fn servo_can_be_negative() {
         let mut a = ActuatorSet::disarmed();
         a.set_servo(0, -2.0);
         assert_eq!(a.servos[0], -1.0);
@@ -194,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    fn sinir_disi_indeks_panik_etmez() {
+    fn out_of_bounds_index_does_not_panic() {
         let mut a = ActuatorSet::disarmed();
         a.set_motor(MAX_MOTORS + 3, 0.5);
         a.set_servo(MAX_SERVOS + 1, 0.5);
@@ -203,7 +203,7 @@ mod tests {
     }
 
     #[test]
-    fn nan_esc_ye_ulasmaz() {
+    fn nan_does_not_reach_the_esc() {
         let mut a = ActuatorSet::disarmed();
         a.motors[0] = f32::NAN;
         a.servos[0] = f32::NAN;
@@ -215,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn moment_doyumu_itkiden_ayri() {
+    fn moment_saturation_is_separate_from_thrust() {
         let s = SaturationFlags {
             thrust_upper: true,
             ..SaturationFlags::default()
@@ -225,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn aktif_dilimler() {
+    fn active_slices() {
         let mut a = ActuatorSet::disarmed();
         a.set_motor(3, 0.5);
         assert_eq!(a.active_motors().len(), 4);

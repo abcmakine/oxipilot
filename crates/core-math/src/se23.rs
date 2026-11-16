@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! SE₂(3): yönelim, hız ve konumu tek bir matris Lie grubunda taşır.
+//! SE₂(3): carries attitude, velocity and position in a single matrix Lie group.
 //!
-//! Grup elemanı 5×5 matristir:
+//! The group element is a 5×5 matrix:
 //!
 //! ```text
 //!     ⎡ R  v  p ⎤
@@ -9,7 +9,7 @@
 //!     ⎣ 0  0  1 ⎦
 //! ```
 //!
-//! Matris hiçbir zaman açıkça kurulmaz; işlemler bloklar üzerinden yazılır:
+//! The matrix is never built explicitly; operations are written on blocks:
 //!
 //! ```text
 //! X₁·X₂  = (R₁R₂,  R₁v₂ + v₁,  R₁p₂ + p₁)
@@ -22,24 +22,24 @@
 //!          ⎣ p^R  0  R ⎦
 //! ```
 //!
-//! Teğet vektör sırası `(φ, ν, ρ)` = (dönme, hız, konum) — kestirimcinin
-//! hata durumu sırasıyla aynıdır.
+//! The tangent vector order `(φ, ν, ρ)` = (rotation, velocity, position) is the same as the
+//! order of the estimator's error state.
 
 use crate::mat::{Mat, Mat3};
 use crate::so3;
 use core_types::Vec3;
 
-/// SE₂(3) teğet uzayı vektörü `(φ, ν, ρ)`.
+/// SE₂(3) tangent space vector `(φ, ν, ρ)`.
 pub type Tangent = [f32; 9];
 
-/// SE₂(3) grup elemanı.
+/// SE₂(3) group element.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Se23 {
-    /// Dönme (gövdeden dünyaya).
+    /// Rotation (body to world).
     pub rot: Mat3,
-    /// Hız, dünya çerçevesi.
+    /// Velocity, world frame.
     pub vel: Vec3,
-    /// Konum, dünya çerçevesi.
+    /// Position, world frame.
     pub pos: Vec3,
 }
 
@@ -49,7 +49,7 @@ impl Default for Se23 {
     }
 }
 
-/// Teğet vektörünü üç `Vec3`'e böler.
+/// Splits the tangent vector into three `Vec3`s.
 #[must_use]
 pub fn split(xi: &Tangent) -> (Vec3, Vec3, Vec3) {
     (
@@ -59,21 +59,21 @@ pub fn split(xi: &Tangent) -> (Vec3, Vec3, Vec3) {
     )
 }
 
-/// Üç `Vec3`'ten teğet vektörü kurar.
+/// Builds the tangent vector from three `Vec3`s.
 #[must_use]
 pub fn join(phi: Vec3, nu: Vec3, rho: Vec3) -> Tangent {
     [phi.x, phi.y, phi.z, nu.x, nu.y, nu.z, rho.x, rho.y, rho.z]
 }
 
 impl Se23 {
-    /// Birim eleman.
+    /// Identity element.
     pub const IDENTITY: Self = Self {
         rot: Mat3::IDENTITY,
         vel: Vec3::ZERO,
         pos: Vec3::ZERO,
     };
 
-    /// Grup çarpımı `self · o`.
+    /// Group product `self · o`.
     #[must_use]
     pub fn compose(&self, o: &Self) -> Self {
         Self {
@@ -83,7 +83,7 @@ impl Se23 {
         }
     }
 
-    /// Ters eleman.
+    /// Inverse element.
     #[must_use]
     pub fn inverse(&self) -> Self {
         let rt = self.rot.transpose();
@@ -94,7 +94,7 @@ impl Se23 {
         }
     }
 
-    /// Üstel eşleme.
+    /// Exponential map.
     #[must_use]
     pub fn exp(xi: &Tangent) -> Self {
         let (phi, nu, rho) = split(xi);
@@ -106,7 +106,7 @@ impl Se23 {
         }
     }
 
-    /// Logaritma eşlemesi.
+    /// Logarithm map.
     #[must_use]
     pub fn log(&self) -> Tangent {
         let phi = so3::log(&self.rot);
@@ -114,7 +114,7 @@ impl Se23 {
         join(phi, ji.mul_v3(self.vel), ji.mul_v3(self.pos))
     }
 
-    /// Eşlenik (adjoint) temsil, 9×9.
+    /// Adjoint representation, 9×9.
     #[must_use]
     pub fn adjoint(&self) -> Mat<9, 9> {
         let r = self.rot;
@@ -127,7 +127,7 @@ impl Se23 {
         a
     }
 
-    /// Tüm elemanlar sonlu mu.
+    /// Whether all elements are finite.
     #[must_use]
     pub fn is_finite(&self) -> bool {
         self.rot.is_finite() && self.vel.is_finite() && self.pos.is_finite()

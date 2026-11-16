@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "platform-host"
-description = "Host platform katmanı: SITL koşumu için Autopilot sarmalayıcısı."
+description = "Host platform layer: an Autopilot wrapper for the SITL harness."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true

@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! SO(3)/SE_2(3) Lie grubu işlemleri, kuaterniyon, sabit boyutlu matris yardımcıları.
+//! SO(3)/SE_2(3) Lie group operations, quaternion, fixed-size matrix helpers.
 //!
-//! `core-types` yalnızca veri tiplerini taşır; aşkın fonksiyon gerektiren her
-//! şey (`sqrt`, `sin`, `atan2`) buradadır ve `libm` ile `no_std`'de çalışır.
+//! `core-types` carries only data types; everything that needs a transcendental
+//! function (`sqrt`, `sin`, `atan2`) is here and works in `no_std` with `libm`.
 //!
-//! - [`ext`]: `Vec3`/`Quat` için norm, normalizasyon, kuaterniyon çarpımı,
-//!   döndürme, Euler dönüşümleri (uzantı trait'leri).
-//! - [`mat`]: sabit boyutlu, yığında yaşayan matris tipi `Mat<R, C>`.
-//! - [`so3`]: SO(3) üstel/logaritma eşlemeleri ve sol Jacobian.
-//! - [`se23`]: SE₂(3) (yönelim + hız + konum) grup işlemleri.
+//! - [`ext`]: norm, normalization, quaternion product, rotation, Euler
+//!   conversions for `Vec3`/`Quat` (extension traits).
+//! - [`mat`]: fixed-size matrix type `Mat<R, C>` that lives on the stack.
+//! - [`so3`]: SO(3) exponential/logarithm maps and the left Jacobian.
+//! - [`se23`]: SE₂(3) (attitude + velocity + position) group operations.
 //!
-//! Kurallar çekirdekle aynıdır: yalnızca `f32`, tahsis yok, panik yok. Sıfır
-//! uzunluklu vektörün normalizasyonu gibi tanımsız durumlar nötr değer döner.
+//! The rules are the same as for the core: `f32` only, no allocation, no panic. Undefined cases such as
+//! normalizing a zero-length vector return a neutral value.
 #![no_std]
 #![forbid(clippy::mem_forget)]
 #![forbid(unsafe_code)]

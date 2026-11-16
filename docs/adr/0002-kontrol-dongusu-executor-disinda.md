@@ -1,31 +1,33 @@
-# ADR-0002: Kontrol döngüsü async executor'ın dışındadır
+# ADR-0002: The control loop lives outside the async executor
 
-**Durum:** Kabul edildi (bağlayıcı kural)
-**Tarih:** 2026-09-10
+**Status:** Accepted (binding rule)
+**Date:** 2026-09-10
 
-## Bağlam
-Embassy geliştirme hızı ve statik task tahsisi için seçildi (ADR-0003).
-Ancak async görev zamanlaması derleyicinin ürettiği state machine'e gömülü
-olduğu için WCET (en kötü durum yürütme süresi) analizi zordur. Uçuş kontrol
-döngüsünde jitter ve WCET ölçülebilir olmak zorundadır.
+## Context
+Embassy was chosen for development speed and static task allocation
+(ADR-0003). However, async task scheduling is embedded in the state machine
+the compiler generates, so WCET (worst-case execution time) analysis is hard.
+In the flight control loop, jitter and WCET must be measurable.
 
-## Karar
-İki ayrı yol tanımlanır ve karıştırılmaz:
+## Decision
+Two separate paths are defined, and they are not mixed:
 
-- **Deterministik yol:** Timer kesmesi doğrudan şu zinciri çağırır:
+- **Deterministic path:** a timer interrupt calls this chain directly:
 
       estimator.update() -> controller.step() -> allocator.write()
 
-  Bu zincir async değildir, await içermez, heap'e dokunmaz. Sabit periyot,
-  ölçülebilir WCET.
+  This chain is not async, contains no await, and does not touch the heap.
+  Fixed period, measurable WCET.
 
-- **Async yol:** Yalnızca telemetri, uçuş logu yazma, GNSS ayrıştırma,
-  konfigürasyon, USB ve İHATTYS iletişimi.
+- **Async path:** telemetry, flight log writing, GNSS parsing, configuration,
+  USB and İHATTYS communication only.
 
-## Sonuçlar
-- Kontrol yolunun WCET'i ölçülebilir kalır; SIH zamanlama testi anlamlı olur.
-- **Bu sınır sonradan çizilemez.** Bir kez "şu kontrol adımını async yapayım"
-  denirse deterministik yol geri dönülemez şekilde kirlenir. Bu nedenle kural
-  bağlayıcıdır, öneri değildir.
-- Yedek plan: Faz 1 sonunda WCET ölçümleri tatmin edici değilse RTIC'e geçiş
-  açık tutulur; RTIC bu ayrımı dil seviyesinde zorlar.
+## Consequences
+- The WCET of the control path stays measurable; the SIH timing test becomes
+  meaningful.
+- **This boundary cannot be drawn later.** Once someone says "let me make
+  this control step async", the deterministic path is polluted irreversibly.
+  For this reason the rule is binding, not a recommendation.
+- Fallback plan: if WCET measurements are not satisfactory at the end of
+  Phase 1, switching to RTIC stays open. RTIC enforces this separation at the
+  language level.

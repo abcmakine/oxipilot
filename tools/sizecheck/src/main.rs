@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Flash/RAM boyut bütçesi kapısı ve no-alloc doğrulaması.
+//! Flash/RAM size-budget gate and no-alloc verification.
 
 fn main() {
-    eprintln!("sizecheck: henüz uygulanmadı");
+    eprintln!("sizecheck: not implemented yet");
 }

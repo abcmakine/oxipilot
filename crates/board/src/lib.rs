@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Kart tanım formatı (unified target, ADR-0008) ayrıştırıcı ve doğrulayıcı.
+//! Board definition format (unified target, ADR-0008) parser and validator.
 //!
-//! İki katman:
+//! Two layers:
 //!
-//! - **`no_std` değer tipleri** (her zaman): [`Pin`], [`Rotation`],
-//!   [`MotorProtocol`], [`DmaSlot`]. Tahsis yok, `Copy`; firmware açılışta
-//!   doğrulamada (seviye 3) aynı tipleri kullanacak.
-//! - **`std` özelliği**: TOML şeması ([`board::BoardDef`], [`mcu::McuDef`]) ve
-//!   lint ([`lint::lint`]). Şema `String`/`BTreeMap` taşır, çünkü kart dosyası
-//!   insan yazımıdır ve hata mesajı adları geri göstermelidir. Bu katman
-//!   firmware'e girmez: MCU'da TOML ayrıştırmak tahsis gerektirir (kural 4).
-//!   Firmware'e giden biçim (derlenmiş, sabit boyutlu tablo) Faz 1 işidir.
+//! - **`no_std` value types** (always): [`Pin`], [`Rotation`],
+//!   [`MotorProtocol`], [`DmaSlot`]. No allocation, `Copy`; the firmware will
+//!   use the same types for validation at boot (level 3).
+//! - **`std` feature**: the TOML schema ([`board::BoardDef`], [`mcu::McuDef`])
+//!   and lint ([`lint::lint`]). The schema carries `String`/`BTreeMap`, because
+//!   a board file is written by a human and the error message must show the
+//!   names back. This layer does not go into the firmware: parsing TOML on the
+//!   MCU needs allocation (rule 4). The form that goes to the firmware (a
+//!   compiled, fixed-size table) is Phase 1 work.
 #![no_std]
 #![forbid(clippy::mem_forget)]
 
@@ -31,7 +32,7 @@ pub mod ports;
 
 use core::fmt;
 
-/// MCU pini: port harfi (`A`..=`K`) ve numara (0..=15).
+/// MCU pin: port letter (`A`..=`K`) and number (0..=15).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Pin {
     port: u8,
@@ -39,7 +40,7 @@ pub struct Pin {
 }
 
 impl Pin {
-    /// `"PA5"` biçimini çözer. Geçersiz ad `None` döner (panik yok).
+    /// Parses the `"PA5"` form. An invalid name returns `None` (no panic).
     pub fn parse(s: &str) -> Option<Pin> {
         let b = s.as_bytes();
         if b.len() < 3 || b.len() > 4 || b[0] != b'P' || !(b'A'..=b'K').contains(&b[1]) {
@@ -52,19 +53,19 @@ impl Pin {
             }
             num = num * 10 + (d - b'0');
         }
-        // "PA05" gibi baştaki sıfırlar reddedilir: tek yazım tek pin.
+        // Leading zeros such as "PA05" are rejected: one spelling per pin.
         if b.len() == 4 && b[2] == b'0' || num > 15 {
             return None;
         }
         Some(Pin { port: b[1], num })
     }
 
-    /// Port harfi (`b'A'`..).
+    /// Port letter (`b'A'`..).
     pub fn port(self) -> u8 {
         self.port
     }
 
-    /// Port içindeki pin numarası.
+    /// Pin number within the port.
     pub fn num(self) -> u8 {
         self.num
     }
@@ -100,7 +101,7 @@ pub enum Rotation {
     Cw270Flip,
 }
 
-/// Motor/servo çıkış protokolü.
+/// Motor/servo output protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
     feature = "std",
@@ -117,16 +118,16 @@ pub enum MotorProtocol {
 }
 
 impl MotorProtocol {
-    /// Protokol timer kanalı başına bir DMA akışı ister mi (DShot dalga
-    /// biçimi DMA ile timer'ın karşılaştırma yazmacına yazılır).
+    /// Whether the protocol needs one DMA stream per timer channel (the DShot
+    /// waveform is written to the timer's compare register by DMA).
     pub fn needs_dma(self) -> bool {
         matches!(self, Self::Dshot150 | Self::Dshot300 | Self::Dshot600)
     }
 }
 
-/// Bir DMA isteğinin bağlanabileceği yer: denetleyici, akış, kanal.
+/// A place a DMA request can be bound to: controller, stream, channel.
 ///
-/// Çakışma birimi akıştır: aynı `(dma, stream)` iki isteğe verilemez.
+/// The unit of conflict is the stream: the same `(dma, stream)` cannot be given to two requests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(
     feature = "std",
@@ -134,11 +135,11 @@ impl MotorProtocol {
     serde(deny_unknown_fields)
 )]
 pub struct DmaSlot {
-    /// DMA denetleyicisi (F4: 1 veya 2).
+    /// DMA controller (F4: 1 or 2).
     pub dma: u8,
-    /// Akış (0..=7).
+    /// Stream (0..=7).
     pub stream: u8,
-    /// İstek kanalı (0..=7).
+    /// Request channel (0..=7).
     pub channel: u8,
 }
 

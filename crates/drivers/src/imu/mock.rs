@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Test IMU'su: manifest → enum → sürücü → iz testi zincirini donanımsız
-//! kanıtlamak için.
+//! A test IMU: to prove the manifest -> enum -> driver -> trace test chain
+//! without hardware.
 //!
-//! Register haritası bu proje için **uydurulmuştur**, gerçek bir sensöre
-//! karşılık gelmez (temiz oda: kopyalanan bir şey yok):
+//! The register map is **made up** for this project and does not correspond to
+//! a real sensor (clean room: nothing was copied):
 //!
-//! | Adres | Ad | Anlam |
+//! | Address | Name | Meaning |
 //! |---|---|---|
-//! | `0x0F` | `WHO_AM_I` | daima `0x4F` |
-//! | `0x10` | `CTRL` | `0x01` yazılınca ölçüm başlar |
-//! | `0x1F` | `STATUS` | bit 0: yeni örnek hazır |
-//! | `0x20..=0x2D` | `DATA` | 7 × `i16` büyük endian: sıcaklık, gx, gy, gz, ax, ay, az |
+//! | `0x0F` | `WHO_AM_I` | always `0x4F` |
+//! | `0x10` | `CTRL` | measurement starts when `0x01` is written |
+//! | `0x1F` | `STATUS` | bit 0: new sample ready |
+//! | `0x20..=0x2D` | `DATA` | 7 × `i16` big endian: temperature, gx, gy, gz, ax, ay, az |
 //!
-//! SPI çerçevesi: ilk bayt register adresi, okumada bit 7 = 1. Ölçek:
-//! jiroskop 1e-3 rad/s/LSB, ivme 1e-2 m/s²/LSB, sıcaklık 1e-2 °C/LSB.
+//! SPI frame: the first byte is the register address, bit 7 = 1 on a read.
+//! Scale: gyro 1e-3 rad/s/LSB, accel 1e-2 m/s²/LSB, temperature 1e-2 °C/LSB.
 
 use core_types::{ImuSample, SensorId, Timestamp, Vec3};
 use oxi_hal::spi::{Operation, SpiDevice};
@@ -21,24 +21,24 @@ use oxi_hal::spi::{Operation, SpiDevice};
 use crate::DriverError;
 use crate::imu::{Imu, ImuCaps};
 
-/// SPI okuma bayrağı.
+/// SPI read flag.
 pub const READ: u8 = 0x80;
-/// Kimlik register'ı.
+/// Identity register.
 pub const WHO_AM_I: u8 = 0x0F;
-/// Beklenen kimlik.
+/// Expected identity.
 pub const WHO_AM_I_VALUE: u8 = 0x4F;
-/// Kontrol register'ı.
+/// Control register.
 pub const CTRL: u8 = 0x10;
-/// Ölçümü başlatan `CTRL` değeri.
+/// The `CTRL` value that starts measurement.
 pub const CTRL_ENABLE: u8 = 0x01;
-/// Durum register'ı; veri register'ları hemen ardından gelir.
+/// Status register; the data registers follow right after it.
 pub const STATUS: u8 = 0x1F;
 
 const GYRO_RPS_PER_LSB: f32 = 1e-3;
 const ACCEL_MPS2_PER_LSB: f32 = 1e-2;
 const TEMP_C_PER_LSB: f32 = 1e-2;
 
-/// Test IMU sürücüsü.
+/// The test IMU driver.
 pub struct Driver<B> {
     bus: B,
     sensor: SensorId,
@@ -46,7 +46,7 @@ pub struct Driver<B> {
 }
 
 impl<B: SpiDevice> Driver<B> {
-    /// Sürücüyü kurar; bus'a dokunmaz.
+    /// Builds the driver; does not touch the bus.
     pub fn new(bus: B, sensor: SensorId) -> Self {
         Self {
             bus,
@@ -55,7 +55,7 @@ impl<B: SpiDevice> Driver<B> {
         }
     }
 
-    /// Bus'ı geri verir (test ve yeniden yapılandırma için).
+    /// Gives the bus back (for tests and reconfiguration).
     pub fn release(self) -> B {
         self.bus
     }

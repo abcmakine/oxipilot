@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Simülasyon araç modelleri.
+//! Simulation vehicle models.
 //!
-//! Araç modeli, aktüatör komutlarını gövdeye etkiyen kuvvet ve momente
-//! ([`sim_physics::Wrench`]) çevirir. Fizik ([`sim_physics::step`]) araç
-//! tipinden habersizdir.
+//! A vehicle model turns actuator commands into the force and torque acting on the body
+//! ([`sim_physics::Wrench`]). The physics ([`sim_physics::step`]) is unaware of the
+//! vehicle type.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -88,33 +88,33 @@ pub mod frames {
 /// Most motors a frame has.
 pub const MAX_MOTORS: usize = 8;
 
-/// Quad parametreleri.
+/// Quad parameters.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct QuadParams {
     /// Frame code (see [`frames`]); 0 quad X.
     pub frame: u8,
-    /// Kütle, kg.
+    /// Mass, kg.
     pub mass_kg: f32,
-    /// Asal atalet momentleri, kg·m².
+    /// Principal moments of inertia, kg·m².
     pub inertia_kgm2: V3,
-    /// Merkezden motora uzaklık, m.
+    /// Distance from the centre to a motor, m.
     pub arm_m: f32,
-    /// Tek motorun tam gazda itkisi, N.
+    /// Thrust of a single motor at full throttle, N.
     pub max_thrust_n: f32,
-    /// Motor hızının birinci derece zaman sabiti, s.
+    /// First-order time constant of the motor speed, s.
     pub motor_tau_s: f32,
-    /// Sapma momenti / itki oranı, m.
+    /// Yaw moment / thrust ratio, m.
     pub yaw_moment_per_thrust_m: f32,
-    /// Hava göreli hıza orantılı doğrusal sürükleme, N/(m/s).
+    /// Linear drag proportional to the air-relative velocity, N/(m/s).
     pub drag_ns_per_m: f32,
-    /// Motor başına itki çarpanı (1.0 nominal). Hasarlı pervane veya
-    /// motorlar arası verim farkı gibi model hatalarını sınamak içindir;
-    /// çekirdek bunu bilmez.
+    /// Per-motor thrust multiplier (1.0 nominal). For testing model errors such as a damaged
+    /// propeller or an efficiency difference between motors;
+    /// the core does not know about it.
     pub thrust_scale: [f32; MAX_MOTORS],
 }
 
 impl QuadParams {
-    /// 2 kg sınıfı X-quad (itki/ağırlık ≈ 2.4). Senaryolardaki `quad_x_2kg`.
+    /// 2 kg class X-quad (thrust/weight ≈ 2.4). The `quad_x_2kg` in scenarios.
     #[must_use]
     pub const fn quad_x_2kg() -> Self {
         Self {
@@ -131,16 +131,16 @@ impl QuadParams {
     }
 }
 
-/// X-quad modeli.
+/// X-quad model.
 #[derive(Clone, Debug)]
 pub struct QuadX {
-    /// Parametreler.
+    /// Parameters.
     pub params: QuadParams,
     motor_speed: [f32; MAX_MOTORS],
 }
 
 impl QuadX {
-    /// Motorları durmuş quad.
+    /// A quad with stopped motors.
     #[must_use]
     pub const fn new(params: QuadParams) -> Self {
         Self {
@@ -149,7 +149,7 @@ impl QuadX {
         }
     }
 
-    /// Fizik için kütle/atalet.
+    /// Mass/inertia for the physics.
     #[must_use]
     pub const fn body_params(&self) -> BodyParams {
         BodyParams {
@@ -158,7 +158,7 @@ impl QuadX {
         }
     }
 
-    /// Asılı kalmak (hover) için gereken normalize komut.
+    /// The normalised command needed to hover.
     #[must_use]
     pub fn hover_command(&self, env: &Environment) -> f32 {
         #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
@@ -166,24 +166,24 @@ impl QuadX {
         libm::sqrtf(self.params.mass_kg * env.gravity_mps2 / (n * self.params.max_thrust_n))
     }
 
-    /// Normalize motor hızları (`[0, 1]`).
+    /// Normalised motor speeds (`[0, 1]`).
     #[must_use]
     pub const fn motor_speeds(&self) -> [f32; MAX_MOTORS] {
         self.motor_speed
     }
 
-    /// Motor hızlarını doğrudan ayarlar (ör. testte hover'dan başlamak için).
+    /// Sets the motor speeds directly (e.g. to start from hover in a test).
     pub fn set_motor_speeds(&mut self, speeds: &[f32]) {
         for (s, &v) in self.motor_speed.iter_mut().zip(speeds) {
             *s = if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
         }
     }
 
-    /// Komutları uygular ve gövdeye etkiyen kuvvet/momenti döner.
+    /// Applies the commands and returns the force/torque acting on the body.
     ///
-    /// `cmd[i]` `[0, 1]` normalize motor komutudur; aralık dışı değer kırpılır,
-    /// `NaN` sıfır sayılır. Motor hızı komuta birinci derece gecikmeyle yaklaşır;
-    /// itki hızın karesiyle orantılıdır.
+    /// `cmd[i]` is a normalised motor command in `[0, 1]`; out-of-range values are clipped,
+    /// `NaN` counts as zero. The motor speed approaches the command with a first-order lag;
+    /// thrust is proportional to the square of the speed.
     pub fn update(&mut self, cmd: &[f32], s: &BodyState, env: &Environment, dt: f32) -> Wrench {
         let p = &self.params;
         let alpha = 1.0 - libm::expf(-dt / p.motor_tau_s);
@@ -204,7 +204,7 @@ impl QuadX {
             torque.z += yaw * p.yaw_moment_per_thrust_m * thrust;
         }
 
-        // Hava göreli hıza karşı sürükleme.
+        // Drag against the air-relative velocity.
         let v_air_body = s.att.rotate_inv(s.vel_ned_mps - env.wind_ned_mps);
         force += v_air_body * -p.drag_ns_per_m;
 
@@ -222,7 +222,7 @@ mod tests {
 
     const DT: f32 = 1e-3;
 
-    fn hover_kurulumu(alt: f32) -> (QuadX, BodyState, Environment, f32) {
+    fn hover_setup(alt: f32) -> (QuadX, BodyState, Environment, f32) {
         let env = Environment::default();
         let mut q = QuadX::new(QuadParams::quad_x_2kg());
         let h = q.hover_command(&env);
@@ -230,80 +230,80 @@ mod tests {
         (q, BodyState::at_altitude(alt), env, h)
     }
 
-    fn kos(q: &mut QuadX, s: &mut BodyState, env: &Environment, cmd: [f32; 4], adim: usize) {
+    fn run_for(q: &mut QuadX, s: &mut BodyState, env: &Environment, cmd: [f32; 4], steps: usize) {
         let bp = q.body_params();
-        for _ in 0..adim {
+        for _ in 0..steps {
             let w = q.update(&cmd, s, env, DT);
             step(s, &bp, env, &w, DT);
         }
     }
 
     #[test]
-    fn hover_komutu_yuksekligi_tutar() {
-        let (mut q, mut s, env, h) = hover_kurulumu(10.0);
-        kos(&mut q, &mut s, &env, [h; 4], 5_000);
+    fn hover_command_holds_altitude() {
+        let (mut q, mut s, env, h) = hover_setup(10.0);
+        run_for(&mut q, &mut s, &env, [h; 4], 5_000);
         assert!(
             (s.altitude_m() - 10.0).abs() < 0.05,
-            "irtifa {}",
+            "altitude {}",
             s.altitude_m()
         );
         assert!(
             s.omega_body_rps.norm() < 1e-4,
-            "simetrik komutta dönme olmamalı"
+            "no rotation expected with a symmetric command"
         );
     }
 
     #[test]
-    fn motor_birinci_derece_gecikmeyle_yanit_verir() {
+    fn motor_responds_with_a_first_order_lag() {
         let env = Environment::default();
         let mut q = QuadX::new(QuadParams::quad_x_2kg());
         let s = BodyState::at_altitude(0.0);
-        // Bir zaman sabiti = 30 adım. `(0.03 / DT) as usize` yazılmaz: f32'de
-        // 29.999… çıkar ve 29'a kesilir.
+        // One time constant = 30 steps. `(0.03 / DT) as usize` is not written: in f32 it
+        // comes out as 29.999… and is truncated to 29.
         for _ in 0..30 {
             let _ = q.update(&[1.0; 4], &s, &env, DT);
         }
         let v = q.motor_speeds()[0];
-        assert!((v - 0.632).abs() < 0.01, "τ sonunda hız {v}");
+        assert!((v - 0.632).abs() < 0.01, "speed at τ {v}");
     }
 
     #[test]
-    fn sol_motorlar_artinca_saga_yatar() {
-        let (mut q, mut s, env, h) = hover_kurulumu(50.0);
+    fn raising_the_left_motors_rolls_right() {
+        let (mut q, mut s, env, h) = hover_setup(50.0);
         let mut c = [h; 4];
-        c[1] += 0.02; // arka sol
-        c[2] += 0.02; // ön sol
-        kos(&mut q, &mut s, &env, c, 100);
-        assert!(s.omega_body_rps.x > 0.0, "roll hızı {:?}", s.omega_body_rps);
+        c[1] += 0.02; // rear left
+        c[2] += 0.02; // front left
+        run_for(&mut q, &mut s, &env, c, 100);
+        assert!(s.omega_body_rps.x > 0.0, "roll rate {:?}", s.omega_body_rps);
     }
 
     #[test]
-    fn on_motorlar_artinca_burun_kalkar() {
-        let (mut q, mut s, env, h) = hover_kurulumu(50.0);
+    fn raising_the_front_motors_pitches_the_nose_up() {
+        let (mut q, mut s, env, h) = hover_setup(50.0);
         let mut c = [h; 4];
-        c[0] += 0.02; // ön sağ
-        c[2] += 0.02; // ön sol
-        kos(&mut q, &mut s, &env, c, 100);
+        c[0] += 0.02; // front right
+        c[2] += 0.02; // front left
+        run_for(&mut q, &mut s, &env, c, 100);
         assert!(
             s.omega_body_rps.y > 0.0,
-            "pitch hızı {:?}",
+            "pitch rate {:?}",
             s.omega_body_rps
         );
     }
 
     #[test]
-    fn ccw_motorlar_artinca_saga_doner() {
-        let (mut q, mut s, env, h) = hover_kurulumu(50.0);
+    fn raising_the_ccw_motors_yaws_right() {
+        let (mut q, mut s, env, h) = hover_setup(50.0);
         let mut c = [h; 4];
         c[0] += 0.02;
         c[1] += 0.02;
-        kos(&mut q, &mut s, &env, c, 100);
-        assert!(s.omega_body_rps.z > 0.0, "yaw hızı {:?}", s.omega_body_rps);
+        run_for(&mut q, &mut s, &env, c, 100);
+        assert!(s.omega_body_rps.z > 0.0, "yaw rate {:?}", s.omega_body_rps);
         assert!(s.omega_body_rps.x.abs() < 1e-3 && s.omega_body_rps.y.abs() < 1e-3);
     }
 
     #[test]
-    fn gecersiz_komut_motoru_durdurur() {
+    fn an_invalid_command_stops_the_motor() {
         let env = Environment::default();
         let mut q = QuadX::new(QuadParams::quad_x_2kg());
         q.set_motor_speeds(&[0.5; 4]);
@@ -315,14 +315,14 @@ mod tests {
     }
 
     #[test]
-    fn surukleme_hava_goreli_hiza_karsi_koyar() {
+    fn drag_opposes_the_air_relative_velocity() {
         let env = Environment {
             wind_ned_mps: V3::new(0.0, 5.0, 0.0),
             ..Environment::default()
         };
         let mut q = QuadX::new(QuadParams::quad_x_2kg());
         let s = BodyState::at_altitude(10.0);
-        // Araç durgun, rüzgâr doğuya esiyor: araç doğuya itilmeli (+y).
+        // The vehicle is still and the wind blows east: the vehicle must be pushed east (+y).
         let w = q.update(&[0.0; 4], &s, &env, DT);
         assert!(w.force_body_n.y > 0.0, "{:?}", w.force_body_n);
     }

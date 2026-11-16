@@ -12,6 +12,12 @@ source of the goals; architecture decisions are recorded as ADRs
 to both. Where the code does not yet do what the plan asks, the page says
 so.
 
+**New here?** Read [Life of a control step](architecture/control-step.md)
+and [Life of a ground-station command](architecture/ground-command.md)
+first, keep the [Code map](reference/code-map.md) and the
+[Glossary](reference/glossary.md) open, and use the
+[how-to guides](guides/index.md) when you extend the system.
+
 ## The five pillars (plan §4)
 
 1. **One binary, boards by configuration** - a board is a TOML file turned

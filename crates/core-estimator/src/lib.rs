@@ -1,90 +1,90 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! InEKF tabanlı durum kestirimi ve ölçüm modelleri.
+//! InEKF-based state estimation and measurement models.
 //!
 //! # Model
 //!
-//! Durum `X = (R, v, p) ∈ SE₂(3)` (gövdeden NED'e yönelim, NED hız, yerel NED
-//! konum) ve IMU bias'ları `b_g, b_a`. Sürekli zaman dinamiği:
+//! The state is `X = (R, v, p) ∈ SE₂(3)` (attitude body to NED, NED velocity, local NED
+//! position) and the IMU biases `b_g, b_a`. Continuous-time dynamics:
 //!
 //! ```text
 //! Ṙ = R (ω̃ - b_g - n_g)^      v̇ = R (ã - b_a - n_a) + g      ṗ = v
 //! ```
 //!
-//! # Sağ-değişmez hata (neden sağ)
+//! # Right-invariant error (why right)
 //!
-//! Hata `η = X̂·X⁻¹ ≈ I + ξ^`, `ξ = (ξ_R, ξ_v, ξ_p)`; bias hatası `ζ = b̂ - b`.
-//! Bileşenler: `η_R = R̂Rᵀ`, `η_v = v̂ - η_R v`, `η_p = p̂ - η_R p`. Türetim:
+//! The error is `η = X̂·X⁻¹ ≈ I + ξ^`, `ξ = (ξ_R, ξ_v, ξ_p)`; the bias error is `ζ = b̂ - b`.
+//! Components: `η_R = R̂Rᵀ`, `η_v = v̂ - η_R v`, `η_p = p̂ - η_R p`. Derivation:
 //!
 //! ```text
 //! d/dt η_R = R̂ (b - b̂ + n_g)^ Rᵀ        ⇒ ξ̇_R = -R̂ ζ_g (+ R̂ n_g)
 //! d/dt η_v = R̂(ã-b̂_a) - η_R R(ã-b_a-n_a) + (I - η_R) g - η̇_R v
-//!          (η_R R = R̂ kullanılarak)   ⇒ ξ̇_v = g^ ξ_R - v̂^R̂ ζ_g - R̂ ζ_a
+//!          (using η_R R = R̂)   ⇒ ξ̇_v = g^ ξ_R - v̂^R̂ ζ_g - R̂ ζ_a
 //! d/dt η_p = η_v - η̇_R p              ⇒ ξ̇_p = ξ_v - p̂^R̂ ζ_g
 //! ```
 //!
-//! Sağ-değişmez seçimin gerekçesi:
-//! 1. Bias'sız çekirdek blokta `A` yalnızca `g`'ye bağlıdır; yörüngeye ve
-//!    kestirime bağlı değildir. Kestirim ne kadar kötü olursa olsun Jacobian
-//!    "yanlış noktada" alınmaz — klasik EKF'nin yaw tutarsızlığının kaynağı
-//!    ortadan kalkar (Barrau & Bonnabel 2017, gözlemlenemeyen yaw yönü
-//!    filtre tarafından otomatik korunur).
-//! 2. Hata dünya çerçevesindedir: gözlemlenemeyen yön (manyetometresiz yaw)
-//!    tam olarak dünya z ekseni etrafındaki dönme olarak `ξ_R,z`'de durur;
-//!    eğim (`ξ_R,x/y`) ve yaw kovaryansları doğrudan okunur ve bayraklar
-//!    bunlardan hesaplanır.
-//! 3. Dünya çerçevesinde bilinen bir vektörün gövdede ölçümü (manyetometre,
-//!    gelecekte yerçekimi yönü) sağ-değişmez gözlemdir; ölçüm Jacobian'ı
-//!    sabittir.
+//! Reasons for choosing the right-invariant form:
+//! 1. In the bias-free core block, `A` depends only on `g`; it does not depend on the trajectory or
+//!    the estimate. However bad the estimate is, the Jacobian is not taken
+//!    "at the wrong point": the source of the classical EKF's yaw inconsistency
+//!    disappears (Barrau & Bonnabel 2017, the unobservable yaw direction
+//!    is preserved automatically by the filter).
+//! 2. The error is in the world frame: the unobservable direction (yaw without a magnetometer)
+//!    sits exactly in `ξ_R,z` as rotation about the world z axis;
+//!    tilt (`ξ_R,x/y`) and yaw covariances are read directly and the flags
+//!    are computed from them.
+//! 3. Measuring in the body a vector known in the world frame (magnetometer,
+//!    gravity direction in the future) is a right-invariant observation; the measurement Jacobian
+//!    is constant.
 //!
-//! Bedeli: dünya çerçevesindeki GNSS konum/hız ölçümleri sol-değişmez
-//! gözlemdir, Jacobian'ları `p̂^`, `v̂^` ile duruma bağlıdır. Bu yalnızca
-//! "ideal InEKF" özelliğini bu iki güncellemede kaybettirir; hata yine
-//! standart EKF'den küçüktür. Bias'lar da (bilinen "imperfect InEKF"
-//! durumu) `A`'ya `v̂^R̂`, `p̂^R̂` terimleriyle durum bağımlılığı getirir.
+//! Cost: GNSS position/velocity measurements in the world frame are left-invariant
+//! observations, and their Jacobians depend on the state through `p̂^`, `v̂^`. This only
+//! loses the "ideal InEKF" property in these two updates; the error is still
+//! smaller than a standard EKF. The biases (the known "imperfect InEKF"
+//! case) also bring state dependence into `A` through the `v̂^R̂`, `p̂^R̂` terms.
 //!
-//! # Ölçümler (`r = H·ξ + gürültü` biçiminde)
+//! # Measurements (in the form `r = H·ξ + noise`)
 //!
 //! ```text
-//! GNSS konum : r = p̂ - y         H = [-p̂^  0  I  0  0]
-//! GNSS hız   : r = v̂ - y         H = [-v̂^  I  0  0  0]
-//! Barometre  : r = p̂_z - z_baro  GNSS konum H'nin 3. satırı
-//! Manyetometre (yalnızca yön):
+//! GNSS position : r = p̂ - y         H = [-p̂^  0  I  0  0]
+//! GNSS velocity : r = v̂ - y         H = [-v̂^  I  0  0  0]
+//! Barometer     : r = p̂_z - z_baro  3rd row of the GNSS position H
+//! Magnetometer (heading only):
 //!              r = ψ(R̂·m̃) - δ    H = [e_zᵀ 0 0 0 0]
 //! ```
 //!
-//! `p̂ - p ≈ ξ_p - p̂^ξ_R` ilişkisi `η_p` tanımından birinci mertebede çıkar.
-//! Manyetometrenin eğime kuplajı (`m_D/m_N` oranıyla) bilinçli olarak
-//! sıfırlanmıştır: manyetik bozulma roll/pitch'i bozmasın; eğim IMU + GNSS
-//! ile gözlemlenir. `δ` sapma (declination) açısıdır.
+//! The relation `p̂ - p ≈ ξ_p - p̂^ξ_R` follows to first order from the definition of `η_p`.
+//! The magnetometer's coupling to tilt (through the `m_D/m_N` ratio) is deliberately
+//! zeroed: so that magnetic disturbance does not corrupt roll/pitch; tilt is observed
+//! with IMU + GNSS. `δ` is the declination angle.
 //!
-//! Güncellemeler sıralı skaler olarak yapılır (matris tersi yok), her biri
-//! Joseph biçiminde (`P = (I-KH)P(I-KH)ᵀ + KσKᵀ`) ve kovaryans her adımda
-//! simetrikleştirilir. Her skaler bir χ² kapısından geçer
-//! (`r² ≤ γ²·S`); kapıyı geçemeyen ölçüm reddedilir. Düzeltme sola uygulanır:
+//! Updates are done as sequential scalars (no matrix inverse), each in
+//! Joseph form (`P = (I-KH)P(I-KH)ᵀ + KσKᵀ`), and the covariance is
+//! symmetrized every step. Every scalar passes a χ² gate
+//! (`r² ≤ γ²·S`); a measurement that fails the gate is rejected. The correction is applied on the left:
 //! `X⁺ = Exp(-δ)·X̂`.
 //!
-//! # Sağlık ve ıraksama
+//! # Health and divergence
 //!
-//! Durum veya kovaryans sonlu değilse, kovaryans köşegeni negatifse veya
-//! fiziksel sınırları aşarsa filtre **ıraksamış** sayılır: rapor
-//! `diverged` döner (çekirdek `Event::EstimatorDiverged` üretir) ve filtre
-//! sıfırdan başlatılmaya döner. GNSS konumu uzun süre (varsayılan 5 s)
-//! sürekli reddedilirse konum/hız GNSS'e sıfırlanır; bu da ıraksama olarak
-//! raporlanır (filtre kendi ölçümüyle çelişiyordu).
+//! If the state or covariance is not finite, a covariance diagonal entry is negative, or
+//! it exceeds physical limits, the filter is considered **diverged**: the report
+//! returns `diverged` (the core produces `Event::EstimatorDiverged`) and the filter
+//! returns to starting from scratch. If the GNSS position is rejected continuously for a long time (5 s by default),
+//! the position/velocity are reset to GNSS; this is also
+//! reported as divergence (the filter was contradicting its own measurement).
 //!
-//! # Başlatma
+//! # Initialization
 //!
-//! Araç durağanken (gyro küçük, ivme ≈ g) belirli bir süre IMU ortalaması
-//! alınır: eğim ivmeden, yaw manyetometreden, gyro bias'ı gyro
-//! ortalamasından. Yerel NED başlangıcı başlatma noktasıdır; ilk GNSS
-//! çözümünde enlem/boylam/yükseklik orijini, o anki kestirimi değiştirmeyecek
-//! biçimde sabitlenir.
+//! While the vehicle is still (gyro small, acceleration ≈ g) the IMU is averaged for a
+//! set time: tilt from the acceleration, yaw from the magnetometer, gyro bias from the gyro
+//! average. The local NED origin is the initialization point; at the first GNSS
+//! solution the latitude/longitude/height origin is fixed in such a way that
+//! the current estimate does not change.
 //!
-//! Bu modül sıfırdan yazılmıştır; referans implementasyonlardan kod
-//! alınmamıştır (`docs/lisanslama.md` §3). Kaynak: yalnızca yayımlanmış
-//! matematik (Barrau & Bonnabel, "The Invariant Extended Kalman Filter as a
-//! Stable Observer", 2017; Hartley vd., "Contact-Aided Invariant Extended
-//! Kalman Filtering for Robot State Estimation", 2020) ve yukarıdaki türetim.
+//! This module was written from scratch; no code was taken from reference
+//! implementations (`docs/lisanslama.md` §3). Source: only published
+//! mathematics (Barrau & Bonnabel, "The Invariant Extended Kalman Filter as a
+//! Stable Observer", 2017; Hartley et al., "Contact-Aided Invariant Extended
+//! Kalman Filtering for Robot State Estimation", 2020) and the derivation above.
 #![no_std]
 #![forbid(clippy::mem_forget)]
 #![forbid(unsafe_code)]
@@ -99,70 +99,70 @@ use core_types::{
 };
 use nav::{Cov, IBA, IBG, IP, IR, IV, N, Nav};
 
-/// Kestirimci yapılandırması.
+/// Estimator configuration.
 ///
-/// Gürültü yoğunlukları sürekli zaman birimindedir; örnekleme hızından
-/// bağımsızdır. Varsayılanlar tipik bir MEMS IMU'nun (ICM-42688 sınıfı)
-/// veri sayfası değerlerinin ~2 katıdır: model hatasına pay bırakır.
+/// Noise densities are in continuous-time units; they are independent of the sampling
+/// rate. The defaults are about 2 times the datasheet values of a typical MEMS IMU (ICM-42688
+/// class): this leaves a margin for model error.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct EstimatorConfig {
-    /// Yer çekimi, m/s².
+    /// Gravity, m/s².
     pub gravity_mps2: f32,
-    /// Jiroskop beyaz gürültü yoğunluğu, rad/s/√Hz.
+    /// Gyro white-noise density, rad/s/√Hz.
     pub gyro_noise_density: f32,
-    /// İvmeölçer beyaz gürültü yoğunluğu, m/s²/√Hz.
+    /// Accelerometer white-noise density, m/s²/√Hz.
     pub accel_noise_density: f32,
-    /// Jiroskop bias rastgele yürüyüşü, rad/s/√s.
+    /// Gyro bias random walk, rad/s/√s.
     pub gyro_bias_walk: f32,
-    /// İvmeölçer bias rastgele yürüyüşü, m/s²/√s.
+    /// Accelerometer bias random walk, m/s²/√s.
     pub accel_bias_walk: f32,
-    /// Barometre yükseklik gürültüsü (1σ), m.
+    /// Barometer height noise (1σ), m.
     pub baro_noise_m: f32,
-    /// Manyetometre yön gürültüsü (1σ), rad.
+    /// Magnetometer heading noise (1σ), rad.
     pub mag_heading_noise_rad: f32,
-    /// Manyetik sapma (declination), rad, doğuya pozitif. Faz 1'de
-    /// parametre tablosundan gelecek.
+    /// Magnetic declination, rad, positive towards east. In Phase 1 it
+    /// will come from the parameter table.
     pub mag_declination_rad: f32,
-    /// GNSS konum gürültüsünün alt sınırı, m (alıcının bildirdiği doğruluk
-    /// bundan küçükse bu kullanılır).
+    /// Lower bound of the GNSS position noise, m (used if the accuracy
+    /// reported by the receiver is smaller than this).
     pub gnss_pos_noise_min_m: f32,
-    /// GNSS hız gürültüsünün alt sınırı, m/s.
+    /// Lower bound of the GNSS velocity noise, m/s.
     pub gnss_vel_noise_min_mps: f32,
-    /// Yenilik (innovation) kapısı, σ cinsinden.
+    /// Innovation gate, in σ.
     pub gate_sigma: f32,
-    /// Başlatma için gereken durağan süre, µs.
+    /// Still time required for initialization, µs.
     pub init_duration_us: i64,
-    /// Bundan uzun IMU boşluğu entegre edilmez, µs.
+    /// An IMU gap longer than this is not integrated, µs.
     pub max_imu_gap_us: i64,
-    /// Bir ölçüm bu süre gelmezse ilgili bayrak düşer, µs.
+    /// If a measurement does not arrive for this long, the relevant flag drops, µs.
     pub sensor_timeout_us: i64,
-    /// GNSS konumu bu süre boyunca sürekli reddedilirse konum sıfırlanır, µs.
+    /// If the GNSS position is rejected continuously for this long, the position is reset, µs.
     pub gnss_reset_after_us: i64,
-    /// Yardımcı ölçüm yokken (GNSS konum/hız gelmiyor) uçuşta son konuma
-    /// uygulanan sabit konum sahte ölçümünün gürültüsü (1σ), m. Büyük tutulur:
-    /// amaç konumu bilmek değil, hızın sınırsız kaymasını önleyip eğimi
-    /// gözlemlenebilir tutmaktır.
+    /// Noise (1σ), m, of the fixed-position pseudo-measurement applied to the last position
+    /// in flight when there is no aiding measurement (no GNSS position/velocity). It is kept large:
+    /// the aim is not to know the position, but to prevent unbounded drift of velocity and keep
+    /// tilt observable.
     pub no_aid_pos_noise_m: f32,
-    /// Yardımcı ölçüm yokken, yerde ve durağanken sıfır hız sahte ölçümünün
-    /// gürültüsü (1σ), m/s.
+    /// Noise (1σ), m/s, of the zero-velocity pseudo-measurement on the ground and still when
+    /// there is no aiding measurement.
     pub zupt_vel_noise_mps: f32,
-    /// Sahte ölçümlerin uygulanma periyodu, µs. Her adımda uygulanırsa
-    /// etkin belirsizlik yapılandırılandan çok küçük olurdu.
+    /// Period at which the pseudo-measurements are applied, µs. If applied at every step, the
+    /// effective uncertainty would be much smaller than configured.
     pub pseudo_period_us: i64,
-    /// Durağan sayılmak için IMU'nun bu süre durağan kalması gerekir, µs.
+    /// The IMU must stay still for this long to count as still, µs.
     pub still_confirm_us: i64,
-    /// Multikopter sürükleme katsayısı / kütle, 1/s (0: sürükleme füzyonu
-    /// kapalı). Çekirdek araç eklentisinden doldurur.
+    /// Multicopter drag coefficient / mass, 1/s (0: drag fusion
+    /// off). The core fills it from the vehicle plugin.
     pub drag_coeff_per_s: f32,
-    /// Sürükleme füzyonunda ortalanmış yatay özgül kuvvetin gürültüsü
-    /// (model hatası dahil, 1σ), m/s².
+    /// Noise (1σ, including model error), m/s², of the averaged horizontal specific force
+    /// in drag fusion.
     pub drag_noise_mps2: f32,
-    /// Manyetometre bu süre kesintisiz reddedilirse yön ona sıfırlanır, µs.
+    /// If the magnetometer is rejected continuously for this long, the heading is reset to it, µs.
     pub mag_reset_after_us: i64,
-    /// Jiroskop ölçüm aralığı, rad/s (her eksen). Bunu aşan örnekte o anki
-    /// dönüş bilinmez.
+    /// Gyro measurement range, rad/s (each axis). In a sample that exceeds it the
+    /// current rotation is unknown.
     pub gyro_range_rps: f32,
-    /// Doymuş her jiroskop örneğinde yönelim varyansına eklenen, rad (1σ).
+    /// Added to the attitude variance for every saturated gyro sample, rad (1σ).
     pub gyro_saturation_att_sd_rad: f32,
     /// Covariance prediction every this many IMU samples (ADR-0012); the
     /// state itself is propagated on every sample. 1 = every sample. A
@@ -173,7 +173,7 @@ pub struct EstimatorConfig {
 }
 
 impl EstimatorConfig {
-    /// Multikopter varsayılanı.
+    /// Multicopter default.
     #[must_use]
     pub const fn multirotor_default() -> Self {
         Self {
@@ -212,16 +212,16 @@ impl Default for EstimatorConfig {
     }
 }
 
-/// Bir `update` çağrısının raporu.
+/// Report of one `update` call.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Report {
-    /// Filtre bu adımda ıraksadı (ve sıfırlandı).
+    /// The filter diverged in this step (and was reset).
     pub diverged: bool,
-    /// Yön bu adımda manyetometreye sıfırlandı.
+    /// The heading was reset to the magnetometer in this step.
     pub heading_reset: bool,
 }
 
-/// Başlatma birikimi: durağan pencere boyunca IMU ortalaması.
+/// Initialization accumulation: IMU average over the still window.
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct InitAccum {
     start: Option<Timestamp>,
@@ -241,8 +241,8 @@ impl InitAccum {
 
 use core_types::geo::LocalOrigin as Origin;
 
-/// Barometrik yükseklik (ISA, deniz seviyesi standart), m. Basınç
-/// geçersizse `None`.
+/// Barometric height (ISA, standard sea level), m. `None` if the
+/// pressure is invalid.
 fn baro_altitude_m(pressure_pa: f32) -> Option<f32> {
     if !pressure_pa.is_finite() || pressure_pa <= 0.0 {
         return None;
@@ -255,10 +255,10 @@ fn sat_i32(v: i64) -> i32 {
     i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
 }
 
-/// SE₂(3) üzerinde sağ-değişmez genişletilmiş Kalman filtresi.
+/// Right-invariant extended Kalman filter on SE₂(3).
 ///
-/// Tüm durum bu yapının içindedir (`static` yok, tahsis yok); boyutu ~1.1 KB,
-/// çoğu 15×15 kovaryans.
+/// All state is inside this struct (no `static`, no allocation); its size is ~1.1 KB,
+/// mostly the 15×15 covariance.
 #[derive(Clone, Debug)]
 pub struct Estimator {
     cfg: EstimatorConfig,
@@ -280,18 +280,18 @@ pub struct Estimator {
     t_gnss_pos: Option<Timestamp>,
     t_gnss_vel: Option<Timestamp>,
     gnss_reject_since: Option<Timestamp>,
-    /// Çağıranın bildirdiği "araç yerde" ipucu (disarm veya iniş tespiti).
+    /// "Vehicle on the ground" hint from the caller (disarm or landing detection).
     ground_hint: bool,
-    /// IMU'nun kesintisiz durağan olduğu ilk an.
+    /// The first moment the IMU has been continuously still.
     still_since: Option<Timestamp>,
-    /// Yardımcı ölçüm yokken sabit konum referansı (yatay).
+    /// Fixed-position reference (horizontal) when there is no aiding measurement.
     no_aid_ref: Option<Vec3>,
-    /// Son sahte ölçüm anı.
+    /// Time of the last pseudo-measurement.
     t_pseudo: Option<Timestamp>,
-    /// Sürükleme füzyonu için son periyottaki yatay özgül kuvvet toplamı.
+    /// Sum of the horizontal specific force in the last period, for drag fusion.
     acc_xy_sum: [f32; 2],
     acc_n: u32,
-    /// Manyetometrenin kesintisiz reddedildiği ilk an.
+    /// The first moment the magnetometer was rejected continuously.
     mag_reject_since: Option<Timestamp>,
     /// State at the start of the covariance interval not yet predicted.
     cov_from: Nav,
@@ -301,7 +301,7 @@ pub struct Estimator {
 }
 
 impl Estimator {
-    /// Başlatılmamış filtre.
+    /// Uninitialized filter.
     #[must_use]
     pub const fn new(cfg: EstimatorConfig) -> Self {
         Self {
@@ -336,23 +336,23 @@ impl Estimator {
         }
     }
 
-    /// "Araç yerde" ipucu. Çekirdek her adımda verir (disarm veya iniş
-    /// tespit edilmişse `true`).
+    /// "Vehicle on the ground" hint. The core supplies it every step (`true` if
+    /// disarm or landing has been detected).
     ///
-    /// Durağan IMU tek başına yeterli değildir: hover da IMU'ya durağan
-    /// görünür, rüzgârda sabit hızla sürüklenen bir araca "hızın sıfır"
-    /// denmemelidir. Sıfır hız sahte ölçümü yalnızca bu ipucu açıkken yapılır.
+    /// A still IMU alone is not enough: hover also looks still to the IMU; a vehicle
+    /// drifting at constant speed in wind must not be told "the speed is
+    /// zero". The zero-velocity pseudo-measurement is made only while this hint is on.
     pub fn set_ground_hint(&mut self, on_ground: bool) {
         self.ground_hint = on_ground;
     }
 
-    /// Yapılandırma.
+    /// Configuration.
     #[must_use]
     pub const fn config(&self) -> &EstimatorConfig {
         &self.cfg
     }
 
-    /// Başlatma tamamlandı mı.
+    /// Whether initialization is complete.
     #[must_use]
     pub const fn is_initialized(&self) -> bool {
         self.running
@@ -382,17 +382,17 @@ impl Estimator {
         }
     }
 
-    /// Kovaryans (iç gösterim; testler ve tanılama için).
+    /// Covariance (internal representation; for tests and diagnostics).
     #[must_use]
     pub const fn covariance(&self) -> &Cov {
         &self.cov
     }
 
-    /// Bir kontrol adımının sensör örneklerini işler.
+    /// Processes the sensor samples of one control step.
     ///
-    /// Sıra: IMU öngörüsü (örnek sırasıyla), sonra manyetometre, barometre,
-    /// GNSS düzeltmeleri, sonra sağlık kontrolü. Makul olmayan veya sonlu
-    /// olmayan örnek filtreye girmez.
+    /// Order: IMU prediction (in sample order), then magnetometer, barometer,
+    /// GNSS corrections, then the health check. An implausible or non-finite
+    /// sample does not enter the filter.
     pub fn update(&mut self, t: Timestamp, input: &Inputs<'_>) -> Report {
         let mut rep = Report::default();
         let mag = latest_mag(input.mag);
@@ -436,7 +436,7 @@ impl Estimator {
         rep
     }
 
-    /// Dışa açılan yorumlanmış durum.
+    /// Interpreted state exposed to the outside.
     #[must_use]
     pub fn state(&self, t: Timestamp) -> State {
         let mut s = State {
@@ -474,7 +474,7 @@ impl Estimator {
         let vel_var = |i: usize| self.cov.quadratic_form(&vel_row(&self.nav, i));
         StateFlags {
             initialized: true,
-            // Eğim 1σ < ~3°, yaw 1σ < ~9°.
+            // Tilt 1σ < ~3°, yaw 1σ < ~9°.
             attitude_valid: d[IR] + d[IR + 1] < 0.05 * 0.05,
             heading_valid: d[IR + 2] < 0.15 * 0.15,
             horizontal_velocity_valid: self.recent(self.t_gnss_vel, t)
@@ -485,7 +485,7 @@ impl Estimator {
         }
     }
 
-    // ------------------------------------------------------------- öngörü
+    // ------------------------------------------------------------- prediction
 
     fn on_imu(&mut self, s: &ImuSample, fusing: bool) {
         if !s.is_plausible() {
@@ -571,7 +571,7 @@ impl Estimator {
         self.cov_dt = 0.0;
     }
 
-    // ----------------------------------------------------------- başlatma
+    // ----------------------------------------------------------- initialization
 
     fn accumulate_init(&mut self, s: &ImuSample) {
         let g = self.cfg.gravity_mps2;
@@ -597,21 +597,21 @@ impl Estimator {
         if a.n < 10 || last.duration_since(start).as_micros() < self.cfg.init_duration_us {
             return;
         }
-        #[allow(clippy::cast_precision_loss, reason = "örnek sayısı küçük")]
+        #[allow(clippy::cast_precision_loss, reason = "sample count is small")]
         let inv_n = 1.0 / a.n as f32;
         let f = a.acc_sum * inv_n;
         let gyro_mean = a.gyro_sum * inv_n;
-        // Ortalama hâlâ durağan değilse (yavaş dönme) pencere yeniden başlar.
+        // If the average is still not stationary (slow rotation), the window restarts.
         if gyro_mean.norm() > 0.1 {
             self.init = InitAccum::EMPTY;
             return;
         }
-        // Durağanken özgül kuvvet f = Rᵀ·(0, 0, -g).
+        // While still, specific force f = Rᵀ·(0, 0, -g).
         let roll = libm::atan2f(-f.y, -f.z);
         let pitch = libm::atan2f(f.x, libm::sqrtf(f.y * f.y + f.z * f.z));
         let (yaw, yaw_var) = match self.last_mag {
             Some(m) => {
-                // Eğimden arındırılmış alan, ψ = δ - yön(R_eğim·m).
+                // Tilt-free field, ψ = δ - heading(R_tilt·m).
                 let h = Quat::from_euler(roll, pitch, 0.0).rotate(m);
                 let yaw = wrap_pi(self.cfg.mag_declination_rad - libm::atan2f(h.y, h.x));
                 (yaw, 0.1 * 0.1)
@@ -636,18 +636,18 @@ impl Estimator {
             d[IBA + i] = 0.1 * 0.1;
         }
         self.cov = Cov::from_diagonal(&d);
-        // Yükseklik başlangıcı: başlatma noktası 0 m.
+        // Height origin: the initialization point is 0 m.
         self.baro_ref_m = self.last_baro_m;
         self.running = true;
         self.init = InitAccum::EMPTY;
     }
 
-    // ---------------------------------------------------------- düzeltme
+    // ---------------------------------------------------------- correction
 
-    /// Sıralı skaler güncelleme. `r` bu satırın yeniliği (öngörü anındaki),
-    /// `dx` bu partide biriken düzeltme. Kapıyı geçerse `true`.
+    /// Sequential scalar update. `r` is the innovation of this row (at prediction time),
+    /// `dx` is the correction accumulated in this batch. Returns `true` if it passes the gate.
     fn fuse_scalar(&mut self, h: &[f32; N], r: f32, var: f32, dx: &mut [f32; N]) -> bool {
-        // Partideki önceki skalerlerin etkisi: r_i - h·dx (doğrusal model).
+        // Effect of the previous scalars in the batch: r_i - h·dx (linear model).
         let resid = r - dot(h, dx);
         let ph = self.cov.mul_vec(h);
         let s = dot(h, &ph) + var;
@@ -688,13 +688,13 @@ impl Estimator {
         self.cov.symmetrize();
     }
 
-    /// Jiroskop ölçüm aralığını aşan (sonlu) örnek: o anki dönüş bilinmez.
+    /// A (finite) gyro sample that exceeds the gyro measurement range: the current rotation is unknown.
     ///
-    /// Örnek entegre edilmez (değeri yanlış), ama yönelim belirsizliği
-    /// dürüstçe büyütülür: aksi hâlde filtre kaçırdığı dönüşü bilmeden
-    /// "geçerli" kalır. Yönelim bayrağı düşer, çekirdek failsafe'e geçer;
-    /// GNSS/sahte ölçümler yönelimi yeniden yakınsatır. (x-io Fusion aynı
-    /// durumda algoritmayı yeniden başlatır; fikir README'sinden.)
+    /// The sample is not integrated (its value is wrong), but the attitude uncertainty is
+    /// honestly increased: otherwise the filter would stay "valid" without knowing the rotation it missed.
+    /// The attitude flag drops and the core goes to failsafe;
+    /// GNSS/pseudo-measurements make the attitude converge again. (x-io Fusion restarts the
+    /// algorithm in the same situation; the idea is from its README.)
     fn on_gyro_saturation(&mut self, s: &ImuSample) {
         let g = s.gyro_rps;
         let saturated = g.is_finite() && g.max_abs() >= self.cfg.gyro_range_rps;
@@ -702,9 +702,9 @@ impl Estimator {
             return;
         }
         self.flush_cov();
-        // Kaçırılan dönüş eski hatadan bağımsız yeni bir hatadır: yönelimin
-        // diğer durumlarla ilişkisi kesilir, varyansı büyütülür. (Yalnızca
-        // köşegeni büyütmek f32'de koşullanmayı bozup Cholesky'yi düşürüyor.)
+        // The missed rotation is a new error independent of the old error: the attitude's
+        // relation to the other states is cut and its variance is increased. (Increasing only the
+        // diagonal spoils the conditioning in f32 and makes Cholesky fail.)
         let sd = self.cfg.gyro_saturation_att_sd_rad;
         for i in IR..IR + 3 {
             let v = self.cov.get(i, i).unwrap_or(0.0);
@@ -714,21 +714,21 @@ impl Estimator {
                     let _ = self.cov.set(j, i, 0.0);
                 }
             }
-            // Eğim σ ≤ ~29°, yaw σ ≤ 1 rad: yönelim açıkça geçersizdir ama
-            // `healthy()` sınırının (eğim varyansı toplamı < 1) altında kalınır;
-            // aksi hâlde filtre ıraksamış sayılıp sıfırdan başlardı.
+            // Tilt σ ≤ ~29°, yaw σ ≤ 1 rad: the attitude is clearly invalid but stays
+            // below the `healthy()` limit (sum of tilt variances < 1);
+            // otherwise the filter would be deemed diverged and start from scratch.
             let cap = if i == IR + 2 { 1.0 } else { 0.25 };
             let _ = self.cov.set(i, i, (v + sd * sd).min(cap));
         }
-        // Zaman damgası ilerler: doymuş aralık sonrasında entegre edilmez.
+        // The timestamp advances: after a saturated interval it is not integrated.
         self.last_imu_t = Some(s.t);
     }
 
-    /// Manyetometre füzyonu. Yön sıfırlandıysa `true`.
+    /// Magnetometer fusion. `true` if the heading was reset.
     fn fuse_mag(&mut self, t: Timestamp, m_body: Vec3) -> bool {
         let w = self.nav.q.rotate(m_body);
         let horiz = libm::sqrtf(w.x * w.x + w.y * w.y);
-        // Manyetik kutuplara yakın (yatay bileşen zayıf) yön tanımsızdır.
+        // Near the magnetic poles (weak horizontal component) the heading is undefined.
         if horiz < 0.1 * w.norm() || horiz <= 0.0 {
             return false;
         }
@@ -743,11 +743,11 @@ impl Estimator {
             self.mag_reject_since = None;
             return false;
         }
-        // Kesintisiz red: yön büyük kaymış olabilir ve kapı onu hiç
-        // düzeltmez. Süre dolunca yön ölçülen manyetik yöne sıfırlanır
-        // (GNSS konum sıfırlamasıyla aynı mantık; x-io Fusion'ın manyetik
-        // kurtarma fikri). Roll/pitch korunur, yalnızca dünya z'si etrafında
-        // döndürülür; hız ve konum dünya vektörleridir, değişmez.
+        // Continuous rejection: the heading may have drifted a lot and the gate never
+        // corrects it. When the time is up the heading is reset to the measured magnetic heading
+        // (same logic as the GNSS position reset; x-io Fusion's magnetic
+        // recovery idea). Roll/pitch are kept, it is only rotated
+        // about the world z; velocity and position are world vectors and do not change.
         let since = *self.mag_reject_since.get_or_insert(t);
         if t < since || t.duration_since(since).as_micros() < self.cfg.mag_reset_after_us {
             return false;
@@ -767,8 +767,8 @@ impl Estimator {
 
     fn fuse_baro(&mut self, t: Timestamp, alt_m: f32) {
         let Some(base) = self.baro_ref_m else {
-            // Başlatmada barometre yoktu: referans, kestirimi değiştirmeyecek
-            // biçimde ilk örnekte kurulur.
+            // There was no barometer at initialization: the reference is set at the first sample
+            // in such a way that the estimate does not change.
             self.baro_ref_m = Some(alt_m + self.nav.p.z);
             return;
         };
@@ -782,22 +782,22 @@ impl Estimator {
         }
     }
 
-    /// Yardımcı ölçüm yokken sahte ölçümler (PX4'ün "sabit konum füzyonu" ve
-    /// ArduPilot'un "sabit konum modu" ile aynı fikir; belgelerden).
+    /// Pseudo-measurements when there is no aiding measurement (the same idea as PX4's "fixed position fusion" and
+    /// ArduPilot's "fixed position mode"; from the documentation).
     ///
-    /// GNSS konum/hız gelmiyorsa hız ve konum gözlenmez; o zaman ivmeölçerin
-    /// yer çekimi yönünü ayırt etmesi için gereken "araç sınırsız
-    /// ivmelenmiyor" bilgisi de yoktur ve eğim belirsizliği küçülmez (GNSS'siz
-    /// arm imkânsızdı). İki sahte ölçüm bu bilgiyi verir:
+    /// If GNSS position/velocity does not arrive, velocity and position are not observed; then there is also
+    /// no "the vehicle is not accelerating without bound" information the accelerometer needs
+    /// to tell the direction of gravity, and the tilt uncertainty does not shrink (arming
+    /// without GNSS was impossible). Two pseudo-measurements supply this information:
     ///
-    /// - **Yerde ve durağan:** sıfır hız (3 eksen, σ = `zupt_vel_noise_mps`).
-    /// - **Diğer durumlar:** son konuma yatay sabit konum
-    ///   (σ = `no_aid_pos_noise_m`). Kapıdan reddedilirse referans mevcut
-    ///   konuma taşınır; filtre gerçek hareketle kavga etmez.
+    /// - **On the ground and still:** zero velocity (3 axes, σ = `zupt_vel_noise_mps`).
+    /// - **Other cases:** horizontal fixed position at the last position
+    ///   (σ = `no_aid_pos_noise_m`). If the gate rejects it, the reference is moved to the current
+    ///   position; the filter does not fight real motion.
     ///
-    /// Sahte ölçümler yatay konum/hız bayraklarını **kaldırmaz**: bayraklar
-    /// yalnızca gerçek GNSS ölçümüne bağlıdır; PositionHold uydurma bir
-    /// konumla uçmaz.
+    /// Pseudo-measurements do **not** clear the horizontal position/velocity flags: the flags
+    /// depend only on real GNSS measurements; PositionHold does not fly with a made-up
+    /// position.
     /// Whether [`Self::fuse_pseudo`] will fuse at `t` (same tests, no
     /// side effects).
     fn pseudo_due(&self, t: Timestamp) -> bool {
@@ -839,11 +839,11 @@ impl Estimator {
             self.no_aid_ref = Some(self.nav.p);
             return;
         }
-        // Havada: sürükleme füzyonu (araç tanımlıysa). Multikopterde itki
-        // gövde z'si boyuncadır; yatay özgül kuvvet yalnızca sürüklemedir:
-        // f_xy = -k·(Rᵀv)_xy + b_a,xy. Hız gözlenir, eğim de onunla.
+        // In the air: drag fusion (if a vehicle is defined). On a multicopter the thrust
+        // is along body z; the horizontal specific force is drag only:
+        // f_xy = -k·(Rᵀv)_xy + b_a,xy. Velocity is observed, and tilt with it.
         if self.cfg.drag_coeff_per_s > 0.0 && acc_n > 0 && !self.ground_hint {
-            #[allow(clippy::cast_precision_loss, reason = "örnek sayısı küçük")]
+            #[allow(clippy::cast_precision_loss, reason = "sample count is small")]
             let inv = 1.0 / acc_n as f32;
             let z = [acc_sum[0] * inv, acc_sum[1] * inv];
             let k = self.cfg.drag_coeff_per_s;
@@ -867,8 +867,8 @@ impl Estimator {
         }
     }
 
-    /// GNSS konum ve hız. Konumun uzun süre reddedilmesi sonucu sıfırlama
-    /// yapıldıysa `true`.
+    /// GNSS position and velocity. `true` if a reset was done as a result of the position being
+    /// rejected for a long time.
     fn fuse_gnss(&mut self, t: Timestamp, g: &GnssFix) -> bool {
         if !g.vel_ned_mps.is_finite() {
             return false;
@@ -887,13 +887,13 @@ impl Estimator {
         let pos_sd_v = finite_or(g.v_acc_m, 0.0).max(self.cfg.gnss_pos_noise_min_m);
         let vel_sd = finite_or(g.s_acc_mps, 0.0).max(self.cfg.gnss_vel_noise_min_mps);
 
-        // Bütün satırlar öngörü anındaki durumda doğrusallaştırılır.
+        // All rows are linearized at the state at prediction time.
         let prior = self.nav;
         let mut dx = [0.0; N];
-        // Konum bir bütün olarak değerlendirilir: bileşenlerden biri kapıdan
-        // geçemezse ölçüm "reddedildi" sayılır (geçen bileşenler yine
-        // uygulanır). Aksi hâlde yalnızca kuzeye kayan bir GNSS, doğu ve
-        // düşey bileşenler geçtiği için hiç fark edilmezdi.
+        // The position is evaluated as a whole: if one of the components fails the gate, the measurement
+        // counts as "rejected" (the components that pass are still
+        // applied). Otherwise a GNSS drifting only to the north would never be noticed, since the east and
+        // vertical components pass.
         let mut ok = [false; 3];
         let dims = if g.fix_type.has_vertical() { 3 } else { 2 };
         let rp = prior.p - y;
@@ -927,9 +927,9 @@ impl Estimator {
         if t.duration_since(since).as_micros() < self.cfg.gnss_reset_after_us {
             return false;
         }
-        // Filtre GNSS ile sürekli çelişiyor: konum ve hız GNSS'e sıfırlanır,
-        // ilişkili kovaryans satır/sütunları silinip ölçüm belirsizliğiyle
-        // yeniden kurulur.
+        // The filter keeps contradicting GNSS: position and velocity are reset to GNSS,
+        // the related covariance rows/columns are cleared and rebuilt
+        // with the measurement uncertainty.
         self.nav.p = y;
         self.nav.v = g.vel_ned_mps;
         for i in IV..IP + 3 {
@@ -947,12 +947,9 @@ impl Estimator {
         true
     }
 
-    /// İlk GNSS çözümünde orijin: o anki kestirilen konum değişmeyecek
-    /// biçimde (`y = p̂`) seçilir.
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "yuvarlanmış, sınırlı değerler"
-    )]
+    /// At the first GNSS solution the origin is chosen so that the current estimated position does not change
+    /// (`y = p̂`).
+    #[allow(clippy::cast_possible_truncation, reason = "rounded, bounded values")]
     fn make_origin(&self, g: &GnssFix) -> Origin {
         let probe = Origin::new(g.lat_1e7, g.lon_1e7, g.alt_mm);
         let p = self.nav.p;
@@ -970,7 +967,7 @@ impl Estimator {
         )
     }
 
-    // ------------------------------------------------------------- sağlık
+    // ------------------------------------------------------------- health
 
     fn healthy(&self) -> bool {
         if !self.nav.is_finite() || !self.cov.is_finite() {
@@ -980,7 +977,7 @@ impl Estimator {
         if d.iter().any(|&x| x < 0.0) {
             return false;
         }
-        // Fiziksel sınırlar: bunların ötesi sayısal ıraksamadır.
+        // Physical limits: beyond them is numerical divergence.
         d[IR] + d[IR + 1] < 1.0
             && d[IR + 2] < 20.0
             && d[IV..IP].iter().all(|&x| x < 1e4)
@@ -1009,8 +1006,8 @@ fn dot(a: &[f32; N], b: &[f32; N]) -> f32 {
     a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
 }
 
-/// GNSS konum Jacobian'ının `i`. satırı: `[-p̂^  0  I  0  0]`.
-/// Sürükleme modelinin öngördüğü yatay özgül kuvvet (gövde), m/s².
+/// Row `i` of the GNSS position Jacobian: `[-p̂^  0  I  0  0]`.
+/// Horizontal specific force (body) predicted by the drag model, m/s².
 fn drag_prediction(nav: &Nav, k: f32) -> [f32; 2] {
     let vb = nav.q.rotate_inv(nav.v);
     [-k * vb.x + nav.ba.x, -k * vb.y + nav.ba.y]
@@ -1039,12 +1036,12 @@ fn drag_rows(nav: &Nav, k: f32) -> [[f32; N]; 2] {
     rows
 }
 
-/// Ölçüm fonksiyonunun hata durumuna göre sayısal Jacobian'ı (ileri fark).
+/// Numerical Jacobian of the measurement function with respect to the error state (forward difference).
 ///
-/// Satırlar analitik satırlarla aynı kuraldadır (`∂h/∂ξ`, `x = exp(ξ)·x̂`):
-/// `Nav::correct(dx)` durumu `exp(-dx)` ile düzelttiği için pertürbasyon
-/// `correct(-ε·e_j)` ile uygulanır. Elle türetmenin işaret hatası riskini
-/// ortadan kaldırır; `vel_row` ile eşitliği testlidir.
+/// The rows follow the same rule as the analytic rows (`∂h/∂ξ`, `x = exp(ξ)·x̂`):
+/// since `Nav::correct(dx)` corrects the state with `exp(-dx)`, the perturbation
+/// is applied with `correct(-ε·e_j)`. It removes the sign-error risk of hand
+/// derivation; equality with `vel_row` is tested.
 #[cfg(test)]
 fn numeric_rows<const M: usize>(nav: &Nav, h: impl Fn(&Nav) -> [f32; M]) -> [[f32; N]; M] {
     const EPS: f32 = 1e-3;
@@ -1067,7 +1064,7 @@ fn pos_row(nav: &Nav, i: usize) -> [f32; N] {
     world_row(Mat3::skew(nav.p), IP, i)
 }
 
-/// GNSS hız Jacobian'ının `i`. satırı: `[-v̂^  I  0  0  0]`.
+/// Row `i` of the GNSS velocity Jacobian: `[-v̂^  I  0  0  0]`.
 fn vel_row(nav: &Nav, i: usize) -> [f32; N] {
     world_row(Mat3::skew(nav.v), IV, i)
 }

@@ -1,6 +1,9 @@
 # Modes, arming and failsafe
 
-Crates: `core-autopilot`, `core-failsafe`.
+Crate: `core-autopilot` (`crates/core-autopilot/src/lib.rs`). The
+failsafe lives there too (`supervise`, `enter_failsafe`); `core-failsafe`
+is an empty placeholder crate. Where each rule is decided:
+[Code map](../reference/code-map.md).
 
 ## Modes
 
@@ -13,7 +16,7 @@ Crates: `core-autopilot`, `core-failsafe`.
 | PositionHold | + horizontal position (real GNSS) | Holds position and altitude |
 | Mission | position, a valid mission | Flies the uploaded items ([Missions](missions.md)) |
 | Return | position, home | Back to home, hover, land, disarm |
-| Land | - | Controlled descent, disarm on the ground |
+| Land | - | **Not implemented:** the mode has a number (7) but the core refuses it (`ModeUnsupportedForVehicle`), as it refuses `Command::Land` and `Command::Takeoff`. Landing is the descent phase of Return, a mission Land item, or SafetyOverride |
 | SafetyOverride | - | Level attitude and controlled descent when RC or attitude is lost (in Manual: when the gyro is lost) |
 
 The MAVLink `custom_mode` numbers are in the [MAVLink contract](../reference/mavlink.md).
@@ -39,6 +42,14 @@ slope. The ground station can arm,
 disarm and change mode on the board too (`COMMAND_LONG`, see the MAVLink
 contract): the firmware hands the command to the core through
 `COMMANDS`, where it gets the same checks.
+
+The checks run in a fixed order and the first failure is the reason
+reported (`arm_reject_reason`): already armed (`AlreadyInState`), kill
+switch, unexpected reset, platform fault, motor outputs, estimator, tilt,
+compliance, RC, RC channels, throttle. An accepted arm always enters
+**Stabilize**; the mode switch then selects its position once. The whole
+path from the ground station is in
+[Life of a ground-station command](../architecture/ground-command.md#arm).
 
 ### Disarm
 
@@ -102,9 +113,13 @@ at once as STATUSTEXT (`crates/firmware/src/notices.rs`), for example
 ## Failsafe
 
 RC loss (no frame for `RC_TIMEOUT_T`, or the receiver's failsafe flag) and
-estimator loss in flight lead, after `FS_HOLD_T`, to the action that the
-available sensors allow (Return, Land, or SafetyOverride descent at
-`FS_DESCENT_VEL`), mirroring PX4's failsafe chain. On the ground the
+estimator loss in flight lead to SafetyOverride. After an RC loss with a
+height estimate it first holds for `FS_HOLD_T` (RC coming back in that
+time returns the previous mode); then it returns home when home and
+position are known (`can_return`), and otherwise stays in SafetyOverride
+and descends at `FS_DESCENT_VEL` where it is, mirroring PX4's failsafe
+chain. A loss of attitude, of the gyro in Manual, or of position in
+Return and Mission goes to SafetyOverride without the hold. On the ground the
 vehicle disarms after `DISARM_IDLE_T` at idle.
 
 A geofence breach in the air forces the configured action (Return, else

@@ -1,43 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
-//! MAVLink 2 (plan §5.7: birincil protokol; QGroundControl, Mission Planner,
-//! MAVSDK ekosistemiyle uyum).
+//! MAVLink 2 (plan §5.7: the primary protocol; compatibility with the
+//! QGroundControl, Mission Planner and MAVSDK ecosystem).
 //!
-//! Spesifikasyondan yazılmıştır (mavlink.io "Packet Serialization" ve
-//! `common.xml` mesaj tanımları, MIT); üretilmiş kod veya başka bir otopilotun
-//! MAVLink katmanı kullanılmamıştır. Yalnızca Oxipilot'un ihtiyaç duyduğu
-//! mesajlar vardır.
+//! Written from the specification (mavlink.io "Packet Serialization" and the
+//! `common.xml` message definitions, MIT); no generated code and no other
+//! autopilot's MAVLink layer was used. Only the messages Oxipilot needs are
+//! present.
 //!
-//! # Çerçeve (v2, imzasız)
+//! # Frame (v2, unsigned)
 //!
 //! ```text
-//! 0xFD | len | incompat | compat | seq | sysid | compid | msgid (3, LE) | yük | CRC (2, LE)
+//! 0xFD | len | incompat | compat | seq | sysid | compid | msgid (3, LE) | payload | CRC (2, LE)
 //! ```
 //!
-//! CRC: CRC-16/MCRF4XX (X.25), `len`'den yükün sonuna kadar, ardından
-//! mesajın `CRC_EXTRA` baytı. Yükün sondaki sıfır baytları kesilir (en az 1
-//! bayt kalır); alıcı eksik baytları sıfırla tamamlar.
+//! CRC: CRC-16/MCRF4XX (X.25), from `len` to the end of the payload, followed
+//! by the message's `CRC_EXTRA` byte. The trailing zero bytes of the payload
+//! are truncated (at least 1 byte is left); the receiver fills the missing
+//! bytes with zeros.
 //!
-//! `CRC_EXTRA` değerleri ezberden yazılmamıştır: spesifikasyondaki algoritmayla
-//! alan tanımlarından hesaplanır ve sabitlerle eşitliği testlidir
-//! ([`crc_extra`]).
+//! The `CRC_EXTRA` values were not written from memory: they are computed from
+//! the field definitions with the algorithm in the specification, and their
+//! equality with the constants is tested ([`crc_extra`]).
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-/// MAVLink 2 başlangıç baytı.
+/// The MAVLink 2 start byte.
 pub const STX_V2: u8 = 0xFD;
-/// Başlık uzunluğu (STX dahil).
+/// Header length (STX included).
 pub const HEADER_LEN: usize = 10;
-/// En büyük çerçeve (imzasız): başlık + 255 yük + CRC.
+/// The largest frame (unsigned): header + 255 payload + CRC.
 pub const MAX_FRAME_LEN: usize = HEADER_LEN + 255 + 2;
-/// İmza bayrağı (`incompat_flags`); imzalı çerçeveler 13 bayt daha taşır.
+/// The signature flag (`incompat_flags`); signed frames carry 13 more bytes.
 pub const INCOMPAT_SIGNED: u8 = 0x01;
 
-/// CRC-16/MCRF4XX'e bir bayt ekler.
+/// Adds a byte to the CRC-16/MCRF4XX.
 #[must_use]
 #[allow(
     clippy::cast_possible_truncation,
-    reason = "algoritma alt baytı kullanır"
+    reason = "the algorithm uses the low byte"
 )]
 pub const fn crc_accumulate(b: u8, crc: u16) -> u16 {
     let mut tmp = b ^ (crc as u8);
@@ -45,16 +46,16 @@ pub const fn crc_accumulate(b: u8, crc: u16) -> u16 {
     (crc >> 8) ^ ((tmp as u16) << 8) ^ ((tmp as u16) << 3) ^ ((tmp as u16) >> 4)
 }
 
-/// Bayt dizisinin CRC'si (başlangıç `0xFFFF`).
+/// The CRC of a byte sequence (initial value `0xFFFF`).
 #[must_use]
 pub fn crc(data: &[u8]) -> u16 {
     data.iter().fold(0xFFFF, |c, &b| crc_accumulate(b, c))
 }
 
-/// Bir mesaj tanımından `CRC_EXTRA` (spesifikasyondaki algoritma).
+/// `CRC_EXTRA` from a message definition (the algorithm in the specification).
 ///
-/// `fields`: kablo sırasındaki (boyuta göre azalan; uzantılar hariç)
-/// alanlar, `(c türü, ad, dizi uzunluğu; 0 = dizi değil)`.
+/// `fields`: the fields in wire order (decreasing by size; extensions
+/// excluded), `(C type, name, array length; 0 = not an array)`.
 #[must_use]
 pub fn crc_extra(name: &str, fields: &[(&str, &str, u8)]) -> u8 {
     let mut c = 0xFFFF;
@@ -76,35 +77,35 @@ pub fn crc_extra(name: &str, fields: &[(&str, &str, u8)]) -> u8 {
     lo ^ hi
 }
 
-/// Bir MAVLink mesajı.
+/// A MAVLink message.
 pub trait Message: Sized {
-    /// Mesaj kimliği.
+    /// Message id.
     const ID: u32;
-    /// CRC_EXTRA baytı.
+    /// The CRC_EXTRA byte.
     const CRC_EXTRA: u8;
-    /// Uzantısız tam yük uzunluğu.
+    /// Full payload length without extensions.
     const LEN: usize;
-    /// Yükü yazar (`out` en az `LEN` bayt).
+    /// Writes the payload (`out` is at least `LEN` bytes).
     fn write(&self, out: &mut [u8]);
-    /// Yükü okur. `p` kısa olabilir (sondaki sıfırlar kesilmiş); eksik
-    /// baytlar sıfır sayılır.
+    /// Reads the payload. `p` can be short (trailing zeros truncated); missing
+    /// bytes count as zero.
     fn read(p: &[u8]) -> Self;
 }
 
-/// Gönderen kimliği.
+/// Sender identity.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Endpoint {
-    /// Sistem kimliği (araç).
+    /// System id (the vehicle).
     pub sysid: u8,
-    /// Bileşen kimliği (1: otopilot).
+    /// Component id (1: autopilot).
     pub compid: u8,
 }
 
-/// Mesajı çerçeveler; `out`'a yazılan bayt sayısını döner.
+/// Frames the message; returns the number of bytes written into `out`.
 pub fn encode<M: Message>(m: &M, seq: u8, from: Endpoint, out: &mut [u8; MAX_FRAME_LEN]) -> usize {
     let mut payload = [0u8; 255];
     m.write(&mut payload);
-    // Sondaki sıfırlar kesilir, en az bir bayt kalır.
+    // Trailing zeros are truncated; at least one byte is left.
     let mut len = M::LEN.min(255);
     while len > 1 && payload[len - 1] == 0 {
         len -= 1;
@@ -124,30 +125,30 @@ pub fn encode<M: Message>(m: &M, seq: u8, from: Endpoint, out: &mut [u8; MAX_FRA
     HEADER_LEN + len + 2
 }
 
-/// Doğrulanmış bir çerçeve.
+/// A validated frame.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Frame {
-    /// Sıra numarası.
+    /// Sequence number.
     pub seq: u8,
-    /// Gönderen.
+    /// Sender.
     pub from: Endpoint,
-    /// Mesaj kimliği.
+    /// Message id.
     pub msgid: u32,
-    /// Yük (ilk `len` bayt geçerli).
+    /// Payload (the first `len` bytes are valid).
     pub payload: [u8; 255],
-    /// Yük uzunluğu.
+    /// Payload length.
     pub len: u8,
 }
 
 impl Frame {
-    /// Yükü `M` olarak çözer; kimlik tutmazsa `None`.
+    /// Decodes the payload as `M`; `None` if the id does not match.
     #[must_use]
     pub fn parse<M: Message>(&self) -> Option<M> {
         (self.msgid == M::ID).then(|| M::read(&self.payload[..usize::from(self.len)]))
     }
 }
 
-/// Bilinen mesajların `CRC_EXTRA`'sı; bilinmeyen kimlik doğrulanamaz ve atlanır.
+/// The `CRC_EXTRA` of the known messages; an unknown id cannot be validated and is skipped.
 #[must_use]
 pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
     match msgid {
@@ -176,10 +177,11 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
     }
 }
 
-/// Akış ayrıştırıcısı: baytlar parça parça gelir (UART veya UDP).
+/// Stream parser: bytes arrive piece by piece (UART or UDP).
 ///
-/// Bozuk veya bilinmeyen çerçeve atlanır, sonraki `0xFD` aranır; atlanan
-/// bayt sayısı raporlanır ([`Parser::dropped`]). Tahsis yoktur.
+/// A corrupt or unknown frame is skipped and the next `0xFD` is searched for;
+/// the number of skipped bytes is reported ([`Parser::dropped`]). There is no
+/// allocation.
 pub struct Parser {
     buf: [u8; MAX_FRAME_LEN + 13],
     n: usize,
@@ -193,7 +195,7 @@ impl Default for Parser {
 }
 
 impl Parser {
-    /// Boş ayrıştırıcı.
+    /// An empty parser.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -203,13 +205,13 @@ impl Parser {
         }
     }
 
-    /// Atlanan (çerçeveye ait olmayan veya doğrulanamayan) bayt sayısı.
+    /// Number of skipped bytes (not part of a frame or not validated).
     #[must_use]
     pub const fn dropped(&self) -> u32 {
         self.dropped
     }
 
-    /// Bir bayt ekler; tamamlanan geçerli çerçeveyi döner.
+    /// Adds a byte; returns the completed valid frame.
     pub fn push(&mut self, b: u8) -> Option<Frame> {
         if self.n == 0 && b != STX_V2 {
             self.dropped = self.dropped.saturating_add(1);
@@ -222,28 +224,28 @@ impl Parser {
         self.poll()
     }
 
-    /// Arabellekte tamamlanmış bir çerçeve varsa döner (yeni bayt
-    /// beklemeden). Bir datagram/okuma sonrası `None` dönene kadar
-    /// çağrılmalıdır: bir okumada birden çok çerçeve gelebilir.
+    /// Returns a completed frame in the buffer, if there is one (without
+    /// waiting for a new byte). After a datagram/read it must be called until
+    /// it returns `None`: one read can bring several frames.
     pub fn poll(&mut self) -> Option<Frame> {
         loop {
             match self.try_frame() {
                 Step::Frame(f) => return Some(f),
                 Step::NeedMore => return None,
-                // Yanlış senkron: bir bayt kaydırılıp arabellek hemen
-                // yeniden taranır (tam çerçeveler zaten içinde olabilir).
+                // Wrong sync: shift by one byte and rescan the buffer at
+                // once (complete frames may already be inside).
                 Step::Bad => self.resync(1),
             }
         }
     }
 
-    /// Datagram (UDP) bitti: yarım kalan aday çerçeve artık
-    /// tamamlanamaz, atılır; arabellekte kalan çerçeveler sırayla döner.
-    /// `None` dönene kadar çağrılır.
+    /// The datagram (UDP) is over: a half-received candidate frame can no
+    /// longer be completed and is dropped; the frames left in the buffer come
+    /// back in order. Called until it returns `None`.
     ///
-    /// MAVLink over UDP'de bir çerçeve iki datagrama bölünmez. Çöpteki yanlış
-    /// bir `0xFD` büyük bir uzunluk iddia ederse akış ayrıştırıcısı o kadar
-    /// baytı bekler; datagram sınırında bu bekleme kesilir.
+    /// In MAVLink over UDP a frame is not split across two datagrams. If a
+    /// wrong `0xFD` in garbage claims a large length, the stream parser waits
+    /// for that many bytes; this wait is cut at the datagram boundary.
     pub fn end_of_datagram(&mut self) -> Option<Frame> {
         loop {
             match self.try_frame() {
@@ -305,7 +307,7 @@ impl Parser {
         self.dropped = self.dropped.saturating_add(1);
         self.buf.copy_within(skip..self.n, 0);
         self.n -= skip;
-        // Kalan baytlarda bir sonraki STX'e kadar at.
+        // Discard up to the next STX in the remaining bytes.
         let next = self.buf[..self.n].iter().position(|&b| b == STX_V2);
         match next {
             Some(i) => {
@@ -325,10 +327,10 @@ impl Parser {
     }
 }
 
-// Frame (~270 B) yığında kısa ömürlüdür; kutulamak tahsis gerektirirdi.
+// Frame (~270 B) is short-lived on the stack; boxing it would need allocation.
 #[allow(
     clippy::large_enum_variant,
-    reason = "tahsis yok; değer hemen tüketilir"
+    reason = "no allocation; the value is consumed at once"
 )]
 enum Step {
     Frame(Frame),
@@ -336,7 +338,7 @@ enum Step {
     Bad,
 }
 
-// ------------------------------------------------------------ mesajlar
+// ------------------------------------------------------------ messages
 
 struct W<'a>(&'a mut [u8], usize);
 impl W<'_> {
@@ -346,7 +348,7 @@ impl W<'_> {
     }
 }
 
-/// Kısa yükü sıfırla tamamlayıp okur.
+/// Reads a short payload after filling it out with zeros.
 struct R<'a>(&'a [u8], usize);
 impl R<'_> {
     fn take<const K: usize>(&mut self) -> [u8; K] {
@@ -461,19 +463,19 @@ msg!(
 );
 
 msg!(
-    /// HEARTBEAT (#0): araç tipi, mod, arm durumu; 1 Hz.
+    /// HEARTBEAT (#0): vehicle type, mode, arm state; 1 Hz.
     Heartbeat, id = 0, crc = 50, len = 9, {
-        /// Otopilota özgü mod (Oxipilot: [`custom_mode`] eşlemesi).
+        /// Autopilot-specific mode (Oxipilot: the [`custom_mode`] mapping).
         custom_mode: u32,
         /// `MAV_TYPE` (2: quadrotor, 6: GCS).
         mav_type: u8,
         /// `MAV_AUTOPILOT` (0: generic).
         autopilot: u8,
-        /// `MAV_MODE_FLAG` bitleri.
+        /// `MAV_MODE_FLAG` bits.
         base_mode: u8,
         /// `MAV_STATE`.
         system_status: u8,
-        /// MAVLink sürümü (3).
+        /// MAVLink version (3).
         mavlink_version: u8,
     }
 );
@@ -481,19 +483,19 @@ msg!(
 msg!(
     /// SET_MODE (#11).
     SetMode, id = 11, crc = 89, len = 6, {
-        /// Otopilota özgü mod.
+        /// Autopilot-specific mode.
         custom_mode: u32,
-        /// Hedef sistem.
+        /// Target system.
         target_system: u8,
-        /// `MAV_MODE_FLAG` bitleri.
+        /// `MAV_MODE_FLAG` bits.
         base_mode: u8,
     }
 );
 
 msg!(
-    /// ATTITUDE (#30): yönelim (rad) ve açısal hız (rad/s), NED/FRD.
+    /// ATTITUDE (#30): attitude (rad) and angular rate (rad/s), NED/FRD.
     Attitude, id = 30, crc = 39, len = 28, {
-        /// Açılıştan beri ms.
+        /// Since boot, ms.
         time_boot_ms: u32,
         /// Roll, rad.
         roll: f32,
@@ -501,53 +503,53 @@ msg!(
         pitch: f32,
         /// Yaw, rad.
         yaw: f32,
-        /// Roll hızı, rad/s.
+        /// Roll rate, rad/s.
         rollspeed: f32,
-        /// Pitch hızı, rad/s.
+        /// Pitch rate, rad/s.
         pitchspeed: f32,
-        /// Yaw hızı, rad/s.
+        /// Yaw rate, rad/s.
         yawspeed: f32,
     }
 );
 
 msg!(
-    /// GLOBAL_POSITION_INT (#33): kestirilen küresel konum.
+    /// GLOBAL_POSITION_INT (#33): the estimated global position.
     GlobalPositionInt, id = 33, crc = 104, len = 28, {
-        /// Açılıştan beri ms.
+        /// Since boot, ms.
         time_boot_ms: u32,
-        /// Enlem, 1e-7 derece.
+        /// Latitude, 1e-7 degree.
         lat: i32,
-        /// Boylam, 1e-7 derece.
+        /// Longitude, 1e-7 degree.
         lon: i32,
-        /// Ortalama deniz seviyesi (burada elipsoit) üstü yükseklik, mm.
+        /// Altitude above mean sea level (the ellipsoid here), mm.
         alt: i32,
-        /// Kalkış noktasına göre yükseklik, mm.
+        /// Altitude relative to the takeoff point, mm.
         relative_alt: i32,
-        /// Kuzey hızı, cm/s.
+        /// North velocity, cm/s.
         vx: i16,
-        /// Doğu hızı, cm/s.
+        /// East velocity, cm/s.
         vy: i16,
-        /// Aşağı hız, cm/s.
+        /// Down velocity, cm/s.
         vz: i16,
-        /// Yön, santi-derece (0..35999; bilinmiyorsa 65535).
+        /// Heading, centidegrees (0..35999; 65535 if unknown).
         hdg: u16,
     }
 );
 
 msg!(
-    /// MANUAL_CONTROL (#69): yer istasyonu joystick'i (uzantılar hariç).
+    /// MANUAL_CONTROL (#69): the ground station joystick (extensions omitted).
     ManualControl, id = 69, crc = 243, len = 11, {
-        /// Pitch (ileri +), -1000..1000.
+        /// Pitch (forward +), -1000..1000.
         x: i16,
-        /// Roll (sağa +), -1000..1000.
+        /// Roll (right +), -1000..1000.
         y: i16,
-        /// Gaz, 0..1000.
+        /// Throttle, 0..1000.
         z: i16,
-        /// Yaw (saat yönü +), -1000..1000.
+        /// Yaw (clockwise +), -1000..1000.
         r: i16,
-        /// Düğmeler.
+        /// Buttons.
         buttons: u16,
-        /// Hedef sistem.
+        /// Target system.
         target: u8,
     }
 );
@@ -555,35 +557,35 @@ msg!(
 msg!(
     /// COMMAND_LONG (#76).
     CommandLong, id = 76, crc = 152, len = 33, {
-        /// Parametre 1.
+        /// Parameter 1.
         param1: f32,
-        /// Parametre 2.
+        /// Parameter 2.
         param2: f32,
-        /// Parametre 3.
+        /// Parameter 3.
         param3: f32,
-        /// Parametre 4.
+        /// Parameter 4.
         param4: f32,
-        /// Parametre 5.
+        /// Parameter 5.
         param5: f32,
-        /// Parametre 6.
+        /// Parameter 6.
         param6: f32,
-        /// Parametre 7.
+        /// Parameter 7.
         param7: f32,
         /// `MAV_CMD`.
         command: u16,
-        /// Hedef sistem.
+        /// Target system.
         target_system: u8,
-        /// Hedef bileşen.
+        /// Target component.
         target_component: u8,
-        /// Onay sayacı.
+        /// Confirmation counter.
         confirmation: u8,
     }
 );
 
 msg!(
-    /// COMMAND_ACK (#77) (uzantılar hariç).
+    /// COMMAND_ACK (#77) (extensions omitted).
     CommandAck, id = 77, crc = 143, len = 3, {
-        /// Yanıtlanan `MAV_CMD`.
+        /// The `MAV_CMD` being answered.
         command: u16,
         /// `MAV_RESULT`.
         result: u8,
@@ -884,7 +886,7 @@ pub mod param_type {
     pub const REAL32: u8 = 9;
 }
 
-/// `MAV_CMD` değerleri.
+/// `MAV_CMD` values.
 pub mod cmd {
     /// NAV_RETURN_TO_LAUNCH.
     pub const NAV_RETURN_TO_LAUNCH: u16 = 20;
@@ -908,40 +910,41 @@ pub mod cmd {
     pub const COMPONENT_ARM_DISARM: u16 = 400;
 }
 
-/// `MAV_RESULT` değerleri.
+/// `MAV_RESULT` values.
 pub mod result {
-    /// Kabul edildi.
+    /// Accepted.
     pub const ACCEPTED: u8 = 0;
-    /// Şu an uygulanamaz.
+    /// Cannot be applied now.
     pub const TEMPORARILY_REJECTED: u8 = 1;
-    /// Reddedildi.
+    /// Denied.
     pub const DENIED: u8 = 2;
     /// Accepted but could not be done.
     pub const FAILED: u8 = 4;
-    /// Desteklenmiyor.
+    /// Not supported.
     pub const UNSUPPORTED: u8 = 3;
 }
 
-/// `MAV_MODE_FLAG` bitleri.
+/// `MAV_MODE_FLAG` bits.
 pub mod mode_flag {
-    /// Özel mod (custom_mode) geçerli.
+    /// The custom mode (custom_mode) is valid.
     pub const CUSTOM_MODE_ENABLED: u8 = 1;
-    /// Motorlar arm.
+    /// Motors armed.
     pub const SAFETY_ARMED: u8 = 128;
 }
 
-/// `MAV_STATE` değerleri.
+/// `MAV_STATE` values.
 pub mod state {
-    /// Arm edilebilir, beklemede.
+    /// Can be armed, standing by.
     pub const STANDBY: u8 = 3;
-    /// Uçuşta / arm.
+    /// In flight / armed.
     pub const ACTIVE: u8 = 4;
     /// Failsafe.
     pub const CRITICAL: u8 = 5;
 }
 
-/// Oxipilot'un `custom_mode` eşlemesi: uçuş modu sırası (log şemasındaki
-/// etiketlerle aynı). Bu sabitler yer istasyonu ile sözleşmedir.
+/// Oxipilot's `custom_mode` mapping: the flight mode order (the same as the
+/// tags in the log schema). These constants are a contract with the ground
+/// station.
 pub mod custom_mode {
     /// Disarmed.
     pub const DISARMED: u32 = 0;

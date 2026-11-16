@@ -1,30 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Otopilot çekirdeğinin ortak tipleri.
+//! Common types of the autopilot core.
 //!
-//! Bu crate, çekirdeğin tüm katmanlarının konuştuğu dili tanımlar: zaman,
-//! sensör örnekleri, durum, aktüatör komutları ve `Inputs`/`Outputs`
-//! sözleşmesi.
+//! This crate defines the language that all layers of the core speak: time,
+//! sensor samples, state, actuator commands and the `Inputs`/`Outputs`
+//! contract.
 //!
-//! # Bağlayıcı kısıtlar
+//! # Binding constraints
 //!
-//! - **Sıfır zorunlu bağımlılık.** Yalnızca `core` kullanılır. `serde` bir
-//!   opsiyonel özelliktir ve host araçları (log çözücü, senaryo okuyucu) için
-//!   açılır; Tier 0 firmware'ine girmez.
-//! - **`no_std`, tahsis yok.** Tüm koleksiyonlar sabit boyutludur.
-//! - **Zaman argümandır, çağrı değil** (ADR-0003). Bu crate bilinçli olarak
-//!   `now()` benzeri bir fonksiyon *sunmaz*: [`Timestamp`] yalnızca dışarıdan
-//!   verilebilir. Bu tek kısıt, SITL'i hızlandırılmış koşmayı ve girdi-tam
-//!   log replay'i mümkün kılan şeydir.
-//! - **`f32` disiplini.** F405 FPU'su tek duyarlıklıdır; çekirdekte `f64`
-//!   kullanılmaz. Coğrafi koordinatlar bu yüzden tamsayı ölçekli tutulur
-//!   (bkz. [`GnssFix`]).
+//! - **Zero mandatory dependencies.** Only `core` is used. `serde` is an
+//!   optional feature and is enabled for host tools (log decoder, scenario reader);
+//!   it does not enter the Tier 0 firmware.
+//! - **`no_std`, no allocation.** All collections are fixed-size.
+//! - **Time is an argument, not a call** (ADR-0003). This crate deliberately
+//!   does *not* offer a `now()`-like function: [`Timestamp`] can only
+//!   be given from outside. This single constraint is what makes it possible to run SITL accelerated and to
+//!   replay input-complete logs.
+//! - **`f32` discipline.** The F405 FPU is single precision; `f64`
+//!   is not used in the core. Geographic coordinates are therefore kept integer-scaled
+//!   (see [`GnssFix`]).
 //!
-//! # Birim gösterimi
+//! # Unit notation
 //!
-//! Skaler birimler için newtype sarmalayıcı yerine **alan adı son eki**
-//! kullanılır (`gyro_rps`, `accel_mps2`, `pressure_pa`). Bu, gömülü otopilot
-//! pratiğiyle uyumludur ve matris/vektör matematiğinde newtype sürtünmesi
-//! yaratmaz. Birim, alan adında ve doküman yorumunda daima açıktır.
+//! For scalar units, a **field name suffix** is used instead of a newtype
+//! wrapper (`gyro_rps`, `accel_mps2`, `pressure_pa`). This is consistent with embedded autopilot
+//! practice and does not create newtype friction in matrix/vector math.
+//! The unit is always explicit in the field name and in the doc comment.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]

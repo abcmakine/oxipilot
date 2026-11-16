@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Dış simülatör bağlantısı: otopilot tarafı (`oxi-simlink` sunucusu).
+//! External simulator link: the autopilot side (`oxi-simlink` server).
 //!
-//! Simülatör adaptörü (JSBSim, Gazebo, ...) her adımda bir
-//! [`SensorFrame`] gönderir; burada `Autopilot::step()` koşar ve yanıt olarak
-//! [`ActuatorFrame`] döner. Zaman simülatörden gelir; lockstep'tir.
+//! The simulator adapter (JSBSim, Gazebo, ...) sends a
+//! [`SensorFrame`] every step; `Autopilot::step()` runs here and the reply is an
+//! [`ActuatorFrame`]. Time comes from the simulator; it is lockstep.
 //!
-//! Dış simülatörlerde RC yoktur. RC çubuklarını ve komutları yerleşik bir
-//! **uçuş profili** üretir ([`HoverProfile`]): yerde bekle → arm → PositionHold'da
-//! hedef irtifaya tırman → tut → in → disarm. Profil, çekirdeğin kestirimine
-//! göre ilerler (gerçek pilot gibi); doğrulama ise simülatörün gönderdiği
-//! gerçek durumla (truth) yapılır.
+//! External simulators have no RC. A built-in **flight profile** ([`HoverProfile`])
+//! produces the RC sticks and commands: wait on the ground → arm → climb to the target
+//! altitude in PositionHold → hold → descend → disarm. The profile advances on the
+//! core's estimate (like a real pilot); the check, on the other hand, uses the true
+//! state (truth) sent by the simulator.
 
 use std::io::{self, Write};
 use std::net::{SocketAddr, UdpSocket};
@@ -22,14 +22,14 @@ use core_types::{
 };
 use oxi_simlink::{ACTUATOR_FRAME_LEN, ActuatorFrame, SensorFrame, flag};
 
-/// Yerleşik uçuş profili: PositionHold'da kalkış, konum tutma, iniş.
+/// Built-in flight profile: take-off in PositionHold, position hold, landing.
 #[derive(Clone, Copy, Debug)]
 pub struct HoverProfile {
-    /// Arm öncesi yerde bekleme (kestirim yakınsaması), s.
+    /// Wait on the ground before arming (estimator convergence), s.
     pub ground_s: f32,
-    /// Hedef irtifa, m.
+    /// Target altitude, m.
     pub target_alt_m: f32,
-    /// Hedefte tutma süresi, s.
+    /// Hold time at the target, s.
     pub hold_s: f32,
 }
 
@@ -53,76 +53,85 @@ enum Phase {
     Done,
 }
 
-/// Koşu özeti (gerçek duruma göre).
+/// Run summary (based on the true state).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ExternalSummary {
-    /// İşlenen sensör çerçevesi.
+    /// Sensor frames processed.
     pub frames: u64,
-    /// Çözülemeyip reddedilen paket (yabancı veya sürüm/uzunluk uyuşmazlığı).
+    /// Packets rejected as undecodable (foreign, or version/length mismatch).
     pub rejected: u64,
-    /// İlk reddin nedeni (adaptör geliştirirken tanılama için).
+    /// Reason for the first rejection (for diagnosis while developing an adapter).
     pub first_reject: Option<(usize, oxi_simlink::Error)>,
-    /// Arm olundu mu.
+    /// Whether the vehicle armed.
     pub armed: bool,
-    /// PositionHold'a geçildi mi.
+    /// Whether PositionHold was entered.
     pub poshold: bool,
-    /// En yüksek gerçek irtifa, m.
+    /// Highest true altitude, m.
     pub max_alt_m: f32,
-    /// Tutma fazında (ilk 3 s'lik oturma hariç) gerçek irtifanın en büyük
-    /// sapması, m.
+    /// Largest deviation of the true altitude in the hold phase (excluding the first
+    /// 3 s of settling), m.
     pub hold_dev_m: f32,
-    /// Tutma fazında (ilk 3 s hariç) gerçek yatay konumun en büyük sapması, m.
+    /// Largest deviation of the true horizontal position in the hold phase (excluding the first 3 s), m.
     pub hold_horiz_m: f32,
-    /// Tutma fazında en büyük gerçek eğim, derece.
+    /// Largest true tilt in the hold phase, degrees.
     pub hold_tilt_deg: f32,
-    /// İnişte yere değme hızı (gerçek), m/s.
+    /// Touchdown speed on landing (true), m/s.
     pub touchdown_mps: Option<f32>,
-    /// Son mod.
+    /// Final mode.
     pub final_mode: FlightMode,
-    /// Profil tamamlandı mı (iniş sonrası disarm).
+    /// Whether the profile completed (disarm after landing).
     pub completed: bool,
 }
 
 impl ExternalSummary {
-    /// `--expect-hover` ölçütleri. Geçemeyen ölçütlerin açıklamaları.
+    /// `--expect-hover` criteria. Descriptions of the criteria that failed.
     #[must_use]
     pub fn hover_failures(&self, p: &HoverProfile) -> Vec<String> {
         let mut f = Vec::new();
         if !self.armed {
-            f.push("arm olunamadı".into());
+            f.push("did not arm".into());
         }
         if !self.poshold {
-            f.push("PositionHold'a geçilemedi".into());
+            f.push("could not enter PositionHold".into());
         }
         if self.max_alt_m < 0.8 * p.target_alt_m {
             f.push(format!(
-                "hedef irtifaya ulaşılamadı ({:.2} m)",
+                "target altitude not reached ({:.2} m)",
                 self.max_alt_m
             ));
         }
         if self.hold_dev_m > 0.5 {
-            f.push(format!("tutma sapması {:.2} m > 0.5 m", self.hold_dev_m));
+            f.push(format!("hold deviation {:.2} m > 0.5 m", self.hold_dev_m));
         }
         if self.hold_horiz_m > 1.0 {
-            f.push(format!("yatay sapma {:.2} m > 1.0 m", self.hold_horiz_m));
+            f.push(format!(
+                "horizontal deviation {:.2} m > 1.0 m",
+                self.hold_horiz_m
+            ));
         }
         if self.hold_tilt_deg > 5.0 {
-            f.push(format!("tutmada eğim {:.1}° > 5°", self.hold_tilt_deg));
+            f.push(format!(
+                "tilt while holding {:.1}° > 5°",
+                self.hold_tilt_deg
+            ));
         }
         match self.touchdown_mps {
-            Some(v) if v > 2.0 => f.push(format!("sert iniş {v:.2} m/s")),
-            None => f.push("yere inmedi".into()),
+            Some(v) if v > 2.0 => f.push(format!("hard landing {v:.2} m/s")),
+            None => f.push("did not land".into()),
             _ => {}
         }
         if !self.completed || self.final_mode != FlightMode::Disarmed {
-            f.push(format!("profil tamamlanmadı (mod {:?})", self.final_mode));
+            f.push(format!(
+                "profile did not complete (mode {:?})",
+                self.final_mode
+            ));
         }
         f
     }
 }
 
 const RC_PERIOD_US: u64 = 20_000;
-const ORTA: u16 = 1500;
+const MID: u16 = 1500;
 
 struct ProfileState {
     p: HoverProfile,
@@ -134,11 +143,11 @@ struct ProfileState {
 }
 
 impl ProfileState {
-    /// Bu adımın RC çerçevesi ve komutları; çıktıya göre faz ilerler.
+    /// This step's RC frame and commands; the phase advances on the output.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "süreler küçük ve pozitif"
+        reason = "durations are small and positive"
     )]
     fn inputs(&mut self, t_us: u64, last: Option<&Outputs>) -> (Option<RcInput>, Vec<Command>) {
         let s = |x: f32| (x * 1e6) as u64;
@@ -176,7 +185,7 @@ impl ProfileState {
         let throttle = match self.phase {
             Phase::Ground | Phase::Arming | Phase::Done | Phase::Descend => 1000,
             Phase::Climb => 1900,
-            Phase::Hold => ORTA,
+            Phase::Hold => MID,
         };
         let rc = (t_us >= self.next_rc_us).then(|| {
             self.next_rc_us = t_us + RC_PERIOD_US;
@@ -185,20 +194,20 @@ impl ProfileState {
                 channel_count: 4,
                 ..RcInput::default()
             };
-            r.channels[..4].copy_from_slice(&[ORTA, ORTA, throttle, ORTA]);
+            r.channels[..4].copy_from_slice(&[MID, MID, throttle, MID]);
             r
         });
         (rc, cmds)
     }
 }
 
-/// Dış simülatörü `bind` adresinde bekler ve profili sonuna kadar uçar.
+/// Waits for the external simulator at the `bind` address and flies the profile to the end.
 ///
-/// Simülatör `idle_timeout` boyunca çerçeve göndermezse koşu biter.
+/// The run ends if the simulator sends no frame for `idle_timeout`.
 ///
 /// # Errors
 ///
-/// Soket açılamazsa veya log yazılamazsa.
+/// If the socket cannot be opened or the log cannot be written.
 pub fn run_external(
     bind: SocketAddr,
     profile: HoverProfile,
@@ -206,8 +215,8 @@ pub fn run_external(
     idle_timeout: StdDuration,
 ) -> io::Result<ExternalSummary> {
     let sock = UdpSocket::bind(bind)?;
-    // İlk çerçeve için daha uzun beklenir: adaptör (JSBSim yükleme, Windows'ta
-    // yeni .exe'nin ilk açılış taraması) geç başlayabilir.
+    // The first frame is awaited longer: the adapter (JSBSim loading, the first-launch
+    // scan of a new .exe on Windows) may start late.
     sock.set_read_timeout(Some(idle_timeout.max(StdDuration::from_secs(60))))?;
     let mut ap = Autopilot::new(Config::sitl());
     let mut log = log;
@@ -250,23 +259,23 @@ pub fn run_external(
             {
                 break;
             }
-            // Windows: kapanmış bir uca gönderilen paketin ICMP yanıtı
-            // sonraki okumada "bağlantı sıfırlandı" olarak gelir; UDP'de
-            // bağlantı yoktur, beklemeye devam edilir.
+            // Windows: the ICMP reply to a packet sent to a closed endpoint
+            // arrives on the next read as "connection reset"; UDP has
+            // no connection, so we keep waiting.
             Err(e) if e.kind() == io::ErrorKind::ConnectionReset => continue,
             Err(e) => return Err(e),
         };
         let f = match SensorFrame::decode(&buf[..n]) {
             Ok(f) => f,
             Err(e) => {
-                // Yabancı veya uyumsuz paket: sayılır, sessizce yutulmaz.
+                // Foreign or incompatible packet: it is counted, not swallowed silently.
                 sum.rejected += 1;
                 sum.first_reject.get_or_insert((n, e));
                 continue;
             }
         };
-        // Adaptör yanıt alamayıp aynı çerçeveyi yeniden gönderdiyse çekirdek
-        // ikinci kez koşmaz; son yanıt tekrarlanır.
+        // If the adapter got no reply and re-sent the same frame, the core
+        // does not run a second time; the last reply is repeated.
         if last_t == Some(f.t_us) {
             if let Some(o) = &last {
                 sock.send_to(&actuator_frame(&f, o), from)?;
@@ -306,7 +315,7 @@ pub fn run_external(
         }
         sock.send_to(&actuator_frame(&f, &out), from)?;
 
-        // Özet: gerçek duruma göre.
+        // Summary: based on the true state.
         sum.armed |= out.mode.allows_armed();
         sum.poshold |= out.mode == FlightMode::PositionHold;
         sum.final_mode = out.mode;
@@ -316,9 +325,9 @@ pub fn run_external(
             if alt > 0.5 {
                 airborne = true;
             }
-            // Tutma ölçümü 3 s sonra başlar: çubuk bırakıldığı anda araç hâlâ
-            // tırmanma hızındadır ve hedefi aşıp geri oturur; ölçülmek
-            // istenen aşım değil, tutma hatasıdır.
+            // The hold measurement starts after 3 s: at the moment the stick is released the vehicle is still
+            // at climb speed and overshoots the target before settling back; what
+            // we want to measure is the hold error, not the overshoot.
             let settled = f.t_us.saturating_sub(prof.phase_t_us) >= 3_000_000;
             if prof.phase == Phase::Hold && settled {
                 let ne = [f.truth_pos_ned_m[0], f.truth_pos_ned_m[1]];
@@ -428,7 +437,7 @@ fn actuator_frame(f: &SensorFrame, o: &Outputs) -> [u8; ACTUATOR_FRAME_LEN] {
     r.encode()
 }
 
-/// Gövde z ekseninin dikeyle açısı, derece (`q = [w, x, y, z]`).
+/// Angle of the body z axis from vertical, degrees (`q = [w, x, y, z]`).
 fn tilt_deg(q: [f32; 4]) -> f32 {
     let [_, x, y, _] = q;
     // R[2][2] = 1 - 2(x² + y²)
@@ -441,23 +450,23 @@ fn write_frame(
     enc: impl FnOnce(&mut [u8]) -> Result<usize, oxi_log::EncodeError>,
 ) -> io::Result<()> {
     let mut b = [0u8; oxi_log::RECOMMENDED_BUF];
-    let n = enc(&mut b).map_err(|e| io::Error::other(format!("log kodlama: {e:?}")))?;
+    let n = enc(&mut b).map_err(|e| io::Error::other(format!("log encoding: {e:?}")))?;
     w.write_all(&b[..n])
 }
 
-/// Referans adaptör: projenin kendi SITL fiziğini ve sensör modellerini
-/// `oxi-simlink` üzerinden bir otopilot sunucusuna bağlar.
+/// Reference adapter: connects the project's own SITL physics and sensor models
+/// to an autopilot server over `oxi-simlink`.
 ///
-/// Dış simülatör adaptörlerinin (JSBSim, Gazebo) örnek aldığı uygulamadır ve
-/// protokolü CI'da dış araç olmadan sınar.
+/// It is the implementation that external simulator adapters (JSBSim, Gazebo) take as a model, and
+/// it exercises the protocol in CI without an external tool.
 ///
 /// # Errors
 ///
-/// Soket hatası veya otopilot yanıt vermezse.
+/// On a socket error, or if the autopilot does not respond.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "süreler küçük ve pozitif"
+    reason = "durations are small and positive"
 )]
 pub fn reference_client(server: SocketAddr, duration_s: f32, seed: u64) -> io::Result<()> {
     use sim_physics::{BodyState, Environment};
@@ -508,22 +517,22 @@ pub fn reference_client(server: SocketAddr, duration_s: f32, seed: u64) -> io::R
             f.flags |= flag::MAG;
             f.field_gauss = [m.field_gauss.x, m.field_gauss.y, m.field_gauss.z];
         }
-        // Yanıt gelene kadar (ilk çerçevede sunucu henüz hazır olmayabilir)
-        // aynı çerçeve yeniden gönderilir.
-        let a = 'yanit: {
-            let bitis =
+        // Until a reply arrives (the server may not be ready yet on the first frame)
+        // the same frame is re-sent.
+        let a = 'reply: {
+            let deadline =
                 std::time::Instant::now() + StdDuration::from_secs(if k == 0 { 15 } else { 2 });
-            while std::time::Instant::now() < bitis {
+            while std::time::Instant::now() < deadline {
                 sock.send_to(&f.encode(), server)?;
                 match sock.recv_from(&mut buf) {
                     Ok((n, _)) => {
                         if let Ok(a) = ActuatorFrame::decode(&buf[..n])
                             && a.seq == f.seq
                         {
-                            break 'yanit a;
+                            break 'reply a;
                         }
                     }
-                    // Sunucu henüz hazır değil (Windows'ta ConnectionReset).
+                    // The server is not ready yet (ConnectionReset on Windows).
                     Err(e)
                         if matches!(
                             e.kind(),
@@ -539,7 +548,7 @@ pub fn reference_client(server: SocketAddr, duration_s: f32, seed: u64) -> io::R
             }
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "otopilot yanıt vermiyor",
+                "autopilot is not responding",
             ));
         };
         let cmd = if a.armed {
@@ -558,10 +567,10 @@ mod tests {
     use super::*;
     use std::thread;
 
-    /// Protokolü uçtan uca sınar: bu süreçteki SITL fiziğini UDP üzerinden
-    /// sürer (referans adaptör). Dış araç gerektirmez.
+    /// Exercises the protocol end to end: drives the SITL physics in this process over UDP
+    /// (reference adapter). Needs no external tool.
     #[test]
-    fn referans_adaptorle_profil_ucusu_tamamlanir() {
+    fn profile_flight_completes_with_reference_adapter() {
         let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
         let addr = sock.local_addr().unwrap();
         drop(sock);
@@ -575,7 +584,7 @@ mod tests {
         });
         crate::external::reference_client(addr, 30.0, 1).unwrap();
         let s = srv.join().unwrap();
-        let hatalar = s.hover_failures(&prof);
-        assert!(hatalar.is_empty(), "{hatalar:?} {s:?}");
+        let failures = s.hover_failures(&prof);
+        assert!(failures.is_empty(), "{failures:?} {s:?}");
     }
 }

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
 name = "oxi-board"
-description = "Kart tanım formatı (unified target) ayrıştırıcı ve doğrulayıcı."
+description = "Board definition format (unified target) parser and validator."
 license = "Apache-2.0"
 version.workspace = true
 edition.workspace = true
@@ -13,8 +13,8 @@ authors.workspace = true
 workspace = true
 
 [features]
-# Varsayılan kapalı: firmware yalnızca `no_std` değer tiplerini (pin, rotasyon,
-# protokol) görür. TOML ayrıştırma ve lint `std` arkasındadır (boardlint, test).
+# Off by default: the firmware only sees the `no_std` value types (pin,
+# rotation, protocol). TOML parsing and lint sit behind `std` (boardlint, tests).
 default = []
 std = ["dep:serde", "serde/std", "dep:toml"]
 

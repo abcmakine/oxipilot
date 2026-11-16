@@ -1,0 +1,75 @@
+# Code map: where is it decided?
+
+One row per question; each points to the file and the function that
+decides it. "lib.rs" alone means `crates/core-autopilot/src/lib.rs`
+(`Autopilot` methods); "firmware" means `crates/firmware/src`. The order
+of a step is on [Life of a control step](../architecture/control-step.md).
+
+## Flight decisions (the core)
+
+| Question | Where |
+|---|---|
+| May it arm, and why not? | lib.rs `arm_reject_reason` (order of checks), `handle_command` arm `Command::Arm` (what arming resets: home, controllers, `landed`) |
+| May it change to mode X? | lib.rs `handle_command`, one arm per `Command::SetMode(..)`; catch-all refuses `ModeUnsupportedForVehicle` |
+| Disarm in the air? | lib.rs `handle_command` (`NotLanded` for ground station and onboard sources), `is_stop_command`, `Command::EmergencyStop` |
+| RC loss, attitude loss, gyro loss in Manual, position loss | lib.rs `supervise`, `enter_failsafe`, `rc_ok`, `attitude_ok`, `GYRO_LOSS_T` |
+| What the failsafe does after the hold | lib.rs `supervise` (end of `FS_HOLD_T`: `can_return` -> `enter_return`, else stays in SafetyOverride), `control` branch `SafetyOverride` |
+| Geofence breach and restore | `crates/core-compliance` `Compliance::evaluate`, `classify`; lib.rs `supervise_fence`, `fence_input_from` |
+| Fence limits on climb and speed | `Compliance::limit_climb`, `Compliance::limit_velocity_ne`, `Compliance::ceiling_m` |
+| Remote ID required? | `ComplianceConfig::regulated` / `sitl` / `bench` (`crates/core-types/src/compliance.rs`); verdict in `Compliance::evaluate` |
+| Is it on the ground? (landing, take-off) | lib.rs `update_landed`, `manual_takeoff_landing`, constants `LANDING_CONFIRM`, `TOUCHDOWN_RAMP_S`, `STILL_CLIMB_MPS`, `TAKEOFF_RISE_M` |
+| Disarm after idling | lib.rs `update_idle_disarm` (`DISARM_IDLE_T`; 1 s `FAILSAFE_DISARM_AFTER` in Return and SafetyOverride) |
+| The transmitter's switches | lib.rs `rc_switches`, `kill_switch_on`, `rc_channel_us`, `mode_switch_position`; `params::mode_from_code` |
+| Stick mapping and channel clashes | lib.rs `stick` (`RC_MAP_*`); `params::rc_channels_valid` |
+| Thrust gain (thrust-to-weight learned in flight) | lib.rs `learn_thrust_gain`, applied at the top of `control` |
+| Expo in Manual | lib.rs `expo` (`ACRO_EXPO`, `ACRO_EXPO_Y`), used in the Manual branch of `control` |
+| Bench limits | lib.rs `bench_scale` (`BENCH_MOTOR_MAX`), `BENCH_ARM_LIMIT` check at the top of `step`; profile chosen in firmware `main` from `BENCH_PROFILE` |
+| Attitude and rate control | `crates/core-control` `AttitudeController::update`, `update_rate` (INDI); setpoints in lib.rs `stick_attitude_setpoint`, `position_attitude_setpoint` |
+| Height and position loops | `ClimbRateController::update`, `HorizontalVelocityController::update`, `tilt_from_accel`, `tilt_compensate`; lib.rs `althold_climb_setpoint` |
+| Return phases | lib.rs `enter_return`, `advance_return` (`RtlPhase`) |
+| Mission items | `crates/core-mission` `Mission::replace`, `local_target`; lib.rs `start_mission`, `begin_item`, `advance_mission` |
+| Motor commands from torque and thrust | `crates/core-allocation` `allocate_quad_x` |
+| Frame geometry | `crates/core-vehicle` `Frame::geometry`; simulator copy `sim_vehicles::frames` |
+| Which output drives which motor | `params::motor_outputs`, `params::motor_outputs_valid` (arm check), `default_out` |
+| Gyro calibration | lib.rs `GyroCal` (`GYRO_CAL_*`), `handle_command` `CalibrateGyro`, end in `step` phase 2; `Estimator::set_gyro_bias` |
+| Accelerometer calibration | `crates/core-autopilot/src/accel_cal.rs` `AccelCal::add`, `side_of`, `result`; lib.rs `accel_cal_progress`; `Estimator::set_accel_cal` |
+| Estimator start-up, flags, reset | `crates/core-estimator/src/lib.rs` `accumulate_init`, `try_finish_init`, `flags`, `healthy`, `update` |
+| Parameter checks | `crates/params` `ParamSet::set` (`check`); lib.rs `apply_params` |
+| Time going backwards | lib.rs `step` phase 1 (`TimeRegression`, `handle_commands` with `clock_fault`) |
+
+## Platform decisions (the firmware)
+
+| Question | Where |
+|---|---|
+| What goes to the ESCs | firmware `motors.rs` `Motors::update`, `disarmed_action`; `oxi_drivers::esc::dshot::esc_frames` (the one host-tested decision); wire `platform_embassy::dshot` |
+| Motor test limits | firmware `main.rs` `motor_test`; `motors.rs` `start_test`, `stop_test`, `TEST_MAX_MS`, `TEST_NOT_BEFORE_MS` |
+| Spin direction commands | `motors.rs` `follow` (`MOT_REV`), `DIRECTION_FRAMES` / `DIRECTION_PERIOD` |
+| MAVLink command to core command | firmware `main.rs` `core_command`; SITL `MavlinkBridge::handle` |
+| Which commands the firmware handles itself | firmware `main.rs` `handle_command` (Save, reboot, hang test, motor test, beep) |
+| Parameter protocol | firmware `params.rs` `request_set`, `value`, `index_of`, `count`; SITL `mavlink_link.rs` |
+| Parameter store and save across a reset | `crates/params` `ParamSet::encode` / `load`; firmware `params.rs` `boot`, `save`, `store_fault`; `platform_embassy::param_flash` `request_save`, `commit_pending` |
+| Boot faults that block arming | firmware `main.rs` `platform_fault`, `boot_fault`, `check_firmware`; `params::store_fault`; text `platform_fault_text` |
+| Reset cause | `platform_embassy::watchdog::take_reset_cause`, firmware `core_reset`; core `ResetCause::is_fault` |
+| Watchdog | `platform_embassy::watchdog::Iwdg`; fed at the end of `TIM6_DAC` |
+| Overrun handling | firmware `main.rs` `TIM6_DAC` (`OVERRUNS`, `SKIP_NEXT`) |
+| IMU axes to body frame | `oxi_board::image::mount_rotation`, `platform_embassy::board::rotate` |
+| Serial port roles | firmware `ports.rs` `assign`; `oxi_board::ports::check`, `Role::protocol` |
+| Which STATUSTEXT and when | firmware `notices.rs` `scan`, `take`, `reason`; rotation in `main.rs` `mavlink_link` |
+| Heartbeat state | firmware `main.rs` `heartbeat`, `mode_to_custom` |
+| LED pattern | firmware `led.rs` `pattern` |
+| VTX power and channel | firmware `vtx.rs`; `oxi_drivers::vtx` (`Levels::pick`, `BANDS_MHZ`) |
+
+## Formats and tools
+
+| Question | Where |
+|---|---|
+| Log format, schema version | `crates/log/src/lib.rs` (`SCHEMA_VERSION`, frame kinds, `LogHeader`), `wire.rs` (every field and tag), `block.rs` (`BLOCK`), `store.rs` (flights on block storage) |
+| What the board logs (`LOG_MODE`) | firmware `log.rs` `Feed::step`, `encoder`, `run` |
+| Replay verdict | `tools/replay/src/lib.rs` `replay` (`DEFAULT_TOL`, `NotReplayable`) |
+| Board file schema and lint | `crates/board/src/board.rs`, `lint.rs` `lint`; `tools/boardlint` |
+| Board image format | `crates/board/src/image.rs` (`OXB1`, `VERSION`, `BoardImage::decode`, `build`) |
+| Firmware stamp | `crates/board/src/fwstamp.rs` (`verify`); `tools/fwstamp` |
+| Driver enums | `crates/drivers/manifest.toml`, `crates/drivers/build/gen.rs` |
+| Parameter reference page | `tools/paramgen` |
+| Scenario format | `sim/runner/src/scenario.rs` (`Scenario`, `Check`, `EventName`, `ModeName`) |
+| CI gates | `tools/ci/kapilar.sh` ([CI gates](gates.md)) |

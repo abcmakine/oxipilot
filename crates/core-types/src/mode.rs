@@ -1,66 +1,66 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Uçuş/sürüş/seyir modları.
+//! Flight/drive/navigation modes.
 //!
-//! Modlar alan-bağımsız adlandırılmıştır: aynı enum hava, kara ve deniz
-//! araçları için kullanılır. Bir modun o araç tipinde anlamlı olup olmadığı
-//! araç eklentisinin [`crate::vehicle_spec::DofSpec`] tanımından çıkar; örneğin
-//! `AltHold` yalnızca dikey serbestliği olan araçlarda kabul edilir.
+//! Modes are named domain-independently: the same enum is used for air, ground and sea
+//! vehicles. Whether a mode is meaningful on that vehicle type
+//! comes from the vehicle plugin's [`crate::vehicle_spec::DofSpec`] definition; for example,
+//! `AltHold` is accepted only on vehicles that have vertical freedom.
 
-/// Aracın hangi büyüklüğü kontrol ettiği: mod hiyerarşisinin alt katmanı.
+/// Which quantity the vehicle controls: the lower layer of the mode hierarchy.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ControlMode {
-    /// Aktüatörler doğrudan sürülür; kestirim/kontrol devrede değil.
-    /// Yalnızca yerde test ve kalibrasyon için.
+    /// Actuators are driven directly; estimation/control are not active.
+    /// Only for ground testing and calibration.
     #[default]
     Passthrough,
-    /// Açısal hız kontrolü (acro).
+    /// Angular-rate control (acro).
     RateControl,
-    /// Yönelim kontrolü.
+    /// Attitude control.
     AttitudeControl,
-    /// Hız kontrolü.
+    /// Speed control.
     VelocityControl,
-    /// Konum kontrolü.
+    /// Position control.
     PositionControl,
 }
 
-/// Operatörün gördüğü mod.
+/// The mode the operator sees.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FlightMode {
-    /// Motorlar kilitli, aktüatörler güvenli durumda.
+    /// Motors locked, actuators in the safe state.
     #[default]
     Disarmed,
-    /// Manuel: operatör girdisi doğrudan kontrol katmanına gider.
+    /// Manual: operator input goes directly to the control layer.
     Manual,
-    /// Yönelim stabilizasyonu.
+    /// Attitude stabilization.
     Stabilize,
-    /// Yükseklik (hava) veya derinlik (sualtı) tutma.
+    /// Altitude (air) or depth (underwater) hold.
     AltHold,
-    /// Konum tutma.
+    /// Position hold.
     PositionHold,
-    /// Otonom görev takibi.
+    /// Autonomous mission following.
     Mission,
-    /// Kalkış noktasına dönüş.
+    /// Return to the take-off point.
     ReturnToLaunch,
-    /// İniş (hava) veya durma (kara/deniz).
+    /// Landing (air) or stopping (ground/sea).
     Land,
-    /// Uyum modülü veya failsafe tarafından zorlanmış güvenli mod.
+    /// Safe mode forced by the compliance module or failsafe.
     ///
-    /// Operatör bu moddan yalnızca tetikleyen koşul ortadan kalktıktan sonra
-    /// çıkabilir; bu, geofence'in "yalnızca uyaran" değil "fiilen engelleyen"
-    /// olması şartının mod katmanındaki karşılığıdır.
+    /// The operator can leave this mode only after the triggering condition
+    /// has gone away; this is the mode-layer counterpart of the requirement that the
+    /// geofence "actually prevents" and not only "warns".
     SafetyOverride,
 }
 
 impl FlightMode {
-    /// Bu modda motorların dönmesine izin var mı.
+    /// Whether the motors are allowed to spin in this mode.
     #[must_use]
     pub fn allows_armed(self) -> bool {
         !matches!(self, Self::Disarmed)
     }
 
-    /// Bu mod operatör girdisi olmadan sürdürülebilir mi (otonom mod mu).
+    /// Whether this mode can be sustained without operator input (whether it is an autonomous mode).
     #[must_use]
     pub fn is_autonomous(self) -> bool {
         matches!(
@@ -69,11 +69,11 @@ impl FlightMode {
         )
     }
 
-    /// Bu modun gerektirdiği en düşük kontrol katmanı.
+    /// The lowest control layer this mode requires.
     ///
-    /// Kestirimci bu bilgiyi hangi ölçüm modellerinin zorunlu olduğuna karar
-    /// vermek için kullanır: `PositionHold` GNSS veya eşdeğer bir konum kaynağı
-    /// olmadan kabul edilemez.
+    /// The estimator uses this information to decide which measurement models
+    /// are mandatory: `PositionHold` cannot be accepted without GNSS or an equivalent
+    /// position source.
     #[must_use]
     pub fn required_control(self) -> ControlMode {
         match self {
@@ -95,21 +95,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn disarmed_varsayilan_ve_kilitli() {
+    fn disarmed_is_default_and_locked() {
         assert_eq!(FlightMode::default(), FlightMode::Disarmed);
         assert!(!FlightMode::Disarmed.allows_armed());
         assert!(FlightMode::Stabilize.allows_armed());
     }
 
     #[test]
-    fn otonom_modlar() {
+    fn autonomous_modes() {
         assert!(FlightMode::Mission.is_autonomous());
         assert!(FlightMode::SafetyOverride.is_autonomous());
         assert!(!FlightMode::Stabilize.is_autonomous());
     }
 
     #[test]
-    fn mod_kontrol_gereksinimi() {
+    fn mode_control_requirement() {
         assert_eq!(
             FlightMode::PositionHold.required_control(),
             ControlMode::PositionControl

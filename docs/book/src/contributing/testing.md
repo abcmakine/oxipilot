@@ -1,19 +1,174 @@
 # Testing and measuring
 
-- **Host tests first.** Everything in the core is tested on the host:
-  behaviour tests, Jacobians against numeric derivatives, equivalence of an
-  optimised path with the plain one.
-- **SITL for behaviour in flight**, JSBSim for an independent physics
-  engine, replay for determinism ([Validation](../architecture/validation.md)).
-- **Fault injection** is part of the tools: corrupted IMU, gusts, a hung
-  core, a lost RC link, a geofence breach.
-- **Measure on the board, do not estimate from the host.** Host timings do
-  not carry over to the F405 (FPU, flash wait states, no cache model).
-  The firmware times its own steps with the DWT cycle counter and reports
-  the typical and worst step, with and without a barometer sample, and
-  runs a boot bench of the estimator's parts. A performance change is
-  accepted on the board's numbers.
-- **One-off experiments on the board** (a register flipped to test a
-  hypothesis) are flashed, measured and reverted; only the conclusion is
-  committed.
-- Every board measurement and size change goes into `docs/is-paketleri.md`.
+Six layers, cheapest first. A change is tested at the lowest layer that
+can show it; behaviour in flight needs SITL; anything about timing,
+hardware or the real vehicle needs the board. What each layer proves is
+summarised in [Validation](../architecture/validation.md).
+
+| Layer | Command | Failure means |
+|---|---|---|
+| Unit tests | `cargo test` (or `cargo test -p <crate>`) | a behaviour of one crate changed |
+| SITL tests | `cargo test -p sim-runner` | the core no longer flies, fails over or lands as it did |
+| Scenarios | `cargo run --release -p sim-runner -- --scenario scenarios` | exit 1: a check failed; exit 2: a scenario file is invalid |
+| Replay | `cargo run --release -p replay -- <log.oxl>` | exit 1: the core gives different outputs for the same inputs; exit 2: unreadable log, other schema version, or a normal-mode log |
+| JSBSim | `bash tools/ci/kapilar.sh jsbsim` | the core does not hover in an independent physics engine, or its log does not replay bit for bit |
+| Bench and board | `msp-bench`, flashing, the desk checks below | the hardware, the drivers or the timing differ from what the host assumed |
+
+`bash tools/ci/kapilar.sh` runs every gate as CI does
+([CI gates](../reference/gates.md)); run it before a pull request.
+
+## Unit tests
+
+Every crate tests itself on the host. Where they are:
+
+- **Core:** `crates/core-autopilot/src/tests.rs` (arming, modes, failsafe,
+  calibrations, switches, landing; the largest set), `params.rs` (table
+  rules), `crates/core-estimator/src/tests.rs` (Jacobians against numeric
+  derivatives, the rate split against the per-sample filter, health),
+  `crates/core-math/src/tests.rs`, and tests inside `core-control`,
+  `core-allocation`, `core-compliance`, `core-mission`, `core-types`.
+- **Formats:** `crates/log/src/tests.rs` (round trips, corrupt frames,
+  header size), `crates/params/src/tests.rs`, `crates/mavlink/src/tests.rs`
+  (CRC extras from the definitions, round trips, garbage recovery),
+  `crates/board/src/*` (lint, image, ports, firmware stamp),
+  `tools/boardlint/tests` (board fixtures that must be rejected).
+- **Drivers:** `crates/drivers/src/tests.rs` and each driver's module;
+  register traces from the datasheets replayed on fake buses
+  (`crates/drivers/src/trace.rs`, traces in `crates/drivers/tests/traces`);
+  `esc::dshot::esc_frames`, the one decision about ESC frames, is tested
+  here.
+- **Tools:** `tools/replay/src/tests.rs`.
+
+Tests describe behaviour ("division by zero does not panic"), not field
+assignment ([Code style](style.md)). Optimised code is tested for
+equivalence with the plain version.
+
+`crates/firmware` and `crates/platform-embassy` are outside the
+workspace: `cargo test` does not build them. Logic that must be tested
+lives in a host crate and the firmware calls it (`esc_frames`,
+`oxi_board::ports::check`, `params::motor_outputs`). Their build is
+checked by the `boyut` gate.
+
+## SITL tests
+
+`sim/runner/src/tests_*.rs` fly the real core against `sim-physics` in
+lockstep with seeded noise, so a run is deterministic:
+
+| File | Covers |
+|---|---|
+| `tests_flight.rs` | take-off, modes, landing, RC loss, GNSS and height loss, Return, model error, wind and gusts, every frame, vehicles the reference model does not describe (thrust gain), Manual |
+| `tests_compliance.rs` | geofence breach and restore, Remote ID, the bench profile |
+| `tests_estimator.rs` | the estimate against the simulator's truth: on the ground, hovering, in free fall; determinism per seed |
+| `tests_mission.rs` | mission upload and flight |
+| `tests_timing.rs` | host-side cost of a step (a trend only; numbers are measured on the board) |
+| `tests_watchdog.rs` | a hung core, the virtual watchdog, the restart refusing to arm |
+| `mavlink_link/tests.rs` | the SITL MAVLink contract |
+| `scenario_tests.rs` | the scenario parser and checks |
+
+Fault injection is part of `Sim`: `set_imu_corrupt`, `hang_core`, wind
+and gusts in `SimConfig`, `set_rc(None)` for RC loss, `sensors_mut` for a
+sensor off or dropping samples, `set_motor_override`.
+
+One free flight from the command line:
+
+```sh
+cargo run --release -p sim-runner -- --alt 10 --duration 3
+cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14550   # fly it from a ground station
+```
+
+## Scenarios
+
+A scenario (`scenarios/regression/*.toml`) is data: a header (`vehicle`,
+`duration_s`, `seed`, start height, wind), timed `[[events]]`
+(`sensor_fault` / `sensor_restore` on `imu0`, `baro0`, `gnss0`, `mag0`
+with `off`, `dropout` or `corrupt`), and `[[assert]]` checks (`mode`,
+`events` with an `event` name and `severity`, `dropped_events`,
+`samples`, `max_alt_m`, `min_alt_m`, `touchdown_time_s`,
+`touchdown_speed_mps`, `no_touchdown`, `max_motor_cmd`) over a time
+window. An unknown key is an error, so a typo cannot turn into a check
+that always passes. The format is documented in the module comment of
+`sim/runner/src/scenario.rs`.
+
+```sh
+cargo run --release -p sim-runner -- --scenario scenarios                          # all, the senaryo gate
+cargo run --release -p sim-runner -- --scenario scenarios/regression/imu_dropout.toml --log target/s.oxl
+```
+
+Add a scenario when a fault path matters for regulation or safety and
+can be described by injected faults and observable checks; add a Rust
+test when the check needs logic.
+
+## Replay
+
+Any input-complete log replays: SITL (`--log`), JSBSim, `msp-bench --log`,
+and the board with `LOG_MODE` 2.
+
+```sh
+cargo run --release -p sim-runner -- --duration 3 --log target/u.oxl
+cargo run --release -p replay -- target/u.oxl            # tolerance 1e-5
+cargo run --release -p replay -- target/u.oxl --tol 0    # bit for bit
+```
+
+A difference means either the core changed (a regression, or an
+intended change: then old logs are expected to differ) or something in
+the core is not deterministic (a clock, uninitialised state, an
+iteration order): that is a bug. A log of another schema version is
+refused, never misread ([Input-complete log](../subsystems/log-and-replay.md)).
+
+## JSBSim
+
+`bash tools/ci/kapilar.sh jsbsim` creates `target/simvenv` if needed,
+installs JSBSim 1.3.3 there, starts `sim-runner --external` with
+`--expect-hover` and a log, runs the adapter `sim/jsbsim/oxi_jsbsim.py`
+for 40 s and replays the log with tolerance 0. The flight profile and
+the hover criteria are in `sim/jsbsim/README.md`. A failure of the hover
+criteria with SITL still passing points at a model assumption the
+simulator shares with the core; a replay failure points at
+non-determinism.
+
+## The bench: msp-bench
+
+Before the firmware runs on a board, or to compare with a known-good
+estimator, a board still running Betaflight streams its IMU and
+barometer over MSP and the core runs on the host:
+
+```sh
+cargo run --release -p msp-bench -- --port COM6 --seconds 20 [--axes +x,-y,-z] [--log target/b.oxl]
+```
+
+Only MSP read requests are sent; nothing is written to the board. The
+output compares Betaflight's attitude with the core's. `--axes` maps
+Betaflight's sensor axes to FRD; the default was checked on the GEPRC
+F405 by tilting.
+
+## On the board
+
+Build, stamp and flash as in [Running on a board](../getting-started/board.md).
+Then, on the desk, **props off**:
+
+1. **Boot.** The STATUSTEXT rotation (once a second, see
+   [MAVLink contract](../reference/mavlink.md#board-statustext)) shows the
+   boot result and reset cause, the parameter store outcome and the
+   firmware CRC. A CRITICAL heartbeat or the fast LED blink means a boot
+   fault: do not go further.
+2. **Timing.** The loop line: overruns 0, the maximum step well under
+   1 ms; the worst step with and without a barometer sample; the
+   estimator bench. A performance change is accepted on these numbers,
+   never on host timings (the F405 has no cache model, wait states and a
+   single-precision FPU).
+3. **Sensors and axes.** Attitude level near 0, and the axis checks of
+   [Add a board](../guides/add-board.md) (step 8).
+4. **RC.** Receiver pinged and answering, channels in `RC_CHANNELS`, arm
+   and mode switches give the expected notices.
+5. **Motors** with `BENCH_PROFILE` on: motor test per output, order and
+   direction; arming from the transmitter, the outputs in
+   `SERVO_OUTPUT_RAW` follow the sticks within the bench cap.
+6. **Storage.** Change a parameter, Save, check it after the reset.
+7. **Watchdog.** `PREFLIGHT_REBOOT_SHUTDOWN` param1 99 stalls the loop on
+   purpose: the board must reset and then refuse to arm until a normal
+   restart.
+
+One-off experiments on the board (a register flipped to test a
+hypothesis) are flashed, measured and reverted; only the conclusion is
+committed. Every board measurement and size change goes into
+`docs/is-paketleri.md`.

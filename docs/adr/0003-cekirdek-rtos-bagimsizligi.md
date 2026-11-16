@@ -1,39 +1,43 @@
-# ADR-0003: Çekirdek RTOS'tan ve donanımdan bağımsızdır
+# ADR-0003: The core is independent of the RTOS and the hardware
 
-**Durum:** Kabul edildi (bağlayıcı kural)
-**Tarih:** 2026-09-10
+**Status:** Accepted (binding rule)
+**Date:** 2026-09-10
 
-## Bağlam
-Otopilot projelerinde çürüme hep aynı yerden başlar: kontrol kodu zamanla üç
-gizli bağımlılık edinir: gerçek zamana, gerçek donanıma ve global duruma.
-Bunlar sızdığında SITL ile uçuş davranışı ayrışır; ayrıştığı an testlere güven
-biter, güven bitince test yazılmaz ve proje "yalnızca uçarak test edilen" bir
-şeye döner.
+## Context
+In autopilot projects, decay always starts in the same place: over time the
+control code acquires three hidden dependencies: on real time, on real
+hardware and on global state. When these leak in, flight behavior and SITL
+diverge. Once they diverge, trust in the tests ends. When trust ends, nobody
+writes tests, and the project turns into something that is "tested only by
+flying".
 
-Bu bağımlılıklar önerilerle değil, imkânsız kılınarak engellenir.
+These dependencies are prevented not by recommendations but by making them
+impossible.
 
-## Karar
-Üç kural CI kapısı olarak zorlanır:
+## Decision
+Three rules are enforced as CI gates:
 
-1. **Çekirdek crate'ler HAL'i göremez.** core-* crate'lerinin bağımlılık
-   ağacında oxi-hal, platform-* veya embassy-* bulunamaz.
-2. **Zaman argümandır, çağrı değil.** Çekirdek kodda now(), Instant::now(),
-   millis() yasaktır. Zaman step() fonksiyonuna parametre olarak girer.
-3. **Global değiştirilebilir durum yok.** static mut, singleton, lazy_static
-   yok. Aynı süreçte iki otopilot örneği yan yana koşabilmelidir (sürü
-   simülasyonu ve paralel CI için gerekli).
+1. **Core crates cannot see the HAL.** oxi-hal, platform-* or embassy-*
+   cannot appear in the dependency tree of the core-* crates.
+2. **Time is an argument, not a call.** now(), Instant::now() and millis()
+   are forbidden in core code. Time enters the step() function as a
+   parameter.
+3. **No global mutable state.** No static mut, no singletons, no lazy_static.
+   Two autopilot instances must be able to run side by side in the same
+   process (needed for swarm simulation and parallel CI).
 
-Merkezi sözleşme:
+The central contract:
 
       impl Autopilot {
           pub fn step(&mut self, t: Timestamp, input: &Inputs) -> Outputs;
       }
 
-Yan etki yok, I/O yok, uyku yok, tahsis yok.
+No side effects, no I/O, no sleeping, no allocation.
 
-## Sonuçlar
-- SITL, SIH, HIL ve gerçek uçuş **aynı kodu** çalıştırır; yalnızca step()
-  çağrısını kimin yaptığı ve Inputs'u kimin doldurduğu değişir.
-- Çekirdek host üzerinde saf birim testiyle test edilebilir.
-- Tier 1/2'de RTOS değişimi gerekirse maliyet platform katmanıyla sınırlı kalır.
-- Maliyet: platform katmanında ek adaptör kodu ve Timestamp dönüşümü.
+## Consequences
+- SITL, SIH, HIL and real flight run **the same code**; only who calls
+  step() and who fills Inputs changes.
+- The core can be tested on the host with pure unit tests.
+- If an RTOS change is needed in Tier 1/2, the cost stays limited to the
+  platform layer.
+- Cost: extra adapter code and Timestamp conversion in the platform layer.

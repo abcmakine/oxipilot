@@ -1,39 +1,40 @@
-# Temiz oda politikası
+# Clean-room policy
 
-Amaç: çift lisansın önkoşulu olan telif temizliğini korumak. Bir tek satır
-kopyalanmış GPLv3 kod, ticari lisans imkânını kalıcı olarak yok eder.
+Purpose: to protect copyright cleanliness, which is the precondition of dual
+licensing. A single line of copied GPLv3 code permanently destroys the
+possibility of a commercial license.
 
-Bu politika projeye katkı veren herkes tarafından okunur ve kabul edilir.
+This policy is read and accepted by everyone who contributes to the project.
 
-## Kurallar
+## Rules
 
-1. **Kod kopyalanmaz.** ArduPilot, PX4, Betaflight, INAV veya başka bir
-   otopilot projesinden kaynak kodu kopyalanamaz, satır satır çevrilemez,
-   yapıştırılıp yeniden adlandırılamaz. Bu, yorumlar ve tablo verileri için de
-   geçerlidir.
+1. **Code is not copied.** Source code cannot be copied from ArduPilot, PX4,
+   Betaflight, INAV or any other autopilot project, translated line by line,
+   or pasted and renamed. This also applies to comments and table data.
 
-2. **Referans olarak okumak serbesttir.** Mimari fikirler, protokol yorumları ve
-   algoritma yaklaşımları okunabilir. Fikirler telifli değildir; ifade
-   telifidir.
+2. **Reading as reference is free.** Architectural ideas, protocol
+   interpretations and algorithm approaches may be read. Ideas are not
+   copyrighted; the expression is.
 
-3. **Sensör veri sayfaları birincil kaynaktır.** Register haritaları ve
-   başlatma dizileri üreticinin veri sayfasından çıkarılır, başka bir projenin
-   sürücüsünden değil. Kaynak, sürücü modülünün doküman başlığında belirtilir.
+3. **Sensor datasheets are the primary source.** Register maps and
+   initialization sequences are taken from the manufacturer's datasheet, not
+   from another project's driver. The source is stated in the doc header of
+   the driver module.
 
-4. **Kayıt tutulur.** Aşağıdaki tabloya kim hangi kaynağı okudu ve ne yazdı
-   kaydedilir. Sertifikasyonda ve olası bir telif iddiasında birincil savunma
-   budur.
+4. **A record is kept.** The table below records who read which source and
+   what they wrote. In certification and in a possible copyright claim, this
+   is the primary defense.
 
-5. **Şüphe varsa sorulur.** Bir parçanın kökeni konusunda tereddüt varsa merge
-   edilmez.
+5. **If in doubt, ask.** If there is hesitation about the origin of a piece,
+   it is not merged.
 
-## Okuma kaydı
+## Reading log
 
-| Tarih | Kişi | Okunan kaynak | Yazılan modül | Not |
+| Date | Person | Source read | Module written | Note |
 |---|---|---|---|---|
-| 2026-09-10 | (proje sahibi) | Betaflight unified target — yalnızca format yaklaşımı | `boards/` TOML şeması | Kod okunmadı, yalnızca konfigürasyonla kart tanımlama fikri referans alındı |
-| 2026-11-01 | Claude (A8) | ST DS8626 (alternate function mapping), ST RM0090 (DMA request mapping) — belgeler bu oturumda açılamadı, yazarın ST belgeleri bilgisinden | `mcu/stm32f405.toml` | Başka otopilot projesinin hedef/pin dosyası okunmadı. Tüm girdiler `verified = false`; belgeyle karşılaştırılmadan donanıma gitmez |
-| 2026-11-01 | Claude (A8) | Plan §5.3 ve §6.6 (proje içi) | `oxi-board`, `tools/boardlint`, `boards/ornek-f405.toml` | Örnek kart hayalidir; pin dizilimi gerçek bir ürününkinden alınmadı |
+| 2026-09-10 | (project owner) | Betaflight unified target — only the format approach | `boards/` TOML schema | No code was read; only the idea of defining a board through configuration was taken as a reference |
+| 2026-11-01 | Claude (A8) | ST DS8626 (alternate function mapping), ST RM0090 (DMA request mapping) — the documents could not be opened in this session; from the author's knowledge of the ST documents | `mcu/stm32f405.toml` | No other autopilot project's target/pin file was read. All entries are `verified = false`; it does not go to hardware without being compared against the documents |
+| 2026-11-01 | Claude (A8) | Plan §5.3 and §6.6 (in-project) | `oxi-board`, `tools/boardlint`, `boards/ornek-f405.toml` | The example board is fictional; the pin layout was not taken from a real product |
 | 2026-11-11 | Claude (F12) | Public datasheets: TDK ICM-42688-P, Infineon DPS310, Bosch BMP280; u-blox interface descriptions; public SBUS/CRSF/DShot frame descriptions | `crates/drivers` | No driver code of another project read; ICM-42688-P and DPS310 traces written from datasheets, to be replaced by hardware recordings |
 | 2026-11-11 | Claude (F13) | PX4 and ArduPilot user documentation on geofence actions (from prior knowledge) | `core-compliance` | Cause and effect only; no source file read |
 | 2026-11-11 | Claude (owner decision) | INAV `src/main/target/GEPRCF405/target.h` and `target.c` (GPL-3.0), read only as a hint of which MCU pin each part of the GEPRC F405 board is wired to | `boards/geprc-f405-hd.toml`, new pin/DMA entries in `mcu/stm32f405.toml` | Owner decided on 2026-11-11 that reading the board's wiring as a hint is not copying. Nothing copied: the TOML uses Oxipilot's own schema; alternate functions and DMA come from ST DS8626/RM0090 knowledge (verified = false); every connection is to be confirmed on hardware by Oxipilot's own probe. Board identity read from the board itself (Betaflight `version`/`status`: ICM-42688-P, DPS310). |
@@ -47,12 +48,13 @@ Bu politika projeye katkı veren herkes tarafından okunur ve kabul edilir.
 | 2026-11-16 | Claude (owner request, audit fixes) | Betaflight `common/sensor_alignment.h` (`sensor_align_e`), `sensors/boardalignment.c` (`alignSensorViaRotation`), `io/vtx_smartaudio.c` (2.1 settings reply) and `drivers/vtx_table.h` (`VTX_TABLE_MAX_POWER_LEVELS`) (GPL), read to check our rotation codes and the SmartAudio power level list | `oxi_board::Rotation`, `oxi_board::image::mount_rotation`, `smartaudio` settings parser | Facts only: what each of the eight alignment names does to x, y, z (written as our own table and tests); a 2.1 reply carries count + 1 levels, the first being 0 dBm (pit mode). No code copied. |
 | 2026-11-11 | Claude | MSP v1 framing and the `MSP_RAW_IMU`/`MSP_ATTITUDE`/`MSP_ALTITUDE` payloads as publicly documented | `tools/msp-bench` | Protocol facts only; no Betaflight code read. Accelerometer scale measured on the board (2048 counts per g in Betaflight 2025.12). |
 
-## Bağımlılık ekleme kuralı
+## Rule for adding dependencies
 
-Yeni bir crate eklemek lisans kararıdır. Kabul kriteri:
+Adding a new crate is a license decision. Acceptance criteria:
 
-- Lisans MIT / Apache-2.0 / BSD / ISC / Zlib olmalı.
-- Bağımlılık ağacı da aynı kriteri geçmeli (CI taraması bunu zorlar).
-- `no_std` desteği olmalı (çekirdek ve sürücü katmanı için).
-- Bakımlı olmalı; terk edilmiş crate'ler vendor edilmez, gerekiyorsa yeniden
-  yazılır.
+- The license must be MIT / Apache-2.0 / BSD / ISC / Zlib.
+- The dependency tree must also pass the same criterion (the CI scan enforces
+  this).
+- It must support `no_std` (for the core and driver layers).
+- It must be maintained; abandoned crates are not vendored, and are rewritten
+  if needed.

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "core-math"
-description = "SO(3)/SE_2(3) Lie grubu işlemleri, kuaterniyon, sabit boyutlu matris yardımcıları."
+description = "SO(3)/SE_2(3) Lie group operations, quaternion, fixed-size matrix helpers."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true

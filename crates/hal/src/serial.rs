@@ -1,40 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Seri port (UART + DMA).
+//! Serial port (UART + DMA).
 //!
-//! Veri yolu `embedded-io` 0.6 trait'leriyle tanımlıdır (`Read`, `Write`,
-//! `ReadReady`); bu crate yalnızca `embedded-io`'da olmayan yapılandırmayı
-//! ekler. GNSS, telemetri (MAVLink), RC (SBUS/CRSF) ve İHATTYS bağlantısı bu
-//! yüzeyi kullanır — hepsi async I/O yolundadır, kontrol döngüsünde değil
-//! (ADR-0002).
+//! The data path is defined by the `embedded-io` 0.6 traits (`Read`, `Write`,
+//! `ReadReady`); this crate only adds the configuration that `embedded-io`
+//! does not have. GNSS, telemetry (MAVLink), RC (SBUS/CRSF) and the UAS
+//! traffic management link use this surface — all of them are on the async
+//! I/O path, not in the control loop (ADR-0002).
 
 pub use embedded_io::{ErrorType, Read, ReadReady, Write};
 
 use crate::error::Error;
 
-/// Seri port yapılandırması.
+/// Serial port configuration.
 ///
-/// Hata tipi `ConfigError` olarak adlandırılmıştır; `embedded_io::ErrorType`
-/// içindeki `Error` ile çakışmasın diye.
+/// The error type is named `ConfigError` so that it does not clash with
+/// `Error` in `embedded_io::ErrorType`.
 pub trait SerialConfig {
-    /// Yapılandırma hatası.
+    /// Configuration error.
     type ConfigError: Error;
 
-    /// Baud hızını değiştirir.
+    /// Changes the baud rate.
     ///
-    /// GNSS alıcıları açılışta düşük hızda başlayıp yüksek hıza geçirilir; bu
-    /// yüzden çalışma zamanında değişebilmesi şarttır. İstenen hız donanım
-    /// tarafından yeterli doğrulukla (%2) üretilemiyorsa `Unsupported` döner,
-    /// sessizce yakın bir değere yuvarlanmaz.
+    /// GNSS receivers start at a low rate at power-up and are switched to a
+    /// high rate; so it must be changeable at run time. If the requested rate
+    /// cannot be produced by the hardware with enough accuracy (2%),
+    /// `Unsupported` is returned; it is not silently rounded to a nearby value.
     fn set_baud(&mut self, baud: u32) -> Result<(), Self::ConfigError>;
 
-    /// Geçerli baud hızı.
+    /// The current baud rate.
     fn baud(&self) -> u32;
 }
 
-/// Tam seri port yüzeyi: veri yolu + yapılandırma.
+/// The full serial port surface: data path + configuration.
 ///
-/// Ayrıca implemente edilmez; üç trait'i sağlayan her tip otomatik olarak
-/// `SerialPort`'tur.
+/// It is not implemented separately; every type that provides the three
+/// traits is automatically a `SerialPort`.
 pub trait SerialPort: Read + Write + SerialConfig {}
 
 impl<T: Read + Write + SerialConfig> SerialPort for T {}

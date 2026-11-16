@@ -7,7 +7,9 @@ Crates: `oxi-params` (table and storage format), `core-autopilot::params`
 
 A fixed list of definitions (`ParamDef`: name, default and type, range,
 disarmed-only flag, unit, description) and a value array of the same
-length: no allocation, `Copy`. The definitions are the schema, and the
+length: no allocation, `Copy`. The core's table is
+`core_autopilot::params::DEFS`, `COUNT` (64) entries; the board adds six
+read-only `SERn_ALLOW` after them. Adding one: [Add a parameter](../guides/add-parameter.md). The definitions are the schema, and the
 [reference page](../reference/parameters.md) is generated from them.
 
 A change enters the core through `Inputs::params`, so it is in the log and

@@ -1,48 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Kestirilen araç durumu.
+//! Estimated vehicle state.
 //!
-//! Bu yapı InEKF'in dışa açtığı **yorumlanmış** durumdur: filtrenin iç
-//! gösterimi (Lie grubu elemanı ve kovaryans) `core-estimator` içinde kalır.
-//! Kontrol katmanı buradaki alanları görür, filtre matematiğini görmez.
+//! This struct is the **interpreted** state the InEKF exposes: the filter's internal
+//! representation (Lie group element and covariance) stays inside `core-estimator`.
+//! The control layer sees the fields here, not the filter math.
 //!
-//! Alan-bağımsızlık burada somutlaşır: aynı yapı multikopter, sabit kanat,
-//! rover ve su üstü aracı için kullanılır. Araç tipine göre bazı alanlar
-//! anlamsızdır (bir rover için `pos_ned_m.z` zemin kotudur, kontrol edilen bir
-//! büyüklük değildir) ve bunu [`crate::vehicle_spec::DofSpec`] belirler.
+//! Domain independence is concrete here: the same struct is used for multicopter, fixed-wing,
+//! rover and surface vessel. Depending on the vehicle type some fields
+//! are meaningless (for a rover `pos_ned_m.z` is the ground level, not a controlled
+//! quantity) and [`crate::vehicle_spec::DofSpec`] determines this.
 
 use crate::time::Timestamp;
 use crate::vec::{Quat, Vec3};
 
-/// Durumun hangi bileşenlerinin güvenilir olduğunu bildiren bayraklar.
+/// Flags that say which components of the state are trustworthy.
 ///
-/// Kontrol katmanı bir büyüklüğü kullanmadan önce ilgili bayrağı kontrol etmek
-/// zorundadır. Bu, "GNSS yokken konum tutmaya çalışmak" sınıfı hataları tip
-/// seviyesinde görünür kılar.
+/// The control layer must check the relevant flag before using a quantity.
+/// This makes the class of bugs like "trying to hold position without GNSS"
+/// visible at the type level.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct StateFlags {
-    /// Yönelim kestirimi yakınsadı.
+    /// Attitude estimate has converged.
     pub attitude_valid: bool,
-    /// Yatay hız kestirimi geçerli.
+    /// Horizontal velocity estimate is valid.
     pub horizontal_velocity_valid: bool,
-    /// Yatay konum kestirimi geçerli.
+    /// Horizontal position estimate is valid.
     pub horizontal_position_valid: bool,
-    /// Dikey (yükseklik) kestirimi geçerli.
+    /// Vertical (height) estimate is valid.
     pub vertical_valid: bool,
-    /// Manyetik yön (heading) kestirimi geçerli.
+    /// Magnetic heading estimate is valid.
     pub heading_valid: bool,
-    /// Filtre başlatma tamamlandı.
+    /// Filter initialization is complete.
     pub initialized: bool,
 }
 
 impl StateFlags {
-    /// Yönelim kontrolü için yeterli mi.
+    /// Whether it is sufficient for attitude control.
     #[must_use]
     pub fn supports_attitude_control(self) -> bool {
         self.initialized && self.attitude_valid
     }
 
-    /// Konum tutma için yeterli mi.
+    /// Whether it is sufficient for position hold.
     #[must_use]
     pub fn supports_position_control(self) -> bool {
         // Heading too: a velocity command is turned into a tilt in the
@@ -56,42 +56,42 @@ impl StateFlags {
     }
 }
 
-/// Kestirilen durum.
+/// Estimated state.
 ///
-/// Konum, ilk arm anında sabitlenen yerel bir NED başlangıcına göredir; küresel
-/// koordinatlar ayrıca taşınır (`origin_lat_1e7` ve `origin_lon_1e7`), çünkü
-/// `f32` ile enlem/boylam taşımak ~1 m hata demektir ve konum tutma için
-/// yetersizdir.
+/// Position is relative to a local NED origin fixed at the first arming; global
+/// coordinates are carried separately (`origin_lat_1e7` and `origin_lon_1e7`), because
+/// carrying latitude/longitude in `f32` means ~1 m error and is
+/// insufficient for position hold.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct State {
-    /// Durumun geçerli olduğu an.
+    /// The moment the state is valid.
     pub t: Timestamp,
-    /// Yerel NED çerçevesinde konum, metre.
+    /// Position in the local NED frame, metres.
     pub pos_ned_m: Vec3,
-    /// Yerel NED çerçevesinde hız, m/s.
+    /// Velocity in the local NED frame, m/s.
     pub vel_ned_mps: Vec3,
-    /// Gövdeden NED'e dönüşüm (yönelim).
+    /// Body-to-NED transform (attitude).
     pub att: Quat,
-    /// Bias düzeltmesi uygulanmış açısal hız, gövde çerçevesi, rad/s.
+    /// Bias-corrected angular rate, body frame, rad/s.
     pub gyro_rps: Vec3,
-    /// Kestirilen jiroskop bias'ı, rad/s.
+    /// Estimated gyro bias, rad/s.
     pub gyro_bias_rps: Vec3,
-    /// Kestirilen ivmeölçer bias'ı, m/s².
+    /// Estimated accelerometer bias, m/s².
     pub accel_bias_mps2: Vec3,
-    /// Kestirilen rüzgâr / akıntı hızı, NED, m/s.
+    /// Estimated wind / current velocity, NED, m/s.
     ///
-    /// Hava araçlarında rüzgâr, deniz araçlarında yüzey akıntısı olarak
-    /// yorumlanır; kara araçlarında sıfır tutulur. Aynı ölçüm modeli çerçevesi
-    /// üç alanda da bu alanı besler.
+    /// Interpreted as wind on aircraft and surface current on sea vehicles; kept at zero on
+    /// ground vehicles. The same measurement-model framework
+    /// feeds this field in all three domains.
     pub wind_ned_mps: Vec3,
-    /// Yerel NED başlangıcının enlemi, 1e-7 derece.
+    /// Latitude of the local NED origin, 1e-7 degrees.
     pub origin_lat_1e7: i32,
-    /// Yerel NED başlangıcının boylamı, 1e-7 derece.
+    /// Longitude of the local NED origin, 1e-7 degrees.
     pub origin_lon_1e7: i32,
-    /// Yerel NED başlangıcının elipsoit üstü yüksekliği, milimetre.
+    /// Height of the local NED origin above the ellipsoid, millimetres.
     pub origin_alt_mm: i32,
-    /// Hangi bileşenler güvenilir.
+    /// Which components are trustworthy.
     pub flags: StateFlags,
 }
 
@@ -115,29 +115,29 @@ impl Default for State {
 }
 
 impl State {
-    /// Yerden yükseklik (NED'de aşağı pozitif olduğu için işaret çevrilir).
+    /// Height above ground (the sign is flipped because down is positive in NED).
     #[must_use]
     pub fn altitude_m(&self) -> f32 {
         -self.pos_ned_m.z
     }
 
-    /// Dikey hız, yukarı pozitif.
+    /// Vertical speed, up positive.
     #[must_use]
     pub fn climb_rate_mps(&self) -> f32 {
         -self.vel_ned_mps.z
     }
 
-    /// Karesel yatay hız (`sqrt`'siz; eşik karşılaştırmaları için).
+    /// Squared horizontal speed (without `sqrt`; for threshold comparisons).
     #[must_use]
     pub fn ground_speed_squared(&self) -> f32 {
         let v = self.vel_ned_mps;
         v.x * v.x + v.y * v.y
     }
 
-    /// Tüm kestirim alanları sonlu mu.
+    /// Whether all estimate fields are finite.
     ///
-    /// Filtre ışınlaması (divergence) sonrası `NaN` yayılmasını kontrol
-    /// katmanına girmeden yakalamak için `step` sonunda kontrol edilir.
+    /// Checked at the end of `step` to catch `NaN` propagation after filter divergence
+    /// before it enters the control layer.
     #[must_use]
     pub fn is_finite(&self) -> bool {
         self.pos_ned_m.is_finite()
@@ -155,16 +155,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn varsayilan_durum_gecersizdir() {
+    fn default_state_is_invalid() {
         let s = State::default();
-        // Başlatılmamış filtre hiçbir kontrol katmanını yetkilendirmemeli.
+        // An uninitialized filter must not authorize any control layer.
         assert!(!s.flags.supports_attitude_control());
         assert!(!s.flags.supports_position_control());
         assert!(s.is_finite());
     }
 
     #[test]
-    fn ned_isaret_donusumleri() {
+    fn ned_sign_conversions() {
         let s = State {
             pos_ned_m: Vec3::new(0.0, 0.0, -25.0),
             vel_ned_mps: Vec3::new(3.0, 4.0, -1.5),
@@ -195,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn nan_yayilmasi_yakalanir() {
+    fn nan_propagation_is_caught() {
         let s = State {
             vel_ned_mps: Vec3::new(f32::NAN, 0.0, 0.0),
             ..State::default()

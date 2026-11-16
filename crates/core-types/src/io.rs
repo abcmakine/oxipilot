@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Çekirdeğin merkezi sözleşmesi: `Inputs` girer, `Outputs` çıkar.
+//! The core's central contract: `Inputs` go in, `Outputs` come out.
 //!
 //! ```text
 //! impl Autopilot {
@@ -7,24 +7,24 @@
 //! }
 //! ```
 //!
-//! Yan etki yok, I/O yok, uyku yok, tahsis yok (ADR-0003). Bu sözleşme
-//! tutulduğu sürece SITL, SIH, HIL ve gerçek uçuş **aynı kodu** çalıştırır;
-//! yalnızca `step`'i kimin çağırdığı ve `Inputs`'u kimin doldurduğu değişir.
+//! No side effects, no I/O, no sleep, no allocation (ADR-0003). As long as this contract
+//! is kept, SITL, SIH, HIL and real flight run **the same code**;
+//! only who calls `step` and who fills `Inputs` changes.
 //!
-//! # Neden dilim (slice), sabit dizi değil
+//! # Why a slice, not a fixed array
 //!
-//! Sensör örnekleri `&[T]` olarak geçer. Çağıran taraf bunları kendi
-//! yığınında (stack) veya statik arabelleğinde tutar; çekirdek hiçbir şey
-//! tahsis etmez ve kopyalamaz. Bir `step` çağrısında bir sensörden birden fazla
-//! örnek gelebilir (IMU 8 kHz örneklerken kontrol 1 kHz koşuyorsa) ve bu
-//! yapının doğal karşılığı dilimdir.
+//! Sensor samples are passed as `&[T]`. The caller keeps them
+//! on its own stack or in a static buffer; the core
+//! allocates and copies nothing. In one `step` call more than one
+//! sample can arrive from a sensor (if the IMU samples at 8 kHz while control runs at 1 kHz) and
+//! the natural counterpart of this structure is a slice.
 //!
-//! # Girdi-tam log
+//! # Input-complete log
 //!
-//! ADR-0006 gereği bu yapının **tamamı** loglanır. Çoğu otopilot yalnızca
-//! çıktıyı loglar ve bu yüzden replay yapamaz. Buradaki her alan log şemasında
-//! bir karşılığı olacak şekilde tasarlanmıştır: `Inputs` yeniden kurulabiliyorsa
-//! uçuş yeniden koşturulabilir.
+//! By ADR-0006 **all** of this structure is logged. Most autopilots log only
+//! the output and so cannot replay. Every field here is designed to
+//! have a counterpart in the log schema: if `Inputs` can be rebuilt,
+//! the flight can be re-run.
 
 use crate::actuator::ActuatorSet;
 use crate::command::StampedCommand;
@@ -39,32 +39,32 @@ use crate::state::State;
 use crate::time::{Duration, Timestamp};
 use crate::vehicle_spec::Wrench;
 
-/// Bir kontrol adımının tüm girdileri.
+/// All inputs of one control step.
 ///
-/// Boş bir `Inputs` geçerli bir girdidir: hiçbir sensör örneği gelmemiş bir
-/// adım normaldir (kontrol döngüsü sensörlerden hızlı koşabilir) ve çekirdek bu
-/// durumda yalnızca öngörü (prediction) adımı atar.
+/// An empty `Inputs` is a valid input: a step in which no sensor sample
+/// arrived is normal (the control loop can run faster than the sensors) and in this
+/// case the core takes only the prediction step.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Inputs<'a> {
-    /// Bu adımda gelen IMU örnekleri, zaman sırasına göre.
+    /// IMU samples that arrived in this step, in time order.
     pub imu: &'a [ImuSample],
-    /// Manyetometre örnekleri.
+    /// Magnetometer samples.
     pub mag: &'a [MagSample],
-    /// Barometre örnekleri.
+    /// Barometer samples.
     pub baro: &'a [BaroSample],
-    /// GNSS çözümleri.
+    /// GNSS solutions.
     pub gnss: &'a [GnssFix],
-    /// Hava hızı örnekleri.
+    /// Airspeed samples.
     pub airspeed: &'a [AirspeedSample],
-    /// Mesafe sensörü örnekleri.
+    /// Range sensor samples.
     pub range: &'a [RangeSample],
-    /// En son RC çerçevesi. `None`, "bu adımda yeni çerçeve gelmedi"
-    /// demektir — RC kaybı **değildir**. Kayıp kararını zaman aşımına bakarak
-    /// `core-failsafe` verir.
+    /// The latest RC frame. `None` means "no new frame arrived in this step"
+    /// and is **not** RC loss. `core-failsafe` makes the loss decision
+    /// by looking at the timeout.
     pub rc: Option<RcInput>,
-    /// Bu adımda işlenecek komutlar.
+    /// Commands to be processed in this step.
     pub commands: &'a [StampedCommand],
-    /// Bu adımda uygulanacak parametre değişiklikleri.
+    /// Parameter changes to be applied in this step.
     pub params: &'a [ParamUpdate],
     /// Latest Remote ID transmitter report. `None` means "no new report
     /// this step", not a failure; the compliance module decides on a
@@ -76,7 +76,7 @@ pub struct Inputs<'a> {
 }
 
 impl<'a> Inputs<'a> {
-    /// Hiç veri içermeyen girdi (yalnızca öngörü adımı).
+    /// Input that contains no data (prediction step only).
     #[must_use]
     pub const fn empty() -> Self {
         Self {
@@ -94,7 +94,7 @@ impl<'a> Inputs<'a> {
         }
     }
 
-    /// Yalnızca IMU örnekleri içeren girdi (en sık kullanılan test kurulumu).
+    /// Input that contains only IMU samples (the most used test setup).
     #[must_use]
     pub const fn with_imu(imu: &'a [ImuSample]) -> Self {
         Self {
@@ -103,7 +103,7 @@ impl<'a> Inputs<'a> {
         }
     }
 
-    /// Herhangi bir sensör örneği var mı.
+    /// Whether there is any sensor sample.
     #[must_use]
     pub fn has_sensor_data(&self) -> bool {
         !self.imu.is_empty()
@@ -114,54 +114,54 @@ impl<'a> Inputs<'a> {
             || !self.range.is_empty()
     }
 
-    /// Bu adımdaki en yeni IMU örneği.
+    /// The newest IMU sample in this step.
     ///
-    /// Örnekler zaman sırasında varsayılmaz; en büyük zaman damgası aranır.
-    /// Sürücü katmanının sıralamayı garanti ettiğine güvenmek, çoklu IMU'da
-    /// sessiz hatalara yol açar.
+    /// Samples are not assumed to be in time order; the largest timestamp is searched for.
+    /// Trusting the driver layer to guarantee ordering leads
+    /// to silent errors with multiple IMUs.
     #[must_use]
     pub fn newest_imu(&self) -> Option<&ImuSample> {
         self.imu.iter().max_by_key(|s| s.t)
     }
 }
 
-/// Bir kontrol adımının tüm çıktıları.
+/// All outputs of one control step.
 ///
-/// Çekirdek hiçbir şey yazmaz, göndermez, kaydetmez: ne yapılması gerektiğini
-/// buraya koyar. Aktüatörlere yazmak, telemetri göndermek ve loga yazmak
-/// platform katmanının işidir.
+/// The core writes, sends and records nothing: it puts what needs to be done
+/// here. Writing to actuators, sending telemetry and writing the log
+/// is the platform layer's job.
 ///
-/// `PartialEq` determinizm testleri içindir: aynı girdi dizisi iki ayrı
-/// `Autopilot` örneğinde birebir aynı çıktıyı üretmelidir (ADR-0006).
+/// `PartialEq` is for determinism tests: the same input sequence must produce exactly
+/// the same output in two separate `Autopilot` instances (ADR-0006).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Outputs {
-    /// Aktüatörlere yazılacak komutlar.
+    /// Commands to be written to the actuators.
     pub actuators: ActuatorSet,
-    /// Kestirilen durum (telemetri ve log için).
+    /// Estimated state (for telemetry and log).
     pub state: State,
-    /// Operatörün göreceği mod.
+    /// The mode the operator will see.
     pub mode: FlightMode,
-    /// Fiilen etkin kontrol katmanı.
+    /// The control layer actually in effect.
     ///
-    /// İstenen moddan farklı olabilir: konum tutma istenmiş ama kestirimci
-    /// konum vermiyorsa kontrol katmanı yönelime düşer. Bu farkın loga
-    /// yazılması, "neden konumu tutmadı" sorusunun cevabıdır.
+    /// It can differ from the requested mode: if position hold was requested but the estimator
+    /// gives no position, the control layer falls back to attitude. Writing this difference to the log
+    /// answers the question "why did it not hold position".
     pub control_mode: ControlMode,
-    /// Kontrol katmanının istediği genelleştirilmiş kuvvet.
+    /// Generalized force the control layer requested.
     ///
-    /// Tahsis sonrası doyum bilgisiyle birlikte loglanır: istenen ile üretilen
-    /// arasındaki fark, tuning ve arıza analizinin ana girdisidir.
+    /// Logged together with the saturation information after allocation: the difference between
+    /// requested and produced is the main input of tuning and fault analysis.
     pub demanded_wrench: Wrench,
-    /// Uyum modülünün bu adımdaki kararı.
+    /// The compliance module's decision in this step.
     pub compliance: ComplianceVerdict,
-    /// Bu adımda üretilen olaylar.
+    /// Events produced in this step.
     pub events: EventQueue,
-    /// Çekirdeğin kendi ölçtüğü adım süresi.
+    /// Step duration measured by the core itself.
     ///
-    /// `None` ise ölçüm yapılmamıştır. Ölçümü platform katmanı doldurur; burada
-    /// durmasının nedeni logun tek bir yapıdan üretilebilmesidir. Çekirdek bunu
-    /// kendisi ölçmez, çünkü ölçmek için saat okuması gerekirdi ve bu ADR-0003
-    /// ile yasaktır.
+    /// If `None`, no measurement was made. The platform layer fills in the measurement; the reason
+    /// it sits here is that the log can be produced from a single structure. The core does not
+    /// measure it itself, because measuring would need a clock read and this is forbidden
+    /// by ADR-0003.
     pub step_duration: Option<Duration>,
 }
 
@@ -172,10 +172,10 @@ impl Default for Outputs {
 }
 
 impl Outputs {
-    /// Güvenli çıkış: motorlar durur, mod `Disarmed`, olay kuyruğu boş.
+    /// Safe output: motors stop, mode `Disarmed`, event queue empty.
     ///
-    /// Bir hata yolunda ne döndürüleceği sorusunun tek cevabı budur; çekirdekte
-    /// panik yoktur, bu nedenle "cevaplanamayan" bir adım güvenli çıktı üretir.
+    /// This is the only answer to what to return on an error path; there are no
+    /// panics in the core, so a step that "cannot be answered" produces a safe output.
     #[must_use]
     pub fn safe(t: Timestamp) -> Self {
         let state = State {
@@ -194,7 +194,7 @@ impl Outputs {
         }
     }
 
-    /// Araç arm durumunda mı.
+    /// Whether the vehicle is armed.
     #[must_use]
     pub fn is_armed(&self) -> bool {
         self.mode.allows_armed()
@@ -218,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn bos_girdi_gecerlidir() {
+    fn empty_input_is_valid() {
         let i = Inputs::empty();
         assert!(!i.has_sensor_data());
         assert!(i.newest_imu().is_none());
@@ -226,17 +226,17 @@ mod tests {
     }
 
     #[test]
-    fn en_yeni_imu_siralamaya_guvenmez() {
-        // Sürücü sırasız verdi: en yeni örnek yine bulunmalı.
-        let ornekler = [imu(300, 0), imu(900, 1), imu(500, 0)];
-        let i = Inputs::with_imu(&ornekler);
+    fn newest_imu_does_not_trust_ordering() {
+        // The driver gave them unordered: the newest sample must still be found.
+        let samples = [imu(300, 0), imu(900, 1), imu(500, 0)];
+        let i = Inputs::with_imu(&samples);
         assert!(i.has_sensor_data());
         assert_eq!(i.newest_imu().map(|s| s.t.as_micros()), Some(900));
         assert_eq!(i.newest_imu().map(|s| s.id), Some(SensorId(1)));
     }
 
     #[test]
-    fn guvenli_cikti_disarm_ve_sifir_itki() {
+    fn safe_output_is_disarmed_with_zero_thrust() {
         let o = Outputs::safe(Timestamp::from_micros(42));
         assert!(!o.is_armed());
         assert_eq!(o.mode, FlightMode::Disarmed);
@@ -245,12 +245,12 @@ mod tests {
         assert_eq!(o.demanded_wrench, Wrench::ZERO);
         assert!(o.events.is_empty());
         assert_eq!(o.state.t.as_micros(), 42);
-        // Uyum varsayılanı da güvenli tarafta olmalı.
+        // The compliance default must also be on the safe side.
         assert!(!o.compliance.allows_arm());
     }
 
     #[test]
-    fn varsayilan_cikti_guvenlidir() {
+    fn default_output_is_safe() {
         assert!(!Outputs::default().is_armed());
     }
 }

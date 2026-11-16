@@ -1,232 +1,235 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# CI kapıları (plan §6.5, iş paketi A10).
+# CI gates (plan §6.5, work package A10).
 #
-# README ve ADR'lerdeki "öneri değil, CI kapısıdır" kuralları burada
-# uygulanır. Aynı betik hem GitHub Actions'ta hem yerelde koşar:
+# The "a rule, not a suggestion: it is a CI gate" rules in the README and the
+# ADRs are enforced here. The same script runs both on GitHub Actions and
+# locally:
 #
-#     bash tools/ci/kapilar.sh            # tüm kapılar
-#     bash tools/ci/kapilar.sh bagimlilik # yalnızca biri
+#     bash tools/ci/kapilar.sh            # all gates
+#     bash tools/ci/kapilar.sh bagimlilik # only one
 #
-# Kapılar: bicim, lint, test, nostd, bagimlilik, lisans, yasakli, boyut, senaryo,
-# boardlint, jsbsim
+# Gates: bicim, lint, test, nostd, bagimlilik, lisans, yasakli, boyut, senaryo,
+# boardlint, docs, jsbsim
+# (the gate names are referenced by CLAUDE.md, the docs and the CI workflow,
+# so they are kept as they are)
 #
-# Henüz olmayan kapılar (ilgili paketle gelecek): golden log replay (A6).
+# Gates that do not exist yet (they will come with the relevant package): golden log replay (A6).
 
 set -uo pipefail
 
-KOK="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-cd "$KOK"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
 
-HEDEF="thumbv7em-none-eabihf"
+TARGET="thumbv7em-none-eabihf"
 
-# F405 boyut bütçesi, bayt. Şimdilik fiziksel sınırlar (1 MB flash, 128 KB
-# SRAM; CCM ayrı). Daraltmak bir bütçe kararıdır: değer burada veya CI
-# ortam değişkeniyle değiştirilir, ölçüm geçmişi docs/is-paketleri.md'de.
+# F405 size budget, bytes. For now the physical limits (1 MB flash, 128 KB
+# SRAM; CCM separate). Narrowing it is a budget decision: the value is changed
+# here or with a CI environment variable, the measurement history is in docs/is-paketleri.md.
 FLASH_BUTCE_B="${FLASH_BUTCE_B:-1048576}"
 RAM_BUTCE_B="${RAM_BUTCE_B:-131072}"
 
-HATALAR=()
+FAILURES=()
 
-bolum() { printf '\n=== %s\n' "$1"; }
-hata() {
-    printf 'HATA: %s\n' "$1" >&2
-    HATALAR+=("$1")
+section() { printf '\n=== %s\n' "$1"; }
+fail() {
+    printf 'ERROR: %s\n' "$1" >&2
+    FAILURES+=("$1")
 }
-ozet() {
-    # GitHub Actions iş özeti; yerelde yok sayılır.
+summary() {
+    # GitHub Actions job summary; ignored locally.
     if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
         printf '%s\n' "$1" >>"$GITHUB_STEP_SUMMARY"
     fi
 }
 
-# Çalışma alanı üyeleri: "ad|lisans" satırları.
-uyeler() {
+# Workspace members: "name|license" lines.
+members() {
     cargo tree --workspace --depth 0 --prefix none --format '{p}|{l}' 2>/dev/null |
         sed -E 's/ v[0-9][^|]*\|/|/' | grep -v '^$' | sort -u
 }
 
-# Bir crate'in normal (dev/build olmayan) bağımlılık ağacı: "ad|lisans".
-agac() {
+# A crate's normal (not dev/build) dependency tree: "name|license".
+tree_of() {
     cargo tree -p "$1" -e normal --prefix none --format '{p}|{l}' 2>/dev/null |
         sed -E 's/ v[0-9][^|]*\|/|/; s/ \(\*\)$//' | sort -u
 }
 
-# Çekirdek: HAL, platform ve RTOS göremeyen, no_std olması gereken crate'ler.
-cekirdek_crateleri() { uyeler | cut -d'|' -f1 | grep -E '^core-'; }
+# Core: the crates that cannot see the HAL, the platform and the RTOS, and must be no_std.
+core_crates() { members | cut -d'|' -f1 | grep -E '^core-'; }
 
 kapi_bicim() {
-    bolum "biçim (cargo fmt)"
-    cargo fmt --all --check || hata "biçim: 'cargo fmt --all' çalıştırın"
+    section "format (cargo fmt)"
+    cargo fmt --all --check || fail "format: run 'cargo fmt --all'"
 }
 
 kapi_lint() {
-    bolum "lint (clippy -D warnings)"
-    cargo clippy --workspace --all-targets -- -D warnings || hata "clippy uyarıları"
+    section "lint (clippy -D warnings)"
+    cargo clippy --workspace --all-targets -- -D warnings || fail "clippy warnings"
 }
 
 kapi_test() {
-    bolum "host testleri"
-    cargo test --workspace || hata "testler başarısız"
+    section "host tests"
+    cargo test --workspace || fail "tests failed"
 }
 
 kapi_senaryo() {
-    # scenarios/ altındaki tüm TOML senaryoları (A7). Çıkış 1 = doğrulama
-    # kaldı, 2 = geçersiz senaryo; ikisi de kapıyı kırar.
-    bolum "regresyon senaryoları"
-    cargo run --release -q -p sim-runner -- --scenario scenarios || hata "senaryolar başarısız"
+    # All the TOML scenarios under scenarios/ (A7). Exit 1 = a check
+    # failed, 2 = an invalid scenario; both break the gate.
+    section "regression scenarios"
+    cargo run --release -q -p sim-runner -- --scenario scenarios || fail "scenarios failed"
 }
 
 kapi_nostd() {
-    # Çekirdek, bus, HAL, sürücüler ve fizik (SIH için) MCU hedefinde derlenmeli.
-    # std'ye ve alloc'a erişim burada derleme hatasına döner.
-    bolum "no_std ($HEDEF)"
+    # The core, bus, HAL, drivers and physics (for SIH) must build for the MCU target.
+    # Access to std and alloc becomes a build error here.
+    section "no_std ($TARGET)"
     local args=()
-    for c in $(cekirdek_crateleri) oxi-bus oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-simlink sim-physics sim-sensors sim-vehicles; do
+    for c in $(core_crates) oxi-bus oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-simlink sim-physics sim-sensors sim-vehicles; do
         args+=(-p "$c")
     done
-    cargo check --target "$HEDEF" "${args[@]}" || hata "no_std derlemesi"
+    cargo check --target "$TARGET" "${args[@]}" || fail "no_std build"
 }
 
 kapi_bagimlilik() {
-    bolum "bağımlılık yönü (ADR-0003, ADR-0004)"
-    local c ihlal
+    section "dependency direction (ADR-0003, ADR-0004)"
+    local c violation
 
-    # Kural 1: çekirdek HAL'i, platformu ve Embassy'yi göremez.
-    for c in $(cekirdek_crateleri); do
-        ihlal="$(agac "$c" | cut -d'|' -f1 | grep -E '^(oxi-hal|platform-|embassy)' || true)"
-        if [[ -n "$ihlal" ]]; then
-            hata "$c yasak bağımlılık: $(echo "$ihlal" | tr '\n' ' ')"
+    # Rule 1: the core cannot see the HAL, the platform or Embassy.
+    for c in $(core_crates); do
+        violation="$(tree_of "$c" | cut -d'|' -f1 | grep -E '^(oxi-hal|platform-|embassy)' || true)"
+        if [[ -n "$violation" ]]; then
+            fail "$c forbidden dependency: $(echo "$violation" | tr '\n' ' ')"
         fi
     done
 
-    # core-compliance yalnızca core-types'a bağımlı olabilir (plan §6.4):
-    # SHGM sertifikasyonunda bağımsız analiz edilebilmesi için.
-    ihlal="$(agac core-compliance | cut -d'|' -f1 | grep -E '^core-' |
+    # core-compliance may depend only on core-types (plan §6.4):
+    # so that it can be analysed independently in the SHGM certification.
+    violation="$(tree_of core-compliance | cut -d'|' -f1 | grep -E '^core-' |
         grep -vE '^(core-compliance|core-types)$' || true)"
-    if [[ -n "$ihlal" ]]; then
-        hata "core-compliance başka çekirdek crate'e bağımlı: $(echo "$ihlal" | tr '\n' ' ')"
+    if [[ -n "$violation" ]]; then
+        fail "core-compliance depends on another core crate: $(echo "$violation" | tr '\n' ' ')"
     fi
 
-    # Apache-2.0 crate GPL crate'e bağımlı olamaz.
-    for c in $(uyeler | grep -E '\|Apache-2\.0$' | cut -d'|' -f1); do
-        ihlal="$(agac "$c" | grep -E 'GPL' | cut -d'|' -f1 || true)"
-        if [[ -n "$ihlal" ]]; then
-            hata "Apache crate $c GPL'e bağımlı: $(echo "$ihlal" | tr '\n' ' ')"
+    # An Apache-2.0 crate cannot depend on a GPL crate.
+    for c in $(members | grep -E '\|Apache-2\.0$' | cut -d'|' -f1); do
+        violation="$(tree_of "$c" | grep -E 'GPL' | cut -d'|' -f1 || true)"
+        if [[ -n "$violation" ]]; then
+            fail "Apache crate $c depends on GPL: $(echo "$violation" | tr '\n' ' ')"
         fi
     done
-    echo "tamam"
+    echo "ok"
 }
 
 kapi_lisans() {
-    # Üçüncü taraf bağımlılıklarda yalnızca izin verici lisanslar
-    # (docs/lisanslama.md §3). Yerel crate'ler yol taşır ve hariç tutulur.
-    bolum "üçüncü taraf lisansları"
-    local satirlar kotu
-    satirlar="$(
+    # Only permissive licenses among the third-party dependencies
+    # (docs/lisanslama.md §3). Local crates carry a path and are excluded.
+    section "third-party licenses"
+    local lines bad
+    lines="$(
         {
             cargo tree --workspace -e normal,build --prefix none --format '{p}|{l}'
             (cd crates/firmware && cargo tree -e normal,build --prefix none --format '{p}|{l}')
         } 2>/dev/null | grep -vE '\((/|[A-Za-z]:)' | sed -E 's/ \(\*\)$//' | sort -u
     )"
-    kotu="$(echo "$satirlar" | grep -E '\|.*(GPL|MPL|SSPL|BUSL|EUPL|CDDL)' || true)"
-    if [[ -n "$kotu" ]]; then
-        hata "izin verilmeyen lisans: $(echo "$kotu" | tr '\n' ' ')"
+    bad="$(echo "$lines" | grep -E '\|.*(GPL|MPL|SSPL|BUSL|EUPL|CDDL)' || true)"
+    if [[ -n "$bad" ]]; then
+        fail "license not allowed: $(echo "$bad" | tr '\n' ' ')"
     fi
-    kotu="$(echo "$satirlar" | grep -E '\|$' || true)"
-    if [[ -n "$kotu" ]]; then
-        hata "lisansı belirtilmemiş bağımlılık: $(echo "$kotu" | tr '\n' ' ')"
+    bad="$(echo "$lines" | grep -E '\|$' || true)"
+    if [[ -n "$bad" ]]; then
+        fail "dependency with no license stated: $(echo "$bad" | tr '\n' ' ')"
     fi
-    echo "$(echo "$satirlar" | grep -c .) üçüncü taraf paket tarandı"
+    echo "$(echo "$lines" | grep -c .) third-party packages scanned"
 }
 
 kapi_yasakli() {
-    # Çekirdekte: f64 yok, global değiştirilebilir durum yok, saat okuma yok,
-    # tahsis yok (CLAUDE.md bağlayıcı kurallar 2-5). Yorum satırları hariç.
-    bolum "çekirdekte yasaklı kalıplar"
-    local bulunan
-    bulunan="$(
+    # In the core: no f64, no global mutable state, no clock reads,
+    # no allocation (CLAUDE.md binding rules 2-5). Comment lines excluded.
+    section "forbidden patterns in the core"
+    local found
+    found="$(
         grep -rnE '\bf64\b|static[[:space:]]+mut\b|lazy_static|\bInstant::|\bnow\(\)|\bmillis\(\)|extern[[:space:]]+crate[[:space:]]+alloc|\balloc::' \
             crates/core-*/src --include='*.rs' |
             grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true
     )"
-    if [[ -n "$bulunan" ]]; then
-        echo "$bulunan"
-        hata "çekirdekte yasaklı kalıp"
+    if [[ -n "$found" ]]; then
+        echo "$found"
+        fail "forbidden pattern in the core"
     else
-        echo "tamam"
+        echo "ok"
     fi
 }
 
 kapi_boyut() {
-    bolum "F405 boyut bütçesi"
+    section "F405 size budget"
     (cd crates/firmware && cargo build --release) || {
-        hata "firmware derlenmedi"
+        fail "firmware did not build"
         return
     }
     local host size elf
     host="$(rustc -vV | sed -n 's/^host: //p')"
     size="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-size"
     [[ -x "$size" ]] || size="$size.exe"
-    elf="crates/firmware/target/$HEDEF/release/firmware"
+    elf="crates/firmware/target/$TARGET/release/firmware"
     if [[ ! -x "$size" ]]; then
-        hata "llvm-size bulunamadı (llvm-tools bileşeni kurulu mu?)"
+        fail "llvm-size not found (is the llvm-tools component installed?)"
         return
     fi
 
-    local olcum flash ram
-    olcum="$("$size" -A "$elf")"
-    echo "$olcum"
-    # Flash: vektör tablosu + kod + salt okunur veri + .data'nın başlangıç
-    # görüntüsü. RAM: .data + .bss (yığın hariç).
-    flash="$(echo "$olcum" | awk '$1 ~ /^\.(vector_table|text|rodata|data)$/ { s += $2 } END { print s + 0 }')"
-    ram="$(echo "$olcum" | awk '$1 ~ /^\.(data|bss|uninit)$/ { s += $2 } END { print s + 0 }')"
+    local measured flash ram
+    measured="$("$size" -A "$elf")"
+    echo "$measured"
+    # Flash: vector table + code + read-only data + the initial image of
+    # .data. RAM: .data + .bss (stack excluded).
+    flash="$(echo "$measured" | awk '$1 ~ /^\.(vector_table|text|rodata|data)$/ { s += $2 } END { print s + 0 }')"
+    ram="$(echo "$measured" | awk '$1 ~ /^\.(data|bss|uninit)$/ { s += $2 } END { print s + 0 }')"
 
     printf 'flash: %d / %d B   ram: %d / %d B\n' "$flash" "$FLASH_BUTCE_B" "$ram" "$RAM_BUTCE_B"
-    ozet "### F405 boyut"
-    ozet ""
-    ozet "| | Ölçüm | Bütçe |"
-    ozet "|---|---|---|"
-    ozet "| Flash | $flash B | $FLASH_BUTCE_B B |"
-    ozet "| Statik RAM | $ram B | $RAM_BUTCE_B B |"
+    summary "### F405 size"
+    summary ""
+    summary "| | Measured | Budget |"
+    summary "|---|---|---|"
+    summary "| Flash | $flash B | $FLASH_BUTCE_B B |"
+    summary "| Static RAM | $ram B | $RAM_BUTCE_B B |"
 
-    ((flash <= FLASH_BUTCE_B)) || hata "flash bütçesi aşıldı: $flash > $FLASH_BUTCE_B"
-    ((ram <= RAM_BUTCE_B)) || hata "RAM bütçesi aşıldı: $ram > $RAM_BUTCE_B"
+    ((flash <= FLASH_BUTCE_B)) || fail "flash budget exceeded: $flash > $FLASH_BUTCE_B"
+    ((ram <= RAM_BUTCE_B)) || fail "RAM budget exceeded: $ram > $RAM_BUTCE_B"
 }
 
 kapi_boardlint() {
-    # ADR-0008 seviye 1-2: depodaki TÜM kart tanımları her PR'da lint'lenir;
-    # bir MCU tablosu düzeltildiğinde bozulan eski kartlar burada görünür.
-    bolum "kart tanımları (boardlint)"
-    local kartlar=(boards/*.toml)
-    if [[ ! -e "${kartlar[0]}" ]]; then
-        hata "boards/ altında kart tanımı yok"
+    # ADR-0008 levels 1-2: ALL the board definitions in the repository are linted on every PR;
+    # old boards broken when an MCU table is corrected show up here.
+    section "board definitions (boardlint)"
+    local boards=(boards/*.toml)
+    if [[ ! -e "${boards[0]}" ]]; then
+        fail "no board definition under boards/"
         return
     fi
     mkdir -p target/boards
-    cargo run --quiet --release -p boardlint -- --mcu-dir mcu --image-dir target/boards "${kartlar[@]}" ||
-        hata "boardlint: kart tanımı reddedildi"
+    cargo run --quiet --release -p boardlint -- --mcu-dir mcu --image-dir target/boards "${boards[@]}" ||
+        fail "boardlint: board definition rejected"
 }
 
 kapi_docs() {
     # The developer guide (docs/book): generated reference pages must match
     # the code, and the book must build (mdBook, pinned in CI).
-    bolum "developer guide (docs)"
+    section "developer guide (docs)"
     cargo run --quiet -p paramgen -- --check docs/book/src/reference/parameters.md ||
-        hata "docs: parameter reference is stale"
+        fail "docs: parameter reference is stale"
     if command -v mdbook >/dev/null; then
-        mdbook build docs/book >/dev/null || hata "docs: mdbook build failed"
+        mdbook build docs/book >/dev/null || fail "docs: mdbook build failed"
     else
-        hata "docs: mdbook not installed (cargo install mdbook --locked --version 0.4.40)"
+        fail "docs: mdbook not installed (cargo install mdbook --locked --version 0.4.40)"
     fi
 }
 
 kapi_jsbsim() {
-    # Dış simülatör köprüsü (oxi-simlink) bağımsız bir fizik motoruyla:
-    # JSBSim'de AltHold profili uçulur, log replay'de tolerans 0 ile aynı
-    # kalmalıdır. JSBSim (LGPL) ayrı süreçtir; projeye bağımlılık değildir.
-    bolum "JSBSim köprüsü"
+    # The external simulator bridge (oxi-simlink) with an independent physics engine:
+    # an AltHold profile is flown in JSBSim, and the log must stay identical
+    # in replay with tolerance 0. JSBSim (LGPL) is a separate process; it is not a dependency of the project.
+    section "JSBSim bridge"
     local venv=target/simvenv py=""
     for c in "$venv/bin/python" "$venv/Scripts/python.exe"; do
         [[ -x "$c" ]] && py="$c"
@@ -234,11 +237,11 @@ kapi_jsbsim() {
     if [[ -z "$py" ]]; then
         local sys_py
         sys_py="$(command -v python3 || command -v python)" || {
-            hata "jsbsim: python bulunamadı"
+            fail "jsbsim: python not found"
             return
         }
         "$sys_py" -m venv "$venv" || {
-            hata "jsbsim: sanal ortam kurulamadı"
+            fail "jsbsim: could not create the virtual environment"
             return
         }
         for c in "$venv/bin/python" "$venv/Scripts/python.exe"; do
@@ -246,50 +249,50 @@ kapi_jsbsim() {
         done
     fi
     "$py" -c "import jsbsim" 2>/dev/null ||
-        "$py" -m pip install -q --only-binary :all: "jsbsim==${JSBSIM_SURUM:-1.3.3}" || {
-        hata "jsbsim: paket kurulamadı"
+        "$py" -m pip install -q --only-binary :all: "jsbsim==${JSBSIM_VERSION:-1.3.3}" || {
+        fail "jsbsim: could not install the package"
         return
     }
     cargo build --quiet --release -p sim-runner -p replay || {
-        hata "jsbsim: derleme"
+        fail "jsbsim: build"
         return
     }
     local ext="" port="${JSBSIM_PORT:-9002}" log=target/jsbsim.oxl
     [[ -x target/release/sim-runner.exe ]] && ext=.exe
-    local cikti=target/jsbsim_otopilot.txt
+    local output=target/jsbsim_autopilot.txt
     "target/release/sim-runner$ext" --external "127.0.0.1:$port" --expect-hover --log "$log" \
-        >"$cikti" 2>&1 &
+        >"$output" 2>&1 &
     local pid=$!
-    # Otopilot soketi açıp hazır olduğunu yazana kadar adaptör başlatılmaz
-    # (yeni derlenen .exe Windows'ta ilk açılışta geç başlayabilir).
+    # The adapter is not started until the autopilot has opened its socket and
+    # reported that it is ready (a freshly built .exe may start late on Windows on first launch).
     local i
     for i in $(seq 1 300); do
-        grep -q "bekleniyor" "$cikti" 2>/dev/null && break
+        grep -q "waiting for external simulator" "$output" 2>/dev/null && break
         sleep 0.1
     done
     "$py" sim/jsbsim/oxi_jsbsim.py --server "127.0.0.1:$port" --duration 40 >/dev/null ||
-        hata "jsbsim: adaptör hata verdi"
-    wait "$pid" || hata "jsbsim: hover ölçütleri tutmadı"
-    grep -E "tutma|eğim|değiş|sonuç|KALDI" "$cikti"
+        fail "jsbsim: the adapter failed"
+    wait "$pid" || fail "jsbsim: the hover criteria were not met"
+    grep -E "hold|tilt|touchdown|result|FAILED" "$output"
     "target/release/replay$ext" "$log" --tol 0 | tail -1 ||
-        hata "jsbsim: log replay'de birebir değil"
+        fail "jsbsim: not identical in log replay"
 }
 
-TUM_KAPILAR=(bicim lint test nostd bagimlilik lisans yasakli boyut senaryo boardlint docs jsbsim)
-SECILEN=("$@")
-[[ ${#SECILEN[@]} -eq 0 ]] && SECILEN=("${TUM_KAPILAR[@]}")
+ALL_GATES=(bicim lint test nostd bagimlilik lisans yasakli boyut senaryo boardlint docs jsbsim)
+SELECTED=("$@")
+[[ ${#SELECTED[@]} -eq 0 ]] && SELECTED=("${ALL_GATES[@]}")
 
-for k in "${SECILEN[@]}"; do
+for k in "${SELECTED[@]}"; do
     if declare -F "kapi_$k" >/dev/null; then
         "kapi_$k"
     else
-        hata "bilinmeyen kapı: $k (geçerli: ${TUM_KAPILAR[*]})"
+        fail "unknown gate: $k (valid: ${ALL_GATES[*]})"
     fi
 done
 
-if [[ ${#HATALAR[@]} -gt 0 ]]; then
-    printf '\n%d kapı başarısız:\n' "${#HATALAR[@]}" >&2
-    printf '  - %s\n' "${HATALAR[@]}" >&2
+if [[ ${#FAILURES[@]} -gt 0 ]]; then
+    printf '\n%d gates failed:\n' "${#FAILURES[@]}" >&2
+    printf '  - %s\n' "${FAILURES[@]}" >&2
     exit 1
 fi
-printf '\nTüm kapılar geçti: %s\n' "${SECILEN[*]}"
+printf '\nAll gates passed: %s\n' "${SELECTED[*]}"

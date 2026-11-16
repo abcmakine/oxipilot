@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Rijit cisim dinamiği ve ortam modeli.
+//! Rigid-body dynamics and environment model.
 //!
-//! `no_std`: aynı kod host'ta (SITL) ve MCU üzerinde (SIH, sim-in-hardware)
-//! koşar. SIH, "kod doğru ama döngüye yetişmiyor" hatasını yakalayan tek
-//! katmandır (plan §6.5); fizik `no_std` yazıldığı için bedava gelir.
+//! `no_std`: the same code runs on the host (SITL) and on the MCU (SIH, sim-in-hardware).
+//! SIH is the only layer that catches the "the code is correct but does not keep up with the loop" error
+//! (plan §6.5); it comes for free because the physics is written `no_std`.
 //!
-//! # Çerçeveler
+//! # Frames
 //!
-//! - Dünya: NED (x kuzey, y doğu, z aşağı). Yer yüzeyi `z = ground_z_m`;
-//!   yükseklik `-z`'dir.
-//! - Gövde: FRD (x ileri, y sağ, z aşağı).
-//! - Yönelim `att`, gövdeden dünyaya dönüşümdür.
+//! - World: NED (x north, y east, z down). The ground surface is `z = ground_z_m`;
+//!   height is `-z`.
+//! - Body: FRD (x forward, y right, z down).
+//! - The attitude `att` is the body-to-world transform.
 //!
-//! # Lisans notu
+//! # Licence note
 //!
-//! Bu crate Apache-2.0'dır ve GPL `core-types`'ı kullanamaz; bu yüzden kendi
-//! küçük [`math`] modülünü taşır (ADR-0004 güncellemesi). Simülasyon tiplerinden
-//! çekirdek tiplerine dönüşüm GPL `sim-runner` içinde yapılır.
+//! This crate is Apache-2.0 and cannot use the GPL `core-types`; that is why it carries its own
+//! small [`math`] module (ADR-0004 update). The conversion from simulation types
+//! to core types is done inside the GPL `sim-runner`.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]

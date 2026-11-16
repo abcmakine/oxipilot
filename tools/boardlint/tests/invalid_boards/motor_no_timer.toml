@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-# Kasıtlı hata: PB0 MCU tablosunda yok.
+# Intentional error: PA4 does not map to any timer channel.
 [board]
 name = "Test"
 mcu = "stm32f405"
 uid = "test"
 
 [out.motor]
-pins = ["PB0"]
-protocol = "pwm"
+pins = ["PC6", "PA4"]
+protocol = "dshot300"

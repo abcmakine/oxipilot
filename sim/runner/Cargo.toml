@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "sim-runner"
-description = "SITL koşucusu: fizik, sensör modelleri ve çekirdeği lockstep koşturur; zaman hızlandırılmıştır. GPL: çekirdeği link eder."
+description = "SITL runner: runs physics, sensor models and the core in lockstep; time is accelerated. GPL: links the core."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true

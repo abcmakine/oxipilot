@@ -1,100 +1,105 @@
-# Lisanslama ve fikri mülkiyet politikası
+# Licensing and intellectual property policy
 
-Teknik hatalar düzeltilebilir; lisans hataları düzeltilemez. Bu dosya bağlayıcı
-politikadır. Karar gerekçesi: [ADR-0004](adr/0004-lisans-katmanlari.md).
+Technical mistakes can be fixed; license mistakes cannot. This file is binding
+policy. Rationale for the decision: [ADR-0004](adr/0004-lisans-katmanlari.md).
 
-## 1. Katmanlar
+## 1. Layers
 
-| Kapsam | Lisans | Gerekçe |
+| Scope | License | Rationale |
 |---|---|---|
-| `crates/core-*`, `bus`, `params`, `log`, `drivers`, `platform-*`, `firmware` | GPL-3.0-or-later + ticari | Asıl değer; ticari lisansın konusu |
-| `sim/runner`, `tools/replay` | GPL-3.0-or-later | Çekirdeği link ederler; çekirdeğe bağlanan binary GPL yükümlülüğü taşır |
-| `crates/hal`, `crates/board` | Apache-2.0 | Arayüz katmanı; eklenti yazarları copyleft korkusu yaşamasın |
-| `sim/physics`, `sim/sensors`, `sim/vehicles`, diğer `tools/*` | Apache-2.0 | Akademik kullanım ve test kolaylığı |
+| `crates/core-*`, `bus`, `params`, `log`, `drivers`, `platform-*`, `firmware` | GPL-3.0-or-later + commercial | The main value; the subject of the commercial license |
+| `sim/runner`, `tools/replay` | GPL-3.0-or-later | They link the core; a binary linked to the core carries the GPL obligation |
+| `crates/hal`, `crates/board` | Apache-2.0 | Interface layer; plugin authors should not fear copyleft |
+| `sim/physics`, `sim/sensors`, `sim/vehicles`, other `tools/*` | Apache-2.0 | Academic use and ease of testing |
+| `boards/*`, `mcu/*` | Apache-2.0 | Make it frictionless for manufacturers to add boards |
 
-**Kural:** Apache-2.0 bir crate GPL bir crate'e bağımlı olamaz. Bir aracın
-çekirdeği çalıştırması gerekiyorsa o araç GPL'dir (ADR-0004 güncellemesi).
-| `boards/*`, `mcu/*` | Apache-2.0 | Üreticilerin kart eklemesini sürtünmesiz kılmak |
+**Rule:** an Apache-2.0 crate cannot depend on a GPL crate. If a tool needs to
+run the core, that tool is GPL (ADR-0004 update).
 
-Her kaynak dosyanın ilk satırı bir SPDX tanımlayıcısıdır:
+The first line of every source file is an SPDX identifier:
 
 ```
 // SPDX-License-Identifier: GPL-3.0-or-later
 ```
 
-## 2. Temiz başlangıç: kod alınamayacak kaynaklar
+## 2. Clean start: sources that code cannot be taken from
 
-- **ArduPilot kodundan hiçbir satır alınamaz.** GPLv3 türev eser telifi onlarda
-  kalır ve çift lisansı imkânsız hale getirir.
-- **PX4 kodundan (BSD-3) alınabilir ama alınmaz.** Alınırsa o parçaların telifi
-  projede olmaz ve BSD atıf yükümlülüğü kalıcı olarak taşınır.
-- Her ikisi de **yalnızca referans mimari olarak** okunur. Bkz.
-  [temiz oda politikası](temiz-oda-politikasi.md).
+- **Not a single line can be taken from ArduPilot code.** The copyright of a
+  GPLv3 derivative work stays with them, and it would make dual licensing
+  impossible.
+- **Code from PX4 (BSD-3) can be taken, but is not.** If it were, the
+  copyright of those parts would not be with the project, and the BSD
+  attribution obligation would be carried permanently.
+- Both are read **only as reference architecture**. See the
+  [clean-room policy](temiz-oda-politikasi.md).
 
-## 3. Üçüncü taraf bağımlılıklar
+## 3. Third-party dependencies
 
-Kabul edilen: MIT, Apache-2.0, BSD-2/3, Unicode, Zlib, ISC.
-Reddedilen: GPL, LGPL, AGPL, MPL ve tüm ticari-kısıtlı lisanslar.
+Accepted: MIT, Apache-2.0, BSD-2/3, Unicode, Zlib, ISC.
+Rejected: GPL, LGPL, AGPL, MPL and all commercially restricted licenses.
 
-Bu kural CI'da taranır. Bir GPL/LGPL bağımlılık girerse build kırılır; istisna
-için ADR yazılması gerekir.
+This rule is scanned in CI. If a GPL/LGPL dependency comes in, the build
+breaks; an exception requires writing an ADR.
 
-Bilinçli seçimler:
+Deliberate choices:
 
-- **TinyMPC (MIT):** GPLv3 çekirdeğe sorunsuz entegre edilir. Faz 2'de FFI ile
-  denenir, Faz 3 öncesi ADMM çekirdeği Rust'a portlanır — karışık dil
-  sertifikasyonda ek kanıt yükü doğurur.
-- **InEKF:** referans implementasyon kopyalanmaz, sıfırdan yazılır. Literatür
-  açıktır; referanslar yalnızca doğrulama için kullanılır.
+- **TinyMPC (MIT):** integrates into the GPLv3 core without problems. It is
+  tried via FFI in Phase 2, and the ADMM core is ported to Rust before
+  Phase 3, because mixed language adds an extra evidence burden in
+  certification.
+- **InEKF:** the reference implementation is not copied; it is written from
+  scratch. The literature is open; references are used only for validation.
 
-## 4. GPLv3 madde 6 (anti-tivoization)
+## 4. GPLv3 section 6 (anti-tivoization)
 
-Tüketici ürünüyle dağıtılan yazılımda kurulum bilgisi sağlanması şarttır:
-kullanıcı değiştirilmiş firmware'i cihaza yükleyebilmelidir.
+For software distributed with a consumer product, providing installation
+information is mandatory: the user must be able to load modified firmware onto
+the device.
 
-- Hobi kartları için sorun yok, zaten flash edilebiliyorlar.
-- Tüketiciye satılan kapalı bir drone için ciddi yük.
-- Endüstriyel/B2B ürünlerin "User Product" sayılıp sayılmayacağı tartışmalıdır;
-  belirsizliğin kendisi hukuk departmanlarını ürkütür.
+- No problem for hobby boards, since they can already be flashed.
+- A serious burden for a closed drone sold to consumers.
+- Whether industrial/B2B products count as a "User Product" is debatable; the
+  uncertainty itself scares legal departments.
 
-**Bu bir kusur değil, iş modelinin motorudur.** Ticari lisans tam olarak bu
-belirsizliği satın alır.
+**This is not a flaw; it is the engine of the business model.** The commercial
+license buys exactly this uncertainty.
 
-## 5. Bağlama istisnası (linking exception)
+## 5. Linking exception
 
-GPLv3 çekirdeğe eklenti bağlamak türev eser sayılır. Eklenti ekosistemini
-mümkün kılmak için çekirdeğe açık bir bağlama istisnası metni eklenecektir.
-Belirsizlik ticari müşteriyi kaçırır.
+Linking a plugin to a GPLv3 core counts as a derivative work. To make a plugin
+ecosystem possible, an explicit linking exception text will be added to the
+core. Uncertainty drives away commercial customers.
 
-**AÇIK İŞ (proje sahibi):** İstisna metni fikri mülkiyet avukatı tarafından
-yazılmalıdır. Şablon kopyalanmayacaktır.
+**OPEN ITEM (project owner):** The exception text must be written by an
+intellectual property lawyer. A template will not be copied.
 
-## 6. Marka
+## 6. Trademark
 
-Pratikte kodundan çok isim korur.
+In practice, a name protects more than the code does.
 
-- TÜRKPATENT: Sınıf 9 (yazılım) + Sınıf 42 (yazılım hizmetleri).
-- Ardından EUIPO ve USPTO (Madrid Protokolü).
-- Marka kullanım politikası yayımlanır: fork'lar kodu kullanabilir, ismi
-  kullanamaz. ArduPilot ve Betaflight'ın uyguladığı standart yaklaşım.
+- TÜRKPATENT: Class 9 (software) + Class 42 (software services).
+- Then EUIPO and USPTO (Madrid Protocol).
+- A trademark usage policy is published: forks may use the code but not the
+  name. This is the standard approach ArduPilot and Betaflight apply.
 
-**AÇIK İŞ (proje sahibi):** Marka başvurusu.
+**OPEN ITEM (project owner):** Trademark application.
 
-## 7. İhracat kontrolü
+## 7. Export control
 
-Wassenaar Genel Yazılım Notu ve AB 2021/821, kamuya açık yayımlanmış yazılımı
-kontrol dışı bırakır.
+The Wassenaar General Software Note and EU 2021/821 exclude publicly
+available published software from control.
 
-- Açık GPLv3 çekirdek: yayımlanmış olduğu için kontrol dışı kalma ihtimali
-  yüksek, serbest küresel dağıtım.
-- Kapalı ticari sürüm ve askeri entegrasyonlar: kapsama girebilir, ayrı süreç.
+- Open GPLv3 core: because it is published, it is likely to fall outside
+  control; free global distribution.
+- Closed commercial version and military integrations: may fall in scope;
+  separate process.
 
-AB Madde 4 "catch-all" hükümleri askeri son kullanım bilindiğinde listelenmemiş
-kalemleri de kapsayabilir. Askeri müşteriye geçildiğinde ihracat kontrolü
-uzmanı devreye alınmalıdır.
+The EU Article 4 "catch-all" provisions can also cover unlisted items when a
+military end use is known. When moving to a military customer, an export
+control specialist must be brought in.
 
-## 8. Lisans değişmezliği
+## 8. License immutability
 
-Projeye GPLv3 sözü verilmiştir. **Çekirdeğin açık lisansı hiçbir koşulda
-değiştirilmez veya geri alınmaz.** Ticari lisans, açık lisansın yerine değil
-yanına satılır.
+GPLv3 has been promised to the project. **The open license of the core is
+never changed or withdrawn under any condition.** The commercial license is
+sold alongside the open license, not in place of it.

@@ -1,28 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! SITL koşucusu komut satırı aracı.
+//! SITL runner command-line tool.
 //!
 //! ```text
-//! sim-runner [--duration S] [--seed N] [--alt M] [--log DOSYA]
-//! sim-runner --scenario DOSYA|DİZİN [--log DOSYA]
-//! sim-runner --external ADRES [--log DOSYA] [--expect-hover]
-//! sim-runner --mavlink GCS_ADRESİ [--duration S] [--seed N] [--fast]
+//! sim-runner [--duration S] [--seed N] [--alt M] [--log FILE]
+//! sim-runner --scenario FILE|DIR [--log FILE]
+//! sim-runner --external ADDR [--log FILE] [--expect-hover]
+//! sim-runner --mavlink GCS_ADDR [--duration S] [--seed N] [--fast]
 //! ```
 //!
-//! `--mavlink` SITL'i bir yer istasyonuna bağlar (QGroundControl:
-//! `127.0.0.1:14550`); gerçek zamanlı koşar (`--fast` ile hızlandırılmış),
-//! `--duration` verilmezse süresiz. Joystick `MANUAL_CONTROL` ile gelir; arm,
-//! mod ve iniş komutları `COMMAND_LONG`/`SET_MODE` ile.
+//! `--mavlink` connects the SITL to a ground station (QGroundControl:
+//! `127.0.0.1:14550`); it runs in real time (accelerated with `--fast`),
+//! indefinitely if `--duration` is not given. The joystick arrives via `MANUAL_CONTROL`; arm,
+//! mode and landing commands via `COMMAND_LONG`/`SET_MODE`.
 //!
-//! `--external` dış simülatör adaptörünü (`oxi-simlink`, ör. JSBSim) `ADRES`
-//! (ör. `127.0.0.1:9002`) üzerinde bekler ve yerleşik profili uçar: arm →
-//! PositionHold'da 5 m → 15 s tut → in → disarm. `--expect-hover` ölçütler
-//! tutmazsa çıkış kodu 1 verir (CI kapısı).
+//! `--external` waits for an external simulator adapter (`oxi-simlink`, e.g. JSBSim) at `ADDR`
+//! (e.g. `127.0.0.1:9002`) and flies the built-in profile: arm →
+//! 5 m in PositionHold → hold 15 s → descend → disarm. `--expect-hover` exits with
+//! code 1 if the criteria are not met (CI gate).
 //!
-//! Bayraklarla tek bir serbest koşu yapılır. `--scenario` TOML senaryo
-//! dosyasını (veya bir dizindeki tüm `.toml` dosyalarını) koşar, doğrulamaları
-//! raporlar: çıkış 0 hepsi geçti, 1 en az bir doğrulama kaldı, 2 okunamayan veya
-//! geçersiz senaryo. `--log` girdi-tam logu yazar (senaryoda yalnızca tek
-//! dosyayla); `replay DOSYA` onu çekirdekte yeniden koşturur.
+//! The flags give a single free run. `--scenario` runs a TOML scenario
+//! file (or all `.toml` files in a directory) and reports the
+//! checks: exit 0 all passed, 1 at least one check failed, 2 unreadable or
+//! invalid scenario. `--log` writes the input-complete log (in a scenario only with a single
+//! file); `replay FILE` re-runs it in the core.
 
 use std::fs::File;
 use std::io::BufWriter;
@@ -32,11 +32,11 @@ use std::time::Instant;
 
 use sim_runner::{Sim, SimConfig, external, mavlink_link, scenario};
 
-const KULLANIM: &str =
-    "kullanım: sim-runner [--duration S] [--seed N] [--alt M] [--log DOSYA] [--log-out-every N]
-       sim-runner --scenario DOSYA|DİZİN [--log DOSYA]
-       sim-runner --external ADRES [--log DOSYA] [--expect-hover]
-       sim-runner --mavlink GCS_ADRESİ [--duration S] [--seed N] [--fast]";
+const USAGE: &str =
+    "usage: sim-runner [--duration S] [--seed N] [--alt M] [--log FILE] [--log-out-every N]
+       sim-runner --scenario FILE|DIR [--log FILE]
+       sim-runner --external ADDR [--log FILE] [--expect-hover]
+       sim-runner --mavlink GCS_ADDR [--duration S] [--seed N] [--fast]";
 
 struct Args {
     cfg: SimConfig,
@@ -64,7 +64,7 @@ fn parse() -> Result<Args, String> {
     let mut free_flags = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        let mut val = || args.next().ok_or_else(|| format!("{a} için değer eksik"));
+        let mut val = || args.next().ok_or_else(|| format!("missing value for {a}"));
         free_flags |= matches!(a.as_str(), "--duration" | "--seed" | "--alt");
         duration_given |= a == "--duration";
         match a.as_str() {
@@ -88,18 +88,18 @@ fn parse() -> Result<Args, String> {
                 mavlink = Some(val()?.parse().map_err(|e| format!("--mavlink: {e}"))?);
             }
             "--fast" => fast = true,
-            "-h" | "--help" => return Err(KULLANIM.into()),
-            _ => return Err(format!("bilinmeyen argüman: {a}\n{KULLANIM}")),
+            "-h" | "--help" => return Err(USAGE.into()),
+            _ => return Err(format!("unknown argument: {a}\n{USAGE}")),
         }
     }
     if scenario.is_some() && free_flags {
         return Err(
-            "--scenario ile --duration/--seed/--alt birlikte verilemez: koşu senaryoda tanımlıdır"
+            "--scenario cannot be combined with --duration/--seed/--alt: the run is defined in the scenario"
                 .into(),
         );
     }
     if external.is_some() && (free_flags || scenario.is_some()) {
-        return Err("--external yalnızca --log ve --expect-hover ile birlikte verilebilir".into());
+        return Err("--external can only be combined with --log and --expect-hover".into());
     }
     Ok(Args {
         log_out_every,
@@ -125,17 +125,13 @@ fn main() -> ExitCode {
     if let Some(gcs) = a.mavlink {
         let duration = a.duration_given.then_some(a.cfg.duration_s);
         eprintln!(
-            "MAVLink: telemetri {gcs} adresine, {} koşu",
-            if a.fast {
-                "hızlandırılmış"
-            } else {
-                "gerçek zamanlı"
-            }
+            "MAVLink: telemetry to {gcs}, {} run",
+            if a.fast { "accelerated" } else { "real-time" }
         );
         return match mavlink_link::run(Sim::new(a.cfg), gcs, !a.fast, duration) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("MAVLink bağlantı hatası: {e}");
+                eprintln!("MAVLink connection error: {e}");
                 ExitCode::from(2)
             }
         };
@@ -153,48 +149,48 @@ fn run_external(addr: std::net::SocketAddr, log: Option<&Path>, expect: bool) ->
     let w = match log.map(open_log).transpose() {
         Ok(w) => w,
         Err(e) => {
-            eprintln!("log açılamadı: {e}");
+            eprintln!("could not open log: {e}");
             return ExitCode::from(2);
         }
     };
     let prof = external::HoverProfile::default();
-    eprintln!("dış simülatör bekleniyor: {addr}");
+    eprintln!("waiting for external simulator: {addr}");
     let s = match external::run_external(addr, prof, w, std::time::Duration::from_secs(10)) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("bağlantı hatası: {e}");
+            eprintln!("connection error: {e}");
             return ExitCode::from(2);
         }
     };
-    println!("çerçeve            : {}", s.frames);
+    println!("frames             : {}", s.frames);
     if s.rejected > 0 {
         println!(
-            "reddedilen paket   : {} (ilk: {:?})",
+            "rejected packets   : {} (first: {:?})",
             s.rejected, s.first_reject
         );
     }
     println!("arm / PositionHold : {} / {}", s.armed, s.poshold);
-    println!("en yüksek irtifa   : {:.2} m", s.max_alt_m);
+    println!("max altitude       : {:.2} m", s.max_alt_m);
     println!(
-        "tutma sapması      : {:.3} m (yatay {:.3} m)",
+        "hold deviation     : {:.3} m (horizontal {:.3} m)",
         s.hold_dev_m, s.hold_horiz_m
     );
-    println!("tutmada en büyük eğim: {:.2}°", s.hold_tilt_deg);
+    println!("max tilt while holding: {:.2}°", s.hold_tilt_deg);
     match s.touchdown_mps {
-        Some(v) => println!("yere değiş         : {v:.2} m/s"),
-        None => println!("yere değiş         : yok"),
+        Some(v) => println!("touchdown speed    : {v:.2} m/s"),
+        None => println!("touchdown speed    : none"),
     }
-    println!("son mod            : {:?}", s.final_mode);
+    println!("final mode         : {:?}", s.final_mode);
     if !expect {
         return ExitCode::SUCCESS;
     }
     let f = s.hover_failures(&prof);
     if f.is_empty() {
-        println!("sonuç              : geçti");
+        println!("result             : passed");
         ExitCode::SUCCESS
     } else {
         for x in &f {
-            println!("KALDI: {x}");
+            println!("FAILED: {x}");
         }
         ExitCode::from(1)
     }
@@ -207,7 +203,7 @@ fn open_log(p: &Path) -> std::io::Result<Box<dyn std::io::Write>> {
 fn run_scenarios(path: &Path, log: Option<&Path>) -> ExitCode {
     let files = match scenario::collect(path) {
         Ok(f) if f.is_empty() => {
-            eprintln!("{}: senaryo dosyası yok", path.display());
+            eprintln!("{}: no scenario file", path.display());
             return ExitCode::from(2);
         }
         Ok(f) => f,
@@ -217,7 +213,7 @@ fn run_scenarios(path: &Path, log: Option<&Path>) -> ExitCode {
         }
     };
     if log.is_some() && files.len() > 1 {
-        eprintln!("--log yalnızca tek senaryo dosyasıyla kullanılabilir");
+        eprintln!("--log can only be used with a single scenario file");
         return ExitCode::from(2);
     }
     let (mut failed, mut invalid) = (Vec::new(), Vec::new());
@@ -225,7 +221,7 @@ fn run_scenarios(path: &Path, log: Option<&Path>) -> ExitCode {
         let sc = match scenario::load(f) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("{}: geçersiz senaryo: {e}", f.display());
+                eprintln!("{}: invalid scenario: {e}", f.display());
                 invalid.push(f);
                 continue;
             }
@@ -233,7 +229,7 @@ fn run_scenarios(path: &Path, log: Option<&Path>) -> ExitCode {
         let w = match log.map(open_log).transpose() {
             Ok(w) => w,
             Err(e) => {
-                eprintln!("log açılamadı: {e}");
+                eprintln!("could not open log: {e}");
                 return ExitCode::from(2);
             }
         };
@@ -245,14 +241,14 @@ fn run_scenarios(path: &Path, log: Option<&Path>) -> ExitCode {
                 }
             }
             Err(e) => {
-                eprintln!("{}: log yazılamadı: {e}", f.display());
+                eprintln!("{}: could not write log: {e}", f.display());
                 invalid.push(f);
             }
         }
     }
     println!(
         "
-{} senaryo: {} geçti, {} kaldı, {} geçersiz",
+{} scenarios: {} passed, {} failed, {} invalid",
         files.len(),
         files.len() - failed.len() - invalid.len(),
         failed.len(),
@@ -281,29 +277,29 @@ fn run_free(cfg: SimConfig, log: Option<&Path>, log_out_every: u64) -> ExitCode 
     let s = sim.run();
     let wall_s = wall.elapsed().as_secs_f32();
     if let Err(e) = sim.finish_log() {
-        eprintln!("log yazılamadı: {e}");
+        eprintln!("could not write log: {e}");
         return ExitCode::FAILURE;
     }
 
     println!(
-        "simüle edilen süre : {:.3} s ({} adım)",
+        "simulated time     : {:.3} s ({} steps)",
         s.sim_time_s, s.steps
     );
-    println!("duvar saati        : {wall_s:.3} s");
+    println!("wall clock         : {wall_s:.3} s");
     if wall_s > 0.0 {
         println!(
-            "hızlanma           : {:.0}x gerçek zaman",
+            "speedup            : {:.0}x real time",
             s.sim_time_s / wall_s
         );
     }
-    println!("en yüksek irtifa   : {:.2} m", s.max_alt_m);
+    println!("max altitude       : {:.2} m", s.max_alt_m);
     match s.touchdown {
-        Some((t, v)) => println!("yere iniş          : t = {t:.3} s, çarpma hızı {v:.2} m/s"),
-        None => println!("yere iniş          : yok"),
+        Some((t, v)) => println!("touchdown          : t = {t:.3} s, impact speed {v:.2} m/s"),
+        None => println!("touchdown          : none"),
     }
-    println!("örnekler (imu/baro/gnss/mag): {:?}", s.samples);
+    println!("samples (imu/baro/gnss/mag): {:?}", s.samples);
     println!(
-        "olaylar (bilgi/uyarı/kritik): {:?}, düşen: {}",
+        "events (info/warning/critical): {:?}, dropped: {}",
         s.events, s.dropped_events
     );
     ExitCode::SUCCESS

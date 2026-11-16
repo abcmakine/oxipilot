@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Kontrol: yönelim (P) → açısal hız (INDI) ve dikey hız (PI).
+//! Control: attitude (P) → angular rate (INDI) and vertical speed (PI).
 //!
 //! # INDI
 //!
-//! Artımlı doğrusal olmayan dinamik ters çevirme, aracın detaylı modeli
-//! yerine yalnızca atalet ve **ölçülen** açısal ivmeyi kullanır:
+//! Incremental nonlinear dynamic inversion uses only the inertia and the **measured**
+//! angular acceleration instead of a detailed vehicle model:
 //!
 //! ```text
 //! τ_cmd = τ_f + I · (α_des − α_f)
 //! α_des = K_rate ⊙ (ω_sp − ω_f)
 //! ```
 //!
-//! `α_f` filtrelenmiş jiroskopun türevi, `τ_f` aynı filtreden geçirilmiş
-//! "fiilen üretilen moment" tahminidir (araç eklentisinin motor modeli).
-//! Model hatası, rüzgâr ve ağırlık merkezi kayması `α_f`'ye zaten yansıdığı
-//! için kontrol yasası bunları ayrıca modellemeden reddeder. Tahsis doyunca
-//! `τ_f` fiilen üretileni izlediğinden integratör windup'ı yoktur.
+//! `α_f` is the derivative of the filtered gyro, `τ_f` is the "actually produced
+//! moment" estimate passed through the same filter (the vehicle plugin's motor model).
+//! Model error, wind and centre-of-gravity shift already show up in `α_f`, so
+//! the control law rejects them without modelling them separately. When allocation saturates,
+//! `τ_f` tracks what was actually produced, so the integrator has no windup.
 //!
-//! İki filtrenin **aynı** olması şarttır: aralarındaki faz farkı artımlı
-//! yasada kalıcı hataya dönüşür.
+//! The two filters must be **the same**: a phase difference between them turns
+//! into a permanent error in the incremental law.
 #![no_std]
 #![forbid(unsafe_code)]
 #![forbid(clippy::mem_forget)]
@@ -28,21 +28,21 @@ use core_math::QuatExt;
 use core_math::filter::LowPass2V3;
 use core_types::{Quat, SaturationFlags, Vec3};
 
-/// Yönelim ve açısal hız kontrolcüsü kazançları.
+/// Attitude and angular-rate controller gains.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct AttitudeGains {
-    /// Yönelim hatası → açısal hız hedefi, 1/s.
+    /// Attitude error → angular-rate target, 1/s.
     pub att_p: Vec3,
-    /// Açısal hız hatası → istenen açısal ivme, 1/s.
+    /// Angular-rate error → requested angular acceleration, 1/s.
     pub rate_k: Vec3,
-    /// Açısal hız hedefi sınırı, rad/s.
+    /// Angular-rate target limit, rad/s.
     pub rate_max_rps: Vec3,
-    /// Jiroskop ve moment tahmini filtresinin kesim frekansı, Hz.
+    /// Cutoff frequency of the gyro and moment-estimate filter, Hz.
     pub filter_hz: f32,
 }
 
 impl AttitudeGains {
-    /// 2 kg sınıfı multikopter için başlangıç kazançları.
+    /// Initial gains for a 2 kg class multicopter.
     #[must_use]
     pub const fn multirotor_default() -> Self {
         Self {
@@ -54,16 +54,16 @@ impl AttitudeGains {
     }
 }
 
-/// Yönelim hedefi.
+/// Attitude target.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct AttitudeSetpoint {
-    /// İstenen yönelim (gövdeden NED'e).
+    /// Requested attitude (body to NED).
     pub att: Quat,
-    /// Yaw hızı ileri beslemesi, rad/s (gövde z).
+    /// Yaw-rate feed-forward, rad/s (body z).
     pub yaw_rate_ff_rps: f32,
 }
 
-/// Yönelim + INDI açısal hız kontrolcüsü.
+/// Attitude + INDI angular-rate controller.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct AttitudeController {
     gains: AttitudeGains,
@@ -74,7 +74,7 @@ pub struct AttitudeController {
 }
 
 impl AttitudeController {
-    /// `loop_rate_hz` frekansında koşacak kontrolcü.
+    /// Controller that will run at `loop_rate_hz`.
     #[must_use]
     pub fn new(gains: AttitudeGains, loop_rate_hz: f32) -> Self {
         let dt_s = if loop_rate_hz > 0.0 {
@@ -91,19 +91,19 @@ impl AttitudeController {
         }
     }
 
-    /// Filtreleri verilen anlık değerlere oturtur (arm anında ve kontrol
-    /// devre dışıyken her adımda: devreye girişte sıçrama olmasın).
+    /// Settles the filters to the given instantaneous values (at arming and
+    /// every step while control is disabled: no jump when it engages).
     pub fn reset(&mut self, gyro_rps: Vec3, torque_est_nm: Vec3) {
         self.gyro_f.reset(gyro_rps);
         self.torque_f.reset(torque_est_nm);
         self.prev_gyro_f = gyro_rps;
     }
 
-    /// Yönelim hatasından açısal hız hedefi (gövde çerçevesi).
+    /// Angular-rate target from the attitude error (body frame).
     #[must_use]
     pub fn rate_setpoint(&self, att: Quat, sp: &AttitudeSetpoint) -> Vec3 {
-        // Gövde çerçevesinde hata: q_err = q⁻¹ ⊗ q_sp. Kısa yol: w < 0 ise
-        // eşdeğer kuaterniyon (-q) kullanılır, 360°'lik dönüş seçilmez.
+        // Error in the body frame: q_err = q⁻¹ ⊗ q_sp. Shortest path: if w < 0,
+        // the equivalent quaternion (-q) is used, so a 360° rotation is not chosen.
         let mut q_err = att.conjugate().compose(sp.att);
         if q_err.w < 0.0 {
             q_err = Quat::new(-q_err.w, -q_err.x, -q_err.y, -q_err.z);
@@ -122,11 +122,11 @@ impl AttitudeController {
         )
     }
 
-    /// Bir adım: moment komutu (gövde, N·m).
+    /// One step: moment command (body, N·m).
     ///
-    /// `gyro_rps` bias düzeltilmiş açısal hız, `torque_est_nm` motorların bir
-    /// önceki komutla fiilen ürettiği moment tahmini, `inertia_kgm2` köşegen
-    /// atalet.
+    /// `gyro_rps` is the bias-corrected angular rate, `torque_est_nm` is the estimate of the
+    /// moment the motors actually produced with the previous command, `inertia_kgm2` is the
+    /// diagonal inertia.
     pub fn update(
         &mut self,
         att: Quat,
@@ -139,10 +139,10 @@ impl AttitudeController {
         self.update_rate(gyro_rps, w_sp, torque_est_nm, inertia_kgm2)
     }
 
-    /// Yalnızca açısal hız döngüsü (INDI): `w_sp` gövde açısal hız hedefi.
+    /// Angular-rate loop only (INDI): `w_sp` is the body angular-rate target.
     ///
-    /// Yönelim kestirimi yokken de kullanılabilir (ör. `w_sp = 0` ile sönümleme):
-    /// INDI yalnızca jiroskoba ve moment tahminine dayanır.
+    /// It can also be used without an attitude estimate (e.g. damping with `w_sp = 0`):
+    /// INDI relies only on the gyro and the moment estimate.
     pub fn update_rate(
         &mut self,
         gyro_rps: Vec3,
@@ -173,7 +173,7 @@ impl AttitudeController {
     }
 }
 
-/// Dikey hız (yukarı pozitif) PI kontrolcüsü; çıktı istenen yukarı ivme.
+/// Vertical-speed (up positive) PI controller; the output is the requested upward acceleration.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ClimbRateController {
     kp: f32,
@@ -183,7 +183,7 @@ pub struct ClimbRateController {
 }
 
 impl ClimbRateController {
-    /// Multikopter varsayılanı.
+    /// Multicopter default.
     #[must_use]
     pub const fn multirotor_default() -> Self {
         Self {
@@ -194,13 +194,13 @@ impl ClimbRateController {
         }
     }
 
-    /// İntegratörü sıfırlar.
+    /// Resets the integrator.
     pub fn reset(&mut self) {
         self.integ = 0.0;
     }
 
-    /// İstenen yukarı ivme, m/s². `sat` önceki tahsisin doyumudur: itki
-    /// sınırdayken integratör o yönde büyümez (windup yok).
+    /// Requested upward acceleration, m/s². `sat` is the saturation of the previous allocation: thrust
+    /// at its limit means the integrator does not grow in that direction (no windup).
     pub fn update(
         &mut self,
         sp_up_mps: f32,
@@ -220,7 +220,7 @@ impl ClimbRateController {
     }
 }
 
-/// Yatay hız (NED kuzey/doğu) PI kontrolcüsü; çıktı istenen yatay ivme.
+/// Horizontal-speed (NED north/east) PI controller; the output is the requested horizontal acceleration.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct HorizontalVelocityController {
     kp: f32,
@@ -231,7 +231,7 @@ pub struct HorizontalVelocityController {
 }
 
 impl HorizontalVelocityController {
-    /// Multikopter varsayılanı.
+    /// Multicopter default.
     #[must_use]
     pub const fn multirotor_default() -> Self {
         Self {
@@ -243,14 +243,14 @@ impl HorizontalVelocityController {
         }
     }
 
-    /// İntegratörü sıfırlar.
+    /// Resets the integrator.
     pub fn reset(&mut self) {
         self.integ = [0.0; 2];
     }
 
-    /// İstenen yatay ivme `[kuzey, doğu]`, m/s² (büyüklüğü `accel_max` ile
-    /// sınırlı). `saturated`: önceki adımda eğim sınırına dayanıldı; o zaman
-    /// integratör büyümez (windup yok).
+    /// Requested horizontal acceleration `[north, east]`, m/s² (its magnitude is limited by `accel_max`).
+    /// `saturated`: the tilt limit was reached in the previous step; then the
+    /// integrator does not grow (no windup).
     pub fn update(
         &mut self,
         sp_ne: [f32; 2],
@@ -281,11 +281,11 @@ impl HorizontalVelocityController {
     }
 }
 
-/// İstenen yatay ivmeden (NED, m/s²) roll/pitch açıları, rad.
+/// Roll/pitch angles, rad, from the requested horizontal acceleration (NED, m/s²).
 ///
-/// İvme önce yaw çerçevesine çevrilir (ileri, sağ); ileri ivme burun aşağı
-/// (negatif pitch), sağa ivme sağa yatma (pozitif roll) ister. Toplam eğim
-/// `max_tilt_rad` ile sınırlanır; sınırlandıysa üçüncü değer `true`.
+/// The acceleration is first rotated into the yaw frame (forward, right); forward acceleration puts the nose down
+/// (negative pitch), acceleration to the right requires rolling right (positive roll). Total tilt
+/// is limited by `max_tilt_rad`; if it was limited, the third value is `true`.
 #[must_use]
 pub fn tilt_from_accel(
     accel_ne: [f32; 2],
@@ -312,25 +312,25 @@ pub fn tilt_from_accel(
     }
 }
 
-/// Eğim telafili kolektif itki: yatayken `m·(g + a_up)`, eğimde dikey bileşen
-/// korunacak şekilde büyütülür (eğim 45°'de sınırlanır).
+/// Tilt-compensated collective thrust: when level `m·(g + a_up)`; when tilted, it is increased so the vertical
+/// component is preserved (tilt is limited at 45°).
 #[must_use]
 pub fn tilt_compensated_thrust(mass_kg: f32, g: f32, accel_up: f32, att: Quat) -> f32 {
     tilt_compensate(mass_kg * (g + accel_up), att)
 }
 
-/// Dikey bileşeni `vertical_n` olacak kolektif itki (eğim 45°'de sınırlanır;
-/// negatif istek sıfıra çekilir).
+/// Collective thrust whose vertical component is `vertical_n` (tilt limited at 45°;
+/// a negative request is pulled to zero).
 #[must_use]
 pub fn tilt_compensate(vertical_n: f32, att: Quat) -> f32 {
-    // NED'de gövde -z (itki yönü) vektörünün dünya z bileşeni: yatayken -1.
+    // In NED, the world z component of the body -z (thrust direction) vector: -1 when level.
     let up_body_z = att.rotate(Vec3::new(0.0, 0.0, -1.0)).z;
     let cos_tilt = (-up_body_z).max(core::f32::consts::FRAC_1_SQRT_2);
     let t = vertical_n / cos_tilt;
     if t.is_finite() { t.max(0.0) } else { 0.0 }
 }
 
-/// Roll/pitch/yaw açılarından (rad) yönelim. Yaw dünya z ekseninde.
+/// Attitude from roll/pitch/yaw angles (rad). Yaw is about the world z axis.
 #[must_use]
 pub fn attitude_from_euler(roll: f32, pitch: f32, yaw: f32) -> Quat {
     Quat::from_euler(roll, pitch, yaw).normalize()
@@ -353,13 +353,13 @@ mod tests {
         v.norm()
     }
 
-    fn kontrolcu() -> AttitudeController {
+    fn controller() -> AttitudeController {
         AttitudeController::new(AttitudeGains::multirotor_default(), 1000.0)
     }
 
     #[test]
-    fn hedefte_iken_hiz_hedefi_sifir() {
-        let c = kontrolcu();
+    fn rate_target_is_zero_on_target() {
+        let c = controller();
         let q = attitude_from_euler(0.1, -0.2, 1.0);
         let sp = AttitudeSetpoint {
             att: q,
@@ -369,8 +369,8 @@ mod tests {
     }
 
     #[test]
-    fn saga_yatma_istegi_pozitif_roll_hizi_uretir() {
-        let c = kontrolcu();
+    fn right_roll_request_produces_a_positive_roll_rate() {
+        let c = controller();
         let sp = AttitudeSetpoint {
             att: attitude_from_euler(0.3, 0.0, 0.0),
             yaw_rate_ff_rps: 0.0,
@@ -380,16 +380,16 @@ mod tests {
     }
 
     #[test]
-    fn hiz_hedefi_sinirlanir_ve_kisa_yol_secilir() {
-        let c = kontrolcu();
-        // 170° yaw hatası: sınırda ve doğru yönde.
+    fn rate_target_is_limited_and_the_short_way_is_chosen() {
+        let c = controller();
+        // 170° yaw error: at the limit and in the right direction.
         let sp = AttitudeSetpoint {
             att: attitude_from_euler(0.0, 0.0, 2.97),
             yaw_rate_ff_rps: 0.0,
         };
         let w = c.rate_setpoint(Quat::IDENTITY, &sp);
         assert!((w.z - 2.0).abs() < 1e-4, "{w:?}");
-        // Aynı yönelimin işaret değiştirmiş kuaterniyonu aynı sonucu verir.
+        // The sign-flipped quaternion of the same attitude gives the same result.
         let q = attitude_from_euler(0.0, 0.0, 2.97);
         let sp2 = AttitudeSetpoint {
             att: Quat::new(-q.w, -q.x, -q.y, -q.z),
@@ -399,8 +399,8 @@ mod tests {
     }
 
     #[test]
-    fn indi_durgun_ve_hedefteyken_tahmini_momenti_korur() {
-        let mut c = kontrolcu();
+    fn indi_keeps_the_estimated_moment_when_still_and_on_target() {
+        let mut c = controller();
         let tau0 = Vec3::new(0.01, -0.02, 0.003);
         c.reset(Vec3::ZERO, tau0);
         let sp = AttitudeSetpoint {
@@ -418,8 +418,8 @@ mod tests {
     }
 
     #[test]
-    fn nan_girdi_sifir_moment_uretir() {
-        let mut c = kontrolcu();
+    fn nan_input_produces_zero_moment() {
+        let mut c = controller();
         let sp = AttitudeSetpoint {
             att: Quat::IDENTITY,
             yaw_rate_ff_rps: 0.0,
@@ -435,7 +435,7 @@ mod tests {
     }
 
     #[test]
-    fn tirmanma_integratoru_doyumda_buyumez() {
+    fn climb_integrator_does_not_grow_in_saturation() {
         let mut v = ClimbRateController::multirotor_default();
         let sat = SaturationFlags {
             thrust_upper: true,
@@ -450,27 +450,27 @@ mod tests {
     }
 
     #[test]
-    fn ileri_ivme_burun_asagi_saga_ivme_saga_yatma() {
-        // Yaw 0: kuzey = ileri.
+    fn forward_acceleration_is_nose_down_right_acceleration_is_roll_right() {
+        // Yaw 0: north = forward.
         let (r, p, sat) = tilt_from_accel([2.0, 0.0], 0.0, 9.8, 0.5);
         assert!(p < -0.1 && r.abs() < 1e-6 && !sat, "{r} {p}");
         let (r, p, _) = tilt_from_accel([0.0, 2.0], 0.0, 9.8, 0.5);
         assert!(r > 0.1 && p.abs() < 1e-6, "{r} {p}");
-        // Yaw 90° (doğuya bakıyor): doğuya ivme ileri demektir.
+        // Yaw 90° (facing east): acceleration to the east means forward.
         let (r, p, _) = tilt_from_accel([0.0, 2.0], core::f32::consts::FRAC_PI_2, 9.8, 0.5);
         assert!(p < -0.1 && r.abs() < 1e-5, "{r} {p}");
     }
 
     #[test]
-    fn egim_siniri_yonu_korur() {
+    fn tilt_limit_keeps_the_direction() {
         let (r, p, sat) = tilt_from_accel([20.0, 20.0], 0.0, 9.8, 0.3);
         assert!(sat);
         assert!((libm::sqrtf(r * r + p * p) - 0.3).abs() < 1e-5);
-        assert!((r + p).abs() < 1e-5, "kuzeydoğu: roll = -pitch");
+        assert!((r + p).abs() < 1e-5, "north-east: roll = -pitch");
     }
 
     #[test]
-    fn yatay_hiz_integratoru_doyumda_buyumez_ivme_sinirli() {
+    fn horizontal_speed_integrator_does_not_grow_in_saturation_and_acceleration_is_limited() {
         let mut v = HorizontalVelocityController::multirotor_default();
         for _ in 0..1000 {
             let _ = v.update([10.0, 0.0], [0.0, 0.0], 1e-3, true);
@@ -482,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn egim_telafisi() {
+    fn tilt_compensation() {
         let t0 = tilt_compensated_thrust(2.0, 9.8, 0.0, Quat::IDENTITY);
         assert!((t0 - 19.6).abs() < 1e-4);
         let t30 = tilt_compensated_thrust(
@@ -492,7 +492,7 @@ mod tests {
             attitude_from_euler(core::f32::consts::FRAC_PI_6, 0.0, 0.0),
         );
         assert!((t30 - 19.6 / 0.866).abs() < 0.01, "{t30}");
-        // Sınır: 80° eğimde 45°'lik telafiyle kalır.
+        // Limit: at 80° tilt it stays with 45° compensation.
         let t80 = tilt_compensated_thrust(2.0, 9.8, 0.0, attitude_from_euler(1.4, 0.0, 0.0));
         assert!((t80 - 19.6 * core::f32::consts::SQRT_2).abs() < 0.01);
     }

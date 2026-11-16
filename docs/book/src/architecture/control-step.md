@@ -1,0 +1,252 @@
+# Life of a control step
+
+Read this page first. It follows one control step from the timer that
+starts it to the motors, the telemetry and the flight log, on the board
+and in the simulator. Every name below is a real function, constant or
+topic; the [code map](../reference/code-map.md) lists them by question.
+
+The rule behind all of it: `Autopilot::step(t, &Inputs) -> Outputs`
+(`crates/core-autopilot/src/lib.rs`) is the only entry into the core. It
+reads no clock, does no I/O and allocates nothing. Whoever calls it owns
+time, sensors and actuators ([Layers and the core contract](overview.md)).
+
+## On the board: one TIM6 interrupt
+
+```text
+ TIM6 update, 1 kHz, priority 0x10          (crates/firmware/src/main.rs, TIM6_DAC)
+ |
+ |  HANG_TEST set?  -> spin forever (bench watchdog test)
+ |  SKIP_NEXT set?  -> return (this period was given to I/O after an overrun)
+ |
+ |  t = embassy_time::Instant::now() - t0_us            (the only clock read)
+ |
+ |  IMU    imu.read(t) over SPI  -> platform_embassy::board::rotate (chip -> FRD)
+ |  baro   BARO topic, newest sample if new           <- baro_task (I/O, every 31 ms)
+ |  params params::CHANGES, up to 4, stamped t        <- PARAM_SET   (mavlink_link)
+ |  cmds   COMMANDS, up to 2 per step, stamped t      <- COMMAND_LONG (mavlink_link)
+ |  rc     rc::FRAME, newest frame if new, stamped t  <- rc::task (CRSF, DMA)
+ |              |
+ |              v
+ |        Inputs { imu, baro, rc, params, commands, ..empty }
+ |              |
+ |              v
+ |   o = Autopilot::step(t, &inputs)                  (the core, see below)
+ |              |
+ |              +--> log::Feed::step(t, &inputs, &o)  -> RING / StepQueue -> encoder, writer
+ |              +--> notices::scan(&o)                -> STATUSTEXT at once (mavlink_link)
+ |              +--> Motors::update(&o, ...)          -> esc_frames -> DShot on the pins
+ |              +--> OUTPUTS.publish(o)               -> heartbeat, ATTITUDE, LED, VTX, log
+ |              +--> params::TABLE.publish            (after a change, else every 250 steps)
+ |              +--> wdg.feed()                       (IWDG, 50 ms nominal)
+ |
+ |  step time from the DWT cycle counter -> LOOP_LAST_US, LOOP_MAX_US,
+ |  BARO_STEP_MAX_US / PLAIN_STEP_MAX_US
+ |  TIM6 update flag already set again? -> OVERRUNS += 1, SKIP_NEXT = true
+ v
+```
+
+Details that matter when you change this path:
+
+- **Who owns the state.** `CTRL` (an `IsrCell` around `Ctrl`) holds the
+  `Autopilot`, the IMU driver, the watchdog, the motors, the log feed and
+  the two subscribers. `main` writes it once before `start_loop_timer`;
+  from then on only `TIM6_DAC` touches it, so there is no critical
+  section around `step` ([Timing](timing.md)).
+- **Time.** `t0_us` is taken when `Ctrl` is built; every input of the
+  step carries the same `t`. The barometer sample keeps the time its task
+  stamped (`Timestamp` from the same `t0_us`).
+- **Only new data enters.** The baro and RC topics are compared with the
+  `published()` count already handed over (`baro_seen`, `rc_seen`); a
+  step without a new frame passes `None`, which the core reads as "no
+  frame this step", not as a lost link.
+- **Commands per step.** The firmware drains at most 2 commands per step
+  (its local array); the core itself accepts up to
+  `MAX_COMMANDS_PER_STEP` (4). Anything left waits in the `COMMANDS`
+  topic for the next step; the topic holds 4 and drops the oldest when
+  full.
+- **What runs after `step`** never changes the core's decision: the log
+  copies, `notices::scan` keeps the step's last arm refusal, refused
+  command, mode change or calibration event, `motors.rs` turns
+  `Outputs::actuators` into DShot frames (the core's command is the only
+  throttle source; see [Drivers](../subsystems/drivers.md#esc-output-dshot)).
+- **The watchdog** is fed only after a completed step. A step that never
+  returns resets the board ([Firmware boot](../subsystems/firmware-boot.md#watchdog)).
+
+## Inside `Autopilot::step`
+
+The phases are numbered in the source the same way. Each one is a method
+of `Autopilot` unless a crate is named.
+
+```text
+ Outputs::safe(t)                       motors at zero, mode Disarmed, no events
+   |
+ 1 time        t < last_t ?  -> TimeRegression; reject_params; handle_commands(clock_fault)
+   |                            actuators held (armed) or safe; return
+   |           bench profile armed for BENCH_ARM_LIMIT -> set_mode(Disarmed)
+ 2 sensors     each IMU sample: plausible -> imu_ok_t, GyroCal::add, AccelCal::add
+   |                            (accel_cal_progress); else SensorRejected
+   |           gyro calibration window over (or armed) -> set_gyro_bias, GyroCalibration
+   |           armed during accel calibration -> AccelCalibration { ok: false }
+   |           Estimator::set_accel_cal(ACC_OFF_*, ACC_SCALE_*)
+ 3 estimate    Estimator::set_ground_hint; Estimator::update -> EstimatorDiverged,
+   |           HeadingReset; out.state = Estimator::state(t)
+ 3b comply     fence_input_from; Compliance::evaluate -> out.compliance; RemoteIdFailed
+ 4 rc          keep the newest RcInput and its time
+ 5 inputs      apply_params; upload_mission; handle_commands; rc_switches (fresh frame only)
+ 6 supervise   RC loss/restore, failsafe hold, attitude/gyro/position loss, home, fence
+ 7 control     thrust gain, motor model, mode branch, landing, idle disarm,
+   |           INDI, touchdown ramp, allocate_quad_x, bench_scale, sanitize
+   v
+ out.mode = self.mode; return out
+```
+
+### 1. Time
+
+A time earlier than the previous step is a clock fault: the state does
+not advance, every parameter change of the step is refused
+(`reject_params`, `ParamRejected`), and `handle_commands` with
+`clock_fault = true` runs only the stop commands (`Disarm`,
+`SetMode(Disarmed)`, `EmergencyStop`, see `is_stop_command`); every other
+command is refused with `ClockFault`. Armed, the actuators keep the last
+command for that step instead of cutting the motors.
+
+Otherwise `last_t` and the step count advance, and the bench profile's
+time limit is applied ([bench profile](../subsystems/compliance.md#bench-profile)).
+
+### 2. Sensor health and calibrations
+
+Each IMU sample is checked with `ImuSample::is_plausible`. A plausible
+one updates `imu_ok_t` (the gyro health that Manual mode needs) and feeds
+a running gyro or accelerometer calibration with the **raw** reading; an
+implausible one raises `SensorRejected` and never reaches the
+estimator. The calibrations are the multi-step commands of
+[this guide](../guides/multi-step-command.md).
+
+The accelerometer calibration parameters are handed to the estimator on
+every step, so a change (by a parameter set or by a finished
+calibration) is in effect from the next sample.
+
+### 3. Estimation
+
+`Estimator::update` (`crates/core-estimator/src/lib.rs`) runs, in order:
+the IMU propagation for every sample (`on_imu` -> `nav::propagate`, the
+covariance every `cov_every_n_imu` samples in `flush_cov`), then the
+magnetometer, barometer and GNSS fusions, the pseudo-measurements
+(`fuse_pseudo`), and a health check that resets a diverged filter. The
+ground hint (`set_ground_hint`) allows the zero-velocity pseudo
+measurement only while disarmed or landed. See
+[Estimator](../subsystems/estimator.md).
+
+### 3b. Compliance
+
+`Compliance::evaluate` (`crates/core-compliance`) takes where the vehicle
+is relative to home and the Remote ID report, and gives this step's
+verdict before any command is looked at, so an arm in this step sees the
+current fence. See [Compliance](../subsystems/compliance.md).
+
+### 4-5. RC, parameters, mission, commands, switches
+
+The order is deliberate: RC first, so an arm in this step sees the
+current throttle; parameters before commands, so a command sees the new
+values.
+
+- `apply_params`: at most `MAX_PARAM_UPDATES_PER_STEP` (4) changes; each
+  goes through `ParamSet::set` (name, exact type, finite, range,
+  disarmed-only) and a refusal is `ParamRejected`.
+- `upload_mission`: replaces the stored mission atomically
+  (`MissionAccepted` / `MissionRejected`).
+- `handle_commands` -> `handle_command` for each `StampedCommand`; more
+  than 4 in one step gives one extra `CommandRejected { OutOfRange }`.
+- `rc_switches`: the kill, arm, Return and mode switches, only on a step
+  with a fresh RC frame; they act by calling `handle_command` with
+  `CommandSource::Rc`, so a switch gets exactly the checks a ground
+  station command gets ([Modes](../subsystems/modes-and-failsafe.md#from-the-transmitter-adr-0015)).
+
+### 6. Supervision
+
+`supervise` runs only while armed: RC loss and restore, the end of the
+failsafe hold (`FS_HOLD_T`), loss of attitude, loss of the gyro in
+Manual, home capture on the ground, loss of position in Return, Mission
+and PositionHold, loss of the vertical estimate in AltHold, and the
+geofence (`supervise_fence`). Every transition goes through `set_mode`,
+which raises `ModeChanged`.
+
+### 7. Control and allocation
+
+`control` first scales the reference motor model by the learned thrust
+gain (`learn_thrust_gain`), predicts the thrust the motors produce now
+(`MotorModel::update`) and the torque from it, then takes one branch per
+mode:
+
+| Mode | Setpoint | Thrust | Landing input |
+|---|---|---|---|
+| Manual | body rates from the sticks with `expo` (`AttitudeController::update_rate`) | stick, no tilt compensation | `manual_takeoff_landing` |
+| Stabilize | `stick_attitude_setpoint` | stick, `tilt_compensate` | `manual_takeoff_landing` |
+| AltHold | `stick_attitude_setpoint` | `althold_climb_setpoint` -> `ClimbRateController` | climb setpoint sign |
+| PositionHold | `position_attitude_setpoint` (sticks) | as AltHold | climb setpoint sign |
+| Return | `advance_return`, `position_attitude_setpoint` | to `rtl_alt_m`, then `FS_DESCENT_VEL` | descending phase |
+| Mission | `advance_mission`, `position_attitude_setpoint` | to the item's height | a Land item |
+| SafetyOverride | level or hold position; rate damping without attitude | hold, then `FS_DESCENT_VEL`; 90 % hover without height | after the hold, with a height estimate |
+| Disarmed (and Land) | - | - | the safe output, controllers reset |
+
+Each armed branch calls `update_landed` and `update_idle_disarm`. After
+the branch: a suspected touchdown scales the automatic thrust down
+(`touchdown`), `allocate_quad_x` (`crates/core-allocation`) turns
+collective thrust and torque into motor commands with the saturation
+order roll/pitch, collective, yaw (`ActuatorSaturated` when torque
+saturates), the bench profile squeezes them (`bench_scale`), and
+`ActuatorSet::sanitize` removes every non-finite value. See
+[Control](../subsystems/control.md) and
+[landing detection](../subsystems/modes-and-failsafe.md#landing-detection).
+
+### What comes out
+
+`Outputs` carries the actuator commands, the estimate (`State`), the
+mode, the control layer actually in use (`ControlMode`), the demanded
+wrench, the compliance verdict and up to `MAX_EVENTS_PER_STEP` (8)
+events. A ninth event is not dropped silently: `EventQueue::dropped`
+counts it, and the scenario check `dropped_events` can assert on it.
+`step_duration` stays `None`: the core cannot measure itself without a
+clock.
+
+## In the simulator: one `Sim::step`
+
+`sim/runner/src/lib.rs` runs the same core in lockstep with a physics
+model, as fast as the host allows:
+
+```text
+ Sim::step
+   t_us = k * period_us                      (time is a counter, not a clock)
+   gust (Gauss-Markov, seeded)  -> wind
+   SensorSuite::sample(t_us, body, env)      (sim-sensors, seeded noise)
+     -> to_imu / to_baro / to_gnss / to_mag  (sim types -> core types)
+   RC frame every 20 ms when set_rc gave sticks
+   pending commands, parameters, mission     (send_command, set_param, upload_mission)
+   -> Inputs { imu, baro, gnss, mag, rc, commands, params, remote_id, mission }
+   core hung (hang_core)?  -> hold last outputs; virtual watchdog may restart the core
+   else o = Autopilot::step(t, &inputs); watchdog.feed; log (BlockWriter) if set
+   motor commands -> QuadX::update -> sim_physics::step
+   -> StepRecord { truth, imu, outputs, touchdown }
+```
+
+The simulator gives the core only the frame (`MultirotorParams::reference_on`),
+not the simulated vehicle's mass or motors, exactly as the firmware does.
+`mavlink_link` (UDP to a ground station) and `external`
+(`oxi-simlink`, JSBSim) wrap the same `step`. `replay` rebuilds the core
+from a log header and feeds it the logged `Inputs`; see
+[Input-complete log and replay](../subsystems/log-and-replay.md).
+
+## After the step: who reads `Outputs`
+
+| Reader | Context | What it takes |
+|---|---|---|
+| `motors::Motors::update` | control interrupt | `actuators.motors`, armed flag |
+| `log::Feed::step` | control interrupt | inputs and outputs (copied, encoded later) |
+| `notices::scan` | control interrupt | arm refusals, refused commands, mode changes, calibration events |
+| `mavlink_link` | I/O executor, ~25 Hz | `OUTPUTS.latest()`: ATTITUDE, HEARTBEAT mode and armed flag |
+| `led::task` | I/O executor | mode for the LED pattern |
+| `vtx::task` | I/O executor | armed flag (power and pit mode) |
+| `log::run` (normal mode) | thread mode | outputs at 25 Hz |
+
+The ground-station side of this loop is the next page:
+[Life of a ground-station command](ground-command.md).

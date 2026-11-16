@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Kontrol tahsisi (mixer) ve doyum yönetimi.
+//! Control allocation (mixer) and saturation handling.
 //!
-//! İstenen genelleştirilmiş kuvvet (kolektif itki + gövde momenti) motor
-//! itkilerine, oradan normalize komutlara çevrilir. Motorlar `[t_min, t_max]`
-//! aralığına sığmadığında istenen kuvvet **sessizce kırpılmaz**: öncelik
-//! sırasıyla feda edilir ve hangi eksenin feda edildiği [`SaturationFlags`]
-//! ile bildirilir. INDI ve dikey hız döngüsü bu bayraklarla windup'ı önler.
+//! The requested generalized force (collective thrust + body moment) is converted to motor
+//! thrusts, then to normalized commands. When the motors do not fit in the `[t_min, t_max]`
+//! range, the requested force is **not silently clipped**: axes are sacrificed in
+//! priority order, and which axis was sacrificed is reported through [`SaturationFlags`].
+//! INDI and the vertical-speed loop use these flags to prevent windup.
 //!
-//! # Öncelik (plan: "moment daima itkiden önce gelir")
+//! # Priority (plan: "moment always comes before thrust")
 //!
-//! 1. **Roll/pitch** — yönelimi korumak aracı havada tutar. Sığmıyorsa
-//!    orantılı küçültülür (yön korunur).
-//! 2. **Kolektif itki** — roll/pitch'e yer açmak için kaydırılır.
-//! 3. **Yaw** — en zayıf eksen; kalan boşluğa göre küçültülür.
+//! 1. **Roll/pitch**: holding attitude keeps the vehicle in the air. If it does not fit,
+//!    it is scaled down proportionally (direction is kept).
+//! 2. **Collective thrust**: shifted to make room for roll/pitch.
+//! 3. **Yaw**: the weakest axis; scaled down to the remaining headroom.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -22,24 +22,24 @@
 use core_types::{ActuatorSet, SaturationFlags, Vec3, Wrench};
 use core_vehicle::{MAX_FRAME_MOTORS, MultirotorParams};
 
-/// Tahsis sonucu.
+/// Allocation result.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Allocation {
-    /// Motor komutları (`motor_count` dolu) ve doyum bayrakları.
+    /// Motor commands (`motor_count` filled) and saturation flags.
     pub actuators: ActuatorSet,
-    /// Komutlanan motor itkileri, N (the frame's motors are filled).
+    /// Commanded motor thrusts, N (the frame's motors are filled).
     pub thrust_n: [f32; MAX_FRAME_MOTORS],
-    /// Bu itkilerin fiilen ürettiği kuvvet/moment (gövde çerçevesi).
+    /// Force/moment these thrusts actually produce (body frame).
     pub achieved: Wrench,
 }
 
 /// Multirotor allocation for the frame in `p` (the name is historical).
 ///
-/// `collective_n`: yukarı yönlü toplam itki isteği (N). `torque_nm`: gövde
-/// momenti isteği. `idle_cmd`: arm iken motorların düşmeyeceği en düşük
-/// normalize komut (havada pervane durmasın).
+/// `collective_n`: requested total upward thrust (N). `torque_nm`: requested body
+/// moment. `idle_cmd`: lowest normalized command the motors will not drop below
+/// while armed (so the propellers do not stop in the air).
 ///
-/// Girdi `NaN` ise o bileşen sıfır sayılır; çıktı daima sonludur.
+/// If an input is `NaN`, that component counts as zero; the output is always finite.
 #[must_use]
 pub fn allocate_quad_x(
     p: &MultirotorParams,
@@ -89,7 +89,7 @@ pub fn allocate_quad_x(
         yw[i] = if k > 0.0 { s * tq.z / (nf * k) } else { 0.0 };
     }
 
-    // 1. Roll/pitch farkı motor aralığına sığmalı.
+    // 1. The roll/pitch difference must fit in the motor range.
     let (lo, hi) = min_max(&rp[..n]);
     let span = hi - lo;
     if span > avail {
@@ -101,7 +101,7 @@ pub fn allocate_quad_x(
         sat.pitch = tq.y != 0.0;
     }
     let (lo, hi) = min_max(&rp[..n]);
-    // 2. Kolektif, roll/pitch'e yer açacak şekilde kaydırılır.
+    // 2. Collective is shifted to make room for roll/pitch.
     let c_req = fin(collective_n) / nf;
     let c = c_req.clamp(t_min - lo, (t_max - hi).max(t_min - lo));
     if c > c_req {
@@ -110,7 +110,7 @@ pub fn allocate_quad_x(
         sat.thrust_upper = true;
     }
 
-    // 3. Yaw kalan boşluğa sığdırılır.
+    // 3. Yaw is fitted into the remaining headroom.
     let mut s_yaw: f32 = 1.0;
     for i in 0..n {
         let base = c + rp[i];
@@ -164,7 +164,7 @@ mod tests {
         MultirotorParams::quad_x_2kg()
     }
 
-    fn yakin(a: Vec3, b: Vec3, tol: f32) -> bool {
+    fn close(a: Vec3, b: Vec3, tol: f32) -> bool {
         (a - b).max_abs() < tol
     }
 
@@ -182,7 +182,7 @@ mod tests {
                 a.actuators.saturation
             );
             assert!(
-                yakin(a.achieved.torque_nm, tq, 1e-4),
+                close(a.achieved.torque_nm, tq, 1e-4),
                 "{f:?}: {:?}",
                 a.achieved
             );
@@ -192,7 +192,7 @@ mod tests {
     }
 
     #[test]
-    fn doyumsuz_istek_birebir_uretilir() {
+    fn unsaturated_request_is_produced_exactly() {
         let tq = Vec3::new(0.3, -0.2, 0.05);
         let a = allocate_quad_x(&p(), 20.0, tq, IDLE);
         assert!(
@@ -200,26 +200,26 @@ mod tests {
             "{:?}",
             a.actuators.saturation
         );
-        assert!(yakin(a.achieved.torque_nm, tq, 1e-4), "{:?}", a.achieved);
+        assert!(close(a.achieved.torque_nm, tq, 1e-4), "{:?}", a.achieved);
         assert!((a.achieved.force_n.z + 20.0).abs() < 1e-4);
         assert_eq!(a.actuators.motor_count, 4);
     }
 
     #[test]
-    fn asiri_roll_istegi_yonu_koruyarak_kucultulur() {
+    fn excessive_roll_request_is_scaled_down_keeping_direction() {
         let tq = Vec3::new(50.0, 25.0, 0.0);
         let a = allocate_quad_x(&p(), 20.0, tq, IDLE);
         let s = a.actuators.saturation;
         assert!(s.roll && s.pitch);
         let m = a.achieved.torque_nm;
-        // Yön korunur: roll/pitch oranı 2.
+        // Direction is kept: roll/pitch ratio is 2.
         assert!((m.x / m.y - 2.0).abs() < 1e-3, "{m:?}");
         assert!(a.thrust_n.iter().all(|t| *t >= 0.0 && *t <= 12.0));
     }
 
     #[test]
-    fn yaw_roll_pitch_icin_feda_edilir() {
-        // Neredeyse tam gaz + büyük roll + büyük yaw: yaw küçülür, roll kalır.
+    fn yaw_is_sacrificed_for_roll_pitch() {
+        // Almost full throttle + large roll + large yaw: yaw shrinks, roll stays.
         let tq = Vec3::new(1.5, 0.0, 1.0);
         let a = allocate_quad_x(&p(), 44.0, tq, IDLE);
         let s = a.actuators.saturation;
@@ -229,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn dusuk_gazda_moment_icin_itki_yukseltilir_ve_bildirilir() {
+    fn thrust_is_raised_for_moment_at_low_throttle_and_reported() {
         let a = allocate_quad_x(&p(), 0.0, Vec3::new(0.5, 0.0, 0.0), IDLE);
         assert!(a.actuators.saturation.thrust_lower);
         assert!((a.achieved.torque_nm.x - 0.5).abs() < 1e-3);
@@ -242,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn gecersiz_girdi_sonlu_cikti_uretir() {
+    fn invalid_input_produces_finite_output() {
         let a = allocate_quad_x(
             &p(),
             f32::NAN,

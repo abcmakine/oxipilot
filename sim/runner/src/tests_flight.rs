@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Kapalı çevrim uçuş testleri: kestirim + INDI + tahsis, gerçek duruma
-//! (ground truth) karşı.
+//! Closed-loop flight tests: estimation + INDI + allocation, against the true state
+//! (ground truth).
 //!
-//! RC sırası AETR, µs: `[roll, pitch, gaz, yaw]`. 1408 µs gaz ≈ hover
+//! RC order is AETR, µs: `[roll, pitch, throttle, yaw]`. 1408 µs throttle ≈ hover
 //! (2 kg, 4×12 N): `0.408 × 48 N ≈ 19.6 N`.
 
 use super::*;
 use core_types::{Event, FlightMode, RejectReason};
 use sim_physics::V3;
 
-const ORTA: u16 = 1500;
-const GAZ_ALT: u16 = 1000;
-const GAZ_HOVER: u16 = 1408;
-const GAZ_TIRMAN: u16 = 1480;
+const MID: u16 = 1500;
+const THROTTLE_LOW: u16 = 1000;
+const THROTTLE_HOVER: u16 = 1408;
+const THROTTLE_CLIMB: u16 = 1480;
 
 fn sim(seed: u64) -> Sim {
     Sim::new(SimConfig {
@@ -25,129 +25,131 @@ fn sim(seed: u64) -> Sim {
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "test süreleri küçük ve pozitif"
+    reason = "test durations are small and positive"
 )]
-fn kos(s: &mut Sim, saniye: f32, mut her_adim: impl FnMut(&StepRecord)) {
-    let n = (saniye * 1000.0) as usize;
+fn run_for(s: &mut Sim, seconds: f32, mut each_step: impl FnMut(&StepRecord)) {
+    let n = (seconds * 1000.0) as usize;
     for _ in 0..n {
         let r = s.step();
-        her_adim(&r);
+        each_step(&r);
     }
 }
 
-/// Gövde z ekseninin dikeyle yaptığı açı, derece.
-fn egim_deg(b: &BodyState) -> f32 {
+/// Angle of the body z axis from vertical, degrees.
+fn tilt_deg(b: &BodyState) -> f32 {
     let z = b.att.rotate(V3::new(0.0, 0.0, 1.0)).z.clamp(-1.0, 1.0);
     libm::acosf(z).to_degrees()
 }
 
-/// Gövde x ekseninin yatay düzlemdeki yönü, derece.
+/// Heading of the body x axis in the horizontal plane, degrees.
 fn yaw_deg(b: &BodyState) -> f32 {
     let x = b.att.rotate(V3::new(1.0, 0.0, 0.0));
     libm::atan2f(x.y, x.x).to_degrees()
 }
 
-/// Küçük pitch için roll, derece (gövde y ekseninin dünya z bileşeni).
+/// Roll for small pitch, degrees (world z component of the body y axis).
 fn roll_deg(b: &BodyState) -> f32 {
     libm::asinf(b.att.rotate(V3::new(0.0, 1.0, 0.0)).z.clamp(-1.0, 1.0)).to_degrees()
 }
 
-/// Yerde kestirim yakınsar, arm edilir ve `irtifa_m`'ye tırmanılır.
-fn kalk(s: &mut Sim, irtifa_m: f32) {
-    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
-    kos(s, 5.0, |_| {});
+/// The estimate converges on the ground, the vehicle arms and climbs to `alt_m`.
+fn take_off(s: &mut Sim, alt_m: f32) {
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    run_for(s, 5.0, |_| {});
     s.send_command(Command::Arm);
-    kos(s, 0.5, |_| {});
-    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize, "arm olmadı");
-    s.set_rc(Some([ORTA, ORTA, GAZ_TIRMAN, ORTA]));
-    let mut adim = 0;
-    while s.truth().altitude_m() < irtifa_m {
+    run_for(s, 0.5, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize, "did not arm");
+    s.set_rc(Some([MID, MID, THROTTLE_CLIMB, MID]));
+    let mut step_count = 0;
+    while s.truth().altitude_m() < alt_m {
         let _ = s.step();
-        adim += 1;
-        assert!(adim < 20_000, "20 s'de {irtifa_m} m'ye çıkamadı");
+        step_count += 1;
+        assert!(step_count < 20_000, "did not reach {alt_m} m in 20 s");
     }
-    s.set_rc(Some([ORTA, ORTA, GAZ_HOVER, ORTA]));
+    s.set_rc(Some([MID, MID, THROTTLE_HOVER, MID]));
 }
 
 #[test]
-fn stabilize_ile_kalkar_ve_yatay_kalir() {
+fn stabilize_takes_off_and_stays_level() {
     let mut s = sim(11);
-    kalk(&mut s, 3.0);
+    take_off(&mut s, 3.0);
     let yaw0 = yaw_deg(s.truth());
-    let mut en_egim: f32 = 0.0;
-    kos(&mut s, 10.0, |r| en_egim = en_egim.max(egim_deg(&r.truth)));
-    assert!(en_egim < 2.0, "en büyük eğim {en_egim:.2}°");
+    let mut max_tilt: f32 = 0.0;
+    run_for(&mut s, 10.0, |r| {
+        max_tilt = max_tilt.max(tilt_deg(&r.truth))
+    });
+    assert!(max_tilt < 2.0, "largest tilt {max_tilt:.2}°");
     assert!(
         s.truth().altitude_m() > 1.0,
-        "düştü: {}",
+        "fell: {}",
         s.truth().altitude_m()
     );
-    // Yaw hedefi sabit: 10 s'de yön kayması küçük.
-    let mut yaw_kayma = (yaw_deg(s.truth()) - yaw0).abs();
-    if yaw_kayma > 180.0 {
-        yaw_kayma = 360.0 - yaw_kayma;
+    // The yaw target is fixed: the heading drift in 10 s is small.
+    let mut yaw_drift = (yaw_deg(s.truth()) - yaw0).abs();
+    if yaw_drift > 180.0 {
+        yaw_drift = 360.0 - yaw_drift;
     }
-    assert!(yaw_kayma < 3.0, "yaw kayması {yaw_kayma:.2}°");
+    assert!(yaw_drift < 3.0, "yaw drift {yaw_drift:.2}°");
     assert!(!s.autopilot().mode().is_autonomous());
 }
 
 #[test]
-fn roll_cubugu_istenen_egimi_verir() {
+fn roll_stick_gives_the_requested_tilt() {
     let mut s = sim(12);
-    kalk(&mut s, 3.0);
-    // Çubuk yarıda → 15° sağa yatma.
-    s.set_rc(Some([1750, ORTA, GAZ_HOVER, ORTA]));
-    kos(&mut s, 1.5, |_| {});
+    take_off(&mut s, 3.0);
+    // Half stick → 15° roll to the right.
+    s.set_rc(Some([1750, MID, THROTTLE_HOVER, MID]));
+    run_for(&mut s, 1.5, |_| {});
     let roll = roll_deg(s.truth());
     assert!((roll - 15.0).abs() < 1.5, "roll {roll:.2}°");
-    // Çubuk bırakılınca yataya döner.
-    s.set_rc(Some([ORTA, ORTA, GAZ_HOVER, ORTA]));
-    kos(&mut s, 1.5, |_| {});
-    assert!(egim_deg(s.truth()) < 1.5, "eğim {}", egim_deg(s.truth()));
+    // When the stick is released it returns to level.
+    s.set_rc(Some([MID, MID, THROTTLE_HOVER, MID]));
+    run_for(&mut s, 1.5, |_| {});
+    assert!(tilt_deg(s.truth()) < 1.5, "tilt {}", tilt_deg(s.truth()));
 }
 
 #[test]
 fn tilt_parameter_changed_in_flight_changes_the_stick_response() {
     let mut s = sim(13);
-    kalk(&mut s, 3.0);
+    take_off(&mut s, 3.0);
     s.set_param(
         core_types::ParamId::from_name("STAB_TILT_MAX"),
         core_types::ParamValue::F32(10.0),
     );
     // Half stick: 5 degrees with the new 10 degree maximum (was 15).
-    s.set_rc(Some([1750, ORTA, GAZ_HOVER, ORTA]));
-    kos(&mut s, 1.5, |_| {});
+    s.set_rc(Some([1750, MID, THROTTLE_HOVER, MID]));
+    run_for(&mut s, 1.5, |_| {});
     let roll = roll_deg(s.truth());
     assert!((roll - 5.0).abs() < 1.0, "roll {roll:.2}°");
 }
 
 #[test]
-fn rc_kaybinda_yumusak_iner_ve_disarm_olur() {
+fn rc_loss_lands_softly_and_disarms() {
     let mut s = sim(13);
-    kalk(&mut s, 5.0);
-    kos(&mut s, 1.0, |_| {});
+    take_off(&mut s, 5.0);
+    run_for(&mut s, 1.0, |_| {});
     s.set_rc(None);
-    let mut carpma = None;
-    let mut rc_kayip = false;
-    kos(&mut s, 35.0, |r| {
+    let mut impact = None;
+    let mut rc_lost = false;
+    run_for(&mut s, 35.0, |r| {
         if let Some(v) = r.impact_speed_mps {
-            carpma.get_or_insert(v);
+            impact.get_or_insert(v);
         }
-        rc_kayip |= r.outputs.events.iter().any(|(_, e)| e == Event::RcLost);
+        rc_lost |= r.outputs.events.iter().any(|(_, e)| e == Event::RcLost);
     });
-    assert!(rc_kayip, "RcLost olayı yok");
-    let v = carpma.expect("yere inmedi");
-    assert!(v < 1.5, "çarpma hızı {v:.2} m/s");
+    assert!(rc_lost, "no RcLost event");
+    let v = impact.expect("did not land");
+    assert!(v < 1.5, "impact speed {v:.2} m/s");
     assert_eq!(
         s.autopilot().mode(),
         FlightMode::Disarmed,
-        "inişte disarm olmadı"
+        "did not disarm on landing"
     );
     assert!(s.vehicle().motor_speeds().iter().all(|m| *m < 0.05));
 }
 
 #[test]
-fn cekirdek_ve_simulasyon_arac_modeli_ayni() {
+fn core_and_simulation_vehicle_models_match() {
     let c = core_vehicle::MultirotorParams::quad_x_2kg();
     let m = sim_vehicles::QuadParams::quad_x_2kg();
     assert_eq!(c.mass_kg, m.mass_kg);
@@ -171,104 +173,104 @@ fn cekirdek_ve_simulasyon_arac_modeli_ayni() {
     }
 }
 
-/// Stabilize'da kalkıp AltHold'a geçer; gaz çubuğu ortada.
-fn althold_hover(s: &mut Sim, irtifa_m: f32) {
-    kalk(s, irtifa_m);
-    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
+/// Takes off in Stabilize and switches to AltHold; the throttle stick centred.
+fn althold_hover(s: &mut Sim, alt_m: f32) {
+    take_off(s, alt_m);
+    s.set_rc(Some([MID, MID, MID, MID]));
     s.send_command(Command::SetMode(FlightMode::AltHold));
-    kos(s, 0.1, |_| {});
+    run_for(s, 0.1, |_| {});
     assert_eq!(
         s.autopilot().mode(),
         FlightMode::AltHold,
-        "AltHold seçilemedi"
+        "could not select AltHold"
     );
 }
 
 #[test]
-fn althold_irtifayi_tutar() {
+fn althold_holds_altitude() {
     let mut s = sim(14);
     althold_hover(&mut s, 3.0);
-    // Stabilize'dan gelen tırmanma hızı sönsün.
-    kos(&mut s, 4.0, |_| {});
-    let hedef = s.truth().altitude_m();
-    let mut en_sapma: f32 = 0.0;
-    kos(&mut s, 10.0, |r| {
-        en_sapma = en_sapma.max((r.truth.altitude_m() - hedef).abs());
+    // Let the climb rate carried over from Stabilize die out.
+    run_for(&mut s, 4.0, |_| {});
+    let target = s.truth().altitude_m();
+    let mut max_dev: f32 = 0.0;
+    run_for(&mut s, 10.0, |r| {
+        max_dev = max_dev.max((r.truth.altitude_m() - target).abs());
     });
-    assert!(en_sapma < 0.3, "irtifa sapması {en_sapma:.3} m");
-    assert!(egim_deg(s.truth()) < 2.0);
+    assert!(max_dev < 0.3, "altitude deviation {max_dev:.3} m");
+    assert!(tilt_deg(s.truth()) < 2.0);
     assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
 }
 
 #[test]
-fn althold_cubukla_tirmanir_iner_ve_disarm_olur() {
+fn althold_climbs_and_descends_with_the_stick_and_disarms() {
     let mut s = sim(15);
     althold_hover(&mut s, 3.0);
-    kos(&mut s, 3.0, |_| {});
-    // Tam çubuk yukarı: 2.5 m/s tırmanma.
-    s.set_rc(Some([ORTA, ORTA, 2000, ORTA]));
-    kos(&mut s, 3.0, |_| {});
-    let tirmanma = -s.truth().vel_ned_mps.z;
-    assert!((tirmanma - 2.5).abs() < 0.4, "tırmanma {tirmanma:.2} m/s");
-    // Çubuk bırakılınca bulunduğu irtifada durur.
-    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
-    kos(&mut s, 4.0, |_| {});
+    run_for(&mut s, 3.0, |_| {});
+    // Full stick up: 2.5 m/s climb.
+    s.set_rc(Some([MID, MID, 2000, MID]));
+    run_for(&mut s, 3.0, |_| {});
+    let climb = -s.truth().vel_ned_mps.z;
+    assert!((climb - 2.5).abs() < 0.4, "climb {climb:.2} m/s");
+    // When the stick is released it stops at the current altitude.
+    s.set_rc(Some([MID, MID, MID, MID]));
+    run_for(&mut s, 4.0, |_| {});
     assert!(
         s.truth().vel_ned_mps.z.abs() < 0.2,
         "{:?}",
         s.truth().vel_ned_mps
     );
-    // Tam çubuk aşağı: 1.5 m/s iniş, yere değiş, 5 s sonra disarm.
-    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
-    let mut carpma = None;
-    kos(&mut s, 25.0, |r| {
+    // Full stick down: 1.5 m/s descent, touchdown, disarm after 5 s.
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    let mut impact = None;
+    run_for(&mut s, 25.0, |r| {
         if let Some(v) = r.impact_speed_mps {
-            carpma.get_or_insert(v);
+            impact.get_or_insert(v);
         }
     });
-    let v = carpma.expect("yere inmedi");
-    assert!(v < 1.9, "çarpma hızı {v:.2} m/s");
+    let v = impact.expect("did not land");
+    assert!(v < 1.9, "impact speed {v:.2} m/s");
     assert_eq!(
         s.autopilot().mode(),
         FlightMode::Disarmed,
-        "yerde disarm olmadı"
+        "did not disarm on the ground"
     );
 }
 
 #[test]
-fn yerde_gaz_rolanti_ustundeyken_moment_birikmez() {
+fn no_torque_builds_on_the_ground_with_throttle_above_idle() {
     let mut s = sim(16);
-    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
-    kos(&mut s, 5.0, |_| {});
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    run_for(&mut s, 5.0, |_| {});
     s.send_command(Command::Arm);
-    kos(&mut s, 0.5, |_| {});
+    run_for(&mut s, 0.5, |_| {});
     assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
-    // Gaz kalkışın altında ama rölantinin üstünde; çubuklar sağa yatık.
-    s.set_rc(Some([1800, ORTA, 1250, ORTA]));
-    let mut en_moment: f32 = 0.0;
-    kos(&mut s, 5.0, |r| {
-        en_moment = en_moment.max(r.outputs.demanded_wrench.torque_nm.max_abs());
+    // Throttle below take-off but above idle; the sticks are tilted to the right.
+    s.set_rc(Some([1800, MID, 1250, MID]));
+    let mut max_torque: f32 = 0.0;
+    run_for(&mut s, 5.0, |r| {
+        max_torque = max_torque.max(r.outputs.demanded_wrench.torque_nm.max_abs());
     });
-    assert_eq!(en_moment, 0.0, "yerde moment komutlandı");
+    assert_eq!(max_torque, 0.0, "torque was commanded on the ground");
     assert!(s.truth().on_ground);
-    assert!(egim_deg(s.truth()) < 0.5);
-    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize, "erken disarm");
-    // Gaz en altta: 5 s sonra otomatik disarm.
-    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
-    kos(&mut s, 4.5, |_| {});
+    assert!(tilt_deg(s.truth()) < 0.5);
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize, "early disarm");
+    // Throttle at the bottom: automatic disarm after 5 s.
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    run_for(&mut s, 4.5, |_| {});
     assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
-    kos(&mut s, 1.0, |_| {});
+    run_for(&mut s, 1.0, |_| {});
     assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
 }
 
-// ------------------------------------------------- dayanıklılık (F4)
+// ------------------------------------------------- robustness (F4)
 //
-// Simülasyondaki araç ve ortam bilerek bozulur; çekirdek nominal 2 kg
-// X-quad'ı bilmeye devam eder (`Config::sitl`).
+// The vehicle and environment in the simulation are degraded on purpose; the core keeps
+// knowing the nominal 2 kg X-quad (`Config::sitl`).
 
-/// Nominal araca göre bozulmuş araç: +%20 kütle, +%30 atalet, -%15 itki,
-/// +%50 motor gecikmesi.
-fn bozuk_arac() -> sim_vehicles::QuadParams {
+/// A vehicle degraded relative to the nominal one: +20% mass, +30% inertia, -15% thrust,
+/// +50% motor lag.
+fn degraded_vehicle() -> sim_vehicles::QuadParams {
     let n = sim_vehicles::QuadParams::quad_x_2kg();
     sim_vehicles::QuadParams {
         mass_kg: n.mass_kg * 1.2,
@@ -279,7 +281,7 @@ fn bozuk_arac() -> sim_vehicles::QuadParams {
     }
 }
 
-fn sim_ile(seed: u64, quad: sim_vehicles::QuadParams, wind: V3, gust: GustConfig) -> Sim {
+fn sim_with(seed: u64, quad: sim_vehicles::QuadParams, wind: V3, gust: GustConfig) -> Sim {
     let d = SimConfig::default();
     Sim::new(SimConfig {
         duration_s: 0.0,
@@ -294,137 +296,137 @@ fn sim_ile(seed: u64, quad: sim_vehicles::QuadParams, wind: V3, gust: GustConfig
     })
 }
 
-/// Yerden doğrudan AltHold ile kalkış (gaz farkını integratör kapatır).
-fn althold_kalk(s: &mut Sim, irtifa_m: f32) {
-    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
-    kos(s, 5.0, |_| {});
+/// Take-off straight from the ground in AltHold (the integrator closes the throttle offset).
+fn althold_take_off(s: &mut Sim, alt_m: f32) {
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    run_for(s, 5.0, |_| {});
     s.send_command(Command::Arm);
-    kos(s, 0.3, |_| {});
+    run_for(s, 0.3, |_| {});
     s.send_command(Command::SetMode(FlightMode::AltHold));
-    kos(s, 0.1, |_| {});
+    run_for(s, 0.1, |_| {});
     assert_eq!(
         s.autopilot().mode(),
         FlightMode::AltHold,
-        "AltHold seçilemedi"
+        "could not select AltHold"
     );
-    s.set_rc(Some([ORTA, ORTA, 1900, ORTA]));
-    let mut adim = 0;
-    while s.truth().altitude_m() < irtifa_m {
+    s.set_rc(Some([MID, MID, 1900, MID]));
+    let mut step_count = 0;
+    while s.truth().altitude_m() < alt_m {
         let _ = s.step();
-        adim += 1;
-        assert!(adim < 20_000, "20 s'de {irtifa_m} m'ye çıkamadı");
+        step_count += 1;
+        assert!(step_count < 20_000, "did not reach {alt_m} m in 20 s");
     }
-    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
+    s.set_rc(Some([MID, MID, MID, MID]));
 }
 
-/// AltHold'da `sure_s` boyunca (ilk 4 s oturma hariç) en büyük irtifa
-/// sapması ve eğim.
-fn tutma_olc(s: &mut Sim, sure_s: f32) -> (f32, f32) {
-    kos(s, 4.0, |_| {});
-    let hedef = s.truth().altitude_m();
-    let (mut sapma, mut egim): (f32, f32) = (0.0, 0.0);
-    kos(s, sure_s, |r| {
-        sapma = sapma.max((r.truth.altitude_m() - hedef).abs());
-        egim = egim.max(egim_deg(&r.truth));
+/// The largest altitude deviation and tilt in AltHold over `duration_s` (excluding the first
+/// 4 s of settling).
+fn measure_hold(s: &mut Sim, duration_s: f32) -> (f32, f32) {
+    run_for(s, 4.0, |_| {});
+    let target = s.truth().altitude_m();
+    let (mut dev, mut tilt): (f32, f32) = (0.0, 0.0);
+    run_for(s, duration_s, |r| {
+        dev = dev.max((r.truth.altitude_m() - target).abs());
+        tilt = tilt.max(tilt_deg(&r.truth));
     });
-    (sapma, egim)
+    (dev, tilt)
 }
 
 #[test]
-fn model_hatasinda_althold_tutar() {
-    let mut s = sim_ile(21, bozuk_arac(), V3::ZERO, GustConfig::default());
-    althold_kalk(&mut s, 3.0);
-    let (sapma, egim) = tutma_olc(&mut s, 10.0);
-    assert!(sapma < 0.4, "irtifa sapması {sapma:.3} m");
-    assert!(egim < 3.0, "eğim {egim:.2}°");
+fn althold_holds_under_model_error() {
+    let mut s = sim_with(21, degraded_vehicle(), V3::ZERO, GustConfig::default());
+    althold_take_off(&mut s, 3.0);
+    let (dev, tilt) = measure_hold(&mut s, 10.0);
+    assert!(dev < 0.4, "altitude deviation {dev:.3} m");
+    assert!(tilt < 3.0, "tilt {tilt:.2}°");
     assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
 }
 
 #[test]
-fn model_hatasinda_roll_cubugu_calisir() {
-    let mut s = sim_ile(22, bozuk_arac(), V3::ZERO, GustConfig::default());
-    althold_kalk(&mut s, 3.0);
-    kos(&mut s, 3.0, |_| {});
-    s.set_rc(Some([1750, ORTA, ORTA, ORTA]));
-    kos(&mut s, 2.0, |_| {});
+fn roll_stick_works_under_model_error() {
+    let mut s = sim_with(22, degraded_vehicle(), V3::ZERO, GustConfig::default());
+    althold_take_off(&mut s, 3.0);
+    run_for(&mut s, 3.0, |_| {});
+    s.set_rc(Some([1750, MID, MID, MID]));
+    run_for(&mut s, 2.0, |_| {});
     let roll = roll_deg(s.truth());
     assert!((roll - 15.0).abs() < 2.0, "roll {roll:.2}°");
 }
 
-/// Gerçekçi sürüklemeli nominal araç (0.5 N/(m/s); varsayılan 0.1 rüzgârı
-/// neredeyse etkisiz bırakır).
-fn surukleyen_arac() -> sim_vehicles::QuadParams {
+/// A nominal vehicle with realistic drag (0.5 N/(m/s); the default 0.1 makes wind
+/// almost ineffective).
+fn draggy_vehicle() -> sim_vehicles::QuadParams {
     sim_vehicles::QuadParams {
         drag_ns_per_m: 0.5,
         ..sim_vehicles::QuadParams::quad_x_2kg()
     }
 }
 
-/// 8 m/s ortalama rüzgâr + σ = 3 m/s esinti.
-const SERT_ESINTI: GustConfig = GustConfig {
+/// 8 m/s mean wind + σ = 3 m/s gusts.
+const STRONG_GUSTS: GustConfig = GustConfig {
     sigma_mps: 3.0,
     tau_s: 2.0,
 };
 
 #[test]
-fn sert_esintide_irtifa_ve_yonelim_sinirli_kalir() {
-    let mut s = sim_ile(23, surukleyen_arac(), V3::new(8.0, 2.0, 0.0), SERT_ESINTI);
-    althold_kalk(&mut s, 5.0);
-    let (sapma, egim) = tutma_olc(&mut s, 20.0);
-    assert!(sapma < 0.6, "irtifa sapması {sapma:.3} m");
-    assert!(egim < 5.0, "eğim {egim:.2}°");
+fn altitude_and_attitude_stay_bounded_in_strong_gusts() {
+    let mut s = sim_with(23, draggy_vehicle(), V3::new(8.0, 2.0, 0.0), STRONG_GUSTS);
+    althold_take_off(&mut s, 5.0);
+    let (dev, tilt) = measure_hold(&mut s, 20.0);
+    assert!(dev < 0.6, "altitude deviation {dev:.3} m");
+    assert!(tilt < 5.0, "tilt {tilt:.2}°");
 }
 
 #[test]
-fn bir_motor_zayifken_indi_dengeyi_korur() {
-    // Ön sağ motor %15 eksik itki (hasarlı pervane). Çekirdek bilmez; INDI
-    // ölçülen açısal ivmeden farkı görüp telafi etmeli.
+fn indi_keeps_balance_with_one_weak_motor() {
+    // The front-right motor has 15% missing thrust (damaged propeller). The core does not know; INDI
+    // must see the difference in the measured angular acceleration and compensate.
     let mut q = sim_vehicles::QuadParams::quad_x_2kg();
     q.thrust_scale[0] = 0.85;
-    let mut s = sim_ile(25, q, V3::ZERO, GustConfig::default());
-    althold_kalk(&mut s, 3.0);
-    let (sapma, egim) = tutma_olc(&mut s, 10.0);
-    assert!(egim < 2.0, "eğim {egim:.2}°");
-    assert!(sapma < 0.4, "irtifa sapması {sapma:.3} m");
+    let mut s = sim_with(25, q, V3::ZERO, GustConfig::default());
+    althold_take_off(&mut s, 3.0);
+    let (dev, tilt) = measure_hold(&mut s, 10.0);
+    assert!(tilt < 2.0, "tilt {tilt:.2}°");
+    assert!(dev < 0.4, "altitude deviation {dev:.3} m");
 }
 
 #[test]
-fn bozuk_arac_esintide_rc_kaybinda_iner() {
-    let gust = SERT_ESINTI;
-    let mut s = sim_ile(
+fn degraded_vehicle_lands_on_rc_loss_in_gusts() {
+    let gust = STRONG_GUSTS;
+    let mut s = sim_with(
         24,
         sim_vehicles::QuadParams {
             drag_ns_per_m: 0.5,
-            ..bozuk_arac()
+            ..degraded_vehicle()
         },
         V3::new(8.0, 0.0, 0.0),
         gust,
     );
-    althold_kalk(&mut s, 5.0);
-    kos(&mut s, 3.0, |_| {});
+    althold_take_off(&mut s, 5.0);
+    run_for(&mut s, 3.0, |_| {});
     s.set_rc(None);
-    // Hold → Return (ev + 10 m'ye tırman, eve dön) → iniş.
-    let mut carpma = None;
-    kos(&mut s, 90.0, |r| {
+    // Hold → Return (climb to home + 10 m, return home) → landing.
+    let mut impact = None;
+    run_for(&mut s, 90.0, |r| {
         if let Some(v) = r.impact_speed_mps {
-            carpma.get_or_insert(v);
+            impact.get_or_insert(v);
         }
     });
-    let v = carpma.expect("yere inmedi");
-    assert!(v < 2.0, "çarpma hızı {v:.2} m/s");
+    let v = impact.expect("did not land");
+    assert!(v < 2.0, "impact speed {v:.2} m/s");
     assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
 }
 
 #[test]
-fn esinti_deterministiktir() {
+fn gusts_are_deterministic() {
     let gust = GustConfig {
         sigma_mps: 2.0,
         tau_s: 1.0,
     };
-    let mut a = sim_ile(5, sim_vehicles::QuadParams::quad_x_2kg(), V3::ZERO, gust);
-    let mut b = sim_ile(5, sim_vehicles::QuadParams::quad_x_2kg(), V3::ZERO, gust);
-    a.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
-    b.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+    let mut a = sim_with(5, sim_vehicles::QuadParams::quad_x_2kg(), V3::ZERO, gust);
+    let mut b = sim_with(5, sim_vehicles::QuadParams::quad_x_2kg(), V3::ZERO, gust);
+    a.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    b.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
     for _ in 0..2000 {
         let (ra, rb) = (a.step(), b.step());
         assert_eq!(ra.truth, rb.truth);
@@ -433,156 +435,158 @@ fn esinti_deterministiktir() {
 
 // ------------------------------------------------- PositionHold (F5)
 
-/// Gerçek yatay konum `[kuzey, doğu]`, m.
-fn yatay(b: &BodyState) -> [f32; 2] {
+/// True horizontal position `[north, east]`, m.
+fn horizontal_pos(b: &BodyState) -> [f32; 2] {
     [b.pos_ned_m.x, b.pos_ned_m.y]
 }
 
-fn uzaklik(a: [f32; 2], b: [f32; 2]) -> f32 {
+fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
     libm::sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]))
 }
 
-/// AltHold'da kalkıp PositionHold'a geçer.
-fn poshold_kalk(s: &mut Sim, irtifa_m: f32) {
-    althold_kalk(s, irtifa_m);
-    kos(s, 1.0, |_| {});
+/// Takes off in AltHold and switches to PositionHold.
+fn poshold_take_off(s: &mut Sim, alt_m: f32) {
+    althold_take_off(s, alt_m);
+    run_for(s, 1.0, |_| {});
     s.send_command(Command::SetMode(FlightMode::PositionHold));
-    kos(s, 0.1, |_| {});
+    run_for(s, 0.1, |_| {});
     assert_eq!(
         s.autopilot().mode(),
         FlightMode::PositionHold,
-        "PositionHold seçilemedi"
+        "could not select PositionHold"
     );
 }
 
-/// `sure_s` boyunca (ilk `oturma_s` hariç) referans noktasından en büyük
-/// yatay sapma.
-fn yatay_sapma(s: &mut Sim, oturma_s: f32, sure_s: f32) -> f32 {
-    kos(s, oturma_s, |_| {});
-    let ref_ = yatay(s.truth());
-    let mut en: f32 = 0.0;
-    kos(s, sure_s, |r| en = en.max(uzaklik(yatay(&r.truth), ref_)));
-    en
+/// The largest horizontal deviation from the reference point over `duration_s`
+/// (excluding the first `settle_s`).
+fn horizontal_dev(s: &mut Sim, settle_s: f32, duration_s: f32) -> f32 {
+    run_for(s, settle_s, |_| {});
+    let ref_ = horizontal_pos(s.truth());
+    let mut max_tilt_err: f32 = 0.0;
+    run_for(s, duration_s, |r| {
+        max_tilt_err = max_tilt_err.max(distance(horizontal_pos(&r.truth), ref_))
+    });
+    max_tilt_err
 }
 
 #[test]
-fn poshold_sert_ruzgarda_konumu_tutar_althold_suruklenir() {
-    let ruzgar = V3::new(8.0, 2.0, 0.0);
-    let mut s = sim_ile(31, surukleyen_arac(), ruzgar, SERT_ESINTI);
-    poshold_kalk(&mut s, 5.0);
-    let sapma = yatay_sapma(&mut s, 5.0, 20.0);
-    assert!(sapma < 1.5, "PositionHold yatay sapma {sapma:.2} m");
-    // 8 m/s rüzgâr × 0.5 N/(m/s) ≈ 4 N: tutmak için kalıcı ~11.5° eğim
-    // gerekir, esintide daha fazlası. Ölçüt PositionHold'un eğim sınırı.
-    assert!(egim_deg(s.truth()) < 25.0, "eğim {}", egim_deg(s.truth()));
+fn poshold_holds_position_in_strong_wind_althold_drifts() {
+    let wind = V3::new(8.0, 2.0, 0.0);
+    let mut s = sim_with(31, draggy_vehicle(), wind, STRONG_GUSTS);
+    poshold_take_off(&mut s, 5.0);
+    let dev = horizontal_dev(&mut s, 5.0, 20.0);
+    assert!(dev < 1.5, "PositionHold horizontal deviation {dev:.2} m");
+    // 8 m/s wind × 0.5 N/(m/s) ≈ 4 N: holding needs a steady ~11.5° tilt,
+    // more in gusts. The criterion is PositionHold's tilt limit.
+    assert!(tilt_deg(s.truth()) < 25.0, "tilt {}", tilt_deg(s.truth()));
 
-    // Aynı koşullarda AltHold: rüzgârla sürüklenir (karşılaştırma).
-    let mut a = sim_ile(31, surukleyen_arac(), ruzgar, SERT_ESINTI);
-    althold_kalk(&mut a, 5.0);
-    let surukleme = yatay_sapma(&mut a, 5.0, 20.0);
+    // AltHold under the same conditions: it drifts with the wind (comparison).
+    let mut a = sim_with(31, draggy_vehicle(), wind, STRONG_GUSTS);
+    althold_take_off(&mut a, 5.0);
+    let drift = horizontal_dev(&mut a, 5.0, 20.0);
     assert!(
-        surukleme > 5.0 * sapma,
-        "AltHold {surukleme:.2} m, PositionHold {sapma:.2} m"
+        drift > 5.0 * dev,
+        "AltHold {drift:.2} m, PositionHold {dev:.2} m"
     );
 }
 
 #[test]
-fn poshold_cubukla_ilerler_ve_birakinca_durur() {
-    let mut s = sim_ile(
+fn poshold_moves_with_the_stick_and_stops_on_release() {
+    let mut s = sim_with(
         32,
         sim_vehicles::QuadParams::quad_x_2kg(),
         V3::ZERO,
         GustConfig::default(),
     );
-    poshold_kalk(&mut s, 5.0);
-    kos(&mut s, 3.0, |_| {});
+    poshold_take_off(&mut s, 5.0);
+    run_for(&mut s, 3.0, |_| {});
     let yaw = yaw_deg(s.truth()).to_radians();
-    // Tam ileri çubuk: aracın baktığı yönde 5 m/s.
-    s.set_rc(Some([ORTA, 2000, ORTA, ORTA]));
-    kos(&mut s, 5.0, |_| {});
+    // Full forward stick: 5 m/s in the direction the vehicle faces.
+    s.set_rc(Some([MID, 2000, MID, MID]));
+    run_for(&mut s, 5.0, |_| {});
     let v = s.truth().vel_ned_mps;
-    let ileri = v.x * libm::cosf(yaw) + v.y * libm::sinf(yaw);
+    let forward = v.x * libm::cosf(yaw) + v.y * libm::sinf(yaw);
     assert!(
-        (ileri - 5.0).abs() < 0.8,
-        "ileri hız {ileri:.2} m/s ({v:?})"
+        (forward - 5.0).abs() < 0.8,
+        "forward speed {forward:.2} m/s ({v:?})"
     );
-    // Bırakınca durur ve yeni noktayı tutar.
-    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
-    kos(&mut s, 5.0, |_| {});
+    // On release it stops and holds the new point.
+    s.set_rc(Some([MID, MID, MID, MID]));
+    run_for(&mut s, 5.0, |_| {});
     let v = s.truth().vel_ned_mps;
     assert!(libm::sqrtf(v.x * v.x + v.y * v.y) < 0.3, "{v:?}");
-    let sapma = yatay_sapma(&mut s, 0.0, 5.0);
-    assert!(sapma < 0.5, "durduktan sonra sapma {sapma:.2} m");
+    let dev = horizontal_dev(&mut s, 0.0, 5.0);
+    assert!(dev < 0.5, "deviation after stopping {dev:.2} m");
     assert!(
         s.truth().altitude_m() > 4.0,
-        "irtifa {}",
+        "altitude {}",
         s.truth().altitude_m()
     );
 }
 
 #[test]
-fn poshold_rc_kaybinda_ruzgarda_eve_doner_ve_iner() {
-    let mut s = sim_ile(33, surukleyen_arac(), V3::new(8.0, 0.0, 0.0), SERT_ESINTI);
-    let ev = yatay(s.truth());
-    poshold_kalk(&mut s, 5.0);
-    kos(&mut s, 5.0, |_| {});
+fn poshold_rc_loss_in_wind_returns_home_and_lands() {
+    let mut s = sim_with(33, draggy_vehicle(), V3::new(8.0, 0.0, 0.0), STRONG_GUSTS);
+    let home = horizontal_pos(s.truth());
+    poshold_take_off(&mut s, 5.0);
+    run_for(&mut s, 5.0, |_| {});
     s.set_rc(None);
-    let mut carpma = None;
-    let mut inis_noktasi = [0.0; 2];
-    kos(&mut s, 60.0, |r| {
+    let mut impact = None;
+    let mut landing_point = [0.0; 2];
+    run_for(&mut s, 60.0, |r| {
         if let Some(v) = r.impact_speed_mps
-            && carpma.is_none()
+            && impact.is_none()
         {
-            carpma = Some(v);
-            inis_noktasi = yatay(&r.truth);
+            impact = Some(v);
+            landing_point = horizontal_pos(&r.truth);
         }
     });
-    let v = carpma.expect("yere inmedi");
-    assert!(v < 2.0, "çarpma hızı {v:.2} m/s");
-    let d = uzaklik(inis_noktasi, ev);
-    assert!(d < 2.0, "iniş noktası evden {d:.2} m uzakta");
+    let v = impact.expect("did not land");
+    assert!(v < 2.0, "impact speed {v:.2} m/s");
+    let d = distance(landing_point, home);
+    assert!(d < 2.0, "landing point {d:.2} m from home");
     assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
 }
 
 #[test]
-fn ucusta_gnss_kaybinda_althold_a_duser_ve_poshold_reddedilir() {
+fn gnss_loss_in_flight_falls_back_to_althold_and_poshold_is_rejected() {
     let mut s = sim(34);
-    poshold_kalk(&mut s, 5.0);
-    kos(&mut s, 3.0, |_| {});
+    poshold_take_off(&mut s, 5.0);
+    run_for(&mut s, 3.0, |_| {});
     s.sensors_mut().gnss.cfg.common.enabled = false;
-    // Yatay konum kestirimi bayrağı düşünce AltHold'a geçilir.
-    let mut gecis = None;
-    kos(&mut s, 30.0, |r| {
-        if gecis.is_none() && r.outputs.mode == FlightMode::AltHold {
-            gecis = Some(r.t_us);
+    // When the horizontal position estimate flag drops, it switches to AltHold.
+    let mut switched = None;
+    run_for(&mut s, 30.0, |r| {
+        if switched.is_none() && r.outputs.mode == FlightMode::AltHold {
+            switched = Some(r.t_us);
         }
     });
-    let gecis = gecis.expect("GNSS kaybında AltHold'a geçilmedi");
-    // GNSS zaman aşımı + kovaryans büyümesi: birkaç saniye içinde.
-    assert!(gecis > 0);
+    let switched = switched.expect("did not switch to AltHold on GNSS loss");
+    // GNSS timeout + covariance growth: within a few seconds.
+    assert!(switched > 0);
     assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
     assert!(
         s.truth().altitude_m() > 3.0,
-        "irtifa {}",
+        "altitude {}",
         s.truth().altitude_m()
     );
     s.send_command(Command::SetMode(FlightMode::PositionHold));
-    let mut red = false;
-    kos(&mut s, 0.1, |r| {
-        red |= r.outputs.events.iter().any(|(_, e)| {
+    let mut rejected = false;
+    run_for(&mut s, 0.1, |r| {
+        rejected |= r.outputs.events.iter().any(|(_, e)| {
             e == Event::CommandRejected {
                 reason: core_types::RejectReason::MissingSensorForMode,
             }
         });
     });
-    assert!(red, "MissingSensorForMode reddi yok");
+    assert!(rejected, "no MissingSensorForMode rejection");
     assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
 }
 
-// ------------------------------------------------- GNSS'siz uçuş (F6)
+// ------------------------------------------------- flight without GNSS (F6)
 
-/// Kestirilen ile gerçek eğim (yer çekimi yönü) arasındaki açı, derece.
-fn egim_hatasi_deg(s: &Sim) -> f32 {
+/// Angle between the estimated and the true tilt (gravity direction), degrees.
+fn tilt_error_deg(s: &Sim) -> f32 {
     use core_math::QuatExt;
     let t = core_types::Timestamp::ZERO;
     let est = s.autopilot().estimator().state(t).att;
@@ -595,17 +599,17 @@ fn egim_hatasi_deg(s: &Sim) -> f32 {
     libm::acosf(c).to_degrees()
 }
 
-fn gnss_siz(seed: u64) -> Sim {
+fn without_gnss(seed: u64) -> Sim {
     let mut s = sim(seed);
     s.sensors_mut().gnss.cfg.common.enabled = false;
     s
 }
 
 #[test]
-fn gnss_olmadan_yerde_yonelim_gecerli_ve_dogru() {
-    let mut s = gnss_siz(41);
-    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
-    kos(&mut s, 5.0, |_| {});
+fn without_gnss_attitude_is_valid_and_accurate_on_the_ground() {
+    let mut s = without_gnss(41);
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    run_for(&mut s, 5.0, |_| {});
     let f = s
         .autopilot()
         .estimator()
@@ -616,291 +620,300 @@ fn gnss_olmadan_yerde_yonelim_gecerli_ve_dogru() {
         !f.horizontal_position_valid && !f.horizontal_velocity_valid,
         "{f:?}"
     );
-    let mut en: f32 = 0.0;
-    kos(&mut s, 30.0, |_| {});
+    let mut max_tilt_err: f32 = 0.0;
+    run_for(&mut s, 30.0, |_| {});
     for _ in 0..30 {
-        kos(&mut s, 1.0, |_| {});
-        en = en.max(egim_hatasi_deg(&s));
+        run_for(&mut s, 1.0, |_| {});
+        max_tilt_err = max_tilt_err.max(tilt_error_deg(&s));
     }
-    assert!(en < 1.0, "yerde eğim hatası {en:.3}°");
+    assert!(
+        max_tilt_err < 1.0,
+        "tilt error on the ground {max_tilt_err:.3}°"
+    );
 }
 
 #[test]
-fn gnss_olmadan_arm_olur_althold_ile_ucar_poshold_reddedilir() {
-    let mut s = gnss_siz(42);
-    althold_kalk(&mut s, 3.0);
-    let mut en_hata: f32 = 0.0;
-    let mut konum_bayragi = false;
-    kos(&mut s, 4.0, |_| {});
-    let hedef = s.truth().altitude_m();
-    let mut sapma: f32 = 0.0;
+fn without_gnss_arms_flies_althold_and_poshold_is_rejected() {
+    let mut s = without_gnss(42);
+    althold_take_off(&mut s, 3.0);
+    let mut max_err: f32 = 0.0;
+    let mut position_flag = false;
+    run_for(&mut s, 4.0, |_| {});
+    let target = s.truth().altitude_m();
+    let mut dev: f32 = 0.0;
     for _ in 0..20 {
-        kos(&mut s, 1.0, |r| {
-            sapma = sapma.max((r.truth.altitude_m() - hedef).abs());
-            konum_bayragi |= r.outputs.state.flags.horizontal_position_valid;
+        run_for(&mut s, 1.0, |r| {
+            dev = dev.max((r.truth.altitude_m() - target).abs());
+            position_flag |= r.outputs.state.flags.horizontal_position_valid;
         });
-        en_hata = en_hata.max(egim_hatasi_deg(&s));
+        max_err = max_err.max(tilt_error_deg(&s));
     }
     assert_eq!(
         s.autopilot().mode(),
         FlightMode::AltHold,
-        "uçuşta moddan düştü"
+        "dropped out of the mode in flight"
     );
-    assert!(en_hata < 2.0, "uçuşta eğim hatası {en_hata:.3}°");
-    assert!(sapma < 0.5, "irtifa sapması {sapma:.3} m");
-    assert!(!konum_bayragi, "sahte ölçüm yatay konum bayrağını kaldırdı");
+    assert!(max_err < 2.0, "tilt error in flight {max_err:.3}°");
+    assert!(dev < 0.5, "altitude deviation {dev:.3} m");
+    assert!(
+        !position_flag,
+        "a spurious measurement raised the horizontal position flag"
+    );
     s.send_command(Command::SetMode(FlightMode::PositionHold));
-    let mut red = false;
-    kos(&mut s, 0.1, |r| {
-        red |= r.outputs.events.iter().any(|(_, e)| {
+    let mut rejected = false;
+    run_for(&mut s, 0.1, |r| {
+        rejected |= r.outputs.events.iter().any(|(_, e)| {
             e == Event::CommandRejected {
                 reason: core_types::RejectReason::MissingSensorForMode,
             }
         });
     });
-    assert!(red);
-    // İniş: tam çubuk aşağı, yere değiş ve disarm.
-    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
-    let mut carpma = None;
-    kos(&mut s, 15.0, |r| {
+    assert!(rejected);
+    // Landing: full stick down, touchdown and disarm.
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    let mut impact = None;
+    run_for(&mut s, 15.0, |r| {
         if let Some(v) = r.impact_speed_mps {
-            carpma.get_or_insert(v);
+            impact.get_or_insert(v);
         }
     });
-    assert!(carpma.expect("yere inmedi") < 2.0);
+    assert!(impact.expect("did not land") < 2.0);
     assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
 }
 
-// ------------------------------------------------- PX4 davranış eşliği
+// ------------------------------------------------- PX4 behaviour parity
 
 #[test]
-fn rc_kaybinda_once_hold_rc_donerse_mod_iade_edilir() {
+fn rc_loss_holds_first_and_restores_the_mode_if_rc_returns() {
     let mut s = sim(51);
-    poshold_kalk(&mut s, 5.0);
-    kos(&mut s, 3.0, |_| {});
-    let nokta = yatay(s.truth());
-    let irtifa = s.truth().altitude_m();
+    poshold_take_off(&mut s, 5.0);
+    run_for(&mut s, 3.0, |_| {});
+    let point = horizontal_pos(s.truth());
+    let altitude = s.truth().altitude_m();
     s.set_rc(None);
-    // Hold: 4 s boyunca yerinde ve irtifada kalır.
-    let (mut en_yatay, mut en_dikey): (f32, f32) = (0.0, 0.0);
-    kos(&mut s, 4.0, |r| {
-        en_yatay = en_yatay.max(uzaklik(yatay(&r.truth), nokta));
-        en_dikey = en_dikey.max((r.truth.altitude_m() - irtifa).abs());
+    // Hold: stays in place and at altitude for 4 s.
+    let (mut max_horiz, mut max_vert): (f32, f32) = (0.0, 0.0);
+    run_for(&mut s, 4.0, |r| {
+        max_horiz = max_horiz.max(distance(horizontal_pos(&r.truth), point));
+        max_vert = max_vert.max((r.truth.altitude_m() - altitude).abs());
     });
     assert_eq!(s.autopilot().mode(), FlightMode::SafetyOverride);
     assert!(
-        en_yatay < 0.5 && en_dikey < 0.4,
-        "Hold: yatay {en_yatay:.2} m, dikey {en_dikey:.2} m"
+        max_horiz < 0.5 && max_vert < 0.4,
+        "Hold: horizontal {max_horiz:.2} m, vertical {max_vert:.2} m"
     );
-    // Hold içinde RC döner: önceki mod (PositionHold) iade edilir.
-    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
-    kos(&mut s, 0.1, |_| {});
+    // RC returns during Hold: the previous mode (PositionHold) is restored.
+    s.set_rc(Some([MID, MID, MID, MID]));
+    run_for(&mut s, 0.1, |_| {});
     assert_eq!(s.autopilot().mode(), FlightMode::PositionHold);
 }
 
 #[test]
-fn rc_kaybinda_hold_sonrasi_eve_doner_rc_donse_de_eylem_surer() {
+fn rc_loss_returns_home_after_hold_and_the_action_continues_if_rc_returns() {
     let mut s = sim(52);
-    poshold_kalk(&mut s, 5.0);
-    kos(&mut s, 3.0, |_| {});
-    let irtifa = s.truth().altitude_m();
+    poshold_take_off(&mut s, 5.0);
+    run_for(&mut s, 3.0, |_| {});
+    let altitude = s.truth().altitude_m();
     s.set_rc(None);
-    kos(&mut s, 7.0, |_| {});
-    // Hold (5 s) bitti, eylem (Return) başladı: dönüş irtifasına tırmanıyor.
+    run_for(&mut s, 7.0, |_| {});
+    // Hold (5 s) is over, the action (Return) has started: climbing to the return altitude.
     assert_eq!(s.autopilot().mode(), FlightMode::ReturnToLaunch);
     assert!(
-        s.truth().altitude_m() > irtifa + 0.5,
-        "tırmanmaya başlamadı"
+        s.truth().altitude_m() > altitude + 0.5,
+        "did not start climbing"
     );
-    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
-    kos(&mut s, 0.5, |_| {});
+    s.set_rc(Some([MID, MID, MID, MID]));
+    run_for(&mut s, 0.5, |_| {});
     assert_eq!(
         s.autopilot().mode(),
         FlightMode::ReturnToLaunch,
-        "eylem iptal edildi"
+        "the action was cancelled"
     );
-    // Operatör modu açıkça seçerse kontrolü alır (PX4: modu RC/GCS'ten değiştir).
+    // If the operator explicitly selects a mode, they take control (PX4: change the mode from RC/GCS).
     s.send_command(Command::SetMode(FlightMode::PositionHold));
-    kos(&mut s, 0.1, |_| {});
+    run_for(&mut s, 0.1, |_| {});
     assert_eq!(s.autopilot().mode(), FlightMode::PositionHold);
 }
 
 #[test]
-fn althold_yukseklik_kaybinda_stabilize_e_duser() {
-    // GNSS yok (F6): AltHold barometreyle; sonra barometre de kesilir.
-    let mut s = gnss_siz(53);
-    althold_kalk(&mut s, 3.0);
-    kos(&mut s, 3.0, |_| {});
+fn althold_falls_back_to_stabilize_on_height_loss() {
+    // No GNSS (F6): AltHold on the barometer; then the barometer is cut off too.
+    let mut s = without_gnss(53);
+    althold_take_off(&mut s, 3.0);
+    run_for(&mut s, 3.0, |_| {});
     s.sensors_mut().baro.cfg.common.enabled = false;
-    let mut gecis = false;
-    kos(&mut s, 3.0, |r| {
-        gecis |= r.outputs.mode == FlightMode::Stabilize
+    let mut switched = false;
+    run_for(&mut s, 3.0, |r| {
+        switched |= r.outputs.mode == FlightMode::Stabilize
     });
-    assert!(gecis, "yükseklik kaybında Stabilize'a geçilmedi");
+    assert!(switched, "did not switch to Stabilize on height loss");
     assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
 }
 
 #[test]
-fn uzun_gnss_kaybinda_yonelim_gecerli_kalir() {
+fn attitude_stays_valid_in_a_long_gnss_loss() {
     let mut s = sim(54);
-    poshold_kalk(&mut s, 5.0);
-    kos(&mut s, 3.0, |_| {});
+    poshold_take_off(&mut s, 5.0);
+    run_for(&mut s, 3.0, |_| {});
     s.sensors_mut().gnss.cfg.common.enabled = false;
-    let mut gecersiz = false;
-    let mut en_hata: f32 = 0.0;
+    let mut invalid = false;
+    let mut max_err: f32 = 0.0;
     for _ in 0..120 {
-        kos(&mut s, 1.0, |r| {
-            gecersiz |= !r.outputs.state.flags.supports_attitude_control();
+        run_for(&mut s, 1.0, |r| {
+            invalid |= !r.outputs.state.flags.supports_attitude_control();
         });
-        en_hata = en_hata.max(egim_hatasi_deg(&s));
+        max_err = max_err.max(tilt_error_deg(&s));
     }
-    assert!(!gecersiz, "2 dakikalık GNSS kaybında yönelim geçersiz oldu");
-    // Sürükleme füzyonu öncesi 120 s'de ~8°'ydi (F7 notları); şimdi ~0.3°.
-    assert!(en_hata < 1.0, "eğim hatası {en_hata:.2}°");
+    assert!(
+        !invalid,
+        "attitude became invalid during a 2-minute GNSS loss"
+    );
+    // Before drag fusion it was ~8° in 120 s (F7 notes); now ~0.3°.
+    assert!(max_err < 1.0, "tilt error {max_err:.2}°");
     assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
     assert!(s.truth().altitude_m() > 3.0);
 }
 
 #[test]
-fn uzun_gnss_kaybinda_surukleme_hatasi_ve_ruzgarda_sinirli() {
-    // Gerçek sürükleme çekirdeğin bildiğinin 5 katı ve 5 m/s rüzgâr:
-    // sürükleme füzyonu havaya göre hızı ve yanlış katsayıyı görür.
-    let mut s = sim_ile(
+fn long_gnss_loss_stays_bounded_with_drag_error_and_wind() {
+    // The true drag is 5 times what the core knows, plus a 5 m/s wind:
+    // drag fusion sees the airspeed and the wrong coefficient.
+    let mut s = sim_with(
         55,
-        surukleyen_arac(),
+        draggy_vehicle(),
         V3::new(5.0, 0.0, 0.0),
         GustConfig::default(),
     );
-    poshold_kalk(&mut s, 5.0);
-    kos(&mut s, 3.0, |_| {});
+    poshold_take_off(&mut s, 5.0);
+    run_for(&mut s, 3.0, |_| {});
     s.sensors_mut().gnss.cfg.common.enabled = false;
-    let mut gecersiz = false;
-    let mut en_hata: f32 = 0.0;
+    let mut invalid = false;
+    let mut max_err: f32 = 0.0;
     for _ in 0..120 {
-        kos(&mut s, 1.0, |r| {
-            gecersiz |= !r.outputs.state.flags.supports_attitude_control();
+        run_for(&mut s, 1.0, |r| {
+            invalid |= !r.outputs.state.flags.supports_attitude_control();
         });
-        en_hata = en_hata.max(egim_hatasi_deg(&s));
+        max_err = max_err.max(tilt_error_deg(&s));
     }
-    assert!(!gecersiz);
-    assert!(en_hata < 3.0, "eğim hatası {en_hata:.2}°");
+    assert!(!invalid);
+    assert!(max_err < 3.0, "tilt error {max_err:.2}°");
     assert_eq!(s.autopilot().mode(), FlightMode::AltHold);
 }
 
 // ------------------------------------------------- Return (RTL)
 
-/// PositionHold'da kalkar, ileri çubukla evden uzaklaşır ve durur.
-/// Dönüş: gerçek ev konumu (kalkış noktası).
-fn uzaklas(s: &mut Sim, irtifa_m: f32, sure_s: f32) -> [f32; 2] {
-    let ev = yatay(s.truth());
-    poshold_kalk(s, irtifa_m);
-    kos(s, 2.0, |_| {});
-    s.set_rc(Some([ORTA, 2000, ORTA, ORTA]));
-    kos(s, sure_s, |_| {});
-    s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
-    kos(s, 4.0, |_| {});
+/// Takes off in PositionHold, moves away from home with the forward stick and stops.
+/// Returns: the true home position (the take-off point).
+fn move_away(s: &mut Sim, alt_m: f32, duration_s: f32) -> [f32; 2] {
+    let home = horizontal_pos(s.truth());
+    poshold_take_off(s, alt_m);
+    run_for(s, 2.0, |_| {});
+    s.set_rc(Some([MID, 2000, MID, MID]));
+    run_for(s, duration_s, |_| {});
+    s.set_rc(Some([MID, MID, MID, MID]));
+    run_for(s, 4.0, |_| {});
     assert!(
-        uzaklik(yatay(s.truth()), ev) > 10.0,
-        "evden yeterince uzaklaşmadı"
+        distance(horizontal_pos(s.truth()), home) > 10.0,
+        "did not move far enough from home"
     );
-    ev
+    home
 }
 
-/// Dönüş boyunca en yüksek irtifa, ilk yere değme konumu ve hızı.
-fn donusu_izle(s: &mut Sim, sure_s: f32) -> (f32, Option<([f32; 2], f32)>) {
-    let mut en_yuksek: f32 = 0.0;
-    let mut temas = None;
-    kos(s, sure_s, |r| {
-        en_yuksek = en_yuksek.max(r.truth.altitude_m());
+/// Highest altitude during the return, and the position and speed of the first touchdown.
+fn watch_return(s: &mut Sim, duration_s: f32) -> (f32, Option<([f32; 2], f32)>) {
+    let mut max_alt: f32 = 0.0;
+    let mut contact = None;
+    run_for(s, duration_s, |r| {
+        max_alt = max_alt.max(r.truth.altitude_m());
         if let Some(v) = r.impact_speed_mps {
-            temas.get_or_insert((yatay(&r.truth), v));
+            contact.get_or_insert((horizontal_pos(&r.truth), v));
         }
     });
-    (en_yuksek, temas)
+    (max_alt, contact)
 }
 
 #[test]
-fn rtl_komutuyla_tirmanir_eve_doner_iner_ve_disarm_olur() {
+fn rtl_command_climbs_returns_home_lands_and_disarms() {
     let mut s = sim(41);
-    let ev = uzaklas(&mut s, 5.0, 3.0);
+    let home = move_away(&mut s, 5.0, 3.0);
     s.send_command(Command::ReturnToLaunch);
-    kos(&mut s, 0.1, |_| {});
+    run_for(&mut s, 0.1, |_| {});
     assert_eq!(s.autopilot().mode(), FlightMode::ReturnToLaunch);
-    let (en_yuksek, temas) = donusu_izle(&mut s, 60.0);
-    // 5 m'den başladı: ev + 10 m dönüş irtifasına tırmandı.
-    assert!(en_yuksek > 9.3, "dönüş irtifası {en_yuksek:.2} m");
-    let (yer, v) = temas.expect("yere inmedi");
+    let (max_alt, contact) = watch_return(&mut s, 60.0);
+    // It started from 5 m: climbed to the return altitude of home + 10 m.
+    assert!(max_alt > 9.3, "return altitude {max_alt:.2} m");
+    let (spot, v) = contact.expect("did not land");
     assert!(
-        uzaklik(yer, ev) < 1.5,
-        "evden {:.2} m uzağa indi",
-        uzaklik(yer, ev)
+        distance(spot, home) < 1.5,
+        "landed {:.2} m from home",
+        distance(spot, home)
     );
-    assert!(v < 1.5, "yere değiş {v:.2} m/s");
+    assert!(v < 1.5, "touchdown speed {v:.2} m/s");
     assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
 }
 
 #[test]
-fn rtl_yuksekteyken_alcalmadan_doner() {
+fn rtl_from_high_returns_without_descending() {
     let mut s = sim(42);
-    let ev = uzaklas(&mut s, 14.0, 3.0);
-    let baslangic = s.truth().altitude_m();
+    let home = move_away(&mut s, 14.0, 3.0);
+    let start = s.truth().altitude_m();
     s.send_command(Command::ReturnToLaunch);
-    // Eve yatay dönüş sırasında irtifa korunmalı.
-    let mut en_dusuk = f32::INFINITY;
-    let mut adim = 0;
-    while uzaklik(yatay(s.truth()), ev) > 2.0 {
+    // Altitude must be kept during the horizontal return home.
+    let mut min_alt = f32::INFINITY;
+    let mut step_count = 0;
+    while distance(horizontal_pos(s.truth()), home) > 2.0 {
         let _ = s.step();
-        en_dusuk = en_dusuk.min(s.truth().altitude_m());
-        adim += 1;
-        assert!(adim < 40_000, "eve dönmedi");
+        min_alt = min_alt.min(s.truth().altitude_m());
+        step_count += 1;
+        assert!(step_count < 40_000, "did not return home");
     }
     assert!(
-        en_dusuk > baslangic - 0.8,
-        "dönüşte alçaldı: {baslangic:.2} → {en_dusuk:.2} m"
+        min_alt > start - 0.8,
+        "descended during the return: {start:.2} → {min_alt:.2} m"
     );
 }
 
 #[test]
-fn rc_kaybinda_hold_sonra_eve_doner() {
+fn rc_loss_holds_then_returns_home() {
     let mut s = sim(43);
-    let ev = uzaklas(&mut s, 5.0, 3.0);
-    let ayrilis = yatay(s.truth());
+    let home = move_away(&mut s, 5.0, 3.0);
+    let departure = horizontal_pos(s.truth());
     s.set_rc(None);
-    // Hold: 5 s boyunca yerinde.
-    kos(&mut s, 4.5, |_| {});
+    // Hold: stays in place for 5 s.
+    run_for(&mut s, 4.5, |_| {});
     assert_eq!(s.autopilot().mode(), FlightMode::SafetyOverride);
-    assert!(uzaklik(yatay(s.truth()), ayrilis) < 0.6);
-    kos(&mut s, 1.0, |_| {});
+    assert!(distance(horizontal_pos(s.truth()), departure) < 0.6);
+    run_for(&mut s, 1.0, |_| {});
     assert_eq!(s.autopilot().mode(), FlightMode::ReturnToLaunch);
-    let (_, temas) = donusu_izle(&mut s, 60.0);
-    let (yer, v) = temas.expect("yere inmedi");
+    let (_, contact) = watch_return(&mut s, 60.0);
+    let (spot, v) = contact.expect("did not land");
     assert!(
-        uzaklik(yer, ev) < 1.5,
-        "evden {:.2} m uzağa indi",
-        uzaklik(yer, ev)
+        distance(spot, home) < 1.5,
+        "landed {:.2} m from home",
+        distance(spot, home)
     );
-    assert!(v < 1.5, "yere değiş {v:.2} m/s");
+    assert!(v < 1.5, "touchdown speed {v:.2} m/s");
     assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
 }
 
 #[test]
-fn konum_yokken_rtl_reddedilir() {
-    let mut s = gnss_siz(44);
-    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
-    kos(&mut s, 5.0, |_| {});
+fn rtl_is_rejected_without_a_position() {
+    let mut s = without_gnss(44);
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    run_for(&mut s, 5.0, |_| {});
     s.send_command(Command::Arm);
-    kos(&mut s, 0.3, |_| {});
+    run_for(&mut s, 0.3, |_| {});
     assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
     s.send_command(Command::ReturnToLaunch);
-    let mut red = false;
-    kos(&mut s, 0.1, |r| {
-        red |= r.outputs.events.iter().any(|(_, e)| {
+    let mut rejected = false;
+    run_for(&mut s, 0.1, |r| {
+        rejected |= r.outputs.events.iter().any(|(_, e)| {
             e == Event::CommandRejected {
                 reason: RejectReason::MissingSensorForMode,
             }
         });
     });
-    assert!(red, "RTL konum yokken reddedilmedi");
+    assert!(rejected, "RTL was not rejected without a position");
     assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
 }
 
@@ -941,28 +954,28 @@ fn vehicles_the_model_does_not_describe_fly_and_land_in_althold() {
             quad: other_vehicle(mass, arm, thrust),
             ..SimConfig::default()
         });
-        s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
-        kos(&mut s, 5.0, |_| {});
+        s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+        run_for(&mut s, 5.0, |_| {});
         s.send_command(Command::Arm);
-        kos(&mut s, 0.5, |_| {});
+        run_for(&mut s, 0.5, |_| {});
         s.send_command(Command::SetMode(FlightMode::AltHold));
         // Take off from the ground in AltHold: the worst case, nothing
         // learned yet.
-        s.set_rc(Some([ORTA, ORTA, 1650, ORTA]));
+        s.set_rc(Some([MID, MID, 1650, MID]));
         let mut n = 0;
         while s.truth().altitude_m() < 3.0 {
             let _ = s.step();
             n += 1;
             assert!(n < 20_000, "{name}: did not reach 3 m in 20 s");
         }
-        s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
+        s.set_rc(Some([MID, MID, MID, MID]));
         let mut top: f32 = 0.0;
-        kos(&mut s, 4.0, |r| top = top.max(r.truth.altitude_m()));
+        run_for(&mut s, 4.0, |r| top = top.max(r.truth.altitude_m()));
         assert!(top < 3.5, "{name}: overshoot to {top:.2} m");
         let hold = s.truth().altitude_m();
         assert!(hold > 2.5, "{name}: sank to {hold:.2} m");
         let mut dev: f32 = 0.0;
-        kos(&mut s, 5.0, |r| {
+        run_for(&mut s, 5.0, |r| {
             dev = dev.max((r.truth.altitude_m() - hold).abs())
         });
         assert!(dev < 0.15, "{name}: height wanders {dev:.3} m");
@@ -974,15 +987,15 @@ fn vehicles_the_model_does_not_describe_fly_and_land_in_althold() {
             "{name}: gain {gain:.2}, vehicle {truth:.2}"
         );
         // The attitude loop does not mind the size either.
-        s.set_rc(Some([1700, ORTA, ORTA, ORTA]));
-        kos(&mut s, 1.5, |_| {});
+        s.set_rc(Some([1700, MID, MID, MID]));
+        run_for(&mut s, 1.5, |_| {});
         let roll = roll_deg(s.truth()).abs();
         assert!((10.0..13.5).contains(&roll), "{name}: roll {roll:.1} deg");
-        s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
-        kos(&mut s, 2.0, |_| {});
+        s.set_rc(Some([MID, MID, MID, MID]));
+        run_for(&mut s, 2.0, |_| {});
         // Down with the stick: lands, and the touchdown does not teach the
         // gain anything (the ground, not the motors, carries the vehicle).
-        s.set_rc(Some([ORTA, ORTA, 1100, ORTA]));
+        s.set_rc(Some([MID, MID, 1100, MID]));
         let mut i = 0;
         while s.autopilot().mode() != FlightMode::Disarmed {
             let _ = s.step();
@@ -1013,34 +1026,34 @@ fn every_frame_takes_off_holds_height_and_lands() {
             },
             ..SimConfig::default()
         });
-        s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
-        kos(&mut s, 5.0, |_| {});
+        s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+        run_for(&mut s, 5.0, |_| {});
         s.send_command(Command::Arm);
-        kos(&mut s, 0.5, |_| {});
+        run_for(&mut s, 0.5, |_| {});
         s.send_command(Command::SetMode(FlightMode::AltHold));
-        s.set_rc(Some([ORTA, ORTA, 1650, ORTA]));
+        s.set_rc(Some([MID, MID, 1650, MID]));
         let mut n = 0;
         while s.truth().altitude_m() < 3.0 {
             let _ = s.step();
             n += 1;
             assert!(n < 20_000, "frame {code}: did not reach 3 m");
         }
-        s.set_rc(Some([ORTA, ORTA, ORTA, ORTA]));
-        kos(&mut s, 4.0, |_| {});
+        s.set_rc(Some([MID, MID, MID, MID]));
+        run_for(&mut s, 4.0, |_| {});
         let hold = s.truth().altitude_m();
         let mut dev: f32 = 0.0;
         let mut tilt: f32 = 0.0;
-        kos(&mut s, 5.0, |r| {
+        run_for(&mut s, 5.0, |r| {
             dev = dev.max((r.truth.altitude_m() - hold).abs());
-            tilt = tilt.max(egim_deg(&r.truth));
+            tilt = tilt.max(tilt_deg(&r.truth));
         });
         assert!(dev < 0.15, "frame {code}: height wanders {dev:.3} m");
         assert!(tilt < 3.0, "frame {code}: tilt {tilt:.2} deg in hover");
-        s.set_rc(Some([1700, ORTA, ORTA, ORTA]));
-        kos(&mut s, 1.5, |_| {});
+        s.set_rc(Some([1700, MID, MID, MID]));
+        run_for(&mut s, 1.5, |_| {});
         let roll = roll_deg(s.truth()).abs();
         assert!((10.0..13.5).contains(&roll), "frame {code}: roll {roll:.1}");
-        s.set_rc(Some([ORTA, ORTA, 1100, ORTA]));
+        s.set_rc(Some([MID, MID, 1100, MID]));
         let mut i = 0;
         while s.autopilot().mode() != FlightMode::Disarmed {
             let _ = s.step();
@@ -1080,10 +1093,10 @@ fn stabilize_hover_at_a_low_stick_keeps_torque_and_a_real_landing_is_seen() {
         quad: other_vehicle(0.25, 0.065, 4.0),
         ..SimConfig::default()
     });
-    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
-    kos(&mut s, 5.0, |_| {});
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    run_for(&mut s, 5.0, |_| {});
     s.send_command(Command::Arm);
-    kos(&mut s, 0.5, |_| {});
+    run_for(&mut s, 0.5, |_| {});
     assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
     // Hover stick: weight over full thrust, 2.45 N / 16 N.
     let hover_us = 1000.0 + 1000.0 * (0.25 * 9.806_65) / 16.0;
@@ -1095,12 +1108,12 @@ fn stabilize_hover_at_a_low_stick_keeps_torque_and_a_real_landing_is_seen() {
     let mut low: f32 = f32::MAX;
     for i in 0..8000 {
         let thr = pilot_throttle(s.truth(), hover_us, 1.0);
-        s.set_rc(Some([ORTA, ORTA, thr, ORTA]));
+        s.set_rc(Some([MID, MID, thr, MID]));
         let r = s.step();
         let airborne = r.truth.altitude_m() > 0.05;
         zero_torque +=
             usize::from(airborne && r.outputs.demanded_wrench.torque_nm.max_abs() == 0.0);
-        tilt = tilt.max(egim_deg(&r.truth));
+        tilt = tilt.max(tilt_deg(&r.truth));
         if i > 2000 {
             low = low.min(r.truth.altitude_m());
         }
@@ -1113,14 +1126,14 @@ fn stabilize_hover_at_a_low_stick_keeps_torque_and_a_real_landing_is_seen() {
     let mut n = 0;
     while !s.truth().on_ground {
         let thr = pilot_throttle(s.truth(), hover_us, -1.0);
-        s.set_rc(Some([ORTA, ORTA, thr, ORTA]));
+        s.set_rc(Some([MID, MID, thr, MID]));
         let _ = s.step();
         n += 1;
         assert!(n < 20_000, "did not come down");
     }
-    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
     let mut landed = false;
-    kos(&mut s, 3.0, |r| {
+    run_for(&mut s, 3.0, |r| {
         landed = r.outputs.demanded_wrench.torque_nm.max_abs() == 0.0;
     });
     assert!(landed, "a real landing was not detected");
@@ -1133,17 +1146,17 @@ fn stabilize_hover_at_a_low_stick_keeps_torque_and_a_real_landing_is_seen() {
 fn stabilize_to_manual_in_the_air_gives_no_torque_step() {
     let mut q = QuadParams::quad_x_2kg();
     q.thrust_scale[0] = 0.85;
-    let mut s = sim_ile(32, q, V3::ZERO, GustConfig::default());
-    kalk(&mut s, 3.0);
-    kos(&mut s, 3.0, |_| {});
+    let mut s = sim_with(32, q, V3::ZERO, GustConfig::default());
+    take_off(&mut s, 3.0);
+    run_for(&mut s, 3.0, |_| {});
     let mut before = core_types::Vec3::ZERO;
-    kos(&mut s, 0.05, |r| {
+    run_for(&mut s, 0.05, |r| {
         before = r.outputs.demanded_wrench.torque_nm
     });
     assert!(before.max_abs() > 0.05, "no trim torque: {before:?}");
     s.send_command(Command::SetMode(FlightMode::Manual));
     let mut step: f32 = 0.0;
-    kos(&mut s, 0.05, |r| {
+    run_for(&mut s, 0.05, |r| {
         assert_eq!(r.outputs.mode, FlightMode::Manual);
         step = step.max((r.outputs.demanded_wrench.torque_nm - before).max_abs());
     });

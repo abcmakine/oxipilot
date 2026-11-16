@@ -1,29 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-//! CAN bus (opsiyonel, `can` özelliği).
+//! CAN bus (optional, `can` feature).
 //!
-//! DroneCAN/Cyphal çevre birimleri (GNSS, ESC telemetrisi, hava verisi) için.
-//! Şimdilik yalnızca klasik CAN (8 bayt) tanımlıdır; CAN FD, DroneCAN yığını
-//! seçildiğinde (Faz 2) eklenecek. `embedded-can` crate'i değerlendirildi ama
-//! `nb` tabanlı ve öncelik-değiştirme semantiği DroneCAN yığınlarıyla örtüşmüyor;
-//! karar Faz 2'de yığınla birlikte yeniden ele alınacak (ADR-0010).
+//! For DroneCAN/Cyphal peripherals (GNSS, ESC telemetry, air data). For now
+//! only classic CAN (8 bytes) is defined; CAN FD will be added when the
+//! DroneCAN stack is chosen (Phase 2). The `embedded-can` crate was evaluated,
+//! but it is `nb` based and its priority-swapping semantics do not match
+//! DroneCAN stacks; the decision will be revisited together with the stack in
+//! Phase 2 (ADR-0010).
 
 use crate::error::Error;
 
-/// Klasik CAN çerçevesi.
+/// A classic CAN frame.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CanFrame {
-    /// Tanımlayıcı: standart (11 bit) veya genişletilmiş (29 bit).
+    /// Identifier: standard (11 bit) or extended (29 bit).
     pub id: u32,
-    /// Genişletilmiş tanımlayıcı mı. DroneCAN daima genişletilmiş kullanır.
+    /// Whether the identifier is extended. DroneCAN always uses extended.
     pub extended: bool,
-    /// Veri.
+    /// Data.
     pub data: [u8; 8],
-    /// Geçerli veri uzunluğu, 0..=8.
+    /// Valid data length, 0..=8.
     pub len: u8,
 }
 
 impl CanFrame {
-    /// Veri dilimi (`len` 8'i aşsa bile panik etmez).
+    /// The data slice (does not panic even if `len` exceeds 8).
     #[must_use]
     pub fn payload(&self) -> &[u8] {
         let n = usize::from(self.len).min(8);
@@ -31,14 +32,14 @@ impl CanFrame {
     }
 }
 
-/// CAN arabirimi. Bloklamaz.
+/// A CAN interface. Does not block.
 pub trait Can {
-    /// Hata tipi (bus-off, arabellek dolu).
+    /// Error type (bus-off, buffer full).
     type Error: Error;
 
-    /// Çerçeveyi gönderim kuyruğuna koyar. Kuyruk doluysa `Busy`.
+    /// Puts the frame in the transmit queue. `Busy` if the queue is full.
     fn transmit(&mut self, frame: &CanFrame) -> Result<(), Self::Error>;
 
-    /// Alınmış bir çerçeve varsa döner.
+    /// Returns a received frame, if there is one.
     fn receive(&mut self) -> Result<Option<CanFrame>, Self::Error>;
 }

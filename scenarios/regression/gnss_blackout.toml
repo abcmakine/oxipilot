@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-# GNSS 1–2 s arasında tamamen susar, sonra geri açılır. Kapalıyken hiç fix
-# gelmemeli; geri açılınca 10 Hz akış sürmeli; diğer sensörler etkilenmemeli.
-# Rüzgâr, sensör kapatmanın fiziği değiştirmediğini de sınar (araç yerde).
+# GNSS goes completely silent between 1 and 2 s, then comes back. No fix
+# should arrive while it is off; the 10 Hz stream must resume when it is back on; other sensors must be unaffected.
+# The wind also checks that switching off a sensor does not change the physics (vehicle on the ground).
 
 [scenario]
-name = "gnss_kapatma"
-description = "GNSS kapalıyken fix yok, açılınca akış geri gelir"
+name = "gnss_blackout"
+description = "No fix while GNSS is off; the stream resumes when it is switched back on"
 vehicle = "quad_x_2kg"
 duration_s = 3.0
 seed = 11

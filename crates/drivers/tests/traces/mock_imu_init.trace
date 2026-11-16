@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
-# mock-imu açılış dizisi (src/imu/mock.rs register haritası).
+# mock-imu boot sequence (register map in src/imu/mock.rs).
 > R 0x0F -> 0x4F        # WHO_AM_I
-> W 0x10 0x01           # CTRL: ölçümü başlat
+> W 0x10 0x01           # CTRL: start measurement

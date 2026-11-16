@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! SITL koşucusu.
+//! SITL runner.
 //!
-//! Fizik, araç modeli, sensör modelleri ve çekirdek **lockstep** koşar: her
-//! adımda sensörler örneklenir, `Autopilot::step()` çağrılır, çıkan motor
-//! komutları araç modeline, oradan fiziğe gider. Gerçek zaman beklenmez;
-//! simülasyon işlemcinin izin verdiği hızda ilerler (hızlandırılmış zaman).
-//! Bu, ADR-0003'ün "zaman argümandır" kuralının doğrudan kazancıdır.
+//! Physics, the vehicle model, the sensor models and the core run in **lockstep**: at each
+//! step the sensors are sampled, `Autopilot::step()` is called, and the resulting motor
+//! commands go to the vehicle model and from there to the physics. Real time is not awaited;
+//! the simulation advances as fast as the processor allows (accelerated time).
+//! This is a direct payoff of ADR-0003's "time is an argument" rule.
 //!
-//! Simülasyon tipleri (Apache `sim-*`) ile çekirdek tipleri (GPL
-//! `core-types`) arasındaki dönüşüm bu crate'te yapılır; bu yüzden bu crate
-//! GPL'dir (ADR-0004 güncellemesi).
+//! The conversion between simulation types (Apache `sim-*`) and core types (GPL
+//! `core-types`) is done in this crate; that is why this crate
+//! is GPL (ADR-0004 update).
 //!
-//! Şimdilik fizik ve kontrol aynı frekansta (1:1) koşar. Fizik alt adımları
-//! (ör. 4 kHz fizik / 1 kHz kontrol) gerektiğinde eklenecek.
+//! For now physics and control run at the same rate (1:1). Physics sub-steps
+//! (e.g. 4 kHz physics / 1 kHz control) will be added when needed.
 //!
-//! [`Sim::set_log`] verilirse her adımın girdisi ve çıktısı girdi-tam log
-//! şemasında (`oxi-log`, ADR-0006) yazılır; `replay` aracı bu logu çekirdekte
-//! yeniden koşturur.
+//! If [`Sim::set_log`] is given, the input and output of every step are written in the input-complete log
+//! schema (`oxi-log`, ADR-0006); the `replay` tool re-runs this log in the core.
 //!
-//! [`scenario`] modülü TOML senaryo dosyalarını (zamanlı arıza enjeksiyonu +
-//! yapılandırılmış doğrulamalar) bu simülasyon üzerinde koşturur.
+//!
+//! The [`scenario`] module runs TOML scenario files (timed fault injection +
+//! structured checks) on this simulation.
 
 use std::io::{self, Write};
 
@@ -33,39 +33,39 @@ use sim_physics::{BodyState, Environment, V3};
 use sim_sensors::{BaroReading, GeoOrigin, GnssReading, ImuReading, MagReading, SensorSuite};
 use sim_vehicles::{QuadParams, QuadX};
 
-/// Koşu yapılandırması.
+/// Run configuration.
 #[derive(Clone, Copy, Debug)]
 pub struct SimConfig {
-    /// Simüle edilecek süre, s.
+    /// Duration to simulate, s.
     pub duration_s: f32,
-    /// Ana tohum: sensör gürültüleri ve çekirdek RNG'si bundan türetilir.
+    /// Master seed: the sensor noises and the core RNG are derived from it.
     pub seed: u64,
-    /// Başlangıç yüksekliği, m.
+    /// Initial height, m.
     pub initial_alt_m: f32,
-    /// Kontrol ve fizik frekansı, Hz.
+    /// Control and physics rate, Hz.
     pub rate_hz: f32,
-    /// Yerel NED başlangıcı.
+    /// Local NED origin.
     pub origin: GeoOrigin,
-    /// Ortam.
+    /// Environment.
     pub env: Environment,
-    /// Araç.
+    /// Vehicle.
     pub quad: QuadParams,
-    /// Rüzgâr esintisi (ortalama rüzgâr `env.wind_ned_mps` üstüne).
+    /// Wind gusts (on top of the mean wind `env.wind_ned_mps`).
     pub gust: GustConfig,
     /// Compliance configuration of the autopilot (geofence, Remote ID).
     pub compliance: ComplianceConfig,
 }
 
-/// Esinti modeli: eksen başına birinci derece Gauss-Markov süreci.
+/// Gust model: a first-order Gauss-Markov process per axis.
 ///
-/// `x_{k+1} = a·x_k + σ·√(1−a²)·n_k`, `a = e^{−dt/τ}`: durağan standart
-/// sapma `σ`, korelasyon süresi `τ`. Dikey eksen yatayın yarısı σ ile.
-/// Tohumludur (koşu tohumundan türetilir), yani deterministiktir.
+/// `x_{k+1} = a·x_k + σ·√(1−a²)·n_k`, `a = e^{−dt/τ}`: stationary standard
+/// deviation `σ`, correlation time `τ`. The vertical axis uses half the horizontal σ.
+/// It is seeded (derived from the run seed), hence deterministic.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct GustConfig {
-    /// Yatay esinti standart sapması, m/s (0: esinti yok).
+    /// Horizontal gust standard deviation, m/s (0: no gusts).
     pub sigma_mps: f32,
-    /// Korelasyon süresi, s.
+    /// Correlation time, s.
     pub tau_s: f32,
 }
 
@@ -85,45 +85,45 @@ impl Default for SimConfig {
     }
 }
 
-/// Bir adımın kaydı.
+/// Record of one step.
 #[derive(Clone, Copy, Debug)]
 pub struct StepRecord {
-    /// Adım zamanı, µs.
+    /// Step time, µs.
     pub t_us: u64,
-    /// Adım sonrası gerçek durum.
+    /// True state after the step.
     pub truth: BodyState,
-    /// Bu adımda çekirdeğe verilen IMU örneği.
+    /// The IMU sample given to the core in this step.
     pub imu: Option<ImuSample>,
-    /// Çekirdeğin çıktısı.
+    /// The core's output.
     pub outputs: Outputs,
-    /// Bu adımda yere değdiyse çarpma hızı, m/s.
+    /// Impact speed if the vehicle touched the ground in this step, m/s.
     pub impact_speed_mps: Option<f32>,
-    /// Bu adımda çekirdeğe örnek verildi mi: `[imu, baro, gnss, mag]`.
+    /// Whether a sample was given to the core in this step: `[imu, baro, gnss, mag]`.
     pub sampled: [bool; 4],
 }
 
-/// Koşu özeti.
+/// Run summary.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Summary {
-    /// Adım sayısı.
+    /// Number of steps.
     pub steps: u64,
-    /// Simüle edilen süre, s.
+    /// Simulated time, s.
     pub sim_time_s: f32,
-    /// İlk yere değme: `(zaman s, çarpma hızı m/s)`.
+    /// First ground contact: `(time s, impact speed m/s)`.
     pub touchdown: Option<(f32, f32)>,
-    /// Ulaşılan en yüksek irtifa, m.
+    /// Highest altitude reached, m.
     pub max_alt_m: f32,
-    /// Önem derecesine göre olay sayıları: `[bilgi, uyarı, kritik]`.
+    /// Event counts by severity: `[info, warning, critical]`.
     pub events: [u32; 3],
-    /// Kapasite aşımıyla düşen olay sayısı.
+    /// Number of events dropped due to capacity overflow.
     pub dropped_events: u32,
-    /// Çekirdeğe verilen örnek sayıları: `[imu, baro, gnss, mag]`.
+    /// Sample counts given to the core: `[imu, baro, gnss, mag]`.
     pub samples: [u64; 4],
-    /// Görülen en büyük motor komutu.
+    /// Largest motor command seen.
     pub max_motor_cmd: f32,
 }
 
-/// Lockstep simülasyon.
+/// Lockstep simulation.
 pub struct Sim {
     cfg: SimConfig,
     body: BodyState,
@@ -152,12 +152,12 @@ pub struct Sim {
     watchdog_resets: u32,
 }
 
-/// RC çerçeve periyodu (50 Hz, SBUS/CRSF'nin alt sınırı).
+/// RC frame period (50 Hz, the lower bound of SBUS/CRSF).
 const RC_PERIOD_US: u64 = 20_000;
 
-/// Log hedefi. İlk yazma hatasından sonra yazmayı bırakır ve hatayı
-/// [`Sim::finish_log`]'a saklar: simülasyon log yüzünden durmaz, ama hata
-/// sessizce kaybolmaz.
+/// Log sink. After the first write error it stops writing and keeps the error
+/// for [`Sim::finish_log`]: the simulation does not stop because of the log, but the error
+/// is not lost silently.
 struct LogSink {
     w: Box<dyn Write>,
     err: Option<io::Error>,
@@ -203,7 +203,7 @@ impl LogSink {
         }
         let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
         let r = enc(&mut buf)
-            .map_err(|e| io::Error::other(format!("log kodlama: {e:?}")))
+            .map_err(|e| io::Error::other(format!("log encoding: {e:?}")))
             .and_then(|n| self.w.write_all(&buf[..n]));
         if let Err(e) = r {
             self.err = Some(e);
@@ -212,12 +212,12 @@ impl LogSink {
 }
 
 impl Sim {
-    /// Kurar.
+    /// Constructs.
     #[must_use]
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "periyot pozitif"
+        reason = "the period is positive"
     )]
     pub fn new(cfg: SimConfig) -> Self {
         // The core knows the frame (as FRAME_TYPE tells the firmware), not
@@ -260,12 +260,12 @@ impl Sim {
         }
     }
 
-    /// Bundan sonraki adımları `w`'ye girdi-tam log olarak yazar. Başlık
-    /// hemen yazılır.
+    /// Writes the following steps to `w` as an input-complete log. The header
+    /// is written immediately.
     ///
     /// # Errors
     ///
-    /// Başlık yazılamazsa.
+    /// If the header cannot be written.
     pub fn set_log(&mut self, w: Box<dyn Write>) -> io::Result<()> {
         let c = self.ap.config();
         let params = core_autopilot::params::for_replay_log(&c.params);
@@ -302,12 +302,12 @@ impl Sim {
         }
     }
 
-    /// Logu boşaltır ve kapatır; koşu sırasında oluşan ilk yazma hatasını
-    /// döner.
+    /// Flushes and closes the log; returns the first write error that
+    /// occurred during the run.
     ///
     /// # Errors
     ///
-    /// Koşu sırasında veya boşaltırken oluşan yazma hatası.
+    /// A write error that occurred during the run or while flushing.
     pub fn finish_log(&mut self) -> io::Result<()> {
         match self.log.take() {
             None => Ok(()),
@@ -322,43 +322,43 @@ impl Sim {
         }
     }
 
-    /// Gerçek durum.
+    /// True state.
     #[must_use]
     pub const fn truth(&self) -> &BodyState {
         &self.body
     }
 
-    /// Çekirdek (tanılama ve testler için salt okunur).
+    /// The core (read-only, for diagnostics and tests).
     #[must_use]
     pub const fn autopilot(&self) -> &Autopilot {
         &self.ap
     }
 
-    /// Araç modeli.
+    /// Vehicle model.
     #[must_use]
     pub const fn vehicle(&self) -> &QuadX {
         &self.quad
     }
 
-    /// Araç modeli (ör. testte motorları hover hızından başlatmak için).
+    /// Vehicle model (e.g. to start the motors at hover speed in a test).
     pub fn vehicle_mut(&mut self) -> &mut QuadX {
         &mut self.quad
     }
 
-    /// Motor komutlarını çekirdekten bağımsız olarak sabitler (`None`:
-    /// çekirdeğin komutu geçerli).
+    /// Pins the motor commands independently of the core (`None`:
+    /// the core's command applies).
     ///
-    /// Kontrolcü yokken (Faz 0) kestirimciyi uçuşta doğrulamanın yolu budur:
-    /// "hover komutu ile sabit motor" senaryosu. Çekirdeğin girdisi ve çıktısı
-    /// değişmez, log ve replay etkilenmez; yalnızca araç modeline giden komut
-    /// değişir.
+    /// When there is no controller (Phase 0), this is the way to verify the estimator in flight:
+    /// the "fixed motors at the hover command" scenario. The core's input and output
+    /// do not change and the log and replay are unaffected; only the command going to the vehicle
+    /// model changes.
     pub fn set_motor_override(&mut self, cmd: Option<[f32; 8]>) {
         self.motor_override = cmd;
     }
 
-    /// RC vericisini ayarlar: AETR sırasında (roll, pitch, gaz, yaw) µs
-    /// değerleri, 1000..2000. `None` verici kapalı demektir (çerçeve gelmez;
-    /// RC kaybı senaryoları). Çerçeveler 50 Hz'de çekirdeğe gider.
+    /// Sets the RC transmitter: in AETR order (roll, pitch, throttle, yaw) µs
+    /// values, 1000..2000. `None` means the transmitter is off (no frames arrive;
+    /// RC-loss scenarios). Frames go to the core at 50 Hz.
     pub fn set_rc(&mut self, sticks: Option<[u16; 4]>) {
         self.rc_sticks = sticks;
     }
@@ -369,13 +369,13 @@ impl Sim {
         self.remote_id = report;
     }
 
-    /// Bir sonraki adımın zamanı, µs.
+    /// Time of the next step, µs.
     #[must_use]
     pub const fn step_index_us(&self) -> u64 {
         self.k * self.period_us
     }
 
-    /// Bir sonraki adımda çekirdeğe yer istasyonu komutu gönderir.
+    /// Sends a ground-station command to the core at the next step.
     pub fn send_command(&mut self, command: Command) {
         self.pending.push(StampedCommand {
             t: Timestamp::from_micros(self.k * self.period_us),
@@ -399,14 +399,14 @@ impl Sim {
         });
     }
 
-    /// Sensör takımı (arıza enjeksiyonu için değiştirilebilir).
+    /// Sensor suite (can be modified for fault injection).
     pub fn sensors_mut(&mut self) -> &mut SensorSuite {
         &mut self.sensors
     }
 
-    /// `true` iken IMU örnekleri çekirdeğe bozuk (NaN) verilir: çekirdeğin
-    /// makullük testini sınayan arıza enjeksiyonu. Sensör modelinin gürültü
-    /// dizisi değişmez; bozulma çekirdeğe giden yolda uygulanır.
+    /// While `true`, IMU samples are given to the core corrupted (NaN): fault injection
+    /// that exercises the core's plausibility check. The sensor model's noise
+    /// sequence does not change; the corruption is applied on the path to the core.
     pub fn set_imu_corrupt(&mut self, on: bool) {
         self.imu_corrupt = on;
     }
@@ -440,8 +440,8 @@ impl Sim {
         self.log = None;
     }
 
-    /// Bir lockstep adımı.
-    #[allow(clippy::cast_precision_loss, reason = "periyot küçük")]
+    /// One lockstep step.
+    #[allow(clippy::cast_precision_loss, reason = "the period is small")]
     pub fn step(&mut self) -> StepRecord {
         let t_us = self.k * self.period_us;
         let dt = self.period_us as f32 * 1e-6;
@@ -550,16 +550,16 @@ impl Sim {
         }
     }
 
-    /// Yapılandırılan süre boyunca koşar.
+    /// Runs for the configured duration.
     pub fn run(&mut self) -> Summary {
         self.run_with(|_| {})
     }
 
-    /// Koşar ve her adımın kaydını `on_step`'e verir.
+    /// Runs and passes each step's record to `on_step`.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "adım sayısı küçük"
+        reason = "the step count is small"
     )]
     pub fn run_with(&mut self, mut on_step: impl FnMut(&StepRecord)) -> Summary {
         let steps = (self.cfg.duration_s * self.cfg.rate_hz) as u64;
@@ -575,7 +575,7 @@ impl Sim {
 }
 
 impl Summary {
-    /// Koşu başında, `sim`'in mevcut durumuyla.
+    /// At the start of a run, with `sim`'s current state.
     fn start(sim: &Sim) -> Self {
         Self {
             max_alt_m: sim.body.altitude_m(),
@@ -583,8 +583,8 @@ impl Summary {
         }
     }
 
-    /// Bir adımı özete katar.
-    #[allow(clippy::cast_precision_loss, reason = "süreler küçük")]
+    /// Folds a step into the summary.
+    #[allow(clippy::cast_precision_loss, reason = "the durations are small")]
     fn record(&mut self, rec: &StepRecord) {
         let o = &rec.outputs;
         self.steps += 1;
@@ -608,15 +608,15 @@ impl Summary {
             .fold(self.max_motor_cmd, |a, &b| a.max(b));
     }
 
-    /// Koşu sonunda süreyi ve örnek sayılarını yazar.
-    #[allow(clippy::cast_precision_loss, reason = "adım sayısı küçük")]
+    /// Writes the duration and sample counts at the end of a run.
+    #[allow(clippy::cast_precision_loss, reason = "the step count is small")]
     fn finish(&mut self, sim: &Sim) {
         self.sim_time_s = self.steps as f32 / sim.cfg.rate_hz;
         self.samples = sim.sample_counts;
     }
 }
 
-// ------------------------------------------------------------ tip dönüşümü
+// ------------------------------------------------------------ type conversion
 
 fn v3(v: V3) -> Vec3 {
     Vec3::new(v.x, v.y, v.z)
@@ -654,7 +654,7 @@ fn to_gnss(r: GnssReading) -> GnssFix {
         v_acc_m: r.v_acc_m,
         s_acc_mps: r.s_acc_mps,
         satellites: r.satellites,
-        // Simülasyonda UTC yok; Remote ID testleri geldiğinde senaryo verecek.
+        // There is no UTC in the simulation; the scenario will supply it once Remote ID tests exist.
         utc_us: 0,
     }
 }

@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# Örnek F405 kartı — HAYALİ bir kart. Gerçek bir ürünün pin dizilimi değildir;
-# formatı ve boardlint'i sınamak için yazıldı (A8). Gerçek kartta test
-# edilmedi.
+# Example F405 board — a FICTIONAL board. It is not the pin layout of a real
+# product; it was written to exercise the format and boardlint (A8). It was
+# not tested on a real board.
 
 [board]
-name = "Örnek F405 Geliştirme Kartı"
+name = "Example F405 Development Board"
 mcu = "stm32f405"
 uid = "ornek-f405"
 

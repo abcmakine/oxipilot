@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-# IMU örnekleri 0.5 s boyunca NaN gelir. Çekirdeğin makullük testi her
-# bozuk örneği `SensorRejected` olarak raporlamalı; bozulma bitince olay
-# kesilmeli. Bozuk örnek kestirime hiçbir zaman girmez.
+# IMU samples arrive as NaN for 0.5 s. The core's plausibility check must
+# report every corrupt sample as `SensorRejected`; the event must
+# stop when the corruption ends. A corrupt sample never enters the estimate.
 
 [scenario]
-name = "imu_bozulmasi"
-description = "NaN IMU örnekleri SensorRejected uyarısı üretir, düzelince durur"
+name = "imu_corruption"
+description = "NaN IMU samples raise a SensorRejected warning, which stops once they recover"
 vehicle = "quad_x_2kg"
 duration_s = 2.0
 seed = 5
@@ -42,7 +42,7 @@ event = "SensorRejected"
 from_s = 1.5
 max = 0
 
-# Örnek sayısı düşmez: bozuk örnek de bir örnektir, reddi çekirdek verir.
+# The sample count does not drop: a corrupt sample is still a sample, the core issues the rejection.
 [[assert]]
 check = "samples"
 sensor = "imu0"

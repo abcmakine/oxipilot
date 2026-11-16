@@ -1,41 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Donanım soyutlama yüzeyi (HAL).
+//! Hardware abstraction surface (HAL).
 //!
-//! Yeni bir MCU'ya port etmenin maliyeti bu yüzeyin genişliğiyle doğru
-//! orantılıdır (plan §5.2). Bu yüzden yüzey **bilinçli olarak dardır**: sekiz
-//! trait grubu, zorunlu ~25 fonksiyon, varsayılanlarla birlikte ~36.
+//! The cost of porting to a new MCU is directly proportional to the width of
+//! this surface (plan §5.2). So the surface is **deliberately narrow**: eight
+//! trait groups, ~25 required functions, ~36 with the defaults.
 //!
-//! | Grup | Kaynak | Zorunlu fonksiyon |
+//! | Group | Source | Required functions |
 //! |---|---|---|
-//! | [`Clock`] | bu crate | `now_us`, `resolution_ns` |
+//! | [`Clock`] | this crate | `now_us`, `resolution_ns` |
 //! | GPIO ([`gpio`]) | `embedded-hal` 1.0 | `set_high`, `set_low`, `is_high`, `is_low` |
 //! | [`SerialPort`] | `embedded-io` 0.6 + [`SerialConfig`] | `read`, `write`, `flush`, `set_baud`, `baud` |
 //! | SPI ([`spi::SpiDevice`]) | `embedded-hal` 1.0 | `transaction` |
 //! | I2C ([`i2c::I2c`]) | `embedded-hal` 1.0 | `transaction` |
-//! | [`PwmOut`] | bu crate | `configure`, `protocol`, `channel_count`, `write_raw`, `stop` |
-//! | [`Storage`] | bu crate | `capacity`, `erase_size`, `read`, `write`, `erase` |
-//! | [`Rng`] + [`UniqueId`] | bu crate | `fill_bytes`, `unique_id` |
+//! | [`PwmOut`] | this crate | `configure`, `protocol`, `channel_count`, `write_raw`, `stop` |
+//! | [`Storage`] | this crate | `capacity`, `erase_size`, `read`, `write`, `erase` |
+//! | [`Rng`] + [`UniqueId`] | this crate | `fill_bytes`, `unique_id` |
 //!
-//! Standart karşılığı olan yerde `embedded-hal`/`embedded-io` trait'leri
-//! **olduğu gibi** yeniden dışa aktarılır; böylece mevcut STM32 HAL'leri bu
-//! yüzeyin büyük kısmını bedavaya sağlar (ADR-0010).
+//! Where there is a standard equivalent, the `embedded-hal`/`embedded-io`
+//! traits are re-exported **as they are**; so the existing STM32 HALs provide
+//! most of this surface for free (ADR-0010).
 //!
-//! Pin yapılandırması (alternate function, pull, hız) çalışma zamanı trait'i
-//! **değildir**: kart tanımından (`boards/*.toml`) başlatma sırasında bir kez
-//! uygulanır ve platform katmanının işidir.
+//! Pin configuration (alternate function, pull, speed) is **not** a run-time
+//! trait: it is applied once at initialization from the board definition
+//! (`boards/*.toml`) and is the job of the platform layer.
 //!
-//! # Opsiyonel trait'ler
+//! # Optional traits
 //!
-//! ADC ve CAN, cargo özellikleri (`adc`, `can`) arkasındadır. Desteklemeyen bir
-//! MCU portu bu özellikleri açmaz ve o yetenek o binary'de derlenmez. USB
-//! henüz tanımlanmadı; yapılandırıcı (Faz 2) ile birlikte gelecek.
+//! ADC and CAN are behind cargo features (`adc`, `can`). An MCU port that does
+//! not support them does not enable these features, and that capability is not
+//! compiled into that binary. USB is not defined yet; it will come together
+//! with the configurator (Phase 2).
 //!
-//! # Lisans ve bağımlılık yönü
+//! # License and dependency direction
 //!
-//! Bu crate Apache-2.0'dır ve GPL lisanslı hiçbir crate'e bağımlı olamaz. Bu
-//! yüzden zaman, `core-types::Timestamp` yerine düz `u64` mikrosaniye olarak
-//! verilir; dönüşüm platform katmanında yapılır. Çekirdek (`core-*`) ise bu
-//! crate'i hiç görmez (ADR-0003).
+//! This crate is Apache-2.0 and cannot depend on any GPL-licensed crate. So
+//! time is given as plain `u64` microseconds instead of
+//! `core-types::Timestamp`; the conversion is done in the platform layer. The
+//! core (`core-*`) never sees this crate (ADR-0003).
 #![no_std]
 #![deny(missing_docs)]
 
@@ -61,17 +62,17 @@ pub use serial::{SerialConfig, SerialPort};
 pub use storage::{Region, Storage};
 pub use watchdog::{ResetCause, Watchdog};
 
-/// GPIO: `embedded-hal` 1.0 dijital pin trait'leri.
+/// GPIO: the `embedded-hal` 1.0 digital pin traits.
 pub mod gpio {
     pub use embedded_hal::digital::{ErrorType, InputPin, OutputPin, PinState, StatefulOutputPin};
 }
 
 /// SPI: `embedded-hal` 1.0.
 ///
-/// Planın "SpiBus" dediği yüzey burada [`SpiDevice`](spi::SpiDevice)'tır:
-/// chip-select yönetimini içerir ve bir sürücünün ihtiyaç duyduğu tek şey
-/// odur. `embedded-hal`'in kendi `SpiBus` trait'i (CS'siz ham bus) paylaşımlı
-/// bus'ı yöneten platform katmanında kullanılır, sürücülere verilmez.
+/// What the plan calls "SpiBus" is [`SpiDevice`](spi::SpiDevice) here: it
+/// includes chip-select management and it is the only thing a driver needs.
+/// `embedded-hal`'s own `SpiBus` trait (a raw bus without CS) is used in the
+/// platform layer that manages the shared bus; it is not given to drivers.
 pub mod spi {
     pub use embedded_hal::spi::{
         Error, ErrorKind, ErrorType, MODE_0, MODE_3, Mode, Operation, SpiDevice,

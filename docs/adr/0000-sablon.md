@@ -1,15 +1,15 @@
-# ADR-0000: Şablon
+# ADR-0000: Template
 
-**Durum:** Şablon
-**Tarih:** —
+**Status:** Template
+**Date:** —
 
-## Bağlam
-Kararı gerektiren durum; hangi kısıtlar altında karar verildi.
+## Context
+The situation that requires a decision, and the constraints it was decided under.
 
-## Karar
-Tek cümlede ne yapılacağı.
+## Decision
+What will be done, in one sentence.
 
-## Sonuçlar
-Kabul edilen maliyetler ve kazanılanlar.
+## Consequences
+The costs accepted and the benefits gained.
 
-## Alternatifler ve neden elendiler
+## Alternatives and why they were rejected

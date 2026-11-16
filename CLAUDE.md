@@ -1,103 +1,105 @@
-# Oxipilot — çalışma notları
+# Oxipilot — working notes
 
-Hava/kara/deniz için tek çekirdekten çalışan Rust otopilot. Rust 1.94 pinli,
-hedefler: host (test) + `thumbv7em-none-eabihf` (F405).
+A Rust autopilot for air/land/sea that runs from a single core. Rust 1.94 is
+pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
 
-## Nereye bakmalı
+## Where to look
 
-| Soru | Dosya |
+| Question | File |
 |---|---|
-| Ne yapıyoruz, hangi paket sırada | `docs/is-paketleri.md` ← **önce buraya bak** |
-| Sistem bugün nasıl çalışıyor (geliştirici kitabı, İngilizce) | `docs/book/` (mdBook; `mdbook serve docs/book`) |
-| Bir karar neden böyle verildi | `docs/adr/` (0001..0017) |
-| Bütün plan (892 satır, pazar + regülasyon + yol haritası) | `docs/plan/otopilot-proje-plani.md` |
-| Lisans hangi crate'te ne | `docs/lisanslama.md` |
-| Kod kopyalama kuralları | `docs/temiz-oda-politikasi.md` |
-| Çekirdeğin giriş noktası (`Autopilot::step`) | `crates/core-autopilot` |
-| Ortak tipler (`Inputs`/`Outputs`, zaman, olaylar) | `crates/core-types` |
-| Donanım yüzeyi (port sözleşmesi) | `crates/hal` + ADR-0010 |
-| Görevler arası mesajlaşma (platform tarafı; çekirdek görmez) | `crates/bus` |
-| Simülasyon (fizik/araç/sensör Apache; koşucu GPL) | `sim/*`, koşucu: `sim/runner` |
-| Yer istasyonu (GCS) | ayrı depo `abcmakine/oxideck` (ADR-0011); sözleşme MAVLink 2 |
+| What we are doing, which work package is next | `docs/is-paketleri.md` ← **look here first** |
+| How the system works today (developer book, English) | `docs/book/` (mdBook; `mdbook serve docs/book`) |
+| Why a decision was made this way | `docs/adr/` (0001..0017) |
+| The whole plan (892 lines, market + regulation + roadmap) | `docs/plan/otopilot-proje-plani.md` |
+| Which license applies to which crate | `docs/lisanslama.md` |
+| Code copying rules | `docs/temiz-oda-politikasi.md` |
+| The core's entry point (`Autopilot::step`) | `crates/core-autopilot` |
+| Shared types (`Inputs`/`Outputs`, time, events) | `crates/core-types` |
+| Hardware surface (port contract) | `crates/hal` + ADR-0010 |
+| Messaging between tasks (platform side; the core does not see it) | `crates/bus` |
+| Simulation (physics/vehicle/sensors Apache; runner GPL) | `sim/*`, runner: `sim/runner` |
+| Ground station (GCS) | separate repo `abcmakine/oxideck` (ADR-0011); contract is MAVLink 2 |
 
-Planın tamamını her oturumda okumak gerekmez; `docs/is-paketleri.md` + ilgili
-ADR yeterlidir.
+You do not need to read the whole plan in every session; `docs/is-paketleri.md`
+plus the relevant ADR is enough.
 
-## Bağlayıcı kurallar (öneri değil, CI kapısı)
+## Binding rules (not recommendations, CI gates)
 
-1. **Çekirdek HAL'i göremez.** `core-*` crate'lerinin bağımlılık ağacında
-   `oxi-hal`, `platform-*`, `embassy-*` bulunamaz (ADR-0003). Ters yönde de:
-   Apache-2.0 arayüz crate'leri (`oxi-hal`, `oxi-board`) GPL crate'e bağımlı
-   olamaz — HAL bu yüzden `Timestamp` değil `u64` µs kullanır (ADR-0010).
-   Çekirdeği çalıştıran araçlar (`sim-runner`, `replay`) bu yüzden GPL'dir;
-   `sim-physics`/`sim-sensors`/`sim-vehicles` Apache kalır ve kendi küçük
-   vektör tiplerini taşır (ADR-0004 güncellemesi).
-2. **Zaman argümandır.** Çekirdekte `now()`, `Instant::now()`, `millis()` yok.
-   Zaman `step()`'e parametre girer. `core-types::time` bilinçli olarak bir
-   `now()` sunmaz.
-3. **Global değiştirilebilir durum yok.** `static mut`, singleton, `lazy_static`
-   yok — iki otopilot örneği aynı süreçte yan yana koşabilmeli.
-4. **Init sonrası tahsis yok.** `alloc` kullanan crate çekirdeğe girmez.
-5. **`f64` yok.** F405 FPU'su tek duyarlıklı. Enlem/boylam tamsayı ölçekli
-   (`lat_1e7`).
-6. **Çekirdekte panik yok.** Sınır dışı indeks `None` döner, sıfıra bölme
-   nötr değer üretir, `NaN` girdi güvenli tarafa çekilir.
-7. **F405 boyut bütçesi.** Aşılırsa PR reddedilir. Son ölçüm ve geçmiş:
-   `docs/is-paketleri.md` → "Boyut ölçüm geçmişi".
-8. **Kontrol döngüsü async değildir** (ADR-0002). Async yalnızca I/O için.
+1. **The core cannot see the HAL.** `oxi-hal`, `platform-*`, `embassy-*` cannot
+   appear in the dependency tree of the `core-*` crates (ADR-0003). In the
+   opposite direction too: Apache-2.0 interface crates (`oxi-hal`, `oxi-board`)
+   cannot depend on a GPL crate — for this reason the HAL uses `u64` µs, not
+   `Timestamp` (ADR-0010). The tools that run the core (`sim-runner`, `replay`)
+   are therefore GPL; `sim-physics`/`sim-sensors`/`sim-vehicles` stay Apache
+   and carry their own small vector types (ADR-0004 update).
+2. **Time is an argument.** There is no `now()`, `Instant::now()`, `millis()`
+   in the core. Time enters `step()` as a parameter. `core-types::time`
+   deliberately offers no `now()`.
+3. **No global mutable state.** No `static mut`, singleton, `lazy_static` —
+   two autopilot instances must be able to run side by side in the same
+   process.
+4. **No allocation after init.** A crate that uses `alloc` does not enter the
+   core.
+5. **No `f64`.** The F405 FPU is single precision. Latitude/longitude are
+   integer-scaled (`lat_1e7`).
+6. **No panics in the core.** An out-of-range index returns `None`, division
+   by zero produces a neutral value, a `NaN` input is pulled to the safe side.
+7. **F405 size budget.** If it is exceeded, the PR is rejected. Latest
+   measurement and history: `docs/is-paketleri.md` → "Size history".
+8. **The control loop is not async** (ADR-0002). Async is for I/O only.
 
-## Komutlar
+## Commands
 
 ```
-cargo test                                   # host testleri (workspace)
-cargo clippy --all-targets -- -D warnings    # lint kapısı
-cargo check -p <crate> --target thumbv7em-none-eabihf   # no_std doğrulaması
+cargo test                                   # host tests (workspace)
+cargo clippy --all-targets -- -D warnings    # lint gate
+cargo check -p <crate> --target thumbv7em-none-eabihf   # no_std verification
 cd crates/firmware && cargo build --release  # F405 binary
 cargo run --release -p fwstamp -- target/flash/oxipilot-f405.bin   # stamp length + CRC (after objcopy)
 cargo run --release -p sim-runner -- --alt 10 --duration 3   # SITL
-cargo run --release -p sim-runner -- --duration 3 --log target/u.oxl   # SITL + girdi-tam log
-cargo run --release -p replay -- target/u.oxl   # logu çekirdekte yeniden koştur
+cargo run --release -p sim-runner -- --duration 3 --log target/u.oxl   # SITL + input-complete log
+cargo run --release -p replay -- target/u.oxl   # re-run the log in the core
 cargo run --release -p msp-bench -- --port COM6 --seconds 20   # Betaflight board sensors into the host core (bench)
-cargo run --release -p sim-runner -- --scenario scenarios   # TOML senaryoları (0 geçti / 1 kaldı / 2 geçersiz)
-bash tools/ci/kapilar.sh [kapı...]           # CI kapılarının tamamı veya biri
-bash tools/ci/kapilar.sh jsbsim              # JSBSim'de uçuş (venv: target/simvenv)
+cargo run --release -p sim-runner -- --scenario scenarios   # TOML scenarios (exit code 0 all passed / 1 some failed / 2 invalid)
+bash tools/ci/kapilar.sh [gate...]           # all CI gates, or just the named ones
+bash tools/ci/kapilar.sh jsbsim              # flight in JSBSim (venv: target/simvenv)
 ```
 
-Her pakette geliştirici kitabının ilgili sayfası aynı PR'da güncellenir;
-parametre sayfası elle yazılmaz: `cargo run -p paramgen -- --write
-docs/book/src/reference/parameters.md`. `docs` kapısı ikisini de denetler.
+In every work package, the relevant page of the developer book is updated in
+the same PR; the parameter page is not written by hand: `cargo run -p paramgen
+-- --write docs/book/src/reference/parameters.md`. The `docs` gate checks both.
 
-CI (`.github/workflows/ci.yml`) yalnızca bu betiği çağırır; yeni bir kapı
-betiğe eklenir, iş akışına bir adım olarak bağlanır.
+CI (`.github/workflows/ci.yml`) only calls this script; a new gate is added to
+the script and wired into the workflow as one step.
 
-`crates/firmware` ve `crates/platform-embassy` ana workspace'in **dışındadır**
-(farklı hedefe derlenir, `exclude` listesinde).
+`crates/firmware` and `crates/platform-embassy` are **outside** the main
+workspace (they build for a different target; they are in the `exclude` list).
 
-Boyut ölçümü:
+Size measurement:
 
 ```
 llvm-size -A crates/firmware/target/thumbv7em-none-eabihf/release/firmware
 # llvm-size: ~/.rustup/toolchains/1.94.0-*/lib/rustlib/*/bin/llvm-size.exe
 ```
 
-## Kod stili ve dil
+## Code style and language
 
 - **Everything public-facing is English** (decided 2026-11-10): file/dir/script
   names, identifiers, test names, doc and code comments, `docs/`, ADRs, README,
   commit messages, PR text, log/error strings. Existing Turkish content
   (`kapilar.sh`, test names, comments, docs…) is migrated gradually: no bulk
   pass; translate what you touch or what stands out. Conversation with the owner stays Turkish.
-- Her kaynak dosyanın ilk satırı SPDX başlığı: çekirdek `GPL-3.0-or-later`,
-  arayüz/araç/veri `Apache-2.0`.
-- Birim, alan adının son ekinde: `_rps`, `_mps2`, `_pa`, `_m`, `_mm`, `_1e7`.
-  Newtype sarmalayıcı kullanılmıyor (matris matematiğinde sürtünme yaratıyor).
-- Çerçeve de alan adında: `_ned` (dünya) veya `_body` (gövde).
-- Testler davranışı anlatır, alan atamasını değil: "sıfıra bölme panik etmez",
-  "bilinmeyen konum izin değildir".
+- The first line of every source file is an SPDX header: `GPL-3.0-or-later` for
+  the core, `Apache-2.0` for interfaces/tools/data.
+- The unit is in the field name's suffix: `_rps`, `_mps2`, `_pa`, `_m`, `_mm`,
+  `_1e7`. No newtype wrappers are used (they create friction in matrix math).
+- The frame is also in the field name: `_ned` (world) or `_body` (body).
+- Tests describe behavior, not field assignment: "division by zero does not
+  panic", "unknown position is not permission".
 
-## Bilinen ortam tuzakları
+## Known environment traps
 
-- Bash heredoc içinde backtick veya çok satırlı markdown kod bloğu ayrıştırma
-  hatası veriyor; dosya yazarken Write/Edit kullan.
-- `.gitignore`'da `target/` (kök `/target` değil): `crates/firmware/target`
-  ayrı bir dizin.
+- A backtick or a multi-line markdown code block inside a Bash heredoc causes a
+  parsing error; use Write/Edit when writing files.
+- `.gitignore` has `target/` (not the root `/target`): `crates/firmware/target`
+  is a separate directory.

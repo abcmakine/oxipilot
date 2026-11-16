@@ -10,6 +10,8 @@
 
 # Architecture
 
+- [Life of a control step](architecture/control-step.md)
+- [Life of a ground-station command](architecture/ground-command.md)
 - [Layers and the core contract](architecture/overview.md)
 - [Timing: control loop and I/O](architecture/timing.md)
 - [Validation: SITL, replay, HIL](architecture/validation.md)
@@ -28,8 +30,22 @@
 - [Drivers](subsystems/drivers.md)
 - [Firmware boot and watchdog](subsystems/firmware-boot.md)
 
+# How-to guides
+
+- [Overview](guides/index.md)
+  - [Add a parameter](guides/add-parameter.md)
+  - [Add a MAVLink message or command](guides/add-mavlink.md)
+  - [Add an event or a reject reason](guides/add-event-or-reason.md)
+  - [Add a flight mode](guides/add-flight-mode.md)
+  - [Add a sensor driver](guides/add-sensor-driver.md)
+  - [Add a board](guides/add-board.md)
+  - [Add a frame type](guides/add-frame.md)
+  - [Add a multi-step core command](guides/multi-step-command.md)
+
 # Reference
 
+- [Code map](reference/code-map.md)
+- [Glossary](reference/glossary.md)
 - [Parameters](reference/parameters.md)
 - [MAVLink contract](reference/mavlink.md)
 - [Crates](reference/crates.md)

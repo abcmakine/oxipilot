@@ -1,36 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Senaryo ayrıştırma, denetim ve değerlendirme testleri.
+//! Scenario parsing, validation and evaluation tests.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::*;
 
-const BASLIK: &str = r#"
+const HEADER: &str = r#"
 [scenario]
-name = "deneme"
+name = "trial"
 vehicle = "quad_x_2kg"
 duration_s = 2.0
 initial_alt_m = 10.0
 "#;
 
-fn senaryo(govde: &str) -> Result<Scenario, String> {
-    parse(&format!("{BASLIK}{govde}"))
+fn scenario_from(body: &str) -> Result<Scenario, String> {
+    parse(&format!("{HEADER}{body}"))
 }
 
-fn kos(govde: &str) -> Report {
-    run(&senaryo(govde).expect("geçerli senaryo"), None).expect("koşu")
+fn run_body(body: &str) -> Report {
+    run(&scenario_from(body).expect("valid scenario"), None).expect("run")
 }
 
 #[test]
-fn bilinmeyen_alan_yazim_hatasi_olarak_reddedilir() {
-    let e = senaryo("[[assert]]\ncheck = \"max_alt_m\"\nmaxx = 3.0\n").unwrap_err();
+fn unknown_field_is_rejected_as_a_typo() {
+    let e = scenario_from("[[assert]]\ncheck = \"max_alt_m\"\nmaxx = 3.0\n").unwrap_err();
     assert!(e.contains("maxx"), "{e}");
 }
 
 #[test]
-fn bilinmeyen_hedef_sensor_reddedilir() {
-    let e = senaryo(
+fn unknown_target_sensor_is_rejected() {
+    let e = scenario_from(
         "[[events]]\nt_s = 1.0\nkind = \"sensor_fault\"\ntarget = \"imu1\"\nmode = \"off\"\n",
     )
     .unwrap_err();
@@ -38,83 +38,84 @@ fn bilinmeyen_hedef_sensor_reddedilir() {
 }
 
 #[test]
-fn tutarsiz_olaylar_reddedilir() {
-    for (govde, beklenen) in [
-        ("mode = \"dropout\"", "prob zorunlu"),
-        ("mode = \"off\"\nprob = 0.5", "yalnızca dropout"),
+fn inconsistent_events_are_rejected() {
+    for (body, expected) in [
+        ("mode = \"dropout\"", "requires prob"),
+        ("mode = \"off\"\nprob = 0.5", "only used with dropout"),
         ("mode = \"dropout\"\nprob = 1.5", "[0, 1]"),
-        ("", "mode zorunlu"),
+        ("", "requires mode"),
     ] {
-        let e = senaryo(&format!(
-            "[[events]]\nt_s = 1.0\nkind = \"sensor_fault\"\ntarget = \"imu0\"\n{govde}\n"
+        let e = scenario_from(&format!(
+            "[[events]]\nt_s = 1.0\nkind = \"sensor_fault\"\ntarget = \"imu0\"\n{body}\n"
         ))
         .unwrap_err();
-        assert!(e.contains(beklenen), "{govde:?}: {e}");
+        assert!(e.contains(expected), "{body:?}: {e}");
     }
-    let e = senaryo(
+    let e = scenario_from(
         "[[events]]\nt_s = 1.0\nkind = \"sensor_fault\"\ntarget = \"gnss0\"\nmode = \"corrupt\"\n",
     )
     .unwrap_err();
-    assert!(e.contains("yalnızca imu0"), "{e}");
-    let e = senaryo("[[events]]\nt_s = 5.0\nkind = \"sensor_restore\"\ntarget = \"imu0\"\n")
+    assert!(e.contains("only modelled for imu0"), "{e}");
+    let e = scenario_from("[[events]]\nt_s = 5.0\nkind = \"sensor_restore\"\ntarget = \"imu0\"\n")
         .unwrap_err();
     assert!(e.contains("t_s"), "{e}");
 }
 
 #[test]
-fn ilgisiz_veya_eksik_dogrulama_alanlari_reddedilir() {
-    for (govde, beklenen) in [
-        ("check = \"max_alt_m\"", "min veya max zorunlu"),
+fn unrelated_or_missing_check_fields_are_rejected() {
+    for (body, expected) in [
+        ("check = \"max_alt_m\"", "requires min or max"),
         (
             "check = \"max_alt_m\"\nmax = 1.0\nsensor = \"imu0\"",
-            "sensor kullanılmaz",
+            "sensor is not used",
         ),
-        ("check = \"samples\"\nmin = 1", "sensor zorunlu"),
-        ("check = \"mode\"", "equals zorunlu"),
-        ("check = \"no_touchdown\"\nmax = 1.0", "min/max kullanılmaz"),
+        ("check = \"samples\"\nmin = 1", "samples requires sensor"),
+        ("check = \"mode\"", "mode requires equals"),
+        ("check = \"no_touchdown\"\nmax = 1.0", "min/max is not used"),
         ("check = \"events\"\nmin = 3\nmax = 1", "min > max"),
         (
             "check = \"events\"\nmax = 1\nfrom_s = 2.0\nto_s = 1.0",
             "from_s > to_s",
         ),
     ] {
-        let e = senaryo(&format!("[[assert]]\n{govde}\n")).unwrap_err();
-        assert!(e.contains(beklenen), "{govde:?}: {e}");
+        let e = scenario_from(&format!("[[assert]]\n{body}\n")).unwrap_err();
+        assert!(e.contains(expected), "{body:?}: {e}");
     }
 }
 
 #[test]
-fn saglanmayan_dogrulama_kaldi_olarak_raporlanir() {
-    let r = kos("[[assert]]\ncheck = \"touchdown_time_s\"\nmax = 1.0\n");
+fn unmet_check_is_reported_as_failed() {
+    let r = run_body("[[assert]]\ncheck = \"touchdown_time_s\"\nmax = 1.0\n");
     assert!(!r.passed());
-    assert!(r.to_string().contains("[KALDI] touchdown_time_s"), "{r}");
+    assert!(r.to_string().contains("[FAILED] touchdown_time_s"), "{r}");
 }
 
 #[test]
-fn yere_inis_olmazsa_inis_dogrulamasi_gecmez() {
-    let r = kos("[[assert]]\ncheck = \"touchdown_speed_mps\"\nmax = 100.0\nto_s = 1.0\n");
+fn touchdown_check_fails_without_a_touchdown() {
+    let r = run_body("[[assert]]\ncheck = \"touchdown_speed_mps\"\nmax = 100.0\nto_s = 1.0\n");
     assert!(!r.passed());
-    assert_eq!(r.results[0].measured, "ölçüm yok");
+    assert_eq!(r.results[0].measured, "no measurement");
 }
 
 #[test]
-fn bos_pencere_gecmez() {
-    let r = kos("[[assert]]\ncheck = \"events\"\nmax = 0\nfrom_s = 5.0\n");
+fn empty_window_does_not_pass() {
+    let r = run_body("[[assert]]\ncheck = \"events\"\nmax = 0\nfrom_s = 5.0\n");
     assert!(!r.passed());
-    assert_eq!(r.results[0].measured, "pencerede hiç adım yok");
+    assert_eq!(r.results[0].measured, "no steps in the window");
 }
 
 #[test]
-fn pencere_disindaki_mod_dogrulamasi_son_adima_bakar() {
-    let r = kos("[[assert]]\ncheck = \"mode\"\nequals = \"AltHold\"\n");
+fn mode_check_without_a_window_looks_at_the_last_step() {
+    let r = run_body("[[assert]]\ncheck = \"mode\"\nequals = \"AltHold\"\n");
     assert!(!r.passed());
     assert_eq!(r.results[0].measured, "Disarmed");
 }
 
 #[test]
-fn olaylar_dosya_sirasindan_bagimsiz_zamaninda_uygulanir() {
-    // Geri açma dosyada önce yazılmış; yine de kapatmadan sonra uygulanmalı.
-    let r = kos(r#"
+fn events_apply_on_time_regardless_of_file_order() {
+    // The restore is written first in the file; it must still apply after the fault.
+    let r = run_body(
+        r#"
 [[events]]
 t_s = 1.5
 kind = "sensor_restore"
@@ -139,21 +140,22 @@ sensor = "baro0"
 from_s = 1.5
 min = 25
 max = 25
-"#);
+"#,
+    );
     assert!(r.passed(), "{r}");
     assert_eq!(r.events_applied, 2);
 }
 
 #[test]
-fn ayni_senaryo_ayni_sonucu_verir() {
+fn same_scenario_gives_the_same_result() {
     let g = "[[events]]\nt_s = 0.2\nkind = \"sensor_fault\"\ntarget = \"imu0\"\nmode = \"dropout\"\nprob = 0.3\n";
-    let a = kos(g);
-    let b = kos(g);
+    let a = run_body(g);
+    let b = run_body(g);
     assert_eq!(a.summary, b.summary);
 }
 
 #[test]
-fn ruzgar_ve_arac_yapilandirmaya_gecer() {
+fn wind_and_vehicle_pass_into_the_configuration() {
     let sc = parse(
         "[scenario]\nname = \"r\"\nvehicle = \"quad_x_2kg\"\nduration_s = 1.0\nwind_ned_mps = [3.0, -1.0, 0.5]\nrate_hz = 500.0\n",
     )
@@ -164,11 +166,11 @@ fn ruzgar_ve_arac_yapilandirmaya_gecer() {
     assert_eq!(sc.scenario.seed, 1);
 }
 
-/// Koşu bittikten sonra içeriği okunabilen log hedefi.
+/// A log sink whose contents can be read after the run ends.
 #[derive(Clone, Default)]
-struct Paylasimli(Rc<RefCell<Vec<u8>>>);
+struct Shared(Rc<RefCell<Vec<u8>>>);
 
-impl Write for Paylasimli {
+impl Write for Shared {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
         self.0.borrow_mut().extend_from_slice(b);
         Ok(b.len())
@@ -179,22 +181,22 @@ impl Write for Paylasimli {
 }
 
 #[test]
-fn senaryo_kosusu_girdi_tam_log_yazar() {
-    let w = Paylasimli::default();
-    let sc = senaryo("").unwrap();
+fn scenario_run_writes_an_input_complete_log() {
+    let w = Shared::default();
+    let sc = scenario_from("").unwrap();
     run(&sc, Some(Box::new(w.clone()))).unwrap();
     let b = w.0.borrow();
-    // Başlık + 2000 adım × (adım + Outputs) çerçevesi.
+    // Header + 2000 steps × (step + Outputs) frames.
     assert_eq!(&b[..2], &[0xA5, 0x4C]);
     assert!(b.len() > 2000 * 100, "log {} B", b.len());
 }
 
 #[test]
-fn depodaki_tum_senaryolar_gecerli() {
-    let kok = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
-    let dosyalar = collect(&kok).unwrap();
-    assert!(dosyalar.len() >= 3, "{dosyalar:?}");
-    for f in dosyalar {
+fn all_scenarios_in_the_repo_are_valid() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+    let files = collect(&root).unwrap();
+    assert!(files.len() >= 3, "{files:?}");
+    for f in files {
         load(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
     }
 }

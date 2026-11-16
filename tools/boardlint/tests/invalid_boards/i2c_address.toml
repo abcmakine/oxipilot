@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Kasıtlı hata: PA9 hem UART tx hem sensör int.
+# Intentional error: two sensors share the same I2C address.
 [board]
 name = "Test"
 mcu = "stm32f405"
@@ -8,10 +8,11 @@ uid = "test"
 [bus.i2c1]
 scl = "PB8"
 sda = "PB9"
-[uart.usart1]
-tx = "PA9"
 [sensor.baro0]
 type = "bmp280"
 bus = "i2c1"
 addr = 0x76
-int = "PA9"
+[sensor.baro1]
+type = "dps310"
+bus = "i2c1"
+addr = 0x76

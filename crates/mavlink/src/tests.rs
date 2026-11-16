@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-//! MAVLink çerçeveleme ve mesaj testleri.
+//! MAVLink framing and message tests.
 
 use super::*;
 
-const BIZ: Endpoint = Endpoint {
+const OURS: Endpoint = Endpoint {
     sysid: 1,
     compid: 1,
 };
 
 #[test]
-fn crc_bilinen_kontrol_degeri() {
-    // CRC-16/MCRF4XX kontrol değeri.
+fn crc_known_check_value() {
+    // The CRC-16/MCRF4XX check value.
     assert_eq!(crc(b"123456789"), 0x6F91);
 }
 
 #[test]
-fn crc_extra_sabitleri_tanimlardan_hesaplanir() {
-    // Alanlar kablo sırasında (boyuta göre azalan, uzantılar hariç),
-    // common.xml'deki c türü ve adlarıyla.
+fn crc_extra_constants_are_computed_from_the_definitions() {
+    // Fields in wire order (decreasing by size, extensions excluded),
+    // with the C types and names from common.xml.
     let hb = [
         ("uint32_t", "custom_mode", 0),
         ("uint8_t", "type", 0),
@@ -205,9 +205,9 @@ fn param_value_round_trips_with_its_name() {
     assert_eq!(back.param_id.as_str(), Some("RTL_RETURN_ALT"));
 }
 
-fn gidip_gel<M: Message + PartialEq + core::fmt::Debug + Copy>(m: M) {
+fn round_trip<M: Message + PartialEq + core::fmt::Debug + Copy>(m: M) {
     let mut out = [0u8; MAX_FRAME_LEN];
-    let n = encode(&m, 7, BIZ, &mut out);
+    let n = encode(&m, 7, OURS, &mut out);
     let mut p = Parser::new();
     let mut got = None;
     for &b in &out[..n] {
@@ -215,16 +215,16 @@ fn gidip_gel<M: Message + PartialEq + core::fmt::Debug + Copy>(m: M) {
             got = Some(f);
         }
     }
-    let f = got.expect("çerçeve çözülmedi");
+    let f = got.expect("frame was not decoded");
     assert_eq!(f.seq, 7);
-    assert_eq!(f.from, BIZ);
+    assert_eq!(f.from, OURS);
     assert_eq!(f.parse::<M>(), Some(m));
     assert_eq!(p.dropped(), 0);
 }
 
 #[test]
-fn tum_mesajlar_gidip_gelir() {
-    gidip_gel(Heartbeat {
+fn all_messages_round_trip() {
+    round_trip(Heartbeat {
         custom_mode: custom_mode::ALT_HOLD,
         mav_type: 2,
         autopilot: 0,
@@ -232,12 +232,12 @@ fn tum_mesajlar_gidip_gelir() {
         system_status: state::ACTIVE,
         mavlink_version: 3,
     });
-    gidip_gel(SetMode {
+    round_trip(SetMode {
         custom_mode: 4,
         target_system: 1,
         base_mode: 1,
     });
-    gidip_gel(Attitude {
+    round_trip(Attitude {
         time_boot_ms: 123_456,
         roll: 0.1,
         pitch: -0.2,
@@ -246,7 +246,7 @@ fn tum_mesajlar_gidip_gelir() {
         pitchspeed: 0.02,
         yawspeed: -0.03,
     });
-    gidip_gel(GlobalPositionInt {
+    round_trip(GlobalPositionInt {
         time_boot_ms: 9,
         lat: 410_000_000,
         lon: -290_000_000,
@@ -257,7 +257,7 @@ fn tum_mesajlar_gidip_gelir() {
         vz: -50,
         hdg: 27_000,
     });
-    gidip_gel(ManualControl {
+    round_trip(ManualControl {
         x: 1000,
         y: -500,
         z: 400,
@@ -265,74 +265,74 @@ fn tum_mesajlar_gidip_gelir() {
         buttons: 0,
         target: 1,
     });
-    gidip_gel(CommandLong {
+    round_trip(CommandLong {
         param1: 1.0,
         command: cmd::COMPONENT_ARM_DISARM,
         target_system: 1,
         target_component: 1,
         ..CommandLong::default()
     });
-    gidip_gel(CommandAck {
+    round_trip(CommandAck {
         command: cmd::COMPONENT_ARM_DISARM,
         result: result::DENIED,
     });
 }
 
 #[test]
-fn sondaki_sifirlar_kesilir_alici_tamamlar() {
+fn trailing_zeros_are_truncated_and_the_receiver_fills_them_in() {
     let m = CommandLong {
         param1: 1.0,
         ..CommandLong::default()
     };
     let mut out = [0u8; MAX_FRAME_LEN];
-    let n = encode(&m, 0, BIZ, &mut out);
-    // param1 dışında her şey sıfır: yük 4 bayta iner.
+    let n = encode(&m, 0, OURS, &mut out);
+    // Everything except param1 is zero: the payload shrinks to 4 bytes.
     assert_eq!(out[1], 4);
     assert_eq!(n, HEADER_LEN + 4 + 2);
     let mut p = Parser::new();
     let f = out[..n].iter().find_map(|&b| p.push(b)).unwrap();
     assert_eq!(f.parse::<CommandLong>(), Some(m));
-    // Tamamen sıfır mesaj en az bir bayt taşır.
-    let n = encode(&CommandAck::default(), 0, BIZ, &mut out);
+    // A message that is all zeros still carries at least one byte.
+    let n = encode(&CommandAck::default(), 0, OURS, &mut out);
     assert_eq!(out[1], 1);
     assert_eq!(n, HEADER_LEN + 1 + 2);
 }
 
 #[test]
-fn copten_ve_bozuk_cerceveden_kurtulur() {
+fn recovers_from_garbage_and_a_corrupt_frame() {
     let hb = Heartbeat {
         mav_type: 6,
         mavlink_version: 3,
         ..Heartbeat::default()
     };
     let mut a = [0u8; MAX_FRAME_LEN];
-    let n = encode(&hb, 1, BIZ, &mut a);
-    let mut akim = [0u8; 3 * MAX_FRAME_LEN];
+    let n = encode(&hb, 1, OURS, &mut a);
+    let mut stream = [0u8; 3 * MAX_FRAME_LEN];
     let mut k = 0;
     for b in [0x11, 0xFD, 0x22, 0x33] {
-        akim[k] = b; // çöp (yanlış STX dahil)
+        stream[k] = b; // garbage (a wrong STX included)
         k += 1;
     }
-    let bozuk_bas = k;
-    akim[k..k + n].copy_from_slice(&a[..n]);
+    let corrupt_start = k;
+    stream[k..k + n].copy_from_slice(&a[..n]);
     k += n;
-    akim[bozuk_bas + 12] ^= 0xFF; // ilk kopyanın yükü bozuk
-    akim[k..k + n].copy_from_slice(&a[..n]);
+    stream[corrupt_start + 12] ^= 0xFF; // the payload of the first copy is corrupt
+    stream[k..k + n].copy_from_slice(&a[..n]);
     k += n;
     let mut p = Parser::new();
-    let mut alinan = akim[..k].iter().filter_map(|&b| p.push(b)).count();
-    // Yanlış STX'in uzunluğu akışın sonunu bekletebilir; UDP'de datagram
-    // sınırı bu beklemeyi keser.
+    let mut received = stream[..k].iter().filter_map(|&b| p.push(b)).count();
+    // The length of a wrong STX can hold back the end of the stream; in UDP
+    // the datagram boundary cuts this wait.
     while p.end_of_datagram().is_some() {
-        alinan += 1;
+        received += 1;
     }
-    assert_eq!(alinan, 1, "yalnızca sağlam kopya");
+    assert_eq!(received, 1, "only the intact copy");
     assert!(p.dropped() > 0);
 }
 
 #[test]
-fn bilinmeyen_mesaj_atlanir_sonraki_okunur() {
-    // Kimliği bilinmeyen (ör. #147 BATTERY_STATUS) çerçeve doğrulanamaz.
+fn unknown_message_is_skipped_and_the_next_one_is_read() {
+    // A frame with an unknown id (e.g. #147 BATTERY_STATUS) cannot be validated.
     let mut x = [STX_V2, 2, 0, 0, 0, 1, 1, 147, 0, 0, 0xAA, 0xBB, 0x12, 0x34];
     x[1] = 2;
     let mut a = [0u8; MAX_FRAME_LEN];
@@ -342,13 +342,13 @@ fn bilinmeyen_mesaj_atlanir_sonraki_okunur() {
             result: 0,
         },
         2,
-        BIZ,
+        OURS,
         &mut a,
     );
     let mut p = Parser::new();
-    let mut alinan = 0;
+    let mut received = 0;
     for &b in x.iter().chain(&a[..n]) {
-        alinan += usize::from(p.push(b).is_some());
+        received += usize::from(p.push(b).is_some());
     }
-    assert_eq!(alinan, 1);
+    assert_eq!(received, 1);
 }

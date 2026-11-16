@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "core-allocation"
-description = "Kontrol tahsisi (mixer) ve doyum yönetimi."
+description = "Control allocation (mixer) and saturation handling."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true

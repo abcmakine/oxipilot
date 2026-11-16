@@ -1,58 +1,61 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Kestirimcinin SITL'de gerçek duruma (ground truth) karşı doğrulanması.
+//! Validation of the estimator in SITL against the ground truth.
 //!
-//! Senaryolar: yerde durağan, sabit motorla hover (kontrolcü yok: motorlar
-//! `set_motor_override` ile hover komutunda tutulur), hover'dan serbest
-//! düşüş. Her senaryoda yönelim, hız ve konum hatası; uzun durağan koşuda
-//! bias yakınsaması ölçülür. Sınırlar sensör modellerinin gürültüsüne göre
-//! seçilmiştir (GNSS 0.5 m / 0.1 m/s, baro 3 Pa ≈ 0.25 m).
+//! Scenarios: stationary on the ground, hover with fixed motors (no controller: the motors
+//! are held at the hover command with `set_motor_override`), free
+//! fall from hover. In every scenario the attitude, velocity and position error; in the long stationary run
+//! bias convergence is measured. The limits are chosen according to the noise of the sensor models
+//! (GNSS 0.5 m / 0.1 m/s, baro 3 Pa ≈ 0.25 m).
 //!
-//! Eğim sınırı 1°'dir: ivmeye maruz kalmayan (durağan/hover) araçta yatay
-//! ivmeölçer bias'ı eğimden ayırt edilemez (gözlemlenemez yön), sim'in açılış
-//! bias'ı σ = 0.05 m/s² ise eksen başına ~0.3° eğim hatası demektir. Bu bir
-//! filtre hatası değil, ölçüm düzeninin sınırıdır.
+//! The tilt limit is 1°: on a vehicle that is not subjected to acceleration (stationary/hover) the horizontal
+//! accelerometer bias cannot be told apart from tilt (an unobservable direction); if the sim's initial
+//! bias is σ = 0.05 m/s², that means a tilt error of ~0.3° per axis. This is not a
+//! filter error but a limit of the measurement setup.
 //!
-//! Manyetik sapma (declination) çekirdekte henüz parametre değildir (Faz 1,
-//! parametre tablosu). Sim'in varsayılan alanı ~4.4° sapmalıdır; doğruluk
-//! testleri sapmasız alan kullanır, sapmanın etkisi ayrı bir testte
-//! belgelenir.
+//! Magnetic declination is not yet a parameter in the core (Phase 1,
+//! parameter table). The sim's default field has a declination of ~4.4°; the accuracy
+//! tests use a field without declination, and the effect of the declination is documented
+//! in a separate test.
 
 use super::*;
 use core_math::QuatExt;
 use core_types::{Event, Quat};
 
-const SAPMASIZ_ALAN: V3 = V3::new(0.26, 0.0, 0.37);
+const NO_DECLINATION_FIELD: V3 = V3::new(0.26, 0.0, 0.37);
 
-/// Bir adımın kestirim hataları.
+/// Estimation errors of one step.
 #[derive(Clone, Copy, Debug, Default)]
-struct Hata {
-    /// Toplam yönelim hatası, rad.
-    yonelim: f32,
-    /// Eğim (roll/pitch) hatası, rad.
-    egim: f32,
-    /// Yaw hatası, rad.
+struct Errors {
+    /// Total attitude error, rad.
+    attitude: f32,
+    /// Tilt (roll/pitch) error, rad.
+    tilt: f32,
+    /// Yaw error, rad.
     yaw: f32,
-    /// Hız hatası (sonsuz norm), m/s.
-    hiz: f32,
-    /// Konum hatası (sonsuz norm), m; GNSS orijini kurulmadan önce `None`.
-    konum: Option<f32>,
+    /// Velocity error (infinity norm), m/s.
+    velocity: f32,
+    /// Position error (infinity norm), m; `None` before the GNSS origin is set.
+    position: Option<f32>,
 }
 
 fn quat(q: sim_physics::Quat) -> Quat {
     Quat::new(q.w, q.x, q.y, q.z)
 }
 
-/// Kestirimi gerçek durumla karşılaştırır. Kestirimcinin yerel NED
-/// orijini (ilk GNSS çözümünde sabitlenir) sim orijininden farklıdır; gerçek
-/// konum kestirimci çerçevesine taşınarak karşılaştırılır.
-#[allow(clippy::cast_precision_loss, reason = "orijin farkları küçük")]
-fn hata(rec: &StepRecord, origin: &GeoOrigin) -> Hata {
+/// Compares the estimate with the true state. The estimator's local NED
+/// origin (fixed at the first GNSS solution) differs from the sim origin; the true
+/// position is compared after being moved into the estimator's frame.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "the origin differences are small"
+)]
+fn errors_vs_truth(rec: &StepRecord, origin: &GeoOrigin) -> Errors {
     let s = &rec.outputs.state;
     let gq = quat(rec.truth.att);
     let ge = gq.to_euler();
     let ke = s.att.to_euler();
-    let egim = Quat::from_euler(ge.x, ge.y, 0.0).angle_to(Quat::from_euler(ke.x, ke.y, 0.0));
-    let konum = (s.origin_lat_1e7 != 0).then(|| {
+    let tilt = Quat::from_euler(ge.x, ge.y, 0.0).angle_to(Quat::from_euler(ke.x, ke.y, 0.0));
+    let position = (s.origin_lat_1e7 != 0).then(|| {
         let m_per_lat = 6_378_137.0 * core::f32::consts::PI / 180.0 * 1e-7;
         let lat0 = origin.lat_1e7 as f32 * 1e-7 * core::f32::consts::PI / 180.0;
         let d = Vec3::new(
@@ -64,40 +67,40 @@ fn hata(rec: &StepRecord, origin: &GeoOrigin) -> Hata {
         (Vec3::new(p.x, p.y, p.z) - d - s.pos_ned_m).max_abs()
     });
     let v = rec.truth.vel_ned_mps;
-    Hata {
-        yonelim: s.att.angle_to(gq),
-        egim,
+    Errors {
+        attitude: s.att.angle_to(gq),
+        tilt,
         yaw: core_math::ext::wrap_pi(ke.z - ge.z).abs(),
-        hiz: (Vec3::new(v.x, v.y, v.z) - s.vel_ned_mps).max_abs(),
-        konum,
+        velocity: (Vec3::new(v.x, v.y, v.z) - s.vel_ned_mps).max_abs(),
+        position,
     }
 }
 
-/// Belirli bir zaman aralığındaki en kötü hatalar.
+/// The worst errors over a time interval.
 #[derive(Clone, Copy, Debug, Default)]
-struct EnKotu {
-    h: Hata,
-    gecersiz_bayrak: u32,
+struct Worst {
+    h: Errors,
+    invalid_flags: u32,
 }
 
-impl EnKotu {
-    fn ekle(&mut self, e: Hata, rec: &StepRecord) {
-        self.h.yonelim = self.h.yonelim.max(e.yonelim);
-        self.h.egim = self.h.egim.max(e.egim);
+impl Worst {
+    fn add(&mut self, e: Errors, rec: &StepRecord) {
+        self.h.attitude = self.h.attitude.max(e.attitude);
+        self.h.tilt = self.h.tilt.max(e.tilt);
         self.h.yaw = self.h.yaw.max(e.yaw);
-        self.h.hiz = self.h.hiz.max(e.hiz);
-        self.h.konum = Some(
+        self.h.velocity = self.h.velocity.max(e.velocity);
+        self.h.position = Some(
             self.h
-                .konum
+                .position
                 .unwrap_or(0.0)
-                .max(e.konum.unwrap_or(f32::INFINITY)),
+                .max(e.position.unwrap_or(f32::INFINITY)),
         );
         let f = rec.outputs.state.flags;
-        self.gecersiz_bayrak += u32::from(!(f.supports_position_control() && f.heading_valid));
+        self.invalid_flags += u32::from(!(f.supports_position_control() && f.heading_valid));
     }
 }
 
-fn iraksama_say(rec: &StepRecord) -> u32 {
+fn divergence_count(rec: &StepRecord) -> u32 {
     u32::from(
         rec.outputs
             .events
@@ -112,11 +115,11 @@ fn sim(alt: f32, seed: u64) -> Sim {
         seed,
         ..SimConfig::default()
     });
-    s.sensors_mut().mag.cfg.earth_field_ned_gauss = SAPMASIZ_ALAN;
+    s.sensors_mut().mag.cfg.earth_field_ned_gauss = NO_DECLINATION_FIELD;
     s
 }
 
-/// Motorları hover hızında başlatır ve orada sabitler.
+/// Starts the motors at hover speed and holds them there.
 fn hover(s: &mut Sim) {
     let h = s.vehicle().hover_command(&Environment::default());
     s.vehicle_mut().set_motor_speeds(&[h; 4]);
@@ -126,48 +129,48 @@ fn hover(s: &mut Sim) {
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "test süreleri"
+    reason = "test durations"
 )]
-fn adim(s: f32) -> u64 {
+fn steps(s: f32) -> u64 {
     (s * 1000.0) as u64
 }
 
 #[test]
-fn yerde_duragan_yonelim_hiz_konum_dogru_bias_yakinsar() {
+fn stationary_on_the_ground_attitude_velocity_position_correct_and_bias_converges() {
     let mut s = sim(0.0, 11);
-    let mut ek = EnKotu::default();
-    let mut iraksama = 0;
-    let mut son = None;
-    for k in 0..adim(60.0) {
+    let mut worst = Worst::default();
+    let mut divergences = 0;
+    let mut last = None;
+    for k in 0..steps(60.0) {
         let rec = s.step();
-        iraksama += iraksama_say(&rec);
-        // İlk 10 s yakınsama payı.
-        if k >= adim(10.0) {
-            ek.ekle(hata(&rec, &s.cfg.origin), &rec);
+        divergences += divergence_count(&rec);
+        // The first 10 s are a convergence allowance.
+        if k >= steps(10.0) {
+            worst.add(errors_vs_truth(&rec, &s.cfg.origin), &rec);
         }
-        son = Some(rec);
+        last = Some(rec);
     }
-    let son = son.expect("koşu boş değil");
-    assert_eq!(iraksama, 0);
+    let last = last.expect("the run is not empty");
+    assert_eq!(divergences, 0);
     assert_eq!(
-        ek.gecersiz_bayrak, 0,
-        "yakınsamadan sonra bayraklar geçerli kalmalı"
+        worst.invalid_flags, 0,
+        "flags must stay valid after convergence"
     );
-    let h = ek.h;
-    assert!(h.egim < 1.0f32.to_radians(), "{h:?}");
+    let h = worst.h;
+    assert!(h.tilt < 1.0f32.to_radians(), "{h:?}");
     assert!(h.yaw < 2.0f32.to_radians(), "{h:?}");
-    assert!(h.hiz < 0.15, "{h:?}");
-    assert!(h.konum.is_some_and(|p| p < 1.0), "{h:?}");
+    assert!(h.velocity < 0.15, "{h:?}");
+    assert!(h.position.is_some_and(|p| p < 1.0), "{h:?}");
 
     let bg = s.sensors_mut().imu.true_gyro_bias();
     let ba = s.sensors_mut().imu.true_accel_bias();
-    let st = son.outputs.state;
+    let st = last.outputs.state;
     let eg = st.gyro_bias_rps - Vec3::new(bg.x, bg.y, bg.z);
     assert!(
         eg.max_abs() < 1.5e-3,
-        "gyro bias hatası {eg:?} (gerçek {bg:?})"
+        "gyro bias error {eg:?} (true {bg:?})"
     );
-    // Durağanken yalnızca düşey ivme bias'ı gözlemlenebilir.
+    // While stationary only the vertical accelerometer bias is observable.
     assert!(
         (st.accel_bias_mps2.z - ba.z).abs() < 0.03,
         "{:?} vs {ba:?}",
@@ -176,98 +179,101 @@ fn yerde_duragan_yonelim_hiz_konum_dogru_bias_yakinsar() {
 }
 
 #[test]
-fn sabit_motorla_hover_yonelim_hiz_konum_dogru() {
+fn hover_with_fixed_motors_attitude_velocity_position_correct() {
     let mut s = sim(20.0, 5);
     hover(&mut s);
-    let mut ek = EnKotu::default();
-    let mut iraksama = 0;
-    for k in 0..adim(30.0) {
+    let mut worst = Worst::default();
+    let mut divergences = 0;
+    for k in 0..steps(30.0) {
         let rec = s.step();
-        iraksama += iraksama_say(&rec);
-        if k >= adim(10.0) {
-            ek.ekle(hata(&rec, &s.cfg.origin), &rec);
+        divergences += divergence_count(&rec);
+        if k >= steps(10.0) {
+            worst.add(errors_vs_truth(&rec, &s.cfg.origin), &rec);
         }
     }
-    // Hover açık çevrimdir: araç havada kalmış olmalı ki senaryo anlamlı olsun.
+    // Hover is open loop: the vehicle must have stayed in the air for the scenario to be meaningful.
     assert!(s.truth().altitude_m() > 15.0, "{}", s.truth().altitude_m());
-    assert_eq!(iraksama, 0);
-    assert_eq!(ek.gecersiz_bayrak, 0);
-    let h = ek.h;
-    assert!(h.egim < 1.0f32.to_radians(), "{h:?}");
+    assert_eq!(divergences, 0);
+    assert_eq!(worst.invalid_flags, 0);
+    let h = worst.h;
+    assert!(h.tilt < 1.0f32.to_radians(), "{h:?}");
     assert!(h.yaw < 2.0f32.to_radians(), "{h:?}");
-    assert!(h.hiz < 0.2, "{h:?}");
-    assert!(h.konum.is_some_and(|p| p < 1.2), "{h:?}");
+    assert!(h.velocity < 0.2, "{h:?}");
+    assert!(h.position.is_some_and(|p| p < 1.2), "{h:?}");
 }
 
 #[test]
-fn hoverdan_serbest_dususte_kestirim_izler() {
+fn estimate_tracks_free_fall_from_hover() {
     let mut s = sim(60.0, 9);
     hover(&mut s);
-    let kes = adim(10.0);
-    let mut ek = EnKotu::default();
-    let mut dusus_adimi = 0;
-    let mut iraksama = 0;
-    for k in 0..adim(20.0) {
-        if k == kes {
+    let cut_step = steps(10.0);
+    let mut worst = Worst::default();
+    let mut fall_steps = 0;
+    let mut divergences = 0;
+    for k in 0..steps(20.0) {
+        if k == cut_step {
             s.set_motor_override(Some([0.0; 8]));
         }
         let rec = s.step();
-        iraksama += iraksama_say(&rec);
+        divergences += divergence_count(&rec);
         if rec.truth.on_ground || rec.impact_speed_mps.is_some() {
             break;
         }
-        // Motorlar yavaşlarken (yarım saniye) geçiş; sonra düşüş.
-        if k >= kes + 500 {
-            ek.ekle(hata(&rec, &s.cfg.origin), &rec);
-            dusus_adimi += 1;
+        // Transition while the motors slow down (half a second); then the fall.
+        if k >= cut_step + 500 {
+            worst.add(errors_vs_truth(&rec, &s.cfg.origin), &rec);
+            fall_steps += 1;
         }
     }
-    assert!(dusus_adimi > 2000, "düşüş en az 2 s sürmeli: {dusus_adimi}");
-    assert_eq!(iraksama, 0);
-    let h = ek.h;
-    assert!(h.yonelim < 1.5f32.to_radians(), "{h:?}");
-    assert!(h.hiz < 0.5, "{h:?}");
-    assert!(h.konum.is_some_and(|p| p < 2.0), "{h:?}");
+    assert!(
+        fall_steps > 2000,
+        "the fall must last at least 2 s: {fall_steps}"
+    );
+    assert_eq!(divergences, 0);
+    let h = worst.h;
+    assert!(h.attitude < 1.5f32.to_radians(), "{h:?}");
+    assert!(h.velocity < 0.5, "{h:?}");
+    assert!(h.position.is_some_and(|p| p < 2.0), "{h:?}");
 }
 
 #[test]
-fn ayni_tohum_ayni_kestirim() {
-    let kos = |seed| {
+fn same_seed_same_estimate() {
+    let run_seed = |seed| {
         let mut s = sim(20.0, seed);
         hover(&mut s);
         let mut v = Vec::new();
-        for _ in 0..adim(5.0) {
+        for _ in 0..steps(5.0) {
             v.push(s.step().outputs.state);
         }
         v
     };
-    let a = kos(4);
+    let a = run_seed(4);
     assert!(a.last().is_some_and(|s| s.flags.initialized));
-    assert_eq!(a, kos(4));
-    assert_ne!(a, kos(5));
+    assert_eq!(a, run_seed(4));
+    assert_ne!(a, run_seed(5));
 }
 
 #[test]
-fn sapma_parametresi_yoksa_yaw_sapma_kadar_kayar() {
-    // Sim'in varsayılan alanı (0.26, 0.02, 0.37): ~4.4° doğu sapması.
-    // Çekirdek sapmayı henüz bilmiyor; yaw hatası bu açıya oturmalı, ama
-    // filtre ıraksamamalı ve eğim etkilenmemeli.
+fn without_a_declination_parameter_yaw_drifts_by_the_declination() {
+    // The sim's default field (0.26, 0.02, 0.37): ~4.4° east declination.
+    // The core does not know the declination yet; the yaw error should settle at this angle, but
+    // the filter must not diverge and the tilt must be unaffected.
     let mut s = Sim::new(SimConfig {
         seed: 3,
         ..SimConfig::default()
     });
-    let sapma = 0.02f32.atan2(0.26);
-    let mut son = Hata::default();
-    let mut iraksama = 0;
-    for _ in 0..adim(20.0) {
+    let declination = 0.02f32.atan2(0.26);
+    let mut last = Errors::default();
+    let mut divergences = 0;
+    for _ in 0..steps(20.0) {
         let rec = s.step();
-        iraksama += iraksama_say(&rec);
-        son = hata(&rec, &s.cfg.origin);
+        divergences += divergence_count(&rec);
+        last = errors_vs_truth(&rec, &s.cfg.origin);
     }
-    assert_eq!(iraksama, 0);
+    assert_eq!(divergences, 0);
     assert!(
-        (son.yaw - sapma).abs() < 1.5f32.to_radians(),
-        "{son:?}, sapma {sapma}"
+        (last.yaw - declination).abs() < 1.5f32.to_radians(),
+        "{last:?}, declination {declination}"
     );
-    assert!(son.egim < 0.5f32.to_radians(), "{son:?}");
+    assert!(last.tilt < 0.5f32.to_radians(), "{last:?}");
 }

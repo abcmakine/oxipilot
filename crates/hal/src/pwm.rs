@@ -1,41 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Motor ve servo çıkışları (PWM, OneShot125, DShot).
+//! Motor and servo outputs (PWM, OneShot125, DShot).
 //!
-//! # Ham değer birimleri
+//! # Raw value units
 //!
-//! [`PwmOut::write_raw`] protokolün kendi birimini alır:
+//! [`PwmOut::write_raw`] takes the protocol's own unit:
 //!
-//! | Protokol | Aralık | Birim | Durdurma değeri |
+//! | Protocol | Range | Unit | Stop value |
 //! |---|---|---|---|
-//! | `Pwm` | 1000..=2000 | µs darbe genişliği | 1000 |
+//! | `Pwm` | 1000..=2000 | µs pulse width | 1000 |
 //! | `OneShot125` | 1000..=2000 | 1/8 µs (125..=250 µs) | 1000 |
-//! | `DShot*` | 48..=2047 | gaz adımı | 0 |
+//! | `DShot*` | 48..=2047 | throttle step | 0 |
 //!
-//! Normalize `[0, 1]` komuttan ham değere çevirme protokolden bağımsız bir
-//! hesaptır ve burada [`OutputProtocol::normalized_to_raw`] olarak tek yerde
-//! yapılır; darbe/bit dizisi üretimi (timer + DMA) ise MCU'ya özgüdür ve
-//! trait implementasyonunun işidir.
+//! Converting a normalized `[0, 1]` command to a raw value is a calculation
+//! that does not depend on the protocol, and it is done in one place here as
+//! [`OutputProtocol::normalized_to_raw`]; producing the pulse/bit sequence
+//! (timer + DMA) is MCU-specific and is the job of the trait implementation.
 //!
-//! # DShot komut aralığı
+//! # DShot command range
 //!
-//! DShot'ta 1..=47 değerleri gaz değil **ESC komutudur** (bip, 3B mod, dönüş
-//! yönü, ayar kaydetme). Bu değerlerin gaz yolundan gönderilmesi uçuşta motor
-//! yönünü değiştirebilir. Bu yüzden `write_raw` bu aralığı reddetmek
-//! zorundadır ([`validate_raw`]); ESC komutları ayrı, yerde ve kilitli durumda
-//! kullanılan bir yoldan gönderilecektir (Faz 1).
+//! In DShot the values 1..=47 are not throttle but **ESC commands** (beep, 3D
+//! mode, spin direction, save settings). Sending these values through the
+//! throttle path could change the motor direction in flight. So `write_raw`
+//! must reject this range ([`validate_raw`]); ESC commands will be sent
+//! through a separate path that is used on the ground and while disarmed
+//! (Phase 1).
 
 use crate::error::{Error, ErrorKind};
 
-/// Çıkış protokolü.
+/// Output protocol.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OutputProtocol {
-    /// Standart PWM, verilen yenileme frekansında (servo 50 Hz, ESC 400 Hz'e
-    /// kadar).
+    /// Standard PWM at the given refresh frequency (servo 50 Hz, ESC up to
+    /// 400 Hz).
     Pwm {
-        /// Yenileme frekansı, Hz.
+        /// Refresh frequency, Hz.
         freq_hz: u16,
     },
-    /// OneShot125 (125..250 µs darbe).
+    /// OneShot125 (125..250 µs pulse).
     OneShot125,
     /// DShot150.
     DShot150,
@@ -46,13 +47,13 @@ pub enum OutputProtocol {
 }
 
 impl OutputProtocol {
-    /// Dijital (DShot) protokol mü.
+    /// Whether the protocol is digital (DShot).
     #[must_use]
     pub const fn is_digital(self) -> bool {
         matches!(self, Self::DShot150 | Self::DShot300 | Self::DShot600)
     }
 
-    /// Gaz aralığı (dahil), ham birimde.
+    /// Throttle range (inclusive), in raw units.
     #[must_use]
     pub const fn throttle_range(self) -> (u16, u16) {
         if self.is_digital() {
@@ -62,22 +63,23 @@ impl OutputProtocol {
         }
     }
 
-    /// Motorun durması için gönderilecek değer.
+    /// The value to send to stop the motor.
     #[must_use]
     pub const fn stop_value(self) -> u16 {
         if self.is_digital() { 0 } else { 1000 }
     }
 
-    /// Normalize komutu (`[0, 1]`) ham gaz değerine çevirir.
+    /// Converts a normalized command (`[0, 1]`) to a raw throttle value.
     ///
-    /// Aralık dışı değer kırpılır, `NaN` en düşük gaza çekilir. Sonuç daima
-    /// [`throttle_range`](Self::throttle_range) içindedir: bu fonksiyon DShot
-    /// komut aralığına (1..=47) veya durdurma değerine asla düşmez; motoru
-    /// durdurmak [`PwmOut::stop`] ile yapılır.
+    /// An out-of-range value is clamped, and `NaN` is pulled to the lowest
+    /// throttle. The result is always inside
+    /// [`throttle_range`](Self::throttle_range): this function never lands in
+    /// the DShot command range (1..=47) or on the stop value; stopping the
+    /// motor is done with [`PwmOut::stop`].
     #[must_use]
     #[allow(
         clippy::cast_possible_truncation,
-        reason = "değer kırpılmış aralıkta; float-tamsayı as dönüşümü doyurucudur"
+        reason = "the value is in the clamped range; a float-to-integer `as` conversion saturates"
     )]
     pub fn normalized_to_raw(self, v: f32) -> u16 {
         let (lo, hi) = self.throttle_range();
@@ -87,48 +89,50 @@ impl OutputProtocol {
     }
 }
 
-/// Motor/servo çıkış grubu.
+/// A motor/servo output group.
 ///
-/// # Sözleşme
+/// # Contract
 ///
-/// - `write_raw` gruptaki tüm kanalları **aynı timer güncelleme olayında**
-///   değiştirir. Kanalların farklı döngülerde güncellenmesi, bir kontrol
-///   adımında motorların yarısının eski yarısının yeni komutla dönmesi
-///   demektir ve INDI'nin varsaydığı eş zamanlı aktüasyonu bozar.
-/// - Kontrol döngüsünden (kesme bağlamı) çağrılır; bloklamaz.
-/// - Değerler [`validate_raw`] ile doğrulanmalıdır; geçersiz bir değer
-///   içeren yazma **hiçbir kanalı değiştirmeden** reddedilir (kısmi yazma yok).
+/// - `write_raw` changes all channels in the group **in the same timer update
+///   event**. Updating channels in different cycles means that in one control
+///   step half the motors spin with the old command and half with the new one,
+///   and this breaks the simultaneous actuation INDI assumes.
+/// - It is called from the control loop (interrupt context); it does not block.
+/// - Values must be validated with [`validate_raw`]; a write that contains an
+///   invalid value is rejected **without changing any channel** (no partial
+///   write).
 pub trait PwmOut {
-    /// Hata tipi.
+    /// Error type.
     type Error: Error;
 
-    /// Protokolü ve (PWM için) frekansı ayarlar. Yalnızca motorlar
-    /// durdurulmuşken çağrılabilir; aksi hâlde `InvalidState`.
+    /// Sets the protocol and (for PWM) the frequency. It can only be called
+    /// while the motors are stopped; otherwise `InvalidState`.
     fn configure(&mut self, protocol: OutputProtocol) -> Result<(), Self::Error>;
 
-    /// Geçerli protokol.
+    /// The current protocol.
     fn protocol(&self) -> OutputProtocol;
 
-    /// Bu gruptaki kanal sayısı.
+    /// Number of channels in this group.
     fn channel_count(&self) -> u8;
 
-    /// Ham değerleri yazar. `values[i]` kanal `i`'ye gider; `values`
-    /// kanal sayısından kısaysa kalan kanallar değişmez.
+    /// Writes raw values. `values[i]` goes to channel `i`; if `values` is
+    /// shorter than the channel count, the remaining channels are unchanged.
     fn write_raw(&mut self, values: &[u16]) -> Result<(), Self::Error>;
 
-    /// Tüm kanallara durdurma değerini yazar. Hata dönse bile implementasyon
-    /// en azından çıkışları durdurma değerine çekmeyi denemiş olmalıdır.
+    /// Writes the stop value to all channels. Even if an error is returned,
+    /// the implementation must at least have tried to pull the outputs to the
+    /// stop value.
     fn stop(&mut self) -> Result<(), Self::Error>;
 }
 
-/// `write_raw` girdisini doğrular. Implementasyonların paylaştığı tek kontrol
-/// noktasıdır; uygunluk testi de bunu kullanır.
+/// Validates the `write_raw` input. It is the single check point shared by
+/// the implementations; the conformance test uses it too.
 ///
 /// # Errors
 ///
-/// - Kanal sayısından fazla değer: [`ErrorKind::OutOfBounds`].
-/// - DShot'ta 1..=47 (ESC komut aralığı) veya 2047 üstü: `OutOfBounds`.
-/// - PWM/OneShot'ta 1000..=2000 dışı: `OutOfBounds`.
+/// - More values than channels: [`ErrorKind::OutOfBounds`].
+/// - In DShot, 1..=47 (the ESC command range) or above 2047: `OutOfBounds`.
+/// - In PWM/OneShot, outside 1000..=2000: `OutOfBounds`.
 pub fn validate_raw(
     protocol: OutputProtocol,
     channel_count: u8,
@@ -154,7 +158,7 @@ mod tests {
     const PWM: OutputProtocol = OutputProtocol::Pwm { freq_hz: 400 };
 
     #[test]
-    fn normalize_uc_degerler() {
+    fn normalize_extreme_values() {
         assert_eq!(DSHOT.normalized_to_raw(0.0), 48);
         assert_eq!(DSHOT.normalized_to_raw(1.0), 2047);
         assert_eq!(PWM.normalized_to_raw(0.0), 1000);
@@ -164,18 +168,18 @@ mod tests {
     }
 
     #[test]
-    fn normalize_asla_dshot_komut_araligina_dusmez() {
+    fn normalize_never_lands_in_the_dshot_command_range() {
         for v in [-10.0, -0.01, 0.0, 1e-9, f32::NAN, f32::NEG_INFINITY] {
             let raw = DSHOT.normalized_to_raw(v);
-            assert!(raw >= 48, "v={v} -> {raw}: ESC komut aralığına düştü");
+            assert!(raw >= 48, "v={v} -> {raw}: landed in the ESC command range");
         }
         assert_eq!(DSHOT.normalized_to_raw(f32::INFINITY), 2047);
         assert_eq!(DSHOT.normalized_to_raw(7.0), 2047);
     }
 
     #[test]
-    fn dshot_komut_degerleri_gaz_yolundan_reddedilir() {
-        // 7 ve 8: dönüş yönü komutları. Gaz yolundan gitmeleri kabul edilemez.
+    fn dshot_command_values_are_rejected_on_the_throttle_path() {
+        // 7 and 8: spin direction commands. They must not be accepted on the throttle path.
         for cmd in [1u16, 7, 8, 12, 47] {
             assert_eq!(
                 validate_raw(DSHOT, 4, &[48, cmd, 48, 48]),
@@ -187,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn pwm_araligi_disi_reddedilir() {
+    fn pwm_outside_the_range_is_rejected() {
         assert_eq!(
             validate_raw(PWM, 2, &[999, 1500]),
             Err(ErrorKind::OutOfBounds)
@@ -197,7 +201,7 @@ mod tests {
     }
 
     #[test]
-    fn kanal_sayisindan_fazla_deger_reddedilir() {
+    fn more_values_than_channels_is_rejected() {
         assert_eq!(
             validate_raw(DSHOT, 4, &[48; 5]),
             Err(ErrorKind::OutOfBounds)
@@ -206,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn durdurma_degerleri() {
+    fn stop_values() {
         assert_eq!(DSHOT.stop_value(), 0);
         assert_eq!(PWM.stop_value(), 1000);
         assert!(DSHOT.is_digital());

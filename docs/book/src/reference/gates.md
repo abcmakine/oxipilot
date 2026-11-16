@@ -9,12 +9,16 @@ are migrated gradually.
 | `bicim` | `cargo fmt --all --check` |
 | `lint` | `cargo clippy --workspace --all-targets -D warnings` |
 | `test` | `cargo test --workspace` |
-| `nostd` | Core, bus, HAL, drivers and physics build for `thumbv7em-none-eabihf` |
-| `bagimlilik` | Dependency direction: no HAL/platform/Embassy under `core-*`; no Apache crate depending on GPL (ADR-0003, ADR-0004) |
-| `lisans` | Third-party dependencies have permissive licenses (`docs/lisanslama.md` §3) |
-| `yasakli` | No `f64`, no global mutable state, no clock reads, no allocation in the core |
-| `boyut` | F405 firmware fits the budget: 1 MB flash, 128 KB RAM |
-| `senaryo` | TOML regression scenarios in `scenarios/` |
-| `boardlint` | Every board file against the MCU table and driver manifest |
-| `jsbsim` | Flight in JSBSim, and its replay identical with zero tolerance |
-| `docs` | Parameter reference up to date with the code; the guide builds |
+| `nostd` | Every `core-*` crate plus `oxi-bus`, `oxi-hal`, `oxi-drivers`, `oxi-board`, `oxi-mavlink`, `oxi-simlink`, `sim-physics`, `sim-sensors`, `sim-vehicles` build (`cargo check`) for `thumbv7em-none-eabihf` |
+| `bagimlilik` | Dependency direction in the workspace: no `oxi-hal`, `platform-*` or `embassy*` under any `core-*` crate; `core-compliance` depends on no core crate but `core-types`; no Apache crate depends on a GPL crate (ADR-0003, ADR-0004) |
+| `lisans` | Third-party dependencies of the workspace and of `crates/firmware` have a license, and none is GPL, MPL, SSPL, BUSL, EUPL or CDDL (`docs/lisanslama.md` §3) |
+| `yasakli` | A text search of `crates/core-*/src` (comment lines skipped) for `f64`, `static mut`, `lazy_static`, `Instant::`, `now()`, `millis()`, `extern crate alloc`, `alloc::` |
+| `boyut` | `crates/firmware` builds in release and fits the budget measured with `llvm-size`: flash (vector table, text, rodata, data) at most `FLASH_BUTCE_B` (1 MB), static RAM (data, bss, uninit) at most `RAM_BUTCE_B` (128 KB); both can be set from the environment |
+| `senaryo` | `sim-runner --scenario scenarios`: every TOML scenario passes (exit 1 a check failed, 2 an invalid file) |
+| `boardlint` | Every `boards/*.toml` against its MCU table and the driver manifest; images are written to `target/boards` |
+| `jsbsim` | Sets up `target/simvenv` with JSBSim (`JSBSIM_VERSION`, default 1.3.3), flies the hover profile through `sim-runner --external --expect-hover` and replays its log with `--tol 0` |
+| `docs` | `paramgen --check` against `docs/book/src/reference/parameters.md`, and `mdbook build docs/book` (mdBook 0.4.40 must be installed) |
+
+What each gate catches when you extend the system is listed at the end
+of every [how-to guide](../guides/index.md). Translations of the gate
+names: [Glossary](glossary.md#ci-gates-toolscikapilarsh).

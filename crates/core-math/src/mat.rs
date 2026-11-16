@@ -1,27 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Sabit boyutlu, yığında yaşayan matris.
+//! Fixed-size matrix that lives on the stack.
 //!
-//! Dış bir lineer cebir kütüphanesi (`nalgebra`) yerine küçük bir const
-//! generic tip kullanılır: kestirimcinin ihtiyacı çarpım, devrik, blok
-//! okuma/yazma, simetrikleştirme ve Cholesky'den ibarettir. Bağımlılık
-//! eklememek hem lisans/boyut yüzeyini küçük tutar hem de F405'te ne
-//! derlendiğini görünür kılar.
+//! A small const-generic type is used instead of an external linear algebra
+//! library (`nalgebra`): the estimator needs only product, transpose, block
+//! read/write, symmetrization and Cholesky. Not adding a dependency both
+//! keeps the licence/size surface small and keeps visible what
+//! is compiled into the F405.
 //!
-//! Satır öncelikli `[[f32; C]; R]`. Dışa açık indeksleme [`Mat::get`] ile
-//! yapılır ve sınır dışında `None` döner; blok işlemleri sınır dışı bloğu
-//! reddeder (`None`/`false`), panik etmez.
+//! Row-major `[[f32; C]; R]`. Public indexing goes through [`Mat::get`]
+//! and returns `None` out of bounds; block operations reject an out-of-bounds block
+//! (`None`/`false`) and do not panic.
 
 use core::ops::{Add, Mul, Neg, Sub};
 use core_types::Vec3;
 
-/// `R` satır, `C` sütunlu matris.
+/// Matrix with `R` rows and `C` columns.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Mat<const R: usize, const C: usize> {
-    /// Satır öncelikli elemanlar.
+    /// Row-major elements.
     pub m: [[f32; C]; R],
 }
 
-/// 3×3 matris (dönme matrisleri, çarpık simetrik matrisler).
+/// 3×3 matrix (rotation matrices, skew-symmetric matrices).
 pub type Mat3 = Mat<3, 3>;
 
 impl<const R: usize, const C: usize> Default for Mat<R, C> {
@@ -31,23 +31,23 @@ impl<const R: usize, const C: usize> Default for Mat<R, C> {
 }
 
 impl<const R: usize, const C: usize> Mat<R, C> {
-    /// Sıfır matris.
+    /// Zero matrix.
     pub const ZERO: Self = Self { m: [[0.0; C]; R] };
 
-    /// Satırlardan kurar.
+    /// Builds from rows.
     #[must_use]
     pub const fn from_rows(m: [[f32; C]; R]) -> Self {
         Self { m }
     }
 
-    /// `(i, j)` elemanı; sınır dışında `None`.
+    /// Element `(i, j)`; `None` out of bounds.
     #[must_use]
     pub fn get(&self, i: usize, j: usize) -> Option<f32> {
         self.m.get(i)?.get(j).copied()
     }
 
-    /// `(i, j)` elemanını yazar; sınır dışında `false` döner ve hiçbir şey
-    /// yazmaz.
+    /// Writes element `(i, j)`; out of bounds it returns `false` and writes
+    /// nothing.
     pub fn set(&mut self, i: usize, j: usize, v: f32) -> bool {
         match self.m.get_mut(i).and_then(|r| r.get_mut(j)) {
             Some(x) => {
@@ -58,7 +58,7 @@ impl<const R: usize, const C: usize> Mat<R, C> {
         }
     }
 
-    /// Devrik.
+    /// Transpose.
     #[must_use]
     pub fn transpose(&self) -> Mat<C, R> {
         let mut t = Mat::<C, R>::ZERO;
@@ -70,16 +70,16 @@ impl<const R: usize, const C: usize> Mat<R, C> {
         t
     }
 
-    /// Matris çarpımı `self · o`.
+    /// Matrix product `self · o`.
     #[must_use]
     pub fn mul_mat<const K: usize>(&self, o: &Mat<C, K>) -> Mat<R, K> {
         let mut out = Mat::<R, K>::ZERO;
         for (orow, srow) in out.m.iter_mut().zip(self.m.iter()) {
             for (&a, brow) in srow.iter().zip(o.m.iter()) {
                 if a == 0.0 {
-                    // Kestirimcinin Jacobian'ları seyrek; sıfır satırlar
-                    // atlanır. Sonuç değişmez (NaN yayılımı hariç, o da
-                    // sağlık kontrolünde ayrıca yakalanır).
+                    // The estimator's Jacobians are sparse; zero rows
+                    // are skipped. The result does not change (except NaN propagation, which is
+                    // also caught separately in the health check).
                     continue;
                 }
                 for (x, &b) in orow.iter_mut().zip(brow.iter()) {
@@ -90,7 +90,7 @@ impl<const R: usize, const C: usize> Mat<R, C> {
         out
     }
 
-    /// `self · oᵀ` (devriği ayrıca kurmadan).
+    /// `self · oᵀ` (without building the transpose separately).
     #[must_use]
     pub fn mul_transpose<const K: usize>(&self, o: &Mat<K, C>) -> Mat<R, K> {
         let mut out = Mat::<R, K>::ZERO;
@@ -102,7 +102,7 @@ impl<const R: usize, const C: usize> Mat<R, C> {
         out
     }
 
-    /// Matris-vektör çarpımı.
+    /// Matrix-vector product.
     #[must_use]
     pub fn mul_vec(&self, v: &[f32; C]) -> [f32; R] {
         let mut out = [0.0; R];
@@ -112,7 +112,7 @@ impl<const R: usize, const C: usize> Mat<R, C> {
         out
     }
 
-    /// Skalerle ölçekleme.
+    /// Scaling by a scalar.
     #[must_use]
     pub fn scale(&self, s: f32) -> Self {
         let mut out = *self;
@@ -122,19 +122,19 @@ impl<const R: usize, const C: usize> Mat<R, C> {
         out
     }
 
-    /// Tüm elemanlar sonlu mu.
+    /// Whether all elements are finite.
     #[must_use]
     pub fn is_finite(&self) -> bool {
         self.m.iter().flatten().all(|x| x.is_finite())
     }
 
-    /// En büyük mutlak eleman.
+    /// Largest absolute element.
     #[must_use]
     pub fn max_abs(&self) -> f32 {
         self.m.iter().flatten().fold(0.0, |a, &b| a.max(b.abs()))
     }
 
-    /// `(r0, c0)`'dan başlayan `BR×BC` blok; sınır dışındaysa `None`.
+    /// `BR×BC` block starting at `(r0, c0)`; `None` if out of bounds.
     #[must_use]
     pub fn block<const BR: usize, const BC: usize>(
         &self,
@@ -149,8 +149,8 @@ impl<const R: usize, const C: usize> Mat<R, C> {
         Some(b)
     }
 
-    /// `(r0, c0)`'a blok yazar; sınır dışındaysa `false` döner ve hiçbir şey
-    /// yazmaz.
+    /// Writes a block at `(r0, c0)`; returns `false` if out of bounds and writes
+    /// nothing.
     pub fn set_block<const BR: usize, const BC: usize>(
         &mut self,
         r0: usize,
@@ -170,7 +170,7 @@ impl<const R: usize, const C: usize> Mat<R, C> {
 }
 
 impl<const N: usize> Mat<N, N> {
-    /// Birim matris.
+    /// Identity matrix.
     pub const IDENTITY: Self = {
         let mut m = [[0.0; N]; N];
         let mut i = 0;
@@ -181,7 +181,7 @@ impl<const N: usize> Mat<N, N> {
         Self { m }
     };
 
-    /// Köşegen matris.
+    /// Diagonal matrix.
     #[must_use]
     pub fn from_diagonal(d: &[f32; N]) -> Self {
         let mut out = Self::ZERO;
@@ -191,7 +191,7 @@ impl<const N: usize> Mat<N, N> {
         out
     }
 
-    /// Köşegen.
+    /// Diagonal.
     #[must_use]
     pub fn diagonal(&self) -> [f32; N] {
         let mut d = [0.0; N];
@@ -201,14 +201,14 @@ impl<const N: usize> Mat<N, N> {
         d
     }
 
-    /// İz.
+    /// Trace.
     #[must_use]
     pub fn trace(&self) -> f32 {
         self.diagonal().iter().sum()
     }
 
-    /// `(A + Aᵀ)/2` ile simetrikleştirir. Kovaryans güncellemelerinden sonra
-    /// yuvarlama asimetrisinin birikmesini engeller.
+    /// Symmetrizes with `(A + Aᵀ)/2`. Prevents rounding asymmetry from
+    /// accumulating after covariance updates.
     pub fn symmetrize(&mut self) {
         for i in 0..N {
             for j in (i + 1)..N {
@@ -219,7 +219,7 @@ impl<const N: usize> Mat<N, N> {
         }
     }
 
-    /// En büyük simetri hatası `max |Aᵢⱼ - Aⱼᵢ|`.
+    /// Largest symmetry error `max |Aᵢⱼ - Aⱼᵢ|`.
     #[must_use]
     pub fn asymmetry(&self) -> f32 {
         let mut e: f32 = 0.0;
@@ -231,15 +231,15 @@ impl<const N: usize> Mat<N, N> {
         e
     }
 
-    /// `h · A · hᵀ` (satır vektörüyle karesel form). Bir ölçüm satırının
-    /// öngörülen varyansı.
+    /// `h · A · hᵀ` (quadratic form with a row vector). The predicted
+    /// variance of a measurement row.
     #[must_use]
     pub fn quadratic_form(&self, h: &[f32; N]) -> f32 {
         dot(h, &self.mul_vec(h))
     }
 
-    /// Cholesky ayrışımı `A = L·Lᵀ`. Matris simetrik pozitif tanımlı değilse
-    /// (veya sonlu değilse) `None` döner; kovaryans sağlık testi budur.
+    /// Cholesky decomposition `A = L·Lᵀ`. If the matrix is not symmetric positive definite
+    /// (or not finite) it returns `None`; this is the covariance health test.
     #[must_use]
     pub fn cholesky(&self) -> Option<Self> {
         let mut l = Self::ZERO;
@@ -264,25 +264,25 @@ impl<const N: usize> Mat<N, N> {
 }
 
 impl Mat3 {
-    /// Çarpık simetrik matris: `skew(a) · b = a × b`.
+    /// Skew-symmetric matrix: `skew(a) · b = a × b`.
     #[must_use]
     pub const fn skew(v: Vec3) -> Self {
         Self::from_rows([[0.0, -v.z, v.y], [v.z, 0.0, -v.x], [-v.y, v.x, 0.0]])
     }
 
-    /// Sütunlardan kurar.
+    /// Builds from columns.
     #[must_use]
     pub const fn from_cols(a: Vec3, b: Vec3, c: Vec3) -> Self {
         Self::from_rows([[a.x, b.x, c.x], [a.y, b.y, c.y], [a.z, b.z, c.z]])
     }
 
-    /// `Vec3` ile çarpım.
+    /// Product with `Vec3`.
     #[must_use]
     pub fn mul_v3(&self, v: Vec3) -> Vec3 {
         Vec3::from_array(self.mul_vec(&v.to_array()))
     }
 
-    /// Devrikle `Vec3` çarpımı (`Aᵀ·v`).
+    /// Product with the transpose and `Vec3` (`Aᵀ·v`).
     #[must_use]
     pub fn tmul_v3(&self, v: Vec3) -> Vec3 {
         self.transpose().mul_v3(v)
