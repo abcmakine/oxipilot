@@ -606,6 +606,16 @@ async fn main(_thread: Spawner) {
     let image = platform_embassy::board::load();
     let hse = image.ok().map(|b| b.hse_mhz).filter(|&m| m != NONE);
     let p = embassy_stm32::init(clocks(hse));
+    // Flash accelerator: embassy-stm32 sets only the wait states. At
+    // 168 MHz (5 wait states) code that runs from flash is slower without
+    // the prefetch and the instruction and data caches (RM0090 3.5.2):
+    // measured on the GEPRC F405, the worst control step fell from 804 to
+    // 558 us with them (docs/work-packages.md).
+    pac::FLASH.acr().modify(|w| {
+        w.set_prften(true);
+        w.set_icen(true);
+        w.set_dcen(true);
+    });
     check_firmware();
     bench::run();
 
@@ -849,7 +859,7 @@ async fn mavlink_link(
                 let second = tick / 25;
                 let bench = BENCH.load(Ordering::Relaxed);
                 let bench_warning = bench && second % 2 == 1;
-                let slot = (if bench { second / 2 } else { second }) % 14;
+                let slot = (if bench { second / 2 } else { second }) % 15;
                 let st = match slot {
                     _ if bench_warning => StatusText {
                         severity: severity::WARNING,
@@ -936,7 +946,7 @@ async fn mavlink_link(
                     }
                     0 => status(),
                     1 => timing(),
-                    4 => worst_text(),
+                    14 => worst_text(),
                     2 => baro_status(),
                     3 => StatusText {
                         severity: severity::INFO,

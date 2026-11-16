@@ -40,6 +40,14 @@ unchanged at ~790 us. Host: estimator update 4.9 -> 1.3 us.
   of a baro step was the forced prediction, not the scalar fusion.
 - After the revision (60 s on the board, IMU + 32 Hz baro): worst step
   with baro 837 -> 697 us, without baro 800 -> 584 us, 0 overruns.
+- 2026-11-16, with a battery, RC, VTX and armed: 7 overruns, worst step
+  1080 us. Measured on the board: one scalar fusion cost ~125 us, the
+  covariance prediction 226 us; a barometer sample and the 100 ms
+  pseudo-measurements (3 scalars on the ground, 4 in the air) can share a
+  step. The flash accelerator was off (embassy-stm32 sets only the wait
+  states); with it on a scalar costs ~90 us, the prediction 155 us and the
+  worst step on the desk fell from 804 to 558 us. Fusions sharing a step
+  are still open (work packages, roadmap B9).
 - Covariance diagonal within 5 % of the per-sample filter after a 10 s
   accelerating turn (test `covariance_every_fourth_sample_matches_every_sample`);
   all SITL flights unchanged.

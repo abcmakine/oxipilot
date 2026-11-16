@@ -126,6 +126,7 @@ owner's bench; what can be done in SITL comes first.
 | Gyro calibration (2026-11-16) | 147596 B + 14536 B | 29144 B bss | calibration command, event and notices (not flashed) |
 | Accel calibration (2026-11-16) | 150644 B + 15784 B | 29192 B bss | six-side calibration, 6 parameters (64) |
 | Audit 3 (2026-11-16) | 151964 B + 15896 B | 29224 B bss | operator Land, notice queue, ACK verdicts, audit fixes |
+| Step timing (2026-11-16) | 151516 B + 15936 B | 29248 B bss | slowest step taken apart (slot 14), flash accelerator on |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1393,12 +1394,32 @@ profile rotation shows loop timing, storage and estimator bench; the
 command ACK wait (20 ms) does not disturb the 25 Hz telemetry. F405: text
 151 964 B, rodata 15 896 B, bss 29 224 B.
 
-Also open: the worst-case step. F15i keeps fusions and the covariance
-prediction in separate steps (worst 697 us with baro), but the worst step
-is still about three times the typical one (~700 vs ~200 us, armed with
-RC and log ~845 us). Its cause is not measured yet; the F15b guess
-(numeric Jacobians in the 100 ms pseudo updates) no longer applies as
-such, since `numeric_rows` is test-only and the drag rows are analytic.
+Also open: the worst-case step (roadmap B9). First battery session
+(2026-11-16, RC on, VTX on, armed from the switch, bench profile): 7
+overruns, worst step 1080 us with a barometer sample and 951 us without;
+typical 280-510 us. Measured since, on the desk (USB, disarmed):
+
+- The step is taken apart in STATUSTEXT slot 14. The worst step (804 us)
+  spent 47 us reading the IMU, 646 us in `Autopilot::step`, 16 us in the
+  log feed and 64 us sending DShot.
+- Inside the estimator (throwaway build with the cycle counter, not
+  committed): covariance prediction 226 us, barometer fusion (one scalar)
+  114 us, pseudo-measurements on the ground (three scalars) 388 us, so
+  ~125 us per scalar fusion. A barometer sample and the pseudo-measurements
+  share a step several times a second; in the air the pseudo-measurements
+  are four scalars.
+- Cause 1, fixed: the flash accelerator was off (embassy-stm32 sets only
+  the wait states). With prefetch and both caches on: prediction 155 us,
+  baro 79 us, pseudo 265 us, worst step 804 -> 553 us, typical ~200 us.
+- Cause 2, open: fusions of different sources share a step. Proposed:
+  one source per step (the pseudo-measurements wait a step when a
+  barometer or GNSS sample came), as an extension of ADR-0012 point 3.
+  Not written yet; it changes the core's numerics.
+- Not measured yet with the fix: battery, RC, armed. B9 stays open until
+  that run shows a margin.
+
+The F15b guess (numeric Jacobians in the 100 ms pseudo updates) no longer
+applies, since `numeric_rows` is test-only and the drag rows are analytic.
 (The on-board flight log, F15n / ADR-0013, and the firmware CRC check at
 boot, F15h, both listed here before, are done.) Design
 watch: Betaflight moved from one binary + runtime config to per-board
