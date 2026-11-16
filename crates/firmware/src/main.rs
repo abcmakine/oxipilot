@@ -140,6 +140,12 @@ static LOOP_MAX_US: AtomicU32 = AtomicU32::new(0);
 /// Worst step with a barometer sample, and without, µs.
 static BARO_STEP_MAX_US: AtomicU32 = AtomicU32::new(0);
 static PLAIN_STEP_MAX_US: AtomicU32 = AtomicU32::new(0);
+/// The slowest step so far, taken apart: total us, seconds since boot,
+/// then the us spent reading the IMU, in `Autopilot::step`, feeding the
+/// log and sending the motor frames, and what the step carried
+/// ([`worst_text`]). One writer (the control interrupt); a reader may see
+/// two steps mixed, which a diagnostic line can live with.
+static WORST: [AtomicU32; 7] = [const { AtomicU32::new(0) }; 7];
 /// Periods missed because a step outlasted 1 ms.
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// After an overrun the next period is left empty so I/O still runs.
@@ -442,8 +448,12 @@ fn TIM6_DAC() {
     if SKIP_NEXT.swap(false, Ordering::Relaxed) {
         return;
     }
-    let start = cortex_m::peripheral::DWT::cycle_count();
+    let cycles = cortex_m::peripheral::DWT::cycle_count;
+    let start = cycles();
     let had_baro;
+    // Cycle counts at the section borders, and the step's load flags.
+    let mut at = [start; 4];
+    let mut flags: u32;
     let now_us = embassy_time::Instant::now().as_micros();
     // SAFETY: only this handler uses CTRL once the timer runs (IsrCell).
     let slot = unsafe { &mut *CTRL.0.get() };
@@ -466,6 +476,7 @@ fn TIM6_DAC() {
                 }
             }
         }
+        at[0] = cycles();
         let imu = sample.as_slice();
         let n = BARO.published();
         let baro = if n == c.baro_seen {
@@ -512,14 +523,21 @@ fn TIM6_DAC() {
             commands: &cmds[..nc],
             ..Inputs::empty()
         };
+        let before = cycles();
         let o = c.ap.step(t, &inputs);
-        let c0 = cortex_m::peripheral::DWT::cycle_count();
+        let c0 = cycles();
+        at[1] = c0.wrapping_sub(before);
         c.log.step(t, &inputs, &o);
-        log::FEED_MAX_US.fetch_max(
-            cortex_m::peripheral::DWT::cycle_count().wrapping_sub(c0) / 168,
-            Ordering::Relaxed,
-        );
+        at[2] = cycles().wrapping_sub(c0);
+        log::FEED_MAX_US.fetch_max(at[2] / 168, Ordering::Relaxed);
+        flags = u32::from(had_baro)
+            | u32::from(inputs.rc.is_some()) << 1
+            | u32::from(nc > 0) << 2
+            | u32::from(k > 0) << 3
+            | u32::from(o.is_armed()) << 4
+            | u32::from(!o.events.is_empty()) << 5;
         notices::scan(&o);
+        let before = cycles();
         if let Some(m) = c.motors.as_mut() {
             let thr =
                 usize::try_from(c.ap.params().i32(core_autopilot::params::RC_MAP_FIRST + 2) - 1)
@@ -531,17 +549,33 @@ fn TIM6_DAC() {
             let now_ms = (now_us / 1000) as u32;
             m.update(&o, now_ms, rc::channel_up(thr), c.ap.params());
         }
+        at[3] = cycles().wrapping_sub(before);
         OUTPUTS.publish(o);
         c.since_table = c.since_table.saturating_add(1);
         if k > 0 || c.since_table >= 250 {
+            flags |= 1 << 6;
             params::TABLE.publish(*c.ap.params());
             c.since_table = 0;
         }
         c.wdg.feed();
     }
-    let us = cortex_m::peripheral::DWT::cycle_count().wrapping_sub(start) / 168;
+    let us = cycles().wrapping_sub(start) / 168;
     LOOP_LAST_US.store(us, Ordering::Relaxed);
-    LOOP_MAX_US.fetch_max(us, Ordering::Relaxed);
+    if us > LOOP_MAX_US.fetch_max(us, Ordering::Relaxed) {
+        #[allow(clippy::cast_possible_truncation, reason = "seconds since boot")]
+        let parts = [
+            us,
+            (now_us / 1_000_000) as u32,
+            at[0].wrapping_sub(start) / 168,
+            at[1] / 168,
+            at[2] / 168,
+            at[3] / 168,
+            flags,
+        ];
+        for (slot, v) in WORST.iter().zip(parts) {
+            slot.store(v, Ordering::Relaxed);
+        }
+    }
     if had_baro {
         BARO_STEP_MAX_US.fetch_max(us, Ordering::Relaxed);
     } else {
@@ -902,6 +936,7 @@ async fn mavlink_link(
                     }
                     0 => status(),
                     1 => timing(),
+                    4 => worst_text(),
                     2 => baro_status(),
                     3 => StatusText {
                         severity: severity::INFO,
@@ -1389,6 +1424,35 @@ impl core::fmt::Write for TextBuf {
             }
         }
         Ok(())
+    }
+}
+
+/// The slowest step taken apart: "worst 1080 @12s i40 a800 l26 m120 bra".
+/// i/a/l/m: us in the IMU read, `Autopilot::step`, the log feed and the
+/// motor frames. Letters: b barometer sample, r RC frame, c command,
+/// p parameter change, a armed, e the step raised events, t parameter
+/// table published.
+fn worst_text() -> StatusText {
+    let w = |i: usize| WORST.get(i).map_or(0, |a| a.load(Ordering::Relaxed));
+    let mut t = TextBuf { b: [0; 50], n: 0 };
+    let _ = write!(
+        t,
+        "worst {} @{}s i{} a{} l{} m{} ",
+        w(0),
+        w(1),
+        w(2),
+        w(3),
+        w(4),
+        w(5)
+    );
+    for (bit, letter) in "brcpaet".chars().enumerate() {
+        if w(6) & (1 << bit) != 0 {
+            let _ = t.write_char(letter);
+        }
+    }
+    StatusText {
+        severity: severity::INFO,
+        text: Text50(t.b),
     }
 }
 
