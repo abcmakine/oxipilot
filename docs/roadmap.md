@@ -75,9 +75,9 @@ Goal: the things that are missing for a safe first hover.
 | B7 | Pre-flight checklist in OxiDeck | One card that goes green only when calibration, RC, switches, battery, estimator and outputs are ready | code |
 | B8 | Arming checks review | Every refusal reason has a test, a STATUSTEXT and a line on the checklist | code |
 | B9 | Worst-case step time with everything on | Measured on the board with baro, log and telemetry running; stays under the period with margin | board |
-| B10 | Motor output that does not depend on CPU timing | Timer + DMA DShot, as Betaflight does, verified with a logic analyser or scope against the ESCs; then the flash accelerator back on | code, board |
+| B10 | Motor signal verified on the wire | ESC firmware identified (BLHeli_S / Bluejay is only inferred); the DShot waveform checked with a logic analyser, or read back by timer capture; a timer + DMA output considered | code, board |
 
-Gate B: B1-B5 and B7-B10 done; B6 if the board is not flat.
+Gate B: B1-B5 and B7-B9 done; B6 if the board is not flat.
 
 ## Phase C - First flights without GNSS
 

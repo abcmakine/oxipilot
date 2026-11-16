@@ -126,10 +126,11 @@ owner's bench; what can be done in SITL comes first.
 | Gyro calibration (2026-11-16) | 147596 B + 14536 B | 29144 B bss | calibration command, event and notices (not flashed) |
 | Accel calibration (2026-11-16) | 150644 B + 15784 B | 29192 B bss | six-side calibration, 6 parameters (64) |
 | Audit 3 (2026-11-16) | 151964 B + 15896 B | 29224 B bss | operator Land, notice queue, ACK verdicts, audit fixes |
-| Step timing (2026-11-16) | 151516 B + 15936 B | 29248 B bss | slowest step taken apart (slot 14), flash accelerator on (reverted 2026-11-17) |
+| Step timing (2026-11-16) | 151516 B + 15936 B | 29248 B bss | slowest step taken apart (slot 14), flash accelerator on |
 | Fusion turns (2026-11-16) | 153472 B + 16080 B | 29248 B bss | one fusion source a step (ADR-0012 point 4) |
-| DShot edges (2026-11-17) | 154248 B + 16156 B | 30208 B bss | DShot edge table (960 B), cache warm-up pass, edge-spread self-check (reverted: ESCs rejected it) |
-| Known-good DShot (2026-11-17) | 153456 B + 16080 B | 29248 B bss | old DShot loop back, flash accelerator off |
+| DShot edges (2026-11-17) | 154248 B + 16156 B | 30208 B bss | DShot edge table (960 B), cache warm-up pass, edge-spread self-check (3/8 duty: ESCs rejected it) |
+| Known-good DShot (2026-11-17) | 153456 B + 16080 B | 29248 B bss | old DShot loop back, flash accelerator off (superseded the same day) |
+| DShot duty (2026-11-17) | 154248 B + 16156 B | 30208 B bss | edge table with Betaflight's 7/20 / 14/20 duty, flash accelerator on |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1411,46 +1412,51 @@ typical 280-510 us. Measured since, on the desk (USB, disarmed):
   ~125 us per scalar fusion. A barometer sample and the pseudo-measurements
   share a step several times a second; in the air the pseudo-measurements
   are four scalars.
-- Cause 1, measured but NOT applied: the flash accelerator is off
-  (embassy-stm32 sets only the wait states). With prefetch and both caches
-  on: prediction 155 us, baro 79 us, pseudo 265 us, worst step 804 -> 553
-  us, typical ~200 us. It was switched on and then off again, because it
-  changes the bit-banged DShot signal (below).
+- Cause 1, fixed: the flash accelerator was off (embassy-stm32 sets only
+  the wait states). With prefetch and both caches on: prediction 155 us,
+  baro 79 us, pseudo 265 us, worst step 804 -> 553 us, typical ~200 us.
 - Cause 2, fixed: fusions of different sources shared a step. Now one
   source a step, round-robin (ADR-0012 point 4; GNSS position and
   velocity, and the in-air pseudo-measurements, are split in two). On the
-  board with the accelerator on: worst step 553 -> 483 us, the same with
-  and without a barometer sample; boot bench baro step max 253 -> 176 us.
-  Three new estimator tests; all 12 gates pass.
-- The DShot output (`platform_embassy::dshot`) depends on code speed.
-  Throwaway probes (cycle counter after each BSRR write) showed that with
-  the accelerator off the loop cannot keep a 280-cycle DShot600 bit: the
-  high times are code time (107 / 209 cycles for 0 / 1), the low after a
-  1 bit is ~126 cycles, each bit ~335 cycles (~2.0 us), the frame ~32 us.
-  With the accelerator on the code is fast enough to wait, but the first
-  pass of each path misses the flash cache, so the first two rising edges
-  came 96 / 58 cycles late (1-bit high time down to 159 of 280). An
-  edge-table version with a cache warm-up then gave a nominal waveform
-  (high 105 / 210, low gap 69, edge spread 4 cycles). Owner's battery
-  tests on the GEPRC F405, props off, no scope:
+  board: worst step 553 -> 483 us, the same with and without a barometer
+  sample; boot bench baro step max 253 -> 176 us. Three new estimator
+  tests; all 12 gates pass.
+- With the accelerator on, the ESCs stopped spinning the motors. Root
+  cause: the DShot duty ratio. BLHeli_S and Bluejay ESCs decide a bit by a
+  fixed threshold on the high time (gated timer, ~40.8 ns a tick), never
+  by the bit period: at DShot600 a high under 653 ns is a 0, at DShot300
+  1306 ns. Betaflight and INAV send 7/20 and 14/20 of the bit (583 / 1167
+  ns at DShot600). Our output used 3/8 and 3/4: a 625 ns zero, one ESC
+  tick under the threshold. The old CPU-paced loop (accelerator off)
+  worked by accident: it never waited, its high times were code time and
+  short enough; with the accelerator on, cold flash-cache misses made its
+  first rising edges late. Owner's battery tests (GEPRC F405, props off):
 
   | Signal | Armed | Disarmed |
   |---|---|---|
-  | Old loop, accelerator off, "DShot600" (~335 cycles a bit) | motors spin | nothing moves for 30 s |
-  | Edge table, accelerator on, true DShot600 | no spin | - |
-  | Edge table, DShot300 | motors spin | motors twitch now and then, rear right most, also with stop frames only (MOT_REV 0) |
-  | Edge table, DShot150 | no spin | nothing moves |
+  | Old CPU-paced loop, accelerator off, "DShot600" (~335 cycles a bit) | motors spin | quiet |
+  | Edge table, 3/8, DShot600 | no spin | - |
+  | Edge table, 3/8, DShot300 | motors spin | random twitches (misread zeros passing the 4-bit CRC), also with stop frames only |
+  | Edge table, 3/8, DShot150 | no spin (newer Bluejay drops DShot150) | quiet |
+  | Edge table, 7/20, DShot600, accelerator on | motors spin | quiet for 30 s |
 
-  Why these ESCs reject a nominal waveform is not understood (ESC
-  firmware unknown; the owner's Betaflight diff sets no motor protocol,
-  so Betaflight ran its GEPRCF405 defaults). Decision: back to the old
-  loop with the accelerator off, the only signal known to work; the edge
-  table (29a6f7d) is reverted. Roadmap B10: a timer + DMA DShot output
-  verified with a logic analyser, then the accelerator back on.
-- Step times as shipped (accelerator off, one fusion source a step):
-  owner's battery run, armed with motors spinning, worst step 840 us, 0
-  overruns; on the desk (USB, disarmed) 693..813 us. B9 stays open: the
-  margin under the 1 ms period is too small.
+  Fix (`platform_embassy::dshot`): a 48-edge table (time + one BSRR word
+  per port) built at construction, every edge runs the same wait and four
+  writes, a warm-up pass fills the flash cache first, the first edge
+  starts 64 cycles after the start time is read, and the duty is 7/20 /
+  14/20 (`ZERO_HIGH`, `ONE_HIGH`). Measured: every edge of a frame within a
+  few cycles of its target, accelerator on or off; slot 7 reports this as
+  `edge spread`. `oxi_drivers::esc::dshot::pulse_widths` uses the same
+  ratio. Sources: clean-room log, 2026-11-17.
+- Still unverified: the ESC firmware is not identified (BLHeli_S /
+  Bluejay inferred from behaviour), the waveform was not checked on the
+  wire (no scope), and the disarmed observation was 30 s; a longer soak is
+  the owner's (roadmap B10).
+- Step times with both fixes, owner's battery run, armed with motors
+  spinning: worst step 603 us (`worst 603 @353s i43 a489 l10 m46`),
+  typical ~205 us, 0 overruns, edge spread 6. (Before: 1080 us, 7
+  overruns.) The worst step leaves 40 % of the 1 ms period; whether that
+  closes B9 is the owner's call.
 
 The F15b guess (numeric Jacobians in the 100 ms pseudo updates) no longer
 applies, since `numeric_rows` is test-only and the drag rows are analytic.

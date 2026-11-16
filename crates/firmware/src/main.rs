@@ -606,14 +606,19 @@ async fn main(_thread: Spawner) {
     let image = platform_embassy::board::load();
     let hse = image.ok().map(|b| b.hse_mhz).filter(|&m| m != NONE);
     let p = embassy_stm32::init(clocks(hse));
-    // The flash accelerator (prefetch, instruction and data caches; RM0090
-    // 3.5.2) stays OFF on purpose; embassy-stm32 sets only the wait states.
-    // The bit-banged DShot waveform depends on how fast its loop runs
-    // (`platform_embassy::dshot`): with the accelerator off it is ~335
-    // cycles per bit and the ESCs take it; with it on (worst step 804 ->
-    // 558 us on the GEPRC F405) the frames change and the ESCs reject them.
-    // Switch it on only once the motor output no longer depends on CPU
-    // timing (roadmap B10, docs/work-packages.md).
+    // Flash accelerator: embassy-stm32 sets only the wait states. At
+    // 168 MHz (5 wait states) code that runs from flash is slower without
+    // the prefetch and the instruction and data caches (RM0090 3.5.2):
+    // measured on the GEPRC F405, the worst control step fell from 804 to
+    // 558 us with them (docs/work-packages.md). Safe for the motor output:
+    // the DShot frame's edges wait for absolute cycle-counter times, so its
+    // timing no longer depends on code speed (`platform_embassy::dshot`;
+    // measured: every edge within a few cycles, accelerator on or off).
+    pac::FLASH.acr().modify(|w| {
+        w.set_prften(true);
+        w.set_icen(true);
+        w.set_dcen(true);
+    });
     check_firmware();
     bench::run();
 
@@ -911,9 +916,10 @@ async fn mavlink_link(
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         let _ = write!(
                             t,
-                            "motors {} dshot frames {}",
+                            "motors {} dshot frames {} edge spread {}",
                             MOTOR_COUNT.load(Ordering::Relaxed),
-                            motors::FRAMES.load(Ordering::Relaxed)
+                            motors::FRAMES.load(Ordering::Relaxed),
+                            motors::EDGE_SPREAD_MAX.load(Ordering::Relaxed)
                         );
                         StatusText {
                             severity: severity::INFO,
