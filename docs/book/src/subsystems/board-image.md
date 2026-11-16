@@ -28,6 +28,44 @@ builds for the same reason).
 The reference board file `boards/geprc-f405-hd.toml` documents where its
 pin assignments came from.
 
+## IMU axes and `rotation`
+
+A sensor's `rotation` is its mounting with Betaflight's names and
+meaning (`sensor_align_e`; Betaflight's `CW180_DEG` is our `cw180`), in
+the chip's own frame: right-handed, z out of the package top, so x
+forward, y left, z up. For a chip vector `(x, y, z)`
+(`oxi_board::image::mount_rotation`, one host test per code against
+Betaflight's table):
+
+| `rotation` | code | Betaflight | result |
+|---|---|---|---|
+| `cw0` (default) | 0 | `CW0_DEG` | `( x,  y,  z)` |
+| `cw90` | 1 | `CW90_DEG` | `( y, -x,  z)` |
+| `cw180` | 2 | `CW180_DEG` | `(-x, -y,  z)` |
+| `cw270` | 3 | `CW270_DEG` | `(-y,  x,  z)` |
+| `cw0_flip` | 4 | `CW0_DEG_FLIP` | `(-x,  y, -z)` |
+| `cw90_flip` | 5 | `CW90_DEG_FLIP` | `( y,  x, -z)` |
+| `cw180_flip` | 6 | `CW180_DEG_FLIP` | `( x, -y, -z)` |
+| `cw270_flip` | 7 | `CW270_DEG_FLIP` | `(-y, -x, -z)` |
+
+`_flip` is the chip upside down (180 degrees about y). So the value in a
+Betaflight target's `GYRO_1_ALIGN` (or `align_gyro` in its CLI dump)
+carries over by name. Before 2026-11-16 the names were `yaw90` .. and
+`roll180_yaw270`, and `yaw90`/`yaw270`, `roll180`/`roll180_yaw180` did
+not match Betaflight; the old names are now rejected, not reinterpreted.
+`platform_embassy::board::rotate` applies the mounting and then turns
+that frame into the body frame the core uses (FRD: x forward, y right, z
+down) by 180 degrees about x.
+
+How to verify a new board: level on the desk the estimate reads roll and
+pitch near 0 (not 180) and the accelerometer about -9.8 m/s^2 on body z;
+roll the board right and roll goes positive, lift the nose and pitch goes
+positive, turn it clockwise seen from above and yaw rate is positive. If
+one of these is wrong, the rotation is wrong; do not fly.
+Until 2026-11-16 the last turn was missing and the GEPRC F405
+estimate held the vehicle upside down on the desk (roll 179 deg); arming
+is now refused when the vehicle is not level (`NotLevel`).
+
 ## Status LED
 
 `[board] led = "PC14"` (and `led_active_low`, default true) names the

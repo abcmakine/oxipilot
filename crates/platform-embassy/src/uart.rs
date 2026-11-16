@@ -37,8 +37,10 @@ const RCC_APB2ENR: *mut u32 = 0x4002_3844 as *mut u32;
 /// Peripheral clocks with a 168 MHz system clock.
 const PCLK1_HZ: u32 = 42_000_000;
 const PCLK2_HZ: u32 = 84_000_000;
-/// Spins for one transmitted byte before giving up (~1 ms).
-const TX_SPIN: u32 = 40_000;
+/// Margin on one byte's time before a transmitter counts as stuck.
+const TX_SPIN_MARGIN: u32 = 2;
+/// Spins added on top (register write latency, slow first byte).
+const TX_SPIN_FLOOR: u32 = 1_000;
 
 /// Line options beyond 8N1.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -54,7 +56,7 @@ pub struct Options {
 /// Why the USART could not be set up.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum UartError {
-    /// Not USART1/2/3/6.
+    /// Not USART1/2/3/6 or UART4/5.
     BadInstance,
     /// A pin code is not a pin.
     MissingPin,
@@ -139,8 +141,9 @@ impl Uart {
     }
 
     /// Starts circular DMA reception into `buf` (STM32F405 request map:
-    /// USART1 DMA2 S2 ch4, USART2 DMA1 S5 ch4, USART3 DMA1 S1 ch4, USART6
-    /// DMA2 S1 ch5). `buf` must be in SRAM (not CCM), at most 65535 bytes.
+    /// USART1 DMA2 S2 ch4, USART2 DMA1 S5 ch4, USART3 DMA1 S1 ch4, UART4
+    /// DMA1 S2 ch4, UART5 DMA1 S0 ch4, USART6 DMA2 S1 ch5). `buf` must be in
+    /// SRAM (not CCM), at most 65535 bytes.
     pub fn start_rx_dma(&self, buf: &'static mut [u8]) -> Option<DmaRx> {
         let (dma, stream, ch, en_bit) = match self.base {
             0x4001_1000 => (0x4002_6400, 2, 4, 22),
@@ -207,13 +210,33 @@ impl Uart {
         unsafe { write_volatile((self.base + off) as *mut u32, v) }
     }
 
+    /// Spins on `SR` that always outlast one byte at the configured baud
+    /// rate and frame. `BRR` is peripheral clocks per bit (oversampling by
+    /// 16), a frame is start + 8 data + 1 or 2 stop bits, and one spin
+    /// reads a peripheral register, which takes at least one peripheral
+    /// clock: so `bits * BRR` spins are at least one byte time, whatever
+    /// the CPU and bus speed. Twice that plus a floor is the bound (4800
+    /// baud 8N2 on APB1: 2.29 ms a byte, about 190 000 spins).
+    fn tx_spin_limit(&self) -> u32 {
+        let bits = if self.rd(CR2) & CR2_STOP_2 != 0 {
+            11
+        } else {
+            10
+        };
+        let brr = self.rd(BRR) & 0xFFFF;
+        (bits * brr)
+            .saturating_mul(TX_SPIN_MARGIN)
+            .saturating_add(TX_SPIN_FLOOR)
+    }
+
     /// Sends `bytes`, waiting for room; gives up on a stuck transmitter.
     pub fn write(&self, bytes: &[u8]) {
+        let limit = self.tx_spin_limit();
         for &b in bytes {
             let mut spins = 0;
             while self.rd(SR) & SR_TXE == 0 {
                 spins += 1;
-                if spins > TX_SPIN {
+                if spins > limit {
                     return;
                 }
             }

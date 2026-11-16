@@ -58,6 +58,7 @@ fn baslik() -> LogHeader {
         params,
         reset_cause: core_types::ResetCause::PowerOn,
         board_outputs: 0,
+        platform_fault: false,
     }
 }
 
@@ -77,6 +78,7 @@ fn elle_log(adimlar: &[(u64, &[StampedCommand])], boz: impl Fn(usize, &mut Outpu
         params: h.params,
         reset_cause: h.reset_cause,
         board_outputs: h.board_outputs,
+        platform_fault: h.platform_fault,
     });
     for (i, (us, cmds)) in adimlar.iter().enumerate() {
         let t = Timestamp::from_micros(*us);

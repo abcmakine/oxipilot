@@ -307,8 +307,18 @@ impl Parser {
                 };
                 if s.version == 3 && p.len() >= 7 {
                     s.dbm = Some(p[5]);
-                    let n = usize::from(p[6]).min(8).min(p.len() - 7);
-                    s.levels[..n].copy_from_slice(&p[7..7 + n]);
+                    // The count byte is one less than the levels that
+                    // follow: the list starts with 0 dBm (pit mode), which
+                    // is not a power and is left out here.
+                    let listed = (usize::from(p[6]) + 1).min(p.len() - 7);
+                    let mut n = 0;
+                    for &dbm in p[7..7 + listed].iter().filter(|&&d| d != 0) {
+                        if n == s.levels.len() {
+                            break;
+                        }
+                        s.levels[n] = dbm;
+                        n += 1;
+                    }
                     s.n_levels = u8::try_from(n).unwrap_or(0);
                 }
                 Some(Reply::Settings(s))
@@ -348,8 +358,12 @@ mod tests {
     #[test]
     fn a_v21_settings_reply_gives_power_levels() {
         // channel 0, power 29 dBm index, mode 0, 5865 MHz, current 29 dBm,
-        // 4 levels: 14 23 27 29 (25/200/500/800 mW).
-        let f = reply(SETTINGS_V21, &[0, 3, 0, 0x16, 0xE9, 29, 4, 14, 23, 27, 29]);
+        // count 4 then 4 + 1 levels as a 2.1 transmitter sends them: 0 (pit
+        // mode) 14 23 27 29 dBm (25/200/500/800 mW).
+        let f = reply(
+            SETTINGS_V21,
+            &[0, 3, 0, 0x16, 0xE9, 29, 4, 0, 14, 23, 27, 29],
+        );
         let r = feed(&mut Parser::new(), &f);
         let Some(Reply::Settings(s)) = r.first().copied() else {
             panic!("{r:?}");
@@ -357,7 +371,10 @@ mod tests {
         assert_eq!(s.version, 3);
         assert_eq!(s.freq_mhz, 5865);
         assert_eq!(s.dbm, Some(29));
+        assert_eq!(&s.levels[..usize::from(s.n_levels)], &[14, 23, 27, 29]);
         assert_eq!(s.lowest_dbm(), Some(14));
+        assert_eq!(s.level_for_mw(800), Some(29), "the highest level is kept");
+        assert_eq!(s.level_now(), Some(3));
     }
 
     #[test]

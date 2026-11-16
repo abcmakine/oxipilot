@@ -142,6 +142,23 @@ fn check_drivers(board: &BoardDef, drivers: &DriverCatalog, r: &mut Report) {
     }
 }
 
+/// The log flash must not share the IMU's SPI bus: the IMU is read in the
+/// control interrupt, which would preempt a flash transfer in thread mode
+/// on the same bus mid-frame. The firmware also refuses it at boot.
+fn check_log_flash_bus(board: &BoardDef, r: &mut Report) {
+    use crate::drivers::family_of;
+    for (fname, f) in board.sensor.iter().filter(|(k, _)| family_of(k) == "flash") {
+        for (iname, i) in board.sensor.iter().filter(|(k, _)| family_of(k) == "imu") {
+            if f.bus == i.bus {
+                r.schema(format!(
+                    "sensor.{fname} and sensor.{iname} share bus `{}`: the log flash needs its own SPI bus",
+                    f.bus
+                ));
+            }
+        }
+    }
+}
+
 /// ADR-0014: the board's default function must fit the port it names.
 fn check_port_functions(board: &BoardDef, mcu: &McuDef, r: &mut Report) {
     use crate::ports::{PortCaps, UartFunction, check};
@@ -226,6 +243,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
     check_conflicts(&usages, mcu, &mut r);
     check_i2c_addresses(board, &mut r);
     check_drivers(board, drivers, &mut r);
+    check_log_flash_bus(board, &mut r);
     check_port_functions(board, mcu, &mut r);
     let requests = build_requests(board, mcu, &mut r);
     if !r.has_errors() {
@@ -668,6 +686,29 @@ verified = true
             crate::drivers::DriverCatalog::parse(include_str!("../../drivers/manifest.toml"))
                 .unwrap();
         lint(&crate::board::parse(&text).unwrap(), &mcu, &drivers)
+    }
+
+    #[test]
+    fn log_flash_on_the_imu_bus_is_rejected() {
+        let r = kos("[bus.spi1]
+sck = \"PA0\"
+miso = \"PA1\"
+mosi = \"PA2\"
+             [sensor.imu0]
+type = \"icm42688p\"
+bus = \"spi1\"
+cs = \"PA3\"
+             [sensor.flash0]
+type = \"w25q\"
+bus = \"spi1\"
+cs = \"PA4\"");
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.severity == Severity::Error && d.message.contains("own SPI bus")),
+            "{:?}",
+            r.diagnostics
+        );
     }
 
     #[test]

@@ -24,6 +24,7 @@ project's ground station, lives in its own repository (ADR-0011).
 |---|---|---|
 | `HEARTBEAT` | out | out, 1 Hz; armed flag and `custom_mode` from the core; ACTIVE while armed, CRITICAL on a boot or firmware CRC failure and in SafetyOverride |
 | `ATTITUDE` | out | out, 25 Hz |
+| `SERVO_OUTPUT_RAW` | - | out, ~8 Hz: what the first eight outputs get, us (1000 stop/idle .. 2000 full), after the output map, the bench limit and the motor test |
 | `RC_CHANNELS` | - | out, ~8 Hz: 16 CRSF channels while frames arrive, `chancount` 0 otherwise, link quality in `rssi` (0..254) |
 | `STATUSTEXT` | out (events) | out, rotating status (see below) |
 | `COMMAND_LONG` / `COMMAND_ACK` | in / out | in / out |
@@ -44,13 +45,21 @@ applied or refused it.
 
 ## Commands (`COMMAND_LONG`)
 
+The board answers only a `COMMAND_LONG` whose `target_system` is its own
+system id (1) or 0 (broadcast); one addressed to another system is
+ignored without an ACK. `PREFLIGHT_STORAGE` save and the bootloader reboot
+check armed again right before the reset (about 50 ms after the ACK): if
+the vehicle was armed in between, nothing is reset and a second ACK says
+DENIED.
+
 | Command | Meaning |
 |---|---|
-| `COMPONENT_ARM_DISARM` (400) | param1 1 arm, 0 disarm (SITL and board). On the board ACCEPTED means "handed to the core": the core's answer follows as STATUSTEXT (`arm refused: ...`, `mode ... -> ...`) and in the heartbeat. Disarm from the ground station does not depend on the RC link |
-| `DO_SET_MODE` (176) | param2 = `custom_mode` 2..6 (SITL and board; 0 disarms on the board) |
+| `COMPONENT_ARM_DISARM` (400) | param1 1 arm, 0 disarm (SITL and board). On the board param1 must be exactly 1.0 or 0.0; any other value is DENIED and changes nothing. ACCEPTED means "handed to the core": the core's answer follows as STATUSTEXT (`arm refused: ...`, `mode ... -> ...`) and in the heartbeat. Disarm from the ground station does not depend on the RC link. **In the air** (armed and not landed) a disarm is refused by the core (`NotLanded`, `refused: in the air (force: param2 21196)`), as PX4 and ArduPilot do; **param2 21196 forces it** (param1 0, exact value): the core takes it as a confirmed emergency stop, accepted always. COMMAND_ACK for a disarm: SITL answers with the core's verdict (DENIED on `NotLanded`); the board waits 20 ms after handing an unforced disarm of an armed vehicle to the core and answers DENIED if it is still armed. Arming is refused, among others, on a platform fault (`arm refused: firmware CRC mismatch: reflash`, `... params reset to defaults: check, Save`) |
+| `DO_SET_MODE` (176) | param2 = `custom_mode`. Board: an exact integer 1..7 (Manual, Stabilize, AltHold, PositionHold, Mission, ReturnToLaunch, Land, as in SITL); anything else (0, 8, 0.5, NaN) is DENIED and changes nothing. Mode 0 never disarms; disarm is `COMPONENT_ARM_DISARM` |
 | `DO_MOTOR_TEST` (209) | param1 output (1-based, board order), param2 0 (percent), param3 throttle %, param4 seconds (at most 3); param3 0 stops. One output while disarmed, see Drivers (board) |
 | `NAV_TAKEOFF` (22), `NAV_LAND` (21), `MISSION_START` (300) | SITL |
 | `USER_1` (31010) | param1 1..5: **bench** beep on every ESC (DShot beep command); refused while armed (board) |
+| `PREFLIGHT_CALIBRATION` (241) | param5 exactly 1: six-side accelerometer calibration (`Command::CalibrateAccel`), see Estimator; progress and end follow as STATUSTEXT ("accel cal 3/6: nose up done [x-x--x]", flags in the order level, upside down, nose up, nose down, left, right; "accel calibration done: Save to keep it" / "accel calibration failed: nothing changed"). param1 exactly 1: gyro calibration (`Command::CalibrateGyro`), see Estimator; ACCEPTED means started, the result follows as STATUSTEXT "gyro calibration done" or "gyro calibration failed: vehicle moved"; refused while armed ("refused: disarm first"); any other param1 is UNSUPPORTED on the board |
 | `PREFLIGHT_STORAGE` (245) | param1 1: save parameters across a reset; refused while armed, FAILED when the table does not fit the store (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 3: reboot into the USB bootloader (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 99: **bench test** - stall the control loop so the watchdog resets the board (not a MAVLink value; the vehicle cannot arm) |

@@ -584,6 +584,10 @@ wire_enum!(RejectReason {
     MotorOutputs = 15,
     RcChannels = 16,
     KillSwitch = 17,
+    NotLevel = 18,
+    PlatformFault = 19,
+    NotLanded = 20,
+    NotDisarmed = 21,
 });
 wire_enum!(Frame {
     QuadX = 0,
@@ -671,6 +675,8 @@ impl Wire for Command {
                 8u8.put(w);
                 confirm.put(w);
             }
+            Self::CalibrateGyro => 9u8.put(w),
+            Self::CalibrateAccel => 10u8.put(w),
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -690,6 +696,8 @@ impl Wire for Command {
             8 => Self::EmergencyStop {
                 confirm: Wire::get(r)?,
             },
+            9 => Self::CalibrateGyro,
+            10 => Self::CalibrateAccel,
             t => return Err(DecodeError::BadTag(t)),
         })
     }
@@ -789,6 +797,19 @@ impl Wire for Event {
                 index.put(w);
             }
             Self::MissionFinished => 19u8.put(w),
+            Self::GyroCalibration { ok } => {
+                20u8.put(w);
+                ok.put(w);
+            }
+            Self::AccelCalSide { side, done } => {
+                21u8.put(w);
+                side.put(w);
+                done.put(w);
+            }
+            Self::AccelCalibration { ok } => {
+                22u8.put(w);
+                ok.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -838,6 +859,12 @@ impl Wire for Event {
                 index: Wire::get(r)?,
             },
             19 => Self::MissionFinished,
+            20 => Self::GyroCalibration { ok: Wire::get(r)? },
+            21 => Self::AccelCalSide {
+                side: Wire::get(r)?,
+                done: Wire::get(r)?,
+            },
+            22 => Self::AccelCalibration { ok: Wire::get(r)? },
             t => return Err(DecodeError::BadTag(t)),
         })
     }

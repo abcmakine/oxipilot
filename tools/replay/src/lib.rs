@@ -112,6 +112,7 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
         params: header.params,
         reset_cause: header.reset_cause,
         board_outputs: header.board_outputs,
+        platform_fault: header.platform_fault,
     });
 
     let mut rep = Report {

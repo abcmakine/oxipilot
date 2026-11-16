@@ -42,6 +42,11 @@ pub static BEEP_LEFT: AtomicU16 = AtomicU16::new(0);
 /// Frames sent since boot (for telemetry: is the output alive).
 pub static FRAMES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
+/// What each output was last given, per mille of full throttle (0: stop),
+/// for telemetry (`SERVO_OUTPUT_RAW`): the value after the output map, the
+/// bench cap and the motor test, as the ESC gets it.
+pub static OUT_PERMILLE: [AtomicU16; MAX_MOTORS] = [const { AtomicU16::new(0) }; MAX_MOTORS];
+
 /// One beep request lasts this many frames (ms at 1 kHz).
 pub const BEEP_FRAMES: u16 = 50;
 
@@ -63,7 +68,20 @@ const DIRECTION_PERIOD: u32 = 2_000;
 
 /// Stops a running motor test.
 pub fn stop_test() {
-    TEST_OUTPUT.store(0, Ordering::Relaxed);
+    TEST_OUTPUT.store(0, Ordering::SeqCst);
+}
+
+/// Starts or renews a motor test on `output` (1-based) at `permille`
+/// until `until_ms`. The 1 kHz interrupt can preempt this between any two
+/// stores, so the test is invalidated first and published last: the
+/// interrupt sees either no test (the safe side: stop for one frame at
+/// most) or the complete new one, never a new deadline or throttle on the
+/// old output.
+pub fn start_test(output: u8, permille: u16, until_ms: u32) {
+    TEST_OUTPUT.store(0, Ordering::SeqCst);
+    TEST_PERMILLE.store(permille, Ordering::SeqCst);
+    TEST_UNTIL_MS.store(until_ms, Ordering::SeqCst);
+    TEST_OUTPUT.store(output, Ordering::SeqCst);
 }
 
 /// DShot outputs of the board.
@@ -89,21 +107,26 @@ impl Motors {
         let mut pins = [filler; MAX_MOTORS];
         let mut n = 0;
         let mut rate = 0;
+        // Output k must stay the board file's motor k + 1 (`OUTn_FUNC`,
+        // `MOT_REV` bit, motor test index), so an output that cannot be
+        // driven ends the list instead of being skipped: the outputs after
+        // it stay silent rather than shifting down one place.
         for o in b.outputs.iter().flatten().filter(|o| o.group == 0) {
             let r = match o.protocol {
                 2 => 150_000,
                 3 => 300_000,
                 4 => 600_000,
-                _ => continue,
+                _ => break,
             };
             if o.pin.pin == NONE || n == MAX_MOTORS {
-                continue;
+                break;
             }
-            if let Some(p) = Pin::from_code(o.pin.pin) {
-                pins[n] = p;
-                n += 1;
-                rate = r;
-            }
+            let Some(p) = Pin::from_code(o.pin.pin) else {
+                break;
+            };
+            pins[n] = p;
+            n += 1;
+            rate = r;
         }
         if n == 0 {
             return None;
@@ -168,6 +191,26 @@ impl Motors {
         for (k, m) in motors.iter_mut().enumerate().take(n) {
             *m = self.map[k].map(|i| o.actuators.motors.get(i).copied().unwrap_or(0.0));
         }
+        for (k, slot) in OUT_PERMILLE.iter().enumerate() {
+            let v = match (armed, disarmed) {
+                (true, _) => motors.get(k).copied().flatten().unwrap_or(0.0),
+                (false, Disarmed::Test { output, throttle }) if output == k => throttle,
+                _ => 0.0,
+            };
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "clamped 0..=1000"
+            )]
+            slot.store(
+                (if v.is_finite() {
+                    v.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                } * 1000.0) as u16,
+                Ordering::Relaxed,
+            );
+        }
         let mut frames = [0u16; MAX_MOTORS];
         dshot::esc_frames(armed, &motors[..n], disarmed, &mut frames[..n]);
         self.out.send(&frames[..n]);
@@ -176,7 +219,7 @@ impl Motors {
 
     /// What a disarmed step sends: motor test, beep, direction burst, stop.
     fn disarmed_action(&self, now_ms: u32, throttle_up: bool) -> Disarmed {
-        let out = usize::from(TEST_OUTPUT.load(Ordering::Relaxed));
+        let out = usize::from(TEST_OUTPUT.load(Ordering::SeqCst));
         if out != 0 {
             let ok = now_ms < TEST_UNTIL_MS.load(Ordering::Relaxed)
                 && now_ms >= TEST_NOT_BEFORE_MS
@@ -205,5 +248,24 @@ impl Motors {
             return Disarmed::Direction(self.reversed);
         }
         Disarmed::Stop
+    }
+}
+
+/// `SERVO_OUTPUT_RAW` of the outputs (1000 us + per mille).
+pub fn output_message() -> oxi_mavlink::ServoOutputRaw {
+    let us = |k: usize| 1000 + OUT_PERMILLE.get(k).map_or(0, |a| a.load(Ordering::Relaxed));
+    #[allow(clippy::cast_possible_truncation, reason = "wraps by design")]
+    let t = embassy_time::Instant::now().as_micros() as u32;
+    oxi_mavlink::ServoOutputRaw {
+        time_usec: t,
+        servo1_raw: us(0),
+        servo2_raw: us(1),
+        servo3_raw: us(2),
+        servo4_raw: us(3),
+        servo5_raw: us(4),
+        servo6_raw: us(5),
+        servo7_raw: us(6),
+        servo8_raw: us(7),
+        port: 0,
     }
 }

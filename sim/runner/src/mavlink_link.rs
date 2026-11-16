@@ -53,6 +53,9 @@ pub const VEHICLE: Endpoint = Endpoint {
 
 const MANUAL_TIMEOUT_US: u64 = 500_000;
 
+/// `MAV_CMD_COMPONENT_ARM_DISARM` param2 value that forces a disarm.
+const FORCE_DISARM: f32 = 21196.0;
+
 /// Uçuş modu ↔ `custom_mode` (oxi-mavlink sözleşmesi).
 #[must_use]
 pub const fn mode_to_custom(m: FlightMode) -> u32 {
@@ -147,7 +150,18 @@ impl MavlinkBridge {
         if let Some(c) = f.parse::<CommandLong>() {
             let command = match c.command {
                 cmd::COMPONENT_ARM_DISARM if c.param1 >= 0.5 => Some(Command::Arm),
+                // param2 21196 forces the disarm (PX4, ArduPilot): a
+                // confirmed emergency stop the core honours in the air;
+                // without it the core refuses an in-air disarm (DENIED).
+                #[allow(clippy::float_cmp, reason = "exact protocol value")]
+                cmd::COMPONENT_ARM_DISARM if c.param2 == FORCE_DISARM => {
+                    Some(Command::EmergencyStop { confirm: true })
+                }
                 cmd::COMPONENT_ARM_DISARM => Some(Command::Disarm),
+                #[allow(clippy::float_cmp, reason = "exact protocol value")]
+                cmd::PREFLIGHT_CALIBRATION if c.param1 == 1.0 => Some(Command::CalibrateGyro),
+                #[allow(clippy::float_cmp, reason = "exact protocol value")]
+                cmd::PREFLIGHT_CALIBRATION if c.param5 == 1.0 => Some(Command::CalibrateAccel),
                 cmd::NAV_LAND => Some(Command::Land),
                 cmd::NAV_RETURN_TO_LAUNCH => Some(Command::ReturnToLaunch),
                 #[allow(

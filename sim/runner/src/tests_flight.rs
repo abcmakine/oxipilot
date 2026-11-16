@@ -1050,3 +1050,105 @@ fn every_frame_takes_off_holds_height_and_lands() {
         assert!(s.truth().altitude_m() < 0.05);
     }
 }
+
+/// A pilot in the loop for Stabilize: the throttle stick around `base_us`,
+/// asking a climb rate towards `target_m` (at most 0.4 m/s down), as a
+/// hand on the stick does.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a stick value in 1000..=2000"
+)]
+fn pilot_throttle(b: &BodyState, base_us: f32, target_m: f32) -> u16 {
+    let v_sp = (1.5 * (target_m - b.altitude_m())).clamp(-0.4, 0.25);
+    let up = -b.vel_ned_mps.z;
+    (base_us + 100.0 * (v_sp - up)).clamp(1000.0, 2000.0) as u16
+}
+
+/// A small, strong quad (thrust-to-weight 6.5) hovers at about 15 % stick;
+/// the core's reference model reads that as far below hover. Before the
+/// thrust gain was learned, a level hover in Stabilize was "wants down and
+/// still" and latched `landed` in the air within 300 ms, and a gentle
+/// take-off never left `landed` at all: no torque, no gain learning, and
+/// the vehicle fell over at 1 m. Manual throttle now needs the stick at the
+/// bottom to land, and a climb or a rise to take off.
+#[test]
+fn stabilize_hover_at_a_low_stick_keeps_torque_and_a_real_landing_is_seen() {
+    let mut s = Sim::new(SimConfig {
+        duration_s: 0.0,
+        seed: 31,
+        quad: other_vehicle(0.25, 0.065, 4.0),
+        ..SimConfig::default()
+    });
+    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+    kos(&mut s, 5.0, |_| {});
+    s.send_command(Command::Arm);
+    kos(&mut s, 0.5, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
+    // Hover stick: weight over full thrust, 2.45 N / 16 N.
+    let hover_us = 1000.0 + 1000.0 * (0.25 * 9.806_65) / 16.0;
+    // A gentle take-off (0.25 m/s, below the old 0.3 m/s take-off
+    // threshold) to a level hover at 1 m, nothing learned: the stick never
+    // reaches what the reference model calls hover.
+    let mut zero_torque = 0;
+    let mut tilt: f32 = 0.0;
+    let mut low: f32 = f32::MAX;
+    for i in 0..8000 {
+        let thr = pilot_throttle(s.truth(), hover_us, 1.0);
+        s.set_rc(Some([ORTA, ORTA, thr, ORTA]));
+        let r = s.step();
+        let airborne = r.truth.altitude_m() > 0.05;
+        zero_torque +=
+            usize::from(airborne && r.outputs.demanded_wrench.torque_nm.max_abs() == 0.0);
+        tilt = tilt.max(egim_deg(&r.truth));
+        if i > 2000 {
+            low = low.min(r.truth.altitude_m());
+        }
+    }
+    assert_eq!(zero_torque, 0, "landed latched in the air");
+    assert!(tilt < 5.0, "tilt {tilt:.1} deg in hover");
+    assert!(low > 0.3, "sank to {low:.2} m");
+    assert_eq!(s.autopilot().mode(), FlightMode::Stabilize);
+    // Down gently to the ground, then the stick to the bottom: landed.
+    let mut n = 0;
+    while !s.truth().on_ground {
+        let thr = pilot_throttle(s.truth(), hover_us, -1.0);
+        s.set_rc(Some([ORTA, ORTA, thr, ORTA]));
+        let _ = s.step();
+        n += 1;
+        assert!(n < 20_000, "did not come down");
+    }
+    s.set_rc(Some([ORTA, ORTA, GAZ_ALT, ORTA]));
+    let mut landed = false;
+    kos(&mut s, 3.0, |r| {
+        landed = r.outputs.demanded_wrench.torque_nm.max_abs() == 0.0;
+    });
+    assert!(landed, "a real landing was not detected");
+    assert!(s.truth().on_ground);
+}
+
+/// Stabilize to Manual in the air: the INDI torque filter keeps its trim
+/// (a weak motor needs a steady torque), so the switch gives no step.
+#[test]
+fn stabilize_to_manual_in_the_air_gives_no_torque_step() {
+    let mut q = QuadParams::quad_x_2kg();
+    q.thrust_scale[0] = 0.85;
+    let mut s = sim_ile(32, q, V3::ZERO, GustConfig::default());
+    kalk(&mut s, 3.0);
+    kos(&mut s, 3.0, |_| {});
+    let mut before = core_types::Vec3::ZERO;
+    kos(&mut s, 0.05, |r| {
+        before = r.outputs.demanded_wrench.torque_nm
+    });
+    assert!(before.max_abs() > 0.05, "no trim torque: {before:?}");
+    s.send_command(Command::SetMode(FlightMode::Manual));
+    let mut step: f32 = 0.0;
+    kos(&mut s, 0.05, |r| {
+        assert_eq!(r.outputs.mode, FlightMode::Manual);
+        step = step.max((r.outputs.demanded_wrench.torque_nm - before).max_abs());
+    });
+    assert!(
+        step < 0.3 * before.max_abs(),
+        "torque step {step:.3} N m from {before:?}"
+    );
+}

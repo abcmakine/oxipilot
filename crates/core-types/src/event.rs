@@ -91,6 +91,27 @@ pub enum Event {
         /// Ne kadar geri gitti, mikrosaniye (u32 sınırında doyurulur).
         by_us: u32,
     },
+    /// The accelerometer calibration measured one side.
+    AccelCalSide {
+        /// Which: 0 level, 1 upside down, 2 nose up, 3 nose down, 4 left
+        /// side down, 5 right side down.
+        side: u8,
+        /// Bit per side measured so far.
+        done: u8,
+    },
+    /// The accelerometer calibration (`Command::CalibrateAccel`) ended.
+    AccelCalibration {
+        /// All six sides gave a plausible result and `ACC_OFF_*` /
+        /// `ACC_SCALE_*` hold it (not saved yet); `false`: timed out,
+        /// armed, or the readings are not a sane accelerometer.
+        ok: bool,
+    },
+    /// A gyro calibration (`Command::CalibrateGyro`) ended.
+    GyroCalibration {
+        /// The vehicle stayed still and the estimator took the new bias;
+        /// `false`: it moved (or armed) and nothing changed.
+        ok: bool,
+    },
     /// Kestirimci yönü (yaw) manyetometreye sıfırladı: manyetometre uzun
     /// süre kesintisiz reddedildi (yön büyük kaymış veya manyetik bozulma).
     HeadingReset,
@@ -131,13 +152,18 @@ impl Event {
             | Self::GeofenceRestored
             | Self::MissionAccepted { .. }
             | Self::MissionItemStarted { .. }
-            | Self::MissionFinished => Severity::Info,
+            | Self::MissionFinished
+            | Self::AccelCalSide { .. }
+            | Self::AccelCalibration { ok: true }
+            | Self::GyroCalibration { ok: true } => Severity::Info,
             Self::ArmRejected { .. }
             | Self::CommandRejected { .. }
             | Self::SensorRejected { .. }
             | Self::ParamRejected { .. }
             | Self::ActuatorSaturated
             | Self::HeadingReset
+            | Self::GyroCalibration { ok: false }
+            | Self::AccelCalibration { ok: false }
             | Self::MissionRejected { .. } => Severity::Warning,
             Self::SensorTimeout { .. }
             | Self::GeofenceBreach { .. }
@@ -219,6 +245,20 @@ pub enum RejectReason {
     RcChannels,
     /// The kill switch is on.
     KillSwitch,
+    /// The vehicle is tilted more than 30 degrees (or upside down).
+    NotLevel,
+    /// The platform reported a fault at boot (`Config::platform_fault`):
+    /// firmware image check failed, board setup incomplete, or the
+    /// parameter store did not load what was last saved (defaults or the
+    /// old table in effect). Cleared by fixing it and restarting; for the
+    /// parameter store a successful Save (which restarts) clears it.
+    PlatformFault,
+    /// A ground station or onboard disarm while armed and not landed. The
+    /// forced disarm (`EmergencyStop` with confirmation; MAVLink param2
+    /// 21196) and the RC switches are not refused.
+    NotLanded,
+    /// The command needs a disarmed vehicle (gyro calibration).
+    NotDisarmed,
 }
 
 /// Sabit kapasiteli olay kuyruğu.

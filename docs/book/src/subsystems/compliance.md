@@ -35,7 +35,7 @@ adapter will live inside `core-compliance`.
 |---|---|---|---|---|
 | `ComplianceConfig::regulated()` | on | required | - | Firmware default, flight |
 | `ComplianceConfig::sitl()` | on | not required | - | Simulation |
-| `ComplianceConfig::bench()` | on | not required | motors <= 30 %, disarm after 60 s | Props-off desk tests |
+| `ComplianceConfig::bench()` | on | not required | motors scaled to <= 30 %, disarm after 60 s | Props-off desk tests |
 
 ### Bench profile
 
@@ -46,6 +46,11 @@ Remote ID in flight:
 - Chosen with the parameter `BENCH_PROFILE` (disarmed only, takes effect
   at the next boot, stored in flash).
 - Recorded in the log header (`bench_profile`).
-- The core caps every motor at `BENCH_MOTOR_MAX` (30 %) - in SITL a full
-  throttle does not lift off - and disarms after `BENCH_ARM_LIMIT` (60 s).
+- The core squeezes every motor command between idle and full into idle
+  .. `BENCH_MOTOR_MAX` (30 %): the highest output is 30 %, and the
+  differences the controller asks for stay visible on the desk (cutting
+  at 30 % made every motor sit at the limit at mid throttle, so roll,
+  pitch and yaw showed nothing; measured on the GEPRC F405, 2026-11-16).
+  In SITL the vehicle cannot take off with it. The core disarms after
+  `BENCH_ARM_LIMIT` (60 s).
 - The firmware sends a WARNING STATUSTEXT every other second while on.

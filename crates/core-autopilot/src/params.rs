@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 54;
+pub const COUNT: usize = 64;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -89,6 +89,18 @@ pub const VTX_PIT: usize = 51;
 pub const RC_RTL_CH: usize = 52;
 /// Kill switch channel, 1-based (0: none).
 pub const RC_KILL_CH: usize = 53;
+/// Manual (rate) mode: roll and pitch rate at full stick.
+pub const ACRO_RATE: usize = 54;
+/// Manual (rate) mode: yaw rate at full stick.
+pub const ACRO_YAW_RATE: usize = 55;
+/// Manual (rate) mode: expo of the roll and pitch sticks, 0 linear .. 1.
+pub const ACRO_EXPO: usize = 56;
+/// Manual (rate) mode: expo of the yaw stick.
+pub const ACRO_EXPO_Y: usize = 57;
+/// `ACC_OFF_X`: first of three accelerometer offsets (x, y, z).
+pub const ACC_OFF_FIRST: usize = 58;
+/// `ACC_SCALE_X`: first of three accelerometer scales (x, y, z).
+pub const ACC_SCALE_FIRST: usize = 61;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -460,56 +472,56 @@ pub static DEFS: [ParamDef; COUNT] = [
     ParamDef {
         name: "RC_MODE1",
         default: ParamValue::I32(2),
-        min: 2.0,
+        min: 1.0,
         max: 6.0,
         disarmed_only: false,
         unit: "",
-        doc: "Flight mode at mode switch position 1: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+        doc: "Flight mode at mode switch position 1: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
     },
     ParamDef {
         name: "RC_MODE2",
         default: ParamValue::I32(2),
-        min: 2.0,
+        min: 1.0,
         max: 6.0,
         disarmed_only: false,
         unit: "",
-        doc: "Flight mode at mode switch position 2: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+        doc: "Flight mode at mode switch position 2: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
     },
     ParamDef {
         name: "RC_MODE3",
         default: ParamValue::I32(3),
-        min: 2.0,
+        min: 1.0,
         max: 6.0,
         disarmed_only: false,
         unit: "",
-        doc: "Flight mode at mode switch position 3: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+        doc: "Flight mode at mode switch position 3: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
     },
     ParamDef {
         name: "RC_MODE4",
         default: ParamValue::I32(3),
-        min: 2.0,
+        min: 1.0,
         max: 6.0,
         disarmed_only: false,
         unit: "",
-        doc: "Flight mode at mode switch position 4: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+        doc: "Flight mode at mode switch position 4: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
     },
     ParamDef {
         name: "RC_MODE5",
         default: ParamValue::I32(4),
-        min: 2.0,
+        min: 1.0,
         max: 6.0,
         disarmed_only: false,
         unit: "",
-        doc: "Flight mode at mode switch position 5: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+        doc: "Flight mode at mode switch position 5: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
     },
     ParamDef {
         name: "RC_MODE6",
         default: ParamValue::I32(4),
-        min: 2.0,
+        min: 1.0,
         max: 6.0,
         disarmed_only: false,
         unit: "",
-        doc: "Flight mode at mode switch position 6: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
+        doc: "Flight mode at mode switch position 6: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return",
     },
     ParamDef {
         name: "LOG_MODE",
@@ -601,6 +613,96 @@ pub static DEFS: [ParamDef; COUNT] = [
         unit: "",
         doc: "Kill switch channel (0: none): high stops the motors at once, also in the air; arming is refused while it is high",
     },
+    f(
+        "ACRO_RATE",
+        200.0,
+        30.0,
+        1000.0,
+        false,
+        "deg/s",
+        "Manual (rate) mode: roll and pitch rate at full stick; nothing levels the vehicle (PX4 MC_ACRO_R_MAX)",
+    ),
+    f(
+        "ACRO_YAW_RATE",
+        150.0,
+        30.0,
+        1000.0,
+        false,
+        "deg/s",
+        "Manual (rate) mode: yaw rate at full stick (PX4 MC_ACRO_Y_MAX)",
+    ),
+    f(
+        "ACRO_EXPO",
+        0.3,
+        0.0,
+        1.0,
+        false,
+        "",
+        "Manual (rate) mode: roll and pitch stick expo, 0 linear, 1 cubic: softer around centre, same rate at full stick (PX4 MC_ACRO_EXPO)",
+    ),
+    f(
+        "ACRO_EXPO_Y",
+        0.3,
+        0.0,
+        1.0,
+        false,
+        "",
+        "Manual (rate) mode: yaw stick expo (PX4 MC_ACRO_EXPO_Y)",
+    ),
+    f(
+        "ACC_OFF_X",
+        0.0,
+        -3.0,
+        3.0,
+        true,
+        "m/s^2",
+        "Accelerometer offset, body x: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_XOFF); 0 means not calibrated",
+    ),
+    f(
+        "ACC_OFF_Y",
+        0.0,
+        -3.0,
+        3.0,
+        true,
+        "m/s^2",
+        "Accelerometer offset, body y: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_YOFF); 0 means not calibrated",
+    ),
+    f(
+        "ACC_OFF_Z",
+        0.0,
+        -3.0,
+        3.0,
+        true,
+        "m/s^2",
+        "Accelerometer offset, body z: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_ZOFF); 0 means not calibrated",
+    ),
+    f(
+        "ACC_SCALE_X",
+        1.0,
+        0.8,
+        1.2,
+        true,
+        "",
+        "Accelerometer scale, body x (PX4 CAL_ACC0_XSCALE). Written by the six-side calibration",
+    ),
+    f(
+        "ACC_SCALE_Y",
+        1.0,
+        0.8,
+        1.2,
+        true,
+        "",
+        "Accelerometer scale, body y (PX4 CAL_ACC0_YSCALE). Written by the six-side calibration",
+    ),
+    f(
+        "ACC_SCALE_Z",
+        1.0,
+        0.8,
+        1.2,
+        true,
+        "",
+        "Accelerometer scale, body z (PX4 CAL_ACC0_ZSCALE). Written by the six-side calibration",
+    ),
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -711,6 +813,7 @@ pub fn rc_channels_valid(p: &Params) -> bool {
 #[must_use]
 pub const fn mode_from_code(c: i32) -> Option<FlightMode> {
     match c {
+        1 => Some(FlightMode::Manual),
         2 => Some(FlightMode::Stabilize),
         3 => Some(FlightMode::AltHold),
         4 => Some(FlightMode::PositionHold),
@@ -741,6 +844,28 @@ pub fn seconds(p: &Params, index: usize) -> Duration {
 #[must_use]
 pub fn radians(p: &Params, index: usize) -> f32 {
     p.f32(index).to_radians()
+}
+
+/// Three consecutive `f32` parameters from `first` as a vector.
+#[must_use]
+pub fn vec3(p: &Params, first: usize) -> core_types::Vec3 {
+    core_types::Vec3::new(p.f32(first), p.f32(first + 1), p.f32(first + 2))
+}
+
+/// Writes a vector into three consecutive parameters (as a disarmed
+/// change); `false` when a value is out of range, and then earlier axes
+/// may already be written.
+pub fn set_vec3(p: &mut Params, first: usize, v: core_types::Vec3) -> bool {
+    [v.x, v.y, v.z].into_iter().enumerate().all(|(i, x)| {
+        DEFS.get(first + i).is_some_and(|d| {
+            p.set(
+                &core_types::ParamId::from_name(d.name),
+                ParamValue::F32(x),
+                false,
+            )
+            .is_ok()
+        })
+    })
 }
 
 #[cfg(test)]

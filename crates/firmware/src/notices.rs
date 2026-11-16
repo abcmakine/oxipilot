@@ -18,6 +18,9 @@ static SENT: AtomicU32 = AtomicU32::new(0);
 const ARM_REFUSED: u32 = 1;
 const COMMAND_REFUSED: u32 = 2;
 const MODE: u32 = 3;
+const GYRO_CAL: u32 = 4;
+const ACCEL_SIDE: u32 = 5;
+const ACCEL_CAL: u32 = 6;
 
 /// Keeps the step's last notice; called from the control interrupt.
 pub fn scan(o: &Outputs) {
@@ -26,6 +29,11 @@ pub fn scan(o: &Outputs) {
             Event::ArmRejected { reason } => ARM_REFUSED << 16 | (reason as u32) << 8,
             Event::CommandRejected { reason } => COMMAND_REFUSED << 16 | (reason as u32) << 8,
             Event::ModeChanged { from, to } => MODE << 16 | (from as u32) << 8 | to as u32,
+            Event::GyroCalibration { ok } => GYRO_CAL << 16 | u32::from(ok),
+            Event::AccelCalSide { side, done } => {
+                ACCEL_SIDE << 16 | u32::from(side) << 8 | u32::from(done)
+            }
+            Event::AccelCalibration { ok } => ACCEL_CAL << 16 | u32::from(ok),
             _ => continue,
         };
         LATEST.store(v, Ordering::Relaxed);
@@ -51,6 +59,42 @@ pub fn take() -> Option<StatusText> {
             let _ = write!(t, "refused: {}", reason(a));
             severity::WARNING
         }
+        ACCEL_SIDE => {
+            // "accel cal 3/6: nose up done [x-x--x]": the flags are in
+            // side order (level, upside down, nose up, nose down, left,
+            // right); the ground station reads them.
+            const SIDES: [&str; 6] = [
+                "level",
+                "upside down",
+                "nose up",
+                "nose down",
+                "left",
+                "right",
+            ];
+            let name = SIDES.get(a as usize).copied().unwrap_or("?");
+            let _ = write!(t, "accel cal {}/6: {} done [", b.count_ones(), name);
+            for i in 0..6 {
+                let _ = t.write_char(if b & (1 << i) != 0 { 'x' } else { '-' });
+            }
+            let _ = t.write_char(']');
+            severity::INFO
+        }
+        ACCEL_CAL if b == 1 => {
+            let _ = write!(t, "accel calibration done: Save to keep it");
+            severity::INFO
+        }
+        ACCEL_CAL => {
+            let _ = write!(t, "accel calibration failed: nothing changed");
+            severity::WARNING
+        }
+        GYRO_CAL if b == 1 => {
+            let _ = write!(t, "gyro calibration done");
+            severity::INFO
+        }
+        GYRO_CAL => {
+            let _ = write!(t, "gyro calibration failed: vehicle moved");
+            severity::WARNING
+        }
         _ => {
             let _ = write!(t, "mode {} -> {}", mode(a), mode(b));
             severity::INFO
@@ -63,7 +107,7 @@ pub fn take() -> Option<StatusText> {
 }
 
 fn reason(code: u32) -> &'static str {
-    const ALL: [RejectReason; 18] = [
+    const ALL: [RejectReason; 22] = [
         RejectReason::EstimatorNotReady,
         RejectReason::ModeUnsupportedForVehicle,
         RejectReason::MissingSensorForMode,
@@ -82,6 +126,10 @@ fn reason(code: u32) -> &'static str {
         RejectReason::MotorOutputs,
         RejectReason::RcChannels,
         RejectReason::KillSwitch,
+        RejectReason::NotLevel,
+        RejectReason::PlatformFault,
+        RejectReason::NotLanded,
+        RejectReason::NotDisarmed,
     ];
     match ALL.into_iter().find(|r| *r as u32 == code) {
         Some(RejectReason::EstimatorNotReady) => "estimator not ready",
@@ -102,6 +150,11 @@ fn reason(code: u32) -> &'static str {
         Some(RejectReason::MotorOutputs) => "motor outputs (OUTn_FUNC)",
         Some(RejectReason::RcChannels) => "two RC functions on one channel",
         Some(RejectReason::KillSwitch) => "kill switch is on",
+        Some(RejectReason::NotLevel) => "not level (or IMU rotation wrong)",
+        // Which fault, from the platform's boot state.
+        Some(RejectReason::PlatformFault) => crate::platform_fault_text(),
+        Some(RejectReason::NotLanded) => "in the air (force: param2 21196)",
+        Some(RejectReason::NotDisarmed) => "disarm first",
         None => "?",
     }
 }

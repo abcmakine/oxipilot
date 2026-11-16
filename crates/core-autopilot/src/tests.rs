@@ -828,28 +828,874 @@ fn the_kill_switch_stops_the_motors_in_the_air_and_blocks_arming() {
         }));
 }
 
+/// `rc_step` with a magnetometer and 10 Hz GNSS, so position stays valid.
+fn rc_gnss_step(a: &mut Autopilot, k: u64, r: RcInput, commands: &[StampedCommand]) -> Outputs {
+    let ts = t(k * 1000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    let mag = [core_types::MagSample {
+        t: ts,
+        id: SensorId(0),
+        field_gauss: Vec3::new(0.26, 0.0, 0.37),
+    }];
+    let gnss = [core_types::GnssFix {
+        t: ts,
+        id: SensorId(0),
+        fix_type: core_types::GnssFixType::Fix3d,
+        lat_1e7: 399_334_000,
+        lon_1e7: 328_597_000,
+        alt_mm: 938_000,
+        vel_ned_mps: Vec3::ZERO,
+        h_acc_m: 0.5,
+        v_acc_m: 0.8,
+        s_acc_mps: 0.1,
+        satellites: 14,
+        utc_us: 0,
+    }];
+    a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            mag: &mag,
+            gnss: if k.is_multiple_of(100) { &gnss } else { &[] },
+            rc: Some(r),
+            commands,
+            ..Inputs::empty()
+        },
+    )
+}
+
+/// `with_switches` with a converged position estimate (3 s), so Return
+/// can start; continue from step 3000.
+fn with_switches_and_position() -> Autopilot {
+    let mut a = Autopilot::new(Config::sitl());
+    for (name, ch) in [("RC_RTL_CH", 7), ("RC_KILL_CH", 8)] {
+        a.params
+            .set(
+                &core_types::ParamId::from_name(name),
+                core_types::ParamValue::I32(ch),
+                false,
+            )
+            .unwrap();
+    }
+    let (_, o) = duragan_kos(&mut a, 0, 3000, 0.0);
+    assert!(o.state.flags.supports_position_control());
+    a
+}
+
 #[test]
 fn the_return_switch_asks_for_return_and_gives_the_mode_switch_back() {
-    let mut a = with_switches();
-    let _ = rc_step(&mut a, 500, rc_sw(1000, 1000, 1500, 1000, 1000));
-    let _ = rc_step(&mut a, 501, rc_sw(1000, 2000, 1500, 1000, 1000));
-    let _ = rc_step(&mut a, 502, rc_sw(1000, 2000, 1500, 1000, 1000));
+    let mut a = with_switches_and_position();
+    let _ = rc_gnss_step(&mut a, 3000, rc_sw(1000, 1000, 1500, 1000, 1000), &[]);
+    let _ = rc_gnss_step(&mut a, 3001, rc_sw(1000, 2000, 1500, 1000, 1000), &[]);
+    let _ = rc_gnss_step(&mut a, 3002, rc_sw(1000, 2000, 1500, 1000, 1000), &[]);
     assert_eq!(a.mode(), FlightMode::AltHold);
-    // High: Return is asked for (this test has no position, so the core
-    // refuses it; what matters is that the switch asked).
-    let o = rc_step(&mut a, 503, rc_sw(1000, 2000, 1500, 2000, 1000));
-    assert!(events(&o).any(|e| matches!(
-        e,
-        Event::CommandRejected { .. }
-            | Event::ModeChanged {
-                to: FlightMode::ReturnToLaunch,
-                ..
-            }
-    )));
-    // While high the mode switch is ignored; back to low it applies again.
-    let _ = rc_step(&mut a, 504, rc_sw(1000, 2000, 1000, 2000, 1000));
-    assert_ne!(a.mode(), FlightMode::Stabilize);
-    let _ = rc_step(&mut a, 505, rc_sw(1000, 2000, 1000, 1000, 1000));
-    let _ = rc_step(&mut a, 506, rc_sw(1000, 2000, 1000, 1000, 1000));
+    // High: Return starts (home was recorded at arming).
+    let o = rc_gnss_step(&mut a, 3003, rc_sw(1000, 2000, 1500, 2000, 1000), &[]);
+    assert!(events(&o).any(|e| e
+        == Event::ModeChanged {
+            from: FlightMode::AltHold,
+            to: FlightMode::ReturnToLaunch
+        }));
+    // While Return flies the mode switch waits; back to low it applies.
+    let _ = rc_gnss_step(&mut a, 3004, rc_sw(1000, 2000, 1000, 2000, 1000), &[]);
+    assert_eq!(a.mode(), FlightMode::ReturnToLaunch);
+    let _ = rc_gnss_step(&mut a, 3005, rc_sw(1000, 2000, 1000, 1000, 1000), &[]);
+    let _ = rc_gnss_step(&mut a, 3006, rc_sw(1000, 2000, 1000, 1000, 1000), &[]);
     assert_eq!(a.mode(), FlightMode::Stabilize);
+}
+
+#[test]
+fn arming_with_the_return_switch_high_does_not_start_return() {
+    let mut a = with_switches_and_position();
+    let _ = rc_gnss_step(&mut a, 3000, rc_sw(1000, 1000, 1500, 2000, 1000), &[]);
+    let mut started = false;
+    for k in 3001..3010 {
+        let o = rc_gnss_step(&mut a, k, rc_sw(1000, 2000, 1500, 2000, 1000), &[]);
+        started |= events(&o).any(|e| {
+            matches!(
+                e,
+                Event::ModeChanged {
+                    to: FlightMode::ReturnToLaunch,
+                    ..
+                }
+            )
+        });
+    }
+    assert!(!started, "Return fired on arming");
+    assert_eq!(a.mode(), FlightMode::AltHold);
+    // Cycled: now it is an edge.
+    let _ = rc_gnss_step(&mut a, 3010, rc_sw(1000, 2000, 1500, 1000, 1000), &[]);
+    let _ = rc_gnss_step(&mut a, 3011, rc_sw(1000, 2000, 1500, 2000, 1000), &[]);
+    assert_eq!(a.mode(), FlightMode::ReturnToLaunch);
+}
+
+#[test]
+fn a_refused_return_does_not_take_the_mode_switch_away() {
+    let mut a = with_switches();
+    a.params
+        .set(
+            &core_types::ParamId::from_name("RC_MODE6"),
+            core_types::ParamValue::I32(1),
+            false,
+        )
+        .unwrap();
+    // The last GNSS fix ages out: no position, so Return is refused.
+    for k in 500..1600 {
+        let _ = rc_step(&mut a, k, rc_sw(1000, 1000, 1000, 1000, 1000));
+    }
+    let _ = rc_step(&mut a, 1600, rc_sw(1000, 2000, 1000, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    let o = rc_step(&mut a, 1601, rc_sw(1000, 2000, 1000, 2000, 1000));
+    assert!(events(&o).any(|e| e
+        == Event::CommandRejected {
+            reason: RejectReason::MissingSensorForMode
+        }));
+    // The switch stays high; the mode switch still works.
+    let _ = rc_step(&mut a, 1602, rc_sw(1000, 2000, 2000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Manual);
+}
+
+#[test]
+fn the_kill_switch_refuses_a_ground_station_arm_too() {
+    let mut a = with_switches();
+    let arm = [cmd(CommandSource::GroundStation, Command::Arm)];
+    let ts = t(500_000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    let o = a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            // Arm switch already high at the first frame: no edge, and no
+            // disarm from it either; only the ground station asks.
+            rc: Some(rc_sw(1000, 2000, 1000, 1000, 2000)),
+            commands: &arm,
+            ..Inputs::empty()
+        },
+    );
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::KillSwitch
+        }));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    // Kill switch off: the same command arms.
+    s.t = t(501_000);
+    let o = a.step(
+        t(501_000),
+        &Inputs {
+            imu: &[s],
+            rc: Some(rc_sw(1000, 2000, 1000, 1000, 1000)),
+            commands: &arm,
+            ..Inputs::empty()
+        },
+    );
+    assert!(!events(&o).any(|e| matches!(e, Event::ArmRejected { .. })));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+}
+
+#[test]
+fn manual_cannot_override_a_forced_fence_action() {
+    let mut a = Autopilot::new(Config::sitl());
+    a.params
+        .set(
+            &core_types::ParamId::from_name("RC_MODE6"),
+            core_types::ParamValue::I32(1),
+            false,
+        )
+        .unwrap();
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // Outside the fence in the air, the action in force.
+    a.landed = false;
+    a.fence_forced = true;
+    let denied = |q: &EventQueue| {
+        q.iter().any(|(_, e)| {
+            e == Event::CommandRejected {
+                reason: RejectReason::ComplianceDenied,
+            }
+        })
+    };
+    // The mode switch to Manual.
+    let o = rc_step(&mut a, 502, rc8(1600, 2000, 2000));
+    assert!(denied(&o.events));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // A ground station SetMode(Manual).
+    let mut q = EventQueue::default();
+    a.handle_command(
+        t(503_000),
+        &cmd(
+            CommandSource::GroundStation,
+            Command::SetMode(FlightMode::Manual),
+        ),
+        &mut q,
+    );
+    assert!(denied(&q));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // In the SafetyOverride landing the fence forced: no operator mode.
+    a.mode = FlightMode::SafetyOverride;
+    for m in [
+        FlightMode::Manual,
+        FlightMode::Stabilize,
+        FlightMode::AltHold,
+        FlightMode::PositionHold,
+    ] {
+        let mut q = EventQueue::default();
+        a.handle_command(
+            t(504_000),
+            &cmd(CommandSource::GroundStation, Command::SetMode(m)),
+            &mut q,
+        );
+        assert!(denied(&q), "{m:?}");
+        assert_eq!(a.mode(), FlightMode::SafetyOverride, "{m:?}");
+    }
+}
+
+#[test]
+fn the_bench_limit_scales_so_motor_differences_stay_visible() {
+    assert_eq!(bench_scale(0.0), 0.0);
+    assert_eq!(bench_scale(IDLE_CMD), IDLE_CMD);
+    assert!((bench_scale(1.0) - BENCH_MOTOR_MAX).abs() < 1e-6);
+    // Two motors the controller wants apart stay apart (cutting at 0.3
+    // made both 0.3).
+    let (a, b) = (bench_scale(0.7), bench_scale(0.8));
+    assert!(a < b && b <= BENCH_MOTOR_MAX, "{a} {b}");
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(bench_scale(bad), 0.0, "{bad}");
+    }
+}
+
+/// A SITL autopilot whose IMU says it lies at `roll` (rad) on the ground.
+fn tilted(roll: f32) -> Autopilot {
+    let mut a = Autopilot::new(Config::sitl());
+    for k in 0..800u64 {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::ZERO);
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(
+            0.0,
+            9.806_65 * libm::sinf(roll),
+            -9.806_65 * libm::cosf(roll),
+        );
+        let _ = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                ..Inputs::empty()
+            },
+        );
+    }
+    a
+}
+
+#[test]
+fn arming_is_refused_upside_down_or_tilted_and_allowed_level() {
+    for (roll, ok) in [
+        (0.0f32, true),
+        (0.2, true),
+        (0.8, false),
+        (core::f32::consts::PI, false),
+    ] {
+        let mut a = tilted(roll);
+        let ts = t(800_000);
+        let mut s = imu(Vec3::ZERO);
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(
+            0.0,
+            9.806_65 * libm::sinf(roll),
+            -9.806_65 * libm::cosf(roll),
+        );
+        let arm = [cmd(CommandSource::GroundStation, Command::Arm)];
+        let o = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                rc: Some(rc(1000)),
+                commands: &arm,
+                ..Inputs::empty()
+            },
+        );
+        let refused = events(&o).any(|e| {
+            e == Event::ArmRejected {
+                reason: RejectReason::NotLevel,
+            }
+        });
+        assert_eq!(!refused, ok, "roll {roll}");
+    }
+}
+
+#[test]
+fn manual_mode_commands_rates_from_the_sticks() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    a.handle_command(
+        t(502_000),
+        &cmd(CommandSource::Rc, Command::SetMode(FlightMode::Manual)),
+        &mut EventQueue::default(),
+    );
+    assert_eq!(a.mode(), FlightMode::Manual);
+    a.landed = false;
+    // Roll right at mid throttle: the right motors (front right 0, rear
+    // right 3) slow down, the left ones speed up.
+    let mut r = rc8(1550, 2000, 1000);
+    r.channels[0] = 1800;
+    let mut o = Outputs::default();
+    for k in 503..520 {
+        o = rc_step(&mut a, k, r);
+    }
+    let m = o.actuators.motors;
+    assert_eq!(o.control_mode, ControlMode::RateControl);
+    assert!(m[1] > m[0] && m[2] > m[3], "{m:?}");
+}
+
+#[test]
+fn expo_keeps_the_ends_and_softens_the_centre() {
+    assert_eq!(expo(1.0, 0.7), 1.0);
+    assert_eq!(expo(-1.0, 0.7), -1.0);
+    assert_eq!(expo(0.0, 0.7), 0.0);
+    assert!((expo(0.5, 0.0) - 0.5).abs() < 1e-6, "0 is linear");
+    assert!(expo(0.5, 1.0) < 0.2, "1 is cubic: 0.125");
+    assert!(expo(0.3, 0.5) < 0.3);
+}
+
+#[test]
+fn manual_pitch_forward_raises_the_rear_motors() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    a.handle_command(
+        t(502_000),
+        &cmd(CommandSource::Rc, Command::SetMode(FlightMode::Manual)),
+        &mut EventQueue::default(),
+    );
+    assert_eq!(a.mode(), FlightMode::Manual);
+    a.landed = false;
+    // Pitch stick forward: nose down, so the rear motors (rear left 1,
+    // rear right 3) speed up and the front ones (front right 0, front
+    // left 2) slow down.
+    let mut r = rc8(1550, 2000, 1000);
+    r.channels[1] = 1800;
+    let mut o = Outputs::default();
+    for k in 503..520 {
+        o = rc_step(&mut a, k, r);
+    }
+    let m = o.actuators.motors;
+    assert_eq!(o.control_mode, ControlMode::RateControl);
+    assert!(m[1] > m[2] && m[3] > m[0], "{m:?}");
+}
+
+/// One step of a vehicle whose IMU says it lies at `roll` (rad).
+fn tilted_step(a: &mut Autopilot, k: u64, roll: f32, r: RcInput) -> Outputs {
+    let ts = t(k * 1000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(
+        0.0,
+        9.806_65 * libm::sinf(roll),
+        -9.806_65 * libm::cosf(roll),
+    );
+    a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            rc: Some(r),
+            ..Inputs::empty()
+        },
+    )
+}
+
+#[test]
+fn manual_collective_is_the_stick_whatever_the_attitude() {
+    let roll = 0.4;
+    let mut a = tilted(roll);
+    let _ = tilted_step(&mut a, 800, roll, rc8(1000, 1000, 1000));
+    let _ = tilted_step(&mut a, 801, roll, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    a.landed = false;
+    let full = 4.0 * MultirotorParams::quad_x_2kg().max_thrust_n;
+    // Stabilize tilts the thrust up to keep its vertical part.
+    let o = tilted_step(&mut a, 802, roll, rc8(1500, 2000, 1000));
+    let stab = -o.demanded_wrench.force_n.z;
+    assert!(stab > 0.5 * full * a.thrust_gain() * 1.05, "{stab}");
+    // Manual (rate mode, as PX4 Acro) passes the stick straight through.
+    a.handle_command(
+        t(803_000),
+        &cmd(CommandSource::Rc, Command::SetMode(FlightMode::Manual)),
+        &mut EventQueue::default(),
+    );
+    for k in 803..810 {
+        let o = tilted_step(&mut a, k, roll, rc8(1500, 2000, 1000));
+        assert_eq!(o.mode, FlightMode::Manual);
+        let c = -o.demanded_wrench.force_n.z;
+        let want = 0.5 * full * a.thrust_gain();
+        assert!((c - want).abs() < 1e-3 * want, "step {k}: {c} != {want}");
+    }
+}
+
+/// Armed in the air in `mode` at step 500 with a converged estimate.
+fn flying_in(mode: FlightMode) -> Autopilot {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    if mode != FlightMode::Stabilize {
+        a.handle_command(
+            t(502_000),
+            &cmd(CommandSource::Rc, Command::SetMode(mode)),
+            &mut EventQueue::default(),
+        );
+    }
+    assert_eq!(a.mode(), mode);
+    a.landed = false;
+    a
+}
+
+/// Steps with gyro readings beyond the sensor's range: implausible, they
+/// leave the attitude estimate invalid.
+fn saturate_gyro(a: &mut Autopilot, from: u64, n: u64) {
+    for k in from..from + n {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::new(40.0, 0.0, 0.0));
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+        let _ = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                rc: Some(rc8(1600, 2000, 1000)),
+                ..Inputs::empty()
+            },
+        );
+    }
+}
+
+#[test]
+fn manual_keeps_flying_without_an_attitude_estimate_but_not_without_the_gyro() {
+    // Stabilize needs the attitude: its loss is a failsafe.
+    let mut a = flying_in(FlightMode::Stabilize);
+    saturate_gyro(&mut a, 502, 20);
+    assert!(
+        !a.estimator
+            .state(t(521_000))
+            .flags
+            .supports_attitude_control()
+    );
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+    // Manual (rate mode) flies on the gyro: it carries on.
+    let mut a = flying_in(FlightMode::Manual);
+    saturate_gyro(&mut a, 503, 20);
+    assert!(
+        !a.estimator
+            .state(t(522_000))
+            .flags
+            .supports_attitude_control()
+    );
+    let o = rc_step(&mut a, 523, rc8(1600, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Manual);
+    assert_eq!(o.control_mode, ControlMode::RateControl);
+    // No plausible gyro reading for GYRO_LOSS_T: the failsafe takes over.
+    saturate_gyro(&mut a, 524, 99);
+    assert_eq!(a.mode(), FlightMode::Manual);
+    saturate_gyro(&mut a, 623, 2);
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+    // No IMU at all is the same.
+    let mut a = flying_in(FlightMode::Manual);
+    let _ = a.step(
+        t(700_000),
+        &Inputs {
+            rc: Some(rc8(1600, 2000, 1000)),
+            ..Inputs::empty()
+        },
+    );
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+}
+
+#[test]
+fn the_arming_tilt_limit_does_not_follow_the_stick_tilt_parameter() {
+    // A stick tilt tuned down to 5 degrees: an 11 degree slope still arms,
+    // and 45 degrees is refused though the stick tilt allows 60.
+    for (tilt_deg, roll, ok) in [(5.0f32, 0.2f32, true), (60.0, 0.8, false)] {
+        let mut a = tilted(roll);
+        a.params
+            .set(
+                &core_types::ParamId::from_name("STAB_TILT_MAX"),
+                core_types::ParamValue::F32(tilt_deg),
+                false,
+            )
+            .unwrap();
+        let arm = [cmd(CommandSource::GroundStation, Command::Arm)];
+        let ts = t(800_000);
+        let mut s = imu(Vec3::ZERO);
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(
+            0.0,
+            9.806_65 * libm::sinf(roll),
+            -9.806_65 * libm::cosf(roll),
+        );
+        let o = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                rc: Some(rc(1000)),
+                commands: &arm,
+                ..Inputs::empty()
+            },
+        );
+        let refused = events(&o).any(|e| {
+            e == Event::ArmRejected {
+                reason: RejectReason::NotLevel,
+            }
+        });
+        assert_eq!(!refused, ok, "STAB_TILT_MAX {tilt_deg}, roll {roll}");
+    }
+}
+
+/// `rc_step` with commands: RC at mid throttle with the arm switch high.
+fn flying_step(a: &mut Autopilot, k: u64, commands: &[StampedCommand]) -> Outputs {
+    let ts = t(k * 1000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            rc: Some(rc8(1500, 2000, 1000)),
+            commands,
+            ..Inputs::empty()
+        },
+    )
+}
+
+#[test]
+fn a_ground_station_disarm_in_the_air_is_refused() {
+    for source in [CommandSource::GroundStation, CommandSource::Onboard] {
+        for command in [Command::Disarm, Command::SetMode(FlightMode::Disarmed)] {
+            let mut a = flying_in(FlightMode::Stabilize);
+            let o = flying_step(&mut a, 503, &[cmd(source, command)]);
+            assert_eq!(a.mode(), FlightMode::Stabilize, "{source:?} {command:?}");
+            assert!(events(&o).any(|e| e
+                == Event::CommandRejected {
+                    reason: RejectReason::NotLanded
+                }));
+        }
+    }
+}
+
+#[test]
+fn a_ground_station_disarm_on_the_ground_is_accepted() {
+    let mut a = flying_in(FlightMode::Stabilize);
+    a.landed = true;
+    let _ = flying_step(
+        &mut a,
+        503,
+        &[cmd(CommandSource::GroundStation, Command::Disarm)],
+    );
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn a_forced_ground_station_disarm_works_in_the_air() {
+    let mut a = flying_in(FlightMode::AltHold);
+    let o = flying_step(
+        &mut a,
+        503,
+        &[cmd(
+            CommandSource::GroundStation,
+            Command::EmergencyStop { confirm: true },
+        )],
+    );
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(o.actuators.active_motors().iter().all(|m| *m == 0.0));
+}
+
+#[test]
+fn the_rc_arm_switch_still_disarms_in_the_air() {
+    // In the air with a manual throttle at the bottom: the pilot's own
+    // cut, not subject to the ground station's landed rule.
+    let mut a = flying_in(FlightMode::Stabilize);
+    let _ = rc_step(&mut a, 503, rc8(1000, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    // A failsafe or compliance disarm is not refused either.
+    let mut a = flying_in(FlightMode::Stabilize);
+    let _ = flying_step(
+        &mut a,
+        503,
+        &[cmd(CommandSource::Failsafe, Command::Disarm)],
+    );
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn a_platform_fault_blocks_every_arm() {
+    let mut a = Autopilot::new(Config {
+        platform_fault: true,
+        ..Config::sitl()
+    });
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let o = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::PlatformFault
+        }));
+    // The ground station's arm is refused the same way.
+    let o = flying_step(
+        &mut a,
+        502,
+        &[cmd(CommandSource::GroundStation, Command::Arm)],
+    );
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::PlatformFault
+        }));
+    // Without the fault the same sequence arms.
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+}
+
+/// `n` disarmed steps from step `k0` with this gyro reading: whether a
+/// calibration ended, and how.
+fn gyro_steps(
+    a: &mut Autopilot,
+    k0: u64,
+    n: u64,
+    gyro: impl Fn(u64) -> Vec3,
+) -> (Option<bool>, Outputs) {
+    let mut result = None;
+    let mut last = Outputs::default();
+    for k in k0..k0 + n {
+        let ts = t(k * 1000);
+        let mut s = imu(gyro(k));
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+        let o = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                ..Inputs::empty()
+            },
+        );
+        for e in events(&o) {
+            if let Event::GyroCalibration { ok } = e {
+                assert!(result.is_none(), "one result per calibration");
+                result = Some(ok);
+            }
+        }
+        last = o;
+    }
+    (result, last)
+}
+
+fn start_gyro_cal(a: &mut Autopilot, k: u64) -> Outputs {
+    let ts = t(k * 1000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            commands: &[cmd(CommandSource::GroundStation, Command::CalibrateGyro)],
+            ..Inputs::empty()
+        },
+    )
+}
+
+#[test]
+fn a_gyro_calibration_on_a_still_vehicle_takes_the_new_bias() {
+    let mut a = ap();
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    // The sensor has drifted since the start-up measured it.
+    let drift = Vec3::new(0.02, -0.01, 0.015);
+    let _ = start_gyro_cal(&mut a, 500);
+    let (result, o) = gyro_steps(&mut a, 501, 2100, |_| drift);
+    assert_eq!(result, Some(true));
+    let st = o.state;
+    assert!(
+        (st.gyro_bias_rps - drift).max_abs() < 3e-3,
+        "{:?}",
+        st.gyro_bias_rps
+    );
+    assert!(st.gyro_rps.max_abs() < 3e-3, "the rate reads zero again");
+}
+
+#[test]
+fn a_gyro_calibration_fails_when_the_vehicle_is_moved() {
+    let mut a = ap();
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = start_gyro_cal(&mut a, 500);
+    // Someone turns the frame half way through.
+    let (moved, _) = gyro_steps(&mut a, 501, 2100, |k| {
+        if (1200..1400).contains(&k) {
+            Vec3::new(0.5, 0.0, 0.0)
+        } else {
+            Vec3::ZERO
+        }
+    });
+    assert_eq!(moved, Some(false));
+}
+
+#[test]
+fn a_gyro_calibration_is_refused_while_armed() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    let o = flying_step(
+        &mut a,
+        502,
+        &[cmd(CommandSource::GroundStation, Command::CalibrateGyro)],
+    );
+    assert!(events(&o).any(|e| e
+        == Event::CommandRejected {
+            reason: RejectReason::NotDisarmed
+        }));
+}
+
+/// `n` disarmed steps from step `k0` at rest with this raw accelerometer
+/// reading; every event.
+fn accel_steps(a: &mut Autopilot, k0: u64, n: u64, accel: Vec3) -> (u8, Option<bool>) {
+    let (mut sides, mut end) = (0, None);
+    for k in k0..k0 + n {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::ZERO);
+        s.t = ts;
+        s.accel_mps2 = accel;
+        let o = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                ..Inputs::empty()
+            },
+        );
+        for e in events(&o) {
+            match e {
+                Event::AccelCalSide { done, .. } => sides = done,
+                Event::AccelCalibration { ok } => end = Some(ok),
+                _ => {}
+            }
+        }
+    }
+    (sides, end)
+}
+
+fn start_accel_cal(a: &mut Autopilot, k: u64) -> Outputs {
+    let ts = t(k * 1000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            commands: &[cmd(CommandSource::GroundStation, Command::CalibrateAccel)],
+            ..Inputs::empty()
+        },
+    )
+}
+
+/// What a sensor with this offset and scale reads for a true specific
+/// force (the calibration model is `true = (raw - offset) * scale`).
+fn raw_accel(truth: Vec3, offset: Vec3, scale: Vec3) -> Vec3 {
+    Vec3::new(
+        truth.x / scale.x + offset.x,
+        truth.y / scale.y + offset.y,
+        truth.z / scale.z + offset.z,
+    )
+}
+
+#[test]
+fn the_six_side_calibration_finds_offset_and_scale() {
+    const G: f32 = 9.806_65;
+    let mut a = ap();
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let offset = Vec3::new(0.25, -0.4, 0.6);
+    let scale = Vec3::new(1.02, 0.97, 1.05);
+    let _ = start_accel_cal(&mut a, 500);
+    // Level, nose up, nose down, left, right, upside down: any order.
+    let sides = [
+        Vec3::new(0.0, 0.0, -G),
+        Vec3::new(G, 0.0, 0.0),
+        Vec3::new(-G, 0.0, 0.0),
+        Vec3::new(0.0, G, 0.0),
+        Vec3::new(0.0, -G, 0.0),
+        Vec3::new(0.0, 0.0, G),
+    ];
+    let mut k = 501;
+    let mut end = None;
+    for (i, side) in sides.iter().enumerate() {
+        let (done, e) = accel_steps(&mut a, k, 1200, raw_accel(*side, offset, scale));
+        k += 1200;
+        if i < 5 {
+            assert_eq!(
+                done.count_ones() as usize,
+                i + 1,
+                "side {i} is measured once"
+            );
+            assert_eq!(e, None);
+        }
+        end = e;
+    }
+    assert_eq!(end, Some(true));
+    let got_o = params::vec3(a.params(), params::ACC_OFF_FIRST);
+    let got_s = params::vec3(a.params(), params::ACC_SCALE_FIRST);
+    assert!((got_o - offset).max_abs() < 1e-3, "{got_o:?}");
+    assert!((got_s - scale).max_abs() < 1e-3, "{got_s:?}");
+}
+
+#[test]
+fn a_side_is_not_measured_while_the_vehicle_is_turned_or_tilted() {
+    let mut a = ap();
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = start_accel_cal(&mut a, 500);
+    // 45 degrees between two sides: no side.
+    let (done, end) = accel_steps(&mut a, 501, 1500, Vec3::new(6.9, 0.0, -6.9));
+    assert_eq!((done, end), (0, None));
+    // Turning: the gyro says so.
+    let mut done = 0;
+    for k in 2001..3500 {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::new(0.5, 0.0, 0.0));
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+        let o = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                ..Inputs::empty()
+            },
+        );
+        for e in events(&o) {
+            if let Event::AccelCalSide { done: d, .. } = e {
+                done = d;
+            }
+        }
+    }
+    assert_eq!(done, 0);
+}
+
+#[test]
+fn an_accel_calibration_with_no_progress_times_out_and_changes_nothing() {
+    let mut a = ap();
+    let _ = duragan_kos(&mut a, 0, 500, 0.0);
+    let _ = start_accel_cal(&mut a, 500);
+    let (done, _) = accel_steps(&mut a, 501, 1200, Vec3::new(0.0, 0.0, -9.9));
+    assert_eq!(done, 1, "level is measured");
+    let (_, end) = accel_steps(&mut a, 1701, 61_000, Vec3::new(0.0, 0.0, -9.9));
+    assert_eq!(end, Some(false));
+    assert_eq!(params::vec3(a.params(), params::ACC_OFF_FIRST), Vec3::ZERO);
 }

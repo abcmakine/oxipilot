@@ -77,7 +77,7 @@ default = "ubx"
 type = "icm42688p"
 bus = "spi3"
 cs = "PA15"
-rotation = "yaw180"
+rotation = "cw180"
 
 [sensor.baro0]
 type = "dps310"

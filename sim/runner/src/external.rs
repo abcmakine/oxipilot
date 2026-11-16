@@ -221,6 +221,7 @@ pub fn run_external(
             params: core_autopilot::params::for_replay_log(&c.params),
             reset_cause: c.reset_cause,
             board_outputs: c.board_outputs,
+            platform_fault: c.platform_fault,
         };
         write_frame(w.as_mut(), |b| oxi_log::write_header(&h, b))?;
     }

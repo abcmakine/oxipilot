@@ -356,6 +356,7 @@ const NONE: u8 = 0;
 const NO_FLASH: u8 = 1;
 const RUNNING: u8 = 2;
 const FAILED: u8 = 3;
+const SHARED_BUS: u8 = 4;
 static STATE: AtomicU8 = AtomicU8::new(NONE);
 static FLIGHT: AtomicU32 = AtomicU32::new(0);
 static WRITTEN_KB: AtomicU32 = AtomicU32::new(0);
@@ -364,6 +365,19 @@ static INPUTS_OFF: AtomicU32 = AtomicU32::new(0);
 pub static FEED_MAX_US: AtomicU32 = AtomicU32::new(0);
 
 type FlashDev = FlashDevice<SpiDev, NoI2c>;
+
+/// Whether the log flash sits on the IMU's bus. The IMU is read in the
+/// control interrupt, which would preempt a flash transfer on the same bus
+/// mid-frame (and re-initialise the bus), so logging is then left off;
+/// boardlint rejects such a board too.
+fn flash_on_imu_bus(b: &BoardImage) -> bool {
+    let bus_of = |family: &str| {
+        b.sensors()
+            .find(|s| s.family.as_str() == family)
+            .map(|s| s.bus)
+    };
+    matches!((bus_of("flash"), bus_of("imu")), (Some(f), Some(i)) if f == i)
+}
 
 fn open_flash(b: &BoardImage) -> Option<FlashDev> {
     let s = b.sensors().find(|s| s.family.as_str() == "flash")?;
@@ -426,13 +440,17 @@ pub async fn encoder() -> ! {
 
 /// The writer: runs forever in the lowest-priority context.
 pub async fn run(image: Option<BoardImage>) -> ! {
-    let dev = if mode() == Mode::Off {
+    let shared = image.as_ref().is_some_and(flash_on_imu_bus);
+    let dev = if mode() == Mode::Off || shared {
         None
     } else {
         image.as_ref().and_then(open_flash)
     };
     let Some(dev) = dev else {
-        STATE.store(NO_FLASH, Ordering::Relaxed);
+        STATE.store(
+            if shared { SHARED_BUS } else { NO_FLASH },
+            Ordering::Relaxed,
+        );
         loop {
             // Nothing to write to: keep the ring empty.
             let mut f = [0u8; MAX_FRAME];
@@ -507,6 +525,7 @@ pub fn text(t: &mut impl core::fmt::Write) {
         ),
         NO_FLASH => write!(t, "log: no flash in the board image or it did not answer"),
         FAILED => write!(t, "log: FLASH ERROR, logging stopped"),
+        SHARED_BUS => write!(t, "log: OFF, flash shares the IMU bus"),
         _ => write!(t, "log: starting"),
     };
 }

@@ -208,6 +208,34 @@ fn check_firmware() {
     FW_CRC.store(v, Ordering::Relaxed);
 }
 
+/// Whether a boot fault must keep the vehicle from arming: the image
+/// check failed, the board setup is incomplete, or the parameter store did
+/// not give the last saved table. The core refuses arming with
+/// `PlatformFault` for the whole run; a reflash, a fixed board image or a
+/// successful Save (which restarts) clears it.
+fn platform_fault() -> bool {
+    FW_CRC.load(Ordering::Relaxed) == 2 || boot_fault() || params::store_fault()
+}
+
+/// A boot code that means the board is not set up as its image says. A
+/// board without a crystal (`BOOT_NO_HSE`) is a warning, not a fault: it
+/// flies on the internal oscillator.
+fn boot_fault() -> bool {
+    !matches!(BOOT.load(Ordering::Relaxed), BOOT_OK | BOOT_NO_HSE)
+}
+
+/// The arm-refusal text for `PlatformFault` (after "arm refused: ", 37
+/// characters left in the STATUSTEXT): which fault, and what to do.
+pub fn platform_fault_text() -> &'static str {
+    if FW_CRC.load(Ordering::Relaxed) == 2 {
+        "firmware CRC mismatch: reflash"
+    } else if boot_fault() {
+        "board setup fault (boot message)"
+    } else {
+        params::fault_text()
+    }
+}
+
 fn firmware_text() -> &'static str {
     match FW_CRC.load(Ordering::Relaxed) {
         0 => "firmware crc ok",
@@ -591,6 +619,7 @@ async fn main(_thread: Spawner) {
             core_autopilot::params::frame(&table),
         )),
         board_outputs: MOTOR_COUNT.load(Ordering::Relaxed),
+        platform_fault: platform_fault(),
         compliance: if bench {
             core_types::ComplianceConfig::bench()
         } else {
@@ -607,6 +636,7 @@ async fn main(_thread: Spawner) {
             params: config.params,
             reset_cause: config.reset_cause,
             board_outputs: config.board_outputs,
+            platform_fault: config.platform_fault,
         },
         log::Mode::from_param(table.i32(core_autopilot::params::LOG_MODE)),
     );
@@ -745,8 +775,8 @@ async fn mavlink_link(
         let mut tick: u32 = 0;
         loop {
             let o = OUTPUTS.latest();
-            let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 4] = [None; 4];
-            let mut lens = [0usize; 4];
+            let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 5] = [None; 5];
+            let mut lens = [0usize; 5];
             let mut add =
                 |k: usize, m: &dyn Fn(&mut [u8; MAX_FRAME_LEN], u8) -> usize, seq: &mut u8| {
                     let mut b = [0u8; MAX_FRAME_LEN];
@@ -760,6 +790,10 @@ async fn mavlink_link(
             if tick.is_multiple_of(3) {
                 let rc = rc::channels_message();
                 add(3, &|b, s| encode(&rc, s, VEHICLE, b), &mut seq);
+            }
+            if tick % 3 == 1 {
+                let so = motors::output_message();
+                add(4, &|b, s| encode(&so, s, VEHICLE, b), &mut seq);
             }
             if tick.is_multiple_of(25) {
                 let hb = heartbeat();
@@ -908,7 +942,20 @@ async fn mavlink_link(
             }
             if WANT_DFU.load(Ordering::Relaxed) {
                 embassy_time::Timer::after_millis(50).await;
-                platform_embassy::dfu::reboot_to_bootloader();
+                // Re-checked right before the reboot: armed since the
+                // command arrived (RC switch) cancels it.
+                if is_armed() {
+                    WANT_DFU.store(false, Ordering::Relaxed);
+                    send_ack(
+                        cmd::PREFLIGHT_REBOOT_SHUTDOWN,
+                        result::DENIED,
+                        &mut class,
+                        &mut seq,
+                    )
+                    .await;
+                } else {
+                    platform_embassy::dfu::reboot_to_bootloader();
+                }
             }
         }
     }
@@ -955,29 +1002,66 @@ async fn send_param(
 }
 
 /// The core command a `COMMAND_LONG` asks for: arm and disarm
-/// (`COMPONENT_ARM_DISARM`), a flight mode (`DO_SET_MODE`, param2 =
-/// `custom_mode`; 0 disarms).
-fn core_command(c: &CommandLong) -> Option<core_types::Command> {
-    use core_types::Command;
+/// (`COMPONENT_ARM_DISARM`, param1 exactly 1 or 0) or a flight mode
+/// (`DO_SET_MODE`, param2 = `custom_mode`, an exact integer 1..=7).
+/// `None` when the command is not one of these; `Some(Err(result))` when
+/// it is but its values are not accepted. Mode 0 never disarms here.
+/// `PREFLIGHT_CALIBRATION` with param1 exactly 1 starts a gyro
+/// calibration, with param5 exactly 1 the six-side accelerometer
+/// calibration; every other calibration is not supported.
+fn core_command(c: &CommandLong) -> Option<Result<core_types::Command, u8>> {
+    use core_types::{Command, FlightMode};
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    if c.command == cmd::PREFLIGHT_CALIBRATION {
+        return Some(if c.param1 == 1.0 {
+            Ok(Command::CalibrateGyro)
+        } else if c.param5 == 1.0 {
+            Ok(Command::CalibrateAccel)
+        } else {
+            Err(result::UNSUPPORTED)
+        });
+    }
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     if c.command == cmd::COMPONENT_ARM_DISARM {
+        // As PX4 and ArduPilot: param2 21196 forces a disarm (the core
+        // takes it as a confirmed emergency stop, honoured in the air);
+        // without it the core refuses a disarm in the air (`NotLanded`).
         return Some(if c.param1 == 1.0 {
-            Command::Arm
+            Ok(Command::Arm)
+        } else if c.param1 == 0.0 && c.param2 == FORCE_DISARM {
+            Ok(Command::EmergencyStop { confirm: true })
+        } else if c.param1 == 0.0 {
+            Ok(Command::Disarm)
         } else {
-            Command::Disarm
+            Err(result::DENIED)
         });
     }
     if c.command == cmd::DO_SET_MODE {
-        #[allow(clippy::cast_possible_truncation, reason = "small protocol values")]
+        #[allow(clippy::cast_possible_truncation, reason = "checked to be exact below")]
         let code = c.param2 as i32;
-        return if code == 0 {
-            Some(Command::Disarm)
+        #[allow(
+            clippy::float_cmp,
+            clippy::cast_precision_loss,
+            reason = "exact integer check; NaN casts to 0 and fails it"
+        )]
+        let exact = code as f32 == c.param2;
+        #[allow(clippy::cast_sign_loss, reason = "compared with a u32 constant")]
+        let mode = if !exact {
+            None
+        } else if code >= 0 && code as u32 == custom_mode::LAND {
+            // As in SITL (`sim-runner`'s `mavlink_link`): the ground
+            // station's Land button.
+            Some(FlightMode::Land)
         } else {
-            core_autopilot::params::mode_from_code(code).map(Command::SetMode)
+            core_autopilot::params::mode_from_code(code)
         };
+        return Some(mode.map(Command::SetMode).ok_or(result::DENIED));
     }
     None
 }
+
+/// `MAV_CMD_COMPONENT_ARM_DISARM` param2 magic value that forces a disarm.
+const FORCE_DISARM: f32 = 21196.0;
 
 /// Starts, renews or stops a motor test; the limits that hold while it
 /// runs are enforced in `motors.rs`.
@@ -1007,9 +1091,11 @@ fn motor_test(c: &CommandLong, armed: bool) -> u8 {
     )]
     {
         let ms = ((c.param4 * 1000.0) as u32).min(motors::TEST_MAX_MS);
-        motors::TEST_PERMILLE.store((c.param3 * 10.0) as u16, Ordering::Relaxed);
-        motors::TEST_UNTIL_MS.store(now.saturating_add(ms), Ordering::Relaxed);
-        motors::TEST_OUTPUT.store(c.param1 as u8, Ordering::Relaxed);
+        motors::start_test(
+            c.param1 as u8,
+            (c.param3 * 10.0) as u16,
+            now.saturating_add(ms),
+        );
     }
     result::ACCEPTED
 }
@@ -1019,8 +1105,12 @@ async fn handle_command(
     class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
     seq: &mut u8,
 ) {
+    // Addressed to another system: not ours to answer.
+    if c.target_system != 0 && c.target_system != VEHICLE.sysid {
+        return;
+    }
     let reboot = c.command == cmd::PREFLIGHT_REBOOT_SHUTDOWN;
-    let armed = OUTPUTS.latest().is_some_and(|o| o.is_armed());
+    let armed = is_armed();
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     let save = c.command == cmd::PREFLIGHT_STORAGE && c.param1 == 1.0;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
@@ -1037,16 +1127,33 @@ async fn handle_command(
         result::ACCEPTED
     } else if save && armed {
         result::DENIED
-    } else if let Some(command) = core_command(c) {
-        // Accepted here means "handed to the core"; the core's answer
-        // (armed, refused and why) follows as STATUSTEXT and heartbeat.
-        motors::stop_test();
-        COMMANDS.publish(core_types::StampedCommand {
-            t: Timestamp::ZERO,
-            source: core_types::CommandSource::GroundStation,
-            command,
-        });
-        result::ACCEPTED
+    } else if let Some(k) = core_command(c) {
+        match k {
+            Ok(command) => {
+                // Accepted here means "handed to the core"; the core's
+                // answer (armed, refused and why) follows as STATUSTEXT
+                // and heartbeat.
+                motors::stop_test();
+                COMMANDS.publish(core_types::StampedCommand {
+                    t: Timestamp::ZERO,
+                    source: core_types::CommandSource::GroundStation,
+                    command,
+                });
+                if armed && matches!(command, core_types::Command::Disarm) {
+                    // A disarm the core may refuse (`NotLanded`): answer
+                    // with what it did, a few control steps later.
+                    embassy_time::Timer::after_millis(20).await;
+                    if is_armed() {
+                        result::DENIED
+                    } else {
+                        result::ACCEPTED
+                    }
+                } else {
+                    result::ACCEPTED
+                }
+            }
+            Err(r) => r,
+        }
     } else if save && !params::fits() {
         // Never claim a save that cannot happen.
         result::FAILED
@@ -1071,29 +1178,44 @@ async fn handle_command(
     } else {
         result::UNSUPPORTED
     };
-    let mut b = [0u8; MAX_FRAME_LEN];
-    let n = encode(
-        &CommandAck {
-            command: c.command,
-            result: r,
-        },
-        *seq,
-        VEHICLE,
-        &mut b,
-    );
-    *seq = seq.wrapping_add(1);
-    let _ = write(class, &b[..n]).await;
+    send_ack(c.command, r, class, seq).await;
     if save && !armed && params::fits() {
         // Across a reset: the next boot erases and writes sector 10
         // before the control loop and the watchdog start.
         embassy_time::Timer::after_millis(50).await;
-        params::save();
+        // Armed since the command arrived (RC switch): no reset in flight.
+        if is_armed() {
+            send_ack(c.command, result::DENIED, class, seq).await;
+        } else {
+            params::save();
+        }
     }
     if hang && !armed {
         // After the ACK is out, so the ground station sees it accepted.
         embassy_time::Timer::after_millis(20).await;
-        HANG_TEST.store(true, Ordering::Relaxed);
+        if is_armed() {
+            send_ack(c.command, result::DENIED, class, seq).await;
+        } else {
+            HANG_TEST.store(true, Ordering::Relaxed);
+        }
     }
+}
+
+/// Whether the core's latest outputs say armed (none yet: not armed).
+fn is_armed() -> bool {
+    OUTPUTS.latest().is_some_and(|o| o.is_armed())
+}
+
+async fn send_ack(
+    command: u16,
+    r: u8,
+    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+    seq: &mut u8,
+) {
+    let mut b = [0u8; MAX_FRAME_LEN];
+    let n = encode(&CommandAck { command, result: r }, *seq, VEHICLE, &mut b);
+    *seq = seq.wrapping_add(1);
+    let _ = write(class, &b[..n]).await;
 }
 
 /// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 value for the bench

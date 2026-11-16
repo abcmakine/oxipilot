@@ -49,12 +49,12 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `RC_MAP_YAW` | int32 | 4 | 1 .. 16 | - | yes | Receiver channel of the yaw stick |
 | `RC_ARM_CH` | int32 | 5 | 0 .. 16 | - | yes | Arm switch channel (0: none): arms on low-to-high with throttle low, disarms when low on the ground or at low throttle |
 | `RC_MODE_CH` | int32 | 6 | 0 .. 16 | - | no | Mode switch channel (0: none); six positions, RC_MODE1..6 |
-| `RC_MODE1` | int32 | 2 | 2 .. 6 | - | no | Flight mode at mode switch position 1: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
-| `RC_MODE2` | int32 | 2 | 2 .. 6 | - | no | Flight mode at mode switch position 2: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
-| `RC_MODE3` | int32 | 3 | 2 .. 6 | - | no | Flight mode at mode switch position 3: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
-| `RC_MODE4` | int32 | 3 | 2 .. 6 | - | no | Flight mode at mode switch position 4: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
-| `RC_MODE5` | int32 | 4 | 2 .. 6 | - | no | Flight mode at mode switch position 5: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
-| `RC_MODE6` | int32 | 4 | 2 .. 6 | - | no | Flight mode at mode switch position 6: 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
+| `RC_MODE1` | int32 | 2 | 1 .. 6 | - | no | Flight mode at mode switch position 1: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
+| `RC_MODE2` | int32 | 2 | 1 .. 6 | - | no | Flight mode at mode switch position 2: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
+| `RC_MODE3` | int32 | 3 | 1 .. 6 | - | no | Flight mode at mode switch position 3: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
+| `RC_MODE4` | int32 | 3 | 1 .. 6 | - | no | Flight mode at mode switch position 4: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
+| `RC_MODE5` | int32 | 4 | 1 .. 6 | - | no | Flight mode at mode switch position 5: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
+| `RC_MODE6` | int32 | 4 | 1 .. 6 | - | no | Flight mode at mode switch position 6: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return |
 | `LOG_MODE` | int32 | 1 | 0 .. 2 | - | yes | Flight log from the next boot: 0 off, 1 normal (IMU 250 Hz, state 25 Hz, every other input; PX4's default profile), 2 replay (every input of every step, for exact replay; PX4 SDLOG_PROFILE replay) |
 | `FRAME_TYPE` | int32 | 0 | 0 .. 5 | - | yes | Multirotor frame from the next boot: 0 quad X, 1 quad +, 2 hexa X, 3 hexa +, 4 octo X, 5 octo + |
 | `VTX_BAND` | int32 | 0 | 0 .. 5 | - | no | VTX band: 0 leave the transmitter as it is, 1 A, 2 B, 3 E, 4 F (Fatshark), 5 R (Raceband) |
@@ -65,3 +65,13 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `VTX_PIT` | bool | false | - | - | no | VTX pit mode while disarmed where the transmitter supports it (SmartAudio 2.1, Tramp); otherwise VTX_LOW_DISARM applies |
 | `RC_RTL_CH` | int32 | 0 | 0 .. 16 | - | yes | Return switch channel (0: none): high starts Return, low gives the mode switch back |
 | `RC_KILL_CH` | int32 | 0 | 0 .. 16 | - | yes | Kill switch channel (0: none): high stops the motors at once, also in the air; arming is refused while it is high |
+| `ACRO_RATE` | float | 200 | 30 .. 1000 | deg/s | no | Manual (rate) mode: roll and pitch rate at full stick; nothing levels the vehicle (PX4 MC_ACRO_R_MAX) |
+| `ACRO_YAW_RATE` | float | 150 | 30 .. 1000 | deg/s | no | Manual (rate) mode: yaw rate at full stick (PX4 MC_ACRO_Y_MAX) |
+| `ACRO_EXPO` | float | 0.3 | 0 .. 1 | - | no | Manual (rate) mode: roll and pitch stick expo, 0 linear, 1 cubic: softer around centre, same rate at full stick (PX4 MC_ACRO_EXPO) |
+| `ACRO_EXPO_Y` | float | 0.3 | 0 .. 1 | - | no | Manual (rate) mode: yaw stick expo (PX4 MC_ACRO_EXPO_Y) |
+| `ACC_OFF_X` | float | 0 | -3 .. 3 | m/s^2 | yes | Accelerometer offset, body x: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_XOFF); 0 means not calibrated |
+| `ACC_OFF_Y` | float | 0 | -3 .. 3 | m/s^2 | yes | Accelerometer offset, body y: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_YOFF); 0 means not calibrated |
+| `ACC_OFF_Z` | float | 0 | -3 .. 3 | m/s^2 | yes | Accelerometer offset, body z: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_ZOFF); 0 means not calibrated |
+| `ACC_SCALE_X` | float | 1 | 0.8 .. 1.2 | - | yes | Accelerometer scale, body x (PX4 CAL_ACC0_XSCALE). Written by the six-side calibration |
+| `ACC_SCALE_Y` | float | 1 | 0.8 .. 1.2 | - | yes | Accelerometer scale, body y (PX4 CAL_ACC0_YSCALE). Written by the six-side calibration |
+| `ACC_SCALE_Z` | float | 1 | 0.8 .. 1.2 | - | yes | Accelerometer scale, body z (PX4 CAL_ACC0_ZSCALE). Written by the six-side calibration |
