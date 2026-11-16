@@ -147,6 +147,6 @@ Tramp, SmartAudio 1/2 power, frequency, channel and pit commands.
   one reads plausibly. Infineon's fuse-bit workaround (used by INAV and
   ArduPilot, applied by our driver) does not change it on this chip.
   Altitude is unaffected (it is relative to the boot reference); absolute
-  pressure is about 340 Pa off. Details: `docs/is-paketleri.md`.
+  pressure is about 340 Pa off. Details: `docs/work-packages.md`.
 
 Adding a driver: [Add a sensor driver](../guides/add-sensor-driver.md).

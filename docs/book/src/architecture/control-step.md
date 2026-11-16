@@ -23,7 +23,7 @@ time, sensors and actuators ([Layers and the core contract](overview.md)).
  |  IMU    imu.read(t) over SPI  -> platform_embassy::board::rotate (chip -> FRD)
  |  baro   BARO topic, newest sample if new           <- baro_task (I/O, every 31 ms)
  |  params params::CHANGES, up to 4, stamped t        <- PARAM_SET   (mavlink_link)
- |  cmds   COMMANDS, up to 2 per step, stamped t      <- COMMAND_LONG (mavlink_link)
+ |  cmds   COMMANDS, up to 4 per step, stamped t      <- COMMAND_LONG (mavlink_link)
  |  rc     rc::FRAME, newest frame if new, stamped t  <- rc::task (CRSF, DMA)
  |              |
  |              v
@@ -59,14 +59,16 @@ Details that matter when you change this path:
   `published()` count already handed over (`baro_seen`, `rc_seen`); a
   step without a new frame passes `None`, which the core reads as "no
   frame this step", not as a lost link.
-- **Commands per step.** The firmware drains at most 2 commands per step
-  (its local array); the core itself accepts up to
-  `MAX_COMMANDS_PER_STEP` (4). Anything left waits in the `COMMANDS`
-  topic for the next step; the topic holds 4 and drops the oldest when
-  full.
+- **Commands per step.** The firmware drains up to the core's
+  `MAX_COMMANDS_PER_STEP` (4) commands per step (its local array is sized
+  by that constant); a command is a few comparisons in `handle_command`,
+  so there is no timing reason to take fewer. Anything left waits in the
+  `COMMANDS` topic for the next step; the topic holds 4 and drops the
+  oldest when full.
 - **What runs after `step`** never changes the core's decision: the log
-  copies, `notices::scan` keeps the step's last arm refusal, refused
-  command, mode change or calibration event, `motors.rs` turns
+  copies, `notices::scan` queues the step's arm refusals, refused
+  commands, mode changes and calibration events (8 deep, oldest dropped),
+  `motors.rs` turns
   `Outputs::actuators` into DShot frames (the core's command is the only
   throttle source; see [Drivers](../subsystems/drivers.md#esc-output-dshot)).
 - **The watchdog** is fed only after a completed step. A step that never
@@ -187,7 +189,8 @@ mode:
 | Return | `advance_return`, `position_attitude_setpoint` | to `rtl_alt_m`, then `FS_DESCENT_VEL` | descending phase |
 | Mission | `advance_mission`, `position_attitude_setpoint` | to the item's height | a Land item |
 | SafetyOverride | level or hold position; rate damping without attitude | hold, then `FS_DESCENT_VEL`; 90 % hover without height | after the hold, with a height estimate |
-| Disarmed (and Land) | - | - | the safe output, controllers reset |
+| Land | the SafetyOverride branch: hold position, else level; the sticks nudge it while RC is there | `FS_DESCENT_VEL` (no hold) | always (it needs a height estimate) |
+| Disarmed | - | - | the safe output, controllers reset |
 
 Each armed branch calls `update_landed` and `update_idle_disarm`. After
 the branch: a suspected touchdown scales the automatic thrust down
@@ -242,7 +245,7 @@ from a log header and feeds it the logged `Inputs`; see
 |---|---|---|
 | `motors::Motors::update` | control interrupt | `actuators.motors`, armed flag |
 | `log::Feed::step` | control interrupt | inputs and outputs (copied, encoded later) |
-| `notices::scan` | control interrupt | arm refusals, refused commands, mode changes, calibration events |
+| `notices::scan` | control interrupt | arm refusals, refused commands, mode changes, calibration events (queued for `mavlink_link`) |
 | `mavlink_link` | I/O executor, ~25 Hz | `OUTPUTS.latest()`: ATTITUDE, HEARTBEAT mode and armed flag |
 | `led::task` | I/O executor | mode for the LED pattern |
 | `vtx::task` | I/O executor | armed flag (power and pit mode) |

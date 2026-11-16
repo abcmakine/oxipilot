@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Core events the pilot must see at once: an arm refusal and its reason,
-//! a refused command, a mode change. The control interrupt keeps the
-//! latest one; the telemetry loop sends it as one STATUSTEXT.
+//! a refused command, a mode change, calibration progress. The control
+//! interrupt queues them ([`scan`]); the telemetry loop sends them in
+//! order, one STATUSTEXT each ([`take`]).
+//!
+//! The queue is a single-producer, single-consumer ring of [`QUEUE`]
+//! atomics, lock-free and allocation-free: the producer is the control
+//! interrupt, which never waits; the consumer is the telemetry task, which
+//! the interrupt may preempt but never the other way round. When the
+//! consumer falls more than [`QUEUE`] notices behind, the oldest are
+//! dropped (counted in [`dropped`]); every event is in the flight log
+//! anyway.
 
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -9,11 +18,16 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use core_types::{Event, FlightMode, Outputs, RejectReason};
 use oxi_mavlink::{StatusText, Text50, severity};
 
-/// `kind << 16 | a << 8 | b` of the latest notice; 0: none.
-static LATEST: AtomicU32 = AtomicU32::new(0);
-/// Notices published, and the count the telemetry loop has sent.
+/// Notices the queue holds (a power of two, so the index wraps cleanly).
+pub const QUEUE: usize = 8;
+/// `kind << 16 | a << 8 | b` of notice `n` at `SLOTS[n % QUEUE]`.
+static SLOTS: [AtomicU32; QUEUE] = [const { AtomicU32::new(0) }; QUEUE];
+/// Notices published (written by the interrupt only).
 static PUBLISHED: AtomicU32 = AtomicU32::new(0);
-static SENT: AtomicU32 = AtomicU32::new(0);
+/// The next notice the telemetry loop sends (written by it only).
+static NEXT: AtomicU32 = AtomicU32::new(0);
+/// Notices overwritten before they were sent.
+static DROPPED: AtomicU32 = AtomicU32::new(0);
 
 const ARM_REFUSED: u32 = 1;
 const COMMAND_REFUSED: u32 = 2;
@@ -22,7 +36,8 @@ const GYRO_CAL: u32 = 4;
 const ACCEL_SIDE: u32 = 5;
 const ACCEL_CAL: u32 = 6;
 
-/// Keeps the step's last notice; called from the control interrupt.
+/// Queues the step's notices, in event order; called from the control
+/// interrupt. Never blocks: a full queue overwrites its oldest entry.
 pub fn scan(o: &Outputs) {
     for (_, e) in o.events.iter() {
         let v = match e {
@@ -36,18 +51,49 @@ pub fn scan(o: &Outputs) {
             Event::AccelCalibration { ok } => ACCEL_CAL << 16 | u32::from(ok),
             _ => continue,
         };
-        LATEST.store(v, Ordering::Relaxed);
-        let _ = PUBLISHED.fetch_add(1, Ordering::Relaxed);
+        let n = PUBLISHED.load(Ordering::Relaxed);
+        SLOTS[n as usize % QUEUE].store(v, Ordering::Relaxed);
+        // Release: the slot is written before the count says so.
+        PUBLISHED.store(n.wrapping_add(1), Ordering::Release);
     }
 }
 
-/// The notice to send, once.
-pub fn take() -> Option<StatusText> {
-    let p = PUBLISHED.load(Ordering::Relaxed);
-    if p == SENT.swap(p, Ordering::Relaxed) {
-        return None;
+/// The oldest notice not sent yet, or `None`. Called from the telemetry
+/// task only. A slot the interrupt overwrote while it was being read is
+/// detected by the count and skipped.
+fn pop() -> Option<u32> {
+    let mut next = NEXT.load(Ordering::Relaxed);
+    loop {
+        let published = PUBLISHED.load(Ordering::Acquire);
+        let behind = published.wrapping_sub(next);
+        if behind == 0 {
+            return None;
+        }
+        #[allow(clippy::cast_possible_truncation, reason = "QUEUE is 8")]
+        if behind > QUEUE as u32 {
+            // Overrun: the oldest are gone; continue with the oldest kept.
+            let _ = DROPPED.fetch_add(behind - QUEUE as u32, Ordering::Relaxed);
+            next = published.wrapping_sub(QUEUE as u32);
+        }
+        let v = SLOTS[next as usize % QUEUE].load(Ordering::Relaxed);
+        // Still valid if the producer has not come round to this slot again.
+        let after = PUBLISHED.load(Ordering::Acquire);
+        #[allow(clippy::cast_possible_truncation, reason = "QUEUE is 8")]
+        if after.wrapping_sub(next) <= QUEUE as u32 {
+            NEXT.store(next.wrapping_add(1), Ordering::Relaxed);
+            return Some(v);
+        }
     }
-    let v = LATEST.load(Ordering::Relaxed);
+}
+
+/// Notices dropped because the telemetry loop fell behind.
+pub fn dropped() -> u32 {
+    DROPPED.load(Ordering::Relaxed)
+}
+
+/// The next notice to send, oldest first; each is given once.
+pub fn take() -> Option<StatusText> {
+    let v = pop()?;
     let (a, b) = ((v >> 8) & 0xFF, v & 0xFF);
     let mut t = Buf { b: [0; 50], n: 0 };
     let sev = match v >> 16 {

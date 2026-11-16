@@ -16,7 +16,7 @@ The guide is worth something only while it matches the code.
 3. **The `docs` CI gate** fails when a generated page differs from the
    code or when the guide does not build.
 4. **One fact, one place.** Stable knowledge lives here; the history of
-   work packages and measurements stays in `docs/is-paketleri.md`; the
+   work packages and measurements stays in `docs/work-packages.md`; the
    reasons stay in the ADRs. This guide links to them instead of copying.
 
 Build and read locally:

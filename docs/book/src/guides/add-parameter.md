@@ -76,4 +76,4 @@ default returns, silently for the user). A log whose header names a
 parameter the table does not know cannot be decoded (`BadParam`), so an
 old log stops replaying; a rename therefore also needs a log
 `SCHEMA_VERSION` bump. `VEH_MASS`, `VEH_ARM` and `VEH_THRUST_MAX` were
-removed this way; their history is in `docs/is-paketleri.md`.
+removed this way; their history is in `docs/work-packages.md`.

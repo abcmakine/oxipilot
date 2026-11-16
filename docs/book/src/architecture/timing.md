@@ -38,4 +38,4 @@ host timings (see [Testing and measuring](../contributing/testing.md)).
 
 The estimator's covariance prediction runs every fourth IMU sample and
 never in the same step as a fusion ([ADR-0012](../subsystems/estimator.md#rate-split)).
-History of every measurement: `docs/is-paketleri.md`.
+History of every measurement: `docs/work-packages.md`.

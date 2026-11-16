@@ -3,7 +3,7 @@
 
 An experienced engineer heard a short description of the project and
 proposed six directions. Each is weighed here against the plan
-(`docs/plan/otopilot-proje-plani.md`) and against what exists today. This
+(`docs/plan/project-plan.md`) and against what exists today. This
 is a backlog, not a decision: anything taken up gets an ADR first.
 
 **A correction to the premise.** The review assumes RTIC/Embassy,

@@ -1006,7 +1006,6 @@ fn dot(a: &[f32; N], b: &[f32; N]) -> f32 {
     a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
 }
 
-/// Row `i` of the GNSS position Jacobian: `[-p̂^  0  I  0  0]`.
 /// Horizontal specific force (body) predicted by the drag model, m/s².
 fn drag_prediction(nav: &Nav, k: f32) -> [f32; 2] {
     let vb = nav.q.rotate_inv(nav.v);
@@ -1060,6 +1059,7 @@ fn numeric_rows<const M: usize>(nav: &Nav, h: impl Fn(&Nav) -> [f32; M]) -> [[f3
     rows
 }
 
+/// Row `i` of the GNSS position Jacobian: `[-p̂^  0  I  0  0]`.
 fn pos_row(nav: &Nav, i: usize) -> [f32; N] {
     world_row(Mat3::skew(nav.p), IP, i)
 }

@@ -8,7 +8,7 @@ first flight, the packages that belong to the project owner, and the open
 questions carried into Phase 1. Open items are marked "Open" in the tables
 and notes.
 
-The Phase 0 items of the plan (`docs/plan/otopilot-proje-plani.md`) are split
+The Phase 0 items of the plan (`docs/plan/project-plan.md`) are split
 into work packages that can be carried out. **This file is the single source
 of truth for the project:** a package is not counted as closed until its
 status is updated here.
@@ -125,6 +125,7 @@ owner's bench; what can be done in SITL comes first.
 | Audit 2 (2026-11-16) | 146476 B + 14464 B | 29144 B bss | platform-fault arming block, in-air disarm rule, audit fixes (not flashed) |
 | Gyro calibration (2026-11-16) | 147596 B + 14536 B | 29144 B bss | calibration command, event and notices (not flashed) |
 | Accel calibration (2026-11-16) | 150644 B + 15784 B | 29192 B bss | six-side calibration, 6 parameters (64) |
+| Audit 3 (2026-11-16) | 151964 B + 15896 B | 29224 B bss | operator Land, notice queue, ACK verdicts, audit fixes (not flashed) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1344,6 +1345,46 @@ Sensors: six tiles the vehicle ticks off, then Save. Board
 it works. F405: text
 150 644 B, rodata 15 784 B, bss 29 192 B. Still open: level trim (board
 not mounted flat), compass calibration when a compass is fitted.
+
+Audit 3 (2026-11-16): operator Land and a set of audit fixes, in one
+working tree. **Not flashed or verified on the board yet.**
+Core: **Land works** ("land here, now", PX4 Land / ArduPilot LAND).
+`Command::Land` and `SetMode(Land)` from any armed mode (a failsafe hold
+included) enter `FlightMode::Land` (`enter_land`); it is flown by the
+SafetyOverride branch of `control`, not a second landing: position held
+when the estimate allows, else level; the sticks nudge it while RC is
+there; descent at `FS_DESCENT_VEL`; the touchdown detection with its
+thrust ramp; disarm 1 s on the ground. Refused while disarmed
+(`NotArmed`, checked first), without attitude or height, and while a
+geofence action is in force (`ComplianceDenied`: Land joins the operator
+modes the fence refuses). The pilot leaves it with the mode switch (only
+a change acts) or a command; RC loss does not interrupt it; loss of
+attitude or height hands over to SafetyOverride. `RC_MODEn` accepts 7
+(Land); still 64 parameters, no wire or schema change (Land had its
+numbers). A test pairs every parameter index constant with its name.
+Embedded: notices are a lock-free 8-entry queue (oldest dropped and
+counted, `notices lost` in STATUSTEXT slot 6) sent one per telemetry
+tick in order, instead of latest-wins; the board's COMMAND_ACK for arm,
+disarm and mode commands is the core's answer (20 ms later from the
+outputs, DENIED when not done), as SITL's; `NAV_LAND` is handled on the
+board; the control step drains `MAX_COMMANDS_PER_STEP` (4) commands, not
+2; with the bench profile the STATUSTEXT rotation runs at half speed so
+slots 1, 3, 5 are sent again; a board image without a crystal
+(`BOOT_NO_HSE`) is a warning for the heartbeat, the boot STATUSTEXT and
+the LED too, as for arming. MAVLink tests cover the CRC extras of
+RC_CHANNELS and SERVO_OUTPUT_RAW and their round trips. Stale comments
+fixed (`rc.rs`, `imu_dropout`, `reject_params`, the GNSS position
+Jacobian row).
+Verify on the board: OxiDeck Land while hovering (AltHold and
+PositionHold, and Stabilize without GNSS): descends in place, touches
+down, disarms after about 1 s, the ACK is ACCEPTED and the heartbeat
+shows Land; Land while disarmed gives DENIED and `refused: not armed`;
+the mode switch moved during Land takes over; an `RC_MODEn` slot at 7;
+two notices close together (for example arm refused, then a mode change)
+both arrive in order; an arm refused by the core is ACK DENIED; the bench
+profile rotation shows loop timing, storage and estimator bench; the
+command ACK wait (20 ms) does not disturb the 25 Hz telemetry. F405: text
+151 964 B, rodata 15 896 B, bss 29 224 B.
 
 Also open: the worst-case step. F15i keeps fusions and the covariance
 prediction in separate steps (worst 697 us with baro), but the worst step

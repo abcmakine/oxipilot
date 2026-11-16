@@ -6,7 +6,7 @@ Oxipilot is an open-source autopilot written in Rust with **one core for
 air, land and sea vehicles**. This guide explains how it is built and why,
 so that every contributor extends it the same way.
 
-The project plan (`docs/plan/otopilot-proje-plani.md`, Turkish) is the
+The project plan (`docs/plan/project-plan.md`, Turkish) is the
 source of the goals; architecture decisions are recorded as ADRs
 (`docs/adr/`). This guide describes the system **as it is now** and links
 to both. Where the code does not yet do what the plan asks, the page says
@@ -45,4 +45,4 @@ first, keep the [Code map](reference/code-map.md) and the
 | Binary logging + host decoder | On-board flight log on the SPI flash (`LOG_MODE`: normal PX4-like rates, or replay with every input) and replay on the host; **the decoder `logdec` and download over MAVLink are not implemented yet** |
 | **Gate:** stabilize and position-hold flight on an F405 | **Not yet flown** - arming from the transmitter, motor order and direction are done on the bench; next: `BENCH_PROFILE` off and a first hover in Stabilize |
 
-The work log with every package and measurement is `docs/is-paketleri.md`.
+The work log with every package and measurement is `docs/work-packages.md`.

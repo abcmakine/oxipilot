@@ -2,9 +2,11 @@
 # The IMU loses half of its samples for 1 s, then recovers. Lost
 # samples "do not arrive later": about 500 samples are expected in the window at 1 kHz.
 #
-# Note: since the core does not yet have an estimator, it does not raise
-# `SensorTimeout` on IMU silence. When the estimator arrives (after A11), an
-# `event = "SensorTimeout"` check should be added here.
+# The estimator propagates on the samples that do arrive (about 500 Hz in
+# the window) and keeps the attitude; the vehicle is disarmed, so nothing
+# else reacts. The core raises no `SensorTimeout` for a thinned IMU stream
+# (only Manual mode watches the gyro, `GYRO_LOSS_T`), hence no critical
+# event below.
 
 [scenario]
 name = "imu_dropout"

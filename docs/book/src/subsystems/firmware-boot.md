@@ -88,7 +88,10 @@ firmware's clock configuration).
    MAVLink link.
 
 A failing step is reported, not hidden: the boot code goes into
-STATUSTEXT and the heartbeat shows CRITICAL.
+STATUSTEXT and the heartbeat shows CRITICAL. A board image without a
+crystal (`BOOT_NO_HSE`) is a warning everywhere: it arms, the boot
+STATUSTEXT is WARNING, the heartbeat is not CRITICAL and the LED shows
+the normal patterns (all follow `boot_fault`).
 
 **Boot faults block arming.** `main.rs` `platform_fault()` sets
 `Config::platform_fault` when the firmware CRC does not match its stamp

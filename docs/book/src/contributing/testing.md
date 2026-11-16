@@ -171,4 +171,4 @@ Then, on the desk, **props off**:
 One-off experiments on the board (a register flipped to test a
 hypothesis) are flashed, measured and reverted; only the conclusion is
 committed. Every board measurement and size change goes into
-`docs/is-paketleri.md`.
+`docs/work-packages.md`.

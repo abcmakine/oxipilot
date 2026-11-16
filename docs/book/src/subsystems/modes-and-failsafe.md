@@ -16,10 +16,40 @@ is an empty placeholder crate. Where each rule is decided:
 | PositionHold | + horizontal position (real GNSS) | Holds position and altitude |
 | Mission | position, a valid mission | Flies the uploaded items ([Missions](missions.md)) |
 | Return | position, home | Back to home, hover, land, disarm |
-| Land | - | **Not implemented:** the mode has a number (7) but the core refuses it (`ModeUnsupportedForVehicle`), as it refuses `Command::Land` and `Command::Takeoff`. Landing is the descent phase of Return, a mission Land item, or SafetyOverride |
+| Land | attitude, vertical estimate | "Land here, now" (PX4 Land, ArduPilot LAND), see [below](#land) |
 | SafetyOverride | - | Level attitude and controlled descent when RC or attitude is lost (in Manual: when the gyro is lost) |
 
 The MAVLink `custom_mode` numbers are in the [MAVLink contract](../reference/mavlink.md).
+
+### Land
+
+The operator's landing: `Command::Land` or `SetMode(Land)`, from the
+ground station (`DO_SET_MODE` 7, `NAV_LAND`), the mode switch (an
+`RC_MODEn` slot set to 7) or any other source.
+
+- **Entry** from any armed mode, a failsafe hold included
+  (`enter_land`). Refused while disarmed (`NotArmed`), without attitude
+  (`EstimatorNotReady`) or height (`MissingSensorForMode`: neither the
+  descent nor the touchdown could be known), and while a geofence action
+  is in force (`ComplianceDenied`).
+- **Descent** where it is, at `FS_DESCENT_VEL`, with the same code as the
+  failsafe landing (the SafetyOverride branch of `control`, without its
+  hold): the horizontal position is held when the estimate supports
+  position control, otherwise the attitude is levelled. While RC is
+  there the sticks nudge it (velocity with a position, tilt as in
+  Stabilize without one) and the yaw stick turns it; the throttle stick
+  does nothing. Touchdown: the [landing detection](#landing-detection)
+  with the thrust ramp, then a disarm 1 s on the ground.
+- **Exit**: the pilot leaves it with another mode, by moving the mode
+  switch (its current position is taken at entry, so only a change acts)
+  or by a command. A landing the fence or a failsafe started is
+  SafetyOverride, not Land: the fence's cannot be left until the vehicle
+  is back inside (Land included), a failsafe's follows the failsafe rules
+  below.
+- **Losses**: RC loss does not interrupt it (as PX4 and ArduPilot); loss
+  of attitude or of the height estimate hands over to SafetyOverride
+  (rate damping, or the level open-loop descent); loss of position only
+  stops the position hold (levelled instead).
 
 ## Arming
 
@@ -83,8 +113,8 @@ ground station sends, so they get the same checks:
   descent, so there only the ground counts. A bumped switch does not cut
   the motors in flight.
 - **Mode switch** `RC_MODE_CH` (default 6, AUX2) with six positions, the
-  mode of each in `RC_MODE1` .. `RC_MODE6` (2 Stabilize, 3 AltHold,
-  4 PositionHold, 5 Mission, 6 Return). The bands are the midpoints of the
+  mode of each in `RC_MODE1` .. `RC_MODE6` (1 Manual, 2 Stabilize,
+  3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land). The bands are the midpoints of the
   pulses six-position switches commonly send, so a 3-position switch gives
   positions 1, 4, 6: by default Stabilize, AltHold, PositionHold. It acts
   on a change of position and once after arming; a ground station mode

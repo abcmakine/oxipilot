@@ -81,7 +81,7 @@ code, the code is given.
 | **Normal log** | `LOG_MODE` 1: thinned inputs, outputs at 25 Hz; not replayable. |
 | **Replay** | `tools/replay`: rebuilds the core from a log header and compares its outputs with the logged ones (default tolerance 1e-5, 0 in the JSBSim gate). |
 | **msp-bench** | Host tool: a board still running Betaflight streams its sensors over MSP, the core runs on the host. |
-| **Work packages** | `docs/is-paketleri.md`: what is being done, measurements, size history. |
+| **Work packages** | `docs/work-packages.md`: what is being done, measurements, size history. |
 
 ## CI gates (`tools/ci/kapilar.sh`)
 

@@ -648,7 +648,10 @@ impl Autopilot {
             && !att_ok
             && self.mode != FlightMode::Manual
             && (is_operator_mode(self.mode)
-                || matches!(self.mode, FlightMode::ReturnToLaunch | FlightMode::Mission))
+                || matches!(
+                    self.mode,
+                    FlightMode::ReturnToLaunch | FlightMode::Mission | FlightMode::Land
+                ))
         {
             // Attitude lost: descend without waiting.
             self.enter_failsafe(t, false, events);
@@ -690,6 +693,11 @@ impl Autopilot {
         }
         if self.mode == FlightMode::AltHold && !flags.vertical_valid {
             self.set_mode(t, FlightMode::Stabilize, events);
+        }
+        if self.mode == FlightMode::Land && !flags.vertical_valid {
+            // Height lost while landing: the failsafe's level, open-loop
+            // descent (touchdown can no longer be detected).
+            self.enter_failsafe(t, false, events);
         }
         self.supervise_fence(t, events);
         self.att_was_valid = att_ok;
@@ -753,6 +761,32 @@ impl Autopilot {
     /// Whether Return can be entered: needs a home position and a horizontal position estimate.
     fn can_return(&self, t: Timestamp) -> bool {
         self.home_ne.is_some() && self.estimator.state(t).flags.supports_position_control()
+    }
+
+    /// Enters Land: descends where it is at `FS_DESCENT_VEL`, holding the
+    /// horizontal position when the estimate supports it, otherwise level;
+    /// touchdown is detected as in the failsafe landing and the vehicle
+    /// disarms on the ground. The climb integrator is kept from a height
+    /// mode (no sag at entry) and reset from a manual-throttle one, whose
+    /// controller has not been running.
+    fn enter_land(&mut self, t: Timestamp, events: &mut EventQueue) {
+        let st = self.estimator.state(t);
+        self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
+        self.alt_sp = st.altitude_m();
+        if self.manual_throttle() || self.mode == FlightMode::SafetyOverride {
+            self.climb_ctrl.reset();
+        }
+        self.vel_ctrl.reset();
+        self.fs_since = None;
+        self.fs_hold = false;
+        self.landing_since = None;
+        self.idle_since = None;
+        // The mode switch leaves Land on its next change, not on the next
+        // frame (it acts "once" when its position is not known).
+        if let Some(us) = self.rc_channel_us(self.params.i32(params::RC_MODE_CH)) {
+            self.mode_pos = Some(mode_switch_position(us));
+        }
+        self.set_mode(t, FlightMode::Land, events);
     }
 
     /// Enters Return: climbs in place to the return altitude, then goes
@@ -1008,7 +1042,10 @@ impl Autopilot {
                     (collective, tq, ControlMode::PositionControl)
                 }
             }
-            FlightMode::SafetyOverride => {
+            FlightMode::SafetyOverride | FlightMode::Land => {
+                // One landing for the failsafe and for Land (the operator's
+                // "land here"); Land has no hold phase and lets the sticks
+                // nudge it while RC is there.
                 // No landing is requested in the Hold phase; it is requested in the action (Land/Descend).
                 // Without a vertical estimate the climb rate means nothing:
                 // "still" would be read as "on the ground" in the air and
@@ -1037,8 +1074,13 @@ impl Autopilot {
                         ControlMode::AttitudeControl,
                     )
                 } else if st.flags.supports_attitude_control() {
+                    let nudge = self.mode == FlightMode::Land && self.rc_ok(t);
                     let sp = if st.flags.supports_position_control() {
-                        self.position_attitude_setpoint(&st, dt, false)
+                        self.position_attitude_setpoint(&st, dt, nudge)
+                    } else if nudge {
+                        // Level with the sticks centred; the pilot may tilt
+                        // it as in Stabilize.
+                        self.stick_attitude_setpoint(dt)
                     } else {
                         AttitudeSetpoint {
                             att: attitude_from_euler(0.0, 0.0, self.yaw_sp),
@@ -1521,9 +1563,6 @@ impl Autopilot {
         }
     }
 
-    /// Rejects the parameter changes in this step (there is no parameter table
-    /// yet). Also called in a step where the clock went backwards: the change is not
-    /// silently swallowed there either.
     /// Acts on what a sample did to the accelerometer calibration: a
     /// measured side is reported; the end writes `ACC_OFF_*` and
     /// `ACC_SCALE_*` (in effect at once, stored by the next save).
@@ -1726,6 +1765,9 @@ impl Autopilot {
         &self.params
     }
 
+    /// Refuses this step's parameter changes, one `ParamRejected` for each
+    /// of the first `MAX_PARAM_UPDATES_PER_STEP`: called in a step where the
+    /// clock went backwards, so a change is not silently swallowed there.
     fn reject_params(t: Timestamp, input: &Inputs<'_>, events: &mut EventQueue) {
         for p in input.params.iter().take(MAX_PARAM_UPDATES_PER_STEP) {
             events.push(t, Event::ParamRejected { id: p.id });
@@ -1814,11 +1856,16 @@ impl Autopilot {
                 FlightMode::Manual
                 | FlightMode::Stabilize
                 | FlightMode::AltHold
-                | FlightMode::PositionHold,
-            ) if self.fence_forced && self.mode.allows_armed() => {
+                | FlightMode::PositionHold
+                | FlightMode::Land,
+            )
+            | Command::Land
+                if self.fence_forced && self.mode.allows_armed() =>
+            {
                 // SHT-İHA: the geofence action cannot be overridden while
-                // the vehicle is outside, by any operator mode, whether the
-                // action is Return or the SafetyOverride landing.
+                // the vehicle is outside, by any operator mode (Land
+                // included), whether the action is Return or the
+                // SafetyOverride landing.
                 reject(events, RejectReason::ComplianceDenied);
             }
             Command::EmergencyStop { confirm } => {
@@ -1960,7 +2007,25 @@ impl Autopilot {
                     self.set_mode(t, FlightMode::PositionHold, events);
                 }
             }
-            Command::SetMode(_) | Command::Takeoff { .. } | Command::Land => {
+            Command::Land | Command::SetMode(FlightMode::Land) => {
+                // "Land here, now" (PX4 Land, ArduPilot LAND) from any
+                // armed mode. Armed first, so a disarmed request reads
+                // "not armed" whatever the estimate.
+                if !self.mode.allows_armed() {
+                    reject(events, RejectReason::NotArmed);
+                } else if self.mode == FlightMode::Land {
+                    reject(events, RejectReason::AlreadyInState);
+                } else if !self.attitude_ok(t) {
+                    reject(events, RejectReason::EstimatorNotReady);
+                } else if !self.estimator.state(t).flags.vertical_valid {
+                    // Without a height estimate neither the descent rate
+                    // nor the touchdown can be known.
+                    reject(events, RejectReason::MissingSensorForMode);
+                } else {
+                    self.enter_land(t, events);
+                }
+            }
+            Command::SetMode(_) | Command::Takeoff { .. } => {
                 let reason = if self.attitude_ok(t) {
                     RejectReason::ModeUnsupportedForVehicle
                 } else {

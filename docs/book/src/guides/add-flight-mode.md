@@ -5,11 +5,12 @@ A flight mode is what the operator selects; the control layer below it
 [Modes, arming and failsafe](../subsystems/modes-and-failsafe.md) and
 phase 7 of [Life of a control step](../architecture/control-step.md#7-control-and-allocation).
 
-`FlightMode::Land` is the worked example of a mode that is only half
-there: it has a number everywhere (log, MAVLink, scenarios, notices) but
-no entry in `handle_command` and no branch in `control`, so every request
-for it is refused with `ModeUnsupportedForVehicle`. Finishing it follows
-these same steps.
+`FlightMode::Land` is the most recent worked example: it had a number
+everywhere (log, MAVLink, scenarios, notices) long before it had an arm
+in `handle_command` (`Command::Land | Command::SetMode(FlightMode::Land)`
+-> `enter_land`) and a branch in `control` (it shares SafetyOverride's
+landing instead of writing a second one). Until then every request fell
+into the catch-all and was refused with `ModeUnsupportedForVehicle`.
 
 ## Steps
 
@@ -45,12 +46,14 @@ these same steps.
    `sim/runner/src/mavlink_link.rs`, and the table in
    [MAVLink contract](../reference/mavlink.md).
 7. **Selectable from the board.** `core_command` (`DO_SET_MODE`) accepts
-   what `params::mode_from_code` returns plus Land. To put it on the
+   what `params::mode_from_code` returns (1..7). To put it on the
    transmitter's mode switch, extend `mode_from_code` and raise `max` of
    `RC_MODE1` .. `RC_MODE6` in `DEFS` (then regenerate the parameter page,
    see [Add a parameter](add-parameter.md)).
 8. **Notices.** `crates/firmware/src/notices.rs`, `mode`: add it to `ALL`
-   (raise the array size) and give it a short name.
+   (raise the array size) and give it a short name. The board's
+   `COMMAND_ACK` for a mode request compares the heartbeat's mode with the
+   one asked for (`Done` in `main.rs`): nothing to add there.
 9. **Scenarios.** `ModeName` in `sim/runner/src/scenario.rs` and
    `ModeName::of` (no wildcard: does not compile until named).
 10. **OxiDeck** has its own mode mapping (`mode_from_custom` in

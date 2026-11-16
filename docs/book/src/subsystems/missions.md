@@ -14,4 +14,4 @@ Crate: `core-mission`; flown by `core-autopilot` in Mission mode.
   implemented in the SITL link; on the board it comes with GNSS.
 
 Persistence across a reboot, geofence and rally items over the mission
-protocol are open items (`docs/is-paketleri.md`).
+protocol are open items (`docs/work-packages.md`).

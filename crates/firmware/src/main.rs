@@ -219,7 +219,9 @@ fn platform_fault() -> bool {
 
 /// A boot code that means the board is not set up as its image says. A
 /// board without a crystal (`BOOT_NO_HSE`) is a warning, not a fault: it
-/// flies on the internal oscillator.
+/// flies on the internal oscillator. Arming, the heartbeat's
+/// `system_status`, the boot STATUSTEXT's severity and the LED all follow
+/// this one answer.
 fn boot_fault() -> bool {
     !matches!(BOOT.load(Ordering::Relaxed), BOOT_OK | BOOT_NO_HSE)
 }
@@ -481,11 +483,12 @@ fn TIM6_DAC() {
         for u in &mut ups[..k] {
             u.t = t;
         }
+        // As many as the core takes in one step; more wait in the topic.
         let mut cmds = [core_types::StampedCommand {
             t,
             source: core_types::CommandSource::GroundStation,
             command: core_types::Command::Disarm,
-        }; 2];
+        }; core_types::MAX_COMMANDS_PER_STEP];
         let nc = c.cmd_rx.drain_into(&mut cmds);
         for x in &mut cmds[..nc] {
             x.t = t;
@@ -806,10 +809,18 @@ async fn mavlink_link(
                 add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
             } else if tick.is_multiple_of(25) {
                 // Rotate the boot status, the loop timing and the baro.
-                // While the bench profile is on, every other message says so.
-                let bench_warning = BENCH.load(Ordering::Relaxed) && (tick / 25) % 2 == 1;
-                let slot = (tick / 25) % 14;
+                // While the bench profile is on, every other message says
+                // so and the rotation runs at half speed, so every slot is
+                // still sent (odd seconds used to replace slots 1, 3, 5).
+                let second = tick / 25;
+                let bench = BENCH.load(Ordering::Relaxed);
+                let bench_warning = bench && second % 2 == 1;
+                let slot = (if bench { second / 2 } else { second }) % 14;
                 let st = match slot {
+                    _ if bench_warning => StatusText {
+                        severity: severity::WARNING,
+                        text: Text50::from_text("BENCH PROFILE: no Remote ID, motors 30%, 60 s"),
+                    },
                     13 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         vtx::levels_text(&mut t);
@@ -867,10 +878,6 @@ async fn mavlink_link(
                             text: Text50(t.b),
                         }
                     }
-                    _ if bench_warning => StatusText {
-                        severity: severity::WARNING,
-                        text: Text50::from_text("BENCH PROFILE: no Remote ID, motors 30%, 60 s"),
-                    },
                     5 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         bench::text(&mut t);
@@ -883,9 +890,10 @@ async fn mavlink_link(
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         let _ = write!(
                             t,
-                            "step max us baro {} plain {}",
+                            "step max us baro {} plain {} notices lost {}",
                             BARO_STEP_MAX_US.load(Ordering::Relaxed),
-                            PLAIN_STEP_MAX_US.load(Ordering::Relaxed)
+                            PLAIN_STEP_MAX_US.load(Ordering::Relaxed),
+                            notices::dropped()
                         );
                         StatusText {
                             severity: severity::INFO,
@@ -1003,14 +1011,15 @@ async fn send_param(
 
 /// The core command a `COMMAND_LONG` asks for: arm and disarm
 /// (`COMPONENT_ARM_DISARM`, param1 exactly 1 or 0) or a flight mode
-/// (`DO_SET_MODE`, param2 = `custom_mode`, an exact integer 1..=7).
+/// (`DO_SET_MODE`, param2 = `custom_mode`, an exact integer 1..=7) or
+/// `NAV_LAND`.
 /// `None` when the command is not one of these; `Some(Err(result))` when
 /// it is but its values are not accepted. Mode 0 never disarms here.
 /// `PREFLIGHT_CALIBRATION` with param1 exactly 1 starts a gyro
 /// calibration, with param5 exactly 1 the six-side accelerometer
 /// calibration; every other calibration is not supported.
 fn core_command(c: &CommandLong) -> Option<Result<core_types::Command, u8>> {
-    use core_types::{Command, FlightMode};
+    use core_types::Command;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     if c.command == cmd::PREFLIGHT_CALIBRATION {
         return Some(if c.param1 == 1.0 {
@@ -1045,17 +1054,19 @@ fn core_command(c: &CommandLong) -> Option<Result<core_types::Command, u8>> {
             reason = "exact integer check; NaN casts to 0 and fails it"
         )]
         let exact = code as f32 == c.param2;
-        #[allow(clippy::cast_sign_loss, reason = "compared with a u32 constant")]
-        let mode = if !exact {
-            None
-        } else if code >= 0 && code as u32 == custom_mode::LAND {
-            // As in SITL (`sim-runner`'s `mavlink_link`): the ground
-            // station's Land button.
-            Some(FlightMode::Land)
-        } else {
+        // 1..=7, the `custom_mode` numbers (7 is Land, the ground
+        // station's Land button).
+        let mode = if exact {
             core_autopilot::params::mode_from_code(code)
+        } else {
+            None
         };
         return Some(mode.map(Command::SetMode).ok_or(result::DENIED));
+    }
+    if c.command == cmd::NAV_LAND {
+        // "Land here", as SITL and PX4/ArduPilot take it (the Land action
+        // of QGroundControl); the position parameters are not used.
+        return Some(Ok(Command::Land));
     }
     None
 }
@@ -1130,26 +1141,27 @@ async fn handle_command(
     } else if let Some(k) = core_command(c) {
         match k {
             Ok(command) => {
-                // Accepted here means "handed to the core"; the core's
-                // answer (armed, refused and why) follows as STATUSTEXT
-                // and heartbeat.
                 motors::stop_test();
                 COMMANDS.publish(core_types::StampedCommand {
                     t: Timestamp::ZERO,
                     source: core_types::CommandSource::GroundStation,
                     command,
                 });
-                if armed && matches!(command, core_types::Command::Disarm) {
-                    // A disarm the core may refuse (`NotLanded`): answer
-                    // with what it did, a few control steps later.
-                    embassy_time::Timer::after_millis(20).await;
-                    if is_armed() {
-                        result::DENIED
-                    } else {
-                        result::ACCEPTED
+                match Done::after(command) {
+                    // Arm, disarm, mode: answer with what the core did, a
+                    // few control steps later (the reason follows as
+                    // STATUSTEXT). The telemetry loop waits 20 ms.
+                    Some(done) => {
+                        embassy_time::Timer::after_millis(VERDICT_WAIT_MS).await;
+                        if done.seen(OUTPUTS.latest().as_ref()) {
+                            result::ACCEPTED
+                        } else {
+                            result::DENIED
+                        }
                     }
-                } else {
-                    result::ACCEPTED
+                    // Calibrations: "handed to the core"; the outcome is a
+                    // STATUSTEXT.
+                    None => result::ACCEPTED,
                 }
             }
             Err(r) => r,
@@ -1197,6 +1209,44 @@ async fn handle_command(
             send_ack(c.command, result::DENIED, class, seq).await;
         } else {
             HANG_TEST.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// How long a ground station command waits for the core's verdict, ms: 20
+/// control steps; the command is handed over in the next one.
+const VERDICT_WAIT_MS: u64 = 20;
+
+/// What the core's outputs show once it has carried out a command whose
+/// `COMMAND_ACK` reflects its answer.
+#[derive(Clone, Copy)]
+enum Done {
+    /// Armed (`true`) or disarmed.
+    Armed(bool),
+    /// In this mode (already being in it counts, as in PX4).
+    Mode(FlightMode),
+}
+
+impl Done {
+    /// For arm, disarm, emergency stop and mode commands; `None` for the
+    /// others (calibrations).
+    const fn after(command: core_types::Command) -> Option<Self> {
+        use core_types::Command;
+        match command {
+            Command::Arm => Some(Self::Armed(true)),
+            Command::Disarm
+            | Command::EmergencyStop { .. }
+            | Command::SetMode(FlightMode::Disarmed) => Some(Self::Armed(false)),
+            Command::SetMode(m) => Some(Self::Mode(m)),
+            Command::Land => Some(Self::Mode(FlightMode::Land)),
+            _ => None,
+        }
+    }
+
+    fn seen(self, o: Option<&Outputs>) -> bool {
+        match self {
+            Self::Armed(a) => o.is_some_and(Outputs::is_armed) == a,
+            Self::Mode(m) => o.is_some_and(|o| o.mode == m),
         }
     }
 }
@@ -1279,7 +1329,8 @@ const fn mode_to_custom(m: FlightMode) -> u32 {
 fn heartbeat() -> Heartbeat {
     let o = OUTPUTS.latest();
     let armed = o.as_ref().is_some_and(Outputs::is_armed);
-    let healthy = BOOT.load(Ordering::Relaxed) == BOOT_OK && FW_CRC.load(Ordering::Relaxed) != 2;
+    // A board without a crystal is a warning (it arms), not a fault.
+    let healthy = !boot_fault() && FW_CRC.load(Ordering::Relaxed) != 2;
     Heartbeat {
         custom_mode: o.map_or(custom_mode::DISARMED, |o| mode_to_custom(o.mode)),
         mav_type: 2,
@@ -1313,7 +1364,12 @@ fn status() -> StatusText {
         };
     }
     StatusText {
-        severity: severity::CRITICAL,
+        // No crystal: a warning, as for arming (`boot_fault`).
+        severity: if boot_fault() {
+            severity::CRITICAL
+        } else {
+            severity::WARNING
+        },
         text: Text50::from_text(boot_text(code)),
     }
 }

@@ -12,7 +12,7 @@ and JSBSim). The firmware runs on an STM32F405 board (GEPRC F405): 1 kHz
 loop, IMU, barometer, ExpressLRS receiver with arm and mode switches,
 DShot motors (order and direction set on the bench), on-board log, VTX
 control; no GNSS on the board yet. It has **not flown on hardware
-yet**. Progress: [`docs/is-paketleri.md`](docs/is-paketleri.md).
+yet**. Progress: [`docs/work-packages.md`](docs/work-packages.md).
 How it works and how to contribute: the developer guide in
 [`docs/book`](docs/book/src/SUMMARY.md) (`mdbook serve docs/book`).
 

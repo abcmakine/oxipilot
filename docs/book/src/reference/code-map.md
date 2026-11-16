@@ -27,6 +27,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Attitude and rate control | `crates/core-control` `AttitudeController::update`, `update_rate` (INDI); setpoints in lib.rs `stick_attitude_setpoint`, `position_attitude_setpoint` |
 | Height and position loops | `ClimbRateController::update`, `HorizontalVelocityController::update`, `tilt_from_accel`, `tilt_compensate`; lib.rs `althold_climb_setpoint` |
 | Return phases | lib.rs `enter_return`, `advance_return` (`RtlPhase`) |
+| Land ("land here") | lib.rs `handle_command` arm `Command::Land` / `SetMode(Land)`, `enter_land`; flown by the `SafetyOverride \| Land` branch of `control` |
 | Mission items | `crates/core-mission` `Mission::replace`, `local_target`; lib.rs `start_mission`, `begin_item`, `advance_mission` |
 | Motor commands from torque and thrust | `crates/core-allocation` `allocate_quad_x` |
 | Frame geometry | `crates/core-vehicle` `Frame::geometry`; simulator copy `sim_vehicles::frames` |
@@ -45,6 +46,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Motor test limits | firmware `main.rs` `motor_test`; `motors.rs` `start_test`, `stop_test`, `TEST_MAX_MS`, `TEST_NOT_BEFORE_MS` |
 | Spin direction commands | `motors.rs` `follow` (`MOT_REV`), `DIRECTION_FRAMES` / `DIRECTION_PERIOD` |
 | MAVLink command to core command | firmware `main.rs` `core_command`; SITL `MavlinkBridge::handle` |
+| What the board's `COMMAND_ACK` says | firmware `main.rs` `handle_command`, `Done::after` / `Done::seen` (arm, disarm, mode: 20 ms later from the outputs) |
 | Which commands the firmware handles itself | firmware `main.rs` `handle_command` (Save, reboot, hang test, motor test, beep) |
 | Parameter protocol | firmware `params.rs` `request_set`, `value`, `index_of`, `count`; SITL `mavlink_link.rs` |
 | Parameter store and save across a reset | `crates/params` `ParamSet::encode` / `load`; firmware `params.rs` `boot`, `save`, `store_fault`; `platform_embassy::param_flash` `request_save`, `commit_pending` |
@@ -54,8 +56,8 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Overrun handling | firmware `main.rs` `TIM6_DAC` (`OVERRUNS`, `SKIP_NEXT`) |
 | IMU axes to body frame | `oxi_board::image::mount_rotation`, `platform_embassy::board::rotate` |
 | Serial port roles | firmware `ports.rs` `assign`; `oxi_board::ports::check`, `Role::protocol` |
-| Which STATUSTEXT and when | firmware `notices.rs` `scan`, `take`, `reason`; rotation in `main.rs` `mavlink_link` |
-| Heartbeat state | firmware `main.rs` `heartbeat`, `mode_to_custom` |
+| Which STATUSTEXT and when | firmware `notices.rs` `scan` (queue), `take`, `reason`; rotation in `main.rs` `mavlink_link` |
+| Heartbeat state | firmware `main.rs` `heartbeat`, `mode_to_custom`; `boot_fault` (also arming, boot STATUSTEXT, LED) |
 | LED pattern | firmware `led.rs` `pattern` |
 | VTX power and channel | firmware `vtx.rs`; `oxi_drivers::vtx` (`Levels::pick`, `BANDS_MHZ`) |
 
