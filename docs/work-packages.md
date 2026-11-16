@@ -127,6 +127,7 @@ owner's bench; what can be done in SITL comes first.
 | Accel calibration (2026-11-16) | 150644 B + 15784 B | 29192 B bss | six-side calibration, 6 parameters (64) |
 | Audit 3 (2026-11-16) | 151964 B + 15896 B | 29224 B bss | operator Land, notice queue, ACK verdicts, audit fixes |
 | Step timing (2026-11-16) | 151516 B + 15936 B | 29248 B bss | slowest step taken apart (slot 14), flash accelerator on |
+| Fusion turns (2026-11-16) | 153472 B + 16080 B | 29248 B bss | one fusion source a step (ADR-0012 point 4) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1411,10 +1412,12 @@ typical 280-510 us. Measured since, on the desk (USB, disarmed):
 - Cause 1, fixed: the flash accelerator was off (embassy-stm32 sets only
   the wait states). With prefetch and both caches on: prediction 155 us,
   baro 79 us, pseudo 265 us, worst step 804 -> 553 us, typical ~200 us.
-- Cause 2, open: fusions of different sources share a step. Proposed:
-  one source per step (the pseudo-measurements wait a step when a
-  barometer or GNSS sample came), as an extension of ADR-0012 point 3.
-  Not written yet; it changes the core's numerics.
+- Cause 2, fixed: fusions of different sources shared a step. Now one
+  source a step, round-robin (ADR-0012 point 4; GNSS position and
+  velocity, and the in-air pseudo-measurements, are split in two). On the
+  board: worst step 553 -> 483 us, the same with and without a barometer
+  sample; boot bench baro step max 253 -> 176 us. Three new estimator
+  tests; all 12 gates pass.
 - Not measured yet with the fix: battery, RC, armed. B9 stays open until
   that run shows a margin.
 
