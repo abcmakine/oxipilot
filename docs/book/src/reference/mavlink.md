@@ -73,7 +73,7 @@ Besides the notices, one status line goes out per second, rotating over
 and reset cause; 1 loop timing (last, max, overruns, IMU errors); 2
 barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
-baro, and notices lost from the queue; 7 motor outputs, DShot frames sent and the edge spread (largest spread of edge lateness in a frame, CPU cycles); 8 RC link counters (bytes,
+baro, and notices lost from the queue; 7 motor outputs and DShot frames sent; 8 RC link counters (bytes,
 good and bad frames, pings, answers); 9 the receiver's name, version and
 first four channels; 10 VTX state; 11 flight log; 12 serial port
 assignment; 13 VTX power levels; 14 the slowest step taken apart

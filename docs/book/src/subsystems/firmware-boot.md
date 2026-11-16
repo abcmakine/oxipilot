@@ -73,10 +73,13 @@ firmware's clock configuration).
    stored table is loaded over the defaults ([storage](parameters.md)).
    `BENCH_PROFILE` from that table picks the compliance profile.
 4. **Board image** from sector 11; clocks from its crystal value
-   (168 MHz system, 48 MHz USB). Right after, the flash accelerator is
-   switched on (prefetch, instruction and data cache in `FLASH_ACR`):
-   embassy-stm32 sets only the wait states, and without it the worst
-   control step was 804 us instead of 558 us.
+   (168 MHz system, 48 MHz USB). The flash accelerator (prefetch,
+   instruction and data cache in `FLASH_ACR`) stays off on purpose:
+   embassy-stm32 sets only the wait states. With it on the worst control
+   step was 558 us instead of 804 us, but the bit-banged DShot signal
+   depends on code speed and the ESCs rejected the faster frames
+   ([Drivers](drivers.md#esc-output-dshot)). It comes back on with a
+   timer + DMA motor output (roadmap B10).
 5. **Firmware integrity:** CRC-32 of the flash against the stamp written
    by `fwstamp` (~20 ms). A mismatch is a CRITICAL STATUSTEXT, a
    critical heartbeat and a platform fault (arming refused, see below).

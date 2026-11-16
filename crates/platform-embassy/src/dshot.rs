@@ -4,39 +4,37 @@
 //!
 //! All motors are sent in parallel: for each of the 16 bits every pin goes
 //! high, the pins whose bit is 0 go low at 3/8 of the bit, the rest at 3/4.
-//! Timing comes from the DWT cycle counter (168 MHz): each of the 48 edges
-//! of a frame waits for its absolute time after the start. The frame (~27 us
-//! at DShot600) runs with interrupts masked so no other handler can stretch
-//! a bit. It is called from the control interrupt, so it never competes with
+//! Timing comes from the DWT cycle counter (168 MHz); the frame (~27 us at
+//! DShot600) runs with interrupts masked so no other handler can stretch a
+//! bit. It is called from the control interrupt, so it never competes with
 //! the step. A DMA-driven version can replace it later without changing the
 //! caller.
 //!
-//! **Edges must not depend on how fast code runs.** An edge lands a fixed
-//! time after its wait ends only if every edge runs the same instructions
-//! from the same kind of memory. Two things broke that once, with the flash
-//! cache on: the first pass of each code path missed the cache (the control
-//! step evicts it between frames), so the first two rising edges came 58..96
-//! cycles late while their falling edges were on time; a 1 bit then measured
-//! 159 of 280 cycles high and the ESCs rejected every frame (they ran with
-//! the cache off, where every edge was equally slow). So:
-//! - the frame is a table of 48 edges (time, one word per port's BSRR),
-//!   built at construction; [`Dshot::send`] fills only the 3/8 words.
-//!   Unused port slots write 0, which changes nothing, so every edge runs
-//!   the same wait plus four writes;
-//! - a warm-up pass over three zero edges runs that code once before the
-//!   frame, so no real edge waits on a cache miss;
-//! - the first edge starts [`LEAD`] cycles after the start time is read.
+//! **Warning: the waveform depends on execution speed.** The edges aim at
+//! nominal targets, but with the flash accelerator off this loop is slower
+//! than a DShot600 bit: on the GEPRC F405 each bit is ~335 cycles (not
+//! 280), high times 107 / 209 cycles, low after a 1 bit ~126 cycles, frame
+//! ~32 us. That stretched signal is what these ESCs accept. Changing the
+//! compiler options, the flash accelerator or this loop changes the
+//! waveform. Owner's battery tests (2026-11-17, props off, no scope):
+//! - this code, accelerator off, DShot600: clean; nothing moves disarmed
+//!   for 30 s, motors spin on arm (the only good result);
+//! - edge-table version with a cache warm-up, true DShot600 (bit 280,
+//!   high 105 / 210): no spin when armed;
+//! - the same at DShot300: spins armed, but motors twitch now and then
+//!   while disarmed, also with stop frames only;
+//! - the same at DShot150: nothing moves disarmed, no spin on arm.
 //!
-//! Measured on the GEPRC F405 (DShot600, bit 280 cycles): with the cache on,
-//! high times 105 / 210 cycles on every bit, low gap 69; with it off,
-//! 101..107 / 208..214, gap 65. [`Dshot::send`] returns the spread of edge
-//! lateness in the frame, a self-check the firmware reports.
+//! Why the ESCs reject a nominal waveform is not understood. The fix is a
+//! timer + DMA output checked with a logic analyser (roadmap B10).
 //!
 //! **Safety:** pins are driven low at construction and between frames (a
 //! low line is "no signal" for an ESC, never throttle). What value goes out
 //! is decided by the caller; this module only puts frames on the wire.
 
 use core::ptr::write_volatile;
+
+use cortex_m::peripheral::DWT;
 
 use crate::gpio::Pin;
 
@@ -47,16 +45,6 @@ const MAX_PORTS: usize = 4;
 const GPIO_BASE: usize = 0x4002_0000;
 const BSRR: usize = 0x18;
 const SYSCLK_HZ: u32 = 168_000_000;
-const DWT_CYCCNT: usize = 0xE000_1004;
-/// Cycles from reading the start time to the first rising edge, so the
-/// first edge waits like every other edge.
-const LEAD: u32 = 64;
-
-/// One edge: its time after the frame start, then one BSRR word per port.
-type Edge = [u32; 1 + MAX_PORTS];
-
-/// Three edges that change no pin, for the warm-up pass.
-static WARM: [Edge; 3] = [[0; 1 + MAX_PORTS]; 3];
 
 /// Motor outputs ready to send frames.
 pub struct Dshot {
@@ -66,12 +54,9 @@ pub struct Dshot {
     /// Per port: BSRR address and the mask of all its motor pins.
     ports: [(usize, u32); MAX_PORTS],
     n_ports: usize,
-    /// BSRR address per port slot; unused slots repeat the first port
-    /// (they write 0 there, which changes nothing).
-    addr: [usize; MAX_PORTS],
-    /// The 48 edges of a frame. Times and the rise / 3/4 words are fixed at
-    /// construction; [`Self::send`] fills only the 3/8 words.
-    edge: [Edge; 48],
+    bit: u32,
+    t0h: u32,
+    t1h: u32,
 }
 
 impl Dshot {
@@ -85,9 +70,12 @@ impl Dshot {
             motor: [(0, 0); MAX_MOTORS],
             ports: [(0, 0); MAX_PORTS],
             n_ports: 0,
-            addr: [0; MAX_PORTS],
-            edge: [[0; 1 + MAX_PORTS]; 48],
+            bit: SYSCLK_HZ / bit_rate.max(1),
+            t0h: 0,
+            t1h: 0,
         };
+        d.t0h = d.bit * 3 / 8;
+        d.t1h = d.bit * 3 / 4;
         for &p in pins.iter().take(MAX_MOTORS) {
             p.output(false);
             let addr = GPIO_BASE + 0x400 * usize::from(p.port()) + BSRR;
@@ -105,24 +93,6 @@ impl Dshot {
             d.motor[d.n] = (idx, bit);
             d.n += 1;
         }
-        d.addr = [d.ports[0].0; MAX_PORTS];
-        for (a, &(port, _)) in d.addr.iter_mut().zip(&d.ports[..d.n_ports]) {
-            *a = port;
-        }
-        // Per bit: rise (all pins high) at 0, 3/8 (pins whose bit is 0 low),
-        // 3/4 (all pins low).
-        let bit = SYSCLK_HZ / bit_rate.max(1);
-        let mut t = 0u32;
-        for e in d.edge.chunks_exact_mut(3) {
-            e[0][0] = t;
-            e[1][0] = t.wrapping_add(bit * 3 / 8);
-            e[2][0] = t.wrapping_add(bit * 3 / 4);
-            for (p, &(_, all)) in d.ports[..d.n_ports].iter().enumerate() {
-                e[0][1 + p] = all;
-                e[2][1 + p] = all << 16;
-            }
-            t = t.wrapping_add(bit);
-        }
         d
     }
 
@@ -139,80 +109,49 @@ impl Dshot {
     }
 
     /// Sends one 16-bit frame per motor (already encoded, MSB first);
-    /// missing frames are sent as 0 bits (no valid frame). Returns the
-    /// spread of edge lateness in the frame (latest minus earliest, in CPU
-    /// cycles): a few cycles when the waveform is nominal.
-    pub fn send(&mut self, frames: &[u16]) -> u32 {
-        if self.n == 0 {
-            return 0;
-        }
-        for e in self.edge.chunks_exact_mut(3) {
-            e[1][1..].fill(0);
-        }
-        for (m, &(port, pin)) in self.motor[..self.n].iter().enumerate() {
+    /// missing frames are sent as 0 bits (no valid frame).
+    pub fn send(&self, frames: &[u16]) {
+        // Pins to drop at 3/8 of each bit (those whose bit is 0), per port.
+        let mut zero = [[0u32; MAX_PORTS]; 16];
+        for (m, &(port, bit)) in self.motor[..self.n].iter().enumerate() {
             let f = frames.get(m).copied().unwrap_or(0);
-            for (b, e) in self.edge.chunks_exact_mut(3).enumerate() {
-                if f & (0x8000 >> b) == 0
-                    && let Some(w) = e[1].get_mut(1 + port)
-                {
-                    *w |= pin << 16;
+            for (b, row) in zero.iter_mut().enumerate() {
+                if f & (0x8000 >> b) == 0 {
+                    row[port] |= bit;
                 }
             }
         }
-        let (addr, edge) = (&self.addr, &self.edge);
+        let ports = &self.ports[..self.n_ports];
         cortex_m::interrupt::free(|_| {
-            // `black_box`: the warm-up must run the very code the frame
-            // runs, not a copy specialised for the constant table.
-            let warm = core::hint::black_box(&WARM[..]);
-            // SAFETY: `addr` holds BSRR addresses of motor ports; zero
-            // words change no pins.
-            let _ = unsafe { frame(addr, warm) };
-            // SAFETY: as above.
-            unsafe { frame(addr, edge) }
-        })
+            let start = DWT::cycle_count();
+            for (b, row) in zero.iter().enumerate() {
+                #[allow(clippy::cast_possible_truncation, reason = "b < 16")]
+                let t = start.wrapping_add(self.bit * b as u32);
+                wait_until(t);
+                for &(addr, all) in ports {
+                    // SAFETY: BSRR of a GPIO port that holds motor pins;
+                    // writing it only sets the listed pins.
+                    unsafe { write_volatile(addr as *mut u32, all) };
+                }
+                wait_until(t.wrapping_add(self.t0h));
+                for (&(addr, _), &z) in ports.iter().zip(row.iter()) {
+                    // SAFETY: as above; the upper half resets pins.
+                    unsafe { write_volatile(addr as *mut u32, z << 16) };
+                }
+                wait_until(t.wrapping_add(self.t1h));
+                for &(addr, all) in ports {
+                    // SAFETY: as above.
+                    unsafe { write_volatile(addr as *mut u32, all << 16) };
+                }
+            }
+        });
     }
 }
 
-/// Puts `edge` on the wire: waits for each edge's time, then writes all
-/// four BSRR words. Returns the spread of lateness over the edges.
-///
-/// # Safety
-/// `addr` must hold BSRR addresses of GPIO ports.
-#[inline(never)]
-unsafe fn frame(addr: &[usize; MAX_PORTS], edge: &[Edge]) -> u32 {
-    let [a0, a1, a2, a3] = *addr;
-    let start = cycles().wrapping_add(LEAD);
-    let mut lo = u32::MAX;
-    let mut hi = 0;
-    for e in edge {
-        let t = start.wrapping_add(e[0]);
-        wait_until(t);
-        // SAFETY: BSRR addresses of GPIO ports that hold motor pins
-        // (caller); a write only sets or resets the pins it names.
-        unsafe {
-            write_volatile(a0 as *mut u32, e[1]);
-            write_volatile(a1 as *mut u32, e[2]);
-            write_volatile(a2 as *mut u32, e[3]);
-            write_volatile(a3 as *mut u32, e[4]);
-        }
-        let late = cycles().wrapping_sub(t);
-        lo = lo.min(late);
-        hi = hi.max(late);
-    }
-    hi.saturating_sub(lo)
-}
-
-#[inline(always)]
-fn cycles() -> u32 {
-    // SAFETY: a read of DWT CYCCNT, which is always mapped.
-    unsafe { core::ptr::read_volatile(DWT_CYCCNT as *const u32) }
-}
-
-#[inline(always)]
 fn wait_until(t: u32) {
     #[allow(
         clippy::cast_possible_wrap,
         reason = "signed distance on a wrapping counter"
     )]
-    while (cycles().wrapping_sub(t) as i32) < 0 {}
+    while (DWT::cycle_count().wrapping_sub(t) as i32) < 0 {}
 }

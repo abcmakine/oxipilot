@@ -41,9 +41,6 @@ pub static BEEP_TONE: AtomicU8 = AtomicU8::new(0);
 pub static BEEP_LEFT: AtomicU16 = AtomicU16::new(0);
 /// Frames sent since boot (for telemetry: is the output alive).
 pub static FRAMES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-/// Largest spread of edge lateness in one frame since boot, CPU cycles: a
-/// few when the waveform is nominal (`Dshot::send`).
-pub static EDGE_SPREAD_MAX: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// What each output was last given, per mille of full throttle (0: stop),
 /// for telemetry (`SERVO_OUTPUT_RAW`): the value after the output map, the
@@ -216,8 +213,7 @@ impl Motors {
         }
         let mut frames = [0u16; MAX_MOTORS];
         dshot::esc_frames(armed, &motors[..n], disarmed, &mut frames[..n]);
-        let spread = self.out.send(&frames[..n]);
-        let _ = EDGE_SPREAD_MAX.fetch_max(spread, Ordering::Relaxed);
+        self.out.send(&frames[..n]);
         let _ = FRAMES.fetch_add(1, Ordering::Relaxed);
     }
 

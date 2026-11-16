@@ -39,14 +39,13 @@ spin a motor. The output is built so that cannot happen by mistake:
   cycle counter, ~27 us per frame at DShot600 with interrupts masked. The
   DShot encoder's comments describe a timer + DMA transport; that can
   replace this one later without changing the caller.
-- **Edges independent of code speed:** each of the 48 edges waits for its
-  absolute time, then runs the same four BSRR writes from a table built at
-  construction, and a warm-up pass runs that code once before the frame so
-  no edge waits on a flash-cache miss. Without this, turning the flash
-  cache on made the first two rising edges late (a 1 bit 159 instead of
-  210 of 280 cycles high) and the ESCs rejected every frame. Status slot 7
-  reports `edge spread`, the largest spread of edge lateness in one frame
-  (CPU cycles; ~4 when nominal).
+- **The waveform depends on code speed.** With the flash accelerator off
+  (as shipped) the loop is slower than a DShot600 bit: ~335 cycles per
+  bit instead of 280, ~32 us a frame, and that is the signal the GEPRC
+  F405's ESCs accept. A nominal DShot600 waveform (accelerator on, edge
+  table) did not spin them, DShot300 spun them but made motors twitch
+  while disarmed, DShot150 did not spin them. Why is not understood (no
+  scope yet); roadmap B10 replaces this output with timer + DMA.
 - **Bench check:** `COMMAND_LONG` 31010 (`MAV_CMD_USER_1`, param1 = tone
   1..5) beeps every ESC, refused while armed.
 

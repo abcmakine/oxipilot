@@ -126,9 +126,10 @@ owner's bench; what can be done in SITL comes first.
 | Gyro calibration (2026-11-16) | 147596 B + 14536 B | 29144 B bss | calibration command, event and notices (not flashed) |
 | Accel calibration (2026-11-16) | 150644 B + 15784 B | 29192 B bss | six-side calibration, 6 parameters (64) |
 | Audit 3 (2026-11-16) | 151964 B + 15896 B | 29224 B bss | operator Land, notice queue, ACK verdicts, audit fixes |
-| Step timing (2026-11-16) | 151516 B + 15936 B | 29248 B bss | slowest step taken apart (slot 14), flash accelerator on |
+| Step timing (2026-11-16) | 151516 B + 15936 B | 29248 B bss | slowest step taken apart (slot 14), flash accelerator on (reverted 2026-11-17) |
 | Fusion turns (2026-11-16) | 153472 B + 16080 B | 29248 B bss | one fusion source a step (ADR-0012 point 4) |
-| DShot edges (2026-11-17) | 154248 B + 16156 B | 30208 B bss | DShot edge table (960 B) built at construction, cache warm-up pass, edge-spread self-check |
+| DShot edges (2026-11-17) | 154248 B + 16156 B | 30208 B bss | DShot edge table (960 B), cache warm-up pass, edge-spread self-check (reverted: ESCs rejected it) |
+| Known-good DShot (2026-11-17) | 153456 B + 16080 B | 29248 B bss | old DShot loop back, flash accelerator off |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1410,41 +1411,46 @@ typical 280-510 us. Measured since, on the desk (USB, disarmed):
   ~125 us per scalar fusion. A barometer sample and the pseudo-measurements
   share a step several times a second; in the air the pseudo-measurements
   are four scalars.
-- Cause 1, fixed: the flash accelerator was off (embassy-stm32 sets only
-  the wait states). With prefetch and both caches on: prediction 155 us,
-  baro 79 us, pseudo 265 us, worst step 804 -> 553 us, typical ~200 us.
+- Cause 1, measured but NOT applied: the flash accelerator is off
+  (embassy-stm32 sets only the wait states). With prefetch and both caches
+  on: prediction 155 us, baro 79 us, pseudo 265 us, worst step 804 -> 553
+  us, typical ~200 us. It was switched on and then off again, because it
+  changes the bit-banged DShot signal (below).
 - Cause 2, fixed: fusions of different sources shared a step. Now one
   source a step, round-robin (ADR-0012 point 4; GNSS position and
   velocity, and the in-air pseudo-measurements, are split in two). On the
-  board: worst step 553 -> 483 us, the same with and without a barometer
-  sample; boot bench baro step max 253 -> 176 us. Three new estimator
-  tests; all 12 gates pass.
-- The accelerator broke the DShot output: with a battery, armed, the ESCs
-  did not spin the motors with it on and did with it off. Measured with a
-  throwaway probe (cycle counter after each BSRR write, 280-cycle bit at
-  DShot600): with it off every edge was late by the same amount, so the
-  waveform stayed nominal (high 107 / 209 cycles for 0 / 1, low gap 126).
-  With it on the first pass of each code path missed the flash cache
-  (the control step evicts it between frames): the rising edges of bits 0
-  and 1 came 96 and 58 cycles late in every frame while their falling
-  edges were on time, so high times fell to 66..111 / 159..209; a 1 bit at
-  57 % of the bit is at the decoder's threshold and the frames failed.
-  Running the loop from SRAM was tried and rejected: ~100 cycles per edge,
-  the loop could not keep a 280-cycle bit. Fix (`platform_embassy::dshot`):
-  a 48-edge table (time + one BSRR word per port) built at construction,
-  every edge runs the same wait and four writes, a warm-up pass over three
-  zero edges fills the cache first, and the first edge starts 64 cycles
-  after the start time is read. Measured: accelerator on, high 105 / 210 on
-  every bit, low gap 69, rise lateness 20..25 on all bits; accelerator off,
-  101..107 / 208..214, gap 65. Motor part of the worst step m47 -> m49 us.
-  Slot 7 now reports the largest spread of edge lateness in a frame
-  (`edge spread 4`).
-- Owner's battery run with the accelerator off (fusion turns on, armed,
-  motors spinning): worst step 840 us, 0 overruns.
-- Not measured yet: the battery run with the accelerator on and the fixed
-  DShot (motors spinning has to be confirmed by the owner); B9 stays open
-  until that run shows a margin. On the desk (USB, disarmed) with the fix:
-  worst step 475 us, 0 overruns.
+  board with the accelerator on: worst step 553 -> 483 us, the same with
+  and without a barometer sample; boot bench baro step max 253 -> 176 us.
+  Three new estimator tests; all 12 gates pass.
+- The DShot output (`platform_embassy::dshot`) depends on code speed.
+  Throwaway probes (cycle counter after each BSRR write) showed that with
+  the accelerator off the loop cannot keep a 280-cycle DShot600 bit: the
+  high times are code time (107 / 209 cycles for 0 / 1), the low after a
+  1 bit is ~126 cycles, each bit ~335 cycles (~2.0 us), the frame ~32 us.
+  With the accelerator on the code is fast enough to wait, but the first
+  pass of each path misses the flash cache, so the first two rising edges
+  came 96 / 58 cycles late (1-bit high time down to 159 of 280). An
+  edge-table version with a cache warm-up then gave a nominal waveform
+  (high 105 / 210, low gap 69, edge spread 4 cycles). Owner's battery
+  tests on the GEPRC F405, props off, no scope:
+
+  | Signal | Armed | Disarmed |
+  |---|---|---|
+  | Old loop, accelerator off, "DShot600" (~335 cycles a bit) | motors spin | nothing moves for 30 s |
+  | Edge table, accelerator on, true DShot600 | no spin | - |
+  | Edge table, DShot300 | motors spin | motors twitch now and then, rear right most, also with stop frames only (MOT_REV 0) |
+  | Edge table, DShot150 | no spin | nothing moves |
+
+  Why these ESCs reject a nominal waveform is not understood (ESC
+  firmware unknown; the owner's Betaflight diff sets no motor protocol,
+  so Betaflight ran its GEPRCF405 defaults). Decision: back to the old
+  loop with the accelerator off, the only signal known to work; the edge
+  table (29a6f7d) is reverted. Roadmap B10: a timer + DMA DShot output
+  verified with a logic analyser, then the accelerator back on.
+- Step times as shipped (accelerator off, one fusion source a step):
+  owner's battery run, armed with motors spinning, worst step 840 us, 0
+  overruns; on the desk (USB, disarmed) 693..813 us. B9 stays open: the
+  margin under the 1 ms period is too small.
 
 The F15b guess (numeric Jacobians in the 100 ms pseudo updates) no longer
 applies, since `numeric_rows` is test-only and the drag rows are analytic.

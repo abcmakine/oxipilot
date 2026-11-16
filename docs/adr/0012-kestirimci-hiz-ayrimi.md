@@ -60,6 +60,13 @@ unchanged at ~790 us. Host: estimator update 4.9 -> 1.3 us.
   (point 4) it is 483 us, with or without a barometer sample; the cost
   left is three scalars (zero velocity, ~265 us) plus the rest of the
   step. All SITL scenarios and the JSBSim flight pass unchanged.
+- 2026-11-17: the flash accelerator is off again. The numbers above with
+  it on stay as measurements, but with it on the bit-banged DShot signal
+  changed and the ESCs rejected it (`docs/work-packages.md`). With the
+  accelerator off and one source a step: armed with a battery and motors
+  spinning, worst step 840 us, 0 overruns; on the desk 693..813 us. It
+  comes back on with a motor output that does not depend on CPU timing
+  (roadmap B10).
 - How others do it (read 2026-11-16, logged in the clean-room file):
   PX4 runs EKF2 at 100 Hz in its own work queue below the rate
   controller's, so the filter is interrupted, not scheduled; ArduPilot's
