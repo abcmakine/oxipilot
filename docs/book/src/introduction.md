@@ -42,7 +42,7 @@ first, keep the [Code map](reference/code-map.md) and the
 | Quadrotor vehicle plug-in | Done; quad +, hexa X/+, octo X/+ as well, one firmware (ADR-0016) |
 | MAVLink 2 + QGroundControl compatibility | MAVLink 2 with OxiDeck (ADR-0011); QGroundControl not yet verified |
 | Compliance v1: geofence, basic Remote ID | Done; bench profile for the desk |
-| Binary logging + host decoder | On-board flight log on the SPI flash (`LOG_MODE`: normal PX4-like rates, or replay with every input) and replay on the host; **the decoder `logdec` and download over MAVLink are not implemented yet** |
+| Binary logging + host decoder | On-board flight log on the SPI flash (`LOG_MODE`: normal PX4-like rates, or replay with every input) and replay on the host; download over MAVLink (`logget`) and the decoder `logdec` (CSV, summary, gyro spectrum) |
 | **Gate:** stabilize and position-hold flight on an F405 | **Not yet flown** - arming from the transmitter, motor order and direction are done on the bench; next: `BENCH_PROFILE` off and a first hover in Stabilize |
 
 The work log with every package and measurement is `docs/work-packages.md`.

@@ -37,7 +37,11 @@ Every crate tests itself on the host. Where they are:
   (`crates/drivers/src/trace.rs`, traces in `crates/drivers/tests/traces`);
   `esc::dshot::esc_frames`, the one decision about ESC frames, is tested
   here.
-- **Tools:** `tools/replay/src/tests.rs`.
+- **Tools:** `tools/replay/src/tests.rs`, `tools/logdec/src/tests.rs`
+  (SITL and synthetic normal-mode logs, padding, damage, the gyro
+  spectrum), `tools/logdec/src/tests/download.rs` (the log download end
+  to end, below), `tools/logget/src/tests.rs` (retries against a vehicle
+  that loses messages).
 
 Tests describe behaviour ("division by zero does not panic"), not field
 assignment ([Code style](style.md)). Optimised code is tested for
@@ -56,7 +60,8 @@ lockstep with seeded noise, so a run is deterministic:
 
 | File | Covers |
 |---|---|
-| `tests_flight.rs` | take-off, modes, landing, RC loss, GNSS and height loss, Return, model error, wind and gusts, every frame, vehicles the reference model does not describe (thrust gain), Manual |
+| `tests_flight.rs` | take-off, modes, landing, RC loss, GNSS and height loss, Return, model error, wind and gusts, every frame, vehicles the model does not describe (thrust gain), Manual |
+| `tests_airframe.rs` | the INDI effectiveness against the airframe (ADR-0020): the autopilot built for one vehicle (`SimConfig::controller_prop_in`) against the plant of another, the 5-inch plant in a hover and in yaw and roll steps, the props-off bench plant on a table, the rotor-inertia margin of the yaw term; `airframe_table` (ignored) prints the whole table |
 | `tests_compliance.rs` | geofence breach and restore, Remote ID, the bench profile |
 | `tests_estimator.rs` | the estimate against the simulator's truth: on the ground, hovering, in free fall; determinism per seed |
 | `tests_mission.rs` | mission upload and flight |
@@ -68,6 +73,18 @@ lockstep with seeded noise, so a run is deterministic:
 Fault injection is part of `Sim`: `set_imu_corrupt`, `hang_core`, wind
 and gusts in `SimConfig`, `set_rc(None)` for RC loss, `sensors_mut` for a
 sensor off or dropping samples, `set_motor_override`.
+
+The plant is not the core's model. `sim_vehicles::QuadParams` has rotor
+reaction torque (`rotor_inertia_kgm2`, `rotor_max_speed_rps`) and an
+output delay (`motor_delay_s`); `quad_5inch` and `quad_5inch_props_off`
+are a 5-inch class from typical parts (assumed, not measured), and
+`Environment::ground_yaw_friction_nms` lets a frame on the ground turn in
+yaw (the props-off bench). A result on these plants is a simulation
+result: say so when you quote it.
+
+```sh
+cargo test --release -p sim-runner airframe_table -- --ignored --nocapture
+```
 
 One free flight from the command line:
 
@@ -114,6 +131,29 @@ intended change: then old logs are expected to differ) or something in
 the core is not deterministic (a clock, uninitialised state, an
 iteration order): that is a bug. A log of another schema version is
 refused, never misread ([Input-complete log](../subsystems/log-and-replay.md)).
+
+## Logs: decode and download
+
+Every log decodes to CSV, a summary and a gyro spectrum, replayable or
+not (`logdec`); a board log comes off the flash over MAVLink (`logget`):
+
+```sh
+cargo run --release -p logdec -- target/u.oxl --summary          # header, LOG_MODE, counts, gaps
+cargo run --release -p logdec -- target/u.oxl                    # CSV files in target/u_csv/
+cargo run --release -p logdec -- target/u.oxl --gyro-spectrum --from 5 --to 15
+cargo run --release -p logget -- --port COM7 --list
+cargo run --release -p logget -- --port COM7 --last --out target/b.oxl
+```
+
+The download is tested on the host end to end
+(`tools/logdec/src/tests/download.rs`): flights written by the board's
+writer policy (`oxi_log::store`) on a simulated flash, served by the
+board's download logic (`oxi_log::download::Server`) as MAVLink over a
+link that loses every 13th message, fetched by `logget`'s client and
+decoded by `logdec` back to the samples written. The firmware's part
+(the USB link task and the writer task around the same `Server`) is
+only build-checked; on the board it is a bench check
+([Input-complete log](../subsystems/log-and-replay.md#download-over-mavlink)).
 
 ## JSBSim
 
@@ -175,6 +215,13 @@ Then, on the desk, **props off**:
    gives one line per ESC and `ESC identify done: 4/4 answered`; the
    motors still spin on the next arm; arming during the session is
    refused. Full procedure: [ESC link](../subsystems/esc-link.md).
+10. **Yaw oscillation** (battery in, props off, bench profile,
+    Stabilize, throttle raised, sticks centred). Status slot 17 (`yaw osc
+    N Hz P dps, max N Hz P dps`) must read 0 Hz (or a few Hz from the
+    hand) and a peak of a few deg/s; a frequency of tens of Hz with
+    10 deg/s or more is a limit cycle of the rate loop (as on 2026-11-17
+    with the reference model). Do not judge it from `SERVO_OUTPUT_RAW`:
+    at 8 Hz it aliases a 40 Hz cycle into a steady difference.
 
 One-off experiments on the board (a register flipped to test a
 hypothesis) are flashed, measured and reverted; only the conclusion is

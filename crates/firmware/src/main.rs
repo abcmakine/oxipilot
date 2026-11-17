@@ -53,10 +53,12 @@ use oxi_board::load::{LoadWindow, OVERLOAD_PERCENT};
 use oxi_bus::Topic;
 use oxi_drivers::{Baro, BaroDevice, BusHandle, Imu, ImuDevice};
 use oxi_hal::Watchdog as _;
+use oxi_log::download::{Reply, Request};
 use oxi_mavlink::{
-    Attitude, CommandAck, CommandLong, Endpoint, Frame, Heartbeat, MAX_FRAME_LEN, Message,
-    ParamRequestList, ParamRequestRead, ParamSet, Parser, StatusText, Text50, cmd, custom_mode,
-    encode, mode_flag, result, severity, state,
+    Attitude, CommandAck, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData, LogEntry,
+    LogRequestData, LogRequestEnd, LogRequestList, MAX_FRAME_LEN, Message, ParamRequestList,
+    ParamRequestRead, ParamSet, Parser, StatusText, Text50, cmd, custom_mode, encode, mode_flag,
+    result, severity, state,
 };
 use platform_embassy::gpio::Pin;
 use platform_embassy::i2c::I2cBus;
@@ -126,6 +128,8 @@ struct Ctrl {
     since_table: u16,
     /// 1 s average step load (`oxi_board::load`); its flag refuses arming.
     load: LoadWindow,
+    /// Yaw-rate oscillation over the running second (bench diagnostic).
+    yaw_osc: YawOsc,
 }
 
 /// The control state. Written once by `main` before the loop timer is
@@ -155,6 +159,65 @@ static WORST: [AtomicU32; 7] = [const { AtomicU32::new(0) }; 7];
 /// window since boot. Written once a second by the control interrupt.
 static LOAD_PERCENT: AtomicU32 = AtomicU32::new(u32::MAX);
 static LOAD_MAX_PERCENT: AtomicU32 = AtomicU32::new(0);
+/// Yaw-rate oscillation of the last full second: frequency in Hz in the
+/// high half, peak rate in tenths of a degree per second in the low half.
+static YAW_OSC: AtomicU32 = AtomicU32::new(0);
+/// The second with the highest frequency since boot, packed the same way.
+static YAW_OSC_MAX: AtomicU32 = AtomicU32::new(0);
+
+/// Counts sign changes of the yaw rate over one second, with a small
+/// hysteresis, and keeps the peak. A control-loop oscillation shows up as
+/// a frequency here; the 8 Hz motor telemetry aliases it away.
+struct YawOsc {
+    steps: u16,
+    crossings: u16,
+    positive: bool,
+    peak_rps: f32,
+}
+
+impl YawOsc {
+    /// Below this the sign is not trusted (about 1 deg/s).
+    const HYSTERESIS_RPS: f32 = 0.02;
+
+    const fn new() -> Self {
+        Self {
+            steps: 0,
+            crossings: 0,
+            positive: false,
+            peak_rps: 0.0,
+        }
+    }
+
+    /// One step; after 1000 steps gives the packed result.
+    fn add(&mut self, yaw_rps: f32) -> Option<u32> {
+        if yaw_rps > Self::HYSTERESIS_RPS && !self.positive {
+            self.positive = true;
+            self.crossings = self.crossings.saturating_add(1);
+        } else if yaw_rps < -Self::HYSTERESIS_RPS && self.positive {
+            self.positive = false;
+            self.crossings = self.crossings.saturating_add(1);
+        }
+        let a = if yaw_rps < 0.0 { -yaw_rps } else { yaw_rps };
+        if a > self.peak_rps {
+            self.peak_rps = a;
+        }
+        self.steps += 1;
+        if self.steps < 1000 {
+            return None;
+        }
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped, display only"
+        )]
+        let peak = (self.peak_rps * 572.96).clamp(0.0, 65535.0) as u32;
+        let packed = u32::from(self.crossings / 2) << 16 | peak;
+        self.steps = 0;
+        self.crossings = 0;
+        self.peak_rps = 0.0;
+        Some(packed)
+    }
+}
 /// Periods missed because a step outlasted 1 ms.
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// After an overrun the next period is left empty so I/O still runs.
@@ -183,6 +246,8 @@ const BARO_NO_DRIVER: u8 = 7;
 static BOOT: AtomicU8 = AtomicU8::new(BOOT_OK);
 static IMU_ERRORS: AtomicU8 = AtomicU8::new(0);
 static WANT_DFU: AtomicBool = AtomicBool::new(false);
+/// A plain reboot was accepted (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1).
+static WANT_REBOOT: AtomicBool = AtomicBool::new(false);
 /// Bench test: the control loop stops (spins) so the watchdog must reset.
 static HANG_TEST: AtomicBool = AtomicBool::new(false);
 static RESET: AtomicU8 = AtomicU8::new(0);
@@ -555,6 +620,10 @@ fn TIM6_DAC() {
             | u32::from(o.is_armed()) << 4
             | u32::from(!o.events.is_empty()) << 5;
         notices::scan(&o);
+        if let Some(y) = c.yaw_osc.add(o.state.gyro_rps.z) {
+            YAW_OSC.store(y, Ordering::Relaxed);
+            YAW_OSC_MAX.fetch_max(y, Ordering::Relaxed);
+        }
         let before = cycles();
         // While an ESC link session owns the motor pins no DShot frame is
         // sent at all (its masked section would cut a UART bit).
@@ -692,12 +761,12 @@ async fn main(_thread: Spawner) {
     let config = Config {
         reset_cause: reset,
         params: table,
-        // The reference vehicle on the frame the user chose (ADR-0016): the
-        // user is not asked for mass, arm or motor thrust; the core learns
-        // the thrust gain in flight (`Autopilot::thrust_gain`).
-        vehicle: core_vehicle::Vehicle::Multirotor(core_vehicle::MultirotorParams::reference_on(
-            core_autopilot::params::frame(&table),
-        )),
+        // The vehicle model of the frame the user chose (ADR-0016), scaled
+        // from the propeller size `VEH_PROP_IN` (ADR-0020; default 5 inches,
+        // the GEPRC): the INDI effectiveness has to match the airframe. The
+        // core still learns the thrust gain in flight
+        // (`Autopilot::thrust_gain`).
+        vehicle: core_vehicle::Vehicle::Multirotor(core_autopilot::params::vehicle(&table)),
         board_outputs: MOTOR_COUNT.load(Ordering::Relaxed),
         platform_fault: platform_fault(),
         compliance: if bench {
@@ -734,6 +803,7 @@ async fn main(_thread: Spawner) {
         cmd_rx: COMMANDS.subscribe(),
         since_table: 250,
         load: LoadWindow::new(),
+        yaw_osc: YawOsc::new(),
     };
     params::TABLE.publish(table);
     let t0_us = ctrl.t0_us;
@@ -907,9 +977,10 @@ async fn mavlink_link(
                 let second = tick / 25;
                 let bench = BENCH.load(Ordering::Relaxed);
                 let bench_warning = bench && second % 2 == 1;
-                let slot = (if bench { second / 2 } else { second }) % 17;
+                let slot = (if bench { second / 2 } else { second }) % 18;
                 let st = match slot {
                     16 => load_text(),
+                    17 => yaw_osc_text(),
                     _ if bench_warning => StatusText {
                         severity: severity::WARNING,
                         text: Text50::from_text("BENCH PROFILE: no Remote ID, motors 30%, 60 s"),
@@ -1027,8 +1098,16 @@ async fn mavlink_link(
                     broken = true;
                 }
             }
+            // Log download replies, for most of the 40 ms pace: the writer
+            // reads them from the flash in thread mode.
+            let streaming = log::download_active();
+            if !broken && (streaming || log::download_pending()) {
+                broken = send_log_replies(&mut class, &mut seq).await.is_err();
+            }
             if broken {
                 motors::stop_test();
+                // The host is gone: the log must not stay paused.
+                let _ = log::download_request(Request::End);
                 break;
             }
             // The ESC link session ends when this stops advancing.
@@ -1036,9 +1115,11 @@ async fn mavlink_link(
                 u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX),
                 Ordering::Relaxed,
             );
-            // Incoming: poll briefly so the 25 Hz pace holds.
+            // Incoming: poll briefly so the 25 Hz pace holds (a download
+            // spent most of it sending).
+            let poll_ms = if streaming { 5 } else { 40 };
             if let Ok(Ok(n)) = embassy_time::with_timeout(
-                embassy_time::Duration::from_millis(40),
+                embassy_time::Duration::from_millis(poll_ms),
                 class.read_packet(&mut rx),
             )
             .await
@@ -1047,18 +1128,22 @@ async fn mavlink_link(
                     if let Some(f) = parser.push(b) {
                         if let Some(c) = f.parse::<CommandLong>() {
                             handle_command(&c, &mut class, &mut seq).await;
-                        } else {
+                        } else if !handle_log(&f, &mut class, &mut seq).await {
                             handle_params(&f, &mut class, &mut seq).await;
                         }
                     }
                 }
             }
-            if WANT_DFU.load(Ordering::Relaxed) {
+            let dfu = WANT_DFU.load(Ordering::Relaxed);
+            if dfu || WANT_REBOOT.load(Ordering::Relaxed) {
+                // The ACK went out with the command; give it time to leave.
                 embassy_time::Timer::after_millis(50).await;
                 // Re-checked right before the reboot: armed since the
-                // command arrived (RC switch) cancels it.
-                if is_armed() {
+                // command arrived (RC switch) or an ESC link session
+                // started cancels it.
+                if is_armed() || escid::busy() {
                     WANT_DFU.store(false, Ordering::Relaxed);
+                    WANT_REBOOT.store(false, Ordering::Relaxed);
                     send_ack(
                         cmd::PREFLIGHT_REBOOT_SHUTDOWN,
                         result::DENIED,
@@ -1066,12 +1151,121 @@ async fn mavlink_link(
                         &mut seq,
                     )
                     .await;
-                } else {
+                } else if dfu {
                     platform_embassy::dfu::reboot_to_bootloader();
+                } else {
+                    cortex_m::peripheral::SCB::sys_reset();
                 }
             }
         }
     }
+}
+
+/// How long one link iteration sends log download replies.
+const LOG_SEND_WINDOW: embassy_time::Duration = embassy_time::Duration::from_millis(35);
+
+/// LOG_REQUEST_LIST / LOG_REQUEST_DATA / LOG_REQUEST_END: queued for the
+/// log writer, which answers from the flash (`log.rs`). While armed only
+/// the end is taken; a list request gets a warning instead. False when the
+/// frame is none of these.
+async fn handle_log(
+    f: &Frame,
+    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+    seq: &mut u8,
+) -> bool {
+    let r = if let Some(m) = f.parse::<LogRequestList>() {
+        Request::List {
+            start: m.start,
+            end: m.end,
+        }
+    } else if let Some(m) = f.parse::<LogRequestData>() {
+        Request::Data {
+            id: m.id,
+            ofs: m.ofs,
+            count: m.count,
+        }
+    } else if f.parse::<LogRequestEnd>().is_some() {
+        Request::End
+    } else {
+        return false;
+    };
+    if r != Request::End && is_armed() {
+        if matches!(r, Request::List { .. }) {
+            let st = StatusText {
+                severity: severity::WARNING,
+                text: Text50::from_text("log download: not while armed"),
+            };
+            let mut b = [0u8; MAX_FRAME_LEN];
+            let n = encode(&st, *seq, VEHICLE, &mut b);
+            *seq = seq.wrapping_add(1);
+            let _ = write(class, &b[..n]).await;
+        }
+        return true;
+    }
+    // A full queue drops the request: the ground asks again.
+    let _ = log::download_request(r);
+    true
+}
+
+/// Sends the writer's download replies for up to [`LOG_SEND_WINDOW`].
+async fn send_log_replies(
+    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+    seq: &mut u8,
+) -> Result<(), EndpointError> {
+    let until = embassy_time::Instant::now() + LOG_SEND_WINDOW;
+    let mut idle = 0;
+    while embassy_time::Instant::now() < until {
+        let Some(r) = log::download_reply() else {
+            // The writer fills the queue every millisecond; a few empty
+            // looks mean there is nothing to send now.
+            idle += 1;
+            if idle > 3 {
+                break;
+            }
+            embassy_time::Timer::after_millis(1).await;
+            continue;
+        };
+        idle = 0;
+        let mut b = [0u8; MAX_FRAME_LEN];
+        let n = match r {
+            Reply::Entry {
+                id,
+                num_logs,
+                last_log_num,
+                size,
+            } => encode(
+                &LogEntry {
+                    time_utc: 0,
+                    size,
+                    id,
+                    num_logs,
+                    last_log_num,
+                },
+                *seq,
+                VEHICLE,
+                &mut b,
+            ),
+            Reply::Data {
+                id,
+                ofs,
+                count,
+                data,
+            } => encode(
+                &LogData {
+                    ofs,
+                    id,
+                    count,
+                    data: Data90(data),
+                },
+                *seq,
+                VEHICLE,
+                &mut b,
+            ),
+        };
+        *seq = seq.wrapping_add(1);
+        write(class, &b[..n]).await?;
+    }
+    Ok(())
 }
 
 /// PARAM_REQUEST_LIST / PARAM_REQUEST_READ / PARAM_SET.
@@ -1235,9 +1429,12 @@ async fn handle_command(
     let dfu = reboot && c.param1 == 3.0;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     let replug = reboot && c.param1 == REPLUG_TEST_PARAM1;
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    let restart = reboot && c.param1 == 1.0;
     let esc_busy = escid::busy();
     let r = if esc_busy
         && (dfu
+            || restart
             || hang
             || replug
             || save
@@ -1248,7 +1445,7 @@ async fn handle_command(
         // ADR-0018: an ESC link session holds the motor pins; nothing that
         // drives them, stalls the CPU or resets the board meanwhile.
         result::DENIED
-    } else if (dfu || hang || replug) && armed {
+    } else if (dfu || restart || hang || replug) && armed {
         // They stop the control loop or drop the ground link: never in
         // flight.
         result::DENIED
@@ -1256,6 +1453,10 @@ async fn handle_command(
         result::ACCEPTED
     } else if dfu {
         WANT_DFU.store(true, Ordering::Relaxed);
+        result::ACCEPTED
+    } else if restart {
+        // Plain reboot (system reset), after the ACK, as the DFU reboot.
+        WANT_REBOOT.store(true, Ordering::Relaxed);
         result::ACCEPTED
     } else if hang {
         result::ACCEPTED
@@ -1670,6 +1871,24 @@ fn worst_text() -> StatusText {
 
 /// The 1 s average step load: "load 1s avg 20% max 23%, arm limit 80%".
 /// At most 46 characters (two percentages of up to six digits).
+fn yaw_osc_text() -> StatusText {
+    let mut t = TextBuf { b: [0; 50], n: 0 };
+    let y = YAW_OSC.load(Ordering::Relaxed);
+    let m = YAW_OSC_MAX.load(Ordering::Relaxed);
+    let _ = write!(
+        t,
+        "yaw osc {} Hz {} dps, max {} Hz {} dps",
+        y >> 16,
+        (y & 0xFFFF) / 10,
+        m >> 16,
+        (m & 0xFFFF) / 10
+    );
+    StatusText {
+        severity: severity::INFO,
+        text: Text50(t.b),
+    }
+}
+
 fn load_text() -> StatusText {
     let mut t = TextBuf { b: [0; 50], n: 0 };
     let _ = match LOAD_PERCENT.load(Ordering::Relaxed) {

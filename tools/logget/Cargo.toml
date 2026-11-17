@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "logget"
+description = "Downloads flight logs from the vehicle over MAVLink (LOG_REQUEST_LIST / LOG_REQUEST_DATA)."
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+# Only the MAVLink crate: a ground-side tool, usable without copyleft.
+[dependencies]
+oxi-mavlink.workspace = true

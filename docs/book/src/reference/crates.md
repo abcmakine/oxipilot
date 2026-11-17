@@ -27,7 +27,9 @@
 | `oxi-simlink` | `sim/simlink` | Apache-2.0 | External simulator bridge protocol |
 | `sim-runner` | `sim/runner` | GPL-3.0-or-later | SITL runner, MAVLink link, scenarios |
 | `boardlint`, `fwstamp` | `tools/*` | Apache-2.0 | Board lint and image, firmware stamp |
-| `logdec`, `sizecheck` | `tools/*` | Apache-2.0 | Log decoder and size tool: **placeholders, not implemented yet** (the size gate is in `tools/ci/kapilar.sh`) |
+| `logget` | `tools/logget` | Apache-2.0 | Lists and downloads the board's flight logs over MAVLink |
+| `logdec` | `tools/logdec` | GPL-3.0-or-later | Log decoder: CSV per record kind, summary, gyro spectrum (links the GPL log crate) |
+| `sizecheck` | `tools/sizecheck` | Apache-2.0 | Size tool: **placeholder, not implemented yet** (the size gate is in `tools/ci/kapilar.sh`) |
 | `replay`, `paramgen`, `msp-bench` | `tools/*` | GPL-3.0-or-later | Log replay, parameter reference, Betaflight bench |
 
 ## Directories that are not crates

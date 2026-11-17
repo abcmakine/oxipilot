@@ -54,7 +54,7 @@ How it works and how to contribute: the developer guide in
     crates/firmware        binary: the only place everything is wired together
     sim/                   physics, sensor models, runner, JSBSim bridge
     scenarios/             regression and stress scenarios
-    tools/                 logdec, replay, paramgen, sizecheck, boardlint
+    tools/                 logdec, logget, replay, paramgen, sizecheck, boardlint
     boards/                board definition TOMLs
     mcu/                   MCU capability tables
     docs/adr/              architecture decision records

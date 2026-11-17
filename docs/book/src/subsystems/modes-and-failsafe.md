@@ -11,8 +11,8 @@ is an empty placeholder crate. Where each rule is decided:
 |---|---|---|
 | Disarmed | - | Motors at zero |
 | Manual | RC | Rate mode: sticks give body rates (`ACRO_RATE` roll/pitch, `ACRO_YAW_RATE` yaw, shaped by `ACRO_EXPO` / `ACRO_EXPO_Y`: `(1 - e) x + e x^3`, PX4's curve) and collective thrust, passed straight through (no tilt compensation); nothing levels the vehicle (PX4's Acro). Flies on the gyro alone: losing the attitude estimate does not force it out, losing the gyro (no plausible IMU sample for 100 ms) does |
-| Stabilize | attitude, RC | Sticks give tilt, yaw rate and collective thrust |
-| AltHold | + vertical estimate | Throttle stick is a climb rate |
+| Stabilize | attitude, RC | Sticks give tilt, yaw rate and collective thrust. Yaw as `STAB_YAW_HOLD` says, see [Heading in Stabilize and AltHold](#heading-in-stabilize-and-althold) |
+| AltHold | + vertical estimate | Throttle stick is a climb rate; tilt and yaw as in Stabilize |
 | PositionHold | + horizontal position (real GNSS) | Holds position and altitude |
 | Mission | position, a valid mission | Flies the uploaded items ([Missions](missions.md)) |
 | Return | position, home | Back to home, hover, land, disarm |
@@ -20,6 +20,35 @@ is an empty placeholder crate. Where each rule is decided:
 | SafetyOverride | - | Level attitude and controlled descent when RC or attitude is lost (in Manual: when the gyro is lost) |
 
 The MAVLink `custom_mode` numbers are in the [MAVLink contract](../reference/mavlink.md).
+
+### Heading in Stabilize and AltHold
+
+`STAB_YAW_HOLD` picks what the yaw stick does in the two modes the pilot
+flies attitude with:
+
+- **0 (default): yaw is a rate only**, as Betaflight's and INAV's angle
+  mode. The yaw stick commands a body yaw rate (`STAB_YAW_RATE` at full
+  stick); with the stick centred the yaw rate is only damped to zero, no
+  heading is held. Roll and pitch still come from the attitude error
+  (`AttitudeController::update_yaw_rate`). The heading target
+  (`yaw_sp`) follows the measured heading every step, so a mode that
+  holds a heading starts from the current one, without a jump, and so
+  does switching the option to 1 in flight. On the bench (the airframe
+  cannot turn, or is turned by hand) no heading error is left to drive
+  the yaw once the stick is centred. This does **not** mean the yaw
+  outputs are quiet: on the GEPRC (2026-11-17, props off) a yaw limit
+  cycle of the rate loop itself (about 35..45 Hz, from the model's wrong
+  yaw inertia) stayed on the outputs, aliased by the 8 Hz motor
+  telemetry into a steady-looking 100..150 us diagonal difference. The
+  cause and the fix are in [Control](control.md#control-effectiveness-the-model-from-the-propeller-size-adr-0020);
+  status slot 17 (`yaw osc ...`) shows the frequency on the board.
+- **1: the heading is held** while the stick is centred (the behaviour
+  before 2026-11-17): the stick moves the heading target at its rate,
+  and the attitude error pulls the vehicle back to it.
+
+PositionHold, Mission, Return and Land (and the failsafe landing) always
+hold the heading whatever the option: they fly in a frame tied to it.
+Manual is a rate mode on all three axes and does not read it.
 
 ### Land
 

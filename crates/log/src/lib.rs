@@ -35,6 +35,8 @@ extern crate alloc;
 extern crate std;
 
 pub mod block;
+pub mod download;
+pub mod pace;
 pub mod store;
 pub mod wire;
 

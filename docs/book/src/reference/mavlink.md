@@ -33,6 +33,20 @@ project's ground station, lives in its own repository (ADR-0011).
 | `MANUAL_CONTROL` | in (joystick to RC) | - |
 | `PARAM_REQUEST_LIST`, `PARAM_REQUEST_READ`, `PARAM_SET` / `PARAM_VALUE` | in / out | in / out |
 | Mission protocol (`MISSION_COUNT`, `..._REQUEST_INT`, `..._ITEM_INT`, `..._ACK`, `..._CLEAR_ALL`, `..._REQUEST_LIST`), `MISSION_CURRENT` | in / out | - |
+| `LOG_REQUEST_LIST` / `LOG_ENTRY` | - | in / out: one entry per flight on the flash, ids `0..num_logs` oldest first, the last one this boot; `time_utc` 0; no logs: one entry with `num_logs` 0 |
+| `LOG_REQUEST_DATA` / `LOG_DATA` | - | in / out: 90-byte pieces from `ofs` up to `ofs + count` (clipped to the size); `count` 0 at or past the end; a new request replaces the one being sent |
+| `LOG_REQUEST_END` | - | in: ends the session, logging resumes |
+| `LOG_ERASE` | - | not supported (skipped by the parser) |
+
+## Log download
+
+Disarmed only: while armed a `LOG_REQUEST_LIST` is answered with a
+WARNING STATUSTEXT `log download: not while armed`, data requests are
+ignored, and arming ends a session. A session starts with the first list
+or data request; until it ends (`LOG_REQUEST_END`, arming, USB link
+lost, 60 s idle) ids and sizes stay fixed and nothing is logged (the
+current flight is frozen). The format of a log and the rules:
+[Input-complete log](../subsystems/log-and-replay.md#download-over-mavlink).
 
 The board adds read-only `SER1_ALLOW` .. `SER6_ALLOW` after the core's
 parameters (ADR-0014): which protocols each UART can carry (bit 1 MAVLink 2,
@@ -48,7 +62,7 @@ applied or refused it.
 
 The board answers only a `COMMAND_LONG` whose `target_system` is its own
 system id (1) or 0 (broadcast); one addressed to another system is
-ignored without an ACK. `PREFLIGHT_STORAGE` save and the bootloader reboot
+ignored without an ACK. `PREFLIGHT_STORAGE` save, the plain reboot and the bootloader reboot
 check armed again right before the reset (about 50 ms after the ACK): if
 the vehicle was armed in between, nothing is reset and a second ACK says
 DENIED.
@@ -61,9 +75,10 @@ DENIED.
 | `NAV_LAND` (21) | `Command::Land`, the same Land as `DO_SET_MODE` 7 (board and SITL); the position parameters are ignored, it lands where it is |
 | `NAV_RETURN_TO_LAUNCH` (20), `MISSION_START` (300) | SITL only (UNSUPPORTED on the board); `NAV_TAKEOFF` (22) exists only as a mission item |
 | `USER_1` (31010) | param1 1..5: **bench** beep on every ESC (DShot beep command); refused while armed (board) |
-| `USER_2` (31011) | param1 exactly 0: **identify the ESCs** over their motor wires, read-only (board, ADR-0018). ACCEPTED when the session starts; DENIED with a WARNING STATUSTEXT `ESC identify refused: <armed / too soon after boot / motor test or beep running / parameter save pending / already running / no motor outputs>`; any other param1 is DENIED. The session lasts about 3 s (at most 6 s); it sends `ESC identify: started, arming blocked`, then one STATUSTEXT per output as it is identified (`ESC1 Bluejay 0.19 L206 EFM8BB51 B_X_30`, `ESC1 BLHeli_S 16.7 L33 EFM8BB21 A_H_30`, `ESC1 AM32 2.18 L3 F051 <name>`, `ESC1 ARM, firmware unknown sig 1F06`; WARNING `ESC1 no answer`, `ESC1 bad answer`), then `ESC identify done: 4/4 answered, 3120 ms` (WARNING `ended early` when the USB link went quiet or the time limit hit). From the start until 5 s after it, arming is refused (`arm refused: ESC link in use, wait 5 s`), and the board answers DENIED to motor test, beep, Save, the bootloader reboot, the watchdog test, the USB replug test and a second identify |
+| `USER_2` (31011) | param1 exactly 0: **identify the ESCs** over their motor wires, read-only (board, ADR-0018). ACCEPTED when the session starts; DENIED with a WARNING STATUSTEXT `ESC identify refused: <armed / too soon after boot / motor test or beep running / parameter save pending / already running / no motor outputs>`; any other param1 is DENIED. The session lasts about 3 s (at most 6 s); it sends `ESC identify: started, arming blocked`, then one STATUSTEXT per output as it is identified (`ESC1 Bluejay 0.19 L206 EFM8BB51 B_X_30`, `ESC1 BLHeli_S 16.7 L33 EFM8BB21 A_H_30`, `ESC1 AM32 2.18 L3 F051 <name>`, `ESC1 ARM, firmware unknown sig 1F06`; WARNING `ESC1 no answer`, `ESC1 bad answer`), then `ESC identify done: 4/4 answered, 3120 ms` (WARNING `ended early` when the USB link went quiet or the time limit hit). From the start until 5 s after it, arming is refused (`arm refused: ESC link in use, wait 5 s`), and the board answers DENIED to motor test, beep, Save, the plain and the bootloader reboot, the watchdog test, the USB replug test and a second identify |
 | `PREFLIGHT_CALIBRATION` (241) | param5 exactly 1: six-side accelerometer calibration (`Command::CalibrateAccel`), see Estimator; progress and end follow as STATUSTEXT ("accel cal 3/6: nose up done [x-x--x]", flags in the order level, upside down, nose up, nose down, left, right; "accel calibration done: Save to keep it" / "accel calibration failed: nothing changed"). param1 exactly 1: gyro calibration (`Command::CalibrateGyro`), see Estimator; ACCEPTED means started, the result follows as STATUSTEXT "gyro calibration done" or "gyro calibration failed: vehicle moved"; refused while armed ("refused: disarm first"); any other param1 is UNSUPPORTED on the board |
 | `PREFLIGHT_STORAGE` (245) | param1 1: save parameters across a reset; refused while armed, FAILED when the table does not fit the store (board) |
+| `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 1 (exactly): reboot the autopilot (system reset, board). The ACK (ACCEPTED) is sent first and the reset follows about 50 ms later; DENIED while armed and during an ESC link session, and a second ACK DENIED when the vehicle was armed or an ESC link session started in those 50 ms. Parameters changed with `PARAM_SET` and not saved (`PREFLIGHT_STORAGE`) are lost; the USB link drops and comes back after the boot |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 3: reboot into the USB bootloader (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 99: **bench test** - stall the control loop so the watchdog resets the board (not a MAVLink value; the vehicle cannot arm) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 98: **bench test** - leave the USB bus for two seconds and come back, as a pulled and re-plugged cable does while a battery powers the board (not a MAVLink value; DENIED while armed or during an ESC link session) |
@@ -71,13 +86,13 @@ DENIED.
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
-17 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
+18 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
 and reset cause; 1 loop timing (last, max, overruns, IMU errors); 2
 barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
 baro, and notices lost from the queue; 7 motor outputs, DShot frames sent and the edge spread (largest spread of edge lateness in a frame, CPU cycles) and `ua`, the USB packets cancelled because the host did not take them; 8 RC link counters (bytes,
 good and bad frames, pings, answers); 9 the receiver's name, version and
-first four channels; 10 VTX state; 11 flight log; 12 serial port
+first four channels; 10 VTX state; 11 flight log (`log f<N> PAUSED: download, drop <D>` while a download session runs); 12 serial port
 assignment; 13 VTX power levels; 14 the slowest step taken apart
 (`worst 553 @49s i42 a439 l10 m47 b`: total us and seconds since boot,
 then the us in the IMU read, `Autopilot::step`, the log feed and the motor
@@ -91,12 +106,20 @@ session held the pins, worst one-wire tick in CPU cycles, framing
 errors) and each output's result line; 16 the 1 s average step load
 (`load 1s avg 20% max 23%, arm limit 80%`: the last full window, the
 highest window since boot, the arming threshold; `load 1s avg -, arm
-limit 80%` before the first window closed). A notice takes the slot of
-that second. The firmware sends no `SYS_STATUS`, so its `load` field is
+limit 80%` before the first window closed); 17 the yaw-rate oscillation,
+a bench diagnostic (`yaw osc 41 Hz 12 dps, max 44 Hz 15 dps`: over the
+last full second of control steps the number of sign changes of the
+estimator's yaw rate, halved, with a hysteresis of about 1 deg/s, and the
+peak yaw rate in whole deg/s; then the second with the highest frequency
+since boot). A limit cycle of the rate loop shows here as a frequency,
+which the 8 Hz motor telemetry (`SERVO_OUTPUT_RAW`) aliases into a
+steady-looking difference between the motors; at rest it reads `0 Hz 0
+dps` (gyro noise is about 0.05 deg/s, under the hysteresis). A notice
+takes the slot of that second. The firmware sends no `SYS_STATUS`, so its `load` field is
 not filled.
 With the bench profile on, the bench warning (WARNING severity) goes out
 every other second and the rotation advances every two seconds, so every
-slot is still sent (a 34 s cycle).
+slot is still sent (a 36 s cycle).
 
 Notices (arm refusals, refused commands, mode changes, calibration
 progress) are queued in the control interrupt, 8 deep, and sent one per

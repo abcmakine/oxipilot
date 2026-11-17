@@ -177,6 +177,13 @@ impl<S: Storage> FlightWriter<S> {
         self.s
     }
 
+    /// The storage, for reading the log while no frame is appended (a
+    /// download session, [`crate::download`]); writing through it would
+    /// break this flight.
+    pub const fn storage_mut(&mut self) -> &mut S {
+        &mut self.s
+    }
+
     fn start_unit(&mut self, tail: bool) -> Result<(), S::Error> {
         let off = self.cur * self.unit_size;
         self.s.erase(Region::Log, off, self.unit_size)?;

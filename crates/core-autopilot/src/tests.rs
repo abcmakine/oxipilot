@@ -2253,3 +2253,227 @@ fn off_the_bench_a_landed_vehicle_keeps_equal_motors_and_the_gain_learns() {
     assert!(!a.landed);
     assert!(a.thrust_gain() != 1.0, "{}", a.thrust_gain());
 }
+
+/// `STAB_YAW_HOLD` set to `v` (accepted while armed).
+fn set_yaw_hold(a: &mut Autopilot, v: i32) {
+    assert!(
+        a.params
+            .set(
+                &ParamId::from_name("STAB_YAW_HOLD"),
+                ParamValue::I32(v),
+                false
+            )
+            .is_ok()
+    );
+}
+
+/// One desk step (as [`desk_step`]) with the body turning at `yaw_rps`
+/// about z: the airframe turned by hand.
+fn desk_turn_step(a: &mut Autopilot, k: u64, r: RcInput, yaw_rps: f32) -> Outputs {
+    let ts = t(k * 1000);
+    let mut s = imu(Vec3::new(0.0, 0.0, yaw_rps));
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    let b = [core_types::BaroSample {
+        t: ts,
+        id: SensorId(0),
+        pressure_pa: 90_000.0,
+        temp_c: 25.0,
+    }];
+    a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            baro: if k.is_multiple_of(20) { &b } else { &[] },
+            rc: Some(r),
+            ..Inputs::empty()
+        },
+    )
+}
+
+/// On the bench desk (Stabilize, `STAB_YAW_HOLD` = `hold`, throttle raised):
+/// 300 ms of full right yaw stick on an airframe that cannot turn, then
+/// 1.5 s centred (the rotor-acceleration term spreads the last increments
+/// over up to 0.25 s). The yaw torque demand during the pulse and at the
+/// end.
+fn desk_yaw_pulse(hold: i32) -> (f32, f32) {
+    let mut a = on_the_desk(true);
+    set_yaw_hold(&mut a, hold);
+    let mut r = rc8(1300, 2000, 1000);
+    r.channels[3] = 2000;
+    let mut during = 0.0;
+    for k in 1502..1802 {
+        during = desk_step(&mut a, k, r).demanded_wrench.torque_nm.z;
+    }
+    r.channels[3] = 1500;
+    let mut end = 0.0;
+    for k in 1802..3302 {
+        end = desk_step(&mut a, k, r).demanded_wrench.torque_nm.z;
+    }
+    (during, end)
+}
+
+#[test]
+fn by_default_a_yaw_stick_pulse_leaves_no_yaw_torque_when_the_vehicle_did_not_turn() {
+    let (during, end) = desk_yaw_pulse(0);
+    assert!(during > 1e-3, "the stick asks for a yaw rate: {during}");
+    assert!(end.abs() < 0.01 * during, "{during} -> {end}");
+}
+
+#[test]
+fn with_yaw_hold_the_heading_of_before_the_pulse_is_held() {
+    // Today's behaviour, as a choice: the heading target moved with the
+    // stick, the airframe did not, so the yaw torque stays.
+    let (during, end) = desk_yaw_pulse(1);
+    assert!(during > 1e-3, "{during}");
+    assert!(end > 0.3 * during, "{during} -> {end}");
+}
+
+/// Bench desk, Stabilize, `STAB_YAW_HOLD` = `hold`: the airframe is turned
+/// by hand at 1 rad/s for 0.5 s, then held still for 1 s. The yaw torque
+/// demand at the end, and the heading change.
+fn desk_hand_turn(hold: i32) -> (f32, f32) {
+    let mut a = on_the_desk(true);
+    set_yaw_hold(&mut a, hold);
+    let r = rc8(1300, 2000, 1000);
+    let yaw0 = a.estimator.state(t(1_501_000)).att.to_euler().z;
+    for k in 1502..2002 {
+        let _ = desk_turn_step(&mut a, k, r, 1.0);
+    }
+    let mut end = 0.0;
+    for k in 2002..3002 {
+        end = desk_step(&mut a, k, r).demanded_wrench.torque_nm.z;
+    }
+    let turned = wrap_pi(a.estimator.state(t(3_001_000)).att.to_euler().z - yaw0);
+    (end, turned)
+}
+
+#[test]
+fn by_default_a_hand_turned_airframe_gets_no_sustained_yaw_torque() {
+    let (end, turned) = desk_hand_turn(0);
+    assert!(turned > 0.3, "the estimate saw the turn: {turned}");
+    let (held, _) = desk_hand_turn(1);
+    // With the heading held the torque pulls back towards the old heading.
+    assert!(held < -1e-3, "{held}");
+    assert!(end.abs() < 0.01 * held.abs(), "{end} vs {held}");
+}
+
+#[test]
+fn switching_yaw_hold_on_after_a_hand_turn_holds_the_new_heading_without_a_jump() {
+    let mut a = on_the_desk(true);
+    set_yaw_hold(&mut a, 0);
+    // Without the rotor-acceleration term: on a desk with no rotors its
+    // smoothing still remembers the hand turn for a few tenths of a second
+    // and would add to the jump this test looks for.
+    assert!(
+        a.params
+            .set(
+                &ParamId::from_name("INDI_YAW_G2"),
+                ParamValue::F32(0.0),
+                false
+            )
+            .is_ok()
+    );
+    let r = rc8(1300, 2000, 1000);
+    for k in 1502..2002 {
+        let _ = desk_turn_step(&mut a, k, r, 1.0);
+    }
+    for k in 2002..2102 {
+        let _ = desk_step(&mut a, k, r);
+    }
+    set_yaw_hold(&mut a, 1);
+    let mut worst = 0.0f32;
+    for k in 2102..3102 {
+        let z = desk_step(&mut a, k, r).demanded_wrench.torque_nm.z;
+        worst = worst.max(z.abs());
+    }
+    // The torque a held old heading gives (the jump a stale target would
+    // make); what is left is the estimate settling after the turn.
+    let (held, _) = desk_hand_turn(1);
+    assert!(worst < 0.05 * held.abs(), "{worst} vs {held}");
+}
+
+#[test]
+fn position_hold_keeps_its_heading_whatever_the_yaw_hold_option() {
+    // A yaw stick pulse moves the heading target ahead of the (still)
+    // airframe; PositionHold keeps that target, Stabilize does not.
+    for (mode, held) in [
+        (FlightMode::PositionHold, true),
+        (FlightMode::Stabilize, false),
+    ] {
+        let mut a = flying_with_position(1000);
+        set_yaw_hold(&mut a, 0);
+        let _ = rc_gnss_step(
+            &mut a,
+            3003,
+            rc8(1500, 2000, 1000),
+            &[cmd(CommandSource::GroundStation, Command::SetMode(mode))],
+        );
+        assert_eq!(a.mode(), mode);
+        let mut r = rc8(1500, 2000, 1000);
+        r.channels[3] = 2000;
+        for k in 3004..3304 {
+            let _ = rc_gnss_step(&mut a, k, r, &[]);
+        }
+        r.channels[3] = 1500;
+        for k in 3304..3404 {
+            let _ = rc_gnss_step(&mut a, k, r, &[]);
+        }
+        let ahead = wrap_pi(a.yaw_sp - a.estimator.state(t(3_403_000)).att.to_euler().z);
+        if held {
+            assert!(ahead > 0.3, "{mode:?}: {ahead}");
+        } else {
+            assert!(ahead.abs() < 0.01, "{mode:?}: {ahead}");
+        }
+    }
+}
+
+#[test]
+fn a_heading_mode_entered_from_rate_only_stabilize_starts_at_the_current_heading() {
+    let mut a = flying_with_position(1000);
+    set_yaw_hold(&mut a, 0);
+    let _ = rc_gnss_step(
+        &mut a,
+        3003,
+        rc8(1500, 2000, 1000),
+        &[cmd(
+            CommandSource::GroundStation,
+            Command::SetMode(FlightMode::Stabilize),
+        )],
+    );
+    let mut r = rc8(1500, 2000, 1000);
+    r.channels[3] = 2000;
+    for k in 3004..3304 {
+        let _ = rc_gnss_step(&mut a, k, r, &[]);
+    }
+    let _ = rc_gnss_step(
+        &mut a,
+        3304,
+        rc8(1500, 2000, 1000),
+        &[cmd(
+            CommandSource::GroundStation,
+            Command::SetMode(FlightMode::PositionHold),
+        )],
+    );
+    assert_eq!(a.mode(), FlightMode::PositionHold);
+    let ahead = wrap_pi(a.yaw_sp - a.estimator.state(t(3_304_000)).att.to_euler().z);
+    assert!(ahead.abs() < 0.01, "{ahead}");
+}
+
+#[test]
+fn the_rotor_term_ratio_follows_the_vehicle_is_capped_and_scale_zero_turns_it_off() {
+    let five = MultirotorParams::quad_x_5inch();
+    // At hover-like speed: rotor momentum 0.0198 N m s over 1 ms against
+    // the drag share 0.009 * 2 * 10 N * 0.4: about 275, times the scale.
+    let g = yaw_g2(&five, 0.4, 1e-3, 0.5);
+    assert!((g - 0.5 * 275.0).abs() < 2.0, "{g}");
+    // At idle the ratio would be far larger; the cap spreads at most 0.25 s.
+    assert!((yaw_g2(&five, 0.0, 1e-3, 1.0) - 250.0).abs() < 1e-3);
+    assert_eq!(yaw_g2(&five, 0.4, 1e-3, 0.0), 0.0);
+    assert!((yaw_g2(&five, f32::NAN, 1e-3, 1.0) - 250.0).abs() < 1e-3);
+    assert_eq!(yaw_g2(&five, 0.4, 0.0, 1.0), 0.0);
+    // No yaw from drag (props off in the model): no term, not infinity.
+    let mut odd = five;
+    odd.yaw_moment_per_thrust_m = 0.0;
+    assert_eq!(yaw_g2(&odd, 0.4, 1e-3, 1.0), 0.0);
+}

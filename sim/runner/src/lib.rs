@@ -54,6 +54,14 @@ pub struct SimConfig {
     pub gust: GustConfig,
     /// Compliance configuration of the autopilot (geofence, Remote ID).
     pub compliance: ComplianceConfig,
+    /// The vehicle model the autopilot is built with. `None` (default): the
+    /// reference vehicle, whatever `quad` is (SITL's long-standing setup).
+    /// `Some(inches)`: what the board builds from `VEH_PROP_IN`
+    /// (`MultirotorParams::for_prop`, ADR-0020), so the autopilot of one
+    /// vehicle can fly against the plant of another.
+    pub controller_prop_in: Option<f32>,
+    /// The autopilot's `GYRO_LPF_HZ` at boot; `None`: the default.
+    pub gyro_lpf_hz: Option<f32>,
 }
 
 /// Gust model: a first-order Gauss-Markov process per axis.
@@ -81,6 +89,8 @@ impl Default for SimConfig {
             quad: QuadParams::quad_x_2kg(),
             gust: GustConfig::default(),
             compliance: ComplianceConfig::sitl(),
+            controller_prop_in: None,
+            gyro_lpf_hz: None,
         }
     }
 }
@@ -224,15 +234,24 @@ impl Sim {
         // the simulated vehicle's mass or motors.
         let frame = core_vehicle::Frame::from_code(i32::from(cfg.quad.frame))
             .unwrap_or(core_vehicle::Frame::QuadX);
-        let ap_cfg = Config {
+        let model = cfg.controller_prop_in.map_or_else(
+            || core_vehicle::MultirotorParams::reference_on(frame),
+            |d| core_vehicle::MultirotorParams::for_prop(frame, d),
+        );
+        let mut ap_cfg = Config {
             loop_rate_hz: cfg.rate_hz,
             rng_seed: cfg.seed,
             compliance: cfg.compliance,
-            vehicle: core_vehicle::Vehicle::Multirotor(
-                core_vehicle::MultirotorParams::reference_on(frame),
-            ),
+            vehicle: core_vehicle::Vehicle::Multirotor(model),
             ..Config::sitl()
         };
+        if let Some(hz) = cfg.gyro_lpf_hz {
+            let _ = ap_cfg.params.set(
+                &core_types::ParamId::from_name("GYRO_LPF_HZ"),
+                core_types::ParamValue::F32(hz),
+                false,
+            );
+        }
         Self {
             body: BodyState::at_altitude(cfg.initial_alt_m),
             quad: QuadX::new(cfg.quad),
@@ -674,6 +693,8 @@ pub mod watchdog;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_airframe;
 #[cfg(test)]
 mod tests_compliance;
 #[cfg(test)]

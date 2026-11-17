@@ -1,0 +1,682 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Flight-log decoder (`.oxl`): CSV files per record kind, a summary and a
+//! gyro spectrum.
+//!
+//! Reads every log the project writes: SITL replay logs (`sim-runner
+//! --log`), board logs in `LOG_MODE` 1 (normal) and 2 (replay) as
+//! downloaded over MAVLink (`logget`), and raw dumps of the log region.
+//! Bytes between frames are classified: erased flash (`0xFF`, the end of a
+//! storage unit), unit heads (`OXLU`, in a raw dump) or corrupt data.
+
+pub mod spectrum;
+
+use std::fmt::Write as _;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use core_math::QuatExt;
+use core_types::{
+    BaroSample, GnssFix, ImuSample, MagSample, Outputs, ParamValue, RcInput, Timestamp,
+};
+use oxi_log::{Frames, LogHeader, LoggedStep, decode_block, decode_note, decode_outputs, kind};
+
+/// Magic of a storage unit head (`oxi_log::store::UNIT_MAGIC`).
+const UNIT_MAGIC: [u8; 4] = oxi_log::store::UNIT_MAGIC;
+/// Bytes of a unit head.
+const UNIT_HEAD: usize = oxi_log::store::UNIT_HEAD as usize;
+
+/// One row of the event table: an event, command, parameter change, note
+/// or platform flag change, in log order.
+#[derive(Clone, PartialEq, Debug)]
+pub struct EventRow {
+    /// When, µs (the record's own time; a note takes the last step's time).
+    pub t: Timestamp,
+    /// `event`, `command`, `param`, `note`, `held` or `overloaded`.
+    pub kind: &'static str,
+    /// Human-readable detail.
+    pub detail: String,
+}
+
+/// Frame and byte counts.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Counts {
+    /// `HEADER` frames.
+    pub headers: u64,
+    /// `STEP` frames.
+    pub step_frames: u64,
+    /// `BLOCK` frames.
+    pub blocks: u64,
+    /// `OUTPUTS` frames.
+    pub outputs: u64,
+    /// `NOTE` frames.
+    pub notes: u64,
+    /// Frames of an unknown kind (a newer schema).
+    pub unknown: u64,
+    /// Frames whose CRC held but whose payload did not decode.
+    pub undecodable: u64,
+    /// Steps (from `STEP` and `BLOCK` frames).
+    pub steps: u64,
+    /// Bytes of erased flash (`0xFF`) between frames.
+    pub erased_bytes: u64,
+    /// Storage unit heads between frames (raw dumps).
+    pub unit_heads: u64,
+    /// Other bytes that belong to no valid frame.
+    pub corrupt_bytes: u64,
+    /// Frames lost before storage (`NOTE` dropped counts, summed).
+    pub dropped_frames: u64,
+    /// Input frames not written after inputs went off (largest `NOTE`).
+    pub inputs_off: u64,
+}
+
+/// A decoded log.
+#[derive(Clone, Debug, Default)]
+pub struct Decoded {
+    /// Every header in the file (more than one: a dump of several flights).
+    pub headers: Vec<LogHeader>,
+    /// A header that was found but did not decode (another schema).
+    pub bad_header: bool,
+    /// IMU samples with the time of the step that carried them.
+    pub imu: Vec<(Timestamp, ImuSample)>,
+    /// Barometer samples.
+    pub baro: Vec<BaroSample>,
+    /// Magnetometer samples.
+    pub mag: Vec<MagSample>,
+    /// GNSS fixes.
+    pub gnss: Vec<GnssFix>,
+    /// RC frames.
+    pub rc: Vec<RcInput>,
+    /// Logged outputs.
+    pub outputs: Vec<Outputs>,
+    /// Events, commands, parameter changes, notes.
+    pub events: Vec<EventRow>,
+    /// First step time.
+    pub first_step: Option<Timestamp>,
+    /// Last step time.
+    pub last_step: Option<Timestamp>,
+    /// Counts.
+    pub counts: Counts,
+}
+
+impl Decoded {
+    /// `LOG_MODE` of the first header (`None`: no header).
+    #[must_use]
+    pub fn log_mode(&self) -> Option<i32> {
+        let h = self.headers.first()?;
+        match h.params.get(core_autopilot::params::LOG_MODE) {
+            Some(ParamValue::I32(v)) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// The time origin for `t_s` columns: the first step, else the first
+    /// output, else zero.
+    #[must_use]
+    pub fn t0(&self) -> Timestamp {
+        self.first_step
+            .or_else(|| self.outputs.first().map(|o| o.state.t))
+            .unwrap_or(Timestamp::ZERO)
+    }
+}
+
+/// What `LOG_MODE` means.
+#[must_use]
+pub const fn log_mode_name(v: i32) -> &'static str {
+    match v {
+        0 => "off",
+        1 => "normal (IMU 250 Hz, outputs 25 Hz; not replayable)",
+        2 => "replay (every input of every step)",
+        _ => "unknown",
+    }
+}
+
+fn classify_gap(gap: &[u8], c: &mut Counts) {
+    let mut i = 0;
+    while i < gap.len() {
+        if gap[i] == 0xFF {
+            c.erased_bytes += 1;
+            i += 1;
+        } else if gap[i..].starts_with(&UNIT_MAGIC) && gap.len() - i >= UNIT_HEAD {
+            c.unit_heads += 1;
+            i += UNIT_HEAD;
+        } else {
+            c.corrupt_bytes += 1;
+            i += 1;
+        }
+    }
+}
+
+/// Decodes a whole log file. Never fails: what cannot be read is counted.
+#[must_use]
+pub fn decode(bytes: &[u8]) -> Decoded {
+    let mut d = Decoded::default();
+    let base = bytes.as_ptr() as usize;
+    let mut prev_end = 0usize;
+    let mut held = false;
+    let mut overloaded = false;
+    for f in Frames::new(bytes) {
+        let start = (f.payload.as_ptr() as usize - base).saturating_sub(5);
+        if let Some(gap) = bytes.get(prev_end..start) {
+            classify_gap(gap, &mut d.counts);
+        }
+        prev_end = start + f.payload.len() + oxi_log::FRAME_OVERHEAD;
+        match f.kind {
+            kind::HEADER => {
+                d.counts.headers += 1;
+                match LogHeader::decode(f.payload) {
+                    Ok(h) => d.headers.push(h),
+                    Err(_) => d.bad_header = true,
+                }
+            }
+            kind::STEP => {
+                d.counts.step_frames += 1;
+                match LoggedStep::decode(f.payload) {
+                    Ok(s) => add_step(&mut d, &s, &mut held, &mut overloaded),
+                    Err(_) => d.counts.undecodable += 1,
+                }
+            }
+            kind::BLOCK => {
+                d.counts.blocks += 1;
+                match decode_block(f.payload) {
+                    Ok(steps) => {
+                        for s in &steps {
+                            add_step(&mut d, s, &mut held, &mut overloaded);
+                        }
+                    }
+                    Err(_) => d.counts.undecodable += 1,
+                }
+            }
+            kind::OUTPUTS => {
+                d.counts.outputs += 1;
+                match decode_outputs(f.payload) {
+                    Ok(o) => {
+                        for (t, e) in o.events.iter() {
+                            d.events.push(EventRow {
+                                t,
+                                kind: "event",
+                                detail: format!("{e:?}"),
+                            });
+                        }
+                        d.outputs.push(o);
+                    }
+                    Err(_) => d.counts.undecodable += 1,
+                }
+            }
+            kind::NOTE => {
+                d.counts.notes += 1;
+                match decode_note(f.payload) {
+                    Ok((reason, count)) => {
+                        let detail = match reason {
+                            1 => {
+                                d.counts.inputs_off = d.counts.inputs_off.max(u64::from(count));
+                                format!("inputs off ({count} input frames not written so far)")
+                            }
+                            2 => {
+                                d.counts.dropped_frames += u64::from(count);
+                                format!("{count} frames dropped before storage")
+                            }
+                            r => format!("unknown reason {r}, count {count}"),
+                        };
+                        let t = d
+                            .last_step
+                            .max(d.outputs.last().map(|o| o.state.t))
+                            .unwrap_or(Timestamp::ZERO);
+                        d.events.push(EventRow {
+                            t,
+                            kind: "note",
+                            detail,
+                        });
+                    }
+                    Err(_) => d.counts.undecodable += 1,
+                }
+            }
+            _ => d.counts.unknown += 1,
+        }
+    }
+    if let Some(gap) = bytes.get(prev_end..) {
+        classify_gap(gap, &mut d.counts);
+    }
+    d
+}
+
+fn add_step(d: &mut Decoded, s: &LoggedStep, held: &mut bool, overloaded: &mut bool) {
+    d.counts.steps += 1;
+    if d.first_step.is_none() {
+        d.first_step = Some(s.t);
+    }
+    d.last_step = Some(s.t);
+    d.imu.extend(s.imu.iter().map(|i| (s.t, *i)));
+    d.baro.extend_from_slice(&s.baro);
+    d.mag.extend_from_slice(&s.mag);
+    d.gnss.extend_from_slice(&s.gnss);
+    d.rc.extend(s.rc);
+    for c in &s.commands {
+        d.events.push(EventRow {
+            t: c.t,
+            kind: "command",
+            detail: format!("{:?} from {:?}", c.command, c.source),
+        });
+    }
+    for p in &s.params {
+        d.events.push(EventRow {
+            t: p.t,
+            kind: "param",
+            detail: format!("{} = {:?}", p.id.as_str().unwrap_or("?"), p.value),
+        });
+    }
+    if let Some(m) = &s.mission {
+        d.events.push(EventRow {
+            t: s.t,
+            kind: "mission",
+            detail: format!("{} items uploaded", m.len()),
+        });
+    }
+    for (flag, now, name) in [
+        (&mut *held, s.motor_outputs_held, "held"),
+        (&mut *overloaded, s.system_overloaded, "overloaded"),
+    ] {
+        if *flag != now {
+            *flag = now;
+            d.events.push(EventRow {
+                t: s.t,
+                kind: name,
+                detail: if now { "on" } else { "off" }.into(),
+            });
+        }
+    }
+}
+
+/// Seconds since `t0` (negative before it).
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "µs fit an f64 mantissa for any flight"
+)]
+fn secs(t: Timestamp, t0: Timestamp) -> f64 {
+    (t.as_micros() as f64 - t0.as_micros() as f64) * 1e-6
+}
+
+/// A gap in a time series.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Gap {
+    /// Time of the sample before the gap.
+    pub at: Timestamp,
+    /// Length, µs.
+    pub len_us: u64,
+}
+
+/// The median sample interval of `times` (µs) and the gaps longer than
+/// three intervals, longest first.
+#[must_use]
+pub fn gaps(times: &[Timestamp]) -> (Option<u64>, Vec<Gap>) {
+    let mut dts: Vec<u64> = times
+        .windows(2)
+        .map(|w| w[1].as_micros().saturating_sub(w[0].as_micros()))
+        .collect();
+    if dts.is_empty() {
+        return (None, Vec::new());
+    }
+    dts.sort_unstable();
+    let median = dts[dts.len() / 2].max(1);
+    let mut out: Vec<Gap> = times
+        .windows(2)
+        .filter_map(|w| {
+            let dt = w[1].as_micros().saturating_sub(w[0].as_micros());
+            (dt > 3 * median).then_some(Gap {
+                at: w[0],
+                len_us: dt,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.len_us.cmp(&a.len_us));
+    (Some(median), out)
+}
+
+/// The `--summary` text.
+#[must_use]
+#[allow(clippy::too_many_lines, reason = "one linear report")]
+pub fn summary(d: &Decoded) -> String {
+    let mut s = String::new();
+    let c = &d.counts;
+    let _ = writeln!(s, "schema        : {}", oxi_log::SCHEMA_VERSION);
+    match d.headers.first() {
+        Some(h) => {
+            let _ = writeln!(
+                s,
+                "header        : {} Hz, seed {}, {:?}, reset {:?}, board outputs {}, platform fault {}",
+                h.loop_rate_hz,
+                h.rng_seed,
+                h.vehicle.dof().domain,
+                h.reset_cause,
+                h.board_outputs,
+                h.platform_fault
+            );
+            if let Some(m) = d.log_mode() {
+                let _ = writeln!(s, "LOG_MODE      : {m} {}", log_mode_name(m));
+            }
+            let defaults = core_autopilot::params::Params::new(&core_autopilot::params::DEFS);
+            let defs = h.params.defs();
+            let changed: Vec<String> = (0..h.params.len())
+                .filter(|&i| h.params.get(i) != defaults.get(i))
+                .map(|i| format!("{} = {}", defs[i].name, value_text(h.params.get(i))))
+                .collect();
+            let _ = writeln!(
+                s,
+                "parameters    : {} ({} differ from the defaults)",
+                h.params.len(),
+                changed.len()
+            );
+            for p in &changed {
+                let _ = writeln!(s, "  {p}");
+            }
+            if d.headers.len() > 1 {
+                let _ = writeln!(
+                    s,
+                    "headers       : {} (several flights in one file)",
+                    d.headers.len()
+                );
+            }
+        }
+        None if d.bad_header => {
+            let _ = writeln!(
+                s,
+                "header        : present but not schema {} (refused, not misread)",
+                oxi_log::SCHEMA_VERSION
+            );
+        }
+        None => {
+            let _ = writeln!(s, "header        : none");
+        }
+    }
+    match (d.first_step, d.last_step) {
+        (Some(a), Some(b)) => {
+            let _ = writeln!(
+                s,
+                "duration      : {:.3} s (steps {:.3} .. {:.3} s since boot)",
+                secs(b, a),
+                secs(a, Timestamp::ZERO),
+                secs(b, Timestamp::ZERO)
+            );
+        }
+        _ => {
+            let _ = writeln!(s, "duration      : no steps");
+        }
+    }
+    let _ = writeln!(
+        s,
+        "frames        : header {} step {} block {} outputs {} note {} unknown {} undecodable {}",
+        c.headers, c.step_frames, c.blocks, c.outputs, c.notes, c.unknown, c.undecodable
+    );
+    let _ = writeln!(
+        s,
+        "records       : steps {} imu {} baro {} mag {} gnss {} rc {} outputs {} events {}",
+        c.steps,
+        d.imu.len(),
+        d.baro.len(),
+        d.mag.len(),
+        d.gnss.len(),
+        d.rc.len(),
+        d.outputs.len(),
+        d.events.len()
+    );
+    let _ = writeln!(
+        s,
+        "bytes         : erased {} unit heads {} corrupt {}",
+        c.erased_bytes, c.unit_heads, c.corrupt_bytes
+    );
+    if c.dropped_frames > 0 || c.inputs_off > 0 {
+        let _ = writeln!(
+            s,
+            "logger notes  : {} frames dropped before storage, {} input frames not written (inputs off)",
+            c.dropped_frames, c.inputs_off
+        );
+    }
+    let imu_t: Vec<Timestamp> = d.imu.iter().map(|(_, i)| i.t).collect();
+    let out_t: Vec<Timestamp> = d.outputs.iter().map(|o| o.state.t).collect();
+    for (name, times) in [("imu", imu_t), ("outputs", out_t)] {
+        let (median, g) = gaps(&times);
+        let Some(median) = median else { continue };
+        #[allow(clippy::cast_precision_loss, reason = "a display value")]
+        let rate = 1e6 / median as f64;
+        let _ = writeln!(
+            s,
+            "{name:<14}: interval {median} us ({rate:.1} Hz), {} gaps over 3 intervals",
+            g.len()
+        );
+        for gap in g.iter().take(5) {
+            #[allow(clippy::cast_precision_loss, reason = "a display value")]
+            let ms = gap.len_us as f64 / 1000.0;
+            let _ = writeln!(s, "  {:.3} ms at {:.3} s", ms, secs(gap.at, d.t0()));
+        }
+    }
+    s
+}
+
+fn value_text(v: Option<ParamValue>) -> String {
+    match v {
+        Some(ParamValue::I32(i)) => i.to_string(),
+        Some(ParamValue::F32(f)) => f.to_string(),
+        Some(ParamValue::Bool(b)) => b.to_string(),
+        None => "?".into(),
+    }
+}
+
+fn open(
+    dir: &Path,
+    name: &str,
+    files: &mut Vec<PathBuf>,
+) -> io::Result<io::BufWriter<std::fs::File>> {
+    let p = dir.join(name);
+    let f = std::fs::File::create(&p)?;
+    files.push(p);
+    Ok(io::BufWriter::new(f))
+}
+
+fn opt<T: ToString>(v: Option<T>) -> String {
+    v.map(|x| x.to_string()).unwrap_or_default()
+}
+
+/// Writes one CSV file per record kind into `dir` (created if missing):
+/// `imu.csv`, `baro.csv`, `mag.csv`, `gnss.csv`, `rc.csv`, `outputs.csv`
+/// (a kind with no records is left out) and always `events.csv`. Every
+/// file starts with `t_us` (as logged) and `t_s` (seconds since the first
+/// step). Returns the files written.
+///
+/// # Errors
+/// File system errors.
+#[allow(clippy::too_many_lines, reason = "one writer per file, in a row")]
+pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(dir)?;
+    let t0 = d.t0();
+    let mut files = Vec::new();
+    if !d.imu.is_empty() {
+        let mut w = open(dir, "imu.csv", &mut files)?;
+        writeln!(
+            w,
+            "t_us,t_s,step_t_us,id,gyro_x_rps,gyro_y_rps,gyro_z_rps,accel_x_mps2,accel_y_mps2,accel_z_mps2,temp_c"
+        )?;
+        for (st, i) in &d.imu {
+            writeln!(
+                w,
+                "{},{:.6},{},{},{},{},{},{},{},{},{}",
+                i.t.as_micros(),
+                secs(i.t, t0),
+                st.as_micros(),
+                i.id.0,
+                i.gyro_rps.x,
+                i.gyro_rps.y,
+                i.gyro_rps.z,
+                i.accel_mps2.x,
+                i.accel_mps2.y,
+                i.accel_mps2.z,
+                i.temp_c
+            )?;
+        }
+        w.flush()?;
+    }
+    if !d.baro.is_empty() {
+        let mut w = open(dir, "baro.csv", &mut files)?;
+        writeln!(w, "t_us,t_s,id,pressure_pa,temp_c")?;
+        for b in &d.baro {
+            writeln!(
+                w,
+                "{},{:.6},{},{},{}",
+                b.t.as_micros(),
+                secs(b.t, t0),
+                b.id.0,
+                b.pressure_pa,
+                b.temp_c
+            )?;
+        }
+        w.flush()?;
+    }
+    if !d.mag.is_empty() {
+        let mut w = open(dir, "mag.csv", &mut files)?;
+        writeln!(w, "t_us,t_s,id,field_x_gauss,field_y_gauss,field_z_gauss")?;
+        for m in &d.mag {
+            writeln!(
+                w,
+                "{},{:.6},{},{},{},{}",
+                m.t.as_micros(),
+                secs(m.t, t0),
+                m.id.0,
+                m.field_gauss.x,
+                m.field_gauss.y,
+                m.field_gauss.z
+            )?;
+        }
+        w.flush()?;
+    }
+    if !d.gnss.is_empty() {
+        let mut w = open(dir, "gnss.csv", &mut files)?;
+        writeln!(
+            w,
+            "t_us,t_s,id,fix,lat_1e7,lon_1e7,alt_mm,vel_n_mps,vel_e_mps,vel_d_mps,h_acc_m,v_acc_m,satellites"
+        )?;
+        for g in &d.gnss {
+            writeln!(
+                w,
+                "{},{:.6},{},{:?},{},{},{},{},{},{},{},{},{}",
+                g.t.as_micros(),
+                secs(g.t, t0),
+                g.id.0,
+                g.fix_type,
+                g.lat_1e7,
+                g.lon_1e7,
+                g.alt_mm,
+                g.vel_ned_mps.x,
+                g.vel_ned_mps.y,
+                g.vel_ned_mps.z,
+                g.h_acc_m,
+                g.v_acc_m,
+                g.satellites
+            )?;
+        }
+        w.flush()?;
+    }
+    if !d.rc.is_empty() {
+        let mut w = open(dir, "rc.csv", &mut files)?;
+        let mut head = String::from("t_us,t_s,channel_count");
+        for k in 1..=core_types::MAX_RC_CHANNELS {
+            let _ = write!(head, ",ch{k}");
+        }
+        head.push_str(",rssi_dbm,lq_percent,failsafe,lost_frames");
+        writeln!(w, "{head}")?;
+        for r in &d.rc {
+            let mut line = format!(
+                "{},{:.6},{}",
+                r.t.as_micros(),
+                secs(r.t, t0),
+                r.channel_count
+            );
+            for ch in r.channels {
+                let _ = write!(line, ",{ch}");
+            }
+            let _ = write!(
+                line,
+                ",{},{},{},{}",
+                opt(r.link.rssi_dbm),
+                opt(r.link.lq_percent),
+                u8::from(r.link.failsafe),
+                r.link.lost_frames
+            );
+            writeln!(w, "{line}")?;
+        }
+        w.flush()?;
+    }
+    if !d.outputs.is_empty() {
+        let motors = d
+            .outputs
+            .iter()
+            .map(|o| usize::from(o.actuators.motor_count))
+            .max()
+            .unwrap_or(0)
+            .min(core_types::MAX_MOTORS);
+        let mut w = open(dir, "outputs.csv", &mut files)?;
+        let mut head = String::from("t_us,t_s,mode,control_mode,armed,motor_count");
+        for k in 1..=motors {
+            let _ = write!(head, ",motor{k}");
+        }
+        head.push_str(
+            ",roll_rad,pitch_rad,yaw_rad,rate_x_rps,rate_y_rps,rate_z_rps,\
+             pos_n_m,pos_e_m,pos_d_m,vel_n_mps,vel_e_mps,vel_d_mps,\
+             torque_x_nm,torque_y_nm,torque_z_nm,force_z_n,saturated,step_us",
+        );
+        writeln!(w, "{head}")?;
+        for o in &d.outputs {
+            let st = &o.state;
+            let mut line = format!(
+                "{},{:.6},{:?},{:?},{},{}",
+                st.t.as_micros(),
+                secs(st.t, t0),
+                o.mode,
+                o.control_mode,
+                u8::from(o.is_armed()),
+                o.actuators.motor_count
+            );
+            for m in &o.actuators.motors[..motors] {
+                let _ = write!(line, ",{m}");
+            }
+            let e = st.att.to_euler();
+            let _ = write!(
+                line,
+                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                e.x,
+                e.y,
+                e.z,
+                st.gyro_rps.x,
+                st.gyro_rps.y,
+                st.gyro_rps.z,
+                st.pos_ned_m.x,
+                st.pos_ned_m.y,
+                st.pos_ned_m.z,
+                st.vel_ned_mps.x,
+                st.vel_ned_mps.y,
+                st.vel_ned_mps.z,
+                o.demanded_wrench.torque_nm.x,
+                o.demanded_wrench.torque_nm.y,
+                o.demanded_wrench.torque_nm.z,
+                o.demanded_wrench.force_n.z,
+                u8::from(o.actuators.saturation.any()),
+                opt(o.step_duration.map(|d| d.as_micros()))
+            );
+            writeln!(w, "{line}")?;
+        }
+        w.flush()?;
+    }
+    let mut w = open(dir, "events.csv", &mut files)?;
+    writeln!(w, "t_us,t_s,kind,detail")?;
+    for e in &d.events {
+        writeln!(
+            w,
+            "{},{:.6},{},\"{}\"",
+            e.t.as_micros(),
+            secs(e.t, t0),
+            e.kind,
+            e.detail.replace('"', "'")
+        )?;
+    }
+    w.flush()?;
+    Ok(files)
+}
+
+#[cfg(test)]
+mod tests;
