@@ -126,6 +126,8 @@ struct Ctrl {
     since_table: u16,
     /// 1 s average step load (`oxi_board::load`); its flag refuses arming.
     load: LoadWindow,
+    /// Yaw-rate oscillation over the running second (bench diagnostic).
+    yaw_osc: YawOsc,
 }
 
 /// The control state. Written once by `main` before the loop timer is
@@ -155,6 +157,65 @@ static WORST: [AtomicU32; 7] = [const { AtomicU32::new(0) }; 7];
 /// window since boot. Written once a second by the control interrupt.
 static LOAD_PERCENT: AtomicU32 = AtomicU32::new(u32::MAX);
 static LOAD_MAX_PERCENT: AtomicU32 = AtomicU32::new(0);
+/// Yaw-rate oscillation of the last full second: frequency in Hz in the
+/// high half, peak rate in tenths of a degree per second in the low half.
+static YAW_OSC: AtomicU32 = AtomicU32::new(0);
+/// The second with the highest frequency since boot, packed the same way.
+static YAW_OSC_MAX: AtomicU32 = AtomicU32::new(0);
+
+/// Counts sign changes of the yaw rate over one second, with a small
+/// hysteresis, and keeps the peak. A control-loop oscillation shows up as
+/// a frequency here; the 8 Hz motor telemetry aliases it away.
+struct YawOsc {
+    steps: u16,
+    crossings: u16,
+    positive: bool,
+    peak_rps: f32,
+}
+
+impl YawOsc {
+    /// Below this the sign is not trusted (about 1 deg/s).
+    const HYSTERESIS_RPS: f32 = 0.02;
+
+    const fn new() -> Self {
+        Self {
+            steps: 0,
+            crossings: 0,
+            positive: false,
+            peak_rps: 0.0,
+        }
+    }
+
+    /// One step; after 1000 steps gives the packed result.
+    fn add(&mut self, yaw_rps: f32) -> Option<u32> {
+        if yaw_rps > Self::HYSTERESIS_RPS && !self.positive {
+            self.positive = true;
+            self.crossings = self.crossings.saturating_add(1);
+        } else if yaw_rps < -Self::HYSTERESIS_RPS && self.positive {
+            self.positive = false;
+            self.crossings = self.crossings.saturating_add(1);
+        }
+        let a = if yaw_rps < 0.0 { -yaw_rps } else { yaw_rps };
+        if a > self.peak_rps {
+            self.peak_rps = a;
+        }
+        self.steps += 1;
+        if self.steps < 1000 {
+            return None;
+        }
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped, display only"
+        )]
+        let peak = (self.peak_rps * 572.96).clamp(0.0, 65535.0) as u32;
+        let packed = u32::from(self.crossings / 2) << 16 | peak;
+        self.steps = 0;
+        self.crossings = 0;
+        self.peak_rps = 0.0;
+        Some(packed)
+    }
+}
 /// Periods missed because a step outlasted 1 ms.
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// After an overrun the next period is left empty so I/O still runs.
@@ -557,6 +618,10 @@ fn TIM6_DAC() {
             | u32::from(o.is_armed()) << 4
             | u32::from(!o.events.is_empty()) << 5;
         notices::scan(&o);
+        if let Some(y) = c.yaw_osc.add(o.state.gyro_rps.z) {
+            YAW_OSC.store(y, Ordering::Relaxed);
+            YAW_OSC_MAX.fetch_max(y, Ordering::Relaxed);
+        }
         let before = cycles();
         // While an ESC link session owns the motor pins no DShot frame is
         // sent at all (its masked section would cut a UART bit).
@@ -736,6 +801,7 @@ async fn main(_thread: Spawner) {
         cmd_rx: COMMANDS.subscribe(),
         since_table: 250,
         load: LoadWindow::new(),
+        yaw_osc: YawOsc::new(),
     };
     params::TABLE.publish(table);
     let t0_us = ctrl.t0_us;
@@ -909,9 +975,10 @@ async fn mavlink_link(
                 let second = tick / 25;
                 let bench = BENCH.load(Ordering::Relaxed);
                 let bench_warning = bench && second % 2 == 1;
-                let slot = (if bench { second / 2 } else { second }) % 17;
+                let slot = (if bench { second / 2 } else { second }) % 18;
                 let st = match slot {
                     16 => load_text(),
+                    17 => yaw_osc_text(),
                     _ if bench_warning => StatusText {
                         severity: severity::WARNING,
                         text: Text50::from_text("BENCH PROFILE: no Remote ID, motors 30%, 60 s"),
@@ -1685,6 +1752,24 @@ fn worst_text() -> StatusText {
 
 /// The 1 s average step load: "load 1s avg 20% max 23%, arm limit 80%".
 /// At most 46 characters (two percentages of up to six digits).
+fn yaw_osc_text() -> StatusText {
+    let mut t = TextBuf { b: [0; 50], n: 0 };
+    let y = YAW_OSC.load(Ordering::Relaxed);
+    let m = YAW_OSC_MAX.load(Ordering::Relaxed);
+    let _ = write!(
+        t,
+        "yaw osc {} Hz {} dps, max {} Hz {} dps",
+        y >> 16,
+        (y & 0xFFFF) / 10,
+        m >> 16,
+        (m & 0xFFFF) / 10
+    );
+    StatusText {
+        severity: severity::INFO,
+        text: Text50(t.b),
+    }
+}
+
 fn load_text() -> StatusText {
     let mut t = TextBuf { b: [0; 50], n: 0 };
     let _ = match LOAD_PERCENT.load(Ordering::Relaxed) {
