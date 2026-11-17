@@ -87,7 +87,18 @@ pub(crate) fn hover(quad: QuadParams, prop_in: Option<f32>) -> [Axis; 3] {
 
 /// [`hover`] with `INDI_YAW_G2` at `g2`; also returns the sim, hovering.
 pub(crate) fn hover_sim(quad: QuadParams, prop_in: Option<f32>, g2: f32) -> (Sim, [Axis; 3]) {
+    hover_sim_lpf(quad, prop_in, g2, None)
+}
+
+/// [`hover_sim`] with the autopilot's `GYRO_LPF_HZ` chosen.
+pub(crate) fn hover_sim_lpf(
+    quad: QuadParams,
+    prop_in: Option<f32>,
+    g2: f32,
+    lpf_hz: Option<f32>,
+) -> (Sim, [Axis; 3]) {
     let mut s = Sim::new(SimConfig {
+        gyro_lpf_hz: lpf_hz,
         duration_s: 0.0,
         seed: 41,
         quad,
@@ -145,7 +156,19 @@ pub(crate) fn bench(quad: QuadParams, prop_in: Option<f32>, thr_us: u16) -> [Axi
 
 /// [`bench`] with `INDI_YAW_G2` at `g2`.
 pub(crate) fn bench_g2(quad: QuadParams, prop_in: Option<f32>, thr_us: u16, g2: f32) -> [Axis; 3] {
+    bench_lpf(quad, prop_in, thr_us, g2, None)
+}
+
+/// [`bench_g2`] with the autopilot's `GYRO_LPF_HZ` chosen.
+pub(crate) fn bench_lpf(
+    quad: QuadParams,
+    prop_in: Option<f32>,
+    thr_us: u16,
+    g2: f32,
+    lpf_hz: Option<f32>,
+) -> [Axis; 3] {
     let mut s = Sim::new(SimConfig {
+        gyro_lpf_hz: lpf_hz,
         duration_s: 0.0,
         seed: 42,
         quad,
@@ -222,9 +245,15 @@ pub(crate) fn roll_step(s: &mut Sim) -> (f32, f32, f32) {
 #[test]
 fn the_props_off_bench_yaw_cycle_is_reproduced_and_gone_with_the_matched_model() {
     let off = QuadParams::quad_5inch_props_off();
-    let before = bench_g2(off, None, 1200, 0.0)[2];
+    // The firmware of that day: the reference model, no rotor term and
+    // the fixed 30 Hz gyro filter.
+    let before = bench_lpf(off, None, 1200, 0.0, Some(30.0))[2];
     assert!(before.rms_dps > 3.0, "{before:?}");
     assert!((40.0..70.0).contains(&before.hz), "{before:?}");
+    // The cycle is the model's, not the filter's: at today's 60 Hz it is
+    // still there, only faster.
+    let at_60 = bench_g2(off, None, 1200, 0.0)[2];
+    assert!(at_60.rms_dps > 3.0 && at_60.hz > before.hz, "{at_60:?}");
     let after = bench(off, Some(5.0), 1200)[2];
     assert!(
         after.rms_dps < 0.1 * before.rms_dps && after.rms_dps < 0.5,
@@ -264,6 +293,21 @@ fn the_reference_model_on_a_five_inch_cycles_in_yaw_and_the_five_inch_model_does
 /// INDI with the right inertia still cycles (about 50 Hz). The default
 /// keeps it calm for rotor inertias from a sixth to twice the assumed
 /// one (1e-6..1.2e-5 kg·m², assumed 6e-6).
+#[test]
+fn the_five_inch_hovers_calmly_across_the_gyro_filter_range() {
+    for hz in [20.0, 110.0] {
+        let (mut s, a) = hover_sim_lpf(QuadParams::quad_5inch(), Some(5.0), 0.5, Some(hz));
+        for x in a {
+            assert!(x.rms_dps < 0.5, "{hz} Hz: {a:?}");
+        }
+        let (t63, overshoot, rms) = yaw_step(&mut s);
+        assert!(
+            t63 < 150.0 && overshoot < 10.0 && rms < 0.5,
+            "{hz} Hz: yaw step {t63} ms {overshoot} % {rms}"
+        );
+    }
+}
+
 #[test]
 fn the_rotor_term_holds_the_five_inch_yaw_over_a_range_of_rotor_inertia() {
     let five = QuadParams::quad_5inch();
@@ -332,6 +376,21 @@ fn airframe_table() {
             "{:<52} yaw step t63 {t:5.0} ms overshoot {o:6.1} % rms {r:6.2} | roll step t63 {rt:5.0} ms overshoot {ro:6.1} % rate rms {rr:6.2}",
             ""
         );
+    }
+    println!("-- GYRO_LPF_HZ sweep: hover rates, then steps");
+    for (name, q, m) in [("5-inch", five, Some(5.0)), ("reference", real, None)] {
+        for hz in [20.0f32, 30.0, 45.0, 60.0, 80.0, 110.0] {
+            let (mut s, a) = hover_sim_lpf(q, m, 0.5, Some(hz));
+            show(&format!("{name}, GYRO_LPF_HZ {hz}"), &a);
+            let (t, o, r) = yaw_step(&mut s);
+            s.set_rc(Some([MID, MID, MID, MID]));
+            run_for(&mut s, 2.0, |_| {});
+            let (rt, ro, rr) = roll_step(&mut s);
+            println!(
+                "{:<52} yaw step t63 {t:5.0} ms overshoot {o:6.1} % rms {r:6.2} | roll step t63 {rt:5.0} ms overshoot {ro:6.1} % rate rms {rr:6.2}",
+                ""
+            );
+        }
     }
     println!("-- props-off bench, Stabilize, frame free in yaw on the table");
     for thr in [1100u16, 1200, 1300] {

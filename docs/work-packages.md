@@ -92,6 +92,7 @@ owner's bench; what can be done in SITL comes first.
 | B3 | Log download over MAVLink and decoding: `logdec`, `logget` | **Open: host side done and tested end to end, board side build-checked only** (2026-11-17; see B3 notes) | `oxi_log::download` (catalog and server, ids and sizes fixed per session), `LOG_REQUEST_LIST`/`LOG_ENTRY`/`LOG_REQUEST_DATA`/`LOG_DATA`/`LOG_REQUEST_END` in `oxi-mavlink`, firmware writer serves them while disarmed (log paused, current flight frozen), `logget` (Apache-2.0) with retries, `logdec` (GPL) CSV / `--summary` / `--gyro-spectrum`. No `LOG_ERASE` |
 | E18 | Yaw as a rate in Stabilize and AltHold: `STAB_YAW_HOLD` (default 0, Betaflight angle mode; 1 holds the heading as before) | **Open: host side written, not yet on the board** (2026-11-17; see E18 notes) | `AttitudeController::update_yaw_rate`, `Autopilot::yaw_rate_only`; 66 parameters; firmware: plain reboot (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1) |
 | E19 (ADR-0020) | INDI effectiveness per airframe: vehicle model from `VEH_PROP_IN`, rotor-acceleration yaw term (`INDI_YAW_G2`); simulation with rotor reaction, output delay, a 5-inch and a props-off bench plant | **Open: host side done, simulation only** (2026-11-17; see E19 notes) | `MultirotorParams::for_prop` / `quad_x_5inch` / `rotor_momentum_nms`, `AttitudeController::set_yaw_g2`, `params::vehicle`; 68 parameters; `sim_vehicles` rotor reaction, `SimConfig::controller_prop_in`, `sim/runner/src/tests_airframe.rs` |
+| E20 (ADR-0021) | Gyro filter chain, stage 1: the main low-pass cutoff is the parameter `GYRO_LPF_HZ` (default 60 Hz, was a fixed 30 Hz), same filter on INDI's torque branch | **Open: host side done, simulation only** (2026-11-18; see E20 notes) | `AttitudeGains::filter_hz` from `params::GYRO_LPF_HZ` in `Autopilot::new`; 69 parameters; `SimConfig::gyro_lpf_hz`, sweep in `airframe_table` |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -147,6 +148,7 @@ owner's bench; what can be done in SITL comes first.
 | B3 log download (2026-11-17) | flash total 217492 B | RAM 61340 B | MAVLink `LOG_*` download in the log writer (catalog of 256 units 4 KB, reply queue 0.8 KB in `.data`); against the base branch built the same way (209668 B / 54220 B): +7824 B flash, +7120 B RAM (not flashed) |
 | E19 + B3 merged (2026-11-17) | flash total 220260 B | RAM 61412 B | both rows above in one image; flashed on the GEPRC over USB, no battery: load 23 %, worst step 470 us, 0 overruns, log download works |
 | B3 log pacing (2026-11-17) | flash total 220612 B | RAM 61436 B | normal-mode log follows the arm state (`oxi_log::pace`); +352 B flash, +24 B RAM; flashed: load and worst step unchanged (472 us), log feed 11 us |
+| E20 gyro filter parameter (2026-11-18) | flash total 220960 B | RAM 61468 B | `GYRO_LPF_HZ` (69 parameters); +348 B flash, +32 B RAM (not flashed) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1431,6 +1433,30 @@ Configuration"); the code was not read.
   not measured. Board check: roadmap B12 (slot 17 at 0 Hz props off),
   then C1 with propellers.
 - Size: see the size history (E19 row).
+
+## E20 notes — gyro filter chain, stage 1 (ADR-0021)
+
+- **What:** `GYRO_LPF_HZ` (10..200 Hz, default 60, read at boot) replaces
+  the fixed 30 Hz cutoff of the gyro low-pass; the torque-estimate branch
+  of INDI uses the same value. INAV's chain is the agreed plan (owner,
+  2026-11-17): main low-pass now, dynamic notch (needs flight logs, C8)
+  and RPM filter (needs bidirectional DShot, B11) later.
+- **Simulation (not the board):** cutoffs 20, 30, 45, 60, 80, 110 Hz on
+  the 5-inch plant (`VEH_PROP_IN` 5) and the 2 kg reference with a 2 ms
+  delay: hover rate rms 0.11..0.17 deg/s on roll and pitch, 0.03..0.04
+  on yaw; yaw step 77..88 ms to 63 %, overshoot under 1 %; roll step
+  132..146 ms. No cutoff in that range cycles. The simulated gyro has
+  white noise only, so this shows 60 Hz is safe for the loop, not that
+  it is best.
+- **The bench cycle is the model's, not the filter's:** the props-off
+  bench with the old reference model and no rotor term still cycles in
+  yaw at 60 Hz, only faster (77 Hz, 5.9 deg/s rms, against 56 Hz at
+  30 Hz); with the matched model it is gone at both. The regression test
+  that reproduces the old firmware now pins the filter to 30 Hz.
+- **Not done / not verified:** not flashed; no gyro spectrum of the
+  GEPRC with motors running yet (next battery session: `logget`, then
+  `logdec --gyro-spectrum`); fixed-wing default (20..25 Hz) waits for
+  the fixed-wing vehicle.
 
 ## B3 notes — log download and decoding
 

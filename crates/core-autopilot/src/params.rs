@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 68;
+pub const COUNT: usize = 69;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -112,6 +112,8 @@ pub const VEH_PROP_IN: usize = 66;
 /// Scale of the modelled rotor-acceleration yaw term (ADR-0020 stage b):
 /// 1 the model, 0 off.
 pub const INDI_YAW_G2: usize = 67;
+/// Main gyro low-pass cutoff, Hz.
+pub const GYRO_LPF_HZ: usize = 68;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -750,6 +752,15 @@ pub static DEFS: [ParamDef; COUNT] = [
         "",
         "Scale of the rotor-acceleration yaw term: speeding a rotor up yaws the frame before its drag torque does, so a yaw increment is spread over steps (ADR-0020, Paparazzi's G2). 0.5 default (half the modelled share: stable on the simulated 5-inch from 0.2 up, and less overshoot on a vehicle with less rotor inertia than the model), 1 the model, 0 plain INDI",
     ),
+    f(
+        "GYRO_LPF_HZ",
+        60.0,
+        10.0,
+        200.0,
+        true,
+        "Hz",
+        "Main gyro low-pass cutoff from the next boot (second order; INAV's gyro_main_lpf_hz). The same filter runs on the torque estimate the INDI increment is compared with, so the two stay the same age. Lower is smoother and slower: multirotors 60 to 110, large or flexible frames lower",
+    ),
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -946,7 +957,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 34] = [
+        let groups: [(usize, &[&str]); 35] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -1028,6 +1039,7 @@ mod tests {
             (STAB_YAW_HOLD, &["STAB_YAW_HOLD"]),
             (VEH_PROP_IN, &["VEH_PROP_IN"]),
             (INDI_YAW_G2, &["INDI_YAW_G2"]),
+            (GYRO_LPF_HZ, &["GYRO_LPF_HZ"]),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [

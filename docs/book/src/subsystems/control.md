@@ -36,12 +36,26 @@ thrust-to-weight ratio in flight (below). The parameters `VEH_MASS`,
 reason. One size is asked, the propeller diameter, because INDI's control
 effectiveness has to match the airframe (next section).
 
+### Gyro filter (ADR-0021)
+
+The gyro passes a second-order low-pass before the rate loop, and the
+torque estimate INDI compares its increment with passes the **same**
+filter, so the two are of the same age. The cutoff is `GYRO_LPF_HZ`
+(default 60 Hz, 10..200, read at boot; INAV's `gyro_main_lpf_hz`). It
+was a fixed 30 Hz before. Too high passes motor noise into the motors
+(they run hot), too low costs phase and the vehicle gets sluggish or
+wobbles; multirotors use 60 to 110 Hz, large or flexible frames less.
+In simulation the loop is calm from 20 to 110 Hz, but the simulated
+gyro has no motor vibration: the right value for an airframe comes from
+its gyro spectrum (`logdec --gyro-spectrum`). The dynamic notch and the
+RPM filter of ADR-0021 are not implemented yet.
+
 ### Control effectiveness: the model from the propeller size (ADR-0020)
 
 INDI's increment `J (α_des − α_f)` is only right when the model's
 inertia, arm, yaw moment and motor curve match the airframe; a model
 **larger** than the vehicle makes the increments too big, and with the
-motor lag, the output delay and the 30 Hz filter the increment loop then
+motor lag, the output delay and the gyro filter the increment loop then
 oscillates. This is what the GEPRC 5-inch showed on the bench
 (2026-11-17, a yaw limit cycle of about 35..45 Hz) while the firmware flew
 the 2 kg reference model (13 times the 5-inch's yaw inertia). A model

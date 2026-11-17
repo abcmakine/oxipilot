@@ -60,6 +60,8 @@ pub struct SimConfig {
     /// (`MultirotorParams::for_prop`, ADR-0020), so the autopilot of one
     /// vehicle can fly against the plant of another.
     pub controller_prop_in: Option<f32>,
+    /// The autopilot's `GYRO_LPF_HZ` at boot; `None`: the default.
+    pub gyro_lpf_hz: Option<f32>,
 }
 
 /// Gust model: a first-order Gauss-Markov process per axis.
@@ -88,6 +90,7 @@ impl Default for SimConfig {
             gust: GustConfig::default(),
             compliance: ComplianceConfig::sitl(),
             controller_prop_in: None,
+            gyro_lpf_hz: None,
         }
     }
 }
@@ -235,13 +238,20 @@ impl Sim {
             || core_vehicle::MultirotorParams::reference_on(frame),
             |d| core_vehicle::MultirotorParams::for_prop(frame, d),
         );
-        let ap_cfg = Config {
+        let mut ap_cfg = Config {
             loop_rate_hz: cfg.rate_hz,
             rng_seed: cfg.seed,
             compliance: cfg.compliance,
             vehicle: core_vehicle::Vehicle::Multirotor(model),
             ..Config::sitl()
         };
+        if let Some(hz) = cfg.gyro_lpf_hz {
+            let _ = ap_cfg.params.set(
+                &core_types::ParamId::from_name("GYRO_LPF_HZ"),
+                core_types::ParamValue::F32(hz),
+                false,
+            );
+        }
         Self {
             body: BodyState::at_altitude(cfg.initial_alt_m),
             quad: QuadX::new(cfg.quad),

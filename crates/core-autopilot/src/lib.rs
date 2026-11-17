@@ -387,7 +387,10 @@ impl Autopilot {
                 ..EstimatorConfig::multirotor_default()
             }),
             att_ctrl: AttitudeController::new(
-                AttitudeGains::multirotor_default(),
+                AttitudeGains {
+                    filter_hz: config.params.f32(params::GYRO_LPF_HZ),
+                    ..AttitudeGains::multirotor_default()
+                },
                 config.loop_rate_hz,
             ),
             climb_ctrl: ClimbRateController::multirotor_default(),
