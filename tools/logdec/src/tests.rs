@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! logdec tests: an SITL replay log, a synthetic normal-mode board log
-//! built with the log crate's own encoder, padding and damage.
+//! built with the log crate's own encoder, padding and damage; and the
+//! whole download path: flights on a simulated flash, the vehicle side
+//! (`oxi_log::download`) behind a lossy MAVLink link, `logget` and back
+//! into `logdec`.
+
+mod download;
 
 use super::*;
 use core_types::{Inputs, LinkQuality, SensorId, Vec3};

@@ -28,6 +28,7 @@ members = [
     "sim/runner",
     "sim/simlink",
     "tools/logdec",
+    "tools/logget",
     "tools/replay",
     "tools/paramgen",
     "tools/sizecheck",

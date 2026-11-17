@@ -156,8 +156,18 @@ dependencies = [
  "core-math",
  "core-types",
  "core-vehicle",
+ "logget",
+ "oxi-hal",
  "oxi-log",
+ "oxi-mavlink",
  "sim-runner",
+]
+
+[[package]]
+name = "logget"
+version = "0.0.1"
+dependencies = [
+ "oxi-mavlink",
 ]
 
 [[package]]
