@@ -110,6 +110,20 @@ fn full_step() -> LoggedStep {
         ]),
         motor_outputs_held: true,
         system_overloaded: true,
+        battery: alloc::vec![
+            core_types::BatterySample {
+                t: ts(12_000),
+                id: SensorId(0),
+                voltage_v: 15.8,
+                current_a: Some(12.5),
+            },
+            core_types::BatterySample {
+                t: ts(12_100),
+                id: SensorId(0),
+                voltage_v: 15.7,
+                current_a: None,
+            },
+        ],
     }
 }
 
@@ -253,6 +267,15 @@ fn events_with_a_payload_added_late_round_trip() {
         },
         Event::AccelCalibration { ok: false },
         Event::ThrustGainLearned { gain: 1.234 },
+        Event::BatteryDetected {
+            cells: 4,
+            voltage_v: 16.1,
+        },
+        Event::BatteryWarning { voltage_v: 13.9 },
+        Event::BatteryCritical { voltage_v: 13.1 },
+        Event::ArmRejected {
+            reason: RejectReason::BatteryLow,
+        },
     ] {
         let mut o = Outputs::safe(ts(5));
         o.events.push(ts(5), e);

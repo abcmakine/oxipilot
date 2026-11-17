@@ -143,6 +143,26 @@ pub enum Event {
         /// Real thrust-to-weight over the vehicle model's.
         gain: f32,
     },
+    /// A battery was found: `cells` from `BAT_CELLS`, or counted from the
+    /// voltage when `BAT_CELLS` is 0.
+    BatteryDetected {
+        /// Cells in series.
+        cells: u8,
+        /// The (filtered) pack voltage it was found at, volts.
+        voltage_v: f32,
+    },
+    /// The filtered pack voltage stayed under `BAT_WARN_V` per cell
+    /// (raised once per battery).
+    BatteryWarning {
+        /// Filtered pack voltage, volts.
+        voltage_v: f32,
+    },
+    /// The filtered pack voltage stayed under `BAT_CRIT_V` per cell
+    /// (raised once per battery); in the air `BAT_CRIT_ACT` acts.
+    BatteryCritical {
+        /// Filtered pack voltage, volts.
+        voltage_v: f32,
+    },
     /// RC link lost.
     RcLost,
     /// RC link restored.
@@ -162,6 +182,7 @@ impl Event {
             | Self::MissionFinished
             | Self::AccelCalSide { .. }
             | Self::ThrustGainLearned { .. }
+            | Self::BatteryDetected { .. }
             | Self::AccelCalibration { ok: true }
             | Self::GyroCalibration { ok: true } => Severity::Info,
             Self::ArmRejected { .. }
@@ -172,14 +193,16 @@ impl Event {
             | Self::HeadingReset
             | Self::GyroCalibration { ok: false }
             | Self::AccelCalibration { ok: false }
-            | Self::MissionRejected { .. } => Severity::Warning,
+            | Self::MissionRejected { .. }
+            | Self::BatteryWarning { .. } => Severity::Warning,
             Self::SensorTimeout { .. }
             | Self::GeofenceBreach { .. }
             | Self::EstimatorDiverged
             | Self::LoopOverrun { .. }
             | Self::TimeRegression { .. }
             | Self::RcLost
-            | Self::RemoteIdFailed => Severity::Critical,
+            | Self::RemoteIdFailed
+            | Self::BatteryCritical { .. } => Severity::Critical,
         }
     }
 }
@@ -274,6 +297,9 @@ pub enum RejectReason {
     /// (`Inputs::system_overloaded`: the last 1 s average step load was at
     /// or above 80 % of the period).
     SystemOverloaded,
+    /// The battery is under its warning level (`BAT_WARN_V` per cell,
+    /// filtered voltage). Not raised without a battery sample.
+    BatteryLow,
 }
 
 /// Fixed-capacity event queue.

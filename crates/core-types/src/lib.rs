@@ -62,7 +62,8 @@ pub use param::{ParamId, ParamUpdate, ParamValue};
 pub use rc::{LinkQuality, RcInput};
 pub use reset::ResetCause;
 pub use sensor::{
-    AirspeedSample, BaroSample, GnssFix, GnssFixType, ImuSample, MagSample, RangeSample, SensorId,
+    AirspeedSample, BaroSample, BatterySample, GnssFix, GnssFixType, ImuSample, MagSample,
+    RangeSample, SensorId,
 };
 pub use state::{State, StateFlags};
 pub use time::{Duration, Timestamp};

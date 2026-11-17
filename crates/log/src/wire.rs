@@ -14,13 +14,13 @@
 //! not compile and the schema must be updated deliberately.
 
 use core_types::{
-    ActuatorSet, AirspeedSample, BaroSample, Command, CommandSource, ComplianceConfig,
-    ComplianceVerdict, ControlMode, DofSpec, Domain, Duration, Event, EventQueue, FenceAction,
-    FlightMode, GeofenceConfig, GeofenceVerdict, GnssFix, GnssFixType, ImuSample, LinkQuality,
-    MAX_EVENTS_PER_STEP, MagSample, MissionError, MissionItem, Outputs, ParamId, ParamUpdate,
-    ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdReport, RemoteIdStatus,
-    ResetCause, SaturationFlags, SensorId, SensorKind, StampedCommand, State, StateFlags,
-    Timestamp, TrafficServiceStatus, Vec3, Wrench,
+    ActuatorSet, AirspeedSample, BaroSample, BatterySample, Command, CommandSource,
+    ComplianceConfig, ComplianceVerdict, ControlMode, DofSpec, Domain, Duration, Event, EventQueue,
+    FenceAction, FlightMode, GeofenceConfig, GeofenceVerdict, GnssFix, GnssFixType, ImuSample,
+    LinkQuality, MAX_EVENTS_PER_STEP, MagSample, MissionError, MissionItem, Outputs, ParamId,
+    ParamUpdate, ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdReport,
+    RemoteIdStatus, ResetCause, SaturationFlags, SensorId, SensorKind, StampedCommand, State,
+    StateFlags, Timestamp, TrafficServiceStatus, Vec3, Wrench,
 };
 use core_vehicle::{Frame, MultirotorParams, Vehicle};
 
@@ -328,6 +328,12 @@ wire_struct!(RangeSample {
     quality,
     direction_body
 });
+wire_struct!(BatterySample {
+    t,
+    id,
+    voltage_v,
+    current_a
+});
 wire_struct!(LinkQuality {
     rssi_dbm,
     lq_percent,
@@ -591,6 +597,7 @@ wire_enum!(RejectReason {
     NotDisarmed = 21,
     OutputsHeld = 22,
     SystemOverloaded = 23,
+    BatteryLow = 24,
 });
 wire_enum!(Frame {
     QuadX = 0,
@@ -817,6 +824,19 @@ impl Wire for Event {
                 23u8.put(w);
                 gain.put(w);
             }
+            Self::BatteryDetected { cells, voltage_v } => {
+                24u8.put(w);
+                cells.put(w);
+                voltage_v.put(w);
+            }
+            Self::BatteryWarning { voltage_v } => {
+                25u8.put(w);
+                voltage_v.put(w);
+            }
+            Self::BatteryCritical { voltage_v } => {
+                26u8.put(w);
+                voltage_v.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -874,6 +894,16 @@ impl Wire for Event {
             22 => Self::AccelCalibration { ok: Wire::get(r)? },
             23 => Self::ThrustGainLearned {
                 gain: Wire::get(r)?,
+            },
+            24 => Self::BatteryDetected {
+                cells: Wire::get(r)?,
+                voltage_v: Wire::get(r)?,
+            },
+            25 => Self::BatteryWarning {
+                voltage_v: Wire::get(r)?,
+            },
+            26 => Self::BatteryCritical {
+                voltage_v: Wire::get(r)?,
             },
             t => return Err(DecodeError::BadTag(t)),
         })

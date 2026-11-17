@@ -20,6 +20,13 @@ project's ground station, lives in its own repository (ADR-0011).
 
 ## Messages by side
 
+`SYS_STATUS` carries the battery only (`oxi_mavlink::SysStatus::battery`,
+ADR-0023): `voltage_battery` in mV (65535 without a reading),
+`current_battery` in 10 mA (-1 not measured), `battery_remaining` -1 (not
+estimated: a voltage under load is no charge estimate),
+`MAV_SYS_STATUS_SENSOR_BATTERY` present, enabled and healthy when there is
+a reading; load and the other fields 0.
+
 | Message | SITL link (`sim-runner`) | Board firmware |
 |---|---|---|
 | `HEARTBEAT` | out | out, 1 Hz; armed flag and `custom_mode` from the core; ACTIVE while armed, CRITICAL on a boot or firmware CRC failure and in SafetyOverride |
@@ -27,7 +34,8 @@ project's ground station, lives in its own repository (ADR-0011).
 | `GLOBAL_POSITION_INT` | out, 10 Hz | - |
 | `SERVO_OUTPUT_RAW` | - | out, ~8 Hz: what the first eight outputs get, us (1000 stop/idle .. 2000 full), after the output map, the bench limit and the motor test |
 | `RC_CHANNELS` | - | out, ~8 Hz: 16 CRSF channels while frames arrive, `chancount` 0 otherwise, link quality in `rssi` (0..254) |
-| `STATUSTEXT` | - (none sent today) | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned thrust gain `thrust gain 1.123 learned: saving, reboot in 8 s`; `crates/firmware/src/notices.rs`) and a rotating status (see below) |
+| `SYS_STATUS` | out, 1 Hz: the core's filtered pack voltage and the simulated current | out, 1 Hz: the ADC task's latest pack voltage (B1, not verified on the board), current -1 (not read) |
+| `STATUSTEXT` | - (none sent today) | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned thrust gain `thrust gain 1.123 learned: saving, reboot in 8 s`; battery `battery 4S, 16.42 V` (INFO), `battery low: 13.95 V` (WARNING), `BATTERY CRITICAL: 13.10 V` (CRITICAL); `crates/firmware/src/notices.rs`) and a rotating status (see below) |
 | `COMMAND_LONG` / `COMMAND_ACK` | in / out | in / out |
 | `SET_MODE` | in | - |
 | `MANUAL_CONTROL` | in (joystick to RC) | - |
@@ -115,8 +123,8 @@ since boot). A limit cycle of the rate loop shows here as a frequency,
 which the 8 Hz motor telemetry (`SERVO_OUTPUT_RAW`) aliases into a
 steady-looking difference between the motors; at rest it reads `0 Hz 0
 dps` (gyro noise is about 0.05 deg/s, under the hysteresis). A notice
-takes the slot of that second. The firmware sends no `SYS_STATUS`, so its `load` field is
-not filled.
+takes the slot of that second. The firmware's `SYS_STATUS` carries the battery only; its `load`
+field is 0 (the load is in slot 16).
 With the bench profile on, the bench warning (WARNING severity) goes out
 every other second and the rotation advances every two seconds, so every
 slot is still sent (a 36 s cycle).

@@ -191,6 +191,25 @@ fn crc_extra_constants_are_computed_from_the_definitions() {
         ("uint8_t", "port", 0),
     ];
     assert_eq!(crc_extra("SERVO_OUTPUT_RAW", &so), 222);
+    // SYS_STATUS (#1): the sensors_*_extended fields are extensions.
+    let ss = [
+        ("uint32_t", "onboard_control_sensors_present", 0),
+        ("uint32_t", "onboard_control_sensors_enabled", 0),
+        ("uint32_t", "onboard_control_sensors_health", 0),
+        ("uint16_t", "load", 0),
+        ("uint16_t", "voltage_battery", 0),
+        ("int16_t", "current_battery", 0),
+        ("uint16_t", "drop_rate_comm", 0),
+        ("uint16_t", "errors_comm", 0),
+        ("uint16_t", "errors_count1", 0),
+        ("uint16_t", "errors_count2", 0),
+        ("uint16_t", "errors_count3", 0),
+        ("uint16_t", "errors_count4", 0),
+        ("int8_t", "battery_remaining", 0),
+    ];
+    assert_eq!(crc_extra("SYS_STATUS", &ss), 124);
+    assert_eq!(SysStatus::CRC_EXTRA, 124);
+    assert_eq!(SysStatus::ID, 1);
     assert_eq!(ServoOutputRaw::CRC_EXTRA, 222);
     assert_eq!(ServoOutputRaw::ID, 36);
     // RC_CHANNELS (#65).
@@ -548,4 +567,25 @@ fn a_short_last_log_chunk_keeps_its_zero_padding() {
     let mut p = Parser::new();
     let f = out[..n].iter().find_map(|&b| p.push(b)).expect("frame");
     assert_eq!(f.parse::<LogData>(), Some(m));
+}
+
+#[test]
+fn sys_status_carries_the_battery_and_says_unknown_the_mavlink_way() {
+    let s = SysStatus::battery(Some(15.234), Some(12.345));
+    assert_eq!(s.voltage_battery, 15_234);
+    assert_eq!(s.current_battery, 1235);
+    assert_eq!(s.battery_remaining, -1);
+    assert_eq!(s.onboard_control_sensors_present, SysStatus::SENSOR_BATTERY);
+    round_trip(s);
+    let none = SysStatus::battery(None, None);
+    assert_eq!(none.voltage_battery, u16::MAX);
+    assert_eq!(none.current_battery, -1);
+    assert_eq!(none.onboard_control_sensors_present, 0);
+    round_trip(none);
+    // A voltage without a current sensor; junk is unknown, not zero.
+    assert_eq!(SysStatus::battery(Some(16.0), None).current_battery, -1);
+    assert_eq!(
+        SysStatus::battery(Some(f32::NAN), None).voltage_battery,
+        u16::MAX
+    );
 }

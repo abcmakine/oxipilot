@@ -173,6 +173,7 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         StatusText::ID => Some(StatusText::CRC_EXTRA),
         RcChannels::ID => Some(RcChannels::CRC_EXTRA),
         ServoOutputRaw::ID => Some(ServoOutputRaw::CRC_EXTRA),
+        SysStatus::ID => Some(SysStatus::CRC_EXTRA),
         LogRequestList::ID => Some(LogRequestList::CRC_EXTRA),
         LogEntry::ID => Some(LogEntry::CRC_EXTRA),
         LogRequestData::ID => Some(LogRequestData::CRC_EXTRA),
@@ -390,6 +391,82 @@ macro_rules! msg {
             }
         }
     };
+}
+
+msg!(
+    /// SYS_STATUS (#1): sensor bits, load and the battery; the extension
+    /// fields are not sent. Unknown values as the specification says:
+    /// `voltage_battery` `u16::MAX`, `current_battery` -1,
+    /// `battery_remaining` -1.
+    SysStatus, id = 1, crc = 124, len = 31, {
+        /// Sensors present (`MAV_SYS_STATUS_SENSOR` bits).
+        onboard_control_sensors_present: u32,
+        /// Sensors enabled.
+        onboard_control_sensors_enabled: u32,
+        /// Sensors healthy.
+        onboard_control_sensors_health: u32,
+        /// Main loop load, 0..1000 (per mille).
+        load: u16,
+        /// Battery voltage, mV (`u16::MAX`: unknown).
+        voltage_battery: u16,
+        /// Battery current, 10 mA (-1: not measured).
+        current_battery: i16,
+        /// Communication drop rate, 0.01 %.
+        drop_rate_comm: u16,
+        /// Communication errors.
+        errors_comm: u16,
+        /// Autopilot-specific error count 1.
+        errors_count1: u16,
+        /// Autopilot-specific error count 2.
+        errors_count2: u16,
+        /// Autopilot-specific error count 3.
+        errors_count3: u16,
+        /// Autopilot-specific error count 4.
+        errors_count4: u16,
+        /// Remaining battery, % (-1: not estimated).
+        battery_remaining: i8,
+    }
+);
+
+impl SysStatus {
+    /// `MAV_SYS_STATUS_SENSOR_BATTERY`.
+    pub const SENSOR_BATTERY: u32 = 1 << 25;
+
+    /// Battery fields from a pack voltage and current (`None`: unknown or
+    /// not measured), everything else zero; the remaining charge is not
+    /// estimated (-1).
+    #[must_use]
+    pub fn battery(voltage_v: Option<f32>, current_a: Option<f32>) -> Self {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped to the field range"
+        )]
+        let mv = voltage_v
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .map_or(u16::MAX, |v| (v * 1000.0 + 0.5).min(65_534.0) as u16);
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "clamped to the field range"
+        )]
+        let ca = current_a
+            .filter(|a| a.is_finite())
+            .map_or(-1, |a| (a * 100.0 + 0.5).clamp(0.0, 32_767.0) as i16);
+        let present = if voltage_v.is_some() {
+            Self::SENSOR_BATTERY
+        } else {
+            0
+        };
+        Self {
+            onboard_control_sensors_present: present,
+            onboard_control_sensors_enabled: present,
+            onboard_control_sensors_health: present,
+            voltage_battery: mv,
+            current_battery: ca,
+            battery_remaining: -1,
+            ..Self::default()
+        }
+    }
 }
 
 msg!(

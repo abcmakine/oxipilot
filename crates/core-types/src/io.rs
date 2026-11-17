@@ -34,7 +34,9 @@ use crate::mission::MissionItem;
 use crate::mode::{ControlMode, FlightMode};
 use crate::param::ParamUpdate;
 use crate::rc::RcInput;
-use crate::sensor::{AirspeedSample, BaroSample, GnssFix, ImuSample, MagSample, RangeSample};
+use crate::sensor::{
+    AirspeedSample, BaroSample, BatterySample, GnssFix, ImuSample, MagSample, RangeSample,
+};
 use crate::state::State;
 use crate::time::{Duration, Timestamp};
 use crate::vehicle_spec::Wrench;
@@ -58,6 +60,10 @@ pub struct Inputs<'a> {
     pub airspeed: &'a [AirspeedSample],
     /// Range sensor samples.
     pub range: &'a [RangeSample],
+    /// Battery monitor samples. Empty is "no new sample this step"; a
+    /// board without a battery sensor never sends one, and that is not a
+    /// low battery.
+    pub battery: &'a [BatterySample],
     /// The latest RC frame. `None` means "no new frame arrived in this step"
     /// and is **not** RC loss. `core-failsafe` makes the loss decision
     /// by looking at the timeout.
@@ -97,6 +103,7 @@ impl<'a> Inputs<'a> {
             gnss: &[],
             airspeed: &[],
             range: &[],
+            battery: &[],
             rc: None,
             commands: &[],
             params: &[],

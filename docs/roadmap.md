@@ -67,8 +67,8 @@ Goal: the things that are missing for a safe first hover.
 
 | Id | Step | Done when | Who |
 |---|---|---|---|
-| B1 | Battery voltage (ADC) and current if the board has a sensor | Voltage in SYS_STATUS, shown in OxiDeck, checked against a multimeter | code, board |
-| B2 | Low-battery handling | Warning and critical levels as parameters; critical forces a landing; arming refused under the warning level; SITL test | code |
+| B1 | Battery voltage (ADC) and current if the board has a sensor | Voltage in SYS_STATUS, shown in OxiDeck, checked against a multimeter. Code done 2026-11-18 (ADR-0023): `[adc]` in the board file, ADC1 task at 10 Hz, `BAT_V_SCALE`, `SYS_STATUS`; build-checked only, the multimeter check and OxiDeck are open; current not read | code, board |
+| B2 | Low-battery handling | Warning and critical levels as parameters; critical forces a landing; arming refused under the warning level; SITL test. Done 2026-11-18 in SITL (ADR-0023): `BAT_CELLS` (0 counts), `BAT_WARN_V`, `BAT_CRIT_V`, `BAT_CRIT_ACT` (default Land), 1 s filter + 2 s confirmation | code |
 | B3 | Log download and decoding | A flight log comes off the board (MAVLink log transfer or USB mass read) and `logdec` / `replay` read it. Code done 2026-11-17: MAVLink `LOG_*` download (`logget`), `logdec` CSV, summary and gyro spectrum, tested end to end on the host and on the board over USB (15.5 MB in 97 s, about 155 KB/s, no repeats); QGroundControl's log page is not tried | code, board |
 | B4 | Replay of a board log on the host | `replay` reproduces the board's outputs from a `LOG_MODE` 2 log | code, board |
 | B5 | Store the learned thrust gain | The gain learned in flight survives a restart (parameter written at disarm). Code done 2026-11-18 (ADR-0022): `THR_GAIN` written at disarm, the board saves it by itself 8 s later; SITL-tested, not yet on the board | code |

@@ -94,6 +94,7 @@ owner's bench; what can be done in SITL comes first.
 | E19 (ADR-0020) | INDI effectiveness per airframe: vehicle model from `VEH_PROP_IN`, rotor-acceleration yaw term (`INDI_YAW_G2`); simulation with rotor reaction, output delay, a 5-inch and a props-off bench plant | **Open: host side done, simulation only** (2026-11-17; see E19 notes) | `MultirotorParams::for_prop` / `quad_x_5inch` / `rotor_momentum_nms`, `AttitudeController::set_yaw_g2`, `params::vehicle`; 68 parameters; `sim_vehicles` rotor reaction, `SimConfig::controller_prop_in`, `sim/runner/src/tests_airframe.rs` |
 | E20 (ADR-0021) | Gyro filter chain, stage 1: the main low-pass cutoff is the parameter `GYRO_LPF_HZ` (default 60 Hz, was a fixed 30 Hz), same filter on INDI's torque branch | **Open: host side done, simulation only** (2026-11-18; see E20 notes) | `AttitudeGains::filter_hz` from `params::GYRO_LPF_HZ` in `Autopilot::new`; 69 parameters; `SimConfig::gyro_lpf_hz`, sweep in `airframe_table` |
 | B5 (ADR-0022) | Learned thrust gain kept across a restart: `THR_GAIN`, written by the core at disarm, saved by the board | **Open: host side done (core + SITL), board side build-checked only** (2026-11-18; see B5 notes) | `Autopilot::store_thrust_gain`, `Event::ThrustGainLearned` (wire tag 23), log schema 15; firmware `params::gain_save_task` (automatic save across a reset 8 s after disarm when the gain moved 2 % or more); 70 parameters; `SimConfig::params` |
+| Battery (roadmap B1 code, B2; ADR-0023) | Battery voltage in `Inputs`, the log and the simulator; cell count, warning and critical levels, arming refusal, critical landing; `SYS_STATUS`; ADC read on the board | **Open: host side done (core, SITL, scenarios), board side build-checked only** (2026-11-18; see Battery notes). Not to be confused with the MSP bench row B1 above | `core_autopilot::battery`, `BatterySample`, `Inputs::battery` (log schema 16, `BLOCK` bit 13), events `BatteryDetected`/`BatteryWarning`/`BatteryCritical` (tags 24..26), `RejectReason::BatteryLow` (24); 75 parameters (`BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`, `BAT_CRIT_ACT`, `BAT_V_SCALE`); `sim_vehicles::battery`, `scenarios/battery/`; `oxi_mavlink::SysStatus`; board `[adc]`, image v4, `platform_embassy::adc`, firmware `battery.rs` |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -151,6 +152,7 @@ owner's bench; what can be done in SITL comes first.
 | B3 log pacing (2026-11-17) | flash total 220612 B | RAM 61436 B | normal-mode log follows the arm state (`oxi_log::pace`); +352 B flash, +24 B RAM; flashed: load and worst step unchanged (472 us), log feed 11 us |
 | E20 gyro filter parameter (2026-11-18) | flash total 220960 B | RAM 61468 B | `GYRO_LPF_HZ` (69 parameters); +348 B flash, +32 B RAM (not flashed) |
 | B5 stored thrust gain (2026-11-18) | flash total 222580 B | RAM 61564 B | `THR_GAIN` (70 parameters), store at disarm, notice, automatic-save task; +1620 B flash, +96 B RAM (not flashed) |
+| Battery B1/B2 (2026-11-18) | flash total 229408 B | RAM 63004 B | battery monitor in the core, 5 parameters (75), ADC1 driver and battery task, `SYS_STATUS`, battery in the normal-mode log (every queued raw step grew by a sample), board image v4; +6828 B flash, +1440 B RAM (not flashed) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1560,6 +1562,75 @@ Configuration"); the code was not read.
   does.
 - **Not verified:** nothing on the board: the automatic save, its
   conditions and the restart are build-checked only.
+
+## Battery notes — roadmap B1 (code) and B2 (ADR-0023)
+
+- **Plan check:** roadmap B1 asks for the voltage (and current if the
+  board has a sensor) in `SYS_STATUS`, shown in OxiDeck and checked
+  against a multimeter; B2 for warning and critical levels as parameters,
+  a forced landing on critical, an arming refusal under the warning level
+  and a SITL test. There was no ADR on the failsafe chain; ADR-0023 records
+  where the battery fits (PX4's "most severe wins"). **Deviations:** the
+  current input is in the board image but not read (no `current_a` on the
+  board); `SYS_STATUS.battery_remaining` is -1 (no remaining estimate:
+  with no current or capacity a voltage under load is not one); the
+  critical action defaults to Land (PX4's default is warn only). OxiDeck
+  showing the voltage is not checked (separate repository).
+- **Reading log:** INAV, PX4, ArduPilot and Betaflight read for behaviour
+  (2026-11-18 row): cells counted as INAV does, per-cell levels 3.5 / 3.3 V
+  as INAV's defaults, a confirmation timer as ArduPilot's (2 s, not 10),
+  `BAT_CRIT_ACT` after PX4's `COM_LOW_BAT_ACT`, 11:1 as Betaflight's
+  default divider.
+- **Decisions:** no sample is no battery (no sensor, under 2.5 V = USB
+  power, silent for 1 s); 1 s low-pass plus 2 s confirmation against
+  sag; arming on the filtered voltage without the confirmation; each level
+  once per pack; the action once a flight, in the air only; a landing
+  under way is kept, Hold and Return are replaced, RC loss and a fence
+  breach do not replace it afterwards, the pilot can take over with a mode
+  change.
+- **Measured (SITL, simulated 4S 5 Ah pack, 0.03 ohm, assumed):** a
+  full-throttle half second sagged the pack to 11.95 V (2.99 V a cell)
+  and raised nothing; with the charge dropped to 5 % in an AltHold hover,
+  Land started 3397 ms later and the vehicle touched down 0.11 m from where
+  Land started, then disarmed.
+- **Known limit:** a 4S plugged in under about 3.19 V a cell is counted as
+  a full 3S (the scenario comment and the book say so; `BAT_CELLS` fixes
+  it).
+- **Tests:** monitor (`crates/core-autopilot/src/battery.rs`):
+  `cells_are_counted_as_inav_counts_them`, `no_sample_is_no_battery_and_never_low`,
+  `usb_power_reads_no_pack_and_never_low`, `a_pack_is_counted_after_it_settles_and_announced_once`,
+  `bat_cells_overrides_the_count`, `a_throttle_punch_does_not_trigger_critical`,
+  `a_held_low_voltage_warns_then_goes_critical_once_each`,
+  `a_pack_plugged_in_empty_raises_both_levels_together`,
+  `a_sensor_that_goes_quiet_is_unknown_not_low`, `nan_and_negative_readings_are_ignored`,
+  `a_new_pack_starts_again`; core (`tests.rs`):
+  `arming_is_refused_under_the_battery_warning_level`, `a_charged_pack_arms`,
+  `no_battery_sample_or_usb_power_never_blocks_arming`,
+  `a_critical_battery_on_the_ground_raises_the_event_but_does_not_land`,
+  `the_critical_battery_in_the_air_lands_by_default`; SITL
+  (`sim/runner/src/tests_battery.rs`):
+  `without_a_battery_sample_the_vehicle_arms_and_nothing_about_the_battery_happens`,
+  `arming_is_refused_under_the_warning_level_and_allowed_on_a_charged_pack`,
+  `a_low_battery_in_flight_warns_once_and_the_flight_goes_on`,
+  `a_critical_battery_in_flight_lands_where_it_is_and_disarms`,
+  `a_throttle_punch_does_not_trigger_a_battery_level`, `bat_crit_act_zero_only_warns`,
+  `bat_crit_act_two_returns_home_when_it_can`, `a_battery_landing_goes_on_when_rc_is_lost`,
+  `a_critical_battery_during_an_rc_loss_return_lands_instead`; scenarios
+  `scenarios/battery/empty_pack_on_the_ground.toml`, `charged_pack.toml`,
+  `no_battery_sensor.toml`; sim pack (`sim/vehicles/src/battery.rs`, 4
+  tests); `SYS_STATUS` CRC and fields (`oxi-mavlink`); lint `adc` pins
+  (`oxi-board`, 3); log round trip of the battery list and events.
+- **Board (B1):** `[adc] battery = "PC1"`, `current = "PC0"` (pins from
+  the board file's INAV hint, not probed), ADC channels 11 and 10 in the
+  MCU table (`verified = false`, from the author's knowledge of DS8626),
+  board image version 4 (**a v3 image does not boot this firmware: flash
+  the new image with it**), ADC1 at PCLK2/4, 480-cycle sample, 3.3 V
+  reference assumed, eight conversions every 100 ms in an I/O task.
+- **Not done / not verified:** nothing on the board (no flash, no battery
+  test); the multimeter check is step 11 of the book's testing page; the
+  current sensor; OxiDeck's display; a voltage-based remaining estimate;
+  re-detection of cells under load if the sensor drops out in flight
+  (counted again from the loaded voltage when it comes back).
 
 ## Road to first flight (agreed 2026-11-12)
 

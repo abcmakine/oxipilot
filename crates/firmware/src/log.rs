@@ -65,6 +65,8 @@ pub struct RawStep {
     t: Timestamp,
     imu: Option<ImuSample>,
     baro: Option<BaroSample>,
+    /// Battery sample (10 Hz from the ADC task).
+    battery: Option<core_types::BatterySample>,
     rc: Option<RcInput>,
     params: [Option<ParamUpdate>; MAX_PARAMS],
     /// The step's first command (they come one at a time from the ground).
@@ -328,6 +330,8 @@ pub struct Feed {
     rc_at: u32,
     /// Normal mode: step of the last logged baro sample (thin pace only).
     baro_at: u32,
+    /// Normal mode: step of the last logged battery sample (thin pace only).
+    battery_at: u32,
     /// Normal mode: full, thin or stopped from the arm state.
     pacer: Pacer,
     /// Normal mode: the last logged `motor_outputs_held` (logged on change).
@@ -362,6 +366,7 @@ impl Feed {
             deferred: None,
             rc_at: 0,
             baro_at: 0,
+            battery_at: 0,
             pacer: Pacer::new(),
             held: false,
             overloaded: false,
@@ -441,6 +446,14 @@ impl Feed {
             }
             _ => None,
         };
+        // The battery as the baro: every sample at the full pace (10 Hz).
+        let battery = match inputs.battery.first() {
+            Some(b) if baro_every != 0 && self.k.wrapping_sub(self.battery_at) >= baro_every => {
+                self.battery_at = self.k;
+                Some(*b)
+            }
+            _ => None,
+        };
         let mut params = [None; MAX_PARAMS];
         for (slot, p) in params.iter_mut().zip(inputs.params) {
             *slot = Some(*p);
@@ -451,6 +464,7 @@ impl Feed {
         if imu.is_none()
             && rc.is_none()
             && baro.is_none()
+            && battery.is_none()
             && params[0].is_none()
             && command.is_none()
             && held == self.held
@@ -464,6 +478,7 @@ impl Feed {
             t,
             imu,
             baro,
+            battery,
             rc,
             params,
             command,
@@ -539,6 +554,7 @@ pub async fn encoder() -> ! {
             let inputs = Inputs {
                 imu: s.imu.as_slice(),
                 baro: s.baro.as_slice(),
+                battery: s.battery.as_slice(),
                 rc: s.rc,
                 params: &ps[..k],
                 commands: s.command.as_slice(),

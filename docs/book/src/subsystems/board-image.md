@@ -66,6 +66,17 @@ Until 2026-11-16 the last turn was missing and the GEPRC F405
 estimate held the vehicle upside down on the desk (roll 179 deg); arming
 is now refused when the vehicle is not level (`NotLevel`).
 
+## Battery inputs
+
+`[adc] battery = "PC1"` and `current = "PC0"` name the pins of the
+battery monitor's voltage divider and current sensor (roadmap B1). Each
+must have an ADC channel in the MCU table (`adc = 11` under `[pin.PC1]`);
+boardlint refuses a pin without one, or a pin used twice. Image version
+4 carries the pin and channel of each (`BoardImage::battery_adc`,
+`current_adc`); a board image of version 3 does not boot with this
+firmware. The firmware reads the battery pin only (`battery.rs`); the
+current input is not read yet.
+
 ## Status LED
 
 `[board] led = "PC14"` (and `led_active_low`, default true) names the

@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 70;
+pub const COUNT: usize = 75;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -117,6 +117,20 @@ pub const GYRO_LPF_HZ: usize = 68;
 /// Thrust gain each arm starts from: written by the core at disarm after a
 /// flight that learned it (B5), saved by the platform.
 pub const THR_GAIN: usize = 69;
+/// Battery cells in series, 0 counted from the voltage (B2); the first of
+/// the battery group: `BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`,
+/// `BAT_CRIT_ACT`, `BAT_V_SCALE`.
+pub const BAT_CELLS: usize = 70;
+/// Battery warning voltage per cell.
+pub const BAT_WARN_V: usize = 71;
+/// Battery critical voltage per cell.
+pub const BAT_CRIT_V: usize = 72;
+/// What the critical battery level does in the air: 0 warn, 1 Land,
+/// 2 Return (Land when Return is not possible).
+pub const BAT_CRIT_ACT: usize = 73;
+/// Battery voltage divider scale (pack volts per volt at the ADC pin);
+/// read by the platform.
+pub const BAT_V_SCALE: usize = 74;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -773,6 +787,51 @@ pub static DEFS: [ParamDef; COUNT] = [
         "",
         "Learned thrust gain (real thrust-to-weight over the vehicle model's) each arm starts from. Written by the autopilot at disarm after a flight that learned it for at least 3 s (not under BENCH_PROFILE); the board then saves it. Set 1 to learn again from the model",
     ),
+    ParamDef {
+        name: "BAT_CELLS",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 12.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Battery cells in series (PX4 BAT1_N_CELLS, INAV bat_cells). 0 counts them from the voltage 0.5 s after the pack appears, as INAV does (one more than the voltage over 4.25 V; 7, 9, 11 taken for 8, 10, 12): a pack plugged in under about 3.2 V a cell is counted one short, set the count then",
+    },
+    f(
+        "BAT_WARN_V",
+        3.5,
+        2.8,
+        4.2,
+        false,
+        "V",
+        "Battery warning voltage per cell (INAV vbat_warning_cell_voltage): arming is refused under it, and in flight the filtered voltage held under it for 2 s raises one warning",
+    ),
+    f(
+        "BAT_CRIT_V",
+        3.3,
+        2.5,
+        4.2,
+        false,
+        "V",
+        "Battery critical voltage per cell (INAV vbat_min_cell_voltage): the filtered voltage held under it for 2 s raises one critical event, and in the air BAT_CRIT_ACT acts. Taken as at most BAT_WARN_V",
+    ),
+    ParamDef {
+        name: "BAT_CRIT_ACT",
+        default: ParamValue::I32(1),
+        min: 0.0,
+        max: 2.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "What the critical battery level does in the air (PX4 COM_LOW_BAT_ACT): 0 warn only, 1 Land where it is (default), 2 Return home (Land when Return is not possible). A landing already under way is kept; the pilot can take over with a mode change",
+    },
+    f(
+        "BAT_V_SCALE",
+        11.0,
+        1.0,
+        100.0,
+        true,
+        "",
+        "Battery voltage divider: pack volts per volt at the ADC pin (Betaflight vbat_scale 110 = 11). Read by the board; check against a multimeter",
+    ),
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -924,6 +983,16 @@ pub fn radians(p: &Params, index: usize) -> f32 {
     p.f32(index).to_radians()
 }
 
+/// The battery levels (`BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`).
+#[must_use]
+pub fn battery(p: &Params) -> crate::battery::Thresholds {
+    crate::battery::Thresholds {
+        cells: p.i32(BAT_CELLS),
+        warn_cell_v: p.f32(BAT_WARN_V),
+        crit_cell_v: p.f32(BAT_CRIT_V),
+    }
+}
+
 /// Three consecutive `f32` parameters from `first` as a vector.
 #[must_use]
 pub fn vec3(p: &Params, first: usize) -> core_types::Vec3 {
@@ -969,7 +1038,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 36] = [
+        let groups: [(usize, &[&str]); 37] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -1053,6 +1122,16 @@ mod tests {
             (INDI_YAW_G2, &["INDI_YAW_G2"]),
             (GYRO_LPF_HZ, &["GYRO_LPF_HZ"]),
             (THR_GAIN, &["THR_GAIN"]),
+            (
+                BAT_CELLS,
+                &[
+                    "BAT_CELLS",
+                    "BAT_WARN_V",
+                    "BAT_CRIT_V",
+                    "BAT_CRIT_ACT",
+                    "BAT_V_SCALE",
+                ],
+            ),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [
@@ -1066,6 +1145,10 @@ mod tests {
             (RC_RTL_CH, "RC_RTL_CH"),
             (RC_KILL_CH, "RC_KILL_CH"),
             (ACRO_EXPO_Y, "ACRO_EXPO_Y"),
+            (BAT_WARN_V, "BAT_WARN_V"),
+            (BAT_CRIT_V, "BAT_CRIT_V"),
+            (BAT_CRIT_ACT, "BAT_CRIT_ACT"),
+            (BAT_V_SCALE, "BAT_V_SCALE"),
         ];
         let mut seen = [false; COUNT];
         for (first, names) in groups {

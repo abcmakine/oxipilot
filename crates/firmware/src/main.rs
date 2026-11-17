@@ -16,6 +16,7 @@
 #![no_std]
 #![no_main]
 
+mod battery;
 mod bench;
 mod escid;
 mod led;
@@ -115,6 +116,8 @@ struct Ctrl {
     baro_seen: u64,
     /// `rc::FRAME.published()` already handed to the core.
     rc_seen: u64,
+    /// `battery::SAMPLE.published()` already handed to the core.
+    battery_seen: u64,
     /// ESC outputs (DShot) from the board image; see `motors.rs` for the
     /// safety rules.
     motors: Option<motors::Motors>,
@@ -579,6 +582,16 @@ fn TIM6_DAC() {
             x.t = t;
         }
         had_baro = baro.is_some();
+        let n = battery::SAMPLE.published();
+        let bat = if n == c.battery_seen {
+            None
+        } else {
+            c.battery_seen = n;
+            battery::SAMPLE.latest().map(|mut s| {
+                s.t = t;
+                s
+            })
+        };
         let n = rc::FRAME.published();
         let rc_in = if n == c.rc_seen {
             None
@@ -597,6 +610,7 @@ fn TIM6_DAC() {
         let inputs = Inputs {
             imu,
             baro: baro.as_slice(),
+            battery: bat.as_slice(),
             rc: rc_in,
             params: &ups[..k],
             commands: &cmds[..nc],
@@ -799,6 +813,7 @@ async fn main(_thread: Spawner) {
         motors,
         baro_seen: 0,
         rc_seen: 0,
+        battery_seen: 0,
         param_rx: params::CHANGES.subscribe(),
         cmd_rx: COMMANDS.subscribe(),
         since_table: 250,
@@ -823,7 +838,19 @@ async fn main(_thread: Spawner) {
     }
     let io = IO_EXECUTOR.start(pac::Interrupt::UART4);
     let led = image.as_ref().ok().and_then(led::Led::from_image);
-    io.spawn(io_main(p.USB_OTG_FS, p.PA12, p.PA11, assignment, baro, t0_us, led).unwrap());
+    let bat = image.as_ref().ok().and_then(battery::setup);
+    io.spawn(
+        io_main(
+            p.USB_OTG_FS,
+            p.PA12,
+            p.PA11,
+            assignment,
+            baro,
+            t0_us,
+            (led, bat),
+        )
+        .unwrap(),
+    );
     log::run(image.ok()).await
 }
 
@@ -838,8 +865,9 @@ async fn io_main(
     ports: ports::Assignment,
     baro: Result<BaroDev, u8>,
     t0_us: u64,
-    led: Option<led::Led>,
+    extras: (Option<led::Led>, Option<battery::Monitor>),
 ) -> ! {
+    let (led, bat) = extras;
     // SAFETY: awaited in an Embassy task on the I/O executor (the case the
     // API exists for); the spawner stays on that executor.
     let spawner = unsafe { Spawner::for_current_executor() }.await;
@@ -875,6 +903,9 @@ async fn io_main(
     spawner.spawn(params::gain_save_task().unwrap());
     if let Some(l) = led {
         spawner.spawn(led::task(l).unwrap());
+    }
+    if let Some(b) = bat {
+        spawner.spawn(battery::task(b).unwrap());
     }
     if let Some((u, rx)) = ports.rc.as_ref().and_then(rc::setup) {
         spawner.spawn(rc::task(u, rx).unwrap());
@@ -930,8 +961,8 @@ async fn mavlink_link(
         let mut tick: u32 = 0;
         loop {
             let o = OUTPUTS.latest();
-            let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 5] = [None; 5];
-            let mut lens = [0usize; 5];
+            let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 6] = [None; 6];
+            let mut lens = [0usize; 6];
             let mut add =
                 |k: usize, m: &dyn Fn(&mut [u8; MAX_FRAME_LEN], u8) -> usize, seq: &mut u8| {
                     let mut b = [0u8; MAX_FRAME_LEN];
@@ -953,6 +984,11 @@ async fn mavlink_link(
             if tick.is_multiple_of(25) {
                 let hb = heartbeat();
                 add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
+            }
+            if tick % 25 == 12 {
+                // Battery voltage (B1), 1 Hz; no current sensor read yet.
+                let st = oxi_mavlink::SysStatus::battery(battery::voltage_v(), None);
+                add(5, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
             }
             if let Some(st) = notices::take() {
                 // An arm refusal or a mode change at once, not in the 1 Hz

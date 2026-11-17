@@ -23,7 +23,7 @@
 | `platform-embassy` | `crates/platform-embassy` | GPL-3.0-or-later | STM32F4 platform (outside the workspace) |
 | `platform-host`, `platform-hil` | `crates/platform-*` | GPL-3.0-or-later | Host and HIL platforms: **empty placeholders** today |
 | `firmware` | `crates/firmware` | GPL-3.0-or-later | The binary (outside the workspace) |
-| `sim-physics`, `sim-sensors`, `sim-vehicles` | `sim/*` | Apache-2.0 | Physics, sensor and vehicle models |
+| `sim-physics`, `sim-sensors`, `sim-vehicles` | `sim/*` | Apache-2.0 | Physics, sensor and vehicle models (and the battery pack, `sim_vehicles::battery`) |
 | `oxi-simlink` | `sim/simlink` | Apache-2.0 | External simulator bridge protocol |
 | `sim-runner` | `sim/runner` | GPL-3.0-or-later | SITL runner, MAVLink link, scenarios |
 | `boardlint`, `fwstamp` | `tools/*` | Apache-2.0 | Board lint and image, firmware stamp |

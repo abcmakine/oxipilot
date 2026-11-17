@@ -30,6 +30,18 @@
 name = "stm32f405"
 source = "ST DS8626 (alternate function mapping), ST RM0090 (DMA request mapping) - document revision to be filled in at verification"
 
+# --- ADC inputs (battery monitor): analog mode, ADC123_INn ---
+
+[pin.PC0]
+af = {}
+adc = 10
+verified = false
+
+[pin.PC1]
+af = {}
+adc = 11
+verified = false
+
 # --- SPI1 (IMU) ---
 
 [pin.PA4]

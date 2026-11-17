@@ -24,13 +24,15 @@ Blocks halve the input data (76.5 -> 39 B per step in SITL); with
 outputs every 50th step (`sim-runner --log-out-every 50`) a flight costs
 ~44 KB/s, about 6 minutes on a 16 MB flash, and still replays exactly.
 
-**Schema version** (`oxi_log::SCHEMA_VERSION`, now 15: 12 added the
+**Schema version** (`oxi_log::SCHEMA_VERSION`, now 16: 12 added the
 header's `platform_fault`, so a replay refuses the same arms the board
 refused; 13 added `Inputs::motor_outputs_held`, the ESC link session's
 arming block, at the end of a `STEP` record and as `BLOCK` mask bit 11
 without a payload; 14 added `Inputs::system_overloaded`, the load rule's
 arming block, the same way with mask bit 12; 15 added the event
-`ThrustGainLearned`, wire tag 23) changes with any field added to the header or to `Inputs`, or a
+`ThrustGainLearned`, wire tag 23; 16 added `Inputs::battery` at the end
+of a `STEP` record and as `BLOCK` mask bit 13 with a list, the battery
+events, tags 24..26, and the reason `BatteryLow`, 24) changes with any field added to the header or to `Inputs`, or a
 new wire tag (an event, a reject reason, a command, a flight mode, a
 frame; `crates/log/src/wire.rs`); a different version is refused, never
 misread. A tag is never reused.

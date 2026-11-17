@@ -244,6 +244,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
     let usages = collect_usages(board, mcu, &mut r);
     check_conflicts(&usages, mcu, &mut r);
     check_i2c_addresses(board, &mut r);
+    check_adc(board, mcu, &mut r);
     check_drivers(board, drivers, &mut r);
     check_log_flash_bus(board, &mut r);
     check_port_functions(board, mcu, &mut r);
@@ -378,6 +379,14 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
         add(r, led, "board.led".to_string(), None);
     }
 
+    if let Some(adc) = &board.adc {
+        for (s, pin) in [("battery", &adc.battery), ("current", &adc.current)] {
+            if let Some(pin) = pin {
+                add(r, pin, format!("adc.{s}"), None);
+            }
+        }
+    }
+
     for (name, o) in &board.out {
         if o.pins.is_empty() {
             r.schema(format!("out.{name}.pins: empty"));
@@ -413,6 +422,22 @@ fn check_conflicts(usages: &[Usage], mcu: &McuDef, r: &mut Report) {
                 } else {
                     avail.join(", ")
                 }
+            ));
+        }
+    }
+}
+
+fn check_adc(board: &BoardDef, mcu: &McuDef, r: &mut Report) {
+    let Some(adc) = &board.adc else { return };
+    for (s, pin) in [("battery", &adc.battery), ("current", &adc.current)] {
+        let Some(pin) = pin else { continue };
+        // A pin missing from the table already gave a schema error.
+        if let Some(caps) = mcu.pin.get(pin)
+            && caps.adc.is_none()
+        {
+            r.resource(format!(
+                "adc.{s} = {pin}: the {} table gives this pin no ADC channel",
+                mcu.mcu.name
             ));
         }
     }
@@ -672,6 +697,10 @@ af = { tim1_ch2 = 1 }
 verified = true
 [pin.PA2]
 af = { tim2_ch1 = 1 }
+[pin.PC1]
+af = {}
+adc = 11
+verified = true
 [dma.tim1_ch1]
 options = [{ dma = 1, stream = 0, channel = 1 }]
 verified = true
@@ -708,6 +737,40 @@ cs = \"PA4\"");
             r.diagnostics
                 .iter()
                 .any(|d| d.severity == Severity::Error && d.message.contains("own SPI bus")),
+            "{:?}",
+            r.diagnostics
+        );
+    }
+
+    #[test]
+    fn a_battery_pin_with_an_adc_channel_passes() {
+        let r = run("[adc]
+battery = \"PC1\"");
+        assert!(!r.has_errors(), "{:?}", r.diagnostics);
+    }
+
+    #[test]
+    fn a_battery_pin_without_an_adc_channel_is_rejected() {
+        let r = run("[adc]
+battery = \"PA2\"");
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.message.contains("adc.battery = PA2") && d.message.contains("no ADC")),
+            "{:?}",
+            r.diagnostics
+        );
+    }
+
+    #[test]
+    fn a_battery_pin_used_twice_is_rejected() {
+        let r = run("[adc]
+battery = \"PC1\"
+current = \"PC1\"");
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.message.contains("used in two places")),
             "{:?}",
             r.diagnostics
         );

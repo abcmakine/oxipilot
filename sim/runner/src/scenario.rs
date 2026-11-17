@@ -91,6 +91,36 @@ pub struct Header {
     /// Control and physics rate, Hz; the runner default if not given.
     #[serde(default)]
     pub rate_hz: Option<f32>,
+    /// A battery pack with a voltage monitor; none if not given (as on a
+    /// board without a battery sensor).
+    #[serde(default)]
+    pub battery: Option<BatteryDef>,
+}
+
+/// `battery = { cells = 4, charge = 0.05 }`: the 4S 5 Ah model
+/// (`BatteryParams::lipo_4s_5ah`) with these values changed.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatteryDef {
+    /// Cells in series.
+    #[serde(default = "default_cells")]
+    pub cells: u8,
+    /// State of charge at the start, `[0, 1]`.
+    #[serde(default = "default_charge")]
+    pub charge: f32,
+    /// Capacity, Ah.
+    #[serde(default = "default_capacity")]
+    pub capacity_ah: f32,
+}
+
+const fn default_cells() -> u8 {
+    4
+}
+const fn default_charge() -> f32 {
+    1.0
+}
+const fn default_capacity() -> f32 {
+    5.0
 }
 
 const fn default_seed() -> u64 {
@@ -345,6 +375,9 @@ pub enum EventName {
     AccelCalSide,
     AccelCalibration,
     ThrustGainLearned,
+    BatteryDetected,
+    BatteryWarning,
+    BatteryCritical,
 }
 
 impl EventName {
@@ -375,6 +408,9 @@ impl EventName {
             Event::AccelCalSide { .. } => Self::AccelCalSide,
             Event::AccelCalibration { .. } => Self::AccelCalibration,
             Event::ThrustGainLearned { .. } => Self::ThrustGainLearned,
+            Event::BatteryDetected { .. } => Self::BatteryDetected,
+            Event::BatteryWarning { .. } => Self::BatteryWarning,
+            Event::BatteryCritical { .. } => Self::BatteryCritical,
         }
     }
 }
@@ -459,6 +495,15 @@ impl Scenario {
             && !finite_in(r, 10.0, 10_000.0)
         {
             return Err(format!("scenario.rate_hz must be in [10, 10000]: {r}"));
+        }
+        if let Some(b) = h.battery
+            && !(matches!(b.cells, 1..=14)
+                && finite_in(b.charge, 0.0, 1.0)
+                && finite_in(b.capacity_ah, 0.01, 1000.0))
+        {
+            return Err(format!(
+                "scenario.battery: cells 1..14, charge [0, 1], capacity_ah [0.01, 1000]: {b:?}"
+            ));
         }
         for (i, e) in self.events.iter().enumerate() {
             e.validate(h.duration_s)
@@ -788,6 +833,12 @@ impl Header {
             quad: match self.vehicle {
                 Vehicle::QuadX2kg => sim_vehicles::QuadParams::quad_x_2kg(),
             },
+            battery: self.battery.map(|b| sim_vehicles::battery::BatteryParams {
+                cells: b.cells,
+                charge: b.charge,
+                capacity_ah: b.capacity_ah,
+                ..sim_vehicles::battery::BatteryParams::lipo_4s_5ah()
+            }),
             ..d
         }
     }

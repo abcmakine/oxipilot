@@ -37,6 +37,26 @@ const ACCEL_SIDE: u32 = 5;
 const ACCEL_CAL: u32 = 6;
 /// `a << 8 | b` is the learned thrust gain in thousandths.
 const THRUST_GAIN: u32 = 7;
+/// Battery notices: `a << 8 | b` is the pack voltage in centivolts, the
+/// cell count rides in bits 24..31.
+const BATTERY_FOUND: u32 = 8;
+/// See [`BATTERY_FOUND`] (no cell count).
+const BATTERY_LOW: u32 = 9;
+/// See [`BATTERY_FOUND`] (no cell count).
+const BATTERY_CRITICAL: u32 = 10;
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a pack voltage: positive, under 655 V"
+)]
+fn centivolts(v: f32) -> u32 {
+    if v.is_finite() && v > 0.0 {
+        ((v * 100.0) as u32).min(0xFFFF)
+    } else {
+        0
+    }
+}
 
 /// Queues the step's notices, in event order; called from the control
 /// interrupt. Never blocks: a full queue overwrites its oldest entry.
@@ -51,6 +71,13 @@ pub fn scan(o: &Outputs) {
                 ACCEL_SIDE << 16 | u32::from(side) << 8 | u32::from(done)
             }
             Event::AccelCalibration { ok } => ACCEL_CAL << 16 | u32::from(ok),
+            Event::BatteryDetected { cells, voltage_v } => {
+                (u32::from(cells) << 8 | BATTERY_FOUND) << 16 | centivolts(voltage_v)
+            }
+            Event::BatteryWarning { voltage_v } => BATTERY_LOW << 16 | centivolts(voltage_v),
+            Event::BatteryCritical { voltage_v } => {
+                BATTERY_CRITICAL << 16 | centivolts(voltage_v)
+            }
             Event::ThrustGainLearned { gain } => {
                 crate::params::note_gain(gain);
                 #[allow(
@@ -108,7 +135,8 @@ pub fn take() -> Option<StatusText> {
     let v = pop()?;
     let (a, b) = ((v >> 8) & 0xFF, v & 0xFF);
     let mut t = Buf { b: [0; 50], n: 0 };
-    let sev = match v >> 16 {
+    let cv = v & 0xFFFF;
+    let sev = match (v >> 16) & 0xFF {
         ARM_REFUSED => {
             let _ = write!(t, "arm refused: {}", reason(a));
             severity::WARNING
@@ -145,6 +173,24 @@ pub fn take() -> Option<StatusText> {
             let _ = write!(t, "accel calibration failed: nothing changed");
             severity::WARNING
         }
+        BATTERY_FOUND => {
+            let _ = write!(
+                t,
+                "battery {}S, {}.{:02} V",
+                v >> 24,
+                cv / 100,
+                cv % 100
+            );
+            severity::INFO
+        }
+        BATTERY_LOW => {
+            let _ = write!(t, "battery low: {}.{:02} V", cv / 100, cv % 100);
+            severity::WARNING
+        }
+        BATTERY_CRITICAL => {
+            let _ = write!(t, "BATTERY CRITICAL: {}.{:02} V", cv / 100, cv % 100);
+            severity::CRITICAL
+        }
         THRUST_GAIN => {
             let milli = (a << 8) | b;
             #[allow(clippy::cast_precision_loss, reason = "at most 65535")]
@@ -175,7 +221,7 @@ pub fn take() -> Option<StatusText> {
 }
 
 fn reason(code: u32) -> &'static str {
-    const ALL: [RejectReason; 24] = [
+    const ALL: [RejectReason; 25] = [
         RejectReason::EstimatorNotReady,
         RejectReason::ModeUnsupportedForVehicle,
         RejectReason::MissingSensorForMode,
@@ -200,6 +246,7 @@ fn reason(code: u32) -> &'static str {
         RejectReason::NotDisarmed,
         RejectReason::OutputsHeld,
         RejectReason::SystemOverloaded,
+        RejectReason::BatteryLow,
     ];
     match ALL.into_iter().find(|r| *r as u32 == code) {
         Some(RejectReason::EstimatorNotReady) => "estimator not ready",
@@ -227,6 +274,7 @@ fn reason(code: u32) -> &'static str {
         Some(RejectReason::NotDisarmed) => "disarm first",
         Some(RejectReason::OutputsHeld) => "ESC link in use, wait 5 s",
         Some(RejectReason::SystemOverloaded) => "system overloaded",
+        Some(RejectReason::BatteryLow) => "battery low (BAT_WARN_V)",
         None => "?",
     }
 }

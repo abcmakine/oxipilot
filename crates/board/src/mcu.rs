@@ -51,6 +51,9 @@ pub struct PinCaps {
     /// An empty table: the pin can only be used as GPIO.
     #[serde(default)]
     pub af: BTreeMap<String, u8>,
+    /// ADC input channel of the pin (`ADC123_IN11` -> 11), when it has one.
+    #[serde(default)]
+    pub adc: Option<u8>,
     /// Whether the entry was compared line by line with the source document.
     #[serde(default)]
     pub verified: bool,

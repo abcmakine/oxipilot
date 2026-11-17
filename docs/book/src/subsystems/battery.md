@@ -1,0 +1,90 @@
+# Battery monitoring
+
+Roadmap B1 (the voltage on the board) and B2 (what the core does with it);
+the decision and its place in the failsafe chain: ADR-0023.
+
+## Input
+
+`Inputs::battery: &[BatterySample]` (`core_types::sensor`): pack voltage
+in volts, current in amperes when the board measures it (`None`
+otherwise). The platform applies the divider; the core sees pack volts.
+It is in the log (schema 16) and in replay like every other input.
+
+**No sample is no battery.** A board without the sensor sends none; a
+divider without a pack (USB power on the bench) reads under 2.5 V
+(`battery::PRESENT_V`); a sensor that stops sending is unknown after 1 s.
+None of these refuses an arm or triggers anything.
+
+## The monitor (`crates/core-autopilot/src/battery.rs`)
+
+| Step | Rule |
+|---|---|
+| Filter | first-order low-pass, 1 s (`FILTER_TC_S`), restarted at the first sample of a pack |
+| Cells | `BAT_CELLS`, or with 0 counted 0.5 s after the pack appears: one more than the voltage over 4.25 V, 7, 9 and 11 taken for 8, 10 and 12 (INAV's rule). `BatteryDetected` once (`battery 4S, 16.42 V`) |
+| Warning | filtered voltage under `BAT_WARN_V` x cells for 2 s (`CONFIRM`): `BatteryWarning` once per pack (`battery low: 13.95 V`) |
+| Critical | under `BAT_CRIT_V` x cells (at most the warning level) for 2 s: `BatteryCritical` once per pack (`BATTERY CRITICAL: 13.10 V`), and the action below |
+| Arming | refused while the filtered voltage is under the warning level, without the 2 s (`BatteryLow`, `arm refused: battery low (BAT_WARN_V)`) |
+
+A pack that goes away (under 2.5 V) and comes back starts again: counted,
+levels re-armed. NaN and negative readings are ignored.
+
+**Counting cells has a known limit:** a pack plugged in deeply discharged
+is counted one cell short (a 4S under about 3.19 V a cell reads as a full
+3S, `count_cells`). Set `BAT_CELLS` when the vehicle always flies the
+same pack size.
+
+**Sag:** a throttle punch sags the pack for a fraction of a second; the
+filter and the 2 s confirmation keep it from counting. In SITL
+(`a_throttle_punch_does_not_trigger_a_battery_level`) a full-throttle
+half second took the simulated pack to 2.99 V a cell and raised nothing.
+
+## The critical action (`supervise_battery`)
+
+In the air, once a flight, by `BAT_CRIT_ACT`:
+
+| Value | Action |
+|---|---|
+| 0 | the event only |
+| 1 (default) | Land where it is (`enter_land`); without a height estimate the failsafe descent |
+| 2 | Return home (`enter_return`) when home and position are known, else as 1 |
+
+Place in the failsafe chain (most severe wins, PX4's order): a landing
+already under way (Land, the SafetyOverride descent) is kept; the RC-loss
+Hold, any Return and the operator modes are replaced. After it, RC loss
+does not change it and a geofence breach does not replace it (the
+operator modes stay locked out while outside the fence). The pilot can
+take over with a mode change, as in PX4. On the ground nothing happens
+(arming is refused under the warning level anyway).
+
+## Simulation
+
+`sim_vehicles::battery` (Apache-2.0): a LiPo whose open-circuit cell
+voltage follows the charge drawn (3.0 V empty, 3.45 V at 10 %, 3.75 V at
+half, 4.2 V full, linear between), a current of an idle draw plus a share
+per motor with the cube of its speed, and a resistance sag; the default
+`lipo_4s_5ah` (0.03 ohm, about 26 A and 0.8 V of sag in a hover of the
+2 kg reference) is an assumption, not a measured pack. `SimConfig::battery`
+turns it on (default off: no battery sensor), 10 Hz samples go to the core,
+`Sim::battery_mut().set_charge()` changes the charge in a test, and a
+scenario sets it in its header (`battery = { cells = 4, charge = 0.055 }`,
+`scenarios/battery/`).
+
+## On the board (B1)
+
+The board file names the pins (`[adc] battery`, `current`; see
+[Board image](board-image.md#battery-inputs)); `crates/firmware/src/battery.rs`
+reads the battery pin with ADC1 (`platform_embassy::adc`, register level,
+480-cycle sample, 3.3 V reference assumed) ten times a second in an I/O
+task, eight conversions averaged, scales by `BAT_V_SCALE` (default 11, the
+usual 11:1 divider, Betaflight's `vbat_scale` 110) and hands the sample to
+the control loop through a topic. `SYS_STATUS` carries the voltage at 1 Hz
+(see [MAVLink contract](../reference/mavlink.md)). The current input is in
+the board image but not read. **Not verified on the board**: the bench
+check against a multimeter is step 11 on
+[Testing and measuring](../contributing/testing.md#on-the-board).
+
+Tests: `crates/core-autopilot/src/battery.rs` (the monitor),
+`crates/core-autopilot/src/tests.rs` (battery section: arming, USB power,
+the ground, the air), `sim/runner/src/tests_battery.rs`, the three
+scenarios in `scenarios/battery/`, `oxi_mavlink` (`SYS_STATUS`),
+`oxi_board` lint (`adc` pins).

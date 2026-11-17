@@ -100,6 +100,15 @@ impl Pin {
         r.moder().modify(|w| w.set_moder(n, Moder::ALTERNATE));
     }
 
+    /// Analog mode, no pull (an ADC input).
+    pub fn analog(self) {
+        self.enable_clock();
+        let r = self.regs();
+        let n = usize::from(self.num);
+        r.pupdr().modify(|w| w.set_pupdr(n, Pupdr::FLOATING));
+        r.moder().modify(|w| w.set_moder(n, Moder::ANALOG));
+    }
+
     /// Push-pull output, starting at `high`.
     pub fn output(self, high: bool) {
         self.enable_clock();

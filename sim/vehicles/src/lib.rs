@@ -10,6 +10,8 @@
 
 use sim_physics::{BodyParams, BodyState, Environment, V3, Wrench};
 
+pub mod battery;
+
 /// Multirotor frame geometries, `(forward, right, yaw sign)` per motor on a
 /// unit arm; the codes are the core's `Frame` / `FRAME_TYPE` values. The
 /// tables must equal the core's (`core_vehicle::Frame::geometry`); a test in

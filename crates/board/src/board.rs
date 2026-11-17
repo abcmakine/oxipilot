@@ -35,6 +35,20 @@ pub struct BoardDef {
     /// Output groups; the key is the group name (`motor`, `servo`).
     #[serde(default)]
     pub out: BTreeMap<String, OutputDef>,
+    /// Analog inputs (battery voltage and current dividers).
+    #[serde(default)]
+    pub adc: Option<AdcDef>,
+}
+
+/// The `[adc]` section: which pins carry the battery monitor's dividers.
+/// Each must have an ADC channel in the MCU table.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdcDef {
+    /// Battery voltage divider (scale: parameter `BAT_V_SCALE`).
+    pub battery: Option<String>,
+    /// Current sensor output.
+    pub current: Option<String>,
 }
 
 /// The `[board]` section.

@@ -79,6 +79,8 @@ pub struct Decoded {
     pub imu: Vec<(Timestamp, ImuSample)>,
     /// Barometer samples.
     pub baro: Vec<BaroSample>,
+    /// Battery monitor samples (schema 16).
+    pub battery: Vec<core_types::BatterySample>,
     /// Magnetometer samples.
     pub mag: Vec<MagSample>,
     /// GNSS fixes.
@@ -246,6 +248,7 @@ fn add_step(d: &mut Decoded, s: &LoggedStep, held: &mut bool, overloaded: &mut b
     d.last_step = Some(s.t);
     d.imu.extend(s.imu.iter().map(|i| (s.t, *i)));
     d.baro.extend_from_slice(&s.baro);
+    d.battery.extend_from_slice(&s.battery);
     d.mag.extend_from_slice(&s.mag);
     d.gnss.extend_from_slice(&s.gnss);
     d.rc.extend(s.rc);
@@ -407,10 +410,11 @@ pub fn summary(d: &Decoded) -> String {
     );
     let _ = writeln!(
         s,
-        "records       : steps {} imu {} baro {} mag {} gnss {} rc {} outputs {} events {}",
+        "records       : steps {} imu {} baro {} battery {} mag {} gnss {} rc {} outputs {} events {}",
         c.steps,
         d.imu.len(),
         d.baro.len(),
+        d.battery.len(),
         d.mag.len(),
         d.gnss.len(),
         d.rc.len(),
@@ -475,7 +479,7 @@ fn opt<T: ToString>(v: Option<T>) -> String {
 }
 
 /// Writes one CSV file per record kind into `dir` (created if missing):
-/// `imu.csv`, `baro.csv`, `mag.csv`, `gnss.csv`, `rc.csv`, `outputs.csv`
+/// `imu.csv`, `baro.csv`, `battery.csv`, `mag.csv`, `gnss.csv`, `rc.csv`, `outputs.csv`
 /// (a kind with no records is left out) and always `events.csv`. Every
 /// file starts with `t_us` (as logged) and `t_s` (seconds since the first
 /// step). Returns the files written.
@@ -524,6 +528,22 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
                 b.id.0,
                 b.pressure_pa,
                 b.temp_c
+            )?;
+        }
+        w.flush()?;
+    }
+    if !d.battery.is_empty() {
+        let mut w = open(dir, "battery.csv", &mut files)?;
+        writeln!(w, "t_us,t_s,id,voltage_v,current_a")?;
+        for b in &d.battery {
+            writeln!(
+                w,
+                "{},{:.6},{},{},{}",
+                b.t.as_micros(),
+                secs(b.t, t0),
+                b.id.0,
+                b.voltage_v,
+                b.current_a.map(|a| a.to_string()).unwrap_or_default()
             )?;
         }
         w.flush()?;

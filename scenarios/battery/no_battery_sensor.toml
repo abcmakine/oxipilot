@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# No battery monitor at all (a board without the sensor, or USB power):
+# no battery event of any kind (B2).
+
+[scenario]
+name = "no_battery_sensor"
+description = "Without a battery sample nothing about the battery happens"
+vehicle = "quad_x_2kg"
+duration_s = 8.0
+seed = 5
+
+[[assert]]
+check = "events"
+event = "BatteryDetected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "BatteryWarning"
+max = 0
+
+[[assert]]
+check = "events"
+event = "BatteryCritical"
+max = 0

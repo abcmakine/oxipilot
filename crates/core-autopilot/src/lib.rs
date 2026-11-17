@@ -74,6 +74,7 @@ use core_vehicle::{MotorModel, MultirotorParams, Vehicle};
 use params::Params;
 
 mod accel_cal;
+pub mod battery;
 pub mod params;
 
 /// RC channel order (AETR): roll, pitch, throttle, yaw.
@@ -380,6 +381,14 @@ pub struct Autopilot {
     outputs_held: bool,
     /// `Inputs::system_overloaded` of the current step.
     overloaded: bool,
+    /// Battery voltage, cells and levels (B2).
+    battery: battery::Monitor,
+    /// The critical battery level was handled in this flight (`BAT_CRIT_ACT`
+    /// acted, or it is 0); reset at arming.
+    bat_handled: bool,
+    /// The battery action (Land, Return, descent) is in force: a geofence
+    /// breach does not replace it.
+    bat_forced: bool,
 }
 
 impl Autopilot {
@@ -449,6 +458,9 @@ impl Autopilot {
             fence_forced: false,
             outputs_held: false,
             overloaded: false,
+            battery: battery::Monitor::new(),
+            bat_handled: false,
+            bat_forced: false,
             config,
         }
     }
@@ -477,6 +489,12 @@ impl Autopilot {
     #[must_use]
     pub const fn step_count(&self) -> u64 {
         self.steps
+    }
+
+    /// The battery monitor: filtered voltage, cells, level (telemetry).
+    #[must_use]
+    pub const fn battery(&self) -> &battery::Monitor {
+        &self.battery
     }
 
     /// The estimator (read-only, for diagnostics and tests).
@@ -603,6 +621,21 @@ impl Autopilot {
             out.events.push(t, Event::RemoteIdFailed);
         }
 
+        // 3c. Battery, before commands: arming sees the current level.
+        let ch = self
+            .battery
+            .update(t, input.battery, params::battery(&self.params));
+        if let Some((cells, voltage_v)) = ch.detected {
+            out.events
+                .push(t, Event::BatteryDetected { cells, voltage_v });
+        }
+        if let Some(voltage_v) = ch.warning {
+            out.events.push(t, Event::BatteryWarning { voltage_v });
+        }
+        if let Some(voltage_v) = ch.critical {
+            out.events.push(t, Event::BatteryCritical { voltage_v });
+        }
+
         // 4. RC input before commands: arming in the same step sees the current throttle.
         if let Some(rc) = input.rc {
             self.rc = Some(rc);
@@ -723,8 +756,41 @@ impl Autopilot {
             // descent (touchdown can no longer be detected).
             self.enter_failsafe(t, false, events);
         }
+        self.supervise_battery(t, events);
         self.supervise_fence(t, events);
         self.att_was_valid = att_ok;
+    }
+
+    /// The critical battery level in the air (ADR-0023): `BAT_CRIT_ACT` 1
+    /// lands where it is, 2 returns home (lands when Return is not
+    /// possible), 0 only warns. Once a flight. A landing already under way
+    /// (Land, the failsafe descent) is kept: it is the more severe action,
+    /// as in PX4's failsafe order. Return is replaced by Land when the
+    /// action is Land. On the ground nothing happens (arming is refused
+    /// under the warning level anyway).
+    fn supervise_battery(&mut self, t: Timestamp, events: &mut EventQueue) {
+        if self.bat_handled || !self.battery.is_critical() || self.landed {
+            return;
+        }
+        self.bat_handled = true;
+        let act = self.params.i32(params::BAT_CRIT_ACT);
+        let landing = self.mode == FlightMode::Land
+            || (self.mode == FlightMode::SafetyOverride && !self.fs_hold);
+        if act == 0 || landing {
+            self.bat_forced = landing && act != 0;
+            return;
+        }
+        self.bat_forced = true;
+        if act == 2 && self.can_return(t) {
+            if self.mode != FlightMode::ReturnToLaunch {
+                self.enter_return(t, events);
+            }
+        } else if self.attitude_ok(t) && self.estimator.state(t).flags.vertical_valid {
+            self.enter_land(t, events);
+        } else {
+            // No height estimate: the failsafe's level descent.
+            self.enter_failsafe(t, false, events);
+        }
     }
 
     /// Geofence breach and restore (armed only).
@@ -738,7 +804,11 @@ impl Autopilot {
             let action = self.compliance.config().geofence.action;
             if !self.landed && action != FenceAction::Warn {
                 self.fence_forced = true;
-                if action == FenceAction::Return && self.can_return(t) {
+                if self.bat_forced {
+                    // A battery action in force is not replaced: it brings
+                    // the vehicle down (or home) on a pack that cannot
+                    // wait. Manual modes stay refused outside the fence.
+                } else if action == FenceAction::Return && self.can_return(t) {
                     if self.mode != FlightMode::ReturnToLaunch {
                         self.enter_return(t, events);
                     }
@@ -1975,6 +2045,8 @@ impl Autopilot {
                     self.home_alt_m = st.altitude_m();
                     self.landed_alt_m = st.altitude_m();
                     self.armed_at = Some(t);
+                    self.bat_handled = false;
+                    self.bat_forced = false;
                     // Every flight starts from the stored gain (a ground
                     // station may have reset it to 1 since the last one).
                     self.thrust_gain = stored_thrust_gain(&self.params);
@@ -2159,6 +2231,10 @@ impl Autopilot {
             Some(RejectReason::NotLevel)
         } else if !self.fence_step.verdict.allows_arm() {
             Some(RejectReason::ComplianceDenied)
+        } else if self.battery.below_warning(params::battery(&self.params)) {
+            // Only with a battery sample: no sensor and USB power never
+            // block arming.
+            Some(RejectReason::BatteryLow)
         } else if !self.rc_ok(t) {
             Some(RejectReason::RcMissing)
         } else if !params::rc_channels_valid(&self.params) {

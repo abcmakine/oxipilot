@@ -63,6 +63,7 @@ lockstep with seeded noise, so a run is deterministic:
 | `tests_flight.rs` | take-off, modes, landing, RC loss, GNSS and height loss, Return, model error, wind and gusts, every frame, vehicles the model does not describe (thrust gain), Manual |
 | `tests_airframe.rs` | the INDI effectiveness against the airframe (ADR-0020): the autopilot built for one vehicle (`SimConfig::controller_prop_in`) against the plant of another, the 5-inch plant in a hover and in yaw and roll steps, the props-off bench plant on a table, the rotor-inertia margin of the yaw term; `airframe_table` (ignored) prints the whole table |
 | `tests_compliance.rs` | geofence breach and restore, Remote ID, the bench profile |
+| `tests_battery.rs` | the battery rules (ADR-0023) on the simulated pack (`SimConfig::battery`, `sim_vehicles::battery`): no sample, USB power and a silent sensor change nothing; arming refused under the warning level; one warning in flight; critical lands where it is, `BAT_CRIT_ACT` 0 and 2; a throttle punch triggers nothing; RC loss during a battery landing; critical during an RC-loss Return lands |
 | `tests_estimator.rs` | the estimate against the simulator's truth: on the ground, hovering, in free fall; determinism per seed |
 | `tests_mission.rs` | mission upload and flight |
 | `tests_timing.rs` | host-side cost of a step (a trend only; numbers are measured on the board) |
@@ -72,7 +73,9 @@ lockstep with seeded noise, so a run is deterministic:
 
 Fault injection is part of `Sim`: `set_imu_corrupt`, `hang_core`, wind
 and gusts in `SimConfig`, `set_rc(None)` for RC loss, `sensors_mut` for a
-sensor off or dropping samples, `set_motor_override`.
+sensor off or dropping samples, `set_motor_override`, `battery_mut` (set
+the pack's charge) and `set_battery_silent`. `SimConfig::params` boots the
+autopilot from a saved table (a restart).
 
 The plant is not the core's model. `sim_vehicles::QuadParams` has rotor
 reaction torque (`rotor_inertia_kgm2`, `rotor_max_speed_rps`) and an
@@ -95,8 +98,10 @@ cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14550   # fly it from a
 
 ## Scenarios
 
-A scenario (`scenarios/regression/*.toml`) is data: a header (`vehicle`,
-`duration_s`, `seed`, start height, wind), timed `[[events]]`
+A scenario (`scenarios/**/*.toml`) is data: a header (`vehicle`,
+`duration_s`, `seed`, start height, wind, and optionally a battery pack
+`battery = { cells = 4, charge = 0.05, capacity_ah = 5.0 }`; without it
+there is no battery sensor), timed `[[events]]`
 (`sensor_fault` / `sensor_restore` on `imu0`, `baro0`, `gnss0`, `mag0`
 with `off`, `dropout` or `corrupt`), and `[[assert]]` checks (`mode`,
 `events` with an `event` name and `severity`, `dropped_events`,
@@ -222,6 +227,19 @@ Then, on the desk, **props off**:
     10 deg/s or more is a limit cycle of the rate loop (as on 2026-11-17
     with the reference model). Do not judge it from `SERVO_OUTPUT_RAW`:
     at 8 Hz it aliases a 40 Hz cycle into a steady difference.
+11. **Battery voltage against a multimeter** (B1; not done yet, 2026-11-18).
+    Battery in, props off. Measure the pack at the balance or main lead
+    with a multimeter and compare with `SYS_STATUS.voltage_battery` in the
+    ground station (and the boot notice `battery 4S, 16.42 V`). They must
+    agree within about 1 %; if they differ by a constant ratio, set
+    `BAT_V_SCALE` to its value times multimeter / board, Save, and check
+    again (the ADC reference is taken as 3.3 V, so a ratio error is either
+    the divider or the board's 3.3 V rail). Then the arming refusal: with
+    `BAT_WARN_V` raised above the pack's cell voltage (for example 4.3)
+    the arm must be refused with `arm refused: battery low (BAT_WARN_V)`;
+    set it back. On USB power alone the board must report no battery
+    (`SYS_STATUS.voltage_battery` 65535 or a value under 2.5 V, no battery
+    notice) and arm as before.
 
 One-off experiments on the board (a register flipped to test a
 hypothesis) are flashed, measured and reverted; only the conclusion is

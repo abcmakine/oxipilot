@@ -17,7 +17,7 @@
 /// Magic bytes.
 pub const MAGIC: [u8; 4] = *b"OXB1";
 /// Format version.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 /// "No pin" / "no value" marker.
 pub const NONE: u8 = 0xFF;
 /// Capacity limits (Tier 0).
@@ -199,6 +199,33 @@ pub struct BoardImage {
     pub sensors: [Option<Sensor>; MAX_SENSORS],
     /// Outputs, motors first, in order.
     pub outputs: [Option<Output>; MAX_OUTPUTS],
+    /// Battery voltage divider input (version 4).
+    pub battery_adc: AdcPin,
+    /// Battery current sensor input (version 4).
+    pub current_adc: AdcPin,
+}
+
+/// An analog input: pin and ADC channel (`NONE` both: not on the board).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct AdcPin {
+    /// Encoded pin (see module docs).
+    pub pin: u8,
+    /// ADC input channel.
+    pub channel: u8,
+}
+
+impl AdcPin {
+    /// Not on the board.
+    pub const NONE: Self = Self {
+        pin: NONE,
+        channel: NONE,
+    };
+
+    /// Whether the board has this input.
+    #[must_use]
+    pub const fn is_some(self) -> bool {
+        self.pin != NONE && self.channel != NONE
+    }
 }
 
 /// Decoding error.
@@ -480,6 +507,8 @@ impl BoardImage {
             uarts: [None; MAX_UARTS],
             sensors: [None; MAX_SENSORS],
             outputs: [None; MAX_OUTPUTS],
+            battery_adc: AdcPin::NONE,
+            current_adc: AdcPin::NONE,
         };
         for slot in out.buses.iter_mut().take(r.count(MAX_BUSES)?) {
             let kind = match r.u8()? {
@@ -530,6 +559,14 @@ impl BoardImage {
                 dma: r.dma()?,
             });
         }
+        out.battery_adc = AdcPin {
+            pin: r.u8()?,
+            channel: r.u8()?,
+        };
+        out.current_adc = AdcPin {
+            pin: r.u8()?,
+            channel: r.u8()?,
+        };
         if r.i != r.b.len() {
             return Err(ImageError::BadData);
         }
@@ -713,6 +750,24 @@ mod build {
             p.extend(e);
         }
 
+        let adc = board.adc.as_ref();
+        for text in [
+            adc.and_then(|a| a.battery.as_deref()),
+            adc.and_then(|a| a.current.as_deref()),
+        ] {
+            match text {
+                Some(t) => {
+                    let ch = mcu
+                        .pin
+                        .get(t)
+                        .and_then(|c| c.adc)
+                        .ok_or(format!("adc {t}: no ADC channel"))?;
+                    p.extend_from_slice(&[pin_code(Some(pin(t)?)), ch]);
+                }
+                None => p.extend_from_slice(&[NONE, NONE]),
+            }
+        }
+
         let len = u16::try_from(p.len()).map_err(|_| "image too large".to_string())?;
         let mut img = Vec::with_capacity(p.len() + 12);
         img.extend_from_slice(&MAGIC);
@@ -752,6 +807,20 @@ mod tests {
         assert_eq!(b.hse_mhz, 8);
         assert_eq!(b.led, pin_code(crate::Pin::parse("PC14")));
         assert!(b.led_active_low);
+        assert_eq!(
+            b.battery_adc,
+            AdcPin {
+                pin: pin_code(crate::Pin::parse("PC1")),
+                channel: 11
+            }
+        );
+        assert_eq!(
+            b.current_adc,
+            AdcPin {
+                pin: pin_code(crate::Pin::parse("PC0")),
+                channel: 10
+            }
+        );
         let imu = b.sensors().find(|s| s.family.as_str() == "imu").unwrap();
         assert_eq!(imu.driver.as_str(), "icm42688p");
         assert_eq!(imu.cs, pin_code(crate::Pin::parse("PA15")));

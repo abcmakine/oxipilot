@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+# A 4S pack at 5.5 % charge (about 3.24 V a cell at rest, under the
+# 3.3 V critical level) on a disarmed vehicle: it is counted as 4S after
+# 0.5 s, the filtered voltage stays under both levels for 2 s, so the
+# warning and the critical event come once each; nothing arms and the
+# motors stay off (B2). At 3 % (3.13 V a cell) the count from the
+# voltage would read a full 3S: the known limit of counting cells, for
+# which BAT_CELLS exists.
+
+[scenario]
+name = "empty_pack_on_the_ground"
+description = "An empty 4S pack: detected once, warning once, critical once, still disarmed"
+vehicle = "quad_x_2kg"
+duration_s = 8.0
+seed = 3
+battery = { cells = 4, charge = 0.055 }
+
+[[assert]]
+check = "events"
+event = "BatteryDetected"
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "BatteryWarning"
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "BatteryCritical"
+min = 1
+max = 1
+
+# Both levels need the 0.5 s count and the 2 s confirmation first.
+[[assert]]
+check = "events"
+event = "BatteryCritical"
+to_s = 2.4
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 0.0
+
+[[assert]]
+check = "max_motor_cmd"
+max = 0.0

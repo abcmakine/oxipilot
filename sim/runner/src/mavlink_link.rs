@@ -39,8 +39,8 @@ use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Endpoint, Frame, GlobalPositionInt, Heartbeat,
     MAX_FRAME_LEN, ManualControl, Message, MissionAck, MissionClearAll, MissionCount,
     MissionCurrent, MissionItemInt, MissionRequestInt, MissionRequestList, Name16,
-    ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode, cmd, custom_mode,
-    encode, frame, mission_result, mode_flag, param_type, result, state,
+    ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode, SysStatus, cmd,
+    custom_mode, encode, frame, mission_result, mode_flag, param_type, result, state,
 };
 
 use crate::{Sim, StepRecord};
@@ -335,6 +335,9 @@ impl MavlinkBridge {
         if t >= self.next_hb_us {
             self.next_hb_us = t + 1_000_000;
             self.push(&heartbeat(o));
+            // The core's filtered pack voltage (B1); unknown without a pack.
+            let b = sim.autopilot().battery();
+            self.push(&SysStatus::battery(b.voltage_v(), b.current_a()));
         }
         if t >= self.next_att_us {
             self.next_att_us = t + 20_000;

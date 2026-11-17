@@ -189,6 +189,12 @@ chain. A loss of attitude, of the gyro in Manual, or of position in
 Return and Mission goes to SafetyOverride without the hold. On the ground the
 vehicle disarms after `DISARM_IDLE_T` at idle.
 
+A critical battery in the air (filtered voltage under `BAT_CRIT_V` a
+cell for 2 s) lands where it is by default (`BAT_CRIT_ACT` 1; 2 returns,
+0 only warns); a landing already under way is kept, an RC-loss Hold or a
+Return is replaced, and neither RC loss nor a geofence breach replaces it
+afterwards. Details: [Battery monitoring](battery.md), ADR-0023.
+
 A geofence breach in the air forces the configured action (Return, else
 the SafetyOverride landing). While it is in force no operator mode can be
 selected, Manual included, neither from the mode switch nor from a ground

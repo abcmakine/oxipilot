@@ -32,6 +32,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Motor commands from torque and thrust | `crates/core-allocation` `Mixer`, `allocate_multirotor` (ADR-0019) |
 | Frame geometry | `crates/core-vehicle` `Frame::geometry`; simulator copy `sim_vehicles::frames` |
 | Which output drives which motor | `params::motor_outputs`, `params::motor_outputs_valid` (arm check), `default_out` |
+| Battery monitor (voltage filter, cells, levels) | `crates/core-autopilot/src/battery.rs` (`Monitor`, `count_cells`); in `step` phase 3c, arming `BatteryLow`, action `supervise_battery`; board read `crates/firmware/src/battery.rs`, `crates/platform-embassy/src/adc.rs`; sim pack `sim/vehicles/src/battery.rs` |
 | Gyro calibration | lib.rs `GyroCal` (`GYRO_CAL_*`), `handle_command` `CalibrateGyro`, end in `step` phase 2; `Estimator::set_gyro_bias` |
 | Accelerometer calibration | `crates/core-autopilot/src/accel_cal.rs` `AccelCal::add`, `side_of`, `result`; lib.rs `accel_cal_progress`; `Estimator::set_accel_cal` |
 | Estimator start-up, flags, reset | `crates/core-estimator/src/lib.rs` `accumulate_init`, `try_finish_init`, `flags`, `healthy`, `update` |
