@@ -26,6 +26,7 @@ project's ground station, lives in its own repository (ADR-0011).
 | `ATTITUDE` | out, 50 Hz | out, ~25 Hz (one per telemetry tick, ~40 ms) |
 | `GLOBAL_POSITION_INT` | out, 10 Hz | - |
 | `SERVO_OUTPUT_RAW` | - | out, ~8 Hz: what the first eight outputs get, us (1000 stop/idle .. 2000 full), after the output map, the bench limit and the motor test |
+| `GPS_RAW_INT` | - | out, 5 Hz while a port has the GPS role: the receiver's own solution (not the estimate). `fix_type` 1 no fix .. 6 RTK fixed (1 with zeros while nothing came for 2 s), `lat`/`lon` 1e-7 deg, `alt` above mean sea level and `alt_ellipsoid`, mm; `eph` carries the position DOP of `NAV-PVT` (there is no HDOP in it), `epv` 65535; `vel` ground speed cm/s, `cog` course cdeg (65535 under 0.5 m/s); `satellites_visible` the satellites used; `h_acc`, `v_acc` mm and `vel_acc` mm/s from the receiver; `time_usec` UTC when the receiver has resolved it, else since boot. Not sent without a GPS port |
 | `RC_CHANNELS` | - | out, ~8 Hz: 16 CRSF channels while frames arrive, `chancount` 0 otherwise, link quality in `rssi` (0..254) |
 | `STATUSTEXT` | - (none sent today) | out: notices at once (arm refused, command refused, mode change, calibration progress and result; `crates/firmware/src/notices.rs`) and a rotating status (see below) |
 | `COMMAND_LONG` / `COMMAND_ACK` | in / out | in / out |
@@ -86,7 +87,7 @@ DENIED.
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
-18 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
+19 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
 and reset cause; 1 loop timing (last, max, overruns, IMU errors); 2
 barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
@@ -111,7 +112,11 @@ a bench diagnostic (`yaw osc 41 Hz 12 dps, max 44 Hz 15 dps`: over the
 last full second of control steps the number of sign changes of the
 estimator's yaw rate, halved, with a hysteresis of about 1 deg/s, and the
 peak yaw rate in whole deg/s; then the second with the highest frequency
-since boot). A limit cycle of the rate loop shows here as a frequency,
+since boot); 18 GNSS (`gps6 115200 m10 10Hz 3d sat 14 hacc 1.2 bad 0`:
+port, baud, receiver generation, navigation rate, fix, satellites used,
+horizontal accuracy in metres, frames dropped for a bad checksum or
+length; while it looks: `gps usart6: searching, 38400 baud, nmea 0 bad 0`,
+and `gps: no port with the GPS role`). A limit cycle of the rate loop shows here as a frequency,
 which the 8 Hz motor telemetry (`SERVO_OUTPUT_RAW`) aliases into a
 steady-looking difference between the motors; at rest it reads `0 Hz 0
 dps` (gyro noise is about 0.05 deg/s, under the hysteresis). A notice
@@ -119,7 +124,7 @@ takes the slot of that second. The firmware sends no `SYS_STATUS`, so its `load`
 not filled.
 With the bench profile on, the bench warning (WARNING severity) goes out
 every other second and the rotation advances every two seconds, so every
-slot is still sent (a 36 s cycle).
+slot is still sent (a 38 s cycle).
 
 Notices (arm refusals, refused commands, mode changes, calibration
 progress) are queued in the control interrupt, 8 deep, and sent one per

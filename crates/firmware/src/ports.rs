@@ -39,6 +39,8 @@ pub struct Assignment {
     pub rc: Option<Uart>,
     /// Video transmitter port and its protocol (SmartAudio or Tramp).
     pub vtx: Option<(Uart, UartFunction)>,
+    /// GNSS receiver (UBX).
+    pub gnss: Option<Uart>,
 }
 
 fn choice(table: &Params, u: &Uart) -> Option<Role> {
@@ -120,8 +122,12 @@ pub fn assign(b: &BoardImage, table: &Params) -> Assignment {
                     a.vtx = Some((*u, f));
                     RUNNING
                 }
+                UartFunction::Ubx => {
+                    a.gnss = Some(*u);
+                    RUNNING
+                }
                 UartFunction::None => RUNNING,
-                // MAVLink on a UART, SBUS and GNSS have no task yet.
+                // MAVLink on a UART and SBUS have no task yet.
                 _ => NO_TASK,
             }
         };

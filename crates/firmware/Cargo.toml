@@ -33,6 +33,7 @@ oxi-esc = { version = "0.0.1", path = "../esc" }
 oxi-hal = { version = "0.0.1", path = "../hal" }
 platform-embassy = { version = "0.0.1", path = "../platform-embassy" }
 core-math = { version = "0.0.1", path = "../core-math" }
+libm = "0.2"
 critical-section = "1.2.0"
 
 [features]

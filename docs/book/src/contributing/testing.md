@@ -36,7 +36,10 @@ Every crate tests itself on the host. Where they are:
   register traces from the datasheets replayed on fake buses
   (`crates/drivers/src/trace.rs`, traces in `crates/drivers/tests/traces`);
   `esc::dshot::esc_frames`, the one decision about ESC frames, is tested
-  here.
+  here. Stream protocols are tested with byte arrays: the UBX tests
+  (`gnss/ubx_tests.rs`) also run the receiver search against a simulated
+  u-blox receiver of each generation (factory baud, refused rate, fixed
+  baud, output off, absent, power-cycled) and feed random bytes.
 - **Tools:** `tools/replay/src/tests.rs`, `tools/logdec/src/tests.rs`
   (SITL and synthetic normal-mode logs, padding, damage, the gyro
   spectrum), `tools/logdec/src/tests/download.rs` (the log download end
@@ -222,6 +225,21 @@ Then, on the desk, **props off**:
     10 deg/s or more is a limit cycle of the rate loop (as on 2026-11-17
     with the reference model). Do not judge it from `SERVO_OUTPUT_RAW`:
     at 8 Hz it aliases a 40 Hz cycle into a steady difference.
+
+11. **GNSS** (outdoors or by a window; the receiver gets its power from
+    the board's 5 V pad, which on many boards needs the battery). Connect
+    the module's TX to the GPS port's RX pad and its RX to TX (USART6,
+    `T6/R6` on the GEPRC F405, or the port whose `SERn_FUNC` is 3). Slot
+    18 must go from `gps usart6: searching, ... baud` to
+    `gps6 115200 m10 10Hz nofix sat N ...` within about 15 s of the
+    receiver getting power (the generation as `MON-VER` reports it; an
+    M8 shows `m8`), then to `3d` with more than 6 satellites and `hacc`
+    of a few metres after the first fix (a cold start takes 30 s to a
+    few minutes). `GPS_RAW_INT` in the ground station shows the same fix,
+    satellites and accuracy, 5 per second; `bad` stays at or near 0.
+    Pull the module's power and give it back: slot 18 goes to searching
+    and back to running. Note what each step took and the module's name
+    in `docs/work-packages.md` (D1 notes).
 
 One-off experiments on the board (a register flipped to test a
 hypothesis) are flashed, measured and reverted; only the conclusion is

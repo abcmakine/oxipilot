@@ -92,6 +92,7 @@ owner's bench; what can be done in SITL comes first.
 | B3 | Log download over MAVLink and decoding: `logdec`, `logget` | **Open: host side done and tested end to end, board side build-checked only** (2026-11-17; see B3 notes) | `oxi_log::download` (catalog and server, ids and sizes fixed per session), `LOG_REQUEST_LIST`/`LOG_ENTRY`/`LOG_REQUEST_DATA`/`LOG_DATA`/`LOG_REQUEST_END` in `oxi-mavlink`, firmware writer serves them while disarmed (log paused, current flight frozen), `logget` (Apache-2.0) with retries, `logdec` (GPL) CSV / `--summary` / `--gyro-spectrum`. No `LOG_ERASE` |
 | E18 | Yaw as a rate in Stabilize and AltHold: `STAB_YAW_HOLD` (default 0, Betaflight angle mode; 1 holds the heading as before) | **Open: host side written, not yet on the board** (2026-11-17; see E18 notes) | `AttitudeController::update_yaw_rate`, `Autopilot::yaw_rate_only`; 66 parameters; firmware: plain reboot (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1) |
 | E19 (ADR-0020) | INDI effectiveness per airframe: vehicle model from `VEH_PROP_IN`, rotor-acceleration yaw term (`INDI_YAW_G2`); simulation with rotor reaction, output delay, a 5-inch and a props-off bench plant | **Open: host side done, simulation only** (2026-11-17; see E19 notes) | `MultirotorParams::for_prop` / `quad_x_5inch` / `rotor_momentum_nms`, `AttitudeController::set_yaw_g2`, `params::vehicle`; 68 parameters; `sim_vehicles` rotor reaction, `SimConfig::controller_prop_in`, `sim/runner/src/tests_airframe.rs` |
+| D1 | GNSS on the board: u-blox UBX task on the port with the GPS role | **Open: host side done and tested, board side build-checked only** (2026-11-18; see D1 notes) | `ubx::Driver` (NMEA-tolerant, oversize lengths rejected, `ACK`/`MON-VER`), `ubx::Setup` (baud search 9600..460800, move to 115200, `CFG-VALSET` or legacy configuration, 10/5/1 Hz fallback, restart after 3 s silence), firmware `gnss.rs` → `Inputs::gnss`, `GPS_RAW_INT` in `oxi-mavlink`, status slot 18; 24 UBX tests with a simulated receiver of each generation |
 | E20 (ADR-0021) | Gyro filter chain, stage 1: the main low-pass cutoff is the parameter `GYRO_LPF_HZ` (default 60 Hz, was a fixed 30 Hz), same filter on INDI's torque branch | **Open: host side done, simulation only** (2026-11-18; see E20 notes) | `AttitudeGains::filter_hz` from `params::GYRO_LPF_HZ` in `Autopilot::new`; 69 parameters; `SimConfig::gyro_lpf_hz`, sweep in `airframe_table` |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
@@ -149,6 +150,7 @@ owner's bench; what can be done in SITL comes first.
 | E19 + B3 merged (2026-11-17) | flash total 220260 B | RAM 61412 B | both rows above in one image; flashed on the GEPRC over USB, no battery: load 23 %, worst step 470 us, 0 overruns, log download works |
 | B3 log pacing (2026-11-17) | flash total 220612 B | RAM 61436 B | normal-mode log follows the arm state (`oxi_log::pace`); +352 B flash, +24 B RAM; flashed: load and worst step unchanged (472 us), log feed 11 us |
 | E20 gyro filter parameter (2026-11-18) | flash total 220960 B | RAM 61468 B | `GYRO_LPF_HZ` (69 parameters); +348 B flash, +32 B RAM (not flashed) |
+| D1 GNSS task (2026-11-18) | flash total 229808 B | RAM 63508 B | UBX parser and setup, GNSS task, `GPS_RAW_INT`, slot 18; against origin/main 4b89a6b built the same way (221000 B / 61468 B): +8808 B flash, +2040 B RAM (1 KB DMA buffer) (not flashed) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1457,6 +1459,51 @@ Configuration"); the code was not read.
   GEPRC with motors running yet (next battery session: `logget`, then
   `logdec --gyro-spectrum`); fixed-wing default (20..25 Hz) waits for
   the fixed-wing vehicle.
+
+## D1 notes — GNSS (u-blox UBX)
+
+- **Plan check:** roadmap D1, ADR-0014 (the GPS role was defined, the
+  task was missing: a `ubx` port was reported as `6:ubx-`), ADR-0010 (no
+  new HAL trait: the platform UART gained `set_baud`, `tx_idle` and a
+  non-blocking `try_write`), ADR-0002 (the task is I/O on the I/O
+  executor; the control loop only takes the latest fix from a `Topic`),
+  ADR-0007 (the GNSS family was already in the manifest; the firmware
+  uses `ubx::Driver` directly, as `rc.rs` uses `crsf::Driver`, because the
+  setup needs more than the `Gnss` trait carries). No deviation. The log
+  schema is unchanged: `Inputs::gnss` was already logged.
+- **Baud rate:** read how ArduPilot and INAV do it (reading log). Ours:
+  listen 1.2 s at each of 115200, 38400, 9600, 57600, 230400, 19200,
+  460800 with two `MON-VER` polls per dwell (a receiver with its output
+  off answers those); two valid frames, UBX or NMEA, prove a rate; the
+  change to 115200 goes out as `PUBX,41`, `CFG-PRT` and `CFG-VALSET` and
+  is checked by a `MON-VER` answer at the new rate, else the receiver is
+  used where it was found. 115200 because 10 Hz `NAV-PVT` is 1 kB/s and
+  INAV reports trouble above it on some M8. Nothing is saved in the
+  receiver (RAM layer only); every boot repeats the setup.
+- **M8 against M10:** M8 knows only `CFG-PRT`/`CFG-MSG`/`CFG-RATE`, M10
+  only `CFG-VALSET`, M9/F9 both; factory rates 9600 (M8) and 38400
+  (M9/M10). The generation comes from `MON-VER`; without an answer the
+  setup tries `CFG-VALSET` and falls back to the legacy messages. A
+  refused 10 Hz falls back to 5 then 1 Hz; a link slower than 38400 baud
+  starts at the rate it can carry.
+- **Tests:** `crates/drivers/src/gnss/ubx_tests.rs`: every fix type,
+  frames split at every position, bad checksum, interleaved and broken
+  NMEA, a 65535-byte length followed by a good frame, `ACK`/`NAK`/`MON-VER`
+  decoding, 2.4 M random and biased bytes over 8 seeds without a panic,
+  the `PUBX,41` checksum; and the setup against a simulated receiver: M8
+  and M10 from factory settings to 115200 and 10 Hz, already at 115200,
+  output off, a receiver that keeps its baud (38400, still 10 Hz), 9600
+  only (1 Hz), 10 Hz refused (5 Hz on M8 and M10), absent for a minute
+  (about 4 kB sent, found when plugged in), power-cycled while running,
+  wrapping time, nothing timed while the UART still sends.
+  `crates/mavlink/src/tests.rs`: `GPS_RAW_INT` CRC extra from the
+  definition (24), round trip with the extensions, field offsets.
+- **Not done / not verified:** nothing of it ran on the board yet (bench
+  step 11 in the book's testing page); no receiver was connected;
+  `GPS_RAW_INT` not seen in a ground station; the module's power on the
+  GEPRC (5 V pad, battery only?) not checked; the `ACK` timing and the
+  generation strings of real modules not observed. The estimator already
+  fuses GNSS (A11); with a real receiver that is D4.
 
 ## B3 notes — log download and decoding
 

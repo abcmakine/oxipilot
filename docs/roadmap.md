@@ -108,7 +108,7 @@ Goal: the second half of the Phase 1 gate: position hold.
 
 | Id | Step | Done when | Who |
 |---|---|---|---|
-| D1 | GNSS on the board (UBX task on a UART) | Fix, satellites and accuracy in telemetry; position in the estimator | code, board |
+| D1 | GNSS on the board (UBX task on a UART) | Fix, satellites and accuracy in telemetry; position in the estimator | code, board. Code done 2026-11-18 (host-tested, not on the board; D1 notes) |
 | D2 | Compass driver and task | Heading from the magnetometer; rejected when inconsistent | code, board |
 | D3 | Compass calibration | A rotate-the-vehicle calibration in OxiDeck, stored as parameters | code, board |
 | D4 | Estimator with real GNSS and compass | Outdoor walk test: the position trace matches the path; no divergence | board |

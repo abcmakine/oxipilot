@@ -172,6 +172,7 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         MissionItemInt::ID => Some(MissionItemInt::CRC_EXTRA),
         StatusText::ID => Some(StatusText::CRC_EXTRA),
         RcChannels::ID => Some(RcChannels::CRC_EXTRA),
+        GpsRawInt::ID => Some(GpsRawInt::CRC_EXTRA),
         ServoOutputRaw::ID => Some(ServoOutputRaw::CRC_EXTRA),
         LogRequestList::ID => Some(LogRequestList::CRC_EXTRA),
         LogEntry::ID => Some(LogEntry::CRC_EXTRA),
@@ -416,6 +417,46 @@ msg!(
         servo8_raw: u16,
         /// Output bank (0: outputs 1..8).
         port: u8,
+    }
+);
+
+msg!(
+    /// GPS_RAW_INT (#24): the GNSS receiver's own solution (not the
+    /// estimate), with the accuracy extensions.
+    GpsRawInt, id = 24, crc = 24, len = 52, {
+        /// UTC (Unix epoch) when known, else since boot, us.
+        time_usec: u64,
+        /// Latitude, 1e-7 degree.
+        lat: i32,
+        /// Longitude, 1e-7 degree.
+        lon: i32,
+        /// Altitude above mean sea level, mm.
+        alt: i32,
+        /// Horizontal dilution of precision, 0.01 (`u16::MAX`: unknown).
+        eph: u16,
+        /// Vertical dilution of precision, 0.01 (`u16::MAX`: unknown).
+        epv: u16,
+        /// Ground speed, cm/s (`u16::MAX`: unknown).
+        vel: u16,
+        /// Course over ground, centidegrees 0..35999 (`u16::MAX`: unknown).
+        cog: u16,
+        /// `GPS_FIX_TYPE`: 0 no GPS, 1 no fix, 2 2D, 3 3D, 4 DGPS, 5 RTK
+        /// float, 6 RTK fixed.
+        fix_type: u8,
+        /// Satellites used (`u8::MAX`: unknown).
+        satellites_visible: u8,
+        /// Extension: altitude above the WGS84 ellipsoid, mm.
+        alt_ellipsoid: i32,
+        /// Extension: horizontal position accuracy, mm.
+        h_acc: u32,
+        /// Extension: vertical position accuracy, mm.
+        v_acc: u32,
+        /// Extension: speed accuracy, mm/s.
+        vel_acc: u32,
+        /// Extension: heading accuracy, degE5 (0: none).
+        hdg_acc: u32,
+        /// Extension: yaw from a dual antenna, cdeg (0: none).
+        yaw: u16,
     }
 );
 

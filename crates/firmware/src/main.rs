@@ -18,6 +18,7 @@
 
 mod bench;
 mod escid;
+mod gnss;
 mod led;
 mod log;
 mod motors;
@@ -115,6 +116,8 @@ struct Ctrl {
     baro_seen: u64,
     /// `rc::FRAME.published()` already handed to the core.
     rc_seen: u64,
+    /// `gnss::FIX.published()` already handed to the core.
+    gnss_seen: u64,
     /// ESC outputs (DShot) from the board image; see `motors.rs` for the
     /// safety rules.
     motors: Option<motors::Motors>,
@@ -594,9 +597,17 @@ fn TIM6_DAC() {
             reason = "wraps after 49 days, test ends first"
         )]
         let now_ms = (now_us / 1000) as u32;
+        let n = gnss::FIX.published();
+        let fix = if n == c.gnss_seen {
+            None
+        } else {
+            c.gnss_seen = n;
+            gnss::FIX.latest()
+        };
         let inputs = Inputs {
             imu,
             baro: baro.as_slice(),
+            gnss: fix.as_slice(),
             rc: rc_in,
             params: &ups[..k],
             commands: &cmds[..nc],
@@ -799,6 +810,7 @@ async fn main(_thread: Spawner) {
         motors,
         baro_seen: 0,
         rc_seen: 0,
+        gnss_seen: 0,
         param_rx: params::CHANGES.subscribe(),
         cmd_rx: COMMANDS.subscribe(),
         since_table: 250,
@@ -884,6 +896,9 @@ async fn io_main(
             spawner.spawn(vtx::task(u, rx, tramp).unwrap());
         }
     }
+    if let Some((u, rx)) = ports.gnss.as_ref().and_then(gnss::setup) {
+        spawner.spawn(gnss::task(u, rx, t0_us).unwrap());
+    }
     match baro {
         Ok(b) => {
             BARO_STATE.store(BARO_STARTING, Ordering::Relaxed);
@@ -929,8 +944,8 @@ async fn mavlink_link(
         let mut tick: u32 = 0;
         loop {
             let o = OUTPUTS.latest();
-            let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 5] = [None; 5];
-            let mut lens = [0usize; 5];
+            let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 6] = [None; 6];
+            let mut lens = [0usize; 6];
             let mut add =
                 |k: usize, m: &dyn Fn(&mut [u8; MAX_FRAME_LEN], u8) -> usize, seq: &mut u8| {
                     let mut b = [0u8; MAX_FRAME_LEN];
@@ -948,6 +963,12 @@ async fn mavlink_link(
             if tick % 3 == 1 {
                 let so = motors::output_message();
                 add(4, &|b, s| encode(&so, s, VEHICLE, b), &mut seq);
+            }
+            if tick % 5 == 2
+                && let Some(g) = gnss::raw_message()
+            {
+                // GPS_RAW_INT at 5 Hz while a GPS port runs.
+                add(5, &|b, s| encode(&g, s, VEHICLE, b), &mut seq);
             }
             if tick.is_multiple_of(25) {
                 let hb = heartbeat();
@@ -977,8 +998,16 @@ async fn mavlink_link(
                 let second = tick / 25;
                 let bench = BENCH.load(Ordering::Relaxed);
                 let bench_warning = bench && second % 2 == 1;
-                let slot = (if bench { second / 2 } else { second }) % 18;
+                let slot = (if bench { second / 2 } else { second }) % 19;
                 let st = match slot {
+                    18 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        gnss::text(&mut t);
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
                     16 => load_text(),
                     17 => yaw_osc_text(),
                     _ if bench_warning => StatusText {

@@ -11,7 +11,7 @@ ADR-0007), and `create(id, bus)` builds the one the board image names.
 |---|---|---|
 | IMU | ICM-42688-P | Yes, SPI3, 1 kHz |
 | Barometer | DPS310, BMP280 | DPS310 on I2C2, 32 Hz |
-| GNSS | u-blox (UBX) | Host tests only |
+| GNSS | u-blox (UBX), M8, M9, M10 | Task on the port with the GPS role (USART6 on the GEPRC F405 by default): baud search, configuration, `NAV-PVT` to the core; host-tested against a simulated receiver, not yet tried on the board |
 | RC | SBUS, CRSF | CRSF on USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches verified on the bench; SBUS has no task yet |
 | VTX | SmartAudio 1 / 2 / 2.1, IRC Tramp | USART1, one wire: frequency, power level and pit mode from the `VTX_*` parameters; SmartAudio 2.1 on the board, the rest host-tested |
 | ESC | DShot | DShot600 on 4 outputs, ESC beep verified with a battery |
@@ -109,6 +109,61 @@ to the ground station as `RC_CHANNELS`. An unbound ExpressLRS receiver
 enters bind mode on its own at power-up; that is expected. After the
 board restarts, the transmitter link takes a few seconds: until then the
 receiver answers pings but sends no channels (`rc dev ... ch 0 0 0 0`).
+
+## GNSS (u-blox UBX)
+
+`oxi_drivers::gnss::ubx` has two parts, both without I/O and host-tested:
+
+- **`Driver`**, the stream parser. Every byte goes through a UBX frame
+  parser and an NMEA sentence scanner side by side. `NAV-PVT` becomes a
+  `GnssFix` (latitude/longitude `_1e7`, ellipsoid height in mm, velocity
+  NED in m/s, horizontal/vertical/speed accuracy, fix type, satellites,
+  UTC when fully resolved); `ACK-ACK`, `ACK-NAK` and `MON-VER` (the
+  receiver generation) go to the setup; other valid frames and NMEA
+  sentences are counted and skipped. A wrong checksum drops the frame; a
+  length above `MAX_LEN` (1024) is noise, and the parser looks for the
+  next sync at once instead of swallowing up to 64 KB.
+- **`Setup`**, the state machine that finds and configures the receiver.
+  It is told the time and each decoded message, and answers with a baud
+  rate for the UART and bytes to send:
+  1. listen at 115200, 38400, 9600, 57600, 230400, 19200, 460800 baud,
+     1.2 s each, with a `MON-VER` poll at the start and the middle of each
+     dwell; two valid frames (UBX or NMEA) prove the rate. If nothing
+     answers anywhere, the change to 115200 is sent blind at every rate
+     and the search starts again;
+  2. at the found rate, the change to 115200 in three forms (NMEA
+     `PUBX,41`, `CFG-PRT`, `CFG-VALSET` `CFG-UART1-BAUDRATE`), then the UART
+     follows and a `MON-VER` poll must be answered; if not, the receiver
+     is used where it was found;
+  3. `CFG-VALSET` in the RAM layer (UBX in and out, NMEA out off,
+     `NAV-PVT` every epoch, 100 ms epoch) for M9/M10, or `CFG-PRT`,
+     `CFG-MSG`, `CFG-RATE` for M8 (and when `CFG-VALSET` is refused or
+     not answered), each waiting for its `ACK`. A refused 10 Hz falls
+     back to 5 Hz, then 1 Hz; a link slower than 38400 baud starts at the
+     rate it can carry (1 Hz at 9600);
+  4. no `NAV-PVT` for 3 s starts the search again (a module that lost
+     power comes back at its factory rate).
+
+What differs between the generations:
+
+| | M8 (and 6/7) | M9 / F9 | M10 |
+|---|---|---|---|
+| `MON-VER` hardware | `00080000` | `00190000` | `000A0000` |
+| factory UART1 baud | 9600 | 38400 | 38400 |
+| configuration | `CFG-PRT`, `CFG-MSG`, `CFG-RATE` | both | configuration keys (`CFG-VALSET`) only |
+
+Nothing is written to the receiver's battery-backed or flash memory: the
+setup runs at every boot and the module keeps its own saved settings.
+
+The firmware task (`crates/firmware/src/gnss.rs`) owns the UART with the
+GPS role (`SERn_FUNC` 3 or the board default `ubx`, ADR-0014), receives
+by circular DMA (1 KB, drained every 5 ms) and sends at most two bytes per
+pass (`Uart::try_write`), so a configuration frame at 9600 baud never
+blocks the I/O executor. Each solution goes to the control loop
+(`gnss::FIX` → `Inputs::gnss`, so it is in the flight log too) and to the
+ground station as `GPS_RAW_INT` at 5 Hz. Status line (rotation slot 18):
+`gps6 115200 m10 10Hz 3d sat 14 hacc 1.2 bad 0`, or
+`gps usart6: searching, 38400 baud, nmea 0 bad 0` while it looks.
 
 ## Video transmitter (SmartAudio and Tramp, ADR-0017)
 
