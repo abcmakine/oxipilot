@@ -82,6 +82,33 @@ Goal: the things that are missing for a safe first hover.
 
 Gate B: B1-B5, B7-B9 and B12 done; B6 if the board is not flat; B11 before C4 if it can be had.
 
+## Track CF - Crazyflie first flights (ADR-0022)
+
+Goal: a commanded take-off, a short hover and a landing on a borrowed
+Bitcraze Crazyflie (about 30 g, harmless indoors), started from the
+ground station, no pilot on the sticks. Runs beside the GEPRC path, which
+stays as it is; Phase C on the GEPRC still follows Gate B. Primary model:
+the brushed Crazyflie 2.1+; the 2.1 Brushless stays viable. The
+decisions D1..D8 are in ADR-0022.
+
+| Id | Step | Done when | Who |
+|---|---|---|---|
+| CF0 | Feasibility study, BMI088 and BMP388 drivers, `oxi-crtp` (syslink framing, CRTP codec, commander setpoint) | ADR-0022 written (2026-11-18); drivers and crate host-tested (open) | code |
+| CF1 | Owner answers D1..D8; the model, radio (Crazyradio or BLE only) and decks known | Answers in ADR-0022 | owner |
+| CF2 | Board schema: `brushed` protocol and `pwm_hz`, `syslink` UART function with its flow-control pin; `boards/crazyflie-2-1.toml` (and `-bl`) | boardlint green with the Crazyflie boards; the GEPRC image byte-identical | code |
+| CF3 | Link variant at 0x08004000 (D1) | Image builds, VTOR set, boot CRC over the right range; size row in work-packages | code |
+| CF4 | IMU on I2C, syslink task (flow control, battery, RSSI, `RcInput` from setpoints and MANUAL_CONTROL), MAVLink over CRTP (D4) | Task logic host-tested; firmware builds | code |
+| CF5 | Brushed PWM output (2.1+) / DShot on TIM2 (brushless) | Duty mapping, battery compensation and safe states host-tested | code |
+| CF6 | Nano vehicle model and SITL plant (D3); on-board take-off if D2 | SITL take-off, hover and land at 0.3 m and a link-loss landing pass | code |
+| CF7 | Desk: flash by DFU at 0x08004000, USB MAVLink, IMU, baro, battery over syslink, radio or BLE link, LEDs; restore stock once | Each item seen in OxiDeck; stock firmware restored and Oxipilot flashed again | board |
+| CF8 | Desk: motor order and direction (props off), PWM frequency and hover current, axis signs, kill, link-loss stops the motors on the ground | Each check logged | board |
+| CF9 | Desk: barometer offset with props on, vehicle restrained, at 5/20/50 cm | Offset measured; decides barometer-only or ToF for CF10 | board |
+| CF10 | First hop: tethered or netted, 0.3 m, 3 s hover, Land; then 0.5 m | Landed by itself three times, telemetry kept | flight |
+| CF11 | Range sensor height (Flow deck v2, D5) and longer hovers | 20 s hover at 1 m | code, flight |
+
+Gate CF: CF10 done three times with a landing by itself and a clean
+link-loss landing on the desk (CF8).
+
 ## Phase C - First flights without GNSS
 
 Goal: the vehicle flies in Stabilize and Manual, and the logs prove the
@@ -184,6 +211,7 @@ Gate F = the plan's Phase 2 gate.
 ```
 A (bench) -> B (flight needs) -> C (first flights) -> D (position flight) = Phase 1 gate
                     \-> E (hardening), in parallel from B onward
+CF (Crazyflie first flights) in parallel; shares B1/B2 (battery) and the drivers
 D -> F (multi-vehicle) -> G (certification); G1-G3 can start any time
 ```
 

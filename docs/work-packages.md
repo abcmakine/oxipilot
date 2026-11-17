@@ -94,6 +94,8 @@ owner's bench; what can be done in SITL comes first.
 | E19 (ADR-0020) | INDI effectiveness per airframe: vehicle model from `VEH_PROP_IN`, rotor-acceleration yaw term (`INDI_YAW_G2`); simulation with rotor reaction, output delay, a 5-inch and a props-off bench plant | **Open: host side done, simulation only** (2026-11-17; see E19 notes) | `MultirotorParams::for_prop` / `quad_x_5inch` / `rotor_momentum_nms`, `AttitudeController::set_yaw_g2`, `params::vehicle`; 68 parameters; `sim_vehicles` rotor reaction, `SimConfig::controller_prop_in`, `sim/runner/src/tests_airframe.rs` |
 | E20 (ADR-0021) | Gyro filter chain, stage 1: the main low-pass cutoff is the parameter `GYRO_LPF_HZ` (default 60 Hz, was a fixed 30 Hz), same filter on INDI's torque branch | **Open: host side done, simulation only** (2026-11-18; see E20 notes) | `AttitudeGains::filter_hz` from `params::GYRO_LPF_HZ` in `Autopilot::new`; 69 parameters; `SimConfig::gyro_lpf_hz`, sweep in `airframe_table` |
 
+| CF0 (ADR-0022) | Crazyflie as the first-flight vehicle: feasibility study for the brushed 2.1+ (primary) and the 2.1 Brushless; BMI088, BMP388 drivers and the `oxi-crtp` syslink/CRTP crate | **Open: study written** (2026-11-18; see CF0 notes); drivers and crate next on the same branch | ADR-0022 (pin maps from Bitcraze schematics, bootloader and DFU, link over Crazyradio and BLE, gap table with additive/restructuring per change, no-stick take-off, staged plan CF0..CF11, decisions D1..D8); roadmap track CF |
+
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
 | Package | Flash | Static RAM | Note |
@@ -1457,6 +1459,34 @@ Configuration"); the code was not read.
   GEPRC with motors running yet (next battery session: `logget`, then
   `logdec --gyro-spectrum`); fixed-wing default (20..25 Hz) waits for
   the fixed-wing vehicle.
+
+## CF0 notes — Crazyflie first flights (ADR-0022)
+
+- **Why:** the owner can borrow a Crazyflie (about 30 g) for the first
+  flights; probably the brushed 2.1+, not confirmed. Goal changed during
+  the study: a ground-station take-off, short hover and landing, no pilot
+  on the sticks. Constraints: stock firmware must stay restorable, no
+  large rework, core changes only as owner decisions.
+- **Confirmed from Bitcraze schematics and datasheets:** the 2.1+ uses
+  the 2.1 control board (schematic Rev.B); 8 MHz HSE; motors PA1, PB11,
+  PA15, PB9 through N-MOSFETs with 10 kΩ gate pull-downs; BMI088
+  (accel 0x18, gyro 0x69) and BMP388 (0x77) on I2C3 PA8/PC9; syslink on
+  USART6 PC6/PC7 at 1 Mbaud with flow control on PA4; application at
+  0x08004000 after Bitcraze's 16 KB bootloader; ROM DFU forced by the
+  nRF's write-protected button logic. Brushless: M4 on PB10 (all TIM2),
+  BMP390 on the schematic.
+- **Unconfirmed:** the brushless model's clock source (crystal or the
+  nRF's 8 MHz output), DShot push-pull against the ESC's pull-up to the
+  battery, link rates over BLE, the VL53L1x licence path.
+- **Measured on the host:** `for_prop(1.85..2.17)` gives 5420..4519
+  rad/s² of thrust·arm/Ixx, about 13 times what the sources give for the
+  brushed Crazyflie: `VEH_PROP_IN` cannot describe it (D3).
+- **Computed, not measured:** the IMU read on I2C at 400 kHz takes about
+  0.42 ms per sample (D8).
+- **Not done here by brief:** firmware task structure, PWM output,
+  syslink wiring in `main.rs`, board files (the schema cannot express the
+  motors, the syslink port or the offset yet; draft in ADR-0022
+  appendix A).
 
 ## B3 notes — log download and decoding
 
