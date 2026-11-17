@@ -5,8 +5,11 @@
 # gives the same result.
 name: ci
 
+# Minutes are limited (free plan): a branch with an open pull request is
+# built once (by `pull_request`), not twice, and `push` builds only main.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -14,7 +17,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -32,6 +35,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          # Only main writes the cache; pull requests read it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
             crates/firmware
