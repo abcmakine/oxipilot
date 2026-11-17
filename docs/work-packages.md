@@ -93,6 +93,7 @@ owner's bench; what can be done in SITL comes first.
 | E18 | Yaw as a rate in Stabilize and AltHold: `STAB_YAW_HOLD` (default 0, Betaflight angle mode; 1 holds the heading as before) | **Open: host side written, not yet on the board** (2026-11-17; see E18 notes) | `AttitudeController::update_yaw_rate`, `Autopilot::yaw_rate_only`; 66 parameters; firmware: plain reboot (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1) |
 | E19 (ADR-0020) | INDI effectiveness per airframe: vehicle model from `VEH_PROP_IN`, rotor-acceleration yaw term (`INDI_YAW_G2`); simulation with rotor reaction, output delay, a 5-inch and a props-off bench plant | **Open: host side done, simulation only** (2026-11-17; see E19 notes) | `MultirotorParams::for_prop` / `quad_x_5inch` / `rotor_momentum_nms`, `AttitudeController::set_yaw_g2`, `params::vehicle`; 68 parameters; `sim_vehicles` rotor reaction, `SimConfig::controller_prop_in`, `sim/runner/src/tests_airframe.rs` |
 | E20 (ADR-0021) | Gyro filter chain, stage 1: the main low-pass cutoff is the parameter `GYRO_LPF_HZ` (default 60 Hz, was a fixed 30 Hz), same filter on INDI's torque branch | **Open: host side done, simulation only** (2026-11-18; see E20 notes) | `AttitudeGains::filter_hz` from `params::GYRO_LPF_HZ` in `Autopilot::new`; 69 parameters; `SimConfig::gyro_lpf_hz`, sweep in `airframe_table` |
+| C4/C8 tools | Judging a flight from its log: `logdec --steps`, `--vibration` (with a `GYRO_LPF_HZ` recommendation), `--oscillation`, `--motors`, `--analyse` | **Open: host side done, proven on SITL logs and synthetic signals; no real flight log yet** (2026-11-18; see C4/C8 tools notes) | `tools/logdec/src/analysis/` (steps, vibration, oscillation, motors), `logdec::thin::thin_to_normal` (a replay log as `LOG_MODE` 1 would have it), CSVs `steps.csv`, `step_traces.csv`, `spectrum.csv`, `oscillation.csv`, `motors.csv`; example `sitl_flight`; log format unchanged, two changes proposed |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -1457,6 +1458,77 @@ Configuration"); the code was not read.
   GEPRC with motors running yet (next battery session: `logget`, then
   `logdec --gyro-spectrum`); fixed-wing default (20..25 Hz) waits for
   the fixed-wing vehicle.
+
+## C4/C8 tools notes — reading a flight log
+
+- **Why now:** the first flights (C1, C2) come before the tuning (C4) and
+  the filter check (C8); the tool that reads their logs has to be there
+  and trusted before them, not written after.
+- **Plan check:** roadmap C4 ("step responses read from the log") and C8
+  ("spectra from a log; filter settings justified"), ADR-0021 stage 2
+  (the notch needs flight spectra), ADR-0013 (normal mode). No deviation:
+  everything is inside `tools/logdec` (GPL, as B3 decided) and the book;
+  no core crate, firmware or log format change. The log format is being
+  changed by another package (a battery sample, a schema bump) at the
+  same time; the analyses read only IMU, RC, outputs, parameters and the
+  header, and count frames of an unknown kind without stopping (tested).
+- **What it does:** `--steps` rebuilds the setpoint from the sticks, the
+  mode and the parameters (Stabilize/AltHold: roll and pitch angle, yaw
+  rate; Manual: rates with expo), finds stick steps and reports per step
+  the time to 63 %, the 10..90 % rise, the overshoot, the settling time
+  (5 % band) and the steady error, and a median per axis. `--vibration`:
+  Welch gyro and accel spectra, RMS in 1..30 / 30..80 / 80..125 Hz (and
+  125..250 / 250..500 at 1 kHz), three lines per axis, and the
+  `GYRO_LPF_HZ` rule (an octave below the strongest line from 30 Hz and
+  0.5 deg/s; never raised with a line; a line that is a flagged
+  oscillation keeps the filter, it is the loop). `--oscillation`: 1 s
+  windows a quarter apart, a local peak from 5 Hz of at least 2 deg/s
+  holding half the power from 1 Hz, for at least 1.5 s. `--motors`: mean,
+  spread, time at idle (0.08) and full (or the bench cap 0.3), the
+  roll/pitch/yaw share of the motor differences from the frame geometry,
+  the steady split, the allocator's saturation flags.
+- **What the normal mode (`LOG_MODE` 1) cannot give, found while doing
+  it:** (1) the time of a stick step: RC is logged at most every 100
+  steps, so the times from the command (63 %, settling) are 100 ms wide
+  ranges; rise, overshoot and steady error are exact. (2) The rate
+  setpoint in angle mode is not in the log in either mode, so the rate
+  loop cannot be judged alone on roll and pitch in Stabilize (fly Manual
+  for that). (3) Above 125 Hz nothing is seen, and it folds. **Proposals
+  (not made, the log format belongs to its own package):** log an RC
+  frame as soon as one of the four mapped stick channels moved by more
+  than 10 us from the last logged frame, at most every 20 steps, keeping
+  the 100-step floor, and mark it in the header so `logdec` takes the
+  frame as the command time; and add the rate setpoint to `OUTPUTS`.
+  Measured on the host with `thin::thin_to_normal_with` (the firmware's
+  rules plus the proposed one): on the SITL steps flight every step's
+  frame lands on the command (today's rule logged all 12 late, by 40 ms)
+  at no extra size (466.2 KB either way over 26.9 s armed); a stick that
+  never stops (a 0.5 Hz sweep, 50 Hz receiver) goes from 200 to 600 RC
+  frames in 20 s, +1.23 KB/s.
+- **Results on simulated flights** (the plants of `tests_airframe`;
+  `sitl_flight` example): the 5-inch with `VEH_PROP_IN` 5 in AltHold,
+  0.4 stick steps: yaw 82 ms to 63 %, 159 ms 10..90 %, 0.7 % overshoot;
+  roll and pitch 141 ms, 218..221 ms, 0.3..0.4 % (replay log); the
+  normal-mode copy gives 66..142 ms and 101..201 ms with the same rise
+  and overshoot. The props-off bench with the firmware of 2026-11-17:
+  yaw cycle at 55.7 Hz, 11 deg/s peak, 5.6 s (true frequency within
+  0.5 Hz, amplitude within 15 % in the test), motor differences 100 %
+  yaw, yaw saturation flag 87 % of the samples; the filter advice keeps
+  30 Hz and names the loop. The matched bench and a calm hover: nothing
+  flagged, `GYRO_LPF_HZ` kept at 60 Hz, 0.15..0.16 deg/s rms above
+  30 Hz.
+- **Tests:** `tools/logdec/src/tests/analyses.rs` (20: spectrum math,
+  filter rule, oscillation on synthetic and simulated signals, step
+  metrics on first-order steps and on 12 simulated stick steps against
+  the true motion, motors, the normal-mode copy's rates, an unknown
+  record kind, windows); flights in `tools/logdec/src/tests/flights.rs`.
+- **Not done / not verified:** no real flight log exists; nothing here
+  has seen real vibration (the simulated gyro has white noise only), a
+  hand-made stick step (a ramp, not a jump) or a real limit cycle. The
+  thresholds (2 deg/s, 0.5 deg/s, 1.5 s, half the power) are first
+  choices to be revisited on the first logs. The idle command 0.08 is
+  mirrored from the core (`IDLE_CMD`, private there). The normal-mode
+  copy mirrors the firmware's rules; if they change it must follow.
 
 ## B3 notes — log download and decoding
 

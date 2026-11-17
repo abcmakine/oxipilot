@@ -92,12 +92,12 @@ controller.
 | C1 | Restrained test with propellers | Held or tied down: throttle up, each stick moves the frame the right way, no oscillation (status slot 17 0 Hz; the yaw term is unverified with propellers until here) | flight |
 | C2 | First hover in Stabilize | 30 s hover at low height, landing detected, auto-disarm | flight |
 | C3 | Thrust gain check | The learned gain settles; hover throttle in the log matches the estimate | flight |
-| C4 | INDI tuning from logs | Step responses in roll, pitch, yaw read from the log; gains adjusted by parameter only (`INDI_YAW_G2`, `VEH_PROP_IN`); the 5-inch model's inertia and rotor numbers compared with what the log shows | flight, code |
+| C4 | INDI tuning from logs | Step responses in roll, pitch, yaw read from the log; gains adjusted by parameter only (`INDI_YAW_G2`, `VEH_PROP_IN`); the 5-inch model's inertia and rotor numbers compared with what the log shows. **Tooling ready** (2026-11-18): `logdec --steps` (63 %, 10..90 %, overshoot, settling, steady error per step and axis), proven on SITL logs only; in `LOG_MODE` 1 the times from the command are 100 ms ranges (see the log page) | flight, code |
 | C4b | Adaptive INDI (ADR-0020 stage c) | G1 per axis and G2 on yaw estimated in flight (least squares on filtered, second-differenced signals, as Smeur 2016), only in flight, bounded around the `VEH_PROP_IN` model, stored at disarm with the thrust gain (B5); then `VEH_PROP_IN` is only the first guess. Needs flight logs (C4) and the filter package | code, flight |
 | C5 | Manual (rate) flight | Rates and expo feel right; a flip is not required | flight |
 | C6 | AltHold on the barometer | Holds height within about a metre in calm air; ground effect handled at landing | flight |
 | C7 | Failsafe in the air | RC off in a hover: the chain runs to a landing and disarm | flight |
-| C8 | Vibration and filter check | Gyro and accel spectra from a log; filter settings justified | flight, code |
+| C8 | Vibration and filter check | Gyro and accel spectra from a log; filter settings justified. **Tooling ready** (2026-11-18): `logdec --vibration` (bands, lines, a `GYRO_LPF_HZ` line with its reasoning) and `--oscillation`, proven on SITL logs and synthetic signals only; `LOG_MODE` 1 sees up to 125 Hz | flight, code |
 | C9 | Start the flight-hour count | Each flight's duration and log name recorded | owner |
 
 Gate C: repeated stable hovers and a clean failsafe landing, all with logs.

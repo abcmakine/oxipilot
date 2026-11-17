@@ -7,8 +7,13 @@
 //! downloaded over MAVLink (`logget`), and raw dumps of the log region.
 //! Bytes between frames are classified: erased flash (`0xFF`, the end of a
 //! storage unit), unit heads (`OXLU`, in a raw dump) or corrupt data.
+//!
+//! [`analysis`] judges a flight from the decoded log: step responses,
+//! vibration, oscillation, motor outputs.
 
+pub mod analysis;
 pub mod spectrum;
+pub mod thin;
 
 use std::fmt::Write as _;
 use std::io::{self, Write};
@@ -89,6 +94,8 @@ pub struct Decoded {
     pub outputs: Vec<Outputs>,
     /// Events, commands, parameter changes, notes.
     pub events: Vec<EventRow>,
+    /// Parameter changes in log order: time, name, new value.
+    pub param_changes: Vec<(Timestamp, String, ParamValue)>,
     /// First step time.
     pub first_step: Option<Timestamp>,
     /// Last step time.
@@ -257,6 +264,8 @@ fn add_step(d: &mut Decoded, s: &LoggedStep, held: &mut bool, overloaded: &mut b
         });
     }
     for p in &s.params {
+        d.param_changes
+            .push((p.t, p.id.as_str().unwrap_or("?").to_owned(), p.value));
         d.events.push(EventRow {
             t: p.t,
             kind: "param",

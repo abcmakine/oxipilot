@@ -28,7 +28,7 @@
 | `sim-runner` | `sim/runner` | GPL-3.0-or-later | SITL runner, MAVLink link, scenarios |
 | `boardlint`, `fwstamp` | `tools/*` | Apache-2.0 | Board lint and image, firmware stamp |
 | `logget` | `tools/logget` | Apache-2.0 | Lists and downloads the board's flight logs over MAVLink |
-| `logdec` | `tools/logdec` | GPL-3.0-or-later | Log decoder: CSV per record kind, summary, gyro spectrum (links the GPL log crate) |
+| `logdec` | `tools/logdec` | GPL-3.0-or-later | Log decoder: CSV per record kind, summary, gyro spectrum; flight analyses: step responses, vibration and `GYRO_LPF_HZ` advice, oscillation, motor outputs (links the GPL log crate) |
 | `sizecheck` | `tools/sizecheck` | Apache-2.0 | Size tool: **placeholder, not implemented yet** (the size gate is in `tools/ci/kapilar.sh`) |
 | `replay`, `paramgen`, `msp-bench` | `tools/*` | GPL-3.0-or-later | Log replay, parameter reference, Betaflight bench |
 

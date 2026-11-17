@@ -160,7 +160,9 @@ dependencies = [
  "oxi-hal",
  "oxi-log",
  "oxi-mavlink",
+ "sim-physics",
  "sim-runner",
+ "sim-vehicles",
 ]
 
 [[package]]
