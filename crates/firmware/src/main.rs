@@ -183,6 +183,8 @@ const BARO_NO_DRIVER: u8 = 7;
 static BOOT: AtomicU8 = AtomicU8::new(BOOT_OK);
 static IMU_ERRORS: AtomicU8 = AtomicU8::new(0);
 static WANT_DFU: AtomicBool = AtomicBool::new(false);
+/// A plain reboot was accepted (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1).
+static WANT_REBOOT: AtomicBool = AtomicBool::new(false);
 /// Bench test: the control loop stops (spins) so the watchdog must reset.
 static HANG_TEST: AtomicBool = AtomicBool::new(false);
 static RESET: AtomicU8 = AtomicU8::new(0);
@@ -1053,12 +1055,16 @@ async fn mavlink_link(
                     }
                 }
             }
-            if WANT_DFU.load(Ordering::Relaxed) {
+            let dfu = WANT_DFU.load(Ordering::Relaxed);
+            if dfu || WANT_REBOOT.load(Ordering::Relaxed) {
+                // The ACK went out with the command; give it time to leave.
                 embassy_time::Timer::after_millis(50).await;
                 // Re-checked right before the reboot: armed since the
-                // command arrived (RC switch) cancels it.
-                if is_armed() {
+                // command arrived (RC switch) or an ESC link session
+                // started cancels it.
+                if is_armed() || escid::busy() {
                     WANT_DFU.store(false, Ordering::Relaxed);
+                    WANT_REBOOT.store(false, Ordering::Relaxed);
                     send_ack(
                         cmd::PREFLIGHT_REBOOT_SHUTDOWN,
                         result::DENIED,
@@ -1066,8 +1072,10 @@ async fn mavlink_link(
                         &mut seq,
                     )
                     .await;
-                } else {
+                } else if dfu {
                     platform_embassy::dfu::reboot_to_bootloader();
+                } else {
+                    cortex_m::peripheral::SCB::sys_reset();
                 }
             }
         }
@@ -1235,9 +1243,12 @@ async fn handle_command(
     let dfu = reboot && c.param1 == 3.0;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     let replug = reboot && c.param1 == REPLUG_TEST_PARAM1;
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    let restart = reboot && c.param1 == 1.0;
     let esc_busy = escid::busy();
     let r = if esc_busy
         && (dfu
+            || restart
             || hang
             || replug
             || save
@@ -1248,7 +1259,7 @@ async fn handle_command(
         // ADR-0018: an ESC link session holds the motor pins; nothing that
         // drives them, stalls the CPU or resets the board meanwhile.
         result::DENIED
-    } else if (dfu || hang || replug) && armed {
+    } else if (dfu || restart || hang || replug) && armed {
         // They stop the control loop or drop the ground link: never in
         // flight.
         result::DENIED
@@ -1256,6 +1267,10 @@ async fn handle_command(
         result::ACCEPTED
     } else if dfu {
         WANT_DFU.store(true, Ordering::Relaxed);
+        result::ACCEPTED
+    } else if restart {
+        // Plain reboot (system reset), after the ACK, as the DFU reboot.
+        WANT_REBOOT.store(true, Ordering::Relaxed);
         result::ACCEPTED
     } else if hang {
         result::ACCEPTED
