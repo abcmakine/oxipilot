@@ -2293,7 +2293,9 @@ fn desk_turn_step(a: &mut Autopilot, k: u64, r: RcInput, yaw_rps: f32) -> Output
 
 /// On the bench desk (Stabilize, `STAB_YAW_HOLD` = `hold`, throttle raised):
 /// 300 ms of full right yaw stick on an airframe that cannot turn, then
-/// 1 s centred. The yaw torque demand during the pulse and at the end.
+/// 1.5 s centred (the rotor-acceleration term spreads the last increments
+/// over up to 0.25 s). The yaw torque demand during the pulse and at the
+/// end.
 fn desk_yaw_pulse(hold: i32) -> (f32, f32) {
     let mut a = on_the_desk(true);
     set_yaw_hold(&mut a, hold);
@@ -2305,7 +2307,7 @@ fn desk_yaw_pulse(hold: i32) -> (f32, f32) {
     }
     r.channels[3] = 1500;
     let mut end = 0.0;
-    for k in 1802..2802 {
+    for k in 1802..3302 {
         end = desk_step(&mut a, k, r).demanded_wrench.torque_nm.z;
     }
     (during, end)
@@ -2360,6 +2362,18 @@ fn by_default_a_hand_turned_airframe_gets_no_sustained_yaw_torque() {
 fn switching_yaw_hold_on_after_a_hand_turn_holds_the_new_heading_without_a_jump() {
     let mut a = on_the_desk(true);
     set_yaw_hold(&mut a, 0);
+    // Without the rotor-acceleration term: on a desk with no rotors its
+    // smoothing still remembers the hand turn for a few tenths of a second
+    // and would add to the jump this test looks for.
+    assert!(
+        a.params
+            .set(
+                &ParamId::from_name("INDI_YAW_G2"),
+                ParamValue::F32(0.0),
+                false
+            )
+            .is_ok()
+    );
     let r = rc8(1300, 2000, 1000);
     for k in 1502..2002 {
         let _ = desk_turn_step(&mut a, k, r, 1.0);
@@ -2444,4 +2458,22 @@ fn a_heading_mode_entered_from_rate_only_stabilize_starts_at_the_current_heading
     assert_eq!(a.mode(), FlightMode::PositionHold);
     let ahead = wrap_pi(a.yaw_sp - a.estimator.state(t(3_304_000)).att.to_euler().z);
     assert!(ahead.abs() < 0.01, "{ahead}");
+}
+
+#[test]
+fn the_rotor_term_ratio_follows_the_vehicle_is_capped_and_scale_zero_turns_it_off() {
+    let five = MultirotorParams::quad_x_5inch();
+    // At hover-like speed: rotor momentum 0.0198 N m s over 1 ms against
+    // the drag share 0.009 * 2 * 10 N * 0.4: about 275, times the scale.
+    let g = yaw_g2(&five, 0.4, 1e-3, 0.5);
+    assert!((g - 0.5 * 275.0).abs() < 2.0, "{g}");
+    // At idle the ratio would be far larger; the cap spreads at most 0.25 s.
+    assert!((yaw_g2(&five, 0.0, 1e-3, 1.0) - 250.0).abs() < 1e-3);
+    assert_eq!(yaw_g2(&five, 0.4, 1e-3, 0.0), 0.0);
+    assert!((yaw_g2(&five, f32::NAN, 1e-3, 1.0) - 250.0).abs() < 1e-3);
+    assert_eq!(yaw_g2(&five, 0.4, 0.0, 1.0), 0.0);
+    // No yaw from drag (props off in the model): no term, not infinity.
+    let mut odd = five;
+    odd.yaw_moment_per_thrust_m = 0.0;
+    assert_eq!(yaw_g2(&odd, 0.4, 1e-3, 1.0), 0.0);
 }

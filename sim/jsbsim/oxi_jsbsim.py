@@ -47,6 +47,10 @@ YAW_MOMENT_PER_THRUST_M = 0.016
 YAW_SIGN = (1.0, 1.0, -1.0, -1.0)
 YAW_COUPLE_D_M = 0.2
 DRAG_NS_PER_M = 0.1
+# Rotor reaction (sim_vehicles QuadParams::quad_x_2kg): J_r * Omega_max of a
+# 10-inch propeller and motor bell, N m s. Speeding a rotor up pushes the
+# frame the other way, the same sign as its drag torque (ADR-0020).
+ROTOR_MOMENTUM_NMS = 5.5e-5 * 1000.0
 
 N_TO_LBF = 0.224809
 FT = 0.3048
@@ -185,14 +189,16 @@ def main():
         armed = reply[5] != 0
         motors = reply[8:12] if armed else (0.0, 0.0, 0.0, 0.0)
 
-        # Motor model: first-order speed, thrust ∝ speed².
+        # Motor model: first-order speed, thrust ∝ speed², rotor reaction.
         yaw_nm = 0.0
         for i in range(4):
             c = min(max(motors[i], 0.0), 1.0)
-            speed[i] += (c - speed[i]) * alpha
+            d_speed = (c - speed[i]) * alpha
+            speed[i] += d_speed
             thrust = MAX_THRUST_N * speed[i] ** 2
             fdm["external_reactions/rotor%d/magnitude" % i] = thrust * N_TO_LBF
             yaw_nm += YAW_SIGN[i] * YAW_MOMENT_PER_THRUST_M * thrust
+            yaw_nm += YAW_SIGN[i] * ROTOR_MOMENTUM_NMS * d_speed / dt
         couple = -yaw_nm / (2.0 * YAW_COUPLE_D_M)
         fdm["external_reactions/yaw_right/magnitude"] = couple * N_TO_LBF
         fdm["external_reactions/yaw_left/magnitude"] = couple * N_TO_LBF

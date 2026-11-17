@@ -71,6 +71,8 @@ pub struct AttitudeController {
     gyro_f: LowPass2V3,
     torque_f: LowPass2V3,
     prev_gyro_f: Vec3,
+    yaw_g2: f32,
+    yaw_inc_nm: f32,
 }
 
 impl AttitudeController {
@@ -88,7 +90,22 @@ impl AttitudeController {
             gyro_f: LowPass2V3::new(gains.filter_hz, loop_rate_hz),
             torque_f: LowPass2V3::new(gains.filter_hz, loop_rate_hz),
             prev_gyro_f: Vec3::ZERO,
+            yaw_g2: 0.0,
+            yaw_inc_nm: 0.0,
         }
+    }
+
+    /// The rotor-acceleration share of the yaw effectiveness, `G2 / G1`
+    /// (ADR-0020 stage b): how much more yaw a command step makes in its
+    /// first step through the rotors' spin-up reaction than through their
+    /// drag torque. The yaw increment becomes
+    /// `(J_z Δα + g2 · previous increment) / (1 + g2)`: the same increment
+    /// as without it once steady, but a step is spread over about
+    /// `(1 + g2)` steps instead of being thrown at rotors whose reaction
+    /// alone would overshoot it. 0 (the default) is plain INDI; a negative
+    /// or non-finite value counts as 0.
+    pub fn set_yaw_g2(&mut self, g2: f32) {
+        self.yaw_g2 = if g2.is_finite() { g2.max(0.0) } else { 0.0 };
     }
 
     /// Settles the filters to the given instantaneous values (at arming and
@@ -97,6 +114,7 @@ impl AttitudeController {
         self.gyro_f.reset(gyro_rps);
         self.torque_f.reset(torque_est_nm);
         self.prev_gyro_f = gyro_rps;
+        self.yaw_inc_nm = 0.0;
     }
 
     /// Angular-rate target from the attitude error (body frame).
@@ -184,12 +202,10 @@ impl AttitudeController {
         let e = w_sp - w_f;
         let alpha_des = Vec3::new(k.x * e.x, k.y * e.y, k.z * e.z);
         let d = alpha_des - alpha_f;
-        let tau = tau_f
-            + Vec3::new(
-                inertia_kgm2.x * d.x,
-                inertia_kgm2.y * d.y,
-                inertia_kgm2.z * d.z,
-            );
+        let g2 = self.yaw_g2;
+        let yaw_inc = (inertia_kgm2.z * d.z + g2 * self.yaw_inc_nm) / (1.0 + g2);
+        self.yaw_inc_nm = if yaw_inc.is_finite() { yaw_inc } else { 0.0 };
+        let tau = tau_f + Vec3::new(inertia_kgm2.x * d.x, inertia_kgm2.y * d.y, yaw_inc);
         if tau.is_finite() { tau } else { Vec3::ZERO }
     }
 }
@@ -461,6 +477,35 @@ mod tests {
             Vec3::new(0.02, 0.02, 0.04),
         );
         assert!((tau - tau0).max_abs() < 1e-5, "{tau:?}");
+    }
+
+    #[test]
+    fn the_rotor_term_spreads_a_yaw_step_but_ends_at_the_same_increment() {
+        let inertia = Vec3::new(0.0016, 0.0018, 0.003);
+        let w_sp = Vec3::new(0.0, 0.0, 1.0);
+        let mut plain = controller();
+        let mut g2 = controller();
+        g2.set_yaw_g2(99.0);
+        let a = plain.update_rate(Vec3::ZERO, w_sp, Vec3::ZERO, inertia);
+        let b = g2.update_rate(Vec3::ZERO, w_sp, Vec3::ZERO, inertia);
+        // First step: a hundredth of the plain increment; roll and pitch untouched.
+        assert!((b.z - a.z / 100.0).abs() < 1e-6, "{a:?} {b:?}");
+        assert_eq!((a.x, a.y), (b.x, b.y));
+        // Held demand: it converges on the plain increment.
+        let mut last = b;
+        for _ in 0..2000 {
+            last = g2.update_rate(Vec3::ZERO, w_sp, Vec3::ZERO, inertia);
+        }
+        assert!((last.z - a.z).abs() < 1e-3 * a.z, "{last:?} vs {a:?}");
+        // A reset forgets the spread increment.
+        g2.reset(Vec3::ZERO, Vec3::ZERO);
+        let c = g2.update_rate(Vec3::ZERO, w_sp, Vec3::ZERO, inertia);
+        assert!((c.z - b.z).abs() < 1e-6);
+        // Nonsense is plain INDI.
+        g2.set_yaw_g2(f32::NAN);
+        g2.reset(Vec3::ZERO, Vec3::ZERO);
+        let d = g2.update_rate(Vec3::ZERO, w_sp, Vec3::ZERO, inertia);
+        assert!((d.z - a.z).abs() < 1e-6);
     }
 
     #[test]

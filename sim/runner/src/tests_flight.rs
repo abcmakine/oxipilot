@@ -1000,7 +1000,9 @@ fn land_is_refused_on_a_disarmed_vehicle() {
 }
 
 /// A simulated vehicle of another mass, size and motor thrust; the core
-/// keeps its reference model. Inertia follows mass and arm squared.
+/// keeps its reference model. Inertia follows mass and arm squared, the
+/// rotor's angular momentum the size to the power 1.3 (the 5-inch and
+/// 10-inch anchors of `core_vehicle::MultirotorParams::rotor_momentum_nms`).
 fn other_vehicle(mass_kg: f32, arm_m: f32, max_thrust_n: f32) -> QuadParams {
     let r = QuadParams::quad_x_2kg();
     let k = (mass_kg / r.mass_kg) * (arm_m / r.arm_m) * (arm_m / r.arm_m);
@@ -1010,32 +1012,55 @@ fn other_vehicle(mass_kg: f32, arm_m: f32, max_thrust_n: f32) -> QuadParams {
         max_thrust_n,
         inertia_kgm2: V3::new(0.02 * k, 0.02 * k, 0.04 * k),
         yaw_moment_per_thrust_m: r.yaw_moment_per_thrust_m * arm_m / r.arm_m,
+        rotor_inertia_kgm2: r.rotor_inertia_kgm2 * (arm_m / r.arm_m).powf(1.3),
         ..r
     }
 }
 
-/// The core keeps its 2 kg reference model; nobody told it the mass, the
-/// size or the motor thrust of the vehicle. It learns the thrust gain in
-/// flight (as PX4 and ArduPilot learn a hover throttle), so a height mode
-/// works on all of these. Before the gain was learned and before a
-/// touchdown had to survive a thrust ramp, AltHold cut the motors in the
-/// air at thrust-to-weight 3.6 and ran away to 90 m at 6.5.
+/// The core is told only the propeller size (`VEH_PROP_IN`, ADR-0020; the
+/// 2 kg ones keep the reference model); nobody told it the mass or the
+/// motor thrust of the vehicle. It learns the thrust gain in flight (as PX4
+/// and ArduPilot learn a hover throttle), so a height mode works on all of
+/// these. Before the gain was learned and before a touchdown had to survive
+/// a thrust ramp, AltHold cut the motors in the air at thrust-to-weight 3.6
+/// and ran away to 90 m at 6.5. Before the plant had rotor reaction the
+/// reference model flew the small ones too; with it, it cycles in yaw.
 #[test]
 fn vehicles_the_model_does_not_describe_fly_and_land_in_althold() {
-    for (name, mass, arm, thrust) in [
-        ("reference", 2.0f32, 0.25f32, 12.0f32),
-        ("weak, thrust-to-weight 1.6", 2.0, 0.25, 8.0),
-        ("strong, thrust-to-weight 4.9", 2.0, 0.25, 24.0),
-        ("5 inch, 0.6 kg, thrust-to-weight 6.1", 0.6, 0.11, 9.0),
-        ("3 inch, 0.25 kg, thrust-to-weight 6.5", 0.25, 0.065, 4.0),
-        ("heavy, 4 kg, thrust-to-weight 2.0", 4.0, 0.35, 20.0),
+    for (name, mass, arm, thrust, prop) in [
+        ("reference", 2.0f32, 0.25f32, 12.0f32, None),
+        ("weak, thrust-to-weight 1.6", 2.0, 0.25, 8.0, None),
+        ("strong, thrust-to-weight 4.9", 2.0, 0.25, 24.0, None),
+        (
+            "5 inch, 0.6 kg, thrust-to-weight 6.1",
+            0.6,
+            0.11,
+            9.0,
+            Some(5.0),
+        ),
+        (
+            "3 inch, 0.25 kg, thrust-to-weight 6.5",
+            0.25,
+            0.065,
+            4.0,
+            Some(3.0),
+        ),
+        (
+            "heavy, 4 kg, thrust-to-weight 2.0",
+            4.0,
+            0.35,
+            20.0,
+            Some(14.0),
+        ),
     ] {
         let mut s = Sim::new(SimConfig {
             duration_s: 0.0,
             seed: 14,
             quad: other_vehicle(mass, arm, thrust),
+            controller_prop_in: prop,
             ..SimConfig::default()
         });
+        let model = s.autopilot().config().vehicle;
         s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
         run_for(&mut s, 5.0, |_| {});
         s.send_command(Command::Arm);
@@ -1062,7 +1087,8 @@ fn vehicles_the_model_does_not_describe_fly_and_land_in_althold() {
         });
         assert!(dev < 0.15, "{name}: height wanders {dev:.3} m");
         // What was learned is the vehicle's thrust-to-weight over the model's.
-        let truth = (4.0 * thrust / mass) / (4.0 * 12.0 / 2.0);
+        let core_vehicle::Vehicle::Multirotor(m) = model;
+        let truth = (thrust / mass) / (m.max_thrust_n / m.mass_kg);
         let gain = s.autopilot().thrust_gain();
         assert!(
             (gain / truth - 1.0).abs() < 0.1,
@@ -1161,7 +1187,8 @@ fn pilot_throttle(b: &BodyState, base_us: f32, target_m: f32) -> u16 {
 }
 
 /// A small, strong quad (thrust-to-weight 6.5) hovers at about 15 % stick;
-/// the core's reference model reads that as far below hover. Before the
+/// the core's model (the 3-inch class from `VEH_PROP_IN`, a guess) does not
+/// know where hover is before it learns the thrust gain. Before the
 /// thrust gain was learned, a level hover in Stabilize was "wants down and
 /// still" and latched `landed` in the air within 300 ms, and a gentle
 /// take-off never left `landed` at all: no torque, no gain learning, and
@@ -1173,6 +1200,7 @@ fn stabilize_hover_at_a_low_stick_keeps_torque_and_a_real_landing_is_seen() {
         duration_s: 0.0,
         seed: 31,
         quad: other_vehicle(0.25, 0.065, 4.0),
+        controller_prop_in: Some(3.0),
         ..SimConfig::default()
     });
     s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));

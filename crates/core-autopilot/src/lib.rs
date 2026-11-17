@@ -874,6 +874,12 @@ impl Autopilot {
             .motors
             .update(&p, self.last_actuators.active_motors(), dt);
         let torque_est = p.torque_from_thrusts(&thrust_now);
+        self.att_ctrl.set_yaw_g2(yaw_g2(
+            &p,
+            self.motors.mean_speed(p.motors()),
+            dt,
+            self.params.f32(params::INDI_YAW_G2),
+        ));
 
         let hover = mass * GRAVITY_MPS2;
         self.learn_thrust_gain(&thrust_now, st.accel_bias_mps2.z, hover, dt);
@@ -2155,6 +2161,34 @@ impl Autopilot {
         events.push(t, Event::ModeChanged { from, to });
     }
 }
+
+/// The rotor-acceleration share of the yaw effectiveness, `G2 / G1`
+/// (ADR-0020 stage b), times `scale` (`INDI_YAW_G2`), at the mean motor
+/// speed `speed` (normalised): in one
+/// step of `dt_s` a speed change `Δs` of a rotor yaws the frame with
+/// `J_r Ω_max Δs / dt` through its spin-up reaction and with
+/// `k · 2 T_max s Δs` through its drag torque; the ratio of the two. The
+/// speed is floored at the idle command, so it stays finite on the ground,
+/// and the ratio is capped so that a yaw increment is spread over at most
+/// [`YAW_G2_MAX_S`]: at low speed the drag share is small and the ratio
+/// would otherwise keep an old increment alive for a second.
+fn yaw_g2(p: &MultirotorParams, speed: f32, dt_s: f32, scale: f32) -> f32 {
+    let drag = p.yaw_moment_per_thrust_m * 2.0 * p.max_thrust_n * speed.max(IDLE_CMD);
+    let g2 = scale * p.rotor_momentum_nms() / (dt_s * drag);
+    if g2.is_finite() && dt_s > 0.0 && drag > 0.0 {
+        g2.min(YAW_G2_MAX_S / dt_s)
+    } else {
+        0.0
+    }
+}
+
+/// Longest time a yaw increment is spread over by the rotor-acceleration
+/// term, s (see [`yaw_g2`]). The simulated 5-inch quad at hover needs at
+/// least about 55 ms (a fifth of its modelled share) and gets 137 ms with
+/// the default scale; the cap only bounds the memory at low motor speed
+/// (on the ground the drag share is small and the ratio would keep an old
+/// increment alive for about a second).
+const YAW_G2_MAX_S: f32 = 0.25;
 
 /// The bench profile's motor limit: the command between idle and full is
 /// squeezed into idle .. `BENCH_MOTOR_MAX`, not cut there. Cutting made

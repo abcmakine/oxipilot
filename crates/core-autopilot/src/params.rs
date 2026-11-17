@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 66;
+pub const COUNT: usize = 68;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -106,6 +106,12 @@ pub const ALLOC_AIRMODE: usize = 64;
 /// Stabilize/AltHold: 0 yaw is rate only (Betaflight angle mode), 1 the
 /// heading is held while the yaw stick is centred.
 pub const STAB_YAW_HOLD: usize = 65;
+/// Propeller diameter, inches: the platform builds the vehicle model the
+/// INDI effectiveness comes from at boot (ADR-0020 stage a).
+pub const VEH_PROP_IN: usize = 66;
+/// Scale of the modelled rotor-acceleration yaw term (ADR-0020 stage b):
+/// 1 the model, 0 off.
+pub const INDI_YAW_G2: usize = 67;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -726,6 +732,24 @@ pub static DEFS: [ParamDef; COUNT] = [
         unit: "",
         doc: "Stabilize/AltHold heading: 0 yaw is rate only, the yaw stick commands a yaw rate and a centred stick only damps the yaw rate (Betaflight angle mode, default); 1 the heading is held while the yaw stick is centred. PositionHold, Mission, Return and Land always hold the heading",
     },
+    f(
+        "VEH_PROP_IN",
+        5.0,
+        2.0,
+        30.0,
+        true,
+        "in",
+        "Propeller diameter from the next boot: the vehicle model (inertia, arm, motors) the attitude loop uses is scaled from it between a 5-inch quad and the 2 kg 10-inch reference (ADR-0020). Too small is the safe error (slower response), too large oscillates. Temporary: to be replaced by in-flight estimation",
+    ),
+    f(
+        "INDI_YAW_G2",
+        0.5,
+        0.0,
+        4.0,
+        false,
+        "",
+        "Scale of the rotor-acceleration yaw term: speeding a rotor up yaws the frame before its drag torque does, so a yaw increment is spread over steps (ADR-0020, Paparazzi's G2). 0.5 default (half the modelled share: stable on the simulated 5-inch from 0.2 up, and less overshoot on a vehicle with less rotor inertia than the model), 1 the model, 0 plain INDI",
+    ),
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -746,6 +770,13 @@ pub fn for_replay_log(p: &Params) -> Params {
 #[must_use]
 pub fn frame(p: &Params) -> Frame {
     Frame::from_code(p.i32(FRAME_TYPE)).unwrap_or(Frame::QuadX)
+}
+
+/// The vehicle model the platform builds at boot: the `FRAME_TYPE` frame
+/// with the `VEH_PROP_IN` propeller size (ADR-0020).
+#[must_use]
+pub fn vehicle(p: &Params) -> core_vehicle::MultirotorParams {
+    core_vehicle::MultirotorParams::for_prop(frame(p), p.f32(VEH_PROP_IN))
 }
 
 /// `OUTn_FUNC = -1` for output `k` (0-based) on `frame`. Quad X: the
@@ -915,7 +946,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 32] = [
+        let groups: [(usize, &[&str]); 34] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -995,6 +1026,8 @@ mod tests {
             ),
             (ALLOC_AIRMODE, &["ALLOC_AIRMODE"]),
             (STAB_YAW_HOLD, &["STAB_YAW_HOLD"]),
+            (VEH_PROP_IN, &["VEH_PROP_IN"]),
+            (INDI_YAW_G2, &["INDI_YAW_G2"]),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [
@@ -1107,6 +1140,33 @@ mod tests {
         assert!(rc_channels_valid(&p), "an unused switch does not count");
         set(&mut p, "RC_MAP_YAW", 3);
         assert!(!rc_channels_valid(&p), "yaw and throttle share channel 3");
+    }
+
+    #[test]
+    fn the_propeller_size_picks_the_vehicle_model() {
+        let mut p = Params::new(&DEFS);
+        // Default: the 5-inch class (the GEPRC), on the frame chosen.
+        assert_eq!(vehicle(&p), core_vehicle::MultirotorParams::quad_x_5inch());
+        let set = |p: &mut Params, name: &str, v: ParamValue| {
+            p.set(&core_types::ParamId::from_name(name), v, false)
+                .unwrap();
+        };
+        set(&mut p, "VEH_PROP_IN", ParamValue::F32(10.0));
+        set(&mut p, "FRAME_TYPE", ParamValue::I32(2));
+        assert_eq!(
+            vehicle(&p),
+            core_vehicle::MultirotorParams::reference_on(Frame::HexX)
+        );
+        // Out of range is refused, the value stays.
+        assert!(
+            p.set(
+                &core_types::ParamId::from_name("VEH_PROP_IN"),
+                ParamValue::F32(50.0),
+                false
+            )
+            .is_err()
+        );
+        assert!((vehicle(&p).arm_m - 0.25).abs() < 1e-6);
     }
 
     #[test]

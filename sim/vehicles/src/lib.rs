@@ -88,6 +88,9 @@ pub mod frames {
 /// Most motors a frame has.
 pub const MAX_MOTORS: usize = 8;
 
+/// Longest command delay the model holds, steps ([`QuadParams::motor_delay_s`]).
+pub const MAX_DELAY_STEPS: usize = 16;
+
 /// Quad parameters.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct QuadParams {
@@ -111,6 +114,19 @@ pub struct QuadParams {
     /// propeller or an efficiency difference between motors;
     /// the core does not know about it.
     pub thrust_scale: [f32; MAX_MOTORS],
+    /// Moment of inertia of one rotor (motor bell and propeller) about its
+    /// axis, kg·m². Speeding a rotor up pushes the frame the other way
+    /// (`J_r dΩ/dt`, the same sign as the rotor's drag torque); on a small
+    /// quad this, not the drag torque, dominates fast yaw (Smeur et al.
+    /// 2016, their `G2` term). 0: no reaction torque.
+    pub rotor_inertia_kgm2: f32,
+    /// Rotor speed at full command, rad/s (the normalised speed times this
+    /// is the rotor speed).
+    pub rotor_max_speed_rps: f32,
+    /// Transport delay from the command to the motor (output frame, ESC
+    /// processing), s; rounded to whole steps, at most
+    /// [`MAX_DELAY_STEPS`] - 1.
+    pub motor_delay_s: f32,
 }
 
 impl QuadParams {
@@ -127,7 +143,76 @@ impl QuadParams {
             yaw_moment_per_thrust_m: 0.016,
             drag_ns_per_m: 0.1,
             thrust_scale: [1.0; MAX_MOTORS],
+            // A 10-inch propeller (12..15 g) and its motor bell, at about
+            // 1000 rad/s full speed: assumed, not measured. Every real
+            // rotor has it; the core models it (ADR-0020 stage b).
+            rotor_inertia_kgm2: 5.5e-5,
+            rotor_max_speed_rps: 1000.0,
+            motor_delay_s: 0.0,
         }
+    }
+
+    /// The reference plus 2 ms of output delay (output frame, ESC), as a
+    /// board has.
+    #[must_use]
+    pub const fn quad_x_2kg_realistic() -> Self {
+        let mut p = Self::quad_x_2kg();
+        p.motor_delay_s = 0.002;
+        p
+    }
+
+    /// A 5-inch freestyle class quad X (as the GEPRC on the bench): 0.65 kg
+    /// with a 4S battery, 225 mm motor to motor (arm 0.1125 m), 2306-class
+    /// motors with 5-inch propellers. **Assumed from typical parts, not
+    /// measured on the vehicle:**
+    ///
+    /// - Inertia (0.0016, 0.0018, 0.0030) kg·m²: four 33 g motor-propeller
+    ///   pairs at the arm (yaw 1.7e-3, roll/pitch 0.8e-3), a 180 g battery
+    ///   above the centre, frame and electronics; the range usually quoted
+    ///   for 5-inch frames is 1.5..2.5e-3 (roll/pitch) and 2.5..4e-3 (yaw).
+    /// - Thrust 10 N per motor at full command (about 1 kgf, thrust to
+    ///   weight 6.3); hover near 40 % command.
+    /// - Yaw moment per thrust 0.009 m: `C_Q / C_T · D` with a power to
+    ///   thrust coefficient ratio of about 0.45 for a 5x4.3 propeller,
+    ///   `0.45 / 2π · 0.127 m`.
+    /// - Motor time constant 20 ms with the propeller; 2 ms output delay
+    ///   (DShot frame, ESC processing).
+    /// - Rotor inertia 6e-6 kg·m² (bell about 1.5e-6, propeller about
+    ///   4.5e-6) at 3300 rad/s (about 31 500 rpm) full speed.
+    #[must_use]
+    pub const fn quad_5inch() -> Self {
+        Self {
+            frame: 0,
+            mass_kg: 0.65,
+            inertia_kgm2: V3::new(0.0016, 0.0018, 0.0030),
+            arm_m: 0.1125,
+            max_thrust_n: 10.0,
+            motor_tau_s: 0.02,
+            yaw_moment_per_thrust_m: 0.009,
+            drag_ns_per_m: 0.035,
+            thrust_scale: [1.0; MAX_MOTORS],
+            rotor_inertia_kgm2: 6.0e-6,
+            rotor_max_speed_rps: 3300.0,
+            motor_delay_s: 0.002,
+        }
+    }
+
+    /// The 5-inch quad on the bench with the propellers off: no thrust,
+    /// no drag torque; the only yaw torque on the frame is the bare rotors'
+    /// spin-up reaction (bell about 1.5e-6 kg·m², about 4300 rad/s unloaded
+    /// at 4S and 2450 kV), and an unloaded motor follows its command
+    /// faster (10 ms assumed). Run it with
+    /// `Environment::ground_yaw_friction_nms` so the frame can turn on the
+    /// table.
+    #[must_use]
+    pub const fn quad_5inch_props_off() -> Self {
+        let mut p = Self::quad_5inch();
+        p.max_thrust_n = 0.0;
+        p.yaw_moment_per_thrust_m = 0.0;
+        p.rotor_inertia_kgm2 = 1.5e-6;
+        p.rotor_max_speed_rps = 4300.0;
+        p.motor_tau_s = 0.01;
+        p
     }
 }
 
@@ -137,6 +222,8 @@ pub struct QuadX {
     /// Parameters.
     pub params: QuadParams,
     motor_speed: [f32; MAX_MOTORS],
+    delay_line: [[f32; MAX_MOTORS]; MAX_DELAY_STEPS],
+    delay_head: usize,
 }
 
 impl QuadX {
@@ -146,6 +233,8 @@ impl QuadX {
         Self {
             params,
             motor_speed: [0.0; MAX_MOTORS],
+            delay_line: [[0.0; MAX_MOTORS]; MAX_DELAY_STEPS],
+            delay_head: 0,
         }
     }
 
@@ -177,24 +266,61 @@ impl QuadX {
         for (s, &v) in self.motor_speed.iter_mut().zip(speeds) {
             *s = if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
         }
+        // The commands on their way to the motors are the same speeds.
+        let now = self.motor_speed;
+        self.delay_line = [now; MAX_DELAY_STEPS];
+    }
+
+    /// `cmd` into the delay line; returns the command that reaches the
+    /// motors now.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a small positive step count"
+    )]
+    fn delayed(&mut self, cmd: &[f32], dt: f32) -> [f32; MAX_MOTORS] {
+        let mut c = [0.0; MAX_MOTORS];
+        for (o, &v) in c.iter_mut().zip(cmd) {
+            *o = v;
+        }
+        let d = self.params.motor_delay_s;
+        let steps = if d > 0.0 && dt > 0.0 {
+            ((d / dt + 0.5) as usize).min(MAX_DELAY_STEPS - 1)
+        } else {
+            0
+        };
+        self.delay_line[self.delay_head] = c;
+        let out = self.delay_line[(self.delay_head + MAX_DELAY_STEPS - steps) % MAX_DELAY_STEPS];
+        self.delay_head = (self.delay_head + 1) % MAX_DELAY_STEPS;
+        out
     }
 
     /// Applies the commands and returns the force/torque acting on the body.
     ///
     /// `cmd[i]` is a normalised motor command in `[0, 1]`; out-of-range values are clipped,
     /// `NaN` counts as zero. The motor speed approaches the command with a first-order lag;
-    /// thrust is proportional to the square of the speed.
+    /// thrust is proportional to the square of the speed. The commands reach
+    /// the motors `motor_delay_s` late; a rotor that speeds up or slows down
+    /// adds its reaction torque about body z (`rotor_inertia_kgm2`).
     pub fn update(&mut self, cmd: &[f32], s: &BodyState, env: &Environment, dt: f32) -> Wrench {
+        let cmd = self.delayed(cmd, dt);
         let p = &self.params;
         let alpha = 1.0 - libm::expf(-dt / p.motor_tau_s);
         let g = frames::geometry(p.frame);
+        let spin_up = if dt > 0.0 {
+            p.rotor_inertia_kgm2 * p.rotor_max_speed_rps / dt
+        } else {
+            0.0
+        };
 
         let mut force = V3::ZERO;
         let mut torque = V3::ZERO;
         for (i, &(fx, fy, yaw)) in g.iter().enumerate() {
-            let ci = cmd.get(i).copied().unwrap_or(0.0);
+            let ci = cmd[i];
             let c = if ci.is_nan() { 0.0 } else { ci.clamp(0.0, 1.0) };
-            self.motor_speed[i] += (c - self.motor_speed[i]) * alpha;
+            let d_speed = (c - self.motor_speed[i]) * alpha;
+            self.motor_speed[i] += d_speed;
+            torque.z += yaw * spin_up * d_speed;
             let thrust =
                 p.thrust_scale[i] * p.max_thrust_n * self.motor_speed[i] * self.motor_speed[i];
             let pos = V3::new(fx * p.arm_m, fy * p.arm_m, 0.0);
@@ -300,6 +426,54 @@ mod tests {
         run_for(&mut q, &mut s, &env, c, 100);
         assert!(s.omega_body_rps.z > 0.0, "yaw rate {:?}", s.omega_body_rps);
         assert!(s.omega_body_rps.x.abs() < 1e-3 && s.omega_body_rps.y.abs() < 1e-3);
+    }
+
+    #[test]
+    fn spinning_up_the_ccw_rotors_without_propellers_yaws_right_only_while_they_speed_up() {
+        let env = Environment::default();
+        let mut q = QuadX::new(QuadParams::quad_5inch_props_off());
+        q.set_motor_speeds(&[0.2; 4]);
+        let s = BodyState::at_altitude(0.0);
+        // Motors 1 and 2 spin counter-clockwise (yaw sign +1). The step
+        // reaches the motors after the 2 ms output delay.
+        let mut w = Wrench::default();
+        for _ in 0..3 {
+            w = q.update(&[0.4, 0.4, 0.2, 0.2], &s, &env, DT);
+        }
+        // J_r * Omega_max * d(speed)/dt per rotor, two rotors.
+        let a = 1.0 - libm::expf(-DT / 0.01);
+        let expect = 2.0 * 1.5e-6 * 4300.0 * 0.2 * a / DT;
+        assert!(
+            (w.torque_body_nm.z - expect).abs() < 0.01 * expect,
+            "{:?} vs {expect}",
+            w.torque_body_nm
+        );
+        assert_eq!(w.force_body_n.z, 0.0, "no propellers, no thrust");
+        // Once the speeds settle, no torque is left.
+        for _ in 0..200 {
+            w = q.update(&[0.4, 0.4, 0.2, 0.2], &s, &env, DT);
+        }
+        assert!(w.torque_body_nm.z.abs() < 1e-6, "{:?}", w.torque_body_nm);
+    }
+
+    #[test]
+    fn a_command_reaches_the_motors_after_the_output_delay() {
+        let env = Environment::default();
+        let mut q = QuadX::new(QuadParams::quad_5inch());
+        let s = BodyState::at_altitude(10.0);
+        let _ = q.update(&[1.0; 4], &s, &env, DT);
+        assert_eq!(q.motor_speeds()[0], 0.0, "1 ms after the command");
+        let _ = q.update(&[1.0; 4], &s, &env, DT);
+        assert_eq!(q.motor_speeds()[0], 0.0, "2 ms");
+        let _ = q.update(&[1.0; 4], &s, &env, DT);
+        assert!(q.motor_speeds()[0] > 0.0, "3 ms: the first command arrived");
+    }
+
+    #[test]
+    fn the_five_inch_quad_hovers_near_forty_percent() {
+        let q = QuadX::new(QuadParams::quad_5inch());
+        let h = q.hover_command(&Environment::default());
+        assert!((0.35..0.45).contains(&h), "{h}");
     }
 
     #[test]

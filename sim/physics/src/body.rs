@@ -79,6 +79,11 @@ pub struct Environment {
     pub air_density: f32,
     /// NED z coordinate of the ground surface.
     pub ground_z_m: f32,
+    /// Yaw on the ground. `None` (default): a body on the ground does not
+    /// turn at all. `Some(c)`: it turns about body z under the yaw torque
+    /// against a viscous friction `c`, N·m·s (a frame standing on a table
+    /// on the bench, props off: the rotors' spin-up reaction turns it).
+    pub ground_yaw_friction_nms: Option<f32>,
 }
 
 impl Default for Environment {
@@ -88,6 +93,7 @@ impl Default for Environment {
             wind_ned_mps: V3::ZERO,
             air_density: 1.225,
             ground_z_m: 0.0,
+            ground_yaw_friction_nms: None,
         }
     }
 }
@@ -138,12 +144,20 @@ pub fn step(s: &mut BodyState, p: &BodyParams, env: &Environment, w: &Wrench, dt
     let net = w.torque_body_nm - s.omega_body_rps.cross(iw);
     let mut omega_dot = V3::new(net.x / i.x, net.y / i.y, net.z / i.z);
 
-    // A body pushed down while on the ground stays in place.
+    // A body pushed down while on the ground stays in place (it may turn
+    // in yaw only, against the table's friction, see `Environment`).
+    let ground_yaw = |s: &BodyState, tau_z: f32| match env.ground_yaw_friction_nms {
+        Some(c) if i.z > 0.0 => (tau_z - c * s.omega_body_rps.z) / i.z,
+        _ => 0.0,
+    };
     if s.on_ground && accel.z >= 0.0 {
+        let wz = env
+            .ground_yaw_friction_nms
+            .map_or(0.0, |_| s.omega_body_rps.z);
         accel = V3::ZERO;
-        omega_dot = V3::ZERO;
+        omega_dot = V3::new(0.0, 0.0, ground_yaw(s, w.torque_body_nm.z));
         s.vel_ned_mps = V3::ZERO;
-        s.omega_body_rps = V3::ZERO;
+        s.omega_body_rps = V3::new(0.0, 0.0, wz);
     }
 
     s.vel_ned_mps += accel * dt;
@@ -163,7 +177,13 @@ pub fn step(s: &mut BodyState, p: &BodyParams, env: &Environment, w: &Wrench, dt
             s.contact_impulse_ned_mps = s.vel_ned_mps;
         }
         s.vel_ned_mps = V3::ZERO;
-        s.omega_body_rps = V3::ZERO;
+        let wz = if s.on_ground {
+            env.ground_yaw_friction_nms
+                .map_or(0.0, |_| s.omega_body_rps.z)
+        } else {
+            0.0
+        };
+        s.omega_body_rps = V3::new(0.0, 0.0, wz);
         s.accel_ned_mps2 = V3::ZERO;
         s.on_ground = true;
         // The impact is spread over the acceleration the IMU sees, as a limited deceleration.
@@ -288,6 +308,36 @@ mod tests {
         assert!(!s.on_ground);
         // Net acceleration 0.5 g upward, 0.5 s: ½·4.9·0.25 ≈ 0.61 m.
         assert!((s.altitude_m() - 0.613).abs() < 0.01, "{}", s.altitude_m());
+    }
+
+    #[test]
+    fn on_a_table_with_friction_a_yaw_torque_turns_the_body_and_nothing_else() {
+        let env = Environment {
+            ground_yaw_friction_nms: Some(0.1),
+            ..Environment::default()
+        };
+        let mut s = BodyState::at_altitude(0.0);
+        let w = Wrench {
+            torque_body_nm: V3::new(0.05, 0.05, 0.01),
+            ..Wrench::default()
+        };
+        for _ in 0..3000 {
+            step(&mut s, &boxy(), &env, &w, DT);
+        }
+        // Steady state tau / c = 0.1 rad/s; no roll, pitch or height.
+        assert!(
+            (s.omega_body_rps.z - 0.1).abs() < 1e-3,
+            "{:?}",
+            s.omega_body_rps
+        );
+        assert!(s.omega_body_rps.x == 0.0 && s.omega_body_rps.y == 0.0);
+        assert_eq!(s.altitude_m(), 0.0);
+        // The default ground does not turn.
+        let mut s = BodyState::at_altitude(0.0);
+        for _ in 0..100 {
+            step(&mut s, &boxy(), &Environment::default(), &w, DT);
+        }
+        assert_eq!(s.omega_body_rps, V3::ZERO);
     }
 
     #[test]

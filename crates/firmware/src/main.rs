@@ -759,12 +759,12 @@ async fn main(_thread: Spawner) {
     let config = Config {
         reset_cause: reset,
         params: table,
-        // The reference vehicle on the frame the user chose (ADR-0016): the
-        // user is not asked for mass, arm or motor thrust; the core learns
-        // the thrust gain in flight (`Autopilot::thrust_gain`).
-        vehicle: core_vehicle::Vehicle::Multirotor(core_vehicle::MultirotorParams::reference_on(
-            core_autopilot::params::frame(&table),
-        )),
+        // The vehicle model of the frame the user chose (ADR-0016), scaled
+        // from the propeller size `VEH_PROP_IN` (ADR-0020; default 5 inches,
+        // the GEPRC): the INDI effectiveness has to match the airframe. The
+        // core still learns the thrust gain in flight
+        // (`Autopilot::thrust_gain`).
+        vehicle: core_vehicle::Vehicle::Multirotor(core_autopilot::params::vehicle(&table)),
         board_outputs: MOTOR_COUNT.load(Ordering::Relaxed),
         platform_fault: platform_fault(),
         compliance: if bench {

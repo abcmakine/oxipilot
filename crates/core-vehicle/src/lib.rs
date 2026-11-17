@@ -275,10 +275,102 @@ impl MultirotorParams {
         p
     }
 
+    /// The 5-inch class quad X (0.65 kg, 225 mm motor to motor, 2306-class
+    /// motors), the smaller anchor of [`Self::for_prop`]. Typical parts,
+    /// **not measured** on a vehicle: inertia (0.0016, 0.0018, 0.0030)
+    /// kg·m² (four 33 g motor-propeller pairs at the arm, a 180 g battery
+    /// above the centre, frame and electronics), 10 N per motor at full
+    /// command, yaw moment per thrust 0.009 m (`C_Q / C_T · D` of a 5-inch
+    /// propeller), motor time constant 20 ms. The simulator's
+    /// `sim_vehicles::QuadParams::quad_5inch` is the same vehicle.
+    #[must_use]
+    pub const fn quad_x_5inch() -> Self {
+        Self {
+            frame: Frame::QuadX,
+            mass_kg: 0.65,
+            inertia_kgm2: Vec3::new(0.0016, 0.0018, 0.0030),
+            arm_m: 0.1125,
+            max_thrust_n: 10.0,
+            yaw_moment_per_thrust_m: 0.009,
+            motor_tau_s: 0.02,
+            drag_ns_per_m: 0.035,
+        }
+    }
+
+    /// The propeller diameter of [`Self::quad_x_2kg`] for [`Self::for_prop`]:
+    /// its 0.25 m arm is a 10-inch frame.
+    pub const REFERENCE_PROP_IN: f32 = 10.0;
+
+    /// The vehicle model of a multirotor with `prop_in` inch propellers on
+    /// `frame` (ADR-0020 stage a): every quantity follows a power law of
+    /// the propeller size through two anchors, [`Self::quad_x_5inch`] at 5
+    /// inches and the reference at 10, so 5 and 10 give the anchors and
+    /// sizes between them a geometric interpolation (outside, an
+    /// extrapolation; `prop_in` is clamped to 2..30, a non-finite value is
+    /// the 5-inch class). The thrust gain learned in flight corrects the
+    /// motors on top of it. A model smaller than the vehicle is the safe
+    /// error for INDI (slower, stable), one larger oscillates.
+    #[must_use]
+    pub fn for_prop(frame: Frame, prop_in: f32) -> Self {
+        let d = if prop_in.is_finite() {
+            prop_in.clamp(2.0, 30.0)
+        } else {
+            5.0
+        };
+        let (a, b) = (Self::quad_x_5inch(), Self::quad_x_2kg());
+        // x = 0 at 5 inches, 1 at 10.
+        let x = libm::log2f(d / 5.0);
+        let law = |small: f32, big: f32| {
+            if x == 0.0 {
+                small
+            } else if x == 1.0 {
+                big
+            } else {
+                small * libm::powf(big / small, x)
+            }
+        };
+        Self {
+            frame,
+            mass_kg: law(a.mass_kg, b.mass_kg),
+            inertia_kgm2: Vec3::new(
+                law(a.inertia_kgm2.x, b.inertia_kgm2.x),
+                law(a.inertia_kgm2.y, b.inertia_kgm2.y),
+                law(a.inertia_kgm2.z, b.inertia_kgm2.z),
+            ),
+            arm_m: law(a.arm_m, b.arm_m),
+            max_thrust_n: law(a.max_thrust_n, b.max_thrust_n),
+            yaw_moment_per_thrust_m: law(a.yaw_moment_per_thrust_m, b.yaw_moment_per_thrust_m),
+            motor_tau_s: law(a.motor_tau_s, b.motor_tau_s),
+            drag_ns_per_m: law(a.drag_ns_per_m, b.drag_ns_per_m),
+        }
+    }
+
     /// Number of motors.
     #[must_use]
     pub const fn motors(&self) -> usize {
         self.frame.motors()
+    }
+
+    /// Angular momentum of one rotor (motor bell and propeller) at full
+    /// command, `J_r · Ω_max`, N·m·s: what a rotor's spin-up pushes the
+    /// frame with (ADR-0020 stage b). Not a field (the vehicle is in the
+    /// log header, whose layout stays): the class is read back from the arm
+    /// length ([`Self::for_prop`] sets it) and the same power law gives
+    /// the momentum through the two anchors, 5-inch 6e-6 kg·m² at 3300
+    /// rad/s and 10-inch 5.5e-5 kg·m² at 1000 rad/s (typical parts, not
+    /// measured; about `D^1.5`). A nonsense arm gives the 5-inch value.
+    #[must_use]
+    pub fn rotor_momentum_nms(&self) -> f32 {
+        const SMALL: f32 = 6.0e-6 * 3300.0;
+        const BIG: f32 = 5.5e-5 * 1000.0;
+        let (a, b) = (Self::quad_x_5inch().arm_m, Self::quad_x_2kg().arm_m);
+        if !(self.arm_m.is_finite() && self.arm_m > 0.0) {
+            return SMALL;
+        }
+        // x = 0 at the 5-inch arm, 1 at the reference's.
+        let x = libm::logf(self.arm_m / a) / libm::logf(b / a);
+        let h = SMALL * libm::powf(BIG / SMALL, x.clamp(-2.0, 2.0));
+        if h.is_finite() { h } else { SMALL }
     }
 
     /// Normalized command (`[0, 1]`) → motor thrust, N.
@@ -362,6 +454,15 @@ impl MotorModel {
         Self {
             speed: [0.0; MAX_FRAME_MOTORS],
         }
+    }
+
+    /// Mean estimated speed of the first `n` motors, normalised (0..1).
+    #[must_use]
+    pub fn mean_speed(&self, n: usize) -> f32 {
+        let n = n.clamp(1, MAX_FRAME_MOTORS);
+        #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
+        let k = n as f32;
+        self.speed[..n].iter().sum::<f32>() / k
     }
 
     /// Resets motor speeds to zero (disarm).
@@ -522,6 +623,39 @@ mod tests {
                 assert!(((x * x + y * y) - 1.0).abs() < 1e-5, "{f:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_propeller_size_gives_the_anchors_and_grows_in_between() {
+        let f = Frame::HexX;
+        let five = MultirotorParams::for_prop(f, 5.0);
+        assert_eq!(
+            five,
+            MultirotorParams {
+                frame: f,
+                ..MultirotorParams::quad_x_5inch()
+            }
+        );
+        let ten = MultirotorParams::for_prop(f, MultirotorParams::REFERENCE_PROP_IN);
+        assert_eq!(ten, MultirotorParams::reference_on(f));
+        let seven = MultirotorParams::for_prop(f, 7.0);
+        for (s, m, b) in [
+            (five.mass_kg, seven.mass_kg, ten.mass_kg),
+            (
+                five.inertia_kgm2.z,
+                seven.inertia_kgm2.z,
+                ten.inertia_kgm2.z,
+            ),
+            (five.arm_m, seven.arm_m, ten.arm_m),
+        ] {
+            assert!(s < m && m < b, "{s} {m} {b}");
+        }
+        // Out of range and nonsense are bounded, never NaN.
+        assert_eq!(MultirotorParams::for_prop(f, f32::NAN), five);
+        let tiny = MultirotorParams::for_prop(f, -3.0);
+        assert!(tiny.inertia_kgm2.x > 0.0 && tiny.inertia_kgm2.x < five.inertia_kgm2.x);
+        let huge = MultirotorParams::for_prop(f, 1e9);
+        assert!(huge.mass_kg.is_finite() && huge.mass_kg > ten.mass_kg);
     }
 
     #[test]
