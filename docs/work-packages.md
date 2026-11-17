@@ -135,6 +135,7 @@ owner's bench; what can be done in SITL comes first.
 | DShot duty (2026-11-17) | 154248 B + 16156 B | 30208 B bss | edge table with Betaflight's 7/20 / 14/20 duty, flash accelerator on |
 | E14 ESC identification (2026-11-17) | 162224 B + 16924 B | 31968 B bss | flash total 199180 B, RAM 53668 B; `oxi-esc` client and decoding, one-wire TIM7 link, session task (pool 456 B), notice store (1 KB) |
 | E17 allocation (2026-11-17) | flash total 207952 B | RAM 54132 B | effectiveness-matrix mixer (ADR-0019); before it on the same branch: 200108 B / 53700 B, so +7844 B flash, +432 B RAM (B and M, 384 B, in the autopilot) |
+| E17 bench rules (2026-11-17) | flash total 207984 B | RAM 54132 B | bench profile: no gain learning, landed keeps the torque in the stick modes; +32 B flash |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1157,9 +1158,31 @@ Configuration"); the code was not read.
     sides saturate at 0.08 / 1.00 within 0.2 s.
   - So the limits come from the landed rule and from the bench profile's
     interaction with the motor model and gain learning, not from the mixer
-    or the square root. No behaviour was changed for it in this package;
-    candidate fixes (feed the model the unscaled commands, no gain learning
-    under the bench profile, a bench rule for landed) are for the owner.
+    or the square root.
+  - **Fixed (owner's approval, 2026-11-17), bench profile only:** the
+    thrust gain is not learned, and landed no longer zeroes the torque in
+    the stick modes (Manual, Stabilize, AltHold, PositionHold). Left
+    side minus right side after a full right roll stick, first step and
+    after 3 s (command units, DShot steps at 1999 a unit):
+    1050 us 0 -> 0.139 / 0.147 (278 / 294); 1300 us 0 -> 0.102 / 0.115
+    (205 / 230); 1400 us 0.086 / 0.018 before, 0.085 / 0.093 now
+    (170 / 187); the gain stays 1. Tests:
+    `on_the_bench_a_roll_stick_moves_the_motors_at_low_throttle`,
+    `on_the_bench_the_roll_difference_does_not_shrink_and_the_gain_stays`,
+    `off_the_bench_a_landed_vehicle_keeps_equal_motors_and_the_gain_learns`.
+  - **Left as is:** the motor model keeps getting the bench-scaled
+    commands. They are what the ESCs get, and they keep INDI's on-desk
+    demand proportional (about 2 N·m for a full stick); the allocated
+    commands would let INDI wind up to the 30 % cap within 0.2 s, as it
+    does with the profile off. Also unchanged: landing detection, the
+    idle disarm (stick at the bottom), the climb and velocity resets on
+    the ground, the 30 % cap and the 60 s limit; Return, Mission and Land
+    still cut the torque when landed. Not run on the board.
+  - **Flight unchanged:** an 8 s SITL log (`--alt 10 --duration 8`)
+    written by the core before the change replays on the new core with 0
+    mismatches in 8000 steps, and the same run with the new core writes a
+    byte-identical log; all flight tests and scenarios pass with no
+    threshold moved.
 - **Not yet run on the board.** Size: see the size history (E17 row).
 - **Not done (by the brief):** motor failure (mask and rebuild), fixed
   wing, PX4's 15 % yaw margin.

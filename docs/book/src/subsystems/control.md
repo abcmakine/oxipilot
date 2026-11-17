@@ -47,7 +47,8 @@ constant, bounded to 0.3 .. 5, and scales the model's motor thrust at the
 top of `control()`, so the height loop, INDI and the allocation all work
 in real newtons. It is not learned on the ground or during a suspected
 touchdown (the ground carries the vehicle then and the accelerometer
-reads 1 g for any thrust), nor from an impact (above 3 g). It starts at 1
+reads 1 g for any thrust), nor from an impact (above 3 g), nor under the
+bench profile (props off). It starts at 1
 on every boot and is exposed as `Autopilot::thrust_gain()`. PX4 and
 ArduPilot learn a hover throttle for the same reason.
 

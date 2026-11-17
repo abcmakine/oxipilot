@@ -58,4 +58,11 @@ Remote ID in flight:
   pitch and yaw showed nothing; measured on the GEPRC F405, 2026-11-16).
   In SITL the vehicle cannot take off with it. The core disarms after
   `BENCH_ARM_LIMIT` (60 s).
+- Two control rules change, because the propellers are off (2026-11-17,
+  E17 notes): the thrust gain is not learned (the accelerometer's 1 g says
+  nothing about the motors; the squeezed commands made the gain climb
+  towards 5 and the roll difference shrink), and **landed does not cut the
+  torque** in the stick modes, so roll, pitch and yaw move the motors at
+  any throttle on the desk. Landing detection, the idle disarm and the
+  other limits are unchanged. Off the bench both rules are as before.
 - The firmware sends a WARNING STATUSTEXT every other second while on.

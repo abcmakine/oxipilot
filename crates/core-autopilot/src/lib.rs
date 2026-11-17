@@ -948,20 +948,27 @@ impl Autopilot {
                     params::seconds(&self.params, params::DISARM_IDLE_T),
                     &mut out.events,
                 );
+                // Bench profile (props off): the sticks still move the
+                // motors on the ground, so their response can be checked
+                // at any throttle. Nothing flies, so nothing can tip over.
+                let bench = self.config.compliance.bench_profile;
+                let mut collective = collective;
                 if self.landed {
                     // On the ground: no moment (INDI accumulates on the ground), yaw target is the current
                     // heading. In AltHold, if there is no takeoff request, the motors idle.
-                    self.hold_idle(st.gyro_rps, torque_est, st.att);
+                    if !bench {
+                        self.hold_idle(st.gyro_rps, torque_est, st.att);
+                    }
                     self.climb_ctrl.reset();
                     self.vel_ctrl.reset();
                     self.alt_sp = st.altitude_m();
                     self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
-                    let c = if self.manual_throttle() {
-                        collective
-                    } else {
-                        0.0
-                    };
-                    (c, Vec3::ZERO, mode)
+                    if !self.manual_throttle() {
+                        collective = 0.0;
+                    }
+                }
+                if self.landed && !bench {
+                    (collective, Vec3::ZERO, mode)
                 } else if self.mode == FlightMode::Manual {
                     // Rate mode: the sticks command body rates; nothing
                     // levels the vehicle.
@@ -1308,7 +1315,11 @@ impl Autopilot {
         // pending touchdown must not freeze the gain in the air (a strong
         // vehicle at a low hover stick looked "down and still" and never
         // learned what would have shown it is flying).
-        if self.landed
+        // Nor under the bench profile: the propellers are off, so the
+        // accelerometer's 1 g says nothing about the motors (the bench
+        // scaled commands made the gain climb towards its bound).
+        if self.config.compliance.bench_profile
+            || self.landed
             || self.touchdown < 1.0
             || (self.landing_since.is_some() && !self.manual_throttle())
         {
