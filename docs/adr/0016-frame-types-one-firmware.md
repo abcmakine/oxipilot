@@ -21,7 +21,8 @@ already point that way.
    quad +, hexa X/+ and octo X/+ list their motors in Betaflight's order
    (positions and spins read from Betaflight's mixer tables; read log), so
    a board wired for Betaflight works with the default output assignment.
-2. **One allocation for every frame.** `allocate_quad_x` (name kept) uses
+2. *(Replaced by ADR-0019: effectiveness matrix, pseudo-inverse at boot,
+   sequential desaturation.)* **One allocation for every frame.** `allocate_quad_x` (name kept) uses
    the least-squares inverse of the frame's roll/pitch effectiveness and a
    decoupled yaw share; the saturation order is unchanged (roll/pitch, then
    collective, then yaw). The motor model and the torque estimate take the

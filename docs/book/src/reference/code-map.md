@@ -29,7 +29,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Return phases | lib.rs `enter_return`, `advance_return` (`RtlPhase`) |
 | Land ("land here") | lib.rs `handle_command` arm `Command::Land` / `SetMode(Land)`, `enter_land`; flown by the `SafetyOverride \| Land` branch of `control` |
 | Mission items | `crates/core-mission` `Mission::replace`, `local_target`; lib.rs `start_mission`, `begin_item`, `advance_mission` |
-| Motor commands from torque and thrust | `crates/core-allocation` `allocate_quad_x` |
+| Motor commands from torque and thrust | `crates/core-allocation` `Mixer`, `allocate_multirotor` (ADR-0019) |
 | Frame geometry | `crates/core-vehicle` `Frame::geometry`; simulator copy `sim_vehicles::frames` |
 | Which output drives which motor | `params::motor_outputs`, `params::motor_outputs_valid` (arm check), `default_out` |
 | Gyro calibration | lib.rs `GyroCal` (`GYRO_CAL_*`), `handle_command` `CalibrateGyro`, end in `step` phase 2; `Estimator::set_gyro_bias` |

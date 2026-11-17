@@ -17,9 +17,11 @@ setpoint (sticks / hold / mission) -> attitude P -> angular rate INDI -> torque 
   model knowledge and rejects disturbances.
 - **Outer loops** for AltHold and PositionHold set the attitude and the
   collective thrust.
-- **Allocation** maps torque and thrust to the motors of the frame with
-  saturation handling: roll/pitch first, then collective, then yaw;
-  saturation is reported as an event.
+- **Allocation** maps torque and thrust to the motors of the frame
+  through the inverse of an effectiveness matrix, with saturation
+  handling: roll/pitch first, then collective, then yaw; saturation is
+  reported as flags, an event and an unallocated wrench
+  ([Allocation](#allocation-adr-0019)).
 
 INDI and the allocation turn torques and thrust into motor commands with
 a vehicle model. The user is not asked for mass, arm or motor thrust
@@ -72,12 +74,56 @@ The geometry (unit-arm positions and spin) lives in
 `core_vehicle::Frame::geometry`; every frame except quad X follows
 Betaflight's motor order and spins, so `OUTn_FUNC = -1` means "output n
 drives motor n" for them (quad X keeps the Betaflight printed numbering
-mapping of ADR-0015). `allocate_quad_x` (the name is historical) inverts
-the frame's roll/pitch effectiveness by least squares and shares yaw
-equally by spin; the simulator flies the same tables
+mapping of ADR-0015). The allocation builds its effectiveness matrix
+from these tables ([Allocation](#allocation-adr-0019)); the simulator
+flies the same tables
 (`sim_vehicles::frames`, checked equal by a test) and
 `every_frame_takes_off_holds_height_and_lands` flies each frame in SITL.
 A new frame: [Add a frame type](../guides/add-frame.md).
+
+## Allocation (ADR-0019)
+
+`core_vehicle::Effectiveness` is the matrix B: six rows (torque roll,
+pitch, yaw in N·m; force x, y, z in N; body FRD) and one column per
+actuator (`MAX_ALLOC_ACTUATORS`, 8 today). For a multirotor a column is
+what one newton of that motor's thrust does:
+`(-right·arm, forward·arm, spin·k, 0, 0, -1)`, from the frame preset,
+`arm_m` and `yaw_moment_per_thrust_m`. B is geometry only; the learned
+thrust gain moves the motor limits, not B.
+
+`core_allocation::Mixer::new` inverts B once, in `Autopilot::new`:
+`M = Bᵀ (B Bᵀ)⁻¹` over the axes B can produce (Gauss-Jordan with
+pivoting, f32). Rows go in PX4's priority order (thrust z, roll, pitch,
+thrust x, thrust y, yaw); a dependent row is dropped (a multirotor has no
+x/y force rows; a frame with all propellers spinning one way would lose
+yaw). An error (NaN entry, dead motor column, a required axis missing,
+singular) refuses every arm with `MotorOutputs`; the presets always
+invert. M stays in physical units (no PX4 column normalisation).
+
+Every step `allocate_multirotor` calls `Mixer::allocate` with the motor
+limits idle thrust .. full thrust (the thrust gain included):
+
+1. roll/pitch contributions (`M · torque`): if their spread does not fit
+   in the motor range, they are scaled down together (direction kept),
+   flags `roll`/`pitch`;
+2. collective: shifted along its column to bring the motors inside,
+   PX4's two-pass gain; raised is `thrust_lower`, lowered `thrust_upper`;
+3. yaw: added last and scaled into the room left (flag `yaw`).
+
+`ALLOC_AIRMODE` picks how far step 2 may go: 0 only down (roll/pitch
+gives way at low thrust instead, no authority at zero throttle), **1 up
+or down for roll/pitch, yaw never raises thrust (default, the old
+mixer's behaviour)**, 2 the collective moves for yaw too (yaw is scaled
+to fit the spread first). Every mode keeps the limits and roll/pitch
+before yaw. PX4's 15 % yaw margin above full thrust is not used.
+
+The result carries the motor thrusts and commands
+(`cmd = sqrt(thrust / max)`), the saturation flags (the climb PI freezes
+on the thrust flags, `ActuatorSaturated` on a torque flag), the achieved
+wrench `B · thrust` and `unallocated`, the signed wrench that saturation
+left out. The old mixer, `allocate_quad_x`, survives as a test oracle:
+20 000 seeded demands per frame give the same thrusts within 6e-6 N and
+the same flags (`the_default_airmode_gives_the_old_mixers_motors`).
 
 The vehicle type lives **only** here (vehicle plug-in and allocation):
 the estimator and the rest of the core are vehicle-independent. TinyMPC

@@ -143,6 +143,7 @@ Goal: other people can use it. Runs partly in parallel with C and D.
 | E14 | ESC identification (ADR-0018) | On a ground-station command each ESC is asked over its motor wire (bootloader, read-only) and reported: firmware family, version, layout, MCU, one line per ESC; arming blocked during it and 5 s after; checked with a battery (bench procedure in the ESC link page) | code, board |
 | E15 | Stock ESC tools over USB (ADR-0018) | esc-configurator and the AM32 configurator read and write ESC settings through our USB port (MSP 4-way passthrough); interlocks reviewed for writes | code, board |
 | E16 | OxiDeck ESC card | OxiDeck shows E14's results per output (read-only); settings stay in the stock tools | code |
+| E17 | Effectiveness-matrix allocation (ADR-0019) | The mixer built from B at boot flies the bench checks of A on the board (motor order, roll/pitch/yaw response) as the old mixer did; `ALLOC_AIRMODE` 0 and 2 checked props-off. Host side written 2026-11-17 (equivalent to the old mixer in the default airmode) | code, board |
 
 ## Phase F - More than a quadcopter (plan Phase 2)
 
@@ -151,6 +152,7 @@ Goal: one firmware, the vehicle chosen by parameter, as INAV does.
 | Id | Step | Done when | Who |
 |---|---|---|---|
 | F1 | Other multirotor frames in the air | Hex and others fly, not only allocate | flight |
+| F1b | Motor failure handling | A failed motor's column is removed and the mixer rebuilt (ADR-0019 motor-enable mask); a hexa or octo keeps flying and lands in SITL (a quad is not covered) | code, flight |
 | F2 | Vehicle class by parameter | Rover, plane and VTOL selectable without reflashing; the abstraction holds for a rover first | code |
 | F3 | Rover | Ackermann and differential drive on a real vehicle | code, flight |
 | F4 | Fixed wing | Stabilized flight, then navigation | code, flight |
