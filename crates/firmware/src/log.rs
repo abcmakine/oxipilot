@@ -28,6 +28,7 @@ use core_types::{
 use oxi_board::image::BoardImage;
 use oxi_drivers::{BusHandle, Flash as _, FlashDevice, FlashStorage};
 use oxi_log::download::{Reply, Request, Server};
+use oxi_log::pace::{Pace, Pacer};
 use oxi_log::store::FlightWriter;
 use oxi_log::{BlockWriter, NoteReason, kind};
 use platform_embassy::gpio::Pin;
@@ -47,6 +48,12 @@ const NORMAL_OUTPUT_MS: u64 = 40;
 /// Normal mode: an RC frame at most this often, steps (10 Hz; PX4 logs
 /// `input_rc` at 2 Hz by default).
 const RC_EVERY: u32 = 100;
+/// Normal mode, disarmed (`Pace::Thin`): IMU every this many steps (10 Hz).
+const THIN_IMU_EVERY: u32 = 100;
+/// Normal mode, disarmed: baro and RC at most this often, steps (1 Hz).
+const THIN_SLOW_EVERY: u32 = 1000;
+/// Normal mode, disarmed: the writer logs the outputs this often, ms (1 Hz).
+const THIN_OUTPUT_MS: u64 = 1000;
 /// Normal mode: parameter changes one step can carry.
 const MAX_PARAMS: usize = 4;
 
@@ -319,6 +326,10 @@ pub struct Feed {
     deferred: Option<Outputs>,
     /// Normal mode: step of the last logged RC frame.
     rc_at: u32,
+    /// Normal mode: step of the last logged baro sample (thin pace only).
+    baro_at: u32,
+    /// Normal mode: full, thin or stopped from the arm state.
+    pacer: Pacer,
     /// Normal mode: the last logged `motor_outputs_held` (logged on change).
     held: bool,
     /// Normal mode: the last logged `system_overloaded` (logged on change).
@@ -350,6 +361,8 @@ impl Feed {
             k: 0,
             deferred: None,
             rc_at: 0,
+            baro_at: 0,
+            pacer: Pacer::new(),
             held: false,
             overloaded: false,
         }
@@ -367,7 +380,7 @@ impl Feed {
         match mode() {
             Mode::Off => return,
             Mode::Normal => {
-                self.step_normal(t, inputs);
+                self.step_normal(t, inputs, o.is_armed());
                 return;
             }
             Mode::Replay => {}
@@ -394,21 +407,40 @@ impl Feed {
     /// Normal mode: the IMU from every `IMU_EVERY`th step, the RC frame
     /// at most every `RC_EVERY`th, the other inputs whenever they come;
     /// copied into the step queue, encoded by [`encoder`].
-    fn step_normal(&mut self, t: Timestamp, inputs: &Inputs<'_>) {
+    ///
+    /// The periodic ones follow the arm state (`oxi_log::pace`): full while
+    /// armed and just after, thin while disarmed, none once the vehicle
+    /// has sat disarmed for minutes, so an idle board does not wrap the
+    /// flash over its armed flights.
+    fn step_normal(&mut self, t: Timestamp, inputs: &Inputs<'_>, armed: bool) {
         self.k = self.k.wrapping_add(1);
-        let imu = if self.k.is_multiple_of(IMU_EVERY) {
+        let pace = self.pacer.pace(t.as_micros(), armed);
+        PACE.store(pace as u8, Ordering::Relaxed);
+        // Steps between IMU samples, RC frames and baro samples; 0: none.
+        let (imu_every, rc_every, baro_every) = match pace {
+            Pace::Full => (IMU_EVERY, RC_EVERY, 1),
+            Pace::Thin => (THIN_IMU_EVERY, THIN_SLOW_EVERY, THIN_SLOW_EVERY),
+            Pace::Stopped => (0, 0, 0),
+        };
+        let imu = if imu_every != 0 && self.k.is_multiple_of(imu_every) {
             inputs.imu.first().copied()
         } else {
             None
         };
         let rc = match inputs.rc {
-            Some(r) if self.k.wrapping_sub(self.rc_at) >= RC_EVERY => {
+            Some(r) if rc_every != 0 && self.k.wrapping_sub(self.rc_at) >= rc_every => {
                 self.rc_at = self.k;
                 Some(r)
             }
             _ => None,
         };
-        let baro = inputs.baro.first().copied();
+        let baro = match inputs.baro.first() {
+            Some(b) if baro_every != 0 && self.k.wrapping_sub(self.baro_at) >= baro_every => {
+                self.baro_at = self.k;
+                Some(*b)
+            }
+            _ => None,
+        };
         let mut params = [None; MAX_PARAMS];
         for (slot, p) in params.iter_mut().zip(inputs.params) {
             *slot = Some(*p);
@@ -449,6 +481,8 @@ const RUNNING: u8 = 2;
 const FAILED: u8 = 3;
 const SHARED_BUS: u8 = 4;
 static STATE: AtomicU8 = AtomicU8::new(NONE);
+/// The control loop's latest `Pace`, for the writer's output rate.
+static PACE: AtomicU8 = AtomicU8::new(Pace::Full as u8);
 static FLIGHT: AtomicU32 = AtomicU32::new(0);
 static WRITTEN_KB: AtomicU32 = AtomicU32::new(0);
 static INPUTS_OFF: AtomicU32 = AtomicU32::new(0);
@@ -565,6 +599,7 @@ pub async fn run(image: Option<BoardImage>) -> ! {
     let mut noted_drops = 0;
     let mut f = [0u8; MAX_FRAME];
     let mut next_out = embassy_time::Instant::now();
+    let mut last_pace = Pace::Full as u8;
     let mut srv: Server<CATALOG_UNITS> = Server::new();
     let mut last_req = embassy_time::Instant::now();
     loop {
@@ -606,8 +641,19 @@ pub async fn run(image: Option<BoardImage>) -> ! {
         }
         // Normal mode: the outputs are encoded here, at 25 Hz, not in the
         // control interrupt.
-        if mode() == Mode::Normal && embassy_time::Instant::now() >= next_out {
-            next_out += embassy_time::Duration::from_millis(NORMAL_OUTPUT_MS);
+        let pace = PACE.load(Ordering::Relaxed);
+        if pace != last_pace || pace == Pace::Stopped as u8 {
+            // A change of pace (an arm) does not wait out the thin second;
+            // idle for minutes: no outputs at all.
+            last_pace = pace;
+            next_out = embassy_time::Instant::now();
+        }
+        if mode() == Mode::Normal
+            && pace != Pace::Stopped as u8
+            && embassy_time::Instant::now() >= next_out
+        {
+            let every = if pace == Pace::Thin as u8 { THIN_OUTPUT_MS } else { NORMAL_OUTPUT_MS };
+            next_out += embassy_time::Duration::from_millis(every);
             if let Some(o) = crate::OUTPUTS.latest() {
                 let mut b = [0u8; 300];
                 if let Ok(n) = oxi_log::write_outputs(&o, &mut b) {

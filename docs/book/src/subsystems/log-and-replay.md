@@ -77,6 +77,19 @@ in the control interrupt: the feed took up to ~460 us and the loop
 overran; that is why normal is the default. In normal mode the feed is
 now ~20 us (a copy), the log ~13 KB/s.
 
+**Normal mode follows the arm state** (`oxi_log::pace`, ADR-0013
+amendment), so a board idle on the desk does not wrap the flash over its
+armed flights:
+
+| Pace | When | Periodic records |
+|---|---|---|
+| full | armed, and 5 s after a disarm | the rates in the table above |
+| thin | disarmed, for 5 minutes after boot or after that tail | IMU 10 Hz; baro, RC and outputs 1 Hz |
+| stopped | disarmed for longer | none until the next arm |
+
+Parameter changes, commands and the held/overloaded flags are logged at
+any pace. Replay mode is not paced.
+
 ## Download over MAVLink
 
 The standard log protocol, so stock ground stations can fetch the logs

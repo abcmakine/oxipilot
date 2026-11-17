@@ -146,6 +146,7 @@ owner's bench; what can be done in SITL comes first.
 | E19 INDI effectiveness (2026-11-17) | flash total 212548 B | RAM 54292 B | `VEH_PROP_IN` model (`for_prop`, power laws with `powf`/`log2f`), G2 yaw term, 68 parameters; +2872 B flash, +72 B RAM against aa73efd (not flashed) |
 | B3 log download (2026-11-17) | flash total 217492 B | RAM 61340 B | MAVLink `LOG_*` download in the log writer (catalog of 256 units 4 KB, reply queue 0.8 KB in `.data`); against the base branch built the same way (209668 B / 54220 B): +7824 B flash, +7120 B RAM (not flashed) |
 | E19 + B3 merged (2026-11-17) | flash total 220260 B | RAM 61412 B | both rows above in one image; flashed on the GEPRC over USB, no battery: load 23 %, worst step 470 us, 0 overruns, log download works |
+| B3 log pacing (2026-11-17) | flash total 220612 B | RAM 61436 B | normal-mode log follows the arm state (`oxi_log::pace`); +352 B flash, +24 B RAM; flashed: load and worst step unchanged (472 us), log feed 11 us |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1475,8 +1476,14 @@ Configuration"); the code was not read.
 - **Found on the board:** the log is written while disarmed too (about
   13 KB/s in the normal mode), so the 16 MB ring wraps in about 20 minutes
   and an idle board overwrites its earlier armed flights. The bench yaw
-  test of the same day was lost this way. Open: stop or thin logging while
-  disarmed, or protect armed flights.
+  test of the same day was lost this way. Fixed the same day: the normal mode
+  now follows the arm state (`oxi_log::pace`, ADR-0013 amendment): full
+  rate armed and 5 s after, thin for 5 minutes disarmed, then no periodic
+  records. Board check (USB, no battery): the
+  disarmed log grew at about 0.65 KB/s (41862 B in 63 s) instead of
+  13 KB/s. Not measured on the board: that it stops after 5 minutes (the
+  board was unplugged first; host-tested in `crates/log/src/pace.rs`), and
+  the full rate while armed.
 - **Not done / not verified:** QGroundControl's log page; `replay` of a
   downloaded `LOG_MODE` 2 log (B4).
 

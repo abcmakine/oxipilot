@@ -113,6 +113,32 @@ next block can be flushed, so the order in the log is unchanged.
 This gives up "every flight is replayable" (ADR-0006) by default: a
 flight to be replayed is flown with `LOG_MODE` 2, as with PX4.
 
+### Amendment (2026-11-17): the normal mode follows the arm state
+
+Found on the board: a normal-mode log written at full rate from boot
+(about 13 KB/s) wraps the 16 MB flash in about 20 minutes, so a board
+left disarmed on the desk erased the armed flights before it (a bench
+test of the same day was lost). "The current flight is never
+overwritten" does not help, because the idle boot is the current flight.
+
+In `LOG_MODE` 1 the periodic records now follow the arm state
+(`oxi_log::pace`):
+
+- **Armed, and 5 s after a disarm:** the full rates above.
+- **Disarmed:** a thin trace (IMU 10 Hz, baro, RC and outputs 1 Hz) for
+  5 minutes after boot or after that tail.
+- **Disarmed for longer:** no periodic records until the next arm.
+
+Parameter changes, commands and the held/overloaded flags are logged at
+any pace. The first full-rate record follows an arm in the same control
+step. `LOG_MODE` 2 is unchanged: replay needs every input from boot, and
+whoever selects it knows what it costs.
+
+Not chosen: a RAM buffer holding the seconds before an arm at full rate
+(PX4 does not have it either; RAM is short on the F405); protecting
+armed flights from erasure (a long idle time would then stop the log
+with nothing to write to; pacing removes the cause instead).
+
 ## Alternatives
 - Ring buffer keeping only the last minutes: replay would start
   mid-flight without the core's state; breaks ADR-0006.
