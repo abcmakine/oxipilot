@@ -171,6 +171,10 @@ Then, on the desk, **props off**:
 8. **Watchdog.** `PREFLIGHT_REBOOT_SHUTDOWN` param1 99 stalls the loop on
    purpose: the board must reset and then refuse to arm until a normal
    restart.
+9. **ESC identification** (battery in, props off). Command 31011 param1 0
+   gives one line per ESC and `ESC identify done: 4/4 answered`; the
+   motors still spin on the next arm; arming during the session is
+   refused. Full procedure: [ESC link](../subsystems/esc-link.md).
 
 One-off experiments on the board (a register flipped to test a
 hypothesis) are flashed, measured and reverted; only the conclusion is

@@ -14,7 +14,7 @@ Three execution contexts, by priority (ADR-0002):
 
 | File | What it does |
 |---|---|
-| `main.rs` | Boot sequence below, the TIM6 handler (`TIM6_DAC`), the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters), heartbeat contract |
+| `main.rs` | Boot sequence below, the TIM6 handler (`TIM6_DAC`), the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters), heartbeat contract, and the USB link's recovery from a pulled cable: `write_packet` (100 ms bound, `USB_WRITE_TIMEOUT`), `abort_usb_in_transfers` and `UsbResetHook` (an embassy-usb handler that runs it at every bus reset), see [Running on a board](../getting-started/board.md#what-the-board-reports) |
 | `params.rs` | Parameter table at boot and save across a reset; read-only `SERn_ALLOW` served after the core's parameters |
 | `ports.rs` | Serial port roles at boot (ADR-0014): `SERn_FUNC` + `RC_PROTO` checked against the board, `Assignment` for the tasks |
 | `rc.rs` | CRSF task: DMA receive, parse, ping; `FRAME` topic to the core, `RC_CHANNELS` |
@@ -131,4 +131,6 @@ decision.
 `Sim::hang_core` stops the core, and the restarted core is disarmed with
 motors off and refuses to arm. The bench test on hardware is
 `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` with `param1 = 99`, which spins the
-loop on purpose.
+loop on purpose. The other bench value, `param1 = 98`, does not touch the
+loop: it takes the board off the USB bus for two seconds to test the link
+recovery. Both are DENIED while armed and during an ESC link session.

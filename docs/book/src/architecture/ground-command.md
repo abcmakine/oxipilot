@@ -69,7 +69,8 @@ Parameters take a parallel path (`PARAM_SET` -> `params::CHANGES` ->
    `arm_reject_reason`, which checks in this order and stops at the first
    failure: not disarmed (`AlreadyInState`), kill switch high
    (`KillSwitch`), fault reset (`UnexpectedReset`), platform fault
-   (`PlatformFault`), motor outputs (`MotorOutputs`), estimator
+   (`PlatformFault`), outputs held by an ESC link session (`OutputsHeld`),
+   motor outputs (`MotorOutputs`), estimator
    (`EstimatorNotReady`), tilt above 30 degrees (`NotLevel`), compliance
    (`ComplianceDenied`), RC (`RcMissing`), RC channel clash
    (`RcChannels`), throttle (`ThrottleNotLow`).
@@ -176,6 +177,24 @@ the firmware:
    throttle to that output only. Arming, the throttle stick above
    1100 us (`rc::channel_up`) and a broken USB link (`stop_test` in
    `mavlink_link`) end it. A core command handed over also stops it.
+
+### Board-only commands: when they are denied
+
+`handle_command` in `main.rs` checks these first, before any core
+command:
+
+1. While an ESC link session runs (`escid::busy`): DENIED for motor test,
+   beep (31010), Save, a second identify (31011), and
+   `PREFLIGHT_REBOOT_SHUTDOWN` with param1 3 (bootloader), 99 (watchdog
+   test) or 98 (USB replug test). The session owns the motor pins
+   ([ESC link](../subsystems/esc-link.md)).
+2. Armed: DENIED for param1 3, 99 and 98, which stop the loop or drop the
+   ground link, and for Save. Motor test and identify check armed
+   themselves.
+3. Param1 98 (`REPLUG_TEST_PARAM1`) is ACCEPTED otherwise: the board
+   leaves the USB bus for two seconds and comes back. It is a bench tool
+   for the USB recovery described in
+   [Running on a board](../getting-started/board.md#what-the-board-reports).
 
 ### Gyro calibration
 

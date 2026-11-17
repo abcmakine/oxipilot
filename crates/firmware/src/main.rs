@@ -1455,7 +1455,7 @@ async fn write_packet(
     }
 }
 
-/// USB packets given up on since boot (status slot 4 shows it).
+/// USB packets given up on since boot (status slot 7 shows it).
 static USB_ABORTS: AtomicU32 = AtomicU32::new(0);
 
 /// Cancels the IN transfers the host never took.
