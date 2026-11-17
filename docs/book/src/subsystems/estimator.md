@@ -95,6 +95,23 @@ a block-sparse product. A fusion uses the covariance as last predicted
 prediction by one step, so the two costs never meet in one step. The
 covariance stays within 5 % of the per-sample filter in tests.
 
+Fusions do not meet each other either. A measurement that arrives is
+kept in `Pending` and waits for its turn; each step fuses at most one
+**source**, taken round-robin from the `SRC_*` list in
+`crates/core-estimator/src/lib.rs`: GNSS position, GNSS velocity (of the
+fix whose position went a step earlier), barometer, magnetometer, the
+pseudo-measurements (zero velocity on the ground, drag in the air) and
+the pseudo fixed position. A source is at most three scalar updates; a
+newer sample replaces a waiting one of the same source; a waiting source
+is served within a few milliseconds. When fusions kept the prediction
+waiting for twice its interval, the prediction goes first and the sources
+wait one step. This is how ArduPilot's EKF3 levels its load (a fusion
+waits a frame when an expensive one ran); PX4 instead runs the whole
+filter at 100 Hz in a thread the rate controller can interrupt. A new
+measurement type (airspeed, sideslip, optical flow for a fixed wing or a
+VTOL) is one more entry in the list, and the worst step does not grow
+with the number of sources.
+
 ## Flags
 
 `State::flags` tells the core what it may rely on: attitude, heading,

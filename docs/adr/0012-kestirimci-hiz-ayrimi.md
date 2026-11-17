@@ -28,7 +28,17 @@ main loop on F405 runs at 400 Hz. Fast rate control uses the gyro directly.
    over 4 ms, Q tiny); a step that fuses postpones the pending prediction
    to the next step (bounded at 2k samples). First version predicted
    before every fusion, which made every baro step pay ~225 us extra.
-4. `k` is a constant of the build's estimator configuration, so replay
+4. **One fusion source a step** (added 2026-11-16 after the first battery
+   session overran): measurements wait in the estimator and are fused
+   round-robin, one source (at most three scalars) per step: GNSS
+   position, GNSS velocity, barometer, magnetometer, pseudo-measurements,
+   pseudo fixed position. A newer sample replaces a waiting one. When the
+   prediction has waited 2k samples it goes first and the sources wait a
+   step. A fusion is therefore a few milliseconds late at most; at 30 m/s
+   that is a decimetre, well under every measurement's noise. The list is
+   open: airspeed, sideslip or optical flow for other vehicle classes are
+   further entries, and the worst step stays the cost of one source.
+5. `k` is a constant of the build's estimator configuration, so replay
    with the same build stays bit-exact.
 
 ## Consequences
@@ -40,6 +50,30 @@ unchanged at ~790 us. Host: estimator update 4.9 -> 1.3 us.
   of a baro step was the forced prediction, not the scalar fusion.
 - After the revision (60 s on the board, IMU + 32 Hz baro): worst step
   with baro 837 -> 697 us, without baro 800 -> 584 us, 0 overruns.
+- 2026-11-16, with a battery, RC, VTX and armed: 7 overruns, worst step
+  1080 us. Measured on the board: one scalar fusion cost ~125 us, the
+  covariance prediction 226 us; a barometer sample and the 100 ms
+  pseudo-measurements (3 scalars on the ground, 4 in the air) can share a
+  step. The flash accelerator was off (embassy-stm32 sets only the wait
+  states); with it on a scalar costs ~90 us, the prediction 155 us and the
+  worst step on the desk fell from 804 to 558 us. With one source a step
+  (point 4) it is 483 us, with or without a barometer sample; the cost
+  left is three scalars (zero velocity, ~265 us) plus the rest of the
+  step. All SITL scenarios and the JSBSim flight pass unchanged.
+- 2026-11-17: the accelerator was off for a day, because with it on the
+  ESCs rejected the bit-banged DShot frames. The cause was the DShot duty
+  ratio, not the accelerator (`docs/work-packages.md`); with Betaflight's
+  7/20 and 14/20 it is on again. Armed with a battery and motors
+  spinning, one source a step: worst step 603 us, typical ~205 us, 0
+  overruns (with the accelerator off it was 840 us).
+- How others do it (read 2026-11-16, logged in the clean-room file):
+  PX4 runs EKF2 at 100 Hz in its own work queue below the rate
+  controller's, so the filter is interrupted, not scheduled; ArduPilot's
+  EKF3 targets 12 ms, and at fast loop rates delays the other fusions by
+  a frame when the magnetometer was fused; INAV and Betaflight carry no
+  covariance. Point 4 is ArduPilot's way. PX4's way (the filter outside
+  the control interrupt) stays the alternative if the margin is not
+  enough; it would touch ADR-0002 and bit-exact replay.
 - Covariance diagonal within 5 % of the per-sample filter after a 10 s
   accelerating turn (test `covariance_every_fourth_sample_matches_every_sample`);
   all SITL flights unchanged.

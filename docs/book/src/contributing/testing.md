@@ -152,8 +152,9 @@ Then, on the desk, **props off**:
    firmware CRC. A CRITICAL heartbeat or the fast LED blink means a boot
    fault: do not go further.
 2. **Timing.** The loop line: overruns 0, the maximum step well under
-   1 ms; the worst step with and without a barometer sample; the
-   estimator bench. A performance change is accepted on these numbers,
+   1 ms; the worst step with and without a barometer sample, and taken
+   apart (slot 14: which part of the step took the time and what the step
+   carried); the estimator bench. A performance change is accepted on these numbers,
    never on host timings (the F405 has no cache model, wait states and a
    single-precision FPU).
 3. **Sensors and axes.** Attitude level near 0, and the axis checks of

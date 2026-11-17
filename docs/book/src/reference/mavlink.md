@@ -69,17 +69,22 @@ DENIED.
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
-14 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
+15 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
 and reset cause; 1 loop timing (last, max, overruns, IMU errors); 2
 barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
-baro, and notices lost from the queue; 7 motor outputs and DShot frames sent; 8 RC link counters (bytes,
+baro, and notices lost from the queue; 7 motor outputs, DShot frames sent and the edge spread (largest spread of edge lateness in a frame, CPU cycles); 8 RC link counters (bytes,
 good and bad frames, pings, answers); 9 the receiver's name, version and
 first four channels; 10 VTX state; 11 flight log; 12 serial port
-assignment; 13 VTX power levels. A notice takes the slot of that second.
+assignment; 13 VTX power levels; 14 the slowest step taken apart
+(`worst 553 @49s i42 a439 l10 m47 b`: total us and seconds since boot,
+then the us in the IMU read, `Autopilot::step`, the log feed and the motor
+frames; the letters say what that step carried: `b` barometer sample, `r`
+RC frame, `c` command, `p` parameter change, `a` armed, `e` events raised,
+`t` parameter table published). A notice takes the slot of that second.
 With the bench profile on, the bench warning (WARNING severity) goes out
 every other second and the rotation advances every two seconds, so every
-slot is still sent (a 28 s cycle).
+slot is still sent (a 30 s cycle).
 
 Notices (arm refusals, refused commands, mode changes, calibration
 progress) are queued in the control interrupt, 8 deep, and sent one per

@@ -298,7 +298,44 @@ pub struct Estimator {
     /// Length of that interval, s, and its IMU sample count.
     cov_dt: f32,
     cov_n: u8,
+    /// Measurements waiting for their turn (ADR-0012: one source a step).
+    pending: Pending,
+    /// The source that gets the next turn first (`SRC_*`).
+    turn: u8,
 }
+
+/// Measurements that arrived and wait for a step of their own. A newer
+/// sample replaces a waiting one of the same source.
+#[derive(Clone, Copy, Debug)]
+struct Pending {
+    gnss_pos: Option<GnssFix>,
+    /// The velocity of a fix whose position was already fused.
+    gnss_vel: Option<GnssFix>,
+    baro_m: Option<f32>,
+    mag: Option<Vec3>,
+    /// The fixed-position half of an in-air pseudo-measurement.
+    pseudo_pos: bool,
+}
+
+impl Pending {
+    const NONE: Self = Self {
+        gnss_pos: None,
+        gnss_vel: None,
+        baro_m: None,
+        mag: None,
+        pseudo_pos: false,
+    };
+}
+
+/// Fusion sources in turn order. A later source type (airspeed, sideslip,
+/// optical flow) is one more entry here.
+const SRC_GNSS_POS: u8 = 0;
+const SRC_GNSS_VEL: u8 = 1;
+const SRC_BARO: u8 = 2;
+const SRC_MAG: u8 = 3;
+const SRC_PSEUDO: u8 = 4;
+const SRC_PSEUDO_POS: u8 = 5;
+const SRC_COUNT: u8 = 6;
 
 impl Estimator {
     /// Uninitialized filter.
@@ -333,6 +370,8 @@ impl Estimator {
             cov_from: Nav::ZERO,
             cov_dt: 0.0,
             cov_n: 0,
+            pending: Pending::NONE,
+            turn: 0,
         }
     }
 
@@ -397,14 +436,10 @@ impl Estimator {
         let mut rep = Report::default();
         let mag = latest_mag(input.mag);
         let baro = latest_baro(input.baro);
-        // A step that fuses does not also predict the covariance (ADR-0012):
-        // the prediction waits one step, bounded at twice the interval.
-        let fusing = self.running
-            && (mag.is_some() || baro.is_some() || !input.gnss.is_empty() || self.pseudo_due(t));
-        for s in input.imu {
-            self.on_imu(s, fusing);
-        }
         if !self.running {
+            for s in input.imu {
+                self.on_imu(s, false);
+            }
             if mag.is_some() {
                 self.last_mag = mag;
             }
@@ -414,11 +449,13 @@ impl Estimator {
             self.try_finish_init();
             return rep;
         }
-        if let Some(m) = mag {
-            rep.heading_reset |= self.fuse_mag(t, m);
+        // What arrived waits for its turn; a newer sample replaces a
+        // waiting one.
+        if mag.is_some() {
+            self.pending.mag = mag;
         }
-        if let Some(h) = baro {
-            self.fuse_baro(t, h);
+        if baro.is_some() {
+            self.pending.baro_m = baro;
         }
         if let Some(g) = input
             .gnss
@@ -426,9 +463,60 @@ impl Estimator {
             .rev()
             .find(|g| g.fix_type.has_horizontal())
         {
-            rep.diverged |= self.fuse_gnss(t, g);
+            self.pending.gnss_pos = Some(*g);
+            self.pending.gnss_vel = None;
         }
-        self.fuse_pseudo(t);
+        if self.recent(self.t_gnss_pos, t) || self.recent(self.t_gnss_vel, t) {
+            self.no_aid_ref = None;
+            self.pending.pseudo_pos = false;
+        }
+        // One piece of covariance work a step (ADR-0012): either the
+        // prediction or one fusion source, in turn. The prediction waits
+        // while sources fuse, at most twice its interval; then it goes
+        // first and the sources wait a step.
+        let n_imu = u8::try_from(input.imu.len()).unwrap_or(u8::MAX);
+        let must_predict =
+            self.cov_n.saturating_add(n_imu) >= self.cfg.cov_every_n_imu.saturating_mul(2);
+        let source = if must_predict {
+            None
+        } else {
+            self.next_source(t)
+        };
+        for s in input.imu {
+            self.on_imu(s, source.is_some());
+        }
+        if let Some(src) = source {
+            self.turn = (src + 1) % SRC_COUNT;
+        }
+        match source {
+            Some(SRC_GNSS_POS) => {
+                if let Some(g) = self.pending.gnss_pos.take() {
+                    let reset = self.fuse_gnss_pos(t, &g);
+                    rep.diverged |= reset;
+                    if !reset && g.vel_ned_mps.is_finite() {
+                        self.pending.gnss_vel = Some(g);
+                    }
+                }
+            }
+            Some(SRC_GNSS_VEL) => {
+                if let Some(g) = self.pending.gnss_vel.take() {
+                    self.fuse_gnss_vel(t, &g);
+                }
+            }
+            Some(SRC_BARO) => {
+                if let Some(h) = self.pending.baro_m.take() {
+                    self.fuse_baro(t, h);
+                }
+            }
+            Some(SRC_MAG) => {
+                if let Some(m) = self.pending.mag.take() {
+                    rep.heading_reset |= self.fuse_mag(t, m);
+                }
+            }
+            Some(SRC_PSEUDO) => self.fuse_pseudo(t),
+            Some(SRC_PSEUDO_POS) => self.fuse_pseudo_pos(),
+            _ => {}
+        }
         if !self.healthy() {
             rep.diverged = true;
             *self = Self::new(self.cfg);
@@ -798,8 +886,7 @@ impl Estimator {
     /// Pseudo-measurements do **not** clear the horizontal position/velocity flags: the flags
     /// depend only on real GNSS measurements; PositionHold does not fly with a made-up
     /// position.
-    /// Whether [`Self::fuse_pseudo`] will fuse at `t` (same tests, no
-    /// side effects).
+    /// Whether the pseudo-measurements are due at `t` (no side effects).
     fn pseudo_due(&self, t: Timestamp) -> bool {
         let aided = self.recent(self.t_gnss_pos, t) || self.recent(self.t_gnss_vel, t);
         !aided
@@ -808,18 +895,27 @@ impl Estimator {
             })
     }
 
+    /// The first source with something to fuse, starting at the one whose
+    /// turn it is: every waiting source is served within `SRC_COUNT` steps.
+    fn next_source(&self, t: Timestamp) -> Option<u8> {
+        let p = &self.pending;
+        (0..SRC_COUNT)
+            .map(|i| (self.turn.wrapping_add(i)) % SRC_COUNT)
+            .find(|&s| match s {
+                SRC_GNSS_POS => p.gnss_pos.is_some(),
+                SRC_GNSS_VEL => p.gnss_vel.is_some(),
+                SRC_BARO => p.baro_m.is_some(),
+                SRC_MAG => p.mag.is_some(),
+                SRC_PSEUDO => self.pseudo_due(t),
+                SRC_PSEUDO_POS => p.pseudo_pos,
+                _ => false,
+            })
+    }
+
+    /// The due pseudo-measurement (the caller checked [`Self::pseudo_due`]):
+    /// zero velocity on the ground; in the air the drag fusion now and the
+    /// fixed position in a step of its own.
     fn fuse_pseudo(&mut self, t: Timestamp) {
-        let aided = self.recent(self.t_gnss_pos, t) || self.recent(self.t_gnss_vel, t);
-        if aided {
-            self.no_aid_ref = None;
-            return;
-        }
-        let due = self
-            .t_pseudo
-            .is_none_or(|l| t < l || t.duration_since(l).as_micros() >= self.cfg.pseudo_period_us);
-        if !due {
-            return;
-        }
         self.t_pseudo = Some(t);
         let acc_n = core::mem::take(&mut self.acc_n);
         let acc_sum = core::mem::take(&mut self.acc_xy_sum);
@@ -837,8 +933,10 @@ impl Estimator {
             }
             self.apply(&dx);
             self.no_aid_ref = Some(self.nav.p);
+            self.pending.pseudo_pos = false;
             return;
         }
+        self.pending.pseudo_pos = true;
         // In the air: drag fusion (if a vehicle is defined). On a multicopter the thrust
         // is along body z; the horizontal specific force is drag only:
         // f_xy = -k·(Rᵀv)_xy + b_a,xy. Velocity is observed, and tilt with it.
@@ -853,7 +951,16 @@ impl Estimator {
             for i in 0..2 {
                 let _ = self.fuse_scalar(&rows[i], pred[i] - z[i], sd * sd, &mut dx);
             }
+            self.apply(&dx);
         }
+    }
+
+    /// Horizontal fixed position at the reference; a rejected one moves the
+    /// reference to where the vehicle is.
+    fn fuse_pseudo_pos(&mut self) {
+        self.pending.pseudo_pos = false;
+        let prior = self.nav;
+        let mut dx = [0.0; N];
         let reference = *self.no_aid_ref.get_or_insert(prior.p);
         let sd = self.cfg.no_aid_pos_noise_m;
         let rp = prior.p - reference;
@@ -867,12 +974,10 @@ impl Estimator {
         }
     }
 
-    /// GNSS position and velocity. `true` if a reset was done as a result of the position being
-    /// rejected for a long time.
-    fn fuse_gnss(&mut self, t: Timestamp, g: &GnssFix) -> bool {
-        if !g.vel_ned_mps.is_finite() {
-            return false;
-        }
+    /// GNSS position. `true` if a reset was done as a result of the
+    /// position being rejected for a long time (the reset takes the fix's
+    /// velocity too, so that fix's velocity is not fused afterwards).
+    fn fuse_gnss_pos(&mut self, t: Timestamp, g: &GnssFix) -> bool {
         let origin = match self.origin {
             Some(o) => o,
             None if g.fix_type.has_vertical() => {
@@ -901,20 +1006,7 @@ impl Estimator {
             let sd = if i == 2 { pos_sd_v } else { pos_sd_h };
             *oki = self.fuse_scalar(&pos_row(&prior, i), rp.to_array()[i], sd * sd, &mut dx);
         }
-        let rv = prior.v - g.vel_ned_mps;
-        let mut vel_ok = false;
-        for i in 0..dims {
-            vel_ok |= self.fuse_scalar(
-                &vel_row(&prior, i),
-                rv.to_array()[i],
-                vel_sd * vel_sd,
-                &mut dx,
-            );
-        }
         self.apply(&dx);
-        if vel_ok {
-            self.t_gnss_vel = Some(t);
-        }
         if dims == 3 && ok[2] {
             self.t_vert = Some(t);
         }
@@ -924,7 +1016,9 @@ impl Estimator {
             return false;
         }
         let since = *self.gnss_reject_since.get_or_insert(t);
-        if t.duration_since(since).as_micros() < self.cfg.gnss_reset_after_us {
+        if t.duration_since(since).as_micros() < self.cfg.gnss_reset_after_us
+            || !g.vel_ned_mps.is_finite()
+        {
             return false;
         }
         // The filter keeps contradicting GNSS: position and velocity are reset to GNSS,
@@ -945,6 +1039,28 @@ impl Estimator {
         }
         self.gnss_reject_since = None;
         true
+    }
+
+    /// GNSS velocity of a fix whose position was fused a step earlier.
+    fn fuse_gnss_vel(&mut self, t: Timestamp, g: &GnssFix) {
+        let vel_sd = finite_or(g.s_acc_mps, 0.0).max(self.cfg.gnss_vel_noise_min_mps);
+        let dims = if g.fix_type.has_vertical() { 3 } else { 2 };
+        let prior = self.nav;
+        let mut dx = [0.0; N];
+        let rv = prior.v - g.vel_ned_mps;
+        let mut vel_ok = false;
+        for i in 0..dims {
+            vel_ok |= self.fuse_scalar(
+                &vel_row(&prior, i),
+                rv.to_array()[i],
+                vel_sd * vel_sd,
+                &mut dx,
+            );
+        }
+        self.apply(&dx);
+        if vel_ok {
+            self.t_gnss_vel = Some(t);
+        }
     }
 
     /// At the first GNSS solution the origin is chosen so that the current estimated position does not change

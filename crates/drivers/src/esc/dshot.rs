@@ -9,8 +9,12 @@
 //! 12 bits). Bidirectional DShot inverts the checksum. Value `0` stops the
 //! motor, `1..=47` are ESC commands, `48..=2047` throttle.
 //!
-//! On the wire every bit has the same period; a `1` is high for 3/4 of it,
-//! a `0` for 3/8. [`pulse_widths`] turns a frame into timer compare values
+//! On the wire every bit has the same period; a `1` is high for 14/20 of
+//! it, a `0` for 7/20 (Betaflight's and INAV's ratio). Not the textbook
+//! 3/4 and 3/8: BLHeli_S / Bluejay ESCs decide a bit by a fixed high-time
+//! threshold (653 ns at DShot600), and a 3/8 zero (625 ns) sits one ESC
+//! timer tick under it; on the GEPRC F405 such frames were rejected or
+//! misread (`platform_embassy::dshot`). [`pulse_widths`] turns a frame into timer compare values
 //! for a DMA burst, which is all a timer-based [`PwmOut`] needs.
 //!
 //! [`PwmOut`]: oxi_hal::pwm::PwmOut
@@ -103,13 +107,13 @@ pub const fn bit_rate(protocol: OutputProtocol) -> Option<u32> {
 }
 
 /// Timer compare values for one frame: `period_ticks` is the bit period in
-/// timer ticks; a `1` gets 3/4 of it, a `0` 3/8 (rounded), and the last
+/// timer ticks; a `1` gets 14/20 of it, a `0` 7/20 (rounded), and the last
 /// [`RESET_SLOTS`] entries are 0 (line low).
 #[must_use]
 pub fn pulse_widths(f: u16, period_ticks: u16) -> [u16; FRAME_BITS + RESET_SLOTS] {
     let p = u32::from(period_ticks);
-    let narrow = u16::try_from((p * 3 + 4) / 8).unwrap_or(u16::MAX);
-    let wide = u16::try_from((p * 3 + 2) / 4).unwrap_or(u16::MAX);
+    let narrow = u16::try_from((p * 7 + 10) / 20).unwrap_or(u16::MAX);
+    let wide = u16::try_from((p * 14 + 10) / 20).unwrap_or(u16::MAX);
     let mut out = [0u16; FRAME_BITS + RESET_SLOTS];
     for (i, slot) in out.iter_mut().take(FRAME_BITS).enumerate() {
         *slot = if f & (0x8000 >> i) != 0 { wide } else { narrow };
@@ -335,8 +339,19 @@ mod tests {
     fn pulse_widths_follow_the_bits() {
         // DShot600 on a 168 MHz timer: 280 ticks per bit.
         let w = pulse_widths(0x8001, 280);
-        assert_eq!((w[0], w[1], w[15]), (210, 105, 210));
+        assert_eq!((w[0], w[1], w[15]), (196, 98, 196));
         assert_eq!(&w[16..], &[0, 0]);
+    }
+
+    #[test]
+    fn a_zero_stays_under_the_esc_threshold() {
+        // BLHeli_S / Bluejay: a high under 653 ns is a 0 at DShot600. At
+        // 168 MHz that is 109.7 ticks; a 0 must keep a clear margin.
+        let w = pulse_widths(0x0000, 280);
+        assert!(w[0] <= 100, "zero high {} ticks", w[0]);
+        // And a 1 must stay well over it.
+        let w = pulse_widths(0xFFFF, 280);
+        assert!(w[0] >= 180, "one high {} ticks", w[0]);
     }
 
     #[test]
