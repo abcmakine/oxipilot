@@ -1081,9 +1081,17 @@ Configuration"); the code was not read.
   - **Bench tool:** `PREFLIGHT_REBOOT_SHUTDOWN` param1 98 takes the board
     off the bus for two seconds (soft disconnect) and brings it back, with
     a packet waiting: the cable pull without a hand or a battery.
-  - **Not verified:** this fix has not run on the board (it was unplugged
-    while the fix was written). To do: soft replug on the desk with and
-    without the abort, then the real cable pull with a battery in.
+  - **Verified on the board, 2026-11-17:**
+    - Soft replug on the desk (no battery), fix in: telemetry back after
+      the two seconds (39 kB in 22 s), 0 overruns.
+    - The same build with only the abort switched off: 0 bytes after the
+      soft replug, the board had to be unplugged. So the stuck transfer
+      is the cause, and the soft replug reproduces the fault.
+    - Port open for 70 s: the abort counter does not move (805 to 805);
+      it only counts while the host is not reading (about 10 a second).
+    - Real cable pull with a battery in (owner): telemetry back after the
+      re-plug without a reboot (uptime 112 s, RC frames arriving).
+  - **Not verified:** a cable pulled by hand during an ESC link session.
 - **Not verified:** BLHeli_S and AM32 on real ESCs (simulated bootloader
   only); AM32 128K parts (address shift) and Atmel settings are not read.
   Bench procedure: [ESC link](book/src/subsystems/esc-link.md).
