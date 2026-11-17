@@ -188,6 +188,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxi-esc"
+version = "0.0.1"
+
+[[package]]
 name = "oxi-hal"
 version = "0.0.1"
 dependencies = [
