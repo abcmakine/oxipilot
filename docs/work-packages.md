@@ -87,6 +87,7 @@ owner's bench; what can be done in SITL comes first.
 | IMU frame | IMU axes to FRD, level check for arming, Manual mode | **done, on GEPRC F405** (2026-11-16) | Chip z-up frame turned into FRD (`platform_embassy::board::rotate`); `NotLevel` arm refusal; bench limit scales into idle..30 %; `SERVO_OUTPUT_RAW`; Manual (rate) mode with `ACRO_RATE`, `ACRO_YAW_RATE`, `ACRO_EXPO`, `ACRO_EXPO_Y`. Every earlier board test ran on an upside-down estimate |
 | Audit 2 | Cross-cutting audit of core, firmware and docs | **done** (host and SITL only; not flashed, 2026-11-16) | Platform faults block arming (`PlatformFault`, log schema 12), ground-station disarm refused in the air unless forced (`NotLanded`, param2 21196), manual-throttle landing rule, Betaflight `cw*` rotation names, exact MAVLink values, log off on a shared IMU bus, SmartAudio 2.1 power list. Nothing of it verified on the board yet |
 | E14 (ADR-0018) | ESC link: one-wire bootloader link and ESC identification, read-only | **done, host-tested only** (2026-11-17; not flashed, see E14 notes) | `oxi-esc` (Apache-2.0: CRC-16/ARC, requests without erase/write, sans-I/O client, identification, simulated bootloader, 22 tests); `platform_embassy::onewire` (TIM7 software UART at 96 kHz, priority 0); firmware `escid.rs` (`COMMAND_LONG` 31011, interlocks, pin handover in the control interrupt, one STATUSTEXT per ESC, status slot 15); `Inputs::motor_outputs_held` and `OutputsHeld` (wire code 22), log schema 13. Not verified with powered ESCs |
+| B9 | Load rule: 1 s average step load refuses arming at 80 % | **done, host-tested only** (2026-11-17; not flashed, average not yet measured on the board, see B9 notes) | `oxi_board::load::LoadWindow`, `Inputs::system_overloaded`, `RejectReason::SystemOverloaded` (wire code 23), log schema 14, status slot 16 |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -133,6 +134,7 @@ owner's bench; what can be done in SITL comes first.
 | Known-good DShot (2026-11-17) | 153456 B + 16080 B | 29248 B bss | old DShot loop back, flash accelerator off (superseded the same day) |
 | DShot duty (2026-11-17) | 154248 B + 16156 B | 30208 B bss | edge table with Betaflight's 7/20 / 14/20 duty, flash accelerator on |
 | E14 ESC identification (2026-11-17) | 162224 B + 16924 B | 31968 B bss | flash total 199180 B, RAM 53668 B; `oxi-esc` client and decoding, one-wire TIM7 link, session task (pool 456 B), notice store (1 KB) |
+| B9 load rule (2026-11-17) | 163632 B + 17076 B | 32008 B bss | flash total 200772 B, RAM 53740 B; 1 s load window, status slot 16, `SystemOverloaded` text |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1095,6 +1097,43 @@ Configuration"); the code was not read.
 - **Not verified:** BLHeli_S and AM32 on real ESCs (simulated bootloader
   only); AM32 128K parts (address shift) and Atmel settings are not read.
   Bench procedure: [ESC link](book/src/subsystems/esc-link.md).
+
+## B9 notes — load rule
+
+- **Plan check:** ADR-0002 holds (the step stays in the 1 kHz TIM6
+  interrupt; only an add a step and a division a second are added);
+  ADR-0003 holds (the core gets one boolean input, the averaging lives in
+  `oxi-board`, no HAL in the core); ADR-0012 point 4 holds (one fusion
+  source a step); ADR-0018's path for `motor_outputs_held` is reused.
+- **Decision (owner, 2026-11-17):** judge load the INAV and Betaflight way.
+  INAV refuses to arm when its average system load is at or above 100 %
+  and treats a single late task as jitter. Oxipilot: the control
+  interrupt sums the step durations over 1000 steps
+  (`oxi_board::load::LoadWindow`); the average, as a percentage of the
+  1000 us period, goes out as status slot 16 (`load 1s avg 20% max 23%,
+  arm limit 80%`). A window at or above 80 % (`OVERLOAD_PERCENT`, a
+  constant, not a parameter) sets `Inputs::system_overloaded`; a window
+  below clears it. The core refuses every arm while it is set
+  (`RejectReason::SystemOverloaded`, wire code 23, checked after
+  `OutputsHeld`; "arm refused: system overloaded"), the RC switch and the
+  ground station alike. An armed vehicle is never disarmed by it; a late
+  step stays a counted overrun.
+- **Log:** schema 14, `system_overloaded` at the end of a `STEP` record
+  and as `BLOCK` mask bit 12 without payload; normal `LOG_MODE` logs it on
+  change. A replay refuses the same arms (test
+  `replay_refuses_the_same_arm_while_the_loop_was_overloaded`).
+- **Telemetry:** a new slot (16, the rotation is now 17 s) instead of
+  extending the `loop us` line: that line cannot surely hold more within
+  50 characters, and OxiDeck parses it (`last (\d+) max (\d+) overruns
+  (\d+)(?: imu err (\d+))?`), so it stays as it was. The firmware sends
+  no `SYS_STATUS`, so its `load` field is not filled.
+- The average-load rule does not replace the principle that heavy work is
+  spread so it does not meet in one step (ADR-0012 point 4), and the
+  worst-step line stays.
+- **Measured:** nothing new. B9 is judged sufficient for the first flight
+  on the 2026-11-17 numbers (typical 205 us, so about 20 % average; worst
+  603 us); the 1 s average is not yet measured on the board. Re-measure
+  when position flight (GNSS position, missions) is added.
 
 ## Road to first flight (agreed 2026-11-12)
 

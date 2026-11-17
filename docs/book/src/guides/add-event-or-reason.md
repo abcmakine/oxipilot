@@ -44,7 +44,7 @@ format and the firmware's notices.
    the order that gives the most useful first answer: `arm_reject_reason`
    stops at the first failing check.
 3. **Log wire code.** `wire_enum!(RejectReason { ... })` in
-   `crates/log/src/wire.rs`: next free number (0..=22 are taken), never
+   `crates/log/src/wire.rs`: next free number (0..=23 are taken), never
    reused. Raise `SCHEMA_VERSION`.
 4. **Firmware text.** `crates/firmware/src/notices.rs`, `reason`: the
    array `ALL: [RejectReason; N]` lists every variant, so **raise its

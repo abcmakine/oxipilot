@@ -11,7 +11,8 @@
 //!   dt: varint µs                  since the previous step (0 for the first)
 //!   mask: u16                      which inputs are present (bits below)
 //!   for each present list: count varint, then the items
-//!   (bit 11, motor outputs held, has no payload: the bit is the value)
+//!   (bits 11, motor outputs held, and 12, system overloaded, have no
+//!   payload: the bit is the value)
 //!   IMU items: t as a zigzag varint relative to the step time, then the
 //!              rest as in `STEP`; other items exactly as in `STEP`
 //! ```
@@ -40,8 +41,10 @@ const RC: u16 = 1 << 9;
 const REMOTE_ID: u16 = 1 << 10;
 /// `Inputs::motor_outputs_held` (schema 13); no payload.
 const HELD: u16 = 1 << 11;
+/// `Inputs::system_overloaded` (schema 14); no payload.
+const OVERLOADED: u16 = 1 << 12;
 #[cfg(any(feature = "alloc", test))]
-const KNOWN: u16 = (1 << 12) - 1;
+const KNOWN: u16 = (1 << 13) - 1;
 
 pub(crate) fn put_varint(w: &mut Writer<'_>, mut v: u64) {
     loop {
@@ -97,6 +100,7 @@ fn mask_of(i: &Inputs<'_>) -> u16 {
         (RC, i.rc.is_none()),
         (REMOTE_ID, i.remote_id.is_none()),
         (HELD, !i.motor_outputs_held),
+        (OVERLOADED, !i.system_overloaded),
     ] {
         if !empty {
             m |= bit;
@@ -274,8 +278,8 @@ mod decode {
     use core_types::{ImuSample, Timestamp, Vec3};
 
     use super::{
-        AIRSPEED, BARO, COMMANDS, GNSS, HELD, IMU, KNOWN, MAG, MISSION, PARAMS, RANGE, RC,
-        REMOTE_ID, get_varint, unzigzag,
+        AIRSPEED, BARO, COMMANDS, GNSS, HELD, IMU, KNOWN, MAG, MISSION, OVERLOADED, PARAMS, RANGE,
+        RC, REMOTE_ID, get_varint, unzigzag,
     };
     use crate::LoggedStep;
     use crate::wire::{DecodeError, Reader, Wire};
@@ -355,6 +359,7 @@ mod decode {
                 s.remote_id = Some(Wire::get(&mut r)?);
             }
             s.motor_outputs_held = mask & HELD != 0;
+            s.system_overloaded = mask & OVERLOADED != 0;
             steps.push(s);
         }
         Ok(steps)
