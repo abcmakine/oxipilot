@@ -88,7 +88,7 @@ owner's bench; what can be done in SITL comes first.
 | Audit 2 | Cross-cutting audit of core, firmware and docs | **done** (host and SITL only; not flashed, 2026-11-16) | Platform faults block arming (`PlatformFault`, log schema 12), ground-station disarm refused in the air unless forced (`NotLanded`, param2 21196), manual-throttle landing rule, Betaflight `cw*` rotation names, exact MAVLink values, log off on a shared IMU bus, SmartAudio 2.1 power list. Nothing of it verified on the board yet |
 | E14 (ADR-0018) | ESC link: one-wire bootloader link and ESC identification, read-only | **done, verified on the board** (2026-11-17, four Bluejay 0.19 ESCs; see E14 notes) | `oxi-esc` (Apache-2.0: CRC-16/ARC, requests without erase/write, sans-I/O client, identification, simulated bootloader, 22 tests); `platform_embassy::onewire` (TIM7 software UART at 96 kHz, priority 0); firmware `escid.rs` (`COMMAND_LONG` 31011, interlocks, pin handover in the control interrupt, one STATUSTEXT per ESC, status slot 15); `Inputs::motor_outputs_held` and `OutputsHeld` (wire code 22), log schema 13. Not verified: BLHeli_S and AM32 on real ESCs, a cable pulled by hand during a session |
 | B9 | Load rule: 1 s average step load refuses arming at 80 % | **done, average measured on the board** (2026-11-17; the refusal itself is host-tested only, see B9 notes) | `oxi_board::load::LoadWindow`, `Inputs::system_overloaded`, `RejectReason::SystemOverloaded` (wire code 23), log schema 14, status slot 16 |
-| E17 (ADR-0019) | Control allocation from an effectiveness matrix: pseudo-inverse at boot, sequential desaturation, `ALLOC_AIRMODE` | **Open: host side written, not yet run on the board** (2026-11-17; see E17 notes) | `core_vehicle::Effectiveness`, `core_allocation::Mixer` / `allocate_multirotor`, old mixer kept as test oracle; equal to the old mixer in the default airmode within 6e-6 N |
+| E17 (ADR-0019) | Control allocation from an effectiveness matrix: pseudo-inverse at boot, sequential desaturation, `ALLOC_AIRMODE` | **done, on GEPRC F405** (2026-11-17; step time and roll response measured, motor order not checked, see E17 notes) | `core_vehicle::Effectiveness`, `core_allocation::Mixer` / `allocate_multirotor`, old mixer kept as test oracle; equal to the old mixer in the default airmode within 6e-6 N |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -1227,7 +1227,23 @@ Configuration"); the code was not read.
     mismatches in 8000 steps, and the same run with the new core writes a
     byte-identical log; all flight tests and scenarios pass with no
     threshold moved.
-- **Not yet run on the board.** Size: see the size history (E17 row).
+- **On the board, GEPRC F405, 2026-11-17** (build with `main` merged in,
+  so with the load rule):
+  - Desk, USB only: last step 214 us, longest 485 us, 1 s load 24 %,
+    0 overruns. The same as before the new mixer (24 %, 484 us).
+  - Armed, battery in, motors spinning, propellers off: 1 s load 36 %,
+    longest step 603 us (567 us with the old mixer), 0 overruns.
+  - Roll stick at the lowest throttle (bench profile, Stabilize then
+    Manual), from `SERVO_OUTPUT_RAW`: centred, all four outputs at
+    1080 us. Full right: outputs 1 and 2 at 1223 us, 3 and 4 at 1080 us.
+    Full left: 3 and 4 at 1223 us, 1 and 2 at 1080 us. The difference of
+    143 us matches the host figure (0.139 to 0.147 of the range) and held
+    for the three seconds the stick was held. Before the bench rules the
+    difference at this throttle was zero.
+  - **Not verified:** that outputs 1 and 2 are the motors on the left
+    side of the airframe (motor order and direction, roadmap A7); pitch
+    and yaw stick response; a throttle above the landed threshold.
+- Size: see the size history (E17 row).
 - **Not done (by the brief):** motor failure (mask and rebuild), fixed
   wing, PX4's 15 % yaw margin.
 
