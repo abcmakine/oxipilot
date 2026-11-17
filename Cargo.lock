@@ -151,6 +151,14 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 [[package]]
 name = "logdec"
 version = "0.0.1"
+dependencies = [
+ "core-autopilot",
+ "core-math",
+ "core-types",
+ "core-vehicle",
+ "oxi-log",
+ "sim-runner",
+]
 
 [[package]]
 name = "msp-bench"
