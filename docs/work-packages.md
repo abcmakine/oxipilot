@@ -1450,8 +1450,10 @@ typical 280-510 us. Measured since, on the desk (USB, disarmed):
   ratio. Sources: clean-room log, 2026-11-17.
 - Still unverified: the ESC firmware is not identified (BLHeli_S /
   Bluejay inferred from behaviour), the waveform was not checked on the
-  wire (no scope), and the disarmed observation was 30 s; a longer soak is
-  the owner's (roadmap B10).
+  wire (no scope) (roadmap B10). Disarmed soak on the final build
+  (2026-11-17, battery, RC on, about two minutes, then one arm): no motor
+  moved, `edge spread 6`, worst step 484 us, 0 overruns. The planned five
+  minutes were not completed.
 - Step times with both fixes, owner's battery run, armed with motors
   spinning: worst step 603 us (`worst 603 @353s i43 a489 l10 m46`),
   typical ~205 us, 0 overruns, edge spread 6. (Before: 1080 us, 7
