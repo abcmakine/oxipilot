@@ -6,7 +6,7 @@
 | `core-math` | `crates/core-math` | GPL-3.0-or-later | SO(3) / SE₂(3), quaternions, fixed-size matrices |
 | `core-estimator` | `crates/core-estimator` | GPL-3.0-or-later | InEKF and measurement models |
 | `core-control` | `crates/core-control` | GPL-3.0-or-later | INDI, cascaded control |
-| `core-allocation` | `crates/core-allocation` | GPL-3.0-or-later | Control allocation for any balanced multirotor frame, saturation order |
+| `core-allocation` | `crates/core-allocation` | GPL-3.0-or-later | Control allocation: pseudo-inverse of the effectiveness matrix at boot, sequential desaturation, airmode |
 | `core-vehicle` | `crates/core-vehicle` | GPL-3.0-or-later | Vehicle plug-ins: `Vehicle` enum, multirotor frames and their geometry (`Frame`), motor model |
 | `core-mission` | `crates/core-mission` | GPL-3.0-or-later | Mission storage and validation |
 | `core-failsafe` | `crates/core-failsafe` | GPL-3.0-or-later | **Empty placeholder**: the failsafe is in `core-autopilot` (`supervise`) |

@@ -2100,3 +2100,156 @@ fn land_without_a_height_estimate_is_refused() {
         }));
     assert_eq!(a.mode(), FlightMode::Stabilize);
 }
+
+#[test]
+fn a_vehicle_whose_motors_give_no_mixer_cannot_arm() {
+    // Zero arm length: the motors give no roll or pitch, so there is no
+    // mixer (ADR-0019) and every arm is refused, not flown.
+    let mut cfg = Config::sitl();
+    let mut p = MultirotorParams::quad_x_2kg();
+    p.arm_m = 0.0;
+    cfg.vehicle = Vehicle::Multirotor(p);
+    let mut a = Autopilot::new(cfg);
+    assert!(a.mixer.is_err());
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let o = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::MotorOutputs
+        }));
+}
+
+/// Motor spread (highest minus lowest command) after a full roll stick at
+/// a low throttle in Manual, with `ALLOC_AIRMODE` = `mode`.
+fn roll_spread_with_airmode(mode: i32) -> f32 {
+    let mut a = flying_in(FlightMode::Manual);
+    assert!(
+        a.params
+            .set(
+                &ParamId::from_name("ALLOC_AIRMODE"),
+                ParamValue::I32(mode),
+                false
+            )
+            .is_ok()
+    );
+    let mut r = rc8(1030, 2000, 1000);
+    r.channels[0] = 2000;
+    let mut o = Outputs::default();
+    for k in 503..520 {
+        o = rc_step(&mut a, k, r);
+    }
+    let m = o.actuators.active_motors();
+    let hi = m.iter().fold(0.0f32, |h, v| h.max(*v));
+    let lo = m.iter().fold(1.0f32, |l, v| l.min(*v));
+    hi - lo
+}
+
+#[test]
+fn the_airmode_parameter_decides_whether_thrust_rises_for_roll() {
+    // Near idle the default (1) raises the thrust to give the roll; 0
+    // keeps the thrust and gives less roll.
+    let on = roll_spread_with_airmode(1);
+    let off = roll_spread_with_airmode(0);
+    assert!(on > 0.1, "{on}");
+    assert!(off < 0.5 * on, "{off} vs {on}");
+}
+
+/// One step on the desk: still IMU, a barometer (a height estimate, as on
+/// the GEPRC board) every 20 ms, and RC frame `r`.
+fn desk_step(a: &mut Autopilot, k: u64, r: RcInput) -> Outputs {
+    let ts = t(k * 1000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    let b = [core_types::BaroSample {
+        t: ts,
+        id: SensorId(0),
+        pressure_pa: 90_000.0,
+        temp_c: 25.0,
+    }];
+    a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            baro: if k.is_multiple_of(20) { &b } else { &[] },
+            rc: Some(r),
+            ..Inputs::empty()
+        },
+    )
+}
+
+/// Armed in Stabilize on the desk at step 1502, with or without the bench
+/// profile.
+fn on_the_desk(bench: bool) -> Autopilot {
+    let mut cfg = Config::sitl();
+    if bench {
+        cfg.compliance = core_types::ComplianceConfig::bench();
+    }
+    let mut a = Autopilot::new(cfg);
+    for k in 0..1501 {
+        let _ = desk_step(&mut a, k, rc8(1000, 1000, 1000));
+    }
+    let _ = desk_step(&mut a, 1501, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    a
+}
+
+/// Full right roll at `throttle_us` for `ms` steps: the command difference
+/// between the left (rear left 1, front left 2) and right (front right 0,
+/// rear right 3) motors after the first step and after the last.
+fn desk_roll(a: &mut Autopilot, throttle_us: u16, ms: u64) -> (f32, f32) {
+    let mut r = rc8(throttle_us, 2000, 1000);
+    r.channels[0] = 2000;
+    let side = |o: &Outputs| {
+        let m = o.actuators.motors;
+        0.5 * (m[1] + m[2]) - 0.5 * (m[0] + m[3])
+    };
+    let first = side(&desk_step(a, 1502, r));
+    let mut last = first;
+    for k in 1503..1502 + ms {
+        last = side(&desk_step(a, k, r));
+    }
+    (first, last)
+}
+
+#[test]
+fn on_the_bench_a_roll_stick_moves_the_motors_at_low_throttle() {
+    for thr in [1050, 1300] {
+        let mut a = on_the_desk(true);
+        let (first, last) = desk_roll(&mut a, thr, 1000);
+        assert!(a.landed, "{thr}: still on the ground");
+        assert!(first > 0.05 && last > 0.05, "{thr}: {first} {last}");
+        assert!(
+            a.last_actuators
+                .active_motors()
+                .iter()
+                .all(|m| *m <= BENCH_MOTOR_MAX),
+            "{thr}: the 30 % cap stays"
+        );
+    }
+}
+
+#[test]
+fn on_the_bench_the_roll_difference_does_not_shrink_and_the_gain_stays() {
+    let mut a = on_the_desk(true);
+    let (first, last) = desk_roll(&mut a, 1400, 3000);
+    assert!(first > 0.05, "{first}");
+    assert!(last >= 0.9 * first, "{first} -> {last}");
+    assert_eq!(a.thrust_gain(), 1.0);
+}
+
+#[test]
+fn off_the_bench_a_landed_vehicle_keeps_equal_motors_and_the_gain_learns() {
+    let mut a = on_the_desk(false);
+    let (first, last) = desk_roll(&mut a, 1300, 1000);
+    assert!(a.landed);
+    assert!(first.abs() < 1e-6 && last.abs() < 1e-6, "{first} {last}");
+    // Above take-off thrust the vehicle counts as flying and the gain is
+    // learned from the accelerometer as before.
+    let mut a = on_the_desk(false);
+    let _ = desk_roll(&mut a, 1400, 200);
+    assert!(!a.landed);
+    assert!(a.thrust_gain() != 1.0, "{}", a.thrust_gain());
+}

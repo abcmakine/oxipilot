@@ -182,6 +182,10 @@ vehicle; the modes use it to idle the motors and start the disarm timer.
 3. **Landed** when the ramp ends: motors idle, controllers reset, and the
    vehicle disarms after `DISARM_IDLE_T`.
 
+Under the bench profile (props off) landed does not zero the torque in
+the stick modes (Manual, Stabilize, AltHold, PositionHold), so the sticks
+can be checked on the desk ([bench profile](compliance.md#bench-profile)).
+
 In Stabilize and Manual the pilot's hand is the thrust: no ramp, landed
 after the 300 ms, and landed does not cut the motors. The thrust in
 newtons is no guide there until the thrust gain is learned (a

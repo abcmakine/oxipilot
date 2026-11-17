@@ -13,7 +13,7 @@
 //! # Phase 1: Stabilize
 //!
 //! Chain: InEKF estimation → attitude (P) + angular-rate (INDI) control →
-//! X-quad allocation. The only supported flight mode is [`FlightMode::Stabilize`]:
+//! effectiveness-matrix allocation (ADR-0019). The only supported flight mode is [`FlightMode::Stabilize`]:
 //! the RC sticks give tilt angle, yaw rate and collective thrust.
 //!
 //! **Arm conditions** (every rejection produces an event): the estimate is good enough
@@ -53,7 +53,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use core_allocation::allocate_quad_x;
+use core_allocation::{Airmode, Mixer, MixerError, allocate_multirotor};
 use core_compliance::{Compliance, FenceInput, StepResult};
 use core_control::{
     AttitudeController, AttitudeGains, AttitudeSetpoint, ClimbRateController,
@@ -295,6 +295,9 @@ pub struct Autopilot {
     /// Whether position control hit the tilt limit in the previous step (windup).
     tilt_sat: bool,
     motors: MotorModel,
+    /// The frame's mixer, built once from the vehicle's effectiveness
+    /// matrix (ADR-0019). An error refuses every arm.
+    mixer: Result<Mixer, MixerError>,
     last_actuators: ActuatorSet,
     last_sat: SaturationFlags,
     rc: Option<RcInput>,
@@ -389,6 +392,7 @@ impl Autopilot {
             ),
             climb_ctrl: ClimbRateController::multirotor_default(),
             motors: MotorModel::new(),
+            mixer: Mixer::new(&config.vehicle.effectiveness()),
             last_actuators: config.vehicle.safe_state(),
             last_sat: SaturationFlags::default(),
             rc: None,
@@ -948,20 +952,27 @@ impl Autopilot {
                     params::seconds(&self.params, params::DISARM_IDLE_T),
                     &mut out.events,
                 );
+                // Bench profile (props off): the sticks still move the
+                // motors on the ground, so their response can be checked
+                // at any throttle. Nothing flies, so nothing can tip over.
+                let bench = self.config.compliance.bench_profile;
+                let mut collective = collective;
                 if self.landed {
                     // On the ground: no moment (INDI accumulates on the ground), yaw target is the current
                     // heading. In AltHold, if there is no takeoff request, the motors idle.
-                    self.hold_idle(st.gyro_rps, torque_est, st.att);
+                    if !bench {
+                        self.hold_idle(st.gyro_rps, torque_est, st.att);
+                    }
                     self.climb_ctrl.reset();
                     self.vel_ctrl.reset();
                     self.alt_sp = st.altitude_m();
                     self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
-                    let c = if self.manual_throttle() {
-                        collective
-                    } else {
-                        0.0
-                    };
-                    (c, Vec3::ZERO, mode)
+                    if !self.manual_throttle() {
+                        collective = 0.0;
+                    }
+                }
+                if self.landed && !bench {
+                    (collective, Vec3::ZERO, mode)
                 } else if self.mode == FlightMode::Manual {
                     // Rate mode: the sticks command body rates; nothing
                     // levels the vehicle.
@@ -1148,7 +1159,16 @@ impl Autopilot {
         } else {
             collective * self.touchdown
         };
-        let alloc = allocate_quad_x(&p, collective, torque, IDLE_CMD);
+        let Ok(mixer) = &self.mixer else {
+            // Not reachable: no mixer refuses arming. Stop, do not guess.
+            self.last_actuators = self.config.vehicle.safe_state();
+            out.actuators = self.last_actuators;
+            out.control_mode = ControlMode::Passthrough;
+            return;
+        };
+        let airmode =
+            Airmode::from_code(self.params.i32(params::ALLOC_AIRMODE)).unwrap_or_default();
+        let alloc = allocate_multirotor(mixer, &p, collective, torque, IDLE_CMD, airmode);
         if alloc.actuators.saturation.any_torque() {
             out.events.push(t, Event::ActuatorSaturated);
         }
@@ -1299,7 +1319,11 @@ impl Autopilot {
         // pending touchdown must not freeze the gain in the air (a strong
         // vehicle at a low hover stick looked "down and still" and never
         // learned what would have shown it is flying).
-        if self.landed
+        // Nor under the bench profile: the propellers are off, so the
+        // accelerometer's 1 g says nothing about the motors (the bench
+        // scaled commands made the gain climb towards its bound).
+        if self.config.compliance.bench_profile
+            || self.landed
             || self.touchdown < 1.0
             || (self.landing_since.is_some() && !self.manual_throttle())
         {
@@ -2065,11 +2089,16 @@ impl Autopilot {
             // (INAV refuses at 100 %). Arming only: an armed vehicle
             // is never disarmed for it.
             Some(RejectReason::SystemOverloaded)
-        } else if !params::motor_outputs_valid(
-            &self.params,
-            self.config.vehicle.frame(),
-            self.config.board_outputs,
-        ) {
+        } else if self.mixer.is_err()
+            || !params::motor_outputs_valid(
+                &self.params,
+                self.config.vehicle.frame(),
+                self.config.board_outputs,
+            )
+        {
+            // No mixer (the frame's motors cannot give roll, pitch, yaw and
+            // thrust; not possible with the presets) is a motor setup fault
+            // too.
             Some(RejectReason::MotorOutputs)
         } else if !self.attitude_ok(t) {
             Some(RejectReason::EstimatorNotReady)

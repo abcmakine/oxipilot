@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 64;
+pub const COUNT: usize = 65;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -101,6 +101,8 @@ pub const ACRO_EXPO_Y: usize = 57;
 pub const ACC_OFF_FIRST: usize = 58;
 /// `ACC_SCALE_X`: first of three accelerometer scales (x, y, z).
 pub const ACC_SCALE_FIRST: usize = 61;
+/// Allocation airmode (ADR-0019): 0 off, 1 roll/pitch, 2 roll/pitch/yaw.
+pub const ALLOC_AIRMODE: usize = 64;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -703,6 +705,15 @@ pub static DEFS: [ParamDef; COUNT] = [
         "",
         "Accelerometer scale, body z (PX4 CAL_ACC0_ZSCALE). Written by the six-side calibration",
     ),
+    ParamDef {
+        name: "ALLOC_AIRMODE",
+        default: ParamValue::I32(1),
+        min: 0.0,
+        max: 2.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "How the collective thrust makes room for the torques when the motors saturate (PX4 MC_AIRMODE): 0 thrust is only lowered, roll/pitch gives way at low thrust; 1 thrust moves up or down for roll/pitch, yaw never raises it (default); 2 thrust moves for yaw too",
+    },
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -892,7 +903,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 30] = [
+        let groups: [(usize, &[&str]); 31] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -970,6 +981,7 @@ mod tests {
                 ACC_SCALE_FIRST,
                 &["ACC_SCALE_X", "ACC_SCALE_Y", "ACC_SCALE_Z"],
             ),
+            (ALLOC_AIRMODE, &["ALLOC_AIRMODE"]),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [

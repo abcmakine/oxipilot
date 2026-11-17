@@ -21,6 +21,97 @@ use core_types::{ActuatorSet, DofSpec, Vec3};
 /// Motors a frame can have.
 pub const MAX_FRAME_MOTORS: usize = 8;
 
+/// Rows of the effectiveness matrix: torque about body x, y, z (N·m),
+/// then force along body x, y, z (N). The order is [`Axis`].
+pub const CTRL_AXES: usize = 6;
+
+/// Columns of the effectiveness matrix: the actuators allocation can
+/// drive. Today the motors of the largest frame. Servos and larger frames
+/// raise it towards `core_types::limits::MAX_ACTUATORS` (12 motors and 8
+/// servos); each column costs 24 bytes in the matrix and 24 in its
+/// inverse, both held in the autopilot.
+pub const MAX_ALLOC_ACTUATORS: usize = MAX_FRAME_MOTORS;
+
+/// One row of the effectiveness matrix (a control axis), body FRD.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Axis {
+    /// Torque about body x (roll), N·m.
+    Roll = 0,
+    /// Torque about body y (pitch), N·m.
+    Pitch = 1,
+    /// Torque about body z (yaw), N·m.
+    Yaw = 2,
+    /// Force along body x (forward), N.
+    ForceX = 3,
+    /// Force along body y (right), N.
+    ForceY = 4,
+    /// Force along body z (down), N. A multirotor's thrust is negative here.
+    ForceZ = 5,
+}
+
+impl Axis {
+    /// Every axis in row order.
+    pub const ALL: [Self; CTRL_AXES] = [
+        Self::Roll,
+        Self::Pitch,
+        Self::Yaw,
+        Self::ForceX,
+        Self::ForceY,
+        Self::ForceZ,
+    ];
+
+    /// The axis as a bit of an axis mask.
+    #[must_use]
+    pub const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+
+    /// The row index.
+    #[must_use]
+    pub const fn row(self) -> usize {
+        self as usize
+    }
+}
+
+/// Effectiveness matrix B: column `j` is what one unit of actuator `j`
+/// does to each axis. For a motor the unit is one newton of thrust, so B
+/// is in metres (torque per newton) and in N/N (force per newton). The
+/// allocation inverts it once at boot (`core_allocation::Mixer`).
+///
+/// It holds geometry only. The motors' real thrust (the learned thrust
+/// gain) changes the actuator limits, not B, so B never has to be
+/// inverted in flight.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Effectiveness {
+    /// `b[axis][actuator]`; columns from `actuators` on are zero.
+    pub b: [[f32; MAX_ALLOC_ACTUATORS]; CTRL_AXES],
+    /// Actuators in use (columns filled).
+    pub actuators: usize,
+    /// Axes the vehicle must control ([`Axis::bit`] mask): a matrix that
+    /// cannot produce one of them gives no mixer, and the vehicle does
+    /// not arm.
+    pub required: u8,
+}
+
+impl Effectiveness {
+    /// The axis vector `B t` that actuator values `t` produce (missing
+    /// entries count as zero).
+    #[must_use]
+    pub fn apply(&self, t: &[f32]) -> [f32; CTRL_AXES] {
+        let mut out = [0.0; CTRL_AXES];
+        for (row, o) in self.b.iter().zip(&mut out) {
+            *o = row
+                .iter()
+                .zip(t)
+                .take(self.actuators)
+                .map(|(b, t)| b * t)
+                .sum();
+        }
+        out
+    }
+}
+
 /// Multirotor frame geometry (ADR-0016). One firmware flies every frame;
 /// `FRAME_TYPE` picks it at boot. The numbers are stable (parameter values,
 /// log wire).
@@ -226,6 +317,31 @@ impl MultirotorParams {
         }
         m
     }
+
+    /// Effectiveness matrix of the frame: per motor, one newton of thrust
+    /// along body -z at `arm_m` times the preset's unit position gives
+    /// torque `(-right·arm, forward·arm, spin·yaw_moment_per_thrust)` and
+    /// force `(0, 0, -1)`. The presets stay the only geometry source
+    /// (ADR-0016); the thrust gain does not enter (see [`Effectiveness`]).
+    /// Roll, pitch, yaw and vertical force are required.
+    #[must_use]
+    pub fn effectiveness(&self) -> Effectiveness {
+        let a = self.arm_m;
+        let k = self.yaw_moment_per_thrust_m;
+        let mut b = [[0.0; MAX_ALLOC_ACTUATORS]; CTRL_AXES];
+        let g = self.frame.geometry();
+        for (j, &(fx, fy, s)) in g.iter().enumerate().take(MAX_ALLOC_ACTUATORS) {
+            b[Axis::Roll.row()][j] = -fy * a;
+            b[Axis::Pitch.row()][j] = fx * a;
+            b[Axis::Yaw.row()][j] = s * k;
+            b[Axis::ForceZ.row()][j] = -1.0;
+        }
+        Effectiveness {
+            b,
+            actuators: g.len().min(MAX_ALLOC_ACTUATORS),
+            required: Axis::Roll.bit() | Axis::Pitch.bit() | Axis::Yaw.bit() | Axis::ForceZ.bit(),
+        }
+    }
 }
 
 /// Model of the thrust the motors actually produce.
@@ -324,6 +440,14 @@ impl Vehicle {
     pub const fn frame(&self) -> Frame {
         match self {
             Self::Multirotor(p) => p.frame,
+        }
+    }
+
+    /// Effectiveness matrix (allocation inverts it once at boot).
+    #[must_use]
+    pub fn effectiveness(&self) -> Effectiveness {
+        match self {
+            Self::Multirotor(p) => p.effectiveness(),
         }
     }
 

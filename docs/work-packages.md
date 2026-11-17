@@ -88,6 +88,7 @@ owner's bench; what can be done in SITL comes first.
 | Audit 2 | Cross-cutting audit of core, firmware and docs | **done** (host and SITL only; not flashed, 2026-11-16) | Platform faults block arming (`PlatformFault`, log schema 12), ground-station disarm refused in the air unless forced (`NotLanded`, param2 21196), manual-throttle landing rule, Betaflight `cw*` rotation names, exact MAVLink values, log off on a shared IMU bus, SmartAudio 2.1 power list. Nothing of it verified on the board yet |
 | E14 (ADR-0018) | ESC link: one-wire bootloader link and ESC identification, read-only | **done, verified on the board** (2026-11-17, four Bluejay 0.19 ESCs; see E14 notes) | `oxi-esc` (Apache-2.0: CRC-16/ARC, requests without erase/write, sans-I/O client, identification, simulated bootloader, 22 tests); `platform_embassy::onewire` (TIM7 software UART at 96 kHz, priority 0); firmware `escid.rs` (`COMMAND_LONG` 31011, interlocks, pin handover in the control interrupt, one STATUSTEXT per ESC, status slot 15); `Inputs::motor_outputs_held` and `OutputsHeld` (wire code 22), log schema 13. Not verified: BLHeli_S and AM32 on real ESCs, a cable pulled by hand during a session |
 | B9 | Load rule: 1 s average step load refuses arming at 80 % | **done, average measured on the board** (2026-11-17; the refusal itself is host-tested only, see B9 notes) | `oxi_board::load::LoadWindow`, `Inputs::system_overloaded`, `RejectReason::SystemOverloaded` (wire code 23), log schema 14, status slot 16 |
+| E17 (ADR-0019) | Control allocation from an effectiveness matrix: pseudo-inverse at boot, sequential desaturation, `ALLOC_AIRMODE` | **done, on GEPRC F405** (2026-11-17; step time and roll response measured, motor order not checked, see E17 notes) | `core_vehicle::Effectiveness`, `core_allocation::Mixer` / `allocate_multirotor`, old mixer kept as test oracle; equal to the old mixer in the default airmode within 6e-6 N |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -135,6 +136,8 @@ owner's bench; what can be done in SITL comes first.
 | DShot duty (2026-11-17) | 154248 B + 16156 B | 30208 B bss | edge table with Betaflight's 7/20 / 14/20 duty, flash accelerator on |
 | E14 ESC identification (2026-11-17) | 162224 B + 16924 B | 31968 B bss | flash total 199180 B, RAM 53668 B; `oxi-esc` client and decoding, one-wire TIM7 link, session task (pool 456 B), notice store (1 KB) |
 | B9 load rule (2026-11-17) | 163632 B + 17076 B | 32008 B bss | flash total 200772 B, RAM 53740 B; 1 s load window, status slot 16, `SystemOverloaded` text |
+| E17 allocation (2026-11-17) | flash total 207952 B | RAM 54132 B | effectiveness-matrix mixer (ADR-0019); before it on the same branch: 200108 B / 53700 B, so +7844 B flash, +432 B RAM (B and M, 384 B, in the autopilot) |
+| E17 bench rules (2026-11-17) | flash total 207984 B | RAM 54132 B | bench profile: no gain learning, landed keeps the torque in the stick modes; +32 B flash |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1139,6 +1142,110 @@ Configuration"); the code was not read.
 - **Not verified on the board:** the refusal itself. Nothing on the bench
   drives the loop to 80 %, so "arm refused: system overloaded" is covered
   by the host tests and the replay test only.
+
+## E17 notes — effectiveness-matrix allocation (ADR-0019)
+
+- **Plan check:** plan §5.6 foresees `effectiveness(...) -> Matrix<CTRL_DIM,
+  ACT_DIM>` and `allocate(wrench, sat)`; this is that form. ADR-0016 §2
+  (the closed-form mixer) is replaced; ADR-0016's presets stay the only
+  geometry source; ADR-0007 holds (`Vehicle::effectiveness` is a match, no
+  trait object); ADR-0015 output roles are unchanged. No deviation from the
+  owner's brief except: a missing mixer reuses `RejectReason::MotorOutputs`
+  (a new reason would have been a log schema change for a case the presets
+  cannot reach).
+- **What changed:** `core_vehicle::Effectiveness` (6 x 8, metric) and
+  `MultirotorParams::effectiveness`; `core_allocation::Mixer` (pseudo-inverse
+  once in `Autopilot::new`, dependent rows dropped in PX4's priority order,
+  `MixerError` instead of a panic), `Mixer::allocate` (sequential
+  desaturation, `Airmode`), `allocate_multirotor`, `Allocation::unallocated`.
+  New parameter `ALLOC_AIRMODE` (default 1, disarmed only; 65 parameters).
+  `allocate_quad_x` stays as a test oracle (`core-allocation/src/oracle.rs`).
+  Log schema unchanged: the allocation is not logged, the logged outputs keep
+  their form.
+- **Tests:** B against `torque_from_thrusts` and `B · M = I` for every frame;
+  degenerate matrices (dead column, all zero, NaN/inf entry, no actuator,
+  dependent yaw) give an error; 20 000 seeded demands per frame against the
+  old mixer: 82 240 of 120 000 saturate, max thrust difference 2.9e-6 N
+  unsaturated and 5.7e-6 N saturated, no saturation flag different; limits
+  hold for NaN, infinities and `f32::MAX` in all three airmodes; one
+  targeted test per airmode; in the core, a vehicle with no mixer cannot
+  arm and `ALLOC_AIRMODE` 0 gives less roll than 1 near idle. All gates
+  pass, the JSBSim one included; SITL flight tests and the four scenarios
+  pass with no threshold moved; a fresh `sim-runner --alt 10 --duration 8
+  --log` replays identically (8000 steps, 0 mismatches).
+- **Per-step cost** (estimate, not measured on the board): about 50
+  multiply-adds to mix, two two-pass desaturations over 4-8 motors (a
+  division per motor out of range), 48 multiply-adds for the achieved
+  wrench, the same square roots as before; roughly 150-250 float operations
+  against about 60 for the old mixer. The inverse costs nothing per step.
+- **Part 0, the bench report "a roll command did not change the motors
+  enough":** the allocator is not the cause. Measured on the host (core in
+  Stabilize, bench profile, still IMU, baro present as on the GEPRC board,
+  full right roll stick):
+  - Below about 37 % throttle the vehicle counts as landed (take-off needs
+    90 % of the model's hover thrust, a climb or a 0.5 m rise when a
+    height estimate exists), and landed means zero torque: all four motors
+    equal (0.114 at 1050 us, 0.192 at 1300 us). The roll stick moves
+    nothing at all. Without a baro the stick above the bottom counts as
+    take-off and the differential appears at once.
+  - At 1400 us (not landed) the first step gives 0.163 / 0.249 (about 170
+    DShot steps between the sides), which is what the allocator should
+    give for INDI's 1.83 N·m (2.59 N per motor). Over 3 s it shrinks to
+    0.203 / 0.221 (about 36 DShot steps).
+  - Why it shrinks: the motor model and so INDI's torque estimate and the
+    thrust-gain learning are fed the bench-scaled commands
+    (`last_actuators` after `bench_scale`). The model then sees far less
+    thrust than the 1 g the IMU reads, learns a thrust gain towards 5
+    (4.78 after 3 s) and the collective grows to 92 N; with limits five
+    times wider the same torque is a smaller command difference. Without
+    the bench profile INDI winds up instead (no rotation follows) and the
+    sides saturate at 0.08 / 1.00 within 0.2 s.
+  - So the limits come from the landed rule and from the bench profile's
+    interaction with the motor model and gain learning, not from the mixer
+    or the square root.
+  - **Fixed (owner's approval, 2026-11-17), bench profile only:** the
+    thrust gain is not learned, and landed no longer zeroes the torque in
+    the stick modes (Manual, Stabilize, AltHold, PositionHold). Left
+    side minus right side after a full right roll stick, first step and
+    after 3 s (command units, DShot steps at 1999 a unit):
+    1050 us 0 -> 0.139 / 0.147 (278 / 294); 1300 us 0 -> 0.102 / 0.115
+    (205 / 230); 1400 us 0.086 / 0.018 before, 0.085 / 0.093 now
+    (170 / 187); the gain stays 1. Tests:
+    `on_the_bench_a_roll_stick_moves_the_motors_at_low_throttle`,
+    `on_the_bench_the_roll_difference_does_not_shrink_and_the_gain_stays`,
+    `off_the_bench_a_landed_vehicle_keeps_equal_motors_and_the_gain_learns`.
+  - **Left as is:** the motor model keeps getting the bench-scaled
+    commands. They are what the ESCs get, and they keep INDI's on-desk
+    demand proportional (about 2 N·m for a full stick); the allocated
+    commands would let INDI wind up to the 30 % cap within 0.2 s, as it
+    does with the profile off. Also unchanged: landing detection, the
+    idle disarm (stick at the bottom), the climb and velocity resets on
+    the ground, the 30 % cap and the 60 s limit; Return, Mission and Land
+    still cut the torque when landed. Not run on the board.
+  - **Flight unchanged:** an 8 s SITL log (`--alt 10 --duration 8`)
+    written by the core before the change replays on the new core with 0
+    mismatches in 8000 steps, and the same run with the new core writes a
+    byte-identical log; all flight tests and scenarios pass with no
+    threshold moved.
+- **On the board, GEPRC F405, 2026-11-17** (build with `main` merged in,
+  so with the load rule):
+  - Desk, USB only: last step 214 us, longest 485 us, 1 s load 24 %,
+    0 overruns. The same as before the new mixer (24 %, 484 us).
+  - Armed, battery in, motors spinning, propellers off: 1 s load 36 %,
+    longest step 603 us (567 us with the old mixer), 0 overruns.
+  - Roll stick at the lowest throttle (bench profile, Stabilize then
+    Manual), from `SERVO_OUTPUT_RAW`: centred, all four outputs at
+    1080 us. Full right: outputs 1 and 2 at 1223 us, 3 and 4 at 1080 us.
+    Full left: 3 and 4 at 1223 us, 1 and 2 at 1080 us. The difference of
+    143 us matches the host figure (0.139 to 0.147 of the range) and held
+    for the three seconds the stick was held. Before the bench rules the
+    difference at this throttle was zero.
+  - **Not verified:** that outputs 1 and 2 are the motors on the left
+    side of the airframe (motor order and direction, roadmap A7); pitch
+    and yaw stick response; a throttle above the landed threshold.
+- Size: see the size history (E17 row).
+- **Not done (by the brief):** motor failure (mask and rebuild), fixed
+  wing, PX4's 15 % yaw margin.
 
 ## Road to first flight (agreed 2026-11-12)
 

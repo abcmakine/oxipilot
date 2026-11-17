@@ -30,7 +30,9 @@ code, the code is given.
 | **Pseudo-measurement** | A measurement the filter makes up when nothing real aids it: zero velocity on the ground, a loose fixed position in the air, a drag model. |
 | **Rate split** | ADR-0012: state propagation every IMU sample, covariance every fourth, never in the same step as a fusion. |
 | **INDI** | Incremental nonlinear dynamic inversion: the rate controller commands a change of torque from the measured angular acceleration (`core-control`). |
-| **Allocation** | Torque and collective thrust to motor commands, with saturation order roll/pitch, collective, yaw (`allocate_quad_x`). |
+| **Allocation** | Torque and collective thrust to motor commands through the inverse of the effectiveness matrix, with saturation order roll/pitch, collective, yaw (`core_allocation::Mixer`, ADR-0019). |
+| **Airmode** | How far the collective thrust may move to make room for the torques when motors saturate (`ALLOC_AIRMODE`, PX4 `MC_AIRMODE`). |
+| **Effectiveness matrix** | B: what one unit of each actuator does to each control axis (torque roll/pitch/yaw, force x/y/z); built from the frame preset (`core_vehicle::Effectiveness`). |
 | **Thrust gain** | The vehicle's real thrust over the reference model's, learned in flight (`learn_thrust_gain`); the reason no vehicle mass or motor parameters exist. |
 | **Reference vehicle** | The 2 kg quad of the simulator (`MultirotorParams::quad_x_2kg`), put on the chosen frame by `reference_on`; the firmware and SITL both run the core on it. |
 | **Touchdown ramp** | With an automatic throttle, the thrust is ramped to zero over 0.7 s before a suspected landing is believed ([landing detection](../subsystems/modes-and-failsafe.md#landing-detection)). |

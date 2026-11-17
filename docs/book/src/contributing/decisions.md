@@ -26,6 +26,7 @@ that changes is updated in place with the reason, not silently.
 | 0016 | One firmware for every frame; the frame is a parameter |
 | 0017 | Transmitter switches as in PX4; video transmitter control for any transmitter |
 | 0018 | ESC link: bootloader passthrough on the motor signal wire |
+| 0019 | Control allocation from an effectiveness matrix (replaces 0016 §2) |
 
 The ADR files are in the repository: `docs/adr/` (file names are still
 Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).

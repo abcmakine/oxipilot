@@ -18,11 +18,15 @@ kept identical in the core and in the simulator. Background:
    `MAX_FRAME_MOTORS` (8) motors: the firmware drives at most 8 DShot
    outputs (`platform_embassy::dshot::MAX_MOTORS`) and `OUTn_FUNC` exists
    for 8 outputs.
-2. **Allocation.** `allocate_quad_x` (`crates/core-allocation`, the name
-   is historical) inverts any frame's roll/pitch effectiveness by least
-   squares and shares yaw equally by spin. It assumes a balanced frame
-   (motors symmetric about the centre, equal spins each way); an
-   asymmetric frame needs allocation work and tests there first.
+2. **Allocation.** Nothing to write: `MultirotorParams::effectiveness`
+   builds the frame's effectiveness matrix from the table and
+   `core_allocation::Mixer` inverts it at boot (ADR-0019). The tests in
+   `crates/core-allocation/src/tests.rs` loop over `Frame::ALL`: B against
+   `torque_from_thrusts`, `B · M = I`, an equal collective share per motor
+   (the roll/pitch fitting step assumes it; a frame that breaks it needs
+   allocation work first) and the comparison with the old mixer. A frame
+   that cannot give roll, pitch, yaw and thrust gets no mixer and does not
+   arm.
 3. **Geometry, simulator.** The same table in `sim/vehicles/src/lib.rs`,
    `pub mod frames`, and its code in `frames::geometry` (an unknown code
    falls back to quad X there, so a missing arm flies the wrong frame
