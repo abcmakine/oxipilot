@@ -87,7 +87,7 @@ owner's bench; what can be done in SITL comes first.
 | IMU frame | IMU axes to FRD, level check for arming, Manual mode | **done, on GEPRC F405** (2026-11-16) | Chip z-up frame turned into FRD (`platform_embassy::board::rotate`); `NotLevel` arm refusal; bench limit scales into idle..30 %; `SERVO_OUTPUT_RAW`; Manual (rate) mode with `ACRO_RATE`, `ACRO_YAW_RATE`, `ACRO_EXPO`, `ACRO_EXPO_Y`. Every earlier board test ran on an upside-down estimate |
 | Audit 2 | Cross-cutting audit of core, firmware and docs | **done** (host and SITL only; not flashed, 2026-11-16) | Platform faults block arming (`PlatformFault`, log schema 12), ground-station disarm refused in the air unless forced (`NotLanded`, param2 21196), manual-throttle landing rule, Betaflight `cw*` rotation names, exact MAVLink values, log off on a shared IMU bus, SmartAudio 2.1 power list. Nothing of it verified on the board yet |
 | E14 (ADR-0018) | ESC link: one-wire bootloader link and ESC identification, read-only | **done, host-tested only** (2026-11-17; not flashed, see E14 notes) | `oxi-esc` (Apache-2.0: CRC-16/ARC, requests without erase/write, sans-I/O client, identification, simulated bootloader, 22 tests); `platform_embassy::onewire` (TIM7 software UART at 96 kHz, priority 0); firmware `escid.rs` (`COMMAND_LONG` 31011, interlocks, pin handover in the control interrupt, one STATUSTEXT per ESC, status slot 15); `Inputs::motor_outputs_held` and `OutputsHeld` (wire code 22), log schema 13. Not verified with powered ESCs |
-| B9 | Load rule: 1 s average step load refuses arming at 80 % | **done, host-tested only** (2026-11-17; not flashed, average not yet measured on the board, see B9 notes) | `oxi_board::load::LoadWindow`, `Inputs::system_overloaded`, `RejectReason::SystemOverloaded` (wire code 23), log schema 14, status slot 16 |
+| B9 | Load rule: 1 s average step load refuses arming at 80 % | **done, average measured on the board** (2026-11-17; the refusal itself is host-tested only, see B9 notes) | `oxi_board::load::LoadWindow`, `Inputs::system_overloaded`, `RejectReason::SystemOverloaded` (wire code 23), log schema 14, status slot 16 |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -1130,10 +1130,15 @@ Configuration"); the code was not read.
 - The average-load rule does not replace the principle that heavy work is
   spread so it does not meet in one step (ADR-0012 point 4), and the
   worst-step line stays.
-- **Measured:** nothing new. B9 is judged sufficient for the first flight
-  on the 2026-11-17 numbers (typical 205 us, so about 20 % average; worst
-  603 us); the 1 s average is not yet measured on the board. Re-measure
-  when position flight (GNSS position, missions) is added.
+- **Measured on the board, 2026-11-17 (GEPRC F405):** on the desk (USB
+  only) the 1 s average is 24 %, worst step 484 us, 0 overruns. Armed
+  with a battery, motors spinning, propellers off: the highest window
+  since boot is 37 %, worst step 567 us, 0 overruns. B9 is judged
+  sufficient for the first flight on these numbers. Re-measure when
+  position flight (GNSS position, missions) is added.
+- **Not verified on the board:** the refusal itself. Nothing on the bench
+  drives the loop to 80 %, so "arm refused: system overloaded" is covered
+  by the host tests and the replay test only.
 
 ## Road to first flight (agreed 2026-11-12)
 
