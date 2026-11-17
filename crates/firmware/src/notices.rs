@@ -153,7 +153,7 @@ pub fn take() -> Option<StatusText> {
 }
 
 fn reason(code: u32) -> &'static str {
-    const ALL: [RejectReason; 23] = [
+    const ALL: [RejectReason; 24] = [
         RejectReason::EstimatorNotReady,
         RejectReason::ModeUnsupportedForVehicle,
         RejectReason::MissingSensorForMode,
@@ -177,6 +177,7 @@ fn reason(code: u32) -> &'static str {
         RejectReason::NotLanded,
         RejectReason::NotDisarmed,
         RejectReason::OutputsHeld,
+        RejectReason::SystemOverloaded,
     ];
     match ALL.into_iter().find(|r| *r as u32 == code) {
         Some(RejectReason::EstimatorNotReady) => "estimator not ready",
@@ -203,6 +204,7 @@ fn reason(code: u32) -> &'static str {
         Some(RejectReason::NotLanded) => "in the air (force: param2 21196)",
         Some(RejectReason::NotDisarmed) => "disarm first",
         Some(RejectReason::OutputsHeld) => "ESC link in use, wait 5 s",
+        Some(RejectReason::SystemOverloaded) => "system overloaded",
         None => "?",
     }
 }

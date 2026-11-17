@@ -26,6 +26,34 @@ fixed ring buffers with a cursor per subscriber, safe from an interrupt.
 that period is dropped and the one after is skipped, so I/O keeps
 running and the overrun is counted and reported.
 
+## Load rule
+
+How Oxipilot judges load, the INAV and Betaflight way, without changing
+the loop (ADR-0002 stays: a hard 1 kHz interrupt):
+
+- **Sustained load refuses arming.** The control interrupt adds every
+  step's duration to a window of 1000 steps (`oxi_board::load::LoadWindow`:
+  one add, one increment and one compare a step, one division a second).
+  The window's average, as a percentage of the 1000 us period, goes out
+  as status slot 16 (`load 1s avg 20% max 23%, arm limit 80%`). A window
+  at or above 80 % (`OVERLOAD_PERCENT`, a constant) sets
+  `Inputs::system_overloaded`, and the core refuses every arm, the RC
+  switch and the ground station alike (`SystemOverloaded`, "arm refused:
+  system overloaded"); a window below 80 % clears it. INAV refuses at
+  100 %; 80 % leaves margin. An armed vehicle is never disarmed by it.
+  A period skipped after an overrun is not a step, so a loop whose every
+  step outlasts the period reads above 100 %.
+- **A single late step is jitter.** It is an overrun: counted
+  (`overruns` in status slot 1; the board does not raise
+  `Event::LoopOverrun` today), never a reason to refuse or disarm.
+- **The worst step stays measured** (slots 1, 6 and 14).
+
+The average rule does not replace the principle that heavy work is
+spread so it does not meet in one step (ADR-0012 point 4, one fusion
+source a step), and the worst-step line stays. The 1 s average has not
+yet been measured on the board; from the typical step (~205 us) it should
+read about 20 %.
+
 ## Measured cost (GEPRC F405, 168 MHz)
 
 Measured on the board with the DWT cycle counter, never estimated from

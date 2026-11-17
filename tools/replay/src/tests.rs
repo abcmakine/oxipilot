@@ -171,6 +171,54 @@ fn closed_loop_flight_log_replays_identically() {
 }
 
 #[test]
+fn replay_refuses_the_same_arm_while_the_loop_was_overloaded() {
+    // Ground station arms in every step; the platform reported an
+    // overloaded loop in the first half. The logged outputs carry the
+    // `SystemOverloaded` refusals; the re-run must raise the same events.
+    let mut log = Vec::new();
+    let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
+    let h = header();
+    let n = oxi_log::write_header(&h, &mut buf).unwrap();
+    log.extend_from_slice(&buf[..n]);
+    let mut ap = Autopilot::new(Config {
+        loop_rate_hz: h.loop_rate_hz,
+        rng_seed: h.rng_seed,
+        vehicle: h.vehicle,
+        compliance: h.compliance,
+        params: h.params,
+        reset_cause: h.reset_cause,
+        board_outputs: h.board_outputs,
+        platform_fault: h.platform_fault,
+    });
+    let a = arm();
+    let mut refused = 0;
+    for i in 0..10u64 {
+        let t = Timestamp::from_micros(i * 1000);
+        let inp = Inputs {
+            commands: &a,
+            system_overloaded: i < 5,
+            ..Inputs::empty()
+        };
+        let out = ap.step(t, &inp);
+        if out.events.iter().any(|(_, e)| {
+            e == core_types::Event::ArmRejected {
+                reason: core_types::RejectReason::SystemOverloaded,
+            }
+        }) {
+            refused += 1;
+        }
+        let n = oxi_log::write_step(t, &inp, &mut buf).unwrap();
+        log.extend_from_slice(&buf[..n]);
+        let n = oxi_log::write_outputs(&out, &mut buf).unwrap();
+        log.extend_from_slice(&buf[..n]);
+    }
+    assert_eq!(refused, 5);
+    let r = replay(&log, 0.0).unwrap();
+    assert_eq!(r.compared, 10);
+    assert!(r.is_clean(), "{r:#?}");
+}
+
+#[test]
 fn tampered_output_is_caught() {
     let a = arm();
     let steps: Vec<(u64, &[StampedCommand])> = (0..10).map(|i| (i * 1000, &a[..])).collect();

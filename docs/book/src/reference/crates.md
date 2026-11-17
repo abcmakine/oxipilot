@@ -17,7 +17,7 @@
 | `oxi-log` | `crates/log` | GPL-3.0-or-later | Input-complete log schema and encoder |
 | `oxi-drivers` | `crates/drivers` | GPL-3.0-or-later | Sensor and actuator drivers over HAL traits |
 | `oxi-hal` | `crates/hal` | Apache-2.0 | HAL surface: traits only (ADR-0010) |
-| `oxi-board` | `crates/board` | Apache-2.0 | Board definition, lint, board image, firmware stamp |
+| `oxi-board` | `crates/board` | Apache-2.0 | Board definition, lint, board image, firmware stamp, loop load window |
 | `oxi-mavlink` | `crates/mavlink` | Apache-2.0 | MAVLink 2 framing and messages |
 | `oxi-esc` | `crates/esc` | Apache-2.0 | ESC bootloader link, read-only (ADR-0018): frames, CRC-16/ARC, sans-I/O client, ESC identification, simulated bootloader |
 | `platform-embassy` | `crates/platform-embassy` | GPL-3.0-or-later | STM32F4 platform (outside the workspace) |

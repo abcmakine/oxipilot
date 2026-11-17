@@ -370,6 +370,8 @@ pub struct Autopilot {
     fence_forced: bool,
     /// `Inputs::motor_outputs_held` of the current step (ADR-0018).
     outputs_held: bool,
+    /// `Inputs::system_overloaded` of the current step.
+    overloaded: bool,
 }
 
 impl Autopilot {
@@ -434,6 +436,7 @@ impl Autopilot {
             fence_input: FenceInput::default(),
             fence_forced: false,
             outputs_held: false,
+            overloaded: false,
             config,
         }
     }
@@ -478,6 +481,7 @@ impl Autopilot {
         let mut out = Outputs::safe(t);
         out.compliance = self.fence_step.verdict;
         self.outputs_held = input.motor_outputs_held;
+        self.overloaded = input.system_overloaded;
 
         // 1. Time. Time going backwards is not accepted: the state does not advance, but
         //    the stop path is not closed and the actuators stay at the last command.
@@ -2080,6 +2084,11 @@ impl Autopilot {
             // ADR-0018: an ESC link session has the motor pins, or gave
             // them back less than 5 s ago; the RC switch is refused too.
             Some(RejectReason::OutputsHeld)
+        } else if self.overloaded {
+            // The platform's 1 s average step load is at or above 80 %
+            // (INAV refuses at 100 %). Arming only: an armed vehicle
+            // is never disarmed for it.
+            Some(RejectReason::SystemOverloaded)
         } else if self.mixer.is_err()
             || !params::motor_outputs_valid(
                 &self.params,
