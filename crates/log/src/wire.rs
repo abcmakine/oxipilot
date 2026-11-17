@@ -598,6 +598,7 @@ wire_enum!(RejectReason {
     OutputsHeld = 22,
     SystemOverloaded = 23,
     BatteryLow = 24,
+    ArmSwitchHigh = 25,
 });
 wire_enum!(Frame {
     QuadX = 0,

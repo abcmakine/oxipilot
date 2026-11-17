@@ -47,7 +47,7 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log schema version. Increased on every backward-incompatible change in the encoding.
-pub const SCHEMA_VERSION: u16 = 16;
+pub const SCHEMA_VERSION: u16 = 17;
 
 /// The first four bytes of the header record.
 pub const MAGIC: [u8; 4] = *b"OXIL";

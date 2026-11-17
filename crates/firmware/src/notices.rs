@@ -137,6 +137,10 @@ pub fn take() -> Option<StatusText> {
     let mut t = Buf { b: [0; 50], n: 0 };
     let cv = v & 0xFFFF;
     let sev = match (v >> 16) & 0xFF {
+        ARM_REFUSED if a == RejectReason::AlreadyInState as u32 => {
+            let _ = write!(t, "arm refused: already armed");
+            severity::WARNING
+        }
         ARM_REFUSED => {
             let _ = write!(t, "arm refused: {}", reason(a));
             severity::WARNING
@@ -221,7 +225,7 @@ pub fn take() -> Option<StatusText> {
 }
 
 fn reason(code: u32) -> &'static str {
-    const ALL: [RejectReason; 25] = [
+    const ALL: [RejectReason; 26] = [
         RejectReason::EstimatorNotReady,
         RejectReason::ModeUnsupportedForVehicle,
         RejectReason::MissingSensorForMode,
@@ -247,6 +251,7 @@ fn reason(code: u32) -> &'static str {
         RejectReason::OutputsHeld,
         RejectReason::SystemOverloaded,
         RejectReason::BatteryLow,
+        RejectReason::ArmSwitchHigh,
     ];
     match ALL.into_iter().find(|r| *r as u32 == code) {
         Some(RejectReason::EstimatorNotReady) => "estimator not ready",
@@ -275,6 +280,7 @@ fn reason(code: u32) -> &'static str {
         Some(RejectReason::OutputsHeld) => "ESC link in use, wait 5 s",
         Some(RejectReason::SystemOverloaded) => "system overloaded",
         Some(RejectReason::BatteryLow) => "battery low (BAT_WARN_V)",
+        Some(RejectReason::ArmSwitchHigh) => "arm switch was on: off, then on",
         None => "?",
     }
 }

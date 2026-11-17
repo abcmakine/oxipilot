@@ -1525,7 +1525,20 @@ async fn handle_command(
                     None => result::ACCEPTED,
                 }
             }
-            Err(r) => r,
+            Err(r) => {
+                if c.command == cmd::COMPONENT_ARM_DISARM {
+                    // B8: every arm refusal is said, this one too.
+                    let st = StatusText {
+                        severity: severity::WARNING,
+                        text: Text50::from_text("arm refused: param1 must be 1 (0 disarms)"),
+                    };
+                    let mut b = [0u8; MAX_FRAME_LEN];
+                    let n = encode(&st, *seq, VEHICLE, &mut b);
+                    *seq = seq.wrapping_add(1);
+                    let _ = write(class, &b[..n]).await;
+                }
+                r
+            }
         }
     } else if save && !params::fits() {
         // Never claim a save that cannot happen.

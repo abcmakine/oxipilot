@@ -82,41 +82,48 @@ ground station (`DO_SET_MODE` 7, `NAV_LAND`), the mode switch (an
 
 ## Arming
 
-Refused, each time with an `ArmRejected` event and a reason, when: the
-kill switch is high (`KillSwitch`, whoever asks: the arm switch or the
-ground station), the
-last start was a watchdog or brown-out reset (`UnexpectedReset`), the
-platform found a fault at boot (`PlatformFault`: firmware CRC mismatch,
-board setup incomplete, or the parameter store did not give the last
-saved table; see [Firmware boot](firmware-boot.md)), the platform holds
-the motor outputs (`OutputsHeld`, "ESC link in use, wait 5 s": an ESC
-identification session runs or ended less than 5 s ago,
-`Inputs::motor_outputs_held`; the arm switch and the ground station
-alike, see [ESC link](esc-link.md)), the control loop is overloaded
-(`SystemOverloaded`, "system overloaded": the last 1 s window's average
-step load was at or above 80 % of the period, `Inputs::system_overloaded`;
-the arm switch and the ground station alike, an armed vehicle is not
-disarmed, see [Timing](../architecture/timing.md#load-rule)), the
-estimator is not ready, compliance denies it (outside the fence, Remote
-ID required but not confirmed), RC is missing, the throttle is not low, or
-a motor position has no output (`MotorOutputs`, see Drivers), two RC
-functions share a channel (`RcChannels`), or the vehicle is tilted more
-than 30 degrees or upside down (`NotLevel`, as PX4 and ArduPilot; a
-wrong IMU rotation in a board file shows up here first). The 30 degrees
-are fixed (`ARM_TILT_MAX_RAD`), not `STAB_TILT_MAX`: that is how far the
-stick tilts the vehicle, and tuning it down must not block arming on a
-slope. The ground station can arm,
-disarm and change mode on the board too (`COMMAND_LONG`, see the MAVLink
-contract): the firmware hands the command to the core through
-`COMMANDS`, where it gets the same checks.
-
-The checks run in a fixed order and the first failure is the reason
-reported (`arm_reject_reason`): already armed (`AlreadyInState`), kill
-switch, unexpected reset, platform fault, outputs held, motor outputs, estimator, tilt,
-compliance, RC, RC channels, throttle. An accepted arm always enters
+Every refusal leaves an `ArmRejected` event with a reason, and on the
+board a WARNING STATUSTEXT `arm refused: <text>` (the texts are in
+`crates/firmware/src/notices.rs`; a STATUSTEXT holds 50 characters). The
+arm switch and the ground station get the same checks: the switch is
+turned into the same `Command::Arm` (`rc_switches`). The checks run in
+the order of the table (`arm_reject_reason`, `crates/core-autopilot/src/lib.rs`)
+and the first failure is the reason given. An accepted arm always enters
 **Stabilize**; the mode switch then selects its position once. The whole
 path from the ground station is in
 [Life of a ground-station command](../architecture/ground-command.md#arm).
+
+| # | Reason (wire code) | Refused when | STATUSTEXT (`arm refused: ...`) | Test |
+|---|---|---|---|---|
+| 1 | `AlreadyInState` (5) | already armed | `already armed` | `arming_an_armed_vehicle_is_refused_as_already_armed` |
+| 2 | `KillSwitch` (17) | the kill switch (`RC_KILL_CH`) is high, whoever asks | `kill switch is on` | `the_kill_switch_stops_the_motors_in_the_air_and_blocks_arming`, `the_kill_switch_refuses_a_ground_station_arm_too` |
+| 3 | `UnexpectedReset` (14) | the last start was a watchdog or brown-out reset; a power cycle or the reboot command clears it | `unexpected reset, reboot` | `a_watchdog_or_brown_out_reset_refuses_arming_and_a_deliberate_one_does_not`; SITL `after_a_watchdog_reset_arming_is_refused` |
+| 4 | `PlatformFault` (19) | the platform found a fault at boot (`Config::platform_fault`, see [Firmware boot](firmware-boot.md)) | one of `firmware CRC mismatch: reflash`, `board setup fault (boot message)`, `params reset to defaults: check, Save`, `param save failed: check, Save again` | `a_platform_fault_blocks_every_arm` |
+| 5 | `OutputsHeld` (22) | an ESC link session runs or ended less than 5 s ago (`Inputs::motor_outputs_held`, [ESC link](esc-link.md)) | `ESC link in use, wait 5 s` | `held_motor_outputs_refuse_every_arm_and_release_lets_it_through` |
+| 6 | `SystemOverloaded` (23) | the last 1 s window's average step load is 80 % of the period or more (`Inputs::system_overloaded`, [Timing](../architecture/timing.md#load-rule)); an armed vehicle is not disarmed | `system overloaded` | `an_overloaded_loop_refuses_the_arm_switch`, `an_overloaded_loop_refuses_the_ground_station_arm` |
+| 7 | `MotorOutputs` (15) | a motor position of the frame has no output or two (`OUTn_FUNC`), an output beyond the board's, or no mixer for the frame | `motor outputs (OUTn_FUNC)` | `arming_is_refused_when_a_motor_position_has_no_output`, `a_vehicle_whose_motors_give_no_mixer_cannot_arm` |
+| 8 | `EstimatorNotReady` (0) | the attitude estimate is not good enough for control | `estimator not ready` | `arming_is_refused_before_the_estimate_is_ready` |
+| 9 | `NotLevel` (18) | tilted more than 30 degrees or upside down (`ARM_TILT_MAX_RAD`, fixed; not `STAB_TILT_MAX`, so a tuned-down stick tilt does not block arming on a slope); a wrong IMU rotation shows here first | `not level (or IMU rotation wrong)` | `arming_is_refused_upside_down_or_tilted_and_allowed_level`, `the_arming_tilt_limit_does_not_follow_the_stick_tilt_parameter` |
+| 10 | `ComplianceDenied` (3) | outside the geofence, or Remote ID required and not broadcasting ([Compliance](compliance.md)) | `compliance (Remote ID/fence)` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready`; SITL `required_remote_id_gates_arming` |
+| 11 | `BatteryLow` (24) | a battery is known and its filtered voltage is under `BAT_WARN_V` a cell; never without a battery sample ([Battery](battery.md)) | `battery low (BAT_WARN_V)` | `arming_is_refused_under_the_battery_warning_level`, `no_battery_sample_or_usb_power_never_blocks_arming`; SITL `arming_is_refused_under_the_warning_level_and_allowed_on_a_charged_pack` |
+| 12 | `RcMissing` (11) | no RC frame within `RC_TIMEOUT_T`, or the receiver's failsafe flag | `no RC` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready` |
+| 13 | `RcChannels` (16) | two RC functions share a channel (`RC_MAP_*`, `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`) | `two RC functions on one channel` | `two_rc_functions_on_one_channel_refuse_arming` |
+| 14 | `ThrottleNotLow` (12) | the throttle stick is not at the bottom (5 %) | `throttle not low` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready`, `the_arm_switch_refuses_with_throttle_up_and_does_not_retry_until_cycled` |
+
+Refusals outside `arm_reject_reason`:
+
+| Reason | Refused when | STATUSTEXT | Test |
+|---|---|---|---|
+| `ArmSwitchHigh` (25) | the arm switch was already high at the first RC frame: it arms only on a low-to-high change; raised once, at that frame | `arm refused: arm switch was on: off, then on` | `the_arm_switch_arms_on_a_rising_edge_and_must_be_cycled_when_high_at_start` |
+| (switch not cycled) | a refused arm leaves the switch high; the vehicle arms only after it is cycled; the reason was given at the refusal | the refusal's own text | `the_arm_switch_refuses_with_throttle_up_and_does_not_retry_until_cycled` |
+| `ClockFault` (10, `CommandRejected`) | the step's clock went backwards: only stop commands are taken in that step | `refused: clock fault` | `other_commands_and_parameters_are_not_dropped_silently_when_time_goes_backwards` |
+| `OutOfRange` (8, `CommandRejected`) | more commands in one step than the core takes (`MAX_COMMANDS_PER_STEP`) | `refused: out of range` | `commands_over_capacity_are_not_dropped_silently` |
+| board: malformed command | `COMPONENT_ARM_DISARM` with param1 other than exactly 1 or 0: COMMAND_ACK DENIED, not handed to the core | `arm refused: param1 must be 1 (0 disarms)` | none on the host (firmware binary; not verified on the board) |
+| board: ACK after 20 ms | the core's verdict is read 20 ms after the command was handed over; DENIED with the core's reason as STATUSTEXT | the core's reason | `arm_is_refused_and_reported_with_the_throttle_up` (SITL link, which answers from the same step); the 20 ms wait itself is not host-tested |
+
+The ground station can arm, disarm and change mode on the board too
+(`COMMAND_LONG`, see the MAVLink contract): the firmware hands the
+command to the core through `COMMANDS`, where it gets the same checks.
 
 ### Disarm
 

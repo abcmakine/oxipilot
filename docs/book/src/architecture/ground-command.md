@@ -64,16 +64,19 @@ Parameters take a parallel path (`PARAM_SET` -> `params::CHANGES` ->
 
 1. `COMMAND_LONG` 400 (`COMPONENT_ARM_DISARM`), param1 exactly 1.0.
    `core_command` maps it to `Command::Arm`; any other param1 except 0.0
-   is DENIED here and changes nothing.
+   is DENIED here and changes nothing (with the WARNING STATUSTEXT
+   `arm refused: param1 must be 1 (0 disarms)`).
 2. ACK ACCEPTED. In the next step `handle_command` calls
    `arm_reject_reason`, which checks in this order and stops at the first
    failure: not disarmed (`AlreadyInState`), kill switch high
    (`KillSwitch`), fault reset (`UnexpectedReset`), platform fault
    (`PlatformFault`), outputs held by an ESC link session (`OutputsHeld`),
-   motor outputs (`MotorOutputs`), estimator
-   (`EstimatorNotReady`), tilt above 30 degrees (`NotLevel`), compliance
-   (`ComplianceDenied`), RC (`RcMissing`), RC channel clash
-   (`RcChannels`), throttle (`ThrottleNotLow`).
+   loop overloaded (`SystemOverloaded`), motor outputs (`MotorOutputs`),
+   estimator (`EstimatorNotReady`), tilt above 30 degrees (`NotLevel`),
+   compliance (`ComplianceDenied`), battery under its warning level
+   (`BatteryLow`), RC (`RcMissing`), RC channel clash (`RcChannels`),
+   throttle (`ThrottleNotLow`). The table with every text and test is in
+   [Modes, arming and failsafe](../subsystems/modes-and-failsafe.md#arming).
 3. Refused: `Event::ArmRejected { reason }`, STATUSTEXT
    `arm refused: <reason>` (WARNING). Accepted: controllers reset, home
    captured, `ModeChanged { Disarmed -> Stabilize }`, STATUSTEXT

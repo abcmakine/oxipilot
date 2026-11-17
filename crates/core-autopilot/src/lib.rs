@@ -1645,8 +1645,17 @@ impl Autopilot {
                 _ => self.arm_sw.unwrap_or(false),
             };
             // The first reading sets the state without an edge: a switch
-            // already high at boot must be cycled.
+            // already high at boot must be cycled. Said once, so the pilot
+            // knows why the vehicle does not arm.
             let rising = self.arm_sw == Some(false) && high;
+            if self.arm_sw.is_none() && high && self.mode == FlightMode::Disarmed {
+                events.push(
+                    t,
+                    Event::ArmRejected {
+                        reason: RejectReason::ArmSwitchHigh,
+                    },
+                );
+            }
             self.arm_sw = Some(high);
             if rising && self.mode == FlightMode::Disarmed {
                 self.handle_command(t, &cmd(Command::Arm), events);

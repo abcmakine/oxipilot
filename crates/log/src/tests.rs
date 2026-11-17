@@ -276,6 +276,9 @@ fn events_with_a_payload_added_late_round_trip() {
         Event::ArmRejected {
             reason: RejectReason::BatteryLow,
         },
+        Event::ArmRejected {
+            reason: RejectReason::ArmSwitchHigh,
+        },
     ] {
         let mut o = Outputs::safe(ts(5));
         o.events.push(ts(5), e);

@@ -95,6 +95,7 @@ owner's bench; what can be done in SITL comes first.
 | E20 (ADR-0021) | Gyro filter chain, stage 1: the main low-pass cutoff is the parameter `GYRO_LPF_HZ` (default 60 Hz, was a fixed 30 Hz), same filter on INDI's torque branch | **Open: host side done, simulation only** (2026-11-18; see E20 notes) | `AttitudeGains::filter_hz` from `params::GYRO_LPF_HZ` in `Autopilot::new`; 69 parameters; `SimConfig::gyro_lpf_hz`, sweep in `airframe_table` |
 | B5 (ADR-0022) | Learned thrust gain kept across a restart: `THR_GAIN`, written by the core at disarm, saved by the board | **Open: host side done (core + SITL), board side build-checked only** (2026-11-18; see B5 notes) | `Autopilot::store_thrust_gain`, `Event::ThrustGainLearned` (wire tag 23), log schema 15; firmware `params::gain_save_task` (automatic save across a reset 8 s after disarm when the gain moved 2 % or more); 70 parameters; `SimConfig::params` |
 | Battery (roadmap B1 code, B2; ADR-0023) | Battery voltage in `Inputs`, the log and the simulator; cell count, warning and critical levels, arming refusal, critical landing; `SYS_STATUS`; ADC read on the board | **Open: host side done (core, SITL, scenarios), board side build-checked only** (2026-11-18; see Battery notes). Not to be confused with the MSP bench row B1 above | `core_autopilot::battery`, `BatterySample`, `Inputs::battery` (log schema 16, `BLOCK` bit 13), events `BatteryDetected`/`BatteryWarning`/`BatteryCritical` (tags 24..26), `RejectReason::BatteryLow` (24); 75 parameters (`BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`, `BAT_CRIT_ACT`, `BAT_V_SCALE`); `sim_vehicles::battery`, `scenarios/battery/`; `oxi_mavlink::SysStatus`; board `[adc]`, image v4, `platform_embassy::adc`, firmware `battery.rs` |
+| B8 | Arming checks review: every refusal has a test, a STATUSTEXT and a row in the book's arming table | **done** (host; the board-only refusal is build-checked, 2026-11-18; see B8 notes) | arming table in `subsystems/modes-and-failsafe.md`; `RejectReason::ArmSwitchHigh` (wire 25, log schema 17) for the silent arm-switch-high-at-start case; `arm refused: already armed`; board STATUSTEXT for a malformed `COMPONENT_ARM_DISARM`; three new tests |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -153,6 +154,7 @@ owner's bench; what can be done in SITL comes first.
 | E20 gyro filter parameter (2026-11-18) | flash total 220960 B | RAM 61468 B | `GYRO_LPF_HZ` (69 parameters); +348 B flash, +32 B RAM (not flashed) |
 | B5 stored thrust gain (2026-11-18) | flash total 222580 B | RAM 61564 B | `THR_GAIN` (70 parameters), store at disarm, notice, automatic-save task; +1620 B flash, +96 B RAM (not flashed) |
 | Battery B1/B2 (2026-11-18) | flash total 229408 B | RAM 63004 B | battery monitor in the core, 5 parameters (75), ADC1 driver and battery task, `SYS_STATUS`, battery in the normal-mode log (every queued raw step grew by a sample), board image v4; +6828 B flash, +1440 B RAM (not flashed) |
+| B8 arming review (2026-11-18) | flash total 229696 B | RAM 63020 B | `ArmSwitchHigh` notice, `already armed` text, malformed-arm STATUSTEXT; +288 B flash, +16 B RAM (not flashed) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1631,6 +1633,46 @@ Configuration"); the code was not read.
   current sensor; OxiDeck's display; a voltage-based remaining estimate;
   re-detection of cells under load if the sensor drops out in flight
   (counted again from the loaded voltage when it comes back).
+
+## B8 notes — arming checks review
+
+- **Plan check:** roadmap B8 says "a test, a STATUSTEXT and a line on the
+  checklist"; the checklist is OxiDeck's (B7, not done, separate
+  repository), so the line is a row in the book's arming table instead
+  (the task's wording). No ADR covers arming as a whole; the order is
+  `arm_reject_reason`'s and did not change.
+- **The list (core, `arm_reject_reason`, in order):** already armed, kill
+  switch, unexpected reset, platform fault (four texts: firmware CRC,
+  board setup, parameter store corrupt, save failed), outputs held (ESC
+  link), system overloaded, motor outputs (output map or no mixer),
+  estimator not ready, not level, compliance (fence, Remote ID), battery
+  low, no RC, RC channels shared, throttle not low. **Outside it:** the
+  arm switch high at the first frame, a refused arm's switch not cycled,
+  a clock fault step, more commands than a step takes, and on the board
+  a malformed `COMPONENT_ARM_DISARM` (param1 not exactly 1 or 0) and the
+  20 ms verdict wait.
+- **What was missing and was added:** (1) the arm switch already high at
+  the first RC frame was a **silent** refusal: the vehicle simply did not
+  arm. It now raises `ArmRejected { ArmSwitchHigh }` once at that frame
+  (`arm refused: arm switch was on: off, then on`); arming behaviour is
+  unchanged. (2) Arming an armed vehicle read `arm refused: already so`;
+  now `arm refused: already armed`. (3) A malformed arm command on the
+  board answered DENIED with no text; it now also sends `arm refused:
+  param1 must be 1 (0 disarms)`. (4) Tests that were missing:
+  `arming_an_armed_vehicle_is_refused_as_already_armed`,
+  `a_watchdog_or_brown_out_reset_refuses_arming_and_a_deliberate_one_does_not`
+  (the core had only the SITL watchdog test),
+  `two_rc_functions_on_one_channel_refuse_arming` (only the parameter
+  check was tested, not the arm refusal). (5) The book listed the order
+  without the load rule and the battery, and `NotLevel` in the wrong
+  place; replaced by the table.
+- **Defects found:** none in the arming decisions themselves. Found in
+  this branch's earlier packages: the thrust gain kept learning after a
+  disarm (B5 notes, fixed). The silent arm-switch refusal (above) is a
+  pilot-information defect, fixed by the new reason.
+- **Not verified:** the board texts (`notices.rs`, the malformed-command
+  STATUSTEXT) are build-checked only; the firmware binary has no host
+  tests, so the malformed-command path has none.
 
 ## Road to first flight (agreed 2026-11-12)
 

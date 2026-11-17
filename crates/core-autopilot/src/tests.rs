@@ -648,9 +648,15 @@ fn rc_step(a: &mut Autopilot, k: u64, r: RcInput) -> Outputs {
 fn the_arm_switch_arms_on_a_rising_edge_and_must_be_cycled_when_high_at_start() {
     let mut a = Autopilot::new(Config::sitl());
     let _ = run_still(&mut a, 0, 500, 0.0);
-    // Switch already high at the first frame: no arming.
-    let _ = rc_step(&mut a, 500, rc8(1000, 2000, 1000));
-    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    // Switch already high at the first frame: no arming, and it says why
+    // (once).
+    let o = rc_step(&mut a, 500, rc8(1000, 2000, 1000));
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::ArmSwitchHigh
+        }));
+    let o = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    assert!(events(&o).next().is_none());
     assert_eq!(a.mode(), FlightMode::Disarmed);
     // Cycled: low, then high arms.
     let _ = rc_step(&mut a, 502, rc8(1000, 1000, 1000));
@@ -2713,4 +2719,93 @@ fn the_critical_battery_in_the_air_lands_by_default() {
             .count();
     }
     assert_eq!(modes, 1);
+}
+
+// ------------------------------------------------ arming checks (B8)
+
+/// A converged SITL autopilot with RC connected (four channels: no arm
+/// switch), then a ground-station arm at step 501: its output.
+fn gcs_arm(cfg: Config, set: impl FnOnce(&mut Autopilot)) -> (Autopilot, Outputs) {
+    let mut a = Autopilot::new(cfg);
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc(1000));
+    set(&mut a);
+    let ts = t(501_000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    let o = a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            rc: Some(rc(1000)),
+            commands: &[cmd(CommandSource::GroundStation, Command::Arm)],
+            ..Inputs::empty()
+        },
+    );
+    (a, o)
+}
+
+fn refused(o: &Outputs, reason: RejectReason) -> bool {
+    events(o).any(|e| e == Event::ArmRejected { reason })
+}
+
+#[test]
+fn arming_an_armed_vehicle_is_refused_as_already_armed() {
+    let (mut a, o) = gcs_arm(Config::sitl(), |_| {});
+    assert_eq!(a.mode(), FlightMode::Stabilize, "{:?}", o.events);
+    let ts = t(502_000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    let o = a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            rc: Some(rc(1000)),
+            commands: &[cmd(CommandSource::GroundStation, Command::Arm)],
+            ..Inputs::empty()
+        },
+    );
+    assert!(refused(&o, RejectReason::AlreadyInState));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+}
+
+#[test]
+fn a_watchdog_or_brown_out_reset_refuses_arming_and_a_deliberate_one_does_not() {
+    for (cause, blocks) in [
+        (core_types::ResetCause::Watchdog, true),
+        (core_types::ResetCause::Brownout, true),
+        (core_types::ResetCause::Software, false),
+        (core_types::ResetCause::PowerOn, false),
+        (core_types::ResetCause::Pin, false),
+    ] {
+        let (a, o) = gcs_arm(
+            Config {
+                reset_cause: cause,
+                ..Config::sitl()
+            },
+            |_| {},
+        );
+        assert_eq!(
+            refused(&o, RejectReason::UnexpectedReset),
+            blocks,
+            "{cause:?}"
+        );
+        assert_eq!(a.mode() == FlightMode::Disarmed, blocks, "{cause:?}");
+    }
+}
+
+#[test]
+fn two_rc_functions_on_one_channel_refuse_arming() {
+    let (a, o) = gcs_arm(Config::sitl(), |a| {
+        // The mode switch on the arm switch's channel.
+        assert!(
+            a.params
+                .set(&ParamId::from_name("RC_MODE_CH"), ParamValue::I32(5), false)
+                .is_ok()
+        );
+    });
+    assert!(refused(&o, RejectReason::RcChannels), "{:?}", o.events);
+    assert_eq!(a.mode(), FlightMode::Disarmed);
 }

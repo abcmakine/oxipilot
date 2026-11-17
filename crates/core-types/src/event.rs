@@ -300,6 +300,10 @@ pub enum RejectReason {
     /// The battery is under its warning level (`BAT_WARN_V` per cell,
     /// filtered voltage). Not raised without a battery sample.
     BatteryLow,
+    /// The arm switch was already on at the first RC frame: it arms only
+    /// on a low-to-high change, so it must be switched off and on again.
+    /// Raised once, at that first frame (B8: the refusal was silent).
+    ArmSwitchHigh,
 }
 
 /// Fixed-capacity event queue.
