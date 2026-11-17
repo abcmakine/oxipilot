@@ -21,7 +21,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Disarm after idling | lib.rs `update_idle_disarm` (`DISARM_IDLE_T`; 1 s `FAILSAFE_DISARM_AFTER` in Return and SafetyOverride) |
 | The transmitter's switches | lib.rs `rc_switches`, `kill_switch_on`, `rc_channel_us`, `mode_switch_position`; `params::mode_from_code` |
 | Stick mapping and channel clashes | lib.rs `stick` (`RC_MAP_*`); `params::rc_channels_valid` |
-| Thrust gain (thrust-to-weight learned in flight) | lib.rs `learn_thrust_gain`, applied at the top of `control` |
+| Thrust gain (thrust-to-weight learned in flight) | lib.rs `learn_thrust_gain`, applied at the top of `control`; stored at disarm in `store_thrust_gain` (`THR_GAIN`), saved by the board in `crates/firmware/src/params.rs` `gain_save_task` |
 | Expo in Manual | lib.rs `expo` (`ACRO_EXPO`, `ACRO_EXPO_Y`), used in the Manual branch of `control` |
 | Bench limits | lib.rs `bench_scale` (`BENCH_MOTOR_MAX`), `BENCH_ARM_LIMIT` check at the top of `step`; profile chosen in firmware `main` from `BENCH_PROFILE` |
 | Attitude and rate control | `crates/core-control` `AttitudeController::update`, `update_rate` (INDI); setpoints in lib.rs `stick_attitude_setpoint`, `position_attitude_setpoint` |

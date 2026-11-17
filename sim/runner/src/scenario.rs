@@ -344,6 +344,7 @@ pub enum EventName {
     GyroCalibration,
     AccelCalSide,
     AccelCalibration,
+    ThrustGainLearned,
 }
 
 impl EventName {
@@ -373,6 +374,7 @@ impl EventName {
             Event::GyroCalibration { .. } => Self::GyroCalibration,
             Event::AccelCalSide { .. } => Self::AccelCalSide,
             Event::AccelCalibration { .. } => Self::AccelCalibration,
+            Event::ThrustGainLearned { .. } => Self::ThrustGainLearned,
         }
     }
 }

@@ -93,6 +93,7 @@ owner's bench; what can be done in SITL comes first.
 | E18 | Yaw as a rate in Stabilize and AltHold: `STAB_YAW_HOLD` (default 0, Betaflight angle mode; 1 holds the heading as before) | **Open: host side written, not yet on the board** (2026-11-17; see E18 notes) | `AttitudeController::update_yaw_rate`, `Autopilot::yaw_rate_only`; 66 parameters; firmware: plain reboot (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1) |
 | E19 (ADR-0020) | INDI effectiveness per airframe: vehicle model from `VEH_PROP_IN`, rotor-acceleration yaw term (`INDI_YAW_G2`); simulation with rotor reaction, output delay, a 5-inch and a props-off bench plant | **Open: host side done, simulation only** (2026-11-17; see E19 notes) | `MultirotorParams::for_prop` / `quad_x_5inch` / `rotor_momentum_nms`, `AttitudeController::set_yaw_g2`, `params::vehicle`; 68 parameters; `sim_vehicles` rotor reaction, `SimConfig::controller_prop_in`, `sim/runner/src/tests_airframe.rs` |
 | E20 (ADR-0021) | Gyro filter chain, stage 1: the main low-pass cutoff is the parameter `GYRO_LPF_HZ` (default 60 Hz, was a fixed 30 Hz), same filter on INDI's torque branch | **Open: host side done, simulation only** (2026-11-18; see E20 notes) | `AttitudeGains::filter_hz` from `params::GYRO_LPF_HZ` in `Autopilot::new`; 69 parameters; `SimConfig::gyro_lpf_hz`, sweep in `airframe_table` |
+| B5 (ADR-0022) | Learned thrust gain kept across a restart: `THR_GAIN`, written by the core at disarm, saved by the board | **Open: host side done (core + SITL), board side build-checked only** (2026-11-18; see B5 notes) | `Autopilot::store_thrust_gain`, `Event::ThrustGainLearned` (wire tag 23), log schema 15; firmware `params::gain_save_task` (automatic save across a reset 8 s after disarm when the gain moved 2 % or more); 70 parameters; `SimConfig::params` |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -149,6 +150,7 @@ owner's bench; what can be done in SITL comes first.
 | E19 + B3 merged (2026-11-17) | flash total 220260 B | RAM 61412 B | both rows above in one image; flashed on the GEPRC over USB, no battery: load 23 %, worst step 470 us, 0 overruns, log download works |
 | B3 log pacing (2026-11-17) | flash total 220612 B | RAM 61436 B | normal-mode log follows the arm state (`oxi_log::pace`); +352 B flash, +24 B RAM; flashed: load and worst step unchanged (472 us), log feed 11 us |
 | E20 gyro filter parameter (2026-11-18) | flash total 220960 B | RAM 61468 B | `GYRO_LPF_HZ` (69 parameters); +348 B flash, +32 B RAM (not flashed) |
+| B5 stored thrust gain (2026-11-18) | flash total 222580 B | RAM 61564 B | `THR_GAIN` (70 parameters), store at disarm, notice, automatic-save task; +1620 B flash, +96 B RAM (not flashed) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1512,6 +1514,52 @@ Configuration"); the code was not read.
   the full rate while armed.
 - **Not done / not verified:** QGroundControl's log page; `replay` of a
   downloaded `LOG_MODE` 2 log (B4).
+
+## B5 notes — learned thrust gain kept across a restart (ADR-0022)
+
+- **Plan check:** roadmap B5 says "parameter written at disarm"; done that
+  way. The persistence path follows the accelerometer calibration's: the
+  core writes its own table and raises an event, the platform saves; no
+  new `Outputs` field, the core never sees storage (ADR-0003). Recorded as
+  ADR-0022. **Deviation from the accelerometer path:** the board saves the
+  gain by itself (no operator Save), because the gain is learned on every
+  flight; that save restarts the board (F15g: a save is done across a
+  reset).
+- **Core:** `THR_GAIN` (0.3..5, default 1, disarmed only) is what every
+  arm starts from (`Autopilot::new` and the arm path; not finite or out
+  of bounds is 1). At disarm (`set_mode` to `Disarmed`, the one disarm
+  path) a flight that learned for at least 3 s (three time constants)
+  writes the gain and raises `ThrustGainLearned { gain }`. The bench
+  profile and an arm that never left the ground never learn, so they
+  never write. **Defect found and fixed:** the gain kept learning after a
+  disarm while the landed flag was still false (the motor model spinning
+  down); found because the stored value differed from the in-memory one
+  in the last digits. Learning now needs an armed mode.
+- **Board:** `params::gain_save_task` (I/O executor, 4 Hz check) saves 8 s
+  after the disarm when still disarmed, no ESC link session, no log
+  download, and the gain differs by 2 % or more from the value loaded at
+  boot. STATUSTEXT `thrust gain 1.123 learned: saving, reboot in 8 s`
+  (48 characters). The save stores the whole table in effect (unsaved
+  `PARAM_SET` changes too); power pulled during the 1-2 s erase loses the
+  table, as with a manual Save. An append-only record without erase or
+  reset is the better design and stays open (ADR-0022 alternatives).
+- **Tests:** core (`crates/core-autopilot/src/tests.rs`):
+  `a_flight_that_learned_the_thrust_gain_writes_it_at_disarm`,
+  `a_short_hop_does_not_write_a_half_learned_gain`,
+  `an_arm_that_never_left_the_ground_does_not_write_the_gain`,
+  `the_bench_profile_never_writes_the_gain`,
+  `a_new_autopilot_starts_from_the_stored_gain`,
+  `every_arm_starts_from_thr_gain_so_a_reset_to_one_learns_again`,
+  `a_nonsense_stored_gain_falls_back_to_one` (NaN, 9, -1, infinity in a
+  stored image with a valid CRC). SITL: `the_learned_thrust_gain_survives_a_restart`
+  (thrust-to-weight 4.9 vehicle, learns 2 within 10 %, a new `Sim` from
+  the saved table starts from it). Log: `events_with_a_payload_added_late_round_trip`.
+- **Measured (SITL):** climb-and-hold top 3.068 m on the first boot,
+  3.138 m after the restart: starting from the learned gain does not
+  shrink the take-off overshoot of this test; no claim is made that it
+  does.
+- **Not verified:** nothing on the board: the automatic save, its
+  conditions and the restart are build-checked only.
 
 ## Road to first flight (agreed 2026-11-12)
 

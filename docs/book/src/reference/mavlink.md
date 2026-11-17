@@ -27,7 +27,7 @@ project's ground station, lives in its own repository (ADR-0011).
 | `GLOBAL_POSITION_INT` | out, 10 Hz | - |
 | `SERVO_OUTPUT_RAW` | - | out, ~8 Hz: what the first eight outputs get, us (1000 stop/idle .. 2000 full), after the output map, the bench limit and the motor test |
 | `RC_CHANNELS` | - | out, ~8 Hz: 16 CRSF channels while frames arrive, `chancount` 0 otherwise, link quality in `rssi` (0..254) |
-| `STATUSTEXT` | - (none sent today) | out: notices at once (arm refused, command refused, mode change, calibration progress and result; `crates/firmware/src/notices.rs`) and a rotating status (see below) |
+| `STATUSTEXT` | - (none sent today) | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned thrust gain `thrust gain 1.123 learned: saving, reboot in 8 s`; `crates/firmware/src/notices.rs`) and a rotating status (see below) |
 | `COMMAND_LONG` / `COMMAND_ACK` | in / out | in / out |
 | `SET_MODE` | in | - |
 | `MANUAL_CONTROL` | in (joystick to RC) | - |

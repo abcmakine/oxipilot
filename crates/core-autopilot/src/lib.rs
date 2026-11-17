@@ -100,6 +100,10 @@ const THRUST_GAIN_MAX: f32 = 5.0;
 /// The gain is learned only above this fraction of the model's hover
 /// thrust: below it the ratio is noise over a small number.
 const THRUST_GAIN_MIN_HOVER_FRACTION: f32 = 0.1;
+/// Learning time a flight needs before its gain is written to `THR_GAIN`
+/// at disarm, s: three time constants (95 % of the way from the start
+/// value), so a hop of a second does not store a half-learned gain.
+const THRUST_GAIN_STORE_MIN_S: f32 = 3.0 * THRUST_GAIN_TC_S;
 /// Bench profile: motor command cap (`[0, 1]`). Enough to spin props-off
 /// motors and check direction and ESC response, not to lift a vehicle.
 pub const BENCH_MOTOR_MAX: f32 = 0.3;
@@ -323,8 +327,12 @@ pub struct Autopilot {
     /// Mode switch position acted on (`None`: act on the next reading).
     mode_pos: Option<usize>,
     /// Real thrust per commanded thrust, learned in flight: the vehicle's
-    /// thrust-to-weight ratio over the model's. 1 until first airborne.
+    /// thrust-to-weight ratio over the model's. Starts from `THR_GAIN`
+    /// at every arm.
     thrust_gain: f32,
+    /// Time the gain was learned in the current flight, s (B5: stored at
+    /// disarm only after [`THRUST_GAIN_STORE_MIN_S`]).
+    thrust_learned_s: f32,
     /// Latest specific force along body z (down), m/s^2.
     accel_z_mps2: f32,
     /// When the last plausible IMU sample arrived (gyro health, Manual).
@@ -412,7 +420,8 @@ impl Autopilot {
             arm_sw: None,
             rtl_sw: None,
             mode_pos: None,
-            thrust_gain: 1.0,
+            thrust_gain: stored_thrust_gain(&config.params),
+            thrust_learned_s: 0.0,
             accel_z_mps2: f32::NAN,
             imu_ok_t: None,
             gyro_cal: None,
@@ -450,9 +459,9 @@ impl Autopilot {
         &self.config
     }
 
-    /// Real thrust per commanded thrust, learned in flight (1 until the
-    /// vehicle has been airborne): its thrust-to-weight ratio over the
-    /// model's.
+    /// Real thrust per commanded thrust, learned in flight (`THR_GAIN`, 1
+    /// by default, until the vehicle has been airborne): its
+    /// thrust-to-weight ratio over the model's.
     #[must_use]
     pub const fn thrust_gain(&self) -> f32 {
         self.thrust_gain
@@ -1355,7 +1364,11 @@ impl Autopilot {
         // Nor under the bench profile: the propellers are off, so the
         // accelerometer's 1 g says nothing about the motors (the bench
         // scaled commands made the gain climb towards its bound).
+        // Nor disarmed: the motor model still spins down for a moment
+        // after a disarm, and what is stored at disarm must be what the
+        // next arm starts from.
         if self.config.compliance.bench_profile
+            || !self.mode.allows_armed()
             || self.landed
             || self.touchdown < 1.0
             || (self.landing_since.is_some() && !self.manual_throttle())
@@ -1375,6 +1388,7 @@ impl Autopilot {
         }
         let meas = (up * hover / (GRAVITY_MPS2 * model)).clamp(THRUST_GAIN_MIN, THRUST_GAIN_MAX);
         self.thrust_gain += dt / (dt + THRUST_GAIN_TC_S) * (meas - self.thrust_gain);
+        self.thrust_learned_s += dt;
     }
 
     /// Landing and take-off detection.
@@ -1961,6 +1975,10 @@ impl Autopilot {
                     self.home_alt_m = st.altitude_m();
                     self.landed_alt_m = st.altitude_m();
                     self.armed_at = Some(t);
+                    // Every flight starts from the stored gain (a ground
+                    // station may have reset it to 1 since the last one).
+                    self.thrust_gain = stored_thrust_gain(&self.params);
+                    self.thrust_learned_s = 0.0;
                     self.set_mode(t, FlightMode::Stabilize, events);
                 }
             },
@@ -2156,12 +2174,50 @@ impl Autopilot {
     }
 
     fn set_mode(&mut self, t: Timestamp, to: FlightMode, events: &mut EventQueue) {
-        if to == FlightMode::Disarmed {
-            self.fence_forced = false;
-        }
         let from = self.mode;
         self.mode = to;
         events.push(t, Event::ModeChanged { from, to });
+        if to == FlightMode::Disarmed {
+            self.fence_forced = false;
+            if from.allows_armed() {
+                self.store_thrust_gain(t, events);
+            }
+        }
+    }
+
+    /// At disarm (B5): a flight that learned the thrust gain long enough
+    /// writes it to `THR_GAIN`, so the next arm, and the next boot once
+    /// the platform has saved the table, starts from it. Not under the
+    /// bench profile and not when the vehicle never left the ground: the
+    /// gain is not learned then, so the learning time stays zero.
+    fn store_thrust_gain(&mut self, t: Timestamp, events: &mut EventQueue) {
+        let learned = self.thrust_learned_s;
+        self.thrust_learned_s = 0.0;
+        if learned < THRUST_GAIN_STORE_MIN_S || !self.thrust_gain.is_finite() {
+            return;
+        }
+        let gain = self.thrust_gain;
+        let id = core_types::ParamId::from_name("THR_GAIN");
+        if self
+            .params
+            .set(&id, core_types::ParamValue::F32(gain), false)
+            .is_ok()
+        {
+            events.push(t, Event::ThrustGainLearned { gain });
+        }
+    }
+}
+
+/// `THR_GAIN` as the gain a flight starts from; a value outside the
+/// in-flight bounds or not finite is 1 (the model). The parameter table
+/// already refuses such values; this keeps the core safe whatever table it
+/// is given.
+fn stored_thrust_gain(p: &Params) -> f32 {
+    let g = p.f32(params::THR_GAIN);
+    if g.is_finite() && (THRUST_GAIN_MIN..=THRUST_GAIN_MAX).contains(&g) {
+        g
+    } else {
+        1.0
     }
 }
 

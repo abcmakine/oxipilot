@@ -16,11 +16,11 @@ format and the firmware's notices.
    instead of overwriting, so do not raise an event every step while a
    condition holds: raise it on the transition.
 3. **Log wire code.** In `crates/log/src/wire.rs`, `impl Wire for Event`,
-   give it the **next free tag** in both `put` and `get` (today 0..=22 are
+   give it the **next free tag** in both `put` and `get` (today 0..=23 are
    taken). A tag is never reused, also not after a variant is removed:
    an old log would decode into the wrong event.
 4. **Schema version.** Raise `oxi_log::SCHEMA_VERSION`
-   (`crates/log/src/lib.rs`, now 13): a reader of the old version refuses
+   (`crates/log/src/lib.rs`, now 15): a reader of the old version refuses
    the new log instead of misreading it.
 5. **Scenarios.** Add the name to `EventName` in
    `sim/runner/src/scenario.rs` and to `EventName::of` (no wildcard: a

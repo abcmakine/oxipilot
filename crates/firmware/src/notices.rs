@@ -35,6 +35,8 @@ const MODE: u32 = 3;
 const GYRO_CAL: u32 = 4;
 const ACCEL_SIDE: u32 = 5;
 const ACCEL_CAL: u32 = 6;
+/// `a << 8 | b` is the learned thrust gain in thousandths.
+const THRUST_GAIN: u32 = 7;
 
 /// Queues the step's notices, in event order; called from the control
 /// interrupt. Never blocks: a full queue overwrites its oldest entry.
@@ -49,6 +51,16 @@ pub fn scan(o: &Outputs) {
                 ACCEL_SIDE << 16 | u32::from(side) << 8 | u32::from(done)
             }
             Event::AccelCalibration { ok } => ACCEL_CAL << 16 | u32::from(ok),
+            Event::ThrustGainLearned { gain } => {
+                crate::params::note_gain(gain);
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "THR_GAIN is 0.3..5: 300..5000"
+                )]
+                let milli = (gain * 1000.0) as u32 & 0xFFFF;
+                THRUST_GAIN << 16 | milli
+            }
             _ => continue,
         };
         let n = PUBLISHED.load(Ordering::Relaxed);
@@ -132,6 +144,16 @@ pub fn take() -> Option<StatusText> {
         ACCEL_CAL => {
             let _ = write!(t, "accel calibration failed: nothing changed");
             severity::WARNING
+        }
+        THRUST_GAIN => {
+            let milli = (a << 8) | b;
+            #[allow(clippy::cast_precision_loss, reason = "at most 65535")]
+            let gain = milli as f32 / 1000.0;
+            let _ = write!(t, "thrust gain {}.{:03} learned", milli / 1000, milli % 1000);
+            if crate::params::gain_differs(gain) {
+                let _ = write!(t, ": saving, reboot in 8 s");
+            }
+            severity::INFO
         }
         GYRO_CAL if b == 1 => {
             let _ = write!(t, "gyro calibration done");

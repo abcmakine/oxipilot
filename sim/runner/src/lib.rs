@@ -62,6 +62,10 @@ pub struct SimConfig {
     pub controller_prop_in: Option<f32>,
     /// The autopilot's `GYRO_LPF_HZ` at boot; `None`: the default.
     pub gyro_lpf_hz: Option<f32>,
+    /// The parameter table the autopilot boots with, as a board loads it
+    /// from storage (a restart: the table of an earlier run); `None`: the
+    /// defaults. `gyro_lpf_hz` applies on top.
+    pub params: Option<core_autopilot::params::Params>,
 }
 
 /// Gust model: a first-order Gauss-Markov process per axis.
@@ -91,6 +95,7 @@ impl Default for SimConfig {
             compliance: ComplianceConfig::sitl(),
             controller_prop_in: None,
             gyro_lpf_hz: None,
+            params: None,
         }
     }
 }
@@ -245,6 +250,9 @@ impl Sim {
             vehicle: core_vehicle::Vehicle::Multirotor(model),
             ..Config::sitl()
         };
+        if let Some(p) = cfg.params {
+            ap_cfg.params = p;
+        }
         if let Some(hz) = cfg.gyro_lpf_hz {
             let _ = ap_cfg.params.set(
                 &core_types::ParamId::from_name("GYRO_LPF_HZ"),

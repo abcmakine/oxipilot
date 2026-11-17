@@ -136,6 +136,13 @@ pub enum Event {
     },
     /// The last mission item was completed; the vehicle holds position.
     MissionFinished,
+    /// The vehicle disarmed after a flight that learned its thrust gain;
+    /// `THR_GAIN` now holds it (in effect from the next arm) and the
+    /// platform saves it (B5).
+    ThrustGainLearned {
+        /// Real thrust-to-weight over the vehicle model's.
+        gain: f32,
+    },
     /// RC link lost.
     RcLost,
     /// RC link restored.
@@ -154,6 +161,7 @@ impl Event {
             | Self::MissionItemStarted { .. }
             | Self::MissionFinished
             | Self::AccelCalSide { .. }
+            | Self::ThrustGainLearned { .. }
             | Self::AccelCalibration { ok: true }
             | Self::GyroCalibration { ok: true } => Severity::Info,
             Self::ArmRejected { .. }

@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 69;
+pub const COUNT: usize = 70;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -114,6 +114,9 @@ pub const VEH_PROP_IN: usize = 66;
 pub const INDI_YAW_G2: usize = 67;
 /// Main gyro low-pass cutoff, Hz.
 pub const GYRO_LPF_HZ: usize = 68;
+/// Thrust gain each arm starts from: written by the core at disarm after a
+/// flight that learned it (B5), saved by the platform.
+pub const THR_GAIN: usize = 69;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -761,6 +764,15 @@ pub static DEFS: [ParamDef; COUNT] = [
         "Hz",
         "Main gyro low-pass cutoff from the next boot (second order; INAV's gyro_main_lpf_hz). The same filter runs on the torque estimate the INDI increment is compared with, so the two stay the same age. Lower is smoother and slower: multirotors 60 to 110, large or flexible frames lower",
     ),
+    f(
+        "THR_GAIN",
+        1.0,
+        0.3,
+        5.0,
+        true,
+        "",
+        "Learned thrust gain (real thrust-to-weight over the vehicle model's) each arm starts from. Written by the autopilot at disarm after a flight that learned it for at least 3 s (not under BENCH_PROFILE); the board then saves it. Set 1 to learn again from the model",
+    ),
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -957,7 +969,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 35] = [
+        let groups: [(usize, &[&str]); 36] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -1040,6 +1052,7 @@ mod tests {
             (VEH_PROP_IN, &["VEH_PROP_IN"]),
             (INDI_YAW_G2, &["INDI_YAW_G2"]),
             (GYRO_LPF_HZ, &["GYRO_LPF_HZ"]),
+            (THR_GAIN, &["THR_GAIN"]),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [

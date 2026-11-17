@@ -243,6 +243,27 @@ fn output_round_trips_bit_for_bit() {
 }
 
 #[test]
+fn events_with_a_payload_added_late_round_trip() {
+    // Tags added after the first schema: a missing `get` arm shows here.
+    for e in [
+        Event::GyroCalibration { ok: true },
+        Event::AccelCalSide {
+            side: 3,
+            done: 0b10_1001,
+        },
+        Event::AccelCalibration { ok: false },
+        Event::ThrustGainLearned { gain: 1.234 },
+    ] {
+        let mut o = Outputs::safe(ts(5));
+        o.events.push(ts(5), e);
+        let mut buf = [0u8; RECOMMENDED_BUF];
+        let n = write_outputs(&o, &mut buf).unwrap();
+        let g = decode_outputs(single_frame(&buf[..n]).payload).unwrap();
+        assert_eq!(g.events.iter().next(), Some((ts(5), e)), "{e:?}");
+    }
+}
+
+#[test]
 fn extra_bytes_are_a_schema_mismatch() {
     let mut buf = [0u8; RECOMMENDED_BUF];
     let n = write_outputs(&Outputs::safe(ts(1)), &mut buf).unwrap();

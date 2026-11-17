@@ -71,7 +71,7 @@ Goal: the things that are missing for a safe first hover.
 | B2 | Low-battery handling | Warning and critical levels as parameters; critical forces a landing; arming refused under the warning level; SITL test | code |
 | B3 | Log download and decoding | A flight log comes off the board (MAVLink log transfer or USB mass read) and `logdec` / `replay` read it. Code done 2026-11-17: MAVLink `LOG_*` download (`logget`), `logdec` CSV, summary and gyro spectrum, tested end to end on the host and on the board over USB (15.5 MB in 97 s, about 155 KB/s, no repeats); QGroundControl's log page is not tried | code, board |
 | B4 | Replay of a board log on the host | `replay` reproduces the board's outputs from a `LOG_MODE` 2 log | code, board |
-| B5 | Store the learned thrust gain | The gain learned in flight survives a restart (parameter written at disarm) | code |
+| B5 | Store the learned thrust gain | The gain learned in flight survives a restart (parameter written at disarm). Code done 2026-11-18 (ADR-0022): `THR_GAIN` written at disarm, the board saves it by itself 8 s later; SITL-tested, not yet on the board | code |
 | B6 | Level trim | A board not mounted flat is trimmed by one "level" calibration step; stored | code, board |
 | B7 | Pre-flight checklist in OxiDeck | One card that goes green only when calibration, RC, switches, battery, estimator and outputs are ready | code |
 | B8 | Arming checks review | Every refusal reason has a test, a STATUSTEXT and a line on the checklist | code |

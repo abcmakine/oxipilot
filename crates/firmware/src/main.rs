@@ -872,6 +872,7 @@ async fn io_main(
     spawner.spawn(usb_task(usb).unwrap());
     spawner.spawn(log::encoder().unwrap());
     spawner.spawn(escid::task().unwrap());
+    spawner.spawn(params::gain_save_task().unwrap());
     if let Some(l) = led {
         spawner.spawn(led::task(l).unwrap());
     }
@@ -1601,7 +1602,7 @@ impl Done {
 }
 
 /// Whether the core's latest outputs say armed (none yet: not armed).
-fn is_armed() -> bool {
+pub(crate) fn is_armed() -> bool {
     OUTPUTS.latest().is_some_and(|o| o.is_armed())
 }
 

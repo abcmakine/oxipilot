@@ -2477,3 +2477,119 @@ fn the_rotor_term_ratio_follows_the_vehicle_is_capped_and_scale_zero_turns_it_of
     odd.yaw_moment_per_thrust_m = 0.0;
     assert_eq!(yaw_g2(&odd, 0.4, 1e-3, 1.0), 0.0);
 }
+
+// ------------------------------------------------ stored thrust gain (B5)
+
+/// Off the bench, armed on the desk, throttle 1400 (above take-off) for
+/// `ms` steps, then the arm switch low: the vehicle "flies" on a still
+/// accelerometer, so the gain is learned. Returns the disarm step's output.
+fn learn_and_disarm(ms: u64) -> (Autopilot, Outputs) {
+    let mut a = on_the_desk(false);
+    for k in 1502..1502 + ms {
+        let _ = desk_step(&mut a, k, rc8(1400, 2000, 1000));
+    }
+    assert!(!a.landed);
+    let o = desk_step(&mut a, 1502 + ms, rc8(1000, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    (a, o)
+}
+
+fn learned_gain(o: &Outputs) -> Option<f32> {
+    events(o).find_map(|e| match e {
+        Event::ThrustGainLearned { gain } => Some(gain),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_flight_that_learned_the_thrust_gain_writes_it_at_disarm() {
+    let (a, o) = learn_and_disarm(4000);
+    let g = a.thrust_gain();
+    assert!((g - 1.0).abs() > 0.01, "the desk taught nothing: {g}");
+    assert_eq!(learned_gain(&o), Some(g));
+    assert_eq!(a.params().f32(params::THR_GAIN), g);
+}
+
+#[test]
+fn a_short_hop_does_not_write_a_half_learned_gain() {
+    let (a, o) = learn_and_disarm(1500);
+    assert!(a.thrust_gain() != 1.0);
+    assert_eq!(learned_gain(&o), None);
+    assert_eq!(a.params().f32(params::THR_GAIN), 1.0);
+}
+
+#[test]
+fn an_arm_that_never_left_the_ground_does_not_write_the_gain() {
+    let mut a = on_the_desk(false);
+    for k in 1502..6000 {
+        let _ = desk_step(&mut a, k, rc8(1000, 2000, 1000));
+    }
+    assert!(a.landed);
+    let o = desk_step(&mut a, 6000, rc8(1000, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert_eq!(learned_gain(&o), None);
+    assert_eq!(a.params().f32(params::THR_GAIN), 1.0);
+}
+
+#[test]
+fn the_bench_profile_never_writes_the_gain() {
+    let mut a = on_the_desk(true);
+    for k in 1502..6000 {
+        let _ = desk_step(&mut a, k, rc8(1400, 2000, 1000));
+    }
+    let o = desk_step(&mut a, 6000, rc8(1000, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert_eq!(learned_gain(&o), None);
+    assert_eq!(a.params().f32(params::THR_GAIN), 1.0);
+}
+
+#[test]
+fn a_new_autopilot_starts_from_the_stored_gain() {
+    let (a, _) = learn_and_disarm(4000);
+    let b = Autopilot::new(Config {
+        params: *a.params(),
+        ..Config::sitl()
+    });
+    assert_eq!(b.thrust_gain(), a.thrust_gain());
+}
+
+#[test]
+fn every_arm_starts_from_thr_gain_so_a_reset_to_one_learns_again() {
+    let (mut a, _) = learn_and_disarm(4000);
+    assert!(a.thrust_gain() != 1.0);
+    assert!(
+        a.params
+            .set(&ParamId::from_name("THR_GAIN"), ParamValue::F32(1.0), false)
+            .is_ok()
+    );
+    let _ = desk_step(&mut a, 5600, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    assert_eq!(a.thrust_gain(), 1.0);
+}
+
+#[test]
+fn a_nonsense_stored_gain_falls_back_to_one() {
+    // A stored image whose THR_GAIN entry is NaN, then 9 (beyond the
+    // in-flight bound 5), with a valid checksum: the load skips the entry
+    // and the autopilot starts from the model (1).
+    for bad in [f32::NAN, 9.0, -1.0, f32::INFINITY] {
+        let p = Params::new(&params::DEFS);
+        let mut img = [0u8; 2048];
+        let n = p.encode(&mut img);
+        let at = oxi_params::STORAGE_OVERHEAD - 4 + params::THR_GAIN * oxi_params::ENTRY_LEN;
+        img[at + 17..at + 21].copy_from_slice(&bad.to_le_bytes());
+        let crc = oxi_params::crc32(&img[..n - 4]);
+        img[n - 4..n].copy_from_slice(&crc.to_le_bytes());
+        let mut q = Params::new(&params::DEFS);
+        assert_eq!(
+            q.load(&img[..n]).map(|(_, skipped)| skipped),
+            Ok(1),
+            "{bad}"
+        );
+        let a = Autopilot::new(Config {
+            params: q,
+            ..Config::sitl()
+        });
+        assert_eq!(a.thrust_gain(), 1.0, "{bad}");
+    }
+}

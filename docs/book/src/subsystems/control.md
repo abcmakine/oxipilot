@@ -122,9 +122,24 @@ top of `control()`, so the height loop, INDI and the allocation all work
 in real newtons. It is not learned on the ground or during a suspected
 touchdown (the ground carries the vehicle then and the accelerometer
 reads 1 g for any thrust), nor from an impact (above 3 g), nor under the
-bench profile (props off). It starts at 1
-on every boot and is exposed as `Autopilot::thrust_gain()`. PX4 and
-ArduPilot learn a hover throttle for the same reason.
+bench profile (props off), nor while disarmed. It is exposed as
+`Autopilot::thrust_gain()`. PX4 and ArduPilot learn a hover throttle for
+the same reason.
+
+**Stored across a restart (B5, ADR-0022).** Every arm starts from the
+parameter `THR_GAIN` (default 1; a value that is not finite or outside
+0.3 .. 5 counts as 1). At disarm, a flight that learned the gain for at
+least 3 s (`THRUST_GAIN_STORE_MIN_S`, three time constants) writes it to
+`THR_GAIN` and raises `Event::ThrustGainLearned { gain }`; a hop shorter
+than that, an arm that never left the ground and the bench profile write
+nothing. The board then saves the table by itself (see
+[Parameters](parameters.md#parameters-the-core-writes)); in SITL a restart
+is an autopilot built from `Autopilot::params()` (`SimConfig::params`).
+Setting `THR_GAIN` to 1 while disarmed makes the next flight learn again
+from the model. Tests: `crates/core-autopilot/src/tests.rs` (stored gain
+section) and `the_learned_thrust_gain_survives_a_restart` in
+`sim/runner/src/tests_flight.rs` (a thrust-to-weight 4.9 vehicle learns
+about 2, a new autopilot from the saved table starts from it).
 
 Measured in the simulator with the core told only the propeller size
 (`sim/runner/src/tests_flight.rs`,
