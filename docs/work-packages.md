@@ -1047,15 +1047,43 @@ Configuration"); the code was not read.
   spun on the next arm. Pulling the cable by hand inside the 3 s session
   was tried twice and missed the window both times, so the physical pull
   **during** a session is still not seen.
-- **Found on the way, fixed here: USB silent after a cable pull.** With a
-  battery keeping the board alive, pulling the USB cable and plugging it
-  back left the link silent until a reboot (port opens, 0 bytes). The
-  board does not sense VBUS, so nothing reports the pull, and the packet
-  write waited for ever. Betaflight and ArduPilot bound every USB write
-  and drop the data (50 ms / non-blocking); we now give a packet 100 ms
-  (`USB_WRITE_TIMEOUT`), count a timeout as a lost link and wait for the
-  connection again. Checked on the desk (port closed 8 s, reopened: data
-  flows). **Not yet checked:** the real cable pull with a battery in.
+- **Found on the way: USB silent after a cable pull.** With a battery
+  keeping the board alive, pulling the USB cable and plugging it back left
+  the link silent until a reboot (port opens, 0 bytes, commands are not
+  heard either, so the board cannot even be sent to the bootloader).
+  - **Root cause** (read in the driver, embassy-usb-synopsys-otg 0.3.3,
+    confirmed by a second read): a packet handed to the USB core stays
+    enabled (`DIEPCTL.EPENA`) until the host takes it, and the driver's
+    write waits for that bit before the next packet. Software cannot clear
+    it; only a finished transfer or an endpoint disable does. The board
+    does not sense VBUS, so a pull is only a suspend; at the bus reset
+    after the re-plug the driver rewrites the endpoint registers and
+    flushes the FIFOs but never disables the endpoint, and the stack does
+    not disable endpoints on a reset either. The bit stays set with an
+    empty FIFO and every later write waits for ever. Closing the host's
+    port does not trigger it: the host takes the waiting packet when the
+    port opens again. Upstream fixed this on its main branch (abort on bus
+    reset, wake the writers); no released version has it.
+  - **First attempt, not enough:** a 100 ms timeout on the packet write
+    alone. The link task no longer hung, but the stuck bit was still
+    there, so nothing was sent after the re-plug (bench, battery in, real
+    cable pull: 0 bytes).
+  - **Fix:** `abort_usb_in_transfers` cancels the stale transfer the way
+    the core asks for it (NAK, wait for it to hold, disable, wait for the
+    core to let go, flush that FIFO; each wait at most 2 ms). It runs at
+    every bus reset (`UsbResetHook`, an embassy-usb handler) and, as a
+    backstop, when a packet write times out after 100 ms
+    (`USB_WRITE_TIMEOUT`). Status slot 7 counts the aborts (`ua N`).
+  - **How others do it:** Betaflight bounds every USB write (2 ms / 50 ms)
+    and drops the data; ArduPilot writes without blocking; PX4 watches a
+    VBUS pin and tears the port down. ST's device library does not wait
+    for the bit before a new transfer, so it never hangs there.
+  - **Bench tool:** `PREFLIGHT_REBOOT_SHUTDOWN` param1 98 takes the board
+    off the bus for two seconds (soft disconnect) and brings it back, with
+    a packet waiting: the cable pull without a hand or a battery.
+  - **Not verified:** this fix has not run on the board (it was unplugged
+    while the fix was written). To do: soft replug on the desk with and
+    without the abort, then the real cable pull with a battery in.
 - **Not verified:** BLHeli_S and AM32 on real ESCs (simulated bootloader
   only); AM32 128K parts (address shift) and Atmel settings are not read.
   Bench procedure: [ESC link](book/src/subsystems/esc-link.md).

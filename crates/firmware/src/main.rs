@@ -779,6 +779,8 @@ async fn io_main(
         CONTROL_BUF.init([0; 64]),
     );
     let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), 64);
+    static RESET_HOOK: StaticCell<UsbResetHook> = StaticCell::new();
+    builder.handler(RESET_HOOK.init(UsbResetHook));
     let usb = builder.build();
     spawner.spawn(usb_task(usb).unwrap());
     spawner.spawn(log::encoder().unwrap());
@@ -946,10 +948,11 @@ async fn mavlink_link(
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         let _ = write!(
                             t,
-                            "motors {} dshot frames {} edge spread {}",
+                            "motors {} dshot frames {} edge spread {} ua {}",
                             MOTOR_COUNT.load(Ordering::Relaxed),
                             motors::FRAMES.load(Ordering::Relaxed),
-                            motors::EDGE_SPREAD_MAX.load(Ordering::Relaxed)
+                            motors::EDGE_SPREAD_MAX.load(Ordering::Relaxed),
+                            USB_ABORTS.load(Ordering::Relaxed)
                         );
                         StatusText {
                             severity: severity::INFO,
@@ -1212,10 +1215,13 @@ async fn handle_command(
     let hang = reboot && c.param1 == HANG_TEST_PARAM1;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     let dfu = reboot && c.param1 == 3.0;
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    let replug = reboot && c.param1 == REPLUG_TEST_PARAM1;
     let esc_busy = escid::busy();
     let r = if esc_busy
         && (dfu
             || hang
+            || replug
             || save
             || c.command == CMD_MOTOR_TEST
             || c.command == CMD_ESC_BEEP
@@ -1224,9 +1230,12 @@ async fn handle_command(
         // ADR-0018: an ESC link session holds the motor pins; nothing that
         // drives them, stalls the CPU or resets the board meanwhile.
         result::DENIED
-    } else if (dfu || hang) && armed {
-        // Both stop the control loop: never in flight.
+    } else if (dfu || hang || replug) && armed {
+        // They stop the control loop or drop the ground link: never in
+        // flight.
         result::DENIED
+    } else if replug {
+        result::ACCEPTED
     } else if dfu {
         WANT_DFU.store(true, Ordering::Relaxed);
         result::ACCEPTED
@@ -1311,6 +1320,18 @@ async fn handle_command(
             escid::SAVE_PENDING.store(false, Ordering::Relaxed);
         }
     }
+    if replug && r == result::ACCEPTED {
+        // The cable pull, without a hand on the cable: the pull-up goes
+        // away, the host sees the device leave, and two seconds later it
+        // comes back and is enumerated again. The ACK below is written
+        // while the host is gone, so a packet is waiting in the USB core
+        // exactly as after a real pull with a battery in.
+        embassy_time::Timer::after_millis(20).await;
+        pac::USB_OTG_FS.dctl().modify(|w| w.set_sdis(true));
+        send_ack(c.command, result::ACCEPTED, class, seq).await;
+        embassy_time::Timer::after_millis(2000).await;
+        pac::USB_OTG_FS.dctl().modify(|w| w.set_sdis(false));
+    }
     if hang && !armed {
         // After the ACK is out, so the ground station sees it accepted.
         embassy_time::Timer::after_millis(20).await;
@@ -1381,6 +1402,11 @@ async fn send_ack(
 /// watchdog test (not a MAVLink value; refused while armed).
 const HANG_TEST_PARAM1: f32 = 99.0;
 
+/// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 value for the bench USB
+/// replug test: the board leaves the bus for two seconds and comes back
+/// (not a MAVLink value; refused while armed).
+const REPLUG_TEST_PARAM1: f32 = 98.0;
+
 const fn core_reset(c: oxi_hal::ResetCause) -> ResetCause {
     match c {
         oxi_hal::ResetCause::PowerOn => ResetCause::PowerOn,
@@ -1420,7 +1446,80 @@ async fn write_packet(
 ) -> Result<(), EndpointError> {
     match embassy_time::with_timeout(USB_WRITE_TIMEOUT, class.write_packet(chunk)).await {
         Ok(r) => r,
-        Err(_) => Err(EndpointError::Disabled),
+        Err(_) => {
+            // The backstop for a host that is there but not reading, and
+            // for a pull the reset hook has not seen yet.
+            abort_usb_in_transfers();
+            Err(EndpointError::Disabled)
+        }
+    }
+}
+
+/// USB packets given up on since boot (status slot 4 shows it).
+static USB_ABORTS: AtomicU32 = AtomicU32::new(0);
+
+/// Cancels the IN transfers the host never took.
+///
+/// A packet handed to the USB core stays "enabled" (`EPENA`) until the host
+/// takes it. The driver waits for that before the next write, and software
+/// cannot clear the bit: only a finished transfer or an endpoint disable
+/// does. embassy-usb-synopsys-otg 0.3.3 disables an endpoint only when the
+/// stack turns it off, which a bus reset does not do. So after a cable pull
+/// with the board still powered, the packet that was waiting blocks every
+/// later write, also once the host is back (fixed upstream, not released
+/// yet). The way out is the core's own: NAK, wait until it holds, disable,
+/// wait until the core lets go, flush the endpoint's FIFO.
+///
+/// Runs in the I/O executor (never in the control interrupt) and waits at
+/// most [`USB_ABORT_WAIT_US`] twice per endpoint; interrupts are off only
+/// around the register updates.
+fn abort_usb_in_transfers() {
+    let r = pac::USB_OTG_FS;
+    let wait = |done: &dyn Fn() -> bool| {
+        let t0 = embassy_time::Instant::now();
+        while !done() && t0.elapsed().as_micros() < USB_ABORT_WAIT_US {}
+    };
+    let mut any = false;
+    // Endpoint 0 belongs to the stack's control pipe.
+    for i in 1..4usize {
+        if !r.diepctl(i).read().epena() {
+            continue;
+        }
+        any = true;
+        critical_section::with(|_| r.diepctl(i).modify(|w| w.set_snak(true)));
+        wait(&|| r.diepint(i).read().inepne());
+        critical_section::with(|_| {
+            r.diepctl(i).modify(|w| {
+                w.set_snak(true);
+                w.set_epdis(true);
+            });
+        });
+        wait(&|| !r.diepctl(i).read().epena());
+        critical_section::with(|_| {
+            // Write one to clear.
+            r.diepint(i).write(|w| w.set_epdisd(true));
+            r.grstctl().write(|w| {
+                w.set_txfflsh(true);
+                w.set_txfnum(i as _);
+            });
+        });
+        wait(&|| !r.grstctl().read().txfflsh());
+    }
+    if any {
+        USB_ABORTS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Longest wait for the USB core in one step of an abort, microseconds.
+const USB_ABORT_WAIT_US: u64 = 2_000;
+
+/// Cancels stale IN transfers at every bus reset, so the link is back as
+/// soon as the host has configured the device again.
+struct UsbResetHook;
+
+impl embassy_usb::Handler for UsbResetHook {
+    fn reset(&mut self) {
+        abort_usb_in_transfers();
     }
 }
 
