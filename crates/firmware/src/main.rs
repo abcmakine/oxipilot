@@ -1403,16 +1403,37 @@ fn reset_name(code: u8) -> &'static str {
     }
 }
 
+/// How long one USB packet may wait for the host. A host that listens takes
+/// a packet within a millisecond or two.
+const USB_WRITE_TIMEOUT: embassy_time::Duration = embassy_time::Duration::from_millis(100);
+
+/// Writes one USB packet, giving up after [`USB_WRITE_TIMEOUT`].
+///
+/// The board does not sense VBUS, so a pulled cable is not reported while a
+/// battery keeps the board alive: an unbounded write then waits for ever,
+/// and after the cable comes back the link stays silent until a reboot
+/// (seen on the bench, 2026-11-17). A write that times out counts as a lost
+/// link: the caller drops the frame and waits for the connection again.
+async fn write_packet(
+    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+    chunk: &[u8],
+) -> Result<(), EndpointError> {
+    match embassy_time::with_timeout(USB_WRITE_TIMEOUT, class.write_packet(chunk)).await {
+        Ok(r) => r,
+        Err(_) => Err(EndpointError::Disabled),
+    }
+}
+
 /// Writes a frame in 64-byte USB packets.
 async fn write(
     class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
     bytes: &[u8],
 ) -> Result<(), EndpointError> {
     for chunk in bytes.chunks(64) {
-        class.write_packet(chunk).await?;
+        write_packet(class, chunk).await?;
     }
     if bytes.len().is_multiple_of(64) {
-        class.write_packet(&[]).await?;
+        write_packet(class, &[]).await?;
     }
     Ok(())
 }

@@ -1031,14 +1031,34 @@ Configuration"); the code was not read.
   MCU table (a later DMA DShot), TIM5 is Embassy's time driver, TIM6 the
   loop. Five ticks a bit because 84 MHz / 96 kHz is exact (875) and the
   samples land at 40-60 % of a bit.
-- **Not verified:** identification on real ESCs (simulated bootloader
-  only); bootloader entry times; RUN plus a low line returning every family
-  to its firmware; AM32 128K parts (address shift) and Atmel settings are
-  not read. Bench procedure: [ESC link](book/src/subsystems/esc-link.md).
-- **Desk run (USB only, ESCs unpowered): not done.** The board was not on
-  USB during the work (no COM7, no DFU device), so nothing was flashed:
-  tick cost, worst step during a session, session duration and DShot
-  resuming are unmeasured. Expected on the desk: four `no answer`, ~3 s.
+- **Desk run (USB only, ESCs unpowered), 2026-11-17:** four `no answer`,
+  session 3141 ms, worst step during the session 416 us, 0 overruns, the
+  TIM7 tick at most 168 cycles (1 us), DShot frames counting again after.
+- **Bench run (battery in, propellers off), 2026-11-17, owner:** all four
+  ESCs answer, twice the same: `Bluejay 0.19 L206 EFM8BB51 B_X_30`, session
+  2895 ms, 0 overruns. After the session, without cycling the battery, the
+  vehicle arms and the motors spin (RUN returns Bluejay to its firmware).
+  An arm request during the session is refused (`arm refused: ESC link in
+  use, wait 5 s`). After a battery power cycle the result is the same.
+  Armed after a session: worst step 577 us, 0 overruns.
+- **Link lost during a session:** the host port was closed 150 ms after
+  the command; the session ended by itself after 868 ms (`ended early`, no
+  ESC asked), telemetry came back when the port reopened, and the motors
+  spun on the next arm. Pulling the cable by hand inside the 3 s session
+  was tried twice and missed the window both times, so the physical pull
+  **during** a session is still not seen.
+- **Found on the way, fixed here: USB silent after a cable pull.** With a
+  battery keeping the board alive, pulling the USB cable and plugging it
+  back left the link silent until a reboot (port opens, 0 bytes). The
+  board does not sense VBUS, so nothing reports the pull, and the packet
+  write waited for ever. Betaflight and ArduPilot bound every USB write
+  and drop the data (50 ms / non-blocking); we now give a packet 100 ms
+  (`USB_WRITE_TIMEOUT`), count a timeout as a lost link and wait for the
+  connection again. Checked on the desk (port closed 8 s, reopened: data
+  flows). **Not yet checked:** the real cable pull with a battery in.
+- **Not verified:** BLHeli_S and AM32 on real ESCs (simulated bootloader
+  only); AM32 128K parts (address shift) and Atmel settings are not read.
+  Bench procedure: [ESC link](book/src/subsystems/esc-link.md).
 
 ## Road to first flight (agreed 2026-11-12)
 

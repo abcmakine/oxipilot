@@ -117,9 +117,11 @@ session and the worst one-wire tick.
    identify done: 4/4 answered`. Note the firmware lines.
 2. **Then arm:** after the 5 s hold, arm as usual; the motors spin as
    before (they beep their normal arming tones after the session).
-3. **Pull USB during identify:** start a session, pull the USB cable
-   within 2 s. Within 5 s the outputs recover (ESCs beep), and with the
-   cable back, arming works again.
+3. **Lose the link during identify:** start a session and close the
+   host's port (or pull the USB cable) within 2 s. The session ends by
+   itself (`ESC identify ended early`), and arming works again. The 3 s
+   window is too short to hit by hand; closing the port from a script is
+   the repeatable form.
 4. **Try arming during identify:** start a session and flip the arm
    switch (and/or arm from the ground station): refused, `arm refused:
    ESC link in use, wait 5 s`. Lower the switch.
@@ -131,9 +133,11 @@ resume (status slot 7's frame counter keeps counting).
 
 ## Not verified
 
-Identification against real ESCs (only against the simulated bootloader);
-the bootloader entry times (Bluejay ~150 ms, BLHeli_S ~15 ms, AM32 2 s,
-from their sources); that every ESC family leaves its bootloader on RUN
-followed by a low line; AM32 parts other than 32K and 64K (128K parts
-address in words) and Atmel ESCs are reported without reading their
-settings.
+Verified on the bench (2026-11-17, GEPRC F405 with four Bluejay 0.19
+ESCs on EFM8BB51): identification, the return to the ESC firmware on RUN,
+the arming refusal and the early end when the link goes quiet. Not
+verified: BLHeli_S and AM32 on real ESCs (only against the simulated
+bootloader; entry times from their sources: BLHeli_S ~15 ms, AM32 2 s);
+a cable pulled by hand during a session; AM32 parts other than 32K and
+64K (128K parts address in words) and Atmel ESCs are reported without
+reading their settings.

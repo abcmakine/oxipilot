@@ -40,6 +40,12 @@ result and reset cause, loop timing, barometer, parameter storage,
 firmware CRC, the on-board estimator bench and the worst step times. See
 [MAVLink contract](../reference/mavlink.md).
 
+The board does not sense VBUS, so with a battery in it cannot see the USB
+cable being pulled. Every USB packet write therefore gives up after 100 ms
+(`USB_WRITE_TIMEOUT` in `main.rs`): the frame is dropped, a running motor
+test stops, and the link task waits for the host again. Without the bound
+the link stayed silent after the cable came back, until a reboot.
+
 ## Bench tools
 
 - `msp-bench`: a board still running Betaflight feeds its sensors over MSP
