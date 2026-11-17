@@ -20,7 +20,7 @@ format and the firmware's notices.
    taken). A tag is never reused, also not after a variant is removed:
    an old log would decode into the wrong event.
 4. **Schema version.** Raise `oxi_log::SCHEMA_VERSION`
-   (`crates/log/src/lib.rs`, now 12): a reader of the old version refuses
+   (`crates/log/src/lib.rs`, now 13): a reader of the old version refuses
    the new log instead of misreading it.
 5. **Scenarios.** Add the name to `EventName` in
    `sim/runner/src/scenario.rs` and to `EventName::of` (no wildcard: a
@@ -44,7 +44,7 @@ format and the firmware's notices.
    the order that gives the most useful first answer: `arm_reject_reason`
    stops at the first failing check.
 3. **Log wire code.** `wire_enum!(RejectReason { ... })` in
-   `crates/log/src/wire.rs`: next free number (0..=21 are taken), never
+   `crates/log/src/wire.rs`: next free number (0..=22 are taken), never
    reused. Raise `SCHEMA_VERSION`.
 4. **Firmware text.** `crates/firmware/src/notices.rs`, `reason`: the
    array `ALL: [RejectReason; N]` lists every variant, so **raise its

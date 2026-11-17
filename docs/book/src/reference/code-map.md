@@ -47,7 +47,8 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Spin direction commands | `motors.rs` `follow` (`MOT_REV`), `DIRECTION_FRAMES` / `DIRECTION_PERIOD` |
 | MAVLink command to core command | firmware `main.rs` `core_command`; SITL `MavlinkBridge::handle` |
 | What the board's `COMMAND_ACK` says | firmware `main.rs` `handle_command`, `Done::after` / `Done::seen` (arm, disarm, mode: 20 ms later from the outputs) |
-| Which commands the firmware handles itself | firmware `main.rs` `handle_command` (Save, reboot, hang test, motor test, beep) |
+| Which commands the firmware handles itself | firmware `main.rs` `handle_command` (Save, reboot, hang test, motor test, beep, ESC identify) |
+| ESC identification session and its interlocks | firmware `escid.rs` `try_start`, `session`, `held` / `after_step` (pin handover in `TIM6_DAC`); `oxi_esc::Client` (protocol), `oxi_esc::ident` (decoding, line text); wire `platform_embassy::onewire` (TIM7 tick) |
 | Parameter protocol | firmware `params.rs` `request_set`, `value`, `index_of`, `count`; SITL `mavlink_link.rs` |
 | Parameter store and save across a reset | `crates/params` `ParamSet::encode` / `load`; firmware `params.rs` `boot`, `save`, `store_fault`; `platform_embassy::param_flash` `request_save`, `commit_pending` |
 | Boot faults that block arming | firmware `main.rs` `platform_fault`, `boot_fault`, `check_firmware`; `params::store_fault`; text `platform_fault_text` |

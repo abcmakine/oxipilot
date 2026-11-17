@@ -259,6 +259,9 @@ pub enum RejectReason {
     NotLanded,
     /// The command needs a disarmed vehicle (gyro calibration).
     NotDisarmed,
+    /// The platform holds the motor outputs (`Inputs::motor_outputs_held`:
+    /// an ESC link session, or less than 5 s after one, ADR-0018).
+    OutputsHeld,
 }
 
 /// Fixed-capacity event queue.

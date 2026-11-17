@@ -73,6 +73,11 @@ pub struct Inputs<'a> {
     /// A new mission replacing the stored one (`Some(&[])` clears it);
     /// `None` = no upload this step.
     pub mission: Option<&'a [MissionItem]>,
+    /// The platform holds the motor outputs: an ESC link session runs or
+    /// ended less than 5 s ago (ADR-0018). Arming is refused while it is
+    /// set (`RejectReason::OutputsHeld`), whoever asks. A state, not an
+    /// event: the platform sets it in every step it holds.
+    pub motor_outputs_held: bool,
 }
 
 impl<'a> Inputs<'a> {
@@ -91,6 +96,7 @@ impl<'a> Inputs<'a> {
             params: &[],
             remote_id: None,
             mission: None,
+            motor_outputs_held: false,
         }
     }
 

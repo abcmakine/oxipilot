@@ -589,6 +589,7 @@ wire_enum!(RejectReason {
     PlatformFault = 19,
     NotLanded = 20,
     NotDisarmed = 21,
+    OutputsHeld = 22,
 });
 wire_enum!(Frame {
     QuadX = 0,

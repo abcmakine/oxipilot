@@ -21,6 +21,7 @@ Three execution contexts, by priority (ADR-0002):
 | `vtx.rs` | Video transmitter task, SmartAudio or Tramp: frequency, power level, pit mode from `VTX_*` (ADR-0017) |
 | `led.rs` | Status LED patterns (armed, failsafe, boot fault) |
 | `motors.rs` | The one place that decides what goes to the ESCs: output roles (`OUTn_FUNC`), direction (`MOT_REV`), motor test, beeps (ADR-0015) |
+| `escid.rs` | ESC identification session over the motor wires (ADR-0018): interlocks, pin handover with the control interrupt, one notice per ESC ([ESC link](esc-link.md)) |
 | `notices.rs` | Arm refusals, refused commands and mode changes as one-shot STATUSTEXT |
 | `log.rs` | Flight log: feed in the control interrupt, `encoder` task, `run` writer, `LOG_MODE` (ADR-0013) |
 | `bench.rs` | Boot-time timing of the estimator on the board |

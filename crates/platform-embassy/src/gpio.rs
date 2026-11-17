@@ -112,6 +112,24 @@ impl Pin {
         r.moder().modify(|w| w.set_moder(n, Moder::OUTPUT));
     }
 
+    /// Input with the internal pull-up (a released motor line: idle high,
+    /// so an ESC sees "no signal, line high" and enters its bootloader).
+    pub fn input_pull_up(self) {
+        self.enable_clock();
+        let r = self.regs();
+        let n = usize::from(self.num);
+        r.pupdr().modify(|w| w.set_pupdr(n, Pupdr::PULL_UP));
+        r.moder().modify(|w| w.set_moder(n, Moder::INPUT));
+    }
+
+    /// Address of the pin's port register at `offset` (MODER 0x00, IDR
+    /// 0x10, BSRR 0x18), for code that must not go through the PAC's
+    /// read-modify-write helpers (the one-wire tick).
+    #[must_use]
+    pub const fn port_register(self, offset: usize) -> usize {
+        GPIO_BASE + 0x400 * self.port as usize + offset
+    }
+
     /// Drives the pin (output mode).
     pub fn set(self, high: bool) {
         let n = usize::from(self.num);

@@ -50,6 +50,10 @@ pub static EDGE_SPREAD_MAX: core::sync::atomic::AtomicU32 = core::sync::atomic::
 /// bench cap and the motor test, as the ESC gets it.
 pub static OUT_PERMILLE: [AtomicU16; MAX_MOTORS] = [const { AtomicU16::new(0) }; MAX_MOTORS];
 
+/// Board-image pin code of each output (0xFF: none), for the ESC link
+/// session (`escid`), which takes the pins over while DShot is stopped.
+pub static PINS: [AtomicU8; MAX_MOTORS] = [const { AtomicU8::new(NONE) }; MAX_MOTORS];
+
 /// One beep request lasts this many frames (ms at 1 kHz).
 pub const BEEP_FRAMES: u16 = 50;
 
@@ -128,6 +132,9 @@ impl Motors {
                 break;
             };
             pins[n] = p;
+            if let Some(slot) = PINS.get(n) {
+                slot.store(o.pin.pin, Ordering::Relaxed);
+            }
             n += 1;
             rate = r;
         }

@@ -10,7 +10,8 @@ or a sensor bus retry can therefore never delay a control step.
 
 | Context | Priority | Work |
 |---|---|---|
-| TIM6 interrupt, 1 kHz | highest (`0x10`) | read the IMU (SPI), take the newest baro sample, RC frame, parameter changes and commands, `Autopilot::step`, feed the flight log, keep the notices, send the DShot frames, publish outputs, feed the watchdog ([Life of a control step](control-step.md)) |
+| TIM7 interrupt, 96 kHz, **only during an ESC identification session** | `0x00` (above the control loop) | one-wire software UART tick on one motor pin, a few dozen instructions ([ESC link](../subsystems/esc-link.md)); TIM5 (Embassy's time driver) shares priority 0 |
+| TIM6 interrupt, 1 kHz | highest of the steady state (`0x10`) | read the IMU (SPI), take the newest baro sample, RC frame, parameter changes and commands, `Autopilot::step`, feed the flight log, keep the notices, send the DShot frames, publish outputs, feed the watchdog ([Life of a control step](control-step.md)) |
 | USB (OTG_FS) interrupt | `0x60` | USB stack |
 | I/O executor (interrupt `UART4` as software interrupt) | `0x70` | USB device, MAVLink link, RC, barometer, VTX tasks |
 | Thread mode | lowest | flight log writer: waits for the flash (a 64 KB erase ~150 ms) hold up nothing else (ADR-0013) |

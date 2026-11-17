@@ -86,6 +86,7 @@ owner's bench; what can be done in SITL comes first.
 | ADR-0017 | PX4-style switches, VTX for any transmitter, all UARTs, status LED | **done** (host-tested; flashed on GEPRC F405, 2026-11-16) | `RC_RTL_CH`, `RC_KILL_CH`; SmartAudio 1/2/2.1 and Tramp (`VTX_PROTO`, `VTX_LEVEL`, `VTX_FREQ`, `VTX_PIT`); UART4/5 driven; `[board] led`, board image v3. Tramp, SmartAudio 1/2, frequency, pit, Return and Kill switches host-tested only |
 | IMU frame | IMU axes to FRD, level check for arming, Manual mode | **done, on GEPRC F405** (2026-11-16) | Chip z-up frame turned into FRD (`platform_embassy::board::rotate`); `NotLevel` arm refusal; bench limit scales into idle..30 %; `SERVO_OUTPUT_RAW`; Manual (rate) mode with `ACRO_RATE`, `ACRO_YAW_RATE`, `ACRO_EXPO`, `ACRO_EXPO_Y`. Every earlier board test ran on an upside-down estimate |
 | Audit 2 | Cross-cutting audit of core, firmware and docs | **done** (host and SITL only; not flashed, 2026-11-16) | Platform faults block arming (`PlatformFault`, log schema 12), ground-station disarm refused in the air unless forced (`NotLanded`, param2 21196), manual-throttle landing rule, Betaflight `cw*` rotation names, exact MAVLink values, log off on a shared IMU bus, SmartAudio 2.1 power list. Nothing of it verified on the board yet |
+| E14 (ADR-0018) | ESC link: one-wire bootloader link and ESC identification, read-only | **done, host-tested only** (2026-11-17; not flashed, see E14 notes) | `oxi-esc` (Apache-2.0: CRC-16/ARC, requests without erase/write, sans-I/O client, identification, simulated bootloader, 22 tests); `platform_embassy::onewire` (TIM7 software UART at 96 kHz, priority 0); firmware `escid.rs` (`COMMAND_LONG` 31011, interlocks, pin handover in the control interrupt, one STATUSTEXT per ESC, status slot 15); `Inputs::motor_outputs_held` and `OutputsHeld` (wire code 22), log schema 13. Not verified with powered ESCs |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -131,6 +132,7 @@ owner's bench; what can be done in SITL comes first.
 | DShot edges (2026-11-17) | 154248 B + 16156 B | 30208 B bss | DShot edge table (960 B), cache warm-up pass, edge-spread self-check (3/8 duty: ESCs rejected it) |
 | Known-good DShot (2026-11-17) | 153456 B + 16080 B | 29248 B bss | old DShot loop back, flash accelerator off (superseded the same day) |
 | DShot duty (2026-11-17) | 154248 B + 16156 B | 30208 B bss | edge table with Betaflight's 7/20 / 14/20 duty, flash accelerator on |
+| E14 ESC identification (2026-11-17) | 162224 B + 16924 B | 31968 B bss | flash total 199180 B, RAM 53668 B; `oxi-esc` client and decoding, one-wire TIM7 link, session task (pool 456 B), notice store (1 KB) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1003,6 +1005,40 @@ Configuration"); the code was not read.
   overrun count reaches the ground station.
 - **Reboot to DFU** over MAVLink (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`,
   param1 3) works: later flashes need no BOOT button.
+
+## E14 notes — ESC identification (ADR-0018)
+
+- **Plan check:** ADR-0011 holds (MAVLink 2 stays the OxiDeck contract;
+  MSP comes only with E15, for third-party tools); ADR-0002 holds (the
+  link is an interrupt, not async; the session task only feeds bytes);
+  ADR-0003 holds (`oxi-esc` has no HAL; the core gets one boolean input).
+  Naming: the brief's "E1" is roadmap **E14** (E1..E13 were taken); its
+  "E2" is E15, the OxiDeck card E16.
+- **Arming block, how it reaches the core:** `Config::platform_fault` is
+  fixed at boot, so it cannot carry a state that comes and goes. A new
+  input `Inputs::motor_outputs_held` (set by the control interrupt every
+  step from `escid::held`) and a reject reason `OutputsHeld` (checked after
+  `PlatformFault`, before `MotorOutputs`) refuse the RC switch and the
+  ground station alike, and the log carries it (schema 13: end of the
+  `STEP` record; `BLOCK` mask bit 11 without payload; normal `LOG_MODE`
+  logs it on change), so a replay refuses the same arms. A firmware-only
+  refusal would have missed the RC switch, which reaches the core directly.
+- **Handover race:** the session sets `REQUEST`; the step that sees it
+  already has `motor_outputs_held` set; the grant comes after a step that
+  ended disarmed (`escid::after_step`), so an arm in the step before the
+  request is caught (the request is denied) and none can happen after.
+- **Timer:** TIM7 (basic, no pins). TIM1/3/8 are the motor timers in the
+  MCU table (a later DMA DShot), TIM5 is Embassy's time driver, TIM6 the
+  loop. Five ticks a bit because 84 MHz / 96 kHz is exact (875) and the
+  samples land at 40-60 % of a bit.
+- **Not verified:** identification on real ESCs (simulated bootloader
+  only); bootloader entry times; RUN plus a low line returning every family
+  to its firmware; AM32 128K parts (address shift) and Atmel settings are
+  not read. Bench procedure: [ESC link](book/src/subsystems/esc-link.md).
+- **Desk run (USB only, ESCs unpowered): not done.** The board was not on
+  USB during the work (no COM7, no DFU device), so nothing was flashed:
+  tick cost, worst step during a session, session duration and DShot
+  resuming are unmeasured. Expected on the desk: four `no answer`, ~3 s.
 
 ## Road to first flight (agreed 2026-11-12)
 

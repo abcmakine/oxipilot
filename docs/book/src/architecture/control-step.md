@@ -27,14 +27,15 @@ time, sensors and actuators ([Layers and the core contract](overview.md)).
  |  rc     rc::FRAME, newest frame if new, stamped t  <- rc::task (CRSF, DMA)
  |              |
  |              v
- |        Inputs { imu, baro, rc, params, commands, ..empty }
+ |        Inputs { imu, baro, rc, params, commands, motor_outputs_held, ..empty }
  |              |
  |              v
  |   o = Autopilot::step(t, &inputs)                  (the core, see below)
  |              |
  |              +--> log::Feed::step(t, &inputs, &o)  -> RING / StepQueue -> encoder, writer
  |              +--> notices::scan(&o)                -> STATUSTEXT at once (mavlink_link)
- |              +--> Motors::update(&o, ...)          -> esc_frames -> DShot on the pins
+ |              +--> escid::after_step(armed)         ESC link session owns the pins? (ADR-0018)
+ |              +--> Motors::update(&o, ...)          -> esc_frames -> DShot on the pins (not while it does)
  |              +--> OUTPUTS.publish(o)               -> heartbeat, ATTITUDE, LED, VTX, log
  |              +--> params::TABLE.publish            (after a change, else every 250 steps)
  |              +--> wdg.feed()                       (IWDG, 50 ms nominal)

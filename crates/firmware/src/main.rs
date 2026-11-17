@@ -17,6 +17,7 @@
 #![no_main]
 
 mod bench;
+mod escid;
 mod led;
 mod log;
 mod motors;
@@ -515,12 +516,19 @@ fn TIM6_DAC() {
                 r
             })
         };
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "wraps after 49 days, test ends first"
+        )]
+        let now_ms = (now_us / 1000) as u32;
         let inputs = Inputs {
             imu,
             baro: baro.as_slice(),
             rc: rc_in,
             params: &ups[..k],
             commands: &cmds[..nc],
+            // ADR-0018: an ESC link session has (or just had) the pins.
+            motor_outputs_held: escid::held(now_ms),
             ..Inputs::empty()
         };
         let before = cycles();
@@ -538,15 +546,13 @@ fn TIM6_DAC() {
             | u32::from(!o.events.is_empty()) << 5;
         notices::scan(&o);
         let before = cycles();
-        if let Some(m) = c.motors.as_mut() {
+        // While an ESC link session owns the motor pins no DShot frame is
+        // sent at all (its masked section would cut a UART bit).
+        let esc_owned = escid::after_step(o.is_armed());
+        if let (false, Some(m)) = (esc_owned, c.motors.as_mut()) {
             let thr =
                 usize::try_from(c.ap.params().i32(core_autopilot::params::RC_MAP_FIRST + 2) - 1)
                     .unwrap_or(2);
-            #[allow(
-                clippy::cast_possible_truncation,
-                reason = "wraps after 49 days, test ends first"
-            )]
-            let now_ms = (now_us / 1000) as u32;
             m.update(&o, now_ms, rc::channel_up(thr), c.ap.params());
         }
         at[3] = cycles().wrapping_sub(before);
@@ -560,6 +566,7 @@ fn TIM6_DAC() {
         c.wdg.feed();
     }
     let us = cycles().wrapping_sub(start) / 168;
+    escid::note_step(us);
     LOOP_LAST_US.store(us, Ordering::Relaxed);
     if us > LOOP_MAX_US.fetch_max(us, Ordering::Relaxed) {
         #[allow(clippy::cast_possible_truncation, reason = "seconds since boot")]
@@ -589,6 +596,13 @@ fn TIM6_DAC() {
         let _ = OVERRUNS.fetch_add(1, Ordering::Relaxed);
         SKIP_NEXT.store(true, Ordering::Relaxed);
     }
+}
+
+/// ESC link tick (ADR-0018): 96 kHz at the top priority, only while an
+/// ESC identification session runs (`platform_embassy::onewire`).
+#[interrupt]
+fn TIM7() {
+    platform_embassy::onewire::on_tick();
 }
 
 #[embassy_executor::main]
@@ -768,6 +782,7 @@ async fn io_main(
     let usb = builder.build();
     spawner.spawn(usb_task(usb).unwrap());
     spawner.spawn(log::encoder().unwrap());
+    spawner.spawn(escid::task().unwrap());
     if let Some(l) = led {
         spawner.spawn(led::task(l).unwrap());
     }
@@ -854,6 +869,17 @@ async fn mavlink_link(
                 // rotation; only the rotation's text slot gives way, never
                 // the heartbeat.
                 add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+            } else if let Some((text, warn)) = escid::take_notice() {
+                // ESC identification results, one per ESC (ADR-0018).
+                let st = StatusText {
+                    severity: if warn {
+                        severity::WARNING
+                    } else {
+                        severity::INFO
+                    },
+                    text: Text50(text),
+                };
+                add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
             } else if tick.is_multiple_of(25) {
                 // Rotate the boot status, the loop timing and the baro.
                 // While the bench profile is on, every other message says
@@ -862,11 +888,15 @@ async fn mavlink_link(
                 let second = tick / 25;
                 let bench = BENCH.load(Ordering::Relaxed);
                 let bench_warning = bench && second % 2 == 1;
-                let slot = (if bench { second / 2 } else { second }) % 15;
+                let slot = (if bench { second / 2 } else { second }) % 16;
                 let st = match slot {
                     _ if bench_warning => StatusText {
                         severity: severity::WARNING,
                         text: Text50::from_text("BENCH PROFILE: no Remote ID, motors 30%, 60 s"),
+                    },
+                    15 => StatusText {
+                        severity: severity::INFO,
+                        text: Text50(escid::rotation_text()),
                     },
                     13 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
@@ -980,6 +1010,11 @@ async fn mavlink_link(
                 motors::stop_test();
                 break;
             }
+            // The ESC link session ends when this stops advancing.
+            escid::LINK_SEEN_MS.store(
+                u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX),
+                Ordering::Relaxed,
+            );
             // Incoming: poll briefly so the 25 Hz pace holds.
             if let Ok(Ok(n)) = embassy_time::with_timeout(
                 embassy_time::Duration::from_millis(40),
@@ -1177,7 +1212,19 @@ async fn handle_command(
     let hang = reboot && c.param1 == HANG_TEST_PARAM1;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     let dfu = reboot && c.param1 == 3.0;
-    let r = if (dfu || hang) && armed {
+    let esc_busy = escid::busy();
+    let r = if esc_busy
+        && (dfu
+            || hang
+            || save
+            || c.command == CMD_MOTOR_TEST
+            || c.command == CMD_ESC_BEEP
+            || c.command == escid::CMD_ESC_IDENTIFY)
+    {
+        // ADR-0018: an ESC link session holds the motor pins; nothing that
+        // drives them, stalls the CPU or resets the board meanwhile.
+        result::DENIED
+    } else if (dfu || hang) && armed {
         // Both stop the control loop: never in flight.
         result::DENIED
     } else if dfu {
@@ -1234,7 +1281,17 @@ async fn handle_command(
             motors::BEEP_LEFT.store(motors::BEEP_FRAMES, Ordering::Relaxed);
             result::ACCEPTED
         }
+    } else if c.command == escid::CMD_ESC_IDENTIFY {
+        #[allow(clippy::float_cmp, reason = "exact protocol value")]
+        let all = c.param1 == 0.0;
+        let now = u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX);
+        if all && escid::try_start(armed, now, MOTOR_COUNT.load(Ordering::Relaxed)).is_ok() {
+            result::ACCEPTED
+        } else {
+            result::DENIED
+        }
     } else if save {
+        escid::SAVE_PENDING.store(true, Ordering::Relaxed);
         result::ACCEPTED
     } else {
         result::UNSUPPORTED
@@ -1246,9 +1303,12 @@ async fn handle_command(
         embassy_time::Timer::after_millis(50).await;
         // Armed since the command arrived (RC switch): no reset in flight.
         if is_armed() {
+            escid::SAVE_PENDING.store(false, Ordering::Relaxed);
             send_ack(c.command, result::DENIED, class, seq).await;
         } else {
             params::save();
+            // Returned: nothing was saved, no reset is coming.
+            escid::SAVE_PENDING.store(false, Ordering::Relaxed);
         }
     }
     if hang && !armed {

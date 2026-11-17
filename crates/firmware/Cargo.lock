@@ -662,6 +662,7 @@ dependencies = [
  "oxi-board",
  "oxi-bus",
  "oxi-drivers",
+ "oxi-esc",
  "oxi-hal",
  "oxi-log",
  "oxi-mavlink",
@@ -888,6 +889,10 @@ dependencies = [
  "serde",
  "toml",
 ]
+
+[[package]]
+name = "oxi-esc"
+version = "0.0.1"
 
 [[package]]
 name = "oxi-hal"

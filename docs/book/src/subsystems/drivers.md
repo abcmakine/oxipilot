@@ -73,7 +73,12 @@ spin a motor. The output is built so that cannot happen by mistake:
 - **Spin direction** is `MOT_REV`, a bit per output. While disarmed the
   firmware sends a burst of ten "normal"/"reversed" commands every 2 s:
   ESCs are usually powered after the board (USB first, battery later).
-  Nothing is stored in the ESC.
+  Nothing is stored in the ESC. `MOT_REV` is relative to the direction
+  stored in the ESC: changing that setting in an ESC tool flips the
+  output again (ADR-0018).
+- **Which ESC firmware** is on each output: [ESC link and
+  identification](esc-link.md) asks the ESC bootloaders over the same
+  wires (`COMMAND_LONG` 31011, read-only); DShot stops for that session.
 - **Motor test** (`MAV_CMD_DO_MOTOR_TEST`, 209: param1 output, param2 0 =
   percent, param3 percent, param4 seconds): one output while disarmed,
   not in the first 10 s after boot, at most 3 s per command, stopped by
