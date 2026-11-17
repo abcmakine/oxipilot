@@ -52,7 +52,7 @@ ADR-0007 (enum dispatch from a manifest).
 8. **Document** the chip in the table of [Drivers](../subsystems/drivers.md),
    with what was verified on hardware and what only on the host.
 
-## A new family (a magnetometer, a rangefinder)
+## A new family (a rangefinder, ...; `mag` was added this way)
 
 1. A trait module (`crates/drivers/src/<family>/mod.rs`) with the
    contract.

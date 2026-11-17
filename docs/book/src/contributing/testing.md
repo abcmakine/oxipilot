@@ -39,7 +39,9 @@ Every crate tests itself on the host. Where they are:
   here. Stream protocols are tested with byte arrays: the UBX tests
   (`gnss/ubx_tests.rs`) also run the receiver search against a simulated
   u-blox receiver of each generation (factory baud, refused rate, fixed
-  baud, output off, absent, power-cycled) and feed random bytes.
+  baud, output off, absent, power-cycled) and feed random bytes. The
+  compass probe runs on a fake I2C bus with chips at addresses
+  (`mag/tests.rs`).
 - **Tools:** `tools/replay/src/tests.rs`, `tools/logdec/src/tests.rs`
   (SITL and synthetic normal-mode logs, padding, damage, the gyro
   spectrum), `tools/logdec/src/tests/download.rs` (the log download end
@@ -240,6 +242,19 @@ Then, on the desk, **props off**:
     Pull the module's power and give it back: slot 18 goes to searching
     and back to running. Note what each step took and the module's name
     in `docs/work-packages.md` (D1 notes).
+12. **Compass** (the GNSS module's SCL/SDA to the board's I2C1 pads,
+    PB8/PB9 on the GEPRC F405; the new board image with `mag0` flashed).
+    Slot 19 must show the chip (`mag qmc5883l i2c1 0x0d` or `mag ist8310
+    i2c1 0x0e`) and a field of roughly 250..650 mG; `err` stays near 0.
+    Unplug SDA: the line goes to `no compass answers` and back after
+    re-plugging. Axes, module flat and arrow forward, away from metal:
+    point the nose north and the vehicle's heading in the ground station
+    reads about 0 (plus the declination); turn it east: about 90; tilt it
+    by 30 degrees in roll and in pitch: the heading moves by a few degrees
+    at most. If it runs the wrong way or jumps with the tilt, try the
+    `MAG_ROT` values (the module maker's Betaflight `align_mag` value is
+    the first guess) and note the one that works. Heading checks are
+    rough before the calibration (step 13).
 
 One-off experiments on the board (a register flipped to test a
 hypothesis) are flashed, measured and reverted; only the conclusion is

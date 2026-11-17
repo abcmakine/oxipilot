@@ -5,7 +5,7 @@
 //! must only use `std` + `serde` + `toml`.
 //!
 //! Two kinds of driver families exist:
-//! - **attached** (`imu`, `baro`): a register-mapped chip on SPI or I2C. The
+//! - **attached** (`imu`, `baro`, `mag`, `flash`): a register-mapped chip on SPI or I2C. The
 //!   generated enum is generic over the bus types and `create()` takes a
 //!   `BusHandle`.
 //! - **stream** (`gnss`, `rc`): a byte-stream protocol on a UART. The
@@ -27,6 +27,8 @@ struct Manifest {
     imu: Vec<Entry>,
     #[serde(default)]
     baro: Vec<Entry>,
+    #[serde(default)]
+    mag: Vec<Entry>,
     #[serde(default)]
     gnss: Vec<Entry>,
     #[serde(default)]
@@ -91,6 +93,21 @@ const BARO: Kind = Kind {
             "read(t)",
         ),
         ("fn caps(&self) -> BaroCaps", "caps()"),
+    ],
+};
+
+const MAG: Kind = Kind {
+    key: "mag",
+    enum_name: "MagDevice",
+    trait_path: "crate::mag::Mag",
+    attach: Attach::Bus,
+    methods: &[
+        ("fn init(&mut self) -> Result<(), DriverError>", "init()"),
+        (
+            "fn read(&mut self, t: Timestamp) -> Result<MagSample, DriverError>",
+            "read(t)",
+        ),
+        ("fn caps(&self) -> MagCaps", "caps()"),
     ],
 };
 
@@ -169,9 +186,10 @@ pub fn selected_tier(tier0: bool, tier1: bool) -> Option<u8> {
 /// Schema violation, with the offending table and id in the message.
 pub fn generate(manifest: &str, max_tier: Option<u8>) -> Result<String, String> {
     let m: Manifest = toml::from_str(manifest).map_err(|e| format!("manifest.toml: {e}"))?;
-    let kinds: [(&Kind, &Vec<Entry>); 5] = [
+    let kinds: [(&Kind, &Vec<Entry>); 6] = [
         (&IMU, &m.imu),
         (&BARO, &m.baro),
+        (&MAG, &m.mag),
         (&GNSS, &m.gnss),
         (&RC, &m.rc),
         (&FLASH, &m.flash),

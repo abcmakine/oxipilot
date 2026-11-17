@@ -85,6 +85,15 @@ with `ok: false` and changes nothing.
 How both calibrations are built as commands that run over many steps:
 [this guide](../guides/multi-step-command.md).
 
+## Compass calibration
+
+The magnetometer heading is fused through the innovation gate like every
+other measurement: a reading the filter does not believe (a field turned
+by a power lead or steel) is refused, and after 5 s of refusals the
+heading is reset to the compass (F9). The readings it gets are the
+body-frame field of the compass task, after the mounting rotation; hard
+and soft iron are not corrected yet (roadmap D3).
+
 ## Rate split
 
 ADR-0012. State propagation and the control chain run at 1 kHz; the

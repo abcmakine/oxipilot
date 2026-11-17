@@ -2,7 +2,7 @@
 
 Crate: `oxi-drivers`. Drivers are generic over the `oxi-hal` bus traits
 (`SpiDevice`, `I2c`, serial) and produce measurement types
-(`ImuSample`, `BaroSample`, `GnssFix`, `RcInput`) - the core never sees a
+(`ImuSample`, `BaroSample`, `MagSample`, `GnssFix`, `RcInput`) - the core never sees a
 bus. Which drivers exist is declared in `manifest.toml`; a build script
 generates the `ImuDevice` / `BaroDevice` / ... enums (enum dispatch,
 ADR-0007), and `create(id, bus)` builds the one the board image names.
@@ -11,6 +11,7 @@ ADR-0007), and `create(id, bus)` builds the one the board image names.
 |---|---|---|
 | IMU | ICM-42688-P | Yes, SPI3, 1 kHz |
 | Barometer | DPS310, BMP280 | DPS310 on I2C2, 32 Hz |
+| Compass | QMC5883L, IST8310 | Task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; host-tested (traces, fake bus), not yet tried on the board |
 | GNSS | u-blox (UBX), M8, M9, M10 | Task on the port with the GPS role (USART6 on the GEPRC F405 by default): baud search, configuration, `NAV-PVT` to the core; host-tested against a simulated receiver, not yet tried on the board |
 | RC | SBUS, CRSF | CRSF on USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches verified on the bench; SBUS has no task yet |
 | VTX | SmartAudio 1 / 2 / 2.1, IRC Tramp | USART1, one wire: frequency, power level and pit mode from the `VTX_*` parameters; SmartAudio 2.1 on the board, the rest host-tested |
@@ -109,6 +110,55 @@ to the ground station as `RC_CHANNELS`. An unbound ExpressLRS receiver
 enters bind mode on its own at power-up; that is expected. After the
 board restarts, the transmitter link takes a few seconds: until then the
 receiver answers pings but sends no channels (`rc dev ... ch 0 0 0 0`).
+
+## Compass (QMC5883L, IST8310)
+
+Family `mag` (`oxi_drivers::mag`, trait `Mag`, enum `MagDevice`). The
+choice of chips follows what the GNSS/compass modules for small vehicles
+carry: the QMC5883L (QST, 0x0D) is on most of them (Matek, GEPRC, HGLRC,
+BN-880 class); the IST8310 (iSentek, 0x0E or 0x0C) on Pixhawk-class
+modules (Holybro, CUAV, the Cube's ecosystem). The HMC5883L, the
+QMC5883P and the modules' IMU-integrated compasses are not written yet.
+
+| | QMC5883L | IST8310 |
+|---|---|---|
+| identity | `0x0D` reads `0xFF`, and the configuration reads back | `WAI` (`0x00`) reads `0x10` |
+| mode | continuous, 200 Hz, ±8 G (3000 counts/G), 512x oversampling | single measurement started after every read, 16x averaging (0.3 uT = 3 mG per count) |
+| no sample | `DRDY` clear, or `OVL` set (saturated: dropped, never clipped) | `DRDY` clear; after five empty reads the measurement is started again |
+
+A driver reports the field **in the chip's own axes**, in Gauss. The
+mounting goes the same way as the IMU's: the board file's `rotation`
+(`mount_rotation`, Betaflight's names) and then forward-left-up to FRD
+(`platform_embassy::board::rotate`). A compass in a GNSS module is
+mounted however the module is, which the board file cannot know:
+`MAG_ROT` overrides it (-1 the board file's, 0..7 the rotation codes, the
+names meaning what Betaflight's `align_mag` does), applied at once while
+disarmed so it can be found on the bench. That the chips' register axes
+are the z-up frame `rotate` expects is taken from the datasheets and not
+yet checked on a module.
+
+`mag::probe` finds the chip: the board file's driver at its address
+first, then every compass driver of this family at its usual addresses;
+each must answer its identity and take its configuration; on failure the
+bus comes back. The GEPRC board file names a QMC5883L on I2C1, and an
+IST8310 module works there unchanged.
+
+The firmware task (`crates/firmware/src/mag.rs`) probes once a second
+until a chip answers (a GNSS module powered from the battery may come
+later), then reads at 50 Hz, rotates and publishes on `mag::SAMPLE` →
+`Inputs::mag`. Half a second of bus errors counts as unplugged and the
+probing starts again. An absent compass is harmless: no boot fault, no
+arm refusal (only the position modes need a heading, and they ask for
+the estimator's heading flag). The bus may be the barometer's: both tasks
+run on the I/O executor and a transaction never awaits. Status line
+(rotation slot 19): `mag qmc5883l i2c1 0x0d rot 0 484 mG err 0`, or
+`mag i2c1: no compass answers, probe N err E`.
+
+What the core does with it: the estimator fuses the tilt-compensated
+heading through an innovation gate (a disturbed reading is refused, tested
+with a field turned by 60 degrees for 2 s), resets the heading to the
+compass after 5 s of continuous refusal (F9), and ignores non-finite or
+zero readings. Hard and soft iron: [Estimator](estimator.md#compass-calibration).
 
 ## GNSS (u-blox UBX)
 

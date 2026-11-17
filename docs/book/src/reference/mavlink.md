@@ -87,7 +87,7 @@ DENIED.
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
-19 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
+20 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
 and reset cause; 1 loop timing (last, max, overruns, IMU errors); 2
 barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
@@ -116,7 +116,11 @@ since boot); 18 GNSS (`gps6 115200 m10 10Hz 3d sat 14 hacc 1.2 bad 0`:
 port, baud, receiver generation, navigation rate, fix, satellites used,
 horizontal accuracy in metres, frames dropped for a bad checksum or
 length; while it looks: `gps usart6: searching, 38400 baud, nmea 0 bad 0`,
-and `gps: no port with the GPS role`). A limit cycle of the rate loop shows here as a frequency,
+and `gps: no port with the GPS role`); 19 compass (`mag qmc5883l i2c1
+0x0d rot 0 484 mG err 0`: chip, bus, address, rotation code in use, field
+strength after the rotation and before calibration, bus errors; `mag
+i2c1: no compass answers, probe N err E` while it probes; `mag: not in
+board image`). A limit cycle of the rate loop shows here as a frequency,
 which the 8 Hz motor telemetry (`SERVO_OUTPUT_RAW`) aliases into a
 steady-looking difference between the motors; at rest it reads `0 Hz 0
 dps` (gyro noise is about 0.05 deg/s, under the hysteresis). A notice
@@ -124,7 +128,7 @@ takes the slot of that second. The firmware sends no `SYS_STATUS`, so its `load`
 not filled.
 With the bench profile on, the bench warning (WARNING severity) goes out
 every other second and the rotation advances every two seconds, so every
-slot is still sent (a 38 s cycle).
+slot is still sent (a 40 s cycle).
 
 Notices (arm refusals, refused commands, mode changes, calibration
 progress) are queued in the control interrupt, 8 deep, and sent one per

@@ -93,6 +93,7 @@ owner's bench; what can be done in SITL comes first.
 | E18 | Yaw as a rate in Stabilize and AltHold: `STAB_YAW_HOLD` (default 0, Betaflight angle mode; 1 holds the heading as before) | **Open: host side written, not yet on the board** (2026-11-17; see E18 notes) | `AttitudeController::update_yaw_rate`, `Autopilot::yaw_rate_only`; 66 parameters; firmware: plain reboot (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1) |
 | E19 (ADR-0020) | INDI effectiveness per airframe: vehicle model from `VEH_PROP_IN`, rotor-acceleration yaw term (`INDI_YAW_G2`); simulation with rotor reaction, output delay, a 5-inch and a props-off bench plant | **Open: host side done, simulation only** (2026-11-17; see E19 notes) | `MultirotorParams::for_prop` / `quad_x_5inch` / `rotor_momentum_nms`, `AttitudeController::set_yaw_g2`, `params::vehicle`; 68 parameters; `sim_vehicles` rotor reaction, `SimConfig::controller_prop_in`, `sim/runner/src/tests_airframe.rs` |
 | D1 | GNSS on the board: u-blox UBX task on the port with the GPS role | **Open: host side done and tested, board side build-checked only** (2026-11-18; see D1 notes) | `ubx::Driver` (NMEA-tolerant, oversize lengths rejected, `ACK`/`MON-VER`), `ubx::Setup` (baud search 9600..460800, move to 115200, `CFG-VALSET` or legacy configuration, 10/5/1 Hz fallback, restart after 3 s silence), firmware `gnss.rs` → `Inputs::gnss`, `GPS_RAW_INT` in `oxi-mavlink`, status slot 18; 24 UBX tests with a simulated receiver of each generation |
+| D2 | Compass driver and task: QMC5883L and IST8310 on the image's `mag0` bus | **Open: host side done and tested, board side build-checked only** (2026-11-18; see D2 notes) | `mag` driver family (trait `Mag`, `MagDevice`), `mag::probe` (board's chip first, then every compass driver), firmware `mag.rs` (probe once a second, 50 Hz, `MAG_ROT`) → `Inputs::mag`, status slot 19; GEPRC board file: `[bus.i2c1]` PB8/PB9 and `[sensor.mag0]`; 70 parameters; estimator tests for a disturbed and a non-finite compass |
 | E20 (ADR-0021) | Gyro filter chain, stage 1: the main low-pass cutoff is the parameter `GYRO_LPF_HZ` (default 60 Hz, was a fixed 30 Hz), same filter on INDI's torque branch | **Open: host side done, simulation only** (2026-11-18; see E20 notes) | `AttitudeGains::filter_hz` from `params::GYRO_LPF_HZ` in `Autopilot::new`; 69 parameters; `SimConfig::gyro_lpf_hz`, sweep in `airframe_table` |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
@@ -151,6 +152,7 @@ owner's bench; what can be done in SITL comes first.
 | B3 log pacing (2026-11-17) | flash total 220612 B | RAM 61436 B | normal-mode log follows the arm state (`oxi_log::pace`); +352 B flash, +24 B RAM; flashed: load and worst step unchanged (472 us), log feed 11 us |
 | E20 gyro filter parameter (2026-11-18) | flash total 220960 B | RAM 61468 B | `GYRO_LPF_HZ` (69 parameters); +348 B flash, +32 B RAM (not flashed) |
 | D1 GNSS task (2026-11-18) | flash total 229808 B | RAM 63508 B | UBX parser and setup, GNSS task, `GPS_RAW_INT`, slot 18; against origin/main 4b89a6b built the same way (221000 B / 61468 B): +8808 B flash, +2040 B RAM (1 KB DMA buffer) (not flashed) |
+| D2 compass task (2026-11-18) | flash total 233332 B | RAM 63948 B | QMC5883L and IST8310 drivers, probe, compass task, slot 19, `MAG_ROT` (70 parameters); +3524 B flash, +440 B RAM against the D1 row (not flashed) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1459,6 +1461,44 @@ Configuration"); the code was not read.
   GEPRC with motors running yet (next battery session: `logget`, then
   `logdec --gyro-spectrum`); fixed-wing default (20..25 Hz) waits for
   the fixed-wing vehicle.
+
+## D2 notes — compass
+
+- **Plan check:** roadmap D2, ADR-0007 (a new manifest family: one
+  `Kind` in `build/gen.rs`, trait module, manifest table), ADR-0008 (the
+  bus and the expected chip in the board file), ADR-0010 (the HAL `I2c`
+  trait only), ADR-0002 (I/O task, `Topic` to the loop). No deviation.
+  The log schema is unchanged: `Inputs::mag` was already logged.
+- **Which chips:** QMC5883L first (most small-quad GNSS modules), IST8310
+  second (Pixhawk-class modules; the owner's Cube Orange+ ecosystem).
+  Not written: HMC5883L (older BN-880s), QMC5883P (newer modules at 0x2C),
+  compasses inside an IMU. Written from the datasheets only; no other
+  autopilot's compass driver was read.
+- **Board file:** the GEPRC's I2C1 pads (PB8/PB9, the INAV target's
+  compass bus, reading log 2026-11-11) are now `[bus.i2c1]`, and
+  `[sensor.mag0]` names a QMC5883L there. A board file cannot know which
+  module a user plugs in, so the firmware probes the named chip first and
+  every other compass driver after it (`mag::probe`), and `MAG_ROT`
+  overrides the mounting (as Betaflight's `align_mag`, ArduPilot's
+  `COMPASS_ORIENT`). **The board image changes: it must be flashed again
+  with the firmware.**
+- **Absent is harmless:** no boot fault, no arm refusal; the task probes
+  once a second (a module on battery power comes later) and goes back to
+  probing after half a second of bus errors.
+- **Rejection in the core:** the estimator already gated the heading and
+  reset it after 5 s of refusals (F9); new tests: a field turned by 60
+  degrees for 2 s does not move the heading and causes no reset;
+  non-finite and zero readings are ignored.
+- **Tests:** register traces for both chips (boot, scaling, saturation,
+  wrong id, lost measurement start), the probe on a fake I2C bus (board
+  chip first, another chip found, empty bus gives the bus back after
+  every address, wrong identity refused).
+- **Not done / not verified:** nothing on the board (bench step 12 in
+  the book's testing page); the chips' axes against the z-up frame the
+  rotation expects; which `MAG_ROT` a real module needs; the IST8310's
+  measurement time at 16x averaging (the driver reads at 50 Hz and starts
+  a new measurement after each read); I2C1's pull-ups on the GEPRC (the
+  module usually brings its own). Hard and soft iron: D3.
 
 ## D1 notes — GNSS (u-blox UBX)
 

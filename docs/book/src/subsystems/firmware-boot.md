@@ -9,7 +9,7 @@ Three execution contexts, by priority (ADR-0002):
 | Context | Runs | Must not |
 |---|---|---|
 | TIM6 interrupt, 1 kHz, priority 0x10 | IMU read, `Autopilot::step`, DShot frames, log copy | wait, allocate, or take more than ~0.6 ms (worst measured armed: 603 us; an overrun skips a step and starves everything below) |
-| I/O executor (UART4 interrupt, 0x70) | USB and MAVLink, RC, VTX, GNSS, baro, log encoder | block the control loop (they only exchange data through topics, atomics and SPSC queues) |
+| I/O executor (UART4 interrupt, 0x70) | USB and MAVLink, RC, VTX, GNSS, baro, compass, log encoder | block the control loop (they only exchange data through topics, atomics and SPSC queues) |
 | Thread mode | flight-log writer (flash erase and program) | - (lowest; stalls here only fill the ring) |
 
 | File | What it does |
@@ -19,6 +19,7 @@ Three execution contexts, by priority (ADR-0002):
 | `ports.rs` | Serial port roles at boot (ADR-0014): `SERn_FUNC` + `RC_PROTO` checked against the board, `Assignment` for the tasks |
 | `rc.rs` | CRSF task: DMA receive, parse, ping; `FRAME` topic to the core, `RC_CHANNELS` |
 | `gnss.rs` | GNSS task on the port with the GPS role: u-blox baud search and configuration (`ubx::Setup`), DMA receive, `FIX` topic to the core, `GPS_RAW_INT`, status slot 18 ([Drivers](drivers.md#gnss-u-blox-ubx)) |
+| `mag.rs` | Compass task on the image's `mag0` bus: probe once a second until a chip answers, 50 Hz, `MAG_ROT` or the image rotation, `SAMPLE` topic to the core, status slot 19 ([Drivers](drivers.md#compass-qmc5883l-ist8310)) |
 | `vtx.rs` | Video transmitter task, SmartAudio or Tramp: frequency, power level, pit mode from `VTX_*` (ADR-0017) |
 | `led.rs` | Status LED patterns (armed, failsafe, boot fault) |
 | `motors.rs` | The one place that decides what goes to the ESCs: output roles (`OUTn_FUNC`), direction (`MOT_REV`), motor test, beeps (ADR-0015) |
@@ -55,11 +56,11 @@ firmware's clock configuration).
 | File | What it does | Hardware | Called by (context) |
 |---|---|---|---|
 | `lib.rs` | Module list, `SYSCLK_HZ` (168 MHz), `delay_ns` (busy wait on the cycle count, meant for sensor timing at boot) | - | `spi.rs` for a driver's `DelayNs` operation |
-| `board.rs` | Flash layout constants (`IMAGE_ADDR` 0x080E0000 sector 11, `PARAMS_ADDR` 0x080C0000 sector 10, `IMAGE_MAX` 2048 B); `load` decodes the board image straight from memory-mapped flash; `rotate` applies the image's rotation code in the chip's z-up frame, then turns forward-left-up into the core's FRD (x forward, y right, z down) | on-chip flash (read only) | `main` at boot (`load`); TIM6 handler on every IMU sample (`rotate`, gyro and accel) |
+| `board.rs` | Flash layout constants (`IMAGE_ADDR` 0x080E0000 sector 11, `PARAMS_ADDR` 0x080C0000 sector 10, `IMAGE_MAX` 2048 B); `load` decodes the board image straight from memory-mapped flash; `rotate` applies the image's rotation code in the chip's z-up frame, then turns forward-left-up into the core's FRD (x forward, y right, z down) | on-chip flash (read only) | `main` at boot (`load`); TIM6 handler on every IMU sample (`rotate`, gyro and accel); the compass task on every compass sample |
 | `dfu.rs` | Reboot into the ST system bootloader without the BOOT button: `reboot_to_bootloader` writes "DFU!" to a reset-surviving word (`.uninit.dfu`) and resets; `check`, first thing in `main`, clears it and jumps to system memory 0x1FFF0000 | SCB reset | `check`: `main` at boot; `reboot_to_bootloader`: MAVLink link task on `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 3 (I/O executor, refused while armed) |
 | `gpio.rs` | `Pin` from the image's pin byte (port A = 0 in the high nibble, pin number in the low nibble; `None` for "no pin" or a port past K); clock enable and modes: alternate push-pull, alternate with pull-down (SmartAudio), alternate open-drain with pull-up (I2C), push-pull output, `set` through BSRR | GPIOA..GPIOK, RCC AHB1ENR | every other file here; `led.rs`, `motors.rs`, `log.rs`, `main.rs` for chip selects and the LED |
 | `spi.rs` | Blocking polled SPI master (`SpiBus::init` from the image's bus), mode 3 at APB/8 (10.5 MHz on SPI1, 5.25 MHz on SPI2/3); `SpiDev` per chip select implements the `SpiDevice` trait, so the drivers in `oxi-drivers` run unchanged. The image's SPI DMA slots are not used yet | SPI1 (APB2), SPI2/SPI3 (APB1), no DMA, no interrupt | `main` at boot for the IMU, then the TIM6 handler reads it every step; `log.rs` for the W25Q log flash (thread-mode writer) |
-| `i2c.rs` | Register-level F4 ("v1") I2C master, 400 kHz fast mode, polled; every wait bounded (~1 ms, `SPIN_LIMIT`), a stuck bus gives `Timeout` and the peripheral is reset; reads end with RM0090's sequences (1 byte, 2 bytes with POS, n > 2 stretched on BTF) so an interrupting control step cannot make it ACK one byte too many. Implements the HAL `I2c` trait | I2C1/2/3 (APB1), critical sections two register writes long | `main` builds the bus for the barometer at boot; the baro task (I/O executor) runs every transaction. Never the control loop |
+| `i2c.rs` | Register-level F4 ("v1") I2C master, 400 kHz fast mode, polled; every wait bounded (~1 ms, `SPIN_LIMIT`), a stuck bus gives `Timeout` and the peripheral is reset; reads end with RM0090's sequences (1 byte, 2 bytes with POS, n > 2 stretched on BTF) so an interrupting control step cannot make it ACK one byte too many. Implements the HAL `I2c` trait | I2C1/2/3 (APB1), critical sections two register writes long | `main` builds the buses for the barometer and the compass at boot; their tasks (I/O executor) run every transaction, and since no transaction awaits, two tasks can share one bus. Never the control loop |
 | `uart.rs` | Register-level USART: `Uart::init`/`init_with` (8N1 or `Options`: half-duplex on TX, two stop bits, pull-down), baud from APB1/APB2; `start_rx_dma` starts **circular DMA** receive into a `'static` buffer and returns `DmaRx` (`pop` reads behind the DMA's write position, old bytes are overwritten if the reader falls a whole buffer behind); `write` is blocking with a per-byte give-up (~1 ms); `try_write` queues what fits without waiting (two bytes at most), `tx_idle` says the last byte left, `set_baud` changes the rate (GNSS search) | USART1/6 (APB2), USART2/3, UART4/5 (APB1); DMA2 S2 ch4 (USART1), DMA1 S5 ch4 (USART2), DMA1 S1 ch4 (USART3), DMA1 S2 ch4 (UART4), DMA1 S0 ch4 (UART5), DMA2 S1 ch5 (USART6); no UART interrupt, so the firmware can use the UART4 vector for its I/O executor | `rc.rs` (CRSF, 420 kbaud), `vtx.rs` (SmartAudio 4800 / Tramp 9600) and `gnss.rs` (9600..460800, searched), all tasks on the I/O executor |
 | `dshot.rs` | DShot by CPU-timed GPIO ("bitbang"): `Dshot::new` drives the motor pins low (no signal), up to 8 motors on up to 4 ports; `send` puts one 16-bit frame per motor on all pins in parallel, bit edges at 3/8 and 3/4 of the bit from the DWT cycle counter, with interrupts masked (~27 us at DShot600). Only puts frames on the wire: what is sent is decided by the caller | GPIO BSRR, DWT | `motors.rs` from the TIM6 handler, once per step |
 | `onewire.rs` | One-wire half-duplex software UART on one motor pin for the ESC bootloader link (ADR-0018): 19200 baud, TIM7 ticks at 96 kHz, only during an identification session; see [ESC link](esc-link.md) | TIM7, one motor pin | TIM7 interrupt (priority 0x00); `escid.rs` starts and stops it |
@@ -90,8 +91,9 @@ firmware's clock configuration).
 7. **Sensors from the image:** IMU on SPI (WHO_AM_I checked), barometer on
    I2C (initialised by its I/O task, retried while the chip boots). The
    serial ports get their roles (ADR-0014); the GNSS task starts on the
-   GPS port and searches for the receiver in the background, so a missing
-   or late-powered receiver delays nothing.
+   GPS port and searches for the receiver in the background, the compass
+   task probes the image's `mag0` bus the same way, so a missing or
+   late-powered GNSS module delays nothing.
 8. **Core:** `Autopilot::new(Config)` with the reset cause, the loaded
    parameters, the compliance profile, the vehicle on the `FRAME_TYPE`
    frame, the board's motor output count and `platform_fault`.
