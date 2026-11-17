@@ -53,10 +53,12 @@ use oxi_board::load::{LoadWindow, OVERLOAD_PERCENT};
 use oxi_bus::Topic;
 use oxi_drivers::{Baro, BaroDevice, BusHandle, Imu, ImuDevice};
 use oxi_hal::Watchdog as _;
+use oxi_log::download::{Reply, Request};
 use oxi_mavlink::{
-    Attitude, CommandAck, CommandLong, Endpoint, Frame, Heartbeat, MAX_FRAME_LEN, Message,
-    ParamRequestList, ParamRequestRead, ParamSet, Parser, StatusText, Text50, cmd, custom_mode,
-    encode, mode_flag, result, severity, state,
+    Attitude, CommandAck, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData, LogEntry,
+    LogRequestData, LogRequestEnd, LogRequestList, MAX_FRAME_LEN, Message, ParamRequestList,
+    ParamRequestRead, ParamSet, Parser, StatusText, Text50, cmd, custom_mode, encode, mode_flag,
+    result, severity, state,
 };
 use platform_embassy::gpio::Pin;
 use platform_embassy::i2c::I2cBus;
@@ -1096,8 +1098,16 @@ async fn mavlink_link(
                     broken = true;
                 }
             }
+            // Log download replies, for most of the 40 ms pace: the writer
+            // reads them from the flash in thread mode.
+            let streaming = log::download_active();
+            if !broken && (streaming || log::download_pending()) {
+                broken = send_log_replies(&mut class, &mut seq).await.is_err();
+            }
             if broken {
                 motors::stop_test();
+                // The host is gone: the log must not stay paused.
+                let _ = log::download_request(Request::End);
                 break;
             }
             // The ESC link session ends when this stops advancing.
@@ -1105,9 +1115,11 @@ async fn mavlink_link(
                 u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX),
                 Ordering::Relaxed,
             );
-            // Incoming: poll briefly so the 25 Hz pace holds.
+            // Incoming: poll briefly so the 25 Hz pace holds (a download
+            // spent most of it sending).
+            let poll_ms = if streaming { 5 } else { 40 };
             if let Ok(Ok(n)) = embassy_time::with_timeout(
-                embassy_time::Duration::from_millis(40),
+                embassy_time::Duration::from_millis(poll_ms),
                 class.read_packet(&mut rx),
             )
             .await
@@ -1116,7 +1128,7 @@ async fn mavlink_link(
                     if let Some(f) = parser.push(b) {
                         if let Some(c) = f.parse::<CommandLong>() {
                             handle_command(&c, &mut class, &mut seq).await;
-                        } else {
+                        } else if !handle_log(&f, &mut class, &mut seq).await {
                             handle_params(&f, &mut class, &mut seq).await;
                         }
                     }
@@ -1147,6 +1159,113 @@ async fn mavlink_link(
             }
         }
     }
+}
+
+/// How long one link iteration sends log download replies.
+const LOG_SEND_WINDOW: embassy_time::Duration = embassy_time::Duration::from_millis(35);
+
+/// LOG_REQUEST_LIST / LOG_REQUEST_DATA / LOG_REQUEST_END: queued for the
+/// log writer, which answers from the flash (`log.rs`). While armed only
+/// the end is taken; a list request gets a warning instead. False when the
+/// frame is none of these.
+async fn handle_log(
+    f: &Frame,
+    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+    seq: &mut u8,
+) -> bool {
+    let r = if let Some(m) = f.parse::<LogRequestList>() {
+        Request::List {
+            start: m.start,
+            end: m.end,
+        }
+    } else if let Some(m) = f.parse::<LogRequestData>() {
+        Request::Data {
+            id: m.id,
+            ofs: m.ofs,
+            count: m.count,
+        }
+    } else if f.parse::<LogRequestEnd>().is_some() {
+        Request::End
+    } else {
+        return false;
+    };
+    if r != Request::End && is_armed() {
+        if matches!(r, Request::List { .. }) {
+            let st = StatusText {
+                severity: severity::WARNING,
+                text: Text50::from_text("log download: not while armed"),
+            };
+            let mut b = [0u8; MAX_FRAME_LEN];
+            let n = encode(&st, *seq, VEHICLE, &mut b);
+            *seq = seq.wrapping_add(1);
+            let _ = write(class, &b[..n]).await;
+        }
+        return true;
+    }
+    // A full queue drops the request: the ground asks again.
+    let _ = log::download_request(r);
+    true
+}
+
+/// Sends the writer's download replies for up to [`LOG_SEND_WINDOW`].
+async fn send_log_replies(
+    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+    seq: &mut u8,
+) -> Result<(), EndpointError> {
+    let until = embassy_time::Instant::now() + LOG_SEND_WINDOW;
+    let mut idle = 0;
+    while embassy_time::Instant::now() < until {
+        let Some(r) = log::download_reply() else {
+            // The writer fills the queue every millisecond; a few empty
+            // looks mean there is nothing to send now.
+            idle += 1;
+            if idle > 3 {
+                break;
+            }
+            embassy_time::Timer::after_millis(1).await;
+            continue;
+        };
+        idle = 0;
+        let mut b = [0u8; MAX_FRAME_LEN];
+        let n = match r {
+            Reply::Entry {
+                id,
+                num_logs,
+                last_log_num,
+                size,
+            } => encode(
+                &LogEntry {
+                    time_utc: 0,
+                    size,
+                    id,
+                    num_logs,
+                    last_log_num,
+                },
+                *seq,
+                VEHICLE,
+                &mut b,
+            ),
+            Reply::Data {
+                id,
+                ofs,
+                count,
+                data,
+            } => encode(
+                &LogData {
+                    ofs,
+                    id,
+                    count,
+                    data: Data90(data),
+                },
+                *seq,
+                VEHICLE,
+                &mut b,
+            ),
+        };
+        *seq = seq.wrapping_add(1);
+        write(class, &b[..n]).await?;
+    }
+    Ok(())
 }
 
 /// PARAM_REQUEST_LIST / PARAM_REQUEST_READ / PARAM_SET.

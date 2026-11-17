@@ -37,7 +37,11 @@ Every crate tests itself on the host. Where they are:
   (`crates/drivers/src/trace.rs`, traces in `crates/drivers/tests/traces`);
   `esc::dshot::esc_frames`, the one decision about ESC frames, is tested
   here.
-- **Tools:** `tools/replay/src/tests.rs`.
+- **Tools:** `tools/replay/src/tests.rs`, `tools/logdec/src/tests.rs`
+  (SITL and synthetic normal-mode logs, padding, damage, the gyro
+  spectrum), `tools/logdec/src/tests/download.rs` (the log download end
+  to end, below), `tools/logget/src/tests.rs` (retries against a vehicle
+  that loses messages).
 
 Tests describe behaviour ("division by zero does not panic"), not field
 assignment ([Code style](style.md)). Optimised code is tested for
@@ -114,6 +118,29 @@ intended change: then old logs are expected to differ) or something in
 the core is not deterministic (a clock, uninitialised state, an
 iteration order): that is a bug. A log of another schema version is
 refused, never misread ([Input-complete log](../subsystems/log-and-replay.md)).
+
+## Logs: decode and download
+
+Every log decodes to CSV, a summary and a gyro spectrum, replayable or
+not (`logdec`); a board log comes off the flash over MAVLink (`logget`):
+
+```sh
+cargo run --release -p logdec -- target/u.oxl --summary          # header, LOG_MODE, counts, gaps
+cargo run --release -p logdec -- target/u.oxl                    # CSV files in target/u_csv/
+cargo run --release -p logdec -- target/u.oxl --gyro-spectrum --from 5 --to 15
+cargo run --release -p logget -- --port COM7 --list
+cargo run --release -p logget -- --port COM7 --last --out target/b.oxl
+```
+
+The download is tested on the host end to end
+(`tools/logdec/src/tests/download.rs`): flights written by the board's
+writer policy (`oxi_log::store`) on a simulated flash, served by the
+board's download logic (`oxi_log::download::Server`) as MAVLink over a
+link that loses every 13th message, fetched by `logget`'s client and
+decoded by `logdec` back to the samples written. The firmware's part
+(the USB link task and the writer task around the same `Server`) is
+only build-checked; on the board it is a bench check
+([Input-complete log](../subsystems/log-and-replay.md#download-over-mavlink)).
 
 ## JSBSim
 

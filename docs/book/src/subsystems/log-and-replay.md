@@ -1,7 +1,7 @@
 # Input-complete log and replay
 
-Crates: `oxi-log` (schema and encoder), tools `replay`, `logdec`.
-ADR-0006, ADR-0013.
+Crates: `oxi-log` (schema, encoder, storage and download), tools
+`replay`, `logdec`, `logget`. ADR-0006, ADR-0013.
 
 The log records **inputs**, not just outputs: the header carries the
 whole `Config` (loop rate, RNG seed, vehicle, compliance configuration
@@ -48,7 +48,8 @@ flash; an SD backend fits), over the HAL's `Storage` (`Region::Log`):
   remaining units become a ring of outputs and notes, so the start
   (replayable) and the end (a crash) of a long flight are both kept. Every
   tail unit starts with a `NOTE`.
-- `flight_units` lists a flight's units in write order for download.
+- `flight_units` lists a flight's units in write order;
+  `oxi_log::download` serves them (below).
 
 ### On the GEPRC F405
 
@@ -74,9 +75,118 @@ replay logs.
 Measured with the vehicle armed (2026-11-15) when every step was encoded
 in the control interrupt: the feed took up to ~460 us and the loop
 overran; that is why normal is the default. In normal mode the feed is
-now ~20 us (a copy), the log ~13 KB/s. Download over MAVLink comes next.
+now ~20 us (a copy), the log ~13 KB/s.
 
-`logdec` (log to CSV/JSON) and downloading the log over MAVLink are
-planned but **not implemented yet**; today the on-board log stays on the
-flash, and the ground station records its own log as well (OxiDeck,
-`.tlog`).
+## Download over MAVLink
+
+The standard log protocol, so stock ground stations can fetch the logs
+too: `LOG_REQUEST_LIST` / `LOG_ENTRY`, `LOG_REQUEST_DATA` / `LOG_DATA`
+(90 bytes each), `LOG_REQUEST_END`
+([MAVLink contract](../reference/mavlink.md#log-download)). The vehicle
+side is `oxi_log::download` (host-tested), the firmware adds the USB
+link and the task glue:
+
+- **One log per flight (boot)**, oldest first: id `0..num_logs`, the last
+  id is the running boot. A log is the bodies of the flight's units in
+  write order without the 16-byte heads: log frames, erased bytes
+  (`0xFF`) at each unit's end, cut after the last frame of the last unit.
+  `logdec` reads exactly that.
+- **Only while disarmed.** While armed a list request gets a WARNING
+  `log download: not while armed` and no entries; data requests are
+  ignored. Arming ends a running session at once (an arm is never
+  refused because of a download: the pilot wins).
+- **The current flight is frozen, not excluded.** While a session runs
+  the writer appends nothing, so the catalog read at the session's start
+  (ids, sizes, the current flight's end) stays true until it ends. Frames
+  of that time wait in the ring and are then dropped, counted in a
+  `NOTE` (dropped) when logging resumes: the log of the disarmed time on
+  the bench has a hole, the flight before it is whole.
+- **Never in the control loop.** The writer task (thread mode, the lowest
+  priority) reads the flash for the replies between appends, through the
+  same device and in the same context as its writes, so the SPI bus gets
+  no second user (the log is off anyway when the flash shares the IMU's
+  bus). The link task sends the replies for up to 35 ms of each 40 ms
+  telemetry tick; the control interrupt, the arming checks and the load
+  rule (measured in the control interrupt) do not see it.
+- **The session ends** on `LOG_REQUEST_END`, on arming, when the USB link
+  breaks (a write that times out after 100 ms, the same path that
+  cancels stale IN transfers) and after 60 s with no request and nothing
+  sent. Logging then resumes in the same flight.
+- **`LOG_ERASE` is not supported.** Erasing all units under the running
+  flight's writer (which holds its own position in the ring) is neither
+  simple nor safe; the ring already erases the oldest flights first.
+- The catalog holds 256 units (a 16 MB chip in 64 KB units; more units:
+  the newest 256).
+
+The firmware side is build-checked only; the protocol is tested end to
+end on the host against a simulated flash
+([Testing](../contributing/testing.md#logs-decode-and-download)).
+
+### `logget`
+
+```sh
+cargo run --release -p logget -- --port COM7 --list
+cargo run --release -p logget -- --port COM7 --last --out target/b.oxl   # this boot
+cargo run --release -p logget -- --port COM7 --id 3 --out target/f3.oxl
+```
+
+It asks for the whole log, keeps every chunk by its offset and asks
+again for each run of chunks that did not arrive, until the log is
+complete (`--timeout-ms`, default 500, per wait; `--retries`, default 20,
+requests in a row without progress). It always ends the session. It
+opens the port as a file like `msp-bench` (on Linux after
+`stty raw -echo`) and relies on the board's telemetry to keep reads
+short. Close the ground station first: a serial port has one user.
+
+## `logdec`
+
+Reads every log: SITL replay logs, board logs in `LOG_MODE` 1 and 2 as
+`logget` saves them, and raw dumps of the log region (unit heads and
+erased bytes are counted, not taken for damage).
+
+```sh
+cargo run --release -p logdec -- target/b.oxl                  # CSV into target/b_csv/
+cargo run --release -p logdec -- target/b.oxl --out DIR        # CSV into DIR
+cargo run --release -p logdec -- target/b.oxl --summary
+cargo run --release -p logdec -- target/b.oxl --gyro-spectrum --from 12 --to 22 [--min-hz 3]
+```
+
+- **CSV**, one file per record kind (each starts with `t_us` as logged
+  and `t_s`, seconds since the first step): `imu.csv` (gyro, accel,
+  temperature, with the carrying step's time), `baro.csv`, `mag.csv`,
+  `gnss.csv`, `rc.csv` (18 channels, link quality), `outputs.csv` (mode,
+  control mode, armed, motor commands, attitude as Euler angles, rates,
+  position, velocity, demanded torque and thrust, saturation, step
+  time), `events.csv` (core events, commands, parameter changes, logger
+  notes, the motor-held and overloaded flags). A kind without records is
+  left out.
+- **`--summary`**: the header (schema, loop rate, seed, reset cause,
+  board outputs, platform fault), `LOG_MODE` and what it means, the
+  parameters that differ from the defaults, the duration, frame and
+  record counts, erased/unit-head/corrupt bytes, the logger notes
+  (frames dropped, inputs off) and the gaps in the IMU and output
+  series (longer than three median intervals, the longest five shown).
+- **`--gyro-spectrum`**: per body axis the RMS and the three strongest
+  frequencies with their amplitude (rad/s and deg/s) over the window. A
+  Fourier sum over the logged sample times (holes and jitter do not
+  shift it), mean removed, Hann window. The highest frequency it can see
+  is half the logged rate: **125 Hz in `LOG_MODE` 1**, where the firmware
+  keeps every 4th IMU sample without a filter in between, so a vibration
+  above 125 Hz shows folded back (200 Hz at 50 Hz). Use `LOG_MODE` 2
+  (every sample, 500 Hz Nyquist) to look higher.
+
+### Bench procedure: an oscillation
+
+1. `LOG_MODE` 1 (the default) is enough up to 125 Hz; props off or the
+   vehicle held, as for any bench run.
+2. Arm, reproduce the oscillation for 10-20 s, disarm. Note roughly when
+   (seconds since boot: `--from`/`--to` count from the log's first step,
+   which is the boot; the status line `log f<N> ...` names the flight).
+3. Close the ground station, then
+   `cargo run --release -p logget -- --port COM7 --last --out target/b.oxl`.
+4. `cargo run --release -p logdec -- target/b.oxl --summary` (gaps,
+   drops), then `--gyro-spectrum --from <start> --to <end>` over the
+   oscillating part, and the CSV for plots (`imu.csv` gyro against
+   `outputs.csv` motors).
+5. The download paused the log; it resumes on its own when `logget`
+   ends.
