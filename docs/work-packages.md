@@ -90,6 +90,7 @@ owner's bench; what can be done in SITL comes first.
 | B9 | Load rule: 1 s average step load refuses arming at 80 % | **done, average measured on the board** (2026-11-17; the refusal itself is host-tested only, see B9 notes) | `oxi_board::load::LoadWindow`, `Inputs::system_overloaded`, `RejectReason::SystemOverloaded` (wire code 23), log schema 14, status slot 16 |
 | E17 (ADR-0019) | Control allocation from an effectiveness matrix: pseudo-inverse at boot, sequential desaturation, `ALLOC_AIRMODE` | **done, on GEPRC F405** (2026-11-17; step time, roll, pitch and yaw response measured props-off, roll direction confirmed by eye, rear-motor order not checked, see E17 notes) | `core_vehicle::Effectiveness`, `core_allocation::Mixer` / `allocate_multirotor`, old mixer kept as test oracle; equal to the old mixer in the default airmode within 6e-6 N |
 | E18 | Yaw as a rate in Stabilize and AltHold: `STAB_YAW_HOLD` (default 0, Betaflight angle mode; 1 holds the heading as before) | **Open: host side written, not yet on the board** (2026-11-17; see E18 notes) | `AttitudeController::update_yaw_rate`, `Autopilot::yaw_rate_only`; 66 parameters; firmware: plain reboot (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1) |
+| E19 (ADR-0020) | INDI effectiveness per airframe: vehicle model from `VEH_PROP_IN`, rotor-acceleration yaw term (`INDI_YAW_G2`); simulation with rotor reaction, output delay, a 5-inch and a props-off bench plant | **Open: host side done, simulation only** (2026-11-17; see E19 notes) | `MultirotorParams::for_prop` / `quad_x_5inch` / `rotor_momentum_nms`, `AttitudeController::set_yaw_g2`, `params::vehicle`; 68 parameters; `sim_vehicles` rotor reaction, `SimConfig::controller_prop_in`, `sim/runner/src/tests_airframe.rs` |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -140,6 +141,8 @@ owner's bench; what can be done in SITL comes first.
 | E17 allocation (2026-11-17) | flash total 207952 B | RAM 54132 B | effectiveness-matrix mixer (ADR-0019); before it on the same branch: 200108 B / 53700 B, so +7844 B flash, +432 B RAM (B and M, 384 B, in the autopilot) |
 | E17 bench rules (2026-11-17) | flash total 207984 B | RAM 54132 B | bench profile: no gain learning, landed keeps the torque in the stick modes; +32 B flash |
 | E18 yaw option, plain reboot (2026-11-17) | flash total 209180 B | RAM 54204 B | `STAB_YAW_HOLD` (66 parameters), `update_yaw_rate`, `PREFLIGHT_REBOOT_SHUTDOWN` param1 1; +1196 B flash, +72 B RAM against the row above (not flashed) |
+| E18 yaw-rate oscillation line (2026-11-17, commit aa73efd) | flash total 209676 B | RAM 54220 B | status slot 17 (`YawOsc`); measured afterwards for the E19 delta; +496 B flash, +16 B RAM against the row above |
+| E19 INDI effectiveness (2026-11-17) | flash total 212548 B | RAM 54292 B | `VEH_PROP_IN` model (`for_prop`, power laws with `powf`/`log2f`), G2 yaw term, 68 parameters; +2872 B flash, +72 B RAM against aa73efd (not flashed) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1258,7 +1261,9 @@ Configuration"); the code was not read.
       outputs (110..125 us between the diagonal pairs): Stabilize held a
       heading target that the airframe cannot reach on the bench, and at
       steep pitch the heading error also showed up as body roll. This led
-      to the `STAB_YAW_HOLD` option (E18 notes). Also: at the lowest
+      to the `STAB_YAW_HOLD` option (E18 notes). Later the same day the
+      steady-looking difference turned out to be a 35..45 Hz yaw limit
+      cycle aliased by the 8 Hz telemetry (E18 correction, E19). Also: at the lowest
       throttle the yaw stick moves the motors by only 1..16 us
       (`ALLOC_AIRMODE` 1 lifts the motors for roll and pitch only), 100..200
       us once the throttle is raised.
@@ -1309,6 +1314,119 @@ Configuration"); the code was not read.
   while armed or during an ESC link session (re-checked before the reset).
 - **Not done / not verified:** not flashed, nothing run on the board;
   yaw response with the option at 0 not flown.
+
+- **Correction (2026-11-17, later the same day):** the 110..125 us yaw
+  difference of the E17 bench check was **not** (or not only) the held
+  heading. It is a yaw **limit cycle** of the rate loop, at about 35..45
+  Hz on the board, which the 8 Hz motor telemetry (`SERVO_OUTPUT_RAW`)
+  aliased into a steady-looking 100..150 us diagonal difference. Measured
+  on the board (props off, Stabilize): yaw-rate standard deviation 0.05
+  deg/s with the motors off, 12 deg/s while cycling, 0.4..0.8 deg/s with
+  the yaw stick holding the output to one side (the cycle stops while the
+  output sits at a limit). A host table refuted bias integration: a 0.2
+  deg/s gyro bias gives only 1..9 us. The cause, reproduced on the host
+  and then in SITL (E19): the firmware flew the 2 kg reference model,
+  whose yaw inertia is about 13 times a 5-inch's; with props off the only
+  yaw torque is the rotors' spin-up reaction, and with the motor lag, a
+  few ms of delay and the 30 Hz filter the increment loop gain is above 1.
+  `STAB_YAW_HOLD` 0 is still right (no heading error on the bench), but it
+  did not remove the cycle; the book's "nothing is left on the yaw
+  outputs" was wrong and is corrected. **Simulated, not measured:** the
+  cause and the fix (E19). **Measured on the board:** the numbers above.
+  **Unverified on the board:** the true frequency (status slot 17, `yaw
+  osc N Hz P dps`, commit aa73efd, flashed and read only at rest: 0 Hz),
+  and that E19 removes the cycle.
+
+## E19 notes — INDI effectiveness per airframe (ADR-0020)
+
+- **Plan check:** no ADR fixed where INDI's effectiveness comes from; the
+  vehicle-model package (thrust gain learned, `VEH_*` removed) assumed the
+  reference model was good enough for the attitude loop. ADR-0020 records
+  the study (Smeur 2016 and 2018, Paparazzi, PX4, ArduPilot, Betaflight,
+  INAV) and the staged decision. **Deviation recorded:** one parameter
+  the user sets again (`VEH_PROP_IN`), against the "do not ask" rule of
+  the vehicle-model package; temporary until stage c (adaptive INDI).
+- **Simulation (sim, Apache):** `QuadParams` has rotor inertia, rotor
+  speed at full command and an output delay; the reaction torque
+  `J_r dΩ/dt` acts on body z with the drag torque's sign. `quad_5inch`
+  (0.65 kg, inertia 0.0016 / 0.0018 / 0.0030, arm 0.1125 m, 10 N, 0.009 m,
+  20 ms, rotor 6e-6 kg·m² at 3300 rad/s, 2 ms delay) and
+  `quad_5inch_props_off` (no thrust, bare rotor 1.5e-6 at 4300 rad/s, 10
+  ms) are typical parts, **assumed**. The reference plant `quad_x_2kg` now
+  has a 10-inch rotor (5.5e-5 at 1000 rad/s; also the JSBSim bridge);
+  `quad_x_2kg_realistic` adds 2 ms delay.
+  `Environment::ground_yaw_friction_nms` lets a frame on the ground turn
+  in yaw (the bench table, 0.03 N·m·s assumed). Licence layout unchanged.
+- **Core:** `VEH_PROP_IN` (inches, 2..30, default 5, next boot; the
+  platform builds `params::vehicle`, i.e. `MultirotorParams::for_prop`,
+  power laws through the 5-inch class and the reference at 10 inches);
+  the yaw increment with G2 (`AttitudeController::set_yaw_g2`, share from
+  `rotor_momentum_nms`, the mean estimated motor speed and the drag share,
+  times `INDI_YAW_G2`, default 0.5, capped at 0.25 s of spreading). No
+  field added to `MultirotorParams`: the log schema is unchanged; a log
+  recorded before this replays with different yaw outputs (core
+  behaviour change).
+- **Simulation results** (release, `airframe_table`; true body rates,
+  hover with sticks centred, then a yaw step to 46 deg/s and a roll step
+  to 12 deg):
+
+  | Plant, autopilot | Hover yaw | Yaw step | Roll / pitch hover rms |
+  |---|---|---|---|
+  | 5-inch, reference model, no G2 (the firmware before) | 47.5 deg/s rms | 228 % overshoot | 0.39 / 0.34 deg/s |
+  | 5-inch, reference model, G2 0.5 | 27 Hz, 111 deg/s rms | cycles | 0.34 / 0.34 |
+  | 5-inch, `VEH_PROP_IN` 5, no G2 | 52 Hz, 88 deg/s peak, 63 rms | cycles | 0.32 / 0.32 |
+  | 5-inch, `VEH_PROP_IN` 5, G2 0.5 (new default) | 0.04 deg/s rms | 81 ms to 63 %, 0.5 % | 0.15 / 0.12 |
+  | 2 kg reference, reference model, no G2 | 81 Hz, 0.30 deg/s rms | 77 ms, 2.3 % | 0.16 / 0.13 |
+  | 2 kg reference, reference model, G2 0.5 | 0.03 deg/s rms | 84 ms, 0.8 % | 0.16 / 0.13 |
+  | 2 kg reference + 2 ms delay, `VEH_PROP_IN` 5 (left at default) | 0.02 deg/s rms | 130 ms, 18 % | 0.18 / 0.28 |
+  | Props-off bench 1100 / 1200 / 1300 us, reference model, no G2 | 56 Hz, 5.1 / 7.9 / 9.9 deg/s rms | - | (frame cannot roll) |
+  | Props-off bench, `VEH_PROP_IN` 5, no G2 | 0.10 / 0.06 / 0.05 deg/s rms | - | - |
+  | Props-off bench, `VEH_PROP_IN` 5, G2 0.5 | below 0.01 deg/s rms | - | - |
+
+  Roll and pitch: no cycle in the hover with either model (the mismatch
+  left after the thrust gain is learned is about 1.8 in roll); roll steps
+  133..158 ms to 63 %, 1 % overshoot with the matched model, 6 % and a
+  4.7 deg/s wobble with the reference model; the 5-inch model on the 2 kg
+  vehicle leaves a 3.6 deg/s roll-rate wobble after the step. Margin of
+  the yaw term on the 5-inch (`VEH_PROP_IN` 5): with 0.5 it is calm for
+  rotor inertias 1e-6..1.2e-5 kg·m² (assumed 6e-6); it cycles at 2.4e-5,
+  and at 0.2 of the share already at 1.2e-5; a plant without rotor
+  inertia (not physical) is slow and overshoots (2..4 Hz) with any share.
+  The bench cycle in simulation is 56 Hz and 5..10 deg/s against 35..45 Hz
+  and 12 deg/s on the board: the plant's delay, motor lag and table
+  friction are guesses.
+- **Evaluated, not adopted:** Paparazzi's ground rule in the bench profile
+  (increment only, no accumulated base): with the reference model the
+  bench cycle stays (5..10 deg/s rms), so it is not the cause, and it was
+  taken out again; a per-axis torque limit (yaw tighter): would bound the
+  amplitude only, and the allocation already gives yaw the lowest
+  priority. Filters unchanged (the INAV-style filter package comes
+  later).
+- **Tests:** `the_props_off_bench_yaw_cycle_is_reproduced_and_gone_with_the_matched_model`,
+  `the_reference_model_on_a_five_inch_cycles_in_yaw_and_the_five_inch_model_does_not`,
+  `the_rotor_term_holds_the_five_inch_yaw_over_a_range_of_rotor_inertia`,
+  `the_reference_vehicle_flies_as_before` (sim-runner `tests_airframe`);
+  `the_rotor_term_spreads_a_yaw_step_but_ends_at_the_same_increment`
+  (core-control); `the_rotor_term_ratio_follows_the_vehicle_is_capped_and_scale_zero_turns_it_off`
+  (core-autopilot); `the_propeller_size_picks_the_vehicle_model`
+  (params); `the_propeller_size_gives_the_anchors_and_grows_in_between`
+  (core-vehicle); sim-vehicles: rotor reaction, output delay, 5-inch
+  hover; sim-physics: yaw on a table. Changed:
+  `vehicles_the_model_does_not_describe_fly_and_land_in_althold` and
+  `stabilize_hover_at_a_low_stick_keeps_torque_and_a_real_landing_is_seen`
+  now tell the core the propeller size (with rotor reaction in the plant
+  the reference model cycles in yaw on the 3- and 5-inch); two desk yaw
+  tests wait longer or turn the term off (its spread has no rotor to
+  answer it on a desk).
+- **What the owner sets for the GEPRC today:** nothing; `VEH_PROP_IN` 5
+  and `INDI_YAW_G2` 0.5 are the defaults. Any other vehicle: set
+  `VEH_PROP_IN` to its propeller diameter and reboot. Stage c (adaptive
+  INDI) will remove the need.
+- **Not verified:** everything above is simulation; nothing flashed. The
+  5-inch numbers (inertia, rotor inertia, motor time constant, delay) are
+  not measured. Board check: roadmap B12 (slot 17 at 0 Hz props off),
+  then C1 with propellers.
+- Size: see the size history (E19 row).
 
 ## Road to first flight (agreed 2026-11-12)
 

@@ -30,12 +30,67 @@ setpoint (sticks / hold / mission) -> attitude P -> angular rate INDI -> torque 
 
 INDI and the allocation turn torques and thrust into motor commands with
 a vehicle model. The user is not asked for mass, arm or motor thrust
-(PX4 and ArduPilot do not ask either): the firmware runs on the 2 kg
-reference vehicle of the simulator (`MultirotorParams::quad_x_2kg`, put on
-the chosen frame by `MultirotorParams::reference_on`), and the core
-corrects the one number that turned out to matter, the thrust-to-weight
-ratio, in flight. The parameters `VEH_MASS`, `VEH_ARM` and
-`VEH_THRUST_MAX` existed briefly and were removed for this reason.
+(PX4 and ArduPilot do not ask either); the core corrects the
+thrust-to-weight ratio in flight (below). The parameters `VEH_MASS`,
+`VEH_ARM` and `VEH_THRUST_MAX` existed briefly and were removed for this
+reason. One size is asked, the propeller diameter, because INDI's control
+effectiveness has to match the airframe (next section).
+
+### Control effectiveness: the model from the propeller size (ADR-0020)
+
+INDI's increment `J (α_des − α_f)` is only right when the model's
+inertia, arm, yaw moment and motor curve match the airframe; a model
+**larger** than the vehicle makes the increments too big, and with the
+motor lag, the output delay and the 30 Hz filter the increment loop then
+oscillates. This is what the GEPRC 5-inch showed on the bench
+(2026-11-17, a yaw limit cycle of about 35..45 Hz) while the firmware flew
+the 2 kg reference model (13 times the 5-inch's yaw inertia). A model
+smaller than the vehicle only makes it slower.
+
+- **`VEH_PROP_IN`** (inches, default 5, next boot): the platform builds
+  the vehicle with `core_autopilot::params::vehicle`, i.e.
+  `MultirotorParams::for_prop(frame, inches)`. Every quantity (mass,
+  inertia, arm, motor thrust, motor time constant, yaw moment per
+  thrust, drag) follows a power law of the size through two anchors:
+  `MultirotorParams::quad_x_5inch` (0.65 kg, inertia 0.0016 / 0.0018 /
+  0.0030 kg·m², arm 0.1125 m, 10 N per motor, 0.009 m, 20 ms) and the 2 kg
+  reference at 10 inches. The 5-inch numbers are typical parts, **not
+  measured** on the GEPRC. The thrust gain is still learned on top.
+  Default 5 is the GEPRC; any other vehicle sets it once. It is
+  temporary: in-flight estimation of the effectiveness (ADR-0020 stage c)
+  will make it an initial value only.
+- **Rotor-acceleration yaw term** (`AttitudeController::set_yaw_g2`,
+  Paparazzi's G2). A rotor that speeds up pushes the frame the other way;
+  on a 5-inch that reaction is far larger than the drag torque at high
+  frequency, so the yaw increment is spread:
+  `Δτ_z = (J_z Δα_z + g2 · Δτ_z,prev) / (1 + g2)`. Once steady it is the
+  plain increment. `g2` is the rotor momentum of the model
+  (`MultirotorParams::rotor_momentum_nms`: 6e-6 kg·m² at 3300 rad/s for 5
+  inches, 5.5e-5 at 1000 rad/s for 10, assumed) over one step, against
+  the drag share `k · 2 T_max · speed` at the mean estimated motor speed,
+  times **`INDI_YAW_G2`** (default 0.5, 0 off), capped so that a step is
+  spread over at most 0.25 s (`YAW_G2_MAX_S`).
+
+What the simulation shows (`sim/runner/src/tests_airframe.rs`; the
+5-inch plant `sim_vehicles::QuadParams::quad_5inch` has rotor reaction and
+2 ms output delay; simulation only, nothing flown):
+
+| Plant, autopilot | Hover yaw rate | Yaw step (to 46 deg/s) |
+|---|---|---|
+| 5-inch, reference model, no G2 (the firmware before) | 47.5 deg/s rms | 228 % overshoot |
+| 5-inch, `VEH_PROP_IN` 5, no G2 | 52 Hz, 63 deg/s rms | 224 % overshoot |
+| 5-inch, `VEH_PROP_IN` 5, G2 0.5 (default) | 0.04 deg/s rms | 81 ms to 63 %, 0.5 % overshoot |
+| 2 kg reference, reference model, G2 0.5 | 0.03 deg/s rms | 84 ms, 0.8 % |
+| 2 kg reference with 2 ms delay, `VEH_PROP_IN` 5 (not set) | 0.02 deg/s rms | 130 ms, 18 % |
+| 5-inch props off on a table, reference model, no G2 | 56 Hz, 5..10 deg/s rms | - |
+| 5-inch props off, `VEH_PROP_IN` 5, G2 0.5 | below 0.01 deg/s rms | - |
+
+Roll and pitch stay calm in a hover with either model (below 0.4 deg/s
+rms); a 12 deg roll step reaches 63 % in 133..158 ms. With the default
+term the 5-inch stays calm for rotor inertias from 1e-6 to 1.2e-5 kg·m²
+(assumed 6e-6); it cycles at 0.2 of the share and at four times the
+inertia, and a plant without any rotor inertia (not physical) is slow and
+overshooting with any share.
 
 ### Thrust gain: the model corrected in flight
 
@@ -57,11 +112,13 @@ bench profile (props off). It starts at 1
 on every boot and is exposed as `Autopilot::thrust_gain()`. PX4 and
 ArduPilot learn a hover throttle for the same reason.
 
-Measured in the simulator with the core on its reference model
+Measured in the simulator with the core told only the propeller size
 (`sim/runner/src/tests_flight.rs`,
 `vehicles_the_model_does_not_describe_fly_and_land_in_althold`): vehicles
 from 0.25 kg to 4 kg and thrust-to-weight 1.6 to 6.5 take off in AltHold,
-hold height within 0.1 m and land.
+hold height within 0.1 m and land. Before the plants had rotor reaction
+the reference model flew the 3- and 5-inch ones as well; with it, it
+cycles in yaw.
 
 ### Frames (ADR-0016)
 

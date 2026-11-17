@@ -72,7 +72,7 @@ DENIED.
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
-17 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
+18 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
 and reset cause; 1 loop timing (last, max, overruns, IMU errors); 2
 barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
@@ -92,12 +92,20 @@ session held the pins, worst one-wire tick in CPU cycles, framing
 errors) and each output's result line; 16 the 1 s average step load
 (`load 1s avg 20% max 23%, arm limit 80%`: the last full window, the
 highest window since boot, the arming threshold; `load 1s avg -, arm
-limit 80%` before the first window closed). A notice takes the slot of
-that second. The firmware sends no `SYS_STATUS`, so its `load` field is
+limit 80%` before the first window closed); 17 the yaw-rate oscillation,
+a bench diagnostic (`yaw osc 41 Hz 12 dps, max 44 Hz 15 dps`: over the
+last full second of control steps the number of sign changes of the
+estimator's yaw rate, halved, with a hysteresis of about 1 deg/s, and the
+peak yaw rate in whole deg/s; then the second with the highest frequency
+since boot). A limit cycle of the rate loop shows here as a frequency,
+which the 8 Hz motor telemetry (`SERVO_OUTPUT_RAW`) aliases into a
+steady-looking difference between the motors; at rest it reads `0 Hz 0
+dps` (gyro noise is about 0.05 deg/s, under the hysteresis). A notice
+takes the slot of that second. The firmware sends no `SYS_STATUS`, so its `load` field is
 not filled.
 With the bench profile on, the bench warning (WARNING severity) goes out
 every other second and the rotation advances every two seconds, so every
-slot is still sent (a 34 s cycle).
+slot is still sent (a 36 s cycle).
 
 Notices (arm refusals, refused commands, mode changes, calibration
 progress) are queued in the control interrupt, 8 deep, and sent one per

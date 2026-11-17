@@ -34,8 +34,14 @@ flies attitude with:
   (`yaw_sp`) follows the measured heading every step, so a mode that
   holds a heading starts from the current one, without a jump, and so
   does switching the option to 1 in flight. On the bench (the airframe
-  cannot turn, or is turned by hand) nothing is left on the yaw outputs
-  once the stick is centred.
+  cannot turn, or is turned by hand) no heading error is left to drive
+  the yaw once the stick is centred. This does **not** mean the yaw
+  outputs are quiet: on the GEPRC (2026-11-17, props off) a yaw limit
+  cycle of the rate loop itself (about 35..45 Hz, from the model's wrong
+  yaw inertia) stayed on the outputs, aliased by the 8 Hz motor
+  telemetry into a steady-looking 100..150 us diagonal difference. The
+  cause and the fix are in [Control](control.md#control-effectiveness-the-model-from-the-propeller-size-adr-0020);
+  status slot 17 (`yaw osc ...`) shows the frequency on the board.
 - **1: the heading is held** while the stick is centred (the behaviour
   before 2026-11-17): the stick moves the heading target at its rate,
   and the attitude error pulls the vehicle back to it.

@@ -69,7 +69,7 @@ Goal: the things that are missing for a safe first hover.
 |---|---|---|---|
 | B1 | Battery voltage (ADC) and current if the board has a sensor | Voltage in SYS_STATUS, shown in OxiDeck, checked against a multimeter | code, board |
 | B2 | Low-battery handling | Warning and critical levels as parameters; critical forces a landing; arming refused under the warning level; SITL test | code |
-| B3 | Log download and decoding | A flight log comes off the board (MAVLink log transfer or USB mass read) and `logdec` / `replay` read it | code, board |
+| B3 | Log download and decoding | A flight log comes off the board (MAVLink log transfer or USB mass read) and `logdec` / `replay` read it. In progress 2026-11-17 on its own branch (MAVLink `LOG_*` transfer, `crates/log`, `tools/logdec`) | code, board |
 | B4 | Replay of a board log on the host | `replay` reproduces the board's outputs from a `LOG_MODE` 2 log | code, board |
 | B5 | Store the learned thrust gain | The gain learned in flight survives a restart (parameter written at disarm) | code |
 | B6 | Level trim | A board not mounted flat is trimmed by one "level" calibration step; stored | code, board |
@@ -77,8 +77,10 @@ Goal: the things that are missing for a safe first hover.
 | B8 | Arming checks review | Every refusal reason has a test, a STATUSTEXT and a line on the checklist | code |
 | B9 | Step load with everything on | The gate is the average-load rule (arming refused while the last 1 s window averages 80 % of the period or more; a late step is a counted overrun) plus the measured worst step. Judged sufficient for the first flight: typical 205 us, about 20 % average; worst 603 us measured 2026-11-17 (the 1 s average measured on the board the same day: 24 % on the desk, highest window 37 % armed with the motors spinning). Re-measure when position flight (GNSS position, missions) is added. The average-load rule does not replace the principle that heavy work is spread so it does not meet in one step, and the worst-step line stays | code, board |
 | B10 | Motor signal verified on the wire | ESC firmware is known (E14 on the board, 2026-11-17: Bluejay 0.19 on EFM8BB51); the DShot waveform checked with a logic analyser, or read back by timer capture; a timer + DMA output considered | code, board |
+| B11 | Bidirectional DShot: motor speed from the ESC (moved earlier, ADR-0020 stage d) | The output pin reads the ESC's eRPM reply (Bluejay supports it); per-motor speed in telemetry and in `Inputs`; INDI uses the measured speed instead of the motor model's guess, and the rotor-acceleration yaw term its measured change; it also feeds the RPM filter of the later filter package. Needs B10 | code, board |
+| B12 | INDI effectiveness on the board (ADR-0020 stages a, b) | `VEH_PROP_IN` 5 and `INDI_YAW_G2` 0.5 flashed; props off, bench profile, Stabilize, throttle raised: status slot 17 reads 0 Hz and a peak of a few deg/s (before: a 35..45 Hz cycle). Host side done 2026-11-17 (simulation only) | code, board |
 
-Gate B: B1-B5 and B7-B9 done; B6 if the board is not flat.
+Gate B: B1-B5, B7-B9 and B12 done; B6 if the board is not flat; B11 before C4 if it can be had.
 
 ## Phase C - First flights without GNSS
 
@@ -87,10 +89,11 @@ controller.
 
 | Id | Step | Done when | Who |
 |---|---|---|---|
-| C1 | Restrained test with propellers | Held or tied down: throttle up, each stick moves the frame the right way, no oscillation | flight |
+| C1 | Restrained test with propellers | Held or tied down: throttle up, each stick moves the frame the right way, no oscillation (status slot 17 0 Hz; the yaw term is unverified with propellers until here) | flight |
 | C2 | First hover in Stabilize | 30 s hover at low height, landing detected, auto-disarm | flight |
 | C3 | Thrust gain check | The learned gain settles; hover throttle in the log matches the estimate | flight |
-| C4 | INDI tuning from logs | Step responses in roll, pitch, yaw read from the log; gains adjusted by parameter only | flight, code |
+| C4 | INDI tuning from logs | Step responses in roll, pitch, yaw read from the log; gains adjusted by parameter only (`INDI_YAW_G2`, `VEH_PROP_IN`); the 5-inch model's inertia and rotor numbers compared with what the log shows | flight, code |
+| C4b | Adaptive INDI (ADR-0020 stage c) | G1 per axis and G2 on yaw estimated in flight (least squares on filtered, second-differenced signals, as Smeur 2016), only in flight, bounded around the `VEH_PROP_IN` model, stored at disarm with the thrust gain (B5); then `VEH_PROP_IN` is only the first guess. Needs flight logs (C4) and the filter package | code, flight |
 | C5 | Manual (rate) flight | Rates and expo feel right; a flip is not required | flight |
 | C6 | AltHold on the barometer | Holds height within about a metre in calm air; ground effect handled at landing | flight |
 | C7 | Failsafe in the air | RC off in a hover: the chain runs to a landing and disarm | flight |
@@ -144,7 +147,7 @@ Goal: other people can use it. Runs partly in parallel with C and D.
 | E15 | Stock ESC tools over USB (ADR-0018) | esc-configurator and the AM32 configurator read and write ESC settings through our USB port (MSP 4-way passthrough); interlocks reviewed for writes | code, board |
 | E16 | OxiDeck ESC card | OxiDeck shows E14's results per output (read-only); settings stay in the stock tools | code |
 | E17 | Effectiveness-matrix allocation (ADR-0019) | The mixer built from B at boot flies the bench checks of A on the board (motor order, roll/pitch/yaw response) as the old mixer did; `ALLOC_AIRMODE` 0 and 2 checked props-off. Host side written 2026-11-17 (equivalent to the old mixer in the default airmode) | code, board |
-| E18 | Yaw as a rate in Stabilize and AltHold (`STAB_YAW_HOLD`) | Default 0: the yaw stick is a yaw rate and nothing holds the heading (Betaflight angle mode); 1 holds it as before. On the bench no yaw torque is left after a yaw stick input or a hand turn. Host side written 2026-11-17 | code, board |
+| E18 | Yaw as a rate in Stabilize and AltHold (`STAB_YAW_HOLD`) | Default 0: the yaw stick is a yaw rate and nothing holds the heading (Betaflight angle mode); 1 holds it as before. On the bench no heading error is left to drive the yaw after a yaw stick input or a hand turn (the yaw outputs are not quiet while the rate loop cycles; that is B12). Host side written 2026-11-17 | code, board |
 
 ## Phase F - More than a quadcopter (plan Phase 2)
 

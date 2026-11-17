@@ -91,8 +91,9 @@ factor of three apart in size.
 
 ## Decision
 
-The effectiveness is obtained in four stages. **(a) is decided and done
-now; (b)-(d) are decided in direction and deferred.**
+The effectiveness is obtained in four stages. **(a) and (b) are decided
+and done now (shown in simulation only); (c) and (d) are decided in
+direction and deferred.**
 
 **(a) Now: a per-vehicle model from one size the user knows.** The
 platform builds the vehicle from `FRAME_TYPE` and a new boot parameter
@@ -114,11 +115,24 @@ bench finding). The safe error is the small default. The parameter is
 the temporary kind the owner allows (the vehicle should learn, not ask):
 stage (c) turns it into an initial value only.
 
-**(b) A rotor-acceleration yaw term (G2).** Decided in direction; built
-only when the simulation shows that the correct G1 alone leaves too
-little margin on yaw (see Consequences for the measured result). It needs
-the rotor inertia and speed range, which (a) can scale from the same
-size.
+**(b) A rotor-acceleration yaw term (G2), now.** The simulation showed
+that the right G1 alone does not hold a 5-inch yaw in flight: its rotors'
+spin-up reaction is far larger than their drag torque at high frequency,
+and plain INDI with the matched inertia cycles at about 50 Hz. The yaw
+increment therefore follows Paparazzi's form in our torque units:
+`Δτ_z = (J_z Δα_z + g2 · Δτ_z,prev) / (1 + g2)`, the same increment once
+steady, a step spread over about `1 + g2` steps. `g2 = G2 / G1` comes
+from the model: the rotor's angular momentum at full command
+(`MultirotorParams::rotor_momentum_nms`, the same size law, read back
+from the arm length so the vehicle in the log header needs no new field)
+over one step, against the drag share `k · 2 T_max · speed` at the mean
+estimated motor speed. It is scaled by `INDI_YAW_G2` (default 0.5) and
+capped at 0.25 s of spreading. Why half: the 5-inch plant is stable from
+0.2 of its modelled share up, and a model share above the real one makes
+a slow, overshooting yaw (a plant with *no* rotor inertia cycles at 2..4
+Hz with any share); 0.5 keeps the 5-inch stable for real rotor inertias
+from a sixth to twice the assumed one. The cap bounds the memory on the
+ground, where the drag share is small.
 
 **(c) Online estimation in flight (adaptive INDI).** Deferred. G1 per
 axis (and G2 when (b) exists) are estimated in flight by LMS on
@@ -136,30 +150,43 @@ board: the time constant and delay of each motor), gives G2 its rotor
 acceleration directly, and feeds an RPM notch filter. It needs the DShot
 output to read the ESC's reply (roadmap B10 and the new row).
 
-**On the ground in the bench profile** the INDI increment is not
-accumulated: the torque is the proportional increment `J (α_des − α_f)`
-alone, as Paparazzi does on the ground; nothing can build up on an
-airframe that cannot turn. In flight and outside the bench profile
-nothing changes (the landed vehicle already gets no torque there).
+**Evaluated and not adopted now:**
+
+- *Paparazzi's ground rule in the bench profile* (no accumulated base on
+  the ground, the increment alone). In the simulated props-off bench it
+  does not remove the limit cycle (still 5..10 deg/s rms at about 56 Hz
+  with the reference model): the cycle is the gain of the increment loop,
+  not accumulation. (a) and (b) remove it. Outside the bench profile the
+  landed vehicle already gets no torque.
+- *A per-axis limit on the INDI torque or increment, yaw tighter*
+  (Betaflight, INAV and Paparazzi limit yaw harder). It would only bound
+  the amplitude of a cycle whose cause is the gain; the allocation already
+  gives yaw the lowest priority (ADR-0019, `ALLOC_AIRMODE` 1 never raises
+  thrust for yaw). Revisit with flight logs.
 
 ## Consequences
 
 - A user flying anything other than a 5-inch class sets `VEH_PROP_IN`
-  once; with the default a larger vehicle flies with a smaller-than-real
-  model (sluggish attitude response, stable), a smaller one (3-inch and
-  below) with a larger one (more aggressive; set it).
+  once (next boot). With the default a larger vehicle gets a
+  smaller-than-real model: in simulation the 2 kg reference with
+  `VEH_PROP_IN` 5 still hovers calmly, but a yaw step overshoots 18 % and
+  a roll step leaves a 3.6 deg/s rate wobble; a smaller one (3-inch and
+  below) gets a larger model (more aggressive; set it).
 - SITL keeps flying the reference controller on the reference plant by
   default; `SimConfig::controller_prop_in` runs the autopilot built as
-  the board builds it against any plant, and the plant can have rotor
-  reaction torque and a props-off bench mode (`sim_vehicles`).
-- Replay is not affected: the vehicle is in the log header, so an old log
-  replays with the vehicle it was recorded with. The bench-profile
-  ground rule is a behaviour change: a bench log recorded before it
-  replays with different outputs while landed in the bench profile.
+  the board builds it against any plant. The plants now have rotor
+  reaction torque (the reference: a 10-inch rotor, 5.5e-5 kg·m² at 1000
+  rad/s, also in the JSBSim bridge), optionally an output delay, and a
+  props-off bench mode with the frame free in yaw on a table
+  (`sim_vehicles`, `sim_physics::Environment::ground_yaw_friction_nms`).
+- Replay: the vehicle is in the log header, so a log replays with the
+  vehicle it was recorded with, and the log schema does not change. The
+  G2 term is a behaviour change of the core: a log recorded before it
+  replays with different yaw outputs (as any control change does).
 - The numbers of the 5-inch anchor are assumptions from typical parts
   (stated in `core_vehicle` and `sim_vehicles`), not measurements of the
   GEPRC; the board result is unverified until the bench and the first
   restrained test (roadmap C1) show it.
-- Simulation results that support the decision, and the decision on (b)
-  and on a per-axis torque limit, are recorded in `docs/work-packages.md`
-  (E19 notes).
+- Simulation results (frequencies, amplitudes, step responses, the
+  rotor-inertia margin) are recorded in `docs/work-packages.md` (E19
+  notes) and kept as regression tests (`sim/runner/src/tests_airframe.rs`).
