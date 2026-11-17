@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "logdec"
-description = "Binary flight-log decoder (log -> CSV/JSON)."
-license = "Apache-2.0"
+description = "Flight-log decoder: CSV per record kind, a summary and a gyro spectrum."
+license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,4 +12,17 @@ authors.workspace = true
 [lints]
 workspace = true
 
+# GPL: it decodes with `oxi-log` (GPL), the schema's only implementation
+# (docs/lisanslama.md: an Apache crate cannot depend on a GPL crate).
 [dependencies]
+core-types.workspace = true
+core-autopilot.workspace = true
+core-math.workspace = true
+oxi-log = { workspace = true, features = ["alloc"] }
+
+[dev-dependencies]
+core-vehicle.workspace = true
+logget = { path = "../logget" }
+oxi-mavlink.workspace = true
+oxi-hal = { workspace = true, features = ["mock"] }
+sim-runner = { path = "../../sim/runner" }

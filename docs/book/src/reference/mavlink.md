@@ -33,6 +33,20 @@ project's ground station, lives in its own repository (ADR-0011).
 | `MANUAL_CONTROL` | in (joystick to RC) | - |
 | `PARAM_REQUEST_LIST`, `PARAM_REQUEST_READ`, `PARAM_SET` / `PARAM_VALUE` | in / out | in / out |
 | Mission protocol (`MISSION_COUNT`, `..._REQUEST_INT`, `..._ITEM_INT`, `..._ACK`, `..._CLEAR_ALL`, `..._REQUEST_LIST`), `MISSION_CURRENT` | in / out | - |
+| `LOG_REQUEST_LIST` / `LOG_ENTRY` | - | in / out: one entry per flight on the flash, ids `0..num_logs` oldest first, the last one this boot; `time_utc` 0; no logs: one entry with `num_logs` 0 |
+| `LOG_REQUEST_DATA` / `LOG_DATA` | - | in / out: 90-byte pieces from `ofs` up to `ofs + count` (clipped to the size); `count` 0 at or past the end; a new request replaces the one being sent |
+| `LOG_REQUEST_END` | - | in: ends the session, logging resumes |
+| `LOG_ERASE` | - | not supported (skipped by the parser) |
+
+## Log download
+
+Disarmed only: while armed a `LOG_REQUEST_LIST` is answered with a
+WARNING STATUSTEXT `log download: not while armed`, data requests are
+ignored, and arming ends a session. A session starts with the first list
+or data request; until it ends (`LOG_REQUEST_END`, arming, USB link
+lost, 60 s idle) ids and sizes stay fixed and nothing is logged (the
+current flight is frozen). The format of a log and the rules:
+[Input-complete log](../subsystems/log-and-replay.md#download-over-mavlink).
 
 The board adds read-only `SER1_ALLOW` .. `SER6_ALLOW` after the core's
 parameters (ADR-0014): which protocols each UART can carry (bit 1 MAVLink 2,
@@ -78,7 +92,7 @@ barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
 baro, and notices lost from the queue; 7 motor outputs, DShot frames sent and the edge spread (largest spread of edge lateness in a frame, CPU cycles) and `ua`, the USB packets cancelled because the host did not take them; 8 RC link counters (bytes,
 good and bad frames, pings, answers); 9 the receiver's name, version and
-first four channels; 10 VTX state; 11 flight log; 12 serial port
+first four channels; 10 VTX state; 11 flight log (`log f<N> PAUSED: download, drop <D>` while a download session runs); 12 serial port
 assignment; 13 VTX power levels; 14 the slowest step taken apart
 (`worst 553 @49s i42 a439 l10 m47 b`: total us and seconds since boot,
 then the us in the IMU read, `Autopilot::step`, the log feed and the motor

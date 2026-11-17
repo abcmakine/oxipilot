@@ -173,6 +173,11 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         StatusText::ID => Some(StatusText::CRC_EXTRA),
         RcChannels::ID => Some(RcChannels::CRC_EXTRA),
         ServoOutputRaw::ID => Some(ServoOutputRaw::CRC_EXTRA),
+        LogRequestList::ID => Some(LogRequestList::CRC_EXTRA),
+        LogEntry::ID => Some(LogEntry::CRC_EXTRA),
+        LogRequestData::ID => Some(LogRequestData::CRC_EXTRA),
+        LogData::ID => Some(LogData::CRC_EXTRA),
+        LogRequestEnd::ID => Some(LogRequestEnd::CRC_EXTRA),
         _ => None,
     }
 }
@@ -834,6 +839,103 @@ msg!(
         severity: u8,
         /// Text.
         text: Text50,
+    }
+);
+
+msg!(
+    /// LOG_REQUEST_LIST (#117): the ground asks for the log entries
+    /// `start..=end` (`0..=0xFFFF`: all); answered with LOG_ENTRY.
+    LogRequestList, id = 117, crc = 128, len = 6, {
+        /// First log id.
+        start: u16,
+        /// Last log id (`0xFFFF`: the last one).
+        end: u16,
+        /// Target system.
+        target_system: u8,
+        /// Target component.
+        target_component: u8,
+    }
+);
+
+msg!(
+    /// LOG_ENTRY (#118): one log on the vehicle. Ids run `0..num_logs`
+    /// (Oxipilot: oldest flight first).
+    LogEntry, id = 118, crc = 56, len = 14, {
+        /// UTC time of the log, s (0: not known).
+        time_utc: u32,
+        /// Size, bytes.
+        size: u32,
+        /// Log id.
+        id: u16,
+        /// Number of logs.
+        num_logs: u16,
+        /// Highest log id.
+        last_log_num: u16,
+    }
+);
+
+msg!(
+    /// LOG_REQUEST_DATA (#119): send `count` bytes of log `id` from `ofs`
+    /// as LOG_DATA (a new request replaces the one being sent).
+    LogRequestData, id = 119, crc = 116, len = 12, {
+        /// First byte.
+        ofs: u32,
+        /// Bytes (`0xFFFF_FFFF`: to the end).
+        count: u32,
+        /// Log id.
+        id: u16,
+        /// Target system.
+        target_system: u8,
+        /// Target component.
+        target_component: u8,
+    }
+);
+
+/// The 90 data bytes of a LOG_DATA (`uint8_t[90]`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Data90(pub [u8; 90]);
+
+impl Default for Data90 {
+    fn default() -> Self {
+        Self([0; 90])
+    }
+}
+
+impl Data90 {
+    const fn to_le_bytes(self) -> [u8; 90] {
+        self.0
+    }
+    const fn from_le_bytes(b: [u8; 90]) -> Self {
+        Self(b)
+    }
+}
+
+/// Bytes a LOG_DATA carries at most.
+pub const LOG_DATA_LEN: usize = 90;
+
+msg!(
+    /// LOG_DATA (#120): a piece of a log; `count` 0 says `ofs` is at or
+    /// past the end.
+    LogData, id = 120, crc = 134, len = 97, {
+        /// Offset of `data[0]` in the log.
+        ofs: u32,
+        /// Log id.
+        id: u16,
+        /// Valid bytes in `data` (0..=90).
+        count: u8,
+        /// Data.
+        data: Data90,
+    }
+);
+
+msg!(
+    /// LOG_REQUEST_END (#122): the ground is done with log download; the
+    /// vehicle may log again.
+    LogRequestEnd, id = 122, crc = 203, len = 2, {
+        /// Target system.
+        target_system: u8,
+        /// Target component.
+        target_component: u8,
     }
 );
 

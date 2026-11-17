@@ -89,6 +89,7 @@ owner's bench; what can be done in SITL comes first.
 | E14 (ADR-0018) | ESC link: one-wire bootloader link and ESC identification, read-only | **done, verified on the board** (2026-11-17, four Bluejay 0.19 ESCs; see E14 notes) | `oxi-esc` (Apache-2.0: CRC-16/ARC, requests without erase/write, sans-I/O client, identification, simulated bootloader, 22 tests); `platform_embassy::onewire` (TIM7 software UART at 96 kHz, priority 0); firmware `escid.rs` (`COMMAND_LONG` 31011, interlocks, pin handover in the control interrupt, one STATUSTEXT per ESC, status slot 15); `Inputs::motor_outputs_held` and `OutputsHeld` (wire code 22), log schema 13. Not verified: BLHeli_S and AM32 on real ESCs, a cable pulled by hand during a session |
 | B9 | Load rule: 1 s average step load refuses arming at 80 % | **done, average measured on the board** (2026-11-17; the refusal itself is host-tested only, see B9 notes) | `oxi_board::load::LoadWindow`, `Inputs::system_overloaded`, `RejectReason::SystemOverloaded` (wire code 23), log schema 14, status slot 16 |
 | E17 (ADR-0019) | Control allocation from an effectiveness matrix: pseudo-inverse at boot, sequential desaturation, `ALLOC_AIRMODE` | **done, on GEPRC F405** (2026-11-17; step time, roll, pitch and yaw response measured props-off, roll direction confirmed by eye, rear-motor order not checked, see E17 notes) | `core_vehicle::Effectiveness`, `core_allocation::Mixer` / `allocate_multirotor`, old mixer kept as test oracle; equal to the old mixer in the default airmode within 6e-6 N |
+| B3 | Log download over MAVLink and decoding: `logdec`, `logget` | **Open: host side done and tested end to end, board side build-checked only** (2026-11-17; see B3 notes) | `oxi_log::download` (catalog and server, ids and sizes fixed per session), `LOG_REQUEST_LIST`/`LOG_ENTRY`/`LOG_REQUEST_DATA`/`LOG_DATA`/`LOG_REQUEST_END` in `oxi-mavlink`, firmware writer serves them while disarmed (log paused, current flight frozen), `logget` (Apache-2.0) with retries, `logdec` (GPL) CSV / `--summary` / `--gyro-spectrum`. No `LOG_ERASE` |
 | E18 | Yaw as a rate in Stabilize and AltHold: `STAB_YAW_HOLD` (default 0, Betaflight angle mode; 1 holds the heading as before) | **Open: host side written, not yet on the board** (2026-11-17; see E18 notes) | `AttitudeController::update_yaw_rate`, `Autopilot::yaw_rate_only`; 66 parameters; firmware: plain reboot (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1) |
 | E19 (ADR-0020) | INDI effectiveness per airframe: vehicle model from `VEH_PROP_IN`, rotor-acceleration yaw term (`INDI_YAW_G2`); simulation with rotor reaction, output delay, a 5-inch and a props-off bench plant | **Open: host side done, simulation only** (2026-11-17; see E19 notes) | `MultirotorParams::for_prop` / `quad_x_5inch` / `rotor_momentum_nms`, `AttitudeController::set_yaw_g2`, `params::vehicle`; 68 parameters; `sim_vehicles` rotor reaction, `SimConfig::controller_prop_in`, `sim/runner/src/tests_airframe.rs` |
 
@@ -143,6 +144,8 @@ owner's bench; what can be done in SITL comes first.
 | E18 yaw option, plain reboot (2026-11-17) | flash total 209180 B | RAM 54204 B | `STAB_YAW_HOLD` (66 parameters), `update_yaw_rate`, `PREFLIGHT_REBOOT_SHUTDOWN` param1 1; +1196 B flash, +72 B RAM against the row above (not flashed) |
 | E18 yaw-rate oscillation line (2026-11-17, commit aa73efd) | flash total 209676 B | RAM 54220 B | status slot 17 (`YawOsc`); measured afterwards for the E19 delta; +496 B flash, +16 B RAM against the row above |
 | E19 INDI effectiveness (2026-11-17) | flash total 212548 B | RAM 54292 B | `VEH_PROP_IN` model (`for_prop`, power laws with `powf`/`log2f`), G2 yaw term, 68 parameters; +2872 B flash, +72 B RAM against aa73efd (not flashed) |
+| B3 log download (2026-11-17) | flash total 217492 B | RAM 61340 B | MAVLink `LOG_*` download in the log writer (catalog of 256 units 4 KB, reply queue 0.8 KB in `.data`); against the base branch built the same way (209668 B / 54220 B): +7824 B flash, +7120 B RAM (not flashed) |
+| E19 + B3 merged (2026-11-17) | flash total 220260 B | RAM 61412 B | both rows above in one image; flashed on the GEPRC over USB, no battery: load 23 %, worst step 470 us, 0 overruns, log download works |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1427,6 +1430,55 @@ Configuration"); the code was not read.
   not measured. Board check: roadmap B12 (slot 17 at 0 Hz props off),
   then C1 with propellers.
 - Size: see the size history (E19 row).
+
+## B3 notes — log download and decoding
+
+- **Why now:** a control-loop oscillation on the bench (2026-11-17) could
+  not be confirmed, because the board's flash log could not be read back.
+- **Plan check:** ADR-0013 left download over MAVLink and `logdec` open.
+  One deviation: `logdec` is now GPL (the A6 note left "GPL or split the
+  schema" to the owner; the task chose GPL, where `replay` sits): it
+  decodes with `oxi-log` (GPL), the only implementation of the schema.
+  `logget` needs only `oxi-mavlink` and is Apache-2.0. **Open:** the
+  licence tables (`docs/lisanslama.md`, book `architecture/licensing.md`,
+  `reference/crates.md`) and the book's introduction and overview still
+  list `logdec` as an Apache placeholder; they were left to the branch
+  that edits those pages.
+- **Decisions:** standard `LOG_*` messages so stock ground stations work;
+  ids `0..num_logs` oldest flight first (QGroundControl indexes a
+  non-ArduPilot autopilot's logs from 0). Disarmed only: a list request
+  while armed gets a WARNING STATUSTEXT, data requests are ignored,
+  arming ends a session (a download never refuses an arm). The current
+  flight is included and frozen: the writer appends nothing during a
+  session, the frames meanwhile are dropped and noted. The session also
+  ends on `LOG_REQUEST_END`, a broken USB link (the 100 ms write timeout)
+  and 60 s without a request or a reply. `LOG_ERASE` left out: erasing
+  under the running flight's writer is not simple, and the ring erases
+  the oldest flights first anyway.
+- **Bus and loop:** the flash reads for the replies run in the writer
+  task (thread mode, lowest priority), the only user of the flash device,
+  between its appends; the link task sends replies for up to 35 ms per
+  40 ms tick and polls for input 5 ms instead of 40 while a session runs.
+- **Tests:** `crates/log/src/tests.rs` (catalog order, exact read-back,
+  inputs-off tail, damaged last frame kept, stable ids per session, the
+  server's replies), `crates/mavlink/src/tests.rs` (CRC extras from the
+  definitions, round trips), `tools/logget/src/tests.rs` (retries against
+  a vehicle losing messages, time-outs), `tools/logdec/src/tests.rs`
+  (SITL log, synthetic normal-mode log, raw dump, spectrum, aliasing),
+  `tools/logdec/src/tests/download.rs` (two flights on a simulated flash,
+  the server behind a link losing every 13th message, `logget`, `logdec`).
+- **Board check (2026-11-17, USB, no battery):** `logget --list` showed
+  two logs; the current boot's log (514566 B) came down in 2.9 s, the
+  previous one (15483294 B) in 97.3 s (about 155 KB/s), no repeated
+  requests; `logdec --summary` decoded both (schema 14, `LOG_MODE` 1, IMU
+  250 Hz, no gaps).
+- **Found on the board:** the log is written while disarmed too (about
+  13 KB/s in the normal mode), so the 16 MB ring wraps in about 20 minutes
+  and an idle board overwrites its earlier armed flights. The bench yaw
+  test of the same day was lost this way. Open: stop or thin logging while
+  disarmed, or protect armed flights.
+- **Not done / not verified:** QGroundControl's log page; `replay` of a
+  downloaded `LOG_MODE` 2 log (B4).
 
 ## Road to first flight (agreed 2026-11-12)
 

@@ -441,3 +441,111 @@ fn unknown_message_is_skipped_and_the_next_one_is_read() {
     }
     assert_eq!(received, 1);
 }
+
+#[test]
+fn log_message_crc_extras_are_computed_from_the_definitions() {
+    let tgt = [
+        ("uint8_t", "target_system", 0),
+        ("uint8_t", "target_component", 0),
+    ];
+    let rl = [
+        ("uint16_t", "start", 0),
+        ("uint16_t", "end", 0),
+        tgt[0],
+        tgt[1],
+    ];
+    assert_eq!(
+        crc_extra("LOG_REQUEST_LIST", &rl),
+        LogRequestList::CRC_EXTRA
+    );
+    let le = [
+        ("uint32_t", "time_utc", 0),
+        ("uint32_t", "size", 0),
+        ("uint16_t", "id", 0),
+        ("uint16_t", "num_logs", 0),
+        ("uint16_t", "last_log_num", 0),
+    ];
+    assert_eq!(crc_extra("LOG_ENTRY", &le), LogEntry::CRC_EXTRA);
+    let rd = [
+        ("uint32_t", "ofs", 0),
+        ("uint32_t", "count", 0),
+        ("uint16_t", "id", 0),
+        tgt[0],
+        tgt[1],
+    ];
+    assert_eq!(
+        crc_extra("LOG_REQUEST_DATA", &rd),
+        LogRequestData::CRC_EXTRA
+    );
+    let ld = [
+        ("uint32_t", "ofs", 0),
+        ("uint16_t", "id", 0),
+        ("uint8_t", "count", 0),
+        ("uint8_t", "data", 90),
+    ];
+    assert_eq!(crc_extra("LOG_DATA", &ld), LogData::CRC_EXTRA);
+    assert_eq!(crc_extra("LOG_REQUEST_END", &tgt), LogRequestEnd::CRC_EXTRA);
+    for id in [117, 118, 119, 120, 122] {
+        assert!(known_crc_extra(id).is_some(), "{id}");
+    }
+    // LOG_ERASE (#121) is not supported: the parser skips it.
+    assert_eq!(known_crc_extra(121), None);
+}
+
+#[test]
+fn log_messages_round_trip() {
+    round_trip(LogRequestList {
+        start: 0,
+        end: 0xFFFF,
+        target_system: 1,
+        target_component: 1,
+    });
+    round_trip(LogEntry {
+        time_utc: 0,
+        size: 1_234_567,
+        id: 3,
+        num_logs: 4,
+        last_log_num: 3,
+    });
+    round_trip(LogRequestData {
+        ofs: 90 * 1000,
+        count: u32::MAX,
+        id: 2,
+        target_system: 1,
+        target_component: 1,
+    });
+    let mut data = [0u8; LOG_DATA_LEN];
+    for (i, b) in data.iter_mut().enumerate() {
+        *b = u8::try_from(i).unwrap().wrapping_mul(7);
+    }
+    round_trip(LogData {
+        ofs: 900,
+        id: 2,
+        count: 90,
+        data: Data90(data),
+    });
+    round_trip(LogRequestEnd {
+        target_system: 1,
+        target_component: 1,
+    });
+}
+
+#[test]
+fn a_short_last_log_chunk_keeps_its_zero_padding() {
+    // A last chunk of 10 bytes: the 80 zero bytes after it are cut off the
+    // wire and come back as zeros.
+    let mut data = [0u8; LOG_DATA_LEN];
+    data[..10].copy_from_slice(&[0xA5; 10]);
+    let m = LogData {
+        ofs: 180,
+        id: 0,
+        count: 10,
+        data: Data90(data),
+    };
+    let mut out = [0u8; MAX_FRAME_LEN];
+    let n = encode(&m, 0, OURS, &mut out);
+    assert_eq!(n, HEADER_LEN + 4 + 2 + 1 + 10 + 2);
+    let mut p = Parser::new();
+    let f = out[..n].iter().find_map(|&b| p.push(b)).expect("frame");
+    assert_eq!(f.parse::<LogData>(), Some(m));
+}
