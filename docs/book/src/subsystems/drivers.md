@@ -91,7 +91,7 @@ spin a motor. The output is built so that cannot happen by mistake:
 The board image names the UART with function `crsf` (USART2 on the
 GEPRC F405). Reception is by **circular DMA** (`platform_embassy::uart`):
 the USART holds one byte and at 420 kbaud a byte arrives every 24 us,
-while the control interrupt runs up to ~750 us and the DShot frame masks
+while the control interrupt runs up to ~600 us and the DShot frame masks
 interrupts for ~27 us. The first, interrupt-driven version lost bytes
 (every frame failed its CRC); with DMA no frame is bad.
 

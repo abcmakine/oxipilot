@@ -36,6 +36,7 @@ host timings (see [Testing and measuring](../contributing/testing.md)).
 | Control step, IMU + 32 Hz baro (F15i) | ~200 us | ~700 us |
 | + DShot600 to 4 ESCs (F15c) | ~250 us | ~750 us |
 | + flight log feed (ADR-0013) | ~265 us | ~823 us |
+| Later build: flash accelerator on, one fusion per step, 7/20 DShot duty; armed, motors spinning, battery | ~205 us | 603 us |
 
 The estimator's covariance prediction runs every fourth IMU sample and
 never in the same step as a fusion ([ADR-0012](../subsystems/estimator.md#rate-split)).

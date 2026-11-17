@@ -1,11 +1,11 @@
 # Licensing layers
 
-Full policy: `docs/lisanslama.md` (Turkish) and ADR-0004. In short:
+Full policy: `docs/lisanslama.md` and ADR-0004. In short:
 
 | Layer | License | Why |
 |---|---|---|
 | Core (`core-*`), drivers, log, params, bus, platform, firmware | GPL-3.0-or-later | The autopilot itself stays open, including its use on hardware (GPLv3 section 6) |
-| Interfaces: `oxi-hal`, `oxi-board`, `oxi-mavlink`, `oxi-simlink` | Apache-2.0 | Board makers, ground stations and simulators can use them without copyleft |
+| Interfaces: `oxi-hal`, `oxi-board`, `oxi-mavlink`, `oxi-esc`, `oxi-simlink` | Apache-2.0 | Board makers, ground stations and simulators can use them without copyleft |
 | Simulation models: `sim-physics`, `sim-sensors`, `sim-vehicles` | Apache-2.0 | Reusable outside the project; they carry their own small vector types |
 | Tools that link the core: `sim-runner`, `replay`, `paramgen`, `msp-bench` | GPL-3.0-or-later | They link GPL code |
 | Tools that do not: `boardlint`, `fwstamp`, `logdec`, `sizecheck` | Apache-2.0 | |
