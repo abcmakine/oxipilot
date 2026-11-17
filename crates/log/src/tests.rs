@@ -109,6 +109,7 @@ fn full_step() -> LoggedStep {
             core_types::MissionItem::ReturnToLaunch,
         ]),
         motor_outputs_held: true,
+        system_overloaded: true,
     }
 }
 

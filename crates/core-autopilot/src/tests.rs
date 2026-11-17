@@ -1515,6 +1515,91 @@ fn held_motor_outputs_refuse_every_arm_and_release_lets_it_through() {
     assert_eq!(a.mode(), FlightMode::Stabilize);
 }
 
+/// An RC step with the platform's control loop overloaded (or not).
+fn load_step(
+    a: &mut Autopilot,
+    k: u64,
+    r: RcInput,
+    overloaded: bool,
+    c: &[StampedCommand],
+) -> Outputs {
+    let ts = t(k * 1000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            rc: Some(r),
+            commands: c,
+            system_overloaded: overloaded,
+            ..Inputs::empty()
+        },
+    )
+}
+
+fn refused_as_overloaded(o: &Outputs) -> bool {
+    events(o).any(|e| {
+        e == Event::ArmRejected {
+            reason: RejectReason::SystemOverloaded,
+        }
+    })
+}
+
+#[test]
+fn an_overloaded_loop_refuses_the_arm_switch() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let _ = load_step(&mut a, 500, rc8(1000, 1000, 1000), true, &[]);
+    let o = load_step(&mut a, 501, rc8(1000, 2000, 1000), true, &[]);
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(refused_as_overloaded(&o));
+}
+
+#[test]
+fn an_overloaded_loop_refuses_the_ground_station_arm() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let o = load_step(
+        &mut a,
+        500,
+        rc8(1000, 1000, 1000),
+        true,
+        &[cmd(CommandSource::GroundStation, Command::Arm)],
+    );
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(refused_as_overloaded(&o));
+}
+
+#[test]
+fn arming_works_again_once_the_overload_clears() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let _ = load_step(&mut a, 500, rc8(1000, 1000, 1000), true, &[]);
+    let _ = load_step(&mut a, 501, rc8(1000, 2000, 1000), true, &[]);
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    // The flag clears; the switch is cycled and the next rising edge arms.
+    let _ = load_step(&mut a, 502, rc8(1000, 1000, 1000), false, &[]);
+    let o = load_step(&mut a, 503, rc8(1000, 2000, 1000), false, &[]);
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    assert!(!refused_as_overloaded(&o));
+}
+
+#[test]
+fn an_overload_while_armed_does_not_disarm() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let _ = load_step(&mut a, 500, rc8(1000, 1000, 1000), false, &[]);
+    let _ = load_step(&mut a, 501, rc8(1000, 2000, 1000), false, &[]);
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    for k in 502..1502 {
+        let o = load_step(&mut a, k, rc8(1000, 2000, 1000), true, &[]);
+        assert!(!refused_as_overloaded(&o));
+    }
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+}
+
 /// `n` disarmed steps from step `k0` with this gyro reading: whether a
 /// calibration ended, and how.
 fn gyro_steps(

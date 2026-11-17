@@ -71,7 +71,7 @@ DENIED.
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
-16 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
+17 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
 and reset cause; 1 loop timing (last, max, overruns, IMU errors); 2
 barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
@@ -88,11 +88,15 @@ RC frame, `c` command, `p` parameter change, `a` armed, `e` events raised,
 `esc id 3120ms ans 4/4 step 512us tick 88cy fe 0` (last session's
 duration, ESCs answered of those asked, worst control step while the
 session held the pins, worst one-wire tick in CPU cycles, framing
-errors) and each output's result line. A notice takes the slot of that
-second.
+errors) and each output's result line; 16 the 1 s average step load
+(`load 1s avg 20% max 23%, arm limit 80%`: the last full window, the
+highest window since boot, the arming threshold; `load 1s avg -, arm
+limit 80%` before the first window closed). A notice takes the slot of
+that second. The firmware sends no `SYS_STATUS`, so its `load` field is
+not filled.
 With the bench profile on, the bench warning (WARNING severity) goes out
 every other second and the rotation advances every two seconds, so every
-slot is still sent (a 32 s cycle).
+slot is still sent (a 34 s cycle).
 
 Notices (arm refusals, refused commands, mode changes, calibration
 progress) are queued in the control interrupt, 8 deep, and sent one per

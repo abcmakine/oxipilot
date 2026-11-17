@@ -78,6 +78,12 @@ pub struct Inputs<'a> {
     /// set (`RejectReason::OutputsHeld`), whoever asks. A state, not an
     /// event: the platform sets it in every step it holds.
     pub motor_outputs_held: bool,
+    /// The platform's control loop is overloaded: its last full 1 s window
+    /// averaged at or above 80 % of the step period. Arming is refused
+    /// while it is set (`RejectReason::SystemOverloaded`), whoever asks; an
+    /// armed vehicle is not disarmed. A state, not an event: the platform
+    /// sets it in every step until a window below 80 % clears it.
+    pub system_overloaded: bool,
 }
 
 impl<'a> Inputs<'a> {
@@ -97,6 +103,7 @@ impl<'a> Inputs<'a> {
             remote_id: None,
             mission: None,
             motor_outputs_held: false,
+            system_overloaded: false,
         }
     }
 

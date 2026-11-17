@@ -49,6 +49,7 @@ use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_usb::driver::EndpointError;
 use oxi_board::fwstamp;
 use oxi_board::image::{BoardImage, NONE};
+use oxi_board::load::{LoadWindow, OVERLOAD_PERCENT};
 use oxi_bus::Topic;
 use oxi_drivers::{Baro, BaroDevice, BusHandle, Imu, ImuDevice};
 use oxi_hal::Watchdog as _;
@@ -123,6 +124,8 @@ struct Ctrl {
     cmd_rx: oxi_bus::Subscriber<'static, core_types::StampedCommand, 4>,
     /// Steps since the table was last published.
     since_table: u16,
+    /// 1 s average step load (`oxi_board::load`); its flag refuses arming.
+    load: LoadWindow,
 }
 
 /// The control state. Written once by `main` before the loop timer is
@@ -147,6 +150,11 @@ static PLAIN_STEP_MAX_US: AtomicU32 = AtomicU32::new(0);
 /// ([`worst_text`]). One writer (the control interrupt); a reader may see
 /// two steps mixed, which a diagnostic line can live with.
 static WORST: [AtomicU32; 7] = [const { AtomicU32::new(0) }; 7];
+/// Average step load of the last full 1 s window, percent of the 1 ms
+/// period (`u32::MAX` before the first window closed), and the highest
+/// window since boot. Written once a second by the control interrupt.
+static LOAD_PERCENT: AtomicU32 = AtomicU32::new(u32::MAX);
+static LOAD_MAX_PERCENT: AtomicU32 = AtomicU32::new(0);
 /// Periods missed because a step outlasted 1 ms.
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// After an overrun the next period is left empty so I/O still runs.
@@ -529,6 +537,8 @@ fn TIM6_DAC() {
             commands: &cmds[..nc],
             // ADR-0018: an ESC link session has (or just had) the pins.
             motor_outputs_held: escid::held(now_ms),
+            // The last full 1 s window averaged at or above 80 %.
+            system_overloaded: c.load.overloaded(),
             ..Inputs::empty()
         };
         let before = cycles();
@@ -567,6 +577,12 @@ fn TIM6_DAC() {
     }
     let us = cycles().wrapping_sub(start) / 168;
     escid::note_step(us);
+    if let Some(c) = slot.as_mut()
+        && let Some(p) = c.load.add(us)
+    {
+        LOAD_PERCENT.store(p, Ordering::Relaxed);
+        LOAD_MAX_PERCENT.store(c.load.max_percent(), Ordering::Relaxed);
+    }
     LOOP_LAST_US.store(us, Ordering::Relaxed);
     if us > LOOP_MAX_US.fetch_max(us, Ordering::Relaxed) {
         #[allow(clippy::cast_possible_truncation, reason = "seconds since boot")]
@@ -717,6 +733,7 @@ async fn main(_thread: Spawner) {
         param_rx: params::CHANGES.subscribe(),
         cmd_rx: COMMANDS.subscribe(),
         since_table: 250,
+        load: LoadWindow::new(),
     };
     params::TABLE.publish(table);
     let t0_us = ctrl.t0_us;
@@ -890,8 +907,9 @@ async fn mavlink_link(
                 let second = tick / 25;
                 let bench = BENCH.load(Ordering::Relaxed);
                 let bench_warning = bench && second % 2 == 1;
-                let slot = (if bench { second / 2 } else { second }) % 16;
+                let slot = (if bench { second / 2 } else { second }) % 17;
                 let st = match slot {
+                    16 => load_text(),
                     _ if bench_warning => StatusText {
                         severity: severity::WARNING,
                         text: Text50::from_text("BENCH PROFILE: no Remote ID, motors 30%, 60 s"),
@@ -1644,6 +1662,24 @@ fn worst_text() -> StatusText {
             let _ = t.write_char(letter);
         }
     }
+    StatusText {
+        severity: severity::INFO,
+        text: Text50(t.b),
+    }
+}
+
+/// The 1 s average step load: "load 1s avg 20% max 23%, arm limit 80%".
+/// At most 46 characters (two percentages of up to six digits).
+fn load_text() -> StatusText {
+    let mut t = TextBuf { b: [0; 50], n: 0 };
+    let _ = match LOAD_PERCENT.load(Ordering::Relaxed) {
+        u32::MAX => write!(t, "load 1s avg -, arm limit {OVERLOAD_PERCENT}%"),
+        p => write!(
+            t,
+            "load 1s avg {p}% max {}%, arm limit {OVERLOAD_PERCENT}%",
+            LOAD_MAX_PERCENT.load(Ordering::Relaxed)
+        ),
+    };
     StatusText {
         severity: severity::INFO,
         text: Text50(t.b),

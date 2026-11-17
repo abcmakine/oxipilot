@@ -12,6 +12,10 @@
 //!   names back. This layer does not go into the firmware: parsing TOML on the
 //!   MCU needs allocation (rule 4). The form that goes to the firmware (a
 //!   compiled, fixed-size table) is Phase 1 work.
+//!
+//! Small `no_std` helpers the firmware uses and the host tests:
+//! [`fwstamp`] (image integrity stamp) and [`load`] (1 s average step load,
+//! the arming overload rule).
 #![no_std]
 #![forbid(clippy::mem_forget)]
 
@@ -26,6 +30,7 @@ pub mod fwstamp;
 pub mod image;
 #[cfg(feature = "std")]
 pub mod lint;
+pub mod load;
 #[cfg(feature = "std")]
 pub mod mcu;
 pub mod ports;

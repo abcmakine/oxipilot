@@ -63,7 +63,11 @@ saved table; see [Firmware boot](firmware-boot.md)), the platform holds
 the motor outputs (`OutputsHeld`, "ESC link in use, wait 5 s": an ESC
 identification session runs or ended less than 5 s ago,
 `Inputs::motor_outputs_held`; the arm switch and the ground station
-alike, see [ESC link](esc-link.md)), the
+alike, see [ESC link](esc-link.md)), the control loop is overloaded
+(`SystemOverloaded`, "system overloaded": the last 1 s window's average
+step load was at or above 80 % of the period, `Inputs::system_overloaded`;
+the arm switch and the ground station alike, an armed vehicle is not
+disarmed, see [Timing](../architecture/timing.md#load-rule)), the
 estimator is not ready, compliance denies it (outside the fence, Remote
 ID required but not confirmed), RC is missing, the throttle is not low, or
 a motor position has no output (`MotorOutputs`, see Drivers), two RC

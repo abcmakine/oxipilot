@@ -45,7 +45,7 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log schema version. Increased on every backward-incompatible change in the encoding.
-pub const SCHEMA_VERSION: u16 = 13;
+pub const SCHEMA_VERSION: u16 = 14;
 
 /// The first four bytes of the header record.
 pub const MAGIC: [u8; 4] = *b"OXIL";
@@ -195,6 +195,7 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
             }
         }
         input.motor_outputs_held.put(w);
+        input.system_overloaded.put(w);
     })
 }
 
@@ -439,6 +440,8 @@ mod owned {
         pub mission: Option<Vec<MissionItem>>,
         /// The platform held the motor outputs (schema 13).
         pub motor_outputs_held: bool,
+        /// The platform's control loop was overloaded (schema 14).
+        pub system_overloaded: bool,
     }
 
     impl LoggedStep {
@@ -467,6 +470,7 @@ mod owned {
                     t => return Err(DecodeError::BadTag(t)),
                 },
                 motor_outputs_held: Wire::get(&mut r)?,
+                system_overloaded: Wire::get(&mut r)?,
             };
             r.finish()?;
             Ok(s)
@@ -488,6 +492,7 @@ mod owned {
                 remote_id: self.remote_id,
                 mission: self.mission.as_deref(),
                 motor_outputs_held: self.motor_outputs_held,
+                system_overloaded: self.system_overloaded,
             }
         }
     }

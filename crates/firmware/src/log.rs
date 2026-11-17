@@ -55,6 +55,8 @@ pub struct RawStep {
     command: Option<core_types::StampedCommand>,
     /// `Inputs::motor_outputs_held` (ESC link session, ADR-0018).
     held: bool,
+    /// `Inputs::system_overloaded` (1 s average step load).
+    overloaded: bool,
 }
 
 /// Raw steps from the control interrupt to the encoder task: one
@@ -246,6 +248,8 @@ pub struct Feed {
     rc_at: u32,
     /// Normal mode: the last logged `motor_outputs_held` (logged on change).
     held: bool,
+    /// Normal mode: the last logged `system_overloaded` (logged on change).
+    overloaded: bool,
 }
 
 impl Feed {
@@ -274,6 +278,7 @@ impl Feed {
             deferred: None,
             rc_at: 0,
             held: false,
+            overloaded: false,
         }
     }
 
@@ -337,16 +342,19 @@ impl Feed {
         }
         let command = inputs.commands.first().copied();
         let held = inputs.motor_outputs_held;
+        let overloaded = inputs.system_overloaded;
         if imu.is_none()
             && rc.is_none()
             && baro.is_none()
             && params[0].is_none()
             && command.is_none()
             && held == self.held
+            && overloaded == self.overloaded
         {
             return;
         }
         self.held = held;
+        self.overloaded = overloaded;
         if !STEPS.push(RawStep {
             t,
             imu,
@@ -355,6 +363,7 @@ impl Feed {
             params,
             command,
             held,
+            overloaded,
         }) {
             let _ = STEPS_DROPPED.fetch_add(1, Ordering::Relaxed);
         }
@@ -427,6 +436,7 @@ pub async fn encoder() -> ! {
                 params: &ps[..k],
                 commands: s.command.as_slice(),
                 motor_outputs_held: s.held,
+                system_overloaded: s.overloaded,
                 ..Inputs::empty()
             };
             if block.push(s.t, &inputs).is_err() {
