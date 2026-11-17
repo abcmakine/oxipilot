@@ -8,19 +8,20 @@ Three execution contexts, by priority (ADR-0002):
 
 | Context | Runs | Must not |
 |---|---|---|
-| TIM6 interrupt, 1 kHz, priority 0x10 | IMU read, `Autopilot::step`, DShot frames, log copy | wait, allocate, or take more than ~0.85 ms (measured armed; an overrun skips a step and starves everything below) |
+| TIM6 interrupt, 1 kHz, priority 0x10 | IMU read, `Autopilot::step`, DShot frames, log copy | wait, allocate, or take more than ~0.6 ms (worst measured armed: 603 us; an overrun skips a step and starves everything below) |
 | I/O executor (UART4 interrupt, 0x70) | USB and MAVLink, RC, VTX, baro, log encoder | block the control loop (they only exchange data through topics, atomics and SPSC queues) |
 | Thread mode | flight-log writer (flash erase and program) | - (lowest; stalls here only fill the ring) |
 
 | File | What it does |
 |---|---|
-| `main.rs` | Boot sequence below, the TIM6 handler (`TIM6_DAC`), the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters), heartbeat contract |
+| `main.rs` | Boot sequence below, the TIM6 handler (`TIM6_DAC`), the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters), heartbeat contract, and the USB link's recovery from a pulled cable: `write_packet` (100 ms bound, `USB_WRITE_TIMEOUT`), `abort_usb_in_transfers` and `UsbResetHook` (an embassy-usb handler that runs it at every bus reset), see [Running on a board](../getting-started/board.md#what-the-board-reports) |
 | `params.rs` | Parameter table at boot and save across a reset; read-only `SERn_ALLOW` served after the core's parameters |
 | `ports.rs` | Serial port roles at boot (ADR-0014): `SERn_FUNC` + `RC_PROTO` checked against the board, `Assignment` for the tasks |
 | `rc.rs` | CRSF task: DMA receive, parse, ping; `FRAME` topic to the core, `RC_CHANNELS` |
 | `vtx.rs` | Video transmitter task, SmartAudio or Tramp: frequency, power level, pit mode from `VTX_*` (ADR-0017) |
 | `led.rs` | Status LED patterns (armed, failsafe, boot fault) |
 | `motors.rs` | The one place that decides what goes to the ESCs: output roles (`OUTn_FUNC`), direction (`MOT_REV`), motor test, beeps (ADR-0015) |
+| `escid.rs` | ESC identification session over the motor wires (ADR-0018): interlocks, pin handover with the control interrupt, one notice per ESC ([ESC link](esc-link.md)) |
 | `notices.rs` | Arm refusals, refused commands and mode changes as one-shot STATUSTEXT |
 | `log.rs` | Flight log: feed in the control interrupt, `encoder` task, `run` writer, `LOG_MODE` (ADR-0013) |
 | `bench.rs` | Boot-time timing of the estimator on the board |
@@ -60,6 +61,7 @@ firmware's clock configuration).
 | `i2c.rs` | Register-level F4 ("v1") I2C master, 400 kHz fast mode, polled; every wait bounded (~1 ms, `SPIN_LIMIT`), a stuck bus gives `Timeout` and the peripheral is reset; reads end with RM0090's sequences (1 byte, 2 bytes with POS, n > 2 stretched on BTF) so an interrupting control step cannot make it ACK one byte too many. Implements the HAL `I2c` trait | I2C1/2/3 (APB1), critical sections two register writes long | `main` builds the bus for the barometer at boot; the baro task (I/O executor) runs every transaction. Never the control loop |
 | `uart.rs` | Register-level USART: `Uart::init`/`init_with` (8N1 or `Options`: half-duplex on TX, two stop bits, pull-down), baud from APB1/APB2; `start_rx_dma` starts **circular DMA** receive into a `'static` buffer and returns `DmaRx` (`pop` reads behind the DMA's write position, old bytes are overwritten if the reader falls a whole buffer behind); `write` is blocking with a per-byte give-up (~1 ms) | USART1/6 (APB2), USART2/3, UART4/5 (APB1); DMA2 S2 ch4 (USART1), DMA1 S5 ch4 (USART2), DMA1 S1 ch4 (USART3), DMA1 S2 ch4 (UART4), DMA1 S0 ch4 (UART5), DMA2 S1 ch5 (USART6); no UART interrupt, so the firmware can use the UART4 vector for its I/O executor | `rc.rs` (CRSF, 420 kbaud) and `vtx.rs` (SmartAudio 4800 / Tramp 9600), both tasks on the I/O executor |
 | `dshot.rs` | DShot by CPU-timed GPIO ("bitbang"): `Dshot::new` drives the motor pins low (no signal), up to 8 motors on up to 4 ports; `send` puts one 16-bit frame per motor on all pins in parallel, bit edges at 3/8 and 3/4 of the bit from the DWT cycle counter, with interrupts masked (~27 us at DShot600). Only puts frames on the wire: what is sent is decided by the caller | GPIO BSRR, DWT | `motors.rs` from the TIM6 handler, once per step |
+| `onewire.rs` | One-wire half-duplex software UART on one motor pin for the ESC bootloader link (ADR-0018): 19200 baud, TIM7 ticks at 96 kHz, only during an identification session; see [ESC link](esc-link.md) | TIM7, one motor pin | TIM7 interrupt (priority 0x00); `escid.rs` starts and stops it |
 | `watchdog.rs` | `take_reset_cause` reads and clears RCC_CSR (watchdog beats pin, power-on beats brown-out); `Iwdg::start` starts the independent watchdog, prescaler /32, 50 ms nominal (34-94 ms over the LSI tolerance), irreversible until reset; `feed` implements the HAL `Watchdog` trait | IWDG, RCC_CSR | `main` at boot (`take_reset_cause` first, `Iwdg::start` just before the control timer); TIM6 handler feeds it after every completed step |
 | `param_flash.rs` | Parameter storage in sector 10: `stored` is the memory-mapped region (`MAX_LEN` 2048 B); `request_save` copies the encoded table into reset-surviving RAM (`.uninit.params`, magic "PSV!") and resets; `commit_pending`, at the next boot, erases the sector and programs the blob word by word before the watchdog and the loop start (the single flash bank stalls code fetch for 1-2 s during an erase). The blob format is `oxi-params`' | flash controller (FLASH_CR/SR/KEYR) | `params::boot` in `main` (`commit_pending`, `stored`); `params::save` from the MAVLink link on `MAV_CMD_PREFLIGHT_STORAGE` (`request_save`) |
 
@@ -129,4 +131,6 @@ decision.
 `Sim::hang_core` stops the core, and the restarted core is disarmed with
 motors off and refuses to arm. The bench test on hardware is
 `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` with `param1 = 99`, which spins the
-loop on purpose.
+loop on purpose. The other bench value, `param1 = 98`, does not touch the
+loop: it takes the board off the USB bus for two seconds to test the link
+recovery. Both are DENIED while armed and during an ESC link session.

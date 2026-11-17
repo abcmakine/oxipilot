@@ -8,9 +8,10 @@ policy. Rationale for the decision: [ADR-0004](adr/0004-lisans-katmanlari.md).
 | Scope | License | Rationale |
 |---|---|---|
 | `crates/core-*`, `bus`, `params`, `log`, `drivers`, `platform-*`, `firmware` | GPL-3.0-or-later + commercial | The main value; the subject of the commercial license |
-| `sim/runner`, `tools/replay` | GPL-3.0-or-later | They link the core; a binary linked to the core carries the GPL obligation |
+| `sim/runner`, `tools/replay`, `tools/paramgen`, `tools/msp-bench` | GPL-3.0-or-later | They link the core; a binary linked to the core carries the GPL obligation |
 | `crates/hal`, `crates/board` | Apache-2.0 | Interface layer; plugin authors should not fear copyleft |
-| `sim/physics`, `sim/sensors`, `sim/vehicles`, other `tools/*` | Apache-2.0 | Academic use and ease of testing |
+| `crates/mavlink`, `crates/esc` | Apache-2.0 | Protocols (MAVLink 2, the ESC bootloader link): ground stations and tools can use them without copyleft |
+| `sim/physics`, `sim/sensors`, `sim/vehicles`, `sim/simlink`, other `tools/*` | Apache-2.0 | Academic use and ease of testing |
 | `boards/*`, `mcu/*` | Apache-2.0 | Make it frictionless for manufacturers to add boards |
 
 **Rule:** an Apache-2.0 crate cannot depend on a GPL crate. If a tool needs to

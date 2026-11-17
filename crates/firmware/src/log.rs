@@ -53,6 +53,8 @@ pub struct RawStep {
     params: [Option<ParamUpdate>; MAX_PARAMS],
     /// The step's first command (they come one at a time from the ground).
     command: Option<core_types::StampedCommand>,
+    /// `Inputs::motor_outputs_held` (ESC link session, ADR-0018).
+    held: bool,
 }
 
 /// Raw steps from the control interrupt to the encoder task: one
@@ -242,6 +244,8 @@ pub struct Feed {
     deferred: Option<Outputs>,
     /// Normal mode: step of the last logged RC frame.
     rc_at: u32,
+    /// Normal mode: the last logged `motor_outputs_held` (logged on change).
+    held: bool,
 }
 
 impl Feed {
@@ -269,6 +273,7 @@ impl Feed {
             k: 0,
             deferred: None,
             rc_at: 0,
+            held: false,
         }
     }
 
@@ -331,14 +336,17 @@ impl Feed {
             *slot = Some(*p);
         }
         let command = inputs.commands.first().copied();
+        let held = inputs.motor_outputs_held;
         if imu.is_none()
             && rc.is_none()
             && baro.is_none()
             && params[0].is_none()
             && command.is_none()
+            && held == self.held
         {
             return;
         }
+        self.held = held;
         if !STEPS.push(RawStep {
             t,
             imu,
@@ -346,6 +354,7 @@ impl Feed {
             rc,
             params,
             command,
+            held,
         }) {
             let _ = STEPS_DROPPED.fetch_add(1, Ordering::Relaxed);
         }
@@ -417,6 +426,7 @@ pub async fn encoder() -> ! {
                 rc: s.rc,
                 params: &ps[..k],
                 commands: s.command.as_slice(),
+                motor_outputs_held: s.held,
                 ..Inputs::empty()
             };
             if block.push(s.t, &inputs).is_err() {

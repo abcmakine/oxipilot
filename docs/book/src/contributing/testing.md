@@ -165,9 +165,16 @@ Then, on the desk, **props off**:
    direction; arming from the transmitter, the outputs in
    `SERVO_OUTPUT_RAW` follow the sticks within the bench cap.
 6. **Storage.** Change a parameter, Save, check it after the reset.
-7. **Watchdog.** `PREFLIGHT_REBOOT_SHUTDOWN` param1 99 stalls the loop on
+7. **USB replug.** `PREFLIGHT_REBOOT_SHUTDOWN` param1 98 takes the board
+   off the USB bus for two seconds. After it the port must open again and
+   telemetry must flow; `ua` in status slot 7 has grown.
+8. **Watchdog.** `PREFLIGHT_REBOOT_SHUTDOWN` param1 99 stalls the loop on
    purpose: the board must reset and then refuse to arm until a normal
    restart.
+9. **ESC identification** (battery in, props off). Command 31011 param1 0
+   gives one line per ESC and `ESC identify done: 4/4 answered`; the
+   motors still spin on the next arm; arming during the session is
+   refused. Full procedure: [ESC link](../subsystems/esc-link.md).
 
 One-off experiments on the board (a register flipped to test a
 hypothesis) are flashed, measured and reverted; only the conclusion is

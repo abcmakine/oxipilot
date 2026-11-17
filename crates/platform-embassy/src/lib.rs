@@ -16,6 +16,7 @@ pub mod dfu;
 pub mod dshot;
 pub mod gpio;
 pub mod i2c;
+pub mod onewire;
 pub mod param_flash;
 pub mod spi;
 pub mod uart;

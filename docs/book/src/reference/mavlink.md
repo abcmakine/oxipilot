@@ -61,19 +61,21 @@ DENIED.
 | `NAV_LAND` (21) | `Command::Land`, the same Land as `DO_SET_MODE` 7 (board and SITL); the position parameters are ignored, it lands where it is |
 | `NAV_RETURN_TO_LAUNCH` (20), `MISSION_START` (300) | SITL only (UNSUPPORTED on the board); `NAV_TAKEOFF` (22) exists only as a mission item |
 | `USER_1` (31010) | param1 1..5: **bench** beep on every ESC (DShot beep command); refused while armed (board) |
+| `USER_2` (31011) | param1 exactly 0: **identify the ESCs** over their motor wires, read-only (board, ADR-0018). ACCEPTED when the session starts; DENIED with a WARNING STATUSTEXT `ESC identify refused: <armed / too soon after boot / motor test or beep running / parameter save pending / already running / no motor outputs>`; any other param1 is DENIED. The session lasts about 3 s (at most 6 s); it sends `ESC identify: started, arming blocked`, then one STATUSTEXT per output as it is identified (`ESC1 Bluejay 0.19 L206 EFM8BB51 B_X_30`, `ESC1 BLHeli_S 16.7 L33 EFM8BB21 A_H_30`, `ESC1 AM32 2.18 L3 F051 <name>`, `ESC1 ARM, firmware unknown sig 1F06`; WARNING `ESC1 no answer`, `ESC1 bad answer`), then `ESC identify done: 4/4 answered, 3120 ms` (WARNING `ended early` when the USB link went quiet or the time limit hit). From the start until 5 s after it, arming is refused (`arm refused: ESC link in use, wait 5 s`), and the board answers DENIED to motor test, beep, Save, the bootloader reboot, the watchdog test, the USB replug test and a second identify |
 | `PREFLIGHT_CALIBRATION` (241) | param5 exactly 1: six-side accelerometer calibration (`Command::CalibrateAccel`), see Estimator; progress and end follow as STATUSTEXT ("accel cal 3/6: nose up done [x-x--x]", flags in the order level, upside down, nose up, nose down, left, right; "accel calibration done: Save to keep it" / "accel calibration failed: nothing changed"). param1 exactly 1: gyro calibration (`Command::CalibrateGyro`), see Estimator; ACCEPTED means started, the result follows as STATUSTEXT "gyro calibration done" or "gyro calibration failed: vehicle moved"; refused while armed ("refused: disarm first"); any other param1 is UNSUPPORTED on the board |
 | `PREFLIGHT_STORAGE` (245) | param1 1: save parameters across a reset; refused while armed, FAILED when the table does not fit the store (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 3: reboot into the USB bootloader (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 99: **bench test** - stall the control loop so the watchdog resets the board (not a MAVLink value; the vehicle cannot arm) |
+| `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 98: **bench test** - leave the USB bus for two seconds and come back, as a pulled and re-plugged cable does while a battery powers the board (not a MAVLink value; DENIED while armed or during an ESC link session) |
 
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
-15 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
+16 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
 and reset cause; 1 loop timing (last, max, overruns, IMU errors); 2
 barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
-baro, and notices lost from the queue; 7 motor outputs, DShot frames sent and the edge spread (largest spread of edge lateness in a frame, CPU cycles); 8 RC link counters (bytes,
+baro, and notices lost from the queue; 7 motor outputs, DShot frames sent and the edge spread (largest spread of edge lateness in a frame, CPU cycles) and `ua`, the USB packets cancelled because the host did not take them; 8 RC link counters (bytes,
 good and bad frames, pings, answers); 9 the receiver's name, version and
 first four channels; 10 VTX state; 11 flight log; 12 serial port
 assignment; 13 VTX power levels; 14 the slowest step taken apart
@@ -81,13 +83,21 @@ assignment; 13 VTX power levels; 14 the slowest step taken apart
 then the us in the IMU read, `Autopilot::step`, the log feed and the motor
 frames; the letters say what that step carried: `b` barometer sample, `r`
 RC frame, `c` command, `p` parameter change, `a` armed, `e` events raised,
-`t` parameter table published). A notice takes the slot of that second.
+`t` parameter table published); 15 ESC identification: `esc id: not run
+(cmd 31011) tick 0cy` before the first session, then in turn the summary
+`esc id 3120ms ans 4/4 step 512us tick 88cy fe 0` (last session's
+duration, ESCs answered of those asked, worst control step while the
+session held the pins, worst one-wire tick in CPU cycles, framing
+errors) and each output's result line. A notice takes the slot of that
+second.
 With the bench profile on, the bench warning (WARNING severity) goes out
 every other second and the rotation advances every two seconds, so every
-slot is still sent (a 30 s cycle).
+slot is still sent (a 32 s cycle).
 
 Notices (arm refusals, refused commands, mode changes, calibration
 progress) are queued in the control interrupt, 8 deep, and sent one per
-telemetry tick in the order they happened.
+telemetry tick in the order they happened. ESC identification notices
+have their own queue (12 deep, filled by the session task) and go out
+when the core's queue is empty.
 
 How a command travels through these messages: [Life of a ground-station command](../architecture/ground-command.md).

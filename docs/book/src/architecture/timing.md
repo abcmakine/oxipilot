@@ -10,9 +10,10 @@ or a sensor bus retry can therefore never delay a control step.
 
 | Context | Priority | Work |
 |---|---|---|
-| TIM6 interrupt, 1 kHz | highest (`0x10`) | read the IMU (SPI), take the newest baro sample, RC frame, parameter changes and commands, `Autopilot::step`, feed the flight log, keep the notices, send the DShot frames, publish outputs, feed the watchdog ([Life of a control step](control-step.md)) |
+| TIM7 interrupt, 96 kHz, **only during an ESC identification session** | `0x00` (above the control loop) | one-wire software UART tick on one motor pin, a few dozen instructions ([ESC link](../subsystems/esc-link.md)); TIM5 (Embassy's time driver) shares priority 0 |
+| TIM6 interrupt, 1 kHz | highest of the steady state (`0x10`) | read the IMU (SPI), take the newest baro sample, RC frame, parameter changes and commands, `Autopilot::step`, feed the flight log, keep the notices, send the DShot frames, publish outputs, feed the watchdog ([Life of a control step](control-step.md)) |
 | USB (OTG_FS) interrupt | `0x60` | USB stack |
-| I/O executor (interrupt `UART4` as software interrupt) | `0x70` | USB device, MAVLink link, RC, barometer, VTX tasks |
+| I/O executor (interrupt `UART4` as software interrupt) | `0x70` | USB device (its bus-reset hook cancels stale USB packets), MAVLink link (every packet write gives up after 100 ms), RC, barometer, VTX tasks, ESC identification session |
 | Thread mode | lowest | flight log writer: waits for the flash (a 64 KB erase ~150 ms) hold up nothing else (ADR-0013) |
 
 The control state is owned by the interrupt (`IsrCell`): `main` writes it
@@ -35,6 +36,7 @@ host timings (see [Testing and measuring](../contributing/testing.md)).
 | Control step, IMU + 32 Hz baro (F15i) | ~200 us | ~700 us |
 | + DShot600 to 4 ESCs (F15c) | ~250 us | ~750 us |
 | + flight log feed (ADR-0013) | ~265 us | ~823 us |
+| Later build: flash accelerator on, one fusion per step, 7/20 DShot duty; armed, motors spinning, battery | ~205 us | 603 us |
 
 The estimator's covariance prediction runs every fourth IMU sample and
 never in the same step as a fusion ([ADR-0012](../subsystems/estimator.md#rate-split)).

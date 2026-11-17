@@ -1466,6 +1466,55 @@ fn a_platform_fault_blocks_every_arm() {
     assert_eq!(a.mode(), FlightMode::Stabilize);
 }
 
+/// An RC step with the platform holding the motor outputs (or not).
+fn held_step(a: &mut Autopilot, k: u64, r: RcInput, held: bool, c: &[StampedCommand]) -> Outputs {
+    let ts = t(k * 1000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            rc: Some(r),
+            commands: c,
+            motor_outputs_held: held,
+            ..Inputs::empty()
+        },
+    )
+}
+
+#[test]
+fn held_motor_outputs_refuse_every_arm_and_release_lets_it_through() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let _ = held_step(&mut a, 500, rc8(1000, 1000, 1000), true, &[]);
+    // The arm switch's rising edge while an ESC link session runs.
+    let o = held_step(&mut a, 501, rc8(1000, 2000, 1000), true, &[]);
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::OutputsHeld
+        }));
+    // The ground station is refused the same way.
+    let o = held_step(
+        &mut a,
+        502,
+        rc8(1000, 1000, 1000),
+        true,
+        &[cmd(CommandSource::GroundStation, Command::Arm)],
+    );
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::OutputsHeld
+        }));
+    // Released: the next rising edge arms.
+    let _ = held_step(&mut a, 503, rc8(1000, 1000, 1000), false, &[]);
+    let _ = held_step(&mut a, 504, rc8(1000, 2000, 1000), false, &[]);
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+}
+
 /// `n` disarmed steps from step `k0` with this gyro reading: whether a
 /// calibration ended, and how.
 fn gyro_steps(

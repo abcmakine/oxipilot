@@ -19,7 +19,8 @@ Both repositories are covered: Oxipilot (this one) and OxiDeck
   on-board log, parameters in flash, watchdog, board image).
 - Bench-verified: motor order and response in Stabilize and Manual, arming
   from the RC switch, mode switch, six-side accelerometer calibration, gyro
-  calibration, parameter save.
+  calibration, parameter save, ESC identification (four Bluejay ESCs), USB
+  link recovery after a cable pull.
 - Never done: a flight. No GNSS, no compass, no battery measurement on the
   board yet.
 - The plan's Phase 1 gate is: stabilize and position-hold flight on the
@@ -75,7 +76,7 @@ Goal: the things that are missing for a safe first hover.
 | B7 | Pre-flight checklist in OxiDeck | One card that goes green only when calibration, RC, switches, battery, estimator and outputs are ready | code |
 | B8 | Arming checks review | Every refusal reason has a test, a STATUSTEXT and a line on the checklist | code |
 | B9 | Worst-case step time with everything on | Measured on the board with baro, log and telemetry running; stays under the period with margin | board |
-| B10 | Motor signal verified on the wire | ESC firmware identified (BLHeli_S / Bluejay is only inferred); the DShot waveform checked with a logic analyser, or read back by timer capture; a timer + DMA output considered | code, board |
+| B10 | Motor signal verified on the wire | ESC firmware is known (E14 on the board, 2026-11-17: Bluejay 0.19 on EFM8BB51); the DShot waveform checked with a logic analyser, or read back by timer capture; a timer + DMA output considered | code, board |
 
 Gate B: B1-B5 and B7-B9 done; B6 if the board is not flat.
 
@@ -139,6 +140,9 @@ Goal: other people can use it. Runs partly in parallel with C and D.
 | E11 | HIL bench | `platform-hil` runs the firmware against the simulator | code, owner |
 | E12 | Firmware build in CI | The F405 image is built and size-checked on every PR | code |
 | E13 | Translate the project plan | `docs/plan/project-plan.md` in English | code |
+| E14 | ESC identification (ADR-0018) | On a ground-station command each ESC is asked over its motor wire (bootloader, read-only) and reported: firmware family, version, layout, MCU, one line per ESC; arming blocked during it and 5 s after; checked with a battery (bench procedure in the ESC link page) | code, board |
+| E15 | Stock ESC tools over USB (ADR-0018) | esc-configurator and the AM32 configurator read and write ESC settings through our USB port (MSP 4-way passthrough); interlocks reviewed for writes | code, board |
+| E16 | OxiDeck ESC card | OxiDeck shows E14's results per output (read-only); settings stay in the stock tools | code |
 
 ## Phase F - More than a quadcopter (plan Phase 2)
 

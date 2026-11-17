@@ -86,6 +86,7 @@ owner's bench; what can be done in SITL comes first.
 | ADR-0017 | PX4-style switches, VTX for any transmitter, all UARTs, status LED | **done** (host-tested; flashed on GEPRC F405, 2026-11-16) | `RC_RTL_CH`, `RC_KILL_CH`; SmartAudio 1/2/2.1 and Tramp (`VTX_PROTO`, `VTX_LEVEL`, `VTX_FREQ`, `VTX_PIT`); UART4/5 driven; `[board] led`, board image v3. Tramp, SmartAudio 1/2, frequency, pit, Return and Kill switches host-tested only |
 | IMU frame | IMU axes to FRD, level check for arming, Manual mode | **done, on GEPRC F405** (2026-11-16) | Chip z-up frame turned into FRD (`platform_embassy::board::rotate`); `NotLevel` arm refusal; bench limit scales into idle..30 %; `SERVO_OUTPUT_RAW`; Manual (rate) mode with `ACRO_RATE`, `ACRO_YAW_RATE`, `ACRO_EXPO`, `ACRO_EXPO_Y`. Every earlier board test ran on an upside-down estimate |
 | Audit 2 | Cross-cutting audit of core, firmware and docs | **done** (host and SITL only; not flashed, 2026-11-16) | Platform faults block arming (`PlatformFault`, log schema 12), ground-station disarm refused in the air unless forced (`NotLanded`, param2 21196), manual-throttle landing rule, Betaflight `cw*` rotation names, exact MAVLink values, log off on a shared IMU bus, SmartAudio 2.1 power list. Nothing of it verified on the board yet |
+| E14 (ADR-0018) | ESC link: one-wire bootloader link and ESC identification, read-only | **done, verified on the board** (2026-11-17, four Bluejay 0.19 ESCs; see E14 notes) | `oxi-esc` (Apache-2.0: CRC-16/ARC, requests without erase/write, sans-I/O client, identification, simulated bootloader, 22 tests); `platform_embassy::onewire` (TIM7 software UART at 96 kHz, priority 0); firmware `escid.rs` (`COMMAND_LONG` 31011, interlocks, pin handover in the control interrupt, one STATUSTEXT per ESC, status slot 15); `Inputs::motor_outputs_held` and `OutputsHeld` (wire code 22), log schema 13. Not verified: BLHeli_S and AM32 on real ESCs, a cable pulled by hand during a session |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -131,6 +132,7 @@ owner's bench; what can be done in SITL comes first.
 | DShot edges (2026-11-17) | 154248 B + 16156 B | 30208 B bss | DShot edge table (960 B), cache warm-up pass, edge-spread self-check (3/8 duty: ESCs rejected it) |
 | Known-good DShot (2026-11-17) | 153456 B + 16080 B | 29248 B bss | old DShot loop back, flash accelerator off (superseded the same day) |
 | DShot duty (2026-11-17) | 154248 B + 16156 B | 30208 B bss | edge table with Betaflight's 7/20 / 14/20 duty, flash accelerator on |
+| E14 ESC identification (2026-11-17) | 162224 B + 16924 B | 31968 B bss | flash total 199180 B, RAM 53668 B; `oxi-esc` client and decoding, one-wire TIM7 link, session task (pool 456 B), notice store (1 KB) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1003,6 +1005,96 @@ Configuration"); the code was not read.
   overrun count reaches the ground station.
 - **Reboot to DFU** over MAVLink (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`,
   param1 3) works: later flashes need no BOOT button.
+
+## E14 notes — ESC identification (ADR-0018)
+
+- **Plan check:** ADR-0011 holds (MAVLink 2 stays the OxiDeck contract;
+  MSP comes only with E15, for third-party tools); ADR-0002 holds (the
+  link is an interrupt, not async; the session task only feeds bytes);
+  ADR-0003 holds (`oxi-esc` has no HAL; the core gets one boolean input).
+  Naming: the brief's "E1" is roadmap **E14** (E1..E13 were taken); its
+  "E2" is E15, the OxiDeck card E16.
+- **Arming block, how it reaches the core:** `Config::platform_fault` is
+  fixed at boot, so it cannot carry a state that comes and goes. A new
+  input `Inputs::motor_outputs_held` (set by the control interrupt every
+  step from `escid::held`) and a reject reason `OutputsHeld` (checked after
+  `PlatformFault`, before `MotorOutputs`) refuse the RC switch and the
+  ground station alike, and the log carries it (schema 13: end of the
+  `STEP` record; `BLOCK` mask bit 11 without payload; normal `LOG_MODE`
+  logs it on change), so a replay refuses the same arms. A firmware-only
+  refusal would have missed the RC switch, which reaches the core directly.
+- **Handover race:** the session sets `REQUEST`; the step that sees it
+  already has `motor_outputs_held` set; the grant comes after a step that
+  ended disarmed (`escid::after_step`), so an arm in the step before the
+  request is caught (the request is denied) and none can happen after.
+- **Timer:** TIM7 (basic, no pins). TIM1/3/8 are the motor timers in the
+  MCU table (a later DMA DShot), TIM5 is Embassy's time driver, TIM6 the
+  loop. Five ticks a bit because 84 MHz / 96 kHz is exact (875) and the
+  samples land at 40-60 % of a bit.
+- **Desk run (USB only, ESCs unpowered), 2026-11-17:** four `no answer`,
+  session 3141 ms, worst step during the session 416 us, 0 overruns, the
+  TIM7 tick at most 168 cycles (1 us), DShot frames counting again after.
+- **Bench run (battery in, propellers off), 2026-11-17, owner:** all four
+  ESCs answer, twice the same: `Bluejay 0.19 L206 EFM8BB51 B_X_30`, session
+  2895 ms, 0 overruns. After the session, without cycling the battery, the
+  vehicle arms and the motors spin (RUN returns Bluejay to its firmware).
+  An arm request during the session is refused (`arm refused: ESC link in
+  use, wait 5 s`). After a battery power cycle the result is the same.
+  Armed after a session: worst step 577 us, 0 overruns.
+- **Link lost during a session:** the host port was closed 150 ms after
+  the command; the session ended by itself after 868 ms (`ended early`, no
+  ESC asked), telemetry came back when the port reopened, and the motors
+  spun on the next arm. Pulling the cable by hand inside the 3 s session
+  was tried twice and missed the window both times, so the physical pull
+  **during** a session is still not seen.
+- **Found on the way: USB silent after a cable pull.** With a battery
+  keeping the board alive, pulling the USB cable and plugging it back left
+  the link silent until a reboot (port opens, 0 bytes, commands are not
+  heard either, so the board cannot even be sent to the bootloader).
+  - **Root cause** (read in the driver, embassy-usb-synopsys-otg 0.3.3,
+    confirmed by a second read): a packet handed to the USB core stays
+    enabled (`DIEPCTL.EPENA`) until the host takes it, and the driver's
+    write waits for that bit before the next packet. Software cannot clear
+    it; only a finished transfer or an endpoint disable does. The board
+    does not sense VBUS, so a pull is only a suspend; at the bus reset
+    after the re-plug the driver rewrites the endpoint registers and
+    flushes the FIFOs but never disables the endpoint, and the stack does
+    not disable endpoints on a reset either. The bit stays set with an
+    empty FIFO and every later write waits for ever. Closing the host's
+    port does not trigger it: the host takes the waiting packet when the
+    port opens again. Upstream fixed this on its main branch (abort on bus
+    reset, wake the writers); no released version has it.
+  - **First attempt, not enough:** a 100 ms timeout on the packet write
+    alone. The link task no longer hung, but the stuck bit was still
+    there, so nothing was sent after the re-plug (bench, battery in, real
+    cable pull: 0 bytes).
+  - **Fix:** `abort_usb_in_transfers` cancels the stale transfer the way
+    the core asks for it (NAK, wait for it to hold, disable, wait for the
+    core to let go, flush that FIFO; each wait at most 2 ms). It runs at
+    every bus reset (`UsbResetHook`, an embassy-usb handler) and, as a
+    backstop, when a packet write times out after 100 ms
+    (`USB_WRITE_TIMEOUT`). Status slot 7 counts the aborts (`ua N`).
+  - **How others do it:** Betaflight bounds every USB write (2 ms / 50 ms)
+    and drops the data; ArduPilot writes without blocking; PX4 watches a
+    VBUS pin and tears the port down. ST's device library does not wait
+    for the bit before a new transfer, so it never hangs there.
+  - **Bench tool:** `PREFLIGHT_REBOOT_SHUTDOWN` param1 98 takes the board
+    off the bus for two seconds (soft disconnect) and brings it back, with
+    a packet waiting: the cable pull without a hand or a battery.
+  - **Verified on the board, 2026-11-17:**
+    - Soft replug on the desk (no battery), fix in: telemetry back after
+      the two seconds (39 kB in 22 s), 0 overruns.
+    - The same build with only the abort switched off: 0 bytes after the
+      soft replug, the board had to be unplugged. So the stuck transfer
+      is the cause, and the soft replug reproduces the fault.
+    - Port open for 70 s: the abort counter does not move (805 to 805);
+      it only counts while the host is not reading (about 10 a second).
+    - Real cable pull with a battery in (owner): telemetry back after the
+      re-plug without a reboot (uptime 112 s, RC frames arriving).
+  - **Not verified:** a cable pulled by hand during an ESC link session.
+- **Not verified:** BLHeli_S and AM32 on real ESCs (simulated bootloader
+  only); AM32 128K parts (address shift) and Atmel settings are not read.
+  Bench procedure: [ESC link](book/src/subsystems/esc-link.md).
 
 ## Road to first flight (agreed 2026-11-12)
 

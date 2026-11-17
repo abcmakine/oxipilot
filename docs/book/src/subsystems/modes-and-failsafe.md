@@ -59,7 +59,11 @@ ground station), the
 last start was a watchdog or brown-out reset (`UnexpectedReset`), the
 platform found a fault at boot (`PlatformFault`: firmware CRC mismatch,
 board setup incomplete, or the parameter store did not give the last
-saved table; see [Firmware boot](firmware-boot.md)), the
+saved table; see [Firmware boot](firmware-boot.md)), the platform holds
+the motor outputs (`OutputsHeld`, "ESC link in use, wait 5 s": an ESC
+identification session runs or ended less than 5 s ago,
+`Inputs::motor_outputs_held`; the arm switch and the ground station
+alike, see [ESC link](esc-link.md)), the
 estimator is not ready, compliance denies it (outside the fence, Remote
 ID required but not confirmed), RC is missing, the throttle is not low, or
 a motor position has no output (`MotorOutputs`, see Drivers), two RC
@@ -75,7 +79,7 @@ contract): the firmware hands the command to the core through
 
 The checks run in a fixed order and the first failure is the reason
 reported (`arm_reject_reason`): already armed (`AlreadyInState`), kill
-switch, unexpected reset, platform fault, motor outputs, estimator, tilt,
+switch, unexpected reset, platform fault, outputs held, motor outputs, estimator, tilt,
 compliance, RC, RC channels, throttle. An accepted arm always enters
 **Stabilize**; the mode switch then selects its position once. The whole
 path from the ground station is in

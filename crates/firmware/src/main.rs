@@ -17,6 +17,7 @@
 #![no_main]
 
 mod bench;
+mod escid;
 mod led;
 mod log;
 mod motors;
@@ -515,12 +516,19 @@ fn TIM6_DAC() {
                 r
             })
         };
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "wraps after 49 days, test ends first"
+        )]
+        let now_ms = (now_us / 1000) as u32;
         let inputs = Inputs {
             imu,
             baro: baro.as_slice(),
             rc: rc_in,
             params: &ups[..k],
             commands: &cmds[..nc],
+            // ADR-0018: an ESC link session has (or just had) the pins.
+            motor_outputs_held: escid::held(now_ms),
             ..Inputs::empty()
         };
         let before = cycles();
@@ -538,15 +546,13 @@ fn TIM6_DAC() {
             | u32::from(!o.events.is_empty()) << 5;
         notices::scan(&o);
         let before = cycles();
-        if let Some(m) = c.motors.as_mut() {
+        // While an ESC link session owns the motor pins no DShot frame is
+        // sent at all (its masked section would cut a UART bit).
+        let esc_owned = escid::after_step(o.is_armed());
+        if let (false, Some(m)) = (esc_owned, c.motors.as_mut()) {
             let thr =
                 usize::try_from(c.ap.params().i32(core_autopilot::params::RC_MAP_FIRST + 2) - 1)
                     .unwrap_or(2);
-            #[allow(
-                clippy::cast_possible_truncation,
-                reason = "wraps after 49 days, test ends first"
-            )]
-            let now_ms = (now_us / 1000) as u32;
             m.update(&o, now_ms, rc::channel_up(thr), c.ap.params());
         }
         at[3] = cycles().wrapping_sub(before);
@@ -560,6 +566,7 @@ fn TIM6_DAC() {
         c.wdg.feed();
     }
     let us = cycles().wrapping_sub(start) / 168;
+    escid::note_step(us);
     LOOP_LAST_US.store(us, Ordering::Relaxed);
     if us > LOOP_MAX_US.fetch_max(us, Ordering::Relaxed) {
         #[allow(clippy::cast_possible_truncation, reason = "seconds since boot")]
@@ -589,6 +596,13 @@ fn TIM6_DAC() {
         let _ = OVERRUNS.fetch_add(1, Ordering::Relaxed);
         SKIP_NEXT.store(true, Ordering::Relaxed);
     }
+}
+
+/// ESC link tick (ADR-0018): 96 kHz at the top priority, only while an
+/// ESC identification session runs (`platform_embassy::onewire`).
+#[interrupt]
+fn TIM7() {
+    platform_embassy::onewire::on_tick();
 }
 
 #[embassy_executor::main]
@@ -765,9 +779,12 @@ async fn io_main(
         CONTROL_BUF.init([0; 64]),
     );
     let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), 64);
+    static RESET_HOOK: StaticCell<UsbResetHook> = StaticCell::new();
+    builder.handler(RESET_HOOK.init(UsbResetHook));
     let usb = builder.build();
     spawner.spawn(usb_task(usb).unwrap());
     spawner.spawn(log::encoder().unwrap());
+    spawner.spawn(escid::task().unwrap());
     if let Some(l) = led {
         spawner.spawn(led::task(l).unwrap());
     }
@@ -854,6 +871,17 @@ async fn mavlink_link(
                 // rotation; only the rotation's text slot gives way, never
                 // the heartbeat.
                 add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+            } else if let Some((text, warn)) = escid::take_notice() {
+                // ESC identification results, one per ESC (ADR-0018).
+                let st = StatusText {
+                    severity: if warn {
+                        severity::WARNING
+                    } else {
+                        severity::INFO
+                    },
+                    text: Text50(text),
+                };
+                add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
             } else if tick.is_multiple_of(25) {
                 // Rotate the boot status, the loop timing and the baro.
                 // While the bench profile is on, every other message says
@@ -862,11 +890,15 @@ async fn mavlink_link(
                 let second = tick / 25;
                 let bench = BENCH.load(Ordering::Relaxed);
                 let bench_warning = bench && second % 2 == 1;
-                let slot = (if bench { second / 2 } else { second }) % 15;
+                let slot = (if bench { second / 2 } else { second }) % 16;
                 let st = match slot {
                     _ if bench_warning => StatusText {
                         severity: severity::WARNING,
                         text: Text50::from_text("BENCH PROFILE: no Remote ID, motors 30%, 60 s"),
+                    },
+                    15 => StatusText {
+                        severity: severity::INFO,
+                        text: Text50(escid::rotation_text()),
                     },
                     13 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
@@ -916,10 +948,11 @@ async fn mavlink_link(
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         let _ = write!(
                             t,
-                            "motors {} dshot frames {} edge spread {}",
+                            "motors {} dshot frames {} edge spread {} ua {}",
                             MOTOR_COUNT.load(Ordering::Relaxed),
                             motors::FRAMES.load(Ordering::Relaxed),
-                            motors::EDGE_SPREAD_MAX.load(Ordering::Relaxed)
+                            motors::EDGE_SPREAD_MAX.load(Ordering::Relaxed),
+                            USB_ABORTS.load(Ordering::Relaxed)
                         );
                         StatusText {
                             severity: severity::INFO,
@@ -980,6 +1013,11 @@ async fn mavlink_link(
                 motors::stop_test();
                 break;
             }
+            // The ESC link session ends when this stops advancing.
+            escid::LINK_SEEN_MS.store(
+                u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX),
+                Ordering::Relaxed,
+            );
             // Incoming: poll briefly so the 25 Hz pace holds.
             if let Ok(Ok(n)) = embassy_time::with_timeout(
                 embassy_time::Duration::from_millis(40),
@@ -1177,9 +1215,27 @@ async fn handle_command(
     let hang = reboot && c.param1 == HANG_TEST_PARAM1;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     let dfu = reboot && c.param1 == 3.0;
-    let r = if (dfu || hang) && armed {
-        // Both stop the control loop: never in flight.
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    let replug = reboot && c.param1 == REPLUG_TEST_PARAM1;
+    let esc_busy = escid::busy();
+    let r = if esc_busy
+        && (dfu
+            || hang
+            || replug
+            || save
+            || c.command == CMD_MOTOR_TEST
+            || c.command == CMD_ESC_BEEP
+            || c.command == escid::CMD_ESC_IDENTIFY)
+    {
+        // ADR-0018: an ESC link session holds the motor pins; nothing that
+        // drives them, stalls the CPU or resets the board meanwhile.
         result::DENIED
+    } else if (dfu || hang || replug) && armed {
+        // They stop the control loop or drop the ground link: never in
+        // flight.
+        result::DENIED
+    } else if replug {
+        result::ACCEPTED
     } else if dfu {
         WANT_DFU.store(true, Ordering::Relaxed);
         result::ACCEPTED
@@ -1234,7 +1290,17 @@ async fn handle_command(
             motors::BEEP_LEFT.store(motors::BEEP_FRAMES, Ordering::Relaxed);
             result::ACCEPTED
         }
+    } else if c.command == escid::CMD_ESC_IDENTIFY {
+        #[allow(clippy::float_cmp, reason = "exact protocol value")]
+        let all = c.param1 == 0.0;
+        let now = u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX);
+        if all && escid::try_start(armed, now, MOTOR_COUNT.load(Ordering::Relaxed)).is_ok() {
+            result::ACCEPTED
+        } else {
+            result::DENIED
+        }
     } else if save {
+        escid::SAVE_PENDING.store(true, Ordering::Relaxed);
         result::ACCEPTED
     } else {
         result::UNSUPPORTED
@@ -1246,10 +1312,25 @@ async fn handle_command(
         embassy_time::Timer::after_millis(50).await;
         // Armed since the command arrived (RC switch): no reset in flight.
         if is_armed() {
+            escid::SAVE_PENDING.store(false, Ordering::Relaxed);
             send_ack(c.command, result::DENIED, class, seq).await;
         } else {
             params::save();
+            // Returned: nothing was saved, no reset is coming.
+            escid::SAVE_PENDING.store(false, Ordering::Relaxed);
         }
+    }
+    if replug && r == result::ACCEPTED {
+        // The cable pull, without a hand on the cable: the pull-up goes
+        // away, the host sees the device leave, and two seconds later it
+        // comes back and is enumerated again. The ACK below is written
+        // while the host is gone, so a packet is waiting in the USB core
+        // exactly as after a real pull with a battery in.
+        embassy_time::Timer::after_millis(20).await;
+        pac::USB_OTG_FS.dctl().modify(|w| w.set_sdis(true));
+        send_ack(c.command, result::ACCEPTED, class, seq).await;
+        embassy_time::Timer::after_millis(2000).await;
+        pac::USB_OTG_FS.dctl().modify(|w| w.set_sdis(false));
     }
     if hang && !armed {
         // After the ACK is out, so the ground station sees it accepted.
@@ -1321,6 +1402,11 @@ async fn send_ack(
 /// watchdog test (not a MAVLink value; refused while armed).
 const HANG_TEST_PARAM1: f32 = 99.0;
 
+/// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 value for the bench USB
+/// replug test: the board leaves the bus for two seconds and comes back
+/// (not a MAVLink value; refused while armed).
+const REPLUG_TEST_PARAM1: f32 = 98.0;
+
 const fn core_reset(c: oxi_hal::ResetCause) -> ResetCause {
     match c {
         oxi_hal::ResetCause::PowerOn => ResetCause::PowerOn,
@@ -1343,16 +1429,110 @@ fn reset_name(code: u8) -> &'static str {
     }
 }
 
+/// How long one USB packet may wait for the host. A host that listens takes
+/// a packet within a millisecond or two.
+const USB_WRITE_TIMEOUT: embassy_time::Duration = embassy_time::Duration::from_millis(100);
+
+/// Writes one USB packet, giving up after [`USB_WRITE_TIMEOUT`].
+///
+/// The board does not sense VBUS, so a pulled cable is not reported while a
+/// battery keeps the board alive: an unbounded write then waits for ever,
+/// and after the cable comes back the link stays silent until a reboot
+/// (seen on the bench, 2026-11-17). A write that times out counts as a lost
+/// link: the caller drops the frame and waits for the connection again.
+async fn write_packet(
+    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
+    chunk: &[u8],
+) -> Result<(), EndpointError> {
+    match embassy_time::with_timeout(USB_WRITE_TIMEOUT, class.write_packet(chunk)).await {
+        Ok(r) => r,
+        Err(_) => {
+            // The backstop for a host that is there but not reading, and
+            // for a pull the reset hook has not seen yet.
+            abort_usb_in_transfers();
+            Err(EndpointError::Disabled)
+        }
+    }
+}
+
+/// USB packets given up on since boot (status slot 7 shows it).
+static USB_ABORTS: AtomicU32 = AtomicU32::new(0);
+
+/// Cancels the IN transfers the host never took.
+///
+/// A packet handed to the USB core stays "enabled" (`EPENA`) until the host
+/// takes it. The driver waits for that before the next write, and software
+/// cannot clear the bit: only a finished transfer or an endpoint disable
+/// does. embassy-usb-synopsys-otg 0.3.3 disables an endpoint only when the
+/// stack turns it off, which a bus reset does not do. So after a cable pull
+/// with the board still powered, the packet that was waiting blocks every
+/// later write, also once the host is back (fixed upstream, not released
+/// yet). The way out is the core's own: NAK, wait until it holds, disable,
+/// wait until the core lets go, flush the endpoint's FIFO.
+///
+/// Runs in the I/O executor (never in the control interrupt) and waits at
+/// most [`USB_ABORT_WAIT_US`] twice per endpoint; interrupts are off only
+/// around the register updates.
+fn abort_usb_in_transfers() {
+    let r = pac::USB_OTG_FS;
+    let wait = |done: &dyn Fn() -> bool| {
+        let t0 = embassy_time::Instant::now();
+        while !done() && t0.elapsed().as_micros() < USB_ABORT_WAIT_US {}
+    };
+    let mut any = false;
+    // Endpoint 0 belongs to the stack's control pipe.
+    for i in 1..4usize {
+        if !r.diepctl(i).read().epena() {
+            continue;
+        }
+        any = true;
+        critical_section::with(|_| r.diepctl(i).modify(|w| w.set_snak(true)));
+        wait(&|| r.diepint(i).read().inepne());
+        critical_section::with(|_| {
+            r.diepctl(i).modify(|w| {
+                w.set_snak(true);
+                w.set_epdis(true);
+            });
+        });
+        wait(&|| !r.diepctl(i).read().epena());
+        critical_section::with(|_| {
+            // Write one to clear.
+            r.diepint(i).write(|w| w.set_epdisd(true));
+            r.grstctl().write(|w| {
+                w.set_txfflsh(true);
+                w.set_txfnum(i as _);
+            });
+        });
+        wait(&|| !r.grstctl().read().txfflsh());
+    }
+    if any {
+        USB_ABORTS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Longest wait for the USB core in one step of an abort, microseconds.
+const USB_ABORT_WAIT_US: u64 = 2_000;
+
+/// Cancels stale IN transfers at every bus reset, so the link is back as
+/// soon as the host has configured the device again.
+struct UsbResetHook;
+
+impl embassy_usb::Handler for UsbResetHook {
+    fn reset(&mut self) {
+        abort_usb_in_transfers();
+    }
+}
+
 /// Writes a frame in 64-byte USB packets.
 async fn write(
     class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
     bytes: &[u8],
 ) -> Result<(), EndpointError> {
     for chunk in bytes.chunks(64) {
-        class.write_packet(chunk).await?;
+        write_packet(class, chunk).await?;
     }
     if bytes.len().is_multiple_of(64) {
-        class.write_packet(&[]).await?;
+        write_packet(class, &[]).await?;
     }
     Ok(())
 }
