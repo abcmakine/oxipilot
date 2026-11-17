@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 65;
+pub const COUNT: usize = 66;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -103,6 +103,9 @@ pub const ACC_OFF_FIRST: usize = 58;
 pub const ACC_SCALE_FIRST: usize = 61;
 /// Allocation airmode (ADR-0019): 0 off, 1 roll/pitch, 2 roll/pitch/yaw.
 pub const ALLOC_AIRMODE: usize = 64;
+/// Stabilize/AltHold: 0 yaw is rate only (Betaflight angle mode), 1 the
+/// heading is held while the yaw stick is centred.
+pub const STAB_YAW_HOLD: usize = 65;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -714,6 +717,15 @@ pub static DEFS: [ParamDef; COUNT] = [
         unit: "",
         doc: "How the collective thrust makes room for the torques when the motors saturate (PX4 MC_AIRMODE): 0 thrust is only lowered, roll/pitch gives way at low thrust; 1 thrust moves up or down for roll/pitch, yaw never raises it (default); 2 thrust moves for yaw too",
     },
+    ParamDef {
+        name: "STAB_YAW_HOLD",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 1.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "Stabilize/AltHold heading: 0 yaw is rate only, the yaw stick commands a yaw rate and a centred stick only damps the yaw rate (Betaflight angle mode, default); 1 the heading is held while the yaw stick is centred. PositionHold, Mission, Return and Land always hold the heading",
+    },
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -903,7 +915,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 31] = [
+        let groups: [(usize, &[&str]); 32] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -982,6 +994,7 @@ mod tests {
                 &["ACC_SCALE_X", "ACC_SCALE_Y", "ACC_SCALE_Z"],
             ),
             (ALLOC_AIRMODE, &["ALLOC_AIRMODE"]),
+            (STAB_YAW_HOLD, &["STAB_YAW_HOLD"]),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [

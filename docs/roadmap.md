@@ -144,6 +144,7 @@ Goal: other people can use it. Runs partly in parallel with C and D.
 | E15 | Stock ESC tools over USB (ADR-0018) | esc-configurator and the AM32 configurator read and write ESC settings through our USB port (MSP 4-way passthrough); interlocks reviewed for writes | code, board |
 | E16 | OxiDeck ESC card | OxiDeck shows E14's results per output (read-only); settings stay in the stock tools | code |
 | E17 | Effectiveness-matrix allocation (ADR-0019) | The mixer built from B at boot flies the bench checks of A on the board (motor order, roll/pitch/yaw response) as the old mixer did; `ALLOC_AIRMODE` 0 and 2 checked props-off. Host side written 2026-11-17 (equivalent to the old mixer in the default airmode) | code, board |
+| E18 | Yaw as a rate in Stabilize and AltHold (`STAB_YAW_HOLD`) | Default 0: the yaw stick is a yaw rate and nothing holds the heading (Betaflight angle mode); 1 holds it as before. On the bench no yaw torque is left after a yaw stick input or a hand turn. Host side written 2026-11-17 | code, board |
 
 ## Phase F - More than a quadcopter (plan Phase 2)
 

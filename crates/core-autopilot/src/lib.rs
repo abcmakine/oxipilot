@@ -883,6 +883,12 @@ impl Autopilot {
             | FlightMode::Stabilize
             | FlightMode::AltHold
             | FlightMode::PositionHold => {
+                let yaw_rate_only = self.yaw_rate_only();
+                if yaw_rate_only {
+                    // No heading is held: the target follows the measured
+                    // heading, so a mode that holds one starts from here.
+                    self.yaw_sp = st.att.to_euler().z;
+                }
                 let sp = if self.mode == FlightMode::PositionHold {
                     self.position_attitude_setpoint(&st, dt, true)
                 } else {
@@ -989,6 +995,17 @@ impl Autopilot {
                     let tq = self
                         .att_ctrl
                         .update_rate(st.gyro_rps, w_sp, torque_est, inertia);
+                    (collective, tq, mode)
+                } else if yaw_rate_only {
+                    // Betaflight angle mode: the yaw stick is a yaw rate;
+                    // centred, the yaw rate is only damped.
+                    let tq = self.att_ctrl.update_yaw_rate(
+                        st.att,
+                        st.gyro_rps,
+                        &sp,
+                        torque_est,
+                        inertia,
+                    );
                     (collective, tq, mode)
                 } else {
                     let tq = self
@@ -1192,6 +1209,13 @@ impl Autopilot {
     fn hold_idle(&mut self, gyro: Vec3, torque_est: Vec3, att: core_types::Quat) {
         self.att_ctrl.reset(gyro, torque_est);
         self.yaw_sp = att.to_euler().z;
+    }
+
+    /// Stabilize and AltHold with `STAB_YAW_HOLD` 0: the yaw is a rate only
+    /// and no heading is held. Every other mode holds its heading.
+    fn yaw_rate_only(&self) -> bool {
+        matches!(self.mode, FlightMode::Stabilize | FlightMode::AltHold)
+            && self.params.i32(params::STAB_YAW_HOLD) == 0
     }
 
     /// Attitude target from the RC sticks (shared by Stabilize and AltHold).

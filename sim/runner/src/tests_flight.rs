@@ -84,7 +84,8 @@ fn stabilize_takes_off_and_stays_level() {
         "fell: {}",
         s.truth().altitude_m()
     );
-    // The yaw target is fixed: the heading drift in 10 s is small.
+    // Yaw stick centred: the yaw rate is damped (no heading is held with
+    // the default `STAB_YAW_HOLD` 0), so the heading drift in 10 s is small.
     let mut yaw_drift = (yaw_deg(s.truth()) - yaw0).abs();
     if yaw_drift > 180.0 {
         yaw_drift = 360.0 - yaw_drift;

@@ -17,6 +17,11 @@ setpoint (sticks / hold / mission) -> attitude P -> angular rate INDI -> torque 
   model knowledge and rejects disturbances.
 - **Outer loops** for AltHold and PositionHold set the attitude and the
   collective thrust.
+- **Yaw as a rate only** (`AttitudeController::update_yaw_rate`): roll
+  and pitch rates from the attitude error, the yaw rate target is the
+  stick's feed-forward alone, so no heading error reaches the yaw torque.
+  Stabilize and AltHold use it with `STAB_YAW_HOLD` 0, the default
+  ([Heading in Stabilize and AltHold](modes-and-failsafe.md#heading-in-stabilize-and-althold)).
 - **Allocation** maps torque and thrust to the motors of the frame
   through the inverse of an effectiveness matrix, with saturation
   handling: roll/pitch first, then collective, then yaw; saturation is

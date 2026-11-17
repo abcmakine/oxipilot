@@ -8,7 +8,7 @@ Crates: `oxi-params` (table and storage format), `core-autopilot::params`
 A fixed list of definitions (`ParamDef`: name, default and type, range,
 disarmed-only flag, unit, description) and a value array of the same
 length: no allocation, `Copy`. The core's table is
-`core_autopilot::params::DEFS`, `COUNT` (64) entries; the board adds six
+`core_autopilot::params::DEFS`, `COUNT` (66) entries; the board adds six
 read-only `SERn_ALLOW` after them. Adding one: [Add a parameter](../guides/add-parameter.md). The definitions are the schema, and the
 [reference page](../reference/parameters.md) is generated from them.
 
@@ -36,7 +36,12 @@ the same table and has the same kind of guard
 
 The F405 has one flash bank. Erasing the 128 KB parameter sector stalls
 code fetch for 1-2 s: the control loop would stop and the watchdog reset
-the board in the middle of the erase. So a save is done across a reset:
+the board in the middle of the erase. So a save is done across a reset.
+
+**`PARAM_SET` alone is not kept across a reset**: it changes the value
+in effect (RAM) only, and the next boot, a plain reboot
+(`PREFLIGHT_REBOOT_SHUTDOWN` param1 1) included, loads the stored table
+again. To keep a change, save it:
 
 1. `MAV_CMD_PREFLIGHT_STORAGE` with `param1 = 1` (refused while armed).
 2. The table in effect is encoded into RAM that survives a reset, and the

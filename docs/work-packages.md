@@ -88,7 +88,8 @@ owner's bench; what can be done in SITL comes first.
 | Audit 2 | Cross-cutting audit of core, firmware and docs | **done** (host and SITL only; not flashed, 2026-11-16) | Platform faults block arming (`PlatformFault`, log schema 12), ground-station disarm refused in the air unless forced (`NotLanded`, param2 21196), manual-throttle landing rule, Betaflight `cw*` rotation names, exact MAVLink values, log off on a shared IMU bus, SmartAudio 2.1 power list. Nothing of it verified on the board yet |
 | E14 (ADR-0018) | ESC link: one-wire bootloader link and ESC identification, read-only | **done, verified on the board** (2026-11-17, four Bluejay 0.19 ESCs; see E14 notes) | `oxi-esc` (Apache-2.0: CRC-16/ARC, requests without erase/write, sans-I/O client, identification, simulated bootloader, 22 tests); `platform_embassy::onewire` (TIM7 software UART at 96 kHz, priority 0); firmware `escid.rs` (`COMMAND_LONG` 31011, interlocks, pin handover in the control interrupt, one STATUSTEXT per ESC, status slot 15); `Inputs::motor_outputs_held` and `OutputsHeld` (wire code 22), log schema 13. Not verified: BLHeli_S and AM32 on real ESCs, a cable pulled by hand during a session |
 | B9 | Load rule: 1 s average step load refuses arming at 80 % | **done, average measured on the board** (2026-11-17; the refusal itself is host-tested only, see B9 notes) | `oxi_board::load::LoadWindow`, `Inputs::system_overloaded`, `RejectReason::SystemOverloaded` (wire code 23), log schema 14, status slot 16 |
-| E17 (ADR-0019) | Control allocation from an effectiveness matrix: pseudo-inverse at boot, sequential desaturation, `ALLOC_AIRMODE` | **done, on GEPRC F405** (2026-11-17; step time and roll response measured, motor order not checked, see E17 notes) | `core_vehicle::Effectiveness`, `core_allocation::Mixer` / `allocate_multirotor`, old mixer kept as test oracle; equal to the old mixer in the default airmode within 6e-6 N |
+| E17 (ADR-0019) | Control allocation from an effectiveness matrix: pseudo-inverse at boot, sequential desaturation, `ALLOC_AIRMODE` | **done, on GEPRC F405** (2026-11-17; step time, roll, pitch and yaw response measured props-off, roll direction confirmed by eye, rear-motor order not checked, see E17 notes) | `core_vehicle::Effectiveness`, `core_allocation::Mixer` / `allocate_multirotor`, old mixer kept as test oracle; equal to the old mixer in the default airmode within 6e-6 N |
+| E18 | Yaw as a rate in Stabilize and AltHold: `STAB_YAW_HOLD` (default 0, Betaflight angle mode; 1 holds the heading as before) | **Open: host side written, not yet on the board** (2026-11-17; see E18 notes) | `AttitudeController::update_yaw_rate`, `Autopilot::yaw_rate_only`; 66 parameters; firmware: plain reboot (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1) |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -138,6 +139,7 @@ owner's bench; what can be done in SITL comes first.
 | B9 load rule (2026-11-17) | 163632 B + 17076 B | 32008 B bss | flash total 200772 B, RAM 53740 B; 1 s load window, status slot 16, `SystemOverloaded` text |
 | E17 allocation (2026-11-17) | flash total 207952 B | RAM 54132 B | effectiveness-matrix mixer (ADR-0019); before it on the same branch: 200108 B / 53700 B, so +7844 B flash, +432 B RAM (B and M, 384 B, in the autopilot) |
 | E17 bench rules (2026-11-17) | flash total 207984 B | RAM 54132 B | bench profile: no gain learning, landed keeps the torque in the stick modes; +32 B flash |
+| E18 yaw option, plain reboot (2026-11-17) | flash total 209180 B | RAM 54204 B | `STAB_YAW_HOLD` (66 parameters), `update_yaw_rate`, `PREFLIGHT_REBOOT_SHUTDOWN` param1 1; +1196 B flash, +72 B RAM against the row above (not flashed) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1240,12 +1242,73 @@ Configuration"); the code was not read.
     143 us matches the host figure (0.139 to 0.147 of the range) and held
     for the three seconds the stick was held. Before the bench rules the
     difference at this throttle was zero.
-  - **Not verified:** that outputs 1 and 2 are the motors on the left
-    side of the airframe (motor order and direction, roadmap A7); pitch
-    and yaw stick response; a throttle above the landed threshold.
+  - **Bench check, 2026-11-17** (owner on the bench, propellers off,
+    bench profile, Stabilize):
+    - The owner confirmed by eye that the roll direction is correct: a
+      right roll stick speeds up the left-side motors, outputs 1 and 2.
+    - Hand tilt at the lowest throttle, `SERVO_OUTPUT_RAW` outputs 1..4
+      (idle 1080 us, bench cap 1300 us): level 1108/1100/1094/1080; nose
+      up 36 deg 1237/1100/1234/1080; nose up 68 deg 1295/1226/1227/1080;
+      nose down 30 deg 1080/1229/1108/1234; 43 deg right side down
+      1080/1151/1273/1207; 27 deg left side down 1193/1262/1150/1080.
+    - Sticks, airframe level: roll full right / left +143 / -137 us
+      between the sides; pitch stick +66..+108 / -61..-114 us between the
+      front and rear pairs.
+    - **Finding:** after a yaw stick input the yaw term stays on the
+      outputs (110..125 us between the diagonal pairs): Stabilize held a
+      heading target that the airframe cannot reach on the bench, and at
+      steep pitch the heading error also showed up as body roll. This led
+      to the `STAB_YAW_HOLD` option (E18 notes). Also: at the lowest
+      throttle the yaw stick moves the motors by only 1..16 us
+      (`ALLOC_AIRMODE` 1 lifts the motors for roll and pitch only), 100..200
+      us once the throttle is raised.
+    - Board parameters changed on the bench: `RC_MODE3` and `RC_MODE4` set
+      to 2 (Stabilize on the middle switch position) and saved. A
+      `PARAM_SET` alone is not kept across a reset; `PREFLIGHT_STORAGE`
+      param1 1 is needed (the parameters page of the book says so).
+  - **Not verified:** that outputs 1 and 3 are the rear motors (pitch
+    order by eye; roadmap A7 for the motor test and spin direction); a
+    throttle above the landed threshold.
 - Size: see the size history (E17 row).
 - **Not done (by the brief):** motor failure (mask and rebuild), fixed
   wing, PX4's 15 % yaw margin.
+
+## E18 notes — yaw as a rate in Stabilize and AltHold
+
+- **Plan check (deviation recorded):** no ADR fixes heading hold in
+  Stabilize. The book's mode table already said "sticks give tilt, yaw rate
+  and collective thrust", while the code (F1/F2) held a heading target
+  integrated from the yaw stick, as PX4's Stabilized does. The default now
+  follows Betaflight and INAV angle mode instead: the yaw stick is a yaw
+  rate, nothing holds the heading. This is a deviation from the
+  PX4-parity rule of F7 for these two modes only; the PX4 behaviour stays
+  available as `STAB_YAW_HOLD` 1. Why: on the bench (2026-11-17, E17
+  notes) a heading target the airframe cannot reach left 110..125 us of
+  yaw torque on the outputs and distorted the tilt response.
+- **What changed:** parameter `STAB_YAW_HOLD` (int, 0..1, default 0, may
+  change while armed; 66 parameters). 0: in Stabilize and AltHold the
+  heading target `yaw_sp` follows the measured heading every step, and
+  `AttitudeController::update_yaw_rate` takes roll and pitch from the
+  attitude error and the yaw rate target from the stick alone (clamped to
+  the yaw rate limit); a centred stick only damps the yaw rate. 1: as
+  before. PositionHold, Mission, Return, Land and the failsafe landing
+  always hold the heading; Manual (rate on all axes) is unchanged.
+  Because `yaw_sp` follows the heading, entering a heading mode, or
+  switching the option to 1 in flight, starts from the current heading.
+- **Tests:** `by_default_a_yaw_stick_pulse_leaves_no_yaw_torque_when_the_vehicle_did_not_turn`,
+  `with_yaw_hold_the_heading_of_before_the_pulse_is_held`,
+  `by_default_a_hand_turned_airframe_gets_no_sustained_yaw_torque`,
+  `switching_yaw_hold_on_after_a_hand_turn_holds_the_new_heading_without_a_jump`,
+  `position_hold_keeps_its_heading_whatever_the_yaw_hold_option`,
+  `a_heading_mode_entered_from_rate_only_stabilize_starts_at_the_current_heading`
+  (core-autopilot, bench desk and SITL configuration);
+  `with_yaw_as_a_rate_a_heading_error_asks_for_no_yaw_torque`
+  (core-control).
+- **Firmware, same branch:** `PREFLIGHT_REBOOT_SHUTDOWN` param1 1 is a
+  plain reboot (system reset): ACK first, reset about 50 ms later, DENIED
+  while armed or during an ESC link session (re-checked before the reset).
+- **Not done / not verified:** not flashed, nothing run on the board;
+  yaw response with the option at 0 not flown.
 
 ## Road to first flight (agreed 2026-11-12)
 

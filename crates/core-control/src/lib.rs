@@ -139,6 +139,27 @@ impl AttitudeController {
         self.update_rate(gyro_rps, w_sp, torque_est_nm, inertia_kgm2)
     }
 
+    /// One step with the yaw as a rate only (Betaflight angle mode): roll
+    /// and pitch rates come from the attitude error as in [`Self::update`],
+    /// the body yaw rate target is the feed-forward alone, so no heading
+    /// error ever reaches the yaw torque.
+    pub fn update_yaw_rate(
+        &mut self,
+        att: Quat,
+        gyro_rps: Vec3,
+        sp: &AttitudeSetpoint,
+        torque_est_nm: Vec3,
+        inertia_kgm2: Vec3,
+    ) -> Vec3 {
+        let w = self.rate_setpoint(att, sp);
+        let w_sp = Vec3::new(
+            w.x,
+            w.y,
+            clamp_sym(sp.yaw_rate_ff_rps, self.gains.rate_max_rps.z),
+        );
+        self.update_rate(gyro_rps, w_sp, torque_est_nm, inertia_kgm2)
+    }
+
     /// Angular-rate loop only (INDI): `w_sp` is the body angular-rate target.
     ///
     /// It can also be used without an attitude estimate (e.g. damping with `w_sp = 0`):
@@ -396,6 +417,31 @@ mod tests {
             yaw_rate_ff_rps: 0.0,
         };
         assert!((c.rate_setpoint(Quat::IDENTITY, &sp2).z - 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn with_yaw_as_a_rate_a_heading_error_asks_for_no_yaw_torque() {
+        // 40° heading error, stick centred: the full update asks for a yaw
+        // moment, the rate-only one for none; roll is corrected in both.
+        let sp = AttitudeSetpoint {
+            att: attitude_from_euler(0.2, 0.0, 0.7),
+            yaw_rate_ff_rps: 0.0,
+        };
+        let inertia = Vec3::new(0.02, 0.02, 0.04);
+        let mut full = controller();
+        let mut rate = controller();
+        let a = full.update(Quat::IDENTITY, Vec3::ZERO, &sp, Vec3::ZERO, inertia);
+        let b = rate.update_yaw_rate(Quat::IDENTITY, Vec3::ZERO, &sp, Vec3::ZERO, inertia);
+        assert!(a.z > 1e-3, "{a:?}");
+        assert!(b.z.abs() < 1e-6 && b.x > 1e-3, "{b:?}");
+        // The stick's rate still turns it, within the yaw rate limit.
+        let sp = AttitudeSetpoint {
+            yaw_rate_ff_rps: 50.0,
+            ..sp
+        };
+        let mut c = controller();
+        let w = c.update_yaw_rate(Quat::IDENTITY, Vec3::ZERO, &sp, Vec3::ZERO, inertia);
+        assert!((w.z - inertia.z * 12.0 * 2.0).abs() < 1e-4, "{w:?}");
     }
 
     #[test]
