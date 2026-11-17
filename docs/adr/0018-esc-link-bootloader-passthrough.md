@@ -98,9 +98,9 @@ fed by that interrupt; nothing may block it.
 - Start: `COMMAND_LONG` 31011 (`MAV_CMD_USER_2`) param1 0, next to the
   beep's 31010; results as STATUSTEXT and in status slot 15.
 - With USB only on the desk the ESCs are unpowered and every one reports
-  "no answer"; identification itself is verified by host tests and the
-  simulated bootloader until the owner runs the bench procedure with a
-  battery.
+  "no answer". Identification was verified on the board with a battery on
+  2026-11-17 (four Bluejay 0.19 ESCs answered); BLHeli_S and AM32 are
+  verified only against the simulated bootloader.
 - After a session an ESC that did not take RUN may stay in its
   bootloader until it is power-cycled; it then ignores DShot (no motor
   turns). The bench procedure checks that motors spin afterwards.

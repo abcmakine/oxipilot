@@ -37,7 +37,9 @@ is not needed after the first flash.
 Over USB (CDC, VID:PID `1209:0001`) the firmware sends MAVLink 2:
 heartbeat (1 Hz), attitude (25 Hz) and a rotating STATUSTEXT with the boot
 result and reset cause, loop timing, barometer, parameter storage,
-firmware CRC, the on-board estimator bench and the worst step times. See
+firmware CRC, the on-board estimator bench, the worst step times, the
+motor outputs and DShot frame count (slot 7) and the ESC identification
+result (slot 15, after a session started with command 31011). See
 [MAVLink contract](../reference/mavlink.md).
 
 The board does not sense VBUS, so with a battery in it cannot see the USB

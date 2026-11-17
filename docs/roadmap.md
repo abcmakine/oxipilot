@@ -19,7 +19,8 @@ Both repositories are covered: Oxipilot (this one) and OxiDeck
   on-board log, parameters in flash, watchdog, board image).
 - Bench-verified: motor order and response in Stabilize and Manual, arming
   from the RC switch, mode switch, six-side accelerometer calibration, gyro
-  calibration, parameter save.
+  calibration, parameter save, ESC identification (four Bluejay ESCs), USB
+  link recovery after a cable pull.
 - Never done: a flight. No GNSS, no compass, no battery measurement on the
   board yet.
 - The plan's Phase 1 gate is: stabilize and position-hold flight on the
@@ -75,7 +76,7 @@ Goal: the things that are missing for a safe first hover.
 | B7 | Pre-flight checklist in OxiDeck | One card that goes green only when calibration, RC, switches, battery, estimator and outputs are ready | code |
 | B8 | Arming checks review | Every refusal reason has a test, a STATUSTEXT and a line on the checklist | code |
 | B9 | Step load with everything on | The gate is the average-load rule (arming refused while the last 1 s window averages 80 % of the period or more; a late step is a counted overrun) plus the measured worst step. Judged sufficient for the first flight: typical 205 us, about 20 % average; worst 603 us measured 2026-11-17 (the 1 s average measured on the board the same day: 24 % on the desk, highest window 37 % armed with the motors spinning). Re-measure when position flight (GNSS position, missions) is added. The average-load rule does not replace the principle that heavy work is spread so it does not meet in one step, and the worst-step line stays | code, board |
-| B10 | Motor signal verified on the wire | ESC firmware identified (BLHeli_S / Bluejay is only inferred; done by E14, ESC identification, once the owner runs it with a battery); the DShot waveform checked with a logic analyser, or read back by timer capture; a timer + DMA output considered | code, board |
+| B10 | Motor signal verified on the wire | ESC firmware is known (E14 on the board, 2026-11-17: Bluejay 0.19 on EFM8BB51); the DShot waveform checked with a logic analyser, or read back by timer capture; a timer + DMA output considered | code, board |
 
 Gate B: B1-B5 and B7-B9 done; B6 if the board is not flat.
 

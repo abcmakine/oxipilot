@@ -72,12 +72,17 @@ decides). BLHeli_32 cannot be told apart beyond "ARM, firmware unknown".
 
 ```text
 ESC identify: started, arming blocked
-ESC1 Bluejay 0.21 L208 EFM8BB21 A_H_30
-ESC2 Bluejay 0.21 L208 EFM8BB21 A_H_30
-ESC3 no answer
-ESC4 BLHeli_S 16.7 L33 EFM8BB21 A_H_30
-ESC identify done: 3/4 answered, 3150 ms
+ESC1 Bluejay 0.19 L206 EFM8BB51 B_X_30
+ESC2 Bluejay 0.19 L206 EFM8BB51 B_X_30
+ESC3 Bluejay 0.19 L206 EFM8BB51 B_X_30
+ESC4 Bluejay 0.19 L206 EFM8BB51 B_X_30
+ESC identify done: 4/4 answered, 2895 ms
 ```
+
+This is what the four ESCs on the bench board returned (2026-11-17). An
+ESC that does not answer gives `ESCn no answer` instead, and the summary
+counts one answer less. With USB only (ESCs unpowered) all four say `no
+answer`.
 
 The last results stay in status slot 15 (see the
 [MAVLink contract](../reference/mavlink.md#board-statustext)), together
@@ -103,7 +108,8 @@ session and the worst one-wire tick.
   0.5 s) or after 6 s, the ESC being asked gets RUN, every pin is driven
   low and the outputs go back (`ESC identify ended early`).
 - While a session runs the board answers DENIED to motor test, beep,
-  Save, the bootloader reboot and the watchdog test.
+  Save, a second identify, the bootloader reboot, the watchdog test and
+  the USB replug test.
 - **Read-only:** the crate cannot encode erase, program or set-buffer
   requests; the tests assert this over every byte the client emits.
 - After a session an ESC that did not take RUN may stay in its bootloader
@@ -118,14 +124,21 @@ session and the worst one-wire tick.
 2. **Then arm:** after the 5 s hold, arm as usual; the motors spin as
    before (they beep their normal arming tones after the session).
 3. **Lose the link during identify:** start a session and close the
-   host's port (or pull the USB cable) within 2 s. The session ends by
-   itself (`ESC identify ended early`), and arming works again. The 3 s
-   window is too short to hit by hand; closing the port from a script is
-   the repeatable form.
+   host's port within 2 s (from a script; the 3 s window is too short to
+   hit by hand). The session ends by itself (`ESC identify ended early`),
+   arming works again, and the motors spin on the next arm. Seen on the
+   bench: the port was closed 150 ms after the command and the session
+   ended after 868 ms. Pulling the cable by hand inside the window was
+   tried twice and missed both times. Pulling and re-plugging the cable
+   outside a session is covered by the USB replug step in
+   [Testing](../contributing/testing.md).
 4. **Try arming during identify:** start a session and flip the arm
    switch (and/or arm from the ground station): refused, `arm refused:
    ESC link in use, wait 5 s`. Lower the switch.
 5. **Power-cycle the battery and repeat** step 1: the same four lines.
+
+Steps 1, 2, 4 and 5 were run on 2026-11-17 and gave the results above;
+step 3 was run by closing the port, not by pulling the cable.
 
 On the desk with USB only the ESCs have no power: every output reports
 `no answer`, the session still ends in about 3 s, and DShot frames
