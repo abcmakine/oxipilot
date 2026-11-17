@@ -75,3 +75,4 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `ACC_SCALE_X` | float | 1 | 0.8 .. 1.2 | - | yes | Accelerometer scale, body x (PX4 CAL_ACC0_XSCALE). Written by the six-side calibration |
 | `ACC_SCALE_Y` | float | 1 | 0.8 .. 1.2 | - | yes | Accelerometer scale, body y (PX4 CAL_ACC0_YSCALE). Written by the six-side calibration |
 | `ACC_SCALE_Z` | float | 1 | 0.8 .. 1.2 | - | yes | Accelerometer scale, body z (PX4 CAL_ACC0_ZSCALE). Written by the six-side calibration |
+| `ALLOC_AIRMODE` | int32 | 1 | 0 .. 2 | - | yes | How the collective thrust makes room for the torques when the motors saturate (PX4 MC_AIRMODE): 0 thrust is only lowered, roll/pitch gives way at low thrust; 1 thrust moves up or down for roll/pitch, yaw never raises it (default); 2 thrust moves for yaw too |

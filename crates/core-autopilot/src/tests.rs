@@ -2015,3 +2015,58 @@ fn land_without_a_height_estimate_is_refused() {
         }));
     assert_eq!(a.mode(), FlightMode::Stabilize);
 }
+
+#[test]
+fn a_vehicle_whose_motors_give_no_mixer_cannot_arm() {
+    // Zero arm length: the motors give no roll or pitch, so there is no
+    // mixer (ADR-0019) and every arm is refused, not flown.
+    let mut cfg = Config::sitl();
+    let mut p = MultirotorParams::quad_x_2kg();
+    p.arm_m = 0.0;
+    cfg.vehicle = Vehicle::Multirotor(p);
+    let mut a = Autopilot::new(cfg);
+    assert!(a.mixer.is_err());
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let o = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::MotorOutputs
+        }));
+}
+
+/// Motor spread (highest minus lowest command) after a full roll stick at
+/// a low throttle in Manual, with `ALLOC_AIRMODE` = `mode`.
+fn roll_spread_with_airmode(mode: i32) -> f32 {
+    let mut a = flying_in(FlightMode::Manual);
+    assert!(
+        a.params
+            .set(
+                &ParamId::from_name("ALLOC_AIRMODE"),
+                ParamValue::I32(mode),
+                false
+            )
+            .is_ok()
+    );
+    let mut r = rc8(1030, 2000, 1000);
+    r.channels[0] = 2000;
+    let mut o = Outputs::default();
+    for k in 503..520 {
+        o = rc_step(&mut a, k, r);
+    }
+    let m = o.actuators.active_motors();
+    let hi = m.iter().fold(0.0f32, |h, v| h.max(*v));
+    let lo = m.iter().fold(1.0f32, |l, v| l.min(*v));
+    hi - lo
+}
+
+#[test]
+fn the_airmode_parameter_decides_whether_thrust_rises_for_roll() {
+    // Near idle the default (1) raises the thrust to give the roll; 0
+    // keeps the thrust and gives less roll.
+    let on = roll_spread_with_airmode(1);
+    let off = roll_spread_with_airmode(0);
+    assert!(on > 0.1, "{on}");
+    assert!(off < 0.5 * on, "{off} vs {on}");
+}

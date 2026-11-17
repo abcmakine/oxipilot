@@ -129,6 +129,7 @@ version = "0.0.1"
 dependencies = [
  "core-types",
  "core-vehicle",
+ "libm",
 ]
 
 [[package]]

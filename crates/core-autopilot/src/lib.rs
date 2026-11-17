@@ -13,7 +13,7 @@
 //! # Phase 1: Stabilize
 //!
 //! Chain: InEKF estimation → attitude (P) + angular-rate (INDI) control →
-//! X-quad allocation. The only supported flight mode is [`FlightMode::Stabilize`]:
+//! effectiveness-matrix allocation (ADR-0019). The only supported flight mode is [`FlightMode::Stabilize`]:
 //! the RC sticks give tilt angle, yaw rate and collective thrust.
 //!
 //! **Arm conditions** (every rejection produces an event): the estimate is good enough
@@ -53,7 +53,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use core_allocation::allocate_quad_x;
+use core_allocation::{Airmode, Mixer, MixerError, allocate_multirotor};
 use core_compliance::{Compliance, FenceInput, StepResult};
 use core_control::{
     AttitudeController, AttitudeGains, AttitudeSetpoint, ClimbRateController,
@@ -295,6 +295,9 @@ pub struct Autopilot {
     /// Whether position control hit the tilt limit in the previous step (windup).
     tilt_sat: bool,
     motors: MotorModel,
+    /// The frame's mixer, built once from the vehicle's effectiveness
+    /// matrix (ADR-0019). An error refuses every arm.
+    mixer: Result<Mixer, MixerError>,
     last_actuators: ActuatorSet,
     last_sat: SaturationFlags,
     rc: Option<RcInput>,
@@ -387,6 +390,7 @@ impl Autopilot {
             ),
             climb_ctrl: ClimbRateController::multirotor_default(),
             motors: MotorModel::new(),
+            mixer: Mixer::new(&config.vehicle.effectiveness()),
             last_actuators: config.vehicle.safe_state(),
             last_sat: SaturationFlags::default(),
             rc: None,
@@ -1144,7 +1148,16 @@ impl Autopilot {
         } else {
             collective * self.touchdown
         };
-        let alloc = allocate_quad_x(&p, collective, torque, IDLE_CMD);
+        let Ok(mixer) = &self.mixer else {
+            // Not reachable: no mixer refuses arming. Stop, do not guess.
+            self.last_actuators = self.config.vehicle.safe_state();
+            out.actuators = self.last_actuators;
+            out.control_mode = ControlMode::Passthrough;
+            return;
+        };
+        let airmode =
+            Airmode::from_code(self.params.i32(params::ALLOC_AIRMODE)).unwrap_or_default();
+        let alloc = allocate_multirotor(mixer, &p, collective, torque, IDLE_CMD, airmode);
         if alloc.actuators.saturation.any_torque() {
             out.events.push(t, Event::ActuatorSaturated);
         }
@@ -2056,11 +2069,16 @@ impl Autopilot {
             // ADR-0018: an ESC link session has the motor pins, or gave
             // them back less than 5 s ago; the RC switch is refused too.
             Some(RejectReason::OutputsHeld)
-        } else if !params::motor_outputs_valid(
-            &self.params,
-            self.config.vehicle.frame(),
-            self.config.board_outputs,
-        ) {
+        } else if self.mixer.is_err()
+            || !params::motor_outputs_valid(
+                &self.params,
+                self.config.vehicle.frame(),
+                self.config.board_outputs,
+            )
+        {
+            // No mixer (the frame's motors cannot give roll, pitch, yaw and
+            // thrust; not possible with the presets) is a motor setup fault
+            // too.
             Some(RejectReason::MotorOutputs)
         } else if !self.attitude_ok(t) {
             Some(RejectReason::EstimatorNotReady)
