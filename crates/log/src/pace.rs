@@ -49,6 +49,45 @@ pub fn rc_moved(last: &RcInput, now: &RcInput) -> bool {
     rc_moved_by(last, now, RC_CHANGE_US)
 }
 
+/// The RC change rule in steps: a frame that moved by more than
+/// `threshold_us` is logged at once, but not within `min_steps` of the
+/// last logged frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RcChange {
+    /// Smallest change logged at once, us.
+    pub threshold_us: u16,
+    /// Fewest steps between two logged frames.
+    pub min_steps: u32,
+}
+
+/// Whether a normal-mode step logs its RC frame `now` (schema 19): the
+/// paced frame once `since` (steps since the last logged frame; `None`:
+/// none logged yet) reaches `every` (0: this pace logs no RC), and at the
+/// full pace also a frame that moved from `last` (the last logged one) by
+/// the `change` rule (`None`: no change rule, the normal mode before
+/// schema 19). The firmware's `step_normal` and `logdec`'s mirror both
+/// decide with this, so the rule the tests run is the board's.
+#[must_use]
+pub fn log_rc(
+    pace: Pace,
+    every: u32,
+    since: Option<u32>,
+    change: Option<RcChange>,
+    last: Option<&RcInput>,
+    now: &RcInput,
+) -> bool {
+    if every == 0 {
+        return false;
+    }
+    let since = since.unwrap_or(u32::MAX);
+    since >= every
+        || change.is_some_and(|c| {
+            pace == Pace::Full
+                && since >= c.min_steps
+                && last.is_none_or(|l| rc_moved_by(l, now, c.threshold_us))
+        })
+}
+
 /// What the periodic records do right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -182,5 +221,82 @@ mod tests {
         let mut p = Pacer::new();
         assert_eq!(p.pace(500 * S, true), Pace::Full);
         assert_eq!(p.pace(100 * S, false), Pace::Full);
+    }
+
+    const RULE: RcChange = RcChange {
+        threshold_us: RC_CHANGE_US,
+        min_steps: 20,
+    };
+
+    #[test]
+    fn the_paced_frame_comes_every_period_whatever_the_sticks_do() {
+        let r = frame(&[1500, 1500, 1000, 1500]);
+        assert!(log_rc(Pace::Full, 100, None, Some(RULE), None, &r));
+        assert!(!log_rc(Pace::Full, 100, Some(99), Some(RULE), Some(&r), &r));
+        assert!(log_rc(Pace::Full, 100, Some(100), Some(RULE), Some(&r), &r));
+        assert!(log_rc(
+            Pace::Thin,
+            1000,
+            Some(1000),
+            Some(RULE),
+            Some(&r),
+            &r
+        ));
+        // Stopped: no RC record at all.
+        assert!(!log_rc(Pace::Stopped, 0, None, Some(RULE), None, &r));
+    }
+
+    #[test]
+    fn a_moved_frame_is_logged_at_once_but_not_within_the_gap() {
+        let last = frame(&[1500, 1500, 1000, 1500]);
+        let moved = frame(&[1500, 1500, 1300, 1500]);
+        assert!(!log_rc(
+            Pace::Full,
+            100,
+            Some(19),
+            Some(RULE),
+            Some(&last),
+            &moved
+        ));
+        assert!(log_rc(
+            Pace::Full,
+            100,
+            Some(20),
+            Some(RULE),
+            Some(&last),
+            &moved
+        ));
+        // Jitter is not a move.
+        let jitter = frame(&[1503, 1498, 1004, 1500]);
+        assert!(!log_rc(
+            Pace::Full,
+            100,
+            Some(50),
+            Some(RULE),
+            Some(&last),
+            &jitter
+        ));
+    }
+
+    #[test]
+    fn moves_are_not_logged_at_the_thin_pace_nor_without_the_rule() {
+        let last = frame(&[1500, 1500, 1000, 1500]);
+        let moved = frame(&[1500, 1500, 1300, 1500]);
+        assert!(!log_rc(
+            Pace::Thin,
+            1000,
+            Some(500),
+            Some(RULE),
+            Some(&last),
+            &moved
+        ));
+        assert!(!log_rc(
+            Pace::Full,
+            100,
+            Some(50),
+            None,
+            Some(&last),
+            &moved
+        ));
     }
 }

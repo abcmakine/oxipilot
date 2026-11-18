@@ -480,15 +480,22 @@ impl Feed {
         };
         // RC: the paced frame, and at the full pace also a frame that
         // moved (`oxi_log::pace::rc_moved`), so a stick step's command
-        // time is in the log (schema 19).
+        // time is in the log (schema 19). One rule, shared with `logdec`.
         let since_rc = self.k.wrapping_sub(self.rc_at);
+        let change = oxi_log::pace::RcChange {
+            threshold_us: oxi_log::pace::RC_CHANGE_US,
+            min_steps: self.every.rc_change,
+        };
         let rc = match inputs.rc {
             Some(r)
-                if rc_every != 0
-                    && (since_rc >= rc_every
-                        || (pace == Pace::Full
-                            && since_rc >= self.every.rc_change
-                            && self.rc_last.is_none_or(|l| oxi_log::pace::rc_moved(&l, &r)))) =>
+                if oxi_log::pace::log_rc(
+                    pace,
+                    rc_every,
+                    Some(since_rc),
+                    Some(change),
+                    self.rc_last.as_ref(),
+                    &r,
+                ) =>
             {
                 self.rc_at = self.k;
                 self.rc_last = Some(r);

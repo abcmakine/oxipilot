@@ -15,7 +15,8 @@
 //! Used to check that an analysis gives the same answer on the normal-mode
 //! log of a flight as on its replay log (SITL writes replay logs only).
 //! A mirror of the firmware's rules, not the firmware itself: if those
-//! rules change, this has to follow.
+//! rules change, this has to follow. The RC decision is not mirrored: it
+//! is the firmware's function, `oxi_log::pace::log_rc`.
 
 use core_types::{Inputs, Outputs, ParamId, ParamValue};
 use oxi_log::pace::{Pace, Pacer};
@@ -79,19 +80,23 @@ impl Thinner {
         let imu = (imu_every != 0 && self.k.is_multiple_of(imu_every))
             .then(|| s.imu.first().copied())
             .flatten();
-        let full = self.pace == Pace::Full;
-        let changed = |r: &core_types::RcInput| {
-            self.rc_on_change.is_some_and(|c| {
-                full && self
-                    .rc_at
-                    .is_none_or(|a| self.k.saturating_sub(a) >= c.min_steps)
-                    && self
-                        .rc_last
-                        .is_none_or(|l| oxi_log::pace::rc_moved_by(&l, r, c.threshold_us))
-            })
-        };
-        let rc =
-            s.rc.filter(|r| due(self.rc_at, rc_every, self.k) || changed(r));
+        // The firmware's own decision (`oxi_log::pace::log_rc`).
+        let steps = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+        let since = self.rc_at.map(|a| steps(self.k.saturating_sub(a)));
+        let change = self.rc_on_change.map(|c| oxi_log::pace::RcChange {
+            threshold_us: c.threshold_us,
+            min_steps: steps(c.min_steps),
+        });
+        let rc = s.rc.filter(|r| {
+            oxi_log::pace::log_rc(
+                self.pace,
+                steps(rc_every),
+                since,
+                change,
+                self.rc_last.as_ref(),
+                r,
+            )
+        });
         if let Some(r) = rc {
             self.rc_at = Some(self.k);
             self.rc_last = Some(r);

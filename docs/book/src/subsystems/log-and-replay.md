@@ -103,7 +103,10 @@ amendment of 2026-11-18): at the full pace an RC frame is also logged at
 once when any of its channels, sticks and switches alike, moved by more
 than 10 us (`RC_CHANGE_US`) from the last logged frame, but not within
 20 ms (`RC_CHANGE_GAP_MS`, in steps at the loop rate) of it; the 10 Hz
-frame stays. The thin and stopped paces take no such frame. So a stick
+frame stays. The thin and stopped paces take no such frame. The whole
+decision (paced frame or moved frame) is one function,
+`oxi_log::pace::log_rc`, called by the firmware's `step_normal` and by
+`logdec::thin`, so the rule the host tests run is the board's. So a stick
 step's command time is in the log: a frame that moved is late only when
 a logged frame came less than 20 ms before it. Cost, measured on the
 firmware's rules mirrored on SITL logs (`logdec::thin`): the 26.9 s
