@@ -162,6 +162,7 @@ pub fn decode(bytes: &[u8]) -> Decoded {
     let mut prev_end = 0usize;
     let mut held = false;
     let mut overloaded = false;
+    let mut last_events: Vec<(Timestamp, String)> = Vec::new();
     for f in Frames::new(bytes) {
         let start = (f.payload.as_ptr() as usize - base).saturating_sub(5);
         if let Some(gap) = bytes.get(prev_end..start) {
@@ -198,13 +199,25 @@ pub fn decode(bytes: &[u8]) -> Decoded {
                 d.counts.outputs += 1;
                 match decode_outputs(f.payload) {
                     Ok(o) => {
-                        for (t, e) in o.events.iter() {
-                            d.events.push(EventRow {
-                                t,
-                                kind: "event",
-                                detail: format!("{e:?}"),
-                            });
+                        // The firmware writes the outputs of a step that
+                        // raised an event at once, and the same step again
+                        // when it is also the 25 Hz sample: its events
+                        // count once.
+                        let these: Vec<(Timestamp, String)> = o
+                            .events
+                            .iter()
+                            .map(|(t, e)| (t, format!("{e:?}")))
+                            .collect();
+                        if these.is_empty() || these != last_events {
+                            for (t, detail) in &these {
+                                d.events.push(EventRow {
+                                    t: *t,
+                                    kind: "event",
+                                    detail: detail.clone(),
+                                });
+                            }
                         }
+                        last_events = these;
                         d.outputs.push(o);
                     }
                     Err(_) => d.counts.undecodable += 1,

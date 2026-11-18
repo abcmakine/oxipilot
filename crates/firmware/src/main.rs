@@ -259,6 +259,12 @@ static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// After an overrun the next period is left empty so I/O still runs.
 static SKIP_NEXT: AtomicBool = AtomicBool::new(false);
 pub static OUTPUTS: Topic<Outputs, 2> = Topic::new();
+/// The outputs of the steps that raised an event, for the log: the log
+/// writes `OUTPUTS` 25 times a second, and an event on any other step (an
+/// arm, a mode change, a battery counted) was not in the log at all (seen
+/// on the bench, 2026-11-18). A saturation event alone does not count: it
+/// can come on every step.
+pub static EVENT_OUTPUTS: Topic<Outputs, 4> = Topic::new();
 /// Commands for the core from the ground station (arm, disarm, mode); the
 /// control interrupt hands them to `step`, where they get the core's
 /// checks. Disarm is among them: it must not depend on the RC link.
@@ -765,6 +771,12 @@ fn TIM6_DAC() {
             );
         }
         at[3] = cycles().wrapping_sub(before);
+        if o.events
+            .iter()
+            .any(|(_, e)| !matches!(e, core_types::Event::ActuatorSaturated))
+        {
+            EVENT_OUTPUTS.publish(o);
+        }
         OUTPUTS.publish(o);
         c.since_table = c.since_table.saturating_add(1);
         if k > 0 || c.since_table >= c.table_every {

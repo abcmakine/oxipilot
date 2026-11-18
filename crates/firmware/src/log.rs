@@ -699,6 +699,7 @@ pub async fn run(image: Option<BoardImage>) -> ! {
     let mut f = [0u8; MAX_FRAME];
     let mut next_out = embassy_time::Instant::now();
     let mut last_pace = Pace::Full as u8;
+    let mut event_rx = crate::EVENT_OUTPUTS.subscribe();
     let mut srv: Server<CATALOG_UNITS> = Server::new();
     let mut last_req = embassy_time::Instant::now();
     loop {
@@ -765,6 +766,21 @@ pub async fn run(image: Option<BoardImage>) -> ! {
                     }
                     written += n as u64;
                 }
+            }
+        }
+        // Normal mode: the outputs of every step that raised an event, at
+        // any pace, so no event is missing from the log. (Replay mode
+        // rebuilds them from the inputs.)
+        while let Some(o) = event_rx.try_recv() {
+            if mode() != Mode::Normal {
+                continue;
+            }
+            let mut b = [0u8; oxi_log::MAX_OUTPUTS_FRAME];
+            if let Ok(n) = oxi_log::write_outputs(&o, &mut b) {
+                if w.append(&b[..n], false).is_err() {
+                    STATE.store(FAILED, Ordering::Relaxed);
+                }
+                written += n as u64;
             }
         }
         while let Some(n) = RING.pop(&mut f) {

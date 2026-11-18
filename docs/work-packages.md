@@ -178,6 +178,7 @@ owner's bench; what can be done in SITL comes first.
 | Log RC on a change + rate setpoint (2026-11-18) | flash total 265208 B (GEPRC, default build) / 265256 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72564 B (both) | against the B7a row: +352 B / +360 B flash, +96 B RAM (.data; the log feed's last logged RC frame, the 512 B outputs buffer is on the stack); llvm-size: .text 217256 / 217304, .rodata 23968, .data 23592, .bss 46912, .uninit 2060, .vector_table 392; not flashed |
 | CF fixes (2026-11-18) | flash total 266428 B (GEPRC, default build) / 266468 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 73668 B (both) | against the "Log RC on a change" row (265208 B / 265256 B, 72564 B): +1220 B / +1212 B flash, +1104 B RAM (two more 280-byte frame slots in each of the two MAVLink tasks' futures, USB and radio); llvm-size: .text 218408 / 218448, .rodata 24036, .data 23592, .bss 48016, .uninit 2060, .vector_table 392; not flashed |
 | Bench fixes (2026-11-18) | flash total 267844 B (GEPRC, default build) | RAM 73748 B | against the "CF fixes" row: +1416 B flash, +80 B RAM (battery settle and recount, `BAT_DET_V`, `MOT_IDLE`, no battery bit on USB power); llvm-size: text 244188, data 23656, bss 50092; flashed on the GEPRC F405 |
+| Events in the log (2026-11-18) | flash total 271164 B (GEPRC, default build) | RAM 76060 B | against the "Bench fixes" row: +3320 B flash, +2312 B RAM (a four-slot topic of outputs for the steps that raised an event; its initial value sits in .data); llvm-size: text 245220, data 25944, bss 50116; flashed on the GEPRC F405 |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -2380,6 +2381,13 @@ sticks while the link was only listened to. Multimeter: 22.65 V.
     cell voltage of the automatic count is a parameter.
   - `MOT_IDLE` (default 0.08, unchanged): the lowest armed motor command
     was a constant; the owner asked whether it is high.
+  - **Events missing from the log:** in normal mode the log wrote the
+    outputs 25 times a second and with them only that step's events; an
+    arm, a mode change or `BatteryDetected` on any other step was not in
+    the log (the armed log held 372 saturation events and nothing else).
+    The outputs of every step that raises an event other than a
+    saturation are now written at once, at any pace; `logdec` counts a
+    step's events once. Not yet seen with a battery.
 - **Measured:** the board read 22.26 V against 22.65 V on the meter:
   `BAT_V_SCALE` 11.19 instead of 11 on this board (1.7 %).
 - **Not verified:** warning and critical levels on a real discharge, the
