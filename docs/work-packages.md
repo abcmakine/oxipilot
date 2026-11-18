@@ -1182,10 +1182,9 @@ Configuration"); the code was not read.
   in a telemetry function made the interrupt call `Zip::next` (gate
   failed); with the interrupt's loop as an index loop the same change
   leaves the step's code identical.
-- **Open (board):** the worst-step line (slot 14) of this build with
-  `MOT_BIDIR` 0: the motor segment should read about the 58 us of
-  385a178 or less (one call more to `Motors::update` and `Dshot::send`,
-  no outlined fragments). Not flashed.
+- **Board (GEPRC F405, 2026-11-18, no battery, disarmed, `MOT_BIDIR` 0):**
+  load 1 s average 25 %, worst step 483 us (`i43 a372 l2 m49`), no
+  overruns in 40 s. 385a178 read 25 %, 489 us, `m58`.
 - **Still fragile (guarded, not changed):** small generic helpers compiled
   at `z` called from the step (`core::array::index`,
   `RangeInclusive::contains`, `EventQueue::iter`, `Topic::latest`,
