@@ -20,12 +20,55 @@ project's ground station, lives in its own repository (ADR-0011).
 
 ## Messages by side
 
-`SYS_STATUS` carries the battery only (`oxi_mavlink::SysStatus::battery`,
+`SYS_STATUS` carries the battery (`oxi_mavlink::SysStatus::battery`,
 ADR-0023): `voltage_battery` in mV (65535 without a reading),
 `current_battery` in 10 mA (-1 not measured), `battery_remaining` -1 (not
-estimated: a voltage under load is no charge estimate),
+estimated: a voltage under load is no charge estimate). The SITL sets
 `MAV_SYS_STATUS_SENSOR_BATTERY` present, enabled and healthy when there is
-a reading; load and the other fields 0.
+a reading, and nothing else. The board firmware also sends the sensor
+bits and the load (B7a, below).
+
+### Board `SYS_STATUS` sensor bits (B7a)
+
+`sys_status` in `crates/firmware/src/main.rs`. A bit is **present and
+enabled** only when the board image has that sensor (no image: none of
+the sensor bits), **healthy** as its task reports it; absent bits are 0
+in all three masks. The pre-arm bit is what a ground station's pre-flight
+card can turn green on.
+
+| Bit (value) | Present when | Healthy when |
+|---|---|---|
+| `3D_GYRO` (0x1), `3D_ACCEL` (0x2) | the image has an IMU (not `no board image`, not `board image has no imu sensor`) | the IMU was set up at boot and no IMU read error came since the last `SYS_STATUS` |
+| `3D_MAG` (0x4) | the image has a compass | the compass task runs (found and answering) |
+| `ABSOLUTE_PRESSURE` (0x8) | the image has a barometer | the baro task runs |
+| `GPS` (0x20) | a port has the GPS role | a 3D (or better) solution came within 2 s |
+| `RC_RECEIVER` (0x10000) | a port has the receiver role, or ground-station sticks (`MANUAL_CONTROL`) arrived on a board without one | frames within 500 ms |
+| `AHRS` (0x200000) | always | the attitude estimate is valid (`supports_attitude_control`, the core's `attitude_ok`) |
+| `LOGGING` (0x1000000) | `LOG_MODE` is not 0 and the image has a log flash | the log writer runs (a download pause included) |
+| `BATTERY` (0x2000000) | there is a pack voltage reading | the core's battery monitor is not under `BAT_WARN_V` per cell (the arming rule) |
+| `PREARM_CHECK` (0x10000000) | always | armed (the MAVLink definition), or disarmed and an arm request would be accepted now; not healthy while the answer is unknown or older than 1 s |
+
+`load` is the 1 s average step load in per mille (0 before the first
+window closed).
+
+**How the pre-arm answer is made.** The control interrupt calls the
+core's `Autopilot::arm_refusal(t)`, which is the arm check itself
+(`arm_reject_reason`, the function `Command::Arm` and the arm switch
+run; no second copy of the rules), at most every 100 ms and only on a
+step that so far took less than half the worst step seen, so it never
+makes a worst step. It stores the answer and its time in two atomics; the
+telemetry task reads them. The same step takes the battery monitor's
+warning flag for the battery bit.
+
+**`prearm: <reason>`** (severity NOTICE, 5): every 2 s while disarmed
+and the latest answer is a refusal, between the rotation's lines (its
+own tick, so the rotation keeps its period); none when an arm would be
+accepted or the answer is unknown. `<reason>` is the text of `arm
+refused: <reason>` (the same table, `notices::reason`), for example
+`prearm: no RC`, `prearm: throttle not low`, `prearm: estimator not
+ready`, `prearm: compliance (Remote ID/fence)`, `prearm: kill switch is
+on`, `prearm: unexpected reset, reboot`, `prearm: battery low
+(BAT_WARN_V)`, `prearm: board setup fault (boot message)`.
 
 | Message | SITL link (`sim-runner`) | Board firmware |
 |---|---|---|
@@ -35,7 +78,7 @@ a reading; load and the other fields 0.
 | `SERVO_OUTPUT_RAW` | - | out, ~8 Hz: what the first eight outputs get, us (1000 stop/idle .. 2000 full), after the output map, the bench limit and the motor test |
 | `GPS_RAW_INT` | - | out, 5 Hz while a port has the GPS role: the receiver's own solution (not the estimate). `fix_type` 1 no fix .. 6 RTK fixed (1 with zeros while nothing came for 2 s), `lat`/`lon` 1e-7 deg, `alt` above mean sea level and `alt_ellipsoid`, mm; `eph` carries the position DOP of `NAV-PVT` (there is no HDOP in it), `epv` 65535; `vel` ground speed cm/s, `cog` course cdeg (65535 under 0.5 m/s); `satellites_visible` the satellites used; `h_acc`, `v_acc` mm and `vel_acc` mm/s from the receiver; `time_usec` UTC when the receiver has resolved it, else since boot. Not sent without a GPS port |
 | `RC_CHANNELS` | - | out, ~8 Hz: 16 CRSF channels while frames arrive, `chancount` 0 otherwise, link quality in `rssi` (0..254) |
-| `SYS_STATUS` | out, 1 Hz: the core's filtered pack voltage and the simulated current | out, 1 Hz: the ADC task's latest pack voltage (B1, not verified on the board), current -1 (not read) |
+| `SYS_STATUS` | out, 1 Hz: the core's filtered pack voltage and the simulated current | out, 1 Hz: the ADC task's latest pack voltage (B1, not verified on the board), current -1 (not read), the sensor, `AHRS` and `PREARM_CHECK` bits and the load (B7a, not verified on the board) |
 | `STATUSTEXT` | - (none sent today) | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned thrust gain `thrust gain 1.123 learned: saving, reboot in 8 s`; battery `battery 4S, 16.42 V` (INFO), `battery low: 13.95 V` (WARNING), `BATTERY CRITICAL: 13.10 V` (CRITICAL); `crates/firmware/src/notices.rs`) and a rotating status (see below) |
 | `COMMAND_LONG` / `COMMAND_ACK` | in / out | in / out |
 | `SET_MODE` | in | - |
@@ -160,7 +203,11 @@ bad B flow F rssi -55 drop D/U`, radio packets in and out, syslink
 checksum errors, sends held back by flow control, the radio's RSSI in dBm
 (0: none fresh, BLE reports none), tunnel frames dropped down / pieces
 dropped up) (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
-and reset cause; 1 loop timing (last, max, overruns, IMU errors); 2
+and reset cause (every boot line ends with the reset cause: `Oxipilot
+ready, reset: <cause>`, or a boot problem such as `board image has no
+crystal; reset: pin`, `imu did not answer (WHO_AM_I); reset: power-on`;
+the causes are `power-on`, `pin`, `software`, `WATCHDOG`, `BROWNOUT`,
+`unknown`, from the MCU's reset flags); 1 loop timing (last, max, overruns, IMU errors); 2
 barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
 baro, and notices lost from the queue; 7 motor outputs, DShot frames sent and the edge spread (largest spread of edge lateness in a frame, CPU cycles) and `ua`, the USB packets cancelled because the host did not take them; 8 RC link counters (bytes,
@@ -196,8 +243,9 @@ board image`). A limit cycle of the rate loop shows here as a frequency,
 which the 8 Hz motor telemetry (`SERVO_OUTPUT_RAW`) aliases into a
 steady-looking difference between the motors; at rest it reads `0 Hz 0
 dps` (gyro noise is about 0.05 deg/s, under the hysteresis). A notice
-takes the slot of that second. The firmware's `SYS_STATUS` carries the battery only; its `load`
-field is 0 (the load is in slot 16).
+takes the slot of that second; the `prearm:` line has its own tick and
+takes none. The firmware's `SYS_STATUS` `load` field carries the same
+1 s average as slot 16, in per mille.
 With the bench profile on, the bench warning (WARNING severity) goes out
 every other second and the rotation advances every two seconds, so every
 slot is still sent (a 40 s cycle).

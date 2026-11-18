@@ -217,7 +217,7 @@ a link-time fact, so it reaches the firmware twice:
   distinct offset, not per board.
 - **In the image** (record `TAG_APP_OFFSET`): at boot the firmware
   compares it with its own link offset; a mismatch is the boot fault
-  `firmware linked for another app_offset` and arming is refused.
+  `board image app_offset mismatch` and arming is refused.
 
 ## Loop rate (`loop_hz`)
 
@@ -225,7 +225,7 @@ a link-time fact, so it reaches the firmware twice:
 Crazyflie: 500 Hz, its IMU is on I2C; ADR-0024 D8). The firmware runs the
 rates in `oxi_board::load::SUPPORTED_LOOP_HZ` (500 and 1000 Hz); without
 the field a board runs 1 kHz as before. Any other rate is the boot fault
-`board loop_hz not supported by firmware` (arming refused; the IMU is not
+`board image loop_hz unsupported` (arming refused; the IMU is not
 created, the check comes first) instead of a silent 1 kHz, and boardlint
 warns about it. What the rate changes in the firmware: [Timing](../architecture/timing.md#loop-rate-from-the-board-image).
 

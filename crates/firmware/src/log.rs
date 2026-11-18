@@ -541,6 +541,19 @@ static WRITTEN_KB: AtomicU32 = AtomicU32::new(0);
 static INPUTS_OFF: AtomicU32 = AtomicU32::new(0);
 /// Longest log feed in a control step, us (measured on the board).
 pub static FEED_MAX_US: AtomicU32 = AtomicU32::new(0);
+/// The board image names a log flash (set by the writer at start).
+static IN_IMAGE: AtomicBool = AtomicBool::new(false);
+
+/// The log for `SYS_STATUS` (B7a): `None` with `LOG_MODE` 0 or no log
+/// flash in the board image; healthy while the writer runs (a download
+/// pause included), not while starting, after a flash error, or when the
+/// flash shares the IMU bus.
+pub fn health() -> Option<bool> {
+    if mode() == Mode::Off || !IN_IMAGE.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(STATE.load(Ordering::Relaxed) == RUNNING)
+}
 
 type FlashDev = FlashDevice<SpiDev, NoI2c>;
 
@@ -622,6 +635,12 @@ pub async fn encoder() -> ! {
 /// The writer: runs forever in the lowest-priority context.
 pub async fn run(image: Option<BoardImage>) -> ! {
     let shared = image.as_ref().is_some_and(flash_on_imu_bus);
+    IN_IMAGE.store(
+        image
+            .as_ref()
+            .is_some_and(|b| b.sensors().any(|s| s.family.as_str() == "flash")),
+        Ordering::Relaxed,
+    );
     let dev = if mode() == Mode::Off || shared {
         None
     } else {

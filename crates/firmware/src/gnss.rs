@@ -172,6 +172,21 @@ pub fn raw_message() -> Option<GpsRawInt> {
     })
 }
 
+/// The GPS for `SYS_STATUS` (B7a): `None` without a port with the GPS
+/// role; healthy while a 3D (or better) solution came within 2 s.
+pub fn health() -> Option<bool> {
+    if INSTANCE.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    let last = LAST_MS.load(Ordering::Relaxed);
+    let live = last != 0 && now_ms().wrapping_sub(last) <= 2000;
+    Some(
+        live && FIX
+            .latest()
+            .is_some_and(|f| !matches!(f.fix_type, GnssFixType::NoFix | GnssFixType::Fix2d)),
+    )
+}
+
 /// `gps6 115200 m10 10Hz 3d sat 14 hacc 1.2 bad 0` (port, baud,
 /// generation, rate, fix, satellites, horizontal accuracy in metres, bad
 /// frames), or what the search is doing.

@@ -121,6 +121,16 @@ Refusals outside `arm_reject_reason`:
 | board: malformed command | `COMPONENT_ARM_DISARM` with param1 other than exactly 1 or 0: COMMAND_ACK DENIED, not handed to the core | `arm refused: param1 must be 1 (0 disarms)` | none on the host (firmware binary; not verified on the board) |
 | board: ACK after 20 ms | the core's verdict is read 20 ms after the command was handed over; DENIED with the core's reason as STATUSTEXT | the core's reason | `arm_is_refused_and_reported_with_the_throttle_up` (SITL link, which answers from the same step); the 20 ms wait itself is not host-tested |
 
+**Asking without arming (B7a).** `Autopilot::arm_refusal(t)` returns
+what an arm request at `t` would get from the table above (`None`: it
+would be accepted), read-only and without an event: it is
+`arm_reject_reason` itself, so the pre-arm report cannot drift from the
+real check (test `the_pre_arm_query_says_what_an_arm_request_would_get`).
+The refusals outside it (`ArmSwitchHigh`, a clock fault in that step)
+belong to one arm attempt and are not part of the answer. The board
+reports the answer as the `SYS_STATUS` pre-arm bit and a `prearm:
+<reason>` line ([MAVLink contract](../reference/mavlink.md#board-sys_status-sensor-bits-b7a)).
+
 The ground station can arm, disarm and change mode on the board too
 (`COMMAND_LONG`, see the MAVLink contract): the firmware hands the
 command to the core through `COMMANDS`, where it gets the same checks.

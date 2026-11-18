@@ -163,6 +163,15 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
     }
 }
 
+/// The compass for `SYS_STATUS` (B7a): `None` when the board image has
+/// none; healthy while it runs (a lost or never found chip is not).
+pub fn health() -> Option<bool> {
+    match STATE.load(Ordering::Relaxed) {
+        NONE | NOT_IN_IMAGE => None,
+        s => Some(s == RUNNING),
+    }
+}
+
 /// `mag qmc5883l i2c1 0x0d rot 0 484 mG err 0`, or why there is none.
 pub fn text(t: &mut impl core::fmt::Write) {
     let bus = BUS.load(Ordering::Relaxed);

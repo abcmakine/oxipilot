@@ -86,7 +86,10 @@ firmware's clock configuration).
 1. **DFU request?** A magic word in reset-surviving RAM means "enter the
    ST bootloader": jump to system memory before anything else.
 2. **Reset cause** from `RCC_CSR` (power-on, pin, software, watchdog,
-   brown-out), flags cleared.
+   brown-out), flags cleared. Every boot line ends with it (B7a): `Oxipilot
+   ready, reset: pin`, and a boot problem too, `board image has no
+   crystal; reset: power-on` (the problem texts are at most 33 characters
+   so the cause always fits the STATUSTEXT).
 3. **Parameters:** a pending save is written to sector 10, then the
    stored table is loaded over the defaults ([storage](parameters.md)).
    `BENCH_PROFILE` from that table picks the compliance profile.
@@ -125,8 +128,7 @@ the normal patterns (all follow `boot_fault`).
 `Config::platform_fault` when the firmware CRC does not match its stamp
 (an unstamped development build is not a fault), the board setup did not
 finish (`boot_fault`: no board image, an image this build does not fit
-(`firmware linked for another app_offset`, `board loop_hz not supported
-by firmware`), IMU missing or not answering; no
+(`board image app_offset mismatch`, `board image loop_hz unsupported`), IMU missing or not answering; no
 crystal in the image, `BOOT_NO_HSE`, is only a warning), or the parameter store did not give
 the last saved table (`params::store_fault`: corrupt store, failed save).
 The core refuses every arm with `PlatformFault` for the whole run, and

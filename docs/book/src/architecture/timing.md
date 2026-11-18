@@ -34,7 +34,7 @@ board at 1 kHz. A board file without the field stays at 1 kHz exactly as
 before. The firmware runs a small, explicit set of rates,
 `oxi_board::load::SUPPORTED_LOOP_HZ` = 500 and 1000 Hz (each divides a
 second into whole microseconds); any other `loop_hz` boots with the fault
-`board loop_hz not supported by firmware` (arming refused, the loop at
+`board image loop_hz unsupported` (arming refused, the loop at
 1 kHz without an IMU), never a silent fallback, and boardlint warns about
 it. The rate is chosen once at boot (`fits_this_firmware`) and goes to:
 

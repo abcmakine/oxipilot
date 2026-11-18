@@ -650,6 +650,48 @@ fn sys_status_carries_the_battery_and_says_unknown_the_mavlink_way() {
 }
 
 #[test]
+fn sys_status_sensor_bits_are_the_mavlink_ones_and_absent_means_cleared() {
+    // MAV_SYS_STATUS_SENSOR values from the common dialect.
+    assert_eq!(SysStatus::SENSOR_GYRO, 0x01);
+    assert_eq!(SysStatus::SENSOR_ACCEL, 0x02);
+    assert_eq!(SysStatus::SENSOR_MAG, 0x04);
+    assert_eq!(SysStatus::SENSOR_BARO, 0x08);
+    assert_eq!(SysStatus::SENSOR_GPS, 0x20);
+    assert_eq!(SysStatus::SENSOR_RC_RECEIVER, 0x1_0000);
+    assert_eq!(SysStatus::SENSOR_AHRS, 0x20_0000);
+    assert_eq!(SysStatus::SENSOR_LOGGING, 0x100_0000);
+    assert_eq!(SysStatus::SENSOR_BATTERY, 0x200_0000);
+    assert_eq!(SysStatus::SENSOR_PREARM_CHECK, 0x1000_0000);
+    let s = SysStatus::battery(Some(16.0), None)
+        .with_sensor(SysStatus::SENSOR_PREARM_CHECK, Some(false))
+        .with_sensor(SysStatus::SENSOR_AHRS, Some(true))
+        .with_sensor(SysStatus::SENSOR_GPS, None)
+        // A battery below its warning: present, enabled, not healthy.
+        .with_sensor(SysStatus::SENSOR_BATTERY, Some(false));
+    let both = SysStatus::SENSOR_PREARM_CHECK | SysStatus::SENSOR_AHRS | SysStatus::SENSOR_BATTERY;
+    assert_eq!(s.onboard_control_sensors_present, both);
+    assert_eq!(s.onboard_control_sensors_enabled, both);
+    assert_eq!(s.onboard_control_sensors_health, SysStatus::SENSOR_AHRS);
+    // A sensor reported again replaces what was there.
+    let s = s.with_sensor(SysStatus::SENSOR_AHRS, None);
+    assert_eq!(
+        s.onboard_control_sensors_present & SysStatus::SENSOR_AHRS,
+        0
+    );
+    assert_eq!(s.onboard_control_sensors_health, 0);
+    round_trip(s);
+}
+
+#[test]
+fn sys_status_load_is_per_mille_and_never_past_full() {
+    let s = SysStatus::default();
+    assert_eq!(s.with_load_percent(Some(42)).load, 420);
+    assert_eq!(s.with_load_percent(Some(250)).load, 1000);
+    assert_eq!(s.with_load_percent(Some(u32::MAX)).load, 1000);
+    assert_eq!(s.with_load_percent(None).load, 0);
+}
+
+#[test]
 fn joystick_becomes_aetr_sticks_and_wild_axes_are_clamped() {
     let centre = ManualControl::default();
     assert_eq!(centre.sticks(), [1500, 1500, 1000, 1500]);

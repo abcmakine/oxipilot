@@ -99,6 +99,7 @@ owner's bench; what can be done in SITL comes first.
 | B5 (ADR-0022) | Learned thrust gain kept across a restart: `THR_GAIN`, written by the core at disarm, saved by the board | **Open: host side done (core + SITL), board side build-checked only** (2026-11-18; see B5 notes) | `Autopilot::store_thrust_gain`, `Event::ThrustGainLearned` (wire tag 23), log schema 15; firmware `params::gain_save_task` (automatic save across a reset 8 s after disarm when the gain moved 2 % or more); 70 parameters; `SimConfig::params` |
 | Battery (roadmap B1 code, B2; ADR-0023) | Battery voltage in `Inputs`, the log and the simulator; cell count, warning and critical levels, arming refusal, critical landing; `SYS_STATUS`; ADC read on the board | **Open: host side done (core, SITL, scenarios), board side build-checked only** (2026-11-18; see Battery notes). Not to be confused with the MSP bench row B1 above | `core_autopilot::battery`, `BatterySample`, `Inputs::battery` (log schema 16, `BLOCK` bit 13), events `BatteryDetected`/`BatteryWarning`/`BatteryCritical` (tags 24..26), `RejectReason::BatteryLow` (24); 75 parameters (`BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`, `BAT_CRIT_ACT`, `BAT_V_SCALE`); `sim_vehicles::battery`, `scenarios/battery/`; `oxi_mavlink::SysStatus`; board `[adc]`, image v4, `platform_embassy::adc`, firmware `battery.rs` |
 | B8 | Arming checks review: every refusal has a test, a STATUSTEXT and a row in the book's arming table | **done** (host; the board-only refusal is build-checked, 2026-11-18; see B8 notes) | arming table in `subsystems/modes-and-failsafe.md`; `RejectReason::ArmSwitchHigh` (wire 25, log schema 17) for the silent arm-switch-high-at-start case; `arm refused: already armed`; board STATUSTEXT for a malformed `COMPONENT_ARM_DISARM`; three new tests |
+| B7a | Vehicle side of OxiDeck's pre-flight card: `SYS_STATUS` sensor, `AHRS` and `PREARM_CHECK` bits, `prearm: <reason>`, the reset cause in every boot line | **Open: host side done, firmware builds for both boards; nothing on a board** (2026-11-18; see B7a notes) | `Autopilot::arm_refusal` (the arm check itself, read-only), `SysStatus::with_sensor` / `with_load_percent`, firmware `sys_status`, per-task `health()`, `notices::prearm_text` |
 | C4/C8 tools | Judging a flight from its log: `logdec --steps`, `--vibration` (with a `GYRO_LPF_HZ` recommendation), `--oscillation`, `--motors`, `--analyse` | **Open: host side done, proven on SITL logs and synthetic signals; no real flight log yet** (2026-11-18; see C4/C8 tools notes) | `tools/logdec/src/analysis/` (steps, vibration, oscillation, motors), `logdec::thin::thin_to_normal` (a replay log as `LOG_MODE` 1 would have it), CSVs `steps.csv`, `step_traces.csv`, `spectrum.csv`, `oscillation.csv`, `motors.csv`; example `sitl_flight`; log format unchanged, two changes proposed |
 
 | CF0 (ADR-0024) | Crazyflie as the first-flight vehicle: feasibility study for the brushed 2.1+ (primary) and the 2.1 Brushless; BMI088, BMP388 drivers and the `oxi-crtp` syslink/CRTP crate | **done, host side only** (2026-11-18; see CF0 notes); nothing wired into the firmware, nothing on hardware | ADR-0024 (pin maps from Bitcraze schematics, bootloader and DFU, link over Crazyradio and BLE, gap table with additive/restructuring per change, no-stick take-off, staged plan CF0..CF11, decisions D1..D8); roadmap track CF; `imu::bmi088` (I2C with gyro address search, SPI with dummy byte) and `baro::bmp388` (BMP388/BMP390) in the manifest at tier 0; `oxi-crtp` (Apache-2.0: syslink parser/encoder, CRTP packet, commander setpoint, thrust lock, battery and RSSI); trace player `@addr` and `N` lines; 39 new tests |
@@ -172,6 +173,7 @@ owner's bench; what can be done in SITL comes first.
 | CF2/CF3/CF5 Crazyflie board, link offset, brushed PWM (2026-11-18) | flash total 255360 B (GEPRC, default build) / 255344 B (`OXI_BOARD=boards/crazyflie-2-1.toml`, linked at 0x08004000) | RAM 67140 B (both) | against the integration row: +3600 B flash, +824 B RAM (PWM driver and statics, the larger `BoardImage` copies in the main task's future); the Crazyflie build's firmware region is 752 KB (0xBC000), 514704 B left; not flashed |
 | CF4 syslink, MAVLink over CRTP, I2C IMU (2026-11-18) | flash total 262016 B (GEPRC, default build) / 262048 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72412 B (both) | against the CF2/CF3/CF5 row: +6656 B / +6704 B flash, +5272 B RAM (the radio MAVLink task's future 2968 B, the syslink DMA buffer 1 KB, tunnel queue 528 B and pipe; `oxi-crtp` linked); the Crazyflie build's 752 KB region has 508000 B left; not flashed |
 | CF4 loop rate + CF6 nano class (2026-11-18) | flash total 263848 B (GEPRC, default build) / 263888 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72460 B (both) | against 03f15b3 rebuilt now (GEPRC 262056 B / 72412 B): +1792 B flash, +48 B RAM (rate-aware divisors held as fields, the nano branch of the vehicle model, the power hold); llvm-size: .text 215976 / 216016, .rodata 23984, .data 23496, .bss 46904, .uninit 2060, .vector_table 392; the Crazyflie build's 752 KB region has 506160 B left; not flashed |
+| B7a pre-arm report (2026-11-18) | flash total 264856 B (GEPRC, default build) / 264896 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72468 B (both) | against 07e2bf8 (263848 B / 263888 B, 72460 B): +1008 B flash, +8 B RAM (`sys_status`, the per-task health answers, the pre-arm atomics and line); llvm-size: .text 217000 / 217040, .rodata 23968, .data 23496, .bss 46912, .uninit 2060, .vector_table 392; not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -2131,6 +2133,61 @@ Configuration"); the code was not read.
   grow, or the header has to be split, before many more parameters come.
 - **Gates:** all 12 pass on the merged tree, JSBSim included. Nothing of
   this ran on a board.
+
+## B7a notes (2026-11-18): the vehicle side of the pre-flight card
+
+- **What:** the board firmware reports what OxiDeck's pre-flight card
+  (`feat/preflight-and-logs`, `docs/contract.md`) asked for: the
+  `SYS_STATUS` pre-arm, `AHRS` and sensor bits, the load, a rotating
+  `prearm: <reason>` and the reset cause in every boot line.
+- **One check:** `Autopilot::arm_refusal(t)` (core, additive, read-only,
+  time as an argument) is `arm_reject_reason`, the function the arm
+  command and the arm switch run; the test
+  `the_pre_arm_query_says_what_an_arm_request_would_get` steps a vehicle
+  through no RC, throttle up and ready and checks that the query and the
+  next arm request agree.
+- **Spread, not added to a step:** the control interrupt asks at most
+  every 100 ms of steps, and only on a step that so far took less than
+  half the worst step seen, so the question never makes a worst step;
+  the answer and its time go to atomics (`PREARM`, `PREARM_MS`), and the
+  battery monitor's warning flag with it. Everything else (`SYS_STATUS`,
+  the line) is built in the telemetry task from published state.
+- **Bits (present / healthy), all from the board image or a task's own
+  state, no board names:** gyro and accel 0x1/0x2 (an IMU in the image /
+  set up and no new read error), mag 0x4 (compass in the image / running),
+  baro 0x8 (in the image / running), GPS 0x20 (a GPS port / 3D fix within
+  2 s), RC 0x10000 (a receiver port or ground sticks seen / frames within
+  500 ms), AHRS 0x200000 (always / `supports_attitude_control`), logging
+  0x1000000 (`LOG_MODE` not 0 and a log flash in the image / writer
+  running), battery 0x2000000 (a voltage / not under `BAT_WARN_V` per
+  cell), pre-arm 0x10000000 (always / armed, or the latest answer within
+  1 s says an arm would be accepted). `load`: 1 s average, per mille.
+- **Texts:** `prearm: <reason>` (NOTICE), every 2 s on its own telemetry
+  tick (the 20-slot rotation keeps its period), only disarmed and refused;
+  `<reason>` is the `arm refused:` table's text. Boot lines: `Oxipilot
+  ready, reset: <cause>` unchanged; a boot problem now reads `<problem>;
+  reset: <cause>`. To fit 50 characters three problem texts were
+  shortened and two renamed so every boot line starts with a prefix the
+  card reads as the boot line: `no board image in flash sector 11`,
+  `board image has no crystal`, `board image app_offset mismatch` (was
+  `firmware linked for another app_offset`, which the card took for a
+  firmware line), `board image loop_hz unsupported` (was `board loop_hz
+  not supported by firmware`). The reset cause was already read
+  generically from the MCU's reset flags (`take_reset_cause`, F15d).
+- **Against OxiDeck's card (read, not changed):** it reads `0x10000000`
+  and `0x200000` exactly as sent, and `Oxipilot ready, reset: <cause>`.
+  Not matched yet on its side: it does not parse `prearm:` lines (its
+  proposal says to map them with the refusal table, which the texts
+  follow), and its boot parser takes a reason only after `Oxipilot
+  ready, reset: `, so `board image has no crystal; reset: pin` still
+  reads as "no reset cause" there. Its contract also asked for SYS_STATUS
+  and the rotation in the SITL: not done (the SITL sends the battery bit
+  only, no STATUSTEXT).
+- **Found:** `SYS_STATUS` and `GPS_RAW_INT` both use frame slot 5 at
+  telemetry tick 12 of each second, so that second's `GPS_RAW_INT` is
+  overwritten (4 of 5 a second go out); left as it was.
+- **Not verified:** firmware build only, both boards; nothing ran on a
+  board. Board images byte-identical to 07e2bf8 (`cmp`, all three).
 
 
 ## Road to first flight (agreed 2026-11-12)

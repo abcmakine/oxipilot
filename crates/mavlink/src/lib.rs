@@ -430,8 +430,55 @@ msg!(
 );
 
 impl SysStatus {
+    /// `MAV_SYS_STATUS_SENSOR_3D_GYRO`.
+    pub const SENSOR_GYRO: u32 = 1 << 0;
+    /// `MAV_SYS_STATUS_SENSOR_3D_ACCEL`.
+    pub const SENSOR_ACCEL: u32 = 1 << 1;
+    /// `MAV_SYS_STATUS_SENSOR_3D_MAG`.
+    pub const SENSOR_MAG: u32 = 1 << 2;
+    /// `MAV_SYS_STATUS_SENSOR_ABSOLUTE_PRESSURE` (the barometer).
+    pub const SENSOR_BARO: u32 = 1 << 3;
+    /// `MAV_SYS_STATUS_SENSOR_GPS`.
+    pub const SENSOR_GPS: u32 = 1 << 5;
+    /// `MAV_SYS_STATUS_SENSOR_RC_RECEIVER`.
+    pub const SENSOR_RC_RECEIVER: u32 = 1 << 16;
+    /// `MAV_SYS_STATUS_AHRS`: the attitude estimate.
+    pub const SENSOR_AHRS: u32 = 1 << 21;
+    /// `MAV_SYS_STATUS_LOGGING`: the on-board log.
+    pub const SENSOR_LOGGING: u32 = 1 << 24;
     /// `MAV_SYS_STATUS_SENSOR_BATTERY`.
     pub const SENSOR_BATTERY: u32 = 1 << 25;
+    /// `MAV_SYS_STATUS_PREARM_CHECK`: healthy when an arm request would be
+    /// accepted now (always healthy while armed, as the definition says).
+    pub const SENSOR_PREARM_CHECK: u32 = 1 << 28;
+
+    /// The same report with sensor `bit` set as `state` says: `None`
+    /// clears it (not on this vehicle), `Some(healthy)` makes it present
+    /// and enabled, and healthy or not.
+    #[must_use]
+    pub const fn with_sensor(mut self, bit: u32, state: Option<bool>) -> Self {
+        self.onboard_control_sensors_present &= !bit;
+        self.onboard_control_sensors_enabled &= !bit;
+        self.onboard_control_sensors_health &= !bit;
+        if let Some(healthy) = state {
+            self.onboard_control_sensors_present |= bit;
+            self.onboard_control_sensors_enabled |= bit;
+            if healthy {
+                self.onboard_control_sensors_health |= bit;
+            }
+        }
+        self
+    }
+
+    /// The same report with the main loop load from a percentage (`None`:
+    /// not measured yet, sent as 0); clamped to 0..=1000 per mille.
+    #[must_use]
+    pub fn with_load_percent(mut self, percent: Option<u32>) -> Self {
+        self.load = percent.map_or(0, |p| {
+            u16::try_from(p.saturating_mul(10).min(1000)).unwrap_or(1000)
+        });
+        self
+    }
 
     /// Battery fields from a pack voltage and current (`None`: unknown or
     /// not measured), everything else zero; the remaining charge is not

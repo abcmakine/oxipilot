@@ -459,6 +459,52 @@ fn connect_rc(a: &mut Autopilot, at: u64) {
 }
 
 #[test]
+fn the_pre_arm_query_says_what_an_arm_request_would_get() {
+    // B7a: the query is the arm check itself, so between two steps it
+    // names exactly the reason the next arm request is refused with.
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let arm = [cmd(CommandSource::GroundStation, Command::Arm)];
+    let mut k = 500_000;
+    for (r, expected) in [
+        (None, Some(RejectReason::RcMissing)),
+        (Some(rc(1600)), Some(RejectReason::ThrottleNotLow)),
+        (Some(rc(1000)), None),
+    ] {
+        let o = a.step(
+            t(k),
+            &Inputs {
+                rc: r,
+                ..Inputs::empty()
+            },
+        );
+        let asked = a.arm_refusal(t(k));
+        assert_eq!(asked, expected);
+        // Asking changes nothing and queues nothing.
+        assert_eq!(a.arm_refusal(t(k)), asked);
+        assert!(!events(&o).any(|e| matches!(e, Event::ArmRejected { .. })));
+        assert_eq!(a.mode(), FlightMode::Disarmed);
+        k += 1000;
+        let o = a.step(
+            t(k),
+            &Inputs {
+                commands: &arm,
+                rc: r,
+                ..Inputs::empty()
+            },
+        );
+        let refused = events(&o).find_map(|e| match e {
+            Event::ArmRejected { reason } => Some(reason),
+            _ => None,
+        });
+        assert_eq!(refused, expected);
+        k += 1000;
+    }
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    assert_eq!(a.arm_refusal(t(k)), Some(RejectReason::AlreadyInState));
+}
+
+#[test]
 fn arm_conditions_are_checked_in_order_when_the_estimate_is_ready() {
     // Firmware default: no compliance module, Remote ID is awaited → rejection.
     let mut a = ap();

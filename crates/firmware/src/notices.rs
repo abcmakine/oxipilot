@@ -265,6 +265,18 @@ pub fn take() -> Option<StatusText> {
     })
 }
 
+/// `prearm: <reason>` (B7a): why an arm request would be refused now, in
+/// the words of `arm refused: <reason>` (the same table, [`reason`]).
+/// Severity notice: a state, not an event.
+pub fn prearm_text(code: u32) -> StatusText {
+    let mut t = Buf { b: [0; 50], n: 0 };
+    let _ = write!(t, "prearm: {}", reason(code));
+    StatusText {
+        severity: severity::NOTICE,
+        text: Text50(t.b),
+    }
+}
+
 fn reason(code: u32) -> &'static str {
     const ALL: [RejectReason; 26] = [
         RejectReason::EstimatorNotReady,

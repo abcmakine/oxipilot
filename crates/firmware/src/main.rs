@@ -63,8 +63,8 @@ use oxi_log::download::{Reply, Request};
 use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData, LogEntry,
     LogRequestData, LogRequestEnd, LogRequestList, MAX_FRAME_LEN, ManualControl, Message,
-    ParamRequestList, ParamRequestRead, ParamSet, Parser, StatusText, Text50, cmd, custom_mode,
-    encode, mode_flag, result, severity, state,
+    ParamRequestList, ParamRequestRead, ParamSet, Parser, StatusText, SysStatus, Text50, cmd,
+    custom_mode, encode, mode_flag, result, severity, state,
 };
 use platform_embassy::gpio::Pin;
 use platform_embassy::i2c::I2cBus;
@@ -140,6 +140,10 @@ struct Ctrl {
     since_table: u16,
     /// Steps between two table publications (250 ms of steps).
     table_every: u16,
+    /// Steps since the pre-arm answer was last taken ([`PREARM`]).
+    since_prearm: u16,
+    /// Steps between two pre-arm answers at least (100 ms of steps).
+    prearm_every: u16,
     /// 1 s average step load (`oxi_board::load`); its flag refuses arming.
     load: LoadWindow,
     /// Yaw-rate oscillation over the running second (bench diagnostic).
@@ -155,6 +159,21 @@ struct IsrCell(UnsafeCell<Option<Ctrl>>);
 // SAFETY: see the type's documentation - a single owner at a time.
 unsafe impl Sync for IsrCell {}
 static CTRL: IsrCell = IsrCell(UnsafeCell::new(None));
+
+/// The latest pre-arm answer of the core (B7a), taken in the control
+/// interrupt: [`PREARM_NONE`] before the first, [`PREARM_ARMED`],
+/// [`PREARM_OK`] (an arm request would be accepted) or [`PREARM_REFUSED`]
+/// with the `RejectReason` code in the low byte.
+static PREARM: AtomicU32 = AtomicU32::new(PREARM_NONE);
+/// When [`PREARM`] was taken, ms since boot (0: never).
+static PREARM_MS: AtomicU32 = AtomicU32::new(0);
+const PREARM_NONE: u32 = 0;
+const PREARM_ARMED: u32 = 1;
+const PREARM_OK: u32 = 2;
+const PREARM_REFUSED: u32 = 0x100;
+/// The battery monitor's filtered voltage is under `BAT_WARN_V` per cell
+/// (taken with [`PREARM`]).
+static BATTERY_LOW: AtomicBool = AtomicBool::new(false);
 
 /// Control loop timing (DWT cycle counter), microseconds.
 static LOOP_LAST_US: AtomicU32 = AtomicU32::new(0);
@@ -369,16 +388,20 @@ const BOOT_NO_HSE: u8 = 6;
 const BOOT_APP_OFFSET: u8 = 7;
 const BOOT_LOOP_RATE: u8 = 8;
 
+/// The boot line before its reset cause: at most 33 characters, so
+/// "; reset: BROWNOUT" still fits the 50 of a STATUSTEXT; each starts with
+/// one of the prefixes the ground station reads as the boot line
+/// (`Oxipilot `, `no board image`, `board image `, `imu `).
 fn boot_text(code: u8) -> &'static str {
     match code {
-        BOOT_NO_IMAGE => "no board image in flash sector 11 (0x080E0000)",
+        BOOT_NO_IMAGE => "no board image in flash sector 11",
         BOOT_NO_IMU => "board image has no imu sensor",
         BOOT_IMU_BUS => "imu bus could not be configured",
         BOOT_IMU_DRIVER => "imu driver not in this firmware",
         BOOT_IMU_INIT => "imu did not answer (WHO_AM_I)",
-        BOOT_NO_HSE => "board image has no crystal; USB clock inexact",
-        BOOT_APP_OFFSET => "firmware linked for another app_offset",
-        BOOT_LOOP_RATE => "board loop_hz not supported by firmware",
+        BOOT_NO_HSE => "board image has no crystal",
+        BOOT_APP_OFFSET => "board image app_offset mismatch",
+        BOOT_LOOP_RATE => "board image loop_hz unsupported",
         _ => "Oxipilot ready",
     }
 }
@@ -743,6 +766,29 @@ fn TIM6_DAC() {
             params::TABLE.publish(*c.ap.params());
             c.since_table = 0;
         }
+        // Pre-arm answer (B7a): the core's own arm check, read-only, at
+        // most every 100 ms and only on a step with room, one that so far
+        // took less than half the worst step seen, so this never makes a
+        // worst step. The telemetry task reports it.
+        c.since_prearm = c.since_prearm.saturating_add(1);
+        if c.since_prearm >= c.prearm_every
+            && (cycles().wrapping_sub(start) / 168).saturating_mul(2)
+                < LOOP_MAX_US.load(Ordering::Relaxed)
+        {
+            c.since_prearm = 0;
+            let low =
+                c.ap.battery()
+                    .below_warning(core_autopilot::params::battery(c.ap.params()));
+            BATTERY_LOW.store(low, Ordering::Relaxed);
+            let v = if flags & (1 << 4) != 0 {
+                PREARM_ARMED
+            } else {
+                c.ap.arm_refusal(t)
+                    .map_or(PREARM_OK, |r| PREARM_REFUSED | r as u32)
+            };
+            PREARM.store(v, Ordering::Relaxed);
+            PREARM_MS.store(now_ms.max(1), Ordering::Relaxed);
+        }
         c.wdg.feed();
     }
     let us = cycles().wrapping_sub(start) / 168;
@@ -927,6 +973,8 @@ async fn main(_thread: Spawner) {
         cmd_rx: COMMANDS.subscribe(),
         since_table: table_every,
         table_every,
+        since_prearm: 0,
+        prearm_every: u16::try_from(steps_in_ms(100, loop_hz)).unwrap_or(u16::MAX),
         load: LoadWindow::for_rate(loop_hz),
         yaw_osc: YawOsc::new(loop_hz),
     };
@@ -1090,6 +1138,7 @@ async fn mavlink_link(mut class: Transport) -> ! {
     loop {
         class.wait_connection().await;
         let mut tick: u32 = 0;
+        let mut imu_errors_seen = IMU_ERRORS.load(Ordering::Relaxed);
         loop {
             let o = OUTPUTS
                 .latest()
@@ -1127,7 +1176,8 @@ async fn mavlink_link(mut class: Transport) -> ! {
             }
             if tick % 25 == 12 {
                 // Battery voltage (B1), 1 Hz; no current sensor read yet.
-                let st = oxi_mavlink::SysStatus::battery(battery::voltage_v(), None);
+                // B7a: the sensor, estimate and pre-arm bits and the load.
+                let st = sys_status(&mut imu_errors_seen);
                 add(5, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
             }
             if let Some(st) = notices::take() {
@@ -1145,6 +1195,13 @@ async fn mavlink_link(mut class: Transport) -> ! {
                     },
                     text: Text50(text),
                 };
+                add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+            } else if tick % 50 == 30
+                && let Some(code) = prearm_refusal()
+            {
+                // B7a: every 2 s, between the rotation's lines, while
+                // disarmed and an arm request would be refused.
+                let st = notices::prearm_text(code);
                 add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
             } else if tick.is_multiple_of(25) {
                 // Rotate the boot status, the loop timing and the baro.
@@ -2039,12 +2096,80 @@ fn heartbeat() -> Heartbeat {
     }
 }
 
+/// The latest pre-arm answer (B7a), if taken within the last second:
+/// `Some(None)` armed or an arm request would be accepted, `Some(Some(code))`
+/// refused with that `RejectReason` code; `None`: not known.
+fn prearm_state() -> Option<Option<u32>> {
+    let at = PREARM_MS.load(Ordering::Relaxed);
+    let now = u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX);
+    if at == 0 || now.saturating_sub(at) > 1000 {
+        return None;
+    }
+    match PREARM.load(Ordering::Relaxed) {
+        PREARM_ARMED | PREARM_OK => Some(None),
+        v if v & PREARM_REFUSED != 0 => Some(Some(v & 0xFF)),
+        _ => None,
+    }
+}
+
+/// The reason code of the `prearm:` line: disarmed and refused now.
+fn prearm_refusal() -> Option<u32> {
+    if is_armed() {
+        return None;
+    }
+    prearm_state().flatten()
+}
+
+/// `SYS_STATUS` (B7a). Each sensor bit is set present and enabled only
+/// when the board image has that sensor (an unknown image: none), and
+/// healthy as its task reports it; the estimate (`AHRS`) and the core's
+/// arm check (`PREARM_CHECK`) are always present. `imu_seen` is the IMU
+/// error count at the last report: a new error makes the gyro and the
+/// accelerometer unhealthy for one report.
+fn sys_status(imu_seen: &mut u8) -> SysStatus {
+    let boot = BOOT.load(Ordering::Relaxed);
+    let errors = IMU_ERRORS.load(Ordering::Relaxed);
+    let imu = match boot {
+        BOOT_NO_IMAGE | BOOT_NO_IMU => None,
+        BOOT_IMU_BUS | BOOT_IMU_DRIVER | BOOT_IMU_INIT => Some(false),
+        _ => Some(errors == *imu_seen),
+    };
+    *imu_seen = errors;
+    let baro = match BARO_STATE.load(Ordering::Relaxed) {
+        BARO_NONE | BARO_NOT_IN_IMAGE => None,
+        s => Some(s == BARO_RUNNING),
+    };
+    let o = OUTPUTS.latest();
+    let attitude = o
+        .as_ref()
+        .is_some_and(|o| o.state.flags.supports_attitude_control());
+    let armed = o.as_ref().is_some_and(Outputs::is_armed);
+    let prearm = armed || prearm_state() == Some(None);
+    let load = LOAD_PERCENT.load(Ordering::Relaxed);
+    let voltage = battery::voltage_v();
+    SysStatus::battery(voltage, None)
+        .with_sensor(SysStatus::SENSOR_GYRO, imu)
+        .with_sensor(SysStatus::SENSOR_ACCEL, imu)
+        .with_sensor(SysStatus::SENSOR_BARO, baro)
+        .with_sensor(SysStatus::SENSOR_MAG, mag::health())
+        .with_sensor(SysStatus::SENSOR_GPS, gnss::health())
+        .with_sensor(SysStatus::SENSOR_RC_RECEIVER, rc::health())
+        .with_sensor(SysStatus::SENSOR_LOGGING, log::health())
+        .with_sensor(
+            SysStatus::SENSOR_BATTERY,
+            voltage.map(|_| !BATTERY_LOW.load(Ordering::Relaxed)),
+        )
+        .with_sensor(SysStatus::SENSOR_AHRS, Some(attitude))
+        .with_sensor(SysStatus::SENSOR_PREARM_CHECK, Some(prearm))
+        .with_load_percent((load != u32::MAX).then_some(load))
+}
+
 fn status() -> StatusText {
     let code = BOOT.load(Ordering::Relaxed);
     let reset = RESET.load(Ordering::Relaxed);
     let fault = reset == ResetCause::Watchdog as u8 || reset == ResetCause::Brownout as u8;
+    let mut t = TextBuf { b: [0; 50], n: 0 };
     if code == BOOT_OK {
-        let mut t = TextBuf { b: [0; 50], n: 0 };
         let _ = write!(t, "Oxipilot ready, reset: {}", reset_name(reset));
         return StatusText {
             severity: if fault {
@@ -2055,14 +2180,17 @@ fn status() -> StatusText {
             text: Text50(t.b),
         };
     }
+    // B7a: every boot line carries the reset cause (the texts leave room
+    // for "; reset: BROWNOUT").
+    let _ = write!(t, "{}; reset: {}", boot_text(code), reset_name(reset));
     StatusText {
         // No crystal: a warning, as for arming (`boot_fault`).
-        severity: if boot_fault() {
+        severity: if boot_fault() || fault {
             severity::CRITICAL
         } else {
             severity::WARNING
         },
-        text: Text50::from_text(boot_text(code)),
+        text: Text50(t.b),
     }
 }
 

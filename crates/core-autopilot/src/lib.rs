@@ -2277,6 +2277,16 @@ impl Autopilot {
         }
     }
 
+    /// Why an arm request at `t` would be refused now, by the very check
+    /// `Command::Arm` and the arm switch run (`None`: it would be
+    /// accepted; armed: `AlreadyInState`). Read-only: nothing changes, no
+    /// event is queued. For pre-arm reports (B7a: the `SYS_STATUS` pre-arm
+    /// bit and the `prearm:` line); the platform calls it between steps.
+    #[must_use]
+    pub fn arm_refusal(&self, t: Timestamp) -> Option<RejectReason> {
+        self.arm_reject_reason(t)
+    }
+
     /// Reason arming was rejected; `None` means arming is allowed.
     fn arm_reject_reason(&self, t: Timestamp) -> Option<RejectReason> {
         if self.mode != FlightMode::Disarmed {

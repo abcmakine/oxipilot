@@ -126,6 +126,18 @@ pub fn channel_up(ch: usize) -> bool {
     live && CH.get(ch).is_some_and(|c| c.load(Ordering::Relaxed) > 1100)
 }
 
+/// The RC receiver for `SYS_STATUS` (B7a): present with a receiver port,
+/// or once ground-station sticks arrived on a board without one; healthy
+/// while frames come (within 500 ms, as `RC_CHANNELS`).
+pub fn health() -> Option<bool> {
+    let now = u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX);
+    let last = LAST_MS.load(Ordering::Relaxed);
+    if INSTANCE.load(Ordering::Relaxed) == 0 && last == 0 {
+        return None;
+    }
+    Some(last != 0 && now.saturating_sub(last) <= 500)
+}
+
 /// `rc usart2 rx B ok G bad X ping P info I`.
 pub fn link_text(t: &mut impl core::fmt::Write) {
     let _ = write!(
