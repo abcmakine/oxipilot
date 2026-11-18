@@ -20,15 +20,17 @@
 | `oxi-board` | `crates/board` | Apache-2.0 | Board definition, lint, board image, firmware stamp, loop load window |
 | `oxi-mavlink` | `crates/mavlink` | Apache-2.0 | MAVLink 2 framing and messages |
 | `oxi-esc` | `crates/esc` | Apache-2.0 | ESC bootloader link, read-only (ADR-0018): frames, CRC-16/ARC, sans-I/O client, ESC identification, simulated bootloader |
+| `oxi-report` | `crates/report` | GPL-3.0-or-later | What the vehicle reports about itself in MAVLink, shared by the firmware and the SITL: `SYS_STATUS` bits (`sys_status`), the refusal words (`reason_text`), the `prearm:` and boot lines, the height message (`local_position`) |
+| `oxi-crtp` | `crates/crtp` | Apache-2.0 | Crazyflie syslink framing and CRTP packets (ADR-0024): parser, commander setpoint, battery and RSSI reports, the syslink session state machine (`link`), MAVLink 2 in 18-byte CRTP pieces (`tunnel`) |
 | `platform-embassy` | `crates/platform-embassy` | GPL-3.0-or-later | STM32F4 platform (outside the workspace) |
 | `platform-host`, `platform-hil` | `crates/platform-*` | GPL-3.0-or-later | Host and HIL platforms: **empty placeholders** today |
 | `firmware` | `crates/firmware` | GPL-3.0-or-later | The binary (outside the workspace) |
-| `sim-physics`, `sim-sensors`, `sim-vehicles` | `sim/*` | Apache-2.0 | Physics, sensor and vehicle models |
+| `sim-physics`, `sim-sensors`, `sim-vehicles` | `sim/*` | Apache-2.0 | Physics, sensor and vehicle models (and the battery pack, `sim_vehicles::battery`) |
 | `oxi-simlink` | `sim/simlink` | Apache-2.0 | External simulator bridge protocol |
 | `sim-runner` | `sim/runner` | GPL-3.0-or-later | SITL runner, MAVLink link, scenarios |
 | `boardlint`, `fwstamp` | `tools/*` | Apache-2.0 | Board lint and image, firmware stamp |
 | `logget` | `tools/logget` | Apache-2.0 | Lists and downloads the board's flight logs over MAVLink |
-| `logdec` | `tools/logdec` | GPL-3.0-or-later | Log decoder: CSV per record kind, summary, gyro spectrum (links the GPL log crate) |
+| `logdec` | `tools/logdec` | GPL-3.0-or-later | Log decoder: CSV per record kind, summary, gyro spectrum; flight analyses: step responses, vibration and `GYRO_LPF_HZ` advice, oscillation, motor outputs (links the GPL log crate) |
 | `sizecheck` | `tools/sizecheck` | Apache-2.0 | Size tool: **placeholder, not implemented yet** (the size gate is in `tools/ci/kapilar.sh`) |
 | `replay`, `paramgen`, `msp-bench` | `tools/*` | GPL-3.0-or-later | Log replay, parameter reference, Betaflight bench |
 
@@ -52,5 +54,5 @@ Inside crates, besides `src/`: `crates/drivers/manifest.toml` and
 generator, see [Drivers](../subsystems/drivers.md)),
 `crates/drivers/tests/traces` (recorded bus traces the driver tests play
 back), `tools/boardlint/tests` (board and MCU fixtures for the boardlint
-tests). The firmware's `memory.x`, `build.rs` and `.cargo/config.toml` are
+tests). The firmware's `link/memory.x`, `build.rs` and `.cargo/config.toml` are
 described in [Firmware boot](../subsystems/firmware-boot.md).

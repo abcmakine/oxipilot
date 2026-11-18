@@ -90,6 +90,11 @@ fn full_step() -> LoggedStep {
                 source: CommandSource::Rc,
                 command: Command::EmergencyStop { confirm: true },
             },
+            StampedCommand {
+                t: ts(12_202),
+                source: CommandSource::GroundStation,
+                command: Command::CalibrateMag,
+            },
         ],
         params: alloc::vec![ParamUpdate {
             t: ts(12_300),
@@ -110,6 +115,20 @@ fn full_step() -> LoggedStep {
         ]),
         motor_outputs_held: true,
         system_overloaded: true,
+        battery: alloc::vec![
+            core_types::BatterySample {
+                t: ts(12_000),
+                id: SensorId(0),
+                voltage_v: 15.8,
+                current_a: Some(12.5),
+            },
+            core_types::BatterySample {
+                t: ts(12_100),
+                id: SensorId(0),
+                voltage_v: 15.7,
+                current_a: None,
+            },
+        ],
     }
 }
 
@@ -222,8 +241,20 @@ fn output_round_trips_bit_for_bit() {
             kind: SensorKind::Gnss,
         },
     );
+    o.events
+        .push(ts(77), Event::MagCalProgress { done: 0b1011_0110 });
+    for outcome in core_types::MagCalOutcome::ALL {
+        o.events.push(
+            ts(77),
+            Event::MagCalibration {
+                outcome,
+                field_mg: 487,
+            },
+        );
+    }
     o.events.add_dropped(5);
     o.step_duration = Some(core_types::Duration::from_micros(310));
+    o.rate_sp_rps = Vec3::new(0.5, -1.25, 3.0);
 
     let mut buf = [0u8; RECOMMENDED_BUF];
     let n = write_outputs(&o, &mut buf).unwrap();
@@ -240,6 +271,78 @@ fn output_round_trips_bit_for_bit() {
     o2.actuators.servos[1] = 0.0;
     assert_eq!(g2, o2);
     assert_eq!(g.events.dropped(), 5);
+}
+
+#[test]
+fn the_largest_outputs_record_fits_the_firmwares_outputs_buffer() {
+    // Every field at its widest: all motors and servos, a full event
+    // queue of the longest event (a rejected parameter carries its
+    // 16-byte name), a geofence margin and both compliance limits, a step
+    // time and the rate setpoint (schema 19).
+    let mut o = Outputs::safe(ts(u64::MAX / 2));
+    o.actuators.motor_count = u8::try_from(core_types::MAX_MOTORS).unwrap();
+    o.actuators.servo_count = u8::try_from(core_types::MAX_SERVOS).unwrap();
+    o.compliance.geofence = GeofenceVerdict::Approaching {
+        margin_m: 1.0,
+        zone: u8::MAX,
+    };
+    o.compliance.max_alt_m = Some(120.0);
+    o.compliance.max_speed_mps = Some(30.0);
+    for _ in 0..core_types::MAX_EVENTS_PER_STEP {
+        o.events.push(
+            ts(u64::MAX / 2),
+            Event::ParamRejected {
+                id: ParamId::from_name("ABCDEFGHIJKLMNOP"),
+            },
+        );
+    }
+    o.events.add_dropped(u16::MAX);
+    o.step_duration = Some(core_types::Duration::from_micros(i64::MAX / 2));
+    o.rate_sp_rps = Vec3::new(1.0, 2.0, 3.0);
+    let mut buf = [0u8; RECOMMENDED_BUF];
+    let n = write_outputs(&o, &mut buf).unwrap();
+    assert!(
+        n <= MAX_OUTPUTS_FRAME,
+        "outputs record {n} B no longer fits the firmware's {MAX_OUTPUTS_FRAME} B buffer"
+    );
+    // The rate setpoint is a fixed 12 bytes of it, zero or not.
+    o.rate_sp_rps = Vec3::ZERO;
+    assert_eq!(write_outputs(&o, &mut buf).unwrap(), n);
+    // Measured 2026-11-18 (schema 19): 486 B, 286 B without the events;
+    // the old 300 B buffer held neither a full queue nor much margin.
+}
+
+#[test]
+fn events_with_a_payload_added_late_round_trip() {
+    // Tags added after the first schema: a missing `get` arm shows here.
+    for e in [
+        Event::GyroCalibration { ok: true },
+        Event::AccelCalSide {
+            side: 3,
+            done: 0b10_1001,
+        },
+        Event::AccelCalibration { ok: false },
+        Event::ThrustGainLearned { gain: 1.234 },
+        Event::BatteryDetected {
+            cells: 4,
+            voltage_v: 16.1,
+        },
+        Event::BatteryWarning { voltage_v: 13.9 },
+        Event::BatteryCritical { voltage_v: 13.1 },
+        Event::ArmRejected {
+            reason: RejectReason::BatteryLow,
+        },
+        Event::ArmRejected {
+            reason: RejectReason::ArmSwitchHigh,
+        },
+    ] {
+        let mut o = Outputs::safe(ts(5));
+        o.events.push(ts(5), e);
+        let mut buf = [0u8; RECOMMENDED_BUF];
+        let n = write_outputs(&o, &mut buf).unwrap();
+        let g = decode_outputs(single_frame(&buf[..n]).payload).unwrap();
+        assert_eq!(g.events.iter().next(), Some((ts(5), e)), "{e:?}");
+    }
 }
 
 #[test]

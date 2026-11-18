@@ -62,6 +62,14 @@ pub struct SimConfig {
     pub controller_prop_in: Option<f32>,
     /// The autopilot's `GYRO_LPF_HZ` at boot; `None`: the default.
     pub gyro_lpf_hz: Option<f32>,
+    /// The parameter table the autopilot boots with, as a board loads it
+    /// from storage (a restart: the table of an earlier run); `None`: the
+    /// defaults. `gyro_lpf_hz` applies on top.
+    pub params: Option<core_autopilot::params::Params>,
+    /// The battery pack and its voltage monitor (10 Hz samples to the
+    /// core); `None` (default): no battery sensor, as on a board without
+    /// one.
+    pub battery: Option<sim_vehicles::battery::BatteryParams>,
 }
 
 /// Gust model: a first-order Gauss-Markov process per axis.
@@ -91,6 +99,8 @@ impl Default for SimConfig {
             compliance: ComplianceConfig::sitl(),
             controller_prop_in: None,
             gyro_lpf_hz: None,
+            params: None,
+            battery: None,
         }
     }
 }
@@ -160,7 +170,13 @@ pub struct Sim {
     /// Last core output; held on the actuators while the core hangs.
     last_outputs: Outputs,
     watchdog_resets: u32,
+    battery: Option<sim_vehicles::battery::Battery>,
+    /// Fault injection: the battery monitor sends no samples.
+    battery_silent: bool,
 }
+
+/// Battery monitor sample period (10 Hz, a typical ADC task rate).
+const BATTERY_PERIOD_US: u64 = 100_000;
 
 /// RC frame period (50 Hz, the lower bound of SBUS/CRSF).
 const RC_PERIOD_US: u64 = 20_000;
@@ -245,6 +261,9 @@ impl Sim {
             vehicle: core_vehicle::Vehicle::Multirotor(model),
             ..Config::sitl()
         };
+        if let Some(p) = cfg.params {
+            ap_cfg.params = p;
+        }
         if let Some(hz) = cfg.gyro_lpf_hz {
             let _ = ap_cfg.params.set(
                 &core_types::ParamId::from_name("GYRO_LPF_HZ"),
@@ -275,6 +294,8 @@ impl Sim {
             hung_until_us: None,
             last_outputs: Outputs::default(),
             watchdog_resets: 0,
+            battery: cfg.battery.map(sim_vehicles::battery::Battery::new),
+            battery_silent: false,
             cfg,
         }
     }
@@ -353,6 +374,26 @@ impl Sim {
         &self.ap
     }
 
+    /// Samples given to the core so far: `[imu, baro, gnss, mag]` (0: that
+    /// sensor is not simulated, or has not sampled yet).
+    #[must_use]
+    pub const fn sample_counts(&self) -> [u64; 4] {
+        self.sample_counts
+    }
+
+    /// Whether the RC transmitter is on (frames arrive).
+    #[must_use]
+    pub const fn rc_on(&self) -> bool {
+        self.rc_sticks.is_some()
+    }
+
+    /// The flight log: `None` without one, `Some(false)` after a write
+    /// error.
+    #[must_use]
+    pub fn logging(&self) -> Option<bool> {
+        self.log.as_ref().map(|l| l.err.is_none())
+    }
+
     /// Vehicle model.
     #[must_use]
     pub const fn vehicle(&self) -> &QuadX {
@@ -416,6 +457,17 @@ impl Sim {
             id,
             value,
         });
+    }
+
+    /// The simulated pack (`SimConfig::battery`), to change its charge.
+    pub fn battery_mut(&mut self) -> Option<&mut sim_vehicles::battery::Battery> {
+        self.battery.as_mut()
+    }
+
+    /// Fault injection: the battery monitor stops (`true`) or resumes
+    /// sending samples.
+    pub fn set_battery_silent(&mut self, silent: bool) {
+        self.battery_silent = silent;
     }
 
     /// Sensor suite (can be modified for fault injection).
@@ -514,6 +566,17 @@ impl Sim {
             }
             _ => None,
         };
+        let battery_a = self
+            .battery
+            .filter(|_| !self.battery_silent && t_us.is_multiple_of(BATTERY_PERIOD_US))
+            .map(|b| {
+                [core_types::BatterySample {
+                    t: Timestamp::from_micros(t_us),
+                    id: SensorId(0),
+                    voltage_v: b.voltage_v(),
+                    current_a: Some(b.current_a()),
+                }]
+            });
         let commands = core::mem::take(&mut self.pending);
         let params = core::mem::take(&mut self.pending_params);
         let mission = self.pending_mission.take();
@@ -522,6 +585,7 @@ impl Sim {
             baro: baro_a.as_ref().map_or(&[], |a| a),
             gnss: gnss_a.as_ref().map_or(&[], |a| a),
             mag: mag_a.as_ref().map_or(&[], |a| a),
+            battery: battery_a.as_ref().map_or(&[], |a| a),
             rc,
             commands: &commands,
             params: &params,
@@ -556,6 +620,9 @@ impl Sim {
         cmd[..n].copy_from_slice(&m[..n]);
         let cmd = self.motor_override.unwrap_or(cmd);
         let wrench = self.quad.update(&cmd[..n], &self.body, &env, dt);
+        if let Some(b) = self.battery.as_mut() {
+            b.update(&self.quad.motor_speeds()[..n], dt);
+        }
         let info = sim_physics::step(&mut self.body, &self.quad.body_params(), &env, &wrench, dt);
 
         self.k += 1;
@@ -696,6 +763,8 @@ mod tests;
 #[cfg(test)]
 mod tests_airframe;
 #[cfg(test)]
+mod tests_battery;
+#[cfg(test)]
 mod tests_compliance;
 #[cfg(test)]
 mod tests_estimator;
@@ -703,6 +772,8 @@ mod tests_estimator;
 mod tests_flight;
 #[cfg(test)]
 mod tests_mission;
+#[cfg(test)]
+mod tests_nano;
 #[cfg(test)]
 mod tests_timing;
 #[cfg(test)]

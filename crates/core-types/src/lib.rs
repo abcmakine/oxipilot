@@ -53,7 +53,7 @@ pub use compliance::{
     ComplianceConfig, ComplianceVerdict, FenceAction, GeofenceConfig, GeofenceVerdict,
     RemoteIdReport, RemoteIdStatus, TrafficServiceStatus,
 };
-pub use event::{Event, EventQueue, RejectReason, SensorKind, Severity};
+pub use event::{Event, EventQueue, MagCalOutcome, RejectReason, SensorKind, Severity};
 pub use io::{Inputs, Outputs};
 pub use limits::*;
 pub use mission::{MissionError, MissionItem};
@@ -62,7 +62,8 @@ pub use param::{ParamId, ParamUpdate, ParamValue};
 pub use rc::{LinkQuality, RcInput};
 pub use reset::ResetCause;
 pub use sensor::{
-    AirspeedSample, BaroSample, GnssFix, GnssFixType, ImuSample, MagSample, RangeSample, SensorId,
+    AirspeedSample, BaroSample, BatterySample, GnssFix, GnssFixType, ImuSample, MagSample,
+    RangeSample, SensorId,
 };
 pub use state::{State, StateFlags};
 pub use time::{Duration, Timestamp};

@@ -100,6 +100,15 @@ impl Pin {
         r.moder().modify(|w| w.set_moder(n, Moder::ALTERNATE));
     }
 
+    /// Analog mode, no pull (an ADC input).
+    pub fn analog(self) {
+        self.enable_clock();
+        let r = self.regs();
+        let n = usize::from(self.num);
+        r.pupdr().modify(|w| w.set_pupdr(n, Pupdr::FLOATING));
+        r.moder().modify(|w| w.set_moder(n, Moder::ANALOG));
+    }
+
     /// Push-pull output, starting at `high`.
     pub fn output(self, high: bool) {
         self.enable_clock();
@@ -120,6 +129,31 @@ impl Pin {
         let n = usize::from(self.num);
         r.pupdr().modify(|w| w.set_pupdr(n, Pupdr::PULL_UP));
         r.moder().modify(|w| w.set_moder(n, Moder::INPUT));
+    }
+
+    /// Input, with the internal pull-up when `pull_up`, else floating (a
+    /// flow-control line driven by another chip).
+    pub fn input(self, pull_up: bool) {
+        self.enable_clock();
+        let r = self.regs();
+        let n = usize::from(self.num);
+        r.pupdr().modify(|w| {
+            w.set_pupdr(
+                n,
+                if pull_up {
+                    Pupdr::PULL_UP
+                } else {
+                    Pupdr::FLOATING
+                },
+            );
+        });
+        r.moder().modify(|w| w.set_moder(n, Moder::INPUT));
+    }
+
+    /// The level on the pin (input data register).
+    #[must_use]
+    pub fn is_high(self) -> bool {
+        self.regs().idr().read().idr(usize::from(self.num)) == pac::gpio::vals::Idr::HIGH
     }
 
     /// Address of the pin's port register at `offset` (MODER 0x00, IDR

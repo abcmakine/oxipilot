@@ -660,14 +660,17 @@ dependencies = [
  "embassy-time",
  "embassy-usb",
  "embedded-hal 1.0.0",
+ "libm",
  "oxi-board",
  "oxi-bus",
+ "oxi-crtp",
  "oxi-drivers",
  "oxi-esc",
  "oxi-hal",
  "oxi-log",
  "oxi-mavlink",
  "oxi-params",
+ "oxi-report",
  "platform-embassy",
  "static_cell",
 ]
@@ -873,6 +876,10 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "oxi-board"
 version = "0.0.1"
+dependencies = [
+ "serde",
+ "toml",
+]
 
 [[package]]
 name = "oxi-bus"
@@ -880,6 +887,10 @@ version = "0.0.1"
 dependencies = [
  "critical-section",
 ]
+
+[[package]]
+name = "oxi-crtp"
+version = "0.0.1"
 
 [[package]]
 name = "oxi-drivers"
@@ -922,6 +933,14 @@ name = "oxi-params"
 version = "0.0.1"
 dependencies = [
  "core-types",
+]
+
+[[package]]
+name = "oxi-report"
+version = "0.0.1"
+dependencies = [
+ "core-types",
+ "oxi-mavlink",
 ]
 
 [[package]]

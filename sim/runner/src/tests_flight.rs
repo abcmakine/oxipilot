@@ -1275,3 +1275,72 @@ fn stabilize_to_manual_in_the_air_gives_no_torque_step() {
         "torque step {step:.3} N m from {before:?}"
     );
 }
+
+/// B5: AltHold take-off to 3 m, 5 s hold, stick down to land and disarm.
+/// Returns the highest altitude of the climb-and-hold part and whether the
+/// disarm raised `ThrustGainLearned`.
+fn hop(s: &mut Sim) -> (f32, Option<f32>) {
+    s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+    run_for(s, 5.0, |_| {});
+    s.send_command(Command::Arm);
+    run_for(s, 0.5, |_| {});
+    s.send_command(Command::SetMode(FlightMode::AltHold));
+    s.set_rc(Some([MID, MID, 1650, MID]));
+    let mut top: f32 = 0.0;
+    let mut n = 0;
+    while s.truth().altitude_m() < 3.0 {
+        let r = s.step();
+        top = top.max(r.truth.altitude_m());
+        n += 1;
+        assert!(n < 20_000, "did not reach 3 m in 20 s");
+    }
+    s.set_rc(Some([MID, MID, MID, MID]));
+    run_for(s, 5.0, |r| top = top.max(r.truth.altitude_m()));
+    s.set_rc(Some([MID, MID, 1100, MID]));
+    let mut learned = None;
+    let mut i = 0;
+    while s.autopilot().mode() != FlightMode::Disarmed {
+        let r = s.step();
+        for (_, e) in r.outputs.events.iter() {
+            if let Event::ThrustGainLearned { gain } = e {
+                learned = Some(gain);
+            }
+        }
+        i += 1;
+        assert!(i < 20_000, "did not land and disarm in 20 s");
+    }
+    (top, learned)
+}
+
+/// B5: the gain learned in a flight is written to `THR_GAIN` at disarm;
+/// an autopilot built from that table (a restart: the board loads the
+/// saved table) starts from it instead of 1.
+#[test]
+fn the_learned_thrust_gain_survives_a_restart() {
+    let cfg = SimConfig {
+        duration_s: 0.0,
+        seed: 15,
+        quad: other_vehicle(2.0, 0.25, 24.0),
+        ..SimConfig::default()
+    };
+    let mut first = Sim::new(cfg);
+    assert_eq!(first.autopilot().thrust_gain(), 1.0);
+    let (top1, learned) = hop(&mut first);
+    let gain = first.autopilot().thrust_gain();
+    assert_eq!(learned, Some(gain));
+    assert!(
+        (gain / 2.0 - 1.0).abs() < 0.1,
+        "learned {gain:.3}, vehicle 2"
+    );
+    let saved = *first.autopilot().params();
+    assert_eq!(saved.f32(core_autopilot::params::THR_GAIN), gain);
+
+    let mut second = Sim::new(SimConfig {
+        params: Some(saved),
+        ..cfg
+    });
+    assert_eq!(second.autopilot().thrust_gain(), gain);
+    let (top2, _) = hop(&mut second);
+    println!("climb-and-hold top: first boot {top1:.3} m, after restart {top2:.3} m");
+    assert!(top2 < 3.5, "after restart: overshoot to {top2:.2} m");
+}

@@ -8,7 +8,7 @@ Crates: `oxi-params` (table and storage format), `core-autopilot::params`
 A fixed list of definitions (`ParamDef`: name, default and type, range,
 disarmed-only flag, unit, description) and a value array of the same
 length: no allocation, `Copy`. The core's table is
-`core_autopilot::params::DEFS`, `COUNT` (66) entries; the board adds six
+`core_autopilot::params::DEFS`, `COUNT` (76) entries; the board adds six
 read-only `SERn_ALLOW` after them. Adding one: [Add a parameter](../guides/add-parameter.md). The definitions are the schema, and the
 [reference page](../reference/parameters.md) is generated from them.
 
@@ -31,6 +31,34 @@ FAILED; before this check a 49th parameter would have made saving do
 nothing while still answering "accepted". The flight-log header carries
 the same table and has the same kind of guard
 (`oxi_log::MAX_FIRMWARE_FRAME`).
+
+## Parameters the core writes
+
+Two kinds of value are written into the table by the core itself, never
+through storage (ADR-0022): the accelerometer calibration (`ACC_OFF_*`,
+`ACC_SCALE_*`, kept by the operator's Save: "accel calibration done: Save
+to keep it") and the learned thrust gain (`THR_GAIN`, written at disarm,
+see [Control](control.md#thrust-gain-the-model-corrected-in-flight)). The
+core says so with an event (`AccelCalibration`, `ThrustGainLearned`); the
+value is in effect at once.
+
+**A learned thrust gain is saved by the operator, or by the board when
+`THR_GAIN_SAVE` is 1.** With the default 0 the notice reads `thrust gain
+1.123 learned: Save to keep it`, the gain stays in effect until power-off
+and nothing is erased or restarted on its own (a save erases a flash
+sector across a reset; power lost in that moment loses the stored table).
+With 1 the board saves by itself
+(`params::gain_save_task` in `crates/firmware/src/params.rs`): 8 s after
+the disarm that wrote it, when still disarmed, with no ESC link session
+and no log download running, and when the gain differs by 2 % or more
+from the value loaded at boot, it saves the table across a reset, exactly
+as a Save does. The STATUSTEXT reads `thrust gain 1.123 learned: saving,
+reboot in 8 s` (without the second part when the change is under 2 %).
+Arming within the 8 s drops it; the next disarm writes the gain again.
+Worth knowing: the save stores the whole table in effect, unsaved
+`PARAM_SET` changes included; the board restarts (the USB link drops and a
+new log starts); and pulling the power during the 1-2 s erase loses the
+table, as with any Save. Not yet verified on the board.
 
 ## On the F405: saving across a reset
 

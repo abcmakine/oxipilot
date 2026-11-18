@@ -297,29 +297,88 @@ impl MultirotorParams {
         }
     }
 
+    /// The nano class quad X (ADR-0024 D3): a brushed quad of about 30 g
+    /// with 45 mm propellers ([`Self::NANO_PROP_IN`]) on coreless 7x16
+    /// motors, 92 mm motor to motor. The anchor of [`Self::for_prop`] below
+    /// [`Self::NANO_CLASS_BELOW_IN`]. Published numbers for this class,
+    /// **not measured** on a vehicle (ADR-0024 section 9: S5, S26, S27):
+    /// mass 30 g, arm 46 mm, inertia (1.66e-5, 1.66e-5, 2.93e-5) kg·m²,
+    /// 0.15 N per motor at full duty (the thrust-stand table's 57.9 g for
+    /// the vehicle at 93.75 %; slightly under, the safe side), yaw moment
+    /// per thrust 0.006 m, motor time constant 30 ms, drag 0.007 N/(m/s).
+    /// The simulator's `sim_vehicles::QuadParams::quad_nano` is the same
+    /// vehicle. Its roll effectiveness (thrust · arm / Ixx, about 400
+    /// rad/s²) is a thirteenth of what the brushless power law gives at
+    /// 2 inches.
+    #[must_use]
+    pub const fn quad_x_nano() -> Self {
+        Self {
+            frame: Frame::QuadX,
+            mass_kg: 0.030,
+            inertia_kgm2: Vec3::new(1.66e-5, 1.66e-5, 2.93e-5),
+            arm_m: 0.046,
+            max_thrust_n: 0.15,
+            yaw_moment_per_thrust_m: 0.006,
+            motor_tau_s: 0.03,
+            drag_ns_per_m: 0.007,
+        }
+    }
+
     /// The propeller diameter of [`Self::quad_x_2kg`] for [`Self::for_prop`]:
     /// its 0.25 m arm is a 10-inch frame.
     pub const REFERENCE_PROP_IN: f32 = 10.0;
+
+    /// The propeller diameter of [`Self::quad_x_nano`], inches (45 mm).
+    pub const NANO_PROP_IN: f32 = 1.77;
+
+    /// Below this propeller size [`Self::for_prop`] is the nano class
+    /// (brushed coreless motors), inches; from it up the brushless power
+    /// law, whose numbers stay as they were before the class existed.
+    pub const NANO_CLASS_BELOW_IN: f32 = 2.0;
+
+    /// Smallest propeller size the model takes, inches.
+    pub const MIN_PROP_IN: f32 = 1.0;
+
+    /// Mass below which [`Self::rotor_momentum_nms`] reads a model as the
+    /// nano class, kg: the nano law gives at most about 45 g (just under 2
+    /// inches), the brushless law at least 147 g (2 inches).
+    const NANO_CLASS_MAX_KG: f32 = 0.1;
 
     /// The vehicle model of a multirotor with `prop_in` inch propellers on
     /// `frame` (ADR-0020 stage a): every quantity follows a power law of
     /// the propeller size through two anchors, [`Self::quad_x_5inch`] at 5
     /// inches and the reference at 10, so 5 and 10 give the anchors and
     /// sizes between them a geometric interpolation (outside, an
-    /// extrapolation; `prop_in` is clamped to 2..30, a non-finite value is
-    /// the 5-inch class). The thrust gain learned in flight corrects the
-    /// motors on top of it. A model smaller than the vehicle is the safe
-    /// error for INDI (slower, stable), one larger oscillates.
+    /// extrapolation; a non-finite value is the 5-inch class). The thrust
+    /// gain learned in flight corrects the motors on top of it. A model
+    /// smaller than the vehicle is the safe error for INDI (slower,
+    /// stable), one larger oscillates.
+    ///
+    /// Below [`Self::NANO_CLASS_BELOW_IN`] (ADR-0024 D3) the vehicle is of
+    /// another kind, brushed coreless motors, for which the brushless law
+    /// is about 13 times too strong: the same power law then runs between
+    /// the nano anchor [`Self::quad_x_nano`] at [`Self::NANO_PROP_IN`] and
+    /// the 5-inch anchor, so the class boundary is a step, not a slope
+    /// (`prop_in` is clamped to [`Self::MIN_PROP_IN`]..30).
     #[must_use]
     pub fn for_prop(frame: Frame, prop_in: f32) -> Self {
         let d = if prop_in.is_finite() {
-            prop_in.clamp(2.0, 30.0)
+            prop_in.clamp(Self::MIN_PROP_IN, 30.0)
         } else {
             5.0
         };
-        let (a, b) = (Self::quad_x_5inch(), Self::quad_x_2kg());
-        // x = 0 at 5 inches, 1 at 10.
-        let x = libm::log2f(d / 5.0);
+        let (a, b, x) = if d < Self::NANO_CLASS_BELOW_IN {
+            // x = 0 at the nano size, 1 at 5 inches.
+            let x = libm::logf(d / Self::NANO_PROP_IN) / libm::logf(5.0 / Self::NANO_PROP_IN);
+            (Self::quad_x_nano(), Self::quad_x_5inch(), x)
+        } else {
+            // x = 0 at 5 inches, 1 at 10.
+            (
+                Self::quad_x_5inch(),
+                Self::quad_x_2kg(),
+                libm::log2f(d / 5.0),
+            )
+        };
         let law = |small: f32, big: f32| {
             if x == 0.0 {
                 small
@@ -359,14 +418,28 @@ impl MultirotorParams {
     /// the momentum through the two anchors, 5-inch 6e-6 kg·m² at 3300
     /// rad/s and 10-inch 5.5e-5 kg·m² at 1000 rad/s (typical parts, not
     /// measured; about `D^1.5`). A nonsense arm gives the 5-inch value.
+    ///
+    /// A nano class model (mass under [`Self::NANO_CLASS_MAX_KG`], what
+    /// [`Self::for_prop`] gives below 2 inches) runs the law between the
+    /// nano anchor, 6e-8 kg·m² (45 mm propeller and coreless rotor) at 2600
+    /// rad/s (typical parts, not measured), and the 5-inch one: its arm
+    /// overlaps the brushless law's extrapolated arms, its mass does not.
     #[must_use]
     pub fn rotor_momentum_nms(&self) -> f32 {
+        const NANO: f32 = 6.0e-8 * 2600.0;
         const SMALL: f32 = 6.0e-6 * 3300.0;
         const BIG: f32 = 5.5e-5 * 1000.0;
-        let (a, b) = (Self::quad_x_5inch().arm_m, Self::quad_x_2kg().arm_m);
         if !(self.arm_m.is_finite() && self.arm_m > 0.0) {
             return SMALL;
         }
+        if self.mass_kg.is_finite() && self.mass_kg < Self::NANO_CLASS_MAX_KG {
+            let (a, b) = (Self::quad_x_nano().arm_m, Self::quad_x_5inch().arm_m);
+            // x = 0 at the nano arm, 1 at the 5-inch one.
+            let x = libm::logf(self.arm_m / a) / libm::logf(b / a);
+            let h = NANO * libm::powf(SMALL / NANO, x.clamp(-1.0, 1.0));
+            return if h.is_finite() { h } else { NANO };
+        }
+        let (a, b) = (Self::quad_x_5inch().arm_m, Self::quad_x_2kg().arm_m);
         // x = 0 at the 5-inch arm, 1 at the reference's.
         let x = libm::logf(self.arm_m / a) / libm::logf(b / a);
         let h = SMALL * libm::powf(BIG / SMALL, x.clamp(-2.0, 2.0));
@@ -656,6 +729,64 @@ mod tests {
         assert!(tiny.inertia_kgm2.x > 0.0 && tiny.inertia_kgm2.x < five.inertia_kgm2.x);
         let huge = MultirotorParams::for_prop(f, 1e9);
         assert!(huge.mass_kg.is_finite() && huge.mass_kg > ten.mass_kg);
+    }
+
+    /// Roll effectiveness of one motor's thrust at the arm, rad/s².
+    fn roll_authority(p: &MultirotorParams) -> f32 {
+        p.max_thrust_n * p.arm_m / p.inertia_kgm2.x
+    }
+
+    #[test]
+    fn a_nano_propeller_gives_the_nano_class_not_the_brushless_law() {
+        let f = Frame::QuadX;
+        let nano = MultirotorParams::for_prop(f, MultirotorParams::NANO_PROP_IN);
+        assert_eq!(nano, MultirotorParams::quad_x_nano());
+        // About 400 rad/s² (ADR-0024 section 9), against 5420 from the
+        // brushless law at 2 inches: the class, not the extrapolation.
+        let a = roll_authority(&nano);
+        assert!((350.0..500.0).contains(&a), "{a}");
+        let two = MultirotorParams::for_prop(f, 2.0);
+        assert!(roll_authority(&two) > 10.0 * a, "{}", roll_authority(&two));
+        // Inside the class it still grows with the size, never NaN.
+        let small = MultirotorParams::for_prop(f, 1.5);
+        let big = MultirotorParams::for_prop(f, 1.95);
+        assert!(small.mass_kg < nano.mass_kg && nano.mass_kg < big.mass_kg);
+        assert!(big.mass_kg < MultirotorParams::NANO_CLASS_MAX_KG);
+        let tiny = MultirotorParams::for_prop(f, 0.1);
+        assert_eq!(
+            tiny,
+            MultirotorParams::for_prop(f, MultirotorParams::MIN_PROP_IN)
+        );
+        assert!(tiny.inertia_kgm2.x > 0.0 && tiny.mass_kg.is_finite());
+    }
+
+    #[test]
+    fn the_brushless_law_from_2_inches_up_is_unchanged_by_the_nano_class() {
+        // The values before the class existed (the 5 -> 10 inch law).
+        for d in [2.0f32, 2.5, 3.0, 4.0, 5.0, 7.0, 10.0, 14.0] {
+            let p = MultirotorParams::for_prop(Frame::QuadX, d);
+            let x = libm::log2f(d / 5.0);
+            let want = 0.65 * libm::powf(2.0 / 0.65, x);
+            assert!(
+                (p.mass_kg - want).abs() <= 1e-5 * want,
+                "{d}: {}",
+                p.mass_kg
+            );
+            assert!(p.mass_kg > MultirotorParams::NANO_CLASS_MAX_KG, "{d}");
+        }
+    }
+
+    #[test]
+    fn the_nano_rotor_momentum_is_its_own_and_the_others_keep_theirs() {
+        let nano = MultirotorParams::quad_x_nano();
+        assert!((nano.rotor_momentum_nms() - 6.0e-8 * 2600.0).abs() < 1e-9);
+        let five = MultirotorParams::quad_x_5inch();
+        assert!((five.rotor_momentum_nms() - 6.0e-6 * 3300.0).abs() < 1e-7);
+        let two = MultirotorParams::for_prop(Frame::QuadX, 2.0);
+        assert!(two.rotor_momentum_nms() > 10.0 * nano.rotor_momentum_nms());
+        let mut bad = nano;
+        bad.arm_m = f32::NAN;
+        assert!(bad.rotor_momentum_nms().is_finite());
     }
 
     #[test]

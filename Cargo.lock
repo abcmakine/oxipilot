@@ -160,7 +160,9 @@ dependencies = [
  "oxi-hal",
  "oxi-log",
  "oxi-mavlink",
+ "sim-physics",
  "sim-runner",
+ "sim-vehicles",
 ]
 
 [[package]]
@@ -193,6 +195,13 @@ name = "oxi-bus"
 version = "0.0.1"
 dependencies = [
  "critical-section",
+]
+
+[[package]]
+name = "oxi-crtp"
+version = "0.0.1"
+dependencies = [
+ "oxi-mavlink",
 ]
 
 [[package]]
@@ -237,6 +246,14 @@ name = "oxi-params"
 version = "0.0.1"
 dependencies = [
  "core-types",
+]
+
+[[package]]
+name = "oxi-report"
+version = "0.0.1"
+dependencies = [
+ "core-types",
+ "oxi-mavlink",
 ]
 
 [[package]]
@@ -346,6 +363,7 @@ dependencies = [
  "libm",
  "oxi-log",
  "oxi-mavlink",
+ "oxi-report",
  "oxi-simlink",
  "serde",
  "sim-physics",

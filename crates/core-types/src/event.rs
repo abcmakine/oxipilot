@@ -106,6 +106,19 @@ pub enum Event {
         /// armed, or the readings are not a sane accelerometer.
         ok: bool,
     },
+    /// The compass calibration got the readings of one more octant.
+    MagCalProgress {
+        /// Bit per octant complete (all eight: the fit follows).
+        done: u8,
+    },
+    /// The compass calibration (`Command::CalibrateMag`) ended.
+    MagCalibration {
+        /// How; only `Done` changed `MAG_OFF_*` / `MAG_SCALE_*` (not saved
+        /// yet).
+        outcome: MagCalOutcome,
+        /// Field strength after the calibration, mG (0 unless `Done`).
+        field_mg: u16,
+    },
     /// A gyro calibration (`Command::CalibrateGyro`) ended.
     GyroCalibration {
         /// The vehicle stayed still and the estimator took the new bias;
@@ -136,6 +149,33 @@ pub enum Event {
     },
     /// The last mission item was completed; the vehicle holds position.
     MissionFinished,
+    /// The vehicle disarmed after a flight that learned its thrust gain;
+    /// `THR_GAIN` now holds it (in effect from the next arm) and the
+    /// platform saves it (B5).
+    ThrustGainLearned {
+        /// Real thrust-to-weight over the vehicle model's.
+        gain: f32,
+    },
+    /// A battery was found: `cells` from `BAT_CELLS`, or counted from the
+    /// voltage when `BAT_CELLS` is 0.
+    BatteryDetected {
+        /// Cells in series.
+        cells: u8,
+        /// The (filtered) pack voltage it was found at, volts.
+        voltage_v: f32,
+    },
+    /// The filtered pack voltage stayed under `BAT_WARN_V` per cell
+    /// (raised once per battery).
+    BatteryWarning {
+        /// Filtered pack voltage, volts.
+        voltage_v: f32,
+    },
+    /// The filtered pack voltage stayed under `BAT_CRIT_V` per cell
+    /// (raised once per battery); in the air `BAT_CRIT_ACT` acts.
+    BatteryCritical {
+        /// Filtered pack voltage, volts.
+        voltage_v: f32,
+    },
     /// RC link lost.
     RcLost,
     /// RC link restored.
@@ -154,7 +194,14 @@ impl Event {
             | Self::MissionItemStarted { .. }
             | Self::MissionFinished
             | Self::AccelCalSide { .. }
+            | Self::ThrustGainLearned { .. }
+            | Self::BatteryDetected { .. }
             | Self::AccelCalibration { ok: true }
+            | Self::MagCalProgress { .. }
+            | Self::MagCalibration {
+                outcome: MagCalOutcome::Done,
+                ..
+            }
             | Self::GyroCalibration { ok: true } => Severity::Info,
             Self::ArmRejected { .. }
             | Self::CommandRejected { .. }
@@ -164,15 +211,54 @@ impl Event {
             | Self::HeadingReset
             | Self::GyroCalibration { ok: false }
             | Self::AccelCalibration { ok: false }
-            | Self::MissionRejected { .. } => Severity::Warning,
+            | Self::MagCalibration { .. }
+            | Self::MissionRejected { .. }
+            | Self::BatteryWarning { .. } => Severity::Warning,
             Self::SensorTimeout { .. }
             | Self::GeofenceBreach { .. }
             | Self::EstimatorDiverged
             | Self::LoopOverrun { .. }
             | Self::TimeRegression { .. }
             | Self::RcLost
-            | Self::RemoteIdFailed => Severity::Critical,
+            | Self::RemoteIdFailed
+            | Self::BatteryCritical { .. } => Severity::Critical,
         }
+    }
+}
+
+/// How a compass calibration ended. The numbers are part of the log
+/// schema.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum MagCalOutcome {
+    /// The fit is good and the parameters hold it.
+    Done = 0,
+    /// Not turned through enough attitudes in time.
+    TimedOut = 1,
+    /// The readings do not lie on an ellipsoid (a magnet or a current
+    /// changed during the run, a loose compass).
+    BadFit = 2,
+    /// The fit is an ellipsoid but not a working compass in the Earth's
+    /// field (offset, scale or field strength beyond the limits).
+    OutOfRange = 3,
+    /// Armed before it finished.
+    Cancelled = 4,
+}
+
+impl MagCalOutcome {
+    /// Every outcome, in code order.
+    pub const ALL: [Self; 5] = [
+        Self::Done,
+        Self::TimedOut,
+        Self::BadFit,
+        Self::OutOfRange,
+        Self::Cancelled,
+    ];
+
+    /// The outcome of a code, if it is one.
+    #[must_use]
+    pub fn from_code(c: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|o| *o as u8 == c)
     }
 }
 
@@ -260,12 +346,20 @@ pub enum RejectReason {
     /// The command needs a disarmed vehicle (gyro calibration).
     NotDisarmed,
     /// The platform holds the motor outputs (`Inputs::motor_outputs_held`:
-    /// an ESC link session, or less than 5 s after one, ADR-0018).
+    /// an ESC link session, or less than 5 s after one, ADR-0018; a
+    /// vehicle charging or on USB power, ADR-0024).
     OutputsHeld,
     /// The platform's control loop is overloaded
     /// (`Inputs::system_overloaded`: the last 1 s average step load was at
     /// or above 80 % of the period).
     SystemOverloaded,
+    /// The battery is under its warning level (`BAT_WARN_V` per cell,
+    /// filtered voltage). Not raised without a battery sample.
+    BatteryLow,
+    /// The arm switch was already on at the first RC frame: it arms only
+    /// on a low-to-high change, so it must be switched off and on again.
+    /// Raised once, at that first frame (B8: the refusal was silent).
+    ArmSwitchHigh,
 }
 
 /// Fixed-capacity event queue.

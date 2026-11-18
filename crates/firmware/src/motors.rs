@@ -25,15 +25,27 @@
 //! that every position has one output before it arms); spin direction is
 //! `MOT_REV`, sent as DShot commands every 2 s while disarmed because the
 //! ESCs are often powered after the flight controller.
+//!
+//! **Brushed outputs** (board protocol `brushed`): the same rules, with
+//! duty instead of frames and no ESC behind the pin, so 0 % duty is the
+//! only safe state; the decision is `oxi_drivers::esc::brushed::duties`
+//! (host-tested). Beeps, direction commands and ESC link sessions do not
+//! exist there. While armed the duty is scaled for the pack voltage
+//! (`brushed::battery_factor`, from the core's battery monitor), so a
+//! command keeps its full-pack thrust as the pack drains. Which driver
+//! runs is chosen by the image's protocol alone.
 
-use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use core_autopilot::params::{self, Params};
 use core_types::Outputs;
-use oxi_board::image::{BoardImage, NONE};
+use oxi_board::MotorProtocol;
+use oxi_board::image::{BoardImage, NONE, protocol_code};
+use oxi_drivers::esc::brushed;
 use oxi_drivers::esc::dshot::{self, Command, Disarmed};
 use platform_embassy::dshot::{Dshot, MAX_MOTORS};
 use platform_embassy::gpio::Pin;
+use platform_embassy::pwm::{PwmPin, TimerPwm, timer_clock_hz};
 
 /// Requested beep tone 1..=5 (0: none), set by the I/O task.
 pub static BEEP_TONE: AtomicU8 = AtomicU8::new(0);
@@ -54,8 +66,18 @@ pub static OUT_PERMILLE: [AtomicU16; MAX_MOTORS] = [const { AtomicU16::new(0) };
 /// session (`escid`), which takes the pins over while DShot is stopped.
 pub static PINS: [AtomicU8; MAX_MOTORS] = [const { AtomicU8::new(NONE) }; MAX_MOTORS];
 
-/// One beep request lasts this many frames (ms at 1 kHz).
-pub const BEEP_FRAMES: u16 = 50;
+/// The motor outputs have ESCs behind them (DShot): beeps, direction
+/// commands and ESC link sessions apply. False for brushed outputs.
+pub static ESC_OUTPUTS: AtomicBool = AtomicBool::new(false);
+
+/// One beep request lasts this long, ms ([`beep_frames`] at the loop rate).
+const BEEP_MS: u32 = 50;
+
+/// One beep request in frames: [`BEEP_MS`] of control steps (one frame a
+/// step), 50 at 1 kHz.
+pub fn beep_frames() -> u16 {
+    u16::try_from(oxi_board::load::steps_in_ms(BEEP_MS, crate::loop_hz())).unwrap_or(u16::MAX)
+}
 
 /// Motor test: output + 1 (0: none), set by the command handler.
 pub static TEST_OUTPUT: AtomicU8 = AtomicU8::new(0);
@@ -68,10 +90,12 @@ pub const TEST_MAX_MS: u32 = 3_000;
 /// No motor test before this long after boot (ESCs initialising).
 pub const TEST_NOT_BEFORE_MS: u32 = 10_000;
 
-/// Direction commands are sent in a burst of this many frames...
+/// Direction commands are sent in a burst of this many frames (a repeat
+/// count the ESC protocol asks for, not a time)...
 const DIRECTION_FRAMES: u32 = 10;
-/// ...every this many frames (2 s at 1 kHz) while disarmed.
-const DIRECTION_PERIOD: u32 = 2_000;
+/// ...every this long while disarmed, ms (frames at the loop rate:
+/// `Motors::direction_period`).
+const DIRECTION_PERIOD_MS: u32 = 2_000;
 
 /// Stops a running motor test.
 pub fn stop_test() {
@@ -79,7 +103,7 @@ pub fn stop_test() {
 }
 
 /// Starts or renews a motor test on `output` (1-based) at `permille`
-/// until `until_ms`. The 1 kHz interrupt can preempt this between any two
+/// until `until_ms`. The control interrupt can preempt this between any two
 /// stores, so the test is invalidated first and published last: the
 /// interrupt sees either no test (the safe side: stop for one frame at
 /// most) or the complete new one, never a new deadline or throttle on the
@@ -91,9 +115,21 @@ pub fn start_test(output: u8, permille: u16, until_ms: u32) {
     TEST_OUTPUT.store(output, Ordering::SeqCst);
 }
 
-/// DShot outputs of the board.
+/// The output driver the board image's motor protocol calls for.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one instance in the control state; no allocator to box it"
+)]
+enum Out {
+    /// DShot frames to ESCs.
+    Dshot(Dshot),
+    /// Timer PWM duty straight to brushed motors.
+    Brushed(TimerPwm),
+}
+
+/// Motor outputs of the board.
 pub struct Motors {
-    out: Dshot,
+    out: Out,
     /// Core motor index per output (`OUTn_FUNC`).
     map: [Option<usize>; MAX_MOTORS],
     /// `MOT_REV`.
@@ -103,12 +139,37 @@ pub struct Motors {
     frame: core_vehicle::Frame,
     /// Disarmed frames since boot (direction burst timing).
     idle_frames: u32,
+    /// Frames between direction bursts: [`DIRECTION_PERIOD_MS`] at the loop
+    /// rate (2000 at 1 kHz).
+    direction_period: u32,
 }
 
 impl Motors {
-    /// From the image's motor group (DShot only) and the output roles of
-    /// `table`; `None` without motors.
+    /// From the image's motor group (DShot or brushed, as its protocol
+    /// says) and the output roles of `table`; `None` without motors.
     pub fn from_image(b: &BoardImage, table: &Params) -> Option<Self> {
+        let first = b.outputs.iter().flatten().find(|o| o.group == 0)?;
+        let out = if first.protocol == protocol_code(MotorProtocol::Brushed) {
+            Out::Brushed(Self::brushed_outputs(b)?)
+        } else {
+            let d = Self::dshot_outputs(b)?;
+            ESC_OUTPUTS.store(true, Ordering::Relaxed);
+            Out::Dshot(d)
+        };
+        let mut m = Self {
+            out,
+            map: [None; MAX_MOTORS],
+            reversed: 0,
+            idle_frames: 0,
+            direction_period: oxi_board::load::steps_in_ms(DIRECTION_PERIOD_MS, crate::loop_hz()),
+            frame: params::frame(table),
+        };
+        m.follow(table);
+        Some(m)
+    }
+
+    /// The DShot outputs of the image's motor group; `None` without any.
+    fn dshot_outputs(b: &BoardImage) -> Option<Dshot> {
         // Filler for the fixed array; only the first `n` entries are used.
         let filler = Pin::from_code(0)?;
         let mut pins = [filler; MAX_MOTORS];
@@ -141,15 +202,51 @@ impl Motors {
         if n == 0 {
             return None;
         }
-        let mut m = Self {
-            out: Dshot::new(&pins[..n], rate),
-            map: [None; MAX_MOTORS],
-            reversed: 0,
-            idle_frames: 0,
-            frame: params::frame(table),
+        Some(Dshot::new(&pins[..n], rate))
+    }
+
+    /// The brushed outputs of the image's motor group, at 0 % duty; `None`
+    /// without any, or when the timers cannot make the board's frequency.
+    fn brushed_outputs(b: &BoardImage) -> Option<TimerPwm> {
+        let none = PwmPin {
+            pin: NONE,
+            af: NONE,
+            timer: 0,
+            channel: 0,
         };
-        m.follow(table);
-        Some(m)
+        let mut pins = [none; MAX_MOTORS];
+        let mut hz = [0u32; MAX_MOTORS];
+        let mut n = 0;
+        // As for DShot: an output that cannot be driven ends the list.
+        for o in b.outputs.iter().flatten().filter(|o| o.group == 0) {
+            if o.protocol != protocol_code(MotorProtocol::Brushed)
+                || o.pwm_hz == 0
+                || o.pin.pin == NONE
+                || n == MAX_MOTORS
+            {
+                break;
+            }
+            pins[n] = PwmPin {
+                pin: o.pin.pin,
+                af: o.pin.af,
+                timer: o.timer,
+                channel: o.channel,
+            };
+            hz[n] = o.pwm_hz;
+            n += 1;
+        }
+        let used = pins.get(..n)?;
+        if used.is_empty() {
+            return None;
+        }
+        // One frequency per timer (boardlint checks it); the period follows
+        // from that timer's clock.
+        TimerPwm::new(used, |timer| {
+            let k = used.iter().position(|p| p.timer == timer)?;
+            let s = brushed::timer_setup(timer_clock_hz(timer)?, *hz.get(k)?)?;
+            Some((s.psc, s.period))
+        })
+        .ok()
     }
 
     /// Takes the output roles and directions from `table`; a new direction
@@ -173,7 +270,10 @@ impl Motors {
 
     /// Number of motors.
     pub const fn len(&self) -> usize {
-        self.out.len()
+        match &self.out {
+            Out::Dshot(d) => d.len(),
+            Out::Brushed(p) => p.len(),
+        }
     }
 
     /// Sends this step's frames. Called from the control interrupt after
@@ -182,7 +282,18 @@ impl Motors {
     /// `table`: `OUTn_FUNC` and `MOT_REV` take effect at once while disarmed
     /// (the core only lets them change then), so the motor test shows a
     /// change before it is saved.
-    pub fn update(&mut self, o: &Outputs, now_ms: u32, throttle_up: bool, table: &Params) {
+    ///
+    /// `battery` is the core's battery monitor: brushed outputs scale their
+    /// duty by its filtered voltage while armed
+    /// (`oxi_drivers::esc::brushed::battery_factor`); DShot ignores it.
+    pub fn update(
+        &mut self,
+        o: &Outputs,
+        now_ms: u32,
+        throttle_up: bool,
+        table: &Params,
+        battery: &core_autopilot::battery::Monitor,
+    ) {
         let armed = o.is_armed();
         if !armed {
             self.follow(table);
@@ -197,7 +308,7 @@ impl Motors {
             self.disarmed_action(now_ms, throttle_up)
         };
         let mut motors = [None; MAX_MOTORS];
-        let n = self.out.len();
+        let n = self.len();
         for (k, m) in motors.iter_mut().enumerate().take(n) {
             *m = self.map[k].map(|i| o.actuators.motors.get(i).copied().unwrap_or(0.0));
         }
@@ -221,10 +332,29 @@ impl Motors {
                 Ordering::Relaxed,
             );
         }
-        let mut frames = [0u16; MAX_MOTORS];
-        dshot::esc_frames(armed, &motors[..n], disarmed, &mut frames[..n]);
-        let spread = self.out.send(&frames[..n]);
-        let _ = EDGE_SPREAD_MAX.fetch_max(spread, Ordering::Relaxed);
+        match &mut self.out {
+            Out::Dshot(d) => {
+                let mut frames = [0u16; MAX_MOTORS];
+                dshot::esc_frames(armed, &motors[..n], disarmed, &mut frames[..n]);
+                let spread = d.send(&frames[..n]);
+                let _ = EDGE_SPREAD_MAX.fetch_max(spread, Ordering::Relaxed);
+            }
+            Out::Brushed(p) => {
+                let mut duty = [0.0f32; MAX_MOTORS];
+                brushed::duties(armed, &motors[..n], disarmed, &mut duty[..n]);
+                if armed {
+                    // A command means its full-pack thrust at any charge;
+                    // the motor test is left as the operator set it.
+                    let f = brushed::battery_factor(battery.cells(), battery.voltage_v());
+                    brushed::compensate(&mut duty[..n], f);
+                }
+                let mut compare = [0u32; MAX_MOTORS];
+                for (k, c) in compare.iter_mut().enumerate().take(n) {
+                    *c = brushed::compare(duty[k], p.period(k));
+                }
+                p.set(&compare[..n]);
+            }
+        }
         let _ = FRAMES.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -235,7 +365,7 @@ impl Motors {
             let ok = now_ms < TEST_UNTIL_MS.load(Ordering::Relaxed)
                 && now_ms >= TEST_NOT_BEFORE_MS
                 && !throttle_up
-                && out <= self.out.len();
+                && out <= self.len();
             if ok {
                 return Disarmed::Test {
                     output: out - 1,
@@ -255,7 +385,7 @@ impl Motors {
             };
             return Disarmed::Beep(tone);
         }
-        if self.idle_frames % DIRECTION_PERIOD < DIRECTION_FRAMES {
+        if self.idle_frames % self.direction_period < DIRECTION_FRAMES {
             return Disarmed::Direction(self.reversed);
         }
         Disarmed::Stop

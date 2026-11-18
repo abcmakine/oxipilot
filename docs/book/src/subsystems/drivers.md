@@ -2,22 +2,109 @@
 
 Crate: `oxi-drivers`. Drivers are generic over the `oxi-hal` bus traits
 (`SpiDevice`, `I2c`, serial) and produce measurement types
-(`ImuSample`, `BaroSample`, `GnssFix`, `RcInput`) - the core never sees a
+(`ImuSample`, `BaroSample`, `MagSample`, `GnssFix`, `RcInput`) - the core never sees a
 bus. Which drivers exist is declared in `manifest.toml`; a build script
 generates the `ImuDevice` / `BaroDevice` / ... enums (enum dispatch,
 ADR-0007), and `create(id, bus)` builds the one the board image names.
 
 | Kind | Drivers | On the board |
 |---|---|---|
-| IMU | ICM-42688-P | Yes, SPI3, 1 kHz |
-| Barometer | DPS310, BMP280 | DPS310 on I2C2, 32 Hz |
-| GNSS | u-blox (UBX) | Host tests only |
+| IMU | ICM-42688-P, BMI088 | ICM-42688-P on SPI3, 1 kHz; BMI088 (Crazyflie, ADR-0024): `setup_imu` creates it on the I2C bus the image names (build only, never run on a board) |
+| Barometer | DPS310, BMP280, BMP388/BMP390 | DPS310 on I2C2, 32 Hz; BMP388 (Crazyflie) by the same `setup_baro` on the image's I2C bus (build only) |
+| Compass | QMC5883L, IST8310 | Task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; host-tested (traces, fake bus), not yet tried on the board |
+| GNSS | u-blox (UBX), M8, M9, M10 | Task on the port with the GPS role (USART6 on the GEPRC F405 by default): baud search, configuration, `NAV-PVT` to the core; host-tested against a simulated receiver, not yet tried on the board |
 | RC | SBUS, CRSF | CRSF on USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches verified on the bench; SBUS has no task yet |
 | VTX | SmartAudio 1 / 2 / 2.1, IRC Tramp | USART1, one wire: frequency, power level and pit mode from the `VTX_*` parameters; SmartAudio 2.1 on the board, the rest host-tested |
 | ESC | DShot | DShot600 on 4 outputs, ESC beep verified with a battery |
 
 Driver tests replay register traces (`TraceI2c` and friends) written from
-the datasheets, to be replaced by hardware recordings.
+the datasheets, to be replaced by hardware recordings. An I2C trace line
+may name its address (`> @0x69 R 0x00 -> 0x0F`) for chips that answer on
+two addresses, and `> @0x68 N` makes an address not acknowledge, as a
+missing device would.
+
+## Crazyflie sensors (ADR-0024)
+
+- **BMI088** (`imu::bmi088`): accelerometer and gyroscope are separate
+  devices. On I2C the board image gives the accelerometer's address
+  (0x18 on the Crazyflie 2.1); the driver finds the gyroscope at 0x68 or
+  0x69 by its chip id. On SPI (`Bmi088::new_spi`, not in the manifest)
+  each part has its own chip select, and the accelerometer's dummy read
+  and dummy byte are handled. The accelerometer is switched on with the
+  datasheet's two writes and 450 µs pauses; on I2C, which has no delay,
+  a pause is five chip-id reads (each at least 95 µs at 400 kHz).
+  Settings: gyro ±2000 °/s, 2 kHz, 230 Hz filter; accel ±24 g, 1600 Hz,
+  normal filter; temperature every 256th sample. A sample costs two I2C
+  reads of 6 bytes, about 0.42 ms at 400 kHz (computed). The firmware
+  reads it in the control interrupt, like an SPI IMU, and the board runs
+  a slower loop (ADR-0024 D8, `loop_hz`).
+- **BMP388 / BMP390** (`baro::bmp388`): chip id 0x50 or 0x60; the
+  datasheet's drone setting (pressure x8, temperature x1, IIR 3, 50 Hz);
+  calibration converted with the datasheet's scale factors; compensation
+  in `f32`. Status and data in one 7-byte read; no new pressure, no
+  sample. The datasheet has no worked example, so the test compares with
+  the formulas evaluated in double precision outside the crate.
+
+## Crazyflie link (`oxi-crtp`)
+
+Apache-2.0 protocol crate next to `oxi-mavlink` and `oxi-esc`, `no_std`,
+no allocation, no dependencies:
+
+- `syslink`: `BC CF type len data ck_a ck_b` frames between the STM32
+  and the nRF51 (Fletcher-8 over type, length, data; 64-byte payload at
+  most), a byte-at-a-time parser that resynchronises after garbage, a bad
+  checksum or an overlong length, and counts what it dropped.
+- `crtp`: the packet a `RADIO_RAW` frame carries (header port 7..4,
+  channel 1..0, up to 30 bytes); the null packet; console text split into
+  packets. Crazyradio and BLE peers look the same here.
+- `commander`: the stock 14-byte setpoint (roll, pitch, yaw rate, thrust,
+  as on the wire) and the generic stop setpoint into `Message`;
+  non-finite values are not setpoints; `ThrustLock` keeps thrust at zero
+  until a zero-thrust setpoint arrives, as the stock firmware does.
+- `pm`: the battery report (flags, voltage, charge current, optional
+  temperature), the RSSI byte, and the frames the STM32 sends
+  (`RADIO_READY`, `PM_BATTERY_AUTOUPDATE`, `PM_SHUTDOWN_ACK`).
+- `link`: the STM32's side of the syslink conversation as a pure state
+  machine, `Session` (`receive(frame, now)`, `poll(now, flow_stop,
+  piece)`): nothing is sent while the flow line says stop; autoupdate at
+  start and every second until the first battery report, `RADIO_READY`
+  once; one `RADIO_RAW` answer per received unicast radio packet (a tunnel
+  piece, else the null packet; at most 4 credits kept); a shutdown request
+  is acknowledged first; the link is alive while radio packets arrive at
+  most 1 s apart; battery reports passed on at most every 100 ms; RSSI
+  kept for 0.5 s.
+- `tunnel`: MAVLink 2 in CRTP (ADR-0024 D4), port 10 channel 0, a plain
+  byte stream in pieces of at most 18 bytes (one BLE write each, as
+  OxiDeck's BLE plan assumes); `TxQueue` takes whole frames or refuses
+  them whole and gives pieces; the receiver concatenates pieces and lets
+  the MAVLink parser resynchronise after a lost one.
+
+Host tests (`tests_link.rs`): the session's rules, and the tunnel through
+the real MAVLink parser with a lost piece, a receiver that starts in the
+middle of a frame, a frame that does not fit, ring wrap-around.
+
+### The syslink task (firmware)
+
+`crates/firmware/src/syslink.rs` runs on the UART whose function is
+`syslink` (any board, any instance): the line rate is the board file's
+`baud` (else syslink's own 1 Mbaud, `oxi_crtp::syslink::BAUD`), reception
+by DMA, the flow pin an input with the pull-up the board file asks for
+(`flow_pull_up`). Every millisecond it parses what arrived, routes it, and
+writes what `Session::poll` returns:
+
+- tunnel bytes up into a 256-byte pipe for the radio MAVLink link, pieces
+  down from a 512-byte queue (cleared while the link is down);
+- battery reports into `battery::SAMPLE`, the path the ADC battery pin
+  uses, so `Inputs::battery`, the cell count, warnings and `SYS_STATUS`
+  work unchanged; the report's charging and USB-power flags hold the
+  motor outputs (`syslink::power_hold` into `Inputs::motor_outputs_held`,
+  kept until a report clears them), so arming is refused with
+  `charging or on USB power: unplug` (CF6);
+- RSSI for the status text and the virtual sticks' `LinkQuality`.
+
+Commander setpoints (CRTP port 3) are not mapped to RC: the pilot input is
+MAVLink `MANUAL_CONTROL` in the tunnel. A status slot (`syslink usart6 rx
+tx bad flow rssi drop`) is added to the rotation while the port runs.
 
 ## ESC output (DShot)
 
@@ -56,6 +143,57 @@ spin a motor. The output is built so that cannot happen by mistake:
   a few when nominal).
 - **Bench check:** `COMMAND_LONG` 31010 (`MAV_CMD_USER_1`, param1 = tone
   1..5) beeps every ESC, refused while armed.
+
+## Brushed motor output
+
+A board whose `[out.motor] protocol` is `brushed` drives each motor's
+transistor straight from a timer pin (the Crazyflie 2.1, ADR-0024 §7);
+`motors.rs` picks this driver from the protocol alone. With no ESC in
+between, 0 % duty is the only safe state, and the flight controller
+alone holds it:
+
+- **One decision, host-tested:** `oxi_drivers::esc::brushed::duties`.
+  Disarmed: 0 on every output, except one output's motor test (same
+  interlocks as with DShot). Armed: each output with a motor gets its
+  command `[0, 1]` as duty, linearly; a non-finite or negative command,
+  or an output without a motor, gets 0 (a brushed motor's lowest power is
+  off). Beeps and spin-direction commands do not exist; an ESC
+  identification session is refused (`outputs drive no ESC`).
+- **Duty to compare value:** `brushed::compare` (rounded, clamped to the
+  period; a compare equal to the period is 100 %).
+- **Boot:** at reset the pins are inputs and the board's gate pull-downs
+  hold the motors off. `platform_embassy::pwm::TimerPwm::new` checks every
+  output first (timer with channels and not one the platform uses: TIM5
+  is the time driver, TIM6 the control loop), then starts each timer with
+  every compare at 0, and only then drives the pins low and hands them to
+  the timer.
+- **Fault:** the panic handler calls `pwm::stop_all`: every compare to 0
+  and the pins back to inputs with the pull-down (a running timer would
+  otherwise keep the last duty with the loop stopped). A watchdog reset
+  returns the pins to inputs by itself. A platform fault keeps the core
+  disarmed, so duty 0.
+- **Battery compensation (ADR-0024 §7), no parameter:** while armed the
+  duty is scaled by `brushed::battery_factor`, full charge (cells x
+  4.2 V, the cell count from the battery monitor: `BAT_CELLS` or counted)
+  over the monitor's filtered pack voltage, clamped to 1..1.3, then
+  clamped to 100 % (`brushed::compensate`; 0 stays 0). No compensation
+  (factor 1) when the voltage is unknown or stale (the monitor drops a
+  voltage that stopped for 1 s), the cell count is unknown, or the voltage
+  is outside 2.5..4.5 V a cell. The motor test is not scaled. DShot
+  outputs never are (an ESC regulates by itself).
+- **With the learned thrust gain (`THR_GAIN`):** the core's thrust model
+  and its gain learner both work on the command, before the scaling. With
+  compensation a command gives its full-pack thrust at any charge, so the
+  learner sees one steady command-to-thrust relation and `THR_GAIN` holds
+  the full-pack gain (mass, motors, propellers), not the state of charge;
+  the factor takes the fast, known part, the gain the slow rest. Below
+  1/1.3 of full (about 3.2 V a cell) or where a scaled duty reaches 100 %,
+  the thrust falls short of the model and the learner sees it as it would
+  without compensation. A gain learned before compensation existed was
+  learned at whatever charge that flight had: learn it again.
+  `SERVO_OUTPUT_RAW` shows the command, not the scaled duty.
+
+Nothing of this has run on a board (host tests and builds only).
 
 ### Motor outputs, direction and the motor test (ADR-0015)
 
@@ -109,6 +247,110 @@ to the ground station as `RC_CHANNELS`. An unbound ExpressLRS receiver
 enters bind mode on its own at power-up; that is expected. After the
 board restarts, the transmitter link takes a few seconds: until then the
 receiver answers pings but sends no channels (`rc dev ... ch 0 0 0 0`).
+
+## Compass (QMC5883L, IST8310)
+
+Family `mag` (`oxi_drivers::mag`, trait `Mag`, enum `MagDevice`). The
+choice of chips follows what the GNSS/compass modules for small vehicles
+carry: the QMC5883L (QST, 0x0D) is on most of them (Matek, GEPRC, HGLRC,
+BN-880 class); the IST8310 (iSentek, 0x0E or 0x0C) on Pixhawk-class
+modules (Holybro, CUAV, the Cube's ecosystem). The HMC5883L, the
+QMC5883P and the modules' IMU-integrated compasses are not written yet.
+
+| | QMC5883L | IST8310 |
+|---|---|---|
+| identity | `0x0D` reads `0xFF`, and the configuration reads back | `WAI` (`0x00`) reads `0x10` |
+| mode | continuous, 200 Hz, ±8 G (3000 counts/G), 512x oversampling | single measurement started after every read, 16x averaging (0.3 uT = 3 mG per count) |
+| no sample | `DRDY` clear, or `OVL` set (saturated: dropped, never clipped) | `DRDY` clear; after five empty reads the measurement is started again |
+
+A driver reports the field **in the chip's own axes**, in Gauss. The
+mounting goes the same way as the IMU's: the board file's `rotation`
+(`mount_rotation`, Betaflight's names) and then forward-left-up to FRD
+(`platform_embassy::board::rotate`). A compass in a GNSS module is
+mounted however the module is, which the board file cannot know:
+`MAG_ROT` overrides it (-1 the board file's, 0..7 the rotation codes, the
+names meaning what Betaflight's `align_mag` does), applied at once while
+disarmed so it can be found on the bench. That the chips' register axes
+are the z-up frame `rotate` expects is taken from the datasheets and not
+yet checked on a module.
+
+`mag::probe` finds the chip: the board file's driver at its address
+first, then every compass driver of this family at its usual addresses;
+each must answer its identity and take its configuration; on failure the
+bus comes back. The GEPRC board file names a QMC5883L on I2C1, and an
+IST8310 module works there unchanged.
+
+The firmware task (`crates/firmware/src/mag.rs`) probes once a second
+until a chip answers (a GNSS module powered from the battery may come
+later), then reads at 50 Hz, rotates and publishes on `mag::SAMPLE` →
+`Inputs::mag`. Half a second of bus errors counts as unplugged and the
+probing starts again. An absent compass is harmless: no boot fault, no
+arm refusal (only the position modes need a heading, and they ask for
+the estimator's heading flag). The bus may be the barometer's: both tasks
+run on the I/O executor and a transaction never awaits. Status line
+(rotation slot 19): `mag qmc5883l i2c1 0x0d rot 0 484 mG err 0`, or
+`mag i2c1: no compass answers, probe N err E`.
+
+What the core does with it: the estimator fuses the tilt-compensated
+heading through an innovation gate (a disturbed reading is refused, tested
+with a field turned by 60 degrees for 2 s), resets the heading to the
+compass after 5 s of continuous refusal (F9), and ignores non-finite or
+zero readings. Hard and soft iron: [Estimator](estimator.md#compass-calibration).
+
+## GNSS (u-blox UBX)
+
+`oxi_drivers::gnss::ubx` has two parts, both without I/O and host-tested:
+
+- **`Driver`**, the stream parser. Every byte goes through a UBX frame
+  parser and an NMEA sentence scanner side by side. `NAV-PVT` becomes a
+  `GnssFix` (latitude/longitude `_1e7`, ellipsoid height in mm, velocity
+  NED in m/s, horizontal/vertical/speed accuracy, fix type, satellites,
+  UTC when fully resolved); `ACK-ACK`, `ACK-NAK` and `MON-VER` (the
+  receiver generation) go to the setup; other valid frames and NMEA
+  sentences are counted and skipped. A wrong checksum drops the frame; a
+  length above `MAX_LEN` (1024) is noise, and the parser looks for the
+  next sync at once instead of swallowing up to 64 KB.
+- **`Setup`**, the state machine that finds and configures the receiver.
+  It is told the time and each decoded message, and answers with a baud
+  rate for the UART and bytes to send:
+  1. listen at 115200, 38400, 9600, 57600, 230400, 19200, 460800 baud,
+     1.2 s each, with a `MON-VER` poll at the start and the middle of each
+     dwell; two valid frames (UBX or NMEA) prove the rate. If nothing
+     answers anywhere, the change to 115200 is sent blind at every rate
+     and the search starts again;
+  2. at the found rate, the change to 115200 in three forms (NMEA
+     `PUBX,41`, `CFG-PRT`, `CFG-VALSET` `CFG-UART1-BAUDRATE`), then the UART
+     follows and a `MON-VER` poll must be answered; if not, the receiver
+     is used where it was found;
+  3. `CFG-VALSET` in the RAM layer (UBX in and out, NMEA out off,
+     `NAV-PVT` every epoch, 100 ms epoch) for M9/M10, or `CFG-PRT`,
+     `CFG-MSG`, `CFG-RATE` for M8 (and when `CFG-VALSET` is refused or
+     not answered), each waiting for its `ACK`. A refused 10 Hz falls
+     back to 5 Hz, then 1 Hz; a link slower than 38400 baud starts at the
+     rate it can carry (1 Hz at 9600);
+  4. no `NAV-PVT` for 3 s starts the search again (a module that lost
+     power comes back at its factory rate).
+
+What differs between the generations:
+
+| | M8 (and 6/7) | M9 / F9 | M10 |
+|---|---|---|---|
+| `MON-VER` hardware | `00080000` | `00190000` | `000A0000` |
+| factory UART1 baud | 9600 | 38400 | 38400 |
+| configuration | `CFG-PRT`, `CFG-MSG`, `CFG-RATE` | both | configuration keys (`CFG-VALSET`) only |
+
+Nothing is written to the receiver's battery-backed or flash memory: the
+setup runs at every boot and the module keeps its own saved settings.
+
+The firmware task (`crates/firmware/src/gnss.rs`) owns the UART with the
+GPS role (`SERn_FUNC` 3 or the board default `ubx`, ADR-0014), receives
+by circular DMA (1 KB, drained every 5 ms) and sends at most two bytes per
+pass (`Uart::try_write`), so a configuration frame at 9600 baud never
+blocks the I/O executor. Each solution goes to the control loop
+(`gnss::FIX` → `Inputs::gnss`, so it is in the flight log too) and to the
+ground station as `GPS_RAW_INT` at 5 Hz. Status line (rotation slot 18):
+`gps6 115200 m10 10Hz 3d sat 14 hacc 1.2 bad 0`, or
+`gps usart6: searching, 38400 baud, nmea 0 bad 0` while it looks.
 
 ## Video transmitter (SmartAudio and Tramp, ADR-0017)
 

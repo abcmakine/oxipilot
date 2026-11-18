@@ -73,6 +73,22 @@ smaller than the vehicle only makes it slower.
   Default 5 is the GEPRC; any other vehicle sets it once. It is
   temporary: in-flight estimation of the effectiveness (ADR-0020 stage c)
   will make it an initial value only.
+- **Nano class below 2 inches** (ADR-0024 D3). A brushed quad with
+  coreless motors is not a small brushless quad: the 5 -> 10 inch law
+  extrapolated to 2 inches gives it 13 times its roll effectiveness and
+  50 times its thrust. Below `NANO_CLASS_BELOW_IN` (2 inches; the
+  parameter now goes down to 1) `for_prop` runs the same power law
+  between a third anchor, `MultirotorParams::quad_x_nano` at
+  `NANO_PROP_IN` 1.77 inches (45 mm), and the 5-inch anchor: 30 g, arm
+  46 mm, inertia 1.66e-5 / 1.66e-5 / 2.93e-5 kg·m², 0.15 N per motor,
+  0.006 m, 30 ms, drag 0.007 N/(m/s) (published numbers for the class,
+  ADR-0024 section 9, **not measured**). Its roll effectiveness
+  (thrust · arm / Ixx) is about 400 rad/s². The class is chosen by the
+  parameter, not by the board. From 2 inches up every number is as
+  before (the boundary is a step: 2.0 is the brushless law, 1.95 the nano
+  class); `rotor_momentum_nms` reads a model under 0.1 kg as the nano
+  class (6e-8 kg·m² at 2600 rad/s, assumed) because its arm overlaps the
+  brushless law's extrapolated arms.
 - **Rotor-acceleration yaw term** (`AttitudeController::set_yaw_g2`,
   Paparazzi's G2). A rotor that speeds up pushes the frame the other way;
   on a 5-inch that reaction is far larger than the drag torque at high
@@ -106,6 +122,35 @@ term the 5-inch stays calm for rotor inertias from 1e-6 to 1.2e-5 kg·m²
 inertia, and a plant without any rotor inertia (not physical) is slow and
 overshooting with any share.
 
+On the nano plant (`sim_vehicles::QuadParams::quad_nano`, the anchor's
+vehicle with rotor reaction and 2 ms output delay) at a 500 Hz loop, with
+barometer-only height and 0.2 m/s gusts (`sim/runner/src/tests_nano.rs`,
+simulation only): a half roll stick reaches 13.8 deg (15 commanded; the
+estimate's tilt without GNSS under the sideways acceleration) with
+0.05 deg overshoot, 0.8 deg left 0.5 s after release. The same plant on
+the 2-inch brushless model does not leave the ground in 3 s of 70 %
+stick (motor command at most 0.40: the learned gain, bounded 0.3..5,
+cannot bridge a thrust model 50 times too strong).
+
+### Values to set on a nano vehicle
+
+A ~30 g brushed quad with 45 mm propellers (the Crazyflie 2.1+ class,
+ADR-0024) flies the defaults except for these parameters; the simulation
+sets exactly these (`nano_params` in `sim/runner/src/tests_nano.rs`):
+
+| Parameter | Value | Why |
+|---|---|---|
+| `VEH_PROP_IN` | 1.77 | the nano class model (45 mm propellers); next boot |
+| `FS_HOLD_T` | 0 | on a link loss land at once: no hold over a small indoor area (ADR-0024 bench procedure) |
+
+Not a parameter: the loop rate comes from the board file (`loop_hz =
+500`), the barometer is the only height source (ADR-0024 D5, no range
+input yet). Everything else keeps its default until the desk and the
+first hops measure otherwise (ADR-0024 CF7..CF10): the thrust gain is
+learned in flight, the battery thresholds are still the defaults (1S
+values are for the battery branch), and the geofence ceiling of the
+bench procedure is set with the fence parameters.
+
 ### Thrust gain: the model corrected in flight
 
 `Autopilot::learn_thrust_gain` (`crates/core-autopilot/src/lib.rs`)
@@ -122,9 +167,24 @@ top of `control()`, so the height loop, INDI and the allocation all work
 in real newtons. It is not learned on the ground or during a suspected
 touchdown (the ground carries the vehicle then and the accelerometer
 reads 1 g for any thrust), nor from an impact (above 3 g), nor under the
-bench profile (props off). It starts at 1
-on every boot and is exposed as `Autopilot::thrust_gain()`. PX4 and
-ArduPilot learn a hover throttle for the same reason.
+bench profile (props off), nor while disarmed. It is exposed as
+`Autopilot::thrust_gain()`. PX4 and ArduPilot learn a hover throttle for
+the same reason.
+
+**Stored across a restart (B5, ADR-0022).** Every arm starts from the
+parameter `THR_GAIN` (default 1; a value that is not finite or outside
+0.3 .. 5 counts as 1). At disarm, a flight that learned the gain for at
+least 3 s (`THRUST_GAIN_STORE_MIN_S`, three time constants) writes it to
+`THR_GAIN` and raises `Event::ThrustGainLearned { gain }`; a hop shorter
+than that, an arm that never left the ground and the bench profile write
+nothing. The board then saves the table by itself (see
+[Parameters](parameters.md#parameters-the-core-writes)); in SITL a restart
+is an autopilot built from `Autopilot::params()` (`SimConfig::params`).
+Setting `THR_GAIN` to 1 while disarmed makes the next flight learn again
+from the model. Tests: `crates/core-autopilot/src/tests.rs` (stored gain
+section) and `the_learned_thrust_gain_survives_a_restart` in
+`sim/runner/src/tests_flight.rs` (a thrust-to-weight 4.9 vehicle learns
+about 2, a new autopilot from the saved table starts from it).
 
 Measured in the simulator with the core told only the propeller size
 (`sim/runner/src/tests_flight.rs`,

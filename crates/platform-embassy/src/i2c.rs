@@ -2,7 +2,10 @@
 //! Register-level I2C master for the STM32F4 (the "v1" I2C peripheral),
 //! configured from the board image (instance, pins, AF), 400 kHz.
 //!
-//! Blocking and polled; meant for the I/O task, never the control loop.
+//! Blocking and polled; meant for the I/O task. A board whose IMU is on
+//! I2C reads it from the control loop (ADR-0024 D8): such a bus is marked
+//! with [`share_with_interrupt`] and its other users' transactions then
+//! hold the loop interrupt off while they run.
 //! Every wait is bounded: a stuck bus returns an error (and the peripheral
 //! is reset) instead of hanging the task. Reads end with the reference
 //! manual's sequences (BTF with clock stretching, POS for two bytes), so a
@@ -10,6 +13,7 @@
 //! too many; the only critical sections are two register writes long.
 
 use core::ptr::{read_volatile, write_volatile};
+use core::sync::atomic::{AtomicU8, AtomicU16, Ordering};
 
 use oxi_board::image::{Bus, BusKind};
 use oxi_hal::i2c::{ErrorKind, ErrorType, I2c, NoAcknowledgeSource, Operation};
@@ -46,6 +50,61 @@ const SR2_BUSY: u32 = 1 << 1;
 const PCLK1_MHZ: u32 = 42;
 /// Poll iterations before a wait gives up (~1 ms at 168 MHz).
 const SPIN_LIMIT: u32 = 40_000;
+
+/// NVIC interrupt set-enable and clear-enable registers (ARMv7-M).
+const NVIC_ISER: usize = 0xE000_E100;
+const NVIC_ICER: usize = 0xE000_E180;
+
+/// I2C instances (bit `n - 1` for I2Cn) also used from [`LOOP_IRQ`].
+static LOOP_BUSES: AtomicU8 = AtomicU8::new(0);
+/// The interrupt that shares those buses (its NVIC number).
+static LOOP_IRQ: AtomicU16 = AtomicU16::new(0);
+
+/// Marks I2C `instance` as shared with interrupt `irq` (the control loop
+/// reading an IMU on it, ADR-0024 D8). From then on every transaction on
+/// that instance holds `irq` off for its duration (NVIC disable, restored
+/// after), so the interrupt never starts in the middle of another user's
+/// transaction; it runs late instead, by at most one transaction. Inside
+/// `irq` itself the hold changes nothing. Buses not marked are untouched.
+pub fn share_with_interrupt(instance: u8, irq: u16) {
+    if let Some(bit) = instance.checked_sub(1).filter(|&b| b < 8) {
+        LOOP_IRQ.store(irq, Ordering::Relaxed);
+        LOOP_BUSES.fetch_or(1 << bit, Ordering::Relaxed);
+    }
+}
+
+/// Holds the shared interrupt off when `instance` is shared; the
+/// interrupt to enable again afterwards, if it was enabled.
+fn hold(instance: u8) -> Option<u16> {
+    let bit = instance.checked_sub(1).filter(|&b| b < 8)?;
+    if LOOP_BUSES.load(Ordering::Relaxed) & (1 << bit) == 0 {
+        return None;
+    }
+    let irq = LOOP_IRQ.load(Ordering::Relaxed);
+    let word = NVIC_ISER + 4 * usize::from(irq / 32);
+    let mask = 1u32 << (irq % 32);
+    // SAFETY: NVIC enable registers of one interrupt; writing a one to
+    // ICER disables only that interrupt.
+    let enabled = unsafe { read_volatile(word as *const u32) } & mask != 0;
+    if !enabled {
+        return None;
+    }
+    // SAFETY: as above; ICER disables only this interrupt.
+    unsafe { write_volatile((NVIC_ICER + 4 * usize::from(irq / 32)) as *mut u32, mask) };
+    cortex_m::asm::dsb();
+    cortex_m::asm::isb();
+    Some(irq)
+}
+
+fn release(irq: u16) {
+    // SAFETY: as in `hold`; ISER enables only this interrupt.
+    unsafe {
+        write_volatile(
+            (NVIC_ISER + 4 * usize::from(irq / 32)) as *mut u32,
+            1u32 << (irq % 32),
+        );
+    }
+}
 
 /// I2C failure.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -274,6 +333,18 @@ impl I2c for I2cBus {
     /// Each operation starts with a (repeated) START; the transaction ends
     /// with STOP. Enough for register reads (write then read) and writes.
     fn transaction(&mut self, addr: u8, ops: &mut [Operation<'_>]) -> Result<(), I2cError> {
+        // I2C1..3 are clock bits 21..23.
+        let held = hold(u8::try_from(self.bit.saturating_sub(20)).unwrap_or(0));
+        let r = self.transfer(addr, ops);
+        if let Some(irq) = held {
+            release(irq);
+        }
+        r
+    }
+}
+
+impl I2cBus {
+    fn transfer(&mut self, addr: u8, ops: &mut [Operation<'_>]) -> Result<(), I2cError> {
         let last = ops.len().saturating_sub(1);
         let mut r = Ok(());
         for (i, op) in ops.iter_mut().enumerate() {

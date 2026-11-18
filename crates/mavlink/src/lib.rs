@@ -156,6 +156,7 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         SetMode::ID => Some(SetMode::CRC_EXTRA),
         Attitude::ID => Some(Attitude::CRC_EXTRA),
         GlobalPositionInt::ID => Some(GlobalPositionInt::CRC_EXTRA),
+        LocalPositionNed::ID => Some(LocalPositionNed::CRC_EXTRA),
         ManualControl::ID => Some(ManualControl::CRC_EXTRA),
         CommandLong::ID => Some(CommandLong::CRC_EXTRA),
         CommandAck::ID => Some(CommandAck::CRC_EXTRA),
@@ -172,7 +173,9 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         MissionItemInt::ID => Some(MissionItemInt::CRC_EXTRA),
         StatusText::ID => Some(StatusText::CRC_EXTRA),
         RcChannels::ID => Some(RcChannels::CRC_EXTRA),
+        GpsRawInt::ID => Some(GpsRawInt::CRC_EXTRA),
         ServoOutputRaw::ID => Some(ServoOutputRaw::CRC_EXTRA),
+        SysStatus::ID => Some(SysStatus::CRC_EXTRA),
         LogRequestList::ID => Some(LogRequestList::CRC_EXTRA),
         LogEntry::ID => Some(LogEntry::CRC_EXTRA),
         LogRequestData::ID => Some(LogRequestData::CRC_EXTRA),
@@ -393,6 +396,129 @@ macro_rules! msg {
 }
 
 msg!(
+    /// SYS_STATUS (#1): sensor bits, load and the battery; the extension
+    /// fields are not sent. Unknown values as the specification says:
+    /// `voltage_battery` `u16::MAX`, `current_battery` -1,
+    /// `battery_remaining` -1.
+    SysStatus, id = 1, crc = 124, len = 31, {
+        /// Sensors present (`MAV_SYS_STATUS_SENSOR` bits).
+        onboard_control_sensors_present: u32,
+        /// Sensors enabled.
+        onboard_control_sensors_enabled: u32,
+        /// Sensors healthy.
+        onboard_control_sensors_health: u32,
+        /// Main loop load, 0..1000 (per mille).
+        load: u16,
+        /// Battery voltage, mV (`u16::MAX`: unknown).
+        voltage_battery: u16,
+        /// Battery current, 10 mA (-1: not measured).
+        current_battery: i16,
+        /// Communication drop rate, 0.01 %.
+        drop_rate_comm: u16,
+        /// Communication errors.
+        errors_comm: u16,
+        /// Autopilot-specific error count 1.
+        errors_count1: u16,
+        /// Autopilot-specific error count 2.
+        errors_count2: u16,
+        /// Autopilot-specific error count 3.
+        errors_count3: u16,
+        /// Autopilot-specific error count 4.
+        errors_count4: u16,
+        /// Remaining battery, % (-1: not estimated).
+        battery_remaining: i8,
+    }
+);
+
+impl SysStatus {
+    /// `MAV_SYS_STATUS_SENSOR_3D_GYRO`.
+    pub const SENSOR_GYRO: u32 = 1 << 0;
+    /// `MAV_SYS_STATUS_SENSOR_3D_ACCEL`.
+    pub const SENSOR_ACCEL: u32 = 1 << 1;
+    /// `MAV_SYS_STATUS_SENSOR_3D_MAG`.
+    pub const SENSOR_MAG: u32 = 1 << 2;
+    /// `MAV_SYS_STATUS_SENSOR_ABSOLUTE_PRESSURE` (the barometer).
+    pub const SENSOR_BARO: u32 = 1 << 3;
+    /// `MAV_SYS_STATUS_SENSOR_GPS`.
+    pub const SENSOR_GPS: u32 = 1 << 5;
+    /// `MAV_SYS_STATUS_SENSOR_RC_RECEIVER`.
+    pub const SENSOR_RC_RECEIVER: u32 = 1 << 16;
+    /// `MAV_SYS_STATUS_AHRS`: the attitude estimate.
+    pub const SENSOR_AHRS: u32 = 1 << 21;
+    /// `MAV_SYS_STATUS_LOGGING`: the on-board log.
+    pub const SENSOR_LOGGING: u32 = 1 << 24;
+    /// `MAV_SYS_STATUS_SENSOR_BATTERY`.
+    pub const SENSOR_BATTERY: u32 = 1 << 25;
+    /// `MAV_SYS_STATUS_PREARM_CHECK`: healthy when an arm request would be
+    /// accepted now (always healthy while armed, as the definition says).
+    pub const SENSOR_PREARM_CHECK: u32 = 1 << 28;
+
+    /// The same report with sensor `bit` set as `state` says: `None`
+    /// clears it (not on this vehicle), `Some(healthy)` makes it present
+    /// and enabled, and healthy or not.
+    #[must_use]
+    pub const fn with_sensor(mut self, bit: u32, state: Option<bool>) -> Self {
+        self.onboard_control_sensors_present &= !bit;
+        self.onboard_control_sensors_enabled &= !bit;
+        self.onboard_control_sensors_health &= !bit;
+        if let Some(healthy) = state {
+            self.onboard_control_sensors_present |= bit;
+            self.onboard_control_sensors_enabled |= bit;
+            if healthy {
+                self.onboard_control_sensors_health |= bit;
+            }
+        }
+        self
+    }
+
+    /// The same report with the main loop load from a percentage (`None`:
+    /// not measured yet, sent as 0); clamped to 0..=1000 per mille.
+    #[must_use]
+    pub fn with_load_percent(mut self, percent: Option<u32>) -> Self {
+        self.load = percent.map_or(0, |p| {
+            u16::try_from(p.saturating_mul(10).min(1000)).unwrap_or(1000)
+        });
+        self
+    }
+
+    /// Battery fields from a pack voltage and current (`None`: unknown or
+    /// not measured), everything else zero; the remaining charge is not
+    /// estimated (-1).
+    #[must_use]
+    pub fn battery(voltage_v: Option<f32>, current_a: Option<f32>) -> Self {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped to the field range"
+        )]
+        let mv = voltage_v
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .map_or(u16::MAX, |v| (v * 1000.0 + 0.5).min(65_534.0) as u16);
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "clamped to the field range"
+        )]
+        let ca = current_a
+            .filter(|a| a.is_finite())
+            .map_or(-1, |a| (a * 100.0 + 0.5).clamp(0.0, 32_767.0) as i16);
+        let present = if voltage_v.is_some() {
+            Self::SENSOR_BATTERY
+        } else {
+            0
+        };
+        Self {
+            onboard_control_sensors_present: present,
+            onboard_control_sensors_enabled: present,
+            onboard_control_sensors_health: present,
+            voltage_battery: mv,
+            current_battery: ca,
+            battery_remaining: -1,
+            ..Self::default()
+        }
+    }
+}
+
+msg!(
     /// SERVO_OUTPUT_RAW (#36): what goes to the first eight outputs, us
     /// (1000 = stop/idle .. 2000 = full); the extension fields are not sent.
     ServoOutputRaw, id = 36, crc = 222, len = 21, {
@@ -416,6 +542,46 @@ msg!(
         servo8_raw: u16,
         /// Output bank (0: outputs 1..8).
         port: u8,
+    }
+);
+
+msg!(
+    /// GPS_RAW_INT (#24): the GNSS receiver's own solution (not the
+    /// estimate), with the accuracy extensions.
+    GpsRawInt, id = 24, crc = 24, len = 52, {
+        /// UTC (Unix epoch) when known, else since boot, us.
+        time_usec: u64,
+        /// Latitude, 1e-7 degree.
+        lat: i32,
+        /// Longitude, 1e-7 degree.
+        lon: i32,
+        /// Altitude above mean sea level, mm.
+        alt: i32,
+        /// Horizontal dilution of precision, 0.01 (`u16::MAX`: unknown).
+        eph: u16,
+        /// Vertical dilution of precision, 0.01 (`u16::MAX`: unknown).
+        epv: u16,
+        /// Ground speed, cm/s (`u16::MAX`: unknown).
+        vel: u16,
+        /// Course over ground, centidegrees 0..35999 (`u16::MAX`: unknown).
+        cog: u16,
+        /// `GPS_FIX_TYPE`: 0 no GPS, 1 no fix, 2 2D, 3 3D, 4 DGPS, 5 RTK
+        /// float, 6 RTK fixed.
+        fix_type: u8,
+        /// Satellites used (`u8::MAX`: unknown).
+        satellites_visible: u8,
+        /// Extension: altitude above the WGS84 ellipsoid, mm.
+        alt_ellipsoid: i32,
+        /// Extension: horizontal position accuracy, mm.
+        h_acc: u32,
+        /// Extension: vertical position accuracy, mm.
+        v_acc: u32,
+        /// Extension: speed accuracy, mm/s.
+        vel_acc: u32,
+        /// Extension: heading accuracy, degE5 (0: none).
+        hdg_acc: u32,
+        /// Extension: yaw from a dual antenna, cdeg (0: none).
+        yaw: u16,
     }
 );
 
@@ -542,6 +708,51 @@ msg!(
 );
 
 msg!(
+    /// LOCAL_POSITION_NED (#32): the estimated position and velocity in
+    /// the local NED frame, relative to the estimator's origin. A value
+    /// the estimate does not have is NaN (the board without GNSS knows
+    /// its height, not where it is horizontally).
+    LocalPositionNed, id = 32, crc = 185, len = 28, {
+        /// Since boot, ms.
+        time_boot_ms: u32,
+        /// North, m.
+        x: f32,
+        /// East, m.
+        y: f32,
+        /// Down, m (minus the height above the origin).
+        z: f32,
+        /// North velocity, m/s.
+        vx: f32,
+        /// East velocity, m/s.
+        vy: f32,
+        /// Down velocity, m/s.
+        vz: f32,
+    }
+);
+
+impl CommandLong {
+    /// `SET_MODE` as the `COMMAND_LONG` `DO_SET_MODE` it means (param1
+    /// `base_mode`, param2 `custom_mode`), so a vehicle has one mode
+    /// handler for both (PX4 does the same). `custom_mode` values above
+    /// 2^24 lose precision in the `f32`; no mode number is that large.
+    #[must_use]
+    pub fn from_set_mode(m: &SetMode) -> Self {
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "mode numbers are small; a huge one stays out of range"
+        )]
+        let custom = m.custom_mode as f32;
+        Self {
+            param1: f32::from(m.base_mode),
+            param2: custom,
+            command: cmd::DO_SET_MODE,
+            target_system: m.target_system,
+            ..Self::default()
+        }
+    }
+}
+
+msg!(
     /// MANUAL_CONTROL (#69): the ground station joystick (extensions omitted).
     ManualControl, id = 69, crc = 243, len = 11, {
         /// Pitch (forward +), -1000..1000.
@@ -558,6 +769,22 @@ msg!(
         target: u8,
     }
 );
+
+impl ManualControl {
+    /// The joystick as four RC channels (AETR, µs, 1000..2000): roll from
+    /// `y`, pitch from `x` (forward = stick up), throttle from `z`
+    /// (0..1000), yaw from `r` (clockwise). Out-of-range axes are clamped.
+    #[must_use]
+    pub fn sticks(&self) -> [u16; 4] {
+        let ch = |v: i32| u16::try_from(v.clamp(1000, 2000)).unwrap_or(1500);
+        [
+            ch(1500 + i32::from(self.y) / 2),
+            ch(1500 + i32::from(self.x) / 2),
+            ch(1000 + i32::from(self.z)),
+            ch(1500 + i32::from(self.r) / 2),
+        ]
+    }
+}
 
 msg!(
     /// COMMAND_LONG (#76).

@@ -64,16 +64,19 @@ Parameters take a parallel path (`PARAM_SET` -> `params::CHANGES` ->
 
 1. `COMMAND_LONG` 400 (`COMPONENT_ARM_DISARM`), param1 exactly 1.0.
    `core_command` maps it to `Command::Arm`; any other param1 except 0.0
-   is DENIED here and changes nothing.
+   is DENIED here and changes nothing (with the WARNING STATUSTEXT
+   `arm refused: param1 must be 1 (0 disarms)`).
 2. ACK ACCEPTED. In the next step `handle_command` calls
    `arm_reject_reason`, which checks in this order and stops at the first
    failure: not disarmed (`AlreadyInState`), kill switch high
    (`KillSwitch`), fault reset (`UnexpectedReset`), platform fault
-   (`PlatformFault`), outputs held by an ESC link session (`OutputsHeld`),
-   motor outputs (`MotorOutputs`), estimator
-   (`EstimatorNotReady`), tilt above 30 degrees (`NotLevel`), compliance
-   (`ComplianceDenied`), RC (`RcMissing`), RC channel clash
-   (`RcChannels`), throttle (`ThrottleNotLow`).
+   (`PlatformFault`), outputs held by an ESC link session or a vehicle charging or on USB power (`OutputsHeld`),
+   loop overloaded (`SystemOverloaded`), motor outputs (`MotorOutputs`),
+   estimator (`EstimatorNotReady`), tilt above 30 degrees (`NotLevel`),
+   compliance (`ComplianceDenied`), battery under its warning level
+   (`BatteryLow`), RC (`RcMissing`), RC channel clash (`RcChannels`),
+   throttle (`ThrottleNotLow`). The table with every text and test is in
+   [Modes, arming and failsafe](../subsystems/modes-and-failsafe.md#arming).
 3. Refused: `Event::ArmRejected { reason }`, STATUSTEXT
    `arm refused: <reason>` (WARNING). Accepted: controllers reset, home
    captured, `ModeChanged { Disarmed -> Stabilize }`, STATUSTEXT
@@ -92,7 +95,9 @@ clock fault), from `Rc` or `GroundStation` only.
 
 ### Mode change
 
-1. `COMMAND_LONG` 176 (`DO_SET_MODE`), param2 = `custom_mode`. The board
+1. `COMMAND_LONG` 176 (`DO_SET_MODE`), param2 = `custom_mode`; a
+   `SET_MODE` message is turned into this command first
+   (`CommandLong::from_set_mode`) and goes the same way. The board
    accepts an exact integer 1..7 through `params::mode_from_code`
    (Manual, Stabilize, AltHold, PositionHold, Mission, Return, Land). 0,
    8, fractions and NaN are DENIED: mode 0 never disarms.
@@ -225,7 +230,22 @@ command:
    result, arming, or 60 s without a new side: `ok: false`, nothing
    changed. **Save** keeps a good result across a reset.
 
-Details of both calibrations: [Estimator](../subsystems/estimator.md#gyro-bias-and-calibration).
+### Compass calibration
+
+1. `PREFLIGHT_CALIBRATION` with param1 and param5 not 1 and param2
+   exactly 1.0 -> `Command::CalibrateMag`. Refused with `NotDisarmed` or
+   `AlreadyInState`.
+2. `MagCal::add` (`crates/core-autopilot/src/mag_cal.rs`) keeps readings
+   per octant; each completed octant is `Event::MagCalProgress { done }`,
+   a progress STATUSTEXT.
+3. With all eight: the ellipsoid fit, then `Event::MagCalibration {
+   outcome, field_mg }`; `Done` writes the six `MAG_*` parameters (in
+   effect at once, **Save** keeps them), every other outcome changes
+   nothing. Arming cancels it. The texts:
+   [MAVLink contract](../reference/mavlink.md#compass-calibration).
+
+Details of the calibrations: [Estimator](../subsystems/estimator.md#gyro-bias-and-calibration),
+[compass](../subsystems/estimator.md#compass-calibration).
 
 ## In SITL
 
@@ -236,7 +256,7 @@ contract over UDP with these differences:
 |---|---|---|
 | Arm | param1 exactly 1.0 | param1 >= 0.5 |
 | `DO_SET_MODE` | exact 1..7 | any `custom_mode` 0..8 (0 is a disarm, through the same checks) |
-| `SET_MODE` | not handled | handled |
+| `SET_MODE` | taken as the `DO_SET_MODE` it means (`CommandLong::from_set_mode`), same handler, rules and `COMMAND_ACK` (176) | the same conversion, then the SITL's `DO_SET_MODE`, with its `COMMAND_ACK` |
 | `NAV_LAND` | handed to the core (`Command::Land`) | handed to the core |
 | `NAV_RETURN_TO_LAUNCH`, `MISSION_START` | UNSUPPORTED | handed to the core |
 | `COMMAND_ACK` | arm, disarm, mode: 20 ms later from the outputs (DENIED if not done); others ACCEPTED when handed over | after the step: DENIED if the step had any `ArmRejected` or `CommandRejected` |

@@ -69,11 +69,13 @@ use core_types::{
     Outputs, RcInput, RejectReason, ResetCause, SaturationFlags, SensorKind, StampedCommand,
     Timestamp, Vec3, Wrench,
 };
-use core_types::{MissionError, MissionItem};
+use core_types::{MagCalOutcome, MissionError, MissionItem};
 use core_vehicle::{MotorModel, MultirotorParams, Vehicle};
 use params::Params;
 
 mod accel_cal;
+pub mod battery;
+mod mag_cal;
 pub mod params;
 
 /// RC channel order (AETR): roll, pitch, throttle, yaw.
@@ -100,6 +102,10 @@ const THRUST_GAIN_MAX: f32 = 5.0;
 /// The gain is learned only above this fraction of the model's hover
 /// thrust: below it the ratio is noise over a small number.
 const THRUST_GAIN_MIN_HOVER_FRACTION: f32 = 0.1;
+/// Learning time a flight needs before its gain is written to `THR_GAIN`
+/// at disarm, s: three time constants (95 % of the way from the start
+/// value), so a hop of a second does not store a half-learned gain.
+const THRUST_GAIN_STORE_MIN_S: f32 = 3.0 * THRUST_GAIN_TC_S;
 /// Bench profile: motor command cap (`[0, 1]`). Enough to spin props-off
 /// motors and check direction and ESC response, not to lift a vehicle.
 pub const BENCH_MOTOR_MAX: f32 = 0.3;
@@ -323,8 +329,12 @@ pub struct Autopilot {
     /// Mode switch position acted on (`None`: act on the next reading).
     mode_pos: Option<usize>,
     /// Real thrust per commanded thrust, learned in flight: the vehicle's
-    /// thrust-to-weight ratio over the model's. 1 until first airborne.
+    /// thrust-to-weight ratio over the model's. Starts from `THR_GAIN`
+    /// at every arm.
     thrust_gain: f32,
+    /// Time the gain was learned in the current flight, s (B5: stored at
+    /// disarm only after [`THRUST_GAIN_STORE_MIN_S`]).
+    thrust_learned_s: f32,
     /// Latest specific force along body z (down), m/s^2.
     accel_z_mps2: f32,
     /// When the last plausible IMU sample arrived (gyro health, Manual).
@@ -333,6 +343,8 @@ pub struct Autopilot {
     gyro_cal: Option<GyroCal>,
     /// A six-side accelerometer calibration in progress.
     accel_cal: Option<accel_cal::AccelCal>,
+    /// A compass calibration in progress.
+    mag_cal: Option<mag_cal::MagCal>,
     /// Height the vehicle last idled at on the ground (manual throttle
     /// take-off detection), m.
     landed_alt_m: f32,
@@ -372,6 +384,14 @@ pub struct Autopilot {
     outputs_held: bool,
     /// `Inputs::system_overloaded` of the current step.
     overloaded: bool,
+    /// Battery voltage, cells and levels (B2).
+    battery: battery::Monitor,
+    /// The critical battery level was handled in this flight (`BAT_CRIT_ACT`
+    /// acted, or it is 0); reset at arming.
+    bat_handled: bool,
+    /// The battery action (Land, Return, descent) is in force: a geofence
+    /// breach does not replace it.
+    bat_forced: bool,
 }
 
 impl Autopilot {
@@ -412,11 +432,13 @@ impl Autopilot {
             arm_sw: None,
             rtl_sw: None,
             mode_pos: None,
-            thrust_gain: 1.0,
+            thrust_gain: stored_thrust_gain(&config.params),
+            thrust_learned_s: 0.0,
             accel_z_mps2: f32::NAN,
             imu_ok_t: None,
             gyro_cal: None,
             accel_cal: None,
+            mag_cal: None,
             landed_alt_m: 0.0,
             idle_since: None,
             armed_at: None,
@@ -440,6 +462,9 @@ impl Autopilot {
             fence_forced: false,
             outputs_held: false,
             overloaded: false,
+            battery: battery::Monitor::new(),
+            bat_handled: false,
+            bat_forced: false,
             config,
         }
     }
@@ -450,9 +475,9 @@ impl Autopilot {
         &self.config
     }
 
-    /// Real thrust per commanded thrust, learned in flight (1 until the
-    /// vehicle has been airborne): its thrust-to-weight ratio over the
-    /// model's.
+    /// Real thrust per commanded thrust, learned in flight (`THR_GAIN`, 1
+    /// by default, until the vehicle has been airborne): its
+    /// thrust-to-weight ratio over the model's.
     #[must_use]
     pub const fn thrust_gain(&self) -> f32 {
         self.thrust_gain
@@ -468,6 +493,12 @@ impl Autopilot {
     #[must_use]
     pub const fn step_count(&self) -> u64 {
         self.steps
+    }
+
+    /// The battery monitor: filtered voltage, cells, level (telemetry).
+    #[must_use]
+    pub const fn battery(&self) -> &battery::Monitor {
+        &self.battery
     }
 
     /// The estimator (read-only, for diagnostics and tests).
@@ -560,6 +591,29 @@ impl Autopilot {
             }
         }
 
+        // Compass calibration: every raw sample (body frame, before the
+        // stored calibration); arming ends it.
+        if self.mag_cal.is_some() && self.mode.allows_armed() {
+            self.mag_cal = None;
+            out.events.push(
+                t,
+                Event::MagCalibration {
+                    outcome: MagCalOutcome::Cancelled,
+                    field_mg: 0,
+                },
+            );
+        }
+        for s in input.mag {
+            if let Some(c) = self.mag_cal.as_mut() {
+                let p = c.add(t, s.field_gauss);
+                self.mag_cal_progress(t, p, &mut out.events);
+            }
+        }
+        self.estimator.set_mag_cal(
+            params::vec3(&self.params, params::MAG_OFF_FIRST),
+            params::vec3(&self.params, params::MAG_SCALE_FIRST),
+        );
+
         // Accelerometer calibration: arming ends it. The estimator uses
         // the stored calibration, which a finished one has just changed.
         if self.accel_cal.is_some() && self.mode.allows_armed() {
@@ -592,6 +646,21 @@ impl Autopilot {
         out.compliance = self.fence_step.verdict;
         if self.fence_step.remote_id_failed {
             out.events.push(t, Event::RemoteIdFailed);
+        }
+
+        // 3c. Battery, before commands: arming sees the current level.
+        let ch = self
+            .battery
+            .update(t, input.battery, params::battery(&self.params));
+        if let Some((cells, voltage_v)) = ch.detected {
+            out.events
+                .push(t, Event::BatteryDetected { cells, voltage_v });
+        }
+        if let Some(voltage_v) = ch.warning {
+            out.events.push(t, Event::BatteryWarning { voltage_v });
+        }
+        if let Some(voltage_v) = ch.critical {
+            out.events.push(t, Event::BatteryCritical { voltage_v });
         }
 
         // 4. RC input before commands: arming in the same step sees the current throttle.
@@ -714,8 +783,41 @@ impl Autopilot {
             // descent (touchdown can no longer be detected).
             self.enter_failsafe(t, false, events);
         }
+        self.supervise_battery(t, events);
         self.supervise_fence(t, events);
         self.att_was_valid = att_ok;
+    }
+
+    /// The critical battery level in the air (ADR-0023): `BAT_CRIT_ACT` 1
+    /// lands where it is, 2 returns home (lands when Return is not
+    /// possible), 0 only warns. Once a flight. A landing already under way
+    /// (Land, the failsafe descent) is kept: it is the more severe action,
+    /// as in PX4's failsafe order. Return is replaced by Land when the
+    /// action is Land. On the ground nothing happens (arming is refused
+    /// under the warning level anyway).
+    fn supervise_battery(&mut self, t: Timestamp, events: &mut EventQueue) {
+        if self.bat_handled || !self.battery.is_critical() || self.landed {
+            return;
+        }
+        self.bat_handled = true;
+        let act = self.params.i32(params::BAT_CRIT_ACT);
+        let landing = self.mode == FlightMode::Land
+            || (self.mode == FlightMode::SafetyOverride && !self.fs_hold);
+        if act == 0 || landing {
+            self.bat_forced = landing && act != 0;
+            return;
+        }
+        self.bat_forced = true;
+        if act == 2 && self.can_return(t) {
+            if self.mode != FlightMode::ReturnToLaunch {
+                self.enter_return(t, events);
+            }
+        } else if self.attitude_ok(t) && self.estimator.state(t).flags.vertical_valid {
+            self.enter_land(t, events);
+        } else {
+            // No height estimate: the failsafe's level descent.
+            self.enter_failsafe(t, false, events);
+        }
     }
 
     /// Geofence breach and restore (armed only).
@@ -729,7 +831,11 @@ impl Autopilot {
             let action = self.compliance.config().geofence.action;
             if !self.landed && action != FenceAction::Warn {
                 self.fence_forced = true;
-                if action == FenceAction::Return && self.can_return(t) {
+                if self.bat_forced {
+                    // A battery action in force is not replaced: it brings
+                    // the vehicle down (or home) on a pack that cannot
+                    // wait. Manual modes stay refused outside the fence.
+                } else if action == FenceAction::Return && self.can_return(t) {
                     if self.mode != FlightMode::ReturnToLaunch {
                         self.enter_return(t, events);
                     }
@@ -1213,6 +1319,9 @@ impl Autopilot {
             force_n: Vec3::new(0.0, 0.0, -collective),
             torque_nm: torque,
         };
+        // What the rate loop ran on this step (zero when it did not run:
+        // the idle paths reset the controller).
+        out.rate_sp_rps = self.att_ctrl.rate_setpoint_rps();
     }
 
     fn hold_idle(&mut self, gyro: Vec3, torque_est: Vec3, att: core_types::Quat) {
@@ -1355,7 +1464,11 @@ impl Autopilot {
         // Nor under the bench profile: the propellers are off, so the
         // accelerometer's 1 g says nothing about the motors (the bench
         // scaled commands made the gain climb towards its bound).
+        // Nor disarmed: the motor model still spins down for a moment
+        // after a disarm, and what is stored at disarm must be what the
+        // next arm starts from.
         if self.config.compliance.bench_profile
+            || !self.mode.allows_armed()
             || self.landed
             || self.touchdown < 1.0
             || (self.landing_since.is_some() && !self.manual_throttle())
@@ -1375,6 +1488,7 @@ impl Autopilot {
         }
         let meas = (up * hover / (GRAVITY_MPS2 * model)).clamp(THRUST_GAIN_MIN, THRUST_GAIN_MAX);
         self.thrust_gain += dt / (dt + THRUST_GAIN_TC_S) * (meas - self.thrust_gain);
+        self.thrust_learned_s += dt;
     }
 
     /// Landing and take-off detection.
@@ -1561,8 +1675,17 @@ impl Autopilot {
                 _ => self.arm_sw.unwrap_or(false),
             };
             // The first reading sets the state without an edge: a switch
-            // already high at boot must be cycled.
+            // already high at boot must be cycled. Said once, so the pilot
+            // knows why the vehicle does not arm.
             let rising = self.arm_sw == Some(false) && high;
+            if self.arm_sw.is_none() && high && self.mode == FlightMode::Disarmed {
+                events.push(
+                    t,
+                    Event::ArmRejected {
+                        reason: RejectReason::ArmSwitchHigh,
+                    },
+                );
+            }
             self.arm_sw = Some(high);
             if rising && self.mode == FlightMode::Disarmed {
                 self.handle_command(t, &cmd(Command::Arm), events);
@@ -1652,6 +1775,47 @@ impl Autopilot {
             Progress::TimedOut => {
                 self.accel_cal = None;
                 events.push(t, Event::AccelCalibration { ok: false });
+            }
+        }
+    }
+
+    /// Acts on what a sample did to the compass calibration: an octant is
+    /// reported; a good end writes `MAG_OFF_*` and `MAG_SCALE_*` (in
+    /// effect at once, stored by the next save), a refused one changes
+    /// nothing.
+    fn mag_cal_progress(&mut self, t: Timestamp, p: mag_cal::Progress, events: &mut EventQueue) {
+        use mag_cal::Progress;
+        let end = |outcome, field_mg| Event::MagCalibration { outcome, field_mg };
+        match p {
+            Progress::None => {}
+            Progress::Octant { done } => events.push(t, Event::MagCalProgress { done }),
+            Progress::Finished(r) => {
+                self.mag_cal = None;
+                events.push(t, Event::MagCalProgress { done: 0xFF });
+                let written = r.ok().filter(|f| {
+                    params::set_vec3(&mut self.params, params::MAG_OFF_FIRST, f.offset)
+                        && params::set_vec3(&mut self.params, params::MAG_SCALE_FIRST, f.scale)
+                });
+                events.push(
+                    t,
+                    match (r, written) {
+                        (Ok(_), Some(f)) => {
+                            #[allow(
+                                clippy::cast_possible_truncation,
+                                clippy::cast_sign_loss,
+                                reason = "0.15..0.85 G"
+                            )]
+                            let mg = (f.field_g * 1000.0) as u16;
+                            end(MagCalOutcome::Done, mg)
+                        }
+                        (Ok(_), None) => end(MagCalOutcome::OutOfRange, 0),
+                        (Err(o), _) => end(o, 0),
+                    },
+                );
+            }
+            Progress::TimedOut => {
+                self.mag_cal = None;
+                events.push(t, end(MagCalOutcome::TimedOut, 0));
             }
         }
     }
@@ -1887,6 +2051,15 @@ impl Autopilot {
                     self.accel_cal = Some(accel_cal::AccelCal::new(t));
                 }
             }
+            Command::CalibrateMag => {
+                if self.mode != FlightMode::Disarmed {
+                    reject(events, RejectReason::NotDisarmed);
+                } else if self.mag_cal.is_some() {
+                    reject(events, RejectReason::AlreadyInState);
+                } else {
+                    self.mag_cal = Some(mag_cal::MagCal::new(t));
+                }
+            }
             Command::CalibrateGyro => {
                 if self.mode != FlightMode::Disarmed {
                     reject(events, RejectReason::NotDisarmed);
@@ -1961,6 +2134,12 @@ impl Autopilot {
                     self.home_alt_m = st.altitude_m();
                     self.landed_alt_m = st.altitude_m();
                     self.armed_at = Some(t);
+                    self.bat_handled = false;
+                    self.bat_forced = false;
+                    // Every flight starts from the stored gain (a ground
+                    // station may have reset it to 1 since the last one).
+                    self.thrust_gain = stored_thrust_gain(&self.params);
+                    self.thrust_learned_s = 0.0;
                     self.set_mode(t, FlightMode::Stabilize, events);
                 }
             },
@@ -2101,6 +2280,16 @@ impl Autopilot {
         }
     }
 
+    /// Why an arm request at `t` would be refused now, by the very check
+    /// `Command::Arm` and the arm switch run (`None`: it would be
+    /// accepted; armed: `AlreadyInState`). Read-only: nothing changes, no
+    /// event is queued. For pre-arm reports (B7a: the `SYS_STATUS` pre-arm
+    /// bit and the `prearm:` line); the platform calls it between steps.
+    #[must_use]
+    pub fn arm_refusal(&self, t: Timestamp) -> Option<RejectReason> {
+        self.arm_reject_reason(t)
+    }
+
     /// Reason arming was rejected; `None` means arming is allowed.
     fn arm_reject_reason(&self, t: Timestamp) -> Option<RejectReason> {
         if self.mode != FlightMode::Disarmed {
@@ -2141,6 +2330,10 @@ impl Autopilot {
             Some(RejectReason::NotLevel)
         } else if !self.fence_step.verdict.allows_arm() {
             Some(RejectReason::ComplianceDenied)
+        } else if self.battery.below_warning(params::battery(&self.params)) {
+            // Only with a battery sample: no sensor and USB power never
+            // block arming.
+            Some(RejectReason::BatteryLow)
         } else if !self.rc_ok(t) {
             Some(RejectReason::RcMissing)
         } else if !params::rc_channels_valid(&self.params) {
@@ -2156,12 +2349,50 @@ impl Autopilot {
     }
 
     fn set_mode(&mut self, t: Timestamp, to: FlightMode, events: &mut EventQueue) {
-        if to == FlightMode::Disarmed {
-            self.fence_forced = false;
-        }
         let from = self.mode;
         self.mode = to;
         events.push(t, Event::ModeChanged { from, to });
+        if to == FlightMode::Disarmed {
+            self.fence_forced = false;
+            if from.allows_armed() {
+                self.store_thrust_gain(t, events);
+            }
+        }
+    }
+
+    /// At disarm (B5): a flight that learned the thrust gain long enough
+    /// writes it to `THR_GAIN`, so the next arm, and the next boot once
+    /// the platform has saved the table, starts from it. Not under the
+    /// bench profile and not when the vehicle never left the ground: the
+    /// gain is not learned then, so the learning time stays zero.
+    fn store_thrust_gain(&mut self, t: Timestamp, events: &mut EventQueue) {
+        let learned = self.thrust_learned_s;
+        self.thrust_learned_s = 0.0;
+        if learned < THRUST_GAIN_STORE_MIN_S || !self.thrust_gain.is_finite() {
+            return;
+        }
+        let gain = self.thrust_gain;
+        let id = core_types::ParamId::from_name("THR_GAIN");
+        if self
+            .params
+            .set(&id, core_types::ParamValue::F32(gain), false)
+            .is_ok()
+        {
+            events.push(t, Event::ThrustGainLearned { gain });
+        }
+    }
+}
+
+/// `THR_GAIN` as the gain a flight starts from; a value outside the
+/// in-flight bounds or not finite is 1 (the model). The parameter table
+/// already refuses such values; this keeps the core safe whatever table it
+/// is given.
+fn stored_thrust_gain(p: &Params) -> f32 {
+    let g = p.f32(params::THR_GAIN);
+    if g.is_finite() && (THRUST_GAIN_MIN..=THRUST_GAIN_MAX).contains(&g) {
+        g
+    } else {
+        1.0
     }
 }
 

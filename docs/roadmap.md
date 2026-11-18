@@ -67,20 +67,47 @@ Goal: the things that are missing for a safe first hover.
 
 | Id | Step | Done when | Who |
 |---|---|---|---|
-| B1 | Battery voltage (ADC) and current if the board has a sensor | Voltage in SYS_STATUS, shown in OxiDeck, checked against a multimeter | code, board |
-| B2 | Low-battery handling | Warning and critical levels as parameters; critical forces a landing; arming refused under the warning level; SITL test | code |
+| B1 | Battery voltage (ADC) and current if the board has a sensor | Voltage in SYS_STATUS, shown in OxiDeck, checked against a multimeter. Code done 2026-11-18 (ADR-0023): `[adc]` in the board file, ADC1 task at 10 Hz, `BAT_V_SCALE`, `SYS_STATUS`; build-checked only, the multimeter check and OxiDeck are open; current not read | code, board |
+| B2 | Low-battery handling | Warning and critical levels as parameters; critical forces a landing; arming refused under the warning level; SITL test. Done 2026-11-18 in SITL (ADR-0023): `BAT_CELLS` (0 counts), `BAT_WARN_V`, `BAT_CRIT_V`, `BAT_CRIT_ACT` (default Land), 1 s filter + 2 s confirmation | code |
 | B3 | Log download and decoding | A flight log comes off the board (MAVLink log transfer or USB mass read) and `logdec` / `replay` read it. Code done 2026-11-17: MAVLink `LOG_*` download (`logget`), `logdec` CSV, summary and gyro spectrum, tested end to end on the host and on the board over USB (15.5 MB in 97 s, about 155 KB/s, no repeats); QGroundControl's log page is not tried | code, board |
 | B4 | Replay of a board log on the host | `replay` reproduces the board's outputs from a `LOG_MODE` 2 log | code, board |
-| B5 | Store the learned thrust gain | The gain learned in flight survives a restart (parameter written at disarm) | code |
+| B5 | Store the learned thrust gain | The gain learned in flight survives a restart (parameter written at disarm). Code done 2026-11-18 (ADR-0022): `THR_GAIN` written at disarm, the board saves it by itself 8 s later; SITL-tested, not yet on the board | code |
 | B6 | Level trim | A board not mounted flat is trimmed by one "level" calibration step; stored | code, board |
-| B7 | Pre-flight checklist in OxiDeck | One card that goes green only when calibration, RC, switches, battery, estimator and outputs are ready | code |
-| B8 | Arming checks review | Every refusal reason has a test, a STATUSTEXT and a line on the checklist | code |
+| B7 | Pre-flight checklist in OxiDeck | One card that goes green only when calibration, RC, switches, battery, estimator and outputs are ready. Vehicle side (B7a) done 2026-11-18, build-checked only: `SYS_STATUS` sensor, `AHRS` and `PREARM_CHECK` bits from the board image and the core's own arm check (`Autopilot::arm_refusal`), the load, a `prearm: <reason>` line every 2 s while an arm would be refused, the reset cause in every boot line. SITL parity 2026-11-18: `sim-runner` sends the same bits, the `prearm:` line and the boot line through `oxi_report`, the code the firmware uses; `SYS_STATUS` has its own frame slot (it no longer replaces a `GPS_RAW_INT`) | code |
+| B8 | Arming checks review | Every refusal reason has a test, a STATUSTEXT and a line on the checklist. Done 2026-11-18 on the host: the book's arming table (reason, condition, text, test) stands in for the checklist until OxiDeck's B7; the arm switch high at start now says so (`ArmSwitchHigh`) | code |
 | B9 | Step load with everything on | The gate is the average-load rule (arming refused while the last 1 s window averages 80 % of the period or more; a late step is a counted overrun) plus the measured worst step. Judged sufficient for the first flight: typical 205 us, about 20 % average; worst 603 us measured 2026-11-17 (the 1 s average measured on the board the same day: 24 % on the desk, highest window 37 % armed with the motors spinning). Re-measure when position flight (GNSS position, missions) is added. The average-load rule does not replace the principle that heavy work is spread so it does not meet in one step, and the worst-step line stays | code, board |
 | B10 | Motor signal verified on the wire | ESC firmware is known (E14 on the board, 2026-11-17: Bluejay 0.19 on EFM8BB51); the DShot waveform checked with a logic analyser, or read back by timer capture; a timer + DMA output considered | code, board |
 | B11 | Bidirectional DShot: motor speed from the ESC (moved earlier, ADR-0020 stage d) | The output pin reads the ESC's eRPM reply (Bluejay supports it); per-motor speed in telemetry and in `Inputs`; INDI uses the measured speed instead of the motor model's guess, and the rotor-acceleration yaw term its measured change; it also feeds the RPM filter of the later filter package. Needs B10 | code, board |
 | B12 | INDI effectiveness on the board (ADR-0020 stages a, b) | `VEH_PROP_IN` 5 and `INDI_YAW_G2` 0.5 flashed; props off, bench profile, Stabilize, throttle raised: status slot 17 reads 0 Hz and a peak of a few deg/s (before: a 35..45 Hz cycle). Host side done 2026-11-17 (simulation only) | code, board |
 
 Gate B: B1-B5, B7-B9 and B12 done; B6 if the board is not flat; B11 before C4 if it can be had.
+
+## Track CF - Crazyflie first flights (ADR-0024)
+
+Goal: a commanded take-off, a short hover and a landing on a borrowed
+Bitcraze Crazyflie (about 30 g, harmless indoors), started from the
+ground station, no pilot on the sticks. Runs beside the GEPRC path, which
+stays as it is; Phase C on the GEPRC still follows Gate B. Primary model:
+the brushed Crazyflie 2.1+; the 2.1 Brushless stays viable. The
+decisions D1..D8 are in ADR-0024.
+
+| Id | Step | Done when | Who |
+|---|---|---|---|
+| CF0 | Feasibility study, BMI088 and BMP388 drivers, `oxi-crtp` (syslink framing, CRTP codec, commander setpoint) | ADR-0024 written; drivers and crate host-tested. Done 2026-11-18 (host only) | code |
+| CF1 | Owner answers D1..D8; the model, radio (Crazyradio or BLE only) and decks known | Answers in ADR-0024. D1..D8 answered 2026-11-18 (accepted with the recommendations); the model, radio and decks are still to be confirmed on the borrowed vehicle | owner |
+| CF2 | Board schema: `brushed` protocol and `pwm_hz`, `syslink` UART function with its flow-control pin; `boards/crazyflie-2-1.toml` (and `-bl`) | boardlint green with the Crazyflie boards; the GEPRC image byte-identical. Done 2026-11-18 for the 2.1 (host only): also `flow_pull_up`, `baud`, `app_offset`, `loop_hz`, `[led.*]`, optional image records (version stays 4); GEPRC and `ornek-f405` images byte-identical; `-bl` not added (clock source and DShot pull-up unconfirmed) | code |
+| CF3 | Link variant at 0x08004000 (D1) | Image builds, VTOR set, boot CRC over the right range; size row in work-packages. Done 2026-11-18, build only: `OXI_BOARD=<board.toml>` moves the link by the board's `app_offset` (`build.rs`, `link/memory.x`), VTOR and the boot CRC follow `layout.rs`, a mismatching image is a boot fault; never flashed | code |
+| CF4 | IMU on I2C, syslink task (flow control, battery, RSSI, `RcInput` from setpoints and MANUAL_CONTROL), MAVLink over CRTP (D4) | Task logic host-tested; firmware builds. Done 2026-11-18 on the host, build only: `oxi_crtp::link` (session) and `oxi_crtp::tunnel` (port 10, 18-byte pieces, as OxiDeck's BLE plan) host-tested; firmware `syslink.rs` task, MAVLink on a `Transport` (USB or radio), `MANUAL_CONTROL` as virtual sticks when no receiver runs, battery over syslink into the existing battery path, I2C IMU in `setup_imu` with the bus shared with the loop; commander setpoints not mapped (MAVLink sticks instead); brushed battery compensation done after it (2026-11-18, see CF5); the board sends its height (`LOCAL_POSITION_NED`, 5 Hz, USB and radio, only with a valid height; radio telemetry about 655 B/s) and takes `SET_MODE` as `DO_SET_MODE`; the loop at the board's `loop_hz` moved to the next step and done there 2026-11-18 (host and build only: 500 or 1000 Hz from the board file, every step divisor rate-aware, GEPRC unchanged at 1 kHz); never run on a vehicle | code |
+| CF5 | Brushed PWM output (2.1+) / DShot on TIM2 (brushless) | Duty mapping, battery compensation and safe states host-tested. Brushed part done 2026-11-18 on the host: `oxi_drivers::esc::brushed` (duty, timer period, tested), `platform_embassy::pwm` (build only), chosen by the image's protocol; battery compensation done 2026-11-18 on the host (duty x cells x 4.2 V / filtered voltage, 1..1.3, none without a plausible voltage, no parameter; `THR_GAIN` keeps the full-pack gain), never on a motor; brushless open | code |
+| CF6 | Nano vehicle model and SITL plant (D3); on-board take-off if D2 | SITL take-off, hover and land at 0.3 m and a link-loss landing pass. Done 2026-11-18 in simulation only: nano class below 2 inches (`VEH_PROP_IN` 1.77), nano plant, 500 Hz MAVLink-only hop (height error 0.064 m, touchdown 0.61 m/s) and link loss with `FS_HOLD_T` 0 (lands, 0.69 m/s), barometer-only height; D2 stays virtual sticks (no on-board take-off); charging/USB power refuses arming; nothing flown | code |
+| CF7 | Desk: flash by DFU at 0x08004000, USB MAVLink, IMU, baro, battery over syslink, radio or BLE link, LEDs; restore stock once | Each item seen in OxiDeck; stock firmware restored and Oxipilot flashed again | board |
+| CF8 | Desk: motor order and direction (props off), PWM frequency and hover current, axis signs, kill, link-loss stops the motors on the ground | Each check logged | board |
+| CF9 | Desk: barometer offset with props on, vehicle restrained, at 5/20/50 cm | Offset measured; decides barometer-only or ToF for CF10 | board |
+| CF10 | First hop: tethered or netted, 0.3 m, 3 s hover, Land; then 0.5 m | Landed by itself three times, telemetry kept | flight |
+| CF11 | Range sensor height (Flow deck v2, D5) and longer hovers | 20 s hover at 1 m | code, flight |
+
+Gate CF: CF10 done three times with a landing by itself and a clean
+link-loss landing on the desk (CF8).
 
 ## Phase C - First flights without GNSS
 
@@ -92,12 +119,12 @@ controller.
 | C1 | Restrained test with propellers | Held or tied down: throttle up, each stick moves the frame the right way, no oscillation (status slot 17 0 Hz; the yaw term is unverified with propellers until here) | flight |
 | C2 | First hover in Stabilize | 30 s hover at low height, landing detected, auto-disarm | flight |
 | C3 | Thrust gain check | The learned gain settles; hover throttle in the log matches the estimate | flight |
-| C4 | INDI tuning from logs | Step responses in roll, pitch, yaw read from the log; gains adjusted by parameter only (`INDI_YAW_G2`, `VEH_PROP_IN`); the 5-inch model's inertia and rotor numbers compared with what the log shows | flight, code |
+| C4 | INDI tuning from logs | Step responses in roll, pitch, yaw read from the log; gains adjusted by parameter only (`INDI_YAW_G2`, `VEH_PROP_IN`); the 5-inch model's inertia and rotor numbers compared with what the log shows. **Tooling ready** (2026-11-18): `logdec --steps` (63 %, 10..90 %, overshoot, settling, steady error per step and axis), proven on SITL logs only; in `LOG_MODE` 1 an RC frame is logged on a stick or switch move (schema 19, 2026-11-18), so the command times are exact unless a logged frame came under 40 ms before the step (then a range under 40 ms), and the rate setpoint is in the outputs (see the log page) | flight, code |
 | C4b | Adaptive INDI (ADR-0020 stage c) | G1 per axis and G2 on yaw estimated in flight (least squares on filtered, second-differenced signals, as Smeur 2016), only in flight, bounded around the `VEH_PROP_IN` model, stored at disarm with the thrust gain (B5); then `VEH_PROP_IN` is only the first guess. Needs flight logs (C4) and the filter package | code, flight |
 | C5 | Manual (rate) flight | Rates and expo feel right; a flip is not required | flight |
 | C6 | AltHold on the barometer | Holds height within about a metre in calm air; ground effect handled at landing | flight |
 | C7 | Failsafe in the air | RC off in a hover: the chain runs to a landing and disarm | flight |
-| C8 | Vibration and filter check | Gyro and accel spectra from a log; filter settings justified | flight, code |
+| C8 | Vibration and filter check | Gyro and accel spectra from a log; filter settings justified. **Tooling ready** (2026-11-18): `logdec --vibration` (bands, lines, a `GYRO_LPF_HZ` line with its reasoning) and `--oscillation` (with the rate target against the measured rate since schema 19), proven on SITL logs and synthetic signals only; `LOG_MODE` 1 sees up to 125 Hz | flight, code |
 | C9 | Start the flight-hour count | Each flight's duration and log name recorded | owner |
 
 Gate C: repeated stable hovers and a clean failsafe landing, all with logs.
@@ -108,9 +135,9 @@ Goal: the second half of the Phase 1 gate: position hold.
 
 | Id | Step | Done when | Who |
 |---|---|---|---|
-| D1 | GNSS on the board (UBX task on a UART) | Fix, satellites and accuracy in telemetry; position in the estimator | code, board |
-| D2 | Compass driver and task | Heading from the magnetometer; rejected when inconsistent | code, board |
-| D3 | Compass calibration | A rotate-the-vehicle calibration in OxiDeck, stored as parameters | code, board |
+| D1 | GNSS on the board (UBX task on a UART) | Fix, satellites and accuracy in telemetry; position in the estimator | code, board. Code done 2026-11-18 (host-tested, not on the board; D1 notes) |
+| D2 | Compass driver and task | Heading from the magnetometer; rejected when inconsistent | code, board. Code done 2026-11-18 (QMC5883L, IST8310; host-tested, not on the board; D2 notes) |
+| D3 | Compass calibration | A rotate-the-vehicle calibration in OxiDeck, stored as parameters | code, board. Core and MAVLink side done 2026-11-18 (host-tested; OxiDeck page and board run open; D3 notes) |
 | D4 | Estimator with real GNSS and compass | Outdoor walk test: the position trace matches the path; no divergence | board |
 | D5 | PositionHold flight | Holds position within a few metres in light wind | flight |
 | D6 | Return and Land | Return comes home and lands; Land lands where it is | flight |
@@ -184,6 +211,7 @@ Gate F = the plan's Phase 2 gate.
 ```
 A (bench) -> B (flight needs) -> C (first flights) -> D (position flight) = Phase 1 gate
                     \-> E (hardening), in parallel from B onward
+CF (Crazyflie first flights) in parallel; shares B1/B2 (battery) and the drivers
 D -> F (multi-vehicle) -> G (certification); G1-G3 can start any time
 ```
 

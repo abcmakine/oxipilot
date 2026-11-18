@@ -30,6 +30,18 @@
 name = "stm32f405"
 source = "ST DS8626 (alternate function mapping), ST RM0090 (DMA request mapping) - document revision to be filled in at verification"
 
+# --- ADC inputs (battery monitor): analog mode, ADC123_INn ---
+
+[pin.PC0]
+af = {}
+adc = 10
+verified = false
+
+[pin.PC1]
+af = {}
+adc = 11
+verified = false
+
 # --- SPI1 (IMU) ---
 
 [pin.PA4]
@@ -59,7 +71,7 @@ af = { i2c1_scl = 4 }
 verified = false
 
 [pin.PB9]
-af = { i2c1_sda = 4 }
+af = { i2c1_sda = 4, tim4_ch4 = 2 } # TIM4_CH4: Crazyflie motor M4 (ADR-0024)
 verified = false
 
 # --- USART1 (telemetry) ---
@@ -87,7 +99,7 @@ af = { tim3_ch3 = 2, tim8_ch3 = 3 }
 verified = false
 
 [pin.PC9]
-af = { tim3_ch4 = 2, tim8_ch4 = 3 }
+af = { tim3_ch4 = 2, tim8_ch4 = 3, i2c3_sda = 4 } # I2C3 SDA: Crazyflie IMU bus
 verified = false
 
 # --- Added 2026-11-11 for boards/geprc-f405-hd.toml (same source rule as the
@@ -96,7 +108,7 @@ verified = false
 
 # SPI3 (IMU on GEPRC F405)
 [pin.PA15]
-af = {} # GPIO chip-select on the board
+af = { tim2_ch1 = 1 } # GPIO chip-select on the GEPRC; TIM2_CH1: Crazyflie motor M3
 verified = false
 
 [pin.PB3]
@@ -117,16 +129,16 @@ af = { i2c2_scl = 4, usart3_tx = 7 }
 verified = false
 
 [pin.PB11]
-af = { i2c2_sda = 4, usart3_rx = 7 }
+af = { i2c2_sda = 4, usart3_rx = 7, tim2_ch4 = 1 } # TIM2_CH4: Crazyflie motor M2
 verified = false
 
 # USART1 on PB6/PB7, USART2, USART3 on PC10/PC11, UART4, UART5, USART6
 [pin.PB6]
-af = { usart1_tx = 7 }
+af = { usart1_tx = 7, i2c1_scl = 4 } # I2C1: Crazyflie expansion bus
 verified = false
 
 [pin.PB7]
-af = { usart1_rx = 7 }
+af = { usart1_rx = 7, i2c1_sda = 4 }
 verified = false
 
 [pin.PA2]
@@ -150,7 +162,7 @@ af = { uart4_tx = 8 }
 verified = false
 
 [pin.PA1]
-af = { uart4_rx = 8 }
+af = { uart4_rx = 8, tim2_ch2 = 1 } # TIM2_CH2: Crazyflie motor M1
 verified = false
 
 [pin.PC12]
@@ -161,9 +173,9 @@ verified = false
 af = { uart5_rx = 8 }
 verified = false
 
-# Motor output on TIM1 (AF1)
+# Motor output on TIM1 (AF1); I2C3 SCL (AF4) on the Crazyflie
 [pin.PA8]
-af = { tim1_ch1 = 1 }
+af = { tim1_ch1 = 1, i2c3_scl = 4 }
 verified = false
 
 # --- DMA requests (RM0090) ---
@@ -257,5 +269,14 @@ verified = false
 # Plain GPIO (status LED on many F405 boards; shares the LSE pins, no
 # alternate function used here).
 [pin.PC14]
+af = {}
+verified = false
+
+# Plain GPIO: Crazyflie 2.1 LEDs (ADR-0024; PC1 and PD2 are above).
+[pin.PC2]
+af = {}
+verified = false
+
+[pin.PC3]
 af = {}
 verified = false

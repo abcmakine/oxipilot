@@ -39,6 +39,10 @@ pub struct Assignment {
     pub rc: Option<Uart>,
     /// Video transmitter port and its protocol (SmartAudio or Tramp).
     pub vtx: Option<(Uart, UartFunction)>,
+    /// GNSS receiver (UBX).
+    pub gnss: Option<Uart>,
+    /// Syslink to a radio co-processor (ADR-0024).
+    pub syslink: Option<Uart>,
 }
 
 fn choice(table: &Params, u: &Uart) -> Option<Role> {
@@ -120,8 +124,16 @@ pub fn assign(b: &BoardImage, table: &Params) -> Assignment {
                     a.vtx = Some((*u, f));
                     RUNNING
                 }
+                UartFunction::Ubx => {
+                    a.gnss = Some(*u);
+                    RUNNING
+                }
+                UartFunction::Syslink => {
+                    a.syslink = Some(*u);
+                    RUNNING
+                }
                 UartFunction::None => RUNNING,
-                // MAVLink on a UART, SBUS and GNSS have no task yet.
+                // MAVLink on a UART and SBUS have no task yet.
                 _ => NO_TASK,
             }
         };
@@ -139,6 +151,7 @@ const fn short(code: u8) -> &'static str {
         4 => "ubx",
         5 => "sa",
         6 => "tramp",
+        7 => "syslink",
         _ => "?",
     }
 }

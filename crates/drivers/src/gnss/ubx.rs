@@ -1,19 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! u-blox UBX protocol: `NAV-PVT` decoding and boot configuration.
+//! u-blox UBX protocol: `NAV-PVT` decoding, receiver detection and boot
+//! configuration.
 //!
-//! Written from the public u-blox interface descriptions (M8 and M9/M10);
-//! no vendor or third-party code was used (clean room).
+//! Written from the public u-blox interface descriptions (M8 protocol
+//! 15-23.01, M9 and M10 SPG 5.x); no vendor or third-party code was used
+//! (clean room). How other autopilots find the baud rate was read as
+//! behaviour only (reading log in `docs/temiz-oda-politikasi.md`).
 //!
 //! Frame: `0xB5 0x62 class id len_lo len_hi payload ck_a ck_b`, with an
-//! 8-bit Fletcher checksum over class..payload. Only `NAV-PVT` (0x01 0x07,
-//! 92 bytes) produces a fix; every other message is checksummed and
-//! skipped, so a receiver left with extra messages enabled does no harm.
+//! 8-bit Fletcher checksum over class..payload. `NAV-PVT` (0x01 0x07, 92
+//! bytes) produces a fix; `ACK-ACK`/`ACK-NAK` and `MON-VER` drive the
+//! [`Setup`]; every other message is checksummed and skipped, so a receiver
+//! left with extra messages enabled does no harm. NMEA sentences in the
+//! same stream are recognised by their checksum (they prove the baud rate)
+//! and otherwise ignored. A frame announcing more than [`MAX_LEN`] bytes is
+//! taken as garbage and the parser looks for the next sync at once.
 //!
-//! Boot configuration ([`Gnss::configure`]) enables `NAV-PVT` at 10 Hz and
-//! turns NMEA output off, twice: once with `CFG-VALSET` (generation 9+) and
-//! once with the legacy `CFG-MSG`/`CFG-RATE` (M8). Each receiver ignores or
-//! NAKs the form it does not know. The UART baud rate is the platform's
-//! job.
+//! # Generations
+//!
+//! | | M8 (and 6/7) | 9 (M9, F9) | M10 |
+//! |---|---|---|---|
+//! | `MON-VER` hwVersion | `00080000` | `00190000` | `000A0000` |
+//! | factory UART1 baud | 9600 | 38400 | 38400 |
+//! | configuration | `CFG-PRT`, `CFG-MSG`, `CFG-RATE` | both | `CFG-VALSET` only |
+//!
+//! [`Setup`] asks `MON-VER` first and picks the interface from the answer;
+//! without an answer it tries `CFG-VALSET` and falls back to the legacy
+//! messages when that is refused or not acknowledged. Nothing is written
+//! to the receiver's battery-backed or flash layers: every boot configures
+//! the RAM layer again, so a module keeps its own saved settings.
 
 use core_types::{GnssFix, GnssFixType, SensorId, Timestamp, Vec3};
 
@@ -25,21 +40,52 @@ pub const SYNC1: u8 = 0xB5;
 pub const SYNC2: u8 = 0x62;
 /// `NAV` class.
 pub const CLASS_NAV: u8 = 0x01;
+/// `ACK` class.
+pub const CLASS_ACK: u8 = 0x05;
 /// `CFG` class.
 pub const CLASS_CFG: u8 = 0x06;
+/// `MON` class.
+pub const CLASS_MON: u8 = 0x0A;
 /// `NAV-PVT` id.
 pub const ID_NAV_PVT: u8 = 0x07;
+/// `ACK-ACK` id.
+pub const ID_ACK_ACK: u8 = 0x01;
+/// `ACK-NAK` id.
+pub const ID_ACK_NAK: u8 = 0x00;
+/// `MON-VER` id.
+pub const ID_MON_VER: u8 = 0x04;
+/// `CFG-PRT` id (legacy).
+pub const ID_CFG_PRT: u8 = 0x00;
+/// `CFG-MSG` id (legacy).
+pub const ID_CFG_MSG: u8 = 0x01;
+/// `CFG-RATE` id (legacy).
+pub const ID_CFG_RATE: u8 = 0x08;
+/// `CFG-VALSET` id (generation 9 and later).
+pub const ID_CFG_VALSET: u8 = 0x8A;
 /// `NAV-PVT` payload length.
 pub const NAV_PVT_LEN: usize = 92;
-/// Largest payload kept in the buffer; longer messages are skipped.
-const MAX_PAYLOAD: usize = NAV_PVT_LEN;
+/// Largest payload accepted. The largest message a receiver sends here
+/// unasked is under 900 bytes (`NAV-SAT` with 72 satellites); a length
+/// above this is noise, and waiting for it would swallow good frames.
+pub const MAX_LEN: usize = 1024;
+/// Payload bytes kept for decoding; longer messages are checksummed only.
+const KEEP: usize = NAV_PVT_LEN;
+/// Longest NMEA sentence between `$` and `*` (the standard's 82 minus
+/// framing), with a margin for proprietary sentences.
+const NMEA_MAX: u8 = 100;
 
 /// `CFG-RATE-MEAS` (U2, ms).
 pub const KEY_RATE_MEAS: u32 = 0x3021_0001;
 /// `CFG-MSGOUT-UBX_NAV_PVT_UART1` (U1, rate per epoch).
 pub const KEY_MSGOUT_NAV_PVT_UART1: u32 = 0x2091_0007;
+/// `CFG-UART1INPROT-UBX` (L).
+pub const KEY_UART1_IN_UBX: u32 = 0x1073_0001;
+/// `CFG-UART1OUTPROT-UBX` (L).
+pub const KEY_UART1_OUT_UBX: u32 = 0x1074_0001;
 /// `CFG-UART1OUTPROT-NMEA` (L).
 pub const KEY_UART1_OUT_NMEA: u32 = 0x1074_0002;
+/// `CFG-UART1-BAUDRATE` (U4).
+pub const KEY_UART1_BAUDRATE: u32 = 0x4052_0001;
 /// Navigation rate written at boot.
 pub const MEAS_RATE_MS: u16 = 100;
 
@@ -77,6 +123,89 @@ pub fn encode(class: u8, id: u8, payload: &[u8], out: &mut [u8]) -> usize {
     n
 }
 
+/// Receiver generation, from `MON-VER`'s hardware version.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Generation {
+    /// Not known (no answer yet, or a version this driver does not list).
+    #[default]
+    Unknown,
+    /// u-blox 6, 7 or M8: legacy configuration messages only.
+    M8,
+    /// u-blox M9 or F9: both interfaces.
+    Gen9,
+    /// u-blox M10: configuration keys only.
+    M10,
+}
+
+impl Generation {
+    /// From the 10-byte `hwVersion` field (NUL-padded ASCII).
+    #[must_use]
+    pub fn from_hw_version(hw: &[u8]) -> Self {
+        match hw.get(..8) {
+            Some(b"00040007" | b"00070000" | b"00080000") => Self::M8,
+            Some(b"00190000") => Self::Gen9,
+            Some(b"000A0000") => Self::M10,
+            _ => Self::Unknown,
+        }
+    }
+
+    /// Whether `CFG-VALSET` is the interface to use.
+    #[must_use]
+    pub const fn has_keys(self) -> bool {
+        matches!(self, Self::Gen9 | Self::M10)
+    }
+
+    /// Short name for status lines.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Unknown => "?",
+            Self::M8 => "m8",
+            Self::Gen9 => "m9",
+            Self::M10 => "m10",
+        }
+    }
+}
+
+/// What one received byte completed.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Message {
+    /// A `NAV-PVT` solution.
+    Fix(GnssFix),
+    /// `ACK-ACK` for the configuration message `class`/`id`.
+    Ack {
+        /// Class of the acknowledged message.
+        class: u8,
+        /// Id of the acknowledged message.
+        id: u8,
+    },
+    /// `ACK-NAK` for the configuration message `class`/`id`.
+    Nak {
+        /// Class of the refused message.
+        class: u8,
+        /// Id of the refused message.
+        id: u8,
+    },
+    /// `MON-VER`: the receiver's generation.
+    Version(Generation),
+    /// Any other valid UBX frame.
+    Other,
+    /// A complete NMEA sentence with a valid checksum.
+    Nmea,
+}
+
+/// The `NAV-PVT` fields that are not part of [`GnssFix`] but go to the
+/// ground station (`GPS_RAW_INT`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct PvtExtras {
+    /// Height above mean sea level, mm.
+    pub alt_msl_mm: i32,
+    /// Position dilution of precision, 0.01.
+    pub pdop_x100: u16,
+    /// Satellites used (also in the fix).
+    pub satellites: u8,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
     Sync1,
@@ -90,6 +219,29 @@ enum State {
     CkB,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Nmea {
+    Idle,
+    Body,
+    Hex1,
+    Hex2,
+}
+
+/// Counters for the status line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Counters {
+    /// Valid UBX frames.
+    pub frames: u32,
+    /// `NAV-PVT` solutions decoded.
+    pub fixes: u32,
+    /// Frames rejected for a wrong checksum.
+    pub bad_checksums: u32,
+    /// Frames announcing more than [`MAX_LEN`] bytes.
+    pub oversize: u32,
+    /// Valid NMEA sentences.
+    pub nmea: u32,
+}
+
 /// UBX stream driver.
 pub struct Driver {
     sensor: SensorId,
@@ -98,10 +250,15 @@ pub struct Driver {
     id: u8,
     len: usize,
     pos: usize,
-    payload: [u8; MAX_PAYLOAD],
+    payload: [u8; KEEP],
     ck: (u8, u8),
     ck_a: u8,
-    bad_checksums: u32,
+    nmea: Nmea,
+    nmea_len: u8,
+    nmea_xor: u8,
+    nmea_hex: u8,
+    counters: Counters,
+    extras: PvtExtras,
 }
 
 impl Driver {
@@ -115,17 +272,34 @@ impl Driver {
             id: 0,
             len: 0,
             pos: 0,
-            payload: [0; MAX_PAYLOAD],
+            payload: [0; KEEP],
             ck: (0, 0),
             ck_a: 0,
-            bad_checksums: 0,
+            nmea: Nmea::Idle,
+            nmea_len: 0,
+            nmea_xor: 0,
+            nmea_hex: 0,
+            counters: Counters::default(),
+            extras: PvtExtras::default(),
         }
     }
 
     /// Frames rejected for a wrong checksum since creation.
     #[must_use]
     pub fn bad_checksums(&self) -> u32 {
-        self.bad_checksums
+        self.counters.bad_checksums
+    }
+
+    /// Every counter.
+    #[must_use]
+    pub const fn counters(&self) -> Counters {
+        self.counters
+    }
+
+    /// Fields of the last `NAV-PVT` outside [`GnssFix`].
+    #[must_use]
+    pub const fn extras(&self) -> PvtExtras {
+        self.extras
     }
 
     fn sum(&mut self, byte: u8) {
@@ -135,59 +309,96 @@ impl Driver {
 
     fn after_length(&mut self) -> State {
         self.pos = 0;
-        if self.len == 0 {
+        if self.len > MAX_LEN {
+            self.counters.oversize = self.counters.oversize.saturating_add(1);
+            State::Sync1
+        } else if self.len == 0 {
             State::CkA
         } else {
             State::Payload
         }
     }
 
-    fn finish(&mut self, t: Timestamp) -> Option<GnssFix> {
-        if self.class != CLASS_NAV || self.id != ID_NAV_PVT || self.len != NAV_PVT_LEN {
-            return None;
-        }
-        let mut p = [0u8; NAV_PVT_LEN];
-        p.copy_from_slice(&self.payload[..NAV_PVT_LEN]);
-        Some(decode_nav_pvt(&p, self.sensor, t))
-    }
-}
-
-impl Gnss for Driver {
-    fn configure(&self, out: &mut [u8]) -> usize {
-        let rate = MEAS_RATE_MS.to_le_bytes();
-        // CFG-VALSET: version 0, layer RAM, 2 reserved, then key/value pairs.
-        let mut valset = [0u8; 4 + 6 + 5 + 5];
-        valset[1] = 0x01;
-        valset[4..8].copy_from_slice(&KEY_RATE_MEAS.to_le_bytes());
-        valset[8..10].copy_from_slice(&rate);
-        valset[10..14].copy_from_slice(&KEY_MSGOUT_NAV_PVT_UART1.to_le_bytes());
-        valset[14] = 1;
-        valset[15..19].copy_from_slice(&KEY_UART1_OUT_NMEA.to_le_bytes());
-        valset[19] = 0;
-        // Legacy: CFG-MSG (class, id, rate on the current port) and CFG-RATE
-        // (measurement rate, 1 cycle per solution, UTC time reference).
-        let msg = [CLASS_NAV, ID_NAV_PVT, 1];
-        let legacy_rate = [rate[0], rate[1], 1, 0, 0, 0];
-
-        let mut n = 0;
-        for (id, payload) in [
-            (0x8A, &valset[..]),
-            (0x01, &msg[..]),
-            (0x08, &legacy_rate[..]),
-        ] {
-            let Some(rest) = out.get_mut(n..) else {
-                return 0;
-            };
-            let w = encode(CLASS_CFG, id, payload, rest);
-            if w == 0 {
-                return 0;
+    fn finish(&mut self, t: Timestamp) -> Message {
+        self.counters.frames = self.counters.frames.saturating_add(1);
+        let p = self.payload;
+        match (self.class, self.id, self.len) {
+            (CLASS_NAV, ID_NAV_PVT, NAV_PVT_LEN) => {
+                let fix = decode_nav_pvt(&p, self.sensor, t);
+                self.extras = PvtExtras {
+                    alt_msl_mm: i32::from_le_bytes([p[36], p[37], p[38], p[39]]),
+                    pdop_x100: u16::from_le_bytes([p[76], p[77]]),
+                    satellites: p[23],
+                };
+                self.counters.fixes = self.counters.fixes.saturating_add(1);
+                Message::Fix(fix)
             }
-            n += w;
+            (CLASS_ACK, ID_ACK_ACK, 2) => Message::Ack {
+                class: p[0],
+                id: p[1],
+            },
+            (CLASS_ACK, ID_ACK_NAK, 2) => Message::Nak {
+                class: p[0],
+                id: p[1],
+            },
+            (CLASS_MON, ID_MON_VER, n) if n >= 40 => {
+                Message::Version(Generation::from_hw_version(&p[30..40]))
+            }
+            _ => Message::Other,
         }
-        n
     }
 
-    fn push(&mut self, byte: u8, t: Timestamp) -> Option<GnssFix> {
+    /// The NMEA scanner, run on every byte beside the UBX parser.
+    fn nmea(&mut self, byte: u8) -> bool {
+        let hex = |b: u8| match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        };
+        if byte == b'$' {
+            self.nmea = Nmea::Body;
+            self.nmea_len = 0;
+            self.nmea_xor = 0;
+            return false;
+        }
+        self.nmea = match self.nmea {
+            Nmea::Idle => Nmea::Idle,
+            Nmea::Body if byte == b'*' && self.nmea_len > 0 => Nmea::Hex1,
+            Nmea::Body if (0x20..0x7F).contains(&byte) && self.nmea_len < NMEA_MAX => {
+                self.nmea_xor ^= byte;
+                self.nmea_len += 1;
+                Nmea::Body
+            }
+            Nmea::Hex1 => match hex(byte) {
+                Some(h) => {
+                    self.nmea_hex = h << 4;
+                    Nmea::Hex2
+                }
+                None => Nmea::Idle,
+            },
+            Nmea::Hex2 => {
+                self.nmea = Nmea::Idle;
+                if hex(byte).is_some_and(|l| self.nmea_hex | l == self.nmea_xor) {
+                    self.counters.nmea = self.counters.nmea.saturating_add(1);
+                    return true;
+                }
+                Nmea::Idle
+            }
+            Nmea::Body => Nmea::Idle,
+        };
+        false
+    }
+
+    /// Feeds one received byte; returns what it completed. `t` is the
+    /// reception time of the byte (the platform's best estimate of when the
+    /// frame ended). Never panics, whatever the bytes.
+    pub fn push_message(&mut self, byte: u8, t: Timestamp) -> Option<Message> {
+        let nmea = self.nmea(byte);
+        let ubx = self.push_ubx(byte, t);
+        ubx.or(if nmea { Some(Message::Nmea) } else { None })
+    }
+
+    fn push_ubx(&mut self, byte: u8, t: Timestamp) -> Option<Message> {
         self.state = match self.state {
             State::Sync1 => {
                 if byte == SYNC1 {
@@ -230,7 +441,7 @@ impl Gnss for Driver {
                     *slot = byte;
                 }
                 self.pos += 1;
-                if self.pos == self.len {
+                if self.pos >= self.len {
                     State::CkA
                 } else {
                     State::Payload
@@ -243,13 +454,146 @@ impl Gnss for Driver {
             State::CkB => {
                 self.state = State::Sync1;
                 if (self.ck_a, byte) != self.ck {
-                    self.bad_checksums = self.bad_checksums.saturating_add(1);
+                    self.counters.bad_checksums = self.counters.bad_checksums.saturating_add(1);
                     return None;
                 }
-                return self.finish(t);
+                return Some(self.finish(t));
             }
         };
         None
+    }
+}
+
+impl Gnss for Driver {
+    fn configure(&self, out: &mut [u8]) -> usize {
+        // The static form, for a receiver known to be at the right baud:
+        // CFG-VALSET (generation 9+) and the legacy CFG-MSG/CFG-RATE (M8).
+        // The firmware uses [`Setup`], which also finds the baud rate.
+        let a = write_valset(MEAS_RATE_MS, out);
+        let b = out.get_mut(a..).map_or(0, write_cfg_msg);
+        let c = out
+            .get_mut(a + b..)
+            .map_or(0, |o| write_cfg_rate(MEAS_RATE_MS, o));
+        if a == 0 || b == 0 || c == 0 {
+            return 0;
+        }
+        a + b + c
+    }
+
+    fn push(&mut self, byte: u8, t: Timestamp) -> Option<GnssFix> {
+        match self.push_message(byte, t) {
+            Some(Message::Fix(f)) => Some(f),
+            _ => None,
+        }
+    }
+}
+
+/// `CFG-VALSET` into the RAM layer: UBX in and out on UART1, NMEA out off,
+/// `NAV-PVT` every epoch, one epoch every `rate_ms`.
+#[must_use]
+pub fn write_valset(rate_ms: u16, out: &mut [u8]) -> usize {
+    let mut p = [0u8; 4 + 3 * 5 + 5 + 6];
+    p[1] = 0x01; // layer RAM
+    let mut i = 4;
+    for (key, v) in [
+        (KEY_UART1_IN_UBX, 1u8),
+        (KEY_UART1_OUT_UBX, 1),
+        (KEY_UART1_OUT_NMEA, 0),
+        (KEY_MSGOUT_NAV_PVT_UART1, 1),
+    ] {
+        p[i..i + 4].copy_from_slice(&key.to_le_bytes());
+        p[i + 4] = v;
+        i += 5;
+    }
+    p[i..i + 4].copy_from_slice(&KEY_RATE_MEAS.to_le_bytes());
+    p[i + 4..i + 6].copy_from_slice(&rate_ms.to_le_bytes());
+    encode(CLASS_CFG, ID_CFG_VALSET, &p, out)
+}
+
+/// `CFG-VALSET` (RAM) of the UART1 baud rate.
+#[must_use]
+pub fn write_valset_baud(baud: u32, out: &mut [u8]) -> usize {
+    let mut p = [0u8; 4 + 8];
+    p[1] = 0x01;
+    p[4..8].copy_from_slice(&KEY_UART1_BAUDRATE.to_le_bytes());
+    p[8..12].copy_from_slice(&baud.to_le_bytes());
+    encode(CLASS_CFG, ID_CFG_VALSET, &p, out)
+}
+
+/// Legacy `CFG-PRT` for UART1: 8N1 at `baud`, UBX and NMEA in, UBX out.
+#[must_use]
+pub fn write_cfg_prt(baud: u32, out: &mut [u8]) -> usize {
+    let mut p = [0u8; 20];
+    p[0] = 1; // portID UART1
+    p[4..8].copy_from_slice(&0x0000_08D0u32.to_le_bytes()); // 8 bits, no parity, 1 stop
+    p[8..12].copy_from_slice(&baud.to_le_bytes());
+    p[12..14].copy_from_slice(&0x0003u16.to_le_bytes()); // in: UBX | NMEA
+    p[14..16].copy_from_slice(&0x0001u16.to_le_bytes()); // out: UBX
+    encode(CLASS_CFG, ID_CFG_PRT, &p, out)
+}
+
+/// Legacy `CFG-MSG`: `NAV-PVT` every epoch on the port it arrives on.
+#[must_use]
+pub fn write_cfg_msg(out: &mut [u8]) -> usize {
+    encode(CLASS_CFG, ID_CFG_MSG, &[CLASS_NAV, ID_NAV_PVT, 1], out)
+}
+
+/// Legacy `CFG-RATE`: one measurement every `rate_ms`, one per solution,
+/// UTC time reference.
+#[must_use]
+pub fn write_cfg_rate(rate_ms: u16, out: &mut [u8]) -> usize {
+    let r = rate_ms.to_le_bytes();
+    encode(CLASS_CFG, ID_CFG_RATE, &[r[0], r[1], 1, 0, 0, 0], out)
+}
+
+/// `MON-VER` poll (an empty frame).
+#[must_use]
+pub fn write_mon_ver_poll(out: &mut [u8]) -> usize {
+    encode(CLASS_MON, ID_MON_VER, &[], out)
+}
+
+/// The NMEA `PUBX,41` sentence for UART1: UBX and NMEA in, UBX out, at
+/// `baud`. Understood by receivers that still take NMEA input (all
+/// generations by default).
+#[must_use]
+pub fn write_pubx41(baud: u32, out: &mut [u8]) -> usize {
+    let mut b = [0u8; 48];
+    let head = b"$PUBX,41,1,0003,0001,";
+    b[..head.len()].copy_from_slice(head);
+    let mut n = head.len();
+    let mut digits = [0u8; 10];
+    let mut k = 0;
+    let mut v = baud;
+    loop {
+        digits[k] = b'0' + (v % 10) as u8;
+        k += 1;
+        v /= 10;
+        if v == 0 || k == digits.len() {
+            break;
+        }
+    }
+    while k > 0 {
+        k -= 1;
+        b[n] = digits[k];
+        n += 1;
+    }
+    for &c in b",0*" {
+        b[n] = c;
+        n += 1;
+    }
+    let xor = b[1..n - 1].iter().fold(0u8, |x, &c| x ^ c);
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    b[n] = HEX[usize::from(xor >> 4)];
+    b[n + 1] = HEX[usize::from(xor & 0x0F)];
+    b[n + 2] = b'\r';
+    b[n + 3] = b'\n';
+    n += 4;
+    match out.get_mut(..n) {
+        Some(o) => {
+            o.copy_from_slice(&b[..n]);
+            n
+        }
+        None => 0,
     }
 }
 
@@ -330,149 +674,10 @@ fn utc_micros(year: u16, month: u8, day: u8, hour: u8, min: u8, sec: u8, nano: i
     u64::try_from(us).unwrap_or(0)
 }
 
+#[path = "ubx_setup.rs"]
+mod setup;
+pub use setup::{BAUDS, Phase, Setup, SetupStatus, Step, TARGET_BAUD};
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A 3D fix at 41.0082 N 28.9784 E (Istanbul), 120.5 m, moving north at
-    /// 1.5 m/s, 14 satellites, 2026-11-10 12:30:15.25 UTC.
-    fn nav_pvt() -> [u8; NAV_PVT_LEN] {
-        let mut p = [0u8; NAV_PVT_LEN];
-        p[4..6].copy_from_slice(&2026u16.to_le_bytes());
-        p[6] = 11;
-        p[7] = 10;
-        p[8] = 12;
-        p[9] = 30;
-        p[10] = 15;
-        p[11] = 0x07;
-        p[16..20].copy_from_slice(&250_000_000i32.to_le_bytes());
-        p[20] = 3;
-        p[21] = 0x01;
-        p[23] = 14;
-        p[24..28].copy_from_slice(&289_784_000i32.to_le_bytes());
-        p[28..32].copy_from_slice(&410_082_000i32.to_le_bytes());
-        p[32..36].copy_from_slice(&120_500i32.to_le_bytes());
-        p[40..44].copy_from_slice(&1_200u32.to_le_bytes());
-        p[44..48].copy_from_slice(&2_500u32.to_le_bytes());
-        p[48..52].copy_from_slice(&1_500i32.to_le_bytes());
-        p[56..60].copy_from_slice(&(-200i32).to_le_bytes());
-        p[68..72].copy_from_slice(&300u32.to_le_bytes());
-        p
-    }
-
-    fn frame_of(payload: &[u8]) -> Vec<u8> {
-        let mut out = vec![0u8; payload.len() + 8];
-        let n = encode(CLASS_NAV, ID_NAV_PVT, payload, &mut out);
-        assert_eq!(n, out.len());
-        out
-    }
-
-    fn feed(d: &mut Driver, bytes: &[u8]) -> Vec<GnssFix> {
-        bytes
-            .iter()
-            .filter_map(|&b| d.push(b, Timestamp::from_micros(42)))
-            .collect()
-    }
-
-    #[test]
-    fn nav_pvt_becomes_a_fix_in_si_units() {
-        let mut d = Driver::new(SensorId(1));
-        let fixes = feed(&mut d, &frame_of(&nav_pvt()));
-        assert_eq!(fixes.len(), 1);
-        let f = fixes[0];
-        assert_eq!(f.fix_type, GnssFixType::Fix3d);
-        assert_eq!(
-            (f.lat_1e7, f.lon_1e7, f.alt_mm),
-            (410_082_000, 289_784_000, 120_500)
-        );
-        assert!((f.vel_ned_mps - Vec3::new(1.5, 0.0, -0.2)).max_abs() < 1e-6);
-        assert!((f.h_acc_m - 1.2).abs() < 1e-6 && (f.v_acc_m - 2.5).abs() < 1e-6);
-        assert!((f.s_acc_mps - 0.3).abs() < 1e-6);
-        assert_eq!(
-            (f.satellites, f.id, f.t),
-            (14, SensorId(1), Timestamp::from_micros(42))
-        );
-        // 2026-11-10T12:30:15.25Z
-        assert_eq!(f.utc_us, 1_794_313_815_250_000);
-    }
-
-    #[test]
-    fn fix_needs_the_gnss_fix_ok_flag() {
-        let mut p = nav_pvt();
-        p[21] = 0;
-        let f = feed(&mut Driver::new(SensorId(0)), &frame_of(&p))[0];
-        assert_eq!(f.fix_type, GnssFixType::NoFix);
-    }
-
-    #[test]
-    fn carrier_solution_maps_to_rtk() {
-        let mut p = nav_pvt();
-        p[21] = 0x01 | 0x80;
-        let f = feed(&mut Driver::new(SensorId(0)), &frame_of(&p))[0];
-        assert_eq!(f.fix_type, GnssFixType::RtkFixed);
-        p[21] = 0x01 | 0x40;
-        let f = feed(&mut Driver::new(SensorId(0)), &frame_of(&p))[0];
-        assert_eq!(f.fix_type, GnssFixType::RtkFloat);
-    }
-
-    #[test]
-    fn unresolved_time_gives_no_utc() {
-        let mut p = nav_pvt();
-        p[11] = 0x03;
-        assert_eq!(
-            feed(&mut Driver::new(SensorId(0)), &frame_of(&p))[0].utc_us,
-            0
-        );
-    }
-
-    #[test]
-    fn corrupted_frame_is_dropped_and_the_next_one_decoded() {
-        let mut d = Driver::new(SensorId(0));
-        let mut bad = frame_of(&nav_pvt());
-        bad[30] ^= 0x01;
-        let mut stream = vec![0x00, 0xB5, 0x13];
-        stream.extend_from_slice(&bad);
-        stream.extend_from_slice(&frame_of(&nav_pvt()));
-        assert_eq!(feed(&mut d, &stream).len(), 1);
-        assert_eq!(d.bad_checksums(), 1);
-    }
-
-    #[test]
-    fn other_messages_are_skipped_even_when_long() {
-        let mut d = Driver::new(SensorId(0));
-        let mut big = vec![0u8; 300 + 8];
-        let n = encode(0x0A, 0x04, &[0x55; 300], &mut big);
-        let mut stream = big[..n].to_vec();
-        stream.extend_from_slice(&frame_of(&nav_pvt()));
-        assert_eq!(feed(&mut d, &stream).len(), 1);
-        assert_eq!(d.bad_checksums(), 0);
-    }
-
-    #[test]
-    fn configuration_is_three_valid_cfg_frames() {
-        let d = Driver::new(SensorId(0));
-        let mut out = [0u8; 128];
-        let n = d.configure(&mut out);
-        // VALSET (20 bytes payload), CFG-MSG (3), CFG-RATE (6), 8 bytes framing each.
-        assert_eq!(n, 28 + 11 + 14);
-        let mut i = 0;
-        for (id, len) in [(0x8A, 20), (0x01, 3), (0x08, 6)] {
-            let f = &out[i..i + len + 8];
-            assert_eq!(&f[..4], &[SYNC1, SYNC2, CLASS_CFG, id]);
-            assert_eq!(checksum(&f[2..len + 6]), (f[len + 6], f[len + 7]));
-            i += len + 8;
-        }
-        // NAV-PVT on UART1 enabled at rate 1.
-        assert_eq!(&out[16..21], &[0x07, 0x00, 0x91, 0x20, 1]);
-        assert_eq!(d.configure(&mut [0u8; 40]), 0);
-    }
-
-    #[test]
-    fn checksum_matches_a_hand_computed_value() {
-        // class 0x06 id 0x01, len 3: 01 07 01
-        assert_eq!(
-            checksum(&[0x06, 0x01, 0x03, 0x00, 0x01, 0x07, 0x01]),
-            (0x13, 0x51)
-        );
-    }
-}
+#[path = "ubx_tests.rs"]
+mod tests;

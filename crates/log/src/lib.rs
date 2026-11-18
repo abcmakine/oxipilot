@@ -47,7 +47,13 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log schema version. Increased on every backward-incompatible change in the encoding.
-pub const SCHEMA_VERSION: u16 = 14;
+pub const SCHEMA_VERSION: u16 = 19;
+
+/// The firmware's buffer for one `OUTPUTS` record (both log modes encode
+/// the outputs through it); a test keeps the largest record within it.
+/// It was 300 bytes, which a step with a full event queue of long events
+/// overflowed (that record was dropped); 512 holds the largest.
+pub const MAX_OUTPUTS_FRAME: usize = 512;
 
 /// The first four bytes of the header record.
 pub const MAGIC: [u8; 4] = *b"OXIL";
@@ -170,6 +176,7 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         input.gnss.len(),
         input.airspeed.len(),
         input.range.len(),
+        input.battery.len(),
         input.commands.len(),
         input.params.len(),
         input.mission.map_or(0, <[_]>::len),
@@ -198,6 +205,7 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         }
         input.motor_outputs_held.put(w);
         input.system_overloaded.put(w);
+        put_slice(w, input.battery);
     })
 }
 
@@ -409,8 +417,8 @@ mod owned {
     use super::{DecodeError, Inputs, Reader, Timestamp, Wire};
     use alloc::vec::Vec;
     use core_types::{
-        AirspeedSample, BaroSample, GnssFix, ImuSample, MagSample, MissionItem, ParamUpdate,
-        RangeSample, RcInput, RemoteIdReport, StampedCommand,
+        AirspeedSample, BaroSample, BatterySample, GnssFix, ImuSample, MagSample, MissionItem,
+        ParamUpdate, RangeSample, RcInput, RemoteIdReport, StampedCommand,
     };
 
     /// A decoded step record: the owned counterpart of `Inputs`.
@@ -444,6 +452,8 @@ mod owned {
         pub motor_outputs_held: bool,
         /// The platform's control loop was overloaded (schema 14).
         pub system_overloaded: bool,
+        /// Battery monitor samples (schema 16).
+        pub battery: Vec<BatterySample>,
     }
 
     impl LoggedStep {
@@ -473,6 +483,7 @@ mod owned {
                 },
                 motor_outputs_held: Wire::get(&mut r)?,
                 system_overloaded: Wire::get(&mut r)?,
+                battery: get_vec(&mut r)?,
             };
             r.finish()?;
             Ok(s)
@@ -488,6 +499,7 @@ mod owned {
                 gnss: &self.gnss,
                 airspeed: &self.airspeed,
                 range: &self.range,
+                battery: &self.battery,
                 rc: self.rc,
                 commands: &self.commands,
                 params: &self.params,

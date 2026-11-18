@@ -13,7 +13,7 @@ time, sensors and actuators ([Layers and the core contract](overview.md)).
 ## On the board: one TIM6 interrupt
 
 ```text
- TIM6 update, 1 kHz, priority 0x10          (crates/firmware/src/main.rs, TIM6_DAC)
+ TIM6 update, loop_hz (1 kHz default), priority 0x10          (crates/firmware/src/main.rs, TIM6_DAC)
  |
  |  HANG_TEST set?  -> spin forever (bench watchdog test)
  |  SKIP_NEXT set?  -> return (this period was given to I/O after an overrun)
@@ -89,6 +89,9 @@ of `Autopilot` unless a crate is named.
  2 sensors     each IMU sample: plausible -> imu_ok_t, GyroCal::add, AccelCal::add
    |                            (accel_cal_progress); else SensorRejected
    |           gyro calibration window over (or armed) -> set_gyro_bias, GyroCalibration
+   |           armed during compass calibration -> MagCalibration { Cancelled };
+   |           each compass sample: MagCal::add (mag_cal_progress)
+   |           Estimator::set_mag_cal(MAG_OFF_*, MAG_SCALE_*)
    |           armed during accel calibration -> AccelCalibration { ok: false }
    |           Estimator::set_accel_cal(ACC_OFF_*, ACC_SCALE_*)
  3 estimate    Estimator::set_ground_hint; Estimator::update -> EstimatorDiverged,

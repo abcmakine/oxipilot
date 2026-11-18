@@ -36,12 +36,16 @@ use platform_embassy::spi::{SpiBus, SpiDev};
 
 use crate::NoI2c;
 
-/// Logged steps per block.
+/// Logged steps per block (a block size, not a time: 10 ms at 1 kHz,
+/// 20 ms at 500 Hz).
 const BLOCK_STEPS: u32 = 10;
-/// Replay mode: `OUTPUTS` every this many steps (20 Hz at 1 kHz), from the
-/// control interrupt, paired with the step that ends a block.
+/// The step divisors below are written for a 1 kHz loop, in steps (= ms);
+/// [`Every::at`] turns them into the same time at the board's loop rate.
+///
+/// Replay mode: `OUTPUTS` every this many steps (20 Hz), from the control
+/// interrupt, paired with the step that ends a block.
 const OUTPUT_EVERY: u32 = 50;
-/// Normal mode: IMU samples from every this many steps (250 Hz at 1 kHz).
+/// Normal mode: IMU samples from every this many steps (250 Hz).
 const IMU_EVERY: u32 = 4;
 /// Normal mode: the writer logs the latest outputs this often, ms (25 Hz).
 const NORMAL_OUTPUT_MS: u64 = 40;
@@ -52,6 +56,37 @@ const RC_EVERY: u32 = 100;
 const THIN_IMU_EVERY: u32 = 100;
 /// Normal mode, disarmed: baro and RC at most this often, steps (1 Hz).
 const THIN_SLOW_EVERY: u32 = 1000;
+
+/// The step divisors at the loop rate the log runs at.
+#[derive(Clone, Copy)]
+struct Every {
+    output: u32,
+    imu: u32,
+    rc: u32,
+    thin_imu: u32,
+    thin_slow: u32,
+    /// Fewest steps between an RC frame logged on a change and the last
+    /// logged one (`oxi_log::pace::RC_CHANGE_GAP_MS`).
+    rc_change: u32,
+}
+
+impl Every {
+    /// The 1 kHz divisors kept the same in time at `loop_hz` (identical at
+    /// 1 kHz). The replay outputs stay on a block's last step: a multiple
+    /// of [`BLOCK_STEPS`], rounded down, at least one block.
+    fn at(loop_hz: u16) -> Self {
+        let n = |ms| oxi_board::load::steps_in_ms(ms, loop_hz);
+        let output = (n(OUTPUT_EVERY) / BLOCK_STEPS).max(1) * BLOCK_STEPS;
+        Self {
+            output,
+            imu: n(IMU_EVERY),
+            rc: n(RC_EVERY),
+            thin_imu: n(THIN_IMU_EVERY),
+            thin_slow: n(THIN_SLOW_EVERY),
+            rc_change: n(oxi_log::pace::RC_CHANGE_GAP_MS),
+        }
+    }
+}
 /// Normal mode, disarmed: the writer logs the outputs this often, ms (1 Hz).
 const THIN_OUTPUT_MS: u64 = 1000;
 /// Normal mode: parameter changes one step can carry.
@@ -65,6 +100,8 @@ pub struct RawStep {
     t: Timestamp,
     imu: Option<ImuSample>,
     baro: Option<BaroSample>,
+    /// Battery sample (10 Hz from the ADC task).
+    battery: Option<core_types::BatterySample>,
     rc: Option<RcInput>,
     params: [Option<ParamUpdate>; MAX_PARAMS],
     /// The step's first command (they come one at a time from the ground).
@@ -326,21 +363,27 @@ pub struct Feed {
     deferred: Option<Outputs>,
     /// Normal mode: step of the last logged RC frame.
     rc_at: u32,
+    /// Normal mode: the last logged RC frame (the change rule's base).
+    rc_last: Option<RcInput>,
     /// Normal mode: step of the last logged baro sample (thin pace only).
     baro_at: u32,
+    /// Normal mode: step of the last logged battery sample (thin pace only).
+    battery_at: u32,
     /// Normal mode: full, thin or stopped from the arm state.
     pacer: Pacer,
     /// Normal mode: the last logged `motor_outputs_held` (logged on change).
     held: bool,
     /// Normal mode: the last logged `system_overloaded` (logged on change).
     overloaded: bool,
+    /// The step divisors at the loop rate.
+    every: Every,
 }
 
 impl Feed {
     /// Starts the log with its header (call before the control loop runs).
     /// The header carries the parameter table, `LOG_MODE` included, so a
     /// reader knows whether the log is replayable.
-    pub fn new(header: &oxi_log::LogHeader, m: Mode) -> Self {
+    pub fn new(header: &oxi_log::LogHeader, m: Mode, loop_hz: u16) -> Self {
         #[allow(clippy::cast_possible_truncation, reason = "0..=2")]
         MODE.store(
             match m {
@@ -361,10 +404,13 @@ impl Feed {
             k: 0,
             deferred: None,
             rc_at: 0,
+            rc_last: None,
             baro_at: 0,
+            battery_at: 0,
             pacer: Pacer::new(),
             held: false,
             overloaded: false,
+            every: Every::at(loop_hz),
         }
     }
 
@@ -386,7 +432,7 @@ impl Feed {
             Mode::Replay => {}
         }
         if let Some(prev) = self.deferred.take() {
-            let mut b = [0u8; 300];
+            let mut b = [0u8; oxi_log::MAX_OUTPUTS_FRAME];
             if let Ok(n) = oxi_log::write_outputs(&prev, &mut b) {
                 let _ = RING.push(&b[..n]);
             }
@@ -399,13 +445,14 @@ impl Feed {
         if self.k.is_multiple_of(BLOCK_STEPS) {
             self.flush();
         }
-        if self.k.is_multiple_of(OUTPUT_EVERY) {
+        if self.k.is_multiple_of(self.every.output) {
             self.deferred = Some(*o);
         }
     }
 
     /// Normal mode: the IMU from every `IMU_EVERY`th step, the RC frame
-    /// at most every `RC_EVERY`th, the other inputs whenever they come;
+    /// at most every `RC_EVERY`th and, at the full pace, one that moved
+    /// (at most every 20 ms), the other inputs whenever they come;
     /// copied into the step queue, encoded by [`encoder`].
     ///
     /// The periodic ones follow the arm state (`oxi_log::pace`): full while
@@ -418,8 +465,12 @@ impl Feed {
         PACE.store(pace as u8, Ordering::Relaxed);
         // Steps between IMU samples, RC frames and baro samples; 0: none.
         let (imu_every, rc_every, baro_every) = match pace {
-            Pace::Full => (IMU_EVERY, RC_EVERY, 1),
-            Pace::Thin => (THIN_IMU_EVERY, THIN_SLOW_EVERY, THIN_SLOW_EVERY),
+            Pace::Full => (self.every.imu, self.every.rc, 1),
+            Pace::Thin => (
+                self.every.thin_imu,
+                self.every.thin_slow,
+                self.every.thin_slow,
+            ),
             Pace::Stopped => (0, 0, 0),
         };
         let imu = if imu_every != 0 && self.k.is_multiple_of(imu_every) {
@@ -427,9 +478,27 @@ impl Feed {
         } else {
             None
         };
+        // RC: the paced frame, and at the full pace also a frame that
+        // moved (`oxi_log::pace::rc_moved`), so a stick step's command
+        // time is in the log (schema 19). One rule, shared with `logdec`.
+        let since_rc = self.k.wrapping_sub(self.rc_at);
+        let change = oxi_log::pace::RcChange {
+            threshold_us: oxi_log::pace::RC_CHANGE_US,
+            min_steps: self.every.rc_change,
+        };
         let rc = match inputs.rc {
-            Some(r) if rc_every != 0 && self.k.wrapping_sub(self.rc_at) >= rc_every => {
+            Some(r)
+                if oxi_log::pace::log_rc(
+                    pace,
+                    rc_every,
+                    Some(since_rc),
+                    Some(change),
+                    self.rc_last.as_ref(),
+                    &r,
+                ) =>
+            {
                 self.rc_at = self.k;
+                self.rc_last = Some(r);
                 Some(r)
             }
             _ => None,
@@ -437,6 +506,14 @@ impl Feed {
         let baro = match inputs.baro.first() {
             Some(b) if baro_every != 0 && self.k.wrapping_sub(self.baro_at) >= baro_every => {
                 self.baro_at = self.k;
+                Some(*b)
+            }
+            _ => None,
+        };
+        // The battery as the baro: every sample at the full pace (10 Hz).
+        let battery = match inputs.battery.first() {
+            Some(b) if baro_every != 0 && self.k.wrapping_sub(self.battery_at) >= baro_every => {
+                self.battery_at = self.k;
                 Some(*b)
             }
             _ => None,
@@ -451,6 +528,7 @@ impl Feed {
         if imu.is_none()
             && rc.is_none()
             && baro.is_none()
+            && battery.is_none()
             && params[0].is_none()
             && command.is_none()
             && held == self.held
@@ -464,6 +542,7 @@ impl Feed {
             t,
             imu,
             baro,
+            battery,
             rc,
             params,
             command,
@@ -488,6 +567,19 @@ static WRITTEN_KB: AtomicU32 = AtomicU32::new(0);
 static INPUTS_OFF: AtomicU32 = AtomicU32::new(0);
 /// Longest log feed in a control step, us (measured on the board).
 pub static FEED_MAX_US: AtomicU32 = AtomicU32::new(0);
+/// The board image names a log flash (set by the writer at start).
+static IN_IMAGE: AtomicBool = AtomicBool::new(false);
+
+/// The log for `SYS_STATUS` (B7a): `None` with `LOG_MODE` 0 or no log
+/// flash in the board image; healthy while the writer runs (a download
+/// pause included), not while starting, after a flash error, or when the
+/// flash shares the IMU bus.
+pub fn health() -> Option<bool> {
+    if mode() == Mode::Off || !IN_IMAGE.load(Ordering::Relaxed) {
+        return None;
+    }
+    Some(STATE.load(Ordering::Relaxed) == RUNNING)
+}
 
 type FlashDev = FlashDevice<SpiDev, NoI2c>;
 
@@ -539,6 +631,7 @@ pub async fn encoder() -> ! {
             let inputs = Inputs {
                 imu: s.imu.as_slice(),
                 baro: s.baro.as_slice(),
+                battery: s.battery.as_slice(),
                 rc: s.rc,
                 params: &ps[..k],
                 commands: s.command.as_slice(),
@@ -568,6 +661,12 @@ pub async fn encoder() -> ! {
 /// The writer: runs forever in the lowest-priority context.
 pub async fn run(image: Option<BoardImage>) -> ! {
     let shared = image.as_ref().is_some_and(flash_on_imu_bus);
+    IN_IMAGE.store(
+        image
+            .as_ref()
+            .is_some_and(|b| b.sensors().any(|s| s.family.as_str() == "flash")),
+        Ordering::Relaxed,
+    );
     let dev = if mode() == Mode::Off || shared {
         None
     } else {
@@ -652,10 +751,14 @@ pub async fn run(image: Option<BoardImage>) -> ! {
             && pace != Pace::Stopped as u8
             && embassy_time::Instant::now() >= next_out
         {
-            let every = if pace == Pace::Thin as u8 { THIN_OUTPUT_MS } else { NORMAL_OUTPUT_MS };
+            let every = if pace == Pace::Thin as u8 {
+                THIN_OUTPUT_MS
+            } else {
+                NORMAL_OUTPUT_MS
+            };
             next_out += embassy_time::Duration::from_millis(every);
             if let Some(o) = crate::OUTPUTS.latest() {
-                let mut b = [0u8; 300];
+                let mut b = [0u8; oxi_log::MAX_OUTPUTS_FRAME];
                 if let Ok(n) = oxi_log::write_outputs(&o, &mut b) {
                     if w.append(&b[..n], false).is_err() {
                         STATE.store(FAILED, Ordering::Relaxed);

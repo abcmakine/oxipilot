@@ -7,8 +7,13 @@
 //! downloaded over MAVLink (`logget`), and raw dumps of the log region.
 //! Bytes between frames are classified: erased flash (`0xFF`, the end of a
 //! storage unit), unit heads (`OXLU`, in a raw dump) or corrupt data.
+//!
+//! [`analysis`] judges a flight from the decoded log: step responses,
+//! vibration, oscillation, motor outputs.
 
+pub mod analysis;
 pub mod spectrum;
+pub mod thin;
 
 use std::fmt::Write as _;
 use std::io::{self, Write};
@@ -79,6 +84,8 @@ pub struct Decoded {
     pub imu: Vec<(Timestamp, ImuSample)>,
     /// Barometer samples.
     pub baro: Vec<BaroSample>,
+    /// Battery monitor samples (schema 16).
+    pub battery: Vec<core_types::BatterySample>,
     /// Magnetometer samples.
     pub mag: Vec<MagSample>,
     /// GNSS fixes.
@@ -89,6 +96,8 @@ pub struct Decoded {
     pub outputs: Vec<Outputs>,
     /// Events, commands, parameter changes, notes.
     pub events: Vec<EventRow>,
+    /// Parameter changes in log order: time, name, new value.
+    pub param_changes: Vec<(Timestamp, String, ParamValue)>,
     /// First step time.
     pub first_step: Option<Timestamp>,
     /// Last step time.
@@ -246,6 +255,7 @@ fn add_step(d: &mut Decoded, s: &LoggedStep, held: &mut bool, overloaded: &mut b
     d.last_step = Some(s.t);
     d.imu.extend(s.imu.iter().map(|i| (s.t, *i)));
     d.baro.extend_from_slice(&s.baro);
+    d.battery.extend_from_slice(&s.battery);
     d.mag.extend_from_slice(&s.mag);
     d.gnss.extend_from_slice(&s.gnss);
     d.rc.extend(s.rc);
@@ -257,6 +267,8 @@ fn add_step(d: &mut Decoded, s: &LoggedStep, held: &mut bool, overloaded: &mut b
         });
     }
     for p in &s.params {
+        d.param_changes
+            .push((p.t, p.id.as_str().unwrap_or("?").to_owned(), p.value));
         d.events.push(EventRow {
             t: p.t,
             kind: "param",
@@ -407,10 +419,11 @@ pub fn summary(d: &Decoded) -> String {
     );
     let _ = writeln!(
         s,
-        "records       : steps {} imu {} baro {} mag {} gnss {} rc {} outputs {} events {}",
+        "records       : steps {} imu {} baro {} battery {} mag {} gnss {} rc {} outputs {} events {}",
         c.steps,
         d.imu.len(),
         d.baro.len(),
+        d.battery.len(),
         d.mag.len(),
         d.gnss.len(),
         d.rc.len(),
@@ -475,7 +488,7 @@ fn opt<T: ToString>(v: Option<T>) -> String {
 }
 
 /// Writes one CSV file per record kind into `dir` (created if missing):
-/// `imu.csv`, `baro.csv`, `mag.csv`, `gnss.csv`, `rc.csv`, `outputs.csv`
+/// `imu.csv`, `baro.csv`, `battery.csv`, `mag.csv`, `gnss.csv`, `rc.csv`, `outputs.csv`
 /// (a kind with no records is left out) and always `events.csv`. Every
 /// file starts with `t_us` (as logged) and `t_s` (seconds since the first
 /// step). Returns the files written.
@@ -524,6 +537,22 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
                 b.id.0,
                 b.pressure_pa,
                 b.temp_c
+            )?;
+        }
+        w.flush()?;
+    }
+    if !d.battery.is_empty() {
+        let mut w = open(dir, "battery.csv", &mut files)?;
+        writeln!(w, "t_us,t_s,id,voltage_v,current_a")?;
+        for b in &d.battery {
+            writeln!(
+                w,
+                "{},{:.6},{},{},{}",
+                b.t.as_micros(),
+                secs(b.t, t0),
+                b.id.0,
+                b.voltage_v,
+                b.current_a.map(|a| a.to_string()).unwrap_or_default()
             )?;
         }
         w.flush()?;
@@ -618,7 +647,7 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
         head.push_str(
             ",roll_rad,pitch_rad,yaw_rad,rate_x_rps,rate_y_rps,rate_z_rps,\
              pos_n_m,pos_e_m,pos_d_m,vel_n_mps,vel_e_mps,vel_d_mps,\
-             torque_x_nm,torque_y_nm,torque_z_nm,force_z_n,saturated,step_us",
+             torque_x_nm,torque_y_nm,torque_z_nm,force_z_n,saturated,step_us,rate_sp_x_rps,rate_sp_y_rps,rate_sp_z_rps",
         );
         writeln!(w, "{head}")?;
         for o in &d.outputs {
@@ -638,7 +667,7 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
             let e = st.att.to_euler();
             let _ = write!(
                 line,
-                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 e.x,
                 e.y,
                 e.z,
@@ -656,7 +685,10 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
                 o.demanded_wrench.torque_nm.z,
                 o.demanded_wrench.force_n.z,
                 u8::from(o.actuators.saturation.any()),
-                opt(o.step_duration.map(|d| d.as_micros()))
+                opt(o.step_duration.map(|d| d.as_micros())),
+                o.rate_sp_rps.x,
+                o.rate_sp_rps.y,
+                o.rate_sp_rps.z
             );
             writeln!(w, "{line}")?;
         }

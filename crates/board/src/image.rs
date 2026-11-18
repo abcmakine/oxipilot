@@ -13,13 +13,33 @@
 //! length, payload, CRC-32 of everything before it. Strings are a length byte
 //! plus ASCII (at most 16). A pin byte is `(port - 'A') << 4 | number`;
 //! `0xFF` means none.
+//!
+//! **Optional records** (format version 4, added for ADR-0024): after the
+//! ADC block the payload may carry records `tag u8, length u8, data`, each
+//! only when the board uses it ([`TAG_APP_OFFSET`], [`TAG_LOOP_HZ`],
+//! [`TAG_OUTPUT_HZ`], [`TAG_UART_EXTRA`]). A board that uses none of them
+//! gives the same bytes as before the records existed, so the version did
+//! not change; a decoder from before them rejects an image that has them
+//! (trailing data), which is the safe answer. An unknown tag is rejected
+//! the same way.
 
 /// Magic bytes.
 pub const MAGIC: [u8; 4] = *b"OXB1";
 /// Format version.
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 /// "No pin" / "no value" marker.
 pub const NONE: u8 = 0xFF;
+/// Record: firmware start in flash after a kept bootloader (`u32`).
+pub const TAG_APP_OFFSET: u8 = 1;
+/// Record: control loop rate the board asks for (`u16`, Hz).
+pub const TAG_LOOP_HZ: u8 = 2;
+/// Record: timer PWM frequency of every output in image order (`u32` each,
+/// Hz, 0 = not a timer PWM output).
+pub const TAG_OUTPUT_HZ: u8 = 3;
+/// Record (one per UART that needs it): UART index in image order (`u8`),
+/// flow-control pin (`u8`), flags (`u8`, bit 0 pull-up), fixed baud rate
+/// (`u32`, 0 = the function's own).
+pub const TAG_UART_EXTRA: u8 = 4;
 /// Capacity limits (Tier 0).
 pub const MAX_BUSES: usize = 6;
 /// See [`MAX_BUSES`].
@@ -127,6 +147,13 @@ pub struct Uart {
     pub rx_inverted: bool,
     /// The MCU's UART can invert by itself.
     pub mcu_invert: bool,
+    /// Flow-control input pin code, CTS style (high = stop sending);
+    /// `NONE`: none.
+    pub flow: u8,
+    /// The flow-control input gets the internal pull-up.
+    pub flow_pull_up: bool,
+    /// Fixed baud rate of the wired device (0: the function's own rate).
+    pub baud: u32,
 }
 
 impl Uart {
@@ -138,6 +165,7 @@ impl Uart {
             rx: self.rx.pin != NONE,
             rx_inverted: self.rx_inverted,
             mcu_invert: self.mcu_invert,
+            flow: self.flow != NONE,
         }
     }
 }
@@ -176,6 +204,8 @@ pub struct Output {
     pub channel: u8,
     /// DMA for DShot (none for PWM).
     pub dma: Dma,
+    /// Timer PWM frequency, Hz (`brushed`, `pwm`); 0 when not given.
+    pub pwm_hz: u32,
 }
 
 /// A decoded board image (fixed capacity, `Copy`).
@@ -199,6 +229,38 @@ pub struct BoardImage {
     pub sensors: [Option<Sensor>; MAX_SENSORS],
     /// Outputs, motors first, in order.
     pub outputs: [Option<Output>; MAX_OUTPUTS],
+    /// Battery voltage divider input (version 4).
+    pub battery_adc: AdcPin,
+    /// Battery current sensor input (version 4).
+    pub current_adc: AdcPin,
+    /// Firmware start after a bootloader the board keeps, bytes from the
+    /// flash base (0: none).
+    pub app_offset: u32,
+    /// Control loop rate the board asks for, Hz (0: the firmware's own).
+    pub loop_hz: u16,
+}
+
+/// An analog input: pin and ADC channel (`NONE` both: not on the board).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct AdcPin {
+    /// Encoded pin (see module docs).
+    pub pin: u8,
+    /// ADC input channel.
+    pub channel: u8,
+}
+
+impl AdcPin {
+    /// Not on the board.
+    pub const NONE: Self = Self {
+        pin: NONE,
+        channel: NONE,
+    };
+
+    /// Whether the board has this input.
+    #[must_use]
+    pub const fn is_some(self) -> bool {
+        self.pin != NONE && self.channel != NONE
+    }
 }
 
 /// Decoding error.
@@ -380,6 +442,7 @@ pub fn protocol_code(p: crate::MotorProtocol) -> u8 {
         P::Dshot150 => 2,
         P::Dshot300 => 3,
         P::Dshot600 => 4,
+        P::Brushed => 5,
     }
 }
 
@@ -441,6 +504,17 @@ impl Rd<'_> {
             channel: self.u8()?,
         })
     }
+    fn u16(&mut self) -> Result<u16, ImageError> {
+        Ok(u16::from_le_bytes([self.u8()?, self.u8()?]))
+    }
+    fn u32(&mut self) -> Result<u32, ImageError> {
+        Ok(u32::from_le_bytes([
+            self.u8()?,
+            self.u8()?,
+            self.u8()?,
+            self.u8()?,
+        ]))
+    }
     fn count(&mut self, max: usize) -> Result<usize, ImageError> {
         let n = usize::from(self.u8()?);
         if n > max {
@@ -480,6 +554,10 @@ impl BoardImage {
             uarts: [None; MAX_UARTS],
             sensors: [None; MAX_SENSORS],
             outputs: [None; MAX_OUTPUTS],
+            battery_adc: AdcPin::NONE,
+            current_adc: AdcPin::NONE,
+            app_offset: 0,
+            loop_hz: 0,
         };
         for slot in out.buses.iter_mut().take(r.count(MAX_BUSES)?) {
             let kind = match r.u8()? {
@@ -507,6 +585,9 @@ impl BoardImage {
                 function,
                 rx_inverted: flags & 1 != 0,
                 mcu_invert: flags & 2 != 0,
+                flow: NONE,
+                flow_pull_up: false,
+                baud: 0,
             });
         }
         for slot in out.sensors.iter_mut().take(r.count(MAX_SENSORS)?) {
@@ -528,12 +609,56 @@ impl BoardImage {
                 timer: r.u8()?,
                 channel: r.u8()?,
                 dma: r.dma()?,
+                pwm_hz: 0,
             });
         }
-        if r.i != r.b.len() {
-            return Err(ImageError::BadData);
+        out.battery_adc = AdcPin {
+            pin: r.u8()?,
+            channel: r.u8()?,
+        };
+        out.current_adc = AdcPin {
+            pin: r.u8()?,
+            channel: r.u8()?,
+        };
+        while r.i < r.b.len() {
+            out.record(&mut r)?;
         }
         Ok(out)
+    }
+
+    /// One optional record (see the module docs); its length must match
+    /// what its tag carries.
+    fn record(&mut self, r: &mut Rd<'_>) -> Result<(), ImageError> {
+        let tag = r.u8()?;
+        let len = usize::from(r.u8()?);
+        let end = r.i + len;
+        match tag {
+            TAG_APP_OFFSET if len == 4 => self.app_offset = r.u32()?,
+            TAG_LOOP_HZ if len == 2 => self.loop_hz = r.u16()?,
+            TAG_OUTPUT_HZ if len == 4 * self.outputs.iter().flatten().count() => {
+                for o in self.outputs.iter_mut().flatten() {
+                    o.pwm_hz = r.u32()?;
+                }
+            }
+            TAG_UART_EXTRA if len == 7 => {
+                let i = usize::from(r.u8()?);
+                let (flow, flags, baud) = (r.u8()?, r.u8()?, r.u32()?);
+                let u = self
+                    .uarts
+                    .get_mut(i)
+                    .and_then(Option::as_mut)
+                    .ok_or(ImageError::BadData)?;
+                u.flow = flow;
+                u.flow_pull_up = flags & 1 != 0;
+                u.baud = baud;
+            }
+            _ => return Err(ImageError::BadData),
+        }
+        if r.i == end {
+            Ok(())
+        } else {
+            Err(ImageError::BadData)
+        }
     }
 
     /// Sensors present.
@@ -557,7 +682,10 @@ mod build {
     use std::string::{String, ToString};
     use std::vec::Vec;
 
-    use super::{MAGIC, NONE, VERSION, crc32, pin_code, protocol_code, rotation_code};
+    use super::{
+        MAGIC, NONE, TAG_APP_OFFSET, TAG_LOOP_HZ, TAG_OUTPUT_HZ, TAG_UART_EXTRA, VERSION, crc32,
+        pin_code, protocol_code, rotation_code,
+    };
     use crate::Pin;
     use crate::board::BoardDef;
     use crate::lint::Report;
@@ -688,6 +816,7 @@ mod build {
 
         // Motors first, then servos; order inside a group = pin order.
         let mut outs = Vec::new();
+        let mut out_hz: Vec<u32> = Vec::new();
         for (group, key) in [(0u8, "motor"), (1, "servo")] {
             if let Some(o) = board.out.get(key) {
                 for (i, pn) in o.pins.iter().enumerate() {
@@ -705,12 +834,62 @@ mod build {
                     e.extend_from_slice(&[t, ch]);
                     e.extend_from_slice(&dma_of(label).unwrap_or([NONE; 3]));
                     outs.push(e);
+                    out_hz.push(o.pwm_hz.unwrap_or(0));
                 }
             }
         }
         p.push(u8::try_from(outs.len()).map_err(|e| e.to_string())?);
         for e in outs {
             p.extend(e);
+        }
+
+        let adc = board.adc.as_ref();
+        for text in [
+            adc.and_then(|a| a.battery.as_deref()),
+            adc.and_then(|a| a.current.as_deref()),
+        ] {
+            match text {
+                Some(t) => {
+                    let ch = mcu
+                        .pin
+                        .get(t)
+                        .and_then(|c| c.adc)
+                        .ok_or(format!("adc {t}: no ADC channel"))?;
+                    p.extend_from_slice(&[pin_code(Some(pin(t)?)), ch]);
+                }
+                None => p.extend_from_slice(&[NONE, NONE]),
+            }
+        }
+
+        // Optional records, each only when the board uses it: a board
+        // without them keeps the bytes it had before they existed.
+        let mut record = |tag: u8, data: &[u8]| -> Result<(), String> {
+            p.push(tag);
+            p.push(u8::try_from(data.len()).map_err(|_| "record too long".to_string())?);
+            p.extend_from_slice(data);
+            Ok(())
+        };
+        if let Some(off) = board.board.app_offset.filter(|&o| o != 0) {
+            record(TAG_APP_OFFSET, &off.to_le_bytes())?;
+        }
+        if let Some(hz) = board.board.loop_hz {
+            record(TAG_LOOP_HZ, &hz.to_le_bytes())?;
+        }
+        if out_hz.iter().any(|&hz| hz != 0) {
+            let data: Vec<u8> = out_hz.iter().flat_map(|hz| hz.to_le_bytes()).collect();
+            record(TAG_OUTPUT_HZ, &data)?;
+        }
+        for (i, u) in board.uart.values().enumerate() {
+            if u.flow.is_none() && u.baud.is_none() {
+                continue;
+            }
+            let mut data = std::vec![
+                u8::try_from(i).map_err(|e| e.to_string())?,
+                pin_code(u.flow.as_deref().map(pin).transpose()?),
+                u8::from(u.flow_pull_up),
+            ];
+            data.extend_from_slice(&u.baud.unwrap_or(0).to_le_bytes());
+            record(TAG_UART_EXTRA, &data)?;
         }
 
         let len = u16::try_from(p.len()).map_err(|_| "image too large".to_string())?;
@@ -752,6 +931,20 @@ mod tests {
         assert_eq!(b.hse_mhz, 8);
         assert_eq!(b.led, pin_code(crate::Pin::parse("PC14")));
         assert!(b.led_active_low);
+        assert_eq!(
+            b.battery_adc,
+            AdcPin {
+                pin: pin_code(crate::Pin::parse("PC1")),
+                channel: 11
+            }
+        );
+        assert_eq!(
+            b.current_adc,
+            AdcPin {
+                pin: pin_code(crate::Pin::parse("PC0")),
+                channel: 10
+            }
+        );
         let imu = b.sensors().find(|s| s.family.as_str() == "imu").unwrap();
         assert_eq!(imu.driver.as_str(), "icm42688p");
         assert_eq!(imu.cs, pin_code(crate::Pin::parse("PA15")));
@@ -772,6 +965,94 @@ mod tests {
         assert_ne!(m[0].dma, Dma::NONE);
         let crsf = b.uarts.iter().flatten().find(|u| u.instance == 2).unwrap();
         assert_eq!(crsf.function.as_str(), "crsf");
+    }
+
+    #[test]
+    fn a_board_without_the_optional_fields_carries_no_records() {
+        let img = image_of(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../boards/geprc-f405-hd.toml"
+        ));
+        let b = BoardImage::decode(&img).unwrap();
+        assert_eq!((b.app_offset, b.loop_hz), (0, 0));
+        assert!(b.outputs.iter().flatten().all(|o| o.pwm_hz == 0));
+        assert!(
+            b.uarts
+                .iter()
+                .flatten()
+                .all(|u| u.flow == NONE && u.baud == 0 && !u.caps().flow)
+        );
+    }
+
+    #[test]
+    fn crazyflie_board_round_trips_with_its_records() {
+        let img = image_of(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../boards/crazyflie-2-1.toml"
+        ));
+        let b = BoardImage::decode(&img).unwrap();
+        assert_eq!(b.uid.as_str(), "crazyflie-2-1");
+        assert_eq!((b.app_offset, b.loop_hz), (0x4000, 500));
+        let m: std::vec::Vec<Output> = b.outputs.iter().flatten().copied().collect();
+        assert_eq!(m.len(), 4);
+        assert!(m.iter().all(|o| o.protocol == 5 && o.pwm_hz == 328_125));
+        assert!(m.iter().all(|o| o.dma == Dma::NONE));
+        // M1 PA1 on TIM2 CH2 (AF1), M4 PB9 on TIM4 CH4 (AF2).
+        assert_eq!(
+            (m[0].pin.pin, m[0].pin.af, m[0].timer, m[0].channel),
+            (0x01, 1, 2, 2)
+        );
+        assert_eq!(
+            (m[3].pin.pin, m[3].pin.af, m[3].timer, m[3].channel),
+            (0x19, 2, 4, 4)
+        );
+        let link = b.uarts.iter().flatten().find(|u| u.instance == 6).unwrap();
+        assert_eq!(link.function.as_str(), "syslink");
+        assert_eq!(link.flow, pin_code(crate::Pin::parse("PA4")));
+        assert!(link.flow_pull_up);
+        assert_eq!(link.baud, 1_000_000);
+        assert!(link.caps().flow);
+        let other = b.uarts.iter().flatten().find(|u| u.instance == 2).unwrap();
+        assert_eq!((other.flow, other.baud), (NONE, 0));
+        let imu = b.sensors().find(|s| s.family.as_str() == "imu").unwrap();
+        assert_eq!((imu.driver.as_str(), imu.addr), ("bmi088", 0x18));
+        assert_eq!(
+            b.bus_of(imu).map(|x| (x.kind, x.instance)),
+            Some((BusKind::I2c, 3))
+        );
+        assert!(b.sensors().all(|s| s.family.as_str() != "flash"));
+    }
+
+    #[test]
+    fn a_record_with_an_unknown_tag_or_a_wrong_length_is_rejected() {
+        let good = image_of(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../boards/ornek-f405.toml"
+        ));
+        let with = |rec: &[u8]| {
+            let len = usize::from(u16::from_le_bytes([good[6], good[7]]));
+            let mut p = good[8..8 + len].to_vec();
+            p.extend_from_slice(rec);
+            let mut img = good[..4].to_vec();
+            img.extend_from_slice(&VERSION.to_le_bytes());
+            img.extend_from_slice(&u16::try_from(p.len()).unwrap().to_le_bytes());
+            img.extend(p);
+            let crc = crc32(&img);
+            img.extend_from_slice(&crc.to_le_bytes());
+            BoardImage::decode(&img)
+        };
+        assert_eq!(with(&[TAG_LOOP_HZ, 2, 0xF4, 0x01]).unwrap().loop_hz, 500);
+        assert_eq!(
+            with(&[TAG_LOOP_HZ, 3, 0xF4, 0x01, 0]),
+            Err(ImageError::BadData)
+        );
+        assert_eq!(with(&[0x7F, 0]), Err(ImageError::BadData));
+        assert_eq!(with(&[TAG_APP_OFFSET, 4, 0]), Err(ImageError::BadData));
+        // A UART record for a UART the image does not have.
+        assert_eq!(
+            with(&[TAG_UART_EXTRA, 7, 9, 0x04, 1, 0, 0, 0, 0]),
+            Err(ImageError::BadData)
+        );
     }
 
     #[test]

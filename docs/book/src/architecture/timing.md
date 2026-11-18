@@ -11,7 +11,7 @@ or a sensor bus retry can therefore never delay a control step.
 | Context | Priority | Work |
 |---|---|---|
 | TIM7 interrupt, 96 kHz, **only during an ESC identification session** | `0x00` (above the control loop) | one-wire software UART tick on one motor pin, a few dozen instructions ([ESC link](../subsystems/esc-link.md)); TIM5 (Embassy's time driver) shares priority 0 |
-| TIM6 interrupt, 1 kHz | highest of the steady state (`0x10`) | read the IMU (SPI), take the newest baro sample, RC frame, parameter changes and commands, `Autopilot::step`, feed the flight log, keep the notices, send the DShot frames, publish outputs, feed the watchdog ([Life of a control step](control-step.md)) |
+| TIM6 interrupt, the board's `loop_hz` (1 kHz by default) | highest of the steady state (`0x10`) | read the IMU (SPI, or I2C on a board whose IMU is on I2C), take the newest baro sample, RC frame, parameter changes and commands, `Autopilot::step`, feed the flight log, keep the notices, send the DShot frames, publish outputs, feed the watchdog ([Life of a control step](control-step.md)) |
 | USB (OTG_FS) interrupt | `0x60` | USB stack |
 | I/O executor (interrupt `UART4` as software interrupt) | `0x70` | USB device (its bus-reset hook cancels stale USB packets), MAVLink link (every packet write gives up after 100 ms), RC, barometer, VTX tasks, ESC identification session |
 | Thread mode | lowest | flight log writer: waits for the flash (a 64 KB erase ~150 ms) hold up nothing else (ADR-0013) |
@@ -26,15 +26,59 @@ fixed ring buffers with a cursor per subscriber, safe from an interrupt.
 that period is dropped and the one after is skipped, so I/O keeps
 running and the overrun is counted and reported.
 
+## Loop rate from the board image
+
+The loop runs at the board file's `[board] loop_hz` (ADR-0024 D8): a
+board whose IMU is on I2C (~0.42 ms a sample) runs at 500 Hz, every other
+board at 1 kHz. A board file without the field stays at 1 kHz exactly as
+before. The firmware runs a small, explicit set of rates,
+`oxi_board::load::SUPPORTED_LOOP_HZ` = 500 and 1000 Hz (each divides a
+second into whole microseconds); any other `loop_hz` boots with the fault
+`board image loop_hz unsupported` (arming refused, the loop at
+1 kHz without an IMU), never a silent fallback, and boardlint warns about
+it. The rate is chosen once at boot (`fits_this_firmware`) and goes to:
+
+- the TIM6 reload (1 MHz tick: 999 at 1 kHz, 1999 at 500 Hz);
+- `Config::loop_rate_hz`, so the core's step `dt`, its filters (gyro and
+  torque low-pass) and the motor model follow it;
+- the log header's `loop_rate_hz` (the field existed; the log format did
+  not change), so a replay runs the core at the same rate;
+- the 1 s load window (`LoadWindow::for_rate`: one second of steps, a
+  percent of that rate's period) and the yaw-oscillation second;
+- every divisor the firmware wrote in steps for 1 kHz, turned into the
+  same time with `oxi_board::load::steps_in_ms` at boot: the flight log's
+  IMU (250 Hz), RC (10 Hz), thin-pace (10 Hz, 1 Hz) and replay-output
+  (20 Hz at 1 kHz, 25 Hz at 500 Hz: it stays on a block's last step)
+  divisors, the parameter-table publication (4 Hz), the DShot beep
+  (50 ms) and the direction-command period (2 s).
+
+What stays counted in steps on purpose: the log block size (10 steps a
+block, a size, not a time), the DShot direction burst (10 frames, a
+repeat count the ESC protocol wants), the core's one fusion source a
+step (ADR-0012; at 500 Hz still 250 fusion slots a second for a 50 Hz
+barometer) and the covariance prediction every fourth IMU sample (its
+`dt` is summed, so the prediction is exact at any rate). Everything else
+in the core is time-based already: timeouts, holds and calibration
+windows compare `Timestamp`s, the estimator integrates the IMU samples'
+own time stamps, and the battery filter uses the samples' spacing. The
+I/O tasks (RC, telemetry, STATUSTEXT rotation, syslink, barometer) run on
+Embassy timers, not on control steps. The boot-time estimator benchmark
+(`bench.rs`) times synthetic 1 ms samples: a cost per sample, not a rate.
+The IMU drivers keep their output data rates (BMI088 gyro 2 kHz with its
+230 Hz filter, read at 500 Hz: the loop sees the newest sample; the gyro
+low-pass `GYRO_LPF_HZ` at most 200 Hz stays below the 250 Hz Nyquist
+limit).
+
 ## Load rule
 
 How Oxipilot judges load, the INAV and Betaflight way, without changing
-the loop (ADR-0002 stays: a hard 1 kHz interrupt):
+the loop (ADR-0002 stays: a hard timer interrupt at the board's rate):
 
 - **Sustained load refuses arming.** The control interrupt adds every
-  step's duration to a window of 1000 steps (`oxi_board::load::LoadWindow`:
-  one add, one increment and one compare a step, one division a second).
-  The window's average, as a percentage of the 1000 us period, goes out
+  step's duration to a window of one second of steps (1000 at 1 kHz, 500
+  at 500 Hz; `oxi_board::load::LoadWindow`: one add, one increment and
+  one compare a step, one division a second). The window's average, as a
+  percentage of the step period (1000 us, or 2000 us at 500 Hz), goes out
   as status slot 16 (`load 1s avg 20% max 23%, arm limit 80%`). A window
   at or above 80 % (`OVERLOAD_PERCENT`, a constant) sets
   `Inputs::system_overloaded`, and the core refuses every arm, the RC

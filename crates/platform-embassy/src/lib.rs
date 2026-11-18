@@ -11,6 +11,7 @@
 //!   fixed by the MCU itself (USB on PA11/PA12) is wired in code.
 #![no_std]
 
+pub mod adc;
 pub mod board;
 pub mod dfu;
 pub mod dshot;
@@ -18,6 +19,7 @@ pub mod gpio;
 pub mod i2c;
 pub mod onewire;
 pub mod param_flash;
+pub mod pwm;
 pub mod spi;
 pub mod uart;
 pub mod watchdog;

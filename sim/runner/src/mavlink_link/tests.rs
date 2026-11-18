@@ -429,3 +429,83 @@ fn mission_start_command_flies_and_reports_the_current_item() {
         sim.truth().altitude_m()
     );
 }
+
+fn texts(f: &[Frame]) -> Vec<String> {
+    f.iter()
+        .filter_map(Frame::parse::<oxi_mavlink::StatusText>)
+        .map(|t| t.text.as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+#[test]
+fn the_sitl_sends_the_boards_pre_arm_report() {
+    let mut sim = Sim::new(SimConfig::default());
+    let mut br = MavlinkBridge::new();
+    // Throttle up: an arm request would be refused.
+    let f = run_for(&mut sim, &mut br, 6.0, joystick(0, 0, 600));
+    let st = last_of::<oxi_mavlink::SysStatus>(&f).expect("no SYS_STATUS");
+    let always = oxi_mavlink::SysStatus::SENSOR_AHRS | oxi_mavlink::SysStatus::SENSOR_PREARM_CHECK;
+    let imu = oxi_mavlink::SysStatus::SENSOR_GYRO | oxi_mavlink::SysStatus::SENSOR_ACCEL;
+    let rc = oxi_mavlink::SysStatus::SENSOR_RC_RECEIVER;
+    assert_eq!(
+        st.onboard_control_sensors_present & (always | imu | rc),
+        always | imu | rc
+    );
+    // The estimate is good, the IMU and the sticks healthy; the arm check not.
+    let health = st.onboard_control_sensors_health;
+    assert_ne!(health & oxi_mavlink::SysStatus::SENSOR_AHRS, 0);
+    assert_eq!(health & (imu | rc), imu | rc);
+    assert_eq!(health & oxi_mavlink::SysStatus::SENSOR_PREARM_CHECK, 0);
+    let t = texts(&f);
+    assert_eq!(
+        t.first().map(String::as_str),
+        Some("Oxipilot ready, reset: power-on")
+    );
+    assert!(t.iter().any(|x| x == "prearm: throttle not low"), "{t:?}");
+    // Throttle down: the check passes and the line stops.
+    let f = run_for(&mut sim, &mut br, 3.0, joystick(0, 0, 0));
+    let st = last_of::<oxi_mavlink::SysStatus>(&f).expect("no SYS_STATUS");
+    assert_ne!(
+        st.onboard_control_sensors_health & oxi_mavlink::SysStatus::SENSOR_PREARM_CHECK,
+        0
+    );
+    let late: Vec<_> = texts(&f[f.len() / 2..]);
+    assert!(late.iter().all(|x| !x.starts_with("prearm:")), "{late:?}");
+}
+
+#[test]
+fn set_mode_is_answered_like_do_set_mode() {
+    let mut sim = Sim::new(SimConfig::default());
+    let mut br = MavlinkBridge::new();
+    let _ = run_for(&mut sim, &mut br, 5.0, joystick(0, 0, 0));
+    br.handle(&frame_of(&arm_command()), &mut sim);
+    let _ = run_for(&mut sim, &mut br, 0.3, joystick(0, 0, 0));
+    br.handle(
+        &frame_of(&SetMode {
+            custom_mode: custom_mode::ALT_HOLD,
+            target_system: 1,
+            base_mode: mode_flag::CUSTOM_MODE_ENABLED,
+        }),
+        &mut sim,
+    );
+    let f = run_for(&mut sim, &mut br, 0.1, joystick(0, 0, 0));
+    let ack = last_of::<CommandAck>(&f).expect("no ack");
+    assert_eq!(ack.command, cmd::DO_SET_MODE);
+    assert_eq!(ack.result, result::ACCEPTED);
+    assert_eq!(sim.autopilot().mode(), FlightMode::AltHold);
+}
+
+#[test]
+fn the_height_message_comes_only_with_a_valid_height() {
+    let mut sim = Sim::new(SimConfig::default());
+    let mut br = MavlinkBridge::new();
+    let f = run_for(&mut sim, &mut br, 5.0, joystick(0, 0, 0));
+    let n = f
+        .iter()
+        .filter(|x| x.parse::<oxi_mavlink::LocalPositionNed>().is_some())
+        .count();
+    // 5 Hz once the height is valid (a few hundred ms after start).
+    assert!((15..=25).contains(&n), "{n} height messages in 5 s");
+    let p = last_of::<oxi_mavlink::LocalPositionNed>(&f).expect("no height");
+    assert!(p.z.abs() < 0.5, "on the ground: z {}", p.z);
+}

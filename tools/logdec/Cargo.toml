@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "logdec"
-description = "Flight-log decoder: CSV per record kind, a summary and a gyro spectrum."
+description = "Flight-log decoder: CSV per record kind, a summary, a gyro spectrum and flight analyses (steps, vibration, oscillation, motors)."
 license = "GPL-3.0-or-later"
 version.workspace = true
 edition.workspace = true
@@ -18,11 +18,13 @@ workspace = true
 core-types.workspace = true
 core-autopilot.workspace = true
 core-math.workspace = true
+core-vehicle.workspace = true
 oxi-log = { workspace = true, features = ["alloc"] }
 
 [dev-dependencies]
-core-vehicle.workspace = true
 logget = { path = "../logget" }
 oxi-mavlink.workspace = true
 oxi-hal = { workspace = true, features = ["mock"] }
 sim-runner = { path = "../../sim/runner" }
+sim-physics.workspace = true
+sim-vehicles.workspace = true

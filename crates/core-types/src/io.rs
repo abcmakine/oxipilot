@@ -34,9 +34,12 @@ use crate::mission::MissionItem;
 use crate::mode::{ControlMode, FlightMode};
 use crate::param::ParamUpdate;
 use crate::rc::RcInput;
-use crate::sensor::{AirspeedSample, BaroSample, GnssFix, ImuSample, MagSample, RangeSample};
+use crate::sensor::{
+    AirspeedSample, BaroSample, BatterySample, GnssFix, ImuSample, MagSample, RangeSample,
+};
 use crate::state::State;
 use crate::time::{Duration, Timestamp};
+use crate::vec::Vec3;
 use crate::vehicle_spec::Wrench;
 
 /// All inputs of one control step.
@@ -58,6 +61,10 @@ pub struct Inputs<'a> {
     pub airspeed: &'a [AirspeedSample],
     /// Range sensor samples.
     pub range: &'a [RangeSample],
+    /// Battery monitor samples. Empty is "no new sample this step"; a
+    /// board without a battery sensor never sends one, and that is not a
+    /// low battery.
+    pub battery: &'a [BatterySample],
     /// The latest RC frame. `None` means "no new frame arrived in this step"
     /// and is **not** RC loss. `core-failsafe` makes the loss decision
     /// by looking at the timeout.
@@ -74,7 +81,9 @@ pub struct Inputs<'a> {
     /// `None` = no upload this step.
     pub mission: Option<&'a [MissionItem]>,
     /// The platform holds the motor outputs: an ESC link session runs or
-    /// ended less than 5 s ago (ADR-0018). Arming is refused while it is
+    /// ended less than 5 s ago (ADR-0018), or the vehicle's power
+    /// co-processor reports it charging or on USB power (ADR-0024
+    /// section 8). Arming is refused while it is
     /// set (`RejectReason::OutputsHeld`), whoever asks. A state, not an
     /// event: the platform sets it in every step it holds.
     pub motor_outputs_held: bool,
@@ -97,6 +106,7 @@ impl<'a> Inputs<'a> {
             gnss: &[],
             airspeed: &[],
             range: &[],
+            battery: &[],
             rc: None,
             commands: &[],
             params: &[],
@@ -176,6 +186,13 @@ pub struct Outputs {
     /// measure it itself, because measuring would need a clock read and this is forbidden
     /// by ADR-0003.
     pub step_duration: Option<Duration>,
+    /// Body-rate target the rate loop ran on this step, rad/s (body
+    /// frame): the attitude loop's output, or the sticks in rate mode.
+    /// Zero when no rate loop ran (disarmed, on the ground at idle).
+    ///
+    /// Logged so the inner loop can be judged on its own: target against
+    /// the measured `state.gyro_rps`.
+    pub rate_sp_rps: Vec3,
 }
 
 impl Default for Outputs {
@@ -204,6 +221,7 @@ impl Outputs {
             compliance: ComplianceVerdict::default(),
             events: EventQueue::new(),
             step_duration: None,
+            rate_sp_rps: Vec3::ZERO,
         }
     }
 
@@ -218,7 +236,6 @@ impl Outputs {
 mod tests {
     use super::*;
     use crate::sensor::SensorId;
-    use crate::vec::Vec3;
 
     fn imu(t_us: u64, id: u8) -> ImuSample {
         ImuSample {

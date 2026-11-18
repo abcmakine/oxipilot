@@ -24,17 +24,25 @@ that the one firmware binary reads at boot. Background:
    - `[board]`: `name`, `mcu` (the file name in `mcu/` without `.toml`),
      `uid` (also the image file name), `hse_mhz` (crystal; missing means
      the internal oscillator and a boot warning), `led`, `led_active_low`;
+     only when the board needs them: `app_offset` (the board keeps its
+     own bootloader; the firmware is then built for it, step 7) and
+     `loop_hz` (a loop rate other than 1 kHz: 500 or 1000, the rates the
+     firmware runs; any other is a boot fault and a boardlint warning);
+   - `[led.<name>]` (`pin`, `active_low`) for further LEDs;
    - `[bus.spiN]` (`sck`, `miso`, `mosi`) and `[bus.i2cN]` (`scl`, `sda`);
    - `[uart.<instance>]` for **every** UART on a pad: `tx`, `rx`, `label`,
      `rx_inverted` for a hardware inverter, and `default` only for the
      maker's suggested use (`crsf`, `sbus`, `ubx`, `mavlink2`,
-     `smartaudio`, `tramp`); ADR-0014;
+     `smartaudio`, `tramp`, `syslink`); ADR-0014. A port hard-wired to a
+     co-processor may add `flow` (flow-control input pin, `syslink` needs
+     it), `flow_pull_up` and `baud` (a fixed rate);
    - `[sensor.<family><n>]` (`imu0`, `baro0`, `flash0`; the key's family
      picks the driver family): `type` (a manifest id), `bus`, `cs` or
      `addr`, and for an IMU its `rotation` (step 4);
    - `[out.motor]`: `pins` in the maker's motor order (M1, M2, ...) and
-     `protocol` (`dshot150` / `dshot300` / `dshot600`; the firmware drives
-     only DShot).
+     `protocol`: `dshot150` / `dshot300` / `dshot600` for ESCs, or
+     `brushed` with `pwm_hz` (the PWM frequency) for brushed motors on
+     transistors; the firmware drives these two kinds.
    Unknown fields are rejected, so a typo is an error, not a default.
 4. **IMU rotation.** Use the name Betaflight uses for this board's gyro
    alignment (`GYRO_1_ALIGN` in its target, or `align_gyro` in a CLI dump):
@@ -60,13 +68,26 @@ that the one firmware binary reads at boot. Background:
    DMA assignment, I2C addresses, driver ids and buses against the
    manifest, port functions against what each UART can do
    (`oxi_board::ports::check`), and that the log flash is not on the IMU's
-   bus. It writes `target/boards/<uid>.oxb` (`OXB1`, image version 3,
+   bus. It writes `target/boards/<uid>.oxb` (`OXB1`, image version 4,
    CRC-32).
 7. **Flash** the firmware (if not already) and the image to sector 11:
 
    ```sh
    dfu-util -a 0 -s 0x080E0000 -D target/boards/<uid>.oxb
    ```
+
+   A board with `app_offset` needs a firmware built for it; the build
+   reads the offset from the board file (no code, no feature per board):
+
+   ```sh
+   cd crates/firmware
+   OXI_BOARD=../../boards/<uid>.toml cargo build --release --target-dir target/<uid>
+   ```
+
+   and is flashed at the flash base plus the offset
+   (`dfu-util -a 0 -s 0x08004000:leave -D ...` for 0x4000), leaving the
+   board's bootloader in place. Flashed on a board whose image says
+   another offset, the firmware refuses to arm.
 
    The full flashing sequence is in [Running on a board](../getting-started/board.md).
 8. **Verify on the desk**, props off, before anything else:
@@ -95,3 +116,4 @@ that the one firmware binary reads at boot. Background:
 | Schema, pins, conflicts, DMA, drivers, ports | `boardlint` (lints every file in `boards/`) |
 | Pin function not in the MCU table | `boardlint` (error); unverified table entries: warning |
 | Rotation, motor order, crystal frequency | only the desk (a wrong crystal: USB does not enumerate) |
+| Firmware built for another `app_offset`, a `loop_hz` the firmware does not run | boot fault, arming refused |

@@ -58,6 +58,19 @@ fn crc_extra_constants_are_computed_from_the_definitions() {
         crc_extra("GLOBAL_POSITION_INT", &gp),
         GlobalPositionInt::CRC_EXTRA
     );
+    let lp = [
+        ("uint32_t", "time_boot_ms", 0),
+        ("float", "x", 0),
+        ("float", "y", 0),
+        ("float", "z", 0),
+        ("float", "vx", 0),
+        ("float", "vy", 0),
+        ("float", "vz", 0),
+    ];
+    assert_eq!(
+        crc_extra("LOCAL_POSITION_NED", &lp),
+        LocalPositionNed::CRC_EXTRA
+    );
     let mc = [
         ("int16_t", "x", 0),
         ("int16_t", "y", 0),
@@ -191,6 +204,25 @@ fn crc_extra_constants_are_computed_from_the_definitions() {
         ("uint8_t", "port", 0),
     ];
     assert_eq!(crc_extra("SERVO_OUTPUT_RAW", &so), 222);
+    // SYS_STATUS (#1): the sensors_*_extended fields are extensions.
+    let ss = [
+        ("uint32_t", "onboard_control_sensors_present", 0),
+        ("uint32_t", "onboard_control_sensors_enabled", 0),
+        ("uint32_t", "onboard_control_sensors_health", 0),
+        ("uint16_t", "load", 0),
+        ("uint16_t", "voltage_battery", 0),
+        ("int16_t", "current_battery", 0),
+        ("uint16_t", "drop_rate_comm", 0),
+        ("uint16_t", "errors_comm", 0),
+        ("uint16_t", "errors_count1", 0),
+        ("uint16_t", "errors_count2", 0),
+        ("uint16_t", "errors_count3", 0),
+        ("uint16_t", "errors_count4", 0),
+        ("int8_t", "battery_remaining", 0),
+    ];
+    assert_eq!(crc_extra("SYS_STATUS", &ss), 124);
+    assert_eq!(SysStatus::CRC_EXTRA, 124);
+    assert_eq!(SysStatus::ID, 1);
     assert_eq!(ServoOutputRaw::CRC_EXTRA, 222);
     assert_eq!(ServoOutputRaw::ID, 36);
     // RC_CHANNELS (#65).
@@ -227,6 +259,65 @@ fn crc_extra_constants_are_computed_from_the_definitions() {
     // The parser validates both with these values.
     assert_eq!(known_crc_extra(36), Some(222));
     assert_eq!(known_crc_extra(65), Some(118));
+}
+
+#[test]
+fn gps_raw_int_crc_extra_is_computed_from_the_definition() {
+    // GPS_RAW_INT (#24); alt_ellipsoid..yaw are extensions and not part of
+    // the CRC_EXTRA.
+    let gr = [
+        ("uint64_t", "time_usec", 0),
+        ("int32_t", "lat", 0),
+        ("int32_t", "lon", 0),
+        ("int32_t", "alt", 0),
+        ("uint16_t", "eph", 0),
+        ("uint16_t", "epv", 0),
+        ("uint16_t", "vel", 0),
+        ("uint16_t", "cog", 0),
+        ("uint8_t", "fix_type", 0),
+        ("uint8_t", "satellites_visible", 0),
+    ];
+    assert_eq!(crc_extra("GPS_RAW_INT", &gr), GpsRawInt::CRC_EXTRA);
+    assert_eq!((GpsRawInt::ID, GpsRawInt::LEN), (24, 52));
+    assert_eq!(known_crc_extra(24), Some(GpsRawInt::CRC_EXTRA));
+}
+
+#[test]
+fn gps_raw_int_round_trips_with_its_extensions() {
+    let m = GpsRawInt {
+        time_usec: 1_794_313_815_250_000,
+        lat: 410_082_000,
+        lon: 289_784_000,
+        alt: 82_300,
+        eph: 135,
+        epv: u16::MAX,
+        vel: 150,
+        cog: 0,
+        fix_type: 3,
+        satellites_visible: 14,
+        alt_ellipsoid: 120_500,
+        h_acc: 1200,
+        v_acc: 2500,
+        vel_acc: 300,
+        hdg_acc: 0,
+        yaw: 0,
+    };
+    round_trip(m);
+    // The base fields sit where the specification puts them.
+    let mut b = [0u8; MAX_FRAME_LEN];
+    let n = encode(
+        &m,
+        0,
+        Endpoint {
+            sysid: 1,
+            compid: 1,
+        },
+        &mut b,
+    );
+    let p = &b[HEADER_LEN..n - 2];
+    assert_eq!(&p[8..12], &410_082_000i32.to_le_bytes());
+    assert_eq!((p[28], p[29]), (3, 14));
+    assert_eq!(&p[34..38], &1200u32.to_le_bytes());
 }
 
 #[test]
@@ -345,6 +436,15 @@ fn all_messages_round_trip() {
         vy: 30,
         vz: -50,
         hdg: 27_000,
+    });
+    round_trip(LocalPositionNed {
+        time_boot_ms: 77,
+        x: 1.5,
+        y: -2.0,
+        z: -0.3,
+        vx: 0.1,
+        vy: 0.0,
+        vz: -0.2,
     });
     round_trip(ManualControl {
         x: 1000,
@@ -548,4 +648,125 @@ fn a_short_last_log_chunk_keeps_its_zero_padding() {
     let mut p = Parser::new();
     let f = out[..n].iter().find_map(|&b| p.push(b)).expect("frame");
     assert_eq!(f.parse::<LogData>(), Some(m));
+}
+
+#[test]
+fn sys_status_carries_the_battery_and_says_unknown_the_mavlink_way() {
+    let s = SysStatus::battery(Some(15.234), Some(12.345));
+    assert_eq!(s.voltage_battery, 15_234);
+    assert_eq!(s.current_battery, 1235);
+    assert_eq!(s.battery_remaining, -1);
+    assert_eq!(s.onboard_control_sensors_present, SysStatus::SENSOR_BATTERY);
+    round_trip(s);
+    let none = SysStatus::battery(None, None);
+    assert_eq!(none.voltage_battery, u16::MAX);
+    assert_eq!(none.current_battery, -1);
+    assert_eq!(none.onboard_control_sensors_present, 0);
+    round_trip(none);
+    // A voltage without a current sensor; junk is unknown, not zero.
+    assert_eq!(SysStatus::battery(Some(16.0), None).current_battery, -1);
+    assert_eq!(
+        SysStatus::battery(Some(f32::NAN), None).voltage_battery,
+        u16::MAX
+    );
+}
+
+#[test]
+fn sys_status_sensor_bits_are_the_mavlink_ones_and_absent_means_cleared() {
+    // MAV_SYS_STATUS_SENSOR values from the common dialect.
+    assert_eq!(SysStatus::SENSOR_GYRO, 0x01);
+    assert_eq!(SysStatus::SENSOR_ACCEL, 0x02);
+    assert_eq!(SysStatus::SENSOR_MAG, 0x04);
+    assert_eq!(SysStatus::SENSOR_BARO, 0x08);
+    assert_eq!(SysStatus::SENSOR_GPS, 0x20);
+    assert_eq!(SysStatus::SENSOR_RC_RECEIVER, 0x1_0000);
+    assert_eq!(SysStatus::SENSOR_AHRS, 0x20_0000);
+    assert_eq!(SysStatus::SENSOR_LOGGING, 0x100_0000);
+    assert_eq!(SysStatus::SENSOR_BATTERY, 0x200_0000);
+    assert_eq!(SysStatus::SENSOR_PREARM_CHECK, 0x1000_0000);
+    let s = SysStatus::battery(Some(16.0), None)
+        .with_sensor(SysStatus::SENSOR_PREARM_CHECK, Some(false))
+        .with_sensor(SysStatus::SENSOR_AHRS, Some(true))
+        .with_sensor(SysStatus::SENSOR_GPS, None)
+        // A battery below its warning: present, enabled, not healthy.
+        .with_sensor(SysStatus::SENSOR_BATTERY, Some(false));
+    let both = SysStatus::SENSOR_PREARM_CHECK | SysStatus::SENSOR_AHRS | SysStatus::SENSOR_BATTERY;
+    assert_eq!(s.onboard_control_sensors_present, both);
+    assert_eq!(s.onboard_control_sensors_enabled, both);
+    assert_eq!(s.onboard_control_sensors_health, SysStatus::SENSOR_AHRS);
+    // A sensor reported again replaces what was there.
+    let s = s.with_sensor(SysStatus::SENSOR_AHRS, None);
+    assert_eq!(
+        s.onboard_control_sensors_present & SysStatus::SENSOR_AHRS,
+        0
+    );
+    assert_eq!(s.onboard_control_sensors_health, 0);
+    round_trip(s);
+}
+
+#[test]
+fn sys_status_load_is_per_mille_and_never_past_full() {
+    let s = SysStatus::default();
+    assert_eq!(s.with_load_percent(Some(42)).load, 420);
+    assert_eq!(s.with_load_percent(Some(250)).load, 1000);
+    assert_eq!(s.with_load_percent(Some(u32::MAX)).load, 1000);
+    assert_eq!(s.with_load_percent(None).load, 0);
+}
+
+#[test]
+fn joystick_becomes_aetr_sticks_and_wild_axes_are_clamped() {
+    let centre = ManualControl::default();
+    assert_eq!(centre.sticks(), [1500, 1500, 1000, 1500]);
+    let m = ManualControl {
+        x: 1000,
+        y: -1000,
+        z: 500,
+        r: 400,
+        ..ManualControl::default()
+    };
+    assert_eq!(m.sticks(), [1000, 2000, 1500, 1700]);
+    let wild = ManualControl {
+        x: i16::MAX,
+        y: i16::MIN,
+        z: -300,
+        r: i16::MIN,
+        ..ManualControl::default()
+    };
+    assert_eq!(wild.sticks(), [1000, 2000, 1000, 1000]);
+}
+
+#[test]
+fn set_mode_becomes_the_do_set_mode_command_it_means() {
+    let c = CommandLong::from_set_mode(&SetMode {
+        custom_mode: 3,
+        target_system: 1,
+        base_mode: mode_flag::CUSTOM_MODE_ENABLED,
+    });
+    assert_eq!(c.command, cmd::DO_SET_MODE);
+    assert_eq!(c.target_system, 1);
+    assert_eq!(c.param1, f32::from(mode_flag::CUSTOM_MODE_ENABLED));
+    assert_eq!(c.param2, 3.0);
+    assert_eq!(c.param3, 0.0);
+}
+
+#[test]
+fn an_unknown_local_position_is_nan_on_the_wire_not_zero() {
+    let m = LocalPositionNed {
+        time_boot_ms: 1,
+        x: f32::NAN,
+        y: f32::NAN,
+        z: -0.5,
+        vx: f32::NAN,
+        vy: f32::NAN,
+        vz: 0.25,
+    };
+    let mut b = [0u8; MAX_FRAME_LEN];
+    let n = encode(&m, 0, OURS, &mut b);
+    // 12 bytes of framing and the 28-byte payload (nothing trailing is zero).
+    assert_eq!(n, 40);
+    let mut p = Parser::new();
+    let f = b[..n].iter().find_map(|&x| p.push(x)).expect("frame");
+    let back = f.parse::<LocalPositionNed>().expect("local position");
+    assert!(back.x.is_nan() && back.y.is_nan() && back.vx.is_nan());
+    assert_eq!(back.z, -0.5);
 }

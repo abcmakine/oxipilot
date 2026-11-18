@@ -14,13 +14,13 @@
 //! not compile and the schema must be updated deliberately.
 
 use core_types::{
-    ActuatorSet, AirspeedSample, BaroSample, Command, CommandSource, ComplianceConfig,
-    ComplianceVerdict, ControlMode, DofSpec, Domain, Duration, Event, EventQueue, FenceAction,
-    FlightMode, GeofenceConfig, GeofenceVerdict, GnssFix, GnssFixType, ImuSample, LinkQuality,
-    MAX_EVENTS_PER_STEP, MagSample, MissionError, MissionItem, Outputs, ParamId, ParamUpdate,
-    ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdReport, RemoteIdStatus,
-    ResetCause, SaturationFlags, SensorId, SensorKind, StampedCommand, State, StateFlags,
-    Timestamp, TrafficServiceStatus, Vec3, Wrench,
+    ActuatorSet, AirspeedSample, BaroSample, BatterySample, Command, CommandSource,
+    ComplianceConfig, ComplianceVerdict, ControlMode, DofSpec, Domain, Duration, Event, EventQueue,
+    FenceAction, FlightMode, GeofenceConfig, GeofenceVerdict, GnssFix, GnssFixType, ImuSample,
+    LinkQuality, MAX_EVENTS_PER_STEP, MagSample, MissionError, MissionItem, Outputs, ParamId,
+    ParamUpdate, ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdReport,
+    RemoteIdStatus, ResetCause, SaturationFlags, SensorId, SensorKind, StampedCommand, State,
+    StateFlags, Timestamp, TrafficServiceStatus, Vec3, Wrench,
 };
 use core_vehicle::{Frame, MultirotorParams, Vehicle};
 
@@ -328,6 +328,12 @@ wire_struct!(RangeSample {
     quality,
     direction_body
 });
+wire_struct!(BatterySample {
+    t,
+    id,
+    voltage_v,
+    current_a
+});
 wire_struct!(LinkQuality {
     rssi_dbm,
     lq_percent,
@@ -522,7 +528,8 @@ wire_struct!(Outputs {
     demanded_wrench,
     compliance,
     events,
-    step_duration
+    step_duration,
+    rate_sp_rps
 });
 
 wire_enum!(GnssFixType {
@@ -591,6 +598,8 @@ wire_enum!(RejectReason {
     NotDisarmed = 21,
     OutputsHeld = 22,
     SystemOverloaded = 23,
+    BatteryLow = 24,
+    ArmSwitchHigh = 25,
 });
 wire_enum!(Frame {
     QuadX = 0,
@@ -680,6 +689,7 @@ impl Wire for Command {
             }
             Self::CalibrateGyro => 9u8.put(w),
             Self::CalibrateAccel => 10u8.put(w),
+            Self::CalibrateMag => 11u8.put(w),
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -701,6 +711,7 @@ impl Wire for Command {
             },
             9 => Self::CalibrateGyro,
             10 => Self::CalibrateAccel,
+            11 => Self::CalibrateMag,
             t => return Err(DecodeError::BadTag(t)),
         })
     }
@@ -813,6 +824,32 @@ impl Wire for Event {
                 22u8.put(w);
                 ok.put(w);
             }
+            Self::ThrustGainLearned { gain } => {
+                23u8.put(w);
+                gain.put(w);
+            }
+            Self::BatteryDetected { cells, voltage_v } => {
+                24u8.put(w);
+                cells.put(w);
+                voltage_v.put(w);
+            }
+            Self::BatteryWarning { voltage_v } => {
+                25u8.put(w);
+                voltage_v.put(w);
+            }
+            Self::BatteryCritical { voltage_v } => {
+                26u8.put(w);
+                voltage_v.put(w);
+            }
+            Self::MagCalProgress { done } => {
+                27u8.put(w);
+                done.put(w);
+            }
+            Self::MagCalibration { outcome, field_mg } => {
+                28u8.put(w);
+                (*outcome as u8).put(w);
+                field_mg.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -868,6 +905,30 @@ impl Wire for Event {
                 done: Wire::get(r)?,
             },
             22 => Self::AccelCalibration { ok: Wire::get(r)? },
+            23 => Self::ThrustGainLearned {
+                gain: Wire::get(r)?,
+            },
+            24 => Self::BatteryDetected {
+                cells: Wire::get(r)?,
+                voltage_v: Wire::get(r)?,
+            },
+            25 => Self::BatteryWarning {
+                voltage_v: Wire::get(r)?,
+            },
+            26 => Self::BatteryCritical {
+                voltage_v: Wire::get(r)?,
+            },
+            27 => Self::MagCalProgress {
+                done: Wire::get(r)?,
+            },
+            28 => {
+                let code = u8::get(r)?;
+                Self::MagCalibration {
+                    outcome: core_types::MagCalOutcome::from_code(code)
+                        .ok_or(DecodeError::BadTag(code))?,
+                    field_mg: Wire::get(r)?,
+                }
+            }
             t => return Err(DecodeError::BadTag(t)),
         })
     }

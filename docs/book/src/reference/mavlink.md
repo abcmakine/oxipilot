@@ -20,23 +20,117 @@ project's ground station, lives in its own repository (ADR-0011).
 
 ## Messages by side
 
+`SYS_STATUS` carries the battery (`oxi_mavlink::SysStatus::battery`,
+ADR-0023): `voltage_battery` in mV (65535 without a reading),
+`current_battery` in 10 mA (-1 not measured), `battery_remaining` -1 (not
+estimated: a voltage under load is no charge estimate). The board and
+the SITL send the same pre-arm report (B7a, below): the bits are built
+by one function, `oxi_report::sys_status`, from the facts each side
+gathers.
+
+### Board `SYS_STATUS` sensor bits (B7a)
+
+`sys_status` in `crates/firmware/src/main.rs` gathers the facts,
+`oxi_report::sys_status` sets the bits. A bit is **present and
+enabled** only when the board image has that sensor (no image: none of
+the sensor bits), **healthy** as its task reports it; absent bits are 0
+in all three masks. The pre-arm bit is what a ground station's pre-flight
+card can turn green on.
+
+**SITL (`sim-runner`):** the same bits from the simulation: a sensor is
+present once it sampled and healthy while it samples (since the last
+report); RC once sticks came, healthy while they come; logging with a
+`--log` file, unhealthy after a write error; `AHRS` and `PREARM_CHECK`
+exactly as on the board (`Autopilot::arm_refusal`, asked once a second);
+`load` 0 (not measured). The boot line `Oxipilot ready, reset: <cause>`
+goes out at the first heartbeat and every 20 s (the board's rotation
+period; the cause is the core's `Config::reset_cause`, `WATCHDOG` after a
+virtual watchdog restart), and `prearm: <reason>` every 2 s, on the odd
+seconds, while disarmed and refused.
+
+| Bit (value) | Present when | Healthy when |
+|---|---|---|
+| `3D_GYRO` (0x1), `3D_ACCEL` (0x2) | the image has an IMU (not `no board image`, not `board image has no imu sensor`) | the IMU was set up at boot and no IMU read error came since the last `SYS_STATUS` |
+| `3D_MAG` (0x4) | the image has a compass | the compass task runs (found and answering) |
+| `ABSOLUTE_PRESSURE` (0x8) | the image has a barometer | the baro task runs |
+| `GPS` (0x20) | a port has the GPS role | a 3D (or better) solution came within 2 s |
+| `RC_RECEIVER` (0x10000) | a port has the receiver role, or ground-station sticks (`MANUAL_CONTROL`) arrived on a board without one | frames within 500 ms |
+| `AHRS` (0x200000) | always | the attitude estimate is valid (`supports_attitude_control`, the core's `attitude_ok`) |
+| `LOGGING` (0x1000000) | `LOG_MODE` is not 0 and the image has a log flash | the log writer runs (a download pause included) |
+| `BATTERY` (0x2000000) | there is a pack voltage reading | the core's battery monitor is not under `BAT_WARN_V` per cell (the arming rule) |
+| `PREARM_CHECK` (0x10000000) | always | armed (the MAVLink definition), or disarmed and an arm request would be accepted now; not healthy while the answer is unknown or older than 1 s |
+
+`load` is the 1 s average step load in per mille (0 before the first
+window closed).
+
+**How the pre-arm answer is made.** The control interrupt calls the
+core's `Autopilot::arm_refusal(t)`, which is the arm check itself
+(`arm_reject_reason`, the function `Command::Arm` and the arm switch
+run; no second copy of the rules), at most every 100 ms and only on a
+step that so far took less than half the worst step seen, so it never
+makes a worst step. It stores the answer and its time in two atomics; the
+telemetry task reads them. The same step takes the battery monitor's
+warning flag for the battery bit.
+
+**`prearm: <reason>`** (severity NOTICE, 5): every 2 s while disarmed
+and the latest answer is a refusal, between the rotation's lines (its
+own tick, so the rotation keeps its period); none when an arm would be
+accepted or the answer is unknown. `<reason>` is the text of `arm
+refused: <reason>` (the same table, `oxi_report::reason_text`, shared
+with the SITL), for example
+`prearm: no RC`, `prearm: throttle not low`, `prearm: estimator not
+ready`, `prearm: compliance (Remote ID/fence)`, `prearm: kill switch is
+on`, `prearm: unexpected reset, reboot`, `prearm: battery low
+(BAT_WARN_V)`, `prearm: board setup fault (boot message)`.
+
 | Message | SITL link (`sim-runner`) | Board firmware |
 |---|---|---|
 | `HEARTBEAT` | out | out, 1 Hz; armed flag and `custom_mode` from the core; ACTIVE while armed, CRITICAL on a boot or firmware CRC failure and in SafetyOverride |
 | `ATTITUDE` | out, 50 Hz | out, ~25 Hz (one per telemetry tick, ~40 ms) |
 | `GLOBAL_POSITION_INT` | out, 10 Hz | - |
+| `LOCAL_POSITION_NED` | out, 5 Hz, as the board | out, 5 Hz on USB and on the radio, only while the height estimate is valid (`initialized` and `vertical_valid`; nothing is sent otherwise): `z` the estimator's height (down, m, from the NED origin), `vz` its climb rate; `x`, `y` only with a valid horizontal position and `vx`, `vy` only with a valid horizontal velocity, NaN otherwise (a board without GNSS sends NaN there). 40 bytes a frame (`oxi_report::local_position`) |
 | `SERVO_OUTPUT_RAW` | - | out, ~8 Hz: what the first eight outputs get, us (1000 stop/idle .. 2000 full), after the output map, the bench limit and the motor test |
+| `GPS_RAW_INT` | - | out, 5 Hz while a port has the GPS role: the receiver's own solution (not the estimate). `fix_type` 1 no fix .. 6 RTK fixed (1 with zeros while nothing came for 2 s), `lat`/`lon` 1e-7 deg, `alt` above mean sea level and `alt_ellipsoid`, mm; `eph` carries the position DOP of `NAV-PVT` (there is no HDOP in it), `epv` 65535; `vel` ground speed cm/s, `cog` course cdeg (65535 under 0.5 m/s); `satellites_visible` the satellites used; `h_acc`, `v_acc` mm and `vel_acc` mm/s from the receiver; `time_usec` UTC when the receiver has resolved it, else since boot. Not sent without a GPS port |
 | `RC_CHANNELS` | - | out, ~8 Hz: 16 CRSF channels while frames arrive, `chancount` 0 otherwise, link quality in `rssi` (0..254) |
-| `STATUSTEXT` | - (none sent today) | out: notices at once (arm refused, command refused, mode change, calibration progress and result; `crates/firmware/src/notices.rs`) and a rotating status (see below) |
+| `SYS_STATUS` | out, 1 Hz: the core's filtered pack voltage and the simulated current, the sensor, `AHRS` and `PREARM_CHECK` bits (B7a) | out, 1 Hz: the ADC task's latest pack voltage (B1, not verified on the board), current -1 (not read), the sensor, `AHRS` and `PREARM_CHECK` bits and the load (B7a, not verified on the board); its own frame slot, so the `GPS_RAW_INT` of the same tick goes out too (five a second) |
+| `STATUSTEXT` | out: the boot line and `prearm: <reason>` (B7a; no notices or rotation) | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned thrust gain `thrust gain 1.123 learned: saving, reboot in 8 s`; battery `battery 4S, 16.42 V` (INFO), `battery low: 13.95 V` (WARNING), `BATTERY CRITICAL: 13.10 V` (CRITICAL); `crates/firmware/src/notices.rs`) and a rotating status (see below) |
 | `COMMAND_LONG` / `COMMAND_ACK` | in / out | in / out |
-| `SET_MODE` | in | - |
-| `MANUAL_CONTROL` | in (joystick to RC) | - |
+| `SET_MODE` | in, as `DO_SET_MODE` (one handler, `CommandLong::from_set_mode`), answered with its `COMMAND_ACK` | in, on USB or the radio: taken as the `DO_SET_MODE` it means (param1 `base_mode`, param2 `custom_mode`) through the same handler and rules, answered with a `COMMAND_ACK` for `DO_SET_MODE` (176), as PX4 does |
+| `MANUAL_CONTROL` | in (joystick to RC) | in, on USB or the radio tunnel, only on a board that runs no receiver port: the same AETR mapping (`ManualControl::sticks`) published as the RC input; frames that stop for `RC_TIMEOUT_T` run the RC-loss chain (ADR-0024 D2) |
 | `PARAM_REQUEST_LIST`, `PARAM_REQUEST_READ`, `PARAM_SET` / `PARAM_VALUE` | in / out | in / out |
 | Mission protocol (`MISSION_COUNT`, `..._REQUEST_INT`, `..._ITEM_INT`, `..._ACK`, `..._CLEAR_ALL`, `..._REQUEST_LIST`), `MISSION_CURRENT` | in / out | - |
 | `LOG_REQUEST_LIST` / `LOG_ENTRY` | - | in / out: one entry per flight on the flash, ids `0..num_logs` oldest first, the last one this boot; `time_utc` 0; no logs: one entry with `num_logs` 0 |
 | `LOG_REQUEST_DATA` / `LOG_DATA` | - | in / out: 90-byte pieces from `ofs` up to `ofs + count` (clipped to the size); `count` 0 at or past the end; a new request replaces the one being sent |
 | `LOG_REQUEST_END` | - | in: ends the session, logging resumes |
 | `LOG_ERASE` | - | not supported (skipped by the parser) |
+
+## Radio transport (MAVLink in CRTP)
+
+A board with a `syslink` port (the Crazyflie, ADR-0024 D4) runs the same
+MAVLink handling a second time on its co-processor's radio. The frames
+travel as a plain MAVLink 2 byte stream on CRTP port 10, channel 0, cut
+into pieces of at most 18 bytes, one CRTP packet each (one 20-byte BLE
+write or notification), in order and with no header of their own; the
+receiver concatenates the pieces and parses as from a serial line, so a
+lost piece costs only the frames it touched. Pieces of up to 30 bytes
+are accepted upward. The vehicle answers each received radio packet with
+one piece or the CRTP null packet, so the ground side has to keep sending
+(its heartbeat and sticks, or null packets) for telemetry to come down.
+
+On the radio the vehicle sends `HEARTBEAT` 1 Hz, `ATTITUDE` about 8 Hz,
+`LOCAL_POSITION_NED` 5 Hz (while the height is valid), `SYS_STATUS` 1 Hz
+and the STATUSTEXT rotation and notices; no `RC_CHANNELS`,
+`SERVO_OUTPUT_RAW` or `GPS_RAW_INT`, and the log download is USB only.
+Down, in bytes a second (12 bytes of framing a frame): heartbeat 21,
+attitude 40 at about 8 Hz, about 320, height 40 x 5 = 200, `SYS_STATUS`
+43, the rotation about 55 and `prearm:` about 15 while refused: about
+655 B/s (455 before the height message), about 37 pieces of 18 bytes a
+second, inside the 52 the ground side's
+25 Hz sticks and 1 Hz heartbeat open (one piece per uplink packet, about
+936 B/s). A frame the radio queue (512 bytes) has no room for within
+60 ms is dropped whole. Commands, parameters and `MANUAL_CONTROL` work as
+on USB. Built and host-tested only; the rates the radio really carries
+are to be measured on the desk (ADR-0024 CF7).
 
 ## Log download
 
@@ -76,18 +170,65 @@ DENIED.
 | `NAV_RETURN_TO_LAUNCH` (20), `MISSION_START` (300) | SITL only (UNSUPPORTED on the board); `NAV_TAKEOFF` (22) exists only as a mission item |
 | `USER_1` (31010) | param1 1..5: **bench** beep on every ESC (DShot beep command); refused while armed (board) |
 | `USER_2` (31011) | param1 exactly 0: **identify the ESCs** over their motor wires, read-only (board, ADR-0018). ACCEPTED when the session starts; DENIED with a WARNING STATUSTEXT `ESC identify refused: <armed / too soon after boot / motor test or beep running / parameter save pending / already running / no motor outputs>`; any other param1 is DENIED. The session lasts about 3 s (at most 6 s); it sends `ESC identify: started, arming blocked`, then one STATUSTEXT per output as it is identified (`ESC1 Bluejay 0.19 L206 EFM8BB51 B_X_30`, `ESC1 BLHeli_S 16.7 L33 EFM8BB21 A_H_30`, `ESC1 AM32 2.18 L3 F051 <name>`, `ESC1 ARM, firmware unknown sig 1F06`; WARNING `ESC1 no answer`, `ESC1 bad answer`), then `ESC identify done: 4/4 answered, 3120 ms` (WARNING `ended early` when the USB link went quiet or the time limit hit). From the start until 5 s after it, arming is refused (`arm refused: ESC link in use, wait 5 s`), and the board answers DENIED to motor test, beep, Save, the plain and the bootloader reboot, the watchdog test, the USB replug test and a second identify |
-| `PREFLIGHT_CALIBRATION` (241) | param5 exactly 1: six-side accelerometer calibration (`Command::CalibrateAccel`), see Estimator; progress and end follow as STATUSTEXT ("accel cal 3/6: nose up done [x-x--x]", flags in the order level, upside down, nose up, nose down, left, right; "accel calibration done: Save to keep it" / "accel calibration failed: nothing changed"). param1 exactly 1: gyro calibration (`Command::CalibrateGyro`), see Estimator; ACCEPTED means started, the result follows as STATUSTEXT "gyro calibration done" or "gyro calibration failed: vehicle moved"; refused while armed ("refused: disarm first"); any other param1 is UNSUPPORTED on the board |
+| `PREFLIGHT_CALIBRATION` (241) | param5 exactly 1: six-side accelerometer calibration (`Command::CalibrateAccel`), see Estimator; progress and end follow as STATUSTEXT ("accel cal 3/6: nose up done [x-x--x]", flags in the order level, upside down, nose up, nose down, left, right; "accel calibration done: Save to keep it" / "accel calibration failed: nothing changed"). param1 exactly 1: gyro calibration (`Command::CalibrateGyro`), see Estimator; ACCEPTED means started, the result follows as STATUSTEXT "gyro calibration done" or "gyro calibration failed: vehicle moved"; refused while armed ("refused: disarm first"); param2 exactly 1: compass calibration (`Command::CalibrateMag`), see [Compass calibration](#compass-calibration) (board and SITL); any other param1 is UNSUPPORTED on the board |
 | `PREFLIGHT_STORAGE` (245) | param1 1: save parameters across a reset; refused while armed, FAILED when the table does not fit the store (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 1 (exactly): reboot the autopilot (system reset, board). The ACK (ACCEPTED) is sent first and the reset follows about 50 ms later; DENIED while armed and during an ESC link session, and a second ACK DENIED when the vehicle was armed or an ESC link session started in those 50 ms. Parameters changed with `PARAM_SET` and not saved (`PREFLIGHT_STORAGE`) are lost; the USB link drops and comes back after the boot |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 3: reboot into the USB bootloader (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 99: **bench test** - stall the control loop so the watchdog resets the board (not a MAVLink value; the vehicle cannot arm) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 98: **bench test** - leave the USB bus for two seconds and come back, as a pulled and re-plugged cable does while a battery powers the board (not a MAVLink value; DENIED while armed or during an ESC link session) |
 
+## Compass calibration
+
+The contract a ground station implements (OxiDeck's sensor page; the UI
+is OxiDeck's):
+
+1. **Start:** `COMMAND_LONG` `PREFLIGHT_CALIBRATION` (241), param2
+   exactly 1, the other params 0 (param1 0 and param5 0: the gyro and
+   accelerometer calibrations take precedence). `COMMAND_ACK` ACCEPTED
+   means handed to the core; the core may still refuse it, then a
+   STATUSTEXT WARNING `refused: disarm first` or `refused: already in that
+   state` (one is running) follows at once and nothing starts.
+2. **Turn the vehicle** through every attitude: level and spun round,
+   on each side, nose up, nose down, upside down, spinning each time.
+   Away from metal, motors off, the battery in if it is in for flight
+   (its leads are part of the hard iron).
+3. **Progress:** one STATUSTEXT INFO per octant of readings,
+   `mag cal 3/8: keep turning [x-x---x-]`; the eight flags are the
+   octants in bit order of the field's signs (x, y, z) around the
+   readings' centre: `---`, `+--`, `-+-`, `++-`, `--+`, `+-+`, `-++`,
+   `+++` (a `+` where the body axis points along the field). The last
+   reads `mag cal 8/8: fitting [xxxxxxxx]`.
+4. **End,** one STATUSTEXT:
+   - INFO `mag calibration done: 487 mG, Save to keep it`: `MAG_OFF_X/Y/Z`
+     and `MAG_SCALE_X/Y/Z` now hold the result, in effect at once; the
+     ground station reads them back with `PARAM_REQUEST_READ` to show
+     them, and **Save** (`PREFLIGHT_STORAGE` param1 1) keeps them;
+   - WARNING `mag calibration failed: not turned enough` (120 s without
+     all eight octants), `... readings inconsistent` (no ellipsoid, or
+     more than 6 % rms off it), `... out of range` (field outside
+     0.15..0.85 G, offset over 1.5 G or scale outside 0.8..1.25), or
+     `mag calibration cancelled: armed`. Nothing changed; start again.
+5. There is no cancel command: arming cancels; otherwise the run ends by
+   itself within 120 s.
+
+The texts are the contract (the board has no `MAG_CAL_PROGRESS` /
+`MAG_CAL_REPORT`, ArduPilot's dialect messages). The events and the
+result are in the flight log (`Event::MagCalProgress`,
+`Event::MagCalibration`, the parameter changes).
+
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
-18 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
-and reset cause; 1 loop timing (last, max, overruns, IMU errors); 2
+20 slots (21 while a syslink port runs: slot 20 `syslink usart6 rx R tx T
+bad B flow F rssi -55 drop D/U`, radio packets in and out, syslink
+checksum errors, sends held back by flow control, the radio's RSSI in dBm
+(0: none fresh, BLE reports none), tunnel frames dropped down / pieces
+dropped up) (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
+and reset cause (every boot line ends with the reset cause: `Oxipilot
+ready, reset: <cause>`, or a boot problem such as `board image has no
+crystal; reset: pin`, `imu did not answer (WHO_AM_I); reset: power-on`;
+the causes are `power-on`, `pin`, `software`, `WATCHDOG`, `BROWNOUT`,
+`unknown`, from the MCU's reset flags); 1 loop timing (last, max, overruns, IMU errors); 2
 barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
 baro, and notices lost from the queue; 7 motor outputs, DShot frames sent and the edge spread (largest spread of edge lateness in a frame, CPU cycles) and `ua`, the USB packets cancelled because the host did not take them; 8 RC link counters (bytes,
@@ -111,15 +252,24 @@ a bench diagnostic (`yaw osc 41 Hz 12 dps, max 44 Hz 15 dps`: over the
 last full second of control steps the number of sign changes of the
 estimator's yaw rate, halved, with a hysteresis of about 1 deg/s, and the
 peak yaw rate in whole deg/s; then the second with the highest frequency
-since boot). A limit cycle of the rate loop shows here as a frequency,
+since boot); 18 GNSS (`gps6 115200 m10 10Hz 3d sat 14 hacc 1.2 bad 0`:
+port, baud, receiver generation, navigation rate, fix, satellites used,
+horizontal accuracy in metres, frames dropped for a bad checksum or
+length; while it looks: `gps usart6: searching, 38400 baud, nmea 0 bad 0`,
+and `gps: no port with the GPS role`); 19 compass (`mag qmc5883l i2c1
+0x0d rot 0 484 mG err 0`: chip, bus, address, rotation code in use, field
+strength after the rotation and before calibration, bus errors; `mag
+i2c1: no compass answers, probe N err E` while it probes; `mag: not in
+board image`). A limit cycle of the rate loop shows here as a frequency,
 which the 8 Hz motor telemetry (`SERVO_OUTPUT_RAW`) aliases into a
 steady-looking difference between the motors; at rest it reads `0 Hz 0
 dps` (gyro noise is about 0.05 deg/s, under the hysteresis). A notice
-takes the slot of that second. The firmware sends no `SYS_STATUS`, so its `load` field is
-not filled.
+takes the slot of that second; the `prearm:` line has its own tick and
+takes none. The firmware's `SYS_STATUS` `load` field carries the same
+1 s average as slot 16, in per mille.
 With the bench profile on, the bench warning (WARNING severity) goes out
 every other second and the rotation advances every two seconds, so every
-slot is still sent (a 36 s cycle).
+slot is still sent (a 40 s cycle).
 
 Notices (arm refusals, refused commands, mode changes, calibration
 progress) are queued in the control interrupt, 8 deep, and sent one per

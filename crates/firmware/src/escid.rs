@@ -197,6 +197,8 @@ pub fn try_start(armed: bool, now_ms: u32, outputs: u8) -> Result<(), &'static s
         Some("parameter save pending")
     } else if outputs == 0 {
         Some("no motor outputs")
+    } else if !motors::ESC_OUTPUTS.load(Ordering::Relaxed) {
+        Some("outputs drive no ESC")
     } else {
         None
     };

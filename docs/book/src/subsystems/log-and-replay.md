@@ -24,12 +24,20 @@ Blocks halve the input data (76.5 -> 39 B per step in SITL); with
 outputs every 50th step (`sim-runner --log-out-every 50`) a flight costs
 ~44 KB/s, about 6 minutes on a 16 MB flash, and still replays exactly.
 
-**Schema version** (`oxi_log::SCHEMA_VERSION`, now 14: 12 added the
+**Schema version** (`oxi_log::SCHEMA_VERSION`, now 19: 12 added the
 header's `platform_fault`, so a replay refuses the same arms the board
 refused; 13 added `Inputs::motor_outputs_held`, the ESC link session's
 arming block, at the end of a `STEP` record and as `BLOCK` mask bit 11
 without a payload; 14 added `Inputs::system_overloaded`, the load rule's
-arming block, the same way with mask bit 12) changes with any field added to the header or to `Inputs`, or a
+arming block, the same way with mask bit 12; 15 added the event
+`ThrustGainLearned`, wire tag 23; 16 added `Inputs::battery` at the end
+of a `STEP` record and as `BLOCK` mask bit 13 with a list, the battery
+events, tags 24..26, and the reason `BatteryLow`, 24; 17 the reason
+`ArmSwitchHigh`, 25; 18 the compass calibration: the command
+`CalibrateMag`, tag 11, and the events `MagCalProgress` and
+`MagCalibration`, tags 27 and 28; 19 added `Outputs::rate_sp_rps`, the
+rate loop's target, at the end of an `OUTPUTS` record (12 bytes), and in
+`LOG_MODE` 1 the RC frames logged on a change, below) changes with any field added to the header, to `Inputs` or to `Outputs`, or a
 new wire tag (an event, a reject reason, a command, a flight mode, a
 frame; `crates/log/src/wire.rs`); a different version is refused, never
 misread. A tag is never reused.
@@ -63,7 +71,7 @@ amendment):
 | `LOG_MODE` | Inputs | Outputs | Replay |
 |---|---|---|---|
 | 0 off | - | - | - |
-| 1 normal (default) | IMU from every 4th step (250 Hz), RC at most 10 Hz, baro and parameter changes whenever they arrive; copied out of the control interrupt (`RawStep`, 32-step queue) and encoded by the `encoder` task | 25 Hz, encoded by the writer task | no: `replay` refuses it (`NotReplayable`) |
+| 1 normal (default) | IMU from every 4th step (250 Hz), RC 10 Hz and, armed, a frame that moved (below), baro and parameter changes whenever they arrive; copied out of the control interrupt (`RawStep`, 32-step queue) and encoded by the `encoder` task | 25 Hz, encoded by the writer task | no: `replay` refuses it (`NotReplayable`) |
 | 2 replay | every input of every step | 20 Hz, from the control interrupt; a block's last step, encoded one step after the block's CRC | yes |
 
 Normal mode is PX4's default profile in spirit (IMU at its integrated
@@ -89,6 +97,38 @@ armed flights:
 
 Parameter changes, commands and the held/overloaded flags are logged at
 any pace. Replay mode is not paced.
+
+**RC on a change** (schema 19, `oxi_log::pace::rc_moved`, ADR-0013
+amendment of 2026-11-18): at the full pace an RC frame is also logged at
+once when any of its channels, sticks and switches alike, moved by more
+than 10 us (`RC_CHANGE_US`) from the last logged frame, but not within
+20 ms (`RC_CHANGE_GAP_MS`, in steps at the loop rate) of it; the 10 Hz
+frame stays. The thin and stopped paces take no such frame. The whole
+decision (paced frame or moved frame) is one function,
+`oxi_log::pace::log_rc`, called by the firmware's `step_normal` and by
+`logdec::thin`, so the rule the host tests run is the board's. So a stick
+step's command time is in the log: a frame that moved is late only when
+a logged frame came less than 20 ms before it. Cost, measured on the
+firmware's rules mirrored on SITL logs (`logdec::thin`): the 26.9 s
+steps flight logs the same 274 RC frames as before, all twelve step
+frames now on the command (before: 40 ms late each); a stick that never
+stops (a 0.5 Hz sweep, 50 Hz receiver) goes from 200 to 600 frames in
+20 s, +1.23 KB/s. Replay logs already hold every frame the core saw, so
+nothing changes there.
+
+**Rate setpoint** (schema 19): every `OUTPUTS` record carries
+`rate_sp_rps`, the body-rate target the rate loop ran on in that step
+(the attitude loop's output, or the sticks in Manual; zero when no rate
+loop ran), so target and measured rate (`state.gyro_rps`) sit side by
+side. +12 bytes per record, measured: a 20 s `sim-runner` log (outputs
+every step) 6235021 -> 6475021 bytes, +12.0 KB/s; the normal-mode copy
+of the steps flight 477684 -> 485808 bytes (677 records), on the board
++0.30 KB/s armed at 25 Hz, +0.24 KB/s in replay mode at 20 Hz, 12 B/s
+thin. The largest `OUTPUTS` record (full event queue of rejected
+parameters) is 486 bytes, 286 without events: the firmware's outputs
+buffer, 300 bytes until schema 18 (a full queue overflowed it and that
+record was lost), is now `oxi_log::MAX_OUTPUTS_FRAME`, 512 bytes, and a
+test keeps the largest record within it.
 
 ## Download over MAVLink
 
@@ -170,7 +210,8 @@ cargo run --release -p logdec -- target/b.oxl --gyro-spectrum --from 12 --to 22 
   `gnss.csv`, `rc.csv` (18 channels, link quality), `outputs.csv` (mode,
   control mode, armed, motor commands, attitude as Euler angles, rates,
   position, velocity, demanded torque and thrust, saturation, step
-  time), `events.csv` (core events, commands, parameter changes, logger
+  time, and last the rate setpoint `rate_sp_x_rps`..`rate_sp_z_rps`,
+  schema 19), `events.csv` (core events, commands, parameter changes, logger
   notes, the motor-held and overloaded flags). A kind without records is
   left out.
 - **`--summary`**: the header (schema, loop rate, seed, reset cause,
@@ -187,6 +228,161 @@ cargo run --release -p logdec -- target/b.oxl --gyro-spectrum --from 12 --to 22 
   keeps every 4th IMU sample without a filter in between, so a vibration
   above 125 Hz shows folded back (200 Hz at 50 Hz). Use `LOG_MODE` 2
   (every sample, 500 Hz Nyquist) to look higher.
+- **`--steps`, `--vibration`, `--oscillation`, `--motors`, `--analyse`**
+  (all four): judging the flight, below.
+
+## Reading a flight log
+
+The analyses of `logdec` (`tools/logdec/src/analysis/`, roadmap C4 and
+C8) work on the **armed part** of the log (first armed output to the
+last) unless `--from`/`--to` are given, and on both kinds of log the board
+writes. With `--out DIR` each also writes a CSV for plots next to the
+record CSVs.
+
+```sh
+cargo run --release -p logdec -- target/b.oxl --summary --analyse
+cargo run --release -p logdec -- target/b.oxl --steps --out target/b_csv     # steps.csv, step_traces.csv
+cargo run --release -p logdec -- target/b.oxl --vibration --from 40 --to 70   # spectrum.csv with --out
+```
+
+| Command | What it reports | CSV |
+|---|---|---|
+| `--steps` | every stick step per axis: time to 63 %, 10..90 % rise, overshoot, settling (5 % band), steady error; a median per axis | `steps.csv` (one row per step), `step_traces.csv` (setpoint and response against time since the command) |
+| `--vibration` | gyro and accelerometer spectra (Welch, ~1 Hz bins): RMS per band (1..30, 30..80, 80..125 Hz and, at 1 kHz, 125..250, 250..500), the three strongest lines per axis, a `GYRO_LPF_HZ` line with its reasoning | `spectrum.csv` (amplitude per bin and axis) |
+| `--oscillation` | sustained narrow-band oscillation of the body rates: axis, frequency, amplitude, time span; the strongest window per axis when there is none | `oscillation.csv` (every 1 s window, every axis) |
+| `--motors` | per motor mean, spread, min, max, time at the idle and the full command; roll/pitch/yaw share of the differences between the motors; steady split; allocator saturation flags | `motors.csv` (per output sample: mean, roll, pitch, yaw coefficient) |
+
+**Step responses.** The log has no setpoint; it is rebuilt from the RC
+frames, the flight mode and the parameters the way the core builds it:
+in Stabilize and AltHold roll and pitch are **angle** steps (stick x
+`STAB_TILT_MAX`, attitude and rate loop together) and yaw a **rate** step
+(stick x `STAB_YAW_RATE`); in Manual all three are rate steps (`ACRO_*`,
+expo). A step is a stick still for 0.2 s that moves by at least 10 % of
+full deflection within 60 ms (or 1.5 logged RC intervals) and is still
+again for 0.3 s, armed and in one mode; the response is followed for up
+to 1.5 s or until a stick moves again. Rates come from the raw gyro
+(centred 8 ms average); angles from the estimator's attitude in the
+outputs, filled in between its samples by the integrated gyro, so the
+25 Hz outputs of the normal mode still give a 250 Hz angle.
+
+**What the normal mode (`LOG_MODE` 1) can and cannot show:**
+
+| Quantity | `LOG_MODE` 1 | `LOG_MODE` 2 / SITL |
+|---|---|---|
+| 10..90 % rise, overshoot, steady error | exact (250 Hz gyro) | exact |
+| time to 63 %, settling (from the command) | **exact** when the logged frame before the step is 40 ms or more older (`steps::EXACT_AFTER_S`: the 20 ms gap of the change rule plus one interval of a 50 Hz receiver); else a range between that frame and the step's, under 40 ms wide | exact |
+| the rate loop alone in angle mode | the rate setpoint at 25 Hz in the outputs (schema 19): its RMS against the measured rate (`--oscillation`), not a step trace | the setpoint at the outputs' rate (every step in SITL) |
+| spectrum | up to 125 Hz; above it folds back (`f`, `250 - f`, `250 + f`, ...) | up to 500 Hz |
+| motor outputs | 25 Hz samples: shares, not a time series of a cycle | 20 Hz on the board, every step in SITL |
+
+The two log changes the analyses asked for are made (schema 19, above):
+RC on a change, which `--steps` reads through `EXACT_AFTER_S` (no header
+flag: every schema-19 normal-mode log has the rule), and the rate
+setpoint, which `--oscillation` and `outputs.csv` show.
+
+**Vibration and `GYRO_LPF_HZ`.** The rule the report applies: find the
+strongest gyro line at or above 30 Hz and 0.5 deg/s peak; put the
+cutoff an octave below it (a second-order Butterworth, the core's
+`LowPass2`, takes about 12 dB off there), never raise it while a line is
+present, keep it when there is none (the report then says how much noise
+is left above 30 Hz and that a higher cutoff costs less phase). Below
+40 Hz it warns that the filter costs phase and points at the source or
+the notch stage (ADR-0021). A line that `--oscillation` also flags is a
+**limit cycle of the loop**, not vibration, and the advice keeps the
+filter (E19, E20 notes). In `LOG_MODE` 1 it names the frequencies the
+line may be a fold of.
+
+**Oscillation.** 1 s windows (256 samples at 250 Hz, 1024 at 1 kHz), a
+quarter window apart: a window is flagged on an axis when its strongest
+local peak from 5 Hz has at least 2 deg/s peak amplitude and holds at
+least half of the window's power from 1 Hz (so a stick step's slow
+pulse, mostly below 5 Hz, is not a line); a finding is a run of flagged
+windows at the same frequency lasting at least 1.5 s. A motor or frame
+vibration line is narrow too: one that moves with the throttle is
+vibration, one that stays put is the loop. **Target against measured**
+(schema 19): for each finding and for each axis over the window, the RMS
+of the rate setpoint and of the measured rate about their means and of
+their difference, over the armed output samples (the props-off bench
+cycle in SITL: `tracking  yaw  : target 0.00 deg/s rms, measured 7.58,
+error 7.58 (6500 output samples)`);
+a target under a quarter of the measured swing puts the cycle in the rate
+loop itself (`the target is calm, the cycle is the rate loop's`), else
+the attitude loop or the sticks drive it. At 25 Hz this is an RMS, not
+the cycle's shape.
+
+**Motors.** The differences between the motors at each output sample
+are fitted to the frame's roll, pitch and yaw patterns (from the header's
+vehicle, `Frame::geometry`); on a quad the three and the mean span every
+difference, so "unexplained" is only non-zero with six or more motors.
+The limits are the core's armed idle command (0.08, `IDLE_CMD` in
+`core-autopilot`, mirrored in `logdec`) and full, or the bench profile's
+cap (0.3).
+
+### Sample output
+
+From a simulated flight (`cargo run --release -p logdec --example
+sitl_flight -- steps target/steps.oxl --normal target/steps-n.oxl`: the
+5-inch plant with `VEH_PROP_IN` 5 in AltHold, a stick step of 0.4 per
+axis and direction, each held 1.5 s), the normal-mode copy:
+
+```text
+step response : window 5.000 .. 31.840 s (the armed part), RC 10.0 Hz in the log, LOG_MODE 1 keeps one frame per 100 ms: times from the command are ranges
+  #   axis   t s       mode        setpoint                 t63 ms    10-90 ms  overshoot  settle ms   steady error  clean
+  1   yaw    13.900    AltHold        0.0 ->   46.0 deg/s    65..142       158      0.8 %   215..291      -0.07 deg/s  yes
+  5   roll   19.900    AltHold        0.0 ->   12.0 deg     101..201       228      0.4 %   315..415       0.01 deg    yes
+  9   pitch  25.900    AltHold        0.0 ->  -12.0 deg     101..201       221      0.3 %   303..403       0.03 deg    yes
+  ...
+  summary:
+    roll : 4 steps (4 clean), angle mode; median t63 101..201 ms, 10..90 219 ms, overshoot 0.3 %, settle 355 ms, steady error 0.00 deg
+    pitch: 4 steps (4 clean), angle mode; median t63 101..201 ms, 10..90 220 ms, overshoot 0.4 %, settle 357 ms, steady error 0.01 deg
+    yaw  : 4 steps (4 clean), rate mode; median t63 66..142 ms, 10..90 159 ms, overshoot 0.8 %, settle 245 ms, steady error -0.08 deg/s
+```
+
+The replay log of the same flight gives 82 ms (yaw) and 141 ms (roll,
+pitch) to 63 %, inside those ranges; the stick really moved at 13.860 s,
+40 ms before the logged frame.
+
+The props-off bench with the firmware of 2026-11-17 (`sitl_flight --
+bench-cycle`: reference model, no rotor term, 30 Hz filter), normal-mode
+copy, abridged:
+
+```text
+vibration     : window 5.000 .. 11.480 s (the armed part)
+  gyro : 1620 samples, rate 250.0 Hz, Nyquist 125.0 Hz, bins 0.98 Hz, 11 segments
+  axis   rms          1..30 Hz   30..80 Hz  80..125 Hz   lines (Hz: peak)
+  roll      0.171        0.081       0.111       0.099   101.4: 0.043, 60.7: 0.049, 51.6: 0.046
+  pitch     0.171        0.080       0.107       0.106   93.7: 0.046, 41.5: 0.045, 74.8: 0.044
+  yaw       7.711        0.307       7.654       0.877   55.7: 10.731, 83.0: 1.174, 28.4: 0.383
+  GYRO_LPF_HZ: keep 30 Hz; the strongest line (55.7 Hz on yaw, 10.73 deg/s peak) is a sustained oscillation of the body rate (see --oscillation): a limit cycle of the loop, which a filter does not cure (E19, E20 notes); look at the vehicle model (VEH_PROP_IN) and INDI_YAW_G2
+oscillation   : window 5.000 .. 11.480 s (the armed part), gyro 250.0 Hz, 1.024 s windows every 0.256 s
+  yaw     55.7 Hz    11.05 deg/s peak (max 11.17)  5.387 .. 11.019 s (5.6 s, 22 windows)
+motors        : window 5.000 .. 11.480 s (the armed part), 163 armed output samples every 40.0 ms (about 6.5 s)
+  differences between the motors: roll 0 %, pitch 0 %, yaw 100 %, unexplained 0 %
+  allocator saturation flags: roll 0.0 %, pitch 0.0 %, yaw 87.1 %, thrust upper 0.0 %, lower 8.0 %
+```
+
+The 83.0 Hz yaw line is the cycle's third harmonic (167 Hz) folded at
+250 Hz; the replay log shows it at 167 Hz.
+
+### After a flight
+
+1. Note the flight in the log book (C9) and roughly when the steps or
+   the trouble were (seconds since boot).
+2. Disarm, close the ground station, `logget --last --out target/fN.oxl`.
+3. `logdec target/fN.oxl --summary`: `LOG_MODE`, gaps, drops. A hole in
+   the armed part makes the spectra skip it (a chunk per stretch).
+4. `logdec target/fN.oxl --analyse --out target/fN_csv`, then read in
+   this order: `--oscillation` (anything flagged comes first: it is the
+   loop, see E19), `--motors` (saturation time, one motor working harder,
+   a steady yaw split), `--vibration` (the `GYRO_LPF_HZ` line), `--steps`.
+5. For step responses fly deliberate steps: in Stabilize or AltHold a
+   stick snapped to about half deflection and held for a second, back to
+   centre, held; one axis at a time. For rate steps on roll and pitch,
+   the same in Manual. `LOG_MODE` 2 for a flight whose 63 % times matter
+   (larger: about 44 KB/s with thinned outputs in SITL, against the
+   normal mode's 13 KB/s measured on the board).
+6. Plot `step_traces.csv` (response against setpoint per step) and
+   `spectrum.csv` if a number looks wrong.
 
 ### Bench procedure: an oscillation
 
@@ -198,8 +394,9 @@ cargo run --release -p logdec -- target/b.oxl --gyro-spectrum --from 12 --to 22 
 3. Close the ground station, then
    `cargo run --release -p logget -- --port COM7 --last --out target/b.oxl`.
 4. `cargo run --release -p logdec -- target/b.oxl --summary` (gaps,
-   drops), then `--gyro-spectrum --from <start> --to <end>` over the
-   oscillating part, and the CSV for plots (`imu.csv` gyro against
-   `outputs.csv` motors).
+   drops), then `--oscillation` (axis, frequency, amplitude, when) and
+   `--gyro-spectrum --from <start> --to <end>` over the oscillating
+   part, and the CSV for plots (`imu.csv` gyro against `outputs.csv`
+   motors).
 5. The download paused the log; it resumes on its own when `logget`
    ends.

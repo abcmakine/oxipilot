@@ -21,7 +21,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Disarm after idling | lib.rs `update_idle_disarm` (`DISARM_IDLE_T`; 1 s `FAILSAFE_DISARM_AFTER` in Return and SafetyOverride) |
 | The transmitter's switches | lib.rs `rc_switches`, `kill_switch_on`, `rc_channel_us`, `mode_switch_position`; `params::mode_from_code` |
 | Stick mapping and channel clashes | lib.rs `stick` (`RC_MAP_*`); `params::rc_channels_valid` |
-| Thrust gain (thrust-to-weight learned in flight) | lib.rs `learn_thrust_gain`, applied at the top of `control` |
+| Thrust gain (thrust-to-weight learned in flight) | lib.rs `learn_thrust_gain`, applied at the top of `control`; stored at disarm in `store_thrust_gain` (`THR_GAIN`), saved by the board in `crates/firmware/src/params.rs` `gain_save_task` |
 | Expo in Manual | lib.rs `expo` (`ACRO_EXPO`, `ACRO_EXPO_Y`), used in the Manual branch of `control` |
 | Bench limits | lib.rs `bench_scale` (`BENCH_MOTOR_MAX`), `BENCH_ARM_LIMIT` check at the top of `step`; profile chosen in firmware `main` from `BENCH_PROFILE` |
 | Attitude and rate control | `crates/core-control` `AttitudeController::update`, `update_rate` (INDI); setpoints in lib.rs `stick_attitude_setpoint`, `position_attitude_setpoint` |
@@ -32,8 +32,11 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Motor commands from torque and thrust | `crates/core-allocation` `Mixer`, `allocate_multirotor` (ADR-0019) |
 | Frame geometry | `crates/core-vehicle` `Frame::geometry`; simulator copy `sim_vehicles::frames` |
 | Which output drives which motor | `params::motor_outputs`, `params::motor_outputs_valid` (arm check), `default_out` |
+| Battery monitor (voltage filter, cells, levels) | `crates/core-autopilot/src/battery.rs` (`Monitor`, `count_cells`); in `step` phase 3c, arming `BatteryLow`, action `supervise_battery`; board read `crates/firmware/src/battery.rs`, `crates/platform-embassy/src/adc.rs`; sim pack `sim/vehicles/src/battery.rs` |
 | Gyro calibration | lib.rs `GyroCal` (`GYRO_CAL_*`), `handle_command` `CalibrateGyro`, end in `step` phase 2; `Estimator::set_gyro_bias` |
 | Accelerometer calibration | `crates/core-autopilot/src/accel_cal.rs` `AccelCal::add`, `side_of`, `result`; lib.rs `accel_cal_progress`; `Estimator::set_accel_cal` |
+| Compass calibration | `crates/core-autopilot/src/mag_cal.rs` `MagCal::add`, `result`, `solve6`; lib.rs `mag_cal_progress`; `Estimator::set_mag_cal`; firmware `notices.rs` (`MAG_OCTANT`, `MAG_CAL`) |
+| GNSS and compass drivers | `crates/drivers/src/gnss/ubx.rs` (`Driver`), `ubx_setup.rs` (`Setup`), `crates/drivers/src/mag/` (`probe`); firmware `gnss.rs`, `mag.rs` |
 | Estimator start-up, flags, reset | `crates/core-estimator/src/lib.rs` `accumulate_init`, `try_finish_init`, `flags`, `healthy`, `update` |
 | Parameter checks | `crates/params` `ParamSet::set` (`check`); lib.rs `apply_params` |
 | Time going backwards | lib.rs `step` phase 1 (`TimeRegression`, `handle_commands` with `clock_fault`) |

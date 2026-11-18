@@ -188,6 +188,26 @@ pub struct RangeSample {
     pub direction_body: Vec3,
 }
 
+/// Battery monitor sample: the pack voltage, and the current when the
+/// board has a current sensor.
+///
+/// The platform applies the divider scale (`BAT_V_SCALE`); the core sees
+/// volts at the pack. A board without a voltage sensor sends none, and no
+/// sample at all is not a low battery (USB power on the bench).
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct BatterySample {
+    /// The moment the sample was taken.
+    pub t: Timestamp,
+    /// Which battery monitor.
+    pub id: SensorId,
+    /// Pack voltage, volts.
+    pub voltage_v: f32,
+    /// Current drawn from the pack, amperes; `None` without a current
+    /// sensor.
+    pub current_a: Option<f32>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

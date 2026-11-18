@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 69;
+pub const COUNT: usize = 83;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -114,6 +114,32 @@ pub const VEH_PROP_IN: usize = 66;
 pub const INDI_YAW_G2: usize = 67;
 /// Main gyro low-pass cutoff, Hz.
 pub const GYRO_LPF_HZ: usize = 68;
+/// Thrust gain each arm starts from: written by the core at disarm after a
+/// flight that learned it (B5), saved by the platform.
+pub const THR_GAIN: usize = 69;
+/// Battery cells in series, 0 counted from the voltage (B2); the first of
+/// the battery group: `BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`,
+/// `BAT_CRIT_ACT`, `BAT_V_SCALE`.
+pub const BAT_CELLS: usize = 70;
+/// Battery warning voltage per cell.
+pub const BAT_WARN_V: usize = 71;
+/// Battery critical voltage per cell.
+pub const BAT_CRIT_V: usize = 72;
+/// What the critical battery level does in the air: 0 warn, 1 Land,
+/// 2 Return (Land when Return is not possible).
+pub const BAT_CRIT_ACT: usize = 73;
+/// Battery voltage divider scale (pack volts per volt at the ADC pin);
+/// read by the platform.
+pub const BAT_V_SCALE: usize = 74;
+/// Magnetometer mounting rotation (read by the platform).
+pub const MAG_ROT: usize = 75;
+/// `MAG_OFF_X`: first of three compass offsets (x, y, z).
+pub const MAG_OFF_FIRST: usize = 76;
+/// `MAG_SCALE_X`: first of three compass scales (x, y, z).
+pub const MAG_SCALE_FIRST: usize = 79;
+/// Whether the platform saves a learned `THR_GAIN` by itself (read by the
+/// platform).
+pub const THR_GAIN_SAVE: usize = 82;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -737,11 +763,11 @@ pub static DEFS: [ParamDef; COUNT] = [
     f(
         "VEH_PROP_IN",
         5.0,
-        2.0,
+        1.0,
         30.0,
         true,
         "in",
-        "Propeller diameter from the next boot: the vehicle model (inertia, arm, motors) the attitude loop uses is scaled from it between a 5-inch quad and the 2 kg 10-inch reference (ADR-0020). Too small is the safe error (slower response), too large oscillates. Temporary: to be replaced by in-flight estimation",
+        "Propeller diameter from the next boot: the vehicle model (inertia, arm, motors) the attitude loop uses is scaled from it between a 5-inch quad and the 2 kg 10-inch reference (ADR-0020). Below 2 the nano class (brushed coreless motors, a 30 g quad with 45 mm propellers at 1.77; ADR-0024 D3). Too small is the safe error (slower response), too large oscillates. Temporary: to be replaced by in-flight estimation",
     ),
     f(
         "INDI_YAW_G2",
@@ -761,6 +787,132 @@ pub static DEFS: [ParamDef; COUNT] = [
         "Hz",
         "Main gyro low-pass cutoff from the next boot (second order; INAV's gyro_main_lpf_hz). The same filter runs on the torque estimate the INDI increment is compared with, so the two stay the same age. Lower is smoother and slower: multirotors 60 to 110, large or flexible frames lower",
     ),
+    f(
+        "THR_GAIN",
+        1.0,
+        0.3,
+        5.0,
+        true,
+        "",
+        "Learned thrust gain (real thrust-to-weight over the vehicle model's) each arm starts from. Written by the autopilot at disarm after a flight that learned it for at least 3 s (not under BENCH_PROFILE); the board then saves it. Set 1 to learn again from the model",
+    ),
+    ParamDef {
+        name: "BAT_CELLS",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 12.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Battery cells in series (PX4 BAT1_N_CELLS, INAV bat_cells). 0 counts them from the voltage 0.5 s after the pack appears, as INAV does (one more than the voltage over 4.25 V; 7, 9, 11 taken for 8, 10, 12): a pack plugged in under about 3.2 V a cell is counted one short, set the count then",
+    },
+    f(
+        "BAT_WARN_V",
+        3.5,
+        2.8,
+        4.2,
+        false,
+        "V",
+        "Battery warning voltage per cell (INAV vbat_warning_cell_voltage): arming is refused under it, and in flight the filtered voltage held under it for 2 s raises one warning",
+    ),
+    f(
+        "BAT_CRIT_V",
+        3.3,
+        2.5,
+        4.2,
+        false,
+        "V",
+        "Battery critical voltage per cell (INAV vbat_min_cell_voltage): the filtered voltage held under it for 2 s raises one critical event, and in the air BAT_CRIT_ACT acts. Taken as at most BAT_WARN_V",
+    ),
+    ParamDef {
+        name: "BAT_CRIT_ACT",
+        default: ParamValue::I32(1),
+        min: 0.0,
+        max: 2.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "What the critical battery level does in the air (PX4 COM_LOW_BAT_ACT): 0 warn only, 1 Land where it is (default), 2 Return home (Land when Return is not possible). A landing already under way is kept; the pilot can take over with a mode change",
+    },
+    f(
+        "BAT_V_SCALE",
+        11.0,
+        1.0,
+        100.0,
+        true,
+        "",
+        "Battery voltage divider: pack volts per volt at the ADC pin (Betaflight vbat_scale 110 = 11). Read by the board; check against a multimeter",
+    ),
+    ParamDef {
+        name: "MAG_ROT",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 7.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Compass mounting, the chip's axes to the vehicle's: -1 the board file's rotation, else 0 cw0, 1 cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6 cw180_flip, 7 cw270_flip, the names meaning what Betaflight's align_mag does (ArduPilot COMPASS_ORIENT, PX4 CAL_MAG0_ROT for the same job). A compass in a GNSS module needs the module's own mounting. Read by the platform; takes effect at once while disarmed",
+    },
+    f(
+        "MAG_OFF_X",
+        0.0,
+        -1.5,
+        1.5,
+        true,
+        "G",
+        "Compass hard-iron offset, body x: the reading is used as (raw - offset) * scale. Written by the compass calibration (PX4 CAL_MAG0_XOFF); 0 means not calibrated",
+    ),
+    f(
+        "MAG_OFF_Y",
+        0.0,
+        -1.5,
+        1.5,
+        true,
+        "G",
+        "Compass hard-iron offset, body y (PX4 CAL_MAG0_YOFF). Written by the compass calibration",
+    ),
+    f(
+        "MAG_OFF_Z",
+        0.0,
+        -1.5,
+        1.5,
+        true,
+        "G",
+        "Compass hard-iron offset, body z (PX4 CAL_MAG0_ZOFF). Written by the compass calibration",
+    ),
+    f(
+        "MAG_SCALE_X",
+        1.0,
+        0.8,
+        1.25,
+        true,
+        "",
+        "Compass scale, body x: the diagonal soft-iron and axis-gain correction (PX4 CAL_MAG0_XSCALE). Written by the compass calibration",
+    ),
+    f(
+        "MAG_SCALE_Y",
+        1.0,
+        0.8,
+        1.25,
+        true,
+        "",
+        "Compass scale, body y (PX4 CAL_MAG0_YSCALE). Written by the compass calibration",
+    ),
+    f(
+        "MAG_SCALE_Z",
+        1.0,
+        0.8,
+        1.25,
+        true,
+        "",
+        "Compass scale, body z (PX4 CAL_MAG0_ZSCALE). Written by the compass calibration",
+    ),
+    ParamDef {
+        name: "THR_GAIN_SAVE",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 1.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "What the board does with a thrust gain learned in flight (ADR-0022): 0 (default) keeps it until power-off and says so, the operator saves it with Save; 1 saves the whole parameter table by itself 8 s after the disarm and restarts. On the F405 a save erases a flash sector across a reset: power lost in that second or two loses the stored table",
+    },
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -912,6 +1064,16 @@ pub fn radians(p: &Params, index: usize) -> f32 {
     p.f32(index).to_radians()
 }
 
+/// The battery levels (`BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`).
+#[must_use]
+pub fn battery(p: &Params) -> crate::battery::Thresholds {
+    crate::battery::Thresholds {
+        cells: p.i32(BAT_CELLS),
+        warn_cell_v: p.f32(BAT_WARN_V),
+        crit_cell_v: p.f32(BAT_CRIT_V),
+    }
+}
+
 /// Three consecutive `f32` parameters from `first` as a vector.
 #[must_use]
 pub fn vec3(p: &Params, first: usize) -> core_types::Vec3 {
@@ -957,7 +1119,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 35] = [
+        let groups: [(usize, &[&str]); 41] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -1040,6 +1202,24 @@ mod tests {
             (VEH_PROP_IN, &["VEH_PROP_IN"]),
             (INDI_YAW_G2, &["INDI_YAW_G2"]),
             (GYRO_LPF_HZ, &["GYRO_LPF_HZ"]),
+            (THR_GAIN, &["THR_GAIN"]),
+            (
+                BAT_CELLS,
+                &[
+                    "BAT_CELLS",
+                    "BAT_WARN_V",
+                    "BAT_CRIT_V",
+                    "BAT_CRIT_ACT",
+                    "BAT_V_SCALE",
+                ],
+            ),
+            (MAG_ROT, &["MAG_ROT"]),
+            (MAG_OFF_FIRST, &["MAG_OFF_X", "MAG_OFF_Y", "MAG_OFF_Z"]),
+            (
+                MAG_SCALE_FIRST,
+                &["MAG_SCALE_X", "MAG_SCALE_Y", "MAG_SCALE_Z"],
+            ),
+            (THR_GAIN_SAVE, &["THR_GAIN_SAVE"]),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [
@@ -1053,6 +1233,10 @@ mod tests {
             (RC_RTL_CH, "RC_RTL_CH"),
             (RC_KILL_CH, "RC_KILL_CH"),
             (ACRO_EXPO_Y, "ACRO_EXPO_Y"),
+            (BAT_WARN_V, "BAT_WARN_V"),
+            (BAT_CRIT_V, "BAT_CRIT_V"),
+            (BAT_CRIT_ACT, "BAT_CRIT_ACT"),
+            (BAT_V_SCALE, "BAT_V_SCALE"),
         ];
         let mut seen = [false; COUNT];
         for (first, names) in groups {

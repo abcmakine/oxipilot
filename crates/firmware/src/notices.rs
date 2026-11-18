@@ -35,6 +35,30 @@ const MODE: u32 = 3;
 const GYRO_CAL: u32 = 4;
 const ACCEL_SIDE: u32 = 5;
 const ACCEL_CAL: u32 = 6;
+/// `a << 8 | b` is the learned thrust gain in thousandths.
+const THRUST_GAIN: u32 = 7;
+/// Battery notices: `a << 8 | b` is the pack voltage in centivolts, the
+/// cell count rides in bits 24..31.
+const BATTERY_FOUND: u32 = 8;
+/// See [`BATTERY_FOUND`] (no cell count).
+const BATTERY_LOW: u32 = 9;
+/// See [`BATTERY_FOUND`] (no cell count).
+const BATTERY_CRITICAL: u32 = 10;
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a pack voltage: positive, under 655 V"
+)]
+fn centivolts(v: f32) -> u32 {
+    if v.is_finite() && v > 0.0 {
+        ((v * 100.0) as u32).min(0xFFFF)
+    } else {
+        0
+    }
+}
+const MAG_OCTANT: u32 = 11;
+const MAG_CAL: u32 = 12;
 
 /// Queues the step's notices, in event order; called from the control
 /// interrupt. Never blocks: a full queue overwrites its oldest entry.
@@ -49,6 +73,26 @@ pub fn scan(o: &Outputs) {
                 ACCEL_SIDE << 16 | u32::from(side) << 8 | u32::from(done)
             }
             Event::AccelCalibration { ok } => ACCEL_CAL << 16 | u32::from(ok),
+            Event::BatteryDetected { cells, voltage_v } => {
+                (u32::from(cells) << 8 | BATTERY_FOUND) << 16 | centivolts(voltage_v)
+            }
+            Event::BatteryWarning { voltage_v } => BATTERY_LOW << 16 | centivolts(voltage_v),
+            Event::BatteryCritical { voltage_v } => BATTERY_CRITICAL << 16 | centivolts(voltage_v),
+            Event::ThrustGainLearned { gain } => {
+                crate::params::note_gain(gain);
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "THR_GAIN is 0.3..5: 300..5000"
+                )]
+                let milli = (gain * 1000.0) as u32 & 0xFFFF;
+                THRUST_GAIN << 16 | milli
+            }
+            Event::MagCalProgress { done } => MAG_OCTANT << 16 | u32::from(done),
+            // Outcome in the top 4 bits of the payload, field mG below.
+            Event::MagCalibration { outcome, field_mg } => {
+                MAG_CAL << 16 | (outcome as u32) << 12 | u32::from(field_mg.min(4095))
+            }
             _ => continue,
         };
         let n = PUBLISHED.load(Ordering::Relaxed);
@@ -96,7 +140,12 @@ pub fn take() -> Option<StatusText> {
     let v = pop()?;
     let (a, b) = ((v >> 8) & 0xFF, v & 0xFF);
     let mut t = Buf { b: [0; 50], n: 0 };
-    let sev = match v >> 16 {
+    let cv = v & 0xFFFF;
+    let sev = match (v >> 16) & 0xFF {
+        ARM_REFUSED if a == RejectReason::AlreadyInState as u32 => {
+            let _ = write!(t, "arm refused: already armed");
+            severity::WARNING
+        }
         ARM_REFUSED => {
             let _ = write!(t, "arm refused: {}", reason(a));
             severity::WARNING
@@ -133,6 +182,70 @@ pub fn take() -> Option<StatusText> {
             let _ = write!(t, "accel calibration failed: nothing changed");
             severity::WARNING
         }
+        BATTERY_FOUND => {
+            let _ = write!(t, "battery {}S, {}.{:02} V", v >> 24, cv / 100, cv % 100);
+            severity::INFO
+        }
+        BATTERY_LOW => {
+            let _ = write!(t, "battery low: {}.{:02} V", cv / 100, cv % 100);
+            severity::WARNING
+        }
+        BATTERY_CRITICAL => {
+            let _ = write!(t, "BATTERY CRITICAL: {}.{:02} V", cv / 100, cv % 100);
+            severity::CRITICAL
+        }
+        THRUST_GAIN => {
+            let milli = (a << 8) | b;
+            #[allow(clippy::cast_precision_loss, reason = "at most 65535")]
+            let gain = milli as f32 / 1000.0;
+            let _ = write!(
+                t,
+                "thrust gain {}.{:03} learned",
+                milli / 1000,
+                milli % 1000
+            );
+            if crate::params::gain_differs(gain) {
+                let _ = if crate::params::gain_autosave() {
+                    write!(t, ": saving, reboot in 8 s")
+                } else {
+                    write!(t, ": Save to keep it")
+                };
+            }
+            severity::INFO
+        }
+        MAG_OCTANT => {
+            // "mag cal 5/8: keep turning [xx-x-xx-]": octant flags in
+            // bit order (x, y, z signs: ---, +--, -+-, ++-, --+, ...).
+            let next = if b == 0xFF { "fitting" } else { "keep turning" };
+            let _ = write!(t, "mag cal {}/8: {next} [", b.count_ones());
+            for i in 0..8 {
+                let _ = t.write_char(if b & (1 << i) != 0 { 'x' } else { '-' });
+            }
+            let _ = t.write_char(']');
+            severity::INFO
+        }
+        MAG_CAL => {
+            let field = v & 0x0FFF;
+            let (text, sev) = match (v >> 12) & 0x0F {
+                0 => ("mag calibration done", severity::INFO),
+                1 => (
+                    "mag calibration failed: not turned enough",
+                    severity::WARNING,
+                ),
+                2 => (
+                    "mag calibration failed: readings inconsistent",
+                    severity::WARNING,
+                ),
+                3 => ("mag calibration failed: out of range", severity::WARNING),
+                _ => ("mag calibration cancelled: armed", severity::WARNING),
+            };
+            let _ = if field > 0 {
+                write!(t, "{text}: {field} mG, Save to keep it")
+            } else {
+                write!(t, "{text}")
+            };
+            sev
+        }
         GYRO_CAL if b == 1 => {
             let _ = write!(t, "gyro calibration done");
             severity::INFO
@@ -152,61 +265,23 @@ pub fn take() -> Option<StatusText> {
     })
 }
 
+/// `prearm: <reason>` (B7a): why an arm request would be refused now, in
+/// the words of `arm refused: <reason>` (the same table, [`reason`]).
+/// Severity notice: a state, not an event.
+pub fn prearm_text(code: u32) -> StatusText {
+    oxi_report::prearm_text(reason(code))
+}
+
 fn reason(code: u32) -> &'static str {
-    const ALL: [RejectReason; 24] = [
-        RejectReason::EstimatorNotReady,
-        RejectReason::ModeUnsupportedForVehicle,
-        RejectReason::MissingSensorForMode,
-        RejectReason::ComplianceDenied,
-        RejectReason::FailsafeActive,
-        RejectReason::AlreadyInState,
-        RejectReason::UnauthorizedSource,
-        RejectReason::ConfirmationRequired,
-        RejectReason::OutOfRange,
-        RejectReason::TypeMismatch,
-        RejectReason::ClockFault,
-        RejectReason::RcMissing,
-        RejectReason::ThrottleNotLow,
-        RejectReason::NotArmed,
-        RejectReason::UnexpectedReset,
-        RejectReason::MotorOutputs,
-        RejectReason::RcChannels,
-        RejectReason::KillSwitch,
-        RejectReason::NotLevel,
-        RejectReason::PlatformFault,
-        RejectReason::NotLanded,
-        RejectReason::NotDisarmed,
-        RejectReason::OutputsHeld,
-        RejectReason::SystemOverloaded,
-    ];
-    match ALL.into_iter().find(|r| *r as u32 == code) {
-        Some(RejectReason::EstimatorNotReady) => "estimator not ready",
-        Some(RejectReason::ModeUnsupportedForVehicle) => "mode not for this vehicle",
-        Some(RejectReason::MissingSensorForMode) => "no position for this mode",
-        Some(RejectReason::ComplianceDenied) => "compliance (Remote ID/fence)",
-        Some(RejectReason::FailsafeActive) => "failsafe active",
-        Some(RejectReason::AlreadyInState) => "already so",
-        Some(RejectReason::UnauthorizedSource) => "not from this source",
-        Some(RejectReason::ConfirmationRequired) => "needs confirmation",
-        Some(RejectReason::OutOfRange) => "out of range",
-        Some(RejectReason::TypeMismatch) => "wrong type",
-        Some(RejectReason::ClockFault) => "clock fault",
-        Some(RejectReason::RcMissing) => "no RC",
-        Some(RejectReason::ThrottleNotLow) => "throttle not low",
-        Some(RejectReason::NotArmed) => "not armed",
-        Some(RejectReason::UnexpectedReset) => "unexpected reset, reboot",
-        Some(RejectReason::MotorOutputs) => "motor outputs (OUTn_FUNC)",
-        Some(RejectReason::RcChannels) => "two RC functions on one channel",
-        Some(RejectReason::KillSwitch) => "kill switch is on",
-        Some(RejectReason::NotLevel) => "not level (or IMU rotation wrong)",
-        // Which fault, from the platform's boot state.
-        Some(RejectReason::PlatformFault) => crate::platform_fault_text(),
-        Some(RejectReason::NotLanded) => "in the air (force: param2 21196)",
-        Some(RejectReason::NotDisarmed) => "disarm first",
-        Some(RejectReason::OutputsHeld) => "ESC link in use, wait 5 s",
-        Some(RejectReason::SystemOverloaded) => "system overloaded",
-        None => "?",
-    }
+    // The table is shared with the SITL (`oxi_report`); the two causes
+    // only the board knows come from its state.
+    oxi_report::reason_text(
+        code,
+        oxi_report::PlatformContext {
+            fault: crate::platform_fault_text(),
+            power_hold: crate::syslink::power_hold(),
+        },
+    )
 }
 
 fn mode(code: u32) -> &'static str {

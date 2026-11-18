@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "oxi-report"
+description = "What the vehicle tells the ground station about itself in MAVLink (SYS_STATUS bits, pre-arm and boot lines, the height message), shared by the firmware and the SITL. no_std, allocation-free. GPL: it reads the core's types."
+license = "GPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+core-types.workspace = true
+oxi-mavlink.workspace = true

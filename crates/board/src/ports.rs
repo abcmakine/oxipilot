@@ -30,11 +30,15 @@ pub enum UartFunction {
     SmartAudio = 5,
     /// IRC Tramp video transmitter control (one wire, TX pin).
     Tramp = 6,
+    /// Syslink to a radio co-processor that owns the radio link, the
+    /// battery and the power button (Bitcraze's protocol, `oxi-crtp`).
+    /// Needs both pins and the port's flow-control input.
+    Syslink = 7,
 }
 
 impl UartFunction {
     /// Every function, in code order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::None,
         Self::Mavlink2,
         Self::Crsf,
@@ -42,6 +46,7 @@ impl UartFunction {
         Self::Ubx,
         Self::SmartAudio,
         Self::Tramp,
+        Self::Syslink,
     ];
 
     /// The name used in board files and the driver manifest.
@@ -55,6 +60,7 @@ impl UartFunction {
             Self::Ubx => "ubx",
             Self::SmartAudio => "smartaudio",
             Self::Tramp => "tramp",
+            Self::Syslink => "syslink",
         }
     }
 
@@ -90,11 +96,23 @@ pub enum Role {
     Gps = 3,
     /// Video transmitter control.
     Vtx = 4,
+    /// Link to a radio co-processor wired to the port (pilot input,
+    /// telemetry and battery in one). Comes only from the board file: the
+    /// port is hard-wired, so `SERn_FUNC` does not offer it (its range
+    /// stops at 4); the user can still turn the port off with 0.
+    Syslink = 5,
 }
 
 impl Role {
     /// Every role, in code order.
-    pub const ALL: [Self; 5] = [Self::None, Self::Telemetry, Self::Rc, Self::Gps, Self::Vtx];
+    pub const ALL: [Self; 6] = [
+        Self::None,
+        Self::Telemetry,
+        Self::Rc,
+        Self::Gps,
+        Self::Vtx,
+        Self::Syslink,
+    ];
 
     /// From a parameter value.
     #[must_use]
@@ -113,6 +131,7 @@ impl Role {
             Self::Rc => rc,
             Self::Gps => UartFunction::Ubx,
             Self::Vtx => vtx,
+            Self::Syslink => UartFunction::Syslink,
         }
     }
 }
@@ -127,6 +146,7 @@ impl UartFunction {
             Self::Crsf | Self::Sbus => Role::Rc,
             Self::Ubx => Role::Gps,
             Self::SmartAudio | Self::Tramp => Role::Vtx,
+            Self::Syslink => Role::Syslink,
         }
     }
 }
@@ -142,6 +162,8 @@ pub struct PortCaps {
     pub rx_inverted: bool,
     /// The MCU's UART can invert its signals by itself.
     pub mcu_invert: bool,
+    /// The port has a flow-control input (`flow` in the board file).
+    pub flow: bool,
 }
 
 /// Why a function does not fit a port.
@@ -156,6 +178,8 @@ pub enum Incompatible {
     NeedsInvertedRx,
     /// The RX pin is behind an inverter, which breaks a normal UART signal.
     RxBehindInverter,
+    /// The function needs a flow-control input and the port has none.
+    NeedsFlow,
 }
 
 impl Incompatible {
@@ -167,6 +191,7 @@ impl Incompatible {
             Self::NeedsTx => "needs a TX pin",
             Self::NeedsInvertedRx => "needs an inverted RX",
             Self::RxBehindInverter => "RX is behind an inverter",
+            Self::NeedsFlow => "needs a flow-control pin",
         }
     }
 }
@@ -218,6 +243,19 @@ pub const fn check(f: UartFunction, caps: PortCaps) -> Result<(), Incompatible> 
                 Ok(())
             }
         }
+        UartFunction::Syslink => {
+            if !caps.rx {
+                Err(Incompatible::NeedsRx)
+            } else if !caps.tx {
+                Err(Incompatible::NeedsTx)
+            } else if !normal_rx {
+                Err(Incompatible::RxBehindInverter)
+            } else if !caps.flow {
+                Err(Incompatible::NeedsFlow)
+            } else {
+                Ok(())
+            }
+        }
     }
 }
 
@@ -239,13 +277,18 @@ mod tests {
         rx: true,
         rx_inverted: false,
         mcu_invert: false,
+        flow: false,
     };
 
     #[test]
-    fn a_plain_full_port_takes_everything_but_sbus_on_an_f4() {
+    fn a_plain_full_port_takes_everything_but_sbus_and_syslink_on_an_f4() {
         for f in UartFunction::ALL {
             let ok = check(f, FULL).is_ok();
-            assert_eq!(ok, f != UartFunction::Sbus, "{f:?}");
+            assert_eq!(
+                ok,
+                f != UartFunction::Sbus && f != UartFunction::Syslink,
+                "{f:?}"
+            );
         }
         assert_eq!(
             check(UartFunction::Sbus, FULL),
@@ -308,7 +351,35 @@ mod tests {
             Role::Vtx.protocol(UartFunction::Sbus, UartFunction::Tramp),
             UartFunction::Tramp
         );
-        assert_eq!(Role::from_code(5), None);
+        assert_eq!(Role::from_code(5), Some(Role::Syslink));
+        assert_eq!(Role::from_code(6), None);
+    }
+
+    #[test]
+    fn syslink_needs_the_flow_control_pin() {
+        assert_eq!(
+            check(UartFunction::Syslink, FULL),
+            Err(Incompatible::NeedsFlow)
+        );
+        let with_flow = PortCaps { flow: true, ..FULL };
+        assert_eq!(check(UartFunction::Syslink, with_flow), Ok(()));
+        assert_eq!(
+            check(
+                UartFunction::Syslink,
+                PortCaps {
+                    rx: false,
+                    ..with_flow
+                }
+            ),
+            Err(Incompatible::NeedsRx)
+        );
+    }
+
+    #[test]
+    fn a_port_without_flow_control_allows_what_it_did_before_syslink() {
+        // The GEPRC's ports have no flow pin: `SERn_ALLOW` stays as it was.
+        assert_eq!(allowed(FULL), 0b0111_0111);
+        assert_eq!(allowed(PortCaps { flow: true, ..FULL }), 0b1111_0111);
     }
 
     #[test]

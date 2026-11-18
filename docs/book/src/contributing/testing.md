@@ -36,12 +36,18 @@ Every crate tests itself on the host. Where they are:
   register traces from the datasheets replayed on fake buses
   (`crates/drivers/src/trace.rs`, traces in `crates/drivers/tests/traces`);
   `esc::dshot::esc_frames`, the one decision about ESC frames, is tested
-  here.
+  here. Stream protocols are tested with byte arrays: the UBX tests
+  (`gnss/ubx_tests.rs`) also run the receiver search against a simulated
+  u-blox receiver of each generation (factory baud, refused rate, fixed
+  baud, output off, absent, power-cycled) and feed random bytes. The
+  compass probe runs on a fake I2C bus with chips at addresses
+  (`mag/tests.rs`).
 - **Tools:** `tools/replay/src/tests.rs`, `tools/logdec/src/tests.rs`
   (SITL and synthetic normal-mode logs, padding, damage, the gyro
   spectrum), `tools/logdec/src/tests/download.rs` (the log download end
-  to end, below), `tools/logget/src/tests.rs` (retries against a vehicle
-  that loses messages).
+  to end, below), `tools/logdec/src/tests/analyses.rs` (the flight
+  analyses, below), `tools/logget/src/tests.rs` (retries against a
+  vehicle that loses messages).
 
 Tests describe behaviour ("division by zero does not panic"), not field
 assignment ([Code style](style.md)). Optimised code is tested for
@@ -63,6 +69,7 @@ lockstep with seeded noise, so a run is deterministic:
 | `tests_flight.rs` | take-off, modes, landing, RC loss, GNSS and height loss, Return, model error, wind and gusts, every frame, vehicles the model does not describe (thrust gain), Manual |
 | `tests_airframe.rs` | the INDI effectiveness against the airframe (ADR-0020): the autopilot built for one vehicle (`SimConfig::controller_prop_in`) against the plant of another, the 5-inch plant in a hover and in yaw and roll steps, the props-off bench plant on a table, the rotor-inertia margin of the yaw term; `airframe_table` (ignored) prints the whole table |
 | `tests_compliance.rs` | geofence breach and restore, Remote ID, the bench profile |
+| `tests_battery.rs` | the battery rules (ADR-0023) on the simulated pack (`SimConfig::battery`, `sim_vehicles::battery`): no sample, USB power and a silent sensor change nothing; arming refused under the warning level; one warning in flight; critical lands where it is, `BAT_CRIT_ACT` 0 and 2; a throttle punch triggers nothing; RC loss during a battery landing; critical during an RC-loss Return lands |
 | `tests_estimator.rs` | the estimate against the simulator's truth: on the ground, hovering, in free fall; determinism per seed |
 | `tests_mission.rs` | mission upload and flight |
 | `tests_timing.rs` | host-side cost of a step (a trend only; numbers are measured on the board) |
@@ -72,7 +79,9 @@ lockstep with seeded noise, so a run is deterministic:
 
 Fault injection is part of `Sim`: `set_imu_corrupt`, `hang_core`, wind
 and gusts in `SimConfig`, `set_rc(None)` for RC loss, `sensors_mut` for a
-sensor off or dropping samples, `set_motor_override`.
+sensor off or dropping samples, `set_motor_override`, `battery_mut` (set
+the pack's charge) and `set_battery_silent`. `SimConfig::params` boots the
+autopilot from a saved table (a restart).
 
 The plant is not the core's model. `sim_vehicles::QuadParams` has rotor
 reaction torque (`rotor_inertia_kgm2`, `rotor_max_speed_rps`) and an
@@ -95,8 +104,10 @@ cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14550   # fly it from a
 
 ## Scenarios
 
-A scenario (`scenarios/regression/*.toml`) is data: a header (`vehicle`,
-`duration_s`, `seed`, start height, wind), timed `[[events]]`
+A scenario (`scenarios/**/*.toml`) is data: a header (`vehicle`,
+`duration_s`, `seed`, start height, wind, and optionally a battery pack
+`battery = { cells = 4, charge = 0.05, capacity_ah = 5.0 }`; without it
+there is no battery sensor), timed `[[events]]`
 (`sensor_fault` / `sensor_restore` on `imu0`, `baro0`, `gnss0`, `mag0`
 with `off`, `dropout` or `corrupt`), and `[[assert]]` checks (`mode`,
 `events` with an `event` name and `severity`, `dropped_events`,
@@ -154,6 +165,51 @@ decoded by `logdec` back to the samples written. The firmware's part
 (the USB link task and the writer task around the same `Server`) is
 only build-checked; on the board it is a bench check
 ([Input-complete log](../subsystems/log-and-replay.md#download-over-mavlink)).
+
+### The flight analyses
+
+`logdec --steps / --vibration / --oscillation / --motors` (or
+`--analyse`) judge a flight from its log
+([Reading a flight log](../subsystems/log-and-replay.md#reading-a-flight-log)).
+They are tested in `tools/logdec/src/tests/analyses.rs` against known
+answers:
+
+- **Synthetic signals** for the math: a sine comes out at its frequency
+  and amplitude (within 3 %) and its RMS in its band; white noise spreads
+  over the bands in proportion to their width; 200 Hz sampled at 250 Hz
+  shows at 50 Hz; a first-order rate step gives `τ·ln(1/0.37)` to 63 %,
+  `τ·ln 9` from 10 to 90 % and `τ·ln 20` to settle (within 1..2 ms); an
+  angle step is read from 25 Hz attitude and 250 Hz gyro with a gyro bias
+  the attitude does not have; a 4 s sine is an oscillation, a 0.6 s
+  burst and a train of stick pulses are not; the filter rule moves the
+  cutoff an octave below a strong line, keeps it for a quiet gyro and for
+  a line that is a limit cycle.
+- **Simulated flights** (`tools/logdec/src/tests/flights.rs`, the plants
+  of `sim/runner/src/tests_airframe.rs`), each as its SITL replay log and
+  as the normal-mode copy a board would have written
+  (`logdec::thin::thin_to_normal`, a mirror of the firmware's
+  `LOG_MODE` 1 rules): 12 stick steps on the 5-inch give the true time
+  to 63 % within 3 ms from the replay log and a range that holds it from
+  the normal one; the props-off bench of 2026-11-17 is found cycling in
+  yaw at the true frequency (within 0.5 Hz) and amplitude (15 %), all of
+  its motor differences yaw; the same bench with the matched model and a
+  calm hover are not flagged and keep the filter.
+
+The example writes those flights for a look at the reports:
+
+```sh
+cargo run --release -p logdec --example sitl_flight -- steps target/steps.oxl --normal target/steps-n.oxl
+cargo run --release -p logdec --example sitl_flight -- bench-cycle target/bench.oxl   # also hover, bench-calm
+cargo run --release -p logdec -- target/steps-n.oxl --analyse
+```
+
+### After a flight
+
+The procedure for a real flight log is on the log page
+([After a flight](../subsystems/log-and-replay.md#after-a-flight)): fetch
+with `logget`, `--summary` for gaps and drops, then `--analyse --out DIR`,
+oscillation first. None of it has been run on a real flight log yet: the
+analyses are proven on simulated flights and synthetic signals only.
 
 ## JSBSim
 
@@ -222,6 +278,60 @@ Then, on the desk, **props off**:
     10 deg/s or more is a limit cycle of the rate loop (as on 2026-11-17
     with the reference model). Do not judge it from `SERVO_OUTPUT_RAW`:
     at 8 Hz it aliases a 40 Hz cycle into a steady difference.
+11. **Battery voltage against a multimeter** (B1; not done yet, 2026-11-18).
+    Battery in, props off. Measure the pack at the balance or main lead
+    with a multimeter and compare with `SYS_STATUS.voltage_battery` in the
+    ground station (and the boot notice `battery 4S, 16.42 V`). They must
+    agree within about 1 %; if they differ by a constant ratio, set
+    `BAT_V_SCALE` to its value times multimeter / board, Save, and check
+    again (the ADC reference is taken as 3.3 V, so a ratio error is either
+    the divider or the board's 3.3 V rail). Then the arming refusal: with
+    `BAT_WARN_V` raised above the pack's cell voltage (for example 4.3)
+    the arm must be refused with `arm refused: battery low (BAT_WARN_V)`;
+    set it back. On USB power alone the board must report no battery
+    (`SYS_STATUS.voltage_battery` 65535 or a value under 2.5 V, no battery
+    notice) and arm as before.
+
+11. **GNSS** (outdoors or by a window; the receiver gets its power from
+    the board's 5 V pad, which on many boards needs the battery). Connect
+    the module's TX to the GPS port's RX pad and its RX to TX (USART6,
+    `T6/R6` on the GEPRC F405, or the port whose `SERn_FUNC` is 3). Slot
+    18 must go from `gps usart6: searching, ... baud` to
+    `gps6 115200 m10 10Hz nofix sat N ...` within about 15 s of the
+    receiver getting power (the generation as `MON-VER` reports it; an
+    M8 shows `m8`), then to `3d` with more than 6 satellites and `hacc`
+    of a few metres after the first fix (a cold start takes 30 s to a
+    few minutes). `GPS_RAW_INT` in the ground station shows the same fix,
+    satellites and accuracy, 5 per second; `bad` stays at or near 0.
+    Pull the module's power and give it back: slot 18 goes to searching
+    and back to running. Note what each step took and the module's name
+    in `docs/work-packages.md` (D1 notes).
+12. **Compass** (the GNSS module's SCL/SDA to the board's I2C1 pads,
+    PB8/PB9 on the GEPRC F405; the new board image with `mag0` flashed).
+    Slot 19 must show the chip (`mag qmc5883l i2c1 0x0d` or `mag ist8310
+    i2c1 0x0e`) and a field of roughly 250..650 mG; `err` stays near 0.
+    Unplug SDA: the line goes to `no compass answers` and back after
+    re-plugging. Axes, module flat and arrow forward, away from metal:
+    point the nose north and the vehicle's heading in the ground station
+    reads about 0 (plus the declination); turn it east: about 90; tilt it
+    by 30 degrees in roll and in pitch: the heading moves by a few degrees
+    at most. If it runs the wrong way or jumps with the tilt, try the
+    `MAG_ROT` values (the module maker's Betaflight `align_mag` value is
+    the first guess) and note the one that works. Heading checks are
+    rough before the calibration (step 13).
+13. **Compass calibration** (module mounted where it flies, battery in,
+    props off, away from metal). `PREFLIGHT_CALIBRATION` param2 1 (the
+    MAVLink contract's compass calibration); turn the vehicle through
+    every attitude. The octant notices must come one by one
+    (`mag cal N/8`), then `mag calibration done: <field> mG`; the field
+    should be the local Earth field (look it up for the place, about 450..500
+    mG in Turkey). Read `MAG_OFF_*` and `MAG_SCALE_*`, Save, power cycle,
+    read them again. Then repeat the heading checks of step 12: north,
+    east, south, west within about 5 degrees, and tilting no longer moves
+    the heading. A deliberate bad run (a screwdriver moved next to the
+    module during the turns) must end in `readings inconsistent` with the
+    parameters unchanged. Note the offsets, scales and field in
+    `docs/work-packages.md` (D3 notes).
 
 One-off experiments on the board (a register flipped to test a
 hypothesis) are flashed, measured and reverted; only the conclusion is

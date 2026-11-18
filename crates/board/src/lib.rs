@@ -115,11 +115,16 @@ pub enum Rotation {
 )]
 #[allow(missing_docs)]
 pub enum MotorProtocol {
+    /// Servo-type PWM (a 1000..2000 us pulse at a low rate).
     Pwm,
     Oneshot125,
     Dshot150,
     Dshot300,
     Dshot600,
+    /// Brushed motor driven through a transistor: timer PWM whose duty
+    /// cycle (0..100 %) is the motor power. Needs `pwm_hz` in the board
+    /// file.
+    Brushed,
 }
 
 impl MotorProtocol {
@@ -127,6 +132,12 @@ impl MotorProtocol {
     /// waveform is written to the timer's compare register by DMA).
     pub fn needs_dma(self) -> bool {
         matches!(self, Self::Dshot150 | Self::Dshot300 | Self::Dshot600)
+    }
+
+    /// Whether the protocol is plain timer PWM whose frequency the board
+    /// file gives (`pwm_hz`). Brushed outputs must give it; servo PWM may.
+    pub fn takes_pwm_hz(self) -> bool {
+        matches!(self, Self::Pwm | Self::Brushed)
     }
 }
 
@@ -185,5 +196,14 @@ mod tests {
         assert!(MotorProtocol::Dshot600.needs_dma());
         assert!(!MotorProtocol::Pwm.needs_dma());
         assert!(!MotorProtocol::Oneshot125.needs_dma());
+        assert!(!MotorProtocol::Brushed.needs_dma());
+    }
+
+    #[test]
+    fn only_timer_pwm_protocols_take_a_frequency() {
+        assert!(MotorProtocol::Brushed.takes_pwm_hz());
+        assert!(MotorProtocol::Pwm.takes_pwm_hz());
+        assert!(!MotorProtocol::Dshot600.takes_pwm_hz());
+        assert!(!MotorProtocol::Oneshot125.takes_pwm_hz());
     }
 }
