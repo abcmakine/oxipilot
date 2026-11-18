@@ -1,233 +1,233 @@
-# Çok Alanlı Açık Kaynak Otopilot Projesi — Kapsamlı Plan
+# Multi-Domain Open-Source Autopilot Project — Comprehensive Plan
 
-*Hazırlanma tarihi: 10 Eylül 2026*
-
----
-
-## 0. Yönetici Özeti — Tez
-
-Mevcut açık kaynak otopilot dünyası ikiye bölünmüş durumda ve ortada büyük bir boşluk var:
-
-- **Betaflight/INAV** ucuz donanımda mükemmel çalışıyor ama otonomi ve çok-araçlılık yok.
-- **ArduPilot** her şeyi yapıyor ama GPLv3 telifi dağınık, kod tabanı 18 yıllık teknik borç taşıyor, ucuz donanımda zorlanıyor.
-- **PX4** modern ama mimarisi ağır; F405 sınıfı çiplerde çalışmıyor, sertifikasyon yolu (PX4 Pro / DO-178) fiilen tek bir ticari aktörün kontrolünde.
-- **DJI ve kapalı ticari otopilotlar** (MicroPilot, UAV Navigation, Embention) sertifikalı ama pahalı ve kapalı.
-
-**Boşluk:** Tek kod tabanından hem 5 dolarlık F405 kartında hem sertifikasyona aday H7/Cortex-A kartında çalışan, hava-kara-deniz için ortak çekirdek sunan, telifi tek elde toplanmış, GPLv3 + ticari çift lisanslı bir otopilot yok.
-
-**Zamanlama:** Türkiye 31 Temmuz 2027'ye kadar tüm kayıtlı İHA'lar için **yazılım sertifikasyonu, geofence, uzaktan tanımlama ve İHATTYS entegrasyonu** zorunluluğu getirdi. 90.000+ kayıtlı araç ve ~2 milyon pilotluk bir pazar, 11 ay içinde uyumlu yazılıma geçmek zorunda. Bu, yerli menşeli, denetlenebilir kaynak koduna sahip bir otopilot için dünyada eşi zor bulunur bir pazara giriş penceresi.
+*Prepared: 10 September 2026*
 
 ---
 
-## 1. Pazar Analizi
+## 0. Executive Summary — The Thesis
 
-### 1.1 Büyüklük ve büyüme
+The open-source autopilot world is split in two, and a large gap sits in the middle:
 
-Tanım farkları nedeniyle rakamlar geniş bir aralıkta oynuyor; üç farklı katmanı ayırt etmek gerekiyor:
+- **Betaflight/INAV** work very well on cheap hardware but have no autonomy and no multi-vehicle support.
+- **ArduPilot** does everything, but its GPLv3 copyright is scattered, its codebase carries 18 years of technical debt, and it struggles on cheap hardware.
+- **PX4** is modern but its architecture is heavy; it does not run on F405-class chips, and its certification path (PX4 Pro / DO-178) is de facto controlled by a single commercial player.
+- **DJI and closed commercial autopilots** (MicroPilot, UAV Navigation, Embention) are certified but expensive and closed.
 
-| Katman | 2025/26 | Projeksiyon | CAGR |
+**The gap:** there is no autopilot that runs from a single codebase on both a $5 F405 board and a certification-candidate H7/Cortex-A board, offers one common core for air, land and sea, has its copyright held in one hand, and is dual-licensed GPLv3 + commercial.
+
+**Timing:** Turkey has made **software certification, geofence, remote identification and İHATTYS integration** mandatory for all registered UAVs by 31 July 2027. A market of 90,000+ registered vehicles and roughly 2 million pilots must move to compliant software within 11 months. This is a market entry window that is hard to find anywhere else in the world for an autopilot with domestic origin and auditable source code.
+
+---
+
+## 1. Market Analysis
+
+### 1.1 Size and growth
+
+Because of differences in definitions, the figures vary over a wide range; three distinct layers need to be told apart:
+
+| Layer | 2025/26 | Projection | CAGR |
 |---|---|---|---|
-| UAV otopilot (donanım+firmware tanımı) | ~2,33 Mrd $ (2025) | ~4,75 Mrd $ | ~9–12% |
-| Drone uçuş kontrolcü sistemi (geniş tanım) | ~9,12 Mrd $ (2026) | ~14,7 Mrd $ (2030) | ~12,7% |
-| Otonom USV (deniz) | ~0,87–1,83 Mrd $ (2026) | 2,3–6,9 Mrd $ (2034/35) | ~13–16% |
+| UAV autopilot (hardware + firmware definition) | ~$2.33 bn (2025) | ~$4.75 bn | ~9–12% |
+| Drone flight controller system (broad definition) | ~$9.12 bn (2026) | ~$14.7 bn (2030) | ~12.7% |
+| Autonomous USV (maritime) | ~$0.87–1.83 bn (2026) | $2.3–6.9 bn (2034/35) | ~13–16% |
 
-Kritik yapısal veri: **açık platformlar 2024–25'te yeni Ar-Ge benimsemelerinin yaklaşık %28'ini** oluşturdu. Yani açık kaynak, bu pazarda marjinal değil, varsayılan başlangıç noktası.
+Critical structural data point: **open platforms made up about 28% of new R&D adoptions** in 2024–25. In other words, open source is not marginal in this market; it is the default starting point.
 
-### 1.2 Segmentler ve her birinin gerçek ihtiyacı
+### 1.2 Segments and the real need of each
 
-**A. Hobi / FPV (hacim büyük, para küçük)**
-- İhtiyaç: ucuz donanım, kolay kurulum, iyi uçuş hissi, hızlı flash.
-- Bu segment gelir kaynağı değil, **dağıtım ve test kaynağı**. Binlerce kullanıcı = ücretsiz saha testi ve topluluk.
-- Rakip: Betaflight (11,2k yıldız), INAV. Yeni: NexusFlight (Rust'ta yazılmış, 29 kart / 5 MCU ailesi, sıfır heap) — bu projenin doğrudan öncülü ve rakibi, yakından izlenmeli.
+**A. Hobby / FPV (large volume, small money)**
+- Need: cheap hardware, easy setup, good flight feel, quick flashing.
+- This segment is not a revenue source but a **distribution and test source**. Thousands of users = free field testing and a community.
+- Competitors: Betaflight (11.2k stars), INAV. New: NexusFlight (written in Rust, 29 boards / 5 MCU families, zero heap) — the direct predecessor and rival of this project, to be watched closely.
 
-**B. Ticari/endüstriyel (asıl para burada)**
-- Tarımsal ilaçlama, haritalama, altyapı denetimi, kargo.
-- İhtiyaç: güvenilirlik, log/denetim izi, mevzuat uyumu, destek.
-- Türkiye'de bu segment ezici çoğunlukla DJI'a bağımlı. Yeni SHT-İHA + küresel NDAA benzeri ayrışma bu bağımlılığı sorunlu hale getiriyor.
+**B. Commercial/industrial (this is where the money is)**
+- Agricultural spraying, mapping, infrastructure inspection, cargo.
+- Need: reliability, logs/audit trail, regulatory compliance, support.
+- In Turkey this segment depends overwhelmingly on DJI. The new SHT-İHA and the global NDAA-style decoupling make this dependence problematic.
 
-**C. Savunma ve kamu**
-- En yüksek marj, en yüksek giriş engeli, en yüksek politik risk.
-- GPLv3 burada doğrudan sorun: kaynak açma yükümlülüğü. **Ticari lisansın birincil müşterisi tam olarak bu segment.**
-- Referans: Auterion Eylül 2025'te 130 M$ topladı; ABD DIU 2020'de Blue sUAS için PX4+MAVLink'i standart kabul etti.
+**C. Defense and public sector**
+- Highest margin, highest barrier to entry, highest political risk.
+- GPLv3 is a direct problem here: the obligation to release source. **The primary customer of the commercial license is exactly this segment.**
+- Reference: Auterion raised $130 M in September 2025; the US DIU accepted PX4+MAVLink as the standard for Blue sUAS in 2020.
 
-**D. Kara (rover, tarım robotu, AGV)**
-- ArduPilot Rover pratikte tek ciddi açık seçenek ve hava tarafının artığı gibi ele alınıyor.
-- Fırsat: kara için birinci sınıf destek (Ackermann, diferansiyel, paletli, çok-akslı) sunan tek proje olmak.
+**D. Land (rover, agricultural robot, AGV)**
+- ArduPilot Rover is practically the only serious open option and is treated as a leftover of the air side.
+- Opportunity: be the only project offering first-class support for land vehicles (Ackermann, differential, tracked, multi-axle).
 
-**E. Deniz (USV/ASV)**
-- En hızlı büyüyen segment (%13–16 CAGR) ve en az açık kaynak rekabeti olan alan.
-- Bilimsel avantaj: InEKF literatürü deniz araçları için de olgunlaşmış durumda (dalga altında kısmi yönelim ölçümü ile ASV kestirimi). Aynı kestirim çekirdeği hem hava hem deniz için kullanılabilir.
+**E. Maritime (USV/ASV)**
+- The fastest growing segment (13–16% CAGR) and the area with the least open-source competition.
+- Scientific advantage: the InEKF literature has matured for marine vehicles as well (ASV estimation with partial orientation measurement under waves). The same estimation core can be used for both air and sea.
 
-### 1.3 Rekabet haritası ve zayıf noktaları
+### 1.3 Competition map and weak points
 
-| Oyuncu | Güç | Sömürülebilir zayıflık |
+| Player | Strength | Exploitable weakness |
 |---|---|---|
-| ArduPilot | Özellik zenginliği, olgunluk, GPLv3 topluluğu | Dağınık telif → çift lisans imkânsız; F4'te sıkışıyor; kart başına build; mimari borç |
-| PX4 | Modern, ROS2/DDS entegre, BSD | F405'te çalışmıyor; uORB+POSIX ağır; sertifikasyon yolu tek şirkete bağlı |
-| Betaflight/INAV | Ucuz donanım, unified target | Otonomi yok, tek alan (hava) |
-| DJI | Ürün kalitesi, dikey entegrasyon | Kapalı, jeopolitik risk, özelleştirilemez |
-| Auterion | Sermaye, savunma erişimi | PX4'e bağımlı, BSD nedeniyle savunma yok |
-| MicroPilot / UAV Navigation / Embention | Sertifikalı | Pahalı, kapalı, hobi/akademi tabanı yok |
+| ArduPilot | Feature richness, maturity, GPLv3 community | Scattered copyright → dual licensing impossible; stuck on F4; per-board builds; architectural debt |
+| PX4 | Modern, ROS2/DDS integrated, BSD | Does not run on F405; uORB+POSIX is heavy; certification path tied to one company |
+| Betaflight/INAV | Cheap hardware, unified target | No autonomy, single domain (air) |
+| DJI | Product quality, vertical integration | Closed, geopolitical risk, cannot be customized |
+| Auterion | Capital, defense access | Dependent on PX4, no defense because of BSD |
+| MicroPilot / UAV Navigation / Embention | Certified | Expensive, closed, no hobby/academic base |
 
-**Kimse şunu birden yapmıyor:** ucuz donanım + çok alan + tek telif sahibi + sertifikasyona hazır mimari.
-
----
-
-## 2. Regülasyon Penceresi (Planın Zamanlama Ekseni)
-
-### 2.1 Türkiye — SHT-İHA (yürürlükte, Temmuz 2026)
-
-Bu, planın en kritik girdisi. Yeni talimat:
-
-- Ağırlık temelli sınıflandırma (İHA0–3) yerine **risk temelli M0–M3** sınıfları getirdi.
-- Uçuş yetkisini pilot lisans seviyesine bağladı: **P0 (amatör), P1 (ticari), P2 (ileri seviye)**.
-- **Zorunlu hale getirdi:** coğrafi sınırlama (geofence — yalnızca uyaran değil, fiilen engelleyen), uzaktan tanımlama (Remote ID), **yazılım sertifikasyonu**, **uyum yazılım modülü**, **İHATTYS entegrasyonu**.
-- Kayıt yükümlülüğüne tabi tüm İHA'ların Genel Müdürlükçe belirlenen yazılım sertifikasyon testlerini geçmesi esas.
-- Uzun menzil ve otonom uçuş için **İHA koridorları** tanımlandı.
-- **Geçiş süresi: 31 Temmuz 2027.**
-
-**Bunun stratejik anlamı:**
-
-1. Türkiye'deki her ticari İHA operatörü 11 ay içinde sertifikalı yazılıma geçmek zorunda.
-2. Kapalı kaynaklı yabancı otopilotlarda geofence ve İHATTYS entegrasyonunu **operatör kendi yapamaz**. Açık kaynak + yerli menşe burada yapısal avantaj.
-3. Sertifikasyon testi bir kez geçildiğinde bu, taklit edilmesi zor bir engel oluşturur.
-4. Mimari zorunluluk: **uyum modülü (geofence + Remote ID + İHATTYS) izole, deterministik, ayrıca doğrulanabilir bir bileşen olmalı.** Kontrol döngüsüne serpiştirilmiş kontroller sertifikasyon sürecinde felaket olur.
-
-### 2.2 ABD — FAA Part 108
-
-- Ağustos 2025'te NPRM yayımlandı, 3.100'den fazla görüş geldi.
-- 10 Temmuz 2026'da nihai kural OIRA'ya gitti; Eylül 2026 itibarıyla hâlâ yayımlanmadı. Gerçekçi pencere geç 2026 – erken 2027, ardından 6–12 ay geçiş.
-- Getirdikleri: detect-and-avoid, Remote ID, sürekli konum takibi, UTM entegrasyonu, ve **üreticinin uçuşa elverişliliği kendisinin göstermesi** (tip sertifikası yerine).
-- Anlamı: "üretici beyanı" modeli, küçük ekiplerin sertifikasyona girmesini mümkün kılıyor — ama izlenebilir gereksinim/test kanıtı üretmek zorunlu hale geliyor.
-
-### 2.3 İhracat kontrolü
-
-Wassenaar Genel Yazılım Notu ve AB 2021/821 düzenlemesi, **kamuya açık yayımlanmış yazılımı** kontrol dışı bırakıyor. Bu, planın lisans mimarisi açısından önemli bir asimetri yaratıyor:
-
-- **Açık GPLv3 çekirdek:** yayımlanmış olduğu için kontrol dışı kalma ihtimali yüksek → serbest küresel dağıtım.
-- **Kapalı ticari sürüm ve askeri entegrasyonlar:** kontrol kapsamına girebilir → ayrı süreç, ayrı hukuki danışmanlık.
-
-Not: "Catch-all" maddeleri (AB Madde 4) askeri son kullanım bilindiğinde listelenmemiş kalemleri de kapsayabiliyor. Askeri müşteriye geçildiğinde mutlaka ihracat kontrolü uzmanı devreye alınmalı.
+**Nobody does this all at once:** cheap hardware + multiple domains + a single copyright holder + certification-ready architecture.
 
 ---
 
-## 3. Bilimsel Temel — Farklılaşmayı Taşıyacak Dört Sütun
+## 2. Regulatory Window (The Timing Axis of the Plan)
 
-Bu proje "yine bir PID otopilotu" olmamalı. Son 5 yılın literatüründe, bu projenin tam olarak ihtiyacı olan dört olgun teknik var:
+### 2.1 Turkey — SHT-İHA (in force, July 2026)
 
-### 3.1 InEKF (Invariant Extended Kalman Filter) — çok alanlılığın matematiksel temeli
+This is the most critical input to the plan. The new instruction:
 
-Lie grupları üzerinde formüle edilen kestirim. Klasik EKF'ten farkı: hata dinamikleri **mevcut duruma bağlı değil**. Sonuçları:
+- Replaced weight-based classification (İHA0–3) with **risk-based M0–M3** classes.
+- Tied flight authorization to the pilot license level: **P0 (amateur), P1 (commercial), P2 (advanced)**.
+- **Made mandatory:** geographic restriction (geofence — not merely warning but actually preventing), remote identification (Remote ID), **software certification**, **compliance software module**, **İHATTYS integration**.
+- All UAVs subject to the registration obligation are in principle required to pass the software certification tests set by the Directorate General.
+- **UAV corridors** were defined for long-range and autonomous flight.
+- **Transition period: 31 July 2027.**
 
-- Hatalı başlangıç durumundan bile garantili yakınsama.
-- Jacobian'lar yörüngeye bağlı olmadığı için tutarlılık korunuyor.
-- VIO uygulamalarında RMS doğrulukta %50'ye varan iyileşme rapor edilmiş.
-- **En önemlisi:** aynı çerçeve sabit kanat İHA, multikopter, bacaklı robot, sualtı aracı (DVL+derinlik) ve su üstü aracı (kısmi yönelim ölçümü) için kanıtlanmış.
+**What this means strategically:**
 
-**Neden bu proje için kritik:** Hava-kara-deniz ortak çekirdeği fikri, InEKF ile "pazarlama iddiası" olmaktan çıkıp matematiksel olarak savunulabilir bir mimari kararına dönüşüyor. Araç tipi değişince kestirimci değişmiyor; sadece ölçüm modelleri ekleniyor/çıkarılıyor.
+1. Every commercial UAV operator in Turkey must move to certified software within 11 months.
+2. On closed-source foreign autopilots, **operators cannot implement** geofence and İHATTYS integration themselves. Open source + domestic origin is a structural advantage here.
+3. Once the certification test is passed, it forms a barrier that is hard to imitate.
+4. Architectural requirement: **the compliance module (geofence + Remote ID + İHATTYS) must be an isolated, deterministic, separately verifiable component.** Checks sprinkled through the control loop are a disaster in the certification process.
 
-### 3.2 INDI (Incremental Nonlinear Dynamic Inversion) — model bağımsızlığı
+### 2.2 USA — FAA Part 108
 
-Sensör tabanlı kontrol yaklaşımı. Aracın detaylı modeline ihtiyaç duymuyor; sadece **kontrol etkinlik matrisi** ve açısal ivme kestirimi yetiyor.
+- The NPRM was published in August 2025, and more than 3,100 comments were received.
+- On 10 July 2026 the final rule went to OIRA; as of September 2026 it is still unpublished. The realistic window is late 2026 – early 2027, followed by a 6–12 month transition.
+- What they bring: detect-and-avoid, Remote ID, continuous position tracking, UTM integration, and **the manufacturer demonstrating airworthiness itself** (instead of a type certificate).
+- Meaning: the "manufacturer declaration" model makes it possible for small teams to enter certification — but producing traceable requirement/test evidence becomes mandatory.
 
-- Rüzgâr tünelinde ve dış ortamda PID'e göre belirgin daha iyi gust reddi gösterilmiş.
-- 15 m/s'ye kadar agresif yörünge takibinde PID üzerinde ciddi iyileşme.
-- Aktüatör gecikmesi ve değişen kontrol etkinliği için çözümler literatürde mevcut.
-- İki karşıt rotorun tamamen kaybı gibi arıza senaryolarında bile toleranslı sürümleri var.
+### 2.3 Export control
 
-**Neden kritik:** Kullanıcı yeni bir araç bağladığında uzun tuning turu gerekmiyor. Bu, "kolay benimsenebilirlik" hedefinin doğrudan teknik karşılığı. Ayrıca kara ve deniz araçlarına genellenmesi PID kaskatlarından çok daha temiz.
+The Wassenaar General Software Note and EU Regulation 2021/821 exclude **publicly published software** from control. This creates an important asymmetry for the plan's license architecture:
 
-### 3.3 TinyMPC — ucuz MCU'da model öngörülü kontrol
+- **Open GPLv3 core:** because it is published, it is likely to fall outside control → free global distribution.
+- **Closed commercial version and military integrations:** may fall within control → separate process, separate legal counsel.
 
-ICRA 2024 En İyi Bildiri. ADMM tabanlı, MPC probleminin yapısını sömüren gömülü çözücü.
-
-- **MIT lisanslı** → GPLv3 projeye sorunsuz entegre edilir, telif sorununa yol açmaz.
-- OSQP'ye göre ~10x hız; ECOS'a göre 10,6x–142,7x hızlanma ve bir mertebe daha az bellek.
-- **27 gramlık Crazyflie üzerinde donanımda kanıtlanmış** — yani STM32F405 sınıfı çipte MPC gerçekten çalışıyor.
-- Conic-TinyMPC (ICRA 2026) ikinci dereceden koni kısıtları getiriyor: iniş konisi, güvenlik zarfı, hız kısıtları.
-
-**Neden kritik:** Bu, "ucuz donanım = kısıtlı özellik" varsayımını yıkan tek somut kanıt. F405'te MPC çalıştırabilen bir otopilot, pazarda anlatısı olan bir üründür.
-
-### 3.4 Öğrenme tabanlı kontrol — 3. faz opsiyonu
-
-- Swift (Nature 2023): sadece yerleşik sensörlerle insan dünya şampiyonlarını yenen RL politikası.
-- 2025 A2RL x DCL şampiyonasında uçtan uca sinirsel kontrolcü insan şampiyonları geçti.
-- SkyDreamer (2025): model tabanlı RL ile yorumlanabilir uçtan uca görsel kontrol.
-
-**Konumlandırma:** Bunu çekirdeğe koymayın. **Politika çalıştırma altyapısını** (sabit boyutlu, heap'siz sinir ağı inferansı + güvenlik filtresi) çekirdeğe koyun, politikanın kendisi eklenti olsun. Sertifikasyon anlatısı: öğrenilmiş politika asla doğrudan aktüatöre gitmez; TinyMPC tabanlı **öngörülü güvenlik filtresinden** geçer.
-
-### 3.5 Ferrocene — sertifikalanabilir Rust
-
-- İlk nitelendirilmiş Rust derleyici zinciri, TÜV SÜD onaylı.
-- ISO 26262 ASIL D, IEC 61508 SIL 3, IEC 62304 Class C nitelendirmesi; **DO-178C DAL C** için müşteri sertifikasyon çalışmalarını destekliyor.
-- Rust `core` kütüphanesinin bir alt kümesi IEC 61508 SIL 2 ve ISO 26262 ASIL B sertifikalı (26.02.0, Şubat 2026).
-- **Bare metal Armv7E-M hedefi destekleniyor** → Cortex-M4/M7, yani STM32F4/F7/H7 doğrudan kapsamda.
-- Kaynak kodu MIT/Apache-2.0, sertifikasyon belgeleri dahil açık.
-
-**Sonuç:** 2023'te "Rust ile sertifikasyon" bir risk kalemiydi. 2026'da somut bir yol. Bu, dil seçimindeki en büyük itirazı ortadan kaldırıyor.
+Note: "Catch-all" clauses (EU Article 4) can also cover unlisted items when a military end use is known. When moving to a military customer, an export control specialist must be brought in.
 
 ---
 
-## 4. Konumlandırma — Beş Farklılaşma Sütunu
+## 3. Scientific Foundation — Four Pillars That Will Carry the Differentiation
 
-1. **Tek binary, konfigürasyonla kart desteği.** Betaflight unified target modelinin otonom otopilota taşınması. Yeni kart = birkaç satır tanım dosyası, derleme yok.
-2. **Kademeli yetenek, tek kod tabanı.** F405'ten Cortex-A'ya kadar aynı kaynak; derleme zamanı özellik seçimi ile ölçekleniyor.
-3. **Alan-bağımsız çekirdek.** InEKF kestirimci + INDI/MPC kontrolcü; araç tipi yalnızca "araç eklentisi" katmanında yaşıyor.
-4. **Doğuştan mevzuat-uyumlu.** Geofence, Remote ID, uyum modülü ve trafik yönetim entegrasyonu birinci sınıf, izole, ayrıca doğrulanabilir bileşenler.
-5. **Tek telif sahibi + GPLv3 + ticari lisans.** Hobi ve akademi bedava kullanır; kaynak açamayan endüstri öder.
+This project must not be "yet another PID autopilot". In the literature of the last 5 years there are four mature techniques that are exactly what this project needs:
+
+### 3.1 InEKF (Invariant Extended Kalman Filter) — the mathematical basis of multi-domain operation
+
+Estimation formulated on Lie groups. Its difference from the classical EKF: the error dynamics are **not dependent on the current state**. Consequences:
+
+- Guaranteed convergence even from a wrong initial state.
+- Because the Jacobians do not depend on the trajectory, consistency is preserved.
+- Up to 50% improvement in RMS accuracy has been reported in VIO applications.
+- **Most importantly:** the same framework has been proven for fixed-wing UAVs, multicopters, legged robots, underwater vehicles (DVL+depth) and surface vessels (partial orientation measurement).
+
+**Why it is critical for this project:** With InEKF, the idea of an air-land-sea common core stops being a "marketing claim" and becomes a mathematically defensible architectural decision. When the vehicle type changes, the estimator does not change; only measurement models are added/removed.
+
+### 3.2 INDI (Incremental Nonlinear Dynamic Inversion) — model independence
+
+A sensor-based control approach. It does not need a detailed model of the vehicle; only the **control effectiveness matrix** and an angular acceleration estimate are enough.
+
+- Significantly better gust rejection than PID has been shown in wind tunnels and outdoors.
+- Serious improvement over PID in aggressive trajectory tracking up to 15 m/s.
+- Solutions for actuator delay and changing control effectiveness exist in the literature.
+- Versions exist that are tolerant even in failure scenarios such as the complete loss of two opposing rotors.
+
+**Why it is critical:** When a user attaches a new vehicle, a long tuning round is not needed. This is the direct technical counterpart of the "easy adoptability" goal. Its generalization to land and sea vehicles is also much cleaner than PID cascades.
+
+### 3.3 TinyMPC — model predictive control on a cheap MCU
+
+ICRA 2024 Best Paper. An ADMM-based embedded solver that exploits the structure of the MPC problem.
+
+- **MIT licensed** → integrates into a GPLv3 project without trouble and causes no copyright problem.
+- ~10x speed over OSQP; 10.6x–142.7x speedup over ECOS and an order of magnitude less memory.
+- **Proven in hardware on the 27-gram Crazyflie** — so MPC really does run on an STM32F405-class chip.
+- Conic-TinyMPC (ICRA 2026) brings second-order cone constraints: landing cone, safety envelope, speed constraints.
+
+**Why it is critical:** This is the one concrete piece of evidence that breaks the assumption "cheap hardware = limited features". An autopilot that can run MPC on an F405 is a product with a story in the market.
+
+### 3.4 Learning-based control — a phase 3 option
+
+- Swift (Nature 2023): an RL policy that beat human world champions using only onboard sensors.
+- At the 2025 A2RL x DCL championship, an end-to-end neural controller beat human champions.
+- SkyDreamer (2025): interpretable end-to-end visual control with model-based RL.
+
+**Positioning:** Do not put this in the core. Put the **policy execution infrastructure** (fixed-size, heap-free neural network inference + safety filter) in the core, and let the policy itself be a plug-in. Certification narrative: a learned policy never goes directly to the actuator; it passes through a TinyMPC-based **predictive safety filter**.
+
+### 3.5 Ferrocene — certifiable Rust
+
+- The first qualified Rust toolchain, approved by TÜV SÜD.
+- ISO 26262 ASIL D, IEC 61508 SIL 3, IEC 62304 Class C qualification; supports customer certification work for **DO-178C DAL C**.
+- A subset of the Rust `core` library is certified to IEC 61508 SIL 2 and ISO 26262 ASIL B (26.02.0, February 2026).
+- **Bare-metal Armv7E-M target is supported** → Cortex-M4/M7, i.e. STM32F4/F7/H7 are directly in scope.
+- Source code is MIT/Apache-2.0, certification documents included and open.
+
+**Conclusion:** In 2023, "certification with Rust" was a risk item. In 2026 it is a concrete path. This removes the biggest objection to the language choice.
 
 ---
 
-## 5. Teknik Mimari
+## 4. Positioning — Five Differentiation Pillars
 
-### 5.1 Katmanlar ve bağımlılık yönü
+1. **Single binary, board support by configuration.** Carrying the Betaflight unified target model over to an autonomous autopilot. A new board = a few lines of definition file, no build.
+2. **Tiered capability, single codebase.** The same source from F405 up to Cortex-A; scales through compile-time feature selection.
+3. **Domain-independent core.** InEKF estimator + INDI/MPC controller; the vehicle type lives only in the "vehicle plug-in" layer.
+4. **Born regulation-compliant.** Geofence, Remote ID, the compliance module and traffic management integration are first-class, isolated, separately verifiable components.
+5. **Single copyright holder + GPLv3 + commercial license.** Hobby and academia use it free; industry that cannot release source pays.
+
+---
+
+## 5. Technical Architecture
+
+### 5.1 Layers and dependency direction
 
 ```
 ┌──────────────────────────────────────────────────┐
-│  Görev / Navigasyon (3B hava, 2B kara-deniz soyut)│
+│  Mission / Nav. (3D air, abstract 2D land/sea)   │
 ├──────────────────────────────────────────────────┤
-│  Kontrol: INDI  |  TinyMPC  |  Güvenlik filtresi  │
+│  Control: INDI  |  TinyMPC  |  Safety filter     │
 ├──────────────────────────────────────────────────┤
-│  Tahsis (allocation) + Araç Eklentisi ★           │  ← araç tipine özel TEK yer
+│  Allocation + Vehicle Plug-in ★                  │  ← the ONLY vehicle-specific place
 ├──────────────────────────────────────────────────┤
-│  Kestirim: InEKF çekirdeği + ölçüm modelleri      │
+│  Estimation: InEKF core + measurement models     │
 ├──────────────────────────────────────────────────┤
-│  Uyum Modülü: geofence · Remote ID · İHATTYS ★    │  ← izole, ayrıca doğrulanır
+│  Compliance: geofence · Remote ID · İHATTYS ★    │  ← isolated, verified separately
 ├──────────────────────────────────────────────────┤
-│  Statik Mesaj Bus (derleme zamanı çözümlenir)     │
+│  Static Message Bus (resolved at compile time)   │
 ├──────────────────────────────────────────────────┤
-│  Sürücüler (IMU, GNSS, baro, mag, ESC, RC, telem) │
+│  Drivers (IMU, GNSS, baro, mag, ESC, RC, telem)  │
 ├──────────────────────────────────────────────────┤
-│  HAL — DAR YÜZEY (aşağıda listeli)                │
+│  HAL — NARROW SURFACE (listed below)             │
 ├──────────────────────────────────────────────────┤
-│  MCU / Kart tanımı (runtime konfigürasyon)        │
+│  MCU / Board definition (runtime configuration)  │
 └──────────────────────────────────────────────────┘
 ```
 
-Bağımlılıklar **yalnızca aşağı doğru**. Üst katman alt katmanın somut tipini bilmez.
+Dependencies go **downward only**. An upper layer does not know the concrete types of the layer below.
 
-### 5.2 HAL yüzeyi — bilinçli olarak dar
+### 5.2 HAL surface — deliberately narrow
 
-Yeni MCU portlama maliyeti bu listenin uzunluğuyla doğru orantılıdır. Hedef: **en fazla 8 trait, toplam ~40 fonksiyon.**
+The cost of porting a new MCU is directly proportional to the length of this list. Target: **at most 8 traits, about 40 functions in total.**
 
-| Trait | Kapsam |
+| Trait | Scope |
 |---|---|
-| `Clock` | sistem saati kurulumu, monotonik zaman (µs çözünürlük) |
-| `Gpio` | in/out/alternate, pull, hız |
-| `SerialPort` | UART + DMA rx/tx, baud değişimi |
-| `SpiBus` | transfer, DMA, CS yönetimi |
+| `Clock` | system clock setup, monotonic time (µs resolution) |
+| `Gpio` | in/out/alternate, pull, speed |
+| `SerialPort` | UART + DMA rx/tx, baud change |
+| `SpiBus` | transfer, DMA, CS management |
 | `I2cBus` | write/read/write_read, DMA |
-| `PwmOut` | frekans, duty, senkron çıkış grubu (DShot dahil) |
-| `Storage` | parametre alanı + log alanı (dahili flash / harici QSPI / SD) |
-| `Rng` + `UniqueId` | kripto ve Remote ID için |
+| `PwmOut` | frequency, duty, synchronized output group (including DShot) |
+| `Storage` | parameter area + log area (internal flash / external QSPI / SD) |
+| `Rng` + `UniqueId` | for crypto and Remote ID |
 
-Bunun dışında kalan her şey (CAN, USB, ADC) **opsiyonel trait** olarak tanımlanır; desteklenmeyen MCU'da o özellik derlenmez.
+Everything outside this (CAN, USB, ADC) is defined as an **optional trait**; on an MCU that does not support it, that feature is not compiled.
 
-Rust tarafında bu yüzeyin çoğu `embedded-hal` trait'leriyle zaten standart; Embassy hem F4'ü hem H7'yi destekliyor ve `svd2rust` üretici SVD dosyasından register katmanını otomatik üretiyor. **Yeni MCU portu = SVD → PAC → clock+DMA ince katmanı.** Gerçekçi hedef: 2–4 hafta.
+On the Rust side, most of this surface is already standard through the `embedded-hal` traits; Embassy supports both F4 and H7, and `svd2rust` automatically generates the register layer from the vendor SVD file. **A new MCU port = SVD → PAC → a thin clock+DMA layer.** Realistic target: 2–4 weeks.
 
-### 5.3 Kart tanım formatı (unified target)
+### 5.3 Board definition format (unified target)
 
-Tek binary, karta özel davranış runtime'da yüklenen tanımdan gelir:
+A single binary; board-specific behavior comes from a definition loaded at runtime:
 
 ```toml
 [board]
@@ -252,219 +252,219 @@ pins = ["PB0","PB1","PA3","PA2"]; protocol = "dshot600"
 tx = "PA9"; rx = "PA10"; default = "mavlink2"
 ```
 
-**Kural:** Yeni kart PR'ı yalnızca bu dosyayı içerir. Kod değişikliği gerektiren bir kart, ya yeni bir sensör sürücüsü ya da yeni bir MCU demektir — o zaman ayrı bir iş kalemi olarak ele alınır.
+**Rule:** A new-board PR contains only this file. A board that requires a code change means either a new sensor driver or a new MCU — in that case it is handled as a separate work item.
 
-### 5.4 Kaynak disiplini — F405'e sığmanın kuralları
+### 5.4 Resource discipline — the rules for fitting on the F405
 
-Bunlar doküman değil, **derleme ve CI hataları** olarak uygulanmalı:
+These must be enforced not as documents but as **build and CI failures**:
 
-1. **Init sonrası dinamik bellek yok.** Linker'da global allocator tanımlanmaz; `alloc` kullanan crate derlenmez.
-2. **Statik mesaj bus.** Publisher/subscriber ilişkileri derleme zamanında çözülür, sabit boyutlu ring buffer'lar. Runtime topic keşfi yok.
-3. **defmt tarzı ikili loglama.** Format string'leri binary'e girmez, host tarafında çözülür. Tek başına 20–40 KB kazandırır.
-4. **Az thread, tek zamanlayıcı.** Rate-monotonic; 4–6 öncelik yeterli. Her modüle thread verilmez.
-5. **Derleme zamanı özellik seçimi.** Cargo feature'ları ile: `tier0` profilinde 21-durumlu InEKF yerine 15-durumlu indirgenmiş kestirimci derlenir.
-6. **Boyut bütçesi CI kapısı.** Her PR'da F405 build'i ölçülür; flash veya RAM eşiği aşılırsa **PR otomatik reddedilir.** Bu tek mekanizma, "sonradan sığdırırız" tuzağını kökten keser.
+1. **No dynamic memory after init.** No global allocator is defined in the linker; a crate that uses `alloc` does not compile.
+2. **Static message bus.** Publisher/subscriber relationships are resolved at compile time, fixed-size ring buffers. No runtime topic discovery.
+3. **defmt-style binary logging.** Format strings do not enter the binary, they are decoded on the host side. Saves 20–40 KB on its own.
+4. **Few threads, a single scheduler.** Rate-monotonic; 4–6 priorities are enough. Not every module gets a thread.
+5. **Compile-time feature selection.** With Cargo features: in the `tier0` profile, a 15-state reduced estimator is compiled instead of the 21-state InEKF.
+6. **Size budget CI gate.** The F405 build is measured on every PR; if the flash or RAM threshold is exceeded, **the PR is rejected automatically.** This single mechanism cuts the "we'll make it fit later" trap at the root.
 
-### 5.5 Kademeli yetenek profilleri
+### 5.5 Tiered capability profiles
 
 | | **Tier 0** | **Tier 1** | **Tier 2** |
 |---|---|---|---|
-| Hedef | F405/F411 (1 MB / 192 KB) | F7/H7 (2 MB / 1 MB) | Linux / Cortex-A |
-| Kestirim | İndirgenmiş InEKF (15 durum) | Tam InEKF + çoklu sensör | VIO / SLAM füzyonu |
-| Kontrol | INDI + kaskad | INDI + TinyMPC | + öğrenilmiş politika |
-| Log | İkili, harici flash | Yüksek hız, SD | Tam telemetri |
-| Yedeklilik | Tek IMU | Çoklu IMU + oylama | Çift kanal |
-| Uyum modülü | ✔ tam | ✔ tam | ✔ tam |
+| Target | F405/F411 (1 MB / 192 KB) | F7/H7 (2 MB / 1 MB) | Linux / Cortex-A |
+| Estimation | Reduced InEKF (15 states) | Full InEKF + multi-sensor | VIO / SLAM fusion |
+| Control | INDI + cascade | INDI + TinyMPC | + learned policy |
+| Log | Binary, external flash | High rate, SD | Full telemetry |
+| Redundancy | Single IMU | Multiple IMUs + voting | Dual channel |
+| Compliance module | ✔ full | ✔ full | ✔ full |
 
-**Kritik ilke:** Tier 0 birinci sınıf vatandaştır, "kırpılmış sürüm" değil. Uyum modülü her üç seviyede de tamdır — mevzuat uyumu bir premium özellik değildir.
+**Critical principle:** Tier 0 is a first-class citizen, not a "cut-down version". The compliance module is complete at all three levels — regulatory compliance is not a premium feature.
 
-### 5.6 Araç eklentisi arayüzü
+### 5.6 Vehicle plug-in interface
 
-Yeni araç tipi eklemek şu üç şeyi tanımlamayı gerektirir, başka hiçbir yere dokunmaz:
+Adding a new vehicle type requires defining the following three things and touches nothing else:
 
 ```rust
 trait Vehicle {
-    /// Kontrol etkinlik matrisi (INDI için) — B matrisi
+    /// Control effectiveness matrix (for INDI) — the B matrix
     fn effectiveness(&self, state: &State) -> Matrix<CTRL_DIM, ACT_DIM>;
 
-    /// İstenen genelleştirilmiş kuvvet → aktüatör komutları
+    /// Requested generalized force → actuator commands
     fn allocate(&self, wrench: Wrench, sat: &mut SatFlags) -> Actuators;
 
-    /// Serbestlik dereceleri ve kısıtlar (2B/3B, holonomik mi?)
+    /// Degrees of freedom and constraints (2D/3D, holonomic?)
     fn dof() -> DofSpec;
 
-    /// Güvenli durum (failsafe) davranışı
+    /// Safe state (failsafe) behavior
     fn safe_state(&self) -> Actuators;
 }
 ```
 
-İlk sürümde: `Quadrotor`, `Hexarotor`, `FixedWing`, `AckermannRover`, `DifferentialRover`, `SurfaceVessel`.
+In the first release: `Quadrotor`, `Hexarotor`, `FixedWing`, `AckermannRover`, `DifferentialRover`, `SurfaceVessel`.
 
-### 5.7 Haberleşme
+### 5.7 Communication
 
-- **MAVLink 2** birincil protokol. Kendi protokolünüzü yazmayın — QGroundControl, Mission Planner, MAVSDK ekosisteminden kopmak, benimseme açısından ölümcül.
-- Tier 1+ için **uXRCE-DDS köprüsü** (ROS 2 entegrasyonu). PX4 v1.16 bunu standartlaştırdı; aynı yolda olmak entegratörler için maliyeti düşürür.
-- **DroneCAN/Cyphal** periferi için (GNSS, ESC telemetri, hava veri).
-- **İHATTYS** entegrasyonu uyum modülünün içinde ayrı bir adaptör olarak — protokol yayımlandığında yalnızca o adaptör değişir.
+- **MAVLink 2** is the primary protocol. Do not write your own protocol — breaking away from the QGroundControl, Mission Planner, MAVSDK ecosystem is deadly for adoption.
+- For Tier 1+, a **uXRCE-DDS bridge** (ROS 2 integration). PX4 v1.16 standardized it; being on the same path lowers cost for integrators.
+- **DroneCAN/Cyphal** for peripherals (GNSS, ESC telemetry, air data).
+- **İHATTYS** integration as a separate adapter inside the compliance module — when the protocol is published, only that adapter changes.
 
 ---
 
-## 6. Teknoloji, Kod Tabanı ve Genişletilebilirlik Kararları
+## 6. Technology, Codebase and Extensibility Decisions
 
-| Karar | Seçim | Gerekçe | Risk / karşı önlem |
+| Decision | Choice | Rationale | Risk / countermeasure |
 |---|---|---|---|
-| Dil | **Rust** | Bellek güvenliği; Ferrocene ile DO-178C DAL C yolu açık; `svd2rust` ile MCU portu ucuz; `embedded-hal` standart yüzey | Gömülü Rust geliştirici havuzu dar → akademik iş birliği ve iyi doküman ile telafi |
-| Runtime | **Embassy** (async, no-std) — yalnızca I/O için | Statik task tahsisi (`pool_size` derleme zamanında), F4–H7 desteği, RTOS yükü yok | Sürüm 1.0 öncesi → git revizyonuna pin, `Cargo.lock` commit, planlı yükseltme |
-| Kontrol döngüsü | **Executor dışında, kesme tabanlı** | WCET analizi ve jitter kontrolü için deterministik yol gerekli | Bkz. 6.1 |
-| RTOS | **Yok (bare-metal)**, ama çekirdek RTOS-bağımsız | Tier 0 bütçesi; ayrıca çekirdeğin taşınabilirliğini koruma | Bkz. 6.2 |
-| Sertifikasyon zinciri | **Ferrocene** | TÜV SÜD nitelendirmesi, Armv7E-M bare metal, açık sertifikasyon belgeleri | Ticari lisans maliyeti → Faz 3'e ertelenir. **Rust sürüm uyumu Faz 0'da doğrulanır** |
-| Matematik | **nalgebra** (`no_std` + `libm`), sabit boyutlu | Const generics ile heap'siz matris; SO(3)/SE₂(3) işlemleri kendi kodunuz | F405 FPU tek duyarlıklı → `f32` disiplini, `f64` kaçakları CI'da yakalanır |
-| Mesaj bus | **Kendi statik implementasyonu** (~300–500 satır) | Derleme zamanında çözülen pub/sub, sabit ring buffer; uORB tam burada şişiyor | — |
-| Loglama | **defmt** (debug/trace) + ayrı ikili uçuş logu | Format string'leri binary'e girmiyor; tek başına 20–40 KB kazanç | Uçuş logu ayrı şema — defmt analiz formatı değil |
-| MPC çözücü | **TinyMPC (MIT)** | Crazyflie'de kanıtlanmış, lisans uyumlu, kod üretimi var | Faz 2'de FFI ile dene; **Faz 3 öncesi ADMM çekirdeğini Rust'a port et** (karışık dil sertifikasyonda ek kanıt yükü) |
-| Kestirim | **InEKF, kendi implementasyonu** | Telif sahipliği için sıfırdan yazılmalı; literatür açık | Referans implementasyonlarla doğrulama (yalnızca doğrulama, kopya değil) |
-| Simülasyon | **Gazebo/Ignition + kendi hızlı SITL'i** | Gazebo entegrasyon için; kendi hafif simülatörü CI'da binlerce koşu için | — |
-| Yer istasyonu | **QGroundControl uyumluluğu**; kendi GCS'i Tauri+Rust ile Faz 2'de | MAVLink kodu firmware ile paylaşılır; Electron'a göre makul boyut | Faz 2'den önce kendi GCS'ine başlanmaz |
-| Donanım | **İlk 2 yıl kendi kartını tasarlama** | Sermaye ve zaman; Pixhawk FMUv6 + yaygın F405 kartlarında koş | Faz 3'te referans kart |
+| Language | **Rust** | Memory safety; DO-178C DAL C path open with Ferrocene; MCU port is cheap with `svd2rust`; `embedded-hal` standard surface | Embedded Rust developer pool is narrow → offset with academic collaboration and good documentation |
+| Runtime | **Embassy** (async, no-std) — for I/O only | Static task allocation (`pool_size` at compile time), F4–H7 support, no RTOS overhead | Pre-1.0 → pin to a git revision, commit `Cargo.lock`, planned upgrades |
+| Control loop | **Outside the executor, interrupt-driven** | A deterministic path is needed for WCET analysis and jitter control | See 6.1 |
+| RTOS | **None (bare-metal)**, but the core is RTOS-independent | Tier 0 budget; also preserves the portability of the core | See 6.2 |
+| Certification chain | **Ferrocene** | TÜV SÜD qualification, Armv7E-M bare metal, open certification documents | Commercial license cost → deferred to Phase 3. **Rust version compatibility is verified in Phase 0** |
+| Math | **nalgebra** (`no_std` + `libm`), fixed-size | Heap-free matrices with const generics; SO(3)/SE₂(3) operations are your own code | F405 FPU is single precision → `f32` discipline, `f64` leaks are caught in CI |
+| Message bus | **Own static implementation** (~300–500 lines) | Compile-time resolved pub/sub, fixed ring buffers; this is exactly where uORB bloats | — |
+| Logging | **defmt** (debug/trace) + a separate binary flight log | Format strings do not enter the binary; 20–40 KB gain on its own | The flight log has its own schema — it is not the defmt analysis format |
+| MPC solver | **TinyMPC (MIT)** | Proven on the Crazyflie, license compatible, code generation available | Try via FFI in Phase 2; **port the ADMM core to Rust before Phase 3** (mixed language is an extra evidence burden in certification) |
+| Estimation | **InEKF, own implementation** | Must be written from scratch for copyright ownership; literature is open | Validation against reference implementations (validation only, not copying) |
+| Simulation | **Gazebo/Ignition + own fast SITL** | Gazebo for integration; the own lightweight simulator for thousands of runs in CI | — |
+| Ground station | **QGroundControl compatibility**; own GCS with Tauri+Rust in Phase 2 | MAVLink code is shared with the firmware; reasonable size compared with Electron | Work on an own GCS does not start before Phase 2 |
+| Hardware | **Do not design your own board for the first 2 years** | Capital and time; run on Pixhawk FMUv6 + common F405 boards | Reference board in Phase 3 |
 
-### 6.1 Kontrol döngüsü ile I/O ayrımı — bağlayıcı kural
+### 6.1 Separation of the control loop and I/O — a binding rule
 
-Embassy'nin async executor'ı geliştirme hızı için seçildi, ama **görev zamanlaması derleyicinin ürettiği state machine'e gömülü olduğu için WCET analizi zor.** Bu nedenle:
+Embassy's async executor was chosen for development speed, but **because task scheduling is embedded in the state machine generated by the compiler, WCET analysis is hard.** Therefore:
 
-- **Deterministik yol:** Timer kesmesi doğrudan `estimator.update()` → `controller.step()` → `allocator.write()` zincirini çağırır. Bu zincir `async` değildir, `await` içermez, heap'e dokunmaz. Sabit periyot, ölçülebilir WCET.
-- **Async yol:** Yalnızca telemetri, uçuş logu yazma, GNSS ayrıştırma, konfigürasyon, USB, İHATTYS iletişimi.
+- **Deterministic path:** The timer interrupt directly calls the chain `estimator.update()` → `controller.step()` → `allocator.write()`. This chain is not `async`, contains no `await`, and does not touch the heap. Fixed period, measurable WCET.
+- **Async path:** Only telemetry, flight log writing, GNSS parsing, configuration, USB, İHATTYS communication.
 
-Bu sınır sonradan çizilemez. Bir kez "şu kontrol adımını async yapayım" denirse deterministik yol geri dönülemez şekilde kirlenir.
+This boundary cannot be drawn afterward. Once someone says "let me make this control step async", the deterministic path is irreversibly polluted.
 
-RTIC bu ayrımı dil seviyesinde zorlar (statik öncelik, analiz edilebilir zamanlama). Embassy + katı disiplin ile aynı sonuca ulaşılabilir; Faz 1 sonunda WCET ölçümleri tatmin edici değilse **RTIC'e geçiş yedek plan olarak açık tutulur.**
+RTIC enforces this separation at the language level (static priority, analyzable timing). The same result can be reached with Embassy + strict discipline; if the WCET measurements are not satisfactory at the end of Phase 1, **switching to RTIC is kept open as a fallback plan.**
 
-### 6.2 Zephyr kararı — düzeltilmiş gerekçe
+### 6.2 The Zephyr decision — corrected rationale
 
-Önceki taslakta Zephyr'in elenme gerekçesi olarak "HAL soyutlamasını sahiplenmemek, çift lisansı zorlaştırır" yazılmıştı. **Bu yanlıştı ve geri alındı.** Zephyr Apache-2.0'dır; üzerine yazılan kodun telifi tamamen sizde kalır ve GPLv3 + ticari çift lisansı hiçbir şekilde engellemez.
+In the earlier draft, the reason given for eliminating Zephyr was "not owning the HAL abstraction makes dual licensing harder". **That was wrong and has been retracted.** Zephyr is Apache-2.0; the copyright of the code written on top of it remains entirely yours, and it does not in any way prevent GPLv3 + commercial dual licensing.
 
-Gerçek gerekçe dil seçiminin bir sonucudur:
+The real rationale is a consequence of the language choice:
 
-- Zephyr'de Rust desteği 4.1.0 (Mart 2025) ile geldi, hâlâ **opsiyonel bir modül** ve yalnızca sınırlı sayıda hedef destekliyor (`modules/lang/rust/etc/platforms.txt`).
-- Destek **uygulama seviyesinde**: çekirdek, sürücüler ve devicetree katmanı C kalır, Rust üstte uygulama yazar.
-- Yani Rust seçildiğinde Zephyr'in asıl cazibesi (geniş hazır sürücü ve kart havuzu) FFI arkasına düşer.
-- Sertifikasyonda karışık dil problemi doğar: Ferrocene Rust tarafını çözer, Zephyr'in C çekirdeği için ayrı kanıt gerekir.
+- Rust support in Zephyr arrived with 4.1.0 (March 2025), is still an **optional module**, and supports only a limited number of targets (`modules/lang/rust/etc/platforms.txt`).
+- The support is **at the application level**: the kernel, drivers and devicetree layer remain C, and Rust writes the application on top.
+- So once Rust is chosen, Zephyr's main attraction (a wide pool of ready-made drivers and boards) falls behind FFI.
+- A mixed-language problem arises in certification: Ferrocene solves the Rust side, while Zephyr's C kernel needs separate evidence.
 
-**Karışık yol (Zephyr üstünde Rust uygulama) her iki tarafın maliyetini alıp faydaların yarısını verdiği için önerilmez.**
+**The mixed path (Rust application on top of Zephyr) is not recommended because it takes on the costs of both sides while giving half the benefits.**
 
-### 6.3 Çekirdek RTOS-bağımsızlığı — kilitlenmeyi önleyen tasarım
+### 6.3 Core RTOS-independence — a design that prevents lock-in
 
-Tek gerçek kilitlenme noktası dildir; RTOS kilitlenmek zorunda değil. Bu nedenle:
+The only real lock-in point is the language; the RTOS does not have to be locked in. Therefore:
 
-- **Çekirdek** (kestirim + kontrol + tahsis + uyum modülü) hiçbir Embassy tipine dokunmaz. Saf hesaplama: durum girer, komut çıkar. `embassy_time::Instant` yerine projeye ait `Timestamp` tipi kullanılır; dönüşüm platform katmanında yapılır.
-- **Platform katmanı** ince bir adaptördür. İlk implementasyonu Embassy'dir; gerekirse Zephyr veya RTIC implementasyonu yazılır, çekirdeğe dokunulmaz.
+- The **core** (estimation + control + allocation + compliance module) touches no Embassy type. Pure computation: state in, command out. The project's own `Timestamp` type is used instead of `embassy_time::Instant`; the conversion is done in the platform layer.
+- The **platform layer** is a thin adapter. Its first implementation is Embassy; if needed, a Zephyr or RTIC implementation is written without touching the core.
 
-İki kazanç: (1) Tier 1/2'de Zephyr gerekirse geçiş maliyeti platform katmanıyla sınırlı kalır, (2) çekirdek host üzerinde saf birim testiyle test edilebilir — bu tek başına ek işi karşılar.
+Two gains: (1) if Zephyr is needed at Tier 1/2, the switching cost stays limited to the platform layer, (2) the core can be tested on the host with pure unit tests — this alone pays for the extra work.
 
 ---
 
-### 6.4 Kod tabanı yapısı — çürümeyi engelleyen sınırlar
+### 6.4 Codebase structure — boundaries that prevent rot
 
-Otopilot projelerinde çürüme hep aynı yerden başlar: kontrol kodu zamanla üç gizli bağımlılık edinir — **gerçek zamana**, **gerçek donanıma**, **global duruma**. Bunlar sızdığında SITL ile uçuş davranışı ayrışır; ayrıştığı an testlere güven biter, güven bitince test yazılmaz ve proje "yalnızca uçarak test edilen" bir şeye döner.
+In autopilot projects, rot always starts from the same place: over time the control code acquires three hidden dependencies — on **real time**, on **real hardware**, on **global state**. When these leak in, SITL and flight behavior diverge; the moment they diverge, trust in the tests ends, when trust ends tests are not written, and the project turns into something "tested only by flying".
 
-Bu bağımlılıklar önerilerle değil, **imkânsız kılınarak** engellenir. Üç bağlayıcı kural:
+These dependencies are prevented not by recommendations but by **making them impossible**. Three binding rules:
 
-1. **Çekirdek crate'ler HAL'i göremez.** `core-*` crate'lerinin bağımlılıklarında `hal`, `platform-*` veya `embassy-*` bulunamaz. CI'da bağımlılık grafiği kontrolüyle zorlanır; ihlal build'i kırar.
-2. **Zaman argümandır, çağrı değil.** Çekirdek kodda `now()`, `Instant::now()`, `millis()` yasaktır. Zaman `step()` fonksiyonuna parametre olarak girer. SITL'i hızlandırılmış koşmayı ve replay'i mümkün kılan tek kural budur.
-3. **Global değiştirilebilir durum yok.** `static mut`, singleton, lazy_static yok. Aynı süreçte iki otopilot örneği yan yana koşabilmelidir (sürü simülasyonu ve paralel CI için gerekli).
+1. **Core crates cannot see the HAL.** `hal`, `platform-*` or `embassy-*` cannot appear in the dependencies of the `core-*` crates. Enforced by a dependency graph check in CI; a violation breaks the build.
+2. **Time is an argument, not a call.** `now()`, `Instant::now()`, `millis()` are forbidden in core code. Time enters the `step()` function as a parameter. This is the one rule that makes accelerated SITL runs and replay possible.
+3. **No global mutable state.** No `static mut`, singleton, lazy_static. Two autopilot instances must be able to run side by side in the same process (needed for swarm simulation and parallel CI).
 
-**Merkezi sözleşme:**
+**The central contract:**
 
 ```rust
-pub struct Autopilot { /* tüm durum burada */ }
+pub struct Autopilot { /* all state is here */ }
 
 impl Autopilot {
     pub fn step(&mut self, t: Timestamp, input: &Inputs) -> Outputs;
 }
 ```
 
-`Inputs`: sensör örnekleri, RC kanalları, gelen komutlar, parametre değişiklikleri.
-`Outputs`: aktüatör komutları, giden telemetri, log kayıtları, uyum modülü kararları.
+`Inputs`: sensor samples, RC channels, incoming commands, parameter changes.
+`Outputs`: actuator commands, outgoing telemetry, log records, compliance module decisions.
 
-Yan etki yok, I/O yok, uyku yok, tahsis yok. Bu sözleşme tutulduğu sürece SITL, HIL ve gerçek uçuş **aynı kodu** çalıştırır; yalnızca `step`'i kimin çağırdığı ve `Inputs`'u kimin doldurduğu değişir.
+No side effects, no I/O, no sleep, no allocation. As long as this contract holds, SITL, HIL and real flight run **the same code**; only who calls `step` and who fills `Inputs` changes.
 
-**Sensör soyutlaması ölçüm seviyesindedir.** Sürücüler bus üzerinde jeneriktir, ama çekirdek `ImuSample` tüketir, `SpiBus` değil:
+**Sensor abstraction is at the measurement level.** Drivers are generic over the bus, but the core consumes `ImuSample`, not `SpiBus`:
 
 ```
-Gerçek uçuş:  SPI → ICM42688 sürücüsü → ImuSample → çekirdek
-SITL:         fizik motoru        → ImuSample → çekirdek
-HIL:          UART (host'tan)     → ImuSample → çekirdek (gerçek MCU'da)
+Real flight:  SPI → ICM42688 driver → ImuSample → core
+SITL:         physics engine        → ImuSample → core
+HIL:          UART (from host)      → ImuSample → core (on the real MCU)
 ```
 
-Soyutlama bus seviyesinde kalırsa HIL için sahte SPI cihazı simüle etmek gerekir — kaçınılması gereken bilinen tuzak.
+If the abstraction stays at the bus level, a fake SPI device has to be simulated for HIL — a known trap to be avoided.
 
-**Workspace düzeni:**
+**Workspace layout:**
 
 ```
 crates/
-  core-types/        # Timestamp, State, Inputs, Outputs, birimler — sıfır bağımlılık
-  core-math/         # SO(3), SE₂(3), kuaterniyon, filtreler
+  core-types/        # Timestamp, State, Inputs, Outputs, units — zero dependencies
+  core-math/         # SO(3), SE₂(3), quaternion, filters
   core-estimator/    # InEKF
-  core-control/      # INDI, kaskad, MPC sarmalayıcı
-  core-allocation/   # mixer, doyum yönetimi
-  core-vehicle/      # Vehicle trait + implementasyonlar
-  core-mission/      # waypoint, navigasyon
-  core-failsafe/     # durum makinesi
-  core-compliance/   # geofence, Remote ID, İHATTYS — yalnızca core-types'a bağımlı
-  ─────────────────────────────────  no_std, HAL bağımlılığı YOK, host'ta test edilir
+  core-control/      # INDI, cascade, MPC wrapper
+  core-allocation/   # mixer, saturation handling
+  core-vehicle/      # Vehicle trait + implementations
+  core-mission/      # waypoint, navigation
+  core-failsafe/     # state machine
+  core-compliance/   # geofence, Remote ID, İHATTYS — depends only on core-types
+  ─────────────────────────────────  no_std, NO HAL dependency, tested on the host
   bus/  params/  log/  board/
-  hal/               # yalnızca trait'ler
-  drivers/           # hal trait'leri üzerinde jenerik
+  hal/               # traits only
+  drivers/           # generic over the hal traits
   platform-embassy/  platform-host/  platform-hil/
-  firmware/          # binary — her şeyi bağlayan tek yer
+  firmware/          # binary — the only place that wires everything together
 sim/
-  physics/           # no_std — hem host hem SIH'te koşar
+  physics/           # no_std — runs on both host and SIH
   vehicles/  sensors/  runner/
 scenarios/
   regression/  stress/  golden/
 tools/
   logdec/  replay/  paramgen/  sizecheck/  boardlint/
-boards/              # kart tanım TOML'ları
-mcu/                 # MCU yetenek tabloları
-docs/adr/            # mimari karar kayıtları
+boards/              # board definition TOMLs
+mcu/                 # MCU capability tables
+docs/adr/            # architecture decision records
 ```
 
-`core-compliance` diğer core crate'lerine bağımlı **olmamalıdır** — böylece SHGM sertifikasyonunda bağımsız analiz edilebilir.
+`core-compliance` must **not** depend on the other core crates — so that it can be analyzed independently in SHGM certification.
 
-`docs/adr/`: her mimari karar numaralı kısa dosya olarak yazılır (Embassy neden, kontrol döngüsü neden executor dışında, Zephyr neden elendi). Altı ay sonraki "bunu neden böyle yapmıştık" sorusunun cevabı ve sertifikasyonda gereksinim gerekçesi olarak doğrudan kullanılır.
+`docs/adr/`: every architectural decision is written as a short numbered file (why Embassy, why the control loop is outside the executor, why Zephyr was eliminated). It is used directly as the answer to the "why did we do it this way" question six months later and as the requirement rationale in certification.
 
-### 6.5 Doğrulama altyapısı — SITL, SIH, HIL, replay
+### 6.5 Verification infrastructure — SITL, SIH, HIL, replay
 
-**Dört koşum noktası, tek kod:**
+**Four run points, one code:**
 
-| Mod | Fizik | Çekirdek | Ne test eder |
+| Mode | Physics | Core | What it tests |
 |---|---|---|---|
-| Unit / property | yok | host | Matematik, sınır durumları |
-| **SITL** | host | host | Kontrol, görev, failsafe mantığı |
-| **SIH** (sim-in-hardware) | MCU | MCU | Zamanlama, bütçe, gerçek zamanlı davranış |
-| **HIL** | host | MCU | Sürücüler, kesme yükü, gerçek ESC sinyalleri |
-| Uçuş | gerçek | MCU | Her şey |
+| Unit / property | none | host | Math, edge cases |
+| **SITL** | host | host | Control, mission, failsafe logic |
+| **SIH** (sim-in-hardware) | MCU | MCU | Timing, budget, real-time behavior |
+| **HIL** | host | MCU | Drivers, interrupt load, real ESC signals |
+| Flight | real | MCU | Everything |
 
-SIH atlanmamalı: F405 bütçesinde "kod doğru ama döngüye yetişmiyor" hatasını yakalayan tek katman odur. `sim/physics` `no_std` yazılırsa bedava gelir.
+SIH must not be skipped: it is the only layer that catches the "code is correct but does not keep up with the loop" error in the F405 budget. If `sim/physics` is written `no_std`, it comes for free.
 
-**Kayıt/tekrar oynatma (replay) — en yüksek getirili tek karar.**
+**Record/replay — the single highest-return decision.**
 
-Şart: log şeması çekirdeği yeniden koşturmaya yetecek kadar **girdi** içermeli. Çoğu proje yalnızca çıktı logluyor (tahmini durum, motor komutları) ve replay yapamıyor. `Inputs`'un tamamı loglanır: ham sensör örnekleri, zaman damgaları, RC, komutlar, parametre değişiklikleri.
+Requirement: the log schema must contain enough **inputs** to re-run the core. Most projects log only outputs (estimated state, motor commands) and cannot do replay. All of `Inputs` is logged: raw sensor samples, timestamps, RC, commands, parameter changes.
 
-Kazanç: her gerçek uçuş bir CI regresyon testine dönüşür; kestirimci değiştiğinde 200 uçuş logu üzerinde etki ölçülür; kaza analizinde "o anda ne düşünüyordu" sorusu kesin cevaplanır.
+Gain: every real flight becomes a CI regression test; when the estimator changes, the effect is measured over 200 flight logs; in accident analysis, the question "what was it thinking at that moment" is answered precisely.
 
-**Altın log seti:** `scenarios/golden/` altında versiyonlanmış uçuş logları + beklenen çıktı özetleri; her PR'da koşar.
+**Golden log set:** versioned flight logs + expected output summaries under `scenarios/golden/`; runs on every PR.
 
-**Determinizm tuzakları** (replay ve golden-log ancak deterministikse çalışır):
-- RNG daima tohumlu, tohum log'a yazılır.
-- HashMap yerine sıralı yapılar — iterasyon sırası davranışı etkilemesin.
-- `f32` aynı işlemler aynı sırada yapılırsa deterministiktir, ancak FMA birleştirmesi ve optimizasyon seviyesi sonucu değiştirebilir → golden karşılaştırması **tolerans bantlı** yapılır, bit-bit eşitlik beklenmez.
-- Çekirdekte paralellik yok.
+**Determinism traps** (replay and golden logs work only if deterministic):
+- RNG is always seeded, the seed is written to the log.
+- Ordered structures instead of HashMap — iteration order must not affect behavior.
+- `f32` is deterministic if the same operations are done in the same order, but FMA fusion and optimization level can change the result → the golden comparison is made **with a tolerance band**, bit-for-bit equality is not expected.
+- No parallelism in the core.
 
-**Senaryolar kod değil, veridir.** TOML/RON dosyaları olarak yazılır:
+**Scenarios are data, not code.** Written as TOML/RON files:
 
 ```toml
 [scenario]
-name = "gnss_kaybi_rtl_sirasinda"
+name = "gnss_loss_during_rtl"
 vehicle = "quad_x_2kg"
 wind = { mean = 8.0, gust = 4.0 }
 
@@ -481,38 +481,38 @@ condition = "mode == AltHold"
 condition = "max_tilt_deg < 35"
 ```
 
-Böylece senaryolar CI'da otomatik sayılır, katkıcılar Rust bilmeden senaryo ekleyebilir ve **arıza enjeksiyonu ilk günden birinci sınıf** olur. Sonradan eklenen arıza enjeksiyonu hiçbir zaman yeterince kapsamlı olmuyor.
+This way scenarios are counted automatically in CI, contributors can add scenarios without knowing Rust, and **fault injection becomes first-class from day one.** Fault injection added later is never comprehensive enough.
 
-**CI kapıları:**
+**CI gates:**
 
-| Kapı | Ne zaman | Kırılırsa |
+| Gate | When | If it breaks |
 |---|---|---|
-| `cargo test` (host) | Her PR | Red |
-| Bağımlılık grafiği (core → HAL yok) | Her PR | Red |
-| F405 boyut bütçesi | Her PR | Red |
-| No-alloc doğrulaması | Her PR | Red |
-| `boardlint` (tüm kart tanımları) | Her PR | Red |
-| Regresyon senaryoları | Her PR | Red |
-| Golden log replay | Her PR | Red |
-| Stres senaryoları (binlerce koşu, rastgele tohum) | Gecelik | Uyarı |
-| SIH zamanlama testi | Gecelik | Uyarı |
-| HIL tezgâhı | Sürüm öncesi | Blok |
+| `cargo test` (host) | Every PR | Reject |
+| Dependency graph (no core → HAL) | Every PR | Reject |
+| F405 size budget | Every PR | Reject |
+| No-alloc verification | Every PR | Reject |
+| `boardlint` (all board definitions) | Every PR | Reject |
+| Regression scenarios | Every PR | Reject |
+| Golden log replay | Every PR | Reject |
+| Stress scenarios (thousands of runs, random seeds) | Nightly | Warning |
+| SIH timing test | Nightly | Warning |
+| HIL bench | Before release | Block |
 
-### 6.6 Genişletilebilirlik — üç eksen, üç maliyet
+### 6.6 Extensibility — three axes, three costs
 
-| Eksen | Hedef maliyet | Çıktı |
+| Axis | Target cost | Output |
 |---|---|---|
-| Yeni FCU (mevcut MCU + mevcut sensör) | **Saatler**, kod yok, derleme yok | Tek TOML dosyası |
-| Yeni sensör | **1–3 gün** | Sürücü modülü + manifest satırı |
-| Yeni MCU ailesi | **2–4 hafta** | Platform crate'i + uygunluk testini geçmek |
+| New FCU (existing MCU + existing sensor) | **Hours**, no code, no build | A single TOML file |
+| New sensor | **1–3 days** | Driver module + manifest line |
+| New MCU family | **2–4 weeks** | Platform crate + passing the conformance test |
 
-Bu hedefler tutmuyorsa mekanizma yanlıştır.
+If these targets are not met, the mechanism is wrong.
 
-**Dispatch stratejisi: enum, vtable değil.**
+**Dispatch strategy: enum, not vtable.**
 
-Runtime konfigürasyon ile no-alloc'ı bağdaştırmanın yolu enum dispatch'tir. `Box<dyn Imu>` heap gerektirir (elenir); `&'static mut dyn Imu` vtable üzerinden dolaylı çağrı yapar ve WCET analizini zorlaştırır. Derlemeye giren tüm sürücüler bir enum'un varyantı olur: tahsis yok, vtable yok, çağrı statik çözülür, denetçiye gösterilebilir.
+The way to reconcile runtime configuration with no-alloc is enum dispatch. `Box<dyn Imu>` requires a heap (eliminated); `&'static mut dyn Imu` makes an indirect call through a vtable and complicates WCET analysis. All drivers that enter the build become variants of one enum: no allocation, no vtable, calls are resolved statically, can be shown to an auditor.
 
-Enum elle yazılmaz; `build.rs` bir manifest dosyasından üretir:
+The enum is not written by hand; `build.rs` generates it from a manifest file:
 
 ```toml
 # drivers/manifest.toml
@@ -520,43 +520,43 @@ Enum elle yazılmaz; `build.rs` bir manifest dosyasından üretir:
 id     = "icm42688p"
 module = "drivers::imu::icm42688p"
 bus    = "spi"
-tier   = 0            # varsayılan F405 paketine girer
+tier   = 0            # goes into the default F405 bundle
 ```
 
-`build.rs` bundan `ImuDevice` enum'unu, `create()` fabrikasını ve `impl Imu for ImuDevice` match bloklarını üretir. Sürücü eklemek = modülü yazmak + manifest'e üç satır.
+From this, `build.rs` generates the `ImuDevice` enum, the `create()` factory and the `impl Imu for ImuDevice` match blocks. Adding a driver = writing the module + three lines in the manifest.
 
-**Yeni FCU eklemek — üç seviye doğrulama**
+**Adding a new FCU — three levels of validation**
 
-Tek çıktı bir TOML, ama doğrulama olmadan bu sistem çöp toplar:
+The only output is a TOML, but without validation this system collects garbage:
 
-1. **Şema (CI, offline):** alanlar geçerli mi, pin isimleri tanımlı mı, referans verilen bus var mı, sensör `id`'si manifest'te mevcut mu.
-2. **Kaynak çakışması (CI, offline):** STM32'de asıl acı burada. Aynı pin iki yerde mi, motor çıkışları hangi timer/kanala düşüyor, aynı DMA stream'ini iki periferik mi istiyor, seçilen SPI o pinlerde alternate function olarak var mı. Bu, MCU başına bir **yetenek tablosu** gerektirir:
+1. **Schema (CI, offline):** are the fields valid, are the pin names defined, does the referenced bus exist, does the sensor `id` exist in the manifest.
+2. **Resource conflicts (CI, offline):** this is the real pain on STM32. Is the same pin used in two places, which timer/channel do the motor outputs land on, do two peripherals want the same DMA stream, does the chosen SPI exist as an alternate function on those pins. This requires a per-MCU **capability table**:
 
 ```toml
-# mcu/stm32f405.toml   (veri sayfasından bir kez çıkarılır)
+# mcu/stm32f405.toml   (extracted once from the datasheet)
 [pin.PA5]
 af = { spi1_sck = 5, tim2_ch1 = 1 }
 [dma.spi1_rx]
 options = [ { stream = 0, channel = 3 }, { stream = 2, channel = 3 } ]
 ```
 
-`tools/boardlint` kart TOML'unu bu tabloyla çakıştırır ve **tüm kart tanımları her PR'da lint'lenir** — bir MCU tablosu düzeltildiğinde bozulan eski kartlar anında görünür.
+`tools/boardlint` checks the board TOML against this table, and **all board definitions are linted on every PR** — when an MCU table is corrected, old boards that break become visible immediately.
 
-3. **Açılışta doğrulama:** firmware boot'ta gerekli sürücünün bu binary'de derli olup olmadığını ve sensörün WHO_AM_I cevabını kontrol eder. Sessizce başarısız olmaz; GCS'te okunabilir hata mesajı üretir.
+3. **Validation at startup:** at boot the firmware checks whether the required driver is compiled into this binary and the sensor's WHO_AM_I response. It does not fail silently; it produces a readable error message in the GCS.
 
-**Kabul kuralı:** kart PR'ı yalnızca TOML + "bu kartta test edildi" beyanı içerir. Kod değişikliği gerektiren bir kart, ya yeni sensör ya yeni MCU demektir; ayrı iş kalemine ayrılır. Bu kural katı tutulmalı — en çok buradan kaçak olur.
+**Acceptance rule:** a board PR contains only the TOML + a "tested on this board" declaration. A board that requires a code change means either a new sensor or a new MCU; it is split into a separate work item. This rule must be kept strict — most leaks happen here.
 
-**Yeni sensör eklemek**
+**Adding a new sensor**
 
 ```rust
 pub trait Imu {
     fn init(&mut self, bus: &mut impl SpiBus) -> Result<(), DriverError>;
     fn read(&mut self, t: Timestamp) -> Result<ImuSample, ImuError>;
-    fn caps(&self) -> ImuCaps;   // örnekleme hızı, aralık, dahili filtre
+    fn caps(&self) -> ImuCaps;   // sample rate, range, built-in filter
 }
 ```
 
-**Donanımsız test — kritik parça.** Sürücü, bus işlem izi (transaction trace) ile test edilir:
+**Hardware-free testing — the critical piece.** The driver is tested with a bus transaction trace:
 
 ```
 tests/traces/icm42688p_init.trace
@@ -564,329 +564,329 @@ tests/traces/icm42688p_init.trace
   > R 0x75 -> 0x47       # WHO_AM_I
 ```
 
-Sahte bir `SpiBus` bu izi oynatır; sürücü beklenmeyen bir işlem yaparsa test kırılır. İzler gerçek donanımdan bir kez kaydedilir (logic analyzer veya enstrümante bus katmanı), sonra kalıcı regresyon testi olur.
+A fake `SpiBus` replays this trace; if the driver performs an unexpected transaction, the test fails. Traces are recorded once from real hardware (logic analyzer or an instrumented bus layer), then become a permanent regression test.
 
-Yanına **sensör davranış modeli** gelir (`sim/sensors/`): gürültü, bias kayması, ölçek hatası, kuantalama, gecikme, dropout.
+Alongside it comes a **sensor behavior model** (`sim/sensors/`): noise, bias drift, scale error, quantization, delay, dropout.
 
-**Kabul kriteri:** izleme testi + davranış modeli + manifest satırı + en az bir kart tanımında kullanım. Biri eksikse merge edilmez.
+**Acceptance criterion:** trace test + behavior model + manifest line + use in at least one board definition. If one is missing, it is not merged.
 
-**Yeni MCU ailesi eklemek — uygunluk test paketi**
+**Adding a new MCU family — the conformance test suite**
 
-Portlamanın "bitti mi?" sorusu hisle değil ölçümle cevaplanır. `hal-conformance` ayrı bir firmware binary'sidir, hedefte koşar ve rapor üretir:
+The question "is the port done?" is answered by measurement, not by feel. `hal-conformance` is a separate firmware binary, runs on the target and produces a report:
 
-| Test | Ölçtüğü |
+| Test | What it measures |
 |---|---|
-| Monotonik saat | Sapma, çözünürlük, taşma davranışı |
-| Kesme gecikmesi | Min / ort / maks, jitter |
-| SPI DMA | Verim, tamamlanma bildirimi, hata yolu |
-| I2C | Clock stretching, NACK, bus kurtarma |
-| UART DMA | Kayıpsız yüksek hızlı rx, idle-line tespiti |
-| PWM / DShot | Zamanlama doğruluğu |
-| Flash yazma | Süre, kesme kilitleme süresi |
-| Kritik bölüm | Maks kesme kapalı kalma süresi |
+| Monotonic clock | Drift, resolution, overflow behavior |
+| Interrupt latency | Min / avg / max, jitter |
+| SPI DMA | Throughput, completion notification, error path |
+| I2C | Clock stretching, NACK, bus recovery |
+| UART DMA | Lossless high-speed rx, idle-line detection |
+| PWM / DShot | Timing accuracy |
+| Flash write | Duration, interrupt lockout time |
+| Critical section | Max time interrupts stay disabled |
 
-Port ancak bu paketi tanımlı eşiklerle geçerse "desteklenen" sayılır. Geçmeyen port `experimental` etiketiyle merge edilebilir ama kart tanımları ona bağlanamaz.
+A port counts as "supported" only if it passes this suite at the defined thresholds. A port that does not pass can be merged with the `experimental` label, but board definitions cannot be bound to it.
 
-**Port kontrol listesi:** (1) `svd2rust` ile PAC üretimi — otomatik, (2) clock ağacı kurulumu — en zahmetli kısım, (3) HAL trait implementasyonu — 8 trait / ~40 fonksiyon, (4) linker script + bellek haritası + vektör tablosu, (5) bootloader/DFU, (6) `mcu/<isim>.toml` yetenek tablosu, (7) uygunluk paketini geçmek, (8) en az bir gerçek kart + uçuş.
+**Port checklist:** (1) PAC generation with `svd2rust` — automatic, (2) clock tree setup — the most laborious part, (3) HAL trait implementation — 8 traits / ~40 functions, (4) linker script + memory map + vector table, (5) bootloader/DFU, (6) `mcu/<name>.toml` capability table, (7) passing the conformance suite, (8) at least one real board + flight.
 
-**Tier 0'da paket problemi**
+**The bundle problem at Tier 0**
 
-F405'e 40 sürücü sığmaz; enum dispatch derlemeye giren her sürücüyü binary'e koyar. İki katmanlı çözüm:
+40 drivers do not fit on the F405; enum dispatch puts every driver that enters the build into the binary. A two-tier solution:
 
-- **Varsayılan paketler:** `tier = 0` işaretli sürücüler (en yaygın 6–8 IMU, 4 baro, 3 mag, 2 GNSS protokolü) standart F405 binary'sine girer. Kullanıcıların çoğunluğu bunu indirir, kart TOML'unu yükler, biter.
-- **Özel yapı:** kart TOML'undan gerekli sürücüler okunarak yalnızca onlar derlenir. Başlangıçta yerel (`cargo make firmware --board X`), Faz 2'de bulut derleme servisi.
+- **Default bundles:** drivers marked `tier = 0` (the most common 6–8 IMUs, 4 baros, 3 mags, 2 GNSS protocols) go into the standard F405 binary. Most users download this, load their board TOML, and are done.
+- **Custom build:** the required drivers are read from the board TOML and only those are compiled. Initially local (`cargo make firmware --board X`), a cloud build service in Phase 2.
 
-Manifest'teki `tier` alanı bu seçimi veriyle yönetir; kod değişmez.
+The `tier` field in the manifest drives this selection with data; the code does not change.
 
-### 6.7 Destek seviyeleri ve bakım yönetişimi
+### 6.7 Support levels and maintenance governance
 
-Katkı sistemi açıldığı an bakım yükü patlar. Seviyeler baştan tanımlanır ve her kart / sürücü / port dosyasında `support` ve `maintainer` alanları bulunur:
+The moment the contribution system opens, the maintenance load explodes. Levels are defined up front, and every board / driver / port file carries `support` and `maintainer` fields:
 
-| Seviye | Şart | Söz |
+| Level | Condition | Promise |
 |---|---|---|
-| **Core** | Ekip test ediyor, HIL tezgâhında var | Regresyon garantisi, sürümü bloklar |
-| **Community** | Uygunluk / izleme testleri geçiyor, bakımcısı var | CI'da derlenir, kırılırsa bakımcıya bildirilir |
-| **Experimental** | Derleniyor, test eksik | Uyarıyla dağıtılır, sürümü bloklamaz |
-| **Deprecated** | 12 ay bakımsız | Bir sürüm uyarı, sonra çıkarılır |
+| **Core** | Tested by the team, present on the HIL bench | Regression guarantee, blocks the release |
+| **Community** | Passes conformance / trace tests, has a maintainer | Built in CI, the maintainer is notified if it breaks |
+| **Experimental** | Compiles, tests missing | Distributed with a warning, does not block the release |
+| **Deprecated** | 12 months unmaintained | One release of warning, then removed |
 
-Bu olmadan üç yıl sonra kimsenin sahiplenmediği onlarca kart tanımıyla kalırsınız — ArduPilot'un bugün yaşadığı sorunun tam olarak kaynağı budur.
-
----
-
-## 7. Yol Haritası
-
-### Faz 0 — Temel (0–3 ay)
-
-**Hedef:** İlk gerçek algoritma yazılmadan önce, onu test edecek ve tekrar oynatacak altyapıyı kurmak.
-
-**Sıra bağlayıcıdır.** Ters çevrildiğinde altyapı hiçbir zaman geri dönüp yazılmıyor:
-
-1. Depo yapısı, lisans başlıkları, SPDX politikası (bkz. Bölüm 8).
-2. CLA altyapısı ve TÜRKPATENT marka başvurusu.
-3. `core-types`: `Timestamp`, `Inputs`, `Outputs`, birimler.
-4. `Autopilot::step()` sözleşmesi — boş iskelet.
-5. Platform katmanı sınırı; HAL trait'lerinin tanımı (kod değil, **arayüz sözleşmesi**).
-6. `sim/physics` + `sim/runner` — lockstep, hızlandırılmış zaman, `no_std`.
-7. Log şeması (girdi-tam) + `tools/logdec` + `tools/replay`.
-8. Senaryo formatı ve koşucusu; ilk arıza enjeksiyon senaryoları.
-9. Kart tanım formatı + `mcu/stm32f405.toml` yetenek tablosu + `tools/boardlint`.
-10. Sürücü manifest'i ve `build.rs` enum üretici iskeleti.
-11. CI kapılarının tamamı (bkz. 6.5 tablosu).
-12. **Ancak bundan sonra** InEKF'e başlanır — önce host tarafında, `std` ile.
-
-**Kapı:** F405'te derlenen boş firmware, ölçülmüş taban flash/RAM tüketimi, çalışan boyut bütçesi kapısı, SITL'de doğrulanmış InEKF, lint'lenen ilk kart tanımı.
-
-### Faz 1 — İlk uçuş (3–9 ay)
-
-- HAL: STM32F4 portu.
-- Sürücüler: ICM-42688P, BMP280/DPS310, u-blox GNSS, SBUS/CRSF, DShot.
-- InEKF çekirdeği (indirgenmiş) — önce SITL'de, sonra kayıt oynatma (log replay) ile doğrulama.
-- INDI attitude kontrolcüsü.
-- Quadrotor araç eklentisi.
-- MAVLink 2 + QGroundControl uyumluluğu.
-- Uyum modülü v1: geofence (fiilen engelleyen), temel Remote ID.
-- İkili loglama + host tarafı çözücü.
-
-**Kapı:** F405 kartında stabilize + pozisyon tutma uçuşu; 20 saat kümülatif uçuş; flash bütçesinin altında.
-
-### Faz 2 — Çok araçlılık ve topluluk (9–18 ay)
-
-- Rover eklentisi (Ackermann + diferansiyel) — **soyutlamanın gerçek sınavı burada.**
-- USV eklentisi; InEKF'e dalga/su akıntısı ölçüm modeli.
-- Sabit kanat + VTOL geçiş.
-- H7 portu → Tier 1 profili; tam InEKF; TinyMPC entegrasyonu.
-- Kart tanımlarının topluluk katkısıyla çoğalması (hedef: 20+ kart, 3 MCU ailesi).
-- Kendi konfigüratörü (masaüstü, Tauri/Rust).
-- Görev/waypoint sistemi, failsafe matrisi.
-- Akademik yayın: "Tek kestirim çekirdeğiyle hava-kara-deniz otonomisi" — üniversite iş birliği ile.
-
-**Kapı:** Üç alanda da kanıtlanmış uçuş/sürüş/seyir; 100+ aktif kullanıcı; dış katkı ile eklenmiş en az 5 kart.
-
-### Faz 3 — Sertifikasyon ve ticarileşme (18–36 ay)
-
-- SHGM yazılım sertifikasyon testlerine başvuru ve geçiş.
-- İHATTYS entegrasyonunun tamamlanması.
-- Ferrocene'e geçiş; gereksinim izlenebilirliği (requirements traceability) altyapısı; DO-178C DAL C "hazır" seviyesi.
-- Yapısal kapsam analizi (MC/DC), statik analiz, HIL test tezgâhı.
-- Ticari lisans programının başlatılması.
-- Referans donanım kartı (opsiyonel, talep varsa).
-
-**Kapı:** İlk ödeyen ticari lisans müşterisi; SHGM sertifikasyonu.
+Without this, three years later you are left with dozens of board definitions nobody owns — which is exactly the source of the problem ArduPilot has today.
 
 ---
 
-## 8. Lisans ve Fikri Mülkiyet Mimarisi
+## 7. Roadmap
 
-Bu bölüm, hedefinizin ("lisansı bende olacak") gerçekleşmesi için en kritik kısım. Teknik hatalar düzeltilebilir; lisans hataları düzeltilemez.
+### Phase 0 — Foundation (0–3 months)
 
-### 8.1 Temiz başlangıç zorunluluğu
+**Goal:** Before the first real algorithm is written, build the infrastructure that will test and replay it.
 
-- **ArduPilot kodundan hiçbir satır alınamaz.** GPLv3 türev eser telifi onlarda kalır ve çift lisans imkânsız hale gelir.
-- **PX4 kodundan (BSD-3) alınabilir ama alınmamalı.** Alınırsa o parçaların telifi sizde olmaz ve BSD atıf yükümlülüğü kalıcı olarak taşınır.
-- Her ikisi de **yalnızca referans mimari olarak okunmalı.** Ekip için yazılı bir "temiz oda" politikası yazın: kim hangi kaynağı okudu, ne yazdı — kayıt tutun.
-- Üçüncü taraf bağımlılıklarında yalnızca **MIT / Apache-2.0 / BSD** kabul edin. Bir SPDX tarayıcısını CI'a koyun; GPL/LGPL/AGPL bağımlılık girerse build kırılsın.
+**The order is binding.** When reversed, the infrastructure is never written afterward:
 
-### 8.2 Depo ve lisans katmanları
+1. Repository structure, license headers, SPDX policy (see Section 8).
+2. CLA infrastructure and the TÜRKPATENT trademark application.
+3. `core-types`: `Timestamp`, `Inputs`, `Outputs`, units.
+4. The `Autopilot::step()` contract — empty skeleton.
+5. Platform layer boundary; definition of the HAL traits (not code, an **interface contract**).
+6. `sim/physics` + `sim/runner` — lockstep, accelerated time, `no_std`.
+7. Log schema (input-complete) + `tools/logdec` + `tools/replay`.
+8. Scenario format and runner; first fault injection scenarios.
+9. Board definition format + `mcu/stm32f405.toml` capability table + `tools/boardlint`.
+10. Driver manifest and `build.rs` enum generator skeleton.
+11. All CI gates (see the table in 6.5).
+12. **Only after this** is InEKF started — first on the host side, with `std`.
 
-| Depo | Lisans | Gerekçe |
+**Gate:** An empty firmware that builds on the F405, measured baseline flash/RAM consumption, a working size budget gate, InEKF validated in SITL, the first linted board definition.
+
+### Phase 1 — First flight (3–9 months)
+
+- HAL: STM32F4 port.
+- Drivers: ICM-42688P, BMP280/DPS310, u-blox GNSS, SBUS/CRSF, DShot.
+- InEKF core (reduced) — first in SITL, then validation with log replay.
+- INDI attitude controller.
+- Quadrotor vehicle plug-in.
+- MAVLink 2 + QGroundControl compatibility.
+- Compliance module v1: geofence (actually preventing), basic Remote ID.
+- Binary logging + host-side decoder.
+
+**Gate:** Stabilized + position hold flight on an F405 board; 20 hours of cumulative flight; under the flash budget.
+
+### Phase 2 — Multi-vehicle and community (9–18 months)
+
+- Rover plug-in (Ackermann + differential) — **the real test of the abstraction is here.**
+- USV plug-in; wave/water current measurement model for InEKF.
+- Fixed wing + VTOL transition.
+- H7 port → Tier 1 profile; full InEKF; TinyMPC integration.
+- Growth of board definitions through community contributions (target: 20+ boards, 3 MCU families).
+- Own configurator (desktop, Tauri/Rust).
+- Mission/waypoint system, failsafe matrix.
+- Academic publication: "Air-land-sea autonomy with a single estimation core" — with a university collaboration.
+
+**Gate:** Proven flight/driving/sailing in all three domains; 100+ active users; at least 5 boards added through external contributions.
+
+### Phase 3 — Certification and commercialization (18–36 months)
+
+- Application for and passing of the SHGM software certification tests.
+- Completion of the İHATTYS integration.
+- Move to Ferrocene; requirements traceability infrastructure; DO-178C DAL C "ready" level.
+- Structural coverage analysis (MC/DC), static analysis, HIL test bench.
+- Launch of the commercial license program.
+- Reference hardware board (optional, if there is demand).
+
+**Gate:** The first paying commercial license customer; SHGM certification.
+
+---
+
+## 8. License and Intellectual Property Architecture
+
+This section is the most critical part for achieving your goal ("the license will be mine"). Technical mistakes can be fixed; license mistakes cannot.
+
+### 8.1 Clean-start requirement
+
+- **Not a single line can be taken from ArduPilot code.** A GPLv3 derivative leaves the copyright with them and makes dual licensing impossible.
+- **Code from PX4 (BSD-3) can be taken but should not be.** If taken, the copyright of those parts is not yours and the BSD attribution obligation is carried permanently.
+- Both should be read **only as reference architecture.** Write a written "clean room" policy for the team: who read which source, what they wrote — keep records.
+- In third-party dependencies, accept only **MIT / Apache-2.0 / BSD**. Put an SPDX scanner in CI; if a GPL/LGPL/AGPL dependency comes in, the build should break.
+
+### 8.2 Repositories and license layers
+
+| Repository | License | Rationale |
 |---|---|---|
-| `core-firmware` | **GPLv3 + ticari** (çift lisans) | Asıl değer; ticari lisansın konusu |
-| `hal-traits`, `mavlink-types`, `board-defs` | **Apache-2.0** | Arayüz katmanı; eklenti ve GCS yazarları copyleft korkusu yaşamasın |
-| `configurator` (GCS) | **Apache-2.0** | Yaygınlaşma önceliği |
-| `sitl` / test araçları | **Apache-2.0** | Akademik kullanım kolaylığı |
-| `board-configs` | **CC0 / Apache-2.0** | Üreticilerin kart eklemesini sürtünmesiz kılmak |
+| `core-firmware` | **GPLv3 + commercial** (dual license) | The main value; the subject of the commercial license |
+| `hal-traits`, `mavlink-types`, `board-defs` | **Apache-2.0** | Interface layer; so that plug-in and GCS authors have no copyleft fear |
+| `configurator` (GCS) | **Apache-2.0** | Priority on wide adoption |
+| `sitl` / test tools | **Apache-2.0** | Ease of academic use |
+| `board-configs` | **CC0 / Apache-2.0** | Making it frictionless for manufacturers to add boards |
 
-**Neden bu ayrım:** GPLv3 çekirdeğe eklenti bağlamak türev eser sayılır. Arayüz katmanını permissive tutmak, eklenti ekosistemini mümkün kılar. Bunu netleştirmek için çekirdeğe açık bir **bağlama istisnası (linking exception)** metni ekleyin — belirsizlik ticari müşteriyi kaçırır.
+**Why this split:** Linking a plug-in to a GPLv3 core counts as a derivative work. Keeping the interface layer permissive makes a plug-in ecosystem possible. To make this clear, add an explicit **linking exception** text to the core — ambiguity drives away the commercial customer.
 
-### 8.3 CLA — Türkiye hukuku özelinde
+### 8.3 CLA — specific to Turkish law
 
-Çift lisansın taşıyıcı duvarı telif konsolidasyonudur. CLA'sız bir proje, **her katkıcıya veto hakkı vermiş** demektir.
+The load-bearing wall of dual licensing is copyright consolidation. A project without a CLA has **given every contributor a veto right.**
 
-Türkiye'de FSEK çerçevesinde dikkat edilmesi gerekenler:
+Things to watch for under FSEK (the Turkish Law on Intellectual and Artistic Works) in Turkey:
 
-- **Mali haklar yazılı sözleşmeyle devredilebilir**; devredilen hakların tek tek sayılması gerekir (işleme, çoğaltma, yayma, temsil, umuma iletim).
-- **Manevi haklar devredilemez** — ama kullanım yetkisi devredilebilir. CLA metni bunu doğru kurgulamalı.
-- Bu nedenle "copyright assignment" yerine **geniş kapsamlı, geri alınamaz, alt lisans verilebilir, dünya çapında, süresiz kullanım hakkı devri** modeli (Apache ICLA benzeri, artı yeniden lisanslama yetkisi) Türkiye için daha sağlam.
-- Mutlaka bir fikri mülkiyet avukatına yazdırın. Şablon kopyalamayın.
+- **Economic rights can be transferred by written contract**; the transferred rights must be enumerated one by one (adaptation, reproduction, distribution, performance, communication to the public).
+- **Moral rights cannot be transferred** — but the authority to use them can be. The CLA text must be constructed correctly on this.
+- For this reason, instead of "copyright assignment", a model of **a broad, irrevocable, sublicensable, worldwide, perpetual transfer of usage rights** (similar to the Apache ICLA, plus the authority to relicense) is sounder for Turkey.
+- Definitely have an intellectual property lawyer draft it. Do not copy a template.
 
-**Uygulama:** CLA-assistant tipi bir bot ile her PR'da imza zorunlu. **İlk PR'dan itibaren.** Sonradan geriye dönük toplamak pratikte imkânsız.
+**Implementation:** Signing is mandatory on every PR through a CLA-assistant-type bot. **From the very first PR.** Collecting retroactively is practically impossible.
 
-### 8.4 Marka
+### 8.4 Trademark
 
-Pratikte kodunuzdan çok **isim sizi korur.**
+In practice, **the name protects you** more than your code.
 
-- TÜRKPATENT: Sınıf 9 (yazılım) + Sınıf 42 (yazılım hizmetleri).
-- Ardından EUIPO ve USPTO (Madrid Protokolü üzerinden).
-- Bir **marka kullanım politikası** yayımlayın: fork'lar kodu kullanabilir ama isminizi kullanamaz. Bu, ArduPilot ve Betaflight'ın da uyguladığı standart yaklaşımdır.
+- TÜRKPATENT: Class 9 (software) + Class 42 (software services).
+- Then EUIPO and USPTO (via the Madrid Protocol).
+- Publish a **trademark usage policy**: forks may use the code but may not use your name. This is the standard approach that ArduPilot and Betaflight also apply.
 
-### 8.5 GPLv3'ün anti-tivoization tuzağı — ve neden bu bir özellik
+### 8.5 The anti-tivoization trap of GPLv3 — and why it is a feature
 
-GPLv3'ün 6. maddesi, "User Product" (tüketici ürünü) ile dağıtılan yazılımda **kurulum bilgisi** (Installation Information) sağlanmasını şart koşar: kullanıcı, değiştirilmiş firmware'i cihaza yükleyebilmelidir.
+Section 6 of GPLv3 requires that **installation information** (Installation Information) be provided for software distributed with a "User Product" (consumer product): the user must be able to install modified firmware on the device.
 
-- Hobi kartları için sorun yok — zaten flash edilebiliyorlar.
-- Tüketiciye satılan kapalı bir drone için ciddi yük.
-- Endüstriyel/B2B ürünlerin "User Product" sayılıp sayılmayacağı tartışmalı — belirsizliğin kendisi hukuk departmanlarını ürkütür.
+- No problem for hobby boards — they can be flashed anyway.
+- A serious burden for a closed drone sold to consumers.
+- Whether industrial/B2B products count as a "User Product" is debatable — the ambiguity itself scares legal departments.
 
-**Bu bir kusur değil, iş modelinin motorudur.** Ticari lisans tam olarak bu belirsizliği satın alır.
+**This is not a flaw, it is the engine of the business model.** The commercial license buys exactly this ambiguity.
 
-### 8.6 Katkıcı algısını yönetmek
+### 8.6 Managing contributor perception
 
-Çift lisansın bilinen maliyeti: katkıcılar "sahip ikinci lisansı kullanabiliyor, ben kullanamıyorum, ikinci sınıfım" hisseder. Karşı önlemler:
+The known cost of dual licensing: contributors feel "the owner can use the second license, I cannot, I am second class". Countermeasures:
 
-- Şeffaf yönetişim: teknik yol haritası kararları açık, ticari kararlar ayrı.
-- Katkıcı tanınırlığı: CONTRIBUTORS dosyası, sürüm notlarında isim.
-- Ticari gelirin bir kısmını topluluk fonuna aktarma taahhüdü (ArduPilot'un öneri temelli fon modeli iyi bir örnek).
-- Ne olursa olsun **asla lisans değiştirme.** GPLv3 sözü verildiyse GPLv3 kalır.
-
----
-
-## 9. İş Modeli
-
-### 9.1 Gelir akışları (öncelik sırasıyla)
-
-**1. Ticari lisans (çekirdek)**
-- Müşteri: kaynak açamayan entegratörler, savunma yüklenicileri, tüketici ürünü üreticileri.
-- Fiyatlama: ürün başına yıllık lisans veya tek seferlik + bakım. Tipik aralık: cihaz başına 5–50 $ (hacme göre) veya proje başına 25–150 k$.
-- Bu, GPLv3'ün doğrudan ürünüdür.
-
-**2. SHGM sertifikasyon uyumu (Türkiye'ye özel, zamanlı)**
-- 31 Temmuz 2027 son tarihi olan zorunlu bir ihtiyaç.
-- "Sertifikalı yazılım + entegrasyon + belgelendirme desteği" paketi.
-- Mevcut filoların (tarımsal ilaçlama şirketleri, haritalama firmaları) retrofit ihtiyacı.
-
-**3. Mühendislik hizmetleri**
-- Özel araç tipi entegrasyonu, yeni MCU portu, sensör sürücüsü.
-- Erken dönemde nakit akışının ana kaynağı olacaktır. Buna hazırlıklı olun.
-
-**4. Sertifikasyon paketi**
-- DO-178C / SHGM artefaktları: gereksinim izlenebilirlik matrisi, test kanıtları, yapısal kapsam raporları.
-- Yüksek marjlı, tekrarlanabilir ürün.
-
-**5. Referans donanım (opsiyonel, geç)**
-- Marj düşük, sermaye ihtiyacı yüksek. Yalnızca talep kanıtlandıysa.
-
-### 9.2 Yapmamanız gerekenler
-
-- **SaaS/bulut filo yönetimi ile başlamayın.** Farklı bir şirket kurmak demektir; odağı böler.
-- **Donanım üretimine erken girmeyin.** Tedarik zinciri sizi yer.
-- **Savunma pazarına erken girmeyin.** İhracat kontrolü, güvenlik soruşturması ve satın alma döngüleri küçük ekibi boğar. Faz 3'ten önce değil.
+- Transparent governance: technical roadmap decisions are open, commercial decisions are separate.
+- Contributor recognition: a CONTRIBUTORS file, names in release notes.
+- A commitment to channel part of the commercial revenue into a community fund (ArduPilot's proposal-based fund model is a good example).
+- Whatever happens, **never change the license.** If GPLv3 was promised, it stays GPLv3.
 
 ---
 
-## 10. Ekip ve Kaynak
+## 9. Business Model
 
-### Minimum çekirdek (Faz 1)
+### 9.1 Revenue streams (in order of priority)
 
-| Rol | Kritiklik | Not |
+**1. Commercial license (core)**
+- Customer: integrators who cannot release source, defense contractors, consumer product manufacturers.
+- Pricing: annual license per product or one-time + maintenance. Typical range: $5–50 per device (by volume) or $25–150 k per project.
+- This is the direct product of GPLv3.
+
+**2. SHGM certification compliance (Turkey-specific, time-bound)**
+- A mandatory need with a deadline of 31 July 2027.
+- A "certified software + integration + documentation support" package.
+- Retrofit need of existing fleets (agricultural spraying companies, mapping firms).
+
+**3. Engineering services**
+- Custom vehicle type integration, new MCU port, sensor driver.
+- It will be the main source of cash flow in the early period. Be prepared for this.
+
+**4. Certification package**
+- DO-178C / SHGM artifacts: requirements traceability matrix, test evidence, structural coverage reports.
+- A high-margin, repeatable product.
+
+**5. Reference hardware (optional, late)**
+- Low margin, high capital need. Only if demand is proven.
+
+### 9.2 What you should not do
+
+- **Do not start with SaaS/cloud fleet management.** It means founding a different company; it splits focus.
+- **Do not enter hardware manufacturing early.** The supply chain will eat you.
+- **Do not enter the defense market early.** Export control, security investigations and procurement cycles swamp a small team. Not before Phase 3.
+
+---
+
+## 10. Team and Resources
+
+### Minimum core (Phase 1)
+
+| Role | Criticality | Note |
 |---|---|---|
-| Gömülü sistem mühendisi (Rust) | Zorunlu | HAL, sürücüler, zamanlama |
-| Kontrol/kestirim mühendisi | Zorunlu | InEKF, INDI, sistem tanılama |
-| Test/altyapı mühendisi | Yüksek | SITL, CI, HIL — bu rol atlanırsa proje çöker |
-| Uçuş test pilotu | Orta | Yarı zamanlı olabilir |
+| Embedded systems engineer (Rust) | Mandatory | HAL, drivers, timing |
+| Control/estimation engineer | Mandatory | InEKF, INDI, system identification |
+| Test/infrastructure engineer | High | SITL, CI, HIL — if this role is skipped, the project collapses |
+| Flight test pilot | Medium | Can be part-time |
 
-İki kişiyle başlanabilir ama **test altyapısı rolü atlanmamalı.** Bu projede en sık yapılan hata, test altyapısını "sonra" bırakmaktır.
+You can start with two people but **the test infrastructure role must not be skipped.** The most frequent mistake in this project is leaving test infrastructure for "later".
 
-### Bütçe büyüklük mertebesi (Faz 0–2, 18 ay, Türkiye)
+### Budget order of magnitude (Phase 0–2, 18 months, Turkey)
 
-Kaba tahmin; kesin rakam değil:
+A rough estimate; not exact figures:
 
-- İnsan kaynağı: 3 kişi × 18 ay → hâkim maliyet kalemi.
-- Donanım: 15–25 k$ (çeşitli kartlar, sensörler, 3–4 test aracı, HIL tezgâhı, kaza yedekleri).
-- Bulut/CI: yıllık 2–5 k$.
-- Hukuk (CLA, marka, lisans metinleri): 10–20 k$.
-- Ferrocene ticari lisansı: Faz 3'te, ayrı kalem.
+- Human resources: 3 people × 18 months → the dominant cost item.
+- Hardware: $15–25 k (various boards, sensors, 3–4 test vehicles, HIL bench, crash spares).
+- Cloud/CI: $2–5 k per year.
+- Legal (CLA, trademark, license texts): $10–20 k.
+- Ferrocene commercial license: in Phase 3, a separate item.
 
-Finansman seçenekleri: TÜBİTAK 1507/1501, KOSGEB Ar-Ge desteği, TEKNOFEST bağlantılı programlar, teknokent muafiyetleri. Erken aşamada mühendislik hizmetleriyle kendini finanse etme (bootstrapping) en gerçekçi yol.
+Financing options: TÜBİTAK 1507/1501, KOSGEB R&D support, TEKNOFEST-linked programs, technopark exemptions. In the early stage, financing yourself with engineering services (bootstrapping) is the most realistic path.
 
 ---
 
-## 11. Riskler ve Karşı Önlemler
+## 11. Risks and Countermeasures
 
-| Risk | Olasılık | Etki | Karşı önlem |
+| Risk | Probability | Impact | Countermeasure |
 |---|---|---|---|
-| Kapsam patlaması (üç alan aynı anda) | Yüksek | Kritik | Faz kapıları katı; Faz 1 bitmeden Faz 2'ye geçilmez |
-| F405 bütçesinin aşılması | Yüksek | Yüksek | CI boyut kapısı ilk günden; ihlal = PR reddi |
-| Rust geliştirici bulamama | Orta | Yüksek | Üniversite iş birliği; mükemmel doküman; küçük "good first issue" havuzu |
-| ArduPilot/PX4'ten farksız algılanma | Orta | Yüksek | InEKF + F405'te MPC + unified target — üçü birden gösterilebilir demo |
-| Telif kirlenmesi (kod sızması) | Düşük | Kritik | Temiz oda politikası + SPDX CI taraması + katkıcı beyanı |
-| CLA'nın geç kurulması | Orta | Kritik | Faz 0'da, ilk PR'dan önce |
-| SHGM sertifikasyon kriterlerinin beklenenden ağır olması | Orta | Yüksek | Erken SHGM teması; taslak sürecine görüş bildirme; uyum modülünü izole tutma |
-| NexusFlight benzeri rakibin öne geçmesi | Orta | Orta | Onlar hobi/FPV odaklı; siz otonomi + çok alan + sertifikasyonda farklılaşın |
-| Topluluk çift lisansa tepki | Orta | Orta | Şeffaf yönetişim, permissive arayüz katmanı, gelir paylaşım taahhüdü |
-| Kaza / can-mal kaybı | Düşük | Kritik | Sigorta, kontrollü test sahası, konservatif failsafe varsayılanları |
-| Embassy kırıcı sürüm değişikliği (1.0 öncesi) | Yüksek | Orta | Git revizyonuna pin + `Cargo.lock` commit; yükseltme planlı iş kalemi, asla otomatik |
-| Async executor'ın WCET analizini engellemesi | Orta | Yüksek | Kontrol döngüsü executor dışında (6.1); Faz 1 sonunda ölçüm yetersizse RTIC'e geçiş |
-| TinyMPC'nin C kökeninin sertifikasyonda ek kanıt yükü doğurması | Orta | Orta | Faz 3 öncesi ADMM çekirdeğinin Rust'a portu planlı iş kalemi |
-| Çekirdeğe zaman/donanım/global durum bağımlılığı sızması | Yüksek | Kritik | 6.4'teki üç kural CI'da zorlanır; öneri değil, build kapısı |
-| SITL ile uçuş davranışının ayrışması | Orta | Kritik | Tek `step()` sözleşmesi; girdi-tam log + golden replay |
-| Kart tanımlarının kod değişikliğine kaçması | Yüksek | Orta | `boardlint` her PR'da; kod gerektiren kart ayrı iş kalemine ayrılır |
-| Bakımsız kart/sürücü birikmesi | Yüksek | Orta | Destek seviyeleri + `maintainer` alanı + 12 ay deprecation kuralı |
-| Tier 0 binary'sine sürücü şişmesi | Orta | Yüksek | `tier` alanı ile varsayılan paket; özel yapı yolu Faz 2'de bulut derleme |
+| Scope explosion (three domains at once) | High | Critical | Strict phase gates; Phase 2 is not started before Phase 1 ends |
+| Exceeding the F405 budget | High | High | CI size gate from day one; violation = PR rejection |
+| Not finding Rust developers | Medium | High | University collaboration; excellent documentation; a small pool of "good first issues" |
+| Being perceived as no different from ArduPilot/PX4 | Medium | High | InEKF + MPC on the F405 + unified target — a demo that can show all three at once |
+| Copyright contamination (code leakage) | Low | Critical | Clean room policy + SPDX CI scan + contributor declaration |
+| CLA being set up late | Medium | Critical | In Phase 0, before the first PR |
+| SHGM certification criteria being heavier than expected | Medium | High | Early contact with SHGM; commenting on the draft process; keeping the compliance module isolated |
+| A NexusFlight-like rival getting ahead | Medium | Medium | They are hobby/FPV focused; differentiate on autonomy + multiple domains + certification |
+| Community reaction to dual licensing | Medium | Medium | Transparent governance, permissive interface layer, revenue sharing commitment |
+| Accident / loss of life or property | Low | Critical | Insurance, controlled test site, conservative failsafe defaults |
+| Embassy breaking release change (pre-1.0) | High | Medium | Pin to a git revision + commit `Cargo.lock`; upgrade is a planned work item, never automatic |
+| Async executor preventing WCET analysis | Medium | High | Control loop outside the executor (6.1); switch to RTIC if measurement is insufficient at the end of Phase 1 |
+| TinyMPC's C origin creating an extra evidence burden in certification | Medium | Medium | Porting the ADMM core to Rust before Phase 3 is a planned work item |
+| Time/hardware/global-state dependency leaking into the core | High | Critical | The three rules in 6.4 are enforced in CI; not a recommendation, a build gate |
+| SITL and flight behavior diverging | Medium | Critical | Single `step()` contract; input-complete log + golden replay |
+| Board definitions leaking into code changes | High | Medium | `boardlint` on every PR; a board requiring code is split into a separate work item |
+| Accumulation of unmaintained boards/drivers | High | Medium | Support levels + `maintainer` field + 12-month deprecation rule |
+| Driver bloat in the Tier 0 binary | Medium | High | Default bundle through the `tier` field; custom build path via cloud build in Phase 2 |
 
 ---
 
-## 12. İlk 90 Gün — Somut Eylem Listesi
+## 12. The First 90 Days — A Concrete Action List
 
-**Hafta 1–2**
-- [ ] Fikri mülkiyet avukatıyla görüşme: CLA modeli (FSEK uyumlu), çift lisans yapısı, ticari lisans şablonu.
-- [ ] Marka adı belirleme ve TÜRKPATENT ön araştırması.
-- [ ] Temiz oda politikasının yazılması ve ekipçe imzalanması.
+**Week 1–2**
+- [ ] Meeting with an intellectual property lawyer: CLA model (FSEK-compliant), dual license structure, commercial license template.
+- [ ] Choosing the trademark name and a preliminary TÜRKPATENT search.
+- [ ] Writing the clean room policy and having the team sign it.
 
-**Hafta 3–4**
-- [ ] Depo yapısının kurulması, lisans başlıkları, SPDX politikası.
-- [ ] CLA botunun devreye alınması.
-- [ ] `hal-traits` arayüz sözleşmesinin yazılması (kod değil, imzalar ve doküman).
-- [ ] **Platform katmanı sınırının tanımlanması:** çekirdeğin kullanacağı `Timestamp`, `Scheduler`, `Bus` tipleri — Embassy tiplerinden bağımsız.
-- [ ] **Ferrocene ↔ Embassy uyum doğrulaması:** Embassy'nin ihtiyaç duyduğu dil özellikleri nitelendirilmiş Ferrocene sürümünde var mı? (Faz 3'te değil, şimdi.)
+**Week 3–4**
+- [ ] Setting up the repository structure, license headers, SPDX policy.
+- [ ] Putting the CLA bot into operation.
+- [ ] Writing the `hal-traits` interface contract (not code, signatures and documentation).
+- [ ] **Defining the platform layer boundary:** the `Timestamp`, `Scheduler`, `Bus` types the core will use — independent of Embassy types.
+- [ ] **Ferrocene ↔ Embassy compatibility check:** are the language features Embassy needs available in the qualified Ferrocene release? (Not in Phase 3, now.)
 
-**Hafta 5–8**
-- [ ] `core-types` ve `Autopilot::step()` sözleşmesinin yazılması (boş iskelet).
-- [ ] `sim/physics` + `sim/runner`: rijit cisim + IMU/GNSS/baro modelleri, lockstep, hızlandırılmış zaman.
-- [ ] **Girdi-tam log şeması** + `tools/logdec` + `tools/replay`.
-- [ ] Senaryo formatı ve koşucusu; ilk arıza enjeksiyon senaryoları.
-- [ ] Statik mesaj bus'ın yazılması ve host'ta test edilmesi.
+**Week 5–8**
+- [ ] Writing `core-types` and the `Autopilot::step()` contract (empty skeleton).
+- [ ] `sim/physics` + `sim/runner`: rigid body + IMU/GNSS/baro models, lockstep, accelerated time.
+- [ ] **Input-complete log schema** + `tools/logdec` + `tools/replay`.
+- [ ] Scenario format and runner; first fault injection scenarios.
+- [ ] Writing the static message bus and testing it on the host.
 
-**Hafta 9–10 (ek)**
-- [ ] Kart tanım formatı, `mcu/stm32f405.toml` yetenek tablosu, `tools/boardlint`.
-- [ ] Sürücü manifest'i ve `build.rs` enum üretici iskeleti.
-- [ ] InEKF'in **önce host tarafında** (std ile) yazılıp SITL'de doğrulanması — çekirdeğin RTOS-bağımsızlığı burada sınanır.
+**Week 9–10 (extra)**
+- [ ] Board definition format, `mcu/stm32f405.toml` capability table, `tools/boardlint`.
+- [ ] Driver manifest and `build.rs` enum generator skeleton.
+- [ ] Writing InEKF **first on the host side** (with std) and validating it in SITL — the core's RTOS-independence is tested here.
 
-**Hafta 9–12**
-- [ ] STM32F405 HAL portunun başlangıcı (clock, GPIO, UART, SPI, timer).
-- [ ] CI: matris derleme + F405 boyut bütçesi kapısı + no-alloc doğrulaması.
-- [ ] Boş firmware'in F405'te çalıştırılması ve taban tüketiminin ölçülmesi.
-- [ ] SHGM ile ilk temas: yazılım sertifikasyon testlerinin kapsamı hakkında bilgi talebi.
+**Week 9–12**
+- [ ] Start of the STM32F405 HAL port (clock, GPIO, UART, SPI, timer).
+- [ ] CI: matrix build + F405 size budget gate + no-alloc verification.
+- [ ] Running the empty firmware on the F405 and measuring baseline consumption.
+- [ ] First contact with SHGM: a request for information on the scope of the software certification tests.
 
-**90. gün kapısı:** F405'te çalışan bir iskelet, ölçülmüş bütçe, doğrulanmış InEKF (simülasyonda), imzalanmış CLA altyapısı, başvurulmuş marka.
+**Day 90 gate:** A skeleton running on the F405, a measured budget, a validated InEKF (in simulation), a signed CLA infrastructure, a filed trademark.
 
 ---
 
-## 13. Kaynaklar
+## 13. Sources
 
-**Pazar**
+**Market**
 - Research and Markets — Drone Flight Controller System Market Report 2026
 - Drone Intelligence — Drone Autopilot Market 2026 Forecast
 - Straits Research / Business Research Insights — USV Market 2026–2035
 
-**Regülasyon**
-- SHGM — İnsansız Hava Aracı Sistemleri Talimatı (SHT-İHA), Temmuz 2026
+**Regulation**
+- SHGM — Unmanned Aircraft Systems Instruction (SHT-İHA), July 2026
   `https://web.shgm.gov.tr/tr/genel-duyurular/7645-insansiz-hava-araci-sistemleri-talimati-sht-iha-yayimlanmistir`
 - FAA Docket FAA-2025-1908 — Part 108 NPRM
-- AB Regulation 2021/821 — Dual-use, General Software Note
+- EU Regulation 2021/821 — Dual-use, General Software Note
 
-**Bilimsel**
-- Barrau & Bonnabel — Invariant Extended Kalman Filter (temel teori)
+**Scientific**
+- Barrau & Bonnabel — Invariant Extended Kalman Filter (basic theory)
 - "Semi-Aerodynamic Model Aided Invariant Kalman Filtering for UAV Full-State Estimation", arXiv:2310.01844
 - "Invariant Extended Kalman Filter for Autonomous Surface Vessels with Partial Orientation Measurements", arXiv:2506.10850
 - Smeur, Chu, de Croon — Adaptive INDI for Attitude Control of MAVs, JGCD
 - "Cascaded INDI Control for MAV Disturbance Rejection", arXiv:1701.07254
-- Chinese Journal of Aeronautics, Kasım 2025 — INDI Survey Part I & II
+- Chinese Journal of Aeronautics, November 2025 — INDI Survey Part I & II
 - Nguyen, Schoedel, Manchester et al. — TinyMPC, arXiv:2310.16985 (ICRA 2024 Best Paper)
 - Mahajan et al. — Conic-TinyMPC, ICRA 2026
 - Kaufmann et al. — Champion-level drone racing using deep RL, Nature 2023
 - SkyDreamer, arXiv:2510.14783
 
-**Araçlar**
-- Ferrocene — `https://ferrocene.dev/` (TÜV SÜD nitelendirilmiş Rust, DO-178C DAL C desteği)
+**Tools**
+- Ferrocene — `https://ferrocene.dev/` (TÜV SÜD qualified Rust, DO-178C DAL C support)
 - TinyMPC — `https://tinympc.org/` (MIT)
 - Betaflight Unified Targets — `https://github.com/betaflight/unified-targets`
