@@ -813,7 +813,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         max: 12.0,
         disarmed_only: true,
         unit: "",
-        doc: "Battery cells in series (PX4 BAT1_N_CELLS, INAV bat_cells). 0 counts them from the voltage 0.5 s after the pack appears, as INAV does (one more than the voltage over 4.25 V; 7, 9, 11 taken for 8, 10, 12): a pack plugged in under about 3.2 V a cell is counted one short, set the count then",
+        doc: "Battery cells in series (PX4 BAT1_N_CELLS, INAV bat_cells). 0 counts them from the voltage once it has stood still for 0.5 s, as INAV does (one more than the voltage over BAT_DET_V; raised later if the voltage is more than the counted cells can hold, never lowered; 7, 9, 11 taken for 8, 10, 12): a pack plugged in under about 3.2 V a cell is counted one short, set the count then",
     },
     f(
         "BAT_WARN_V",

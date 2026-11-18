@@ -2328,6 +2328,16 @@ Configuration"); the code was not read.
 - **Gates:** all 12 pass (`kapilar.sh`, JSBSim included); firmware builds for both boards (sizes in the size history). Nothing ran on a board.
 
 
+## Room left in the parameter stores (measured 2026-11-18)
+
+- **Log header:** 1905 B of the 2048 B frame (`oxi_log::MAX_FIRMWARE_FRAME`)
+  with the core's 87 parameters: 143 B left, about six more parameters.
+- **Parameter store:** 2048 B, 21 B a parameter, so 97; the board holds 93
+  (87 + six `SERn_ALLOW`): room for four more.
+- Anything that needs many settings (an OSD layout) must not go into the
+  core's table as it is: grow or split these first, or keep such settings
+  outside the core's table.
+
 ## Bench notes (2026-11-18): first run of the merged main on the GEPRC F405
 
 USB power only, no battery, no RC, no propellers; firmware built from main
