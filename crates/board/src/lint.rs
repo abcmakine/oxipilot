@@ -253,6 +253,9 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
     let requests = build_requests(board, mcu, &mut r);
     if !r.has_errors() {
         solve_and_report(&requests, &mut r);
+        if !r.has_errors() {
+            solve_capture(board, mcu, &requests, &mut r);
+        }
     }
     warn_unverified(&usages, &requests, board, mcu, &mut r);
     r
@@ -699,6 +702,104 @@ fn solve_and_report(reqs: &[Request], r: &mut Report) {
     ));
 }
 
+/// The request name of the bidirectional DShot capture of GPIO port
+/// `port` (`'A'`...), as it appears in [`Report::assignment`].
+#[must_use]
+pub fn capture_request(port: char) -> String {
+    format!("capture.port{port}")
+}
+
+/// Bidirectional DShot capture (ADR-0025): for each GPIO port that holds a
+/// DShot motor pin, a timer DMA request (`timN_up` or `timN_chK`) on a
+/// controller the MCU table lists in `gpio_dma`, so the stream can copy
+/// that port's input register while the ESCs reply.
+///
+/// Solved after, and without changing, the main assignment: every request
+/// of it keeps its choice, except the motor outputs' own timer channel and
+/// DMA picks, which belong to a timer-driven DShot that never runs together
+/// with the CPU-timed output the capture serves. A capture that cannot be
+/// placed is a warning, not an error: the board then has unidirectional
+/// DShot only and says so at boot.
+fn solve_capture(board: &BoardDef, mcu: &McuDef, reqs: &[Request], r: &mut Report) {
+    let Some(motor) = board.out.get("motor").filter(|o| o.protocol.needs_dma()) else {
+        return;
+    };
+    let mut ports: Vec<char> = motor
+        .pins
+        .iter()
+        .filter_map(|p| Pin::parse(p).map(|p| p.to_string()))
+        .filter_map(|p| p.chars().nth(1))
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    let unavailable = |r: &mut Report, why: &str| {
+        r.push(
+            Severity::Warning,
+            Level::Resource,
+            format!("out.motor: no bidirectional DShot capture ({why}); MOT_BIDIR stays off"),
+        );
+    };
+    if mcu.mcu.gpio_dma.is_empty() {
+        unavailable(r, "the MCU table names no DMA that reaches GPIO (gpio_dma)");
+        return;
+    }
+    // The main assignment, pinned (motor outputs left out).
+    let mut all: Vec<Request> = Vec::new();
+    for q in reqs.iter().filter(|q| !q.name.starts_with("out.motor[")) {
+        let Some((_, label)) = r.assignment.iter().find(|(n, _)| *n == q.name) else {
+            continue;
+        };
+        if let Some(c) = q.options.iter().find(|c| c.label == *label) {
+            all.push(Request {
+                name: q.name.clone(),
+                options: std::vec![Choice {
+                    label: c.label.clone(),
+                    res: c.res.clone(),
+                }],
+            });
+        }
+    }
+    let pinned = all.len();
+    for &port in &ports {
+        let mut options = Vec::new();
+        for (name, d) in &mcu.dma {
+            let tim = timer_of(name).or_else(|| {
+                name.strip_suffix("_up")
+                    .filter(|t| t.len() > 3 && t.starts_with("tim"))
+                    .filter(|t| t[3..].bytes().all(|b| b.is_ascii_digit()))
+            });
+            let Some(tim) = tim else { continue };
+            for s in d
+                .options
+                .iter()
+                .filter(|s| mcu.mcu.gpio_dma.contains(&s.dma))
+            {
+                options.push(Choice {
+                    label: format!("{name} + {s}"),
+                    res: std::vec![
+                        Res::Exclusive(stream_key(s)),
+                        Res::Exclusive(name.clone()),
+                        Res::Shared(tim.to_string(), "bdshot capture".to_string()),
+                    ],
+                });
+            }
+        }
+        all.push(Request {
+            name: capture_request(port),
+            options,
+        });
+    }
+    match solve(&all) {
+        Some(pick) => {
+            for (q, &i) in all.iter().zip(&pick).skip(pinned) {
+                r.assignment
+                    .push((q.name.clone(), q.options[i].label.clone()));
+            }
+        }
+        None => unavailable(r, "no free timer DMA request on a GPIO-capable DMA"),
+    }
+}
+
 fn warn_unverified(
     usages: &[Usage],
     reqs: &[Request],
@@ -729,6 +830,13 @@ fn warn_unverified(
             }
         }
     }
+    // The bidirectional DShot capture's timer requests (ADR-0025).
+    dma.extend(
+        r.assignment
+            .iter()
+            .filter(|(q, _)| q.starts_with("capture."))
+            .filter_map(|(_, l)| l.split_whitespace().next().map(str::to_string)),
+    );
     dma.retain(|d| mcu.dma.get(d).is_some_and(|x| !x.verified));
     dma.sort();
     dma.dedup();

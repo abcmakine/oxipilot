@@ -22,6 +22,11 @@
 //! not change; a decoder from before them rejects an image that has them
 //! (trailing data), which is the safe answer. An unknown tag is rejected
 //! the same way.
+//!
+//! [`TAG_BDSHOT_CAPTURE`] (ADR-0025) is such a record too: a DShot board
+//! whose ESC-reply capture boardlint can place gets it, so its image grew
+//! by the record (8 + 6 per motor port bytes) and a firmware from before
+//! it rejects that image; firmware and image are flashed together.
 
 /// Magic bytes.
 pub const MAGIC: [u8; 4] = *b"OXB1";
@@ -40,6 +45,13 @@ pub const TAG_OUTPUT_HZ: u8 = 3;
 /// flow-control pin (`u8`), flags (`u8`, bit 0 pull-up), fixed baud rate
 /// (`u32`, 0 = the function's own).
 pub const TAG_UART_EXTRA: u8 = 4;
+/// Record: bidirectional DShot capture (ADR-0025), six bytes per GPIO port
+/// of the motor pins: port index (`0` = A), timer instance, request (`0`
+/// update, `1..=4` compare channel), DMA controller, stream, channel. Only
+/// for a DShot board whose capture boardlint could place.
+pub const TAG_BDSHOT_CAPTURE: u8 = 5;
+/// Most GPIO ports a bidirectional DShot capture covers.
+pub const MAX_CAPTURE_PORTS: usize = 4;
 /// Capacity limits (Tier 0).
 pub const MAX_BUSES: usize = 6;
 /// See [`MAX_BUSES`].
@@ -107,6 +119,21 @@ impl Dma {
         stream: NONE,
         channel: NONE,
     };
+}
+
+/// The capture of one GPIO port's motor pins (bidirectional DShot,
+/// [`TAG_BDSHOT_CAPTURE`]): a timer DMA request paces a stream that copies
+/// the port's input register.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Capture {
+    /// GPIO port index (`0` = A).
+    pub port: u8,
+    /// Timer instance whose request paces the samples.
+    pub timer: u8,
+    /// `0`: the timer's update request; `1..=4`: its compare channel.
+    pub request: u8,
+    /// The DMA slot of that request.
+    pub dma: Dma,
 }
 
 /// Bus kind.
@@ -238,6 +265,9 @@ pub struct BoardImage {
     pub app_offset: u32,
     /// Control loop rate the board asks for, Hz (0: the firmware's own).
     pub loop_hz: u16,
+    /// Bidirectional DShot capture per GPIO port of the motor pins (none:
+    /// the board cannot read ESC replies).
+    pub capture: [Option<Capture>; MAX_CAPTURE_PORTS],
 }
 
 /// An analog input: pin and ADC channel (`NONE` both: not on the board).
@@ -558,6 +588,7 @@ impl BoardImage {
             current_adc: AdcPin::NONE,
             app_offset: 0,
             loop_hz: 0,
+            capture: [None; MAX_CAPTURE_PORTS],
         };
         for slot in out.buses.iter_mut().take(r.count(MAX_BUSES)?) {
             let kind = match r.u8()? {
@@ -640,6 +671,16 @@ impl BoardImage {
                     o.pwm_hz = r.u32()?;
                 }
             }
+            TAG_BDSHOT_CAPTURE if len % 6 == 0 && len / 6 <= MAX_CAPTURE_PORTS && len > 0 => {
+                for slot in self.capture.iter_mut().take(len / 6) {
+                    *slot = Some(Capture {
+                        port: r.u8()?,
+                        timer: r.u8()?,
+                        request: r.u8()?,
+                        dma: r.dma()?,
+                    });
+                }
+            }
             TAG_UART_EXTRA if len == 7 => {
                 let i = usize::from(r.u8()?);
                 let (flow, flags, baud) = (r.u8()?, r.u8()?, r.u32()?);
@@ -683,8 +724,8 @@ mod build {
     use std::vec::Vec;
 
     use super::{
-        MAGIC, NONE, TAG_APP_OFFSET, TAG_LOOP_HZ, TAG_OUTPUT_HZ, TAG_UART_EXTRA, VERSION, crc32,
-        pin_code, protocol_code, rotation_code,
+        MAGIC, NONE, TAG_APP_OFFSET, TAG_BDSHOT_CAPTURE, TAG_LOOP_HZ, TAG_OUTPUT_HZ,
+        TAG_UART_EXTRA, VERSION, crc32, pin_code, protocol_code, rotation_code,
     };
     use crate::Pin;
     use crate::board::BoardDef;
@@ -891,6 +932,36 @@ mod build {
             data.extend_from_slice(&u.baud.unwrap_or(0).to_le_bytes());
             record(TAG_UART_EXTRA, &data)?;
         }
+        // Bidirectional DShot capture, one entry per motor port, only when
+        // boardlint placed it (ADR-0025).
+        let mut cap = Vec::new();
+        for (q, label) in &report.assignment {
+            let Some(port) = q
+                .strip_prefix("capture.port")
+                .and_then(|p| p.bytes().next())
+            else {
+                continue;
+            };
+            let req = label.split_whitespace().next().unwrap_or("");
+            let (tim, kind) = req
+                .strip_prefix("tim")
+                .and_then(|t| t.split_once('_'))
+                .ok_or(format!("{q}: bad request `{req}`"))?;
+            let timer: u8 = tim.parse().map_err(|_| format!("{q}: bad timer `{req}`"))?;
+            let request: u8 = match kind {
+                "up" => 0,
+                k => k
+                    .strip_prefix("ch")
+                    .and_then(|c| c.parse().ok())
+                    .ok_or(format!("{q}: bad request `{req}`"))?,
+            };
+            let d = dma_of(label).ok_or(format!("{q}: no DMA slot in `{label}`"))?;
+            cap.extend_from_slice(&[port - b'A', timer, request]);
+            cap.extend_from_slice(&d);
+        }
+        if !cap.is_empty() {
+            record(TAG_BDSHOT_CAPTURE, &cap)?;
+        }
 
         let len = u16::try_from(p.len()).map_err(|_| "image too large".to_string())?;
         let mut img = Vec::with_capacity(p.len() + 12);
@@ -965,6 +1036,37 @@ mod tests {
         assert_ne!(m[0].dma, Dma::NONE);
         let crsf = b.uarts.iter().flatten().find(|u| u.instance == 2).unwrap();
         assert_eq!(crsf.function.as_str(), "crsf");
+    }
+
+    #[test]
+    fn a_dshot_board_carries_one_capture_per_motor_port_on_dma2() {
+        // GEPRC: motors on PA8, PA9, PA10 and PC8, so ports A and C.
+        let img = image_of(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../boards/geprc-f405-hd.toml"
+        ));
+        let b = BoardImage::decode(&img).unwrap();
+        let c: std::vec::Vec<Capture> = b.capture.iter().flatten().copied().collect();
+        assert_eq!(
+            c.iter().map(|c| c.port).collect::<std::vec::Vec<_>>(),
+            [0, 2]
+        );
+        for x in &c {
+            // Only DMA2 reaches the GPIO ports on the F405; a timer that
+            // has a request there (TIM1 or TIM8).
+            assert_eq!(x.dma.controller, 2, "{x:?}");
+            assert!(matches!(x.timer, 1 | 8), "{x:?}");
+            assert!(x.request <= 4);
+        }
+        // Two different streams.
+        assert_ne!(c[0].dma.stream, c[1].dma.stream);
+        // A brushed board has none.
+        let img = image_of(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../boards/crazyflie-2-1.toml"
+        ));
+        let b = BoardImage::decode(&img).unwrap();
+        assert!(b.capture.iter().all(Option::is_none));
     }
 
     #[test]
