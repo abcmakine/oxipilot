@@ -5,7 +5,9 @@
 //! (`oxi_log::download`) behind a lossy MAVLink link, `logget` and back
 //! into `logdec`.
 
+mod analyses;
 mod download;
+mod flights;
 
 use super::*;
 use core_types::{Inputs, LinkQuality, SensorId, Vec3};

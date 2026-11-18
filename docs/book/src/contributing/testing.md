@@ -40,8 +40,9 @@ Every crate tests itself on the host. Where they are:
 - **Tools:** `tools/replay/src/tests.rs`, `tools/logdec/src/tests.rs`
   (SITL and synthetic normal-mode logs, padding, damage, the gyro
   spectrum), `tools/logdec/src/tests/download.rs` (the log download end
-  to end, below), `tools/logget/src/tests.rs` (retries against a vehicle
-  that loses messages).
+  to end, below), `tools/logdec/src/tests/analyses.rs` (the flight
+  analyses, below), `tools/logget/src/tests.rs` (retries against a
+  vehicle that loses messages).
 
 Tests describe behaviour ("division by zero does not panic"), not field
 assignment ([Code style](style.md)). Optimised code is tested for
@@ -159,6 +160,51 @@ decoded by `logdec` back to the samples written. The firmware's part
 (the USB link task and the writer task around the same `Server`) is
 only build-checked; on the board it is a bench check
 ([Input-complete log](../subsystems/log-and-replay.md#download-over-mavlink)).
+
+### The flight analyses
+
+`logdec --steps / --vibration / --oscillation / --motors` (or
+`--analyse`) judge a flight from its log
+([Reading a flight log](../subsystems/log-and-replay.md#reading-a-flight-log)).
+They are tested in `tools/logdec/src/tests/analyses.rs` against known
+answers:
+
+- **Synthetic signals** for the math: a sine comes out at its frequency
+  and amplitude (within 3 %) and its RMS in its band; white noise spreads
+  over the bands in proportion to their width; 200 Hz sampled at 250 Hz
+  shows at 50 Hz; a first-order rate step gives `τ·ln(1/0.37)` to 63 %,
+  `τ·ln 9` from 10 to 90 % and `τ·ln 20` to settle (within 1..2 ms); an
+  angle step is read from 25 Hz attitude and 250 Hz gyro with a gyro bias
+  the attitude does not have; a 4 s sine is an oscillation, a 0.6 s
+  burst and a train of stick pulses are not; the filter rule moves the
+  cutoff an octave below a strong line, keeps it for a quiet gyro and for
+  a line that is a limit cycle.
+- **Simulated flights** (`tools/logdec/src/tests/flights.rs`, the plants
+  of `sim/runner/src/tests_airframe.rs`), each as its SITL replay log and
+  as the normal-mode copy a board would have written
+  (`logdec::thin::thin_to_normal`, a mirror of the firmware's
+  `LOG_MODE` 1 rules): 12 stick steps on the 5-inch give the true time
+  to 63 % within 3 ms from the replay log and a range that holds it from
+  the normal one; the props-off bench of 2026-11-17 is found cycling in
+  yaw at the true frequency (within 0.5 Hz) and amplitude (15 %), all of
+  its motor differences yaw; the same bench with the matched model and a
+  calm hover are not flagged and keep the filter.
+
+The example writes those flights for a look at the reports:
+
+```sh
+cargo run --release -p logdec --example sitl_flight -- steps target/steps.oxl --normal target/steps-n.oxl
+cargo run --release -p logdec --example sitl_flight -- bench-cycle target/bench.oxl   # also hover, bench-calm
+cargo run --release -p logdec -- target/steps-n.oxl --analyse
+```
+
+### After a flight
+
+The procedure for a real flight log is on the log page
+([After a flight](../subsystems/log-and-replay.md#after-a-flight)): fetch
+with `logget`, `--summary` for gaps and drops, then `--analyse --out DIR`,
+oscillation first. None of it has been run on a real flight log yet: the
+analyses are proven on simulated flights and synthetic signals only.
 
 ## JSBSim
 

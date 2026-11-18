@@ -5,26 +5,51 @@
 //! logdec FILE [--out DIR]                 CSV per record kind (default DIR: FILE_csv)
 //! logdec FILE --summary                   header, LOG_MODE, duration, counts, gaps
 //! logdec FILE --gyro-spectrum [--from S] [--to S] [--min-hz F]
+//! logdec FILE --steps                     step response per axis
+//! logdec FILE --vibration [--min-hz F]    gyro and accel spectra, bands, GYRO_LPF_HZ advice
+//! logdec FILE --oscillation               sustained narrow-band body-rate oscillation
+//! logdec FILE --motors                    per-motor mean, spread, limits, axis shares
+//! logdec FILE --analyse                   the four above
 //! ```
 //!
-//! `--summary` and `--gyro-spectrum` only print, unless `--out` is given
-//! as well. Exit code: 0 done, 2 bad arguments, unreadable file or no
-//! frame in it.
+//! The analyses use the armed part of the log unless `--from`/`--to`
+//! (seconds since the first step) are given. They only print, unless
+//! `--out` is given as well: then the record CSVs and the analyses' CSVs
+//! (`steps.csv`, `step_traces.csv`, `spectrum.csv`, `oscillation.csv`,
+//! `motors.csv`) go into DIR. Exit code: 0 done, 2 bad arguments,
+//! unreadable file or no frame in it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str =
-    "usage: logdec FILE [--out DIR] [--summary] [--gyro-spectrum [--from S] [--to S] [--min-hz F]]";
+use logdec::analysis;
 
+const USAGE: &str = "usage: logdec FILE [--out DIR] [--summary] [--gyro-spectrum] [--steps] [--vibration] [--oscillation] [--motors] [--analyse] [--from S] [--to S] [--min-hz F]";
+
+#[allow(clippy::struct_excessive_bools, reason = "one flag per report")]
 struct Args {
     path: PathBuf,
     out: Option<PathBuf>,
     summary: bool,
     spectrum: bool,
+    steps: bool,
+    vibration: bool,
+    oscillation: bool,
+    motors: bool,
     from: Option<f64>,
     to: Option<f64>,
     min_hz: f64,
+}
+
+impl Args {
+    const fn prints(&self) -> bool {
+        self.summary
+            || self.spectrum
+            || self.steps
+            || self.vibration
+            || self.oscillation
+            || self.motors
+    }
 }
 
 fn number(v: Option<String>, flag: &str) -> Result<f64, String> {
@@ -40,6 +65,10 @@ fn args() -> Result<Args, String> {
         out: None,
         summary: false,
         spectrum: false,
+        steps: false,
+        vibration: false,
+        oscillation: false,
+        motors: false,
         from: None,
         to: None,
         min_hz: 3.0,
@@ -50,6 +79,16 @@ fn args() -> Result<Args, String> {
             "--out" => a.out = Some(it.next().ok_or("--out: expected a directory")?.into()),
             "--summary" => a.summary = true,
             "--gyro-spectrum" => a.spectrum = true,
+            "--steps" => a.steps = true,
+            "--vibration" => a.vibration = true,
+            "--oscillation" => a.oscillation = true,
+            "--motors" => a.motors = true,
+            "--analyse" | "--analyze" => {
+                a.steps = true;
+                a.vibration = true;
+                a.oscillation = true;
+                a.motors = true;
+            }
             "--from" => a.from = Some(number(it.next(), "--from")?),
             "--to" => a.to = Some(number(it.next(), "--to")?),
             "--min-hz" => a.min_hz = number(it.next(), "--min-hz")?,
@@ -60,6 +99,54 @@ fn args() -> Result<Args, String> {
     }
     a.path = path.ok_or("no log file given")?;
     Ok(a)
+}
+
+fn save(dir: Option<&Path>, name: &str, text: &str) -> Result<(), String> {
+    let Some(dir) = dir else { return Ok(()) };
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let p = dir.join(name);
+    std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
+    println!("{}", p.display());
+    Ok(())
+}
+
+fn analyses(a: &Args, d: &logdec::Decoded) -> Result<(), String> {
+    let w = analysis::window(d, a.from, a.to);
+    let dir = a.out.as_deref();
+    if a.steps {
+        let r = analysis::steps::analyse(d, &w, analysis::steps::Settings::default());
+        print!("{}", analysis::steps::report(&r));
+        save(dir, "steps.csv", &analysis::steps::csv(&r))?;
+        save(dir, "step_traces.csv", &analysis::steps::traces_csv(&r))?;
+    }
+    if a.vibration {
+        match analysis::vibration::analyse(d, &w, a.min_hz) {
+            Some(v) => {
+                print!("{}", analysis::vibration::report(&v));
+                save(dir, "spectrum.csv", &analysis::vibration::csv(&v))?;
+            }
+            None => println!("vibration     : too few IMU samples in {}", w.describe()),
+        }
+    }
+    if a.oscillation {
+        match analysis::oscillation::detect(d, &w, analysis::oscillation::Settings::default()) {
+            Some(o) => {
+                print!("{}", analysis::oscillation::report(&o));
+                save(dir, "oscillation.csv", &analysis::oscillation::csv(&o))?;
+            }
+            None => println!("oscillation   : too few gyro samples in {}", w.describe()),
+        }
+    }
+    if a.motors {
+        match analysis::motors::analyse(d, &w) {
+            Some(m) => {
+                print!("{}", analysis::motors::report(&m));
+                save(dir, "motors.csv", &analysis::motors::csv(&m))?;
+            }
+            None => println!("motors        : no armed output sample in {}", w.describe()),
+        }
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {
@@ -95,8 +182,12 @@ fn main() -> ExitCode {
             None => println!("gyro spectrum : fewer than 16 IMU samples in the window"),
         }
     }
-    if a.out.is_some() || !(a.summary || a.spectrum) {
-        let dir = a.out.unwrap_or_else(|| {
+    if let Err(e) = analyses(&a, &d) {
+        eprintln!("{e}");
+        return ExitCode::from(2);
+    }
+    if a.out.is_some() || !a.prints() {
+        let dir = a.out.clone().unwrap_or_else(|| {
             let mut p = a.path.clone();
             let stem = p
                 .file_stem()

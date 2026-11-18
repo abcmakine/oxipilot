@@ -1,0 +1,828 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The analyses on known signals: synthetic ones for the spectrum math and
+//! the step metrics, simulated flights (replay logs and their normal-mode
+//! copies, `thin::thin_to_normal`) for the whole path.
+
+use super::*;
+use crate::analysis::{self, Series, Window, WindowSource, oscillation, steps, vibration};
+use crate::tests::flights::{self, Flight, Truth};
+use core_math::QuatExt;
+use core_types::{FlightMode, Inputs, LinkQuality, Quat, SensorId, Vec3};
+use oxi_log::{BlockWriter, write_header, write_outputs};
+
+const TAU: f64 = core::f64::consts::TAU;
+
+/// A deterministic Gaussian sequence (LCG and Box-Muller).
+struct Noise(u64);
+
+impl Noise {
+    fn uniform(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        #[allow(clippy::cast_precision_loss, reason = "53-bit mantissa")]
+        let u = (self.0 >> 11) as f64 / (1u64 << 53) as f64;
+        u.max(1e-300)
+    }
+    fn gauss(&mut self) -> f64 {
+        let (a, b) = (self.uniform(), self.uniform());
+        (-2.0 * a.ln()).sqrt() * (TAU * b).cos()
+    }
+}
+
+#[allow(clippy::cast_precision_loss, reason = "test sample counts")]
+fn series(rate_hz: f64, seconds: f64, mut f: impl FnMut(f64) -> [f64; 3]) -> Series {
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "test sample counts"
+    )]
+    let n = (rate_hz * seconds) as usize;
+    let t: Vec<f64> = (0..n).map(|k| k as f64 / rate_hz).collect();
+    let v = t.iter().map(|t| f(*t)).collect();
+    Series { t, v }
+}
+
+// ------------------------------------------------------------ spectrum math
+
+#[test]
+fn a_sine_shows_at_its_frequency_with_its_amplitude() {
+    let s = series(250.0, 20.0, |t| {
+        [
+            0.2 * (TAU * 37.3 * t).sin(),
+            0.05 * (TAU * 80.0 * t).sin(),
+            0.0,
+        ]
+    });
+    let sp = vibration::spectra(&s, 3.0).unwrap();
+    assert!((sp.nyquist_hz - 125.0).abs() < 1e-9);
+    let x = sp.axes[0].lines[0];
+    assert!((x.freq_hz - 37.3).abs() < 0.15, "{x:?}");
+    assert!((x.amplitude - 0.2).abs() < 0.2 * 0.03, "{x:?}");
+    let y = sp.axes[1].lines[0];
+    assert!((y.freq_hz - 80.0).abs() < 0.15, "{y:?}");
+    assert!((y.amplitude - 0.05).abs() < 0.05 * 0.03, "{y:?}");
+    // The sine's RMS is in its band only: 0.2 / sqrt(2) in 30..80 Hz.
+    let b = &sp.axes[0].band_rms;
+    assert!((b[1] - 0.2 / 2f64.sqrt()).abs() < 0.2 * 0.02, "{b:?}");
+    assert!(b[0] < 0.005 && b[2] < 0.005, "{b:?}");
+}
+
+#[test]
+fn white_noise_spreads_over_the_bands_in_proportion_to_their_width() {
+    let mut n = Noise(7);
+    let sigma = 0.1;
+    let s = series(1000.0, 60.0, |_| [sigma * n.gauss(), 0.0, 0.0]);
+    let sp = vibration::spectra(&s, 3.0).unwrap();
+    let a = &sp.axes[0];
+    assert!((a.rms - sigma).abs() < 0.03 * sigma, "rms {}", a.rms);
+    for (k, (lo, hi)) in sp.bands.iter().enumerate() {
+        let want = sigma * ((hi - lo) / sp.nyquist_hz).sqrt();
+        assert!(
+            (a.band_rms[k] - want).abs() < 0.08 * want,
+            "{lo}..{hi}: {} against {want}",
+            a.band_rms[k]
+        );
+    }
+}
+
+#[test]
+fn a_vibration_above_the_logged_nyquist_shows_folded_back() {
+    // 200 Hz at 250 Hz: 50 Hz, the normal mode's trap.
+    let s = series(250.0, 10.0, |t| [0.1 * (TAU * 200.0 * t).sin(), 0.0, 0.0]);
+    let sp = vibration::spectra(&s, 3.0).unwrap();
+    assert!((sp.axes[0].lines[0].freq_hz - 50.0).abs() < 0.15);
+    // The same at 1 kHz is seen where it is.
+    let s = series(1000.0, 10.0, |t| [0.1 * (TAU * 200.0 * t).sin(), 0.0, 0.0]);
+    let sp = vibration::spectra(&s, 3.0).unwrap();
+    assert!((sp.axes[0].lines[0].freq_hz - 200.0).abs() < 0.15);
+}
+
+// ------------------------------------------------------------- filter rule
+
+#[test]
+fn a_strong_vibration_line_puts_the_cutoff_an_octave_below_it() {
+    let amp = 3f64.to_radians();
+    let mut n = Noise(3);
+    let s = series(1000.0, 20.0, |t| {
+        [amp * (TAU * 92.0 * t).sin() + 0.002 * n.gauss(), 0.0, 0.0]
+    });
+    let sp = vibration::spectra(&s, 3.0).unwrap();
+    let a = vibration::advise(&sp, 60.0, Some(2), &[]);
+    assert_eq!(a.recommended_hz, 45.0, "{:?}", a.reasons);
+    assert!(a.reasons[0].contains("lower to 45 Hz"), "{:?}", a.reasons);
+    // Already below: keep, never raise with a line present.
+    let a = vibration::advise(&sp, 30.0, Some(2), &[]);
+    assert_eq!(a.recommended_hz, 30.0);
+    assert!(a.reasons[0].contains("keep 30 Hz"));
+    // The same line called a limit cycle: the filter is not the cure.
+    let a = vibration::advise(&sp, 60.0, Some(2), &[(0, 92.3)]);
+    assert_eq!(a.recommended_hz, 60.0);
+    assert!(a.reasons[0].contains("limit cycle"), "{:?}", a.reasons);
+}
+
+#[test]
+fn a_quiet_gyro_keeps_the_cutoff() {
+    let mut n = Noise(5);
+    let s = series(250.0, 20.0, |_| {
+        [0.002 * n.gauss(), 0.002 * n.gauss(), 0.002 * n.gauss()]
+    });
+    let sp = vibration::spectra(&s, 3.0).unwrap();
+    let a = vibration::advise(&sp, 60.0, Some(1), &[]);
+    assert!(a.line.is_none());
+    assert_eq!(a.recommended_hz, 60.0);
+    assert!(a.reasons[0].contains("keep 60 Hz"));
+    assert!(a.reasons.iter().any(|r| r.contains("LOG_MODE 2")));
+}
+
+// ------------------------------------------------------------- oscillation
+
+/// A decoded log of gyro samples only.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test times"
+)]
+fn gyro_only(rate_hz: f64, seconds: f64, f: impl Fn(f64) -> [f64; 3]) -> Decoded {
+    let s = series(rate_hz, seconds, f);
+    let imu =
+        s.t.iter()
+            .zip(&s.v)
+            .map(|(t, v)| {
+                let ts = Timestamp::from_micros((t * 1e6).round() as u64);
+                (
+                    ts,
+                    ImuSample {
+                        t: ts,
+                        id: SensorId(0),
+                        gyro_rps: Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32),
+                        accel_mps2: Vec3::new(0.0, 0.0, -9.81),
+                        temp_c: 30.0,
+                    },
+                )
+            })
+            .collect();
+    Decoded {
+        imu,
+        first_step: Some(Timestamp::ZERO),
+        ..Decoded::default()
+    }
+}
+
+#[test]
+fn a_sustained_sine_is_an_oscillation_and_a_short_burst_is_not() {
+    let amp = 6f64.to_radians();
+    // 40 Hz on yaw from 2 to 6 s, a 0.6 s burst on roll at 8 s.
+    let d = gyro_only(250.0, 10.0, |t| {
+        let yaw = if (2.0..6.0).contains(&t) {
+            amp * (TAU * 40.0 * t).sin()
+        } else {
+            0.0
+        };
+        let roll = if (8.0..8.6).contains(&t) {
+            amp * (TAU * 25.0 * t).sin()
+        } else {
+            0.0
+        };
+        [roll, 0.0, yaw]
+    });
+    let w = analysis::window(&d, Some(0.0), Some(10.0));
+    let o = oscillation::detect(&d, &w, oscillation::Settings::default()).unwrap();
+    assert_eq!(o.findings.len(), 1, "{:?}", o.findings);
+    let f = o.findings[0];
+    assert_eq!(f.axis, 2);
+    assert!((f.freq_hz - 40.0).abs() < 0.2, "{f:?}");
+    assert!((f.amplitude_rps - amp).abs() < 0.05 * amp, "{f:?}");
+    assert!(
+        (f.from_s - 2.0).abs() < 0.2 && (f.to_s - 6.0).abs() < 0.2,
+        "{f:?}"
+    );
+}
+
+#[test]
+fn a_slow_manoeuvre_is_not_an_oscillation() {
+    // A 20 deg/s pulse train at 0.67 Hz (stick steps every 1.5 s).
+    let d = gyro_only(250.0, 12.0, |t| {
+        let p = t % 1.5;
+        let r = if p < 0.3 {
+            20f64.to_radians() * (TAU * p / 0.6).sin()
+        } else {
+            0.0
+        };
+        [r, 0.0, 0.0]
+    });
+    let w = analysis::window(&d, Some(0.0), Some(12.0));
+    let o = oscillation::detect(&d, &w, oscillation::Settings::default()).unwrap();
+    assert!(o.findings.is_empty(), "{:?}", o.findings);
+}
+
+/// The truth's strongest sine on `axis` between `a` and `b` s, 5..200 Hz
+/// in 0.1 Hz steps: `(frequency, amplitude)`.
+#[allow(clippy::cast_precision_loss, reason = "test series")]
+fn true_line(t: &Truth, axis: usize, a: f64, b: f64) -> (f64, f64) {
+    let pts: Vec<(f64, f64)> = t
+        .t_s
+        .iter()
+        .zip(&t.rate)
+        .filter(|(ts, _)| **ts >= a && **ts <= b)
+        .map(|(ts, r)| (*ts, r[axis]))
+        .collect();
+    let n = pts.len() as f64;
+    let mean = pts.iter().map(|p| p.1).sum::<f64>() / n;
+    let mut best = (0.0, 0.0);
+    for k in 50..2000 {
+        let f = f64::from(k) * 0.1;
+        let (mut re, mut im) = (0.0, 0.0);
+        for (ts, v) in &pts {
+            re += (v - mean) * (TAU * f * ts).cos();
+            im += (v - mean) * (TAU * f * ts).sin();
+        }
+        let amp = 2.0 * (re * re + im * im).sqrt() / n;
+        if amp > best.1 {
+            best = (f, amp);
+        }
+    }
+    best
+}
+
+fn both(f: &Flight) -> [(&'static str, Decoded); 2] {
+    [
+        ("replay", decode(&f.log)),
+        ("normal", decode(&thin::thin_to_normal(&f.log))),
+    ]
+}
+
+#[test]
+fn the_props_off_bench_yaw_cycle_is_found_at_its_true_frequency() {
+    let f = flights::bench(true);
+    // The bench is armed from 5 s to 11.5 s; the cycle needs a moment.
+    let (hz, amp) = true_line(&f.truth, 2, 6.0, 11.0);
+    assert!(
+        amp > 3f64.to_radians(),
+        "the cycle is not there: {hz} Hz {amp}"
+    );
+    for (name, d) in both(&f) {
+        let w = analysis::window(&d, None, None);
+        assert_eq!(w.source, WindowSource::Armed);
+        let o = oscillation::detect(&d, &w, oscillation::Settings::default()).unwrap();
+        let yaw: Vec<_> = o.findings.iter().filter(|x| x.axis == 2).collect();
+        assert_eq!(yaw.len(), 1, "{name}: {:?}", o.findings);
+        let y = yaw[0];
+        assert!(
+            (y.freq_hz - hz).abs() < 0.5,
+            "{name}: {y:?} against {hz} Hz"
+        );
+        assert!(
+            (y.amplitude_rps - amp).abs() < 0.15 * amp,
+            "{name}: {y:?} against {amp} rad/s"
+        );
+        assert!(y.to_s - y.from_s > 5.0, "{name}: {y:?}");
+        assert!(
+            o.findings.iter().all(|x| x.axis == 2),
+            "{name}: {:?}",
+            o.findings
+        );
+        // The vibration report calls it a cycle and keeps the filter.
+        let v = vibration::analyse(&d, &w, 3.0).unwrap();
+        assert!(
+            v.advice.reasons[0].contains("limit cycle"),
+            "{name}: {:?}",
+            v.advice.reasons
+        );
+        assert!((v.advice.recommended_hz - 30.0).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn a_calm_bench_and_a_calm_hover_are_not_flagged() {
+    for (label, f) in [
+        ("bench", flights::bench(false)),
+        ("hover", flights::hover()),
+    ] {
+        for (name, d) in both(&f) {
+            let w = analysis::window(&d, None, None);
+            let o = oscillation::detect(&d, &w, oscillation::Settings::default()).unwrap();
+            assert!(o.findings.is_empty(), "{label} {name}: {:?}", o.findings);
+            let v = vibration::analyse(&d, &w, 3.0).unwrap();
+            assert!(v.advice.line.is_none(), "{label} {name}: {:?}", v.advice);
+            assert!(v.advice.reasons[0].contains("keep 60 Hz"));
+        }
+    }
+}
+
+// ---------------------------------------------------------- step responses
+
+fn replay_header() -> LogHeader {
+    let mut h = normal_header();
+    h.params
+        .set(
+            &core_types::ParamId::from_name("LOG_MODE"),
+            ParamValue::I32(2),
+            false,
+        )
+        .unwrap();
+    h
+}
+
+/// A 1 kHz replay log: RC at 50 Hz with the yaw stick at `stick(t)`,
+/// Stabilize, the IMU every step with `gyro(t)`, attitude `att(t)` (roll,
+/// pitch), outputs every step.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    reason = "test signals"
+)]
+fn synthetic(
+    seconds: u32,
+    roll_stick: impl Fn(f64) -> u16,
+    yaw_stick: impl Fn(f64) -> u16,
+    gyro: impl Fn(f64) -> [f64; 3],
+    att: impl Fn(f64) -> [f64; 2],
+) -> Vec<u8> {
+    let mut log = Vec::new();
+    let mut b = vec![0u8; oxi_log::RECOMMENDED_BUF];
+    let n = write_header(&replay_header(), &mut b).unwrap();
+    log.extend_from_slice(&b[..n]);
+    let mut block: BlockWriter<512> = BlockWriter::new();
+    for k in 0..u64::from(seconds) * 1000 {
+        let t = Timestamp::from_micros(k * 1000);
+        let ts = k as f64 / 1000.0;
+        let g = gyro(ts);
+        let imu = [ImuSample {
+            t,
+            id: SensorId(0),
+            gyro_rps: Vec3::new(g[0] as f32, g[1] as f32, g[2] as f32),
+            accel_mps2: Vec3::new(0.0, 0.0, -9.81),
+            temp_c: 30.0,
+        }];
+        let rc = k.is_multiple_of(20).then(|| {
+            let mut ch = [1500u16; core_types::MAX_RC_CHANNELS];
+            ch[0] = roll_stick(ts);
+            ch[2] = 1500;
+            ch[3] = yaw_stick(ts);
+            RcInput {
+                t,
+                channels: ch,
+                channel_count: 8,
+                link: LinkQuality::default(),
+            }
+        });
+        let inputs = Inputs {
+            imu: &imu,
+            rc,
+            ..Inputs::empty()
+        };
+        // One step per block, its outputs after it, as SITL writes.
+        block.push(t, &inputs).unwrap();
+        log.extend_from_slice(block.finish());
+        let mut o = Outputs::default();
+        o.state.t = t;
+        o.mode = FlightMode::Stabilize;
+        let a = att(ts);
+        o.state.att = Quat::from_euler(a[0] as f32, a[1] as f32, 0.0);
+        let n = write_outputs(&o, &mut b).unwrap();
+        log.extend_from_slice(&b[..n]);
+    }
+    log
+}
+
+const STEP_AT: f64 = 2.0;
+const TAU_S: f64 = 0.05;
+
+/// The yaw stick: 1500, 1700 (0.4: 46 deg/s at the default
+/// `STAB_YAW_RATE`) from 2 s, back to 1500 at 4 s.
+fn yaw_stick(t: f64) -> u16 {
+    if (STEP_AT..4.0).contains(&t) {
+        1700
+    } else {
+        1500
+    }
+}
+
+/// First order to the setpoint, then back to 5 % of it.
+fn yaw_rate(t: f64) -> f64 {
+    let target = (0.4 * 115.0f64).to_radians();
+    if t < STEP_AT {
+        0.0
+    } else if t < 4.0 {
+        target * (1.0 - (-(t - STEP_AT) / TAU_S).exp())
+    } else {
+        let at4 = target * (1.0 - (-(4.0 - STEP_AT) / TAU_S).exp());
+        0.05 * target + (at4 - 0.05 * target) * (-(t - 4.0) / TAU_S).exp()
+    }
+}
+
+#[test]
+fn a_first_order_rate_step_gives_its_time_constant() {
+    let log = synthetic(
+        6,
+        |_| 1500,
+        yaw_stick,
+        |t| [0.0, 0.0, yaw_rate(t)],
+        |_| [0.0; 2],
+    );
+    let d = decode(&log);
+    let w = analysis::window(&d, None, None);
+    let r = steps::analyse(&d, &w, steps::Settings::default());
+    assert!(r.exact);
+    assert_eq!(r.steps.len(), 2, "{}", steps::report(&r));
+    let up = &r.steps[0];
+    assert_eq!((up.axis, up.kind, up.clean), (2, steps::Kind::Rate, true));
+    assert!((up.t_s - STEP_AT).abs() < 1e-9);
+    assert!((up.to - 0.4 * 115f64.to_radians()).abs() < 1e-6);
+    // 63 % of a first order: τ·ln(1/0.37); 10..90 %: τ·ln 9; within 5 %
+    // of the final value: τ·ln 20. One sample is 1 ms.
+    let (lo, hi) = up.t63_s.unwrap();
+    assert!((lo - hi).abs() < 1e-12);
+    assert!((lo - TAU_S * (1.0f64 / 0.37).ln()).abs() < 0.001, "{lo}");
+    assert!((up.rise_s.unwrap() - TAU_S * 9f64.ln()).abs() < 0.002);
+    assert!(up.overshoot.unwrap() < 0.001);
+    assert!((up.settle_s.unwrap().0 - TAU_S * 20f64.ln()).abs() < 0.002);
+    assert!(up.steady_error.unwrap().abs() < 0.001);
+    // Back down to 5 % of the setpoint: a steady error of +2.3 deg/s, and
+    // 63 % of the setpoint change is reached later (0.95 of the swing).
+    let down = &r.steps[1];
+    assert!((down.steady_error.unwrap().to_degrees() - 2.3).abs() < 0.05);
+    let (lo, _) = down.t63_s.unwrap();
+    assert!(
+        (lo - TAU_S * (1.0 / (1.0 - 0.63 / 0.95f64)).ln()).abs() < 0.001,
+        "{lo}"
+    );
+    let text = steps::report(&r);
+    assert!(text.contains("command times exact"), "{text}");
+    assert!(steps::csv(&r).lines().count() == 3);
+}
+
+#[test]
+fn in_a_normal_mode_log_the_step_times_become_a_range_around_the_truth() {
+    // The step moved off the 100-step grid: the logged frame is late.
+    let late = |t: f64| {
+        if (2.06..4.06).contains(&t) {
+            1700
+        } else {
+            1500
+        }
+    };
+    let rate = |t: f64| yaw_rate(t - 0.06);
+    let log = synthetic(6, |_| 1500, late, |t| [0.0, 0.0, rate(t)], |_| [0.0; 2]);
+    let d = decode(&thin::thin_to_normal(&log));
+    assert_eq!(d.log_mode(), Some(1));
+    let r = steps::analyse(
+        &d,
+        &analysis::window(&d, None, None),
+        steps::Settings::default(),
+    );
+    assert!(!r.exact);
+    assert_eq!(r.steps.len(), 2, "{}", steps::report(&r));
+    let s = &r.steps[0];
+    assert!(s.t_s > 2.06 && s.t_s - s.earliest_s > 0.05, "{s:?}");
+    let truth = TAU_S * (1.0f64 / 0.37).ln();
+    let (lo, hi) = s.t63_s.unwrap();
+    assert!(
+        lo <= truth + 0.004 && truth <= hi + 0.004,
+        "{lo}..{hi} against {truth}"
+    );
+    assert!(hi - lo <= 0.101);
+    // The 10..90 % rise does not need the command time: 250 Hz, 4 ms.
+    assert!((s.rise_s.unwrap() - TAU_S * 9f64.ln()).abs() < 0.006);
+    assert!(s.overshoot.unwrap() < 0.01);
+    assert!(steps::report(&r).contains("ranges"));
+}
+
+#[test]
+fn an_angle_step_is_read_from_25_hz_attitude_and_250_hz_gyro() {
+    // Roll to 0.4 stick (12 deg at the default tilt limit), first order;
+    // a 0.5 deg/s gyro bias the attitude does not have.
+    let target = 12f64.to_radians();
+    let roll = move |t: f64| {
+        if t < STEP_AT {
+            0.0
+        } else {
+            target * (1.0 - (-(t - STEP_AT) / 0.08).exp())
+        }
+    };
+    let p = move |t: f64| {
+        if t < STEP_AT {
+            0.0
+        } else {
+            target / 0.08 * (-(t - STEP_AT) / 0.08).exp()
+        }
+    };
+    let bias = 0.5f64.to_radians();
+    let stick = |t: f64| if t >= STEP_AT { 1700 } else { 1500 };
+    let log = synthetic(
+        4,
+        stick,
+        |_| 1500,
+        |t| [p(t) + bias, 0.0, 0.0],
+        |t| [roll(t), 0.0],
+    );
+    let want = 0.08 * (1.0f64 / 0.37).ln();
+    for (name, bytes) in [
+        ("replay", log.clone()),
+        ("normal", thin::thin_to_normal(&log)),
+    ] {
+        let d = decode(&bytes);
+        let r = steps::analyse(
+            &d,
+            &analysis::window(&d, None, None),
+            steps::Settings::default(),
+        );
+        assert_eq!(r.steps.len(), 1, "{name}: {}", steps::report(&r));
+        let s = &r.steps[0];
+        assert_eq!((s.axis, s.kind), (0, steps::Kind::Angle));
+        let (lo, hi) = s.t63_s.unwrap();
+        assert!(
+            lo <= want + 0.003 && want <= hi + 0.003,
+            "{name}: {lo}..{hi} against {want}"
+        );
+        assert!(
+            (s.rise_s.unwrap() - 0.08 * 9f64.ln()).abs() < 0.005,
+            "{name}: {s:?}"
+        );
+        assert!(
+            s.steady_error.unwrap().abs() < 0.1f64.to_radians(),
+            "{name}: {s:?}"
+        );
+    }
+}
+
+/// The truth's time to 63 % for a step at `t_cmd` from `s0` to `s1`
+/// (rate axis or angle `axis`), as the analysis defines it.
+fn true_t63(t: &Truth, axis: usize, kind: steps::Kind, t_cmd: f64, s0: f64, s1: f64) -> f64 {
+    let y = |k: usize| match kind {
+        steps::Kind::Rate => t.rate[k][axis],
+        steps::Kind::Angle => t.angle[k][axis],
+    };
+    let pre: Vec<f64> = (0..t.t_s.len())
+        .filter(|&k| t.t_s[k] >= t_cmd - 0.1 && t.t_s[k] < t_cmd)
+        .map(y)
+        .collect();
+    #[allow(clippy::cast_precision_loss, reason = "test series")]
+    let y0 = pre.iter().sum::<f64>() / pre.len() as f64;
+    let k = (0..t.t_s.len())
+        .find(|&k| t.t_s[k] >= t_cmd && (y(k) - y0) / (s1 - s0) >= 0.63)
+        .unwrap();
+    t.t_s[k] - t_cmd
+}
+
+#[test]
+fn simulated_stick_steps_give_the_true_response_times() {
+    let f = flights::steps(0.06);
+    let replay = decode(&f.log);
+    let r = steps::analyse(
+        &replay,
+        &analysis::window(&replay, None, None),
+        steps::Settings::default(),
+    );
+    assert_eq!(r.steps.len(), 12, "{}", steps::report(&r));
+    let normal = decode(&thin::thin_to_normal(&f.log));
+    let n = steps::analyse(
+        &normal,
+        &analysis::window(&normal, None, None),
+        steps::Settings::default(),
+    );
+    assert_eq!(n.steps.len(), 12, "{}", steps::report(&n));
+    for (s, m) in r.steps.iter().zip(&n.steps) {
+        assert!(s.clean, "{s:?}");
+        assert_eq!((s.axis, s.kind), (m.axis, m.kind));
+        let truth = true_t63(&f.truth, s.axis, s.kind, s.t_s, s.from, s.to);
+        let (t63, _) = s.t63_s.unwrap();
+        // Replay: the raw gyro (noise, 8 ms smoothing) against the truth.
+        assert!((t63 - truth).abs() < 0.003, "{s:?}: {t63} against {truth}");
+        // Normal: the truth inside the range; the rest close to replay.
+        let (lo, hi) = m.t63_s.unwrap();
+        assert!(
+            lo - 0.004 <= truth && truth <= hi + 0.004,
+            "{m:?}: {lo}..{hi} against {truth}"
+        );
+        assert!(
+            (m.rise_s.unwrap() - s.rise_s.unwrap()).abs() < 0.008,
+            "{s:?}\n{m:?}"
+        );
+        assert!((m.overshoot.unwrap() - s.overshoot.unwrap()).abs() < 0.01);
+        assert!((m.steady_error.unwrap() - s.steady_error.unwrap()).abs() < 0.2f64.to_radians());
+    }
+    let sum = steps::summary(&r);
+    assert!(
+        sum[2].starts_with("yaw  : 4 steps (4 clean), rate"),
+        "{sum:?}"
+    );
+    assert!(
+        sum[0].starts_with("roll : 4 steps (4 clean), angle"),
+        "{sum:?}"
+    );
+    // The stick steps are not an oscillation.
+    let o = oscillation::detect(
+        &replay,
+        &analysis::window(&replay, None, None),
+        oscillation::Settings::default(),
+    )
+    .unwrap();
+    assert!(o.findings.is_empty(), "{:?}", o.findings);
+}
+
+#[test]
+fn a_hover_without_stick_moves_has_no_step() {
+    let d = decode(&thin::thin_to_normal(&flights::hover().log));
+    let r = steps::analyse(
+        &d,
+        &analysis::window(&d, None, None),
+        steps::Settings::default(),
+    );
+    assert!(r.steps.is_empty());
+    assert!(steps::report(&r).contains("no stick step found"));
+}
+
+#[test]
+fn logging_rc_on_a_stick_change_puts_the_frame_at_the_command() {
+    // The proposal for the normal mode (thin::RcOnChange), measured.
+    let f = flights::steps(0.06);
+    let replay = decode(&f.log);
+    let w = analysis::window(&replay, None, None);
+    let r = steps::analyse(&replay, &w, steps::Settings::default());
+    let rule = thin::RcOnChange {
+        threshold_us: 10,
+        min_steps: 20,
+    };
+    let plain = thin::thin_to_normal(&f.log);
+    let proposed = thin::thin_to_normal_with(&f.log, Some(rule));
+    let p = decode(&proposed);
+    let n = steps::analyse(
+        &p,
+        &analysis::window(&p, None, None),
+        steps::Settings::default(),
+    );
+    assert_eq!(n.steps.len(), r.steps.len());
+    for (a, b) in r.steps.iter().zip(&n.steps) {
+        assert!((a.t_s - b.t_s).abs() < 1e-9, "{} against {}", a.t_s, b.t_s);
+    }
+    // Today's rule logs every step's frame late in this flight.
+    let today = decode(&plain);
+    let t = steps::analyse(
+        &today,
+        &analysis::window(&today, None, None),
+        steps::Settings::default(),
+    );
+    for (a, b) in r.steps.iter().zip(&t.steps) {
+        assert!(b.t_s - a.t_s > 0.03, "{} against {}", a.t_s, b.t_s);
+    }
+    let secs = w.to_s - w.from_s;
+    #[allow(clippy::cast_precision_loss, reason = "byte counts")]
+    let (kb_plain, kb_prop) = (plain.len() as f64 / 1024.0, proposed.len() as f64 / 1024.0);
+    println!(
+        "normal mode {kb_plain:.1} KB, with RC on change {kb_prop:.1} KB over {secs:.1} s armed: +{:.2} KB/s; RC frames {} -> {}",
+        (kb_prop - kb_plain) / secs,
+        decode(&plain).rc.len(),
+        p.rc.len()
+    );
+    assert!(proposed.len() < plain.len() + plain.len() / 20);
+    // The worst case: a stick that never stops (a 0.5 Hz sweep of +-200 us).
+    let sweep = |t: f64| {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "us"
+        )]
+        let us = (1500.0 + 200.0 * (TAU * 0.5 * t).sin()) as u16;
+        us
+    };
+    let moving = synthetic(20, sweep, |_| 1500, |_| [0.0; 3], |_| [0.0; 2]);
+    let plain = thin::thin_to_normal(&moving);
+    let proposed = thin::thin_to_normal_with(&moving, Some(rule));
+    #[allow(clippy::cast_precision_loss, reason = "byte counts")]
+    let extra = (proposed.len() as f64 - plain.len() as f64) / 1024.0 / 20.0;
+    println!(
+        "stick always moving: RC frames {} -> {}, +{extra:.2} KB/s",
+        decode(&plain).rc.len(),
+        decode(&proposed).rc.len()
+    );
+    assert!(extra < 3.0);
+}
+
+// ------------------------------------------------------------------ motors
+
+#[test]
+fn a_yaw_split_is_read_as_yaw_and_a_motor_at_full_as_saturated() {
+    let mut log = Vec::new();
+    let mut b = vec![0u8; oxi_log::RECOMMENDED_BUF];
+    let n = write_header(&replay_header(), &mut b).unwrap();
+    log.extend_from_slice(&b[..n]);
+    // Quad X spin signs +, +, -, -: a yaw split of 0.05 per motor; every
+    // motor at full for a quarter of the samples (a punch-out).
+    for k in 0..400u64 {
+        let mut o = Outputs::default();
+        o.state.t = Timestamp::from_micros(k * 1000);
+        o.mode = FlightMode::Stabilize;
+        o.actuators.motor_count = 4;
+        o.actuators.motors[..4].copy_from_slice(&[0.55, 0.55, 0.45, 0.45]);
+        if k % 4 == 0 {
+            o.actuators.motors[..4].copy_from_slice(&[1.0; 4]);
+        }
+        let n = write_outputs(&o, &mut b).unwrap();
+        log.extend_from_slice(&b[..n]);
+    }
+    let d = decode(&log);
+    let w = analysis::window(&d, None, None);
+    let m = analysis::motors::analyse(&d, &w).unwrap();
+    assert_eq!(m.samples, 400);
+    for motor in &m.motors {
+        assert!((motor.at_upper - 0.25).abs() < 1e-9, "{motor:?}");
+        assert!(motor.at_lower.abs() < 1e-12);
+    }
+    assert!((m.motors[1].mean - (0.75 * 0.55 + 0.25)).abs() < 1e-6);
+    // All of the difference is yaw: 0.05 per motor in three samples of four.
+    assert!(
+        (m.mean_split[2] - 0.75 * 0.05).abs() < 1e-6,
+        "{:?}",
+        m.mean_split
+    );
+    assert!(m.share[2] > 0.999, "{:?}", m.share);
+    assert!(m.mean_split[0].abs() < 1e-9 && m.mean_split[1].abs() < 1e-9);
+    let text = analysis::motors::report(&m);
+    assert!(text.contains("yaw"), "{text}");
+}
+
+#[test]
+fn the_bench_yaw_cycle_is_all_yaw_on_the_motors() {
+    let f = flights::bench(true);
+    for (name, d) in both(&f) {
+        let m = analysis::motors::analyse(&d, &analysis::window(&d, None, None)).unwrap();
+        assert!(m.share[2] > 0.95, "{name}: {:?}", m.share);
+        assert_eq!(m.motors.len(), 4);
+    }
+}
+
+// ------------------------------------------------- normal-mode copy, schema
+
+#[test]
+fn the_normal_mode_copy_keeps_the_firmware_rates() {
+    let f = flights::hover();
+    let d = decode(&thin::thin_to_normal(&f.log));
+    assert_eq!(d.log_mode(), Some(1));
+    let w = analysis::window(&d, None, None);
+    let g = analysis::gyro(&d, &w);
+    assert!((g.median_dt().unwrap() - 0.004).abs() < 1e-9);
+    let (_, gaps) = gaps(
+        &d.outputs
+            .iter()
+            .filter(|o| o.is_armed())
+            .map(|o| o.state.t)
+            .collect::<Vec<_>>(),
+    );
+    assert!(gaps.is_empty());
+    let rc_dt: Vec<u64> =
+        d.rc.windows(2)
+            .map(|p| p[1].t.as_micros() - p[0].t.as_micros())
+            .collect();
+    assert!(rc_dt.iter().all(|dt| *dt >= 100_000), "{rc_dt:?}");
+    assert!(d.gnss.is_empty() && d.mag.is_empty());
+    assert_eq!(d.counts.unknown, 0);
+}
+
+#[test]
+fn a_record_kind_of_a_newer_schema_does_not_stop_the_analysis() {
+    let f = flights::bench(true);
+    let mut log = f.log.clone();
+    // A frame of an unknown kind (a battery sample, say) in the middle.
+    let payload = [1u8, 2, 3, 4, 5, 6];
+    let mut frame = vec![0xA5, 0x4C, 99, 6, 0];
+    frame.extend_from_slice(&payload);
+    let crc = oxi_log::crc32(&frame[2..]);
+    frame.extend_from_slice(&crc.to_le_bytes());
+    let at = log.len() / 2;
+    // Insert between frames: after the frame that ends nearest `at`.
+    let cut = oxi_log::Frames::new(&log)
+        .map(|fr| fr.payload.as_ptr() as usize - log.as_ptr() as usize + fr.payload.len() + 4)
+        .find(|end| *end >= at)
+        .unwrap();
+    log.splice(cut..cut, frame);
+    let d = decode(&log);
+    assert_eq!(d.counts.unknown, 1);
+    assert_eq!(d.counts.corrupt_bytes, 0);
+    let w = analysis::window(&d, None, None);
+    let o = oscillation::detect(&d, &w, oscillation::Settings::default()).unwrap();
+    assert_eq!(o.findings.len(), 1);
+    // The normal-mode copy carries it along.
+    assert_eq!(decode(&thin::thin_to_normal(&log)).counts.unknown, 1);
+}
+
+#[test]
+fn a_given_window_overrides_the_armed_part() {
+    let d = decode(&flights::bench(true).log);
+    let w = analysis::window(&d, None, None);
+    assert!(
+        (w.from_s - 5.0).abs() < 0.01 && (w.to_s - 11.5).abs() < 0.01,
+        "{w:?}"
+    );
+    let g = analysis::window(&d, Some(7.0), Some(9.0));
+    assert_eq!(
+        g,
+        Window {
+            from_s: 7.0,
+            to_s: 9.0,
+            source: WindowSource::Given
+        }
+    );
+}
