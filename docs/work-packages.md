@@ -184,6 +184,7 @@ owner's bench; what can be done in SITL comes first.
 | Events in the log (2026-11-18) | flash total 271164 B (GEPRC, default build) | RAM 76060 B | against the "Bench fixes" row: +3320 B flash, +2312 B RAM (a four-slot topic of outputs for the steps that raised an event; its initial value sits in .data); llvm-size: text 245220, data 25944, bss 50116; flashed on the GEPRC F405 |
 | B11 bidirectional DShot (2026-11-18) | flash total 280172 B (GEPRC, default build) / 280188 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 82652 B (both) | against 2ba381a rebuilt the same way (271220 B / 76060 B): +8952 B flash, +6592 B RAM (two capture buffers 4 KB, the capture state in `Dshot`, the reply topic, every queued normal-mode raw step grew by an `EscRpmSample`); not flashed |
 | B11 plain path restored (2026-11-18) | flash total 279996 B (GEPRC, default build) | RAM 82652 B | `feat/bdshot` at 385a178, measured with llvm-size (.text 226408, .rodata 25748, .data 27448, .bss 53144, .uninit 2060): -176 B flash, +0 B RAM against the B11 row above; the Crazyflie build was not re-measured; a build with the driver ran on the GEPRC with `MOT_BIDIR` 0 (load 25 %, worst step 489 us) |
+| B13 step-cost guard (2026-11-18) | flash total 282900 B (GEPRC, default build) / 282908 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 82652 B (both) | against a68897c rebuilt the same way (280092 B): +2808 B flash, +0 B RAM (no machine outliner +2992 B, out-of-line per-step drivers with index loops -184 B); llvm-size: .text 229216 / 229224, .rodata 25844, .data 27448, .bss 53144, .uninit 2060, .vector_table 392; not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1146,6 +1147,50 @@ Configuration"); the code was not read.
 - **Not verified:** BLHeli_S and AM32 on real ESCs (simulated bootloader
   only); AM32 128K parts (address shift) and Atmel settings are not read.
   Bench procedure: [ESC link](book/src/subsystems/esc-link.md).
+
+## B13 notes (2026-11-18): the step's cost does not move with switched-off code (ADR-0026)
+
+- **Why:** the B11 regression (+25 us a step with `MOT_BIDIR` 0, no
+  source change to the plain path). Owner's rule: a driver or feature that
+  is off must not change the step's cost; if it does, the host finds out.
+- **Plan check:** ADR-0002 holds (nothing moves out of the TIM6
+  interrupt); ADR-0003 holds (no crate dependency changes; the tool is a
+  host tool, Apache-2.0); the DShot edge table, duty, `LEAD` and the WARM
+  pass are unchanged, and `dshot::frame` disassembles to the same 52
+  instructions as before.
+- **Done:** no machine outliner in the firmware build; `Motors::update`,
+  `Dshot::send`, `TimerPwm::set` out of line with index loops; the
+  warm-up table read through a volatile load in both DShot paths (no
+  `black_box`); the interrupt's worst-step record an index loop. New gate
+  `hotpath` (`tools/hotpath`, baseline `tools/hotpath/baseline.txt`).
+- **Measured (host builds, GEPRC default, flash = vector table + text +
+  rodata + data), on a68897c = 280092 B:** `opt-level = 3` for
+  `platform-embassy` +4296 B (and `dshot::frame` 52 -> 60 instructions),
+  `oxi-drivers` +2620 B, `firmware` +136356 B (`TIM6_DAC` 2810 -> 4082
+  instructions), the three +146528 B, every crate on the step path
+  +149968 B; no machine outliner +2992 B (210 fragment call sites in the
+  step -> 0). Chosen: no outliner + discipline + gate (ADR-0026 table).
+- **Gate numbers:** current tree: `TIM6_DAC` reaches 166 functions, 35623
+  instructions, 113422 B, 1107 call sites; `TIM6_DAC` itself 2260
+  instructions (2810 before), `Motors::update` 463, `Dshot::send` 84,
+  `dshot::frame` 52. With 8b2d0f7's `dshot.rs` (temporary worktree): fails,
+  35699 instructions (+0.2 % only), `Motors::update` 463 -> 860, new
+  `Enumerate::next` (4 sites) and `black_box` (2 sites). The Crazyflie
+  build passes against the same baseline (same code, other link
+  address).
+- **Robustness check:** a copy of the interrupt's `WORST.iter().zip(..)`
+  in a telemetry function made the interrupt call `Zip::next` (gate
+  failed); with the interrupt's loop as an index loop the same change
+  leaves the step's code identical.
+- **Open (board):** the worst-step line (slot 14) of this build with
+  `MOT_BIDIR` 0: the motor segment should read about the 58 us of
+  385a178 or less (one call more to `Motors::update` and `Dshot::send`,
+  no outlined fragments). Not flashed.
+- **Still fragile (guarded, not changed):** small generic helpers compiled
+  at `z` called from the step (`core::array::index`,
+  `RangeInclusive::contains`, `EventQueue::iter`, `Topic::latest`,
+  `borrow_ref`); `libm`'s `sinf`/`cosf`/`sincosf`/`cbrtf` and
+  `Quat::to_euler` use soft-float `f64` inside the step.
 
 ## B9 notes — load rule
 

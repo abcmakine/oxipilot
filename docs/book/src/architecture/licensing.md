@@ -8,7 +8,7 @@ Full policy: `docs/lisanslama.md` and ADR-0004. In short:
 | Interfaces: `oxi-hal`, `oxi-board`, `oxi-mavlink`, `oxi-esc`, `oxi-simlink` | Apache-2.0 | Board makers, ground stations and simulators can use them without copyleft |
 | Simulation models: `sim-physics`, `sim-sensors`, `sim-vehicles` | Apache-2.0 | Reusable outside the project; they carry their own small vector types |
 | Tools that link the core or the log crate: `sim-runner`, `replay`, `paramgen`, `msp-bench`, `logdec` | GPL-3.0-or-later | They link GPL code |
-| Tools that do not: `boardlint`, `fwstamp`, `logget`, `sizecheck` | Apache-2.0 | |
+| Tools that do not: `boardlint`, `fwstamp`, `hotpath`, `logget`, `sizecheck` | Apache-2.0 | |
 
 **The direction matters:** an Apache crate must never depend on a GPL
 crate. This is why the HAL uses `u64` microseconds instead of the core's

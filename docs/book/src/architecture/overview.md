@@ -79,7 +79,7 @@ They are made impossible to break, not recommended (enforced by CI, see
 crates/   core-* (no_std, no HAL)  bus params log board hal drivers mavlink
           platform-embassy platform-host platform-hil  firmware
 sim/      physics vehicles sensors (Apache)  runner simlink
-tools/    boardlint fwstamp logdec logget msp-bench paramgen replay sizecheck ci/
+tools/    boardlint fwstamp hotpath logdec logget msp-bench paramgen replay sizecheck ci/
 boards/   board TOML files        mcu/  MCU capability tables
 scenarios/regression              docs/  adr/ plan/ book/
 ```
