@@ -175,6 +175,7 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         RcChannels::ID => Some(RcChannels::CRC_EXTRA),
         GpsRawInt::ID => Some(GpsRawInt::CRC_EXTRA),
         ServoOutputRaw::ID => Some(ServoOutputRaw::CRC_EXTRA),
+        EscStatus::ID => Some(EscStatus::CRC_EXTRA),
         SysStatus::ID => Some(SysStatus::CRC_EXTRA),
         LogRequestList::ID => Some(LogRequestList::CRC_EXTRA),
         LogEntry::ID => Some(LogEntry::CRC_EXTRA),
@@ -542,6 +543,43 @@ msg!(
         servo8_raw: u16,
         /// Output bank (0: outputs 1..8).
         port: u8,
+    }
+);
+
+msg!(
+    /// ESC_STATUS (#291): rpm, voltage and current of four ESCs from
+    /// `index` on (the arrays of the definition, written element by
+    /// element: the same bytes). Oxipilot fills the rpm from bidirectional
+    /// DShot (ADR-0025) and sends voltage and current as 0 (not measured).
+    EscStatus, id = 291, crc = 10, len = 57, {
+        /// Since boot, us.
+        time_usec: u64,
+        /// Motor rpm, ESC `index` (mechanical, `MOT_POLES`).
+        rpm0: i32,
+        /// Motor rpm, ESC `index + 1`.
+        rpm1: i32,
+        /// Motor rpm, ESC `index + 2`.
+        rpm2: i32,
+        /// Motor rpm, ESC `index + 3`.
+        rpm3: i32,
+        /// Voltage, ESC `index`, V.
+        voltage0: f32,
+        /// Voltage, ESC `index + 1`, V.
+        voltage1: f32,
+        /// Voltage, ESC `index + 2`, V.
+        voltage2: f32,
+        /// Voltage, ESC `index + 3`, V.
+        voltage3: f32,
+        /// Current, ESC `index`, A.
+        current0: f32,
+        /// Current, ESC `index + 1`, A.
+        current1: f32,
+        /// Current, ESC `index + 2`, A.
+        current2: f32,
+        /// Current, ESC `index + 3`, A.
+        current3: f32,
+        /// The first ESC in this message.
+        index: u8,
     }
 );
 
