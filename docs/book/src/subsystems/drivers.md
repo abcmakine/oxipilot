@@ -451,7 +451,11 @@ SmartAudio is told the table channel when the frequency is in the
 standard table (works with locked user frequencies) and the frequency
 otherwise; Tramp always the frequency. Status lines:
 `vtx sa2.1 A1 5865MHz 25mW L1/4 q N bad B` and
-`vtx levels 25 100 400 800 mW`.
+`vtx levels 25 100 400 800 mW`. When no answer came since the line
+before, the line reads `vtx silent, was sa2.1 5865MHz, q N bad B`; the
+receiver's device line likewise reads `rc dev silent, was <name>` when
+no byte arrived since it was last written (both are powered by the
+battery on a typical quad, so they fall silent when it is pulled).
 
 The band table with its names and the power labels live in the ground
 station (OxiDeck: VEHICLE → VTX, standard table or an imported Betaflight

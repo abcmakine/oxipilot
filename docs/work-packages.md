@@ -2505,6 +2505,13 @@ image version 4.
   `OUTPUTS`, column `height_m` in `outputs.csv`), replay compares it.
   Tests: a 30 Pa drift over 15 s leaves a disarmed vehicle at zero, a
   further drift after arming shows as height.
+- **Also seen (2026-11-19):** after the battery was pulled the status
+  lines kept the receiver's and the video transmitter's last answer
+  (`rc dev BFPV Nano ...`, `vtx sa2.1 ... 25mW`), which read as if both
+  were still powered. They now say `rc dev silent, was <name>` and `vtx
+  silent, was ...` when nothing arrived since the line before. Not
+  verified on the board (needs a battery put in and pulled); OxiDeck's
+  VTX card does not read the silent line yet and keeps its last values.
 - **On the board (no battery, disarmed):** the build before read +2.59 m
   at 1121 s of uptime; this build reads 0.00 m through its first minute,
   load 25 %, worst step 484 us. `hotpath`: 35653 instructions against
