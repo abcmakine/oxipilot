@@ -26,6 +26,12 @@
 //! `MOT_REV`, sent as DShot commands every 2 s while disarmed because the
 //! ESCs are often powered after the flight controller.
 //!
+//! **Bidirectional DShot** (`MOT_BIDIR` 1, ADR-0025): the same frames,
+//! decided by the same `dshot::esc_frames`, with the checksum inverted
+//! (`oxi_drivers::esc::bdshot::to_bidirectional`) and sent inverted; the
+//! ESCs' replies are decoded in `bdshot.rs`. With `MOT_BIDIR` 0 nothing
+//! of it runs.
+//!
 //! **Brushed outputs** (board protocol `brushed`): the same rules, with
 //! duty instead of frames and no ESC behind the pin, so 0 % duty is the
 //! only safe state; the decision is `oxi_drivers::esc::brushed::duties`
@@ -150,9 +156,13 @@ impl Motors {
     pub fn from_image(b: &BoardImage, table: &Params) -> Option<Self> {
         let first = b.outputs.iter().flatten().find(|o| o.group == 0)?;
         let out = if first.protocol == protocol_code(MotorProtocol::Brushed) {
+            crate::bdshot::not_dshot(table);
             Out::Brushed(Self::brushed_outputs(b)?)
         } else {
-            let d = Self::dshot_outputs(b)?;
+            let (mut d, rate) = Self::dshot_outputs(b)?;
+            // `MOT_BIDIR` 1 and the image's capture: inverted frames and
+            // the ESC replies; otherwise plain DShot, unchanged.
+            crate::bdshot::setup(b, table, &mut d, rate);
             ESC_OUTPUTS.store(true, Ordering::Relaxed);
             Out::Dshot(d)
         };
@@ -168,8 +178,9 @@ impl Motors {
         Some(m)
     }
 
-    /// The DShot outputs of the image's motor group; `None` without any.
-    fn dshot_outputs(b: &BoardImage) -> Option<Dshot> {
+    /// The DShot outputs of the image's motor group and their bit rate;
+    /// `None` without any.
+    fn dshot_outputs(b: &BoardImage) -> Option<(Dshot, u32)> {
         // Filler for the fixed array; only the first `n` entries are used.
         let filler = Pin::from_code(0)?;
         let mut pins = [filler; MAX_MOTORS];
@@ -202,7 +213,7 @@ impl Motors {
         if n == 0 {
             return None;
         }
-        Some(Dshot::new(&pins[..n], rate))
+        Some((Dshot::new(&pins[..n], rate), rate))
     }
 
     /// The brushed outputs of the image's motor group, at 0 % duty; `None`
@@ -336,6 +347,9 @@ impl Motors {
             Out::Dshot(d) => {
                 let mut frames = [0u16; MAX_MOTORS];
                 dshot::esc_frames(armed, &motors[..n], disarmed, &mut frames[..n]);
+                if d.is_bidirectional() {
+                    oxi_drivers::esc::bdshot::to_bidirectional(&mut frames[..n]);
+                }
                 let spread = d.send(&frames[..n]);
                 let _ = EDGE_SPREAD_MAX.fetch_max(spread, Ordering::Relaxed);
             }

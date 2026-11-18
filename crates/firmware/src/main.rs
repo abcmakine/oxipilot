@@ -19,6 +19,7 @@
 #![no_main]
 
 mod battery;
+mod bdshot;
 mod bench;
 mod escid;
 mod gnss;
@@ -127,6 +128,8 @@ struct Ctrl {
     gnss_seen: u64,
     /// `mag::SAMPLE.published()` already handed to the core.
     mag_seen: u64,
+    /// `bdshot::SAMPLE.published()` already handed to the core.
+    rpm_seen: u64,
     /// ESC outputs (DShot) from the board image; see `motors.rs` for the
     /// safety rules.
     motors: Option<motors::Motors>,
@@ -720,9 +723,21 @@ fn TIM6_DAC() {
             c.mag_seen = n;
             mag::SAMPLE.latest()
         };
+        // ESC replies decoded since the last step (bidirectional DShot).
+        let n = bdshot::SAMPLE.published();
+        let rpm = if n == c.rpm_seen {
+            None
+        } else {
+            c.rpm_seen = n;
+            bdshot::SAMPLE.latest().map(|mut s| {
+                s.t = t;
+                s
+            })
+        };
         let inputs = Inputs {
             imu,
             baro: baro.as_slice(),
+            esc_rpm: rpm.as_slice(),
             battery: bat.as_slice(),
             gnss: fix.as_slice(),
             mag: compass.as_slice(),
@@ -987,6 +1002,7 @@ async fn main(_thread: Spawner) {
         battery_seen: 0,
         gnss_seen: 0,
         mag_seen: 0,
+        rpm_seen: 0,
         param_rx: params::CHANGES.subscribe(),
         cmd_rx: COMMANDS.subscribe(),
         since_table: table_every,
@@ -1079,6 +1095,9 @@ async fn io_main(
     spawner.spawn(log::encoder().unwrap());
     spawner.spawn(escid::task().unwrap());
     spawner.spawn(params::gain_save_task().unwrap());
+    if bdshot::running() {
+        spawner.spawn(bdshot::task().unwrap());
+    }
     if let Some(l) = led {
         spawner.spawn(led::task(l).unwrap());
     }
@@ -1162,10 +1181,10 @@ async fn mavlink_link(mut class: Transport) -> ! {
                 .latest()
                 .filter(|_| !radio || tick.is_multiple_of(3));
             // One slot per stream (0 attitude, 1 heartbeat, 2 text, 3 RC,
-            // 4 servo, 5 GPS, 6 SYS_STATUS, 7 height), so no stream
-            // overwrites another on a tick they share.
-            let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 8] = [None; 8];
-            let mut lens = [0usize; 8];
+            // 4 servo, 5 GPS, 6 SYS_STATUS, 7 height, 8 ESC status), so no
+            // stream overwrites another on a tick they share.
+            let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 9] = [None; 9];
+            let mut lens = [0usize; 9];
             let mut add =
                 |k: usize, m: &dyn Fn(&mut [u8; MAX_FRAME_LEN], u8) -> usize, seq: &mut u8| {
                     let mut b = [0u8; MAX_FRAME_LEN];
@@ -1183,6 +1202,14 @@ async fn mavlink_link(mut class: Transport) -> ! {
             if !radio && tick % 3 == 1 {
                 let so = motors::output_message();
                 add(4, &|b, s| encode(&so, s, VEHICLE, b), &mut seq);
+            }
+            if !radio
+                && tick % 5 == 3
+                && let Some(e) = bdshot::status_message()
+            {
+                // ESC_STATUS at 5 Hz while bidirectional DShot replies run
+                // (motor rpm, ADR-0025).
+                add(8, &|b, s| encode(&e, s, VEHICLE, b), &mut seq);
             }
             if !radio
                 && tick % 5 == 2
@@ -1241,10 +1268,14 @@ async fn mavlink_link(mut class: Transport) -> ! {
                 let second = tick / 25;
                 let bench = BENCH.load(Ordering::Relaxed);
                 let bench_warning = bench && second % 2 == 1;
-                // One more slot while a syslink port runs.
-                let slots = if syslink::running() { 21 } else { 20 };
+                // One more slot while a syslink port runs, and one while
+                // bidirectional DShot is asked for (`MOT_BIDIR` 1).
+                let sys = syslink::running();
+                let slots = 20 + u32::from(sys) + u32::from(bdshot::requested());
                 let slot = (if bench { second / 2 } else { second }) % slots;
                 let st = match slot {
+                    20 if !sys => bdshot_text(),
+                    21 => bdshot_text(),
                     20 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         syslink::text(&mut t);
@@ -2226,6 +2257,21 @@ impl core::fmt::Write for TextBuf {
             }
         }
         Ok(())
+    }
+}
+
+/// The bidirectional DShot line (`bdshot::text`), a warning while the
+/// replies are missing.
+fn bdshot_text() -> StatusText {
+    let mut t = TextBuf { b: [0; 50], n: 0 };
+    let warn = bdshot::text(&mut t);
+    StatusText {
+        severity: if warn {
+            severity::WARNING
+        } else {
+            severity::INFO
+        },
+        text: Text50(t.b),
     }
 }
 

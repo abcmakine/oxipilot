@@ -110,6 +110,8 @@ pub struct RawStep {
     held: bool,
     /// `Inputs::system_overloaded` (1 s average step load).
     overloaded: bool,
+    /// ESC replies (bidirectional DShot), at the IMU's pace.
+    esc_rpm: Option<core_types::EscRpmSample>,
 }
 
 /// A queue of values between two contexts: one producer, one consumer, no
@@ -473,8 +475,16 @@ impl Feed {
             ),
             Pace::Stopped => (0, 0, 0),
         };
-        let imu = if imu_every != 0 && self.k.is_multiple_of(imu_every) {
+        let imu_due = imu_every != 0 && self.k.is_multiple_of(imu_every);
+        let imu = if imu_due {
             inputs.imu.first().copied()
+        } else {
+            None
+        };
+        // ESC replies (B11) on the IMU's steps: the speed at the gyro's
+        // rate, not every step's.
+        let esc_rpm = if imu_due {
+            inputs.esc_rpm.first().copied()
         } else {
             None
         };
@@ -529,6 +539,7 @@ impl Feed {
             && rc.is_none()
             && baro.is_none()
             && battery.is_none()
+            && esc_rpm.is_none()
             && params[0].is_none()
             && command.is_none()
             && held == self.held
@@ -548,6 +559,7 @@ impl Feed {
             command,
             held,
             overloaded,
+            esc_rpm,
         }) {
             let _ = STEPS_DROPPED.fetch_add(1, Ordering::Relaxed);
         }
@@ -637,6 +649,7 @@ pub async fn encoder() -> ! {
                 commands: s.command.as_slice(),
                 motor_outputs_held: s.held,
                 system_overloaded: s.overloaded,
+                esc_rpm: s.esc_rpm.as_slice(),
                 ..Inputs::empty()
             };
             if block.push(s.t, &inputs).is_err() {
