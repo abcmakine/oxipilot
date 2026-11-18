@@ -43,7 +43,35 @@ pub struct BoardDef {
     /// ground station and later use; not in the board image yet.
     #[serde(default)]
     pub led: BTreeMap<String, LedDef>,
+    /// Analog OSD chip (ADR-0027), when the board has one.
+    #[serde(default)]
+    pub osd: Option<OsdDef>,
 }
+
+/// The `[osd]` section: the character-overlay chip and where it is wired.
+/// It needs an SPI bus of its own (boardlint checks it): the chip is
+/// written from an I/O task, which a sensor read on the same bus could
+/// interrupt mid-transfer.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OsdDef {
+    /// Chip: `max7456` (also the AT7456E clone).
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Its SPI bus (a `[bus.spiN]` key).
+    pub bus: String,
+    /// Chip-select pin.
+    pub cs: String,
+    /// Highest SPI clock the chip takes, Hz (default 10 MHz, the MAX7456
+    /// limit); the platform runs the bus at the fastest rate it can make
+    /// at or under it.
+    pub spi_hz: Option<u32>,
+}
+
+/// OSD chips the firmware has a driver for.
+pub const OSD_CHIPS: &[&str] = &["max7456"];
+/// Default and highest OSD SPI clock, Hz.
+pub const OSD_SPI_HZ_MAX: u32 = 10_000_000;
 
 /// One `[led.<name>]` entry.
 #[derive(Debug, Deserialize)]

@@ -5,6 +5,9 @@
 //! the generic drivers in `oxi-drivers` run on it unchanged. Mode 3
 //! (CPOL 1, CPHA 1) at APB/8: 10.5 MHz on SPI1 (APB2 84 MHz) and 5.25 MHz
 //! on SPI2/3 (APB1 42 MHz), inside every Tier 0 IMU's limit.
+//! [`SpiBus::init_max_hz`] sets up a bus for a chip with a lower limit
+//! (the OSD's 10 MHz, from the board image): the fastest divider at or
+//! under it. A bus is set up once, for its devices together.
 
 use core::convert::Infallible;
 
@@ -14,6 +17,11 @@ use oxi_board::image::{Bus, BusKind};
 use oxi_hal::spi::{ErrorType, Operation, SpiDevice};
 
 use crate::gpio::Pin;
+
+/// SPI1's clock source (APB2 at the firmware's 168 MHz setup).
+const APB2_HZ: u32 = 84_000_000;
+/// SPI2/3's clock source (APB1).
+const APB1_HZ: u32 = 42_000_000;
 
 /// Why a bus could not be set up.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,6 +44,29 @@ impl SpiBus {
     /// # Errors
     /// See [`BusError`].
     pub fn init(bus: &Bus) -> Result<Self, BusError> {
+        Self::init_div(bus, Br::DIV8)
+    }
+
+    /// Like [`init`](Self::init), with the fastest clock at or under
+    /// `max_hz` (at most APB/2, at least APB/256); returns the clock too.
+    ///
+    /// # Errors
+    /// See [`BusError`].
+    pub fn init_max_hz(bus: &Bus, max_hz: u32) -> Result<(Self, u32), BusError> {
+        let pclk = match bus.instance {
+            1 => APB2_HZ,
+            _ => APB1_HZ,
+        };
+        // Divider 2^(k+1); a plain division keeps shifts out of here.
+        let (mut k, mut hz) = (0u8, pclk / 2);
+        while k < 7 && hz > max_hz {
+            k += 1;
+            hz /= 2;
+        }
+        Ok((Self::init_div(bus, Br::from_bits(k))?, hz))
+    }
+
+    fn init_div(bus: &Bus, br: Br) -> Result<Self, BusError> {
         if bus.kind != BusKind::Spi {
             return Err(BusError::BadInstance);
         }
@@ -60,7 +91,7 @@ impl SpiBus {
         }
         regs.cr1().write(|w| {
             w.set_mstr(Mstr::MASTER);
-            w.set_br(Br::DIV8);
+            w.set_br(br);
             w.set_cpol(Cpol::IDLE_HIGH);
             w.set_cpha(Cpha::SECOND_EDGE);
             w.set_ssm(true);

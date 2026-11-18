@@ -133,6 +133,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
 
 [[package]]
+name = "hotpath"
+version = "0.0.1"
+
+[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -240,6 +244,14 @@ dependencies = [
 [[package]]
 name = "oxi-mavlink"
 version = "0.0.1"
+
+[[package]]
+name = "oxi-osd"
+version = "0.0.1"
+dependencies = [
+ "core-types",
+ "oxi-params",
+]
 
 [[package]]
 name = "oxi-params"

@@ -86,6 +86,8 @@ pub struct Decoded {
     pub baro: Vec<BaroSample>,
     /// Battery monitor samples (schema 16).
     pub battery: Vec<core_types::BatterySample>,
+    /// ESC motor speed replies (schema 20, bidirectional DShot).
+    pub esc_rpm: Vec<core_types::EscRpmSample>,
     /// Magnetometer samples.
     pub mag: Vec<MagSample>,
     /// GNSS fixes.
@@ -162,6 +164,7 @@ pub fn decode(bytes: &[u8]) -> Decoded {
     let mut prev_end = 0usize;
     let mut held = false;
     let mut overloaded = false;
+    let mut last_events: Vec<(Timestamp, String)> = Vec::new();
     for f in Frames::new(bytes) {
         let start = (f.payload.as_ptr() as usize - base).saturating_sub(5);
         if let Some(gap) = bytes.get(prev_end..start) {
@@ -198,13 +201,25 @@ pub fn decode(bytes: &[u8]) -> Decoded {
                 d.counts.outputs += 1;
                 match decode_outputs(f.payload) {
                     Ok(o) => {
-                        for (t, e) in o.events.iter() {
-                            d.events.push(EventRow {
-                                t,
-                                kind: "event",
-                                detail: format!("{e:?}"),
-                            });
+                        // The firmware writes the outputs of a step that
+                        // raised an event at once, and the same step again
+                        // when it is also the 25 Hz sample: its events
+                        // count once.
+                        let these: Vec<(Timestamp, String)> = o
+                            .events
+                            .iter()
+                            .map(|(t, e)| (t, format!("{e:?}")))
+                            .collect();
+                        if these.is_empty() || these != last_events {
+                            for (t, detail) in &these {
+                                d.events.push(EventRow {
+                                    t: *t,
+                                    kind: "event",
+                                    detail: detail.clone(),
+                                });
+                            }
                         }
+                        last_events = these;
                         d.outputs.push(o);
                     }
                     Err(_) => d.counts.undecodable += 1,
@@ -256,6 +271,7 @@ fn add_step(d: &mut Decoded, s: &LoggedStep, held: &mut bool, overloaded: &mut b
     d.imu.extend(s.imu.iter().map(|i| (s.t, *i)));
     d.baro.extend_from_slice(&s.baro);
     d.battery.extend_from_slice(&s.battery);
+    d.esc_rpm.extend_from_slice(&s.esc_rpm);
     d.mag.extend_from_slice(&s.mag);
     d.gnss.extend_from_slice(&s.gnss);
     d.rc.extend(s.rc);
@@ -419,11 +435,12 @@ pub fn summary(d: &Decoded) -> String {
     );
     let _ = writeln!(
         s,
-        "records       : steps {} imu {} baro {} battery {} mag {} gnss {} rc {} outputs {} events {}",
+        "records       : steps {} imu {} baro {} battery {} esc rpm {} mag {} gnss {} rc {} outputs {} events {}",
         c.steps,
         d.imu.len(),
         d.baro.len(),
         d.battery.len(),
+        d.esc_rpm.len(),
         d.mag.len(),
         d.gnss.len(),
         d.rc.len(),
@@ -488,8 +505,8 @@ fn opt<T: ToString>(v: Option<T>) -> String {
 }
 
 /// Writes one CSV file per record kind into `dir` (created if missing):
-/// `imu.csv`, `baro.csv`, `battery.csv`, `mag.csv`, `gnss.csv`, `rc.csv`, `outputs.csv`
-/// (a kind with no records is left out) and always `events.csv`. Every
+/// `imu.csv`, `baro.csv`, `battery.csv`, `esc_rpm.csv`, `mag.csv`, `gnss.csv`, `rc.csv`,
+/// `outputs.csv` (a kind with no records is left out) and always `events.csv`. Every
 /// file starts with `t_us` (as logged) and `t_s` (seconds since the first
 /// step). Returns the files written.
 ///
@@ -554,6 +571,37 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
                 b.voltage_v,
                 b.current_a.map(|a| a.to_string()).unwrap_or_default()
             )?;
+        }
+        w.flush()?;
+    }
+    if !d.esc_rpm.is_empty() {
+        // Electrical rpm as the ESC reported it and motor rpm with the
+        // header's MOT_POLES; empty: no valid reply from that output.
+        let poles = d.headers.first().map_or(14, |h| {
+            u8::try_from(h.params.i32(core_autopilot::params::MOT_POLES)).unwrap_or(14)
+        });
+        let mut w = open(dir, "esc_rpm.csv", &mut files)?;
+        write!(w, "t_us,t_s,outputs")?;
+        for k in 1..=core_types::MAX_ESC_OUTPUTS {
+            write!(w, ",erpm_{k}")?;
+        }
+        for k in 1..=core_types::MAX_ESC_OUTPUTS {
+            write!(w, ",rpm_{k}")?;
+        }
+        writeln!(w)?;
+        for e in &d.esc_rpm {
+            write!(w, "{},{:.6},{}", e.t.as_micros(), secs(e.t, t0), e.n)?;
+            for k in 0..core_types::MAX_ESC_OUTPUTS {
+                write!(w, ",{}", opt(e.erpm(k)))?;
+            }
+            for k in 0..core_types::MAX_ESC_OUTPUTS {
+                write!(
+                    w,
+                    ",{}",
+                    opt(e.erpm(k).map(|r| core_types::mechanical_rpm(r, poles)))
+                )?;
+            }
+            writeln!(w)?;
         }
         w.flush()?;
     }
@@ -647,7 +695,7 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
         head.push_str(
             ",roll_rad,pitch_rad,yaw_rad,rate_x_rps,rate_y_rps,rate_z_rps,\
              pos_n_m,pos_e_m,pos_d_m,vel_n_mps,vel_e_mps,vel_d_mps,\
-             torque_x_nm,torque_y_nm,torque_z_nm,force_z_n,saturated,step_us,rate_sp_x_rps,rate_sp_y_rps,rate_sp_z_rps",
+             torque_x_nm,torque_y_nm,torque_z_nm,force_z_n,saturated,step_us,rate_sp_x_rps,rate_sp_y_rps,rate_sp_z_rps,height_m",
         );
         writeln!(w, "{head}")?;
         for o in &d.outputs {
@@ -667,7 +715,7 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
             let e = st.att.to_euler();
             let _ = write!(
                 line,
-                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 e.x,
                 e.y,
                 e.z,
@@ -688,7 +736,8 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
                 opt(o.step_duration.map(|d| d.as_micros())),
                 o.rate_sp_rps.x,
                 o.rate_sp_rps.y,
-                o.rate_sp_rps.z
+                o.rate_sp_rps.z,
+                o.height_m
             );
             writeln!(w, "{line}")?;
         }

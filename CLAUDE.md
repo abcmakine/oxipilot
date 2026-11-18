@@ -10,7 +10,7 @@ pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
 | What we are doing, which work package is next | `docs/work-packages.md` ← **look here first** |
 | What comes next, in phases and steps (bench, first flight, position flight, beyond) | `docs/roadmap.md` |
 | How the system works today (developer book, English) | `docs/book/` (mdBook; `mdbook serve docs/book`) |
-| Why a decision was made this way | `docs/adr/` (0001..0024) |
+| Why a decision was made this way | `docs/adr/` (0001..0027) |
 | The whole plan (892 lines, market + regulation + roadmap) | `docs/plan/project-plan.md` |
 | Which license applies to which crate | `docs/lisanslama.md` |
 | Code copying rules | `docs/temiz-oda-politikasi.md` |
@@ -48,6 +48,9 @@ plus the relevant ADR is enough.
 7. **F405 size budget.** If it is exceeded, the PR is rejected. Latest
    measurement and history: `docs/work-packages.md` → "Size history".
 8. **The control loop is not async** (ADR-0002). Async is for I/O only.
+9. **The step's machine code does not depend on the rest of the binary**
+   (ADR-0026): per-step driver code out of line with plain index loops, no
+   machine outliner; gate `hotpath` (`HOTPATH_WRITE=1` to accept, with a reason).
 
 ## Commands
 

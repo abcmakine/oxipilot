@@ -73,7 +73,7 @@ pub fn sys_status(h: &Health) -> SysStatus {
 }
 
 /// Every [`RejectReason`], so a code (`reason as u32`) maps back.
-const REASONS: [RejectReason; 26] = [
+const REASONS: [RejectReason; 27] = [
     RejectReason::EstimatorNotReady,
     RejectReason::ModeUnsupportedForVehicle,
     RejectReason::MissingSensorForMode,
@@ -100,6 +100,7 @@ const REASONS: [RejectReason; 26] = [
     RejectReason::SystemOverloaded,
     RejectReason::BatteryLow,
     RejectReason::ArmSwitchHigh,
+    RejectReason::NoEscRpm,
 ];
 
 /// The reason whose code (`reason as u32`) is `code`.
@@ -162,6 +163,7 @@ pub fn reason_text(code: u32, platform: PlatformContext) -> &'static str {
         Some(RejectReason::SystemOverloaded) => "system overloaded",
         Some(RejectReason::BatteryLow) => "battery low (BAT_WARN_V)",
         Some(RejectReason::ArmSwitchHigh) => "arm switch was on: off, then on",
+        Some(RejectReason::NoEscRpm) => "no ESC rpm reply (MOT_BIDIR 1)",
         None => "?",
     }
 }
@@ -253,13 +255,15 @@ pub fn boot_text(problem: Option<&str>, reset: ResetCause, problem_severity: u8)
 /// the estimate has them (NaN otherwise). `None` while the height
 /// estimate is not valid: no height is then sent at all, so a ground
 /// station never stops a climb on a number the vehicle does not trust.
+///
+/// `height_m` is `Outputs::height_m`, the height above the ground
+/// reference: `z` is its negative, so a vehicle standing disarmed reads
+/// zero however far the barometer has drifted since power-up.
 #[must_use]
-pub fn local_position(s: &State, time_boot_ms: u32) -> Option<LocalPositionNed> {
+pub fn local_position(s: &State, height_m: f32, time_boot_ms: u32) -> Option<LocalPositionNed> {
     let f = s.flags;
-    let height = f.initialized
-        && f.vertical_valid
-        && s.pos_ned_m.z.is_finite()
-        && s.vel_ned_mps.z.is_finite();
+    let height =
+        f.initialized && f.vertical_valid && height_m.is_finite() && s.vel_ned_mps.z.is_finite();
     if !height {
         return None;
     }
@@ -270,7 +274,7 @@ pub fn local_position(s: &State, time_boot_ms: u32) -> Option<LocalPositionNed> 
         time_boot_ms,
         x: known(pos, s.pos_ned_m.x),
         y: known(pos, s.pos_ned_m.y),
-        z: s.pos_ned_m.z,
+        z: -height_m,
         vx: known(vel, s.vel_ned_mps.x),
         vy: known(vel, s.vel_ned_mps.y),
         vz: s.vel_ned_mps.z,

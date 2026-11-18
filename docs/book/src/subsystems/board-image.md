@@ -199,6 +199,40 @@ and writes the duty every step. The Crazyflie's 328125 Hz on TIM2/TIM4
 (84 MHz) is 256 ticks: 8-bit duty, as the stock firmware. Its safe states
 are in [Drivers](drivers.md#brushed-motor-output).
 
+## Bidirectional DShot capture
+
+ADR-0025. Reading the ESCs' replies (`MOT_BIDIR` 1) needs, per GPIO port
+of the DShot motor pins, a DMA stream that a timer request paces and that
+can read the port's input register. Nothing in the board file asks for
+it; boardlint places it for every DShot motor group from the MCU table:
+
+- `[mcu] gpio_dma` lists the DMA controllers whose peripheral port
+  reaches the GPIO ports (`[2]` on the STM32F405: only DMA2).
+- Any `timN_up` or `timN_chK` DMA request of the table on such a
+  controller is a candidate (no pin is involved: a compare channel's
+  request fires every timer period). The F405 table has `tim1_up` and
+  `tim8_up` for this, besides the channel requests motor outputs use.
+- It is solved after the main assignment, which it never changes; it
+  takes a stream nothing else holds and a timer no servo output uses. The
+  motor outputs' own timer and DMA picks are not held against it: they
+  belong to a timer-driven DShot that never runs together with the
+  CPU-timed output the capture serves.
+- The result goes into the optional record `TAG_BDSHOT_CAPTURE` (5): six
+  bytes per port (port index, timer, request `0` update or `1..=4`
+  channel, DMA controller, stream, channel). `boardlint -v` prints it as
+  `capture.portA -> tim1_ch1 + dma2.s1.c6`.
+- A board where it cannot be placed passes with a warning ("no
+  bidirectional DShot capture"), gets no record, and with `MOT_BIDIR` 1
+  boots with plain DShot and the status line `bdshot: board has no reply
+  capture, plain DShot` (arming is then refused, see
+  [Drivers](drivers.md#bidirectional-dshot-motor-speed-from-the-escs-b11)).
+
+The GEPRC F405 gets port A on TIM1's channel 1 request (DMA2 stream 1)
+and port C on its channel 2 request (DMA2 stream 2). Its image and the
+example board's grew by this record; the Crazyflie's (brushed) is byte
+for byte the same. A firmware from before the record rejects such an
+image (unknown record), so image and firmware go together.
+
 ## Firmware start after a kept bootloader (`app_offset`)
 
 A board that keeps its own bootloader at the bottom of flash says where
@@ -235,6 +269,31 @@ warns about it. What the rate changes in the firmware: [Timing](../architecture/
 ways) lists the LEDs beside the status LED (`board.led`). boardlint
 checks the pins; the image does not carry them yet.
 
+## Analog OSD (`[osd]`)
+
+ADR-0027. A board with a character-overlay chip names it:
+
+```toml
+[bus.spi1]  # OSD only
+sck = "PA5"
+miso = "PA6"
+mosi = "PA7"
+
+[osd]
+type = "max7456"   # also the AT7456E
+bus = "spi1"
+cs = "PA4"
+# spi_hz = 10000000  (default and maximum)
+```
+
+boardlint requires a known chip, an SPI bus no sensor is on (the chip is
+written from an I/O task; a sensor read on the same bus could interrupt
+it mid-transfer) and a chip-select pin used nowhere else. The image
+carries record 6 (`TAG_OSD`); the firmware sets the bus up at the fastest
+clock at or under `spi_hz` (SPI1: 5.25 MHz). A board without the section
+(the Crazyflie) has no record and runs no OSD task. Adding the GEPRC's
+`spi1` changed none of its other solver picks.
+
 ## Optional image records
 
 Format version 4 ends with the ADC block. Since ADR-0024 the payload may
@@ -247,10 +306,13 @@ it:
 | 2 | `TAG_LOOP_HZ` | `u16` Hz |
 | 3 | `TAG_OUTPUT_HZ` | `u32` per output, image order (0: not timer PWM) |
 | 4 | `TAG_UART_EXTRA` | UART index, flow pin, flags (bit 0 pull-up), `u32` baud (0: the function's own); one per UART |
+| 5 | `TAG_BDSHOT_CAPTURE` | per motor GPIO port: port, timer, request, DMA controller, stream, channel ([above](#bidirectional-dshot-capture)) |
+| 6 | `TAG_OSD` | bus index, chip select, chip (0 MAX7456), `u16` highest SPI clock in kHz ([above](#analog-osd-osd)) |
 
 A board that uses none of them gives the same bytes as before (the GEPRC
-and `ornek-f405` images are byte-identical to those built before the
-records), so the version stayed 4. A decoder older than the records
+and `ornek-f405` images were byte-identical to those built before the
+records, until record 5, which every DShot board whose capture can be
+placed now carries, and record 6 on a board with an OSD), so the version stayed 4. A decoder older than the records
 rejects an image that has them (trailing data), and the current decoder
 rejects an unknown tag or a record of the wrong length: a board feature
 is never dropped silently.

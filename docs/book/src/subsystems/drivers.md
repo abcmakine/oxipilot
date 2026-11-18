@@ -144,6 +144,65 @@ spin a motor. The output is built so that cannot happen by mistake:
 - **Bench check:** `COMMAND_LONG` 31010 (`MAV_CMD_USER_1`, param1 = tone
   1..5) beeps every ESC, refused while armed.
 
+## Bidirectional DShot: motor speed from the ESCs (B11)
+
+ADR-0025. With `MOT_BIDIR` 1 (from the next boot; default 0) the ESCs
+answer every frame with their motor speed on the same wire. **Code only:
+nothing of it has run on a board yet.**
+
+- **Off by default, unchanged when off.** With `MOT_BIDIR` 0 the output is
+  the plain DShot above: the same edge table, code path and duty, pins
+  low between frames.
+- **Frames:** the same 48 edges at the same times with the levels swapped
+  (idle high, each bit starts low, a 0 returns high at 7/20, a 1 at
+  14/20), from the same `esc_frames` decision with the checksum inverted
+  (`oxi_drivers::esc::bdshot::to_bidirectional`).
+- **Capture without CPU:** right after the frame (still masked) the pins
+  become inputs with the pull-up and one DMA stream per GPIO port of the
+  motor pins copies the port's input register at a timer's request, 256
+  samples at 4 per reply bit (`platform_embassy::bdshot`). The stream,
+  timer request and channel come from the board image's capture record
+  (boardlint, [Board image](board-image.md#bidirectional-dshot-capture));
+  a board without one keeps plain DShot and says so.
+- **Decoding outside the control interrupt:** an I/O task
+  (`firmware/src/bdshot.rs`) decodes each finished capture with the pure,
+  host-tested `oxi_drivers::esc::bdshot::decode_reply` (run lengths
+  rounded to whole bits, so one sample of jitter is fine and a
+  one-sample spike is rejected; GCR, checksum; extended telemetry frames
+  recognised but not interpreted) and hands an `EscRpmSample` to the
+  core in `Inputs::esc_rpm` the next step (logged, replayed).
+- **Before arming:** with `MOT_BIDIR` 1 the core refuses to arm until
+  every output answered within 500 ms (`no ESC rpm reply (MOT_BIDIR 1)`):
+  an ESC that does not know bidirectional DShot does not spin on inverted
+  frames, and that must show on the bench, not on the first throttle.
+  Once armed nothing changes; lost replies only show in the status line.
+- **Shown:** the rotating status line `rpm 8571 8600 - 8540 err 0% skip 0
+  cut 0` (motor rpm from `MOT_POLES`, `-` for an output silent for 1 s,
+  rejected replies since the last line, frames not captured, captures cut)
+  or a warning naming what is missing; MAVLink `ESC_STATUS` at 5 Hz over
+  USB.
+- **Not used for control yet:** INDI and an RPM filter are later steps.
+
+Computed (not measured) cost: under 1.5 us more with interrupts masked,
+2 to 4 us more per control step, about 40 us per step of decoding in the
+I/O executor for a quad, 4 KB of SRAM for two capture buffers.
+
+Measured on the GEPRC F405 (2026-11-18), a build with this driver flashed
+with `MOT_BIDIR` 0: load 25 %, worst step 489 us, motor segment 58 us.
+The first build measured 28 % and 75..79 us: at `opt-level = "z"` the
+second user of the plain path's iterator adapters made the compiler call
+them out of line (64 calls a step); `send_bidirectional` uses index loops
+and a volatile read now, which restored the plain path. Nothing with
+`MOT_BIDIR` 1 has run on a board.
+
+**Bench procedure (props off, battery):** set `MOT_BIDIR` 1, Save,
+reboot; plug the battery. Watch the `rpm ...` status line: four numbers
+of 0 (stopped motors answer "stopped") and `err 0%`, and the `prearm:`
+line must not say `no ESC rpm reply`. A motor test at 10 % must show that
+output's rpm rising well above 0 while it runs and back to 0 after, the
+others staying at 0 (that output is the motor that turned). A line `bdshot: no ESC replies` or a
+refused arm means the ESCs did not answer: set `MOT_BIDIR` 0 and report.
+
 ## Brushed motor output
 
 A board whose `[out.motor] protocol` is `brushed` drives each motor's
@@ -392,7 +451,11 @@ SmartAudio is told the table channel when the frequency is in the
 standard table (works with locked user frequencies) and the frequency
 otherwise; Tramp always the frequency. Status lines:
 `vtx sa2.1 A1 5865MHz 25mW L1/4 q N bad B` and
-`vtx levels 25 100 400 800 mW`.
+`vtx levels 25 100 400 800 mW`. When no answer came since the line
+before, the line reads `vtx silent, was sa2.1 5865MHz, q N bad B`; the
+receiver's device line likewise reads `rc dev silent, was <name>` when
+no byte arrived since it was last written (both are powered by the
+battery on a typical quad, so they fall silent when it is pulled).
 
 The band table with its names and the power labels live in the ground
 station (OxiDeck: VEHICLE → VTX, standard table or an imported Betaflight
@@ -401,6 +464,14 @@ VTX table file), not in the vehicle.
 Measured on the GEPRC F405 with a SmartAudio 2.1 transmitter: power
 29 dBm → 14 dBm at boot and back by parameter. **Host-tested only:**
 Tramp, SmartAudio 1/2 power, frequency, channel and pit commands.
+
+## Analog OSD (MAX7456)
+
+`oxi_drivers::osd::max7456`, against `SpiDevice` like the flash. Detect by
+OSDM's reset value, software reset, configure, a once-a-second check and
+`flush`, which writes only changed cells in auto-increment runs (at most
+128 bytes per chip-select period). The layout, the settings and the task
+are on the [Analog OSD](osd.md) page.
 
 ## Known chip behaviour
 

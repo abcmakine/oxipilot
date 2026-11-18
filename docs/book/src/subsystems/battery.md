@@ -20,7 +20,7 @@ None of these refuses an arm or triggers anything.
 | Step | Rule |
 |---|---|
 | Filter | first-order low-pass, 1 s (`FILTER_TC_S`), restarted at the first sample of a pack |
-| Cells | `BAT_CELLS`, or with 0 counted 0.5 s after the pack appears: one more than the voltage over 4.25 V, 7, 9 and 11 taken for 8, 10 and 12 (INAV's rule). `BatteryDetected` once (`battery 4S, 16.42 V`) |
+| Cells | `BAT_CELLS`, or with 0 counted once the voltage has stood still for 0.5 s (each sample within 3 % of the filtered voltage): one more than the voltage over `BAT_DET_V` (4.25 V), and raised later if the voltage is more than the counted cells can hold, never lowered (a 6S pack counted 0.5 s after it appeared was taken for 2S at 7.86 V on the GEPRC F405, 2026-11-18); 7, 9 and 11 taken for 8, 10 and 12 (INAV's rule). `BatteryDetected` once (`battery 4S, 16.42 V`) |
 | Warning | filtered voltage under `BAT_WARN_V` x cells for 2 s (`CONFIRM`): `BatteryWarning` once per pack (`battery low: 13.95 V`) |
 | Critical | under `BAT_CRIT_V` x cells (at most the warning level) for 2 s: `BatteryCritical` once per pack (`BATTERY CRITICAL: 13.10 V`), and the action below |
 | Arming | refused while the filtered voltage is under the warning level, without the 2 s (`BatteryLow`, `arm refused: battery low (BAT_WARN_V)`) |
@@ -79,8 +79,12 @@ task, eight conversions averaged, scales by `BAT_V_SCALE` (default 11, the
 usual 11:1 divider, Betaflight's `vbat_scale` 110) and hands the sample to
 the control loop through a topic. `SYS_STATUS` carries the voltage at 1 Hz
 (see [MAVLink contract](../reference/mavlink.md)). The current input is in
-the board image but not read. **Not verified on the board**: the bench
-check against a multimeter is step 11 on
+the board image but not read. **Seen on the GEPRC F405 (2026-11-18):** on
+USB power the pin reads 0.75 V and the monitor reports no battery; on a 6S
+pack the board read 22.26 V against 22.65 V on a multimeter (a
+`BAT_V_SCALE` of 11.19 would fit this board). **Not verified on the
+board:** the corrected cell count with a battery, and the warning and
+critical levels on a real discharge. The bench check is step 11 on
 [Testing and measuring](../contributing/testing.md#on-the-board).
 
 A board whose power co-processor measures the battery (the Crazyflie's

@@ -225,6 +225,16 @@ fn crc_extra_constants_are_computed_from_the_definitions() {
     assert_eq!(SysStatus::ID, 1);
     assert_eq!(ServoOutputRaw::CRC_EXTRA, 222);
     assert_eq!(ServoOutputRaw::ID, 36);
+    // ESC_STATUS (#291): the arrays count in the CRC with their length.
+    let es = [
+        ("uint64_t", "time_usec", 0),
+        ("int32_t", "rpm", 4),
+        ("float", "voltage", 4),
+        ("float", "current", 4),
+        ("uint8_t", "index", 0),
+    ];
+    assert_eq!(crc_extra("ESC_STATUS", &es), EscStatus::CRC_EXTRA);
+    assert_eq!((EscStatus::ID, EscStatus::LEN), (291, 8 + 16 + 16 + 16 + 1));
     // RC_CHANNELS (#65).
     let names = [
         "chan1_raw",
@@ -356,6 +366,15 @@ fn rc_channels_and_servo_output_round_trip() {
         servo7_raw: 1003,
         servo8_raw: 1999,
         port: 1,
+    });
+    round_trip(EscStatus {
+        time_usec: 123_456_789,
+        rpm0: 8571,
+        rpm1: 0,
+        rpm2: 30_000,
+        rpm3: -1,
+        index: 4,
+        ..EscStatus::default()
     });
 }
 

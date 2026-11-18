@@ -81,15 +81,17 @@ with the SITL), for example
 `prearm: no RC`, `prearm: throttle not low`, `prearm: estimator not
 ready`, `prearm: compliance (Remote ID/fence)`, `prearm: kill switch is
 on`, `prearm: unexpected reset, reboot`, `prearm: battery low
-(BAT_WARN_V)`, `prearm: board setup fault (boot message)`.
+(BAT_WARN_V)`, `prearm: board setup fault (boot message)`, `prearm: no
+ESC rpm reply (MOT_BIDIR 1)`.
 
 | Message | SITL link (`sim-runner`) | Board firmware |
 |---|---|---|
 | `HEARTBEAT` | out | out, 1 Hz; armed flag and `custom_mode` from the core; ACTIVE while armed, CRITICAL on a boot or firmware CRC failure and in SafetyOverride |
 | `ATTITUDE` | out, 50 Hz | out, ~25 Hz (one per telemetry tick, ~40 ms) |
 | `GLOBAL_POSITION_INT` | out, 10 Hz | - |
-| `LOCAL_POSITION_NED` | out, 5 Hz, as the board | out, 5 Hz on USB and on the radio, only while the height estimate is valid (`initialized` and `vertical_valid`; nothing is sent otherwise): `z` the estimator's height (down, m, from the NED origin), `vz` its climb rate; `x`, `y` only with a valid horizontal position and `vx`, `vy` only with a valid horizontal velocity, NaN otherwise (a board without GNSS sends NaN there). 40 bytes a frame (`oxi_report::local_position`) |
+| `LOCAL_POSITION_NED` | out, 5 Hz, as the board | out, 5 Hz on USB and on the radio, only while the height estimate is valid (`initialized` and `vertical_valid`; nothing is sent otherwise): `z` the height above the ground reference, negated (down, m; `Outputs::height_m`: the reference follows the estimate while disarmed, so a vehicle standing on the ground reads zero however far the barometer drifts, and stays where it was at arming), `vz` the estimator's climb rate; `x`, `y` only with a valid horizontal position and `vx`, `vy` only with a valid horizontal velocity, NaN otherwise (a board without GNSS sends NaN there). 40 bytes a frame (`oxi_report::local_position`) |
 | `SERVO_OUTPUT_RAW` | - | out, ~8 Hz: what the first eight outputs get, us (1000 stop/idle .. 2000 full), after the output map, the bench limit and the motor test |
+| `ESC_STATUS` (#291) | - | out, 5 Hz on USB while bidirectional DShot replies run (`MOT_BIDIR` 1, ADR-0025; code only, not run on a board): `rpm` of outputs 1..4, motor rpm from the ESCs' eRPM and `MOT_POLES` (0 for an output silent for 1 s), `index` 0, voltage and current 0 (not measured). The common.xml message QGroundControl shows; not sent otherwise |
 | `GPS_RAW_INT` | - | out, 5 Hz while a port has the GPS role: the receiver's own solution (not the estimate). `fix_type` 1 no fix .. 6 RTK fixed (1 with zeros while nothing came for 2 s), `lat`/`lon` 1e-7 deg, `alt` above mean sea level and `alt_ellipsoid`, mm; `eph` carries the position DOP of `NAV-PVT` (there is no HDOP in it), `epv` 65535; `vel` ground speed cm/s, `cog` course cdeg (65535 under 0.5 m/s); `satellites_visible` the satellites used; `h_acc`, `v_acc` mm and `vel_acc` mm/s from the receiver; `time_usec` UTC when the receiver has resolved it, else since boot. Not sent without a GPS port |
 | `RC_CHANNELS` | - | out, ~8 Hz: 16 CRSF channels while frames arrive, `chancount` 0 otherwise, link quality in `rssi` (0..254) |
 | `SYS_STATUS` | out, 1 Hz: the core's filtered pack voltage and the simulated current, the sensor, `AHRS` and `PREARM_CHECK` bits (B7a) | out, 1 Hz: the ADC task's latest pack voltage (B1, not verified on the board), current -1 (not read), the sensor, `AHRS` and `PREARM_CHECK` bits and the load (B7a, not verified on the board); its own frame slot, so the `GPS_RAW_INT` of the same tick goes out too (five a second) |
@@ -216,6 +218,30 @@ The texts are the contract (the board has no `MAG_CAL_PROGRESS` /
 result are in the flight log (`Event::MagCalProgress`,
 `Event::MagCalibration`, the parameter changes).
 
+## OSD settings (component 157)
+
+ADR-0027 has the full contract. The OSD layout is a parameter table of
+its own, reached with the ordinary parameter messages addressed to
+`target_system` 1, `target_component` **157** (`MAV_COMP_ID_OSD`):
+
+| Message | Direction | Use |
+|---|---|---|
+| `PARAM_REQUEST_LIST` (#21) | in, to 157 | all 18 values, `PARAM_VALUE` from component 157 |
+| `PARAM_REQUEST_READ` (#20) | in, to 157 | one, by index or name |
+| `PARAM_SET` (#23) | in, to 157 | applied at the next frame; answered with the value in effect (a refused value comes back unchanged) |
+| `PARAM_VALUE` (#22) | out, from 157 | INT32, the integer C-cast into the float |
+
+A broadcast (`target_component` 0) is answered by the autopilot alone.
+Component 157 sends no heartbeat. Names: `OSD_VIDEO` (0 camera, 1 PAL,
+2 NTSC), `OSD_FONT` (0 ASCII, 1 Betaflight symbols), then one packed
+value per element, `OSD_NAME_POS`, `OSD_BATV_POS`, `OSD_CELLV_POS`,
+`OSD_MODE_POS`, `OSD_ARM_POS`, `OSD_WARN_POS`, `OSD_TIME_POS`,
+`OSD_ALT_POS`, `OSD_VSPD_POS`, `OSD_THR_POS`, `OSD_LINK_POS`,
+`OSD_GPS_POS`, `OSD_HDG_POS`, `OSD_AHI_POS`, `OSD_CROSS_POS` (value =
+shown * 1024 + row * 32 + column; column 0..29, row 0..15), and the
+read-only `OSD_STATUS` (index 17). Save is the autopilot's
+`MAV_CMD_PREFLIGHT_STORAGE` param1 1; it keeps both tables.
+
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
@@ -223,7 +249,15 @@ Besides the notices, one status line goes out per second, rotating over
 bad B flow F rssi -55 drop D/U`, radio packets in and out, syslink
 checksum errors, sends held back by flow control, the radio's RSSI in dBm
 (0: none fresh, BLE reports none), tunnel frames dropped down / pieces
-dropped up) (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
+dropped up; one more while `MOT_BIDIR` is 1, after the syslink slot if
+there is one: `rpm 8571 8600 - 8540 err 0% skip 0 cut 0`, motor rpm of
+outputs 1..4 (`-`: silent for 1 s), the share of rejected ESC replies
+since the last line, frames not captured and captures cut short, or a
+WARNING `bdshot: no ESC replies (ESC without bidir DShot?)`, `bdshot:
+board has no reply capture, plain DShot`, `bdshot: capture setup failed,
+plain DShot`, `bdshot: outputs are not DShot`; ADR-0025; and one more on
+a board with an OSD record, after those: `osd pal auto cam frames N re R
+spi Mus`, [Analog OSD](../subsystems/osd.md)) (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
 and reset cause (every boot line ends with the reset cause: `Oxipilot
 ready, reset: <cause>`, or a boot problem such as `board image has no
 crystal; reset: pin`, `imu did not answer (WHO_AM_I); reset: power-on`;

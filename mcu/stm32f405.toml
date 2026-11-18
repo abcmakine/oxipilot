@@ -29,6 +29,10 @@
 [mcu]
 name = "stm32f405"
 source = "ST DS8626 (alternate function mapping), ST RM0090 (DMA request mapping) - document revision to be filled in at verification"
+# RM0090 (DMA controller, system implementation): only DMA2's peripheral
+# port is connected to the AHB1 bus that holds the GPIO ports, so only DMA2
+# can read a port's input register (bidirectional DShot capture, ADR-0025).
+gpio_dma = [2]
 
 # --- ADC inputs (battery monitor): analog mode, ADC123_INn ---
 
@@ -238,6 +242,16 @@ verified = false
 
 [dma.tim1_ch3]
 options = [{ dma = 2, stream = 6, channel = 6 }, { dma = 2, stream = 6, channel = 0 }]
+verified = false
+
+# Timer update requests (RM0090 DMA2 request mapping): pace the
+# bidirectional DShot capture (ADR-0025); no pin involved.
+[dma.tim1_up]
+options = [{ dma = 2, stream = 5, channel = 6 }]
+verified = false
+
+[dma.tim8_up]
+options = [{ dma = 2, stream = 1, channel = 7 }]
 verified = false
 
 # SPI2 (GEPRC F405: 16 MB log flash, W25Q128), from DS8626 knowledge.

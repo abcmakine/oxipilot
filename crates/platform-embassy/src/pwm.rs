@@ -81,7 +81,7 @@ static PIN_CODE: [AtomicU8; MAX_OUTPUTS] =
 
 /// Base address of a timer with output channels; `None` for the timers
 /// this platform keeps for itself or that have no channels.
-const fn base(timer: u8) -> Option<usize> {
+pub(crate) const fn base(timer: u8) -> Option<usize> {
     Some(match timer {
         1 => 0x4001_0000,
         2 => 0x4000_0000,
@@ -111,7 +111,7 @@ pub const fn timer_clock_hz(timer: u8) -> Option<u32> {
     }
 }
 
-fn enable_clock(timer: u8) {
+pub(crate) fn enable_clock(timer: u8) {
     match timer {
         1 => pac::RCC.apb2enr().modify(|w| w.set_tim1en(true)),
         8 => pac::RCC.apb2enr().modify(|w| w.set_tim8en(true)),
@@ -259,11 +259,21 @@ impl TimerPwm {
 
     /// Writes one compare value per output (missing ones: 0). Takes
     /// effect at the next period (preload).
+    ///
+    /// Runs in every control step (ADR-0026): out of line and a plain
+    /// index loop, so its code does not depend on `new`'s use of the same
+    /// iterator adapters (at `opt-level = "z"` it called `Enumerate::next`
+    /// once per output).
+    #[inline(never)]
     pub fn set(&mut self, compare: &[u32]) {
-        for (k, &(ccr, period)) in self.out.iter().enumerate().take(self.n) {
-            let c = compare.get(k).copied().unwrap_or(0).min(period);
-            // SAFETY: `ccr` is a compare register set up in `new`.
-            unsafe { write(ccr, c) };
+        let mut k = 0;
+        while k < self.n {
+            if let Some(&(ccr, period)) = self.out.get(k) {
+                let c = compare.get(k).copied().unwrap_or(0).min(period);
+                // SAFETY: `ccr` is a compare register set up in `new`.
+                unsafe { write(ccr, c) };
+            }
+            k += 1;
         }
     }
 }

@@ -36,13 +36,13 @@ first, keep the [Code map](reference/code-map.md) and the
 | Phase 1 item | Status |
 |---|---|
 | HAL: STM32F4 port | Running on a GEPRC F405: clocks, SPI, I2C, USB, timers, flash, watchdog |
-| Drivers: ICM-42688-P, BMP280/DPS310, u-blox, SBUS/CRSF, DShot | IMU, DPS310, CRSF (channels to the core, arm and mode switches) and DShot (motor order, direction and motor test checked props off) on the board; GNSS in SITL/host only |
+| Drivers: ICM-42688-P, BMP280/DPS310, u-blox, SBUS/CRSF, DShot | IMU, DPS310, CRSF (channels to the core, arm and mode switches), DShot (motor order, direction and motor test checked props off) and the battery voltage (ADC, read against a multimeter on 2026-11-18) on the board; GNSS and compass tasks exist and are build-checked, never tried on the board; bidirectional DShot is code only |
 | Reduced InEKF, SITL then replay | Done; rate split (ADR-0012) measured on the board |
 | INDI attitude control | Done in SITL and JSBSim |
 | Quadrotor vehicle plug-in | Done; quad +, hexa X/+, octo X/+ as well, one firmware (ADR-0016) |
 | MAVLink 2 + QGroundControl compatibility | MAVLink 2 with OxiDeck (ADR-0011); QGroundControl not yet verified |
 | Compliance v1: geofence, basic Remote ID | Done; bench profile for the desk |
 | Binary logging + host decoder | On-board flight log on the SPI flash (`LOG_MODE`: normal PX4-like rates, or replay with every input) and replay on the host; download over MAVLink (`logget`) and the decoder `logdec` (CSV, summary, gyro spectrum) |
-| **Gate:** stabilize and position-hold flight on an F405 | **Not yet flown** - arming from the transmitter, motor order and direction are done on the bench; next: `BENCH_PROFILE` off and a first hover in Stabilize |
+| **Gate:** stabilize and position-hold flight on an F405 | **Not yet flown** - arming from the transmitter (also with a 6S pack, props off, 2026-11-18), motor order and direction are done on the bench; next: the battery-dependent checks, `BENCH_PROFILE` off and a first hover in Stabilize |
 
 The work log with every package and measurement is `docs/work-packages.md`.

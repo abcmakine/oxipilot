@@ -147,6 +147,49 @@ fn check_drivers(board: &BoardDef, drivers: &DriverCatalog, r: &mut Report) {
 /// The log flash must not share the IMU's SPI bus: the IMU is read in the
 /// control interrupt, which would preempt a flash transfer in thread mode
 /// on the same bus mid-frame. The firmware also refuses it at boot.
+/// ADR-0027: a known OSD chip on an SPI bus of its own, at a clock it
+/// takes.
+fn check_osd(board: &BoardDef, r: &mut Report) {
+    let Some(o) = &board.osd else { return };
+    if !crate::board::OSD_CHIPS.contains(&o.kind.as_str()) {
+        r.schema(format!(
+            "osd.type = \"{}\": unknown OSD chip (known: {})",
+            o.kind,
+            crate::board::OSD_CHIPS.join(", ")
+        ));
+    }
+    match board.bus.get(&o.bus).map(|_| bus_kind(&o.bus)) {
+        None => r.schema(format!(
+            "osd.bus = \"{}\": no such [bus.{}] is defined",
+            o.bus, o.bus
+        )),
+        Some(Some("spi")) => {}
+        Some(_) => r.schema(format!(
+            "osd.bus = \"{}\": the OSD chip needs an SPI bus",
+            o.bus
+        )),
+    }
+    for name in board
+        .sensor
+        .iter()
+        .filter(|(_, s)| s.bus == o.bus)
+        .map(|(k, _)| k)
+    {
+        r.schema(format!(
+            "osd.bus = \"{}\" is also sensor.{name}'s: the OSD needs its own SPI bus",
+            o.bus
+        ));
+    }
+    if let Some(hz) = o.spi_hz
+        && !(1_000_000..=crate::board::OSD_SPI_HZ_MAX).contains(&hz)
+    {
+        r.schema(format!(
+            "osd.spi_hz = {hz}: expected 1000000..={}",
+            crate::board::OSD_SPI_HZ_MAX
+        ));
+    }
+}
+
 fn check_log_flash_bus(board: &BoardDef, r: &mut Report) {
     use crate::drivers::family_of;
     for (fname, f) in board.sensor.iter().filter(|(k, _)| family_of(k) == "flash") {
@@ -249,10 +292,14 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
     check_adc(board, mcu, &mut r);
     check_drivers(board, drivers, &mut r);
     check_log_flash_bus(board, &mut r);
+    check_osd(board, &mut r);
     check_port_functions(board, mcu, &mut r);
     let requests = build_requests(board, mcu, &mut r);
     if !r.has_errors() {
         solve_and_report(&requests, &mut r);
+        if !r.has_errors() {
+            solve_capture(board, mcu, &requests, &mut r);
+        }
     }
     warn_unverified(&usages, &requests, board, mcu, &mut r);
     r
@@ -433,6 +480,9 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
         }
     }
 
+    if let Some(o) = &board.osd {
+        add(r, &o.cs, "osd.cs".to_string(), None);
+    }
     if let Some(led) = &board.board.led {
         add(r, led, "board.led".to_string(), None);
     }
@@ -699,6 +749,104 @@ fn solve_and_report(reqs: &[Request], r: &mut Report) {
     ));
 }
 
+/// The request name of the bidirectional DShot capture of GPIO port
+/// `port` (`'A'`...), as it appears in [`Report::assignment`].
+#[must_use]
+pub fn capture_request(port: char) -> String {
+    format!("capture.port{port}")
+}
+
+/// Bidirectional DShot capture (ADR-0025): for each GPIO port that holds a
+/// DShot motor pin, a timer DMA request (`timN_up` or `timN_chK`) on a
+/// controller the MCU table lists in `gpio_dma`, so the stream can copy
+/// that port's input register while the ESCs reply.
+///
+/// Solved after, and without changing, the main assignment: every request
+/// of it keeps its choice, except the motor outputs' own timer channel and
+/// DMA picks, which belong to a timer-driven DShot that never runs together
+/// with the CPU-timed output the capture serves. A capture that cannot be
+/// placed is a warning, not an error: the board then has unidirectional
+/// DShot only and says so at boot.
+fn solve_capture(board: &BoardDef, mcu: &McuDef, reqs: &[Request], r: &mut Report) {
+    let Some(motor) = board.out.get("motor").filter(|o| o.protocol.needs_dma()) else {
+        return;
+    };
+    let mut ports: Vec<char> = motor
+        .pins
+        .iter()
+        .filter_map(|p| Pin::parse(p).map(|p| p.to_string()))
+        .filter_map(|p| p.chars().nth(1))
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    let unavailable = |r: &mut Report, why: &str| {
+        r.push(
+            Severity::Warning,
+            Level::Resource,
+            format!("out.motor: no bidirectional DShot capture ({why}); MOT_BIDIR stays off"),
+        );
+    };
+    if mcu.mcu.gpio_dma.is_empty() {
+        unavailable(r, "the MCU table names no DMA that reaches GPIO (gpio_dma)");
+        return;
+    }
+    // The main assignment, pinned (motor outputs left out).
+    let mut all: Vec<Request> = Vec::new();
+    for q in reqs.iter().filter(|q| !q.name.starts_with("out.motor[")) {
+        let Some((_, label)) = r.assignment.iter().find(|(n, _)| *n == q.name) else {
+            continue;
+        };
+        if let Some(c) = q.options.iter().find(|c| c.label == *label) {
+            all.push(Request {
+                name: q.name.clone(),
+                options: std::vec![Choice {
+                    label: c.label.clone(),
+                    res: c.res.clone(),
+                }],
+            });
+        }
+    }
+    let pinned = all.len();
+    for &port in &ports {
+        let mut options = Vec::new();
+        for (name, d) in &mcu.dma {
+            let tim = timer_of(name).or_else(|| {
+                name.strip_suffix("_up")
+                    .filter(|t| t.len() > 3 && t.starts_with("tim"))
+                    .filter(|t| t[3..].bytes().all(|b| b.is_ascii_digit()))
+            });
+            let Some(tim) = tim else { continue };
+            for s in d
+                .options
+                .iter()
+                .filter(|s| mcu.mcu.gpio_dma.contains(&s.dma))
+            {
+                options.push(Choice {
+                    label: format!("{name} + {s}"),
+                    res: std::vec![
+                        Res::Exclusive(stream_key(s)),
+                        Res::Exclusive(name.clone()),
+                        Res::Shared(tim.to_string(), "bdshot capture".to_string()),
+                    ],
+                });
+            }
+        }
+        all.push(Request {
+            name: capture_request(port),
+            options,
+        });
+    }
+    match solve(&all) {
+        Some(pick) => {
+            for (q, &i) in all.iter().zip(&pick).skip(pinned) {
+                r.assignment
+                    .push((q.name.clone(), q.options[i].label.clone()));
+            }
+        }
+        None => unavailable(r, "no free timer DMA request on a GPIO-capable DMA"),
+    }
+}
+
 fn warn_unverified(
     usages: &[Usage],
     reqs: &[Request],
@@ -729,6 +877,13 @@ fn warn_unverified(
             }
         }
     }
+    // The bidirectional DShot capture's timer requests (ADR-0025).
+    dma.extend(
+        r.assignment
+            .iter()
+            .filter(|(q, _)| q.starts_with("capture."))
+            .filter_map(|(_, l)| l.split_whitespace().next().map(str::to_string)),
+    );
     dma.retain(|d| mcu.dma.get(d).is_some_and(|x| !x.verified));
     dma.sort();
     dma.dedup();
@@ -783,6 +938,48 @@ verified = true
             crate::drivers::DriverCatalog::parse(include_str!("../../drivers/manifest.toml"))
                 .unwrap();
         lint(&crate::board::parse(&text).unwrap(), &mcu, &drivers)
+    }
+
+    #[test]
+    fn an_osd_on_a_sensor_bus_or_of_an_unknown_kind_is_rejected() {
+        let r = run("[bus.spi1]
+sck = \"PA0\"
+miso = \"PA1\"
+mosi = \"PA2\"
+             [sensor.imu0]
+type = \"icm42688p\"
+bus = \"spi1\"
+cs = \"PC1\"
+             [osd]
+type = \"max7457\"
+bus = \"spi1\"
+cs = \"PC1\"
+spi_hz = 20000000");
+        let text: std::vec::Vec<std::string::String> =
+            r.diagnostics.iter().map(|d| d.message.clone()).collect();
+        for want in [
+            "unknown OSD chip",
+            "the OSD needs its own SPI bus",
+            "osd.spi_hz = 20000000",
+            "PC1 is used in two places",
+        ] {
+            assert!(text.iter().any(|t| t.contains(want)), "{want}: {text:?}");
+        }
+    }
+
+    #[test]
+    fn an_osd_on_a_missing_bus_is_rejected() {
+        let r = run("[osd]
+type = \"max7456\"
+bus = \"spi1\"
+cs = \"PC1\"");
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.message.contains("osd.bus = \"spi1\": no such")),
+            "{:?}",
+            r.diagnostics
+        );
     }
 
     #[test]

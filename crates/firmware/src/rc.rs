@@ -29,6 +29,9 @@ static GOOD: AtomicU32 = AtomicU32::new(0);
 static BAD: AtomicU32 = AtomicU32::new(0);
 static INFOS: AtomicU32 = AtomicU32::new(0);
 static PINGS: AtomicU32 = AtomicU32::new(0);
+/// `RX_COUNT` when the device line was last written: no byte since then
+/// means the receiver went silent (it is powered by the battery only).
+static RX_SHOWN: AtomicU32 = AtomicU32::new(u32::MAX);
 static DEVICE: Topic<DeviceInfo, 1> = Topic::new();
 static CH: [AtomicU16; 16] = [const { AtomicU16::new(0) }; 16];
 /// Link quality, percent (255: not reported yet).
@@ -152,10 +155,16 @@ pub fn link_text(t: &mut impl core::fmt::Write) {
     );
 }
 
-/// `rc dev <name> v<a.b.c> ch <1..4>` or a note when nothing answered.
+/// `rc dev <name> v<a.b.c> ch <1..4>`, a note when nothing answered, or
+/// `rc dev silent, was <name>` when no byte came since the line before.
 pub fn device_text(t: &mut impl core::fmt::Write) {
     let ch = |i: usize| CH[i].load(Ordering::Relaxed);
+    let rx = RX_COUNT.load(Ordering::Relaxed);
+    let silent = RX_SHOWN.swap(rx, Ordering::Relaxed) == rx;
     match DEVICE.latest() {
+        Some(d) if silent => {
+            let _ = write!(t, "rc dev silent, was {}", d.name_str());
+        }
         Some(d) => {
             let v = d.sw_version;
             let _ = write!(
@@ -182,6 +191,18 @@ pub fn device_text(t: &mut impl core::fmt::Write) {
             );
         }
     }
+}
+
+/// The last link quality a receiver reported, percent (`None`: never).
+pub fn link_quality() -> Option<u8> {
+    Some(LQ.load(Ordering::Relaxed)).filter(|&lq| lq <= 100)
+}
+
+/// The last value of channel `ch` (0-based), us (`None`: no frame yet).
+pub fn channel_us(ch: usize) -> Option<u16> {
+    CH.get(ch)
+        .map(|c| c.load(Ordering::Relaxed))
+        .filter(|&v| v > 0)
 }
 
 /// `RC_CHANNELS` for the ground station: the 16 CRSF channels while frames

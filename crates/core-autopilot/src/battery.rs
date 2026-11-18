@@ -30,8 +30,14 @@ pub const TIMEOUT: Duration = Duration::from_millis(1000);
 /// Below this pack voltage there is no battery (USB power, no pack on the
 /// sensor), V.
 pub const PRESENT_V: f32 = 2.5;
-/// A pack is counted this long after it appears (the filter settles).
+/// A pack is counted once its voltage has stood still this long.
 pub const SETTLE: Duration = Duration::from_millis(500);
+/// "Stood still": a sample within this fraction of the filtered voltage.
+/// While a pack is being plugged in the reading climbs for a moment; a
+/// 6S pack counted 0.5 s after it appeared was taken for 2S at 7.86 V
+/// (GEPRC F405 bench, 2026-11-18), which would have put the warning and
+/// critical levels at a third of where they belong.
+pub const SETTLE_BAND: f32 = 0.03;
 /// Highest voltage of a charged cell for counting cells, V (INAV's
 /// `vbat_cell_detect_voltage` default 4.25).
 pub const DETECT_CELL_MAX_V: f32 = 4.25;
@@ -43,6 +49,9 @@ pub const MAX_CELLS: u8 = 12;
 pub struct Thresholds {
     /// Cells in series; 0 counts them from the voltage.
     pub cells: i32,
+    /// Highest voltage of a charged cell for counting cells, V
+    /// (`BAT_DET_V`; not finite or not positive: [`DETECT_CELL_MAX_V`]).
+    pub detect_cell_v: f32,
     /// Warning voltage per cell, V.
     pub warn_cell_v: f32,
     /// Critical voltage per cell, V (taken as at most the warning level).
@@ -79,6 +88,7 @@ pub struct Monitor {
     v_filt: f32,
     last_t: Option<Timestamp>,
     present_since: Option<Timestamp>,
+    stable_since: Option<Timestamp>,
     cells: u8,
     warn_since: Option<Timestamp>,
     crit_since: Option<Timestamp>,
@@ -95,16 +105,21 @@ impl Default for Monitor {
 
 /// Cells counted from a charged-or-partly-used pack voltage.
 #[must_use]
-pub fn count_cells(v: f32) -> u8 {
+pub fn count_cells(v: f32, detect_cell_v: f32) -> u8 {
     if !v.is_finite() || v < PRESENT_V {
         return 0;
     }
+    let per_cell = if detect_cell_v.is_finite() && detect_cell_v > 0.0 {
+        detect_cell_v
+    } else {
+        DETECT_CELL_MAX_V
+    };
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "finite, positive, clamped below"
     )]
-    let n = ((v / DETECT_CELL_MAX_V) as u32).saturating_add(1);
+    let n = ((v / per_cell) as u32).saturating_add(1);
     let n = if matches!(n, 7 | 9 | 11) { n + 1 } else { n };
     u8::try_from(n.min(u32::from(MAX_CELLS))).unwrap_or(MAX_CELLS)
 }
@@ -117,6 +132,7 @@ impl Monitor {
             v_filt: f32::NAN,
             last_t: None,
             present_since: None,
+            stable_since: None,
             cells: 0,
             warn_since: None,
             crit_since: None,
@@ -158,6 +174,11 @@ impl Monitor {
                     self.v_filt = v;
                 }
             }
+            if (v - self.v_filt).abs() <= SETTLE_BAND * v {
+                self.stable_since.get_or_insert(s.t);
+            } else {
+                self.stable_since = None;
+            }
             self.last_t = Some(s.t);
             self.current_a = s.current_a.filter(|a| a.is_finite());
         }
@@ -168,22 +189,38 @@ impl Monitor {
             // The sensor went quiet: unknown, counted again when it is back.
             // The once-per-pack events stay raised.
             self.present_since = None;
+            self.stable_since = None;
             self.cells = 0;
             self.v_filt = f32::NAN;
             self.warn_since = None;
             self.crit_since = None;
         }
-        let Some(since) = self.present_since else {
+        if self.present_since.is_none() {
             return change;
-        };
-        if self.cells == 0 && t >= since && t.duration_since(since) >= SETTLE {
-            self.cells = match u8::try_from(th.cells) {
-                Ok(n) if n > 0 => n.min(MAX_CELLS),
-                _ => count_cells(self.v_filt),
-            };
+        }
+        let fixed = u8::try_from(th.cells).ok().filter(|n| *n > 0);
+        let settled = self
+            .stable_since
+            .is_some_and(|since| t >= since && t.duration_since(since) >= SETTLE);
+        if self.cells == 0 && settled {
+            self.cells = fixed.map_or_else(
+                || count_cells(self.v_filt, th.detect_cell_v),
+                |n| n.min(MAX_CELLS),
+            );
             if self.cells > 0 {
                 change.detected = Some((self.cells, self.v_filt));
             }
+        } else if self.cells > 0
+            && fixed.is_none()
+            && count_cells(self.v_filt, th.detect_cell_v) > self.cells
+        {
+            // More volts than the counted cells can hold when full: the
+            // count was too low (taken while the reading still climbed).
+            // Counting up is always towards the safe side: the levels rise.
+            self.cells = count_cells(self.v_filt, th.detect_cell_v);
+            self.warn_since = None;
+            self.crit_since = None;
+            change.detected = Some((self.cells, self.v_filt));
         }
         if self.cells == 0 {
             return change;
@@ -274,6 +311,7 @@ mod tests {
     use core_types::SensorId;
 
     const TH: Thresholds = Thresholds {
+        detect_cell_v: DETECT_CELL_MAX_V,
         cells: 0,
         warn_cell_v: 3.5,
         crit_cell_v: 3.3,
@@ -328,19 +366,19 @@ mod tests {
 
     #[test]
     fn cells_are_counted_as_inav_counts_them() {
-        assert_eq!(count_cells(4.2), 1);
-        assert_eq!(count_cells(12.6), 3);
-        assert_eq!(count_cells(16.8), 4);
-        assert_eq!(count_cells(4.0 * 3.4), 4);
-        assert_eq!(count_cells(25.2), 6);
+        assert_eq!(count_cells(4.2, DETECT_CELL_MAX_V), 1);
+        assert_eq!(count_cells(12.6, DETECT_CELL_MAX_V), 3);
+        assert_eq!(count_cells(16.8, DETECT_CELL_MAX_V), 4);
+        assert_eq!(count_cells(4.0 * 3.4, DETECT_CELL_MAX_V), 4);
+        assert_eq!(count_cells(25.2, DETECT_CELL_MAX_V), 6);
         // 7, 9 and 11 are taken for 8, 10 and 12.
-        assert_eq!(count_cells(7.0 * 4.0), 8);
-        assert_eq!(count_cells(9.0 * 4.0), 10);
-        assert_eq!(count_cells(60.0), MAX_CELLS);
+        assert_eq!(count_cells(7.0 * 4.0, DETECT_CELL_MAX_V), 8);
+        assert_eq!(count_cells(9.0 * 4.0, DETECT_CELL_MAX_V), 10);
+        assert_eq!(count_cells(60.0, DETECT_CELL_MAX_V), MAX_CELLS);
         // The known weakness: a 4S at 3.1 V a cell reads as 3S.
-        assert_eq!(count_cells(4.0 * 3.1), 3);
+        assert_eq!(count_cells(4.0 * 3.1, DETECT_CELL_MAX_V), 3);
         for bad in [0.0, 1.0, f32::NAN, -3.0, f32::INFINITY] {
-            assert_eq!(count_cells(bad), 0, "{bad}");
+            assert_eq!(count_cells(bad, DETECT_CELL_MAX_V), 0, "{bad}");
         }
     }
 
@@ -376,6 +414,35 @@ mod tests {
         assert_eq!(seen.warnings + seen.criticals, 0);
         assert!((m.voltage_v().unwrap() - 16.4).abs() < 1e-3);
         assert_eq!(m.level(), Level::Ok);
+    }
+
+    #[test]
+    fn a_pack_whose_reading_still_climbs_is_not_counted_too_low() {
+        // The bench case: a 6S pack plugged in, the reading rising to
+        // 22.3 V over a second. It was counted 2S at 7.86 V.
+        let rising = |ms: u64| {
+            #[allow(clippy::cast_precision_loss, reason = "test ramp")]
+            let x = (ms as f32 / 1000.0).min(1.0);
+            3.0 + (22.3 - 3.0) * x
+        };
+        let mut m = Monitor::new();
+        let seen = feed(&mut m, 0, 5000, rising);
+        assert_eq!(seen.cells, 6, "{seen:?}");
+        assert_eq!(seen.warnings + seen.criticals, 0, "{seen:?}");
+    }
+
+    #[test]
+    fn a_count_that_was_too_low_is_raised_never_lowered() {
+        let mut m = Monitor::new();
+        // Stands still at 7.9 V long enough to be counted 2S, then rises.
+        let v = |ms: u64| if ms < 1500 { 7.9 } else { 22.3 };
+        let seen = feed(&mut m, 0, 6000, v);
+        // Announced again at each step up as the filter follows the rise.
+        assert!(seen.detected >= 2, "{seen:?}");
+        assert_eq!(seen.cells, 6, "{seen:?}");
+        // A sagging pack does not lose cells.
+        let seen = feed(&mut m, 6000, 12_000, |_| 19.0);
+        assert_eq!(seen.detected, 0, "{seen:?}");
     }
 
     #[test]

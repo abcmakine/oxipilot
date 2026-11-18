@@ -10,8 +10,8 @@
 #     bash tools/ci/kapilar.sh            # all gates
 #     bash tools/ci/kapilar.sh bagimlilik # only one
 #
-# Gates: bicim, lint, test, nostd, bagimlilik, lisans, yasakli, boyut, senaryo,
-# boardlint, docs, jsbsim
+# Gates: bicim, lint, test, nostd, bagimlilik, lisans, yasakli, boyut, hotpath,
+# senaryo, boardlint, docs, jsbsim
 # (the gate names are referenced by CLAUDE.md, the docs and the CI workflow,
 # so they are kept as they are)
 #
@@ -86,7 +86,7 @@ kapi_nostd() {
     # Access to std and alloc becomes a build error here.
     section "no_std ($TARGET)"
     local args=()
-    for c in $(core_crates) oxi-bus oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-report oxi-esc oxi-crtp oxi-simlink sim-physics sim-sensors sim-vehicles; do
+    for c in $(core_crates) oxi-bus oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-report oxi-osd oxi-esc oxi-crtp oxi-simlink sim-physics sim-sensors sim-vehicles; do
         args+=(-p "$c")
     done
     cargo check --target "$TARGET" "${args[@]}" || fail "no_std build"
@@ -198,6 +198,42 @@ kapi_boyut() {
     ((ram <= RAM_BUTCE_B)) || fail "RAM budget exceeded: $ram > $RAM_BUTCE_B"
 }
 
+kapi_hotpath() {
+    # ADR-0026: the control step's machine code must not depend on what else
+    # is in the binary. The code reachable from the control interrupt in the
+    # default board's release firmware is compared, per function, with the
+    # committed baseline: instruction count (2 % or 8 instructions per
+    # function, 1 % in total) and out-of-line call sites (exact).
+    # Accept a deliberate change: HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
+    # (commit tools/hotpath/baseline.txt, say why in the PR).
+    # HOTPATH_BOARDS="crazyflie-2-1 ..." also builds those boards and checks
+    # them against the same baseline (the code is board-independent; only
+    # the link address moves).
+    section "control-step machine code (hotpath)"
+    local baseline=tools/hotpath/baseline.txt write=() tool board
+    [[ "${HOTPATH_WRITE:-0}" == 1 ]] && write=(--write)
+    (cd crates/firmware && cargo build --release) || {
+        fail "hotpath: firmware did not build"
+        return
+    }
+    cargo build --quiet --release -p hotpath || {
+        fail "hotpath: the tool did not build"
+        return
+    }
+    tool=target/release/hotpath
+    [[ -x "$tool.exe" ]] && tool="$tool.exe"
+    "$tool" --elf "crates/firmware/target/$TARGET/release/firmware" --baseline "$baseline" "${write[@]}" ||
+        fail "hotpath: the control step's machine code changed (default board)"
+    for board in ${HOTPATH_BOARDS:-}; do
+        (cd crates/firmware && OXI_BOARD="../../boards/$board.toml" cargo build --release --target-dir "target/$board") || {
+            fail "hotpath: firmware did not build for $board"
+            continue
+        }
+        "$tool" --elf "crates/firmware/target/$board/$TARGET/release/firmware" --baseline "$baseline" ||
+            fail "hotpath: the control step's machine code differs on $board"
+    done
+}
+
 kapi_boardlint() {
     # ADR-0008 levels 1-2: ALL the board definitions in the repository are linted on every PR;
     # old boards broken when an MCU table is corrected show up here.
@@ -278,7 +314,7 @@ kapi_jsbsim() {
         fail "jsbsim: not identical in log replay"
 }
 
-ALL_GATES=(bicim lint test nostd bagimlilik lisans yasakli boyut senaryo boardlint docs jsbsim)
+ALL_GATES=(bicim lint test nostd bagimlilik lisans yasakli boyut hotpath senaryo boardlint docs jsbsim)
 SELECTED=("$@")
 [[ ${#SELECTED[@]} -eq 0 ]] && SELECTED=("${ALL_GATES[@]}")
 

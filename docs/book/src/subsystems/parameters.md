@@ -8,7 +8,7 @@ Crates: `oxi-params` (table and storage format), `core-autopilot::params`
 A fixed list of definitions (`ParamDef`: name, default and type, range,
 disarmed-only flag, unit, description) and a value array of the same
 length: no allocation, `Copy`. The core's table is
-`core_autopilot::params::DEFS`, `COUNT` (76) entries; the board adds six
+`core_autopilot::params::DEFS`, `COUNT` (87) entries; the board adds six
 read-only `SERn_ALLOW` after them. Adding one: [Add a parameter](../guides/add-parameter.md). The definitions are the schema, and the
 [reference page](../reference/parameters.md) is generated from them.
 
@@ -79,6 +79,15 @@ again. To keep a change, save it:
 
 STATUSTEXT reports the outcome: loaded, saved and loaded, defaults, store
 corrupt, or save failed.
+
+**A second record in the sector: the OSD settings** (ADR-0027). They are
+a table of the platform's own (`oxi_osd::settings`, same blob format),
+not the core's and not in the log header, at `param_flash::OSD_BASE`
+(0x080C0800, 512 B kept) right after the core's 2048 B. One erase covers
+both, so every save (the ground station's Save and the automatic
+`THR_GAIN` save) writes both; a missing or damaged OSD record loads its
+defaults and blocks nothing. The ground station reaches that table as
+MAVLink component 157 ([Analog OSD](osd.md)).
 
 **A store fault blocks arming.** When the stored table was corrupt
 (defaults in effect) or a save failed (the old table, or defaults when the

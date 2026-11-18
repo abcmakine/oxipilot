@@ -35,7 +35,8 @@ use crate::mode::{ControlMode, FlightMode};
 use crate::param::ParamUpdate;
 use crate::rc::RcInput;
 use crate::sensor::{
-    AirspeedSample, BaroSample, BatterySample, GnssFix, ImuSample, MagSample, RangeSample,
+    AirspeedSample, BaroSample, BatterySample, EscRpmSample, GnssFix, ImuSample, MagSample,
+    RangeSample,
 };
 use crate::state::State;
 use crate::time::{Duration, Timestamp};
@@ -93,6 +94,12 @@ pub struct Inputs<'a> {
     /// armed vehicle is not disarmed. A state, not an event: the platform
     /// sets it in every step until a window below 80 % clears it.
     pub system_overloaded: bool,
+    /// Motor speed replies from the ESCs (bidirectional DShot, B11), in
+    /// time order. Empty: no new replies this step (unidirectional DShot,
+    /// or the platform's decoder has nothing new); with `MOT_BIDIR` 1 the
+    /// core refuses arming until a sample in which every output replied
+    /// is recent (`RejectReason::NoEscRpm`). Not used for control yet.
+    pub esc_rpm: &'a [EscRpmSample],
 }
 
 impl<'a> Inputs<'a> {
@@ -114,6 +121,7 @@ impl<'a> Inputs<'a> {
             mission: None,
             motor_outputs_held: false,
             system_overloaded: false,
+            esc_rpm: &[],
         }
     }
 
@@ -193,6 +201,15 @@ pub struct Outputs {
     /// Logged so the inner loop can be judged on its own: target against
     /// the measured `state.gyro_rps`.
     pub rate_sp_rps: Vec3,
+    /// Height above the ground reference, m (up positive); zero while
+    /// the height estimate is not valid (`state.flags.vertical_valid`
+    /// says whether it is).
+    ///
+    /// The reference is the estimate's height while disarmed (the vehicle
+    /// stands on the ground, so the ground reads zero however long the
+    /// barometer drifts before take-off) and stays where it was at arming
+    /// for the whole flight. This is the height an operator is shown.
+    pub height_m: f32,
 }
 
 impl Default for Outputs {
@@ -222,6 +239,7 @@ impl Outputs {
             events: EventQueue::new(),
             step_duration: None,
             rate_sp_rps: Vec3::ZERO,
+            height_m: 0.0,
         }
     }
 

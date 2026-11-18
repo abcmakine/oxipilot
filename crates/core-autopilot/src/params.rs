@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 83;
+pub const COUNT: usize = 87;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -140,6 +140,16 @@ pub const MAG_SCALE_FIRST: usize = 79;
 /// Whether the platform saves a learned `THR_GAIN` by itself (read by the
 /// platform).
 pub const THR_GAIN_SAVE: usize = 82;
+/// Cell voltage the automatic cell count divides by.
+pub const BAT_DET_V: usize = 83;
+/// Lowest motor command while armed.
+pub const MOT_IDLE: usize = 84;
+/// Bidirectional DShot (B11): 0 off, 1 on; read by the platform at boot,
+/// and by the arm check (`RejectReason::NoEscRpm`).
+pub const MOT_BIDIR: usize = 85;
+/// Magnet poles of the motors, for mechanical rpm from the ESCs' eRPM
+/// (read by the platform; display only).
+pub const MOT_POLES: usize = 86;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -803,7 +813,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         max: 12.0,
         disarmed_only: true,
         unit: "",
-        doc: "Battery cells in series (PX4 BAT1_N_CELLS, INAV bat_cells). 0 counts them from the voltage 0.5 s after the pack appears, as INAV does (one more than the voltage over 4.25 V; 7, 9, 11 taken for 8, 10, 12): a pack plugged in under about 3.2 V a cell is counted one short, set the count then",
+        doc: "Battery cells in series (PX4 BAT1_N_CELLS, INAV bat_cells). 0 counts them from the voltage once it has stood still for 0.5 s, as INAV does (one more than the voltage over BAT_DET_V; raised later if the voltage is more than the counted cells can hold, never lowered; 7, 9, 11 taken for 8, 10, 12): a pack plugged in under about 3.2 V a cell is counted one short, set the count then",
     },
     f(
         "BAT_WARN_V",
@@ -912,6 +922,42 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "What the board does with a thrust gain learned in flight (ADR-0022): 0 (default) keeps it until power-off and says so, the operator saves it with Save; 1 saves the whole parameter table by itself 8 s after the disarm and restarts. On the F405 a save erases a flash sector across a reset: power lost in that second or two loses the stored table",
+    },
+    f(
+        "BAT_DET_V",
+        4.25,
+        3.6,
+        4.5,
+        true,
+        "V",
+        "Highest voltage of a charged cell for the automatic cell count with BAT_CELLS 0 (INAV vbat_cell_detect_voltage): the count is one more than the pack voltage over it, taken once the voltage has stood still. Raise it for high-voltage cells (4.35 V)",
+    ),
+    f(
+        "MOT_IDLE",
+        0.08,
+        0.02,
+        0.2,
+        true,
+        "",
+        "Lowest motor command while armed, as a share of full command (Betaflight motor_idle, once dshot_idle_value, defaults to 5.5 %, 7 % for brushed motors): the motors do not drop below it in the air, so they keep turning and answer at once. Too low and a motor can stop or lose sync in a fast descent; too high and the vehicle will not come down at low throttle",
+    ),
+    ParamDef {
+        name: "MOT_BIDIR",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 1.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Bidirectional DShot from the next boot (ADR-0025): 0 (default) normal DShot; 1 inverted frames, and the ESCs answer each frame with their motor speed (Bluejay, BLHeli_32, AM32). An ESC without it does not spin on inverted frames, so with 1 arming is refused until every ESC has answered; a board that cannot read the replies says so at boot and keeps normal DShot",
+    },
+    ParamDef {
+        name: "MOT_POLES",
+        default: ParamValue::I32(14),
+        min: 2.0,
+        max: 48.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "Magnet poles of the motors (count the magnets on the bell; 14 on most 5-inch motors), to turn the ESCs' electrical rpm into motor rpm for display; does not affect flight",
     },
 ];
 
@@ -1069,6 +1115,7 @@ pub fn radians(p: &Params, index: usize) -> f32 {
 pub fn battery(p: &Params) -> crate::battery::Thresholds {
     crate::battery::Thresholds {
         cells: p.i32(BAT_CELLS),
+        detect_cell_v: p.f32(BAT_DET_V),
         warn_cell_v: p.f32(BAT_WARN_V),
         crit_cell_v: p.f32(BAT_CRIT_V),
     }
@@ -1119,7 +1166,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 41] = [
+        let groups: [(usize, &[&str]); 45] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -1220,6 +1267,10 @@ mod tests {
                 &["MAG_SCALE_X", "MAG_SCALE_Y", "MAG_SCALE_Z"],
             ),
             (THR_GAIN_SAVE, &["THR_GAIN_SAVE"]),
+            (BAT_DET_V, &["BAT_DET_V"]),
+            (MOT_IDLE, &["MOT_IDLE"]),
+            (MOT_BIDIR, &["MOT_BIDIR"]),
+            (MOT_POLES, &["MOT_POLES"]),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [

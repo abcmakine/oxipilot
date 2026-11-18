@@ -12,6 +12,7 @@
 #![no_std]
 
 pub mod adc;
+pub mod bdshot;
 pub mod board;
 pub mod dfu;
 pub mod dshot;

@@ -15,12 +15,12 @@
 
 use core_types::{
     ActuatorSet, AirspeedSample, BaroSample, BatterySample, Command, CommandSource,
-    ComplianceConfig, ComplianceVerdict, ControlMode, DofSpec, Domain, Duration, Event, EventQueue,
-    FenceAction, FlightMode, GeofenceConfig, GeofenceVerdict, GnssFix, GnssFixType, ImuSample,
-    LinkQuality, MAX_EVENTS_PER_STEP, MagSample, MissionError, MissionItem, Outputs, ParamId,
-    ParamUpdate, ParamValue, Quat, RangeSample, RcInput, RejectReason, RemoteIdReport,
-    RemoteIdStatus, ResetCause, SaturationFlags, SensorId, SensorKind, StampedCommand, State,
-    StateFlags, Timestamp, TrafficServiceStatus, Vec3, Wrench,
+    ComplianceConfig, ComplianceVerdict, ControlMode, DofSpec, Domain, Duration, EscRpmSample,
+    Event, EventQueue, FenceAction, FlightMode, GeofenceConfig, GeofenceVerdict, GnssFix,
+    GnssFixType, ImuSample, LinkQuality, MAX_EVENTS_PER_STEP, MagSample, MissionError, MissionItem,
+    Outputs, ParamId, ParamUpdate, ParamValue, Quat, RangeSample, RcInput, RejectReason,
+    RemoteIdReport, RemoteIdStatus, ResetCause, SaturationFlags, SensorId, SensorKind,
+    StampedCommand, State, StateFlags, Timestamp, TrafficServiceStatus, Vec3, Wrench,
 };
 use core_vehicle::{Frame, MultirotorParams, Vehicle};
 
@@ -223,6 +223,32 @@ impl Wire for Timestamp {
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         u64::get(r).map(Timestamp::from_micros)
+    }
+}
+
+/// ESC replies (schema 20): the time, the output count, then only the
+/// reported outputs' periods (a quad writes 8 + 1 + 8 bytes, not 25).
+impl Wire for EscRpmSample {
+    fn put(&self, w: &mut Writer<'_>) {
+        self.t.put(w);
+        let n = usize::from(self.n).min(core_types::MAX_ESC_OUTPUTS);
+        #[allow(clippy::cast_possible_truncation, reason = "at most MAX_ESC_OUTPUTS")]
+        (n as u8).put(w);
+        for p in self.period_us.iter().take(n) {
+            p.put(w);
+        }
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let t = Timestamp::get(r)?;
+        let n = u8::get(r)?;
+        if usize::from(n) > core_types::MAX_ESC_OUTPUTS {
+            return Err(DecodeError::TooMany);
+        }
+        let mut period_us = [0u16; core_types::MAX_ESC_OUTPUTS];
+        for p in period_us.iter_mut().take(usize::from(n)) {
+            *p = u16::get(r)?;
+        }
+        Ok(Self { t, n, period_us })
     }
 }
 
@@ -529,7 +555,8 @@ wire_struct!(Outputs {
     compliance,
     events,
     step_duration,
-    rate_sp_rps
+    rate_sp_rps,
+    height_m
 });
 
 wire_enum!(GnssFixType {
@@ -600,6 +627,7 @@ wire_enum!(RejectReason {
     SystemOverloaded = 23,
     BatteryLow = 24,
     ArmSwitchHigh = 25,
+    NoEscRpm = 26,
 });
 wire_enum!(Frame {
     QuadX = 0,

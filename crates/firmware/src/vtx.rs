@@ -35,6 +35,12 @@ static RX_BUF: StaticCell<[u8; 128]> = StaticCell::new();
 static STATUS: Topic<Status, 1> = Topic::new();
 static QUERIES: AtomicU32 = AtomicU32::new(0);
 static BAD: AtomicU32 = AtomicU32::new(0);
+/// Answers decoded so far, and how many there were when the status line
+/// was last written: no new one between two lines means the transmitter
+/// went silent (bench 2026-11-19: the last answer stayed on the line
+/// after the battery was pulled).
+static ANSWERS: AtomicU32 = AtomicU32::new(0);
+static ANSWERS_SHOWN: AtomicU32 = AtomicU32::new(0);
 
 /// What the transmitter last reported, in protocol-independent terms.
 #[derive(Clone, Copy)]
@@ -136,6 +142,7 @@ async fn run_smartaudio(uart: &Uart, rx: &mut DmaRx) -> ! {
             continue;
         };
         let levels = s.power_levels();
+        let _ = ANSWERS.fetch_add(1, Ordering::Relaxed);
         STATUS.publish(Status {
             proto: s.version,
             freq_mhz: s.freq_mhz,
@@ -216,6 +223,7 @@ async fn run_tramp(uart: &Uart, rx: &mut DmaRx) -> ! {
         let now = levels.raw[..usize::from(levels.n)]
             .iter()
             .position(|r| *r == power_mw);
+        let _ = ANSWERS.fetch_add(1, Ordering::Relaxed);
         STATUS.publish(Status {
             proto: 0,
             freq_mhz,
@@ -255,8 +263,9 @@ fn proto_name(p: u8) -> &'static str {
     }
 }
 
-/// `vtx sa2.1 A1 5865MHz 25mW L1/4 [pit] q N bad B`, or that there is no
-/// answer.
+/// `vtx sa2.1 A1 5865MHz 25mW L1/4 [pit] q N bad B`, that there is no
+/// answer, or `vtx silent, was sa2.1 5865MHz, ...` when no answer came
+/// since the line before.
 pub fn text(t: &mut impl core::fmt::Write) {
     let q = QUERIES.load(Ordering::Relaxed);
     let bad = BAD.load(Ordering::Relaxed);
@@ -264,6 +273,16 @@ pub fn text(t: &mut impl core::fmt::Write) {
         let _ = write!(t, "vtx: no answer, q {q} bad {bad}");
         return;
     };
+    let answers = ANSWERS.load(Ordering::Relaxed);
+    if ANSWERS_SHOWN.swap(answers, Ordering::Relaxed) == answers {
+        let _ = write!(
+            t,
+            "vtx silent, was {} {}MHz, q {q} bad {bad}",
+            proto_name(s.proto),
+            s.freq_mhz
+        );
+        return;
+    }
     let _ = write!(t, "vtx {} ", proto_name(s.proto));
     if let Some((b, c)) = vtx::table_entry(s.freq_mhz) {
         let _ = write!(t, "{}{} ", vtx::BAND_LETTERS[usize::from(b)] as char, c + 1);

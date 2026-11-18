@@ -26,6 +26,12 @@
 //! `MOT_REV`, sent as DShot commands every 2 s while disarmed because the
 //! ESCs are often powered after the flight controller.
 //!
+//! **Bidirectional DShot** (`MOT_BIDIR` 1, ADR-0025): the same frames,
+//! decided by the same `dshot::esc_frames`, with the checksum inverted
+//! (`oxi_drivers::esc::bdshot::to_bidirectional`) and sent inverted; the
+//! ESCs' replies are decoded in `bdshot.rs`. With `MOT_BIDIR` 0 nothing
+//! of it runs.
+//!
 //! **Brushed outputs** (board protocol `brushed`): the same rules, with
 //! duty instead of frames and no ESC behind the pin, so 0 % duty is the
 //! only safe state; the decision is `oxi_drivers::esc::brushed::duties`
@@ -150,9 +156,13 @@ impl Motors {
     pub fn from_image(b: &BoardImage, table: &Params) -> Option<Self> {
         let first = b.outputs.iter().flatten().find(|o| o.group == 0)?;
         let out = if first.protocol == protocol_code(MotorProtocol::Brushed) {
+            crate::bdshot::not_dshot(table);
             Out::Brushed(Self::brushed_outputs(b)?)
         } else {
-            let d = Self::dshot_outputs(b)?;
+            let (mut d, rate) = Self::dshot_outputs(b)?;
+            // `MOT_BIDIR` 1 and the image's capture: inverted frames and
+            // the ESC replies; otherwise plain DShot, unchanged.
+            crate::bdshot::setup(b, table, &mut d, rate);
             ESC_OUTPUTS.store(true, Ordering::Relaxed);
             Out::Dshot(d)
         };
@@ -168,8 +178,9 @@ impl Motors {
         Some(m)
     }
 
-    /// The DShot outputs of the image's motor group; `None` without any.
-    fn dshot_outputs(b: &BoardImage) -> Option<Dshot> {
+    /// The DShot outputs of the image's motor group and their bit rate;
+    /// `None` without any.
+    fn dshot_outputs(b: &BoardImage) -> Option<(Dshot, u32)> {
         // Filler for the fixed array; only the first `n` entries are used.
         let filler = Pin::from_code(0)?;
         let mut pins = [filler; MAX_MOTORS];
@@ -202,7 +213,7 @@ impl Motors {
         if n == 0 {
             return None;
         }
-        Some(Dshot::new(&pins[..n], rate))
+        Some((Dshot::new(&pins[..n], rate), rate))
     }
 
     /// The brushed outputs of the image's motor group, at 0 % duty; `None`
@@ -286,6 +297,11 @@ impl Motors {
     /// `battery` is the core's battery monitor: brushed outputs scale their
     /// duty by its filtered voltage while armed
     /// (`oxi_drivers::esc::brushed::battery_factor`); DShot ignores it.
+    ///
+    /// Out of line (ADR-0026): the motor segment of the step is one
+    /// function the `hotpath` gate can name, and the control interrupt's
+    /// code does not change with the output drivers.
+    #[inline(never)]
     pub fn update(
         &mut self,
         o: &Outputs,
@@ -308,11 +324,17 @@ impl Motors {
             self.disarmed_action(now_ms, throttle_up)
         };
         let mut motors = [None; MAX_MOTORS];
-        let n = self.len();
-        for (k, m) in motors.iter_mut().enumerate().take(n) {
-            *m = self.map[k].map(|i| o.actuators.motors.get(i).copied().unwrap_or(0.0));
+        let n = self.len().min(MAX_MOTORS);
+        // Plain index loops in this per-step path (ADR-0026): their code
+        // does not depend on other users of the iterator adapters.
+        let mut k = 0;
+        while k < n {
+            motors[k] = self.map[k].map(|i| o.actuators.motors.get(i).copied().unwrap_or(0.0));
+            k += 1;
         }
-        for (k, slot) in OUT_PERMILLE.iter().enumerate() {
+        let mut k = 0;
+        while k < OUT_PERMILLE.len() {
+            let slot = &OUT_PERMILLE[k];
             let v = match (armed, disarmed) {
                 (true, _) => motors.get(k).copied().flatten().unwrap_or(0.0),
                 (false, Disarmed::Test { output, throttle }) if output == k => throttle,
@@ -331,11 +353,15 @@ impl Motors {
                 } * 1000.0) as u16,
                 Ordering::Relaxed,
             );
+            k += 1;
         }
         match &mut self.out {
             Out::Dshot(d) => {
                 let mut frames = [0u16; MAX_MOTORS];
                 dshot::esc_frames(armed, &motors[..n], disarmed, &mut frames[..n]);
+                if d.is_bidirectional() {
+                    oxi_drivers::esc::bdshot::to_bidirectional(&mut frames[..n]);
+                }
                 let spread = d.send(&frames[..n]);
                 let _ = EDGE_SPREAD_MAX.fetch_max(spread, Ordering::Relaxed);
             }
@@ -349,8 +375,10 @@ impl Motors {
                     brushed::compensate(&mut duty[..n], f);
                 }
                 let mut compare = [0u32; MAX_MOTORS];
-                for (k, c) in compare.iter_mut().enumerate().take(n) {
-                    *c = brushed::compare(duty[k], p.period(k));
+                let mut k = 0;
+                while k < n {
+                    compare[k] = brushed::compare(duty[k], p.period(k));
+                    k += 1;
                 }
                 p.set(&compare[..n]);
             }

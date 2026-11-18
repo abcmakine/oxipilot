@@ -129,6 +129,18 @@ fn full_step() -> LoggedStep {
                 current_a: None,
             },
         ],
+        esc_rpm: alloc::vec![
+            core_types::EscRpmSample {
+                t: ts(12_200),
+                n: 4,
+                period_us: [1000, 0, core_types::ESC_PERIOD_STOPPED_US, 214, 0, 0, 0, 0],
+            },
+            core_types::EscRpmSample {
+                t: ts(12_300),
+                n: 0,
+                period_us: [0; core_types::MAX_ESC_OUTPUTS],
+            },
+        ],
     }
 }
 

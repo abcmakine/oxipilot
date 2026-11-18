@@ -41,6 +41,12 @@ pub struct McuInfo {
     /// yes; STM32F4: no). Decides whether SBUS needs an inverter pad.
     #[serde(default)]
     pub uart_invert: bool,
+    /// DMA controllers whose peripheral port reaches the GPIO ports, so a
+    /// timer-paced stream can copy a port's input register to memory
+    /// (bidirectional DShot capture, ADR-0025; STM32F4: DMA2 only). Empty:
+    /// the MCU table does not say, and no board gets the capture.
+    #[serde(default)]
+    pub gpio_dma: Vec<u8>,
 }
 
 /// Capabilities of a pin.

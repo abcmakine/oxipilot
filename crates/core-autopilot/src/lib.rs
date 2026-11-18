@@ -85,6 +85,9 @@ const RC_THROTTLE: usize = 2;
 const RC_YAW: usize = 3;
 /// Upper throttle limit for arming and for counting as "idle" (`[0, 1]`).
 const THROTTLE_IDLE_MAX: f32 = 0.05;
+/// With `MOT_BIDIR` 1, arming needs a sample in which every ESC answered
+/// at most this long ago, µs (the platform decodes one each step).
+const ESC_RPM_ARM_WINDOW_US: u64 = 500_000;
 /// Command the motors do not drop below while armed.
 const IDLE_CMD: f32 = 0.08;
 /// Duration of the "landing requested but vertical speed ~0" condition for counting as landed.
@@ -384,6 +387,9 @@ pub struct Autopilot {
     outputs_held: bool,
     /// `Inputs::system_overloaded` of the current step.
     overloaded: bool,
+    /// The last step that carried an ESC reply sample in which every
+    /// output answered (`Inputs::esc_rpm`, B11); the `MOT_BIDIR` arm check.
+    esc_rpm_ok_t: Option<Timestamp>,
     /// Battery voltage, cells and levels (B2).
     battery: battery::Monitor,
     /// The critical battery level was handled in this flight (`BAT_CRIT_ACT`
@@ -462,6 +468,7 @@ impl Autopilot {
             fence_forced: false,
             outputs_held: false,
             overloaded: false,
+            esc_rpm_ok_t: None,
             battery: battery::Monitor::new(),
             bat_handled: false,
             bat_forced: false,
@@ -516,6 +523,13 @@ impl Autopilot {
         out.compliance = self.fence_step.verdict;
         self.outputs_held = input.motor_outputs_held;
         self.overloaded = input.system_overloaded;
+        if input
+            .esc_rpm
+            .iter()
+            .any(core_types::EscRpmSample::all_valid)
+        {
+            self.esc_rpm_ok_t = Some(t);
+        }
 
         // 1. Time. Time going backwards is not accepted: the state does not advance, but
         //    the stop path is not closed and the actuators stay at the last command.
@@ -637,6 +651,16 @@ impl Autopilot {
             out.events.push(t, Event::HeadingReset);
         }
         out.state = self.estimator.state(t);
+        // Ground reference: while disarmed the vehicle stands on the
+        // ground, so the reference follows the estimate and a barometer
+        // that drifts on the bench does not show as height. Arming
+        // freezes it (bench 2026-11-18: +1.5 m after seven minutes).
+        if out.state.flags.vertical_valid && out.state.altitude_m().is_finite() {
+            if self.mode == FlightMode::Disarmed {
+                self.home_alt_m = out.state.altitude_m();
+            }
+            out.height_m = out.state.altitude_m() - self.home_alt_m;
+        }
 
         // 3b. Compliance, before commands: arming sees the current decision.
         self.fence_input = self.fence_input_from(&out.state);
@@ -1300,7 +1324,8 @@ impl Autopilot {
         };
         let airmode =
             Airmode::from_code(self.params.i32(params::ALLOC_AIRMODE)).unwrap_or_default();
-        let alloc = allocate_multirotor(mixer, &p, collective, torque, IDLE_CMD, airmode);
+        let idle = motor_idle(&self.params);
+        let alloc = allocate_multirotor(mixer, &p, collective, torque, idle, airmode);
         if alloc.actuators.saturation.any_torque() {
             out.events.push(t, Event::ActuatorSaturated);
         }
@@ -2290,6 +2315,13 @@ impl Autopilot {
         self.arm_reject_reason(t)
     }
 
+    /// Whether a sample in which every ESC output answered came within
+    /// [`ESC_RPM_ARM_WINDOW_US`] before `t`.
+    fn esc_rpm_recent(&self, t: Timestamp) -> bool {
+        self.esc_rpm_ok_t
+            .is_some_and(|ok| t >= ok && t.as_micros() - ok.as_micros() <= ESC_RPM_ARM_WINDOW_US)
+    }
+
     /// Reason arming was rejected; `None` means arming is allowed.
     fn arm_reject_reason(&self, t: Timestamp) -> Option<RejectReason> {
         if self.mode != FlightMode::Disarmed {
@@ -2311,6 +2343,11 @@ impl Autopilot {
             // (INAV refuses at 100 %). Arming only: an armed vehicle
             // is never disarmed for it.
             Some(RejectReason::SystemOverloaded)
+        } else if self.params.i32(params::MOT_BIDIR) == 1 && !self.esc_rpm_recent(t) {
+            // B11 (ADR-0025): with bidirectional DShot an ESC that does not
+            // know it ignores the inverted frames and will not spin; every
+            // output must have answered lately, so that shows on the bench.
+            Some(RejectReason::NoEscRpm)
         } else if self.mixer.is_err()
             || !params::motor_outputs_valid(
                 &self.params,
@@ -2423,6 +2460,17 @@ fn yaw_g2(p: &MultirotorParams, speed: f32, dt_s: f32, scale: f32) -> f32 {
 /// (on the ground the drag share is small and the ratio would keep an old
 /// increment alive for about a second).
 const YAW_G2_MAX_S: f32 = 0.25;
+
+/// The lowest motor command while armed (`MOT_IDLE`), kept inside its
+/// range; a value that is not a number is the default.
+fn motor_idle(p: &Params) -> f32 {
+    let v = p.f32(params::MOT_IDLE);
+    if v.is_finite() {
+        v.clamp(0.02, 0.2)
+    } else {
+        IDLE_CMD
+    }
+}
 
 /// The bench profile's motor limit: the command between idle and full is
 /// squeezed into idle .. `BENCH_MOTOR_MAX`, not cut there. Cutting made

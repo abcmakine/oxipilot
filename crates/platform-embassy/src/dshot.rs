@@ -51,9 +51,20 @@
 //! **Safety:** pins are driven low at construction and between frames (a
 //! low line is "no signal" for an ESC, never throttle). What value goes out
 //! is decided by the caller; this module only puts frames on the wire.
+//!
+//! **Bidirectional DShot** (B11, ADR-0025; `MOT_BIDIR` 1, only after
+//! [`Dshot::enable_bidirectional`]): the same 48-edge table with every
+//! word's set and reset halves swapped, so the same edges at the same
+//! times give the inverted waveform (idle high, each bit starts low, a 0
+//! returns high at 7/20, a 1 at 14/20). Around the frame
+//! `crate::bdshot::Capture` turns the pins into outputs before it and
+//! into inputs right after it, inside the same masked section, and starts
+//! the DMA capture of the reply. Without that call nothing here changes:
+//! same table, same code path, pins low between frames.
 
 use core::ptr::write_volatile;
 
+use crate::bdshot::{Capture, CaptureError, CapturePort};
 use crate::gpio::Pin;
 
 /// Most motor outputs on one board.
@@ -79,6 +90,8 @@ type Edge = [u32; 1 + MAX_PORTS];
 
 /// Three edges that change no pin, for the warm-up pass.
 static WARM: [Edge; 3] = [[0; 1 + MAX_PORTS]; 3];
+/// [`WARM`] for the warm-up's volatile read ([`warm_table`]).
+static WARM_REF: &[Edge] = &WARM;
 
 /// Motor outputs ready to send frames.
 pub struct Dshot {
@@ -94,6 +107,8 @@ pub struct Dshot {
     /// The 48 edges of a frame. Times, rise and one-bit fall words are
     /// fixed at construction; [`Self::send`] fills only the zero-bit falls.
     edge: [Edge; 48],
+    /// Bidirectional DShot: the reply capture (`None`: plain DShot).
+    capture: Option<Capture>,
 }
 
 impl Dshot {
@@ -109,6 +124,7 @@ impl Dshot {
             n_ports: 0,
             addr: [0; MAX_PORTS],
             edge: [[0; 1 + MAX_PORTS]; 48],
+            capture: None,
         };
         for &p in pins.iter().take(MAX_MOTORS) {
             p.output(false);
@@ -160,32 +176,103 @@ impl Dshot {
         self.n == 0
     }
 
+    /// Switches to bidirectional DShot with the board image's capture
+    /// entries (`ports`, one per GPIO port of the motor pins): inverted
+    /// frames, pins driven high, the reply captured after every frame. The
+    /// caller sends inverted-checksum frames from now on
+    /// (`oxi_drivers::esc::bdshot::to_bidirectional`).
+    ///
+    /// # Errors
+    /// See [`CaptureError`]; the output then stays plain DShot, unchanged.
+    pub fn enable_bidirectional(&mut self, ports: &[CapturePort]) -> Result<(), CaptureError> {
+        if self.n == 0 || self.capture.is_some() {
+            return Err(CaptureError::NoCapture);
+        }
+        let mut pins = [(0u8, 0u8); MAX_MOTORS];
+        let mut slots = [(0usize, 0u8); MAX_MOTORS];
+        for (k, &(slot, bit)) in self.motor[..self.n].iter().enumerate() {
+            let addr = self.ports[slot].0;
+            #[allow(clippy::cast_possible_truncation, reason = "port index < 11, pin < 16")]
+            let (port, num) = (
+                ((addr - GPIO_BASE - BSRR) / 0x400) as u8,
+                bit.trailing_zeros() as u8,
+            );
+            pins[k] = (port, num);
+            slots[k] = (slot, num);
+        }
+        let c = Capture::new(ports, &pins[..self.n], &slots[..self.n])?;
+        // Inverted waveform: swap the set and reset halves of the rise and
+        // one-bit fall words (the times stay); zero-bit falls are filled
+        // per frame by `send_bidirectional`.
+        for e in self.edge.chunks_exact_mut(3) {
+            if let [rise, _, fall] = e {
+                for w in rise[1..].iter_mut().chain(fall[1..].iter_mut()) {
+                    *w = w.rotate_left(16);
+                }
+            }
+        }
+        // Idle high from now on.
+        for &(addr, all) in &self.ports[..self.n_ports] {
+            // SAFETY: BSRR of a motor port; sets only motor pins.
+            unsafe { write_volatile(addr as *mut u32, all) };
+        }
+        self.capture = Some(c);
+        Ok(())
+    }
+
+    /// Whether frames go out bidirectional.
+    #[must_use]
+    pub const fn is_bidirectional(&self) -> bool {
+        self.capture.is_some()
+    }
+
     /// Sends one 16-bit frame per motor (already encoded, MSB first);
     /// missing frames are sent as 0 bits (no valid frame). Returns the
     /// spread of edge lateness in the frame (latest minus earliest, in CPU
     /// cycles): a few cycles when the waveform is nominal.
+    ///
+    /// Runs in every control step (ADR-0026): out of line, so the control
+    /// interrupt's code does not change with this driver, and written with
+    /// plain index loops and no `black_box`, so its own code does not
+    /// depend on what else in the binary uses the same iterator adapters
+    /// (at `opt-level = "z"` a second user made LLVM call
+    /// `Enumerate::next` once per bit and motor: +25 us a step).
+    #[inline(never)]
     pub fn send(&mut self, frames: &[u16]) -> u32 {
         if self.n == 0 {
             return 0;
         }
-        for e in self.edge.chunks_exact_mut(3) {
-            e[1][1..].fill(0);
+        if self.capture.is_some() {
+            return self.send_bidirectional(frames);
         }
-        for (m, &(port, pin)) in self.motor[..self.n].iter().enumerate() {
+        let mut b = 0;
+        while b < 16 {
+            if let Some(e) = self.edge.get_mut(3 * b + 1) {
+                *e = [e[0], 0, 0, 0, 0];
+            }
+            b += 1;
+        }
+        let mut m = 0;
+        while m < self.n {
+            let (port, pin) = self.motor[m];
             let f = frames.get(m).copied().unwrap_or(0);
-            for (b, e) in self.edge.chunks_exact_mut(3).enumerate() {
+            let mut b = 0;
+            while b < 16 {
                 if f & (0x8000 >> b) == 0
-                    && let Some(w) = e[1].get_mut(1 + port)
+                    && let Some(w) = self
+                        .edge
+                        .get_mut(3 * b + 1)
+                        .and_then(|e| e.get_mut(1 + port))
                 {
                     *w |= pin << 16;
                 }
+                b += 1;
             }
+            m += 1;
         }
         let (addr, edge) = (&self.addr, &self.edge);
         cortex_m::interrupt::free(|_| {
-            // `black_box`: the warm-up must run the very code the frame
-            // runs, not a copy specialised for the constant table.
-            let warm = core::hint::black_box(&WARM[..]);
+            let warm = warm_table();
             // SAFETY: `addr` holds BSRR addresses of motor ports; zero
             // words change no pins.
             let _ = unsafe { frame(addr, warm) };
@@ -193,6 +280,71 @@ impl Dshot {
             unsafe { frame(addr, edge) }
         })
     }
+
+    /// [`Self::send`] with the inverted table: a zero bit's pins go back
+    /// high (set) at 7/20; the capture brackets the frame.
+    ///
+    /// Written with plain index loops and no `black_box`, like `send`
+    /// (ADR-0026): at `opt-level = "z"` a second user of shared iterator
+    /// adapters made LLVM outline them (`Enumerate::next` called once per
+    /// bit and motor) and `black_box` became a call, which made the plain
+    /// path's step about 25 us slower on the board with `MOT_BIDIR` 0. Out
+    /// of line, so it never grows `send` or the control interrupt either.
+    #[inline(never)]
+    fn send_bidirectional(&mut self, frames: &[u16]) -> u32 {
+        let mut b = 0;
+        while b < 16 {
+            if let Some(e) = self.edge.get_mut(3 * b + 1) {
+                *e = [e[0], 0, 0, 0, 0];
+            }
+            b += 1;
+        }
+        let mut m = 0;
+        while m < self.n {
+            let (port, pin) = self.motor[m];
+            let f = frames.get(m).copied().unwrap_or(0);
+            let mut b = 0;
+            while b < 16 {
+                if f & (0x8000 >> b) == 0
+                    && let Some(w) = self
+                        .edge
+                        .get_mut(3 * b + 1)
+                        .and_then(|e| e.get_mut(1 + port))
+                {
+                    *w |= pin;
+                }
+                b += 1;
+            }
+            m += 1;
+        }
+        let (addr, edge, capture) = (&self.addr, &self.edge, &mut self.capture);
+        let Some(c) = capture.as_mut() else {
+            return 0;
+        };
+        c.before_frame();
+        cortex_m::interrupt::free(|_| {
+            let warm = warm_table();
+            // SAFETY: `addr` holds BSRR addresses of motor ports; zero
+            // words change no pins.
+            let _ = unsafe { frame(addr, warm) };
+            // SAFETY: as above.
+            let spread = unsafe { frame(addr, edge) };
+            // The ESC answers about 30 us later: pins to inputs and the
+            // capture running before anything else can take the CPU.
+            c.after_frame();
+            spread
+        })
+    }
+}
+
+/// The warm-up table, read through a volatile load of its address, so the
+/// warm-up runs the very code the frame runs, not a copy specialised for
+/// the constant table (what `black_box` did, without its call at
+/// `opt-level = "z"`).
+#[inline(always)]
+fn warm_table() -> &'static [Edge] {
+    // SAFETY: a read of a static reference.
+    unsafe { core::ptr::read_volatile(&raw const WARM_REF) }
 }
 
 /// Puts `edge` on the wire: waits for each edge's time, then writes all

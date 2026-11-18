@@ -56,7 +56,11 @@ that the one firmware binary reads at boot. Background:
    motor pins, DMA requests). The table lists only what boards here use;
    add an entry for a new pin from ST's DS8626 / RM0090. New entries stay
    `verified = false` until compared with the documents, and boardlint
-   warns about a board that uses them.
+   warns about a board that uses them. A new MCU table also says in
+   `[mcu] gpio_dma` which DMA controllers can read the GPIO ports and
+   lists timer update requests (`tim1_up`): bidirectional DShot's reply
+   capture is placed from them (ADR-0025; [Board image](../subsystems/board-image.md#bidirectional-dshot-capture)).
+   Without them a DShot board passes with a warning and plain DShot only.
 6. **Lint and build the image:**
 
    ```sh

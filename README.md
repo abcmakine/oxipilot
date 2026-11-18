@@ -8,13 +8,23 @@ vehicles.
 **Status:** Phase 1. Stabilize, AltHold, PositionHold, Return-to-launch,
 the PX4-equivalent failsafe chain, GNSS-free flight, MAVLink 2 and the
 sensor drivers are implemented and tested in simulation (built-in physics
-and JSBSim). The firmware runs on an STM32F405 board (GEPRC F405): 1 kHz
+and JSBSim). It has **not flown on hardware yet**.
+
+Seen on the board (STM32F405, GEPRC F405, bench, propellers off): 1 kHz
 loop, IMU, barometer, ExpressLRS receiver with arm and mode switches,
-DShot motors (order and direction set on the bench), on-board log, VTX
-control; no GNSS on the board yet. It has **not flown on hardware
-yet**. Progress: [`docs/work-packages.md`](docs/work-packages.md).
-How it works and how to contribute: the developer guide in
-[`docs/book`](docs/book/src/SUMMARY.md) (`mdbook serve docs/book`).
+DShot motors (order and direction), on-board log with download over USB,
+parameters in flash, VTX control, the pre-arm report, and (2026-11-18) a
+6S battery voltage read against a multimeter and arming with RC.
+
+Code only, not yet verified on a board: GNSS and compass (and compass
+calibration), the stored thrust gain, battery warning and critical levels
+on a real discharge, bidirectional DShot replies, and everything for the
+Crazyflie 2.1 track (second board file, syslink radio link, brushed
+motors; nothing flashed or flown). Details and dates:
+[`docs/work-packages.md`](docs/work-packages.md) and the plan of what comes
+next, [`docs/roadmap.md`](docs/roadmap.md). How it works and how to
+contribute: the developer guide in [`docs/book`](docs/book/src/SUMMARY.md)
+(`mdbook serve docs/book`).
 
 ## Why
 

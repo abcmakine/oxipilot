@@ -13,7 +13,7 @@ or a sensor bus retry can therefore never delay a control step.
 | TIM7 interrupt, 96 kHz, **only during an ESC identification session** | `0x00` (above the control loop) | one-wire software UART tick on one motor pin, a few dozen instructions ([ESC link](../subsystems/esc-link.md)); TIM5 (Embassy's time driver) shares priority 0 |
 | TIM6 interrupt, the board's `loop_hz` (1 kHz by default) | highest of the steady state (`0x10`) | read the IMU (SPI, or I2C on a board whose IMU is on I2C), take the newest baro sample, RC frame, parameter changes and commands, `Autopilot::step`, feed the flight log, keep the notices, send the DShot frames, publish outputs, feed the watchdog ([Life of a control step](control-step.md)) |
 | USB (OTG_FS) interrupt | `0x60` | USB stack |
-| I/O executor (interrupt `UART4` as software interrupt) | `0x70` | USB device (its bus-reset hook cancels stale USB packets), MAVLink link (every packet write gives up after 100 ms), RC, barometer, VTX tasks, ESC identification session |
+| I/O executor (interrupt `UART4` as software interrupt) | `0x70` | USB device (its bus-reset hook cancels stale USB packets), MAVLink link (every packet write gives up after 100 ms), RC, barometer, VTX tasks, ESC identification session, the OSD (10 frames a second, blocking SPI calls of at most 128 bytes, [Analog OSD](../subsystems/osd.md)) |
 | Thread mode | lowest | flight log writer: waits for the flash (a 64 KB erase ~150 ms) hold up nothing else (ADR-0013) |
 
 The control state is owned by the interrupt (`IsrCell`): `main` writes it
@@ -97,6 +97,85 @@ spread so it does not meet in one step (ADR-0012 point 4, one fusion
 source a step), and the worst-step line stays. The 1 s average has not
 yet been measured on the board; from the typical step (~205 us) it should
 read about 20 %.
+
+## The step does not depend on the rest of the binary
+
+Rule (ADR-0026): a driver or feature that is switched off must not change
+the cost of the control step, and if it does, a host gate says so. The
+reason was measured: adding the bidirectional DShot path (off by default)
+made the plain path +25 us a step on the GEPRC F405 without a change to
+its source. At `opt-level = "z"` LLVM inlines a small generic helper
+mainly when it has one caller, so a second user anywhere can turn it into
+a call inside the step; and its machine outliner shares instruction
+sequences across the whole binary.
+
+How the code is kept that way:
+
+- the firmware links without the machine outliner
+  (`crates/firmware/.cargo/config.toml`, +3.0 KB flash);
+- the per-step driver functions are out of line (`#[inline(never)]`):
+  `Motors::update`, `Dshot::send`, `TimerPwm::set`, `dshot::frame`, and the
+  off-by-default `send_bidirectional`. A new driver's per-step entry point
+  is written the same way;
+- loops over motors and bits in them are plain index loops (`while k <
+  n`), not `iter().enumerate()`, `zip` or `chunks_exact_mut`; no
+  `core::hint::black_box` (`dshot::warm_table` reads a static reference
+  volatile instead).
+
+### The `hotpath` gate
+
+`bash tools/ci/kapilar.sh hotpath` builds the default board's release
+firmware, disassembles it with the toolchain's `llvm-objdump` and walks
+every function reachable from `TIM6_DAC` by calls and tail branches.
+Failure paths (panics, bounds-check and overflow exits) are counted as one
+callee, `(cold path)`, and not followed. The result is compared with
+`tools/hotpath/baseline.txt`:
+
+```text
+hotpath: TIM6_DAC reaches 166 functions, 35699 instructions, 113588 bytes, 1113 call sites
+baseline: 166 functions, 35623 instructions, 113422 bytes, 1107 call sites
+  NEW FUNCTION  <...Enumerate<I> as ...Iterator>::next: 38 insns, 92 B, called from firmware::motors::Motors::update
+  GREW          firmware::motors::Motors::update: 463 -> 860 insns (+85.7%), 1420 -> 2540 B
+  NEW CALL      firmware::motors::Motors::update -> <...Enumerate<I> as ...Iterator>::next: 0 -> 4 sites (4 in all now)
+  NEW CALL      firmware::motors::Motors::update -> core::hint::black_box: 0 -> 2 sites (2 in all now)
+  note: gone          platform_embassy::dshot::Dshot::send (84 insns)
+```
+
+(The run on 8b2d0f7's `dshot.rs`, shortened.) How to read it:
+
+- `NEW FUNCTION` / `NEW CALL` / `MORE CALLS`: the step now calls something
+  out of line it did not call before, or more often. Call sites are
+  static: one site in a loop over four motors and 16 bits is 64 calls a
+  step. This is the line that would have caught the +25 us.
+- `GREW`: a function has more than 2 % (at least 8) instructions more;
+  `TOTAL GREW`: the whole set more than 1 %.
+- `MORE INDIRECT`: more calls through a register.
+- `note:` lines (shrank, fewer calls, gone) pass; the baseline can be
+  tightened.
+
+Names have their symbol hash removed; several instances of one generic
+function share a row.
+
+**Accepting a deliberate change** (a feature that really adds work to the
+step, a core change that grows `Autopilot::step`):
+
+```text
+HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
+```
+
+rewrites the baseline. Commit it in the same PR and say there what grew
+and what it costs a step, ideally with the board's worst-step line.
+
+The second board (`HOTPATH_BOARDS="crazyflie-2-1" bash tools/ci/kapilar.sh
+hotpath`) builds the same step code at another link address and is
+checked against the same baseline; CI checks the default board only.
+
+What the gate cannot see: cycles. Flash wait states, the flash
+accelerator's cache and bus waits only show on the board, in the
+worst-step line (status slot 14, `worst <us> @<s>s i.. a.. l.. m..`: the
+IMU read, `Autopilot::step`, the log feed and the motor segment, in us)
+and the load line (slot 16). The B11 regression read `m75..79` there
+against `m46..54`.
 
 ## Measured cost (GEPRC F405, 168 MHz)
 

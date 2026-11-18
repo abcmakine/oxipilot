@@ -19,6 +19,7 @@
 //! | [`gnss`] | [`Gnss`] | `ubx` |
 //! | [`rc`] | [`Rc`] | `crsf`, `sbus` |
 //! | [`esc`] | (encoding only) | `dshot`, `brushed` (duty, timer period) |
+//! | [`osd`] | (character writes) | `max7456` (also AT7456E) |
 //!
 //! # Dispatch (ADR-0007)
 //!
@@ -44,6 +45,7 @@ pub mod flash;
 pub mod gnss;
 pub mod imu;
 pub mod mag;
+pub mod osd;
 pub mod rc;
 #[cfg(any(test, feature = "mock"))]
 pub mod trace;

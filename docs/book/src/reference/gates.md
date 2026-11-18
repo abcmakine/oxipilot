@@ -14,6 +14,7 @@ are migrated gradually.
 | `lisans` | Third-party dependencies of the workspace and of `crates/firmware` have a license, and none is GPL, MPL, SSPL, BUSL, EUPL or CDDL (`docs/lisanslama.md` §3) |
 | `yasakli` | A text search of `crates/core-*/src` (comment lines skipped) for `f64`, `static mut`, `lazy_static`, `Instant::`, `now()`, `millis()`, `extern crate alloc`, `alloc::` |
 | `boyut` | `crates/firmware` builds in release and fits the budget measured with `llvm-size`: flash (vector table, text, rodata, data) at most `FLASH_BUTCE_B` (1 MB), static RAM (data, bss, uninit) at most `RAM_BUTCE_B` (128 KB); both can be set from the environment |
+| `hotpath` | The code reachable from the control interrupt (`TIM6_DAC`) in the default board's release firmware against `tools/hotpath/baseline.txt` (ADR-0026): per function at most 2 % or 8 instructions more, 1 % in total, and no new out-of-line call site. `HOTPATH_WRITE=1` rewrites the baseline; `HOTPATH_BOARDS` adds board builds. How to read it: [Timing](../architecture/timing.md#the-step-does-not-depend-on-the-rest-of-the-binary) |
 | `senaryo` | `sim-runner --scenario scenarios`: every TOML scenario passes (exit 1 a check failed, 2 an invalid file) |
 | `boardlint` | Every `boards/*.toml` against its MCU table and the driver manifest; images are written to `target/boards` |
 | `jsbsim` | Sets up `target/simvenv` with JSBSim (`JSBSIM_VERSION`, default 1.3.3), flies the hover profile through `sim-runner --external --expect-hover` and replays its log with `--tol 0` |

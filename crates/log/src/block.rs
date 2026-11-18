@@ -12,8 +12,8 @@
 //!   mask: u16                      which inputs are present (bits below)
 //!   for each present list: count varint, then the items
 //!   (bits 11, motor outputs held, and 12, system overloaded, have no
-//!   payload: the bit is the value; bit 13, battery samples, is a list
-//!   written last)
+//!   payload: the bit is the value; bit 13, battery samples, and bit 14,
+//!   ESC rpm replies, are lists written last, in that order)
 //!   IMU items: t as a zigzag varint relative to the step time, then the
 //!              rest as in `STEP`; other items exactly as in `STEP`
 //! ```
@@ -46,8 +46,10 @@ const HELD: u16 = 1 << 11;
 const OVERLOADED: u16 = 1 << 12;
 /// `Inputs::battery` (schema 16); a list, written after the others.
 const BATTERY: u16 = 1 << 13;
+/// `Inputs::esc_rpm` (schema 20); a list, written after the battery.
+const ESC_RPM: u16 = 1 << 14;
 #[cfg(any(feature = "alloc", test))]
-const KNOWN: u16 = (1 << 14) - 1;
+const KNOWN: u16 = (1 << 15) - 1;
 
 pub(crate) fn put_varint(w: &mut Writer<'_>, mut v: u64) {
     loop {
@@ -105,6 +107,7 @@ fn mask_of(i: &Inputs<'_>) -> u16 {
         (HELD, !i.motor_outputs_held),
         (OVERLOADED, !i.system_overloaded),
         (BATTERY, i.battery.is_empty()),
+        (ESC_RPM, i.esc_rpm.is_empty()),
     ] {
         if !empty {
             m |= bit;
@@ -221,6 +224,9 @@ impl<const N: usize> BlockWriter<N> {
         if !i.battery.is_empty() {
             put_list(&mut w, i.battery);
         }
+        if !i.esc_rpm.is_empty() {
+            put_list(&mut w, i.esc_rpm);
+        }
         if w.overflowed() {
             return Err(EncodeError::BufferTooSmall);
         }
@@ -285,8 +291,8 @@ mod decode {
     use core_types::{ImuSample, Timestamp, Vec3};
 
     use super::{
-        AIRSPEED, BARO, BATTERY, COMMANDS, GNSS, HELD, IMU, KNOWN, MAG, MISSION, OVERLOADED,
-        PARAMS, RANGE, RC, REMOTE_ID, get_varint, unzigzag,
+        AIRSPEED, BARO, BATTERY, COMMANDS, ESC_RPM, GNSS, HELD, IMU, KNOWN, MAG, MISSION,
+        OVERLOADED, PARAMS, RANGE, RC, REMOTE_ID, get_varint, unzigzag,
     };
     use crate::LoggedStep;
     use crate::wire::{DecodeError, Reader, Wire};
@@ -369,6 +375,9 @@ mod decode {
             s.system_overloaded = mask & OVERLOADED != 0;
             if mask & BATTERY != 0 {
                 s.battery = get_list(&mut r)?;
+            }
+            if mask & ESC_RPM != 0 {
+                s.esc_rpm = get_list(&mut r)?;
             }
             steps.push(s);
         }

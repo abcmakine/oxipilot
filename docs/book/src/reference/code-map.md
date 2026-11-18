@@ -64,6 +64,9 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Heartbeat state | firmware `main.rs` `heartbeat`, `mode_to_custom`; `boot_fault` (also arming, boot STATUSTEXT, LED) |
 | LED pattern | firmware `led.rs` `pattern` |
 | VTX power and channel | firmware `vtx.rs`; `oxi_drivers::vtx` (`Levels::pick`, `BANDS_MHZ`) |
+| What the OSD draws and where | `oxi_osd::render::render` (elements, warning order in firmware `osd.rs` `snapshot`); positions `oxi_osd::settings` (`DEFS`, `pack`) |
+| OSD chip life (probe, re-init, standard) | firmware `osd.rs` `task`, `start`; `oxi_drivers::osd::max7456` (`check`, `flush`) |
+| OSD settings over MAVLink (component 157) and their storage | firmware `main.rs` `handle_params`, `send_param`; `osd.rs` `request_set`, `value`, `boot`, `encode`; `platform_embassy::param_flash` (`OSD_BASE`) |
 
 ## Formats and tools
 
@@ -75,6 +78,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Board file schema and lint | `crates/board/src/board.rs`, `lint.rs` `lint`; `tools/boardlint` |
 | Board image format | `crates/board/src/image.rs` (`OXB1`, `VERSION`, `BoardImage::decode`, `build`) |
 | Firmware stamp | `crates/board/src/fwstamp.rs` (`verify`); `tools/fwstamp` |
+| Control-step code gate | `tools/hotpath` (baseline `tools/hotpath/baseline.txt`, ADR-0026) |
 | Control loop load (1 s average, arming overload rule) | `crates/board/src/load.rs` (`LoadWindow`, `OVERLOAD_PERCENT`); used in `TIM6_DAC`, `crates/firmware/src/main.rs` |
 | Driver enums | `crates/drivers/manifest.toml`, `crates/drivers/build/gen.rs` |
 | Parameter reference page | `tools/paramgen` |
