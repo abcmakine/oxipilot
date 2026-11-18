@@ -89,7 +89,7 @@ owner's bench; what can be done in SITL comes first.
 | E14 (ADR-0018) | ESC link: one-wire bootloader link and ESC identification, read-only | **done, verified on the board** (2026-11-17, four Bluejay 0.19 ESCs; see E14 notes) | `oxi-esc` (Apache-2.0: CRC-16/ARC, requests without erase/write, sans-I/O client, identification, simulated bootloader, 22 tests); `platform_embassy::onewire` (TIM7 software UART at 96 kHz, priority 0); firmware `escid.rs` (`COMMAND_LONG` 31011, interlocks, pin handover in the control interrupt, one STATUSTEXT per ESC, status slot 15); `Inputs::motor_outputs_held` and `OutputsHeld` (wire code 22), log schema 13. Not verified: BLHeli_S and AM32 on real ESCs, a cable pulled by hand during a session |
 | B9 | Load rule: 1 s average step load refuses arming at 80 % | **done, average measured on the board** (2026-11-17; the refusal itself is host-tested only, see B9 notes) | `oxi_board::load::LoadWindow`, `Inputs::system_overloaded`, `RejectReason::SystemOverloaded` (wire code 23), log schema 14, status slot 16 |
 | E17 (ADR-0019) | Control allocation from an effectiveness matrix: pseudo-inverse at boot, sequential desaturation, `ALLOC_AIRMODE` | **done, on GEPRC F405** (2026-11-17; step time, roll, pitch and yaw response measured props-off, roll direction confirmed by eye, rear-motor order not checked, see E17 notes) | `core_vehicle::Effectiveness`, `core_allocation::Mixer` / `allocate_multirotor`, old mixer kept as test oracle; equal to the old mixer in the default airmode within 6e-6 N |
-| B3 | Log download over MAVLink and decoding: `logdec`, `logget` | **Open: host side done and tested end to end, board side build-checked only** (2026-11-17; see B3 notes) | `oxi_log::download` (catalog and server, ids and sizes fixed per session), `LOG_REQUEST_LIST`/`LOG_ENTRY`/`LOG_REQUEST_DATA`/`LOG_DATA`/`LOG_REQUEST_END` in `oxi-mavlink`, firmware writer serves them while disarmed (log paused, current flight frozen), `logget` (Apache-2.0) with retries, `logdec` (GPL) CSV / `--summary` / `--gyro-spectrum`. No `LOG_ERASE` |
+| B3 | Log download over MAVLink and decoding: `logdec`, `logget` | **Open: host side done and tested end to end; download seen on the GEPRC over USB** (2026-11-17, again 2026-11-18: 208884 B in 1.2 s, 3.0 MB in 17.7 s, 0 dropped; see B3 notes and the bench notes). Open: QGroundControl's log page, `replay` of a downloaded `LOG_MODE` 2 log | `oxi_log::download` (catalog and server, ids and sizes fixed per session), `LOG_REQUEST_LIST`/`LOG_ENTRY`/`LOG_REQUEST_DATA`/`LOG_DATA`/`LOG_REQUEST_END` in `oxi-mavlink`, firmware writer serves them while disarmed (log paused, current flight frozen), `logget` (Apache-2.0) with retries, `logdec` (GPL) CSV / `--summary` / `--gyro-spectrum`. No `LOG_ERASE` |
 | E18 | Yaw as a rate in Stabilize and AltHold: `STAB_YAW_HOLD` (default 0, Betaflight angle mode; 1 holds the heading as before) | **Open: host side written, not yet on the board** (2026-11-17; see E18 notes) | `AttitudeController::update_yaw_rate`, `Autopilot::yaw_rate_only`; 66 parameters; firmware: plain reboot (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1) |
 | E19 (ADR-0020) | INDI effectiveness per airframe: vehicle model from `VEH_PROP_IN`, rotor-acceleration yaw term (`INDI_YAW_G2`); simulation with rotor reaction, output delay, a 5-inch and a props-off bench plant | **Open: host side done, simulation only** (2026-11-17; see E19 notes) | `MultirotorParams::for_prop` / `quad_x_5inch` / `rotor_momentum_nms`, `AttitudeController::set_yaw_g2`, `params::vehicle`; 68 parameters; `sim_vehicles` rotor reaction, `SimConfig::controller_prop_in`, `sim/runner/src/tests_airframe.rs` |
 | D1 | GNSS on the board: u-blox UBX task on the port with the GPS role | **Open: host side done and tested, board side build-checked only** (2026-11-18; see D1 notes) | `ubx::Driver` (NMEA-tolerant, oversize lengths rejected, `ACK`/`MON-VER`), `ubx::Setup` (baud search 9600..460800, move to 115200, `CFG-VALSET` or legacy configuration, 10/5/1 Hz fallback, restart after 3 s silence), firmware `gnss.rs` → `Inputs::gnss`, `GPS_RAW_INT` in `oxi-mavlink`, status slot 18; 24 UBX tests with a simulated receiver of each generation |
@@ -97,10 +97,10 @@ owner's bench; what can be done in SITL comes first.
 | D3 | Compass calibration, core and MAVLink side: rotate-the-vehicle hard iron and diagonal soft iron | **Open: host side done and tested, not on the board** (2026-11-18; see D3 notes) | `core_autopilot::mag_cal` (octant coverage, axis-aligned ellipsoid least squares, fit and range checks), `Command::CalibrateMag` (`PREFLIGHT_CALIBRATION` param2 1, board and SITL), `Event::MagCalProgress` / `MagCalibration` (log tags 27, 28, command 11; schema 18 at the merge with the battery branch, which took 23..26; on its own branch: tags 23, 24, schema version unchanged, as for the accelerometer calibration), `MAG_OFF_*`, `MAG_SCALE_*` (76 parameters), `Estimator::set_mag_cal`, STATUSTEXT contract in the book |
 | E20 (ADR-0021) | Gyro filter chain, stage 1: the main low-pass cutoff is the parameter `GYRO_LPF_HZ` (default 60 Hz, was a fixed 30 Hz), same filter on INDI's torque branch | **Open: host side done, simulation only** (2026-11-18; see E20 notes) | `AttitudeGains::filter_hz` from `params::GYRO_LPF_HZ` in `Autopilot::new`; 69 parameters; `SimConfig::gyro_lpf_hz`, sweep in `airframe_table` |
 | B5 (ADR-0022) | Learned thrust gain kept across a restart: `THR_GAIN`, written by the core at disarm, saved by the board | **Open: host side done (core + SITL), board side build-checked only** (2026-11-18; see B5 notes) | `Autopilot::store_thrust_gain`, `Event::ThrustGainLearned` (wire tag 23), log schema 15; firmware `params::gain_save_task` (automatic save across a reset 8 s after disarm when the gain moved 2 % or more); 70 parameters; `SimConfig::params` |
-| Battery (roadmap B1 code, B2; ADR-0023) | Battery voltage in `Inputs`, the log and the simulator; cell count, warning and critical levels, arming refusal, critical landing; `SYS_STATUS`; ADC read on the board | **Open: host side done (core, SITL, scenarios), board side build-checked only** (2026-11-18; see Battery notes). Not to be confused with the MSP bench row B1 above | `core_autopilot::battery`, `BatterySample`, `Inputs::battery` (log schema 16, `BLOCK` bit 13), events `BatteryDetected`/`BatteryWarning`/`BatteryCritical` (tags 24..26), `RejectReason::BatteryLow` (24); 75 parameters (`BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`, `BAT_CRIT_ACT`, `BAT_V_SCALE`); `sim_vehicles::battery`, `scenarios/battery/`; `oxi_mavlink::SysStatus`; board `[adc]`, image v4, `platform_embassy::adc`, firmware `battery.rs` |
+| Battery (roadmap B1 code, B2; ADR-0023) | Battery voltage in `Inputs`, the log and the simulator; cell count, warning and critical levels, arming refusal, critical landing; `SYS_STATUS`; ADC read on the board | **Open: host side done (core, SITL, scenarios); on the GEPRC seen: no battery on USB power, and a 6S pack read 22.26 V against 22.65 V on the meter** (2026-11-18, second bench run). The cell-count fix of that run is not yet seen with a battery; warning and critical levels on a real discharge not verified (see Battery notes). Not to be confused with the MSP bench row B1 above | `core_autopilot::battery`, `BatterySample`, `Inputs::battery` (log schema 16, `BLOCK` bit 13), events `BatteryDetected`/`BatteryWarning`/`BatteryCritical` (tags 24..26), `RejectReason::BatteryLow` (24); 75 parameters (`BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`, `BAT_CRIT_ACT`, `BAT_V_SCALE`); `sim_vehicles::battery`, `scenarios/battery/`; `oxi_mavlink::SysStatus`; board `[adc]`, image v4, `platform_embassy::adc`, firmware `battery.rs` |
 | B8 | Arming checks review: every refusal has a test, a STATUSTEXT and a row in the book's arming table | **done** (host; the board-only refusal is build-checked, 2026-11-18; see B8 notes) | arming table in `subsystems/modes-and-failsafe.md`; `RejectReason::ArmSwitchHigh` (wire 25, log schema 17) for the silent arm-switch-high-at-start case; `arm refused: already armed`; board STATUSTEXT for a malformed `COMPONENT_ARM_DISARM`; three new tests |
-| B7a | Vehicle side of OxiDeck's pre-flight card: `SYS_STATUS` sensor, `AHRS` and `PREARM_CHECK` bits, `prearm: <reason>`, the reset cause in every boot line | **Open: host side done, firmware builds for both boards; nothing on a board** (2026-11-18; see B7a notes) | `Autopilot::arm_refusal` (the arm check itself, read-only), `SysStatus::with_sensor` / `with_load_percent`, firmware `sys_status`, per-task `health()`, `notices::prearm_text` |
-| B11 (ADR-0025) | Bidirectional DShot, driver part: inverted frames, ESC eRPM reply captured by DMA and decoded outside the control interrupt, `Inputs::esc_rpm` (log schema 20), status slot, `ESC_STATUS`, arming refused with `MOT_BIDIR` 1 until every ESC answered | **Open: code only, host-tested; firmware builds for both boards; nothing run on a board** (2026-11-18; see B11 notes) | `oxi_drivers::esc::bdshot` (decode, 13 tests), `platform_embassy::bdshot` (capture), `firmware/src/bdshot.rs` (decoder task, status line, `ESC_STATUS`), boardlint capture solve and image record `TAG_BDSHOT_CAPTURE`, `MOT_BIDIR`, `MOT_POLES` (87 parameters), `RejectReason::NoEscRpm` (wire 26), `logdec` `esc_rpm.csv`. Using the speed in INDI and an RPM filter are later steps |
+| B7a | Vehicle side of OxiDeck's pre-flight card: `SYS_STATUS` sensor, `AHRS` and `PREARM_CHECK` bits, `prearm: <reason>`, the reset cause in every boot line | **Open: host side done; boot line with reset cause, firmware CRC, `prearm:` line, `SYS_STATUS` bits and OxiDeck's card seen on the GEPRC** (2026-11-18, first and second bench run); nothing on the Crazyflie board (see B7a notes) | `Autopilot::arm_refusal` (the arm check itself, read-only), `SysStatus::with_sensor` / `with_load_percent`, firmware `sys_status`, per-task `health()`, `notices::prearm_text` |
+| B11 (ADR-0025) | Bidirectional DShot, driver part: inverted frames, ESC eRPM reply captured by DMA and decoded outside the control interrupt, `Inputs::esc_rpm` (log schema 20), status slot, `ESC_STATUS`, arming refused with `MOT_BIDIR` 1 until every ESC answered | **Open: code only, host-tested; firmware builds for both boards. A build with it was flashed on the GEPRC with `MOT_BIDIR` 0 and runs as the plain path (load 25 %, worst step 489 us); nothing bidirectional (`MOT_BIDIR` 1) tried, it needs a battery** (2026-11-18; see B11 notes and the second bench run) | `oxi_drivers::esc::bdshot` (decode, 13 tests), `platform_embassy::bdshot` (capture), `firmware/src/bdshot.rs` (decoder task, status line, `ESC_STATUS`), boardlint capture solve and image record `TAG_BDSHOT_CAPTURE`, `MOT_BIDIR`, `MOT_POLES` (87 parameters), `RejectReason::NoEscRpm` (wire 26), `logdec` `esc_rpm.csv`. Using the speed in INDI and an RPM filter are later steps |
 | C4/C8 tools | Judging a flight from its log: `logdec --steps`, `--vibration` (with a `GYRO_LPF_HZ` recommendation), `--oscillation`, `--motors`, `--analyse` | **Open: host side done, proven on SITL logs and synthetic signals; no real flight log yet** (2026-11-18; see C4/C8 tools notes) | `tools/logdec/src/analysis/` (steps, vibration, oscillation, motors), `logdec::thin::thin_to_normal` (a replay log as `LOG_MODE` 1 would have it), CSVs `steps.csv`, `step_traces.csv`, `spectrum.csv`, `oscillation.csv`, `motors.csv`; example `sitl_flight`; the two proposed log changes made in schema 19 (see the log additions notes) |
 
 | CF0 (ADR-0024) | Crazyflie as the first-flight vehicle: feasibility study for the brushed 2.1+ (primary) and the 2.1 Brushless; BMI088, BMP388 drivers and the `oxi-crtp` syslink/CRTP crate | **done, host side only** (2026-11-18; see CF0 notes); nothing wired into the firmware, nothing on hardware | ADR-0024 (pin maps from Bitcraze schematics, bootloader and DFU, link over Crazyradio and BLE, gap table with additive/restructuring per change, no-stick take-off, staged plan CF0..CF11, decisions D1..D8); roadmap track CF; `imu::bmi088` (I2C with gyro address search, SPI with dummy byte) and `baro::bmp388` (BMP388/BMP390) in the manifest at tier 0; `oxi-crtp` (Apache-2.0: syslink parser/encoder, CRTP packet, commander setpoint, thrust lock, battery and RSSI); trace player `@addr` and `N` lines; 39 new tests |
@@ -108,6 +108,8 @@ owner's bench; what can be done in SITL comes first.
 | CF4 (ADR-0024) | Syslink task, MAVLink over CRTP (D4), virtual sticks (D2), I2C IMU and barometer | **Open: host side done and tested, firmware builds for both boards; nothing flashed, nothing on a vehicle** (2026-11-18; see CF4 notes) | `oxi_crtp::link::Session` (flow control, autoupdate, `RADIO_READY`, one downlink per uplink, shutdown ack, link alive, battery rate, RSSI), `oxi_crtp::tunnel` (port 10 ch 0, 18-byte pieces, `TxQueue`), `oxi_mavlink::ManualControl::sticks`; firmware `syslink.rs`, `Transport` (USB / radio) in `main.rs`, `rc::virtual_sticks`, I2C arm in `setup_imu`, `platform_embassy::i2c::share_with_interrupt`, `gpio::Pin::input`/`is_high`; 18 new tests |
 | CF4 loop rate, CF6 (ADR-0024) | The loop at the board file's `loop_hz` (500 or 1000 Hz), the nano vehicle class (D3), the nano SITL plant and its take-off, hover, landing and link-loss tests at 500 Hz; charging/USB power refuses arming | **Open: host and simulation only; firmware builds for both boards; nothing flashed, nothing on a vehicle** (2026-11-18; see CF6 notes) | `oxi_board::load::{loop_rate, SUPPORTED_LOOP_HZ, steps_in_ms, LoadWindow::for_rate}`, boardlint warning for an unsupported rate; firmware TIM6 reload, `Config::loop_rate_hz`, log header, load window, yaw-oscillation second, table publication, log divisors (`Every`), DShot beep and direction period from the rate; `MultirotorParams::quad_x_nano` and the nano branch of `for_prop` / `rotor_momentum_nms`, `VEH_PROP_IN` down to 1; `sim_vehicles::QuadParams::quad_nano`; `sim/runner/src/tests_nano.rs`; `syslink::power_hold` into `motor_outputs_held`; 13 new tests; GEPRC, Crazyflie and example board images byte-identical, SITL log and scenarios identical to 03f15b3 |
 | CF fixes (ADR-0024, B7a) | Seven open issues from B7a, CF4, CF6 and the log additions: `SYS_STATUS` no longer replaces a `GPS_RAW_INT`; the height on USB and the radio; `SET_MODE` on the board; brushed battery compensation; one RC logging rule; SITL pre-arm report; stale battery/drivers pages | **Open: host side done and tested, firmware builds for both boards; nothing on a board** (2026-11-18; see CF fixes notes) | `oxi_report` (new GPL crate: `sys_status`, `reason_text`, `prearm_text`, `boot_text`, `local_position`), `oxi_mavlink::LocalPositionNed`, `CommandLong::from_set_mode`, `oxi_drivers::esc::brushed::{battery_factor, compensate}`, `oxi_log::pace::{log_rc, RcChange}`; firmware frame slots 6 and 7, `height_message`; `sim-runner` report, `LOCAL_POSITION_NED`, SET_MODE through `DO_SET_MODE`; 23 new tests |
+| Bench 2026-11-18, first run | Merged main on the GEPRC F405, USB power only, no battery, no RC, no propellers | **done, seen on the board** (see "Bench notes (2026-11-18)") | Boot line and reset cause, `firmware crc ok`, pre-arm report, stream rates, 89 parameters listed (83 + 6 `SERn_ALLOW`; the table has 87 since), parameter save, log pacing stop after 5 minutes, log download, OxiDeck's pre-flight card; found and fixed: a battery read as present on USB power. Not verified there: anything needing a battery, GNSS or a compass |
+| Bench 2026-11-18, second run | 6S pack, RC on, propellers off, armed | **done, seen on the board** (see "Bench notes (2026-11-18, second run)") | RC and arming, mode changes, load 39 % / worst step 602 us, 3.0 MB log, RC logged on a change, voltage 22.26 V against 22.65 V; found and fixed: cells counted wrong (2S on a 6S pack), events missing from the normal-mode log; `BAT_DET_V` and `MOT_IDLE` added (`MOT_IDLE` set to 0.055 on this board). Fixes not yet seen with a battery; bidirectional build flashed with `MOT_BIDIR` 0 (see the B11 row) |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -181,6 +183,7 @@ owner's bench; what can be done in SITL comes first.
 | Bench fixes (2026-11-18) | flash total 267844 B (GEPRC, default build) | RAM 73748 B | against the "CF fixes" row: +1416 B flash, +80 B RAM (battery settle and recount, `BAT_DET_V`, `MOT_IDLE`, no battery bit on USB power); llvm-size: text 244188, data 23656, bss 50092; flashed on the GEPRC F405 |
 | Events in the log (2026-11-18) | flash total 271164 B (GEPRC, default build) | RAM 76060 B | against the "Bench fixes" row: +3320 B flash, +2312 B RAM (a four-slot topic of outputs for the steps that raised an event; its initial value sits in .data); llvm-size: text 245220, data 25944, bss 50116; flashed on the GEPRC F405 |
 | B11 bidirectional DShot (2026-11-18) | flash total 280172 B (GEPRC, default build) / 280188 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 82652 B (both) | against 2ba381a rebuilt the same way (271220 B / 76060 B): +8952 B flash, +6592 B RAM (two capture buffers 4 KB, the capture state in `Dshot`, the reply topic, every queued normal-mode raw step grew by an `EscRpmSample`); not flashed |
+| B11 plain path restored (2026-11-18) | flash total 279996 B (GEPRC, default build) | RAM 82652 B | `feat/bdshot` at 385a178, measured with llvm-size (.text 226408, .rodata 25748, .data 27448, .bss 53144, .uninit 2060): -176 B flash, +0 B RAM against the B11 row above; the Crazyflie build was not re-measured; a build with the driver ran on the GEPRC with `MOT_BIDIR` 0 (load 25 %, worst step 489 us) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1948,9 +1951,11 @@ Configuration"); the code was not read.
   rate armed and 5 s after, thin for 5 minutes disarmed, then no periodic
   records. Board check (USB, no battery): the
   disarmed log grew at about 0.65 KB/s (41862 B in 63 s) instead of
-  13 KB/s. Not measured on the board: that it stops after 5 minutes (the
+  13 KB/s. Not measured on the board that day: that it stops after 5 minutes (the
   board was unplugged first; host-tested in `crates/log/src/pace.rs`), and
-  the full rate while armed.
+  the full rate while armed. Seen later, 2026-11-18 (bench notes): the
+  disarmed log stopped after 299.8 s and the full rate while armed (3.0 MB
+  in the second run).
 - **Not done / not verified:** QGroundControl's log page; `replay` of a
   downloaded `LOG_MODE` 2 log (B4).
 
@@ -2068,8 +2073,12 @@ Configuration"); the code was not read.
   board image version 4 (**a v3 image does not boot this firmware: flash
   the new image with it**), ADC1 at PCLK2/4, 480-cycle sample, 3.3 V
   reference assumed, eight conversions every 100 ms in an I/O task.
-- **Not done / not verified:** nothing on the board (no flash, no battery
-  test); the multimeter check is step 11 of the book's testing page; the
+- **Not done / not verified:** the battery test of this package was not
+  done when it was written. Seen later on the GEPRC (2026-11-18, bench
+  notes): the USB-power case (no battery) and a 6S read against the meter
+  (22.26 V against 22.65 V); the cell count was wrong and is fixed, not yet
+  seen with a battery. Still open: warning and critical levels on a real
+  discharge; the multimeter check is step 11 of the book's testing page; the
   current sensor; OxiDeck's display; a voltage-based remaining estimate;
   re-detection of cells under load if the sensor drops out in flight
   (counted again from the loaded voltage when it comes back).
@@ -2194,7 +2203,8 @@ Configuration"); the code was not read.
   telemetry tick 12 of each second, so that second's `GPS_RAW_INT` is
   overwritten (4 of 5 a second go out); left as it was.
 - **Not verified:** firmware build only, both boards; nothing ran on a
-  board. Board images byte-identical to 07e2bf8 (`cmp`, all three).
+  board when this was written (the GEPRC part was seen in the 2026-11-18
+  bench runs: boot line, `prearm:` line, `SYS_STATUS` bits). Board images byte-identical to 07e2bf8 (`cmp`, all three).
 
 ## Log additions notes (2026-11-18): RC on a change, rate setpoint (schema 19)
 
@@ -2235,8 +2245,9 @@ Configuration"); the code was not read.
   `logdec` normal-mode step exact and range cases, RC on change against
   the old rule, no change frames at the thin pace, the bench cycle's
   target calm, the `outputs.csv` columns.
-- **Not verified:** nothing on a board; the firmware's `step_normal`
-  rule is build-checked only (the mirror is what the tests run). Board
+- **Not verified:** nothing on a board when this was written (RC frames in
+  the log at 47.6 Hz were seen in the second bench run); the firmware's
+  `step_normal` rule is build-checked only (the mirror is what the tests run). Board
   images byte-identical to 07e2bf8.
 
 ## CF fixes notes (2026-11-18): seven open issues of B7a, CF4, CF6
@@ -2356,6 +2367,8 @@ image version 4.
   voltage scale and failsafe, RC and switches, the motor path with
   `GYRO_LPF_HZ` and the INDI change, the thrust-gain save, GNSS fix,
   compass and its calibration, RC-on-a-change logging.
+  (The RC, switches and RC-on-a-change logging were seen in the second
+  run below.)
 
 ## Bench notes (2026-11-18, second run): battery, RC, armed without propellers
 
@@ -2392,14 +2405,26 @@ sticks while the link was only listened to. Multimeter: 22.65 V.
     step's events once. Not yet seen with a battery.
 - **Measured:** the board read 22.26 V against 22.65 V on the meter:
   `BAT_V_SCALE` 11.19 instead of 11 on this board (1.7 %).
+- **Parameter set:** `MOT_IDLE` 0.055 on this board (default 0.08). Its
+  effect on the motors with propellers was not tried.
+- **Bidirectional DShot build flashed, `MOT_BIDIR` 0** (B11 notes): the
+  plain path runs as before. Load 25 % (1 s average), worst step 489 us,
+  motor segment 58 us. The first build of it measured load 28 % and a
+  motor segment of 75..79 us: the per-bit iterator calls had been moved
+  out of line at `opt-level = "z"`; fixed (see B11 notes), and the
+  numbers above are after the fix. Nothing bidirectional was tried (no
+  `MOT_BIDIR` 1, no ESC reply seen).
 - **Not verified:** warning and critical levels on a real discharge, the
-  thrust-gain save, a lower `MOT_IDLE` on the motors.
+  corrected cell count and the events in the log with a battery, the
+  thrust-gain save, `MOT_IDLE` 0.055 on the motors with propellers,
+  bidirectional DShot, GNSS and compass.
 
 ## B11 notes (2026-11-18): bidirectional DShot, driver part (ADR-0025)
 
 Roadmap B11, the driver only: the measured speed reaches the core and the
-log; INDI and an RPM filter use it later. **Nothing of it has run on a
-board.**
+log; INDI and an RPM filter use it later. **Nothing bidirectional has run
+on a board** (a build with the driver was flashed with `MOT_BIDIR` 0; see
+the regression note below).
 
 - **Design:** timer-paced DMA copies each motor port's input register
   after the frame (ADR-0025 option b), decoded in an I/O task. CPU sampling
@@ -2435,7 +2460,9 @@ board.**
   motor, 64 a step) and `black_box`; `send_bidirectional` now uses index
   loops and a volatile read, and the plain path's loops compile to the
   base's instructions again (only register allocation differs, plus one
-  slice-index call a step). Not yet re-measured on the board.
+  slice-index call a step). Re-measured on the board (flashed with
+  `MOT_BIDIR` 0): load 25 %, worst step 489 us, motor segment 58 us,
+  against load 28 % and 75..79 us before the fix.
 - **Open (battery test only):** the ESCs answering inverted frames at the
   measured duty, the ~30 us reply delay inside the 85 us window, the
   pull-up idle level, an ESC powered after the board leaving its

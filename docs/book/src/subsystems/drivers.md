@@ -187,6 +187,14 @@ Computed (not measured) cost: under 1.5 us more with interrupts masked,
 2 to 4 us more per control step, about 40 us per step of decoding in the
 I/O executor for a quad, 4 KB of SRAM for two capture buffers.
 
+Measured on the GEPRC F405 (2026-11-18), a build with this driver flashed
+with `MOT_BIDIR` 0: load 25 %, worst step 489 us, motor segment 58 us.
+The first build measured 28 % and 75..79 us: at `opt-level = "z"` the
+second user of the plain path's iterator adapters made the compiler call
+them out of line (64 calls a step); `send_bidirectional` uses index loops
+and a volatile read now, which restored the plain path. Nothing with
+`MOT_BIDIR` 1 has run on a board.
+
 **Bench procedure (props off, battery):** set `MOT_BIDIR` 1, Save,
 reboot; plug the battery. Watch the `rpm ...` status line: four numbers
 of 0 (stopped motors answer "stopped") and `err 0%`, and the `prearm:`

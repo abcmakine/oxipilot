@@ -20,9 +20,15 @@ Both repositories are covered: Oxipilot (this one) and OxiDeck
 - Bench-verified: motor order and response in Stabilize and Manual, arming
   from the RC switch, mode switch, six-side accelerometer calibration, gyro
   calibration, parameter save, ESC identification (four Bluejay ESCs), USB
-  link recovery after a cable pull.
-- Never done: a flight. No GNSS, no compass, no battery measurement on the
-  board yet.
+  link recovery after a cable pull. On 2026-11-18 also seen: the merged main
+  with the pre-arm report, stream rates, log pacing and log download, RC
+  and arming without propellers, and a 6S battery voltage read (22.26 V
+  against 22.65 V on the meter); see the two bench notes in
+  `docs/work-packages.md`.
+- Never done: a flight. GNSS, compass and its calibration, the thrust-gain
+  save, battery warning and critical levels on a real discharge, and
+  bidirectional DShot replies are code only. The Crazyflie track (CF) is
+  code and simulation only; nothing of it was flashed or flown.
 - The plan's Phase 1 gate is: stabilize and position-hold flight on the
   F405, 20 hours of cumulative flight, flash under budget.
 
@@ -67,20 +73,21 @@ Goal: the things that are missing for a safe first hover.
 
 | Id | Step | Done when | Who |
 |---|---|---|---|
-| B1 | Battery voltage (ADC) and current if the board has a sensor | Voltage in SYS_STATUS, shown in OxiDeck, checked against a multimeter. Code done 2026-11-18 (ADR-0023): `[adc]` in the board file, ADC1 task at 10 Hz, `BAT_V_SCALE`, `SYS_STATUS`; build-checked only, the multimeter check and OxiDeck are open; current not read | code, board |
-| B2 | Low-battery handling | Warning and critical levels as parameters; critical forces a landing; arming refused under the warning level; SITL test. Done 2026-11-18 in SITL (ADR-0023): `BAT_CELLS` (0 counts), `BAT_WARN_V`, `BAT_CRIT_V`, `BAT_CRIT_ACT` (default Land), 1 s filter + 2 s confirmation | code |
-| B3 | Log download and decoding | A flight log comes off the board (MAVLink log transfer or USB mass read) and `logdec` / `replay` read it. Code done 2026-11-17: MAVLink `LOG_*` download (`logget`), `logdec` CSV, summary and gyro spectrum, tested end to end on the host and on the board over USB (15.5 MB in 97 s, about 155 KB/s, no repeats); QGroundControl's log page is not tried | code, board |
+| B1 | Battery voltage (ADC) and current if the board has a sensor | Voltage in SYS_STATUS, shown in OxiDeck, checked against a multimeter. Code done 2026-11-18 (ADR-0023): `[adc]` in the board file, ADC1 task at 10 Hz, `BAT_V_SCALE`, `SYS_STATUS`. Seen on the GEPRC 2026-11-18 (bench notes): no battery on USB power, and on a 6S pack 22.26 V against 22.65 V on the meter (`BAT_V_SCALE` 11.19 would fit this board). Open: the OxiDeck display, the cell-count fix of that run with a battery; current not read | code, board |
+| B2 | Low-battery handling | Warning and critical levels as parameters; critical forces a landing; arming refused under the warning level; SITL test. Done 2026-11-18 in SITL (ADR-0023): `BAT_CELLS` (0 counts, `BAT_DET_V`), `BAT_WARN_V`, `BAT_CRIT_V`, `BAT_CRIT_ACT` (default Land), 1 s filter + 2 s confirmation. Not verified on the board: the levels on a real discharge, and the corrected cell count (the first count read 2S on a 6S pack; fixed the same day, not yet seen with a battery) | code |
+| B3 | Log download and decoding | A flight log comes off the board (MAVLink log transfer or USB mass read) and `logdec` / `replay` read it. Code done 2026-11-17: MAVLink `LOG_*` download (`logget`), `logdec` CSV, summary and gyro spectrum, tested end to end on the host and on the board over USB (15.5 MB in 97 s, about 155 KB/s, no repeats); seen again 2026-11-18 (208884 B in 1.2 s, 3.0 MB in 17.7 s, 0 dropped, `logdec` reads it); QGroundControl's log page is not tried | code, board |
 | B4 | Replay of a board log on the host | `replay` reproduces the board's outputs from a `LOG_MODE` 2 log | code, board |
-| B5 | Store the learned thrust gain | The gain learned in flight survives a restart (parameter written at disarm). Code done 2026-11-18 (ADR-0022): `THR_GAIN` written at disarm, the board saves it by itself 8 s later; SITL-tested, not yet on the board | code |
+| B5 | Store the learned thrust gain | The gain learned in flight survives a restart (parameter written at disarm). Code done 2026-11-18 (ADR-0022): `THR_GAIN` written at disarm, the board saves it by itself 8 s later; SITL-tested, not yet on the board (not verified in the 2026-11-18 bench runs) | code |
 | B6 | Level trim | A board not mounted flat is trimmed by one "level" calibration step; stored | code, board |
-| B7 | Pre-flight checklist in OxiDeck | One card that goes green only when calibration, RC, switches, battery, estimator and outputs are ready. Vehicle side (B7a) done 2026-11-18, build-checked only: `SYS_STATUS` sensor, `AHRS` and `PREARM_CHECK` bits from the board image and the core's own arm check (`Autopilot::arm_refusal`), the load, a `prearm: <reason>` line every 2 s while an arm would be refused, the reset cause in every boot line. SITL parity 2026-11-18: `sim-runner` sends the same bits, the `prearm:` line and the boot line through `oxi_report`, the code the firmware uses; `SYS_STATUS` has its own frame slot (it no longer replaces a `GPS_RAW_INT`) | code |
+| B7 | Pre-flight checklist in OxiDeck | One card that goes green only when calibration, RC, switches, battery, estimator and outputs are ready. Vehicle side (B7a) done 2026-11-18; the boot line with reset cause, firmware CRC, the `prearm:` line and OxiDeck's card reading them were seen on the GEPRC the same day (bench notes). Contents: `SYS_STATUS` sensor, `AHRS` and `PREARM_CHECK` bits from the board image and the core's own arm check (`Autopilot::arm_refusal`), the load, a `prearm: <reason>` line every 2 s while an arm would be refused, the reset cause in every boot line. SITL parity 2026-11-18: `sim-runner` sends the same bits, the `prearm:` line and the boot line through `oxi_report`, the code the firmware uses; `SYS_STATUS` has its own frame slot (it no longer replaces a `GPS_RAW_INT`) | code |
 | B8 | Arming checks review | Every refusal reason has a test, a STATUSTEXT and a line on the checklist. Done 2026-11-18 on the host: the book's arming table (reason, condition, text, test) stands in for the checklist until OxiDeck's B7; the arm switch high at start now says so (`ArmSwitchHigh`) | code |
 | B9 | Step load with everything on | The gate is the average-load rule (arming refused while the last 1 s window averages 80 % of the period or more; a late step is a counted overrun) plus the measured worst step. Judged sufficient for the first flight: typical 205 us, about 20 % average; worst 603 us measured 2026-11-17 (the 1 s average measured on the board the same day: 24 % on the desk, highest window 37 % armed with the motors spinning). Re-measure when position flight (GNSS position, missions) is added. The average-load rule does not replace the principle that heavy work is spread so it does not meet in one step, and the worst-step line stays | code, board |
 | B10 | Motor signal verified on the wire | ESC firmware is known (E14 on the board, 2026-11-17: Bluejay 0.19 on EFM8BB51); the DShot waveform checked with a logic analyser, or read back by timer capture; a timer + DMA output considered | code, board |
-| B11 | Bidirectional DShot: motor speed from the ESC (moved earlier, ADR-0020 stage d) | The output pin reads the ESC's eRPM reply (Bluejay supports it); per-motor speed in telemetry and in `Inputs`; INDI uses the measured speed instead of the motor model's guess, and the rotor-acceleration yaw term its measured change; it also feeds the RPM filter of the later filter package. Needs B10. Driver part code only 2026-11-18 (ADR-0025): inverted frames and the reply captured by DMA (`MOT_BIDIR` 1, default 0), decoded outside the control interrupt, per-motor speed in `Inputs::esc_rpm` (log schema 20), a status line and `ESC_STATUS`, arming refused until every ESC answered; host-tested, firmware builds for both boards, **nothing run on a board**; INDI and the RPM filter not started | code, board |
+| B11 | Bidirectional DShot: motor speed from the ESC (moved earlier, ADR-0020 stage d) | The output pin reads the ESC's eRPM reply (Bluejay supports it); per-motor speed in telemetry and in `Inputs`; INDI uses the measured speed instead of the motor model's guess, and the rotor-acceleration yaw term its measured change; it also feeds the RPM filter of the later filter package. Needs B10. Driver part code only 2026-11-18 (ADR-0025): inverted frames and the reply captured by DMA (`MOT_BIDIR` 1, default 0), decoded outside the control interrupt, per-motor speed in `Inputs::esc_rpm` (log schema 20), a status line and `ESC_STATUS`, arming refused until every ESC answered; host-tested, firmware builds for both boards, INDI and the RPM filter not started. Bench 2026-11-18: a build with the driver, flashed with `MOT_BIDIR` 0, runs as the plain path (load 25 %, worst step 489 us, motor segment 58 us, after fixing a compiler-inlining regression); **nothing bidirectional (`MOT_BIDIR` 1) was tried, it needs a battery** | code, board |
 | B12 | INDI effectiveness on the board (ADR-0020 stages a, b) | `VEH_PROP_IN` 5 and `INDI_YAW_G2` 0.5 flashed; props off, bench profile, Stabilize, throttle raised: status slot 17 reads 0 Hz and a peak of a few deg/s (before: a 35..45 Hz cycle). Host side done 2026-11-17 (simulation only) | code, board |
 
 Gate B: B1-B5, B7-B9 and B12 done; B6 if the board is not flat; B11 before C4 if it can be had.
+State 2026-11-18, from the rows above: B3, B8 and B9 are done or measured as their rows say; B4 is open (`replay` of a downloaded `LOG_MODE` 2 log is not recorded); B1, B2, B5 and B7 are code done, with the board checks that were seen listed in each row and the battery-dependent ones open; B6 and B12 are not done on the board; B10 and B11 are code only (a battery test is open). Gate B is not met.
 
 ## Track CF - Crazyflie first flights (ADR-0024)
 
@@ -215,5 +222,7 @@ CF (Crazyflie first flights) in parallel; shares B1/B2 (battery) and the drivers
 D -> F (multi-vehicle) -> G (certification); G1-G3 can start any time
 ```
 
-The next three steps are A1, then the board checks A2-A11 in one session,
-then B1 (battery voltage), because nothing should fly without it.
+The next steps (2026-11-18): the board checks of A2-A11 that were not part
+of the two bench runs, the battery-dependent checks (cell count and levels
+on a discharge, A7, A8, B11, B12), then C1 with propellers once Gate B is
+closed. The battery voltage (B1) has been read on the board.

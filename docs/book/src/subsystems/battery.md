@@ -79,8 +79,12 @@ task, eight conversions averaged, scales by `BAT_V_SCALE` (default 11, the
 usual 11:1 divider, Betaflight's `vbat_scale` 110) and hands the sample to
 the control loop through a topic. `SYS_STATUS` carries the voltage at 1 Hz
 (see [MAVLink contract](../reference/mavlink.md)). The current input is in
-the board image but not read. **Not verified on the board**: the bench
-check against a multimeter is step 11 on
+the board image but not read. **Seen on the GEPRC F405 (2026-11-18):** on
+USB power the pin reads 0.75 V and the monitor reports no battery; on a 6S
+pack the board read 22.26 V against 22.65 V on a multimeter (a
+`BAT_V_SCALE` of 11.19 would fit this board). **Not verified on the
+board:** the corrected cell count with a battery, and the warning and
+critical levels on a real discharge. The bench check is step 11 on
 [Testing and measuring](../contributing/testing.md#on-the-board).
 
 A board whose power co-processor measures the battery (the Crazyflie's
