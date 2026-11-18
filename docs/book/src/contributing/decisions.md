@@ -31,6 +31,8 @@ that changes is updated in place with the reason, not silently.
 | 0021 | The gyro filter chain |
 | 0022 | Parameters the core writes (learned thrust gain), and how the platform keeps them |
 | 0023 | Battery monitoring and its place in the failsafe chain |
+| 0024 | The Crazyflie as the first-flight vehicle |
+| 0025 | Bidirectional DShot: reading the ESC's eRPM reply (timer-paced DMA capture) |
 
 The ADR files are in the repository: `docs/adr/` (file names are still
 Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).

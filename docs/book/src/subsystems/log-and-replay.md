@@ -24,7 +24,7 @@ Blocks halve the input data (76.5 -> 39 B per step in SITL); with
 outputs every 50th step (`sim-runner --log-out-every 50`) a flight costs
 ~44 KB/s, about 6 minutes on a 16 MB flash, and still replays exactly.
 
-**Schema version** (`oxi_log::SCHEMA_VERSION`, now 19: 12 added the
+**Schema version** (`oxi_log::SCHEMA_VERSION`, now 20: 12 added the
 header's `platform_fault`, so a replay refuses the same arms the board
 refused; 13 added `Inputs::motor_outputs_held`, the ESC link session's
 arming block, at the end of a `STEP` record and as `BLOCK` mask bit 11
@@ -37,7 +37,12 @@ events, tags 24..26, and the reason `BatteryLow`, 24; 17 the reason
 `CalibrateMag`, tag 11, and the events `MagCalProgress` and
 `MagCalibration`, tags 27 and 28; 19 added `Outputs::rate_sp_rps`, the
 rate loop's target, at the end of an `OUTPUTS` record (12 bytes), and in
-`LOG_MODE` 1 the RC frames logged on a change, below) changes with any field added to the header, to `Inputs` or to `Outputs`, or a
+`LOG_MODE` 1 the RC frames logged on a change, below; 20 added
+`Inputs::esc_rpm`, the ESCs' motor speed replies (bidirectional DShot,
+ADR-0025), at the end of a `STEP` record and as `BLOCK` mask bit 14 with
+a list after the battery's, each sample the time, the output count and
+that many `u16` eRPM periods in us (0: no reply), and the reason
+`NoEscRpm`, 26) changes with any field added to the header, to `Inputs` or to `Outputs`, or a
 new wire tag (an event, a reject reason, a command, a flight mode, a
 frame; `crates/log/src/wire.rs`); a different version is refused, never
 misread. A tag is never reused.
@@ -71,7 +76,7 @@ amendment):
 | `LOG_MODE` | Inputs | Outputs | Replay |
 |---|---|---|---|
 | 0 off | - | - | - |
-| 1 normal (default) | IMU from every 4th step (250 Hz), RC 10 Hz and, armed, a frame that moved (below), baro and parameter changes whenever they arrive; copied out of the control interrupt (`RawStep`, 32-step queue) and encoded by the `encoder` task | 25 Hz, encoded by the writer task; and at once the outputs of any step that raised an event other than a saturation, so no event is missing | no: `replay` refuses it (`NotReplayable`) |
+| 1 normal (default) | IMU from every 4th step (250 Hz), with it the ESC rpm replies when bidirectional DShot runs, RC 10 Hz and, armed, a frame that moved (below), baro and parameter changes whenever they arrive; copied out of the control interrupt (`RawStep`, 32-step queue) and encoded by the `encoder` task | 25 Hz, encoded by the writer task; and at once the outputs of any step that raised an event other than a saturation, so no event is missing | no: `replay` refuses it (`NotReplayable`) |
 | 2 replay | every input of every step | 20 Hz, from the control interrupt; a block's last step, encoded one step after the block's CRC | yes |
 
 Normal mode is PX4's default profile in spirit (IMU at its integrated
@@ -206,7 +211,10 @@ cargo run --release -p logdec -- target/b.oxl --gyro-spectrum --from 12 --to 22 
 
 - **CSV**, one file per record kind (each starts with `t_us` as logged
   and `t_s`, seconds since the first step): `imu.csv` (gyro, accel,
-  temperature, with the carrying step's time), `baro.csv`, `mag.csv`,
+  temperature, with the carrying step's time), `baro.csv`, `battery.csv`,
+  `esc_rpm.csv` (schema 20: per output `erpm_k` as the ESC reported it
+  and `rpm_k`, motor rpm from the header's `MOT_POLES`; empty: no valid
+  reply), `mag.csv`,
   `gnss.csv`, `rc.csv` (18 channels, link quality), `outputs.csv` (mode,
   control mode, armed, motor commands, attitude as Euler angles, rates,
   position, velocity, demanded torque and thrust, saturation, step

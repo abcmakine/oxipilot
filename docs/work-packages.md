@@ -100,6 +100,7 @@ owner's bench; what can be done in SITL comes first.
 | Battery (roadmap B1 code, B2; ADR-0023) | Battery voltage in `Inputs`, the log and the simulator; cell count, warning and critical levels, arming refusal, critical landing; `SYS_STATUS`; ADC read on the board | **Open: host side done (core, SITL, scenarios), board side build-checked only** (2026-11-18; see Battery notes). Not to be confused with the MSP bench row B1 above | `core_autopilot::battery`, `BatterySample`, `Inputs::battery` (log schema 16, `BLOCK` bit 13), events `BatteryDetected`/`BatteryWarning`/`BatteryCritical` (tags 24..26), `RejectReason::BatteryLow` (24); 75 parameters (`BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`, `BAT_CRIT_ACT`, `BAT_V_SCALE`); `sim_vehicles::battery`, `scenarios/battery/`; `oxi_mavlink::SysStatus`; board `[adc]`, image v4, `platform_embassy::adc`, firmware `battery.rs` |
 | B8 | Arming checks review: every refusal has a test, a STATUSTEXT and a row in the book's arming table | **done** (host; the board-only refusal is build-checked, 2026-11-18; see B8 notes) | arming table in `subsystems/modes-and-failsafe.md`; `RejectReason::ArmSwitchHigh` (wire 25, log schema 17) for the silent arm-switch-high-at-start case; `arm refused: already armed`; board STATUSTEXT for a malformed `COMPONENT_ARM_DISARM`; three new tests |
 | B7a | Vehicle side of OxiDeck's pre-flight card: `SYS_STATUS` sensor, `AHRS` and `PREARM_CHECK` bits, `prearm: <reason>`, the reset cause in every boot line | **Open: host side done, firmware builds for both boards; nothing on a board** (2026-11-18; see B7a notes) | `Autopilot::arm_refusal` (the arm check itself, read-only), `SysStatus::with_sensor` / `with_load_percent`, firmware `sys_status`, per-task `health()`, `notices::prearm_text` |
+| B11 (ADR-0025) | Bidirectional DShot, driver part: inverted frames, ESC eRPM reply captured by DMA and decoded outside the control interrupt, `Inputs::esc_rpm` (log schema 20), status slot, `ESC_STATUS`, arming refused with `MOT_BIDIR` 1 until every ESC answered | **Open: code only, host-tested; firmware builds for both boards; nothing run on a board** (2026-11-18; see B11 notes) | `oxi_drivers::esc::bdshot` (decode, 13 tests), `platform_embassy::bdshot` (capture), `firmware/src/bdshot.rs` (decoder task, status line, `ESC_STATUS`), boardlint capture solve and image record `TAG_BDSHOT_CAPTURE`, `MOT_BIDIR`, `MOT_POLES` (87 parameters), `RejectReason::NoEscRpm` (wire 26), `logdec` `esc_rpm.csv`. Using the speed in INDI and an RPM filter are later steps |
 | C4/C8 tools | Judging a flight from its log: `logdec --steps`, `--vibration` (with a `GYRO_LPF_HZ` recommendation), `--oscillation`, `--motors`, `--analyse` | **Open: host side done, proven on SITL logs and synthetic signals; no real flight log yet** (2026-11-18; see C4/C8 tools notes) | `tools/logdec/src/analysis/` (steps, vibration, oscillation, motors), `logdec::thin::thin_to_normal` (a replay log as `LOG_MODE` 1 would have it), CSVs `steps.csv`, `step_traces.csv`, `spectrum.csv`, `oscillation.csv`, `motors.csv`; example `sitl_flight`; the two proposed log changes made in schema 19 (see the log additions notes) |
 
 | CF0 (ADR-0024) | Crazyflie as the first-flight vehicle: feasibility study for the brushed 2.1+ (primary) and the 2.1 Brushless; BMI088, BMP388 drivers and the `oxi-crtp` syslink/CRTP crate | **done, host side only** (2026-11-18; see CF0 notes); nothing wired into the firmware, nothing on hardware | ADR-0024 (pin maps from Bitcraze schematics, bootloader and DFU, link over Crazyradio and BLE, gap table with additive/restructuring per change, no-stick take-off, staged plan CF0..CF11, decisions D1..D8); roadmap track CF; `imu::bmi088` (I2C with gyro address search, SPI with dummy byte) and `baro::bmp388` (BMP388/BMP390) in the manifest at tier 0; `oxi-crtp` (Apache-2.0: syslink parser/encoder, CRTP packet, commander setpoint, thrust lock, battery and RSSI); trace player `@addr` and `N` lines; 39 new tests |
@@ -179,6 +180,7 @@ owner's bench; what can be done in SITL comes first.
 | CF fixes (2026-11-18) | flash total 266428 B (GEPRC, default build) / 266468 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 73668 B (both) | against the "Log RC on a change" row (265208 B / 265256 B, 72564 B): +1220 B / +1212 B flash, +1104 B RAM (two more 280-byte frame slots in each of the two MAVLink tasks' futures, USB and radio); llvm-size: .text 218408 / 218448, .rodata 24036, .data 23592, .bss 48016, .uninit 2060, .vector_table 392; not flashed |
 | Bench fixes (2026-11-18) | flash total 267844 B (GEPRC, default build) | RAM 73748 B | against the "CF fixes" row: +1416 B flash, +80 B RAM (battery settle and recount, `BAT_DET_V`, `MOT_IDLE`, no battery bit on USB power); llvm-size: text 244188, data 23656, bss 50092; flashed on the GEPRC F405 |
 | Events in the log (2026-11-18) | flash total 271164 B (GEPRC, default build) | RAM 76060 B | against the "Bench fixes" row: +3320 B flash, +2312 B RAM (a four-slot topic of outputs for the steps that raised an event; its initial value sits in .data); llvm-size: text 245220, data 25944, bss 50116; flashed on the GEPRC F405 |
+| B11 bidirectional DShot (2026-11-18) | flash total 280172 B (GEPRC, default build) / 280188 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 82652 B (both) | against 2ba381a rebuilt the same way (271220 B / 76060 B): +8952 B flash, +6592 B RAM (two capture buffers 4 KB, the capture state in `Dshot`, the reply topic, every queued normal-mode raw step grew by an `EscRpmSample`); not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -2392,6 +2394,45 @@ sticks while the link was only listened to. Multimeter: 22.65 V.
   `BAT_V_SCALE` 11.19 instead of 11 on this board (1.7 %).
 - **Not verified:** warning and critical levels on a real discharge, the
   thrust-gain save, a lower `MOT_IDLE` on the motors.
+
+## B11 notes (2026-11-18): bidirectional DShot, driver part (ADR-0025)
+
+Roadmap B11, the driver only: the measured speed reaches the core and the
+log; INDI and an RPM filter use it later. **Nothing of it has run on a
+board.**
+
+- **Design:** timer-paced DMA copies each motor port's input register
+  after the frame (ADR-0025 option b), decoded in an I/O task. CPU sampling
+  in the interrupt (a) would add ~60 us to every step; per-pin input
+  capture (c) needs a stream per motor. Computed, not measured: under
+  1.5 us more with interrupts masked, 2 to 4 us more per step, ~40 us of
+  decoding per step in the I/O executor for a quad.
+- **Selected by data:** `MOT_BIDIR` (0 default: output path, table and
+  duty as before; the existing DShot tests pass unchanged), `MOT_POLES`
+  (14, display only). The capture's timer request and DMA stream per GPIO
+  port come from boardlint (MCU table `gpio_dma`, `tim1_up`, `tim8_up`)
+  into the image record `TAG_BDSHOT_CAPTURE`; GEPRC: TIM1 CH1/CH2
+  requests on DMA2 streams 1 and 2. GEPRC and example images grew by the
+  record (268 -> 282 B, 159 -> 167 B); the Crazyflie image is
+  byte-identical.
+- **ESC without support:** inverted frames do not spin it; with
+  `MOT_BIDIR` 1 arming is refused (`no ESC rpm reply (MOT_BIDIR 1)`)
+  until every output answered within 500 ms. A board without the capture
+  boots with plain DShot, says so in the status line, and refuses arming
+  the same way. Nothing writes ESC settings or the bootloader.
+- **Seen:** `logdec` writes `esc_rpm.csv`; `replay` re-runs it (schema
+  20). `ESC_STATUS` (#291) 5 Hz on USB.
+- **Bench procedure (props off, battery):** set `MOT_BIDIR` 1, Save,
+  reboot, plug the battery; the status line must read `rpm 0 0 0 0 err
+  0% ...` and no `prearm: no ESC rpm reply`; a motor test at 10 % must
+  raise only that output's rpm and bring it back to 0; `bdshot: no ESC
+  replies` means set `MOT_BIDIR` 0 and report.
+- **Open (battery test only):** the ESCs answering inverted frames at the
+  measured duty, the ~30 us reply delay inside the 85 us window, the
+  pull-up idle level, an ESC powered after the board leaving its
+  bootloader with the line idling high, DMA2 reading the port at the
+  timer's compare requests, the error rate, the rpm against a known
+  speed, the pole count, the decoder's I/O-executor load.
 
 ## Road to first flight (agreed 2026-11-12)
 
