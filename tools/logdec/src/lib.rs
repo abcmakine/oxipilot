@@ -86,6 +86,8 @@ pub struct Decoded {
     pub baro: Vec<BaroSample>,
     /// Battery monitor samples (schema 16).
     pub battery: Vec<core_types::BatterySample>,
+    /// ESC motor speed replies (schema 20, bidirectional DShot).
+    pub esc_rpm: Vec<core_types::EscRpmSample>,
     /// Magnetometer samples.
     pub mag: Vec<MagSample>,
     /// GNSS fixes.
@@ -269,6 +271,7 @@ fn add_step(d: &mut Decoded, s: &LoggedStep, held: &mut bool, overloaded: &mut b
     d.imu.extend(s.imu.iter().map(|i| (s.t, *i)));
     d.baro.extend_from_slice(&s.baro);
     d.battery.extend_from_slice(&s.battery);
+    d.esc_rpm.extend_from_slice(&s.esc_rpm);
     d.mag.extend_from_slice(&s.mag);
     d.gnss.extend_from_slice(&s.gnss);
     d.rc.extend(s.rc);
@@ -432,11 +435,12 @@ pub fn summary(d: &Decoded) -> String {
     );
     let _ = writeln!(
         s,
-        "records       : steps {} imu {} baro {} battery {} mag {} gnss {} rc {} outputs {} events {}",
+        "records       : steps {} imu {} baro {} battery {} esc rpm {} mag {} gnss {} rc {} outputs {} events {}",
         c.steps,
         d.imu.len(),
         d.baro.len(),
         d.battery.len(),
+        d.esc_rpm.len(),
         d.mag.len(),
         d.gnss.len(),
         d.rc.len(),
@@ -501,8 +505,8 @@ fn opt<T: ToString>(v: Option<T>) -> String {
 }
 
 /// Writes one CSV file per record kind into `dir` (created if missing):
-/// `imu.csv`, `baro.csv`, `battery.csv`, `mag.csv`, `gnss.csv`, `rc.csv`, `outputs.csv`
-/// (a kind with no records is left out) and always `events.csv`. Every
+/// `imu.csv`, `baro.csv`, `battery.csv`, `esc_rpm.csv`, `mag.csv`, `gnss.csv`, `rc.csv`,
+/// `outputs.csv` (a kind with no records is left out) and always `events.csv`. Every
 /// file starts with `t_us` (as logged) and `t_s` (seconds since the first
 /// step). Returns the files written.
 ///
@@ -567,6 +571,37 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
                 b.voltage_v,
                 b.current_a.map(|a| a.to_string()).unwrap_or_default()
             )?;
+        }
+        w.flush()?;
+    }
+    if !d.esc_rpm.is_empty() {
+        // Electrical rpm as the ESC reported it and motor rpm with the
+        // header's MOT_POLES; empty: no valid reply from that output.
+        let poles = d.headers.first().map_or(14, |h| {
+            u8::try_from(h.params.i32(core_autopilot::params::MOT_POLES)).unwrap_or(14)
+        });
+        let mut w = open(dir, "esc_rpm.csv", &mut files)?;
+        write!(w, "t_us,t_s,outputs")?;
+        for k in 1..=core_types::MAX_ESC_OUTPUTS {
+            write!(w, ",erpm_{k}")?;
+        }
+        for k in 1..=core_types::MAX_ESC_OUTPUTS {
+            write!(w, ",rpm_{k}")?;
+        }
+        writeln!(w)?;
+        for e in &d.esc_rpm {
+            write!(w, "{},{:.6},{}", e.t.as_micros(), secs(e.t, t0), e.n)?;
+            for k in 0..core_types::MAX_ESC_OUTPUTS {
+                write!(w, ",{}", opt(e.erpm(k)))?;
+            }
+            for k in 0..core_types::MAX_ESC_OUTPUTS {
+                write!(
+                    w,
+                    ",{}",
+                    opt(e.erpm(k).map(|r| core_types::mechanical_rpm(r, poles)))
+                )?;
+            }
+            writeln!(w)?;
         }
         w.flush()?;
     }

@@ -171,13 +171,27 @@ fn normal_log(seconds: u32, raw: bool) -> Vec<u8> {
         if imu.is_none() && baro.is_none() && rc.is_none() {
             continue;
         }
+        // ESC replies with every other IMU sample: output 2 never answers.
+        let rpm = imu
+            .filter(|_| k % 8 == 0)
+            .map(|_| core_types::EscRpmSample {
+                t,
+                n: 4,
+                period_us: [1000, 0, core_types::ESC_PERIOD_STOPPED_US, 500, 0, 0, 0, 0],
+            });
         let inputs = Inputs {
             imu: imu.as_slice(),
             baro: baro.as_slice(),
             rc,
+            esc_rpm: rpm.as_slice(),
             ..Inputs::empty()
         };
-        block.push(t, &inputs).unwrap();
+        if block.push(t, &inputs).is_err() {
+            // Full: end the block early, as the firmware does.
+            log.extend_from_slice(block.finish());
+            in_block = 0;
+            block.push(t, &inputs).unwrap();
+        }
         in_block += 1;
         if in_block == 10 {
             in_block = 0;
@@ -229,6 +243,21 @@ fn a_normal_mode_board_log_decodes_with_its_padding() {
         "{s}"
     );
     assert!(s.contains("logger notes  : 3 frames dropped"), "{s}");
+}
+
+#[test]
+fn esc_rpm_replies_reach_their_csv_with_motor_rpm_from_the_pole_count() {
+    let d = decode(&normal_log(1, false));
+    assert_eq!(d.esc_rpm.len(), d.imu.len() / 2);
+    let dir = temp_dir("esc_rpm");
+    let files = write_csv(&d, &dir).unwrap();
+    let f = files.iter().find(|f| f.ends_with("esc_rpm.csv")).unwrap();
+    let l = lines(f);
+    assert!(l[0].starts_with("t_us,t_s,outputs,erpm_1,"), "{}", l[0]);
+    let row: Vec<&str> = l[1].split(',').collect();
+    // erpm: 60 000, no reply, stopped, 120 000; MOT_POLES 14 (7 pairs).
+    assert_eq!(&row[2..7], ["4", "60000", "", "0", "120000"]);
+    assert_eq!(&row[11..15], ["8571", "", "0", "17142"]);
 }
 
 #[test]
