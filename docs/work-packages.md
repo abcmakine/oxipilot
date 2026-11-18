@@ -92,6 +92,9 @@ owner's bench; what can be done in SITL comes first.
 | B3 | Log download over MAVLink and decoding: `logdec`, `logget` | **Open: host side done and tested end to end, board side build-checked only** (2026-11-17; see B3 notes) | `oxi_log::download` (catalog and server, ids and sizes fixed per session), `LOG_REQUEST_LIST`/`LOG_ENTRY`/`LOG_REQUEST_DATA`/`LOG_DATA`/`LOG_REQUEST_END` in `oxi-mavlink`, firmware writer serves them while disarmed (log paused, current flight frozen), `logget` (Apache-2.0) with retries, `logdec` (GPL) CSV / `--summary` / `--gyro-spectrum`. No `LOG_ERASE` |
 | E18 | Yaw as a rate in Stabilize and AltHold: `STAB_YAW_HOLD` (default 0, Betaflight angle mode; 1 holds the heading as before) | **Open: host side written, not yet on the board** (2026-11-17; see E18 notes) | `AttitudeController::update_yaw_rate`, `Autopilot::yaw_rate_only`; 66 parameters; firmware: plain reboot (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1) |
 | E19 (ADR-0020) | INDI effectiveness per airframe: vehicle model from `VEH_PROP_IN`, rotor-acceleration yaw term (`INDI_YAW_G2`); simulation with rotor reaction, output delay, a 5-inch and a props-off bench plant | **Open: host side done, simulation only** (2026-11-17; see E19 notes) | `MultirotorParams::for_prop` / `quad_x_5inch` / `rotor_momentum_nms`, `AttitudeController::set_yaw_g2`, `params::vehicle`; 68 parameters; `sim_vehicles` rotor reaction, `SimConfig::controller_prop_in`, `sim/runner/src/tests_airframe.rs` |
+| D1 | GNSS on the board: u-blox UBX task on the port with the GPS role | **Open: host side done and tested, board side build-checked only** (2026-11-18; see D1 notes) | `ubx::Driver` (NMEA-tolerant, oversize lengths rejected, `ACK`/`MON-VER`), `ubx::Setup` (baud search 9600..460800, move to 115200, `CFG-VALSET` or legacy configuration, 10/5/1 Hz fallback, restart after 3 s silence), firmware `gnss.rs` → `Inputs::gnss`, `GPS_RAW_INT` in `oxi-mavlink`, status slot 18; 24 UBX tests with a simulated receiver of each generation |
+| D2 | Compass driver and task: QMC5883L and IST8310 on the image's `mag0` bus | **Open: host side done and tested, board side build-checked only** (2026-11-18; see D2 notes) | `mag` driver family (trait `Mag`, `MagDevice`), `mag::probe` (board's chip first, then every compass driver), firmware `mag.rs` (probe once a second, 50 Hz, `MAG_ROT`) → `Inputs::mag`, status slot 19; GEPRC board file: `[bus.i2c1]` PB8/PB9 and `[sensor.mag0]`; 70 parameters; estimator tests for a disturbed and a non-finite compass |
+| D3 | Compass calibration, core and MAVLink side: rotate-the-vehicle hard iron and diagonal soft iron | **Open: host side done and tested, not on the board** (2026-11-18; see D3 notes) | `core_autopilot::mag_cal` (octant coverage, axis-aligned ellipsoid least squares, fit and range checks), `Command::CalibrateMag` (`PREFLIGHT_CALIBRATION` param2 1, board and SITL), `Event::MagCalProgress` / `MagCalibration` (log tags 27, 28, command 11; schema 18 at the merge with the battery branch, which took 23..26; on its own branch: tags 23, 24, schema version unchanged, as for the accelerometer calibration), `MAG_OFF_*`, `MAG_SCALE_*` (76 parameters), `Estimator::set_mag_cal`, STATUSTEXT contract in the book |
 | E20 (ADR-0021) | Gyro filter chain, stage 1: the main low-pass cutoff is the parameter `GYRO_LPF_HZ` (default 60 Hz, was a fixed 30 Hz), same filter on INDI's torque branch | **Open: host side done, simulation only** (2026-11-18; see E20 notes) | `AttitudeGains::filter_hz` from `params::GYRO_LPF_HZ` in `Autopilot::new`; 69 parameters; `SimConfig::gyro_lpf_hz`, sweep in `airframe_table` |
 | B5 (ADR-0022) | Learned thrust gain kept across a restart: `THR_GAIN`, written by the core at disarm, saved by the board | **Open: host side done (core + SITL), board side build-checked only** (2026-11-18; see B5 notes) | `Autopilot::store_thrust_gain`, `Event::ThrustGainLearned` (wire tag 23), log schema 15; firmware `params::gain_save_task` (automatic save across a reset 8 s after disarm when the gain moved 2 % or more); 70 parameters; `SimConfig::params` |
 | Battery (roadmap B1 code, B2; ADR-0023) | Battery voltage in `Inputs`, the log and the simulator; cell count, warning and critical levels, arming refusal, critical landing; `SYS_STATUS`; ADC read on the board | **Open: host side done (core, SITL, scenarios), board side build-checked only** (2026-11-18; see Battery notes). Not to be confused with the MSP bench row B1 above | `core_autopilot::battery`, `BatterySample`, `Inputs::battery` (log schema 16, `BLOCK` bit 13), events `BatteryDetected`/`BatteryWarning`/`BatteryCritical` (tags 24..26), `RejectReason::BatteryLow` (24); 75 parameters (`BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`, `BAT_CRIT_ACT`, `BAT_V_SCALE`); `sim_vehicles::battery`, `scenarios/battery/`; `oxi_mavlink::SysStatus`; board `[adc]`, image v4, `platform_embassy::adc`, firmware `battery.rs` |
@@ -156,6 +159,9 @@ owner's bench; what can be done in SITL comes first.
 | B5 stored thrust gain (2026-11-18) | flash total 222580 B | RAM 61564 B | `THR_GAIN` (70 parameters), store at disarm, notice, automatic-save task; +1620 B flash, +96 B RAM (not flashed) |
 | Battery B1/B2 (2026-11-18) | flash total 229408 B | RAM 63004 B | battery monitor in the core, 5 parameters (75), ADC1 driver and battery task, `SYS_STATUS`, battery in the normal-mode log (every queued raw step grew by a sample), board image v4; +6828 B flash, +1440 B RAM (not flashed) |
 | B8 arming review (2026-11-18) | flash total 229696 B | RAM 63020 B | `ArmSwitchHigh` notice, `already armed` text, malformed-arm STATUSTEXT; +288 B flash, +16 B RAM (not flashed) |
+| D1 GNSS task (2026-11-18) | flash total 229808 B | RAM 63508 B | UBX parser and setup, GNSS task, `GPS_RAW_INT`, slot 18; against origin/main 4b89a6b built the same way (221000 B / 61468 B): +8808 B flash, +2040 B RAM (1 KB DMA buffer) (not flashed) |
+| D2 compass task (2026-11-18) | flash total 233332 B | RAM 63948 B | QMC5883L and IST8310 drivers, probe, compass task, slot 19, `MAG_ROT` (70 parameters); +3524 B flash, +440 B RAM against the D1 row (not flashed) |
+| D3 compass calibration (2026-11-18) | flash total 241020 B | RAM 64996 B | ellipsoid fit, `CalibrateMag`, notices, 6 parameters (76); +7688 B flash, +1048 B RAM against the D2 row (not flashed). Against origin/main 4b89a6b (221000 B / 61468 B) the three packages add 20020 B flash and 3528 B RAM; left in the 768 KB firmware region 545412 B, in the 128 KB RAM 66076 B (the gate's limits are 1 MB / 128 KB) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1535,6 +1541,126 @@ Configuration"); the code was not read.
   choices to be revisited on the first logs. The idle command 0.08 is
   mirrored from the core (`IDLE_CMD`, private there). The normal-mode
   copy mirrors the firmware's rules; if they change it must follow.
+## D3 notes — compass calibration
+
+- **Plan check:** roadmap D3 ("a rotate-the-vehicle calibration in
+  OxiDeck, stored as parameters"). The pattern of the six-side
+  accelerometer calibration: a core command that runs over many steps,
+  progress and end as events and STATUSTEXT, the result in parameters
+  in effect at once and kept by Save. No deviation. Log: one command tag
+  and two event tags added without a schema version change, as the
+  accelerometer calibration did (old logs decode unchanged).
+- **Method:** least-squares axis-aligned ellipsoid (hard iron + diagonal
+  scale), from up to 64 readings spread over the eight octants. The
+  diagonal is kept because full coverage determines it as well as the
+  centre, and chips' axes differ by a few percent; off-diagonal soft iron
+  is not fitted (smallest on a small quad, least well determined by hand).
+  Refusals: not an ellipsoid or rms off it over 6 % of the field (a
+  moved magnet), field outside 0.15..0.85 G, offset over 1.5 G, scale
+  outside 0.8..1.25, 120 s without all octants. No source code of other
+  autopilots was read; the limits are our own judgement (ArduPilot's
+  `COMPASS_CAL_FIT` and offset limit are known as numbers only).
+- **MAVLink contract:** `PREFLIGHT_CALIBRATION` param2 1; progress
+  `mag cal N/8: keep turning [flags]`, end `mag calibration done: <mG>
+  mG, Save to keep it` or `failed: not turned enough / readings
+  inconsistent / out of range`, `cancelled: armed` (book: MAVLink
+  reference, "Compass calibration"). OxiDeck's UI is not part of this.
+- **Tests:** `mag_cal.rs` (tumbled vehicle: offset within 0.01 G, the
+  gains undone to one factor; yaw only on the desk: times out at 120 s;
+  a drifting magnet: `BadFit`; three times the field: `OutOfRange`;
+  non-finite and absurd readings ignored; singular system);
+  `tests.rs` (the command through `step()`: parameters written, a bad run
+  changes nothing, desk run times out, refused while armed and twice,
+  arming cancels, `MAG_OFF_Y` 0.3 G turns a 55 degree heading error back
+  to north in the estimator).
+- **Not done / not verified:** no run on the board or with a real
+  compass (bench step 13); the octant scheme's comfort for a person
+  turning a quad by hand (how long a real run takes) is unknown; OxiDeck
+  has no page for it yet; the SITL compass has no hard iron to
+  calibrate.
+
+## D2 notes — compass
+
+- **Plan check:** roadmap D2, ADR-0007 (a new manifest family: one
+  `Kind` in `build/gen.rs`, trait module, manifest table), ADR-0008 (the
+  bus and the expected chip in the board file), ADR-0010 (the HAL `I2c`
+  trait only), ADR-0002 (I/O task, `Topic` to the loop). No deviation.
+  The log schema is unchanged: `Inputs::mag` was already logged.
+- **Which chips:** QMC5883L first (most small-quad GNSS modules), IST8310
+  second (Pixhawk-class modules; the owner's Cube Orange+ ecosystem).
+  Not written: HMC5883L (older BN-880s), QMC5883P (newer modules at 0x2C),
+  compasses inside an IMU. Written from the datasheets only; no other
+  autopilot's compass driver was read.
+- **Board file:** the GEPRC's I2C1 pads (PB8/PB9, the INAV target's
+  compass bus, reading log 2026-11-11) are now `[bus.i2c1]`, and
+  `[sensor.mag0]` names a QMC5883L there. A board file cannot know which
+  module a user plugs in, so the firmware probes the named chip first and
+  every other compass driver after it (`mag::probe`), and `MAG_ROT`
+  overrides the mounting (as Betaflight's `align_mag`, ArduPilot's
+  `COMPASS_ORIENT`). **The board image changes: it must be flashed again
+  with the firmware.**
+- **Absent is harmless:** no boot fault, no arm refusal; the task probes
+  once a second (a module on battery power comes later) and goes back to
+  probing after half a second of bus errors.
+- **Rejection in the core:** the estimator already gated the heading and
+  reset it after 5 s of refusals (F9); new tests: a field turned by 60
+  degrees for 2 s does not move the heading and causes no reset;
+  non-finite and zero readings are ignored.
+- **Tests:** register traces for both chips (boot, scaling, saturation,
+  wrong id, lost measurement start), the probe on a fake I2C bus (board
+  chip first, another chip found, empty bus gives the bus back after
+  every address, wrong identity refused).
+- **Not done / not verified:** nothing on the board (bench step 12 in
+  the book's testing page); the chips' axes against the z-up frame the
+  rotation expects; which `MAG_ROT` a real module needs; the IST8310's
+  measurement time at 16x averaging (the driver reads at 50 Hz and starts
+  a new measurement after each read); I2C1's pull-ups on the GEPRC (the
+  module usually brings its own). Hard and soft iron: D3.
+
+## D1 notes — GNSS (u-blox UBX)
+
+- **Plan check:** roadmap D1, ADR-0014 (the GPS role was defined, the
+  task was missing: a `ubx` port was reported as `6:ubx-`), ADR-0010 (no
+  new HAL trait: the platform UART gained `set_baud`, `tx_idle` and a
+  non-blocking `try_write`), ADR-0002 (the task is I/O on the I/O
+  executor; the control loop only takes the latest fix from a `Topic`),
+  ADR-0007 (the GNSS family was already in the manifest; the firmware
+  uses `ubx::Driver` directly, as `rc.rs` uses `crsf::Driver`, because the
+  setup needs more than the `Gnss` trait carries). No deviation. The log
+  schema is unchanged: `Inputs::gnss` was already logged.
+- **Baud rate:** read how ArduPilot and INAV do it (reading log). Ours:
+  listen 1.2 s at each of 115200, 38400, 9600, 57600, 230400, 19200,
+  460800 with two `MON-VER` polls per dwell (a receiver with its output
+  off answers those); two valid frames, UBX or NMEA, prove a rate; the
+  change to 115200 goes out as `PUBX,41`, `CFG-PRT` and `CFG-VALSET` and
+  is checked by a `MON-VER` answer at the new rate, else the receiver is
+  used where it was found. 115200 because 10 Hz `NAV-PVT` is 1 kB/s and
+  INAV reports trouble above it on some M8. Nothing is saved in the
+  receiver (RAM layer only); every boot repeats the setup.
+- **M8 against M10:** M8 knows only `CFG-PRT`/`CFG-MSG`/`CFG-RATE`, M10
+  only `CFG-VALSET`, M9/F9 both; factory rates 9600 (M8) and 38400
+  (M9/M10). The generation comes from `MON-VER`; without an answer the
+  setup tries `CFG-VALSET` and falls back to the legacy messages. A
+  refused 10 Hz falls back to 5 then 1 Hz; a link slower than 38400 baud
+  starts at the rate it can carry.
+- **Tests:** `crates/drivers/src/gnss/ubx_tests.rs`: every fix type,
+  frames split at every position, bad checksum, interleaved and broken
+  NMEA, a 65535-byte length followed by a good frame, `ACK`/`NAK`/`MON-VER`
+  decoding, 2.4 M random and biased bytes over 8 seeds without a panic,
+  the `PUBX,41` checksum; and the setup against a simulated receiver: M8
+  and M10 from factory settings to 115200 and 10 Hz, already at 115200,
+  output off, a receiver that keeps its baud (38400, still 10 Hz), 9600
+  only (1 Hz), 10 Hz refused (5 Hz on M8 and M10), absent for a minute
+  (about 4 kB sent, found when plugged in), power-cycled while running,
+  wrapping time, nothing timed while the UART still sends.
+  `crates/mavlink/src/tests.rs`: `GPS_RAW_INT` CRC extra from the
+  definition (24), round trip with the extensions, field offsets.
+- **Not done / not verified:** nothing of it ran on the board yet (bench
+  step 11 in the book's testing page); no receiver was connected;
+  `GPS_RAW_INT` not seen in a ground station; the module's power on the
+  GEPRC (5 V pad, battery only?) not checked; the `ACK` timing and the
+  generation strings of real modules not observed. The estimator already
+  fuses GNSS (A11); with a real receiver that is D4.
 
 ## B3 notes — log download and decoding
 

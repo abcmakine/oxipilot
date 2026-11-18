@@ -36,7 +36,12 @@ Every crate tests itself on the host. Where they are:
   register traces from the datasheets replayed on fake buses
   (`crates/drivers/src/trace.rs`, traces in `crates/drivers/tests/traces`);
   `esc::dshot::esc_frames`, the one decision about ESC frames, is tested
-  here.
+  here. Stream protocols are tested with byte arrays: the UBX tests
+  (`gnss/ubx_tests.rs`) also run the receiver search against a simulated
+  u-blox receiver of each generation (factory baud, refused rate, fixed
+  baud, output off, absent, power-cycled) and feed random bytes. The
+  compass probe runs on a fake I2C bus with chips at addresses
+  (`mag/tests.rs`).
 - **Tools:** `tools/replay/src/tests.rs`, `tools/logdec/src/tests.rs`
   (SITL and synthetic normal-mode logs, padding, damage, the gyro
   spectrum), `tools/logdec/src/tests/download.rs` (the log download end
@@ -286,6 +291,47 @@ Then, on the desk, **props off**:
     set it back. On USB power alone the board must report no battery
     (`SYS_STATUS.voltage_battery` 65535 or a value under 2.5 V, no battery
     notice) and arm as before.
+
+11. **GNSS** (outdoors or by a window; the receiver gets its power from
+    the board's 5 V pad, which on many boards needs the battery). Connect
+    the module's TX to the GPS port's RX pad and its RX to TX (USART6,
+    `T6/R6` on the GEPRC F405, or the port whose `SERn_FUNC` is 3). Slot
+    18 must go from `gps usart6: searching, ... baud` to
+    `gps6 115200 m10 10Hz nofix sat N ...` within about 15 s of the
+    receiver getting power (the generation as `MON-VER` reports it; an
+    M8 shows `m8`), then to `3d` with more than 6 satellites and `hacc`
+    of a few metres after the first fix (a cold start takes 30 s to a
+    few minutes). `GPS_RAW_INT` in the ground station shows the same fix,
+    satellites and accuracy, 5 per second; `bad` stays at or near 0.
+    Pull the module's power and give it back: slot 18 goes to searching
+    and back to running. Note what each step took and the module's name
+    in `docs/work-packages.md` (D1 notes).
+12. **Compass** (the GNSS module's SCL/SDA to the board's I2C1 pads,
+    PB8/PB9 on the GEPRC F405; the new board image with `mag0` flashed).
+    Slot 19 must show the chip (`mag qmc5883l i2c1 0x0d` or `mag ist8310
+    i2c1 0x0e`) and a field of roughly 250..650 mG; `err` stays near 0.
+    Unplug SDA: the line goes to `no compass answers` and back after
+    re-plugging. Axes, module flat and arrow forward, away from metal:
+    point the nose north and the vehicle's heading in the ground station
+    reads about 0 (plus the declination); turn it east: about 90; tilt it
+    by 30 degrees in roll and in pitch: the heading moves by a few degrees
+    at most. If it runs the wrong way or jumps with the tilt, try the
+    `MAG_ROT` values (the module maker's Betaflight `align_mag` value is
+    the first guess) and note the one that works. Heading checks are
+    rough before the calibration (step 13).
+13. **Compass calibration** (module mounted where it flies, battery in,
+    props off, away from metal). `PREFLIGHT_CALIBRATION` param2 1 (the
+    MAVLink contract's compass calibration); turn the vehicle through
+    every attitude. The octant notices must come one by one
+    (`mag cal N/8`), then `mag calibration done: <field> mG`; the field
+    should be the local Earth field (look it up for the place, about 450..500
+    mG in Turkey). Read `MAG_OFF_*` and `MAG_SCALE_*`, Save, power cycle,
+    read them again. Then repeat the heading checks of step 12: north,
+    east, south, west within about 5 degrees, and tilting no longer moves
+    the heading. A deliberate bad run (a screwdriver moved next to the
+    module during the turns) must end in `readings inconsistent` with the
+    parameters unchanged. Note the offsets, scales and field in
+    `docs/work-packages.md` (D3 notes).
 
 One-off experiments on the board (a register flipped to test a
 hypothesis) are flashed, measured and reverted; only the conclusion is

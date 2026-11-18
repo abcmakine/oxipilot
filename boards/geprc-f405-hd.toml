@@ -17,7 +17,7 @@
 # Not listed (no Oxipilot driver yet): MAX7456 OSD (SPI1, CS PA4),
 # LED strip (PB1), beeper (PC13, inverted), second LED (PC15), motor pads
 # M5 (PC9), M6 (PB0), M7 (PB1), soft serial (PB2/PC5),
-# RSSI ADC (PC2), magnetometer bus I2C1 (PB8/PB9).
+# ADC (battery PC1, current PC0, RSSI PC2), magnetometer bus I2C1 (PB8/PB9).
 
 [board]
 name = "GEPRC GEP-F405-HD v1"
@@ -39,6 +39,10 @@ mosi = "PB15"
 [bus.i2c2]
 scl = "PB10"
 sda = "PB11"
+
+[bus.i2c1]  # SCL/SDA pads for an external compass (INAV target GEPRCF405: I2C1 PB8/PB9, its MAG_I2C_BUS; reading log 2026-11-11)
+scl = "PB8"
+sda = "PB9"
 
 [uart.usart1]
 label = "T1/R1"
@@ -83,6 +87,14 @@ rotation = "cw180"
 type = "dps310"
 bus = "i2c2"
 addr = 0x76
+
+[sensor.mag0]  # in the GNSS module, not on the board: the firmware probes
+               # every compass driver on this bus, this one first; absent
+               # is fine. The module's mounting is MAG_ROT (ADR-0014 style:
+               # the board file cannot know it).
+type = "qmc5883l"
+bus = "i2c1"
+addr = 0x0D
 
 [sensor.flash0]  # flight log storage (ADR-0013)
 type = "w25q"

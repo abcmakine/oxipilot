@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Compass on the I2C bus the board image names for `mag0`.
+//!
+//! The compass usually sits in the GNSS module, which may be absent,
+//! powered later (battery only) or carry another chip than the board file
+//! expects. [`task`] therefore probes (`oxi_drivers::mag::probe`: the
+//! image's driver first, then every compass driver of this firmware) once
+//! a second until a chip answers, reads it at 50 Hz, turns the reading into
+//! the body frame (`MAG_ROT`, else the image's rotation; the same codes as
+//! the IMU's) and publishes it on [`SAMPLE`] for the control loop
+//! (`Inputs::mag`). Half a second of bus errors counts as unplugged and
+//! the probing starts again. Nothing here refuses an arm: without a
+//! compass the core has no heading, which only the position modes need.
+//!
+//! The bus may be the barometer's: both tasks run on the I/O executor and
+//! an I2C transaction never awaits, so they cannot interleave on the wire.
+
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+
+use core_autopilot::params::MAG_ROT;
+use core_math::Vec3Ext as _;
+use core_types::{MagSample, SensorId, Timestamp};
+use oxi_board::image::{BoardImage, Name, Sensor};
+use oxi_bus::Topic;
+use oxi_drivers::{DriverError, Mag as _, MagDevice};
+use platform_embassy::i2c::{I2cBus, I2cSetupError};
+
+/// Every compass sample in the body frame, for the control loop.
+pub static SAMPLE: Topic<MagSample, 2> = Topic::new();
+static STATE: AtomicU8 = AtomicU8::new(NONE);
+static ERRORS: AtomicU32 = AtomicU32::new(0);
+static PROBES: AtomicU32 = AtomicU32::new(0);
+/// Found chip: 1 QMC5883L, 2 IST8310 (0: none yet).
+static CHIP: AtomicU8 = AtomicU8::new(0);
+static ADDR: AtomicU8 = AtomicU8::new(0);
+static BUS: AtomicU8 = AtomicU8::new(0);
+/// Rotation code in use.
+static ROT: AtomicU8 = AtomicU8::new(0);
+/// Field strength of the last sample, mG.
+static FIELD_MG: AtomicU32 = AtomicU32::new(0);
+
+const NONE: u8 = 0;
+const NOT_IN_IMAGE: u8 = 1;
+const NO_BUS: u8 = 2;
+const BAD_INSTANCE: u8 = 3;
+const BAD_PIN: u8 = 4;
+const PROBING: u8 = 5;
+const RUNNING: u8 = 6;
+
+/// Bus errors in a row (50 Hz) that count as an unplugged compass.
+const LOST_AFTER: u8 = 25;
+
+/// The compass bus and the image's choice, built at boot.
+pub struct MagSetup {
+    bus: I2cBus,
+    sensor: Sensor,
+}
+
+/// The `mag` sensor of the image and its bus; a reason code when there
+/// is none (reported in the status line, never a boot fault).
+pub fn setup(b: &BoardImage) -> Option<MagSetup> {
+    let found = (|| {
+        let s = *b
+            .sensors()
+            .find(|s| s.family.as_str() == "mag")
+            .ok_or(NOT_IN_IMAGE)?;
+        let bus = b.bus_of(&s).ok_or(NO_BUS)?;
+        BUS.store(bus.instance, Ordering::Relaxed);
+        let i2c = I2cBus::init(bus).map_err(|e| match e {
+            I2cSetupError::BadInstance => BAD_INSTANCE,
+            I2cSetupError::MissingPin => BAD_PIN,
+        })?;
+        Ok(MagSetup {
+            bus: i2c,
+            sensor: s,
+        })
+    })();
+    match found {
+        Ok(m) => {
+            STATE.store(PROBING, Ordering::Relaxed);
+            Some(m)
+        }
+        Err(code) => {
+            STATE.store(code, Ordering::Relaxed);
+            None
+        }
+    }
+}
+
+/// `MAG_ROT`, or the image's rotation when it is -1 (or not a code).
+fn rotation(image: u8) -> u8 {
+    crate::params::TABLE
+        .latest()
+        .and_then(|t| u8::try_from(t.i32(MAG_ROT)).ok())
+        .filter(|&c| c <= 7)
+        .unwrap_or(image)
+}
+
+fn chip_name(code: u8) -> &'static str {
+    match code {
+        1 => "qmc5883l",
+        2 => "ist8310",
+        _ => "?",
+    }
+}
+
+/// Probe, then read at 50 Hz; never returns.
+#[embassy_executor::task]
+pub async fn task(m: MagSetup, t0_us: u64) -> ! {
+    let MagSetup { mut bus, sensor } = m;
+    let preferred: Name = sensor.driver;
+    loop {
+        STATE.store(PROBING, Ordering::Relaxed);
+        let found = oxi_drivers::mag::probe::<crate::NoSpi, _>(
+            &mut bus,
+            preferred.as_str(),
+            sensor.addr,
+            SensorId(0),
+        );
+        let Ok((mut dev, addr)) = found else {
+            let _ = PROBES.fetch_add(1, Ordering::Relaxed);
+            embassy_time::Timer::after_millis(1000).await;
+            continue;
+        };
+        CHIP.store(
+            match &dev {
+                MagDevice::Qmc5883l(_) => 1,
+                MagDevice::Ist8310(_) => 2,
+                MagDevice::__Never(n, _) => match *n {},
+            },
+            Ordering::Relaxed,
+        );
+        ADDR.store(addr, Ordering::Relaxed);
+        STATE.store(RUNNING, Ordering::Relaxed);
+        let mut fails = 0u8;
+        while fails < LOST_AFTER {
+            embassy_time::Timer::after_millis(20).await;
+            let now = embassy_time::Instant::now().as_micros();
+            let t = Timestamp::from_micros(now.saturating_sub(t0_us));
+            match dev.read(t) {
+                Ok(mut s) => {
+                    fails = 0;
+                    let code = rotation(sensor.rotation);
+                    ROT.store(code, Ordering::Relaxed);
+                    s.field_gauss = platform_embassy::board::rotate(code, s.field_gauss);
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "plausible range"
+                    )]
+                    let mg = (s.field_gauss.norm() * 1000.0).clamp(0.0, 1.0e6) as u32;
+                    FIELD_MG.store(mg, Ordering::Relaxed);
+                    SAMPLE.publish(s);
+                }
+                Err(DriverError::DataNotReady) => {}
+                Err(_) => {
+                    let _ = ERRORS.fetch_add(1, Ordering::Relaxed);
+                    fails += 1;
+                }
+            }
+        }
+        CHIP.store(0, Ordering::Relaxed);
+    }
+}
+
+/// `mag qmc5883l i2c1 0x0d rot 0 484 mG err 0`, or why there is none.
+pub fn text(t: &mut impl core::fmt::Write) {
+    let bus = BUS.load(Ordering::Relaxed);
+    let errs = ERRORS.load(Ordering::Relaxed);
+    let _ = match STATE.load(Ordering::Relaxed) {
+        RUNNING => write!(
+            t,
+            "mag {} i2c{bus} {:#04x} rot {} {} mG err {errs}",
+            chip_name(CHIP.load(Ordering::Relaxed)),
+            ADDR.load(Ordering::Relaxed),
+            ROT.load(Ordering::Relaxed),
+            FIELD_MG.load(Ordering::Relaxed)
+        ),
+        PROBING => write!(
+            t,
+            "mag i2c{bus}: no compass answers, probe {} err {errs}",
+            PROBES.load(Ordering::Relaxed)
+        ),
+        code => write!(
+            t,
+            "mag: {}",
+            match code {
+                NOT_IN_IMAGE => "not in board image",
+                NO_BUS => "its bus is not in the image",
+                BAD_INSTANCE => "bus is not i2c1..3",
+                BAD_PIN => "bus pin invalid",
+                _ => "none",
+            }
+        ),
+    };
+}

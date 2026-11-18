@@ -19,8 +19,10 @@
 mod battery;
 mod bench;
 mod escid;
+mod gnss;
 mod led;
 mod log;
+mod mag;
 mod motors;
 mod notices;
 mod params;
@@ -89,7 +91,7 @@ impl oxi_hal::i2c::I2c for NoI2c {
 type ImuDev = ImuDevice<SpiDev, NoI2c>;
 
 /// Placeholder SPI type for drivers on I2C.
-enum NoSpi {}
+pub(crate) enum NoSpi {}
 impl oxi_hal::spi::ErrorType for NoSpi {
     type Error = core::convert::Infallible;
 }
@@ -118,6 +120,10 @@ struct Ctrl {
     rc_seen: u64,
     /// `battery::SAMPLE.published()` already handed to the core.
     battery_seen: u64,
+    /// `gnss::FIX.published()` already handed to the core.
+    gnss_seen: u64,
+    /// `mag::SAMPLE.published()` already handed to the core.
+    mag_seen: u64,
     /// ESC outputs (DShot) from the board image; see `motors.rs` for the
     /// safety rules.
     motors: Option<motors::Motors>,
@@ -607,10 +613,26 @@ fn TIM6_DAC() {
             reason = "wraps after 49 days, test ends first"
         )]
         let now_ms = (now_us / 1000) as u32;
+        let n = gnss::FIX.published();
+        let fix = if n == c.gnss_seen {
+            None
+        } else {
+            c.gnss_seen = n;
+            gnss::FIX.latest()
+        };
+        let n = mag::SAMPLE.published();
+        let compass = if n == c.mag_seen {
+            None
+        } else {
+            c.mag_seen = n;
+            mag::SAMPLE.latest()
+        };
         let inputs = Inputs {
             imu,
             baro: baro.as_slice(),
             battery: bat.as_slice(),
+            gnss: fix.as_slice(),
+            mag: compass.as_slice(),
             rc: rc_in,
             params: &ups[..k],
             commands: &cmds[..nc],
@@ -757,6 +779,7 @@ async fn main(_thread: Spawner) {
         Ok(b) => setup_baro(b),
         Err(_) => Err(BARO_NOT_IN_IMAGE),
     };
+    let compass = image.as_ref().ok().and_then(mag::setup);
     let assignment = image
         .as_ref()
         .ok()
@@ -814,6 +837,8 @@ async fn main(_thread: Spawner) {
         baro_seen: 0,
         rc_seen: 0,
         battery_seen: 0,
+        gnss_seen: 0,
+        mag_seen: 0,
         param_rx: params::CHANGES.subscribe(),
         cmd_rx: COMMANDS.subscribe(),
         since_table: 250,
@@ -846,6 +871,7 @@ async fn main(_thread: Spawner) {
             p.PA11,
             assignment,
             baro,
+            compass,
             t0_us,
             (led, bat),
         )
@@ -864,6 +890,7 @@ async fn io_main(
     dm: embassy_stm32::Peri<'static, peripherals::PA11>,
     ports: ports::Assignment,
     baro: Result<BaroDev, u8>,
+    compass: Option<mag::MagSetup>,
     t0_us: u64,
     extras: (Option<led::Led>, Option<battery::Monitor>),
 ) -> ! {
@@ -915,6 +942,12 @@ async fn io_main(
         if let Some((u, rx)) = vtx::setup(u, tramp) {
             spawner.spawn(vtx::task(u, rx, tramp).unwrap());
         }
+    }
+    if let Some((u, rx)) = ports.gnss.as_ref().and_then(gnss::setup) {
+        spawner.spawn(gnss::task(u, rx, t0_us).unwrap());
+    }
+    if let Some(m) = compass {
+        spawner.spawn(mag::task(m, t0_us).unwrap());
     }
     match baro {
         Ok(b) => {
@@ -981,6 +1014,12 @@ async fn mavlink_link(
                 let so = motors::output_message();
                 add(4, &|b, s| encode(&so, s, VEHICLE, b), &mut seq);
             }
+            if tick % 5 == 2
+                && let Some(g) = gnss::raw_message()
+            {
+                // GPS_RAW_INT at 5 Hz while a GPS port runs.
+                add(5, &|b, s| encode(&g, s, VEHICLE, b), &mut seq);
+            }
             if tick.is_multiple_of(25) {
                 let hb = heartbeat();
                 add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
@@ -1014,8 +1053,24 @@ async fn mavlink_link(
                 let second = tick / 25;
                 let bench = BENCH.load(Ordering::Relaxed);
                 let bench_warning = bench && second % 2 == 1;
-                let slot = (if bench { second / 2 } else { second }) % 18;
+                let slot = (if bench { second / 2 } else { second }) % 20;
                 let st = match slot {
+                    19 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        mag::text(&mut t);
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
+                    18 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        gnss::text(&mut t);
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
                     16 => load_text(),
                     17 => yaw_osc_text(),
                     _ if bench_warning => StatusText {
@@ -1362,6 +1417,8 @@ fn core_command(c: &CommandLong) -> Option<Result<core_types::Command, u8>> {
             Ok(Command::CalibrateGyro)
         } else if c.param5 == 1.0 {
             Ok(Command::CalibrateAccel)
+        } else if c.param2 == 1.0 {
+            Ok(Command::CalibrateMag)
         } else {
             Err(result::UNSUPPORTED)
         });

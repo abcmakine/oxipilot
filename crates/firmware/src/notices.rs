@@ -57,6 +57,8 @@ fn centivolts(v: f32) -> u32 {
         0
     }
 }
+const MAG_OCTANT: u32 = 11;
+const MAG_CAL: u32 = 12;
 
 /// Queues the step's notices, in event order; called from the control
 /// interrupt. Never blocks: a full queue overwrites its oldest entry.
@@ -87,6 +89,11 @@ pub fn scan(o: &Outputs) {
                 )]
                 let milli = (gain * 1000.0) as u32 & 0xFFFF;
                 THRUST_GAIN << 16 | milli
+            }
+            Event::MagCalProgress { done } => MAG_OCTANT << 16 | u32::from(done),
+            // Outcome in the top 4 bits of the payload, field mG below.
+            Event::MagCalibration { outcome, field_mg } => {
+                MAG_CAL << 16 | (outcome as u32) << 12 | u32::from(field_mg.min(4095))
             }
             _ => continue,
         };
@@ -204,6 +211,39 @@ pub fn take() -> Option<StatusText> {
                 let _ = write!(t, ": saving, reboot in 8 s");
             }
             severity::INFO
+        }
+        MAG_OCTANT => {
+            // "mag cal 5/8: keep turning [xx-x-xx-]": octant flags in
+            // bit order (x, y, z signs: ---, +--, -+-, ++-, --+, ...).
+            let next = if b == 0xFF { "fitting" } else { "keep turning" };
+            let _ = write!(t, "mag cal {}/8: {next} [", b.count_ones());
+            for i in 0..8 {
+                let _ = t.write_char(if b & (1 << i) != 0 { 'x' } else { '-' });
+            }
+            let _ = t.write_char(']');
+            severity::INFO
+        }
+        MAG_CAL => {
+            let field = v & 0x0FFF;
+            let (text, sev) = match (v >> 12) & 0x0F {
+                0 => ("mag calibration done", severity::INFO),
+                1 => (
+                    "mag calibration failed: not turned enough",
+                    severity::WARNING,
+                ),
+                2 => (
+                    "mag calibration failed: readings inconsistent",
+                    severity::WARNING,
+                ),
+                3 => ("mag calibration failed: out of range", severity::WARNING),
+                _ => ("mag calibration cancelled: armed", severity::WARNING),
+            };
+            let _ = if field > 0 {
+                write!(t, "{text}: {field} mG, Save to keep it")
+            } else {
+                write!(t, "{text}")
+            };
+            sev
         }
         GYRO_CAL if b == 1 => {
             let _ = write!(t, "gyro calibration done");

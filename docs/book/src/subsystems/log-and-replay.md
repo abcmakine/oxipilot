@@ -33,7 +33,9 @@ arming block, the same way with mask bit 12; 15 added the event
 `ThrustGainLearned`, wire tag 23; 16 added `Inputs::battery` at the end
 of a `STEP` record and as `BLOCK` mask bit 13 with a list, the battery
 events, tags 24..26, and the reason `BatteryLow`, 24; 17 the reason
-`ArmSwitchHigh`, 25) changes with any field added to the header or to `Inputs`, or a
+`ArmSwitchHigh`, 25; 18 the compass calibration: the command
+`CalibrateMag`, tag 11, and the events `MagCalProgress` and
+`MagCalibration`, tags 27 and 28) changes with any field added to the header or to `Inputs`, or a
 new wire tag (an event, a reject reason, a command, a flight mode, a
 frame; `crates/log/src/wire.rs`); a different version is refused, never
 misread. A tag is never reused.

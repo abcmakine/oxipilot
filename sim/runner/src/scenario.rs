@@ -378,6 +378,8 @@ pub enum EventName {
     BatteryDetected,
     BatteryWarning,
     BatteryCritical,
+    MagCalProgress,
+    MagCalibration,
 }
 
 impl EventName {
@@ -411,6 +413,8 @@ impl EventName {
             Event::BatteryDetected { .. } => Self::BatteryDetected,
             Event::BatteryWarning { .. } => Self::BatteryWarning,
             Event::BatteryCritical { .. } => Self::BatteryCritical,
+            Event::MagCalProgress { .. } => Self::MagCalProgress,
+            Event::MagCalibration { .. } => Self::MagCalibration,
         }
     }
 }

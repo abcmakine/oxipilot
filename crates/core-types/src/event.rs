@@ -106,6 +106,19 @@ pub enum Event {
         /// armed, or the readings are not a sane accelerometer.
         ok: bool,
     },
+    /// The compass calibration got the readings of one more octant.
+    MagCalProgress {
+        /// Bit per octant complete (all eight: the fit follows).
+        done: u8,
+    },
+    /// The compass calibration (`Command::CalibrateMag`) ended.
+    MagCalibration {
+        /// How; only `Done` changed `MAG_OFF_*` / `MAG_SCALE_*` (not saved
+        /// yet).
+        outcome: MagCalOutcome,
+        /// Field strength after the calibration, mG (0 unless `Done`).
+        field_mg: u16,
+    },
     /// A gyro calibration (`Command::CalibrateGyro`) ended.
     GyroCalibration {
         /// The vehicle stayed still and the estimator took the new bias;
@@ -184,6 +197,11 @@ impl Event {
             | Self::ThrustGainLearned { .. }
             | Self::BatteryDetected { .. }
             | Self::AccelCalibration { ok: true }
+            | Self::MagCalProgress { .. }
+            | Self::MagCalibration {
+                outcome: MagCalOutcome::Done,
+                ..
+            }
             | Self::GyroCalibration { ok: true } => Severity::Info,
             Self::ArmRejected { .. }
             | Self::CommandRejected { .. }
@@ -193,6 +211,7 @@ impl Event {
             | Self::HeadingReset
             | Self::GyroCalibration { ok: false }
             | Self::AccelCalibration { ok: false }
+            | Self::MagCalibration { .. }
             | Self::MissionRejected { .. }
             | Self::BatteryWarning { .. } => Severity::Warning,
             Self::SensorTimeout { .. }
@@ -204,6 +223,42 @@ impl Event {
             | Self::RemoteIdFailed
             | Self::BatteryCritical { .. } => Severity::Critical,
         }
+    }
+}
+
+/// How a compass calibration ended. The numbers are part of the log
+/// schema.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum MagCalOutcome {
+    /// The fit is good and the parameters hold it.
+    Done = 0,
+    /// Not turned through enough attitudes in time.
+    TimedOut = 1,
+    /// The readings do not lie on an ellipsoid (a magnet or a current
+    /// changed during the run, a loose compass).
+    BadFit = 2,
+    /// The fit is an ellipsoid but not a working compass in the Earth's
+    /// field (offset, scale or field strength beyond the limits).
+    OutOfRange = 3,
+    /// Armed before it finished.
+    Cancelled = 4,
+}
+
+impl MagCalOutcome {
+    /// Every outcome, in code order.
+    pub const ALL: [Self; 5] = [
+        Self::Done,
+        Self::TimedOut,
+        Self::BadFit,
+        Self::OutOfRange,
+        Self::Cancelled,
+    ];
+
+    /// The outcome of a code, if it is one.
+    #[must_use]
+    pub fn from_code(c: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|o| *o as u8 == c)
     }
 }
 

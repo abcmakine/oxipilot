@@ -1840,6 +1840,189 @@ fn an_accel_calibration_with_no_progress_times_out_and_changes_nothing() {
     assert_eq!(params::vec3(a.params(), params::ACC_OFF_FIRST), Vec3::ZERO);
 }
 
+// ------------------------------------------------- compass calibration
+
+/// Earth field (Gauss) in NED, northern mid-latitudes.
+const EARTH_G: Vec3 = Vec3::new(0.21, 0.02, 0.43);
+
+/// Runs the compass calibration from step `k0` for at most `n` steps (1
+/// kHz, a compass sample every 20th step) while the vehicle is tumbled;
+/// `raw` turns the true body field at step `k` into the chip's reading.
+/// The IMU stays still (the calibration does not use it). Returns the
+/// octants reported and the end.
+fn mag_cal_steps(
+    a: &mut Autopilot,
+    k0: u64,
+    n: u64,
+    raw: impl Fn(u64, Vec3) -> Vec3,
+) -> (u8, Option<(MagCalOutcome, u16)>) {
+    use core_math::QuatExt as _;
+    let (mut done, mut end) = (0, None);
+    for k in k0..k0 + n {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::ZERO);
+        s.t = ts;
+        #[allow(clippy::cast_precision_loss, reason = "test time")]
+        let sec = (k - k0) as f32 * 0.001;
+        let q = core_types::Quat::from_euler(sec * 1.3, 1.4 * libm::sinf(sec * 0.37), sec * 0.9);
+        let mag = [core_types::MagSample {
+            t: ts,
+            id: SensorId(0),
+            field_gauss: raw(k, q.rotate_inv(EARTH_G)),
+        }];
+        let commands = [cmd(CommandSource::GroundStation, Command::CalibrateMag)];
+        let o = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                mag: if (k - k0).is_multiple_of(20) {
+                    &mag
+                } else {
+                    &[]
+                },
+                commands: if k == k0 { &commands } else { &[] },
+                ..Inputs::empty()
+            },
+        );
+        for e in events(&o) {
+            match e {
+                Event::MagCalProgress { done: d } => done = d,
+                Event::MagCalibration { outcome, field_mg } => end = Some((outcome, field_mg)),
+                _ => {}
+            }
+        }
+        if end.is_some() {
+            break;
+        }
+    }
+    (done, end)
+}
+
+#[test]
+fn the_compass_calibration_finds_the_hard_iron_and_writes_it() {
+    let mut a = ap();
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let offset = Vec3::new(0.15, -0.07, 0.22);
+    let gain = Vec3::new(1.04, 0.97, 1.0);
+    let (done, end) = mag_cal_steps(&mut a, 500, 120_000, |_, b| {
+        Vec3::new(b.x * gain.x, b.y * gain.y, b.z * gain.z) + offset
+    });
+    assert_eq!(
+        done, 0xFF,
+        "every octant reported, the last with the result"
+    );
+    let Some((MagCalOutcome::Done, mg)) = end else {
+        panic!("{end:?}");
+    };
+    assert!((400..560).contains(&mg), "{mg} mG");
+    let got = params::vec3(a.params(), params::MAG_OFF_FIRST);
+    assert!((got - offset).max_abs() < 0.01, "{got:?}");
+    let sc = params::vec3(a.params(), params::MAG_SCALE_FIRST);
+    // The product of scale and gain is the same on every axis.
+    let k = sc.x * gain.x;
+    assert!((sc.y * gain.y - k).abs() < 0.01 && (sc.z * gain.z - k).abs() < 0.01);
+}
+
+#[test]
+fn a_compass_calibration_with_a_moving_magnet_is_refused_and_changes_nothing() {
+    let mut a = ap();
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let (_, end) = mag_cal_steps(&mut a, 500, 120_000, |k, b| {
+        #[allow(clippy::cast_precision_loss, reason = "test time")]
+        let s = k as f32 * 0.001;
+        b + Vec3::new(0.2 * libm::sinf(s * 0.5), 0.0, 0.15 * libm::cosf(s * 0.3))
+    });
+    assert_eq!(end, Some((MagCalOutcome::BadFit, 0)));
+    assert_eq!(params::vec3(a.params(), params::MAG_OFF_FIRST), Vec3::ZERO);
+    assert_eq!(
+        params::vec3(a.params(), params::MAG_SCALE_FIRST),
+        Vec3::new(1.0, 1.0, 1.0)
+    );
+}
+
+#[test]
+fn a_compass_calibration_that_is_not_turned_times_out() {
+    let mut a = ap();
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    // Sitting on the desk: one reading, again and again.
+    let (done, end) = mag_cal_steps(&mut a, 500, 130_000, |_, _| EARTH_G);
+    assert_eq!(end, Some((MagCalOutcome::TimedOut, 0)));
+    assert_ne!(done, 0xFF);
+}
+
+#[test]
+fn a_compass_calibration_is_refused_while_armed_and_twice() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let start = [cmd(CommandSource::GroundStation, Command::CalibrateMag)];
+    let o = flying_step(&mut a, 500, &start);
+    assert!(!events(&o).any(|e| matches!(e, Event::CommandRejected { .. })));
+    let o = flying_step(&mut a, 501, &start);
+    assert!(events(&o).any(|e| e
+        == Event::CommandRejected {
+            reason: RejectReason::AlreadyInState
+        }));
+    // Arming ends it (the step after the arm: sensors come first).
+    let _ = rc_step(&mut a, 502, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 503, rc8(1000, 2000, 1000));
+    assert!(a.mode().allows_armed());
+    let o = flying_step(&mut a, 504, &[]);
+    assert!(events(&o).any(|e| e
+        == Event::MagCalibration {
+            outcome: MagCalOutcome::Cancelled,
+            field_mg: 0
+        }));
+    let o = flying_step(&mut a, 505, &start);
+    assert!(events(&o).any(|e| e
+        == Event::CommandRejected {
+            reason: RejectReason::NotDisarmed
+        }));
+}
+
+#[test]
+fn the_stored_compass_calibration_reaches_the_estimator() {
+    // Hard iron of 0.3 G on y turns a level, north-facing vehicle's
+    // heading by about 55 degrees; with MAG_OFF_Y set it is north again.
+    use core_math::QuatExt as _;
+    let heading_after = |off: f32| {
+        let mut a = ap();
+        let set = ParamUpdate {
+            t: Timestamp::ZERO,
+            id: ParamId::from_name("MAG_OFF_Y"),
+            value: ParamValue::F32(off),
+        };
+        let mut o = Outputs::default();
+        for k in 0..3000u64 {
+            let ts = t(k * 1000);
+            let mut s = imu(Vec3::ZERO);
+            s.t = ts;
+            let mag = [core_types::MagSample {
+                t: ts,
+                id: SensorId(0),
+                field_gauss: Vec3::new(0.21, 0.3, 0.43),
+            }];
+            o = a.step(
+                ts,
+                &Inputs {
+                    imu: &[s],
+                    mag: if k.is_multiple_of(20) { &mag } else { &[] },
+                    params: if k == 0 {
+                        core::slice::from_ref(&set)
+                    } else {
+                        &[]
+                    },
+                    ..Inputs::empty()
+                },
+            );
+        }
+        o.state.att.to_euler().z
+    };
+    let raw = heading_after(0.0).abs();
+    let fixed = heading_after(0.3).abs();
+    assert!(raw > 0.3, "uncalibrated heading {raw}");
+    assert!(fixed < 0.05, "calibrated heading {fixed}");
+}
+
 // ------------------------------------------------- Land ("land here, now")
 
 /// A SITL autopilot with position, armed by the switch with the mode

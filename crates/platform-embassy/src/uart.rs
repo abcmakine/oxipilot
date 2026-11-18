@@ -20,6 +20,7 @@ const DR: usize = 0x04;
 const BRR: usize = 0x08;
 const CR1: usize = 0x0C;
 const SR_TXE: u32 = 1 << 7;
+const SR_TC: u32 = 1 << 6;
 const CR1_RE: u32 = 1 << 2;
 const CR1_TE: u32 = 1 << 3;
 const CR1_UE: u32 = 1 << 13;
@@ -227,6 +228,42 @@ impl Uart {
         (bits * brr)
             .saturating_mul(TX_SPIN_MARGIN)
             .saturating_add(TX_SPIN_FLOOR)
+    }
+
+    /// Changes the baud rate (a GNSS receiver is searched at several).
+    /// Call it with nothing queued ([`Self::tx_idle`]); a byte arriving
+    /// during the change may be lost, which a stream protocol survives.
+    pub fn set_baud(&self, baud: u32) {
+        let clk = match self.base {
+            0x4001_1000 | 0x4001_1400 => PCLK2_HZ,
+            _ => PCLK1_HZ,
+        };
+        let cr1 = self.rd(CR1);
+        self.wr(CR1, cr1 & !CR1_UE);
+        self.wr(BRR, (clk + baud / 2) / baud.max(1));
+        self.wr(CR1, cr1 | CR1_UE);
+    }
+
+    /// Whether the last queued byte has left the pin.
+    #[must_use]
+    pub fn tx_idle(&self) -> bool {
+        self.rd(SR) & SR_TC != 0
+    }
+
+    /// Queues bytes while the transmitter has room, without waiting;
+    /// returns how many were taken (at most two at a time: the data
+    /// register and the shift register). For long messages at a low baud
+    /// rate from a task that must not block its executor.
+    pub fn try_write(&self, bytes: &[u8]) -> usize {
+        let mut n = 0;
+        for &b in bytes {
+            if self.rd(SR) & SR_TXE == 0 {
+                break;
+            }
+            self.wr(DR, u32::from(b));
+            n += 1;
+        }
+        n
     }
 
     /// Sends `bytes`, waiting for room; gives up on a stuck transmitter.

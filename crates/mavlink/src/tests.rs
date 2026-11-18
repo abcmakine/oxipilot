@@ -249,6 +249,65 @@ fn crc_extra_constants_are_computed_from_the_definitions() {
 }
 
 #[test]
+fn gps_raw_int_crc_extra_is_computed_from_the_definition() {
+    // GPS_RAW_INT (#24); alt_ellipsoid..yaw are extensions and not part of
+    // the CRC_EXTRA.
+    let gr = [
+        ("uint64_t", "time_usec", 0),
+        ("int32_t", "lat", 0),
+        ("int32_t", "lon", 0),
+        ("int32_t", "alt", 0),
+        ("uint16_t", "eph", 0),
+        ("uint16_t", "epv", 0),
+        ("uint16_t", "vel", 0),
+        ("uint16_t", "cog", 0),
+        ("uint8_t", "fix_type", 0),
+        ("uint8_t", "satellites_visible", 0),
+    ];
+    assert_eq!(crc_extra("GPS_RAW_INT", &gr), GpsRawInt::CRC_EXTRA);
+    assert_eq!((GpsRawInt::ID, GpsRawInt::LEN), (24, 52));
+    assert_eq!(known_crc_extra(24), Some(GpsRawInt::CRC_EXTRA));
+}
+
+#[test]
+fn gps_raw_int_round_trips_with_its_extensions() {
+    let m = GpsRawInt {
+        time_usec: 1_794_313_815_250_000,
+        lat: 410_082_000,
+        lon: 289_784_000,
+        alt: 82_300,
+        eph: 135,
+        epv: u16::MAX,
+        vel: 150,
+        cog: 0,
+        fix_type: 3,
+        satellites_visible: 14,
+        alt_ellipsoid: 120_500,
+        h_acc: 1200,
+        v_acc: 2500,
+        vel_acc: 300,
+        hdg_acc: 0,
+        yaw: 0,
+    };
+    round_trip(m);
+    // The base fields sit where the specification puts them.
+    let mut b = [0u8; MAX_FRAME_LEN];
+    let n = encode(
+        &m,
+        0,
+        Endpoint {
+            sysid: 1,
+            compid: 1,
+        },
+        &mut b,
+    );
+    let p = &b[HEADER_LEN..n - 2];
+    assert_eq!(&p[8..12], &410_082_000i32.to_le_bytes());
+    assert_eq!((p[28], p[29]), (3, 14));
+    assert_eq!(&p[34..38], &1200u32.to_le_bytes());
+}
+
+#[test]
 fn rc_channels_and_servo_output_round_trip() {
     round_trip(RcChannels {
         time_boot_ms: 123_456,

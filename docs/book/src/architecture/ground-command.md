@@ -228,7 +228,22 @@ command:
    result, arming, or 60 s without a new side: `ok: false`, nothing
    changed. **Save** keeps a good result across a reset.
 
-Details of both calibrations: [Estimator](../subsystems/estimator.md#gyro-bias-and-calibration).
+### Compass calibration
+
+1. `PREFLIGHT_CALIBRATION` with param1 and param5 not 1 and param2
+   exactly 1.0 -> `Command::CalibrateMag`. Refused with `NotDisarmed` or
+   `AlreadyInState`.
+2. `MagCal::add` (`crates/core-autopilot/src/mag_cal.rs`) keeps readings
+   per octant; each completed octant is `Event::MagCalProgress { done }`,
+   a progress STATUSTEXT.
+3. With all eight: the ellipsoid fit, then `Event::MagCalibration {
+   outcome, field_mg }`; `Done` writes the six `MAG_*` parameters (in
+   effect at once, **Save** keeps them), every other outcome changes
+   nothing. Arming cancels it. The texts:
+   [MAVLink contract](../reference/mavlink.md#compass-calibration).
+
+Details of the calibrations: [Estimator](../subsystems/estimator.md#gyro-bias-and-calibration),
+[compass](../subsystems/estimator.md#compass-calibration).
 
 ## In SITL
 

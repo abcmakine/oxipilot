@@ -35,6 +35,8 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Battery monitor (voltage filter, cells, levels) | `crates/core-autopilot/src/battery.rs` (`Monitor`, `count_cells`); in `step` phase 3c, arming `BatteryLow`, action `supervise_battery`; board read `crates/firmware/src/battery.rs`, `crates/platform-embassy/src/adc.rs`; sim pack `sim/vehicles/src/battery.rs` |
 | Gyro calibration | lib.rs `GyroCal` (`GYRO_CAL_*`), `handle_command` `CalibrateGyro`, end in `step` phase 2; `Estimator::set_gyro_bias` |
 | Accelerometer calibration | `crates/core-autopilot/src/accel_cal.rs` `AccelCal::add`, `side_of`, `result`; lib.rs `accel_cal_progress`; `Estimator::set_accel_cal` |
+| Compass calibration | `crates/core-autopilot/src/mag_cal.rs` `MagCal::add`, `result`, `solve6`; lib.rs `mag_cal_progress`; `Estimator::set_mag_cal`; firmware `notices.rs` (`MAG_OCTANT`, `MAG_CAL`) |
+| GNSS and compass drivers | `crates/drivers/src/gnss/ubx.rs` (`Driver`), `ubx_setup.rs` (`Setup`), `crates/drivers/src/mag/` (`probe`); firmware `gnss.rs`, `mag.rs` |
 | Estimator start-up, flags, reset | `crates/core-estimator/src/lib.rs` `accumulate_init`, `try_finish_init`, `flags`, `healthy`, `update` |
 | Parameter checks | `crates/params` `ParamSet::set` (`check`); lib.rs `apply_params` |
 | Time going backwards | lib.rs `step` phase 1 (`TimeRegression`, `handle_commands` with `clock_fault`) |

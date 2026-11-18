@@ -38,6 +38,10 @@ struct Scenario {
     rng: Lcg,
     noise: bool,
     gnss_offset: Vec3,
+    /// Turns the field the magnetometer sees (a local disturbance).
+    mag_disturbance: Quat,
+    /// Replaces the magnetometer reading when set.
+    mag_override: Option<Vec3>,
 }
 
 const DT_US: u64 = 1000;
@@ -55,6 +59,8 @@ impl Scenario {
             rng: Lcg(42),
             noise,
             gnss_offset: Vec3::ZERO,
+            mag_disturbance: Quat::IDENTITY,
+            mag_override: None,
         }
     }
 
@@ -96,7 +102,9 @@ impl Scenario {
         let mag = [MagSample {
             t,
             id: SensorId(0),
-            field_gauss: self.truth.q.rotate_inv(FIELD) + mn,
+            field_gauss: self
+                .mag_override
+                .unwrap_or(self.truth.q.rotate_inv(self.mag_disturbance.rotate(FIELD)) + mn),
         }];
         let alt = -self.truth.p.z + bn + 938.0;
         let baro = [BaroSample {
@@ -487,6 +495,53 @@ fn numerical_jacobian_matches_the_analytic_velocity_row() {
             );
         }
     }
+}
+
+#[test]
+fn a_disturbed_magnetometer_is_rejected_and_does_not_turn_the_heading() {
+    // Roadmap D2: "rejected when inconsistent". A field turned by 60
+    // degrees for 2 s (a power lead or steel next to the compass) is
+    // refused by the innovation gate; the heading follows the gyro and no
+    // reset happens before the 5 s limit.
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    assert!(heading_error(&est, &sc.truth) < 0.05);
+    sc.mag_disturbance = Quat::from_rotvec(Vec3::new(0.0, 0.0, 1.05));
+    let mut resets = 0;
+    for _ in 0..2000 {
+        resets += u32::from(sc.step(&mut est, Vec3::ZERO, Vec3::ZERO).heading_reset);
+    }
+    assert_eq!(resets, 0);
+    assert!(
+        heading_error(&est, &sc.truth) < 0.05,
+        "heading moved to the disturbance: {}",
+        heading_error(&est, &sc.truth)
+    );
+    // The field is clean again: nothing to undo.
+    sc.mag_disturbance = Quat::IDENTITY;
+    sc.run(&mut est, 2000);
+    assert!(heading_error(&est, &sc.truth) < 0.05);
+    assert!(est.state(sc.t()).flags.heading_valid);
+}
+
+#[test]
+fn a_non_finite_or_zero_magnetometer_reading_does_not_enter_the_filter() {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    for bad in [
+        Vec3::new(f32::NAN, 0.0, 0.3),
+        Vec3::ZERO,
+        Vec3::new(f32::INFINITY, 0.0, 0.0),
+    ] {
+        sc.mag_override = Some(bad);
+        for _ in 0..500 {
+            assert!(!sc.step(&mut est, Vec3::ZERO, Vec3::ZERO).heading_reset);
+        }
+    }
+    assert!(est.nav.is_finite() && est.covariance().cholesky().is_some());
+    assert!(heading_error(&est, &sc.truth) < 0.05);
 }
 
 #[test]

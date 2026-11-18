@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 75;
+pub const COUNT: usize = 82;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -131,6 +131,12 @@ pub const BAT_CRIT_ACT: usize = 73;
 /// Battery voltage divider scale (pack volts per volt at the ADC pin);
 /// read by the platform.
 pub const BAT_V_SCALE: usize = 74;
+/// Magnetometer mounting rotation (read by the platform).
+pub const MAG_ROT: usize = 75;
+/// `MAG_OFF_X`: first of three compass offsets (x, y, z).
+pub const MAG_OFF_FIRST: usize = 76;
+/// `MAG_SCALE_X`: first of three compass scales (x, y, z).
+pub const MAG_SCALE_FIRST: usize = 79;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -832,6 +838,69 @@ pub static DEFS: [ParamDef; COUNT] = [
         "",
         "Battery voltage divider: pack volts per volt at the ADC pin (Betaflight vbat_scale 110 = 11). Read by the board; check against a multimeter",
     ),
+    ParamDef {
+        name: "MAG_ROT",
+        default: ParamValue::I32(-1),
+        min: -1.0,
+        max: 7.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Compass mounting, the chip's axes to the vehicle's: -1 the board file's rotation, else 0 cw0, 1 cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6 cw180_flip, 7 cw270_flip, the names meaning what Betaflight's align_mag does (ArduPilot COMPASS_ORIENT, PX4 CAL_MAG0_ROT for the same job). A compass in a GNSS module needs the module's own mounting. Read by the platform; takes effect at once while disarmed",
+    },
+    f(
+        "MAG_OFF_X",
+        0.0,
+        -1.5,
+        1.5,
+        true,
+        "G",
+        "Compass hard-iron offset, body x: the reading is used as (raw - offset) * scale. Written by the compass calibration (PX4 CAL_MAG0_XOFF); 0 means not calibrated",
+    ),
+    f(
+        "MAG_OFF_Y",
+        0.0,
+        -1.5,
+        1.5,
+        true,
+        "G",
+        "Compass hard-iron offset, body y (PX4 CAL_MAG0_YOFF). Written by the compass calibration",
+    ),
+    f(
+        "MAG_OFF_Z",
+        0.0,
+        -1.5,
+        1.5,
+        true,
+        "G",
+        "Compass hard-iron offset, body z (PX4 CAL_MAG0_ZOFF). Written by the compass calibration",
+    ),
+    f(
+        "MAG_SCALE_X",
+        1.0,
+        0.8,
+        1.25,
+        true,
+        "",
+        "Compass scale, body x: the diagonal soft-iron and axis-gain correction (PX4 CAL_MAG0_XSCALE). Written by the compass calibration",
+    ),
+    f(
+        "MAG_SCALE_Y",
+        1.0,
+        0.8,
+        1.25,
+        true,
+        "",
+        "Compass scale, body y (PX4 CAL_MAG0_YSCALE). Written by the compass calibration",
+    ),
+    f(
+        "MAG_SCALE_Z",
+        1.0,
+        0.8,
+        1.25,
+        true,
+        "",
+        "Compass scale, body z (PX4 CAL_MAG0_ZSCALE). Written by the compass calibration",
+    ),
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -1038,7 +1107,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 37] = [
+        let groups: [(usize, &[&str]); 40] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -1131,6 +1200,12 @@ mod tests {
                     "BAT_CRIT_ACT",
                     "BAT_V_SCALE",
                 ],
+            ),
+            (MAG_ROT, &["MAG_ROT"]),
+            (MAG_OFF_FIRST, &["MAG_OFF_X", "MAG_OFF_Y", "MAG_OFF_Z"]),
+            (
+                MAG_SCALE_FIRST,
+                &["MAG_SCALE_X", "MAG_SCALE_Y", "MAG_SCALE_Z"],
             ),
         ];
         // The single constants inside the runs above, checked by name too.

@@ -89,6 +89,9 @@ of `Autopilot` unless a crate is named.
  2 sensors     each IMU sample: plausible -> imu_ok_t, GyroCal::add, AccelCal::add
    |                            (accel_cal_progress); else SensorRejected
    |           gyro calibration window over (or armed) -> set_gyro_bias, GyroCalibration
+   |           armed during compass calibration -> MagCalibration { Cancelled };
+   |           each compass sample: MagCal::add (mag_cal_progress)
+   |           Estimator::set_mag_cal(MAG_OFF_*, MAG_SCALE_*)
    |           armed during accel calibration -> AccelCalibration { ok: false }
    |           Estimator::set_accel_cal(ACC_OFF_*, ACC_SCALE_*)
  3 estimate    Estimator::set_ground_hint; Estimator::update -> EstimatorDiverged,
