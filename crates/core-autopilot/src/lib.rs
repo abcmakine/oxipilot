@@ -1300,7 +1300,8 @@ impl Autopilot {
         };
         let airmode =
             Airmode::from_code(self.params.i32(params::ALLOC_AIRMODE)).unwrap_or_default();
-        let alloc = allocate_multirotor(mixer, &p, collective, torque, IDLE_CMD, airmode);
+        let idle = motor_idle(&self.params);
+        let alloc = allocate_multirotor(mixer, &p, collective, torque, idle, airmode);
         if alloc.actuators.saturation.any_torque() {
             out.events.push(t, Event::ActuatorSaturated);
         }
@@ -2423,6 +2424,17 @@ fn yaw_g2(p: &MultirotorParams, speed: f32, dt_s: f32, scale: f32) -> f32 {
 /// (on the ground the drag share is small and the ratio would keep an old
 /// increment alive for about a second).
 const YAW_G2_MAX_S: f32 = 0.25;
+
+/// The lowest motor command while armed (`MOT_IDLE`), kept inside its
+/// range; a value that is not a number is the default.
+fn motor_idle(p: &Params) -> f32 {
+    let v = p.f32(params::MOT_IDLE);
+    if v.is_finite() {
+        v.clamp(0.02, 0.2)
+    } else {
+        IDLE_CMD
+    }
+}
 
 /// The bench profile's motor limit: the command between idle and full is
 /// squeezed into idle .. `BENCH_MOTOR_MAX`, not cut there. Cutting made

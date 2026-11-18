@@ -20,7 +20,7 @@ None of these refuses an arm or triggers anything.
 | Step | Rule |
 |---|---|
 | Filter | first-order low-pass, 1 s (`FILTER_TC_S`), restarted at the first sample of a pack |
-| Cells | `BAT_CELLS`, or with 0 counted 0.5 s after the pack appears: one more than the voltage over 4.25 V, 7, 9 and 11 taken for 8, 10 and 12 (INAV's rule). `BatteryDetected` once (`battery 4S, 16.42 V`) |
+| Cells | `BAT_CELLS`, or with 0 counted once the voltage has stood still for 0.5 s (each sample within 3 % of the filtered voltage): one more than the voltage over `BAT_DET_V` (4.25 V), and raised later if the voltage is more than the counted cells can hold, never lowered (a 6S pack counted 0.5 s after it appeared was taken for 2S at 7.86 V on the GEPRC F405, 2026-11-18); 7, 9 and 11 taken for 8, 10 and 12 (INAV's rule). `BatteryDetected` once (`battery 4S, 16.42 V`) |
 | Warning | filtered voltage under `BAT_WARN_V` x cells for 2 s (`CONFIRM`): `BatteryWarning` once per pack (`battery low: 13.95 V`) |
 | Critical | under `BAT_CRIT_V` x cells (at most the warning level) for 2 s: `BatteryCritical` once per pack (`BATTERY CRITICAL: 13.10 V`), and the action below |
 | Arming | refused while the filtered voltage is under the warning level, without the 2 s (`BatteryLow`, `arm refused: battery low (BAT_WARN_V)`) |

@@ -177,6 +177,7 @@ owner's bench; what can be done in SITL comes first.
 | B7a pre-arm report (2026-11-18) | flash total 264856 B (GEPRC, default build) / 264896 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72468 B (both) | against 07e2bf8 (263848 B / 263888 B, 72460 B): +1008 B flash, +8 B RAM (`sys_status`, the per-task health answers, the pre-arm atomics and line); llvm-size: .text 217000 / 217040, .rodata 23968, .data 23496, .bss 46912, .uninit 2060, .vector_table 392; not flashed |
 | Log RC on a change + rate setpoint (2026-11-18) | flash total 265208 B (GEPRC, default build) / 265256 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72564 B (both) | against the B7a row: +352 B / +360 B flash, +96 B RAM (.data; the log feed's last logged RC frame, the 512 B outputs buffer is on the stack); llvm-size: .text 217256 / 217304, .rodata 23968, .data 23592, .bss 46912, .uninit 2060, .vector_table 392; not flashed |
 | CF fixes (2026-11-18) | flash total 266428 B (GEPRC, default build) / 266468 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 73668 B (both) | against the "Log RC on a change" row (265208 B / 265256 B, 72564 B): +1220 B / +1212 B flash, +1104 B RAM (two more 280-byte frame slots in each of the two MAVLink tasks' futures, USB and radio); llvm-size: .text 218408 / 218448, .rodata 24036, .data 23592, .bss 48016, .uninit 2060, .vector_table 392; not flashed |
+| Bench fixes (2026-11-18) | flash total 267844 B (GEPRC, default build) | RAM 73748 B | against the "CF fixes" row: +1416 B flash, +80 B RAM (battery settle and recount, `BAT_DET_V`, `MOT_IDLE`, no battery bit on USB power); llvm-size: text 244188, data 23656, bss 50092; flashed on the GEPRC F405 |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -2352,6 +2353,37 @@ image version 4.
   voltage scale and failsafe, RC and switches, the motor path with
   `GYRO_LPF_HZ` and the INDI change, the thrust-gain save, GNSS fix,
   compass and its calibration, RC-on-a-change logging.
+
+## Bench notes (2026-11-18, second run): battery, RC, armed without propellers
+
+GEPRC F405, 6S pack, RC on, propellers off; the owner armed and moved the
+sticks while the link was only listened to. Multimeter: 22.65 V.
+
+- **Seen on the board:**
+  - RC: receiver identified, 0 bad frames; the RC bit healthy, the
+    `prearm:` line gone and PREARM_CHECK healthy once frames arrived.
+  - Armed: mode changes Stabilize and Manual; a position mode refused
+    (`no position for this mode`); load 39 %, worst step 602 us, 0
+    overruns.
+  - Log: 3.0 MB, 0 dropped, downloaded in 17.7 s. RC frames in the log at
+    47.6 Hz (logging on a change works). No gyro line at or above 30 Hz
+    over 0.5 deg/s, no sustained oscillation.
+  - Without propellers the rate tracking error and the yaw saturation
+    (53 %) say nothing.
+- **Found and fixed:**
+  - **Cells counted wrong:** `battery 2S, 7.86 V` for a 22 V pack: the
+    count was taken 0.5 s after the pack appeared, while the reading still
+    climbed. The warning and critical levels would have sat at a third of
+    their place. The count now waits for the voltage to stand still and is
+    raised if the voltage exceeds what the counted cells can hold.
+  - `BAT_DET_V` (default 4.25, INAV `vbat_cell_detect_voltage`): the
+    cell voltage of the automatic count is a parameter.
+  - `MOT_IDLE` (default 0.08, unchanged): the lowest armed motor command
+    was a constant; the owner asked whether it is high.
+- **Measured:** the board read 22.26 V against 22.65 V on the meter:
+  `BAT_V_SCALE` 11.19 instead of 11 on this board (1.7 %).
+- **Not verified:** warning and critical levels on a real discharge, the
+  thrust-gain save, a lower `MOT_IDLE` on the motors.
 
 ## Road to first flight (agreed 2026-11-12)
 

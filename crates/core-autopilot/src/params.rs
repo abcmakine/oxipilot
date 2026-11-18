@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 83;
+pub const COUNT: usize = 85;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -140,6 +140,10 @@ pub const MAG_SCALE_FIRST: usize = 79;
 /// Whether the platform saves a learned `THR_GAIN` by itself (read by the
 /// platform).
 pub const THR_GAIN_SAVE: usize = 82;
+/// Cell voltage the automatic cell count divides by.
+pub const BAT_DET_V: usize = 83;
+/// Lowest motor command while armed.
+pub const MOT_IDLE: usize = 84;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -913,6 +917,24 @@ pub static DEFS: [ParamDef; COUNT] = [
         unit: "",
         doc: "What the board does with a thrust gain learned in flight (ADR-0022): 0 (default) keeps it until power-off and says so, the operator saves it with Save; 1 saves the whole parameter table by itself 8 s after the disarm and restarts. On the F405 a save erases a flash sector across a reset: power lost in that second or two loses the stored table",
     },
+    f(
+        "BAT_DET_V",
+        4.25,
+        3.6,
+        4.5,
+        true,
+        "V",
+        "Highest voltage of a charged cell for the automatic cell count with BAT_CELLS 0 (INAV vbat_cell_detect_voltage): the count is one more than the pack voltage over it, taken once the voltage has stood still. Raise it for high-voltage cells (4.35 V)",
+    ),
+    f(
+        "MOT_IDLE",
+        0.08,
+        0.02,
+        0.2,
+        true,
+        "",
+        "Lowest motor command while armed, as a share of full command (Betaflight dshot_idle_value is 5.5 %): the motors do not drop below it in the air, so they keep turning and answer at once. Too low and a motor can stop or lose sync in a fast descent; too high and the vehicle will not come down at low throttle",
+    ),
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -1069,6 +1091,7 @@ pub fn radians(p: &Params, index: usize) -> f32 {
 pub fn battery(p: &Params) -> crate::battery::Thresholds {
     crate::battery::Thresholds {
         cells: p.i32(BAT_CELLS),
+        detect_cell_v: p.f32(BAT_DET_V),
         warn_cell_v: p.f32(BAT_WARN_V),
         crit_cell_v: p.f32(BAT_CRIT_V),
     }
@@ -1119,7 +1142,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 41] = [
+        let groups: [(usize, &[&str]); 43] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -1220,6 +1243,8 @@ mod tests {
                 &["MAG_SCALE_X", "MAG_SCALE_Y", "MAG_SCALE_Z"],
             ),
             (THR_GAIN_SAVE, &["THR_GAIN_SAVE"]),
+            (BAT_DET_V, &["BAT_DET_V"]),
+            (MOT_IDLE, &["MOT_IDLE"]),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [
