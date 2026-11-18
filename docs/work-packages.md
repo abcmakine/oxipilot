@@ -2427,6 +2427,15 @@ board.**
   0% ...` and no `prearm: no ESC rpm reply`; a motor test at 10 % must
   raise only that output's rpm and bring it back to 0; `bdshot: no ESC
   replies` means set `MOT_BIDIR` 0 and report.
+- **Bench regression found and fixed (2026-11-18):** flashed with
+  `MOT_BIDIR` 0 the motor segment of the step was ~25 us slower (m75..79
+  against m46..54). Cause, from the disassembly against 2ba381a: at
+  `opt-level = "z"` the second user of `send`'s iterator adapters made
+  LLVM outline `Enumerate<ChunksExactMut>::next` (a call per bit and
+  motor, 64 a step) and `black_box`; `send_bidirectional` now uses index
+  loops and a volatile read, and the plain path's loops compile to the
+  base's instructions again (only register allocation differs, plus one
+  slice-index call a step). Not yet re-measured on the board.
 - **Open (battery test only):** the ESCs answering inverted frames at the
   measured duty, the ~30 us reply delay inside the 85 us window, the
   pull-up idle level, an ESC powered after the board leaving its
