@@ -30,6 +30,7 @@ oxi-board = { version = "0.0.1", path = "../board", default-features = false }
 oxi-drivers = { version = "0.0.1", path = "../drivers", default-features = false, features = ["tier0"] }
 oxi-mavlink = { version = "0.0.1", path = "../mavlink" }
 oxi-esc = { version = "0.0.1", path = "../esc" }
+oxi-crtp = { version = "0.0.1", path = "../crtp" }
 oxi-hal = { version = "0.0.1", path = "../hal" }
 platform-embassy = { version = "0.0.1", path = "../platform-embassy" }
 core-math = { version = "0.0.1", path = "../core-math" }

@@ -20,7 +20,7 @@
 | `oxi-board` | `crates/board` | Apache-2.0 | Board definition, lint, board image, firmware stamp, loop load window |
 | `oxi-mavlink` | `crates/mavlink` | Apache-2.0 | MAVLink 2 framing and messages |
 | `oxi-esc` | `crates/esc` | Apache-2.0 | ESC bootloader link, read-only (ADR-0018): frames, CRC-16/ARC, sans-I/O client, ESC identification, simulated bootloader |
-| `oxi-crtp` | `crates/crtp` | Apache-2.0 | Crazyflie syslink framing and CRTP packets (ADR-0024): parser, commander setpoint, battery and RSSI reports |
+| `oxi-crtp` | `crates/crtp` | Apache-2.0 | Crazyflie syslink framing and CRTP packets (ADR-0024): parser, commander setpoint, battery and RSSI reports, the syslink session state machine (`link`), MAVLink 2 in 18-byte CRTP pieces (`tunnel`) |
 | `platform-embassy` | `crates/platform-embassy` | GPL-3.0-or-later | STM32F4 platform (outside the workspace) |
 | `platform-host`, `platform-hil` | `crates/platform-*` | GPL-3.0-or-later | Host and HIL platforms: **empty placeholders** today |
 | `firmware` | `crates/firmware` | GPL-3.0-or-later | The binary (outside the workspace) |

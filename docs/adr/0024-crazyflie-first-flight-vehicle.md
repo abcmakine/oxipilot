@@ -255,7 +255,9 @@ plus commands. The firmware sends telemetry only into free downlink slots
 (the flow control gives that for free) and drops, never queues, stale
 telemetry. The port number is an assumption to be agreed with the
 OxiDeck BLE plan: CRTP ports 1, 10, 11 and 12 are not used by Bitcraze
-[S18]; **port 11, channel 0** is proposed.
+[S18]; **port 11, channel 0** is proposed. *Update 2026-11-18 (CF4):*
+port **10**, channel 0, with 18-byte pieces, to match OxiDeck's BLE plan
+(its assumption A1); the stream has no header of its own.
 
 The stock commander port (3) stays decodable so that the stock PC client
 and a gamepad can fly too (optional): packet 14 bytes, roll f32 (deg),

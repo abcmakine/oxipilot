@@ -126,7 +126,7 @@ fn crtp_header_carries_port_and_channel() {
     let p = Packet::parse(&[0x30, 1, 2]).unwrap();
     assert_eq!((p.port(), p.channel(), p.data()), (3, 0, &[1u8, 2][..]));
     let q = Packet::new(port::MAVLINK, 2, &[7]).unwrap();
-    assert_eq!((q.port(), q.channel()), (11, 2));
+    assert_eq!((q.port(), q.channel()), (10, 2));
     assert!(Packet::new(16, 0, &[]).is_none());
     assert!(Packet::new(0, 4, &[]).is_none());
     assert!(Packet::parse(&[]).is_none());

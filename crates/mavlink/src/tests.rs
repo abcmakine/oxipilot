@@ -648,3 +648,25 @@ fn sys_status_carries_the_battery_and_says_unknown_the_mavlink_way() {
         u16::MAX
     );
 }
+
+#[test]
+fn joystick_becomes_aetr_sticks_and_wild_axes_are_clamped() {
+    let centre = ManualControl::default();
+    assert_eq!(centre.sticks(), [1500, 1500, 1000, 1500]);
+    let m = ManualControl {
+        x: 1000,
+        y: -1000,
+        z: 500,
+        r: 400,
+        ..ManualControl::default()
+    };
+    assert_eq!(m.sticks(), [1000, 2000, 1500, 1700]);
+    let wild = ManualControl {
+        x: i16::MAX,
+        y: i16::MIN,
+        z: -300,
+        r: i16::MIN,
+        ..ManualControl::default()
+    };
+    assert_eq!(wild.sticks(), [1000, 2000, 1000, 1000]);
+}

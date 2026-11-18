@@ -87,6 +87,36 @@ pub async fn task(uart: Uart, mut rx: DmaRx) -> ! {
     }
 }
 
+/// Ground-station sticks (MAVLink `MANUAL_CONTROL`, ADR-0024 D2) as the
+/// RC input, on a board that runs no receiver port: published on
+/// [`FRAME`] like a receiver frame, so the core's RC timeout runs the
+/// RC-loss chain when they stop. Ignored (false) while a receiver task
+/// runs: the receiver keeps sole control.
+pub fn virtual_sticks(sticks: [u16; 4], rssi_dbm: Option<i16>) -> bool {
+    if INSTANCE.load(Ordering::Relaxed) != 0 {
+        return false;
+    }
+    let mut r = core_types::RcInput {
+        channel_count: 4,
+        link: core_types::LinkQuality {
+            rssi_dbm,
+            ..core_types::LinkQuality::default()
+        },
+        ..core_types::RcInput::default()
+    };
+    r.channels[..4].copy_from_slice(&sticks);
+    FRAME.publish(r);
+    for (slot, &us) in CH.iter().zip(sticks.iter()) {
+        slot.store(us, Ordering::Relaxed);
+    }
+    let now = embassy_time::Instant::now().as_millis();
+    LAST_MS.store(
+        u32::try_from(now).unwrap_or(u32::MAX).max(1),
+        Ordering::Relaxed,
+    );
+    true
+}
+
 /// Whether a live receiver reports channel `ch` (0-based) above 1100 us:
 /// the motor test stops while the throttle stick is up.
 pub fn channel_up(ch: usize) -> bool {

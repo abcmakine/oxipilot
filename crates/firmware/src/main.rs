@@ -28,6 +28,7 @@ mod notices;
 mod params;
 mod ports;
 mod rc;
+mod syslink;
 mod vtx;
 
 use core::cell::UnsafeCell;
@@ -51,7 +52,7 @@ use embassy_stm32::{bind_interrupts, pac, peripherals, usb};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_usb::driver::EndpointError;
 use oxi_board::fwstamp;
-use oxi_board::image::{BoardImage, NONE};
+use oxi_board::image::{BoardImage, BusKind, NONE};
 use oxi_board::load::{LoadWindow, OVERLOAD_PERCENT};
 use oxi_bus::Topic;
 use oxi_drivers::{Baro, BaroDevice, BusHandle, Imu, ImuDevice};
@@ -59,9 +60,9 @@ use oxi_hal::Watchdog as _;
 use oxi_log::download::{Reply, Request};
 use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData, LogEntry,
-    LogRequestData, LogRequestEnd, LogRequestList, MAX_FRAME_LEN, Message, ParamRequestList,
-    ParamRequestRead, ParamSet, Parser, StatusText, Text50, cmd, custom_mode, encode, mode_flag,
-    result, severity, state,
+    LogRequestData, LogRequestEnd, LogRequestList, MAX_FRAME_LEN, ManualControl, Message,
+    ParamRequestList, ParamRequestRead, ParamSet, Parser, StatusText, Text50, cmd, custom_mode,
+    encode, mode_flag, result, severity, state,
 };
 use platform_embassy::gpio::Pin;
 use platform_embassy::i2c::I2cBus;
@@ -88,7 +89,7 @@ impl oxi_hal::i2c::I2c for NoI2c {
     }
 }
 
-type ImuDev = ImuDevice<SpiDev, NoI2c>;
+type ImuDev = ImuDevice<SpiDev, I2cBus>;
 
 /// Placeholder SPI type for drivers on I2C.
 pub(crate) enum NoSpi {}
@@ -426,21 +427,35 @@ fn clocks(hse_mhz: Option<u8>) -> embassy_stm32::Config {
     c
 }
 
-/// Creates and initialises the IMU named by the image.
+/// Creates and initialises the IMU named by the image, on the bus kind the
+/// image gives it: SPI with its chip select, or I2C at its address. An I2C
+/// IMU is read from the control loop (ADR-0024 D8), so its bus is marked as
+/// shared with the loop interrupt: the barometer or compass on the same bus
+/// then hold the loop off during their transactions instead of cutting into
+/// a sample read.
 fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
     let s = b
         .sensors()
         .find(|s| s.family.as_str() == "imu")
         .ok_or(BOOT_NO_IMU)?;
     let bus = b.bus_of(s).ok_or(BOOT_IMU_BUS)?;
-    let spi = SpiBus::init(bus).map_err(|_| BOOT_IMU_BUS)?;
-    let cs = Pin::from_code(s.cs).ok_or(BOOT_IMU_BUS)?;
-    let mut imu = ImuDev::create(
-        s.driver.as_str(),
-        BusHandle::Spi(spi.device(cs)),
-        SensorId(0),
-    )
-    .map_err(|_| BOOT_IMU_DRIVER)?;
+    let handle = match bus.kind {
+        BusKind::I2c => {
+            let i2c = I2cBus::init(bus).map_err(|_| BOOT_IMU_BUS)?;
+            platform_embassy::i2c::share_with_interrupt(
+                bus.instance,
+                cortex_m::interrupt::InterruptNumber::number(pac::Interrupt::TIM6_DAC),
+            );
+            BusHandle::I2c(i2c, s.addr)
+        }
+        _ => {
+            let spi = SpiBus::init(bus).map_err(|_| BOOT_IMU_BUS)?;
+            let cs = Pin::from_code(s.cs).ok_or(BOOT_IMU_BUS)?;
+            BusHandle::Spi(spi.device(cs))
+        }
+    };
+    let mut imu =
+        ImuDev::create(s.driver.as_str(), handle, SensorId(0)).map_err(|_| BOOT_IMU_DRIVER)?;
     imu.init().map_err(|_| BOOT_IMU_INIT)?;
     Ok((imu, s.rotation))
 }
@@ -996,7 +1011,17 @@ async fn io_main(
         }
         Err(code) => BARO_STATE.store(code, Ordering::Relaxed),
     }
-    mavlink_link(class).await
+    if let Some(port) = ports.syslink.as_ref().and_then(syslink::setup) {
+        spawner.spawn(syslink::task(port).unwrap());
+        spawner.spawn(radio_link().unwrap());
+    }
+    mavlink_link(Transport::Usb(class)).await
+}
+
+/// MAVLink over the syslink co-processor's radio (ADR-0024 D4).
+#[embassy_executor::task]
+async fn radio_link() -> ! {
+    mavlink_link(Transport::Radio(syslink::Tunnel)).await
 }
 
 /// Executor for every I/O task (see `main`).
@@ -1021,19 +1046,24 @@ const VEHICLE: Endpoint = Endpoint {
     compid: 1,
 };
 
-/// MAVLink over USB: heartbeat 1 Hz, attitude 25 Hz, boot status 1 Hz,
-/// reboot-to-bootloader command.
-async fn mavlink_link(
-    mut class: CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
-) -> ! {
+/// MAVLink on a [`Transport`]: heartbeat 1 Hz, attitude 25 Hz, boot status
+/// 1 Hz, reboot-to-bootloader command. On the radio the pace fits its few
+/// hundred bytes a second (ADR-0024 §4): attitude at a third of the rate,
+/// no RC, servo or GPS streams, no log download; and `MANUAL_CONTROL` from
+/// either transport becomes the virtual sticks of a board without a
+/// receiver (`rc::virtual_sticks`).
+async fn mavlink_link(mut class: Transport) -> ! {
     let mut seq: u8 = 0;
     let mut parser = Parser::new();
     let mut rx = [0u8; 64];
+    let radio = class.is_radio();
     loop {
         class.wait_connection().await;
         let mut tick: u32 = 0;
         loop {
-            let o = OUTPUTS.latest();
+            let o = OUTPUTS
+                .latest()
+                .filter(|_| !radio || tick.is_multiple_of(3));
             let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 6] = [None; 6];
             let mut lens = [0usize; 6];
             let mut add =
@@ -1046,15 +1076,16 @@ async fn mavlink_link(
             if let Some(o) = o {
                 add(0, &|b, s| encode(&attitude(&o), s, VEHICLE, b), &mut seq);
             }
-            if tick.is_multiple_of(3) {
+            if !radio && tick.is_multiple_of(3) {
                 let rc = rc::channels_message();
                 add(3, &|b, s| encode(&rc, s, VEHICLE, b), &mut seq);
             }
-            if tick % 3 == 1 {
+            if !radio && tick % 3 == 1 {
                 let so = motors::output_message();
                 add(4, &|b, s| encode(&so, s, VEHICLE, b), &mut seq);
             }
-            if tick % 5 == 2
+            if !radio
+                && tick % 5 == 2
                 && let Some(g) = gnss::raw_message()
             {
                 // GPS_RAW_INT at 5 Hz while a GPS port runs.
@@ -1093,8 +1124,18 @@ async fn mavlink_link(
                 let second = tick / 25;
                 let bench = BENCH.load(Ordering::Relaxed);
                 let bench_warning = bench && second % 2 == 1;
-                let slot = (if bench { second / 2 } else { second }) % 20;
+                // One more slot while a syslink port runs.
+                let slots = if syslink::running() { 21 } else { 20 };
+                let slot = (if bench { second / 2 } else { second }) % slots;
                 let st = match slot {
+                    20 => {
+                        let mut t = TextBuf { b: [0; 50], n: 0 };
+                        syslink::text(&mut t);
+                        StatusText {
+                            severity: severity::INFO,
+                            text: Text50(t.b),
+                        }
+                    }
                     19 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         mag::text(&mut t);
@@ -1233,13 +1274,17 @@ async fn mavlink_link(
             // Log download replies, for most of the 40 ms pace: the writer
             // reads them from the flash in thread mode.
             let streaming = log::download_active();
-            if !broken && (streaming || log::download_pending()) {
+            if !broken && !radio && (streaming || log::download_pending()) {
                 broken = send_log_replies(&mut class, &mut seq).await.is_err();
             }
+            broken |= !class.alive();
             if broken {
                 motors::stop_test();
-                // The host is gone: the log must not stay paused.
-                let _ = log::download_request(Request::End);
+                // The host is gone: the log must not stay paused (the
+                // radio never serves the download).
+                if !radio {
+                    let _ = log::download_request(Request::End);
+                }
                 break;
             }
             // The ESC link session ends when this stops advancing.
@@ -1256,11 +1301,13 @@ async fn mavlink_link(
             )
             .await
             {
-                for &b in &rx[..n] {
+                for &b in rx.get(..n).unwrap_or(&[]) {
                     if let Some(f) = parser.push(b) {
                         if let Some(c) = f.parse::<CommandLong>() {
                             handle_command(&c, &mut class, &mut seq).await;
-                        } else if !handle_log(&f, &mut class, &mut seq).await {
+                        } else if let Some(m) = f.parse::<ManualControl>() {
+                            let _ = rc::virtual_sticks(m.sticks(), syslink::rssi_dbm());
+                        } else if radio || !handle_log(&f, &mut class, &mut seq).await {
                             handle_params(&f, &mut class, &mut seq).await;
                         }
                     }
@@ -1300,11 +1347,7 @@ const LOG_SEND_WINDOW: embassy_time::Duration = embassy_time::Duration::from_mil
 /// log writer, which answers from the flash (`log.rs`). While armed only
 /// the end is taken; a list request gets a warning instead. False when the
 /// frame is none of these.
-async fn handle_log(
-    f: &Frame,
-    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
-    seq: &mut u8,
-) -> bool {
+async fn handle_log(f: &Frame, class: &mut Transport, seq: &mut u8) -> bool {
     let r = if let Some(m) = f.parse::<LogRequestList>() {
         Request::List {
             start: m.start,
@@ -1340,10 +1383,7 @@ async fn handle_log(
 }
 
 /// Sends the writer's download replies for up to [`LOG_SEND_WINDOW`].
-async fn send_log_replies(
-    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
-    seq: &mut u8,
-) -> Result<(), EndpointError> {
+async fn send_log_replies(class: &mut Transport, seq: &mut u8) -> Result<(), EndpointError> {
     let until = embassy_time::Instant::now() + LOG_SEND_WINDOW;
     let mut idle = 0;
     while embassy_time::Instant::now() < until {
@@ -1401,11 +1441,7 @@ async fn send_log_replies(
 }
 
 /// PARAM_REQUEST_LIST / PARAM_REQUEST_READ / PARAM_SET.
-async fn handle_params(
-    f: &Frame,
-    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
-    seq: &mut u8,
-) {
+async fn handle_params(f: &Frame, class: &mut Transport, seq: &mut u8) {
     let reply = if f.parse::<ParamRequestList>().is_some() {
         for i in 0..params::count() {
             send_param(params::value(i), class, seq).await;
@@ -1428,11 +1464,7 @@ async fn handle_params(
     }
 }
 
-async fn send_param(
-    m: Option<oxi_mavlink::ParamValue>,
-    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
-    seq: &mut u8,
-) {
+async fn send_param(m: Option<oxi_mavlink::ParamValue>, class: &mut Transport, seq: &mut u8) {
     let Some(m) = m else { return };
     let mut b = [0u8; MAX_FRAME_LEN];
     let n = encode(&m, *seq, VEHICLE, &mut b);
@@ -1544,11 +1576,7 @@ fn motor_test(c: &CommandLong, armed: bool) -> u8 {
     result::ACCEPTED
 }
 
-async fn handle_command(
-    c: &CommandLong,
-    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
-    seq: &mut u8,
-) {
+async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
     // Addressed to another system: not ours to answer.
     if c.target_system != 0 && c.target_system != VEHICLE.sysid {
         return;
@@ -1752,12 +1780,7 @@ pub(crate) fn is_armed() -> bool {
     OUTPUTS.latest().is_some_and(|o| o.is_armed())
 }
 
-async fn send_ack(
-    command: u16,
-    r: u8,
-    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
-    seq: &mut u8,
-) {
+async fn send_ack(command: u16, r: u8, class: &mut Transport, seq: &mut u8) {
     let mut b = [0u8; MAX_FRAME_LEN];
     let n = encode(&CommandAck { command, result: r }, *seq, VEHICLE, &mut b);
     *seq = seq.wrapping_add(1);
@@ -1806,10 +1829,7 @@ const USB_WRITE_TIMEOUT: embassy_time::Duration = embassy_time::Duration::from_m
 /// and after the cable comes back the link stays silent until a reboot
 /// (seen on the bench, 2026-11-17). A write that times out counts as a lost
 /// link: the caller drops the frame and waits for the connection again.
-async fn write_packet(
-    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
-    chunk: &[u8],
-) -> Result<(), EndpointError> {
+async fn write_packet(class: &mut Usb, chunk: &[u8]) -> Result<(), EndpointError> {
     match embassy_time::with_timeout(USB_WRITE_TIMEOUT, class.write_packet(chunk)).await {
         Ok(r) => r,
         Err(_) => {
@@ -1889,11 +1909,16 @@ impl embassy_usb::Handler for UsbResetHook {
     }
 }
 
-/// Writes a frame in 64-byte USB packets.
-async fn write(
-    class: &mut CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>,
-    bytes: &[u8],
-) -> Result<(), EndpointError> {
+/// Writes a frame: in 64-byte USB packets, or into the radio tunnel
+/// (which never fails: a frame the radio has no room for is dropped).
+async fn write(class: &mut Transport, bytes: &[u8]) -> Result<(), EndpointError> {
+    let class = match class {
+        Transport::Usb(c) => c,
+        Transport::Radio(t) => {
+            t.send(bytes).await;
+            return Ok(());
+        }
+    };
     for chunk in bytes.chunks(64) {
         write_packet(class, chunk).await?;
     }
@@ -1901,6 +1926,48 @@ async fn write(
         write_packet(class, &[]).await?;
     }
     Ok(())
+}
+
+/// The USB serial class MAVLink runs on.
+type Usb = CdcAcmClass<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>;
+
+/// A MAVLink transport (ADR-0024 D4): the same handling serves USB and the
+/// radio tunnel of a syslink co-processor; only the bytes' way in and out
+/// and the telemetry pace differ.
+enum Transport {
+    /// USB CDC (the bench and ground-station cable).
+    Usb(Usb),
+    /// MAVLink 2 in CRTP over syslink (`syslink::Tunnel`).
+    Radio(syslink::Tunnel),
+}
+
+impl Transport {
+    async fn wait_connection(&mut self) {
+        match self {
+            Self::Usb(c) => c.wait_connection().await,
+            Self::Radio(t) => t.wait_connection().await,
+        }
+    }
+
+    async fn read_packet(&mut self, buf: &mut [u8]) -> Result<usize, EndpointError> {
+        match self {
+            Self::Usb(c) => c.read_packet(buf).await,
+            Self::Radio(t) => Ok(t.read(buf).await),
+        }
+    }
+
+    const fn is_radio(&self) -> bool {
+        matches!(self, Self::Radio(_))
+    }
+
+    /// Whether the link is still there (USB notices a lost host by its
+    /// write timeout instead).
+    fn alive(&self) -> bool {
+        match self {
+            Self::Usb(_) => true,
+            Self::Radio(_) => syslink::alive(),
+        }
+    }
 }
 
 /// Flight mode as `custom_mode` (the contract `sim-runner` uses too).

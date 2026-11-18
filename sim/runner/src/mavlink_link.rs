@@ -472,13 +472,8 @@ pub fn param_value(p: &Params, i: usize) -> Option<ParamValue> {
 /// (roll), z: throttle 0..1000, r: clockwise yaw.
 #[must_use]
 pub fn manual_to_rc(m: &ManualControl) -> [u16; 4] {
-    let ch = |v: i32| u16::try_from(v.clamp(1000, 2000)).unwrap_or(1500);
-    [
-        ch(1500 + i32::from(m.y) / 2),
-        ch(1500 + i32::from(m.x) / 2),
-        ch(1000 + i32::from(m.z)),
-        ch(1500 + i32::from(m.r) / 2),
-    ]
+    // The same mapping as the firmware's virtual sticks (ADR-0024 D2).
+    m.sticks()
 }
 
 fn heartbeat(o: &Outputs) -> Heartbeat {

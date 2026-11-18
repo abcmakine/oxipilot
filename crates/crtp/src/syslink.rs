@@ -17,6 +17,9 @@
 
 /// The two start bytes.
 pub const START: [u8; 2] = [0xBC, 0xCF];
+/// Line rate of syslink (8N1), set by the nRF51 firmware; a board file's
+/// `baud` overrides it.
+pub const BAUD: u32 = 1_000_000;
 /// Largest data length a frame may carry (the nRF51 firmware's buffer).
 pub const MTU: usize = 64;
 /// Bytes a frame adds around its data: start (2), type, length, checksum (2).

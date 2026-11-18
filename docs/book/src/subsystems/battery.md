@@ -83,6 +83,15 @@ the board image but not read. **Not verified on the board**: the bench
 check against a multimeter is step 11 on
 [Testing and measuring](../contributing/testing.md#on-the-board).
 
+A board whose power co-processor measures the battery (the Crazyflie's
+nRF51, over syslink; ADR-0024 §8) has no `[adc] battery` pin: the
+syslink task publishes the co-processor's `PM_BATTERY_STATE` voltage on
+the same topic, at most every 100 ms, so the core sees one battery either
+way (1S: cells counted as 1 from the voltage). The co-processor's
+charging and USB-power flags are not passed on yet (they would need a
+field in `BatterySample`); 1S warning and critical levels are parameter
+values to set on the desk (ADR-0024 §8). Build only, not run on a board.
+
 Tests: `crates/core-autopilot/src/battery.rs` (the monitor),
 `crates/core-autopilot/src/tests.rs` (battery section: arming, USB power,
 the ground, the air), `sim/runner/src/tests_battery.rs`, the three

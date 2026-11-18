@@ -160,8 +160,22 @@ function's own rate applies. Role `Syslink` (5) comes only from the board
 file: `SERn_FUNC` stops at 4 because the port cannot carry anything else,
 and 0 still turns it off. A port without a flow pin never offers
 syslink, so the `SERn_ALLOW` of boards without one did not change.
-The firmware has no syslink task yet (roadmap CF4): the port shows as
-`syslink-` in the ports STATUSTEXT.
+The firmware runs the syslink task on that port (`syslink.rs`, see
+[Drivers](drivers.md#the-syslink-task-firmware)): the port shows as
+`syslink` in the ports STATUSTEXT, and MAVLink runs over the
+co-processor's radio as a second transport beside USB.
+
+### I2C sensors
+
+A sensor's bus decides how it is created: an IMU on a `[bus.spiN]` gets
+its chip select (`cs`), one on a `[bus.i2cN]` its address (`addr`, for
+the BMI088 the accelerometer's). The firmware reads the IMU in the
+control interrupt either way; when it is on I2C, the barometer or compass
+sharing that bus hold the loop interrupt off for each of their
+transactions (`platform_embassy::i2c::share_with_interrupt`), so a step
+never starts in the middle of one: it starts late by at most one
+transaction instead. Nothing names a board; on a board whose IMU is on
+SPI nothing changes.
 
 ## Motor outputs: DShot and brushed PWM
 
@@ -211,7 +225,11 @@ a link-time fact, so it reaches the firmware twice:
 (the Crazyflie: 500 Hz, its IMU is on I2C; ADR-0024 D8). The firmware
 runs 1 kHz only, so an image that asks for another rate is the boot fault
 `board loop_hz not supported by firmware` (arming refused) instead of a
-silent 1 kHz. Running the rate is roadmap CF4.
+silent 1 kHz. Running the rate is the next step, with the nano vehicle
+model (roadmap CF6). Until then the
+Crazyflie image boots with that fault: the IMU is not created (the check
+comes first), the I/O tasks (syslink, the radio MAVLink link, USB, the
+barometer) run.
 
 ## Further LEDs
 

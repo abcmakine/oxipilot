@@ -103,6 +103,7 @@ owner's bench; what can be done in SITL comes first.
 
 | CF0 (ADR-0024) | Crazyflie as the first-flight vehicle: feasibility study for the brushed 2.1+ (primary) and the 2.1 Brushless; BMI088, BMP388 drivers and the `oxi-crtp` syslink/CRTP crate | **done, host side only** (2026-11-18; see CF0 notes); nothing wired into the firmware, nothing on hardware | ADR-0024 (pin maps from Bitcraze schematics, bootloader and DFU, link over Crazyradio and BLE, gap table with additive/restructuring per change, no-stick take-off, staged plan CF0..CF11, decisions D1..D8); roadmap track CF; `imu::bmi088` (I2C with gyro address search, SPI with dummy byte) and `baro::bmp388` (BMP388/BMP390) in the manifest at tier 0; `oxi-crtp` (Apache-2.0: syslink parser/encoder, CRTP packet, commander setpoint, thrust lock, battery and RSSI); trace player `@addr` and `N` lines; 39 new tests |
 | CF2, CF3, CF5 (ADR-0024) | Crazyflie as data: board schema additions, `boards/crazyflie-2-1.toml`, firmware build at the board's `app_offset` (0x08004000), brushed PWM motor output | **Open: host side done and tested, firmware builds for both boards; nothing flashed, nothing on a vehicle** (2026-11-18; see CF2/CF3/CF5 notes) | schema: `brushed` + `pwm_hz`, UART `syslink` + `flow`/`flow_pull_up`/`baud`, `[board] app_offset`/`loop_hz`, `[led.*]`; image records (version 4, GEPRC image byte-identical); `UartFunction::Syslink` (7), `Role::Syslink` (5); MCU table: TIM2/TIM4/I2C3/I2C1 functions on the Crazyflie pins; firmware `build.rs` with `OXI_BOARD`, `link/memory.x`, VTOR, image fit check; `oxi_drivers::esc::brushed`, `platform_embassy::pwm`, `motors.rs` driver by protocol, panic stops PWM; 22 new tests |
+| CF4 (ADR-0024) | Syslink task, MAVLink over CRTP (D4), virtual sticks (D2), I2C IMU and barometer | **Open: host side done and tested, firmware builds for both boards; nothing flashed, nothing on a vehicle** (2026-11-18; see CF4 notes) | `oxi_crtp::link::Session` (flow control, autoupdate, `RADIO_READY`, one downlink per uplink, shutdown ack, link alive, battery rate, RSSI), `oxi_crtp::tunnel` (port 10 ch 0, 18-byte pieces, `TxQueue`), `oxi_mavlink::ManualControl::sticks`; firmware `syslink.rs`, `Transport` (USB / radio) in `main.rs`, `rc::virtual_sticks`, I2C arm in `setup_imu`, `platform_embassy::i2c::share_with_interrupt`, `gpio::Pin::input`/`is_high`; 18 new tests |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -168,6 +169,7 @@ owner's bench; what can be done in SITL comes first.
 | CF0 Crazyflie drivers (2026-11-18) | flash total 221944 B | RAM 61468 B | BMI088 and BMP388 at tier 0 in the driver enums (not created by the GEPRC image); against the same branch before them (220968 B / 61468 B): +976 B flash, +0 B RAM; `oxi-crtp` not linked yet (not flashed) |
 | Integration of B5/B1/B2/B8, D1-D3, CF0 and the log tools (2026-11-18) | flash total 251760 B | RAM 66316 B | branch `feat/integration`: the four branches in one image, `THR_GAIN_SAVE` added (83 parameters); not flashed |
 | CF2/CF3/CF5 Crazyflie board, link offset, brushed PWM (2026-11-18) | flash total 255360 B (GEPRC, default build) / 255344 B (`OXI_BOARD=boards/crazyflie-2-1.toml`, linked at 0x08004000) | RAM 67140 B (both) | against the integration row: +3600 B flash, +824 B RAM (PWM driver and statics, the larger `BoardImage` copies in the main task's future); the Crazyflie build's firmware region is 752 KB (0xBC000), 514704 B left; not flashed |
+| CF4 syslink, MAVLink over CRTP, I2C IMU (2026-11-18) | flash total 262016 B (GEPRC, default build) / 262048 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72412 B (both) | against the CF2/CF3/CF5 row: +6656 B / +6704 B flash, +5272 B RAM (the radio MAVLink task's future 2968 B, the syslink DMA buffer 1 KB, tunnel queue 528 B and pipe; `oxi-crtp` linked); the Crazyflie build's 752 KB region has 508000 B left; not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1741,6 +1743,73 @@ Configuration"); the code was not read.
 - **Not done here:** syslink task, IMU on I2C in `setup_imu`, MAVLink
   over CRTP, running the loop at `loop_hz` (CF4); the brushless board
   file; nothing flashed.
+
+## CF4 notes — syslink, MAVLink over CRTP, I2C IMU (ADR-0024)
+
+- **Owner's rule kept:** no board name, feature, `cfg`, pin, peripheral,
+  address, baud or rate of the Crazyflie in Rust. The syslink task runs on
+  whatever UART has the `syslink` function, at the board file's `baud`
+  (else `oxi_crtp::syslink::BAUD`, a protocol fact), the flow pin and its
+  pull-up from the image; the IMU is created on SPI or I2C by the image's
+  bus kind; the shared-bus hold applies to any board whose IMU is on I2C.
+  The GEPRC (CRSF receiver, SPI IMU, no syslink port) takes none of the new
+  paths, and its board image is byte-identical (`cmp` against the image
+  built from 782ec68; `ornek-f405` and `crazyflie-2-1` too: no schema
+  change).
+- **Pure, host-tested:** `oxi_crtp::link::Session` decides everything the
+  STM32 says on syslink: nothing while the flow line is high; autoupdate
+  at start and every 1 s until a battery report arrives; `RADIO_READY`
+  once; one `RADIO_RAW` per received unicast `RADIO_RAW` (piece, else the
+  null packet; credits capped at 4; broadcasts open no slot); shutdown
+  ack first; link alive while radio packets come at most 1 s apart;
+  battery passed on at most every 100 ms; RSSI fresh for 0.5 s.
+  `oxi_crtp::tunnel`: port 10 channel 0, pieces of at most 18 bytes, a
+  plain byte stream with no header (OxiDeck's `plan-ble-crazyflie.md`, A1
+  and §2(b): same port, same piece size, same framing; ADR-0024 had
+  proposed port 11, updated). `TxQueue` refuses a frame that does not fit
+  as a whole. Tests run the stream through `oxi_mavlink::Parser`: a lost
+  piece costs only the frames it touched, a receiver starting mid-frame
+  finds the next one, oversize frames are refused whole, the ring wraps.
+- **Firmware (build only):** `syslink.rs` (1 ms loop: DMA bytes into the
+  parser, `Session::receive`, route; `Session::poll` until dry, blocking
+  UART write), battery to `battery::SAMPLE` (the B1 path, so
+  `Inputs::battery`, cell count and `SYS_STATUS` unchanged), RSSI to the
+  virtual sticks' `LinkQuality` and status slot 20. MAVLink: `mavlink_link`
+  runs on a `Transport` enum (`Usb`, `Radio`), one code path for both
+  (D4: the handlers changed only their parameter type; `write` dispatches);
+  the radio task `radio_link` sends attitude at ~8 Hz, no RC/servo/GPS
+  streams, no log download, and ends a session (motor test stopped) when
+  radio packets stop for 1 s. `MANUAL_CONTROL` on either transport is
+  published on `rc::FRAME` by `rc::virtual_sticks` only when no receiver
+  task runs; the core's `RC_TIMEOUT_T` then runs the RC-loss chain when
+  the sticks stop (no core change). The AETR mapping moved to
+  `oxi_mavlink::ManualControl::sticks`, and `sim-runner`'s `manual_to_rc`
+  calls it (same numbers).
+- **I2C IMU (D8):** `setup_imu` matches the bus kind; an I2C IMU is read
+  in the control interrupt (500 Hz is the board's plan) and its bus is
+  marked with `share_with_interrupt`: barometer and compass transactions
+  on it disable TIM6 in the NVIC while they run (restored after), so the
+  loop starts late by at most one transaction (~0.25 ms for a BMP388
+  read, computed) instead of cutting into it.
+- **Seen, left for the next step:** the Crazyflie image still boots with
+  `board loop_hz not supported by firmware` (the check runs before
+  `setup_imu`), so the IMU arm is not reached on that board yet; the I/O
+  side (USB, syslink, radio MAVLink, barometer) runs. Running the loop at
+  `loop_hz`, the nano vehicle model and SITL take-off/land are next.
+- **Not done:** commander setpoints (CRTP port 3) are not mapped to RC
+  (MAVLink sticks are the input; a mapping needs the core's angle and
+  rate scales); the charging and USB-power flags do not refuse arming (a
+  `BatterySample` field would be needed); brushed battery compensation
+  (needs a reference-voltage parameter and a rule against the learned
+  thrust gain; decided on the desk).
+- **Assumptions only the vehicle confirms:** the one-answer-per-packet
+  rule also over BLE (if not, the downlink runs at the uplink's rate);
+  `RADIO_READY` and the autoupdate retry accepted by the nRF firmware
+  version on the vehicle; PA4 high = stop and its pull-up; that 1 ms
+  polling with a 1 KB DMA buffer keeps up at 1 Mbaud; the radio's real
+  throughput against the telemetry pace; BLE piece framing (OxiDeck's
+  open question on the control byte); the I2C hold's effect on loop
+  timing.
 
 ## B3 notes — log download and decoding
 

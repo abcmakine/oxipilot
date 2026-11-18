@@ -41,6 +41,8 @@ pub struct Assignment {
     pub vtx: Option<(Uart, UartFunction)>,
     /// GNSS receiver (UBX).
     pub gnss: Option<Uart>,
+    /// Syslink to a radio co-processor (ADR-0024).
+    pub syslink: Option<Uart>,
 }
 
 fn choice(table: &Params, u: &Uart) -> Option<Role> {
@@ -124,6 +126,10 @@ pub fn assign(b: &BoardImage, table: &Params) -> Assignment {
                 }
                 UartFunction::Ubx => {
                     a.gnss = Some(*u);
+                    RUNNING
+                }
+                UartFunction::Syslink => {
+                    a.syslink = Some(*u);
                     RUNNING
                 }
                 UartFunction::None => RUNNING,

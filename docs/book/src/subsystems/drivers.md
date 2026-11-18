@@ -9,8 +9,8 @@ ADR-0007), and `create(id, bus)` builds the one the board image names.
 
 | Kind | Drivers | On the board |
 |---|---|---|
-| IMU | ICM-42688-P, BMI088 | ICM-42688-P on SPI3, 1 kHz; BMI088 (Crazyflie, ADR-0024) host tests only, not created by the firmware yet (`setup_imu` builds SPI devices only) |
-| Barometer | DPS310, BMP280, BMP388/BMP390 | DPS310 on I2C2, 32 Hz; BMP388 (Crazyflie) host tests only |
+| IMU | ICM-42688-P, BMI088 | ICM-42688-P on SPI3, 1 kHz; BMI088 (Crazyflie, ADR-0024): `setup_imu` creates it on the I2C bus the image names (build only, never run on a board) |
+| Barometer | DPS310, BMP280, BMP388/BMP390 | DPS310 on I2C2, 32 Hz; BMP388 (Crazyflie) by the same `setup_baro` on the image's I2C bus (build only) |
 | Compass | QMC5883L, IST8310 | Task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; host-tested (traces, fake bus), not yet tried on the board |
 | GNSS | u-blox (UBX), M8, M9, M10 | Task on the port with the GPS role (USART6 on the GEPRC F405 by default): baud search, configuration, `NAV-PVT` to the core; host-tested against a simulated receiver, not yet tried on the board |
 | RC | SBUS, CRSF | CRSF on USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches verified on the bench; SBUS has no task yet |
@@ -35,9 +35,9 @@ missing device would.
   a pause is five chip-id reads (each at least 95 µs at 400 kHz).
   Settings: gyro ±2000 °/s, 2 kHz, 230 Hz filter; accel ±24 g, 1600 Hz,
   normal filter; temperature every 256th sample. A sample costs two I2C
-  reads of 6 bytes, about 0.42 ms at 400 kHz (computed): the firmware
-  will need to read it outside the control interrupt or run slower
-  (ADR-0024 D8).
+  reads of 6 bytes, about 0.42 ms at 400 kHz (computed). The firmware
+  reads it in the control interrupt, like an SPI IMU, and the board runs
+  a slower loop (ADR-0024 D8, `loop_hz`).
 - **BMP388 / BMP390** (`baro::bmp388`): chip id 0x50 or 0x60; the
   datasheet's drone setting (pressure x8, temperature x1, IIR 3, 50 Hz);
   calibration converted with the datasheet's scale factors; compensation
@@ -64,8 +64,44 @@ no allocation, no dependencies:
 - `pm`: the battery report (flags, voltage, charge current, optional
   temperature), the RSSI byte, and the frames the STM32 sends
   (`RADIO_READY`, `PM_BATTERY_AUTOUPDATE`, `PM_SHUTDOWN_ACK`).
+- `link`: the STM32's side of the syslink conversation as a pure state
+  machine, `Session` (`receive(frame, now)`, `poll(now, flow_stop,
+  piece)`): nothing is sent while the flow line says stop; autoupdate at
+  start and every second until the first battery report, `RADIO_READY`
+  once; one `RADIO_RAW` answer per received unicast radio packet (a tunnel
+  piece, else the null packet; at most 4 credits kept); a shutdown request
+  is acknowledged first; the link is alive while radio packets arrive at
+  most 1 s apart; battery reports passed on at most every 100 ms; RSSI
+  kept for 0.5 s.
+- `tunnel`: MAVLink 2 in CRTP (ADR-0024 D4), port 10 channel 0, a plain
+  byte stream in pieces of at most 18 bytes (one BLE write each, as
+  OxiDeck's BLE plan assumes); `TxQueue` takes whole frames or refuses
+  them whole and gives pieces; the receiver concatenates pieces and lets
+  the MAVLink parser resynchronise after a lost one.
 
-Not wired into the firmware yet (ADR-0024, CF4).
+Host tests (`tests_link.rs`): the session's rules, and the tunnel through
+the real MAVLink parser with a lost piece, a receiver that starts in the
+middle of a frame, a frame that does not fit, ring wrap-around.
+
+### The syslink task (firmware)
+
+`crates/firmware/src/syslink.rs` runs on the UART whose function is
+`syslink` (any board, any instance): the line rate is the board file's
+`baud` (else syslink's own 1 Mbaud, `oxi_crtp::syslink::BAUD`), reception
+by DMA, the flow pin an input with the pull-up the board file asks for
+(`flow_pull_up`). Every millisecond it parses what arrived, routes it, and
+writes what `Session::poll` returns:
+
+- tunnel bytes up into a 256-byte pipe for the radio MAVLink link, pieces
+  down from a 512-byte queue (cleared while the link is down);
+- battery reports into `battery::SAMPLE`, the path the ADC battery pin
+  uses, so `Inputs::battery`, the cell count, warnings and `SYS_STATUS`
+  work unchanged (charging and USB flags are not used yet);
+- RSSI for the status text and the virtual sticks' `LinkQuality`.
+
+Commander setpoints (CRTP port 3) are not mapped to RC: the pilot input is
+MAVLink `MANUAL_CONTROL` in the tunnel. A status slot (`syslink usart6 rx
+tx bad flow rssi drop`) is added to the rotation while the port runs.
 
 ## ESC output (DShot)
 
@@ -134,9 +170,11 @@ alone holds it:
   returns the pins to inputs by itself. A platform fault keeps the core
   disarmed, so duty 0.
 - **Not yet:** battery-voltage compensation (duty scaled by a reference
-  voltage over the measured one, ADR-0024 §7): the Crazyflie's voltage
-  arrives over syslink, which has no task yet (roadmap CF4); the core's
-  learned thrust gain absorbs a slow sag meanwhile.
+  voltage over the measured one, ADR-0024 §7). The measured voltage now
+  arrives (over syslink on the Crazyflie), but compensation needs a
+  reference-voltage parameter and a rule for how it combines with the
+  core's learned thrust gain, which already absorbs a slow sag; left for
+  the desk, where the hover current and sag can be measured.
 
 Nothing of this has run on a board (host tests and builds only).
 

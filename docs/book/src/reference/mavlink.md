@@ -39,13 +39,34 @@ a reading; load and the other fields 0.
 | `STATUSTEXT` | - (none sent today) | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned thrust gain `thrust gain 1.123 learned: saving, reboot in 8 s`; battery `battery 4S, 16.42 V` (INFO), `battery low: 13.95 V` (WARNING), `BATTERY CRITICAL: 13.10 V` (CRITICAL); `crates/firmware/src/notices.rs`) and a rotating status (see below) |
 | `COMMAND_LONG` / `COMMAND_ACK` | in / out | in / out |
 | `SET_MODE` | in | - |
-| `MANUAL_CONTROL` | in (joystick to RC) | - |
+| `MANUAL_CONTROL` | in (joystick to RC) | in, on USB or the radio tunnel, only on a board that runs no receiver port: the same AETR mapping (`ManualControl::sticks`) published as the RC input; frames that stop for `RC_TIMEOUT_T` run the RC-loss chain (ADR-0024 D2) |
 | `PARAM_REQUEST_LIST`, `PARAM_REQUEST_READ`, `PARAM_SET` / `PARAM_VALUE` | in / out | in / out |
 | Mission protocol (`MISSION_COUNT`, `..._REQUEST_INT`, `..._ITEM_INT`, `..._ACK`, `..._CLEAR_ALL`, `..._REQUEST_LIST`), `MISSION_CURRENT` | in / out | - |
 | `LOG_REQUEST_LIST` / `LOG_ENTRY` | - | in / out: one entry per flight on the flash, ids `0..num_logs` oldest first, the last one this boot; `time_utc` 0; no logs: one entry with `num_logs` 0 |
 | `LOG_REQUEST_DATA` / `LOG_DATA` | - | in / out: 90-byte pieces from `ofs` up to `ofs + count` (clipped to the size); `count` 0 at or past the end; a new request replaces the one being sent |
 | `LOG_REQUEST_END` | - | in: ends the session, logging resumes |
 | `LOG_ERASE` | - | not supported (skipped by the parser) |
+
+## Radio transport (MAVLink in CRTP)
+
+A board with a `syslink` port (the Crazyflie, ADR-0024 D4) runs the same
+MAVLink handling a second time on its co-processor's radio. The frames
+travel as a plain MAVLink 2 byte stream on CRTP port 10, channel 0, cut
+into pieces of at most 18 bytes, one CRTP packet each (one 20-byte BLE
+write or notification), in order and with no header of their own; the
+receiver concatenates the pieces and parses as from a serial line, so a
+lost piece costs only the frames it touched. Pieces of up to 30 bytes
+are accepted upward. The vehicle answers each received radio packet with
+one piece or the CRTP null packet, so the ground side has to keep sending
+(its heartbeat and sticks, or null packets) for telemetry to come down.
+
+On the radio the vehicle sends `HEARTBEAT` 1 Hz, `ATTITUDE` about 8 Hz,
+`SYS_STATUS` 1 Hz and the STATUSTEXT rotation and notices; no
+`RC_CHANNELS`, `SERVO_OUTPUT_RAW` or `GPS_RAW_INT`, and the log download
+is USB only. A frame the radio queue (512 bytes) has no room for within
+60 ms is dropped whole. Commands, parameters and `MANUAL_CONTROL` work as
+on USB. Built and host-tested only; the rates the radio really carries
+are to be measured on the desk (ADR-0024 CF7).
 
 ## Log download
 
@@ -134,7 +155,11 @@ result are in the flight log (`Event::MagCalProgress`,
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
-20 slots (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
+20 slots (21 while a syslink port runs: slot 20 `syslink usart6 rx R tx T
+bad B flow F rssi -55 drop D/U`, radio packets in and out, syslink
+checksum errors, sends held back by flow control, the radio's RSSI in dBm
+(0: none fresh, BLE reports none), tunnel frames dropped down / pieces
+dropped up) (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
 and reset cause; 1 loop timing (last, max, overruns, IMU errors); 2
 barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without

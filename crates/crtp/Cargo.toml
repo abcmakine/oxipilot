@@ -13,3 +13,7 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+
+[dev-dependencies]
+# Tunnel tests reassemble real MAVLink 2 frames (Apache-2.0 too).
+oxi-mavlink.workspace = true

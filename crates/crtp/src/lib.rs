@@ -12,6 +12,10 @@
 //!   thrust) and the generic "stop" setpoint, decoded into a neutral
 //!   struct; the mapping to RC-style sticks is the platform's.
 //! - [`pm`]: the nRF51's battery and RSSI reports.
+//! - [`link`]: the STM32's side of the syslink conversation (flow
+//!   control, reports, one downlink packet per uplink packet, link alive)
+//!   as a pure state machine.
+//! - [`tunnel`]: MAVLink 2 as a byte stream in 18-byte CRTP pieces.
 //!
 //! Nothing here touches hardware, reads a clock or allocates; every input
 //! is untrusted and no function panics.
@@ -25,11 +29,15 @@
 
 pub mod commander;
 pub mod crtp;
+pub mod link;
 pub mod pm;
 pub mod syslink;
+pub mod tunnel;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_link;
 
 pub use commander::{Message, Setpoint};
 pub use crtp::Packet as CrtpPacket;

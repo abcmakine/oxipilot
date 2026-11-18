@@ -29,10 +29,10 @@ pub mod port {
     pub const PLATFORM: u8 = 13;
     /// Link layer (echo, null packet).
     pub const LINK: u8 = 15;
-    /// MAVLink 2 byte stream tunnelled in CRTP (Oxipilot's proposal in
-    /// ADR-0024, to be agreed with the ground station: Bitcraze does not
-    /// use port 11).
-    pub const MAVLINK: u8 = 11;
+    /// MAVLink 2 byte stream tunnelled in CRTP ([`crate::tunnel`]): port 10,
+    /// as OxiDeck's BLE plan assumes (its A1). ADR-0024 first proposed 11;
+    /// Bitcraze uses neither, and the nRF51 forwards both untouched.
+    pub const MAVLINK: u8 = 10;
 }
 
 /// One CRTP packet (fixed capacity, `Copy`).
