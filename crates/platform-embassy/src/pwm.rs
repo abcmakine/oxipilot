@@ -259,11 +259,21 @@ impl TimerPwm {
 
     /// Writes one compare value per output (missing ones: 0). Takes
     /// effect at the next period (preload).
+    ///
+    /// Runs in every control step (ADR-0026): out of line and a plain
+    /// index loop, so its code does not depend on `new`'s use of the same
+    /// iterator adapters (at `opt-level = "z"` it called `Enumerate::next`
+    /// once per output).
+    #[inline(never)]
     pub fn set(&mut self, compare: &[u32]) {
-        for (k, &(ccr, period)) in self.out.iter().enumerate().take(self.n) {
-            let c = compare.get(k).copied().unwrap_or(0).min(period);
-            // SAFETY: `ccr` is a compare register set up in `new`.
-            unsafe { write(ccr, c) };
+        let mut k = 0;
+        while k < self.n {
+            if let Some(&(ccr, period)) = self.out.get(k) {
+                let c = compare.get(k).copied().unwrap_or(0).min(period);
+                // SAFETY: `ccr` is a compare register set up in `new`.
+                unsafe { write(ccr, c) };
+            }
+            k += 1;
         }
     }
 }

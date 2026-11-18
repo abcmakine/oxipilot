@@ -90,7 +90,7 @@ type Edge = [u32; 1 + MAX_PORTS];
 
 /// Three edges that change no pin, for the warm-up pass.
 static WARM: [Edge; 3] = [[0; 1 + MAX_PORTS]; 3];
-/// [`WARM`] for the bidirectional path's volatile read.
+/// [`WARM`] for the warm-up's volatile read ([`warm_table`]).
 static WARM_REF: &[Edge] = &WARM;
 
 /// Motor outputs ready to send frames.
@@ -230,6 +230,14 @@ impl Dshot {
     /// missing frames are sent as 0 bits (no valid frame). Returns the
     /// spread of edge lateness in the frame (latest minus earliest, in CPU
     /// cycles): a few cycles when the waveform is nominal.
+    ///
+    /// Runs in every control step (ADR-0026): out of line, so the control
+    /// interrupt's code does not change with this driver, and written with
+    /// plain index loops and no `black_box`, so its own code does not
+    /// depend on what else in the binary uses the same iterator adapters
+    /// (at `opt-level = "z"` a second user made LLVM call
+    /// `Enumerate::next` once per bit and motor: +25 us a step).
+    #[inline(never)]
     pub fn send(&mut self, frames: &[u16]) -> u32 {
         if self.n == 0 {
             return 0;
@@ -237,24 +245,34 @@ impl Dshot {
         if self.capture.is_some() {
             return self.send_bidirectional(frames);
         }
-        for e in self.edge.chunks_exact_mut(3) {
-            e[1][1..].fill(0);
+        let mut b = 0;
+        while b < 16 {
+            if let Some(e) = self.edge.get_mut(3 * b + 1) {
+                *e = [e[0], 0, 0, 0, 0];
+            }
+            b += 1;
         }
-        for (m, &(port, pin)) in self.motor[..self.n].iter().enumerate() {
+        let mut m = 0;
+        while m < self.n {
+            let (port, pin) = self.motor[m];
             let f = frames.get(m).copied().unwrap_or(0);
-            for (b, e) in self.edge.chunks_exact_mut(3).enumerate() {
+            let mut b = 0;
+            while b < 16 {
                 if f & (0x8000 >> b) == 0
-                    && let Some(w) = e[1].get_mut(1 + port)
+                    && let Some(w) = self
+                        .edge
+                        .get_mut(3 * b + 1)
+                        .and_then(|e| e.get_mut(1 + port))
                 {
                     *w |= pin << 16;
                 }
+                b += 1;
             }
+            m += 1;
         }
         let (addr, edge) = (&self.addr, &self.edge);
         cortex_m::interrupt::free(|_| {
-            // `black_box`: the warm-up must run the very code the frame
-            // runs, not a copy specialised for the constant table.
-            let warm = core::hint::black_box(&WARM[..]);
+            let warm = warm_table();
             // SAFETY: `addr` holds BSRR addresses of motor ports; zero
             // words change no pins.
             let _ = unsafe { frame(addr, warm) };
@@ -266,13 +284,12 @@ impl Dshot {
     /// [`Self::send`] with the inverted table: a zero bit's pins go back
     /// high (set) at 7/20; the capture brackets the frame.
     ///
-    /// Written with plain index loops and no `black_box`, on purpose: at
-    /// `opt-level = "z"` a second user of `send`'s iterator adapters made
-    /// LLVM outline them (`Enumerate::next` called once per bit and motor)
-    /// and `black_box` became a call, which made the plain path's step
-    /// about 25 us slower on the board with `MOT_BIDIR` 0. Kept apart, the
-    /// plain path compiles as before. Out of line, so it never grows the
-    /// control interrupt's own code either.
+    /// Written with plain index loops and no `black_box`, like `send`
+    /// (ADR-0026): at `opt-level = "z"` a second user of shared iterator
+    /// adapters made LLVM outline them (`Enumerate::next` called once per
+    /// bit and motor) and `black_box` became a call, which made the plain
+    /// path's step about 25 us slower on the board with `MOT_BIDIR` 0. Out
+    /// of line, so it never grows `send` or the control interrupt either.
     #[inline(never)]
     fn send_bidirectional(&mut self, frames: &[u16]) -> u32 {
         let mut b = 0;
@@ -306,10 +323,7 @@ impl Dshot {
         };
         c.before_frame();
         cortex_m::interrupt::free(|_| {
-            // A volatile read of the table's address, so the warm-up runs
-            // the very code the frame runs (as `black_box` does in `send`).
-            // SAFETY: a read of a static reference.
-            let warm: &[Edge] = unsafe { core::ptr::read_volatile(&raw const WARM_REF) };
+            let warm = warm_table();
             // SAFETY: `addr` holds BSRR addresses of motor ports; zero
             // words change no pins.
             let _ = unsafe { frame(addr, warm) };
@@ -321,6 +335,16 @@ impl Dshot {
             spread
         })
     }
+}
+
+/// The warm-up table, read through a volatile load of its address, so the
+/// warm-up runs the very code the frame runs, not a copy specialised for
+/// the constant table (what `black_box` did, without its call at
+/// `opt-level = "z"`).
+#[inline(always)]
+fn warm_table() -> &'static [Edge] {
+    // SAFETY: a read of a static reference.
+    unsafe { core::ptr::read_volatile(&raw const WARM_REF) }
 }
 
 /// Puts `edge` on the wire: waits for each edge's time, then writes all

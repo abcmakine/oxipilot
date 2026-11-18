@@ -3,4 +3,8 @@
 target = "thumbv7em-none-eabihf"
 
 [target.thumbv7em-none-eabihf]
-rustflags = ["-C", "link-arg=-Tlink.x"]
+# No machine outliner (ADR-0026): at opt-level "z" it moves instruction
+# sequences that repeat anywhere in the binary into shared fragments, so
+# the control step's code changed with unrelated code. Measured: +3.0 KB
+# flash, and no fragment calls left in the step (210 call sites before).
+rustflags = ["-C", "link-arg=-Tlink.x", "-C", "llvm-args=-enable-machine-outliner=never"]

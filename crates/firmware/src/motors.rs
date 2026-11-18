@@ -297,6 +297,11 @@ impl Motors {
     /// `battery` is the core's battery monitor: brushed outputs scale their
     /// duty by its filtered voltage while armed
     /// (`oxi_drivers::esc::brushed::battery_factor`); DShot ignores it.
+    ///
+    /// Out of line (ADR-0026): the motor segment of the step is one
+    /// function the `hotpath` gate can name, and the control interrupt's
+    /// code does not change with the output drivers.
+    #[inline(never)]
     pub fn update(
         &mut self,
         o: &Outputs,
@@ -319,11 +324,17 @@ impl Motors {
             self.disarmed_action(now_ms, throttle_up)
         };
         let mut motors = [None; MAX_MOTORS];
-        let n = self.len();
-        for (k, m) in motors.iter_mut().enumerate().take(n) {
-            *m = self.map[k].map(|i| o.actuators.motors.get(i).copied().unwrap_or(0.0));
+        let n = self.len().min(MAX_MOTORS);
+        // Plain index loops in this per-step path (ADR-0026): their code
+        // does not depend on other users of the iterator adapters.
+        let mut k = 0;
+        while k < n {
+            motors[k] = self.map[k].map(|i| o.actuators.motors.get(i).copied().unwrap_or(0.0));
+            k += 1;
         }
-        for (k, slot) in OUT_PERMILLE.iter().enumerate() {
+        let mut k = 0;
+        while k < OUT_PERMILLE.len() {
+            let slot = &OUT_PERMILLE[k];
             let v = match (armed, disarmed) {
                 (true, _) => motors.get(k).copied().flatten().unwrap_or(0.0),
                 (false, Disarmed::Test { output, throttle }) if output == k => throttle,
@@ -342,6 +353,7 @@ impl Motors {
                 } * 1000.0) as u16,
                 Ordering::Relaxed,
             );
+            k += 1;
         }
         match &mut self.out {
             Out::Dshot(d) => {
@@ -363,8 +375,10 @@ impl Motors {
                     brushed::compensate(&mut duty[..n], f);
                 }
                 let mut compare = [0u32; MAX_MOTORS];
-                for (k, c) in compare.iter_mut().enumerate().take(n) {
-                    *c = brushed::compare(duty[k], p.period(k));
+                let mut k = 0;
+                while k < n {
+                    compare[k] = brushed::compare(duty[k], p.period(k));
+                    k += 1;
                 }
                 p.set(&compare[..n]);
             }

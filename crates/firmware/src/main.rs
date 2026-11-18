@@ -844,8 +844,12 @@ fn TIM6_DAC() {
             at[3] / 168,
             flags,
         ];
-        for (slot, v) in WORST.iter().zip(parts) {
-            slot.store(v, Ordering::Relaxed);
+        // An index loop (ADR-0026): measured, a `zip` here became a
+        // `Zip::next` call once telemetry code used the same adapters.
+        let mut k = 0;
+        while k < WORST.len() && k < parts.len() {
+            WORST[k].store(parts[k], Ordering::Relaxed);
+            k += 1;
         }
     }
     if had_baro {

@@ -37,6 +37,7 @@ members = [
     "tools/boardlint",
     "tools/msp-bench",
     "tools/fwstamp",
+    "tools/hotpath",
 ]
 # firmware and platform-embassy build for a separate target (thumbv7em); they
 # are kept outside so they do not break the host tests, and set up their own workspaces.
