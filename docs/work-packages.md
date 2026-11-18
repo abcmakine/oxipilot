@@ -106,6 +106,7 @@ owner's bench; what can be done in SITL comes first.
 | CF2, CF3, CF5 (ADR-0024) | Crazyflie as data: board schema additions, `boards/crazyflie-2-1.toml`, firmware build at the board's `app_offset` (0x08004000), brushed PWM motor output | **Open: host side done and tested, firmware builds for both boards; nothing flashed, nothing on a vehicle** (2026-11-18; see CF2/CF3/CF5 notes) | schema: `brushed` + `pwm_hz`, UART `syslink` + `flow`/`flow_pull_up`/`baud`, `[board] app_offset`/`loop_hz`, `[led.*]`; image records (version 4, GEPRC image byte-identical); `UartFunction::Syslink` (7), `Role::Syslink` (5); MCU table: TIM2/TIM4/I2C3/I2C1 functions on the Crazyflie pins; firmware `build.rs` with `OXI_BOARD`, `link/memory.x`, VTOR, image fit check; `oxi_drivers::esc::brushed`, `platform_embassy::pwm`, `motors.rs` driver by protocol, panic stops PWM; 22 new tests |
 | CF4 (ADR-0024) | Syslink task, MAVLink over CRTP (D4), virtual sticks (D2), I2C IMU and barometer | **Open: host side done and tested, firmware builds for both boards; nothing flashed, nothing on a vehicle** (2026-11-18; see CF4 notes) | `oxi_crtp::link::Session` (flow control, autoupdate, `RADIO_READY`, one downlink per uplink, shutdown ack, link alive, battery rate, RSSI), `oxi_crtp::tunnel` (port 10 ch 0, 18-byte pieces, `TxQueue`), `oxi_mavlink::ManualControl::sticks`; firmware `syslink.rs`, `Transport` (USB / radio) in `main.rs`, `rc::virtual_sticks`, I2C arm in `setup_imu`, `platform_embassy::i2c::share_with_interrupt`, `gpio::Pin::input`/`is_high`; 18 new tests |
 | CF4 loop rate, CF6 (ADR-0024) | The loop at the board file's `loop_hz` (500 or 1000 Hz), the nano vehicle class (D3), the nano SITL plant and its take-off, hover, landing and link-loss tests at 500 Hz; charging/USB power refuses arming | **Open: host and simulation only; firmware builds for both boards; nothing flashed, nothing on a vehicle** (2026-11-18; see CF6 notes) | `oxi_board::load::{loop_rate, SUPPORTED_LOOP_HZ, steps_in_ms, LoadWindow::for_rate}`, boardlint warning for an unsupported rate; firmware TIM6 reload, `Config::loop_rate_hz`, log header, load window, yaw-oscillation second, table publication, log divisors (`Every`), DShot beep and direction period from the rate; `MultirotorParams::quad_x_nano` and the nano branch of `for_prop` / `rotor_momentum_nms`, `VEH_PROP_IN` down to 1; `sim_vehicles::QuadParams::quad_nano`; `sim/runner/src/tests_nano.rs`; `syslink::power_hold` into `motor_outputs_held`; 13 new tests; GEPRC, Crazyflie and example board images byte-identical, SITL log and scenarios identical to 03f15b3 |
+| CF fixes (ADR-0024, B7a) | Seven open issues from B7a, CF4, CF6 and the log additions: `SYS_STATUS` no longer replaces a `GPS_RAW_INT`; the height on USB and the radio; `SET_MODE` on the board; brushed battery compensation; one RC logging rule; SITL pre-arm report; stale battery/drivers pages | **Open: host side done and tested, firmware builds for both boards; nothing on a board** (2026-11-18; see CF fixes notes) | `oxi_report` (new GPL crate: `sys_status`, `reason_text`, `prearm_text`, `boot_text`, `local_position`), `oxi_mavlink::LocalPositionNed`, `CommandLong::from_set_mode`, `oxi_drivers::esc::brushed::{battery_factor, compensate}`, `oxi_log::pace::{log_rc, RcChange}`; firmware frame slots 6 and 7, `height_message`; `sim-runner` report, `LOCAL_POSITION_NED`, SET_MODE through `DO_SET_MODE`; 23 new tests |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -175,6 +176,7 @@ owner's bench; what can be done in SITL comes first.
 | CF4 loop rate + CF6 nano class (2026-11-18) | flash total 263848 B (GEPRC, default build) / 263888 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72460 B (both) | against 03f15b3 rebuilt now (GEPRC 262056 B / 72412 B): +1792 B flash, +48 B RAM (rate-aware divisors held as fields, the nano branch of the vehicle model, the power hold); llvm-size: .text 215976 / 216016, .rodata 23984, .data 23496, .bss 46904, .uninit 2060, .vector_table 392; the Crazyflie build's 752 KB region has 506160 B left; not flashed |
 | B7a pre-arm report (2026-11-18) | flash total 264856 B (GEPRC, default build) / 264896 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72468 B (both) | against 07e2bf8 (263848 B / 263888 B, 72460 B): +1008 B flash, +8 B RAM (`sys_status`, the per-task health answers, the pre-arm atomics and line); llvm-size: .text 217000 / 217040, .rodata 23968, .data 23496, .bss 46912, .uninit 2060, .vector_table 392; not flashed |
 | Log RC on a change + rate setpoint (2026-11-18) | flash total 265208 B (GEPRC, default build) / 265256 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72564 B (both) | against the B7a row: +352 B / +360 B flash, +96 B RAM (.data; the log feed's last logged RC frame, the 512 B outputs buffer is on the stack); llvm-size: .text 217256 / 217304, .rodata 23968, .data 23592, .bss 46912, .uninit 2060, .vector_table 392; not flashed |
+| CF fixes (2026-11-18) | flash total 266428 B (GEPRC, default build) / 266468 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 73668 B (both) | against the "Log RC on a change" row (265208 B / 265256 B, 72564 B): +1220 B / +1212 B flash, +1104 B RAM (two more 280-byte frame slots in each of the two MAVLink tasks' futures, USB and radio); llvm-size: .text 218408 / 218448, .rodata 24036, .data 23592, .bss 48016, .uninit 2060, .vector_table 392; not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -2232,6 +2234,83 @@ Configuration"); the code was not read.
 - **Not verified:** nothing on a board; the firmware's `step_normal`
   rule is build-checked only (the mirror is what the tests run). Board
   images byte-identical to 07e2bf8.
+
+## CF fixes notes (2026-11-18): seven open issues of B7a, CF4, CF6
+
+- **Plan check:** ADR-0024 §4 (radio budget), §7 (brushed compensation),
+  D4 (MAVLink over CRTP), ADR-0003/0004 (the shared code is GPL, so no
+  Apache crate sees it) and the B7a contract with OxiDeck
+  (`feat/preflight-and-logs`, read only). One decision changed, see the
+  height message.
+- **1. `SYS_STATUS` and `GPS_RAW_INT`:** each stream has its own frame
+  slot now (8 slots: SYS_STATUS 6, height 7), so tick 12 sends both and
+  `GPS_RAW_INT` goes out five times a second. The schedule is inline in
+  the firmware's telemetry task (not host-testable); with one slot per
+  stream there is nothing left that two streams share, except the text
+  slot, which is a single if/else chain by design. RAM +1104 B (the two
+  MAVLink tasks hold their frames across the writes).
+- **2. Height:** `LOCAL_POSITION_NED` (#32), not `GLOBAL_POSITION_INT`
+  as sim-runner sends: OxiDeck reads both, but takes `GLOBAL_POSITION_INT`
+  only with a fix (`fix_deg` refuses 0/0), which a board without GNSS
+  never has; `LOCAL_POSITION_NED` it takes as it is, and it wins over
+  the global one for 1 s. `oxi_report::local_position`: sent only while
+  the estimate is `initialized` and `vertical_valid` (nothing otherwise);
+  `z` height (down, from the NED origin), `vz`; `x`/`y` and `vx`/`vy`
+  only when their flags say so, NaN otherwise. 5 Hz on USB and the radio
+  (tick % 5 == 4), 40 B a frame: the radio telemetry goes from about
+  455 to about 655 B/s (about 37 of the 52 pieces a second that the
+  ground side's 25 Hz sticks open; about 280 B/s left for parameters and
+  replies). The SITL sends it too (5 Hz); the nano hop checks that it
+  reads the hover height and carries no north/east without GNSS.
+- **3. `SET_MODE`:** `CommandLong::from_set_mode` (param1 `base_mode`,
+  param2 `custom_mode`, `DO_SET_MODE`); the board passes the result to
+  `handle_command`, so the rules (an exact 1..7) and the verdict are the
+  `DO_SET_MODE` ones and the reply is a `COMMAND_ACK` for 176 (as PX4).
+  sim-runner already took `SET_MODE` (without an ACK); it now converts
+  the same way and goes through its `DO_SET_MODE` branch, with the ACK.
+- **4. Brushed compensation:** `brushed::battery_factor(cells, filtered
+  V)` = cells x 4.2 / V clamped to 1..1.3; 1 without a voltage (the core
+  monitor drops one that stopped for 1 s), without a cell count, or
+  outside 2.5..4.5 V a cell. `compensate` scales and clamps to 100 %.
+  Firmware: brushed outputs only, armed only (not the motor test), from
+  `Autopilot::battery()` in the control interrupt: a multiply and a
+  divide per step, no new parameter. `THR_GAIN`: the learner compares the
+  accelerometer with the command-based model; compensated, the command
+  gives full-pack thrust at any charge, so the learner sees one relation
+  and holds the full-pack gain; below 1/1.3 of full or at a saturated
+  duty the shortfall shows in the gain as before. Written in
+  `subsystems/drivers.md`.
+- **5. RC rule:** `oxi_log::pace::log_rc` (the paced frame or a moved
+  one, with `RcChange`) is the whole decision; the firmware's
+  `step_normal` and `logdec::thin` call it (the logdec copy is gone). The
+  firmware passes its wrapping step count, logdec `None` before the first
+  frame; both as before.
+- **6. SITL parity:** `oxi_report` (new crate, GPL, no_std: core-types and
+  oxi-mavlink) holds the `SYS_STATUS` bit building, the refusal word
+  table (moved out of `notices.rs`; the board passes its platform-fault
+  text and power hold as `PlatformContext`), the `prearm:` and boot lines
+  and the reset names; the firmware and sim-runner both use it, so no
+  table exists twice. sim-runner: present once a sensor sampled, healthy
+  while it samples; RC once sticks came; logging with a log file;
+  `AHRS`, `PREARM_CHECK` from the core as on the board; boot line at the
+  first heartbeat and every 20 s, `prearm:` on odd seconds while refused.
+- **7. Docs:** `drivers.md` and `battery.md` said the charging/USB flags
+  were unused; they hold the outputs and refuse arming since CF6. Fixed.
+- **Not changed:** no log or parameter format (no schema bump, paramgen
+  unchanged); board files untouched, board images byte-identical to
+  ad64708 (`cmp`, all three).
+- **For OxiDeck (not changed, read only):** read `LOCAL_POSITION_NED`
+  `z` as the height and treat NaN `x`/`y` as "no horizontal position"
+  (today it copies them into the position as they are); it can close the
+  take-off climb on `-z` on the radio; a `SET_MODE` gets a `COMMAND_ACK`
+  for 176; the SITL's `prearm:` and boot lines are the board's.
+- **Before trusting it (a board or a vehicle only):** that the radio
+  carries the about 655 B/s (CF7) and the 5 Hz height arrives over BLE;
+  the barometer height near the floor (CF9) that the height message
+  shows; the compensation against a real 1S pack: hover duty over a
+  discharge, and `THR_GAIN` steady across it; that `SET_MODE` from a real
+  ground station is answered.
+- **Gates:** all 12 pass (`kapilar.sh`, JSBSim included); firmware builds for both boards (sizes in the size history). Nothing ran on a board.
 
 
 ## Road to first flight (agreed 2026-11-12)
