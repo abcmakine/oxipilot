@@ -177,8 +177,9 @@ pub fn fits() -> bool {
         .is_some_and(|p| p.encoded_len() <= param_flash::MAX_LEN)
 }
 
-/// Encodes the table in effect and saves it across a reset; returns only
-/// when there is no table yet or it does not fit.
+/// Encodes the table in effect, with the OSD settings (ADR-0027), and
+/// saves both across a reset; returns only when there is no table yet or
+/// it does not fit.
 pub fn save() {
     let Some(p) = TABLE.latest() else { return };
     let mut b = [0u8; param_flash::MAX_LEN];
@@ -186,7 +187,10 @@ pub fn save() {
         return;
     }
     let n = p.encode(&mut b);
-    let _ = param_flash::request_save(&b[..n]);
+    // The OSD settings share the sector: every save writes both records.
+    let mut o = [0u8; param_flash::OSD_MAX_LEN];
+    let m = crate::osd::encode(&mut o);
+    let _ = param_flash::request_save(&b[..n], &o[..m]);
 }
 
 /// Read-only platform parameters after the core's: `SERn_ALLOW`, the

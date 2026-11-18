@@ -184,6 +184,18 @@ pub fn device_text(t: &mut impl core::fmt::Write) {
     }
 }
 
+/// The last link quality a receiver reported, percent (`None`: never).
+pub fn link_quality() -> Option<u8> {
+    Some(LQ.load(Ordering::Relaxed)).filter(|&lq| lq <= 100)
+}
+
+/// The last value of channel `ch` (0-based), us (`None`: no frame yet).
+pub fn channel_us(ch: usize) -> Option<u16> {
+    CH.get(ch)
+        .map(|c| c.load(Ordering::Relaxed))
+        .filter(|&v| v > 0)
+}
+
 /// `RC_CHANNELS` for the ground station: the 16 CRSF channels while frames
 /// arrive (within 500 ms), `chancount = 0` otherwise; link quality as
 /// `rssi` scaled to 0..=254.

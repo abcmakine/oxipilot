@@ -28,6 +28,7 @@ mod log;
 mod mag;
 mod motors;
 mod notices;
+mod osd;
 mod params;
 mod ports;
 mod rc;
@@ -892,6 +893,7 @@ async fn main(_thread: Spawner) {
     let reset = core_reset(platform_embassy::watchdog::take_reset_cause());
     // Before the watchdog: a pending save erases flash (the CPU stalls).
     let table = params::boot();
+    osd::boot();
     let bench = matches!(
         table.get(core_autopilot::params::BENCH_PROFILE),
         Some(core_types::ParamValue::Bool(true))
@@ -1035,6 +1037,7 @@ async fn main(_thread: Spawner) {
     let io = IO_EXECUTOR.start(pac::Interrupt::UART4);
     let led = image.as_ref().ok().and_then(led::Led::from_image);
     let bat = image.as_ref().ok().and_then(battery::setup);
+    let osd_chip = image.as_ref().ok().and_then(osd::setup);
     io.spawn(
         io_main(
             p.USB_OTG_FS,
@@ -1044,7 +1047,7 @@ async fn main(_thread: Spawner) {
             baro,
             compass,
             t0_us,
-            (led, bat),
+            (led, bat, osd_chip),
         )
         .unwrap(),
     );
@@ -1063,9 +1066,13 @@ async fn io_main(
     baro: Result<BaroDev, u8>,
     compass: Option<mag::MagSetup>,
     t0_us: u64,
-    extras: (Option<led::Led>, Option<battery::Monitor>),
+    extras: (
+        Option<led::Led>,
+        Option<battery::Monitor>,
+        Option<osd::Setup>,
+    ),
 ) -> ! {
-    let (led, bat) = extras;
+    let (led, bat, osd_chip) = extras;
     // SAFETY: awaited in an Embassy task on the I/O executor (the case the
     // API exists for); the spawner stays on that executor.
     let spawner = unsafe { Spawner::for_current_executor() }.await;
@@ -1107,6 +1114,9 @@ async fn io_main(
     }
     if let Some(b) = bat {
         spawner.spawn(battery::task(b).unwrap());
+    }
+    if let Some(o) = osd_chip {
+        spawner.spawn(osd::task(o).unwrap());
     }
     if let Some((u, rx)) = ports.rc.as_ref().and_then(rc::setup) {
         spawner.spawn(rc::task(u, rx).unwrap());
@@ -1272,22 +1282,16 @@ async fn mavlink_link(mut class: Transport) -> ! {
                 let second = tick / 25;
                 let bench = BENCH.load(Ordering::Relaxed);
                 let bench_warning = bench && second % 2 == 1;
-                // One more slot while a syslink port runs, and one while
-                // bidirectional DShot is asked for (`MOT_BIDIR` 1).
+                // One more slot while a syslink port runs, one while
+                // bidirectional DShot is asked for (`MOT_BIDIR` 1) and one
+                // on a board with an OSD chip, in that order after slot 19.
                 let sys = syslink::running();
-                let slots = 20 + u32::from(sys) + u32::from(bdshot::requested());
+                let bd = bdshot::requested();
+                let osd_on = osd::present();
+                let slots = 20 + u32::from(sys) + u32::from(bd) + u32::from(osd_on);
                 let slot = (if bench { second / 2 } else { second }) % slots;
                 let st = match slot {
-                    20 if !sys => bdshot_text(),
-                    21 => bdshot_text(),
-                    20 => {
-                        let mut t = TextBuf { b: [0; 50], n: 0 };
-                        syslink::text(&mut t);
-                        StatusText {
-                            severity: severity::INFO,
-                            text: Text50(t.b),
-                        }
-                    }
+                    s if s >= 20 => extra_text(s - 20, sys, bd),
                     19 => {
                         let mut t = TextBuf { b: [0; 50], n: 0 };
                         mag::text(&mut t);
@@ -1597,34 +1601,61 @@ async fn send_log_replies(class: &mut Transport, seq: &mut u8) -> Result<(), End
     Ok(())
 }
 
-/// PARAM_REQUEST_LIST / PARAM_REQUEST_READ / PARAM_SET.
+/// The OSD settings' MAVLink identity (ADR-0027): same system, component
+/// 157. It sends only `PARAM_VALUE` (no heartbeat).
+const OSD_ENDPOINT: Endpoint = Endpoint {
+    sysid: VEHICLE.sysid,
+    compid: osd::COMPONENT,
+};
+
+/// PARAM_REQUEST_LIST / PARAM_REQUEST_READ / PARAM_SET, to the autopilot
+/// or, addressed exactly to component 157, to the OSD settings (a
+/// broadcast is answered by the autopilot alone, ADR-0027).
 async fn handle_params(f: &Frame, class: &mut Transport, seq: &mut u8) {
-    let reply = if f.parse::<ParamRequestList>().is_some() {
-        for i in 0..params::count() {
-            send_param(params::value(i), class, seq).await;
+    let (osd, reply) = if let Some(m) = f.parse::<ParamRequestList>() {
+        let osd = m.target_component == osd::COMPONENT;
+        let n = if osd { osd::count() } else { params::count() };
+        for i in 0..n {
+            send_param(osd, i, class, seq).await;
         }
-        None
+        (osd, None)
     } else if let Some(r) = f.parse::<ParamRequestRead>() {
-        usize::try_from(r.param_index)
-            .ok()
-            .or_else(|| params::index_of(r.param_id))
+        let osd = r.target_component == osd::COMPONENT;
+        let by_name = if osd {
+            osd::index_of(r.param_id)
+        } else {
+            params::index_of(r.param_id)
+        };
+        (osd, usize::try_from(r.param_index).ok().or(by_name))
     } else if let Some(s) = f.parse::<ParamSet>() {
-        let i = params::request_set(s.param_id, s.param_value);
-        // The answer carries the value in effect: let the loop apply it.
-        embassy_time::Timer::after_millis(5).await;
-        i
+        if s.target_component == osd::COMPONENT {
+            // Applied at once (the OSD task reads the table each frame).
+            (true, osd::request_set(s.param_id, s.param_value))
+        } else {
+            let i = params::request_set(s.param_id, s.param_value);
+            // The answer carries the value in effect: let the loop apply it.
+            embassy_time::Timer::after_millis(5).await;
+            (false, i)
+        }
     } else {
-        None
+        return;
     };
     if let Some(i) = reply {
-        send_param(params::value(i), class, seq).await;
+        send_param(osd, i, class, seq).await;
     }
 }
 
-async fn send_param(m: Option<oxi_mavlink::ParamValue>, class: &mut Transport, seq: &mut u8) {
+/// `PARAM_VALUE` of index `i`: the autopilot's, or the OSD settings' sent
+/// as component 157.
+async fn send_param(osd: bool, i: usize, class: &mut Transport, seq: &mut u8) {
+    let (m, from) = if osd {
+        (osd::value(i), OSD_ENDPOINT)
+    } else {
+        (params::value(i), VEHICLE)
+    };
     let Some(m) = m else { return };
     let mut b = [0u8; MAX_FRAME_LEN];
-    let n = encode(&m, *seq, VEHICLE, &mut b);
+    let n = encode(&m, *seq, from, &mut b);
     *seq = seq.wrapping_add(1);
     let _ = write(class, &b[..n]).await;
 }
@@ -2266,6 +2297,36 @@ impl core::fmt::Write for TextBuf {
 
 /// The bidirectional DShot line (`bdshot::text`), a warning while the
 /// replies are missing.
+/// Rotation slot `20 + k`: the `k`-th of the lines that are on (syslink,
+/// bidirectional DShot, OSD).
+fn extra_text(k: u32, sys: bool, bd: bool) -> StatusText {
+    let mut k = k;
+    if sys {
+        if k == 0 {
+            let mut t = TextBuf { b: [0; 50], n: 0 };
+            syslink::text(&mut t);
+            return StatusText {
+                severity: severity::INFO,
+                text: Text50(t.b),
+            };
+        }
+        k -= 1;
+    }
+    if bd {
+        if k == 0 {
+            return bdshot_text();
+        }
+        k -= 1;
+    }
+    let _ = k;
+    let mut t = TextBuf { b: [0; 50], n: 0 };
+    osd::text(&mut t);
+    StatusText {
+        severity: severity::INFO,
+        text: Text50(t.b),
+    }
+}
+
 fn bdshot_text() -> StatusText {
     let mut t = TextBuf { b: [0; 50], n: 0 };
     let warn = bdshot::text(&mut t);

@@ -272,7 +272,7 @@ pub fn prearm_text(code: u32) -> StatusText {
     oxi_report::prearm_text(reason(code))
 }
 
-fn reason(code: u32) -> &'static str {
+pub(crate) fn reason(code: u32) -> &'static str {
     // The table is shared with the SITL (`oxi_report`); the two causes
     // only the board knows come from its state.
     oxi_report::reason_text(

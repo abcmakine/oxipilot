@@ -27,6 +27,10 @@
 //! whose ESC-reply capture boardlint can place gets it, so its image grew
 //! by the record (8 + 6 per motor port bytes) and a firmware from before
 //! it rejects that image; firmware and image are flashed together.
+//!
+//! [`TAG_OSD`] (ADR-0027) likewise: only a board with an `[osd]` section
+//! carries it (5 bytes of data), so a board without the chip keeps its
+//! image byte for byte.
 
 /// Magic bytes.
 pub const MAGIC: [u8; 4] = *b"OXB1";
@@ -50,6 +54,12 @@ pub const TAG_UART_EXTRA: u8 = 4;
 /// update, `1..=4` compare channel), DMA controller, stream, channel. Only
 /// for a DShot board whose capture boardlint could place.
 pub const TAG_BDSHOT_CAPTURE: u8 = 5;
+/// Record: analog OSD chip (ADR-0027): bus index in image order (`u8`),
+/// chip-select pin (`u8`), chip (`u8`, [`OSD_MAX7456`]), highest SPI clock
+/// (`u16`, kHz).
+pub const TAG_OSD: u8 = 6;
+/// [`TAG_OSD`] chip code of the MAX7456 (and AT7456E).
+pub const OSD_MAX7456: u8 = 0;
 /// Most GPIO ports a bidirectional DShot capture covers.
 pub const MAX_CAPTURE_PORTS: usize = 4;
 /// Capacity limits (Tier 0).
@@ -134,6 +144,19 @@ pub struct Capture {
     pub request: u8,
     /// The DMA slot of that request.
     pub dma: Dma,
+}
+
+/// The analog OSD chip ([`TAG_OSD`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Osd {
+    /// Index into [`BoardImage::buses`].
+    pub bus: u8,
+    /// Chip-select pin code.
+    pub cs: u8,
+    /// Chip ([`OSD_MAX7456`]).
+    pub chip: u8,
+    /// Highest SPI clock the chip takes, kHz.
+    pub spi_khz: u16,
 }
 
 /// Bus kind.
@@ -268,6 +291,8 @@ pub struct BoardImage {
     /// Bidirectional DShot capture per GPIO port of the motor pins (none:
     /// the board cannot read ESC replies).
     pub capture: [Option<Capture>; MAX_CAPTURE_PORTS],
+    /// The analog OSD chip (none: the board has none).
+    pub osd: Option<Osd>,
 }
 
 /// An analog input: pin and ADC channel (`NONE` both: not on the board).
@@ -589,6 +614,7 @@ impl BoardImage {
             app_offset: 0,
             loop_hz: 0,
             capture: [None; MAX_CAPTURE_PORTS],
+            osd: None,
         };
         for slot in out.buses.iter_mut().take(r.count(MAX_BUSES)?) {
             let kind = match r.u8()? {
@@ -681,6 +707,23 @@ impl BoardImage {
                     });
                 }
             }
+            TAG_OSD if len == 5 => {
+                let osd = Osd {
+                    bus: r.u8()?,
+                    cs: r.u8()?,
+                    chip: r.u8()?,
+                    spi_khz: r.u16()?,
+                };
+                let spi = self
+                    .buses
+                    .get(usize::from(osd.bus))
+                    .and_then(Option::as_ref)
+                    .is_some_and(|b| b.kind == BusKind::Spi);
+                if !spi || osd.cs == NONE {
+                    return Err(ImageError::BadData);
+                }
+                self.osd = Some(osd);
+            }
             TAG_UART_EXTRA if len == 7 => {
                 let i = usize::from(r.u8()?);
                 let (flow, flags, baud) = (r.u8()?, r.u8()?, r.u32()?);
@@ -712,6 +755,13 @@ impl BoardImage {
     pub fn bus_of(&self, s: &Sensor) -> Option<&Bus> {
         self.buses.get(usize::from(s.bus))?.as_ref()
     }
+
+    /// The OSD chip and its bus, when the board has one.
+    #[must_use]
+    pub fn osd(&self) -> Option<(&Osd, &Bus)> {
+        let o = self.osd.as_ref()?;
+        Some((o, self.buses.get(usize::from(o.bus))?.as_ref()?))
+    }
 }
 
 #[cfg(feature = "std")]
@@ -724,8 +774,8 @@ mod build {
     use std::vec::Vec;
 
     use super::{
-        MAGIC, NONE, TAG_APP_OFFSET, TAG_BDSHOT_CAPTURE, TAG_LOOP_HZ, TAG_OUTPUT_HZ,
-        TAG_UART_EXTRA, VERSION, crc32, pin_code, protocol_code, rotation_code,
+        MAGIC, NONE, OSD_MAX7456, TAG_APP_OFFSET, TAG_BDSHOT_CAPTURE, TAG_LOOP_HZ, TAG_OSD,
+        TAG_OUTPUT_HZ, TAG_UART_EXTRA, VERSION, crc32, pin_code, protocol_code, rotation_code,
     };
     use crate::Pin;
     use crate::board::BoardDef;
@@ -962,6 +1012,25 @@ mod build {
         if !cap.is_empty() {
             record(TAG_BDSHOT_CAPTURE, &cap)?;
         }
+        // The OSD chip (ADR-0027), only on a board that has one.
+        if let Some(o) = &board.osd {
+            let bus = buses
+                .iter()
+                .position(|(k, _)| **k == o.bus)
+                .ok_or(format!("osd.bus `{}`: unknown bus", o.bus))?;
+            let chip = match o.kind.as_str() {
+                "max7456" => OSD_MAX7456,
+                k => return Err(format!("osd.type `{k}`: unknown chip")),
+            };
+            let khz = o.spi_hz.unwrap_or(crate::board::OSD_SPI_HZ_MAX) / 1000;
+            let mut data = std::vec![
+                u8::try_from(bus).map_err(|e| e.to_string())?,
+                pin_code(Some(pin(&o.cs)?)),
+                chip,
+            ];
+            data.extend_from_slice(&u16::try_from(khz).map_err(|e| e.to_string())?.to_le_bytes());
+            record(TAG_OSD, &data)?;
+        }
 
         let len = u16::try_from(p.len()).map_err(|_| "image too large".to_string())?;
         let mut img = Vec::with_capacity(p.len() + 12);
@@ -1070,6 +1139,30 @@ mod tests {
     }
 
     #[test]
+    fn the_geprc_osd_is_on_its_own_spi1_with_cs_pa4() {
+        let img = image_of(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../boards/geprc-f405-hd.toml"
+        ));
+        let b = BoardImage::decode(&img).unwrap();
+        let (o, bus) = b.osd().unwrap();
+        assert_eq!((bus.kind, bus.instance), (BusKind::Spi, 1));
+        assert_eq!(o.cs, pin_code(crate::Pin::parse("PA4")));
+        assert_eq!((o.chip, o.spi_khz), (OSD_MAX7456, 10_000));
+        // Nothing else on that bus.
+        assert!(
+            b.sensors()
+                .all(|s| usize::from(s.bus) != usize::from(o.bus))
+        );
+        // A board without the chip has no record.
+        let img = image_of(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../boards/crazyflie-2-1.toml"
+        ));
+        assert_eq!(BoardImage::decode(&img).unwrap().osd, None);
+    }
+
+    #[test]
     fn a_board_without_the_optional_fields_carries_no_records() {
         let img = image_of(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1150,6 +1243,15 @@ mod tests {
         );
         assert_eq!(with(&[0x7F, 0]), Err(ImageError::BadData));
         assert_eq!(with(&[TAG_APP_OFFSET, 4, 0]), Err(ImageError::BadData));
+        // An OSD record on a bus the image does not have, or without cs.
+        assert_eq!(
+            with(&[TAG_OSD, 5, 9, 0x04, 0, 0x10, 0x27]),
+            Err(ImageError::BadData)
+        );
+        assert_eq!(
+            with(&[TAG_OSD, 5, 0, NONE, 0, 0x10, 0x27]),
+            Err(ImageError::BadData)
+        );
         // A UART record for a UART the image does not have.
         assert_eq!(
             with(&[TAG_UART_EXTRA, 7, 9, 0x04, 1, 0, 0, 0, 0]),

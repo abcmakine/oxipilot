@@ -147,6 +147,49 @@ fn check_drivers(board: &BoardDef, drivers: &DriverCatalog, r: &mut Report) {
 /// The log flash must not share the IMU's SPI bus: the IMU is read in the
 /// control interrupt, which would preempt a flash transfer in thread mode
 /// on the same bus mid-frame. The firmware also refuses it at boot.
+/// ADR-0027: a known OSD chip on an SPI bus of its own, at a clock it
+/// takes.
+fn check_osd(board: &BoardDef, r: &mut Report) {
+    let Some(o) = &board.osd else { return };
+    if !crate::board::OSD_CHIPS.contains(&o.kind.as_str()) {
+        r.schema(format!(
+            "osd.type = \"{}\": unknown OSD chip (known: {})",
+            o.kind,
+            crate::board::OSD_CHIPS.join(", ")
+        ));
+    }
+    match board.bus.get(&o.bus).map(|_| bus_kind(&o.bus)) {
+        None => r.schema(format!(
+            "osd.bus = \"{}\": no such [bus.{}] is defined",
+            o.bus, o.bus
+        )),
+        Some(Some("spi")) => {}
+        Some(_) => r.schema(format!(
+            "osd.bus = \"{}\": the OSD chip needs an SPI bus",
+            o.bus
+        )),
+    }
+    for name in board
+        .sensor
+        .iter()
+        .filter(|(_, s)| s.bus == o.bus)
+        .map(|(k, _)| k)
+    {
+        r.schema(format!(
+            "osd.bus = \"{}\" is also sensor.{name}'s: the OSD needs its own SPI bus",
+            o.bus
+        ));
+    }
+    if let Some(hz) = o.spi_hz
+        && !(1_000_000..=crate::board::OSD_SPI_HZ_MAX).contains(&hz)
+    {
+        r.schema(format!(
+            "osd.spi_hz = {hz}: expected 1000000..={}",
+            crate::board::OSD_SPI_HZ_MAX
+        ));
+    }
+}
+
 fn check_log_flash_bus(board: &BoardDef, r: &mut Report) {
     use crate::drivers::family_of;
     for (fname, f) in board.sensor.iter().filter(|(k, _)| family_of(k) == "flash") {
@@ -249,6 +292,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
     check_adc(board, mcu, &mut r);
     check_drivers(board, drivers, &mut r);
     check_log_flash_bus(board, &mut r);
+    check_osd(board, &mut r);
     check_port_functions(board, mcu, &mut r);
     let requests = build_requests(board, mcu, &mut r);
     if !r.has_errors() {
@@ -436,6 +480,9 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
         }
     }
 
+    if let Some(o) = &board.osd {
+        add(r, &o.cs, "osd.cs".to_string(), None);
+    }
     if let Some(led) = &board.board.led {
         add(r, led, "board.led".to_string(), None);
     }
@@ -891,6 +938,48 @@ verified = true
             crate::drivers::DriverCatalog::parse(include_str!("../../drivers/manifest.toml"))
                 .unwrap();
         lint(&crate::board::parse(&text).unwrap(), &mcu, &drivers)
+    }
+
+    #[test]
+    fn an_osd_on_a_sensor_bus_or_of_an_unknown_kind_is_rejected() {
+        let r = run("[bus.spi1]
+sck = \"PA0\"
+miso = \"PA1\"
+mosi = \"PA2\"
+             [sensor.imu0]
+type = \"icm42688p\"
+bus = \"spi1\"
+cs = \"PC1\"
+             [osd]
+type = \"max7457\"
+bus = \"spi1\"
+cs = \"PC1\"
+spi_hz = 20000000");
+        let text: std::vec::Vec<std::string::String> =
+            r.diagnostics.iter().map(|d| d.message.clone()).collect();
+        for want in [
+            "unknown OSD chip",
+            "the OSD needs its own SPI bus",
+            "osd.spi_hz = 20000000",
+            "PC1 is used in two places",
+        ] {
+            assert!(text.iter().any(|t| t.contains(want)), "{want}: {text:?}");
+        }
+    }
+
+    #[test]
+    fn an_osd_on_a_missing_bus_is_rejected() {
+        let r = run("[osd]
+type = \"max7456\"
+bus = \"spi1\"
+cs = \"PC1\"");
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.message.contains("osd.bus = \"spi1\": no such")),
+            "{:?}",
+            r.diagnostics
+        );
     }
 
     #[test]

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "oxi-osd"
+description = "Analog OSD on the platform side: the OSD settings table (its own MAVLink component, its own flash record) and the layout drawn from published flight data into a character screen. no_std, allocation-free, host-tested. GPL: it reads the core's types."
+license = "GPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+core-types.workspace = true
+oxi-params.workspace = true

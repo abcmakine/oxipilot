@@ -669,6 +669,7 @@ dependencies = [
  "oxi-hal",
  "oxi-log",
  "oxi-mavlink",
+ "oxi-osd",
  "oxi-params",
  "oxi-report",
  "platform-embassy",
@@ -927,6 +928,14 @@ dependencies = [
 [[package]]
 name = "oxi-mavlink"
 version = "0.0.1"
+
+[[package]]
+name = "oxi-osd"
+version = "0.0.1"
+dependencies = [
+ "core-types",
+ "oxi-params",
+]
 
 [[package]]
 name = "oxi-params"

@@ -32,6 +32,7 @@ oxi-mavlink = { version = "0.0.1", path = "../mavlink" }
 oxi-esc = { version = "0.0.1", path = "../esc" }
 oxi-crtp = { version = "0.0.1", path = "../crtp" }
 oxi-report = { version = "0.0.1", path = "../report" }
+oxi-osd = { version = "0.0.1", path = "../osd" }
 oxi-hal = { version = "0.0.1", path = "../hal" }
 platform-embassy = { version = "0.0.1", path = "../platform-embassy" }
 core-math = { version = "0.0.1", path = "../core-math" }

@@ -246,6 +246,14 @@ name = "oxi-mavlink"
 version = "0.0.1"
 
 [[package]]
+name = "oxi-osd"
+version = "0.0.1"
+dependencies = [
+ "core-types",
+ "oxi-params",
+]
+
+[[package]]
 name = "oxi-params"
 version = "0.0.1"
 dependencies = [
