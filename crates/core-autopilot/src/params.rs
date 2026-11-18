@@ -933,7 +933,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         0.2,
         true,
         "",
-        "Lowest motor command while armed, as a share of full command (Betaflight dshot_idle_value is 5.5 %): the motors do not drop below it in the air, so they keep turning and answer at once. Too low and a motor can stop or lose sync in a fast descent; too high and the vehicle will not come down at low throttle",
+        "Lowest motor command while armed, as a share of full command (Betaflight motor_idle, once dshot_idle_value, defaults to 5.5 %, 7 % for brushed motors): the motors do not drop below it in the air, so they keep turning and answer at once. Too low and a motor can stop or lose sync in a fast descent; too high and the vehicle will not come down at low throttle",
     ),
 ];
 
