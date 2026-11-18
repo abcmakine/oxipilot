@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Bitcraze Crazyflie 2.1 / 2.1+ (brushed), control board schematic Rev.B
+# (ADR-0024 sources S1, S3; pin map in ADR-0024 section 2.2). STM32F405RG,
+# BMI088 and BMP388 on I2C3, nRF51 radio/power co-processor on USART6
+# (syslink), four coreless motors through N-MOSFETs with 10 kOhm gate
+# pull-downs.
+#
+# HOST ONLY: nothing in this file has been tried on a vehicle. Every pin
+# comes from the Bitcraze schematic and the stock firmware's sources as
+# read for ADR-0024; the MCU table entries it uses are unverified like all
+# of mcu/stm32f405.toml (boardlint warns). Items marked UNVERIFIED below
+# are what the ADR itself could not confirm.
+#
+# Not listed: BMI088 interrupt pins (PC13 accel INT1, PC14 gyro INT3; the
+# firmware polls), USB (fixed by the MCU), the EEPROM on I2C1 (0x50, no
+# driver), the nRF's reset/boot/power lines (owned by the nRF), the
+# expansion SPI1 and IO pins (decks). No log flash (ADR-0024 D6: no
+# on-board log for the first hops) and no battery ADC: the nRF reports the
+# battery over syslink.
+
+[board]
+name = "Bitcraze Crazyflie 2.1"
+mcu = "stm32f405"
+uid = "crazyflie-2-1"
+hse_mhz = 8           # X1, 8 MHz crystal on PH0/PH1 (S1)
+led = "PC1"           # green left, lit when low (S1)
+app_offset = 0x4000   # Bitcraze's bootloader keeps the first 16 KB (ADR-0024 D1)
+loop_hz = 500         # IMU on I2C takes ~0.42 ms a sample (ADR-0024 D8)
+
+[led.red_left]
+pin = "PC0"
+active_low = true
+
+[led.green_right]
+pin = "PC2"
+active_low = true
+
+[led.red_right]
+pin = "PC3"
+active_low = true
+
+[led.blue_left]       # through 47 Ohm to ground: lit when high (S1)
+pin = "PD2"
+active_low = false
+
+[bus.i2c3]            # BMI088 + BMP388, 2.2 kOhm pull-ups (S1)
+scl = "PA8"
+sda = "PC9"
+
+[bus.i2c1]            # expansion I2C (decks, EEPROM 0x50) (S1, S3)
+scl = "PB6"
+sda = "PB7"
+
+[uart.usart6]         # syslink to the nRF51 (S7, S14)
+label = "nRF51"
+tx = "PC6"            # net NRF_RX
+rx = "PC7"            # net NRF_TX
+default = "syslink"
+flow = "PA4"          # NRF_FLOW_CTRL from nRF P0.14: high = the nRF's buffer is full
+flow_pull_up = true   # UNVERIFIED whether the board has an external pull-up; the stock firmware sets the internal one
+baud = 1000000        # fixed by the nRF firmware
+
+[uart.usart3]         # expansion UART1 (S3); UNVERIFIED: USART3 or UART4 (both reach PC10/PC11)
+label = "E_TX1/E_RX1"
+tx = "PC10"
+rx = "PC11"
+
+[uart.usart2]         # expansion UART2 (S3)
+label = "E_TX2/E_RX2"
+tx = "PA2"
+rx = "PA3"
+
+[sensor.imu0]
+type = "bmi088"
+bus = "i2c3"
+addr = 0x18           # accelerometer (SDO1 to GND); the driver finds the gyroscope (0x69)
+rotation = "cw0"      # UNVERIFIED: to be confirmed on the desk (CF7)
+
+[sensor.baro0]
+type = "bmp388"
+bus = "i2c3"
+addr = 0x77           # SDO tied to VDDIO (S1)
+
+[out.motor]
+pins = ["PA1", "PB11", "PA15", "PB9"]   # M1..M4 (S1, S13): TIM2_CH2, TIM2_CH4, TIM2_CH1, TIM4_CH4
+protocol = "brushed"
+pwm_hz = 328125       # 84 MHz / 256: the stock 328 kHz, 8-bit duty (ADR-0024 D7)

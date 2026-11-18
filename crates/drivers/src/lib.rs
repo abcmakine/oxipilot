@@ -18,7 +18,7 @@
 //! | [`mag`] | [`Mag`] | `qmc5883l`, `ist8310` (+ [`mag::probe`]) |
 //! | [`gnss`] | [`Gnss`] | `ubx` |
 //! | [`rc`] | [`Rc`] | `crsf`, `sbus` |
-//! | [`esc`] | (encoding only) | `dshot` |
+//! | [`esc`] | (encoding only) | `dshot`, `brushed` (duty, timer period) |
 //!
 //! # Dispatch (ADR-0007)
 //!

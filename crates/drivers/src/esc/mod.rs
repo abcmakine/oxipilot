@@ -8,4 +8,5 @@
 //! implementation. There is no manifest family: an ESC has no id register
 //! and nothing to dispatch on.
 
+pub mod brushed;
 pub mod dshot;

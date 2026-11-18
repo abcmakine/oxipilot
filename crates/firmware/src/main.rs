@@ -277,9 +277,17 @@ static BENCH: AtomicBool = AtomicBool::new(false);
 static FW_STAMP: fwstamp::Stamp = fwstamp::Stamp::PLACEHOLDER;
 /// Boot check result: 0 ok, 1 unstamped, 2 mismatch.
 static FW_CRC: AtomicU8 = AtomicU8::new(1);
-const FLASH_BASE: usize = 0x0800_0000;
-/// Firmware sectors 0-9 (memory.x).
-const FIRMWARE_MAX: usize = 768 * 1024;
+/// Link layout written by `build.rs`: `memory.x`, moved up by the
+/// `board.app_offset` of the board file `OXI_BOARD` names, if any.
+mod layout {
+    include!(concat!(env!("OUT_DIR"), "/layout.rs"));
+}
+/// Where this firmware starts in flash (its vector table).
+const FLASH_BASE: usize = layout::FLASH_ORIGIN + layout::APP_OFFSET;
+/// Firmware region from there: sectors 0-9 (memory.x) minus the offset.
+const FIRMWARE_MAX: usize = layout::APP_LEN;
+/// The control loop rate [`start_loop_timer`] runs.
+const LOOP_HZ: u16 = 1000;
 
 /// Checks the flashed image against its stamp (~20 ms at 168 MHz).
 fn check_firmware() {
@@ -342,6 +350,8 @@ const BOOT_IMU_BUS: u8 = 3;
 const BOOT_IMU_DRIVER: u8 = 4;
 const BOOT_IMU_INIT: u8 = 5;
 const BOOT_NO_HSE: u8 = 6;
+const BOOT_APP_OFFSET: u8 = 7;
+const BOOT_LOOP_RATE: u8 = 8;
 
 fn boot_text(code: u8) -> &'static str {
     match code {
@@ -351,6 +361,8 @@ fn boot_text(code: u8) -> &'static str {
         BOOT_IMU_DRIVER => "imu driver not in this firmware",
         BOOT_IMU_INIT => "imu did not answer (WHO_AM_I)",
         BOOT_NO_HSE => "board image has no crystal; USB clock inexact",
+        BOOT_APP_OFFSET => "firmware linked for another app_offset",
+        BOOT_LOOP_RATE => "board loop_hz not supported by firmware",
         _ => "Oxipilot ready",
     }
 }
@@ -364,8 +376,24 @@ fn panic(_info: &PanicInfo) -> ! {
     // this a panic in an I/O task left the control loop flying with no
     // RC and no telemetry.
     cortex_m::interrupt::disable();
+    // A timer PWM output keeps its duty without the loop: zero it and
+    // release the pins (brushed motors have no ESC to stop them).
+    platform_embassy::pwm::stop_all();
     loop {
         cortex_m::asm::nop();
+    }
+}
+
+/// Whether the board image fits this build: the same application offset
+/// as the link address (`board.app_offset`, `OXI_BOARD` at build time) and
+/// a loop rate this firmware runs.
+fn fits_this_firmware(b: &BoardImage) -> Result<(), u8> {
+    if usize::try_from(b.app_offset).ok() != Some(layout::APP_OFFSET) {
+        Err(BOOT_APP_OFFSET)
+    } else if b.loop_hz != 0 && b.loop_hz != LOOP_HZ {
+        Err(BOOT_LOOP_RATE)
+    } else {
+        Ok(())
     }
 }
 
@@ -497,7 +525,7 @@ fn baro_status() -> StatusText {
     }
 }
 
-/// TIM6 update interrupt at 1 kHz (APB1 timer clock 84 MHz).
+/// TIM6 update interrupt at 1 kHz ([`LOOP_HZ`]; APB1 timer clock 84 MHz).
 fn start_loop_timer() {
     pac::RCC.apb1enr().modify(|w| w.set_tim6en(true));
     let t = pac::TIM6;
@@ -728,6 +756,18 @@ fn TIM7() {
 
 #[embassy_executor::main]
 async fn main(_thread: Spawner) {
+    if layout::APP_OFFSET != 0 {
+        // Linked after a bootloader the board keeps: the vector table is
+        // ours to point to, whatever the bootloader left in VTOR.
+        // SAFETY: a write of the vector table address, before any
+        // interrupt is enabled; `FLASH_BASE` is where the linker put it.
+        #[allow(clippy::cast_possible_truncation, reason = "32-bit address")]
+        unsafe {
+            (*cortex_m::peripheral::SCB::PTR)
+                .vtor
+                .write(FLASH_BASE as u32);
+        }
+    }
     platform_embassy::dfu::check();
     let reset = core_reset(platform_embassy::watchdog::take_reset_cause());
     // Before the watchdog: a pending save erases flash (the CPU stalls).
@@ -759,7 +799,7 @@ async fn main(_thread: Spawner) {
 
     let mut boot = BOOT_OK;
     let (imu, rotation) = match &image {
-        Ok(b) => match setup_imu(b) {
+        Ok(b) => match fits_this_firmware(b).and_then(|()| setup_imu(b)) {
             Ok((imu, r)) => (Some(imu), r),
             Err(code) => {
                 boot = code;

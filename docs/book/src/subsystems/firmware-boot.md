@@ -22,7 +22,7 @@ Three execution contexts, by priority (ADR-0002):
 | `mag.rs` | Compass task on the image's `mag0` bus: probe once a second until a chip answers, 50 Hz, `MAG_ROT` or the image rotation, `SAMPLE` topic to the core, status slot 19 ([Drivers](drivers.md#compass-qmc5883l-ist8310)) |
 | `vtx.rs` | Video transmitter task, SmartAudio or Tramp: frequency, power level, pit mode from `VTX_*` (ADR-0017) |
 | `led.rs` | Status LED patterns (armed, failsafe, boot fault) |
-| `motors.rs` | The one place that decides what goes to the ESCs: output roles (`OUTn_FUNC`), direction (`MOT_REV`), motor test, beeps (ADR-0015) |
+| `motors.rs` | The one place that decides what goes to the motor outputs: output roles (`OUTn_FUNC`), direction (`MOT_REV`), motor test, beeps (ADR-0015); DShot or brushed PWM, as the image's protocol says ([Drivers](drivers.md#brushed-motor-output)) |
 | `escid.rs` | ESC identification session over the motor wires (ADR-0018): interlocks, pin handover with the control interrupt, one notice per ESC ([ESC link](esc-link.md)) |
 | `notices.rs` | Arm refusals, refused commands and mode changes as one-shot STATUSTEXT |
 | `log.rs` | Flight log: feed in the control interrupt, `encoder` task, `run` writer, `LOG_MODE` (ADR-0013) |
@@ -31,9 +31,18 @@ Three execution contexts, by priority (ADR-0002):
 Board-specific facts (pins, buses, sensors, ports, motor pins) never live
 here: they come from the board image ([board definition](board-image.md)).
 
-Outside `src`: `memory.x` gives the linker 768 KB of flash (sectors 0-9;
-sector 10 is parameters, 11 the board image) and 128 KB SRAM; `build.rs`
-only points the linker at `memory.x`; `.cargo/config.toml` makes
+Outside `src`: `link/memory.x` gives the linker 768 KB of flash (sectors 0-9;
+sector 10 is parameters, 11 the board image) and 128 KB SRAM. It is in
+`link/`, not the crate root, because the linker looks in its working
+directory (the crate root) before the search paths, so a `memory.x`
+there could not be replaced. `build.rs` points the linker at it, or,
+when `OXI_BOARD` names a board file with a `board.app_offset` (a board
+that keeps its own bootloader), lints that board and links at a copy
+moved up and shortened by the offset; it writes `layout.rs` (flash base,
+offset, region length) for `main.rs`, whose `FLASH_BASE` and
+`FIRMWARE_MAX` (boot CRC) and VTOR write follow it
+([board definition](board-image.md#firmware-start-after-a-kept-bootloader-app_offset)).
+The code knows no board: the offset is data. `.cargo/config.toml` makes
 `thumbv7em-none-eabihf` the default target and links with `link.x`;
 `Cargo.toml` builds everything at `opt-level = "z"` with fat LTO except
 the control-path crates (`core-estimator`, `core-control`,
@@ -62,6 +71,7 @@ firmware's clock configuration).
 | `spi.rs` | Blocking polled SPI master (`SpiBus::init` from the image's bus), mode 3 at APB/8 (10.5 MHz on SPI1, 5.25 MHz on SPI2/3); `SpiDev` per chip select implements the `SpiDevice` trait, so the drivers in `oxi-drivers` run unchanged. The image's SPI DMA slots are not used yet | SPI1 (APB2), SPI2/SPI3 (APB1), no DMA, no interrupt | `main` at boot for the IMU, then the TIM6 handler reads it every step; `log.rs` for the W25Q log flash (thread-mode writer) |
 | `i2c.rs` | Register-level F4 ("v1") I2C master, 400 kHz fast mode, polled; every wait bounded (~1 ms, `SPIN_LIMIT`), a stuck bus gives `Timeout` and the peripheral is reset; reads end with RM0090's sequences (1 byte, 2 bytes with POS, n > 2 stretched on BTF) so an interrupting control step cannot make it ACK one byte too many. Implements the HAL `I2c` trait | I2C1/2/3 (APB1), critical sections two register writes long | `main` builds the buses for the barometer and the compass at boot; their tasks (I/O executor) run every transaction, and since no transaction awaits, two tasks can share one bus. Never the control loop |
 | `uart.rs` | Register-level USART: `Uart::init`/`init_with` (8N1 or `Options`: half-duplex on TX, two stop bits, pull-down), baud from APB1/APB2; `start_rx_dma` starts **circular DMA** receive into a `'static` buffer and returns `DmaRx` (`pop` reads behind the DMA's write position, old bytes are overwritten if the reader falls a whole buffer behind); `write` is blocking with a per-byte give-up (~1 ms); `try_write` queues what fits without waiting (two bytes at most), `tx_idle` says the last byte left, `set_baud` changes the rate (GNSS search) | USART1/6 (APB2), USART2/3, UART4/5 (APB1); DMA2 S2 ch4 (USART1), DMA1 S5 ch4 (USART2), DMA1 S1 ch4 (USART3), DMA1 S2 ch4 (UART4), DMA1 S0 ch4 (UART5), DMA2 S1 ch5 (USART6); no UART interrupt, so the firmware can use the UART4 vector for its I/O executor | `rc.rs` (CRSF, 420 kbaud), `vtx.rs` (SmartAudio 4800 / Tramp 9600) and `gnss.rs` (9600..460800, searched), all tasks on the I/O executor |
+| `pwm.rs` | Timer PWM for brushed motors: `TimerPwm::new` from the image's outputs (timer, channel, AF solved by boardlint) and a prescaler/period per timer from `oxi_drivers::esc::brushed::timer_setup` (clock from `timer_clock_hz`: APB2 timers 168 MHz, APB1 84 MHz); compares at 0 and timers running before the pins become timer outputs; TIM5/6/7 refused (time driver, control loop, no channels); `set` writes compare values (preloaded); `stop_all` zeros every compare in use and turns the pins into inputs with the pull-down | TIM1-4, TIM8-14 registers, RCC APB1ENR/APB2ENR, GPIO | `motors.rs` at boot and from the TIM6 handler every step; `stop_all` from the panic handler |
 | `dshot.rs` | DShot by CPU-timed GPIO ("bitbang"): `Dshot::new` drives the motor pins low (no signal), up to 8 motors on up to 4 ports; `send` puts one 16-bit frame per motor on all pins in parallel, bit edges at 3/8 and 3/4 of the bit from the DWT cycle counter, with interrupts masked (~27 us at DShot600). Only puts frames on the wire: what is sent is decided by the caller | GPIO BSRR, DWT | `motors.rs` from the TIM6 handler, once per step |
 | `onewire.rs` | One-wire half-duplex software UART on one motor pin for the ESC bootloader link (ADR-0018): 19200 baud, TIM7 ticks at 96 kHz, only during an identification session; see [ESC link](esc-link.md) | TIM7, one motor pin | TIM7 interrupt (priority 0x00); `escid.rs` starts and stops it |
 | `watchdog.rs` | `take_reset_cause` reads and clears RCC_CSR (watchdog beats pin, power-on beats brown-out); `Iwdg::start` starts the independent watchdog, prescaler /32, 50 ms nominal (34-94 ms over the LSI tolerance), irreversible until reset; `feed` implements the HAL `Watchdog` trait | IWDG, RCC_CSR | `main` at boot (`take_reset_cause` first, `Iwdg::start` just before the control timer); TIM6 handler feeds it after every completed step |
@@ -69,6 +79,9 @@ firmware's clock configuration).
 
 ## Boot sequence (GEPRC F405)
 
+0. **VTOR**, only in a build linked after a kept bootloader
+   (`layout::APP_OFFSET` not 0): the vector table address is set to the
+   firmware's own start, whatever the bootloader left there.
 1. **DFU request?** A magic word in reset-surviving RAM means "enter the
    ST bootloader": jump to system memory before anything else.
 2. **Reset cause** from `RCC_CSR` (power-on, pin, software, watchdog,
@@ -109,7 +122,9 @@ the normal patterns (all follow `boot_fault`).
 **Boot faults block arming.** `main.rs` `platform_fault()` sets
 `Config::platform_fault` when the firmware CRC does not match its stamp
 (an unstamped development build is not a fault), the board setup did not
-finish (`boot_fault`: no board image, IMU missing or not answering; no
+finish (`boot_fault`: no board image, an image this build does not fit
+(`firmware linked for another app_offset`, `board loop_hz not supported
+by firmware`), IMU missing or not answering; no
 crystal in the image, `BOOT_NO_HSE`, is only a warning), or the parameter store did not give
 the last saved table (`params::store_fault`: corrupt store, failed save).
 The core refuses every arm with `PlatformFault` for the whole run, and

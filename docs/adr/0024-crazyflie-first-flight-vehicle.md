@@ -1,13 +1,15 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0024: Crazyflie as the first-flight vehicle
 
-**Status:** Proposed (2026-11-18). Part 1 (this study) and the host-side
-pieces that are the same for every Crazyflie model (BMI088 and BMP388
-drivers, the `oxi-crtp` syslink/CRTP crate, host-tested) are done;
-everything that
-touches the firmware's structure waits for the owner's review and the
-answers to the open decisions at the end. Written as 0022 on its own
-branch; renumbered 0024 at the merge.
+**Status:** Accepted with the recommendations, 2026-11-18: the owner
+took every open decision (D1..D8, end of this ADR) as recommended. Part 1
+(this study) and the host-side pieces that are the same for every
+Crazyflie model (BMI088 and BMP388 drivers, the `oxi-crtp` syslink/CRTP
+crate, host-tested) were done first; the board schema, the
+`boards/crazyflie-2-1.toml` file, the build at 0x08004000 and the brushed
+PWM output followed (roadmap CF2, CF3, CF5; host and build only, nothing
+run on a vehicle). Written as 0022 on its own branch; renumbered 0024 at
+the merge.
 
 ## Context
 
@@ -164,8 +166,11 @@ What it means for Oxipilot:
 - Our firmware links at 0x08000000 (`crates/firmware/memory.x`) and the
   boot CRC assumes it (`FLASH_BASE` in `main.rs`). On the Crazyflie it
   must link at **0x08004000** and keep Bitcraze's bootloader. This is a
-  link-time choice, not a board-image field (see §5, row "application
-  offset").
+  link-time choice (see §5, row "application offset"). As built (CF3):
+  the board file says it (`[board] app_offset = 0x4000`), the firmware
+  build reads it from there (`OXI_BOARD=<board.toml>`, `build.rs`) and
+  the image carries it too, so a firmware linked for another offset
+  refuses to arm; no code names the board.
 - Parameters (sector 10) and the board image (sector 11) are above the
   stock firmware's flash use only if the stock image is smaller than
   768 KB; their content is harmless to stock firmware, which stores its
@@ -583,6 +588,15 @@ decisions below are not done until answered.
 
 ## Open decisions for the owner
 
+**Answered 2026-11-18: accepted with the recommendations.** D1 keep
+Bitcraze's bootloader, firmware at 0x08004000 (a second link variant,
+chosen by the board file's `app_offset`); D2 ground-station virtual
+sticks first; D3 add the nano vehicle class; D4 the MAVLink transport
+split is accepted; D5 barometer first, no range input yet; D6 no
+on-board log at first; D7 the stock 328 kHz / 8-bit PWM (`pwm_hz =
+328125`); D8 a 500 Hz loop on the Crazyflie (`loop_hz = 500`). The
+questions as they were asked:
+
 - **D1** Application offset: second link variant at 0x08004000 (proposed),
   or one binary for every board at 0x08004000 with a small boot stub on
   other boards, or overwriting the Bitcraze bootloader (recoverable only
@@ -624,14 +638,20 @@ decisions below are not done until answered.
   but every return to stock then needs DFU at two addresses; kept as a D1
   option, not proposed.
 
-## Appendix A: draft board files (not added to `boards/`)
+## Appendix A: draft board files
 
-Not added because the schema cannot express them today: the motors need
-the `brushed` protocol and a frequency; the syslink UART needs its
-function and the flow-control pin; the application offset is link-time.
-A `pwm` motor output and a UART without function would pass boardlint but
-mean something else (servo PWM; an unused port), which would be bending
-the schema silently.
+The draft as written before CF2, kept for the record. The schema can
+express it now (`brushed` with `pwm_hz`, UART `syslink` with `flow`,
+`flow_pull_up` and `baud`, `[board] app_offset` and `loop_hz`,
+`[led.<name>]`), and the file is `boards/crazyflie-2-1.toml`. It differs
+from the draft by D7 (`pwm_hz = 328125`, not 32000), D1 (`app_offset =
+0x4000`), D8 (`loop_hz = 500`), the 1 Mbaud and the pull-up on the
+syslink port, and the four further LEDs. The brushless file is not added
+yet: its clock source (§3) and DShot against the ESC's pull-up are
+unconfirmed, and its TIM2 motor channels have no DMA entries in the MCU
+table. Before CF2 a `pwm` motor output and a UART without function would
+have passed boardlint but meant something else (servo PWM; an unused
+port), which would have been bending the schema silently.
 
 ```toml
 # SPDX-License-Identifier: Apache-2.0

@@ -9,7 +9,7 @@ is described by a TOML file and flashed as a separate **board image**
 
 | Sectors | Address | Content |
 |---|---|---|
-| 0-9 | `0x08000000` (768 KB) | Firmware |
+| 0-9 | `0x08000000` (768 KB) | Firmware (a board with `app_offset` keeps its bootloader below and the firmware starts after it, for example `0x08004000` on the Crazyflie: [Add a board](../guides/add-board.md)) |
 | 10 | `0x080C0000` | Parameters ([storage](../subsystems/parameters.md)) |
 | 11 | `0x080E0000` | Board image |
 

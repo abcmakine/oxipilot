@@ -177,6 +177,7 @@ fn check_port_functions(board: &BoardDef, mcu: &McuDef, r: &mut Report) {
             rx: u.rx.is_some(),
             rx_inverted: u.rx_inverted,
             mcu_invert: mcu.mcu.uart_invert,
+            flow: u.flow.is_some(),
         };
         if let Err(why) = check(func, caps) {
             r.schema(format!("uart.{name}.default = \"{f}\": {}", why.text()));
@@ -241,6 +242,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
         ));
     }
 
+    check_board_values(board, &mut r);
     let usages = collect_usages(board, mcu, &mut r);
     check_conflicts(&usages, mcu, &mut r);
     check_i2c_addresses(board, &mut r);
@@ -254,6 +256,48 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
     }
     warn_unverified(&usages, &requests, board, mcu, &mut r);
     r
+}
+
+/// The Cortex-M vector table must sit on a boundary of its size rounded up
+/// to a power of two; 512 bytes covers every STM32F4 (up to 128 vectors).
+const VECTOR_TABLE_ALIGN: u32 = 512;
+
+/// Plain values: the application offset, the loop rate, output
+/// frequencies, UART extras.
+fn check_board_values(board: &BoardDef, r: &mut Report) {
+    if let Some(off) = board.board.app_offset
+        && off % VECTOR_TABLE_ALIGN != 0
+    {
+        r.schema(format!(
+            "board.app_offset = {off:#x}: must be a multiple of {VECTOR_TABLE_ALIGN:#x} (vector table alignment)"
+        ));
+    }
+    if let Some(hz) = board.board.loop_hz
+        && !(50..=8000).contains(&hz)
+    {
+        r.schema(format!("board.loop_hz = {hz}: expected 50..8000 Hz"));
+    }
+    for (name, o) in &board.out {
+        match (o.protocol.takes_pwm_hz(), o.pwm_hz) {
+            (true, Some(0)) => r.schema(format!("out.{name}.pwm_hz = 0: must be above 0")),
+            (false, Some(_)) => r.schema(format!(
+                "out.{name}.pwm_hz: {:?} has its own timing; pwm_hz is for brushed and pwm outputs",
+                o.protocol
+            )),
+            (true, None) if o.protocol == crate::MotorProtocol::Brushed => r.schema(format!(
+                "out.{name}: a brushed output needs pwm_hz (its frequency is a property of the board)"
+            )),
+            _ => {}
+        }
+    }
+    for (name, u) in &board.uart {
+        if u.baud == Some(0) {
+            r.schema(format!("uart.{name}.baud = 0: must be above 0"));
+        }
+        if u.flow_pull_up && u.flow.is_none() {
+            r.schema(format!("uart.{name}.flow_pull_up without a flow pin"));
+        }
+    }
 }
 
 fn bus_kind(name: &str) -> Option<&'static str> {
@@ -336,6 +380,9 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
                 );
             }
         }
+        if let Some(flow) = &u.flow {
+            add(r, flow, format!("uart.{name}.flow"), None);
+        }
     }
 
     for (name, s) in &board.sensor {
@@ -377,6 +424,9 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
 
     if let Some(led) = &board.board.led {
         add(r, led, "board.led".to_string(), None);
+    }
+    for (name, l) in &board.led {
+        add(r, &l.pin, format!("led.{name}"), None);
     }
 
     if let Some(adc) = &board.adc {
@@ -496,7 +546,12 @@ fn build_requests(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Request
     }
 
     for (name, o) in &board.out {
-        let proto = format!("{:?}", o.protocol).to_lowercase();
+        // A timer is shared only by outputs with the same protocol and, for
+        // timer PWM, the same frequency (one period register per timer).
+        let proto = match o.pwm_hz {
+            Some(hz) => format!("{:?} at {hz} Hz", o.protocol).to_lowercase(),
+            None => format!("{:?}", o.protocol).to_lowercase(),
+        };
         for (i, text) in o.pins.iter().enumerate() {
             let place = format!("out.{name}[{i}]");
             let Some(caps) = mcu.pin.get(text) else {
@@ -826,6 +881,92 @@ current = \"PC1\"");
             .collect();
         assert_eq!(u.len(), 1);
         assert!(u[0].message.contains("PA2"));
+    }
+
+    #[test]
+    fn a_brushed_output_without_a_frequency_is_rejected() {
+        let r = run("[out.motor]\npins = [\"PA2\"]\nprotocol = \"brushed\"");
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.severity == Severity::Error && d.message.contains("needs pwm_hz")),
+            "{:?}",
+            r.diagnostics
+        );
+    }
+
+    #[test]
+    fn a_brushed_output_with_a_frequency_needs_no_dma() {
+        let r = run("[out.motor]\npins = [\"PA2\"]\nprotocol = \"brushed\"\npwm_hz = 32000");
+        assert!(!r.has_errors(), "{:?}", r.diagnostics);
+        assert_eq!(r.assignment[0].1, "tim2_ch1");
+    }
+
+    #[test]
+    fn a_frequency_on_a_dshot_output_is_rejected() {
+        let r = run("[out.motor]\npins = [\"PA0\"]\nprotocol = \"dshot600\"\npwm_hz = 1000");
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.message.contains("has its own timing")),
+            "{:?}",
+            r.diagnostics
+        );
+    }
+
+    #[test]
+    fn two_frequencies_cannot_share_a_timer() {
+        let r = run(
+            "[out.motor]\npins = [\"PA0\"]\nprotocol = \"brushed\"\npwm_hz = 32000\n\
+             [out.servo]\npins = [\"PA1\"]\nprotocol = \"brushed\"\npwm_hz = 400",
+        );
+        assert!(r.has_errors());
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.message.contains("held by: out.motor[0] PA0")),
+            "{:?}",
+            r.diagnostics
+        );
+    }
+
+    #[test]
+    fn the_same_frequency_shares_a_timer() {
+        let r =
+            run("[out.motor]\npins = [\"PA0\", \"PA1\"]\nprotocol = \"brushed\"\npwm_hz = 32000");
+        assert!(!r.has_errors(), "{:?}", r.diagnostics);
+    }
+
+    #[test]
+    fn an_application_offset_off_the_vector_table_alignment_is_rejected() {
+        let r = run("app_offset = 0x4100");
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.message.contains("board.app_offset")),
+            "{:?}",
+            r.diagnostics
+        );
+        assert!(!run("app_offset = 0x4000").has_errors());
+    }
+
+    #[test]
+    fn a_loop_rate_out_of_range_is_rejected() {
+        assert!(run("loop_hz = 10").has_errors());
+        assert!(!run("loop_hz = 500").has_errors());
+    }
+
+    #[test]
+    fn the_flow_pin_counts_as_a_used_pin() {
+        let r = run("[out.motor]\npins = [\"PA0\"]\nprotocol = \"pwm\"\n\
+             [uart.usart9]\ntx = \"PA1\"\nflow = \"PA0\"");
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.message.contains("used in two places")),
+            "{:?}",
+            r.diagnostics
+        );
     }
 
     #[test]

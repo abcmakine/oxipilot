@@ -19,6 +19,7 @@ pub mod gpio;
 pub mod i2c;
 pub mod onewire;
 pub mod param_flash;
+pub mod pwm;
 pub mod spi;
 pub mod uart;
 pub mod watchdog;

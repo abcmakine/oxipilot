@@ -94,11 +94,11 @@ decisions D1..D8 are in ADR-0024.
 | Id | Step | Done when | Who |
 |---|---|---|---|
 | CF0 | Feasibility study, BMI088 and BMP388 drivers, `oxi-crtp` (syslink framing, CRTP codec, commander setpoint) | ADR-0024 written; drivers and crate host-tested. Done 2026-11-18 (host only) | code |
-| CF1 | Owner answers D1..D8; the model, radio (Crazyradio or BLE only) and decks known | Answers in ADR-0024 | owner |
-| CF2 | Board schema: `brushed` protocol and `pwm_hz`, `syslink` UART function with its flow-control pin; `boards/crazyflie-2-1.toml` (and `-bl`) | boardlint green with the Crazyflie boards; the GEPRC image byte-identical | code |
-| CF3 | Link variant at 0x08004000 (D1) | Image builds, VTOR set, boot CRC over the right range; size row in work-packages | code |
+| CF1 | Owner answers D1..D8; the model, radio (Crazyradio or BLE only) and decks known | Answers in ADR-0024. D1..D8 answered 2026-11-18 (accepted with the recommendations); the model, radio and decks are still to be confirmed on the borrowed vehicle | owner |
+| CF2 | Board schema: `brushed` protocol and `pwm_hz`, `syslink` UART function with its flow-control pin; `boards/crazyflie-2-1.toml` (and `-bl`) | boardlint green with the Crazyflie boards; the GEPRC image byte-identical. Done 2026-11-18 for the 2.1 (host only): also `flow_pull_up`, `baud`, `app_offset`, `loop_hz`, `[led.*]`, optional image records (version stays 4); GEPRC and `ornek-f405` images byte-identical; `-bl` not added (clock source and DShot pull-up unconfirmed) | code |
+| CF3 | Link variant at 0x08004000 (D1) | Image builds, VTOR set, boot CRC over the right range; size row in work-packages. Done 2026-11-18, build only: `OXI_BOARD=<board.toml>` moves the link by the board's `app_offset` (`build.rs`, `link/memory.x`), VTOR and the boot CRC follow `layout.rs`, a mismatching image is a boot fault; never flashed | code |
 | CF4 | IMU on I2C, syslink task (flow control, battery, RSSI, `RcInput` from setpoints and MANUAL_CONTROL), MAVLink over CRTP (D4) | Task logic host-tested; firmware builds | code |
-| CF5 | Brushed PWM output (2.1+) / DShot on TIM2 (brushless) | Duty mapping, battery compensation and safe states host-tested | code |
+| CF5 | Brushed PWM output (2.1+) / DShot on TIM2 (brushless) | Duty mapping, battery compensation and safe states host-tested. Brushed part done 2026-11-18 on the host: `oxi_drivers::esc::brushed` (duty, timer period, tested), `platform_embassy::pwm` (build only), chosen by the image's protocol; battery compensation open (voltage comes with CF4); brushless open | code |
 | CF6 | Nano vehicle model and SITL plant (D3); on-board take-off if D2 | SITL take-off, hover and land at 0.3 m and a link-loss landing pass | code |
 | CF7 | Desk: flash by DFU at 0x08004000, USB MAVLink, IMU, baro, battery over syslink, radio or BLE link, LEDs; restore stock once | Each item seen in OxiDeck; stock firmware restored and Oxipilot flashed again | board |
 | CF8 | Desk: motor order and direction (props off), PWM frequency and hover current, axis signs, kill, link-loss stops the motors on the ground | Each check logged | board |

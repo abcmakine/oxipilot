@@ -105,6 +105,41 @@ spin a motor. The output is built so that cannot happen by mistake:
 - **Bench check:** `COMMAND_LONG` 31010 (`MAV_CMD_USER_1`, param1 = tone
   1..5) beeps every ESC, refused while armed.
 
+## Brushed motor output
+
+A board whose `[out.motor] protocol` is `brushed` drives each motor's
+transistor straight from a timer pin (the Crazyflie 2.1, ADR-0024 §7);
+`motors.rs` picks this driver from the protocol alone. With no ESC in
+between, 0 % duty is the only safe state, and the flight controller
+alone holds it:
+
+- **One decision, host-tested:** `oxi_drivers::esc::brushed::duties`.
+  Disarmed: 0 on every output, except one output's motor test (same
+  interlocks as with DShot). Armed: each output with a motor gets its
+  command `[0, 1]` as duty, linearly; a non-finite or negative command,
+  or an output without a motor, gets 0 (a brushed motor's lowest power is
+  off). Beeps and spin-direction commands do not exist; an ESC
+  identification session is refused (`outputs drive no ESC`).
+- **Duty to compare value:** `brushed::compare` (rounded, clamped to the
+  period; a compare equal to the period is 100 %).
+- **Boot:** at reset the pins are inputs and the board's gate pull-downs
+  hold the motors off. `platform_embassy::pwm::TimerPwm::new` checks every
+  output first (timer with channels and not one the platform uses: TIM5
+  is the time driver, TIM6 the control loop), then starts each timer with
+  every compare at 0, and only then drives the pins low and hands them to
+  the timer.
+- **Fault:** the panic handler calls `pwm::stop_all`: every compare to 0
+  and the pins back to inputs with the pull-down (a running timer would
+  otherwise keep the last duty with the loop stopped). A watchdog reset
+  returns the pins to inputs by itself. A platform fault keeps the core
+  disarmed, so duty 0.
+- **Not yet:** battery-voltage compensation (duty scaled by a reference
+  voltage over the measured one, ADR-0024 §7): the Crazyflie's voltage
+  arrives over syslink, which has no task yet (roadmap CF4); the core's
+  learned thrust gain absorbs a slow sag meanwhile.
+
+Nothing of this has run on a board (host tests and builds only).
+
 ### Motor outputs, direction and the motor test (ADR-0015)
 
 `crates/firmware/src/motors.rs`, with the rules in the core

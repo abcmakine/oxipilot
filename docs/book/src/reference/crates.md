@@ -53,5 +53,5 @@ Inside crates, besides `src/`: `crates/drivers/manifest.toml` and
 generator, see [Drivers](../subsystems/drivers.md)),
 `crates/drivers/tests/traces` (recorded bus traces the driver tests play
 back), `tools/boardlint/tests` (board and MCU fixtures for the boardlint
-tests). The firmware's `memory.x`, `build.rs` and `.cargo/config.toml` are
+tests). The firmware's `link/memory.x`, `build.rs` and `.cargo/config.toml` are
 described in [Firmware boot](../subsystems/firmware-boot.md).

@@ -25,15 +25,24 @@
 //! that every position has one output before it arms); spin direction is
 //! `MOT_REV`, sent as DShot commands every 2 s while disarmed because the
 //! ESCs are often powered after the flight controller.
+//!
+//! **Brushed outputs** (board protocol `brushed`): the same rules, with
+//! duty instead of frames and no ESC behind the pin, so 0 % duty is the
+//! only safe state; the decision is `oxi_drivers::esc::brushed::duties`
+//! (host-tested). Beeps, direction commands and ESC link sessions do not
+//! exist there. Which driver runs is chosen by the image's protocol alone.
 
-use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use core_autopilot::params::{self, Params};
 use core_types::Outputs;
-use oxi_board::image::{BoardImage, NONE};
+use oxi_board::MotorProtocol;
+use oxi_board::image::{BoardImage, NONE, protocol_code};
+use oxi_drivers::esc::brushed;
 use oxi_drivers::esc::dshot::{self, Command, Disarmed};
 use platform_embassy::dshot::{Dshot, MAX_MOTORS};
 use platform_embassy::gpio::Pin;
+use platform_embassy::pwm::{PwmPin, TimerPwm, timer_clock_hz};
 
 /// Requested beep tone 1..=5 (0: none), set by the I/O task.
 pub static BEEP_TONE: AtomicU8 = AtomicU8::new(0);
@@ -53,6 +62,10 @@ pub static OUT_PERMILLE: [AtomicU16; MAX_MOTORS] = [const { AtomicU16::new(0) };
 /// Board-image pin code of each output (0xFF: none), for the ESC link
 /// session (`escid`), which takes the pins over while DShot is stopped.
 pub static PINS: [AtomicU8; MAX_MOTORS] = [const { AtomicU8::new(NONE) }; MAX_MOTORS];
+
+/// The motor outputs have ESCs behind them (DShot): beeps, direction
+/// commands and ESC link sessions apply. False for brushed outputs.
+pub static ESC_OUTPUTS: AtomicBool = AtomicBool::new(false);
 
 /// One beep request lasts this many frames (ms at 1 kHz).
 pub const BEEP_FRAMES: u16 = 50;
@@ -91,9 +104,21 @@ pub fn start_test(output: u8, permille: u16, until_ms: u32) {
     TEST_OUTPUT.store(output, Ordering::SeqCst);
 }
 
-/// DShot outputs of the board.
+/// The output driver the board image's motor protocol calls for.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one instance in the control state; no allocator to box it"
+)]
+enum Out {
+    /// DShot frames to ESCs.
+    Dshot(Dshot),
+    /// Timer PWM duty straight to brushed motors.
+    Brushed(TimerPwm),
+}
+
+/// Motor outputs of the board.
 pub struct Motors {
-    out: Dshot,
+    out: Out,
     /// Core motor index per output (`OUTn_FUNC`).
     map: [Option<usize>; MAX_MOTORS],
     /// `MOT_REV`.
@@ -106,9 +131,30 @@ pub struct Motors {
 }
 
 impl Motors {
-    /// From the image's motor group (DShot only) and the output roles of
-    /// `table`; `None` without motors.
+    /// From the image's motor group (DShot or brushed, as its protocol
+    /// says) and the output roles of `table`; `None` without motors.
     pub fn from_image(b: &BoardImage, table: &Params) -> Option<Self> {
+        let first = b.outputs.iter().flatten().find(|o| o.group == 0)?;
+        let out = if first.protocol == protocol_code(MotorProtocol::Brushed) {
+            Out::Brushed(Self::brushed_outputs(b)?)
+        } else {
+            let d = Self::dshot_outputs(b)?;
+            ESC_OUTPUTS.store(true, Ordering::Relaxed);
+            Out::Dshot(d)
+        };
+        let mut m = Self {
+            out,
+            map: [None; MAX_MOTORS],
+            reversed: 0,
+            idle_frames: 0,
+            frame: params::frame(table),
+        };
+        m.follow(table);
+        Some(m)
+    }
+
+    /// The DShot outputs of the image's motor group; `None` without any.
+    fn dshot_outputs(b: &BoardImage) -> Option<Dshot> {
         // Filler for the fixed array; only the first `n` entries are used.
         let filler = Pin::from_code(0)?;
         let mut pins = [filler; MAX_MOTORS];
@@ -141,15 +187,51 @@ impl Motors {
         if n == 0 {
             return None;
         }
-        let mut m = Self {
-            out: Dshot::new(&pins[..n], rate),
-            map: [None; MAX_MOTORS],
-            reversed: 0,
-            idle_frames: 0,
-            frame: params::frame(table),
+        Some(Dshot::new(&pins[..n], rate))
+    }
+
+    /// The brushed outputs of the image's motor group, at 0 % duty; `None`
+    /// without any, or when the timers cannot make the board's frequency.
+    fn brushed_outputs(b: &BoardImage) -> Option<TimerPwm> {
+        let none = PwmPin {
+            pin: NONE,
+            af: NONE,
+            timer: 0,
+            channel: 0,
         };
-        m.follow(table);
-        Some(m)
+        let mut pins = [none; MAX_MOTORS];
+        let mut hz = [0u32; MAX_MOTORS];
+        let mut n = 0;
+        // As for DShot: an output that cannot be driven ends the list.
+        for o in b.outputs.iter().flatten().filter(|o| o.group == 0) {
+            if o.protocol != protocol_code(MotorProtocol::Brushed)
+                || o.pwm_hz == 0
+                || o.pin.pin == NONE
+                || n == MAX_MOTORS
+            {
+                break;
+            }
+            pins[n] = PwmPin {
+                pin: o.pin.pin,
+                af: o.pin.af,
+                timer: o.timer,
+                channel: o.channel,
+            };
+            hz[n] = o.pwm_hz;
+            n += 1;
+        }
+        let used = pins.get(..n)?;
+        if used.is_empty() {
+            return None;
+        }
+        // One frequency per timer (boardlint checks it); the period follows
+        // from that timer's clock.
+        TimerPwm::new(used, |timer| {
+            let k = used.iter().position(|p| p.timer == timer)?;
+            let s = brushed::timer_setup(timer_clock_hz(timer)?, *hz.get(k)?)?;
+            Some((s.psc, s.period))
+        })
+        .ok()
     }
 
     /// Takes the output roles and directions from `table`; a new direction
@@ -173,7 +255,10 @@ impl Motors {
 
     /// Number of motors.
     pub const fn len(&self) -> usize {
-        self.out.len()
+        match &self.out {
+            Out::Dshot(d) => d.len(),
+            Out::Brushed(p) => p.len(),
+        }
     }
 
     /// Sends this step's frames. Called from the control interrupt after
@@ -197,7 +282,7 @@ impl Motors {
             self.disarmed_action(now_ms, throttle_up)
         };
         let mut motors = [None; MAX_MOTORS];
-        let n = self.out.len();
+        let n = self.len();
         for (k, m) in motors.iter_mut().enumerate().take(n) {
             *m = self.map[k].map(|i| o.actuators.motors.get(i).copied().unwrap_or(0.0));
         }
@@ -221,10 +306,23 @@ impl Motors {
                 Ordering::Relaxed,
             );
         }
-        let mut frames = [0u16; MAX_MOTORS];
-        dshot::esc_frames(armed, &motors[..n], disarmed, &mut frames[..n]);
-        let spread = self.out.send(&frames[..n]);
-        let _ = EDGE_SPREAD_MAX.fetch_max(spread, Ordering::Relaxed);
+        match &mut self.out {
+            Out::Dshot(d) => {
+                let mut frames = [0u16; MAX_MOTORS];
+                dshot::esc_frames(armed, &motors[..n], disarmed, &mut frames[..n]);
+                let spread = d.send(&frames[..n]);
+                let _ = EDGE_SPREAD_MAX.fetch_max(spread, Ordering::Relaxed);
+            }
+            Out::Brushed(p) => {
+                let mut duty = [0.0f32; MAX_MOTORS];
+                brushed::duties(armed, &motors[..n], disarmed, &mut duty[..n]);
+                let mut compare = [0u32; MAX_MOTORS];
+                for (k, c) in compare.iter_mut().enumerate().take(n) {
+                    *c = brushed::compare(duty[k], p.period(k));
+                }
+                p.set(&compare[..n]);
+            }
+        }
         let _ = FRAMES.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -235,7 +333,7 @@ impl Motors {
             let ok = now_ms < TEST_UNTIL_MS.load(Ordering::Relaxed)
                 && now_ms >= TEST_NOT_BEFORE_MS
                 && !throttle_up
-                && out <= self.out.len();
+                && out <= self.len();
             if ok {
                 return Disarmed::Test {
                     output: out - 1,

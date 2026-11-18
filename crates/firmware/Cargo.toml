@@ -36,6 +36,11 @@ core-math = { version = "0.0.1", path = "../core-math" }
 libm = "0.2"
 critical-section = "1.2.0"
 
+[build-dependencies]
+# build.rs reads and lints the board file named by OXI_BOARD (its
+# application offset moves the link address); host only, not linked in.
+oxi-board = { path = "../board", features = ["std"] }
+
 [features]
 default = ["tier0"]
 # Tiered capability profiles (plan §5.5). Tier 0 is a first-class citizen.

@@ -102,6 +102,7 @@ owner's bench; what can be done in SITL comes first.
 | C4/C8 tools | Judging a flight from its log: `logdec --steps`, `--vibration` (with a `GYRO_LPF_HZ` recommendation), `--oscillation`, `--motors`, `--analyse` | **Open: host side done, proven on SITL logs and synthetic signals; no real flight log yet** (2026-11-18; see C4/C8 tools notes) | `tools/logdec/src/analysis/` (steps, vibration, oscillation, motors), `logdec::thin::thin_to_normal` (a replay log as `LOG_MODE` 1 would have it), CSVs `steps.csv`, `step_traces.csv`, `spectrum.csv`, `oscillation.csv`, `motors.csv`; example `sitl_flight`; log format unchanged, two changes proposed |
 
 | CF0 (ADR-0024) | Crazyflie as the first-flight vehicle: feasibility study for the brushed 2.1+ (primary) and the 2.1 Brushless; BMI088, BMP388 drivers and the `oxi-crtp` syslink/CRTP crate | **done, host side only** (2026-11-18; see CF0 notes); nothing wired into the firmware, nothing on hardware | ADR-0024 (pin maps from Bitcraze schematics, bootloader and DFU, link over Crazyradio and BLE, gap table with additive/restructuring per change, no-stick take-off, staged plan CF0..CF11, decisions D1..D8); roadmap track CF; `imu::bmi088` (I2C with gyro address search, SPI with dummy byte) and `baro::bmp388` (BMP388/BMP390) in the manifest at tier 0; `oxi-crtp` (Apache-2.0: syslink parser/encoder, CRTP packet, commander setpoint, thrust lock, battery and RSSI); trace player `@addr` and `N` lines; 39 new tests |
+| CF2, CF3, CF5 (ADR-0024) | Crazyflie as data: board schema additions, `boards/crazyflie-2-1.toml`, firmware build at the board's `app_offset` (0x08004000), brushed PWM motor output | **Open: host side done and tested, firmware builds for both boards; nothing flashed, nothing on a vehicle** (2026-11-18; see CF2/CF3/CF5 notes) | schema: `brushed` + `pwm_hz`, UART `syslink` + `flow`/`flow_pull_up`/`baud`, `[board] app_offset`/`loop_hz`, `[led.*]`; image records (version 4, GEPRC image byte-identical); `UartFunction::Syslink` (7), `Role::Syslink` (5); MCU table: TIM2/TIM4/I2C3/I2C1 functions on the Crazyflie pins; firmware `build.rs` with `OXI_BOARD`, `link/memory.x`, VTOR, image fit check; `oxi_drivers::esc::brushed`, `platform_embassy::pwm`, `motors.rs` driver by protocol, panic stops PWM; 22 new tests |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -166,6 +167,7 @@ owner's bench; what can be done in SITL comes first.
 | D3 compass calibration (2026-11-18) | flash total 241020 B | RAM 64996 B | ellipsoid fit, `CalibrateMag`, notices, 6 parameters (76); +7688 B flash, +1048 B RAM against the D2 row (not flashed). Against origin/main 4b89a6b (221000 B / 61468 B) the three packages add 20020 B flash and 3528 B RAM; left in the 768 KB firmware region 545412 B, in the 128 KB RAM 66076 B (the gate's limits are 1 MB / 128 KB) |
 | CF0 Crazyflie drivers (2026-11-18) | flash total 221944 B | RAM 61468 B | BMI088 and BMP388 at tier 0 in the driver enums (not created by the GEPRC image); against the same branch before them (220968 B / 61468 B): +976 B flash, +0 B RAM; `oxi-crtp` not linked yet (not flashed) |
 | Integration of B5/B1/B2/B8, D1-D3, CF0 and the log tools (2026-11-18) | flash total 251760 B | RAM 66316 B | branch `feat/integration`: the four branches in one image, `THR_GAIN_SAVE` added (83 parameters); not flashed |
+| CF2/CF3/CF5 Crazyflie board, link offset, brushed PWM (2026-11-18) | flash total 255360 B (GEPRC, default build) / 255344 B (`OXI_BOARD=boards/crazyflie-2-1.toml`, linked at 0x08004000) | RAM 67140 B (both) | against the integration row: +3600 B flash, +824 B RAM (PWM driver and statics, the larger `BoardImage` copies in the main task's future); the Crazyflie build's firmware region is 752 KB (0xBC000), 514704 B left; not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1692,6 +1694,53 @@ Configuration"); the code was not read.
   syslink wiring in `main.rs`, board files (the schema cannot express the
   motors, the syslink port or the offset yet; draft in ADR-0024
   appendix A).
+
+## CF2/CF3/CF5 notes — Crazyflie as data (ADR-0024)
+
+- **Owner's rule:** nothing board-specific in code. No board name,
+  feature or `cfg`, no Crazyflie pin, timer, address, frequency or rate in
+  Rust; the code interprets the schema (a `brushed` output on any timer
+  pin of any board). Checked by reading the diff: the Crazyflie numbers
+  are in `boards/crazyflie-2-1.toml` (and as MCU facts in
+  `mcu/stm32f405.toml`) only.
+- **Decisions (ADR-0024):** accepted with the recommendations,
+  2026-11-18 (D1..D8).
+- **CF2, schema (additive):** `brushed` protocol with `pwm_hz` (required
+  there, allowed for `pwm`, an error for DShot; outputs share a timer only
+  with the same protocol and frequency); UART `syslink` with `flow` (a
+  CTS-style GPIO input; syslink needs it), `flow_pull_up`, `baud`;
+  `[board] app_offset` (multiple of 0x200) and `loop_hz` (50..8000);
+  `[led.<name>]`. Log flash absent = no `flash0` (as before); I2C IMU and
+  barometer were already expressible. Image: optional records after the
+  ADC block, written only when used, so the version stays 4 and the GEPRC
+  and `ornek-f405` images are **byte-identical** to the ones built before
+  (compared with `cmp`). `SERn_ALLOW` of ports without a flow pin is
+  unchanged (syslink needs one; test).
+- **CF3, link offset:** the linker looks in its working directory first,
+  so `memory.x` moved to `crates/firmware/link/` (content unchanged);
+  `build.rs` reads `OXI_BOARD`, lints the board and, for an offset, links
+  a moved copy (`ORIGIN = 0x08004000, LENGTH = 0xbc000` for the
+  Crazyflie); `layout.rs` feeds `FLASH_BASE`/`FIRMWARE_MAX` (boot CRC) and
+  the VTOR write. Checked on the build: vector table at 0x08004000, reset
+  vector 0x08004189, `fwstamp` finds the stamp at bin offset 0x33ef0 =
+  its link address minus 0x08004000. Boot faults `firmware linked for
+  another app_offset` and `board loop_hz not supported by firmware`.
+- **CF5, brushed output:** `oxi_drivers::esc::brushed` (duty per output:
+  0 disarmed except the motor test, armed command clamped, NaN/negative/no
+  motor 0; compare value; prescaler and period, refused below 100 ticks;
+  8 tests); `platform_embassy::pwm` (compares 0 before the pins become
+  timer outputs, TIM5/6/7 refused, `stop_all` in the panic handler);
+  `motors.rs` picks DShot or brushed by the image's protocol; ESC
+  identification refused on brushed outputs. Battery compensation not
+  done (the voltage comes over syslink, CF4).
+- **Unverified (from ADR-0024, marked in the board file):** whether PA4
+  has an external pull-up (internal one set); USART3 or UART4 on
+  PC10/PC11; the IMU `rotation` (`cw0`); every MCU table entry used
+  (TIM2_CH1/2/4 AF1, TIM4_CH4 AF2, I2C3 AF4, I2C1 on PB6/PB7 AF4), as for
+  all of the table.
+- **Not done here:** syslink task, IMU on I2C in `setup_imu`, MAVLink
+  over CRTP, running the loop at `loop_hz` (CF4); the brushless board
+  file; nothing flashed.
 
 ## B3 notes — log download and decoding
 

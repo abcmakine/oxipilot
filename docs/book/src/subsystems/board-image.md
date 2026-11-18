@@ -7,7 +7,9 @@ once, as data:
 
 1. **Board TOML** (`boards/*.toml`): buses with pins, UARTs and their
    roles, sensors (driver, bus, chip select or address, rotation),
-   outputs (timer, channel, protocol), crystal frequency.
+   outputs (timer, channel, protocol, PWM frequency), crystal frequency,
+   LEDs, and for a board that keeps its own bootloader the firmware's
+   flash offset and the loop rate it is meant to run.
 2. **MCU capability table** (`mcu/stm32f405.toml`): which pin can do what
    (alternate functions, timers, DMA), from the datasheet. Entries are
    `verified = false` until confirmed on hardware.
@@ -113,6 +115,7 @@ invert by itself (`uart_invert`; STM32F4 cannot). One rule,
 | CRSF | a normal RX (TX optional, for telemetry) |
 | SBUS | an inverted RX: an inverter pad, or an MCU that inverts |
 | SmartAudio, Tramp | TX only (one wire) |
+| Syslink | TX and RX, a normal RX, and a flow-control pin (`flow`) |
 
 The board's `default` is only a suggestion. The user answers two separate
 questions, as in Betaflight's Ports and Receiver tabs:
@@ -139,7 +142,99 @@ Both are stored in flash and applied at the next boot. The flow at boot
 
 The firmware publishes what each port can carry as read-only `SERn_ALLOW`
 parameters (a bit per protocol code: 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX,
-5 SmartAudio, 6 Tramp), so the ground station offers only the roles and protocols
+5 SmartAudio, 6 Tramp, 7 Syslink), so the ground station offers only the roles and protocols
 that fit - no copy of the board file needed.
 `boardlint` applies the same rule to the board's defaults. Board image
 version 2 carries the flags.
+
+### Syslink and flow control (ADR-0024)
+
+`default = "syslink"` names a port hard-wired to a radio co-processor
+that owns the radio link, the battery and the power button (the
+Crazyflie's nRF51; protocol in `oxi-crtp`). It needs `flow = "<pin>"`: a
+GPIO input, CTS style (low: the device can take bytes; high: stop
+sending), any pin, not the UART's own CTS. `flow_pull_up = true` gives it
+the internal pull-up. `baud = <rate>` fixes the rate of a device that
+cannot be configured (the nRF51 runs syslink at 1 Mbaud); without it the
+function's own rate applies. Role `Syslink` (5) comes only from the board
+file: `SERn_FUNC` stops at 4 because the port cannot carry anything else,
+and 0 still turns it off. A port without a flow pin never offers
+syslink, so the `SERn_ALLOW` of boards without one did not change.
+The firmware has no syslink task yet (roadmap CF4): the port shows as
+`syslink-` in the ports STATUSTEXT.
+
+## Motor outputs: DShot and brushed PWM
+
+`[out.motor] protocol` picks the output driver, and nothing else does:
+
+| `protocol` | Driver | Needs |
+|---|---|---|
+| `dshot150`, `dshot300`, `dshot600` | `platform_embassy::dshot` (GPIO bitbang), an ESC behind each pin | a timer channel with DMA on each pin (lint; the bitbang does not use them yet) |
+| `brushed` | `platform_embassy::pwm` (timer PWM), a transistor and a brushed motor behind each pin | a timer channel on each pin and `pwm_hz` |
+| `pwm`, `oneshot125` | none yet (the outputs stay off) | `pwm` may give `pwm_hz` |
+
+`pwm_hz` is the PWM frequency of the group. All channels of a timer share
+one period register, so boardlint lets outputs share a timer only with
+the same protocol and the same frequency (`Res::Shared` in the solver
+keys on both); `pwm_hz` on a DShot group is an error, `brushed` without
+it is an error. At boot the platform takes the timer boardlint chose for
+each pin, computes prescaler and period from that timer's clock
+(`oxi_drivers::esc::brushed::timer_setup`: the finest period a 16-bit
+counter allows, refused below 100 ticks, so below 1 % duty resolution)
+and writes the duty every step. The Crazyflie's 328125 Hz on TIM2/TIM4
+(84 MHz) is 256 ticks: 8-bit duty, as the stock firmware. Its safe states
+are in [Drivers](drivers.md#brushed-motor-output).
+
+## Firmware start after a kept bootloader (`app_offset`)
+
+A board that keeps its own bootloader at the bottom of flash says where
+the firmware starts: `[board] app_offset = 0x4000` (bytes after the
+flash base; a multiple of 0x200, the vector table's alignment). This is
+a link-time fact, so it reaches the firmware twice:
+
+- **At build time:** `OXI_BOARD=<board.toml>` in the firmware build
+  (`crates/firmware/build.rs`) lints the board and, when the offset is not
+  0, links the firmware at the flash base plus the offset with a region
+  shorter by the offset (a moved copy of `link/memory.x`). The same build
+  writes the numbers for `main.rs`: the boot CRC reads its flash from the
+  link start, and the firmware points VTOR at its own vector table.
+  Without `OXI_BOARD`, or with a board without an offset, the firmware
+  links exactly as before. The code knows no board: one binary per
+  distinct offset, not per board.
+- **In the image** (record `TAG_APP_OFFSET`): at boot the firmware
+  compares it with its own link offset; a mismatch is the boot fault
+  `firmware linked for another app_offset` and arming is refused.
+
+## Loop rate (`loop_hz`)
+
+`[board] loop_hz` is the control loop rate the board is meant to run
+(the Crazyflie: 500 Hz, its IMU is on I2C; ADR-0024 D8). The firmware
+runs 1 kHz only, so an image that asks for another rate is the boot fault
+`board loop_hz not supported by firmware` (arming refused) instead of a
+silent 1 kHz. Running the rate is roadmap CF4.
+
+## Further LEDs
+
+`[led.<name>]` with `pin` and `active_low` (required, boards wire both
+ways) lists the LEDs beside the status LED (`board.led`). boardlint
+checks the pins; the image does not carry them yet.
+
+## Optional image records
+
+Format version 4 ends with the ADC block. Since ADR-0024 the payload may
+continue with records `tag, length, data`, each only when the board uses
+it:
+
+| Tag | Record | Data |
+|---|---|---|
+| 1 | `TAG_APP_OFFSET` | `u32` offset |
+| 2 | `TAG_LOOP_HZ` | `u16` Hz |
+| 3 | `TAG_OUTPUT_HZ` | `u32` per output, image order (0: not timer PWM) |
+| 4 | `TAG_UART_EXTRA` | UART index, flow pin, flags (bit 0 pull-up), `u32` baud (0: the function's own); one per UART |
+
+A board that uses none of them gives the same bytes as before (the GEPRC
+and `ornek-f405` images are byte-identical to those built before the
+records), so the version stayed 4. A decoder older than the records
+rejects an image that has them (trailing data), and the current decoder
+rejects an unknown tag or a record of the wrong length: a board feature
+is never dropped silently.

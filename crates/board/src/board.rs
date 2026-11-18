@@ -38,6 +38,21 @@ pub struct BoardDef {
     /// Analog inputs (battery voltage and current dividers).
     #[serde(default)]
     pub adc: Option<AdcDef>,
+    /// Further indicator LEDs; the key is the board's name for the LED
+    /// (`red_left`). The status LED stays `board.led`. Described for the
+    /// ground station and later use; not in the board image yet.
+    #[serde(default)]
+    pub led: BTreeMap<String, LedDef>,
+}
+
+/// One `[led.<name>]` entry.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LedDef {
+    /// The pin.
+    pub pin: String,
+    /// The LED lights when the pin is low (required: boards wire both ways).
+    pub active_low: bool,
 }
 
 /// The `[adc]` section: which pins carry the battery monitor's dividers.
@@ -71,6 +86,18 @@ pub struct BoardInfo {
     /// The LED lights when the pin is low (the usual wiring). Default true.
     #[serde(default = "yes")]
     pub led_active_low: bool,
+    /// Where the firmware starts in flash, bytes after the MCU's flash
+    /// base, when the board keeps its own bootloader below it (`None` or 0:
+    /// the firmware starts at the flash base). A link-time value: the
+    /// firmware is built for it (`OXI_BOARD`, see `crates/firmware/build.rs`)
+    /// and checks at boot that the image and its own link address agree.
+    #[serde(default)]
+    pub app_offset: Option<u32>,
+    /// Control loop rate this board is meant to run at, Hz (`None`: the
+    /// firmware's own rate). A firmware that cannot run the rate refuses
+    /// to arm instead of running another one silently.
+    #[serde(default)]
+    pub loop_hz: Option<u16>,
 }
 
 const fn yes() -> bool {
@@ -128,6 +155,17 @@ pub struct UartDef {
     /// What the board's silkscreen calls the pads (`T2/R2`, `RX2`, ...),
     /// shown by the ground station.
     pub label: Option<String>,
+    /// Flow-control input from the device on this port, CTS style: low =
+    /// the device can take bytes, high = stop sending. A GPIO, not the
+    /// UART's own CTS signal (any pin works). The `syslink` function needs
+    /// it.
+    pub flow: Option<String>,
+    /// The flow-control input gets the MCU's internal pull-up.
+    #[serde(default)]
+    pub flow_pull_up: bool,
+    /// Fixed baud rate of a device wired to this port that cannot be
+    /// configured (a radio co-processor); `None`: the function's own rate.
+    pub baud: Option<u32>,
 }
 
 /// Sensor instance.
@@ -159,6 +197,10 @@ pub struct OutputDef {
     pub pins: Vec<String>,
     /// Protocol.
     pub protocol: MotorProtocol,
+    /// Timer PWM frequency, Hz: required for `brushed`, allowed for `pwm`.
+    /// All channels of one timer run at one frequency, so outputs that end
+    /// up on the same timer must agree (boardlint checks it).
+    pub pwm_hz: Option<u32>,
 }
 
 /// Board definition from TOML text. The error text has the line/column and the field name.

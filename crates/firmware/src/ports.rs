@@ -145,6 +145,7 @@ const fn short(code: u8) -> &'static str {
         4 => "ubx",
         5 => "sa",
         6 => "tramp",
+        7 => "syslink",
         _ => "?",
     }
 }
