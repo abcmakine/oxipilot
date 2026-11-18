@@ -555,7 +555,8 @@ wire_struct!(Outputs {
     compliance,
     events,
     step_duration,
-    rate_sp_rps
+    rate_sp_rps,
+    height_m
 });
 
 wire_enum!(GnssFixType {

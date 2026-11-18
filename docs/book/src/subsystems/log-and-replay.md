@@ -42,7 +42,8 @@ rate loop's target, at the end of an `OUTPUTS` record (12 bytes), and in
 ADR-0025), at the end of a `STEP` record and as `BLOCK` mask bit 14 with
 a list after the battery's, each sample the time, the output count and
 that many `u16` eRPM periods in us (0: no reply), and the reason
-`NoEscRpm`, 26) changes with any field added to the header, to `Inputs` or to `Outputs`, or a
+`NoEscRpm`, 26; 21 added `Outputs::height_m`, the height above the
+ground reference, at the end of an `OUTPUTS` record (4 bytes)) changes with any field added to the header, to `Inputs` or to `Outputs`, or a
 new wire tag (an event, a reject reason, a command, a flight mode, a
 frame; `crates/log/src/wire.rs`); a different version is refused, never
 misread. A tag is never reused.
@@ -218,8 +219,8 @@ cargo run --release -p logdec -- target/b.oxl --gyro-spectrum --from 12 --to 22 
   `gnss.csv`, `rc.csv` (18 channels, link quality), `outputs.csv` (mode,
   control mode, armed, motor commands, attitude as Euler angles, rates,
   position, velocity, demanded torque and thrust, saturation, step
-  time, and last the rate setpoint `rate_sp_x_rps`..`rate_sp_z_rps`,
-  schema 19), `events.csv` (core events, commands, parameter changes, logger
+  time, the rate setpoint `rate_sp_x_rps`..`rate_sp_z_rps` (schema 19)
+  and last `height_m`, the height above the ground reference (schema 21)), `events.csv` (core events, commands, parameter changes, logger
   notes, the motor-held and overloaded flags). A kind without records is
   left out.
 - **`--summary`**: the header (schema, loop rate, seed, reset cause,

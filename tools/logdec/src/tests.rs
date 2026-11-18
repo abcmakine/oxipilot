@@ -83,8 +83,9 @@ fn an_sitl_replay_log_decodes_completely() {
     let cols = out[0].split(',').count();
     assert!(out.iter().all(|l| l.split(',').count() == cols));
     assert!(out[0].contains("motor4") && out[0].contains(",armed,"));
-    // Schema 19: the rate loop's target, last, beside the measured rate.
-    assert!(out[0].ends_with(",rate_sp_x_rps,rate_sp_y_rps,rate_sp_z_rps"));
+    // Schema 19: the rate loop's target beside the measured rate; schema
+    // 21: the height above the ground reference, last.
+    assert!(out[0].ends_with(",rate_sp_x_rps,rate_sp_y_rps,rate_sp_z_rps,height_m"));
     assert!(out[0].contains(",rate_x_rps,"));
 
     let s = summary(&d);

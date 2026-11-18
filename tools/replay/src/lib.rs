@@ -271,6 +271,9 @@ pub fn compare(logged: &Outputs, actual: &Outputs, tol: f32) -> Vec<(&'static st
     }
     vec3!("demanded_wrench.force_n", demanded_wrench.force_n);
     vec3!("demanded_wrench.torque_nm", demanded_wrench.torque_nm);
+    if !close(l.height_m, a.height_m, tol) {
+        d.push(("height_m", format!("{} / {}", l.height_m, a.height_m)));
+    }
     d
 }
 

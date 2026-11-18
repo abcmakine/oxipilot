@@ -324,7 +324,9 @@ fn snapshot(o: Option<&core_types::Outputs>, flown_s: u32) -> Snapshot<'static> 
         cells,
         warning,
         flight_s: flown_s,
-        altitude_m: vertical.map(|s| s.altitude_m()),
+        altitude_m: o
+            .filter(|o| o.state.flags.vertical_valid)
+            .map(|o| o.height_m),
         climb_mps: vertical.map(|s| s.climb_rate_mps()),
         throttle_pct,
         link,

@@ -651,6 +651,16 @@ impl Autopilot {
             out.events.push(t, Event::HeadingReset);
         }
         out.state = self.estimator.state(t);
+        // Ground reference: while disarmed the vehicle stands on the
+        // ground, so the reference follows the estimate and a barometer
+        // that drifts on the bench does not show as height. Arming
+        // freezes it (bench 2026-11-18: +1.5 m after seven minutes).
+        if out.state.flags.vertical_valid && out.state.altitude_m().is_finite() {
+            if self.mode == FlightMode::Disarmed {
+                self.home_alt_m = out.state.altitude_m();
+            }
+            out.height_m = out.state.altitude_m() - self.home_alt_m;
+        }
 
         // 3b. Compliance, before commands: arming sees the current decision.
         self.fence_input = self.fence_input_from(&out.state);

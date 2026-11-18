@@ -2481,6 +2481,30 @@ image version 4.
   (The RC, switches and RC-on-a-change logging were seen in the second
   run below.)
 
+## Bench notes (2026-11-19): a vehicle on the desk shown in the air
+
+- **Seen:** OxiDeck showed the board about 3 m up after it had been
+  powered for a while. Measured by listening only (battery in, RC up,
+  disarmed, on the desk): `LOCAL_POSITION_NED` height within 0.3 m of
+  zero 5 minutes after power-up, between +0.4 and +1.5 m after 7.
+- **Cause:** the height zero was the estimator's start point, taken once
+  at power-up; the barometer drifts as the board warms (the VTX heats it
+  with a battery in) and nothing held the ground at zero. Flight logic
+  was not affected (home height is taken at arming); the number shown to
+  the operator, to OxiDeck's hop and on the OSD was.
+- **Fix:** `Outputs::height_m`, the height above the ground reference.
+  Disarmed, the reference follows the estimate (the ground reads zero);
+  arming freezes it. `LOCAL_POSITION_NED.z` and the OSD altitude use it.
+  The estimator is untouched. Log schema 21 (`height_m` at the end of
+  `OUTPUTS`, column `height_m` in `outputs.csv`), replay compares it.
+  Tests: a 30 Pa drift over 15 s leaves a disarmed vehicle at zero, a
+  further drift after arming shows as height.
+- **On the board (no battery, disarmed):** the build before read +2.59 m
+  at 1121 s of uptime; this build reads 0.00 m through its first minute,
+  load 25 %, worst step 484 us. `hotpath`: 35653 instructions against
+  the baseline's 35623 (within tolerance, baseline not rewritten).
+  Not verified: the height after arming, on a battery.
+
 ## Bench notes (2026-11-18, second run): battery, RC, armed without propellers
 
 GEPRC F405, 6S pack, RC on, propellers off; the owner armed and moved the

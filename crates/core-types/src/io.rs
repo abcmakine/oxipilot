@@ -201,6 +201,15 @@ pub struct Outputs {
     /// Logged so the inner loop can be judged on its own: target against
     /// the measured `state.gyro_rps`.
     pub rate_sp_rps: Vec3,
+    /// Height above the ground reference, m (up positive); zero while
+    /// the height estimate is not valid (`state.flags.vertical_valid`
+    /// says whether it is).
+    ///
+    /// The reference is the estimate's height while disarmed (the vehicle
+    /// stands on the ground, so the ground reads zero however long the
+    /// barometer drifts before take-off) and stays where it was at arming
+    /// for the whole flight. This is the height an operator is shown.
+    pub height_m: f32,
 }
 
 impl Default for Outputs {
@@ -230,6 +239,7 @@ impl Outputs {
             events: EventQueue::new(),
             step_duration: None,
             rate_sp_rps: Vec3::ZERO,
+            height_m: 0.0,
         }
     }
 

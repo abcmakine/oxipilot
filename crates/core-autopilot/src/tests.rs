@@ -3116,3 +3116,63 @@ fn two_rc_functions_on_one_channel_refuse_arming() {
     assert!(refused(&o, RejectReason::RcChannels), "{:?}", o.events);
     assert_eq!(a.mode(), FlightMode::Disarmed);
 }
+
+/// A desk step as `desk_step`, with the barometer reading `pressure_pa`.
+fn desk_step_at(a: &mut Autopilot, k: u64, r: RcInput, pressure_pa: f32) -> Outputs {
+    let ts = t(k * 1000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    let b = [core_types::BaroSample {
+        t: ts,
+        id: SensorId(0),
+        pressure_pa,
+        temp_c: 25.0,
+    }];
+    a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            baro: if k.is_multiple_of(20) { &b } else { &[] },
+            rc: Some(r),
+            ..Inputs::empty()
+        },
+    )
+}
+
+#[test]
+fn a_drifting_barometer_does_not_lift_a_disarmed_vehicle_off_the_ground() {
+    // Bench 2026-11-18: the board on the desk read +1.5 m seven minutes
+    // after power-up. Disarmed, the ground is the reference.
+    let mut a = Autopilot::new(Config::sitl());
+    let idle = rc8(1000, 1000, 1000);
+    let mut o = Outputs::default();
+    for k in 0..1500 {
+        o = desk_step_at(&mut a, k, idle, 90_000.0);
+    }
+    assert!(o.height_m.abs() < 0.05, "{}", o.height_m);
+    // 30 Pa lower over 15 s: about 3 m of apparent climb.
+    for k in 1500..16_500 {
+        let p = 90_000.0 - 30.0 * (k - 1500) as f32 / 15_000.0;
+        o = desk_step_at(&mut a, k, idle, p);
+    }
+    assert!(o.state.altitude_m() > 2.0, "{}", o.state.altitude_m());
+    assert!(o.height_m.abs() < 0.05, "{}", o.height_m);
+
+    // Armed, the reference stays: a further change shows as height.
+    let _ = desk_step_at(&mut a, 16_500, rc8(1000, 2000, 1000), 89_970.0);
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    for k in 16_501..21_500 {
+        let p = 89_970.0 - 10.0 * (k - 16_500) as f32 / 5000.0;
+        o = desk_step_at(&mut a, k, rc8(1000, 2000, 1000), p);
+    }
+    assert!(o.height_m > 0.5, "{}", o.height_m);
+}
+
+#[test]
+fn the_height_is_zero_and_flagged_invalid_before_the_estimate_has_one() {
+    let mut a = ap();
+    let o = a.step(t(0), &Inputs::empty());
+    assert!(!o.state.flags.vertical_valid);
+    assert_eq!(o.height_m, 0.0);
+}

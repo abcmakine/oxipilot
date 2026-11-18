@@ -373,7 +373,7 @@ impl MavlinkBridge {
         if t >= self.next_local_us {
             self.next_local_us = t + 200_000;
             #[allow(clippy::cast_possible_truncation, reason = "wraps by definition")]
-            if let Some(p) = oxi_report::local_position(&o.state, (t / 1000) as u32) {
+            if let Some(p) = oxi_report::local_position(&o.state, o.height_m, (t / 1000) as u32) {
                 self.push(&p);
             }
         }

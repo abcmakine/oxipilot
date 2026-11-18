@@ -2258,7 +2258,7 @@ fn sys_status(imu_seen: &mut u8) -> SysStatus {
 fn height_message() -> Option<oxi_mavlink::LocalPositionNed> {
     let o = OUTPUTS.latest()?;
     let ms = u32::try_from(o.state.t.as_micros() / 1000).unwrap_or(u32::MAX);
-    oxi_report::local_position(&o.state, ms)
+    oxi_report::local_position(&o.state, o.height_m, ms)
 }
 
 fn status() -> StatusText {

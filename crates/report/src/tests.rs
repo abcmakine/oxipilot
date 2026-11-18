@@ -148,19 +148,18 @@ fn no_height_is_sent_while_the_height_estimate_is_not_valid() {
         attitude_valid: true,
         ..StateFlags::default()
     };
-    assert!(local_position(&state(flags), 10).is_none());
+    assert!(local_position(&state(flags), 0.3, 10).is_none());
     let not_started = StateFlags {
         vertical_valid: true,
         ..StateFlags::default()
     };
-    assert!(local_position(&state(not_started), 10).is_none());
-    let mut bad = state(StateFlags {
+    assert!(local_position(&state(not_started), 0.3, 10).is_none());
+    let bad = state(StateFlags {
         initialized: true,
         vertical_valid: true,
         ..StateFlags::default()
     });
-    bad.pos_ned_m.z = f32::NAN;
-    assert!(local_position(&bad, 10).is_none());
+    assert!(local_position(&bad, f32::NAN, 10).is_none());
 }
 
 #[test]
@@ -170,7 +169,7 @@ fn a_height_without_a_horizontal_position_sends_nan_for_north_and_east() {
         vertical_valid: true,
         ..StateFlags::default()
     };
-    let m = local_position(&state(flags), 1234).expect("height is valid");
+    let m = local_position(&state(flags), 0.3, 1234).expect("height is valid");
     assert_eq!(m.time_boot_ms, 1234);
     assert_eq!((m.z, m.vz), (-0.3, -0.5));
     assert!(m.x.is_nan() && m.y.is_nan() && m.vx.is_nan() && m.vy.is_nan());
@@ -185,7 +184,7 @@ fn a_full_estimate_sends_the_whole_local_position() {
         horizontal_velocity_valid: true,
         ..StateFlags::default()
     };
-    let m = local_position(&state(flags), 0).expect("valid");
+    let m = local_position(&state(flags), 0.3, 0).expect("valid");
     assert_eq!((m.x, m.y, m.z), (1.0, 2.0, -0.3));
     assert_eq!((m.vx, m.vy, m.vz), (0.1, 0.2, -0.5));
 }
