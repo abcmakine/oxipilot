@@ -221,15 +221,13 @@ a link-time fact, so it reaches the firmware twice:
 
 ## Loop rate (`loop_hz`)
 
-`[board] loop_hz` is the control loop rate the board is meant to run
-(the Crazyflie: 500 Hz, its IMU is on I2C; ADR-0024 D8). The firmware
-runs 1 kHz only, so an image that asks for another rate is the boot fault
-`board loop_hz not supported by firmware` (arming refused) instead of a
-silent 1 kHz. Running the rate is the next step, with the nano vehicle
-model (roadmap CF6). Until then the
-Crazyflie image boots with that fault: the IMU is not created (the check
-comes first), the I/O tasks (syslink, the radio MAVLink link, USB, the
-barometer) run.
+`[board] loop_hz` is the control loop rate the board runs (the
+Crazyflie: 500 Hz, its IMU is on I2C; ADR-0024 D8). The firmware runs the
+rates in `oxi_board::load::SUPPORTED_LOOP_HZ` (500 and 1000 Hz); without
+the field a board runs 1 kHz as before. Any other rate is the boot fault
+`board loop_hz not supported by firmware` (arming refused; the IMU is not
+created, the check comes first) instead of a silent 1 kHz, and boardlint
+warns about it. What the rate changes in the firmware: [Timing](../architecture/timing.md#loop-rate-from-the-board-image).
 
 ## Further LEDs
 

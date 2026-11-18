@@ -36,12 +36,16 @@ use platform_embassy::spi::{SpiBus, SpiDev};
 
 use crate::NoI2c;
 
-/// Logged steps per block.
+/// Logged steps per block (a block size, not a time: 10 ms at 1 kHz,
+/// 20 ms at 500 Hz).
 const BLOCK_STEPS: u32 = 10;
-/// Replay mode: `OUTPUTS` every this many steps (20 Hz at 1 kHz), from the
-/// control interrupt, paired with the step that ends a block.
+/// The step divisors below are written for a 1 kHz loop, in steps (= ms);
+/// [`Every::at`] turns them into the same time at the board's loop rate.
+///
+/// Replay mode: `OUTPUTS` every this many steps (20 Hz), from the control
+/// interrupt, paired with the step that ends a block.
 const OUTPUT_EVERY: u32 = 50;
-/// Normal mode: IMU samples from every this many steps (250 Hz at 1 kHz).
+/// Normal mode: IMU samples from every this many steps (250 Hz).
 const IMU_EVERY: u32 = 4;
 /// Normal mode: the writer logs the latest outputs this often, ms (25 Hz).
 const NORMAL_OUTPUT_MS: u64 = 40;
@@ -52,6 +56,33 @@ const RC_EVERY: u32 = 100;
 const THIN_IMU_EVERY: u32 = 100;
 /// Normal mode, disarmed: baro and RC at most this often, steps (1 Hz).
 const THIN_SLOW_EVERY: u32 = 1000;
+
+/// The step divisors at the loop rate the log runs at.
+#[derive(Clone, Copy)]
+struct Every {
+    output: u32,
+    imu: u32,
+    rc: u32,
+    thin_imu: u32,
+    thin_slow: u32,
+}
+
+impl Every {
+    /// The 1 kHz divisors kept the same in time at `loop_hz` (identical at
+    /// 1 kHz). The replay outputs stay on a block's last step: a multiple
+    /// of [`BLOCK_STEPS`], rounded down, at least one block.
+    fn at(loop_hz: u16) -> Self {
+        let n = |ms| oxi_board::load::steps_in_ms(ms, loop_hz);
+        let output = (n(OUTPUT_EVERY) / BLOCK_STEPS).max(1) * BLOCK_STEPS;
+        Self {
+            output,
+            imu: n(IMU_EVERY),
+            rc: n(RC_EVERY),
+            thin_imu: n(THIN_IMU_EVERY),
+            thin_slow: n(THIN_SLOW_EVERY),
+        }
+    }
+}
 /// Normal mode, disarmed: the writer logs the outputs this often, ms (1 Hz).
 const THIN_OUTPUT_MS: u64 = 1000;
 /// Normal mode: parameter changes one step can carry.
@@ -338,13 +369,15 @@ pub struct Feed {
     held: bool,
     /// Normal mode: the last logged `system_overloaded` (logged on change).
     overloaded: bool,
+    /// The step divisors at the loop rate.
+    every: Every,
 }
 
 impl Feed {
     /// Starts the log with its header (call before the control loop runs).
     /// The header carries the parameter table, `LOG_MODE` included, so a
     /// reader knows whether the log is replayable.
-    pub fn new(header: &oxi_log::LogHeader, m: Mode) -> Self {
+    pub fn new(header: &oxi_log::LogHeader, m: Mode, loop_hz: u16) -> Self {
         #[allow(clippy::cast_possible_truncation, reason = "0..=2")]
         MODE.store(
             match m {
@@ -370,6 +403,7 @@ impl Feed {
             pacer: Pacer::new(),
             held: false,
             overloaded: false,
+            every: Every::at(loop_hz),
         }
     }
 
@@ -404,7 +438,7 @@ impl Feed {
         if self.k.is_multiple_of(BLOCK_STEPS) {
             self.flush();
         }
-        if self.k.is_multiple_of(OUTPUT_EVERY) {
+        if self.k.is_multiple_of(self.every.output) {
             self.deferred = Some(*o);
         }
     }
@@ -423,8 +457,12 @@ impl Feed {
         PACE.store(pace as u8, Ordering::Relaxed);
         // Steps between IMU samples, RC frames and baro samples; 0: none.
         let (imu_every, rc_every, baro_every) = match pace {
-            Pace::Full => (IMU_EVERY, RC_EVERY, 1),
-            Pace::Thin => (THIN_IMU_EVERY, THIN_SLOW_EVERY, THIN_SLOW_EVERY),
+            Pace::Full => (self.every.imu, self.every.rc, 1),
+            Pace::Thin => (
+                self.every.thin_imu,
+                self.every.thin_slow,
+                self.every.thin_slow,
+            ),
             Pace::Stopped => (0, 0, 0),
         };
         let imu = if imu_every != 0 && self.k.is_multiple_of(imu_every) {
@@ -668,7 +706,11 @@ pub async fn run(image: Option<BoardImage>) -> ! {
             && pace != Pace::Stopped as u8
             && embassy_time::Instant::now() >= next_out
         {
-            let every = if pace == Pace::Thin as u8 { THIN_OUTPUT_MS } else { NORMAL_OUTPUT_MS };
+            let every = if pace == Pace::Thin as u8 {
+                THIN_OUTPUT_MS
+            } else {
+                NORMAL_OUTPUT_MS
+            };
             next_out += embassy_time::Duration::from_millis(every);
             if let Some(o) = crate::OUTPUTS.latest() {
                 let mut b = [0u8; 300];

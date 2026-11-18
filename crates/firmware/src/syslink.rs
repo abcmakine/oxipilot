@@ -14,14 +14,17 @@
 //! - battery reports go to the core as `BatterySample` through
 //!   `battery::SAMPLE`, the same path as an ADC battery pin;
 //! - the radio's RSSI is kept for telemetry and the virtual sticks' link
-//!   quality.
+//!   quality;
+//! - the battery report's charging and USB-power flags hold the motor
+//!   outputs ([`power_hold`]): arming is refused while the vehicle charges
+//!   or runs on USB power (ADR-0024 section 8).
 //!
 //! Other CRTP ports (the stock commander, console, platform) are counted
 //! and ignored: pilot input comes as MAVLink `MANUAL_CONTROL` in the
 //! tunnel (ADR-0024 D2).
 
 use core::cell::RefCell;
-use core::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 use core_types::{BatterySample, SensorId, Timestamp};
 use embassy_sync::blocking_mutex::Mutex;
@@ -52,6 +55,10 @@ static RADIO_TX: AtomicU32 = AtomicU32::new(0);
 static BAD: AtomicU32 = AtomicU32::new(0);
 static UP_LOST: AtomicU32 = AtomicU32::new(0);
 static FLOW_STOPS: AtomicU32 = AtomicU32::new(0);
+/// The last battery report said charging or USB powered. Kept until a
+/// report says otherwise: a co-processor that stops reporting does not
+/// release it.
+static POWER_HOLD: AtomicBool = AtomicBool::new(false);
 /// USART instance in use (0: no syslink port).
 static INSTANCE: AtomicU32 = AtomicU32::new(0);
 
@@ -103,6 +110,7 @@ pub async fn task(mut port: Port) -> ! {
                     }
                 }
                 Received::Battery(b) => {
+                    POWER_HOLD.store(b.charging || b.usb_powered, Ordering::Relaxed);
                     #[allow(
                         clippy::cast_possible_truncation,
                         clippy::cast_sign_loss,
@@ -154,6 +162,13 @@ pub fn alive() -> bool {
 /// Whether a syslink port runs.
 pub fn running() -> bool {
     INSTANCE.load(Ordering::Relaxed) != 0
+}
+
+/// The power co-processor reports the vehicle charging or on USB power:
+/// the motor outputs are held (`Inputs::motor_outputs_held`, arming
+/// refused). False on a board without a syslink port.
+pub fn power_hold() -> bool {
+    POWER_HOLD.load(Ordering::Relaxed)
 }
 
 /// The radio's RSSI, dBm, while fresh (Crazyradio only).

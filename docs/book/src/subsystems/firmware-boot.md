@@ -8,7 +8,7 @@ Three execution contexts, by priority (ADR-0002):
 
 | Context | Runs | Must not |
 |---|---|---|
-| TIM6 interrupt, 1 kHz, priority 0x10 | IMU read, `Autopilot::step`, DShot frames, log copy | wait, allocate, or take more than ~0.6 ms (worst measured armed: 603 us; an overrun skips a step and starves everything below) |
+| TIM6 interrupt, the board's `loop_hz` (1 kHz by default), priority 0x10 | IMU read, `Autopilot::step`, DShot frames, log copy | wait, allocate, or take more than ~0.6 ms (worst measured armed: 603 us; an overrun skips a step and starves everything below) |
 | I/O executor (UART4 interrupt, 0x70) | USB and MAVLink, RC, VTX, GNSS, baro, compass, syslink and the radio MAVLink link, log encoder | block the control loop (they only exchange data through topics, atomics and SPSC queues) |
 | Thread mode | flight-log writer (flash erase and program) | - (lowest; stalls here only fill the ring) |
 
@@ -111,8 +111,9 @@ firmware's clock configuration).
 8. **Core:** `Autopilot::new(Config)` with the reset cause, the loaded
    parameters, the compliance profile, the vehicle on the `FRAME_TYPE`
    frame, the board's motor output count and `platform_fault`.
-9. **Watchdog starts**, then the 1 kHz control timer; then USB and the
-   MAVLink link.
+9. **Watchdog starts**, then the control timer at the board image's
+   `loop_hz` (1 kHz without one; [Timing](../architecture/timing.md#loop-rate-from-the-board-image));
+   then USB and the MAVLink link.
 
 A failing step is reported, not hidden: the boot code goes into
 STATUSTEXT and the heartbeat shows CRITICAL. A board image without a

@@ -11,8 +11,10 @@
 //! 4. every failure becomes a STATUSTEXT on USB; the firmware never fails
 //!    silently and stays reachable for a new image.
 //!
-//! Control loop (ADR-0002): TIM6 interrupt at 1 kHz reads the IMU and calls
-//! `Autopilot::step()` - no async. Embassy runs only USB I/O.
+//! Control loop (ADR-0002): TIM6 interrupt at the board image's `loop_hz`
+//! (1 kHz when the image names none; [`oxi_board::load::SUPPORTED_LOOP_HZ`])
+//! reads the IMU and calls `Autopilot::step()` - no async. Embassy runs only
+//! USB I/O.
 #![no_std]
 #![no_main]
 
@@ -34,7 +36,7 @@ mod vtx;
 use core::cell::UnsafeCell;
 use core::fmt::Write as _;
 use core::panic::PanicInfo;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use core_autopilot::{Autopilot, Config};
 use core_math::QuatExt;
@@ -53,7 +55,7 @@ use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_usb::driver::EndpointError;
 use oxi_board::fwstamp;
 use oxi_board::image::{BoardImage, BusKind, NONE};
-use oxi_board::load::{LoadWindow, OVERLOAD_PERCENT};
+use oxi_board::load::{DEFAULT_LOOP_HZ, LoadWindow, OVERLOAD_PERCENT, steps_in_ms};
 use oxi_bus::Topic;
 use oxi_drivers::{Baro, BaroDevice, BusHandle, Imu, ImuDevice};
 use oxi_hal::Watchdog as _;
@@ -136,6 +138,8 @@ struct Ctrl {
     cmd_rx: oxi_bus::Subscriber<'static, core_types::StampedCommand, 4>,
     /// Steps since the table was last published.
     since_table: u16,
+    /// Steps between two table publications (250 ms of steps).
+    table_every: u16,
     /// 1 s average step load (`oxi_board::load`); its flag refuses arming.
     load: LoadWindow,
     /// Yaw-rate oscillation over the running second (bench diagnostic).
@@ -164,7 +168,7 @@ static PLAIN_STEP_MAX_US: AtomicU32 = AtomicU32::new(0);
 /// ([`worst_text`]). One writer (the control interrupt); a reader may see
 /// two steps mixed, which a diagnostic line can live with.
 static WORST: [AtomicU32; 7] = [const { AtomicU32::new(0) }; 7];
-/// Average step load of the last full 1 s window, percent of the 1 ms
+/// Average step load of the last full 1 s window, percent of the step
 /// period (`u32::MAX` before the first window closed), and the highest
 /// window since boot. Written once a second by the control interrupt.
 static LOAD_PERCENT: AtomicU32 = AtomicU32::new(u32::MAX);
@@ -179,6 +183,8 @@ static YAW_OSC_MAX: AtomicU32 = AtomicU32::new(0);
 /// hysteresis, and keeps the peak. A control-loop oscillation shows up as
 /// a frequency here; the 8 Hz motor telemetry aliases it away.
 struct YawOsc {
+    /// Steps in one second at the loop rate.
+    window: u16,
     steps: u16,
     crossings: u16,
     positive: bool,
@@ -189,8 +195,9 @@ impl YawOsc {
     /// Below this the sign is not trusted (about 1 deg/s).
     const HYSTERESIS_RPS: f32 = 0.02;
 
-    const fn new() -> Self {
+    const fn new(loop_hz: u16) -> Self {
         Self {
+            window: loop_hz,
             steps: 0,
             crossings: 0,
             positive: false,
@@ -198,7 +205,7 @@ impl YawOsc {
         }
     }
 
-    /// One step; after 1000 steps gives the packed result.
+    /// One step; after a second of steps gives the packed result.
     fn add(&mut self, yaw_rps: f32) -> Option<u32> {
         if yaw_rps > Self::HYSTERESIS_RPS && !self.positive {
             self.positive = true;
@@ -212,7 +219,7 @@ impl YawOsc {
             self.peak_rps = a;
         }
         self.steps += 1;
-        if self.steps < 1000 {
+        if self.steps < self.window {
             return None;
         }
         #[allow(
@@ -228,7 +235,7 @@ impl YawOsc {
         Some(packed)
     }
 }
-/// Periods missed because a step outlasted 1 ms.
+/// Periods missed because a step outlasted its period.
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// After an overrun the next period is left empty so I/O still runs.
 static SKIP_NEXT: AtomicBool = AtomicBool::new(false);
@@ -287,8 +294,16 @@ mod layout {
 const FLASH_BASE: usize = layout::FLASH_ORIGIN + layout::APP_OFFSET;
 /// Firmware region from there: sectors 0-9 (memory.x) minus the offset.
 const FIRMWARE_MAX: usize = layout::APP_LEN;
-/// The control loop rate [`start_loop_timer`] runs.
-const LOOP_HZ: u16 = 1000;
+/// The control loop rate [`start_loop_timer`] runs, Hz: the board image's
+/// `loop_hz` ([`fits_this_firmware`]), [`DEFAULT_LOOP_HZ`] without an image
+/// or with a rate this firmware does not run (that boot is a fault). Written
+/// once at boot, before the loop timer starts.
+static LOOP_HZ: AtomicU16 = AtomicU16::new(DEFAULT_LOOP_HZ);
+
+/// The control loop rate, Hz ([`LOOP_HZ`]).
+pub fn loop_hz() -> u16 {
+    LOOP_HZ.load(Ordering::Relaxed)
+}
 
 /// Checks the flashed image against its stamp (~20 ms at 168 MHz).
 fn check_firmware() {
@@ -387,14 +402,13 @@ fn panic(_info: &PanicInfo) -> ! {
 
 /// Whether the board image fits this build: the same application offset
 /// as the link address (`board.app_offset`, `OXI_BOARD` at build time) and
-/// a loop rate this firmware runs.
-fn fits_this_firmware(b: &BoardImage) -> Result<(), u8> {
+/// a loop rate this firmware runs (`oxi_board::load::loop_rate`); gives
+/// that rate.
+fn fits_this_firmware(b: &BoardImage) -> Result<u16, u8> {
     if usize::try_from(b.app_offset).ok() != Some(layout::APP_OFFSET) {
         Err(BOOT_APP_OFFSET)
-    } else if b.loop_hz != 0 && b.loop_hz != LOOP_HZ {
-        Err(BOOT_LOOP_RATE)
     } else {
-        Ok(())
+        oxi_board::load::loop_rate(b.loop_hz).ok_or(BOOT_LOOP_RATE)
     }
 }
 
@@ -540,12 +554,19 @@ fn baro_status() -> StatusText {
     }
 }
 
-/// TIM6 update interrupt at 1 kHz ([`LOOP_HZ`]; APB1 timer clock 84 MHz).
-fn start_loop_timer() {
+/// TIM6 update interrupt at `loop_hz` ([`LOOP_HZ`]; APB1 timer clock
+/// 84 MHz, prescaled to 1 MHz: the reload is the period in microseconds).
+fn start_loop_timer(loop_hz: u16) {
     pac::RCC.apb1enr().modify(|w| w.set_tim6en(true));
     let t = pac::TIM6;
     t.psc().write_value(83); // 1 MHz
-    t.arr().write(|w| w.set_arr(999)); // 1 kHz
+    let period_us = 1_000_000 / u32::from(loop_hz.max(1));
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a supported rate: at most 65536 us"
+    )]
+    let arr = period_us.saturating_sub(1).min(0xFFFF) as u16;
+    t.arr().write(|w| w.set_arr(arr)); // 999 at 1 kHz, 1999 at 500 Hz
     t.dier().modify(|w| w.set_uie(true));
     t.cr1().modify(|w| w.set_cen(true));
     // SAFETY: core peripherals are configured once here, before the
@@ -679,8 +700,9 @@ fn TIM6_DAC() {
             rc: rc_in,
             params: &ups[..k],
             commands: &cmds[..nc],
-            // ADR-0018: an ESC link session has (or just had) the pins.
-            motor_outputs_held: escid::held(now_ms),
+            // ADR-0018: an ESC link session has (or just had) the pins;
+            // ADR-0024: the power co-processor reports charging or USB.
+            motor_outputs_held: escid::held(now_ms) || syslink::power_hold(),
             // The last full 1 s window averaged at or above 80 %.
             system_overloaded: c.load.overloaded(),
             ..Inputs::empty()
@@ -716,7 +738,7 @@ fn TIM6_DAC() {
         at[3] = cycles().wrapping_sub(before);
         OUTPUTS.publish(o);
         c.since_table = c.since_table.saturating_add(1);
-        if k > 0 || c.since_table >= 250 {
+        if k > 0 || c.since_table >= c.table_every {
             flags |= 1 << 6;
             params::TABLE.publish(*c.ap.params());
             c.since_table = 0;
@@ -814,7 +836,10 @@ async fn main(_thread: Spawner) {
 
     let mut boot = BOOT_OK;
     let (imu, rotation) = match &image {
-        Ok(b) => match fits_this_firmware(b).and_then(|()| setup_imu(b)) {
+        Ok(b) => match fits_this_firmware(b).and_then(|hz| {
+            LOOP_HZ.store(hz, Ordering::Relaxed);
+            setup_imu(b)
+        }) {
             Ok((imu, r)) => (Some(imu), r),
             Err(code) => {
                 boot = code;
@@ -850,7 +875,9 @@ async fn main(_thread: Spawner) {
             .map_or(0, |m| u8::try_from(m.len()).unwrap_or(u8::MAX)),
         Ordering::Relaxed,
     );
+    let loop_hz = loop_hz();
     let config = Config {
+        loop_rate_hz: f32::from(loop_hz),
         reset_cause: reset,
         params: table,
         // The vehicle model of the frame the user chose (ADR-0016), scaled
@@ -880,7 +907,9 @@ async fn main(_thread: Spawner) {
             platform_fault: config.platform_fault,
         },
         log::Mode::from_param(table.i32(core_autopilot::params::LOG_MODE)),
+        loop_hz,
     );
+    let table_every = u16::try_from(steps_in_ms(250, loop_hz)).unwrap_or(u16::MAX);
     let ctrl = Ctrl {
         ap: Autopilot::new(config),
         log: feed,
@@ -896,15 +925,16 @@ async fn main(_thread: Spawner) {
         mag_seen: 0,
         param_rx: params::CHANGES.subscribe(),
         cmd_rx: COMMANDS.subscribe(),
-        since_table: 250,
-        load: LoadWindow::new(),
-        yaw_osc: YawOsc::new(),
+        since_table: table_every,
+        table_every,
+        load: LoadWindow::for_rate(loop_hz),
+        yaw_osc: YawOsc::new(loop_hz),
     };
     params::TABLE.publish(table);
     let t0_us = ctrl.t0_us;
     // SAFETY: the timer (the only other user) is not running yet.
     unsafe { *CTRL.0.get() = Some(ctrl) };
-    start_loop_timer();
+    start_loop_timer(loop_hz);
 
     // Every I/O task runs on an executor above thread mode; thread mode is
     // left to the flight log writer, whose flash waits then hold up only
@@ -1681,7 +1711,7 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
             result::DENIED
         } else {
             motors::BEEP_TONE.store(tone, Ordering::Relaxed);
-            motors::BEEP_LEFT.store(motors::BEEP_FRAMES, Ordering::Relaxed);
+            motors::BEEP_LEFT.store(motors::beep_frames(), Ordering::Relaxed);
             result::ACCEPTED
         }
     } else if c.command == escid::CMD_ESC_IDENTIFY {

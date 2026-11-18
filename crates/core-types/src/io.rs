@@ -80,7 +80,9 @@ pub struct Inputs<'a> {
     /// `None` = no upload this step.
     pub mission: Option<&'a [MissionItem]>,
     /// The platform holds the motor outputs: an ESC link session runs or
-    /// ended less than 5 s ago (ADR-0018). Arming is refused while it is
+    /// ended less than 5 s ago (ADR-0018), or the vehicle's power
+    /// co-processor reports it charging or on USB power (ADR-0024
+    /// section 8). Arming is refused while it is
     /// set (`RejectReason::OutputsHeld`), whoever asks. A state, not an
     /// event: the platform sets it in every step it holds.
     pub motor_outputs_held: bool,

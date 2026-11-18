@@ -104,6 +104,7 @@ owner's bench; what can be done in SITL comes first.
 | CF0 (ADR-0024) | Crazyflie as the first-flight vehicle: feasibility study for the brushed 2.1+ (primary) and the 2.1 Brushless; BMI088, BMP388 drivers and the `oxi-crtp` syslink/CRTP crate | **done, host side only** (2026-11-18; see CF0 notes); nothing wired into the firmware, nothing on hardware | ADR-0024 (pin maps from Bitcraze schematics, bootloader and DFU, link over Crazyradio and BLE, gap table with additive/restructuring per change, no-stick take-off, staged plan CF0..CF11, decisions D1..D8); roadmap track CF; `imu::bmi088` (I2C with gyro address search, SPI with dummy byte) and `baro::bmp388` (BMP388/BMP390) in the manifest at tier 0; `oxi-crtp` (Apache-2.0: syslink parser/encoder, CRTP packet, commander setpoint, thrust lock, battery and RSSI); trace player `@addr` and `N` lines; 39 new tests |
 | CF2, CF3, CF5 (ADR-0024) | Crazyflie as data: board schema additions, `boards/crazyflie-2-1.toml`, firmware build at the board's `app_offset` (0x08004000), brushed PWM motor output | **Open: host side done and tested, firmware builds for both boards; nothing flashed, nothing on a vehicle** (2026-11-18; see CF2/CF3/CF5 notes) | schema: `brushed` + `pwm_hz`, UART `syslink` + `flow`/`flow_pull_up`/`baud`, `[board] app_offset`/`loop_hz`, `[led.*]`; image records (version 4, GEPRC image byte-identical); `UartFunction::Syslink` (7), `Role::Syslink` (5); MCU table: TIM2/TIM4/I2C3/I2C1 functions on the Crazyflie pins; firmware `build.rs` with `OXI_BOARD`, `link/memory.x`, VTOR, image fit check; `oxi_drivers::esc::brushed`, `platform_embassy::pwm`, `motors.rs` driver by protocol, panic stops PWM; 22 new tests |
 | CF4 (ADR-0024) | Syslink task, MAVLink over CRTP (D4), virtual sticks (D2), I2C IMU and barometer | **Open: host side done and tested, firmware builds for both boards; nothing flashed, nothing on a vehicle** (2026-11-18; see CF4 notes) | `oxi_crtp::link::Session` (flow control, autoupdate, `RADIO_READY`, one downlink per uplink, shutdown ack, link alive, battery rate, RSSI), `oxi_crtp::tunnel` (port 10 ch 0, 18-byte pieces, `TxQueue`), `oxi_mavlink::ManualControl::sticks`; firmware `syslink.rs`, `Transport` (USB / radio) in `main.rs`, `rc::virtual_sticks`, I2C arm in `setup_imu`, `platform_embassy::i2c::share_with_interrupt`, `gpio::Pin::input`/`is_high`; 18 new tests |
+| CF4 loop rate, CF6 (ADR-0024) | The loop at the board file's `loop_hz` (500 or 1000 Hz), the nano vehicle class (D3), the nano SITL plant and its take-off, hover, landing and link-loss tests at 500 Hz; charging/USB power refuses arming | **Open: host and simulation only; firmware builds for both boards; nothing flashed, nothing on a vehicle** (2026-11-18; see CF6 notes) | `oxi_board::load::{loop_rate, SUPPORTED_LOOP_HZ, steps_in_ms, LoadWindow::for_rate}`, boardlint warning for an unsupported rate; firmware TIM6 reload, `Config::loop_rate_hz`, log header, load window, yaw-oscillation second, table publication, log divisors (`Every`), DShot beep and direction period from the rate; `MultirotorParams::quad_x_nano` and the nano branch of `for_prop` / `rotor_momentum_nms`, `VEH_PROP_IN` down to 1; `sim_vehicles::QuadParams::quad_nano`; `sim/runner/src/tests_nano.rs`; `syslink::power_hold` into `motor_outputs_held`; 13 new tests; GEPRC, Crazyflie and example board images byte-identical, SITL log and scenarios identical to 03f15b3 |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -170,6 +171,7 @@ owner's bench; what can be done in SITL comes first.
 | Integration of B5/B1/B2/B8, D1-D3, CF0 and the log tools (2026-11-18) | flash total 251760 B | RAM 66316 B | branch `feat/integration`: the four branches in one image, `THR_GAIN_SAVE` added (83 parameters); not flashed |
 | CF2/CF3/CF5 Crazyflie board, link offset, brushed PWM (2026-11-18) | flash total 255360 B (GEPRC, default build) / 255344 B (`OXI_BOARD=boards/crazyflie-2-1.toml`, linked at 0x08004000) | RAM 67140 B (both) | against the integration row: +3600 B flash, +824 B RAM (PWM driver and statics, the larger `BoardImage` copies in the main task's future); the Crazyflie build's firmware region is 752 KB (0xBC000), 514704 B left; not flashed |
 | CF4 syslink, MAVLink over CRTP, I2C IMU (2026-11-18) | flash total 262016 B (GEPRC, default build) / 262048 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72412 B (both) | against the CF2/CF3/CF5 row: +6656 B / +6704 B flash, +5272 B RAM (the radio MAVLink task's future 2968 B, the syslink DMA buffer 1 KB, tunnel queue 528 B and pipe; `oxi-crtp` linked); the Crazyflie build's 752 KB region has 508000 B left; not flashed |
+| CF4 loop rate + CF6 nano class (2026-11-18) | flash total 263848 B (GEPRC, default build) / 263888 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72460 B (both) | against 03f15b3 rebuilt now (GEPRC 262056 B / 72412 B): +1792 B flash, +48 B RAM (rate-aware divisors held as fields, the nano branch of the vehicle model, the power hold); llvm-size: .text 215976 / 216016, .rodata 23984, .data 23496, .bss 46904, .uninit 2060, .vector_table 392; the Crazyflie build's 752 KB region has 506160 B left; not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1796,10 +1798,12 @@ Configuration"); the code was not read.
   `setup_imu`), so the IMU arm is not reached on that board yet; the I/O
   side (USB, syslink, radio MAVLink, barometer) runs. Running the loop at
   `loop_hz`, the nano vehicle model and SITL take-off/land are next.
+  (Done in CF6, see its notes.)
 - **Not done:** commander setpoints (CRTP port 3) are not mapped to RC
   (MAVLink sticks are the input; a mapping needs the core's angle and
   rate scales); the charging and USB-power flags do not refuse arming (a
-  `BatterySample` field would be needed); brushed battery compensation
+  `BatterySample` field would be needed; done differently in CF6, through
+  `motor_outputs_held`); brushed battery compensation
   (needs a reference-voltage parameter and a rule against the learned
   thrust gain; decided on the desk).
 - **Assumptions only the vehicle confirms:** the one-answer-per-packet
@@ -1810,6 +1814,81 @@ Configuration"); the code was not read.
   throughput against the telemetry pace; BLE piece framing (OxiDeck's
   open question on the control byte); the I2C hold's effect on loop
   timing.
+
+## CF6 notes — loop rate from the board, nano vehicle class (ADR-0024)
+
+- **Plan check:** ADR-0024 D8 (500 Hz on the Crazyflie, `loop_hz` in the
+  board file) and D3 (a nano class in `core-vehicle`) as accepted; D2
+  (virtual sticks, no on-board take-off) and D5 (barometer only) kept, so
+  no core take-off command. One detail differs from ADR-0024 section 9's
+  proposal: the nano class is used **below 2 inches**, not below 3, so
+  every model from 2 inches up keeps its numbers (the 3-inch SITL tests
+  are unchanged); the class boundary is therefore a step at 2 inches.
+  Written into the ADR.
+- **Loop rate:** `fits_this_firmware` returns the rate
+  (`oxi_board::load::loop_rate`: 0 -> 1000, 500 and 1000 run, anything
+  else the existing boot fault). The rate goes to the TIM6 reload,
+  `Config::loop_rate_hz` (step `dt`, gyro/torque filters, motor model),
+  the log header (the field existed), the 1 s load window, the yaw
+  oscillation second, the 250 ms parameter-table publication, the log's
+  step divisors (IMU 250 Hz, RC 10 Hz, thin 10/1 Hz; the replay outputs
+  stay on a block's last step: 20 Hz at 1 kHz, 25 Hz at 500 Hz), the DShot
+  beep (50 ms) and the direction-command period (2 s). All computed once
+  at boot; no step does more work than before (a field instead of a
+  constant divisor).
+- **1 kHz assumptions checked and left as they are (time-based or a
+  count by design):** core timeouts, failsafe hold, landing and idle
+  disarm, calibration windows (Timestamps; the gyro/accel calibrations'
+  minimum sample counts, 50, are far below what 2 s gives at 500 Hz);
+  estimator (IMU time stamps; covariance every 4th sample with a summed
+  `dt`; one fusion source a step, 250 slots/s at 500 Hz); battery filter
+  (sample spacing); log block size (10 steps, a size); DShot direction
+  burst (10 frames, a repeat count); I/O tasks, telemetry pace and the
+  STATUSTEXT rotation (Embassy timers); escid hold and motor test
+  timeouts (ms); the boot estimator benchmark (synthetic 1 ms samples, a
+  cost per sample); `GYRO_LPF_HZ` max 200 Hz stays below the 250 Hz
+  Nyquist limit at 500 Hz. The BMI088's own output rate (gyro 2 kHz,
+  230 Hz filter) is read at 500 Hz: the loop sees the newest sample;
+  aliasing above 250 Hz is for the desk to look at (CF7).
+- **Nano class:** `MultirotorParams::quad_x_nano` (30 g, arm 46 mm,
+  inertia 1.66e-5 / 1.66e-5 / 2.93e-5 kg·m², 0.15 N per motor, 0.006 m,
+  30 ms, drag 0.007; published numbers, not measured) at `NANO_PROP_IN`
+  1.77; `for_prop` below 2 inches runs the power law between it and the
+  5-inch anchor; roll effectiveness about 400 rad/s² against 5420 for the
+  brushless law at 2 inches. `rotor_momentum_nms` reads a model under
+  0.1 kg as nano (6e-8 kg·m² at 2600 rad/s, assumed) because the nano arm
+  overlaps the brushless law's extrapolated arms. Selected by
+  `VEH_PROP_IN` alone (lower bound now 1); defaults unchanged (5).
+- **SITL (simulation only, seeds 41..44, 500 Hz, no GNSS, no compass,
+  barometer at 1.3 Pa, 0.2 m/s gusts), measured:** hop to 0.3 m on the
+  telemetry height and a 5 s hover: height error at most 0.064 m (mean
+  0.256 m), tilt at most 1.23 deg; `NAV_LAND`: 0.73 deg, touchdown
+  0.61 m/s, disarmed. Link loss (sticks stop, `FS_HOLD_T` 0): RC loss
+  1.0 s after the last stick (0.5 s bridge cut + 0.5 s `RC_TIMEOUT_T`),
+  tilt 2.58 deg, touchdown 0.69 m/s, disarmed. Model error (+20 % mass,
+  -15 % thrust, +30 % inertia, +50 % motor lag): 0.159 m, 1.12 deg,
+  0.51 m/s. Half roll stick: 13.8 deg of 15 (the tilt estimate without
+  GNSS under sideways acceleration), 0.05 deg overshoot. The same plant
+  on the 2-inch brushless model does not leave the ground (motor command
+  at most 0.40 at 70 % stick).
+- **Charging / USB power:** the syslink battery report's flags (bit 0
+  charging, bit 1 USB) set `motor_outputs_held` (`syslink::power_hold`,
+  kept until a report clears it): arming is refused with "charging or on
+  USB power: unplug". No core change (the existing input and reason; its
+  documentation names the new cause). A board without syslink: never set.
+- **Not data-driven, reported:** the nano anchor's numbers are a class
+  anchor in `core-vehicle` (like the 5-inch one), not a board constant;
+  the 2-inch class boundary and the 0.1 kg momentum threshold are
+  constants of the model. The TOML scenario format has no stick or
+  command events, so the nano runs are Rust tests, not scenario files.
+- **Before a first hop (measure, do not assume):** the loop really at
+  500 Hz (TIM6, log header, load window at about the computed share),
+  the worst step with the I2C IMU read and the barometer hold; the
+  vehicle's mass, hover duty (thrust gain), motor time constant and
+  inertia against the anchor; BMI088 rotation and noise at 500 Hz; the
+  barometer offset in prop wash and ground effect (CF9; the simulation
+  has neither); 1S voltage under hover load against the battery
+  thresholds; that the charging/USB hold clears on battery power.
 
 ## B3 notes — log download and decoding
 

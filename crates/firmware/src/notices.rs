@@ -77,9 +77,7 @@ pub fn scan(o: &Outputs) {
                 (u32::from(cells) << 8 | BATTERY_FOUND) << 16 | centivolts(voltage_v)
             }
             Event::BatteryWarning { voltage_v } => BATTERY_LOW << 16 | centivolts(voltage_v),
-            Event::BatteryCritical { voltage_v } => {
-                BATTERY_CRITICAL << 16 | centivolts(voltage_v)
-            }
+            Event::BatteryCritical { voltage_v } => BATTERY_CRITICAL << 16 | centivolts(voltage_v),
             Event::ThrustGainLearned { gain } => {
                 crate::params::note_gain(gain);
                 #[allow(
@@ -185,13 +183,7 @@ pub fn take() -> Option<StatusText> {
             severity::WARNING
         }
         BATTERY_FOUND => {
-            let _ = write!(
-                t,
-                "battery {}S, {}.{:02} V",
-                v >> 24,
-                cv / 100,
-                cv % 100
-            );
+            let _ = write!(t, "battery {}S, {}.{:02} V", v >> 24, cv / 100, cv % 100);
             severity::INFO
         }
         BATTERY_LOW => {
@@ -206,7 +198,12 @@ pub fn take() -> Option<StatusText> {
             let milli = (a << 8) | b;
             #[allow(clippy::cast_precision_loss, reason = "at most 65535")]
             let gain = milli as f32 / 1000.0;
-            let _ = write!(t, "thrust gain {}.{:03} learned", milli / 1000, milli % 1000);
+            let _ = write!(
+                t,
+                "thrust gain {}.{:03} learned",
+                milli / 1000,
+                milli % 1000
+            );
             if crate::params::gain_differs(gain) {
                 let _ = if crate::params::gain_autosave() {
                     write!(t, ": saving, reboot in 8 s")
@@ -321,6 +318,9 @@ fn reason(code: u32) -> &'static str {
         Some(RejectReason::PlatformFault) => crate::platform_fault_text(),
         Some(RejectReason::NotLanded) => "in the air (force: param2 21196)",
         Some(RejectReason::NotDisarmed) => "disarm first",
+        Some(RejectReason::OutputsHeld) if crate::syslink::power_hold() => {
+            "charging or on USB power: unplug"
+        }
         Some(RejectReason::OutputsHeld) => "ESC link in use, wait 5 s",
         Some(RejectReason::SystemOverloaded) => "system overloaded",
         Some(RejectReason::BatteryLow) => "battery low (BAT_WARN_V)",

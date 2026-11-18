@@ -753,6 +753,8 @@ mod tests_flight;
 #[cfg(test)]
 mod tests_mission;
 #[cfg(test)]
+mod tests_nano;
+#[cfg(test)]
 mod tests_timing;
 #[cfg(test)]
 mod tests_watchdog;

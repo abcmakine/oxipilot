@@ -346,7 +346,8 @@ pub enum RejectReason {
     /// The command needs a disarmed vehicle (gyro calibration).
     NotDisarmed,
     /// The platform holds the motor outputs (`Inputs::motor_outputs_held`:
-    /// an ESC link session, or less than 5 s after one, ADR-0018).
+    /// an ESC link session, or less than 5 s after one, ADR-0018; a
+    /// vehicle charging or on USB power, ADR-0024).
     OutputsHeld,
     /// The platform's control loop is overloaded
     /// (`Inputs::system_overloaded`: the last 1 s average step load was at

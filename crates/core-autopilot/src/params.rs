@@ -763,11 +763,11 @@ pub static DEFS: [ParamDef; COUNT] = [
     f(
         "VEH_PROP_IN",
         5.0,
-        2.0,
+        1.0,
         30.0,
         true,
         "in",
-        "Propeller diameter from the next boot: the vehicle model (inertia, arm, motors) the attitude loop uses is scaled from it between a 5-inch quad and the 2 kg 10-inch reference (ADR-0020). Too small is the safe error (slower response), too large oscillates. Temporary: to be replaced by in-flight estimation",
+        "Propeller diameter from the next boot: the vehicle model (inertia, arm, motors) the attitude loop uses is scaled from it between a 5-inch quad and the 2 kg 10-inch reference (ADR-0020). Below 2 the nano class (brushed coreless motors, a 30 g quad with 45 mm propellers at 1.77; ADR-0024 D3). Too small is the safe error (slower response), too large oscillates. Temporary: to be replaced by in-flight estimation",
     ),
     f(
         "INDI_YAW_G2",

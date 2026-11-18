@@ -514,6 +514,14 @@ with the power law between it and the 5-inch anchor; lower the bound to
 1.5. Simulation needs the same anchor in `sim_vehicles` (a nano plant)
 and SITL tests of take-off, hover and land on it before any flight.
 
+**As built (CF6, 2026-11-18):** the anchor `quad_x_nano` (30 g, arm
+46 mm, inertia 1.66e-5 / 1.66e-5 / 2.93e-5 kg·m², 0.15 N per motor,
+0.006 m, 30 ms) at 1.77 inches (45 mm) is used **below 2 inches**, not
+below 3: from 2 inches up every model keeps its numbers (existing
+vehicles and their SITL tests unchanged), at the price of a step at the
+class boundary. The bound of `VEH_PROP_IN` is 1. The class is chosen
+by that parameter only, never by the board.
+
 ## 10. Loop rate and size budget
 
 - **Flash/RAM:** same F405; the current image is 220960 B flash / 61468 B

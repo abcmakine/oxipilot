@@ -70,7 +70,7 @@ Parameters take a parallel path (`PARAM_SET` -> `params::CHANGES` ->
    `arm_reject_reason`, which checks in this order and stops at the first
    failure: not disarmed (`AlreadyInState`), kill switch high
    (`KillSwitch`), fault reset (`UnexpectedReset`), platform fault
-   (`PlatformFault`), outputs held by an ESC link session (`OutputsHeld`),
+   (`PlatformFault`), outputs held by an ESC link session or a vehicle charging or on USB power (`OutputsHeld`),
    loop overloaded (`SystemOverloaded`), motor outputs (`MotorOutputs`),
    estimator (`EstimatorNotReady`), tilt above 30 degrees (`NotLevel`),
    compliance (`ComplianceDenied`), battery under its warning level

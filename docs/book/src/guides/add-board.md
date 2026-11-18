@@ -26,8 +26,8 @@ that the one firmware binary reads at boot. Background:
      the internal oscillator and a boot warning), `led`, `led_active_low`;
      only when the board needs them: `app_offset` (the board keeps its
      own bootloader; the firmware is then built for it, step 7) and
-     `loop_hz` (a loop rate other than the firmware's; today a boot fault
-     until the firmware runs it);
+     `loop_hz` (a loop rate other than 1 kHz: 500 or 1000, the rates the
+     firmware runs; any other is a boot fault and a boardlint warning);
    - `[led.<name>]` (`pin`, `active_low`) for further LEDs;
    - `[bus.spiN]` (`sck`, `miso`, `mosi`) and `[bus.i2cN]` (`scl`, `sda`);
    - `[uart.<instance>]` for **every** UART on a pad: `tx`, `rx`, `label`,

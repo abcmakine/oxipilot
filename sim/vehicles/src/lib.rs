@@ -199,6 +199,42 @@ impl QuadParams {
         }
     }
 
+    /// A nano class brushed quad X (ADR-0024 D3 and section 9): 30 g, 92 mm
+    /// motor to motor (arm 0.046 m), coreless 7x16 motors with 45 mm
+    /// propellers driven straight by PWM. **From published data for this
+    /// class (ADR-0024 S5, S26, S27), not measured on a vehicle:**
+    ///
+    /// - Inertia (1.66e-5, 1.66e-5, 2.93e-5) kg·m² (a system
+    ///   identification of a vehicle of this class, secondary source).
+    /// - Thrust 0.15 N per motor at full duty (the thrust-stand table
+    ///   reaches 57.9 g for the vehicle at 93.75 %): thrust to weight about
+    ///   2, hover near 70 % command.
+    /// - Yaw moment per thrust 0.006 m; motor time constant 30 ms; linear
+    ///   drag 0.007 N/(m/s).
+    /// - Rotor inertia 6e-8 kg·m² (propeller about 0.25 g, coreless rotor)
+    ///   at 2600 rad/s full speed.
+    /// - Output delay 2 ms: one 500 Hz step (no ESC, the PWM duty is
+    ///   written at the end of the step).
+    ///
+    /// `core_vehicle::MultirotorParams::quad_x_nano` is the same vehicle.
+    #[must_use]
+    pub const fn quad_nano() -> Self {
+        Self {
+            frame: 0,
+            mass_kg: 0.030,
+            inertia_kgm2: V3::new(1.66e-5, 1.66e-5, 2.93e-5),
+            arm_m: 0.046,
+            max_thrust_n: 0.15,
+            motor_tau_s: 0.03,
+            yaw_moment_per_thrust_m: 0.006,
+            drag_ns_per_m: 0.007,
+            thrust_scale: [1.0; MAX_MOTORS],
+            rotor_inertia_kgm2: 6.0e-8,
+            rotor_max_speed_rps: 2600.0,
+            motor_delay_s: 0.002,
+        }
+    }
+
     /// The 5-inch quad on the bench with the propellers off: no thrust,
     /// no drag torque; the only yaw torque on the frame is the bare rotors'
     /// spin-up reaction (bell about 1.5e-6 kg·m², about 4300 rad/s unloaded

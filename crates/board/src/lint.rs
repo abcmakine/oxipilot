@@ -276,6 +276,17 @@ fn check_board_values(board: &BoardDef, r: &mut Report) {
         && !(50..=8000).contains(&hz)
     {
         r.schema(format!("board.loop_hz = {hz}: expected 50..8000 Hz"));
+    } else if let Some(hz) = board.board.loop_hz
+        && crate::load::loop_rate(hz).is_none()
+    {
+        r.push(
+            Severity::Warning,
+            Level::Schema,
+            format!(
+                "board.loop_hz = {hz}: this firmware runs {:?} Hz; the board boots with a loop-rate fault",
+                crate::load::SUPPORTED_LOOP_HZ
+            ),
+        );
     }
     for (name, o) in &board.out {
         match (o.protocol.takes_pwm_hz(), o.pwm_hz) {
@@ -954,6 +965,21 @@ current = \"PC1\"");
     fn a_loop_rate_out_of_range_is_rejected() {
         assert!(run("loop_hz = 10").has_errors());
         assert!(!run("loop_hz = 500").has_errors());
+    }
+
+    #[test]
+    fn a_loop_rate_the_firmware_does_not_run_is_a_warning() {
+        let warned = |text: &str| {
+            run(text)
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == Severity::Warning && d.message.contains("board.loop_hz"))
+        };
+        assert!(warned("loop_hz = 400"));
+        assert!(!run("loop_hz = 400").has_errors());
+        assert!(!warned("loop_hz = 500"));
+        assert!(!warned("loop_hz = 1000"));
+        assert!(!warned(""));
     }
 
     #[test]

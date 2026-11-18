@@ -67,8 +67,14 @@ pub static PINS: [AtomicU8; MAX_MOTORS] = [const { AtomicU8::new(NONE) }; MAX_MO
 /// commands and ESC link sessions apply. False for brushed outputs.
 pub static ESC_OUTPUTS: AtomicBool = AtomicBool::new(false);
 
-/// One beep request lasts this many frames (ms at 1 kHz).
-pub const BEEP_FRAMES: u16 = 50;
+/// One beep request lasts this long, ms ([`beep_frames`] at the loop rate).
+const BEEP_MS: u32 = 50;
+
+/// One beep request in frames: [`BEEP_MS`] of control steps (one frame a
+/// step), 50 at 1 kHz.
+pub fn beep_frames() -> u16 {
+    u16::try_from(oxi_board::load::steps_in_ms(BEEP_MS, crate::loop_hz())).unwrap_or(u16::MAX)
+}
 
 /// Motor test: output + 1 (0: none), set by the command handler.
 pub static TEST_OUTPUT: AtomicU8 = AtomicU8::new(0);
@@ -81,10 +87,12 @@ pub const TEST_MAX_MS: u32 = 3_000;
 /// No motor test before this long after boot (ESCs initialising).
 pub const TEST_NOT_BEFORE_MS: u32 = 10_000;
 
-/// Direction commands are sent in a burst of this many frames...
+/// Direction commands are sent in a burst of this many frames (a repeat
+/// count the ESC protocol asks for, not a time)...
 const DIRECTION_FRAMES: u32 = 10;
-/// ...every this many frames (2 s at 1 kHz) while disarmed.
-const DIRECTION_PERIOD: u32 = 2_000;
+/// ...every this long while disarmed, ms (frames at the loop rate:
+/// `Motors::direction_period`).
+const DIRECTION_PERIOD_MS: u32 = 2_000;
 
 /// Stops a running motor test.
 pub fn stop_test() {
@@ -92,7 +100,7 @@ pub fn stop_test() {
 }
 
 /// Starts or renews a motor test on `output` (1-based) at `permille`
-/// until `until_ms`. The 1 kHz interrupt can preempt this between any two
+/// until `until_ms`. The control interrupt can preempt this between any two
 /// stores, so the test is invalidated first and published last: the
 /// interrupt sees either no test (the safe side: stop for one frame at
 /// most) or the complete new one, never a new deadline or throttle on the
@@ -128,6 +136,9 @@ pub struct Motors {
     frame: core_vehicle::Frame,
     /// Disarmed frames since boot (direction burst timing).
     idle_frames: u32,
+    /// Frames between direction bursts: [`DIRECTION_PERIOD_MS`] at the loop
+    /// rate (2000 at 1 kHz).
+    direction_period: u32,
 }
 
 impl Motors {
@@ -147,6 +158,7 @@ impl Motors {
             map: [None; MAX_MOTORS],
             reversed: 0,
             idle_frames: 0,
+            direction_period: oxi_board::load::steps_in_ms(DIRECTION_PERIOD_MS, crate::loop_hz()),
             frame: params::frame(table),
         };
         m.follow(table);
@@ -353,7 +365,7 @@ impl Motors {
             };
             return Disarmed::Beep(tone);
         }
-        if self.idle_frames % DIRECTION_PERIOD < DIRECTION_FRAMES {
+        if self.idle_frames % self.direction_period < DIRECTION_FRAMES {
             return Disarmed::Direction(self.reversed);
         }
         Disarmed::Stop
