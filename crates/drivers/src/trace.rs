@@ -8,7 +8,15 @@
 //! > W 0x10 0x01          # write [0x10, 0x01]
 //! > R 0x0F -> 0x4F       # write [0x0F | read flag], read 1 byte -> 0x4F
 //! > D 1000000            # SPI only: a transaction that only delays 1 ms
+//! > @0x69 R 0x00 -> 0x0F # I2C only: this line is for address 0x69
+//! > @0x68 N              # I2C only: any transfer to 0x68 is not acknowledged
 //! ```
+//!
+//! The `@addr` prefix lets one I2C trace cover a chip that answers on two
+//! addresses (BMI088: accelerometer and gyroscope); without it a line is
+//! for the address given to [`TraceI2c::new`]. An `N` line makes the bus
+//! return an error to the driver as a missing device would, without
+//! counting as a deviation.
 //!
 //! [`TraceSpi`] and [`TraceI2c`] replay the trace in order. When the driver
 //! does anything else (wrong register, wrong value, extra or missing
@@ -76,11 +84,14 @@ enum Dir {
     Write,
     Read,
     Delay,
+    Nack,
 }
 
 struct Step {
     line: usize,
     dir: Dir,
+    /// I2C address of this line (`@addr`); `None`: the player's address.
+    addr: Option<u8>,
     reg: u8,
     delay_ns: u32,
     data: [u8; MAX_BYTES],
@@ -159,24 +170,38 @@ impl<'a> Player<'a> {
 
 /// `W reg b...`, `R reg -> b...` or `D ns`; the leading `>` is required.
 fn parse(text: &str, line: usize) -> Option<Step> {
-    let mut tok = text.strip_prefix('>')?.split_whitespace();
+    let mut tok = text.strip_prefix('>')?.split_whitespace().peekable();
+    let addr = match tok.peek().and_then(|t| t.strip_prefix('@')) {
+        Some(a) => {
+            let a = byte(a)?;
+            tok.next();
+            Some(a)
+        }
+        None => None,
+    };
     let dir = match tok.next()? {
         "W" => Dir::Write,
         "R" => Dir::Read,
         "D" => Dir::Delay,
+        "N" => Dir::Nack,
         _ => return None,
     };
     let mut step = Step {
         line,
         dir,
+        addr,
         reg: 0,
         delay_ns: 0,
         data: [0; MAX_BYTES],
         len: 0,
     };
-    if dir == Dir::Delay {
-        step.delay_ns = tok.next()?.parse().ok()?;
-        return tok.next().is_none().then_some(step);
+    match dir {
+        Dir::Delay => {
+            step.delay_ns = tok.next()?.parse().ok()?;
+            return tok.next().is_none().then_some(step);
+        }
+        Dir::Nack => return tok.next().is_none().then_some(step),
+        Dir::Write | Dir::Read => {}
     }
     step.reg = byte(tok.next()?)?;
     if dir == Dir::Read && tok.next()? != "->" {
@@ -302,12 +327,18 @@ impl i2c::I2c for TraceI2c<'_> {
             Some(i2c::Operation::Write(w)) => w.first().copied(),
             _ => None,
         };
-        let right_device = address == self.address;
+        let default_address = self.address;
         let mut source = [0u8; MAX_BYTES];
         let mut source_len = 0;
+        let mut nack = false;
         self.player.play(got, |step| {
+            let right_device = address == step.addr.unwrap_or(default_address);
             right_device
                 && match (step.dir, &*ops) {
+                    (Dir::Nack, _) => {
+                        nack = true;
+                        true
+                    }
                     (Dir::Write, [i2c::Operation::Write(w)]) => {
                         w.first() == Some(&step.reg) && &w[1..] == step.data()
                     }
@@ -322,6 +353,11 @@ impl i2c::I2c for TraceI2c<'_> {
                     _ => false,
                 }
         })?;
+        if nack {
+            // A missing device: the driver sees a bus error, the trace
+            // goes on (not a deviation).
+            return Err(TraceError);
+        }
         if let [i2c::Operation::Write(_), i2c::Operation::Read(r)] = ops {
             r.copy_from_slice(&source[..source_len]);
         }

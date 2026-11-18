@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0022: Crazyflie as the first-flight vehicle
 
-**Status:** Proposed (2026-11-18). Part 1 (this study) is done; the
-host-side pieces that are the same for every Crazyflie model (BMI088 and
-BMP388 drivers, the `oxi-crtp` syslink/CRTP crate) follow on the same
-branch; everything that
+**Status:** Proposed (2026-11-18). Part 1 (this study) and the host-side
+pieces that are the same for every Crazyflie model (BMI088 and BMP388
+drivers, the `oxi-crtp` syslink/CRTP crate, host-tested) are done;
+everything that
 touches the firmware's structure waits for the owner's review and the
 answers to the open decisions at the end. The number may change when the
 branch is merged (another branch may take 0022).
@@ -290,9 +290,9 @@ a new file) with no change to the existing paths' behaviour.
 
 | Item | What exists | What is missing | Additive? | Size | Risk |
 |---|---|---|---|---|---|
-| BMI088 driver | IMU trait, I2C/SPI drivers, trace player | the driver | additive (new module + manifest entry) | Part 2 of this branch | I2C bus time, see "loop rate" |
-| BMP388/390 driver | baro trait, BMP280/DPS310 | the driver | additive (new module + manifest entry) | Part 2 of this branch | prop-wash pressure offsets unmeasured |
-| Syslink + CRTP codec | — | framing, packet codec, setpoint decoding | additive (new Apache crate) | Part 2 of this branch | none on the host |
+| BMI088 driver | IMU trait, I2C/SPI drivers, trace player | — | additive (new module + manifest entry; the trace player gained `@addr` and `N` lines) | **done** (`imu::bmi088`, 601 lines with tests) | I2C bus time, see "loop rate" |
+| BMP388/390 driver | baro trait, BMP280/DPS310 | — | additive (new module + manifest entry) | **done** (`baro::bmp388`, 351 lines with tests) | prop-wash pressure offsets unmeasured |
+| Syslink + CRTP codec | — | — | additive (new Apache crate) | **done** (`oxi-crtp`, 953 lines with tests) | none on the host |
 | IMU on I2C in the firmware | `setup_imu` builds an SPI device only | create the IMU on an I2C bus when the image says so | additive (one match arm in `setup_imu`, the I2C master exists) | ~20 lines, `main.rs` | the IMU read then blocks ~0.4 ms per step (below) |
 | Brushed / servo PWM output | DShot path; `protocol = "pwm"` exists in the board schema and image (code 0) but the firmware has no PWM driver | one timer-PWM output path (below) | additive: a new output kind next to DShot, chosen per output by the image; DShot path and GEPRC image unchanged | ~250 lines: `platform_embassy::pwm` (timer setup, compare writes), a branch in `motors.rs`, schema fields (§7) | medium: first timer code on this platform |
 | Syslink pilot input | RC task for CRSF on a UART | a syslink task on the UART the image names: parse with `oxi-crtp`, answer flow control, publish `RcInput` | additive: a new UART function (`syslink`) and task, like `rc.rs`/`vtx.rs` | ~250 lines (new `syslink.rs`, ~10 lines in `main.rs`/`ports.rs`) | flow-control pin (PA4) needs a GPIO input in the image (§7) |
@@ -532,7 +532,7 @@ for both models.
 
 | Id | Step | Who | Models | Done when |
 |---|---|---|---|---|
-| CF0 | This ADR, BMI088 and BMP388 drivers, `oxi-crtp` | code | both | ADR written; drivers and crate in Part 2 of this branch |
+| CF0 | This ADR, BMI088 and BMP388 drivers, `oxi-crtp` | code | both | **done** 2026-11-18 (host tests only) |
 | CF1 | Owner answers D1..D8; identify the model (§1) and the radio/decks | owner | both | answers written into this ADR |
 | CF2 | Board schema: `brushed` protocol, `pwm_hz`, `syslink` UART function with flow pin; `boards/crazyflie-2-1.toml` (and `-bl`) accepted by boardlint; image v4 | code | both | boardlint green with the new boards; GEPRC image byte-identical |
 | CF3 | Link variant at 0x08004000 (D1) | code | both | `dfu-util -s 0x08004000:leave` image builds; size row |

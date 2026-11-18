@@ -93,7 +93,7 @@ decisions D1..D8 are in ADR-0022.
 
 | Id | Step | Done when | Who |
 |---|---|---|---|
-| CF0 | Feasibility study, BMI088 and BMP388 drivers, `oxi-crtp` (syslink framing, CRTP codec, commander setpoint) | ADR-0022 written (2026-11-18); drivers and crate host-tested (open) | code |
+| CF0 | Feasibility study, BMI088 and BMP388 drivers, `oxi-crtp` (syslink framing, CRTP codec, commander setpoint) | ADR-0022 written; drivers and crate host-tested. Done 2026-11-18 (host only) | code |
 | CF1 | Owner answers D1..D8; the model, radio (Crazyradio or BLE only) and decks known | Answers in ADR-0022 | owner |
 | CF2 | Board schema: `brushed` protocol and `pwm_hz`, `syslink` UART function with its flow-control pin; `boards/crazyflie-2-1.toml` (and `-bl`) | boardlint green with the Crazyflie boards; the GEPRC image byte-identical | code |
 | CF3 | Link variant at 0x08004000 (D1) | Image builds, VTOR set, boot CRC over the right range; size row in work-packages | code |

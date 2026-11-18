@@ -6,6 +6,7 @@ use core_types::{BaroSample, Timestamp};
 use crate::DriverError;
 
 pub mod bmp280;
+pub mod bmp388;
 pub mod dps310;
 
 /// What a barometer is configured to deliver.
