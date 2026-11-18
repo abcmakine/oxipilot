@@ -298,7 +298,10 @@ fn damage_is_counted_and_the_rest_still_decodes() {
     let mut log = normal_log(2, false);
     let good = decode(&log).imu.len();
     // Garbage in the middle of the log.
-    for b in &mut log[3000..3040] {
+    // (By position, not a fixed offset: the header grows with the
+    // parameter table.)
+    let mid = log.len() / 2;
+    for b in &mut log[mid..mid + 40] {
         *b = 0x11;
     }
     let d = decode(&log);

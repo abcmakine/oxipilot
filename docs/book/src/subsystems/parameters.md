@@ -42,7 +42,12 @@ see [Control](control.md#thrust-gain-the-model-corrected-in-flight)). The
 core says so with an event (`AccelCalibration`, `ThrustGainLearned`); the
 value is in effect at once.
 
-**The board saves a learned thrust gain by itself**
+**A learned thrust gain is saved by the operator, or by the board when
+`THR_GAIN_SAVE` is 1.** With the default 0 the notice reads `thrust gain
+1.123 learned: Save to keep it`, the gain stays in effect until power-off
+and nothing is erased or restarted on its own (a save erases a flash
+sector across a reset; power lost in that moment loses the stored table).
+With 1 the board saves by itself
 (`params::gain_save_task` in `crates/firmware/src/params.rs`): 8 s after
 the disarm that wrote it, when still disarmed, with no ESC link session
 and no log download running, and when the gain differs by 2 % or more

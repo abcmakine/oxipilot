@@ -93,3 +93,4 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `MAG_SCALE_X` | float | 1 | 0.8 .. 1.25 | - | yes | Compass scale, body x: the diagonal soft-iron and axis-gain correction (PX4 CAL_MAG0_XSCALE). Written by the compass calibration |
 | `MAG_SCALE_Y` | float | 1 | 0.8 .. 1.25 | - | yes | Compass scale, body y (PX4 CAL_MAG0_YSCALE). Written by the compass calibration |
 | `MAG_SCALE_Z` | float | 1 | 0.8 .. 1.25 | - | yes | Compass scale, body z (PX4 CAL_MAG0_ZSCALE). Written by the compass calibration |
+| `THR_GAIN_SAVE` | int32 | 0 | 0 .. 1 | - | yes | What the board does with a thrust gain learned in flight (ADR-0022): 0 (default) keeps it until power-off and says so, the operator saves it with Save; 1 saves the whole parameter table by itself 8 s after the disarm and restarts. On the F405 a save erases a flash sector across a reset: power lost in that second or two loses the stored table |

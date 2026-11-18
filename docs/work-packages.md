@@ -165,6 +165,7 @@ owner's bench; what can be done in SITL comes first.
 | D2 compass task (2026-11-18) | flash total 233332 B | RAM 63948 B | QMC5883L and IST8310 drivers, probe, compass task, slot 19, `MAG_ROT` (70 parameters); +3524 B flash, +440 B RAM against the D1 row (not flashed) |
 | D3 compass calibration (2026-11-18) | flash total 241020 B | RAM 64996 B | ellipsoid fit, `CalibrateMag`, notices, 6 parameters (76); +7688 B flash, +1048 B RAM against the D2 row (not flashed). Against origin/main 4b89a6b (221000 B / 61468 B) the three packages add 20020 B flash and 3528 B RAM; left in the 768 KB firmware region 545412 B, in the 128 KB RAM 66076 B (the gate's limits are 1 MB / 128 KB) |
 | CF0 Crazyflie drivers (2026-11-18) | flash total 221944 B | RAM 61468 B | BMI088 and BMP388 at tier 0 in the driver enums (not created by the GEPRC image); against the same branch before them (220968 B / 61468 B): +976 B flash, +0 B RAM; `oxi-crtp` not linked yet (not flashed) |
+| Integration of B5/B1/B2/B8, D1-D3, CF0 and the log tools (2026-11-18) | flash total 251760 B | RAM 66316 B | branch `feat/integration`: the four branches in one image, `THR_GAIN_SAVE` added (83 parameters); not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1767,7 +1768,12 @@ Configuration"); the code was not read.
   disarm while the landed flag was still false (the motor model spinning
   down); found because the stored value differed from the in-memory one
   in the last digits. Learning now needs an armed mode.
-- **Board:** `params::gain_save_task` (I/O executor, 4 Hz check) saves 8 s
+- **Changed at the merge (2026-11-18):** the automatic save is opt-in,
+  `THR_GAIN_SAVE` (default 0: the notice ends `: Save to keep it` and the
+  operator's Save keeps the gain; 1: the behaviour below). Reason: a
+  board that erases its parameter sector and restarts by itself after a
+  flight should be something the operator turned on.
+- **Board (with `THR_GAIN_SAVE` 1):** `params::gain_save_task` (I/O executor, 4 Hz check) saves 8 s
   after the disarm when still disarmed, no ESC link session, no log
   download, and the gain differs by 2 % or more from the value loaded at
   boot. STATUSTEXT `thrust gain 1.123 learned: saving, reboot in 8 s`
@@ -1901,6 +1907,34 @@ Configuration"); the code was not read.
 - **Not verified:** the board texts (`notices.rs`, the malformed-command
   STATUSTEXT) are build-checked only; the firmware binary has no host
   tests, so the malformed-command path has none.
+
+## Integration notes (2026-11-18)
+
+- **What:** `feat/first-flight-code`, `docs/plan-english`,
+  `feat/log-analysis`, `feat/gnss-compass` and `feat/crazyflie` were
+  written side by side and merged in that order on `feat/integration`.
+- **Renumbered at the merge:** compass calibration events to log tags 27
+  and 28 (the battery work took 23..26), log schema 18; notice codes 11
+  and 12; the compass parameters after the battery ones; the Crazyflie
+  study from ADR-0022 to ADR-0024.
+- **Changed at the merge:** `THR_GAIN_SAVE` (default 0) makes the
+  automatic save of the learned thrust gain opt-in (see the B5 notes).
+- **Plan translated:** `docs/plan/project-plan.md` is English now (892
+  lines, structure unchanged).
+- **OxiDeck side (repository `abcmakine/oxideck`, branch
+  `feat/preflight-and-logs`, not merged):** the pre-flight checklist card
+  (B7), the vehicle log page and a plan for Bluetooth LE to a Crazyflie.
+  The card can show at best "not confirmed" with today's firmware: it
+  needs the pre-arm check bit and the AHRS bit in `SYS_STATUS`, a rotating
+  `prearm: <reason>` line and the reset cause in every boot line (proposed
+  as B7a; not done). The log page is tested against a fake vehicle only.
+- **Found at the merge:** the log header carries the whole parameter
+  table and must fit the firmware's 2048-byte frame; a test guards it. At
+  83 parameters it still fits, but the room is finite: the frame has to
+  grow, or the header has to be split, before many more parameters come.
+- **Gates:** all 12 pass on the merged tree, JSBSim included. Nothing of
+  this ran on a board.
+
 
 ## Road to first flight (agreed 2026-11-12)
 

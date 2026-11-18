@@ -75,10 +75,18 @@ pub fn gain_differs(gain: f32) -> bool {
     !(stored > 0.0 && (gain / stored - 1.0).abs() < GAIN_SAVE_MIN_CHANGE)
 }
 
+/// Whether `THR_GAIN_SAVE` lets the board save a learned gain by itself
+/// (default: no, the operator's Save keeps it).
+pub fn gain_autosave() -> bool {
+    TABLE
+        .latest()
+        .is_some_and(|p| p.i32(core_autopilot::params::THR_GAIN_SAVE) == 1)
+}
+
 /// The core wrote a learned thrust gain at disarm (B5); called from the
 /// control interrupt. The save follows in [`gain_save_task`].
 pub fn note_gain(gain: f32) {
-    if gain_differs(gain) {
+    if gain_autosave() && gain_differs(gain) {
         let now = u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX);
         GAIN_AT_MS.store(now.max(1), Ordering::Relaxed);
     }
@@ -113,7 +121,7 @@ pub async fn gain_save_task() -> ! {
         let gain = TABLE
             .latest()
             .map_or(1.0, |p| p.f32(core_autopilot::params::THR_GAIN));
-        if gain_differs(gain) && fits() && !crate::is_armed() {
+        if gain_autosave() && gain_differs(gain) && fits() && !crate::is_armed() {
             crate::escid::SAVE_PENDING.store(true, Ordering::Relaxed);
             save();
             // Returned: nothing was saved, no reset is coming.

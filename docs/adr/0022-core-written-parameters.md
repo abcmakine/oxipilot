@@ -37,7 +37,11 @@ For the thrust gain (B5):
    bench profile and not on the ground, where it is not learned at all)
    writes the gain to `THR_GAIN` and raises
    `Event::ThrustGainLearned { gain }`.
-3. The board saves automatically: 8 s after the event, if still disarmed,
+3. Whether the board saves by itself is the operator's choice,
+   `THR_GAIN_SAVE` (owner decision at the merge, 2026-11-18). 0, the
+   default: the gain stays in effect until power-off and the notice ends
+   `: Save to keep it`; nothing is erased and nothing restarts on its
+   own. 1: the board saves automatically: 8 s after the event, if still disarmed,
    no ESC link session and no log download runs, and the gain differs from
    the stored one by 2 % or more, the table in effect is saved across a
    reset, as a ground station's Save. The pilot sees `thrust gain 1.123

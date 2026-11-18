@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 82;
+pub const COUNT: usize = 83;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -137,6 +137,9 @@ pub const MAG_ROT: usize = 75;
 pub const MAG_OFF_FIRST: usize = 76;
 /// `MAG_SCALE_X`: first of three compass scales (x, y, z).
 pub const MAG_SCALE_FIRST: usize = 79;
+/// Whether the platform saves a learned `THR_GAIN` by itself (read by the
+/// platform).
+pub const THR_GAIN_SAVE: usize = 82;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -901,6 +904,15 @@ pub static DEFS: [ParamDef; COUNT] = [
         "",
         "Compass scale, body z (PX4 CAL_MAG0_ZSCALE). Written by the compass calibration",
     ),
+    ParamDef {
+        name: "THR_GAIN_SAVE",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 1.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "What the board does with a thrust gain learned in flight (ADR-0022): 0 (default) keeps it until power-off and says so, the operator saves it with Save; 1 saves the whole parameter table by itself 8 s after the disarm and restarts. On the F405 a save erases a flash sector across a reset: power lost in that second or two loses the stored table",
+    },
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -1107,7 +1119,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 40] = [
+        let groups: [(usize, &[&str]); 41] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -1207,6 +1219,7 @@ mod tests {
                 MAG_SCALE_FIRST,
                 &["MAG_SCALE_X", "MAG_SCALE_Y", "MAG_SCALE_Z"],
             ),
+            (THR_GAIN_SAVE, &["THR_GAIN_SAVE"]),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [

@@ -208,7 +208,11 @@ pub fn take() -> Option<StatusText> {
             let gain = milli as f32 / 1000.0;
             let _ = write!(t, "thrust gain {}.{:03} learned", milli / 1000, milli % 1000);
             if crate::params::gain_differs(gain) {
-                let _ = write!(t, ": saving, reboot in 8 s");
+                let _ = if crate::params::gain_autosave() {
+                    write!(t, ": saving, reboot in 8 s")
+                } else {
+                    write!(t, ": Save to keep it")
+                };
             }
             severity::INFO
         }
