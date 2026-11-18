@@ -2313,6 +2313,46 @@ Configuration"); the code was not read.
 - **Gates:** all 12 pass (`kapilar.sh`, JSBSim included); firmware builds for both boards (sizes in the size history). Nothing ran on a board.
 
 
+## Bench notes (2026-11-18): first run of the merged main on the GEPRC F405
+
+USB power only, no battery, no RC, no propellers; firmware built from main
+(6ab254b) plus the battery-bit fix below, flashed together with board
+image version 4.
+
+- **Seen on the board:**
+  - Boot line `Oxipilot ready, reset: software`; `firmware crc ok`;
+    `params: loaded from flash`.
+  - `prearm: no RC` every 2 s; an arm request is answered
+    `arm refused: no RC` (the same reason).
+  - Loop: last 217 us, max 489 us, 0 overruns, load 25 % (1 s average).
+  - Stream rates over 50 s: HEARTBEAT 1.0 Hz, SYS_STATUS 1.0 Hz,
+    GPS_RAW_INT 5.0 Hz (no longer overwritten), LOCAL_POSITION_NED 4.9 Hz
+    with NaN x/y, ATTITUDE 24.8 Hz.
+  - SYS_STATUS bits: gyro, accel, baro, AHRS, logging present and healthy;
+    mag, GPS and RC present and not healthy (nothing wired);
+    PREARM_CHECK not healthy.
+  - GNSS task searching (38400 and 9600 baud), compass probe without an
+    answer: both as expected with nothing connected.
+  - 89 parameters listed (83 + 6 `SERn_ALLOW`); a `PARAM_SET` followed
+    by Save came back after the reset (`params: saved and loaded`).
+  - Log pacing: the disarmed log held 3000 IMU rows over 299.8 s (10 Hz)
+    and 298 barometer rows (1 Hz), then stopped: 208884 B, unchanged on a
+    second listing. `logget` downloaded it in 1.2 s (171.9 KB/s);
+    `logdec` shows the three rate-setpoint columns.
+  - OxiDeck (main plus its fix branch) on the same board: the pre-flight
+    card reads the boot line, reset cause, CRC, parameter store, load and
+    the pre-arm reason; forced disarm is accepted.
+- **Found and fixed:** on USB power the battery sense pin reads 0.75 V and
+  SYS_STATUS reported a present, healthy battery. `battery::voltage_v`
+  now reports no battery under the core's `PRESENT_V` (2.5 V); seen on
+  the board (voltage 65535, battery bit not present).
+- **Seen, by design:** a mode change while disarmed is refused
+  (`refused: not armed`).
+- **Not verified (needs a battery, RC, GNSS or a compass):** battery
+  voltage scale and failsafe, RC and switches, the motor path with
+  `GYRO_LPF_HZ` and the INDI change, the thrust-gain save, GNSS fix,
+  compass and its calibration, RC-on-a-change logging.
+
 ## Road to first flight (agreed 2026-11-12)
 
 Boot sequence compared with Betaflight/INAV, ArduPilot and PX4: the plan's

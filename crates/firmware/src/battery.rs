@@ -102,9 +102,14 @@ pub async fn task(mut m: Monitor) -> ! {
     }
 }
 
-/// Pack voltage for SYS_STATUS, V; `None` without a reading.
+/// Pack voltage for SYS_STATUS, V; `None` without a reading, and when the
+/// reading is under the core's "a pack is there" level: on USB power alone
+/// the sense pin floats (0.75 V seen on the bench, 2026-11-18) and that is
+/// no battery, not a healthy one.
 pub fn voltage_v() -> Option<f32> {
     let mv = PACK_MV.load(Ordering::Relaxed);
     #[allow(clippy::cast_precision_loss, reason = "millivolts")]
-    (mv != u32::MAX).then(|| mv as f32 / 1000.0)
+    (mv != u32::MAX)
+        .then(|| mv as f32 / 1000.0)
+        .filter(|v| *v >= core_autopilot::battery::PRESENT_V)
 }
