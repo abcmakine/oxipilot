@@ -1199,10 +1199,16 @@ Configuration"); the code was not read.
   longest flush call as the I/O task saw it, pre-emption by the control
   interrupt included). The step is unchanged: load 25 %, worst 483 us
   (`i43 a373 l2 m49`), no overruns, core parameters loaded from flash.
+- **Settings over MAVLink (same board, 2026-11-19, through OxiDeck's
+  `feat/osd-page`):** component 157 lists 18 of 18, `OSD_STATUS` 2;
+  `OSD_ALT_POS` set to column 10, row 5 answers 1194; 1535 is refused
+  and the answer keeps 1194; Save restarts the board (`params: saved and
+  loaded`), the OSD value reads 1194 again and the core's table is whole
+  (93 listed, `MOT_IDLE` 0.055 kept). The board is left with the height
+  element at column 10, row 5.
 - **Not verified:** the picture itself (needs the VTX, so a battery), the
   black-level and standard handling with a camera, the brown-out
-  recovery, the Betaflight glyph codes on the chip's font, the save of
-  the second record. Bench procedure: book page *Analog OSD*.
+  recovery, the Betaflight glyph codes on the chip's font. Bench procedure: book page *Analog OSD*.
 
 ## B13 notes (2026-11-18): the step's cost does not move with switched-off code (ADR-0026)
 
