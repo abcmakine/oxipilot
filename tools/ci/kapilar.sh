@@ -86,7 +86,7 @@ kapi_nostd() {
     # Access to std and alloc becomes a build error here.
     section "no_std ($TARGET)"
     local args=()
-    for c in $(core_crates) oxi-bus oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-esc oxi-simlink sim-physics sim-sensors sim-vehicles; do
+    for c in $(core_crates) oxi-bus oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-esc oxi-crtp oxi-simlink sim-physics sim-sensors sim-vehicles; do
         args+=(-p "$c")
     done
     cargo check --target "$TARGET" "${args[@]}" || fail "no_std build"

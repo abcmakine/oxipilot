@@ -101,6 +101,8 @@ owner's bench; what can be done in SITL comes first.
 | B8 | Arming checks review: every refusal has a test, a STATUSTEXT and a row in the book's arming table | **done** (host; the board-only refusal is build-checked, 2026-11-18; see B8 notes) | arming table in `subsystems/modes-and-failsafe.md`; `RejectReason::ArmSwitchHigh` (wire 25, log schema 17) for the silent arm-switch-high-at-start case; `arm refused: already armed`; board STATUSTEXT for a malformed `COMPONENT_ARM_DISARM`; three new tests |
 | C4/C8 tools | Judging a flight from its log: `logdec --steps`, `--vibration` (with a `GYRO_LPF_HZ` recommendation), `--oscillation`, `--motors`, `--analyse` | **Open: host side done, proven on SITL logs and synthetic signals; no real flight log yet** (2026-11-18; see C4/C8 tools notes) | `tools/logdec/src/analysis/` (steps, vibration, oscillation, motors), `logdec::thin::thin_to_normal` (a replay log as `LOG_MODE` 1 would have it), CSVs `steps.csv`, `step_traces.csv`, `spectrum.csv`, `oscillation.csv`, `motors.csv`; example `sitl_flight`; log format unchanged, two changes proposed |
 
+| CF0 (ADR-0024) | Crazyflie as the first-flight vehicle: feasibility study for the brushed 2.1+ (primary) and the 2.1 Brushless; BMI088, BMP388 drivers and the `oxi-crtp` syslink/CRTP crate | **done, host side only** (2026-11-18; see CF0 notes); nothing wired into the firmware, nothing on hardware | ADR-0024 (pin maps from Bitcraze schematics, bootloader and DFU, link over Crazyradio and BLE, gap table with additive/restructuring per change, no-stick take-off, staged plan CF0..CF11, decisions D1..D8); roadmap track CF; `imu::bmi088` (I2C with gyro address search, SPI with dummy byte) and `baro::bmp388` (BMP388/BMP390) in the manifest at tier 0; `oxi-crtp` (Apache-2.0: syslink parser/encoder, CRTP packet, commander setpoint, thrust lock, battery and RSSI); trace player `@addr` and `N` lines; 39 new tests |
+
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
 | Package | Flash | Static RAM | Note |
@@ -162,6 +164,7 @@ owner's bench; what can be done in SITL comes first.
 | D1 GNSS task (2026-11-18) | flash total 229808 B | RAM 63508 B | UBX parser and setup, GNSS task, `GPS_RAW_INT`, slot 18; against origin/main 4b89a6b built the same way (221000 B / 61468 B): +8808 B flash, +2040 B RAM (1 KB DMA buffer) (not flashed) |
 | D2 compass task (2026-11-18) | flash total 233332 B | RAM 63948 B | QMC5883L and IST8310 drivers, probe, compass task, slot 19, `MAG_ROT` (70 parameters); +3524 B flash, +440 B RAM against the D1 row (not flashed) |
 | D3 compass calibration (2026-11-18) | flash total 241020 B | RAM 64996 B | ellipsoid fit, `CalibrateMag`, notices, 6 parameters (76); +7688 B flash, +1048 B RAM against the D2 row (not flashed). Against origin/main 4b89a6b (221000 B / 61468 B) the three packages add 20020 B flash and 3528 B RAM; left in the 768 KB firmware region 545412 B, in the 128 KB RAM 66076 B (the gate's limits are 1 MB / 128 KB) |
+| CF0 Crazyflie drivers (2026-11-18) | flash total 221944 B | RAM 61468 B | BMI088 and BMP388 at tier 0 in the driver enums (not created by the GEPRC image); against the same branch before them (220968 B / 61468 B): +976 B flash, +0 B RAM; `oxi-crtp` not linked yet (not flashed) |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1661,6 +1664,33 @@ Configuration"); the code was not read.
   GEPRC (5 V pad, battery only?) not checked; the `ACK` timing and the
   generation strings of real modules not observed. The estimator already
   fuses GNSS (A11); with a real receiver that is D4.
+## CF0 notes — Crazyflie first flights (ADR-0024)
+
+- **Why:** the owner can borrow a Crazyflie (about 30 g) for the first
+  flights; probably the brushed 2.1+, not confirmed. Goal changed during
+  the study: a ground-station take-off, short hover and landing, no pilot
+  on the sticks. Constraints: stock firmware must stay restorable, no
+  large rework, core changes only as owner decisions.
+- **Confirmed from Bitcraze schematics and datasheets:** the 2.1+ uses
+  the 2.1 control board (schematic Rev.B); 8 MHz HSE; motors PA1, PB11,
+  PA15, PB9 through N-MOSFETs with 10 kΩ gate pull-downs; BMI088
+  (accel 0x18, gyro 0x69) and BMP388 (0x77) on I2C3 PA8/PC9; syslink on
+  USART6 PC6/PC7 at 1 Mbaud with flow control on PA4; application at
+  0x08004000 after Bitcraze's 16 KB bootloader; ROM DFU forced by the
+  nRF's write-protected button logic. Brushless: M4 on PB10 (all TIM2),
+  BMP390 on the schematic.
+- **Unconfirmed:** the brushless model's clock source (crystal or the
+  nRF's 8 MHz output), DShot push-pull against the ESC's pull-up to the
+  battery, link rates over BLE, the VL53L1x licence path.
+- **Measured on the host:** `for_prop(1.85..2.17)` gives 5420..4519
+  rad/s² of thrust·arm/Ixx, about 13 times what the sources give for the
+  brushed Crazyflie: `VEH_PROP_IN` cannot describe it (D3).
+- **Computed, not measured:** the IMU read on I2C at 400 kHz takes about
+  0.42 ms per sample (D8).
+- **Not done here by brief:** firmware task structure, PWM output,
+  syslink wiring in `main.rs`, board files (the schema cannot express the
+  motors, the syslink port or the offset yet; draft in ADR-0024
+  appendix A).
 
 ## B3 notes — log download and decoding
 

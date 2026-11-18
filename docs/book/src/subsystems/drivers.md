@@ -9,8 +9,8 @@ ADR-0007), and `create(id, bus)` builds the one the board image names.
 
 | Kind | Drivers | On the board |
 |---|---|---|
-| IMU | ICM-42688-P | Yes, SPI3, 1 kHz |
-| Barometer | DPS310, BMP280 | DPS310 on I2C2, 32 Hz |
+| IMU | ICM-42688-P, BMI088 | ICM-42688-P on SPI3, 1 kHz; BMI088 (Crazyflie, ADR-0024) host tests only, not created by the firmware yet (`setup_imu` builds SPI devices only) |
+| Barometer | DPS310, BMP280, BMP388/BMP390 | DPS310 on I2C2, 32 Hz; BMP388 (Crazyflie) host tests only |
 | Compass | QMC5883L, IST8310 | Task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; host-tested (traces, fake bus), not yet tried on the board |
 | GNSS | u-blox (UBX), M8, M9, M10 | Task on the port with the GPS role (USART6 on the GEPRC F405 by default): baud search, configuration, `NAV-PVT` to the core; host-tested against a simulated receiver, not yet tried on the board |
 | RC | SBUS, CRSF | CRSF on USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches verified on the bench; SBUS has no task yet |
@@ -18,7 +18,54 @@ ADR-0007), and `create(id, bus)` builds the one the board image names.
 | ESC | DShot | DShot600 on 4 outputs, ESC beep verified with a battery |
 
 Driver tests replay register traces (`TraceI2c` and friends) written from
-the datasheets, to be replaced by hardware recordings.
+the datasheets, to be replaced by hardware recordings. An I2C trace line
+may name its address (`> @0x69 R 0x00 -> 0x0F`) for chips that answer on
+two addresses, and `> @0x68 N` makes an address not acknowledge, as a
+missing device would.
+
+## Crazyflie sensors (ADR-0024)
+
+- **BMI088** (`imu::bmi088`): accelerometer and gyroscope are separate
+  devices. On I2C the board image gives the accelerometer's address
+  (0x18 on the Crazyflie 2.1); the driver finds the gyroscope at 0x68 or
+  0x69 by its chip id. On SPI (`Bmi088::new_spi`, not in the manifest)
+  each part has its own chip select, and the accelerometer's dummy read
+  and dummy byte are handled. The accelerometer is switched on with the
+  datasheet's two writes and 450 µs pauses; on I2C, which has no delay,
+  a pause is five chip-id reads (each at least 95 µs at 400 kHz).
+  Settings: gyro ±2000 °/s, 2 kHz, 230 Hz filter; accel ±24 g, 1600 Hz,
+  normal filter; temperature every 256th sample. A sample costs two I2C
+  reads of 6 bytes, about 0.42 ms at 400 kHz (computed): the firmware
+  will need to read it outside the control interrupt or run slower
+  (ADR-0024 D8).
+- **BMP388 / BMP390** (`baro::bmp388`): chip id 0x50 or 0x60; the
+  datasheet's drone setting (pressure x8, temperature x1, IIR 3, 50 Hz);
+  calibration converted with the datasheet's scale factors; compensation
+  in `f32`. Status and data in one 7-byte read; no new pressure, no
+  sample. The datasheet has no worked example, so the test compares with
+  the formulas evaluated in double precision outside the crate.
+
+## Crazyflie link (`oxi-crtp`)
+
+Apache-2.0 protocol crate next to `oxi-mavlink` and `oxi-esc`, `no_std`,
+no allocation, no dependencies:
+
+- `syslink`: `BC CF type len data ck_a ck_b` frames between the STM32
+  and the nRF51 (Fletcher-8 over type, length, data; 64-byte payload at
+  most), a byte-at-a-time parser that resynchronises after garbage, a bad
+  checksum or an overlong length, and counts what it dropped.
+- `crtp`: the packet a `RADIO_RAW` frame carries (header port 7..4,
+  channel 1..0, up to 30 bytes); the null packet; console text split into
+  packets. Crazyradio and BLE peers look the same here.
+- `commander`: the stock 14-byte setpoint (roll, pitch, yaw rate, thrust,
+  as on the wire) and the generic stop setpoint into `Message`;
+  non-finite values are not setpoints; `ThrustLock` keeps thrust at zero
+  until a zero-thrust setpoint arrives, as the stock firmware does.
+- `pm`: the battery report (flags, voltage, charge current, optional
+  temperature), the RSSI byte, and the frames the STM32 sends
+  (`RADIO_READY`, `PM_BATTERY_AUTOUPDATE`, `PM_SHUTDOWN_ACK`).
+
+Not wired into the firmware yet (ADR-0024, CF4).
 
 ## ESC output (DShot)
 

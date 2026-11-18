@@ -37,6 +37,12 @@ module = "imu::icm42688p"
 bus    = "spi"
 tier   = 0
 
+[[imu]]
+id     = "bmi088"       # Crazyflie 2.1 (ADR-0024); addr = the accelerometer's
+module = "imu::bmi088"
+bus    = "i2c"
+tier   = 0
+
 [[baro]]
 id     = "dps310"
 module = "baro::dps310"
@@ -46,6 +52,12 @@ tier   = 0
 [[baro]]
 id     = "bmp280"
 module = "baro::bmp280"
+bus    = "i2c"
+tier   = 0
+
+[[baro]]
+id     = "bmp388"       # also accepts the BMP390 (ADR-0024)
+module = "baro::bmp388"
 bus    = "i2c"
 tier   = 0
 

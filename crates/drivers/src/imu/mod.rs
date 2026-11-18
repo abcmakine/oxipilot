@@ -5,6 +5,7 @@ use core_types::{ImuSample, Timestamp};
 
 use crate::DriverError;
 
+pub mod bmi088;
 pub mod icm42688p;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;

@@ -13,8 +13,8 @@
 //!
 //! | Family | Contract | Drivers |
 //! |---|---|---|
-//! | [`imu`] | [`Imu`] | `icm42688p` (+ `mock` for tests) |
-//! | [`baro`] | [`Baro`] | `dps310`, `bmp280` |
+//! | [`imu`] | [`Imu`] | `icm42688p`, `bmi088` (+ `mock` for tests) |
+//! | [`baro`] | [`Baro`] | `dps310`, `bmp280`, `bmp388` |
 //! | [`mag`] | [`Mag`] | `qmc5883l`, `ist8310` (+ [`mag::probe`]) |
 //! | [`gnss`] | [`Gnss`] | `ubx` |
 //! | [`rc`] | [`Rc`] | `crsf`, `sbus` |

@@ -152,6 +152,37 @@ fn unknown_id_hands_the_bus_back() {
 }
 
 #[test]
+fn crazyflie_sensors_are_created_from_the_board_ids() {
+    // ADR-0024: the BMI088 is an I2C IMU named by its accelerometer
+    // address, the BMP388 an I2C barometer.
+    let Ok(mut imu) = ImuDevice::<NoSpi, TraceI2c<'_>>::create(
+        "bmi088",
+        BusHandle::I2c(TraceI2c::new("> R 0x00 -> 0x00\n", 0x18), 0x18),
+        SensorId(0),
+    ) else {
+        panic!("bmi088 must be created on I2C");
+    };
+    assert!(matches!(
+        imu.init(),
+        Err(DriverError::WhoAmI {
+            expected: 0x1E,
+            got: 0x00
+        })
+    ));
+    let Ok(mut baro) = Baros::create(
+        "bmp388",
+        BusHandle::I2c(TraceI2c::new("> R 0x00 -> 0x58\n", 0x77), 0x77),
+        SensorId(0),
+    ) else {
+        panic!("bmp388 must be created");
+    };
+    assert!(matches!(
+        baro.init(),
+        Err(DriverError::WhoAmI { got: 0x58, .. })
+    ));
+}
+
+#[test]
 fn i2c_driver_on_an_spi_handle_is_a_bus_mismatch() {
     let Err((e, _)) = BaroDevice::<TraceSpi<'_>, NoI2c>::create(
         "dps310",
