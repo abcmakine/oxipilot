@@ -63,8 +63,8 @@ use oxi_log::download::{Reply, Request};
 use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData, LogEntry,
     LogRequestData, LogRequestEnd, LogRequestList, MAX_FRAME_LEN, ManualControl, Message,
-    ParamRequestList, ParamRequestRead, ParamSet, Parser, StatusText, SysStatus, Text50, cmd,
-    custom_mode, encode, mode_flag, result, severity, state,
+    ParamRequestList, ParamRequestRead, ParamSet, Parser, SetMode, StatusText, SysStatus, Text50,
+    cmd, custom_mode, encode, mode_flag, result, severity, state,
 };
 use platform_embassy::gpio::Pin;
 use platform_embassy::i2c::I2cBus;
@@ -756,7 +756,13 @@ fn TIM6_DAC() {
             let thr =
                 usize::try_from(c.ap.params().i32(core_autopilot::params::RC_MAP_FIRST + 2) - 1)
                     .unwrap_or(2);
-            m.update(&o, now_ms, rc::channel_up(thr), c.ap.params());
+            m.update(
+                &o,
+                now_ms,
+                rc::channel_up(thr),
+                c.ap.params(),
+                c.ap.battery(),
+            );
         }
         at[3] = cycles().wrapping_sub(before);
         OUTPUTS.publish(o);
@@ -1143,8 +1149,11 @@ async fn mavlink_link(mut class: Transport) -> ! {
             let o = OUTPUTS
                 .latest()
                 .filter(|_| !radio || tick.is_multiple_of(3));
-            let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 6] = [None; 6];
-            let mut lens = [0usize; 6];
+            // One slot per stream (0 attitude, 1 heartbeat, 2 text, 3 RC,
+            // 4 servo, 5 GPS, 6 SYS_STATUS, 7 height), so no stream
+            // overwrites another on a tick they share.
+            let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 8] = [None; 8];
+            let mut lens = [0usize; 8];
             let mut add =
                 |k: usize, m: &dyn Fn(&mut [u8; MAX_FRAME_LEN], u8) -> usize, seq: &mut u8| {
                     let mut b = [0u8; MAX_FRAME_LEN];
@@ -1177,8 +1186,17 @@ async fn mavlink_link(mut class: Transport) -> ! {
             if tick % 25 == 12 {
                 // Battery voltage (B1), 1 Hz; no current sensor read yet.
                 // B7a: the sensor, estimate and pre-arm bits and the load.
+                // Its own slot: tick 12 is also a GPS_RAW_INT tick.
                 let st = sys_status(&mut imu_errors_seen);
-                add(5, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+                add(6, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+            }
+            if tick % 5 == 4
+                && let Some(h) = height_message()
+            {
+                // The estimator's height, 5 Hz on both transports, only
+                // while the height estimate is valid: a ground station can
+                // stop a climb at a height (40 B a frame, 200 B/s).
+                add(7, &|b, s| encode(&h, s, VEHICLE, b), &mut seq);
             }
             if let Some(st) = notices::take() {
                 // An arm refusal or a mode change at once, not in the 1 Hz
@@ -1391,6 +1409,11 @@ async fn mavlink_link(mut class: Transport) -> ! {
                 for &b in rx.get(..n).unwrap_or(&[]) {
                     if let Some(f) = parser.push(b) {
                         if let Some(c) = f.parse::<CommandLong>() {
+                            handle_command(&c, &mut class, &mut seq).await;
+                        } else if let Some(m) = f.parse::<SetMode>() {
+                            // The same handler and rules as `DO_SET_MODE`
+                            // (answered with its COMMAND_ACK, as PX4 does).
+                            let c = CommandLong::from_set_mode(&m);
                             handle_command(&c, &mut class, &mut seq).await;
                         } else if let Some(m) = f.parse::<ManualControl>() {
                             let _ = rc::virtual_sticks(m.sticks(), syslink::rssi_dbm());
@@ -1894,17 +1917,6 @@ const fn core_reset(c: oxi_hal::ResetCause) -> ResetCause {
     }
 }
 
-fn reset_name(code: u8) -> &'static str {
-    match code {
-        x if x == ResetCause::PowerOn as u8 => "power-on",
-        x if x == ResetCause::Pin as u8 => "pin",
-        x if x == ResetCause::Software as u8 => "software",
-        x if x == ResetCause::Watchdog as u8 => "WATCHDOG",
-        x if x == ResetCause::Brownout as u8 => "BROWNOUT",
-        _ => "unknown",
-    }
-}
-
 /// How long one USB packet may wait for the host. A host that listens takes
 /// a packet within a millisecond or two.
 const USB_WRITE_TIMEOUT: embassy_time::Duration = embassy_time::Duration::from_millis(100);
@@ -2146,52 +2158,45 @@ fn sys_status(imu_seen: &mut u8) -> SysStatus {
     let armed = o.as_ref().is_some_and(Outputs::is_armed);
     let prearm = armed || prearm_state() == Some(None);
     let load = LOAD_PERCENT.load(Ordering::Relaxed);
-    let voltage = battery::voltage_v();
-    SysStatus::battery(voltage, None)
-        .with_sensor(SysStatus::SENSOR_GYRO, imu)
-        .with_sensor(SysStatus::SENSOR_ACCEL, imu)
-        .with_sensor(SysStatus::SENSOR_BARO, baro)
-        .with_sensor(SysStatus::SENSOR_MAG, mag::health())
-        .with_sensor(SysStatus::SENSOR_GPS, gnss::health())
-        .with_sensor(SysStatus::SENSOR_RC_RECEIVER, rc::health())
-        .with_sensor(SysStatus::SENSOR_LOGGING, log::health())
-        .with_sensor(
-            SysStatus::SENSOR_BATTERY,
-            voltage.map(|_| !BATTERY_LOW.load(Ordering::Relaxed)),
-        )
-        .with_sensor(SysStatus::SENSOR_AHRS, Some(attitude))
-        .with_sensor(SysStatus::SENSOR_PREARM_CHECK, Some(prearm))
-        .with_load_percent((load != u32::MAX).then_some(load))
+    // The bits themselves are built where the SITL builds them too.
+    oxi_report::sys_status(&oxi_report::Health {
+        imu,
+        mag: mag::health(),
+        baro,
+        gps: gnss::health(),
+        rc: rc::health(),
+        logging: log::health(),
+        battery_v: battery::voltage_v(),
+        battery_a: None,
+        battery_low: BATTERY_LOW.load(Ordering::Relaxed),
+        ahrs: attitude,
+        prearm,
+        load_percent: (load != u32::MAX).then_some(load),
+    })
+}
+
+/// `LOCAL_POSITION_NED` from the latest estimate, `None` while its height
+/// is not valid (`oxi_report::local_position`).
+fn height_message() -> Option<oxi_mavlink::LocalPositionNed> {
+    let o = OUTPUTS.latest()?;
+    let ms = u32::try_from(o.state.t.as_micros() / 1000).unwrap_or(u32::MAX);
+    oxi_report::local_position(&o.state, ms)
 }
 
 fn status() -> StatusText {
     let code = BOOT.load(Ordering::Relaxed);
-    let reset = RESET.load(Ordering::Relaxed);
-    let fault = reset == ResetCause::Watchdog as u8 || reset == ResetCause::Brownout as u8;
-    let mut t = TextBuf { b: [0; 50], n: 0 };
-    if code == BOOT_OK {
-        let _ = write!(t, "Oxipilot ready, reset: {}", reset_name(reset));
-        return StatusText {
-            severity: if fault {
-                severity::CRITICAL
-            } else {
-                severity::INFO
-            },
-            text: Text50(t.b),
-        };
-    }
+    let reset = oxi_report::reset_cause(RESET.load(Ordering::Relaxed));
     // B7a: every boot line carries the reset cause (the texts leave room
-    // for "; reset: BROWNOUT").
-    let _ = write!(t, "{}; reset: {}", boot_text(code), reset_name(reset));
-    StatusText {
-        // No crystal: a warning, as for arming (`boot_fault`).
-        severity: if boot_fault() || fault {
-            severity::CRITICAL
-        } else {
-            severity::WARNING
-        },
-        text: Text50(t.b),
-    }
+    // for "; reset: BROWNOUT"); a watchdog or brown-out reset makes it
+    // critical (`oxi_report::boot_text`, shared with the SITL).
+    let problem = (code != BOOT_OK).then(|| boot_text(code));
+    // No crystal: a warning, as for arming (`boot_fault`).
+    let problem_severity = if boot_fault() {
+        severity::CRITICAL
+    } else {
+        severity::WARNING
+    };
+    oxi_report::boot_text(problem, reset, problem_severity)
 }
 
 /// Fixed-buffer text for STATUSTEXT without allocation.

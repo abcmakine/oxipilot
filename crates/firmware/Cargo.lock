@@ -670,6 +670,7 @@ dependencies = [
  "oxi-log",
  "oxi-mavlink",
  "oxi-params",
+ "oxi-report",
  "platform-embassy",
  "static_cell",
 ]
@@ -932,6 +933,14 @@ name = "oxi-params"
 version = "0.0.1"
 dependencies = [
  "core-types",
+]
+
+[[package]]
+name = "oxi-report"
+version = "0.0.1"
+dependencies = [
+ "core-types",
+ "oxi-mavlink",
 ]
 
 [[package]]

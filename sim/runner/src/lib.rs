@@ -374,6 +374,26 @@ impl Sim {
         &self.ap
     }
 
+    /// Samples given to the core so far: `[imu, baro, gnss, mag]` (0: that
+    /// sensor is not simulated, or has not sampled yet).
+    #[must_use]
+    pub const fn sample_counts(&self) -> [u64; 4] {
+        self.sample_counts
+    }
+
+    /// Whether the RC transmitter is on (frames arrive).
+    #[must_use]
+    pub const fn rc_on(&self) -> bool {
+        self.rc_sticks.is_some()
+    }
+
+    /// The flight log: `None` without one, `Some(false)` after a write
+    /// error.
+    #[must_use]
+    pub fn logging(&self) -> Option<bool> {
+        self.log.as_ref().map(|l| l.err.is_none())
+    }
+
     /// Vehicle model.
     #[must_use]
     pub const fn vehicle(&self) -> &QuadX {

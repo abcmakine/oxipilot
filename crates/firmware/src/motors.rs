@@ -30,7 +30,10 @@
 //! duty instead of frames and no ESC behind the pin, so 0 % duty is the
 //! only safe state; the decision is `oxi_drivers::esc::brushed::duties`
 //! (host-tested). Beeps, direction commands and ESC link sessions do not
-//! exist there. Which driver runs is chosen by the image's protocol alone.
+//! exist there. While armed the duty is scaled for the pack voltage
+//! (`brushed::battery_factor`, from the core's battery monitor), so a
+//! command keeps its full-pack thrust as the pack drains. Which driver
+//! runs is chosen by the image's protocol alone.
 
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
@@ -279,7 +282,18 @@ impl Motors {
     /// `table`: `OUTn_FUNC` and `MOT_REV` take effect at once while disarmed
     /// (the core only lets them change then), so the motor test shows a
     /// change before it is saved.
-    pub fn update(&mut self, o: &Outputs, now_ms: u32, throttle_up: bool, table: &Params) {
+    ///
+    /// `battery` is the core's battery monitor: brushed outputs scale their
+    /// duty by its filtered voltage while armed
+    /// (`oxi_drivers::esc::brushed::battery_factor`); DShot ignores it.
+    pub fn update(
+        &mut self,
+        o: &Outputs,
+        now_ms: u32,
+        throttle_up: bool,
+        table: &Params,
+        battery: &core_autopilot::battery::Monitor,
+    ) {
         let armed = o.is_armed();
         if !armed {
             self.follow(table);
@@ -328,6 +342,12 @@ impl Motors {
             Out::Brushed(p) => {
                 let mut duty = [0.0f32; MAX_MOTORS];
                 brushed::duties(armed, &motors[..n], disarmed, &mut duty[..n]);
+                if armed {
+                    // A command means its full-pack thrust at any charge;
+                    // the motor test is left as the operator set it.
+                    let f = brushed::battery_factor(battery.cells(), battery.voltage_v());
+                    brushed::compensate(&mut duty[..n], f);
+                }
                 let mut compare = [0u32; MAX_MOTORS];
                 for (k, c) in compare.iter_mut().enumerate().take(n) {
                     *c = brushed::compare(duty[k], p.period(k));

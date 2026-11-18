@@ -269,76 +269,19 @@ pub fn take() -> Option<StatusText> {
 /// the words of `arm refused: <reason>` (the same table, [`reason`]).
 /// Severity notice: a state, not an event.
 pub fn prearm_text(code: u32) -> StatusText {
-    let mut t = Buf { b: [0; 50], n: 0 };
-    let _ = write!(t, "prearm: {}", reason(code));
-    StatusText {
-        severity: severity::NOTICE,
-        text: Text50(t.b),
-    }
+    oxi_report::prearm_text(reason(code))
 }
 
 fn reason(code: u32) -> &'static str {
-    const ALL: [RejectReason; 26] = [
-        RejectReason::EstimatorNotReady,
-        RejectReason::ModeUnsupportedForVehicle,
-        RejectReason::MissingSensorForMode,
-        RejectReason::ComplianceDenied,
-        RejectReason::FailsafeActive,
-        RejectReason::AlreadyInState,
-        RejectReason::UnauthorizedSource,
-        RejectReason::ConfirmationRequired,
-        RejectReason::OutOfRange,
-        RejectReason::TypeMismatch,
-        RejectReason::ClockFault,
-        RejectReason::RcMissing,
-        RejectReason::ThrottleNotLow,
-        RejectReason::NotArmed,
-        RejectReason::UnexpectedReset,
-        RejectReason::MotorOutputs,
-        RejectReason::RcChannels,
-        RejectReason::KillSwitch,
-        RejectReason::NotLevel,
-        RejectReason::PlatformFault,
-        RejectReason::NotLanded,
-        RejectReason::NotDisarmed,
-        RejectReason::OutputsHeld,
-        RejectReason::SystemOverloaded,
-        RejectReason::BatteryLow,
-        RejectReason::ArmSwitchHigh,
-    ];
-    match ALL.into_iter().find(|r| *r as u32 == code) {
-        Some(RejectReason::EstimatorNotReady) => "estimator not ready",
-        Some(RejectReason::ModeUnsupportedForVehicle) => "mode not for this vehicle",
-        Some(RejectReason::MissingSensorForMode) => "no position for this mode",
-        Some(RejectReason::ComplianceDenied) => "compliance (Remote ID/fence)",
-        Some(RejectReason::FailsafeActive) => "failsafe active",
-        Some(RejectReason::AlreadyInState) => "already so",
-        Some(RejectReason::UnauthorizedSource) => "not from this source",
-        Some(RejectReason::ConfirmationRequired) => "needs confirmation",
-        Some(RejectReason::OutOfRange) => "out of range",
-        Some(RejectReason::TypeMismatch) => "wrong type",
-        Some(RejectReason::ClockFault) => "clock fault",
-        Some(RejectReason::RcMissing) => "no RC",
-        Some(RejectReason::ThrottleNotLow) => "throttle not low",
-        Some(RejectReason::NotArmed) => "not armed",
-        Some(RejectReason::UnexpectedReset) => "unexpected reset, reboot",
-        Some(RejectReason::MotorOutputs) => "motor outputs (OUTn_FUNC)",
-        Some(RejectReason::RcChannels) => "two RC functions on one channel",
-        Some(RejectReason::KillSwitch) => "kill switch is on",
-        Some(RejectReason::NotLevel) => "not level (or IMU rotation wrong)",
-        // Which fault, from the platform's boot state.
-        Some(RejectReason::PlatformFault) => crate::platform_fault_text(),
-        Some(RejectReason::NotLanded) => "in the air (force: param2 21196)",
-        Some(RejectReason::NotDisarmed) => "disarm first",
-        Some(RejectReason::OutputsHeld) if crate::syslink::power_hold() => {
-            "charging or on USB power: unplug"
-        }
-        Some(RejectReason::OutputsHeld) => "ESC link in use, wait 5 s",
-        Some(RejectReason::SystemOverloaded) => "system overloaded",
-        Some(RejectReason::BatteryLow) => "battery low (BAT_WARN_V)",
-        Some(RejectReason::ArmSwitchHigh) => "arm switch was on: off, then on",
-        None => "?",
-    }
+    // The table is shared with the SITL (`oxi_report`); the two causes
+    // only the board knows come from its state.
+    oxi_report::reason_text(
+        code,
+        oxi_report::PlatformContext {
+            fault: crate::platform_fault_text(),
+            power_hold: crate::syslink::power_hold(),
+        },
+    )
 }
 
 fn mode(code: u32) -> &'static str {

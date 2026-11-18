@@ -58,6 +58,19 @@ fn crc_extra_constants_are_computed_from_the_definitions() {
         crc_extra("GLOBAL_POSITION_INT", &gp),
         GlobalPositionInt::CRC_EXTRA
     );
+    let lp = [
+        ("uint32_t", "time_boot_ms", 0),
+        ("float", "x", 0),
+        ("float", "y", 0),
+        ("float", "z", 0),
+        ("float", "vx", 0),
+        ("float", "vy", 0),
+        ("float", "vz", 0),
+    ];
+    assert_eq!(
+        crc_extra("LOCAL_POSITION_NED", &lp),
+        LocalPositionNed::CRC_EXTRA
+    );
     let mc = [
         ("int16_t", "x", 0),
         ("int16_t", "y", 0),
@@ -424,6 +437,15 @@ fn all_messages_round_trip() {
         vz: -50,
         hdg: 27_000,
     });
+    round_trip(LocalPositionNed {
+        time_boot_ms: 77,
+        x: 1.5,
+        y: -2.0,
+        z: -0.3,
+        vx: 0.1,
+        vy: 0.0,
+        vz: -0.2,
+    });
     round_trip(ManualControl {
         x: 1000,
         y: -500,
@@ -711,4 +733,40 @@ fn joystick_becomes_aetr_sticks_and_wild_axes_are_clamped() {
         ..ManualControl::default()
     };
     assert_eq!(wild.sticks(), [1000, 2000, 1000, 1000]);
+}
+
+#[test]
+fn set_mode_becomes_the_do_set_mode_command_it_means() {
+    let c = CommandLong::from_set_mode(&SetMode {
+        custom_mode: 3,
+        target_system: 1,
+        base_mode: mode_flag::CUSTOM_MODE_ENABLED,
+    });
+    assert_eq!(c.command, cmd::DO_SET_MODE);
+    assert_eq!(c.target_system, 1);
+    assert_eq!(c.param1, f32::from(mode_flag::CUSTOM_MODE_ENABLED));
+    assert_eq!(c.param2, 3.0);
+    assert_eq!(c.param3, 0.0);
+}
+
+#[test]
+fn an_unknown_local_position_is_nan_on_the_wire_not_zero() {
+    let m = LocalPositionNed {
+        time_boot_ms: 1,
+        x: f32::NAN,
+        y: f32::NAN,
+        z: -0.5,
+        vx: f32::NAN,
+        vy: f32::NAN,
+        vz: 0.25,
+    };
+    let mut b = [0u8; MAX_FRAME_LEN];
+    let n = encode(&m, 0, OURS, &mut b);
+    // 12 bytes of framing and the 28-byte payload (nothing trailing is zero).
+    assert_eq!(n, 40);
+    let mut p = Parser::new();
+    let f = b[..n].iter().find_map(|&x| p.push(x)).expect("frame");
+    let back = f.parse::<LocalPositionNed>().expect("local position");
+    assert!(back.x.is_nan() && back.y.is_nan() && back.vx.is_nan());
+    assert_eq!(back.z, -0.5);
 }

@@ -96,7 +96,10 @@ writes what `Session::poll` returns:
   down from a 512-byte queue (cleared while the link is down);
 - battery reports into `battery::SAMPLE`, the path the ADC battery pin
   uses, so `Inputs::battery`, the cell count, warnings and `SYS_STATUS`
-  work unchanged (charging and USB flags are not used yet);
+  work unchanged; the report's charging and USB-power flags hold the
+  motor outputs (`syslink::power_hold` into `Inputs::motor_outputs_held`,
+  kept until a report clears them), so arming is refused with
+  `charging or on USB power: unplug` (CF6);
 - RSSI for the status text and the virtual sticks' `LinkQuality`.
 
 Commander setpoints (CRTP port 3) are not mapped to RC: the pilot input is
@@ -169,12 +172,26 @@ alone holds it:
   otherwise keep the last duty with the loop stopped). A watchdog reset
   returns the pins to inputs by itself. A platform fault keeps the core
   disarmed, so duty 0.
-- **Not yet:** battery-voltage compensation (duty scaled by a reference
-  voltage over the measured one, ADR-0024 §7). The measured voltage now
-  arrives (over syslink on the Crazyflie), but compensation needs a
-  reference-voltage parameter and a rule for how it combines with the
-  core's learned thrust gain, which already absorbs a slow sag; left for
-  the desk, where the hover current and sag can be measured.
+- **Battery compensation (ADR-0024 §7), no parameter:** while armed the
+  duty is scaled by `brushed::battery_factor`, full charge (cells x
+  4.2 V, the cell count from the battery monitor: `BAT_CELLS` or counted)
+  over the monitor's filtered pack voltage, clamped to 1..1.3, then
+  clamped to 100 % (`brushed::compensate`; 0 stays 0). No compensation
+  (factor 1) when the voltage is unknown or stale (the monitor drops a
+  voltage that stopped for 1 s), the cell count is unknown, or the voltage
+  is outside 2.5..4.5 V a cell. The motor test is not scaled. DShot
+  outputs never are (an ESC regulates by itself).
+- **With the learned thrust gain (`THR_GAIN`):** the core's thrust model
+  and its gain learner both work on the command, before the scaling. With
+  compensation a command gives its full-pack thrust at any charge, so the
+  learner sees one steady command-to-thrust relation and `THR_GAIN` holds
+  the full-pack gain (mass, motors, propellers), not the state of charge;
+  the factor takes the fast, known part, the gain the slow rest. Below
+  1/1.3 of full (about 3.2 V a cell) or where a scaled duty reaches 100 %,
+  the thrust falls short of the model and the learner sees it as it would
+  without compensation. A gain learned before compensation existed was
+  learned at whatever charge that flight had: learn it again.
+  `SERVO_OUTPUT_RAW` shows the command, not the scaled duty.
 
 Nothing of this has run on a board (host tests and builds only).
 

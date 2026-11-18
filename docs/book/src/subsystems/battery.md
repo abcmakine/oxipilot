@@ -88,9 +88,14 @@ nRF51, over syslink; ADR-0024 §8) has no `[adc] battery` pin: the
 syslink task publishes the co-processor's `PM_BATTERY_STATE` voltage on
 the same topic, at most every 100 ms, so the core sees one battery either
 way (1S: cells counted as 1 from the voltage). The co-processor's
-charging and USB-power flags are not passed on yet (they would need a
-field in `BatterySample`); 1S warning and critical levels are parameter
-values to set on the desk (ADR-0024 §8). Build only, not run on a board.
+charging and USB-power flags do not go through `BatterySample`: they hold
+the motor outputs (`syslink::power_hold`, `Inputs::motor_outputs_held`),
+so arming is refused with `charging or on USB power: unplug` until a
+report clears them (CF6, [modes and failsafe](modes-and-failsafe.md)).
+1S warning and critical levels are parameter values to set on the desk
+(ADR-0024 §8). On brushed outputs the filtered voltage also scales the
+motor duty (battery compensation, see [drivers](drivers.md)). Build only,
+not run on a board.
 
 Tests: `crates/core-autopilot/src/battery.rs` (the monitor),
 `crates/core-autopilot/src/tests.rs` (battery section: arming, USB power,

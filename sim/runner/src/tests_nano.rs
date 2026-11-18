@@ -124,6 +124,9 @@ struct Gcs {
     parser: Parser,
     /// Last `GLOBAL_POSITION_INT.relative_alt`, m.
     telemetry_alt_m: Option<f32>,
+    /// Last `LOCAL_POSITION_NED` (the board's height message): height, m,
+    /// and whether it carried north and east.
+    local: Option<(f32, bool)>,
     k: u64,
 }
 
@@ -133,6 +136,7 @@ impl Gcs {
             br: MavlinkBridge::new(),
             parser: Parser::new(),
             telemetry_alt_m: None,
+            local: None,
             k: 0,
         }
     }
@@ -160,10 +164,13 @@ impl Gcs {
         self.br.after_step(&rec, s);
         for d in self.br.take_outbox() {
             for &b in &d {
-                if let Some(f) = self.parser.push(b)
-                    && let Some(p) = f.parse::<GlobalPositionInt>()
-                {
+                let Some(f) = self.parser.push(b) else {
+                    continue;
+                };
+                if let Some(p) = f.parse::<GlobalPositionInt>() {
                     self.telemetry_alt_m = Some(p.relative_alt as f32 * 1e-3);
+                } else if let Some(p) = f.parse::<oxi_mavlink::LocalPositionNed>() {
+                    self.local = Some((-p.z, p.x.is_finite() && p.y.is_finite()));
                 }
             }
         }
@@ -285,6 +292,14 @@ fn nano_hops_to_30_cm_hovers_and_lands_on_virtual_sticks_at_500_hz() {
     let mut g = Gcs::new();
     let up_s = hop(&mut s, &mut g);
     let (err, tilt, mean) = hold(&mut s, &mut g, 5.0);
+    // The height message the board sends on the radio: the hover height,
+    // and no north/east without GNSS.
+    let (h, xy) = g.local.expect("no LOCAL_POSITION_NED");
+    assert!(
+        (h - HOP_M).abs() < 0.15,
+        "LOCAL_POSITION_NED height {h:.3} m"
+    );
+    assert!(!xy, "north/east sent without a horizontal position");
     g.send(&command(cmd::NAV_LAND, 0.0), &mut s);
     let (impact, land_tilt) = until_disarmed(&mut s, &mut g, 20.0, Some(throttle(500)));
     let v = impact.expect("did not land");

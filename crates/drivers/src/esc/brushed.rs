@@ -21,9 +21,28 @@
 //!
 //! The command maps linearly to duty, like DShot's throttle; the core's
 //! thrust model and its learned thrust gain absorb the motor's curve.
-//! Battery-voltage compensation (duty scaled by a reference over the
-//! measured voltage, ADR-0024 §7) is not done here yet: the voltage on the
-//! first such board comes over syslink (roadmap CF4).
+//!
+//! **Battery compensation** (ADR-0024 §7): a brushed motor's speed follows
+//! the voltage across it, duty times pack voltage, so the same command
+//! gives less thrust as the pack drains. While armed the platform scales
+//! the duty by [`battery_factor`], full charge (cells x [`FULL_CELL_V`])
+//! over the filtered pack voltage, clamped to 1..[`MAX_BATTERY_FACTOR`]:
+//! a command then means the thrust it gives on a full pack, whatever the
+//! charge. Without a usable voltage (none, stale, outside
+//! [`PLAUSIBLE_CELL_V`] per cell) the factor is 1, the uncompensated
+//! duty. No parameter: the cell count is the battery monitor's
+//! (`BAT_CELLS`, or counted).
+//!
+//! **With the learned thrust gain** (`THR_GAIN`): the core's thrust model
+//! and its gain learner both work on the command, before this scaling.
+//! Compensated, command-to-thrust is the full-pack relation at any charge,
+//! so the learner sees one steady relation and `THR_GAIN` holds the
+//! full-pack gain (vehicle mass, motors, propellers), not the charge. The
+//! two do not fight: the factor takes the fast, known part (the voltage),
+//! the gain the slow, unknown rest. Where the factor cannot follow (under
+//! full / 1.3, about 3.2 V a cell, or a duty at 100 % after scaling) the
+//! thrust falls short of the model and the gain learner sees that, as it
+//! would without compensation.
 
 use super::dshot::Disarmed;
 
@@ -77,6 +96,47 @@ pub fn compare(duty: f32, period: u32) -> u32 {
     )]
     let c = (d * period as f32 + 0.5) as u32;
     c.min(period)
+}
+
+/// Charge of a full LiPo cell, V: the voltage a command's thrust refers to.
+pub const FULL_CELL_V: f32 = 4.2;
+/// The largest battery factor: a pack at 1/1.3 of full (about 3.2 V a
+/// cell) and below gets no more.
+pub const MAX_BATTERY_FACTOR: f32 = 1.3;
+/// A filtered voltage outside this range per cell, V, is not a reading
+/// to scale motors by (a wrong cell count, a sensor fault): factor 1.
+pub const PLAUSIBLE_CELL_V: (f32, f32) = (2.5, 4.5);
+
+/// The duty factor that makes a command give its full-pack thrust:
+/// `cells` x [`FULL_CELL_V`] over `filtered_v`, clamped to
+/// 1..=[`MAX_BATTERY_FACTOR`]. 1 (no compensation) when the voltage is
+/// unknown or stale (`None`; the battery monitor drops a voltage that
+/// stopped coming), the cell count is unknown (0), or the voltage is not
+/// plausible for that many cells.
+#[must_use]
+pub fn battery_factor(cells: u8, filtered_v: Option<f32>) -> f32 {
+    let Some(v) = filtered_v else { return 1.0 };
+    if cells == 0 || !v.is_finite() {
+        return 1.0;
+    }
+    let n = f32::from(cells);
+    let per_cell = v / n;
+    if !(PLAUSIBLE_CELL_V.0..=PLAUSIBLE_CELL_V.1).contains(&per_cell) {
+        return 1.0;
+    }
+    (n * FULL_CELL_V / v).clamp(1.0, MAX_BATTERY_FACTOR)
+}
+
+/// Scales each duty by `factor` (from [`battery_factor`]), clamped to
+/// `[0, 1]`: 0 stays 0, so every safe state is kept. A factor outside
+/// 1..=[`MAX_BATTERY_FACTOR`] or not finite leaves the duties as they are.
+pub fn compensate(duty: &mut [f32], factor: f32) {
+    if !(1.0..=MAX_BATTERY_FACTOR).contains(&factor) {
+        return;
+    }
+    for d in duty {
+        *d = (*d * factor).clamp(0.0, 1.0);
+    }
 }
 
 /// What each output's duty is this step: the single safety decision for
@@ -213,5 +273,51 @@ mod tests {
         assert!(timer_setup(84_000_000, 840_000).is_some());
         // A slow timer clock cannot give fine duty at a modest frequency.
         assert_eq!(timer_setup(1_000, 20), None);
+    }
+
+    #[test]
+    fn a_full_pack_needs_no_compensation_and_a_drained_one_gets_more_duty() {
+        assert_eq!(battery_factor(1, Some(4.2)), 1.0);
+        let f = battery_factor(1, Some(3.7));
+        assert!((f - 4.2 / 3.7).abs() < 1e-6, "{f}");
+        let f2 = battery_factor(2, Some(7.4));
+        assert!((f2 - 8.4 / 7.4).abs() < 1e-6, "{f2}");
+    }
+
+    #[test]
+    fn the_factor_never_reduces_duty_nor_goes_past_its_limit() {
+        // A pack above 4.2 V a cell (just off the charger): not below 1.
+        assert_eq!(battery_factor(1, Some(4.35)), 1.0);
+        // Deeply drained: held at the limit.
+        assert_eq!(battery_factor(1, Some(2.9)), MAX_BATTERY_FACTOR);
+    }
+
+    #[test]
+    fn no_compensation_without_a_voltage_to_trust() {
+        assert_eq!(battery_factor(1, None), 1.0);
+        assert_eq!(battery_factor(0, Some(3.7)), 1.0);
+        assert_eq!(battery_factor(1, Some(f32::NAN)), 1.0);
+        assert_eq!(battery_factor(1, Some(f32::INFINITY)), 1.0);
+        // Not plausible for the cell count: a wrong count or a bad sensor.
+        assert_eq!(battery_factor(1, Some(2.0)), 1.0);
+        assert_eq!(battery_factor(3, Some(4.0)), 1.0);
+        assert_eq!(battery_factor(1, Some(8.0)), 1.0);
+        assert_eq!(battery_factor(1, Some(-3.7)), 1.0);
+    }
+
+    #[test]
+    fn compensation_keeps_off_off_and_full_full() {
+        let mut d = [0.0, 0.5, 0.9, 1.0];
+        compensate(&mut d, 1.2);
+        assert_eq!(d[0], 0.0);
+        assert!((d[1] - 0.6).abs() < 1e-6);
+        assert_eq!(d[2], 1.0);
+        assert_eq!(d[3], 1.0);
+        // A factor that cannot come from battery_factor changes nothing.
+        let mut e = [0.5f32; 2];
+        for bad in [f32::NAN, 0.5, 2.0] {
+            compensate(&mut e, bad);
+            assert_eq!(e, [0.5; 2]);
+        }
     }
 }

@@ -21,6 +21,7 @@ members = [
     "crates/drivers",
     "crates/esc",
     "crates/crtp",
+    "crates/report",
     "crates/platform-host",
     "crates/platform-hil",
     "sim/physics",
@@ -68,6 +69,7 @@ oxi-mavlink = { path = "crates/mavlink" }
 oxi-drivers = { path = "crates/drivers" }
 oxi-esc = { path = "crates/esc" }
 oxi-crtp = { path = "crates/crtp" }
+oxi-report = { path = "crates/report" }
 sim-physics = { path = "sim/physics" }
 sim-sensors = { path = "sim/sensors" }
 sim-vehicles = { path = "sim/vehicles" }

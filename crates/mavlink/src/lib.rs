@@ -156,6 +156,7 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         SetMode::ID => Some(SetMode::CRC_EXTRA),
         Attitude::ID => Some(Attitude::CRC_EXTRA),
         GlobalPositionInt::ID => Some(GlobalPositionInt::CRC_EXTRA),
+        LocalPositionNed::ID => Some(LocalPositionNed::CRC_EXTRA),
         ManualControl::ID => Some(ManualControl::CRC_EXTRA),
         CommandLong::ID => Some(CommandLong::CRC_EXTRA),
         CommandAck::ID => Some(CommandAck::CRC_EXTRA),
@@ -705,6 +706,51 @@ msg!(
         hdg: u16,
     }
 );
+
+msg!(
+    /// LOCAL_POSITION_NED (#32): the estimated position and velocity in
+    /// the local NED frame, relative to the estimator's origin. A value
+    /// the estimate does not have is NaN (the board without GNSS knows
+    /// its height, not where it is horizontally).
+    LocalPositionNed, id = 32, crc = 185, len = 28, {
+        /// Since boot, ms.
+        time_boot_ms: u32,
+        /// North, m.
+        x: f32,
+        /// East, m.
+        y: f32,
+        /// Down, m (minus the height above the origin).
+        z: f32,
+        /// North velocity, m/s.
+        vx: f32,
+        /// East velocity, m/s.
+        vy: f32,
+        /// Down velocity, m/s.
+        vz: f32,
+    }
+);
+
+impl CommandLong {
+    /// `SET_MODE` as the `COMMAND_LONG` `DO_SET_MODE` it means (param1
+    /// `base_mode`, param2 `custom_mode`), so a vehicle has one mode
+    /// handler for both (PX4 does the same). `custom_mode` values above
+    /// 2^24 lose precision in the `f32`; no mode number is that large.
+    #[must_use]
+    pub fn from_set_mode(m: &SetMode) -> Self {
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "mode numbers are small; a huge one stays out of range"
+        )]
+        let custom = m.custom_mode as f32;
+        Self {
+            param1: f32::from(m.base_mode),
+            param2: custom,
+            command: cmd::DO_SET_MODE,
+            target_system: m.target_system,
+            ..Self::default()
+        }
+    }
+}
 
 msg!(
     /// MANUAL_CONTROL (#69): the ground station joystick (extensions omitted).

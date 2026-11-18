@@ -23,18 +23,30 @@ project's ground station, lives in its own repository (ADR-0011).
 `SYS_STATUS` carries the battery (`oxi_mavlink::SysStatus::battery`,
 ADR-0023): `voltage_battery` in mV (65535 without a reading),
 `current_battery` in 10 mA (-1 not measured), `battery_remaining` -1 (not
-estimated: a voltage under load is no charge estimate). The SITL sets
-`MAV_SYS_STATUS_SENSOR_BATTERY` present, enabled and healthy when there is
-a reading, and nothing else. The board firmware also sends the sensor
-bits and the load (B7a, below).
+estimated: a voltage under load is no charge estimate). The board and
+the SITL send the same pre-arm report (B7a, below): the bits are built
+by one function, `oxi_report::sys_status`, from the facts each side
+gathers.
 
 ### Board `SYS_STATUS` sensor bits (B7a)
 
-`sys_status` in `crates/firmware/src/main.rs`. A bit is **present and
+`sys_status` in `crates/firmware/src/main.rs` gathers the facts,
+`oxi_report::sys_status` sets the bits. A bit is **present and
 enabled** only when the board image has that sensor (no image: none of
 the sensor bits), **healthy** as its task reports it; absent bits are 0
 in all three masks. The pre-arm bit is what a ground station's pre-flight
 card can turn green on.
+
+**SITL (`sim-runner`):** the same bits from the simulation: a sensor is
+present once it sampled and healthy while it samples (since the last
+report); RC once sticks came, healthy while they come; logging with a
+`--log` file, unhealthy after a write error; `AHRS` and `PREARM_CHECK`
+exactly as on the board (`Autopilot::arm_refusal`, asked once a second);
+`load` 0 (not measured). The boot line `Oxipilot ready, reset: <cause>`
+goes out at the first heartbeat and every 20 s (the board's rotation
+period; the cause is the core's `Config::reset_cause`, `WATCHDOG` after a
+virtual watchdog restart), and `prearm: <reason>` every 2 s, on the odd
+seconds, while disarmed and refused.
 
 | Bit (value) | Present when | Healthy when |
 |---|---|---|
@@ -64,7 +76,8 @@ warning flag for the battery bit.
 and the latest answer is a refusal, between the rotation's lines (its
 own tick, so the rotation keeps its period); none when an arm would be
 accepted or the answer is unknown. `<reason>` is the text of `arm
-refused: <reason>` (the same table, `notices::reason`), for example
+refused: <reason>` (the same table, `oxi_report::reason_text`, shared
+with the SITL), for example
 `prearm: no RC`, `prearm: throttle not low`, `prearm: estimator not
 ready`, `prearm: compliance (Remote ID/fence)`, `prearm: kill switch is
 on`, `prearm: unexpected reset, reboot`, `prearm: battery low
@@ -75,13 +88,14 @@ on`, `prearm: unexpected reset, reboot`, `prearm: battery low
 | `HEARTBEAT` | out | out, 1 Hz; armed flag and `custom_mode` from the core; ACTIVE while armed, CRITICAL on a boot or firmware CRC failure and in SafetyOverride |
 | `ATTITUDE` | out, 50 Hz | out, ~25 Hz (one per telemetry tick, ~40 ms) |
 | `GLOBAL_POSITION_INT` | out, 10 Hz | - |
+| `LOCAL_POSITION_NED` | out, 5 Hz, as the board | out, 5 Hz on USB and on the radio, only while the height estimate is valid (`initialized` and `vertical_valid`; nothing is sent otherwise): `z` the estimator's height (down, m, from the NED origin), `vz` its climb rate; `x`, `y` only with a valid horizontal position and `vx`, `vy` only with a valid horizontal velocity, NaN otherwise (a board without GNSS sends NaN there). 40 bytes a frame (`oxi_report::local_position`) |
 | `SERVO_OUTPUT_RAW` | - | out, ~8 Hz: what the first eight outputs get, us (1000 stop/idle .. 2000 full), after the output map, the bench limit and the motor test |
 | `GPS_RAW_INT` | - | out, 5 Hz while a port has the GPS role: the receiver's own solution (not the estimate). `fix_type` 1 no fix .. 6 RTK fixed (1 with zeros while nothing came for 2 s), `lat`/`lon` 1e-7 deg, `alt` above mean sea level and `alt_ellipsoid`, mm; `eph` carries the position DOP of `NAV-PVT` (there is no HDOP in it), `epv` 65535; `vel` ground speed cm/s, `cog` course cdeg (65535 under 0.5 m/s); `satellites_visible` the satellites used; `h_acc`, `v_acc` mm and `vel_acc` mm/s from the receiver; `time_usec` UTC when the receiver has resolved it, else since boot. Not sent without a GPS port |
 | `RC_CHANNELS` | - | out, ~8 Hz: 16 CRSF channels while frames arrive, `chancount` 0 otherwise, link quality in `rssi` (0..254) |
-| `SYS_STATUS` | out, 1 Hz: the core's filtered pack voltage and the simulated current | out, 1 Hz: the ADC task's latest pack voltage (B1, not verified on the board), current -1 (not read), the sensor, `AHRS` and `PREARM_CHECK` bits and the load (B7a, not verified on the board) |
-| `STATUSTEXT` | - (none sent today) | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned thrust gain `thrust gain 1.123 learned: saving, reboot in 8 s`; battery `battery 4S, 16.42 V` (INFO), `battery low: 13.95 V` (WARNING), `BATTERY CRITICAL: 13.10 V` (CRITICAL); `crates/firmware/src/notices.rs`) and a rotating status (see below) |
+| `SYS_STATUS` | out, 1 Hz: the core's filtered pack voltage and the simulated current, the sensor, `AHRS` and `PREARM_CHECK` bits (B7a) | out, 1 Hz: the ADC task's latest pack voltage (B1, not verified on the board), current -1 (not read), the sensor, `AHRS` and `PREARM_CHECK` bits and the load (B7a, not verified on the board); its own frame slot, so the `GPS_RAW_INT` of the same tick goes out too (five a second) |
+| `STATUSTEXT` | out: the boot line and `prearm: <reason>` (B7a; no notices or rotation) | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned thrust gain `thrust gain 1.123 learned: saving, reboot in 8 s`; battery `battery 4S, 16.42 V` (INFO), `battery low: 13.95 V` (WARNING), `BATTERY CRITICAL: 13.10 V` (CRITICAL); `crates/firmware/src/notices.rs`) and a rotating status (see below) |
 | `COMMAND_LONG` / `COMMAND_ACK` | in / out | in / out |
-| `SET_MODE` | in | - |
+| `SET_MODE` | in, as `DO_SET_MODE` (one handler, `CommandLong::from_set_mode`), answered with its `COMMAND_ACK` | in, on USB or the radio: taken as the `DO_SET_MODE` it means (param1 `base_mode`, param2 `custom_mode`) through the same handler and rules, answered with a `COMMAND_ACK` for `DO_SET_MODE` (176), as PX4 does |
 | `MANUAL_CONTROL` | in (joystick to RC) | in, on USB or the radio tunnel, only on a board that runs no receiver port: the same AETR mapping (`ManualControl::sticks`) published as the RC input; frames that stop for `RC_TIMEOUT_T` run the RC-loss chain (ADR-0024 D2) |
 | `PARAM_REQUEST_LIST`, `PARAM_REQUEST_READ`, `PARAM_SET` / `PARAM_VALUE` | in / out | in / out |
 | Mission protocol (`MISSION_COUNT`, `..._REQUEST_INT`, `..._ITEM_INT`, `..._ACK`, `..._CLEAR_ALL`, `..._REQUEST_LIST`), `MISSION_CURRENT` | in / out | - |
@@ -104,9 +118,16 @@ one piece or the CRTP null packet, so the ground side has to keep sending
 (its heartbeat and sticks, or null packets) for telemetry to come down.
 
 On the radio the vehicle sends `HEARTBEAT` 1 Hz, `ATTITUDE` about 8 Hz,
-`SYS_STATUS` 1 Hz and the STATUSTEXT rotation and notices; no
-`RC_CHANNELS`, `SERVO_OUTPUT_RAW` or `GPS_RAW_INT`, and the log download
-is USB only. A frame the radio queue (512 bytes) has no room for within
+`LOCAL_POSITION_NED` 5 Hz (while the height is valid), `SYS_STATUS` 1 Hz
+and the STATUSTEXT rotation and notices; no `RC_CHANNELS`,
+`SERVO_OUTPUT_RAW` or `GPS_RAW_INT`, and the log download is USB only.
+Down, in bytes a second (12 bytes of framing a frame): heartbeat 21,
+attitude 40 at about 8 Hz, about 320, height 40 x 5 = 200, `SYS_STATUS`
+43, the rotation about 55 and `prearm:` about 15 while refused: about
+655 B/s (455 before the height message), about 37 pieces of 18 bytes a
+second, inside the 52 the ground side's
+25 Hz sticks and 1 Hz heartbeat open (one piece per uplink packet, about
+936 B/s). A frame the radio queue (512 bytes) has no room for within
 60 ms is dropped whole. Commands, parameters and `MANUAL_CONTROL` work as
 on USB. Built and host-tested only; the rates the radio really carries
 are to be measured on the desk (ADR-0024 CF7).

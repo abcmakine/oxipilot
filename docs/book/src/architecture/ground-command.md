@@ -95,7 +95,9 @@ clock fault), from `Rc` or `GroundStation` only.
 
 ### Mode change
 
-1. `COMMAND_LONG` 176 (`DO_SET_MODE`), param2 = `custom_mode`. The board
+1. `COMMAND_LONG` 176 (`DO_SET_MODE`), param2 = `custom_mode`; a
+   `SET_MODE` message is turned into this command first
+   (`CommandLong::from_set_mode`) and goes the same way. The board
    accepts an exact integer 1..7 through `params::mode_from_code`
    (Manual, Stabilize, AltHold, PositionHold, Mission, Return, Land). 0,
    8, fractions and NaN are DENIED: mode 0 never disarms.
@@ -254,7 +256,7 @@ contract over UDP with these differences:
 |---|---|---|
 | Arm | param1 exactly 1.0 | param1 >= 0.5 |
 | `DO_SET_MODE` | exact 1..7 | any `custom_mode` 0..8 (0 is a disarm, through the same checks) |
-| `SET_MODE` | not handled | handled |
+| `SET_MODE` | taken as the `DO_SET_MODE` it means (`CommandLong::from_set_mode`), same handler, rules and `COMMAND_ACK` (176) | the same conversion, then the SITL's `DO_SET_MODE`, with its `COMMAND_ACK` |
 | `NAV_LAND` | handed to the core (`Command::Land`) | handed to the core |
 | `NAV_RETURN_TO_LAUNCH`, `MISSION_START` | UNSUPPORTED | handed to the core |
 | `COMMAND_ACK` | arm, disarm, mode: 20 ms later from the outputs (DENIED if not done); others ACCEPTED when handed over | after the step: DENIED if the step had any `ArmRejected` or `CommandRejected` |

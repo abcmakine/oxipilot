@@ -3,8 +3,17 @@
 //! GCS).
 //!
 //! Incoming: `COMMAND_LONG` (arm/disarm, landing, return home, `DO_SET_MODE`),
-//! `SET_MODE`, `MANUAL_CONTROL` (joystick → RC channels). Outgoing: HEARTBEAT
-//! 1 Hz, ATTITUDE 50 Hz, GLOBAL_POSITION_INT 10 Hz, and a `COMMAND_ACK` for every command.
+//! `SET_MODE` (taken as the `DO_SET_MODE` it means, as the board does, and
+//! answered with its `COMMAND_ACK`), `MANUAL_CONTROL` (joystick → RC
+//! channels). Outgoing: HEARTBEAT 1 Hz, ATTITUDE 50 Hz, GLOBAL_POSITION_INT
+//! 10 Hz, LOCAL_POSITION_NED 5 Hz (while the height is valid, as the
+//! board), and a `COMMAND_ACK` for every command.
+//!
+//! The pre-arm report as the board sends it (B7a, `oxi_report`): SYS_STATUS
+//! 1 Hz with the sensor, `AHRS` and `PREARM_CHECK` bits; `prearm: <reason>`
+//! every 2 s while disarmed and an arm would be refused; the boot line
+//! (`Oxipilot ready, reset: <cause>`) at the first heartbeat and every 20 s,
+//! the board's rotation period.
 //!
 //! Parameters: `PARAM_REQUEST_LIST` sends every `PARAM_VALUE`,
 //! `PARAM_REQUEST_READ` one (by index or name), `PARAM_SET` goes through the
@@ -34,13 +43,14 @@ use core_autopilot::params::Params;
 use core_math::QuatExt;
 use core_types::{
     Command, Event, FlightMode, MissionError, MissionItem, Outputs, ParamId, ParamValue as Value,
+    Timestamp,
 };
 use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Endpoint, Frame, GlobalPositionInt, Heartbeat,
     MAX_FRAME_LEN, ManualControl, Message, MissionAck, MissionClearAll, MissionCount,
     MissionCurrent, MissionItemInt, MissionRequestInt, MissionRequestList, Name16,
-    ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode, SysStatus, cmd,
-    custom_mode, encode, frame, mission_result, mode_flag, param_type, result, state,
+    ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode, cmd, custom_mode,
+    encode, frame, mission_result, mode_flag, param_type, result, severity, state,
 };
 
 use crate::{Sim, StepRecord};
@@ -95,6 +105,14 @@ pub struct MavlinkBridge {
     next_hb_us: u64,
     next_att_us: u64,
     next_pos_us: u64,
+    next_local_us: u64,
+    /// Heartbeats sent (the 1 Hz report's second).
+    second: u64,
+    /// The sample counts at the last report: a sensor that sampled since
+    /// is healthy.
+    seen: [u64; 4],
+    /// RC frames have come at some point (the receiver bit is present).
+    rc_seen: bool,
     last_manual_us: Option<u64>,
     /// Commands sent to the core in this step that await a reply.
     pending: Vec<u16>,
@@ -123,6 +141,10 @@ impl MavlinkBridge {
             next_hb_us: 0,
             next_att_us: 0,
             next_pos_us: 0,
+            next_local_us: 0,
+            second: 0,
+            seen: [0; 4],
+            rc_seen: false,
             last_manual_us: None,
             pending: Vec::new(),
             param_replies: Vec::new(),
@@ -147,7 +169,11 @@ impl MavlinkBridge {
     /// Handles a frame coming from the ground station.
     pub fn handle(&mut self, f: &Frame, sim: &mut Sim) {
         let t_us = sim.step_index_us();
-        if let Some(c) = f.parse::<CommandLong>() {
+        // SET_MODE is the DO_SET_MODE it means: one handler, one ACK.
+        let command = f
+            .parse::<CommandLong>()
+            .or_else(|| f.parse::<SetMode>().map(|m| CommandLong::from_set_mode(&m)));
+        if let Some(c) = command {
             let command = match c.command {
                 cmd::COMPONENT_ARM_DISARM if c.param1 >= 0.5 => Some(Command::Arm),
                 // param2 21196 forces the disarm (PX4, ArduPilot): a
@@ -191,10 +217,6 @@ impl MavlinkBridge {
                     command: c.command,
                     result: result::UNSUPPORTED,
                 }),
-            }
-        } else if let Some(m) = f.parse::<SetMode>() {
-            if let Some(mode) = custom_to_mode(m.custom_mode) {
-                sim.send_command(Command::SetMode(mode));
             }
         } else if let Some(m) = f.parse::<ManualControl>() {
             sim.set_rc(Some(manual_to_rc(&m)));
@@ -337,9 +359,8 @@ impl MavlinkBridge {
         if t >= self.next_hb_us {
             self.next_hb_us = t + 1_000_000;
             self.push(&heartbeat(o));
-            // The core's filtered pack voltage (B1); unknown without a pack.
-            let b = sim.autopilot().battery();
-            self.push(&SysStatus::battery(b.voltage_v(), b.current_a()));
+            self.report(o, t, sim);
+            self.second += 1;
         }
         if t >= self.next_att_us {
             self.next_att_us = t + 20_000;
@@ -348,6 +369,58 @@ impl MavlinkBridge {
         if t >= self.next_pos_us {
             self.next_pos_us = t + 100_000;
             self.push(&global_position(o, t));
+        }
+        if t >= self.next_local_us {
+            self.next_local_us = t + 200_000;
+            #[allow(clippy::cast_possible_truncation, reason = "wraps by definition")]
+            if let Some(p) = oxi_report::local_position(&o.state, (t / 1000) as u32) {
+                self.push(&p);
+            }
+        }
+    }
+
+    /// The board's 1 Hz pre-arm report (B7a), from the SITL's state:
+    /// SYS_STATUS, and in turn the boot line or the `prearm:` line.
+    fn report(&mut self, o: &Outputs, t_us: u64, sim: &Sim) {
+        let ap = sim.autopilot();
+        let counts = sim.sample_counts();
+        // A simulated sensor is present once it sampled, healthy while it
+        // keeps sampling (since the last report, 1 s).
+        let sensor = |k: usize| (counts[k] > 0).then(|| counts[k] > self.seen[k]);
+        self.rc_seen |= sim.rc_on();
+        let refusal = if o.is_armed() {
+            None
+        } else {
+            ap.arm_refusal(Timestamp::from_micros(t_us))
+        };
+        let b = ap.battery();
+        let h = oxi_report::Health {
+            imu: sensor(0),
+            baro: sensor(1),
+            gps: sensor(2),
+            mag: sensor(3),
+            rc: self.rc_seen.then(|| sim.rc_on()),
+            logging: sim.logging(),
+            battery_v: b.voltage_v(),
+            battery_a: b.current_a(),
+            battery_low: b.below_warning(core_autopilot::params::battery(ap.params())),
+            ahrs: o.state.flags.supports_attitude_control(),
+            prearm: refusal.is_none(),
+            load_percent: None,
+        };
+        self.seen = counts;
+        self.push(&oxi_report::sys_status(&h));
+        if self.second.is_multiple_of(20) {
+            self.push(&oxi_report::boot_text(
+                None,
+                ap.config().reset_cause,
+                severity::WARNING,
+            ));
+        } else if self.second % 2 == 1
+            && let Some(r) = refusal
+        {
+            let words = oxi_report::reason_text(r as u32, oxi_report::PlatformContext::PLAIN);
+            self.push(&oxi_report::prearm_text(words));
         }
     }
 }
