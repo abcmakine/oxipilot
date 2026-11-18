@@ -21,6 +21,7 @@
 | `oxi-mavlink` | `crates/mavlink` | Apache-2.0 | MAVLink 2 framing and messages |
 | `oxi-esc` | `crates/esc` | Apache-2.0 | ESC bootloader link, read-only (ADR-0018): frames, CRC-16/ARC, sans-I/O client, ESC identification, simulated bootloader |
 | `oxi-report` | `crates/report` | GPL-3.0-or-later | What the vehicle reports about itself in MAVLink, shared by the firmware and the SITL: `SYS_STATUS` bits (`sys_status`), the refusal words (`reason_text`), the `prearm:` and boot lines, the height message (`local_position`) |
+| `oxi-osd` | `crates/osd` | GPL-3.0-or-later | Analog OSD, platform side (ADR-0027): the OSD settings table (MAVLink component 157, its own flash record), glyph rules, the layout from published data into a character screen |
 | `oxi-crtp` | `crates/crtp` | Apache-2.0 | Crazyflie syslink framing and CRTP packets (ADR-0024): parser, commander setpoint, battery and RSSI reports, the syslink session state machine (`link`), MAVLink 2 in 18-byte CRTP pieces (`tunnel`) |
 | `platform-embassy` | `crates/platform-embassy` | GPL-3.0-or-later | STM32F4 platform (outside the workspace) |
 | `platform-host`, `platform-hil` | `crates/platform-*` | GPL-3.0-or-later | Host and HIL platforms: **empty placeholders** today |

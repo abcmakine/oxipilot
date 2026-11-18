@@ -29,6 +29,7 @@
 - [Input-complete log and replay](subsystems/log-and-replay.md)
 - [Board definition and board image](subsystems/board-image.md)
 - [Drivers](subsystems/drivers.md)
+- [Analog OSD](subsystems/osd.md)
 - [ESC link and identification](subsystems/esc-link.md)
 - [Firmware boot and watchdog](subsystems/firmware-boot.md)
 

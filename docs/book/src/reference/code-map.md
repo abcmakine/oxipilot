@@ -64,6 +64,9 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Heartbeat state | firmware `main.rs` `heartbeat`, `mode_to_custom`; `boot_fault` (also arming, boot STATUSTEXT, LED) |
 | LED pattern | firmware `led.rs` `pattern` |
 | VTX power and channel | firmware `vtx.rs`; `oxi_drivers::vtx` (`Levels::pick`, `BANDS_MHZ`) |
+| What the OSD draws and where | `oxi_osd::render::render` (elements, warning order in firmware `osd.rs` `snapshot`); positions `oxi_osd::settings` (`DEFS`, `pack`) |
+| OSD chip life (probe, re-init, standard) | firmware `osd.rs` `task`, `start`; `oxi_drivers::osd::max7456` (`check`, `flush`) |
+| OSD settings over MAVLink (component 157) and their storage | firmware `main.rs` `handle_params`, `send_param`; `osd.rs` `request_set`, `value`, `boot`, `encode`; `platform_embassy::param_flash` (`OSD_BASE`) |
 
 ## Formats and tools
 

@@ -269,6 +269,31 @@ warns about it. What the rate changes in the firmware: [Timing](../architecture/
 ways) lists the LEDs beside the status LED (`board.led`). boardlint
 checks the pins; the image does not carry them yet.
 
+## Analog OSD (`[osd]`)
+
+ADR-0027. A board with a character-overlay chip names it:
+
+```toml
+[bus.spi1]  # OSD only
+sck = "PA5"
+miso = "PA6"
+mosi = "PA7"
+
+[osd]
+type = "max7456"   # also the AT7456E
+bus = "spi1"
+cs = "PA4"
+# spi_hz = 10000000  (default and maximum)
+```
+
+boardlint requires a known chip, an SPI bus no sensor is on (the chip is
+written from an I/O task; a sensor read on the same bus could interrupt
+it mid-transfer) and a chip-select pin used nowhere else. The image
+carries record 6 (`TAG_OSD`); the firmware sets the bus up at the fastest
+clock at or under `spi_hz` (SPI1: 5.25 MHz). A board without the section
+(the Crazyflie) has no record and runs no OSD task. Adding the GEPRC's
+`spi1` changed none of its other solver picks.
+
 ## Optional image records
 
 Format version 4 ends with the ADC block. Since ADR-0024 the payload may
@@ -282,11 +307,12 @@ it:
 | 3 | `TAG_OUTPUT_HZ` | `u32` per output, image order (0: not timer PWM) |
 | 4 | `TAG_UART_EXTRA` | UART index, flow pin, flags (bit 0 pull-up), `u32` baud (0: the function's own); one per UART |
 | 5 | `TAG_BDSHOT_CAPTURE` | per motor GPIO port: port, timer, request, DMA controller, stream, channel ([above](#bidirectional-dshot-capture)) |
+| 6 | `TAG_OSD` | bus index, chip select, chip (0 MAX7456), `u16` highest SPI clock in kHz ([above](#analog-osd-osd)) |
 
 A board that uses none of them gives the same bytes as before (the GEPRC
 and `ornek-f405` images were byte-identical to those built before the
 records, until record 5, which every DShot board whose capture can be
-placed now carries), so the version stayed 4. A decoder older than the records
+placed now carries, and record 6 on a board with an OSD), so the version stayed 4. A decoder older than the records
 rejects an image that has them (trailing data), and the current decoder
 rejects an unknown tag or a record of the wrong length: a board feature
 is never dropped silently.

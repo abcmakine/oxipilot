@@ -80,6 +80,15 @@ again. To keep a change, save it:
 STATUSTEXT reports the outcome: loaded, saved and loaded, defaults, store
 corrupt, or save failed.
 
+**A second record in the sector: the OSD settings** (ADR-0027). They are
+a table of the platform's own (`oxi_osd::settings`, same blob format),
+not the core's and not in the log header, at `param_flash::OSD_BASE`
+(0x080C0800, 512 B kept) right after the core's 2048 B. One erase covers
+both, so every save (the ground station's Save and the automatic
+`THR_GAIN` save) writes both; a missing or damaged OSD record loads its
+defaults and blocks nothing. The ground station reaches that table as
+MAVLink component 157 ([Analog OSD](osd.md)).
+
 **A store fault blocks arming.** When the stored table was corrupt
 (defaults in effect) or a save failed (the old table, or defaults when the
 erase already removed it), the values in effect are not the ones last

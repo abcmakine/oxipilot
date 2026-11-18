@@ -218,6 +218,30 @@ The texts are the contract (the board has no `MAG_CAL_PROGRESS` /
 result are in the flight log (`Event::MagCalProgress`,
 `Event::MagCalibration`, the parameter changes).
 
+## OSD settings (component 157)
+
+ADR-0027 has the full contract. The OSD layout is a parameter table of
+its own, reached with the ordinary parameter messages addressed to
+`target_system` 1, `target_component` **157** (`MAV_COMP_ID_OSD`):
+
+| Message | Direction | Use |
+|---|---|---|
+| `PARAM_REQUEST_LIST` (#21) | in, to 157 | all 18 values, `PARAM_VALUE` from component 157 |
+| `PARAM_REQUEST_READ` (#20) | in, to 157 | one, by index or name |
+| `PARAM_SET` (#23) | in, to 157 | applied at the next frame; answered with the value in effect (a refused value comes back unchanged) |
+| `PARAM_VALUE` (#22) | out, from 157 | INT32, the integer C-cast into the float |
+
+A broadcast (`target_component` 0) is answered by the autopilot alone.
+Component 157 sends no heartbeat. Names: `OSD_VIDEO` (0 camera, 1 PAL,
+2 NTSC), `OSD_FONT` (0 ASCII, 1 Betaflight symbols), then one packed
+value per element, `OSD_NAME_POS`, `OSD_BATV_POS`, `OSD_CELLV_POS`,
+`OSD_MODE_POS`, `OSD_ARM_POS`, `OSD_WARN_POS`, `OSD_TIME_POS`,
+`OSD_ALT_POS`, `OSD_VSPD_POS`, `OSD_THR_POS`, `OSD_LINK_POS`,
+`OSD_GPS_POS`, `OSD_HDG_POS`, `OSD_AHI_POS`, `OSD_CROSS_POS` (value =
+shown * 1024 + row * 32 + column; column 0..29, row 0..15), and the
+read-only `OSD_STATUS` (index 17). Save is the autopilot's
+`MAV_CMD_PREFLIGHT_STORAGE` param1 1; it keeps both tables.
+
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
@@ -231,7 +255,9 @@ outputs 1..4 (`-`: silent for 1 s), the share of rejected ESC replies
 since the last line, frames not captured and captures cut short, or a
 WARNING `bdshot: no ESC replies (ESC without bidir DShot?)`, `bdshot:
 board has no reply capture, plain DShot`, `bdshot: capture setup failed,
-plain DShot`, `bdshot: outputs are not DShot`; ADR-0025) (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
+plain DShot`, `bdshot: outputs are not DShot`; ADR-0025; and one more on
+a board with an OSD record, after those: `osd pal auto cam frames N re R
+spi Mus`, [Analog OSD](../subsystems/osd.md)) (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
 and reset cause (every boot line ends with the reset cause: `Oxipilot
 ready, reset: <cause>`, or a boot problem such as `board image has no
 crystal; reset: pin`, `imu did not answer (WHO_AM_I); reset: power-on`;

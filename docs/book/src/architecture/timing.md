@@ -13,7 +13,7 @@ or a sensor bus retry can therefore never delay a control step.
 | TIM7 interrupt, 96 kHz, **only during an ESC identification session** | `0x00` (above the control loop) | one-wire software UART tick on one motor pin, a few dozen instructions ([ESC link](../subsystems/esc-link.md)); TIM5 (Embassy's time driver) shares priority 0 |
 | TIM6 interrupt, the board's `loop_hz` (1 kHz by default) | highest of the steady state (`0x10`) | read the IMU (SPI, or I2C on a board whose IMU is on I2C), take the newest baro sample, RC frame, parameter changes and commands, `Autopilot::step`, feed the flight log, keep the notices, send the DShot frames, publish outputs, feed the watchdog ([Life of a control step](control-step.md)) |
 | USB (OTG_FS) interrupt | `0x60` | USB stack |
-| I/O executor (interrupt `UART4` as software interrupt) | `0x70` | USB device (its bus-reset hook cancels stale USB packets), MAVLink link (every packet write gives up after 100 ms), RC, barometer, VTX tasks, ESC identification session |
+| I/O executor (interrupt `UART4` as software interrupt) | `0x70` | USB device (its bus-reset hook cancels stale USB packets), MAVLink link (every packet write gives up after 100 ms), RC, barometer, VTX tasks, ESC identification session, the OSD (10 frames a second, blocking SPI calls of at most 128 bytes, [Analog OSD](../subsystems/osd.md)) |
 | Thread mode | lowest | flight log writer: waits for the flash (a 64 KB erase ~150 ms) hold up nothing else (ADR-0013) |
 
 The control state is owned by the interrupt (`IsrCell`): `main` writes it

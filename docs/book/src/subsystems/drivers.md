@@ -461,6 +461,14 @@ Measured on the GEPRC F405 with a SmartAudio 2.1 transmitter: power
 29 dBm → 14 dBm at boot and back by parameter. **Host-tested only:**
 Tramp, SmartAudio 1/2 power, frequency, channel and pit commands.
 
+## Analog OSD (MAX7456)
+
+`oxi_drivers::osd::max7456`, against `SpiDevice` like the flash. Detect by
+OSDM's reset value, software reset, configure, a once-a-second check and
+`flush`, which writes only changed cells in auto-increment runs (at most
+128 bytes per chip-select period). The layout, the settings and the task
+are on the [Analog OSD](osd.md) page.
+
 ## Known chip behaviour
 
 - **DPS310 on the GEPRC F405:** the coefficient-source register names the

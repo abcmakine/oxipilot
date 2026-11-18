@@ -102,6 +102,7 @@ owner's bench; what can be done in SITL comes first.
 | B7a | Vehicle side of OxiDeck's pre-flight card: `SYS_STATUS` sensor, `AHRS` and `PREARM_CHECK` bits, `prearm: <reason>`, the reset cause in every boot line | **Open: host side done; boot line with reset cause, firmware CRC, `prearm:` line, `SYS_STATUS` bits and OxiDeck's card seen on the GEPRC** (2026-11-18, first and second bench run); nothing on the Crazyflie board (see B7a notes) | `Autopilot::arm_refusal` (the arm check itself, read-only), `SysStatus::with_sensor` / `with_load_percent`, firmware `sys_status`, per-task `health()`, `notices::prearm_text` |
 | B11 (ADR-0025) | Bidirectional DShot, driver part: inverted frames, ESC eRPM reply captured by DMA and decoded outside the control interrupt, `Inputs::esc_rpm` (log schema 20), status slot, `ESC_STATUS`, arming refused with `MOT_BIDIR` 1 until every ESC answered | **Open: code only, host-tested; firmware builds for both boards. A build with it was flashed on the GEPRC with `MOT_BIDIR` 0 and runs as the plain path (load 25 %, worst step 489 us); nothing bidirectional (`MOT_BIDIR` 1) tried, it needs a battery** (2026-11-18; see B11 notes and the second bench run) | `oxi_drivers::esc::bdshot` (decode, 13 tests), `platform_embassy::bdshot` (capture), `firmware/src/bdshot.rs` (decoder task, status line, `ESC_STATUS`), boardlint capture solve and image record `TAG_BDSHOT_CAPTURE`, `MOT_BIDIR`, `MOT_POLES` (87 parameters), `RejectReason::NoEscRpm` (wire 26), `logdec` `esc_rpm.csv`. Using the speed in INDI and an RPM filter are later steps |
 | C4/C8 tools | Judging a flight from its log: `logdec --steps`, `--vibration` (with a `GYRO_LPF_HZ` recommendation), `--oscillation`, `--motors`, `--analyse` | **Open: host side done, proven on SITL logs and synthetic signals; no real flight log yet** (2026-11-18; see C4/C8 tools notes) | `tools/logdec/src/analysis/` (steps, vibration, oscillation, motors), `logdec::thin::thin_to_normal` (a replay log as `LOG_MODE` 1 would have it), CSVs `steps.csv`, `step_traces.csv`, `spectrum.csv`, `oscillation.csv`, `motors.csv`; example `sitl_flight`; the two proposed log changes made in schema 19 (see the log additions notes) |
+| E21 (ADR-0027) | Analog OSD: MAX7456 driver, `oxi-osd` (settings table, glyphs, layout), `[osd]` board record (`TAG_OSD`), OSD task on the I/O executor, settings as MAVLink component 157 in their own flash record | **Open: host side done and tested, firmware builds for both boards; not on the board** (2026-11-18; see E21 notes) | `oxi_drivers::osd::max7456`, `oxi_osd::{settings, screen, render}`, firmware `osd.rs`, `param_flash::OSD_BASE`, ADR-0027, book page *Analog OSD* |
 
 | CF0 (ADR-0024) | Crazyflie as the first-flight vehicle: feasibility study for the brushed 2.1+ (primary) and the 2.1 Brushless; BMI088, BMP388 drivers and the `oxi-crtp` syslink/CRTP crate | **done, host side only** (2026-11-18; see CF0 notes); nothing wired into the firmware, nothing on hardware | ADR-0024 (pin maps from Bitcraze schematics, bootloader and DFU, link over Crazyradio and BLE, gap table with additive/restructuring per change, no-stick take-off, staged plan CF0..CF11, decisions D1..D8); roadmap track CF; `imu::bmi088` (I2C with gyro address search, SPI with dummy byte) and `baro::bmp388` (BMP388/BMP390) in the manifest at tier 0; `oxi-crtp` (Apache-2.0: syslink parser/encoder, CRTP packet, commander setpoint, thrust lock, battery and RSSI); trace player `@addr` and `N` lines; 39 new tests |
 | CF2, CF3, CF5 (ADR-0024) | Crazyflie as data: board schema additions, `boards/crazyflie-2-1.toml`, firmware build at the board's `app_offset` (0x08004000), brushed PWM motor output | **Open: host side done and tested, firmware builds for both boards; nothing flashed, nothing on a vehicle** (2026-11-18; see CF2/CF3/CF5 notes) | schema: `brushed` + `pwm_hz`, UART `syslink` + `flow`/`flow_pull_up`/`baud`, `[board] app_offset`/`loop_hz`, `[led.*]`; image records (version 4, GEPRC image byte-identical); `UartFunction::Syslink` (7), `Role::Syslink` (5); MCU table: TIM2/TIM4/I2C3/I2C1 functions on the Crazyflie pins; firmware `build.rs` with `OXI_BOARD`, `link/memory.x`, VTOR, image fit check; `oxi_drivers::esc::brushed`, `platform_embassy::pwm`, `motors.rs` driver by protocol, panic stops PWM; 22 new tests |
@@ -185,6 +186,7 @@ owner's bench; what can be done in SITL comes first.
 | B11 bidirectional DShot (2026-11-18) | flash total 280172 B (GEPRC, default build) / 280188 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 82652 B (both) | against 2ba381a rebuilt the same way (271220 B / 76060 B): +8952 B flash, +6592 B RAM (two capture buffers 4 KB, the capture state in `Dshot`, the reply topic, every queued normal-mode raw step grew by an `EscRpmSample`); not flashed |
 | B11 plain path restored (2026-11-18) | flash total 279996 B (GEPRC, default build) | RAM 82652 B | `feat/bdshot` at 385a178, measured with llvm-size (.text 226408, .rodata 25748, .data 27448, .bss 53144, .uninit 2060): -176 B flash, +0 B RAM against the B11 row above; the Crazyflie build was not re-measured; a build with the driver ran on the GEPRC with `MOT_BIDIR` 0 (load 25 %, worst step 489 us) |
 | B13 step-cost guard (2026-11-18) | flash total 282900 B (GEPRC, default build) / 282908 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 82652 B (both) | against a68897c rebuilt the same way (280092 B): +2808 B flash, +0 B RAM (no machine outliner +2992 B, out-of-line per-step drivers with index loops -184 B); llvm-size: .text 229216 / 229224, .rodata 25844, .data 27448, .bss 53144, .uninit 2060, .vector_table 392; not flashed |
+| E21 analog OSD (2026-11-18) | flash total 294312 B (GEPRC, default build) / 294320 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 85272 B (both) | against the 282904 B / 82652 B of the tree before (`feat/hot-path-guard` 00a11d8): +11408 B flash (the task with the renderer and the driver inlined about 4.9 KB, the MAVLink parameter routing for two components about 1.8 KB, the settings definitions and their texts about 1 KB, the boot setup 0.8 KB, the save of two records 0.4 KB), +2620 B RAM (task state with two 480 B screens 1.9 KB, the reset-surviving save buffer +516 B, the settings topic 160 B); llvm-size: .text 238792 / 238800, .rodata 27520, .data 27608, .bss 55088, .uninit 2576, .vector_table 392; `hotpath` passes on the unchanged baseline; not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1147,6 +1149,54 @@ Configuration"); the code was not read.
 - **Not verified:** BLHeli_S and AM32 on real ESCs (simulated bootloader
   only); AM32 128K parts (address shift) and Atmel settings are not read.
   Bench procedure: [ESC link](book/src/subsystems/esc-link.md).
+
+## E21 notes (2026-11-18): analog OSD (ADR-0027)
+
+- **Plan check:** nothing in the plan or the ADRs names an OSD; the step is
+  new (roadmap E21). ADR-0002 and ADR-0026 hold: no work moved into the
+  control interrupt, the step reads nothing new, `hotpath` passes on the
+  unchanged baseline. ADR-0003/0004: the new crate `oxi-osd` is GPL and
+  outside the core; the driver is in `oxi-drivers`; the core sees neither.
+  ADR-0006: the OSD settings are not core parameters, change nothing the
+  core computes, so they are neither logged nor replayed (stated, not a
+  deviation). ADR-0008: bus, chip select, clock and presence only in
+  `boards/*.toml` and the image record `TAG_OSD`. Roadmap E1 (power-safe
+  store) must now cover two records in the sector.
+- **Board:** INAV's target for the GEPRC (reading log) puts the MAX7456 on
+  SPI1 (PA5/PA6/PA7) with CS PA4, alone on that bus; the board file had it
+  in its "not listed" comment. `[bus.spi1]` + `[osd]` added; boardlint's
+  picks for every other request are unchanged (motor DMA, both bdshot
+  captures on DMA2 streams 1 and 2; SPI1 takes DMA2 streams 0 and 3, which
+  the firmware does not use: the SPI is blocking).
+- **Settings storage, decided (ADR-0027 options a..e):** a table of the
+  platform's own (`ParamSet<17>`, 367 B stored) in a second record of the
+  parameter sector, saved with the core's by every Save; served as
+  MAVLink component 157. The core's table, its log header and its store
+  are untouched; no core parameter was added.
+- **Ground-station contract:** ADR-0027, and the MAVLink page of the book.
+  OxiDeck today keys `PARAM_VALUE` by index only and takes the first
+  heartbeat's component as the vehicle: the OSD component sends no
+  heartbeat and answers only requests addressed to 157, so OxiDeck as it
+  is sees nothing new; the OSD page must keep component 157's values
+  apart.
+- **Step code:** two first attempts changed the step and were rewritten,
+  not accepted: reading `rc::FRAME.latest()` from the OSD made the
+  inlined copy in `TIM6_DAC` an out-of-line call (the OSD now reads the
+  RC task's atomics: `rc::link_quality`, `rc::channel_us`), and `libm`'s
+  `floorf` plus a `u32` shift in the SPI clock choice made the step's
+  `roundf` call a new `Shr::shr` (now hand rounding and a division loop).
+  What is left: `TIM6_DAC` 2260 -> 2275 instructions, the same
+  instructions with other registers and stack slots (the data layout
+  moved); inside the gate's tolerance, the baseline is not rewritten.
+- **Cost bound:** one blocking flush call at most 128 bytes (SPI1 at
+  5.25 MHz: about 0.2 ms on the wire), at most 4 per 100 ms frame with a
+  yield between; a frame with a few changed numbers writes about
+  40 bytes. Measured on the board: not yet (the status line shows the
+  longest call).
+- **Not verified:** everything on hardware: the chip's answer to the
+  probe, the black-level and standard handling, the picture, the
+  brown-out recovery, the Betaflight glyph codes on the chip's font, the
+  save of the second record. Bench procedure: book page *Analog OSD*.
 
 ## B13 notes (2026-11-18): the step's cost does not move with switched-off code (ADR-0026)
 
@@ -2380,7 +2430,8 @@ Configuration"); the code was not read.
   (87 + six `SERn_ALLOW`): room for four more.
 - Anything that needs many settings (an OSD layout) must not go into the
   core's table as it is: grow or split these first, or keep such settings
-  outside the core's table.
+  outside the core's table. The OSD layout took the second way (ADR-0027):
+  its own table and record, nothing added to these two.
 
 ## Bench notes (2026-11-18): first run of the merged main on the GEPRC F405
 
