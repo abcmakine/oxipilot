@@ -208,9 +208,98 @@ pub struct BatterySample {
     pub current_a: Option<f32>,
 }
 
+/// Most ESC outputs an [`EscRpmSample`] carries.
+pub const MAX_ESC_OUTPUTS: usize = 8;
+
+/// The largest eRPM period an ESC can report, µs (12-bit value `0xFFF`:
+/// mantissa 511, exponent 7); ESCs send it for a stopped motor.
+pub const ESC_PERIOD_STOPPED_US: u16 = 511 << 7;
+
+/// Motor speed reported by the ESCs over bidirectional DShot (B11): one
+/// reply per output, as the ESC measured it.
+///
+/// The value kept is the ESC's own measurement, the time of one electrical
+/// revolution in µs (`period_us`), not a derived rpm, so a replay sees
+/// exactly what the ESC said; [`Self::erpm`] converts. Not used for
+/// control yet: it is logged, shown and checked before arming
+/// (`MOT_BIDIR`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct EscRpmSample {
+    /// When the replies were taken (the frame they answered).
+    pub t: Timestamp,
+    /// Outputs reported, board order, at most [`MAX_ESC_OUTPUTS`].
+    pub n: u8,
+    /// eRPM period per output, µs per electrical revolution; 0: no valid
+    /// reply from that output this time; [`ESC_PERIOD_STOPPED_US`]: stopped.
+    pub period_us: [u16; MAX_ESC_OUTPUTS],
+}
+
+impl EscRpmSample {
+    /// Electrical rpm of output `k`: `None` without a valid reply (or past
+    /// `n`), `Some(0)` for a stopped motor.
+    #[must_use]
+    pub fn erpm(&self, k: usize) -> Option<u32> {
+        if k >= usize::from(self.n) {
+            return None;
+        }
+        erpm_of_period(*self.period_us.get(k)?)
+    }
+
+    /// Whether every reported output gave a valid reply.
+    #[must_use]
+    pub fn all_valid(&self) -> bool {
+        self.n > 0
+            && self
+                .period_us
+                .iter()
+                .take(usize::from(self.n))
+                .all(|&p| p != 0)
+    }
+}
+
+/// Electrical rpm from an eRPM period in µs: `None` for 0 (no reply),
+/// `Some(0)` for the stopped value [`ESC_PERIOD_STOPPED_US`] or above.
+#[must_use]
+pub const fn erpm_of_period(period_us: u16) -> Option<u32> {
+    match period_us {
+        0 => None,
+        p if p >= ESC_PERIOD_STOPPED_US => Some(0),
+        p => Some(60_000_000 / p as u32),
+    }
+}
+
+/// Mechanical rpm from electrical rpm for a motor with `poles` magnet
+/// poles (pole pairs = `poles / 2`); 0 for fewer than two poles.
+#[must_use]
+pub const fn mechanical_rpm(erpm: u32, poles: u8) -> u32 {
+    let pairs = poles as u32 / 2;
+    if pairs == 0 { 0 } else { erpm / pairs }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_esc_period_converts_to_rpm_and_zero_is_no_reply() {
+        assert_eq!(erpm_of_period(0), None);
+        assert_eq!(erpm_of_period(ESC_PERIOD_STOPPED_US), Some(0));
+        // 1000 us per electrical revolution: 60 000 erpm; 14 poles: 8571.
+        assert_eq!(erpm_of_period(1000), Some(60_000));
+        assert_eq!(mechanical_rpm(60_000, 14), 8571);
+        assert_eq!(mechanical_rpm(60_000, 1), 0);
+        let s = EscRpmSample {
+            t: Timestamp::ZERO,
+            n: 2,
+            period_us: [1000, 0, 500, 0, 0, 0, 0, 0],
+        };
+        assert_eq!(s.erpm(0), Some(60_000));
+        assert_eq!(s.erpm(1), None);
+        // Past `n`: not reported, whatever the array holds.
+        assert_eq!(s.erpm(2), None);
+        assert!(!s.all_valid());
+    }
 
     fn sample(gyro: Vec3, accel: Vec3) -> ImuSample {
         ImuSample {

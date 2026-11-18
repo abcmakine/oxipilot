@@ -73,7 +73,7 @@ pub fn sys_status(h: &Health) -> SysStatus {
 }
 
 /// Every [`RejectReason`], so a code (`reason as u32`) maps back.
-const REASONS: [RejectReason; 26] = [
+const REASONS: [RejectReason; 27] = [
     RejectReason::EstimatorNotReady,
     RejectReason::ModeUnsupportedForVehicle,
     RejectReason::MissingSensorForMode,
@@ -100,6 +100,7 @@ const REASONS: [RejectReason; 26] = [
     RejectReason::SystemOverloaded,
     RejectReason::BatteryLow,
     RejectReason::ArmSwitchHigh,
+    RejectReason::NoEscRpm,
 ];
 
 /// The reason whose code (`reason as u32`) is `code`.
@@ -162,6 +163,7 @@ pub fn reason_text(code: u32, platform: PlatformContext) -> &'static str {
         Some(RejectReason::SystemOverloaded) => "system overloaded",
         Some(RejectReason::BatteryLow) => "battery low (BAT_WARN_V)",
         Some(RejectReason::ArmSwitchHigh) => "arm switch was on: off, then on",
+        Some(RejectReason::NoEscRpm) => "no ESC rpm reply (MOT_BIDIR 1)",
         None => "?",
     }
 }

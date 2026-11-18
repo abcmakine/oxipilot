@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 85;
+pub const COUNT: usize = 87;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -144,6 +144,12 @@ pub const THR_GAIN_SAVE: usize = 82;
 pub const BAT_DET_V: usize = 83;
 /// Lowest motor command while armed.
 pub const MOT_IDLE: usize = 84;
+/// Bidirectional DShot (B11): 0 off, 1 on; read by the platform at boot,
+/// and by the arm check (`RejectReason::NoEscRpm`).
+pub const MOT_BIDIR: usize = 85;
+/// Magnet poles of the motors, for mechanical rpm from the ESCs' eRPM
+/// (read by the platform; display only).
+pub const MOT_POLES: usize = 86;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -935,6 +941,24 @@ pub static DEFS: [ParamDef; COUNT] = [
         "",
         "Lowest motor command while armed, as a share of full command (Betaflight motor_idle, once dshot_idle_value, defaults to 5.5 %, 7 % for brushed motors): the motors do not drop below it in the air, so they keep turning and answer at once. Too low and a motor can stop or lose sync in a fast descent; too high and the vehicle will not come down at low throttle",
     ),
+    ParamDef {
+        name: "MOT_BIDIR",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 1.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Bidirectional DShot from the next boot (ADR-0025): 0 (default) normal DShot; 1 inverted frames, and the ESCs answer each frame with their motor speed (Bluejay, BLHeli_32, AM32). An ESC without it does not spin on inverted frames, so with 1 arming is refused until every ESC has answered; a board that cannot read the replies says so at boot and keeps normal DShot",
+    },
+    ParamDef {
+        name: "MOT_POLES",
+        default: ParamValue::I32(14),
+        min: 2.0,
+        max: 48.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "Magnet poles of the motors (count the magnets on the bell; 14 on most 5-inch motors), to turn the ESCs' electrical rpm into motor rpm for display; does not affect flight",
+    },
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -1142,7 +1166,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 43] = [
+        let groups: [(usize, &[&str]); 45] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -1245,6 +1269,8 @@ mod tests {
             (THR_GAIN_SAVE, &["THR_GAIN_SAVE"]),
             (BAT_DET_V, &["BAT_DET_V"]),
             (MOT_IDLE, &["MOT_IDLE"]),
+            (MOT_BIDIR, &["MOT_BIDIR"]),
+            (MOT_POLES, &["MOT_POLES"]),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [

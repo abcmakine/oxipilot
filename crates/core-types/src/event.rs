@@ -360,6 +360,10 @@ pub enum RejectReason {
     /// on a low-to-high change, so it must be switched off and on again.
     /// Raised once, at that first frame (B8: the refusal was silent).
     ArmSwitchHigh,
+    /// `MOT_BIDIR` is 1 but no recent ESC reply sample had every output
+    /// answering (`Inputs::esc_rpm`): an ESC that does not understand
+    /// bidirectional DShot does not spin, which must show before arming.
+    NoEscRpm,
 }
 
 /// Fixed-capacity event queue.

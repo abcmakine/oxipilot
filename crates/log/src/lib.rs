@@ -47,7 +47,7 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log schema version. Increased on every backward-incompatible change in the encoding.
-pub const SCHEMA_VERSION: u16 = 19;
+pub const SCHEMA_VERSION: u16 = 20;
 
 /// The firmware's buffer for one `OUTPUTS` record (both log modes encode
 /// the outputs through it); a test keeps the largest record within it.
@@ -180,6 +180,7 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         input.commands.len(),
         input.params.len(),
         input.mission.map_or(0, <[_]>::len),
+        input.esc_rpm.len(),
     ];
     if lens.iter().any(|&n| u16::try_from(n).is_err()) {
         return Err(EncodeError::TooLarge);
@@ -206,6 +207,7 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         input.motor_outputs_held.put(w);
         input.system_overloaded.put(w);
         put_slice(w, input.battery);
+        put_slice(w, input.esc_rpm);
     })
 }
 
@@ -417,8 +419,8 @@ mod owned {
     use super::{DecodeError, Inputs, Reader, Timestamp, Wire};
     use alloc::vec::Vec;
     use core_types::{
-        AirspeedSample, BaroSample, BatterySample, GnssFix, ImuSample, MagSample, MissionItem,
-        ParamUpdate, RangeSample, RcInput, RemoteIdReport, StampedCommand,
+        AirspeedSample, BaroSample, BatterySample, EscRpmSample, GnssFix, ImuSample, MagSample,
+        MissionItem, ParamUpdate, RangeSample, RcInput, RemoteIdReport, StampedCommand,
     };
 
     /// A decoded step record: the owned counterpart of `Inputs`.
@@ -454,6 +456,8 @@ mod owned {
         pub system_overloaded: bool,
         /// Battery monitor samples (schema 16).
         pub battery: Vec<BatterySample>,
+        /// ESC motor speed replies (schema 20).
+        pub esc_rpm: Vec<EscRpmSample>,
     }
 
     impl LoggedStep {
@@ -484,6 +488,7 @@ mod owned {
                 motor_outputs_held: Wire::get(&mut r)?,
                 system_overloaded: Wire::get(&mut r)?,
                 battery: get_vec(&mut r)?,
+                esc_rpm: get_vec(&mut r)?,
             };
             r.finish()?;
             Ok(s)
@@ -507,6 +512,7 @@ mod owned {
                 mission: self.mission.as_deref(),
                 motor_outputs_held: self.motor_outputs_held,
                 system_overloaded: self.system_overloaded,
+                esc_rpm: &self.esc_rpm,
             }
         }
     }
