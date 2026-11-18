@@ -47,7 +47,13 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log schema version. Increased on every backward-incompatible change in the encoding.
-pub const SCHEMA_VERSION: u16 = 18;
+pub const SCHEMA_VERSION: u16 = 19;
+
+/// The firmware's buffer for one `OUTPUTS` record (both log modes encode
+/// the outputs through it); a test keeps the largest record within it.
+/// It was 300 bytes, which a step with a full event queue of long events
+/// overflowed (that record was dropped); 512 holds the largest.
+pub const MAX_OUTPUTS_FRAME: usize = 512;
 
 /// The first four bytes of the header record.
 pub const MAGIC: [u8; 4] = *b"OXIL";

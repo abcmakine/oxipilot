@@ -4,7 +4,9 @@
 //! The same selection as the firmware's normal mode
 //! (`crates/firmware/src/log.rs`, `step_normal`, and its writer): the IMU
 //! of every 4th step, an RC frame when one arrives at least 100 steps
-//! after the last logged one, baro whenever it comes, parameter changes,
+//! after the last logged one and, at the full pace, one that moved
+//! (`oxi_log::pace::rc_moved`) at least 20 steps after the last logged
+//! one (schema 19), baro whenever it comes, parameter changes,
 //! the first command of a step and the held/overloaded flags; the outputs
 //! every 40 ms; the arm-state pace of `oxi_log::pace` (thin and then
 //! stopped while disarmed). GNSS and magnetometer are not in the normal
@@ -44,7 +46,7 @@ struct Thinner {
     in_block: u32,
     k: u64,
     rc_on_change: Option<RcOnChange>,
-    rc_last: Option<[u16; 4]>,
+    rc_last: Option<core_types::RcInput>,
     rc_at: Option<u64>,
     baro_at: Option<u64>,
     out_at: Option<u64>,
@@ -77,26 +79,22 @@ impl Thinner {
         let imu = (imu_every != 0 && self.k.is_multiple_of(imu_every))
             .then(|| s.imu.first().copied())
             .flatten();
+        let full = self.pace == Pace::Full;
         let changed = |r: &core_types::RcInput| {
             self.rc_on_change.is_some_and(|c| {
-                rc_every != 0
+                full && self
+                    .rc_at
+                    .is_none_or(|a| self.k.saturating_sub(a) >= c.min_steps)
                     && self
-                        .rc_at
-                        .is_none_or(|a| self.k.saturating_sub(a) >= c.min_steps)
-                    && self.rc_last.is_none_or(|l| {
-                        l.iter()
-                            .zip(&r.channels[..4])
-                            .any(|(a, b)| a.abs_diff(*b) > c.threshold_us)
-                    })
+                        .rc_last
+                        .is_none_or(|l| oxi_log::pace::rc_moved_by(&l, r, c.threshold_us))
             })
         };
         let rc =
             s.rc.filter(|r| due(self.rc_at, rc_every, self.k) || changed(r));
         if let Some(r) = rc {
             self.rc_at = Some(self.k);
-            let mut l = [0u16; 4];
-            l.copy_from_slice(&r.channels[..4]);
-            self.rc_last = Some(l);
+            self.rc_last = Some(r);
         }
         let baro = s
             .baro
@@ -167,14 +165,14 @@ impl Thinner {
 /// copied as they are; damaged bytes are left out.
 #[must_use]
 pub fn thin_to_normal(bytes: &[u8]) -> Vec<u8> {
-    thin_to_normal_with(bytes, None)
+    thin_to_normal_with(bytes, Some(RcOnChange::FIRMWARE))
 }
 
-/// A proposed change to the normal mode's RC rule, to measure it before
-/// the firmware changes: besides the 100-step rule, an RC frame is logged
-/// as soon as one of the first four channels (the sticks in the default
-/// map) moved by more than `threshold_us` from the last logged frame, but
-/// not within `min_steps` of it.
+/// The normal mode's RC change rule (schema 19), or another one to
+/// measure: besides the 100-step rule, at the full pace an RC frame is
+/// logged as soon as one of its channels moved by more than
+/// `threshold_us` from the last logged frame, but not within `min_steps`
+/// of it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct RcOnChange {
     /// Smallest stick change that is logged at once, us.
@@ -183,7 +181,16 @@ pub struct RcOnChange {
     pub min_steps: u64,
 }
 
-/// [`thin_to_normal`] with the RC rule `rc` (`None`: the firmware's).
+impl RcOnChange {
+    /// The firmware's rule (`oxi_log::pace`), in steps at 1 kHz.
+    pub const FIRMWARE: Self = Self {
+        threshold_us: oxi_log::pace::RC_CHANGE_US,
+        min_steps: oxi_log::pace::RC_CHANGE_GAP_MS as u64,
+    };
+}
+
+/// [`thin_to_normal`] with the RC change rule `rc` (`None`: none, the
+/// normal mode before schema 19).
 #[must_use]
 pub fn thin_to_normal_with(bytes: &[u8], rc: Option<RcOnChange>) -> Vec<u8> {
     let mut t = Thinner {

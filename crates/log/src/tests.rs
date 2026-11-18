@@ -254,6 +254,7 @@ fn output_round_trips_bit_for_bit() {
     }
     o.events.add_dropped(5);
     o.step_duration = Some(core_types::Duration::from_micros(310));
+    o.rate_sp_rps = Vec3::new(0.5, -1.25, 3.0);
 
     let mut buf = [0u8; RECOMMENDED_BUF];
     let n = write_outputs(&o, &mut buf).unwrap();
@@ -270,6 +271,45 @@ fn output_round_trips_bit_for_bit() {
     o2.actuators.servos[1] = 0.0;
     assert_eq!(g2, o2);
     assert_eq!(g.events.dropped(), 5);
+}
+
+#[test]
+fn the_largest_outputs_record_fits_the_firmwares_outputs_buffer() {
+    // Every field at its widest: all motors and servos, a full event
+    // queue of the longest event (a rejected parameter carries its
+    // 16-byte name), a geofence margin and both compliance limits, a step
+    // time and the rate setpoint (schema 19).
+    let mut o = Outputs::safe(ts(u64::MAX / 2));
+    o.actuators.motor_count = u8::try_from(core_types::MAX_MOTORS).unwrap();
+    o.actuators.servo_count = u8::try_from(core_types::MAX_SERVOS).unwrap();
+    o.compliance.geofence = GeofenceVerdict::Approaching {
+        margin_m: 1.0,
+        zone: u8::MAX,
+    };
+    o.compliance.max_alt_m = Some(120.0);
+    o.compliance.max_speed_mps = Some(30.0);
+    for _ in 0..core_types::MAX_EVENTS_PER_STEP {
+        o.events.push(
+            ts(u64::MAX / 2),
+            Event::ParamRejected {
+                id: ParamId::from_name("ABCDEFGHIJKLMNOP"),
+            },
+        );
+    }
+    o.events.add_dropped(u16::MAX);
+    o.step_duration = Some(core_types::Duration::from_micros(i64::MAX / 2));
+    o.rate_sp_rps = Vec3::new(1.0, 2.0, 3.0);
+    let mut buf = [0u8; RECOMMENDED_BUF];
+    let n = write_outputs(&o, &mut buf).unwrap();
+    assert!(
+        n <= MAX_OUTPUTS_FRAME,
+        "outputs record {n} B no longer fits the firmware's {MAX_OUTPUTS_FRAME} B buffer"
+    );
+    // The rate setpoint is a fixed 12 bytes of it, zero or not.
+    o.rate_sp_rps = Vec3::ZERO;
+    assert_eq!(write_outputs(&o, &mut buf).unwrap(), n);
+    // Measured 2026-11-18 (schema 19): 486 B, 286 B without the events;
+    // the old 300 B buffer held neither a full queue nor much margin.
 }
 
 #[test]

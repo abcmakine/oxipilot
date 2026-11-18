@@ -35,12 +35,18 @@
 //! step if that is more, of its final value) and the steady error (the
 //! mean of the last 30 % of the window minus the setpoint).
 //!
-//! **`LOG_MODE` 1 limit:** the RC frame is logged at most every 100 ms,
-//! so the stick moved somewhere between two logged frames. Times from the
-//! command (63 %, settling) are then ranges: from the later bound (the
-//! logged frame, or the 10 % crossing if that came first) to the earlier
-//! (the frame before). The 10..90 % rise, overshoot and steady error do
-//! not depend on when the stick moved. `LOG_MODE` 2 logs every frame.
+//! **`LOG_MODE` 1:** the RC frame is logged every 100 ms and, armed,
+//! as soon as a channel moved by more than 10 us, but not within 20 ms of
+//! the last logged frame (schema 19, `oxi_log::pace::rc_moved`). A frame
+//! that moved is therefore late only when a logged frame came less than
+//! 20 ms before it, so by less than 20 ms plus one receiver interval: a
+//! step whose frame before it is at least [`EXACT_AFTER_S`] older has an
+//! exact command time (a receiver of 50 Hz or faster). Otherwise the
+//! times from the command (63 %, settling) are ranges: from the later
+//! bound (the logged frame, or the 10 % crossing if that came first) to
+//! the earlier (the frame before), under 40 ms wide. The 10..90 % rise,
+//! overshoot and steady error do not depend on when the stick moved.
+//! `LOG_MODE` 2 logs every frame.
 
 use std::fmt::Write as _;
 
@@ -154,6 +160,11 @@ pub struct Steps {
 }
 
 const RC_AXIS: [usize; 3] = [0, 1, 3];
+
+/// `LOG_MODE` 1: a step's logged frame is its command time when the frame
+/// before it is this much older, s: the change rule's 20 ms gap plus one
+/// interval of a 50 Hz receiver.
+pub const EXACT_AFTER_S: f64 = 2.0 * oxi_log::pace::RC_CHANGE_GAP_MS as f64 / 1000.0;
 const MAP: [&str; 4] = ["RC_MAP_ROLL", "RC_MAP_PITCH", "RC_MAP_THR", "RC_MAP_YAW"];
 
 fn expo(x: f64, e: f64) -> f64 {
@@ -467,6 +478,9 @@ pub fn analyse(d: &Decoded, w: &Window, s: Settings) -> Steps {
             if !w.contains(t_cmd) {
                 continue;
             }
+            // Normal mode: a frame that moved is logged at once unless a
+            // logged frame came less than the gap before it.
+            let exact = exact || t_cmd - t_prev >= EXACT_AFTER_S;
             // The other sticks: the response is followed until one moves.
             let others: Vec<usize> = [0usize, 1, 3].into_iter().filter(|&c| c != ch).collect();
             let base = rc[ra.1].1;
@@ -631,7 +645,7 @@ pub fn report(r: &Steps) -> String {
         if r.exact {
             "every frame the core saw: command times exact"
         } else {
-            "LOG_MODE 1 keeps one frame per 100 ms: times from the command are ranges"
+            "LOG_MODE 1 logs a frame on a stick move (20 ms apart) and every 100 ms: a command time is exact when the frame before it is 40 ms older, else a range"
         }
     );
     let _ = writeln!(
@@ -671,12 +685,12 @@ pub fn report(r: &Steps) -> String {
     }
     let _ = writeln!(
         out,
-        "  setpoints rebuilt from the sticks, the mode and the parameters (the log has no setpoint); roll/pitch in Stabilize and AltHold are angle steps (attitude loop and rate loop together)"
+        "  setpoints rebuilt from the sticks, the mode and the parameters; roll/pitch in Stabilize and AltHold are angle steps (attitude loop and rate loop together); the rate loop's own target is in the outputs (rate_sp in outputs.csv, --oscillation)"
     );
     if !r.exact {
         let _ = writeln!(
             out,
-            "  LOG_MODE 1: the stick moved somewhere between two logged RC frames; 10-90 %, overshoot and steady error are exact, t63 and settling are ranges; LOG_MODE 2 makes them exact"
+            "  LOG_MODE 1: a range means the stick moved within 40 ms before its logged frame; 10-90 %, overshoot and steady error are exact either way; LOG_MODE 2 makes every command time exact"
         );
     }
     out

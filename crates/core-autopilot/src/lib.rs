@@ -1319,6 +1319,9 @@ impl Autopilot {
             force_n: Vec3::new(0.0, 0.0, -collective),
             torque_nm: torque,
         };
+        // What the rate loop ran on this step (zero when it did not run:
+        // the idle paths reset the controller).
+        out.rate_sp_rps = self.att_ctrl.rate_setpoint_rps();
     }
 
     fn hold_idle(&mut self, gyro: Vec3, torque_est: Vec3, att: core_types::Quat) {

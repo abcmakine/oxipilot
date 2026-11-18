@@ -73,6 +73,9 @@ pub struct AttitudeController {
     prev_gyro_f: Vec3,
     yaw_g2: f32,
     yaw_inc_nm: f32,
+    /// The body-rate target of the last rate-loop step, rad/s; zero after
+    /// a reset (logged as the rate setpoint).
+    rate_sp_rps: Vec3,
 }
 
 impl AttitudeController {
@@ -92,7 +95,16 @@ impl AttitudeController {
             prev_gyro_f: Vec3::ZERO,
             yaw_g2: 0.0,
             yaw_inc_nm: 0.0,
+            rate_sp_rps: Vec3::ZERO,
         }
+    }
+
+    /// The body-rate target the last rate-loop step ran on, rad/s (body
+    /// frame): what the attitude loop handed down, or the sticks in rate
+    /// mode; zero after a reset (no rate loop ran since).
+    #[must_use]
+    pub const fn rate_setpoint_rps(&self) -> Vec3 {
+        self.rate_sp_rps
     }
 
     /// The rotor-acceleration share of the yaw effectiveness, `G2 / G1`
@@ -115,6 +127,7 @@ impl AttitudeController {
         self.torque_f.reset(torque_est_nm);
         self.prev_gyro_f = gyro_rps;
         self.yaw_inc_nm = 0.0;
+        self.rate_sp_rps = Vec3::ZERO;
     }
 
     /// Angular-rate target from the attitude error (body frame).
@@ -189,6 +202,7 @@ impl AttitudeController {
         torque_est_nm: Vec3,
         inertia_kgm2: Vec3,
     ) -> Vec3 {
+        self.rate_sp_rps = if w_sp.is_finite() { w_sp } else { Vec3::ZERO };
         let w_f = self.gyro_f.apply(gyro_rps);
         let tau_f = self.torque_f.apply(torque_est_nm);
         let alpha_f = if self.dt_s > 0.0 {
@@ -392,6 +406,28 @@ mod tests {
 
     fn controller() -> AttitudeController {
         AttitudeController::new(AttitudeGains::multirotor_default(), 1000.0)
+    }
+
+    #[test]
+    fn the_rate_target_handed_to_the_rate_loop_is_kept_for_the_log() {
+        let mut c = controller();
+        let i = Vec3::new(0.01, 0.01, 0.02);
+        let sp = AttitudeSetpoint {
+            att: attitude_from_euler(0.3, 0.0, 0.0),
+            yaw_rate_ff_rps: 0.0,
+        };
+        let w = c.rate_setpoint(Quat::IDENTITY, &sp);
+        let _ = c.update(Quat::IDENTITY, Vec3::ZERO, &sp, Vec3::ZERO, i);
+        assert_eq!(c.rate_setpoint_rps(), w);
+        // Rate mode: the target is the one given.
+        let _ = c.update_rate(Vec3::ZERO, Vec3::new(1.0, -2.0, 0.5), Vec3::ZERO, i);
+        assert_eq!(c.rate_setpoint_rps(), Vec3::new(1.0, -2.0, 0.5));
+        // A NaN target is logged as no target, and a reset clears it.
+        let _ = c.update_rate(Vec3::ZERO, Vec3::new(f32::NAN, 0.0, 0.0), Vec3::ZERO, i);
+        assert_eq!(c.rate_setpoint_rps(), Vec3::ZERO);
+        let _ = c.update_rate(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::ZERO, i);
+        c.reset(Vec3::ZERO, Vec3::ZERO);
+        assert_eq!(c.rate_setpoint_rps(), Vec3::ZERO);
     }
 
     #[test]

@@ -278,6 +278,15 @@ fn the_props_off_bench_yaw_cycle_is_found_at_its_true_frequency() {
             "{name}: {y:?} against {amp} rad/s"
         );
         assert!(y.to_s - y.from_s > 5.0, "{name}: {y:?}");
+        // Schema 19: the yaw target (the centred stick) stays calm while
+        // the measured rate swings, so the cycle is the rate loop's.
+        let tr = y.tracking.unwrap_or_else(|| panic!("{name}: no tracking"));
+        assert!(tr.target_calm(), "{name}: {tr:?}");
+        assert!(
+            tr.measured_rms_rps > 2.0 * tr.target_rms_rps,
+            "{name}: {tr:?}"
+        );
+        assert!(oscillation::report(&o).contains("the cycle is the rate loop's"));
         assert!(
             o.findings.iter().all(|x| x.axis == 2),
             "{name}: {:?}",
@@ -328,12 +337,43 @@ fn replay_header() -> LogHeader {
 /// A 1 kHz replay log: RC at 50 Hz with the yaw stick at `stick(t)`,
 /// Stabilize, the IMU every step with `gyro(t)`, attitude `att(t)` (roll,
 /// pitch), outputs every step.
+fn synthetic(
+    seconds: u32,
+    roll_stick: impl Fn(f64) -> u16,
+    yaw_stick: impl Fn(f64) -> u16,
+    gyro: impl Fn(f64) -> [f64; 3],
+    att: impl Fn(f64) -> [f64; 2],
+) -> Vec<u8> {
+    synthetic_in(
+        FlightMode::Stabilize,
+        seconds,
+        roll_stick,
+        yaw_stick,
+        gyro,
+        att,
+    )
+}
+
+/// [`synthetic`] with the vehicle disarmed throughout, the roll stick
+/// at `roll_stick(t)`.
+fn synthetic_disarmed(seconds: u32, roll_stick: impl Fn(f64) -> u16) -> Vec<u8> {
+    synthetic_in(
+        FlightMode::Disarmed,
+        seconds,
+        roll_stick,
+        |_| 1500,
+        |_| [0.0; 3],
+        |_| [0.0; 2],
+    )
+}
+
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     reason = "test signals"
 )]
-fn synthetic(
+fn synthetic_in(
+    mode: FlightMode,
     seconds: u32,
     roll_stick: impl Fn(f64) -> u16,
     yaw_stick: impl Fn(f64) -> u16,
@@ -378,7 +418,7 @@ fn synthetic(
         log.extend_from_slice(block.finish());
         let mut o = Outputs::default();
         o.state.t = t;
-        o.mode = FlightMode::Stabilize;
+        o.mode = mode;
         let a = att(ts);
         o.state.att = Quat::from_euler(a[0] as f32, a[1] as f32, 0.0);
         let n = write_outputs(&o, &mut b).unwrap();
@@ -455,16 +495,18 @@ fn a_first_order_rate_step_gives_its_time_constant() {
 }
 
 #[test]
-fn in_a_normal_mode_log_the_step_times_become_a_range_around_the_truth() {
-    // The step moved off the 100-step grid: the logged frame is late.
+fn in_a_normal_mode_log_a_step_soon_after_a_logged_frame_is_a_range_around_the_truth() {
+    // Schema 19: a frame that moved is logged at once, but not within
+    // 20 ms of the last logged one. The step comes 10 ms after the paced
+    // frame at 2.0 s, so its frame waits until 2.02 s: a range.
     let late = |t: f64| {
-        if (2.06..4.06).contains(&t) {
+        if (2.01..4.01).contains(&t) {
             1700
         } else {
             1500
         }
     };
-    let rate = |t: f64| yaw_rate(t - 0.06);
+    let rate = |t: f64| yaw_rate(t - 0.01);
     let log = synthetic(6, |_| 1500, late, |t| [0.0, 0.0, rate(t)], |_| [0.0; 2]);
     let d = decode(&thin::thin_to_normal(&log));
     assert_eq!(d.log_mode(), Some(1));
@@ -476,18 +518,57 @@ fn in_a_normal_mode_log_the_step_times_become_a_range_around_the_truth() {
     assert!(!r.exact);
     assert_eq!(r.steps.len(), 2, "{}", steps::report(&r));
     let s = &r.steps[0];
-    assert!(s.t_s > 2.06 && s.t_s - s.earliest_s > 0.05, "{s:?}");
+    assert!(!s.exact, "{s:?}");
+    assert!(
+        (s.t_s - 2.02).abs() < 0.0015 && (s.earliest_s - 2.0).abs() < 0.0015,
+        "{s:?}"
+    );
     let truth = TAU_S * (1.0f64 / 0.37).ln();
     let (lo, hi) = s.t63_s.unwrap();
     assert!(
         lo <= truth + 0.004 && truth <= hi + 0.004,
         "{lo}..{hi} against {truth}"
     );
-    assert!(hi - lo <= 0.101);
+    assert!(hi - lo <= steps::EXACT_AFTER_S + 0.001);
     // The 10..90 % rise does not need the command time: 250 Hz, 4 ms.
     assert!((s.rise_s.unwrap() - TAU_S * 9f64.ln()).abs() < 0.006);
     assert!(s.overshoot.unwrap() < 0.01);
-    assert!(steps::report(&r).contains("ranges"));
+    assert!(steps::report(&r).contains("range"));
+}
+
+#[test]
+fn in_a_normal_mode_log_a_step_away_from_the_last_logged_frame_has_its_exact_time() {
+    // 60 ms after the paced frame: logged at once, the time is exact.
+    let step = |t: f64| {
+        if (2.06..4.06).contains(&t) {
+            1700
+        } else {
+            1500
+        }
+    };
+    let rate = |t: f64| yaw_rate(t - 0.06);
+    let log = synthetic(6, |_| 1500, step, |t| [0.0, 0.0, rate(t)], |_| [0.0; 2]);
+    let d = decode(&thin::thin_to_normal(&log));
+    let r = steps::analyse(
+        &d,
+        &analysis::window(&d, None, None),
+        steps::Settings::default(),
+    );
+    let s = &r.steps[0];
+    assert!(s.exact && (s.t_s - 2.06).abs() < 0.0015, "{s:?}");
+    let truth = TAU_S * (1.0f64 / 0.37).ln();
+    let (lo, hi) = s.t63_s.unwrap();
+    assert!(
+        (lo - hi).abs() < 1e-9 && (lo - truth).abs() < 0.004,
+        "{lo} against {truth}"
+    );
+    // The rule before schema 19 logged that frame at 2.1 s, 40 ms late.
+    let old = decode(&thin::thin_to_normal_with(&log, None));
+    assert!(
+        old.rc
+            .iter()
+            .all(|r| !(2.0005..2.0995).contains(&analysis::secs(r.t, old.t0())))
+    );
 }
 
 #[test]
@@ -637,18 +718,15 @@ fn a_hover_without_stick_moves_has_no_step() {
 
 #[test]
 fn logging_rc_on_a_stick_change_puts_the_frame_at_the_command() {
-    // The proposal for the normal mode (thin::RcOnChange), measured.
+    // The normal mode's RC change rule (schema 19, `oxi_log::pace`) against
+    // the rule before it, measured on the mirror of the firmware's rules.
     let f = flights::steps(0.06);
     let replay = decode(&f.log);
     let w = analysis::window(&replay, None, None);
     let r = steps::analyse(&replay, &w, steps::Settings::default());
-    let rule = thin::RcOnChange {
-        threshold_us: 10,
-        min_steps: 20,
-    };
-    let plain = thin::thin_to_normal(&f.log);
-    let proposed = thin::thin_to_normal_with(&f.log, Some(rule));
-    let p = decode(&proposed);
+    let before = thin::thin_to_normal_with(&f.log, None);
+    let now = thin::thin_to_normal(&f.log);
+    let p = decode(&now);
     let n = steps::analyse(
         &p,
         &analysis::window(&p, None, None),
@@ -657,12 +735,13 @@ fn logging_rc_on_a_stick_change_puts_the_frame_at_the_command() {
     assert_eq!(n.steps.len(), r.steps.len());
     for (a, b) in r.steps.iter().zip(&n.steps) {
         assert!((a.t_s - b.t_s).abs() < 1e-9, "{} against {}", a.t_s, b.t_s);
+        assert!(b.exact, "{b:?}");
     }
-    // Today's rule logs every step's frame late in this flight.
-    let today = decode(&plain);
+    // The rule before logged every step's frame late in this flight.
+    let old = decode(&before);
     let t = steps::analyse(
-        &today,
-        &analysis::window(&today, None, None),
+        &old,
+        &analysis::window(&old, None, None),
         steps::Settings::default(),
     );
     for (a, b) in r.steps.iter().zip(&t.steps) {
@@ -670,14 +749,14 @@ fn logging_rc_on_a_stick_change_puts_the_frame_at_the_command() {
     }
     let secs = w.to_s - w.from_s;
     #[allow(clippy::cast_precision_loss, reason = "byte counts")]
-    let (kb_plain, kb_prop) = (plain.len() as f64 / 1024.0, proposed.len() as f64 / 1024.0);
+    let (kb_before, kb_now) = (before.len() as f64 / 1024.0, now.len() as f64 / 1024.0);
     println!(
-        "normal mode {kb_plain:.1} KB, with RC on change {kb_prop:.1} KB over {secs:.1} s armed: +{:.2} KB/s; RC frames {} -> {}",
-        (kb_prop - kb_plain) / secs,
-        decode(&plain).rc.len(),
+        "normal mode {kb_before:.1} KB, with RC on change {kb_now:.1} KB over {secs:.1} s armed: +{:.2} KB/s; RC frames {} -> {}",
+        (kb_now - kb_before) / secs,
+        old.rc.len(),
         p.rc.len()
     );
-    assert!(proposed.len() < plain.len() + plain.len() / 20);
+    assert!(now.len() < before.len() + before.len() / 20);
     // The worst case: a stick that never stops (a 0.5 Hz sweep of +-200 us).
     let sweep = |t: f64| {
         #[allow(
@@ -689,16 +768,35 @@ fn logging_rc_on_a_stick_change_puts_the_frame_at_the_command() {
         us
     };
     let moving = synthetic(20, sweep, |_| 1500, |_| [0.0; 3], |_| [0.0; 2]);
-    let plain = thin::thin_to_normal(&moving);
-    let proposed = thin::thin_to_normal_with(&moving, Some(rule));
+    let before = thin::thin_to_normal_with(&moving, None);
+    let now = thin::thin_to_normal(&moving);
     #[allow(clippy::cast_precision_loss, reason = "byte counts")]
-    let extra = (proposed.len() as f64 - plain.len() as f64) / 1024.0 / 20.0;
+    let extra = (now.len() as f64 - before.len() as f64) / 1024.0 / 20.0;
     println!(
         "stick always moving: RC frames {} -> {}, +{extra:.2} KB/s",
-        decode(&plain).rc.len(),
-        decode(&proposed).rc.len()
+        decode(&before).rc.len(),
+        decode(&now).rc.len()
     );
     assert!(extra < 3.0);
+}
+
+#[test]
+fn rc_frames_are_not_logged_on_a_change_while_disarmed_at_the_thin_pace() {
+    // The sweep without arming: the thin pace keeps its 1 Hz RC.
+    let sweep = |t: f64| {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "us"
+        )]
+        let us = (1500.0 + 200.0 * (TAU * 0.5 * t).sin()) as u16;
+        us
+    };
+    let moving = synthetic_disarmed(20, sweep);
+    let d = decode(&thin::thin_to_normal(&moving));
+    let old = decode(&thin::thin_to_normal_with(&moving, None));
+    assert_eq!(d.rc.len(), old.rc.len());
+    assert!(d.rc.len() <= 21, "{}", d.rc.len());
 }
 
 // ------------------------------------------------------------------ motors

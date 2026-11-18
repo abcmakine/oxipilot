@@ -647,7 +647,7 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
         head.push_str(
             ",roll_rad,pitch_rad,yaw_rad,rate_x_rps,rate_y_rps,rate_z_rps,\
              pos_n_m,pos_e_m,pos_d_m,vel_n_mps,vel_e_mps,vel_d_mps,\
-             torque_x_nm,torque_y_nm,torque_z_nm,force_z_n,saturated,step_us",
+             torque_x_nm,torque_y_nm,torque_z_nm,force_z_n,saturated,step_us,rate_sp_x_rps,rate_sp_y_rps,rate_sp_z_rps",
         );
         writeln!(w, "{head}")?;
         for o in &d.outputs {
@@ -667,7 +667,7 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
             let e = st.att.to_euler();
             let _ = write!(
                 line,
-                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 e.x,
                 e.y,
                 e.z,
@@ -685,7 +685,10 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
                 o.demanded_wrench.torque_nm.z,
                 o.demanded_wrench.force_n.z,
                 u8::from(o.actuators.saturation.any()),
-                opt(o.step_duration.map(|d| d.as_micros()))
+                opt(o.step_duration.map(|d| d.as_micros())),
+                o.rate_sp_rps.x,
+                o.rate_sp_rps.y,
+                o.rate_sp_rps.z
             );
             writeln!(w, "{line}")?;
         }

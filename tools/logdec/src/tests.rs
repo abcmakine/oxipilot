@@ -83,6 +83,9 @@ fn an_sitl_replay_log_decodes_completely() {
     let cols = out[0].split(',').count();
     assert!(out.iter().all(|l| l.split(',').count() == cols));
     assert!(out[0].contains("motor4") && out[0].contains(",armed,"));
+    // Schema 19: the rate loop's target, last, beside the measured rate.
+    assert!(out[0].ends_with(",rate_sp_x_rps,rate_sp_y_rps,rate_sp_z_rps"));
+    assert!(out[0].contains(",rate_x_rps,"));
 
     let s = summary(&d);
     assert!(s.contains("LOG_MODE      : 2 replay"), "{s}");
@@ -300,8 +303,10 @@ fn damage_is_counted_and_the_rest_still_decodes() {
     // Garbage in the middle of the log.
     // (By position, not a fixed offset: the header grows with the
     // parameter table.)
+    // 400 bytes: wider than an outputs record (schema 19: up to 486 B
+    // with events, ~290 without), so a block of IMU samples is hit.
     let mid = log.len() / 2;
-    for b in &mut log[mid..mid + 40] {
+    for b in &mut log[mid..mid + 400] {
         *b = 0x11;
     }
     let d = decode(&log);

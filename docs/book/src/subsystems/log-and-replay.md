@@ -24,7 +24,7 @@ Blocks halve the input data (76.5 -> 39 B per step in SITL); with
 outputs every 50th step (`sim-runner --log-out-every 50`) a flight costs
 ~44 KB/s, about 6 minutes on a 16 MB flash, and still replays exactly.
 
-**Schema version** (`oxi_log::SCHEMA_VERSION`, now 17: 12 added the
+**Schema version** (`oxi_log::SCHEMA_VERSION`, now 19: 12 added the
 header's `platform_fault`, so a replay refuses the same arms the board
 refused; 13 added `Inputs::motor_outputs_held`, the ESC link session's
 arming block, at the end of a `STEP` record and as `BLOCK` mask bit 11
@@ -35,7 +35,9 @@ of a `STEP` record and as `BLOCK` mask bit 13 with a list, the battery
 events, tags 24..26, and the reason `BatteryLow`, 24; 17 the reason
 `ArmSwitchHigh`, 25; 18 the compass calibration: the command
 `CalibrateMag`, tag 11, and the events `MagCalProgress` and
-`MagCalibration`, tags 27 and 28) changes with any field added to the header or to `Inputs`, or a
+`MagCalibration`, tags 27 and 28; 19 added `Outputs::rate_sp_rps`, the
+rate loop's target, at the end of an `OUTPUTS` record (12 bytes), and in
+`LOG_MODE` 1 the RC frames logged on a change, below) changes with any field added to the header, to `Inputs` or to `Outputs`, or a
 new wire tag (an event, a reject reason, a command, a flight mode, a
 frame; `crates/log/src/wire.rs`); a different version is refused, never
 misread. A tag is never reused.
@@ -69,7 +71,7 @@ amendment):
 | `LOG_MODE` | Inputs | Outputs | Replay |
 |---|---|---|---|
 | 0 off | - | - | - |
-| 1 normal (default) | IMU from every 4th step (250 Hz), RC at most 10 Hz, baro and parameter changes whenever they arrive; copied out of the control interrupt (`RawStep`, 32-step queue) and encoded by the `encoder` task | 25 Hz, encoded by the writer task | no: `replay` refuses it (`NotReplayable`) |
+| 1 normal (default) | IMU from every 4th step (250 Hz), RC 10 Hz and, armed, a frame that moved (below), baro and parameter changes whenever they arrive; copied out of the control interrupt (`RawStep`, 32-step queue) and encoded by the `encoder` task | 25 Hz, encoded by the writer task | no: `replay` refuses it (`NotReplayable`) |
 | 2 replay | every input of every step | 20 Hz, from the control interrupt; a block's last step, encoded one step after the block's CRC | yes |
 
 Normal mode is PX4's default profile in spirit (IMU at its integrated
@@ -95,6 +97,35 @@ armed flights:
 
 Parameter changes, commands and the held/overloaded flags are logged at
 any pace. Replay mode is not paced.
+
+**RC on a change** (schema 19, `oxi_log::pace::rc_moved`, ADR-0013
+amendment of 2026-11-18): at the full pace an RC frame is also logged at
+once when any of its channels, sticks and switches alike, moved by more
+than 10 us (`RC_CHANGE_US`) from the last logged frame, but not within
+20 ms (`RC_CHANGE_GAP_MS`, in steps at the loop rate) of it; the 10 Hz
+frame stays. The thin and stopped paces take no such frame. So a stick
+step's command time is in the log: a frame that moved is late only when
+a logged frame came less than 20 ms before it. Cost, measured on the
+firmware's rules mirrored on SITL logs (`logdec::thin`): the 26.9 s
+steps flight logs the same 274 RC frames as before, all twelve step
+frames now on the command (before: 40 ms late each); a stick that never
+stops (a 0.5 Hz sweep, 50 Hz receiver) goes from 200 to 600 frames in
+20 s, +1.23 KB/s. Replay logs already hold every frame the core saw, so
+nothing changes there.
+
+**Rate setpoint** (schema 19): every `OUTPUTS` record carries
+`rate_sp_rps`, the body-rate target the rate loop ran on in that step
+(the attitude loop's output, or the sticks in Manual; zero when no rate
+loop ran), so target and measured rate (`state.gyro_rps`) sit side by
+side. +12 bytes per record, measured: a 20 s `sim-runner` log (outputs
+every step) 6235021 -> 6475021 bytes, +12.0 KB/s; the normal-mode copy
+of the steps flight 477684 -> 485808 bytes (677 records), on the board
++0.30 KB/s armed at 25 Hz, +0.24 KB/s in replay mode at 20 Hz, 12 B/s
+thin. The largest `OUTPUTS` record (full event queue of rejected
+parameters) is 486 bytes, 286 without events: the firmware's outputs
+buffer, 300 bytes until schema 18 (a full queue overflowed it and that
+record was lost), is now `oxi_log::MAX_OUTPUTS_FRAME`, 512 bytes, and a
+test keeps the largest record within it.
 
 ## Download over MAVLink
 
@@ -176,7 +207,8 @@ cargo run --release -p logdec -- target/b.oxl --gyro-spectrum --from 12 --to 22 
   `gnss.csv`, `rc.csv` (18 channels, link quality), `outputs.csv` (mode,
   control mode, armed, motor commands, attitude as Euler angles, rates,
   position, velocity, demanded torque and thrust, saturation, step
-  time), `events.csv` (core events, commands, parameter changes, logger
+  time, and last the rate setpoint `rate_sp_x_rps`..`rate_sp_z_rps`,
+  schema 19), `events.csv` (core events, commands, parameter changes, logger
   notes, the motor-held and overloaded flags). A kind without records is
   left out.
 - **`--summary`**: the header (schema, loop rate, seed, reset cause,
@@ -235,21 +267,15 @@ outputs, filled in between its samples by the integrated gyro, so the
 | Quantity | `LOG_MODE` 1 | `LOG_MODE` 2 / SITL |
 |---|---|---|
 | 10..90 % rise, overshoot, steady error | exact (250 Hz gyro) | exact |
-| time to 63 %, settling (from the command) | a **range** up to 100 ms wide: the RC frame is logged at most every 100 ms, so the stick moved somewhere between two logged frames | exact |
-| the rate loop alone in angle mode | not at all: the rate setpoint (the attitude controller's output) is not logged; fly Manual for rate steps on roll and pitch | not at all, same reason |
+| time to 63 %, settling (from the command) | **exact** when the logged frame before the step is 40 ms or more older (`steps::EXACT_AFTER_S`: the 20 ms gap of the change rule plus one interval of a 50 Hz receiver); else a range between that frame and the step's, under 40 ms wide | exact |
+| the rate loop alone in angle mode | the rate setpoint at 25 Hz in the outputs (schema 19): its RMS against the measured rate (`--oscillation`), not a step trace | the setpoint at the outputs' rate (every step in SITL) |
 | spectrum | up to 125 Hz; above it folds back (`f`, `250 - f`, `250 + f`, ...) | up to 500 Hz |
 | motor outputs | 25 Hz samples: shares, not a time series of a cycle | 20 Hz on the board, every step in SITL |
 
-Two log changes would close the gaps; proposed, not made (the log
-format is changed by its own package): **log an RC frame as soon as a
-stick moves** (one of the four mapped channels by more than 10 us since
-the last logged frame, at most every 20 steps, keeping the 100-step
-floor; measured with `thin::thin_to_normal_with` on SITL logs: it puts
-every step's frame at the command, the steps flight below costs nothing
-extra, a stick that never stops costs 1.23 KB/s at a 50 Hz receiver) and
-say so in the header, so `logdec` can take the logged frame as the
-command time; and **log the rate setpoint** in `OUTPUTS`, so the inner
-loop can be judged in angle mode.
+The two log changes the analyses asked for are made (schema 19, above):
+RC on a change, which `--steps` reads through `EXACT_AFTER_S` (no header
+flag: every schema-19 normal-mode log has the rule), and the rate
+setpoint, which `--oscillation` and `outputs.csv` show.
 
 **Vibration and `GYRO_LPF_HZ`.** The rule the report applies: find the
 strongest gyro line at or above 30 Hz and 0.5 deg/s peak; put the
@@ -270,7 +296,16 @@ least half of the window's power from 1 Hz (so a stick step's slow
 pulse, mostly below 5 Hz, is not a line); a finding is a run of flagged
 windows at the same frequency lasting at least 1.5 s. A motor or frame
 vibration line is narrow too: one that moves with the throttle is
-vibration, one that stays put is the loop.
+vibration, one that stays put is the loop. **Target against measured**
+(schema 19): for each finding and for each axis over the window, the RMS
+of the rate setpoint and of the measured rate about their means and of
+their difference, over the armed output samples (the props-off bench
+cycle in SITL: `tracking  yaw  : target 0.00 deg/s rms, measured 7.58,
+error 7.58 (6500 output samples)`);
+a target under a quarter of the measured swing puts the cycle in the rate
+loop itself (`the target is calm, the cycle is the rate loop's`), else
+the attitude loop or the sticks drive it. At 25 Hz this is an RMS, not
+the cycle's shape.
 
 **Motors.** The differences between the motors at each output sample
 are fitted to the frame's roll, pitch and yaw patterns (from the header's

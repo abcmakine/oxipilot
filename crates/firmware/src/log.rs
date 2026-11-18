@@ -65,6 +65,9 @@ struct Every {
     rc: u32,
     thin_imu: u32,
     thin_slow: u32,
+    /// Fewest steps between an RC frame logged on a change and the last
+    /// logged one (`oxi_log::pace::RC_CHANGE_GAP_MS`).
+    rc_change: u32,
 }
 
 impl Every {
@@ -80,6 +83,7 @@ impl Every {
             rc: n(RC_EVERY),
             thin_imu: n(THIN_IMU_EVERY),
             thin_slow: n(THIN_SLOW_EVERY),
+            rc_change: n(oxi_log::pace::RC_CHANGE_GAP_MS),
         }
     }
 }
@@ -359,6 +363,8 @@ pub struct Feed {
     deferred: Option<Outputs>,
     /// Normal mode: step of the last logged RC frame.
     rc_at: u32,
+    /// Normal mode: the last logged RC frame (the change rule's base).
+    rc_last: Option<RcInput>,
     /// Normal mode: step of the last logged baro sample (thin pace only).
     baro_at: u32,
     /// Normal mode: step of the last logged battery sample (thin pace only).
@@ -398,6 +404,7 @@ impl Feed {
             k: 0,
             deferred: None,
             rc_at: 0,
+            rc_last: None,
             baro_at: 0,
             battery_at: 0,
             pacer: Pacer::new(),
@@ -425,7 +432,7 @@ impl Feed {
             Mode::Replay => {}
         }
         if let Some(prev) = self.deferred.take() {
-            let mut b = [0u8; 300];
+            let mut b = [0u8; oxi_log::MAX_OUTPUTS_FRAME];
             if let Ok(n) = oxi_log::write_outputs(&prev, &mut b) {
                 let _ = RING.push(&b[..n]);
             }
@@ -444,7 +451,8 @@ impl Feed {
     }
 
     /// Normal mode: the IMU from every `IMU_EVERY`th step, the RC frame
-    /// at most every `RC_EVERY`th, the other inputs whenever they come;
+    /// at most every `RC_EVERY`th and, at the full pace, one that moved
+    /// (at most every 20 ms), the other inputs whenever they come;
     /// copied into the step queue, encoded by [`encoder`].
     ///
     /// The periodic ones follow the arm state (`oxi_log::pace`): full while
@@ -470,9 +478,20 @@ impl Feed {
         } else {
             None
         };
+        // RC: the paced frame, and at the full pace also a frame that
+        // moved (`oxi_log::pace::rc_moved`), so a stick step's command
+        // time is in the log (schema 19).
+        let since_rc = self.k.wrapping_sub(self.rc_at);
         let rc = match inputs.rc {
-            Some(r) if rc_every != 0 && self.k.wrapping_sub(self.rc_at) >= rc_every => {
+            Some(r)
+                if rc_every != 0
+                    && (since_rc >= rc_every
+                        || (pace == Pace::Full
+                            && since_rc >= self.every.rc_change
+                            && self.rc_last.is_none_or(|l| oxi_log::pace::rc_moved(&l, &r)))) =>
+            {
                 self.rc_at = self.k;
+                self.rc_last = Some(r);
                 Some(r)
             }
             _ => None,
@@ -732,7 +751,7 @@ pub async fn run(image: Option<BoardImage>) -> ! {
             };
             next_out += embassy_time::Duration::from_millis(every);
             if let Some(o) = crate::OUTPUTS.latest() {
-                let mut b = [0u8; 300];
+                let mut b = [0u8; oxi_log::MAX_OUTPUTS_FRAME];
                 if let Ok(n) = oxi_log::write_outputs(&o, &mut b) {
                     if w.append(&b[..n], false).is_err() {
                         STATE.store(FAILED, Ordering::Relaxed);

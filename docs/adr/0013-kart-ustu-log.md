@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0013: Flight logging - one format, one policy, pluggable storage
 
-**Status:** Accepted (2026-11-14); amended 2026-11-15 (`LOG_MODE`, see "Amendment")
+**Status:** Accepted (2026-11-14); amended 2026-11-15 (`LOG_MODE`, see "Amendment"), 2026-11-17 (pacing) and 2026-11-18 (RC on a change, rate setpoint)
 
 ## Context
 - Plan Phase 1: a binary flight log and a host decoder. Plan §5.2: the
@@ -138,6 +138,32 @@ Not chosen: a RAM buffer holding the seconds before an arm at full rate
 (PX4 does not have it either; RAM is short on the F405); protecting
 armed flights from erasure (a long idle time would then stop the log
 with nothing to write to; pacing removes the cause instead).
+
+### Amendment (2026-11-18): an RC frame on a change, the rate setpoint
+
+Two additions for judging a flight from a `LOG_MODE` 1 log (schema 19):
+
+- **RC on a change, at the full pace only.** Besides the 10 Hz RC
+  record, an RC frame is logged at once when any channel moved by more
+  than 10 us from the last logged frame, but not within 20 ms of it
+  (`oxi_log::pace::rc_moved`, `RC_CHANGE_US`, `RC_CHANGE_GAP_MS`). A stick
+  step's command time is then in the log (exact unless a logged frame
+  came under 20 ms before it). Thin and stopped take no such frame: a
+  stick or a switch moved on the desk does not fill the flash, and the
+  pacing rule above is unchanged. A stick that never stops costs at most
+  50 frames a second (+1.23 KB/s measured for a 0.5 Hz sweep on a 50 Hz
+  receiver); typical flying costs nothing measurable. `LOG_MODE` 2 already
+  logs every frame the core saw; nothing changes there.
+- **The rate setpoint in `OUTPUTS`** (`Outputs::rate_sp_rps`, 12 bytes),
+  so the rate loop can be judged against its own target. The firmware's
+  outputs buffer grew from 300 to 512 bytes (`MAX_OUTPUTS_FRAME`): the
+  largest record, a full queue of long events, is 486 bytes and did not
+  fit the old buffer even before this field.
+
+Not chosen: a header flag for the RC rule (every schema-19 normal-mode
+log has it, the schema says so); logging only the four stick channels
+(a switch flip is a command too, and its time matters for arming and
+mode changes).
 
 ## Alternatives
 - Ring buffer keeping only the last minutes: replay would start

@@ -100,7 +100,7 @@ owner's bench; what can be done in SITL comes first.
 | Battery (roadmap B1 code, B2; ADR-0023) | Battery voltage in `Inputs`, the log and the simulator; cell count, warning and critical levels, arming refusal, critical landing; `SYS_STATUS`; ADC read on the board | **Open: host side done (core, SITL, scenarios), board side build-checked only** (2026-11-18; see Battery notes). Not to be confused with the MSP bench row B1 above | `core_autopilot::battery`, `BatterySample`, `Inputs::battery` (log schema 16, `BLOCK` bit 13), events `BatteryDetected`/`BatteryWarning`/`BatteryCritical` (tags 24..26), `RejectReason::BatteryLow` (24); 75 parameters (`BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`, `BAT_CRIT_ACT`, `BAT_V_SCALE`); `sim_vehicles::battery`, `scenarios/battery/`; `oxi_mavlink::SysStatus`; board `[adc]`, image v4, `platform_embassy::adc`, firmware `battery.rs` |
 | B8 | Arming checks review: every refusal has a test, a STATUSTEXT and a row in the book's arming table | **done** (host; the board-only refusal is build-checked, 2026-11-18; see B8 notes) | arming table in `subsystems/modes-and-failsafe.md`; `RejectReason::ArmSwitchHigh` (wire 25, log schema 17) for the silent arm-switch-high-at-start case; `arm refused: already armed`; board STATUSTEXT for a malformed `COMPONENT_ARM_DISARM`; three new tests |
 | B7a | Vehicle side of OxiDeck's pre-flight card: `SYS_STATUS` sensor, `AHRS` and `PREARM_CHECK` bits, `prearm: <reason>`, the reset cause in every boot line | **Open: host side done, firmware builds for both boards; nothing on a board** (2026-11-18; see B7a notes) | `Autopilot::arm_refusal` (the arm check itself, read-only), `SysStatus::with_sensor` / `with_load_percent`, firmware `sys_status`, per-task `health()`, `notices::prearm_text` |
-| C4/C8 tools | Judging a flight from its log: `logdec --steps`, `--vibration` (with a `GYRO_LPF_HZ` recommendation), `--oscillation`, `--motors`, `--analyse` | **Open: host side done, proven on SITL logs and synthetic signals; no real flight log yet** (2026-11-18; see C4/C8 tools notes) | `tools/logdec/src/analysis/` (steps, vibration, oscillation, motors), `logdec::thin::thin_to_normal` (a replay log as `LOG_MODE` 1 would have it), CSVs `steps.csv`, `step_traces.csv`, `spectrum.csv`, `oscillation.csv`, `motors.csv`; example `sitl_flight`; log format unchanged, two changes proposed |
+| C4/C8 tools | Judging a flight from its log: `logdec --steps`, `--vibration` (with a `GYRO_LPF_HZ` recommendation), `--oscillation`, `--motors`, `--analyse` | **Open: host side done, proven on SITL logs and synthetic signals; no real flight log yet** (2026-11-18; see C4/C8 tools notes) | `tools/logdec/src/analysis/` (steps, vibration, oscillation, motors), `logdec::thin::thin_to_normal` (a replay log as `LOG_MODE` 1 would have it), CSVs `steps.csv`, `step_traces.csv`, `spectrum.csv`, `oscillation.csv`, `motors.csv`; example `sitl_flight`; the two proposed log changes made in schema 19 (see the log additions notes) |
 
 | CF0 (ADR-0024) | Crazyflie as the first-flight vehicle: feasibility study for the brushed 2.1+ (primary) and the 2.1 Brushless; BMI088, BMP388 drivers and the `oxi-crtp` syslink/CRTP crate | **done, host side only** (2026-11-18; see CF0 notes); nothing wired into the firmware, nothing on hardware | ADR-0024 (pin maps from Bitcraze schematics, bootloader and DFU, link over Crazyradio and BLE, gap table with additive/restructuring per change, no-stick take-off, staged plan CF0..CF11, decisions D1..D8); roadmap track CF; `imu::bmi088` (I2C with gyro address search, SPI with dummy byte) and `baro::bmp388` (BMP388/BMP390) in the manifest at tier 0; `oxi-crtp` (Apache-2.0: syslink parser/encoder, CRTP packet, commander setpoint, thrust lock, battery and RSSI); trace player `@addr` and `N` lines; 39 new tests |
 | CF2, CF3, CF5 (ADR-0024) | Crazyflie as data: board schema additions, `boards/crazyflie-2-1.toml`, firmware build at the board's `app_offset` (0x08004000), brushed PWM motor output | **Open: host side done and tested, firmware builds for both boards; nothing flashed, nothing on a vehicle** (2026-11-18; see CF2/CF3/CF5 notes) | schema: `brushed` + `pwm_hz`, UART `syslink` + `flow`/`flow_pull_up`/`baud`, `[board] app_offset`/`loop_hz`, `[led.*]`; image records (version 4, GEPRC image byte-identical); `UartFunction::Syslink` (7), `Role::Syslink` (5); MCU table: TIM2/TIM4/I2C3/I2C1 functions on the Crazyflie pins; firmware `build.rs` with `OXI_BOARD`, `link/memory.x`, VTOR, image fit check; `oxi_drivers::esc::brushed`, `platform_embassy::pwm`, `motors.rs` driver by protocol, panic stops PWM; 22 new tests |
@@ -174,6 +174,7 @@ owner's bench; what can be done in SITL comes first.
 | CF4 syslink, MAVLink over CRTP, I2C IMU (2026-11-18) | flash total 262016 B (GEPRC, default build) / 262048 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72412 B (both) | against the CF2/CF3/CF5 row: +6656 B / +6704 B flash, +5272 B RAM (the radio MAVLink task's future 2968 B, the syslink DMA buffer 1 KB, tunnel queue 528 B and pipe; `oxi-crtp` linked); the Crazyflie build's 752 KB region has 508000 B left; not flashed |
 | CF4 loop rate + CF6 nano class (2026-11-18) | flash total 263848 B (GEPRC, default build) / 263888 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72460 B (both) | against 03f15b3 rebuilt now (GEPRC 262056 B / 72412 B): +1792 B flash, +48 B RAM (rate-aware divisors held as fields, the nano branch of the vehicle model, the power hold); llvm-size: .text 215976 / 216016, .rodata 23984, .data 23496, .bss 46904, .uninit 2060, .vector_table 392; the Crazyflie build's 752 KB region has 506160 B left; not flashed |
 | B7a pre-arm report (2026-11-18) | flash total 264856 B (GEPRC, default build) / 264896 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72468 B (both) | against 07e2bf8 (263848 B / 263888 B, 72460 B): +1008 B flash, +8 B RAM (`sys_status`, the per-task health answers, the pre-arm atomics and line); llvm-size: .text 217000 / 217040, .rodata 23968, .data 23496, .bss 46912, .uninit 2060, .vector_table 392; not flashed |
+| Log RC on a change + rate setpoint (2026-11-18) | flash total 265208 B (GEPRC, default build) / 265256 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 72564 B (both) | against the B7a row: +352 B / +360 B flash, +96 B RAM (.data; the log feed's last logged RC frame, the 512 B outputs buffer is on the stack); llvm-size: .text 217256 / 217304, .rodata 23968, .data 23592, .bss 46912, .uninit 2060, .vector_table 392; not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -2188,6 +2189,49 @@ Configuration"); the code was not read.
   overwritten (4 of 5 a second go out); left as it was.
 - **Not verified:** firmware build only, both boards; nothing ran on a
   board. Board images byte-identical to 07e2bf8 (`cmp`, all three).
+
+## Log additions notes (2026-11-18): RC on a change, rate setpoint (schema 19)
+
+- **Checked first:** replay logs (`LOG_MODE` 2, SITL) already hold every
+  RC frame the core saw, so the change rule is for `LOG_MODE` 1 only.
+- **RC on a change:** `oxi_log::pace::rc_moved` (any channel by more
+  than 10 us from the last logged frame), at most every 20 ms of steps,
+  at the full pace only; the 10 Hz frame stays; thin and stopped
+  unchanged (ADR-0013 amendment of 2026-11-18). The firmware's
+  `step_normal` and the mirror `logdec::thin` use the same function;
+  `thin_to_normal_with(.., None)` keeps the rule before it for
+  comparison. `logdec --steps` takes a step's frame as exact when the
+  logged frame before it is 40 ms or more older (`EXACT_AFTER_S`), else a
+  range under 40 ms (was up to 100 ms). No header flag: schema 19 says it.
+- **Rate setpoint:** `Outputs::rate_sp_rps` (core-types, additive),
+  recorded by `AttitudeController::update_rate` and cleared by `reset`
+  (`rate_setpoint_rps`), set by the core where it sets the demanded
+  wrench; at the end of the `OUTPUTS` record. `logdec`: three columns at
+  the end of `outputs.csv`; `--oscillation` gives each finding and each
+  axis the target's, the measured rate's and the error's RMS and says
+  whether the target is calm (the rate loop's cycle) or swings with it.
+- **Found:** the firmware encoded `OUTPUTS` through a 300-byte buffer;
+  the largest record (a full queue of `ParamRejected`) is 486 bytes (474
+  before this field), so such a step's outputs were lost. The buffer is
+  now `oxi_log::MAX_OUTPUTS_FRAME` (512) and a test keeps the largest
+  record within it. Without events the record is 286 bytes.
+- **Measured (not estimated):** `sim-runner --duration 20 --log`
+  6235021 -> 6475021 bytes (+12 B x 20000 outputs, +12.0 KB/s at the
+  SITL's every-step outputs); on the board that is +0.30 KB/s armed in
+  `LOG_MODE` 1 (25 Hz), +0.24 KB/s in `LOG_MODE` 2 (20 Hz). The
+  normal-mode copy of the SITL steps flight: 477684 -> 485808 bytes, the
+  RC frames 274 either way, all twelve step frames on the command
+  (before: 40 ms late). A stick that never stops (0.5 Hz sweep, 50 Hz
+  receiver, on the mirror): 200 -> 600 RC frames in 20 s, +1.23 KB/s.
+  `replay` of the new SITL log: 20000 compared, identical.
+- **Tests:** `oxi_log` pace (change rule), outputs round trip and the
+  largest-record fit; `core-control` rate setpoint kept and cleared;
+  `logdec` normal-mode step exact and range cases, RC on change against
+  the old rule, no change frames at the thin pace, the bench cycle's
+  target calm, the `outputs.csv` columns.
+- **Not verified:** nothing on a board; the firmware's `step_normal`
+  rule is build-checked only (the mirror is what the tests run). Board
+  images byte-identical to 07e2bf8.
 
 
 ## Road to first flight (agreed 2026-11-12)

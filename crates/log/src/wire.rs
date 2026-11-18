@@ -528,7 +528,8 @@ wire_struct!(Outputs {
     demanded_wrench,
     compliance,
     events,
-    step_duration
+    step_duration,
+    rate_sp_rps
 });
 
 wire_enum!(GnssFixType {

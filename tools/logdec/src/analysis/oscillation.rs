@@ -21,11 +21,21 @@
 //! frame vibration is narrow-band too: a line that moves with the throttle
 //! is vibration, one that stays put while the outputs follow it is the
 //! loop.
+//!
+//! **Target against measured** (schema 19 logs the rate setpoint in the
+//! outputs): for each finding, and for each axis over the whole window,
+//! the RMS of the rate loop's target and of the measured rate (each about
+//! its mean) and of their difference, over the output samples. A target
+//! that stays calm while the rate swings (under a quarter of it) puts the
+//! cycle in the rate loop itself; a target that swings with it comes from
+//! the attitude loop or the sticks. The outputs are 25 Hz in `LOG_MODE` 1
+//! and 20 Hz or every step in replay logs: at 25 Hz the RMS of a fast line
+//! is still its RMS (the samples are not in step with it), not its shape.
 
 use std::fmt::Write as _;
 
 use super::{
-    AXES, Window, gyro, hann, lobe_amplitude, median, power, refine, segment_len, uniform,
+    AXES, Window, gyro, hann, lobe_amplitude, median, power, refine, secs, segment_len, uniform,
 };
 use crate::Decoded;
 
@@ -91,6 +101,66 @@ pub struct Finding {
     pub to_s: f64,
     /// Windows in the run.
     pub windows: usize,
+    /// The rate loop's target against the measured rate over the run.
+    pub tracking: Option<Tracking>,
+}
+
+/// The rate loop's target against the measured body rate on one axis,
+/// over the output samples of a span.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tracking {
+    /// Output samples used.
+    pub samples: usize,
+    /// RMS of the target about its mean, rad/s.
+    pub target_rms_rps: f64,
+    /// RMS of the measured rate (`state.gyro_rps`) about its mean, rad/s.
+    pub measured_rms_rps: f64,
+    /// RMS of measured minus target, rad/s.
+    pub error_rms_rps: f64,
+}
+
+impl Tracking {
+    /// The target stays calm (under a quarter of the measured swing):
+    /// the rate loop itself makes the motion.
+    #[must_use]
+    pub fn target_calm(&self) -> bool {
+        self.target_rms_rps < 0.25 * self.measured_rms_rps
+    }
+}
+
+/// [`Tracking`] on `axis` over the armed outputs from `from_s` to `to_s`;
+/// `None` with fewer than 4 samples.
+#[must_use]
+#[allow(clippy::cast_precision_loss, reason = "sample counts")]
+pub fn tracking(d: &Decoded, axis: usize, from_s: f64, to_s: f64) -> Option<Tracking> {
+    let t0 = d.t0();
+    let pts: Vec<(f64, f64)> = d
+        .outputs
+        .iter()
+        .filter(|o| o.is_armed())
+        .filter(|o| (from_s..=to_s).contains(&secs(o.state.t, t0)))
+        .map(|o| {
+            let g = o.state.gyro_rps;
+            let sp = o.rate_sp_rps;
+            let pick = |v: core_types::Vec3| f64::from([v.x, v.y, v.z][axis]);
+            (pick(sp), pick(g))
+        })
+        .filter(|(a, b)| a.is_finite() && b.is_finite())
+        .collect();
+    if pts.len() < 4 {
+        return None;
+    }
+    let n = pts.len() as f64;
+    let mean = |f: &dyn Fn(&(f64, f64)) -> f64| pts.iter().map(f).sum::<f64>() / n;
+    let (ms, mg) = (mean(&|p| p.0), mean(&|p| p.1));
+    let rms =
+        |f: &dyn Fn(&(f64, f64)) -> f64| (pts.iter().map(|p| f(p).powi(2)).sum::<f64>() / n).sqrt();
+    Some(Tracking {
+        samples: pts.len(),
+        target_rms_rps: rms(&|p| p.0 - ms),
+        measured_rms_rps: rms(&|p| p.1 - mg),
+        error_rms_rps: rms(&|p| p.1 - p.0),
+    })
 }
 
 /// The result.
@@ -110,6 +180,9 @@ pub struct Oscillation {
     pub rows: Vec<Row>,
     /// Sustained oscillations, in time order.
     pub findings: Vec<Finding>,
+    /// Per axis, the rate loop's target against the measured rate over
+    /// the whole window.
+    pub tracking: [Option<Tracking>; 3],
 }
 
 /// Searches `w`; `None` with too few gyro samples for one window.
@@ -190,6 +263,9 @@ pub fn detect(d: &Decoded, w: &Window, settings: Settings) -> Option<Oscillation
         }
     }
     findings.sort_by(|a, b| a.from_s.total_cmp(&b.from_s));
+    for f in &mut findings {
+        f.tracking = tracking(d, f.axis, f.from_s, f.to_s);
+    }
     Some(Oscillation {
         window: *w,
         log_mode: d.log_mode(),
@@ -198,6 +274,7 @@ pub fn detect(d: &Decoded, w: &Window, settings: Settings) -> Option<Oscillation
         settings,
         rows,
         findings,
+        tracking: [0, 1, 2].map(|a| tracking(d, a, w.from_s, w.to_s)),
     })
 }
 
@@ -216,6 +293,7 @@ fn close(run: &mut Vec<Row>, s: Settings, n: usize, rate_hz: f64, out: &mut Vec<
             from_s: run[0].t_s - half_hop,
             to_s: run[run.len() - 1].t_s + half_hop,
             windows: run.len(),
+            tracking: None,
         });
     }
     run.clear();
@@ -261,6 +339,18 @@ pub fn report(o: &Oscillation) -> String {
             f.to_s - f.from_s,
             f.windows
         );
+        if let Some(t) = f.tracking {
+            let _ = writeln!(
+                out,
+                "        rate loop: {}; {}",
+                tracking_text(&t),
+                if t.target_calm() {
+                    "the target is calm, the cycle is the rate loop's"
+                } else {
+                    "the target swings too: the attitude loop or the sticks drive it"
+                }
+            );
+        }
     }
     // The strongest window per axis, flagged or not, so a calm log says
     // how calm.
@@ -281,6 +371,11 @@ pub fn report(o: &Oscillation) -> String {
             );
         }
     }
+    for (axis, t) in o.tracking.iter().enumerate() {
+        if let Some(t) = t {
+            let _ = writeln!(out, "  tracking  {:<5}: {}", AXES[axis], tracking_text(t));
+        }
+    }
     let nyq = o.rate_hz / 2.0;
     let _ = writeln!(
         out,
@@ -293,6 +388,16 @@ pub fn report(o: &Oscillation) -> String {
         }
     );
     out
+}
+
+fn tracking_text(t: &Tracking) -> String {
+    format!(
+        "target {:.2} deg/s rms, measured {:.2}, error {:.2} ({} output samples)",
+        t.target_rms_rps.to_degrees(),
+        t.measured_rms_rps.to_degrees(),
+        t.error_rms_rps.to_degrees(),
+        t.samples
+    )
 }
 
 /// `oscillation.csv`: one row per window and axis.

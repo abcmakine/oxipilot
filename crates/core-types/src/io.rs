@@ -39,6 +39,7 @@ use crate::sensor::{
 };
 use crate::state::State;
 use crate::time::{Duration, Timestamp};
+use crate::vec::Vec3;
 use crate::vehicle_spec::Wrench;
 
 /// All inputs of one control step.
@@ -185,6 +186,13 @@ pub struct Outputs {
     /// measure it itself, because measuring would need a clock read and this is forbidden
     /// by ADR-0003.
     pub step_duration: Option<Duration>,
+    /// Body-rate target the rate loop ran on this step, rad/s (body
+    /// frame): the attitude loop's output, or the sticks in rate mode.
+    /// Zero when no rate loop ran (disarmed, on the ground at idle).
+    ///
+    /// Logged so the inner loop can be judged on its own: target against
+    /// the measured `state.gyro_rps`.
+    pub rate_sp_rps: Vec3,
 }
 
 impl Default for Outputs {
@@ -213,6 +221,7 @@ impl Outputs {
             compliance: ComplianceVerdict::default(),
             events: EventQueue::new(),
             step_duration: None,
+            rate_sp_rps: Vec3::ZERO,
         }
     }
 
@@ -227,7 +236,6 @@ impl Outputs {
 mod tests {
     use super::*;
     use crate::sensor::SensorId;
-    use crate::vec::Vec3;
 
     fn imu(t_us: u64, id: u8) -> ImuSample {
         ImuSample {
