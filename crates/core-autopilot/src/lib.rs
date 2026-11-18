@@ -69,11 +69,12 @@ use core_types::{
     Outputs, RcInput, RejectReason, ResetCause, SaturationFlags, SensorKind, StampedCommand,
     Timestamp, Vec3, Wrench,
 };
-use core_types::{MissionError, MissionItem};
+use core_types::{MagCalOutcome, MissionError, MissionItem};
 use core_vehicle::{MotorModel, MultirotorParams, Vehicle};
 use params::Params;
 
 mod accel_cal;
+mod mag_cal;
 pub mod params;
 
 /// RC channel order (AETR): roll, pitch, throttle, yaw.
@@ -333,6 +334,8 @@ pub struct Autopilot {
     gyro_cal: Option<GyroCal>,
     /// A six-side accelerometer calibration in progress.
     accel_cal: Option<accel_cal::AccelCal>,
+    /// A compass calibration in progress.
+    mag_cal: Option<mag_cal::MagCal>,
     /// Height the vehicle last idled at on the ground (manual throttle
     /// take-off detection), m.
     landed_alt_m: f32,
@@ -417,6 +420,7 @@ impl Autopilot {
             imu_ok_t: None,
             gyro_cal: None,
             accel_cal: None,
+            mag_cal: None,
             landed_alt_m: 0.0,
             idle_since: None,
             armed_at: None,
@@ -559,6 +563,29 @@ impl Autopilot {
                     .push(t, Event::GyroCalibration { ok: bias.is_some() });
             }
         }
+
+        // Compass calibration: every raw sample (body frame, before the
+        // stored calibration); arming ends it.
+        if self.mag_cal.is_some() && self.mode.allows_armed() {
+            self.mag_cal = None;
+            out.events.push(
+                t,
+                Event::MagCalibration {
+                    outcome: MagCalOutcome::Cancelled,
+                    field_mg: 0,
+                },
+            );
+        }
+        for s in input.mag {
+            if let Some(c) = self.mag_cal.as_mut() {
+                let p = c.add(t, s.field_gauss);
+                self.mag_cal_progress(t, p, &mut out.events);
+            }
+        }
+        self.estimator.set_mag_cal(
+            params::vec3(&self.params, params::MAG_OFF_FIRST),
+            params::vec3(&self.params, params::MAG_SCALE_FIRST),
+        );
 
         // Accelerometer calibration: arming ends it. The estimator uses
         // the stored calibration, which a finished one has just changed.
@@ -1656,6 +1683,47 @@ impl Autopilot {
         }
     }
 
+    /// Acts on what a sample did to the compass calibration: an octant is
+    /// reported; a good end writes `MAG_OFF_*` and `MAG_SCALE_*` (in
+    /// effect at once, stored by the next save), a refused one changes
+    /// nothing.
+    fn mag_cal_progress(&mut self, t: Timestamp, p: mag_cal::Progress, events: &mut EventQueue) {
+        use mag_cal::Progress;
+        let end = |outcome, field_mg| Event::MagCalibration { outcome, field_mg };
+        match p {
+            Progress::None => {}
+            Progress::Octant { done } => events.push(t, Event::MagCalProgress { done }),
+            Progress::Finished(r) => {
+                self.mag_cal = None;
+                events.push(t, Event::MagCalProgress { done: 0xFF });
+                let written = r.ok().filter(|f| {
+                    params::set_vec3(&mut self.params, params::MAG_OFF_FIRST, f.offset)
+                        && params::set_vec3(&mut self.params, params::MAG_SCALE_FIRST, f.scale)
+                });
+                events.push(
+                    t,
+                    match (r, written) {
+                        (Ok(_), Some(f)) => {
+                            #[allow(
+                                clippy::cast_possible_truncation,
+                                clippy::cast_sign_loss,
+                                reason = "0.15..0.85 G"
+                            )]
+                            let mg = (f.field_g * 1000.0) as u16;
+                            end(MagCalOutcome::Done, mg)
+                        }
+                        (Ok(_), None) => end(MagCalOutcome::OutOfRange, 0),
+                        (Err(o), _) => end(o, 0),
+                    },
+                );
+            }
+            Progress::TimedOut => {
+                self.mag_cal = None;
+                events.push(t, end(MagCalOutcome::TimedOut, 0));
+            }
+        }
+    }
+
     /// Applies this step's parameter changes; a refused change raises
     /// `ParamRejected` and leaves the value as it was.
     fn apply_params(&mut self, t: Timestamp, input: &Inputs<'_>, events: &mut EventQueue) {
@@ -1885,6 +1953,15 @@ impl Autopilot {
                     reject(events, RejectReason::AlreadyInState);
                 } else {
                     self.accel_cal = Some(accel_cal::AccelCal::new(t));
+                }
+            }
+            Command::CalibrateMag => {
+                if self.mode != FlightMode::Disarmed {
+                    reject(events, RejectReason::NotDisarmed);
+                } else if self.mag_cal.is_some() {
+                    reject(events, RejectReason::AlreadyInState);
+                } else {
+                    self.mag_cal = Some(mag_cal::MagCal::new(t));
                 }
             }
             Command::CalibrateGyro => {

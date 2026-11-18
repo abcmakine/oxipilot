@@ -77,12 +77,51 @@ DENIED.
 | `NAV_RETURN_TO_LAUNCH` (20), `MISSION_START` (300) | SITL only (UNSUPPORTED on the board); `NAV_TAKEOFF` (22) exists only as a mission item |
 | `USER_1` (31010) | param1 1..5: **bench** beep on every ESC (DShot beep command); refused while armed (board) |
 | `USER_2` (31011) | param1 exactly 0: **identify the ESCs** over their motor wires, read-only (board, ADR-0018). ACCEPTED when the session starts; DENIED with a WARNING STATUSTEXT `ESC identify refused: <armed / too soon after boot / motor test or beep running / parameter save pending / already running / no motor outputs>`; any other param1 is DENIED. The session lasts about 3 s (at most 6 s); it sends `ESC identify: started, arming blocked`, then one STATUSTEXT per output as it is identified (`ESC1 Bluejay 0.19 L206 EFM8BB51 B_X_30`, `ESC1 BLHeli_S 16.7 L33 EFM8BB21 A_H_30`, `ESC1 AM32 2.18 L3 F051 <name>`, `ESC1 ARM, firmware unknown sig 1F06`; WARNING `ESC1 no answer`, `ESC1 bad answer`), then `ESC identify done: 4/4 answered, 3120 ms` (WARNING `ended early` when the USB link went quiet or the time limit hit). From the start until 5 s after it, arming is refused (`arm refused: ESC link in use, wait 5 s`), and the board answers DENIED to motor test, beep, Save, the plain and the bootloader reboot, the watchdog test, the USB replug test and a second identify |
-| `PREFLIGHT_CALIBRATION` (241) | param5 exactly 1: six-side accelerometer calibration (`Command::CalibrateAccel`), see Estimator; progress and end follow as STATUSTEXT ("accel cal 3/6: nose up done [x-x--x]", flags in the order level, upside down, nose up, nose down, left, right; "accel calibration done: Save to keep it" / "accel calibration failed: nothing changed"). param1 exactly 1: gyro calibration (`Command::CalibrateGyro`), see Estimator; ACCEPTED means started, the result follows as STATUSTEXT "gyro calibration done" or "gyro calibration failed: vehicle moved"; refused while armed ("refused: disarm first"); any other param1 is UNSUPPORTED on the board |
+| `PREFLIGHT_CALIBRATION` (241) | param5 exactly 1: six-side accelerometer calibration (`Command::CalibrateAccel`), see Estimator; progress and end follow as STATUSTEXT ("accel cal 3/6: nose up done [x-x--x]", flags in the order level, upside down, nose up, nose down, left, right; "accel calibration done: Save to keep it" / "accel calibration failed: nothing changed"). param1 exactly 1: gyro calibration (`Command::CalibrateGyro`), see Estimator; ACCEPTED means started, the result follows as STATUSTEXT "gyro calibration done" or "gyro calibration failed: vehicle moved"; refused while armed ("refused: disarm first"); param2 exactly 1: compass calibration (`Command::CalibrateMag`), see [Compass calibration](#compass-calibration) (board and SITL); any other param1 is UNSUPPORTED on the board |
 | `PREFLIGHT_STORAGE` (245) | param1 1: save parameters across a reset; refused while armed, FAILED when the table does not fit the store (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 1 (exactly): reboot the autopilot (system reset, board). The ACK (ACCEPTED) is sent first and the reset follows about 50 ms later; DENIED while armed and during an ESC link session, and a second ACK DENIED when the vehicle was armed or an ESC link session started in those 50 ms. Parameters changed with `PARAM_SET` and not saved (`PREFLIGHT_STORAGE`) are lost; the USB link drops and comes back after the boot |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 3: reboot into the USB bootloader (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 99: **bench test** - stall the control loop so the watchdog resets the board (not a MAVLink value; the vehicle cannot arm) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 98: **bench test** - leave the USB bus for two seconds and come back, as a pulled and re-plugged cable does while a battery powers the board (not a MAVLink value; DENIED while armed or during an ESC link session) |
+
+## Compass calibration
+
+The contract a ground station implements (OxiDeck's sensor page; the UI
+is OxiDeck's):
+
+1. **Start:** `COMMAND_LONG` `PREFLIGHT_CALIBRATION` (241), param2
+   exactly 1, the other params 0 (param1 0 and param5 0: the gyro and
+   accelerometer calibrations take precedence). `COMMAND_ACK` ACCEPTED
+   means handed to the core; the core may still refuse it, then a
+   STATUSTEXT WARNING `refused: disarm first` or `refused: already in that
+   state` (one is running) follows at once and nothing starts.
+2. **Turn the vehicle** through every attitude: level and spun round,
+   on each side, nose up, nose down, upside down, spinning each time.
+   Away from metal, motors off, the battery in if it is in for flight
+   (its leads are part of the hard iron).
+3. **Progress:** one STATUSTEXT INFO per octant of readings,
+   `mag cal 3/8: keep turning [x-x---x-]`; the eight flags are the
+   octants in bit order of the field's signs (x, y, z) around the
+   readings' centre: `---`, `+--`, `-+-`, `++-`, `--+`, `+-+`, `-++`,
+   `+++` (a `+` where the body axis points along the field). The last
+   reads `mag cal 8/8: fitting [xxxxxxxx]`.
+4. **End,** one STATUSTEXT:
+   - INFO `mag calibration done: 487 mG, Save to keep it`: `MAG_OFF_X/Y/Z`
+     and `MAG_SCALE_X/Y/Z` now hold the result, in effect at once; the
+     ground station reads them back with `PARAM_REQUEST_READ` to show
+     them, and **Save** (`PREFLIGHT_STORAGE` param1 1) keeps them;
+   - WARNING `mag calibration failed: not turned enough` (120 s without
+     all eight octants), `... readings inconsistent` (no ellipsoid, or
+     more than 6 % rms off it), `... out of range` (field outside
+     0.15..0.85 G, offset over 1.5 G or scale outside 0.8..1.25), or
+     `mag calibration cancelled: armed`. Nothing changed; start again.
+5. There is no cancel command: arming cancels; otherwise the run ends by
+   itself within 120 s.
+
+The texts are the contract (the board has no `MAG_CAL_PROGRESS` /
+`MAG_CAL_REPORT`, ArduPilot's dialect messages). The events and the
+result are in the flight log (`Event::MagCalProgress`,
+`Event::MagCalibration`, the parameter changes).
 
 ## Board STATUSTEXT
 

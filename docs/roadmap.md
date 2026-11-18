@@ -110,7 +110,7 @@ Goal: the second half of the Phase 1 gate: position hold.
 |---|---|---|---|
 | D1 | GNSS on the board (UBX task on a UART) | Fix, satellites and accuracy in telemetry; position in the estimator | code, board. Code done 2026-11-18 (host-tested, not on the board; D1 notes) |
 | D2 | Compass driver and task | Heading from the magnetometer; rejected when inconsistent | code, board. Code done 2026-11-18 (QMC5883L, IST8310; host-tested, not on the board; D2 notes) |
-| D3 | Compass calibration | A rotate-the-vehicle calibration in OxiDeck, stored as parameters | code, board |
+| D3 | Compass calibration | A rotate-the-vehicle calibration in OxiDeck, stored as parameters | code, board. Core and MAVLink side done 2026-11-18 (host-tested; OxiDeck page and board run open; D3 notes) |
 | D4 | Estimator with real GNSS and compass | Outdoor walk test: the position trace matches the path; no divergence | board |
 | D5 | PositionHold flight | Holds position within a few metres in light wind | flight |
 | D6 | Return and Land | Return comes home and lands; Land lands where it is | flight |

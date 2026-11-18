@@ -271,6 +271,8 @@ pub struct Estimator {
     /// Accelerometer calibration: `(raw - offset) * scale` per axis.
     accel_offset: Vec3,
     accel_scale: Vec3,
+    mag_offset: Vec3,
+    mag_scale: Vec3,
     last_mag: Option<Vec3>,
     baro_ref_m: Option<f32>,
     last_baro_m: Option<f32>,
@@ -351,6 +353,8 @@ impl Estimator {
             gyro_raw: Vec3::ZERO,
             accel_offset: Vec3::ZERO,
             accel_scale: Vec3::new(1.0, 1.0, 1.0),
+            mag_offset: Vec3::ZERO,
+            mag_scale: Vec3::new(1.0, 1.0, 1.0),
             last_mag: None,
             baro_ref_m: None,
             last_baro_m: None,
@@ -412,6 +416,21 @@ impl Estimator {
         }
     }
 
+    /// Sets the compass calibration (`MAG_OFF_*`, `MAG_SCALE_*`): every
+    /// sample is used as `(raw - offset) * scale`. Values that are not
+    /// finite, or a scale that is not positive, leave it unchanged.
+    pub fn set_mag_cal(&mut self, offset_gauss: Vec3, scale: Vec3) {
+        if offset_gauss.is_finite()
+            && scale.is_finite()
+            && scale.x > 0.0
+            && scale.y > 0.0
+            && scale.z > 0.0
+        {
+            self.mag_offset = offset_gauss;
+            self.mag_scale = scale;
+        }
+    }
+
     /// Takes a freshly measured gyro bias (the mean of a still window),
     /// as the start-up does. Limited like every bias correction; a value
     /// that is not finite changes nothing.
@@ -434,7 +453,14 @@ impl Estimator {
     /// sample does not enter the filter.
     pub fn update(&mut self, t: Timestamp, input: &Inputs<'_>) -> Report {
         let mut rep = Report::default();
-        let mag = latest_mag(input.mag);
+        let mag = latest_mag(input.mag).map(|m| {
+            let d = m - self.mag_offset;
+            Vec3::new(
+                d.x * self.mag_scale.x,
+                d.y * self.mag_scale.y,
+                d.z * self.mag_scale.z,
+            )
+        });
         let baro = latest_baro(input.baro);
         if !self.running {
             for s in input.imu {

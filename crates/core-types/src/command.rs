@@ -81,6 +81,11 @@ pub enum Command {
     /// `Event::AccelCalSide` reports each side, `Event::AccelCalibration`
     /// the end; a good result is written to `ACC_OFF_*` / `ACC_SCALE_*`.
     CalibrateAccel,
+    /// Start the compass calibration: disarmed, the vehicle is then turned
+    /// through every attitude. `Event::MagCalProgress` reports each octant
+    /// of readings, `Event::MagCalibration` the end; a good result is
+    /// written to `MAG_OFF_*` / `MAG_SCALE_*`.
+    CalibrateMag,
 }
 
 /// Command with a timestamp and a source.

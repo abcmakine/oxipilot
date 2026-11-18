@@ -90,6 +90,11 @@ fn full_step() -> LoggedStep {
                 source: CommandSource::Rc,
                 command: Command::EmergencyStop { confirm: true },
             },
+            StampedCommand {
+                t: ts(12_202),
+                source: CommandSource::GroundStation,
+                command: Command::CalibrateMag,
+            },
         ],
         params: alloc::vec![ParamUpdate {
             t: ts(12_300),
@@ -222,6 +227,17 @@ fn output_round_trips_bit_for_bit() {
             kind: SensorKind::Gnss,
         },
     );
+    o.events
+        .push(ts(77), Event::MagCalProgress { done: 0b1011_0110 });
+    for outcome in core_types::MagCalOutcome::ALL {
+        o.events.push(
+            ts(77),
+            Event::MagCalibration {
+                outcome,
+                field_mg: 487,
+            },
+        );
+    }
     o.events.add_dropped(5);
     o.step_duration = Some(core_types::Duration::from_micros(310));
 

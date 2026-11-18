@@ -5,7 +5,9 @@ take-off) only **starts** something; the core carries it across the
 following steps and reports the end with an event. The two calibrations
 are the worked examples: the gyro calibration (`GyroCal` in
 `crates/core-autopilot/src/lib.rs`) and the six-side accelerometer
-calibration (`AccelCal` in `crates/core-autopilot/src/accel_cal.rs`).
+calibration (`AccelCal` in `crates/core-autopilot/src/accel_cal.rs`);
+the compass calibration (`MagCal` in `mag_cal.rs`) follows the same
+pattern with compass samples.
 How they reach the core from the ground:
 [Life of a ground-station command](../architecture/ground-command.md#gyro-calibration).
 

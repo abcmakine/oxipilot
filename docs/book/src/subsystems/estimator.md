@@ -90,9 +90,50 @@ How both calibrations are built as commands that run over many steps:
 The magnetometer heading is fused through the innovation gate like every
 other measurement: a reading the filter does not believe (a field turned
 by a power lead or steel) is refused, and after 5 s of refusals the
-heading is reset to the compass (F9). The readings it gets are the
-body-frame field of the compass task, after the mounting rotation; hard
-and soft iron are not corrected yet (roadmap D3).
+heading is reset to the compass (F9).
+
+`MAG_OFF_X/Y/Z` (Gauss, hard iron) and `MAG_SCALE_X/Y/Z` (diagonal soft
+iron and axis gains) hold the compass calibration; the estimator uses
+every sample as `(raw - offset) * scale` (`Estimator::set_mag_cal`, set
+from the parameters every step; the log keeps the raw sample, which is
+the body-frame field after the mounting rotation). Defaults 0 and 1 mean
+"not calibrated". On a small quad the hard iron (the battery leads, the
+frame's screws, the ESCs) is often larger than the Earth's horizontal
+field, so an uncalibrated heading can be off by tens of degrees.
+
+`Command::CalibrateMag` (MAVLink `PREFLIGHT_CALIBRATION` param2 1)
+starts the rotate-the-vehicle calibration in
+`core-autopilot/src/mag_cal.rs`. Disarmed only (`NotDisarmed`), one at a
+time (`AlreadyInState`); arming cancels it. The vehicle is turned through
+every attitude, as for PX4 and ArduPilot. The readings are sorted into
+the eight octants around the centre of their running minimum and
+maximum; a reading is kept when it is at least 0.02 G (or a tenth of
+the radius) from the last one kept and its octant holds fewer than
+eight. Each octant that reaches four readings raises
+`Event::MagCalProgress { done }` (a bit per octant). With all eight
+(32..64 readings) an axis-aligned ellipsoid is fitted by least squares
+(six unknowns, normal equations, centred on the mean):
+
+- centre = the offset; radii per axis; field = their geometric mean;
+  scale per axis = field / radius (so the scales multiply to 1 and only
+  the shape changes);
+- **refused** (`MagCalOutcome::BadFit`) when the fit is not an
+  ellipsoid or the readings are more than 6 % (rms) of the field away
+  from it: a magnet or a current changed during the run, the compass is
+  loose;
+- **refused** (`OutOfRange`) when the field is outside 0.15..0.85 G (the
+  Earth's is 0.25..0.65 G), an offset beyond 1.5 G or a scale outside
+  0.8..1.25;
+- not finished in 120 s: `TimedOut` (not turned through enough
+  attitudes, e.g. only yawed on the desk).
+
+A good result is written to the six parameters (in effect at once;
+**Save** keeps it) with `Event::MagCalibration { outcome: Done, field_mg
+}`; every other end changes nothing. Off-diagonal soft iron (ArduPilot's
+`COMPASS_ODI`) is not fitted: on a small quad it is the smallest term and
+the least well determined by a hand-held run; the diagonal is, because
+the calibration demands readings in all eight octants. The MAVLink side:
+[MAVLink contract](../reference/mavlink.md#compass-calibration).
 
 ## Rate split
 

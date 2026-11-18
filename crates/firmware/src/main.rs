@@ -1391,6 +1391,8 @@ fn core_command(c: &CommandLong) -> Option<Result<core_types::Command, u8>> {
             Ok(Command::CalibrateGyro)
         } else if c.param5 == 1.0 {
             Ok(Command::CalibrateAccel)
+        } else if c.param2 == 1.0 {
+            Ok(Command::CalibrateMag)
         } else {
             Err(result::UNSUPPORTED)
         });

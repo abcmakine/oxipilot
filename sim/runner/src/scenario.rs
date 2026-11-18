@@ -344,6 +344,8 @@ pub enum EventName {
     GyroCalibration,
     AccelCalSide,
     AccelCalibration,
+    MagCalProgress,
+    MagCalibration,
 }
 
 impl EventName {
@@ -373,6 +375,8 @@ impl EventName {
             Event::GyroCalibration { .. } => Self::GyroCalibration,
             Event::AccelCalSide { .. } => Self::AccelCalSide,
             Event::AccelCalibration { .. } => Self::AccelCalibration,
+            Event::MagCalProgress { .. } => Self::MagCalProgress,
+            Event::MagCalibration { .. } => Self::MagCalibration,
         }
     }
 }

@@ -255,6 +255,19 @@ Then, on the desk, **props off**:
     `MAG_ROT` values (the module maker's Betaflight `align_mag` value is
     the first guess) and note the one that works. Heading checks are
     rough before the calibration (step 13).
+13. **Compass calibration** (module mounted where it flies, battery in,
+    props off, away from metal). `PREFLIGHT_CALIBRATION` param2 1 (the
+    MAVLink contract's compass calibration); turn the vehicle through
+    every attitude. The octant notices must come one by one
+    (`mag cal N/8`), then `mag calibration done: <field> mG`; the field
+    should be the local Earth field (look it up for the place, about 450..500
+    mG in Turkey). Read `MAG_OFF_*` and `MAG_SCALE_*`, Save, power cycle,
+    read them again. Then repeat the heading checks of step 12: north,
+    east, south, west within about 5 degrees, and tilting no longer moves
+    the heading. A deliberate bad run (a screwdriver moved next to the
+    module during the turns) must end in `readings inconsistent` with the
+    parameters unchanged. Note the offsets, scales and field in
+    `docs/work-packages.md` (D3 notes).
 
 One-off experiments on the board (a register flipped to test a
 hypothesis) are flashed, measured and reverted; only the conclusion is
