@@ -71,7 +71,7 @@ amendment):
 | `LOG_MODE` | Inputs | Outputs | Replay |
 |---|---|---|---|
 | 0 off | - | - | - |
-| 1 normal (default) | IMU from every 4th step (250 Hz), RC 10 Hz and, armed, a frame that moved (below), baro and parameter changes whenever they arrive; copied out of the control interrupt (`RawStep`, 32-step queue) and encoded by the `encoder` task | 25 Hz, encoded by the writer task | no: `replay` refuses it (`NotReplayable`) |
+| 1 normal (default) | IMU from every 4th step (250 Hz), RC 10 Hz and, armed, a frame that moved (below), baro and parameter changes whenever they arrive; copied out of the control interrupt (`RawStep`, 32-step queue) and encoded by the `encoder` task | 25 Hz, encoded by the writer task; and at once the outputs of any step that raised an event other than a saturation, so no event is missing | no: `replay` refuses it (`NotReplayable`) |
 | 2 replay | every input of every step | 20 Hz, from the control interrupt; a block's last step, encoded one step after the block's CRC | yes |
 
 Normal mode is PX4's default profile in spirit (IMU at its integrated
