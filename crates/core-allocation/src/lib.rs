@@ -6,7 +6,7 @@
 //! its pseudo-inverse M **once at boot**; every step [`Mixer::allocate`] mixes the
 //! demanded wrench through M and resolves saturation in a fixed order. The requested
 //! wrench is **not silently clipped**: what had to give is reported through
-//! [`SaturationFlags`] and the signed [`Allocation::unallocated`] wrench. The rate loop and the
+//! [`SaturationFlags`] and the signed [`Mixed::unallocated`] wrench. The rate loop and the
 //! vertical-speed loop use the flags to prevent windup.
 //!
 //! # Priority (plan: "moment always comes before thrust")
@@ -26,12 +26,9 @@
 #![forbid(clippy::mem_forget)]
 #![deny(missing_docs)]
 
-use core_types::{ActuatorSet, SaturationFlags, Vec3, Wrench};
+use core_types::{SaturationFlags, Vec3, Wrench};
 pub use core_vehicle::{Axis, CTRL_AXES, Effectiveness, MAX_ALLOC_ACTUATORS};
-use core_vehicle::{MAX_FRAME_MOTORS, MultirotorParams};
 
-#[cfg(test)]
-mod oracle;
 #[cfg(test)]
 mod tests;
 
@@ -437,84 +434,6 @@ impl Mixer {
             achieved,
             unallocated,
         }
-    }
-}
-
-/// Allocation result for a multirotor.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Allocation {
-    /// Motor commands (`motor_count` filled) and saturation flags.
-    pub actuators: ActuatorSet,
-    /// Commanded motor thrusts, N (the frame's motors are filled).
-    pub thrust_n: [f32; MAX_FRAME_MOTORS],
-    /// Force/moment these thrusts actually produce (body frame).
-    pub achieved: Wrench,
-    /// Demanded minus achieved, body frame: what saturation left out, with
-    /// its sign (a non-finite demand component counts as zero).
-    pub unallocated: Wrench,
-}
-
-/// Multirotor allocation: `collective_n` upwards (N) and `torque_nm` (body)
-/// through `mixer`, motor thrusts between the idle thrust and `p`'s full
-/// thrust, then normalised commands (`cmd = sqrt(thrust / max)`, the
-/// quadratic motor curve of [`MultirotorParams`]). The autopilot's control
-/// path does not use this helper since ADR-0030 (it mixes normalised
-/// commands with [`Mixer::allocate`] directly); only this crate's tests do.
-///
-/// `idle_cmd`: lowest normalized command the motors do not drop below while
-/// armed (so the propellers do not stop in the air). `p` gives the motor
-/// curve and the full thrust; it changes the limits only.
-#[must_use]
-pub fn allocate_multirotor(
-    mixer: &Mixer,
-    p: &MultirotorParams,
-    collective_n: f32,
-    torque_nm: Vec3,
-    idle_cmd: f32,
-    airmode: Airmode,
-) -> Allocation {
-    allocate_multirotor_within(mixer, p, collective_n, torque_nm, idle_cmd, 1.0, airmode)
-}
-
-/// [`allocate_multirotor`] with the motor commands kept at or below
-/// `max_cmd` (`[0, 1]`) by the allocation itself, so the torques are
-/// desaturated within that range instead of being cut afterwards (the
-/// bench profile's cap during a thrust hop). A `max_cmd` that is not a
-/// number or below the idle command is the idle command.
-#[must_use]
-pub fn allocate_multirotor_within(
-    mixer: &Mixer,
-    p: &MultirotorParams,
-    collective_n: f32,
-    torque_nm: Vec3,
-    idle_cmd: f32,
-    max_cmd: f32,
-    airmode: Airmode,
-) -> Allocation {
-    let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
-    let t_full = fin(p.max_thrust_n).max(0.0);
-    let t_max = p.cmd_to_thrust(fin(max_cmd)).min(t_full);
-    let t_min = p.cmd_to_thrust(fin(idle_cmd)).min(t_full);
-    let t_max = t_max.max(t_min);
-    let demand = Wrench {
-        force_n: Vec3::new(0.0, 0.0, -collective_n),
-        torque_nm,
-    };
-    let r = mixer.allocate(&demand, &Limits::uniform(t_min, t_max), airmode);
-    let n = mixer.actuators().min(MAX_FRAME_MOTORS);
-    let mut a = ActuatorSet::disarmed();
-    let mut t = [0.0f32; MAX_FRAME_MOTORS];
-    for (i, (ti, v)) in t.iter_mut().zip(r.value).enumerate().take(n) {
-        *ti = v;
-        a.set_motor(i, p.thrust_to_cmd(v));
-    }
-    a.saturation = r.saturation;
-    a.sanitize();
-    Allocation {
-        actuators: a,
-        thrust_n: t,
-        achieved: r.achieved,
-        unallocated: r.unallocated,
     }
 }
 

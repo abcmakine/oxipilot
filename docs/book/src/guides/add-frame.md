@@ -24,7 +24,7 @@ kept identical in the core and in the simulator. Background:
    `crates/core-allocation/src/tests.rs` loop over `Frame::ALL`: B against
    `torque_from_thrusts`, `B · M = I`, an equal collective share per motor
    (the roll/pitch fitting step assumes it; a frame that breaks it needs
-   allocation work first) and the comparison with the old mixer. A frame
+   allocation work first). A frame
    that cannot give roll, pitch, yaw and thrust gets no mixer and does not
    arm.
 3. **Geometry, simulator.** The same table in `sim/vehicles/src/lib.rs`,

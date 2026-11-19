@@ -510,64 +510,6 @@ impl MultirotorParams {
     }
 }
 
-/// Model of the thrust the motors actually produce.
-///
-/// INDI (ADR-0020) used it for the "moment produced now" part, by passing the
-/// commands through the motor lag; INDI is gone (ADR-0030) and the control path
-/// no longer uses this type. The model has the same form as the simulation's
-/// motor model (first-order speed, thrust ∝ speed²).
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-pub struct MotorModel {
-    speed: [f32; MAX_FRAME_MOTORS],
-}
-
-impl MotorModel {
-    /// Motors are stopped.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            speed: [0.0; MAX_FRAME_MOTORS],
-        }
-    }
-
-    /// Mean estimated speed of the first `n` motors, normalised (0..1).
-    #[must_use]
-    pub fn mean_speed(&self, n: usize) -> f32 {
-        let n = n.clamp(1, MAX_FRAME_MOTORS);
-        #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
-        let k = n as f32;
-        self.speed[..n].iter().sum::<f32>() / k
-    }
-
-    /// Resets motor speeds to zero (disarm).
-    pub fn reset(&mut self) {
-        self.speed = [0.0; MAX_FRAME_MOTORS];
-    }
-
-    /// Advances by `dt_s` with the `cmds` commands; returns the estimated thrusts (N).
-    pub fn update(
-        &mut self,
-        p: &MultirotorParams,
-        cmds: &[f32],
-        dt_s: f32,
-    ) -> [f32; MAX_FRAME_MOTORS] {
-        let alpha = if p.motor_tau_s > 0.0 && dt_s > 0.0 {
-            1.0 - libm::expf(-dt_s / p.motor_tau_s)
-        } else {
-            1.0
-        };
-        let mut t = [0.0; MAX_FRAME_MOTORS];
-        let n = p.motors();
-        for (i, (speed, thrust)) in self.speed.iter_mut().zip(&mut t).enumerate().take(n) {
-            let c = cmds.get(i).copied().unwrap_or(0.0);
-            let c = if c.is_nan() { 0.0 } else { c.clamp(0.0, 1.0) };
-            *speed += (c - *speed) * alpha;
-            *thrust = p.cmd_to_thrust(*speed);
-        }
-        t
-    }
-}
-
 /// Vehicle types compiled in.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Vehicle {

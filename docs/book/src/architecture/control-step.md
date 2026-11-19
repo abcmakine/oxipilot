@@ -101,7 +101,7 @@ of `Autopilot` unless a crate is named.
  5 inputs      apply_params; upload_mission; handle_commands; rc_switches (fresh frame only)
  6 supervise   RC loss/restore, failsafe hold, attitude/gyro/position loss, home, fence
  7 control     rate gains, hover thrust, mode branch, landing, idle disarm,
-   |           rate PID, touchdown ramp, allocate_multirotor, bench_scale, sanitize
+   |           rate PID, touchdown ramp, Mixer::allocate, bench_scale, sanitize
    v
  out.mode = self.mode; return out
 ```
@@ -198,9 +198,9 @@ is maybe landed (ADR-0030), then takes one branch per mode:
 
 Each armed branch calls `update_landed` and `update_idle_disarm`. After
 the branch: a suspected touchdown scales the automatic thrust down
-(`touchdown`), `allocate_multirotor` (`crates/core-allocation`, the
+(`touchdown`), `Mixer::allocate` (`crates/core-allocation`, the
 mixer built in `Autopilot::new`, ADR-0019) turns collective thrust and
-torque into motor commands with the saturation order roll/pitch,
+normalised torque into motor commands with the saturation order roll/pitch,
 collective, yaw and the airmode of `ALLOC_AIRMODE` (`ActuatorSaturated`
 when torque saturates), the bench profile squeezes them (`bench_scale`), and
 `ActuatorSet::sanitize` removes every non-finite value. See

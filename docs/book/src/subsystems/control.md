@@ -180,17 +180,16 @@ idle .. 1 (motor commands: PX4's default linear thrust model,
 
 `ALLOC_AIRMODE` picks how far step 2 may go: 0 only down (roll/pitch
 gives way at low thrust instead, no authority at zero throttle), **1 up
-or down for roll/pitch, yaw never raises thrust (default, the old
-mixer's behaviour)**, 2 the collective moves for yaw too (yaw is scaled
+or down for roll/pitch, yaw never raises thrust (default, the
+behaviour since the first mixer)**, 2 the collective moves for yaw too (yaw is scaled
 to fit the spread first). Every mode keeps the limits and roll/pitch
 before yaw. PX4's 15 % yaw margin above full thrust is not used.
 
 The result carries the motor commands, the saturation flags (the climb
 PI freezes on the thrust flags, `ActuatorSaturated` on a torque flag), the
 achieved wrench and `unallocated`, the signed wrench that saturation left
-out (the rate integrator's anti-windup). The old mixer, `allocate_quad_x`, survives as a test oracle:
-20 000 seeded demands per frame give the same thrusts within 6e-6 N and
-the same flags (`the_default_airmode_gives_the_old_mixers_motors`).
+out (the rate integrator's anti-windup). The crate's tests check the
+saturation order and every airmode directly on `Mixer::allocate`.
 
 The vehicle type lives **only** here (vehicle plug-in and allocation):
 the estimator and the rest of the core are vehicle-independent. TinyMPC

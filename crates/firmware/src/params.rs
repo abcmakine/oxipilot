@@ -49,7 +49,7 @@ pub fn boot() -> Params {
         (_, Err(_)) => DEFAULTS,
     };
     BOOT.store(code, Ordering::Relaxed);
-    BOOT_GAIN.store(
+    BOOT_HOVER.store(
         p.f32(core_autopilot::params::THR_HOVER).to_bits(),
         Ordering::Relaxed,
     );
@@ -57,71 +57,71 @@ pub fn boot() -> Params {
 }
 
 /// `THR_HOVER` as loaded at boot (f32 bits): what the flash holds.
-static BOOT_GAIN: AtomicU32 = AtomicU32::new(0x3F80_0000);
-/// When the core last wrote a learned gain (`Event::HoverThrustLearned`),
+static BOOT_HOVER: AtomicU32 = AtomicU32::new(0x3F80_0000);
+/// When the core last wrote a learned hover thrust (`Event::HoverThrustLearned`),
 /// ms since boot; 0 = nothing to save.
-static GAIN_AT_MS: AtomicU32 = AtomicU32::new(0);
+static HOVER_AT_MS: AtomicU32 = AtomicU32::new(0);
 /// Wait after the disarm before the automatic save: the log writes at the
 /// full rate for 5 s after a disarm (`oxi_log::pace`) and the ring must
 /// drain to flash before the reset.
-const GAIN_SAVE_DELAY_MS: u32 = 8000;
-/// A learned gain this close to the stored one (relative) is not worth a
+const HOVER_SAVE_DELAY_MS: u32 = 8000;
+/// A learned hover thrust this close to the stored one (relative) is not worth a
 /// flash erase and a restart.
-const GAIN_SAVE_MIN_CHANGE: f32 = 0.02;
+const HOVER_SAVE_MIN_CHANGE: f32 = 0.02;
 
-/// Whether `gain` differs enough from the stored gain to be saved.
-pub fn gain_differs(gain: f32) -> bool {
-    let stored = f32::from_bits(BOOT_GAIN.load(Ordering::Relaxed));
-    !(stored > 0.0 && (gain / stored - 1.0).abs() < GAIN_SAVE_MIN_CHANGE)
+/// Whether `hover` differs enough from the stored hover thrust to be saved.
+pub fn hover_differs(hover: f32) -> bool {
+    let stored = f32::from_bits(BOOT_HOVER.load(Ordering::Relaxed));
+    !(stored > 0.0 && (hover / stored - 1.0).abs() < HOVER_SAVE_MIN_CHANGE)
 }
 
 /// Whether `THR_HOVER_SAVE` lets the board save a learned hover thrust by itself
 /// (default: no, the operator's Save keeps it).
-pub fn gain_autosave() -> bool {
+pub fn hover_autosave() -> bool {
     TABLE
         .latest()
         .is_some_and(|p| p.i32(core_autopilot::params::THR_HOVER_SAVE) == 1)
 }
 
 /// The core wrote the learned hover thrust at disarm (B5); called from the
-/// control interrupt. The save follows in [`gain_save_task`].
-pub fn note_gain(gain: f32) {
-    if gain_autosave() && gain_differs(gain) {
+/// control interrupt. The save follows in [`hover_save_task`].
+pub fn note_hover(hover: f32) {
+    if hover_autosave() && hover_differs(hover) {
         let now = u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX);
-        GAIN_AT_MS.store(now.max(1), Ordering::Relaxed);
+        HOVER_AT_MS.store(now.max(1), Ordering::Relaxed);
     }
 }
 
-/// Saves the table after a learned hover thrust (B5): [`GAIN_SAVE_DELAY_MS`]
+/// Saves the table after a learned hover thrust (B5): [`HOVER_SAVE_DELAY_MS`]
 /// after the disarm, when still disarmed and nothing else holds the board
 /// (ESC link session, log download). Arming first drops it: the next
 /// disarm writes it again. The save is the ground station's Save
 /// (across a reset, `param_flash`): the board restarts.
 #[embassy_executor::task]
-pub async fn gain_save_task() -> ! {
+pub async fn hover_save_task() -> ! {
     loop {
         embassy_time::Timer::after_millis(250).await;
-        let at = GAIN_AT_MS.load(Ordering::Relaxed);
+        let at = HOVER_AT_MS.load(Ordering::Relaxed);
         if at == 0 {
             continue;
         }
         if crate::is_armed() {
-            GAIN_AT_MS.store(0, Ordering::Relaxed);
+            HOVER_AT_MS.store(0, Ordering::Relaxed);
             continue;
         }
         let now = u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX);
-        if now.wrapping_sub(at) < GAIN_SAVE_DELAY_MS
+        if now.wrapping_sub(at) < HOVER_SAVE_DELAY_MS
             || crate::escid::busy()
             || crate::escid::SAVE_PENDING.load(Ordering::Relaxed)
             || crate::log::download_active()
         {
             continue;
         }
-        GAIN_AT_MS.store(0, Ordering::Relaxed);
-        let gain = TABLE
+        HOVER_AT_MS.store(0, Ordering::Relaxed);
+        let hover = TABLE
             .latest()
             .map_or(1.0, |p| p.f32(core_autopilot::params::THR_HOVER));
-        if gain_autosave() && gain_differs(gain) && fits() && !crate::is_armed() {
+        if hover_autosave() && hover_differs(hover) && fits() && !crate::is_armed() {
             crate::escid::SAVE_PENDING.store(true, Ordering::Relaxed);
             save();
             // Returned: nothing was saved, no reset is coming.
