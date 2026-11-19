@@ -2626,6 +2626,28 @@ image version 4.
 - OxiDeck's own gate still stops its Take off sequence: the accelerometer
   is not calibrated (six-side calibration not done).
 
+## Bench notes (2026-11-19): log stream over USB, timing without motors
+
+Crazyflie 2.1+, disarmed, bench profile (armed log pace), 500 Hz loop,
+`logget --stream`; baseline taken with the stream held (`--watch`).
+
+| | Baseline | `LOG_MODE` 1 | `LOG_MODE` 2 |
+|---|---|---|---|
+| Stream | - | 16.8 kB/s | 25.9 kB/s |
+| Dropped (ring + stream), sequence gaps | - | 0+0, 0 | 0+0, 0 |
+| Load, 1 s average | 31 % | 31 % | 31 % |
+| Worst step | 957 us | 957 us | 1041 us (log segment 95 us) |
+| Feed in the step, longest | - | 21 us | 121 us |
+| Longest USB write (lowest priority) | - | 5.7 ms once, then 1.3 ms | 1.6 ms |
+| Overruns | 0 | 0 | 0 |
+| Telemetry beside the stream | - | attitude 25 Hz, heartbeat 1 Hz | the same |
+| `logdec` on the capture | - | IMU 250 Hz, outputs 25 Hz, no gaps | every step (IMU 500 Hz), no gaps |
+
+Normal mode streams more than the 6.5 kB/s the note above predicted for
+500 Hz (the armed pace under the bench profile logs more steps); it fits
+with room. Not measured: armed with the motors running, and with OxiDeck
+as the reader instead of `logget`.
+
 ## Bench notes (2026-11-19): first boot on a Crazyflie 2.1+
 
 - **Flashing:** the stock flash was read out first (1 MB over the ROM
