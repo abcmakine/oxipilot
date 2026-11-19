@@ -2816,6 +2816,13 @@ as 1. Open: this is a fact of the vehicle and belongs in its board file
 as the default, not in a parameter someone has to know to set; ADR-0024
 and OxiDeck's diagram both assumed the other direction.
 
+**70 % again with `MOT_REV` 1 (hold 0.2 s):** in the air for about half a
+second; yaw 14 degrees (120 before), roll to 20.9 degrees, pitch to 13.9,
+rates to 6 rad/s, outputs 0.25..0.79; disarmed by itself. The yaw holds
+now; roll and pitch still swing widely in the half second (the owner
+limits the vehicle from above: contact with that limit is not separated
+from the control's own behaviour).
+
 ## Bench notes (2026-11-19): log stream over USB, timing without motors
 
 Crazyflie 2.1+, disarmed, bench profile (armed log pace), 500 Hz loop,
