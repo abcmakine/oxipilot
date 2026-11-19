@@ -2625,6 +2625,30 @@ image version 4.
   vehicle weighted down by the owner.
 - OxiDeck's own gate still stops its Take off sequence: the accelerometer
   is not calibrated (six-side calibration not done).
+- **Commanded sequence, propellers on, vehicle weighted down, on USB,
+  log streamed (`LOG_MODE` 2):** arm, `NAV_TAKEOFF` 0.1 m, hold, `NAV_LAND`
+  all accepted; Stabilize at idle 8 %, AltHold stepping to 24 % and
+  climbing to the bench cap (29 %), the four outputs within 2 % of each
+  other.
+- **Barometer under the propellers:** the pressure rises with thrust:
+  +2.5 Pa at idle (0.2 m low), +10..14 Pa at 25..29 % (0.8..1.2 m low).
+  The height estimate followed it to -1.4 m while the vehicle stood
+  still. Barometer height is not usable near the ground on this vehicle
+  (the weight on top may have made it worse; not separated).
+- **Land on the desk** did not end by itself in 5 s: it ramps down while
+  the estimated height still falls (24 % to 21 % in 3.5 s).
+- **Vibration, motors at 25..29 %:** accelerometer standard deviation
+  3.5 / 5.1 / 9.4 m/s2 (x/y/z; 0.04 with motors off), gyroscope 0.36 /
+  0.45 / 0.20 rad/s (0.01 off), sampled at 500 Hz. Roll moved 1.5 degrees
+  and yaw 25 degrees in 8 s. Mean accelerometer offsets with motors off:
+  0.05, -0.04 m/s2 (0.3 degrees of level error, uncalibrated).
+- **Ground-station link cut in AltHold** (OxiDeck killed): SafetyOverride
+  about 3.4 s after the cut, motors to 20 %, disarmed about 6.7 s after
+  the cut, no command sent.
+- **Stop motors** (forced disarm): disarmed 4 ms after the command
+  reached the core.
+- Conclusion for the first flight: no barometer in the loop near the
+  ground; an open-loop thrust hop with level attitude instead.
 
 ## Bench notes (2026-11-19): log stream over USB, timing without motors
 
