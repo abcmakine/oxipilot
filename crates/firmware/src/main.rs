@@ -854,13 +854,18 @@ fn TIM6_DAC() {
             c.since_table = 0;
         }
         // Pre-arm answer (B7a): the core's own arm check, read-only, at
-        // most every 100 ms and only on a step with room, one that so far
-        // took less than half the worst step seen, so this never makes a
-        // worst step. The telemetry task reports it.
+        // most every 100 ms and only on a step with room: one that so far
+        // took less than half the worst step seen (so this never makes a
+        // worst step), or less than half the loop period. The second
+        // rule is for a board whose steps all take about the same time
+        // (an IMU read over I2C dominates): there the first never held
+        // and the vehicle never reported its arm check (Crazyflie,
+        // 2026-11-19). The telemetry task reports the answer.
         c.since_prearm = c.since_prearm.saturating_add(1);
+        let so_far_us = cycles().wrapping_sub(start) / 168;
         if c.since_prearm >= c.prearm_every
-            && (cycles().wrapping_sub(start) / 168).saturating_mul(2)
-                < LOOP_MAX_US.load(Ordering::Relaxed)
+            && (so_far_us.saturating_mul(2) < LOOP_MAX_US.load(Ordering::Relaxed)
+                || so_far_us.saturating_mul(2) < 1_000_000 / u32::from(loop_hz().max(1)))
         {
             c.since_prearm = 0;
             let low =

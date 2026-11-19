@@ -2552,6 +2552,23 @@ image version 4.
   (The RC, switches and RC-on-a-change logging were seen in the second
   run below.)
 
+## Bench notes (2026-11-19): commanded flight, first steps on the Crazyflie
+
+- **Set and saved:** `VEH_PROP_IN` 1.77 (the board still had 5.0),
+  `RC_NEED` 0, `BENCH_PROFILE` 1, `FS_HOLD_T` 0.
+- **Found: the vehicle never reported its arm check.** The pre-arm answer
+  was taken only on a step shorter than half the worst step seen. Here
+  every step takes about 700 us (the IMU read over I2C) and the worst is
+  about 950, so that never held: `SYS_STATUS` showed the check as failing
+  and no `prearm:` line was sent. The answer is now also taken on a step
+  shorter than half the loop period.
+- **Arm on USB under the bench profile:** accepted (the USB power hold is
+  waived there), mode Stabilize, outputs 1080..1093 us (idle 8 %), and
+  the vehicle disarmed itself after the idle time. Propellers on, the
+  vehicle weighted down by the owner.
+- OxiDeck's own gate still stops its Take off sequence: the accelerometer
+  is not calibrated (six-side calibration not done).
+
 ## Bench notes (2026-11-19): first boot on a Crazyflie 2.1+
 
 - **Flashing:** the stock flash was read out first (1 MB over the ROM
