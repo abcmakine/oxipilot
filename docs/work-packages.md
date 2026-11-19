@@ -2520,10 +2520,18 @@ image version 4.
   gyroscope read, now used at start-up too, went out of line: one more
   call in the step); the read is inlined and the gate passes on the
   unchanged baseline.
+- **MAVLink over Bluetooth LE (OxiDeck's `ble` source, first try):**
+  the scan finds the vehicle (-53 dBm on the desk), the connection opens,
+  heartbeat, status texts and telemetry arrive, the 93 parameters list
+  completely (about 135 s), the link stayed up for the 140 s watched.
+  The tunnel is saturated: about 1.4 kB/s reach the ground, `ATTITUDE`
+  6.4 Hz of the 25 sent, `LOCAL_POSITION_NED` 3.0 of 5, `HEARTBEAT` 0.8
+  of 1, and 576 sequence gaps in 1623 frames. Open: stream rates that
+  fit this link.
 - **Found, open:** after `dfu-util ... :leave` the board comes back in
   DFU once when Oxipilot itself asked for the bootloader (a second write
-  with `:leave` starts it). Not tried yet: the radio and Bluetooth link,
-  motors, anything on a battery.
+  with `:leave` starts it). Not tried yet: sticks and commands over the
+  link, the radio dongle, motors, anything in the air.
 
 ## Bench notes (2026-11-19): a vehicle on the desk shown in the air
 
