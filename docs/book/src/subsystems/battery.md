@@ -95,7 +95,9 @@ way (1S: cells counted as 1 from the voltage). The co-processor's
 charging and USB-power flags do not go through `BatterySample`: they hold
 the motor outputs (`syslink::power_hold`, `Inputs::motor_outputs_held`),
 so arming is refused with `charging or on USB power: unplug` until a
-report clears them (CF6, [modes and failsafe](modes-and-failsafe.md)).
+report clears them. Under the bench profile (`BENCH_PROFILE` 1) this
+hold is waived: a bench run is on the cable by nature, with propellers
+off, motors capped and a time limit (CF6, [modes and failsafe](modes-and-failsafe.md)).
 1S warning and critical levels are parameter values to set on the desk
 (ADR-0024 §8). On brushed outputs the filtered voltage also scales the
 motor duty (battery compensation, see [drivers](drivers.md)). Build only,

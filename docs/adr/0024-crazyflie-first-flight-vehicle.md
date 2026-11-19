@@ -533,7 +533,8 @@ land at 3.3 V, both under load; the stock brushed bench data shows the
 supply falling to 3.30 V at 93.75 % duty on a bench supply with cable
 loss [S26], so thresholds must be compared to voltage under hover load,
 not at rest. Charging state (flag bit 0) and USB power (bit 1) refuse
-arming. All values are proposals to be set in that branch's parameters.
+arming, except under the bench profile (owner, 2026-11-19: bench runs
+are done on the cable). All values are proposals to be set in that branch's parameters.
 
 ## 9. Vehicle model for INDI
 

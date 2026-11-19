@@ -322,6 +322,15 @@ const CMD_MOTOR_TEST: u16 = 209;
 /// Bench profile chosen at this boot (parameter `BENCH_PROFILE`).
 static BENCH: AtomicBool = AtomicBool::new(false);
 
+/// Whether external power holds the motor outputs: the power co-processor
+/// reports the vehicle charging or on USB power (ADR-0024 section 8).
+/// Not under the bench profile: a bench run is on the cable by nature
+/// (propellers off, motors capped, time-limited), and it is where the
+/// log and the status lines are read over USB.
+pub(crate) fn power_hold() -> bool {
+    syslink::power_hold() && !BENCH.load(Ordering::Relaxed)
+}
+
 /// Integrity stamp, filled after the build by `fwstamp` (`oxi_board::fwstamp`).
 #[used]
 static FW_STAMP: fwstamp::Stamp = fwstamp::Stamp::PLACEHOLDER;
@@ -788,8 +797,9 @@ fn TIM6_DAC() {
             params: &ups[..k],
             commands: &cmds[..nc],
             // ADR-0018: an ESC link session has (or just had) the pins;
-            // ADR-0024: the power co-processor reports charging or USB.
-            motor_outputs_held: escid::held(now_ms) || syslink::power_hold(),
+            // ADR-0024: the power co-processor reports charging or USB
+            // (waived under the bench profile).
+            motor_outputs_held: escid::held(now_ms) || power_hold(),
             // The last full 1 s window averaged at or above 80 %.
             system_overloaded: c.load.overloaded(),
             gcs_heartbeat,

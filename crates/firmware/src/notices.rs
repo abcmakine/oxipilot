@@ -291,7 +291,7 @@ pub(crate) fn reason(code: u32) -> &'static str {
         code,
         oxi_report::PlatformContext {
             fault: crate::platform_fault_text(),
-            power_hold: crate::syslink::power_hold(),
+            power_hold: crate::power_hold(),
         },
     )
 }
