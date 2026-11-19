@@ -115,12 +115,64 @@ pub struct Header {
     /// board without a battery sensor).
     #[serde(default)]
     pub battery: Option<BatteryDef>,
+    /// Errors put into the plant and the sensors (`[scenario.plant]`),
+    /// none if not given: what a real small vehicle carries (ADR-0030).
+    #[serde(default)]
+    pub plant: Option<PlantErrors>,
     /// Parameters the core boots with, by name (the rest are defaults), as
-    /// a board loads its stored table. A `VEH_PROP_IN` here also builds
-    /// the core's vehicle model from it, as the board does; without it the
-    /// core flies the reference model.
+    /// a board loads its stored table. Nothing about the plant's size
+    /// reaches the core (ADR-0030).
     #[serde(default)]
     pub params: BTreeMap<String, f32>,
+}
+
+/// `[scenario.plant]`: the errors of a real vehicle, all optional. The core
+/// is told none of them.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlantErrors {
+    /// Per-motor thrust multiplier, the frame table's order.
+    pub thrust_scale: Option<[f32; 4]>,
+    /// Centre of gravity from the motors' centre, body FRD, m.
+    pub cg_offset_m: Option<[f32; 3]>,
+    /// Floor slope the vehicle starts on, `[roll, pitch]`, degrees.
+    pub floor_tilt_deg: Option<[f32; 2]>,
+    /// Yaw moment per newton of thrust, m.
+    pub yaw_per_thrust_m: Option<f32>,
+    /// Motor time constant, s.
+    pub motor_tau_s: Option<f32>,
+    /// Viscous yaw friction of the floor, N·m·s (absent: the floor holds
+    /// the yaw).
+    pub yaw_friction_nms: Option<f32>,
+    /// Fixed accelerometer offset, body, m/s².
+    pub accel_offset_mps2: Option<[f32; 3]>,
+}
+
+impl PlantErrors {
+    fn validate(&self) -> Result<(), String> {
+        let ok = self
+            .thrust_scale
+            .is_none_or(|t| t.iter().all(|v| finite_in(*v, 0.5, 1.5)))
+            && self
+                .cg_offset_m
+                .is_none_or(|c| c.iter().all(|v| finite_in(*v, -0.05, 0.05)))
+            && self
+                .floor_tilt_deg
+                .is_none_or(|f| f.iter().all(|v| finite_in(*v, -20.0, 20.0)))
+            && self
+                .yaw_per_thrust_m
+                .is_none_or(|v| finite_in(v, -0.01, 0.01))
+            && self.motor_tau_s.is_none_or(|v| finite_in(v, 0.005, 0.5))
+            && self.yaw_friction_nms.is_none_or(|v| finite_in(v, 0.0, 1.0))
+            && self
+                .accel_offset_mps2
+                .is_none_or(|a| a.iter().all(|v| finite_in(*v, -2.0, 2.0)));
+        if ok {
+            Ok(())
+        } else {
+            Err("scenario.plant: a value out of range (thrust_scale 0.5..1.5, cg_offset_m within 5 cm, floor_tilt_deg within 20, yaw_per_thrust_m within 0.01, motor_tau_s 0.005..0.5, yaw_friction_nms 0..1, accel_offset_mps2 within 2)".into())
+        }
+    }
 }
 
 /// `battery = { cells = 4, charge = 0.05 }`: the 4S 5 Ah model
@@ -159,8 +211,7 @@ pub enum Vehicle {
     /// 2 kg X-quad (`QuadParams::quad_x_2kg`).
     #[serde(rename = "quad_x_2kg")]
     QuadX2kg,
-    /// 30 g brushed nano quad (`QuadParams::quad_nano`); set
-    /// `VEH_PROP_IN = 1.77` in `params` for the core's nano model.
+    /// 30 g brushed nano quad (`QuadParams::quad_nano`).
     #[serde(rename = "quad_nano")]
     QuadNano,
 }
@@ -351,6 +402,12 @@ pub enum Check {
     /// Largest true tilt (body z from the vertical) in the window,
     /// degrees. Fields: `min`/`max`, window.
     MaxTiltDeg,
+    /// Largest horizontal distance from where the vehicle was at the start
+    /// of the window, m. Fields: `min`/`max`, window.
+    MaxDriftM,
+    /// Largest heading change from the start of the window, degrees.
+    /// Fields: `min`/`max`, window.
+    MaxYawChangeDeg,
 }
 
 impl Check {
@@ -367,6 +424,8 @@ impl Check {
             Self::NoTouchdown => "no_touchdown",
             Self::MaxMotorCmd => "max_motor_cmd",
             Self::MaxTiltDeg => "max_tilt_deg",
+            Self::MaxDriftM => "max_drift_m",
+            Self::MaxYawChangeDeg => "max_yaw_change_deg",
         }
     }
 
@@ -455,7 +514,7 @@ pub enum EventName {
     GyroCalibration,
     AccelCalSide,
     AccelCalibration,
-    ThrustGainLearned,
+    HoverThrustLearned,
     BatteryDetected,
     BatteryWarning,
     BatteryCritical,
@@ -495,7 +554,7 @@ impl EventName {
             Event::GyroCalibration { .. } => Self::GyroCalibration,
             Event::AccelCalSide { .. } => Self::AccelCalSide,
             Event::AccelCalibration { .. } => Self::AccelCalibration,
-            Event::ThrustGainLearned { .. } => Self::ThrustGainLearned,
+            Event::HoverThrustLearned { .. } => Self::HoverThrustLearned,
             Event::BatteryDetected { .. } => Self::BatteryDetected,
             Event::BatteryWarning { .. } => Self::BatteryWarning,
             Event::BatteryCritical { .. } => Self::BatteryCritical,
@@ -601,6 +660,9 @@ impl Scenario {
             ));
         }
         h.boot_params()?;
+        if let Some(p) = h.plant {
+            p.validate()?;
+        }
         for (i, e) in self.events.iter().enumerate() {
             e.validate(h.duration_s)
                 .map_err(|m| format!("events[{i}]: {m}"))?;
@@ -859,6 +921,8 @@ struct Acc {
     touchdown: Option<(f32, f32)>,
     mode_violation: Option<(f32, FlightMode)>,
     last_mode: Option<FlightMode>,
+    /// Horizontal position and heading at the start of the window.
+    start: Option<(f32, f32, f32)>,
 }
 
 fn fmax(a: Option<f32>, b: f32) -> Option<f32> {
@@ -915,6 +979,27 @@ impl Acc {
             Check::MaxMotorCmd => {
                 self.max = o.actuators.motors.iter().fold(self.max, |m, &x| fmax(m, x));
             }
+            Check::MaxDriftM | Check::MaxYawChangeDeg => {
+                let b = &rec.truth;
+                let x = b.att.rotate(V3::new(1.0, 0.0, 0.0));
+                let yaw = x.y.atan2(x.x).to_degrees();
+                let (x0, y0, yaw0) = *self
+                    .start
+                    .get_or_insert((b.pos_ned_m.x, b.pos_ned_m.y, yaw));
+                let v = if a.check == Check::MaxDriftM {
+                    let (dx, dy) = (b.pos_ned_m.x - x0, b.pos_ned_m.y - y0);
+                    (dx * dx + dy * dy).sqrt()
+                } else {
+                    let mut d = yaw - yaw0;
+                    if d > 180.0 {
+                        d -= 360.0;
+                    } else if d < -180.0 {
+                        d += 360.0;
+                    }
+                    d.abs()
+                };
+                self.max = fmax(self.max, v);
+            }
             Check::MaxTiltDeg => {
                 let z = rec
                     .truth
@@ -953,7 +1038,11 @@ impl Acc {
             Check::Events | Check::DroppedEvents | Check::Samples => {
                 (range(self.count as f32), self.count.to_string())
             }
-            Check::MaxAltM | Check::MaxMotorCmd | Check::MaxTiltDeg => num(self.max),
+            Check::MaxAltM
+            | Check::MaxMotorCmd
+            | Check::MaxTiltDeg
+            | Check::MaxDriftM
+            | Check::MaxYawChangeDeg => num(self.max),
             Check::MinAltM => num(self.min),
             Check::TouchdownTimeS => num(self.touchdown.map(|(t, _)| t)),
             Check::TouchdownSpeedMps => num(self.touchdown.map(|(_, v)| v)),
@@ -1062,10 +1151,6 @@ impl Header {
         // Validated in `parse`; a run of an unvalidated header boots the
         // defaults.
         let params = self.boot_params().ok().flatten();
-        let controller_prop_in = params
-            .as_ref()
-            .filter(|_| self.params.contains_key("VEH_PROP_IN"))
-            .map(|p| p.f32(core_autopilot::params::VEH_PROP_IN));
         let [n, e, dn] = self.wind_ned_mps;
         SimConfig {
             duration_s: self.duration_s,
@@ -1074,14 +1159,35 @@ impl Header {
             rate_hz: self.rate_hz.unwrap_or(d.rate_hz),
             env: sim_physics::Environment {
                 wind_ned_mps: V3::new(n, e, dn),
+                ground_yaw_friction_nms: self.plant.and_then(|p| p.yaw_friction_nms),
                 ..d.env
             },
-            quad: match self.vehicle {
-                Vehicle::QuadX2kg => sim_vehicles::QuadParams::quad_x_2kg(),
-                Vehicle::QuadNano => sim_vehicles::QuadParams::quad_nano(),
+            quad: {
+                let mut q = match self.vehicle {
+                    Vehicle::QuadX2kg => sim_vehicles::QuadParams::quad_x_2kg(),
+                    Vehicle::QuadNano => sim_vehicles::QuadParams::quad_nano(),
+                };
+                if let Some(p) = self.plant {
+                    if let Some(t) = p.thrust_scale {
+                        q.thrust_scale[..4].copy_from_slice(&t);
+                    }
+                    if let Some([x, y, z]) = p.cg_offset_m {
+                        q.cg_offset_m = V3::new(x, y, z);
+                    }
+                    if let Some(k) = p.yaw_per_thrust_m {
+                        q.yaw_torque_per_thrust_m = k;
+                    }
+                    if let Some(t) = p.motor_tau_s {
+                        q.motor_tau_s = t;
+                    }
+                }
+                q
             },
             params,
-            controller_prop_in,
+            floor_tilt_rad: self
+                .plant
+                .and_then(|p| p.floor_tilt_deg)
+                .map_or([0.0; 2], |[r, p]| [r.to_radians(), p.to_radians()]),
             battery: self.battery.map(|b| sim_vehicles::battery::BatteryParams {
                 cells: b.cells,
                 charge: b.charge,
@@ -1106,6 +1212,9 @@ impl Header {
 pub fn run(sc: &Scenario, log: Option<Box<dyn Write>>) -> io::Result<Report> {
     let cfg = sc.scenario.sim_config();
     let mut sim = Sim::new(cfg);
+    if let Some([x, y, z]) = sc.scenario.plant.and_then(|p| p.accel_offset_mps2) {
+        sim.sensors_mut().imu.cfg.accel_offset_mps2 = V3::new(x, y, z);
+    }
     if let Some(w) = log {
         sim.set_log(w)?;
     }

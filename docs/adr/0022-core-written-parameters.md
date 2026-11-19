@@ -1,6 +1,6 @@
 # ADR-0022: Parameters the core writes, and how the platform keeps them
 
-**Status:** Accepted
+**Status:** Accepted. Amended by ADR-0030 (2026-11-19): what is learned and written is the hover thrust (`THR_HOVER`, PX4's estimator), not the thrust gain; `THR_GAIN_SAVE` is `THR_HOVER_SAVE`.
 **Date:** 2026-11-18
 
 ## Context

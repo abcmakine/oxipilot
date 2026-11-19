@@ -868,7 +868,7 @@ impl Wire for Event {
                 22u8.put(w);
                 ok.put(w);
             }
-            Self::ThrustGainLearned { gain } => {
+            Self::HoverThrustLearned { hover: gain } => {
                 23u8.put(w);
                 gain.put(w);
             }
@@ -969,8 +969,8 @@ impl Wire for Event {
                 done: Wire::get(r)?,
             },
             22 => Self::AccelCalibration { ok: Wire::get(r)? },
-            23 => Self::ThrustGainLearned {
-                gain: Wire::get(r)?,
+            23 => Self::HoverThrustLearned {
+                hover: Wire::get(r)?,
             },
             24 => Self::BatteryDetected {
                 cells: Wire::get(r)?,

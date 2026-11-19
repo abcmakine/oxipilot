@@ -154,6 +154,7 @@ fn run() -> Result<(), String> {
                 params: core_autopilot::params::for_replay_log(&c.params),
                 reset_cause: c.reset_cause,
                 board_outputs: c.board_outputs,
+                board_positions: c.board_positions,
                 platform_fault: c.platform_fault,
             };
             let mut b = vec![0u8; oxi_log::RECOMMENDED_BUF];

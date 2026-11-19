@@ -332,7 +332,7 @@ pub fn advise(
     };
     if is_cycle {
         reasons.push(format!(
-            "GYRO_LPF_HZ: keep {current_hz:.0} Hz; the strongest line ({what}) is a sustained oscillation of the body rate (see --oscillation): a limit cycle of the loop, which a filter does not cure (E19, E20 notes); look at the vehicle model (VEH_PROP_IN) and INDI_YAW_G2"
+            "GYRO_LPF_HZ: keep {current_hz:.0} Hz; the strongest line ({what}) is a sustained oscillation of the body rate (see --oscillation): a limit cycle of the loop, which a filter does not cure (E19, E20 notes); look at the rate gains (RATE_RP_P, RATE_RP_D, RATE_Y_P; ADR-0030 and the tuning page)"
         ));
         reasons.push(format!("for the record: {}", passes(current_hz)));
     } else {

@@ -70,7 +70,7 @@ Remote ID in flight:
   the output (at most the cap, clamped to it) and its roll and pitch
   authority is not squeezed; every other mode is squeezed as before.
 - Two control rules change, because the propellers are off (2026-11-17,
-  E17 notes): the thrust gain is not learned (the accelerometer's 1 g says
+  E17 notes): the hover thrust is not learned (the accelerometer's 1 g says
   nothing about the motors; the squeezed commands made the gain climb
   towards 5 and the roll difference shrink), and **landed does not cut the
   torque** in the stick modes, so roll, pitch and yaw move the motors at

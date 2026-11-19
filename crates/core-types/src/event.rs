@@ -149,12 +149,12 @@ pub enum Event {
     },
     /// The last mission item was completed; the vehicle holds position.
     MissionFinished,
-    /// The vehicle disarmed after a flight that learned its thrust gain;
-    /// `THR_GAIN` now holds it (in effect from the next arm) and the
-    /// platform saves it (B5).
-    ThrustGainLearned {
-        /// Real thrust-to-weight over the vehicle model's.
-        gain: f32,
+    /// The vehicle disarmed after a flight that learned its hover thrust;
+    /// `THR_HOVER` now holds it (in effect from the next arm) and the
+    /// platform saves it (B5, ADR-0030).
+    HoverThrustLearned {
+        /// Normalised collective that holds a hover.
+        hover: f32,
     },
     /// A battery was found: `cells` from `BAT_CELLS`, or counted from the
     /// voltage when `BAT_CELLS` is 0.
@@ -267,7 +267,7 @@ impl Event {
             | Self::MissionItemStarted { .. }
             | Self::MissionFinished
             | Self::AccelCalSide { .. }
-            | Self::ThrustGainLearned { .. }
+            | Self::HoverThrustLearned { .. }
             | Self::BatteryDetected { .. }
             | Self::ThrustHopStarted { .. }
             | Self::ThrustHopEnded {

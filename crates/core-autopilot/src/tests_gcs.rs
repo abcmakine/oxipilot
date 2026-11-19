@@ -337,9 +337,11 @@ fn takeoff_climbs_in_althold_to_the_ground_reference_plus_the_height_clamped() {
     assert_eq!(rejected(&o), None);
     assert_eq!(a.mode(), FlightMode::AltHold);
     assert!((a.alt_sp - (home + 0.3)).abs() < 1e-4, "{}", a.alt_sp);
-    // Off the ground at once, climbing: thrust above the idle.
+    // Off the ground at once; PX4's take-off ramp starts from no thrust,
+    // so the motors are still at idle.
     assert!(!a.landed);
-    assert!(o.actuators.active_motors().iter().all(|m| *m > 0.1));
+    assert!(a.takeoff_ramp.is_some());
+    assert!(o.actuators.active_motors().iter().all(|m| *m < 0.1));
     // More than TKO_ALT_MAX (2 m) climbs to TKO_ALT_MAX.
     let mut a = ap(false);
     let _ = run(&mut a, 0, 500, true);

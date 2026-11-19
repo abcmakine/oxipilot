@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The thrust hop of thrust_hop.toml with a 2 s hold, and one motor of the
-# simulated vehicle dies at 7.2 s, just after it left the ground (the core
+# simulated vehicle dies at 8.0 s, in the hold (the core
 # is not told: the plant's thrust scale for that motor goes to 0). Three
 # motors cannot hold a quad level: it rolls over. The tilt cut-off sees the
 # tilt beyond 60 degrees, waits its 0.3 s and stops the motors (disarm, a
@@ -13,7 +13,7 @@ vehicle = "quad_nano"
 duration_s = 10.0
 seed = 73
 rate_hz = 500.0
-params = { VEH_PROP_IN = 1.77, FS_HOLD_T = 0.0, RC_NEED = 0 }
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
 
 [[events]]
 t_s = 0.0
@@ -45,7 +45,7 @@ ramp_s = 1.5
 hold_s = 2.0
 
 [[events]]
-t_s = 7.2
+t_s = 8.0
 kind = "motor_fault"
 motor = 2
 scale = 0.0
@@ -60,13 +60,13 @@ max = 0
 check = "max_tilt_deg"
 max = 5.0
 from_s = 5.5
-to_s = 7.2
+to_s = 8.0
 
 # Tipped over, past the limit.
 [[assert]]
 check = "max_tilt_deg"
 min = 60.0
-from_s = 7.2
+from_s = 8.0
 
 # Cut once, within a second of the failure.
 [[assert]]
@@ -74,8 +74,8 @@ check = "events"
 event = "TiltCutoff"
 min = 1
 max = 1
-from_s = 7.2
-to_s = 8.2
+from_s = 8.0
+to_s = 9.0
 
 [[assert]]
 check = "events"
@@ -87,9 +87,9 @@ max = 1
 [[assert]]
 check = "mode"
 equals = "Disarmed"
-from_s = 8.2
+from_s = 9.0
 
 [[assert]]
 check = "max_motor_cmd"
 max = 0.0
-from_s = 8.2
+from_s = 9.0

@@ -66,7 +66,7 @@ lockstep with seeded noise, so a run is deterministic:
 
 | File | Covers |
 |---|---|
-| `tests_flight.rs` | take-off, modes, landing, RC loss, GNSS and height loss, Return, model error, wind and gusts, every frame, vehicles the model does not describe (thrust gain), Manual |
+| `tests_flight.rs` | take-off, modes, landing, RC loss, GNSS and height loss, Return, model error, wind and gusts, every frame, vehicles nothing is told about (hover thrust learned), Manual |
 | `tests_airframe.rs` | the INDI effectiveness against the airframe (ADR-0020): the autopilot built for one vehicle (`SimConfig::controller_prop_in`) against the plant of another, the 5-inch plant in a hover and in yaw and roll steps, the props-off bench plant on a table, the rotor-inertia margin of the yaw term; `airframe_table` (ignored) prints the whole table |
 | `tests_compliance.rs` | geofence breach and restore, Remote ID, the bench profile |
 | `tests_battery.rs` | the battery rules (ADR-0023) on the simulated pack (`SimConfig::battery`, `sim_vehicles::battery`): no sample, USB power and a silent sensor change nothing; arming refused under the warning level; one warning in flight; critical lands where it is, `BAT_CRIT_ACT` 0 and 2; a throttle punch triggers nothing; RC loss during a battery landing; critical during an RC-loss Return lands |
@@ -109,7 +109,7 @@ A scenario (`scenarios/**/*.toml`) is data: a header (`vehicle`,
 `rate_hz`, optionally a battery pack
 `battery = { cells = 4, charge = 0.05, capacity_ah = 5.0 }`; without it
 there is no battery sensor; and optionally the core's boot parameters
-`params = { RC_NEED = 0, VEH_PROP_IN = 1.77 }`, by name, a `VEH_PROP_IN`
+`params = { RC_NEED = 0, THR_HOVER = 0.7 }`, by name, a `THR_HOVER`
 there also building the core's vehicle model from it as the board does),
 timed `[[events]]`
 (`sensor_fault` / `sensor_restore` on `imu0`, `baro0`, `gnss0`, `mag0`

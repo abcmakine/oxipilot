@@ -24,7 +24,7 @@ Blocks halve the input data (76.5 -> 39 B per step in SITL); with
 outputs every 50th step (`sim-runner --log-out-every 50`) a flight costs
 ~44 KB/s, about 6 minutes on a 16 MB flash, and still replays exactly.
 
-**Schema version** (`oxi_log::SCHEMA_VERSION`, now 23: 12 added the
+**Schema version** (`oxi_log::SCHEMA_VERSION`, now 24: 12 added the
 header's `platform_fault`, so a replay refuses the same arms the board
 refused; 13 added `Inputs::motor_outputs_held`, the ESC link session's
 arming block, at the end of a `STEP` record and as `BLOCK` mask bit 11
@@ -56,7 +56,7 @@ as a byte: 0 completed, 1 Land, 2 link lost, 3 battery critical, 4
 attitude lost, 5 disarmed, 6 another mode) and `TiltCutoff` (degrees as a
 byte), tags 31..33; nothing in the header, `Inputs` or `Outputs`) changes with any field added to the header, to `Inputs` or to `Outputs`, or a
 new wire tag (an event, a reject reason, a command, a flight mode, a
-frame; `crates/log/src/wire.rs`); a different version is refused, never
+frame; `crates/log/src/wire.rs`; 24 (ADR-0030) the parameter table of PX4's rate loop (`VEH_PROP_IN` and `INDI_YAW_G2` gone, `THR_GAIN` renamed `THR_HOVER`, seven added: an older log's header names parameters this table does not know) and the header's `board_positions` (the board file's motor positions, 8 bytes after `board_outputs`); the event `ThrustGainLearned` is `HoverThrustLearned` (tag 23, the same `f32`). The header frame may be 3072 B since then (`MAX_FIRMWARE_FRAME`)); a different version is refused, never
 misread. A tag is never reused.
 
 ## On a block storage (`oxi_log::store`)
@@ -480,7 +480,7 @@ cap (0.3).
 
 From a simulated flight (`cargo run --release -p logdec --example
 sitl_flight -- steps target/steps.oxl --normal target/steps-n.oxl`: the
-5-inch plant with `VEH_PROP_IN` 5 in AltHold, a stick step of 0.4 per
+5-inch plant at half of PX4's default rate gains in AltHold, a stick step of 0.4 per
 axis and direction, each held 1.5 s), the normal-mode copy:
 
 ```text
@@ -511,7 +511,7 @@ vibration     : window 5.000 .. 11.480 s (the armed part)
   roll      0.171        0.081       0.111       0.099   101.4: 0.043, 60.7: 0.049, 51.6: 0.046
   pitch     0.171        0.080       0.107       0.106   93.7: 0.046, 41.5: 0.045, 74.8: 0.044
   yaw       7.711        0.307       7.654       0.877   55.7: 10.731, 83.0: 1.174, 28.4: 0.383
-  GYRO_LPF_HZ: keep 30 Hz; the strongest line (55.7 Hz on yaw, 10.73 deg/s peak) is a sustained oscillation of the body rate (see --oscillation): a limit cycle of the loop, which a filter does not cure (E19, E20 notes); look at the vehicle model (VEH_PROP_IN) and INDI_YAW_G2
+  GYRO_LPF_HZ: keep 30 Hz; the strongest line (55.7 Hz on yaw, 10.73 deg/s peak) is a sustained oscillation of the body rate (see --oscillation): a limit cycle of the loop, which a filter does not cure (E19, E20 notes); look at the rate gains (RATE_RP_P, RATE_RP_D, RATE_Y_P; ADR-0030 and the tuning page)
 oscillation   : window 5.000 .. 11.480 s (the armed part), gyro 250.0 Hz, 1.024 s windows every 0.256 s
   yaw     55.7 Hz    11.05 deg/s peak (max 11.17)  5.387 .. 11.019 s (5.6 s, 22 windows)
 motors        : window 5.000 .. 11.480 s (the armed part), 163 armed output samples every 40.0 ms (about 6.5 s)

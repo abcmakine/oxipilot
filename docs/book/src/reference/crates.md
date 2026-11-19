@@ -11,7 +11,7 @@
 | `core-mission` | `crates/core-mission` | GPL-3.0-or-later | Mission storage and validation |
 | `core-failsafe` | `crates/core-failsafe` | GPL-3.0-or-later | **Empty placeholder**: the failsafe is in `core-autopilot` (`supervise`) |
 | `core-compliance` | `crates/core-compliance` | GPL-3.0-or-later | Geofence, Remote ID, traffic management; depends on `core-types` only |
-| `core-autopilot` | `crates/core-autopilot` | GPL-3.0-or-later | `Autopilot::step` (modes, arming, failsafe, landing, thrust gain, gyro calibration), the parameter table (`params.rs`), the accelerometer calibration (`accel_cal.rs`) |
+| `core-autopilot` | `crates/core-autopilot` | GPL-3.0-or-later | `Autopilot::step` (modes, arming, failsafe, landing, hover thrust, gyro calibration), the parameter table (`params.rs`), the accelerometer calibration (`accel_cal.rs`) |
 | `oxi-bus` | `crates/bus` | GPL-3.0-or-later | Static topics between tasks and interrupts (platform side) |
 | `oxi-params` | `crates/params` | GPL-3.0-or-later | Parameter table and storage format |
 | `oxi-log` | `crates/log` | GPL-3.0-or-later | Input-complete log schema and encoder |

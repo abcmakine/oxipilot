@@ -1032,12 +1032,11 @@ async fn main(_thread: Spawner) {
         loop_rate_hz: f32::from(loop_hz),
         reset_cause: reset,
         params: table,
-        // The vehicle model of the frame the user chose (ADR-0016), scaled
-        // from the propeller size `VEH_PROP_IN` (ADR-0020; default 5 inches,
-        // the GEPRC): the INDI effectiveness has to match the airframe. The
-        // core still learns the thrust gain in flight
-        // (`Autopilot::thrust_gain`).
-        vehicle: core_vehicle::Vehicle::Multirotor(core_autopilot::params::vehicle(&table)),
+        // The frame the user chose (ADR-0016): all the control path takes
+        // of a vehicle (ADR-0030).
+        // The core learns the hover thrust in flight
+        // (`Autopilot::hover_thrust`).
+        vehicle: core_vehicle::Vehicle::Multirotor(core_autopilot::params::vehicle(&table, false)),
         board_outputs: MOTOR_COUNT.load(Ordering::Relaxed),
         platform_fault: platform_fault(),
         compliance: if bench {
@@ -1070,6 +1069,7 @@ async fn main(_thread: Spawner) {
             params: header_params,
             reset_cause: config.reset_cause,
             board_outputs: config.board_outputs,
+            board_positions: config.board_positions,
             platform_fault: config.platform_fault,
         },
         log::Mode::from_param(i32::from(choice.mode)),

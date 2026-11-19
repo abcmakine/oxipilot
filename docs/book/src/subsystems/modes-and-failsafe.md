@@ -39,9 +39,16 @@ flies attitude with:
   outputs are quiet: on the GEPRC (2026-11-17, props off) a yaw limit
   cycle of the rate loop itself (about 35..45 Hz, from the model's wrong
   yaw inertia) stayed on the outputs, aliased by the 8 Hz motor
-  telemetry into a steady-looking 100..150 us diagonal difference. The
-  cause and the fix are in [Control](control.md#control-effectiveness-the-model-from-the-propeller-size-adr-0020);
-  status slot 17 (`yaw osc ...`) shows the frequency on the board.
+  telemetry into a steady-looking 100..150 us diagonal difference (the
+  cause was INDI's vehicle model; since ADR-0030 the rate loop is PX4's
+  PID, [Control](control.md#rate-pid-adr-0030)); status slot 17
+  (`yaw osc ...`) shows the frequency on the board.
+- Since ADR-0030, with the throttle above idle while still landed (a
+  pilot's take-off in Stabilize or AltHold) the heading target follows the
+  measured heading every step in both settings, as it already did at idle,
+  so the heading held after lift-off is where the vehicle points when it
+  leaves the ground (PX4 and ArduPilot reset the yaw target on the ground
+  too). In the air both settings behave as before.
 - **1: the heading is held** while the stick is centred (the behaviour
   before 2026-11-17): the stick moves the heading target at its rate,
   and the attitude error pulls the vehicle back to it.
@@ -97,7 +104,12 @@ ADR-0024 D2 option B), for a flight without a pilot on the sticks:
   estimate's height frozen at arming, where `Outputs::height_m` reads
   zero: 0.3 m means 0.3 m above the ground the vehicle stands on, as the
   ground station is shown. Clamped to `TKO_ALT_MAX` (default 2 m) and to
-  the geofence ceiling. The climb is AltHold's own (`ALT_P` 1.5 /s on the
+  the geofence ceiling. **PX4's take-off ramp** (ADR-0030): the thrust
+  rises from zero over 3 s (the climb set point ramps from `-g / k_p`), the
+  climb integrator held at zero meanwhile; it stands on `THR_HOVER` (a
+  vehicle hovering at 0.7 against the default 0.5 is slow to leave the
+  ground: set it, or fly in Stabilize first, [tuning](../guides/first-flight-tuning.md)).
+  The climb is AltHold's own (`ALT_P` 1.5 /s on the
   height error, at most 1 m/s, the fence's climb limit on top); the
   landing detection is AltHold's, with a take-off request held until the
   vehicle has left the ground (`takeoff_pending`: a low target, under
@@ -143,22 +155,26 @@ Crazyflie).
   profile, to its cap (50 %); the ramp to 0.2..5 s; the hold to 0..10 s.
   `ThrustHopStarted` carries the values in effect.
 - **Profile**: from `MOT_IDLE` up to the ceiling over the ramp, the hold,
-  down at the same rate, then the core disarms by itself. As collective
-  thrust: n x max x level^2 (every motor at `level`, the allocation's
-  `cmd = sqrt(thrust / max)`), no tilt compensation. Attitude target
-  level, yaw rate zero, through the attitude P loop and the rate loop, the
-  usual mixer; the sticks are not read.
-- **On the ground**: the rate loop runs **without its incremental part**
-  (`AttitudeController::update_yaw_rate_direct`, moment = I x K_rate x
-  rate error), on the ground and in the air: the core cannot tell them
-  apart without a height, and INDI builds up moment while the ground holds
-  the vehicle (the classic tip-over at take-off). The proportional law
-  cannot; it gives up INDI's rejection of a steady disturbance (a small
-  steady tilt). No thrust-gain learning during a hop. `landed` turns false
-  (no zero-speed hint to the estimator; a plain disarm is then refused,
-  the forced one is not) once the level thrust reaches 90 % of the model's
-  hover thrust. Airmode is `ALLOC_AIRMODE` as always; with these small
-  moments it moves nothing on the ground.
+  down at the same rate, then the core disarms by itself. The collective is
+  the level motor command itself (ADR-0030: the mixer's actuators are
+  motor commands), no tilt compensation. Attitude target level, yaw rate
+  zero, through the attitude P loop and the rate loop, the usual mixer;
+  the sticks are not read.
+- **Rate loop** (ADR-0030): PX4's PID, as in every mode. Its integrator is
+  frozen only while the level command is at most idle + 0.01 (PX4's
+  maybe-landed rule for a manual throttle): without a height the core
+  cannot tell the ground from the air. So the integrator runs on the
+  ground through the ramp; held there near hover on a tilted floor it
+  winds to its 0.3 limit (known behaviour of the base values: ADR-0030).
+  The hover thrust is not learned during a hop. `landed` turns false (no
+  zero-speed hint to the estimator; a plain disarm is then refused, the
+  forced one is not) once the level command reaches 90 % of `THR_HOVER`.
+  Airmode is `ALLOC_AIRMODE` as always.
+- **With the errors of a real vehicle** (SITL bench error plant, ADR-0029,
+  ADR-0030): ceiling 0.72 on the nano tilts 3..5 degrees in the first second,
+  slides 0.2..0.3 m, turns about 10 degrees (scenario
+  `thrust_hop_bench_errors.toml`); the hop of before (INDI's proportional
+  law) tilted 18, slid 0.75 m and turned 28.
 - **Ends early**, ramping down from where it is at the same rate: `Land`
   (or `SetMode(Land)`; no Land mode, no height needed), the supervising
   link lost (ground station with `RC_NEED` 0, or RC once it supervises;
@@ -180,7 +196,8 @@ Crazyflie).
   `a_thrust_hop_is_acknowledged_said_and_ends_by_itself`; scenarios
   `scenarios/gcs/thrust_hop.toml` (nano: ceiling 0.72, the plant hovers at
   0.70; up 5.5 cm, level, touchdown 0.6 m/s, disarmed by itself),
-  `thrust_hop_link_loss.toml`, `thrust_hop_tip_over.toml`.
+  `thrust_hop_link_loss.toml`, `thrust_hop_tip_over.toml`,
+  `thrust_hop_bench_errors.toml`.
 
 ## Arming
 
@@ -408,11 +425,13 @@ the stick modes (Manual, Stabilize, AltHold, PositionHold), so the sticks
 can be checked on the desk ([bench profile](compliance.md#bench-profile)).
 
 In Stabilize and Manual the pilot's hand is the thrust: no ramp, landed
-after the 300 ms, and landed does not cut the motors. The thrust in
-newtons is no guide there until the thrust gain is learned (a
-thrust-to-weight 6.5 quad hovers at 15 % stick, which the reference
-model reads as 40 % of hover; a level hover used to latch landed in the
-air and cut the torque), so with a manual throttle:
+after the 300 ms, and landed does not cut the motors. The stick is the
+motor command (ADR-0030); with the stick above idle the rate loop runs on
+the ground too (its integrator only above idle + 0.01, PX4's rule). The
+thrust is no guide to "below hover" until the hover thrust is learned (a
+thrust-to-weight 6.5 quad hovers at a 39 % command against the default
+`THR_HOVER` 0.5; a level hover used to latch landed in the air and cut the
+torque), so with a manual throttle:
 
 - **landing** needs the stick at the bottom and a vertical estimate
   (without one "still" means nothing, as in SafetyOverride), as PX4 and
@@ -424,8 +443,8 @@ air and cut the torque), so with a manual throttle:
   torque in the air is the worse mistake;
 - the idle disarm timer runs only with the stick at the bottom.
 
-The thrust gain keeps learning while a manual-throttle touchdown is only
-suspected; with an automatic throttle it pauses, because there the
+The hover thrust estimate keeps learning while a manual-throttle
+touchdown is only suspected; with an automatic throttle it pauses, because there the
 suspicion is usually the ground already carrying the vehicle. PX4
 (ground contact, maybe landed, landed) and ArduPilot (motors at the lower
 limit first) stage it the same way.

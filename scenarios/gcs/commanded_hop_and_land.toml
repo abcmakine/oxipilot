@@ -3,7 +3,9 @@
 # roadmap CF6): no RC transmitter at all, RC_NEED 0 (the ground station
 # supervises), barometer height only (no GNSS, no compass). The ground
 # station's 1 Hz heartbeat runs throughout; it arms at 5 s, sends a
-# take-off to 0.3 m at 5.5 s and Land at 12 s. The core climbs in AltHold,
+# take-off to 0.3 m at 5.5 s and Land at 12 s. The core ramps the thrust
+# up over 3 s (PX4's take-off ramp, ADR-0030; THR_HOVER 0.7, PX4's Crazyflie
+# value), climbs in AltHold,
 # holds 0.3 m level, lands and disarms on the ground.
 
 [scenario]
@@ -13,7 +15,7 @@ vehicle = "quad_nano"
 duration_s = 20.0
 seed = 61
 rate_hz = 500.0
-params = { VEH_PROP_IN = 1.77, FS_HOLD_T = 0.0, RC_NEED = 0 }
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
 
 [[events]]
 t_s = 0.0
@@ -81,13 +83,13 @@ to_s = 12.0
 [[assert]]
 check = "max_alt_m"
 max = 0.4
-from_s = 8.0
+from_s = 10.0
 to_s = 12.0
 
 [[assert]]
 check = "min_alt_m"
 min = 0.2
-from_s = 8.0
+from_s = 10.0
 to_s = 12.0
 
 [[assert]]

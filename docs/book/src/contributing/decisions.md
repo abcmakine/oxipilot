@@ -29,7 +29,7 @@ that changes is updated in place with the reason, not silently.
 | 0019 | Control allocation from an effectiveness matrix (replaces 0016 §2) |
 | 0020 | Where the INDI control effectiveness comes from |
 | 0021 | The gyro filter chain |
-| 0022 | Parameters the core writes (learned thrust gain), and how the platform keeps them |
+| 0022 | Parameters the core writes (learned hover thrust since ADR-0030), and how the platform keeps them |
 | 0023 | Battery monitoring and its place in the failsafe chain |
 | 0024 | The Crazyflie as the first-flight vehicle |
 | 0025 | Bidirectional DShot: reading the ESC's eRPM reply (timer-paced DMA capture) |

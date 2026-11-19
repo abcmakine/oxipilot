@@ -3,7 +3,7 @@
 A parameter is a value the user may change in flight or on the ground and
 that is stored across resets. Something fixed for a whole run belongs in
 `Config` instead; something the core can learn should not be a parameter
-at all (the thrust gain is learned, see [Control](../subsystems/control.md)).
+at all (the hover thrust is learned, see [Control](../subsystems/control.md)).
 
 Background: [Parameters and storage](../subsystems/parameters.md).
 

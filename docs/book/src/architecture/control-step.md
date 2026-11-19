@@ -100,7 +100,7 @@ of `Autopilot` unless a crate is named.
  4 rc          keep the newest RcInput and its time
  5 inputs      apply_params; upload_mission; handle_commands; rc_switches (fresh frame only)
  6 supervise   RC loss/restore, failsafe hold, attitude/gyro/position loss, home, fence
- 7 control     thrust gain, motor model, mode branch, landing, idle disarm,
+ 7 control     rate gains, hover thrust, mode branch, landing, idle disarm,
    |           INDI, touchdown ramp, allocate_multirotor, bench_scale, sanitize
    v
  out.mode = self.mode; return out

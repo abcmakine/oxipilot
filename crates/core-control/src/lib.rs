@@ -1,24 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Control: attitude (P) → angular rate (INDI) and vertical speed (PI).
+//! Control: attitude (P) → angular rate (PID) and vertical speed (PI).
 //!
-//! # INDI
+//! # The rate loop (ADR-0030)
 //!
-//! Incremental nonlinear dynamic inversion uses only the inertia and the **measured**
-//! angular acceleration instead of a detailed vehicle model:
+//! PX4's multicopter rate controller (`mc_rate_control`, its behaviour and
+//! default numbers; clean-room log 2026-11-19), in our own code:
 //!
 //! ```text
-//! τ_cmd = τ_f + I · (α_des − α_f)
-//! α_des = K_rate ⊙ (ω_sp − ω_f)
+//! τ = K · (P ⊙ e + ∫ I ⊙ e dt − D ⊙ dω_f/dt + FF ⊙ ω_sp),   e = ω_sp − ω_f
 //! ```
 //!
-//! `α_f` is the derivative of the filtered gyro, `τ_f` is the "actually produced
-//! moment" estimate passed through the same filter (the vehicle plugin's motor model).
-//! Model error, wind and centre-of-gravity shift already show up in `α_f`, so
-//! the control law rejects them without modelling them separately. When allocation saturates,
-//! `τ_f` tracks what was actually produced, so the integrator has no windup.
+//! `τ` is a **normalised torque**, as PX4's: 1 is the full demand the
+//! normalised mixer maps to the actuators (ADR-0030), not newton-metres, so
+//! nothing in the loop knows the vehicle's mass, inertia or motors and the
+//! gains depend on the vehicle class (PX4 tunes them per airframe). `ω_f`
+//! is the gyro through the main low-pass (`GYRO_LPF_HZ`, ADR-0021); the
+//! derivative is taken on it, not on the error (a set point step gives no
+//! kick), and low-passed again ([`AttitudeGains::d_filter_hz`],
+//! `GYRO_DLPF_HZ`, PX4 `IMU_DGYRO_CUTOFF`, default [`D_LPF_HZ`]).
+//! Oxipilot has no feed-forward and `K` is 1 (PX4's defaults).
 //!
-//! The two filters must be **the same**: a phase difference between them turns
-//! into a permanent error in the incremental law.
+//! The integrator, as PX4's: bounded per axis ([`AttitudeGains::i_max`],
+//! PX4 `MC_RR_INT_LIM` 0.3), its gain reduced for large errors (the
+//! factor `1 − (e / 400 deg/s)²`, PX4's remedy for the bounce-back after a
+//! flip), not grown towards a side the mixer could not deliver on the last
+//! step, frozen while the caller says the vehicle may be landed
+//! ([`AttitudeController::set_integrating`]: PX4 freezes it while landed or
+//! maybe landed), and cleared by a reset (PX4 at disarm).
 #![no_std]
 #![forbid(unsafe_code)]
 #![forbid(clippy::mem_forget)]
@@ -28,28 +36,54 @@ use core_math::QuatExt;
 use core_math::filter::LowPass2V3;
 use core_types::{Quat, SaturationFlags, Vec3};
 
+/// Default cutoff of the first-order low-pass on the derivative term, Hz
+/// (PX4's `IMU_DGYRO_CUTOFF` default): the derivative of a gyro amplifies
+/// its noise with frequency.
+pub const D_LPF_HZ: f32 = 30.0;
+
+/// Rate error at which the integrator's gain has fallen to zero, rad/s
+/// (PX4: 400 deg/s; up to 100 deg/s the gain is almost whole, at 200 deg/s
+/// three quarters).
+pub const I_FACTOR_RPS: f32 = 400.0 * core::f32::consts::PI / 180.0;
+
 /// Attitude and angular-rate controller gains.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct AttitudeGains {
     /// Attitude error → angular-rate target, 1/s.
     pub att_p: Vec3,
-    /// Angular-rate error → requested angular acceleration, 1/s.
-    pub rate_k: Vec3,
     /// Angular-rate target limit, rad/s.
     pub rate_max_rps: Vec3,
-    /// Cutoff frequency of the gyro and moment-estimate filter, Hz.
+    /// Cutoff frequency of the gyro low-pass, Hz.
     pub filter_hz: f32,
+    /// Cutoff frequency of the D term's low-pass, Hz.
+    pub d_filter_hz: f32,
+    /// Rate error → normalised torque, per rad/s.
+    pub rate_p: Vec3,
+    /// Integrated rate error → normalised torque, per rad.
+    pub rate_i: Vec3,
+    /// Angular acceleration → normalised torque, per rad/s².
+    pub rate_d: Vec3,
+    /// Bound of the integrator, normalised torque.
+    pub i_max: Vec3,
 }
 
 impl AttitudeGains {
-    /// Initial gains for a 2 kg class multicopter.
+    /// PX4's defaults: attitude P 6.5 / 6.5 / 2.8 (`MC_ROLL_P`, `MC_PITCH_P`,
+    /// `MC_YAW_P`), rate limits 220 / 220 / 200 deg/s (`MC_*RATE_MAX`), rate
+    /// P 0.15 / 0.15 / 0.2, I 0.2 / 0.2 / 0.1, D 0.003 / 0.003 / 0
+    /// (`MC_*RATE_P/I/D`), integrator limit 0.3 (`MC_*_INT_LIM`).
     #[must_use]
     pub const fn multirotor_default() -> Self {
+        const DEG: f32 = core::f32::consts::PI / 180.0;
         Self {
-            att_p: Vec3::new(7.0, 7.0, 3.0),
-            rate_k: Vec3::new(25.0, 25.0, 12.0),
-            rate_max_rps: Vec3::new(4.0, 4.0, 2.0),
-            filter_hz: 30.0,
+            att_p: Vec3::new(6.5, 6.5, 2.8),
+            rate_max_rps: Vec3::new(220.0 * DEG, 220.0 * DEG, 200.0 * DEG),
+            filter_hz: 60.0,
+            d_filter_hz: D_LPF_HZ,
+            rate_p: Vec3::new(0.15, 0.15, 0.2),
+            rate_i: Vec3::new(0.2, 0.2, 0.1),
+            rate_d: Vec3::new(0.003, 0.003, 0.0),
+            i_max: Vec3::new(0.3, 0.3, 0.3),
         }
     }
 }
@@ -63,16 +97,21 @@ pub struct AttitudeSetpoint {
     pub yaw_rate_ff_rps: f32,
 }
 
-/// Attitude + INDI angular-rate controller.
+/// Attitude P + angular-rate PID controller.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct AttitudeController {
     gains: AttitudeGains,
     dt_s: f32,
     gyro_f: LowPass2V3,
-    torque_f: LowPass2V3,
     prev_gyro_f: Vec3,
-    yaw_g2: f32,
-    yaw_inc_nm: f32,
+    /// Filtered derivative of the filtered gyro, rad/s².
+    accel_f: Vec3,
+    /// First-order coefficient of the derivative's low-pass.
+    d_alpha: f32,
+    integ: Vec3,
+    integrating: bool,
+    /// Signed torque the mixer could not deliver on the last step.
+    unallocated: Vec3,
     /// The body-rate target of the last rate-loop step, rad/s; zero after
     /// a reset (logged as the rate setpoint).
     rate_sp_rps: Vec3,
@@ -87,14 +126,22 @@ impl AttitudeController {
         } else {
             0.0
         };
+        let d_hz = if gains.d_filter_hz.is_finite() && gains.d_filter_hz > 0.0 {
+            gains.d_filter_hz
+        } else {
+            D_LPF_HZ
+        };
+        let rc = 1.0 / (2.0 * core::f32::consts::PI * d_hz);
         Self {
             gains,
             dt_s,
             gyro_f: LowPass2V3::new(gains.filter_hz, loop_rate_hz),
-            torque_f: LowPass2V3::new(gains.filter_hz, loop_rate_hz),
             prev_gyro_f: Vec3::ZERO,
-            yaw_g2: 0.0,
-            yaw_inc_nm: 0.0,
+            accel_f: Vec3::ZERO,
+            d_alpha: if dt_s > 0.0 { dt_s / (dt_s + rc) } else { 0.0 },
+            integ: Vec3::ZERO,
+            integrating: false,
+            unallocated: Vec3::ZERO,
             rate_sp_rps: Vec3::ZERO,
         }
     }
@@ -107,26 +154,49 @@ impl AttitudeController {
         self.rate_sp_rps
     }
 
-    /// The rotor-acceleration share of the yaw effectiveness, `G2 / G1`
-    /// (ADR-0020 stage b): how much more yaw a command step makes in its
-    /// first step through the rotors' spin-up reaction than through their
-    /// drag torque. The yaw increment becomes
-    /// `(J_z Δα + g2 · previous increment) / (1 + g2)`: the same increment
-    /// as without it once steady, but a step is spread over about
-    /// `(1 + g2)` steps instead of being thrown at rotors whose reaction
-    /// alone would overshoot it. 0 (the default) is plain INDI; a negative
-    /// or non-finite value counts as 0.
-    pub fn set_yaw_g2(&mut self, g2: f32) {
-        self.yaw_g2 = if g2.is_finite() { g2.max(0.0) } else { 0.0 };
+    /// The integrator, normalised torque.
+    #[must_use]
+    pub const fn integrator(&self) -> Vec3 {
+        self.integ
     }
 
-    /// Settles the filters to the given instantaneous values (at arming and
-    /// every step while control is disabled: no jump when it engages).
-    pub fn reset(&mut self, gyro_rps: Vec3, torque_est_nm: Vec3) {
+    /// The rate-loop gains (P, I, D and the integrator bound); a negative
+    /// or non-finite component counts as zero. The attitude gains and the
+    /// filter stay as built.
+    pub fn set_rate_gains(&mut self, p: Vec3, i: Vec3, d: Vec3) {
+        let f = |v: Vec3| {
+            let c = |x: f32| if x.is_finite() { x.max(0.0) } else { 0.0 };
+            Vec3::new(c(v.x), c(v.y), c(v.z))
+        };
+        self.gains.rate_p = f(p);
+        self.gains.rate_i = f(i);
+        self.gains.rate_d = f(d);
+    }
+
+    /// Whether the integrator may grow this step: `false` while the vehicle
+    /// may be on the ground (landed, or a take-off that has not left it),
+    /// where a held attitude error would wind it up against the floor. It
+    /// keeps its value while frozen.
+    pub const fn set_integrating(&mut self, on: bool) {
+        self.integrating = on;
+    }
+
+    /// The signed torque the mixer left out on the last step (demanded
+    /// minus achieved, normalised): the integrator does not grow towards
+    /// that side. A non-finite component counts as zero.
+    pub fn set_unallocated(&mut self, u: Vec3) {
+        let f = |x: f32| if x.is_finite() { x } else { 0.0 };
+        self.unallocated = Vec3::new(f(u.x), f(u.y), f(u.z));
+    }
+
+    /// Settles the filters to `gyro_rps` and clears the integrator (at
+    /// arming and every step while control is disabled: no jump when it
+    /// engages).
+    pub fn reset(&mut self, gyro_rps: Vec3) {
         self.gyro_f.reset(gyro_rps);
-        self.torque_f.reset(torque_est_nm);
         self.prev_gyro_f = gyro_rps;
-        self.yaw_inc_nm = 0.0;
+        self.accel_f = Vec3::ZERO;
+        self.integ = Vec3::ZERO;
         self.rate_sp_rps = Vec3::ZERO;
     }
 
@@ -153,115 +223,70 @@ impl AttitudeController {
         )
     }
 
-    /// One step: moment command (body, N·m).
-    ///
-    /// `gyro_rps` is the bias-corrected angular rate, `torque_est_nm` is the estimate of the
-    /// moment the motors actually produced with the previous command, `inertia_kgm2` is the
-    /// diagonal inertia.
-    pub fn update(
-        &mut self,
-        att: Quat,
-        gyro_rps: Vec3,
-        sp: &AttitudeSetpoint,
-        torque_est_nm: Vec3,
-        inertia_kgm2: Vec3,
-    ) -> Vec3 {
+    /// One step: normalised torque command (body).
+    pub fn update(&mut self, att: Quat, gyro_rps: Vec3, sp: &AttitudeSetpoint) -> Vec3 {
         let w_sp = self.rate_setpoint(att, sp);
-        self.update_rate(gyro_rps, w_sp, torque_est_nm, inertia_kgm2)
+        self.update_rate(gyro_rps, w_sp)
     }
 
     /// One step with the yaw as a rate only (Betaflight angle mode): roll
     /// and pitch rates come from the attitude error as in [`Self::update`],
     /// the body yaw rate target is the feed-forward alone, so no heading
     /// error ever reaches the yaw torque.
-    pub fn update_yaw_rate(
-        &mut self,
-        att: Quat,
-        gyro_rps: Vec3,
-        sp: &AttitudeSetpoint,
-        torque_est_nm: Vec3,
-        inertia_kgm2: Vec3,
-    ) -> Vec3 {
+    pub fn update_yaw_rate(&mut self, att: Quat, gyro_rps: Vec3, sp: &AttitudeSetpoint) -> Vec3 {
         let w = self.rate_setpoint(att, sp);
         let w_sp = Vec3::new(
             w.x,
             w.y,
             clamp_sym(sp.yaw_rate_ff_rps, self.gains.rate_max_rps.z),
         );
-        self.update_rate(gyro_rps, w_sp, torque_est_nm, inertia_kgm2)
+        self.update_rate(gyro_rps, w_sp)
     }
 
-    /// [`Self::update_yaw_rate`] without the incremental part: the moment is
-    /// `I · K_rate ⊙ (ω_sp − ω_f)` alone, from the same filtered gyro, with
-    /// no estimate of the moment produced added to it. It cannot build up
-    /// moment while the ground holds the vehicle (INDI does: the commanded
-    /// moment grows every step the vehicle does not turn), at the price of
-    /// INDI's disturbance rejection: a constant disturbance moment leaves a
-    /// small steady rate (and attitude) error. The moment filter is kept
-    /// settled at zero, so a later INDI step starts from no increment.
-    pub fn update_yaw_rate_direct(
-        &mut self,
-        att: Quat,
-        gyro_rps: Vec3,
-        sp: &AttitudeSetpoint,
-        inertia_kgm2: Vec3,
-    ) -> Vec3 {
-        let w = self.rate_setpoint(att, sp);
-        let w_sp = Vec3::new(
-            w.x,
-            w.y,
-            clamp_sym(sp.yaw_rate_ff_rps, self.gains.rate_max_rps.z),
-        );
-        self.update_rate_direct(gyro_rps, w_sp, inertia_kgm2)
-    }
-
-    /// The angular-rate loop without the incremental part (see
-    /// [`Self::update_yaw_rate_direct`]): `w_sp` is the body rate target.
-    pub fn update_rate_direct(&mut self, gyro_rps: Vec3, w_sp: Vec3, inertia_kgm2: Vec3) -> Vec3 {
+    /// The angular-rate PID: `w_sp` is the body angular-rate target. It
+    /// needs no attitude (damping with `w_sp = 0` works on the gyro alone).
+    pub fn update_rate(&mut self, gyro_rps: Vec3, w_sp: Vec3) -> Vec3 {
         self.rate_sp_rps = if w_sp.is_finite() { w_sp } else { Vec3::ZERO };
         let w_f = self.gyro_f.apply(gyro_rps);
-        self.prev_gyro_f = w_f;
-        self.torque_f.reset(Vec3::ZERO);
-        self.yaw_inc_nm = 0.0;
-        let k = self.gains.rate_k;
-        let e = self.rate_sp_rps - w_f;
-        let tau = Vec3::new(
-            inertia_kgm2.x * k.x * e.x,
-            inertia_kgm2.y * k.y * e.y,
-            inertia_kgm2.z * k.z * e.z,
-        );
-        if tau.is_finite() { tau } else { Vec3::ZERO }
-    }
-
-    /// Angular-rate loop only (INDI): `w_sp` is the body angular-rate target.
-    ///
-    /// It can also be used without an attitude estimate (e.g. damping with `w_sp = 0`):
-    /// INDI relies only on the gyro and the moment estimate.
-    pub fn update_rate(
-        &mut self,
-        gyro_rps: Vec3,
-        w_sp: Vec3,
-        torque_est_nm: Vec3,
-        inertia_kgm2: Vec3,
-    ) -> Vec3 {
-        self.rate_sp_rps = if w_sp.is_finite() { w_sp } else { Vec3::ZERO };
-        let w_f = self.gyro_f.apply(gyro_rps);
-        let tau_f = self.torque_f.apply(torque_est_nm);
-        let alpha_f = if self.dt_s > 0.0 {
+        let raw = if self.dt_s > 0.0 {
             (w_f - self.prev_gyro_f) / self.dt_s
         } else {
             Vec3::ZERO
         };
         self.prev_gyro_f = w_f;
-
-        let k = self.gains.rate_k;
-        let e = w_sp - w_f;
-        let alpha_des = Vec3::new(k.x * e.x, k.y * e.y, k.z * e.z);
-        let d = alpha_des - alpha_f;
-        let g2 = self.yaw_g2;
-        let yaw_inc = (inertia_kgm2.z * d.z + g2 * self.yaw_inc_nm) / (1.0 + g2);
-        self.yaw_inc_nm = if yaw_inc.is_finite() { yaw_inc } else { 0.0 };
-        let tau = tau_f + Vec3::new(inertia_kgm2.x * d.x, inertia_kgm2.y * d.y, yaw_inc);
+        if raw.is_finite() {
+            self.accel_f = self.accel_f + (raw - self.accel_f) * self.d_alpha;
+        }
+        if !self.accel_f.is_finite() {
+            self.accel_f = Vec3::ZERO;
+        }
+        let g = self.gains;
+        let e = self.rate_sp_rps - w_f;
+        if self.integrating && e.is_finite() {
+            let step = |i: f32, ki: f32, e: f32, left: f32, lim: f32| {
+                // Not towards a side the mixer could not deliver.
+                if (left > 0.0 && e > 0.0) || (left < 0.0 && e < 0.0) {
+                    i
+                } else {
+                    // Less integration for a large error (PX4's factor).
+                    let r = e / I_FACTOR_RPS;
+                    let f = (1.0 - r * r).max(0.0);
+                    clamp_sym(i + f * ki * e * self.dt_s, lim)
+                }
+            };
+            let u = self.unallocated;
+            self.integ = Vec3::new(
+                step(self.integ.x, g.rate_i.x, e.x, u.x, g.i_max.x),
+                step(self.integ.y, g.rate_i.y, e.y, u.y, g.i_max.y),
+                step(self.integ.z, g.rate_i.z, e.z, u.z, g.i_max.z),
+            );
+        }
+        let a = self.accel_f;
+        let tau = Vec3::new(
+            g.rate_p.x * e.x + self.integ.x - g.rate_d.x * a.x,
+            g.rate_p.y * e.y + self.integ.y - g.rate_d.y * a.y,
+            g.rate_p.z * e.z + self.integ.z - g.rate_d.z * a.z,
+        );
         if tau.is_finite() { tau } else { Vec3::ZERO }
     }
 }
@@ -290,6 +315,12 @@ impl ClimbRateController {
     /// Resets the integrator.
     pub fn reset(&mut self) {
         self.integ = 0.0;
+    }
+
+    /// The proportional gain, (m/s²) per (m/s).
+    #[must_use]
+    pub const fn kp(&self) -> f32 {
+        self.kp
     }
 
     /// Requested upward acceleration, m/s². `sat` is the saturation of the previous allocation: thrust
@@ -453,23 +484,131 @@ mod tests {
     #[test]
     fn the_rate_target_handed_to_the_rate_loop_is_kept_for_the_log() {
         let mut c = controller();
-        let i = Vec3::new(0.01, 0.01, 0.02);
         let sp = AttitudeSetpoint {
             att: attitude_from_euler(0.3, 0.0, 0.0),
             yaw_rate_ff_rps: 0.0,
         };
         let w = c.rate_setpoint(Quat::IDENTITY, &sp);
-        let _ = c.update(Quat::IDENTITY, Vec3::ZERO, &sp, Vec3::ZERO, i);
+        let _ = c.update(Quat::IDENTITY, Vec3::ZERO, &sp);
         assert_eq!(c.rate_setpoint_rps(), w);
-        // Rate mode: the target is the one given.
-        let _ = c.update_rate(Vec3::ZERO, Vec3::new(1.0, -2.0, 0.5), Vec3::ZERO, i);
+        let _ = c.update_rate(Vec3::ZERO, Vec3::new(1.0, -2.0, 0.5));
         assert_eq!(c.rate_setpoint_rps(), Vec3::new(1.0, -2.0, 0.5));
-        // A NaN target is logged as no target, and a reset clears it.
-        let _ = c.update_rate(Vec3::ZERO, Vec3::new(f32::NAN, 0.0, 0.0), Vec3::ZERO, i);
+        let _ = c.update_rate(Vec3::ZERO, Vec3::new(f32::NAN, 0.0, 0.0));
         assert_eq!(c.rate_setpoint_rps(), Vec3::ZERO);
-        let _ = c.update_rate(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::ZERO, i);
-        c.reset(Vec3::ZERO, Vec3::ZERO);
+        let _ = c.update_rate(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0));
+        c.reset(Vec3::ZERO);
         assert_eq!(c.rate_setpoint_rps(), Vec3::ZERO);
+    }
+
+    #[test]
+    fn with_yaw_as_a_rate_a_heading_error_asks_for_no_yaw_torque() {
+        let sp = AttitudeSetpoint {
+            att: attitude_from_euler(0.2, 0.0, 0.7),
+            yaw_rate_ff_rps: 0.0,
+        };
+        let mut full = controller();
+        let mut rate = controller();
+        let a = full.update(Quat::IDENTITY, Vec3::ZERO, &sp);
+        let b = rate.update_yaw_rate(Quat::IDENTITY, Vec3::ZERO, &sp);
+        assert!(a.z > 1e-3, "{a:?}");
+        assert!(b.z.abs() < 1e-6 && b.x > 1e-3, "{b:?}");
+        // The stick's rate still turns it, within the yaw rate limit.
+        let sp = AttitudeSetpoint {
+            yaw_rate_ff_rps: 50.0,
+            ..sp
+        };
+        let mut c = controller();
+        let w = c.update_yaw_rate(Quat::IDENTITY, Vec3::ZERO, &sp);
+        let g = AttitudeGains::multirotor_default();
+        assert!((w.z - g.rate_p.z * g.rate_max_rps.z).abs() < 1e-5, "{w:?}");
+    }
+
+    #[test]
+    fn a_frozen_integrator_does_not_grow_against_a_held_error() {
+        // 2 degrees of roll error the ground holds: while the vehicle may be
+        // on the ground the torque stays the proportional one; released, the
+        // integrator grows, and stops at its bound.
+        let sp = AttitudeSetpoint {
+            att: attitude_from_euler(0.035, 0.0, 0.0),
+            yaw_rate_ff_rps: 0.0,
+        };
+        let g = AttitudeGains::multirotor_default();
+        let mut c = controller();
+        let first = c.update(Quat::IDENTITY, Vec3::ZERO, &sp);
+        let mut t = first;
+        for _ in 0..5000 {
+            t = c.update(Quat::IDENTITY, Vec3::ZERO, &sp);
+        }
+        assert!((t.x - first.x).abs() < 1e-6, "{t:?} {first:?}");
+        assert!((t.x - g.rate_p.x * g.att_p.x * 0.035).abs() < 1e-4);
+        c.set_integrating(true);
+        for _ in 0..50_000 {
+            let _ = c.update(Quat::IDENTITY, Vec3::ZERO, &sp);
+        }
+        assert!(
+            (c.integrator().x - g.i_max.x).abs() < 1e-6,
+            "{:?}",
+            c.integrator()
+        );
+        // Frozen again: kept; a reset clears it.
+        c.set_integrating(false);
+        let _ = c.update(Quat::IDENTITY, Vec3::ZERO, &sp);
+        assert!((c.integrator().x - g.i_max.x).abs() < 1e-6);
+        c.reset(Vec3::ZERO);
+        assert_eq!(c.integrator(), Vec3::ZERO);
+    }
+
+    #[test]
+    fn the_integrator_does_not_grow_towards_a_side_the_mixer_could_not_deliver() {
+        let mut c = controller();
+        c.set_integrating(true);
+        c.set_unallocated(Vec3::new(0.1, -0.1, f32::NAN));
+        for _ in 0..100 {
+            let _ = c.update_rate(Vec3::ZERO, Vec3::new(1.0, -1.0, 0.0));
+        }
+        assert_eq!(c.integrator(), Vec3::ZERO);
+        // The other way it may (it unwinds).
+        for _ in 0..100 {
+            let _ = c.update_rate(Vec3::ZERO, Vec3::new(-1.0, 1.0, 0.0));
+        }
+        assert!(c.integrator().x < 0.0 && c.integrator().y > 0.0);
+    }
+
+    #[test]
+    fn the_derivative_acts_on_the_gyro_not_on_the_set_point() {
+        let mut c = controller();
+        let a = c.update_rate(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0));
+        let g = AttitudeGains::multirotor_default();
+        assert!((a.x - g.rate_p.x).abs() < 1e-6, "{a:?}");
+        // A roll rate growing opposes itself through D.
+        let mut d = controller();
+        let mut t = Vec3::ZERO;
+        for k in 0..100u16 {
+            t = d.update_rate(Vec3::new(f32::from(k) * 0.01, 0.0, 0.0), Vec3::ZERO);
+        }
+        let p_only = -g.rate_p.x * 0.99;
+        assert!(t.x < p_only, "{t:?} vs {p_only}");
+    }
+
+    #[test]
+    fn nan_input_produces_a_finite_torque_and_bad_gains_count_as_zero() {
+        let mut c = controller();
+        let sp = AttitudeSetpoint {
+            att: Quat::IDENTITY,
+            yaw_rate_ff_rps: 0.0,
+        };
+        let tau = c.update(Quat::IDENTITY, Vec3::new(f32::NAN, 0.0, 0.0), &sp);
+        assert!(tau.is_finite());
+        let mut z = controller();
+        z.set_rate_gains(
+            Vec3::new(f32::NAN, -1.0, 0.0),
+            Vec3::ZERO,
+            Vec3::new(f32::INFINITY, 0.0, 0.0),
+        );
+        assert_eq!(
+            z.update_rate(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)),
+            Vec3::ZERO
+        );
     }
 
     #[test]
@@ -503,135 +642,15 @@ mod tests {
             yaw_rate_ff_rps: 0.0,
         };
         let w = c.rate_setpoint(Quat::IDENTITY, &sp);
-        assert!((w.z - 2.0).abs() < 1e-4, "{w:?}");
+        let lim = AttitudeGains::multirotor_default().rate_max_rps.z;
+        assert!((w.z - lim).abs() < 1e-4, "{w:?}");
         // The sign-flipped quaternion of the same attitude gives the same result.
         let q = attitude_from_euler(0.0, 0.0, 2.97);
         let sp2 = AttitudeSetpoint {
             att: Quat::new(-q.w, -q.x, -q.y, -q.z),
             yaw_rate_ff_rps: 0.0,
         };
-        assert!((c.rate_setpoint(Quat::IDENTITY, &sp2).z - 2.0).abs() < 1e-4);
-    }
-
-    #[test]
-    fn with_yaw_as_a_rate_a_heading_error_asks_for_no_yaw_torque() {
-        // 40° heading error, stick centred: the full update asks for a yaw
-        // moment, the rate-only one for none; roll is corrected in both.
-        let sp = AttitudeSetpoint {
-            att: attitude_from_euler(0.2, 0.0, 0.7),
-            yaw_rate_ff_rps: 0.0,
-        };
-        let inertia = Vec3::new(0.02, 0.02, 0.04);
-        let mut full = controller();
-        let mut rate = controller();
-        let a = full.update(Quat::IDENTITY, Vec3::ZERO, &sp, Vec3::ZERO, inertia);
-        let b = rate.update_yaw_rate(Quat::IDENTITY, Vec3::ZERO, &sp, Vec3::ZERO, inertia);
-        assert!(a.z > 1e-3, "{a:?}");
-        assert!(b.z.abs() < 1e-6 && b.x > 1e-3, "{b:?}");
-        // The stick's rate still turns it, within the yaw rate limit.
-        let sp = AttitudeSetpoint {
-            yaw_rate_ff_rps: 50.0,
-            ..sp
-        };
-        let mut c = controller();
-        let w = c.update_yaw_rate(Quat::IDENTITY, Vec3::ZERO, &sp, Vec3::ZERO, inertia);
-        assert!((w.z - inertia.z * 12.0 * 2.0).abs() < 1e-4, "{w:?}");
-    }
-
-    #[test]
-    fn held_on_the_ground_the_direct_rate_loop_does_not_build_up_moment() {
-        // 2 degrees of roll error, the vehicle cannot turn (the ground holds
-        // it): INDI's commanded moment grows step after step (its estimate
-        // of the moment produced follows the command), the direct law's
-        // stays the same proportional moment.
-        let sp = AttitudeSetpoint {
-            att: attitude_from_euler(0.035, 0.0, 0.0),
-            yaw_rate_ff_rps: 0.0,
-        };
-        let inertia = Vec3::new(1.66e-5, 1.66e-5, 2.93e-5);
-        let mut indi = controller();
-        let mut direct = controller();
-        let (mut tau_i, mut tau_d) = (Vec3::ZERO, Vec3::ZERO);
-        let mut first_d = None;
-        for _ in 0..500 {
-            tau_i = indi.update_yaw_rate(Quat::IDENTITY, Vec3::ZERO, &sp, tau_i, inertia);
-            tau_d = direct.update_yaw_rate_direct(Quat::IDENTITY, Vec3::ZERO, &sp, inertia);
-            first_d.get_or_insert(tau_d);
-        }
-        let first_d = first_d.unwrap_or(Vec3::ZERO);
-        assert!(tau_i.x > 20.0 * tau_d.x, "{tau_i:?} {tau_d:?}");
-        assert!((tau_d - first_d).max_abs() < 1e-9, "{tau_d:?} {first_d:?}");
-        let expect = inertia.x * 25.0 * 7.0 * 0.035;
-        assert!((tau_d.x - expect).abs() < 0.02 * expect, "{tau_d:?}");
-        assert!(tau_d.z.abs() < 1e-9 && direct.rate_setpoint_rps().x > 0.0);
-        // A NaN rate gives no moment.
-        let w = direct.update_rate_direct(Vec3::new(f32::NAN, 0.0, 0.0), Vec3::ZERO, inertia);
-        assert!(w.is_finite());
-    }
-
-    #[test]
-    fn indi_keeps_the_estimated_moment_when_still_and_on_target() {
-        let mut c = controller();
-        let tau0 = Vec3::new(0.01, -0.02, 0.003);
-        c.reset(Vec3::ZERO, tau0);
-        let sp = AttitudeSetpoint {
-            att: Quat::IDENTITY,
-            yaw_rate_ff_rps: 0.0,
-        };
-        let tau = c.update(
-            Quat::IDENTITY,
-            Vec3::ZERO,
-            &sp,
-            tau0,
-            Vec3::new(0.02, 0.02, 0.04),
-        );
-        assert!((tau - tau0).max_abs() < 1e-5, "{tau:?}");
-    }
-
-    #[test]
-    fn the_rotor_term_spreads_a_yaw_step_but_ends_at_the_same_increment() {
-        let inertia = Vec3::new(0.0016, 0.0018, 0.003);
-        let w_sp = Vec3::new(0.0, 0.0, 1.0);
-        let mut plain = controller();
-        let mut g2 = controller();
-        g2.set_yaw_g2(99.0);
-        let a = plain.update_rate(Vec3::ZERO, w_sp, Vec3::ZERO, inertia);
-        let b = g2.update_rate(Vec3::ZERO, w_sp, Vec3::ZERO, inertia);
-        // First step: a hundredth of the plain increment; roll and pitch untouched.
-        assert!((b.z - a.z / 100.0).abs() < 1e-6, "{a:?} {b:?}");
-        assert_eq!((a.x, a.y), (b.x, b.y));
-        // Held demand: it converges on the plain increment.
-        let mut last = b;
-        for _ in 0..2000 {
-            last = g2.update_rate(Vec3::ZERO, w_sp, Vec3::ZERO, inertia);
-        }
-        assert!((last.z - a.z).abs() < 1e-3 * a.z, "{last:?} vs {a:?}");
-        // A reset forgets the spread increment.
-        g2.reset(Vec3::ZERO, Vec3::ZERO);
-        let c = g2.update_rate(Vec3::ZERO, w_sp, Vec3::ZERO, inertia);
-        assert!((c.z - b.z).abs() < 1e-6);
-        // Nonsense is plain INDI.
-        g2.set_yaw_g2(f32::NAN);
-        g2.reset(Vec3::ZERO, Vec3::ZERO);
-        let d = g2.update_rate(Vec3::ZERO, w_sp, Vec3::ZERO, inertia);
-        assert!((d.z - a.z).abs() < 1e-6);
-    }
-
-    #[test]
-    fn nan_input_produces_zero_moment() {
-        let mut c = controller();
-        let sp = AttitudeSetpoint {
-            att: Quat::IDENTITY,
-            yaw_rate_ff_rps: 0.0,
-        };
-        let tau = c.update(
-            Quat::IDENTITY,
-            Vec3::new(f32::NAN, 0.0, 0.0),
-            &sp,
-            Vec3::ZERO,
-            Vec3::new(0.02, 0.02, 0.04),
-        );
-        assert!(tau.is_finite());
+        assert!((c.rate_setpoint(Quat::IDENTITY, &sp2).z - lim).abs() < 1e-4);
     }
 
     #[test]

@@ -185,6 +185,7 @@ fn header_round_trips() {
         params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
         reset_cause: core_types::ResetCause::Watchdog,
         board_outputs: 4,
+        board_positions: [1, 4, 2, 3, 0, 0, 0, 0],
         platform_fault: true,
     };
     let mut buf = [0u8; RECOMMENDED_BUF];
@@ -210,6 +211,7 @@ fn different_schema_version_is_rejected() {
         params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
         reset_cause: core_types::ResetCause::PowerOn,
         board_outputs: 0,
+        board_positions: [0; 8],
         platform_fault: false,
     };
     let mut buf = [0u8; RECOMMENDED_BUF];
@@ -349,7 +351,7 @@ fn events_with_a_payload_added_late_round_trip() {
             done: 0b10_1001,
         },
         Event::AccelCalibration { ok: false },
-        Event::ThrustGainLearned { gain: 1.234 },
+        Event::HoverThrustLearned { hover: 1.234 },
         Event::BatteryDetected {
             cells: 4,
             voltage_v: 16.1,

@@ -45,7 +45,7 @@ const MODE: u32 = 3;
 const GYRO_CAL: u32 = 4;
 const ACCEL_SIDE: u32 = 5;
 const ACCEL_CAL: u32 = 6;
-/// `a << 8 | b` is the learned thrust gain in thousandths.
+/// `a << 8 | b` is the learned hover thrust in thousandths.
 const THRUST_GAIN: u32 = 7;
 /// Battery notices: `a << 8 | b` is the pack voltage in centivolts, the
 /// cell count rides in bits 24..31.
@@ -98,12 +98,12 @@ pub fn scan(o: &Outputs) {
             }
             Event::BatteryWarning { voltage_v } => BATTERY_LOW << 16 | centivolts(voltage_v),
             Event::BatteryCritical { voltage_v } => BATTERY_CRITICAL << 16 | centivolts(voltage_v),
-            Event::ThrustGainLearned { gain } => {
+            Event::HoverThrustLearned { hover: gain } => {
                 crate::params::note_gain(gain);
                 #[allow(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
-                    reason = "THR_GAIN is 0.3..5: 300..5000"
+                    reason = "THR_HOVER is 0.05..0.95: 50..950"
                 )]
                 let milli = (gain * 1000.0) as u32 & 0xFFFF;
                 THRUST_GAIN << 16 | milli
@@ -232,7 +232,7 @@ pub fn take() -> Option<StatusText> {
             let gain = milli as f32 / 1000.0;
             let _ = write!(
                 t,
-                "thrust gain {}.{:03} learned",
+                "hover thrust {}.{:03} learned",
                 milli / 1000,
                 milli % 1000
             );

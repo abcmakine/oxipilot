@@ -263,7 +263,7 @@ impl Motors {
     /// Takes the output roles and directions from `table`; a new direction
     /// starts a burst of direction commands at once.
     fn follow(&mut self, table: &Params) {
-        let roles = params::motor_outputs(table, self.frame);
+        let roles = params::motor_outputs(table, self.frame, &params::NO_BOARD_POSITIONS);
         for (slot, role) in self.map.iter_mut().zip(roles) {
             *slot = role;
         }

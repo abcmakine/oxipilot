@@ -1,6 +1,6 @@
 # ADR-0025: Bidirectional DShot, reading the ESC's eRPM reply
 
-**Status:** Accepted
+**Status:** Accepted. Note (ADR-0030, 2026-11-19): the motor speeds no longer feed an INDI actuator state (INDI is gone); the RPM notch stays their use.
 **Date:** 2026-11-18
 
 ## Context

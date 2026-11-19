@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# The commanded take-off of commanded_hop_and_land.toml on the nano plant
+# with the bench's errors (see thrust_hop_bench_errors.toml; ADR-0030):
+# PX4's take-off ramp, PX4's rate loop, THR_HOVER 0.7 (PX4's Crazyflie
+# value). The vehicle climbs to 0.3 m near level, then lands by command.
+
+[scenario]
+name = "commanded_takeoff_bench_errors"
+description = "Nano with the bench's errors: commanded take-off and hover near level, then Land"
+vehicle = "quad_nano"
+duration_s = 20.0
+seed = 75
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[scenario.plant]
+thrust_scale = [1.03, 0.97, 0.98, 1.02]
+cg_offset_m = [-0.002, -0.001, 0.0]
+floor_tilt_deg = [1.0, -0.7]
+yaw_per_thrust_m = 0.0005
+motor_tau_s = 0.05
+yaw_friction_nms = 0.0002
+accel_offset_mps2 = [0.05, -0.04, 0.0]
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "takeoff"
+alt_m = 0.3
+
+[[events]]
+t_s = 13.0
+kind = "command"
+command = "land"
+
+[[assert]]
+check = "events"
+event = "TiltCutoff"
+max = 0
+
+[[assert]]
+check = "max_tilt_deg"
+max = 6.0
+from_s = 5.5
+to_s = 13.0
+
+[[assert]]
+check = "min_alt_m"
+min = 0.15
+from_s = 10.0
+to_s = 13.0
+
+[[assert]]
+check = "max_yaw_change_deg"
+max = 30.0
+from_s = 5.5
+to_s = 13.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

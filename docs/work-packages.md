@@ -194,6 +194,7 @@ owner's bench; what can be done in SITL comes first.
 | CF6 commanded take-off (2026-11-19) | flash total 298524 B (GEPRC, default build) / 298540 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 85448 B (both) | against the 295432 B of the Crazyflie build at f22fdf4: +3108 B flash (the take-off and link supervision in the core, the HEARTBEAT counter, `NAV_TAKEOFF` and its ACK, two parameter definitions with their texts); llvm-size: .text 241776 / 241792, .rodata 28612, .data 27744, .bss 55128, .uninit 2576, .vector_table 392; `hotpath` baseline rewritten (35623 -> 36280 instructions); not flashed |
 | CF7a log destinations (2026-11-19) | flash total 303872 B (GEPRC, default build) / 303912 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 96160 B (both) | against d45ad5c rebuilt the same way (298532 B / 298548 B, RAM 85448 B): +5340 / +5364 B flash (the stream writer, its ring and packer, the LOGGING_DATA sender, the destination choice and its texts, `LOG_DEST`), +10712 B RAM (the 8 KB stream ring, the header kept for restarts, the larger writer future); llvm-size: .text 246184 / 246224, .rodata 29520, .data 27776, .bss 65808, .uninit 2576, .vector_table 392; `hotpath` passes on the old baseline; not flashed |
 | CF9a thrust hop, tilt cut-off, bench cap 50 % (2026-11-19) | flash total 312008 B (GEPRC, default build) / 312040 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 96512 B (both) | against the CF7a row (303872 B / 303912 B, 96160 B): +8136 / +8128 B flash (the hop and its command handling, the tilt cut-off, the direct rate law, the capped allocation as its own function, three event texts formatted in `oxi_report`, the bench line written from the constants, the 31012 command), +352 B RAM (the hop and tilt state in the autopilot and its copies); llvm-size: .text 253456 / 253488, .rodata 30032, .data 28128, .bss 65808, .uninit 2576, .vector_table 392; `hotpath` baseline rewritten (36280 -> 38007 instructions, 1121 -> 1227 call sites); not flashed |
+| ADR-0030 PX4 rate loop, board motor layout (2026-11-19) | flash total 310092 B (GEPRC, default build) / 310068 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 98848 B (both) | against the CF9a row (312008 / 312040 B, 96512 B; the tree in between also lost the hop's capped allocation): -1916 / -1972 B flash (INDI, its motor model and the rotor term out; the PID, the hover EKF, the take-off ramp and the motor-layout record in), +2336 B RAM (the log frame buffers 2048 -> 3072 B, `oxi_log::MAX_FIRMWARE_FRAME`, and the larger parameter table); llvm-size: .text 250440 / 250416, .rodata 30924, .data 28336, .bss 67936, .uninit 2576, .vector_table 392; `hotpath` baseline rewritten (37538 -> 37085 instructions, 1186 -> 1165 call sites); not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -2624,6 +2625,62 @@ flight of the Crazyflie (no log flash) is recorded on the PC.
   writes time out on Windows (the restart rule relies on it; a
   `LOGGING_START` covers it either way), OxiDeck holding the port while
   the stream runs. The SITL does not stream (it logs to a file).
+
+## Level take-off and PX4's rate loop notes (2026-11-19): ADR-0029, ADR-0030
+
+- **Plan check.** ADR-0024 6.7 (the hop's proportional-only law) and
+  ADR-0020 (INDI with a vehicle model from `VEH_PROP_IN`) are superseded;
+  ADR-0019, 0021, 0022, 0025 amended (status lines). The owner changed the
+  direction twice during the package: first from a bounded INDI share
+  (ADR-0029's withdrawn design) to a PX4-style law, then to PX4's own
+  logic and base values with no inventions of ours ("stay on PX4's road";
+  our part is the hobby side). Deviations kept and stated in ADR-0030:
+  `ALLOC_AIRMODE` default 1, `GYRO_LPF_HZ` 60, no yaw weight in the
+  attitude loop, the climb integrator held through the take-off ramp, the
+  learned hover thrust stored at disarm.
+- **Study (ADR-0029).** PX4, ArduPilot, Betaflight and INAV all hold their
+  rate integrators while the vehicle is known to stand, release them on
+  thrust or throttle evidence and bound them (0.3..0.8). The bench's
+  slide and lean came, in simulation, from the steady moment (centre of
+  gravity, motor mismatch) against a law without integral action; the
+  30-degree yaw from a steady yaw moment.
+- **SITL error plant** (new hooks): `QuadParams::cg_offset_m`,
+  `yaw_torque_per_thrust_m`, `spin_reversed`; `SimConfig::floor_tilt_rad`;
+  `ImuConfig::accel_offset_mps2`; `[scenario.plant]` in scenarios with the
+  checks `max_drift_m` and `max_yaw_change_deg`. The plant's ground is
+  rigid (no pivot, no slide, no roll on the feet), noise is white, the
+  motors quadratic first-order: the light phase before lift-off, vibration
+  rectification and brushed motor curves are not simulated.
+- **Numbers** (nano with the bench's errors, defaults only): the table in
+  ADR-0030. Hop: 18 deg / 0.75 m / 28 deg yaw (INDI's proportional hop) ->
+  3..5 deg / 0.2..0.3 m / 10 deg (PX4). Pilot: 6..11 deg -> 1..2.4 deg.
+  Held at 90 % of hover: the integrator winds to its limit (PX4's rule),
+  motor spread 0.44 -> 0.92, tips in one seed of two.
+- **Parameters**: 90 -> 95 (`VEH_PROP_IN`, `INDI_YAW_G2` out; `RATE_RP_P`,
+  `RATE_RP_I`, `RATE_RP_D`, `RATE_Y_P`, `RATE_Y_I`, `GYRO_DLPF_HZ`,
+  `EKF_DRAG` in; `THR_GAIN`/`THR_GAIN_SAVE` renamed `THR_HOVER`/
+  `THR_HOVER_SAVE`). Log header 2052 B: `MAX_FIRMWARE_FRAME` 2048 ->
+  3072; schema 23 -> 24 (also `board_positions` in the header); old logs
+  do not replay.
+- **Part 4, motor layout.** `MOT_REV` does nothing on brushed outputs
+  (DShot direction commands only), so the bench's "MOT_REV 1 fixed the
+  yaw" cannot be its doing. PX4's Crazyflie 2.1 airframe gives the rotor
+  directions of the core's quad X table. The board file now states
+  `positions = [1, 4, 2, 3]` and `spin = "frame"` (image record 8);
+  `OUTn_FUNC` -1 means the board's position, a set value overrides; a
+  `spin = "reversed"` board flips the mixer's yaw sign.
+- **Hot path:** 37538 -> 37085 instructions, 1186 -> 1165 call sites;
+  baseline rewritten.
+- **Open:** everything on a vehicle; the yaw sign of the Crazyflie from a
+  logged hop; the gains identified in flight (roadmap C4b); a ground
+  model that pivots; the nano's drag for `EKF_DRAG` (0.23 in the model,
+  not measured).
+
+## Room left in the parameter stores (measured 2026-11-19, after ADR-0030)
+
+- **Log header:** 2052 B with 95 parameters; the frame is 3072 B since
+  ADR-0030 (`oxi_log::MAX_FIRMWARE_FRAME`), about 48 more parameters.
+- **Parameter store:** 95 x 21 + 10 = 2005 of 2048 B: two more.
 
 ## Room left in the parameter stores (measured 2026-11-19, after `LOG_DEST`)
 

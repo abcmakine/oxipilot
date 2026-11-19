@@ -111,6 +111,7 @@ fn normal_header() -> LogHeader {
         params,
         reset_cause: core_types::ResetCause::PowerOn,
         board_outputs: 4,
+        board_positions: [1, 4, 2, 3, 0, 0, 0, 0],
         platform_fault: false,
     }
 }

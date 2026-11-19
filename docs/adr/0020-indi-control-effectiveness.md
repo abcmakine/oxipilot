@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0020: Where the INDI control effectiveness comes from
 
-**Status:** Accepted (2026-11-17)
+**Status:** Superseded by ADR-0030 (2026-11-19): the rate loop is PX4's PID, INDI and its vehicle model are removed; `VEH_PROP_IN` and `INDI_YAW_G2` are gone. Accepted 2026-11-17.
 
 ## Context
 

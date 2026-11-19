@@ -129,6 +129,21 @@ pub struct QuadParams {
     /// processing), s; rounded to whole steps, at most
     /// [`MAX_DELAY_STEPS`] - 1.
     pub motor_delay_s: f32,
+    /// Centre of gravity relative to the geometric centre of the motors,
+    /// body frame (forward, right, down), m. The thrust of each motor acts
+    /// at its position seen from the centre of gravity, so an offset turns
+    /// collective thrust into a steady moment (a battery not centred, a
+    /// deck on one side). Zero: balanced.
+    pub cg_offset_m: V3,
+    /// A yaw moment about body z in proportion to the total thrust, N·m per
+    /// N (m), on top of the rotors' own: a tilted motor mount or a
+    /// propeller of another pitch makes a yaw that grows with thrust. Acts
+    /// on the ground too, where the floor's yaw friction holds it.
+    pub yaw_torque_per_thrust_m: f32,
+    /// Every rotor turns the other way from the frame table's direction
+    /// (the table's yaw signs are the frame's default, as the core's):
+    /// both the drag torque and the spin-up reaction change sign.
+    pub spin_reversed: bool,
 }
 
 impl QuadParams {
@@ -151,6 +166,9 @@ impl QuadParams {
             rotor_inertia_kgm2: 5.5e-5,
             rotor_max_speed_rps: 1000.0,
             motor_delay_s: 0.0,
+            cg_offset_m: V3::ZERO,
+            yaw_torque_per_thrust_m: 0.0,
+            spin_reversed: false,
         }
     }
 
@@ -196,6 +214,9 @@ impl QuadParams {
             rotor_inertia_kgm2: 6.0e-6,
             rotor_max_speed_rps: 3300.0,
             motor_delay_s: 0.002,
+            cg_offset_m: V3::ZERO,
+            yaw_torque_per_thrust_m: 0.0,
+            spin_reversed: false,
         }
     }
 
@@ -232,6 +253,9 @@ impl QuadParams {
             rotor_inertia_kgm2: 6.0e-8,
             rotor_max_speed_rps: 2600.0,
             motor_delay_s: 0.002,
+            cg_offset_m: V3::ZERO,
+            yaw_torque_per_thrust_m: 0.0,
+            spin_reversed: false,
         }
     }
 
@@ -353,7 +377,9 @@ impl QuadX {
 
         let mut force = V3::ZERO;
         let mut torque = V3::ZERO;
+        let spin = if p.spin_reversed { -1.0 } else { 1.0 };
         for (i, &(fx, fy, yaw)) in g.iter().enumerate() {
+            let yaw = yaw * spin;
             let ci = cmd[i];
             let c = if ci.is_nan() { 0.0 } else { ci.clamp(0.0, 1.0) };
             let d_speed = (c - self.motor_speed[i]) * alpha;
@@ -361,12 +387,14 @@ impl QuadX {
             torque.z += yaw * spin_up * d_speed;
             let thrust =
                 p.thrust_scale[i] * p.max_thrust_n * self.motor_speed[i] * self.motor_speed[i];
-            let pos = V3::new(fx * p.arm_m, fy * p.arm_m, 0.0);
+            let pos = V3::new(fx * p.arm_m, fy * p.arm_m, 0.0) - p.cg_offset_m;
             let f = V3::new(0.0, 0.0, -thrust);
             force += f;
             torque += pos.cross(f);
             torque.z += yaw * p.yaw_moment_per_thrust_m * thrust;
         }
+
+        torque.z -= p.yaw_torque_per_thrust_m * force.z;
 
         // Drag against the air-relative velocity.
         let v_air_body = s.att.rotate_inv(s.vel_ned_mps - env.wind_ned_mps);
@@ -512,6 +540,31 @@ mod tests {
         let q = QuadX::new(QuadParams::quad_5inch());
         let h = q.hover_command(&Environment::default());
         assert!((0.35..0.45).contains(&h), "{h}");
+    }
+
+    #[test]
+    fn a_centre_of_gravity_ahead_of_the_motors_pitches_the_nose_down_and_a_yaw_bias_follows_thrust()
+    {
+        let (mut q, mut s, env, h) = hover_setup(50.0);
+        q.params.cg_offset_m = V3::new(0.01, 0.0, 0.0);
+        run_for(&mut q, &mut s, &env, [h; 4], 50);
+        assert!(s.omega_body_rps.y < 0.0, "{:?}", s.omega_body_rps);
+        assert!(s.omega_body_rps.x.abs() < 1e-4);
+        let (mut q, mut s, env, h) = hover_setup(50.0);
+        q.params.yaw_torque_per_thrust_m = 1e-3;
+        run_for(&mut q, &mut s, &env, [h; 4], 50);
+        assert!(s.omega_body_rps.z > 0.0, "{:?}", s.omega_body_rps);
+    }
+
+    #[test]
+    fn reversed_rotors_yaw_the_other_way() {
+        let (mut q, mut s, env, h) = hover_setup(50.0);
+        q.params.spin_reversed = true;
+        let mut c = [h; 4];
+        c[0] += 0.02;
+        c[1] += 0.02;
+        run_for(&mut q, &mut s, &env, c, 100);
+        assert!(s.omega_body_rps.z < 0.0, "{:?}", s.omega_body_rps);
     }
 
     #[test]

@@ -123,16 +123,43 @@ impl Rec {
     }
 }
 
+/// A parameter table with PX4's default rate gains scaled by `k`
+/// (ADR-0030): the 5-inch plant is in a roll limit cycle at the defaults
+/// and calm at half of them.
+fn gains_times(k: f32) -> core_autopilot::params::Params {
+    let mut p = core_autopilot::params::Params::new(&core_autopilot::params::DEFS);
+    for (name, v) in [
+        ("RATE_RP_P", 0.15),
+        ("RATE_RP_I", 0.2),
+        ("RATE_RP_D", 0.003),
+        ("RATE_Y_P", 0.2),
+        ("RATE_Y_I", 0.1),
+    ] {
+        p.set(&ParamId::from_name(name), ParamValue::F32(v * k), false)
+            .expect(name);
+    }
+    p
+}
+
+/// A yaw rate loop far too stiff for the props-off frame: yaw P 2.0 (ten
+/// times PX4's default), with the 30 Hz gyro filter below.
+fn yaw_cycle_gains() -> core_autopilot::params::Params {
+    let mut p = gains_times(1.0);
+    p.set(&ParamId::from_name("RATE_Y_P"), ParamValue::F32(2.0), false)
+        .expect("RATE_Y_P");
+    p
+}
+
 fn five_inch() -> SimConfig {
     SimConfig {
         seed: 41,
         quad: QuadParams::quad_5inch(),
-        controller_prop_in: Some(5.0),
+        params: Some(gains_times(0.5)),
         ..SimConfig::default()
     }
 }
 
-/// The 5-inch with its own model (`VEH_PROP_IN` 5) in AltHold: take-off,
+/// The 5-inch at half of PX4's default rate gains in AltHold: take-off,
 /// then per axis a step to +0.4 stick, back to centre, to -0.4 and back,
 /// each held 1.5 s; yaw first, then roll, then pitch. 0.4 is 46 deg/s of
 /// yaw and 12 deg of tilt at the defaults. `delay_s` more hover before the
@@ -154,7 +181,7 @@ pub fn steps(delay_s: f32) -> Flight {
     r.finish()
 }
 
-/// The 5-inch with its own model hovering for 8 s after the take-off,
+/// The 5-inch at half the default gains hovering for 8 s after the take-off,
 /// sticks centred.
 #[must_use]
 pub fn hover() -> Flight {
@@ -166,16 +193,20 @@ pub fn hover() -> Flight {
 
 /// The props-off bench (E19): the 5-inch frame without propellers on a
 /// table it can turn on, bench profile, Stabilize, throttle 1200 us,
-/// sticks centred, 6 s armed. `old_firmware`: the reference model, no
-/// rotor term and the 30 Hz gyro filter (the firmware of 2026-11-17,
-/// which held the yaw in a limit cycle); otherwise `VEH_PROP_IN` 5 and the
-/// defaults.
+/// sticks centred, 6 s armed. `old_firmware`: a loop that holds the yaw
+/// in a limit cycle (a yaw P ten times PX4's default and the 30 Hz gyro
+/// filter; the firmware of 2026-11-17 did it with INDI's reference model);
+/// otherwise half the default gains.
 #[must_use]
 pub fn bench(old_firmware: bool) -> Flight {
     let mut r = Rec::new(SimConfig {
         seed: 42,
         quad: QuadParams::quad_5inch_props_off(),
-        controller_prop_in: (!old_firmware).then_some(5.0),
+        params: Some(if old_firmware {
+            yaw_cycle_gains()
+        } else {
+            gains_times(0.5)
+        }),
         gyro_lpf_hz: old_firmware.then_some(30.0),
         compliance: ComplianceConfig::bench(),
         env: Environment {
@@ -184,10 +215,6 @@ pub fn bench(old_firmware: bool) -> Flight {
         },
         ..SimConfig::default()
     });
-    if old_firmware {
-        r.sim
-            .set_param(ParamId::from_name("INDI_YAW_G2"), ParamValue::F32(0.0));
-    }
     r.sticks(MID, MID, 1000, MID);
     r.run(5.0);
     r.sim.send_command(Command::Arm);

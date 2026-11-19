@@ -216,7 +216,7 @@ fn a_throttle_punch_does_not_trigger_a_battery_level() {
     let mut seen = Seen::default();
     althold_take_off(&mut s, 5.0, &mut seen);
     s.send_command(Command::SetMode(FlightMode::Stabilize));
-    s.set_rc(Some([MID, MID, 1408, MID]));
+    s.set_rc(Some([MID, MID, 1639, MID]));
     run_for(&mut s, 2.0, &mut seen);
     let mut min_v: f32 = f32::MAX;
     s.set_rc(Some([MID, MID, 2000, MID]));
@@ -225,9 +225,9 @@ fn a_throttle_punch_does_not_trigger_a_battery_level() {
         seen.add(&r);
         min_v = min_v.min(s.battery_mut().map_or(f32::MAX, |b| b.voltage_v()));
     }
-    s.set_rc(Some([MID, MID, 1300, MID]));
+    s.set_rc(Some([MID, MID, 1570, MID]));
     run_for(&mut s, 1.0, &mut seen);
-    s.set_rc(Some([MID, MID, 1408, MID]));
+    s.set_rc(Some([MID, MID, 1639, MID]));
     run_for(&mut s, 5.0, &mut seen);
     println!(
         "punch: pack down to {min_v:.2} V ({:.2} V a cell)",

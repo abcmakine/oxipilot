@@ -252,15 +252,13 @@ fn boot_parameters_are_checked_by_name_and_type() {
     );
     assert!(with("RC_NEED = 0.5").unwrap_err().contains("not its type"));
     assert!(with("RC_NEED = 7").is_err());
-    let sc = with("RC_NEED = 0, VEH_PROP_IN = 1.77").unwrap();
+    // The parameters removed with INDI (ADR-0030) are unknown now.
+    assert!(with("VEH_PROP_IN = 1.77").is_err());
+    let sc = with("RC_NEED = 0").unwrap();
     let c = sc.scenario.sim_config();
     let p = c.params.expect("boot table");
     assert_eq!(p.i32(core_autopilot::params::RC_NEED), 0);
-    assert_eq!(c.controller_prop_in, Some(1.77));
     assert!((c.quad.mass_kg - sim_vehicles::QuadParams::quad_nano().mass_kg).abs() < 1e-6);
-    // Without VEH_PROP_IN the core keeps the reference model.
-    let c = with("RC_NEED = 0").unwrap().scenario.sim_config();
-    assert_eq!(c.controller_prop_in, None);
 }
 
 #[test]

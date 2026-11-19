@@ -4,12 +4,12 @@
 #     HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	37538 insns	119754 bytes	172 functions
+# total	37085 insns	118226 bytes	167 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
 fn	34	128	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler
-fn	39	156	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
+fn	39	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
 fn	42	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
 fn	34	130	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
 fn	270	956	0	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
@@ -21,7 +21,7 @@ fn	13	34	0	<oxi_drivers::imu::bmi088::I2cPort<B> as oxi_drivers::imu::bmi088::Po
 fn	285	792	0	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction
 fn	93	260	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
-fn	2413	7336	0	TIM6_DAC
+fn	2397	7296	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -66,29 +66,28 @@ fn	38	106	0	core_autopilot::Autopilot::can_return
 fn	95	316	0	core_autopilot::Autopilot::end_hop
 fn	81	238	0	core_autopilot::Autopilot::enter_failsafe
 fn	146	428	0	core_autopilot::Autopilot::enter_land
-fn	112	348	0	core_autopilot::Autopilot::enter_return
-fn	1302	4064	0	core_autopilot::Autopilot::handle_command
+fn	113	348	0	core_autopilot::Autopilot::enter_return
+fn	1351	4248	0	core_autopilot::Autopilot::handle_command
 fn	161	400	0	core_autopilot::Autopilot::handle_commands
-fn	503	1732	0	core_autopilot::Autopilot::position_attitude_setpoint
+fn	501	1728	0	core_autopilot::Autopilot::position_attitude_setpoint
 fn	101	312	0	core_autopilot::Autopilot::rc_ok
-fn	144	408	0	core_autopilot::Autopilot::set_mode
+fn	148	422	0	core_autopilot::Autopilot::set_mode
 fn	120	338	0	core_autopilot::Autopilot::start_mission
-fn	10152	33948	0	core_autopilot::Autopilot::step
+fn	9987	33128	0	core_autopilot::Autopilot::step
 fn	46	142	0	core_autopilot::Autopilot::stick
 fn	188	608	0	core_autopilot::Autopilot::stick_attitude_setpoint
 fn	33	104	0	core_autopilot::Autopilot::tilt_rad
 fn	89	324	0	core_autopilot::accel_cal::AccelCal::result
 fn	57	176	0	core_autopilot::params::battery
-fn	688	1704	0	core_autopilot::params::motor_outputs_valid
+fn	509	1324	0	core_autopilot::params::motor_outputs_valid
 fn	97	264	0	core_autopilot::params::rc_channels_valid
-fn	209	586	0	core_autopilot::params::set_vec3
+fn	216	600	0	core_autopilot::params::set_vec3
 fn	29	96	0	core_compliance::Compliance::limit_climb
 fn	152	568	0	core_control::AttitudeController::rate_setpoint
-fn	131	462	0	core_control::AttitudeController::reset
-fn	19	48	0	core_control::AttitudeController::update
-fn	125	424	0	core_control::AttitudeController::update_rate
-fn	138	460	0	core_control::AttitudeController::update_rate_direct
-fn	48	156	0	core_control::AttitudeController::update_yaw_rate_direct
+fn	84	288	0	core_control::AttitudeController::reset
+fn	17	42	0	core_control::AttitudeController::update
+fn	495	1724	0	core_control::AttitudeController::update_rate
+fn	48	156	0	core_control::AttitudeController::update_yaw_rate
 fn	64	212	0	core_control::ClimbRateController::update
 fn	12	28	0	core_control::attitude_from_euler
 fn	31	108	0	core_control::tilt_compensate
@@ -101,10 +100,9 @@ fn	398	1498	0	core_estimator::Estimator::fuse_scalar
 fn	420	1516	0	core_estimator::Estimator::on_imu
 fn	18	52	0	core_estimator::Estimator::set_gyro_bias
 fn	606	2196	0	core_estimator::Estimator::state
-fn	1792	5752	0	core_estimator::Estimator::update
+fn	1788	5732	0	core_estimator::Estimator::update
 fn	532	1712	0	core_estimator::nav::Nav::correct
 fn	131	384	0	core_math::ext::wrap_pi
-fn	94	360	0	core_math::filter::LowPass2V3::apply
 fn	27	102	0	core_math::mat::Mat<3_usize,3_usize>::mul_v3
 fn	124	468	0	core_math::mat::Mat<_,_>::mul_mat
 fn	75	266	0	core_math::mat::Mat<_,_>::mul_vec
@@ -120,14 +118,13 @@ fn	53	180	0	core_types::sensor::ImuSample::is_plausible
 fn	34	118	0	core_types::vec::Vec3::clamp_symmetric
 fn	20	52	0	core_types::vec::Vec3::is_finite
 fn	8	28	0	core_vehicle::Frame::geometry
-fn	51	140	0	core_vehicle::MultirotorParams::thrust_to_cmd
 fn	58	136	0	core_vehicle::Vehicle::safe_state
 fn	84	222	0	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
 fn	16	38	0	embedded_hal::i2c::I2c::write_read
 fn	10	32	0	firmware::log::Feed::flush
 fn	75	216	0	firmware::log::FrameRing<_>::push
 fn	11	30	0	firmware::log::FrameRing<_>::used
-fn	422	1048	0	firmware::motors::Motors::follow
+fn	448	1120	0	firmware::motors::Motors::follow
 fn	462	1428	0	firmware::motors::Motors::update
 fn	19	54	0	firmware::params::gain_autosave
 fn	11	34	0	fmaxf
@@ -141,11 +138,9 @@ fn	107	400	0	libm::math::cosf::cosf
 fn	60	200	0	libm::math::generic::scalbn::scalbn
 fn	62	216	0	libm::math::k_cosf::k_cosf
 fn	71	224	0	libm::math::k_sinf::k_sinf
-fn	73	292	0	libm::math::logf::logf
-fn	386	1416	0	libm::math::powf::powf
+fn	283	1120	0	libm::math::powf::powf
 fn	889	2712	0	libm::math::rem_pio2f::rem_pio2f
 fn	23	72	0	libm::math::round::roundf
-fn	36	116	0	libm::math::scalbn::scalbnf
 fn	154	604	0	libm::math::sincosf::sincosf
 fn	121	472	0	libm::math::sinf::sinf
 fn	74	228	3	libm::math::sqrt::sqrtf
@@ -321,15 +316,15 @@ call	2	core_autopilot::Autopilot::start_mission	core_estimator::Estimator::state
 call	1	core_autopilot::Autopilot::start_mission	core_mission::Mission::get
 call	1	core_autopilot::Autopilot::start_mission	core_types::event::EventQueue::push
 call	4	core_autopilot::Autopilot::step	(cold path)
-call	1	core_autopilot::Autopilot::step	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
-call	7	core_autopilot::Autopilot::step	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
+call	3	core_autopilot::Autopilot::step	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
+call	8	core_autopilot::Autopilot::step	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
 call	1	core_autopilot::Autopilot::step	<core_types::vec::Vec3 as core_math::ext::Vec3Ext>::norm
 call	9	core_autopilot::Autopilot::step	__aeabi_f2lz
 call	1	core_autopilot::Autopilot::step	__aeabi_l2f
 call	1	core_autopilot::Autopilot::step	__aeabi_memclr4
 call	1	core_autopilot::Autopilot::step	__aeabi_memclr8
-call	5	core_autopilot::Autopilot::step	__aeabi_memcpy4
-call	6	core_autopilot::Autopilot::step	__aeabi_memcpy8
+call	6	core_autopilot::Autopilot::step	__aeabi_memcpy4
+call	5	core_autopilot::Autopilot::step	__aeabi_memcpy8
 call	1	core_autopilot::Autopilot::step	__aeabi_memmove4
 call	8	core_autopilot::Autopilot::step	__aeabi_ul2f
 call	4	core_autopilot::Autopilot::step	__aeabi_uldivmod
@@ -348,12 +343,10 @@ call	2	core_autopilot::Autopilot::step	core_autopilot::Autopilot::stick_attitude
 call	1	core_autopilot::Autopilot::step	core_autopilot::accel_cal::AccelCal::result
 call	4	core_autopilot::Autopilot::step	core_autopilot::params::set_vec3
 call	2	core_autopilot::Autopilot::step	core_compliance::Compliance::limit_climb
-call	1	core_autopilot::Autopilot::step	core_control::AttitudeController::rate_setpoint
 call	5	core_autopilot::Autopilot::step	core_control::AttitudeController::reset
 call	5	core_autopilot::Autopilot::step	core_control::AttitudeController::update
-call	2	core_autopilot::Autopilot::step	core_control::AttitudeController::update_rate
-call	1	core_autopilot::Autopilot::step	core_control::AttitudeController::update_rate_direct
-call	1	core_autopilot::Autopilot::step	core_control::AttitudeController::update_yaw_rate_direct
+call	3	core_autopilot::Autopilot::step	core_control::AttitudeController::update_rate
+call	2	core_autopilot::Autopilot::step	core_control::AttitudeController::update_yaw_rate
 call	3	core_autopilot::Autopilot::step	core_control::ClimbRateController::update
 call	3	core_autopilot::Autopilot::step	core_control::attitude_from_euler
 call	5	core_autopilot::Autopilot::step	core_control::tilt_compensate
@@ -368,15 +361,11 @@ call	7	core_autopilot::Autopilot::step	core_types::rc::RcInput::normalized
 call	1	core_autopilot::Autopilot::step	core_types::sensor::ImuSample::is_plausible
 call	7	core_autopilot::Autopilot::step	core_types::vec::Vec3::is_finite
 call	1	core_autopilot::Autopilot::step	core_vehicle::Frame::geometry
-call	8	core_autopilot::Autopilot::step	core_vehicle::MultirotorParams::thrust_to_cmd
-call	3	core_autopilot::Autopilot::step	core_vehicle::Vehicle::safe_state
-call	39	core_autopilot::Autopilot::step	fmaxf
-call	57	core_autopilot::Autopilot::step	fminf
+call	2	core_autopilot::Autopilot::step	core_vehicle::Vehicle::safe_state
+call	42	core_autopilot::Autopilot::step	fmaxf
+call	55	core_autopilot::Autopilot::step	fminf
 call	1	core_autopilot::Autopilot::step	libm::math::acosf::acosf
 call	1	core_autopilot::Autopilot::step	libm::math::cbrtf::cbrtf
-call	2	core_autopilot::Autopilot::step	libm::math::logf::logf
-call	1	core_autopilot::Autopilot::step	libm::math::powf::powf
-call	1	core_autopilot::Autopilot::step	libm::math::scalbn::scalbnf
 call	8	core_autopilot::Autopilot::step	libm::math::sqrt::sqrtf
 call	4	core_autopilot::Autopilot::step	memcmp
 call	4	core_autopilot::Autopilot::step	oxi_params::check
@@ -390,7 +379,7 @@ call	1	core_autopilot::Autopilot::tilt_rad	<core_types::vec::Quat as core_math::
 call	1	core_autopilot::Autopilot::tilt_rad	core_estimator::Estimator::state
 call	1	core_autopilot::Autopilot::tilt_rad	libm::math::acosf::acosf
 call	1	core_autopilot::params::motor_outputs_valid	(cold path)
-call	25	core_autopilot::params::motor_outputs_valid	core_vehicle::Frame::geometry
+call	15	core_autopilot::params::motor_outputs_valid	core_vehicle::Frame::geometry
 call	3	core_autopilot::params::set_vec3	core_types::param::ParamId::as_str
 call	3	core_autopilot::params::set_vec3	memcmp
 call	3	core_autopilot::params::set_vec3	oxi_params::check
@@ -400,13 +389,12 @@ call	1	core_control::AttitudeController::rate_setpoint	libm::math::atan2f::atan2
 call	1	core_control::AttitudeController::rate_setpoint	libm::math::sqrt::sqrtf
 call	1	core_control::AttitudeController::update	core_control::AttitudeController::rate_setpoint
 call	1	core_control::AttitudeController::update	core_control::AttitudeController::update_rate
-call	2	core_control::AttitudeController::update_rate	core_math::filter::LowPass2V3::apply
-call	2	core_control::AttitudeController::update_rate	core_types::vec::Vec3::is_finite
-call	1	core_control::AttitudeController::update_rate_direct	core_math::filter::LowPass2V3::apply
-call	2	core_control::AttitudeController::update_rate_direct	core_types::vec::Vec3::is_finite
-call	1	core_control::AttitudeController::update_yaw_rate_direct	(cold path)
-call	1	core_control::AttitudeController::update_yaw_rate_direct	core_control::AttitudeController::rate_setpoint
-call	1	core_control::AttitudeController::update_yaw_rate_direct	core_control::AttitudeController::update_rate_direct
+call	1	core_control::AttitudeController::update_rate	(cold path)
+call	5	core_control::AttitudeController::update_rate	core_types::vec::Vec3::is_finite
+call	3	core_control::AttitudeController::update_rate	fmaxf
+call	1	core_control::AttitudeController::update_yaw_rate	(cold path)
+call	1	core_control::AttitudeController::update_yaw_rate	core_control::AttitudeController::rate_setpoint
+call	1	core_control::AttitudeController::update_yaw_rate	core_control::AttitudeController::update_rate
 call	1	core_control::ClimbRateController::update	(cold path)
 call	1	core_control::attitude_from_euler	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler
 call	1	core_control::attitude_from_euler	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
@@ -510,8 +498,6 @@ call	1	core_types::event::EventQueue::push	(cold path)
 call	3	core_types::geo::LocalOrigin::to_ned	__aeabi_l2f
 call	1	core_types::param::ParamId::as_str	core::str::converts::from_utf8
 call	2	core_types::sensor::ImuSample::is_plausible	core_types::vec::Vec3::is_finite
-call	1	core_vehicle::MultirotorParams::thrust_to_cmd	fminf
-call	1	core_vehicle::MultirotorParams::thrust_to_cmd	libm::math::sqrt::sqrtf
 call	2	core_vehicle::Vehicle::safe_state	__aeabi_memcpy
 call	1	core_vehicle::Vehicle::safe_state	__aeabi_memcpy4
 call	1	core_vehicle::Vehicle::safe_state	core_vehicle::Frame::geometry
@@ -556,9 +542,7 @@ call	7	libm::math::k_cosf::k_cosf	__aeabi_dmul
 call	1	libm::math::k_sinf::k_sinf	__aeabi_d2f
 call	4	libm::math::k_sinf::k_sinf	__aeabi_dadd
 call	8	libm::math::k_sinf::k_sinf	__aeabi_dmul
-call	1	libm::math::logf::logf	(cold path)
 call	1	libm::math::powf::powf	(cold path)
-call	1	libm::math::powf::powf	libm::math::sqrt::sqrtf
 call	1	libm::math::rem_pio2f::rem_pio2f	(cold path)
 call	5	libm::math::rem_pio2f::rem_pio2f	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 call	7	libm::math::rem_pio2f::rem_pio2f	__aeabi_d2iz
