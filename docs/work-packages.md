@@ -2750,6 +2750,21 @@ ground station's heartbeat and the timed commands; a forced disarm at
   the nano model says hover needs about 70 %), and how much of the
   vibration is the weight on the frame.
 
+**Free, limited from above by the owner, ramp 1.5 s, hold 0.5 s:**
+
+| Ceiling | Largest roll / pitch | Yaw change | Gyro sd x/y (rad/s) | Battery, lowest | Owner saw |
+|---|---|---|---|---|---|
+| 40 % | 1.3 / 1.1 deg | none | 0.84 / 0.88 | - | did not lift |
+| 45 % | 2.4 / 0.4 deg | 1 deg | 0.90 / 0.89 | 4.03 V | did not lift |
+| 50 % | 3.1 / 0.8 deg | 5 deg | 0.78 / 0.86 | 4.00 V | (asked) |
+
+Each ran as commanded and disarmed by itself. The mean specific force
+stayed within 9.0..10.8 m/s2: no sign of leaving the ground in the log.
+The roll grows with the ceiling and at 50 % the vehicle turned 5 degrees
+on its feet: it is getting light. The vibration free (accelerometer sd
+up to 18 m/s2 at 50 %) is as high as under the weight, so it is not the
+weight's doing.
+
 ## Bench notes (2026-11-19): log stream over USB, timing without motors
 
 Crazyflie 2.1+, disarmed, bench profile (armed log pace), 500 Hz loop,
