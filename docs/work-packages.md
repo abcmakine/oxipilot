@@ -2774,6 +2774,26 @@ on its feet: it is getting light. The vibration free (accelerometer sd
 up to 18 m/s2 at 50 %) is as high as under the weight, so it is not the
 weight's doing.
 
+**After the cap was lifted for hops (hold 0.3 s):**
+
+| Ceiling | Largest roll / pitch | Yaw change | Specific force (0.25 s means) | Owner saw |
+|---|---|---|---|---|
+| 55 % | 3.0 / 1.1 deg | 5 deg | 9.0..11.2 | - |
+| 60 % | 4.3 / 2.1 deg | 28 deg | 8.8..10.6 | not quite off the ground, slid one way |
+| 65 % | 9.1 / 9.0 deg | 29 deg | 12.7 then 6.7 | (asked) |
+
+- At 65 % the vehicle left the ground for about 0.3 s: the specific
+  force jumps to 12.7 and falls to 6.7 m/s2, the rates reach 4.8 rad/s
+  and the outputs spread from 0.08 to 0.76. Lift-off is between 60 and
+  65 % of the motor range (battery 3.85 V under that load).
+- Output assignment and spin directions were checked against the core's
+  frame table (`OUT1..4_FUNC` = 1, 4, 2, 3 set by the owner): they match.
+  The lean (always to the left, growing with thrust) and the yaw are a
+  steady disturbance (the USB cable, the owner thinks) that the hop's
+  proportional rate law does not cancel.
+- Open: disturbance rejection once the vehicle is light; the vibration
+  (gyroscope sd up to 2.9 rad/s in the 65 % hop).
+
 ## Bench notes (2026-11-19): log stream over USB, timing without motors
 
 Crazyflie 2.1+, disarmed, bench profile (armed log pace), 500 Hz loop,
