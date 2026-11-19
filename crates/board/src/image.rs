@@ -31,6 +31,10 @@
 //! [`TAG_OSD`] (ADR-0027) likewise: only a board with an `[osd]` section
 //! carries it (5 bytes of data), so a board without the chip keeps its
 //! image byte for byte.
+//!
+//! [`TAG_LOG_DEST`] (ADR-0028): one record per `[log.dest.<name>]` of the
+//! board file. A board without a `[log]` section keeps its image, and its
+//! `flash` sensor stays its only log destination.
 
 /// Magic bytes.
 pub const MAGIC: [u8; 4] = *b"OXB1";
@@ -60,6 +64,13 @@ pub const TAG_BDSHOT_CAPTURE: u8 = 5;
 pub const TAG_OSD: u8 = 6;
 /// [`TAG_OSD`] chip code of the MAX7456 (and AT7456E).
 pub const OSD_MAX7456: u8 = 0;
+/// Record (one per log destination the board offers, ADR-0028): kind
+/// (`u8`, [`crate::logdest`] numbers), highest `LOG_MODE` (`u8`), flags
+/// (`u8`, bit 0: the board's default), address (`u32`), size (`u32`); the
+/// last two are 0 unless the kind is a memory region.
+pub const TAG_LOG_DEST: u8 = 7;
+/// Most log destinations a board declares.
+pub const MAX_LOG_DESTS: usize = 4;
 /// Most GPIO ports a bidirectional DShot capture covers.
 pub const MAX_CAPTURE_PORTS: usize = 4;
 /// Capacity limits (Tier 0).
@@ -157,6 +168,21 @@ pub struct Osd {
     pub chip: u8,
     /// Highest SPI clock the chip takes, kHz.
     pub spi_khz: u16,
+}
+
+/// One log destination ([`TAG_LOG_DEST`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LogDest {
+    /// What it is ([`crate::logdest::FLASH`], ...).
+    pub kind: u8,
+    /// The highest `LOG_MODE` it carries.
+    pub max_mode: u8,
+    /// `LOG_DEST` 0 means this one.
+    pub default: bool,
+    /// Region start (memory-region kinds only; else 0).
+    pub address: u32,
+    /// Region size, bytes (memory-region kinds only; else 0).
+    pub size: u32,
 }
 
 /// Bus kind.
@@ -293,6 +319,9 @@ pub struct BoardImage {
     pub capture: [Option<Capture>; MAX_CAPTURE_PORTS],
     /// The analog OSD chip (none: the board has none).
     pub osd: Option<Osd>,
+    /// The declared log destinations (none declared: see
+    /// [`BoardImage::log_destinations`]).
+    pub log_dests: [Option<LogDest>; MAX_LOG_DESTS],
 }
 
 /// An analog input: pin and ADC channel (`NONE` both: not on the board).
@@ -615,6 +644,7 @@ impl BoardImage {
             loop_hz: 0,
             capture: [None; MAX_CAPTURE_PORTS],
             osd: None,
+            log_dests: [None; MAX_LOG_DESTS],
         };
         for slot in out.buses.iter_mut().take(r.count(MAX_BUSES)?) {
             let kind = match r.u8()? {
@@ -724,6 +754,24 @@ impl BoardImage {
                 }
                 self.osd = Some(osd);
             }
+            TAG_LOG_DEST if len == 11 => {
+                let (kind, max_mode, flags) = (r.u8()?, r.u8()?, r.u8()?);
+                let dest = LogDest {
+                    kind,
+                    max_mode,
+                    default: flags & 1 != 0,
+                    address: r.u32()?,
+                    size: r.u32()?,
+                };
+                if self.log_dests.iter().flatten().any(|d| d.kind == kind) {
+                    return Err(ImageError::BadData);
+                }
+                *self
+                    .log_dests
+                    .iter_mut()
+                    .find(|d| d.is_none())
+                    .ok_or(ImageError::TooMany)? = Some(dest);
+            }
             TAG_UART_EXTRA if len == 7 => {
                 let i = usize::from(r.u8()?);
                 let (flow, flags, baud) = (r.u8()?, r.u8()?, r.u32()?);
@@ -774,8 +822,9 @@ mod build {
     use std::vec::Vec;
 
     use super::{
-        MAGIC, NONE, OSD_MAX7456, TAG_APP_OFFSET, TAG_BDSHOT_CAPTURE, TAG_LOOP_HZ, TAG_OSD,
-        TAG_OUTPUT_HZ, TAG_UART_EXTRA, VERSION, crc32, pin_code, protocol_code, rotation_code,
+        MAGIC, NONE, OSD_MAX7456, TAG_APP_OFFSET, TAG_BDSHOT_CAPTURE, TAG_LOG_DEST, TAG_LOOP_HZ,
+        TAG_OSD, TAG_OUTPUT_HZ, TAG_UART_EXTRA, VERSION, crc32, pin_code, protocol_code,
+        rotation_code,
     };
     use crate::Pin;
     use crate::board::BoardDef;
@@ -1031,6 +1080,30 @@ mod build {
             data.extend_from_slice(&u16::try_from(khz).map_err(|e| e.to_string())?.to_le_bytes());
             record(TAG_OSD, &data)?;
         }
+        // The log destinations (ADR-0028), in destination-number order.
+        if let Some(log) = &board.log {
+            let only = (log.dest.len() == 1)
+                .then(|| log.dest.keys().next().cloned())
+                .flatten();
+            let default = log.default.clone().or(only);
+            let mut dests: Vec<(u8, &String, _)> = Vec::new();
+            for (n, d) in &log.dest {
+                let kind = crate::logdest::kind_of(n)
+                    .ok_or(format!("log.dest.{n}: unknown destination"))?;
+                dests.push((kind, n, d));
+            }
+            dests.sort_by_key(|(k, _, _)| *k);
+            for (kind, n, d) in dests {
+                let mut data = std::vec![
+                    kind,
+                    d.max_mode.unwrap_or(crate::logdest::MODE_MAX),
+                    u8::from(default.as_deref() == Some(n.as_str())),
+                ];
+                data.extend_from_slice(&d.address.unwrap_or(0).to_le_bytes());
+                data.extend_from_slice(&d.size.unwrap_or(0).to_le_bytes());
+                record(TAG_LOG_DEST, &data)?;
+            }
+        }
 
         let len = u16::try_from(p.len()).map_err(|_| "image too large".to_string())?;
         let mut img = Vec::with_capacity(p.len() + 12);
@@ -1257,6 +1330,66 @@ mod tests {
             with(&[TAG_UART_EXTRA, 7, 9, 0x04, 1, 0, 0, 0, 0]),
             Err(ImageError::BadData)
         );
+        // `ornek-f405` declares the USB stream: a second one is refused, a
+        // further kind is taken, a short record is refused.
+        let usb = [TAG_LOG_DEST, 11, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(with(&usb), Err(ImageError::BadData));
+        let region = [TAG_LOG_DEST, 11, 3, 1, 0, 0, 0, 0x0E, 0x08, 0, 0, 2, 0];
+        let b = with(&region).unwrap();
+        assert_eq!(
+            b.log_dests[1],
+            Some(LogDest {
+                kind: 3,
+                max_mode: 1,
+                default: false,
+                address: 0x080E_0000,
+                size: 0x2_0000,
+            })
+        );
+        assert_eq!(with(&region[..12]), Err(ImageError::BadData));
+    }
+
+    #[test]
+    fn log_destinations_come_from_the_board_file_or_its_flash() {
+        use crate::logdest::{FLASH, MODE_MAX, USB};
+        let geprc = BoardImage::decode(&image_of(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../boards/geprc-f405-hd.toml"
+        )))
+        .unwrap();
+        let kinds: std::vec::Vec<(u8, u8, bool)> = geprc
+            .log_destinations()
+            .iter()
+            .flatten()
+            .map(|d| (d.kind, d.max_mode, d.default))
+            .collect();
+        assert_eq!(kinds, [(FLASH, MODE_MAX, true), (USB, MODE_MAX, false)]);
+        // Without the records (a board file from before them): its flash.
+        let mut old = geprc;
+        old.log_dests = [None; MAX_LOG_DESTS];
+        let implicit: std::vec::Vec<u8> = old
+            .log_destinations()
+            .iter()
+            .flatten()
+            .map(|d| d.kind)
+            .collect();
+        assert_eq!(implicit, [FLASH]);
+        let cf = BoardImage::decode(&image_of(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../boards/crazyflie-2-1.toml"
+        )))
+        .unwrap();
+        let only: std::vec::Vec<(u8, bool)> = cf
+            .log_destinations()
+            .iter()
+            .flatten()
+            .map(|d| (d.kind, d.default))
+            .collect();
+        assert_eq!(only, [(USB, true)]);
+        // A board with neither has none.
+        let mut bare = cf;
+        bare.log_dests = [None; MAX_LOG_DESTS];
+        assert!(bare.log_destinations().iter().all(Option::is_none));
     }
 
     #[test]

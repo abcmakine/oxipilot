@@ -142,6 +142,143 @@ buffer, 300 bytes until schema 18 (a full queue overflowed it and that
 record was lost), is now `oxi_log::MAX_OUTPUTS_FRAME`, 512 bytes, and a
 test keeps the largest record within it.
 
+## Destinations: where the board logs (ADR-0028)
+
+Where a board can write its log is a property of the board: its file
+lists the destinations and their limits (`[log]`, see
+[Board definition](board-image.md#log-destinations-log)), the image
+carries them, and the parameter `LOG_DEST` (next boot) picks one:
+
+| `LOG_DEST` | Destination | Needs on the board | Limit |
+|---|---|---|---|
+| 0 (default) | the board's own default (`log.default`) | - | - |
+| 1 | `flash`: the SPI NOR log flash above | a `flash` sensor | `max_mode` (2 on the GEPRC) |
+| 2 | `usb`: a live stream over the USB cable (below) | USB (every F405 board) | `max_mode` (2 on every board) |
+| 3 | `internal`: a region of the MCU's flash, normal mode | address and size | reserved: boardlint refuses it, no firmware writes it yet |
+
+A board file without `[log]` keeps its old behaviour: its flash, when it
+has one, is its only destination. The boards today: GEPRC flash (default)
+and USB; Crazyflie 2.1 and `ornek-f405` USB only.
+
+**Refused visibly, never silently.** A `LOG_DEST` the board does not
+offer (or this firmware cannot write) falls back to the board's default;
+a `LOG_MODE` above the destination's `max_mode` is lowered to it. Both
+are said in a WARNING STATUSTEXT at every connection (`log: LOG_DEST 1
+not on this board, using usb`, `log: LOG_MODE 2 above the usb limit,
+using 1`), and the log status line alternates with that warning. The log
+header carries the mode in effect, so `replay` never takes a lowered log
+for a replay log. The choice is one function, `oxi_board::logdest::choose`
+(host-tested); the firmware only lists what it can write.
+
+**Status line** (rotation slot 11): `log flash f3 120KB drop 0 hi 1046
+feed 95us` (`off N` appended when the flight ran out of room for inputs),
+`log usb 13312B/s drop 0+0 wr 850us feed 20us` (the stream's log bytes in
+the last second; frames lost on the control side + frames the host did
+not take in time; the longest write of one LOGGING_DATA into USB; the
+log feed's longest time in a control step), `log usb: no host reading,
+drop 0+0`, `log usb: stopped (LOGGING_STOP), ...`, `log: off (LOG_MODE
+0)`, `log: none, the board offers no destination`.
+
+### The USB stream
+
+Every frame the flash writer would write, in the same order, header
+first, so the bytes saved on the PC are an ordinary `.oxl` log that
+`logdec` reads. A capture never starts at boot: the USB port appears
+only after the board has booted, and frames queued before a host reads
+are not kept (8 KB hold well under a second of a replay log). So a
+`LOG_MODE` 2 capture carries every input from the moment it started,
+but the core's state before that is missing and `replay` cannot
+reproduce it exactly; exact replay stays with the flash.
+
+- **Carried in the USB MAVLink link** as standard LOGGING_DATA (#266,
+  249 data bytes, `oxi_mavlink::logging`): `sequence` counts messages,
+  `first_message_offset` marks where the first frame starts. The ground
+  station keeps working on the same port; LOGGING_DATA is in the common
+  dialect, so OxiDeck records it in its `.tlog` too. Never on the radio.
+- **Starts by itself.** Whenever it is the destination and a host reads
+  the port. Every new link session (the host opened the port, after
+  writes had timed out) and every `MAV_CMD_LOGGING_START` start it over:
+  the queue is cleared and the header goes first, so a capture started
+  late decodes. `MAV_CMD_LOGGING_STOP` holds it until the next start or
+  reconnect. A restart in the middle of a frame skips a sequence number,
+  so the receiver drops the cut frame instead of joining it to the next.
+- **Out of the control interrupt.** The control step is the one of the
+  flash destination (the hotpath gate holds on the same baseline). The
+  writer (thread mode) puts whole frames into an 8 KB ring (`STREAM`,
+  about 180 ms of a 1 kHz replay log); the USB link task packs and sends
+  them for at most 15 ms after each turn's telemetry. With the stream as
+  destination the link turns every 5 ms and sends the telemetry on its
+  40 ms clock, so its rates stay; a partly filled message waits at most
+  20 ms for more bytes.
+- **Back-pressure drops whole frames.** A host that reads too slowly
+  leaves frames in the ring; a frame that does not fit is dropped whole
+  and counted (the `+S` of the status line), and a `NOTE` (dropped) goes
+  into the stream when there is room again, as a full ring does on the
+  flash. Nothing else waits. A host that does not read at all looks like
+  no host (writes time out after 100 ms, the link session ends): nothing
+  is queued or counted until a host reads again.
+- **Byte budget** (test `the_stream_and_the_telemetry_fit_usb_full_speed_with_room_to_spare`):
+  LOGGING_DATA costs 18 bytes per 249 (about 7 %). Normal mode about 7 /
+  14 KB/s on the wire at 500 Hz / 1 kHz, replay about 24 / 48 KB/s, the
+  telemetry under 4 KB/s: at most about 52 KB/s against the 170 KB/s USB
+  CDC carried in a log download, so every board allows replay mode on
+  USB.
+
+Capture it (close the ground station first: a serial port has one user):
+
+```sh
+cargo run --release -p logget -- --port COM7 --stream --out target/hop.oxl        # until Enter
+cargo run --release -p logget -- --port COM7 --stream --seconds 60 --status       # with every STATUSTEXT
+cargo run --release -p logget -- --tlog Documents/OxiDeck/logs/2026-11-19_10-00-00.tlog   # what OxiDeck recorded
+cargo run --release -p logdec -- target/hop.oxl
+```
+
+`--stream` asks for a start (`MAV_CMD_LOGGING_START`), writes the frames
+until Enter or `--seconds`, and prints every second the bytes, frames,
+sequence gaps, the vehicle's drop notes and the ATTITUDE and HEARTBEAT
+rates; at the end a summary (frames cut by gaps, frames skipped before
+the first header, repeated headers dropped). A vehicle that reboots
+during a capture continues in `hop.2.oxl`. `--tlog` does the same with
+the LOGGING_DATA in a ground station's `.tlog` (default output: the same
+name with `.oxl`). Host tests: `tools/logget/src/stream/tests.rs` (clean,
+lost messages, late start, repeated and new headers, a `.tlog`).
+
+### Bench timing test (no motors, disarmed)
+
+Whether the stream costs the control loop anything, with the vehicle on
+the desk, disarmed, no battery needed for the measurement itself:
+
+1. Parameters: `LOG_DEST` 2 (or 0 on the Crazyflie), `LOG_MODE` 1,
+   `BENCH_PROFILE` 1; Save and reboot. The bench profile makes the
+   stream's normal mode log at the **armed pace while disarmed** (IMU
+   250 Hz, outputs 25 Hz), without arming; only with the USB stream as
+   destination (the flash keeps its pacing).
+2. Baseline, 120 s: `logget --port COMx --watch --seconds 120`. It stops
+   the stream (the control loop's log feed keeps running) and prints the
+   STATUSTEXT rotation and the telemetry rates. Note `loop us last/max`
+   and overruns (slot 1), `worst N @Ts iA aB lC mD` (slot 14), `load 1s
+   avg` (slot 16). The bench profile runs the rotation at half speed:
+   each line comes every 40 s or so.
+3. Stream, 120 s: `logget --port COMx --stream --seconds 120 --status
+   --out target/bench.oxl`. The same lines plus `log usb ...`.
+4. Worst case: `LOG_MODE` 2, reboot, step 3 again.
+
+Pass when, in steps 3 and 4 against step 2:
+
+| Reading | Pass |
+|---|---|
+| `log usb` B/s | normal at the armed pace about 13 KB/s at 1 kHz, 6.5 KB/s at 500 Hz (within 30 %); replay about 44 / 22 KB/s |
+| `drop C+S` | `0+0` over the whole run (S > 0: the host or the link did not keep up; C > 0: the control side's queue overflowed) |
+| `wr` | at most 5 ms (a 267-byte message is five USB packets; above 15 ms the telemetry would wait) |
+| `loop us max`, `worst` total and its `l` segment, overruns | the same as the baseline within 20 us, 0 overruns (the stream is not in the control interrupt) |
+| `load 1s avg` | the same as the baseline within 1 percentage point |
+| logget's per-second line | attitude 24..26/s, heartbeat 1/s, gaps 0; the summary shows 0 frames cut and 0 vehicle drop notes |
+| the capture | `logdec target/bench.oxl` reads it with 0 skipped bytes; in step 4 its header says `LOG_MODE` 2 |
+
+A fail of `wr` or `S` alone with the others passing is the host side
+(another program on the port, a slow PC); a change of `loop`, `worst` or
+`load` is the firmware's and stops the stream's use for a flight.
+
 ## Download over MAVLink
 
 The standard log protocol, so stock ground stations can fetch the logs

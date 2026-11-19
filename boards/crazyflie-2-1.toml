@@ -16,8 +16,9 @@
 # firmware polls), USB (fixed by the MCU), the EEPROM on I2C1 (0x50, no
 # driver), the nRF's reset/boot/power lines (owned by the nRF), the
 # expansion SPI1 and IO pins (decks). No log flash (ADR-0024 D6: no
-# on-board log for the first hops) and no battery ADC: the nRF reports the
-# battery over syslink.
+# on-board log for the first hops; ADR-0028: the log streams over the USB
+# cable instead, see [log.dest.usb]) and no battery ADC: the nRF reports
+# the battery over syslink.
 
 [board]
 name = "Bitcraze Crazyflie 2.1"
@@ -86,3 +87,6 @@ addr = 0x77           # SDO tied to VDDIO (S1)
 pins = ["PA1", "PB11", "PA15", "PB9"]   # M1..M4 (S1, S13): TIM2_CH2, TIM2_CH4, TIM2_CH1, TIM4_CH4
 protocol = "brushed"
 pwm_hz = 328125       # 84 MHz / 256: the stock 328 kHz, 8-bit duty (ADR-0024 D7)
+
+[log.dest.usb]  # no log flash: the log streams over the USB cable (tethered flights, ADR-0028)
+max_mode = 2    # replay at 500 Hz is about 22 KB/s, well inside USB full speed

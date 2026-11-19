@@ -294,6 +294,35 @@ clock at or under `spi_hz` (SPI1: 5.25 MHz). A board without the section
 (the Crazyflie) has no record and runs no OSD task. Adding the GEPRC's
 `spi1` changed none of its other solver picks.
 
+## Log destinations (`[log]`)
+
+ADR-0028. Where the board can write its flight log, and the limits of
+each destination; the parameter `LOG_DEST` picks one at boot
+([Log and replay](log-and-replay.md#destinations-where-the-board-logs-adr-0028)):
+
+```toml
+[log]
+default = "flash"        # LOG_DEST 0; may be left out when one is listed
+
+[log.dest.flash]         # the SPI NOR of the `flash` sensor (sensor.flash0)
+# max_mode = 2           # highest LOG_MODE it carries (default 2: replay)
+
+[log.dest.usb]           # live stream over the USB MAVLink link
+max_mode = 2
+```
+
+Names and their `LOG_DEST` numbers: `flash` 1, `usb` 2, `internal` 3 (a
+region of the MCU's flash, `address` and `size`, normal mode; reserved,
+boardlint refuses it until a firmware writes it). boardlint checks: a
+known name; `max_mode` 1 or 2; `address`/`size` only on a memory region;
+`flash` only on a board with a `flash` sensor; a `default` that is one of
+the listed destinations, required when more than one is listed; a
+warning when the board has a flash sensor it does not offer. A board
+without `[log]` behaves as before the section existed: its `flash`
+sensor, when it has one, is its only destination (replay allowed); no
+record is written for it. The image carries one record 7 per destination,
+in number order.
+
 ## Optional image records
 
 Format version 4 ends with the ADC block. Since ADR-0024 the payload may
@@ -308,11 +337,13 @@ it:
 | 4 | `TAG_UART_EXTRA` | UART index, flow pin, flags (bit 0 pull-up), `u32` baud (0: the function's own); one per UART |
 | 5 | `TAG_BDSHOT_CAPTURE` | per motor GPIO port: port, timer, request, DMA controller, stream, channel ([above](#bidirectional-dshot-capture)) |
 | 6 | `TAG_OSD` | bus index, chip select, chip (0 MAX7456), `u16` highest SPI clock in kHz ([above](#analog-osd-osd)) |
+| 7 | `TAG_LOG_DEST` | one per log destination: kind (`LOG_DEST` number), highest `LOG_MODE`, flags (bit 0 the default), `u32` address, `u32` size (0 unless a memory region) ([above](#log-destinations-log)); a second record of the same kind is rejected |
 
 A board that uses none of them gives the same bytes as before (the GEPRC
 and `ornek-f405` images were byte-identical to those built before the
 records, until record 5, which every DShot board whose capture can be
-placed now carries, and record 6 on a board with an OSD), so the version stayed 4. A decoder older than the records
+placed now carries, record 6 on a board with an OSD, and record 7 on a
+board with a `[log]` section: all three board files since ADR-0028), so the version stayed 4. A decoder older than the records
 rejects an image that has them (trailing data), and the current decoder
 rejects an unknown tag or a record of the wrong length: a board feature
 is never dropped silently.

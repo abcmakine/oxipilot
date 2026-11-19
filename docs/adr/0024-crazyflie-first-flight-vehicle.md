@@ -691,6 +691,10 @@ questions as they were asked:
   the barometer for the first hops?
 - **D6** Flight log: no on-board log for the first hops (telemetry only),
   a low-rate log over the radio, or the microSD deck?
+  **Superseded 2026-11-19 for a tethered flight by ADR-0028:** the log
+  streams over the USB cable (the board file declares the USB stream as
+  the Crazyflie's log destination); a free flight still has no log, and
+  the radio never carries it.
 - **D7** Brushed PWM frequency: copy the stock 328 kHz / 8 bit, or choose
   on the desk (e.g. 32 kHz / 11 bit)?
 - **D8** IMU on I2C: move the IMU read to the I/O executor (proposed) or

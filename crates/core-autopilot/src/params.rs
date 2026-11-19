@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 89;
+pub const COUNT: usize = 90;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -155,6 +155,9 @@ pub const MOT_POLES: usize = 86;
 pub const RC_NEED: usize = 87;
 /// The highest take-off height `Command::Takeoff` climbs to, m.
 pub const TKO_ALT_MAX: usize = 88;
+/// Where the flight log goes (platform, ADR-0028): 0 the board's default,
+/// then the destination numbers of `oxi_board::logdest`.
+pub const LOG_DEST: usize = 89;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -982,6 +985,15 @@ pub static DEFS: [ParamDef; COUNT] = [
         "m",
         "Highest take-off height: a take-off command (MAVLink NAV_TAKEOFF) asking for more climbs to this height above the ground reference. The default keeps a first commanded flight low, where a fall is short and a barometer-only height is still close to the truth",
     ),
+    ParamDef {
+        name: "LOG_DEST",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 3.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Where the flight log goes from the next boot (ADR-0028), among the destinations the board file declares: 0 (default) the board's own default, 1 the board's SPI log flash, 2 a live stream over the USB cable (MAVLink LOGGING_DATA; logget --stream saves it), 3 a region of the MCU's flash (reserved, no firmware writes it yet). A destination the board does not offer is refused at boot with a warning and the board's default is used; a LOG_MODE above the destination's limit is lowered to it, also with a warning",
+    },
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -1189,7 +1201,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 47] = [
+        let groups: [(usize, &[&str]); 48] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -1296,6 +1308,7 @@ mod tests {
             (MOT_POLES, &["MOT_POLES"]),
             (RC_NEED, &["RC_NEED"]),
             (TKO_ALT_MAX, &["TKO_ALT_MAX"]),
+            (LOG_DEST, &["LOG_DEST"]),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [

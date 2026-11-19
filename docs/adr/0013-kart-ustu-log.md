@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0013: Flight logging - one format, one policy, pluggable storage
 
-**Status:** Accepted (2026-11-14); amended 2026-11-15 (`LOG_MODE`, see "Amendment"), 2026-11-17 (pacing) and 2026-11-18 (RC on a change, rate setpoint)
+**Status:** Accepted (2026-11-14); amended 2026-11-15 (`LOG_MODE`, see "Amendment"), 2026-11-17 (pacing), 2026-11-18 (RC on a change, rate setpoint) and 2026-11-19 (destinations, ADR-0028)
 
 ## Context
 - Plan Phase 1: a binary flight log and a host decoder. Plan §5.2: the
@@ -164,6 +164,15 @@ Not chosen: a header flag for the RC rule (every schema-19 normal-mode
 log has it, the schema says so); logging only the four stick channels
 (a switch flip is a command too, and its time matters for arming and
 mode changes).
+
+### Amendment (2026-11-19): destinations, the USB stream (ADR-0028)
+
+Decision 3's storage choice became a board capability: the board file
+declares its log destinations (the SPI flash, a USB stream; an internal
+flash region reserved) and `LOG_DEST` picks one; decision 3's MAVLink
+stream backend is the USB stream (LOGGING_DATA), never on the radio.
+The parameter is `LOG_DEST`, not the `LOG_BACKEND` named above; there is
+no `LOG_OUT_HZ`. The policy above is unchanged for the flash.
 
 ## Alternatives
 - Ring buffer keeping only the last minutes: replay would start

@@ -182,6 +182,7 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         LogRequestData::ID => Some(LogRequestData::CRC_EXTRA),
         LogData::ID => Some(LogData::CRC_EXTRA),
         LogRequestEnd::ID => Some(LogRequestEnd::CRC_EXTRA),
+        LoggingData::ID => Some(LoggingData::CRC_EXTRA),
         _ => None,
     }
 }
@@ -1204,6 +1205,48 @@ msg!(
     }
 );
 
+/// The 249 data bytes of a LOGGING_DATA (`uint8_t[249]`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Data249(pub [u8; 249]);
+
+impl Default for Data249 {
+    fn default() -> Self {
+        Self([0; 249])
+    }
+}
+
+impl Data249 {
+    const fn to_le_bytes(self) -> [u8; 249] {
+        self.0
+    }
+    const fn from_le_bytes(b: [u8; 249]) -> Self {
+        Self(b)
+    }
+}
+
+msg!(
+    /// LOGGING_DATA (#266): a piece of a log streamed live (see
+    /// [`logging`]); Oxipilot streams its own `.oxl` frames in it, not
+    /// ULog.
+    LoggingData, id = 266, crc = 193, len = 255, {
+        /// Message sequence number (wraps): a gap is a lost message.
+        sequence: u16,
+        /// Target system (0: broadcast).
+        target_system: u8,
+        /// Target component (0: broadcast).
+        target_component: u8,
+        /// Valid bytes in `data` (0..=249).
+        length: u8,
+        /// Where in `data` the first log record starts
+        /// ([`logging::NO_START`]: none starts in this message).
+        first_message_offset: u8,
+        /// Data.
+        data: Data249,
+    }
+);
+
+pub mod logging;
+
 /// `MAV_SEVERITY` values.
 pub mod severity {
     /// System is unusable.
@@ -1275,6 +1318,11 @@ pub mod cmd {
     pub const MISSION_START: u16 = 300;
     /// COMPONENT_ARM_DISARM (param1: 1 arm, 0 disarm).
     pub const COMPONENT_ARM_DISARM: u16 = 400;
+    /// `MAV_CMD_LOGGING_START`: start (Oxipilot: restart, header first)
+    /// the LOGGING_DATA stream.
+    pub const LOGGING_START: u16 = 2510;
+    /// `MAV_CMD_LOGGING_STOP`: stop the LOGGING_DATA stream.
+    pub const LOGGING_STOP: u16 = 2511;
 }
 
 /// `MAV_RESULT` values.

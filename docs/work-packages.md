@@ -112,6 +112,7 @@ owner's bench; what can be done in SITL comes first.
 | Bench 2026-11-18, first run | Merged main on the GEPRC F405, USB power only, no battery, no RC, no propellers | **done, seen on the board** (see "Bench notes (2026-11-18)") | Boot line and reset cause, `firmware crc ok`, pre-arm report, stream rates, 89 parameters listed (83 + 6 `SERn_ALLOW`; the table has 87 since), parameter save, log pacing stop after 5 minutes, log download, OxiDeck's pre-flight card; found and fixed: a battery read as present on USB power. Not verified there: anything needing a battery, GNSS or a compass |
 | Bench 2026-11-18, second run | 6S pack, RC on, propellers off, armed | **done, seen on the board** (see "Bench notes (2026-11-18, second run)") | RC and arming, mode changes, load 39 % / worst step 602 us, 3.0 MB log, RC logged on a change, voltage 22.26 V against 22.65 V; found and fixed: cells counted wrong (2S on a 6S pack), events missing from the normal-mode log; `BAT_DET_V` and `MOT_IDLE` added (`MOT_IDLE` set to 0.055 on this board). Fixes not yet seen with a battery; bidirectional build flashed with `MOT_BIDIR` 0 (see the B11 row) |
 | CF6 commanded take-off (ADR-0024 D2 B, 2026-11-19) | Flight from the ground station without RC: `RC_NEED` 0 (the ground station's heartbeat supervises), `Command::Takeoff` / `NAV_TAKEOFF` into AltHold, `TKO_ALT_MAX` | **Open: host and simulation only; firmware builds for both boards; nothing flashed, nothing on a vehicle** (see "Commanded take-off notes") | `Inputs::gcs_heartbeat`, `Event::GroundStationLost` / `GroundStationRestored`, `RejectReason::NoGroundStation` (schema 22); `Autopilot::takeoff`, `link_lost` / `link_restored`, `height_lost`, sticks from fresh frames only; firmware HEARTBEAT counter, `NAV_TAKEOFF`, take-off ACK; SITL bridge and `Sim::set_gcs_link`; scenario `params`, `command`, `gcs_link_*`, `quad_nano`; `scenarios/gcs/` (3); 16 new tests |
+| CF7a log destinations (ADR-0028, 2026-11-19) | Where a board can log is a property of the board file: `[log]` / `[log.dest.<name>]` (flash, usb; internal reserved), `TAG_LOG_DEST` image records, `LOG_DEST` picks one at boot, refused or lowered choices said; the USB stream in LOGGING_DATA; `logget --stream`, `--watch`, `--tlog` | **Open: host side done and tested; firmware builds for both boards; not run on a board** (see "Log destinations notes") | `oxi_board::logdest` (choose, numbering), boardlint `check_log_dests`, `oxi_mavlink::LoggingData` and `logging::{Packer, Unpacker}`, firmware `StreamRing` / `StreamTx` and the stream writer, `MAV_CMD_LOGGING_START`/`STOP`, `logget::stream::{Assembler, tlog_logging_data}`; board files: GEPRC flash + usb, Crazyflie and `ornek-f405` usb; 23 new tests; hotpath on the old baseline (36301 -> 36300 instructions) |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -190,6 +191,7 @@ owner's bench; what can be done in SITL comes first.
 | E21 analog OSD (2026-11-18) | flash total 294312 B (GEPRC, default build) / 294320 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 85272 B (both) | against the 282904 B / 82652 B of the tree before (`feat/hot-path-guard` 00a11d8): +11408 B flash (the task with the renderer and the driver inlined about 4.9 KB, the MAVLink parameter routing for two components about 1.8 KB, the settings definitions and their texts about 1 KB, the boot setup 0.8 KB, the save of two records 0.4 KB), +2620 B RAM (task state with two 480 B screens 1.9 KB, the reset-surviving save buffer +516 B, the settings topic 160 B); llvm-size: .text 238792 / 238800, .rodata 27520, .data 27608, .bss 55088, .uninit 2576, .vector_table 392; `hotpath` passes on the unchanged baseline; not flashed |
 
 | CF6 commanded take-off (2026-11-19) | flash total 298524 B (GEPRC, default build) / 298540 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 85448 B (both) | against the 295432 B of the Crazyflie build at f22fdf4: +3108 B flash (the take-off and link supervision in the core, the HEARTBEAT counter, `NAV_TAKEOFF` and its ACK, two parameter definitions with their texts); llvm-size: .text 241776 / 241792, .rodata 28612, .data 27744, .bss 55128, .uninit 2576, .vector_table 392; `hotpath` baseline rewritten (35623 -> 36280 instructions); not flashed |
+| CF7a log destinations (2026-11-19) | flash total 303872 B (GEPRC, default build) / 303912 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 96160 B (both) | against d45ad5c rebuilt the same way (298532 B / 298548 B, RAM 85448 B): +5340 / +5364 B flash (the stream writer, its ring and packer, the LOGGING_DATA sender, the destination choice and its texts, `LOG_DEST`), +10712 B RAM (the 8 KB stream ring, the header kept for restarts, the larger writer future); llvm-size: .text 246184 / 246224, .rodata 29520, .data 27776, .bss 65808, .uninit 2576, .vector_table 392; `hotpath` passes on the old baseline; not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -2493,18 +2495,73 @@ Configuration"); the code was not read.
   (21); stop (400, param1 0; param2 21196 in the air); repeat until the
   COMMAND_ACK. Book: MAVLink contract, "Commanded flight without RC".
 
-## Room left in the parameter stores (measured 2026-11-19)
+## Log destinations notes (2026-11-19): ADR-0028, the USB stream first
 
-- **Log header:** 1947 B of the 2048 B frame (`oxi_log::MAX_FIRMWARE_FRAME`)
-  with the core's 89 parameters (SITL header, measured from a
-  `sim-runner --log` file; 1905 B with 87 on 2026-11-18): 101 B left,
-  about four more parameters. The test
+Owner's decision: how a board can log is a property of the board file;
+the first new destination is a live stream over USB, so a tethered
+flight of the Crazyflie (no log flash) is recorded on the PC.
+
+- **Plan check.** ADR-0013 decision 3 foresaw a MAVLink stream backend
+  and named the parameter `LOG_BACKEND`; it is `LOG_DEST` here (amendment
+  in ADR-0013), and the stream is USB only. ADR-0024 D6 ("no on-board log
+  for the first hops") is superseded for a tethered flight (note in
+  ADR-0024). Roadmap: new step CF7a; CF10 keeps the log too.
+- **Schema.** `[log]` with `default` and `[log.dest.flash|usb|internal]`
+  (`max_mode`, `address`, `size`); image record 7, 11 bytes, one per
+  destination; a board without `[log]` keeps its image and its flash as
+  the only destination (`BoardImage::log_destinations`). Numbering 0
+  default, 1 flash, 2 usb, 3 internal (reserved: boardlint refuses it,
+  the record already has address and size). The GEPRC, Crazyflie and
+  `ornek-f405` images grew by their records.
+- **Choice.** `oxi_board::logdest::choose` (host-tested): a refused
+  `LOG_DEST` falls back to the default, a `LOG_MODE` above `max_mode` is
+  lowered; both a WARNING at every connection and every other log line;
+  the header carries the mode in effect.
+- **Stream.** Writer (thread mode) to an 8 KB ring of whole frames, header
+  first at every start (a generation counter: the link raises it at every
+  start, the writer queues the header for it); the USB link task packs
+  LOGGING_DATA (`oxi_mavlink::logging::Packer`) for at most 15 ms a turn,
+  turns every 5 ms while the stream is the destination and keeps the
+  telemetry on a 40 ms clock. Starts with every new link session and on
+  `MAV_CMD_LOGGING_START`; `LOGGING_STOP` holds it. A full ring drops
+  whole frames, counted (`drop C+S`) and noted in the stream.
+- **hotpath.** The first build failed the gate: the stream ring's push
+  used the same iterator chain as `FrameRing::push`, and the shared
+  generic instance went out of line in the control interrupt too
+  (`Enumerate::next` called from `FrameRing::push`). Plain index loops in
+  the stream ring fixed it; the gate passes on the old baseline (36301
+  -> 36300 instructions, 1121 -> 1118 call sites, against the tree before
+  this package built the same way).
+- **Bench timing test** (not run): the book's log page, "Bench timing
+  test": `BENCH_PROFILE` 1 with the USB stream gives the armed pace while
+  disarmed; `logget --watch` is the baseline (stream stopped, the feed
+  runs), `logget --stream --status` the measurement, `LOG_MODE` 2 the
+  worst case; pass numbers in the table there.
+- **OxiDeck's `.tlog`** (read only, not changed): the recorder writes
+  every message its `mavlink` 0.19 common dialect decodes, re-encoded
+  with `write_v2_msg`, after an 8-byte big-endian time stamp. LOGGING_DATA
+  is in the common dialect, so the stream is kept; a message id outside
+  the dialect would be dropped (the reader skips it whole). OxiDeck
+  ignores LOGGING_DATA otherwise; whether it reads the port fast enough
+  for replay mode is not measured.
+- **Open:** everything on a board: the stream on the Crazyflie and the
+  GEPRC, the timing test, whether a host that closes the port makes the
+  writes time out on Windows (the restart rule relies on it; a
+  `LOGGING_START` covers it either way), OxiDeck holding the port while
+  the stream runs. The SITL does not stream (it logs to a file).
+
+## Room left in the parameter stores (measured 2026-11-19, after `LOG_DEST`)
+
+- **Log header:** 1968 B of the 2048 B frame (`oxi_log::MAX_FIRMWARE_FRAME`)
+  with the core's 90 parameters (SITL header, measured from a
+  `sim-runner --log` file; 1947 B with 89 before `LOG_DEST`, 1905 B with
+  87 on 2026-11-18): 80 B left, about three more parameters. The test
   `header_round_trips` (`crates/log/src/tests.rs`) keeps it.
 - **Parameter store:** 2048 B, 21 B a parameter after 10 B of framing:
-  the core's 89 take 1879 B (the build-time assertion in
-  `crates/firmware/src/params.rs` counts these), 169 B left, eight more;
-  counted as on 2026-11-18 with the six `SERn_ALLOW` (95), 2005 B, room
-  for two.
+  the core's 90 take 1900 B (the build-time assertion in
+  `crates/firmware/src/params.rs` counts these), 148 B left, seven more;
+  counted as on 2026-11-18 with the six `SERn_ALLOW` (96), 2026 B, room
+  for one.
 - Anything that needs many settings (an OSD layout) must not go into the
   core's table as it is: grow or split these first, or keep such settings
   outside the core's table. The OSD layout took the second way (ADR-0027):

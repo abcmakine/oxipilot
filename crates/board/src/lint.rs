@@ -204,6 +204,72 @@ fn check_log_flash_bus(board: &BoardDef, r: &mut Report) {
     }
 }
 
+/// ADR-0028: the log destinations the board declares. Each must be one
+/// this schema knows, with the hardware it needs, in the limits the
+/// firmware has; the default must be one of them.
+fn check_log_dests(board: &BoardDef, r: &mut Report) {
+    use crate::logdest::{FLASH, INTERNAL, MODE_MAX, NAMES, kind_of};
+    let flash_sensor = board
+        .sensor
+        .keys()
+        .find(|k| family_of(k) == "flash")
+        .cloned();
+    let Some(log) = &board.log else {
+        return;
+    };
+    if log.dest.is_empty() {
+        r.schema("[log] lists no destination ([log.dest.<name>])".to_string());
+    }
+    for (name, d) in &log.dest {
+        let Some(kind) = kind_of(name) else {
+            let known: Vec<&str> = NAMES.iter().map(|(_, n)| *n).collect();
+            r.schema(format!(
+                "log.dest.{name}: unknown log destination (known: {})",
+                known.join(", ")
+            ));
+            continue;
+        };
+        if let Some(m) = d.max_mode
+            && !(1..=MODE_MAX).contains(&m)
+        {
+            r.schema(format!(
+                "log.dest.{name}.max_mode = {m}: expected 1 (normal) or 2 (replay)"
+            ));
+        }
+        let region = d.address.is_some() || d.size.is_some();
+        match kind {
+            INTERNAL => r.schema(format!(
+                "log.dest.{name}: an internal flash region is not supported by the firmware yet (ADR-0028)"
+            )),
+            _ if region => r.schema(format!(
+                "log.dest.{name}: address and size belong to a memory region only"
+            )),
+            FLASH if flash_sensor.is_none() => r.schema(format!(
+                "log.dest.{name}: the board has no flash sensor (sensor.flash0) to log to"
+            )),
+            _ => {}
+        }
+    }
+    match &log.default {
+        Some(d) if !log.dest.contains_key(d) => r.schema(format!(
+            "log.default = \"{d}\": not one of the listed destinations"
+        )),
+        None if log.dest.len() > 1 => {
+            r.schema("log.default is required when more than one destination is listed".to_string())
+        }
+        _ => {}
+    }
+    if let Some(f) = flash_sensor
+        && !log.dest.contains_key("flash")
+    {
+        r.push(
+            Severity::Warning,
+            Level::Schema,
+            format!("sensor.{f} is not offered as a log destination ([log.dest.flash])"),
+        );
+    }
+}
+
 /// ADR-0014: the board's default function must fit the port it names.
 fn check_port_functions(board: &BoardDef, mcu: &McuDef, r: &mut Report) {
     use crate::ports::{PortCaps, UartFunction, check};
@@ -292,6 +358,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
     check_adc(board, mcu, &mut r);
     check_drivers(board, drivers, &mut r);
     check_log_flash_bus(board, &mut r);
+    check_log_dests(board, &mut r);
     check_osd(board, &mut r);
     check_port_functions(board, mcu, &mut r);
     let requests = build_requests(board, mcu, &mut r);
@@ -1196,5 +1263,60 @@ current = \"PC1\"");
     fn same_board_gives_the_same_assignment() {
         let k = "[out.motor]\npins = [\"PA0\", \"PA1\"]\nprotocol = \"dshot600\"";
         assert_eq!(run(k).assignment, run(k).assignment);
+    }
+
+    fn says(r: &Report, text: &str) -> bool {
+        r.diagnostics.iter().any(|d| d.message.contains(text))
+    }
+
+    #[test]
+    fn a_usb_stream_alone_is_a_valid_log_destination() {
+        let r = run("[log.dest.usb]\nmax_mode = 2");
+        assert!(!r.has_errors(), "{:?}", r.diagnostics);
+    }
+
+    #[test]
+    fn a_flash_destination_needs_a_flash_sensor() {
+        let r = run("[log]\ndefault = \"usb\"\n[log.dest.flash]\n[log.dest.usb]");
+        assert!(says(&r, "no flash sensor"), "{:?}", r.diagnostics);
+        assert!(!says(&r, "log.default"));
+    }
+
+    #[test]
+    fn unknown_or_unready_destinations_and_bad_limits_are_rejected() {
+        assert!(says(&run("[log.dest.sd]"), "unknown log destination"));
+        let r = run("[log.dest.internal]\naddress = 0x080E0000\nsize = 131072\nmax_mode = 1");
+        assert!(says(&r, "not supported by the firmware yet"));
+        assert!(says(
+            &run("[log.dest.usb]\nmax_mode = 3"),
+            "expected 1 (normal) or 2"
+        ));
+        assert!(says(
+            &run("[log.dest.usb]\nsize = 4096"),
+            "belong to a memory region only"
+        ));
+        assert!(says(&run("[log]"), "lists no destination"));
+    }
+
+    #[test]
+    fn two_destinations_need_a_default_that_is_one_of_them() {
+        let base = "[bus.spi1]\nsck = \"PA0\"\nmiso = \"PA1\"\nmosi = \"PA2\"\n\
+                    [sensor.flash0]\ntype = \"w25q\"\nbus = \"spi1\"\ncs = \"PC1\"\n";
+        let r = run(&std::format!("{base}[log.dest.flash]\n[log.dest.usb]"));
+        assert!(says(&r, "log.default is required"));
+        let r = run(&std::format!(
+            "{base}[log]\ndefault = \"sd\"\n[log.dest.flash]\n[log.dest.usb]"
+        ));
+        assert!(says(&r, "not one of the listed"));
+        // (The test MCU table has no SPI functions: only the log findings
+        // are looked at.)
+        let r = run(&std::format!(
+            "{base}[log]\ndefault = \"flash\"\n[log.dest.flash]\n[log.dest.usb]"
+        ));
+        assert!(!says(&r, "log."), "{:?}", r.diagnostics);
+        // A flash the board has but does not offer is worth a look.
+        let r = run(&std::format!("{base}[log.dest.usb]"));
+        assert!(r.diagnostics.iter().any(|d| d.severity == Severity::Warning
+            && d.message.contains("not offered as a log destination")));
     }
 }

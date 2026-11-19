@@ -612,6 +612,33 @@ fn log_message_crc_extras_are_computed_from_the_definitions() {
 }
 
 #[test]
+fn logging_data_crc_extra_comes_from_its_definition_and_it_round_trips() {
+    let f = [
+        ("uint16_t", "sequence", 0),
+        ("uint8_t", "target_system", 0),
+        ("uint8_t", "target_component", 0),
+        ("uint8_t", "length", 0),
+        ("uint8_t", "first_message_offset", 0),
+        ("uint8_t", "data", 249),
+    ];
+    assert_eq!(crc_extra("LOGGING_DATA", &f), LoggingData::CRC_EXTRA);
+    assert_eq!(known_crc_extra(266), Some(LoggingData::CRC_EXTRA));
+    let mut data = [0u8; 249];
+    for (i, b) in data.iter_mut().enumerate() {
+        *b = u8::try_from(i).unwrap().wrapping_mul(3) | 1;
+    }
+    // A full payload: 255 bytes, the largest a MAVLink 2 frame carries.
+    round_trip(LoggingData {
+        sequence: 65535,
+        target_system: 0,
+        target_component: 0,
+        length: 249,
+        first_message_offset: 17,
+        data: Data249(data),
+    });
+}
+
+#[test]
 fn log_messages_round_trip() {
     round_trip(LogRequestList {
         start: 0,

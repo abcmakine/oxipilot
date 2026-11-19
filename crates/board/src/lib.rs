@@ -31,6 +31,7 @@ pub mod image;
 #[cfg(feature = "std")]
 pub mod lint;
 pub mod load;
+pub mod logdest;
 #[cfg(feature = "std")]
 pub mod mcu;
 pub mod ports;
