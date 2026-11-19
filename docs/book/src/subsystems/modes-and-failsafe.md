@@ -11,7 +11,7 @@ is an empty placeholder crate. Where each rule is decided:
 |---|---|---|
 | Disarmed | - | Motors at zero |
 | Manual | RC | Rate mode: sticks give body rates (`ACRO_RATE` roll/pitch, `ACRO_YAW_RATE` yaw, shaped by `ACRO_EXPO` / `ACRO_EXPO_Y`: `(1 - e) x + e x^3`, PX4's curve) and collective thrust, passed straight through (no tilt compensation); nothing levels the vehicle (PX4's Acro). Flies on the gyro alone: losing the attitude estimate does not force it out, losing the gyro (no plausible IMU sample for 100 ms) does |
-| Stabilize | attitude, RC | Sticks give tilt, yaw rate and collective thrust. Yaw as `STAB_YAW_HOLD` says, see [Heading in Stabilize and AltHold](#heading-in-stabilize-and-althold). Every arm enters it; without fresh RC frames (`RC_NEED` 0) no stick is the throttle at the bottom: motors at idle on the ground, see [Without an RC transmitter](#without-an-rc-transmitter-rc_need-0) |
+| Stabilize | attitude, RC | Sticks give tilt, yaw rate and collective thrust. Yaw as `STAB_YAW_HOLD` says, see [Heading in Stabilize and AltHold](#heading-in-stabilize-and-althold). Every arm enters it; without fresh RC frames (`RC_NEED` 0) no stick is the throttle at the bottom: motors at idle on the ground, see [Without an RC transmitter](#without-an-rc-transmitter-rc_need-0). A [thrust hop](#thrust-hop) runs inside it |
 | AltHold | + vertical estimate | Throttle stick is a climb rate; tilt and yaw as in Stabilize. Also the mode a [take-off command](#commanded-take-off) flies in, sticks centred when there are none |
 | PositionHold | + horizontal position (real GNSS) | Holds position and altitude |
 | Mission | position, a valid mission | Flies the uploaded items ([Missions](missions.md)) |
@@ -112,7 +112,7 @@ ADR-0024 D2 option B), for a flight without a pilot on the sticks:
   ground station sends Land.
 - **Bench profile** (props off): the take-off is accepted, the vehicle
   cannot climb, so the climb controller winds the motors up to the bench
-  limit (30 %); Land brings them down and the landing detection disarms.
+  limit (50 %); Land brings them down and the landing detection disarms.
   The bench profile's 60 s arm limit still disarms.
 - Tests: `takeoff_is_refused_with_the_reason_that_applies`,
   `takeoff_is_refused_without_a_height_estimate`,
@@ -120,6 +120,67 @@ ADR-0024 D2 option B), for a flight without a pilot on the sticks:
   (`crates/core-autopilot/src/tests_gcs.rs`); SITL
   `nano_takes_off_by_command_hovers_and_lands_without_any_rc`; scenario
   `scenarios/gcs/commanded_hop_and_land.toml`.
+
+### Thrust hop
+
+`Command::ThrustHop { ceiling, ramp_s, hold_s }` (MAVLink 31012: param1
+ceiling, param2 ramp s, param3 hold s; ADR-0024 6.7): the first flight
+without a height estimate in the loop, because the barometer reads up to
+1.2 m low under the propellers near the ground (measured on the
+Crazyflie).
+
+- **Accepted** armed, on the ground, in Stabilize, with a valid
+  attitude. Refused with `NotArmed`, `EstimatorNotReady`, `AlreadyInState`
+  (a hop running), `FailsafeActive`, `ModeUnsupportedForVehicle` (any
+  other mode), `NotLanded` (in the air), `ComplianceDenied` (a fence
+  action), `BatteryLow` (battery critical), `OutOfRange` (an argument not
+  finite, or the ceiling not above zero), in that order. The board and
+  the SITL bridge refuse such parameters before the core (`DENIED` and
+  `refused: thrust hop needs param1 > 0, ramp, hold`).
+- **Arguments** (`core_autopilot::hop::clamp_args`): the ceiling is the
+  motor command every motor gets when level, the fraction of the motor
+  range the ESCs receive, clamped to `MOT_IDLE` .. 1 and, under the bench
+  profile, to its cap (50 %); the ramp to 0.2..5 s; the hold to 0..10 s.
+  `ThrustHopStarted` carries the values in effect.
+- **Profile**: from `MOT_IDLE` up to the ceiling over the ramp, the hold,
+  down at the same rate, then the core disarms by itself. As collective
+  thrust: n x max x level^2 (every motor at `level`, the allocation's
+  `cmd = sqrt(thrust / max)`), no tilt compensation. Attitude target
+  level, yaw rate zero, through the attitude P loop and the rate loop, the
+  usual mixer; the sticks are not read.
+- **On the ground**: the rate loop runs **without its incremental part**
+  (`AttitudeController::update_yaw_rate_direct`, moment = I x K_rate x
+  rate error), on the ground and in the air: the core cannot tell them
+  apart without a height, and INDI builds up moment while the ground holds
+  the vehicle (the classic tip-over at take-off). The proportional law
+  cannot; it gives up INDI's rejection of a steady disturbance (a small
+  steady tilt). No thrust-gain learning during a hop. `landed` turns false
+  (no zero-speed hint to the estimator; a plain disarm is then refused,
+  the forced one is not) once the level thrust reaches 90 % of the model's
+  hover thrust. Airmode is `ALLOC_AIRMODE` as always; with these small
+  moments it moves nothing on the ground.
+- **Ends early**, ramping down from where it is at the same rate: `Land`
+  (or `SetMode(Land)`; no Land mode, no height needed), the supervising
+  link lost (ground station with `RC_NEED` 0, or RC once it supervises;
+  no failsafe mode is entered), battery critical (whatever
+  `BAT_CRIT_ACT`), attitude lost (rate damping only on the way down). A
+  disarm, the forced disarm, the kill switch, the bench time limit or the
+  tilt cut-off stop the motors at once; another mode (a mode command, a
+  fence action) drops the hop and flies. A second hop and a take-off are
+  refused while one runs (`AlreadyInState`).
+- **Events**: `ThrustHopStarted { ceiling, ramp_s, hold_s }`,
+  `ThrustHopEnded { reason }` (`Completed` at the planned ramp down,
+  `Land`, `LinkLost`, `BatteryCritical`, `AttitudeLost`, `Disarmed`,
+  `ModeChanged`); the disarm follows as `ModeChanged`. Board and SITL
+  lines: `thrust hop: to 45%, ramp 1.5 s, hold 2.0 s`, `thrust hop: <why>,
+  ramping down`, `thrust hop ended: disarmed`.
+- **Bench profile**: allocated within the cap and handed to the squeeze
+  through its exact inverse ([compliance](compliance.md#bench-profile)).
+- Tests: `crates/core-autopilot/src/tests_hop.rs`, `hop.rs`; SITL
+  `a_thrust_hop_is_acknowledged_said_and_ends_by_itself`; scenarios
+  `scenarios/gcs/thrust_hop.toml` (nano: ceiling 0.72, the plant hovers at
+  0.70; up 5.5 cm, level, touchdown 0.6 m/s, disarmed by itself),
+  `thrust_hop_link_loss.toml`, `thrust_hop_tip_over.toml`.
 
 ## Arming
 
@@ -296,10 +357,21 @@ both must be back). Tests:
 `nano_lands_when_the_ground_station_goes_silent_in_the_climb`; scenarios
 `link_loss_in_hover.toml`, `link_loss_on_the_ground.toml`.
 
-There is **no tilt or crash cut-off** for multirotors: an excessive tilt
-in flight does not stop the motors by itself (only the kill switch, a
-forced disarm or the landing detection do). The arm check refuses a tilt
-above 30 degrees on the ground only. A loss of attitude, of the gyro in Manual, or of position in
+The **tilt cut-off** (`supervise_tilt`) stops the motors of a
+multirotor that tipped over or crashed: armed in a self-levelling mode
+(every mode but Manual, where the pilot may fly upside down) with a valid
+attitude, a tilt beyond 60 degrees (or `STAB_TILT_MAX` + 20 degrees, if
+that is more) for 0.3 s in a row disarms, with `Event::TiltCutoff {
+tilt_deg }` (critical; `TILT CUT-OFF: 87 deg, motors stopped`). 60
+degrees is twice the default stick tilt and above every commanded tilt
+(`POS_TILT_MAX` at most 45); 0.3 s keeps a single wrong sample or an
+estimator transient from reaching it. Disarmed, without an attitude
+estimate, or in Manual it does nothing; arming already refuses a tilt
+above 30 degrees. Tests: `a_vehicle_on_its_side_is_stopped_after_the_cut_off_time`,
+`a_tilt_under_the_limit_or_too_short_does_not_stop_the_motors`,
+`the_tilt_cut_off_is_not_in_manual_nor_while_disarmed`; scenario
+`thrust_hop_tip_over.toml` (a motor dies in the hop: stopped within a
+second). A loss of attitude, of the gyro in Manual, or of position in
 Return and Mission goes to SafetyOverride without the hold. On the ground the
 vehicle disarms after `DISARM_IDLE_T` at idle.
 

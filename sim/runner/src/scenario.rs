@@ -23,8 +23,15 @@
 //! [[events]]
 //! t_s = 6.0
 //! kind = "command"              # a ground-station command to the core
-//! command = "takeoff"           # arm | disarm | takeoff | land
+//! command = "takeoff"           # arm | disarm | takeoff | land | thrust_hop
 //! alt_m = 0.3                   # takeoff only
+//! # thrust_hop: ceiling = 0.74 (level motor command), ramp_s, hold_s
+//!
+//! [[events]]
+//! t_s = 7.0
+//! kind = "motor_fault"          # the plant's motor `motor` (0-based)
+//! motor = 2                     # gives `scale` of its thrust (0: dead)
+//! scale = 0.0
 //!
 //! [[events]]
 //! t_s = 12.0
@@ -182,6 +189,21 @@ pub struct FaultEvent {
     /// Take-off height, m (`command = "takeoff"` only).
     #[serde(default)]
     pub alt_m: Option<f32>,
+    /// Thrust hop ceiling, level motor command (`command = "thrust_hop"`).
+    #[serde(default)]
+    pub ceiling: Option<f32>,
+    /// Thrust hop ramp time, s (`command = "thrust_hop"`).
+    #[serde(default)]
+    pub ramp_s: Option<f32>,
+    /// Thrust hop hold time, s (`command = "thrust_hop"`).
+    #[serde(default)]
+    pub hold_s: Option<f32>,
+    /// Plant motor index, 0-based (`motor_fault` only).
+    #[serde(default)]
+    pub motor: Option<usize>,
+    /// Share of its thrust the motor still gives, `[0, 1]` (`motor_fault`).
+    #[serde(default)]
+    pub scale: Option<f32>,
 }
 
 /// A ground-station command a scenario can send.
@@ -196,6 +218,8 @@ pub enum CommandName {
     Takeoff,
     /// `Command::Land`.
     Land,
+    /// `Command::ThrustHop` (needs `ceiling`, `ramp_s`, `hold_s`).
+    ThrustHop,
 }
 
 /// Event kind.
@@ -212,6 +236,9 @@ pub enum EventKind {
     GcsLinkUp,
     /// The ground station's heartbeat stops (the link is gone).
     GcsLinkDown,
+    /// A motor of the simulated vehicle loses thrust (`motor`, `scale`):
+    /// the plant's own thrust scale, nothing the core is told.
+    MotorFault,
 }
 
 /// Target sensor. For now there is one instance of each kind.
@@ -321,6 +348,9 @@ pub enum Check {
     NoTouchdown,
     /// Largest motor command in the window. Fields: `min`/`max`, window.
     MaxMotorCmd,
+    /// Largest true tilt (body z from the vertical) in the window,
+    /// degrees. Fields: `min`/`max`, window.
+    MaxTiltDeg,
 }
 
 impl Check {
@@ -336,6 +366,7 @@ impl Check {
             Self::TouchdownSpeedMps => "touchdown_speed_mps",
             Self::NoTouchdown => "no_touchdown",
             Self::MaxMotorCmd => "max_motor_cmd",
+            Self::MaxTiltDeg => "max_tilt_deg",
         }
     }
 
@@ -432,6 +463,9 @@ pub enum EventName {
     MagCalibration,
     GroundStationLost,
     GroundStationRestored,
+    ThrustHopStarted,
+    ThrustHopEnded,
+    TiltCutoff,
 }
 
 impl EventName {
@@ -469,6 +503,9 @@ impl EventName {
             Event::MagCalibration { .. } => Self::MagCalibration,
             Event::GroundStationLost => Self::GroundStationLost,
             Event::GroundStationRestored => Self::GroundStationRestored,
+            Event::ThrustHopStarted { .. } => Self::ThrustHopStarted,
+            Event::ThrustHopEnded { .. } => Self::ThrustHopEnded,
+            Event::TiltCutoff { .. } => Self::TiltCutoff,
         }
     }
 }
@@ -594,6 +631,30 @@ impl FaultEvent {
         if self.alt_m.is_some() != (self.command == Some(CommandName::Takeoff)) {
             return Err("alt_m goes with command = \"takeoff\" (and it requires one)".into());
         }
+        let hop = self.command == Some(CommandName::ThrustHop);
+        for (name, v) in [
+            ("ceiling", self.ceiling),
+            ("ramp_s", self.ramp_s),
+            ("hold_s", self.hold_s),
+        ] {
+            if v.is_some() != hop {
+                return Err(format!(
+                    "{name} goes with command = \"thrust_hop\" (and it requires one)"
+                ));
+            }
+        }
+        let fault = self.kind == EventKind::MotorFault;
+        if self.motor.is_some() != fault || self.scale.is_some() != fault {
+            return Err(
+                "motor and scale go with kind = \"motor_fault\" (and it requires both)".into(),
+            );
+        }
+        if fault
+            && !(self.motor.is_some_and(|m| m < sim_vehicles::MAX_MOTORS)
+                && self.scale.is_some_and(|x| finite_in(x, 0.0, 1.0)))
+        {
+            return Err("motor_fault: motor 0..7, scale [0, 1]".into());
+        }
         if !sensor && (self.mode.is_some() || self.prob.is_some()) {
             return Err("mode/prob are only used with sensor events".into());
         }
@@ -623,7 +684,13 @@ impl FaultEvent {
                 Err("corrupt is only modelled for imu0 for now".into())
             }
             (EventKind::SensorFault, Some(_), None) => Ok(()),
-            (EventKind::Command | EventKind::GcsLinkUp | EventKind::GcsLinkDown, ..) => Ok(()),
+            (
+                EventKind::Command
+                | EventKind::GcsLinkUp
+                | EventKind::GcsLinkDown
+                | EventKind::MotorFault,
+                ..,
+            ) => Ok(()),
         }
     }
 
@@ -637,6 +704,11 @@ impl FaultEvent {
                         alt_m: self.alt_m.unwrap_or(f32::NAN),
                     },
                     Some(CommandName::Land) => Command::Land,
+                    Some(CommandName::ThrustHop) => Command::ThrustHop {
+                        ceiling: self.ceiling.unwrap_or(f32::NAN),
+                        ramp_s: self.ramp_s.unwrap_or(f32::NAN),
+                        hold_s: self.hold_s.unwrap_or(f32::NAN),
+                    },
                     // Validation rejects this.
                     None => return,
                 };
@@ -649,6 +721,14 @@ impl FaultEvent {
             }
             (EventKind::GcsLinkDown, _) => {
                 sim.set_gcs_link(false);
+                return;
+            }
+            (EventKind::MotorFault, _) => {
+                if let (Some(m), Some(x)) = (self.motor, self.scale)
+                    && let Some(k) = sim.vehicle_mut().params.thrust_scale.get_mut(m)
+                {
+                    *k = x;
+                }
                 return;
             }
             (_, Some(t)) => t,
@@ -677,7 +757,13 @@ impl FaultEvent {
             (EventKind::SensorFault, Some(FaultMode::Corrupt)) => sim.set_imu_corrupt(true),
             // Validation rejects these; the others returned above.
             (EventKind::SensorFault, None)
-            | (EventKind::Command | EventKind::GcsLinkUp | EventKind::GcsLinkDown, _) => {}
+            | (
+                EventKind::Command
+                | EventKind::GcsLinkUp
+                | EventKind::GcsLinkDown
+                | EventKind::MotorFault,
+                _,
+            ) => {}
         }
     }
 }
@@ -829,6 +915,15 @@ impl Acc {
             Check::MaxMotorCmd => {
                 self.max = o.actuators.motors.iter().fold(self.max, |m, &x| fmax(m, x));
             }
+            Check::MaxTiltDeg => {
+                let z = rec
+                    .truth
+                    .att
+                    .rotate(V3::new(0.0, 0.0, 1.0))
+                    .z
+                    .clamp(-1.0, 1.0);
+                self.max = fmax(self.max, z.acos().to_degrees());
+            }
         }
     }
 
@@ -858,7 +953,7 @@ impl Acc {
             Check::Events | Check::DroppedEvents | Check::Samples => {
                 (range(self.count as f32), self.count.to_string())
             }
-            Check::MaxAltM | Check::MaxMotorCmd => num(self.max),
+            Check::MaxAltM | Check::MaxMotorCmd | Check::MaxTiltDeg => num(self.max),
             Check::MinAltM => num(self.min),
             Check::TouchdownTimeS => num(self.touchdown.map(|(t, _)| t)),
             Check::TouchdownSpeedMps => num(self.touchdown.map(|(_, v)| v)),

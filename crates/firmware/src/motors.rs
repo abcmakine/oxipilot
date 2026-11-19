@@ -11,7 +11,7 @@
 //!    beep commands 1..=5, which never turn a motor.
 //! 4. While armed a non-finite or negative command becomes the lowest
 //!    throttle value (the motor keeps idling, it is never a full-scale
-//!    frame); the bench profile's cap (30 %) is applied by the core
+//!    frame); the bench profile's cap (`BENCH_MOTOR_MAX`, 50 %) is applied by the core
 //!    before this.
 //!
 //! 5. The motor test (ADR-0015) is the one exception to rule 1: one

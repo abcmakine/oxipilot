@@ -509,3 +509,69 @@ fn the_height_message_comes_only_with_a_valid_height() {
     let p = last_of::<oxi_mavlink::LocalPositionNed>(&f).expect("no height");
     assert!(p.z.abs() < 0.5, "on the ground: z {}", p.z);
 }
+
+fn hop_command(ceiling: f32, ramp_s: f32, hold_s: f32) -> CommandLong {
+    CommandLong {
+        param1: ceiling,
+        param2: ramp_s,
+        param3: hold_s,
+        command: cmd::THRUST_HOP,
+        target_system: 1,
+        target_component: 1,
+        ..CommandLong::default()
+    }
+}
+
+#[test]
+fn a_thrust_hop_is_acknowledged_said_and_ends_by_itself() {
+    let mut sim = Sim::new(SimConfig::default());
+    let mut br = MavlinkBridge::new();
+    let _ = run_for(&mut sim, &mut br, 5.0, joystick(0, 0, 0));
+    // Not a number in param2: refused before the core, said why.
+    br.handle(&frame_of(&hop_command(0.3, f32::NAN, 0.5)), &mut sim);
+    let f = decode_all(&br.take_outbox());
+    assert_eq!(
+        last_of::<CommandAck>(&f).map(|a| (a.command, a.result)),
+        Some((cmd::THRUST_HOP, result::DENIED))
+    );
+    assert!(
+        texts(&f)
+            .iter()
+            .any(|t| t.starts_with("refused: thrust hop"))
+    );
+    // Disarmed: the core refuses it, with its reason.
+    br.handle(&frame_of(&hop_command(0.3, 1.0, 0.5)), &mut sim);
+    let f = run_for(&mut sim, &mut br, 0.1, joystick(0, 0, 0));
+    assert_eq!(
+        last_of::<CommandAck>(&f).map(|a| a.result),
+        Some(result::DENIED)
+    );
+    assert!(
+        texts(&f).iter().any(|t| t == "refused: not armed"),
+        "{:?}",
+        texts(&f)
+    );
+    br.handle(&frame_of(&arm_command()), &mut sim);
+    let _ = run_for(&mut sim, &mut br, 0.3, joystick(0, 0, 0));
+    br.handle(&frame_of(&hop_command(0.3, 1.0, 0.5)), &mut sim);
+    let f = run_for(&mut sim, &mut br, 0.1, joystick(0, 0, 0));
+    assert_eq!(
+        last_of::<CommandAck>(&f).map(|a| (a.command, a.result)),
+        Some((cmd::THRUST_HOP, result::ACCEPTED))
+    );
+    assert!(
+        texts(&f)
+            .iter()
+            .any(|t| t == "thrust hop: to 30%, ramp 1.0 s, hold 0.5 s"),
+        "{:?}",
+        texts(&f)
+    );
+    // Up 1 s, hold 0.5 s, down 1 s: disarmed by itself.
+    let f = run_for(&mut sim, &mut br, 3.0, joystick(0, 0, 0));
+    assert!(
+        texts(&f)
+            .iter()
+            .any(|t| t == "thrust hop: hold done, ramping down")
+    );
+    assert_eq!(sim.autopilot().mode(), FlightMode::Disarmed);
+}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Core events the pilot must see at once: an arm refusal and its reason,
-//! a refused command, a mode change, calibration progress. The control
+//! a refused command, a mode change, calibration progress, a thrust hop's
+//! start and end, the tilt cut-off. The control
 //! interrupt queues them ([`scan`]); the telemetry loop sends them in
 //! order, one STATUSTEXT each ([`take`]).
 //!
@@ -68,6 +69,13 @@ fn centivolts(v: f32) -> u32 {
 }
 const MAG_OCTANT: u32 = 11;
 const MAG_CAL: u32 = 12;
+/// A thrust hop started: `a` the ceiling in percent, `b` the ramp in
+/// tenths of a second, bits 24..31 the hold in tenths (at most 25.5 s).
+const HOP_START: u32 = 13;
+/// A thrust hop ended: `b` the `HopEnd` code.
+const HOP_END: u32 = 14;
+/// The tilt cut-off acted: `b` the tilt in degrees.
+const TILT_CUT: u32 = 15;
 
 /// Queues the step's notices, in event order; called from the control
 /// interrupt. Never blocks: a full queue overwrites its oldest entry.
@@ -101,6 +109,18 @@ pub fn scan(o: &Outputs) {
                 THRUST_GAIN << 16 | milli
             }
             Event::MagCalProgress { done } => MAG_OCTANT << 16 | u32::from(done),
+            Event::ThrustHopStarted {
+                ceiling,
+                ramp_s,
+                hold_s,
+            } => {
+                let pct = oxi_report::whole(ceiling * 100.0).min(255);
+                let ramp = oxi_report::whole(ramp_s * 10.0).min(255);
+                let hold = oxi_report::whole(hold_s * 10.0).min(255);
+                (hold << 8 | HOP_START) << 16 | pct << 8 | ramp
+            }
+            Event::ThrustHopEnded { reason } => HOP_END << 16 | reason as u32,
+            Event::TiltCutoff { tilt_deg } => TILT_CUT << 16 | u32::from(tilt_deg),
             // Outcome in the top 4 bits of the payload, field mG below.
             Event::MagCalibration { outcome, field_mg } => {
                 MAG_CAL << 16 | (outcome as u32) << 12 | u32::from(field_mg.min(4095))
@@ -258,6 +278,9 @@ pub fn take() -> Option<StatusText> {
             };
             sev
         }
+        HOP_START => return Some(oxi_report::hop_started_text(a, b, v >> 24)),
+        HOP_END => return Some(oxi_report::hop_ended_text(b)),
+        TILT_CUT => return Some(oxi_report::tilt_cutoff_text(b)),
         GYRO_CAL if b == 1 => {
             let _ = write!(t, "gyro calibration done");
             severity::INFO

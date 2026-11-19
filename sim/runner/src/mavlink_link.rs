@@ -51,8 +51,9 @@ use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Endpoint, Frame, GlobalPositionInt, Heartbeat,
     MAX_FRAME_LEN, ManualControl, Message, MissionAck, MissionClearAll, MissionCount,
     MissionCurrent, MissionItemInt, MissionRequestInt, MissionRequestList, Name16,
-    ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode, cmd, custom_mode,
-    encode, frame, mission_result, mode_flag, param_type, result, severity, state,
+    ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode, StatusText, Text50,
+    cmd, custom_mode, encode, frame, mission_result, mode_flag, param_type, result, severity,
+    state,
 };
 
 use crate::{Sim, StepRecord};
@@ -213,6 +214,29 @@ impl MavlinkBridge {
                     return;
                 }
                 cmd::NAV_TAKEOFF => takeoff(&c),
+                // As the board: arguments that are not numbers, or a
+                // ceiling not above zero, are refused here, said so.
+                cmd::THRUST_HOP
+                    if !(c.param1.is_finite()
+                        && c.param1 > 0.0
+                        && c.param2.is_finite()
+                        && c.param3.is_finite()) =>
+                {
+                    self.push(&CommandAck {
+                        command: c.command,
+                        result: result::DENIED,
+                    });
+                    self.push(&StatusText {
+                        severity: severity::WARNING,
+                        text: Text50::from_text("refused: thrust hop needs param1 > 0, ramp, hold"),
+                    });
+                    return;
+                }
+                cmd::THRUST_HOP => Some(Command::ThrustHop {
+                    ceiling: c.param1,
+                    ramp_s: c.param2,
+                    hold_s: c.param3,
+                }),
                 cmd::NAV_RETURN_TO_LAUNCH => Some(Command::ReturnToLaunch),
                 #[allow(
                     clippy::cast_possible_truncation,
@@ -369,7 +393,29 @@ impl MavlinkBridge {
                     }));
                 }
                 Event::MissionItemStarted { index } => self.push(&MissionCurrent { seq: index }),
-                _ => {}
+                // The refusal's reason, in the board's words.
+                Event::ArmRejected { reason } | Event::CommandRejected { reason } => {
+                    let words =
+                        oxi_report::reason_text(reason as u32, oxi_report::PlatformContext::PLAIN);
+                    let mut b = [0u8; 50];
+                    let lead: &[u8] = if matches!(e, Event::ArmRejected { .. }) {
+                        b"arm refused: "
+                    } else {
+                        b"refused: "
+                    };
+                    for (d, s) in b.iter_mut().zip(lead.iter().chain(words.as_bytes())) {
+                        *d = *s;
+                    }
+                    self.push(&StatusText {
+                        severity: severity::WARNING,
+                        text: Text50(b),
+                    });
+                }
+                e => {
+                    if let Some(st) = oxi_report::event_text(&e) {
+                        self.push(&st);
+                    }
+                }
             }
         }
         if !self.param_replies.is_empty() {

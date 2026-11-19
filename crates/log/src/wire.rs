@@ -719,6 +719,16 @@ impl Wire for Command {
             Self::CalibrateGyro => 9u8.put(w),
             Self::CalibrateAccel => 10u8.put(w),
             Self::CalibrateMag => 11u8.put(w),
+            Self::ThrustHop {
+                ceiling,
+                ramp_s,
+                hold_s,
+            } => {
+                12u8.put(w);
+                ceiling.put(w);
+                ramp_s.put(w);
+                hold_s.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -741,6 +751,11 @@ impl Wire for Command {
             9 => Self::CalibrateGyro,
             10 => Self::CalibrateAccel,
             11 => Self::CalibrateMag,
+            12 => Self::ThrustHop {
+                ceiling: Wire::get(r)?,
+                ramp_s: Wire::get(r)?,
+                hold_s: Wire::get(r)?,
+            },
             t => return Err(DecodeError::BadTag(t)),
         })
     }
@@ -881,6 +896,24 @@ impl Wire for Event {
             }
             Self::GroundStationLost => 29u8.put(w),
             Self::GroundStationRestored => 30u8.put(w),
+            Self::ThrustHopStarted {
+                ceiling,
+                ramp_s,
+                hold_s,
+            } => {
+                31u8.put(w);
+                ceiling.put(w);
+                ramp_s.put(w);
+                hold_s.put(w);
+            }
+            Self::ThrustHopEnded { reason } => {
+                32u8.put(w);
+                (*reason as u8).put(w);
+            }
+            Self::TiltCutoff { tilt_deg } => {
+                33u8.put(w);
+                tilt_deg.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -962,6 +995,20 @@ impl Wire for Event {
             }
             29 => Self::GroundStationLost,
             30 => Self::GroundStationRestored,
+            31 => Self::ThrustHopStarted {
+                ceiling: Wire::get(r)?,
+                ramp_s: Wire::get(r)?,
+                hold_s: Wire::get(r)?,
+            },
+            32 => {
+                let code = u8::get(r)?;
+                Self::ThrustHopEnded {
+                    reason: core_types::HopEnd::from_code(code).ok_or(DecodeError::BadTag(code))?,
+                }
+            }
+            33 => Self::TiltCutoff {
+                tilt_deg: Wire::get(r)?,
+            },
             t => return Err(DecodeError::BadTag(t)),
         })
     }

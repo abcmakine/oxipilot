@@ -47,7 +47,7 @@ code, the code is given.
 | **SHT-İHA** | Turkey's drone regulation; it asks for a geofence that actually prevents, Remote ID and traffic management integration. |
 | **İHATTYS** | Turkey's drone traffic management system; modelled as a link state only. |
 | **Remote ID** | Broadcast identification; required by the regulated profile before arming. |
-| **Bench profile** | `BENCH_PROFILE`: arming on the desk without Remote ID, motors squeezed to at most 30 % and a 60 s arm limit; next boot only, in the log header ([compliance](../subsystems/compliance.md#bench-profile)). |
+| **Bench profile** | `BENCH_PROFILE`: arming on the desk without Remote ID, motors squeezed to at most 50 % (30 % until 2026-11-19) and a 60 s arm limit; next boot only, in the log header ([compliance](../subsystems/compliance.md#bench-profile)). |
 | **Regulated / SITL / bench profile** | `ComplianceConfig::regulated()` (firmware default), `sitl()`, `bench()`. |
 
 ## Platform and board

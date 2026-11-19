@@ -308,7 +308,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         max: 1.0,
         disarmed_only: true,
         unit: "",
-        doc: "Bench profile from the next boot: no Remote ID, motors capped, timed arm",
+        doc: "Bench profile from the next boot: no Remote ID, motors capped at 50 %, arm timed to 60 s, arming allowed on USB power",
     },
     ParamDef {
         name: "VTX_POWER",

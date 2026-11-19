@@ -1323,6 +1323,12 @@ pub mod cmd {
     pub const LOGGING_START: u16 = 2510;
     /// `MAV_CMD_LOGGING_STOP`: stop the LOGGING_DATA stream.
     pub const LOGGING_STOP: u16 = 2511;
+    /// Oxipilot's thrust hop, in the user range (`MAV_CMD_USER_3`, next to
+    /// the board's beep 31010 and ESC identification 31011): param1 the
+    /// level motor command it ramps to, `(0, 1]`; param2 the ramp time, s;
+    /// param3 the hold time, s. No standard command has an open-loop
+    /// thrust form (`NAV_TAKEOFF` is a height).
+    pub const THRUST_HOP: u16 = 31012;
 }
 
 /// `MAV_RESULT` values.

@@ -24,7 +24,7 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `FS_DESCENT_VEL` | float | 0.7 | 0.3 .. 3 | m/s | no | Failsafe/Return: landing descent rate |
 | `DISARM_IDLE_T` | float | 5 | 1 .. 60 | s | no | Disarm after idling on the ground (PX4 COM_DISARM_LAND) |
 | `RC_TIMEOUT_T` | float | 0.5 | 0.1 .. 5 | s | yes | RC lost after this long without frames (PX4 COM_RC_LOSS_T) |
-| `BENCH_PROFILE` | bool | false | - | - | yes | Bench profile from the next boot: no Remote ID, motors capped, timed arm |
+| `BENCH_PROFILE` | bool | false | - | - | yes | Bench profile from the next boot: no Remote ID, motors capped at 50 %, arm timed to 60 s, arming allowed on USB power |
 | `VTX_POWER` | int32 | 25 | 0 .. 1000 | mW | no | VTX power when armed, rounded down to a level the VTX has (ArduPilot VTX_POWER); 25 mW is the 5.8 GHz limit in TR/EU |
 | `VTX_LOW_DISARM` | bool | true | - | - | no | VTX at its lowest power while disarmed (Betaflight vtx_low_power_disarm) |
 | `SER1_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART1 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |

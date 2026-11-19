@@ -113,6 +113,7 @@ owner's bench; what can be done in SITL comes first.
 | Bench 2026-11-18, second run | 6S pack, RC on, propellers off, armed | **done, seen on the board** (see "Bench notes (2026-11-18, second run)") | RC and arming, mode changes, load 39 % / worst step 602 us, 3.0 MB log, RC logged on a change, voltage 22.26 V against 22.65 V; found and fixed: cells counted wrong (2S on a 6S pack), events missing from the normal-mode log; `BAT_DET_V` and `MOT_IDLE` added (`MOT_IDLE` set to 0.055 on this board). Fixes not yet seen with a battery; bidirectional build flashed with `MOT_BIDIR` 0 (see the B11 row) |
 | CF6 commanded take-off (ADR-0024 D2 B, 2026-11-19) | Flight from the ground station without RC: `RC_NEED` 0 (the ground station's heartbeat supervises), `Command::Takeoff` / `NAV_TAKEOFF` into AltHold, `TKO_ALT_MAX` | **Open: host and simulation only; firmware builds for both boards; nothing flashed, nothing on a vehicle** (see "Commanded take-off notes") | `Inputs::gcs_heartbeat`, `Event::GroundStationLost` / `GroundStationRestored`, `RejectReason::NoGroundStation` (schema 22); `Autopilot::takeoff`, `link_lost` / `link_restored`, `height_lost`, sticks from fresh frames only; firmware HEARTBEAT counter, `NAV_TAKEOFF`, take-off ACK; SITL bridge and `Sim::set_gcs_link`; scenario `params`, `command`, `gcs_link_*`, `quad_nano`; `scenarios/gcs/` (3); 16 new tests |
 | CF7a log destinations (ADR-0028, 2026-11-19) | Where a board can log is a property of the board file: `[log]` / `[log.dest.<name>]` (flash, usb; internal reserved), `TAG_LOG_DEST` image records, `LOG_DEST` picks one at boot, refused or lowered choices said; the USB stream in LOGGING_DATA; `logget --stream`, `--watch`, `--tlog` | **Open: host side done and tested; firmware builds for both boards; not run on a board** (see "Log destinations notes") | `oxi_board::logdest` (choose, numbering), boardlint `check_log_dests`, `oxi_mavlink::LoggingData` and `logging::{Packer, Unpacker}`, firmware `StreamRing` / `StreamTx` and the stream writer, `MAV_CMD_LOGGING_START`/`STOP`, `logget::stream::{Assembler, tlog_logging_data}`; board files: GEPRC flash + usb, Crazyflie and `ornek-f405` usb; 23 new tests; hotpath on the old baseline (36301 -> 36300 instructions) |
+| CF9a thrust hop, tilt cut-off (ADR-0024 6.7, 2026-11-19) | The first flight without a height in the loop: `Command::ThrustHop` (MAVLink 31012) inside Stabilize, open-loop ramp/hold/ramp, level by the rate loop without its increment, ends by itself or on Land, link loss, critical battery, attitude loss; the tilt cut-off for every multirotor; bench cap 30 % to 50 % (owner) | **Open: host and simulation only; firmware builds for both boards; nothing flashed, nothing on a vehicle** (see "Thrust hop notes") | `core_autopilot::hop`, `Autopilot::fly_hop`, `supervise_tilt`, `AttitudeController::update_yaw_rate_direct`, `allocate_multirotor_within`; events `ThrustHopStarted`, `ThrustHopEnded`, `TiltCutoff` (log schema 23); scenarios `scenarios/gcs/thrust_hop*.toml`; book `subsystems/modes-and-failsafe.md#thrust-hop` |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -192,6 +193,7 @@ owner's bench; what can be done in SITL comes first.
 
 | CF6 commanded take-off (2026-11-19) | flash total 298524 B (GEPRC, default build) / 298540 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 85448 B (both) | against the 295432 B of the Crazyflie build at f22fdf4: +3108 B flash (the take-off and link supervision in the core, the HEARTBEAT counter, `NAV_TAKEOFF` and its ACK, two parameter definitions with their texts); llvm-size: .text 241776 / 241792, .rodata 28612, .data 27744, .bss 55128, .uninit 2576, .vector_table 392; `hotpath` baseline rewritten (35623 -> 36280 instructions); not flashed |
 | CF7a log destinations (2026-11-19) | flash total 303872 B (GEPRC, default build) / 303912 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 96160 B (both) | against d45ad5c rebuilt the same way (298532 B / 298548 B, RAM 85448 B): +5340 / +5364 B flash (the stream writer, its ring and packer, the LOGGING_DATA sender, the destination choice and its texts, `LOG_DEST`), +10712 B RAM (the 8 KB stream ring, the header kept for restarts, the larger writer future); llvm-size: .text 246184 / 246224, .rodata 29520, .data 27776, .bss 65808, .uninit 2576, .vector_table 392; `hotpath` passes on the old baseline; not flashed |
+| CF9a thrust hop, tilt cut-off, bench cap 50 % (2026-11-19) | flash total 312008 B (GEPRC, default build) / 312040 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 96512 B (both) | against the CF7a row (303872 B / 303912 B, 96160 B): +8136 / +8128 B flash (the hop and its command handling, the tilt cut-off, the direct rate law, the capped allocation as its own function, three event texts formatted in `oxi_report`, the bench line written from the constants, the 31012 command), +352 B RAM (the hop and tilt state in the autopilot and its copies); llvm-size: .text 253456 / 253488, .rodata 30032, .data 28128, .bss 65808, .uninit 2576, .vector_table 392; `hotpath` baseline rewritten (36280 -> 38007 instructions, 1121 -> 1227 call sites); not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -2494,6 +2496,79 @@ Configuration"); the code was not read.
   connected; arm (400, param1 1); take off (22, param7 height); land
   (21); stop (400, param1 0; param2 21196 in the air); repeat until the
   COMMAND_ACK. Book: MAVLink contract, "Commanded flight without RC".
+
+## Thrust hop notes (2026-11-19): ADR-0024 6.7, the first flight without a height
+
+Why: on the Crazyflie the barometer read 0.8..1.2 m low with the motors at
+25..29 % (bench notes of the same day), so no height loop near the
+ground; the owner's first flight is a hop of a few centimetres, level,
+from the computer, tethered by the USB cable.
+
+- **Plan check.** ADR-0024 6.6 flew the first hop in AltHold on the
+  barometer; 6.7 (new) replaces it for the first flight by an open-loop
+  thrust hop. Deviations: (1) the hop's rate loop runs without INDI's
+  increment (below), the only place in the core where INDI is not the rate
+  law; (2) the owner raised the bench profile's cap from 30 % to 50 %
+  (30 % does not lift the vehicle; without the profile the board does not
+  arm on the cable nor without Remote ID); (3) under the bench profile a
+  hop is allocated within the cap and passed through the exact inverse of
+  the squeeze, so the cap still bounds the outputs through the same
+  `bench_scale` but the hop's roll and pitch authority is not squeezed. No
+  new parameter; no new flight mode.
+- **Where it lives.** An internal state of Stabilize (`Autopilot::hop`):
+  no flight-mode wire tag, no `custom_mode`, nothing in OxiDeck's mode
+  mapping; the mode stays Stabilize. Visible through the events
+  `ThrustHopStarted` / `ThrustHopEnded { reason }` and their lines.
+- **Command.** `Command::ThrustHop { ceiling, ramp_s, hold_s }` (log tag
+  12); MAVLink 31012 (`MAV_CMD_USER_3`, next to 31010 beep and 31011 ESC
+  identify; `NAV_TAKEOFF` has no thrust form): param1 ceiling (level motor
+  command, the fraction of the motor range the ESCs receive), param2 ramp
+  s, param3 hold s. Clamped: ceiling `MOT_IDLE`..1 (the cap under the
+  bench profile), ramp 0.2..5 s, hold 0..10 s; not finite or a ceiling not
+  above zero refused.
+- **Integrators and airmode on the ground.** Stabilize today resets the
+  INDI filters every step while `landed` (`hold_idle`) and gives no
+  moment, except under the bench profile. A hop cannot use `landed` for
+  that: without a height the core cannot tell when it left the ground.
+  INDI on the ground builds up moment (host test: 59 times the
+  proportional moment after 0.5 s for a 2 degree error held by the
+  ground), so the hop uses the proportional rate law throughout
+  (`update_yaw_rate_direct`: moment = I K_rate (rate target - filtered
+  gyro)), which cannot wind up; it loses INDI's rejection of a steady
+  disturbance (a small steady tilt). No thrust-gain learning during a
+  hop. `landed` turns false at 90 % of the model's hover thrust (estimator
+  hint, the disarm rule). Airmode is unchanged; the proportional moments
+  on the ground are tiny, so it raises nothing there.
+- **Ends.** Ramps down from where it is at the same rate on Land, link
+  loss (no failsafe mode), critical battery (whatever `BAT_CRIT_ACT`),
+  attitude loss; stops at once on any disarm (the 60 s bench limit and
+  the tilt cut-off included); another mode drops it.
+- **Tilt cut-off** (finding of the commanded take-off notes): 60 degrees
+  (or `STAB_TILT_MAX` + 20) for 0.3 s, armed, self-levelling modes (not
+  Manual), attitude valid: disarm and `TiltCutoff` (tag 33, critical).
+- **SITL** (nano plant, 500 Hz, barometer only, no RC, `RC_NEED` 0): the
+  plant hovers at a level command of **0.70** (sqrt(0.294 N / 0.6 N), no
+  ground effect modelled). `thrust_hop`: 0.72, ramp 1.5 s, hold 0.3 s:
+  up 0.055 m, tilt 0.06 deg, touchdown 0.60 m/s, disarmed by itself at
+  about 8.8 s. Sensitivity: 0.74 / 0.6 s hold: 0.45 m, touchdown 2.3 m/s;
+  0.73 / no hold: stayed down (0.006 m); 0.71 / 0.5 s: 0.047 m.
+  `thrust_hop_link_loss`: 0.71, the heartbeat stopped at 5 s, lost at 8.0
+  s in the hold, ramped down and disarmed in Stabilize, up 0.087 m,
+  touchdown 0.78 m/s. `thrust_hop_tip_over`: a motor dies at 7.2 s, the
+  vehicle rolls to 65 deg, the cut-off stops the motors within a second.
+- **Hot path:** 36280 -> 38007 instructions (+4.7 %), 1121 -> 1227 call
+  sites: the hop branch and the direct rate law, the tilt check every
+  armed step (`acosf`), `allocate_multirotor_within` out of line,
+  `handle_command` +231 (the hop command), `set_mode` +22 (the hop's end);
+  baseline rewritten.
+- **Bench procedure** (nothing run yet): ADR-0024 6.7 and the book's
+  [thrust hop](book/src/subsystems/modes-and-failsafe.md#thrust-hop); in
+  short: weighted down first at 0.20, then free from below the expected
+  hover, raised in steps of 0.02..0.03.
+- **Open:** everything on a vehicle; the real hover command of the
+  Crazyflie (the model's 0.70 is a guess: the owner's 30 % did not lift
+  it); the ground effect, which the plant does not model, lowers the
+  thrust needed for the first centimetres.
 
 ## Log destinations notes (2026-11-19): ADR-0028, the USB stream first
 

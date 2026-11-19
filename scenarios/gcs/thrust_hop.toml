@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: Apache-2.0
+# The first flight of ADR-0024 as the owner plans it: a thrust hop, no
+# height estimate in the loop. The nano vehicle, no RC transmitter at all,
+# RC_NEED 0 (the ground station supervises), barometer only (no GNSS, no
+# compass). The ground station's 1 Hz heartbeat runs throughout; it arms at
+# 5 s and sends the hop at 5.5 s: ramp from idle to 0.72 (the nano plant
+# hovers at sqrt(0.294 / 0.6) = 0.70 of its motor range) over 1.5 s, hold
+# 0.3 s, ramp down at the same rate (1.5 s), disarm at about 8.8 s. The
+# vehicle leaves the ground by about 5 cm, stays level, comes back and
+# disarms by itself. Open loop, so the height is the thrust's surplus over
+# hover integrated: 0.74 with a 0.6 s hold gave 0.45 m and a 2.3 m/s
+# touchdown, 0.73 without a hold stayed on the ground.
+
+[scenario]
+name = "thrust_hop"
+description = "Nano, no RC: arm, thrust hop just above hover, level, back on the ground, disarmed by itself"
+vehicle = "quad_nano"
+duration_s = 12.0
+seed = 71
+rate_hz = 500.0
+params = { VEH_PROP_IN = 1.77, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "thrust_hop"
+ceiling = 0.72
+ramp_s = 1.5
+hold_s = 0.3
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "ThrustHopStarted"
+min = 1
+max = 1
+
+# The hold ran out: the planned end, nothing else.
+[[assert]]
+check = "events"
+event = "ThrustHopEnded"
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "TiltCutoff"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 5.01
+to_s = 8.7
+
+# Left the ground (the plant's height, not the estimate), not far.
+[[assert]]
+check = "max_alt_m"
+min = 0.03
+max = 0.2
+from_s = 5.5
+to_s = 12.0
+
+[[assert]]
+check = "max_tilt_deg"
+max = 5.0
+from_s = 5.5
+to_s = 12.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 6.5
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+
+# It disarmed by itself at the end of the ramp down (about 8.8 s).
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 9.0

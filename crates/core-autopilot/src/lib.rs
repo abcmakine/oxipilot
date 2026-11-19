@@ -53,7 +53,9 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use core_allocation::{Airmode, Mixer, MixerError, allocate_multirotor};
+use core_allocation::{
+    Airmode, Mixer, MixerError, allocate_multirotor, allocate_multirotor_within,
+};
 use core_compliance::{Compliance, FenceInput, StepResult};
 use core_control::{
     AttitudeController, AttitudeGains, AttitudeSetpoint, ClimbRateController,
@@ -65,9 +67,9 @@ use core_math::ext::wrap_pi;
 use core_mission::Mission;
 use core_types::{
     ActuatorSet, Command, CommandSource, ComplianceConfig, ControlMode, DofSpec, Duration, Event,
-    EventQueue, FenceAction, FlightMode, Inputs, MAX_COMMANDS_PER_STEP, MAX_PARAM_UPDATES_PER_STEP,
-    Outputs, RcInput, RejectReason, ResetCause, SaturationFlags, SensorKind, StampedCommand,
-    Timestamp, Vec3, Wrench,
+    EventQueue, FenceAction, FlightMode, HopEnd, Inputs, MAX_COMMANDS_PER_STEP,
+    MAX_PARAM_UPDATES_PER_STEP, Outputs, RcInput, RejectReason, ResetCause, SaturationFlags,
+    SensorKind, StampedCommand, Timestamp, Vec3, Wrench,
 };
 use core_types::{MagCalOutcome, MissionError, MissionItem};
 use core_vehicle::{MotorModel, MultirotorParams, Vehicle};
@@ -75,6 +77,7 @@ use params::Params;
 
 mod accel_cal;
 pub mod battery;
+pub mod hop;
 mod mag_cal;
 pub mod params;
 
@@ -109,9 +112,19 @@ const THRUST_GAIN_MIN_HOVER_FRACTION: f32 = 0.1;
 /// at disarm, s: three time constants (95 % of the way from the start
 /// value), so a hop of a second does not store a half-learned gain.
 const THRUST_GAIN_STORE_MIN_S: f32 = 3.0 * THRUST_GAIN_TC_S;
-/// Bench profile: motor command cap (`[0, 1]`). Enough to spin props-off
-/// motors and check direction and ESC response, not to lift a vehicle.
-pub const BENCH_MOTOR_MAX: f32 = 0.3;
+/// Bench profile: motor command cap (`[0, 1]`), the one place it is
+/// defined (texts derive it with [`BENCH_MOTOR_MAX_PCT`]). Enough to spin
+/// props-off motors and check direction and ESC response. 50 %, not 30 %
+/// (owner, 2026-11-19): 30 % did not lift the Crazyflie, so a tethered
+/// first flight under the profile was not possible.
+pub const BENCH_MOTOR_MAX: f32 = 0.5;
+/// [`BENCH_MOTOR_MAX`] in whole percent, for texts.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a constant fraction in [0, 1]"
+)]
+pub const BENCH_MOTOR_MAX_PCT: u8 = (BENCH_MOTOR_MAX * 100.0 + 0.5) as u8;
 /// Bench profile: armed time after which the vehicle disarms.
 pub const BENCH_ARM_LIMIT: Duration = Duration::from_millis(60_000);
 /// Disarm delay after touchdown in a controlled landing (failsafe).
@@ -137,6 +150,29 @@ const TAKEOFF_RISE_M: f32 = 0.5;
 /// down to a few degrees it would block arming on any slope. 30 degrees
 /// passes uneven ground and refuses a board mounted the wrong way round.
 const ARM_TILT_MAX_RAD: f32 = 30.0 * core::f32::consts::PI / 180.0;
+/// Thrust hop: the vehicle counts as off the ground (`landed` false: no
+/// zero-speed hint to the estimator, a plain disarm refused) once the
+/// level thrust reaches this share of the model's hover thrust (with the
+/// stored thrust gain). Below hover on purpose: a vehicle a little
+/// stronger than its model leaves the ground near it, and the estimator
+/// must not be told "standing still" in the air. Nothing else depends on
+/// it: the hop's rate loop is the same on the ground and in the air.
+const HOP_AIRBORNE_HOVER_FRACTION: f32 = 0.9;
+/// Tilt cut-off: in a self-levelling mode a tilt beyond this, held for
+/// [`TILT_CUTOFF_T`], stops the motors. 60 degrees: twice the default stick
+/// tilt (`STAB_TILT_MAX` 30) and above the position modes' largest
+/// (`POS_TILT_MAX` at most 45), so no commanded attitude with its overshoot
+/// reaches it; a multirotor that tipped over on the ground lies on its side
+/// or back (90..180), or propped on an arm well beyond it. With
+/// `STAB_TILT_MAX` above 40 the limit is that plus [`TILT_CUTOFF_MARGIN_RAD`].
+const TILT_CUTOFF_RAD: f32 = 60.0 * core::f32::consts::PI / 180.0;
+/// Margin of the tilt cut-off over `STAB_TILT_MAX`, rad (20 degrees).
+const TILT_CUTOFF_MARGIN_RAD: f32 = 20.0 * core::f32::consts::PI / 180.0;
+/// How long the tilt must stay beyond the limit: 0.3 s, 150 steps at
+/// 500 Hz, so no single sample or short estimator transient reaches it,
+/// while a vehicle on its side with the motors running is stopped before
+/// the propellers dig in for long.
+const TILT_CUTOFF_T: Duration = Duration::from_millis(300);
 /// Manual (rate) mode needs only the gyro: without a plausible IMU sample
 /// for this long the gyro counts as lost and the failsafe takes over.
 const GYRO_LOSS_T: Duration = Duration::from_millis(100);
@@ -378,6 +414,10 @@ pub struct Autopilot {
     idle_since: Option<Timestamp>,
     /// When the vehicle was armed (bench profile time limit).
     armed_at: Option<Timestamp>,
+    /// A thrust hop in progress (`Command::ThrustHop`; Stabilize only).
+    hop: Option<hop::Hop>,
+    /// Since when the tilt has been beyond the cut-off limit.
+    tilt_since: Option<Timestamp>,
     /// AltHold altitude target, m.
     alt_sp: f32,
     /// Home position, local NED `[north, east]`, m. Recorded at arming (if the position is valid)
@@ -476,6 +516,8 @@ impl Autopilot {
             landed_alt_m: 0.0,
             idle_since: None,
             armed_at: None,
+            hop: None,
+            tilt_since: None,
             alt_sp: 0.0,
             vel_ctrl: HorizontalVelocityController::multirotor_default(),
             pos_sp_ne: [0.0; 2],
@@ -798,8 +840,14 @@ impl Autopilot {
                 self.enter_return(t, events);
             }
         }
+        if self.att_was_valid && !att_ok {
+            // A hop comes down on rate damping (its own branch); it
+            // never starts a failsafe of its own.
+            self.end_hop(t, HopEnd::AttitudeLost, events);
+        }
         if self.att_was_valid
             && !att_ok
+            && self.hop.is_none()
             && self.mode != FlightMode::Manual
             && (is_operator_mode(self.mode)
                 || matches!(
@@ -857,7 +905,52 @@ impl Autopilot {
         }
         self.supervise_battery(t, events);
         self.supervise_fence(t, events);
+        self.supervise_tilt(t, att_ok, events);
         self.att_was_valid = att_ok;
+    }
+
+    /// The tilt cut-off: armed in a self-levelling mode (every mode but
+    /// Manual, where the pilot may fly upside down) with a valid attitude,
+    /// a tilt beyond the limit for [`TILT_CUTOFF_T`] in a row disarms
+    /// (`Event::TiltCutoff`). Arming needs the vehicle within 30 degrees and
+    /// a valid estimate, and the timer starts again at every step under the
+    /// limit or without an attitude, so neither the estimator's start nor a
+    /// single wrong sample can reach it.
+    fn supervise_tilt(&mut self, t: Timestamp, att_ok: bool, events: &mut EventQueue) {
+        if !self.mode.allows_armed() || self.mode == FlightMode::Manual || !att_ok {
+            self.tilt_since = None;
+            return;
+        }
+        let tilt = self.tilt_rad(t);
+        let limit = TILT_CUTOFF_RAD
+            .max(params::radians(&self.params, params::STAB_TILT_MAX) + TILT_CUTOFF_MARGIN_RAD);
+        // A NaN tilt is not beyond the limit.
+        if tilt.is_nan() || tilt <= limit {
+            self.tilt_since = None;
+            return;
+        }
+        let since = *self.tilt_since.get_or_insert(t);
+        if t.duration_since(since) >= TILT_CUTOFF_T {
+            self.tilt_since = None;
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "0..180 degrees"
+            )]
+            let tilt_deg = (tilt * 180.0 / core::f32::consts::PI).clamp(0.0, 180.0) as u8;
+            events.push(t, Event::TiltCutoff { tilt_deg });
+            self.set_mode(t, FlightMode::Disarmed, events);
+        }
+    }
+
+    /// Ends a running hop for `reason`: its ramp down starts (reported
+    /// once); nothing without a hop.
+    fn end_hop(&mut self, t: Timestamp, reason: HopEnd, events: &mut EventQueue) {
+        if let Some(h) = self.hop.as_mut()
+            && h.end(t, reason)
+        {
+            events.push(t, Event::ThrustHopEnded { reason });
+        }
     }
 
     /// Whether RC supervises flights (`RC_NEED` 1, the default) rather than
@@ -877,7 +970,10 @@ impl Autopilot {
     /// Hold first (PX4: wait for the link to return), then the action.
     /// Land, Return and the failsafe itself carry on.
     fn link_lost(&mut self, t: Timestamp, events: &mut EventQueue) {
-        if is_operator_mode(self.mode) || self.mode == FlightMode::Mission {
+        if self.hop.is_some() {
+            // A hop ramps down by itself: nothing to wait for.
+            self.end_hop(t, HopEnd::LinkLost, events);
+        } else if is_operator_mode(self.mode) || self.mode == FlightMode::Mission {
             self.enter_failsafe(t, true, events);
         }
     }
@@ -919,6 +1015,13 @@ impl Autopilot {
     /// action is Land. On the ground nothing happens (arming is refused
     /// under the warning level anyway).
     fn supervise_battery(&mut self, t: Timestamp, events: &mut EventQueue) {
+        if self.hop.is_some() && !self.bat_handled && self.battery.is_critical() {
+            // A hop ends on a critical pack whatever `BAT_CRIT_ACT` says,
+            // on the ground too: it is a test, not a flight to finish.
+            self.bat_handled = true;
+            self.end_hop(t, HopEnd::BatteryCritical, events);
+            return;
+        }
         if self.bat_handled || !self.battery.is_critical() || self.landed {
             return;
         }
@@ -1117,6 +1220,9 @@ impl Autopilot {
         self.learn_thrust_gain(&thrust_now, st.accel_bias_mps2.z, hover, dt);
         let climb = st.climb_rate_mps();
         let (collective, torque, control_mode) = match self.mode {
+            FlightMode::Stabilize if self.hop.is_some() => {
+                self.fly_hop(t, &st, &p, hover, inertia, &mut out.events)
+            }
             FlightMode::Manual
             | FlightMode::Stabilize
             | FlightMode::AltHold
@@ -1428,13 +1534,38 @@ impl Autopilot {
         let airmode =
             Airmode::from_code(self.params.i32(params::ALLOC_AIRMODE)).unwrap_or_default();
         let idle = motor_idle(&self.params);
-        let alloc = allocate_multirotor(mixer, &p, collective, torque, idle, airmode);
+        let bench = self.config.compliance.bench_profile;
+        // A hop under the bench profile is allocated within the cap and
+        // handed to the cap's squeeze through its exact inverse: the
+        // outputs are what the allocation chose (at most the cap), with the
+        // full torque authority inside it. Squeezed, the roll and pitch
+        // differences would reach the motors at a fraction of what the
+        // rate loop asked for (about a fifth at 45 %).
+        let hop_capped = bench && self.hop.is_some();
+        let alloc = if hop_capped {
+            allocate_multirotor_within(
+                mixer,
+                &p,
+                collective,
+                torque,
+                idle,
+                BENCH_MOTOR_MAX,
+                airmode,
+            )
+        } else {
+            allocate_multirotor(mixer, &p, collective, torque, idle, airmode)
+        };
         if alloc.actuators.saturation.any_torque() {
             out.events.push(t, Event::ActuatorSaturated);
         }
         self.last_sat = alloc.actuators.saturation;
         let mut act = alloc.actuators;
-        if self.config.compliance.bench_profile {
+        if hop_capped {
+            for m in &mut act.motors {
+                *m = bench_unscale(*m);
+            }
+        }
+        if bench {
             for m in &mut act.motors {
                 *m = bench_scale(*m);
             }
@@ -1450,6 +1581,74 @@ impl Autopilot {
         // What the rate loop ran on this step (zero when it did not run:
         // the idle paths reset the controller).
         out.rate_sp_rps = self.att_ctrl.rate_setpoint_rps();
+    }
+
+    /// One step of a thrust hop (Stabilize with `self.hop`): the level
+    /// motor command of the profile as a collective thrust (every motor at
+    /// that command when level; no tilt compensation, so a tilted vehicle
+    /// gets no more thrust), the attitude held level with the yaw rate at
+    /// zero. The rate loop runs without its incremental part
+    /// (`update_yaw_rate_direct`): without a height the core cannot tell
+    /// the ground from the air, and INDI builds up moment while the ground
+    /// holds the vehicle (a degree of desk slope saturates the roll
+    /// authority of a 30 g vehicle within a second), which is the tip-over
+    /// at take-off. The sticks are not read. The end of the ramp down
+    /// disarms.
+    fn fly_hop(
+        &mut self,
+        t: Timestamp,
+        st: &core_types::State,
+        p: &MultirotorParams,
+        hover: f32,
+        inertia: Vec3,
+        events: &mut EventQueue,
+    ) -> (f32, Vec3, ControlMode) {
+        let Some(h) = self.hop.as_mut() else {
+            return (0.0, Vec3::ZERO, ControlMode::AttitudeControl);
+        };
+        let (level, completed) = h.level(t);
+        if completed {
+            events.push(
+                t,
+                Event::ThrustHopEnded {
+                    reason: HopEnd::Completed,
+                },
+            );
+        }
+        let hop::Level::Fly(level) = level else {
+            // The ramp down reached idle.
+            self.set_mode(t, FlightMode::Disarmed, events);
+            return (0.0, Vec3::ZERO, ControlMode::AttitudeControl);
+        };
+        #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
+        let full = p.motors() as f32 * p.max_thrust_n;
+        // Every motor at `level` when level (`cmd = sqrt(thrust / max)`).
+        let collective = full * level * level;
+        if !h.airborne && collective >= HOP_AIRBORNE_HOVER_FRACTION * hover {
+            h.airborne = true;
+            self.landed = false;
+        }
+        let torque = if st.flags.supports_attitude_control() {
+            self.yaw_sp = st.att.to_euler().z;
+            let sp = AttitudeSetpoint {
+                att: attitude_from_euler(0.0, 0.0, self.yaw_sp),
+                yaw_rate_ff_rps: 0.0,
+            };
+            self.att_ctrl
+                .update_yaw_rate_direct(st.att, st.gyro_rps, &sp, inertia)
+        } else {
+            self.att_ctrl
+                .update_rate_direct(st.gyro_rps, Vec3::ZERO, inertia)
+        };
+        (
+            if collective.is_finite() {
+                collective
+            } else {
+                0.0
+            },
+            torque,
+            ControlMode::AttitudeControl,
+        )
     }
 
     fn hold_idle(&mut self, gyro: Vec3, torque_est: Vec3, att: core_types::Quat) {
@@ -1597,6 +1796,7 @@ impl Autopilot {
         // next arm starts from.
         if self.config.compliance.bench_profile
             || !self.mode.allows_armed()
+            || self.hop.is_some()
             || self.landed
             || self.touchdown < 1.0
             || (self.landing_since.is_some() && !self.manual_throttle())
@@ -2272,6 +2472,8 @@ impl Autopilot {
                     self.home_alt_m = st.altitude_m();
                     self.landed_alt_m = st.altitude_m();
                     self.armed_at = Some(t);
+                    self.hop = None;
+                    self.tilt_since = None;
                     self.bat_handled = false;
                     self.bat_forced = false;
                     // Every flight starts from the stored gain (a ground
@@ -2389,6 +2591,15 @@ impl Autopilot {
                     self.set_mode(t, FlightMode::PositionHold, events);
                 }
             }
+            Command::Land | Command::SetMode(FlightMode::Land) if self.hop.is_some() => {
+                // During a hop Land is its end: the ramp down from where it
+                // is (no height is needed for it), then the disarm.
+                if self.hop.is_some_and(|h| h.ended().is_some()) {
+                    reject(events, RejectReason::AlreadyInState);
+                } else {
+                    self.end_hop(t, HopEnd::Land, events);
+                }
+            }
             Command::Land | Command::SetMode(FlightMode::Land) => {
                 // "Land here, now" (PX4 Land, ArduPilot LAND) from any
                 // armed mode. Armed first, so a disarmed request reads
@@ -2408,6 +2619,11 @@ impl Autopilot {
                 }
             }
             Command::Takeoff { alt_m } => self.takeoff(t, alt_m, events),
+            Command::ThrustHop {
+                ceiling,
+                ramp_s,
+                hold_s,
+            } => self.thrust_hop(t, ceiling, ramp_s, hold_s, events),
             Command::SetMode(_) => {
                 let reason = if self.attitude_ok(t) {
                     RejectReason::ModeUnsupportedForVehicle
@@ -2434,6 +2650,9 @@ impl Autopilot {
             reject(events, RejectReason::EstimatorNotReady);
         } else if !self.mode.allows_armed() {
             reject(events, RejectReason::NotArmed);
+        } else if self.hop.is_some() {
+            // A hop owns the thrust until it ends.
+            reject(events, RejectReason::AlreadyInState);
         } else if !self.estimator.state(t).flags.vertical_valid {
             // No height: neither the target nor the climb can be known.
             reject(events, RejectReason::MissingSensorForMode);
@@ -2464,6 +2683,64 @@ impl Autopilot {
             self.landing_since = None;
             self.idle_since = None;
             self.takeoff_pending = true;
+        }
+    }
+
+    /// `Command::ThrustHop`: armed, landed, in Stabilize, a valid attitude,
+    /// no failsafe, no hop running, the battery not critical, the fence
+    /// not forcing an action, finite arguments with a ceiling above zero
+    /// (clamped: [`hop::clamp_args`], the ceiling at most the bench
+    /// profile's cap under it). No height estimate is used.
+    fn thrust_hop(
+        &mut self,
+        t: Timestamp,
+        ceiling: f32,
+        ramp_s: f32,
+        hold_s: f32,
+        events: &mut EventQueue,
+    ) {
+        let reject = |events: &mut EventQueue, reason| {
+            events.push(t, Event::CommandRejected { reason });
+        };
+        let idle = motor_idle(&self.params);
+        let max = if self.config.compliance.bench_profile {
+            BENCH_MOTOR_MAX
+        } else {
+            1.0
+        };
+        let args = hop::clamp_args(ceiling, ramp_s, hold_s, idle, max);
+        if !self.mode.allows_armed() {
+            reject(events, RejectReason::NotArmed);
+        } else if !self.attitude_ok(t) {
+            reject(events, RejectReason::EstimatorNotReady);
+        } else if self.hop.is_some() {
+            reject(events, RejectReason::AlreadyInState);
+        } else if self.mode == FlightMode::SafetyOverride {
+            reject(events, RejectReason::FailsafeActive);
+        } else if self.mode != FlightMode::Stabilize {
+            reject(events, RejectReason::ModeUnsupportedForVehicle);
+        } else if !self.landed {
+            // Already flying: a hop starts from the ground.
+            reject(events, RejectReason::NotLanded);
+        } else if self.fence_forced {
+            reject(events, RejectReason::ComplianceDenied);
+        } else if self.battery.is_critical() {
+            reject(events, RejectReason::BatteryLow);
+        } else if let Some((ceiling, ramp_s, hold_s)) = args {
+            self.hop = Some(hop::Hop::new(t, idle, ceiling, ramp_s, hold_s));
+            self.landing_since = None;
+            self.idle_since = None;
+            self.tilt_since = None;
+            events.push(
+                t,
+                Event::ThrustHopStarted {
+                    ceiling,
+                    ramp_s,
+                    hold_s,
+                },
+            );
+        } else {
+            reject(events, RejectReason::OutOfRange);
         }
     }
 
@@ -2558,6 +2835,18 @@ impl Autopilot {
         let from = self.mode;
         self.mode = to;
         self.takeoff_pending = false;
+        if let Some(h) = self.hop.take()
+            && h.ended().is_none()
+        {
+            // A hop that ends by itself said why when its ramp down
+            // started; here something else stopped it.
+            let reason = if to == FlightMode::Disarmed {
+                HopEnd::Disarmed
+            } else {
+                HopEnd::ModeChanged
+            };
+            events.push(t, Event::ThrustHopEnded { reason });
+        }
         events.push(t, Event::ModeChanged { from, to });
         if to == FlightMode::Disarmed {
             self.fence_forced = false;
@@ -2647,6 +2936,20 @@ fn motor_idle(p: &Params) -> f32 {
 /// every motor sit at the limit at mid throttle, so the differences the
 /// controller asks for (roll, pitch, yaw) could not be seen on the bench;
 /// scaling keeps them, and the highest output is the same.
+/// The exact inverse of [`bench_scale`] for a command at or below the cap:
+/// the command the squeeze turns into `m` (a thrust hop allocates within
+/// the cap and hands this to the squeeze). Not a number is 0.
+fn bench_unscale(m: f32) -> f32 {
+    if !m.is_finite() {
+        return 0.0;
+    }
+    if m <= IDLE_CMD {
+        return m.max(0.0);
+    }
+    let k = (BENCH_MOTOR_MAX - IDLE_CMD) / (1.0 - IDLE_CMD);
+    (IDLE_CMD + (m.min(BENCH_MOTOR_MAX) - IDLE_CMD) / k).min(1.0)
+}
+
 /// A non-finite command (NaN, infinity) is 0, not the limit.
 fn bench_scale(m: f32) -> f32 {
     if !m.is_finite() {
@@ -2708,3 +3011,5 @@ fn is_stop_command(c: Command) -> bool {
 mod tests;
 #[cfg(test)]
 mod tests_gcs;
+#[cfg(test)]
+mod tests_hop;

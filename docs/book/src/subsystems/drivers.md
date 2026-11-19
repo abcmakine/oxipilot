@@ -119,7 +119,7 @@ spin a motor. The output is built so that cannot happen by mistake:
   the lowest throttle.
 - **Arming needs a live RC link** (the arm switch or the ground station,
   ADR-0015) and passes the core's checks, Remote ID included, so on the bench `BENCH_PROFILE` is needed
-  (motors scaled to at most 30 %, 60 s).
+  (motors scaled to at most 50 %, 60 s).
 - **Pins start low** (no signal, never throttle).
 - **Transport:** CPU-timed GPIO in the control interrupt
   (`platform_embassy::dshot`): all motors in parallel, bit timing from the

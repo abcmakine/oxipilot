@@ -188,3 +188,36 @@ fn a_full_estimate_sends_the_whole_local_position() {
     assert_eq!((m.x, m.y, m.z), (1.0, 2.0, -0.3));
     assert_eq!((m.vx, m.vy, m.vz), (0.1, 0.2, -0.5));
 }
+
+#[test]
+fn the_hop_and_tilt_lines_say_what_happened_in_the_words_a_ground_station_parses() {
+    let st = event_text(&Event::ThrustHopStarted {
+        ceiling: 0.45,
+        ramp_s: 1.5,
+        hold_s: 2.0,
+    })
+    .unwrap();
+    assert_eq!(text(&st), "thrust hop: to 45%, ramp 1.5 s, hold 2.0 s");
+    assert_eq!(st.severity, severity::INFO);
+    for r in HopEnd::ALL {
+        let st = event_text(&Event::ThrustHopEnded { reason: r }).unwrap();
+        assert!(text(&st).starts_with("thrust hop"), "{r:?}");
+        let calm = matches!(r, HopEnd::Completed | HopEnd::Land);
+        assert_eq!(st.severity == severity::INFO, calm, "{r:?}");
+    }
+    assert_eq!(
+        text(
+            &event_text(&Event::ThrustHopEnded {
+                reason: HopEnd::LinkLost
+            })
+            .unwrap()
+        ),
+        "thrust hop: link lost, ramping down"
+    );
+    let st = event_text(&Event::TiltCutoff { tilt_deg: 87 }).unwrap();
+    assert_eq!(text(&st), "TILT CUT-OFF: 87 deg, motors stopped");
+    assert_eq!(st.severity, severity::CRITICAL);
+    assert!(event_text(&Event::RcLost).is_none());
+    assert_eq!(whole(f32::NAN), 0);
+    assert_eq!(whole(-3.0), 0);
+}

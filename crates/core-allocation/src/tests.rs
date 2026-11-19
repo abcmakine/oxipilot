@@ -406,3 +406,36 @@ fn airmode_codes_round_trip() {
     assert_eq!(Airmode::from_code(3), None);
     assert_eq!(Airmode::default(), Airmode::RollPitch);
 }
+
+#[test]
+fn a_command_ceiling_keeps_every_motor_under_it_and_the_torque_inside() {
+    let p = p();
+    let m = mixer(&p);
+    // Level at 0.45 of the motor range, a small roll torque: everything
+    // fits under 0.5, the torque is produced; at 0.5 itself the torque is
+    // made by lowering one side, not by a motor above the ceiling.
+    let n = 4.0;
+    for level in [0.45f32, 0.5] {
+        let collective = n * p.cmd_to_thrust(level);
+        let tq = Vec3::new(0.2, 0.0, 0.0);
+        let a = allocate_multirotor_within(&m, &p, collective, tq, IDLE, 0.5, Airmode::RollPitch);
+        for &c in a.actuators.active_motors() {
+            assert!((IDLE - 1e-6..=0.5 + 1e-5).contains(&c), "{level}: {c}");
+        }
+        assert!(
+            (a.achieved.torque_nm.x - 0.2).abs() < 1e-3,
+            "{level}: {:?}",
+            a.achieved
+        );
+    }
+    // A ceiling of 1 is the plain allocation.
+    let tq = Vec3::new(0.3, -0.2, 0.05);
+    let x = allocate_multirotor(&m, &p, 20.0, tq, IDLE, Airmode::default());
+    let y = allocate_multirotor_within(&m, &p, 20.0, tq, IDLE, 1.0, Airmode::default());
+    assert_eq!(x, y);
+    // A ceiling that is not a number is idle, never full thrust.
+    let z = allocate_multirotor_within(&m, &p, 20.0, tq, IDLE, f32::NAN, Airmode::default());
+    for &c in z.actuators.active_motors() {
+        assert!(c <= IDLE + 1e-5, "{c}");
+    }
+}

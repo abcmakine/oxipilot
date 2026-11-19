@@ -191,6 +191,48 @@ impl AttitudeController {
         self.update_rate(gyro_rps, w_sp, torque_est_nm, inertia_kgm2)
     }
 
+    /// [`Self::update_yaw_rate`] without the incremental part: the moment is
+    /// `I · K_rate ⊙ (ω_sp − ω_f)` alone, from the same filtered gyro, with
+    /// no estimate of the moment produced added to it. It cannot build up
+    /// moment while the ground holds the vehicle (INDI does: the commanded
+    /// moment grows every step the vehicle does not turn), at the price of
+    /// INDI's disturbance rejection: a constant disturbance moment leaves a
+    /// small steady rate (and attitude) error. The moment filter is kept
+    /// settled at zero, so a later INDI step starts from no increment.
+    pub fn update_yaw_rate_direct(
+        &mut self,
+        att: Quat,
+        gyro_rps: Vec3,
+        sp: &AttitudeSetpoint,
+        inertia_kgm2: Vec3,
+    ) -> Vec3 {
+        let w = self.rate_setpoint(att, sp);
+        let w_sp = Vec3::new(
+            w.x,
+            w.y,
+            clamp_sym(sp.yaw_rate_ff_rps, self.gains.rate_max_rps.z),
+        );
+        self.update_rate_direct(gyro_rps, w_sp, inertia_kgm2)
+    }
+
+    /// The angular-rate loop without the incremental part (see
+    /// [`Self::update_yaw_rate_direct`]): `w_sp` is the body rate target.
+    pub fn update_rate_direct(&mut self, gyro_rps: Vec3, w_sp: Vec3, inertia_kgm2: Vec3) -> Vec3 {
+        self.rate_sp_rps = if w_sp.is_finite() { w_sp } else { Vec3::ZERO };
+        let w_f = self.gyro_f.apply(gyro_rps);
+        self.prev_gyro_f = w_f;
+        self.torque_f.reset(Vec3::ZERO);
+        self.yaw_inc_nm = 0.0;
+        let k = self.gains.rate_k;
+        let e = self.rate_sp_rps - w_f;
+        let tau = Vec3::new(
+            inertia_kgm2.x * k.x * e.x,
+            inertia_kgm2.y * k.y * e.y,
+            inertia_kgm2.z * k.z * e.z,
+        );
+        if tau.is_finite() { tau } else { Vec3::ZERO }
+    }
+
     /// Angular-rate loop only (INDI): `w_sp` is the body angular-rate target.
     ///
     /// It can also be used without an attitude estimate (e.g. damping with `w_sp = 0`):
@@ -494,6 +536,37 @@ mod tests {
         let mut c = controller();
         let w = c.update_yaw_rate(Quat::IDENTITY, Vec3::ZERO, &sp, Vec3::ZERO, inertia);
         assert!((w.z - inertia.z * 12.0 * 2.0).abs() < 1e-4, "{w:?}");
+    }
+
+    #[test]
+    fn held_on_the_ground_the_direct_rate_loop_does_not_build_up_moment() {
+        // 2 degrees of roll error, the vehicle cannot turn (the ground holds
+        // it): INDI's commanded moment grows step after step (its estimate
+        // of the moment produced follows the command), the direct law's
+        // stays the same proportional moment.
+        let sp = AttitudeSetpoint {
+            att: attitude_from_euler(0.035, 0.0, 0.0),
+            yaw_rate_ff_rps: 0.0,
+        };
+        let inertia = Vec3::new(1.66e-5, 1.66e-5, 2.93e-5);
+        let mut indi = controller();
+        let mut direct = controller();
+        let (mut tau_i, mut tau_d) = (Vec3::ZERO, Vec3::ZERO);
+        let mut first_d = None;
+        for _ in 0..500 {
+            tau_i = indi.update_yaw_rate(Quat::IDENTITY, Vec3::ZERO, &sp, tau_i, inertia);
+            tau_d = direct.update_yaw_rate_direct(Quat::IDENTITY, Vec3::ZERO, &sp, inertia);
+            first_d.get_or_insert(tau_d);
+        }
+        let first_d = first_d.unwrap_or(Vec3::ZERO);
+        assert!(tau_i.x > 20.0 * tau_d.x, "{tau_i:?} {tau_d:?}");
+        assert!((tau_d - first_d).max_abs() < 1e-9, "{tau_d:?} {first_d:?}");
+        let expect = inertia.x * 25.0 * 7.0 * 0.035;
+        assert!((tau_d.x - expect).abs() < 0.02 * expect, "{tau_d:?}");
+        assert!(tau_d.z.abs() < 1e-9 && direct.rate_setpoint_rps().x > 0.0);
+        // A NaN rate gives no moment.
+        let w = direct.update_rate_direct(Vec3::new(f32::NAN, 0.0, 0.0), Vec3::ZERO, inertia);
+        assert!(w.is_finite());
     }
 
     #[test]

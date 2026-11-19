@@ -1432,12 +1432,21 @@ async fn mavlink_link(mut class: Transport) -> ! {
                         }
                         16 => load_text(),
                         17 => yaw_osc_text(),
-                        _ if bench_warning => StatusText {
-                            severity: severity::WARNING,
-                            text: Text50::from_text(
-                                "BENCH PROFILE: no Remote ID, motors 30%, 60 s",
-                            ),
-                        },
+                        _ if bench_warning => {
+                            // From the core's constants: "BENCH PROFILE: no
+                            // Remote ID, motors 50%, 60 s".
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            let _ = write!(
+                                t,
+                                "BENCH PROFILE: no Remote ID, motors {}%, {} s",
+                                core_autopilot::BENCH_MOTOR_MAX_PCT,
+                                core_autopilot::BENCH_ARM_LIMIT.as_micros() / 1_000_000
+                            );
+                            StatusText {
+                                severity: severity::WARNING,
+                                text: Text50(t.b),
+                            }
+                        }
                         15 => StatusText {
                             severity: severity::INFO,
                             text: Text50(escid::rotation_text()),
@@ -1844,6 +1853,7 @@ async fn send_param(osd: bool, i: usize, class: &mut Transport, seq: &mut u8) {
 /// `NAV_LAND`, or `NAV_TAKEOFF` (the height above the ground in param7).
 /// `None` when the command is not one of these; `Some(Err(result))` when
 /// it is but its values are not accepted. Mode 0 never disarms here.
+/// `THRUST_HOP` (31012) is the thrust hop (param1..3).
 /// `PREFLIGHT_CALIBRATION` with param1 exactly 1 starts a gyro
 /// calibration, with param5 exactly 1 the six-side accelerometer
 /// calibration; every other calibration is not supported.
@@ -1898,6 +1908,23 @@ fn core_command(c: &CommandLong) -> Option<Result<core_types::Command, u8>> {
         // "Land here", as SITL and PX4/ArduPilot take it (the Land action
         // of QGroundControl); the position parameters are not used.
         return Some(Ok(Command::Land));
+    }
+    if c.command == cmd::THRUST_HOP {
+        // The thrust hop (ADR-0024): param1 the level motor command it
+        // ramps to, param2 the ramp, param3 the hold, s. Values that are
+        // not numbers, or a ceiling that is not above zero, never reach
+        // the core; the core clamps the rest.
+        let ok =
+            c.param1.is_finite() && c.param1 > 0.0 && c.param2.is_finite() && c.param3.is_finite();
+        return Some(if ok {
+            Ok(Command::ThrustHop {
+                ceiling: c.param1,
+                ramp_s: c.param2,
+                hold_s: c.param3,
+            })
+        } else {
+            Err(result::DENIED)
+        });
     }
     if c.command == cmd::NAV_TAKEOFF {
         // A take-off from where the vehicle stands, the height above it
@@ -2045,6 +2072,8 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
                     Some("arm refused: param1 must be 1 (0 disarms)")
                 } else if c.command == cmd::NAV_TAKEOFF {
                     Some("refused: take-off height (param7) must be > 0")
+                } else if c.command == cmd::THRUST_HOP {
+                    Some("refused: thrust hop needs param1 > 0, ramp, hold")
                 } else {
                     None
                 };
@@ -2148,6 +2177,13 @@ enum Done {
     /// A take-off: in AltHold and the core refused nothing meanwhile (it
     /// may have been in AltHold already, on the ground).
     Takeoff,
+    /// A thrust hop: still armed and the core refused nothing meanwhile
+    /// (the hop's start is its own STATUSTEXT).
+    Hop,
+    /// Land: in Land (already in it counts), or, during a thrust hop
+    /// (which Land ends without a mode change), still armed and nothing
+    /// refused.
+    Land,
 }
 
 impl Done {
@@ -2160,9 +2196,11 @@ impl Done {
             Command::Disarm
             | Command::EmergencyStop { .. }
             | Command::SetMode(FlightMode::Disarmed) => Some(Self::Armed(false)),
+            Command::SetMode(FlightMode::Land) => Some(Self::Land),
             Command::SetMode(m) => Some(Self::Mode(m)),
-            Command::Land => Some(Self::Mode(FlightMode::Land)),
+            Command::Land => Some(Self::Land),
             Command::Takeoff { .. } => Some(Self::Takeoff),
+            Command::ThrustHop { .. } => Some(Self::Hop),
             _ => None,
         }
     }
@@ -2174,6 +2212,10 @@ impl Done {
             Self::Armed(a) => o.is_some_and(Outputs::is_armed) == a,
             Self::Mode(m) => o.is_some_and(|o| o.mode == m),
             Self::Takeoff => !refused && o.is_some_and(|o| o.mode == FlightMode::AltHold),
+            Self::Hop => !refused && o.is_some_and(Outputs::is_armed),
+            Self::Land => {
+                o.is_some_and(|o| o.mode == FlightMode::Land || (!refused && o.is_armed()))
+            }
         }
     }
 }

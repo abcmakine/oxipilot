@@ -1113,12 +1113,23 @@ fn manual_cannot_override_a_forced_fence_action() {
 }
 
 #[test]
+fn the_bench_profile_texts_name_the_cap_in_force() {
+    // The cap is defined once (`BENCH_MOTOR_MAX`); the parameter's own
+    // description is a literal and must follow it.
+    assert_eq!(BENCH_MOTOR_MAX_PCT, 50);
+    let doc = params::DEFS[params::BENCH_PROFILE].doc;
+    assert!(doc.contains("50 %"), "{doc}");
+    assert_eq!(BENCH_ARM_LIMIT.as_micros(), 60_000_000);
+    assert!(doc.contains("60 s"), "{doc}");
+}
+
+#[test]
 fn the_bench_limit_scales_so_motor_differences_stay_visible() {
     assert_eq!(bench_scale(0.0), 0.0);
     assert_eq!(bench_scale(IDLE_CMD), IDLE_CMD);
     assert!((bench_scale(1.0) - BENCH_MOTOR_MAX).abs() < 1e-6);
-    // Two motors the controller wants apart stay apart (cutting at 0.3
-    // made both 0.3).
+    // Two motors the controller wants apart stay apart (cutting at the cap
+    // made both the cap).
     let (a, b) = (bench_scale(0.7), bench_scale(0.8));
     assert!(a < b && b <= BENCH_MOTOR_MAX, "{a} {b}");
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
@@ -2544,7 +2555,7 @@ fn on_the_bench_a_roll_stick_moves_the_motors_at_low_throttle() {
                 .active_motors()
                 .iter()
                 .all(|m| *m <= BENCH_MOTOR_MAX),
-            "{thr}: the 30 % cap stays"
+            "{thr}: the bench cap stays"
         );
     }
 }

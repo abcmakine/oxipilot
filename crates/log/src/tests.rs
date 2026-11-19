@@ -100,6 +100,15 @@ fn full_step() -> LoggedStep {
                 source: CommandSource::GroundStation,
                 command: Command::Takeoff { alt_m: 0.3 },
             },
+            StampedCommand {
+                t: ts(12_204),
+                source: CommandSource::GroundStation,
+                command: Command::ThrustHop {
+                    ceiling: 0.42,
+                    ramp_s: 1.5,
+                    hold_s: 2.0,
+                },
+            },
         ],
         params: alloc::vec![ParamUpdate {
             t: ts(12_300),
@@ -355,6 +364,15 @@ fn events_with_a_payload_added_late_round_trip() {
         },
         Event::GroundStationLost,
         Event::GroundStationRestored,
+        Event::ThrustHopStarted {
+            ceiling: 0.45,
+            ramp_s: 1.5,
+            hold_s: 2.0,
+        },
+        Event::ThrustHopEnded {
+            reason: core_types::HopEnd::LinkLost,
+        },
+        Event::TiltCutoff { tilt_deg: 87 },
         Event::ArmRejected {
             reason: RejectReason::NoGroundStation,
         },

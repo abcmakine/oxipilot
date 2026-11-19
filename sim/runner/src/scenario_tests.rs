@@ -262,3 +262,47 @@ fn boot_parameters_are_checked_by_name_and_type() {
     let c = with("RC_NEED = 0").unwrap().scenario.sim_config();
     assert_eq!(c.controller_prop_in, None);
 }
+
+#[test]
+fn thrust_hop_and_motor_fault_events_need_their_own_fields() {
+    for (body, expected) in [
+        (
+            "kind = \"command\"\ncommand = \"thrust_hop\"\nceiling = 0.7\nramp_s = 1.0\n",
+            "hold_s goes with",
+        ),
+        (
+            "kind = \"command\"\ncommand = \"land\"\nceiling = 0.7\n",
+            "ceiling goes with",
+        ),
+        ("kind = \"motor_fault\"\nmotor = 1\n", "motor and scale"),
+        (
+            "kind = \"motor_fault\"\nmotor = 9\nscale = 0.0\n",
+            "motor 0..7",
+        ),
+        (
+            "kind = \"motor_fault\"\nmotor = 1\nscale = 1.5\n",
+            "scale [0, 1]",
+        ),
+        ("kind = \"gcs_link_up\"\nscale = 1.0\n", "motor and scale"),
+    ] {
+        let e = scenario_from(&format!("[[events]]\nt_s = 1.0\n{body}")).unwrap_err();
+        assert!(e.contains(expected), "{body:?}: {e}");
+    }
+    let ok = "[[events]]\nt_s = 1.0\nkind = \"command\"\ncommand = \"thrust_hop\"\n\
+              ceiling = 0.7\nramp_s = 1.0\nhold_s = 0.5\n\n\
+              [[events]]\nt_s = 1.5\nkind = \"motor_fault\"\nmotor = 0\nscale = 0.5\n\n\
+              [[assert]]\ncheck = \"max_tilt_deg\"\nmax = 90.0\n";
+    assert!(scenario_from(ok).is_ok());
+}
+
+#[test]
+fn a_dead_motor_in_the_air_shows_in_the_tilt_check() {
+    // 2 kg quad falling from 10 m, nothing armed: the tilt stays where the
+    // plant leaves it; with a motor scale change nothing moves either (the
+    // motors are off). The check reads the plant, in degrees.
+    let r = run_body(
+        "[[events]]\nt_s = 0.5\nkind = \"motor_fault\"\nmotor = 0\nscale = 0.0\n\n\
+         [[assert]]\ncheck = \"max_tilt_deg\"\nmax = 1.0\n",
+    );
+    assert!(r.passed(), "{r}");
+}

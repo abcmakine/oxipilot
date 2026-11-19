@@ -469,9 +469,29 @@ pub fn allocate_multirotor(
     idle_cmd: f32,
     airmode: Airmode,
 ) -> Allocation {
+    allocate_multirotor_within(mixer, p, collective_n, torque_nm, idle_cmd, 1.0, airmode)
+}
+
+/// [`allocate_multirotor`] with the motor commands kept at or below
+/// `max_cmd` (`[0, 1]`) by the allocation itself, so the torques are
+/// desaturated within that range instead of being cut afterwards (the
+/// bench profile's cap during a thrust hop). A `max_cmd` that is not a
+/// number or below the idle command is the idle command.
+#[must_use]
+pub fn allocate_multirotor_within(
+    mixer: &Mixer,
+    p: &MultirotorParams,
+    collective_n: f32,
+    torque_nm: Vec3,
+    idle_cmd: f32,
+    max_cmd: f32,
+    airmode: Airmode,
+) -> Allocation {
     let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
-    let t_max = fin(p.max_thrust_n).max(0.0);
-    let t_min = p.cmd_to_thrust(fin(idle_cmd)).min(t_max);
+    let t_full = fin(p.max_thrust_n).max(0.0);
+    let t_max = p.cmd_to_thrust(fin(max_cmd)).min(t_full);
+    let t_min = p.cmd_to_thrust(fin(idle_cmd)).min(t_full);
+    let t_max = t_max.max(t_min);
     let demand = Wrench {
         force_n: Vec3::new(0.0, 0.0, -collective_n),
         torque_nm,

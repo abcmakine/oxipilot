@@ -11,7 +11,9 @@ PWM output followed (roadmap CF2, CF3, CF5; host and build only, nothing
 run on a vehicle). Written as 0022 on its own branch; renumbered 0024 at
 the merge. **D2 changed 2026-11-19** to option B (on-board take-off,
 arming without RC, the ground station's heartbeat supervising), see 6.6
-and D2.
+and D2. **First flight by thrust hop, 2026-11-19** (the barometer is not
+usable under the propellers near the ground; bench cap raised to 50 %
+by the owner), see 6.7.
 
 ## Context
 
@@ -463,7 +465,7 @@ vehicle):
   was not added, so `RC_NEED` and `TKO_ALT_MAX` are the only new
   parameters).
 - **Bench profile**: a take-off with the propellers off is accepted; the
-  climb controller winds the motors up to the 30 % bench limit, Land
+  climb controller winds the motors up to the bench limit (30 % then, 50 % since 2026-11-19), Land
   brings them down, the 60 s arm limit still holds.
 - **SITL** (nano plant, 500 Hz, barometer only): take-off to 0.3 m,
   height error 0.046 m in a 5 s hover, touchdown 0.65 m/s; ground station
@@ -473,6 +475,83 @@ vehicle):
   or net of 6.4 is not optional.
 - **Virtual sticks (A) still work** with either `RC_NEED`: they are an
   RC transmitter to the core.
+
+### 6.7 First flight by thrust hop (2026-11-19)
+
+**Why.** The commanded dry run on the Crazyflie (work-packages, "Bench
+notes (2026-11-19): commanded flight, first steps on the Crazyflie")
+showed the barometer reading 0.8..1.2 m low with the motors at 25..29 %
+(propeller wash raises the pressure, thrust-dependent): a height loop
+near the ground keeps adding thrust, and Land did not end on the desk.
+The owner's first flight is therefore: leave the ground by a few
+centimetres, stay level, come down, commanded from the computer, no RC,
+on the USB tether. Implemented on the host (core, firmware build, SITL;
+not run on a vehicle):
+
+- **`Command::ThrustHop { ceiling, ramp_s, hold_s }`** (MAVLink 31012,
+  `MAV_CMD_USER_3`: param1 ceiling, param2 ramp s, param3 hold s; no
+  standard command has an open-loop thrust form). No height estimate is
+  used. Accepted armed, landed, in Stabilize, with a valid attitude, no
+  failsafe, no hop running, battery not critical, no fence action.
+  Arguments clamped: the ceiling to idle .. 1 (and the bench cap under
+  the bench profile), the ramp to 0.2..5 s, the hold to 0..10 s; not
+  finite, or a ceiling not above zero, is refused. The ceiling is the
+  **motor command every motor gets when level** (`cmd = sqrt(thrust /
+  max)`, so collective = n x max x ceiling^2): what the ESCs receive.
+- **Profile**: linear from `MOT_IDLE` to the ceiling over the ramp,
+  hold, the same rate down, then the core disarms. Level target, yaw rate
+  zero, no tilt compensation, the sticks not read.
+- **Where it lives**: an internal state of Stabilize (`Autopilot::hop`),
+  not a new flight mode: no flight-mode wire tag, no `custom_mode`, no
+  guide steps, the operator's mode stays Stabilize. Seen through the
+  events `ThrustHopStarted` (the clamped arguments) and `ThrustHopEnded
+  { reason }` (log tags 31, 32) and their STATUSTEXT lines (`thrust hop:
+  to 45%, ramp 1.5 s, hold 2.0 s`, `thrust hop: <why>, ramping down`).
+- **Ground and integrators**: the core cannot tell the ground from the
+  air without a height, and INDI builds up moment while the ground holds
+  the vehicle (in a host test a 2-degree attitude error held against the
+  ground gave a 59 times larger moment after 0.5 s than the proportional
+  law, more than half the nano's roll authority). So the hop runs the
+  rate loop **without its increment** (`update_yaw_rate_direct`: moment =
+  I x K_rate x (rate target - filtered gyro), the attitude P loop on top),
+  on the ground and in the air alike: it cannot wind up; the price is
+  INDI's disturbance rejection (a steady asymmetry leaves a small steady
+  tilt, about 1 degree estimated for a 2 % motor mismatch on the nano). No
+  thrust-gain learning during a hop. `landed` turns false (no zero-speed
+  hint, a plain disarm refused) once the level thrust reaches 90 % of the
+  model's hover. Airmode stays `ALLOC_AIRMODE`; the proportional moments
+  on the ground are a fraction of a percent of the authority, so the
+  airmode's thrust raise is negligible there.
+- **Ends early** by ramping down from where it is at the same rate:
+  `Land` (no Land mode is entered), the supervising link lost (ground
+  station, or RC once it supervises; no failsafe mode), battery critical
+  (whatever `BAT_CRIT_ACT`), attitude lost (rate damping only on the way
+  down). Disarm, forced disarm, kill switch, the 60 s bench limit and the
+  tilt cut-off stop the motors at once (`Disarmed`); another mode taking
+  over drops it (`ModeChanged`). A second hop and a take-off are refused
+  while one runs.
+- **Bench profile**: a hop is allocated within the cap and handed to
+  the squeeze through its exact inverse: its ceiling is the output (at
+  most the cap) and its roll and pitch authority inside the cap is whole
+  (squeezed it would be about a fifth).
+- **Bench cap 30 % to 50 % (owner, 2026-11-19)**: 30 % did not lift the
+  vehicle, so a tethered first flight under the profile was not possible,
+  and without the profile the board does not arm on the cable (USB power
+  hold) nor without Remote ID. `BENCH_MOTOR_MAX` is 0.5; everything else
+  of the profile stays (no Remote ID, 60 s, the USB power hold waived,
+  the armed log pace for the USB stream).
+- **Tilt cut-off** (new, every multirotor): armed in a self-levelling mode
+  (not Manual), with a valid attitude, a tilt beyond 60 degrees (or
+  `STAB_TILT_MAX` + 20 if that is more) for 0.3 s in a row disarms
+  (`Event::TiltCutoff`, critical, log tag 33, `TILT CUT-OFF: <deg> deg,
+  motors stopped`).
+- **SITL** (nano plant, 500 Hz, barometer only, no RC): the plant hovers
+  at a level command of 0.70 (sqrt(0.294 N / 0.6 N)); ceiling 0.72, ramp
+  1.5 s, hold 0.3 s: up 0.055 m, tilt under 0.1 degree, touchdown 0.60
+  m/s, disarmed by itself. Open loop is sensitive: 0.74 with a 0.6 s hold
+  went to 0.45 m and touched down at 2.3 m/s; 0.73 without a hold stayed
+  down. Scenarios `thrust_hop`, `thrust_hop_link_loss`,
+  `thrust_hop_tip_over` in `scenarios/gcs/`.
 
 ## 7. The PWM output path (brushed motors now, servos later)
 
@@ -624,7 +703,7 @@ tested (ground station closed) → motors stop on the ground; area netted
 or tethered, floor soft, people outside; geofence ceiling 1.5 m;
 `FS_HOLD_T` 0; take-off height 0.3 m; for the commanded flight
 `RC_NEED` 0 and a dry run with the propellers off first (bench profile:
-arm, `NAV_TAKEOFF` 0.3, motors rise to at most 30 %, `NAV_LAND`, disarm;
+arm, `NAV_TAKEOFF` 0.3, motors rise to at most 50 %, `NAV_LAND`, disarm;
 then the ground station closed after a take-off: the vehicle lands and
 disarms by itself).
 
