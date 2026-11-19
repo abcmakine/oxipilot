@@ -2794,6 +2794,28 @@ weight's doing.
 - Open: disturbance rejection once the vehicle is light; the vibration
   (gyroscope sd up to 2.9 rad/s in the 65 % hop).
 
+**70 %, hold 0.2 s:** in the air for about 0.6 s; roll to 26.6 degrees,
+pitch to 14.8, yaw 120 degrees at up to 5.4 rad/s, outputs from 0.08 to
+0.93; disarmed by itself (the tilt cut-off's 60 degrees not reached). In
+the log the yaw rate grew against the yaw command twice.
+
+**The yaw sign was wrong: `MOT_REV` 1.** Single-motor pulses (45 % and
+60 %, disarmed) did not move the vehicle on its feet, so they showed
+nothing. The comparison that did: the 60 % hop, where the vehicle is
+light but stays down.
+
+| `MOT_REV` | Yaw change in the 60 % hop | Largest roll |
+|---|---|---|
+| 0 | 28 deg | 4.3 deg |
+| 1 | 6 deg, repeated: 3 deg | 3.3 deg, repeated: 2.0 deg |
+
+The propellers of this vehicle turn the other way round from the core's
+default for a quad X (front right and rear left clockwise seen from
+above, it follows). With 0 the yaw loop fed the turn. Saved on the board
+as 1. Open: this is a fact of the vehicle and belongs in its board file
+as the default, not in a parameter someone has to know to set; ADR-0024
+and OxiDeck's diagram both assumed the other direction.
+
 ## Bench notes (2026-11-19): log stream over USB, timing without motors
 
 Crazyflie 2.1+, disarmed, bench profile (armed log pace), 500 Hz loop,
