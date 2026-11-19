@@ -1032,12 +1032,19 @@ async fn main(_thread: Spawner) {
         loop_rate_hz: f32::from(loop_hz),
         reset_cause: reset,
         params: table,
-        // The frame the user chose (ADR-0016): all the control path takes
-        // of a vehicle (ADR-0030).
+        // The frame the user chose (ADR-0016) and the rotors' spin the board
+        // file states (ADR-0030): all the control path takes of a vehicle.
         // The core learns the hover thrust in flight
         // (`Autopilot::hover_thrust`).
-        vehicle: core_vehicle::Vehicle::Multirotor(core_autopilot::params::vehicle(&table, false)),
+        vehicle: core_vehicle::Vehicle::Multirotor(core_autopilot::params::vehicle(
+            &table,
+            image.as_ref().is_ok_and(|b| b.spin_reversed),
+        )),
         board_outputs: MOTOR_COUNT.load(Ordering::Relaxed),
+        board_positions: image.as_ref().map_or(
+            core_autopilot::params::NO_BOARD_POSITIONS,
+            motors::board_positions,
+        ),
         platform_fault: platform_fault(),
         compliance: if bench {
             core_types::ComplianceConfig::bench()

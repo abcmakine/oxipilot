@@ -199,6 +199,21 @@ and writes the duty every step. The Crazyflie's 328125 Hz on TIM2/TIM4
 (84 MHz) is 256 ticks: 8-bit duty, as the stock firmware. Its safe states
 are in [Drivers](drivers.md#brushed-motor-output).
 
+**Motor order and spin of a vehicle built as a product** (ADR-0030,
+ADR-0024): `[out.motor]` may say which frame position each pin drives,
+`positions = [1, 4, 2, 3]` (the core's numbering of `OUTn_FUNC`, 1..8, one
+per pin, none twice), and which way the rotors turn against the frame
+table, `spin = "frame"` (as the table: front right and rear left
+counter-clockwise on a quad X) or `"reversed"` (every rotor the other
+way). With them a fresh board needs no `OUTn_FUNC` and no direction
+setting: `OUTn_FUNC` -1 means the board's position (a set `OUTn_FUNC`
+still overrides it), and `spin` sets the yaw sign of the core's mixer
+(the vehicle's yaw coefficient turns negative). `spin` is a fact of the
+vehicle, not `MOT_REV`: `MOT_REV` reverses an ESC's motor (DShot only;
+on brushed outputs it does nothing). Boardlint refuses positions on
+another group, a count that differs from the pins, a position outside
+1..8 or one given twice. The Crazyflie's board file states both.
+
 ## Bidirectional DShot capture
 
 ADR-0025. Reading the ESCs' replies (`MOT_BIDIR` 1) needs, per GPIO port
@@ -338,12 +353,13 @@ it:
 | 5 | `TAG_BDSHOT_CAPTURE` | per motor GPIO port: port, timer, request, DMA controller, stream, channel ([above](#bidirectional-dshot-capture)) |
 | 6 | `TAG_OSD` | bus index, chip select, chip (0 MAX7456), `u16` highest SPI clock in kHz ([above](#analog-osd-osd)) |
 | 7 | `TAG_LOG_DEST` | one per log destination: kind (`LOG_DEST` number), highest `LOG_MODE`, flags (bit 0 the default), `u32` address, `u32` size (0 unless a memory region) ([above](#log-destinations-log)); a second record of the same kind is rejected |
+| 8 | `TAG_MOTOR_LAYOUT` | flags (bit 0: the rotors turn the other way), then the frame position of each motor output in image order (0: not given); only with `[out.motor] positions` or `spin` |
 
 A board that uses none of them gives the same bytes as before (the GEPRC
 and `ornek-f405` images were byte-identical to those built before the
 records, until record 5, which every DShot board whose capture can be
 placed now carries, record 6 on a board with an OSD, and record 7 on a
-board with a `[log]` section: all three board files since ADR-0028), so the version stayed 4. A decoder older than the records
+board with a `[log]` section: all three board files since ADR-0028; record 8 on the Crazyflie since ADR-0030), so the version stayed 4. A decoder older than the records
 rejects an image that has them (trailing data), and the current decoder
 rejects an unknown tag or a record of the wrong length: a board feature
 is never dropped silently.

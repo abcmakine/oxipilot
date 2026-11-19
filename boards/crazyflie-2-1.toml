@@ -87,6 +87,16 @@ addr = 0x77           # SDO tied to VDDIO (S1)
 pins = ["PA1", "PB11", "PA15", "PB9"]   # M1..M4 (S1, S13): TIM2_CH2, TIM2_CH4, TIM2_CH1, TIM4_CH4
 protocol = "brushed"
 pwm_hz = 328125       # 84 MHz / 256: the stock 328 kHz, 8-bit duty (ADR-0024 D7)
+# The vehicle is a product: its motors are soldered to these pins, so the
+# board knows which frame position each drives and which way they turn
+# (ADR-0030; OUTn_FUNC still overrides). M1 front right, M2 rear right,
+# M3 rear left, M4 front left: core positions 1, 4, 2, 3. Spin as the
+# core's quad X table (front right and rear left counter-clockwise): PX4's
+# Crazyflie 2.1 airframe (4901_crazyflie21) gives the same rotor
+# directions. MOT_REV has no effect on brushed outputs; the bench result
+# of 2026-11-19 that read a reversed yaw from it is not explained by it.
+positions = [1, 4, 2, 3]
+spin = "frame"
 
 [log.dest.usb]  # no log flash: the log streams over the USB cable (tethered flights, ADR-0028)
 max_mode = 2    # replay at 500 Hz is about 22 KB/s, well inside USB full speed

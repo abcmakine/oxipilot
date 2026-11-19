@@ -69,6 +69,12 @@ pub const OSD_MAX7456: u8 = 0;
 /// (`u8`, bit 0: the board's default), address (`u32`), size (`u32`); the
 /// last two are 0 unless the kind is a memory region.
 pub const TAG_LOG_DEST: u8 = 7;
+/// Record: the motor layout of a vehicle built as a product (ADR-0024,
+/// ADR-0030): flags (`u8`, bit 0: the rotors turn the other way from the
+/// frame table), then the frame position (`u8`, 1..8, 0: not given) of each
+/// motor output in image order. Only for a board file with
+/// `[out.motor] positions` or `spin`.
+pub const TAG_MOTOR_LAYOUT: u8 = 8;
 /// Most log destinations a board declares.
 pub const MAX_LOG_DESTS: usize = 4;
 /// Most GPIO ports a bidirectional DShot capture covers.
@@ -282,6 +288,9 @@ pub struct Output {
     pub dma: Dma,
     /// Timer PWM frequency, Hz (`brushed`, `pwm`); 0 when not given.
     pub pwm_hz: u32,
+    /// Motor outputs: the frame position the output drives by the board
+    /// file (1..8; 0: not given, `OUTn_FUNC`'s frame default).
+    pub position: u8,
 }
 
 /// A decoded board image (fixed capacity, `Copy`).
@@ -322,6 +331,9 @@ pub struct BoardImage {
     /// The declared log destinations (none declared: see
     /// [`BoardImage::log_destinations`]).
     pub log_dests: [Option<LogDest>; MAX_LOG_DESTS],
+    /// The rotors turn the other way from the frame table (the board
+    /// file's `spin = "reversed"`).
+    pub spin_reversed: bool,
 }
 
 /// An analog input: pin and ADC channel (`NONE` both: not on the board).
@@ -645,6 +657,7 @@ impl BoardImage {
             capture: [None; MAX_CAPTURE_PORTS],
             osd: None,
             log_dests: [None; MAX_LOG_DESTS],
+            spin_reversed: false,
         };
         for slot in out.buses.iter_mut().take(r.count(MAX_BUSES)?) {
             let kind = match r.u8()? {
@@ -697,6 +710,7 @@ impl BoardImage {
                 channel: r.u8()?,
                 dma: r.dma()?,
                 pwm_hz: 0,
+                position: 0,
             });
         }
         out.battery_adc = AdcPin {
@@ -772,6 +786,25 @@ impl BoardImage {
                     .find(|d| d.is_none())
                     .ok_or(ImageError::TooMany)? = Some(dest);
             }
+            TAG_MOTOR_LAYOUT
+                if len >= 1
+                    && len - 1
+                        == self
+                            .outputs
+                            .iter()
+                            .flatten()
+                            .filter(|o| o.group == 0)
+                            .count() =>
+            {
+                self.spin_reversed = r.u8()? & 1 != 0;
+                for o in self.outputs.iter_mut().flatten().filter(|o| o.group == 0) {
+                    let p = r.u8()?;
+                    if p > 8 {
+                        return Err(ImageError::BadData);
+                    }
+                    o.position = p;
+                }
+            }
             TAG_UART_EXTRA if len == 7 => {
                 let i = usize::from(r.u8()?);
                 let (flow, flags, baud) = (r.u8()?, r.u8()?, r.u32()?);
@@ -823,8 +856,8 @@ mod build {
 
     use super::{
         MAGIC, NONE, OSD_MAX7456, TAG_APP_OFFSET, TAG_BDSHOT_CAPTURE, TAG_LOG_DEST, TAG_LOOP_HZ,
-        TAG_OSD, TAG_OUTPUT_HZ, TAG_UART_EXTRA, VERSION, crc32, pin_code, protocol_code,
-        rotation_code,
+        TAG_MOTOR_LAYOUT, TAG_OSD, TAG_OUTPUT_HZ, TAG_UART_EXTRA, VERSION, crc32, pin_code,
+        protocol_code, rotation_code,
     };
     use crate::Pin;
     use crate::board::BoardDef;
@@ -1080,6 +1113,22 @@ mod build {
             data.extend_from_slice(&u16::try_from(khz).map_err(|e| e.to_string())?.to_le_bytes());
             record(TAG_OSD, &data)?;
         }
+        // The motor layout (ADR-0030), only when the board file gives it.
+        if let Some(m) = board.out.get("motor")
+            && (m.positions.is_some() || m.spin.is_some())
+        {
+            let mut data = std::vec![u8::from(m.spin == Some(crate::board::Spin::Reversed))];
+            for i in 0..m.pins.len() {
+                data.push(
+                    m.positions
+                        .as_ref()
+                        .and_then(|p| p.get(i))
+                        .copied()
+                        .unwrap_or(0),
+                );
+            }
+            record(TAG_MOTOR_LAYOUT, &data)?;
+        }
         // The log destinations (ADR-0028), in destination-number order.
         if let Some(log) = &board.log {
             let only = (log.dest.len() == 1)
@@ -1289,6 +1338,41 @@ mod tests {
             Some((BusKind::I2c, 3))
         );
         assert!(b.sensors().all(|s| s.family.as_str() != "flash"));
+        // The motor layout of the product (ADR-0030): its order and spin.
+        assert_eq!(
+            m.iter().map(|o| o.position).collect::<std::vec::Vec<_>>(),
+            [1, 4, 2, 3]
+        );
+        assert!(!b.spin_reversed);
+    }
+
+    #[test]
+    fn a_reversed_spin_and_bad_positions_are_read_and_refused() {
+        let mcu = crate::mcu::parse(include_str!("../../../mcu/stm32f405.toml")).unwrap();
+        let d = crate::drivers::DriverCatalog::parse(MANIFEST).unwrap();
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../boards/crazyflie-2-1.toml"
+        ))
+        .unwrap()
+        .replace("spin = \"frame\"", "spin = \"reversed\"");
+        let b = crate::board::parse(&text).unwrap();
+        let r = crate::lint::lint(&b, &mcu, &d);
+        let img = BoardImage::decode(&build(&b, &mcu, &r).unwrap()).unwrap();
+        assert!(img.spin_reversed);
+        // A position twice, or one that is not 1..8, or too few: refused.
+        for bad in ["[1, 4, 2, 2]", "[1, 4, 2, 9]", "[1, 4, 2]"] {
+            let t = text.replace("[1, 4, 2, 3]", bad);
+            let b = crate::board::parse(&t).unwrap();
+            let r = crate::lint::lint(&b, &mcu, &d);
+            assert!(
+                r.diagnostics
+                    .iter()
+                    .any(|x| x.severity == crate::lint::Severity::Error
+                        && x.message.contains("positions")),
+                "{bad} accepted"
+            );
+        }
     }
 
     #[test]

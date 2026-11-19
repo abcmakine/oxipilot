@@ -240,17 +240,14 @@ alone holds it:
   voltage that stopped for 1 s), the cell count is unknown, or the voltage
   is outside 2.5..4.5 V a cell. The motor test is not scaled. DShot
   outputs never are (an ESC regulates by itself).
-- **With the learned thrust gain (`THR_GAIN`):** the core's thrust model
-  and its gain learner both work on the command, before the scaling. With
-  compensation a command gives its full-pack thrust at any charge, so the
-  learner sees one steady command-to-thrust relation and `THR_GAIN` holds
-  the full-pack gain (mass, motors, propellers), not the state of charge;
-  the factor takes the fast, known part, the gain the slow rest. Below
-  1/1.3 of full (about 3.2 V a cell) or where a scaled duty reaches 100 %,
-  the thrust falls short of the model and the learner sees it as it would
-  without compensation. A gain learned before compensation existed was
-  learned at whatever charge that flight had: learn it again.
-  `SERVO_OUTPUT_RAW` shows the command, not the scaled duty.
+- **With the learned hover thrust (`THR_HOVER`, ADR-0030):** the core
+  works on the command, before the scaling. With compensation a command
+  gives its full-pack thrust at any charge, so the hover estimate sees one
+  steady command-to-thrust relation and `THR_HOVER` holds the full-pack
+  value, not the state of charge; the factor takes the fast, known part,
+  the estimate the slow rest. Below 1/1.3 of full (about 3.2 V a cell) or
+  where a scaled duty reaches 100 %, the thrust falls short and the
+  estimate follows it.
 
 Nothing of this has run on a board (host tests and builds only).
 
@@ -272,7 +269,12 @@ Nothing of this has run on a board (host tests and builds only).
   ESCs are usually powered after the board (USB first, battery later).
   Nothing is stored in the ESC. `MOT_REV` is relative to the direction
   stored in the ESC: changing that setting in an ESC tool flips the
-  output again (ADR-0018).
+  output again (ADR-0018). It reverses a motor so it turns the frame's way; it
+  does not tell the core anything, and on brushed outputs it does nothing
+  (no ESC to command). Rotors that turn the other way from the frame table
+  on purpose are the board file's `spin = "reversed"`
+  ([Board definition](board-image.md)), which flips the mixer's yaw
+  sign.
 - **Which ESC firmware** is on each output: [ESC link and
   identification](esc-link.md) asks the ESC bootloaders over the same
   wires (`COMMAND_LONG` 31011, read-only); DShot stops for that session.

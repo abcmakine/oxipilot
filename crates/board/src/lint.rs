@@ -403,6 +403,29 @@ fn check_board_values(board: &BoardDef, r: &mut Report) {
         );
     }
     for (name, o) in &board.out {
+        if name != "motor" && (o.positions.is_some() || o.spin.is_some()) {
+            r.schema(format!(
+                "out.{name}: positions and spin belong to the motor group"
+            ));
+        }
+        if let Some(pos) = &o.positions {
+            if pos.len() != o.pins.len() {
+                r.schema(format!(
+                    "out.{name}.positions: {} entries for {} pins",
+                    pos.len(),
+                    o.pins.len()
+                ));
+            }
+            let mut seen = [false; 9];
+            for &p in pos {
+                match seen.get_mut(usize::from(p)) {
+                    Some(s) if p >= 1 && !*s => *s = true,
+                    _ => r.schema(format!(
+                        "out.{name}.positions: {p} is not a frame position 1..8, or appears twice"
+                    )),
+                }
+            }
+        }
         match (o.protocol.takes_pwm_hz(), o.pwm_hz) {
             (true, Some(0)) => r.schema(format!("out.{name}.pwm_hz = 0: must be above 0")),
             (false, Some(_)) => r.schema(format!(

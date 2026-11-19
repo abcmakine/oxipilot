@@ -507,6 +507,20 @@ not run on a vehicle):
   events `ThrustHopStarted` (the clamped arguments) and `ThrustHopEnded
   { reason }` (log tags 31, 32) and their STATUSTEXT lines (`thrust hop:
   to 45%, ramp 1.5 s, hold 2.0 s`, `thrust hop: <why>, ramping down`).
+- **Superseded in part by ADR-0030 (2026-11-19):** the hop is flown by
+  PX4's rate loop (a PID) like every mode, its integrator frozen only at
+  idle + 0.01 (PX4's maybe-landed rule); the proportional-only law below
+  and the thrust-gain learning went with INDI. The ceiling is still the
+  motor command every motor gets when level.
+- **Spin direction and output order (2026-11-19):** the board file states
+  them (`[out.motor] positions = [1, 4, 2, 3]`, `spin = "frame"`, image
+  record 8), so a fresh board needs neither `OUTn_FUNC` nor any direction
+  parameter. The Crazyflie's rotors turn as the core's quad X table
+  (front right and rear left counter-clockwise), the directions PX4's
+  Crazyflie 2.1 airframe (4901) gives; the bench note that read a reversed
+  yaw from `MOT_REV` 1 is not explained by it: `MOT_REV` is sent as DShot
+  direction commands and does nothing on brushed outputs. To be checked
+  on the next logged hop (the yaw torque against the yaw acceleration).
 - **Ground and integrators**: the core cannot tell the ground from the
   air without a height, and INDI builds up moment while the ground holds
   the vehicle (in a host test a 2-degree attitude error held against the
@@ -633,6 +647,10 @@ arming, except under the bench profile (owner, 2026-11-19: bench runs
 are done on the cable). All values are proposals to be set in that branch's parameters.
 
 ## 9. Vehicle model for INDI
+
+**Superseded by ADR-0030 (2026-11-19):** there is no vehicle model in the
+control path any more; `VEH_PROP_IN` is gone. The numbers below stay as
+the simulator's nano plant (`sim_vehicles::QuadParams::quad_nano`).
 
 `VEH_PROP_IN` has a lower bound of 2 inches; the Crazyflie's propellers
 are 47 mm (1.85 in) on the 2.1+ and 55 mm (2.17 in) on the brushless.
