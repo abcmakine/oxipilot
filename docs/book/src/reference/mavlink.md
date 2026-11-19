@@ -119,7 +119,9 @@ are accepted upward. The vehicle answers each received radio packet with
 one piece or the CRTP null packet, so the ground side has to keep sending
 (its heartbeat and sticks, or null packets) for telemetry to come down.
 
-On the radio the vehicle sends `HEARTBEAT` 1 Hz, `ATTITUDE` about 8 Hz,
+On the radio the vehicle sends `HEARTBEAT` 1 Hz, `ATTITUDE` at most about
+8 Hz and only into spare capacity (while less than one piece waits in the
+downlink queue, `syslink::backlog`),
 `LOCAL_POSITION_NED` 5 Hz (while the height is valid), `SYS_STATUS` 1 Hz
 and the STATUSTEXT rotation and notices; no `RC_CHANNELS`,
 `SERVO_OUTPUT_RAW` or `GPS_RAW_INT`, and the log download is USB only.
@@ -131,8 +133,20 @@ second, inside the 52 the ground side's
 25 Hz sticks and 1 Hz heartbeat open (one piece per uplink packet, about
 936 B/s). A frame the radio queue (512 bytes) has no room for within
 60 ms is dropped whole. Commands, parameters and `MANUAL_CONTROL` work as
-on USB. Built and host-tested only; the rates the radio really carries
-are to be measured on the desk (ADR-0024 CF7).
+on USB.
+
+Measured over Bluetooth LE from a Windows PC (Crazyflie 2.1+,
+2026-11-19): the ground side gets about 26 packets a second up, so about
+26 pieces down, 470 B/s, not the 52 planned. With attitude at a fixed
+8 Hz the vehicle dropped about four frames a second and every stream ran
+slow (heartbeat 0.8 Hz). Opening a second downlink slot per uplink packet
+doubled what the vehicle sent but a fifth of the frames then went missing
+between the co-processor and the PC, so one answer per packet stays. With
+attitude as the filler: heartbeat 1.0 Hz, `SYS_STATUS` 1.0 Hz, height
+5.1 Hz, the status rotation 1.0 Hz, all 93 parameters in about 110 s, no
+frame dropped by the vehicle after the first seconds, attitude about 2 Hz.
+More attitude needs a faster link from the ground side (a shorter
+Bluetooth connection interval), not more sending.
 
 ## Log download
 
@@ -245,8 +259,8 @@ read-only `OSD_STATUS` (index 17). Save is the autopilot's
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
-20 slots (21 while a syslink port runs: slot 20 `syslink usart6 rx R tx T
-bad B flow F rssi -55 drop D/U`, radio packets in and out, syslink
+20 slots (21 while a syslink port runs: slot 20 `syslink rx R tx T bad B
+fl F rssi -55 dr D/U`, radio packets in and out, syslink
 checksum errors, sends held back by flow control, the radio's RSSI in dBm
 (0: none fresh, BLE reports none), tunnel frames dropped down / pieces
 dropped up; one more while `MOT_BIDIR` is 1, after the syslink slot if

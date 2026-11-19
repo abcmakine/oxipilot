@@ -2528,6 +2528,17 @@ image version 4.
   6.4 Hz of the 25 sent, `LOCAL_POSITION_NED` 3.0 of 5, `HEARTBEAT` 0.8
   of 1, and 576 sequence gaps in 1623 frames. Open: stream rates that
   fit this link.
+- **The tunnel's pace, measured and fixed:** the syslink status line was
+  cut at 50 characters and lost its drop counts; shortened (`syslink rx
+  R tx T bad B fl F rssi S dr D/U`). The ground side reaches the vehicle
+  with about 26 packets a second, so 26 pieces go down (470 B/s); the
+  vehicle dropped about 4 frames a second. A second downlink slot per
+  uplink packet was tried and dropped again: the vehicle sent 53 pieces
+  a second and lost none, but 18 % of the frames went missing on the way
+  to the PC. Attitude now fills spare capacity only: heartbeat,
+  `SYS_STATUS`, height (5.1 Hz) and the status rotation arrive at their
+  full rates, the parameters in about 110 s, attitude at about 2 Hz.
+  Open: a shorter Bluetooth connection interval on the ground side.
 - **Found, open:** after `dfu-util ... :leave` the board comes back in
   DFU once when Oxipilot itself asked for the bootloader (a second write
   with `:leave` starts it). Not tried yet: sticks and commands over the

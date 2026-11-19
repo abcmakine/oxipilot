@@ -1205,9 +1205,14 @@ const VEHICLE: Endpoint = Endpoint {
     compid: 1,
 };
 
+/// Downlink queue fill, bytes, under which the radio link has capacity to
+/// spare for attitude: less than one tunnel piece waiting.
+const RADIO_SPARE_BELOW: usize = 18;
+
 /// MAVLink on a [`Transport`]: heartbeat 1 Hz, attitude 25 Hz, boot status
 /// 1 Hz, reboot-to-bootloader command. On the radio the pace fits its few
-/// hundred bytes a second (ADR-0024 §4): attitude at a third of the rate,
+/// hundred bytes a second (ADR-0024 §4): attitude at a third of the rate
+/// at most and only into spare capacity,
 /// no RC, servo or GPS streams, no log download; and `MANUAL_CONTROL` from
 /// either transport becomes the virtual sticks of a board without a
 /// receiver (`rc::virtual_sticks`).
@@ -1221,9 +1226,13 @@ async fn mavlink_link(mut class: Transport) -> ! {
         let mut tick: u32 = 0;
         let mut imu_errors_seen = IMU_ERRORS.load(Ordering::Relaxed);
         loop {
-            let o = OUTPUTS
-                .latest()
-                .filter(|_| !radio || tick.is_multiple_of(3));
+            // On the radio the attitude only fills what the link has to
+            // spare: at most a third of the rate, and only while the
+            // downlink queue is nearly empty (Bluetooth carried about
+            // 470 B/s on the first Crazyflie run, less than the streams).
+            let o = OUTPUTS.latest().filter(|_| {
+                !radio || (tick.is_multiple_of(3) && syslink::backlog() < RADIO_SPARE_BELOW)
+            });
             // One slot per stream (0 attitude, 1 heartbeat, 2 text, 3 RC,
             // 4 servo, 5 GPS, 6 SYS_STATUS, 7 height, 8 ESC status), so no
             // stream overwrites another on a tick they share.
