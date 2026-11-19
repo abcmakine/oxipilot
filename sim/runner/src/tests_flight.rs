@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Closed-loop flight tests: estimation + INDI + allocation, against the true state
+//! Closed-loop flight tests: estimation + PX4's rate loop (ADR-0030) + allocation, against the true state
 //! (ground truth).
 //!
 //! RC order is AETR, µs: `[roll, pitch, throttle, yaw]`. 1408 µs throttle ≈ hover
@@ -389,9 +389,9 @@ fn altitude_and_attitude_stay_bounded_in_strong_gusts() {
 }
 
 #[test]
-fn indi_keeps_balance_with_one_weak_motor() {
-    // The front-right motor has 15% missing thrust (damaged propeller). The core does not know; INDI
-    // must see the difference in the measured angular acceleration and compensate.
+fn the_rate_loop_keeps_balance_with_one_weak_motor() {
+    // The front-right motor has 15% missing thrust (damaged propeller). The core does not know; the rate
+    // loop's integrator must take up the difference and compensate.
     let mut q = sim_vehicles::QuadParams::quad_x_2kg();
     q.thrust_scale[0] = 0.85;
     let mut s = sim_with(25, q, V3::ZERO, GustConfig::default());
@@ -1011,7 +1011,7 @@ fn land_is_refused_on_a_disarmed_vehicle() {
 }
 
 /// A simulated vehicle of another mass, size and motor thrust; the core
-/// keeps its reference model. Inertia follows mass and arm squared, the
+/// is told nothing of it (ADR-0030). Inertia follows mass and arm squared, the
 /// rotor's angular momentum the size to the power 1.3 (the 5-inch and
 /// 10-inch anchors of `core_vehicle::MultirotorParams::rotor_momentum_nms`).
 fn other_vehicle(mass_kg: f32, arm_m: f32, max_thrust_n: f32) -> QuadParams {
@@ -1028,14 +1028,12 @@ fn other_vehicle(mass_kg: f32, arm_m: f32, max_thrust_n: f32) -> QuadParams {
     }
 }
 
-/// The core is told only the propeller size (`VEH_PROP_IN`, ADR-0020; the
-/// 2 kg ones keep the reference model); nobody told it the mass or the
-/// motor thrust of the vehicle. It learns the thrust gain in flight (as PX4
-/// and ArduPilot learn a hover throttle), so a height mode works on all of
-/// these. Before the gain was learned and before a touchdown had to survive
-/// a thrust ramp, AltHold cut the motors in the air at thrust-to-weight 3.6
-/// and ran away to 90 m at 6.5. Before the plant had rotor reaction the
-/// reference model flew the small ones too; with it, it cycles in yaw.
+/// The core is told nothing of the vehicle's size, mass or motor thrust
+/// (ADR-0030; the frame and the spin only). It learns the hover thrust in
+/// flight (PX4's estimator), so a height mode works on all of these. Before
+/// the hover thrust was learned and before a touchdown had to survive a
+/// thrust ramp, AltHold cut the motors in the air at thrust-to-weight 3.6
+/// and ran away to 90 m at 6.5.
 #[test]
 fn vehicles_the_model_does_not_describe_fly_and_land_in_althold() {
     for (name, mass, arm, thrust, _prop) in [
@@ -1242,11 +1240,10 @@ fn pilot_throttle(b: &BodyState, base_us: f32, target_m: f32) -> u16 {
 }
 
 /// A small, strong quad (thrust-to-weight 6.5) hovers at about 15 % stick;
-/// the core's model (the 3-inch class from `VEH_PROP_IN`, a guess) does not
-/// know where hover is before it learns the thrust gain. Before the
-/// thrust gain was learned, a level hover in Stabilize was "wants down and
+/// the core does not know where hover is before it learns the hover
+/// thrust (`THR_HOVER`, ADR-0030). Before the hover thrust was learned, a level hover in Stabilize was "wants down and
 /// still" and latched `landed` in the air within 300 ms, and a gentle
-/// take-off never left `landed` at all: no torque, no gain learning, and
+/// take-off never left `landed` at all: no torque, no hover learning, and
 /// the vehicle fell over at 1 m. Manual throttle now needs the stick at the
 /// bottom to land, and a climb or a rise to take off.
 #[test]
@@ -1267,7 +1264,7 @@ fn stabilize_hover_at_a_low_stick_keeps_torque_and_a_real_landing_is_seen() {
     let hover_us = 1000.0 + 1000.0 * libm::sqrtf((0.25 * 9.806_65) / 16.0);
     // A gentle take-off (0.25 m/s, below the old 0.3 m/s take-off
     // threshold) to a level hover at 1 m, nothing learned: the stick never
-    // reaches what the reference model calls hover.
+    // reaches `THR_HOVER` (0.5 by default).
     let mut zero_torque = 0;
     let mut tilt: f32 = 0.0;
     let mut low: f32 = f32::MAX;
@@ -1305,7 +1302,7 @@ fn stabilize_hover_at_a_low_stick_keeps_torque_and_a_real_landing_is_seen() {
     assert!(s.truth().on_ground);
 }
 
-/// Stabilize to Manual in the air: the INDI torque filter keeps its trim
+/// Stabilize to Manual in the air: the rate loop's integrator keeps its trim
 /// (a weak motor needs a steady torque), so the switch gives no step.
 #[test]
 fn stabilize_to_manual_in_the_air_gives_no_torque_step() {

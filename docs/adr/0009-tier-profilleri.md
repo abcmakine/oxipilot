@@ -1,6 +1,6 @@
 # ADR-0009: Tiered capability profiles (Tier 0/1/2)
 
-**Status:** Accepted
+**Status:** Accepted. Note (2026-11-19, ADR-0030): the control row's "INDI" is now PX4's rate PID in the cascade; the tier split itself stands.
 **Date:** 2026-09-10
 
 ## Context

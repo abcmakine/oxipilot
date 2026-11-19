@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Discrete-time filters.
 //!
-//! The INDI controller takes angular acceleration from the derivative of the filtered gyro and
-//! the produced moment from the filtered actuator estimate. The two signals must pass through the **same**
-//! filter; otherwise the phase difference between them turns into a permanent error in the
-//! incremental control law. So the filter is a single type
-//! and is fully determined by its configuration.
+//! The rate loop's D term (ADR-0030) takes the derivative of the filtered
+//! gyro; the gyro chain (ADR-0021) and the notch filters share this one
+//! filter type, fully determined by its configuration.
 
 use core_types::Vec3;
 

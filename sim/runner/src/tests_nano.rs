@@ -425,11 +425,7 @@ fn roll_step(s: &mut Sim, g: &mut Gcs) -> (f32, f32, f32) {
     (peak, peak - held, rest)
 }
 
-/// The nano follows a roll stick step on PX4's base rate gains. The brushless law at 2 inches (what the old
-/// lower bound of `VEH_PROP_IN` gave such a vehicle: about 13 times its
-/// effectiveness and 50 times its thrust) is measured beside it: the
-/// learned thrust gain (bounded 0.3..5) cannot bridge that, so it does not
-/// even leave the ground.
+/// The nano follows a roll stick step on PX4's base rate gains (ADR-0030).
 #[test]
 fn nano_follows_a_roll_stick_step() {
     let mut s = nano_sim(44, QuadParams::quad_nano());

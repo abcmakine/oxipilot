@@ -195,7 +195,7 @@ pub fn hover() -> Flight {
 /// table it can turn on, bench profile, Stabilize, throttle 1200 us,
 /// sticks centred, 6 s armed. `old_firmware`: a loop that holds the yaw
 /// in a limit cycle (a yaw P ten times PX4's default and the 30 Hz gyro
-/// filter; the firmware of 2026-11-17 did it with INDI's reference model);
+/// filter; the firmware of 2026-11-17 did it with the INDI loop of the time);
 /// otherwise half the default gains.
 #[must_use]
 pub fn bench(old_firmware: bool) -> Flight {

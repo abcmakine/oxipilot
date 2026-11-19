@@ -5,7 +5,7 @@
 //! noise at the level measured on the Crazyflie, a yaw moment that grows
 //! with thrust, slower motors than the model, and a floor that lets the
 //! vehicle turn in yaw. The nano plant at 500 Hz, the core built from the
-//! parameters a user sets (`VEH_PROP_IN` 1.77), barometer only.
+//! parameters a user sets (the defaults, ADR-0030), barometer only.
 //!
 //! The three take-offs share the mechanism and are measured the same way:
 //! the thrust hop, the commanded take-off (`NAV_TAKEOFF` into AltHold) and
@@ -175,7 +175,7 @@ fn table(rc_need: bool) -> Params {
         p.set(&ParamId::from_name("RC_NEED"), ParamValue::I32(0), false)
             .expect("RC_NEED");
     }
-    // Tuning runs: the effectiveness from the environment.
+    // Tuning runs: the gains from the environment.
     for (name, var) in [
         ("RATE_RP_P", "OXI_RP_P"),
         ("RATE_RP_D", "OXI_RP_D"),

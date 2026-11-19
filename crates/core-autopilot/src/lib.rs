@@ -12,7 +12,7 @@
 //!
 //! # Phase 1: Stabilize
 //!
-//! Chain: InEKF estimation → attitude (P) + angular-rate (INDI) control →
+//! Chain: InEKF estimation → attitude (P) + angular-rate (PX4's PID, ADR-0030) control →
 //! effectiveness-matrix allocation (ADR-0019). The only supported flight mode is [`FlightMode::Stabilize`]:
 //! the RC sticks give tilt angle, yaw rate and collective thrust.
 //!
@@ -1371,12 +1371,11 @@ impl Autopilot {
                 let bench = self.config.compliance.bench_profile;
                 let mut collective = collective;
                 // On the ground with the thrust at idle: no moment, the
-                // controller settled (INDI accumulates on the ground). In
-                // AltHold, if there is no takeoff request, the motors idle.
-                // With a manual throttle above the bottom the rate loop
-                // runs, bounded by the take-off release (ADR-0029): the
-                // proportional law while the motors carry little of the
-                // weight, INDI's share as they take it over.
+                // controller settled (the rate integrator would wind up
+                // against the ground). In AltHold, if there is no takeoff
+                // request, the motors idle. With a manual throttle above
+                // the bottom the rate loop runs; its integrator is frozen
+                // while maybe landed (ADR-0030).
                 if self.landed && !self.manual_throttle() {
                     collective = 0.0;
                 }
@@ -1899,8 +1898,8 @@ impl Autopilot {
     /// the motors, so the confirm time alone decides; what counts as a
     /// take-off or landing request there is in
     /// [`Self::manual_takeoff_landing`].
-    /// The thrust itself is not looked at: on the ground INDI accumulates
-    /// torque and the allocation may raise the thrust to make room.
+    /// The thrust itself is not looked at: on the ground the rate loop may
+    /// build up torque and the allocation may raise the thrust to make room.
     fn update_landed(&mut self, t: Timestamp, climb: f32, wants_up: bool, wants_down: bool) {
         // A NaN vertical speed is not "still".
         let still = !climb.is_nan() && climb.abs() < STILL_CLIMB_MPS;
@@ -1935,9 +1934,9 @@ impl Autopilot {
     /// `(wants_up, wants_down)` for [`Self::update_landed`].
     ///
     /// The core does not know the vehicle's thrust-to-weight until it has
-    /// learned the thrust gain in flight, so the thrust `c` in newtons is
-    /// no guide to "below hover": a thrust-to-weight 6.5 quad hovers at
-    /// 15 % stick, which the reference model reads as 40 % of hover, and a
+    /// learned the hover thrust in flight (`THR_HOVER`), so the command is
+    /// no sure guide to "below hover": a thrust-to-weight 6.5 quad hovers at
+    /// 15 % stick, which a default hover of 0.5 reads as a share of hover, and a
     /// level hover looked like "wants down and still" and latched landed in
     /// the air. So, as PX4 and ArduPilot effectively require:
     /// - **Landing** needs the stick at the bottom (`at_min`) and a
@@ -1949,7 +1948,7 @@ impl Autopilot {
     ///   the vehicle last idled at. Without a vertical estimate nothing
     ///   can tell the ground from the air; the stick above the bottom is
     ///   then a take-off, because losing the torque in the air is the worse
-    ///   mistake (on the ground INDI may build up some torque).
+    ///   mistake (on the ground the rate loop may build up some torque).
     fn manual_takeoff_landing(
         &self,
         st: &core_types::State,
@@ -2596,10 +2595,10 @@ impl Autopilot {
                 } else if !self.rc_ok(t) {
                     reject(events, RejectReason::RcMissing);
                 } else {
-                    // The INDI filters are not reset: they hold the trim
-                    // torque the vehicle needs now, and Manual runs the
-                    // same rate loop. Reset to zero, the trim was lost for
-                    // a filter time constant (a torque step at the switch).
+                    // The rate loop is not reset: its integrator holds the
+                    // trim torque the vehicle needs now, and Manual runs
+                    // the same rate loop. Reset to zero, the trim would be
+                    // lost (a torque step at the switch).
                     self.set_mode(t, FlightMode::Manual, events);
                 }
             }

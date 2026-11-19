@@ -2,6 +2,19 @@
 
 *Prepared: 10 September 2026*
 
+> **Deviations from this plan (as of 2026-11-19).** The body below is the
+> plan as written and is not edited. Where the project went another way:
+>
+> - **§3.2, §4.3, §5.1, §5.5, §5.6 (INDI):** replaced by PX4's rate PID, take-off handling and hover thrust estimate ([ADR-0030](../adr/0030-px4-rate-loop.md), supersedes [ADR-0020](../adr/0020-indi-control-effectiveness.md)). "No tuning round for a new vehicle" no longer holds: the gains depend on the vehicle class.
+> - **§5.6 (`Vehicle::effectiveness`):** a frame table, an effectiveness matrix and a pseudo-inverse mixer, normalised as PX4 does ([ADR-0016](../adr/0016-frame-types-one-firmware.md), [ADR-0019](../adr/0019-effectiveness-matrix-allocation.md), [ADR-0030](../adr/0030-px4-rate-loop.md)).
+> - **§5.5 (control row of the tiers):** "INDI" reads "PX4's rate PID" ([ADR-0009](../adr/0009-tier-profilleri.md) note, ADR-0030).
+> - **§5.2 (HAL surface):** standard `embedded-hal` traits reused, time is `u64` µs ([ADR-0010](../adr/0010-hal-yuzeyi.md)).
+> - **§6 (math):** `nalgebra` not used; `core-math::Mat` is our own (work-packages A11, no ADR).
+> - **§6 (logging):** no `defmt`; one input-complete binary log, destinations stated by the board file ([ADR-0006](../adr/0006-determinizm-ve-replay.md), [ADR-0013](../adr/0013-kart-ustu-log.md), [ADR-0028](../adr/0028-log-destinations.md)).
+> - **§6 (ground station), §8.2:** the GCS (OxiDeck) started in Phase 1, in its own repository, and is GPL plus commercial, not Apache-2.0 ([ADR-0011](../adr/0011-yer-istasyonu-ayri-depo.md), updated 2026-11-14).
+> - **§6 (hardware), §7 Phase 1:** the first-flight vehicle is a Crazyflie 2.1+ (brushed, STM32F405) beside the GEPRC F405 ([ADR-0024](../adr/0024-crazyflie-first-flight-vehicle.md)).
+> - **§8.1 (PX4 only as reference):** PX4's algorithms are flown, written in our own code; behaviour and numbers only, never code, each read in the clean-room log ([ADR-0030](../adr/0030-px4-rate-loop.md)).
+
 ---
 
 ## 0. Executive Summary — The Thesis

@@ -17,7 +17,7 @@ parameters in flash, VTX control, the pre-arm report, and (2026-11-18) a
 6S battery voltage read against a multimeter and arming with RC.
 
 Code only, not yet verified on a board: GNSS and compass (and compass
-calibration), the stored thrust gain, battery warning and critical levels
+calibration), the stored hover thrust, battery warning and critical levels
 on a real discharge, bidirectional DShot replies, and everything for the
 Crazyflie 2.1 track (second board file, syslink radio link, brushed
 motors; nothing flashed or flown). Details and dates:
@@ -34,8 +34,8 @@ contribute: the developer guide in [`docs/book`](docs/book/src/SUMMARY.md)
 - **Tiered capability, one code base.** The same source from STM32F405 up to
   Cortex-A, scaled by compile-time features. Tier 0 is not a stripped-down
   fork.
-- **Domain-independent core.** An invariant EKF (InEKF) estimator and INDI
-  control. The vehicle type lives only in the vehicle plug-in layer:
+- **Domain-independent core.** An invariant EKF (InEKF) estimator and PX4's
+  cascaded control (attitude P, rate PID; ADR-0030). The vehicle type lives only in the vehicle plug-in layer:
   multirotor, fixed wing, rover, USV.
 - **Compliance by design.** Geofence, Remote ID and traffic-management
   integration are an isolated module that can be verified on its own, not
@@ -50,7 +50,7 @@ contribute: the developer guide in [`docs/book`](docs/book/src/SUMMARY.md)
 |---|---|---|---|
 | Target | F405/F411 | F7/H7 | Linux / Cortex-A |
 | Estimation | Reduced InEKF (15 states) | Full InEKF | VIO / SLAM fusion |
-| Control | INDI + cascade | INDI + TinyMPC | + learned policy |
+| Control | Cascade (rate PID) | Cascade + TinyMPC | + learned policy |
 | Compliance module | full | full | full |
 
 ## Repository layout

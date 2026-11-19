@@ -181,7 +181,7 @@ nothing of it has run on a board yet.**
   rejected replies since the last line, frames not captured, captures cut)
   or a warning naming what is missing; MAVLink `ESC_STATUS` at 5 Hz over
   USB.
-- **Not used for control yet:** INDI and an RPM filter are later steps.
+- **Used for the RPM notch only** (ADR-0030: no INDI actuator state); no other control use yet.
 
 Computed (not measured) cost: under 1.5 us more with interrupts masked,
 2 to 4 us more per control step, about 40 us per step of decoding in the

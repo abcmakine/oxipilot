@@ -75,7 +75,7 @@ pub fn gain_differs(gain: f32) -> bool {
     !(stored > 0.0 && (gain / stored - 1.0).abs() < GAIN_SAVE_MIN_CHANGE)
 }
 
-/// Whether `THR_HOVER_SAVE` lets the board save a learned gain by itself
+/// Whether `THR_HOVER_SAVE` lets the board save a learned hover thrust by itself
 /// (default: no, the operator's Save keeps it).
 pub fn gain_autosave() -> bool {
     TABLE
@@ -83,7 +83,7 @@ pub fn gain_autosave() -> bool {
         .is_some_and(|p| p.i32(core_autopilot::params::THR_HOVER_SAVE) == 1)
 }
 
-/// The core wrote a learned thrust gain at disarm (B5); called from the
+/// The core wrote the learned hover thrust at disarm (B5); called from the
 /// control interrupt. The save follows in [`gain_save_task`].
 pub fn note_gain(gain: f32) {
     if gain_autosave() && gain_differs(gain) {
@@ -92,10 +92,10 @@ pub fn note_gain(gain: f32) {
     }
 }
 
-/// Saves the table after a learned thrust gain (B5): [`GAIN_SAVE_DELAY_MS`]
+/// Saves the table after a learned hover thrust (B5): [`GAIN_SAVE_DELAY_MS`]
 /// after the disarm, when still disarmed and nothing else holds the board
 /// (ESC link session, log download). Arming first drops it: the next
-/// disarm writes the gain again. The save is the ground station's Save
+/// disarm writes it again. The save is the ground station's Save
 /// (across a reset, `param_flash`): the board restarts.
 #[embassy_executor::task]
 pub async fn gain_save_task() -> ! {

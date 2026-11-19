@@ -91,16 +91,16 @@ owner's bench; what can be done in SITL comes first.
 | E17 (ADR-0019) | Control allocation from an effectiveness matrix: pseudo-inverse at boot, sequential desaturation, `ALLOC_AIRMODE` | **done, on GEPRC F405** (2026-11-17; step time, roll, pitch and yaw response measured props-off, roll direction confirmed by eye, rear-motor order not checked, see E17 notes) | `core_vehicle::Effectiveness`, `core_allocation::Mixer` / `allocate_multirotor`, old mixer kept as test oracle; equal to the old mixer in the default airmode within 6e-6 N |
 | B3 | Log download over MAVLink and decoding: `logdec`, `logget` | **Open: host side done and tested end to end; download seen on the GEPRC over USB** (2026-11-17, again 2026-11-18: 208884 B in 1.2 s, 3.0 MB in 17.7 s, 0 dropped; see B3 notes and the bench notes). Open: QGroundControl's log page, `replay` of a downloaded `LOG_MODE` 2 log | `oxi_log::download` (catalog and server, ids and sizes fixed per session), `LOG_REQUEST_LIST`/`LOG_ENTRY`/`LOG_REQUEST_DATA`/`LOG_DATA`/`LOG_REQUEST_END` in `oxi-mavlink`, firmware writer serves them while disarmed (log paused, current flight frozen), `logget` (Apache-2.0) with retries, `logdec` (GPL) CSV / `--summary` / `--gyro-spectrum`. No `LOG_ERASE` |
 | E18 | Yaw as a rate in Stabilize and AltHold: `STAB_YAW_HOLD` (default 0, Betaflight angle mode; 1 holds the heading as before) | **Open: host side written, not yet on the board** (2026-11-17; see E18 notes) | `AttitudeController::update_yaw_rate`, `Autopilot::yaw_rate_only`; 66 parameters; firmware: plain reboot (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1) |
-| E19 (ADR-0020) | INDI effectiveness per airframe: vehicle model from `VEH_PROP_IN`, rotor-acceleration yaw term (`INDI_YAW_G2`); simulation with rotor reaction, output delay, a 5-inch and a props-off bench plant | **Open: host side done, simulation only** (2026-11-17; see E19 notes) | `MultirotorParams::for_prop` / `quad_x_5inch` / `rotor_momentum_nms`, `AttitudeController::set_yaw_g2`, `params::vehicle`; 68 parameters; `sim_vehicles` rotor reaction, `SimConfig::controller_prop_in`, `sim/runner/src/tests_airframe.rs` |
+| E19 (ADR-0020) | INDI effectiveness per airframe: vehicle model from `VEH_PROP_IN`, rotor-acceleration yaw term (`INDI_YAW_G2`); simulation with rotor reaction, output delay, a 5-inch and a props-off bench plant | **Superseded by ADR-0030 (2026-11-19): INDI, the vehicle model and `VEH_PROP_IN` / `INDI_YAW_G2` are removed.** Was: host side done, simulation only (2026-11-17; see E19 notes) | `MultirotorParams::for_prop` / `quad_x_5inch` / `rotor_momentum_nms`, `AttitudeController::set_yaw_g2`, `params::vehicle`; 68 parameters; `sim_vehicles` rotor reaction, `SimConfig::controller_prop_in`, `sim/runner/src/tests_airframe.rs` |
 | D1 | GNSS on the board: u-blox UBX task on the port with the GPS role | **Open: host side done and tested, board side build-checked only** (2026-11-18; see D1 notes) | `ubx::Driver` (NMEA-tolerant, oversize lengths rejected, `ACK`/`MON-VER`), `ubx::Setup` (baud search 9600..460800, move to 115200, `CFG-VALSET` or legacy configuration, 10/5/1 Hz fallback, restart after 3 s silence), firmware `gnss.rs` → `Inputs::gnss`, `GPS_RAW_INT` in `oxi-mavlink`, status slot 18; 24 UBX tests with a simulated receiver of each generation |
 | D2 | Compass driver and task: QMC5883L and IST8310 on the image's `mag0` bus | **Open: host side done and tested, board side build-checked only** (2026-11-18; see D2 notes) | `mag` driver family (trait `Mag`, `MagDevice`), `mag::probe` (board's chip first, then every compass driver), firmware `mag.rs` (probe once a second, 50 Hz, `MAG_ROT`) → `Inputs::mag`, status slot 19; GEPRC board file: `[bus.i2c1]` PB8/PB9 and `[sensor.mag0]`; 70 parameters; estimator tests for a disturbed and a non-finite compass |
 | D3 | Compass calibration, core and MAVLink side: rotate-the-vehicle hard iron and diagonal soft iron | **Open: host side done and tested, not on the board** (2026-11-18; see D3 notes) | `core_autopilot::mag_cal` (octant coverage, axis-aligned ellipsoid least squares, fit and range checks), `Command::CalibrateMag` (`PREFLIGHT_CALIBRATION` param2 1, board and SITL), `Event::MagCalProgress` / `MagCalibration` (log tags 27, 28, command 11; schema 18 at the merge with the battery branch, which took 23..26; on its own branch: tags 23, 24, schema version unchanged, as for the accelerometer calibration), `MAG_OFF_*`, `MAG_SCALE_*` (76 parameters), `Estimator::set_mag_cal`, STATUSTEXT contract in the book |
-| E20 (ADR-0021) | Gyro filter chain, stage 1: the main low-pass cutoff is the parameter `GYRO_LPF_HZ` (default 60 Hz, was a fixed 30 Hz), same filter on INDI's torque branch | **Open: host side done, simulation only** (2026-11-18; see E20 notes) | `AttitudeGains::filter_hz` from `params::GYRO_LPF_HZ` in `Autopilot::new`; 69 parameters; `SimConfig::gyro_lpf_hz`, sweep in `airframe_table` |
-| B5 (ADR-0022) | Learned thrust gain kept across a restart: `THR_GAIN`, written by the core at disarm, saved by the board | **Open: host side done (core + SITL), board side build-checked only** (2026-11-18; see B5 notes) | `Autopilot::store_thrust_gain`, `Event::ThrustGainLearned` (wire tag 23), log schema 15; firmware `params::gain_save_task` (automatic save across a reset 8 s after disarm when the gain moved 2 % or more); 70 parameters; `SimConfig::params` |
+| E20 (ADR-0021) | Gyro filter chain, stage 1: the main low-pass cutoff is the parameter `GYRO_LPF_HZ` (default 60 Hz, was a fixed 30 Hz), same filter on INDI's torque branch | **Partly superseded by ADR-0030 (2026-11-19):** the cut-off stays; INDI's torque branch is gone, the D term has `GYRO_DLPF_HZ`. Was: host side done, simulation only (2026-11-18; see E20 notes) | `AttitudeGains::filter_hz` from `params::GYRO_LPF_HZ` in `Autopilot::new`; 69 parameters; `SimConfig::gyro_lpf_hz`, sweep in `airframe_table` |
+| B5 (ADR-0022) | Learned thrust gain kept across a restart: `THR_GAIN`, written by the core at disarm, saved by the board | **Amended by ADR-0030 (2026-11-19): what is stored is the hover thrust (`THR_HOVER`, `THR_HOVER_SAVE`, `HoverThrustLearned`).** Was: host side done (core + SITL), board side build-checked only (2026-11-18; see B5 notes) | `Autopilot::store_thrust_gain`, `Event::ThrustGainLearned` (wire tag 23), log schema 15; firmware `params::gain_save_task` (automatic save across a reset 8 s after disarm when the gain moved 2 % or more); 70 parameters; `SimConfig::params` |
 | Battery (roadmap B1 code, B2; ADR-0023) | Battery voltage in `Inputs`, the log and the simulator; cell count, warning and critical levels, arming refusal, critical landing; `SYS_STATUS`; ADC read on the board | **Open: host side done (core, SITL, scenarios); on the GEPRC seen: no battery on USB power, and a 6S pack read 22.26 V against 22.65 V on the meter** (2026-11-18, second bench run). The cell-count fix of that run is not yet seen with a battery; warning and critical levels on a real discharge not verified (see Battery notes). Not to be confused with the MSP bench row B1 above | `core_autopilot::battery`, `BatterySample`, `Inputs::battery` (log schema 16, `BLOCK` bit 13), events `BatteryDetected`/`BatteryWarning`/`BatteryCritical` (tags 24..26), `RejectReason::BatteryLow` (24); 75 parameters (`BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`, `BAT_CRIT_ACT`, `BAT_V_SCALE`); `sim_vehicles::battery`, `scenarios/battery/`; `oxi_mavlink::SysStatus`; board `[adc]`, image v4, `platform_embassy::adc`, firmware `battery.rs` |
 | B8 | Arming checks review: every refusal has a test, a STATUSTEXT and a row in the book's arming table | **done** (host; the board-only refusal is build-checked, 2026-11-18; see B8 notes) | arming table in `subsystems/modes-and-failsafe.md`; `RejectReason::ArmSwitchHigh` (wire 25, log schema 17) for the silent arm-switch-high-at-start case; `arm refused: already armed`; board STATUSTEXT for a malformed `COMPONENT_ARM_DISARM`; three new tests |
 | B7a | Vehicle side of OxiDeck's pre-flight card: `SYS_STATUS` sensor, `AHRS` and `PREARM_CHECK` bits, `prearm: <reason>`, the reset cause in every boot line | **Open: host side done; boot line with reset cause, firmware CRC, `prearm:` line, `SYS_STATUS` bits and OxiDeck's card seen on the GEPRC** (2026-11-18, first and second bench run); nothing on the Crazyflie board (see B7a notes) | `Autopilot::arm_refusal` (the arm check itself, read-only), `SysStatus::with_sensor` / `with_load_percent`, firmware `sys_status`, per-task `health()`, `notices::prearm_text` |
-| B11 (ADR-0025) | Bidirectional DShot, driver part: inverted frames, ESC eRPM reply captured by DMA and decoded outside the control interrupt, `Inputs::esc_rpm` (log schema 20), status slot, `ESC_STATUS`, arming refused with `MOT_BIDIR` 1 until every ESC answered | **Open: code only, host-tested; firmware builds for both boards. A build with it was flashed on the GEPRC with `MOT_BIDIR` 0 and runs as the plain path (load 25 %, worst step 489 us); nothing bidirectional (`MOT_BIDIR` 1) tried, it needs a battery** (2026-11-18; see B11 notes and the second bench run) | `oxi_drivers::esc::bdshot` (decode, 13 tests), `platform_embassy::bdshot` (capture), `firmware/src/bdshot.rs` (decoder task, status line, `ESC_STATUS`), boardlint capture solve and image record `TAG_BDSHOT_CAPTURE`, `MOT_BIDIR`, `MOT_POLES` (87 parameters), `RejectReason::NoEscRpm` (wire 26), `logdec` `esc_rpm.csv`. Using the speed in INDI and an RPM filter are later steps |
+| B11 (ADR-0025) | Bidirectional DShot, driver part: inverted frames, ESC eRPM reply captured by DMA and decoded outside the control interrupt, `Inputs::esc_rpm` (log schema 20), status slot, `ESC_STATUS`, arming refused with `MOT_BIDIR` 1 until every ESC answered | **Open: code only, host-tested; firmware builds for both boards. A build with it was flashed on the GEPRC with `MOT_BIDIR` 0 and runs as the plain path (load 25 %, worst step 489 us); nothing bidirectional (`MOT_BIDIR` 1) tried, it needs a battery** (2026-11-18; see B11 notes and the second bench run) | `oxi_drivers::esc::bdshot` (decode, 13 tests), `platform_embassy::bdshot` (capture), `firmware/src/bdshot.rs` (decoder task, status line, `ESC_STATUS`), boardlint capture solve and image record `TAG_BDSHOT_CAPTURE`, `MOT_BIDIR`, `MOT_POLES` (87 parameters), `RejectReason::NoEscRpm` (wire 26), `logdec` `esc_rpm.csv`. Using the speed in INDI (gone since ADR-0030) and an RPM filter are later steps |
 | C4/C8 tools | Judging a flight from its log: `logdec --steps`, `--vibration` (with a `GYRO_LPF_HZ` recommendation), `--oscillation`, `--motors`, `--analyse` | **Open: host side done, proven on SITL logs and synthetic signals; no real flight log yet** (2026-11-18; see C4/C8 tools notes) | `tools/logdec/src/analysis/` (steps, vibration, oscillation, motors), `logdec::thin::thin_to_normal` (a replay log as `LOG_MODE` 1 would have it), CSVs `steps.csv`, `step_traces.csv`, `spectrum.csv`, `oscillation.csv`, `motors.csv`; example `sitl_flight`; the two proposed log changes made in schema 19 (see the log additions notes) |
 | E21 (ADR-0027) | Analog OSD: MAX7456 driver, `oxi-osd` (settings table, glyphs, layout), `[osd]` board record (`TAG_OSD`), OSD task on the I/O executor, settings as MAVLink component 157 in their own flash record | **Open: chip answers on the board, step cost unchanged; picture and save not verified** (2026-11-18; see E21 notes) | `oxi_drivers::osd::max7456`, `oxi_osd::{settings, screen, render}`, firmware `osd.rs`, `param_flash::OSD_BASE`, ADR-0027, book page *Analog OSD* |
 
@@ -3017,6 +3017,61 @@ as the reader instead of `logget`.
   load 25 %, worst step 484 us. `hotpath`: 35653 instructions against
   the baseline's 35623 (within tolerance, baseline not rewritten).
   Not verified: the height after arming, on a battery.
+
+## Bench notes (2026-11-19): PX4 rate loop on the Crazyflie: first hops
+
+Crazyflie 2.1+, firmware from `feat/level-takeoff` (4a787a4) flashed over
+USB. Everything below is what was seen; what was not measured is said so.
+
+- **Boot and cost:** boot clean, stored parameters carried over. Step last
+  569 us, max 868 us of 2000 at rest; worst step 1049 us during the hops.
+- **Parameters set** from PX4's Crazyflie 2.1 airframe: `RATE_RP_P` 0.07,
+  `RATE_RP_D` 0.002, `GYRO_LPF_HZ` 100, `GYRO_DLPF_HZ` 70, `THR_HOVER` 0.7,
+  `MOT_REV` 0 (no effect on brushed outputs). `OUT1..4_FUNC` left at
+  1, 4, 2, 3 (the same as the board file's positions).
+- **A hop's ceiling is now the motor command** (it was a thrust fraction):
+  0.40 now is about 16 % thrust; the old lift-off at 60..65 % thrust
+  corresponds to about 0.78..0.81 command.
+
+**Weighted down, USB, logged:** hop to 0.40, ramp 1.5 s, hold 2 s. Roll
+under 0.7 deg, pitch under 1.0 deg, heading steady. The motor commands
+spread from 0.37..0.43 to 0.33..0.46 over the hold: the rate integrator
+working against the ground, PX4's known behaviour (ADR-0030). Stream 340 kB
+with no gaps; battery minimum 3.98 V.
+
+**Free, over Bluetooth** (no full log; attitude at 2.5 Hz from the ground
+station), ramp 1.5 s unless said:
+
+| Ceiling | Hold | Result |
+|---|---|---|
+| 0.60 | 0.5 s | Completed; did not lift (owner: "not bad") |
+| 0.70 | 0.5 s | Lifted and came straight down (owner: "it took off and landed dead straight"); roll 0.0, pitch -0.3 deg after; heading changed about 24 deg between before and after |
+| 0.70 | 0.5 s, again | Completed; heading changed 41 deg (owner did not report anything wrong) |
+| 0.70 | 1.5 s | The ground station's 20 deg tilt rule disarmed it in the air (21 deg); it dropped, bounced and turned over. Afterwards the attitude estimate was 24 deg off while lying still and came back at about 0.2 deg/s |
+| 0.70 | 1.5 s, again | Completed normally; heading +62 deg (the other direction); the estimate read 13 deg roll / 12 deg pitch right after landing |
+| 0.70, ramp 3 s | 1.5 s | Tilt 22 deg, the ground station sent Land, the vehicle turned over |
+
+- **Likely cause of the last one, not measured:** the slow ramp keeps the
+  vehicle light on the ground for twice as long while the rate integrator
+  runs (PX4 integrates above idle + 0.01). ADR-0030 lists this wind-up as
+  known behaviour and the simulation tipped in 1 of 2 seeds.
+- **Void:** one logged USB hop to 0.70. The owner was holding the vehicle (a
+  misunderstanding about what "cable in" meant). **Rule from it:** no motor
+  action with the USB cable in; every motor action needs its own explicit go.
+
+**Not yet shown on the vehicle:** the yaw loop's sign (heading changes of
+24, 41 and 62 deg in both directions, no rate data); the cause of the tilt
+in the long holds; hover thrust learning (needs a Stabilize flight above
+1 m); the commanded take-off with the new loop.
+
+**Open follow-ups:**
+
+- The ramp down should be separate from, and slower than, the ramp up.
+- The ground station's tilt rule should ramp down (Land) rather than
+  disarm in the air.
+- The attitude estimate after a hard landing recovers slowly.
+- A logged free hop needs a log path that is not the USB cable (the vehicle
+  has no flash for logs; the radio link carries 15 packets/s).
 
 ## Bench notes (2026-11-18, second run): battery, RC, armed without propellers
 

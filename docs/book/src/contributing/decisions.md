@@ -27,7 +27,7 @@ that changes is updated in place with the reason, not silently.
 | 0017 | Transmitter switches as in PX4; video transmitter control for any transmitter |
 | 0018 | ESC link: bootloader passthrough on the motor signal wire |
 | 0019 | Control allocation from an effectiveness matrix (replaces 0016 §2) |
-| 0020 | Where the INDI control effectiveness comes from |
+| 0020 | Where the INDI control effectiveness comes from (superseded by 0030) |
 | 0021 | The gyro filter chain |
 | 0022 | Parameters the core writes (learned hover thrust since ADR-0030), and how the platform keeps them |
 | 0023 | Battery monitoring and its place in the failsafe chain |
@@ -35,6 +35,9 @@ that changes is updated in place with the reason, not silently.
 | 0025 | Bidirectional DShot: reading the ESC's eRPM reply (timer-paced DMA capture) |
 | 0026 | The control step's machine code does not depend on the rest of the binary (no machine outliner, out-of-line per-step drivers, the `hotpath` gate) |
 | 0027 | Analog OSD on a MAX7456; its settings a table of the platform's own, in their own flash record, served as MAVLink component 157 |
+| 0028 | Log destinations |
+| 0029 | Level take-off: how PX4, ArduPilot, Betaflight and INAV do it (a study) |
+| 0030 | PX4's rate loop, take-off handling and hover thrust estimate instead of INDI (supersedes 0020) |
 
 The ADR files are in the repository: `docs/adr/` (file names are still
 Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).

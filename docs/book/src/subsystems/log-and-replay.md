@@ -501,7 +501,7 @@ pitch) to 63 %, inside those ranges; the stick really moved at 13.860 s,
 40 ms before the logged frame.
 
 The props-off bench with the firmware of 2026-11-17 (`sitl_flight --
-bench-cycle`: reference model, no rotor term, 30 Hz filter), normal-mode
+bench-cycle`: INDI with its reference model, no rotor term, 30 Hz filter), normal-mode
 copy, abridged:
 
 ```text

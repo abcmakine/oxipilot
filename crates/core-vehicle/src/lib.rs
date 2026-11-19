@@ -345,14 +345,15 @@ impl MultirotorParams {
     const NANO_CLASS_MAX_KG: f32 = 0.1;
 
     /// The vehicle model of a multirotor with `prop_in` inch propellers on
-    /// `frame` (ADR-0020 stage a): every quantity follows a power law of
+    /// `frame` (ADR-0020 stage a; no longer reaches the control path since
+    /// ADR-0030, which takes no vehicle numbers; kept for the simulation
+    /// and the log header's layout): every quantity follows a power law of
     /// the propeller size through two anchors, [`Self::quad_x_5inch`] at 5
     /// inches and the reference at 10, so 5 and 10 give the anchors and
     /// sizes between them a geometric interpolation (outside, an
-    /// extrapolation; a non-finite value is the 5-inch class). The thrust
-    /// gain learned in flight corrects the motors on top of it. A model
-    /// smaller than the vehicle is the safe error for INDI (slower,
-    /// stable), one larger oscillates.
+    /// extrapolation; a non-finite value is the 5-inch class). Since
+    /// ADR-0030 the learned quantity is the hover thrust, not a gain on
+    /// this model.
     ///
     /// Below [`Self::NANO_CLASS_BELOW_IN`] (ADR-0024 D3) the vehicle is of
     /// another kind, brushed coreless motors, for which the brushless law
@@ -487,7 +488,7 @@ impl MultirotorParams {
     /// along body -z at `arm_m` times the preset's unit position gives
     /// torque `(-right·arm, forward·arm, spin·yaw_moment_per_thrust)` and
     /// force `(0, 0, -1)`. The presets stay the only geometry source
-    /// (ADR-0016); the thrust gain does not enter (see [`Effectiveness`]).
+    /// (ADR-0016); no vehicle size or mass enters (see [`Effectiveness`]).
     /// Roll, pitch, yaw and vertical force are required.
     #[must_use]
     pub fn effectiveness(&self) -> Effectiveness {
@@ -511,10 +512,10 @@ impl MultirotorParams {
 
 /// Model of the thrust the motors actually produce.
 ///
-/// INDI computes the moment as "moment produced now + increment"; on hardware with no
-/// speed feedback from the ESC, the "produced now" part is estimated by passing the commands
-/// through the motor lag. The model has the same form as the simulation's motor model
-/// (first-order speed, thrust ∝ speed²).
+/// INDI (ADR-0020) used it for the "moment produced now" part, by passing the
+/// commands through the motor lag; INDI is gone (ADR-0030) and the control path
+/// no longer uses this type. The model has the same form as the simulation's
+/// motor model (first-order speed, thrust ∝ speed²).
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct MotorModel {
     speed: [f32; MAX_FRAME_MOTORS],

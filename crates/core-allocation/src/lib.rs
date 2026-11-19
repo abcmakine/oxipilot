@@ -6,7 +6,7 @@
 //! its pseudo-inverse M **once at boot**; every step [`Mixer::allocate`] mixes the
 //! demanded wrench through M and resolves saturation in a fixed order. The requested
 //! wrench is **not silently clipped**: what had to give is reported through
-//! [`SaturationFlags`] and the signed [`Allocation::unallocated`] wrench. INDI and the
+//! [`SaturationFlags`] and the signed [`Allocation::unallocated`] wrench. The rate loop and the
 //! vertical-speed loop use the flags to prevent windup.
 //!
 //! # Priority (plan: "moment always comes before thrust")
@@ -167,11 +167,12 @@ impl Mixer {
     /// Inverts the effectiveness matrix: `M = Bᵀ (B Bᵀ)⁻¹` over the axes it can
     /// produce, dropping dependent axes in [`AXIS_PRIORITY`] order.
     ///
-    /// Metric units throughout: unlike PX4 the columns of M are not
-    /// normalised, so M maps newtons and newton-metres straight to newtons
-    /// of thrust, and the limits and the reported wrench stay physical.
-    /// PX4 normalises because its controllers output unitless demands;
-    /// INDI outputs torque in N·m.
+    /// The columns of M are not normalised here: M maps the units of the
+    /// effectiveness matrix straight to actuator values. The autopilot
+    /// (ADR-0030) builds the matrix from a unit vehicle (unit lever, unit
+    /// thrust) and scales the demands as PX4 does, so its demands and
+    /// motor values are normalised; a caller with a metric matrix gets
+    /// newtons and newton-metres.
     ///
     /// # Errors
     /// A matrix that cannot be inverted, or misses a required axis, gives a
@@ -455,11 +456,14 @@ pub struct Allocation {
 
 /// Multirotor allocation: `collective_n` upwards (N) and `torque_nm` (body)
 /// through `mixer`, motor thrusts between the idle thrust and `p`'s full
-/// thrust, then normalised commands (`cmd = sqrt(thrust / max)`).
+/// thrust, then normalised commands (`cmd = sqrt(thrust / max)`, the
+/// quadratic motor curve of [`MultirotorParams`]). The autopilot's control
+/// path does not use this helper since ADR-0030 (it mixes normalised
+/// commands with [`Mixer::allocate`] directly); only this crate's tests do.
 ///
 /// `idle_cmd`: lowest normalized command the motors do not drop below while
-/// armed (so the propellers do not stop in the air). `p` carries the learned
-/// thrust gain; it changes the limits only.
+/// armed (so the propellers do not stop in the air). `p` gives the motor
+/// curve and the full thrust; it changes the limits only.
 #[must_use]
 pub fn allocate_multirotor(
     mixer: &Mixer,
