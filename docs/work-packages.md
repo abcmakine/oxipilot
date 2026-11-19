@@ -2750,6 +2750,15 @@ ground station's heartbeat and the timed commands; a forced disarm at
   the nano model says hover needs about 70 %), and how much of the
   vibration is the weight on the frame.
 
+**Owner's decision after these (2026-11-19):** the bench profile is what
+lets a vehicle be commanded while it hangs on the computer's cable, not a
+thrust limit; a better name for it is to follow. First step, done here:
+a thrust hop is no longer under the profile's motor cap (its ceiling is
+the limit; clamp `MOT_IDLE`..1). Every other mode keeps the 50 % squeeze
+for now: removing it altogether changes three desk yaw tests whose cause
+is not understood yet. `hotpath` baseline rewritten: 38007 -> 37538
+instructions (the within-cap allocation left the step).
+
 **Free, limited from above by the owner, ramp 1.5 s, hold 0.5 s:**
 
 | Ceiling | Largest roll / pitch | Yaw change | Gyro sd x/y (rad/s) | Battery, lowest | Owner saw |

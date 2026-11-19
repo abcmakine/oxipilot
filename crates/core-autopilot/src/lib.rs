@@ -53,9 +53,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use core_allocation::{
-    Airmode, Mixer, MixerError, allocate_multirotor, allocate_multirotor_within,
-};
+use core_allocation::{Airmode, Mixer, MixerError, allocate_multirotor};
 use core_compliance::{Compliance, FenceInput, StepResult};
 use core_control::{
     AttitudeController, AttitudeGains, AttitudeSetpoint, ClimbRateController,
@@ -1535,37 +1533,19 @@ impl Autopilot {
             Airmode::from_code(self.params.i32(params::ALLOC_AIRMODE)).unwrap_or_default();
         let idle = motor_idle(&self.params);
         let bench = self.config.compliance.bench_profile;
-        // A hop under the bench profile is allocated within the cap and
-        // handed to the cap's squeeze through its exact inverse: the
-        // outputs are what the allocation chose (at most the cap), with the
-        // full torque authority inside it. Squeezed, the roll and pitch
-        // differences would reach the motors at a fraction of what the
-        // rate loop asked for (about a fifth at 45 %).
-        let hop_capped = bench && self.hop.is_some();
-        let alloc = if hop_capped {
-            allocate_multirotor_within(
-                mixer,
-                &p,
-                collective,
-                torque,
-                idle,
-                BENCH_MOTOR_MAX,
-                airmode,
-            )
-        } else {
-            allocate_multirotor(mixer, &p, collective, torque, idle, airmode)
-        };
+        // A thrust hop is not under the bench profile's motor cap (owner,
+        // 2026-11-19: 30 % and then 50 % did not lift the first vehicle;
+        // the limit of a hop is the ceiling the operator commands). Its
+        // outputs are what the allocation chose, with the full torque
+        // authority; the cap's squeeze below is for every other mode.
+        let hop_free = bench && self.hop.is_some();
+        let alloc = allocate_multirotor(mixer, &p, collective, torque, idle, airmode);
         if alloc.actuators.saturation.any_torque() {
             out.events.push(t, Event::ActuatorSaturated);
         }
         self.last_sat = alloc.actuators.saturation;
         let mut act = alloc.actuators;
-        if hop_capped {
-            for m in &mut act.motors {
-                *m = bench_unscale(*m);
-            }
-        }
-        if bench {
+        if bench && !hop_free {
             for m in &mut act.motors {
                 *m = bench_scale(*m);
             }
@@ -2703,12 +2683,8 @@ impl Autopilot {
             events.push(t, Event::CommandRejected { reason });
         };
         let idle = motor_idle(&self.params);
-        let max = if self.config.compliance.bench_profile {
-            BENCH_MOTOR_MAX
-        } else {
-            1.0
-        };
-        let args = hop::clamp_args(ceiling, ramp_s, hold_s, idle, max);
+        // No cap from the bench profile: the commanded ceiling is the limit.
+        let args = hop::clamp_args(ceiling, ramp_s, hold_s, idle, 1.0);
         if !self.mode.allows_armed() {
             reject(events, RejectReason::NotArmed);
         } else if !self.attitude_ok(t) {
@@ -2939,6 +2915,7 @@ fn motor_idle(p: &Params) -> f32 {
 /// The exact inverse of [`bench_scale`] for a command at or below the cap:
 /// the command the squeeze turns into `m` (a thrust hop allocates within
 /// the cap and hands this to the squeeze). Not a number is 0.
+#[cfg(test)]
 fn bench_unscale(m: f32) -> f32 {
     if !m.is_finite() {
         return 0.0;

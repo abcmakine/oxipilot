@@ -326,7 +326,7 @@ fn a_disarm_on_the_ground_ends_the_hop_and_in_the_air_needs_the_forced_one() {
 }
 
 #[test]
-fn under_the_bench_profile_a_hop_stays_within_the_cap_with_its_level_output() {
+fn the_bench_profile_does_not_cap_a_hop_and_its_output_is_the_level_command() {
     let config = Config {
         compliance: core_types::ComplianceConfig::bench(),
         ..Config::sitl()
@@ -341,16 +341,16 @@ fn under_the_bench_profile_a_hop_stays_within_the_cap_with_its_level_output() {
             hold_s: 2.0,
         },
     );
-    // Clamped to the cap, said so.
+    // The profile's cap does not apply to a hop: the ceiling is kept.
     assert!(events(&o).any(|e| matches!(
         e,
-        Event::ThrustHopStarted { ceiling, .. } if (ceiling - BENCH_MOTOR_MAX).abs() < 1e-6
+        Event::ThrustHopStarted { ceiling, .. } if (ceiling - 0.9).abs() < 1e-6
     )));
-    // The output is the ceiling itself (not squeezed below it), never above.
+    // The output is the ceiling itself (not squeezed), above the cap.
     let o = run(&mut a, 502, 1500);
     for m in motors(&o) {
-        assert!((m - BENCH_MOTOR_MAX).abs() < 0.01, "{:?}", motors(&o));
-        assert!(*m <= BENCH_MOTOR_MAX + 1e-6);
+        assert!((m - 0.9).abs() < 0.01, "{:?}", motors(&o));
+        assert!(*m > BENCH_MOTOR_MAX);
     }
     // Half way up: idle + half, as without the profile.
     let mut a = armed(Config {

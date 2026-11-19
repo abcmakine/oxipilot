@@ -4,7 +4,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	38007 insns	121466 bytes	173 functions
+# total	37538 insns	119754 bytes	172 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
@@ -59,7 +59,6 @@ fn	18	38	0	core::iter::range::_<impl core::iter::traits::iterator::Iterator for 
 fn	23	62	0	core::ops::range::RangeInclusive<Idx>::contains
 fn	12	34	0	core::result::Result<T,E>::map_err
 fn	156	378	0	core::str::converts::from_utf8
-fn	1229	4156	0	core_allocation::allocate_multirotor_within
 fn	304	992	0	core_allocation::desaturate
 fn	211	636	0	core_autopilot::Autopilot::arm_reject_reason
 fn	122	404	0	core_autopilot::Autopilot::begin_item
@@ -68,13 +67,13 @@ fn	95	316	0	core_autopilot::Autopilot::end_hop
 fn	81	238	0	core_autopilot::Autopilot::enter_failsafe
 fn	146	428	0	core_autopilot::Autopilot::enter_land
 fn	112	348	0	core_autopilot::Autopilot::enter_return
-fn	1322	4140	0	core_autopilot::Autopilot::handle_command
+fn	1302	4064	0	core_autopilot::Autopilot::handle_command
 fn	161	400	0	core_autopilot::Autopilot::handle_commands
 fn	503	1732	0	core_autopilot::Autopilot::position_attitude_setpoint
 fn	101	312	0	core_autopilot::Autopilot::rc_ok
 fn	144	408	0	core_autopilot::Autopilot::set_mode
 fn	120	338	0	core_autopilot::Autopilot::start_mission
-fn	9372	31428	0	core_autopilot::Autopilot::step
+fn	10152	33948	0	core_autopilot::Autopilot::step
 fn	46	142	0	core_autopilot::Autopilot::stick
 fn	188	608	0	core_autopilot::Autopilot::stick_attitude_setpoint
 fn	33	104	0	core_autopilot::Autopilot::tilt_rad
@@ -248,14 +247,6 @@ call	1	__aeabi_memmove8	compiler_builtins::mem::memmove
 call	1	__aeabi_uldivmod	__udivmoddi4
 call	1	__udivmoddi4	compiler_builtins::int::specialized_div_rem::u64_div_rem
 call	3	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index	(cold path)
-call	2	core_allocation::allocate_multirotor_within	(cold path)
-call	1	core_allocation::allocate_multirotor_within	__aeabi_memclr4
-call	1	core_allocation::allocate_multirotor_within	__aeabi_memcpy4
-call	3	core_allocation::allocate_multirotor_within	core_allocation::desaturate
-call	1	core_allocation::allocate_multirotor_within	core_types::actuator::ActuatorSet::sanitize
-call	8	core_allocation::allocate_multirotor_within	core_vehicle::MultirotorParams::thrust_to_cmd
-call	15	core_allocation::allocate_multirotor_within	fmaxf
-call	13	core_allocation::allocate_multirotor_within	fminf
 call	8	core_allocation::desaturate	fmaxf
 call	2	core_allocation::desaturate	fminf
 call	1	core_autopilot::Autopilot::arm_reject_reason	(cold path)
@@ -329,19 +320,20 @@ call	1	core_autopilot::Autopilot::start_mission	core_autopilot::Autopilot::set_m
 call	2	core_autopilot::Autopilot::start_mission	core_estimator::Estimator::state
 call	1	core_autopilot::Autopilot::start_mission	core_mission::Mission::get
 call	1	core_autopilot::Autopilot::start_mission	core_types::event::EventQueue::push
-call	3	core_autopilot::Autopilot::step	(cold path)
+call	4	core_autopilot::Autopilot::step	(cold path)
 call	1	core_autopilot::Autopilot::step	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
 call	7	core_autopilot::Autopilot::step	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
 call	1	core_autopilot::Autopilot::step	<core_types::vec::Vec3 as core_math::ext::Vec3Ext>::norm
 call	9	core_autopilot::Autopilot::step	__aeabi_f2lz
 call	1	core_autopilot::Autopilot::step	__aeabi_l2f
+call	1	core_autopilot::Autopilot::step	__aeabi_memclr4
 call	1	core_autopilot::Autopilot::step	__aeabi_memclr8
 call	5	core_autopilot::Autopilot::step	__aeabi_memcpy4
 call	6	core_autopilot::Autopilot::step	__aeabi_memcpy8
 call	1	core_autopilot::Autopilot::step	__aeabi_memmove4
 call	8	core_autopilot::Autopilot::step	__aeabi_ul2f
 call	4	core_autopilot::Autopilot::step	__aeabi_uldivmod
-call	1	core_autopilot::Autopilot::step	core_allocation::allocate_multirotor_within
+call	3	core_autopilot::Autopilot::step	core_allocation::desaturate
 call	1	core_autopilot::Autopilot::step	core_autopilot::Autopilot::begin_item
 call	1	core_autopilot::Autopilot::step	core_autopilot::Autopilot::can_return
 call	8	core_autopilot::Autopilot::step	core_autopilot::Autopilot::enter_failsafe
@@ -355,30 +347,31 @@ call	8	core_autopilot::Autopilot::step	core_autopilot::Autopilot::set_mode
 call	2	core_autopilot::Autopilot::step	core_autopilot::Autopilot::stick_attitude_setpoint
 call	1	core_autopilot::Autopilot::step	core_autopilot::accel_cal::AccelCal::result
 call	4	core_autopilot::Autopilot::step	core_autopilot::params::set_vec3
-call	3	core_autopilot::Autopilot::step	core_compliance::Compliance::limit_climb
+call	2	core_autopilot::Autopilot::step	core_compliance::Compliance::limit_climb
 call	1	core_autopilot::Autopilot::step	core_control::AttitudeController::rate_setpoint
 call	5	core_autopilot::Autopilot::step	core_control::AttitudeController::reset
 call	5	core_autopilot::Autopilot::step	core_control::AttitudeController::update
 call	2	core_autopilot::Autopilot::step	core_control::AttitudeController::update_rate
 call	1	core_autopilot::Autopilot::step	core_control::AttitudeController::update_rate_direct
 call	1	core_autopilot::Autopilot::step	core_control::AttitudeController::update_yaw_rate_direct
-call	4	core_autopilot::Autopilot::step	core_control::ClimbRateController::update
+call	3	core_autopilot::Autopilot::step	core_control::ClimbRateController::update
 call	3	core_autopilot::Autopilot::step	core_control::attitude_from_euler
-call	6	core_autopilot::Autopilot::step	core_control::tilt_compensate
+call	5	core_autopilot::Autopilot::step	core_control::tilt_compensate
 call	1	core_autopilot::Autopilot::step	core_estimator::Estimator::set_gyro_bias
 call	10	core_autopilot::Autopilot::step	core_estimator::Estimator::state
 call	1	core_autopilot::Autopilot::step	core_estimator::Estimator::update
 call	2	core_autopilot::Autopilot::step	core_mission::Mission::get
-call	2	core_autopilot::Autopilot::step	core_types::actuator::ActuatorSet::sanitize
+call	3	core_autopilot::Autopilot::step	core_types::actuator::ActuatorSet::sanitize
 call	41	core_autopilot::Autopilot::step	core_types::event::EventQueue::push
 call	4	core_autopilot::Autopilot::step	core_types::param::ParamId::as_str
 call	7	core_autopilot::Autopilot::step	core_types::rc::RcInput::normalized
 call	1	core_autopilot::Autopilot::step	core_types::sensor::ImuSample::is_plausible
 call	7	core_autopilot::Autopilot::step	core_types::vec::Vec3::is_finite
 call	1	core_autopilot::Autopilot::step	core_vehicle::Frame::geometry
+call	8	core_autopilot::Autopilot::step	core_vehicle::MultirotorParams::thrust_to_cmd
 call	3	core_autopilot::Autopilot::step	core_vehicle::Vehicle::safe_state
-call	36	core_autopilot::Autopilot::step	fmaxf
-call	67	core_autopilot::Autopilot::step	fminf
+call	39	core_autopilot::Autopilot::step	fmaxf
+call	57	core_autopilot::Autopilot::step	fminf
 call	1	core_autopilot::Autopilot::step	libm::math::acosf::acosf
 call	1	core_autopilot::Autopilot::step	libm::math::cbrtf::cbrtf
 call	2	core_autopilot::Autopilot::step	libm::math::logf::logf
