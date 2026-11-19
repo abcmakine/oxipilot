@@ -552,6 +552,23 @@ not run on a vehicle):
   went to 0.45 m and touched down at 2.3 m/s; 0.73 without a hold stayed
   down. Scenarios `thrust_hop`, `thrust_hop_link_loss`,
   `thrust_hop_tip_over` in `scenarios/gcs/`.
+- **Bench procedure** (not run yet): `BENCH_PROFILE` 1 (cap 50 %),
+  `RC_NEED` 0, `FS_HOLD_T` 0, gyro calibrated, the USB cable as the
+  tether, the log streamed (`logget --stream`), OxiDeck's Hop panel on
+  "Thrust hop". (1) Propellers on, the vehicle **weighted down** on a flat
+  desk: 20 %, ramp 1.5 s, hold 1 s; then 30, 40, 50 %. Pass: the `thrust
+  hop: to` line, the four outputs together within a few percent through
+  the whole hold (no drift between them: nothing winds up), the disarm by
+  itself. Then Land in the hold, OxiDeck closed in the hold (ramp down
+  3 s later), Stop motors: each stops it as described. (2) **Free**, on
+  the tether with slack, in a net or a clear area: start about 10 points
+  under the level where the weighted vehicle got light, ramp 1.5 s, hold
+  0.5 s; raise in steps of 2..3 points until it leaves the ground by a few
+  centimetres; keep the hold at 0.5 s or less near the hover (open loop:
+  in SITL 2 points over hover with a 0.6 s hold went to 0.45 m). Land or
+  Stop motors on any tilt or drift. The nano model hovers at 0.70; if the
+  real vehicle does not lift at the 50 % cap, raising the cap again or
+  flying without the profile is the owner's decision.
 
 ## 7. The PWM output path (brushed motors now, servos later)
 

@@ -107,6 +107,41 @@ struct Args {
     set: Settings,
     seconds: Option<u64>,
     status: bool,
+    /// `--gcs`: send a ground station's HEARTBEAT twice a second.
+    gcs: bool,
+    /// `--do T:CMD[:p1,p2,..]`: COMMAND_LONGs to send T seconds in.
+    script: Vec<(f32, CommandLong)>,
+}
+
+/// `T:CMD[:p1,p2,...]`: a COMMAND_LONG `CMD` with up to seven parameters,
+/// sent `T` seconds into a capture (bench use: arm, a hop, a stop).
+fn scripted(s: &str) -> Result<(f32, CommandLong), String> {
+    let bad = || format!("--do {s}: expected T:CMD[:p1,p2,...]");
+    let mut it = s.split(':');
+    let at: f32 = it.next().and_then(|v| v.parse().ok()).ok_or_else(bad)?;
+    let command: u16 = it.next().and_then(|v| v.parse().ok()).ok_or_else(bad)?;
+    let mut p = [0f32; 7];
+    if let Some(list) = it.next() {
+        for (k, v) in list.split(',').enumerate() {
+            *p.get_mut(k).ok_or_else(bad)? = v.parse().map_err(|_| bad())?;
+        }
+    }
+    Ok((
+        at,
+        CommandLong {
+            command,
+            target_system: 1,
+            target_component: 1,
+            param1: p[0],
+            param2: p[1],
+            param3: p[2],
+            param4: p[3],
+            param5: p[4],
+            param6: p[5],
+            param7: p[6],
+            ..CommandLong::default()
+        },
+    ))
 }
 
 fn args() -> Result<Args, String> {
@@ -116,6 +151,8 @@ fn args() -> Result<Args, String> {
     let mut set = Settings::default();
     let mut seconds = None;
     let mut status = false;
+    let mut gcs = false;
+    let mut script = Vec::new();
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut val = |name: &str| it.next().ok_or(format!("{name}: expected a value"));
@@ -135,6 +172,8 @@ fn args() -> Result<Args, String> {
             "--watch" => what = Some(What::Watch),
             "--tlog" => what = Some(What::Tlog(val("--tlog")?)),
             "--status" => status = true,
+            "--gcs" => gcs = true,
+            "--do" => script.push(scripted(&val("--do")?)?),
             "--seconds" => {
                 seconds = Some(
                     val("--seconds")?
@@ -167,6 +206,8 @@ fn args() -> Result<Args, String> {
         set,
         seconds,
         status,
+        gcs,
+        script,
     })
 }
 
@@ -196,9 +237,20 @@ fn main() -> ExitCode {
                 Some(a.out.as_deref().unwrap_or("stream.oxl")),
                 a.seconds,
                 a.status,
+                a.gcs,
+                &a.script,
             ));
         }
-        What::Watch => return report(capture(Serial(port), None, a.seconds, true)),
+        What::Watch => {
+            return report(capture(
+                Serial(port),
+                None,
+                a.seconds,
+                true,
+                a.gcs,
+                &a.script,
+            ));
+        }
         _ => {}
     }
     let mut c = Client::new(Serial(port), a.set);
@@ -379,6 +431,8 @@ fn capture(
     out: Option<&str>,
     seconds: Option<u64>,
     status: bool,
+    gcs: bool,
+    script: &[(f32, CommandLong)],
 ) -> io::Result<()> {
     let ask = CommandLong {
         command: if out.is_some() {
@@ -416,7 +470,36 @@ fn capture(
     let mut err = Ok(());
     // Telemetry heard in the running second: ATTITUDE, HEARTBEAT.
     let (mut att, mut hb) = (0u32, 0u32);
+    // Bench script: a ground station's heartbeat and timed commands.
+    let mut beat = t0;
+    let mut seq: u8 = 1;
+    let mut sent = vec![false; script.len()];
     while !stop.load(Ordering::Relaxed) && until.is_none_or(|u| Instant::now() < u) {
+        if gcs && beat.elapsed() >= Duration::from_millis(500) {
+            beat = Instant::now();
+            let h = Heartbeat {
+                mav_type: 6,
+                autopilot: 8,
+                system_status: 4,
+                mavlink_version: 3,
+                ..Heartbeat::default()
+            };
+            let n = encode(&h, seq, GROUND, &mut b);
+            seq = seq.wrapping_add(1);
+            link.send(&b[..n])?;
+        }
+        for (k, (at, c)) in script.iter().enumerate() {
+            if !sent[k] && t0.elapsed().as_secs_f32() >= *at {
+                sent[k] = true;
+                let n = encode(c, seq, GROUND, &mut b);
+                seq = seq.wrapping_add(1);
+                link.send(&b[..n])?;
+                eprintln!(
+                    "  -> command {} ({}, {}, {})",
+                    c.command, c.param1, c.param2, c.param3
+                );
+            }
+        }
         let k = link.0.read(&mut rx)?;
         for &byte in &rx[..k] {
             let Some(f) = parser.push(byte) else {
@@ -435,6 +518,9 @@ fn capture(
             } else if f.msgid == Heartbeat::ID {
                 hb += 1;
             } else if let Some(a) = f.parse::<CommandAck>() {
+                if a.command != ask.command {
+                    eprintln!("  <- ack {} result {}", a.command, a.result);
+                }
                 if a.command == ask.command && a.result != 0 {
                     eprintln!(
                         "logget: the vehicle refused the stream {} (result {}): \
