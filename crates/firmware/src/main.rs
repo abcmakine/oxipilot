@@ -1198,7 +1198,7 @@ async fn io_main(
     spawner.spawn(usb_task(usb).unwrap());
     spawner.spawn(log::encoder().unwrap());
     spawner.spawn(escid::task().unwrap());
-    spawner.spawn(params::gain_save_task().unwrap());
+    spawner.spawn(params::hover_save_task().unwrap());
     if bdshot::running() {
         spawner.spawn(bdshot::task().unwrap());
     }

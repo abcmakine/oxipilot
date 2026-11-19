@@ -30,7 +30,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Return phases | lib.rs `enter_return`, `advance_return` (`RtlPhase`) |
 | Land ("land here") | lib.rs `handle_command` arm `Command::Land` / `SetMode(Land)`, `enter_land`; flown by the `SafetyOverride \| Land` branch of `control` |
 | Mission items | `crates/core-mission` `Mission::replace`, `local_target`; lib.rs `start_mission`, `begin_item`, `advance_mission` |
-| Motor commands from torque and thrust | `crates/core-allocation` `Mixer`, `allocate_multirotor` (ADR-0019) |
+| Motor commands from torque and thrust | `crates/core-allocation` `Mixer::new`, `Mixer::allocate` (ADR-0019, ADR-0030) |
 | Frame geometry | `crates/core-vehicle` `Frame::geometry`; simulator copy `sim_vehicles::frames` |
 | Which output drives which motor | `params::motor_outputs`, `params::motor_outputs_valid` (arm check), `default_out` |
 | Battery monitor (voltage filter, cells, levels) | `crates/core-autopilot/src/battery.rs` (`Monitor`, `count_cells`); in `step` phase 3c, arming `BatteryLow`, action `supervise_battery`; board read `crates/firmware/src/battery.rs`, `crates/platform-embassy/src/adc.rs`; sim pack `sim/vehicles/src/battery.rs` |

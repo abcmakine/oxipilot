@@ -126,7 +126,7 @@ fn	75	216	0	firmware::log::FrameRing<_>::push
 fn	11	30	0	firmware::log::FrameRing<_>::used
 fn	448	1120	0	firmware::motors::Motors::follow
 fn	462	1428	0	firmware::motors::Motors::update
-fn	19	54	0	firmware::params::gain_autosave
+fn	19	54	0	firmware::params::hover_autosave
 fn	11	34	0	fmaxf
 fn	12	38	0	fminf
 fn	74	280	0	libm::math::acosf::acosf
@@ -222,7 +222,7 @@ call	1	TIM6_DAC	embedded_hal::i2c::I2c::write_read
 call	2	TIM6_DAC	firmware::log::Feed::flush
 call	1	TIM6_DAC	firmware::log::FrameRing<_>::push
 call	1	TIM6_DAC	firmware::motors::Motors::update
-call	1	TIM6_DAC	firmware::params::gain_autosave
+call	1	TIM6_DAC	firmware::params::hover_autosave
 call	3	TIM6_DAC	fminf
 call	2	TIM6_DAC	oxi_bus::Topic<T,_>::latest
 call	1	TIM6_DAC	oxi_bus::Topic<T,_>::publish
@@ -520,7 +520,7 @@ call	1	firmware::motors::Motors::update	oxi_drivers::esc::dshot::frame
 call	1	firmware::motors::Motors::update	oxi_drivers::esc::dshot::throttle
 call	1	firmware::motors::Motors::update	platform_embassy::dshot::Dshot::send
 call	1	firmware::motors::Motors::update	platform_embassy::pwm::TimerPwm::set
-call	1	firmware::params::gain_autosave	oxi_bus::Topic<T,_>::latest
+call	1	firmware::params::hover_autosave	oxi_bus::Topic<T,_>::latest
 call	3	libm::math::acosf::acosf	libm::math::acosf::r
 call	2	libm::math::acosf::acosf	libm::math::sqrt::sqrtf
 call	2	libm::math::atan2f::atan2f	libm::math::atanf::atanf

@@ -46,7 +46,7 @@ const GYRO_CAL: u32 = 4;
 const ACCEL_SIDE: u32 = 5;
 const ACCEL_CAL: u32 = 6;
 /// `a << 8 | b` is the learned hover thrust in thousandths.
-const THRUST_GAIN: u32 = 7;
+const HOVER_THRUST: u32 = 7;
 /// Battery notices: `a << 8 | b` is the pack voltage in centivolts, the
 /// cell count rides in bits 24..31.
 const BATTERY_FOUND: u32 = 8;
@@ -98,15 +98,15 @@ pub fn scan(o: &Outputs) {
             }
             Event::BatteryWarning { voltage_v } => BATTERY_LOW << 16 | centivolts(voltage_v),
             Event::BatteryCritical { voltage_v } => BATTERY_CRITICAL << 16 | centivolts(voltage_v),
-            Event::HoverThrustLearned { hover: gain } => {
-                crate::params::note_gain(gain);
+            Event::HoverThrustLearned { hover } => {
+                crate::params::note_hover(hover);
                 #[allow(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
                     reason = "THR_HOVER is 0.05..0.95: 50..950"
                 )]
-                let milli = (gain * 1000.0) as u32 & 0xFFFF;
-                THRUST_GAIN << 16 | milli
+                let milli = (hover * 1000.0) as u32 & 0xFFFF;
+                HOVER_THRUST << 16 | milli
             }
             Event::MagCalProgress { done } => MAG_OCTANT << 16 | u32::from(done),
             Event::ThrustHopStarted {
@@ -226,18 +226,18 @@ pub fn take() -> Option<StatusText> {
             let _ = write!(t, "BATTERY CRITICAL: {}.{:02} V", cv / 100, cv % 100);
             severity::CRITICAL
         }
-        THRUST_GAIN => {
+        HOVER_THRUST => {
             let milli = (a << 8) | b;
             #[allow(clippy::cast_precision_loss, reason = "at most 65535")]
-            let gain = milli as f32 / 1000.0;
+            let hover = milli as f32 / 1000.0;
             let _ = write!(
                 t,
                 "hover thrust {}.{:03} learned",
                 milli / 1000,
                 milli % 1000
             );
-            if crate::params::gain_differs(gain) {
-                let _ = if crate::params::gain_autosave() {
+            if crate::params::hover_differs(hover) {
+                let _ = if crate::params::hover_autosave() {
                     write!(t, ": saving, reboot in 8 s")
                 } else {
                     write!(t, ": Save to keep it")
