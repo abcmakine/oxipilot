@@ -2512,10 +2512,18 @@ image version 4.
   and attitude healthy, roll -0.6, pitch -0.6 degrees on the desk, height
   0.00 m, IMU 39.5 C. Load 30 % at 500 Hz, worst step 948 us of 2000
   (`i554 a361 l2 m14`: the IMU read on I2C takes 0.55 ms).
+- **Cold boot (USB pulled and put back):** Bitcraze's bootloader starts
+  Oxipilot (`reset: power-on`), the IMU starts from power-on, and the
+  battery state arrives over syslink (`battery 1S, 3.83 V`). `rx 0` on
+  the syslink line counts radio packets, none without a radio client.
+- **`hotpath` gate:** it failed on the first version of the fix (the
+  gyroscope read, now used at start-up too, went out of line: one more
+  call in the step); the read is inlined and the gate passes on the
+  unchanged baseline.
 - **Found, open:** after `dfu-util ... :leave` the board comes back in
   DFU once when Oxipilot itself asked for the bootloader (a second write
-  with `:leave` starts it); syslink has received nothing (`rx 0`) since
-  the DFU entry, a power cycle not yet tried.
+  with `:leave` starts it). Not tried yet: the radio and Bluetooth link,
+  motors, anything on a battery.
 
 ## Bench notes (2026-11-19): a vehicle on the desk shown in the air
 

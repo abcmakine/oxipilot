@@ -209,6 +209,10 @@ impl<B: I2c> Port for I2cPort<B> {
             .map_err(DriverError::i2c)
     }
 
+    // Inlined: the control step reads the gyroscope through this, and
+    // the pause at start-up uses it too; out of line it would cost the
+    // step a call (the `hotpath` gate, ADR-0026).
+    #[inline(always)]
     fn gyr_read(&mut self, reg: u8, buf: &mut [u8]) -> Result<(), DriverError> {
         self.bus
             .write_read(self.gyr, &[reg], buf)
