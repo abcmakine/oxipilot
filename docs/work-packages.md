@@ -2725,6 +2725,31 @@ image version 4.
 - Conclusion for the first flight: no barometer in the loop near the
   ground; an open-loop thrust hop with level attitude instead.
 
+## Bench notes (2026-11-19): thrust hops, weighted down
+
+Crazyflie 2.1+, propellers on, a weight on top (owner), USB cable, bench
+profile (cap 50 %), `LOG_MODE` 2 streamed. Sent with `logget --stream
+--gcs --do 4:400:1 --do 5.5:31012:<ceiling>,1.0,2.0` (the tool sends a
+ground station's heartbeat and the timed commands; a forced disarm at
+13 s as a net).
+
+| Ceiling | Outputs in the hold | Roll / pitch, largest | Gyro sd (rad/s) | Accel sd x/y/z (m/s2) | End |
+|---|---|---|---|---|---|
+| 20 % | 0.19..0.21 | 0.6 / 0.7 deg | 0.19 0.25 0.22 | 4.7 7.1 3.2 | hold done, ramp down, disarmed by itself |
+| 35 % | 0.34..0.36 | 0.7 / 0.8 deg | 0.20 0.10 0.11 | 3.8 9.2 6.1 | the same |
+| 50 % | 0.49..0.50 | 0.8 / 0.9 deg | 0.21 0.11 0.10 | 8.4 16.3 9.7 | the same |
+
+- Ramp 1 s, hold 2 s, ramp down as commanded each time; ACKs and the
+  `thrust hop:` lines arrived; no stream gaps; the four outputs within
+  0.02 of each other in the hold (0.06 during the ramps).
+- The attitude estimate did not move (under 0.3 degrees of change over a
+  hop) although the accelerometer noise reaches 16 m/s2 (sd) at 50 %.
+- Battery 4.21 V at rest, 3.99 V lowest at 50 %; barometer +22 Pa at 50 %
+  (1.9 m low).
+- Not learned here: whether 50 % lifts the vehicle (the weight held it;
+  the nano model says hover needs about 70 %), and how much of the
+  vibration is the weight on the frame.
+
 ## Bench notes (2026-11-19): log stream over USB, timing without motors
 
 Crazyflie 2.1+, disarmed, bench profile (armed log pace), 500 Hz loop,

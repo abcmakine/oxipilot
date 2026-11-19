@@ -7,6 +7,8 @@
 //! logget --port COM7 --id N [--out FILE]     log N (default FILE: log-N.oxl)
 //!        [--timeout-ms 500] [--retries 20]
 //! logget --port COM7 --stream [--out FILE] [--seconds N] [--status]
+//!        [--gcs] [--do T:CMD[:p1,p2,..]]...  bench: a ground station's
+//!                                            heartbeat and timed COMMAND_LONGs
 //!                                            the live log stream (ADR-0028)
 //! logget --port COM7 --watch [--seconds N]   the stream stopped, STATUSTEXT
 //!                                            and telemetry rates shown
@@ -48,7 +50,7 @@ use oxi_mavlink::{
 };
 
 const USAGE: &str = "usage: logget --port PORT (--list | --last | --id N) [--out FILE] [--timeout-ms MS] [--retries N]
-       logget --port PORT --stream [--out FILE] [--seconds N] [--status]
+       logget --port PORT --stream [--out FILE] [--seconds N] [--status] [--gcs] [--do T:CMD[:p1,p2,..]]...
        logget --port PORT --watch [--seconds N]
        logget --tlog FILE.tlog [--out FILE]";
 

@@ -234,6 +234,7 @@ Capture it (close the ground station first: a serial port has one user):
 ```sh
 cargo run --release -p logget -- --port COM7 --stream --out target/hop.oxl        # until Enter
 cargo run --release -p logget -- --port COM7 --stream --seconds 60 --status       # with every STATUSTEXT
+cargo run --release -p logget -- --port COM7 --stream --seconds 15 --status --gcs --do 4:400:1 --do 5.5:31012:0.2,1,2   # bench: heartbeat, arm at 4 s, a thrust hop at 5.5 s
 cargo run --release -p logget -- --tlog Documents/OxiDeck/logs/2026-11-19_10-00-00.tlog   # what OxiDeck recorded
 cargo run --release -p logdec -- target/hop.oxl
 ```
