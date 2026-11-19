@@ -306,8 +306,10 @@ read-only `OSD_STATUS` (index 17). Save is the autopilot's
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
-20 slots (21 while a syslink port runs: slot 20 `syslink rx R tx T bad B
-fl F rssi -55 dr D/U`, radio packets in and out, syslink
+20 slots (21 while a syslink port runs: slot 20 `sysl rx R dr D/U up
+NB Mf hb H`: radio packets in, frames dropped down/up, MAVLink bytes and
+whole frames taken from the uplink, ground-station heartbeats counted;
+before 2026-11-19 `syslink rx R tx T bad B fl F rssi -55 dr D/U`, radio packets in and out, syslink
 checksum errors, sends held back by flow control, the radio's RSSI in dBm
 (0: none fresh, BLE reports none), tunnel frames dropped down / pieces
 dropped up; one more while `MOT_BIDIR` is 1, after the syslink slot if

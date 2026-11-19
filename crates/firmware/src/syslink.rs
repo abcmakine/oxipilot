@@ -228,13 +228,12 @@ pub fn backlog() -> usize {
 pub fn text(t: &mut impl core::fmt::Write) {
     let _ = write!(
         t,
-        "syslink rx {} tx {} bad {} fl {} rssi {} dr {}/{}",
+        "sysl rx {} dr {}/{} up {}B {}f hb {}",
         RADIO_RX.load(Ordering::Relaxed),
-        RADIO_TX.load(Ordering::Relaxed),
-        BAD.load(Ordering::Relaxed),
-        FLOW_STOPS.load(Ordering::Relaxed),
-        rssi_dbm().unwrap_or(0),
         DOWN.lock(|q| q.borrow().dropped()),
-        UP_LOST.load(Ordering::Relaxed)
+        UP_LOST.load(Ordering::Relaxed),
+        crate::RADIO_UP_BYTES.load(Ordering::Relaxed),
+        crate::RADIO_UP_FRAMES.load(Ordering::Relaxed),
+        crate::gcs_heartbeats()
     );
 }

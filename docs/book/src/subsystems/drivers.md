@@ -103,8 +103,8 @@ writes what `Session::poll` returns:
 - RSSI for the status text and the virtual sticks' `LinkQuality`.
 
 Commander setpoints (CRTP port 3) are not mapped to RC: the pilot input is
-MAVLink `MANUAL_CONTROL` in the tunnel. A status slot (`syslink rx tx bad
-fl rssi dr`) is added to the rotation while the port runs.
+MAVLink `MANUAL_CONTROL` in the tunnel. A status slot (`sysl rx dr up
+hb`) is added to the rotation while the port runs.
 
 ## ESC output (DShot)
 

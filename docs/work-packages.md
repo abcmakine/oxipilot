@@ -2725,6 +2725,34 @@ image version 4.
 - Conclusion for the first flight: no barometer in the loop near the
   ground; an open-loop thrust hop with level attitude instead.
 
+## Bench notes (2026-11-19): commands over Bluetooth did not arrive
+
+- **Seen:** OxiDeck over Bluetooth showed telemetry and listed the
+  parameters, but the vehicle kept saying `prearm: no ground station
+  heartbeat` and an arm command got no answer. Nothing had been commanded
+  over Bluetooth before (the earlier run was read-only).
+- **Measured** with counters added to the syslink status line (`sysl rx R
+  dr D/U up NB Mf hb H`: uplink MAVLink bytes, whole frames, heartbeats),
+  read over USB while OxiDeck talked over Bluetooth: 4820 bytes up, 40
+  frames, 2 heartbeats in 75 s. The bytes arrive, frames of two pieces or
+  more arrive cut; frames of one piece (parameter requests) pass.
+- **Cause:** the ground side wrote values without a response 10 ms apart
+  in bursts of 4; about 26 a second reached the vehicle, the rest were
+  dropped on the way. (The earlier "the link carries 26 packets a
+  second" was this loss, not a pace.)
+- **Tried in OxiDeck's device profile** (data, not code): the other
+  length rule: no link at all, so the rule in use is right. Writes with a
+  response: under one value a second, no link. Writes without a response
+  one at a time: 45 ms apart, 15 packets a second arrive, heartbeats
+  1.8 of the 2 a second, never 3 s without one, the vehicle ready to arm;
+  30 ms apart, 26 packets a second but heartbeats 1.4 a second and three
+  `no ground station heartbeat` lines in 95 s.
+- **State:** the profile with 45 ms is in OxiDeck's working tree, not
+  committed: fourteen of its end-to-end tests assume the old pace. No arm
+  or hop was sent over Bluetooth (owner away, propellers on). With 15
+  packets a second the downlink carries about 270 B/s, less than the
+  radio streams ask for.
+
 ## Bench notes (2026-11-19): thrust hops, weighted down
 
 Crazyflie 2.1+, propellers on, a weight on top (owner), USB cable, bench

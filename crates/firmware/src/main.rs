@@ -282,6 +282,15 @@ pub static COMMANDS: Topic<core_types::StampedCommand, 4> = Topic::new();
 static GCS_HEARTBEATS: AtomicU32 = AtomicU32::new(0);
 /// `MAV_TYPE_GCS`.
 const MAV_TYPE_GCS: u8 = 6;
+/// MAVLink bytes and whole frames taken from the radio tunnel (status
+/// line `syslink ... up B/F`): what the ground station's uplink really
+/// delivers.
+pub(crate) static RADIO_UP_BYTES: AtomicU32 = AtomicU32::new(0);
+pub(crate) static RADIO_UP_FRAMES: AtomicU32 = AtomicU32::new(0);
+/// Ground-station heartbeats counted, for the same line.
+pub(crate) fn gcs_heartbeats() -> u32 {
+    GCS_HEARTBEATS.load(Ordering::Relaxed)
+}
 /// Barometer samples from the I/O task to the control loop.
 static BARO: Topic<BaroSample, 2> = Topic::new();
 static BARO_STATE: AtomicU8 = AtomicU8::new(BARO_NONE);
@@ -1608,8 +1617,15 @@ async fn mavlink_link(mut class: Transport) -> ! {
             )
             .await
             {
+                if radio {
+                    let _ =
+                        RADIO_UP_BYTES.fetch_add(u32::try_from(n).unwrap_or(0), Ordering::Relaxed);
+                }
                 for &b in rx.get(..n).unwrap_or(&[]) {
                     if let Some(f) = parser.push(b) {
+                        if radio {
+                            let _ = RADIO_UP_FRAMES.fetch_add(1, Ordering::Relaxed);
+                        }
                         if let Some(c) = f.parse::<CommandLong>() {
                             handle_command(&c, &mut class, &mut seq).await;
                         } else if let Some(m) = f.parse::<SetMode>() {
