@@ -112,7 +112,11 @@ impl Thinner {
         let params = &s.params[..s.params.len().min(4)];
         let commands = &s.commands[..s.commands.len().min(1)];
         let (held, overloaded) = (s.motor_outputs_held, s.system_overloaded);
+        // A ground-station heartbeat is an event: every one is kept, as
+        // the board's normal mode does.
+        let heartbeat = s.gcs_heartbeat;
         if imu.is_none()
+            && !heartbeat
             && rc.is_none()
             && baro.is_none()
             && params.is_empty()
@@ -134,6 +138,7 @@ impl Thinner {
             commands,
             motor_outputs_held: held,
             system_overloaded: overloaded,
+            gcs_heartbeat: heartbeat,
             ..Inputs::empty()
         };
         if self.block.push(s.t, &inputs).is_err() {

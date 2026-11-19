@@ -180,6 +180,12 @@ pub enum Event {
     RcLost,
     /// RC link restored.
     RcRestored,
+    /// The ground station's heartbeat stopped while armed with `RC_NEED`
+    /// 0 (the ground station is the supervising link); the failsafe acts
+    /// as for an RC loss.
+    GroundStationLost,
+    /// The ground station's heartbeat is back after a loss.
+    GroundStationRestored,
 }
 
 impl Event {
@@ -189,6 +195,7 @@ impl Event {
         match self {
             Self::ModeChanged { .. }
             | Self::RcRestored
+            | Self::GroundStationRestored
             | Self::GeofenceRestored
             | Self::MissionAccepted { .. }
             | Self::MissionItemStarted { .. }
@@ -220,6 +227,7 @@ impl Event {
             | Self::LoopOverrun { .. }
             | Self::TimeRegression { .. }
             | Self::RcLost
+            | Self::GroundStationLost
             | Self::RemoteIdFailed
             | Self::BatteryCritical { .. } => Severity::Critical,
         }
@@ -364,6 +372,10 @@ pub enum RejectReason {
     /// answering (`Inputs::esc_rpm`): an ESC that does not understand
     /// bidirectional DShot does not spin, which must show before arming.
     NoEscRpm,
+    /// `RC_NEED` is 0 (the ground station supervises the flight) and no
+    /// ground-station heartbeat arrived within the link timeout
+    /// (`Inputs::gcs_heartbeat`): nothing would notice the link go silent.
+    NoGroundStation,
 }
 
 /// Fixed-capacity event queue.

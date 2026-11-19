@@ -36,8 +36,23 @@ height, the barometer at its driver's 1.3 Pa noise). Measured there
 | hop with model error (+20 % mass, -15 % thrust, +30 % inertia, +50 % motor lag) | 0.159 m | 1.12 deg | 0.51 m/s |
 
 The height error is mostly the barometer: the estimate sits about 0.1 m
-off the true height from the ground on. The TOML scenarios have no
-stick or command events yet, so these are Rust tests.
+off the true height from the ground on.
+
+The **commanded** flight (ADR-0024 D2 option B, 2026-11-19): `RC_NEED`
+0, no RC transmitter at all, the ground station's 1 Hz heartbeat, arm,
+`NAV_TAKEOFF` param7 0.3, `NAV_LAND`; the height loop is on board
+(seeds 51..53, the same plant and gusts):
+
+| Run | Result |
+|---|---|
+| take-off, 5 s hover, `NAV_LAND` | 90 % of 0.3 m in 1.30 s, highest 0.337 m; hover height error 0.046 m, tilt 2.72 deg; touchdown 0.65 m/s; horizontal drift 4.7 m in the 5 s (no position: the vehicle goes with its tilt error and the air) |
+| ground station closed in the hover | loss seen 2.9 s after the close (3 s after the last heartbeat), landed in place, 0.65 m/s |
+| ground station silent from 2.5 s before the take-off | loss 3.00 s after the last heartbeat at 0.15 m in the climb, landed, 0.69 m/s |
+
+The same flights as TOML scenarios (`scenarios/gcs/`, the `senaryo`
+gate): `commanded_hop_and_land`, `link_loss_in_hover`,
+`link_loss_on_the_ground` (`command` and `gcs_link_up` / `gcs_link_down`
+events; [Testing](../contributing/testing.md#scenarios)).
 
 What each of these proves and how to read a failure:
 [Testing and measuring](../contributing/testing.md).

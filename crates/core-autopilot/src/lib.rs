@@ -118,6 +118,16 @@ pub const BENCH_ARM_LIMIT: Duration = Duration::from_millis(60_000);
 const FAILSAFE_DISARM_AFTER: Duration = Duration::from_millis(1000);
 /// Vertical speed below this counts as "still", m/s.
 const STILL_CLIMB_MPS: f32 = 0.15;
+/// With `RC_NEED` 0: the ground station counts as lost after this long
+/// without its HEARTBEAT, and arming needs one within it. A constant, not
+/// a parameter (the table is nearly full): MAVLink ground stations send
+/// the heartbeat at 1 Hz, so 3 s is three missed in a row, which a slow
+/// radio tunnel (the Crazyflie's Bluetooth link measured about 470 B/s)
+/// does not produce by delay alone, while a closed or crashed ground
+/// station is seen within 3 s. `RC_TIMEOUT_T` (0.5 s, at most 5 s) is the
+/// RC frames' rate, a different link; reusing it would declare a 1 Hz
+/// heartbeat lost between every two beats.
+const GCS_TIMEOUT: Duration = Duration::from_millis(3000);
 /// Manual throttle: a rise this far above the height the vehicle last
 /// idled at on the ground is a take-off, however slow the climb, m.
 const TAKEOFF_RISE_M: f32 = 0.5;
@@ -312,6 +322,19 @@ pub struct Autopilot {
     rc: Option<RcInput>,
     rc_t: Option<Timestamp>,
     rc_lost: bool,
+    /// `rc_ok` at this step's time, taken once a step after the RC input:
+    /// the sticks are read only from a fresh frame.
+    rc_fresh: bool,
+    /// RC supervises this flight: always with `RC_NEED` 1; with 0 once a
+    /// fresh frame arrived while armed (its loss is then a failsafe too).
+    rc_used: bool,
+    /// The last ground-station heartbeat (`Inputs::gcs_heartbeat`).
+    gcs_t: Option<Timestamp>,
+    /// With `RC_NEED` 0: the ground station went silent while armed.
+    gcs_lost: bool,
+    /// A take-off command is waiting for the vehicle to leave the ground
+    /// (AltHold's take-off request, whatever the height error).
+    takeoff_pending: bool,
     att_was_valid: bool,
     yaw_sp: f32,
     /// Whether the vehicle is on the ground (landing/takeoff detection). `true` at arming.
@@ -427,6 +450,11 @@ impl Autopilot {
             rc: None,
             rc_t: None,
             rc_lost: false,
+            rc_fresh: false,
+            rc_used: true,
+            gcs_t: None,
+            gcs_lost: false,
+            takeoff_pending: false,
             att_was_valid: false,
             yaw_sp: 0.0,
             landed: true,
@@ -692,6 +720,10 @@ impl Autopilot {
             self.rc = Some(rc);
             self.rc_t = Some(t);
         }
+        if input.gcs_heartbeat {
+            self.gcs_t = Some(t);
+        }
+        self.rc_fresh = self.rc_ok(t);
 
         // 5. Parameters, mission upload, then commands.
         self.apply_params(t, input, &mut out.events);
@@ -717,27 +749,41 @@ impl Autopilot {
         let att_ok = self.attitude_ok(t);
         if !self.mode.allows_armed() {
             self.rc_lost = false;
+            self.gcs_lost = false;
             self.att_was_valid = att_ok;
             return;
         }
         let rc_ok = self.rc_ok(t);
-        if !rc_ok && !self.rc_lost {
+        self.rc_used |= rc_ok;
+        // A supervising link lost or back in this step (acted on once).
+        let (mut lost, mut back) = (false, false);
+        if self.rc_used && !rc_ok && !self.rc_lost {
             self.rc_lost = true;
             events.push(t, Event::RcLost);
-            if is_operator_mode(self.mode) || self.mode == FlightMode::Mission {
-                // PX4: Hold first (wait for RC to return), then the action.
-                self.enter_failsafe(t, true, events);
-            }
+            lost = true;
         } else if rc_ok && self.rc_lost {
             self.rc_lost = false;
             events.push(t, Event::RcRestored);
-            // RC returned during Hold: control is handed back to the previous mode.
-            if self.mode == FlightMode::SafetyOverride && self.fs_hold && !self.fence_forced {
-                let prior = self.fs_prior;
-                self.fs_since = None;
-                self.fs_hold = false;
-                self.set_mode(t, prior, events);
+            back = true;
+        }
+        if !self.rc_needed() {
+            // RC_NEED 0: the ground station is the supervising link, with
+            // the RC loss's structure (hold, then the action).
+            let gcs_ok = self.gcs_ok(t);
+            if !gcs_ok && !self.gcs_lost {
+                self.gcs_lost = true;
+                events.push(t, Event::GroundStationLost);
+                lost = true;
+            } else if gcs_ok && self.gcs_lost {
+                self.gcs_lost = false;
+                events.push(t, Event::GroundStationRestored);
+                back = true;
             }
+        }
+        if lost {
+            self.link_lost(t, events);
+        } else if back {
+            self.link_restored(t, events);
         }
         if self.mode == FlightMode::SafetyOverride
             && self.fs_hold
@@ -787,20 +833,22 @@ impl Autopilot {
             // Position lost during Return: descend in place (without waiting).
             self.enter_failsafe(t, false, events);
         }
-        if self.mode == FlightMode::PositionHold && !flags.supports_position_control() {
+        if self.mode == FlightMode::PositionHold
+            && !flags.supports_position_control()
+            && flags.vertical_valid
+        {
             // Horizontal position lost: if vertical is still available, fall back to altitude hold
             // (the operator flies horizontal with the stick), otherwise failsafe.
             // Same as PX4: Altitude if there is a height estimate, otherwise
             // Stabilized (the operator flies throttle and horizontal with the stick).
-            if flags.vertical_valid {
-                self.alt_sp = self.estimator.state(t).altitude_m();
-                self.set_mode(t, FlightMode::AltHold, events);
-            } else {
-                self.set_mode(t, FlightMode::Stabilize, events);
-            }
+            self.alt_sp = self.estimator.state(t).altitude_m();
+            self.set_mode(t, FlightMode::AltHold, events);
         }
-        if self.mode == FlightMode::AltHold && !flags.vertical_valid {
-            self.set_mode(t, FlightMode::Stabilize, events);
+        if matches!(self.mode, FlightMode::PositionHold | FlightMode::AltHold)
+            && !flags.vertical_valid
+        {
+            // (PositionHold without a height has no position either.)
+            self.height_lost(t, rc_ok, events);
         }
         if self.mode == FlightMode::Land && !flags.vertical_valid {
             // Height lost while landing: the failsafe's level, open-loop
@@ -810,6 +858,57 @@ impl Autopilot {
         self.supervise_battery(t, events);
         self.supervise_fence(t, events);
         self.att_was_valid = att_ok;
+    }
+
+    /// Whether RC supervises flights (`RC_NEED` 1, the default) rather than
+    /// the ground station.
+    fn rc_needed(&self) -> bool {
+        self.params.i32(params::RC_NEED) != 0
+    }
+
+    /// A ground-station heartbeat within [`GCS_TIMEOUT`] before `t`.
+    fn gcs_ok(&self, t: Timestamp) -> bool {
+        self.gcs_t
+            .is_some_and(|at| t >= at && t.duration_since(at) <= GCS_TIMEOUT)
+    }
+
+    /// A supervising link (RC, or the ground station with `RC_NEED` 0) was
+    /// lost: from a mode the operator flies, or Mission, the failsafe's
+    /// Hold first (PX4: wait for the link to return), then the action.
+    /// Land, Return and the failsafe itself carry on.
+    fn link_lost(&mut self, t: Timestamp, events: &mut EventQueue) {
+        if is_operator_mode(self.mode) || self.mode == FlightMode::Mission {
+            self.enter_failsafe(t, true, events);
+        }
+    }
+
+    /// A lost link came back: during the Hold, control goes back to the
+    /// mode before it, once no supervising link is lost any more.
+    fn link_restored(&mut self, t: Timestamp, events: &mut EventQueue) {
+        if self.mode == FlightMode::SafetyOverride
+            && self.fs_hold
+            && !self.fence_forced
+            && !self.rc_lost
+            && !self.gcs_lost
+        {
+            let prior = self.fs_prior;
+            self.fs_since = None;
+            self.fs_hold = false;
+            self.set_mode(t, prior, events);
+        }
+    }
+
+    /// The height estimate went away in AltHold (or in PositionHold with
+    /// the position): Stabilize while fresh RC frames give the pilot the
+    /// throttle (PX4's fallback); without them Stabilize would idle the
+    /// motors in the air (no stick is a stick at the bottom), so the
+    /// failsafe's level descent instead (`RC_NEED` 0, a commanded hover).
+    fn height_lost(&mut self, t: Timestamp, rc_ok: bool, events: &mut EventQueue) {
+        if rc_ok {
+            self.set_mode(t, FlightMode::Stabilize, events);
+        } else {
+            self.enter_failsafe(t, false, events);
+        }
     }
 
     /// The critical battery level in the air (ADR-0023): `BAT_CRIT_ACT` 1
@@ -1069,9 +1168,13 @@ impl Autopilot {
                     } else {
                         ControlMode::VelocityControl
                     };
-                    (c, m, v_sp > 0.3, v_sp < -0.3)
+                    (c, m, v_sp > 0.3 || self.takeoff_pending, v_sp < -0.3)
                 };
                 self.update_landed(t, climb, wants_up, wants_down);
+                if !self.landed {
+                    // Off the ground: the take-off command is done.
+                    self.takeoff_pending = false;
+                }
                 if self.landed
                     && self.manual_throttle()
                     && self
@@ -1652,8 +1755,16 @@ impl Autopilot {
     }
 
     /// An RC stick `[-1, 1]`; `axis` is `RC_ROLL` .. `RC_YAW`, the
-    /// receiver channel comes from `RC_MAP_*`. `None` without the channel.
+    /// receiver channel comes from `RC_MAP_*`. `None` without the channel,
+    /// and while the last frame is not fresh (`rc_ok` at the step's time,
+    /// `rc_fresh`): a stale frame's stick is not the pilot's hand now.
+    /// With `RC_NEED` 1 a stale frame has already started the failsafe;
+    /// with 0 a frame seen once before arming must not tilt a commanded
+    /// hover.
     fn stick(&self, axis: usize) -> Option<f32> {
+        if !self.rc_fresh {
+            return None;
+        }
         let ch = self.params.i32(params::RC_MAP_FIRST + axis) - 1;
         self.rc
             .and_then(|r| r.normalized(usize::try_from(ch).ok()?))
@@ -2149,6 +2260,8 @@ impl Autopilot {
                     self.motors.reset();
                     self.att_ctrl.reset(st.gyro_rps, Vec3::ZERO);
                     self.rc_lost = false;
+                    self.rc_used = self.rc_needed() || self.rc_ok(t);
+                    self.gcs_lost = false;
                     self.landed = true;
                     self.landing_since = None;
                     self.idle_since = None;
@@ -2294,7 +2407,8 @@ impl Autopilot {
                     self.enter_land(t, events);
                 }
             }
-            Command::SetMode(_) | Command::Takeoff { .. } => {
+            Command::Takeoff { alt_m } => self.takeoff(t, alt_m, events),
+            Command::SetMode(_) => {
                 let reason = if self.attitude_ok(t) {
                     RejectReason::ModeUnsupportedForVehicle
                 } else {
@@ -2302,6 +2416,54 @@ impl Autopilot {
                 };
                 reject(events, reason);
             }
+        }
+    }
+
+    /// `Command::Takeoff`: from the ground, armed, in Stabilize or AltHold
+    /// with a height estimate, AltHold with its height set point at the
+    /// ground reference (`home_alt_m`, frozen at arming: `Outputs::height_m`
+    /// reads zero there) plus `alt_m`, at most `TKO_ALT_MAX` and the fence
+    /// ceiling. AltHold's own climb controller and landing detection fly
+    /// it; the attitude is held level (no sticks: centred), no horizontal
+    /// position is used. Stays in AltHold until another command.
+    fn takeoff(&mut self, t: Timestamp, alt_m: f32, events: &mut EventQueue) {
+        let reject = |events: &mut EventQueue, reason| {
+            events.push(t, Event::CommandRejected { reason });
+        };
+        if !self.attitude_ok(t) {
+            reject(events, RejectReason::EstimatorNotReady);
+        } else if !self.mode.allows_armed() {
+            reject(events, RejectReason::NotArmed);
+        } else if !self.estimator.state(t).flags.vertical_valid {
+            // No height: neither the target nor the climb can be known.
+            reject(events, RejectReason::MissingSensorForMode);
+        } else if !(alt_m.is_finite() && alt_m > 0.0) {
+            reject(events, RejectReason::OutOfRange);
+        } else if self.mode == FlightMode::SafetyOverride {
+            reject(events, RejectReason::FailsafeActive);
+        } else if !matches!(self.mode, FlightMode::Stabilize | FlightMode::AltHold) {
+            reject(events, RejectReason::ModeUnsupportedForVehicle);
+        } else if !self.landed {
+            // Already flying: a height change is AltHold's (or a mission's).
+            reject(events, RejectReason::AlreadyInState);
+        } else if self.fence_forced {
+            reject(events, RejectReason::ComplianceDenied);
+        } else {
+            let max = self.params.f32(params::TKO_ALT_MAX);
+            let mut sp = self.home_alt_m + alt_m.min(max);
+            if let Some(c) = self.compliance.ceiling_m() {
+                sp = sp.min(self.home_alt_m + c);
+            }
+            let st = self.estimator.state(t);
+            if self.mode != FlightMode::AltHold {
+                self.yaw_sp = st.att.to_euler().z;
+                self.set_mode(t, FlightMode::AltHold, events);
+            }
+            self.climb_ctrl.reset();
+            self.alt_sp = sp;
+            self.landing_since = None;
+            self.idle_since = None;
+            self.takeoff_pending = true;
         }
     }
 
@@ -2371,14 +2533,21 @@ impl Autopilot {
             // Only with a battery sample: no sensor and USB power never
             // block arming.
             Some(RejectReason::BatteryLow)
-        } else if !self.rc_ok(t) {
+        } else if self.rc_needed() && !self.rc_ok(t) {
             Some(RejectReason::RcMissing)
+        } else if !self.rc_needed() && !self.gcs_ok(t) {
+            // RC_NEED 0: the ground station supervises the flight; arming
+            // while it is silent would leave nothing to notice its loss.
+            Some(RejectReason::NoGroundStation)
         } else if !params::rc_channels_valid(&self.params) {
             Some(RejectReason::RcChannels)
-        } else if self
-            .stick(RC_THROTTLE)
-            .is_none_or(|v| 0.5 * (v + 1.0) >= THROTTLE_IDLE_MAX)
+        } else if self.rc_ok(t)
+            && self
+                .stick(RC_THROTTLE)
+                .is_none_or(|v| 0.5 * (v + 1.0) >= THROTTLE_IDLE_MAX)
         {
+            // An RC transmitter that is there keeps its rule, with RC_NEED
+            // 0 too: arming with the throttle up would leave the ground.
             Some(RejectReason::ThrottleNotLow)
         } else {
             None
@@ -2388,6 +2557,7 @@ impl Autopilot {
     fn set_mode(&mut self, t: Timestamp, to: FlightMode, events: &mut EventQueue) {
         let from = self.mode;
         self.mode = to;
+        self.takeoff_pending = false;
         events.push(t, Event::ModeChanged { from, to });
         if to == FlightMode::Disarmed {
             self.fence_forced = false;
@@ -2536,3 +2706,5 @@ fn is_stop_command(c: Command) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_gcs;

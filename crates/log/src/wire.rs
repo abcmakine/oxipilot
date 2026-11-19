@@ -628,6 +628,7 @@ wire_enum!(RejectReason {
     BatteryLow = 24,
     ArmSwitchHigh = 25,
     NoEscRpm = 26,
+    NoGroundStation = 27,
 });
 wire_enum!(Frame {
     QuadX = 0,
@@ -878,6 +879,8 @@ impl Wire for Event {
                 (*outcome as u8).put(w);
                 field_mg.put(w);
             }
+            Self::GroundStationLost => 29u8.put(w),
+            Self::GroundStationRestored => 30u8.put(w),
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -957,6 +960,8 @@ impl Wire for Event {
                     field_mg: Wire::get(r)?,
                 }
             }
+            29 => Self::GroundStationLost,
+            30 => Self::GroundStationRestored,
             t => return Err(DecodeError::BadTag(t)),
         })
     }

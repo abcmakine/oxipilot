@@ -112,6 +112,8 @@ pub struct RawStep {
     overloaded: bool,
     /// ESC replies (bidirectional DShot), at the IMU's pace.
     esc_rpm: Option<core_types::EscRpmSample>,
+    /// `Inputs::gcs_heartbeat`: an event, every one logged.
+    gcs_heartbeat: bool,
 }
 
 /// A queue of values between two contexts: one producer, one consumer, no
@@ -535,7 +537,9 @@ impl Feed {
         let command = inputs.commands.first().copied();
         let held = inputs.motor_outputs_held;
         let overloaded = inputs.system_overloaded;
+        let gcs_heartbeat = inputs.gcs_heartbeat;
         if imu.is_none()
+            && !gcs_heartbeat
             && rc.is_none()
             && baro.is_none()
             && battery.is_none()
@@ -560,6 +564,7 @@ impl Feed {
             held,
             overloaded,
             esc_rpm,
+            gcs_heartbeat,
         }) {
             let _ = STEPS_DROPPED.fetch_add(1, Ordering::Relaxed);
         }
@@ -650,6 +655,7 @@ pub async fn encoder() -> ! {
                 motor_outputs_held: s.held,
                 system_overloaded: s.overloaded,
                 esc_rpm: s.esc_rpm.as_slice(),
+                gcs_heartbeat: s.gcs_heartbeat,
                 ..Inputs::empty()
             };
             if block.push(s.t, &inputs).is_err() {

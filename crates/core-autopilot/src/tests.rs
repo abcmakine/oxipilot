@@ -811,9 +811,14 @@ fn the_sticks_follow_the_channel_map() {
             .unwrap();
     }
     a.rc = Some(rc8(1000, 1000, 1000));
+    a.rc_fresh = true;
     // TAER-like: throttle on channel 1 (1500), roll on channel 3 (1000).
     assert_eq!(a.stick(RC_THROTTLE), Some(0.0));
     assert_eq!(a.stick(RC_ROLL), Some(-1.0));
+    // A frame that is not fresh (older than RC_TIMEOUT_T at the step) is
+    // no stick at all.
+    a.rc_fresh = false;
+    assert_eq!(a.stick(RC_ROLL), None);
 }
 
 #[test]

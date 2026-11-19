@@ -173,7 +173,17 @@ pub struct Sim {
     battery: Option<sim_vehicles::battery::Battery>,
     /// Fault injection: the battery monitor sends no samples.
     battery_silent: bool,
+    /// A simulated ground station sends its heartbeat at 1 Hz
+    /// ([`Sim::set_gcs_link`]); off by default.
+    gcs_link: bool,
+    gcs_next_us: u64,
+    /// A heartbeat for the next step (the MAVLink bridge got one).
+    gcs_heartbeat: bool,
 }
+
+/// Ground-station heartbeat period of the simulated link (1 Hz, the
+/// MAVLink convention).
+const GCS_HEARTBEAT_PERIOD_US: u64 = 1_000_000;
 
 /// Battery monitor sample period (10 Hz, a typical ADC task rate).
 const BATTERY_PERIOD_US: u64 = 100_000;
@@ -296,6 +306,9 @@ impl Sim {
             watchdog_resets: 0,
             battery: cfg.battery.map(sim_vehicles::battery::Battery::new),
             battery_silent: false,
+            gcs_link: false,
+            gcs_next_us: 0,
+            gcs_heartbeat: false,
             cfg,
         }
     }
@@ -421,6 +434,22 @@ impl Sim {
     /// RC-loss scenarios). Frames go to the core at 50 Hz.
     pub fn set_rc(&mut self, sticks: Option<[u16; 4]>) {
         self.rc_sticks = sticks;
+    }
+
+    /// A simulated ground station: `true` sends its HEARTBEAT to the core
+    /// at 1 Hz from the next step (the first at once), `false` stops it
+    /// (the link is gone). Off by default: the core sees no ground station.
+    pub fn set_gcs_link(&mut self, on: bool) {
+        if on && !self.gcs_link {
+            self.gcs_next_us = self.k * self.period_us;
+        }
+        self.gcs_link = on;
+    }
+
+    /// A ground-station heartbeat reaches the core at the next step (the
+    /// MAVLink bridge received one).
+    pub fn gcs_heartbeat(&mut self) {
+        self.gcs_heartbeat = true;
     }
 
     /// Simulated Remote ID transmitter: the report given to the core every
@@ -577,6 +606,11 @@ impl Sim {
                     current_a: Some(b.current_a()),
                 }]
             });
+        let mut gcs_heartbeat = core::mem::take(&mut self.gcs_heartbeat);
+        if self.gcs_link && t_us >= self.gcs_next_us {
+            self.gcs_next_us = t_us + GCS_HEARTBEAT_PERIOD_US;
+            gcs_heartbeat = true;
+        }
         let commands = core::mem::take(&mut self.pending);
         let params = core::mem::take(&mut self.pending_params);
         let mission = self.pending_mission.take();
@@ -591,6 +625,7 @@ impl Sim {
             params: &params,
             remote_id: self.remote_id,
             mission: mission.as_deref(),
+            gcs_heartbeat,
             ..Inputs::empty()
         };
 

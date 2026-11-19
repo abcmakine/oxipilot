@@ -2,7 +2,9 @@
 //! MAVLink bridge: connects the SITL to a ground station (QGroundControl, Oxipilot
 //! GCS).
 //!
-//! Incoming: `COMMAND_LONG` (arm/disarm, landing, return home, `DO_SET_MODE`),
+//! Incoming: `COMMAND_LONG` (arm/disarm, take-off, landing, return home,
+//! `DO_SET_MODE`), a ground station's `HEARTBEAT` (to the core: the
+//! supervising link with `RC_NEED` 0),
 //! `SET_MODE` (taken as the `DO_SET_MODE` it means, as the board does, and
 //! answered with its `COMMAND_ACK`), `MANUAL_CONTROL` (joystick → RC
 //! channels). Outgoing: HEARTBEAT 1 Hz, ATTITUDE 50 Hz, GLOBAL_POSITION_INT
@@ -62,6 +64,16 @@ pub const VEHICLE: Endpoint = Endpoint {
 };
 
 const MANUAL_TIMEOUT_US: u64 = 500_000;
+
+/// `MAV_TYPE_GCS`: a heartbeat of this type is a ground station's.
+pub const MAV_TYPE_GCS: u8 = 6;
+
+/// `MAV_CMD_NAV_TAKEOFF` as a take-off from where the vehicle stands: the
+/// height above it in param7 (what ArduPilot and PX4 ground stations send
+/// for a relative take-off); the position parameters are not used.
+const fn takeoff(c: &CommandLong) -> Option<Command> {
+    Some(Command::Takeoff { alt_m: c.param7 })
+}
 
 /// `MAV_CMD_COMPONENT_ARM_DISARM` param2 value that forces a disarm.
 const FORCE_DISARM: f32 = 21196.0;
@@ -191,6 +203,16 @@ impl MavlinkBridge {
                 #[allow(clippy::float_cmp, reason = "exact protocol value")]
                 cmd::PREFLIGHT_CALIBRATION if c.param2 == 1.0 => Some(Command::CalibrateMag),
                 cmd::NAV_LAND => Some(Command::Land),
+                // As the board: a height that is not a positive number is
+                // refused here and never reaches the core.
+                cmd::NAV_TAKEOFF if !(c.param7.is_finite() && c.param7 > 0.0) => {
+                    self.push(&CommandAck {
+                        command: c.command,
+                        result: result::DENIED,
+                    });
+                    return;
+                }
+                cmd::NAV_TAKEOFF => takeoff(&c),
                 cmd::NAV_RETURN_TO_LAUNCH => Some(Command::ReturnToLaunch),
                 #[allow(
                     clippy::cast_possible_truncation,
@@ -221,6 +243,13 @@ impl MavlinkBridge {
         } else if let Some(m) = f.parse::<ManualControl>() {
             sim.set_rc(Some(manual_to_rc(&m)));
             self.last_manual_us = Some(t_us);
+        } else if f
+            .parse::<Heartbeat>()
+            .is_some_and(|h| h.mav_type == MAV_TYPE_GCS)
+        {
+            // The ground station's heartbeat: the supervising link with
+            // RC_NEED 0 (the core decides its loss on a timeout).
+            sim.gcs_heartbeat();
         } else if let Some(c) = f.parse::<MissionCount>() {
             if c.count == 0 {
                 sim.upload_mission(Vec::new());

@@ -11,6 +11,7 @@
 //! seed = 7                      # optional, default 1
 //! initial_alt_m = 10.0          # optional, default 0
 //! wind_ned_mps = [3.0, 0.0, 0.0] # optional, constant wind
+//! params = { RC_NEED = 0 }      # optional, the core's table at boot
 //!
 //! [[events]]
 //! t_s = 1.0
@@ -18,6 +19,17 @@
 //! target = "imu0"               # imu0 | baro0 | gnss0 | mag0
 //! mode = "dropout"              # off | dropout | corrupt (imu0 only)
 //! prob = 0.5                    # dropout only
+//!
+//! [[events]]
+//! t_s = 6.0
+//! kind = "command"              # a ground-station command to the core
+//! command = "takeoff"           # arm | disarm | takeoff | land
+//! alt_m = 0.3                   # takeoff only
+//!
+//! [[events]]
+//! t_s = 12.0
+//! kind = "gcs_link_down"        # the 1 Hz ground-station heartbeat stops
+//!                               # (gcs_link_up starts it)
 //!
 //! [[assert]]
 //! check = "events"
@@ -36,11 +48,12 @@
 //! If no `from_s`/`to_s` window is given, the check covers the whole run. A step's
 //! time is its start time.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use core_types::{Event, FlightMode, Severity};
+use core_types::{Command, Event, FlightMode, ParamValue, Severity};
 use serde::Deserialize;
 use sim_physics::V3;
 
@@ -95,6 +108,12 @@ pub struct Header {
     /// board without a battery sensor).
     #[serde(default)]
     pub battery: Option<BatteryDef>,
+    /// Parameters the core boots with, by name (the rest are defaults), as
+    /// a board loads its stored table. A `VEH_PROP_IN` here also builds
+    /// the core's vehicle model from it, as the board does; without it the
+    /// core flies the reference model.
+    #[serde(default)]
+    pub params: BTreeMap<String, f32>,
 }
 
 /// `battery = { cells = 4, charge = 0.05 }`: the 4S 5 Ah model
@@ -133,6 +152,10 @@ pub enum Vehicle {
     /// 2 kg X-quad (`QuadParams::quad_x_2kg`).
     #[serde(rename = "quad_x_2kg")]
     QuadX2kg,
+    /// 30 g brushed nano quad (`QuadParams::quad_nano`); set
+    /// `VEH_PROP_IN = 1.77` in `params` for the core's nano model.
+    #[serde(rename = "quad_nano")]
+    QuadNano,
 }
 
 /// `[[events]]` entry.
@@ -144,14 +167,35 @@ pub struct FaultEvent {
     pub t_s: f32,
     /// Event kind.
     pub kind: EventKind,
-    /// Target sensor.
-    pub target: Target,
+    /// Target sensor (sensor events only).
+    #[serde(default)]
+    pub target: Option<Target>,
     /// Fault mode (required for `sensor_fault`).
     #[serde(default)]
     pub mode: Option<FaultMode>,
     /// Probability that a sample is lost, `[0, 1]` (`dropout` only).
     #[serde(default)]
     pub prob: Option<f32>,
+    /// The command (`command` only).
+    #[serde(default)]
+    pub command: Option<CommandName>,
+    /// Take-off height, m (`command = "takeoff"` only).
+    #[serde(default)]
+    pub alt_m: Option<f32>,
+}
+
+/// A ground-station command a scenario can send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandName {
+    /// `Command::Arm`.
+    Arm,
+    /// `Command::Disarm`.
+    Disarm,
+    /// `Command::Takeoff` (needs `alt_m`).
+    Takeoff,
+    /// `Command::Land`.
+    Land,
 }
 
 /// Event kind.
@@ -162,6 +206,12 @@ pub enum EventKind {
     SensorFault,
     /// Return the sensor to a healthy state (on, lossless, uncorrupted).
     SensorRestore,
+    /// Send a ground-station command (`command`, `alt_m`).
+    Command,
+    /// The ground station's heartbeat starts (1 Hz, the first at once).
+    GcsLinkUp,
+    /// The ground station's heartbeat stops (the link is gone).
+    GcsLinkDown,
 }
 
 /// Target sensor. For now there is one instance of each kind.
@@ -380,6 +430,8 @@ pub enum EventName {
     BatteryCritical,
     MagCalProgress,
     MagCalibration,
+    GroundStationLost,
+    GroundStationRestored,
 }
 
 impl EventName {
@@ -415,6 +467,8 @@ impl EventName {
             Event::BatteryCritical { .. } => Self::BatteryCritical,
             Event::MagCalProgress { .. } => Self::MagCalProgress,
             Event::MagCalibration { .. } => Self::MagCalibration,
+            Event::GroundStationLost => Self::GroundStationLost,
+            Event::GroundStationRestored => Self::GroundStationRestored,
         }
     }
 }
@@ -509,6 +563,7 @@ impl Scenario {
                 "scenario.battery: cells 1..14, charge [0, 1], capacity_ah [0.01, 1000]: {b:?}"
             ));
         }
+        h.boot_params()?;
         for (i, e) in self.events.iter().enumerate() {
             e.validate(h.duration_s)
                 .map_err(|m| format!("events[{i}]: {m}"))?;
@@ -524,6 +579,26 @@ impl FaultEvent {
     fn validate(&self, duration_s: f32) -> Result<(), String> {
         if !finite_in(self.t_s, 0.0, duration_s) {
             return Err(format!("t_s must be in [0, {duration_s}]: {}", self.t_s));
+        }
+        let sensor = matches!(self.kind, EventKind::SensorFault | EventKind::SensorRestore);
+        if sensor != self.target.is_some() {
+            return Err(if sensor {
+                "a sensor event requires target".into()
+            } else {
+                "target is only used with sensor events".into()
+            });
+        }
+        if (self.kind == EventKind::Command) != self.command.is_some() {
+            return Err("command goes with kind = \"command\" (and it requires one)".into());
+        }
+        if self.alt_m.is_some() != (self.command == Some(CommandName::Takeoff)) {
+            return Err("alt_m goes with command = \"takeoff\" (and it requires one)".into());
+        }
+        if !sensor && (self.mode.is_some() || self.prob.is_some()) {
+            return Err("mode/prob are only used with sensor events".into());
+        }
+        if !sensor {
+            return Ok(());
         }
         match (self.kind, self.mode, self.prob) {
             (EventKind::SensorRestore, None, None) => Ok(()),
@@ -543,17 +618,45 @@ impl FaultEvent {
                 Err("prob is only used with dropout".into())
             }
             (EventKind::SensorFault, Some(FaultMode::Corrupt), None)
-                if self.target != Target::Imu0 =>
+                if self.target != Some(Target::Imu0) =>
             {
                 Err("corrupt is only modelled for imu0 for now".into())
             }
             (EventKind::SensorFault, Some(_), None) => Ok(()),
+            (EventKind::Command | EventKind::GcsLinkUp | EventKind::GcsLinkDown, ..) => Ok(()),
         }
     }
 
     fn apply(&self, sim: &mut Sim) {
+        let target = match (self.kind, self.target) {
+            (EventKind::Command, _) => {
+                let c = match self.command {
+                    Some(CommandName::Arm) => Command::Arm,
+                    Some(CommandName::Disarm) => Command::Disarm,
+                    Some(CommandName::Takeoff) => Command::Takeoff {
+                        alt_m: self.alt_m.unwrap_or(f32::NAN),
+                    },
+                    Some(CommandName::Land) => Command::Land,
+                    // Validation rejects this.
+                    None => return,
+                };
+                sim.send_command(c);
+                return;
+            }
+            (EventKind::GcsLinkUp, _) => {
+                sim.set_gcs_link(true);
+                return;
+            }
+            (EventKind::GcsLinkDown, _) => {
+                sim.set_gcs_link(false);
+                return;
+            }
+            (_, Some(t)) => t,
+            // Validation rejects this.
+            (_, None) => return,
+        };
         let s = sim.sensors_mut();
-        let c = match self.target {
+        let c = match target {
             Target::Imu0 => &mut s.imu.cfg.common,
             Target::Baro0 => &mut s.baro.cfg.common,
             Target::Gnss0 => &mut s.gnss.cfg.common,
@@ -563,7 +666,7 @@ impl FaultEvent {
             (EventKind::SensorRestore, _) => {
                 c.enabled = true;
                 c.dropout_prob = 0.0;
-                if self.target == Target::Imu0 {
+                if target == Target::Imu0 {
                     sim.set_imu_corrupt(false);
                 }
             }
@@ -572,8 +675,9 @@ impl FaultEvent {
                 c.dropout_prob = self.prob.unwrap_or(0.0);
             }
             (EventKind::SensorFault, Some(FaultMode::Corrupt)) => sim.set_imu_corrupt(true),
-            // Validation rejects this.
-            (EventKind::SensorFault, None) => {}
+            // Validation rejects these; the others returned above.
+            (EventKind::SensorFault, None)
+            | (EventKind::Command | EventKind::GcsLinkUp | EventKind::GcsLinkDown, _) => {}
         }
     }
 }
@@ -820,10 +924,53 @@ impl fmt::Display for Report {
 }
 
 impl Header {
+    /// The core's parameter table at boot: the defaults with `params` set
+    /// on them (a value is taken as the parameter's own type); `None`
+    /// without `params`.
+    ///
+    /// # Errors
+    ///
+    /// An unknown name, a value that is not of the parameter's type (a
+    /// fraction for an integer), or one the table refuses.
+    pub fn boot_params(&self) -> Result<Option<core_autopilot::params::Params>, String> {
+        use core_autopilot::params::{DEFS, Params};
+        if self.params.is_empty() {
+            return Ok(None);
+        }
+        let mut p = Params::new(&DEFS);
+        for (name, &v) in &self.params {
+            let def = DEFS
+                .iter()
+                .find(|d| d.name == name.as_str())
+                .ok_or_else(|| format!("scenario.params: unknown parameter {name}"))?;
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::float_cmp,
+                reason = "an exact integer is checked"
+            )]
+            let value = match def.default {
+                ParamValue::F32(_) => ParamValue::F32(v),
+                ParamValue::I32(_) if v == (v as i32) as f32 => ParamValue::I32(v as i32),
+                ParamValue::Bool(_) if v == 0.0 || v == 1.0 => ParamValue::Bool(v == 1.0),
+                _ => return Err(format!("scenario.params: {name} = {v} is not its type")),
+            };
+            p.set(&core_types::ParamId::from_name(name), value, false)
+                .map_err(|e| format!("scenario.params: {name} = {v}: {e:?}"))?;
+        }
+        Ok(Some(p))
+    }
+
     /// Runner configuration.
     #[must_use]
     pub fn sim_config(&self) -> SimConfig {
         let d = SimConfig::default();
+        // Validated in `parse`; a run of an unvalidated header boots the
+        // defaults.
+        let params = self.boot_params().ok().flatten();
+        let controller_prop_in = params
+            .as_ref()
+            .filter(|_| self.params.contains_key("VEH_PROP_IN"))
+            .map(|p| p.f32(core_autopilot::params::VEH_PROP_IN));
         let [n, e, dn] = self.wind_ned_mps;
         SimConfig {
             duration_s: self.duration_s,
@@ -836,7 +983,10 @@ impl Header {
             },
             quad: match self.vehicle {
                 Vehicle::QuadX2kg => sim_vehicles::QuadParams::quad_x_2kg(),
+                Vehicle::QuadNano => sim_vehicles::QuadParams::quad_nano(),
             },
+            params,
+            controller_prop_in,
             battery: self.battery.map(|b| sim_vehicles::battery::BatteryParams {
                 cells: b.cells,
                 charge: b.charge,

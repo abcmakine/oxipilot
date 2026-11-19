@@ -200,3 +200,65 @@ fn all_scenarios_in_the_repo_are_valid() {
         load(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
     }
 }
+
+#[test]
+fn command_and_link_events_are_checked_for_their_fields() {
+    for (body, expected) in [
+        ("kind = \"command\"", "command goes with"),
+        (
+            "kind = \"command\"\ncommand = \"takeoff\"",
+            "alt_m goes with",
+        ),
+        (
+            "kind = \"command\"\ncommand = \"land\"\nalt_m = 1.0",
+            "alt_m goes with",
+        ),
+        (
+            "kind = \"gcs_link_down\"\ntarget = \"imu0\"",
+            "target is only used",
+        ),
+        (
+            "kind = \"gcs_link_up\"\nmode = \"off\"",
+            "only used with sensor",
+        ),
+        ("kind = \"sensor_restore\"", "requires target"),
+        (
+            "kind = \"sensor_fault\"\ncommand = \"arm\"\ntarget = \"imu0\"\nmode = \"off\"",
+            "command goes with",
+        ),
+    ] {
+        let e = scenario_from(&format!("[[events]]\nt_s = 1.0\n{body}\n")).unwrap_err();
+        assert!(e.contains(expected), "{body:?}: {e}");
+    }
+    assert!(
+        scenario_from(
+            "[[events]]\nt_s = 1.0\nkind = \"command\"\ncommand = \"takeoff\"\nalt_m = 0.3\n"
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn boot_parameters_are_checked_by_name_and_type() {
+    let with = |p: &str| {
+        parse(&format!(
+            "[scenario]\nname = \"p\"\nvehicle = \"quad_nano\"\nduration_s = 1.0\nparams = {{ {p} }}\n"
+        ))
+    };
+    assert!(
+        with("NO_SUCH = 1")
+            .unwrap_err()
+            .contains("unknown parameter")
+    );
+    assert!(with("RC_NEED = 0.5").unwrap_err().contains("not its type"));
+    assert!(with("RC_NEED = 7").is_err());
+    let sc = with("RC_NEED = 0, VEH_PROP_IN = 1.77").unwrap();
+    let c = sc.scenario.sim_config();
+    let p = c.params.expect("boot table");
+    assert_eq!(p.i32(core_autopilot::params::RC_NEED), 0);
+    assert_eq!(c.controller_prop_in, Some(1.77));
+    assert!((c.quad.mass_kg - sim_vehicles::QuadParams::quad_nano().mass_kg).abs() < 1e-6);
+    // Without VEH_PROP_IN the core keeps the reference model.
+    let c = with("RC_NEED = 0").unwrap().scenario.sim_config();
+    assert_eq!(c.controller_prop_in, None);
+}

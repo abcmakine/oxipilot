@@ -9,7 +9,9 @@ crate, host-tested) were done first; the board schema, the
 `boards/crazyflie-2-1.toml` file, the build at 0x08004000 and the brushed
 PWM output followed (roadmap CF2, CF3, CF5; host and build only, nothing
 run on a vehicle). Written as 0022 on its own branch; renumbered 0024 at
-the merge.
+the merge. **D2 changed 2026-11-19** to option B (on-board take-off,
+arming without RC, the ground station's heartbeat supervising), see 6.6
+and D2.
 
 ## Context
 
@@ -317,6 +319,9 @@ a new file) with no change to the existing paths' behaviour.
 
 ### 6.1 What the core does today
 
+(As written on 2026-11-18, before D2 changed; what changed on
+2026-11-19 is in 6.6.)
+
 - **Arming** needs a fresh RC frame and the throttle stick low
   (`arm_reject_reason`: `RcMissing`, `ThrottleNotLow`). "No RC ever" is
   refused.
@@ -353,9 +358,10 @@ detection); about 120 lines in `core-autopilot` plus SITL tests, one new
 parameter (take-off hover time limit). It still needs RC presence
 (stream) for arming unless D2 also relaxes that.
 
-Recommendation: **start with A** (it needs nothing from the core and
-exercises the link-loss path), and take B if the owner wants the height
-loop on board before the first hop.
+Recommendation (2026-11-18): **start with A** (it needs nothing from the
+core and exercises the link-loss path), and take B if the owner wants the
+height loop on board before the first hop. **Changed 2026-11-19: B**, with
+arming without RC, see 6.6 and D2.
 
 ### 6.3 Height sensing on a 30 g vehicle indoors
 
@@ -416,8 +422,57 @@ Latency matters little. The link must guarantee: (1) the kill/disarm and
 the Land command reach the vehicle (acknowledged by COMMAND_ACK; the
 ground station repeats until acknowledged); (2) a silent ground station
 makes the vehicle land on its own within `RC_TIMEOUT_T` + `FS_HOLD_T`
-(0.5 s + 0 s); (3) telemetry of height, attitude, mode and battery at a
-few Hz. Over either Crazyradio or BLE.
+(0.5 s + 0 s) with virtual sticks (A), or within the heartbeat timeout
++ `FS_HOLD_T` (3 s + 0 s) with the commanded flight (B, `RC_NEED` 0);
+(3) telemetry of height, attitude, mode and battery at a few Hz. Over
+either Crazyradio or BLE.
+
+### 6.6 The commanded flight (D2 option B, 2026-11-19)
+
+Implemented on the host (core, firmware build, SITL; not run on a
+vehicle):
+
+- **`RC_NEED`** (default 1, today's behaviour). With 0 the ground
+  station is the supervising link: arming needs no RC frame and no
+  throttle stick, but a ground-station HEARTBEAT (`MAV_TYPE_GCS`) within
+  3 s (`RejectReason::NoGroundStation`); the platform feeds each one as
+  `Inputs::gcs_heartbeat`. While armed, 3 s without one
+  (`Event::GroundStationLost`) takes the RC loss's path: from a mode the
+  operator flies or Mission the hold for `FS_HOLD_T`, then Return when
+  possible, else the landing in place, else the level descent; on the
+  ground the disarm 1 s later. The 3 s is a constant (`GCS_TIMEOUT`:
+  three missed 1 Hz heartbeats; the parameter table is nearly full and
+  `RC_TIMEOUT_T` is the RC frame rate's). A transmitter that is there
+  keeps its rules and, once used in a flight, its own loss.
+- **No sticks**: an RC stick is read only from a fresh frame. Arming
+  enters Stabilize, where no stick is the throttle at the bottom: the
+  motors idle on the ground and the idle disarm (`DISARM_IDLE_T`) runs.
+  Stick modes stay refused without fresh frames (`RcMissing`), so none
+  can be entered in the air; a lost height in AltHold goes to the
+  failsafe's level descent instead of Stabilize when there are no
+  sticks.
+- **`Command::Takeoff { alt_m }`** (MAVLink `NAV_TAKEOFF`, param7):
+  armed, landed, Stabilize or AltHold, height estimate; AltHold with the
+  set point at the ground reference (`home_alt_m`, where
+  `Outputs::height_m` is zero) plus `alt_m`, clamped to **`TKO_ALT_MAX`**
+  (default 2 m: a commanded flight with no pilot on the sticks and no
+  position stays low, where a fall is short and a barometer-only height
+  is still close to the truth) and the fence ceiling. AltHold's own climb
+  control and landing detection, level attitude, no time limit (the
+  ground station sends Land; the "optional time limit" sketched in 6.2 B
+  was not added, so `RC_NEED` and `TKO_ALT_MAX` are the only new
+  parameters).
+- **Bench profile**: a take-off with the propellers off is accepted; the
+  climb controller winds the motors up to the 30 % bench limit, Land
+  brings them down, the 60 s arm limit still holds.
+- **SITL** (nano plant, 500 Hz, barometer only): take-off to 0.3 m,
+  height error 0.046 m in a 5 s hover, touchdown 0.65 m/s; ground station
+  closed in the hover or silent in the climb: landed by itself. Scenarios
+  in `scenarios/gcs/`. Horizontal drift in the 5 s hover: 4.7 m in the
+  simulation with 0.2 m/s gusts, far more than 6.4 guessed: the tether
+  or net of 6.4 is not optional.
+- **Virtual sticks (A) still work** with either `RC_NEED`: they are an
+  RC transmitter to the core.
 
 ## 7. The PWM output path (brushed motors now, servos later)
 
@@ -553,7 +608,7 @@ for both models.
 | CF3 | Link variant at 0x08004000 (D1) | code | both | `dfu-util -s 0x08004000:leave` image builds; size row |
 | CF4 | IMU on I2C in `setup_imu`; syslink task (flow control, autoupdate, battery, RSSI, `RcInput` from commander setpoints and MANUAL_CONTROL); MAVLink over CRTP (D4) | code | both | host tests of the task logic; firmware builds |
 | CF5 | Brushed PWM output (2.1+) / DShot on TIM2 (brushless) | code | differ | host tests of duty mapping and safe states |
-| CF6 | Nano vehicle model + nano SITL plant (D3); on-board take-off if D2 | code | both | SITL take-off/hover/land at 0.3 m and link-loss landing pass |
+| CF6 | Nano vehicle model + nano SITL plant (D3); on-board take-off if D2 | code | both | SITL take-off/hover/land at 0.3 m and link-loss landing pass. Virtual sticks done 2026-11-18; commanded take-off (D2 B, `RC_NEED` 0) done 2026-11-19 in SITL and scenarios |
 | CF7 | Desk: stock firmware backed up? (Bitcraze release version noted), flash Oxipilot by DFU at 0x08004000, USB MAVLink, IMU/baro values, battery over syslink, link over the owner's radio or BLE, LEDs | desk | both | each item seen in OxiDeck; stock firmware restored once and Oxipilot flashed again |
 | CF8 | Desk: motor order and direction (props off, `MAV_CMD_DO_MOTOR_TEST`), PWM frequency and hover current, stick/axis signs, kill command, link-loss → motors stop on the ground | desk | differ (PWM vs DShot) | each check logged |
 | CF9 | Desk: barometer offset with props on, vehicle restrained, at 5/20/50 cm (§6.3) | desk | both | offset measured; decides baro-only vs ToF for CF10 |
@@ -566,7 +621,11 @@ a steady height; motor test with props on at 10 % while held; kill
 command tested on the ground with motors spinning at idle; link-loss
 tested (ground station closed) → motors stop on the ground; area netted
 or tethered, floor soft, people outside; geofence ceiling 1.5 m;
-`FS_HOLD_T` 0; take-off height 0.3 m.
+`FS_HOLD_T` 0; take-off height 0.3 m; for the commanded flight
+`RC_NEED` 0 and a dry run with the propellers off first (bench profile:
+arm, `NAV_TAKEOFF` 0.3, motors rise to at most 30 %, `NAV_LAND`, disarm;
+then the ground station closed after a take-off: the vehicle lands and
+disarms by itself).
 
 **What can be host-tested now:** everything in CF0, the schema and lint
 work (CF2), the syslink task logic and RC mapping (CF4) against
@@ -590,9 +649,11 @@ shared, so choosing the 2.1+ first does not cost the brushless path.
 ## Decision
 
 Make the Crazyflie 2.1+ the first-flight vehicle, the brushless model
-the second; use the existing core with ground-station virtual sticks for
-the first take-off, the existing RC-loss chain as the link-loss rule, and
-MAVLink 2 tunnelled in CRTP as the telemetry and command link. Add only
+the second; take off by command with the height loop on board (D2 B,
+changed 2026-11-19 from virtual sticks), the ground station's heartbeat
+as the supervising link with the RC-loss chain's structure as the
+link-loss rule (`RC_NEED` 0), and MAVLink 2 tunnelled in CRTP as the
+telemetry and command link. Add only
 additive pieces behind the board image; the items marked as owner
 decisions below are not done until answered.
 
@@ -601,7 +662,8 @@ decisions below are not done until answered.
 **Answered 2026-11-18: accepted with the recommendations.** D1 keep
 Bitcraze's bootloader, firmware at 0x08004000 (a second link variant,
 chosen by the board file's `app_offset`); D2 ground-station virtual
-sticks first; D3 add the nano vehicle class; D4 the MAVLink transport
+sticks first (**changed 2026-11-19 to B**, below); D3 add the nano
+vehicle class; D4 the MAVLink transport
 split is accepted; D5 barometer first, no range input yet; D6 no
 on-board log at first; D7 the stock 328 kHz / 8-bit PWM (`pwm_hz =
 328125`); D8 a 500 Hz loop on the Crazyflie (`loop_hz = 500`). The
@@ -613,6 +675,12 @@ questions as they were asked:
   by DFU)?
 - **D2** Take-off: ground-station virtual sticks first (no core change),
   or an on-board `Takeoff` in AltHold now (~120 lines in the core)?
+  **Answered again 2026-11-19: B, with arming without RC.** The owner
+  prefers commands from the computer (arm, take off to a height, land)
+  over streamed sticks; and the Bluetooth tunnel measured about 470 B/s
+  (book, MAVLink contract, radio transport), so closing the height loop
+  on board, with only commands and a 1 Hz heartbeat on the link, is also
+  the robust choice. Done as 6.6.
 - **D3** Vehicle model: add a nano anchor to `core-vehicle` (core change)?
 - **D4** MAVLink over CRTP needs a small transport split in
   `mavlink_link` (~100 lines changed in `main.rs`): accept, or a native

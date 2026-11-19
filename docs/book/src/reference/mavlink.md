@@ -86,7 +86,7 @@ ESC rpm reply (MOT_BIDIR 1)`.
 
 | Message | SITL link (`sim-runner`) | Board firmware |
 |---|---|---|
-| `HEARTBEAT` | out | out, 1 Hz; armed flag and `custom_mode` from the core; ACTIVE while armed, CRITICAL on a boot or firmware CRC failure and in SafetyOverride |
+| `HEARTBEAT` | out; in: a ground station's (`MAV_TYPE` 6, GCS) goes to the core as `Inputs::gcs_heartbeat` | out, 1 Hz; armed flag and `custom_mode` from the core; ACTIVE while armed, CRITICAL on a boot or firmware CRC failure and in SafetyOverride. In, on USB or the radio: a ground station's (`MAV_TYPE` 6, GCS; any other type is ignored) goes to the core as `Inputs::gcs_heartbeat`, the supervising link with `RC_NEED` 0 (see [Commanded flight](#commanded-flight-without-rc-rc_need-0)) |
 | `ATTITUDE` | out, 50 Hz | out, ~25 Hz (one per telemetry tick, ~40 ms) |
 | `GLOBAL_POSITION_INT` | out, 10 Hz | - |
 | `LOCAL_POSITION_NED` | out, 5 Hz, as the board | out, 5 Hz on USB and on the radio, only while the height estimate is valid (`initialized` and `vertical_valid`; nothing is sent otherwise): `z` the height above the ground reference, negated (down, m; `Outputs::height_m`: the reference follows the estimate while disarmed, so a vehicle standing on the ground reads zero however far the barometer drifts, and stays where it was at arming), `vz` the estimator's climb rate; `x`, `y` only with a valid horizontal position and `vx`, `vy` only with a valid horizontal velocity, NaN otherwise (a board without GNSS sends NaN there). 40 bytes a frame (`oxi_report::local_position`) |
@@ -183,7 +183,8 @@ DENIED.
 | `DO_SET_MODE` (176) | param2 = `custom_mode`. Board: an exact integer 1..7 (Manual, Stabilize, AltHold, PositionHold, Mission, ReturnToLaunch, Land); anything else (0, 8, 0.5, NaN) is DENIED and changes nothing. Mode 0 never disarms; disarm is `COMPONENT_ARM_DISARM`. The ACK says ACCEPTED when the heartbeat shows the mode 20 ms later (already in it counts), else DENIED with a `refused: <reason>` STATUSTEXT. 7 is Land, "land here, now": refused while disarmed (`refused: not armed`), without a height estimate, or while a geofence action is in force; see [Modes](../subsystems/modes-and-failsafe.md#modes). SITL takes any `custom_mode` 0..8 (0 asks for a disarm and gets the disarm checks) |
 | `DO_MOTOR_TEST` (209) | param1 output (1-based, board order), param2 0 (percent), param3 throttle %, param4 seconds (at most 3); param3 0 stops. One output while disarmed, see Drivers (board) |
 | `NAV_LAND` (21) | `Command::Land`, the same Land as `DO_SET_MODE` 7 (board and SITL); the position parameters are ignored, it lands where it is |
-| `NAV_RETURN_TO_LAUNCH` (20), `MISSION_START` (300) | SITL only (UNSUPPORTED on the board); `NAV_TAKEOFF` (22) exists only as a mission item |
+| `NAV_TAKEOFF` (22) | `Command::Takeoff`: param7 the height above the ground the vehicle stands on, m (as ArduPilot and PX4 ground stations send a relative take-off); params 1..6 ignored (no position is used). A param7 that is not a positive number is DENIED by the board and the SITL bridge without reaching the core (board STATUSTEXT `refused: take-off height (param7) must be > 0`). Otherwise the core's verdict (board: 20 ms later, ACCEPTED when the vehicle is in AltHold and the core refused nothing meanwhile; SITL: the same step): armed, landed, Stabilize or AltHold, height estimate; refusals as `refused: <reason>`. The height is clamped to `TKO_ALT_MAX` (2 m by default). See [Modes](../subsystems/modes-and-failsafe.md#commanded-take-off). Also a mission item (SITL) |
+| `NAV_RETURN_TO_LAUNCH` (20), `MISSION_START` (300) | SITL only (UNSUPPORTED on the board) |
 | `USER_1` (31010) | param1 1..5: **bench** beep on every ESC (DShot beep command); refused while armed (board) |
 | `USER_2` (31011) | param1 exactly 0: **identify the ESCs** over their motor wires, read-only (board, ADR-0018). ACCEPTED when the session starts; DENIED with a WARNING STATUSTEXT `ESC identify refused: <armed / too soon after boot / motor test or beep running / parameter save pending / already running / no motor outputs>`; any other param1 is DENIED. The session lasts about 3 s (at most 6 s); it sends `ESC identify: started, arming blocked`, then one STATUSTEXT per output as it is identified (`ESC1 Bluejay 0.19 L206 EFM8BB51 B_X_30`, `ESC1 BLHeli_S 16.7 L33 EFM8BB21 A_H_30`, `ESC1 AM32 2.18 L3 F051 <name>`, `ESC1 ARM, firmware unknown sig 1F06`; WARNING `ESC1 no answer`, `ESC1 bad answer`), then `ESC identify done: 4/4 answered, 3120 ms` (WARNING `ended early` when the USB link went quiet or the time limit hit). From the start until 5 s after it, arming is refused (`arm refused: ESC link in use, wait 5 s`), and the board answers DENIED to motor test, beep, Save, the plain and the bootloader reboot, the watchdog test, the USB replug test and a second identify |
 | `PREFLIGHT_CALIBRATION` (241) | param5 exactly 1: six-side accelerometer calibration (`Command::CalibrateAccel`), see Estimator; progress and end follow as STATUSTEXT ("accel cal 3/6: nose up done [x-x--x]", flags in the order level, upside down, nose up, nose down, left, right; "accel calibration done: Save to keep it" / "accel calibration failed: nothing changed"). param1 exactly 1: gyro calibration (`Command::CalibrateGyro`), see Estimator; ACCEPTED means started, the result follows as STATUSTEXT "gyro calibration done" or "gyro calibration failed: vehicle moved"; refused while armed ("refused: disarm first"); param2 exactly 1: compass calibration (`Command::CalibrateMag`), see [Compass calibration](#compass-calibration) (board and SITL); any other param1 is UNSUPPORTED on the board |
@@ -192,6 +193,39 @@ DENIED.
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 3: reboot into the USB bootloader (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 99: **bench test** - stall the control loop so the watchdog resets the board (not a MAVLink value; the vehicle cannot arm) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 98: **bench test** - leave the USB bus for two seconds and come back, as a pulled and re-plugged cable does while a battery powers the board (not a MAVLink value; DENIED while armed or during an ESC link session) |
+
+## Commanded flight without RC (`RC_NEED` 0)
+
+What a ground station sends to fly a vehicle with no RC transmitter
+(ADR-0024 D2 option B; the Take off / Land buttons):
+
+1. **Heartbeat**: `HEARTBEAT` with `type` 6 (`MAV_TYPE_GCS`) at 1 Hz (more
+   often is fine), from the moment it connects until it closes. With
+   `RC_NEED` 0 the vehicle refuses to arm while none came within 3 s
+   (`arm refused: no ground station heartbeat`; `prearm:` says the same),
+   and while armed 3 s without one is the link-loss failsafe: from a hover
+   the hold for `FS_HOLD_T` (0 on a nano vehicle), then a landing in place
+   (Return first on a vehicle with a position), a disarm on the ground.
+2. **Arm**: `COMMAND_LONG` `COMPONENT_ARM_DISARM` (400), param1 1. ACK
+   ACCEPTED: armed, in Stabilize, motors at idle. Without a take-off
+   within `DISARM_IDLE_T` (5 s) the vehicle disarms itself.
+3. **Take off**: `COMMAND_LONG` `NAV_TAKEOFF` (22), param7 the height, m
+   (for example 0.3). ACK ACCEPTED: AltHold, climbing; the height is in
+   `LOCAL_POSITION_NED.z` (negated) at 5 Hz. It holds there until the next
+   command.
+4. **Land**: `COMMAND_LONG` `NAV_LAND` (21) or `DO_SET_MODE` 7. ACK
+   ACCEPTED: Land, descending at `FS_DESCENT_VEL`; on the ground the
+   vehicle disarms by itself (heartbeat armed flag off, `custom_mode` 0).
+5. **Stop**: `COMPONENT_ARM_DISARM` param1 0 disarms on the ground; in the
+   air only with param2 21196 (the motors stop at once: the vehicle
+   falls). Both always reach the core, with or without RC.
+
+Repeat a command until its `COMMAND_ACK` arrives (the radio may lose a
+frame); a repeated take-off in the air is refused (`refused: already
+so`), a repeated Land is acknowledged by the board (already in it counts;
+the SITL bridge answers DENIED, `already so`). The
+virtual sticks (`MANUAL_CONTROL`, D2 option A) still work with either
+`RC_NEED`: they are an RC transmitter to the core.
 
 ## Compass calibration
 

@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: Apache-2.0
+# The commanded first hop of a nano vehicle (ADR-0024 D2 option B,
+# roadmap CF6): no RC transmitter at all, RC_NEED 0 (the ground station
+# supervises), barometer height only (no GNSS, no compass). The ground
+# station's 1 Hz heartbeat runs throughout; it arms at 5 s, sends a
+# take-off to 0.3 m at 5.5 s and Land at 12 s. The core climbs in AltHold,
+# holds 0.3 m level, lands and disarms on the ground.
+
+[scenario]
+name = "commanded_hop_and_land"
+description = "Nano, no RC: arm, take-off to 0.3 m, hover, land, disarm, all by command"
+vehicle = "quad_nano"
+duration_s = 20.0
+seed = 61
+rate_hz = 500.0
+params = { VEH_PROP_IN = 1.77, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "takeoff"
+alt_m = 0.3
+
+[[events]]
+t_s = 12.0
+kind = "command"
+command = "land"
+
+# Every command was taken.
+[[assert]]
+check = "events"
+event = "ArmRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 5.01
+to_s = 5.49
+
+[[assert]]
+check = "mode"
+equals = "AltHold"
+from_s = 5.51
+to_s = 11.99
+
+# The hover: true height between 0.2 and 0.4 m from 8 s on, never above
+# 0.45 m in the climb.
+[[assert]]
+check = "max_alt_m"
+max = 0.45
+from_s = 5.5
+to_s = 12.0
+
+[[assert]]
+check = "max_alt_m"
+max = 0.4
+from_s = 8.0
+to_s = 12.0
+
+[[assert]]
+check = "min_alt_m"
+min = 0.2
+from_s = 8.0
+to_s = 12.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.5
+to_s = 12.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 12.0
+
+[[assert]]
+check = "events"
+event = "GroundStationLost"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

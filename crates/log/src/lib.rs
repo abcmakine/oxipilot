@@ -47,7 +47,7 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log schema version. Increased on every backward-incompatible change in the encoding.
-pub const SCHEMA_VERSION: u16 = 21;
+pub const SCHEMA_VERSION: u16 = 22;
 
 /// The firmware's buffer for one `OUTPUTS` record (both log modes encode
 /// the outputs through it); a test keeps the largest record within it.
@@ -208,6 +208,7 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         input.system_overloaded.put(w);
         put_slice(w, input.battery);
         put_slice(w, input.esc_rpm);
+        input.gcs_heartbeat.put(w);
     })
 }
 
@@ -458,6 +459,8 @@ mod owned {
         pub battery: Vec<BatterySample>,
         /// ESC motor speed replies (schema 20).
         pub esc_rpm: Vec<EscRpmSample>,
+        /// A ground-station heartbeat arrived (schema 22).
+        pub gcs_heartbeat: bool,
     }
 
     impl LoggedStep {
@@ -489,6 +492,7 @@ mod owned {
                 system_overloaded: Wire::get(&mut r)?,
                 battery: get_vec(&mut r)?,
                 esc_rpm: get_vec(&mut r)?,
+                gcs_heartbeat: Wire::get(&mut r)?,
             };
             r.finish()?;
             Ok(s)
@@ -513,6 +517,7 @@ mod owned {
                 motor_outputs_held: self.motor_outputs_held,
                 system_overloaded: self.system_overloaded,
                 esc_rpm: &self.esc_rpm,
+                gcs_heartbeat: self.gcs_heartbeat,
             }
         }
     }

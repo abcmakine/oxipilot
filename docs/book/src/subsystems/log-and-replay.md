@@ -24,7 +24,7 @@ Blocks halve the input data (76.5 -> 39 B per step in SITL); with
 outputs every 50th step (`sim-runner --log-out-every 50`) a flight costs
 ~44 KB/s, about 6 minutes on a 16 MB flash, and still replays exactly.
 
-**Schema version** (`oxi_log::SCHEMA_VERSION`, now 20: 12 added the
+**Schema version** (`oxi_log::SCHEMA_VERSION`, now 22: 12 added the
 header's `platform_fault`, so a replay refuses the same arms the board
 refused; 13 added `Inputs::motor_outputs_held`, the ESC link session's
 arming block, at the end of a `STEP` record and as `BLOCK` mask bit 11
@@ -43,7 +43,13 @@ ADR-0025), at the end of a `STEP` record and as `BLOCK` mask bit 14 with
 a list after the battery's, each sample the time, the output count and
 that many `u16` eRPM periods in us (0: no reply), and the reason
 `NoEscRpm`, 26; 21 added `Outputs::height_m`, the height above the
-ground reference, at the end of an `OUTPUTS` record (4 bytes)) changes with any field added to the header, to `Inputs` or to `Outputs`, or a
+ground reference, at the end of an `OUTPUTS` record (4 bytes); 22 added
+`Inputs::gcs_heartbeat`, a ground-station heartbeat in that step, at the
+end of a `STEP` record and as `BLOCK` mask bit 15 without a payload (the
+last free bit: the next input needs a wider mask), the events
+`GroundStationLost` and `GroundStationRestored`, tags 29 and 30, and the
+reason `NoGroundStation`, 27; the board's normal log mode keeps every
+heartbeat step) changes with any field added to the header, to `Inputs` or to `Outputs`, or a
 new wire tag (an event, a reject reason, a command, a flight mode, a
 frame; `crates/log/src/wire.rs`); a different version is refused, never
 misread. A tag is never reused.

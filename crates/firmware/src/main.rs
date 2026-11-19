@@ -131,6 +131,8 @@ struct Ctrl {
     mag_seen: u64,
     /// `bdshot::SAMPLE.published()` already handed to the core.
     rpm_seen: u64,
+    /// [`GCS_HEARTBEATS`] already handed to the core.
+    gcs_seen: u32,
     /// ESC outputs (DShot) from the board image; see `motors.rs` for the
     /// safety rules.
     motors: Option<motors::Motors>,
@@ -273,6 +275,13 @@ pub static EVENT_OUTPUTS: Topic<Outputs, 4> = Topic::new();
 /// control interrupt hands them to `step`, where they get the core's
 /// checks. Disarm is among them: it must not depend on the RC link.
 pub static COMMANDS: Topic<core_types::StampedCommand, 4> = Topic::new();
+/// Ground-station heartbeats received (HEARTBEAT with `MAV_TYPE_GCS`, on
+/// USB or the radio); the control interrupt gives the core one
+/// `Inputs::gcs_heartbeat` per change: with `RC_NEED` 0 the ground station
+/// is the supervising link and the core times it out.
+static GCS_HEARTBEATS: AtomicU32 = AtomicU32::new(0);
+/// `MAV_TYPE_GCS`.
+const MAV_TYPE_GCS: u8 = 6;
 /// Barometer samples from the I/O task to the control loop.
 static BARO: Topic<BaroSample, 2> = Topic::new();
 static BARO_STATE: AtomicU8 = AtomicU8::new(BARO_NONE);
@@ -765,6 +774,9 @@ fn TIM6_DAC() {
                 s
             })
         };
+        let n = GCS_HEARTBEATS.load(Ordering::Relaxed);
+        let gcs_heartbeat = n != c.gcs_seen;
+        c.gcs_seen = n;
         let inputs = Inputs {
             imu,
             baro: baro.as_slice(),
@@ -780,6 +792,7 @@ fn TIM6_DAC() {
             motor_outputs_held: escid::held(now_ms) || syslink::power_hold(),
             // The last full 1 s window averaged at or above 80 %.
             system_overloaded: c.load.overloaded(),
+            gcs_heartbeat,
             ..Inputs::empty()
         };
         let before = cycles();
@@ -1039,6 +1052,7 @@ async fn main(_thread: Spawner) {
         gnss_seen: 0,
         mag_seen: 0,
         rpm_seen: 0,
+        gcs_seen: 0,
         param_rx: params::CHANGES.subscribe(),
         cmd_rx: COMMANDS.subscribe(),
         since_table: table_every,
@@ -1507,6 +1521,10 @@ async fn mavlink_link(mut class: Transport) -> ! {
                             handle_command(&c, &mut class, &mut seq).await;
                         } else if let Some(m) = f.parse::<ManualControl>() {
                             let _ = rc::virtual_sticks(m.sticks(), syslink::rssi_dbm());
+                        } else if let Some(h) = f.parse::<Heartbeat>() {
+                            if h.mav_type == MAV_TYPE_GCS {
+                                let _ = GCS_HEARTBEATS.fetch_add(1, Ordering::Relaxed);
+                            }
                         } else if radio || !handle_log(&f, &mut class, &mut seq).await {
                             handle_params(&f, &mut class, &mut seq).await;
                         }
@@ -1702,7 +1720,7 @@ async fn send_param(osd: bool, i: usize, class: &mut Transport, seq: &mut u8) {
 /// The core command a `COMMAND_LONG` asks for: arm and disarm
 /// (`COMPONENT_ARM_DISARM`, param1 exactly 1 or 0) or a flight mode
 /// (`DO_SET_MODE`, param2 = `custom_mode`, an exact integer 1..=7) or
-/// `NAV_LAND`.
+/// `NAV_LAND`, or `NAV_TAKEOFF` (the height above the ground in param7).
 /// `None` when the command is not one of these; `Some(Err(result))` when
 /// it is but its values are not accepted. Mode 0 never disarms here.
 /// `PREFLIGHT_CALIBRATION` with param1 exactly 1 starts a gyro
@@ -1759,6 +1777,18 @@ fn core_command(c: &CommandLong) -> Option<Result<core_types::Command, u8>> {
         // "Land here", as SITL and PX4/ArduPilot take it (the Land action
         // of QGroundControl); the position parameters are not used.
         return Some(Ok(Command::Land));
+    }
+    if c.command == cmd::NAV_TAKEOFF {
+        // A take-off from where the vehicle stands, the height above it
+        // in param7 (as ArduPilot and PX4 ground stations send a relative
+        // take-off); the position parameters are not used. A height that
+        // is not a positive number is refused, so it never reaches the
+        // core as a take-off.
+        return Some(if c.param7.is_finite() && c.param7 > 0.0 {
+            Ok(Command::Takeoff { alt_m: c.param7 })
+        } else {
+            Err(result::DENIED)
+        });
     }
     None
 }
@@ -1855,6 +1885,7 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
         match k {
             Ok(command) => {
                 motors::stop_test();
+                let refusals = notices::refusals();
                 COMMANDS.publish(core_types::StampedCommand {
                     t: Timestamp::ZERO,
                     source: core_types::CommandSource::GroundStation,
@@ -1866,7 +1897,8 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
                     // STATUSTEXT). The telemetry loop waits 20 ms.
                     Some(done) => {
                         embassy_time::Timer::after_millis(VERDICT_WAIT_MS).await;
-                        if done.seen(OUTPUTS.latest().as_ref()) {
+                        let refused = notices::refusals() != refusals;
+                        if done.seen(OUTPUTS.latest().as_ref(), refused) {
                             result::ACCEPTED
                         } else {
                             result::DENIED
@@ -1878,11 +1910,18 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
                 }
             }
             Err(r) => {
-                if c.command == cmd::COMPONENT_ARM_DISARM {
+                let why = if c.command == cmd::COMPONENT_ARM_DISARM {
                     // B8: every arm refusal is said, this one too.
+                    Some("arm refused: param1 must be 1 (0 disarms)")
+                } else if c.command == cmd::NAV_TAKEOFF {
+                    Some("refused: take-off height (param7) must be > 0")
+                } else {
+                    None
+                };
+                if let Some(why) = why {
                     let st = StatusText {
                         severity: severity::WARNING,
-                        text: Text50::from_text("arm refused: param1 must be 1 (0 disarms)"),
+                        text: Text50::from_text(why),
                     };
                     let mut b = [0u8; MAX_FRAME_LEN];
                     let n = encode(&st, *seq, VEHICLE, &mut b);
@@ -1976,6 +2015,9 @@ enum Done {
     Armed(bool),
     /// In this mode (already being in it counts, as in PX4).
     Mode(FlightMode),
+    /// A take-off: in AltHold and the core refused nothing meanwhile (it
+    /// may have been in AltHold already, on the ground).
+    Takeoff,
 }
 
 impl Done {
@@ -1990,14 +2032,18 @@ impl Done {
             | Command::SetMode(FlightMode::Disarmed) => Some(Self::Armed(false)),
             Command::SetMode(m) => Some(Self::Mode(m)),
             Command::Land => Some(Self::Mode(FlightMode::Land)),
+            Command::Takeoff { .. } => Some(Self::Takeoff),
             _ => None,
         }
     }
 
-    fn seen(self, o: Option<&Outputs>) -> bool {
+    /// `refused`: the core refused a command or an arm since this one was
+    /// handed over.
+    fn seen(self, o: Option<&Outputs>, refused: bool) -> bool {
         match self {
             Self::Armed(a) => o.is_some_and(Outputs::is_armed) == a,
             Self::Mode(m) => o.is_some_and(|o| o.mode == m),
+            Self::Takeoff => !refused && o.is_some_and(|o| o.mode == FlightMode::AltHold),
         }
     }
 }

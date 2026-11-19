@@ -142,6 +142,8 @@ sets exactly these (`nano_params` in `sim/runner/src/tests_nano.rs`):
 |---|---|---|
 | `VEH_PROP_IN` | 1.77 | the nano class model (45 mm propellers); next boot |
 | `FS_HOLD_T` | 0 | on a link loss land at once: no hold over a small indoor area (ADR-0024 bench procedure) |
+| `RC_NEED` | 0 | only for commanded flight without a transmitter (ADR-0024 D2 option B): the ground station's heartbeat supervises the flight; leave 1 when flying with a transmitter or virtual sticks only ([Modes](modes-and-failsafe.md#without-an-rc-transmitter-rc_need-0)) |
+| `TKO_ALT_MAX` | 2 (default) | the take-off command's ceiling; the first hop asks for 0.3 m |
 
 Not a parameter: the loop rate comes from the board file (`loop_hz =
 500`), the barometer is the only height source (ADR-0024 D5, no range

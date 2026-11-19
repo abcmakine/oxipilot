@@ -28,6 +28,15 @@ static PUBLISHED: AtomicU32 = AtomicU32::new(0);
 static NEXT: AtomicU32 = AtomicU32::new(0);
 /// Notices overwritten before they were sent.
 static DROPPED: AtomicU32 = AtomicU32::new(0);
+/// Arm and command refusals seen (`ArmRejected`, `CommandRejected`):
+/// a ground station command whose answer is not in the mode alone (a
+/// take-off from AltHold) is acknowledged by this not moving.
+static REFUSALS: AtomicU32 = AtomicU32::new(0);
+
+/// Arm and command refusals the core has raised so far (wraps).
+pub fn refusals() -> u32 {
+    REFUSALS.load(Ordering::Relaxed)
+}
 
 const ARM_REFUSED: u32 = 1;
 const COMMAND_REFUSED: u32 = 2;
@@ -64,6 +73,9 @@ const MAG_CAL: u32 = 12;
 /// interrupt. Never blocks: a full queue overwrites its oldest entry.
 pub fn scan(o: &Outputs) {
     for (_, e) in o.events.iter() {
+        if matches!(e, Event::ArmRejected { .. } | Event::CommandRejected { .. }) {
+            let _ = REFUSALS.fetch_add(1, Ordering::Relaxed);
+        }
         let v = match e {
             Event::ArmRejected { reason } => ARM_REFUSED << 16 | (reason as u32) << 8,
             Event::CommandRejected { reason } => COMMAND_REFUSED << 16 | (reason as u32) << 8,

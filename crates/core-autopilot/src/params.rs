@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 87;
+pub const COUNT: usize = 89;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -150,6 +150,11 @@ pub const MOT_BIDIR: usize = 85;
 /// Magnet poles of the motors, for mechanical rpm from the ESCs' eRPM
 /// (read by the platform; display only).
 pub const MOT_POLES: usize = 86;
+/// Whether arming needs an RC transmitter (1, default) or the ground
+/// station is the supervising link (0).
+pub const RC_NEED: usize = 87;
+/// The highest take-off height `Command::Takeoff` climbs to, m.
+pub const TKO_ALT_MAX: usize = 88;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -959,6 +964,24 @@ pub static DEFS: [ParamDef; COUNT] = [
         unit: "",
         doc: "Magnet poles of the motors (count the magnets on the bell; 14 on most 5-inch motors), to turn the ESCs' electrical rpm into motor rpm for display; does not affect flight",
     },
+    ParamDef {
+        name: "RC_NEED",
+        default: ParamValue::I32(1),
+        min: 0.0,
+        max: 1.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Which link supervises the flight: 1 (default) the RC transmitter, arming needs its frames and the throttle stick low; 0 the ground station, arming needs its HEARTBEAT within the last 3 s instead, and its silence for 3 s while armed starts the failsafe as an RC loss does (FS_HOLD_T, then Return, Land or the level descent). With 0 an RC transmitter still works if present (sticks, switches, its own loss), and the stick modes stay refused without it",
+    },
+    f(
+        "TKO_ALT_MAX",
+        2.0,
+        0.1,
+        50.0,
+        false,
+        "m",
+        "Highest take-off height: a take-off command (MAVLink NAV_TAKEOFF) asking for more climbs to this height above the ground reference. The default keeps a first commanded flight low, where a fall is short and a barometer-only height is still close to the truth",
+    ),
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -1166,7 +1189,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 45] = [
+        let groups: [(usize, &[&str]); 47] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -1271,6 +1294,8 @@ mod tests {
             (MOT_IDLE, &["MOT_IDLE"]),
             (MOT_BIDIR, &["MOT_BIDIR"]),
             (MOT_POLES, &["MOT_POLES"]),
+            (RC_NEED, &["RC_NEED"]),
+            (TKO_ALT_MAX, &["TKO_ALT_MAX"]),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [

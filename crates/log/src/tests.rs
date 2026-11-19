@@ -95,6 +95,11 @@ fn full_step() -> LoggedStep {
                 source: CommandSource::GroundStation,
                 command: Command::CalibrateMag,
             },
+            StampedCommand {
+                t: ts(12_203),
+                source: CommandSource::GroundStation,
+                command: Command::Takeoff { alt_m: 0.3 },
+            },
         ],
         params: alloc::vec![ParamUpdate {
             t: ts(12_300),
@@ -141,6 +146,7 @@ fn full_step() -> LoggedStep {
                 period_us: [0; core_types::MAX_ESC_OUTPUTS],
             },
         ],
+        gcs_heartbeat: true,
     }
 }
 
@@ -346,6 +352,11 @@ fn events_with_a_payload_added_late_round_trip() {
         },
         Event::ArmRejected {
             reason: RejectReason::ArmSwitchHigh,
+        },
+        Event::GroundStationLost,
+        Event::GroundStationRestored,
+        Event::ArmRejected {
+            reason: RejectReason::NoGroundStation,
         },
     ] {
         let mut o = Outputs::safe(ts(5));

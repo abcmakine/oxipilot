@@ -105,11 +105,18 @@ cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14550   # fly it from a
 ## Scenarios
 
 A scenario (`scenarios/**/*.toml`) is data: a header (`vehicle`,
-`duration_s`, `seed`, start height, wind, and optionally a battery pack
+`quad_x_2kg` or `quad_nano`, `duration_s`, `seed`, start height, wind,
+`rate_hz`, optionally a battery pack
 `battery = { cells = 4, charge = 0.05, capacity_ah = 5.0 }`; without it
-there is no battery sensor), timed `[[events]]`
+there is no battery sensor; and optionally the core's boot parameters
+`params = { RC_NEED = 0, VEH_PROP_IN = 1.77 }`, by name, a `VEH_PROP_IN`
+there also building the core's vehicle model from it as the board does),
+timed `[[events]]`
 (`sensor_fault` / `sensor_restore` on `imu0`, `baro0`, `gnss0`, `mag0`
-with `off`, `dropout` or `corrupt`), and `[[assert]]` checks (`mode`,
+with `off`, `dropout` or `corrupt`; `command` with `command = "arm"`,
+`"disarm"`, `"takeoff"` (and `alt_m`) or `"land"`, sent as a ground
+station's; `gcs_link_up` / `gcs_link_down`, a ground station's 1 Hz
+heartbeat starting or stopping), and `[[assert]]` checks (`mode`,
 `events` with an `event` name and `severity`, `dropped_events`,
 `samples`, `max_alt_m`, `min_alt_m`, `touchdown_time_s`,
 `touchdown_speed_mps`, `no_touchdown`, `max_motor_cmd`) over a time

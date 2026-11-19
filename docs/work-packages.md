@@ -111,6 +111,7 @@ owner's bench; what can be done in SITL comes first.
 | CF fixes (ADR-0024, B7a) | Seven open issues from B7a, CF4, CF6 and the log additions: `SYS_STATUS` no longer replaces a `GPS_RAW_INT`; the height on USB and the radio; `SET_MODE` on the board; brushed battery compensation; one RC logging rule; SITL pre-arm report; stale battery/drivers pages | **Open: host side done and tested, firmware builds for both boards; nothing on a board** (2026-11-18; see CF fixes notes) | `oxi_report` (new GPL crate: `sys_status`, `reason_text`, `prearm_text`, `boot_text`, `local_position`), `oxi_mavlink::LocalPositionNed`, `CommandLong::from_set_mode`, `oxi_drivers::esc::brushed::{battery_factor, compensate}`, `oxi_log::pace::{log_rc, RcChange}`; firmware frame slots 6 and 7, `height_message`; `sim-runner` report, `LOCAL_POSITION_NED`, SET_MODE through `DO_SET_MODE`; 23 new tests |
 | Bench 2026-11-18, first run | Merged main on the GEPRC F405, USB power only, no battery, no RC, no propellers | **done, seen on the board** (see "Bench notes (2026-11-18)") | Boot line and reset cause, `firmware crc ok`, pre-arm report, stream rates, 89 parameters listed (83 + 6 `SERn_ALLOW`; the table has 87 since), parameter save, log pacing stop after 5 minutes, log download, OxiDeck's pre-flight card; found and fixed: a battery read as present on USB power. Not verified there: anything needing a battery, GNSS or a compass |
 | Bench 2026-11-18, second run | 6S pack, RC on, propellers off, armed | **done, seen on the board** (see "Bench notes (2026-11-18, second run)") | RC and arming, mode changes, load 39 % / worst step 602 us, 3.0 MB log, RC logged on a change, voltage 22.26 V against 22.65 V; found and fixed: cells counted wrong (2S on a 6S pack), events missing from the normal-mode log; `BAT_DET_V` and `MOT_IDLE` added (`MOT_IDLE` set to 0.055 on this board). Fixes not yet seen with a battery; bidirectional build flashed with `MOT_BIDIR` 0 (see the B11 row) |
+| CF6 commanded take-off (ADR-0024 D2 B, 2026-11-19) | Flight from the ground station without RC: `RC_NEED` 0 (the ground station's heartbeat supervises), `Command::Takeoff` / `NAV_TAKEOFF` into AltHold, `TKO_ALT_MAX` | **Open: host and simulation only; firmware builds for both boards; nothing flashed, nothing on a vehicle** (see "Commanded take-off notes") | `Inputs::gcs_heartbeat`, `Event::GroundStationLost` / `GroundStationRestored`, `RejectReason::NoGroundStation` (schema 22); `Autopilot::takeoff`, `link_lost` / `link_restored`, `height_lost`, sticks from fresh frames only; firmware HEARTBEAT counter, `NAV_TAKEOFF`, take-off ACK; SITL bridge and `Sim::set_gcs_link`; scenario `params`, `command`, `gcs_link_*`, `quad_nano`; `scenarios/gcs/` (3); 16 new tests |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -187,6 +188,8 @@ owner's bench; what can be done in SITL comes first.
 | B11 plain path restored (2026-11-18) | flash total 279996 B (GEPRC, default build) | RAM 82652 B | `feat/bdshot` at 385a178, measured with llvm-size (.text 226408, .rodata 25748, .data 27448, .bss 53144, .uninit 2060): -176 B flash, +0 B RAM against the B11 row above; the Crazyflie build was not re-measured; a build with the driver ran on the GEPRC with `MOT_BIDIR` 0 (load 25 %, worst step 489 us) |
 | B13 step-cost guard (2026-11-18) | flash total 282900 B (GEPRC, default build) / 282908 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 82652 B (both) | against a68897c rebuilt the same way (280092 B): +2808 B flash, +0 B RAM (no machine outliner +2992 B, out-of-line per-step drivers with index loops -184 B); llvm-size: .text 229216 / 229224, .rodata 25844, .data 27448, .bss 53144, .uninit 2060, .vector_table 392; not flashed |
 | E21 analog OSD (2026-11-18) | flash total 294312 B (GEPRC, default build) / 294320 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 85272 B (both) | against the 282904 B / 82652 B of the tree before (`feat/hot-path-guard` 00a11d8): +11408 B flash (the task with the renderer and the driver inlined about 4.9 KB, the MAVLink parameter routing for two components about 1.8 KB, the settings definitions and their texts about 1 KB, the boot setup 0.8 KB, the save of two records 0.4 KB), +2620 B RAM (task state with two 480 B screens 1.9 KB, the reset-surviving save buffer +516 B, the settings topic 160 B); llvm-size: .text 238792 / 238800, .rodata 27520, .data 27608, .bss 55088, .uninit 2576, .vector_table 392; `hotpath` passes on the unchanged baseline; not flashed |
+
+| CF6 commanded take-off (2026-11-19) | flash total 298524 B (GEPRC, default build) / 298540 B (`OXI_BOARD=boards/crazyflie-2-1.toml`) | RAM 85448 B (both) | against the 295432 B of the Crazyflie build at f22fdf4: +3108 B flash (the take-off and link supervision in the core, the HEARTBEAT counter, `NAV_TAKEOFF` and its ACK, two parameter definitions with their texts); llvm-size: .text 241776 / 241792, .rodata 28612, .data 27744, .bss 55128, .uninit 2576, .vector_table 392; `hotpath` baseline rewritten (35623 -> 36280 instructions); not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -2434,12 +2437,74 @@ Configuration"); the code was not read.
 - **Gates:** all 12 pass (`kapilar.sh`, JSBSim included); firmware builds for both boards (sizes in the size history). Nothing ran on a board.
 
 
-## Room left in the parameter stores (measured 2026-11-18)
+## Commanded take-off notes (2026-11-19): ADR-0024 D2 option B
 
-- **Log header:** 1905 B of the 2048 B frame (`oxi_log::MAX_FIRMWARE_FRAME`)
-  with the core's 87 parameters: 143 B left, about six more parameters.
-- **Parameter store:** 2048 B, 21 B a parameter, so 97; the board holds 93
-  (87 + six `SERn_ALLOW`): room for four more.
+- **Plan check.** ADR-0024 D2 was "virtual sticks first"; the owner
+  changed it to B (commands from the computer; the Bluetooth tunnel's
+  470 B/s makes the on-board height loop the robust choice as well), with
+  arming without RC. Deviations from ADR-0024 6.2 B's sketch: no
+  take-off time limit parameter (the ground station sends Land; the two
+  new parameters are `RC_NEED` and `TKO_ALT_MAX`); arming without RC
+  added; the ground-station loss takes the RC loss's path whole, so on a
+  vehicle with a position it returns first (the Crazyflie has none: it
+  lands). Compliance: the bench profile (30 %, 60 s) applies unchanged to
+  a commanded take-off; the geofence ceiling clamps its height and its
+  climb limit acts in AltHold.
+- **Inputs.** `Inputs::gcs_heartbeat` is new: nothing about the ground
+  station reached the core before (commands come through
+  `Inputs::commands`, `MANUAL_CONTROL` as `Inputs::rc`). The board counts
+  HEARTBEATs with `MAV_TYPE` 6 on USB and the radio; the control
+  interrupt gives one flag per change.
+- **Timeout.** A constant 3 s (`GCS_TIMEOUT`), not a parameter, and not
+  `RC_TIMEOUT_T`: ground stations beat at 1 Hz, `RC_TIMEOUT_T` (0.5 s,
+  at most 5 s) is the RC frame rate's. So a silent ground station lands
+  the vehicle within 3 s + `FS_HOLD_T` (ADR-0024 6.5).
+- **No sticks.** A stale RC frame's sticks were read until now (harmless
+  with `RC_NEED` 1, where the RC loss has acted by then); the sticks now
+  come only from a fresh frame (`rc_fresh`, once a step), so a frame seen
+  once before arming cannot tilt a commanded hover. Stick modes stay
+  refused without fresh frames; a lost height in AltHold goes to the
+  failsafe instead of Stabilize when there are no sticks (Stabilize would
+  idle the motors in the air).
+- **Take-off.** `takeoff_pending` holds AltHold's take-off request until
+  the vehicle leaves the ground: AltHold asks for a take-off only above a
+  0.3 m/s climb set point, which a target under 0.2 m (`ALT_P` 1.5) would
+  never give.
+- **Measured (simulation only, nano plant at 500 Hz, barometer only, 0.2
+  m/s gusts):** 90 % of 0.3 m in 1.30 s, highest 0.337 m, hover error
+  0.046 m, tilt 2.72 deg, touchdown 0.65 m/s; ground station closed in
+  the hover: loss seen after 2.9 s, landed 0.65 m/s; silent in the climb:
+  loss at 0.15 m, landed 0.69 m/s. **Drift 4.7 m in the 5 s hover**: no
+  position, the vehicle goes with its tilt error and the air; the tether
+  or net of ADR-0024 6.4 is required.
+- **Hot path:** 35623 -> 36280 instructions (+1.8 %): `handle_command`
+  +238 (the take-off), `step` +361 (the link supervision, the
+  height-loss choice, the take-off request, the freshness of RC taken
+  once a step), `arm_reject_reason` +26; baseline rewritten.
+- **Findings, not done here:** there is no tilt or crash cut-off for
+  multirotors (only the arm check looks at the tilt); a vehicle that
+  tips over in a commanded flight keeps its motors running until the
+  landing detection or a forced disarm. The landing's touchdown raises
+  `ActuatorSaturated` warnings on the nano plant (about 250 in the last
+  seconds of `commanded_hop_and_land`), as the virtual-stick landing
+  does.
+- **For OxiDeck** (not changed here): HEARTBEAT `type` 6 at 1 Hz while
+  connected; arm (400, param1 1); take off (22, param7 height); land
+  (21); stop (400, param1 0; param2 21196 in the air); repeat until the
+  COMMAND_ACK. Book: MAVLink contract, "Commanded flight without RC".
+
+## Room left in the parameter stores (measured 2026-11-19)
+
+- **Log header:** 1947 B of the 2048 B frame (`oxi_log::MAX_FIRMWARE_FRAME`)
+  with the core's 89 parameters (SITL header, measured from a
+  `sim-runner --log` file; 1905 B with 87 on 2026-11-18): 101 B left,
+  about four more parameters. The test
+  `header_round_trips` (`crates/log/src/tests.rs`) keeps it.
+- **Parameter store:** 2048 B, 21 B a parameter after 10 B of framing:
+  the core's 89 take 1879 B (the build-time assertion in
+  `crates/firmware/src/params.rs` counts these), 169 B left, eight more;
+  counted as on 2026-11-18 with the six `SERn_ALLOW` (95), 2005 B, room
+  for two.
 - Anything that needs many settings (an OSD layout) must not go into the
   core's table as it is: grow or split these first, or keep such settings
   outside the core's table. The OSD layout took the second way (ADR-0027):

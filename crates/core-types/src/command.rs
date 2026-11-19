@@ -45,7 +45,11 @@ pub enum Command {
     Disarm,
     /// Change mode.
     SetMode(FlightMode),
-    /// Take-off (air): the given height is in metres, above ground.
+    /// Take-off (air): the given height is in metres, above ground. A
+    /// multirotor takes it armed and landed, in Stabilize or AltHold with
+    /// a height estimate: it climbs in AltHold to the ground reference
+    /// (`Outputs::height_m` zero) plus `alt_m`, at most `TKO_ALT_MAX`, and
+    /// holds there level until another command.
     Takeoff {
         /// Target height, metres above ground.
         alt_m: f32,
