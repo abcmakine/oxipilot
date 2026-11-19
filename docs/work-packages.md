@@ -2487,6 +2487,36 @@ image version 4.
   (The RC, switches and RC-on-a-change logging were seen in the second
   run below.)
 
+## Bench notes (2026-11-19): first boot on a Crazyflie 2.1+
+
+- **Flashing:** the stock flash was read out first (1 MB over the ROM
+  DFU, kept outside the repository; bootloader at 0x08000000, stock
+  application to 0x0803FBFF, sectors 10 and 11 empty). Oxipilot written
+  at 0x08004000 and the board image at 0x080E0000 with `dfu-util`;
+  Bitcraze's bootloader untouched. Entry: battery out, button held while
+  USB goes in until the blue LED blinks fast.
+- **Seen:** USB serial port, `firmware crc ok`, barometer 99.67 kPa,
+  500 Hz loop. No IMU data: attitude and rates exactly zero.
+- **Cause (measured by reading the registers back):** on I2C the driver
+  made its pauses with chip-id reads addressed to the accelerometer.
+  A transfer to the accelerometer while it leaves suspend keeps it
+  suspended: `ACC_PWR_CONF` read 0x03 after every write, and `ACC_CONF`
+  kept its reset value because a suspended accelerometer ignores it.
+- **Fix (`oxi_drivers::imu::bmi088`):** pauses address the gyroscope;
+  out of suspend first, then on, then rate and range; each register is
+  read, written only when it differs, and the pass repeated until all
+  hold, else `DriverError::ConfigNotKept`. The status line shows why an
+  IMU did not start (`imu reg 0x7c reads 0x03`) and `imu: no sample yet`
+  in place of a meaningless temperature.
+- **After the fix, on USB power, no battery:** gyroscope, accelerometer
+  and attitude healthy, roll -0.6, pitch -0.6 degrees on the desk, height
+  0.00 m, IMU 39.5 C. Load 30 % at 500 Hz, worst step 948 us of 2000
+  (`i554 a361 l2 m14`: the IMU read on I2C takes 0.55 ms).
+- **Found, open:** after `dfu-util ... :leave` the board comes back in
+  DFU once when Oxipilot itself asked for the bootloader (a second write
+  with `:leave` starts it); syslink has received nothing (`rx 0`) since
+  the DFU entry, a power cycle not yet tried.
+
 ## Bench notes (2026-11-19): a vehicle on the desk shown in the air
 
 - **Seen:** OxiDeck showed the board about 3 m up after it had been

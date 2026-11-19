@@ -291,6 +291,10 @@ const BARO_NO_DRIVER: u8 = 7;
 /// Boot status code, reported as STATUSTEXT ([`boot_text`]).
 static BOOT: AtomicU8 = AtomicU8::new(BOOT_OK);
 static IMU_ERRORS: AtomicU8 = AtomicU8::new(0);
+/// Why the IMU's `init` failed, 0 when it did not: kind (1 chip id, 2 a
+/// register that did not keep its value, 3 the bus) in bits 16.., then
+/// two bytes of detail.
+static IMU_INIT_DETAIL: AtomicU32 = AtomicU32::new(0);
 static WANT_DFU: AtomicBool = AtomicBool::new(false);
 /// A plain reboot was accepted (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1).
 static WANT_REBOOT: AtomicBool = AtomicBool::new(false);
@@ -503,7 +507,21 @@ fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
     };
     let mut imu =
         ImuDev::create(s.driver.as_str(), handle, SensorId(0)).map_err(|_| BOOT_IMU_DRIVER)?;
-    imu.init().map_err(|_| BOOT_IMU_INIT)?;
+    imu.init().map_err(|e| {
+        // What the driver saw, for the status line (kind, register or
+        // expected value, value read).
+        let d = match e {
+            oxi_drivers::DriverError::WhoAmI { expected, got } => {
+                1 << 16 | u32::from(expected) << 8 | u32::from(got)
+            }
+            oxi_drivers::DriverError::ConfigNotKept { reg, got } => {
+                2 << 16 | u32::from(reg) << 8 | u32::from(got)
+            }
+            _ => 3 << 16,
+        };
+        IMU_INIT_DETAIL.store(d, Ordering::Relaxed);
+        BOOT_IMU_INIT
+    })?;
     Ok((imu, s.rotation))
 }
 
@@ -556,16 +574,28 @@ fn baro_status() -> StatusText {
             #[allow(clippy::cast_possible_truncation, reason = "plausible ranges")]
             let (pa, dc) = (s.pressure_pa as i32, (s.temp_c * 10.0) as i32);
             let it = IMU_TEMP_DC.load(Ordering::Relaxed);
-            write!(
-                t,
-                "baro {pa} Pa {}{}.{} C imu {}{}.{} C err {errs}",
-                if dc < 0 { "-" } else { "" },
-                (dc / 10).abs(),
-                (dc % 10).abs(),
-                if it < 0 { "-" } else { "" },
-                (it / 10).abs(),
-                (it % 10).abs()
-            )
+            let why = IMU_INIT_DETAIL.load(Ordering::Relaxed);
+            if why != 0 {
+                let (a, b) = ((why >> 8) & 0xFF, why & 0xFF);
+                match why >> 16 {
+                    1 => write!(t, "baro {pa} Pa; imu id want {a:#04x} got {b:#04x}"),
+                    2 => write!(t, "baro {pa} Pa; imu reg {a:#04x} reads {b:#04x}"),
+                    _ => write!(t, "baro {pa} Pa; imu bus error at init"),
+                }
+            } else if it == i32::MIN {
+                write!(t, "baro {pa} Pa; imu: no sample yet")
+            } else {
+                write!(
+                    t,
+                    "baro {pa} Pa {}{}.{} C imu {}{}.{} C err {errs}",
+                    if dc < 0 { "-" } else { "" },
+                    (dc / 10).abs(),
+                    (dc % 10).abs(),
+                    if it < 0 { "-" } else { "" },
+                    (it / 10).abs(),
+                    (it % 10).abs()
+                )
+            }
         }
         (BARO_STARTING | BARO_RUNNING, _) => write!(t, "baro: starting, err {errs}"),
         (code, _) => write!(
