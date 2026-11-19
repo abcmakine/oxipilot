@@ -38,3 +38,5 @@ addr = 0x76
 [out.motor]
 pins = ["PC6", "PC7", "PC8", "PC9"]
 protocol = "dshot600"
+
+[log.dest.usb]  # no log flash: the log can only stream over USB (ADR-0028)

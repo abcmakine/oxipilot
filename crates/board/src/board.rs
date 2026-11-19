@@ -46,6 +46,38 @@ pub struct BoardDef {
     /// Analog OSD chip (ADR-0027), when the board has one.
     #[serde(default)]
     pub osd: Option<OsdDef>,
+    /// Where the board can write its flight log (ADR-0028). Without it a
+    /// board with a `flash` sensor logs to that flash, as before.
+    #[serde(default)]
+    pub log: Option<LogDef>,
+}
+
+/// The `[log]` section: the log destinations the board offers
+/// (`[log.dest.<name>]`, names in [`crate::logdest::NAMES`]) and which
+/// one `LOG_DEST` 0 means.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogDef {
+    /// The destination of `LOG_DEST` 0; may be left out when only one is
+    /// listed.
+    pub default: Option<String>,
+    /// The destinations, by name.
+    #[serde(default)]
+    pub dest: BTreeMap<String, LogDestDef>,
+}
+
+/// One `[log.dest.<name>]` entry and its limits.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogDestDef {
+    /// The highest `LOG_MODE` the destination carries (1 normal, 2 replay;
+    /// default 2). A higher `LOG_MODE` is lowered to it, visibly.
+    pub max_mode: Option<u8>,
+    /// Start address of a memory region (only a destination that is a
+    /// region of the MCU's own flash has one).
+    pub address: Option<u32>,
+    /// Size of that region, bytes.
+    pub size: Option<u32>,
 }
 
 /// The `[osd]` section: the character-overlay chip and where it is wired.
@@ -229,6 +261,29 @@ pub struct OutputDef {
     /// All channels of one timer run at one frequency, so outputs that end
     /// up on the same timer must agree (boardlint checks it).
     pub pwm_hz: Option<u32>,
+    /// Motor group only: the frame position each pin drives (1..8, the
+    /// core's numbering of `OUTn_FUNC`), in pin order. What `OUTn_FUNC` -1
+    /// means on this board; a vehicle built as a product (the motors
+    /// soldered to the board) knows it. Without it the frame's default.
+    #[serde(default)]
+    pub positions: Option<Vec<u8>>,
+    /// Motor group only: which way the rotors turn against the frame
+    /// table (`frame`: as the table, front right counter-clockwise on a
+    /// quad X; `reversed`: every rotor the other way). A fact of a vehicle
+    /// built as a product; it sets the yaw sign of the mixer. Not
+    /// `MOT_REV`, which reverses an ESC's motor.
+    #[serde(default)]
+    pub spin: Option<Spin>,
+}
+
+/// The rotors' turning direction against the frame table.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Spin {
+    /// As the frame table.
+    Frame,
+    /// Every rotor the other way.
+    Reversed,
 }
 
 /// Board definition from TOML text. The error text has the line/column and the field name.

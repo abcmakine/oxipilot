@@ -221,7 +221,7 @@ pub struct ComplianceConfig {
     pub traffic_required: bool,
     /// Bench profile (props off, on the desk): Remote ID is not required,
     /// and the autopilot scales the motors into idle ..
-    /// `core_autopilot::BENCH_MOTOR_MAX` and disarms after
+    /// `core_autopilot::BENCH_MOTOR_MAX` (50 %) and disarms after
     /// `core_autopilot::BENCH_ARM_LIMIT`, so the profile cannot stand in for
     /// a regulated flight. Chosen at boot (parameter `BENCH_PROFILE`) and
     /// recorded in the log header.

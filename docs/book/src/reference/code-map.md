@@ -21,10 +21,11 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Disarm after idling | lib.rs `update_idle_disarm` (`DISARM_IDLE_T`; 1 s `FAILSAFE_DISARM_AFTER` in Return and SafetyOverride) |
 | The transmitter's switches | lib.rs `rc_switches`, `kill_switch_on`, `rc_channel_us`, `mode_switch_position`; `params::mode_from_code` |
 | Stick mapping and channel clashes | lib.rs `stick` (`RC_MAP_*`); `params::rc_channels_valid` |
-| Thrust gain (thrust-to-weight learned in flight) | lib.rs `learn_thrust_gain`, applied at the top of `control`; stored at disarm in `store_thrust_gain` (`THR_GAIN`), saved by the board in `crates/firmware/src/params.rs` `gain_save_task` |
+| Hover thrust (learned in flight, PX4's estimator) | `hover.rs`; lib.rs `learn_hover` at the top of `control`; stored at disarm in `store_hover` (`THR_HOVER`), saved by the board in `crates/firmware/src/params.rs` `gain_save_task` |
+| Rate loop (PX4's PID) and the mixer normalisation | `core-control` `AttitudeController::update_rate`; lib.rs `authority`, the maybe-landed rule and `takeoff_ramp_limit` in `control` |
 | Expo in Manual | lib.rs `expo` (`ACRO_EXPO`, `ACRO_EXPO_Y`), used in the Manual branch of `control` |
 | Bench limits | lib.rs `bench_scale` (`BENCH_MOTOR_MAX`), `BENCH_ARM_LIMIT` check at the top of `step`; profile chosen in firmware `main` from `BENCH_PROFILE` |
-| Attitude and rate control | `crates/core-control` `AttitudeController::update`, `update_rate` (INDI); setpoints in lib.rs `stick_attitude_setpoint`, `position_attitude_setpoint` |
+| Attitude and rate control | `crates/core-control` `AttitudeController::update`, `update_rate` (PX4's rate PID, ADR-0030); setpoints in lib.rs `stick_attitude_setpoint`, `position_attitude_setpoint` |
 | Height and position loops | `ClimbRateController::update`, `HorizontalVelocityController::update`, `tilt_from_accel`, `tilt_compensate`; lib.rs `althold_climb_setpoint` |
 | Return phases | lib.rs `enter_return`, `advance_return` (`RtlPhase`) |
 | Land ("land here") | lib.rs `handle_command` arm `Command::Land` / `SetMode(Land)`, `enter_land`; flown by the `SafetyOverride \| Land` branch of `control` |

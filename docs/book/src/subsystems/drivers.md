@@ -103,8 +103,8 @@ writes what `Session::poll` returns:
 - RSSI for the status text and the virtual sticks' `LinkQuality`.
 
 Commander setpoints (CRTP port 3) are not mapped to RC: the pilot input is
-MAVLink `MANUAL_CONTROL` in the tunnel. A status slot (`syslink usart6 rx
-tx bad flow rssi drop`) is added to the rotation while the port runs.
+MAVLink `MANUAL_CONTROL` in the tunnel. A status slot (`sysl rx dr up
+hb`) is added to the rotation while the port runs.
 
 ## ESC output (DShot)
 
@@ -119,7 +119,7 @@ spin a motor. The output is built so that cannot happen by mistake:
   the lowest throttle.
 - **Arming needs a live RC link** (the arm switch or the ground station,
   ADR-0015) and passes the core's checks, Remote ID included, so on the bench `BENCH_PROFILE` is needed
-  (motors scaled to at most 30 %, 60 s).
+  (motors scaled to at most 50 %, 60 s).
 - **Pins start low** (no signal, never throttle).
 - **Transport:** CPU-timed GPIO in the control interrupt
   (`platform_embassy::dshot`): all motors in parallel, bit timing from the
@@ -181,7 +181,7 @@ nothing of it has run on a board yet.**
   rejected replies since the last line, frames not captured, captures cut)
   or a warning naming what is missing; MAVLink `ESC_STATUS` at 5 Hz over
   USB.
-- **Not used for control yet:** INDI and an RPM filter are later steps.
+- **Used for the RPM notch only** (ADR-0030: no INDI actuator state); no other control use yet.
 
 Computed (not measured) cost: under 1.5 us more with interrupts masked,
 2 to 4 us more per control step, about 40 us per step of decoding in the
@@ -240,17 +240,14 @@ alone holds it:
   voltage that stopped for 1 s), the cell count is unknown, or the voltage
   is outside 2.5..4.5 V a cell. The motor test is not scaled. DShot
   outputs never are (an ESC regulates by itself).
-- **With the learned thrust gain (`THR_GAIN`):** the core's thrust model
-  and its gain learner both work on the command, before the scaling. With
-  compensation a command gives its full-pack thrust at any charge, so the
-  learner sees one steady command-to-thrust relation and `THR_GAIN` holds
-  the full-pack gain (mass, motors, propellers), not the state of charge;
-  the factor takes the fast, known part, the gain the slow rest. Below
-  1/1.3 of full (about 3.2 V a cell) or where a scaled duty reaches 100 %,
-  the thrust falls short of the model and the learner sees it as it would
-  without compensation. A gain learned before compensation existed was
-  learned at whatever charge that flight had: learn it again.
-  `SERVO_OUTPUT_RAW` shows the command, not the scaled duty.
+- **With the learned hover thrust (`THR_HOVER`, ADR-0030):** the core
+  works on the command, before the scaling. With compensation a command
+  gives its full-pack thrust at any charge, so the hover estimate sees one
+  steady command-to-thrust relation and `THR_HOVER` holds the full-pack
+  value, not the state of charge; the factor takes the fast, known part,
+  the estimate the slow rest. Below 1/1.3 of full (about 3.2 V a cell) or
+  where a scaled duty reaches 100 %, the thrust falls short and the
+  estimate follows it.
 
 Nothing of this has run on a board (host tests and builds only).
 
@@ -272,7 +269,12 @@ Nothing of this has run on a board (host tests and builds only).
   ESCs are usually powered after the board (USB first, battery later).
   Nothing is stored in the ESC. `MOT_REV` is relative to the direction
   stored in the ESC: changing that setting in an ESC tool flips the
-  output again (ADR-0018).
+  output again (ADR-0018). It reverses a motor so it turns the frame's way; it
+  does not tell the core anything, and on brushed outputs it does nothing
+  (no ESC to command). Rotors that turn the other way from the frame table
+  on purpose are the board file's `spin = "reversed"`
+  ([Board definition](board-image.md)), which flips the mixer's yaw
+  sign.
 - **Which ESC firmware** is on each output: [ESC link and
   identification](esc-link.md) asks the ESC bootloaders over the same
   wires (`COMMAND_LONG` 31011, read-only); DShot stops for that session.

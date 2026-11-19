@@ -54,12 +54,6 @@ pub struct SimConfig {
     pub gust: GustConfig,
     /// Compliance configuration of the autopilot (geofence, Remote ID).
     pub compliance: ComplianceConfig,
-    /// The vehicle model the autopilot is built with. `None` (default): the
-    /// reference vehicle, whatever `quad` is (SITL's long-standing setup).
-    /// `Some(inches)`: what the board builds from `VEH_PROP_IN`
-    /// (`MultirotorParams::for_prop`, ADR-0020), so the autopilot of one
-    /// vehicle can fly against the plant of another.
-    pub controller_prop_in: Option<f32>,
     /// The autopilot's `GYRO_LPF_HZ` at boot; `None`: the default.
     pub gyro_lpf_hz: Option<f32>,
     /// The parameter table the autopilot boots with, as a board loads it
@@ -70,6 +64,11 @@ pub struct SimConfig {
     /// core); `None` (default): no battery sensor, as on a board without
     /// one.
     pub battery: Option<sim_vehicles::battery::BatteryParams>,
+    /// Slope of the floor the vehicle starts on, `[roll, pitch]` rad: the
+    /// body starts with this attitude and the plant's ground holds it
+    /// there until the thrust lifts it (the ground model has no tipping and
+    /// no sliding). Level by default.
+    pub floor_tilt_rad: [f32; 2],
 }
 
 /// Gust model: a first-order Gauss-Markov process per axis.
@@ -97,10 +96,10 @@ impl Default for SimConfig {
             quad: QuadParams::quad_x_2kg(),
             gust: GustConfig::default(),
             compliance: ComplianceConfig::sitl(),
-            controller_prop_in: None,
             gyro_lpf_hz: None,
             params: None,
             battery: None,
+            floor_tilt_rad: [0.0; 2],
         }
     }
 }
@@ -173,7 +172,17 @@ pub struct Sim {
     battery: Option<sim_vehicles::battery::Battery>,
     /// Fault injection: the battery monitor sends no samples.
     battery_silent: bool,
+    /// A simulated ground station sends its heartbeat at 1 Hz
+    /// ([`Sim::set_gcs_link`]); off by default.
+    gcs_link: bool,
+    gcs_next_us: u64,
+    /// A heartbeat for the next step (the MAVLink bridge got one).
+    gcs_heartbeat: bool,
 }
+
+/// Ground-station heartbeat period of the simulated link (1 Hz, the
+/// MAVLink convention).
+const GCS_HEARTBEAT_PERIOD_US: u64 = 1_000_000;
 
 /// Battery monitor sample period (10 Hz, a typical ADC task rate).
 const BATTERY_PERIOD_US: u64 = 100_000;
@@ -246,14 +255,17 @@ impl Sim {
         reason = "the period is positive"
     )]
     pub fn new(cfg: SimConfig) -> Self {
-        // The core knows the frame (as FRAME_TYPE tells the firmware), not
-        // the simulated vehicle's mass or motors.
+        // The core knows the frame (as FRAME_TYPE tells the firmware) and
+        // the rotors' spin (as the board file tells it, ADR-0024), nothing
+        // of the simulated vehicle's size, mass or motors (ADR-0030): the
+        // board builds the same vehicle (`params::vehicle`).
         let frame = core_vehicle::Frame::from_code(i32::from(cfg.quad.frame))
             .unwrap_or(core_vehicle::Frame::QuadX);
-        let model = cfg.controller_prop_in.map_or_else(
-            || core_vehicle::MultirotorParams::reference_on(frame),
-            |d| core_vehicle::MultirotorParams::for_prop(frame, d),
+        let mut model = core_autopilot::params::vehicle(
+            &core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
+            cfg.quad.spin_reversed,
         );
+        model.frame = frame;
         let mut ap_cfg = Config {
             loop_rate_hz: cfg.rate_hz,
             rng_seed: cfg.seed,
@@ -263,6 +275,24 @@ impl Sim {
         };
         if let Some(p) = cfg.params {
             ap_cfg.params = p;
+        } else {
+            // Without a table of its own the core boots as on an airframe
+            // file (PX4's SITL airframes set `MPC_THR_HOVER` the same way):
+            // the plant's hover command as `THR_HOVER` and its drag over mass
+            // as `EKF_DRAG` (ADR-0030). Tests that give a table measure what
+            // that table does.
+            let h = QuadX::new(cfg.quad).hover_command(&cfg.env);
+            let drag = cfg.quad.drag_ns_per_m / cfg.quad.mass_kg;
+            for (name, v) in [
+                ("THR_HOVER", h.clamp(0.1, 0.8)),
+                ("EKF_DRAG", drag.clamp(0.0, 1.0)),
+            ] {
+                let _ = ap_cfg.params.set(
+                    &core_types::ParamId::from_name(name),
+                    core_types::ParamValue::F32(v),
+                    false,
+                );
+            }
         }
         if let Some(hz) = cfg.gyro_lpf_hz {
             let _ = ap_cfg.params.set(
@@ -272,7 +302,14 @@ impl Sim {
             );
         }
         Self {
-            body: BodyState::at_altitude(cfg.initial_alt_m),
+            body: BodyState {
+                att: sim_physics::Quat::from_euler(
+                    cfg.floor_tilt_rad[0],
+                    cfg.floor_tilt_rad[1],
+                    0.0,
+                ),
+                ..BodyState::at_altitude(cfg.initial_alt_m)
+            },
             quad: QuadX::new(cfg.quad),
             sensors: SensorSuite::new(cfg.seed, cfg.origin),
             ap: Autopilot::new(ap_cfg),
@@ -296,6 +333,9 @@ impl Sim {
             watchdog_resets: 0,
             battery: cfg.battery.map(sim_vehicles::battery::Battery::new),
             battery_silent: false,
+            gcs_link: false,
+            gcs_next_us: 0,
+            gcs_heartbeat: false,
             cfg,
         }
     }
@@ -317,6 +357,7 @@ impl Sim {
             params,
             reset_cause: c.reset_cause,
             board_outputs: c.board_outputs,
+            board_positions: c.board_positions,
             platform_fault: c.platform_fault,
         };
         let mut sink = LogSink {
@@ -421,6 +462,22 @@ impl Sim {
     /// RC-loss scenarios). Frames go to the core at 50 Hz.
     pub fn set_rc(&mut self, sticks: Option<[u16; 4]>) {
         self.rc_sticks = sticks;
+    }
+
+    /// A simulated ground station: `true` sends its HEARTBEAT to the core
+    /// at 1 Hz from the next step (the first at once), `false` stops it
+    /// (the link is gone). Off by default: the core sees no ground station.
+    pub fn set_gcs_link(&mut self, on: bool) {
+        if on && !self.gcs_link {
+            self.gcs_next_us = self.k * self.period_us;
+        }
+        self.gcs_link = on;
+    }
+
+    /// A ground-station heartbeat reaches the core at the next step (the
+    /// MAVLink bridge received one).
+    pub fn gcs_heartbeat(&mut self) {
+        self.gcs_heartbeat = true;
     }
 
     /// Simulated Remote ID transmitter: the report given to the core every
@@ -577,6 +634,11 @@ impl Sim {
                     current_a: Some(b.current_a()),
                 }]
             });
+        let mut gcs_heartbeat = core::mem::take(&mut self.gcs_heartbeat);
+        if self.gcs_link && t_us >= self.gcs_next_us {
+            self.gcs_next_us = t_us + GCS_HEARTBEAT_PERIOD_US;
+            gcs_heartbeat = true;
+        }
         let commands = core::mem::take(&mut self.pending);
         let params = core::mem::take(&mut self.pending_params);
         let mission = self.pending_mission.take();
@@ -591,6 +653,7 @@ impl Sim {
             params: &params,
             remote_id: self.remote_id,
             mission: mission.as_deref(),
+            gcs_heartbeat,
             ..Inputs::empty()
         };
 
@@ -774,6 +837,8 @@ mod tests_flight;
 mod tests_mission;
 #[cfg(test)]
 mod tests_nano;
+#[cfg(test)]
+mod tests_takeoff;
 #[cfg(test)]
 mod tests_timing;
 #[cfg(test)]

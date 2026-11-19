@@ -50,15 +50,15 @@ pub fn boot() -> Params {
     };
     BOOT.store(code, Ordering::Relaxed);
     BOOT_GAIN.store(
-        p.f32(core_autopilot::params::THR_GAIN).to_bits(),
+        p.f32(core_autopilot::params::THR_HOVER).to_bits(),
         Ordering::Relaxed,
     );
     p
 }
 
-/// `THR_GAIN` as loaded at boot (f32 bits): what the flash holds.
+/// `THR_HOVER` as loaded at boot (f32 bits): what the flash holds.
 static BOOT_GAIN: AtomicU32 = AtomicU32::new(0x3F80_0000);
-/// When the core last wrote a learned gain (`Event::ThrustGainLearned`),
+/// When the core last wrote a learned gain (`Event::HoverThrustLearned`),
 /// ms since boot; 0 = nothing to save.
 static GAIN_AT_MS: AtomicU32 = AtomicU32::new(0);
 /// Wait after the disarm before the automatic save: the log writes at the
@@ -75,15 +75,15 @@ pub fn gain_differs(gain: f32) -> bool {
     !(stored > 0.0 && (gain / stored - 1.0).abs() < GAIN_SAVE_MIN_CHANGE)
 }
 
-/// Whether `THR_GAIN_SAVE` lets the board save a learned gain by itself
+/// Whether `THR_HOVER_SAVE` lets the board save a learned hover thrust by itself
 /// (default: no, the operator's Save keeps it).
 pub fn gain_autosave() -> bool {
     TABLE
         .latest()
-        .is_some_and(|p| p.i32(core_autopilot::params::THR_GAIN_SAVE) == 1)
+        .is_some_and(|p| p.i32(core_autopilot::params::THR_HOVER_SAVE) == 1)
 }
 
-/// The core wrote a learned thrust gain at disarm (B5); called from the
+/// The core wrote the learned hover thrust at disarm (B5); called from the
 /// control interrupt. The save follows in [`gain_save_task`].
 pub fn note_gain(gain: f32) {
     if gain_autosave() && gain_differs(gain) {
@@ -92,10 +92,10 @@ pub fn note_gain(gain: f32) {
     }
 }
 
-/// Saves the table after a learned thrust gain (B5): [`GAIN_SAVE_DELAY_MS`]
+/// Saves the table after a learned hover thrust (B5): [`GAIN_SAVE_DELAY_MS`]
 /// after the disarm, when still disarmed and nothing else holds the board
 /// (ESC link session, log download). Arming first drops it: the next
-/// disarm writes the gain again. The save is the ground station's Save
+/// disarm writes it again. The save is the ground station's Save
 /// (across a reset, `param_flash`): the board restarts.
 #[embassy_executor::task]
 pub async fn gain_save_task() -> ! {
@@ -120,7 +120,7 @@ pub async fn gain_save_task() -> ! {
         GAIN_AT_MS.store(0, Ordering::Relaxed);
         let gain = TABLE
             .latest()
-            .map_or(1.0, |p| p.f32(core_autopilot::params::THR_GAIN));
+            .map_or(1.0, |p| p.f32(core_autopilot::params::THR_HOVER));
         if gain_autosave() && gain_differs(gain) && fits() && !crate::is_armed() {
             crate::escid::SAVE_PENDING.store(true, Ordering::Relaxed);
             save();

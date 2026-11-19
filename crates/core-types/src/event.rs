@@ -149,12 +149,12 @@ pub enum Event {
     },
     /// The last mission item was completed; the vehicle holds position.
     MissionFinished,
-    /// The vehicle disarmed after a flight that learned its thrust gain;
-    /// `THR_GAIN` now holds it (in effect from the next arm) and the
-    /// platform saves it (B5).
-    ThrustGainLearned {
-        /// Real thrust-to-weight over the vehicle model's.
-        gain: f32,
+    /// The vehicle disarmed after a flight that learned its hover thrust;
+    /// `THR_HOVER` now holds it (in effect from the next arm) and the
+    /// platform saves it (B5, ADR-0030).
+    HoverThrustLearned {
+        /// Normalised collective that holds a hover.
+        hover: f32,
     },
     /// A battery was found: `cells` from `BAT_CELLS`, or counted from the
     /// voltage when `BAT_CELLS` is 0.
@@ -180,6 +180,78 @@ pub enum Event {
     RcLost,
     /// RC link restored.
     RcRestored,
+    /// The ground station's heartbeat stopped while armed with `RC_NEED`
+    /// 0 (the ground station is the supervising link); the failsafe acts
+    /// as for an RC loss.
+    GroundStationLost,
+    /// The ground station's heartbeat is back after a loss.
+    GroundStationRestored,
+    /// A thrust hop (`Command::ThrustHop`) started, with the arguments in
+    /// effect after the core's clamping.
+    ThrustHopStarted {
+        /// Level motor command the hop ramps to, `[0, 1]`.
+        ceiling: f32,
+        /// Ramp time, s.
+        ramp_s: f32,
+        /// Hold time, s.
+        hold_s: f32,
+    },
+    /// A thrust hop ended or started its ramp down early, and why. The
+    /// disarm follows when the ramp down reaches idle (`ModeChanged`); with
+    /// `Disarmed` and `ModeChanged` the motors stopped at once.
+    ThrustHopEnded {
+        /// Why.
+        reason: HopEnd,
+    },
+    /// The tilt cut-off stopped the motors: armed in a self-levelling mode,
+    /// the vehicle was tilted beyond the limit for the cut-off time (it
+    /// tipped over or crashed).
+    TiltCutoff {
+        /// Tilt when it acted, degrees (saturates at 180).
+        tilt_deg: u8,
+    },
+}
+
+/// Why a thrust hop ended. The numbers are part of the log schema.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum HopEnd {
+    /// The hold time ran out: the planned ramp down.
+    Completed = 0,
+    /// A `Land` command: ramp down from the current thrust.
+    Land = 1,
+    /// The supervising link (ground station, or RC when it supervises) was
+    /// lost: ramp down.
+    LinkLost = 2,
+    /// The battery reached its critical level: ramp down.
+    BatteryCritical = 3,
+    /// The attitude estimate was lost: ramp down with rate damping only.
+    AttitudeLost = 4,
+    /// The vehicle disarmed (disarm, forced disarm, kill switch, the bench
+    /// time limit, the tilt cut-off): the motors stopped at once.
+    Disarmed = 5,
+    /// Another mode took over (a mode command, the geofence): the hop is
+    /// dropped and that mode flies.
+    ModeChanged = 6,
+}
+
+impl HopEnd {
+    /// Every reason, in code order.
+    pub const ALL: [Self; 7] = [
+        Self::Completed,
+        Self::Land,
+        Self::LinkLost,
+        Self::BatteryCritical,
+        Self::AttitudeLost,
+        Self::Disarmed,
+        Self::ModeChanged,
+    ];
+
+    /// The reason of a code, if it is one.
+    #[must_use]
+    pub fn from_code(c: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|o| *o as u8 == c)
+    }
 }
 
 impl Event {
@@ -189,13 +261,18 @@ impl Event {
         match self {
             Self::ModeChanged { .. }
             | Self::RcRestored
+            | Self::GroundStationRestored
             | Self::GeofenceRestored
             | Self::MissionAccepted { .. }
             | Self::MissionItemStarted { .. }
             | Self::MissionFinished
             | Self::AccelCalSide { .. }
-            | Self::ThrustGainLearned { .. }
+            | Self::HoverThrustLearned { .. }
             | Self::BatteryDetected { .. }
+            | Self::ThrustHopStarted { .. }
+            | Self::ThrustHopEnded {
+                reason: HopEnd::Completed | HopEnd::Land,
+            }
             | Self::AccelCalibration { ok: true }
             | Self::MagCalProgress { .. }
             | Self::MagCalibration {
@@ -213,6 +290,7 @@ impl Event {
             | Self::AccelCalibration { ok: false }
             | Self::MagCalibration { .. }
             | Self::MissionRejected { .. }
+            | Self::ThrustHopEnded { .. }
             | Self::BatteryWarning { .. } => Severity::Warning,
             Self::SensorTimeout { .. }
             | Self::GeofenceBreach { .. }
@@ -220,7 +298,9 @@ impl Event {
             | Self::LoopOverrun { .. }
             | Self::TimeRegression { .. }
             | Self::RcLost
+            | Self::GroundStationLost
             | Self::RemoteIdFailed
+            | Self::TiltCutoff { .. }
             | Self::BatteryCritical { .. } => Severity::Critical,
         }
     }
@@ -364,6 +444,10 @@ pub enum RejectReason {
     /// answering (`Inputs::esc_rpm`): an ESC that does not understand
     /// bidirectional DShot does not spin, which must show before arming.
     NoEscRpm,
+    /// `RC_NEED` is 0 (the ground station supervises the flight) and no
+    /// ground-station heartbeat arrived within the link timeout
+    /// (`Inputs::gcs_heartbeat`): nothing would notice the link go silent.
+    NoGroundStation,
 }
 
 /// Fixed-capacity event queue.

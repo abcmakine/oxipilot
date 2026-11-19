@@ -11,9 +11,10 @@
 //!   dt: varint µs                  since the previous step (0 for the first)
 //!   mask: u16                      which inputs are present (bits below)
 //!   for each present list: count varint, then the items
-//!   (bits 11, motor outputs held, and 12, system overloaded, have no
-//!   payload: the bit is the value; bit 13, battery samples, and bit 14,
-//!   ESC rpm replies, are lists written last, in that order)
+//!   (bits 11, motor outputs held, 12, system overloaded, and 15, a
+//!   ground-station heartbeat, have no payload: the bit is the value;
+//!   bit 13, battery samples, and bit 14, ESC rpm replies, are lists
+//!   written last, in that order)
 //!   IMU items: t as a zigzag varint relative to the step time, then the
 //!              rest as in `STEP`; other items exactly as in `STEP`
 //! ```
@@ -48,8 +49,9 @@ const OVERLOADED: u16 = 1 << 12;
 const BATTERY: u16 = 1 << 13;
 /// `Inputs::esc_rpm` (schema 20); a list, written after the battery.
 const ESC_RPM: u16 = 1 << 14;
-#[cfg(any(feature = "alloc", test))]
-const KNOWN: u16 = (1 << 15) - 1;
+/// `Inputs::gcs_heartbeat` (schema 22); no payload. The last free bit:
+/// another input needs a wider mask (a schema change).
+const GCS_HEARTBEAT: u16 = 1 << 15;
 
 pub(crate) fn put_varint(w: &mut Writer<'_>, mut v: u64) {
     loop {
@@ -108,6 +110,7 @@ fn mask_of(i: &Inputs<'_>) -> u16 {
         (OVERLOADED, !i.system_overloaded),
         (BATTERY, i.battery.is_empty()),
         (ESC_RPM, i.esc_rpm.is_empty()),
+        (GCS_HEARTBEAT, !i.gcs_heartbeat),
     ] {
         if !empty {
             m |= bit;
@@ -291,7 +294,7 @@ mod decode {
     use core_types::{ImuSample, Timestamp, Vec3};
 
     use super::{
-        AIRSPEED, BARO, BATTERY, COMMANDS, ESC_RPM, GNSS, HELD, IMU, KNOWN, MAG, MISSION,
+        AIRSPEED, BARO, BATTERY, COMMANDS, ESC_RPM, GCS_HEARTBEAT, GNSS, HELD, IMU, MAG, MISSION,
         OVERLOADED, PARAMS, RANGE, RC, REMOTE_ID, get_varint, unzigzag,
     };
     use crate::LoggedStep;
@@ -309,7 +312,7 @@ mod decode {
     /// Every step of a `BLOCK` payload, in order.
     ///
     /// # Errors
-    /// Truncated or malformed payload, or an unknown mask bit.
+    /// Truncated or malformed payload.
     pub fn decode_block(payload: &[u8]) -> Result<Vec<LoggedStep>, DecodeError> {
         let mut r = Reader::new(payload);
         let mut t = u64::get(&mut r)?;
@@ -319,10 +322,9 @@ mod decode {
                 .checked_add(get_varint(&mut r)?)
                 .ok_or(DecodeError::Truncated)?;
             let step_t = Timestamp::from_micros(t);
+            // Every bit of the mask is in use (schema 22), so none is
+            // unknown; an older schema is refused at the header.
             let mask = u16::get(&mut r)?;
-            if mask & !KNOWN != 0 {
-                return Err(DecodeError::BadTag(0xFE));
-            }
             let mut s = LoggedStep {
                 t: step_t,
                 ..LoggedStep::default()
@@ -373,6 +375,7 @@ mod decode {
             }
             s.motor_outputs_held = mask & HELD != 0;
             s.system_overloaded = mask & OVERLOADED != 0;
+            s.gcs_heartbeat = mask & GCS_HEARTBEAT != 0;
             if mask & BATTERY != 0 {
                 s.battery = get_list(&mut r)?;
             }

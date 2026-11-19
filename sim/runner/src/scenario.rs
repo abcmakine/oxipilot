@@ -11,6 +11,7 @@
 //! seed = 7                      # optional, default 1
 //! initial_alt_m = 10.0          # optional, default 0
 //! wind_ned_mps = [3.0, 0.0, 0.0] # optional, constant wind
+//! params = { RC_NEED = 0 }      # optional, the core's table at boot
 //!
 //! [[events]]
 //! t_s = 1.0
@@ -18,6 +19,24 @@
 //! target = "imu0"               # imu0 | baro0 | gnss0 | mag0
 //! mode = "dropout"              # off | dropout | corrupt (imu0 only)
 //! prob = 0.5                    # dropout only
+//!
+//! [[events]]
+//! t_s = 6.0
+//! kind = "command"              # a ground-station command to the core
+//! command = "takeoff"           # arm | disarm | takeoff | land | thrust_hop
+//! alt_m = 0.3                   # takeoff only
+//! # thrust_hop: ceiling = 0.74 (level motor command), ramp_s, hold_s
+//!
+//! [[events]]
+//! t_s = 7.0
+//! kind = "motor_fault"          # the plant's motor `motor` (0-based)
+//! motor = 2                     # gives `scale` of its thrust (0: dead)
+//! scale = 0.0
+//!
+//! [[events]]
+//! t_s = 12.0
+//! kind = "gcs_link_down"        # the 1 Hz ground-station heartbeat stops
+//!                               # (gcs_link_up starts it)
 //!
 //! [[assert]]
 //! check = "events"
@@ -36,11 +55,12 @@
 //! If no `from_s`/`to_s` window is given, the check covers the whole run. A step's
 //! time is its start time.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use core_types::{Event, FlightMode, Severity};
+use core_types::{Command, Event, FlightMode, ParamValue, Severity};
 use serde::Deserialize;
 use sim_physics::V3;
 
@@ -95,6 +115,64 @@ pub struct Header {
     /// board without a battery sensor).
     #[serde(default)]
     pub battery: Option<BatteryDef>,
+    /// Errors put into the plant and the sensors (`[scenario.plant]`),
+    /// none if not given: what a real small vehicle carries (ADR-0030).
+    #[serde(default)]
+    pub plant: Option<PlantErrors>,
+    /// Parameters the core boots with, by name (the rest are defaults), as
+    /// a board loads its stored table. Nothing about the plant's size
+    /// reaches the core (ADR-0030).
+    #[serde(default)]
+    pub params: BTreeMap<String, f32>,
+}
+
+/// `[scenario.plant]`: the errors of a real vehicle, all optional. The core
+/// is told none of them.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlantErrors {
+    /// Per-motor thrust multiplier, the frame table's order.
+    pub thrust_scale: Option<[f32; 4]>,
+    /// Centre of gravity from the motors' centre, body FRD, m.
+    pub cg_offset_m: Option<[f32; 3]>,
+    /// Floor slope the vehicle starts on, `[roll, pitch]`, degrees.
+    pub floor_tilt_deg: Option<[f32; 2]>,
+    /// Yaw moment per newton of thrust, m.
+    pub yaw_per_thrust_m: Option<f32>,
+    /// Motor time constant, s.
+    pub motor_tau_s: Option<f32>,
+    /// Viscous yaw friction of the floor, N·m·s (absent: the floor holds
+    /// the yaw).
+    pub yaw_friction_nms: Option<f32>,
+    /// Fixed accelerometer offset, body, m/s².
+    pub accel_offset_mps2: Option<[f32; 3]>,
+}
+
+impl PlantErrors {
+    fn validate(&self) -> Result<(), String> {
+        let ok = self
+            .thrust_scale
+            .is_none_or(|t| t.iter().all(|v| finite_in(*v, 0.5, 1.5)))
+            && self
+                .cg_offset_m
+                .is_none_or(|c| c.iter().all(|v| finite_in(*v, -0.05, 0.05)))
+            && self
+                .floor_tilt_deg
+                .is_none_or(|f| f.iter().all(|v| finite_in(*v, -20.0, 20.0)))
+            && self
+                .yaw_per_thrust_m
+                .is_none_or(|v| finite_in(v, -0.01, 0.01))
+            && self.motor_tau_s.is_none_or(|v| finite_in(v, 0.005, 0.5))
+            && self.yaw_friction_nms.is_none_or(|v| finite_in(v, 0.0, 1.0))
+            && self
+                .accel_offset_mps2
+                .is_none_or(|a| a.iter().all(|v| finite_in(*v, -2.0, 2.0)));
+        if ok {
+            Ok(())
+        } else {
+            Err("scenario.plant: a value out of range (thrust_scale 0.5..1.5, cg_offset_m within 5 cm, floor_tilt_deg within 20, yaw_per_thrust_m within 0.01, motor_tau_s 0.005..0.5, yaw_friction_nms 0..1, accel_offset_mps2 within 2)".into())
+        }
+    }
 }
 
 /// `battery = { cells = 4, charge = 0.05 }`: the 4S 5 Ah model
@@ -133,6 +211,9 @@ pub enum Vehicle {
     /// 2 kg X-quad (`QuadParams::quad_x_2kg`).
     #[serde(rename = "quad_x_2kg")]
     QuadX2kg,
+    /// 30 g brushed nano quad (`QuadParams::quad_nano`).
+    #[serde(rename = "quad_nano")]
+    QuadNano,
 }
 
 /// `[[events]]` entry.
@@ -144,14 +225,52 @@ pub struct FaultEvent {
     pub t_s: f32,
     /// Event kind.
     pub kind: EventKind,
-    /// Target sensor.
-    pub target: Target,
+    /// Target sensor (sensor events only).
+    #[serde(default)]
+    pub target: Option<Target>,
     /// Fault mode (required for `sensor_fault`).
     #[serde(default)]
     pub mode: Option<FaultMode>,
     /// Probability that a sample is lost, `[0, 1]` (`dropout` only).
     #[serde(default)]
     pub prob: Option<f32>,
+    /// The command (`command` only).
+    #[serde(default)]
+    pub command: Option<CommandName>,
+    /// Take-off height, m (`command = "takeoff"` only).
+    #[serde(default)]
+    pub alt_m: Option<f32>,
+    /// Thrust hop ceiling, level motor command (`command = "thrust_hop"`).
+    #[serde(default)]
+    pub ceiling: Option<f32>,
+    /// Thrust hop ramp time, s (`command = "thrust_hop"`).
+    #[serde(default)]
+    pub ramp_s: Option<f32>,
+    /// Thrust hop hold time, s (`command = "thrust_hop"`).
+    #[serde(default)]
+    pub hold_s: Option<f32>,
+    /// Plant motor index, 0-based (`motor_fault` only).
+    #[serde(default)]
+    pub motor: Option<usize>,
+    /// Share of its thrust the motor still gives, `[0, 1]` (`motor_fault`).
+    #[serde(default)]
+    pub scale: Option<f32>,
+}
+
+/// A ground-station command a scenario can send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandName {
+    /// `Command::Arm`.
+    Arm,
+    /// `Command::Disarm`.
+    Disarm,
+    /// `Command::Takeoff` (needs `alt_m`).
+    Takeoff,
+    /// `Command::Land`.
+    Land,
+    /// `Command::ThrustHop` (needs `ceiling`, `ramp_s`, `hold_s`).
+    ThrustHop,
 }
 
 /// Event kind.
@@ -162,6 +281,15 @@ pub enum EventKind {
     SensorFault,
     /// Return the sensor to a healthy state (on, lossless, uncorrupted).
     SensorRestore,
+    /// Send a ground-station command (`command`, `alt_m`).
+    Command,
+    /// The ground station's heartbeat starts (1 Hz, the first at once).
+    GcsLinkUp,
+    /// The ground station's heartbeat stops (the link is gone).
+    GcsLinkDown,
+    /// A motor of the simulated vehicle loses thrust (`motor`, `scale`):
+    /// the plant's own thrust scale, nothing the core is told.
+    MotorFault,
 }
 
 /// Target sensor. For now there is one instance of each kind.
@@ -271,6 +399,15 @@ pub enum Check {
     NoTouchdown,
     /// Largest motor command in the window. Fields: `min`/`max`, window.
     MaxMotorCmd,
+    /// Largest true tilt (body z from the vertical) in the window,
+    /// degrees. Fields: `min`/`max`, window.
+    MaxTiltDeg,
+    /// Largest horizontal distance from where the vehicle was at the start
+    /// of the window, m. Fields: `min`/`max`, window.
+    MaxDriftM,
+    /// Largest heading change from the start of the window, degrees.
+    /// Fields: `min`/`max`, window.
+    MaxYawChangeDeg,
 }
 
 impl Check {
@@ -286,6 +423,9 @@ impl Check {
             Self::TouchdownSpeedMps => "touchdown_speed_mps",
             Self::NoTouchdown => "no_touchdown",
             Self::MaxMotorCmd => "max_motor_cmd",
+            Self::MaxTiltDeg => "max_tilt_deg",
+            Self::MaxDriftM => "max_drift_m",
+            Self::MaxYawChangeDeg => "max_yaw_change_deg",
         }
     }
 
@@ -374,12 +514,17 @@ pub enum EventName {
     GyroCalibration,
     AccelCalSide,
     AccelCalibration,
-    ThrustGainLearned,
+    HoverThrustLearned,
     BatteryDetected,
     BatteryWarning,
     BatteryCritical,
     MagCalProgress,
     MagCalibration,
+    GroundStationLost,
+    GroundStationRestored,
+    ThrustHopStarted,
+    ThrustHopEnded,
+    TiltCutoff,
 }
 
 impl EventName {
@@ -409,12 +554,17 @@ impl EventName {
             Event::GyroCalibration { .. } => Self::GyroCalibration,
             Event::AccelCalSide { .. } => Self::AccelCalSide,
             Event::AccelCalibration { .. } => Self::AccelCalibration,
-            Event::ThrustGainLearned { .. } => Self::ThrustGainLearned,
+            Event::HoverThrustLearned { .. } => Self::HoverThrustLearned,
             Event::BatteryDetected { .. } => Self::BatteryDetected,
             Event::BatteryWarning { .. } => Self::BatteryWarning,
             Event::BatteryCritical { .. } => Self::BatteryCritical,
             Event::MagCalProgress { .. } => Self::MagCalProgress,
             Event::MagCalibration { .. } => Self::MagCalibration,
+            Event::GroundStationLost => Self::GroundStationLost,
+            Event::GroundStationRestored => Self::GroundStationRestored,
+            Event::ThrustHopStarted { .. } => Self::ThrustHopStarted,
+            Event::ThrustHopEnded { .. } => Self::ThrustHopEnded,
+            Event::TiltCutoff { .. } => Self::TiltCutoff,
         }
     }
 }
@@ -509,6 +659,10 @@ impl Scenario {
                 "scenario.battery: cells 1..14, charge [0, 1], capacity_ah [0.01, 1000]: {b:?}"
             ));
         }
+        h.boot_params()?;
+        if let Some(p) = h.plant {
+            p.validate()?;
+        }
         for (i, e) in self.events.iter().enumerate() {
             e.validate(h.duration_s)
                 .map_err(|m| format!("events[{i}]: {m}"))?;
@@ -524,6 +678,50 @@ impl FaultEvent {
     fn validate(&self, duration_s: f32) -> Result<(), String> {
         if !finite_in(self.t_s, 0.0, duration_s) {
             return Err(format!("t_s must be in [0, {duration_s}]: {}", self.t_s));
+        }
+        let sensor = matches!(self.kind, EventKind::SensorFault | EventKind::SensorRestore);
+        if sensor != self.target.is_some() {
+            return Err(if sensor {
+                "a sensor event requires target".into()
+            } else {
+                "target is only used with sensor events".into()
+            });
+        }
+        if (self.kind == EventKind::Command) != self.command.is_some() {
+            return Err("command goes with kind = \"command\" (and it requires one)".into());
+        }
+        if self.alt_m.is_some() != (self.command == Some(CommandName::Takeoff)) {
+            return Err("alt_m goes with command = \"takeoff\" (and it requires one)".into());
+        }
+        let hop = self.command == Some(CommandName::ThrustHop);
+        for (name, v) in [
+            ("ceiling", self.ceiling),
+            ("ramp_s", self.ramp_s),
+            ("hold_s", self.hold_s),
+        ] {
+            if v.is_some() != hop {
+                return Err(format!(
+                    "{name} goes with command = \"thrust_hop\" (and it requires one)"
+                ));
+            }
+        }
+        let fault = self.kind == EventKind::MotorFault;
+        if self.motor.is_some() != fault || self.scale.is_some() != fault {
+            return Err(
+                "motor and scale go with kind = \"motor_fault\" (and it requires both)".into(),
+            );
+        }
+        if fault
+            && !(self.motor.is_some_and(|m| m < sim_vehicles::MAX_MOTORS)
+                && self.scale.is_some_and(|x| finite_in(x, 0.0, 1.0)))
+        {
+            return Err("motor_fault: motor 0..7, scale [0, 1]".into());
+        }
+        if !sensor && (self.mode.is_some() || self.prob.is_some()) {
+            return Err("mode/prob are only used with sensor events".into());
+        }
+        if !sensor {
+            return Ok(());
         }
         match (self.kind, self.mode, self.prob) {
             (EventKind::SensorRestore, None, None) => Ok(()),
@@ -543,17 +741,64 @@ impl FaultEvent {
                 Err("prob is only used with dropout".into())
             }
             (EventKind::SensorFault, Some(FaultMode::Corrupt), None)
-                if self.target != Target::Imu0 =>
+                if self.target != Some(Target::Imu0) =>
             {
                 Err("corrupt is only modelled for imu0 for now".into())
             }
             (EventKind::SensorFault, Some(_), None) => Ok(()),
+            (
+                EventKind::Command
+                | EventKind::GcsLinkUp
+                | EventKind::GcsLinkDown
+                | EventKind::MotorFault,
+                ..,
+            ) => Ok(()),
         }
     }
 
     fn apply(&self, sim: &mut Sim) {
+        let target = match (self.kind, self.target) {
+            (EventKind::Command, _) => {
+                let c = match self.command {
+                    Some(CommandName::Arm) => Command::Arm,
+                    Some(CommandName::Disarm) => Command::Disarm,
+                    Some(CommandName::Takeoff) => Command::Takeoff {
+                        alt_m: self.alt_m.unwrap_or(f32::NAN),
+                    },
+                    Some(CommandName::Land) => Command::Land,
+                    Some(CommandName::ThrustHop) => Command::ThrustHop {
+                        ceiling: self.ceiling.unwrap_or(f32::NAN),
+                        ramp_s: self.ramp_s.unwrap_or(f32::NAN),
+                        hold_s: self.hold_s.unwrap_or(f32::NAN),
+                    },
+                    // Validation rejects this.
+                    None => return,
+                };
+                sim.send_command(c);
+                return;
+            }
+            (EventKind::GcsLinkUp, _) => {
+                sim.set_gcs_link(true);
+                return;
+            }
+            (EventKind::GcsLinkDown, _) => {
+                sim.set_gcs_link(false);
+                return;
+            }
+            (EventKind::MotorFault, _) => {
+                if let (Some(m), Some(x)) = (self.motor, self.scale)
+                    && let Some(k) = sim.vehicle_mut().params.thrust_scale.get_mut(m)
+                {
+                    *k = x;
+                }
+                return;
+            }
+            (_, Some(t)) => t,
+            // Validation rejects this.
+            (_, None) => return,
+        };
         let s = sim.sensors_mut();
-        let c = match self.target {
+        let c = match target {
             Target::Imu0 => &mut s.imu.cfg.common,
             Target::Baro0 => &mut s.baro.cfg.common,
             Target::Gnss0 => &mut s.gnss.cfg.common,
@@ -563,7 +808,7 @@ impl FaultEvent {
             (EventKind::SensorRestore, _) => {
                 c.enabled = true;
                 c.dropout_prob = 0.0;
-                if self.target == Target::Imu0 {
+                if target == Target::Imu0 {
                     sim.set_imu_corrupt(false);
                 }
             }
@@ -572,8 +817,15 @@ impl FaultEvent {
                 c.dropout_prob = self.prob.unwrap_or(0.0);
             }
             (EventKind::SensorFault, Some(FaultMode::Corrupt)) => sim.set_imu_corrupt(true),
-            // Validation rejects this.
-            (EventKind::SensorFault, None) => {}
+            // Validation rejects these; the others returned above.
+            (EventKind::SensorFault, None)
+            | (
+                EventKind::Command
+                | EventKind::GcsLinkUp
+                | EventKind::GcsLinkDown
+                | EventKind::MotorFault,
+                _,
+            ) => {}
         }
     }
 }
@@ -669,6 +921,8 @@ struct Acc {
     touchdown: Option<(f32, f32)>,
     mode_violation: Option<(f32, FlightMode)>,
     last_mode: Option<FlightMode>,
+    /// Horizontal position and heading at the start of the window.
+    start: Option<(f32, f32, f32)>,
 }
 
 fn fmax(a: Option<f32>, b: f32) -> Option<f32> {
@@ -725,6 +979,36 @@ impl Acc {
             Check::MaxMotorCmd => {
                 self.max = o.actuators.motors.iter().fold(self.max, |m, &x| fmax(m, x));
             }
+            Check::MaxDriftM | Check::MaxYawChangeDeg => {
+                let b = &rec.truth;
+                let x = b.att.rotate(V3::new(1.0, 0.0, 0.0));
+                let yaw = x.y.atan2(x.x).to_degrees();
+                let (x0, y0, yaw0) = *self
+                    .start
+                    .get_or_insert((b.pos_ned_m.x, b.pos_ned_m.y, yaw));
+                let v = if a.check == Check::MaxDriftM {
+                    let (dx, dy) = (b.pos_ned_m.x - x0, b.pos_ned_m.y - y0);
+                    (dx * dx + dy * dy).sqrt()
+                } else {
+                    let mut d = yaw - yaw0;
+                    if d > 180.0 {
+                        d -= 360.0;
+                    } else if d < -180.0 {
+                        d += 360.0;
+                    }
+                    d.abs()
+                };
+                self.max = fmax(self.max, v);
+            }
+            Check::MaxTiltDeg => {
+                let z = rec
+                    .truth
+                    .att
+                    .rotate(V3::new(0.0, 0.0, 1.0))
+                    .z
+                    .clamp(-1.0, 1.0);
+                self.max = fmax(self.max, z.acos().to_degrees());
+            }
         }
     }
 
@@ -754,7 +1038,11 @@ impl Acc {
             Check::Events | Check::DroppedEvents | Check::Samples => {
                 (range(self.count as f32), self.count.to_string())
             }
-            Check::MaxAltM | Check::MaxMotorCmd => num(self.max),
+            Check::MaxAltM
+            | Check::MaxMotorCmd
+            | Check::MaxTiltDeg
+            | Check::MaxDriftM
+            | Check::MaxYawChangeDeg => num(self.max),
             Check::MinAltM => num(self.min),
             Check::TouchdownTimeS => num(self.touchdown.map(|(t, _)| t)),
             Check::TouchdownSpeedMps => num(self.touchdown.map(|(_, v)| v)),
@@ -820,10 +1108,49 @@ impl fmt::Display for Report {
 }
 
 impl Header {
+    /// The core's parameter table at boot: the defaults with `params` set
+    /// on them (a value is taken as the parameter's own type); `None`
+    /// without `params`.
+    ///
+    /// # Errors
+    ///
+    /// An unknown name, a value that is not of the parameter's type (a
+    /// fraction for an integer), or one the table refuses.
+    pub fn boot_params(&self) -> Result<Option<core_autopilot::params::Params>, String> {
+        use core_autopilot::params::{DEFS, Params};
+        if self.params.is_empty() {
+            return Ok(None);
+        }
+        let mut p = Params::new(&DEFS);
+        for (name, &v) in &self.params {
+            let def = DEFS
+                .iter()
+                .find(|d| d.name == name.as_str())
+                .ok_or_else(|| format!("scenario.params: unknown parameter {name}"))?;
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::float_cmp,
+                reason = "an exact integer is checked"
+            )]
+            let value = match def.default {
+                ParamValue::F32(_) => ParamValue::F32(v),
+                ParamValue::I32(_) if v == (v as i32) as f32 => ParamValue::I32(v as i32),
+                ParamValue::Bool(_) if v == 0.0 || v == 1.0 => ParamValue::Bool(v == 1.0),
+                _ => return Err(format!("scenario.params: {name} = {v} is not its type")),
+            };
+            p.set(&core_types::ParamId::from_name(name), value, false)
+                .map_err(|e| format!("scenario.params: {name} = {v}: {e:?}"))?;
+        }
+        Ok(Some(p))
+    }
+
     /// Runner configuration.
     #[must_use]
     pub fn sim_config(&self) -> SimConfig {
         let d = SimConfig::default();
+        // Validated in `parse`; a run of an unvalidated header boots the
+        // defaults.
+        let params = self.boot_params().ok().flatten();
         let [n, e, dn] = self.wind_ned_mps;
         SimConfig {
             duration_s: self.duration_s,
@@ -832,11 +1159,35 @@ impl Header {
             rate_hz: self.rate_hz.unwrap_or(d.rate_hz),
             env: sim_physics::Environment {
                 wind_ned_mps: V3::new(n, e, dn),
+                ground_yaw_friction_nms: self.plant.and_then(|p| p.yaw_friction_nms),
                 ..d.env
             },
-            quad: match self.vehicle {
-                Vehicle::QuadX2kg => sim_vehicles::QuadParams::quad_x_2kg(),
+            quad: {
+                let mut q = match self.vehicle {
+                    Vehicle::QuadX2kg => sim_vehicles::QuadParams::quad_x_2kg(),
+                    Vehicle::QuadNano => sim_vehicles::QuadParams::quad_nano(),
+                };
+                if let Some(p) = self.plant {
+                    if let Some(t) = p.thrust_scale {
+                        q.thrust_scale[..4].copy_from_slice(&t);
+                    }
+                    if let Some([x, y, z]) = p.cg_offset_m {
+                        q.cg_offset_m = V3::new(x, y, z);
+                    }
+                    if let Some(k) = p.yaw_per_thrust_m {
+                        q.yaw_torque_per_thrust_m = k;
+                    }
+                    if let Some(t) = p.motor_tau_s {
+                        q.motor_tau_s = t;
+                    }
+                }
+                q
             },
+            params,
+            floor_tilt_rad: self
+                .plant
+                .and_then(|p| p.floor_tilt_deg)
+                .map_or([0.0; 2], |[r, p]| [r.to_radians(), p.to_radians()]),
             battery: self.battery.map(|b| sim_vehicles::battery::BatteryParams {
                 cells: b.cells,
                 charge: b.charge,
@@ -861,6 +1212,9 @@ impl Header {
 pub fn run(sc: &Scenario, log: Option<Box<dyn Write>>) -> io::Result<Report> {
     let cfg = sc.scenario.sim_config();
     let mut sim = Sim::new(cfg);
+    if let Some([x, y, z]) = sc.scenario.plant.and_then(|p| p.accel_offset_mps2) {
+        sim.sensors_mut().imu.cfg.accel_offset_mps2 = V3::new(x, y, z);
+    }
     if let Some(w) = log {
         sim.set_log(w)?;
     }

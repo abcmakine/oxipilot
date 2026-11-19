@@ -12,7 +12,7 @@
 //!
 //! # Phase 1: Stabilize
 //!
-//! Chain: InEKF estimation → attitude (P) + angular-rate (INDI) control →
+//! Chain: InEKF estimation → attitude (P) + angular-rate (PX4's PID, ADR-0030) control →
 //! effectiveness-matrix allocation (ADR-0019). The only supported flight mode is [`FlightMode::Stabilize`]:
 //! the RC sticks give tilt angle, yaw rate and collective thrust.
 //!
@@ -53,7 +53,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use core_allocation::{Airmode, Mixer, MixerError, allocate_multirotor};
+use core_allocation::{Airmode, Axis, Limits, Mixer, MixerError};
 use core_compliance::{Compliance, FenceInput, StepResult};
 use core_control::{
     AttitudeController, AttitudeGains, AttitudeSetpoint, ClimbRateController,
@@ -65,16 +65,18 @@ use core_math::ext::wrap_pi;
 use core_mission::Mission;
 use core_types::{
     ActuatorSet, Command, CommandSource, ComplianceConfig, ControlMode, DofSpec, Duration, Event,
-    EventQueue, FenceAction, FlightMode, Inputs, MAX_COMMANDS_PER_STEP, MAX_PARAM_UPDATES_PER_STEP,
-    Outputs, RcInput, RejectReason, ResetCause, SaturationFlags, SensorKind, StampedCommand,
-    Timestamp, Vec3, Wrench,
+    EventQueue, FenceAction, FlightMode, HopEnd, Inputs, MAX_COMMANDS_PER_STEP,
+    MAX_PARAM_UPDATES_PER_STEP, Outputs, RcInput, RejectReason, ResetCause, SaturationFlags,
+    SensorKind, StampedCommand, Timestamp, Vec3, Wrench,
 };
 use core_types::{MagCalOutcome, MissionError, MissionItem};
-use core_vehicle::{MotorModel, MultirotorParams, Vehicle};
+use core_vehicle::{MultirotorParams, Vehicle};
 use params::Params;
 
 mod accel_cal;
 pub mod battery;
+pub mod hop;
+pub mod hover;
 mod mag_cal;
 pub mod params;
 
@@ -97,27 +99,57 @@ const LANDING_CONFIRM: Duration = Duration::from_millis(300);
 const TOUCHDOWN_RAMP_S: f32 = 0.7;
 /// The thrust comes back this fast when the vehicle turns out to be flying.
 const TOUCHDOWN_RECOVER_S: f32 = 0.15;
-/// Time constant of the thrust gain estimate, s.
-const THRUST_GAIN_TC_S: f32 = 1.0;
-/// Bounds of the thrust gain (real thrust-to-weight over the model's).
-const THRUST_GAIN_MIN: f32 = 0.3;
-const THRUST_GAIN_MAX: f32 = 5.0;
-/// The gain is learned only above this fraction of the model's hover
-/// thrust: below it the ratio is noise over a small number.
-const THRUST_GAIN_MIN_HOVER_FRACTION: f32 = 0.1;
-/// Learning time a flight needs before its gain is written to `THR_GAIN`
-/// at disarm, s: three time constants (95 % of the way from the start
-/// value), so a hop of a second does not store a half-learned gain.
-const THRUST_GAIN_STORE_MIN_S: f32 = 3.0 * THRUST_GAIN_TC_S;
-/// Bench profile: motor command cap (`[0, 1]`). Enough to spin props-off
-/// motors and check direction and ESC response, not to lift a vehicle.
-pub const BENCH_MOTOR_MAX: f32 = 0.3;
+/// Bounds of the hover thrust (normalised collective, `THR_HOVER`; PX4
+/// `MPC_THR_HOVER` 0.1..0.8).
+const HOVER_MIN: f32 = 0.1;
+const HOVER_MAX: f32 = 0.8;
+/// Time the hover estimate must have been converged in a flight before it
+/// is written to `THR_HOVER` at disarm, s (PX4 calls an estimate valid
+/// after 2 s below its variance threshold; a hop of a second does not
+/// store a half-learned value).
+const HOVER_STORE_MIN_S: f32 = 2.0;
+/// Height above where the vehicle last stood from which the hover
+/// estimate runs, m (PX4: 1 m above the ground).
+const HOVER_IN_AIR_M: f32 = 1.0;
+/// The integrator counts the vehicle as maybe landed at or below this
+/// share of the way from idle to the hover thrust with an automatic
+/// throttle (PX4's land detector: 10 %); with a manual throttle at or
+/// below idle plus [`MAYBE_LANDED_MANUAL`] (PX4: `MPC_MANTHR_MIN` + 0.01).
+const MAYBE_LANDED_HOVER_SHARE: f32 = 0.1;
+const MAYBE_LANDED_MANUAL: f32 = 0.01;
+/// Commanded take-off: the climb set point ramps from the one that asks
+/// for no thrust to the take-off climb over this long (PX4
+/// `MPC_TKO_RAMP_T`).
+const TAKEOFF_RAMP_S: f32 = 3.0;
+/// Bench profile: motor command cap (`[0, 1]`), the one place it is
+/// defined (texts derive it with [`BENCH_MOTOR_MAX_PCT`]). Enough to spin
+/// props-off motors and check direction and ESC response. 50 %, not 30 %
+/// (owner, 2026-11-19): 30 % did not lift the Crazyflie, so a tethered
+/// first flight under the profile was not possible.
+pub const BENCH_MOTOR_MAX: f32 = 0.5;
+/// [`BENCH_MOTOR_MAX`] in whole percent, for texts.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a constant fraction in [0, 1]"
+)]
+pub const BENCH_MOTOR_MAX_PCT: u8 = (BENCH_MOTOR_MAX * 100.0 + 0.5) as u8;
 /// Bench profile: armed time after which the vehicle disarms.
 pub const BENCH_ARM_LIMIT: Duration = Duration::from_millis(60_000);
 /// Disarm delay after touchdown in a controlled landing (failsafe).
 const FAILSAFE_DISARM_AFTER: Duration = Duration::from_millis(1000);
 /// Vertical speed below this counts as "still", m/s.
 const STILL_CLIMB_MPS: f32 = 0.15;
+/// With `RC_NEED` 0: the ground station counts as lost after this long
+/// without its HEARTBEAT, and arming needs one within it. A constant, not
+/// a parameter (the table is nearly full): MAVLink ground stations send
+/// the heartbeat at 1 Hz, so 3 s is three missed in a row, which a slow
+/// radio tunnel (the Crazyflie's Bluetooth link measured about 470 B/s)
+/// does not produce by delay alone, while a closed or crashed ground
+/// station is seen within 3 s. `RC_TIMEOUT_T` (0.5 s, at most 5 s) is the
+/// RC frames' rate, a different link; reusing it would declare a 1 Hz
+/// heartbeat lost between every two beats.
+const GCS_TIMEOUT: Duration = Duration::from_millis(3000);
 /// Manual throttle: a rise this far above the height the vehicle last
 /// idled at on the ground is a take-off, however slow the climb, m.
 const TAKEOFF_RISE_M: f32 = 0.5;
@@ -127,6 +159,29 @@ const TAKEOFF_RISE_M: f32 = 0.5;
 /// down to a few degrees it would block arming on any slope. 30 degrees
 /// passes uneven ground and refuses a board mounted the wrong way round.
 const ARM_TILT_MAX_RAD: f32 = 30.0 * core::f32::consts::PI / 180.0;
+/// Thrust hop: the vehicle counts as off the ground (`landed` false: no
+/// zero-speed hint to the estimator, a plain disarm refused) once the
+/// level thrust reaches this share of the hover thrust (`THR_HOVER`, the
+/// learned or default one). Below hover on purpose: a vehicle a little
+/// stronger than the estimate leaves the ground near it, and the estimator
+/// must not be told "standing still" in the air. The rate integrator waits
+/// for the hover thrust itself (`Hop::light`, ADR-0030).
+const HOP_AIRBORNE_HOVER_FRACTION: f32 = 0.9;
+/// Tilt cut-off: in a self-levelling mode a tilt beyond this, held for
+/// [`TILT_CUTOFF_T`], stops the motors. 60 degrees: twice the default stick
+/// tilt (`STAB_TILT_MAX` 30) and above the position modes' largest
+/// (`POS_TILT_MAX` at most 45), so no commanded attitude with its overshoot
+/// reaches it; a multirotor that tipped over on the ground lies on its side
+/// or back (90..180), or propped on an arm well beyond it. With
+/// `STAB_TILT_MAX` above 40 the limit is that plus [`TILT_CUTOFF_MARGIN_RAD`].
+const TILT_CUTOFF_RAD: f32 = 60.0 * core::f32::consts::PI / 180.0;
+/// Margin of the tilt cut-off over `STAB_TILT_MAX`, rad (20 degrees).
+const TILT_CUTOFF_MARGIN_RAD: f32 = 20.0 * core::f32::consts::PI / 180.0;
+/// How long the tilt must stay beyond the limit: 0.3 s, 150 steps at
+/// 500 Hz, so no single sample or short estimator transient reaches it,
+/// while a vehicle on its side with the motors running is stopped before
+/// the propellers dig in for long.
+const TILT_CUTOFF_T: Duration = Duration::from_millis(300);
 /// Manual (rate) mode needs only the gyro: without a plausible IMU sample
 /// for this long the gyro counts as lost and the failsafe takes over.
 const GYRO_LOSS_T: Duration = Duration::from_millis(100);
@@ -237,6 +292,10 @@ pub struct Config {
     /// Motor outputs the board has (0: not known; SITL). A motor assigned
     /// to an output beyond them blocks arming.
     pub board_outputs: u8,
+    /// The frame position each output drives by the board file (`[out.motor]
+    /// positions`, ADR-0024; 1..8, 0: the board does not say). What
+    /// `OUTn_FUNC` -1 means; a set `OUTn_FUNC` overrides it.
+    pub board_positions: [u8; params::OUTPUTS],
     /// The platform found a fault at boot that makes the vehicle unsafe to
     /// arm: the firmware image check failed, the board setup is incomplete,
     /// or the parameter store did not give the last saved table (defaults
@@ -260,6 +319,7 @@ impl Config {
             params: Params::new(&params::DEFS),
             reset_cause: ResetCause::PowerOn,
             board_outputs: 0,
+            board_positions: [0; params::OUTPUTS],
             platform_fault: false,
         }
     }
@@ -303,15 +363,40 @@ pub struct Autopilot {
     pos_sp_ne: [f32; 2],
     /// Whether position control hit the tilt limit in the previous step (windup).
     tilt_sat: bool,
-    motors: MotorModel,
-    /// The frame's mixer, built once from the vehicle's effectiveness
-    /// matrix (ADR-0019). An error refuses every arm.
+    /// The frame's mixer, built once from the frame's normalised
+    /// effectiveness (ADR-0019, ADR-0030: unit lever, unit thrust, the yaw
+    /// sign of the rotors). An error refuses every arm.
     mixer: Result<Mixer, MixerError>,
+    /// The normalised vehicle the mixer works in: every motor's full thrust
+    /// is 1, the lever 1, the yaw moment per thrust +1 or -1 (spin).
+    unit: MultirotorParams,
+    /// Mixer units per unit of normalised torque, per axis: a demand of 1
+    /// moves the motors by half of their thrust range about that axis.
+    authority: Vec3,
+    /// Signed normalised torque the mixer left out on the last step.
+    last_unallocated: Vec3,
+    /// Normalised collective the mixer delivered on the last step.
+    last_collective: f32,
+    /// Normalised collective asked of the mixer on the last step.
+    last_collective_sp: f32,
     last_actuators: ActuatorSet,
     last_sat: SaturationFlags,
     rc: Option<RcInput>,
     rc_t: Option<Timestamp>,
     rc_lost: bool,
+    /// `rc_ok` at this step's time, taken once a step after the RC input:
+    /// the sticks are read only from a fresh frame.
+    rc_fresh: bool,
+    /// RC supervises this flight: always with `RC_NEED` 1; with 0 once a
+    /// fresh frame arrived while armed (its loss is then a failsafe too).
+    rc_used: bool,
+    /// The last ground-station heartbeat (`Inputs::gcs_heartbeat`).
+    gcs_t: Option<Timestamp>,
+    /// With `RC_NEED` 0: the ground station went silent while armed.
+    gcs_lost: bool,
+    /// A take-off command is waiting for the vehicle to leave the ground
+    /// (AltHold's take-off request, whatever the height error).
+    takeoff_pending: bool,
     att_was_valid: bool,
     yaw_sp: f32,
     /// Whether the vehicle is on the ground (landing/takeoff detection). `true` at arming.
@@ -331,15 +416,24 @@ pub struct Autopilot {
     rtl_sw: Option<bool>,
     /// Mode switch position acted on (`None`: act on the next reading).
     mode_pos: Option<usize>,
-    /// Real thrust per commanded thrust, learned in flight: the vehicle's
-    /// thrust-to-weight ratio over the model's. Starts from `THR_GAIN`
-    /// at every arm.
-    thrust_gain: f32,
-    /// Time the gain was learned in the current flight, s (B5: stored at
-    /// disarm only after [`THRUST_GAIN_STORE_MIN_S`]).
-    thrust_learned_s: f32,
+    /// Normalised collective that holds the vehicle in a hover, learned in
+    /// flight (PX4's estimator, `hover`). Starts from `THR_HOVER` at every
+    /// arm.
+    hover: hover::HoverThrust,
+    /// Time the hover estimate was converged in the current flight, s (B5:
+    /// stored at disarm only after [`HOVER_STORE_MIN_S`]).
+    hover_learned_s: f32,
     /// Latest specific force along body z (down), m/s^2.
     accel_z_mps2: f32,
+    /// Latest specific force, body frame, m/s^2.
+    accel_mps2: Vec3,
+    /// Commanded take-off ramp progress, 0..1 (`None`: no ramp).
+    takeoff_ramp: Option<f32>,
+    /// In the air for the hover estimate: not landed and once more than
+    /// [`HOVER_IN_AIR_M`] above where it last stood (PX4's estimator waits
+    /// for 1 m above the ground, the land detector's "not landed" being no
+    /// proof that the feet are off).
+    in_air: bool,
     /// When the last plausible IMU sample arrived (gyro health, Manual).
     imu_ok_t: Option<Timestamp>,
     /// A gyro calibration in progress (`Command::CalibrateGyro`).
@@ -355,6 +449,10 @@ pub struct Autopilot {
     idle_since: Option<Timestamp>,
     /// When the vehicle was armed (bench profile time limit).
     armed_at: Option<Timestamp>,
+    /// A thrust hop in progress (`Command::ThrustHop`; Stabilize only).
+    hop: Option<hop::Hop>,
+    /// Since when the tilt has been beyond the cut-off limit.
+    tilt_since: Option<Timestamp>,
     /// AltHold altitude target, m.
     alt_sp: f32,
     /// Home position, local NED `[north, east]`, m. Recorded at arming (if the position is valid)
@@ -409,24 +507,36 @@ impl Autopilot {
             last_t: None,
             steps: 0,
             estimator: Estimator::new(EstimatorConfig {
-                drag_coeff_per_s: config.vehicle.drag_coeff_per_s(),
+                // PX4: drag fusion off unless the user sets its coefficient
+                // (ADR-0030); not from a vehicle model.
+                drag_coeff_per_s: drag_coeff(&config.params),
                 ..EstimatorConfig::multirotor_default()
             }),
             att_ctrl: AttitudeController::new(
                 AttitudeGains {
                     filter_hz: config.params.f32(params::GYRO_LPF_HZ),
+                    d_filter_hz: config.params.f32(params::GYRO_DLPF_HZ),
                     ..AttitudeGains::multirotor_default()
                 },
                 config.loop_rate_hz,
             ),
             climb_ctrl: ClimbRateController::multirotor_default(),
-            motors: MotorModel::new(),
-            mixer: Mixer::new(&config.vehicle.effectiveness()),
+            mixer: Mixer::new(&unit_vehicle(&config.vehicle).effectiveness()),
+            unit: unit_vehicle(&config.vehicle),
+            authority: authority(&Mixer::new(&unit_vehicle(&config.vehicle).effectiveness())),
+            last_unallocated: Vec3::ZERO,
+            last_collective: 0.0,
+            last_collective_sp: 0.0,
             last_actuators: config.vehicle.safe_state(),
             last_sat: SaturationFlags::default(),
             rc: None,
             rc_t: None,
             rc_lost: false,
+            rc_fresh: false,
+            rc_used: true,
+            gcs_t: None,
+            gcs_lost: false,
+            takeoff_pending: false,
             att_was_valid: false,
             yaw_sp: 0.0,
             landed: true,
@@ -438,9 +548,12 @@ impl Autopilot {
             arm_sw: None,
             rtl_sw: None,
             mode_pos: None,
-            thrust_gain: stored_thrust_gain(&config.params),
-            thrust_learned_s: 0.0,
+            hover: hover::HoverThrust::new(stored_hover(&config.params)),
+            hover_learned_s: 0.0,
             accel_z_mps2: f32::NAN,
+            accel_mps2: Vec3::new(f32::NAN, f32::NAN, f32::NAN),
+            takeoff_ramp: None,
+            in_air: false,
             imu_ok_t: None,
             gyro_cal: None,
             accel_cal: None,
@@ -448,6 +561,8 @@ impl Autopilot {
             landed_alt_m: 0.0,
             idle_since: None,
             armed_at: None,
+            hop: None,
+            tilt_since: None,
             alt_sp: 0.0,
             vel_ctrl: HorizontalVelocityController::multirotor_default(),
             pos_sp_ne: [0.0; 2],
@@ -482,12 +597,11 @@ impl Autopilot {
         &self.config
     }
 
-    /// Real thrust per commanded thrust, learned in flight (`THR_GAIN`, 1
-    /// by default, until the vehicle has been airborne): its
-    /// thrust-to-weight ratio over the model's.
+    /// The normalised collective that holds the vehicle in a hover
+    /// (`THR_HOVER`, 0.5 by default, learned in flight).
     #[must_use]
-    pub const fn thrust_gain(&self) -> f32 {
-        self.thrust_gain
+    pub const fn hover_thrust(&self) -> f32 {
+        self.hover.get()
     }
 
     /// Current mode.
@@ -570,6 +684,7 @@ impl Autopilot {
         // 2. Sensor health.
         for s in input.imu {
             self.accel_z_mps2 = s.accel_mps2.z;
+            self.accel_mps2 = s.accel_mps2;
             if s.is_plausible() {
                 self.imu_ok_t = Some(t);
                 if let Some(c) = self.gyro_cal.as_mut() {
@@ -692,6 +807,10 @@ impl Autopilot {
             self.rc = Some(rc);
             self.rc_t = Some(t);
         }
+        if input.gcs_heartbeat {
+            self.gcs_t = Some(t);
+        }
+        self.rc_fresh = self.rc_ok(t);
 
         // 5. Parameters, mission upload, then commands.
         self.apply_params(t, input, &mut out.events);
@@ -717,27 +836,41 @@ impl Autopilot {
         let att_ok = self.attitude_ok(t);
         if !self.mode.allows_armed() {
             self.rc_lost = false;
+            self.gcs_lost = false;
             self.att_was_valid = att_ok;
             return;
         }
         let rc_ok = self.rc_ok(t);
-        if !rc_ok && !self.rc_lost {
+        self.rc_used |= rc_ok;
+        // A supervising link lost or back in this step (acted on once).
+        let (mut lost, mut back) = (false, false);
+        if self.rc_used && !rc_ok && !self.rc_lost {
             self.rc_lost = true;
             events.push(t, Event::RcLost);
-            if is_operator_mode(self.mode) || self.mode == FlightMode::Mission {
-                // PX4: Hold first (wait for RC to return), then the action.
-                self.enter_failsafe(t, true, events);
-            }
+            lost = true;
         } else if rc_ok && self.rc_lost {
             self.rc_lost = false;
             events.push(t, Event::RcRestored);
-            // RC returned during Hold: control is handed back to the previous mode.
-            if self.mode == FlightMode::SafetyOverride && self.fs_hold && !self.fence_forced {
-                let prior = self.fs_prior;
-                self.fs_since = None;
-                self.fs_hold = false;
-                self.set_mode(t, prior, events);
+            back = true;
+        }
+        if !self.rc_needed() {
+            // RC_NEED 0: the ground station is the supervising link, with
+            // the RC loss's structure (hold, then the action).
+            let gcs_ok = self.gcs_ok(t);
+            if !gcs_ok && !self.gcs_lost {
+                self.gcs_lost = true;
+                events.push(t, Event::GroundStationLost);
+                lost = true;
+            } else if gcs_ok && self.gcs_lost {
+                self.gcs_lost = false;
+                events.push(t, Event::GroundStationRestored);
+                back = true;
             }
+        }
+        if lost {
+            self.link_lost(t, events);
+        } else if back {
+            self.link_restored(t, events);
         }
         if self.mode == FlightMode::SafetyOverride
             && self.fs_hold
@@ -752,8 +885,14 @@ impl Autopilot {
                 self.enter_return(t, events);
             }
         }
+        if self.att_was_valid && !att_ok {
+            // A hop comes down on rate damping (its own branch); it
+            // never starts a failsafe of its own.
+            self.end_hop(t, HopEnd::AttitudeLost, events);
+        }
         if self.att_was_valid
             && !att_ok
+            && self.hop.is_none()
             && self.mode != FlightMode::Manual
             && (is_operator_mode(self.mode)
                 || matches!(
@@ -787,20 +926,22 @@ impl Autopilot {
             // Position lost during Return: descend in place (without waiting).
             self.enter_failsafe(t, false, events);
         }
-        if self.mode == FlightMode::PositionHold && !flags.supports_position_control() {
+        if self.mode == FlightMode::PositionHold
+            && !flags.supports_position_control()
+            && flags.vertical_valid
+        {
             // Horizontal position lost: if vertical is still available, fall back to altitude hold
             // (the operator flies horizontal with the stick), otherwise failsafe.
             // Same as PX4: Altitude if there is a height estimate, otherwise
             // Stabilized (the operator flies throttle and horizontal with the stick).
-            if flags.vertical_valid {
-                self.alt_sp = self.estimator.state(t).altitude_m();
-                self.set_mode(t, FlightMode::AltHold, events);
-            } else {
-                self.set_mode(t, FlightMode::Stabilize, events);
-            }
+            self.alt_sp = self.estimator.state(t).altitude_m();
+            self.set_mode(t, FlightMode::AltHold, events);
         }
-        if self.mode == FlightMode::AltHold && !flags.vertical_valid {
-            self.set_mode(t, FlightMode::Stabilize, events);
+        if matches!(self.mode, FlightMode::PositionHold | FlightMode::AltHold)
+            && !flags.vertical_valid
+        {
+            // (PositionHold without a height has no position either.)
+            self.height_lost(t, rc_ok, events);
         }
         if self.mode == FlightMode::Land && !flags.vertical_valid {
             // Height lost while landing: the failsafe's level, open-loop
@@ -809,7 +950,106 @@ impl Autopilot {
         }
         self.supervise_battery(t, events);
         self.supervise_fence(t, events);
+        self.supervise_tilt(t, att_ok, events);
         self.att_was_valid = att_ok;
+    }
+
+    /// The tilt cut-off: armed in a self-levelling mode (every mode but
+    /// Manual, where the pilot may fly upside down) with a valid attitude,
+    /// a tilt beyond the limit for [`TILT_CUTOFF_T`] in a row disarms
+    /// (`Event::TiltCutoff`). Arming needs the vehicle within 30 degrees and
+    /// a valid estimate, and the timer starts again at every step under the
+    /// limit or without an attitude, so neither the estimator's start nor a
+    /// single wrong sample can reach it.
+    fn supervise_tilt(&mut self, t: Timestamp, att_ok: bool, events: &mut EventQueue) {
+        if !self.mode.allows_armed() || self.mode == FlightMode::Manual || !att_ok {
+            self.tilt_since = None;
+            return;
+        }
+        let tilt = self.tilt_rad(t);
+        let limit = TILT_CUTOFF_RAD
+            .max(params::radians(&self.params, params::STAB_TILT_MAX) + TILT_CUTOFF_MARGIN_RAD);
+        // A NaN tilt is not beyond the limit.
+        if tilt.is_nan() || tilt <= limit {
+            self.tilt_since = None;
+            return;
+        }
+        let since = *self.tilt_since.get_or_insert(t);
+        if t.duration_since(since) >= TILT_CUTOFF_T {
+            self.tilt_since = None;
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "0..180 degrees"
+            )]
+            let tilt_deg = (tilt * 180.0 / core::f32::consts::PI).clamp(0.0, 180.0) as u8;
+            events.push(t, Event::TiltCutoff { tilt_deg });
+            self.set_mode(t, FlightMode::Disarmed, events);
+        }
+    }
+
+    /// Ends a running hop for `reason`: its ramp down starts (reported
+    /// once); nothing without a hop.
+    fn end_hop(&mut self, t: Timestamp, reason: HopEnd, events: &mut EventQueue) {
+        if let Some(h) = self.hop.as_mut()
+            && h.end(t, reason)
+        {
+            events.push(t, Event::ThrustHopEnded { reason });
+        }
+    }
+
+    /// Whether RC supervises flights (`RC_NEED` 1, the default) rather than
+    /// the ground station.
+    fn rc_needed(&self) -> bool {
+        self.params.i32(params::RC_NEED) != 0
+    }
+
+    /// A ground-station heartbeat within [`GCS_TIMEOUT`] before `t`.
+    fn gcs_ok(&self, t: Timestamp) -> bool {
+        self.gcs_t
+            .is_some_and(|at| t >= at && t.duration_since(at) <= GCS_TIMEOUT)
+    }
+
+    /// A supervising link (RC, or the ground station with `RC_NEED` 0) was
+    /// lost: from a mode the operator flies, or Mission, the failsafe's
+    /// Hold first (PX4: wait for the link to return), then the action.
+    /// Land, Return and the failsafe itself carry on.
+    fn link_lost(&mut self, t: Timestamp, events: &mut EventQueue) {
+        if self.hop.is_some() {
+            // A hop ramps down by itself: nothing to wait for.
+            self.end_hop(t, HopEnd::LinkLost, events);
+        } else if is_operator_mode(self.mode) || self.mode == FlightMode::Mission {
+            self.enter_failsafe(t, true, events);
+        }
+    }
+
+    /// A lost link came back: during the Hold, control goes back to the
+    /// mode before it, once no supervising link is lost any more.
+    fn link_restored(&mut self, t: Timestamp, events: &mut EventQueue) {
+        if self.mode == FlightMode::SafetyOverride
+            && self.fs_hold
+            && !self.fence_forced
+            && !self.rc_lost
+            && !self.gcs_lost
+        {
+            let prior = self.fs_prior;
+            self.fs_since = None;
+            self.fs_hold = false;
+            self.set_mode(t, prior, events);
+        }
+    }
+
+    /// The height estimate went away in AltHold (or in PositionHold with
+    /// the position): Stabilize while fresh RC frames give the pilot the
+    /// throttle (PX4's fallback); without them Stabilize would idle the
+    /// motors in the air (no stick is a stick at the bottom), so the
+    /// failsafe's level descent instead (`RC_NEED` 0, a commanded hover).
+    fn height_lost(&mut self, t: Timestamp, rc_ok: bool, events: &mut EventQueue) {
+        if rc_ok {
+            self.set_mode(t, FlightMode::Stabilize, events);
+        } else {
+            self.enter_failsafe(t, false, events);
+        }
     }
 
     /// The critical battery level in the air (ADR-0023): `BAT_CRIT_ACT` 1
@@ -820,6 +1060,13 @@ impl Autopilot {
     /// action is Land. On the ground nothing happens (arming is refused
     /// under the warning level anyway).
     fn supervise_battery(&mut self, t: Timestamp, events: &mut EventQueue) {
+        if self.hop.is_some() && !self.bat_handled && self.battery.is_critical() {
+            // A hop ends on a critical pack whatever `BAT_CRIT_ACT` says,
+            // on the ground too: it is a test, not a flight to finish.
+            self.bat_handled = true;
+            self.end_hop(t, HopEnd::BatteryCritical, events);
+            return;
+        }
         if self.bat_handled || !self.battery.is_critical() || self.landed {
             return;
         }
@@ -993,31 +1240,44 @@ impl Autopilot {
     }
 
     fn control(&mut self, t: Timestamp, out: &mut Outputs) {
-        let Vehicle::Multirotor(mut p) = self.config.vehicle;
         let dt = self.config.dt_s();
         let st = out.state;
-        let inertia = self.config.vehicle.inertia_kgm2();
-        let mass = self.config.vehicle.mass_kg();
-        // The model's motors, corrected by what the vehicle showed in
-        // flight: everything below works in real newtons.
-        p.max_thrust_n *= self.thrust_gain;
-
-        // Moment the motors are actually producing now (previous command + lag).
-        let thrust_now = self
-            .motors
-            .update(&p, self.last_actuators.active_motors(), dt);
-        let torque_est = p.torque_from_thrusts(&thrust_now);
-        self.att_ctrl.set_yaw_g2(yaw_g2(
-            &p,
-            self.motors.mean_speed(p.motors()),
-            dt,
-            self.params.f32(params::INDI_YAW_G2),
-        ));
-
-        let hover = mass * GRAVITY_MPS2;
-        self.learn_thrust_gain(&thrust_now, st.accel_bias_mps2.z, hover, dt);
+        // Everything below is normalised as in PX4 (ADR-0030): collective
+        // 0..1 the motor command, torque 1 the normalised mixer's full
+        // demand about an axis.
+        let rp = (
+            self.params.f32(params::RATE_RP_P),
+            self.params.f32(params::RATE_RP_I),
+            self.params.f32(params::RATE_RP_D),
+        );
+        let (yp, yi) = (
+            self.params.f32(params::RATE_Y_P),
+            self.params.f32(params::RATE_Y_I),
+        );
+        self.att_ctrl.set_rate_gains(
+            Vec3::new(rp.0, rp.0, yp),
+            Vec3::new(rp.1, rp.1, yi),
+            Vec3::new(rp.2, rp.2, 0.0),
+        );
+        self.att_ctrl.set_unallocated(self.last_unallocated);
+        self.learn_hover(&st, dt);
+        let hover = self.hover.get();
         let climb = st.climb_rate_mps();
+        // PX4: the rate integrators are frozen while the vehicle is maybe
+        // landed, which its land detector reads from a low thrust.
+        let idle = motor_idle(&self.params);
+        // PX4 reads the thrust set point, not what the mixer made of it.
+        let c = self.last_collective_sp;
+        let maybe_landed = if self.manual_throttle() || self.hop.is_some() {
+            c <= idle + MAYBE_LANDED_MANUAL
+        } else {
+            c <= idle + MAYBE_LANDED_HOVER_SHARE * (hover - idle).max(0.0)
+        };
+        self.att_ctrl.set_integrating(!maybe_landed);
         let (collective, torque, control_mode) = match self.mode {
+            FlightMode::Stabilize if self.hop.is_some() => {
+                self.fly_hop(t, &st, hover, &mut out.events)
+            }
             FlightMode::Manual
             | FlightMode::Stabilize
             | FlightMode::AltHold
@@ -1036,17 +1296,14 @@ impl Autopilot {
                 let (collective, mode, wants_up, wants_down) = if self.manual_throttle() {
                     let thr = self.stick(RC_THROTTLE).map_or(0.0, |v| 0.5 * (v + 1.0));
                     let at_min = thr < THROTTLE_IDLE_MAX;
-                    #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
-                    let full = p.motors() as f32 * p.max_thrust_n;
                     let c = if at_min {
                         0.0
                     } else if self.mode == FlightMode::Manual {
                         // Rate mode (as PX4 Acro): the stick is the thrust,
                         // whatever the attitude.
-                        let c = thr * full;
-                        if c.is_finite() { c.max(0.0) } else { 0.0 }
+                        if thr.is_finite() { thr.max(0.0) } else { 0.0 }
                     } else {
-                        tilt_compensate(thr * full, st.att)
+                        tilt_compensate(thr, st.att)
                     };
                     let (up, down) = self.manual_takeoff_landing(&st, climb, at_min, c, hover);
                     (
@@ -1062,16 +1319,27 @@ impl Autopilot {
                 } else {
                     let v_sp = self.althold_climb_setpoint(st.altitude_m());
                     let v_sp = self.compliance.limit_climb(&self.fence_input, v_sp);
+                    let asked = v_sp;
+                    let v_sp = self.takeoff_ramp_limit(v_sp, dt);
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
-                    let c = tilt_compensate(mass * (GRAVITY_MPS2 + a), st.att);
+                    let c = tilt_compensate(hover * (1.0 + a / GRAVITY_MPS2), st.att);
                     let m = if self.mode == FlightMode::PositionHold {
                         ControlMode::PositionControl
                     } else {
                         ControlMode::VelocityControl
                     };
-                    (c, m, v_sp > 0.3, v_sp < -0.3)
+                    (
+                        c,
+                        m,
+                        asked > 0.3 || self.takeoff_pending,
+                        asked < -0.3 && self.takeoff_ramp.is_none(),
+                    )
                 };
                 self.update_landed(t, climb, wants_up, wants_down);
+                if !self.landed {
+                    // Off the ground: the take-off command is done.
+                    self.takeoff_pending = false;
+                }
                 if self.landed
                     && self.manual_throttle()
                     && self
@@ -1102,21 +1370,31 @@ impl Autopilot {
                 // at any throttle. Nothing flies, so nothing can tip over.
                 let bench = self.config.compliance.bench_profile;
                 let mut collective = collective;
+                // On the ground with the thrust at idle: no moment, the
+                // controller settled (the rate integrator would wind up
+                // against the ground). In AltHold, if there is no takeoff
+                // request, the motors idle. With a manual throttle above
+                // the bottom the rate loop runs; its integrator is frozen
+                // while maybe landed (ADR-0030).
+                if self.landed && !self.manual_throttle() {
+                    collective = 0.0;
+                }
+                let idle_on_ground = self.landed && !bench && collective <= 0.0;
                 if self.landed {
-                    // On the ground: no moment (INDI accumulates on the ground), yaw target is the current
-                    // heading. In AltHold, if there is no takeoff request, the motors idle.
-                    if !bench {
-                        self.hold_idle(st.gyro_rps, torque_est, st.att);
+                    if idle_on_ground {
+                        self.hold_idle(st.gyro_rps, st.att);
+                    } else if !bench {
+                        // The heading to hold is where the vehicle points
+                        // when it leaves the ground (ArduPilot resets its
+                        // yaw target while landed for the same reason).
+                        self.yaw_sp = st.att.to_euler().z;
                     }
                     self.climb_ctrl.reset();
                     self.vel_ctrl.reset();
                     self.alt_sp = st.altitude_m();
                     self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
-                    if !self.manual_throttle() {
-                        collective = 0.0;
-                    }
                 }
-                if self.landed && !bench {
+                if idle_on_ground {
                     (collective, Vec3::ZERO, mode)
                 } else if self.mode == FlightMode::Manual {
                     // Rate mode: the sticks command body rates; nothing
@@ -1131,25 +1409,15 @@ impl Autopilot {
                         -expo(s(RC_PITCH), e) * rate,
                         expo(s(RC_YAW), ey) * yaw_rate,
                     );
-                    let tq = self
-                        .att_ctrl
-                        .update_rate(st.gyro_rps, w_sp, torque_est, inertia);
+                    let tq = self.att_ctrl.update_rate(st.gyro_rps, w_sp);
                     (collective, tq, mode)
                 } else if yaw_rate_only {
                     // Betaflight angle mode: the yaw stick is a yaw rate;
                     // centred, the yaw rate is only damped.
-                    let tq = self.att_ctrl.update_yaw_rate(
-                        st.att,
-                        st.gyro_rps,
-                        &sp,
-                        torque_est,
-                        inertia,
-                    );
+                    let tq = self.att_ctrl.update_yaw_rate(st.att, st.gyro_rps, &sp);
                     (collective, tq, mode)
                 } else {
-                    let tq = self
-                        .att_ctrl
-                        .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
+                    let tq = self.att_ctrl.update(st.att, st.gyro_rps, &sp);
                     (collective, tq, mode)
                 }
             }
@@ -1159,15 +1427,13 @@ impl Autopilot {
                 let descending = self.rtl_phase == RtlPhase::Descend;
                 self.update_landed(t, climb, false, descending);
                 if self.landed {
-                    self.hold_idle(st.gyro_rps, torque_est, st.att);
+                    self.hold_idle(st.gyro_rps, st.att);
                     self.update_idle_disarm(t, true, FAILSAFE_DISARM_AFTER, &mut out.events);
                     (0.0, Vec3::ZERO, ControlMode::PositionControl)
                 } else {
                     self.advance_return(t, &st);
                     let sp = self.position_attitude_setpoint(&st, dt, false);
-                    let tq = self
-                        .att_ctrl
-                        .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
+                    let tq = self.att_ctrl.update(st.att, st.gyro_rps, &sp);
                     let v_sp = if descending {
                         -self.params.f32(params::FS_DESCENT_VEL)
                     } else {
@@ -1180,7 +1446,7 @@ impl Autopilot {
                         self.compliance.limit_climb(&self.fence_input, v)
                     };
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
-                    let collective = tilt_compensate(mass * (GRAVITY_MPS2 + a), st.att);
+                    let collective = tilt_compensate(hover * (1.0 + a / GRAVITY_MPS2), st.att);
                     (collective, tq, ControlMode::PositionControl)
                 }
             }
@@ -1190,7 +1456,7 @@ impl Autopilot {
                 let taking_off = matches!(item, Some(MissionItem::Takeoff { .. }));
                 self.update_landed(t, climb, taking_off, landing);
                 if self.landed {
-                    self.hold_idle(st.gyro_rps, torque_est, st.att);
+                    self.hold_idle(st.gyro_rps, st.att);
                     let after = params::seconds(&self.params, params::DISARM_IDLE_T)
                         .min(Duration::from_millis(1000));
                     self.update_idle_disarm(t, true, after, &mut out.events);
@@ -1198,9 +1464,7 @@ impl Autopilot {
                 } else {
                     self.advance_mission(t, &st, &mut out.events);
                     let sp = self.position_attitude_setpoint(&st, dt, false);
-                    let tq = self
-                        .att_ctrl
-                        .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
+                    let tq = self.att_ctrl.update(st.att, st.gyro_rps, &sp);
                     let v_sp = if landing {
                         -self.params.f32(params::FS_DESCENT_VEL)
                     } else {
@@ -1213,7 +1477,7 @@ impl Autopilot {
                         self.compliance.limit_climb(&self.fence_input, v)
                     };
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
-                    let collective = tilt_compensate(mass * (GRAVITY_MPS2 + a), st.att);
+                    let collective = tilt_compensate(hover * (1.0 + a / GRAVITY_MPS2), st.att);
                     (collective, tq, ControlMode::PositionControl)
                 }
             }
@@ -1229,7 +1493,7 @@ impl Autopilot {
                 self.update_landed(t, climb, false, !self.fs_hold && st.flags.vertical_valid);
                 if self.landed {
                     // Touched down: moment is cut, motors drop to idle.
-                    self.hold_idle(st.gyro_rps, torque_est, st.att);
+                    self.hold_idle(st.gyro_rps, st.att);
                     self.update_idle_disarm(t, true, FAILSAFE_DISARM_AFTER, &mut out.events);
                     (0.0, Vec3::ZERO, ControlMode::VelocityControl)
                 } else if st.flags.supports_attitude_control() && !st.flags.vertical_valid {
@@ -1240,9 +1504,7 @@ impl Autopilot {
                         att: attitude_from_euler(0.0, 0.0, self.yaw_sp),
                         yaw_rate_ff_rps: 0.0,
                     };
-                    let tq = self
-                        .att_ctrl
-                        .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
+                    let tq = self.att_ctrl.update(st.att, st.gyro_rps, &sp);
                     (
                         tilt_compensate(0.9 * hover, st.att),
                         tq,
@@ -1262,9 +1524,7 @@ impl Autopilot {
                             yaw_rate_ff_rps: 0.0,
                         }
                     };
-                    let tq = self
-                        .att_ctrl
-                        .update(st.att, st.gyro_rps, &sp, torque_est, inertia);
+                    let tq = self.att_ctrl.update(st.att, st.gyro_rps, &sp);
                     let v_sp = if self.fs_hold {
                         let v = ALT_P * (self.alt_sp - st.altitude_m());
                         if v.is_finite() {
@@ -1276,20 +1536,21 @@ impl Autopilot {
                         -self.params.f32(params::FS_DESCENT_VEL)
                     };
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
-                    let collective = tilt_compensate(mass * (GRAVITY_MPS2 + a), st.att);
+                    let collective = tilt_compensate(hover * (1.0 + a / GRAVITY_MPS2), st.att);
                     (collective, tq, ControlMode::VelocityControl)
                 } else {
                     // No attitude: only angular-rate damping.
-                    let tq =
-                        self.att_ctrl
-                            .update_rate(st.gyro_rps, Vec3::ZERO, torque_est, inertia);
+                    let tq = self.att_ctrl.update_rate(st.gyro_rps, Vec3::ZERO);
                     (0.9 * hover, tq, ControlMode::RateControl)
                 }
             }
             _ => {
                 // Disarmed (or a mode unreachable in this version): safe output.
-                self.motors.reset();
-                self.att_ctrl.reset(st.gyro_rps, Vec3::ZERO);
+                self.takeoff_ramp = None;
+                self.att_ctrl.reset(st.gyro_rps);
+                self.last_unallocated = Vec3::ZERO;
+                self.last_collective = 0.0;
+                self.last_collective_sp = 0.0;
                 self.climb_ctrl.reset();
                 self.yaw_sp = st.att.to_euler().z;
                 self.last_sat = SaturationFlags::default();
@@ -1324,14 +1585,49 @@ impl Autopilot {
         };
         let airmode =
             Airmode::from_code(self.params.i32(params::ALLOC_AIRMODE)).unwrap_or_default();
-        let idle = motor_idle(&self.params);
-        let alloc = allocate_multirotor(mixer, &p, collective, torque, idle, airmode);
-        if alloc.actuators.saturation.any_torque() {
+        let bench = self.config.compliance.bench_profile;
+        // A thrust hop is not under the bench profile's motor cap (owner,
+        // 2026-11-19: 30 % and then 50 % did not lift the first vehicle;
+        // the limit of a hop is the ceiling the operator commands). Its
+        // outputs are what the allocation chose, with the full torque
+        // authority; the cap's squeeze below is for every other mode.
+        let hop_free = bench && self.hop.is_some();
+        // Into the mixer's units: the collective over all motors, each
+        // torque axis by PX4's normalisation; the actuator values are the
+        // motor commands (PX4's default linear thrust model,
+        // `THR_MDL_FAC` 0).
+        #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
+        let n = self.unit.motors() as f32;
+        let a = self.authority;
+        let demand = Wrench {
+            force_n: Vec3::new(0.0, 0.0, -collective * n),
+            torque_nm: Vec3::new(torque.x * a.x, torque.y * a.y, torque.z * a.z),
+        };
+        let r = mixer.allocate(&demand, &Limits::uniform(idle, 1.0), airmode);
+        let mut act = ActuatorSet::disarmed();
+        for (i, v) in r.value.iter().enumerate().take(mixer.actuators()) {
+            act.set_motor(i, *v);
+        }
+        act.saturation = r.saturation;
+        act.sanitize();
+        if act.saturation.any_torque() {
             out.events.push(t, Event::ActuatorSaturated);
         }
-        self.last_sat = alloc.actuators.saturation;
-        let mut act = alloc.actuators;
-        if self.config.compliance.bench_profile {
+        self.last_sat = act.saturation;
+        let u = r.unallocated.torque_nm;
+        let per = |v: f32, k: f32| if k > 0.0 { v / k } else { 0.0 };
+        self.last_unallocated = Vec3::new(per(u.x, a.x), per(u.y, a.y), per(u.z, a.z));
+        self.last_collective = if n > 0.0 {
+            -r.achieved.force_n.z / n
+        } else {
+            0.0
+        };
+        self.last_collective_sp = if collective.is_finite() {
+            collective
+        } else {
+            0.0
+        };
+        if bench && !hop_free {
             for m in &mut act.motors {
                 *m = bench_scale(*m);
             }
@@ -1349,8 +1645,90 @@ impl Autopilot {
         out.rate_sp_rps = self.att_ctrl.rate_setpoint_rps();
     }
 
-    fn hold_idle(&mut self, gyro: Vec3, torque_est: Vec3, att: core_types::Quat) {
-        self.att_ctrl.reset(gyro, torque_est);
+    /// One step of a thrust hop (Stabilize with `self.hop`): the level
+    /// motor command of the profile as a collective thrust (every motor at
+    /// that command when level; no tilt compensation, so a tilted vehicle
+    /// gets no more thrust), the attitude held level with the yaw rate at
+    /// zero. The rate loop is the same PID as every mode's (ADR-0030), its
+    /// integrator frozen only at idle as PX4 freezes it while maybe landed
+    /// (a hop has no land detector: it cannot tell the ground from the
+    /// air). The sticks are not read. The end of the ramp down disarms.
+    fn fly_hop(
+        &mut self,
+        t: Timestamp,
+        st: &core_types::State,
+        hover: f32,
+        events: &mut EventQueue,
+    ) -> (f32, Vec3, ControlMode) {
+        let Some(h) = self.hop.as_mut() else {
+            return (0.0, Vec3::ZERO, ControlMode::AttitudeControl);
+        };
+        let (level, completed) = h.level(t);
+        if completed {
+            events.push(
+                t,
+                Event::ThrustHopEnded {
+                    reason: HopEnd::Completed,
+                },
+            );
+        }
+        let hop::Level::Fly(level) = level else {
+            // The ramp down reached idle.
+            self.set_mode(t, FlightMode::Disarmed, events);
+            return (0.0, Vec3::ZERO, ControlMode::AttitudeControl);
+        };
+        // Every motor at `level` when level: the collective is the motor
+        // command (ADR-0030).
+        let collective = level;
+        if !h.airborne && collective >= HOP_AIRBORNE_HOVER_FRACTION * hover {
+            h.airborne = true;
+            self.landed = false;
+        }
+        let torque = if st.flags.supports_attitude_control() {
+            self.yaw_sp = st.att.to_euler().z;
+            let sp = AttitudeSetpoint {
+                att: attitude_from_euler(0.0, 0.0, self.yaw_sp),
+                yaw_rate_ff_rps: 0.0,
+            };
+            self.att_ctrl.update_yaw_rate(st.att, st.gyro_rps, &sp)
+        } else {
+            self.att_ctrl.update_rate(st.gyro_rps, Vec3::ZERO)
+        };
+        (
+            if collective.is_finite() {
+                collective
+            } else {
+                0.0
+            },
+            torque,
+            ControlMode::AttitudeControl,
+        )
+    }
+
+    /// PX4's take-off ramp (`TakeoffHandling`): after a take-off command the
+    /// upward climb set point is limited to a value that ramps over
+    /// [`TAKEOFF_RAMP_S`] from the one at which the climb controller asks
+    /// for no thrust at all (`-g / k_p`) to the climb asked for, so the
+    /// thrust rises smoothly from zero instead of stepping to hover; the
+    /// climb integrator is held at zero meanwhile.
+    fn takeoff_ramp_limit(&mut self, v_sp: f32, dt: f32) -> f32 {
+        let Some(p) = self.takeoff_ramp else {
+            return v_sp;
+        };
+        let init = -GRAVITY_MPS2 / self.climb_ctrl.kp();
+        // Deviation from PX4, which resets the climb integrator only before
+        // the ramp: here the ramp ends at the climb a short take-off asks
+        // for (0.3 m: 0.4 m/s), not at PX4's 1.5 m/s take-off speed, and an
+        // integrator wound down over the ramp's 3 s then kept the nano on
+        // the ground for seconds more. It is held at zero through the ramp.
+        self.climb_ctrl.reset();
+        let p = (p + dt / TAKEOFF_RAMP_S).min(1.0);
+        self.takeoff_ramp = (p < 1.0).then_some(p);
+        v_sp.min(init + p * (v_sp - init))
+    }
+
+    fn hold_idle(&mut self, gyro: Vec3, att: core_types::Quat) {
+        self.att_ctrl.reset(gyro);
         self.yaw_sp = att.to_euler().z;
     }
 
@@ -1469,51 +1847,36 @@ impl Autopilot {
         }
     }
 
-    /// Learns the thrust gain: the specific force the motors produced over
-    /// the one the model expected for the same commands.
-    ///
-    /// The accelerometer's body z axis sees the thrust alone (gravity is
-    /// not a specific force, drag is small along z), whatever the tilt, so
-    /// `gain = -accel_z * mass / thrust`. Not on the ground, where the
-    /// ground carries the vehicle and the accelerometer reads 1 g for any
-    /// thrust. This replaces asking the user for mass and motor thrust
-    /// (PX4 and ArduPilot learn a hover throttle for the same reason).
-    fn learn_thrust_gain(&mut self, thrust_now: &[f32], accel_bias_z: f32, hover: f32, dt: f32) {
-        // Nor while a touchdown is suspected with an automatic throttle:
-        // the ground may already be carrying the vehicle. With a manual
-        // throttle a suspected touchdown needs the stick at the bottom,
-        // where the idle thrust is below the learning floor anyway; a
-        // pending touchdown must not freeze the gain in the air (a strong
-        // vehicle at a low hover stick looked "down and still" and never
-        // learned what would have shown it is flying).
-        // Nor under the bench profile: the propellers are off, so the
-        // accelerometer's 1 g says nothing about the motors (the bench
-        // scaled commands made the gain climb towards its bound).
-        // Nor disarmed: the motor model still spins down for a moment
-        // after a disarm, and what is stored at disarm must be what the
-        // next arm starts from.
+    /// Learns the hover thrust in flight (ADR-0030, PX4's estimator in
+    /// `hover`): the vertical acceleration (the accelerometer rotated to
+    /// the world, gravity added back) against the vertical share of the
+    /// collective the mixer delivered. As PX4: armed and in the air only
+    /// (here: not landed and no touchdown suspected); also not under the
+    /// bench profile (propellers off) nor in a thrust hop (no land
+    /// detector).
+    fn learn_hover(&mut self, st: &core_types::State, dt: f32) {
+        if self.landed || !self.mode.allows_armed() {
+            self.in_air = false;
+        } else if st.flags.vertical_valid && st.altitude_m() - self.landed_alt_m > HOVER_IN_AIR_M {
+            self.in_air = true;
+        }
         if self.config.compliance.bench_profile
-            || !self.mode.allows_armed()
-            || self.landed
+            || !self.in_air
+            || self.hop.is_some()
             || self.touchdown < 1.0
             || (self.landing_since.is_some() && !self.manual_throttle())
         {
             return;
         }
-        // `thrust_now` already carries the current gain; take it out.
-        let model: f32 = thrust_now.iter().sum::<f32>() / self.thrust_gain;
-        let up = -(self.accel_z_mps2 - accel_bias_z);
-        // Above 3 g it is an impact, not the motors.
-        if !(model > THRUST_GAIN_MIN_HOVER_FRACTION * hover
-            && up.is_finite()
-            && up > 0.0
-            && up < 3.0 * GRAVITY_MPS2)
-        {
-            return;
+        let f = self.accel_mps2 - st.accel_bias_mps2;
+        let f_ned = st.att.rotate(f);
+        let a_up = -(f_ned.z + GRAVITY_MPS2);
+        let up_body = st.att.rotate(Vec3::new(0.0, 0.0, -1.0));
+        let thrust_up = self.last_collective * (-up_body.z);
+        self.hover.update(a_up, thrust_up, dt);
+        if self.hover.variance() < hover::VALID_VAR {
+            self.hover_learned_s += dt;
         }
-        let meas = (up * hover / (GRAVITY_MPS2 * model)).clamp(THRUST_GAIN_MIN, THRUST_GAIN_MAX);
-        self.thrust_gain += dt / (dt + THRUST_GAIN_TC_S) * (meas - self.thrust_gain);
-        self.thrust_learned_s += dt;
     }
 
     /// Landing and take-off detection.
@@ -1535,8 +1898,8 @@ impl Autopilot {
     /// the motors, so the confirm time alone decides; what counts as a
     /// take-off or landing request there is in
     /// [`Self::manual_takeoff_landing`].
-    /// The thrust itself is not looked at: on the ground INDI accumulates
-    /// torque and the allocation may raise the thrust to make room.
+    /// The thrust itself is not looked at: on the ground the rate loop may
+    /// build up torque and the allocation may raise the thrust to make room.
     fn update_landed(&mut self, t: Timestamp, climb: f32, wants_up: bool, wants_down: bool) {
         // A NaN vertical speed is not "still".
         let still = !climb.is_nan() && climb.abs() < STILL_CLIMB_MPS;
@@ -1571,9 +1934,9 @@ impl Autopilot {
     /// `(wants_up, wants_down)` for [`Self::update_landed`].
     ///
     /// The core does not know the vehicle's thrust-to-weight until it has
-    /// learned the thrust gain in flight, so the thrust `c` in newtons is
-    /// no guide to "below hover": a thrust-to-weight 6.5 quad hovers at
-    /// 15 % stick, which the reference model reads as 40 % of hover, and a
+    /// learned the hover thrust in flight (`THR_HOVER`), so the command is
+    /// no sure guide to "below hover": a thrust-to-weight 6.5 quad hovers at
+    /// 15 % stick, which a default hover of 0.5 reads as a share of hover, and a
     /// level hover looked like "wants down and still" and latched landed in
     /// the air. So, as PX4 and ArduPilot effectively require:
     /// - **Landing** needs the stick at the bottom (`at_min`) and a
@@ -1585,7 +1948,7 @@ impl Autopilot {
     ///   the vehicle last idled at. Without a vertical estimate nothing
     ///   can tell the ground from the air; the stick above the bottom is
     ///   then a take-off, because losing the torque in the air is the worse
-    ///   mistake (on the ground INDI may build up some torque).
+    ///   mistake (on the ground the rate loop may build up some torque).
     fn manual_takeoff_landing(
         &self,
         st: &core_types::State,
@@ -1652,8 +2015,16 @@ impl Autopilot {
     }
 
     /// An RC stick `[-1, 1]`; `axis` is `RC_ROLL` .. `RC_YAW`, the
-    /// receiver channel comes from `RC_MAP_*`. `None` without the channel.
+    /// receiver channel comes from `RC_MAP_*`. `None` without the channel,
+    /// and while the last frame is not fresh (`rc_ok` at the step's time,
+    /// `rc_fresh`): a stale frame's stick is not the pilot's hand now.
+    /// With `RC_NEED` 1 a stale frame has already started the failsafe;
+    /// with 0 a frame seen once before arming must not tilt a commanded
+    /// hover.
     fn stick(&self, axis: usize) -> Option<f32> {
+        if !self.rc_fresh {
+            return None;
+        }
         let ch = self.params.i32(params::RC_MAP_FIRST + axis) - 1;
         self.rc
             .and_then(|r| r.normalized(usize::try_from(ch).ok()?))
@@ -2146,9 +2517,14 @@ impl Autopilot {
                     let st = self.estimator.state(t);
                     self.yaw_sp = st.att.to_euler().z;
                     self.climb_ctrl.reset();
-                    self.motors.reset();
-                    self.att_ctrl.reset(st.gyro_rps, Vec3::ZERO);
+                    self.att_ctrl.reset(st.gyro_rps);
+                    self.takeoff_ramp = None;
+                    self.last_unallocated = Vec3::ZERO;
+                    self.last_collective = 0.0;
+                    self.last_collective_sp = 0.0;
                     self.rc_lost = false;
+                    self.rc_used = self.rc_needed() || self.rc_ok(t);
+                    self.gcs_lost = false;
                     self.landed = true;
                     self.landing_since = None;
                     self.idle_since = None;
@@ -2159,12 +2535,14 @@ impl Autopilot {
                     self.home_alt_m = st.altitude_m();
                     self.landed_alt_m = st.altitude_m();
                     self.armed_at = Some(t);
+                    self.hop = None;
+                    self.tilt_since = None;
                     self.bat_handled = false;
                     self.bat_forced = false;
-                    // Every flight starts from the stored gain (a ground
-                    // station may have reset it to 1 since the last one).
-                    self.thrust_gain = stored_thrust_gain(&self.params);
-                    self.thrust_learned_s = 0.0;
+                    // Every flight starts from the stored hover thrust (a
+                    // ground station may have reset it since the last one).
+                    self.hover = hover::HoverThrust::new(stored_hover(&self.params));
+                    self.hover_learned_s = 0.0;
                     self.set_mode(t, FlightMode::Stabilize, events);
                 }
             },
@@ -2217,10 +2595,10 @@ impl Autopilot {
                 } else if !self.rc_ok(t) {
                     reject(events, RejectReason::RcMissing);
                 } else {
-                    // The INDI filters are not reset: they hold the trim
-                    // torque the vehicle needs now, and Manual runs the
-                    // same rate loop. Reset to zero, the trim was lost for
-                    // a filter time constant (a torque step at the switch).
+                    // The rate loop is not reset: its integrator holds the
+                    // trim torque the vehicle needs now, and Manual runs
+                    // the same rate loop. Reset to zero, the trim would be
+                    // lost (a torque step at the switch).
                     self.set_mode(t, FlightMode::Manual, events);
                 }
             }
@@ -2276,6 +2654,15 @@ impl Autopilot {
                     self.set_mode(t, FlightMode::PositionHold, events);
                 }
             }
+            Command::Land | Command::SetMode(FlightMode::Land) if self.hop.is_some() => {
+                // During a hop Land is its end: the ramp down from where it
+                // is (no height is needed for it), then the disarm.
+                if self.hop.is_some_and(|h| h.ended().is_some()) {
+                    reject(events, RejectReason::AlreadyInState);
+                } else {
+                    self.end_hop(t, HopEnd::Land, events);
+                }
+            }
             Command::Land | Command::SetMode(FlightMode::Land) => {
                 // "Land here, now" (PX4 Land, ArduPilot LAND) from any
                 // armed mode. Armed first, so a disarmed request reads
@@ -2294,7 +2681,13 @@ impl Autopilot {
                     self.enter_land(t, events);
                 }
             }
-            Command::SetMode(_) | Command::Takeoff { .. } => {
+            Command::Takeoff { alt_m } => self.takeoff(t, alt_m, events),
+            Command::ThrustHop {
+                ceiling,
+                ramp_s,
+                hold_s,
+            } => self.thrust_hop(t, ceiling, ramp_s, hold_s, events),
+            Command::SetMode(_) => {
                 let reason = if self.attitude_ok(t) {
                     RejectReason::ModeUnsupportedForVehicle
                 } else {
@@ -2302,6 +2695,112 @@ impl Autopilot {
                 };
                 reject(events, reason);
             }
+        }
+    }
+
+    /// `Command::Takeoff`: from the ground, armed, in Stabilize or AltHold
+    /// with a height estimate, AltHold with its height set point at the
+    /// ground reference (`home_alt_m`, frozen at arming: `Outputs::height_m`
+    /// reads zero there) plus `alt_m`, at most `TKO_ALT_MAX` and the fence
+    /// ceiling. AltHold's own climb controller and landing detection fly
+    /// it; the attitude is held level (no sticks: centred), no horizontal
+    /// position is used. Stays in AltHold until another command.
+    fn takeoff(&mut self, t: Timestamp, alt_m: f32, events: &mut EventQueue) {
+        let reject = |events: &mut EventQueue, reason| {
+            events.push(t, Event::CommandRejected { reason });
+        };
+        if !self.attitude_ok(t) {
+            reject(events, RejectReason::EstimatorNotReady);
+        } else if !self.mode.allows_armed() {
+            reject(events, RejectReason::NotArmed);
+        } else if self.hop.is_some() {
+            // A hop owns the thrust until it ends.
+            reject(events, RejectReason::AlreadyInState);
+        } else if !self.estimator.state(t).flags.vertical_valid {
+            // No height: neither the target nor the climb can be known.
+            reject(events, RejectReason::MissingSensorForMode);
+        } else if !(alt_m.is_finite() && alt_m > 0.0) {
+            reject(events, RejectReason::OutOfRange);
+        } else if self.mode == FlightMode::SafetyOverride {
+            reject(events, RejectReason::FailsafeActive);
+        } else if !matches!(self.mode, FlightMode::Stabilize | FlightMode::AltHold) {
+            reject(events, RejectReason::ModeUnsupportedForVehicle);
+        } else if !self.landed {
+            // Already flying: a height change is AltHold's (or a mission's).
+            reject(events, RejectReason::AlreadyInState);
+        } else if self.fence_forced {
+            reject(events, RejectReason::ComplianceDenied);
+        } else {
+            let max = self.params.f32(params::TKO_ALT_MAX);
+            let mut sp = self.home_alt_m + alt_m.min(max);
+            if let Some(c) = self.compliance.ceiling_m() {
+                sp = sp.min(self.home_alt_m + c);
+            }
+            let st = self.estimator.state(t);
+            if self.mode != FlightMode::AltHold {
+                self.yaw_sp = st.att.to_euler().z;
+                self.set_mode(t, FlightMode::AltHold, events);
+            }
+            self.climb_ctrl.reset();
+            self.alt_sp = sp;
+            self.landing_since = None;
+            self.idle_since = None;
+            self.takeoff_pending = true;
+            self.takeoff_ramp = Some(0.0);
+        }
+    }
+
+    /// `Command::ThrustHop`: armed, landed, in Stabilize, a valid attitude,
+    /// no failsafe, no hop running, the battery not critical, the fence
+    /// not forcing an action, finite arguments with a ceiling above zero
+    /// (clamped: [`hop::clamp_args`], the ceiling at most the bench
+    /// profile's cap under it). No height estimate is used.
+    fn thrust_hop(
+        &mut self,
+        t: Timestamp,
+        ceiling: f32,
+        ramp_s: f32,
+        hold_s: f32,
+        events: &mut EventQueue,
+    ) {
+        let reject = |events: &mut EventQueue, reason| {
+            events.push(t, Event::CommandRejected { reason });
+        };
+        let idle = motor_idle(&self.params);
+        // No cap from the bench profile: the commanded ceiling is the limit.
+        let args = hop::clamp_args(ceiling, ramp_s, hold_s, idle, 1.0);
+        if !self.mode.allows_armed() {
+            reject(events, RejectReason::NotArmed);
+        } else if !self.attitude_ok(t) {
+            reject(events, RejectReason::EstimatorNotReady);
+        } else if self.hop.is_some() {
+            reject(events, RejectReason::AlreadyInState);
+        } else if self.mode == FlightMode::SafetyOverride {
+            reject(events, RejectReason::FailsafeActive);
+        } else if self.mode != FlightMode::Stabilize {
+            reject(events, RejectReason::ModeUnsupportedForVehicle);
+        } else if !self.landed {
+            // Already flying: a hop starts from the ground.
+            reject(events, RejectReason::NotLanded);
+        } else if self.fence_forced {
+            reject(events, RejectReason::ComplianceDenied);
+        } else if self.battery.is_critical() {
+            reject(events, RejectReason::BatteryLow);
+        } else if let Some((ceiling, ramp_s, hold_s)) = args {
+            self.hop = Some(hop::Hop::new(t, idle, ceiling, ramp_s, hold_s));
+            self.landing_since = None;
+            self.idle_since = None;
+            self.tilt_since = None;
+            events.push(
+                t,
+                Event::ThrustHopStarted {
+                    ceiling,
+                    ramp_s,
+                    hold_s,
+                },
+            );
+        } else {
+            reject(events, RejectReason::OutOfRange);
         }
     }
 
@@ -2353,6 +2852,7 @@ impl Autopilot {
                 &self.params,
                 self.config.vehicle.frame(),
                 self.config.board_outputs,
+                &self.config.board_positions,
             )
         {
             // No mixer (the frame's motors cannot give roll, pitch, yaw and
@@ -2371,14 +2871,21 @@ impl Autopilot {
             // Only with a battery sample: no sensor and USB power never
             // block arming.
             Some(RejectReason::BatteryLow)
-        } else if !self.rc_ok(t) {
+        } else if self.rc_needed() && !self.rc_ok(t) {
             Some(RejectReason::RcMissing)
+        } else if !self.rc_needed() && !self.gcs_ok(t) {
+            // RC_NEED 0: the ground station supervises the flight; arming
+            // while it is silent would leave nothing to notice its loss.
+            Some(RejectReason::NoGroundStation)
         } else if !params::rc_channels_valid(&self.params) {
             Some(RejectReason::RcChannels)
-        } else if self
-            .stick(RC_THROTTLE)
-            .is_none_or(|v| 0.5 * (v + 1.0) >= THROTTLE_IDLE_MAX)
+        } else if self.rc_ok(t)
+            && self
+                .stick(RC_THROTTLE)
+                .is_none_or(|v| 0.5 * (v + 1.0) >= THROTTLE_IDLE_MAX)
         {
+            // An RC transmitter that is there keeps its rule, with RC_NEED
+            // 0 too: arming with the throttle up would leave the ground.
             Some(RejectReason::ThrottleNotLow)
         } else {
             None
@@ -2388,78 +2895,134 @@ impl Autopilot {
     fn set_mode(&mut self, t: Timestamp, to: FlightMode, events: &mut EventQueue) {
         let from = self.mode;
         self.mode = to;
+        self.takeoff_pending = false;
+        if let Some(h) = self.hop.take()
+            && h.ended().is_none()
+        {
+            // A hop that ends by itself said why when its ramp down
+            // started; here something else stopped it.
+            let reason = if to == FlightMode::Disarmed {
+                HopEnd::Disarmed
+            } else {
+                HopEnd::ModeChanged
+            };
+            events.push(t, Event::ThrustHopEnded { reason });
+        }
         events.push(t, Event::ModeChanged { from, to });
         if to == FlightMode::Disarmed {
             self.fence_forced = false;
             if from.allows_armed() {
-                self.store_thrust_gain(t, events);
+                self.store_hover(t, events);
             }
         }
     }
 
-    /// At disarm (B5): a flight that learned the thrust gain long enough
-    /// writes it to `THR_GAIN`, so the next arm, and the next boot once
+    /// At disarm (B5): a flight that learned the hover thrust long enough
+    /// writes it to `THR_HOVER`, so the next arm, and the next boot once
     /// the platform has saved the table, starts from it. Not under the
-    /// bench profile and not when the vehicle never left the ground: the
-    /// gain is not learned then, so the learning time stays zero.
-    fn store_thrust_gain(&mut self, t: Timestamp, events: &mut EventQueue) {
-        let learned = self.thrust_learned_s;
-        self.thrust_learned_s = 0.0;
-        if learned < THRUST_GAIN_STORE_MIN_S || !self.thrust_gain.is_finite() {
+    /// bench profile and not when the vehicle never left the ground: it is
+    /// not learned then, so the learning time stays zero.
+    fn store_hover(&mut self, t: Timestamp, events: &mut EventQueue) {
+        let learned = self.hover_learned_s;
+        self.hover_learned_s = 0.0;
+        let hover = self.hover.get();
+        if learned < HOVER_STORE_MIN_S || !hover.is_finite() {
             return;
         }
-        let gain = self.thrust_gain;
-        let id = core_types::ParamId::from_name("THR_GAIN");
+        let id = core_types::ParamId::from_name("THR_HOVER");
         if self
             .params
-            .set(&id, core_types::ParamValue::F32(gain), false)
+            .set(&id, core_types::ParamValue::F32(hover), false)
             .is_ok()
         {
-            events.push(t, Event::ThrustGainLearned { gain });
+            events.push(t, Event::HoverThrustLearned { hover });
         }
     }
 }
 
-/// `THR_GAIN` as the gain a flight starts from; a value outside the
-/// in-flight bounds or not finite is 1 (the model). The parameter table
+/// `THR_HOVER` as the hover thrust a flight starts from; a value outside
+/// the in-flight bounds or not finite is the default. The parameter table
 /// already refuses such values; this keeps the core safe whatever table it
 /// is given.
-fn stored_thrust_gain(p: &Params) -> f32 {
-    let g = p.f32(params::THR_GAIN);
-    if g.is_finite() && (THRUST_GAIN_MIN..=THRUST_GAIN_MAX).contains(&g) {
-        g
+fn stored_hover(p: &Params) -> f32 {
+    let h = p.f32(params::THR_HOVER);
+    if h.is_finite() && (HOVER_MIN..=HOVER_MAX).contains(&h) {
+        h
     } else {
-        1.0
+        params::THR_HOVER_DEFAULT
     }
 }
 
-/// The rotor-acceleration share of the yaw effectiveness, `G2 / G1`
-/// (ADR-0020 stage b), times `scale` (`INDI_YAW_G2`), at the mean motor
-/// speed `speed` (normalised): in one
-/// step of `dt_s` a speed change `Δs` of a rotor yaws the frame with
-/// `J_r Ω_max Δs / dt` through its spin-up reaction and with
-/// `k · 2 T_max s Δs` through its drag torque; the ratio of the two. The
-/// speed is floored at the idle command, so it stays finite on the ground,
-/// and the ratio is capped so that a yaw increment is spread over at most
-/// [`YAW_G2_MAX_S`]: at low speed the drag share is small and the ratio
-/// would otherwise keep an old increment alive for a second.
-fn yaw_g2(p: &MultirotorParams, speed: f32, dt_s: f32, scale: f32) -> f32 {
-    let drag = p.yaw_moment_per_thrust_m * 2.0 * p.max_thrust_n * speed.max(IDLE_CMD);
-    let g2 = scale * p.rotor_momentum_nms() / (dt_s * drag);
-    if g2.is_finite() && dt_s > 0.0 && drag > 0.0 {
-        g2.min(YAW_G2_MAX_S / dt_s)
+/// `EKF_DRAG` within its range; anything else is off.
+fn drag_coeff(p: &Params) -> f32 {
+    let k = p.f32(params::EKF_DRAG);
+    if k.is_finite() {
+        k.clamp(0.0, 1.0)
     } else {
         0.0
     }
 }
 
-/// Longest time a yaw increment is spread over by the rotor-acceleration
-/// term, s (see [`yaw_g2`]). The simulated 5-inch quad at hover needs at
-/// least about 55 ms (a fifth of its modelled share) and gets 137 ms with
-/// the default scale; the cap only bounds the memory at low motor speed
-/// (on the ground the drag share is small and the ratio would keep an old
-/// increment alive for about a second).
-const YAW_G2_MAX_S: f32 = 0.25;
+/// The normalised vehicle the mixer works in (ADR-0030): the frame of
+/// `v`, every motor's full thrust 1, the lever 1, the yaw moment per
+/// thrust 1 with the sign of `v`'s (negative: the rotors turn the other way
+/// from the frame table, ADR-0024 / the board file's spin). Nothing of
+/// `v`'s size or mass reaches the control path.
+fn unit_vehicle(v: &Vehicle) -> MultirotorParams {
+    let Vehicle::Multirotor(p) = *v;
+    MultirotorParams {
+        arm_m: 1.0,
+        max_thrust_n: 1.0,
+        yaw_moment_per_thrust_m: if p.yaw_moment_per_thrust_m < 0.0 {
+            -1.0
+        } else {
+            1.0
+        },
+        ..p
+    }
+}
+
+/// Mixer units per unit of normalised torque about each axis, PX4's
+/// normalisation of its mixing matrix (clean-room log 2026-11-19): roll and
+/// pitch share one scale, the larger of `sqrt(Σ m_i² / (k / 2))` over each
+/// column's `k` non-zero entries, so a roll demand of 1 moves each motor
+/// of a quad X by about 0.71; yaw by its largest entry, so a yaw demand of
+/// 1 moves the motors by up to 1. A missing mixer or axis gives 0 (no
+/// torque).
+fn authority(mixer: &Result<Mixer, MixerError>) -> Vec3 {
+    let Ok(m) = mixer else {
+        return Vec3::ZERO;
+    };
+    let scale = |axis: Axis| {
+        let (mut sum, mut k, mut max) = (0.0f32, 0u8, 0.0f32);
+        for i in 0..m.actuators() {
+            let v = m.mix(i, axis);
+            if v.abs() > 1e-3 {
+                sum += v * v;
+                k += 1;
+            }
+            max = max.max(v);
+        }
+        (sum, f32::from(k), max)
+    };
+    let rms = |(sum, k, _): (f32, f32, f32)| {
+        if k > 0.0 {
+            libm::sqrtf(sum / (0.5 * k))
+        } else {
+            0.0
+        }
+    };
+    let rp = rms(scale(Axis::Roll)).max(rms(scale(Axis::Pitch)));
+    let y = scale(Axis::Yaw).2;
+    let inv = |v: f32| {
+        if v > 1e-6 && v.is_finite() {
+            1.0 / v
+        } else {
+            0.0
+        }
+    };
+    Vec3::new(inv(rp), inv(rp), inv(y))
+}
 
 /// The lowest motor command while armed (`MOT_IDLE`), kept inside its
 /// range; a value that is not a number is the default.
@@ -2477,6 +3040,21 @@ fn motor_idle(p: &Params) -> f32 {
 /// every motor sit at the limit at mid throttle, so the differences the
 /// controller asks for (roll, pitch, yaw) could not be seen on the bench;
 /// scaling keeps them, and the highest output is the same.
+/// The exact inverse of [`bench_scale`] for a command at or below the cap:
+/// the command the squeeze turns into `m` (a thrust hop allocates within
+/// the cap and hands this to the squeeze). Not a number is 0.
+#[cfg(test)]
+fn bench_unscale(m: f32) -> f32 {
+    if !m.is_finite() {
+        return 0.0;
+    }
+    if m <= IDLE_CMD {
+        return m.max(0.0);
+    }
+    let k = (BENCH_MOTOR_MAX - IDLE_CMD) / (1.0 - IDLE_CMD);
+    (IDLE_CMD + (m.min(BENCH_MOTOR_MAX) - IDLE_CMD) / k).min(1.0)
+}
+
 /// A non-finite command (NaN, infinity) is 0, not the limit.
 fn bench_scale(m: f32) -> f32 {
     if !m.is_finite() {
@@ -2536,3 +3114,7 @@ fn is_stop_command(c: Command) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_gcs;
+#[cfg(test)]
+mod tests_hop;

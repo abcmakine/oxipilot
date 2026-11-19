@@ -6,7 +6,7 @@ use crate::limits::{MAX_MOTORS, MAX_SERVOS};
 /// Saturation information.
 ///
 /// When the allocation layer cannot produce the requested force, it does **not silently
-/// clip** it; it reports on which axis and by how much it fell short. The INDI
+/// clip** it; it reports on which axis and by how much it fell short. The rate
 /// controller uses this information to prevent integrator windup; if the saturation
 /// information is lost, the vehicle makes a hard jump when it leaves saturation.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]

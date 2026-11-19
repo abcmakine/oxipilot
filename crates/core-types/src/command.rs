@@ -45,13 +45,33 @@ pub enum Command {
     Disarm,
     /// Change mode.
     SetMode(FlightMode),
-    /// Take-off (air): the given height is in metres, above ground.
+    /// Take-off (air): the given height is in metres, above ground. A
+    /// multirotor takes it armed and landed, in Stabilize or AltHold with
+    /// a height estimate: it climbs in AltHold to the ground reference
+    /// (`Outputs::height_m` zero) plus `alt_m`, at most `TKO_ALT_MAX`, and
+    /// holds there level until another command.
     Takeoff {
         /// Target height, metres above ground.
         alt_m: f32,
     },
-    /// Land / stop.
+    /// Land / stop. During a thrust hop: end it (ramp down, disarm).
     Land,
+    /// Thrust hop (ADR-0024, first flight without a height estimate): an
+    /// open-loop collective thrust that ramps linearly from idle to
+    /// `ceiling` over `ramp_s`, holds for `hold_s`, ramps down at the same
+    /// rate and disarms, the attitude held level by the attitude and rate
+    /// loops. Taken armed and landed in Stabilize, with a valid attitude
+    /// estimate and no failsafe. The core clamps the arguments (see
+    /// `core_autopilot`) and refuses values that are not finite.
+    ThrustHop {
+        /// Motor command the hop ramps to, level, fraction of the motor
+        /// range `(0, 1]` (what the ESCs receive).
+        ceiling: f32,
+        /// Ramp time from idle to `ceiling`, s (the ramp down takes as long).
+        ramp_s: f32,
+        /// Time held at `ceiling`, s.
+        hold_s: f32,
+    },
     /// Return to the take-off point.
     ReturnToLaunch,
     /// Continue the mission from the given item.

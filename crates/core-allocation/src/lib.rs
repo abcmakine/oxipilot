@@ -6,7 +6,7 @@
 //! its pseudo-inverse M **once at boot**; every step [`Mixer::allocate`] mixes the
 //! demanded wrench through M and resolves saturation in a fixed order. The requested
 //! wrench is **not silently clipped**: what had to give is reported through
-//! [`SaturationFlags`] and the signed [`Allocation::unallocated`] wrench. INDI and the
+//! [`SaturationFlags`] and the signed [`Allocation::unallocated`] wrench. The rate loop and the
 //! vertical-speed loop use the flags to prevent windup.
 //!
 //! # Priority (plan: "moment always comes before thrust")
@@ -167,11 +167,12 @@ impl Mixer {
     /// Inverts the effectiveness matrix: `M = Bᵀ (B Bᵀ)⁻¹` over the axes it can
     /// produce, dropping dependent axes in [`AXIS_PRIORITY`] order.
     ///
-    /// Metric units throughout: unlike PX4 the columns of M are not
-    /// normalised, so M maps newtons and newton-metres straight to newtons
-    /// of thrust, and the limits and the reported wrench stay physical.
-    /// PX4 normalises because its controllers output unitless demands;
-    /// INDI outputs torque in N·m.
+    /// The columns of M are not normalised here: M maps the units of the
+    /// effectiveness matrix straight to actuator values. The autopilot
+    /// (ADR-0030) builds the matrix from a unit vehicle (unit lever, unit
+    /// thrust) and scales the demands as PX4 does, so its demands and
+    /// motor values are normalised; a caller with a metric matrix gets
+    /// newtons and newton-metres.
     ///
     /// # Errors
     /// A matrix that cannot be inverted, or misses a required axis, gives a
@@ -455,11 +456,14 @@ pub struct Allocation {
 
 /// Multirotor allocation: `collective_n` upwards (N) and `torque_nm` (body)
 /// through `mixer`, motor thrusts between the idle thrust and `p`'s full
-/// thrust, then normalised commands (`cmd = sqrt(thrust / max)`).
+/// thrust, then normalised commands (`cmd = sqrt(thrust / max)`, the
+/// quadratic motor curve of [`MultirotorParams`]). The autopilot's control
+/// path does not use this helper since ADR-0030 (it mixes normalised
+/// commands with [`Mixer::allocate`] directly); only this crate's tests do.
 ///
 /// `idle_cmd`: lowest normalized command the motors do not drop below while
-/// armed (so the propellers do not stop in the air). `p` carries the learned
-/// thrust gain; it changes the limits only.
+/// armed (so the propellers do not stop in the air). `p` gives the motor
+/// curve and the full thrust; it changes the limits only.
 #[must_use]
 pub fn allocate_multirotor(
     mixer: &Mixer,
@@ -469,9 +473,29 @@ pub fn allocate_multirotor(
     idle_cmd: f32,
     airmode: Airmode,
 ) -> Allocation {
+    allocate_multirotor_within(mixer, p, collective_n, torque_nm, idle_cmd, 1.0, airmode)
+}
+
+/// [`allocate_multirotor`] with the motor commands kept at or below
+/// `max_cmd` (`[0, 1]`) by the allocation itself, so the torques are
+/// desaturated within that range instead of being cut afterwards (the
+/// bench profile's cap during a thrust hop). A `max_cmd` that is not a
+/// number or below the idle command is the idle command.
+#[must_use]
+pub fn allocate_multirotor_within(
+    mixer: &Mixer,
+    p: &MultirotorParams,
+    collective_n: f32,
+    torque_nm: Vec3,
+    idle_cmd: f32,
+    max_cmd: f32,
+    airmode: Airmode,
+) -> Allocation {
     let fin = |v: f32| if v.is_finite() { v } else { 0.0 };
-    let t_max = fin(p.max_thrust_n).max(0.0);
-    let t_min = p.cmd_to_thrust(fin(idle_cmd)).min(t_max);
+    let t_full = fin(p.max_thrust_n).max(0.0);
+    let t_max = p.cmd_to_thrust(fin(max_cmd)).min(t_full);
+    let t_min = p.cmd_to_thrust(fin(idle_cmd)).min(t_full);
+    let t_max = t_max.max(t_min);
     let demand = Wrench {
         force_n: Vec3::new(0.0, 0.0, -collective_n),
         torque_nm,

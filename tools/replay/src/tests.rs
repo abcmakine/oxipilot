@@ -58,6 +58,7 @@ fn header() -> LogHeader {
         params,
         reset_cause: core_types::ResetCause::PowerOn,
         board_outputs: 0,
+        board_positions: [0; 8],
         platform_fault: false,
     }
 }
@@ -81,6 +82,7 @@ fn hand_built_log(
         params: h.params,
         reset_cause: h.reset_cause,
         board_outputs: h.board_outputs,
+        board_positions: h.board_positions,
         platform_fault: h.platform_fault,
     });
     for (i, (us, cmds)) in steps.iter().enumerate() {
@@ -156,7 +158,8 @@ fn closed_loop_flight_log_replays_identically() {
     for _ in 0..500 {
         let _ = sim.step();
     }
-    sim.set_rc(Some([1600, 1450, 1480, 1550]));
+    // The throttle is the motor command (ADR-0030): the 2 kg hovers at 0.64.
+    sim.set_rc(Some([1600, 1450, 1700, 1550]));
     for _ in 0..2500 {
         let _ = sim.step();
     }
@@ -188,6 +191,7 @@ fn replay_refuses_the_same_arm_while_the_loop_was_overloaded() {
         params: h.params,
         reset_cause: h.reset_cause,
         board_outputs: h.board_outputs,
+        board_positions: h.board_positions,
         platform_fault: h.platform_fault,
     });
     let a = arm();

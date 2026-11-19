@@ -214,18 +214,26 @@ impl Tunnel {
     }
 }
 
-/// `syslink usart6 rx R tx T bad B flow F rssi -55 drop D/U`.
+/// Bytes waiting in the downlink queue. The telemetry that only fills
+/// spare capacity (attitude) is sent while this is small, so replies,
+/// the heartbeat and the height never queue behind it.
+pub fn backlog() -> usize {
+    DOWN.lock(|q| q.borrow().len())
+}
+
+/// `syslink rx R tx T bad B fl F rssi -55 dr D/U`: radio packets in and
+/// out, bad frames, flow-control stops, signal, frames dropped down / up.
+/// Short names: a status text holds 50 characters and the counters grow
+/// (the longer form lost its drop counts on the first Crazyflie run).
 pub fn text(t: &mut impl core::fmt::Write) {
     let _ = write!(
         t,
-        "syslink usart{} rx {} tx {} bad {} flow {} rssi {} drop {}/{}",
-        INSTANCE.load(Ordering::Relaxed),
+        "sysl rx {} dr {}/{} up {}B {}f hb {}",
         RADIO_RX.load(Ordering::Relaxed),
-        RADIO_TX.load(Ordering::Relaxed),
-        BAD.load(Ordering::Relaxed),
-        FLOW_STOPS.load(Ordering::Relaxed),
-        rssi_dbm().unwrap_or(0),
         DOWN.lock(|q| q.borrow().dropped()),
-        UP_LOST.load(Ordering::Relaxed)
+        UP_LOST.load(Ordering::Relaxed),
+        crate::RADIO_UP_BYTES.load(Ordering::Relaxed),
+        crate::RADIO_UP_FRAMES.load(Ordering::Relaxed),
+        crate::gcs_heartbeats()
     );
 }

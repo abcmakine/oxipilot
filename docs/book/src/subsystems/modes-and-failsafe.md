@@ -11,8 +11,8 @@ is an empty placeholder crate. Where each rule is decided:
 |---|---|---|
 | Disarmed | - | Motors at zero |
 | Manual | RC | Rate mode: sticks give body rates (`ACRO_RATE` roll/pitch, `ACRO_YAW_RATE` yaw, shaped by `ACRO_EXPO` / `ACRO_EXPO_Y`: `(1 - e) x + e x^3`, PX4's curve) and collective thrust, passed straight through (no tilt compensation); nothing levels the vehicle (PX4's Acro). Flies on the gyro alone: losing the attitude estimate does not force it out, losing the gyro (no plausible IMU sample for 100 ms) does |
-| Stabilize | attitude, RC | Sticks give tilt, yaw rate and collective thrust. Yaw as `STAB_YAW_HOLD` says, see [Heading in Stabilize and AltHold](#heading-in-stabilize-and-althold) |
-| AltHold | + vertical estimate | Throttle stick is a climb rate; tilt and yaw as in Stabilize |
+| Stabilize | attitude, RC | Sticks give tilt, yaw rate and collective thrust. Yaw as `STAB_YAW_HOLD` says, see [Heading in Stabilize and AltHold](#heading-in-stabilize-and-althold). Every arm enters it; without fresh RC frames (`RC_NEED` 0) no stick is the throttle at the bottom: motors at idle on the ground, see [Without an RC transmitter](#without-an-rc-transmitter-rc_need-0). A [thrust hop](#thrust-hop) runs inside it |
+| AltHold | + vertical estimate | Throttle stick is a climb rate; tilt and yaw as in Stabilize. Also the mode a [take-off command](#commanded-take-off) flies in, sticks centred when there are none |
 | PositionHold | + horizontal position (real GNSS) | Holds position and altitude |
 | Mission | position, a valid mission | Flies the uploaded items ([Missions](missions.md)) |
 | Return | position, home | Back to home, hover, land, disarm |
@@ -39,9 +39,16 @@ flies attitude with:
   outputs are quiet: on the GEPRC (2026-11-17, props off) a yaw limit
   cycle of the rate loop itself (about 35..45 Hz, from the model's wrong
   yaw inertia) stayed on the outputs, aliased by the 8 Hz motor
-  telemetry into a steady-looking 100..150 us diagonal difference. The
-  cause and the fix are in [Control](control.md#control-effectiveness-the-model-from-the-propeller-size-adr-0020);
-  status slot 17 (`yaw osc ...`) shows the frequency on the board.
+  telemetry into a steady-looking 100..150 us diagonal difference (the
+  cause was INDI's vehicle model; since ADR-0030 the rate loop is PX4's
+  PID, [Control](control.md#rate-pid-adr-0030)); status slot 17
+  (`yaw osc ...`) shows the frequency on the board.
+- Since ADR-0030, with the throttle above idle while still landed (a
+  pilot's take-off in Stabilize or AltHold) the heading target follows the
+  measured heading every step in both settings, as it already did at idle,
+  so the heading held after lift-off is where the vehicle points when it
+  leaves the ground (PX4 and ArduPilot reset the yaw target on the ground
+  too). In the air both settings behave as before.
 - **1: the heading is held** while the stick is centred (the behaviour
   before 2026-11-17): the stick moves the heading target at its rate,
   and the attitude error pulls the vehicle back to it.
@@ -80,6 +87,118 @@ ground station (`DO_SET_MODE` 7, `NAV_LAND`), the mode switch (an
   (rate damping, or the level open-loop descent); loss of position only
   stops the position hold (levelled instead).
 
+### Commanded take-off
+
+`Command::Takeoff { alt_m }` (MAVLink `NAV_TAKEOFF`, height in param7;
+ADR-0024 D2 option B), for a flight without a pilot on the sticks:
+
+- **Accepted** armed, on the ground (`landed`), in Stabilize or AltHold,
+  with attitude and a height estimate. Refused with `EstimatorNotReady`,
+  `NotArmed`, `MissingSensorForMode` (no height), `OutOfRange` (not a
+  positive number; the board and the SITL bridge already refuse such a
+  param7 with `DENIED`), `FailsafeActive`, `ModeUnsupportedForVehicle`
+  (any other mode), `AlreadyInState` (in the air), `ComplianceDenied`
+  (a fence action in force), in that order.
+- **What it does**: AltHold with the height set point at the ground
+  reference plus `alt_m`. The ground reference is `home_alt_m`, the
+  estimate's height frozen at arming, where `Outputs::height_m` reads
+  zero: 0.3 m means 0.3 m above the ground the vehicle stands on, as the
+  ground station is shown. Clamped to `TKO_ALT_MAX` (default 2 m) and to
+  the geofence ceiling. **PX4's take-off ramp** (ADR-0030): the thrust
+  rises from zero over 3 s (the climb set point ramps from `-g / k_p`), the
+  climb integrator held at zero meanwhile; it stands on `THR_HOVER` (a
+  vehicle hovering at 0.7 against the default 0.5 is slow to leave the
+  ground: set it, or fly in Stabilize first, [tuning](../guides/first-flight-tuning.md)).
+  The climb is AltHold's own (`ALT_P` 1.5 /s on the
+  height error, at most 1 m/s, the fence's climb limit on top); the
+  landing detection is AltHold's, with a take-off request held until the
+  vehicle has left the ground (`takeoff_pending`: a low target, under
+  0.2 m, would otherwise ask too little climb to count as one).
+- **Attitude**: level, the yaw damped (sticks centred when there are none;
+  with fresh RC frames the sticks act as in AltHold, the throttle stick
+  included: at the bottom it is a descent). No horizontal position is
+  used or needed: the vehicle drifts with its trim and the air (ADR-0024
+  section 6.4).
+- **After it**: it stays in AltHold until another command (Land, a mode,
+  a disarm) or the failsafe. There is no time limit in the core; the
+  ground station sends Land.
+- **Bench profile** (props off): the take-off is accepted, the vehicle
+  cannot climb, so the climb controller winds the motors up to the bench
+  limit (50 %); Land brings them down and the landing detection disarms.
+  The bench profile's 60 s arm limit still disarms.
+- Tests: `takeoff_is_refused_with_the_reason_that_applies`,
+  `takeoff_is_refused_without_a_height_estimate`,
+  `takeoff_climbs_in_althold_to_the_ground_reference_plus_the_height_clamped`
+  (`crates/core-autopilot/src/tests_gcs.rs`); SITL
+  `nano_takes_off_by_command_hovers_and_lands_without_any_rc`; scenario
+  `scenarios/gcs/commanded_hop_and_land.toml`.
+
+### Thrust hop
+
+`Command::ThrustHop { ceiling, ramp_s, hold_s }` (MAVLink 31012: param1
+ceiling, param2 ramp s, param3 hold s; ADR-0024 6.7): the first flight
+without a height estimate in the loop, because the barometer reads up to
+1.2 m low under the propellers near the ground (measured on the
+Crazyflie).
+
+- **Accepted** armed, on the ground, in Stabilize, with a valid
+  attitude. Refused with `NotArmed`, `EstimatorNotReady`, `AlreadyInState`
+  (a hop running), `FailsafeActive`, `ModeUnsupportedForVehicle` (any
+  other mode), `NotLanded` (in the air), `ComplianceDenied` (a fence
+  action), `BatteryLow` (battery critical), `OutOfRange` (an argument not
+  finite, or the ceiling not above zero), in that order. The board and
+  the SITL bridge refuse such parameters before the core (`DENIED` and
+  `refused: thrust hop needs param1 > 0, ramp, hold`).
+- **Arguments** (`core_autopilot::hop::clamp_args`): the ceiling is the
+  motor command every motor gets when level, the fraction of the motor
+  range the ESCs receive, clamped to `MOT_IDLE` .. 1 and, under the bench
+  profile, to its cap (50 %); the ramp to 0.2..5 s; the hold to 0..10 s.
+  `ThrustHopStarted` carries the values in effect.
+- **Profile**: from `MOT_IDLE` up to the ceiling over the ramp, the hold,
+  down at the same rate, then the core disarms by itself. The collective is
+  the level motor command itself (ADR-0030: the mixer's actuators are
+  motor commands), no tilt compensation. Attitude target level, yaw rate
+  zero, through the attitude P loop and the rate loop, the usual mixer;
+  the sticks are not read.
+- **Rate loop** (ADR-0030): PX4's PID, as in every mode. Its integrator is
+  frozen only while the level command is at most idle + 0.01 (PX4's
+  maybe-landed rule for a manual throttle): without a height the core
+  cannot tell the ground from the air. So the integrator runs on the
+  ground through the ramp; held there near hover on a tilted floor it
+  winds to its 0.3 limit (known behaviour of the base values: ADR-0030).
+  The hover thrust is not learned during a hop. `landed` turns false (no
+  zero-speed hint to the estimator; a plain disarm is then refused, the
+  forced one is not) once the level command reaches 90 % of `THR_HOVER`.
+  Airmode is `ALLOC_AIRMODE` as always.
+- **With the errors of a real vehicle** (SITL bench error plant, ADR-0029,
+  ADR-0030): ceiling 0.72 on the nano tilts 3..5 degrees in the first second,
+  slides 0.2..0.3 m, turns about 10 degrees (scenario
+  `thrust_hop_bench_errors.toml`); the hop of before (INDI's proportional
+  law) tilted 18, slid 0.75 m and turned 28.
+- **Ends early**, ramping down from where it is at the same rate: `Land`
+  (or `SetMode(Land)`; no Land mode, no height needed), the supervising
+  link lost (ground station with `RC_NEED` 0, or RC once it supervises;
+  no failsafe mode is entered), battery critical (whatever
+  `BAT_CRIT_ACT`), attitude lost (rate damping only on the way down). A
+  disarm, the forced disarm, the kill switch, the bench time limit or the
+  tilt cut-off stop the motors at once; another mode (a mode command, a
+  fence action) drops the hop and flies. A second hop and a take-off are
+  refused while one runs (`AlreadyInState`).
+- **Events**: `ThrustHopStarted { ceiling, ramp_s, hold_s }`,
+  `ThrustHopEnded { reason }` (`Completed` at the planned ramp down,
+  `Land`, `LinkLost`, `BatteryCritical`, `AttitudeLost`, `Disarmed`,
+  `ModeChanged`); the disarm follows as `ModeChanged`. Board and SITL
+  lines: `thrust hop: to 45%, ramp 1.5 s, hold 2.0 s`, `thrust hop: <why>,
+  ramping down`, `thrust hop ended: disarmed`.
+- **Bench profile**: allocated within the cap and handed to the squeeze
+  through its exact inverse ([compliance](compliance.md#bench-profile)).
+- Tests: `crates/core-autopilot/src/tests_hop.rs`, `hop.rs`; SITL
+  `a_thrust_hop_is_acknowledged_said_and_ends_by_itself`; scenarios
+  `scenarios/gcs/thrust_hop.toml` (nano: ceiling 0.72, the plant hovers at
+  0.70; up 5.5 cm, level, touchdown 0.6 m/s, disarmed by itself),
+  `thrust_hop_link_loss.toml`, `thrust_hop_tip_over.toml`,
+  `thrust_hop_bench_errors.toml`.
+
 ## Arming
 
 Every refusal leaves an `ArmRejected` event with a reason, and on the
@@ -107,9 +226,10 @@ path from the ground station is in
 | 10 | `NotLevel` (18) | tilted more than 30 degrees or upside down (`ARM_TILT_MAX_RAD`, fixed; not `STAB_TILT_MAX`, so a tuned-down stick tilt does not block arming on a slope); a wrong IMU rotation shows here first | `not level (or IMU rotation wrong)` | `arming_is_refused_upside_down_or_tilted_and_allowed_level`, `the_arming_tilt_limit_does_not_follow_the_stick_tilt_parameter` |
 | 11 | `ComplianceDenied` (3) | outside the geofence, or Remote ID required and not broadcasting ([Compliance](compliance.md)) | `compliance (Remote ID/fence)` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready`; SITL `required_remote_id_gates_arming` |
 | 12 | `BatteryLow` (24) | a battery is known and its filtered voltage is under `BAT_WARN_V` a cell; never without a battery sample ([Battery](battery.md)) | `battery low (BAT_WARN_V)` | `arming_is_refused_under_the_battery_warning_level`, `no_battery_sample_or_usb_power_never_blocks_arming`; SITL `arming_is_refused_under_the_warning_level_and_allowed_on_a_charged_pack` |
-| 13 | `RcMissing` (11) | no RC frame within `RC_TIMEOUT_T`, or the receiver's failsafe flag | `no RC` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready` |
-| 14 | `RcChannels` (16) | two RC functions share a channel (`RC_MAP_*`, `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`) | `two RC functions on one channel` | `two_rc_functions_on_one_channel_refuse_arming` |
-| 15 | `ThrottleNotLow` (12) | the throttle stick is not at the bottom (5 %) | `throttle not low` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready`, `the_arm_switch_refuses_with_throttle_up_and_does_not_retry_until_cycled` |
+| 13 | `RcMissing` (11) | `RC_NEED` 1 (default) and no RC frame within `RC_TIMEOUT_T`, or the receiver's failsafe flag | `no RC` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready` |
+| 14 | `NoGroundStation` (27) | `RC_NEED` 0 and no ground-station HEARTBEAT within 3 s (`Inputs::gcs_heartbeat`): nothing would notice the supervising link go silent | `no ground station heartbeat` | `rc_need_0_arms_without_any_rc_and_needs_the_ground_station_instead` |
+| 15 | `RcChannels` (16) | two RC functions share a channel (`RC_MAP_*`, `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`) | `two RC functions on one channel` | `two_rc_functions_on_one_channel_refuse_arming` |
+| 16 | `ThrottleNotLow` (12) | fresh RC frames (with `RC_NEED` 0 too, when a transmitter is there) and the throttle stick is not at the bottom (5 %) | `throttle not low` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready`, `the_arm_switch_refuses_with_throttle_up_and_does_not_retry_until_cycled`, `rc_need_0_with_a_transmitter_keeps_the_throttle_low_rule` |
 
 Refusals outside `arm_reject_reason`:
 
@@ -151,6 +271,39 @@ command to the core through `COMMANDS`, where it gets the same checks.
   either.
 - A confirmed emergency stop (RC or ground station) is always accepted,
   also in a clock fault.
+
+### Without an RC transmitter (`RC_NEED` 0)
+
+`RC_NEED` 0 makes the ground station the supervising link (ADR-0024 D2
+option B: commanded flight from the computer, no sticks streamed):
+
+- **Arming** needs no RC frame and no throttle stick: `RcMissing` is not
+  raised; a fresh ground-station HEARTBEAT is needed instead
+  (`NoGroundStation`). A transmitter that is there keeps its rules
+  (throttle low to arm, the switches, the sticks).
+- **The link**: the platform sets `Inputs::gcs_heartbeat` in the step
+  after each HEARTBEAT whose `MAV_TYPE` is GCS (6). The core counts the
+  ground station lost after 3 s without one (`GCS_TIMEOUT`, a constant:
+  the parameter table is nearly full, ground stations beat at 1 Hz, so
+  that is three missed in a row; `RC_TIMEOUT_T` is the RC frame rate's).
+- **Stick modes without sticks**: an RC stick is read only from a fresh
+  frame (`stick()` is `None` once the last frame is older than
+  `RC_TIMEOUT_T`; with `RC_NEED` 1 the RC loss has acted by then). Arming
+  still enters Stabilize: with no stick the throttle is at the bottom, so
+  the motors idle on the ground (`MOT_IDLE`, no moment) and the idle
+  disarm runs (`DISARM_IDLE_T`, 5 s): a take-off must follow within it.
+  Selecting Manual, Stabilize, AltHold or PositionHold is refused without
+  fresh frames (`RcMissing`, unchanged), so no stick mode can be entered
+  in the air with nobody on the sticks; the take-off command enters
+  AltHold itself. A lost height estimate in AltHold (or in PositionHold
+  with the position) falls back to Stabilize only with fresh RC frames;
+  without them Stabilize would idle the motors in the air, so the
+  failsafe's level descent instead.
+- **RC still supervises when it was used**: a transmitter whose frames
+  came while armed is supervised as with `RC_NEED` 1 (its loss is the RC
+  failsafe); one never seen in this flight is not missed.
+- Tests: `crates/core-autopilot/src/tests_gcs.rs`; SITL
+  `sim/runner/src/tests_nano.rs`; scenarios `scenarios/gcs/`.
 
 ### From the transmitter (ADR-0015)
 
@@ -203,7 +356,39 @@ height estimate it first holds for `FS_HOLD_T` (RC coming back in that
 time returns the previous mode); then it returns home when home and
 position are known (`can_return`), and otherwise stays in SafetyOverride
 and descends at `FS_DESCENT_VEL` where it is, mirroring PX4's failsafe
-chain. A loss of attitude, of the gyro in Manual, or of position in
+chain.
+
+With `RC_NEED` 0 the **ground station's silence** (no HEARTBEAT for 3 s
+while armed, `Event::GroundStationLost`) takes exactly the RC loss's path
+(`link_lost`): from a mode the operator flies (the commanded AltHold
+hover included) or Mission, the hold for `FS_HOLD_T`, then Return when
+possible, otherwise the landing in place, or the level descent without a
+height estimate; Land and Return carry on. On the ground (armed, idle) it
+is SafetyOverride on the ground: disarmed 1 s later. A heartbeat in the
+hold (`GroundStationRestored`) returns the previous mode, but only once
+no supervising link is lost (`link_restored`: with a transmitter in use
+both must be back). Tests:
+`ground_station_loss_on_the_ground_disarms_and_in_the_air_lands`,
+`a_returning_link_does_not_end_the_hold_while_the_other_is_lost`; SITL
+`nano_lands_by_itself_when_the_ground_station_goes_silent_in_the_hover`,
+`nano_lands_when_the_ground_station_goes_silent_in_the_climb`; scenarios
+`link_loss_in_hover.toml`, `link_loss_on_the_ground.toml`.
+
+The **tilt cut-off** (`supervise_tilt`) stops the motors of a
+multirotor that tipped over or crashed: armed in a self-levelling mode
+(every mode but Manual, where the pilot may fly upside down) with a valid
+attitude, a tilt beyond 60 degrees (or `STAB_TILT_MAX` + 20 degrees, if
+that is more) for 0.3 s in a row disarms, with `Event::TiltCutoff {
+tilt_deg }` (critical; `TILT CUT-OFF: 87 deg, motors stopped`). 60
+degrees is twice the default stick tilt and above every commanded tilt
+(`POS_TILT_MAX` at most 45); 0.3 s keeps a single wrong sample or an
+estimator transient from reaching it. Disarmed, without an attitude
+estimate, or in Manual it does nothing; arming already refuses a tilt
+above 30 degrees. Tests: `a_vehicle_on_its_side_is_stopped_after_the_cut_off_time`,
+`a_tilt_under_the_limit_or_too_short_does_not_stop_the_motors`,
+`the_tilt_cut_off_is_not_in_manual_nor_while_disarmed`; scenario
+`thrust_hop_tip_over.toml` (a motor dies in the hop: stopped within a
+second). A loss of attitude, of the gyro in Manual, or of position in
 Return and Mission goes to SafetyOverride without the hold. On the ground the
 vehicle disarms after `DISARM_IDLE_T` at idle.
 
@@ -240,11 +425,13 @@ the stick modes (Manual, Stabilize, AltHold, PositionHold), so the sticks
 can be checked on the desk ([bench profile](compliance.md#bench-profile)).
 
 In Stabilize and Manual the pilot's hand is the thrust: no ramp, landed
-after the 300 ms, and landed does not cut the motors. The thrust in
-newtons is no guide there until the thrust gain is learned (a
-thrust-to-weight 6.5 quad hovers at 15 % stick, which the reference
-model reads as 40 % of hover; a level hover used to latch landed in the
-air and cut the torque), so with a manual throttle:
+after the 300 ms, and landed does not cut the motors. The stick is the
+motor command (ADR-0030); with the stick above idle the rate loop runs on
+the ground too (its integrator only above idle + 0.01, PX4's rule). The
+thrust is no guide to "below hover" until the hover thrust is learned (a
+thrust-to-weight 6.5 quad hovers at a 39 % command against the default
+`THR_HOVER` 0.5; a level hover used to latch landed in the air and cut the
+torque), so with a manual throttle:
 
 - **landing** needs the stick at the bottom and a vertical estimate
   (without one "still" means nothing, as in SafetyOverride), as PX4 and
@@ -256,8 +443,8 @@ air and cut the torque), so with a manual throttle:
   torque in the air is the worse mistake;
 - the idle disarm timer runs only with the stick at the bottom.
 
-The thrust gain keeps learning while a manual-throttle touchdown is only
-suspected; with an automatic throttle it pauses, because there the
+The hover thrust estimate keeps learning while a manual-throttle
+touchdown is only suspected; with an automatic throttle it pauses, because there the
 suspicion is usually the ground already carrying the vehicle. PX4
 (ground contact, maybe landed, landed) and ArduPilot (motors at the lower
 limit first) stage it the same way.

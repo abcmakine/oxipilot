@@ -6,7 +6,7 @@
 +--------------------------------------------------------+
 |  Mission / navigation (3D air, 2D land/sea abstract)   |  core-mission
 +--------------------------------------------------------+
-|  Control: INDI | TinyMPC | safety filter                |  core-control
+|  Control: rate PID | TinyMPC | safety filter            |  core-control
 +--------------------------------------------------------+
 |  Allocation + vehicle plug-in  (the ONLY vehicle-       |  core-allocation,
 |  specific place)                                        |  core-vehicle

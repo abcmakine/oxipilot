@@ -20,7 +20,7 @@
 //!   (`protocol = "brushed"`, `pwm_hz`); nothing here knows a board.
 //!
 //! The command maps linearly to duty, like DShot's throttle; the core's
-//! thrust model and its learned thrust gain absorb the motor's curve.
+//! hover thrust (`THR_HOVER`, learned in flight) absorbs the motor's curve.
 //!
 //! **Battery compensation** (ADR-0024 §7): a brushed motor's speed follows
 //! the voltage across it, duty times pack voltage, so the same command
@@ -33,16 +33,16 @@
 //! duty. No parameter: the cell count is the battery monitor's
 //! (`BAT_CELLS`, or counted).
 //!
-//! **With the learned thrust gain** (`THR_GAIN`): the core's thrust model
-//! and its gain learner both work on the command, before this scaling.
+//! **With the learned hover thrust** (`THR_HOVER`, ADR-0030): the hover
+//! thrust estimator works on the command, before this scaling.
 //! Compensated, command-to-thrust is the full-pack relation at any charge,
-//! so the learner sees one steady relation and `THR_GAIN` holds the
-//! full-pack gain (vehicle mass, motors, propellers), not the charge. The
-//! two do not fight: the factor takes the fast, known part (the voltage),
-//! the gain the slow, unknown rest. Where the factor cannot follow (under
-//! full / 1.3, about 3.2 V a cell, or a duty at 100 % after scaling) the
-//! thrust falls short of the model and the gain learner sees that, as it
-//! would without compensation.
+//! so the estimator sees one steady relation and `THR_HOVER` holds the
+//! full-pack hover command (vehicle mass, motors, propellers), not the
+//! charge. The two do not fight: the factor takes the fast, known part
+//! (the voltage), the estimate the slow, unknown rest. Where the factor
+//! cannot follow (under full / 1.3, about 3.2 V a cell, or a duty at 100 %
+//! after scaling) the thrust falls short of the relation and the estimator
+//! sees that, as it would without compensation.
 
 use super::dshot::Disarmed;
 

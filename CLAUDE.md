@@ -10,7 +10,7 @@ pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
 | What we are doing, which work package is next | `docs/work-packages.md` ← **look here first** |
 | What comes next, in phases and steps (bench, first flight, position flight, beyond) | `docs/roadmap.md` |
 | How the system works today (developer book, English) | `docs/book/` (mdBook; `mdbook serve docs/book`) |
-| Why a decision was made this way | `docs/adr/` (0001..0027) |
+| Why a decision was made this way | `docs/adr/` (0001..0030) |
 | The whole plan (892 lines, market + regulation + roadmap) | `docs/plan/project-plan.md` |
 | Which license applies to which crate | `docs/lisanslama.md` |
 | Code copying rules | `docs/temiz-oda-politikasi.md` |

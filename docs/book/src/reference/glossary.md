@@ -29,11 +29,11 @@ code, the code is given.
 | **SE₂(3)** | The group of attitude, velocity and position together (`core-math`). |
 | **Pseudo-measurement** | A measurement the filter makes up when nothing real aids it: zero velocity on the ground, a loose fixed position in the air, a drag model. |
 | **Rate split** | ADR-0012: state propagation every IMU sample, covariance every fourth, never in the same step as a fusion. |
-| **INDI** | Incremental nonlinear dynamic inversion: the rate controller commands a change of torque from the measured angular acceleration (`core-control`). |
+| **INDI** | Incremental nonlinear dynamic inversion: the rate law of ADR-0020, removed by ADR-0030 (PX4's rate PID replaced it). Kept here for old logs, ADRs and work-package history. |
 | **Allocation** | Torque and collective thrust to motor commands through the inverse of the effectiveness matrix, with saturation order roll/pitch, collective, yaw (`core_allocation::Mixer`, ADR-0019). |
 | **Airmode** | How far the collective thrust may move to make room for the torques when motors saturate (`ALLOC_AIRMODE`, PX4 `MC_AIRMODE`). |
 | **Effectiveness matrix** | B: what one unit of each actuator does to each control axis (torque roll/pitch/yaw, force x/y/z); built from the frame preset (`core_vehicle::Effectiveness`). |
-| **Thrust gain** | The vehicle's real thrust over the reference model's, learned in flight (`learn_thrust_gain`); the reason no vehicle mass or motor parameters exist. |
+| **Hover thrust** | The motor command that holds the vehicle in a hover (`THR_HOVER`), learned in flight by PX4's estimator (`learn_hover`, ADR-0030); the reason no vehicle mass or motor parameters exist. It replaced the "thrust gain" of ADR-0020. |
 | **Reference vehicle** | The 2 kg quad of the simulator (`MultirotorParams::quad_x_2kg`), put on the chosen frame by `reference_on`; the firmware and SITL both run the core on it. |
 | **Touchdown ramp** | With an automatic throttle, the thrust is ramped to zero over 0.7 s before a suspected landing is believed ([landing detection](../subsystems/modes-and-failsafe.md#landing-detection)). |
 | **Manual throttle** | Stabilize and Manual: the stick is the thrust; landing detection, the touchdown ramp and gain learning behave differently. |
@@ -47,7 +47,7 @@ code, the code is given.
 | **SHT-İHA** | Turkey's drone regulation; it asks for a geofence that actually prevents, Remote ID and traffic management integration. |
 | **İHATTYS** | Turkey's drone traffic management system; modelled as a link state only. |
 | **Remote ID** | Broadcast identification; required by the regulated profile before arming. |
-| **Bench profile** | `BENCH_PROFILE`: arming on the desk without Remote ID, motors squeezed to at most 30 % and a 60 s arm limit; next boot only, in the log header ([compliance](../subsystems/compliance.md#bench-profile)). |
+| **Bench profile** | `BENCH_PROFILE`: arming on the desk without Remote ID, motors squeezed to at most 50 % (30 % until 2026-11-19) and a 60 s arm limit; next boot only, in the log header ([compliance](../subsystems/compliance.md#bench-profile)). |
 | **Regulated / SITL / bench profile** | `ComplianceConfig::regulated()` (firmware default), `sitl()`, `bench()`. |
 
 ## Platform and board

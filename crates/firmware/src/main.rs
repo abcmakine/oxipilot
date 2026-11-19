@@ -131,6 +131,8 @@ struct Ctrl {
     mag_seen: u64,
     /// `bdshot::SAMPLE.published()` already handed to the core.
     rpm_seen: u64,
+    /// [`GCS_HEARTBEATS`] already handed to the core.
+    gcs_seen: u32,
     /// ESC outputs (DShot) from the board image; see `motors.rs` for the
     /// safety rules.
     motors: Option<motors::Motors>,
@@ -273,6 +275,22 @@ pub static EVENT_OUTPUTS: Topic<Outputs, 4> = Topic::new();
 /// control interrupt hands them to `step`, where they get the core's
 /// checks. Disarm is among them: it must not depend on the RC link.
 pub static COMMANDS: Topic<core_types::StampedCommand, 4> = Topic::new();
+/// Ground-station heartbeats received (HEARTBEAT with `MAV_TYPE_GCS`, on
+/// USB or the radio); the control interrupt gives the core one
+/// `Inputs::gcs_heartbeat` per change: with `RC_NEED` 0 the ground station
+/// is the supervising link and the core times it out.
+static GCS_HEARTBEATS: AtomicU32 = AtomicU32::new(0);
+/// `MAV_TYPE_GCS`.
+const MAV_TYPE_GCS: u8 = 6;
+/// MAVLink bytes and whole frames taken from the radio tunnel (status
+/// line `syslink ... up B/F`): what the ground station's uplink really
+/// delivers.
+pub(crate) static RADIO_UP_BYTES: AtomicU32 = AtomicU32::new(0);
+pub(crate) static RADIO_UP_FRAMES: AtomicU32 = AtomicU32::new(0);
+/// Ground-station heartbeats counted, for the same line.
+pub(crate) fn gcs_heartbeats() -> u32 {
+    GCS_HEARTBEATS.load(Ordering::Relaxed)
+}
 /// Barometer samples from the I/O task to the control loop.
 static BARO: Topic<BaroSample, 2> = Topic::new();
 static BARO_STATE: AtomicU8 = AtomicU8::new(BARO_NONE);
@@ -291,6 +309,10 @@ const BARO_NO_DRIVER: u8 = 7;
 /// Boot status code, reported as STATUSTEXT ([`boot_text`]).
 static BOOT: AtomicU8 = AtomicU8::new(BOOT_OK);
 static IMU_ERRORS: AtomicU8 = AtomicU8::new(0);
+/// Why the IMU's `init` failed, 0 when it did not: kind (1 chip id, 2 a
+/// register that did not keep its value, 3 the bus) in bits 16.., then
+/// two bytes of detail.
+static IMU_INIT_DETAIL: AtomicU32 = AtomicU32::new(0);
 static WANT_DFU: AtomicBool = AtomicBool::new(false);
 /// A plain reboot was accepted (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1).
 static WANT_REBOOT: AtomicBool = AtomicBool::new(false);
@@ -308,6 +330,15 @@ const CMD_ESC_BEEP: u16 = 31_010;
 const CMD_MOTOR_TEST: u16 = 209;
 /// Bench profile chosen at this boot (parameter `BENCH_PROFILE`).
 static BENCH: AtomicBool = AtomicBool::new(false);
+
+/// Whether external power holds the motor outputs: the power co-processor
+/// reports the vehicle charging or on USB power (ADR-0024 section 8).
+/// Not under the bench profile: a bench run is on the cable by nature
+/// (propellers off, motors capped, time-limited), and it is where the
+/// log and the status lines are read over USB.
+pub(crate) fn power_hold() -> bool {
+    syslink::power_hold() && !BENCH.load(Ordering::Relaxed)
+}
 
 /// Integrity stamp, filled after the build by `fwstamp` (`oxi_board::fwstamp`).
 #[used]
@@ -503,7 +534,21 @@ fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
     };
     let mut imu =
         ImuDev::create(s.driver.as_str(), handle, SensorId(0)).map_err(|_| BOOT_IMU_DRIVER)?;
-    imu.init().map_err(|_| BOOT_IMU_INIT)?;
+    imu.init().map_err(|e| {
+        // What the driver saw, for the status line (kind, register or
+        // expected value, value read).
+        let d = match e {
+            oxi_drivers::DriverError::WhoAmI { expected, got } => {
+                1 << 16 | u32::from(expected) << 8 | u32::from(got)
+            }
+            oxi_drivers::DriverError::ConfigNotKept { reg, got } => {
+                2 << 16 | u32::from(reg) << 8 | u32::from(got)
+            }
+            _ => 3 << 16,
+        };
+        IMU_INIT_DETAIL.store(d, Ordering::Relaxed);
+        BOOT_IMU_INIT
+    })?;
     Ok((imu, s.rotation))
 }
 
@@ -556,16 +601,28 @@ fn baro_status() -> StatusText {
             #[allow(clippy::cast_possible_truncation, reason = "plausible ranges")]
             let (pa, dc) = (s.pressure_pa as i32, (s.temp_c * 10.0) as i32);
             let it = IMU_TEMP_DC.load(Ordering::Relaxed);
-            write!(
-                t,
-                "baro {pa} Pa {}{}.{} C imu {}{}.{} C err {errs}",
-                if dc < 0 { "-" } else { "" },
-                (dc / 10).abs(),
-                (dc % 10).abs(),
-                if it < 0 { "-" } else { "" },
-                (it / 10).abs(),
-                (it % 10).abs()
-            )
+            let why = IMU_INIT_DETAIL.load(Ordering::Relaxed);
+            if why != 0 {
+                let (a, b) = ((why >> 8) & 0xFF, why & 0xFF);
+                match why >> 16 {
+                    1 => write!(t, "baro {pa} Pa; imu id want {a:#04x} got {b:#04x}"),
+                    2 => write!(t, "baro {pa} Pa; imu reg {a:#04x} reads {b:#04x}"),
+                    _ => write!(t, "baro {pa} Pa; imu bus error at init"),
+                }
+            } else if it == i32::MIN {
+                write!(t, "baro {pa} Pa; imu: no sample yet")
+            } else {
+                write!(
+                    t,
+                    "baro {pa} Pa {}{}.{} C imu {}{}.{} C err {errs}",
+                    if dc < 0 { "-" } else { "" },
+                    (dc / 10).abs(),
+                    (dc % 10).abs(),
+                    if it < 0 { "-" } else { "" },
+                    (it / 10).abs(),
+                    (it % 10).abs()
+                )
+            }
         }
         (BARO_STARTING | BARO_RUNNING, _) => write!(t, "baro: starting, err {errs}"),
         (code, _) => write!(
@@ -735,6 +792,9 @@ fn TIM6_DAC() {
                 s
             })
         };
+        let n = GCS_HEARTBEATS.load(Ordering::Relaxed);
+        let gcs_heartbeat = n != c.gcs_seen;
+        c.gcs_seen = n;
         let inputs = Inputs {
             imu,
             baro: baro.as_slice(),
@@ -746,10 +806,12 @@ fn TIM6_DAC() {
             params: &ups[..k],
             commands: &cmds[..nc],
             // ADR-0018: an ESC link session has (or just had) the pins;
-            // ADR-0024: the power co-processor reports charging or USB.
-            motor_outputs_held: escid::held(now_ms) || syslink::power_hold(),
+            // ADR-0024: the power co-processor reports charging or USB
+            // (waived under the bench profile).
+            motor_outputs_held: escid::held(now_ms) || power_hold(),
             // The last full 1 s window averaged at or above 80 %.
             system_overloaded: c.load.overloaded(),
+            gcs_heartbeat,
             ..Inputs::empty()
         };
         let before = cycles();
@@ -801,13 +863,18 @@ fn TIM6_DAC() {
             c.since_table = 0;
         }
         // Pre-arm answer (B7a): the core's own arm check, read-only, at
-        // most every 100 ms and only on a step with room, one that so far
-        // took less than half the worst step seen, so this never makes a
-        // worst step. The telemetry task reports it.
+        // most every 100 ms and only on a step with room: one that so far
+        // took less than half the worst step seen (so this never makes a
+        // worst step), or less than half the loop period. The second
+        // rule is for a board whose steps all take about the same time
+        // (an IMU read over I2C dominates): there the first never held
+        // and the vehicle never reported its arm check (Crazyflie,
+        // 2026-11-19). The telemetry task reports the answer.
         c.since_prearm = c.since_prearm.saturating_add(1);
+        let so_far_us = cycles().wrapping_sub(start) / 168;
         if c.since_prearm >= c.prearm_every
-            && (cycles().wrapping_sub(start) / 168).saturating_mul(2)
-                < LOOP_MAX_US.load(Ordering::Relaxed)
+            && (so_far_us.saturating_mul(2) < LOOP_MAX_US.load(Ordering::Relaxed)
+                || so_far_us.saturating_mul(2) < 1_000_000 / u32::from(loop_hz().max(1)))
         {
             c.since_prearm = 0;
             let low =
@@ -965,13 +1032,19 @@ async fn main(_thread: Spawner) {
         loop_rate_hz: f32::from(loop_hz),
         reset_cause: reset,
         params: table,
-        // The vehicle model of the frame the user chose (ADR-0016), scaled
-        // from the propeller size `VEH_PROP_IN` (ADR-0020; default 5 inches,
-        // the GEPRC): the INDI effectiveness has to match the airframe. The
-        // core still learns the thrust gain in flight
-        // (`Autopilot::thrust_gain`).
-        vehicle: core_vehicle::Vehicle::Multirotor(core_autopilot::params::vehicle(&table)),
+        // The frame the user chose (ADR-0016) and the rotors' spin the board
+        // file states (ADR-0030): all the control path takes of a vehicle.
+        // The core learns the hover thrust in flight
+        // (`Autopilot::hover_thrust`).
+        vehicle: core_vehicle::Vehicle::Multirotor(core_autopilot::params::vehicle(
+            &table,
+            image.as_ref().is_ok_and(|b| b.spin_reversed),
+        )),
         board_outputs: MOTOR_COUNT.load(Ordering::Relaxed),
+        board_positions: image.as_ref().map_or(
+            core_autopilot::params::NO_BOARD_POSITIONS,
+            motors::board_positions,
+        ),
         platform_fault: platform_fault(),
         compliance: if bench {
             core_types::ComplianceConfig::bench()
@@ -980,19 +1053,38 @@ async fn main(_thread: Spawner) {
         },
         ..Config::multirotor_default()
     };
+    // ADR-0028: where the log goes and in which mode, among what the board
+    // offers; a refused or lowered choice is said at every connection.
+    let choice = log::choose(
+        image.as_ref().ok(),
+        table.i32(core_autopilot::params::LOG_DEST),
+        table.i32(core_autopilot::params::LOG_MODE),
+    );
+    // The header says the mode the log really has (replay trusts it).
+    let mut header_params = config.params;
+    let _ = header_params.set(
+        &core_types::ParamId::from_name("LOG_MODE"),
+        core_types::ParamValue::I32(i32::from(choice.mode)),
+        false,
+    );
     let feed = log::Feed::new(
         &oxi_log::LogHeader {
             loop_rate_hz: config.loop_rate_hz,
             rng_seed: config.rng_seed,
             vehicle: config.vehicle,
             compliance: config.compliance,
-            params: config.params,
+            params: header_params,
             reset_cause: config.reset_cause,
             board_outputs: config.board_outputs,
+            board_positions: config.board_positions,
             platform_fault: config.platform_fault,
         },
-        log::Mode::from_param(table.i32(core_autopilot::params::LOG_MODE)),
+        log::Mode::from_param(i32::from(choice.mode)),
         loop_hz,
+        // The bench timing test (ADR-0028): under the bench profile the
+        // USB stream carries the armed pace while disarmed. Not to the
+        // flash, whose ring the pacing protects (ADR-0013 amendment).
+        bench && log::stream_selected_by(&choice),
     );
     let table_every = u16::try_from(steps_in_ms(250, loop_hz)).unwrap_or(u16::MAX);
     let ctrl = Ctrl {
@@ -1009,6 +1101,7 @@ async fn main(_thread: Spawner) {
         gnss_seen: 0,
         mag_seen: 0,
         rpm_seen: 0,
+        gcs_seen: 0,
         param_rx: params::CHANGES.subscribe(),
         cmd_rx: COMMANDS.subscribe(),
         since_table: table_every,
@@ -1175,9 +1268,14 @@ const VEHICLE: Endpoint = Endpoint {
     compid: 1,
 };
 
+/// Downlink queue fill, bytes, under which the radio link has capacity to
+/// spare for attitude: less than one tunnel piece waiting.
+const RADIO_SPARE_BELOW: usize = 18;
+
 /// MAVLink on a [`Transport`]: heartbeat 1 Hz, attitude 25 Hz, boot status
 /// 1 Hz, reboot-to-bootloader command. On the radio the pace fits its few
-/// hundred bytes a second (ADR-0024 §4): attitude at a third of the rate,
+/// hundred bytes a second (ADR-0024 §4): attitude at a third of the rate
+/// at most and only into spare capacity,
 /// no RC, servo or GPS streams, no log download; and `MANUAL_CONTROL` from
 /// either transport becomes the virtual sticks of a board without a
 /// receiver (`rc::virtual_sticks`).
@@ -1186,239 +1284,298 @@ async fn mavlink_link(mut class: Transport) -> ! {
     let mut parser = Parser::new();
     let mut rx = [0u8; 64];
     let radio = class.is_radio();
+    // The log stream (ADR-0028) only ever on USB: the radio carries a few
+    // hundred bytes a second.
+    let stream = !radio && log::stream_selected();
+    let mut tx = log::StreamTx::new();
     loop {
         class.wait_connection().await;
         let mut tick: u32 = 0;
         let mut imu_errors_seen = IMU_ERRORS.load(Ordering::Relaxed);
+        if stream {
+            // A host (again): the stream starts over at the header, so a
+            // capture started now decodes.
+            tx.restart();
+        }
+        // A refused or lowered log choice (ADR-0028), once per connection.
+        for k in 0..2 {
+            let mut t = TextBuf { b: [0; 50], n: 0 };
+            if log::choice_warning(k, &mut t) {
+                let st = StatusText {
+                    severity: severity::WARNING,
+                    text: Text50(t.b),
+                };
+                let mut b = [0u8; MAX_FRAME_LEN];
+                let n = encode(&st, seq, VEHICLE, &mut b);
+                seq = seq.wrapping_add(1);
+                let _ = write(&mut class, &b[..n]).await;
+            }
+        }
+        let mut next_tick = embassy_time::Instant::now();
         loop {
-            let o = OUTPUTS
-                .latest()
-                .filter(|_| !radio || tick.is_multiple_of(3));
+            // With the stream the loop turns every few milliseconds to
+            // send it; the telemetry keeps its 40 ms pace by the clock.
+            let now = embassy_time::Instant::now();
+            let due = !stream || now >= next_tick;
+            if due && stream {
+                next_tick = if now > next_tick + TELEMETRY_TICK {
+                    now + TELEMETRY_TICK
+                } else {
+                    next_tick + TELEMETRY_TICK
+                };
+            }
             // One slot per stream (0 attitude, 1 heartbeat, 2 text, 3 RC,
             // 4 servo, 5 GPS, 6 SYS_STATUS, 7 height, 8 ESC status), so no
             // stream overwrites another on a tick they share.
             let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 9] = [None; 9];
             let mut lens = [0usize; 9];
-            let mut add =
-                |k: usize, m: &dyn Fn(&mut [u8; MAX_FRAME_LEN], u8) -> usize, seq: &mut u8| {
-                    let mut b = [0u8; MAX_FRAME_LEN];
-                    lens[k] = m(&mut b, *seq);
-                    *seq = seq.wrapping_add(1);
-                    frames[k] = Some(b);
-                };
-            if let Some(o) = o {
-                add(0, &|b, s| encode(&attitude(&o), s, VEHICLE, b), &mut seq);
-            }
-            if !radio && tick.is_multiple_of(3) {
-                let rc = rc::channels_message();
-                add(3, &|b, s| encode(&rc, s, VEHICLE, b), &mut seq);
-            }
-            if !radio && tick % 3 == 1 {
-                let so = motors::output_message();
-                add(4, &|b, s| encode(&so, s, VEHICLE, b), &mut seq);
-            }
-            if !radio
-                && tick % 5 == 3
-                && let Some(e) = bdshot::status_message()
-            {
-                // ESC_STATUS at 5 Hz while bidirectional DShot replies run
-                // (motor rpm, ADR-0025).
-                add(8, &|b, s| encode(&e, s, VEHICLE, b), &mut seq);
-            }
-            if !radio
-                && tick % 5 == 2
-                && let Some(g) = gnss::raw_message()
-            {
-                // GPS_RAW_INT at 5 Hz while a GPS port runs.
-                add(5, &|b, s| encode(&g, s, VEHICLE, b), &mut seq);
-            }
-            if tick.is_multiple_of(25) {
-                let hb = heartbeat();
-                add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
-            }
-            if tick % 25 == 12 {
-                // Battery voltage (B1), 1 Hz; no current sensor read yet.
-                // B7a: the sensor, estimate and pre-arm bits and the load.
-                // Its own slot: tick 12 is also a GPS_RAW_INT tick.
-                let st = sys_status(&mut imu_errors_seen);
-                add(6, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
-            }
-            if tick % 5 == 4
-                && let Some(h) = height_message()
-            {
-                // The estimator's height, 5 Hz on both transports, only
-                // while the height estimate is valid: a ground station can
-                // stop a climb at a height (40 B a frame, 200 B/s).
-                add(7, &|b, s| encode(&h, s, VEHICLE, b), &mut seq);
-            }
-            if let Some(st) = notices::take() {
-                // An arm refusal or a mode change at once, not in the 1 Hz
-                // rotation; only the rotation's text slot gives way, never
-                // the heartbeat.
-                add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
-            } else if let Some((text, warn)) = escid::take_notice() {
-                // ESC identification results, one per ESC (ADR-0018).
-                let st = StatusText {
-                    severity: if warn {
-                        severity::WARNING
-                    } else {
-                        severity::INFO
-                    },
-                    text: Text50(text),
-                };
-                add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
-            } else if tick % 50 == 30
-                && let Some(code) = prearm_refusal()
-            {
-                // B7a: every 2 s, between the rotation's lines, while
-                // disarmed and an arm request would be refused.
-                let st = notices::prearm_text(code);
-                add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
-            } else if tick.is_multiple_of(25) {
-                // Rotate the boot status, the loop timing and the baro.
-                // While the bench profile is on, every other message says
-                // so and the rotation runs at half speed, so every slot is
-                // still sent (odd seconds used to replace slots 1, 3, 5).
-                let second = tick / 25;
-                let bench = BENCH.load(Ordering::Relaxed);
-                let bench_warning = bench && second % 2 == 1;
-                // One more slot while a syslink port runs, one while
-                // bidirectional DShot is asked for (`MOT_BIDIR` 1) and one
-                // on a board with an OSD chip, in that order after slot 19.
-                let sys = syslink::running();
-                let bd = bdshot::requested();
-                let osd_on = osd::present();
-                let slots = 20 + u32::from(sys) + u32::from(bd) + u32::from(osd_on);
-                let slot = (if bench { second / 2 } else { second }) % slots;
-                let st = match slot {
-                    s if s >= 20 => extra_text(s - 20, sys, bd),
-                    19 => {
-                        let mut t = TextBuf { b: [0; 50], n: 0 };
-                        mag::text(&mut t);
-                        StatusText {
-                            severity: severity::INFO,
-                            text: Text50(t.b),
-                        }
-                    }
-                    18 => {
-                        let mut t = TextBuf { b: [0; 50], n: 0 };
-                        gnss::text(&mut t);
-                        StatusText {
-                            severity: severity::INFO,
-                            text: Text50(t.b),
-                        }
-                    }
-                    16 => load_text(),
-                    17 => yaw_osc_text(),
-                    _ if bench_warning => StatusText {
-                        severity: severity::WARNING,
-                        text: Text50::from_text("BENCH PROFILE: no Remote ID, motors 30%, 60 s"),
-                    },
-                    15 => StatusText {
-                        severity: severity::INFO,
-                        text: Text50(escid::rotation_text()),
-                    },
-                    13 => {
-                        let mut t = TextBuf { b: [0; 50], n: 0 };
-                        vtx::levels_text(&mut t);
-                        StatusText {
-                            severity: severity::INFO,
-                            text: Text50(t.b),
-                        }
-                    }
-                    12 => {
-                        let mut t = TextBuf { b: [0; 50], n: 0 };
-                        ports::text(&mut t);
-                        StatusText {
-                            severity: severity::INFO,
-                            text: Text50(t.b),
-                        }
-                    }
-                    11 => {
-                        let mut t = TextBuf { b: [0; 50], n: 0 };
-                        log::text(&mut t);
-                        StatusText {
-                            severity: severity::INFO,
-                            text: Text50(t.b),
-                        }
-                    }
-                    10 => {
-                        let mut t = TextBuf { b: [0; 50], n: 0 };
-                        vtx::text(&mut t);
-                        StatusText {
-                            severity: severity::INFO,
-                            text: Text50(t.b),
-                        }
-                    }
-                    8 | 9 => {
-                        let mut t = TextBuf { b: [0; 50], n: 0 };
-                        if slot == 8 {
-                            rc::link_text(&mut t);
-                        } else {
-                            rc::device_text(&mut t);
-                        }
-                        StatusText {
-                            severity: severity::INFO,
-                            text: Text50(t.b),
-                        }
-                    }
-                    7 => {
-                        let mut t = TextBuf { b: [0; 50], n: 0 };
-                        let _ = write!(
-                            t,
-                            "motors {} dshot frames {} edge spread {} ua {}",
-                            MOTOR_COUNT.load(Ordering::Relaxed),
-                            motors::FRAMES.load(Ordering::Relaxed),
-                            motors::EDGE_SPREAD_MAX.load(Ordering::Relaxed),
-                            USB_ABORTS.load(Ordering::Relaxed)
-                        );
-                        StatusText {
-                            severity: severity::INFO,
-                            text: Text50(t.b),
-                        }
-                    }
-                    5 => {
-                        let mut t = TextBuf { b: [0; 50], n: 0 };
-                        bench::text(&mut t);
-                        StatusText {
-                            severity: severity::INFO,
-                            text: Text50(t.b),
-                        }
-                    }
-                    6 => {
-                        let mut t = TextBuf { b: [0; 50], n: 0 };
-                        let _ = write!(
-                            t,
-                            "step max us baro {} plain {} notices lost {}",
-                            BARO_STEP_MAX_US.load(Ordering::Relaxed),
-                            PLAIN_STEP_MAX_US.load(Ordering::Relaxed),
-                            notices::dropped()
-                        );
-                        StatusText {
-                            severity: severity::INFO,
-                            text: Text50(t.b),
-                        }
-                    }
-                    0 => status(),
-                    1 => timing(),
-                    14 => worst_text(),
-                    2 => baro_status(),
-                    3 => StatusText {
-                        severity: severity::INFO,
-                        text: Text50::from_text(params::boot_text()),
-                    },
-                    _ => StatusText {
-                        severity: if FW_CRC.load(Ordering::Relaxed) == 2 {
-                            severity::CRITICAL
+            if due {
+                // On the radio the attitude only fills what the link has to
+                // spare: at most a third of the rate, and only while the
+                // downlink queue is nearly empty (Bluetooth carried about
+                // 470 B/s on the first Crazyflie run, less than the streams).
+                let o = OUTPUTS.latest().filter(|_| {
+                    !radio
+                        // A guaranteed share (2.5 Hz), so the ground always
+                        // sees the attitude: at 15 packets a second down
+                        // the filler never found room (Bluetooth,
+                        // 2026-11-19: one ATTITUDE in a whole session).
+                        || tick % 10 == 1
+                        || (tick.is_multiple_of(3) && syslink::backlog() < RADIO_SPARE_BELOW)
+                });
+                let mut add =
+                    |k: usize, m: &dyn Fn(&mut [u8; MAX_FRAME_LEN], u8) -> usize, seq: &mut u8| {
+                        let mut b = [0u8; MAX_FRAME_LEN];
+                        lens[k] = m(&mut b, *seq);
+                        *seq = seq.wrapping_add(1);
+                        frames[k] = Some(b);
+                    };
+                if let Some(o) = o {
+                    add(0, &|b, s| encode(&attitude(&o), s, VEHICLE, b), &mut seq);
+                }
+                if !radio && tick.is_multiple_of(3) {
+                    let rc = rc::channels_message();
+                    add(3, &|b, s| encode(&rc, s, VEHICLE, b), &mut seq);
+                }
+                if !radio && tick % 3 == 1 {
+                    let so = motors::output_message();
+                    add(4, &|b, s| encode(&so, s, VEHICLE, b), &mut seq);
+                }
+                if !radio
+                    && tick % 5 == 3
+                    && let Some(e) = bdshot::status_message()
+                {
+                    // ESC_STATUS at 5 Hz while bidirectional DShot replies run
+                    // (motor rpm, ADR-0025).
+                    add(8, &|b, s| encode(&e, s, VEHICLE, b), &mut seq);
+                }
+                if !radio
+                    && tick % 5 == 2
+                    && let Some(g) = gnss::raw_message()
+                {
+                    // GPS_RAW_INT at 5 Hz while a GPS port runs.
+                    add(5, &|b, s| encode(&g, s, VEHICLE, b), &mut seq);
+                }
+                if tick.is_multiple_of(25) {
+                    let hb = heartbeat();
+                    add(1, &|b, s| encode(&hb, s, VEHICLE, b), &mut seq);
+                }
+                if tick % 25 == 12 {
+                    // Battery voltage (B1), 1 Hz; no current sensor read yet.
+                    // B7a: the sensor, estimate and pre-arm bits and the load.
+                    // Its own slot: tick 12 is also a GPS_RAW_INT tick.
+                    let st = sys_status(&mut imu_errors_seen);
+                    add(6, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+                }
+                if tick % if radio { 20 } else { 5 } == 4
+                    && let Some(h) = height_message()
+                {
+                    // The estimator's height, 5 Hz on USB and 1.25 Hz on
+                    // the radio (the attitude's guaranteed share comes out
+                    // of it there), only while the height estimate is
+                    // valid (40 B a frame).
+                    add(7, &|b, s| encode(&h, s, VEHICLE, b), &mut seq);
+                }
+                if let Some(st) = notices::take() {
+                    // An arm refusal or a mode change at once, not in the 1 Hz
+                    // rotation; only the rotation's text slot gives way, never
+                    // the heartbeat.
+                    add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+                } else if let Some((text, warn)) = escid::take_notice() {
+                    // ESC identification results, one per ESC (ADR-0018).
+                    let st = StatusText {
+                        severity: if warn {
+                            severity::WARNING
                         } else {
                             severity::INFO
                         },
-                        text: Text50::from_text(firmware_text()),
-                    },
-                };
-                add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+                        text: Text50(text),
+                    };
+                    add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+                } else if tick % 50 == 30
+                    && let Some(code) = prearm_refusal()
+                {
+                    // B7a: every 2 s, between the rotation's lines, while
+                    // disarmed and an arm request would be refused.
+                    let st = notices::prearm_text(code);
+                    add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+                } else if tick.is_multiple_of(25) {
+                    // Rotate the boot status, the loop timing and the baro.
+                    // While the bench profile is on, every other message says
+                    // so and the rotation runs at half speed, so every slot is
+                    // still sent (odd seconds used to replace slots 1, 3, 5).
+                    let second = tick / 25;
+                    let bench = BENCH.load(Ordering::Relaxed);
+                    let bench_warning = bench && second % 2 == 1;
+                    // One more slot while a syslink port runs, one while
+                    // bidirectional DShot is asked for (`MOT_BIDIR` 1) and one
+                    // on a board with an OSD chip, in that order after slot 19.
+                    let sys = syslink::running();
+                    let bd = bdshot::requested();
+                    let osd_on = osd::present();
+                    let slots = 20 + u32::from(sys) + u32::from(bd) + u32::from(osd_on);
+                    let slot = (if bench { second / 2 } else { second }) % slots;
+                    let st = match slot {
+                        s if s >= 20 => extra_text(s - 20, sys, bd),
+                        19 => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            mag::text(&mut t);
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
+                        }
+                        18 => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            gnss::text(&mut t);
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
+                        }
+                        16 => load_text(),
+                        17 => yaw_osc_text(),
+                        _ if bench_warning => {
+                            // From the core's constants: "BENCH PROFILE: no
+                            // Remote ID, motors 50%, 60 s".
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            let _ = write!(
+                                t,
+                                "BENCH PROFILE: no Remote ID, motors {}%, {} s",
+                                core_autopilot::BENCH_MOTOR_MAX_PCT,
+                                core_autopilot::BENCH_ARM_LIMIT.as_micros() / 1_000_000
+                            );
+                            StatusText {
+                                severity: severity::WARNING,
+                                text: Text50(t.b),
+                            }
+                        }
+                        15 => StatusText {
+                            severity: severity::INFO,
+                            text: Text50(escid::rotation_text()),
+                        },
+                        13 => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            vtx::levels_text(&mut t);
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
+                        }
+                        12 => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            ports::text(&mut t);
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
+                        }
+                        11 => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            log::text(&mut t);
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
+                        }
+                        10 => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            vtx::text(&mut t);
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
+                        }
+                        8 | 9 => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            if slot == 8 {
+                                rc::link_text(&mut t);
+                            } else {
+                                rc::device_text(&mut t);
+                            }
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
+                        }
+                        7 => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            let _ = write!(
+                                t,
+                                "motors {} dshot frames {} edge spread {} ua {}",
+                                MOTOR_COUNT.load(Ordering::Relaxed),
+                                motors::FRAMES.load(Ordering::Relaxed),
+                                motors::EDGE_SPREAD_MAX.load(Ordering::Relaxed),
+                                USB_ABORTS.load(Ordering::Relaxed)
+                            );
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
+                        }
+                        5 => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            bench::text(&mut t);
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
+                        }
+                        6 => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            let _ = write!(
+                                t,
+                                "step max us baro {} plain {} notices lost {}",
+                                BARO_STEP_MAX_US.load(Ordering::Relaxed),
+                                PLAIN_STEP_MAX_US.load(Ordering::Relaxed),
+                                notices::dropped()
+                            );
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
+                        }
+                        0 => status(),
+                        1 => timing(),
+                        14 => worst_text(),
+                        2 => baro_status(),
+                        3 => StatusText {
+                            severity: severity::INFO,
+                            text: Text50::from_text(params::boot_text()),
+                        },
+                        _ => StatusText {
+                            severity: if FW_CRC.load(Ordering::Relaxed) == 2 {
+                                severity::CRITICAL
+                            } else {
+                                severity::INFO
+                            },
+                            text: Text50::from_text(firmware_text()),
+                        },
+                    };
+                    add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+                }
+                tick = tick.wrapping_add(1);
             }
-            tick = tick.wrapping_add(1);
             let mut broken = false;
             for (f, n) in frames.iter().zip(lens) {
                 if let Some(f) = f
@@ -1433,6 +1590,19 @@ async fn mavlink_link(mut class: Transport) -> ! {
             if !broken && !radio && (streaming || log::download_pending()) {
                 broken = send_log_replies(&mut class, &mut seq).await.is_err();
             }
+            // The log stream (ADR-0028): what is queued, for a bounded
+            // time, after the telemetry; a slow host leaves frames in the
+            // ring, which then drops whole frames, never this loop's.
+            if stream && !broken {
+                match log::take_stream_command() {
+                    Some(true) => tx.restart(),
+                    Some(false) => tx.pause(true),
+                    None => {}
+                }
+                if tx.on() {
+                    broken = send_stream(&mut class, &mut seq, &mut tx).await.is_err();
+                }
+            }
             broken |= !class.alive();
             if broken {
                 motors::stop_test();
@@ -1440,6 +1610,10 @@ async fn mavlink_link(mut class: Transport) -> ! {
                 // radio never serves the download).
                 if !radio {
                     let _ = log::download_request(Request::End);
+                }
+                if stream {
+                    // Nothing queued for a host that is not there.
+                    tx.pause(false);
                 }
                 break;
             }
@@ -1449,16 +1623,23 @@ async fn mavlink_link(mut class: Transport) -> ! {
                 Ordering::Relaxed,
             );
             // Incoming: poll briefly so the 25 Hz pace holds (a download
-            // spent most of it sending).
-            let poll_ms = if streaming { 5 } else { 40 };
+            // spent most of it sending; the stream turns the loop often).
+            let poll_ms = if streaming || stream { 5 } else { 40 };
             if let Ok(Ok(n)) = embassy_time::with_timeout(
                 embassy_time::Duration::from_millis(poll_ms),
                 class.read_packet(&mut rx),
             )
             .await
             {
+                if radio {
+                    let _ =
+                        RADIO_UP_BYTES.fetch_add(u32::try_from(n).unwrap_or(0), Ordering::Relaxed);
+                }
                 for &b in rx.get(..n).unwrap_or(&[]) {
                     if let Some(f) = parser.push(b) {
+                        if radio {
+                            let _ = RADIO_UP_FRAMES.fetch_add(1, Ordering::Relaxed);
+                        }
                         if let Some(c) = f.parse::<CommandLong>() {
                             handle_command(&c, &mut class, &mut seq).await;
                         } else if let Some(m) = f.parse::<SetMode>() {
@@ -1468,6 +1649,10 @@ async fn mavlink_link(mut class: Transport) -> ! {
                             handle_command(&c, &mut class, &mut seq).await;
                         } else if let Some(m) = f.parse::<ManualControl>() {
                             let _ = rc::virtual_sticks(m.sticks(), syslink::rssi_dbm());
+                        } else if let Some(h) = f.parse::<Heartbeat>() {
+                            if h.mav_type == MAV_TYPE_GCS {
+                                let _ = GCS_HEARTBEATS.fetch_add(1, Ordering::Relaxed);
+                            }
                         } else if radio || !handle_log(&f, &mut class, &mut seq).await {
                             handle_params(&f, &mut class, &mut seq).await;
                         }
@@ -1499,6 +1684,38 @@ async fn mavlink_link(mut class: Transport) -> ! {
             }
         }
     }
+}
+
+/// The telemetry pace of the link loop.
+const TELEMETRY_TICK: embassy_time::Duration = embassy_time::Duration::from_millis(40);
+
+/// How long one link iteration sends the log stream at most (ADR-0028):
+/// with the 5 ms poll the telemetry is never more than about 20 ms late.
+const STREAM_SEND_WINDOW: embassy_time::Duration = embassy_time::Duration::from_millis(15);
+
+/// Sends the queued log stream as LOGGING_DATA for up to
+/// [`STREAM_SEND_WINDOW`] (ADR-0028), timing each write.
+async fn send_stream(
+    class: &mut Transport,
+    seq: &mut u8,
+    tx: &mut log::StreamTx,
+) -> Result<(), EndpointError> {
+    let until = embassy_time::Instant::now() + STREAM_SEND_WINDOW;
+    while embassy_time::Instant::now() < until {
+        let Some(m) = tx.next() else {
+            break;
+        };
+        let mut b = [0u8; MAX_FRAME_LEN];
+        let n = encode(&m, *seq, VEHICLE, &mut b);
+        *seq = seq.wrapping_add(1);
+        let t0 = embassy_time::Instant::now();
+        write(class, &b[..n]).await?;
+        tx.sent(
+            &m,
+            u32::try_from(t0.elapsed().as_micros()).unwrap_or(u32::MAX),
+        );
+    }
+    Ok(())
 }
 
 /// How long one link iteration sends log download replies.
@@ -1663,9 +1880,10 @@ async fn send_param(osd: bool, i: usize, class: &mut Transport, seq: &mut u8) {
 /// The core command a `COMMAND_LONG` asks for: arm and disarm
 /// (`COMPONENT_ARM_DISARM`, param1 exactly 1 or 0) or a flight mode
 /// (`DO_SET_MODE`, param2 = `custom_mode`, an exact integer 1..=7) or
-/// `NAV_LAND`.
+/// `NAV_LAND`, or `NAV_TAKEOFF` (the height above the ground in param7).
 /// `None` when the command is not one of these; `Some(Err(result))` when
 /// it is but its values are not accepted. Mode 0 never disarms here.
+/// `THRUST_HOP` (31012) is the thrust hop (param1..3).
 /// `PREFLIGHT_CALIBRATION` with param1 exactly 1 starts a gyro
 /// calibration, with param5 exactly 1 the six-side accelerometer
 /// calibration; every other calibration is not supported.
@@ -1720,6 +1938,35 @@ fn core_command(c: &CommandLong) -> Option<Result<core_types::Command, u8>> {
         // "Land here", as SITL and PX4/ArduPilot take it (the Land action
         // of QGroundControl); the position parameters are not used.
         return Some(Ok(Command::Land));
+    }
+    if c.command == cmd::THRUST_HOP {
+        // The thrust hop (ADR-0024): param1 the level motor command it
+        // ramps to, param2 the ramp, param3 the hold, s. Values that are
+        // not numbers, or a ceiling that is not above zero, never reach
+        // the core; the core clamps the rest.
+        let ok =
+            c.param1.is_finite() && c.param1 > 0.0 && c.param2.is_finite() && c.param3.is_finite();
+        return Some(if ok {
+            Ok(Command::ThrustHop {
+                ceiling: c.param1,
+                ramp_s: c.param2,
+                hold_s: c.param3,
+            })
+        } else {
+            Err(result::DENIED)
+        });
+    }
+    if c.command == cmd::NAV_TAKEOFF {
+        // A take-off from where the vehicle stands, the height above it
+        // in param7 (as ArduPilot and PX4 ground stations send a relative
+        // take-off); the position parameters are not used. A height that
+        // is not a positive number is refused, so it never reaches the
+        // core as a take-off.
+        return Some(if c.param7.is_finite() && c.param7 > 0.0 {
+            Ok(Command::Takeoff { alt_m: c.param7 })
+        } else {
+            Err(result::DENIED)
+        });
     }
     None
 }
@@ -1812,10 +2059,20 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
         result::ACCEPTED
     } else if save && armed {
         result::DENIED
+    } else if c.command == cmd::LOGGING_START || c.command == cmd::LOGGING_STOP {
+        // ADR-0028: the USB log stream starts over (header first) or
+        // stops; only on USB and only with the stream as destination.
+        if class.is_radio() || !log::stream_selected() {
+            result::DENIED
+        } else {
+            log::stream_command(c.command == cmd::LOGGING_START);
+            result::ACCEPTED
+        }
     } else if let Some(k) = core_command(c) {
         match k {
             Ok(command) => {
                 motors::stop_test();
+                let refusals = notices::refusals();
                 COMMANDS.publish(core_types::StampedCommand {
                     t: Timestamp::ZERO,
                     source: core_types::CommandSource::GroundStation,
@@ -1827,7 +2084,8 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
                     // STATUSTEXT). The telemetry loop waits 20 ms.
                     Some(done) => {
                         embassy_time::Timer::after_millis(VERDICT_WAIT_MS).await;
-                        if done.seen(OUTPUTS.latest().as_ref()) {
+                        let refused = notices::refusals() != refusals;
+                        if done.seen(OUTPUTS.latest().as_ref(), refused) {
                             result::ACCEPTED
                         } else {
                             result::DENIED
@@ -1839,11 +2097,20 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
                 }
             }
             Err(r) => {
-                if c.command == cmd::COMPONENT_ARM_DISARM {
+                let why = if c.command == cmd::COMPONENT_ARM_DISARM {
                     // B8: every arm refusal is said, this one too.
+                    Some("arm refused: param1 must be 1 (0 disarms)")
+                } else if c.command == cmd::NAV_TAKEOFF {
+                    Some("refused: take-off height (param7) must be > 0")
+                } else if c.command == cmd::THRUST_HOP {
+                    Some("refused: thrust hop needs param1 > 0, ramp, hold")
+                } else {
+                    None
+                };
+                if let Some(why) = why {
                     let st = StatusText {
                         severity: severity::WARNING,
-                        text: Text50::from_text("arm refused: param1 must be 1 (0 disarms)"),
+                        text: Text50::from_text(why),
                     };
                     let mut b = [0u8; MAX_FRAME_LEN];
                     let n = encode(&st, *seq, VEHICLE, &mut b);
@@ -1937,6 +2204,16 @@ enum Done {
     Armed(bool),
     /// In this mode (already being in it counts, as in PX4).
     Mode(FlightMode),
+    /// A take-off: in AltHold and the core refused nothing meanwhile (it
+    /// may have been in AltHold already, on the ground).
+    Takeoff,
+    /// A thrust hop: still armed and the core refused nothing meanwhile
+    /// (the hop's start is its own STATUSTEXT).
+    Hop,
+    /// Land: in Land (already in it counts), or, during a thrust hop
+    /// (which Land ends without a mode change), still armed and nothing
+    /// refused.
+    Land,
 }
 
 impl Done {
@@ -1949,16 +2226,26 @@ impl Done {
             Command::Disarm
             | Command::EmergencyStop { .. }
             | Command::SetMode(FlightMode::Disarmed) => Some(Self::Armed(false)),
+            Command::SetMode(FlightMode::Land) => Some(Self::Land),
             Command::SetMode(m) => Some(Self::Mode(m)),
-            Command::Land => Some(Self::Mode(FlightMode::Land)),
+            Command::Land => Some(Self::Land),
+            Command::Takeoff { .. } => Some(Self::Takeoff),
+            Command::ThrustHop { .. } => Some(Self::Hop),
             _ => None,
         }
     }
 
-    fn seen(self, o: Option<&Outputs>) -> bool {
+    /// `refused`: the core refused a command or an arm since this one was
+    /// handed over.
+    fn seen(self, o: Option<&Outputs>, refused: bool) -> bool {
         match self {
             Self::Armed(a) => o.is_some_and(Outputs::is_armed) == a,
             Self::Mode(m) => o.is_some_and(|o| o.mode == m),
+            Self::Takeoff => !refused && o.is_some_and(|o| o.mode == FlightMode::AltHold),
+            Self::Hop => !refused && o.is_some_and(Outputs::is_armed),
+            Self::Land => {
+                o.is_some_and(|o| o.mode == FlightMode::Land || (!refused && o.is_armed()))
+            }
         }
     }
 }

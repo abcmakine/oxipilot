@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0
+# The thrust hop of thrust_hop.toml on a nano plant carrying the errors the
+# Crazyflie bench showed (ADR-0030; sensor noise left out: it would stop
+# the estimate from settling before the arm): motors a few percent apart,
+# the centre of gravity 2 mm off, a floor 1.2 degrees off level, the
+# uncalibrated accelerometer's 0.3 degrees, a yaw moment that grows with
+# thrust, slower motors, a floor that lets the vehicle turn in yaw.
+# THR_HOVER 0.7 as PX4's Crazyflie airframe sets it. With INDI's hop law
+# (proportional only, before ADR-0030) this tilted 18 degrees, slid 0.75 m
+# and turned 28 degrees; with PX4's rate loop about 3 degrees, 0.2 m, 10.
+
+[scenario]
+name = "thrust_hop_bench_errors"
+description = "Nano with the bench's errors: the thrust hop stays near level, slides little, turns little"
+vehicle = "quad_nano"
+duration_s = 12.0
+seed = 74
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[scenario.plant]
+thrust_scale = [1.03, 0.97, 0.98, 1.02]
+cg_offset_m = [-0.002, -0.001, 0.0]
+floor_tilt_deg = [1.0, -0.7]
+yaw_per_thrust_m = 0.0005
+motor_tau_s = 0.05
+yaw_friction_nms = 0.0002
+accel_offset_mps2 = [0.05, -0.04, 0.0]
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "thrust_hop"
+ceiling = 0.72
+ramp_s = 1.5
+hold_s = 0.5
+
+[[assert]]
+check = "events"
+event = "TiltCutoff"
+max = 0
+
+[[assert]]
+check = "max_tilt_deg"
+max = 8.0
+from_s = 5.5
+to_s = 9.5
+
+[[assert]]
+check = "max_drift_m"
+max = 0.5
+from_s = 5.5
+to_s = 9.5
+
+[[assert]]
+check = "max_yaw_change_deg"
+max = 20.0
+from_s = 5.5
+to_s = 9.5
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

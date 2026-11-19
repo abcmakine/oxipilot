@@ -129,6 +129,27 @@ of `handle_command`:
    by moving the mode switch or by another mode command. See
    [Modes](../subsystems/modes-and-failsafe.md#modes).
 
+### Take-off
+
+The ground station's Take off button sends `NAV_TAKEOFF` (22) with the
+height in param7 (ADR-0024 D2 option B):
+
+1. Board (`core_command`) and SITL bridge: a param7 that is not a
+   positive number is DENIED there and never reaches the core; otherwise
+   `Command::Takeoff { alt_m: param7 }` goes to `COMMANDS`.
+2. The core (`Autopilot::takeoff`): refused with `EstimatorNotReady`,
+   `NotArmed`, `MissingSensorForMode` (no height), `OutOfRange`,
+   `FailsafeActive`, `ModeUnsupportedForVehicle` (not Stabilize or
+   AltHold), `AlreadyInState` (in the air) or `ComplianceDenied`.
+   Accepted: AltHold with the height set point at the ground reference
+   plus the height (at most `TKO_ALT_MAX`), a take-off request until the
+   vehicle has left the ground; AltHold's climb control flies it.
+3. The ACK, 20 ms later on the board: ACCEPTED when the heartbeat's mode
+   is AltHold and the core raised no refusal since the command was handed
+   over (`notices::refusals`: the vehicle may have been in AltHold
+   already), else DENIED with the `refused: <reason>` STATUSTEXT. See
+   [Modes](../subsystems/modes-and-failsafe.md#commanded-take-off).
+
 ### Parameter set
 
 1. `PARAM_SET` -> `handle_params` -> `params::request_set`
@@ -258,8 +279,10 @@ contract over UDP with these differences:
 | `DO_SET_MODE` | exact 1..7 | any `custom_mode` 0..8 (0 is a disarm, through the same checks) |
 | `SET_MODE` | taken as the `DO_SET_MODE` it means (`CommandLong::from_set_mode`), same handler, rules and `COMMAND_ACK` (176) | the same conversion, then the SITL's `DO_SET_MODE`, with its `COMMAND_ACK` |
 | `NAV_LAND` | handed to the core (`Command::Land`) | handed to the core |
+| `NAV_TAKEOFF` | param7 > 0: handed to the core (`Command::Takeoff`); else DENIED | the same |
+| `HEARTBEAT` (`MAV_TYPE` 6) in | `Inputs::gcs_heartbeat` in the next step | the same |
 | `NAV_RETURN_TO_LAUNCH`, `MISSION_START` | UNSUPPORTED | handed to the core |
-| `COMMAND_ACK` | arm, disarm, mode: 20 ms later from the outputs (DENIED if not done); others ACCEPTED when handed over | after the step: DENIED if the step had any `ArmRejected` or `CommandRejected` |
+| `COMMAND_ACK` | arm, disarm, mode, take-off: 20 ms later from the outputs (DENIED if not done); others ACCEPTED when handed over | after the step: DENIED if the step had any `ArmRejected` or `CommandRejected` |
 | Save, motor test, beep, reboot | yes | UNSUPPORTED |
 | Calibrations | yes | yes |
 | `MANUAL_CONTROL` | - | joystick to RC; 0.5 s without it is RC loss |

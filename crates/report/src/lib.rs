@@ -17,7 +17,7 @@
 
 use core::fmt::Write as _;
 
-use core_types::{RejectReason, ResetCause, State};
+use core_types::{Event, HopEnd, RejectReason, ResetCause, State};
 use oxi_mavlink::{LocalPositionNed, StatusText, SysStatus, Text50, severity};
 
 /// The facts behind one `SYS_STATUS`. A sensor field is `None` when the
@@ -73,7 +73,7 @@ pub fn sys_status(h: &Health) -> SysStatus {
 }
 
 /// Every [`RejectReason`], so a code (`reason as u32`) maps back.
-const REASONS: [RejectReason; 27] = [
+const REASONS: [RejectReason; 28] = [
     RejectReason::EstimatorNotReady,
     RejectReason::ModeUnsupportedForVehicle,
     RejectReason::MissingSensorForMode,
@@ -101,6 +101,7 @@ const REASONS: [RejectReason; 27] = [
     RejectReason::BatteryLow,
     RejectReason::ArmSwitchHigh,
     RejectReason::NoEscRpm,
+    RejectReason::NoGroundStation,
 ];
 
 /// The reason whose code (`reason as u32`) is `code`.
@@ -136,7 +137,7 @@ pub fn reason_text(code: u32, platform: PlatformContext) -> &'static str {
     match reject_reason(code) {
         Some(RejectReason::EstimatorNotReady) => "estimator not ready",
         Some(RejectReason::ModeUnsupportedForVehicle) => "mode not for this vehicle",
-        Some(RejectReason::MissingSensorForMode) => "no position for this mode",
+        Some(RejectReason::MissingSensorForMode) => "no position/height for this mode",
         Some(RejectReason::ComplianceDenied) => "compliance (Remote ID/fence)",
         Some(RejectReason::FailsafeActive) => "failsafe active",
         Some(RejectReason::AlreadyInState) => "already so",
@@ -164,6 +165,7 @@ pub fn reason_text(code: u32, platform: PlatformContext) -> &'static str {
         Some(RejectReason::BatteryLow) => "battery low (BAT_WARN_V)",
         Some(RejectReason::ArmSwitchHigh) => "arm switch was on: off, then on",
         Some(RejectReason::NoEscRpm) => "no ESC rpm reply (MOT_BIDIR 1)",
+        Some(RejectReason::NoGroundStation) => "no ground station heartbeat",
         None => "?",
     }
 }
@@ -279,6 +281,110 @@ pub fn local_position(s: &State, height_m: f32, time_boot_ms: u32) -> Option<Loc
         vy: known(vel, s.vel_ned_mps.y),
         vz: s.vel_ned_mps.z,
     })
+}
+
+/// `thrust hop: to 45%, ramp 1.5 s, hold 2.0 s` (info): a thrust hop
+/// started, with the arguments in effect (the core's clamping applied):
+/// `ceiling_pct` whole percent, `ramp_ds` and `hold_ds` in tenths of a
+/// second. Every hop line starts with `thrust hop`, so a ground station
+/// can tell them from the rest.
+#[must_use]
+pub fn hop_started_text(ceiling_pct: u32, ramp_ds: u32, hold_ds: u32) -> StatusText {
+    let mut t = Buf::new();
+    let _ = write!(
+        t,
+        "thrust hop: to {ceiling_pct}%, ramp {}.{} s, hold {}.{} s",
+        ramp_ds / 10,
+        ramp_ds % 10,
+        hold_ds / 10,
+        hold_ds % 10
+    );
+    StatusText {
+        severity: severity::INFO,
+        text: Text50(t.b),
+    }
+}
+
+/// Why a thrust hop ended (`HopEnd as u32`), as its line:
+/// `thrust hop: <why>, ramping down` when its ramp down starts, `thrust
+/// hop ended: <why>` when the motors stopped at once. Info for the planned
+/// end and Land, warning otherwise.
+#[must_use]
+pub fn hop_ended_text(code: u32) -> StatusText {
+    let reason = core_types::HopEnd::ALL
+        .into_iter()
+        .find(|r| *r as u32 == code);
+    let (text, sev) = match reason {
+        Some(HopEnd::Completed) => ("thrust hop: hold done, ramping down", severity::INFO),
+        Some(HopEnd::Land) => ("thrust hop: Land, ramping down", severity::INFO),
+        Some(HopEnd::LinkLost) => ("thrust hop: link lost, ramping down", severity::WARNING),
+        Some(HopEnd::BatteryCritical) => (
+            "thrust hop: battery critical, ramping down",
+            severity::WARNING,
+        ),
+        Some(HopEnd::AttitudeLost) => {
+            ("thrust hop: attitude lost, ramping down", severity::WARNING)
+        }
+        Some(HopEnd::Disarmed) => ("thrust hop ended: disarmed", severity::WARNING),
+        Some(HopEnd::ModeChanged) => (
+            "thrust hop ended: another mode took over",
+            severity::WARNING,
+        ),
+        None => ("thrust hop ended: ?", severity::WARNING),
+    };
+    StatusText {
+        severity: sev,
+        text: Text50::from_text(text),
+    }
+}
+
+/// `TILT CUT-OFF: 87 deg, motors stopped` (critical).
+#[must_use]
+pub fn tilt_cutoff_text(tilt_deg: u32) -> StatusText {
+    let mut t = Buf::new();
+    let _ = write!(t, "TILT CUT-OFF: {tilt_deg} deg, motors stopped");
+    StatusText {
+        severity: severity::CRITICAL,
+        text: Text50(t.b),
+    }
+}
+
+/// The line for a core event the operator must see at once that has no
+/// other home (the thrust hop's start and end, the tilt cut-off); `None`
+/// for every other event. The SITL sends these as they come; the board
+/// packs them into its notice queue and calls the functions above.
+#[must_use]
+pub fn event_text(e: &Event) -> Option<StatusText> {
+    match *e {
+        Event::ThrustHopStarted {
+            ceiling,
+            ramp_s,
+            hold_s,
+        } => Some(hop_started_text(
+            whole(ceiling * 100.0),
+            whole(ramp_s * 10.0),
+            whole(hold_s * 10.0),
+        )),
+        Event::ThrustHopEnded { reason } => Some(hop_ended_text(reason as u32)),
+        Event::TiltCutoff { tilt_deg } => Some(tilt_cutoff_text(u32::from(tilt_deg))),
+        _ => None,
+    }
+}
+
+/// `v` rounded to a whole number, 0 for a negative or non-finite value.
+#[must_use]
+pub fn whole(v: f32) -> u32 {
+    if v.is_finite() && v > 0.0 {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "positive, capped"
+        )]
+        let n = (v + 0.5).min(1.0e6) as u32;
+        n
+    } else {
+        0
+    }
 }
 
 /// A STATUSTEXT's 50 bytes, written without allocation; what does not

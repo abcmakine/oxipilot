@@ -10,7 +10,7 @@
 //! Flights: `steps` (5-inch, AltHold, yaw/roll/pitch stick steps),
 //! `hover` (5-inch, 8 s calm), `bench-cycle` (props-off bench with the
 //! firmware of 2026-11-17: a yaw limit cycle), `bench-calm` (the same bench
-//! with `VEH_PROP_IN` 5).
+//! at half of PX4's default rate gains, ADR-0030).
 
 #[path = "../src/tests/flights.rs"]
 #[allow(dead_code, reason = "the truth is for the tests")]

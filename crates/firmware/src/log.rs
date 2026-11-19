@@ -18,19 +18,29 @@
 //!   meanwhile are counted as dropped and noted when it resumes). Arming,
 //!   LOG_REQUEST_END, a lost link or [`DL_IDLE`] without a request end the
 //!   session.
+//! - **Destinations** (ADR-0028): the board image says where the board can
+//!   log, `LOG_DEST` picks one at boot ([`choose`]). Besides the flash, the
+//!   **USB stream**: the writer puts the same frames, the header first,
+//!   into [`STREAM`], and the USB link task sends them as LOGGING_DATA
+//!   ([`StreamTx`]) between its telemetry; a host that does not keep up
+//!   makes the writer drop whole frames (counted and noted), nothing else
+//!   waits.
 
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 use core_types::{
     BaroSample, ImuSample, Inputs, Outputs, ParamUpdate, RcInput, SensorId, Timestamp,
 };
-use oxi_board::image::BoardImage;
+use oxi_board::image::{BoardImage, MAX_LOG_DESTS};
+use oxi_board::logdest;
 use oxi_drivers::{BusHandle, Flash as _, FlashDevice, FlashStorage};
 use oxi_log::download::{Reply, Request, Server};
 use oxi_log::pace::{Pace, Pacer};
 use oxi_log::store::FlightWriter;
 use oxi_log::{BlockWriter, NoteReason, kind};
+use oxi_mavlink::LoggingData;
+use oxi_mavlink::logging::{self, FrameSource, Packer};
 use platform_embassy::gpio::Pin;
 use platform_embassy::spi::{SpiBus, SpiDev};
 
@@ -112,6 +122,8 @@ pub struct RawStep {
     overloaded: bool,
     /// ESC replies (bidirectional DShot), at the IMU's pace.
     esc_rpm: Option<core_types::EscRpmSample>,
+    /// `Inputs::gcs_heartbeat`: an event, every one logged.
+    gcs_heartbeat: bool,
 }
 
 /// A queue of values between two contexts: one producer, one consumer, no
@@ -379,13 +391,17 @@ pub struct Feed {
     overloaded: bool,
     /// The step divisors at the loop rate.
     every: Every,
+    /// Normal mode: the full (armed) pace while disarmed too (the bench
+    /// timing test of the USB stream, ADR-0028).
+    full_pace: bool,
 }
 
 impl Feed {
     /// Starts the log with its header (call before the control loop runs).
     /// The header carries the parameter table, `LOG_MODE` included, so a
-    /// reader knows whether the log is replayable.
-    pub fn new(header: &oxi_log::LogHeader, m: Mode, loop_hz: u16) -> Self {
+    /// reader knows whether the log is replayable. `full_pace`: normal
+    /// mode logs at the armed pace whatever the arm state.
+    pub fn new(header: &oxi_log::LogHeader, m: Mode, loop_hz: u16, full_pace: bool) -> Self {
         #[allow(clippy::cast_possible_truncation, reason = "0..=2")]
         MODE.store(
             match m {
@@ -413,6 +429,7 @@ impl Feed {
             held: false,
             overloaded: false,
             every: Every::at(loop_hz),
+            full_pace,
         }
     }
 
@@ -463,7 +480,7 @@ impl Feed {
     /// flash over its armed flights.
     fn step_normal(&mut self, t: Timestamp, inputs: &Inputs<'_>, armed: bool) {
         self.k = self.k.wrapping_add(1);
-        let pace = self.pacer.pace(t.as_micros(), armed);
+        let pace = self.pacer.pace(t.as_micros(), armed || self.full_pace);
         PACE.store(pace as u8, Ordering::Relaxed);
         // Steps between IMU samples, RC frames and baro samples; 0: none.
         let (imu_every, rc_every, baro_every) = match pace {
@@ -535,7 +552,9 @@ impl Feed {
         let command = inputs.commands.first().copied();
         let held = inputs.motor_outputs_held;
         let overloaded = inputs.system_overloaded;
+        let gcs_heartbeat = inputs.gcs_heartbeat;
         if imu.is_none()
+            && !gcs_heartbeat
             && rc.is_none()
             && baro.is_none()
             && battery.is_none()
@@ -560,6 +579,7 @@ impl Feed {
             held,
             overloaded,
             esc_rpm,
+            gcs_heartbeat,
         }) {
             let _ = STEPS_DROPPED.fetch_add(1, Ordering::Relaxed);
         }
@@ -571,6 +591,10 @@ const NO_FLASH: u8 = 1;
 const RUNNING: u8 = 2;
 const FAILED: u8 = 3;
 const SHARED_BUS: u8 = 4;
+/// `LOG_MODE` 0.
+const OFF: u8 = 5;
+/// The board offers no destination this firmware writes.
+const NO_DEST: u8 = 6;
 static STATE: AtomicU8 = AtomicU8::new(NONE);
 /// The control loop's latest `Pace`, for the writer's output rate.
 static PACE: AtomicU8 = AtomicU8::new(Pace::Full as u8);
@@ -579,15 +603,78 @@ static WRITTEN_KB: AtomicU32 = AtomicU32::new(0);
 static INPUTS_OFF: AtomicU32 = AtomicU32::new(0);
 /// Longest log feed in a control step, us (measured on the board).
 pub static FEED_MAX_US: AtomicU32 = AtomicU32::new(0);
-/// The board image names a log flash (set by the writer at start).
-static IN_IMAGE: AtomicBool = AtomicBool::new(false);
 
-/// The log for `SYS_STATUS` (B7a): `None` with `LOG_MODE` 0 or no log
-/// flash in the board image; healthy while the writer runs (a download
-/// pause included), not while starting, after a flash error, or when the
-/// flash shares the IMU bus.
+/// This boot's destination (`oxi_board::logdest` number, 0: none).
+static DEST: AtomicU8 = AtomicU8::new(0);
+/// `LOG_DEST` asked for a destination that is not there: its value
+/// (`i32::MIN`: nothing refused).
+static REFUSED: AtomicI32 = AtomicI32::new(i32::MIN);
+/// `LOG_MODE` was above the destination's limit: the mode asked for (0:
+/// not lowered).
+static LOWERED_FROM: AtomicU8 = AtomicU8::new(0);
+/// The destinations this firmware writes (ADR-0028).
+const SUPPORTED: [u8; 2] = [logdest::FLASH, logdest::USB];
+
+/// Picks this boot's destination and mode from `LOG_DEST` and `LOG_MODE`
+/// among the destinations of the board image (ADR-0028), and keeps the
+/// choice for the status lines. Called once at boot, before [`Feed::new`].
+pub fn choose(image: Option<&BoardImage>, log_dest: i32, log_mode: i32) -> logdest::Choice {
+    let dests = image.map_or([None; MAX_LOG_DESTS], BoardImage::log_destinations);
+    let c = logdest::choose(&dests, log_dest, log_mode, &SUPPORTED);
+    DEST.store(c.dest.map_or(0, |d| d.kind), Ordering::Relaxed);
+    REFUSED.store(c.refused.unwrap_or(i32::MIN), Ordering::Relaxed);
+    LOWERED_FROM.store(c.lowered_from.unwrap_or(0), Ordering::Relaxed);
+    c
+}
+
+/// The choice is the USB stream with the log on.
+pub fn stream_selected_by(c: &logdest::Choice) -> bool {
+    c.mode != 0 && c.dest.is_some_and(|d| d.kind == logdest::USB)
+}
+
+/// The USB stream is this boot's log destination and the log is on.
+pub fn stream_selected() -> bool {
+    DEST.load(Ordering::Relaxed) == logdest::USB && mode() != Mode::Off
+}
+
+/// The warnings of this boot's choice, as a STATUSTEXT line each (`k`: 0
+/// a refused destination, 1 a lowered mode); false when there is none.
+pub fn choice_warning(k: u8, t: &mut impl core::fmt::Write) -> bool {
+    let dest = DEST.load(Ordering::Relaxed);
+    let name = if dest == 0 {
+        "no log"
+    } else {
+        logdest::name(dest)
+    };
+    match k {
+        0 => {
+            let v = REFUSED.load(Ordering::Relaxed);
+            if v == i32::MIN {
+                return false;
+            }
+            let _ = write!(t, "log: LOG_DEST {v} not on this board, using {name}");
+        }
+        _ => {
+            let m = LOWERED_FROM.load(Ordering::Relaxed);
+            if m == 0 {
+                return false;
+            }
+            let _ = write!(
+                t,
+                "log: LOG_MODE {m} above the {name} limit, using {}",
+                MODE.load(Ordering::Relaxed)
+            );
+        }
+    }
+    true
+}
+
+/// The log for `SYS_STATUS` (B7a): `None` with `LOG_MODE` 0 or no
+/// destination; healthy while the writer runs (a download pause and a
+/// stream without a host included), not while starting, after a flash
+/// error, or when the flash shares the IMU bus.
 pub fn health() -> Option<bool> {
-    if mode() == Mode::Off || !IN_IMAGE.load(Ordering::Relaxed) {
+    if mode() == Mode::Off || DEST.load(Ordering::Relaxed) == 0 {
         return None;
     }
     Some(STATE.load(Ordering::Relaxed) == RUNNING)
@@ -650,6 +737,7 @@ pub async fn encoder() -> ! {
                 motor_outputs_held: s.held,
                 system_overloaded: s.overloaded,
                 esc_rpm: s.esc_rpm.as_slice(),
+                gcs_heartbeat: s.gcs_heartbeat,
                 ..Inputs::empty()
             };
             if block.push(s.t, &inputs).is_err() {
@@ -671,32 +759,129 @@ pub async fn encoder() -> ! {
     }
 }
 
-/// The writer: runs forever in the lowest-priority context.
-pub async fn run(image: Option<BoardImage>) -> ! {
-    let shared = image.as_ref().is_some_and(flash_on_imu_bus);
-    IN_IMAGE.store(
-        image
-            .as_ref()
-            .is_some_and(|b| b.sensors().any(|s| s.family.as_str() == "flash")),
-        Ordering::Relaxed,
-    );
-    let dev = if mode() == Mode::Off || shared {
-        None
-    } else {
-        image.as_ref().and_then(open_flash)
-    };
-    let Some(dev) = dev else {
-        STATE.store(
-            if shared { SHARED_BUS } else { NO_FLASH },
+/// What the writer does every round whatever the destination: the
+/// normal-mode outputs at their pace, the outputs of the steps that raised
+/// an event, the ring's frames, and a note when the ring dropped frames.
+/// Each frame goes to `append(frame, is_input)`.
+struct Pump {
+    written: u64,
+    noted_drops: u32,
+    next_out: embassy_time::Instant,
+    last_pace: u8,
+    event_rx: oxi_bus::Subscriber<'static, Outputs, 4>,
+}
+
+impl Pump {
+    fn new() -> Self {
+        Self {
+            written: 0,
+            noted_drops: 0,
+            next_out: embassy_time::Instant::now(),
+            last_pace: Pace::Full as u8,
+            event_rx: crate::EVENT_OUTPUTS.subscribe(),
+        }
+    }
+
+    /// After a pause (a download): no burst of outputs for the paused time.
+    fn resumed(&mut self) {
+        self.next_out = embassy_time::Instant::now();
+    }
+
+    fn round(&mut self, append: &mut impl FnMut(&[u8], bool), f: &mut [u8; MAX_FRAME]) {
+        // Normal mode: the outputs are encoded here, at 25 Hz, not in the
+        // control interrupt.
+        let pace = PACE.load(Ordering::Relaxed);
+        if pace != self.last_pace || pace == Pace::Stopped as u8 {
+            // A change of pace (an arm) does not wait out the thin second;
+            // idle for minutes: no outputs at all.
+            self.last_pace = pace;
+            self.next_out = embassy_time::Instant::now();
+        }
+        let mut b = [0u8; oxi_log::MAX_OUTPUTS_FRAME];
+        if mode() == Mode::Normal
+            && pace != Pace::Stopped as u8
+            && embassy_time::Instant::now() >= self.next_out
+        {
+            let every = if pace == Pace::Thin as u8 {
+                THIN_OUTPUT_MS
+            } else {
+                NORMAL_OUTPUT_MS
+            };
+            self.next_out += embassy_time::Duration::from_millis(every);
+            if let Some(o) = crate::OUTPUTS.latest()
+                && let Ok(n) = oxi_log::write_outputs(&o, &mut b)
+            {
+                append(&b[..n], false);
+                self.written += n as u64;
+            }
+        }
+        // Normal mode: the outputs of every step that raised an event, at
+        // any pace, so no event is missing from the log. (Replay mode
+        // rebuilds them from the inputs.)
+        while let Some(o) = self.event_rx.try_recv() {
+            if mode() != Mode::Normal {
+                continue;
+            }
+            if let Ok(n) = oxi_log::write_outputs(&o, &mut b) {
+                append(&b[..n], false);
+                self.written += n as u64;
+            }
+        }
+        while let Some(n) = RING.pop(f) {
+            // Frame kind is byte 2; inputs are what replay needs.
+            let input = !matches!(f.get(2), Some(&kind::OUTPUTS) | Some(&kind::NOTE));
+            append(&f[..n], input);
+            self.written += n as u64;
+        }
+        let drops = RING.dropped();
+        if drops != self.noted_drops {
+            let mut nb = [0u8; 32];
+            if let Ok(n) =
+                oxi_log::write_note(NoteReason::Dropped, drops - self.noted_drops, &mut nb)
+            {
+                append(&nb[..n], false);
+            }
+            self.noted_drops = drops;
+        }
+        WRITTEN_KB.store(
+            u32::try_from(self.written / 1024).unwrap_or(u32::MAX),
             Ordering::Relaxed,
         );
-        loop {
-            // Nothing to write to: keep the ring empty.
-            let mut f = [0u8; MAX_FRAME];
-            while RING.pop(&mut f).is_some() {}
-            answer_no_logs();
-            embassy_time::Timer::after_millis(100).await;
-        }
+    }
+}
+
+/// The writer: runs forever in the lowest-priority context, writing to
+/// this boot's destination ([`choose`]).
+pub async fn run(image: Option<BoardImage>) -> ! {
+    if mode() == Mode::Off {
+        run_none(OFF).await
+    }
+    match DEST.load(Ordering::Relaxed) {
+        logdest::FLASH => run_flash(image).await,
+        logdest::USB => run_stream().await,
+        _ => run_none(NO_DEST).await,
+    }
+}
+
+/// Nothing to write to: keep the ring empty, answer list requests.
+async fn run_none(state: u8) -> ! {
+    STATE.store(state, Ordering::Relaxed);
+    let mut f = [0u8; MAX_FRAME];
+    loop {
+        while RING.pop(&mut f).is_some() {}
+        answer_no_logs();
+        embassy_time::Timer::after_millis(100).await;
+    }
+}
+
+/// The SPI log flash (ADR-0013), with the download server.
+async fn run_flash(image: Option<BoardImage>) -> ! {
+    let shared = image.as_ref().is_some_and(flash_on_imu_bus);
+    if shared {
+        run_none(SHARED_BUS).await
+    }
+    let Some(dev) = image.as_ref().and_then(open_flash) else {
+        run_none(NO_FLASH).await
     };
     let Ok(Some(mut w)) = FlightWriter::open(FlashStorage::new(dev), TAIL_UNITS) else {
         STATE.store(FAILED, Ordering::Relaxed);
@@ -707,12 +892,8 @@ pub async fn run(image: Option<BoardImage>) -> ! {
     };
     FLIGHT.store(w.flight(), Ordering::Relaxed);
     STATE.store(RUNNING, Ordering::Relaxed);
-    let mut written: u64 = 0;
-    let mut noted_drops = 0;
     let mut f = [0u8; MAX_FRAME];
-    let mut next_out = embassy_time::Instant::now();
-    let mut last_pace = Pace::Full as u8;
-    let mut event_rx = crate::EVENT_OUTPUTS.subscribe();
+    let mut pump = Pump::new();
     let mut srv: Server<CATALOG_UNITS> = Server::new();
     let mut last_req = embassy_time::Instant::now();
     loop {
@@ -749,100 +930,382 @@ pub async fn run(image: Option<BoardImage>) -> ! {
             continue;
         }
         if DL_ACTIVE.swap(false, Ordering::Relaxed) {
-            // No burst of outputs for the paused time.
-            next_out = embassy_time::Instant::now();
+            pump.resumed();
         }
-        // Normal mode: the outputs are encoded here, at 25 Hz, not in the
-        // control interrupt.
-        let pace = PACE.load(Ordering::Relaxed);
-        if pace != last_pace || pace == Pace::Stopped as u8 {
-            // A change of pace (an arm) does not wait out the thin second;
-            // idle for minutes: no outputs at all.
-            last_pace = pace;
-            next_out = embassy_time::Instant::now();
-        }
-        if mode() == Mode::Normal
-            && pace != Pace::Stopped as u8
-            && embassy_time::Instant::now() >= next_out
-        {
-            let every = if pace == Pace::Thin as u8 {
-                THIN_OUTPUT_MS
-            } else {
-                NORMAL_OUTPUT_MS
-            };
-            next_out += embassy_time::Duration::from_millis(every);
-            if let Some(o) = crate::OUTPUTS.latest() {
-                let mut b = [0u8; oxi_log::MAX_OUTPUTS_FRAME];
-                if let Ok(n) = oxi_log::write_outputs(&o, &mut b) {
-                    if w.append(&b[..n], false).is_err() {
-                        STATE.store(FAILED, Ordering::Relaxed);
-                    }
-                    written += n as u64;
-                }
-            }
-        }
-        // Normal mode: the outputs of every step that raised an event, at
-        // any pace, so no event is missing from the log. (Replay mode
-        // rebuilds them from the inputs.)
-        while let Some(o) = event_rx.try_recv() {
-            if mode() != Mode::Normal {
-                continue;
-            }
-            let mut b = [0u8; oxi_log::MAX_OUTPUTS_FRAME];
-            if let Ok(n) = oxi_log::write_outputs(&o, &mut b) {
-                if w.append(&b[..n], false).is_err() {
+        pump.round(
+            &mut |b, input| {
+                if w.append(b, input).is_err() {
                     STATE.store(FAILED, Ordering::Relaxed);
                 }
-                written += n as u64;
-            }
-        }
-        while let Some(n) = RING.pop(&mut f) {
-            // Frame kind is byte 2; inputs are what replay needs.
-            let input = !matches!(f.get(2), Some(&kind::OUTPUTS) | Some(&kind::NOTE));
-            if w.append(&f[..n], input).is_err() {
-                STATE.store(FAILED, Ordering::Relaxed);
-            }
-            written += n as u64;
-        }
-        let drops = RING.dropped();
-        if drops != noted_drops {
-            let mut b = [0u8; 32];
-            if let Ok(n) = oxi_log::write_note(NoteReason::Dropped, drops - noted_drops, &mut b) {
-                let _ = w.append(&b[..n], false);
-            }
-            noted_drops = drops;
-        }
-        WRITTEN_KB.store(
-            u32::try_from(written / 1024).unwrap_or(u32::MAX),
-            Ordering::Relaxed,
+            },
+            &mut f,
         );
         INPUTS_OFF.store(w.inputs_dropped(), Ordering::Relaxed);
         embassy_time::Timer::after_millis(5).await;
     }
 }
 
-/// `log flight N KB K drop D high H off I`.
+/// Frames for the USB stream (ADR-0028): `u16` length, then the frame.
+/// One producer (the writer, thread mode) and one consumer (the USB link
+/// task), which may take a frame piece by piece; a frame goes in whole or
+/// not at all, so back-pressure drops whole frames.
+pub struct StreamRing<const N: usize> {
+    buf: UnsafeCell<[u8; N]>,
+    head: AtomicUsize,
+    tail: AtomicUsize,
+}
+
+// SAFETY: as `FrameRing`: the producer writes bytes before publishing
+// `head` (Release), the consumer reads them after observing it (Acquire)
+// and frees them by publishing `tail`. `clear` is the consumer's: it moves
+// `tail` up to a published `head`, a frame boundary.
+unsafe impl<const N: usize> Sync for StreamRing<N> {}
+
+impl<const N: usize> StreamRing<N> {
+    const fn new() -> Self {
+        Self {
+            buf: UnsafeCell::new([0; N]),
+            head: AtomicUsize::new(0),
+            tail: AtomicUsize::new(0),
+        }
+    }
+
+    /// Bytes queued (length prefixes included).
+    fn used(&self) -> usize {
+        let h = self.head.load(Ordering::Acquire);
+        let t = self.tail.load(Ordering::Relaxed);
+        (h + N - t) % N
+    }
+
+    /// Producer: queues a whole frame; false when it does not fit.
+    fn push(&self, frame: &[u8]) -> bool {
+        let h = self.head.load(Ordering::Relaxed);
+        let t = self.tail.load(Ordering::Acquire);
+        let need = frame.len() + 2;
+        if frame.is_empty() || frame.len() > MAX_FRAME || (h + N - t) % N + need >= N {
+            return false;
+        }
+        let len = u16::try_from(frame.len()).unwrap_or(0).to_le_bytes();
+        // SAFETY: the bytes `h .. h + need` (mod N) are free (checked
+        // above) and not visible to the consumer until `head` moves.
+        let buf = unsafe { &mut *self.buf.get() };
+        // Plain index loops, not the iterator chain of `FrameRing::push`:
+        // the same generic instance here once made the compiler move it
+        // out of line in the control interrupt too (the hotpath gate,
+        // ADR-0026, caught it).
+        buf[h % N] = len[0];
+        buf[(h + 1) % N] = len[1];
+        let mut i = 0;
+        while i < frame.len() {
+            buf[(h + 2 + i) % N] = frame[i];
+            i += 1;
+        }
+        self.head.store((h + need) % N, Ordering::Release);
+        true
+    }
+
+    /// Consumer: byte `i` after the tail (`i < used()`).
+    fn peek(&self, i: usize) -> u8 {
+        let t = self.tail.load(Ordering::Relaxed);
+        // SAFETY: published by the producer (the caller checked `used`).
+        let buf = unsafe { &*self.buf.get() };
+        buf[(t + i) % N]
+    }
+
+    /// Consumer: the length of the frame at the tail, if one is queued.
+    fn front_len(&self) -> Option<usize> {
+        (self.used() >= 2).then(|| usize::from(u16::from_le_bytes([self.peek(0), self.peek(1)])))
+    }
+
+    /// Consumer: drops `n` bytes.
+    fn skip(&self, n: usize) {
+        let t = self.tail.load(Ordering::Relaxed);
+        self.tail
+            .store((t + n.min(self.used())) % N, Ordering::Release);
+    }
+
+    /// Consumer: takes `out.len()` bytes (all published: a frame is
+    /// queued whole).
+    fn read(&self, out: &mut [u8]) {
+        let mut i = 0;
+        while i < out.len() {
+            out[i] = self.peek(i);
+            i += 1;
+        }
+        self.skip(out.len());
+    }
+
+    /// Consumer: drops everything queued.
+    fn clear(&self) {
+        self.tail
+            .store(self.head.load(Ordering::Acquire), Ordering::Release);
+    }
+}
+
+/// ~180 ms of a 1 kHz replay log (~44 KB/s), many seconds of normal mode.
+static STREAM: StreamRing<8192> = StreamRing::new();
+/// A host reads the stream (the USB link task sets it).
+static STREAM_ON: AtomicBool = AtomicBool::new(false);
+/// MAV_CMD_LOGGING_STOP holds the stream until a start or a reconnect.
+static STREAM_STOPPED: AtomicBool = AtomicBool::new(false);
+/// Raised by the link at every (re)start: the writer queues the header
+/// again before any other frame of that start.
+static STREAM_GEN: AtomicU32 = AtomicU32::new(0);
+/// Frames dropped because the host did not take the stream fast enough.
+static STREAM_DROPPED: AtomicU32 = AtomicU32::new(0);
+/// Log bytes sent in the last full second.
+static STREAM_BPS: AtomicU32 = AtomicU32::new(0);
+/// Longest write of one LOGGING_DATA into the USB class, us.
+pub static STREAM_WRITE_MAX_US: AtomicU32 = AtomicU32::new(0);
+/// A partly filled LOGGING_DATA waits at most this long for more bytes.
+const STREAM_FLUSH: embassy_time::Duration = embassy_time::Duration::from_millis(20);
+
+/// The USB stream (ADR-0028): every frame the flash writer would write, in
+/// order, the header first at every start, into [`STREAM`]; the USB link
+/// task sends them as LOGGING_DATA ([`StreamTx`]). Frames that find the
+/// ring full are dropped whole, counted, and noted in the stream.
+async fn run_stream() -> ! {
+    STATE.store(RUNNING, Ordering::Relaxed);
+    let mut header = [0u8; MAX_FRAME];
+    let mut header_len = 0usize;
+    // The start the header was queued for (`STREAM_GEN`).
+    let mut sent_gen = STREAM_GEN.load(Ordering::Relaxed).wrapping_sub(1);
+    let mut noted = 0u32;
+    let mut f = [0u8; MAX_FRAME];
+    let mut pump = Pump::new();
+    loop {
+        let g = STREAM_GEN.load(Ordering::Acquire);
+        if STREAM_ON.load(Ordering::Relaxed)
+            && sent_gen != g
+            && header_len > 0
+            && STREAM.push(&header[..header_len])
+        {
+            sent_gen = g;
+            // Drops of an earlier start are not this start's.
+            noted = STREAM_DROPPED.load(Ordering::Relaxed);
+        }
+        pump.round(
+            &mut |b, _| {
+                if header_len == 0 && b.get(2) == Some(&kind::HEADER) && b.len() <= MAX_FRAME {
+                    header[..b.len()].copy_from_slice(b);
+                    header_len = b.len();
+                }
+                // Without a host, or before this start's header, nothing
+                // is queued (and nothing counts as dropped).
+                if STREAM_ON.load(Ordering::Relaxed)
+                    && sent_gen == STREAM_GEN.load(Ordering::Acquire)
+                    && !STREAM.push(b)
+                {
+                    let _ = STREAM_DROPPED.fetch_add(1, Ordering::Relaxed);
+                }
+            },
+            &mut f,
+        );
+        let d = STREAM_DROPPED.load(Ordering::Relaxed);
+        if d != noted && sent_gen == STREAM_GEN.load(Ordering::Acquire) {
+            let mut nb = [0u8; 32];
+            if let Ok(n) = oxi_log::write_note(NoteReason::Dropped, d - noted, &mut nb)
+                && STREAM.push(&nb[..n])
+            {
+                noted = d;
+            }
+        }
+        embassy_time::Timer::after_millis(5).await;
+    }
+}
+
+/// The stream's frames as the LOGGING_DATA packer reads them. After a
+/// (re)start everything before the header is skipped.
+struct Source<'a> {
+    awaiting_header: &'a mut bool,
+}
+
+impl FrameSource for Source<'_> {
+    fn next_len(&mut self) -> Option<usize> {
+        loop {
+            let n = STREAM.front_len()?;
+            // Byte 2 of a frame is its kind.
+            if n < 3 || (*self.awaiting_header && STREAM.peek(2 + 2) != kind::HEADER) {
+                STREAM.skip(2 + n);
+                continue;
+            }
+            *self.awaiting_header = false;
+            STREAM.skip(2);
+            return Some(n);
+        }
+    }
+
+    fn take(&mut self, out: &mut [u8]) {
+        STREAM.read(out);
+    }
+}
+
+/// The USB link task's side of the stream (ADR-0028).
+pub struct StreamTx {
+    packer: Packer,
+    awaiting_header: bool,
+    last: embassy_time::Instant,
+    window: embassy_time::Instant,
+    window_bytes: u32,
+}
+
+impl StreamTx {
+    /// Not started.
+    pub fn new() -> Self {
+        let now = embassy_time::Instant::now();
+        Self {
+            packer: Packer::new(),
+            awaiting_header: true,
+            last: now,
+            window: now,
+            window_bytes: 0,
+        }
+    }
+
+    /// A host reads (a new link session, or MAV_CMD_LOGGING_START): the
+    /// stream starts over at the header.
+    pub fn restart(&mut self) {
+        STREAM.clear();
+        self.packer.restart();
+        self.awaiting_header = true;
+        STREAM_STOPPED.store(false, Ordering::Relaxed);
+        STREAM_ON.store(true, Ordering::Relaxed);
+        let _ = STREAM_GEN.fetch_add(1, Ordering::Release);
+    }
+
+    /// No host (`stopped` false) or MAV_CMD_LOGGING_STOP (`stopped`): the
+    /// writer queues nothing meanwhile.
+    pub fn pause(&mut self, stopped: bool) {
+        STREAM_ON.store(false, Ordering::Relaxed);
+        STREAM_STOPPED.store(stopped, Ordering::Relaxed);
+        STREAM.clear();
+        self.packer.restart();
+    }
+
+    /// The stream runs.
+    pub fn on(&self) -> bool {
+        STREAM_ON.load(Ordering::Relaxed)
+    }
+
+    /// The next LOGGING_DATA to send now: a full one, the rest of a frame,
+    /// or what has waited [`STREAM_FLUSH`]; `None` when nothing is due.
+    pub fn next(&mut self) -> Option<LoggingData> {
+        self.rate();
+        let used = STREAM.used();
+        if used == 0 {
+            return None;
+        }
+        let full = used >= logging::DATA_LEN + 2;
+        if !full && !self.packer.mid_record() && self.last.elapsed() < STREAM_FLUSH {
+            return None;
+        }
+        let mut src = Source {
+            awaiting_header: &mut self.awaiting_header,
+        };
+        let m = self.packer.next(&mut src, (0, 0))?;
+        self.last = embassy_time::Instant::now();
+        Some(m)
+    }
+
+    /// One LOGGING_DATA went out: its data bytes, and how long the write
+    /// into the USB class took.
+    pub fn sent(&mut self, m: &LoggingData, write_us: u32) {
+        let _ = STREAM_WRITE_MAX_US.fetch_max(write_us, Ordering::Relaxed);
+        self.window_bytes = self.window_bytes.saturating_add(u32::from(m.length));
+    }
+
+    /// Bytes a second, over whole seconds.
+    fn rate(&mut self) {
+        let us = self.window.elapsed().as_micros();
+        if us >= 1_000_000 {
+            let bps = u64::from(self.window_bytes) * 1_000_000 / us;
+            STREAM_BPS.store(u32::try_from(bps).unwrap_or(u32::MAX), Ordering::Relaxed);
+            self.window = embassy_time::Instant::now();
+            self.window_bytes = 0;
+        }
+    }
+}
+
+/// A stream start or stop asked by a ground-station command, for the USB
+/// link loop (0 none, 1 start, 2 stop).
+static STREAM_CMD: AtomicU8 = AtomicU8::new(0);
+
+/// MAV_CMD_LOGGING_START (`start`) or MAV_CMD_LOGGING_STOP, for the link
+/// loop to apply.
+pub fn stream_command(start: bool) {
+    STREAM_CMD.store(if start { 1 } else { 2 }, Ordering::Relaxed);
+}
+
+/// The command [`stream_command`] left: `Some(true)` start, `Some(false)`
+/// stop.
+pub fn take_stream_command() -> Option<bool> {
+    match STREAM_CMD.swap(0, Ordering::Relaxed) {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
+}
+
+/// Every other visit of the log line shows a standing choice warning
+/// instead of the numbers.
+static WARN_TURN: AtomicBool = AtomicBool::new(false);
+
+/// The log status line: `log flash fN K KB drop D hi H feed F us` or `log
+/// usb B B/s drop C+S wr W us feed F us` (C: frames the control side lost,
+/// S: frames the host did not take in time, W: the longest write of one
+/// LOGGING_DATA into USB); with a choice warning standing, every other
+/// line is that warning.
 pub fn text(t: &mut impl core::fmt::Write) {
+    let warn = (REFUSED.load(Ordering::Relaxed) != i32::MIN
+        || LOWERED_FROM.load(Ordering::Relaxed) != 0)
+        && !WARN_TURN.fetch_xor(true, Ordering::Relaxed);
+    if warn && (choice_warning(0, t) || choice_warning(1, t)) {
+        return;
+    }
+    let ctrl = RING.dropped() + STEPS_DROPPED.load(Ordering::Relaxed);
+    let feed = FEED_MAX_US.load(Ordering::Relaxed);
+    let usb = DEST.load(Ordering::Relaxed) == logdest::USB;
     let _ = match STATE.load(Ordering::Relaxed) {
+        RUNNING if usb && STREAM_STOPPED.load(Ordering::Relaxed) => write!(
+            t,
+            "log usb: stopped (LOGGING_STOP), drop {ctrl}+{}",
+            STREAM_DROPPED.load(Ordering::Relaxed)
+        ),
+        RUNNING if usb && !STREAM_ON.load(Ordering::Relaxed) => write!(
+            t,
+            "log usb: no host reading, drop {ctrl}+{}",
+            STREAM_DROPPED.load(Ordering::Relaxed)
+        ),
+        RUNNING if usb => write!(
+            t,
+            "log usb {}B/s drop {ctrl}+{} wr {}us feed {feed}us",
+            STREAM_BPS.load(Ordering::Relaxed),
+            STREAM_DROPPED.load(Ordering::Relaxed),
+            STREAM_WRITE_MAX_US.load(Ordering::Relaxed)
+        ),
         RUNNING if download_active() => write!(
             t,
-            "log f{} PAUSED: download, drop {}",
-            FLIGHT.load(Ordering::Relaxed),
-            RING.dropped() + STEPS_DROPPED.load(Ordering::Relaxed)
+            "log flash f{} PAUSED: download, drop {ctrl}",
+            FLIGHT.load(Ordering::Relaxed)
         ),
-        RUNNING => write!(
-            t,
-            "log f{} {}KB drop {} hi {} off {} feed {}us",
-            FLIGHT.load(Ordering::Relaxed),
-            WRITTEN_KB.load(Ordering::Relaxed),
-            RING.dropped() + STEPS_DROPPED.load(Ordering::Relaxed),
-            RING.high(),
-            INPUTS_OFF.load(Ordering::Relaxed),
-            FEED_MAX_US.load(Ordering::Relaxed)
-        ),
-        NO_FLASH => write!(t, "log: no flash in the board image or it did not answer"),
+        RUNNING => {
+            let _ = write!(
+                t,
+                "log flash f{} {}KB drop {ctrl} hi {} feed {feed}us",
+                FLIGHT.load(Ordering::Relaxed),
+                WRITTEN_KB.load(Ordering::Relaxed),
+                RING.high()
+            );
+            match INPUTS_OFF.load(Ordering::Relaxed) {
+                0 => Ok(()),
+                off => write!(t, " off {off}"),
+            }
+        }
+        NO_FLASH => write!(t, "log: the flash in the board image did not answer"),
         FAILED => write!(t, "log: FLASH ERROR, logging stopped"),
         SHARED_BUS => write!(t, "log: OFF, flash shares the IMU bus"),
+        OFF => write!(t, "log: off (LOG_MODE 0)"),
+        NO_DEST => write!(t, "log: none, the board offers no destination"),
         _ => write!(t, "log: starting"),
     };
 }

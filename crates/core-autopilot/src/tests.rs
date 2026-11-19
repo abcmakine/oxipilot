@@ -811,9 +811,14 @@ fn the_sticks_follow_the_channel_map() {
             .unwrap();
     }
     a.rc = Some(rc8(1000, 1000, 1000));
+    a.rc_fresh = true;
     // TAER-like: throttle on channel 1 (1500), roll on channel 3 (1000).
     assert_eq!(a.stick(RC_THROTTLE), Some(0.0));
     assert_eq!(a.stick(RC_ROLL), Some(-1.0));
+    // A frame that is not fresh (older than RC_TIMEOUT_T at the step) is
+    // no stick at all.
+    a.rc_fresh = false;
+    assert_eq!(a.stick(RC_ROLL), None);
 }
 
 #[test]
@@ -1108,12 +1113,23 @@ fn manual_cannot_override_a_forced_fence_action() {
 }
 
 #[test]
+fn the_bench_profile_texts_name_the_cap_in_force() {
+    // The cap is defined once (`BENCH_MOTOR_MAX`); the parameter's own
+    // description is a literal and must follow it.
+    assert_eq!(BENCH_MOTOR_MAX_PCT, 50);
+    let doc = params::DEFS[params::BENCH_PROFILE].doc;
+    assert!(doc.contains("50 %"), "{doc}");
+    assert_eq!(BENCH_ARM_LIMIT.as_micros(), 60_000_000);
+    assert!(doc.contains("60 s"), "{doc}");
+}
+
+#[test]
 fn the_bench_limit_scales_so_motor_differences_stay_visible() {
     assert_eq!(bench_scale(0.0), 0.0);
     assert_eq!(bench_scale(IDLE_CMD), IDLE_CMD);
     assert!((bench_scale(1.0) - BENCH_MOTOR_MAX).abs() < 1e-6);
-    // Two motors the controller wants apart stay apart (cutting at 0.3
-    // made both 0.3).
+    // Two motors the controller wants apart stay apart (cutting at the cap
+    // made both the cap).
     let (a, b) = (bench_scale(0.7), bench_scale(0.8));
     assert!(a < b && b <= BENCH_MOTOR_MAX, "{a} {b}");
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
@@ -1271,11 +1287,11 @@ fn manual_collective_is_the_stick_whatever_the_attitude() {
     let _ = tilted_step(&mut a, 801, roll, rc8(1000, 2000, 1000));
     assert_eq!(a.mode(), FlightMode::Stabilize);
     a.landed = false;
-    let full = 4.0 * MultirotorParams::quad_x_2kg().max_thrust_n;
-    // Stabilize tilts the thrust up to keep its vertical part.
+    // Stabilize tilts the thrust up to keep its vertical part; the
+    // collective is the normalised motor command (ADR-0030).
     let o = tilted_step(&mut a, 802, roll, rc8(1500, 2000, 1000));
     let stab = -o.demanded_wrench.force_n.z;
-    assert!(stab > 0.5 * full * a.thrust_gain() * 1.05, "{stab}");
+    assert!(stab > 0.5 * 1.05, "{stab}");
     // Manual (rate mode, as PX4 Acro) passes the stick straight through.
     a.handle_command(
         t(803_000),
@@ -1286,7 +1302,7 @@ fn manual_collective_is_the_stick_whatever_the_attitude() {
         let o = tilted_step(&mut a, k, roll, rc8(1500, 2000, 1000));
         assert_eq!(o.mode, FlightMode::Manual);
         let c = -o.demanded_wrench.force_n.z;
-        let want = 0.5 * full * a.thrust_gain();
+        let want = 0.5;
         assert!((c - want).abs() < 1e-3 * want, "step {k}: {c} != {want}");
     }
 }
@@ -2415,23 +2431,17 @@ fn land_without_a_height_estimate_is_refused() {
 }
 
 #[test]
-fn a_vehicle_whose_motors_give_no_mixer_cannot_arm() {
-    // Zero arm length: the motors give no roll or pitch, so there is no
-    // mixer (ADR-0019) and every arm is refused, not flown.
+fn the_mixer_comes_from_the_frame_alone_not_the_model_numbers() {
+    // Zero arm length in the vehicle model: the control path takes only the
+    // frame and the spin (ADR-0030), so the mixer is the frame's.
     let mut cfg = Config::sitl();
     let mut p = MultirotorParams::quad_x_2kg();
     p.arm_m = 0.0;
     cfg.vehicle = Vehicle::Multirotor(p);
-    let mut a = Autopilot::new(cfg);
-    assert!(a.mixer.is_err());
-    let _ = run_still(&mut a, 0, 500, 0.0);
-    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
-    let o = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
-    assert_eq!(a.mode(), FlightMode::Disarmed);
-    assert!(events(&o).any(|e| e
-        == Event::ArmRejected {
-            reason: RejectReason::MotorOutputs
-        }));
+    let a = Autopilot::new(cfg);
+    assert!(a.mixer.is_ok());
+    assert!((a.authority.x - 2.0).abs() < 1e-4, "{:?}", a.authority);
+    assert!((a.authority.z - 4.0).abs() < 1e-4, "{:?}", a.authority);
 }
 
 /// Motor spread (highest minus lowest command) after a full roll stick at
@@ -2539,7 +2549,7 @@ fn on_the_bench_a_roll_stick_moves_the_motors_at_low_throttle() {
                 .active_motors()
                 .iter()
                 .all(|m| *m <= BENCH_MOTOR_MAX),
-            "{thr}: the 30 % cap stays"
+            "{thr}: the bench cap stays"
         );
     }
 }
@@ -2550,21 +2560,18 @@ fn on_the_bench_the_roll_difference_does_not_shrink_and_the_gain_stays() {
     let (first, last) = desk_roll(&mut a, 1400, 3000);
     assert!(first > 0.05, "{first}");
     assert!(last >= 0.9 * first, "{first} -> {last}");
-    assert_eq!(a.thrust_gain(), 1.0);
+    assert_eq!(a.hover_thrust(), params::THR_HOVER_DEFAULT);
 }
 
 #[test]
-fn off_the_bench_a_landed_vehicle_keeps_equal_motors_and_the_gain_learns() {
+fn off_the_bench_the_hover_thrust_is_not_learned_on_the_ground() {
+    // Above take-off thrust the vehicle counts as flying, but the hover
+    // estimate waits until it is 1 m above where it stood (PX4's rule):
+    // on the desk the accelerometer reads 1 g for any thrust.
     let mut a = on_the_desk(false);
-    let (first, last) = desk_roll(&mut a, 1300, 1000);
-    assert!(a.landed);
-    assert!(first.abs() < 1e-6 && last.abs() < 1e-6, "{first} {last}");
-    // Above take-off thrust the vehicle counts as flying and the gain is
-    // learned from the accelerometer as before.
-    let mut a = on_the_desk(false);
-    let _ = desk_roll(&mut a, 1400, 200);
+    let _ = desk_roll(&mut a, 1500, 2000);
     assert!(!a.landed);
-    assert!(a.thrust_gain() != 1.0, "{}", a.thrust_gain());
+    assert_eq!(a.hover_thrust(), params::THR_HOVER_DEFAULT);
 }
 
 /// `STAB_YAW_HOLD` set to `v` (accepted while armed).
@@ -2668,25 +2675,15 @@ fn by_default_a_hand_turned_airframe_gets_no_sustained_yaw_torque() {
     let (held, _) = desk_hand_turn(1);
     // With the heading held the torque pulls back towards the old heading.
     assert!(held < -1e-3, "{held}");
-    assert!(end.abs() < 0.01 * held.abs(), "{end} vs {held}");
+    // What is left is the rate integrator of the turn (it ran: the throttle
+    // is above idle), a fiftieth of what a held heading asks for.
+    assert!(end.abs() < 0.02 * held.abs(), "{end} vs {held}");
 }
 
 #[test]
 fn switching_yaw_hold_on_after_a_hand_turn_holds_the_new_heading_without_a_jump() {
     let mut a = on_the_desk(true);
     set_yaw_hold(&mut a, 0);
-    // Without the rotor-acceleration term: on a desk with no rotors its
-    // smoothing still remembers the hand turn for a few tenths of a second
-    // and would add to the jump this test looks for.
-    assert!(
-        a.params
-            .set(
-                &ParamId::from_name("INDI_YAW_G2"),
-                ParamValue::F32(0.0),
-                false
-            )
-            .is_ok()
-    );
     let r = rc8(1300, 2000, 1000);
     for k in 1502..2002 {
         let _ = desk_turn_step(&mut a, k, r, 1.0);
@@ -2773,33 +2770,17 @@ fn a_heading_mode_entered_from_rate_only_stabilize_starts_at_the_current_heading
     assert!(ahead.abs() < 0.01, "{ahead}");
 }
 
-#[test]
-fn the_rotor_term_ratio_follows_the_vehicle_is_capped_and_scale_zero_turns_it_off() {
-    let five = MultirotorParams::quad_x_5inch();
-    // At hover-like speed: rotor momentum 0.0198 N m s over 1 ms against
-    // the drag share 0.009 * 2 * 10 N * 0.4: about 275, times the scale.
-    let g = yaw_g2(&five, 0.4, 1e-3, 0.5);
-    assert!((g - 0.5 * 275.0).abs() < 2.0, "{g}");
-    // At idle the ratio would be far larger; the cap spreads at most 0.25 s.
-    assert!((yaw_g2(&five, 0.0, 1e-3, 1.0) - 250.0).abs() < 1e-3);
-    assert_eq!(yaw_g2(&five, 0.4, 1e-3, 0.0), 0.0);
-    assert!((yaw_g2(&five, f32::NAN, 1e-3, 1.0) - 250.0).abs() < 1e-3);
-    assert_eq!(yaw_g2(&five, 0.4, 0.0, 1.0), 0.0);
-    // No yaw from drag (props off in the model): no term, not infinity.
-    let mut odd = five;
-    odd.yaw_moment_per_thrust_m = 0.0;
-    assert_eq!(yaw_g2(&odd, 0.4, 1e-3, 1.0), 0.0);
-}
+// ------------------------------------------------ stored hover thrust (B5)
 
-// ------------------------------------------------ stored thrust gain (B5)
-
-/// Off the bench, armed on the desk, throttle 1400 (above take-off) for
-/// `ms` steps, then the arm switch low: the vehicle "flies" on a still
-/// accelerometer, so the gain is learned. Returns the disarm step's output.
+/// Off the bench, armed on the desk, throttle 1600 for `ms` steps counted
+/// as in the air (the 1 m rule set aside: the desk cannot rise), then the
+/// arm switch low: on a still accelerometer the estimate settles on the
+/// collective that holds the desk's 1 g. Returns the disarm step's output.
 fn learn_and_disarm(ms: u64) -> (Autopilot, Outputs) {
     let mut a = on_the_desk(false);
     for k in 1502..1502 + ms {
-        let _ = desk_step(&mut a, k, rc8(1400, 2000, 1000));
+        a.in_air = true;
+        let _ = desk_step(&mut a, k, rc8(1600, 2000, 1000));
     }
     assert!(!a.landed);
     let o = desk_step(&mut a, 1502 + ms, rc8(1000, 1000, 1000));
@@ -2807,32 +2788,34 @@ fn learn_and_disarm(ms: u64) -> (Autopilot, Outputs) {
     (a, o)
 }
 
-fn learned_gain(o: &Outputs) -> Option<f32> {
+fn learned_hover(o: &Outputs) -> Option<f32> {
     events(o).find_map(|e| match e {
-        Event::ThrustGainLearned { gain } => Some(gain),
+        Event::HoverThrustLearned { hover } => Some(hover),
         _ => None,
     })
 }
 
 #[test]
-fn a_flight_that_learned_the_thrust_gain_writes_it_at_disarm() {
-    let (a, o) = learn_and_disarm(4000);
-    let g = a.thrust_gain();
-    assert!((g - 1.0).abs() > 0.01, "the desk taught nothing: {g}");
-    assert_eq!(learned_gain(&o), Some(g));
-    assert_eq!(a.params().f32(params::THR_GAIN), g);
+fn a_flight_that_learned_the_hover_thrust_writes_it_at_disarm() {
+    let (a, o) = learn_and_disarm(6000);
+    let h = a.hover_thrust();
+    assert!(
+        (h - params::THR_HOVER_DEFAULT).abs() > 0.01,
+        "the desk taught nothing: {h}"
+    );
+    assert_eq!(learned_hover(&o), Some(h));
+    assert_eq!(a.params().f32(params::THR_HOVER), h);
 }
 
 #[test]
-fn a_short_hop_does_not_write_a_half_learned_gain() {
-    let (a, o) = learn_and_disarm(1500);
-    assert!(a.thrust_gain() != 1.0);
-    assert_eq!(learned_gain(&o), None);
-    assert_eq!(a.params().f32(params::THR_GAIN), 1.0);
+fn a_short_hop_does_not_write_a_half_learned_hover_thrust() {
+    let (a, o) = learn_and_disarm(500);
+    assert_eq!(learned_hover(&o), None);
+    assert_eq!(a.params().f32(params::THR_HOVER), params::THR_HOVER_DEFAULT);
 }
 
 #[test]
-fn an_arm_that_never_left_the_ground_does_not_write_the_gain() {
+fn an_arm_that_never_left_the_ground_does_not_write_the_hover_thrust() {
     let mut a = on_the_desk(false);
     for k in 1502..6000 {
         let _ = desk_step(&mut a, k, rc8(1000, 2000, 1000));
@@ -2840,56 +2823,61 @@ fn an_arm_that_never_left_the_ground_does_not_write_the_gain() {
     assert!(a.landed);
     let o = desk_step(&mut a, 6000, rc8(1000, 1000, 1000));
     assert_eq!(a.mode(), FlightMode::Disarmed);
-    assert_eq!(learned_gain(&o), None);
-    assert_eq!(a.params().f32(params::THR_GAIN), 1.0);
+    assert_eq!(learned_hover(&o), None);
+    assert_eq!(a.params().f32(params::THR_HOVER), params::THR_HOVER_DEFAULT);
 }
 
 #[test]
-fn the_bench_profile_never_writes_the_gain() {
+fn the_bench_profile_never_writes_the_hover_thrust() {
     let mut a = on_the_desk(true);
     for k in 1502..6000 {
-        let _ = desk_step(&mut a, k, rc8(1400, 2000, 1000));
+        a.in_air = true;
+        let _ = desk_step(&mut a, k, rc8(1500, 2000, 1000));
     }
     let o = desk_step(&mut a, 6000, rc8(1000, 1000, 1000));
     assert_eq!(a.mode(), FlightMode::Disarmed);
-    assert_eq!(learned_gain(&o), None);
-    assert_eq!(a.params().f32(params::THR_GAIN), 1.0);
+    assert_eq!(learned_hover(&o), None);
+    assert_eq!(a.params().f32(params::THR_HOVER), params::THR_HOVER_DEFAULT);
 }
 
 #[test]
-fn a_new_autopilot_starts_from_the_stored_gain() {
-    let (a, _) = learn_and_disarm(4000);
+fn a_new_autopilot_starts_from_the_stored_hover_thrust() {
+    let (a, _) = learn_and_disarm(6000);
     let b = Autopilot::new(Config {
         params: *a.params(),
         ..Config::sitl()
     });
-    assert_eq!(b.thrust_gain(), a.thrust_gain());
+    assert_eq!(b.hover_thrust(), a.hover_thrust());
 }
 
 #[test]
-fn every_arm_starts_from_thr_gain_so_a_reset_to_one_learns_again() {
-    let (mut a, _) = learn_and_disarm(4000);
-    assert!(a.thrust_gain() != 1.0);
+fn every_arm_starts_from_thr_hover_so_a_reset_learns_again() {
+    let (mut a, _) = learn_and_disarm(6000);
+    assert!(a.hover_thrust() != params::THR_HOVER_DEFAULT);
     assert!(
         a.params
-            .set(&ParamId::from_name("THR_GAIN"), ParamValue::F32(1.0), false)
+            .set(
+                &ParamId::from_name("THR_HOVER"),
+                ParamValue::F32(params::THR_HOVER_DEFAULT),
+                false
+            )
             .is_ok()
     );
-    let _ = desk_step(&mut a, 5600, rc8(1000, 2000, 1000));
+    let _ = desk_step(&mut a, 7600, rc8(1000, 2000, 1000));
     assert_eq!(a.mode(), FlightMode::Stabilize);
-    assert_eq!(a.thrust_gain(), 1.0);
+    assert_eq!(a.hover_thrust(), params::THR_HOVER_DEFAULT);
 }
 
 #[test]
-fn a_nonsense_stored_gain_falls_back_to_one() {
-    // A stored image whose THR_GAIN entry is NaN, then 9 (beyond the
-    // in-flight bound 5), with a valid checksum: the load skips the entry
-    // and the autopilot starts from the model (1).
-    for bad in [f32::NAN, 9.0, -1.0, f32::INFINITY] {
+fn a_nonsense_stored_hover_thrust_falls_back_to_the_default() {
+    // A stored image whose THR_HOVER entry is NaN, then 0.95 (beyond the
+    // bound 0.8), with a valid checksum: the load skips the entry and the
+    // autopilot starts from the default.
+    for bad in [f32::NAN, 0.95, -1.0, f32::INFINITY] {
         let p = Params::new(&params::DEFS);
         let mut img = [0u8; 2048];
         let n = p.encode(&mut img);
-        let at = oxi_params::STORAGE_OVERHEAD - 4 + params::THR_GAIN * oxi_params::ENTRY_LEN;
+        let at = oxi_params::STORAGE_OVERHEAD - 4 + params::THR_HOVER * oxi_params::ENTRY_LEN;
         img[at + 17..at + 21].copy_from_slice(&bad.to_le_bytes());
         let crc = oxi_params::crc32(&img[..n - 4]);
         img[n - 4..n].copy_from_slice(&crc.to_le_bytes());
@@ -2903,7 +2891,7 @@ fn a_nonsense_stored_gain_falls_back_to_one() {
             params: q,
             ..Config::sitl()
         });
-        assert_eq!(a.thrust_gain(), 1.0, "{bad}");
+        assert_eq!(a.hover_thrust(), params::THR_HOVER_DEFAULT, "{bad}");
     }
 }
 

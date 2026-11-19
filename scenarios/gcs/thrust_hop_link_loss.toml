@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: Apache-2.0
+# The thrust hop of thrust_hop.toml, but the ground station goes silent
+# right after the arm (its last heartbeat at 5 s) and the hop's hold is
+# long (2 s). With RC_NEED 0 the core sees the loss 3 s after the last
+# heartbeat, at 8 s, in the hold (the hop started at 5.8 s, ramp 1.5 s to
+# 0.71): it ends the hop there and ramps down at the hop's own rate from
+# where it is (about 1.5 s), then disarms, all in Stabilize: no failsafe
+# mode, no height used. Nobody sends anything after the hop.
+
+[scenario]
+name = "thrust_hop_link_loss"
+description = "Nano, no RC: the ground station goes silent; the thrust hop ramps down by itself and disarms"
+vehicle = "quad_nano"
+duration_s = 12.0
+seed = 72
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.002
+kind = "gcs_link_down"
+
+[[events]]
+t_s = 5.8
+kind = "command"
+command = "thrust_hop"
+ceiling = 0.71
+ramp_s = 1.5
+hold_s = 2.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+# Seen once, 3 s after the last heartbeat, and the hop ends right there
+# (the only end: the planned one would have been at 9.3 s).
+[[assert]]
+check = "events"
+event = "GroundStationLost"
+min = 1
+max = 1
+from_s = 8.0
+to_s = 8.01
+
+[[assert]]
+check = "events"
+event = "ThrustHopEnded"
+min = 1
+max = 1
+from_s = 8.0
+to_s = 8.01
+
+[[assert]]
+check = "events"
+event = "ThrustHopEnded"
+max = 1
+
+# No failsafe mode: the hop's own ramp down.
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 5.01
+to_s = 9.3
+
+[[assert]]
+check = "max_alt_m"
+min = 0.03
+max = 0.3
+from_s = 5.8
+to_s = 12.0
+
+[[assert]]
+check = "max_tilt_deg"
+max = 5.0
+from_s = 5.8
+to_s = 12.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.5
+from_s = 7.0
+
+[[assert]]
+check = "events"
+event = "TiltCutoff"
+max = 0
+
+# Disarmed by itself well before the planned end (9.3 s + 1.5 s).
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 9.7

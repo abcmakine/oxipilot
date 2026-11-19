@@ -40,7 +40,7 @@ adapter will live inside `core-compliance`.
 |---|---|---|---|---|
 | `ComplianceConfig::regulated()` | on | required | - | Firmware default, flight |
 | `ComplianceConfig::sitl()` | on | not required | - | Simulation |
-| `ComplianceConfig::bench()` | on | not required | motors scaled to <= 30 %, disarm after 60 s | Props-off desk tests |
+| `ComplianceConfig::bench()` | on | not required | motors scaled to <= 50 %, disarm after 60 s | Props-off desk tests, tethered first hops |
 
 ### Bench profile
 
@@ -52,14 +52,25 @@ Remote ID in flight:
   at the next boot, stored in flash).
 - Recorded in the log header (`bench_profile`).
 - The core squeezes every motor command between idle and full into idle
-  .. `BENCH_MOTOR_MAX` (30 %): the highest output is 30 %, and the
+  .. `BENCH_MOTOR_MAX` (50 %): the highest output is 50 %, and the
   differences the controller asks for stay visible on the desk (cutting
-  at 30 % made every motor sit at the limit at mid throttle, so roll,
-  pitch and yaw showed nothing; measured on the GEPRC F405, 2026-11-16).
-  In SITL the vehicle cannot take off with it. The core disarms after
-  `BENCH_ARM_LIMIT` (60 s).
+  at the cap made every motor sit at the limit at mid throttle, so roll,
+  pitch and yaw showed nothing; measured on the GEPRC F405 at the old
+  30 %, 2026-11-16). The cap was 30 % until 2026-11-19; the owner raised
+  it to 50 % because 30 % did not lift the Crazyflie, so a tethered first
+  flight under the profile was not possible (ADR-0024 note of that day).
+  `BENCH_MOTOR_MAX` in `core-autopilot` is the only place it is defined:
+  the board's status line (`BENCH PROFILE: no Remote ID, motors 50%, 60
+  s`) is written from it, and a test keeps the parameter's description in
+  step. In SITL the 2 kg vehicle cannot take off with it. The core
+  disarms after `BENCH_ARM_LIMIT` (60 s).
+- A **thrust hop** under the profile (see
+  [Modes](modes-and-failsafe.md#thrust-hop)) is allocated within the cap
+  and handed to the squeeze through its exact inverse, so its ceiling is
+  the output (at most the cap, clamped to it) and its roll and pitch
+  authority is not squeezed; every other mode is squeezed as before.
 - Two control rules change, because the propellers are off (2026-11-17,
-  E17 notes): the thrust gain is not learned (the accelerometer's 1 g says
+  E17 notes): the hover thrust is not learned (the accelerometer's 1 g says
   nothing about the motors; the squeezed commands made the gain climb
   towards 5 and the roll difference shrink), and **landed does not cut the
   torque** in the stick modes, so roll, pitch and yaw move the motors at

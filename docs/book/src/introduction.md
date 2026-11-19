@@ -24,7 +24,7 @@ first, keep the [Code map](reference/code-map.md) and the
    into a board image that the firmware reads at boot (ADR-0008).
 2. **Tiered capability, one code base** - Tier 0 (STM32F405) to Tier 2
    (Cortex-A) by compile-time features, not forks (ADR-0009).
-3. **Domain-independent core** - InEKF estimation and INDI control; the
+3. **Domain-independent core** - InEKF estimation and PX4's cascaded control (ADR-0030); the
    vehicle type lives only in the vehicle plug-in and allocation layer.
 4. **Compliance by design** - geofence, Remote ID and traffic management
    are an isolated module that is verified on its own.
@@ -38,7 +38,7 @@ first, keep the [Code map](reference/code-map.md) and the
 | HAL: STM32F4 port | Running on a GEPRC F405: clocks, SPI, I2C, USB, timers, flash, watchdog |
 | Drivers: ICM-42688-P, BMP280/DPS310, u-blox, SBUS/CRSF, DShot | IMU, DPS310, CRSF (channels to the core, arm and mode switches), DShot (motor order, direction and motor test checked props off) and the battery voltage (ADC, read against a multimeter on 2026-11-18) on the board; GNSS and compass tasks exist and are build-checked, never tried on the board; bidirectional DShot is code only |
 | Reduced InEKF, SITL then replay | Done; rate split (ADR-0012) measured on the board |
-| INDI attitude control | Done in SITL and JSBSim |
+| Attitude control | PX4's rate PID and attitude P (ADR-0030; INDI before it): done in SITL; on the Crazyflie in first hops, see work-packages |
 | Quadrotor vehicle plug-in | Done; quad +, hexa X/+, octo X/+ as well, one firmware (ADR-0016) |
 | MAVLink 2 + QGroundControl compatibility | MAVLink 2 with OxiDeck (ADR-0011); QGroundControl not yet verified |
 | Compliance v1: geofence, basic Remote ID | Done; bench profile for the desk |

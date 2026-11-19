@@ -124,7 +124,7 @@ fn stabilize_breach_forces_return_and_blocks_manual_modes() {
     let mut s = fenced(43, false);
     take_off_in(&mut s, FlightMode::Stabilize, 5.0);
     // Stabilize cannot be limited: pitch forward and hold altitude roughly.
-    s.set_rc(Some([MID, 1650, 1440, MID]));
+    s.set_rc(Some([MID, 1650, 1650, MID]));
     let mut breach = None;
     let mut steps = 0;
     while breach.is_none() {

@@ -96,7 +96,7 @@ impl OutputProtocol {
 /// - `write_raw` changes all channels in the group **in the same timer update
 ///   event**. Updating channels in different cycles means that in one control
 ///   step half the motors spin with the old command and half with the new one,
-///   and this breaks the simultaneous actuation INDI assumes.
+///   and this breaks the simultaneous actuation the control loop assumes.
 /// - It is called from the control loop (interrupt context); it does not block.
 /// - Values must be validated with [`validate_raw`]; a write that contains an
 ///   invalid value is rejected **without changing any channel** (no partial

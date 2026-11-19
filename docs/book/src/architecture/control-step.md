@@ -100,8 +100,8 @@ of `Autopilot` unless a crate is named.
  4 rc          keep the newest RcInput and its time
  5 inputs      apply_params; upload_mission; handle_commands; rc_switches (fresh frame only)
  6 supervise   RC loss/restore, failsafe hold, attitude/gyro/position loss, home, fence
- 7 control     thrust gain, motor model, mode branch, landing, idle disarm,
-   |           INDI, touchdown ramp, allocate_multirotor, bench_scale, sanitize
+ 7 control     rate gains, hover thrust, mode branch, landing, idle disarm,
+   |           rate PID, touchdown ramp, allocate_multirotor, bench_scale, sanitize
    v
  out.mode = self.mode; return out
 ```
@@ -179,10 +179,10 @@ which raises `ModeChanged`.
 
 ### 7. Control and allocation
 
-`control` first scales the reference motor model by the learned thrust
-gain (`learn_thrust_gain`), predicts the thrust the motors produce now
-(`MotorModel::update`) and the torque from it, then takes one branch per
-mode:
+`control` first sets the rate gains from the parameters, passes the
+mixer's unallocated demand back to the rate loop, updates the hover thrust
+estimate (`learn_hover`) and freezes the rate integrators while the vehicle
+is maybe landed (ADR-0030), then takes one branch per mode:
 
 | Mode | Setpoint | Thrust | Landing input |
 |---|---|---|---|

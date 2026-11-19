@@ -56,7 +56,7 @@ seconds, while disarmed and refused.
 | `GPS` (0x20) | a port has the GPS role | a 3D (or better) solution came within 2 s |
 | `RC_RECEIVER` (0x10000) | a port has the receiver role, or ground-station sticks (`MANUAL_CONTROL`) arrived on a board without one | frames within 500 ms |
 | `AHRS` (0x200000) | always | the attitude estimate is valid (`supports_attitude_control`, the core's `attitude_ok`) |
-| `LOGGING` (0x1000000) | `LOG_MODE` is not 0 and the image has a log flash | the log writer runs (a download pause included) |
+| `LOGGING` (0x1000000) | `LOG_MODE` is not 0 and the board has a log destination this firmware writes (`LOG_DEST`, ADR-0028) | the log writer runs (a download pause and a USB stream without a host included) |
 | `BATTERY` (0x2000000) | there is a pack voltage reading | the core's battery monitor is not under `BAT_WARN_V` per cell (the arming rule) |
 | `PREARM_CHECK` (0x10000000) | always | armed (the MAVLink definition), or disarmed and an arm request would be accepted now; not healthy while the answer is unknown or older than 1 s |
 
@@ -86,7 +86,7 @@ ESC rpm reply (MOT_BIDIR 1)`.
 
 | Message | SITL link (`sim-runner`) | Board firmware |
 |---|---|---|
-| `HEARTBEAT` | out | out, 1 Hz; armed flag and `custom_mode` from the core; ACTIVE while armed, CRITICAL on a boot or firmware CRC failure and in SafetyOverride |
+| `HEARTBEAT` | out; in: a ground station's (`MAV_TYPE` 6, GCS) goes to the core as `Inputs::gcs_heartbeat` | out, 1 Hz; armed flag and `custom_mode` from the core; ACTIVE while armed, CRITICAL on a boot or firmware CRC failure and in SafetyOverride. In, on USB or the radio: a ground station's (`MAV_TYPE` 6, GCS; any other type is ignored) goes to the core as `Inputs::gcs_heartbeat`, the supervising link with `RC_NEED` 0 (see [Commanded flight](#commanded-flight-without-rc-rc_need-0)) |
 | `ATTITUDE` | out, 50 Hz | out, ~25 Hz (one per telemetry tick, ~40 ms) |
 | `GLOBAL_POSITION_INT` | out, 10 Hz | - |
 | `LOCAL_POSITION_NED` | out, 5 Hz, as the board | out, 5 Hz on USB and on the radio, only while the height estimate is valid (`initialized` and `vertical_valid`; nothing is sent otherwise): `z` the height above the ground reference, negated (down, m; `Outputs::height_m`: the reference follows the estimate while disarmed, so a vehicle standing on the ground reads zero however far the barometer drifts, and stays where it was at arming), `vz` the estimator's climb rate; `x`, `y` only with a valid horizontal position and `vx`, `vy` only with a valid horizontal velocity, NaN otherwise (a board without GNSS sends NaN there). 40 bytes a frame (`oxi_report::local_position`) |
@@ -95,12 +95,13 @@ ESC rpm reply (MOT_BIDIR 1)`.
 | `GPS_RAW_INT` | - | out, 5 Hz while a port has the GPS role: the receiver's own solution (not the estimate). `fix_type` 1 no fix .. 6 RTK fixed (1 with zeros while nothing came for 2 s), `lat`/`lon` 1e-7 deg, `alt` above mean sea level and `alt_ellipsoid`, mm; `eph` carries the position DOP of `NAV-PVT` (there is no HDOP in it), `epv` 65535; `vel` ground speed cm/s, `cog` course cdeg (65535 under 0.5 m/s); `satellites_visible` the satellites used; `h_acc`, `v_acc` mm and `vel_acc` mm/s from the receiver; `time_usec` UTC when the receiver has resolved it, else since boot. Not sent without a GPS port |
 | `RC_CHANNELS` | - | out, ~8 Hz: 16 CRSF channels while frames arrive, `chancount` 0 otherwise, link quality in `rssi` (0..254) |
 | `SYS_STATUS` | out, 1 Hz: the core's filtered pack voltage and the simulated current, the sensor, `AHRS` and `PREARM_CHECK` bits (B7a) | out, 1 Hz: the ADC task's latest pack voltage (B1, not verified on the board), current -1 (not read), the sensor, `AHRS` and `PREARM_CHECK` bits and the load (B7a, not verified on the board); its own frame slot, so the `GPS_RAW_INT` of the same tick goes out too (five a second) |
-| `STATUSTEXT` | out: the boot line and `prearm: <reason>` (B7a; no notices or rotation) | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned thrust gain `thrust gain 1.123 learned: saving, reboot in 8 s`; battery `battery 4S, 16.42 V` (INFO), `battery low: 13.95 V` (WARNING), `BATTERY CRITICAL: 13.10 V` (CRITICAL); `crates/firmware/src/notices.rs`) and a rotating status (see below) |
+| `STATUSTEXT` | out: the boot line and `prearm: <reason>` (B7a), `arm refused: <reason>` / `refused: <reason>` for a refused command, the thrust hop's and the tilt cut-off's lines as the board words them (`oxi_report::event_text`); no other notices, no rotation | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned hover thrust `hover thrust 0.612 learned: saving, reboot in 8 s`; thrust hop start and end (see `USER_3` below); CRITICAL `TILT CUT-OFF: 87 deg, motors stopped` (the tilt cut-off, [Failsafe](../subsystems/modes-and-failsafe.md#failsafe)); battery `battery 4S, 16.42 V` (INFO), `battery low: 13.95 V` (WARNING), `BATTERY CRITICAL: 13.10 V` (CRITICAL); `crates/firmware/src/notices.rs`) and a rotating status (see below) |
 | `COMMAND_LONG` / `COMMAND_ACK` | in / out | in / out |
 | `SET_MODE` | in, as `DO_SET_MODE` (one handler, `CommandLong::from_set_mode`), answered with its `COMMAND_ACK` | in, on USB or the radio: taken as the `DO_SET_MODE` it means (param1 `base_mode`, param2 `custom_mode`) through the same handler and rules, answered with a `COMMAND_ACK` for `DO_SET_MODE` (176), as PX4 does |
 | `MANUAL_CONTROL` | in (joystick to RC) | in, on USB or the radio tunnel, only on a board that runs no receiver port: the same AETR mapping (`ManualControl::sticks`) published as the RC input; frames that stop for `RC_TIMEOUT_T` run the RC-loss chain (ADR-0024 D2) |
 | `PARAM_REQUEST_LIST`, `PARAM_REQUEST_READ`, `PARAM_SET` / `PARAM_VALUE` | in / out | in / out |
 | Mission protocol (`MISSION_COUNT`, `..._REQUEST_INT`, `..._ITEM_INT`, `..._ACK`, `..._CLEAR_ALL`, `..._REQUEST_LIST`), `MISSION_CURRENT` | in / out | - |
+| `LOGGING_DATA` (#266) | - | out, on USB only, while the USB stream is the log destination (`LOG_DEST`, ADR-0028) and a host reads: the `.oxl` log frames, header first at every start, 249 bytes a message, `sequence` counting messages, `first_message_offset` the first frame start (255: none), target 0/0; as fast as the log comes (normal mode about 14 KB/s at 1 kHz on the wire), a partly filled message after at most 20 ms. Oxipilot's own `.oxl`, not ULog. See [Log and replay](../subsystems/log-and-replay.md#the-usb-stream) |
 | `LOG_REQUEST_LIST` / `LOG_ENTRY` | - | in / out: one entry per flight on the flash, ids `0..num_logs` oldest first, the last one this boot; `time_utc` 0; no logs: one entry with `num_logs` 0 |
 | `LOG_REQUEST_DATA` / `LOG_DATA` | - | in / out: 90-byte pieces from `ofs` up to `ofs + count` (clipped to the size); `count` 0 at or past the end; a new request replaces the one being sent |
 | `LOG_REQUEST_END` | - | in: ends the session, logging resumes |
@@ -119,7 +120,9 @@ are accepted upward. The vehicle answers each received radio packet with
 one piece or the CRTP null packet, so the ground side has to keep sending
 (its heartbeat and sticks, or null packets) for telemetry to come down.
 
-On the radio the vehicle sends `HEARTBEAT` 1 Hz, `ATTITUDE` about 8 Hz,
+On the radio the vehicle sends `HEARTBEAT` 1 Hz, `ATTITUDE` at most about
+8 Hz and only into spare capacity (while less than one piece waits in the
+downlink queue, `syslink::backlog`),
 `LOCAL_POSITION_NED` 5 Hz (while the height is valid), `SYS_STATUS` 1 Hz
 and the STATUSTEXT rotation and notices; no `RC_CHANNELS`,
 `SERVO_OUTPUT_RAW` or `GPS_RAW_INT`, and the log download is USB only.
@@ -131,8 +134,20 @@ second, inside the 52 the ground side's
 25 Hz sticks and 1 Hz heartbeat open (one piece per uplink packet, about
 936 B/s). A frame the radio queue (512 bytes) has no room for within
 60 ms is dropped whole. Commands, parameters and `MANUAL_CONTROL` work as
-on USB. Built and host-tested only; the rates the radio really carries
-are to be measured on the desk (ADR-0024 CF7).
+on USB.
+
+Measured over Bluetooth LE from a Windows PC (Crazyflie 2.1+,
+2026-11-19): the ground side gets about 26 packets a second up, so about
+26 pieces down, 470 B/s, not the 52 planned. With attitude at a fixed
+8 Hz the vehicle dropped about four frames a second and every stream ran
+slow (heartbeat 0.8 Hz). Opening a second downlink slot per uplink packet
+doubled what the vehicle sent but a fifth of the frames then went missing
+between the co-processor and the PC, so one answer per packet stays. With
+attitude as the filler: heartbeat 1.0 Hz, `SYS_STATUS` 1.0 Hz, height
+5.1 Hz, the status rotation 1.0 Hz, all 93 parameters in about 110 s, no
+frame dropped by the vehicle after the first seconds, attitude about 2 Hz.
+More attitude needs a faster link from the ground side (a shorter
+Bluetooth connection interval), not more sending.
 
 ## Log download
 
@@ -169,15 +184,61 @@ DENIED.
 | `DO_SET_MODE` (176) | param2 = `custom_mode`. Board: an exact integer 1..7 (Manual, Stabilize, AltHold, PositionHold, Mission, ReturnToLaunch, Land); anything else (0, 8, 0.5, NaN) is DENIED and changes nothing. Mode 0 never disarms; disarm is `COMPONENT_ARM_DISARM`. The ACK says ACCEPTED when the heartbeat shows the mode 20 ms later (already in it counts), else DENIED with a `refused: <reason>` STATUSTEXT. 7 is Land, "land here, now": refused while disarmed (`refused: not armed`), without a height estimate, or while a geofence action is in force; see [Modes](../subsystems/modes-and-failsafe.md#modes). SITL takes any `custom_mode` 0..8 (0 asks for a disarm and gets the disarm checks) |
 | `DO_MOTOR_TEST` (209) | param1 output (1-based, board order), param2 0 (percent), param3 throttle %, param4 seconds (at most 3); param3 0 stops. One output while disarmed, see Drivers (board) |
 | `NAV_LAND` (21) | `Command::Land`, the same Land as `DO_SET_MODE` 7 (board and SITL); the position parameters are ignored, it lands where it is |
-| `NAV_RETURN_TO_LAUNCH` (20), `MISSION_START` (300) | SITL only (UNSUPPORTED on the board); `NAV_TAKEOFF` (22) exists only as a mission item |
+| `NAV_TAKEOFF` (22) | `Command::Takeoff`: param7 the height above the ground the vehicle stands on, m (as ArduPilot and PX4 ground stations send a relative take-off); params 1..6 ignored (no position is used). A param7 that is not a positive number is DENIED by the board and the SITL bridge without reaching the core (board STATUSTEXT `refused: take-off height (param7) must be > 0`). Otherwise the core's verdict (board: 20 ms later, ACCEPTED when the vehicle is in AltHold and the core refused nothing meanwhile; SITL: the same step): armed, landed, Stabilize or AltHold, height estimate; refusals as `refused: <reason>`. The height is clamped to `TKO_ALT_MAX` (2 m by default). See [Modes](../subsystems/modes-and-failsafe.md#commanded-take-off). Also a mission item (SITL) |
+| `NAV_RETURN_TO_LAUNCH` (20), `MISSION_START` (300) | SITL only (UNSUPPORTED on the board) |
+| `LOGGING_START` (2510) | Board, USB only: start the log stream over (queue cleared, header first, ADR-0028); param1 (ULog in the definition) is not looked at, the stream is `.oxl`. ACCEPTED when the USB stream is this boot's log destination and `LOG_MODE` is not 0, else DENIED; DENIED on the radio. The stream also starts by itself at every new USB link session |
+| `LOGGING_STOP` (2511) | Board, USB only: hold the log stream (nothing is queued, nothing counts as dropped) until a `LOGGING_START` or a new link session; the control loop's log feed runs on. Same ACK rules as `LOGGING_START` |
 | `USER_1` (31010) | param1 1..5: **bench** beep on every ESC (DShot beep command); refused while armed (board) |
 | `USER_2` (31011) | param1 exactly 0: **identify the ESCs** over their motor wires, read-only (board, ADR-0018). ACCEPTED when the session starts; DENIED with a WARNING STATUSTEXT `ESC identify refused: <armed / too soon after boot / motor test or beep running / parameter save pending / already running / no motor outputs>`; any other param1 is DENIED. The session lasts about 3 s (at most 6 s); it sends `ESC identify: started, arming blocked`, then one STATUSTEXT per output as it is identified (`ESC1 Bluejay 0.19 L206 EFM8BB51 B_X_30`, `ESC1 BLHeli_S 16.7 L33 EFM8BB21 A_H_30`, `ESC1 AM32 2.18 L3 F051 <name>`, `ESC1 ARM, firmware unknown sig 1F06`; WARNING `ESC1 no answer`, `ESC1 bad answer`), then `ESC identify done: 4/4 answered, 3120 ms` (WARNING `ended early` when the USB link went quiet or the time limit hit). From the start until 5 s after it, arming is refused (`arm refused: ESC link in use, wait 5 s`), and the board answers DENIED to motor test, beep, Save, the plain and the bootloader reboot, the watchdog test, the USB replug test and a second identify |
+| `USER_3` (31012) | **Thrust hop** (`Command::ThrustHop`, board and SITL; ADR-0024 6.7): param1 the ceiling, the level motor command `(0, 1]` it ramps to; param2 the ramp time, s; param3 the hold time, s; params 4..7 ignored. No height is used. A param1 that is not a number above zero, or a param2 / param3 that is not a number, is DENIED without reaching the core (STATUSTEXT `refused: thrust hop needs param1 > 0, ramp, hold`). Otherwise the core's verdict (board: 20 ms later, ACCEPTED when still armed and the core refused nothing meanwhile; SITL: the same step): armed, landed, Stabilize, attitude valid, no failsafe, no hop running, battery not critical; refusals as `refused: <reason>`. Clamped: ceiling to `MOT_IDLE` .. 1 (the bench cap under the bench profile), ramp 0.2..5 s, hold 0..10 s; the start says what is in effect: INFO `thrust hop: to 45%, ramp 1.5 s, hold 2.0 s`. The end: `thrust hop: hold done, ramping down` / `thrust hop: Land, ramping down` (INFO), WARNING `thrust hop: link lost, ramping down`, `... battery critical, ...`, `... attitude lost, ...`, `thrust hop ended: disarmed`, `thrust hop ended: another mode took over`; the vehicle disarms by itself when the ramp down reaches idle. During a hop `NAV_LAND` / `DO_SET_MODE` 7 is the early end: the mode stays Stabilize, the board's ACK is ACCEPTED when the vehicle is still armed and the core refused nothing (the board's Land answer outside a hop is unchanged: ACCEPTED in Land), and the `thrust hop: Land, ramping down` line follows, a second hop and `NAV_TAKEOFF` are refused (`already so`). See [Modes](../subsystems/modes-and-failsafe.md#thrust-hop) |
 | `PREFLIGHT_CALIBRATION` (241) | param5 exactly 1: six-side accelerometer calibration (`Command::CalibrateAccel`), see Estimator; progress and end follow as STATUSTEXT ("accel cal 3/6: nose up done [x-x--x]", flags in the order level, upside down, nose up, nose down, left, right; "accel calibration done: Save to keep it" / "accel calibration failed: nothing changed"). param1 exactly 1: gyro calibration (`Command::CalibrateGyro`), see Estimator; ACCEPTED means started, the result follows as STATUSTEXT "gyro calibration done" or "gyro calibration failed: vehicle moved"; refused while armed ("refused: disarm first"); param2 exactly 1: compass calibration (`Command::CalibrateMag`), see [Compass calibration](#compass-calibration) (board and SITL); any other param1 is UNSUPPORTED on the board |
 | `PREFLIGHT_STORAGE` (245) | param1 1: save parameters across a reset; refused while armed, FAILED when the table does not fit the store (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 1 (exactly): reboot the autopilot (system reset, board). The ACK (ACCEPTED) is sent first and the reset follows about 50 ms later; DENIED while armed and during an ESC link session, and a second ACK DENIED when the vehicle was armed or an ESC link session started in those 50 ms. Parameters changed with `PARAM_SET` and not saved (`PREFLIGHT_STORAGE`) are lost; the USB link drops and comes back after the boot |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 3: reboot into the USB bootloader (board) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 99: **bench test** - stall the control loop so the watchdog resets the board (not a MAVLink value; the vehicle cannot arm) |
 | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | param1 98: **bench test** - leave the USB bus for two seconds and come back, as a pulled and re-plugged cable does while a battery powers the board (not a MAVLink value; DENIED while armed or during an ESC link session) |
+
+## Commanded flight without RC (`RC_NEED` 0)
+
+What a ground station sends to fly a vehicle with no RC transmitter
+(ADR-0024 D2 option B; the Take off / Land buttons):
+
+1. **Heartbeat**: `HEARTBEAT` with `type` 6 (`MAV_TYPE_GCS`) at 1 Hz (more
+   often is fine), from the moment it connects until it closes. With
+   `RC_NEED` 0 the vehicle refuses to arm while none came within 3 s
+   (`arm refused: no ground station heartbeat`; `prearm:` says the same),
+   and while armed 3 s without one is the link-loss failsafe: from a hover
+   the hold for `FS_HOLD_T` (0 on a nano vehicle), then a landing in place
+   (Return first on a vehicle with a position), a disarm on the ground.
+2. **Arm**: `COMMAND_LONG` `COMPONENT_ARM_DISARM` (400), param1 1. ACK
+   ACCEPTED: armed, in Stabilize, motors at idle. Without a take-off
+   within `DISARM_IDLE_T` (5 s) the vehicle disarms itself.
+3. **Take off**: `COMMAND_LONG` `NAV_TAKEOFF` (22), param7 the height, m
+   (for example 0.3). ACK ACCEPTED: AltHold, climbing; the height is in
+   `LOCAL_POSITION_NED.z` (negated) at 5 Hz. It holds there until the next
+   command.
+4. **Land**: `COMMAND_LONG` `NAV_LAND` (21) or `DO_SET_MODE` 7. ACK
+   ACCEPTED: Land, descending at `FS_DESCENT_VEL`; on the ground the
+   vehicle disarms by itself (heartbeat armed flag off, `custom_mode` 0).
+5. **Stop**: `COMPONENT_ARM_DISARM` param1 0 disarms on the ground; in the
+   air only with param2 21196 (the motors stop at once: the vehicle
+   falls). Both always reach the core, with or without RC.
+
+**Thrust hop instead of take-off** (no height in the loop, ADR-0024 6.7):
+after the arm, `COMMAND_LONG` 31012 (param1 ceiling, param2 ramp s,
+param3 hold s). The vehicle ramps, holds, ramps down and disarms by
+itself; `NAV_LAND` ends it early (ramp down from where it is); a lost
+heartbeat ends it the same way, with nothing to send; `COMPONENT_ARM_DISARM`
+param1 0 param2 21196 stops the motors at once. A repeated hop is refused
+(`already so`): repeat it only until the first ACK or the `thrust hop: to`
+line.
+
+Repeat a command until its `COMMAND_ACK` arrives (the radio may lose a
+frame); a repeated take-off in the air is refused (`refused: already
+so`), a repeated Land is acknowledged by the board (already in it counts;
+the SITL bridge answers DENIED, `already so`). The
+virtual sticks (`MANUAL_CONTROL`, D2 option A) still work with either
+`RC_NEED`: they are an RC transmitter to the core.
 
 ## Compass calibration
 
@@ -245,8 +306,10 @@ read-only `OSD_STATUS` (index 17). Save is the autopilot's
 ## Board STATUSTEXT
 
 Besides the notices, one status line goes out per second, rotating over
-20 slots (21 while a syslink port runs: slot 20 `syslink usart6 rx R tx T
-bad B flow F rssi -55 drop D/U`, radio packets in and out, syslink
+20 slots (21 while a syslink port runs: slot 20 `sysl rx R dr D/U up
+NB Mf hb H`: radio packets in, frames dropped down/up, MAVLink bytes and
+whole frames taken from the uplink, ground-station heartbeats counted;
+before 2026-11-19 `syslink rx R tx T bad B fl F rssi -55 dr D/U`, radio packets in and out, syslink
 checksum errors, sends held back by flow control, the radio's RSSI in dBm
 (0: none fresh, BLE reports none), tunnel frames dropped down / pieces
 dropped up; one more while `MOT_BIDIR` is 1, after the syslink slot if
@@ -267,7 +330,7 @@ barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
 baro, and notices lost from the queue; 7 motor outputs, DShot frames sent and the edge spread (largest spread of edge lateness in a frame, CPU cycles) and `ua`, the USB packets cancelled because the host did not take them; 8 RC link counters (bytes,
 good and bad frames, pings, answers); 9 the receiver's name, version and
-first four channels; 10 VTX state; 11 flight log (`log f<N> PAUSED: download, drop <D>` while a download session runs); 12 serial port
+first four channels; 10 VTX state; 11 flight log (`log flash f<N> <K>KB drop <D> hi <H> feed <F>us`, `log flash f<N> PAUSED: download, drop <D>` while a download session runs, `log usb <B>B/s drop <C>+<S> wr <W>us feed <F>us` for the USB stream, every other time a WARNING about a refused `LOG_DEST` or a lowered `LOG_MODE` when one stands, which is also sent once at the start of every link session; [Log and replay](../subsystems/log-and-replay.md#destinations-where-the-board-logs-adr-0028)); 12 serial port
 assignment; 13 VTX power levels; 14 the slowest step taken apart
 (`worst 553 @49s i42 a439 l10 m47 b`: total us and seconds since boot,
 then the us in the IMU read, `Autopilot::step`, the log feed and the motor

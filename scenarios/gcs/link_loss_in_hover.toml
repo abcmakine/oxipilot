@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+# The commanded hop of commanded_hop_and_land, but the ground station goes
+# silent at 10 s in the hover (its last heartbeat at 10 s). With RC_NEED 0
+# the core sees the loss 3 s after the last heartbeat and, with FS_HOLD_T 0
+# and no horizontal position, lands in place (the failsafe's landing) and
+# disarms on the ground. Nobody sends Land.
+
+[scenario]
+name = "link_loss_in_hover"
+description = "Nano, no RC: the ground station goes silent in the hover; the vehicle lands by itself"
+vehicle = "quad_nano"
+duration_s = 22.0
+seed = 62
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "takeoff"
+alt_m = 0.3
+
+[[events]]
+t_s = 10.002
+kind = "gcs_link_down"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "AltHold"
+from_s = 5.51
+to_s = 12.99
+
+# Seen once, 3 s after the last heartbeat.
+[[assert]]
+check = "events"
+event = "GroundStationLost"
+min = 1
+max = 1
+from_s = 13.0
+to_s = 13.01
+
+[[assert]]
+check = "events"
+event = "GroundStationLost"
+max = 1
+
+[[assert]]
+check = "mode"
+equals = "SafetyOverride"
+from_s = 13.01
+to_s = 13.5
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.5
+to_s = 13.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 13.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

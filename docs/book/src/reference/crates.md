@@ -5,13 +5,13 @@
 | `core-types` | `crates/core-types` | GPL-3.0-or-later | Shared types: time, units, `Inputs` / `Outputs`, events, reset cause |
 | `core-math` | `crates/core-math` | GPL-3.0-or-later | SO(3) / SE₂(3), quaternions, fixed-size matrices |
 | `core-estimator` | `crates/core-estimator` | GPL-3.0-or-later | InEKF and measurement models |
-| `core-control` | `crates/core-control` | GPL-3.0-or-later | INDI, cascaded control |
+| `core-control` | `crates/core-control` | GPL-3.0-or-later | Rate PID (PX4's), cascaded control |
 | `core-allocation` | `crates/core-allocation` | GPL-3.0-or-later | Control allocation: pseudo-inverse of the effectiveness matrix at boot, sequential desaturation, airmode |
 | `core-vehicle` | `crates/core-vehicle` | GPL-3.0-or-later | Vehicle plug-ins: `Vehicle` enum, multirotor frames and their geometry (`Frame`), motor model |
 | `core-mission` | `crates/core-mission` | GPL-3.0-or-later | Mission storage and validation |
 | `core-failsafe` | `crates/core-failsafe` | GPL-3.0-or-later | **Empty placeholder**: the failsafe is in `core-autopilot` (`supervise`) |
 | `core-compliance` | `crates/core-compliance` | GPL-3.0-or-later | Geofence, Remote ID, traffic management; depends on `core-types` only |
-| `core-autopilot` | `crates/core-autopilot` | GPL-3.0-or-later | `Autopilot::step` (modes, arming, failsafe, landing, thrust gain, gyro calibration), the parameter table (`params.rs`), the accelerometer calibration (`accel_cal.rs`) |
+| `core-autopilot` | `crates/core-autopilot` | GPL-3.0-or-later | `Autopilot::step` (modes, arming, failsafe, landing, hover thrust, gyro calibration), the parameter table (`params.rs`), the accelerometer calibration (`accel_cal.rs`) |
 | `oxi-bus` | `crates/bus` | GPL-3.0-or-later | Static topics between tasks and interrupts (platform side) |
 | `oxi-params` | `crates/params` | GPL-3.0-or-later | Parameter table and storage format |
 | `oxi-log` | `crates/log` | GPL-3.0-or-later | Input-complete log schema and encoder |

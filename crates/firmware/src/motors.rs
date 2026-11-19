@@ -11,7 +11,7 @@
 //!    beep commands 1..=5, which never turn a motor.
 //! 4. While armed a non-finite or negative command becomes the lowest
 //!    throttle value (the motor keeps idling, it is never a full-scale
-//!    frame); the bench profile's cap (30 %) is applied by the core
+//!    frame); the bench profile's cap (`BENCH_MOTOR_MAX`, 50 %) is applied by the core
 //!    before this.
 //!
 //! 5. The motor test (ADR-0015) is the one exception to rule 1: one
@@ -138,6 +138,8 @@ pub struct Motors {
     out: Out,
     /// Core motor index per output (`OUTn_FUNC`).
     map: [Option<usize>; MAX_MOTORS],
+    /// The board file's frame position per output (`OUTn_FUNC` -1).
+    board: [u8; params::OUTPUTS],
     /// `MOT_REV`.
     reversed: u8,
     /// The frame the core flies (`FRAME_TYPE` at boot; a change waits for
@@ -148,6 +150,19 @@ pub struct Motors {
     /// Frames between direction bursts: [`DIRECTION_PERIOD_MS`] at the loop
     /// rate (2000 at 1 kHz).
     direction_period: u32,
+}
+
+/// The board file's frame position of each motor output in output order
+/// (`[out.motor] positions`, image record 8; 0 where it gives none).
+pub fn board_positions(b: &BoardImage) -> [u8; params::OUTPUTS] {
+    let mut out = params::NO_BOARD_POSITIONS;
+    for (slot, o) in out
+        .iter_mut()
+        .zip(b.outputs.iter().flatten().filter(|o| o.group == 0))
+    {
+        *slot = o.position;
+    }
+    out
 }
 
 impl Motors {
@@ -169,6 +184,7 @@ impl Motors {
         let mut m = Self {
             out,
             map: [None; MAX_MOTORS],
+            board: board_positions(b),
             reversed: 0,
             idle_frames: 0,
             direction_period: oxi_board::load::steps_in_ms(DIRECTION_PERIOD_MS, crate::loop_hz()),
@@ -263,7 +279,7 @@ impl Motors {
     /// Takes the output roles and directions from `table`; a new direction
     /// starts a burst of direction commands at once.
     fn follow(&mut self, table: &Params) {
-        let roles = params::motor_outputs(table, self.frame);
+        let roles = params::motor_outputs(table, self.frame, &self.board);
         for (slot, role) in self.map.iter_mut().zip(roles) {
             *slot = role;
         }

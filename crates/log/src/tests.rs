@@ -95,6 +95,20 @@ fn full_step() -> LoggedStep {
                 source: CommandSource::GroundStation,
                 command: Command::CalibrateMag,
             },
+            StampedCommand {
+                t: ts(12_203),
+                source: CommandSource::GroundStation,
+                command: Command::Takeoff { alt_m: 0.3 },
+            },
+            StampedCommand {
+                t: ts(12_204),
+                source: CommandSource::GroundStation,
+                command: Command::ThrustHop {
+                    ceiling: 0.42,
+                    ramp_s: 1.5,
+                    hold_s: 2.0,
+                },
+            },
         ],
         params: alloc::vec![ParamUpdate {
             t: ts(12_300),
@@ -141,6 +155,7 @@ fn full_step() -> LoggedStep {
                 period_us: [0; core_types::MAX_ESC_OUTPUTS],
             },
         ],
+        gcs_heartbeat: true,
     }
 }
 
@@ -170,6 +185,7 @@ fn header_round_trips() {
         params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
         reset_cause: core_types::ResetCause::Watchdog,
         board_outputs: 4,
+        board_positions: [1, 4, 2, 3, 0, 0, 0, 0],
         platform_fault: true,
     };
     let mut buf = [0u8; RECOMMENDED_BUF];
@@ -195,6 +211,7 @@ fn different_schema_version_is_rejected() {
         params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
         reset_cause: core_types::ResetCause::PowerOn,
         board_outputs: 0,
+        board_positions: [0; 8],
         platform_fault: false,
     };
     let mut buf = [0u8; RECOMMENDED_BUF];
@@ -334,7 +351,7 @@ fn events_with_a_payload_added_late_round_trip() {
             done: 0b10_1001,
         },
         Event::AccelCalibration { ok: false },
-        Event::ThrustGainLearned { gain: 1.234 },
+        Event::HoverThrustLearned { hover: 1.234 },
         Event::BatteryDetected {
             cells: 4,
             voltage_v: 16.1,
@@ -346,6 +363,20 @@ fn events_with_a_payload_added_late_round_trip() {
         },
         Event::ArmRejected {
             reason: RejectReason::ArmSwitchHigh,
+        },
+        Event::GroundStationLost,
+        Event::GroundStationRestored,
+        Event::ThrustHopStarted {
+            ceiling: 0.45,
+            ramp_s: 1.5,
+            hold_s: 2.0,
+        },
+        Event::ThrustHopEnded {
+            reason: core_types::HopEnd::LinkLost,
+        },
+        Event::TiltCutoff { tilt_deg: 87 },
+        Event::ArmRejected {
+            reason: RejectReason::NoGroundStation,
         },
     ] {
         let mut o = Outputs::safe(ts(5));

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0021: The gyro filter chain
 
-**Status:** Accepted (2026-11-18); stage 1 implemented
+**Status:** Accepted (2026-11-18); stage 1 implemented. Amended by ADR-0030 (2026-11-19): decision 2 (the chain also on INDI's torque branch) has gone with INDI; the rate loop's D term has its own low-pass `GYRO_DLPF_HZ` (PX4 `IMU_DGYRO_CUTOFF`, 30 Hz).
 
 ## Context
 

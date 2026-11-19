@@ -66,8 +66,8 @@ lockstep with seeded noise, so a run is deterministic:
 
 | File | Covers |
 |---|---|
-| `tests_flight.rs` | take-off, modes, landing, RC loss, GNSS and height loss, Return, model error, wind and gusts, every frame, vehicles the model does not describe (thrust gain), Manual |
-| `tests_airframe.rs` | the INDI effectiveness against the airframe (ADR-0020): the autopilot built for one vehicle (`SimConfig::controller_prop_in`) against the plant of another, the 5-inch plant in a hover and in yaw and roll steps, the props-off bench plant on a table, the rotor-inertia margin of the yaw term; `airframe_table` (ignored) prints the whole table |
+| `tests_flight.rs` | take-off, modes, landing, RC loss, GNSS and height loss, Return, model error, wind and gusts, every frame, vehicles nothing is told about (hover thrust learned), Manual |
+| `tests_airframe.rs` | the rate loop's base gains across vehicle classes (ADR-0030): the 5-inch plant in a hover and in yaw and roll steps, the props-off bench plant on a table; `airframe_table` (ignored) prints the whole table |
 | `tests_compliance.rs` | geofence breach and restore, Remote ID, the bench profile |
 | `tests_battery.rs` | the battery rules (ADR-0023) on the simulated pack (`SimConfig::battery`, `sim_vehicles::battery`): no sample, USB power and a silent sensor change nothing; arming refused under the warning level; one warning in flight; critical lands where it is, `BAT_CRIT_ACT` 0 and 2; a throttle punch triggers nothing; RC loss during a battery landing; critical during an RC-loss Return lands |
 | `tests_estimator.rs` | the estimate against the simulator's truth: on the ground, hovering, in free fall; determinism per seed |
@@ -105,11 +105,19 @@ cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14550   # fly it from a
 ## Scenarios
 
 A scenario (`scenarios/**/*.toml`) is data: a header (`vehicle`,
-`duration_s`, `seed`, start height, wind, and optionally a battery pack
+`quad_x_2kg` or `quad_nano`, `duration_s`, `seed`, start height, wind,
+`rate_hz`, optionally a battery pack
 `battery = { cells = 4, charge = 0.05, capacity_ah = 5.0 }`; without it
-there is no battery sensor), timed `[[events]]`
+there is no battery sensor; and optionally the core's boot parameters
+`params = { RC_NEED = 0, THR_HOVER = 0.7 }`, by name; without a table the
+runner boots the core with the plant's hover command as `THR_HOVER` and its
+drag as `EKF_DRAG`, as an airframe file would),
+timed `[[events]]`
 (`sensor_fault` / `sensor_restore` on `imu0`, `baro0`, `gnss0`, `mag0`
-with `off`, `dropout` or `corrupt`), and `[[assert]]` checks (`mode`,
+with `off`, `dropout` or `corrupt`; `command` with `command = "arm"`,
+`"disarm"`, `"takeoff"` (and `alt_m`) or `"land"`, sent as a ground
+station's; `gcs_link_up` / `gcs_link_down`, a ground station's 1 Hz
+heartbeat starting or stopping), and `[[assert]]` checks (`mode`,
 `events` with an `event` name and `severity`, `dropped_events`,
 `samples`, `max_alt_m`, `min_alt_m`, `touchdown_time_s`,
 `touchdown_speed_mps`, `no_touchdown`, `max_motor_cmd`) over a time
@@ -276,7 +284,7 @@ Then, on the desk, **props off**:
     N Hz P dps, max N Hz P dps`) must read 0 Hz (or a few Hz from the
     hand) and a peak of a few deg/s; a frequency of tens of Hz with
     10 deg/s or more is a limit cycle of the rate loop (as on 2026-11-17
-    with the reference model). Do not judge it from `SERVO_OUTPUT_RAW`:
+    with INDI's reference model). Do not judge it from `SERVO_OUTPUT_RAW`:
     at 8 Hz it aliases a 40 Hz cycle into a steady difference.
 11. **Battery voltage against a multimeter** (B1; not done yet, 2026-11-18).
     Battery in, props off. Measure the pack at the balance or main lead

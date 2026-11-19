@@ -47,7 +47,7 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log schema version. Increased on every backward-incompatible change in the encoding.
-pub const SCHEMA_VERSION: u16 = 21;
+pub const SCHEMA_VERSION: u16 = 24;
 
 /// The firmware's buffer for one `OUTPUTS` record (both log modes encode
 /// the outputs through it); a test keeps the largest record within it.
@@ -69,7 +69,10 @@ pub const FRAME_OVERHEAD: usize = 2 + 1 + 2 + 4;
 pub const RECOMMENDED_BUF: usize = 4096;
 /// The largest frame the firmware passes through its log ring (the header
 /// with the whole parameter table is the largest; a test keeps it below).
-pub const MAX_FIRMWARE_FRAME: usize = 2048;
+/// 3072 since ADR-0030 (2048 before): the PX4 rate-loop parameters took the
+/// header to 2052 B; the firmware's frame buffers (on the stack of the log
+/// writer and the stream) grow by 1 KB each.
+pub const MAX_FIRMWARE_FRAME: usize = 3072;
 
 /// Record kinds. The numbers are part of the schema.
 pub mod kind {
@@ -111,6 +114,9 @@ pub struct LogHeader {
     pub reset_cause: core_types::ResetCause,
     /// Motor outputs of the board (0: not known).
     pub board_outputs: u8,
+    /// The frame position of each output by the board file (0: not given;
+    /// `Config::board_positions`). Schema 24.
+    pub board_positions: [u8; 8],
     /// The platform found a fault at boot; arming is refused
     /// (`Config::platform_fault`). Schema 12.
     pub platform_fault: bool,
@@ -135,6 +141,7 @@ impl LogHeader {
             params: Wire::get(&mut r)?,
             reset_cause: Wire::get(&mut r)?,
             board_outputs: Wire::get(&mut r)?,
+            board_positions: Wire::get(&mut r)?,
             platform_fault: Wire::get(&mut r)?,
         };
         r.finish()?;
@@ -158,6 +165,7 @@ pub fn write_header(h: &LogHeader, out: &mut [u8]) -> Result<usize, EncodeError>
         h.params.put(w);
         h.reset_cause.put(w);
         h.board_outputs.put(w);
+        h.board_positions.put(w);
         h.platform_fault.put(w);
     })
 }
@@ -208,6 +216,7 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         input.system_overloaded.put(w);
         put_slice(w, input.battery);
         put_slice(w, input.esc_rpm);
+        input.gcs_heartbeat.put(w);
     })
 }
 
@@ -458,6 +467,8 @@ mod owned {
         pub battery: Vec<BatterySample>,
         /// ESC motor speed replies (schema 20).
         pub esc_rpm: Vec<EscRpmSample>,
+        /// A ground-station heartbeat arrived (schema 22).
+        pub gcs_heartbeat: bool,
     }
 
     impl LoggedStep {
@@ -489,6 +500,7 @@ mod owned {
                 system_overloaded: Wire::get(&mut r)?,
                 battery: get_vec(&mut r)?,
                 esc_rpm: get_vec(&mut r)?,
+                gcs_heartbeat: Wire::get(&mut r)?,
             };
             r.finish()?;
             Ok(s)
@@ -513,6 +525,7 @@ mod owned {
                 motor_outputs_held: self.motor_outputs_held,
                 system_overloaded: self.system_overloaded,
                 esc_rpm: &self.esc_rpm,
+                gcs_heartbeat: self.gcs_heartbeat,
             }
         }
     }

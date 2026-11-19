@@ -295,5 +295,7 @@ impl<L: Link> Client<L> {
     }
 }
 
+pub mod stream;
+
 #[cfg(test)]
 mod tests;

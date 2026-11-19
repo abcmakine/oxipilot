@@ -39,8 +39,8 @@ second into whole microseconds); any other `loop_hz` boots with the fault
 it. The rate is chosen once at boot (`fits_this_firmware`) and goes to:
 
 - the TIM6 reload (1 MHz tick: 999 at 1 kHz, 1999 at 500 Hz);
-- `Config::loop_rate_hz`, so the core's step `dt`, its filters (gyro and
-  torque low-pass) and the motor model follow it;
+- `Config::loop_rate_hz`, so the core's step `dt`, its filters (the gyro
+  low-passes and the rate loop's D term) follow it;
 - the log header's `loop_rate_hz` (the field existed; the log format did
   not change), so a replay runs the core at the same rate;
 - the 1 s load window (`LoadWindow::for_rate`: one second of steps, a

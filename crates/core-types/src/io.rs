@@ -100,6 +100,12 @@ pub struct Inputs<'a> {
     /// core refuses arming until a sample in which every output replied
     /// is recent (`RejectReason::NoEscRpm`). Not used for control yet.
     pub esc_rpm: &'a [EscRpmSample],
+    /// A ground-station HEARTBEAT (MAVLink, `MAV_TYPE_GCS`) arrived since
+    /// the last step. `false` is "none this step", **not** a lost link, as
+    /// for `rc`: with `RC_NEED` 0 the core takes the ground station as the
+    /// supervising link and decides its loss on a timeout. An event, not a
+    /// state: the platform sets it in the one step after each heartbeat.
+    pub gcs_heartbeat: bool,
 }
 
 impl<'a> Inputs<'a> {
@@ -122,6 +128,7 @@ impl<'a> Inputs<'a> {
             motor_outputs_held: false,
             system_overloaded: false,
             esc_rpm: &[],
+            gcs_heartbeat: false,
         }
     }
 

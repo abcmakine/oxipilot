@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 87;
+pub const COUNT: usize = 95;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -106,50 +106,72 @@ pub const ALLOC_AIRMODE: usize = 64;
 /// Stabilize/AltHold: 0 yaw is rate only (Betaflight angle mode), 1 the
 /// heading is held while the yaw stick is centred.
 pub const STAB_YAW_HOLD: usize = 65;
-/// Propeller diameter, inches: the platform builds the vehicle model the
-/// INDI effectiveness comes from at boot (ADR-0020 stage a).
-pub const VEH_PROP_IN: usize = 66;
-/// Scale of the modelled rotor-acceleration yaw term (ADR-0020 stage b):
-/// 1 the model, 0 off.
-pub const INDI_YAW_G2: usize = 67;
 /// Main gyro low-pass cutoff, Hz.
-pub const GYRO_LPF_HZ: usize = 68;
-/// Thrust gain each arm starts from: written by the core at disarm after a
-/// flight that learned it (B5), saved by the platform.
-pub const THR_GAIN: usize = 69;
+pub const GYRO_LPF_HZ: usize = 66;
+/// Normalised hover thrust each arm starts from: written by the core at
+/// disarm after a flight that learned it (B5, ADR-0030), saved by the
+/// platform.
+pub const THR_HOVER: usize = 67;
 /// Battery cells in series, 0 counted from the voltage (B2); the first of
 /// the battery group: `BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`,
 /// `BAT_CRIT_ACT`, `BAT_V_SCALE`.
-pub const BAT_CELLS: usize = 70;
+pub const BAT_CELLS: usize = 68;
 /// Battery warning voltage per cell.
-pub const BAT_WARN_V: usize = 71;
+pub const BAT_WARN_V: usize = 69;
 /// Battery critical voltage per cell.
-pub const BAT_CRIT_V: usize = 72;
+pub const BAT_CRIT_V: usize = 70;
 /// What the critical battery level does in the air: 0 warn, 1 Land,
 /// 2 Return (Land when Return is not possible).
-pub const BAT_CRIT_ACT: usize = 73;
+pub const BAT_CRIT_ACT: usize = 71;
 /// Battery voltage divider scale (pack volts per volt at the ADC pin);
 /// read by the platform.
-pub const BAT_V_SCALE: usize = 74;
+pub const BAT_V_SCALE: usize = 72;
 /// Magnetometer mounting rotation (read by the platform).
-pub const MAG_ROT: usize = 75;
+pub const MAG_ROT: usize = 73;
 /// `MAG_OFF_X`: first of three compass offsets (x, y, z).
-pub const MAG_OFF_FIRST: usize = 76;
+pub const MAG_OFF_FIRST: usize = 74;
 /// `MAG_SCALE_X`: first of three compass scales (x, y, z).
-pub const MAG_SCALE_FIRST: usize = 79;
-/// Whether the platform saves a learned `THR_GAIN` by itself (read by the
+pub const MAG_SCALE_FIRST: usize = 77;
+/// Whether the platform saves a learned `THR_HOVER` by itself (read by the
 /// platform).
-pub const THR_GAIN_SAVE: usize = 82;
+pub const THR_HOVER_SAVE: usize = 80;
 /// Cell voltage the automatic cell count divides by.
-pub const BAT_DET_V: usize = 83;
+pub const BAT_DET_V: usize = 81;
 /// Lowest motor command while armed.
-pub const MOT_IDLE: usize = 84;
+pub const MOT_IDLE: usize = 82;
 /// Bidirectional DShot (B11): 0 off, 1 on; read by the platform at boot,
 /// and by the arm check (`RejectReason::NoEscRpm`).
-pub const MOT_BIDIR: usize = 85;
+pub const MOT_BIDIR: usize = 83;
 /// Magnet poles of the motors, for mechanical rpm from the ESCs' eRPM
 /// (read by the platform; display only).
-pub const MOT_POLES: usize = 86;
+pub const MOT_POLES: usize = 84;
+/// Whether arming needs an RC transmitter (1, default) or the ground
+/// station is the supervising link (0).
+pub const RC_NEED: usize = 85;
+/// The highest take-off height `Command::Takeoff` climbs to, m.
+pub const TKO_ALT_MAX: usize = 86;
+/// Where the flight log goes (platform, ADR-0028): 0 the board's default,
+/// then the destination numbers of `oxi_board::logdest`.
+pub const LOG_DEST: usize = 87;
+/// Roll and pitch rate P (ADR-0030, PX4 `MC_ROLLRATE_P` / `MC_PITCHRATE_P`).
+pub const RATE_RP_P: usize = 88;
+/// Roll and pitch rate I (PX4 `MC_ROLLRATE_I` / `MC_PITCHRATE_I`).
+pub const RATE_RP_I: usize = 89;
+/// Roll and pitch rate D (PX4 `MC_ROLLRATE_D` / `MC_PITCHRATE_D`).
+pub const RATE_RP_D: usize = 90;
+/// Yaw rate P (PX4 `MC_YAWRATE_P`).
+pub const RATE_Y_P: usize = 91;
+/// Yaw rate I (PX4 `MC_YAWRATE_I`).
+pub const RATE_Y_I: usize = 92;
+/// Low-pass cutoff of the rate loop's D term, Hz (PX4 `IMU_DGYRO_CUTOFF`).
+pub const GYRO_DLPF_HZ: usize = 93;
+/// Drag fusion of the estimator without GNSS: the vehicle's linear drag
+/// over its mass, 1/s; 0 off (PX4 `EKF2_DRAG_CTRL` and `EKF2_MCOEF`).
+pub const EKF_DRAG: usize = 94;
+
+/// The hover thrust a vehicle with no learned one starts from (normalised
+/// collective; PX4's `MPC_THR_HOVER` default).
+pub const THR_HOVER_DEFAULT: f32 = 0.5;
 /// `SER1_FUNC`: the first of six per-UART role choices (ADR-0014),
 /// `SER_FUNC_FIRST + n - 1` for UART n. Read by the platform at boot.
 pub const SER_FUNC_FIRST: usize = 16;
@@ -300,7 +322,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         max: 1.0,
         disarmed_only: true,
         unit: "",
-        doc: "Bench profile from the next boot: no Remote ID, motors capped, timed arm",
+        doc: "Bench profile from the next boot: no Remote ID, motors capped at 50 %, arm timed to 60 s, arming allowed on USB power",
     },
     ParamDef {
         name: "VTX_POWER",
@@ -771,40 +793,22 @@ pub static DEFS: [ParamDef; COUNT] = [
         doc: "Stabilize/AltHold heading: 0 yaw is rate only, the yaw stick commands a yaw rate and a centred stick only damps the yaw rate (Betaflight angle mode, default); 1 the heading is held while the yaw stick is centred. PositionHold, Mission, Return and Land always hold the heading",
     },
     f(
-        "VEH_PROP_IN",
-        5.0,
-        1.0,
-        30.0,
-        true,
-        "in",
-        "Propeller diameter from the next boot: the vehicle model (inertia, arm, motors) the attitude loop uses is scaled from it between a 5-inch quad and the 2 kg 10-inch reference (ADR-0020). Below 2 the nano class (brushed coreless motors, a 30 g quad with 45 mm propellers at 1.77; ADR-0024 D3). Too small is the safe error (slower response), too large oscillates. Temporary: to be replaced by in-flight estimation",
-    ),
-    f(
-        "INDI_YAW_G2",
-        0.5,
-        0.0,
-        4.0,
-        false,
-        "",
-        "Scale of the rotor-acceleration yaw term: speeding a rotor up yaws the frame before its drag torque does, so a yaw increment is spread over steps (ADR-0020, Paparazzi's G2). 0.5 default (half the modelled share: stable on the simulated 5-inch from 0.2 up, and less overshoot on a vehicle with less rotor inertia than the model), 1 the model, 0 plain INDI",
-    ),
-    f(
         "GYRO_LPF_HZ",
         60.0,
         10.0,
         200.0,
         true,
         "Hz",
-        "Main gyro low-pass cutoff from the next boot (second order; INAV's gyro_main_lpf_hz). The same filter runs on the torque estimate the INDI increment is compared with, so the two stay the same age. Lower is smoother and slower: multirotors 60 to 110, large or flexible frames lower",
+        "Main gyro low-pass cutoff from the next boot (second order; INAV's gyro_main_lpf_hz). The rate loop's P and D act on the filtered gyro. Lower is smoother and slower: multirotors 60 to 110, large or flexible frames lower",
     ),
     f(
-        "THR_GAIN",
-        1.0,
-        0.3,
-        5.0,
+        "THR_HOVER",
+        THR_HOVER_DEFAULT,
+        0.1,
+        0.8,
         true,
         "",
-        "Learned thrust gain (real thrust-to-weight over the vehicle model's) each arm starts from. Written by the autopilot at disarm after a flight that learned it for at least 3 s (not under BENCH_PROFILE); the board then saves it. Set 1 to learn again from the model",
+        "Hover thrust each arm starts from: the motor command that holds the vehicle in a hover (PX4 MPC_THR_HOVER and its default; PX4's Crazyflie airframe sets 0.7). Learned in flight by PX4's hover thrust estimator within this value +-0.2 and written by the autopilot at disarm after a flight whose estimate converged for at least 2 s (not under BENCH_PROFILE nor in a thrust hop); the board then saves it. Set 0.5 to learn again",
     ),
     ParamDef {
         name: "BAT_CELLS",
@@ -915,13 +919,13 @@ pub static DEFS: [ParamDef; COUNT] = [
         "Compass scale, body z (PX4 CAL_MAG0_ZSCALE). Written by the compass calibration",
     ),
     ParamDef {
-        name: "THR_GAIN_SAVE",
+        name: "THR_HOVER_SAVE",
         default: ParamValue::I32(0),
         min: 0.0,
         max: 1.0,
         disarmed_only: true,
         unit: "",
-        doc: "What the board does with a thrust gain learned in flight (ADR-0022): 0 (default) keeps it until power-off and says so, the operator saves it with Save; 1 saves the whole parameter table by itself 8 s after the disarm and restarts. On the F405 a save erases a flash sector across a reset: power lost in that second or two loses the stored table",
+        doc: "What the board does with a hover thrust learned in flight (ADR-0022): 0 (default) keeps it until power-off and says so, the operator saves it with Save; 1 saves the whole parameter table by itself 8 s after the disarm and restarts. On the F405 a save erases a flash sector across a reset: power lost in that second or two loses the stored table",
     },
     f(
         "BAT_DET_V",
@@ -959,6 +963,96 @@ pub static DEFS: [ParamDef; COUNT] = [
         unit: "",
         doc: "Magnet poles of the motors (count the magnets on the bell; 14 on most 5-inch motors), to turn the ESCs' electrical rpm into motor rpm for display; does not affect flight",
     },
+    ParamDef {
+        name: "RC_NEED",
+        default: ParamValue::I32(1),
+        min: 0.0,
+        max: 1.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Which link supervises the flight: 1 (default) the RC transmitter, arming needs its frames and the throttle stick low; 0 the ground station, arming needs its HEARTBEAT within the last 3 s instead, and its silence for 3 s while armed starts the failsafe as an RC loss does (FS_HOLD_T, then Return, Land or the level descent). With 0 an RC transmitter still works if present (sticks, switches, its own loss), and the stick modes stay refused without it",
+    },
+    f(
+        "TKO_ALT_MAX",
+        2.0,
+        0.1,
+        50.0,
+        false,
+        "m",
+        "Highest take-off height: a take-off command (MAVLink NAV_TAKEOFF) asking for more climbs to this height above the ground reference. The default keeps a first commanded flight low, where a fall is short and a barometer-only height is still close to the truth",
+    ),
+    ParamDef {
+        name: "LOG_DEST",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 3.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Where the flight log goes from the next boot (ADR-0028), among the destinations the board file declares: 0 (default) the board's own default, 1 the board's SPI log flash, 2 a live stream over the USB cable (MAVLink LOGGING_DATA; logget --stream saves it), 3 a region of the MCU's flash (reserved, no firmware writes it yet). A destination the board does not offer is refused at boot with a warning and the board's default is used; a LOG_MODE above the destination's limit is lowered to it, also with a warning",
+    },
+    f(
+        "RATE_RP_P",
+        0.15,
+        0.01,
+        0.6,
+        false,
+        "",
+        "Roll and pitch rate P: normalised torque per rad/s of rate error (PX4 MC_ROLLRATE_P and MC_PITCHRATE_P, one value for both; PX4's default). Depends on the vehicle class: PX4's Crazyflie airframe flies 0.07",
+    ),
+    f(
+        "RATE_RP_I",
+        0.2,
+        0.0,
+        2.0,
+        false,
+        "",
+        "Roll and pitch rate I: normalised torque per rad of integrated rate error (PX4 MC_ROLLRATE_I and MC_PITCHRATE_I; PX4's default). The integrator is limited to 0.3 and frozen while the thrust says maybe landed",
+    ),
+    f(
+        "RATE_RP_D",
+        0.003,
+        0.0,
+        0.03,
+        false,
+        "",
+        "Roll and pitch rate D: normalised torque per rad/s2, on the filtered gyro (PX4 MC_ROLLRATE_D and MC_PITCHRATE_D; PX4's default). PX4's Crazyflie airframe flies 0.002",
+    ),
+    f(
+        "RATE_Y_P",
+        0.2,
+        0.0,
+        3.0,
+        false,
+        "",
+        "Yaw rate P (PX4 MC_YAWRATE_P; PX4's default)",
+    ),
+    f(
+        "RATE_Y_I",
+        0.1,
+        0.0,
+        1.0,
+        false,
+        "",
+        "Yaw rate I (PX4 MC_YAWRATE_I; PX4's default)",
+    ),
+    f(
+        "GYRO_DLPF_HZ",
+        30.0,
+        10.0,
+        200.0,
+        true,
+        "Hz",
+        "Low-pass cutoff on the rate loop's D term (the derivative of the filtered gyro), from the next boot (PX4 IMU_DGYRO_CUTOFF and its default). Lower is quieter motors and less phase margin; PX4's Crazyflie airframe flies 70",
+    ),
+    f(
+        "EKF_DRAG",
+        0.0,
+        0.0,
+        1.0,
+        true,
+        "1/s",
+        "Drag fusion of the estimator from the next boot: the horizontal specific force a multirotor's drag makes per m/s of airspeed (linear drag over mass; PX4 EKF2_MCOEF, which PX4 fuses only with EKF2_DRAG_CTRL, off by default). 0 (default) off. Gives a velocity, and the tilt with it, without GNSS when set near the vehicle's value: about 0.05 for 5- to 10-inch quads, about 0.2 for a 30 g nano; a wrong value is worse than none",
+    ),
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -981,11 +1075,21 @@ pub fn frame(p: &Params) -> Frame {
     Frame::from_code(p.i32(FRAME_TYPE)).unwrap_or(Frame::QuadX)
 }
 
-/// The vehicle model the platform builds at boot: the `FRAME_TYPE` frame
-/// with the `VEH_PROP_IN` propeller size (ADR-0020).
+/// The vehicle the platform builds at boot (ADR-0030): the `FRAME_TYPE`
+/// frame, its rotors turning the frame table's way or, with
+/// `spin_reversed` (the board file says so, ADR-0024), every one the
+/// other way. The control path uses the frame and that sign only; the
+/// rest is the 5-inch class's numbers, which nothing in the core reads
+/// (the estimator's drag comes from `EKF_DRAG`): the vehicle stays in the
+/// log header for its layout.
 #[must_use]
-pub fn vehicle(p: &Params) -> core_vehicle::MultirotorParams {
-    core_vehicle::MultirotorParams::for_prop(frame(p), p.f32(VEH_PROP_IN))
+pub fn vehicle(p: &Params, spin_reversed: bool) -> core_vehicle::MultirotorParams {
+    let mut v = core_vehicle::MultirotorParams::quad_x_5inch();
+    v.frame = frame(p);
+    if spin_reversed {
+        v.yaw_moment_per_thrust_m = -v.yaw_moment_per_thrust_m;
+    }
+    v
 }
 
 /// `OUTn_FUNC = -1` for output `k` (0-based) on `frame`. Quad X: the
@@ -1003,10 +1107,18 @@ fn default_out(frame: Frame, k: usize) -> i32 {
     }
 }
 
-/// The resolved `OUTn_FUNC` of output `k` (0-based).
-fn out_code(p: &Params, frame: Frame, k: usize) -> i32 {
+/// No board positions: every `OUTn_FUNC` -1 is the frame's default.
+pub const NO_BOARD_POSITIONS: [u8; OUTPUTS] = [0; OUTPUTS];
+
+/// The resolved `OUTn_FUNC` of output `k` (0-based): set, it is itself;
+/// -1, the board file's position for that output (`board`, 0: none
+/// given), else the frame's default.
+fn out_code(p: &Params, frame: Frame, k: usize, board: &[u8; OUTPUTS]) -> i32 {
     match p.i32(OUT_FUNC_FIRST + k) {
-        -1 => default_out(frame, k),
+        -1 => match board.get(k).copied().unwrap_or(0) {
+            0 => default_out(frame, k),
+            b => i32::from(b),
+        },
         v => v,
     }
 }
@@ -1014,10 +1126,10 @@ fn out_code(p: &Params, frame: Frame, k: usize) -> i32 {
 /// The core motor index (0-based) each output drives on `frame`, `None`
 /// for none or for a position the frame does not have.
 #[must_use]
-pub fn motor_outputs(p: &Params, frame: Frame) -> [Option<usize>; OUTPUTS] {
+pub fn motor_outputs(p: &Params, frame: Frame, board: &[u8; OUTPUTS]) -> [Option<usize>; OUTPUTS] {
     let mut out = [None; OUTPUTS];
     for (k, slot) in out.iter_mut().enumerate() {
-        *slot = usize::try_from(out_code(p, frame, k) - 1)
+        *slot = usize::try_from(out_code(p, frame, k, board) - 1)
             .ok()
             .filter(|&m| m < frame.motors());
     }
@@ -1029,10 +1141,15 @@ pub fn motor_outputs(p: &Params, frame: Frame) -> [Option<usize>; OUTPUTS] {
 /// motor from an output the board does not have (`board_outputs`; 0: not
 /// known, not checked).
 #[must_use]
-pub fn motor_outputs_valid(p: &Params, frame: Frame, board_outputs: u8) -> bool {
+pub fn motor_outputs_valid(
+    p: &Params,
+    frame: Frame,
+    board_outputs: u8,
+    board: &[u8; OUTPUTS],
+) -> bool {
     let mut seen = [0u8; MAX_FRAME_MOTORS];
     for k in 0..OUTPUTS {
-        match usize::try_from(out_code(p, frame, k) - 1) {
+        match usize::try_from(out_code(p, frame, k, board) - 1) {
             Ok(m) if m < frame.motors() => {
                 if board_outputs != 0 && k >= usize::from(board_outputs) {
                     return false;
@@ -1166,7 +1283,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 45] = [
+        let groups: [(usize, &[&str]); 47] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -1246,10 +1363,8 @@ mod tests {
             ),
             (ALLOC_AIRMODE, &["ALLOC_AIRMODE"]),
             (STAB_YAW_HOLD, &["STAB_YAW_HOLD"]),
-            (VEH_PROP_IN, &["VEH_PROP_IN"]),
-            (INDI_YAW_G2, &["INDI_YAW_G2"]),
             (GYRO_LPF_HZ, &["GYRO_LPF_HZ"]),
-            (THR_GAIN, &["THR_GAIN"]),
+            (THR_HOVER, &["THR_HOVER"]),
             (
                 BAT_CELLS,
                 &[
@@ -1266,11 +1381,26 @@ mod tests {
                 MAG_SCALE_FIRST,
                 &["MAG_SCALE_X", "MAG_SCALE_Y", "MAG_SCALE_Z"],
             ),
-            (THR_GAIN_SAVE, &["THR_GAIN_SAVE"]),
+            (THR_HOVER_SAVE, &["THR_HOVER_SAVE"]),
             (BAT_DET_V, &["BAT_DET_V"]),
             (MOT_IDLE, &["MOT_IDLE"]),
             (MOT_BIDIR, &["MOT_BIDIR"]),
             (MOT_POLES, &["MOT_POLES"]),
+            (RC_NEED, &["RC_NEED"]),
+            (TKO_ALT_MAX, &["TKO_ALT_MAX"]),
+            (LOG_DEST, &["LOG_DEST"]),
+            (
+                RATE_RP_P,
+                &[
+                    "RATE_RP_P",
+                    "RATE_RP_I",
+                    "RATE_RP_D",
+                    "RATE_Y_P",
+                    "RATE_Y_I",
+                    "GYRO_DLPF_HZ",
+                    "EKF_DRAG",
+                ],
+            ),
         ];
         // The single constants inside the runs above, checked by name too.
         let singles = [
@@ -1310,10 +1440,15 @@ mod tests {
     #[test]
     fn the_default_outputs_give_each_motor_position_one_output() {
         let p = Params::new(&DEFS);
-        assert!(motor_outputs_valid(&p, Frame::QuadX, 0));
+        assert!(motor_outputs_valid(
+            &p,
+            Frame::QuadX,
+            0,
+            &NO_BOARD_POSITIONS
+        ));
         // M1 rear right, M2 front right, M3 rear left, M4 front left.
         assert_eq!(
-            motor_outputs(&p, Frame::QuadX),
+            motor_outputs(&p, Frame::QuadX, &NO_BOARD_POSITIONS),
             [Some(3), Some(0), Some(1), Some(2), None, None, None, None]
         );
     }
@@ -1331,14 +1466,17 @@ mod tests {
         };
         set(&mut p, "OUT1_FUNC", 1);
         assert!(
-            !motor_outputs_valid(&p, Frame::QuadX, 0),
+            !motor_outputs_valid(&p, Frame::QuadX, 0, &NO_BOARD_POSITIONS),
             "front right twice, rear right none"
         );
         set(&mut p, "OUT2_FUNC", 4);
-        assert!(motor_outputs_valid(&p, Frame::QuadX, 0), "swapped is fine");
+        assert!(
+            motor_outputs_valid(&p, Frame::QuadX, 0, &NO_BOARD_POSITIONS),
+            "swapped is fine"
+        );
         set(&mut p, "OUT3_FUNC", 0);
         assert!(
-            !motor_outputs_valid(&p, Frame::QuadX, 0),
+            !motor_outputs_valid(&p, Frame::QuadX, 0, &NO_BOARD_POSITIONS),
             "rear left has no output"
         );
     }
@@ -1346,9 +1484,9 @@ mod tests {
     #[test]
     fn other_frames_default_to_output_n_drives_motor_n_and_check_the_board() {
         let p = Params::new(&DEFS);
-        assert!(motor_outputs_valid(&p, Frame::HexX, 0));
+        assert!(motor_outputs_valid(&p, Frame::HexX, 0, &NO_BOARD_POSITIONS));
         assert_eq!(
-            motor_outputs(&p, Frame::HexX),
+            motor_outputs(&p, Frame::HexX, &NO_BOARD_POSITIONS),
             [
                 Some(0),
                 Some(1),
@@ -1361,9 +1499,24 @@ mod tests {
             ]
         );
         // A hexa on a board with four motor outputs cannot arm.
-        assert!(!motor_outputs_valid(&p, Frame::HexX, 4));
-        assert!(motor_outputs_valid(&p, Frame::QuadX, 4));
-        assert!(motor_outputs_valid(&p, Frame::OctoPlus, 8));
+        assert!(!motor_outputs_valid(
+            &p,
+            Frame::HexX,
+            4,
+            &NO_BOARD_POSITIONS
+        ));
+        assert!(motor_outputs_valid(
+            &p,
+            Frame::QuadX,
+            4,
+            &NO_BOARD_POSITIONS
+        ));
+        assert!(motor_outputs_valid(
+            &p,
+            Frame::OctoPlus,
+            8,
+            &NO_BOARD_POSITIONS
+        ));
     }
 
     #[test]
@@ -1390,30 +1543,56 @@ mod tests {
     }
 
     #[test]
-    fn the_propeller_size_picks_the_vehicle_model() {
+    fn the_vehicle_is_the_frame_and_the_spin_of_the_board() {
         let mut p = Params::new(&DEFS);
-        // Default: the 5-inch class (the GEPRC), on the frame chosen.
-        assert_eq!(vehicle(&p), core_vehicle::MultirotorParams::quad_x_5inch());
-        let set = |p: &mut Params, name: &str, v: ParamValue| {
-            p.set(&core_types::ParamId::from_name(name), v, false)
-                .unwrap();
-        };
-        set(&mut p, "VEH_PROP_IN", ParamValue::F32(10.0));
-        set(&mut p, "FRAME_TYPE", ParamValue::I32(2));
         assert_eq!(
-            vehicle(&p),
-            core_vehicle::MultirotorParams::reference_on(Frame::HexX)
+            vehicle(&p, false),
+            core_vehicle::MultirotorParams::quad_x_5inch()
         );
-        // Out of range is refused, the value stays.
-        assert!(
-            p.set(
-                &core_types::ParamId::from_name("VEH_PROP_IN"),
-                ParamValue::F32(50.0),
-                false
-            )
-            .is_err()
+        p.set(
+            &core_types::ParamId::from_name("FRAME_TYPE"),
+            ParamValue::I32(2),
+            false,
+        )
+        .unwrap();
+        let v = vehicle(&p, true);
+        assert_eq!(v.frame, Frame::HexX);
+        assert!(v.yaw_moment_per_thrust_m < 0.0);
+    }
+
+    #[test]
+    fn a_board_file_position_is_the_default_and_a_set_output_overrides_it() {
+        // The Crazyflie's order (its board file: M1 front right, M2 rear
+        // right, M3 rear left, M4 front left).
+        let board = [1, 4, 2, 3, 0, 0, 0, 0];
+        let mut p = Params::new(&DEFS);
+        assert_eq!(
+            motor_outputs(&p, Frame::QuadX, &board)[..4],
+            [Some(0), Some(3), Some(1), Some(2)]
         );
-        assert!((vehicle(&p).arm_m - 0.25).abs() < 1e-6);
+        assert!(motor_outputs_valid(&p, Frame::QuadX, 4, &board));
+        // Without the board's order: the frame's default (Betaflight's).
+        assert_eq!(
+            motor_outputs(&p, Frame::QuadX, &NO_BOARD_POSITIONS)[..4],
+            [Some(3), Some(0), Some(1), Some(2)]
+        );
+        // OUT2_FUNC set overrides the board.
+        p.set(
+            &core_types::ParamId::from_name("OUT2_FUNC"),
+            ParamValue::I32(3),
+            false,
+        )
+        .unwrap();
+        p.set(
+            &core_types::ParamId::from_name("OUT4_FUNC"),
+            ParamValue::I32(4),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            motor_outputs(&p, Frame::QuadX, &board)[..4],
+            [Some(0), Some(2), Some(1), Some(3)]
+        );
     }
 
     #[test]

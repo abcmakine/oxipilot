@@ -2,7 +2,9 @@
 //! MAVLink bridge: connects the SITL to a ground station (QGroundControl, Oxipilot
 //! GCS).
 //!
-//! Incoming: `COMMAND_LONG` (arm/disarm, landing, return home, `DO_SET_MODE`),
+//! Incoming: `COMMAND_LONG` (arm/disarm, take-off, landing, return home,
+//! `DO_SET_MODE`), a ground station's `HEARTBEAT` (to the core: the
+//! supervising link with `RC_NEED` 0),
 //! `SET_MODE` (taken as the `DO_SET_MODE` it means, as the board does, and
 //! answered with its `COMMAND_ACK`), `MANUAL_CONTROL` (joystick → RC
 //! channels). Outgoing: HEARTBEAT 1 Hz, ATTITUDE 50 Hz, GLOBAL_POSITION_INT
@@ -49,8 +51,9 @@ use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Endpoint, Frame, GlobalPositionInt, Heartbeat,
     MAX_FRAME_LEN, ManualControl, Message, MissionAck, MissionClearAll, MissionCount,
     MissionCurrent, MissionItemInt, MissionRequestInt, MissionRequestList, Name16,
-    ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode, cmd, custom_mode,
-    encode, frame, mission_result, mode_flag, param_type, result, severity, state,
+    ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode, StatusText, Text50,
+    cmd, custom_mode, encode, frame, mission_result, mode_flag, param_type, result, severity,
+    state,
 };
 
 use crate::{Sim, StepRecord};
@@ -62,6 +65,16 @@ pub const VEHICLE: Endpoint = Endpoint {
 };
 
 const MANUAL_TIMEOUT_US: u64 = 500_000;
+
+/// `MAV_TYPE_GCS`: a heartbeat of this type is a ground station's.
+pub const MAV_TYPE_GCS: u8 = 6;
+
+/// `MAV_CMD_NAV_TAKEOFF` as a take-off from where the vehicle stands: the
+/// height above it in param7 (what ArduPilot and PX4 ground stations send
+/// for a relative take-off); the position parameters are not used.
+const fn takeoff(c: &CommandLong) -> Option<Command> {
+    Some(Command::Takeoff { alt_m: c.param7 })
+}
 
 /// `MAV_CMD_COMPONENT_ARM_DISARM` param2 value that forces a disarm.
 const FORCE_DISARM: f32 = 21196.0;
@@ -191,6 +204,39 @@ impl MavlinkBridge {
                 #[allow(clippy::float_cmp, reason = "exact protocol value")]
                 cmd::PREFLIGHT_CALIBRATION if c.param2 == 1.0 => Some(Command::CalibrateMag),
                 cmd::NAV_LAND => Some(Command::Land),
+                // As the board: a height that is not a positive number is
+                // refused here and never reaches the core.
+                cmd::NAV_TAKEOFF if !(c.param7.is_finite() && c.param7 > 0.0) => {
+                    self.push(&CommandAck {
+                        command: c.command,
+                        result: result::DENIED,
+                    });
+                    return;
+                }
+                cmd::NAV_TAKEOFF => takeoff(&c),
+                // As the board: arguments that are not numbers, or a
+                // ceiling not above zero, are refused here, said so.
+                cmd::THRUST_HOP
+                    if !(c.param1.is_finite()
+                        && c.param1 > 0.0
+                        && c.param2.is_finite()
+                        && c.param3.is_finite()) =>
+                {
+                    self.push(&CommandAck {
+                        command: c.command,
+                        result: result::DENIED,
+                    });
+                    self.push(&StatusText {
+                        severity: severity::WARNING,
+                        text: Text50::from_text("refused: thrust hop needs param1 > 0, ramp, hold"),
+                    });
+                    return;
+                }
+                cmd::THRUST_HOP => Some(Command::ThrustHop {
+                    ceiling: c.param1,
+                    ramp_s: c.param2,
+                    hold_s: c.param3,
+                }),
                 cmd::NAV_RETURN_TO_LAUNCH => Some(Command::ReturnToLaunch),
                 #[allow(
                     clippy::cast_possible_truncation,
@@ -221,6 +267,13 @@ impl MavlinkBridge {
         } else if let Some(m) = f.parse::<ManualControl>() {
             sim.set_rc(Some(manual_to_rc(&m)));
             self.last_manual_us = Some(t_us);
+        } else if f
+            .parse::<Heartbeat>()
+            .is_some_and(|h| h.mav_type == MAV_TYPE_GCS)
+        {
+            // The ground station's heartbeat: the supervising link with
+            // RC_NEED 0 (the core decides its loss on a timeout).
+            sim.gcs_heartbeat();
         } else if let Some(c) = f.parse::<MissionCount>() {
             if c.count == 0 {
                 sim.upload_mission(Vec::new());
@@ -340,7 +393,29 @@ impl MavlinkBridge {
                     }));
                 }
                 Event::MissionItemStarted { index } => self.push(&MissionCurrent { seq: index }),
-                _ => {}
+                // The refusal's reason, in the board's words.
+                Event::ArmRejected { reason } | Event::CommandRejected { reason } => {
+                    let words =
+                        oxi_report::reason_text(reason as u32, oxi_report::PlatformContext::PLAIN);
+                    let mut b = [0u8; 50];
+                    let lead: &[u8] = if matches!(e, Event::ArmRejected { .. }) {
+                        b"arm refused: "
+                    } else {
+                        b"refused: "
+                    };
+                    for (d, s) in b.iter_mut().zip(lead.iter().chain(words.as_bytes())) {
+                        *d = *s;
+                    }
+                    self.push(&StatusText {
+                        severity: severity::WARNING,
+                        text: Text50(b),
+                    });
+                }
+                e => {
+                    if let Some(st) = oxi_report::event_text(&e) {
+                        self.push(&st);
+                    }
+                }
             }
         }
         if !self.param_replies.is_empty() {

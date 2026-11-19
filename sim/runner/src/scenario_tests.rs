@@ -200,3 +200,107 @@ fn all_scenarios_in_the_repo_are_valid() {
         load(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
     }
 }
+
+#[test]
+fn command_and_link_events_are_checked_for_their_fields() {
+    for (body, expected) in [
+        ("kind = \"command\"", "command goes with"),
+        (
+            "kind = \"command\"\ncommand = \"takeoff\"",
+            "alt_m goes with",
+        ),
+        (
+            "kind = \"command\"\ncommand = \"land\"\nalt_m = 1.0",
+            "alt_m goes with",
+        ),
+        (
+            "kind = \"gcs_link_down\"\ntarget = \"imu0\"",
+            "target is only used",
+        ),
+        (
+            "kind = \"gcs_link_up\"\nmode = \"off\"",
+            "only used with sensor",
+        ),
+        ("kind = \"sensor_restore\"", "requires target"),
+        (
+            "kind = \"sensor_fault\"\ncommand = \"arm\"\ntarget = \"imu0\"\nmode = \"off\"",
+            "command goes with",
+        ),
+    ] {
+        let e = scenario_from(&format!("[[events]]\nt_s = 1.0\n{body}\n")).unwrap_err();
+        assert!(e.contains(expected), "{body:?}: {e}");
+    }
+    assert!(
+        scenario_from(
+            "[[events]]\nt_s = 1.0\nkind = \"command\"\ncommand = \"takeoff\"\nalt_m = 0.3\n"
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn boot_parameters_are_checked_by_name_and_type() {
+    let with = |p: &str| {
+        parse(&format!(
+            "[scenario]\nname = \"p\"\nvehicle = \"quad_nano\"\nduration_s = 1.0\nparams = {{ {p} }}\n"
+        ))
+    };
+    assert!(
+        with("NO_SUCH = 1")
+            .unwrap_err()
+            .contains("unknown parameter")
+    );
+    assert!(with("RC_NEED = 0.5").unwrap_err().contains("not its type"));
+    assert!(with("RC_NEED = 7").is_err());
+    // The parameters removed with INDI (ADR-0030) are unknown now.
+    assert!(with("VEH_PROP_IN = 1.77").is_err());
+    let sc = with("RC_NEED = 0").unwrap();
+    let c = sc.scenario.sim_config();
+    let p = c.params.expect("boot table");
+    assert_eq!(p.i32(core_autopilot::params::RC_NEED), 0);
+    assert!((c.quad.mass_kg - sim_vehicles::QuadParams::quad_nano().mass_kg).abs() < 1e-6);
+}
+
+#[test]
+fn thrust_hop_and_motor_fault_events_need_their_own_fields() {
+    for (body, expected) in [
+        (
+            "kind = \"command\"\ncommand = \"thrust_hop\"\nceiling = 0.7\nramp_s = 1.0\n",
+            "hold_s goes with",
+        ),
+        (
+            "kind = \"command\"\ncommand = \"land\"\nceiling = 0.7\n",
+            "ceiling goes with",
+        ),
+        ("kind = \"motor_fault\"\nmotor = 1\n", "motor and scale"),
+        (
+            "kind = \"motor_fault\"\nmotor = 9\nscale = 0.0\n",
+            "motor 0..7",
+        ),
+        (
+            "kind = \"motor_fault\"\nmotor = 1\nscale = 1.5\n",
+            "scale [0, 1]",
+        ),
+        ("kind = \"gcs_link_up\"\nscale = 1.0\n", "motor and scale"),
+    ] {
+        let e = scenario_from(&format!("[[events]]\nt_s = 1.0\n{body}")).unwrap_err();
+        assert!(e.contains(expected), "{body:?}: {e}");
+    }
+    let ok = "[[events]]\nt_s = 1.0\nkind = \"command\"\ncommand = \"thrust_hop\"\n\
+              ceiling = 0.7\nramp_s = 1.0\nhold_s = 0.5\n\n\
+              [[events]]\nt_s = 1.5\nkind = \"motor_fault\"\nmotor = 0\nscale = 0.5\n\n\
+              [[assert]]\ncheck = \"max_tilt_deg\"\nmax = 90.0\n";
+    assert!(scenario_from(ok).is_ok());
+}
+
+#[test]
+fn a_dead_motor_in_the_air_shows_in_the_tilt_check() {
+    // 2 kg quad falling from 10 m, nothing armed: the tilt stays where the
+    // plant leaves it; with a motor scale change nothing moves either (the
+    // motors are off). The check reads the plant, in degrees.
+    let r = run_body(
+        "[[events]]\nt_s = 0.5\nkind = \"motor_fault\"\nmotor = 0\nscale = 0.0\n\n\
+         [[assert]]\ncheck = \"max_tilt_deg\"\nmax = 1.0\n",
+    );
+    assert!(r.passed(), "{r}");
+}

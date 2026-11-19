@@ -16,11 +16,11 @@ format and the firmware's notices.
    instead of overwriting, so do not raise an event every step while a
    condition holds: raise it on the transition.
 3. **Log wire code.** In `crates/log/src/wire.rs`, `impl Wire for Event`,
-   give it the **next free tag** in both `put` and `get` (today 0..=26 are
+   give it the **next free tag** in both `put` and `get` (today 0..=30 are
    taken). A tag is never reused, also not after a variant is removed:
    an old log would decode into the wrong event.
 4. **Schema version.** Raise `oxi_log::SCHEMA_VERSION`
-   (`crates/log/src/lib.rs`, now 17): a reader of the old version refuses
+   (`crates/log/src/lib.rs`, now 22): a reader of the old version refuses
    the new log instead of misreading it.
 5. **Scenarios.** Add the name to `EventName` in
    `sim/runner/src/scenario.rs` and to `EventName::of` (no wildcard: a
@@ -44,15 +44,16 @@ format and the firmware's notices.
    the order that gives the most useful first answer: `arm_reject_reason`
    stops at the first failing check.
 3. **Log wire code.** `wire_enum!(RejectReason { ... })` in
-   `crates/log/src/wire.rs`: next free number (0..=25 are taken), never
+   `crates/log/src/wire.rs`: next free number (0..=27 are taken), never
    reused. Raise `SCHEMA_VERSION`.
-4. **Firmware text.** `crates/firmware/src/notices.rs`, `reason`: the
-   array `ALL: [RejectReason; N]` lists every variant, so **raise its
-   size** and add the variant, then add the text arm. `ALL` maps the
-   number in the notice back to the variant; the `match` on `Option<RejectReason>`
-   has no wildcard, so a missing text does not compile. The text follows
-   `arm refused: ` or `refused: ` in a 50-character STATUSTEXT: keep it
-   under 37 characters.
+4. **Text.** `crates/report/src/lib.rs` (`oxi_report`, shared by the
+   board's notices and the SITL's `prearm:` line): the array
+   `REASONS: [RejectReason; N]` lists every variant, so **raise its size**
+   and add the variant, then add the text arm in `reason_text`. `REASONS`
+   maps the number in the notice back to the variant; the `match` on
+   `Option<RejectReason>` has no wildcard, so a missing text does not
+   compile. The text follows `arm refused: ` or `refused: ` in a
+   50-character STATUSTEXT: keep it under 37 characters.
 5. **Tests**: a behaviour test in `crates/core-autopilot/src/tests.rs`
    that the condition refuses with this reason and that removing the
    condition lets it through.
@@ -67,5 +68,5 @@ format and the firmware's notices.
 | Severity, log `put`, scenario name, notice text | build (exhaustive matches): `test`, `lint` |
 | Log `get` arm missing or tag reused | `test` (the log round-trip tests in `crates/log/src/tests.rs`) when a test logs that event; otherwise nothing |
 | `SCHEMA_VERSION` not raised | nothing: review it |
-| Firmware `ALL` array too small | firmware build (`boyut`): the array length is the type |
-| Variant in the type but not in `ALL` | nothing: the notice prints `?` |
+| `REASONS` array too small | build (`test`): the array length is the type |
+| Variant in the type but not in `REASONS` | nothing: the notice prints `?` |

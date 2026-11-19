@@ -270,6 +270,10 @@ pub struct ImuConfig {
     pub gyro_bias_walk: f32,
     /// Distribution of the accelerometer bias drawn at start-up (1σ), m/s².
     pub accel_bias_sigma_mps2: f32,
+    /// A fixed accelerometer offset on top of the drawn bias, m/s² (an
+    /// uncalibrated sensor: 0.05 m/s² along x reads as about 0.3 degrees
+    /// of pitch). Zero by default.
+    pub accel_offset_mps2: V3,
 }
 
 impl Default for ImuConfig {
@@ -282,6 +286,7 @@ impl Default for ImuConfig {
             gyro_bias_sigma_rps: 0.005,
             gyro_bias_walk: 1e-4,
             accel_bias_sigma_mps2: 0.05,
+            accel_offset_mps2: V3::ZERO,
         }
     }
 }
@@ -347,6 +352,7 @@ impl ImuModel {
                 + self.rng.gaussian_v3(self.cfg.gyro_noise_rps),
             accel_mps2: s.specific_force_body(env)
                 + self.accel_bias
+                + self.cfg.accel_offset_mps2
                 + self.rng.gaussian_v3(self.cfg.accel_noise_mps2),
             temp_c: 25.0,
         })

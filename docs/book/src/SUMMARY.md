@@ -44,6 +44,7 @@
   - [Add a board](guides/add-board.md)
   - [Add a frame type](guides/add-frame.md)
   - [Add a multi-step core command](guides/multi-step-command.md)
+  - [First flight and tuning](guides/first-flight-tuning.md)
 
 # Reference
 

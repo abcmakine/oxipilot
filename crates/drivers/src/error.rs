@@ -25,6 +25,13 @@ pub enum DriverError {
     },
     /// `read()` was called before `init()` completed successfully.
     NotInitialized,
+    /// A configuration register did not keep the value written to it.
+    ConfigNotKept {
+        /// Register address.
+        reg: u8,
+        /// Value read back.
+        got: u8,
+    },
     /// The new sample is not ready yet; not an error, try again in the next cycle.
     DataNotReady,
     /// The id is not in the manifest.

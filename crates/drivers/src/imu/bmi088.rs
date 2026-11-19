@@ -13,13 +13,16 @@
 //! Datasheet quirks handled here:
 //!
 //! - The accelerometer starts in suspend mode after power-on: it must be
-//!   switched on (`ACC_PWR_CTRL` = 4, then `ACC_PWR_CONF` = 0), with a
-//!   450 µs pause after each of those writes.
+//!   taken out of suspend and switched on (`ACC_PWR_CONF` = 0, then
+//!   `ACC_PWR_CTRL` = 4), with a 450 µs pause after each write. It drops
+//!   writes while it changes power state: the setup is read back and
+//!   repeated until it holds.
 //! - On SPI the accelerometer starts in I2C mode until it sees a rising
 //!   chip select (one dummy read switches it), and every SPI read from it
 //!   returns one dummy byte before the data. The gyroscope has neither.
 //! - The I2C bus trait has no delay. On I2C the pauses are made of
-//!   accelerometer chip-id reads: each one is at least 38 bit times, at
+//!   gyroscope chip-id reads (the accelerometer must be left alone while
+//!   it changes power state): each one is at least 38 bit times, at
 //!   most 400 kHz on the F405, so at least 95 µs; five give the 450 µs.
 //! - The accelerometer has no new data for a short time after it is
 //!   switched on (zeros). Until its data-ready bit has been seen once, a
@@ -103,6 +106,10 @@ const ACC_DRDY: u8 = 0x80;
 
 /// Datasheet: wait 450 µs after the power-mode writes.
 pub const ACC_POWER_DELAY_NS: u32 = 450_000;
+/// How often the accelerometer setup is written before giving up: each
+/// round takes 0.4 ms or more, the chip needs up to 50 ms after
+/// switch-on.
+pub const ACC_CONFIG_TRIES: u8 = 200;
 /// Shortest time one accelerometer chip-id read takes on I2C at 400 kHz
 /// (address, register, address, data: 4 x 9 bits plus start, restart,
 /// stop), used to build pauses on I2C.
@@ -202,6 +209,10 @@ impl<B: I2c> Port for I2cPort<B> {
             .map_err(DriverError::i2c)
     }
 
+    // Inlined: the control step reads the gyroscope through this, and
+    // the pause at start-up uses it too; out of line it would cost the
+    // step a call (the `hotpath` gate, ADR-0026).
+    #[inline(always)]
     fn gyr_read(&mut self, reg: u8, buf: &mut [u8]) -> Result<(), DriverError> {
         self.bus
             .write_read(self.gyr, &[reg], buf)
@@ -215,9 +226,13 @@ impl<B: I2c> Port for I2cPort<B> {
     }
 
     fn wait(&mut self, ns: u32) -> Result<(), DriverError> {
+        // The pause is bus traffic to the gyroscope, never to the
+        // accelerometer: a transfer addressed to the accelerometer while
+        // it changes power state made it stay suspended (Crazyflie,
+        // 2026-11-19: `ACC_PWR_CONF` read back 0x03 after every write).
         let mut id = [0u8];
         for _ in 0..ns.div_ceil(I2C_READ_MIN_NS) {
-            self.acc_read(ACC_CHIP_ID, &mut id)?;
+            self.gyr_read(GYRO_CHIP_ID, &mut id)?;
         }
         Ok(())
     }
@@ -345,6 +360,50 @@ impl<P: Port> Bmi088<P> {
         }
     }
 
+    /// Wakes the accelerometer and sets it up: out of suspend
+    /// (`ACC_PWR_CONF`) first, then on (`ACC_PWR_CTRL`), then rate and
+    /// range. The chip drops writes while it changes power state, so
+    /// each register is read, written only if it differs, and the pass
+    /// repeated until one finds all four as wanted (first Crazyflie boot, 2026-11-19: with the switch-on
+    /// written first and nothing checked, the accelerometer stayed
+    /// suspended and never had data).
+    fn configure_accelerometer(&mut self) -> Result<(), DriverError> {
+        const WANT: [(u8, u8); 4] = [
+            (ACC_PWR_CONF, ACC_ACTIVE),
+            (ACC_PWR_CTRL, ACC_ENABLE),
+            (ACC_CONF, ACC_CONF_1600HZ_NORMAL),
+            (ACC_RANGE, ACC_RANGE_24G),
+        ];
+        let mut bad = (0u8, 0u8);
+        for _ in 0..ACC_CONFIG_TRIES {
+            let mut wrote = false;
+            for (reg, value) in WANT {
+                let mut v = [0u8];
+                self.port.acc_read(reg, &mut v)?;
+                if v[0] != value {
+                    // Only what differs is written: writing the
+                    // switch-on again restarts the chip's power-up, and
+                    // it then drops the next write (seen on the board:
+                    // `ACC_CONF` stayed at its reset value 0xA8).
+                    self.port.acc_write(reg, value)?;
+                    self.port.wait(ACC_POWER_DELAY_NS)?;
+                    if !wrote {
+                        // The first register of the pass that differs.
+                        bad = (reg, v[0]);
+                    }
+                    wrote = true;
+                }
+            }
+            if !wrote {
+                return Ok(());
+            }
+        }
+        Err(DriverError::ConfigNotKept {
+            reg: bad.0,
+            got: bad.1,
+        })
+    }
+
     fn read_temp(&mut self) -> Result<(), DriverError> {
         let mut t = [0u8; 2];
         self.port.acc_read(TEMP_MSB, &mut t)?;
@@ -385,12 +444,7 @@ impl<P: Port> Imu for Bmi088<P> {
             });
         }
         self.port.find_gyro()?;
-        self.port.acc_write(ACC_PWR_CTRL, ACC_ENABLE)?;
-        self.port.wait(ACC_POWER_DELAY_NS)?;
-        self.port.acc_write(ACC_PWR_CONF, ACC_ACTIVE)?;
-        self.port.wait(ACC_POWER_DELAY_NS)?;
-        self.port.acc_write(ACC_CONF, ACC_CONF_1600HZ_NORMAL)?;
-        self.port.acc_write(ACC_RANGE, ACC_RANGE_24G)?;
+        self.configure_accelerometer()?;
         self.port.gyr_write(GYRO_RANGE, GYRO_RANGE_2000DPS)?;
         self.port.gyr_write(GYRO_BANDWIDTH, GYRO_BW_2000HZ_230HZ)?;
         self.port.gyr_write(GYRO_LPM1, GYRO_NORMAL)?;
@@ -449,15 +503,16 @@ mod tests {
     /// Accelerometer at 0x18; nothing at 0x68, the gyroscope at 0x69
     /// (Crazyflie 2.1 strapping).
     fn i2c_boot() -> String {
-        let pause = "> R 0x00 -> 0x1E\n".repeat(5);
+        let pause = "> @0x69 R 0x00 -> 0x0F\n".repeat(5);
         format!(
             "> R 0x00 -> 0x1E\n\
              > @0x68 N\n\
              > @0x69 R 0x00 -> 0x0F\n\
-             > W 0x7D 0x04\n{pause}\
-             > W 0x7C 0x00\n{pause}\
-             > W 0x40 0xAC\n\
-             > W 0x41 0x03\n\
+             > R 0x7C -> 0x03\n> W 0x7C 0x00\n{pause}\
+             > R 0x7D -> 0x00\n> W 0x7D 0x04\n{pause}\
+             > R 0x40 -> 0xA8\n> W 0x40 0xAC\n{pause}\
+             > R 0x41 -> 0x01\n> W 0x41 0x03\n{pause}\
+             > R 0x7C -> 0x00\n> R 0x7D -> 0x04\n> R 0x40 -> 0xAC\n> R 0x41 -> 0x03\n\
              > @0x69 W 0x0F 0x00\n\
              > @0x69 W 0x10 0x01\n\
              > @0x69 W 0x11 0x00\n"
@@ -473,6 +528,28 @@ mod tests {
     #[test]
     fn i2c_boot_switches_the_accelerometer_on_and_finds_the_gyroscope() {
         let t = i2c_boot();
+        let mut d = Driver::new(TraceI2c::new(&t, 0x18), 0x18, SensorId(0));
+        assert_eq!(d.init(), Ok(()));
+        assert_eq!(d.release().finish(), Ok(()));
+    }
+
+    #[test]
+    fn a_write_the_accelerometer_dropped_is_written_again_alone() {
+        // The rate write is dropped once: only that register is written
+        // again, the switch-on is left alone.
+        let pause = "> @0x69 R 0x00 -> 0x0F\n".repeat(5);
+        let t = format!(
+            "> R 0x00 -> 0x1E\n> @0x68 N\n> @0x69 R 0x00 -> 0x0F\n\
+             > R 0x7C -> 0x03\n> W 0x7C 0x00\n{pause}\
+             > R 0x7D -> 0x00\n> W 0x7D 0x04\n{pause}\
+             > R 0x40 -> 0xA8\n> W 0x40 0xAC\n{pause}\
+             > R 0x41 -> 0x01\n> W 0x41 0x03\n{pause}\
+             > R 0x7C -> 0x00\n> R 0x7D -> 0x04\n\
+             > R 0x40 -> 0xA8\n> W 0x40 0xAC\n{pause}\
+             > R 0x41 -> 0x03\n\
+             > R 0x7C -> 0x00\n> R 0x7D -> 0x04\n> R 0x40 -> 0xAC\n> R 0x41 -> 0x03\n\
+             > @0x69 W 0x0F 0x00\n> @0x69 W 0x10 0x01\n> @0x69 W 0x11 0x00\n"
+        );
         let mut d = Driver::new(TraceI2c::new(&t, 0x18), 0x18, SensorId(0));
         assert_eq!(d.init(), Ok(()));
         assert_eq!(d.release().finish(), Ok(()));
@@ -561,9 +638,12 @@ mod tests {
     fn spi_strips_the_accelerometer_dummy_byte_and_waits_by_delay() {
         let acc = "> R 0x00 -> 0x00 0x00\n\
                    > R 0x00 -> 0xAA 0x1E\n\
-                   > W 0x7D 0x04\n> D 450000\n\
-                   > W 0x7C 0x00\n> D 450000\n\
-                   > W 0x40 0xAC\n> W 0x41 0x03\n\
+                   > R 0x7C -> 0xAA 0x03\n> W 0x7C 0x00\n> D 450000\n\
+                   > R 0x7D -> 0xAA 0x00\n> W 0x7D 0x04\n> D 450000\n\
+                   > R 0x40 -> 0xAA 0xA8\n> W 0x40 0xAC\n> D 450000\n\
+                   > R 0x41 -> 0xAA 0x01\n> W 0x41 0x03\n> D 450000\n\
+                   > R 0x7C -> 0xAA 0x00\n> R 0x7D -> 0xAA 0x04\n\
+                   > R 0x40 -> 0xAA 0xAC\n> R 0x41 -> 0xAA 0x03\n\
                    > R 0x03 -> 0xAA 0x80\n\
                    > R 0x12 -> 0xAA 0x00 0x00 0x00 0x00 0x55 0x05\n\
                    > R 0x22 -> 0xAA 0x3E 0x00\n";
