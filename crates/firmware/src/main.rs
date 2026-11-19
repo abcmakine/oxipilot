@@ -1328,7 +1328,13 @@ async fn mavlink_link(mut class: Transport) -> ! {
                 // downlink queue is nearly empty (Bluetooth carried about
                 // 470 B/s on the first Crazyflie run, less than the streams).
                 let o = OUTPUTS.latest().filter(|_| {
-                    !radio || (tick.is_multiple_of(3) && syslink::backlog() < RADIO_SPARE_BELOW)
+                    !radio
+                        // A guaranteed share (2.5 Hz), so the ground always
+                        // sees the attitude: at 15 packets a second down
+                        // the filler never found room (Bluetooth,
+                        // 2026-11-19: one ATTITUDE in a whole session).
+                        || tick % 10 == 1
+                        || (tick.is_multiple_of(3) && syslink::backlog() < RADIO_SPARE_BELOW)
                 });
                 let mut add =
                     |k: usize, m: &dyn Fn(&mut [u8; MAX_FRAME_LEN], u8) -> usize, seq: &mut u8| {
@@ -1374,12 +1380,13 @@ async fn mavlink_link(mut class: Transport) -> ! {
                     let st = sys_status(&mut imu_errors_seen);
                     add(6, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
                 }
-                if tick % 5 == 4
+                if tick % if radio { 20 } else { 5 } == 4
                     && let Some(h) = height_message()
                 {
-                    // The estimator's height, 5 Hz on both transports, only
-                    // while the height estimate is valid: a ground station can
-                    // stop a climb at a height (40 B a frame, 200 B/s).
+                    // The estimator's height, 5 Hz on USB and 1.25 Hz on
+                    // the radio (the attitude's guaranteed share comes out
+                    // of it there), only while the height estimate is
+                    // valid (40 B a frame).
                     add(7, &|b, s| encode(&h, s, VEHICLE, b), &mut seq);
                 }
                 if let Some(st) = notices::take() {
