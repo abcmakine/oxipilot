@@ -350,6 +350,12 @@ static FW_CRC: AtomicU8 = AtomicU8::new(1);
 mod layout {
     include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 }
+// Task placement (ADR-0031), written by `build.rs` from `tasks.toml`, the
+// MCU file's cores and the board's `[placement]` (or the MCU default):
+// `IO_SWI` and the start lists `io_spawns!`/`io_root!` and
+// `thread_spawns!`/`thread_root!`, each taking the `start!` macro of the
+// executor it fills (`io_main`, `main`).
+include!(concat!(env!("OUT_DIR"), "/placement.rs"));
 /// Where this firmware starts in flash (its vector table).
 const FLASH_BASE: usize = layout::FLASH_ORIGIN + layout::APP_OFFSET;
 /// Firmware region from there: sectors 0-9 (memory.x) minus the offset.
@@ -1120,14 +1126,15 @@ async fn main(_thread: Spawner) {
     // Every I/O task runs on an executor above thread mode; thread mode is
     // left to the flight log writer, whose flash waits then hold up only
     // the log (ADR-0013). Priority 0x70: below USB (0x60) and the control
-    // loop (0x10).
-    // SAFETY: UART4 is unused on this platform and serves only as the
+    // loop (0x10). Which tasks go where is the generated placement.
+    // SAFETY: `IO_SWI` is an interrupt the MCU file lists as free (its
+    // peripheral's driver takes no interrupt); it serves only as the
     // executor's software interrupt.
     unsafe {
         let mut cp = cortex_m::Peripherals::steal();
-        cp.NVIC.set_priority(pac::Interrupt::UART4, 0x70);
+        cp.NVIC.set_priority(IO_SWI, 0x70);
     }
-    let io = IO_EXECUTOR.start(pac::Interrupt::UART4);
+    let io = IO_EXECUTOR.start(IO_SWI);
     let led = image.as_ref().ok().and_then(led::Led::from_image);
     let bat = image.as_ref().ok().and_then(battery::setup);
     let osd_chip = image.as_ref().ok().and_then(osd::setup);
@@ -1144,12 +1151,23 @@ async fn main(_thread: Spawner) {
         )
         .unwrap(),
     );
-    log::run(image.ok()).await
+    // Thread mode's tasks, by their tasks.toml names.
+    macro_rules! start {
+        (log_writer) => {
+            log::run(image.ok()).await
+        };
+    }
+    thread_spawns!(start);
+    thread_root!(start)
 }
 
-/// Starts every I/O task on the I/O executor. Only `Send` values cross
-/// into it (peripheral singletons, the board image, the baro driver); the
-/// USB stack is built here, inside the executor that runs it.
+/// The I/O executor's root: starts every I/O task the generated placement
+/// puts there (`io_spawns!`, in `tasks.toml` order), then runs its root
+/// (`io_root!`, MAVLink over USB). Only `Send` values cross into it
+/// (peripheral singletons, the board image, the baro driver); the USB stack
+/// is built here, inside the executor that runs it. Each task's start code
+/// is its arm of `start!`; whether it starts is decided here at boot, from
+/// the board image (ADR-0008).
 #[embassy_executor::task]
 async fn io_main(
     usb_otg: embassy_stm32::Peri<'static, peripherals::USB_OTG_FS>,
@@ -1195,49 +1213,85 @@ async fn io_main(
     static RESET_HOOK: StaticCell<UsbResetHook> = StaticCell::new();
     builder.handler(RESET_HOOK.init(UsbResetHook));
     let usb = builder.build();
+    // `usb` is started by `mavlink_usb` (tasks.toml): the device first.
     spawner.spawn(usb_task(usb).unwrap());
-    spawner.spawn(log::encoder().unwrap());
-    spawner.spawn(escid::task().unwrap());
-    spawner.spawn(params::hover_save_task().unwrap());
-    if bdshot::running() {
-        spawner.spawn(bdshot::task().unwrap());
+
+    // The start code of each I/O task, by its tasks.toml name.
+    macro_rules! start {
+        (log_encoder) => {
+            spawner.spawn(log::encoder().unwrap())
+        };
+        (escid) => {
+            spawner.spawn(escid::task().unwrap())
+        };
+        (hover_save) => {
+            spawner.spawn(params::hover_save_task().unwrap())
+        };
+        (bdshot) => {
+            if bdshot::running() {
+                spawner.spawn(bdshot::task().unwrap());
+            }
+        };
+        (led) => {
+            if let Some(l) = led {
+                spawner.spawn(led::task(l).unwrap());
+            }
+        };
+        (battery) => {
+            if let Some(b) = bat {
+                spawner.spawn(battery::task(b).unwrap());
+            }
+        };
+        (osd) => {
+            if let Some(o) = osd_chip {
+                spawner.spawn(osd::task(o).unwrap());
+            }
+        };
+        (rc) => {
+            if let Some((u, rx)) = ports.rc.as_ref().and_then(rc::setup) {
+                spawner.spawn(rc::task(u, rx).unwrap());
+            }
+        };
+        (vtx) => {
+            if let Some((u, f)) = ports.vtx.as_ref() {
+                let tramp = *f == oxi_board::ports::UartFunction::Tramp;
+                if let Some((u, rx)) = vtx::setup(u, tramp) {
+                    spawner.spawn(vtx::task(u, rx, tramp).unwrap());
+                }
+            }
+        };
+        (gnss) => {
+            if let Some((u, rx)) = ports.gnss.as_ref().and_then(gnss::setup) {
+                spawner.spawn(gnss::task(u, rx, t0_us).unwrap());
+            }
+        };
+        (mag) => {
+            if let Some(m) = compass {
+                spawner.spawn(mag::task(m, t0_us).unwrap());
+            }
+        };
+        (baro) => {
+            match baro {
+                Ok(b) => {
+                    BARO_STATE.store(BARO_STARTING, Ordering::Relaxed);
+                    spawner.spawn(baro_task(b, t0_us).unwrap());
+                }
+                Err(code) => BARO_STATE.store(code, Ordering::Relaxed),
+            }
+        };
+        // `radio_link` is started by `syslink` (tasks.toml).
+        (syslink) => {
+            if let Some(port) = ports.syslink.as_ref().and_then(syslink::setup) {
+                spawner.spawn(syslink::task(port).unwrap());
+                spawner.spawn(radio_link().unwrap());
+            }
+        };
+        (mavlink_usb) => {
+            mavlink_link(Transport::Usb(class)).await
+        };
     }
-    if let Some(l) = led {
-        spawner.spawn(led::task(l).unwrap());
-    }
-    if let Some(b) = bat {
-        spawner.spawn(battery::task(b).unwrap());
-    }
-    if let Some(o) = osd_chip {
-        spawner.spawn(osd::task(o).unwrap());
-    }
-    if let Some((u, rx)) = ports.rc.as_ref().and_then(rc::setup) {
-        spawner.spawn(rc::task(u, rx).unwrap());
-    }
-    if let Some((u, f)) = ports.vtx.as_ref() {
-        let tramp = *f == oxi_board::ports::UartFunction::Tramp;
-        if let Some((u, rx)) = vtx::setup(u, tramp) {
-            spawner.spawn(vtx::task(u, rx, tramp).unwrap());
-        }
-    }
-    if let Some((u, rx)) = ports.gnss.as_ref().and_then(gnss::setup) {
-        spawner.spawn(gnss::task(u, rx, t0_us).unwrap());
-    }
-    if let Some(m) = compass {
-        spawner.spawn(mag::task(m, t0_us).unwrap());
-    }
-    match baro {
-        Ok(b) => {
-            BARO_STATE.store(BARO_STARTING, Ordering::Relaxed);
-            spawner.spawn(baro_task(b, t0_us).unwrap());
-        }
-        Err(code) => BARO_STATE.store(code, Ordering::Relaxed),
-    }
-    if let Some(port) = ports.syslink.as_ref().and_then(syslink::setup) {
-        spawner.spawn(syslink::task(port).unwrap());
-        spawner.spawn(radio_link().unwrap());
-    }
-    mavlink_link(Transport::Usb(class)).await
+    io_spawns!(start);
+    io_root!(start)
 }
 
 /// MAVLink over the syslink co-processor's radio (ADR-0024 D4).
@@ -1246,15 +1300,8 @@ async fn radio_link() -> ! {
     mavlink_link(Transport::Radio(syslink::Tunnel)).await
 }
 
-/// Executor for every I/O task (see `main`).
-static IO_EXECUTOR: embassy_executor::InterruptExecutor =
-    embassy_executor::InterruptExecutor::new();
-
-#[interrupt]
-fn UART4() {
-    // SAFETY: the executor's own interrupt, started once in `main`.
-    unsafe { IO_EXECUTOR.on_interrupt() }
-}
+// The I/O executor and its software interrupt's handler (generated).
+include!(concat!(env!("OUT_DIR"), "/executors.rs"));
 
 #[embassy_executor::task]
 async fn usb_task(

@@ -1,0 +1,202 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The firmware's task manifest (ADR-0031, the ADR-0007 pattern).
+#
+# Every task the firmware can start, what it publishes and reads on the bus,
+# which peripheral classes its core must reach, which executor kind it runs
+# on and how it is started. `build.rs` joins this file with the MCU file's
+# `[[core]]` entries and the board's `[placement]` (or the MCU's
+# `[placement_default]`) into the executors and the spawn lists
+# (`OUT_DIR/placement.rs`); boardlint checks the same join for every board.
+#
+# Fields of a `[[task]]` (tasks are an array because the order matters: it is
+# the start order on every executor, whatever order a placement lists them in):
+#   name        the name a placement uses
+#   publishes   topics it publishes; reads: topics it reads
+#   needs       peripheral classes its core must reach
+#               (usb, uart, spi, i2c, adc, timer, dma, gpio, flash)
+#   movable     may run on a core other than the control core (default true)
+#   executor    "io" (default: the core's interrupt executor) or "thread"
+#   root        awaited as the executor's root after the spawns (one per executor)
+#   started_by  spawned by that task's start code; placed with it
+#
+# Whether a placed task runs is decided at boot from the board image, as before
+# (no GNSS in the image: no GNSS task). Its start code is the matching arm of
+# the `start!` macro in `src/main.rs`.
+#
+# Bus use as of 2026-11-20, read from the code (`publish`, `latest`,
+# `subscribe` per task, including the functions the task calls). Boot code in
+# `main` before the executors start (the first parameter and OSD tables) is
+# on the control core and not listed.
+
+# --- I/O executor, in today's start order ---
+
+[[task]]
+name = "usb"            # the USB device; built and spawned by mavlink_usb's root
+needs = ["usb"]
+started_by = "mavlink_usb"
+
+[[task]]
+name = "log_encoder"
+reads = ["event_outputs", "outputs"]
+
+[[task]]
+name = "escid"          # ESC identification session: owns the motor lines
+needs = ["timer", "gpio"]
+movable = false
+
+[[task]]
+name = "hover_save"
+reads = ["outputs", "params_table"]
+needs = ["flash"]
+
+[[task]]
+name = "bdshot"         # bidirectional DShot capture of the motor outputs
+publishes = ["esc_rpm"]
+needs = ["timer", "dma"]
+movable = false
+
+[[task]]
+name = "led"
+reads = ["outputs"]
+needs = ["gpio"]
+
+[[task]]
+name = "battery"
+publishes = ["battery"]
+reads = ["params_table"]
+needs = ["adc"]
+
+[[task]]
+name = "osd"
+reads = ["osd_table", "params_table", "outputs", "gnss_fix"]
+needs = ["spi"]
+
+[[task]]
+name = "rc"
+publishes = ["rc_frame", "rc_device"]
+needs = ["uart"]
+
+[[task]]
+name = "vtx"
+publishes = ["vtx_status"]
+reads = ["params_table", "outputs"]
+needs = ["uart"]
+
+[[task]]
+name = "gnss"
+publishes = ["gnss_fix", "gnss_raw", "gnss_status"]
+needs = ["uart"]
+
+[[task]]
+name = "mag"
+publishes = ["mag"]
+reads = ["params_table"]
+needs = ["i2c"]
+
+[[task]]
+name = "baro"
+publishes = ["baro"]
+needs = ["i2c"]
+
+[[task]]
+name = "syslink"        # the Crazyflie's radio co-processor link
+publishes = ["battery"]
+needs = ["uart", "gpio"]
+
+[[task]]
+name = "radio_link"     # MAVLink over the syslink radio; spawned with syslink
+publishes = ["commands", "param_changes", "rc_frame", "osd_table"]
+reads = ["outputs", "params_table", "osd_table", "gnss_fix", "gnss_raw",
+         "gnss_status", "rc_device", "vtx_status", "baro"]
+started_by = "syslink"
+
+[[task]]
+name = "mavlink_usb"    # MAVLink over USB: the I/O executor's root
+publishes = ["commands", "param_changes", "rc_frame", "osd_table"]
+reads = ["outputs", "params_table", "osd_table", "gnss_fix", "gnss_raw",
+         "gnss_status", "rc_device", "vtx_status", "baro"]
+needs = ["usb"]
+movable = true
+root = true
+
+# --- thread mode ---
+
+[[task]]
+name = "log_writer"     # flight-log writer: its flash waits hold up only the log
+needs = ["spi", "flash"]
+executor = "thread"
+root = true
+
+# --- the control interrupt ---
+
+[control]
+publishes = ["outputs", "event_outputs", "params_table"]
+reads = ["baro", "battery", "rc_frame", "gnss_fix", "mag", "esc_rpm",
+         "commands", "param_changes"]
+
+# --- topics (the 16 statics of the firmware; P4 generates their types) ---
+
+[topic.esc_rpm]         # bdshot::SAMPLE
+type = "core_types::EscRpmSample"
+depth = 1
+
+[topic.battery]         # battery::SAMPLE
+type = "core_types::BatterySample"
+depth = 1
+
+[topic.gnss_fix]        # gnss::FIX
+type = "core_types::GnssFix"
+depth = 2
+
+[topic.gnss_raw]        # gnss::RAW
+type = "oxi_mavlink::GpsRawInt"
+depth = 1
+
+[topic.gnss_status]     # gnss::STATUS
+type = "oxi_drivers::gnss::ubx::SetupStatus"
+depth = 1
+
+[topic.mag]             # mag::SAMPLE
+type = "core_types::MagSample"
+depth = 2
+
+[topic.baro]            # BARO (main.rs)
+type = "core_types::BaroSample"
+depth = 2
+
+[topic.rc_frame]        # rc::FRAME
+type = "core_types::RcInput"
+depth = 1
+
+[topic.rc_device]       # rc::DEVICE
+type = "oxi_drivers::rc::crsf::DeviceInfo"
+depth = 1
+
+[topic.osd_table]       # osd::TABLE
+type = "oxi_osd::settings::Table"
+depth = 1
+
+[topic.params_table]    # params::TABLE
+type = "core_autopilot::params::Params"
+depth = 1
+
+[topic.param_changes]   # params::CHANGES
+type = "core_types::ParamUpdate"
+depth = 4
+
+[topic.vtx_status]      # vtx::STATUS
+type = "vtx::Status"
+depth = 1
+
+[topic.outputs]         # OUTPUTS (main.rs)
+type = "core_types::Outputs"
+depth = 2
+
+[topic.event_outputs]   # EVENT_OUTPUTS (main.rs)
+type = "core_types::Outputs"
+depth = 4
+
+[topic.commands]        # COMMANDS (main.rs)
+type = "core_types::StampedCommand"
+depth = 4

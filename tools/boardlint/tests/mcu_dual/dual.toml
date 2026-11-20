@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+# A synthetic two-core, two-image MCU for the placement checks (no such MCU
+# file is in mcu/; the first real one comes with the H7 port, ADR-0031 P7).
+[mcu]
+name = "dual"
+source = "test"
+
+[[core]]
+id = "m7"
+target = "thumbv7em-none-eabihf"
+image = 0
+control = true
+swi = ["SWI0"]
+
+[[core]]
+id = "m4"
+target = "thumbv7em-none-eabihf"
+image = 1
+control = true
+swi = ["SWI1"]
+peripherals = ["uart", "i2c", "spi", "adc", "gpio"]
+
+[placement_default]
+control = "m7"
+m7 = { io = "*", thread = ["log_writer"] }

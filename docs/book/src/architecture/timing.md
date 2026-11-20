@@ -13,7 +13,7 @@ or a sensor bus retry can therefore never delay a control step.
 | TIM7 interrupt, 96 kHz, **only during an ESC identification session** | `0x00` (above the control loop) | one-wire software UART tick on one motor pin, a few dozen instructions ([ESC link](../subsystems/esc-link.md)); TIM5 (Embassy's time driver) shares priority 0 |
 | TIM6 interrupt, the board's `loop_hz` (1 kHz by default) | highest of the steady state (`0x10`) | read the IMU (SPI, or I2C on a board whose IMU is on I2C), take the newest baro sample, RC frame, parameter changes and commands, `Autopilot::step`, feed the flight log, keep the notices, send the DShot frames, publish outputs, feed the watchdog ([Life of a control step](control-step.md)) |
 | USB (OTG_FS) interrupt | `0x60` | USB stack |
-| I/O executor (interrupt `UART4` as software interrupt) | `0x70` | USB device (its bus-reset hook cancels stale USB packets), MAVLink link (every packet write gives up after 100 ms), RC, barometer, VTX tasks, ESC identification session, the OSD (10 frames a second, blocking SPI calls of at most 128 bytes, [Analog OSD](../subsystems/osd.md)) |
+| I/O executor (interrupt `UART4` as software interrupt: the first `swi` of the MCU file's core) | `0x70` | USB device (its bus-reset hook cancels stale USB packets), MAVLink link (every packet write gives up after 100 ms), RC, barometer, VTX tasks, ESC identification session, the OSD (10 frames a second, blocking SPI calls of at most 128 bytes, [Analog OSD](../subsystems/osd.md)) |
 | Thread mode | lowest | flight log writer: waits for the flash (a 64 KB erase ~150 ms) hold up nothing else (ADR-0013) |
 
 The control state is owned by the interrupt (`IsrCell`): `main` writes it
@@ -63,6 +63,49 @@ cross a core (`Smp`, a lock-free single-writer sequence ring in one
 image; `Shm`, the same ring in memory shared by separate images) are
 later packages of ADR-0031 (roadmap track BC) and do not exist yet. The
 trait is sealed: only `oxi-bus` defines lanes.
+
+## Which task runs where (ADR-0031)
+
+The table above is not written in the firmware: it is generated at build
+time from three tables.
+
+- `crates/firmware/tasks.toml`, the **task manifest**: every task as a
+  `[[task]]` (in start order) with the topics it publishes and reads,
+  the peripheral classes it `needs`, its `executor` kind (`io` or
+  `thread`), whether it is the executor's `root` (awaited after the
+  spawns) or `started_by` another task, and whether it is `movable` off
+  the control core; the `[control]` section is the control interrupt's
+  own topic use; `[topic.<name>]` lists the 16 topics.
+- The MCU file's `[[core]]` entries (`id`, `target`, `image`, `control`,
+  `swi`, optional `peripherals`) and its `[placement_default]`.
+- The board file's optional `[placement]`
+  ([Board definition](../subsystems/board-image.md#task-placement-placement)).
+
+`build.rs` joins them with `oxi_board::placement::lint` (the same checks
+boardlint runs) and writes `OUT_DIR/placement.rs` and
+`OUT_DIR/executors.rs`: the executor static, the `swi` interrupt's
+handler and pend constant (`IO_SWI`), and per executor kind the start
+list as a macro (`io_spawns!` / `io_root!`, `thread_spawns!` /
+`thread_root!`). Each list invokes the firmware's `start!` arm of a
+task by its manifest name; the arm holds the boot-time condition (is the
+GNSS in the board image?) and the spawn, so **where** a task runs is
+build time and **whether** it runs stays a boot decision (ADR-0008).
+
+On the F405 the default gives, in this order: the USB device (started
+by `mavlink_usb`, which builds it), `log_encoder`, `escid`, `hover_save`,
+`bdshot`, `led`, `battery`, `osd`, `rc`, `vtx`, `gnss`, `mag`, `baro`,
+`syslink` (which starts `radio_link`), then MAVLink over USB as the
+executor's root; thread mode runs `log_writer`. That is exactly the
+order `io_main` had written out by hand, and the F405 flash image is
+byte-identical to the one before placement existed (flash 310092 B, RAM
+98848 B, `hotpath` on its baseline). A host test
+(`oxi_board::placement::tests::the_f405_default_is_todays_spawn_order`)
+holds the order.
+
+To add a task: write it into `tasks.toml` at its place in the start
+order, add its `start!` arm in `io_main` (or `main` for thread mode),
+and run boardlint; a task the manifest names but the code has no arm for
+is a compile error, and a task no placement covers is a boardlint error.
 
 ## Loop rate from the board image
 

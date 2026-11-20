@@ -50,6 +50,11 @@ pub struct BoardDef {
     /// board with a `flash` sensor logs to that flash, as before.
     #[serde(default)]
     pub log: Option<LogDef>,
+    /// Which task runs on which core (ADR-0031). Absent: the MCU file's
+    /// `[placement_default]`. A build-time table: the firmware is built
+    /// for it (`crates/firmware/build.rs`); the board image does not carry it.
+    #[serde(default)]
+    pub placement: Option<crate::placement::Placement>,
 }
 
 /// The `[log]` section: the log destinations the board offers

@@ -61,6 +61,11 @@ that the one firmware binary reads at boot. Background:
    lists timer update requests (`tim1_up`): bidirectional DShot's reply
    capture is placed from them (ADR-0025; [Board image](../subsystems/board-image.md#bidirectional-dshot-capture)).
    Without them a DShot board passes with a warning and plain DShot only.
+   A new MCU table also lists its cores (`[[core]]`: `id`, `target`,
+   `image`, `control`, `swi`, optionally `peripherals`) and the
+   `[placement_default]` a board without `[placement]` gets (ADR-0031;
+   [Task placement](../subsystems/board-image.md#task-placement-placement)).
+   A single-core board leaves `[placement]` out.
 6. **Lint and build the image:**
 
    ```sh
@@ -71,8 +76,10 @@ that the one firmware binary reads at boot. Background:
    conflicts, alternate functions, motor timer channels, a conflict-free
    DMA assignment, I2C addresses, driver ids and buses against the
    manifest, port functions against what each UART can do
-   (`oxi_board::ports::check`), and that the log flash is not on the IMU's
-   bus. It writes `target/boards/<uid>.oxb` (`OXB1`, image version 4,
+   (`oxi_board::ports::check`), that the log flash is not on the IMU's
+   bus, and the task placement (the board's `[placement]` or the MCU
+   default) against `crates/firmware/tasks.toml` (`--tasks` names another
+   manifest). It writes `target/boards/<uid>.oxb` (`OXB1`, image version 4,
    CRC-32).
 7. **Flash** the firmware (if not already) and the image to sector 11:
 
@@ -118,6 +125,7 @@ that the one firmware binary reads at boot. Background:
 | Miss | Caught by |
 |---|---|
 | Schema, pins, conflicts, DMA, drivers, ports | `boardlint` (lints every file in `boards/`) |
+| Task placement: unknown task or core, a task placed twice or not at all, `needs` a core lacks, a topic written from two cores | `boardlint`, and the firmware build for `OXI_BOARD` |
 | Pin function not in the MCU table | `boardlint` (error); unverified table entries: warning |
 | Rotation, motor order, crystal frequency | only the desk (a wrong crystal: USB does not enumerate) |
 | Firmware built for another `app_offset`, a `loop_hz` the firmware does not run | boot fault, arming refused |

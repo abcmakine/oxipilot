@@ -278,6 +278,60 @@ the field a board runs 1 kHz as before. Any other rate is the boot fault
 created, the check comes first) instead of a silent 1 kHz, and boardlint
 warns about it. What the rate changes in the firmware: [Timing](../architecture/timing.md#loop-rate-from-the-board-image).
 
+## Task placement (`[placement]`)
+
+Which task runs on which core and executor (ADR-0031). A **build-time**
+table like `app_offset`: the firmware is built for it, the board image
+does not carry it (its format is unchanged). Every board in the
+repository is single-core and leaves the section out; it then gets the
+MCU file's `[placement_default]` (on the F405: everything on core `m4`,
+the log writer in thread mode, every other task on the I/O executor). A
+board that wants to be explicit writes:
+
+```toml
+[placement]
+control = "m4"            # the core that runs the control interrupt
+
+[placement.m4]            # one section per core it uses
+io = ["usb", "mavlink_usb", "radio_link", "log_encoder", "escid", "hover_save",
+      "bdshot", "led", "battery", "osd", "rc", "vtx", "gnss", "mag", "baro", "syslink"]
+thread = ["log_writer"]
+```
+
+A list may be `"*"` (once in the whole placement): every task not named
+elsewhere. The task names are the `[[task]]` names of
+`crates/firmware/tasks.toml`; the order of a list does not matter (the
+start order is the manifest's), so the section above builds exactly the
+default binary. The MCU file names the cores:
+
+```toml
+[[core]]
+id = "m4"
+target = "thumbv7em-none-eabihf"
+image = 0                 # cores of one image share one build
+control = true            # may host the control interrupt
+swi = ["UART4"]           # interrupts free to pend I/O executors
+# peripherals = [...]     # classes the core reaches; absent: all
+
+[placement_default]
+control = "m4"
+m4 = { io = "*", thread = ["log_writer"] }
+```
+
+boardlint (and the firmware build) reject: a core the MCU does not have;
+a `control` core without `control = true`; `control` listed as a task; a
+task the manifest does not know, placed twice, or not placed; a task on
+an executor kind it does not run on; a `movable = false` task off the
+control core; a task away from the task that starts it (`started_by`);
+two roots on one executor; a task whose `needs` its core does not reach;
+a topic published from two cores, or crossing cores without
+`plain = true`; more I/O executors than `swi` interrupts; a `swi`
+interrupt of a bus the board uses (a `[uart.*]` port does not count: the
+UART driver takes no interrupt). Until the cross-core lanes exist (BC3,
+BC4), no topic is plain, so a placement on two cores is refused. The
+firmware build handles one core per image; how it is generated:
+[Timing](../architecture/timing.md#which-task-runs-where-adr-0031).
+
 ## Further LEDs
 
 `[led.<name>]` with `pin` and `active_low` (required, boards wire both

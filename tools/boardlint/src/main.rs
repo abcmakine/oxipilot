@@ -2,12 +2,14 @@
 //! Validates board definitions against the MCU capability table (ADR-0008, levels 1-2).
 //!
 //! ```text
-//! boardlint [--mcu-dir DIR] [--drivers MANIFEST] [-v] BOARD.toml...
+//! boardlint [--mcu-dir DIR] [--drivers MANIFEST] [--tasks MANIFEST] [-v] BOARD.toml...
 //! ```
 //!
 //! Each board's MCU table is read from `<DIR>/<board.mcu>.toml` (default
 //! `mcu`); sensor types and UART functions are checked against the driver
-//! manifest (default `crates/drivers/manifest.toml`). Exit code: 0 all boards passed (warnings possible), 1 at least one board
+//! manifest (default `crates/drivers/manifest.toml`), and the task
+//! placement (the board's `[placement]` or the MCU's default, ADR-0031)
+//! against the firmware's task manifest (default `crates/firmware/tasks.toml`). Exit code: 0 all boards passed (warnings possible), 1 at least one board
 //! was rejected, 2 usage error, unreadable file or corrupt MCU table.
 
 use std::collections::BTreeMap;
@@ -17,10 +19,10 @@ use std::process::ExitCode;
 use oxi_board::drivers::DriverCatalog;
 use oxi_board::lint::Severity;
 use oxi_board::mcu::McuDef;
-use oxi_board::{board, lint, mcu};
+use oxi_board::placement::TaskManifest;
+use oxi_board::{board, lint, mcu, placement};
 
-const USAGE: &str =
-    "usage: boardlint [--mcu-dir DIR] [--drivers MANIFEST] [--image-dir DIR] [-v] BOARD.toml...";
+const USAGE: &str = "usage: boardlint [--mcu-dir DIR] [--drivers MANIFEST] [--tasks MANIFEST] [--image-dir DIR] [-v] BOARD.toml...";
 
 /// The result for one board.
 enum Outcome {
@@ -33,6 +35,7 @@ enum Outcome {
 fn main() -> ExitCode {
     let mut mcu_dir = PathBuf::from("mcu");
     let mut manifest = PathBuf::from("crates/drivers/manifest.toml");
+    let mut tasks_path = PathBuf::from("crates/firmware/tasks.toml");
     let mut image_dir: Option<PathBuf> = None;
     let mut verbose = false;
     let mut files = Vec::new();
@@ -50,6 +53,10 @@ fn main() -> ExitCode {
             "--drivers" => match args.next() {
                 Some(f) => manifest = f.into(),
                 None => return usage("--drivers needs a manifest file"),
+            },
+            "--tasks" => match args.next() {
+                Some(f) => tasks_path = f.into(),
+                None => return usage("--tasks needs a manifest file"),
             },
             "-v" | "--verbose" => verbose = true,
             "-h" | "--help" => {
@@ -75,6 +82,17 @@ fn main() -> ExitCode {
         }
     };
 
+    let tasks = match std::fs::read_to_string(&tasks_path)
+        .map_err(|e| e.to_string())
+        .and_then(|t| TaskManifest::parse(&t).map_err(|e| e.to_string()))
+    {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("boardlint: task manifest {}: {e}", tasks_path.display());
+            return ExitCode::from(2);
+        }
+    };
+
     let mut mcus: BTreeMap<String, Result<McuDef, String>> = BTreeMap::new();
     let (mut rejected, mut broken) = (0, 0);
     for f in &files {
@@ -82,6 +100,7 @@ fn main() -> ExitCode {
             f,
             &mcu_dir,
             &drivers,
+            &tasks,
             &mut mcus,
             verbose,
             image_dir.as_deref(),
@@ -114,6 +133,7 @@ fn check(
     path: &Path,
     mcu_dir: &Path,
     drivers: &DriverCatalog,
+    tasks: &TaskManifest,
     mcus: &mut BTreeMap<String, Result<McuDef, String>>,
     verbose: bool,
     image_dir: Option<&Path>,
@@ -146,7 +166,8 @@ fn check(
         }
     };
 
-    let report = lint::lint(&def, table, drivers);
+    let mut report = lint::lint(&def, table, drivers);
+    let placed = placement::lint(Some(&def), table, tasks, &mut report);
     for d in &report.diagnostics {
         eprintln!("{p}: {d}");
     }
@@ -177,6 +198,16 @@ fn check(
     if verbose {
         for (req, choice) in &report.assignment {
             println!("  {req} -> {choice}");
+        }
+        for c in placed.iter().flat_map(|p| &p.cores) {
+            for (kind, slot) in [("io", &c.io), ("thread", &c.thread)] {
+                if !slot.is_empty() {
+                    println!(
+                        "  {}.{kind}: spawn {:?}, root {:?}, started by others {:?}",
+                        c.id, slot.spawns, slot.root, slot.started
+                    );
+                }
+            }
         }
     }
     Outcome::Ok

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Placement errors on the real F405 table (ADR-0031): an unknown task, a
+# task placed twice, the control interrupt listed as a task, and every task
+# not listed left unplaced (no "*").
+[board]
+name = "Test"
+mcu = "stm32f405"
+uid = "test"
+
+[placement]
+control = "m4"
+
+[placement.m4]
+io = ["usb", "mavlink_usb", "gnss", "gnss", "sonar", "control"]
+thread = ["log_writer"]

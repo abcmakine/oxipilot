@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# The ADR-0031 dual-core example on the synthetic MCU (with the syslink
+# tasks and the battery, which share a topic, on the control core). It passes
+# only once its cross-core topics are plain; with today's manifest it is
+# rejected for that.
+[board]
+name = "Test"
+mcu = "dual"
+uid = "dual-good"
+
+[placement]
+control = "m7"
+
+[placement.m7]
+io = ["usb", "mavlink_usb", "escid", "bdshot", "rc", "hover_save", "log_encoder", "syslink", "radio_link", "battery"]
+thread = ["log_writer"]
+
+[placement.m4]
+io = ["gnss", "mag", "baro", "osd", "vtx", "led"]
