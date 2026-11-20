@@ -225,6 +225,15 @@ Gate F = the plan's Phase 2 gate.
 | G6 | Commercial licence programme | owner |
 | G7 | `logdec` licence decision (GPL or split schema) | owner |
 
+## Open decisions
+
+Raised, not decided. Each is looked at when its step comes up; none is
+work yet.
+
+| Id | Question | Where it bites | Raised |
+|---|---|---|---|
+| OD1 | **Vehicle class.** Should a board carry only what its vehicle class uses? Today one firmware serves every frame (ADR-0016) and F2 says "class by parameter, without reflashing". The other way, as PX4 does with the modules a board file lists: every parameter carries a class tag (common, multirotor, plane, rover), the class is chosen at build time, and the board file says which classes the board is for, so a plane board holds no multirotor code or parameters. Measured today: 95 parameters cost 2005 B of flash, so the parameters are cheap; the code behind them and the parameter list the user sees are the real cost. The tag is cheap to add early; the split waits for a second class and a size measurement. | F2, F3, F4; the parameter table and `paramgen`; the ground station's parameter pages | 2026-11-20, owner |
+
 ## Order and dependencies
 
 ```
