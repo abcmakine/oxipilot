@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0031: The bus across cores, and which task runs on which core
 
-**Status:** Accepted (2026-11-20); amended 2026-11-20 (P2 as built, see "Amendments"); amended 2026-11-20 (the cross-core cell in safe Rust, P3 as built, see "Amendments: the safe cell"). The owner's answers to the open
+**Status:** Accepted (2026-11-20); amended 2026-11-20 (P2 as built, see "Amendments"); amended 2026-11-20 (the cross-core cell in safe Rust, P3 as built, see "Amendments: the safe cell"); amended 2026-11-21 (the derive made cheaper, ibid. 7). The owner's answers to the open
 questions are under "Decided by the owner"; P1 of the staged plan is the
 first package. Touches ADR-0002 (the control path), ADR-0006 (determinism), ADR-0007
 (build-time manifests), ADR-0008 (runtime board definition), ADR-0026 (the
@@ -726,3 +726,51 @@ first wording is kept there, marked "first written as".
    the gate takes about two minutes on the development machine (the
    two-reader N = 1 model is 90 s of it). `LOOM_MAX_PREEMPTIONS` deepens a
    run by hand. Miri is not used (decision 5).
+7. **The derive made cheaper (2026-11-21), still safe.** The three causes
+   of 5 were addressed in `oxi-plain` and its derive; everything stays
+   `#![forbid(unsafe_code)]`.
+   - `Field` now writes to a `Sink` and reads from a `Source` (word by
+     index, `put(&self, dst, at)` / `get(src, at)`), so the `Smp` slot is
+     written and read in place through its `AtomicU32`s: no stack image,
+     no clearing, no copy loop. A decoded value is kept only if the slot's
+     second mark matches, as before; a torn image may decode to a valid
+     `T` or to `None` and is dropped either way.
+   - Small values share words: `Field::BITS` (`bool` 1, `u8`/`i8` 8,
+     `u16`/`i16` 16, a fieldless enum's tag in as few bits as its variants
+     need, and any struct, enum, array, tuple or `Option` made only of
+     such values within 32 bits). Consecutive small fields pack low bits
+     first; a field that would cross a word starts the next word; whole
+     words start on a word boundary. Positions are constants. Small array
+     elements share words (`ParamId`'s 16 bytes are 4 words). An enum is
+     its tag followed by the variant's fields laid out like a struct's.
+     The `Outputs` image went from 249 to 140 words (the type is 144).
+   - A fieldless enum whose discriminants are the declaration indices is
+     written with `as` and read with one range check and a table load (no
+     jump table). An enum with payloads still decodes through a jump
+     table (`Event`, 34 variants).
+   - Invalid patterns still give `None`: an enum tag with no variant, an
+     `Option` tag other than 0/1, a set bit that no field claims in a word
+     that holds small fields (this check is about 100 of the 1014
+     instructions of `Outputs` latest), an integer standing alone with
+     bits outside its type, a surrogate `char`, too few words. Whole words
+     past a shorter enum variant or a `None` are not written in place and
+     not read.
+   - Static instructions, measured as in 5 (same probe, rebuilt):
+
+     | `opt-level = "z"` | `Outputs` before | after | `Vec3` before | after |
+     |---|---|---|---|---|
+     | `to_words` | 464 | 377 | — | — |
+     | `from_words` | 1742 | 942 | — | — |
+     | `Local::publish` / `latest` | 40 / 43 | 40 / 43 | 33 / 32 | 33 / 32 |
+     | `Smp::publish` / `latest` | 544 / 1707 | 460 / 1014 | 68 / 77 | 59 / 66 |
+
+     At `opt-level = 3`: `Outputs` `Smp` publish 620 -> 559, latest 1778
+     -> 1328; `Vec3` 57 / 194 both before and after (the 194 is the four
+     read attempts unrolled, not the conversion). A `Vec3` publish is now
+     three loads and three stores between the protocol's marks.
+   - **A cycle measurement on a board is pending.** The firmware feature
+     `plain-bench` (off by default; off, the flash image is byte for byte
+     the normal one) times all eight cases once at boot and reports them
+     in the STATUSTEXT rotation (book, "Timing"). Decision 5's condition
+     (the cost shown in the control interrupt on a real target, and the
+     derive not fixable) is still to be judged against those numbers.

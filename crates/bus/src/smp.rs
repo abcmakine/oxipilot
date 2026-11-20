@@ -16,8 +16,10 @@
 //!
 //! Every shared location is an atomic, so a reader racing the writer is
 //! never a data race in Rust's model: a torn copy can be loaded, but it is
-//! recognised by the marks and dropped before it is turned into a `T`, and
-//! [`Plain::from_words`] could not make an invalid `T` from it anyway.
+//! recognised by the marks and dropped before it is handed out, and the
+//! field-wise decoding could not make an invalid `T` from it anyway. The
+//! message is stored straight into the atomic words and decoded straight
+//! out of them: there is no intermediate copy of the image.
 //!
 //! The marks are 32-bit: `2k + 2`, wrapping. A reader would accept a wrong
 //! message only if exactly a multiple of 2^31 messages were written into
@@ -26,7 +28,7 @@
 
 use core::marker::PhantomData;
 
-use oxi_plain::{Plain, WordArray};
+use oxi_plain::{Plain, Sink, Source, WordArray};
 
 use crate::{Lane, NewCell, Smp, Subscriber, Topic, sealed};
 
@@ -71,11 +73,32 @@ pub trait AtomicImage: WordArray + sealed::Sealed {
     #[cfg(loom)]
     fn zeroed() -> Self::Atomic;
 
-    /// Loads every word, relaxed.
-    fn load(src: &Self::Atomic) -> Self;
+    /// Writes `msg`'s image straight into the words (relaxed stores, one per
+    /// word, no intermediate copy).
+    fn store<T: Plain>(dst: &Self::Atomic, msg: &T);
 
-    /// Stores every word, relaxed.
-    fn store(dst: &Self::Atomic, words: &Self);
+    /// Reads a `T` straight out of the words (relaxed loads, one per word).
+    fn load<T: Plain>(src: &Self::Atomic) -> Option<T>;
+}
+
+/// The atomic words as a [`Sink`] / [`Source`] for the field-wise
+/// conversion.
+struct Words<'a, const K: usize>(&'a [AtomicU32; K]);
+
+impl<const K: usize> Sink for Words<'_, K> {
+    #[inline(always)]
+    fn set(&mut self, at: usize, word: u32) {
+        if let Some(a) = self.0.get(at) {
+            a.store(word, Ordering::Relaxed);
+        }
+    }
+}
+
+impl<const K: usize> Source for Words<'_, K> {
+    #[inline(always)]
+    fn word(&self, at: usize) -> Option<u32> {
+        Some(self.0.get(at)?.load(Ordering::Relaxed))
+    }
 }
 
 impl<const K: usize> sealed::Sealed for [u32; K] {}
@@ -95,20 +118,14 @@ impl<const K: usize> AtomicImage for [u32; K] {
         core::array::from_fn(|_| AtomicU32::new(0))
     }
 
-    #[inline]
-    fn load(src: &Self::Atomic) -> Self {
-        let mut w = [0; K];
-        for (d, s) in w.iter_mut().zip(src) {
-            *d = s.load(Ordering::Relaxed);
-        }
-        w
+    #[inline(always)]
+    fn store<T: Plain>(dst: &Self::Atomic, msg: &T) {
+        msg.put(&mut Words(dst), 0);
     }
 
-    #[inline]
-    fn store(dst: &Self::Atomic, words: &Self) {
-        for (d, s) in dst.iter().zip(words) {
-            d.store(*s, Ordering::Relaxed);
-        }
+    #[inline(always)]
+    fn load<T: Plain>(src: &Self::Atomic) -> Option<T> {
+        T::get(&Words(src), 0)
     }
 }
 
@@ -313,7 +330,7 @@ where
             let m = mark(k);
             slot.seq.store(m.wrapping_sub(1), Ordering::Relaxed);
             fence(Ordering::Release);
-            <T::Words as AtomicImage>::store(&slot.words, &msg.to_words());
+            <T::Words as AtomicImage>::store(&slot.words, &msg);
             slot.seq.store(m, Ordering::Release);
             r.written.store(k, k + 1);
         }
@@ -384,12 +401,14 @@ where
         if slot.seq.load(Ordering::Acquire) != m {
             return None;
         }
-        let words = <T::Words as AtomicImage>::load(&slot.words);
+        // Decoded while loading: a torn copy may decode to a valid `T` or
+        // to `None`, never to an invalid value, and it is dropped below.
+        let msg = <T::Words as AtomicImage>::load::<T>(&slot.words);
         fence(Ordering::Acquire);
         if slot.seq.load(Ordering::Relaxed) != m {
             return None;
         }
-        T::from_words(&words)
+        msg
     }
 }
 

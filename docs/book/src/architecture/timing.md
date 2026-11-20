@@ -78,9 +78,17 @@ overlapping `publish` is refused and counted (`refused()`).
 An `Smp` topic's message must implement `oxi_plain::Plain`
 (`crates/plain`), a safe conversion to and from 32-bit words written by
 `#[derive(Plain)]` (`crates/plain-derive`, no dependencies): field by
-field, `f32` by its bits, 64-bit values as two words, enums as a tag word
-and the largest payload. Decoding returns an `Option`: an invalid `bool`
-or enum tag is no value, never an invalid `T`.
+field, `f32` by its bits, 64-bit values as two words. Small values share
+words: `bool` takes 1 bit, `u8`/`i8` 8, `u16`/`i16` 16, a fieldless
+enum's tag as few bits as its variants need, and consecutive small fields
+are packed low bits first (a field that would cross a word starts the
+next one); a struct, enum, array or `Option` made only of small values
+and within 32 bits is itself small. An enum is its tag followed by the
+variant's fields. The conversion writes straight into the slot's atomics
+and reads straight out of them, with no copy of the image in between.
+Decoding returns an `Option`: an enum tag with no variant, an `Option`
+tag other than 0/1 or a set bit that no field uses is no value, never an
+invalid `T`.
 
 ```rust,ignore
 #[derive(Clone, Copy, oxi_plain::Plain)]
@@ -90,11 +98,29 @@ static MAG: Topic<MagSample, 2, Smp> = Topic::new();
 ```
 
 `core-types` derives it for `Outputs` and everything inside it behind the
-optional `plain` feature (off in the firmware). The conversion costs more
-than a copy (an `Outputs` publish is ~540 instructions against ~40 on
-`Local`; ADR-0031 "Amendments: the safe cell" has the numbers), which is
+optional `plain` feature (off in the firmware). The conversion still costs
+more than a copy (an `Outputs` publish is ~460 static instructions and
+`latest` ~1010 against ~40 on `Local`; a `Vec3` 59 / 66 against 33 / 32;
+ADR-0031 "Amendments: the safe cell" has the numbers), which is
 why no topic uses `Smp` yet. `Shm`, the same ring in memory shared by
 separate images, is a later package (roadmap track BC).
+
+The cost in cycles on a board comes from a bench build: the firmware's
+feature `plain-bench` (off by default; off, the binary is byte for byte
+the normal one) times `Local` and `Smp` publish and latest for a `Vec3`
+and for `Outputs` once at boot, right after the estimator bench and in the
+same way (from `main`, before the control timer starts, DWT cycle
+counter, interrupts not masked), 301 times each, and adds four lines to
+the 1 Hz STATUSTEXT rotation, minimum and median in CPU cycles, net of
+the counter read:
+
+```text
+plain <vec3|outputs> <local|smp> pub <min>/<median> lat <min>/<median>
+```
+
+```sh
+cd crates/firmware && cargo build --release --features plain-bench
+```
 
 ## Which task runs where (ADR-0031)
 

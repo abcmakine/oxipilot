@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `derive(Plain)` and the primitive images: values round-trip, invalid
-//! patterns give no value.
+//! `derive(Plain)` and the primitive images: values round-trip, small
+//! fields share words, invalid patterns give no value.
 
 use oxi_plain::{Field, Plain, WordArray};
 
@@ -62,25 +62,26 @@ fn message() -> Message {
     }
 }
 
-/// The word index of `Message::flag`: after `t_us` (2 words) and `id` (1).
-const FLAG: usize = 3;
-/// The word index of `Message::mode`.
-const MODE: usize = 4;
+/// The word holding `Message::id` (bits 0..8), `flag` (bit 8) and `mode`
+/// (bits 9..11), after `t_us`'s two words.
+const SMALL: usize = 2;
 
 #[test]
 fn a_derived_type_round_trips_through_its_words() {
     let m = message();
     let w = m.to_words();
     assert_eq!(Message::from_words(&w), Some(m));
+    assert_eq!(w[SMALL], 200 | 1 << 8 | 2 << 9);
 }
 
 #[test]
-fn the_word_count_is_the_sum_of_the_fields() {
-    // Event: tag + the largest payload (u64 + bool + Mode = 4) = 5.
-    assert_eq!(Event::WORDS, 5);
-    // u64 2, Id 1, bool 1, Mode 1, f32 1, i16 1, usize 2, Option<f32> 2,
-    // 3 x Option<(u32, Event)> = 3 x 7, Unit 0, (i8, char) 2.
-    assert_eq!(Message::WORDS, 2 + 1 + 1 + 1 + 1 + 1 + 2 + 2 + 21 + 2);
+fn the_word_count_follows_the_packed_layout() {
+    // Event: a 2-bit tag; Big = tag word + u64 (2) + bool and Mode in one
+    // word = 4.
+    assert_eq!(Event::WORDS, 4);
+    // u64 2, {Id, bool, Mode} 1, f32 1, i16 1, usize 2, Option<f32> 2,
+    // 3 x Option<(u32, Event)> = 3 x 6, Unit 0, (i8, char) 2.
+    assert_eq!(Message::WORDS, 2 + 1 + 1 + 1 + 2 + 2 + 18 + 2);
     assert_eq!(
         <<Message as Plain>::Words as WordArray>::LEN,
         Message::WORDS
@@ -88,46 +89,151 @@ fn the_word_count_is_the_sum_of_the_fields() {
 }
 
 #[test]
-fn a_bool_word_that_is_neither_zero_nor_one_is_no_value() {
+fn small_fields_share_a_word_and_one_that_does_not_fit_starts_the_next() {
+    #[derive(Clone, Copy, PartialEq, Debug, Plain)]
+    struct S {
+        a: u16,
+        b: u8,
+        c: u16,
+        d: bool,
+    }
+    let s = S {
+        a: 0xBEEF,
+        b: 0x12,
+        c: 0x3456,
+        d: true,
+    };
+    assert_eq!(S::WORDS, 2);
+    assert_eq!(s.to_words(), [0x12_BEEF, 0x1_3456]);
+    assert_eq!(S::from_words(&s.to_words()), Some(s));
+}
+
+#[test]
+fn a_type_made_of_small_fields_is_small_and_packs_into_its_container() {
+    #[derive(Clone, Copy, PartialEq, Debug, Plain)]
+    struct Flags {
+        a: bool,
+        b: bool,
+    }
+    #[derive(Clone, Copy, PartialEq, Debug, Plain)]
+    struct Outer {
+        x: u8,
+        f: Flags,
+        m: [Mode; 3],
+        o: Option<u8>,
+        y: f32,
+    }
+    assert_eq!(Flags::BITS, 2);
+    assert_eq!(<[Mode; 3]>::BITS, 6);
+    assert_eq!(<Option<u8>>::BITS, 9);
+    let v = Outer {
+        x: 0xAB,
+        f: Flags { a: false, b: true },
+        m: [Mode::On, Mode::Fault, Mode::Off],
+        o: Some(5),
+        y: 1.0,
+    };
+    let w = v.to_words();
+    assert_eq!(Outer::WORDS, 2);
+    assert_eq!(
+        w[0],
+        0xAB | 0b10 << 8 | (1 | 2 << 2) << 10 | (1 | 5 << 1) << 16
+    );
+    assert_eq!(w[1], 1.0f32.to_bits());
+    assert_eq!(Outer::from_words(&w), Some(v));
+}
+
+#[test]
+fn a_set_bit_that_no_field_uses_is_no_value() {
     let mut w = message().to_words();
-    w[FLAG] = 2;
+    w[SMALL] |= 1 << 11;
     assert_eq!(Message::from_words(&w), None);
     assert_eq!(bool::from_words(&[1]), Some(true));
     assert_eq!(bool::from_words(&[0]), Some(false));
-    assert_eq!(bool::from_words(&[0x8000_0000]), None);
+    assert_eq!(bool::from_words(&[2]), None);
+    assert_eq!(<[bool; 3] as Field>::get(&[0b1000], 0), None);
+    // The idle variant uses only the tag's two bits of its word.
+    assert_eq!(Event::from_words(&[1 << 2, 0, 0, 0]), None);
 }
 
 #[test]
 fn an_enum_tag_with_no_variant_is_no_value() {
     let mut w = message().to_words();
-    w[MODE] = 3; // Mode has three variants: 0, 1, 2
+    w[SMALL] |= 3 << 9; // Mode has three variants: 0, 1, 2
     assert_eq!(Message::from_words(&w), None);
     assert_eq!(Mode::from_words(&[2]), Some(Mode::Fault));
+    assert_eq!(Mode::from_words(&[3]), None);
     assert_eq!(Mode::from_words(&[u32::MAX]), None);
-    assert_eq!(Event::from_words(&[4, 0, 0, 0, 0]), None);
+    assert_eq!(<[Mode; 2] as Field>::get(&[1 | 3 << 2], 0), None);
 }
 
 #[test]
 fn an_invalid_field_inside_an_enum_payload_is_no_value() {
-    // Event::Big's bool is word 3 (tag, u64 lo, u64 hi, bool, Mode).
+    // Event::Big: tag word, u64 in words 1..3, bool and Mode in word 3.
     let mut w = Event::Big(1, false, Mode::Off).to_words();
     assert_eq!(Event::from_words(&w), Some(Event::Big(1, false, Mode::Off)));
-    w[3] = 5;
-    assert_eq!(Event::from_words(&w), None);
+    w[3] = 3 << 1;
+    assert_eq!(Event::from_words(&w), None, "Mode tag 3");
+    w[3] = 1 << 3;
+    assert_eq!(Event::from_words(&w), None, "a bit past the Mode");
+}
+
+#[test]
+fn a_small_enum_with_payloads_checks_each_variant_bits() {
+    #[derive(Clone, Copy, PartialEq, Debug, Plain)]
+    enum Small {
+        A,
+        B(u8),
+        C { x: bool },
+    }
+    assert_eq!(Small::BITS, 10);
+    assert_eq!(Small::C { x: true }.to_words(), [2 | 1 << 2]);
+    assert_eq!(Small::B(0xFF).to_words(), [1 | 0xFF << 2]);
+    for v in [Small::A, Small::B(7), Small::C { x: false }] {
+        assert_eq!(Small::from_words(&v.to_words()), Some(v));
+    }
+    assert_eq!(Small::from_words(&[2 | 1 << 3]), None, "past C's field");
+    assert_eq!(Small::from_words(&[3]), None, "no fourth variant");
+    assert_eq!(Small::from_words(&[1 << 10]), None, "past the widest");
+}
+
+#[test]
+fn explicit_discriminants_do_not_change_the_tag() {
+    #[derive(Clone, Copy, PartialEq, Debug, Plain)]
+    enum InOrder {
+        A = 0,
+        B = 1,
+    }
+    #[derive(Clone, Copy, PartialEq, Debug, Plain)]
+    enum Shuffled {
+        A = 5,
+        B = 2,
+    }
+    assert_eq!(InOrder::B.to_words(), [1]);
+    assert_eq!(Shuffled::A.to_words(), [0]);
+    assert_eq!(Shuffled::B.to_words(), [1]);
+    assert_eq!(Shuffled::from_words(&[1]), Some(Shuffled::B));
+    assert_eq!(InOrder::from_words(&[2]), None);
 }
 
 #[test]
 fn an_option_tag_that_is_neither_zero_nor_one_is_no_value() {
-    assert_eq!(<Option<f32> as Field>::get(&[0, 123]), Some(None));
-    assert_eq!(<Option<f32> as Field>::get(&[2, 0]), None);
+    assert_eq!(<Option<f32> as Field>::get(&[0, 123], 0), Some(None));
+    assert_eq!(<Option<f32> as Field>::get(&[2, 0], 0), None);
+    // A small option: tag in bit 0, a None's value bits must be zero.
+    assert_eq!(<Option<u8> as Field>::get(&[0], 0), Some(None));
+    assert_eq!(<Option<u8> as Field>::get(&[1 | 9 << 1], 0), Some(Some(9)));
+    assert_eq!(<Option<u8> as Field>::get(&[0b10], 0), None);
 }
 
 #[test]
 fn integers_with_bits_outside_their_type_are_no_value() {
     assert_eq!(u8::from_words(&[256]), None);
     assert_eq!(u16::from_words(&[0x1_0000]), None);
-    assert_eq!(i8::from_words(&[(-129i32).cast_unsigned()]), None);
-    assert_eq!(i16::from_words(&[(-1i32).cast_unsigned()]), Some(-1));
+    assert_eq!(i8::from_words(&[0x80]), Some(-128));
+    assert_eq!(i8::from_words(&[0x100]), None);
+    assert_eq!(i16::from_words(&[0xFFFF]), Some(-1));
+    assert_eq!(i16::from_words(&[u32::MAX]), None);
     assert_eq!(char::from_words(&[0xD800]), None, "a surrogate is no char");
 }
 
@@ -153,31 +259,58 @@ fn floats_keep_every_bit_pattern() {
 }
 
 #[test]
+fn small_array_elements_share_words() {
+    let bytes = [1u8, 2, 3, 4, 5, 6];
+    assert_eq!(<[u8; 6]>::WORDS, 2);
+    let mut w = [0u32; 2];
+    bytes.put(&mut w, 0);
+    assert_eq!(w, [0x0403_0201, 0x0605]);
+    assert_eq!(<[u8; 6] as Field>::get(&w, 0), Some(bytes));
+    w[1] |= 1 << 16;
+    assert_eq!(<[u8; 6] as Field>::get(&w, 0), None, "past the last byte");
+    let name = *b"sixteen-byte-id!";
+    let mut n = [0u32; 4];
+    name.put(&mut n, 0);
+    assert_eq!(<[u8; 16] as Field>::get(&n, 0), Some(name));
+}
+
+#[test]
 fn an_array_with_one_invalid_element_is_no_value() {
-    let w = [1u32, 0, 7];
-    assert_eq!(<[bool; 3] as Field>::get(&w), None);
     assert_eq!(
-        <[bool; 3] as Field>::get(&[1, 0, 1]),
+        <[bool; 3] as Field>::get(&[0b101], 0),
         Some([true, false, true])
     );
-    assert_eq!(<[bool; 0] as Field>::get(&[]), Some([]));
+    assert_eq!(<[bool; 0] as Field>::get(&[], 0), Some([]));
+    assert_eq!(<[char; 2] as Field>::get(&[65, 0xD800], 0), None);
 }
 
 #[test]
 fn too_few_words_are_no_value_not_a_panic() {
-    assert_eq!(<u64 as Field>::get(&[1]), None);
-    assert_eq!(<Message as Field>::get(&[0; 4]), None);
+    assert_eq!(<u64 as Field>::get(&[1], 0), None);
+    assert_eq!(<Message as Field>::get(&[0; 4], 0), None);
+    assert_eq!(<Message as Field>::get(&[0; 40], 30), None);
 }
 
 #[test]
-fn a_none_payload_is_zero_in_a_fresh_image() {
+fn a_short_variant_leaves_the_rest_alone_in_place_and_zero_when_fresh() {
     let none: Option<Event> = None;
     let mut w = [0u32; 6];
-    none.put(&mut w);
+    none.put(&mut w, 0);
     assert_eq!(w, [0; 6]);
-    let idle = Event::Idle.to_words();
-    assert_eq!(
-        idle, [0; 5],
-        "a short variant leaves the rest of the payload zero"
-    );
+    assert_eq!(Event::Idle.to_words(), [0; 4], "a fresh image is zero");
+    // Written in place (as the bus does), the words past the variant keep
+    // what they held and reading ignores them.
+    let mut w = Event::Big(9, true, Mode::On).to_words();
+    Event::Code(3).put(&mut w, 0);
+    assert_eq!(w[0], 2 | 3 << 2);
+    assert_eq!(Event::from_words(&w), Some(Event::Code(3)));
+}
+
+#[test]
+fn an_image_can_start_at_any_word() {
+    let m = message();
+    let mut w = [0xFFFF_FFFFu32; 40];
+    m.put(&mut w, 7);
+    assert_eq!(w[6], u32::MAX, "nothing before the image");
+    assert_eq!(<Message as Field>::get(&w, 7), Some(m));
 }
