@@ -21,6 +21,7 @@ use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(C)]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct Vec3 {
     /// First component.
     pub x: f32,
@@ -206,6 +207,7 @@ impl SubAssign for Vec3 {
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(C)]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct Quat {
     /// Scalar component.
     pub w: f32,

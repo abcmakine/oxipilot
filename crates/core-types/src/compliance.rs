@@ -22,6 +22,7 @@ use crate::time::Timestamp;
 // a certification review is worth more.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum GeofenceVerdict {
     /// Could not be evaluated: no home or no position.
     ///
@@ -71,6 +72,7 @@ impl GeofenceVerdict {
 /// Remote ID broadcast state.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum RemoteIdStatus {
     /// Not required in this configuration (e.g. a ground vehicle, SITL).
     NotRequired,
@@ -102,6 +104,7 @@ impl RemoteIdStatus {
 /// changes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum TrafficServiceStatus {
     /// Not required for this operation.
     NotRequired,
@@ -117,6 +120,7 @@ pub enum TrafficServiceStatus {
 /// The compliance module's combined decision for one `step`.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct ComplianceVerdict {
     /// When the decision was made.
     pub t: Timestamp,

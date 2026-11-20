@@ -16,6 +16,14 @@ workspace = true
 # The binary provides the implementation: cortex-m "critical-section-single-core"
 # in the firmware, critical-section "std" on the host.
 critical-section.workspace = true
+# The word image of a message on the Smp lane (ADR-0031); Apache-2.0, no_std.
+oxi-plain.workspace = true
+
+# Model checking of the Smp cell: RUSTFLAGS="--cfg loom" (gate `loom`).
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
 
 [dev-dependencies]
 critical-section = { workspace = true, features = ["std"] }
+# The largest firmware message (Outputs) through an Smp topic.
+core-types = { workspace = true, features = ["plain"] }

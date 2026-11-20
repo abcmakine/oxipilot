@@ -10,7 +10,7 @@
 #     bash tools/ci/kapilar.sh            # all gates
 #     bash tools/ci/kapilar.sh bagimlilik # only one
 #
-# Gates: bicim, lint, test, nostd, bagimlilik, lisans, yasakli, boyut, hotpath,
+# Gates: bicim, lint, test, loom, nostd, bagimlilik, lisans, yasakli, boyut, hotpath,
 # senaryo, boardlint, docs, jsbsim
 # (the gate names are referenced by CLAUDE.md, the docs and the CI workflow,
 # so they are kept as they are)
@@ -74,6 +74,15 @@ kapi_test() {
     cargo test --workspace || fail "tests failed"
 }
 
+kapi_loom() {
+    # ADR-0031 P3: the Smp cell of oxi-bus under the loom model checker
+    # (every interleaving within the preemption bound). A separate target
+    # dir, because --cfg loom changes every crate's build.
+    section "bus cell under loom"
+    RUSTFLAGS="--cfg loom" cargo test -p oxi-bus --release --lib --target-dir target/loom ||
+        fail "loom: the Smp cell failed a model-checked test"
+}
+
 kapi_senaryo() {
     # All the TOML scenarios under scenarios/ (A7). Exit 1 = a check
     # failed, 2 = an invalid scenario; both break the gate.
@@ -86,7 +95,7 @@ kapi_nostd() {
     # Access to std and alloc becomes a build error here.
     section "no_std ($TARGET)"
     local args=()
-    for c in $(core_crates) oxi-bus oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-report oxi-osd oxi-esc oxi-crtp oxi-simlink sim-physics sim-sensors sim-vehicles; do
+    for c in $(core_crates) oxi-bus oxi-plain oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-report oxi-osd oxi-esc oxi-crtp oxi-simlink sim-physics sim-sensors sim-vehicles; do
         args+=(-p "$c")
     done
     cargo check --target "$TARGET" "${args[@]}" || fail "no_std build"
@@ -314,7 +323,7 @@ kapi_jsbsim() {
         fail "jsbsim: not identical in log replay"
 }
 
-ALL_GATES=(bicim lint test nostd bagimlilik lisans yasakli boyut hotpath senaryo boardlint docs jsbsim)
+ALL_GATES=(bicim lint test loom nostd bagimlilik lisans yasakli boyut hotpath senaryo boardlint docs jsbsim)
 SELECTED=("$@")
 [[ ${#SELECTED[@]} -eq 0 ]] && SELECTED=("${ALL_GATES[@]}")
 

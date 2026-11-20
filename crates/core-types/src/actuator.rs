@@ -11,6 +11,7 @@ use crate::limits::{MAX_MOTORS, MAX_SERVOS};
 /// information is lost, the vehicle makes a hard jump when it leaves saturation.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct SaturationFlags {
     /// Roll moment saturated.
     pub roll: bool,
@@ -49,6 +50,7 @@ impl SaturationFlags {
 /// protocol.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct ActuatorSet {
     /// Motor commands, `[0, 1]`.
     pub motors: [f32; MAX_MOTORS],

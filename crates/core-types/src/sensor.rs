@@ -23,6 +23,7 @@ use crate::vec::Vec3;
 /// parameter compatibility is not broken.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct SensorId(pub u8);
 
 /// Inertial measurement unit sample.

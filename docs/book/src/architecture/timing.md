@@ -47,10 +47,10 @@ compile error.
 how its storage is synchronised:
 
 ```rust,ignore
-pub trait Lane: sealed::Sealed {
-    type Cell<T: Copy, const N: usize>;   // the storage of a topic in this lane
+pub trait Lane<T: Copy>: sealed::Sealed {
+    type Cell<const N: usize>: NewCell;   // the storage of a topic in this lane
 }
-pub struct Topic<T: Copy, const N: usize, L: Lane = Local> { /* L::Cell<T, N> */ }
+pub struct Topic<T: Copy, const N: usize, L: Lane<T> = Local> { /* L::Cell<N> */ }
 ```
 
 The default lane is `Local`, so `Topic<T, N>` is `Topic<T, N, Local>`:
@@ -58,11 +58,43 @@ a ring behind `critical-section`, right when the publisher and every
 reader run on one core (at any interrupt priority). Every topic of a
 single-core board is `Local`, and the lane is a type, not a field: the
 F405 binary has exactly the flash and RAM size it had before lanes
-existed, and the `hotpath` gate passed on its old baseline. The lanes for topics that
-cross a core (`Smp`, a lock-free single-writer sequence ring in one
-image; `Shm`, the same ring in memory shared by separate images) are
-later packages of ADR-0031 (roadmap track BC) and do not exist yet. The
-trait is sealed: only `oxi-bus` defines lanes.
+existed, and the `hotpath` gate passed on its old baseline. The trait is
+sealed: only `oxi-bus` defines lanes. It is generic over the message
+type because each lane decides what it asks of the message.
+
+**The `Smp` lane** (ADR-0031 P3, `crates/bus/src/smp.rs`) is for a topic
+whose ends are on different cores of one image. It is a lock-free
+single-writer sequence ring in safe Rust: each slot is a sequence word
+and the message's image as `AtomicU32`s. A write marks the slot odd,
+stores the words, marks it with the message's even mark and then bumps
+the count; a reader loads the mark, the words and the mark again, and
+keeps the words only if both marks are the one it expects. A torn read is
+therefore never a data race (every location is atomic) and never a
+value: it is recognised and counted as lost. The same methods exist as on
+`Local`; `latest` and `try_recv` give up after `READ_ATTEMPTS` (4) tries
+and report "nothing new" instead of spinning. One publisher at a time: an
+overlapping `publish` is refused and counted (`refused()`).
+
+An `Smp` topic's message must implement `oxi_plain::Plain`
+(`crates/plain`), a safe conversion to and from 32-bit words written by
+`#[derive(Plain)]` (`crates/plain-derive`, no dependencies): field by
+field, `f32` by its bits, 64-bit values as two words, enums as a tag word
+and the largest payload. Decoding returns an `Option`: an invalid `bool`
+or enum tag is no value, never an invalid `T`.
+
+```rust,ignore
+#[derive(Clone, Copy, oxi_plain::Plain)]
+struct MagSample { t_us: u64, field_mg: [f32; 3], healthy: bool }
+
+static MAG: Topic<MagSample, 2, Smp> = Topic::new();
+```
+
+`core-types` derives it for `Outputs` and everything inside it behind the
+optional `plain` feature (off in the firmware). The conversion costs more
+than a copy (an `Outputs` publish is ~540 instructions against ~40 on
+`Local`; ADR-0031 "Amendments: the safe cell" has the numbers), which is
+why no topic uses `Smp` yet. `Shm`, the same ring in memory shared by
+separate images, is a later package (roadmap track BC).
 
 ## Which task runs where (ADR-0031)
 

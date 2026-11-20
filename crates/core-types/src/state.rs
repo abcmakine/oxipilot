@@ -20,6 +20,7 @@ use crate::vec::{Quat, Vec3};
 /// visible at the type level.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct StateFlags {
     /// Attitude estimate has converged.
     pub attitude_valid: bool,
@@ -64,6 +65,7 @@ impl StateFlags {
 /// insufficient for position hold.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct State {
     /// The moment the state is valid.
     pub t: Timestamp,

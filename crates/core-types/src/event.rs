@@ -28,6 +28,7 @@ pub enum Severity {
 /// Events the core reports.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum Event {
     /// Mode changed.
     ModeChanged {
@@ -215,6 +216,7 @@ pub enum Event {
 /// Why a thrust hop ended. The numbers are part of the log schema.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum HopEnd {
     /// The hold time ran out: the planned ramp down.
     Completed = 0,
@@ -310,6 +312,7 @@ impl Event {
 /// schema.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum MagCalOutcome {
     /// The fit is good and the parameters hold it.
     Done = 0,
@@ -345,6 +348,7 @@ impl MagCalOutcome {
 /// Sensor kind tag (for telling kinds apart in event reporting).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum SensorKind {
     /// Inertial measurement unit.
     Imu,
@@ -367,6 +371,7 @@ pub enum SensorKind {
 /// turn it into a localized message.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum RejectReason {
     /// The estimator is not ready yet.
     EstimatorNotReady,
@@ -452,6 +457,7 @@ pub enum RejectReason {
 
 /// Fixed-capacity event queue.
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct EventQueue {
     items: [Option<(Timestamp, Event)>; MAX_EVENTS_PER_STEP],
     len: usize,

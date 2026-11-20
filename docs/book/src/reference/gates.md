@@ -9,7 +9,7 @@ are migrated gradually.
 | `bicim` | `cargo fmt --all --check` |
 | `lint` | `cargo clippy --workspace --all-targets -D warnings` |
 | `test` | `cargo test --workspace` |
-| `nostd` | Every `core-*` crate plus `oxi-bus`, `oxi-hal`, `oxi-drivers`, `oxi-board`, `oxi-mavlink`, `oxi-simlink`, `sim-physics`, `sim-sensors`, `sim-vehicles` build (`cargo check`) for `thumbv7em-none-eabihf` |
+| `nostd` | Every `core-*` crate plus `oxi-bus`, `oxi-plain`, `oxi-hal`, `oxi-drivers`, `oxi-board`, `oxi-mavlink`, `oxi-simlink`, `sim-physics`, `sim-sensors`, `sim-vehicles` build (`cargo check`) for `thumbv7em-none-eabihf` |
 | `bagimlilik` | Dependency direction in the workspace: no `oxi-hal`, `platform-*` or `embassy*` under any `core-*` crate; `core-compliance` depends on no core crate but `core-types`; no Apache crate depends on a GPL crate (ADR-0003, ADR-0004) |
 | `lisans` | Third-party dependencies of the workspace and of `crates/firmware` have a license, and none is GPL, MPL, SSPL, BUSL, EUPL or CDDL (`docs/lisanslama.md` §3) |
 | `yasakli` | A text search of `crates/core-*/src` (comment lines skipped) for `f64`, `static mut`, `lazy_static`, `Instant::`, `now()`, `millis()`, `extern crate alloc`, `alloc::` |
@@ -17,6 +17,7 @@ are migrated gradually.
 | `hotpath` | The code reachable from the control interrupt (`TIM6_DAC`) in the default board's release firmware against `tools/hotpath/baseline.txt` (ADR-0026): per function at most 2 % or 8 instructions more, 1 % in total, and no new out-of-line call site. `HOTPATH_WRITE=1` rewrites the baseline; `HOTPATH_BOARDS` adds board builds. How to read it: [Timing](../architecture/timing.md#the-step-does-not-depend-on-the-rest-of-the-binary) |
 | `senaryo` | `sim-runner --scenario scenarios`: every TOML scenario passes (exit 1 a check failed, 2 an invalid file) |
 | `boardlint` | Every `boards/*.toml` against its MCU table, the driver manifest and the task manifest (`crates/firmware/tasks.toml`, placement); images are written to `target/boards` |
+| `loom` | `oxi-bus`'s `Smp` cell under the loom model checker (`RUSTFLAGS="--cfg loom"`, release, `target/loom`): one writer with two and three readers, N = 1, 2, 4, wrap-around, `latest`, an overlapping second publisher, the 64-bit count's carry (ADR-0031). `LOOM_MAX_PREEMPTIONS` deepens the search |
 | `jsbsim` | Sets up `target/simvenv` with JSBSim (`JSBSIM_VERSION`, default 1.3.3), flies the hover profile through `sim-runner --external --expect-hover` and replays its log with `--tol 0` |
 | `docs` | `paramgen --check` against `docs/book/src/reference/parameters.md`, and `mdbook build docs/book` (mdBook 0.4.40 must be installed) |
 

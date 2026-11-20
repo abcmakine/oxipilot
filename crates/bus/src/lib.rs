@@ -61,16 +61,25 @@
 //! synchronised. It defaults to [`Local`], so `Topic<T, N>` is
 //! `Topic<T, N, Local>`: the critical section and ring described above,
 //! for a topic whose publisher and readers all run on one core. Every topic
-//! of a single-core board is `Local`. The lanes for topics that cross a
-//! core (a lock-free sequence ring in one image, the same ring in shared
-//! memory between two images) are later packages of ADR-0031 and do not
-//! exist yet; the API of `Topic` and `Subscriber` stays the same for them.
+//! of a single-core board is `Local`.
+//!
+//! [`Smp`] is the lane for a topic whose ends are on different cores of one
+//! image: a lock-free single-writer sequence ring whose payload is held as
+//! atomic 32-bit words. Its message type must implement
+//! [`oxi_plain::Plain`] (a safe, field-wise conversion to words, written by
+//! `#[derive(Plain)]`); `Local` keeps any `T: Copy`. `Topic` and
+//! `Subscriber` have the same methods in both lanes. The lane between two
+//! images (`Shm`) is a later package of ADR-0031.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 use core::cell::RefCell;
 use critical_section::Mutex;
+
+mod smp;
+
+pub use smp::{AtomicImage, READ_ATTEMPTS};
 
 mod sealed {
     /// Only `oxi-bus` defines lanes: a lane is a synchronisation protocol
@@ -80,11 +89,32 @@ mod sealed {
 
 /// How a topic's storage is synchronised (ADR-0031).
 ///
-/// Chosen at build time per topic, never at run time. The only lane today is
-/// [`Local`]; the trait is sealed.
-pub trait Lane: sealed::Sealed {
+/// Chosen at build time per topic, never at run time. The lanes are
+/// [`Local`] and [`Smp`]; the trait is sealed. It is generic over the
+/// message type because a lane decides what it asks of the message:
+/// `Local` takes any `T: Copy`, `Smp` only a `T: Plain`.
+pub trait Lane<T: Copy>: sealed::Sealed {
     /// The storage of a topic of `N` messages of type `T` in this lane.
-    type Cell<T: Copy, const N: usize>;
+    type Cell<const N: usize>: NewCell;
+}
+
+/// A lane's storage, constructible in a constant (so that a topic can be a
+/// `static`).
+///
+/// Part of the sealed [`Lane`] machinery; it is public only because the
+/// lane's storage type names it.
+pub trait NewCell: sealed::Sealed {
+    /// An empty cell.
+    #[cfg(not(loom))]
+    #[allow(
+        clippy::declare_interior_mutable_const,
+        reason = "only ever used by value, to initialise a topic"
+    )]
+    const NEW: Self;
+
+    /// An empty cell (loom's atomics cannot be built in a constant).
+    #[cfg(loom)]
+    fn new() -> Self;
 }
 
 /// The single-core lane: a ring behind `critical-section`.
@@ -95,9 +125,24 @@ pub enum Local {}
 
 impl sealed::Sealed for Local {}
 
-impl Lane for Local {
-    type Cell<T: Copy, const N: usize> = Mutex<RefCell<local::Ring<T, N>>>;
+impl<T: Copy> Lane<T> for Local {
+    type Cell<const N: usize> = Mutex<RefCell<local::Ring<T, N>>>;
 }
+
+/// The lane for a topic whose publisher and readers are on different cores
+/// of one image (ADR-0031): a single-writer sequence ring, lock-free, with
+/// the payload in atomic words.
+///
+/// - One publisher at a time. A `publish` that overlaps another `publish`
+///   of the same topic (a second publisher on another core, or one that
+///   preempted the first) is refused and counted
+///   ([`Topic::refused`]); it never waits and never mixes two messages.
+/// - Readers never block the writer and never take a lock. A reader that
+///   keeps meeting a write in progress gives up after [`READ_ATTEMPTS`]
+///   tries and reports "nothing new" instead of spinning.
+pub enum Smp {}
+
+impl sealed::Sealed for Smp {}
 
 mod local {
     /// The storage of a [`Local`](super::Local) topic.
@@ -112,33 +157,63 @@ mod local {
 
 use local::Ring;
 
+impl<T, const N: usize> sealed::Sealed for Mutex<RefCell<Ring<T, N>>> {}
+
+impl<T: Copy, const N: usize> NewCell for Mutex<RefCell<Ring<T, N>>> {
+    #[cfg(not(loom))]
+    #[allow(
+        clippy::declare_interior_mutable_const,
+        reason = "only ever used by value, to initialise a topic"
+    )]
+    const NEW: Self = Mutex::new(RefCell::new(Ring {
+        slots: [const { None }; N],
+        written: 0,
+    }));
+
+    #[cfg(loom)]
+    fn new() -> Self {
+        Mutex::new(RefCell::new(Ring {
+            slots: [const { None }; N],
+            written: 0,
+        }))
+    }
+}
+
 /// A publish topic with fixed capacity.
 ///
 /// `N` is the capacity of the ring buffer and must be greater than zero (zero
 /// capacity is a compile error). The capacity decides how many messages the
 /// slowest subscriber can fall behind; the RAM budget grows by
-/// `N * size_of::<T>()`. `L` is the [`Lane`]; leaving it out means
-/// [`Local`].
-pub struct Topic<T: Copy, const N: usize, L: Lane = Local> {
-    ring: L::Cell<T, N>,
+/// `N * size_of::<T>()` (for [`Smp`], `N * (1 + T::WORDS)` words). `L` is
+/// the [`Lane`]; leaving it out means [`Local`].
+pub struct Topic<T: Copy, const N: usize, L: Lane<T> = Local> {
+    ring: L::Cell<N>,
 }
 
-impl<T: Copy, const N: usize> Default for Topic<T, N> {
+impl<T: Copy, const N: usize, L: Lane<T>> Default for Topic<T, N, L> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<T: Copy, const N: usize> Topic<T, N> {
+impl<T: Copy, const N: usize, L: Lane<T>> Topic<T, N, L> {
     /// An empty topic. Being `const`, it can be used in a `static` initializer.
+    #[cfg(not(loom))]
     #[must_use]
     pub const fn new() -> Self {
         const { assert!(N > 0, "Topic capacity cannot be zero") };
         Self {
-            ring: Mutex::new(RefCell::new(Ring {
-                slots: [const { None }; N],
-                written: 0,
-            })),
+            ring: <L::Cell<N> as NewCell>::NEW,
+        }
+    }
+
+    /// An empty topic (under loom, not `const`).
+    #[cfg(loom)]
+    #[must_use]
+    pub fn new() -> Self {
+        const { assert!(N > 0, "Topic capacity cannot be zero") };
+        Self {
+            ring: <L::Cell<N> as NewCell>::new(),
         }
     }
 
@@ -147,7 +222,9 @@ impl<T: Copy, const N: usize> Topic<T, N> {
     pub const fn capacity(&self) -> usize {
         N
     }
+}
 
+impl<T: Copy, const N: usize> Topic<T, N> {
     /// Converts a sequence number to a ring index.
     #[allow(
         clippy::cast_possible_truncation,
@@ -237,7 +314,7 @@ impl<T: Copy, const N: usize> Topic<T, N> {
 
 /// A subscriber of a topic. It carries its own cursor; it has read-only access
 /// to the topic. `L` is the topic's [`Lane`] and defaults to [`Local`].
-pub struct Subscriber<'a, T: Copy, const N: usize, L: Lane = Local> {
+pub struct Subscriber<'a, T: Copy, const N: usize, L: Lane<T> = Local> {
     topic: &'a Topic<T, N, L>,
     next: u64,
     lost: u64,
@@ -303,8 +380,14 @@ impl<T: Copy, const N: usize> Subscriber<'_, T, N> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(loom)))]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, not(loom)))]
 mod tests_lane;
+
+#[cfg(all(test, not(loom)))]
+mod tests_smp;
+
+#[cfg(all(test, loom))]
+mod tests_loom;

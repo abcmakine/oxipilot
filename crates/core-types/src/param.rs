@@ -15,6 +15,7 @@ use crate::time::Timestamp;
 /// there is no allocation in the core.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct ParamId([u8; 16]);
 
 impl ParamId {

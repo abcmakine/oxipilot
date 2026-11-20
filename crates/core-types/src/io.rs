@@ -172,6 +172,7 @@ impl<'a> Inputs<'a> {
 /// `PartialEq` is for determinism tests: the same input sequence must produce exactly
 /// the same output in two separate `Autopilot` instances (ADR-0006).
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct Outputs {
     /// Commands to be written to the actuators.
     pub actuators: ActuatorSet,
