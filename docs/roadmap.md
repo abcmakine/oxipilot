@@ -224,7 +224,7 @@ the ADR's staged plan P1..P8; the mechanism is not limited to two cores.
 | Id | Step | Done when | Who |
 |---|---|---|---|
 | BC1 | P1: `Topic<T, N, L: Lane = Local>`, today's critical-section ring as the `Local` lane | Bus tests unchanged and passing; hotpath and size equal without a new baseline. Done 2026-11-20 on the host and in the firmware build (both boards) | code |
-| BC2 | P2: `tasks.toml` manifest, MCU `[[core]]` and `[placement_default]`, optional board `[placement]`, boardlint checks, `build.rs` generating executors and spawns (replacing `io_main`) | boardlint tests with good and bad tables; hotpath and size equal | code |
+| BC2 | P2: `tasks.toml` manifest, MCU `[[core]]` and `[placement_default]`, optional board `[placement]`, boardlint checks, `build.rs` generating executors and spawns (replacing `io_main`) | boardlint tests with good and bad tables; hotpath and size equal. Done 2026-11-20 on the host and in the firmware build (all three boards): F405 flash image byte-identical, deviations in ADR-0031 "Amendments" | code |
 | BC3 | P3: `oxi-seqring` with the `Plain` derive (our own, no `bytemuck`), `Smp` lane | loom (two and three readers), Miri and a stress run in CI | code |
 | BC4 | P4: generated `topics.rs`, the firmware's topics typed from the placement | All `Local` on the F405; hotpath and size equal | code |
 | BC5 | P5: inventory of the other shared state (atomics, `embassy-sync` statics, the log rings) | Each item a topic or declared single-core; a host lint that a static is touched by one image's tasks only | code |

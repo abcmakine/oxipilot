@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# On the synthetic two-core MCU: the USB link on a core without USB, the
+# ESC session (movable = false) off the control core, and the battery
+# topic published from both cores (battery on m7, syslink on m4).
+[board]
+name = "Test"
+mcu = "dual"
+uid = "dual-bad"
+
+[placement]
+control = "m7"
+
+[placement.m7]
+io = ["usb", "bdshot", "rc", "hover_save", "log_encoder", "battery"]
+thread = ["log_writer"]
+
+[placement.m4]
+io = ["gnss", "mag", "baro", "osd", "vtx", "led", "mavlink_usb", "escid", "syslink", "radio_link"]

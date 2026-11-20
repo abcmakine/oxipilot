@@ -42,6 +42,8 @@ pub enum Level {
     Schema,
     /// Level 2: resource conflict.
     Resource,
+    /// Task placement on cores and executors (ADR-0031).
+    Placement,
 }
 
 /// A single finding.
@@ -64,6 +66,7 @@ impl fmt::Display for Diagnostic {
         let l = match self.level {
             Level::Schema => "schema",
             Level::Resource => "resource",
+            Level::Placement => "placement",
         };
         write!(f, "{s}[{l}]: {}", self.message)
     }
@@ -99,6 +102,9 @@ impl Report {
     }
     fn resource(&mut self, m: String) {
         self.push(Severity::Error, Level::Resource, m);
+    }
+    pub(crate) fn placement(&mut self, m: String) {
+        self.push(Severity::Error, Level::Placement, m);
     }
 }
 

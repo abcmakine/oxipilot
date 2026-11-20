@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0031: The bus across cores, and which task runs on which core
 
-**Status:** Accepted (2026-11-20). The owner's answers to the open
+**Status:** Accepted (2026-11-20); amended 2026-11-20 (P2 as built, see "Amendments"). The owner's answers to the open
 questions are under "Decided by the owner"; P1 of the staged plan is the
 first package. Touches ADR-0002 (the control path), ADR-0006 (determinism), ADR-0007
 (build-time manifests), ADR-0008 (runtime board definition), ADR-0026 (the
@@ -504,3 +504,72 @@ only P1-P6's "no change".
    seen)`: one critical section instead of two per input) is its own
    measured package after P1, not mixed into P1, because it changes the
    hotpath.
+
+## Amendments (2026-11-20): P2 as built
+
+P2 (roadmap BC2) follows the tables and checks above, with these
+deviations where the text did not fit the code or left a choice open:
+
+1. **Tasks are an array, `[[task]]` with `name`.** The manifest's task
+   order is the start order on every executor, and a TOML table has no
+   order (the `toml` crate without `preserve_order`, which would add a
+   dependency). Topics stay `[topic.<name>]`. The board's lists say only
+   *where* a task runs; the order is always the manifest's. So on a
+   single-core MCU every valid placement is the same binary: the GEPRC
+   board with the explicit `[placement]` above builds a flash image
+   byte-identical to the default build.
+2. **Three manifest fields beyond the proposal**, because `io_main` was
+   not a flat list of spawns: `executor` (`io` or `thread`), `root` (the
+   task awaited as the executor's root after the spawns: MAVLink over USB
+   on the I/O executor, the log writer in thread mode; one per executor)
+   and `started_by` (spawned by another task's start code and placed with
+   it: the USB device by `mavlink_usb`, which builds it; `radio_link` by
+   `syslink`, under the same boot condition). `movable` means "may leave
+   the control core" and defaults to true; `escid` and `bdshot` are
+   `false` (they work on the motor lines the control step drives).
+3. **What is generated.** `build.rs` writes `OUT_DIR/placement.rs`
+   (`IO_SWI`, the core's first `swi`; per executor kind the start lists
+   as macros `io_spawns!`/`io_root!` and `thread_spawns!`/`thread_root!`)
+   and `OUT_DIR/executors.rs` (the executor static and the `swi`
+   handler). The per-task start code (the boot-time condition from the
+   board image and the spawn) stays Rust in the firmware, as the arms of
+   a local `start!` macro keyed by the manifest name, and `io_main`, the
+   root task that receives the boot hand-offs (USB peripherals, ports,
+   drivers), stays hand-written. The generated lists invoke those arms,
+   so the expanded code is token for token what `io_main` held before.
+   No core id, interrupt name or start order is left in firmware source.
+   Generated names carry the executor kind, not the core (one core per
+   image in this stage).
+4. **`[[core]] peripherals`** (optional, a list of peripheral classes:
+   usb, uart, spi, i2c, adc, timer, dma, gpio, flash) is what the `needs`
+   check reads. Absent means the core reaches every peripheral (the F405
+   omits it).
+5. **The `swi` check** compares each `swi` interrupt with the buses the
+   board uses (`[bus.*]`, the sensors' and the OSD's bus). A `[uart.*]`
+   port does not claim its vector: the UART driver takes no interrupt
+   (polled transmit, DMA receive). Otherwise the GEPRC board's
+   `[uart.uart4]` would be rejected although UART4 has been the I/O
+   executor's interrupt from the start.
+6. **Deferred, with the reason:**
+   - *The placement hash in `fwstamp` and the board image, and its boot
+     check.* By amendment 1 every valid placement on a single-core MCU is
+     the same binary, so the hash protects nothing yet, and it would
+     change both the F405 boot code and the image format, which P2 must
+     keep. It lands with the first MCU whose placements differ (P7/P8).
+     **The board image format is unchanged** (no new record, same
+     version).
+   - *A peripheral claimed by tasks on two images* and *cross-image topics
+     fitting the shared region*: the first needs a per-instance mapping
+     from task to peripheral, the second the sizes of the message types;
+     neither exists before P6/P8.
+   - *Two control cores*: not a check but a schema error, since
+     `control` is one string.
+7. **`build.rs` builds one core per image.** The image's core is
+   `OXI_CORE` or, by default, the control core; a placement that puts
+   tasks on two cores of one image is refused by the build until P3. The
+   build lints the placement as boardlint does and fails on any finding.
+8. **The manifest's bus use is read from the code (2026-11-20), not
+   checked against it**; P4 (generated topic types) and P5 (the shared
+   state inventory) make it checked. No topic is `plain` yet, so any
+   placement that makes a topic cross a core is rejected until P3/P4
+   mark the types.

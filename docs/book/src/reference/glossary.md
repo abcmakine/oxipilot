@@ -65,7 +65,7 @@ code, the code is given.
 | **Platform fault** | `Config::platform_fault`: the firmware CRC did not match, the board setup is incomplete, or the parameter store did not give the last saved table. Every arm is refused with `PlatformFault` for the whole run. |
 | **Unexpected reset** | A watchdog or brown-out reset; arming is refused (`UnexpectedReset`) until a deliberate restart. |
 | **Topic** | `oxi_bus::Topic`: a fixed ring buffer between tasks and the control interrupt; publishing never waits. |
-| **I/O executor** | The Embassy executor on the `UART4` interrupt (priority 0x70) that runs every I/O task. |
+| **I/O executor** | The Embassy executor on the `UART4` interrupt (priority 0x70; the first `swi` of the MCU file's core) that runs every I/O task; which tasks it holds is generated from `crates/firmware/tasks.toml` and the placement (ADR-0031). |
 | **Notice** | A STATUSTEXT the firmware sends at once for an arm refusal, a refused command, a mode change or a calibration event (`notices.rs`). |
 | **DShot** | Digital ESC protocol; here DShot600 by CPU-timed GPIO in the control interrupt. |
 | **CRSF / ELRS** | Crossfire serial protocol, spoken by ExpressLRS receivers; the RC link on the reference board. |

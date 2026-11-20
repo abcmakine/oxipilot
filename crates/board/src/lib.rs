@@ -34,6 +34,8 @@ pub mod load;
 pub mod logdest;
 #[cfg(feature = "std")]
 pub mod mcu;
+#[cfg(feature = "std")]
+pub mod placement;
 pub mod ports;
 
 use core::fmt;

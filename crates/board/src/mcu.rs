@@ -14,6 +14,7 @@ use std::vec::Vec;
 use serde::Deserialize;
 
 use crate::DmaSlot;
+use crate::placement::Placement;
 
 /// A whole MCU table.
 #[derive(Debug, Deserialize)]
@@ -27,6 +28,36 @@ pub struct McuDef {
     /// DMA request name (`spi1_rx`, `tim8_ch1`) -> places it can be bound to.
     #[serde(default)]
     pub dma: BTreeMap<String, DmaRequest>,
+    /// The cores (`[[core]]`, ADR-0031), in the order the MCU file lists them.
+    #[serde(default)]
+    pub core: Vec<CoreDef>,
+    /// What a board without `[placement]` gets (ADR-0031).
+    #[serde(default)]
+    pub placement_default: Option<Placement>,
+}
+
+/// One `[[core]]` entry: a processor core of the MCU.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoreDef {
+    /// The name placements use (`m4`, `m7`).
+    pub id: String,
+    /// The Rust target the core's image is built for.
+    pub target: String,
+    /// The image (build) the core runs: cores of one image share one
+    /// binary, cores of different images are separate builds.
+    pub image: u8,
+    /// The core may host the control interrupt.
+    #[serde(default)]
+    pub control: bool,
+    /// Interrupts free to pend the core's interrupt executors (vectors of
+    /// peripherals whose drivers take no interrupt), in order of use.
+    #[serde(default)]
+    pub swi: Vec<String>,
+    /// The peripheral classes the core reaches
+    /// ([`crate::placement::PERIPHERAL_CLASSES`]); absent: all of them.
+    #[serde(default)]
+    pub peripherals: Option<Vec<String>>,
 }
 
 /// The `[mcu]` section.
