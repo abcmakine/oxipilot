@@ -7,15 +7,38 @@ bus. Which drivers exist is declared in `manifest.toml`; a build script
 generates the `ImuDevice` / `BaroDevice` / ... enums (enum dispatch,
 ADR-0007), and `create(id, bus)` builds the one the board image names.
 
-| Kind | Drivers | On the board |
-|---|---|---|
-| IMU | ICM-42688-P, BMI088 | ICM-42688-P on SPI3, 1 kHz; BMI088 (Crazyflie, ADR-0024): `setup_imu` creates it on the I2C bus the image names (build only, never run on a board) |
-| Barometer | DPS310, BMP280, BMP388/BMP390 | DPS310 on I2C2, 32 Hz; BMP388 (Crazyflie) by the same `setup_baro` on the image's I2C bus (build only) |
-| Compass | QMC5883L, IST8310 | Task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; host-tested (traces, fake bus), not yet tried on the board |
-| GNSS | u-blox (UBX), M8, M9, M10 | Task on the port with the GPS role (USART6 on the GEPRC F405 by default): baud search, configuration, `NAV-PVT` to the core; host-tested against a simulated receiver, not yet tried on the board |
-| RC | SBUS, CRSF | CRSF on USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches verified on the bench; SBUS has no task yet |
-| VTX | SmartAudio 1 / 2 / 2.1, IRC Tramp | USART1, one wire: frequency, power level and pit mode from the `VTX_*` parameters; SmartAudio 2.1 on the board, the rest host-tested |
-| ESC | DShot | DShot600 on 4 outputs, ESC beep verified with a battery |
+**Status** says whether a driver has run on a real board ("verified on a
+board") or was written from the datasheet and tested on the host only
+("host tests only"). The manifest carries the same mark (`verified =
+true`; absent means host tests only) and boardlint warns about a board
+file that names a driver without it. **F405** says whether the driver is
+in the one F405 image (manifest tier 0) or only in host builds (tier 1).
+
+| Kind | Driver | Bus | Status | F405 | On the board |
+|---|---|---|---|---|---|
+| IMU | ICM-42688-P (`icm42688p`) | SPI | verified on a board | yes | GEPRC F405, SPI3, 1 kHz |
+| IMU | BMI088 (`bmi088`) | I2C (SPI by `new_spi`) | host tests only | yes | Crazyflie (ADR-0024): `setup_imu` creates it on the I2C bus the image names (build only) |
+| IMU | MPU-6000 (`mpu6000`) | SPI | host tests only | no | - |
+| IMU | ICM-20602 (`icm20602`) | SPI | host tests only | no | - |
+| IMU | ICM-20948 (`icm20948`), accel and gyro | SPI | host tests only | no | - |
+| IMU | ICM-20649 (`icm20649`) | SPI | host tests only | no | - |
+| Barometer | DPS310 (`dps310`) | I2C | verified on a board | yes | GEPRC F405, I2C2, 32 Hz |
+| Barometer | BMP280 (`bmp280`) | I2C | host tests only | yes | selectable from the board image |
+| Barometer | BMP388 / BMP390 (`bmp388`) | I2C | host tests only | yes | Crazyflie, by the same `setup_baro` (build only) |
+| Barometer | MS5611 (`ms5611`) | I2C | host tests only | yes | selectable from the board image |
+| Compass | QMC5883L (`qmc5883l`), IST8310 (`ist8310`) | I2C | host tests only | yes | task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; not yet tried on the board |
+| Compass | LIS3MDL (`lis3mdl`), HMC5883L (`hmc5883l`), AK09916 (`ak09916`), RM3100 (`rm3100`) | I2C | host tests only | no | in the host probe only |
+| GNSS | u-blox UBX (`ubx`), M8, M9, M10 | UART | host tests only | yes | task on the port with the GPS role (USART6 on the GEPRC F405): baud search, configuration, `NAV-PVT` to the core; host-tested against a simulated receiver |
+| RC | CRSF (`crsf`) | UART | verified on a board | yes | USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches on the bench |
+| RC | SBUS (`sbus`) | UART | host tests only | yes | no task yet |
+| Flash | W25Q (`w25q`) | SPI | verified on a board | yes | GEPRC F405, SPI2: flight log (F15n) |
+| VTX | SmartAudio 1 / 2 / 2.1, IRC Tramp | UART | SmartAudio 2.1 verified on a board, the rest host tests only | yes | USART1, one wire: frequency, power level and pit mode from the `VTX_*` parameters |
+| ESC | DShot | timer pins | verified on a board | yes | DShot600 on 4 outputs, ESC beep with a battery |
+
+MPU-6000, ICM-20602, ICM-20948, ICM-20649, MS5611, LIS3MDL, HMC5883L,
+AK09916 and RM3100 were added on 2026-11-21 from the manufacturers'
+datasheets; "Common flight controller chips" below says what each one
+does and what could not be confirmed.
 
 Driver tests replay register traces (`TraceI2c` and friends) written from
 the datasheets, to be replaced by hardware recordings. An I2C trace line
@@ -44,6 +67,77 @@ missing device would.
   in `f32`. Status and data in one 7-byte read; no new pressure, no
   sample. The datasheet has no worked example, so the test compares with
   the formulas evaluated in double precision outside the crate.
+
+## Common flight controller chips (2026-11-21)
+
+Written from the datasheets for the chips most boards on the market
+carry, and for the Cube Orange+ port to come (ICM-20948, ICM-20649).
+None has run on a board; each file starts with "Not verified on
+hardware as of 2026-11-21". Every driver identifies the chip and treats
+a wrong identity as an error, configures it, reads one or more
+registers back, converts with the datasheet's scale factors and returns
+bus errors as `DriverError` (the firmware's tasks count them, as for the
+other drivers). Host tests per driver: the boot sequence as a register
+trace, a wrong identity, a raw sample from the datasheet's numbers
+converted to the expected value, and a bus error.
+
+- **MPU-6000 / ICM-20602** (`imu::mpu6000`, `imu::icm20602`): the
+  original InvenSense map, shared in `imu::mpu_map`; each chip's file
+  gives its identity (0x68 / 0x12), clock choice, signal-path reset
+  bits and temperature scale. Device reset, 100 ms, path reset, 100 ms;
+  ±2000 °/s, ±16 g, `DLPF_CFG` 1, 1 kHz; I2C interface off; data-ready
+  flag, then 14 bytes. The MPU-6000 takes register writes at 1 MHz SPI
+  at most. Only the first 25 pages of the ICM-20602 datasheet could be
+  fetched: its identity and temperature scale were checked against
+  Betaflight and ArduPilot (reading log); its undocumented quirks
+  (an accelerometer offset register that changes by itself) are not
+  handled.
+- **ICM-20948 / ICM-20649** (`imu::icm20948`, `imu::icm20649`): the
+  user-bank map, shared in `imu::icm_bank_map`; identity 0xEA / 0xE1
+  and the codes of ±2000 °/s and ±16 g (3 / 2: the ICM-20649's ranges
+  start one step higher). Bank 0 reset and 100 ms, wake with the
+  automatic clock, bank 2 ranges and low-pass setting 0 (1125 Hz),
+  ranges read back, back to bank 0. The ICM-20948's AK09916 behind its
+  own I2C master is not read.
+- **MS5611** (`baro::ms5611`, I2C): no id register, so the PROM's CRC-4
+  is the identity check; the PROM is read first and the reset (which
+  needs 2.8 ms an I2C transaction cannot wait) is sent only when it does
+  not check out, and the task retries 100 ms later. OSR 4096; each
+  `read` collects the conversion the previous one started (one
+  temperature, seven pressures). The datasheet's integer compensation,
+  first and second order; the test reproduces its example (20.07 °C,
+  1000.09 mbar) exactly.
+- **LIS3MDL** (`mag::lis3mdl`): ultra-high performance, 80 Hz, ±8 G
+  (3421 LSB/G), block data update, burst read with auto-increment.
+- **HMC5883L** (`mag::hmc5883l`): "H43" identity, 75 Hz, 8 averaged,
+  ±1.9 G (820 LSB/G); data in X, Z, Y order; -4096 on an axis = overflow,
+  dropped; the first sample after the gain change is dropped.
+- **AK09916** (`mag::ak09916`): on a plain I2C bus at 0x0C (standalone,
+  or an ICM-20948 with its bypass on); `WIA2` 0x09, continuous mode 4,
+  one 9-byte burst ending at `ST2` as the datasheet requires, 0.15 µT
+  per count.
+- **RM3100** (`mag::rm3100`): `REVID` 0x22, cycle count 200 (75 counts
+  per µT), ~75 Hz, continuous mode started last and never read back
+  (reading it stops the mode), 24-bit results.
+
+The compass probe tries LIS3MDL, HMC5883L, AK09916 and RM3100 too where
+they are compiled in (host builds); HMC5883L and LIS3MDL share 0x1E,
+AK09916 and IST8310 share 0x0C, and the identity check tells them apart.
+
+**Not in the F405 image.** The four IMUs: an IMU is read in the control
+interrupt, and each extra IMU variant grows that code (with the MPU-6000
+in tier 0, `TIM6_DAC` grew from 2397 to 2472 instructions and gained the
+driver's read; the `hotpath` gate refuses it). The four compasses: in
+the image, the probe would try their addresses on every board, which
+changes what the existing boards do. The MS5611 is in the image (+1320 B
+flash): a barometer is only built when the board file names it.
+
+**Skipped:** BMI270 (needs Bosch's 8 KB configuration file uploaded at
+every boot; including that file is a licence decision for the owner),
+SPL06 (no public datasheet could be fetched; the one copy found is a
+Goertek document marked confidential, which was not used), iBUS (no
+manufacturer document). SBUS, W25Q, u-blox UBX and the MAX7456 / AT7456E
+already existed.
 
 ## Crazyflie link (`oxi-crtp`)
 

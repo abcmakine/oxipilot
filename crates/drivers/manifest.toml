@@ -24,6 +24,10 @@
 #             `tier1` cargo features choose which tiers are compiled in.
 #   test_only true: tier is ignored and the driver is only compiled with
 #             `cfg(test)` or the `mock` feature (never in firmware).
+#   verified  true: the driver has run on a real board (the work package
+#             that did it says which). Absent = false: written from the
+#             datasheet and tested on the host only; boardlint warns about
+#             a board file that uses such a driver.
 
 [[imu]]
 id        = "mock-imu"
@@ -32,10 +36,11 @@ bus       = "spi"
 test_only = true
 
 [[imu]]
-id     = "icm42688p"
-module = "imu::icm42688p"
-bus    = "spi"
-tier   = 0
+id       = "icm42688p"
+module   = "imu::icm42688p"
+bus      = "spi"
+tier     = 0
+verified = true         # GEPRC F405 (F15b)
 
 [[imu]]
 id     = "bmi088"       # Crazyflie 2.1 (ADR-0024); addr = the accelerometer's
@@ -43,11 +48,36 @@ module = "imu::bmi088"
 bus    = "i2c"
 tier   = 0
 
+[[imu]]
+id     = "mpu6000"
+module = "imu::mpu6000"
+bus    = "spi"
+tier   = 1              # not in the F405 image: a new IMU variant grows the control step (hotpath)
+
+[[imu]]
+id     = "icm20602"
+module = "imu::icm20602"
+bus    = "spi"
+tier   = 1              # same reason as mpu6000
+
+[[imu]]
+id     = "icm20948"     # accel + gyro; the built-in AK09916 is not read
+module = "imu::icm20948"
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "icm20649"
+module = "imu::icm20649"
+bus    = "spi"
+tier   = 1
+
 [[baro]]
-id     = "dps310"
-module = "baro::dps310"
-bus    = "i2c"
-tier   = 0
+id       = "dps310"
+module   = "baro::dps310"
+bus      = "i2c"
+tier     = 0
+verified = true         # GEPRC F405 (F15f)
 
 [[baro]]
 id     = "bmp280"
@@ -58,6 +88,12 @@ tier   = 0
 [[baro]]
 id     = "bmp388"       # also accepts the BMP390 (ADR-0024)
 module = "baro::bmp388"
+bus    = "i2c"
+tier   = 0
+
+[[baro]]
+id     = "ms5611"
+module = "baro::ms5611"
 bus    = "i2c"
 tier   = 0
 
@@ -73,6 +109,30 @@ module = "mag::ist8310"
 bus    = "i2c"
 tier   = 0
 
+[[mag]]
+id     = "lis3mdl"      # tier 1 compasses: in the F405 image the probe would try
+module = "mag::lis3mdl" # their addresses on every board, a change for the existing ones
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "hmc5883l"
+module = "mag::hmc5883l"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "ak09916"      # standalone, or an ICM-20948's with its I2C bypass on
+module = "mag::ak09916"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "rm3100"
+module = "mag::rm3100"
+bus    = "i2c"
+tier   = 1
+
 [[gnss]]
 id     = "ubx"
 module = "gnss::ubx"
@@ -80,10 +140,11 @@ bus    = "uart"
 tier   = 0
 
 [[rc]]
-id     = "crsf"
-module = "rc::crsf"
-bus    = "uart"
-tier   = 0
+id       = "crsf"
+module   = "rc::crsf"
+bus      = "uart"
+tier     = 0
+verified = true         # GEPRC F405 (F15k)
 
 [[rc]]
 id     = "sbus"
@@ -92,7 +153,8 @@ bus    = "uart"
 tier   = 0
 
 [[flash]]
-id     = "w25q"
-module = "flash::w25q"
-bus    = "spi"
-tier   = 0
+id       = "w25q"
+module   = "flash::w25q"
+bus      = "spi"
+tier     = 0
+verified = true         # GEPRC F405 (F15n)

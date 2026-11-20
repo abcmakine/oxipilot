@@ -8,6 +8,7 @@ use crate::DriverError;
 pub mod bmp280;
 pub mod bmp388;
 pub mod dps310;
+pub mod ms5611;
 
 /// What a barometer is configured to deliver.
 #[derive(Clone, Copy, PartialEq, Debug)]
