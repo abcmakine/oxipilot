@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0031: The bus across cores, and which task runs on which core
 
-**Status:** Accepted (2026-11-20); amended 2026-11-20 (P2 as built, see "Amendments"); amended 2026-11-20 (the cross-core cell in safe Rust, P3 as built, see "Amendments: the safe cell"); amended 2026-11-21 (the derive made cheaper, ibid. 7); amended 2026-11-21 (P4 as built, see "Amendments (2026-11-21): P4 as built"); amended 2026-11-21 (P5 as built, see "Amendments (2026-11-21): P5 as built"). The owner's answers to the open
+**Status:** Accepted (2026-11-20); amended 2026-11-20 (P2 as built, see "Amendments"); amended 2026-11-20 (the cross-core cell in safe Rust, P3 as built, see "Amendments: the safe cell"); amended 2026-11-21 (the derive made cheaper, ibid. 7); amended 2026-11-21 (P4 as built, see "Amendments (2026-11-21): P4 as built"); amended 2026-11-21 (P5 as built, see "Amendments (2026-11-21): P5 as built"); amended 2026-11-21 (P6 as built, see "Amendments (2026-11-21): P6 as built", and two owner decisions under "Decided by the owner (2026-11-21)"). The owner's answers to the open
 questions are under "Decided by the owner"; P1 of the staged plan is the
 first package. Touches ADR-0002 (the control path), ADR-0006 (determinism), ADR-0007
 (build-time manifests), ADR-0008 (runtime board definition), ADR-0026 (the
@@ -545,6 +545,17 @@ only P1-P6's "no change".
    measured package after P1, not mixed into P1, because it changes the
    hotpath.
 
+## Decided by the owner (2026-11-21)
+
+Relayed by the lead with P6 (roadmap BC6).
+
+6. **The RP2350 question stays deferred** (4 above, "revisit at P6",
+   revisited): no RP2350 work now; the host (threads, loom) keeps standing
+   in for a symmetric chip. Revisit when such a board exists.
+7. **The class `share = "image"` is accepted** as P5 built it ("P5 as
+   built", 2): a static that several cores of one image may touch as it
+   is, refused across images.
+
 ## Amendments (2026-11-20): P2 as built
 
 P2 (roadmap BC2) follows the tables and checks above, with these
@@ -892,6 +903,118 @@ decision, and no static converted:
    guard (`platform_embassy::i2c`), which masks the control interrupt in
    the NVIC and so excludes nothing on another core.
 6. **Zero cost, measured.** No firmware source changed: `boyut` flash
+   310092 B, RAM 98848 B; `hotpath` 167 functions, 37085 instructions,
+   118226 bytes, 1165 call sites, on the old baselines (no
+   `HOTPATH_WRITE`).
+
+## Amendments (2026-11-21): P6 as built
+
+P6 (roadmap BC6) follows decisions 3 to 5 and 9 and the staged plan's row;
+facts of the code:
+
+1. **The lane.** `oxi_bus::Shm` (`crates/bus/src/shm.rs`, still under
+   `#![forbid(unsafe_code)]`) is the `Smp` protocol over a region of
+   `AtomicU32` words: the same marks, orderings and `READ_ATTEMPTS`, and
+   the same 64-bit count code (`smp::CountRef`, now used by both lanes).
+   Two things differ, both because the region is shared by separate
+   builds: the one-publisher flag and the `refused()` count are in the
+   image's own view, not in the region (one publishing core per topic is
+   boardlint's rule, so only publishers inside one image can overlap, and
+   the region sees plain 32-bit loads and stores only, never a
+   read-modify-write); and the storage is borrowed, not owned.
+2. **The region is handed in at init, not found.** `shm::Region::format(words,
+   layout)` (the owning image, once at boot: every word of the layout
+   zero, the header, the magic word last with release) and
+   `shm::Region::attach(words, layout)` (every other image: magic,
+   protocol, layout hash and word count checked, in that order; a
+   mismatch is an `ShmError` and no topic can be made from that region)
+   take `&[AtomicU32]`. `Topic::<T, N, Shm>::attach(&Region<'static>,
+   offset)` makes a live view; `Topic::new()` stays a `const fn` and gives
+   a *detached* view (publishes counted as refused, nothing read): the
+   dead topic of decision 5. So an `Shm` topic is not a `static` with its
+   storage inside: the views are values built at init and handed to the
+   tasks, which needs no global mutable state, and the region's address
+   reaches the bus only as a borrow. Turning the MCU's fixed address into
+   `&'static [AtomicU32]` is the one `unsafe` step; it is P8's platform
+   layer, and only its signature is written down (in `shm.rs`).
+3. **No `#[repr(C)]` type.** The staged plan's row says "`#[repr(C)]`
+   ring"; as built the layout is defined by words, not by a Rust type, as
+   decision 4 (amended) already did for the payload: 8 header words
+   (magic `0x4F58_5348`, protocol 1, layout hash low and high, words used,
+   3 reserved), then each cross-image topic, in topic name order, back to
+   back: 3 count words, then per slot a mark word and the message's
+   `Plain` image (`3 + N (1 + W)` words). Nothing assumes two builds lay a
+   type out alike.
+4. **The layout hash.** Decision 5 asks for "size, field offsets, schema
+   number". As built it is two constants of each build, folded: the
+   placement hashes the manifest (`oxi_board::placement::shm_hash`, FNV-1a
+   64: protocol version, header size, per topic its name, offset, `words`
+   and depth, the words used), and the generated code folds in each
+   message type's **shape fingerprint**, `oxi_plain::Field::SCHEMA`, a new
+   required constant of `Field`: primitive type names, field and variant
+   names, array lengths and nesting, in declaration order, written by
+   `#[derive(Plain)]` and by the primitive impls (`oxi_plain::schema`). A
+   moved, renamed, retyped or added field changes it; renaming the type
+   does not. There is no hand-kept schema number: the fingerprint takes
+   its place. It is not cryptographic.
+5. **Tables.** The MCU file gains `[shared]` (`region`, `origin`,
+   `length`, `cacheable`; `oxi_board::mcu::SharedRegion`, unknown keys
+   refused): a linker region name, a word-aligned origin, a whole number
+   of words holding at least the header, inside the 32-bit space;
+   `cacheable = true` is refused (no cache maintenance exists). The
+   manifest's `[topic.*]` gains `words` (the message image's word count),
+   allowed only with `plain = true` and required for a topic crossing
+   images: the layout is computed before the type is compiled. The
+   placement lint computes the layout (`ShmPlan` in `Resolved::shm`, the
+   control core's image in `Resolved::control_image`) and **the fit
+   check deferred by "P2 as built", 6 is in**: a crossing topic without
+   `words`, an MCU without `[shared]`, and topics larger than the region
+   are rejected. Embassy's `SharedData` is not counted in the region yet
+   (its size is the HAL's; P8). `boardlint -v` prints the layout.
+6. **What is generated.** `topics_rs` writes the `Shm` aliases like the
+   other lanes' and, when any topic crosses images, a module `shm`:
+   `LAYOUT` (`shm::Layout::new(manifest hash, [schema::<T>()...], words)`),
+   `ORIGIN`, `LENGTH`, `FORMATS` (true in the control core's image), one
+   offset constant per cross-image topic, and compile-time assertions that
+   `oxi-bus`'s `PROTOCOL`, `HEADER_WORDS` and `COUNT_WORDS` are the ones
+   the layout used and that each type's `WORDS` is the manifest's `words`.
+   It is the same in every image of the placement except `FORMATS`. It
+   still refuses (on its own as well as through the lint) a crossing
+   topic without `plain`, without `words`, or without a region that holds
+   it. `oxi_board::placement::shared_memory_x` writes the memory.x
+   fragment for an image (a `MEMORY` entry for the region and a `NOLOAD`
+   section over it with `__oxi_shared_start`/`__oxi_shared_end`); no build
+   links it (the F405 has no `[shared]`; P8 includes it).
+7. **Tests.** `crates/bus/src/tests_shm.rs`: the sources the generator
+   writes for two images of one placement (and for an image of a manifest
+   whose topic is one message deeper) are checked in as
+   `crates/bus/src/shm_fixture/*.rs`, kept equal to the generator's output
+   by `oxi-board`'s `the_bus_fixture_is_what_the_generator_writes`
+   (`OXI_BLESS=1` rewrites them), and included as two independent
+   modules; they agree on the layout and exchange messages both ways over
+   one buffer; the deeper build, another protocol version and a moved
+   field are refused at attach; a slot being written and a slot holding a
+   newer mark are dropped (counted lost); a detached topic is inert; a
+   topic outside the layout cannot attach; one writer image and two reader
+   images on threads (300 000 messages) accept no torn message and account
+   for every one. `oxi-board`: layout offsets, the hash equal for two builds
+   and different for a depth, a word count, a topic renamed or a topic
+   leaving the region; the fit; a bad `[shared]`; the generator's refusals.
+   `oxi-plain`: the fingerprint follows fields, not the type name. loom
+   (gate `loom`): one writer image and one reader image over N = 1 (two
+   messages) and N = 2 (three, wrap-around), and an attach racing the
+   format (refused or the whole header with every topic empty); a mutant
+   without the second mark check fails both ring models. The three Shm models take under a second; the
+   gate stays at about two minutes (115 s of tests, 2 min 12 s with the
+   build, on the development machine).
+8. **Not done here.** Boot order between images (a region retained across
+   a reset still carries the old magic, so the attaching image must wait
+   for the owner's signal; P8 with `SharedData` and the HSEM), a format
+   by one image while another runs, re-checking the header after attach,
+   the MPU setup and the doorbell (decision 6) are P8. The
+   RP2350 is deferred ("Decided by the owner (2026-11-21)", 6).
+9. **Zero cost, measured.** The F405 is one image: no `[shared]`, no `Shm`
+   topic, `topics.rs` unchanged, `build.rs` unchanged: `boyut` flash
    310092 B, RAM 98848 B; `hotpath` 167 functions, 37085 instructions,
    118226 bytes, 1165 call sites, on the old baselines (no
    `HOTPATH_WRITE`).

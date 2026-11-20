@@ -314,3 +314,84 @@ fn an_image_can_start_at_any_word() {
     assert_eq!(w[6], u32::MAX, "nothing before the image");
     assert_eq!(<Message as Field>::get(&w, 7), Some(m));
 }
+
+mod shape_a {
+    use oxi_plain::Plain;
+    #[derive(Clone, Copy, Plain)]
+    pub struct Fix {
+        pub lat: i32,
+        pub lon: i32,
+        pub ok: bool,
+    }
+}
+
+mod shape_same {
+    use oxi_plain::Plain;
+    /// Another build's copy of `shape_a::Fix`, under another name.
+    #[derive(Clone, Copy, Plain)]
+    pub struct Position {
+        pub lat: i32,
+        pub lon: i32,
+        pub ok: bool,
+    }
+}
+
+mod shape_moved {
+    use oxi_plain::Plain;
+    /// The same fields and words, two of them swapped.
+    #[derive(Clone, Copy, Plain)]
+    pub struct Fix {
+        pub lon: i32,
+        pub lat: i32,
+        pub ok: bool,
+    }
+}
+
+mod shape_retyped {
+    use oxi_plain::Plain;
+    /// The same names and words, one field's type changed.
+    #[derive(Clone, Copy, Plain)]
+    pub struct Fix {
+        pub lat: i32,
+        pub lon: f32,
+        pub ok: bool,
+    }
+}
+
+mod shape_variant {
+    use oxi_plain::Plain;
+    #[derive(Clone, Copy, Plain)]
+    pub enum A {
+        Off,
+        On(u8),
+    }
+    pub mod renamed {
+        use oxi_plain::Plain;
+        #[derive(Clone, Copy, Plain)]
+        pub enum A {
+            Off,
+            Up(u8),
+        }
+    }
+}
+
+#[test]
+fn the_shape_fingerprint_follows_the_fields_not_the_type_name() {
+    use oxi_plain::Field;
+    let a = <shape_a::Fix as Field>::SCHEMA;
+    assert_eq!(a, <shape_same::Position as Field>::SCHEMA);
+    assert_eq!(
+        <shape_a::Fix as Field>::WORDS,
+        <shape_moved::Fix as Field>::WORDS
+    );
+    assert_ne!(a, <shape_moved::Fix as Field>::SCHEMA, "a field moved");
+    assert_ne!(a, <shape_retyped::Fix as Field>::SCHEMA, "a field retyped");
+    assert_ne!(
+        <shape_variant::A as Field>::SCHEMA,
+        <shape_variant::renamed::A as Field>::SCHEMA,
+        "a variant renamed"
+    );
+    assert_ne!(<[u8; 3] as Field>::SCHEMA, <[u8; 4] as Field>::SCHEMA);
+    assert_ne!(<u32 as Field>::SCHEMA, <i32 as Field>::SCHEMA);
+    assert_ne!(<Option<u32> as Field>::SCHEMA, <u32 as Field>::SCHEMA);
+}

@@ -68,8 +68,13 @@
 //! atomic 32-bit words. Its message type must implement
 //! [`oxi_plain::Plain`] (a safe, field-wise conversion to words, written by
 //! `#[derive(Plain)]`); `Local` keeps any `T: Copy`. `Topic` and
-//! `Subscriber` have the same methods in both lanes. The lane between two
-//! images (`Shm`) is a later package of ADR-0031.
+//! `Subscriber` have the same methods in both lanes.
+//!
+//! [`Shm`] is the lane between two images (separate builds, e.g. the two
+//! cores of an STM32H7): the same sequence ring laid out in a region of
+//! atomic words both images map, behind a header with a layout hash
+//! ([`shm`]). Its topics are views made at init from a checked region
+//! ([`Topic::attach`]), not constants.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -79,7 +84,14 @@ use critical_section::Mutex;
 
 mod smp;
 
+pub mod shm;
+
 pub use smp::{AtomicImage, READ_ATTEMPTS};
+
+// The generated topic sources name `::oxi_bus`; the crate's own tests
+// include them.
+#[cfg(test)]
+extern crate self as oxi_bus;
 
 mod sealed {
     /// Only `oxi-bus` defines lanes: a lane is a synchronisation protocol
@@ -90,7 +102,7 @@ mod sealed {
 /// How a topic's storage is synchronised (ADR-0031).
 ///
 /// Chosen at build time per topic, never at run time. The lanes are
-/// [`Local`] and [`Smp`]; the trait is sealed. It is generic over the
+/// [`Local`], [`Smp`] and [`Shm`]; the trait is sealed. It is generic over the
 /// message type because a lane decides what it asks of the message:
 /// `Local` takes any `T: Copy`, `Smp` only a `T: Plain`.
 pub trait Lane<T: Copy>: sealed::Sealed {
@@ -143,6 +155,18 @@ impl<T: Copy> Lane<T> for Local {
 pub enum Smp {}
 
 impl sealed::Sealed for Smp {}
+
+/// The lane for a topic whose ends are in different images (separate
+/// builds sharing a memory region, ADR-0031 P6): the [`Smp`] protocol over
+/// the region's atomic words, with the layout checked by a hash in the
+/// region's header ([`shm`]).
+///
+/// A topic of this lane is attached at init to a [`shm::Region`]
+/// ([`Topic::attach`]); [`Topic::new`] gives a detached topic that
+/// publishes and reads nothing. Same methods as [`Smp`].
+pub enum Shm {}
+
+impl sealed::Sealed for Shm {}
 
 mod local {
     /// The storage of a [`Local`](super::Local) topic.
@@ -388,6 +412,9 @@ mod tests_lane;
 
 #[cfg(all(test, not(loom)))]
 mod tests_smp;
+
+#[cfg(all(test, not(loom)))]
+mod tests_shm;
 
 #[cfg(all(test, loom))]
 mod tests_loom;

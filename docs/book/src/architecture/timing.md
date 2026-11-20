@@ -105,8 +105,50 @@ more than a copy (an `Outputs` publish is ~460 static instructions and
 `latest` ~1010 against ~40 on `Local`; a `Vec3` 59 / 66 against 33 / 32;
 ADR-0031 "Amendments: the safe cell" has the numbers). A firmware topic
 gets `Smp` only when the placement puts its ends on two cores of one
-image, which no board does yet. `Shm`, the same ring in memory shared by
-separate images, is a later package (roadmap track BC).
+image, which no board does yet.
+
+**The `Shm` lane** (ADR-0031 P6, `crates/bus/src/shm.rs`) is for a topic
+whose ends are in different images: separate builds (the M7 and the M4 of
+an STM32H7) that share one region of RAM. Rust's types do not reach
+across two builds, so nothing relies on a type's memory layout being the
+same in both; what they share is a **word layout** each build derives from
+the same manifest, and a header that says which layout the region holds:
+
+| Words | Contents |
+|---|---|
+| 0..8 | header: magic `OXSH` (stored last), protocol version, 64-bit layout hash, words used, reserved |
+| per topic, in name order | messages written (3 words), then `N` slots of a sequence mark and the message's `W` words: `3 + N (1 + W)` |
+
+The protocol is `Smp`'s (the same marks, orderings and bounded read
+attempts, and the same 64-bit count code), with two differences. The
+one-publisher check and the `refused()` count live in the image's own
+view, not in the region: the placement proves a topic has one publishing
+core, so the region sees only 32-bit loads and stores, never a
+read-modify-write. And a topic's storage is borrowed: the image that owns
+the region formats it once at boot (`shm::Region::format`: every word
+zero, then the header, the magic word last with release ordering), every
+other image attaches (`shm::Region::attach`, refused with a reason if the
+magic, the protocol or the layout hash differs), and an `Shm` topic is a
+view made from a checked region (`Topic::attach(&region, offset)`).
+`Topic::new()` is a detached view that publishes nothing (each publish
+counted as refused) and reads nothing: the dead topic of a region that
+failed its check. No message is ever decoded from a refused region.
+
+The views are made at init and handed to the tasks, so no global mutable
+state holds them; the region itself comes as `&'static [AtomicU32]` from
+the platform layer, which turns the MCU's fixed address into that borrow
+in its one `unsafe` function (the first two-image target, ADR-0031 P8).
+`oxi-bus` stays `#![forbid(unsafe_code)]`.
+
+The **layout hash** is computed in two parts, both constants of the
+build: the placement code hashes the manifest (protocol version, header
+size, and per cross-image topic its name, offset, message word count and
+depth; `oxi_board::placement::shm_hash`), and the generated code folds in
+each message type's shape fingerprint, `oxi_plain::Field::SCHEMA` (field
+and variant names, primitive types, array lengths and nesting, in order;
+written by `#[derive(Plain)]`). Two builds of one manifest give the same
+hash; a topic added, renamed, deepened or given another word count, and a
+field moved, renamed or retyped, give another, and the region is refused.
 
 The cost in cycles on a board comes from a bench build: the firmware's
 feature `plain-bench` (off by default; off, the binary is byte for byte
@@ -210,10 +252,44 @@ code disagrees with its manifest entry does not compile. The lane comes
 from the cores of the topic's ends (its publishers, its readers, and the
 control interrupt when it is one, on the control core): one core (or no
 end at all) gives `Local`, two or more cores of one image give `Smp`,
-two images would need `Shm`, which the generator refuses until that lane
-exists (ADR-0031 P6). A message type inside the firmware is written with
+two images give `Shm`. A message type inside the firmware is written with
 `crate::` in the manifest (`crate::vtx::Status`). An image gets only the
 topics it has an end of.
+
+A topic that crosses images also needs `words` in the manifest, the word
+count of its message's image (`<T as oxi_plain::Field>::WORDS`): the
+region is laid out at build time, before the type is compiled. The
+placement lays every cross-image topic out after the header, in name
+order, back to back, in the MCU file's `[shared]` region; boardlint
+rejects a crossing topic without `words`, an MCU without `[shared]`, and
+topics that do not fit it. Then `topics.rs` gets a module `shm`, the
+same in every image of the placement except `FORMATS`:
+
+```rust,ignore
+pub(crate) mod shm {
+    pub(crate) const LAYOUT: ::oxi_bus::shm::Layout =
+        ::oxi_bus::shm::Layout::new(0x8223_8b8e_beef_83fc, &[::oxi_bus::shm::schema::<core_types::GnssFix>(), /* ... */], 34);
+    pub(crate) const ORIGIN: usize = 0x3800_0000;  // [shared] origin
+    pub(crate) const LENGTH: usize = 0x1_0000;     // [shared] length in bytes
+    pub(crate) const FORMATS: bool = true;         // the control core's image formats
+    pub(crate) const GNSS_FIX: usize = 8;          // the topic's first word
+    // compile-time checks: oxi-bus's protocol constants, and each type's
+    // word count against the manifest's `words`
+}
+```
+
+`oxi_board::placement::shared_memory_x` writes the linker script fragment
+that reserves the region in an image (a `MEMORY` entry and a `NOLOAD`
+section with `__oxi_shared_start`/`__oxi_shared_end`); no build links it
+yet. Host tests: `crates/bus/src/tests_shm.rs` includes the sources the
+generator wrote for two images of one placement (`shm_fixture/`, kept
+equal to the generator's output by an `oxi-board` test) and runs them as
+two images over one buffer: messages both ways, a region built from a
+deeper manifest or a moved field refused, a torn or overwritten slot
+dropped, a detached topic inert, and a `std::thread` run with one writer
+image and two reader images. The loom gate models one writer image and one
+reader image over N = 1 and N = 2 (wrap-around), and an attach racing the
+format.
 
 A topic may cross cores only with `plain = true` in the manifest: the
 mark says the message type implements `oxi_plain::Plain`. boardlint and
@@ -226,7 +302,8 @@ binary is unchanged (flash 310092 B, RAM 98848 B, `hotpath` on its
 baseline). Host tests: `oxi_board::placement::tests` (the F405 all
 `Local`; a made-up two-core, one-image MCU with plain topics crossing to
 `Smp` and the rest `Local`; an unmarked crossing topic rejected; a
-cross-image topic refused).
+made-up two-image MCU with cross-image topics laid out in its shared
+region, the layout hash, the fit, a bad `[shared]`).
 
 ### Shared state outside the bus
 
