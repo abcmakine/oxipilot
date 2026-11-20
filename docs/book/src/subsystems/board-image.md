@@ -327,10 +327,15 @@ two roots on one executor; a task whose `needs` its core does not reach;
 a topic published from two cores, or crossing cores without
 `plain = true`; more I/O executors than `swi` interrupts; a `swi`
 interrupt of a bus the board uses (a `[uart.*]` port does not count: the
-UART driver takes no interrupt). Until the cross-core lanes exist (BC3,
-BC4), no topic is plain, so a placement on two cores is refused. The
-firmware build handles one core per image; how it is generated:
-[Timing](../architecture/timing.md#which-task-runs-where-adr-0031).
+UART driver takes no interrupt). No topic of `tasks.toml` is
+`plain = true` yet (the mark says the message type implements
+`oxi_plain::Plain`), so a placement that makes a topic cross cores is
+refused. The placement also gives each topic its bus lane (`Local` on
+one core, `Smp` across cores of one image), from which the firmware's
+topic types are generated. The firmware build handles one core per
+image; how it is generated:
+[Timing](../architecture/timing.md#which-task-runs-where-adr-0031) and
+[Topic types](../architecture/timing.md#topic-types-from-the-placement).
 
 ## Further LEDs
 

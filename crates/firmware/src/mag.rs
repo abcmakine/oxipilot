@@ -19,14 +19,13 @@ use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use core_autopilot::params::MAG_ROT;
 use core_math::Vec3Ext as _;
-use core_types::{MagSample, SensorId, Timestamp};
+use core_types::{SensorId, Timestamp};
 use oxi_board::image::{BoardImage, Name, Sensor};
-use oxi_bus::Topic;
 use oxi_drivers::{DriverError, Mag as _, MagDevice};
 use platform_embassy::i2c::{I2cBus, I2cSetupError};
 
 /// Every compass sample in the body frame, for the control loop.
-pub static SAMPLE: Topic<MagSample, 2> = Topic::new();
+pub static SAMPLE: crate::topic::Mag = crate::topic::Mag::new();
 static STATE: AtomicU8 = AtomicU8::new(NONE);
 static ERRORS: AtomicU32 = AtomicU32::new(0);
 static PROBES: AtomicU32 = AtomicU32::new(0);

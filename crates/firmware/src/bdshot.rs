@@ -17,7 +17,6 @@ use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use core_types::{EscRpmSample, MAX_ESC_OUTPUTS, Timestamp};
 use oxi_board::image::{BoardImage, NONE};
-use oxi_bus::Topic;
 use oxi_drivers::esc::bdshot::{self as proto, Reply};
 use platform_embassy::bdshot::{self as cap, CapturePort};
 use platform_embassy::dshot::Dshot;
@@ -26,7 +25,7 @@ const _: () = assert!(proto::CAPTURE_SAMPLES == cap::CAPTURE_SAMPLES);
 
 /// The latest decoded replies (time set by the control loop when it
 /// takes them).
-pub static SAMPLE: Topic<EscRpmSample, 1> = Topic::new();
+pub static SAMPLE: crate::topic::EscRpm = crate::topic::EscRpm::new();
 
 /// Not asked for (`MOT_BIDIR` 0).
 const OFF: u8 = 0;

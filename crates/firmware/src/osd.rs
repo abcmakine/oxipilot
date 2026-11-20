@@ -24,11 +24,10 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use core_autopilot::params::{BAT_CELLS, BAT_DET_V, RC_MAP_FIRST};
 use core_math::ext::QuatExt as _;
 use core_types::{FlightMode, GnssFixType, ParamId, ParamValue as Value};
-use oxi_bus::Topic;
 use oxi_drivers::osd::Standard;
 use oxi_drivers::osd::max7456::{Max7456, OSDM_RESET};
 use oxi_mavlink::{Name16, ParamValue, param_type};
-use oxi_osd::settings::{self, COMPONENT_ID, Table, Video};
+use oxi_osd::settings::{self, COMPONENT_ID, Video};
 use oxi_osd::{Attitude, Fix, Gnss, Link, Screen, Snapshot};
 use platform_embassy::gpio::Pin;
 use platform_embassy::param_flash;
@@ -38,7 +37,7 @@ use platform_embassy::spi::{SpiBus, SpiDev};
 pub const COMPONENT: u8 = COMPONENT_ID;
 
 /// The OSD settings in effect.
-pub static TABLE: Topic<Table, 1> = Topic::new();
+pub static TABLE: crate::topic::OsdTable = crate::topic::OsdTable::new();
 
 /// Bytes per blocking SPI call (one `flush`): about 0.25 ms on a 5.25 MHz
 /// bus.

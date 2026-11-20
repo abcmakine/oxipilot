@@ -10,14 +10,13 @@ use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use core_autopilot::params::{DEFS, Params};
 use core_types::{ParamId, ParamUpdate, ParamValue as Value, Timestamp};
-use oxi_bus::Topic;
 use oxi_mavlink::{Name16, ParamValue, param_type};
 use platform_embassy::param_flash;
 
 /// Table in effect, published by the control loop.
-pub static TABLE: Topic<Params, 1> = Topic::new();
+pub static TABLE: crate::topic::ParamsTable = crate::topic::ParamsTable::new();
 /// Changes from the ground, drained by the control loop.
-pub static CHANGES: Topic<ParamUpdate, 4> = Topic::new();
+pub static CHANGES: crate::topic::ParamChanges = crate::topic::ParamChanges::new();
 
 /// What happened to the stored table at boot.
 pub static BOOT: AtomicU8 = AtomicU8::new(0);

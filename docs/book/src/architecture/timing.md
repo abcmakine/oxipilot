@@ -32,7 +32,9 @@ running and the overrun is counted and reported.
 sees it (ADR-0003). A topic is a `static` of type `Topic<T, N>`: a ring
 of `N` messages of a `Copy` type and a count of messages written. There
 is no registry by name; a topic is a Rust item, so a wrong name is a
-compile error.
+compile error. In the firmware the type of every topic static is
+generated from the task manifest and the placement
+([Topic types](#topic-types-from-the-placement) below).
 
 - `publish` never waits and never fails: a full ring overwrites its
   oldest message.
@@ -101,8 +103,9 @@ static MAG: Topic<MagSample, 2, Smp> = Topic::new();
 optional `plain` feature (off in the firmware). The conversion still costs
 more than a copy (an `Outputs` publish is ~460 static instructions and
 `latest` ~1010 against ~40 on `Local`; a `Vec3` 59 / 66 against 33 / 32;
-ADR-0031 "Amendments: the safe cell" has the numbers), which is
-why no topic uses `Smp` yet. `Shm`, the same ring in memory shared by
+ADR-0031 "Amendments: the safe cell" has the numbers). A firmware topic
+gets `Smp` only when the placement puts its ends on two cores of one
+image, which no board does yet. `Shm`, the same ring in memory shared by
 separate images, is a later package (roadmap track BC).
 
 The cost in cycles on a board comes from a bench build: the firmware's
@@ -177,6 +180,51 @@ To add a task: write it into `tasks.toml` at its place in the start
 order, add its `start!` arm in `io_main` (or `main` for thread mode),
 and run boardlint; a task the manifest names but the code has no arm for
 is a compile error, and a task no placement covers is a boardlint error.
+
+### Topic types from the placement
+
+`build.rs` also writes `OUT_DIR/topics.rs`
+(`oxi_board::placement::topics_rs`), included as the firmware's `topic`
+module. Per `[topic.<name>]` of the manifest it holds a `Topic` alias and
+a `Subscriber` alias, named after the topic in upper camel case, with the
+manifest's message `type` and `depth` and the lane the placement needs:
+
+```rust,ignore
+/// Topic `gnss_fix` (tasks.toml): `core_types::GnssFix`, depth 2, lane `Local` (ends on m4).
+pub(crate) type GnssFix = ::oxi_bus::Topic<core_types::GnssFix, 2, ::oxi_bus::Local>;
+/// A subscriber of [`GnssFix`].
+pub(crate) type GnssFixRx<'a> = ::oxi_bus::Subscriber<'a, core_types::GnssFix, 2, ::oxi_bus::Local>;
+```
+
+The statics stay in the module of the task that owns them, with their
+visibility and documentation, and name only the alias:
+
+```rust,ignore
+pub static FIX: crate::topic::GnssFix = crate::topic::GnssFix::new();
+```
+
+So type, depth and lane are written once, in the manifest: a static whose
+code disagrees with its manifest entry does not compile. The lane comes
+from the cores of the topic's ends (its publishers, its readers, and the
+control interrupt when it is one, on the control core): one core (or no
+end at all) gives `Local`, two or more cores of one image give `Smp`,
+two images would need `Shm`, which the generator refuses until that lane
+exists (ADR-0031 P6). A message type inside the firmware is written with
+`crate::` in the manifest (`crate::vtx::Status`). An image gets only the
+topics it has an end of.
+
+A topic may cross cores only with `plain = true` in the manifest: the
+mark says the message type implements `oxi_plain::Plain`. boardlint and
+the firmware build reject an unmarked crossing topic, the generator
+refuses one on its own as well, and a marked type that lacks the trait
+fails to compile at the `Smp` alias. No topic is marked yet, so a
+placement on two cores is still refused. On the F405 every topic is
+`Local`: the aliases name exactly the types the statics had, and the
+binary is unchanged (flash 310092 B, RAM 98848 B, `hotpath` on its
+baseline). Host tests: `oxi_board::placement::tests` (the F405 all
+`Local`; a made-up two-core, one-image MCU with plain topics crossing to
+`Smp` and the rest `Local`; an unmarked crossing topic rejected; a
+cross-image topic refused).
 
 ## Loop rate from the board image
 
