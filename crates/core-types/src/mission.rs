@@ -37,6 +37,7 @@ pub enum MissionItem {
 /// Why an uploaded mission was refused.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum MissionError {
     /// More items than [`MAX_MISSION_ITEMS`](crate::limits::MAX_MISSION_ITEMS).
     TooManyItems,

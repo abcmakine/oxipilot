@@ -131,6 +131,7 @@ impl Default for DofSpec {
 /// for quadrotor, hexarotor and rover.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct Wrench {
     /// Requested force, body frame, Newtons.
     pub force_n: Vec3,

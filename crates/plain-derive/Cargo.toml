@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "oxi-plain-derive"
+description = "derive(Plain) for oxi-plain: generates the field-wise word conversion. No dependencies beyond the compiler's proc_macro."
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+proc-macro = true
+
+# Deliberately empty: the item grammar the derive accepts (structs and enums
+# without generics) is parsed by hand from proc_macro's token trees, so no
+# syn/quote/proc-macro2 enters the tree.
+[dependencies]

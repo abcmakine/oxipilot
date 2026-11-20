@@ -17,7 +17,11 @@ workspace = true
 # scenario reader, replay); it does not enter the Tier 0 firmware.
 serde = { workspace = true, optional = true }
 libm.workspace = true
+# Optional and OFF by default: the word image of the message types that may
+# cross a core (ADR-0031, the Smp lane). Apache-2.0, no_std, no unsafe.
+oxi-plain = { workspace = true, optional = true }
 
 [features]
 default = []
 serde = ["dep:serde"]
+plain = ["dep:oxi-plain"]

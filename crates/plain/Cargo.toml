@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "oxi-plain"
+description = "Safe word image of plain message types: field-wise conversion to and from 32-bit words, for topics that cross a core (ADR-0031)."
+license = "Apache-2.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+oxi-plain-derive = { path = "../plain-derive" }

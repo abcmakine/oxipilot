@@ -53,6 +53,8 @@ jobs:
         run: bash tools/ci/kapilar.sh lint
       - name: Host testleri
         run: bash tools/ci/kapilar.sh test
+      - name: Bus cell under loom (ADR-0031)
+        run: bash tools/ci/kapilar.sh loom
       - name: Regression scenarios
         run: bash tools/ci/kapilar.sh senaryo
       - name: no_std (thumbv7em)

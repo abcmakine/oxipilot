@@ -887,6 +887,8 @@ name = "oxi-bus"
 version = "0.0.1"
 dependencies = [
  "critical-section",
+ "loom",
+ "oxi-plain",
 ]
 
 [[package]]
@@ -943,6 +945,17 @@ version = "0.0.1"
 dependencies = [
  "core-types",
 ]
+
+[[package]]
+name = "oxi-plain"
+version = "0.0.1"
+dependencies = [
+ "oxi-plain-derive",
+]
+
+[[package]]
+name = "oxi-plain-derive"
+version = "0.0.1"
 
 [[package]]
 name = "oxi-report"

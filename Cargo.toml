@@ -13,6 +13,8 @@ members = [
     "crates/core-failsafe",
     "crates/core-compliance",
     "crates/bus",
+    "crates/plain",
+    "crates/plain-derive",
     "crates/params",
     "crates/log",
     "crates/board",
@@ -63,6 +65,7 @@ core-mission = { path = "crates/core-mission" }
 core-failsafe = { path = "crates/core-failsafe" }
 core-compliance = { path = "crates/core-compliance" }
 oxi-bus = { path = "crates/bus" }
+oxi-plain = { path = "crates/plain" }
 oxi-params = { path = "crates/params" }
 oxi-log = { path = "crates/log" }
 oxi-board = { path = "crates/board" }
@@ -90,6 +93,8 @@ clap = { version = "4", features = ["derive"] }
 missing_docs = "warn"
 unsafe_code = "warn"
 unused_must_use = "deny"
+# `--cfg loom` switches oxi-bus's Smp cell to loom's atomics (gate `loom`).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"

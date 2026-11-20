@@ -9,6 +9,7 @@
 /// Which quantity the vehicle controls: the lower layer of the mode hierarchy.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum ControlMode {
     /// Actuators are driven directly; estimation/control are not active.
     /// Only for ground testing and calibration.
@@ -27,6 +28,7 @@ pub enum ControlMode {
 /// The mode the operator sees.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum FlightMode {
     /// Motors locked, actuators in the safe state.
     #[default]

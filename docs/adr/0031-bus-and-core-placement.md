@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0031: The bus across cores, and which task runs on which core
 
-**Status:** Accepted (2026-11-20); amended 2026-11-20 (P2 as built, see "Amendments"). The owner's answers to the open
+**Status:** Accepted (2026-11-20); amended 2026-11-20 (P2 as built, see "Amendments"); amended 2026-11-20 (the cross-core cell in safe Rust, P3 as built, see "Amendments: the safe cell"). The owner's answers to the open
 questions are under "Decided by the owner"; P1 of the staged plan is the
 first package. Touches ADR-0002 (the control path), ADR-0006 (determinism), ADR-0007
 (build-time manifests), ADR-0008 (runtime board definition), ADR-0026 (the
@@ -183,32 +183,63 @@ search; the in-crate doc snippet is the only reference.
    - One writer per topic **per core**. Several publishers on one core (the
      USB and radio MAVLink tasks on `COMMANDS`) serialise among themselves
      with that core's local interrupt mask, which is enough because the
-     placement proves they share a core. Publishers on more than one core
+     placement proves they share a core. *(As built in P3, see "Amendments:
+     the safe cell", 3: one publisher at a time, an overlapping publish is
+     refused and counted; the core-local mask comes with decision 7's
+     platform hook.)* Publishers on more than one core
      are refused by boardlint: the topic is split into instances (uORB's
      multi-instance), and the reader drains each.
-   - The payload is copied as machine words with relaxed atomic loads and
-     stores, so a torn copy is never a data race in Rust's model, and is
-     only turned into a `T` after the sequence check. That needs `T` to
-     have no padding bytes: a cross-core topic's `T` must implement a
+   - The payload is held as **atomic 32-bit words** (relaxed loads and
+     stores), so a torn copy is never a data race in Rust's model, and is
+     only turned into a `T` after the sequence check. A cross-core topic's
+     `T` implements a **safe conversion trait**, `oxi_plain::Plain`: to
+     words and from words, field by field with safe functions
+     (`f32::to_bits`/`from_bits`, integer conversions, a `u64` as two
+     words), written by our own `#[derive(Plain)]`. `from_words` returns
+     an `Option`: a `bool` or enum field with an invalid pattern gives "no
+     value", never an invalid `T`. No padding question arises, because the
+     image is defined by the fields, not by the memory layout. Topics that
+     stay `Local` keep any `T: Copy`. *(Amended 2026-11-20, see
+     "Amendments: the safe cell". First written as: "The payload is copied
+     as machine words with relaxed atomic loads and stores [...]. That needs
+     `T` to have no padding bytes: a cross-core topic's `T` must implement a
      `Plain` marker (no padding, no pointers, no references, every field
-     plain; for `Shm` also `#[repr(C)]`). Topics that stay `Local` keep any
-     `T: Copy`.
+     plain; for `Shm` also `#[repr(C)]`).")*
 
-5. **Unsafe is contained in one new crate, and proven on the host.** The
-   sequence ring lives in a small crate (`oxi-seqring`, GPL-3.0-or-later,
-   `no_std`, no `alloc`, about 150 lines). It is the only place with
-   `unsafe` (the word view of the payload, the `Plain` trait, `Sync`);
-   every block has a `SAFETY:` note. `oxi-bus` keeps
-   `#![forbid(unsafe_code)]` and depends on it. Tests on the host:
-   - `loom` (dev-dependency, MIT; the crate's atomics come through a
-     `cfg(loom)` switch): one writer and two readers over N = 1 and N = 4,
-     every interleaving: no torn value is ever accepted (the payload is a
+5. **The cell is safe Rust, and proven on the host.** *(Amended
+   2026-11-20.)* The sequence ring is the `Smp` lane inside `oxi-bus`, and
+   the conversion trait and its derive are two small Apache-2.0 crates
+   (`oxi-plain`, `oxi-plain-derive`). All three carry
+   `#![forbid(unsafe_code)]`; there is no `unsafe impl Sync`, no
+   transmute, no byte view of a `T`. `unsafe` remains only where it
+   cannot be avoided, both **outside the bus** and both in **later
+   packages**: a multi-core `critical-section` implementation (platform
+   layer, the first symmetric multi-core target) and placing the shared
+   region at a fixed address for two images (`Shm`, platform layer, P6).
+   *First written as:* "Unsafe is contained in one new crate, and proven
+   on the host. The sequence ring lives in a small crate (`oxi-seqring`,
+   GPL-3.0-or-later, `no_std`, no `alloc`, about 150 lines). It is the only
+   place with `unsafe` (the word view of the payload, the `Plain` trait,
+   `Sync`); every block has a `SAFETY:` note. `oxi-bus` keeps
+   `#![forbid(unsafe_code)]` and depends on it." **The way back:** if
+   measurement on a real target shows the generated field-wise conversion
+   costing more than a word copy in the control interrupt, and it cannot
+   be fixed in the derive, the cell returns to the contained-unsafe raw
+   copy of this decision as first written. The `Topic` API and the lane
+   parameter do not change either way. Tests on the host:
+   - `loom` (MIT; the cell's atomics come through a `cfg(loom)` switch):
+     one writer and two readers over N = 1 (every message overwrites the
+     slot a reader may be inside) and N = 4, one reader over N = 2 with
+     three messages (wrap-around), every interleaving within the
+     preemption bound: no torn value is ever accepted (the payload is a
      counter repeated in every word), the loss count is exact, the writer
-     never blocks; and one writer with three readers (N = 2, the
-     interleavings loom's preemption bound allows), so nothing in the cell
-     assumes a second reader is the last one;
-   - Miri on the non-concurrent paths (layout, the word view, the
-     conversion back to `T`) and on a two-thread run;
+     never blocks; one writer with three readers (N = 2), so nothing in
+     the cell assumes a second reader is the last one; `latest` never
+     going back; an overlapping second publisher refused; the 64-bit count
+     across its carry. A mutant without the second mark check fails the
+     wrap-around model ("a torn message was accepted");
+   - *(Miri, first written here, is dropped: with no `unsafe` code in the
+     cell there is nothing for it to check that the compiler does not.)*
    - a `std::thread` stress run for millions of messages in CI;
    - for `Shm`: the shared header carries a layout hash (size, field
      offsets, schema number of every cross-image `T`); a test fails when a
@@ -403,7 +434,7 @@ code under a new name, and the generated spawn function is today's
 |---|---|---|---|
 | P1 | `Topic<T, N, L = Local>`: today's code behind the `Lane` trait (a sealed trait whose associated `Cell<T, N>` is the storage; `Local`'s is today's `Mutex<RefCell<Ring>>`) | bus tests, hotpath and size equal | none |
 | P2 | `tasks.toml` manifest, MCU `[[core]]` and `[placement_default]`, optional board `[placement]`, boardlint checks, `build.rs` generating executors and spawns; `io_main` replaced by the generated function | boardlint tests (good and bad tables), hotpath and size equal | none |
-| P3 | `oxi-seqring` with `Plain`; `Lane::Smp`; loom, Miri, stress in CI | host only | none (no user) |
+| P3 | `oxi-plain` (safe conversion trait) and `oxi-plain-derive`; `Lane::Smp` in `oxi-bus`, safe Rust; loom and stress in CI (amended 2026-11-20; first written as "`oxi-seqring` with `Plain`; `Lane::Smp`; loom, Miri, stress in CI") | host only | none (no user) |
 | P4 | generated `topics.rs`: the firmware's 16 topics get their types from the placement (all `Local` on F405) | hotpath and size equal | none |
 | P5 | inventory of the other shared state (138 atomics, 3 `embassy-sync` statics, the log rings): each becomes a topic, or is declared single-core in the manifest; a host lint that a static is touched only by tasks of one image | the inventory in the work packages | none |
 | P6 | `Lane::Shm`: `#[repr(C)]` ring, shared header with layout hash, linker section from the MCU's `[shared]` | host tests (layout hash, two "images" over one buffer) | none |
@@ -425,8 +456,10 @@ only P1-P6's "no change".
   MCU with different placements are two builds. This narrows ADR-0008's
   "one binary per MCU" exactly where `board.app_offset` already narrowed it.
 - Cross-core topics need `Plain` message types. `core-types` is the natural
-  home of `GnssFix`, `MagSample`, `Outputs`; the padding check there is our
-  own small derive, not `bytemuck` (decided, 3 below).
+  home of `GnssFix`, `MagSample`, `Outputs`; the conversion there is our
+  own small derive, not `bytemuck` (decided, 3 below), behind the optional
+  `plain` feature of `core-types` (off by default; the firmware does not
+  enable it before P4).
 - `Outputs` is large and its copy on the control core is the step's largest
   bus cost; crossing cores does not make it cheaper. A reader on the other
   core of a big topic pays retries if it reads while the step writes.
@@ -459,8 +492,14 @@ only P1-P6's "no change".
 - Cache: a cacheable shared region on the M7 gives stale reads that tests
   on the host cannot see. The MPU setup is generated and checked at boot
   (read back), but only the bench proves it.
-- The `Plain` bound may push `#[repr(C)]` and padding fields into core
-  types that today do not care; those that would suffer stay `Local`.
+- The `Plain` bound asks a derive of every type a cross-core message
+  contains (`Outputs`: 25 types). With the field-wise conversion it no
+  longer pushes `#[repr(C)]` or padding fields into them (first written
+  as: "may push `#[repr(C)]` and padding fields into core types that today
+  do not care"); `Shm` will still need a fixed layout of the image, which
+  the field-wise image already is.
+- The field-wise image costs more than a copy (measured, see
+  "Amendments: the safe cell", 5); the way back is in decision 5.
 - A seqlock reader on the control core can, in a pathological schedule,
   miss a new value for several steps (bounded retries). The loss is counted
   and the core treats it as a stale input; the bound is a number the stress
@@ -497,7 +536,8 @@ only P1-P6's "no change".
 2. **On the H757 the M7 runs the control step**; the M4 takes the link and
    the log (with the other I/O tasks the board file gives it).
 3. **`Plain` is our own small derive**; no `bytemuck` enters the core's
-   dependency tree.
+   dependency tree. (Since 2026-11-20 `Plain` is a safe conversion trait,
+   not a marker; see "Amendments: the safe cell".)
 4. **No RP2350 board for now.** The host (threads, loom) stands in for a
    symmetric chip; revisit at P6.
 5. **A one-call read for the control interrupt** (`latest_since(&mut
@@ -573,3 +613,116 @@ deviations where the text did not fit the code or left a choice open:
    state inventory) make it checked. No topic is `plain` yet, so any
    placement that makes a topic cross a core is rejected until P3/P4
    mark the types.
+
+## Amendments (2026-11-20): the safe cell (P3 as built)
+
+**The decision.** On 2026-11-20 the cross-core cell was changed to be
+written in safe Rust. The owner left this decision to the lead, and the
+lead chose it. Decisions 4 and 5 above are reworded accordingly; their
+first wording is kept there, marked "first written as".
+
+1. **What replaced `oxi-seqring`.** No new unsafe crate. The ring is the
+   `Smp` lane in `oxi-bus` (`crates/bus/src/smp.rs`, GPL-3.0-or-later).
+   The conversion is `oxi-plain` (`crates/plain`, Apache-2.0, `no_std`)
+   and its derive `oxi-plain-derive` (`crates/plain-derive`, Apache-2.0,
+   proc macro). All three are `#![forbid(unsafe_code)]`.
+   - `trait Field: Copy { const WORDS: usize; fn put(&self, dst: &mut
+     [u32]); fn get(src: &[u32]) -> Option<Self>; }` is the field-wise
+     conversion, implemented for the primitives (one word: `u8`..`u32`,
+     `i8`..`i32`, `f32`, `bool`, `char`; two words, low first: `u64`,
+     `i64`, and `usize`/`isize` so that a 32-bit and a 64-bit build agree),
+     `()`, `Option<T>` (tag word, then the value), `[T; K]` and tuples of
+     up to four.
+   - `trait Plain: Field { type Words: WordArray; fn to_words(&self) ->
+     Self::Words; fn from_words(&Self::Words) -> Option<Self>; }` is what
+     a topic asks of its message. `Words` is `[u32; K]` (a sealed trait),
+     so the bus sizes a slot as `[AtomicU32; K]` through an associated
+     type: the word count is known to the type system on stable 1.94
+     without `generic_const_exprs`, because the derive writes
+     `type Words = [u32; <Self as Field>::WORDS]` for a concrete type.
+     Generic message types are therefore refused by the derive (a generic
+     type's word count cannot name an array length on stable).
+   - `#[derive(Plain)]` writes both impls for a struct (named, tuple,
+     unit) or an enum (unit, tuple and struct variants: one tag word, the
+     declaration index, then the largest variant's payload). The item is
+     parsed from `proc_macro` token trees by hand: **no third-party
+     dependency is added** (no `syn`, `quote`, `proc-macro2`). Field
+     offsets are constant expressions.
+   - Invalid patterns decode to `None`: a `bool` other than 0/1, an enum
+     tag with no variant, an `Option` tag other than 0/1, an integer with
+     bits outside its type, a surrogate `char`, too few words.
+2. **`Lane` became generic over the message type**: `trait Lane<T: Copy>
+   { type Cell<const N: usize>: NewCell; }` (P1 had `Cell<T, N>` on a
+   non-generic trait). That is what lets `Smp` ask `T: Plain` while
+   `Local` keeps `T: Copy`. `Topic::new` is one `const fn` for every lane
+   (two inherent `new`s would make `Topic::new()` ambiguous at every
+   `static` in the firmware); the other methods are per lane with the same
+   names (`publish`, `latest`, `published`, `subscribe`,
+   `subscribe_from_oldest`; `try_recv`, `drain_into`, `pending`, `lost`).
+   `Smp` adds `refused()`. `Topic<T, N>` is still `Topic<T, N, Local>`
+   and `Local`'s code is unchanged.
+3. **Several publishers: single-publisher `Smp` only.** The core-local
+   interrupt mask of decision 4 is decision 7's platform hook, which does
+   not exist yet; on a symmetric chip `critical-section` would be the
+   multi-core lock, which "Not taken" rejects for the bus. So the cell
+   takes **one publisher at a time**, and checks it: a `busy` flag is
+   swapped on entry, and a `publish` that overlaps another one (another
+   core, or a publisher that preempted the first) is refused and counted
+   (`Topic::refused`), never mixed and never waited for. Sequential
+   publishers from different tasks work. Serialising same-core publishers
+   with the local mask lands with the hook (first symmetric target).
+4. **Details as built.** The count `written` is a `u64` kept in three
+   `AtomicU32` (ARMv7-M has no 64-bit atomic): the high word is stored
+   before and after the low word and read in the opposite order. Slot
+   marks are 32-bit (`2k + 2`, wrapping; the odd value marks a write in
+   progress); a wrong message would need exactly a multiple of 2^31
+   messages between two loads of one slot (ABA, stated in the code). A
+   reader tries `READ_ATTEMPTS = 4` times, then reports "nothing new"
+   (`latest`) or counts the overwritten message lost and returns `None`
+   (`try_recv`). Write and read follow the standard seqlock orderings
+   (odd mark, release fence, relaxed words, release mark; acquire mark,
+   relaxed words, acquire fence, relaxed mark).
+5. **The cost, measured without a board** (`thumbv7em-none-eabihf`,
+   rustc 1.94, `opt-level = "z"`, fat LTO, no machine outliner, as the
+   firmware; static instructions reachable from one function, with
+   `Outputs` derived through its 25 types; probe outside the repository):
+
+   | | `Outputs` (576 B, image 249 words) | `Vec3` (12 B, 3 words) |
+   |---|---|---|
+   | plain `Copy` | 8 + `memcpy` | 5 (2 ld, 2 st) |
+   | `to_words` | 464 (117 branches) + `memclr` | — |
+   | `from_words` | 1742 (376 branches) | — |
+   | `Local::publish` / `latest` | 40 / 43 | 33 / 32 |
+   | `Smp::publish` / `latest` | 544 / 1707 | 68 / 77 |
+
+   At `opt-level = 3` the `Outputs` numbers are similar (to_words 537,
+   from_words 1578, `Smp` publish 590, latest 1785). **The conversion is
+   not a straight word copy.** Struct fields of `f32`/`u32` compile to
+   straight word loads and stores, but: the image goes through a stack
+   array (cleared, filled, then copied into the atomics, a loop at
+   `opt-level = "z"`), so a message is moved three times instead of once;
+   arrays are loops; every enum (8 `Event`s with 30 variants, the modes,
+   the tags of `Option`) is a `match` with a jump table on both sides, and
+   decoding validates every tag; one word per `u8`/`bool` makes the image
+   1.7 times the type (`ParamId`'s 16 bytes are 16 words inside every
+   event). For a small all-word message (`Vec3`) it is about twice the
+   `Local` code with no branch per field. What the derive could still do
+   before the way back of decision 5 is considered: write directly into
+   the atomic slot instead of a stack image, pack sub-word fields into
+   shared words, and give `u8` arrays a packed image. None of this is
+   measured on silicon; P3 has no user, and the decision falls when a
+   cross-core topic exists on a real target.
+6. **Tests and gate.** `tests.rs` (the bus contract, unchanged) is
+   compiled a second time with `Topic` meaning `Smp` (`tests_smp.rs`
+   includes it with `#[path]`); `Outputs` crosses an `Smp` topic
+   unchanged; a `std::thread` stress run (4 million messages, one writer,
+   two subscribers and one `latest` reader: no torn message, order kept,
+   received + lost = published) and one with two publishers (every
+   publish published or refused, nothing mixed). loom tests are under
+   `cfg(loom)` (`tests_loom.rs`) and run by the new gate `loom` in
+   `kapilar.sh` (also a CI step); the preemption bound is 2 (1 for three
+   readers), and the models that did not finish in five minutes were cut
+   (two `latest` readers; two readers over N = 2 with three messages), so
+   the gate takes about two minutes on the development machine (the
+   two-reader N = 1 model is 90 s of it). `LOOM_MAX_PREEMPTIONS` deepens a
+   run by hand. Miri is not used (decision 5).
