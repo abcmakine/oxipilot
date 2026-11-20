@@ -13,13 +13,12 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use core_types::{BatterySample, SensorId, Timestamp};
 use oxi_board::image::BoardImage;
-use oxi_bus::Topic;
 use oxi_hal::adc::Adc as _;
 use platform_embassy::adc::Adc1;
 use platform_embassy::gpio::Pin;
 
 /// The latest sample (time set by the control loop when it takes it).
-pub static SAMPLE: Topic<BatterySample, 1> = Topic::new();
+pub static SAMPLE: crate::topic::Battery = crate::topic::Battery::new();
 /// Latest pack voltage, mV, for telemetry; `u32::MAX`: none yet.
 pub static PACK_MV: AtomicU32 = AtomicU32::new(u32::MAX);
 /// Conversions that timed out.

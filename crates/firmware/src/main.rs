@@ -44,9 +44,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use core_autopilot::{Autopilot, Config};
 use core_math::QuatExt;
-use core_types::{
-    BaroSample, FlightMode, ImuSample, Inputs, Outputs, ResetCause, SensorId, Timestamp,
-};
+use core_types::{FlightMode, ImuSample, Inputs, Outputs, ResetCause, SensorId, Timestamp};
 use embassy_executor::Spawner;
 use embassy_stm32::pac::interrupt;
 use embassy_stm32::rcc::{
@@ -60,7 +58,6 @@ use embassy_usb::driver::EndpointError;
 use oxi_board::fwstamp;
 use oxi_board::image::{BoardImage, BusKind, NONE};
 use oxi_board::load::{DEFAULT_LOOP_HZ, LoadWindow, OVERLOAD_PERCENT, steps_in_ms};
-use oxi_bus::Topic;
 use oxi_drivers::{Baro, BaroDevice, BusHandle, Imu, ImuDevice};
 use oxi_hal::Watchdog as _;
 use oxi_log::download::{Reply, Request};
@@ -141,9 +138,9 @@ struct Ctrl {
     /// Flight log feed (ADR-0013).
     log: log::Feed,
     /// Parameter changes from the ground.
-    param_rx: oxi_bus::Subscriber<'static, core_types::ParamUpdate, 4>,
+    param_rx: crate::topic::ParamChangesRx<'static>,
     /// Arm, disarm and mode commands from the ground.
-    cmd_rx: oxi_bus::Subscriber<'static, core_types::StampedCommand, 4>,
+    cmd_rx: crate::topic::CommandsRx<'static>,
     /// Steps since the table was last published.
     since_table: u16,
     /// Steps between two table publications (250 ms of steps).
@@ -266,17 +263,17 @@ impl YawOsc {
 static OVERRUNS: AtomicU32 = AtomicU32::new(0);
 /// After an overrun the next period is left empty so I/O still runs.
 static SKIP_NEXT: AtomicBool = AtomicBool::new(false);
-pub static OUTPUTS: Topic<Outputs, 2> = Topic::new();
+pub static OUTPUTS: crate::topic::Outputs = crate::topic::Outputs::new();
 /// The outputs of the steps that raised an event, for the log: the log
 /// writes `OUTPUTS` 25 times a second, and an event on any other step (an
 /// arm, a mode change, a battery counted) was not in the log at all (seen
 /// on the bench, 2026-11-18). A saturation event alone does not count: it
 /// can come on every step.
-pub static EVENT_OUTPUTS: Topic<Outputs, 4> = Topic::new();
+pub static EVENT_OUTPUTS: crate::topic::EventOutputs = crate::topic::EventOutputs::new();
 /// Commands for the core from the ground station (arm, disarm, mode); the
 /// control interrupt hands them to `step`, where they get the core's
 /// checks. Disarm is among them: it must not depend on the RC link.
-pub static COMMANDS: Topic<core_types::StampedCommand, 4> = Topic::new();
+pub static COMMANDS: crate::topic::Commands = crate::topic::Commands::new();
 /// Ground-station heartbeats received (HEARTBEAT with `MAV_TYPE_GCS`, on
 /// USB or the radio); the control interrupt gives the core one
 /// `Inputs::gcs_heartbeat` per change: with `RC_NEED` 0 the ground station
@@ -294,7 +291,7 @@ pub(crate) fn gcs_heartbeats() -> u32 {
     GCS_HEARTBEATS.load(Ordering::Relaxed)
 }
 /// Barometer samples from the I/O task to the control loop.
-static BARO: Topic<BaroSample, 2> = Topic::new();
+static BARO: crate::topic::Baro = crate::topic::Baro::new();
 static BARO_STATE: AtomicU8 = AtomicU8::new(BARO_NONE);
 static BARO_ERRORS: AtomicU32 = AtomicU32::new(0);
 /// Last IMU die temperature, 0.1 C: a second thermometer to cross-check
@@ -358,6 +355,14 @@ mod layout {
 // `thread_spawns!`/`thread_root!`, each taking the `start!` macro of the
 // executor it fills (`io_main`, `main`).
 include!(concat!(env!("OUT_DIR"), "/placement.rs"));
+/// The bus topics' types (ADR-0031 P4), written by `build.rs` from
+/// `tasks.toml` and the placement: per topic a `Topic` alias with the
+/// manifest's message type, depth and the lane its ends need, and its
+/// `Subscriber` alias. The statics stay with the task that owns them.
+#[allow(dead_code)] // every alias is written, not every subscriber is used
+mod topic {
+    include!(concat!(env!("OUT_DIR"), "/topics.rs"));
+}
 /// Where this firmware starts in flash (its vector table).
 const FLASH_BASE: usize = layout::FLASH_ORIGIN + layout::APP_OFFSET;
 /// Firmware region from there: sectors 0-9 (memory.x) minus the offset.

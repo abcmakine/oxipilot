@@ -13,8 +13,7 @@
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use core_types::{GnssFix, GnssFixType, SensorId, Timestamp};
-use oxi_bus::Topic;
-use oxi_drivers::gnss::ubx::{self, Message, Phase, Setup, SetupStatus};
+use oxi_drivers::gnss::ubx::{self, Message, Phase, Setup};
 use oxi_mavlink::GpsRawInt;
 use platform_embassy::uart::{DmaRx, Uart};
 use static_cell::StaticCell;
@@ -23,10 +22,10 @@ use static_cell::StaticCell;
 /// 5 ms.
 static RX_BUF: StaticCell<[u8; 1024]> = StaticCell::new();
 /// Every solution, for the control loop.
-pub static FIX: Topic<GnssFix, 2> = Topic::new();
+pub static FIX: crate::topic::GnssFix = crate::topic::GnssFix::new();
 /// The last solution as `GPS_RAW_INT`.
-static RAW: Topic<GpsRawInt, 1> = Topic::new();
-static STATUS: Topic<SetupStatus, 1> = Topic::new();
+static RAW: crate::topic::GnssRaw = crate::topic::GnssRaw::new();
+static STATUS: crate::topic::GnssStatus = crate::topic::GnssStatus::new();
 static BAD: AtomicU32 = AtomicU32::new(0);
 static NMEA: AtomicU32 = AtomicU32::new(0);
 /// When the last solution arrived, ms since boot (0: never).

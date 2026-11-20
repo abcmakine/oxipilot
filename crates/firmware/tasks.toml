@@ -7,7 +7,8 @@
 # on and how it is started. `build.rs` joins this file with the MCU file's
 # `[[core]]` entries and the board's `[placement]` (or the MCU's
 # `[placement_default]`) into the executors and the spawn lists
-# (`OUT_DIR/placement.rs`); boardlint checks the same join for every board.
+# (`OUT_DIR/placement.rs`) and the topic types (`OUT_DIR/topics.rs`);
+# boardlint checks the same join for every board.
 #
 # Fields of a `[[task]]` (tasks are an array because the order matters: it is
 # the start order on every executor, whatever order a placement lists them in):
@@ -135,7 +136,18 @@ publishes = ["outputs", "event_outputs", "params_table"]
 reads = ["baro", "battery", "rc_frame", "gnss_fix", "mag", "esc_rpm",
          "commands", "param_changes"]
 
-# --- topics (the 16 statics of the firmware; P4 generates their types) ---
+# --- topics (the 16 statics of the firmware) ---
+#
+# `build.rs` writes the type of every topic static from these entries and
+# the placement (`OUT_DIR/topics.rs`, the firmware's `topic` module): per
+# topic `topic::<Name>` (a `Topic`) and `topic::<Name>Rx<'a>` (its
+# `Subscriber`), the name in upper camel case. Fields:
+#   type   the message type, a Rust path; one inside the firmware starts
+#          with `crate::`
+#   depth  ring depth
+#   plain  the type implements `oxi_plain::Plain` (default false); a topic
+#          whose ends are on two cores needs it (lane `Smp`), else the
+#          placement is rejected. One core: lane `Local`.
 
 [topic.esc_rpm]         # bdshot::SAMPLE
 type = "core_types::EscRpmSample"
@@ -186,7 +198,7 @@ type = "core_types::ParamUpdate"
 depth = 4
 
 [topic.vtx_status]      # vtx::STATUS
-type = "vtx::Status"
+type = "crate::vtx::Status"
 depth = 1
 
 [topic.outputs]         # OUTPUTS (main.rs)

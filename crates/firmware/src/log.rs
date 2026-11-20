@@ -768,7 +768,7 @@ struct Pump {
     noted_drops: u32,
     next_out: embassy_time::Instant,
     last_pace: u8,
-    event_rx: oxi_bus::Subscriber<'static, Outputs, 4>,
+    event_rx: crate::topic::EventOutputsRx<'static>,
 }
 
 impl Pump {

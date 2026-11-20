@@ -174,6 +174,12 @@ fn todays_f405(r: &Resolved) {
     assert_eq!(c.thread.spawns, Vec::<String>::new());
     assert_eq!(c.thread.root.as_deref(), Some("log_writer"));
     assert!(c.thread.started.is_empty());
+    // The 16 topics of the firmware, every one on the one core.
+    assert_eq!(r.topics.len(), 16);
+    for t in &r.topics {
+        assert_eq!(t.lane, TopicLane::Local, "{}", t.name);
+        assert!(t.cores.len() <= 1, "{}: {:?}", t.name, t.cores);
+    }
 }
 
 #[test]
@@ -463,6 +469,199 @@ fn an_mcu_without_cores_or_default_cannot_place_anything() {
     assert!(
         msgs.iter()
             .any(|m| m.contains("has no [placement_default]")),
+        "{msgs:#?}"
+    );
+}
+
+// --- Topic lanes and the generated topic types (ADR-0031 P4) ---
+
+/// A symmetric two-core MCU: both cores in one image (an RP2350-like chip;
+/// made up, no such file in the repository).
+const SMP_MCU: &str = r#"
+[mcu]
+name = "dual"
+source = "test"
+
+[[core]]
+id = "c0"
+target = "thumbv8m.main-none-eabihf"
+image = 0
+control = true
+swi = ["SWI0"]
+
+[[core]]
+id = "c1"
+target = "thumbv8m.main-none-eabihf"
+image = 0
+swi = ["SWI1"]
+peripherals = ["uart", "i2c", "spi", "gpio"]
+
+[placement_default]
+control = "c0"
+c0 = { io = "*", thread = ["writer"] }
+"#;
+
+/// The GNSS and the OSD on the second core: `fix` (gps -> control, link)
+/// and `out` (control -> osd, link) cross; `cmd` (link -> control) stays.
+const SMP_PLACEMENT: &str = r#"
+[placement]
+control = "c0"
+
+[placement.c0]
+io = ["link", "usbdev", "motor"]
+thread = ["writer"]
+
+[placement.c1]
+io = ["gps", "osd"]
+"#;
+
+fn smp_tasks() -> String {
+    DUAL_TASKS.replace(
+        "type = \"Out\"\ndepth = 2",
+        "type = \"Out\"\ndepth = 2\nplain = true",
+    )
+}
+
+fn lane(r: &Resolved, name: &str) -> TopicLane {
+    r.topics.iter().find(|t| t.name == name).unwrap().lane
+}
+
+#[test]
+fn every_f405_topic_is_generated_local_with_its_manifest_type_and_depth() {
+    let (resolved, msgs) = run(REAL_MCU, REAL_TASKS, None);
+    assert!(msgs.is_empty(), "{msgs:#?}");
+    let src = topics_rs(&resolved.unwrap(), 0).unwrap();
+    assert_eq!(src.matches("pub(crate) type ").count(), 32, "{src}");
+    assert_eq!(src.matches("::oxi_bus::Local>;").count(), 32, "{src}");
+    assert!(!src.contains("Smp"), "{src}");
+    assert!(src.contains(
+        "pub(crate) type GnssFix = ::oxi_bus::Topic<core_types::GnssFix, 2, ::oxi_bus::Local>;"
+    ));
+    assert!(src.contains(
+        "pub(crate) type CommandsRx<'a> = ::oxi_bus::Subscriber<'a, core_types::StampedCommand, 4, ::oxi_bus::Local>;"
+    ));
+}
+
+#[test]
+fn plain_topics_crossing_cores_of_one_image_are_smp_and_the_rest_local() {
+    let tasks = smp_tasks();
+    let b = board("dual", SMP_PLACEMENT);
+    let (resolved, msgs) = run(SMP_MCU, &tasks, Some(&b));
+    assert!(msgs.is_empty(), "{msgs:#?}");
+    let r = resolved.unwrap();
+    assert_eq!(lane(&r, "fix"), TopicLane::Smp);
+    assert_eq!(lane(&r, "out"), TopicLane::Smp);
+    assert_eq!(lane(&r, "cmd"), TopicLane::Local);
+    let fix = r.topics.iter().find(|t| t.name == "fix").unwrap();
+    assert_eq!(
+        (fix.cores.clone(), fix.images.clone()),
+        (names(&["c0", "c1"]), vec![0])
+    );
+    let src = topics_rs(&r, 0).unwrap();
+    assert!(
+        src.contains("pub(crate) type Fix = ::oxi_bus::Topic<Fix, 2, ::oxi_bus::Smp>;"),
+        "{src}"
+    );
+    assert!(
+        src.contains(
+            "pub(crate) type OutRx<'a> = ::oxi_bus::Subscriber<'a, Out, 2, ::oxi_bus::Smp>;"
+        ),
+        "{src}"
+    );
+    assert!(
+        src.contains("pub(crate) type Cmd = ::oxi_bus::Topic<Cmd, 4, ::oxi_bus::Local>;"),
+        "{src}"
+    );
+}
+
+#[test]
+fn the_same_topics_on_one_core_are_all_local() {
+    // The fixture's default puts everything on c0.
+    let (resolved, msgs) = run(SMP_MCU, &smp_tasks(), None);
+    assert!(msgs.is_empty(), "{msgs:#?}");
+    let r = resolved.unwrap();
+    assert!(
+        r.topics.iter().all(|t| t.lane == TopicLane::Local),
+        "{:?}",
+        r.topics
+    );
+    assert!(!topics_rs(&r, 0).unwrap().contains("Smp"));
+}
+
+#[test]
+fn an_unmarked_topic_crossing_cores_is_rejected() {
+    // `out` without plain = true, with the OSD on the second core.
+    let b = board("dual", SMP_PLACEMENT);
+    let (resolved, msgs) = run(SMP_MCU, DUAL_TASKS, Some(&b));
+    assert!(resolved.is_none());
+    assert!(
+        msgs.iter().any(|m| m
+            .contains("topic \"out\" crosses cores (c0, c1) but its type Out is not plain = true")),
+        "{msgs:#?}"
+    );
+    // And the generator refuses such a lane by itself.
+    let (resolved, _) = run(SMP_MCU, &smp_tasks(), Some(&b));
+    let mut r = resolved.unwrap();
+    for t in &mut r.topics {
+        t.plain = false;
+    }
+    let err = topics_rs(&r, 0).unwrap_err();
+    assert!(err.contains("is not plain = true"), "{err}");
+}
+
+#[test]
+fn a_topic_crossing_images_needs_the_shm_lane_which_is_not_built() {
+    // DUAL_GOOD: `fix` from the m4 image to the m7 image.
+    let b = board("dual", DUAL_GOOD);
+    let (resolved, msgs) = run(DUAL_MCU, DUAL_TASKS, Some(&b));
+    assert!(msgs.is_empty(), "{msgs:#?}");
+    let r = resolved.unwrap();
+    assert_eq!(lane(&r, "fix"), TopicLane::Shm);
+    assert_eq!(lane(&r, "out"), TopicLane::Local);
+    for image in [0, 1] {
+        let err = topics_rs(&r, image).unwrap_err();
+        assert!(err.contains("the Shm lane is ADR-0031 P6"), "{err}");
+    }
+}
+
+#[test]
+fn an_image_gets_only_the_topics_it_has_an_end_of() {
+    // Without the crossing `fix`, the m4 image (gps, which then publishes
+    // nothing) has no topic, and the m7 image has `out` and `cmd`.
+    let tasks = DUAL_TASKS
+        .replace("publishes = [\"fix\"]", "")
+        .replace("reads = [\"out\", \"fix\"]", "reads = [\"out\"]")
+        .replace("reads = [\"fix\", \"cmd\"]", "reads = [\"cmd\"]");
+    let b = board("dual", DUAL_GOOD);
+    let (resolved, msgs) = run(DUAL_MCU, &tasks, Some(&b));
+    assert!(msgs.is_empty(), "{msgs:#?}");
+    let r = resolved.unwrap();
+    let m7 = topics_rs(&r, 0).unwrap();
+    let m4 = topics_rs(&r, 1).unwrap();
+    assert!(
+        m7.contains("type Out =") && m7.contains("type Cmd ="),
+        "{m7}"
+    );
+    // `fix` has no end at all: Local, and in every image.
+    assert!(
+        m7.contains("type Fix =") && m4.contains("type Fix ="),
+        "{m4}"
+    );
+    assert!(
+        !m4.contains("type Out =") && !m4.contains("type Cmd ="),
+        "{m4}"
+    );
+}
+
+#[test]
+fn a_topic_name_must_make_an_identifier() {
+    let tasks = DUAL_TASKS
+        .replace("[topic.cmd]", "[topic.Cmd-1]")
+        .replace("\"cmd\"", "\"Cmd-1\"");
+    let (_, msgs) = run(DUAL_MCU, &tasks, None);
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("[topic.Cmd-1]: a topic name is lower snake case")),
         "{msgs:#?}"
     );
 }

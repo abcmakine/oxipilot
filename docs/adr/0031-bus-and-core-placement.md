@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0031: The bus across cores, and which task runs on which core
 
-**Status:** Accepted (2026-11-20); amended 2026-11-20 (P2 as built, see "Amendments"); amended 2026-11-20 (the cross-core cell in safe Rust, P3 as built, see "Amendments: the safe cell"); amended 2026-11-21 (the derive made cheaper, ibid. 7). The owner's answers to the open
+**Status:** Accepted (2026-11-20); amended 2026-11-20 (P2 as built, see "Amendments"); amended 2026-11-20 (the cross-core cell in safe Rust, P3 as built, see "Amendments: the safe cell"); amended 2026-11-21 (the derive made cheaper, ibid. 7); amended 2026-11-21 (P4 as built, see "Amendments (2026-11-21): P4 as built"). The owner's answers to the open
 questions are under "Decided by the owner"; P1 of the staged plan is the
 first package. Touches ADR-0002 (the control path), ADR-0006 (determinism), ADR-0007
 (build-time manifests), ADR-0008 (runtime board definition), ADR-0026 (the
@@ -791,3 +791,43 @@ first wording is kept there, marked "first written as".
      consume it (link, log) a few tens of times a second, not in the
      control interrupt. If a large message is ever read inside the control
      step through `Smp`, measure again before accepting it.
+
+## Amendments (2026-11-21): P4 as built
+
+P4 (roadmap BC4) follows "The tables" and decision 3; facts of the code,
+no new decision:
+
+1. **What is generated.** `oxi_board::placement::lint` now also returns
+   every topic with its lane (`Resolved::topics`, `TopicPlan`): the cores
+   of its ends (publishers, readers, and the control core when the control
+   interrupt is an end) give `Local` for one core or none, `Smp` for two
+   or more cores of one image, `Shm` across images.
+   `oxi_board::placement::topics_rs(plan, image)` writes the topic types,
+   and the firmware's `build.rs` puts them in `OUT_DIR/topics.rs`, included
+   as the firmware's `topic` module: per topic with an end in the image (or
+   no end) a `pub(crate) type <Name> = ::oxi_bus::Topic<T, N, Lane>` and a
+   `<Name>Rx<'a>` `Subscriber` alias, the name in upper camel case, `T` and
+   `N` from the manifest's `type` and `depth`.
+2. **Aliases, not generated statics.** The statics stay where they were
+   (the module of the task that owns them, with their visibility and doc
+   comments) and are declared as `static FIX: crate::topic::GnssFix =
+   crate::topic::GnssFix::new();`. The definition (type, depth, lane) is
+   still only in the manifest, a static that disagrees with it does not
+   compile, and no static moves, so the monomorphised code and the symbols
+   are the ones before.
+3. **Manifest.** `plain` (already in P2's schema) is the one mark the lint
+   and the generator read: a crossing topic without it is rejected by the
+   lint, and `topics_rs` refuses an `Smp` lane without it on its own. A
+   type marked `plain` that lacks `oxi_plain::Plain` fails to compile at
+   its `Smp` alias. No field was added. A topic name must be lower snake
+   case (it becomes a type name); a message type inside the firmware is
+   written with `crate::` (`crate::vtx::Status`, made `pub(crate)`).
+4. **Limits as built.** `topics_rs` refuses a topic that needs `Shm` (P6).
+   `build.rs` still refuses tasks on two cores of one image (P2 amendment
+   7: no multi-core executor yet), so an `Smp` alias is produced only by the
+   host tests so far; no topic is `plain`, and every placement that makes a
+   topic cross a core stays rejected.
+5. **Zero cost, measured.** On the F405 every topic is `Local` and the
+   aliases name exactly the types the statics had: `boyut` flash 310092 B,
+   RAM 98848 B; `hotpath` 167 functions, 37085 instructions, 118226 bytes,
+   1165 call sites, on the old baselines (no `HOTPATH_WRITE`).

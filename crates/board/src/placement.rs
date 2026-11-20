@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Which task runs on which core and executor (ADR-0031, stage P2).
+//! Which task runs on which core and executor (ADR-0031, stage P2), and
+//! which bus lane each topic needs for it (stage P4).
 //!
 //! Three tables are joined here, at build time and in boardlint, never at
 //! run time:
@@ -15,8 +16,10 @@
 //!
 //! [`lint`] checks the arrangement and returns it resolved ([`Resolved`]):
 //! per core and executor kind, the tasks to spawn **in manifest order**
-//! and the one awaited last as the executor's root. The firmware's
-//! `build.rs` turns that into code. Placement decides **where** a task
+//! and the one awaited last as the executor's root, and per topic its lane
+//! (`Local` on one core, `Smp` across cores of one image, `Shm` across
+//! images). The firmware's `build.rs` turns that into code, the topic
+//! types through [`topics_rs`]. Placement decides **where** a task
 //! runs; **whether** it runs (the GNSS is in the board image) stays a boot
 //! decision of the firmware (ADR-0008).
 
@@ -95,7 +98,11 @@ pub struct TopicDef {
     pub kind: String,
     /// Ring depth.
     pub depth: u16,
-    /// The type may cross a core (no padding, no pointers; ADR-0031 §4).
+    /// The message type implements `oxi_plain::Plain`, so the topic may
+    /// cross a core (ADR-0031 §4). A topic whose ends are on two cores is
+    /// rejected without it, and the generated `Smp` alias would not compile
+    /// for a type that lacks the trait: the manifest, the lint and the
+    /// compiler agree.
     #[serde(default)]
     pub plain: bool,
 }
@@ -154,13 +161,58 @@ pub enum TaskList {
 }
 
 /// The arrangement after [`lint`]: one entry per core of the MCU, in MCU
-/// order.
+/// order, and one per topic of the manifest, in name order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Resolved {
     /// The control core's id.
     pub control: String,
     /// Every core of the MCU.
     pub cores: Vec<CorePlan>,
+    /// Every topic of the manifest, with the lane its placement needs.
+    pub topics: Vec<TopicPlan>,
+}
+
+/// The `oxi-bus` lane of a topic, from where its ends run (ADR-0031 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TopicLane {
+    /// The publishers and every reader are on one core (or nobody uses it).
+    Local,
+    /// Ends on more than one core of one image.
+    Smp,
+    /// Ends on more than one image; the lane does not exist yet (ADR-0031
+    /// P6), so no topic source can be generated for it.
+    Shm,
+}
+
+impl TopicLane {
+    /// The lane type's name in `oxi_bus`.
+    pub fn name(self) -> &'static str {
+        match self {
+            TopicLane::Local => "Local",
+            TopicLane::Smp => "Smp",
+            TopicLane::Shm => "Shm",
+        }
+    }
+}
+
+/// One topic after [`lint`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopicPlan {
+    /// The manifest name (`[topic.<name>]`).
+    pub name: String,
+    /// The message type (Rust path, as in the manifest).
+    pub kind: String,
+    /// Ring depth.
+    pub depth: u16,
+    /// Marked `plain = true` in the manifest.
+    pub plain: bool,
+    /// The lane its ends need.
+    pub lane: TopicLane,
+    /// The cores its publishers and readers run on, in MCU order (the
+    /// control core when the control interrupt is an end).
+    pub cores: Vec<String>,
+    /// The images of those cores, ascending.
+    pub images: Vec<u8>,
 }
 
 /// One core's executors.
@@ -259,6 +311,18 @@ fn check_manifest(m: &TaskManifest, r: &mut Report) -> bool {
                     "tasks.toml: task \"{n}\" cannot be both a root and started by \"{s}\""
                 ));
             }
+        }
+    }
+    for name in m.topic.keys() {
+        // The generated alias is the name in upper camel case.
+        let ident = name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        if !ident {
+            r.placement(format!(
+                "tasks.toml: [topic.{name}]: a topic name is lower snake case (a-z, 0-9, _), starting with a letter"
+            ));
         }
     }
     for topic in m.control.publishes.iter().chain(&m.control.reads) {
@@ -448,8 +512,9 @@ pub fn lint(
     }
 
     // Topics: one publishing core each; a topic used on more than one core
-    // must be plain.
+    // must be plain. The lane follows from the cores and images of its ends.
     let control = placement.control.as_str();
+    let mut topics = Vec::new();
     for (name, def) in &manifest.topic {
         let mut writers = BTreeSet::new();
         let mut ends = BTreeSet::new();
@@ -481,6 +546,34 @@ pub fn lint(
                 def.kind
             ));
         }
+        let cores: Vec<String> = mcu
+            .core
+            .iter()
+            .filter(|c| ends.contains(c.id.as_str()))
+            .map(|c| c.id.clone())
+            .collect();
+        let images: Vec<u8> = mcu
+            .core
+            .iter()
+            .filter(|c| ends.contains(c.id.as_str()))
+            .map(|c| c.image)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let lane = match (cores.len(), images.len()) {
+            (0 | 1, _) => TopicLane::Local,
+            (_, 1) => TopicLane::Smp,
+            _ => TopicLane::Shm,
+        };
+        topics.push(TopicPlan {
+            name: name.clone(),
+            kind: def.kind.clone(),
+            depth: def.depth,
+            plain: def.plain,
+            lane,
+            cores,
+            images,
+        });
     }
 
     // Executors against the software interrupts.
@@ -555,7 +648,75 @@ pub fn lint(
     Some(Resolved {
         control: placement.control.clone(),
         cores,
+        topics,
     })
+}
+
+/// The firmware's topic types for `image`, as Rust source (the body of
+/// `OUT_DIR/topics.rs`, ADR-0031 P4): per topic that has an end on a core
+/// of the image (or no end at all), a `Topic` alias with the manifest's
+/// message type and depth and the lane of its placement, and the matching
+/// `Subscriber` alias (`<Name>Rx<'a>`). Names are the manifest names in
+/// upper camel case (`gnss_fix` -> `GnssFix`). Message types are written as
+/// the manifest gives them, so a path into the firmware itself starts with
+/// `crate::`.
+///
+/// Refused: a topic that needs `Shm` (ADR-0031 P6), and one that needs
+/// `Smp` without `plain = true` (which [`lint`] already rejects; checked
+/// again so that the generator never writes a lane the lint did not allow).
+pub fn topics_rs(plan: &Resolved, image: u8) -> Result<String, String> {
+    let mut s = String::new();
+    for t in &plan.topics {
+        if !(t.images.is_empty() || t.images.contains(&image)) {
+            continue;
+        }
+        match t.lane {
+            TopicLane::Shm => {
+                return Err(format!(
+                    "topic \"{}\" crosses images ({}): the Shm lane is ADR-0031 P6, not built yet",
+                    t.name,
+                    t.cores.join(", ")
+                ));
+            }
+            TopicLane::Smp if !t.plain => {
+                return Err(format!(
+                    "topic \"{}\" crosses cores ({}) but its type {} is not plain = true",
+                    t.name,
+                    t.cores.join(", "),
+                    t.kind
+                ));
+            }
+            _ => {}
+        }
+        let alias = camel(&t.name);
+        let (kind, depth, lane) = (&t.kind, t.depth, t.lane.name());
+        let ends = if t.cores.is_empty() {
+            "no end".to_string()
+        } else {
+            format!("ends on {}", t.cores.join(", "))
+        };
+        s.push_str(&format!(
+            "\n/// Topic `{}` (tasks.toml): `{kind}`, depth {depth}, lane `{lane}` ({ends}).\n\
+             pub(crate) type {alias} = ::oxi_bus::Topic<{kind}, {depth}, ::oxi_bus::{lane}>;\n\
+             /// A subscriber of [`{alias}`].\n\
+             pub(crate) type {alias}Rx<'a> = ::oxi_bus::Subscriber<'a, {kind}, {depth}, ::oxi_bus::{lane}>;\n",
+            t.name
+        ));
+    }
+    Ok(s)
+}
+
+/// `gnss_fix` -> `GnssFix`.
+fn camel(name: &str) -> String {
+    name.split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next().map_or_else(String::new, |f| {
+                f.to_ascii_uppercase().to_string() + c.as_str()
+            })
+        })
+        .collect()
 }
 
 fn core_ids(mcu: &McuDef) -> String {

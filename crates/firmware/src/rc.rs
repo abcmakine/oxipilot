@@ -13,9 +13,8 @@
 
 use core::sync::atomic::{AtomicU16, AtomicU32, AtomicUsize, Ordering};
 
-use oxi_bus::Topic;
 use oxi_drivers::Rc as _;
-use oxi_drivers::rc::crsf::{self, DeviceInfo};
+use oxi_drivers::rc::crsf;
 use platform_embassy::uart::{DmaRx, Uart};
 use static_cell::StaticCell;
 
@@ -32,14 +31,14 @@ static PINGS: AtomicU32 = AtomicU32::new(0);
 /// `RX_COUNT` when the device line was last written: no byte since then
 /// means the receiver went silent (it is powered by the battery only).
 static RX_SHOWN: AtomicU32 = AtomicU32::new(u32::MAX);
-static DEVICE: Topic<DeviceInfo, 1> = Topic::new();
+static DEVICE: crate::topic::RcDevice = crate::topic::RcDevice::new();
 static CH: [AtomicU16; 16] = [const { AtomicU16::new(0) }; 16];
 /// Link quality, percent (255: not reported yet).
 static LQ: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(255);
 /// When the last channel frame arrived, ms since boot (0: never).
 static LAST_MS: AtomicU32 = AtomicU32::new(0);
 /// Every decoded frame, for the control loop (the core takes RC from here).
-pub static FRAME: Topic<core_types::RcInput, 1> = Topic::new();
+pub static FRAME: crate::topic::RcFrame = crate::topic::RcFrame::new();
 /// USART instance in use (0: none found).
 pub static INSTANCE: AtomicUsize = AtomicUsize::new(0);
 

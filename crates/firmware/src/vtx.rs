@@ -26,13 +26,12 @@ use core_autopilot::params::{
     VTX_BAND, VTX_CHANNEL, VTX_FREQ, VTX_LEVEL, VTX_LOW_DISARM, VTX_PIT, VTX_POWER,
 };
 use core_types::ParamValue;
-use oxi_bus::Topic;
 use oxi_drivers::vtx::{self, Levels, smartaudio, tramp};
 use platform_embassy::uart::{DmaRx, Options, Uart};
 use static_cell::StaticCell;
 
 static RX_BUF: StaticCell<[u8; 128]> = StaticCell::new();
-static STATUS: Topic<Status, 1> = Topic::new();
+static STATUS: crate::topic::VtxStatus = crate::topic::VtxStatus::new();
 static QUERIES: AtomicU32 = AtomicU32::new(0);
 static BAD: AtomicU32 = AtomicU32::new(0);
 /// Answers decoded so far, and how many there were when the status line
@@ -44,7 +43,7 @@ static ANSWERS_SHOWN: AtomicU32 = AtomicU32::new(0);
 
 /// What the transmitter last reported, in protocol-independent terms.
 #[derive(Clone, Copy)]
-struct Status {
+pub(crate) struct Status {
     /// 0 Tramp; 1, 2, 3 SmartAudio version (3 = 2.1).
     proto: u8,
     freq_mhz: u16,
