@@ -26,6 +26,44 @@ fixed ring buffers with a cursor per subscriber, safe from an interrupt.
 that period is dropped and the one after is skipped, so I/O keeps
 running and the overrun is counted and reported.
 
+## The bus between tasks
+
+`oxi-bus` (`crates/bus`) is the platform's message bus; the core never
+sees it (ADR-0003). A topic is a `static` of type `Topic<T, N>`: a ring
+of `N` messages of a `Copy` type and a count of messages written. There
+is no registry by name; a topic is a Rust item, so a wrong name is a
+compile error.
+
+- `publish` never waits and never fails: a full ring overwrites its
+  oldest message.
+- `latest()` reads the newest message without a cursor (the control
+  interrupt reads its latest-value inputs this way, after comparing
+  `published()` with the count it saw last step).
+- `subscribe()` gives a `Subscriber` with its own cursor (`try_recv`,
+  `drain_into`, `pending`); a reader that fell more than `N` behind
+  continues at the oldest message and counts what it missed (`lost()`).
+
+**Lanes (ADR-0031).** A topic's third type parameter, its lane, says
+how its storage is synchronised:
+
+```rust,ignore
+pub trait Lane: sealed::Sealed {
+    type Cell<T: Copy, const N: usize>;   // the storage of a topic in this lane
+}
+pub struct Topic<T: Copy, const N: usize, L: Lane = Local> { /* L::Cell<T, N> */ }
+```
+
+The default lane is `Local`, so `Topic<T, N>` is `Topic<T, N, Local>`:
+a ring behind `critical-section`, right when the publisher and every
+reader run on one core (at any interrupt priority). Every topic of a
+single-core board is `Local`, and the lane is a type, not a field: the
+F405 binary has exactly the flash and RAM size it had before lanes
+existed, and the `hotpath` gate passed on its old baseline. The lanes for topics that
+cross a core (`Smp`, a lock-free single-writer sequence ring in one
+image; `Shm`, the same ring in memory shared by separate images) are
+later packages of ADR-0031 (roadmap track BC) and do not exist yet. The
+trait is sealed: only `oxi-bus` defines lanes.
+
 ## Loop rate from the board image
 
 The loop runs at the board file's `[board] loop_hz` (ADR-0024 D8): a

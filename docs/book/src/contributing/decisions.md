@@ -38,6 +38,7 @@ that changes is updated in place with the reason, not silently.
 | 0028 | Log destinations |
 | 0029 | Level take-off: how PX4, ArduPilot, Betaflight and INAV do it (a study) |
 | 0030 | PX4's rate loop, take-off handling and hover thrust estimate instead of INDI (supersedes 0020) |
+| 0031 | The bus across cores and which task runs on which core: a topic's lane chosen at build time from the board's placement table, a lock-free single-writer sequence ring between cores, the control step whole on one core |
 
 The ADR files are in the repository: `docs/adr/` (file names are still
 Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).

@@ -213,6 +213,29 @@ Goal: one firmware, the vehicle chosen by parameter, as INAV does.
 
 Gate F = the plan's Phase 2 gate.
 
+## Track BC - The bus across cores (ADR-0031)
+
+Goal: which task runs on which core is stated in the board file and built
+at compile time; topics cross cores without a lock and without changing
+the `Topic` API. Every step leaves the F405 binary unchanged (hotpath and
+size gates equal) until BC7, which is the H7 port of F7. The steps are
+the ADR's staged plan P1..P8; the mechanism is not limited to two cores.
+
+| Id | Step | Done when | Who |
+|---|---|---|---|
+| BC1 | P1: `Topic<T, N, L: Lane = Local>`, today's critical-section ring as the `Local` lane | Bus tests unchanged and passing; hotpath and size equal without a new baseline. Done 2026-11-20 on the host and in the firmware build (both boards) | code |
+| BC2 | P2: `tasks.toml` manifest, MCU `[[core]]` and `[placement_default]`, optional board `[placement]`, boardlint checks, `build.rs` generating executors and spawns (replacing `io_main`) | boardlint tests with good and bad tables; hotpath and size equal | code |
+| BC3 | P3: `oxi-seqring` with the `Plain` derive (our own, no `bytemuck`), `Smp` lane | loom (two and three readers), Miri and a stress run in CI | code |
+| BC4 | P4: generated `topics.rs`, the firmware's topics typed from the placement | All `Local` on the F405; hotpath and size equal | code |
+| BC5 | P5: inventory of the other shared state (atomics, `embassy-sync` statics, the log rings) | Each item a topic or declared single-core; a host lint that a static is touched by one image's tasks only | code |
+| BC6 | P6: `Shm` lane: `#[repr(C)]` ring, shared header with a layout hash, linker section from the MCU's `[shared]`; the RP2350 question revisited | Host tests (layout hash, two images over one buffer) | code, owner |
+| BC7 | P7: single-core H7 port, everything on the M7 (part of F7) | Its own work package; the F405 untouched | code, board |
+| BC8 | P8: the M4 image (link and log on the M4, the M7 runs the control step): second build, `init_secondary`, MPU, HSEM doorbell | On the Cube Orange+ (H757) bench | code, board |
+
+A separate measured package after BC1, not part of it: a one-call read of
+a latest value and its number for the control interrupt (one critical
+section instead of two per input; it changes the hotpath).
+
 ## Phase G - Certification and business (plan Phase 3, owner-led)
 
 | Id | Step | Who |
@@ -224,6 +247,15 @@ Gate F = the plan's Phase 2 gate.
 | G5 | Ferrocene, requirements traceability, structural coverage | owner, code |
 | G6 | Commercial licence programme | owner |
 | G7 | `logdec` licence decision (GPL or split schema) | owner |
+
+## Open decisions
+
+Raised, not decided. Each is looked at when its step comes up; none is
+work yet.
+
+| Id | Question | Where it bites | Raised |
+|---|---|---|---|
+| OD1 | **Vehicle class.** Should a board carry only what its vehicle class uses? Today one firmware serves every frame (ADR-0016) and F2 says "class by parameter, without reflashing". The other way, as PX4 does with the modules a board file lists: every parameter carries a class tag (common, multirotor, plane, rover), the class is chosen at build time, and the board file says which classes the board is for, so a plane board holds no multirotor code or parameters. Measured today: 95 parameters cost 2005 B of flash, so the parameters are cheap; the code behind them and the parameter list the user sees are the real cost. The tag is cheap to add early; the split waits for a second class and a size measurement. | F2, F3, F4; the parameter table and `paramgen`; the ground station's parameter pages | 2026-11-20, owner |
 
 ## Order and dependencies
 
