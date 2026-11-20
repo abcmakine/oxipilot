@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# On the synthetic symmetric two-core MCU: only hover_save on the second
+# core. Its topics (outputs, params_table) may cross once plain, but it
+# shares single-core state with the control interrupt and the links
+# (the hover handshake, the pending parameter save), so this is rejected.
+[board]
+name = "Test"
+mcu = "smp"
+uid = "smp-hover-save"
+
+[placement]
+control = "c0"
+
+[placement.c0]
+io = ["usb", "mavlink_usb", "radio_link", "log_encoder", "escid", "bdshot", "led",
+      "battery", "osd", "rc", "vtx", "gnss", "mag", "baro", "syslink"]
+thread = ["log_writer"]
+
+[placement.c1]
+io = ["hover_save"]

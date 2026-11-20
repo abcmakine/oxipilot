@@ -327,7 +327,11 @@ two roots on one executor; a task whose `needs` its core does not reach;
 a topic published from two cores, or crossing cores without
 `plain = true`; more I/O executors than `swi` interrupts; a `swi`
 interrupt of a bus the board uses (a `[uart.*]` port does not count: the
-UART driver takes no interrupt). No topic of `tasks.toml` is
+UART driver takes no interrupt); a single-core static of the manifest's
+shared-state inventory (`[[shared]]`, `share = "core"`) touched by tasks
+on two cores, or any of its non-constant statics touched by tasks on two
+images ([Shared state outside the
+bus](../architecture/timing.md#shared-state-outside-the-bus)). No topic of `tasks.toml` is
 `plain = true` yet (the mark says the message type implements
 `oxi_plain::Plain`), so a placement that makes a topic cross cores is
 refused. The placement also gives each topic its bus lane (`Local` on

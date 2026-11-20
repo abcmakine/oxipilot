@@ -149,7 +149,9 @@ time from three tables.
   `thread`), whether it is the executor's `root` (awaited after the
   spawns) or `started_by` another task, and whether it is `movable` off
   the control core; the `[control]` section is the control interrupt's
-  own topic use; `[topic.<name>]` lists the 16 topics.
+  own topic use; `[topic.<name>]` lists the 16 topics; `[[shared]]` is the
+  inventory of every other static ([Shared state outside the
+  bus](#shared-state-outside-the-bus) below).
 - The MCU file's `[[core]]` entries (`id`, `target`, `image`, `control`,
   `swi`, optional `peripherals`) and its `[placement_default]`.
 - The board file's optional `[placement]`
@@ -225,6 +227,123 @@ baseline). Host tests: `oxi_board::placement::tests` (the F405 all
 `Local`; a made-up two-core, one-image MCU with plain topics crossing to
 `Smp` and the rest `Local`; an unmarked crossing topic rejected; a
 cross-image topic refused).
+
+### Shared state outside the bus
+
+The bus is not the only channel between tasks. The firmware and its
+platform layer have 207 `static` items: 16 are the topics, the other 191
+(158 atomics, counting an array once; four `embassy-sync` primitives:
+`escid::START`, `escid::STORE`, `syslink::DOWN`, `syslink::UP`; the log's
+five hand-written rings `log::STEPS`, `DL_REQ`, `DL_OUT`, `RING`,
+`STREAM`; ten `StaticCell` buffers; two `static mut` words that survive a
+reset; a few `UnsafeCell` wrappers; the boot-time bench topics; three
+constants) are listed in the manifest's **shared-state inventory**, the
+`[[shared]]` entries at the end of `tasks.toml` (ADR-0031 P5):
+
+```toml
+[[shared]]
+statics = ["gnss::BAD", "gnss::NMEA", "gnss::LAST_MS"]
+writes = ["gnss"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+```
+
+`statics` are `<file module>::<NAME>` (`main.rs` is `main`; the platform
+layer's have `platform_embassy::` in front). `writes` and `reads` are the
+tasks whose code reaches the access, plus `control` (the control
+interrupt) and `boot` (`main` before the executors start), both on the
+control core. Both MAVLink links run one function, `mavlink_link`, so both
+appear wherever it touches a static, even where only one transport takes
+that branch at run time. `share` says how the static may be shared:
+
+| `share` | Meaning | Statics |
+|---|---|---|
+| `core`, no `work` | single-core, and the manifest pins its tasks to one core (control, boot and `movable = false` tasks; or a task and the tasks it starts) | 34 |
+| `image` | may be touched from several cores of one image as it is: atomics, or a one-producer ring with acquire/release indices, written by one task or only from the control core | 111 |
+| `core` with `work` | single-core until the stated work is done; the text says what | 43 |
+| `const` | no interior mutability (`main::FW_STAMP`, the DShot warm-up table) | 3 |
+
+The checks, in `oxi_board::placement` (boardlint and the firmware build
+run the same):
+
+- **The placement** (`lint`): a placement that puts a `core` static's
+  tasks on two cores is rejected with the entry's `work` text; any
+  non-constant static whose tasks are on two **images** is rejected
+  whatever its `share`, because each image is its own build with its own
+  copy of every static: a value written in one image is never seen in the
+  other. Such a static must become a topic first. On the F405 (one core)
+  every placement passes.
+- **The manifest** (`check_manifest`): every name is a task or
+  `control`/`boot`; a static is listed once; `image` has one writer (not
+  counting `boot`) or writers all on the control core; `core` without
+  `work` really is pinned by the manifest; `work` only with `core`.
+- **The inventory against the source** (`scan_statics`, `check_inventory`;
+  boardlint `--statics crates/firmware/src --statics
+  platform_embassy=crates/platform-embassy/src`, run by the `boardlint`
+  gate): every `static` item of the two source trees is a topic (its type
+  is a `crate::topic::` alias) or listed, and no listed static is gone. The
+  scan is textual: it blanks comments and literals and finds every
+  `static` item at any indentation (`pub`, `pub(..)`, `mut`, inside a
+  function), whatever its type, so a new wrapper type cannot hide one. It
+  does not see statics a macro expands to (task pools,
+  `bind_interrupts!`), generated files (`OUT_DIR/executors.rs`), statics in
+  other crates, or a `static` keyword split from its name by a line break.
+  It checks that a static is listed, not that its `writes` and `reads`
+  are right: those are read from the code by hand, as the topics' ends
+  are.
+
+Two fixtures in `tools/boardlint/tests` show the rejections on made-up
+MCUs: `mcu_smp` (two cores, one image) with `hover_save` alone on the
+second core is refused for four single-core statics (the hover-save
+handshake `params::HOVER_AT_MS`, `escid::SAVE_PENDING`, `escid::RUNNING`,
+the pending save `platform_embassy::param_flash::PENDING`), while the VTX
+task alone there passes (its counters are `image`); `mcu_dual` (two
+images) with the ADR-0031 example placement is refused for 15 entries the
+M4 tasks share with the M7 (GNSS, magnetometer, baro, OSD, VTX and LED
+state read by the links or the control interrupt, and the I2C bus
+guard).
+
+**What needs work before a second core** (`share = "core"` with `work`;
+the input of the later packages):
+
+- *Written by both MAVLink links*, serialised today by their one
+  executor: the links' status-text counters (`bdshot::GOOD_SHOWN`,
+  `BAD_SHOWN`, `rc::RX_SHOWN`, `vtx::ANSWERS_SHOWN`), the notices cursor
+  (`notices::NEXT`, `DROPPED`), the log stream's state
+  (`log::STREAM_ON`, `STREAM_GEN`, `STREAM_STOPPED`, `STREAM_BPS`,
+  `STREAM_WRITE_MAX_US`, `STREAM_CMD`, `WARN_TURN`), `main::RADIO_UP_BYTES`,
+  `RADIO_UP_FRAMES`, `WANT_DFU`, `WANT_REBOOT`, `USB_ABORTS`,
+  `GCS_HEARTBEATS` and `HANG_TEST` (both read by the control interrupt),
+  `escid::LINK_SEEN_MS`, `platform_embassy::dfu::REQUEST` (a `static
+  mut`). Needed: one copy per link, or a topic.
+- *One-producer or one-consumer rings that both links reach* (only the USB
+  link uses them at run time): `log::DL_REQ`, `log::DL_OUT`,
+  `log::STREAM`.
+- *`log::RING`*: two producers (the control interrupt in replay mode,
+  `log_encoder` in normal mode), exclusive only by the log mode chosen at
+  boot.
+- *`embassy-sync` primitives*: `escid::START` (a `Signal`: a waker that
+  must not cross a core, ADR-0031 decision 6), `escid::STORE` (a `Mutex`
+  over a critical section, which excludes only its own core),
+  `syslink::DOWN` and `syslink::UP` (a `Mutex` and a `Pipe`; at run time
+  only `radio_link` and `syslink`, which `started_by` keeps together, but
+  `mavlink_usb` reaches them through `mavlink_link`).
+- *Handshakes with two writers*: `escid::RUNNING` (a link sets it, escid
+  clears it), `escid::SAVE_PENDING` (links and `hover_save`),
+  `params::HOVER_AT_MS` (the control interrupt and `hover_save`),
+  `platform_embassy::param_flash::PENDING` (a `static mut` written by
+  `hover_save` and the links; its safety note assumes one I/O executor),
+  the beeper and motor test (`motors::BEEP_TONE`, `BEEP_LEFT`,
+  `TEST_OUTPUT`, `TEST_PERMILLE`, `TEST_UNTIL_MS`: links and the control
+  interrupt), `battery::PACK_MV` (`battery` and `syslink`, exclusive by
+  the board image only).
+- *A set read whole*: `rc::CH`, the 16 channels of a frame; one executor
+  keeps a frame whole for the links today, a reader on another core could
+  mix two frames.
+- *A mechanism that is single-core*: `platform_embassy::i2c::LOOP_BUSES`
+  and `LOOP_IRQ`: an I2C bus shared with the control interrupt is guarded
+  by masking that interrupt in the NVIC, which excludes nothing on another
+  core, so `baro` and `mag` on such a bus stay on the control core.
 
 ## Loop rate from the board image
 

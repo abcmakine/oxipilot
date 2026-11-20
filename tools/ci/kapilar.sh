@@ -253,8 +253,13 @@ kapi_boardlint() {
         return
     fi
     mkdir -p target/boards
-    cargo run --quiet --release -p boardlint -- --mcu-dir mcu --image-dir target/boards "${boards[@]}" ||
-        fail "boardlint: board definition rejected"
+    # --statics: the shared-state inventory in crates/firmware/tasks.toml
+    # must name every static of the firmware and its platform layer that is
+    # not a topic (ADR-0031 P5).
+    cargo run --quiet --release -p boardlint -- --mcu-dir mcu --image-dir target/boards \
+        --statics crates/firmware/src --statics platform_embassy=crates/platform-embassy/src \
+        "${boards[@]}" ||
+        fail "boardlint: board definition rejected, or the shared-state inventory is incomplete"
 }
 
 kapi_docs() {

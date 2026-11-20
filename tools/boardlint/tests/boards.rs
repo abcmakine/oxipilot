@@ -229,20 +229,176 @@ fn a_two_core_placement_needs_plain_topics_to_cross() {
     );
 }
 
-#[test]
-fn a_two_core_placement_with_plain_topics_passes() {
-    // Today's manifest with every topic marked plain (what P3/P4 are for).
+/// Today's manifest with every topic marked plain (what P3/P4 are for);
+/// `with_shared = false` also drops the shared-state inventory (P5).
+fn plain_tasks(with_shared: bool) -> PathBuf {
     let real = std::fs::read_to_string(repo_root().join("crates/firmware/tasks.toml")).unwrap();
-    let plain = real.replace("\ndepth = ", "\nplain = true\ndepth = ");
+    let mut plain = real.replace("\ndepth = ", "\nplain = true\ndepth = ");
+    if !with_shared {
+        let cut = plain
+            .find("# --- shared state outside the bus")
+            .expect("tasks.toml has its shared-state section");
+        plain.truncate(cut);
+    }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let tasks = dir.join("tasks_plain.toml");
+    let tasks = dir.join(format!("tasks_plain_{with_shared}.toml"));
     std::fs::write(&tasks, plain).unwrap();
+    tasks
+}
+
+fn smp_mcu() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mcu_smp")
+}
+
+#[test]
+fn a_two_core_placement_with_plain_topics_resolves_its_executors() {
+    // The topics alone (no shared-state inventory): the ADR-0031 example
+    // on two images resolves per core.
+    let tasks = plain_tasks(false);
     let (code, output) = run_with_tasks(&dual_mcu(), &tasks, &placement_board("dual_good"));
     assert_eq!(code, 0, "{output}");
     assert!(
         output.contains("m4.io: spawn [\"led\", \"osd\", \"vtx\", \"gnss\", \"mag\", \"baro\"]"),
         "{output}"
     );
+}
+
+#[test]
+fn statics_outside_the_bus_keep_the_two_image_example_from_passing() {
+    // With the inventory, the same placement is refused: each image has
+    // its own copy of a static, and the M4 tasks share statics with the
+    // links and the control interrupt on the M7.
+    let tasks = plain_tasks(true);
+    let (code, output) = run_with_tasks(&dual_mcu(), &tasks, &placement_board("dual_good"));
+    assert_eq!(code, 1, "{output}");
+    for want in [
+        "static gnss::BAD, gnss::NMEA, gnss::LAST_MS is touched by tasks of more than one image, on m7 (image 0: mavlink_usb, radio_link) and m4 (image 1: gnss)",
+        "static main::PREARM, main::PREARM_MS, main::BATTERY_LOW is touched by tasks of more than one image",
+        "static platform_embassy::i2c::LOOP_BUSES, platform_embassy::i2c::LOOP_IRQ is touched by tasks of more than one image",
+        "each image has its own copy, so it must become a topic first (ADR-0031 P5)",
+    ] {
+        assert!(output.contains(want), "missing '{want}'\n{output}");
+    }
+    assert!(!output.contains("crosses cores"), "{output}");
+}
+
+#[test]
+fn a_single_core_static_touched_from_two_cores_of_one_image_is_rejected() {
+    // The symmetric fixture: hover_save on the second core. Its topics are
+    // plain; what refuses it is state it shares outside the bus.
+    let tasks = plain_tasks(true);
+    let (code, output) = run_with_tasks(&smp_mcu(), &tasks, &placement_board("smp_hover_save"));
+    assert_eq!(code, 1, "{output}");
+    for want in [
+        "static params::HOVER_AT_MS is single-core (share = \"core\") but is touched on c0 (image 0: control) and c1 (image 0: hover_save): set by the control interrupt, cleared by hover_save",
+        "static escid::SAVE_PENDING is single-core",
+        "static platform_embassy::param_flash::PENDING is single-core",
+    ] {
+        assert!(output.contains(want), "missing '{want}'\n{output}");
+    }
+    assert!(!output.contains("topic \""), "{output}");
+    assert!(output.contains("REJECTED (4 errors)"), "{output}");
+}
+
+#[test]
+fn statics_shared_within_an_image_may_cross_its_cores() {
+    // The VTX task on the second core: its counters have one writer and
+    // are read by the links on the first core (share = "image").
+    let tasks = plain_tasks(true);
+    let (code, output) = run_with_tasks(&smp_mcu(), &tasks, &placement_board("smp_vtx"));
+    assert_eq!(code, 0, "{output}");
+    assert!(output.contains("c1.io: spawn [\"vtx\"]"), "{output}");
+}
+
+/// `boardlint --statics ...` on one board: (exit code, output).
+fn run_inventory(tasks: &Path, dirs: &[String]) -> (i32, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_boardlint"));
+    cmd.arg("--mcu-dir")
+        .arg(real_mcu())
+        .arg("--drivers")
+        .arg(repo_root().join("crates/drivers/manifest.toml"))
+        .arg("--tasks")
+        .arg(tasks);
+    for d in dirs {
+        cmd.arg("--statics").arg(d);
+    }
+    let out = cmd
+        .arg(repo_root().join("boards/geprc-f405-hd.toml"))
+        .output()
+        .expect("could not run boardlint");
+    let output =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    (out.status.code().unwrap_or(-1), output)
+}
+
+fn real_sources() -> Vec<String> {
+    vec![
+        repo_root()
+            .join("crates/firmware/src")
+            .display()
+            .to_string(),
+        format!(
+            "platform_embassy={}",
+            repo_root().join("crates/platform-embassy/src").display()
+        ),
+    ]
+}
+
+#[test]
+fn the_inventory_names_every_static_of_the_firmware_and_its_platform_layer() {
+    let (code, output) = run_inventory(
+        &repo_root().join("crates/firmware/tasks.toml"),
+        &real_sources(),
+    );
+    assert_eq!(code, 0, "{output}");
+    assert!(
+        output.contains("shared-state inventory: 207 statics: 16 topics,"),
+        "{output}"
+    );
+    assert!(!output.contains("INCOMPLETE"), "{output}");
+}
+
+#[test]
+fn a_static_missing_from_the_inventory_fails_the_run() {
+    // A copy of the firmware source with one new static, and the real
+    // manifest with one listed static removed.
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("inventory_src");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for e in std::fs::read_dir(repo_root().join("crates/firmware/src")).unwrap() {
+        let p = e.unwrap().path();
+        std::fs::copy(&p, dir.join(p.file_name().unwrap())).unwrap();
+    }
+    let led = dir.join("led.rs");
+    let text = std::fs::read_to_string(&led).unwrap();
+    std::fs::write(
+        &led,
+        text + "\nstatic BLINKS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);\n",
+    )
+    .unwrap();
+    let real = std::fs::read_to_string(repo_root().join("crates/firmware/tasks.toml")).unwrap();
+    let tasks = dir.join("tasks.toml");
+    std::fs::write(
+        &tasks,
+        real.replace("\"vtx::QUERIES\", ", "").replace(
+            "statics = [\"main::FW_STAMP\"]",
+            "statics = [\"main::FW_STAMP\", \"led::GONE\"]",
+        ),
+    )
+    .unwrap();
+    let mut dirs = real_sources();
+    dirs[0] = dir.display().to_string();
+    let (code, output) = run_inventory(&tasks, &dirs);
+    assert_eq!(code, 1, "{output}");
+    for want in [
+        "led.rs:",
+        "static led::BLINKS (core::sync::atomic::AtomicU32) is not in the tasks.toml inventory",
+        "static vtx::QUERIES (AtomicU32) is not in the tasks.toml inventory",
+        "[[shared]] names led::GONE, which the scanned sources do not have",
+        "(INCOMPLETE)",
+    ] {
+        assert!(output.contains(want), "missing '{want}'\n{output}");
+    }
 }
 
 #[test]
