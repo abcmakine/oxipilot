@@ -9,8 +9,18 @@
 //! `mcu`); sensor types and UART functions are checked against the driver
 //! manifest (default `crates/drivers/manifest.toml`), and the task
 //! placement (the board's `[placement]` or the MCU's default, ADR-0031)
-//! against the firmware's task manifest (default `crates/firmware/tasks.toml`). Exit code: 0 all boards passed (warnings possible), 1 at least one board
-//! was rejected, 2 usage error, unreadable file or corrupt MCU table.
+//! against the firmware's task manifest (default `crates/firmware/tasks.toml`).
+//!
+//! `--statics [PREFIX=]DIR` (repeatable) also checks the manifest's shared
+//! state inventory (`[[shared]]`, ADR-0031 P5) against the `static` items
+//! of the Rust sources under `DIR`: a static that is neither a topic nor
+//! listed, or a listed static that is gone, fails the run. A file's module
+//! is its path under `DIR` (`main.rs` is `main`), after `PREFIX::` when
+//! given (`platform_embassy=crates/platform-embassy/src`).
+//!
+//! Exit code: 0 all boards passed (warnings possible), 1 at least one board
+//! was rejected or the inventory is incomplete, 2 usage error, unreadable
+//! file or corrupt MCU table.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,7 +32,7 @@ use oxi_board::mcu::McuDef;
 use oxi_board::placement::TaskManifest;
 use oxi_board::{board, lint, mcu, placement};
 
-const USAGE: &str = "usage: boardlint [--mcu-dir DIR] [--drivers MANIFEST] [--tasks MANIFEST] [--image-dir DIR] [-v] BOARD.toml...";
+const USAGE: &str = "usage: boardlint [--mcu-dir DIR] [--drivers MANIFEST] [--tasks MANIFEST] [--statics [PREFIX=]DIR]... [--image-dir DIR] [-v] BOARD.toml...";
 
 /// The result for one board.
 enum Outcome {
@@ -38,6 +48,7 @@ fn main() -> ExitCode {
     let mut tasks_path = PathBuf::from("crates/firmware/tasks.toml");
     let mut image_dir: Option<PathBuf> = None;
     let mut verbose = false;
+    let mut statics: Vec<(String, PathBuf)> = Vec::new();
     let mut files = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -57,6 +68,13 @@ fn main() -> ExitCode {
             "--tasks" => match args.next() {
                 Some(f) => tasks_path = f.into(),
                 None => return usage("--tasks needs a manifest file"),
+            },
+            "--statics" => match args.next() {
+                Some(d) => statics.push(match d.split_once('=') {
+                    Some((prefix, dir)) => (prefix.to_string(), dir.into()),
+                    None => (String::new(), d.into()),
+                }),
+                None => return usage("--statics needs a source directory"),
             },
             "-v" | "--verbose" => verbose = true,
             "-h" | "--help" => {
@@ -93,6 +111,17 @@ fn main() -> ExitCode {
         }
     };
 
+    let mut inventory_failed = false;
+    if !statics.is_empty() {
+        match inventory(&tasks, &statics) {
+            Ok(ok) => inventory_failed = !ok,
+            Err(e) => {
+                eprintln!("boardlint: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+
     let mut mcus: BTreeMap<String, Result<McuDef, String>> = BTreeMap::new();
     let (mut rejected, mut broken) = (0, 0);
     for f in &files {
@@ -117,11 +146,78 @@ fn main() -> ExitCode {
     );
     if broken > 0 {
         ExitCode::from(2)
-    } else if rejected > 0 {
+    } else if rejected > 0 || inventory_failed {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
     }
+}
+
+/// The shared-state inventory against the sources: true when complete.
+fn inventory(tasks: &TaskManifest, dirs: &[(String, PathBuf)]) -> Result<bool, String> {
+    let mut found = Vec::new();
+    for (prefix, dir) in dirs {
+        let mut files = Vec::new();
+        rust_files(dir, &mut files).map_err(|e| format!("--statics {}: {e}", dir.display()))?;
+        files.sort();
+        for f in &files {
+            let text = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
+            let rel = f.strip_prefix(dir).unwrap_or(f);
+            let mut parts: Vec<String> = rel
+                .with_extension("")
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            if parts.last().is_some_and(|p| p == "mod") {
+                parts.pop();
+            }
+            if !prefix.is_empty() {
+                parts.insert(0, prefix.clone());
+            }
+            found.extend(placement::scan_statics(
+                &parts.join("::"),
+                &f.display().to_string(),
+                &text,
+            ));
+        }
+    }
+    let mut report = lint::Report::default();
+    placement::check_inventory(tasks, &found, &mut report);
+    for d in &report.diagnostics {
+        eprintln!("{d}");
+    }
+    let topics = found.iter().filter(|f| f.is_topic()).count();
+    let mut by_class = BTreeMap::new();
+    for s in &tasks.shared {
+        *by_class.entry(s.class()).or_insert(0usize) += s.statics.len();
+    }
+    let n = |c| by_class.get(&c).copied().unwrap_or(0);
+    println!(
+        "boardlint: shared-state inventory: {} statics: {topics} topics, {} single-core, {} shared within an image, {} single-core until reworked, {} constant{}",
+        found.len(),
+        n(placement::SharedClass::SingleCore),
+        n(placement::SharedClass::OneImage),
+        n(placement::SharedClass::NeedsWork),
+        n(placement::SharedClass::Const),
+        if report.has_errors() {
+            " (INCOMPLETE)"
+        } else {
+            ""
+        }
+    );
+    Ok(!report.has_errors())
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let p = e?.path();
+        if p.is_dir() {
+            rust_files(&p, out)?;
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+    Ok(())
 }
 
 fn usage(msg: &str) -> ExitCode {

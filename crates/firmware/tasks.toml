@@ -212,3 +212,570 @@ depth = 4
 [topic.commands]        # COMMANDS (main.rs)
 type = "core_types::StampedCommand"
 depth = 4
+
+# --- shared state outside the bus (ADR-0031 P5) ---
+#
+# Every `static` item in `crates/firmware/src` and `crates/platform-embassy/src`
+# that is not a topic (its type is a `crate::topic::` alias) is listed here,
+# once; boardlint scans the two source trees and rejects a static that is not
+# listed, and an entry whose static is gone. Fields of a `[[shared]]`:
+#   statics  `<file module>::<NAME>` (`main.rs` is `main`; a static inside a
+#            function counts as its file's), `platform_embassy::` in front
+#            for the platform layer
+#   writes   who stores into it (a ring's producer); reads: who only loads
+#            (a ring's consumer). Task names, plus `control` (the control
+#            interrupt) and `boot` (`main` before the executors start); both
+#            run on the control core. Read from the code like the topics'
+#            ends: every task whose code reaches the access, so both MAVLink
+#            links (`mavlink_usb`, `radio_link`: one `mavlink_link`) appear
+#            wherever that function touches it, even where a branch on the
+#            transport runs it on one link only. A start arm of `start!` (the
+#            task's setup) counts as its task; the ESC tick interrupt (TIM7),
+#            which escid starts, counts as escid.
+#   share    "core": every task touching it must be on one core (declared
+#            single-core). Without `work` the manifest itself pins them there
+#            (control, boot and movable = false tasks; or one task and the
+#            tasks it starts), so no placement can split them.
+#            "image": may be touched from several cores of one image as it is:
+#            atomics (or a one-producer ring with acquire/release indices)
+#            whose writers are one task, or all on the control core by the
+#            manifest; `boot` does not count as a writer (it runs before any
+#            task starts).
+#            "const": no interior mutability (patched into the flash image or
+#            plain read-only data); nothing to check.
+#   work     share = "core" only: what it needs before its tasks may run on
+#            different cores (the package's class (d)); boardlint rejects
+#            such a placement until then.
+# Any static that is not a topic is rejected when its tasks are on different
+# images: each image is its own build with its own copy, so a value written
+# in one image is never seen in the other.
+
+# battery.rs
+
+[[shared]]
+statics = ["battery::PACK_MV"]
+writes = ["battery", "syslink"]
+reads = ["mavlink_usb", "radio_link", "osd"]
+share = "core"
+work = "two writers (battery; syslink on the Crazyflie), exclusive by the board image only: one writer, or carried by the battery topic"
+
+[[shared]]
+statics = ["battery::ERRORS"]
+writes = ["battery"]
+share = "core"
+
+# bdshot.rs
+
+[[shared]]
+statics = ["bdshot::STATE", "bdshot::POLES"]
+writes = ["boot"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["bdshot::OUTPUTS"]
+writes = ["boot"]
+reads = ["bdshot", "mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["bdshot::PERIOD", "bdshot::LAST_OK_MS", "bdshot::GOOD", "bdshot::BAD"]
+writes = ["bdshot"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["bdshot::TELEMETRY"]
+writes = ["bdshot"]
+share = "core"
+
+[[shared]]
+statics = ["bdshot::GOOD_SHOWN", "bdshot::BAD_SHOWN"]
+writes = ["mavlink_usb", "radio_link"]
+share = "core"
+work = "the links' status text: written by both links, one executor serialises them; one copy per link"
+
+# bench.rs, plainbench.rs (boot-time measurements, shown by the links)
+
+[[shared]]
+statics = ["bench::RESULT", "plainbench::RESULT"]
+writes = ["boot"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["plainbench::VEC3_LOCAL", "plainbench::VEC3_SMP",
+           "plainbench::OUTPUTS_LOCAL", "plainbench::OUTPUTS_SMP"]
+writes = ["boot"]
+share = "core"
+
+# escid.rs (the ESC session: escid and the control interrupt, both on the
+# control core by movable = false)
+
+[[shared]]
+statics = ["escid::REQUEST", "escid::OWNED"]
+writes = ["control", "escid"]
+reads = ["hover_save", "mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["escid::DENIED", "escid::HOLD_UNTIL_MS", "escid::STEP_MAX_US"]
+writes = ["control", "escid"]
+share = "core"
+
+[[shared]]
+statics = ["escid::LAST_MS", "escid::ANSWERED", "escid::ASKED", "escid::SESSIONS"]
+writes = ["escid"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["escid::RUNNING"]
+writes = ["escid", "mavlink_usb", "radio_link"]
+reads = ["hover_save"]
+share = "core"
+work = "the session start handshake: a link sets it and signals START, escid clears it; one writer per side (a request flag from the links, a state from escid)"
+
+[[shared]]
+statics = ["escid::START"]
+writes = ["mavlink_usb", "radio_link"]
+reads = ["escid"]
+share = "core"
+work = "embassy-sync Signal (critical-section mutex and a waker): the waker must not cross a core (ADR-0031 decision 6); a polled request flag or a doorbell"
+
+[[shared]]
+statics = ["escid::STORE"]
+writes = ["escid", "mavlink_usb", "radio_link"]
+share = "core"
+work = "embassy-sync Mutex over a critical section, which excludes only its own core: the notices and results become a queue topic, or a lock the platform provides"
+
+[[shared]]
+statics = ["escid::LINK_SEEN_MS"]
+writes = ["mavlink_usb", "radio_link"]
+reads = ["escid"]
+share = "core"
+work = "written by both links: one value per link, or a topic"
+
+[[shared]]
+statics = ["escid::SAVE_PENDING"]
+writes = ["hover_save", "mavlink_usb", "radio_link"]
+share = "core"
+work = "a flag set and cleared by the links and hover_save: one writer per side"
+
+# gnss.rs
+
+[[shared]]
+statics = ["gnss::RX_BUF"]
+writes = ["gnss"]
+share = "core"
+
+[[shared]]
+statics = ["gnss::BAD", "gnss::NMEA", "gnss::LAST_MS"]
+writes = ["gnss"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["gnss::INSTANCE"]
+writes = ["gnss"]
+reads = ["mavlink_usb", "radio_link", "osd"]
+share = "image"
+
+# log.rs (the hand-written rings: `Queue`, `FrameRing`, `StreamRing`, each
+# one producer and one consumer with acquire/release indices)
+
+[[shared]]
+statics = ["log::STEPS"]
+writes = ["control"]
+reads = ["log_encoder"]
+share = "image"
+
+[[shared]]
+statics = ["log::RING"]
+writes = ["boot", "control", "log_encoder"]
+reads = ["log_writer", "mavlink_usb", "radio_link"]
+share = "core"
+work = "two producers (the control interrupt in replay mode, log_encoder in normal mode), exclusive only by the log mode chosen at boot: one ring per producer, or the exclusion in the type"
+
+[[shared]]
+statics = ["log::DL_REQ"]
+writes = ["mavlink_usb", "radio_link"]
+reads = ["log_writer"]
+share = "core"
+work = "a one-producer queue that both links reach (only the USB link at run time): one producer"
+
+[[shared]]
+statics = ["log::DL_OUT"]
+writes = ["log_writer"]
+reads = ["mavlink_usb", "radio_link"]
+share = "core"
+work = "a one-consumer queue that both links reach (only the USB link at run time): one consumer"
+
+[[shared]]
+statics = ["log::STEPS_DROPPED", "log::FEED_MAX_US"]
+writes = ["control"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["log::PACE"]
+writes = ["control"]
+reads = ["log_writer"]
+share = "image"
+
+[[shared]]
+statics = ["log::DL_ACTIVE"]
+writes = ["log_writer"]
+reads = ["hover_save", "mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["log::STATE", "log::FLIGHT", "log::WRITTEN_KB", "log::INPUTS_OFF",
+           "log::STREAM_DROPPED"]
+writes = ["log_writer"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["log::MODE", "log::DEST", "log::REFUSED", "log::LOWERED_FROM"]
+writes = ["boot"]
+reads = ["control", "log_writer", "mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["log::STREAM"]
+writes = ["log_writer"]
+reads = ["mavlink_usb", "radio_link"]
+share = "core"
+work = "a one-consumer ring that both links reach (only the USB link streams): one consumer"
+
+[[shared]]
+statics = ["log::STREAM_ON", "log::STREAM_GEN"]
+writes = ["mavlink_usb", "radio_link"]
+reads = ["log_writer"]
+share = "core"
+work = "the stream's switch, written by both links: one writer"
+
+[[shared]]
+statics = ["log::STREAM_STOPPED", "log::STREAM_BPS", "log::STREAM_WRITE_MAX_US",
+           "log::STREAM_CMD", "log::WARN_TURN"]
+writes = ["mavlink_usb", "radio_link"]
+share = "core"
+work = "link state written by both links: one copy per link"
+
+# mag.rs
+
+[[shared]]
+statics = ["mag::STATE", "mag::BUS"]
+writes = ["boot", "mag"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["mag::ERRORS", "mag::PROBES", "mag::CHIP", "mag::ADDR", "mag::ROT",
+           "mag::FIELD_MG"]
+writes = ["mag"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+# main.rs
+
+[[shared]]
+statics = ["main::CTRL"]
+writes = ["boot"]
+reads = ["control"]
+share = "core"
+
+[[shared]]
+statics = ["main::SKIP_NEXT"]
+writes = ["control"]
+share = "core"
+
+[[shared]]
+statics = ["main::PREARM", "main::PREARM_MS", "main::BATTERY_LOW"]
+writes = ["control"]
+reads = ["mavlink_usb", "radio_link", "osd"]
+share = "image"
+
+[[shared]]
+statics = ["main::LOOP_LAST_US", "main::LOOP_MAX_US", "main::BARO_STEP_MAX_US",
+           "main::PLAIN_STEP_MAX_US", "main::WORST", "main::LOAD_PERCENT",
+           "main::LOAD_MAX_PERCENT", "main::YAW_OSC", "main::YAW_OSC_MAX",
+           "main::OVERRUNS", "main::IMU_TEMP_DC", "main::IMU_ERRORS"]
+writes = ["control"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["main::BARO_STATE", "main::BARO_ERRORS"]
+writes = ["baro"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["main::BOOT", "main::FW_CRC", "main::BENCH"]
+writes = ["boot"]
+reads = ["control", "led", "mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["main::RESET", "main::MOTOR_COUNT", "main::IMU_INIT_DETAIL", "main::LOOP_HZ"]
+writes = ["boot"]
+reads = ["control", "mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["main::FW_STAMP"]
+share = "const"
+
+[[shared]]
+statics = ["main::EP_OUT", "main::CONFIG_DESC", "main::BOS_DESC", "main::CONTROL_BUF",
+           "main::CDC_STATE", "main::RESET_HOOK"]
+writes = ["mavlink_usb"]
+share = "core"
+
+[[shared]]
+statics = ["main::GCS_HEARTBEATS", "main::HANG_TEST"]
+writes = ["mavlink_usb", "radio_link"]
+reads = ["control"]
+share = "core"
+work = "written by both links, read by the control interrupt: one writer per link (a heartbeat count per link), or carried by the commands topic"
+
+[[shared]]
+statics = ["main::RADIO_UP_BYTES", "main::RADIO_UP_FRAMES", "main::WANT_DFU",
+           "main::WANT_REBOOT"]
+writes = ["mavlink_usb", "radio_link"]
+share = "core"
+work = "link state written by both links: one copy per link"
+
+[[shared]]
+statics = ["main::USB_ABORTS"]
+writes = ["usb", "mavlink_usb", "radio_link"]
+share = "core"
+work = "counted by the USB device's reset hook and by the links' USB writes: one writer"
+
+# motors.rs (the motor segment runs in the control interrupt)
+
+[[shared]]
+statics = ["motors::FRAMES", "motors::EDGE_SPREAD_MAX", "motors::OUT_PERMILLE"]
+writes = ["control"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["motors::PINS"]
+writes = ["boot"]
+reads = ["escid"]
+share = "image"
+
+[[shared]]
+statics = ["motors::ESC_OUTPUTS"]
+writes = ["boot"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["motors::BEEP_TONE", "motors::BEEP_LEFT", "motors::TEST_OUTPUT",
+           "motors::TEST_PERMILLE", "motors::TEST_UNTIL_MS"]
+writes = ["control", "mavlink_usb", "radio_link"]
+reads = ["led"]
+share = "core"
+work = "beeper and motor-test requests: written by both links (and the beep count by the control interrupt), read by the motor segment as a set; a command topic to the control step"
+
+# notices.rs (one producer, the control interrupt; a reader checks that its
+# slot was not overwritten)
+
+[[shared]]
+statics = ["notices::SLOTS", "notices::PUBLISHED", "notices::REFUSALS"]
+writes = ["control"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["notices::NEXT", "notices::DROPPED"]
+writes = ["mavlink_usb", "radio_link"]
+share = "core"
+work = "the readers' cursor, shared by both links: one cursor per link, or the notices become a queue topic"
+
+# osd.rs
+
+[[shared]]
+statics = ["osd::STATE", "osd::BUS"]
+writes = ["boot", "osd"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["osd::SPI_KHZ"]
+writes = ["boot"]
+share = "core"
+
+[[shared]]
+statics = ["osd::PAL", "osd::SYNC", "osd::FRAMES", "osd::REINITS", "osd::PROBES",
+           "osd::LAST_ID", "osd::SPI_MAX_US"]
+writes = ["osd"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["osd::BOOT", "params::BOOT"]
+writes = ["boot"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+# params.rs
+
+[[shared]]
+statics = ["params::BOOT_HOVER"]
+writes = ["boot"]
+reads = ["control", "hover_save", "mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["params::HOVER_AT_MS"]
+writes = ["control", "hover_save"]
+share = "core"
+work = "set by the control interrupt, cleared by hover_save: a handshake; one writer per side, or a topic"
+
+# ports.rs
+
+[[shared]]
+statics = ["ports::ALLOW", "ports::STATE", "ports::WHY"]
+writes = ["boot"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+# rc.rs
+
+[[shared]]
+statics = ["rc::RX_BUF"]
+writes = ["rc"]
+share = "core"
+
+[[shared]]
+statics = ["rc::RX_COUNT", "rc::GOOD", "rc::BAD", "rc::INFOS", "rc::PINGS"]
+writes = ["rc"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["rc::LQ", "rc::LAST_MS", "rc::INSTANCE"]
+writes = ["rc"]
+reads = ["control", "mavlink_usb", "radio_link", "osd"]
+share = "image"
+
+[[shared]]
+statics = ["rc::CH"]
+writes = ["rc"]
+reads = ["control", "mavlink_usb", "radio_link", "osd"]
+share = "core"
+work = "16 channels written as one frame by rc and read as a set (RC_CHANNELS); one executor keeps a frame whole for the links today, a reader on another core can mix two frames: read the rc_frame topic"
+
+[[shared]]
+statics = ["rc::RX_SHOWN"]
+writes = ["mavlink_usb", "radio_link"]
+share = "core"
+work = "the links' status text: one copy per link"
+
+# syslink.rs (syslink starts radio_link, so the two share a core)
+
+[[shared]]
+statics = ["syslink::RX_BUF", "syslink::RADIO_TX", "syslink::BAD", "syslink::FLOW_STOPS"]
+writes = ["syslink"]
+share = "core"
+
+[[shared]]
+statics = ["syslink::RADIO_MS", "syslink::RSSI", "syslink::RADIO_RX", "syslink::UP_LOST",
+           "syslink::INSTANCE"]
+writes = ["syslink"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["syslink::POWER_HOLD"]
+writes = ["syslink"]
+reads = ["control", "mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["syslink::DOWN", "syslink::UP"]
+writes = ["syslink", "mavlink_usb", "radio_link"]
+share = "core"
+work = "embassy-sync Mutex and Pipe (critical section, and the Pipe's waker): only radio_link uses them at run time, kept with syslink by started_by, but mavlink_usb reaches them through mavlink_link; the radio transport's code on its own task"
+
+# vtx.rs
+
+[[shared]]
+statics = ["vtx::RX_BUF"]
+writes = ["vtx"]
+share = "core"
+
+[[shared]]
+statics = ["vtx::QUERIES", "vtx::BAD", "vtx::ANSWERS"]
+writes = ["vtx"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["vtx::ANSWERS_SHOWN"]
+writes = ["mavlink_usb", "radio_link"]
+share = "core"
+work = "the links' status text: one copy per link"
+
+# platform-embassy (the platform layer's own statics)
+
+[[shared]]
+statics = ["platform_embassy::bdshot::BUFFERS", "platform_embassy::bdshot::STATE",
+           "platform_embassy::bdshot::LAYOUT"]
+writes = ["boot", "control", "bdshot"]
+share = "core"
+
+[[shared]]
+statics = ["platform_embassy::bdshot::SKIPPED", "platform_embassy::bdshot::CUT"]
+writes = ["control"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["platform_embassy::dfu::REQUEST"]
+writes = ["boot", "mavlink_usb", "radio_link"]
+share = "core"
+work = "a static mut (reset-surviving word) written by both links before a reset: one writer"
+
+[[shared]]
+statics = ["platform_embassy::dshot::WARM", "platform_embassy::dshot::WARM_REF"]
+share = "const"
+
+[[shared]]
+statics = ["platform_embassy::i2c::LOOP_BUSES", "platform_embassy::i2c::LOOP_IRQ"]
+writes = ["boot"]
+reads = ["baro", "mag"]
+share = "core"
+work = "an I2C bus shared with the control interrupt is guarded by masking that interrupt in the NVIC, which excludes nothing on another core: such a bus's tasks stay on the control core, or the bus gets a cross-core lock"
+
+[[shared]]
+statics = ["platform_embassy::onewire::TICK_MAX_CYCLES",
+           "platform_embassy::onewire::FRAMING_ERRORS"]
+writes = ["escid"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["platform_embassy::onewire::RX_DROPPED", "platform_embassy::onewire::SENDING",
+           "platform_embassy::onewire::ACTIVE", "platform_embassy::onewire::TX",
+           "platform_embassy::onewire::RX", "platform_embassy::onewire::LINE"]
+writes = ["escid"]
+share = "core"
+
+[[shared]]
+statics = ["platform_embassy::param_flash::PENDING"]
+writes = ["hover_save", "mavlink_usb", "radio_link"]
+reads = ["boot"]
+share = "core"
+work = "a static mut (reset-surviving save request) written with plain stores by hover_save and the links; its SAFETY note assumes one I/O executor: one writer task"
+
+[[shared]]
+statics = ["platform_embassy::pwm::CCR_ADDR", "platform_embassy::pwm::PIN_CODE"]
+writes = ["boot"]
+share = "image"
+# Read by the panic handler (`pwm::stop_all`) on whichever core panics.

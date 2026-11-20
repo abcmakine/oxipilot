@@ -126,6 +126,7 @@ that the one firmware binary reads at boot. Background:
 |---|---|
 | Schema, pins, conflicts, DMA, drivers, ports | `boardlint` (lints every file in `boards/`) |
 | Task placement: unknown task or core, a task placed twice or not at all, `needs` a core lacks, a topic written from two cores | `boardlint`, and the firmware build for `OXI_BOARD` |
+| Shared state outside the bus: a single-core static touched from two cores, any static touched from two images (`tasks.toml` `[[shared]]`) | `boardlint`, and the firmware build for `OXI_BOARD` |
 | Pin function not in the MCU table | `boardlint` (error); unverified table entries: warning |
 | Rotation, motor order, crystal frequency | only the desk (a wrong crystal: USB does not enumerate) |
 | Firmware built for another `app_offset`, a `loop_hz` the firmware does not run | boot fault, arming refused |

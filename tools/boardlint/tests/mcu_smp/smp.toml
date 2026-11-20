@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# A synthetic symmetric two-core MCU: both cores in one image (RP2350-like;
+# made up, no such MCU file is in mcu/). For the shared-state checks of
+# ADR-0031 P5: a single-core static may not be touched from both cores, a
+# static shared within an image may.
+[mcu]
+name = "smp"
+source = "test"
+
+[[core]]
+id = "c0"
+target = "thumbv8m.main-none-eabihf"
+image = 0
+control = true
+swi = ["SWI0"]
+
+[[core]]
+id = "c1"
+target = "thumbv8m.main-none-eabihf"
+image = 0
+swi = ["SWI1"]
+peripherals = ["uart", "i2c", "spi", "adc", "gpio", "flash"]
+
+[placement_default]
+control = "c0"
+c0 = { io = "*", thread = ["log_writer"] }

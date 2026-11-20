@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0031: The bus across cores, and which task runs on which core
 
-**Status:** Accepted (2026-11-20); amended 2026-11-20 (P2 as built, see "Amendments"); amended 2026-11-20 (the cross-core cell in safe Rust, P3 as built, see "Amendments: the safe cell"); amended 2026-11-21 (the derive made cheaper, ibid. 7); amended 2026-11-21 (P4 as built, see "Amendments (2026-11-21): P4 as built"). The owner's answers to the open
+**Status:** Accepted (2026-11-20); amended 2026-11-20 (P2 as built, see "Amendments"); amended 2026-11-20 (the cross-core cell in safe Rust, P3 as built, see "Amendments: the safe cell"); amended 2026-11-21 (the derive made cheaper, ibid. 7); amended 2026-11-21 (P4 as built, see "Amendments (2026-11-21): P4 as built"); amended 2026-11-21 (P5 as built, see "Amendments (2026-11-21): P5 as built"). The owner's answers to the open
 questions are under "Decided by the owner"; P1 of the staged plan is the
 first package. Touches ADR-0002 (the control path), ADR-0006 (determinism), ADR-0007
 (build-time manifests), ADR-0008 (runtime board definition), ADR-0026 (the
@@ -831,3 +831,67 @@ no new decision:
    aliases name exactly the types the statics had: `boyut` flash 310092 B,
    RAM 98848 B; `hotpath` 167 functions, 37085 instructions, 118226 bytes,
    1165 call sites, on the old baselines (no `HOTPATH_WRITE`).
+
+## Amendments (2026-11-21): P5 as built
+
+P5 (roadmap BC5) follows the staged plan's row; facts of the code, no new
+decision, and no static converted:
+
+1. **What there is.** `crates/firmware/src` and
+   `crates/platform-embassy/src` have 207 `static` items (counted at
+   `ef81c8d`): the 16 topics; 158 atomics (an array counted once; 145 in
+   the firmware, 13 in the platform layer, not the 138 counted under
+   "Context"); four `embassy-sync` primitives, not three
+   (`escid::START`, `escid::STORE`, `syslink::DOWN`, and `syslink::UP`, a
+   `Pipe`); the log's five hand-written rings (`log::STEPS`, `DL_REQ`,
+   `DL_OUT`: `Queue`; `RING`: `FrameRing`; `STREAM`: `StreamRing`), each
+   with one producer and one consumer index under acquire/release; ten
+   `StaticCell` buffers; two `static mut` words that survive a reset
+   (`dfu::REQUEST`, `param_flash::PENDING`); the `UnsafeCell` wrappers
+   `main::CTRL`, `bdshot::BUFFERS`, `onewire::LINE` and the one-wire
+   `Ring`s; the four boot-time bench topics of `plainbench`; three
+   constants.
+2. **The declaration lives in the manifest.** `tasks.toml` gained
+   `[[shared]]` (one entry per group of statics with the same ends):
+   `statics` (`<file module>::<NAME>`, `platform_embassy::` in front for
+   the platform layer), `writes`, `reads` (tasks, plus `control` and
+   `boot`, both on the control core), `share` and an optional `work`.
+   `share = "core"` is P5's "declared single-core"; `share = "const"`
+   marks a static without interior mutability. Beyond the plan's row,
+   `share = "image"` marks a static that may be touched from several
+   cores of **one** image as it is (atomics, or a one-producer ring,
+   written by one task or only from the control core), as the package was
+   asked to classify; across images it is refused like every other
+   non-constant static. `work` (with `core` only) says what a
+   single-core static needs before its tasks may be split; without it the
+   manifest must pin its tasks to one core (control, boot, `movable =
+   false`, or a task and the tasks it starts). The counts: 34 `core`
+   pinned, 111 `image`, 43 `core` with `work`, 3 `const`.
+3. **The checks.** `oxi_board::placement::lint` (boardlint and the
+   firmware build) rejects a placement that puts a `core` static's tasks
+   on two cores, and one that puts any non-constant static's tasks on two
+   images (each image is its own build with its own copy). On the F405
+   every placement passes. `check_manifest` checks the declarations.
+   `scan_statics` and `check_inventory` (boardlint `--statics`, run by the
+   `boardlint` gate) reject a static of the two source trees that is
+   neither a topic (type `crate::topic::...`) nor listed, and a listed
+   static that is gone; the scan is textual and sees every `static` item
+   whatever its type, but not statics expanded from macros, generated
+   files or other crates.
+4. **Touch sets are read from the code, as the topics' ends are**
+   (amendment 8 of P2): every task whose code reaches the access, so both
+   MAVLink links appear wherever `mavlink_link` touches a static, even
+   where one transport alone takes that branch at run time. They are not
+   checked against the code by a tool.
+5. **What the inventory shows for later stages.** The 43 statics with
+   `work` are the input of P6-P8; the largest group is state written by
+   both MAVLink links (serialised today by their one executor). The
+   ADR's two-image example (GNSS, magnetometer, baro, battery, OSD, VTX
+   and LED on the M4) is refused for 15 entries: state the M4 tasks share
+   with the links or the control interrupt on the M7, and the I2C bus
+   guard (`platform_embassy::i2c`), which masks the control interrupt in
+   the NVIC and so excludes nothing on another core.
+6. **Zero cost, measured.** No firmware source changed: `boyut` flash
+   310092 B, RAM 98848 B; `hotpath` 167 functions, 37085 instructions,
+   118226 bytes, 1165 call sites, on the old baselines (no
+   `HOTPATH_WRITE`).

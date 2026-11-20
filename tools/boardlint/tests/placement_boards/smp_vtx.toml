@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# On the synthetic symmetric two-core MCU: only the VTX task on the second
+# core. Its statics are its own or shared within an image (one writer, the
+# links read), so with its topics plain this placement passes.
+[board]
+name = "Test"
+mcu = "smp"
+uid = "smp-vtx"
+
+[placement]
+control = "c0"
+
+[placement.c0]
+io = ["usb", "mavlink_usb", "radio_link", "log_encoder", "escid", "hover_save",
+      "bdshot", "led", "battery", "osd", "rc", "gnss", "mag", "baro", "syslink"]
+thread = ["log_writer"]
+
+[placement.c1]
+io = ["vtx"]
