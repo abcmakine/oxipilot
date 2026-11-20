@@ -768,9 +768,26 @@ first wording is kept there, marked "first written as".
      -> 1328; `Vec3` 57 / 194 both before and after (the 194 is the four
      read attempts unrolled, not the conversion). A `Vec3` publish is now
      three loads and three stores between the protocol's marks.
-   - **A cycle measurement on a board is pending.** The firmware feature
-     `plain-bench` (off by default; off, the flash image is byte for byte
-     the normal one) times all eight cases once at boot and reports them
-     in the STATUSTEXT rotation (book, "Timing"). Decision 5's condition
-     (the cost shown in the control interrupt on a real target, and the
-     derive not fixable) is still to be judged against those numbers.
+   - **Measured on a board (2026-11-21, STM32F405 at 168 MHz, opt-level
+     z).** The firmware feature `plain-bench` (off by default; off, the
+     flash image is byte for byte the normal one) times all eight cases
+     once at boot and reports them in the STATUSTEXT rotation (book,
+     "Timing"). CPU cycles, minimum equal to median in every case:
+
+     | Message | Lane | Publish | Latest |
+     |---|---|---|---|
+     | `Vec3` | `Local` | 91 | 62 |
+     | `Vec3` | `Smp` | 98 | 93 |
+     | `Outputs` | `Local` | 1799 | 945 |
+     | `Outputs` | `Smp` | 1576 | 7952 |
+
+     A small message costs 7 more cycles to publish and 31 more to read.
+     `Outputs` is cheaper to publish through `Smp` than through `Local`
+     (9.4 µs against 10.7 µs) and dearer to read (47 µs against 5.6 µs).
+   - **Decision 5 judged: the safe cell stays.** The control interrupt
+     publishes `Outputs` and reads small inputs; on those paths the safe
+     conversion costs no more than the copy it replaces, or a few tens of
+     cycles. The expensive case, reading `Outputs`, runs in the tasks that
+     consume it (link, log) a few tens of times a second, not in the
+     control interrupt. If a large message is ever read inside the control
+     step through `Smp`, measure again before accepting it.

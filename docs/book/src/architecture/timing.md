@@ -118,6 +118,19 @@ the counter read:
 plain <vec3|outputs> <local|smp> pub <min>/<median> lat <min>/<median>
 ```
 
+Measured on an STM32F405 at 168 MHz (2026-11-21), cycles, minimum equal to
+median:
+
+| Message | Lane | Publish | Latest |
+|---|---|---|---|
+| `Vec3` | `Local` | 91 | 62 |
+| `Vec3` | `Smp` | 98 | 93 |
+| `Outputs` | `Local` | 1799 | 945 |
+| `Outputs` | `Smp` | 1576 | 7952 |
+
+Reading a large message through `Smp` is the one expensive case (47 µs for
+`Outputs`); keep such reads out of the control step.
+
 ```sh
 cd crates/firmware && cargo build --release --features plain-bench
 ```
