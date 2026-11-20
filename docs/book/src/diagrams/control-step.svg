@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- One control step on the board. Hand-written; checked against
+     crates/firmware/src/main.rs (TIM6_DAC handler) and the phases of
+     Autopilot::step in crates/core-autopilot/src/lib.rs (2026-11-21). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 716" width="960" height="716" role="img" aria-labelledby="t d" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+  <title id="t">One control step: sensors to motors</title>
+  <desc id="d">In the TIM6 interrupt the firmware reads the clock once, reads the IMU, takes the newest sample of every bus topic that changed, builds Inputs and calls Autopilot::step. The step checks time, sensors and calibrations, runs the InEKF estimator, the compliance verdict, RC, parameters and commands, supervision and failsafe, then the control chain: outer loop, attitude P, rate PID and the mixer. Its Outputs drive the motors, the flight log, the notices, the output topics and the watchdog.</desc>
+  <style>
+    .t { font-size: 20px; font-weight: 700; fill: #0f172a; }
+    .sub { font-size: 12.5px; fill: #334155; }
+    .h { font-size: 13px; font-weight: 700; fill: #0f172a; }
+    .s { font-size: 11px; fill: #334155; }
+    .m { font-size: 12px; fill: #0f172a; font-family: Consolas, 'DejaVu Sans Mono', Menlo, monospace; }
+    .c { text-anchor: middle; }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="958" height="714" rx="12" fill="#f8fafc" stroke="#64748b" stroke-width="2"/>
+  <text x="24" y="34" class="t">One control step on the board</text>
+  <text x="24" y="54" class="sub">TIM6 interrupt at the board's loop_hz (1 kHz by default), priority 0x10, not async (ADR-0002). crates/firmware/src/main.rs</text>
+
+  <!-- Where time enters -->
+  <rect x="358" y="70" width="250" height="46" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.5"/>
+  <text x="483" y="89" class="m c">t = Instant::now() - t0_us</text>
+  <text x="483" y="106" class="s c">the only clock read; SITL: t = k x period</text>
+  <line x1="483" y1="116" x2="483" y2="138" stroke="#b91c1c" stroke-width="1.8" marker-end="url(#a)"/>
+
+  <!-- Sources -->
+  <text x="20" y="160" class="h">Sources (newer than last step only)</text>
+  <g>
+    <rect x="20" y="168" width="220" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="30" y="186" class="h">IMU sample</text>
+    <text x="30" y="203" class="s">imu.read(t) in the interrupt, to body axes</text>
+    <rect x="20" y="218" width="220" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="30" y="236" class="h">Barometer</text>
+    <text x="30" y="253" class="s">BARO topic, from the baro task</text>
+    <rect x="20" y="268" width="220" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="30" y="286" class="h">RC frame</text>
+    <text x="30" y="303" class="s">rc::FRAME, from rc or the MAVLink links</text>
+    <rect x="20" y="318" width="220" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="30" y="336" class="h">GNSS fix</text>
+    <text x="30" y="353" class="s">gnss::FIX, from the gnss task</text>
+    <rect x="20" y="368" width="220" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="30" y="386" class="h">Compass</text>
+    <text x="30" y="403" class="s">mag::SAMPLE, from the mag task</text>
+    <rect x="20" y="418" width="220" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="30" y="436" class="h">Battery</text>
+    <text x="30" y="453" class="s">battery::SAMPLE (ADC task or syslink)</text>
+    <rect x="20" y="468" width="220" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="30" y="486" class="h">ESC rpm</text>
+    <text x="30" y="503" class="s">bdshot::SAMPLE (bidirectional DShot)</text>
+    <rect x="20" y="518" width="220" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="30" y="536" class="h">Commands, parameters</text>
+    <text x="30" y="553" class="s">COMMANDS, params::CHANGES (up to 4)</text>
+    <rect x="20" y="568" width="220" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="30" y="586" class="h">Flags</text>
+    <text x="30" y="603" class="s">GCS heartbeat, ESC link held, overload</text>
+  </g>
+  <g stroke="#0f172a" stroke-width="1.5" marker-end="url(#a)">
+    <line x1="240" y1="190" x2="262" y2="190"/>
+    <line x1="240" y1="240" x2="262" y2="240"/>
+    <line x1="240" y1="290" x2="262" y2="290"/>
+    <line x1="240" y1="340" x2="262" y2="340"/>
+    <line x1="240" y1="390" x2="262" y2="390"/>
+    <line x1="240" y1="440" x2="262" y2="440"/>
+    <line x1="240" y1="490" x2="262" y2="490"/>
+    <line x1="240" y1="540" x2="262" y2="540"/>
+    <line x1="240" y1="590" x2="262" y2="590"/>
+  </g>
+  <text x="20" y="636" class="s">Each topic's published() count is compared with the</text>
+  <text x="20" y="650" class="s">one seen last step: no new sample means None, not a loss.</text>
+
+  <!-- Inputs -->
+  <rect x="264" y="168" width="70" height="444" rx="8" fill="#e0f2fe" stroke="#0369a1" stroke-width="1.5"/>
+  <text x="299" y="384" class="h c">Inputs</text>
+  <text x="299" y="402" class="s c">one</text>
+  <text x="299" y="416" class="s c">struct</text>
+  <line x1="334" y1="390" x2="356" y2="390" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+
+  <!-- The step -->
+  <rect x="358" y="140" width="250" height="532" rx="10" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.8"/>
+  <text x="483" y="160" class="m c" font-weight="700">Autopilot::step(t, &amp;inputs)</text>
+  <g>
+    <rect x="374" y="170" width="218" height="40" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+    <text x="384" y="186" class="h">1 time</text>
+    <text x="384" y="202" class="s">earlier than the last step: clock fault</text>
+    <rect x="374" y="216" width="218" height="40" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+    <text x="384" y="232" class="h">2 sensors, calibrations</text>
+    <text x="384" y="248" class="s">plausibility; gyro, accel, compass cal</text>
+    <rect x="374" y="262" width="218" height="40" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+    <text x="384" y="278" class="h">3 estimator (InEKF)</text>
+    <text x="384" y="294" class="s">IMU propagation; mag, baro, GNSS fusion</text>
+    <rect x="374" y="308" width="218" height="40" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+    <text x="384" y="324" class="h">3b compliance</text>
+    <text x="384" y="340" class="s">geofence and Remote ID verdict</text>
+    <rect x="374" y="354" width="218" height="40" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+    <text x="384" y="370" class="h">4-5 RC, parameters, commands</text>
+    <text x="384" y="386" class="s">arm checks, modes, the RC switches</text>
+    <rect x="374" y="400" width="218" height="40" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+    <text x="384" y="416" class="h">6 supervise (armed only)</text>
+    <text x="384" y="432" class="s">link loss, failsafe, battery, fence, tilt</text>
+  </g>
+  <text x="374" y="460" class="s" font-weight="700">7 control (ADR-0030, ADR-0019)</text>
+  <g>
+    <rect x="374" y="468" width="218" height="40" rx="5" fill="#bfdbfe" stroke="#1d4ed8"/>
+    <text x="384" y="484" class="h">outer loop (height, position)</text>
+    <text x="384" y="500" class="s">climb and velocity to tilt and thrust</text>
+    <rect x="374" y="514" width="218" height="40" rx="5" fill="#bfdbfe" stroke="#1d4ed8"/>
+    <text x="384" y="530" class="h">attitude P</text>
+    <text x="384" y="546" class="s">quaternion error to a rate setpoint</text>
+    <rect x="374" y="560" width="218" height="40" rx="5" fill="#bfdbfe" stroke="#1d4ed8"/>
+    <text x="384" y="576" class="h">rate PID (PX4)</text>
+    <text x="384" y="592" class="s">rate error to normalised torque</text>
+    <rect x="374" y="606" width="218" height="40" rx="5" fill="#bfdbfe" stroke="#1d4ed8"/>
+    <text x="384" y="622" class="h">Mixer::allocate</text>
+    <text x="384" y="638" class="s">pseudo-inverse, desaturation, sanitize</text>
+  </g>
+  <text x="483" y="664" class="s c">out.mode = mode; return Outputs</text>
+  <line x1="608" y1="322" x2="630" y2="322" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+
+  <!-- Outputs -->
+  <rect x="632" y="168" width="70" height="308" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
+  <text x="667" y="318" class="h c">Outputs</text>
+  <text x="667" y="336" class="s c">motors,</text>
+  <text x="667" y="350" class="s c">state,</text>
+  <text x="667" y="364" class="s c">mode,</text>
+  <text x="667" y="378" class="s c">events</text>
+
+  <!-- Consumers -->
+  <text x="726" y="160" class="h">After the step</text>
+  <g>
+    <rect x="726" y="168" width="214" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="736" y="186" class="m" font-size="11.5">Motors::update</text>
+    <text x="736" y="203" class="s">DShot or brushed PWM to the ESCs</text>
+    <rect x="726" y="220" width="214" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="736" y="238" class="m" font-size="11.5">log::Feed::step</text>
+    <text x="736" y="255" class="s">flight log copy (LOG_MODE 1 or 2)</text>
+    <rect x="726" y="272" width="214" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="736" y="290" class="m" font-size="11.5">notices::scan</text>
+    <text x="736" y="307" class="s">STATUSTEXT: refusals, mode changes</text>
+    <rect x="726" y="324" width="214" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="736" y="342" class="m" font-size="11.5">OUTPUTS, EVENT_OUTPUTS</text>
+    <text x="736" y="359" class="s">MAVLink, LED, VTX, OSD, hover save</text>
+    <rect x="726" y="376" width="214" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="736" y="394" class="m" font-size="11.5">params::TABLE</text>
+    <text x="736" y="411" class="s">after a change, else every 250 steps</text>
+    <rect x="726" y="428" width="214" height="44" rx="6" fill="#ffffff" stroke="#475569"/>
+    <text x="736" y="446" class="m" font-size="11.5">wdg.feed()</text>
+    <text x="736" y="463" class="s">only after a completed step</text>
+  </g>
+  <g stroke="#0f172a" stroke-width="1.5" marker-end="url(#a)">
+    <line x1="702" y1="190" x2="724" y2="190"/>
+    <line x1="702" y1="242" x2="724" y2="242"/>
+    <line x1="702" y1="294" x2="724" y2="294"/>
+    <line x1="702" y1="346" x2="724" y2="346"/>
+    <line x1="702" y1="398" x2="724" y2="398"/>
+    <line x1="702" y1="450" x2="724" y2="450"/>
+  </g>
+  <text x="632" y="510" class="s">Step time from the cycle counter; a step that</text>
+  <text x="632" y="524" class="s">overruns its period skips the next one, so I/O</text>
+  <text x="632" y="538" class="s">keeps running (OVERRUNS counts it).</text>
+  <text x="632" y="566" class="s">Nothing after the step changes the core's</text>
+  <text x="632" y="580" class="s">decision: the core's motor command is the</text>
+  <text x="632" y="594" class="s">only throttle source.</text>
+
+  <text x="24" y="700" class="s">The same Autopilot::step runs in sim-runner (sensors from sim-sensors, time from a step counter) and in replay (Inputs from a log).</text>
+</svg>

@@ -1,7 +1,32 @@
 # Input-complete log and replay
 
 Crates: `oxi-log` (schema, encoder, storage and download), tools
-`replay`, `logdec`, `logget`. ADR-0006, ADR-0013.
+`replay`, `logdec`, `logget`. ADR-0006, ADR-0013, ADR-0028.
+
+![Flight log and replay loop: on the board, off the board, on the
+host](../diagrams/log-replay.svg)
+
+The loop in three bands. On the board the control interrupt only copies
+each step's inputs and outputs (`log::Feed::step`); the `log_encoder` task
+and the `log_writer` in thread mode turn them into log frames and write
+them to the SPI flash (`LOG_DEST` 1, the GEPRC) or stream them over USB
+(`LOG_DEST` 2, every board). A flash log comes off the board while
+disarmed through the standard MAVLink log protocol (`logget --last` or
+`--id`); a USB stream is saved by `logget --stream`, or taken out of an
+OxiDeck `.tlog` with `logget --tlog`; SITL writes the same `.oxl` with
+`sim-runner --log`. On the host `logdec` decodes any of them into CSV,
+summaries and flight analyses, and `replay` rebuilds the core from the
+header's `Config` and re-runs every logged step: for a replay-mode log
+from the flash or a SITL log the outputs match bit for bit, so a fix in
+the core can be checked against the very flight that showed the problem.
+
+*Text version:* control interrupt (Feed::step copy) -> log_encoder ->
+log_writer -> SPI flash or USB stream. Flash -> MAVLink LOG_* -> logget
+--last/--id -> .oxl. USB -> logget --stream (or --tlog) -> .oxl. SITL ->
+sim-runner --log -> .oxl. .oxl -> logdec (CSV, --summary,
+--gyro-spectrum, --steps, --vibration, --oscillation, --motors) and ->
+replay (Autopilot::new from the header, step per logged input, compare
+outputs; --tol 0 in the jsbsim gate).
 
 The log records **inputs**, not just outputs: the header carries the
 whole `Config` (loop rate, RNG seed, vehicle, compliance configuration
@@ -24,7 +49,13 @@ Blocks halve the input data (76.5 -> 39 B per step in SITL); with
 outputs every 50th step (`sim-runner --log-out-every 50`) a flight costs
 ~44 KB/s, about 6 minutes on a 16 MB flash, and still replays exactly.
 
-**Schema version** (`oxi_log::SCHEMA_VERSION`, now 24: 12 added the
+**Schema version** (`oxi_log::SCHEMA_VERSION`, now **24**). It changes with any
+field added to the header, to `Inputs` or to `Outputs`, or a new wire tag
+(an event, a reject reason, a command, a flight mode, a frame;
+`crates/log/src/wire.rs`). A log of a different version is refused, never
+misread. A tag is never reused.
+
+History of the versions since 12: 12 added the
 header's `platform_fault`, so a replay refuses the same arms the board
 refused; 13 added `Inputs::motor_outputs_held`, the ESC link session's
 arming block, at the end of a `STEP` record and as `BLOCK` mask bit 11
@@ -54,10 +85,7 @@ command `ThrustHop`, tag 12 (ceiling, ramp, hold as `f32`), the events
 `ThrustHopStarted` (the same three), `ThrustHopEnded` (the `HopEnd` code
 as a byte: 0 completed, 1 Land, 2 link lost, 3 battery critical, 4
 attitude lost, 5 disarmed, 6 another mode) and `TiltCutoff` (degrees as a
-byte), tags 31..33; nothing in the header, `Inputs` or `Outputs`) changes with any field added to the header, to `Inputs` or to `Outputs`, or a
-new wire tag (an event, a reject reason, a command, a flight mode, a
-frame; `crates/log/src/wire.rs`; 24 (ADR-0030) the parameter table of PX4's rate loop (`VEH_PROP_IN` and `INDI_YAW_G2` gone, `THR_GAIN` renamed `THR_HOVER`, seven added: an older log's header names parameters this table does not know) and the header's `board_positions` (the board file's motor positions, 8 bytes after `board_outputs`); the event `ThrustGainLearned` is `HoverThrustLearned` (tag 23, the same `f32`). The header frame may be 3072 B since then (`MAX_FIRMWARE_FRAME`)); a different version is refused, never
-misread. A tag is never reused.
+byte), tags 31..33; nothing in the header, `Inputs` or `Outputs`; 24 (ADR-0030) the parameter table of PX4's rate loop (`VEH_PROP_IN` and `INDI_YAW_G2` gone, `THR_GAIN` renamed `THR_HOVER`, seven added: an older log's header names parameters this table does not know) and the header's `board_positions` (the board file's motor positions, 8 bytes after `board_outputs`); the event `ThrustGainLearned` is `HoverThrustLearned` (tag 23, the same `f32`). The header frame may be 3072 B since then (`MAX_FIRMWARE_FRAME`).
 
 ## On a block storage (`oxi_log::store`)
 
@@ -326,8 +354,10 @@ link and the task glue:
 - The catalog holds 256 units (a 16 MB chip in 64 KB units; more units:
   the newest 256).
 
-The firmware side is build-checked only; the protocol is tested end to
-end on the host against a simulated flash
+The firmware side has run on the GEPRC F405 over USB (2026-11-17: 15.5 MB
+in 97 s, about 155 KB/s, no repeats; 2026-11-18: 3.0 MB in 17.7 s, none
+dropped, read by `logdec`); QGroundControl's log page is not tried. The
+protocol is tested end to end on the host against a simulated flash
 ([Testing](../contributing/testing.md#logs-decode-and-download)).
 
 ### `logget`
@@ -500,8 +530,10 @@ The replay log of the same flight gives 82 ms (yaw) and 141 ms (roll,
 pitch) to 63 %, inside those ranges; the stick really moved at 13.860 s,
 40 ms before the logged frame.
 
-The props-off bench with the firmware of 2026-11-17 (`sitl_flight --
-bench-cycle`: INDI with its reference model, no rotor term, 30 Hz filter), normal-mode
+A limit cycle, as an example of what the analyses show: the props-off
+bench as the firmware of 2026-11-17 flew it (`sitl_flight --bench-cycle`;
+at that time the rate law was INDI with its reference model, no rotor
+term, 30 Hz filter, since replaced by PX4's PID, ADR-0030), normal-mode
 copy, abridged:
 
 ```text

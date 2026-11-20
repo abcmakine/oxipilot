@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Arming, flight modes and the failsafe chain. Hand-written; checked
+     against FlightMode (crates/core-types/src/mode.rs) and supervise,
+     link_lost, link_restored, enter_failsafe, can_return, height_lost,
+     supervise_battery, supervise_fence, supervise_tilt in
+     crates/core-autopilot/src/lib.rs (2026-11-21). -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 700" width="960" height="700" role="img" aria-labelledby="t d" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+  <title id="t">Arming, modes and the failsafe chain</title>
+  <desc id="d">Disarmed goes to Stabilize when an arm passes every check. The operator modes Manual, Stabilize, AltHold and PositionHold and the automatic modes Mission, Land and Return switch between each other by the mode switch or commands. A lost supervising link puts an operator mode or Mission into SafetyOverride with a hold; the link coming back during the hold returns to the previous mode; when the hold is over the vehicle returns home if home and position are known, else it descends where it is. Lost attitude, gyro, position or height, a fence breach and a critical battery lead to SafetyOverride, Land or Return as shown. A landing that is detected, a disarm on the ground, the kill switch, a forced disarm and the tilt cut-off end in Disarmed.</desc>
+  <style>
+    .t { font-size: 20px; font-weight: 700; fill: #0f172a; }
+    .sub { font-size: 12.5px; fill: #334155; }
+    .h { font-size: 14px; font-weight: 700; fill: #0f172a; }
+    .st { font-size: 13px; font-weight: 700; fill: #0f172a; }
+    .s { font-size: 11px; fill: #334155; }
+    .e { font-size: 11px; fill: #0f172a; }
+    .c { text-anchor: middle; }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/>
+    </marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#b91c1c"/>
+    </marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#15803d"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="958" height="698" rx="12" fill="#f8fafc" stroke="#64748b" stroke-width="2"/>
+  <text x="24" y="34" class="t">Arming, modes and the failsafe chain</text>
+  <text x="24" y="54" class="sub">FlightMode in core-types; every change goes through Autopilot::set_mode (Event::ModeChanged). PX4's failsafe order.</text>
+
+  <!-- Disarmed -->
+  <rect x="30" y="250" width="160" height="70" rx="35" fill="#e2e8f0" stroke="#475569" stroke-width="2"/>
+  <text x="110" y="282" class="st c">Disarmed</text>
+  <text x="110" y="300" class="s c">motors at zero</text>
+  <text x="30" y="200" class="e">arm accepted (16 checks,</text>
+  <text x="30" y="214" class="e">first failure is the reason):</text>
+  <text x="30" y="228" class="e">enters Stabilize</text>
+  <line x1="130" y1="250" x2="246" y2="190" stroke="#15803d" stroke-width="2" marker-end="url(#g)"/>
+
+  <!-- Operator modes -->
+  <rect x="250" y="80" width="300" height="232" rx="10" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.8"/>
+  <text x="264" y="102" class="h">Operator modes</text>
+  <rect x="265" y="114" width="128" height="46" rx="8" fill="#ffffff" stroke="#1d4ed8"/>
+  <text x="329" y="134" class="st c">Manual</text>
+  <text x="329" y="150" class="s c">rates, gyro only</text>
+  <rect x="407" y="114" width="128" height="46" rx="8" fill="#ffffff" stroke="#1d4ed8" stroke-width="2.5"/>
+  <text x="471" y="134" class="st c">Stabilize</text>
+  <text x="471" y="150" class="s c">attitude; thrust hop</text>
+  <rect x="265" y="170" width="128" height="46" rx="8" fill="#ffffff" stroke="#1d4ed8"/>
+  <text x="329" y="190" class="st c">AltHold</text>
+  <text x="329" y="206" class="s c">+ height estimate</text>
+  <rect x="407" y="170" width="128" height="46" rx="8" fill="#ffffff" stroke="#1d4ed8"/>
+  <text x="471" y="190" class="st c">PositionHold</text>
+  <text x="471" y="206" class="s c">+ position, heading</text>
+  <text x="265" y="236" class="s">The mode switch picks its slot once after</text>
+  <text x="265" y="250" class="s">arming. Take-off command (landed): AltHold.</text>
+  <text x="265" y="264" class="s">PositionHold, position lost: AltHold.</text>
+  <text x="265" y="278" class="s">AltHold/PositionHold, height lost:</text>
+  <text x="265" y="292" class="s">Stabilize with fresh RC frames.</text>
+
+  <!-- Automatic modes -->
+  <rect x="640" y="80" width="290" height="232" rx="10" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.8"/>
+  <text x="654" y="102" class="h">Automatic modes</text>
+  <rect x="660" y="114" width="250" height="46" rx="8" fill="#ffffff" stroke="#6d28d9"/>
+  <text x="785" y="134" class="st c">Mission</text>
+  <text x="785" y="150" class="s c">position and a valid mission</text>
+  <rect x="660" y="172" width="250" height="46" rx="8" fill="#ffffff" stroke="#6d28d9"/>
+  <text x="785" y="192" class="st c">Land</text>
+  <text x="785" y="208" class="s c">descend here at FS_DESCENT_VEL</text>
+  <rect x="660" y="230" width="250" height="46" rx="8" fill="#ffffff" stroke="#6d28d9"/>
+  <text x="785" y="250" class="st c">Return (ReturnToLaunch)</text>
+  <text x="785" y="266" class="s c">home, hover, land</text>
+  <text x="660" y="296" class="s">RC loss does not interrupt Land or Return.</text>
+
+  <!-- Operator <-> automatic -->
+  <line x1="554" y1="150" x2="636" y2="150" stroke="#0f172a" stroke-width="1.8" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="595" y="140" class="e c">mode switch,</text>
+  <text x="595" y="168" class="e c">SetMode</text>
+  <line x1="554" y1="236" x2="656" y2="200" stroke="#b91c1c" stroke-width="1.8" marker-end="url(#r)"/>
+  <text x="595" y="252" class="e c">battery</text>
+  <text x="595" y="266" class="e c">critical</text>
+
+  <!-- SafetyOverride -->
+  <rect x="250" y="410" width="680" height="160" rx="10" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.8"/>
+  <text x="264" y="432" class="h">SafetyOverride (failsafe)</text>
+  <rect x="270" y="446" width="200" height="60" rx="8" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="370" y="468" class="st c">Hold FS_HOLD_T</text>
+  <text x="370" y="485" class="s c">after a link loss, if a height</text>
+  <text x="370" y="499" class="s c">estimate exists; position held</text>
+  <rect x="500" y="446" width="200" height="60" rx="8" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="600" y="468" class="st c">Descend in place</text>
+  <text x="600" y="485" class="s c">FS_DESCENT_VEL; level or hold</text>
+  <text x="600" y="499" class="s c">position; no height: 90 % hover</text>
+  <rect x="730" y="446" width="180" height="60" rx="8" fill="#ffffff" stroke="#b91c1c"/>
+  <text x="820" y="468" class="st c">Rate damping</text>
+  <text x="820" y="485" class="s c">attitude lost:</text>
+  <text x="820" y="499" class="s c">90 % hover thrust</text>
+  <line x1="470" y1="476" x2="498" y2="476" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="270" y="530" class="s">Hold over: Return if home and position are known and the vehicle is in the air, else it stays here and</text>
+  <text x="270" y="545" class="s">descends. A fence action cannot be left until back inside. Touchdown detected: disarmed 1 s later.</text>
+  <text x="270" y="560" class="s">No height estimate: touchdown is not detected and the operator disarms.</text>
+
+  <!-- Operator -> SafetyOverride -->
+  <line x1="320" y1="314" x2="320" y2="406" stroke="#b91c1c" stroke-width="2" marker-end="url(#r)"/>
+  <text x="330" y="338" class="e">link lost (RC, or the</text>
+  <text x="330" y="352" class="e">GCS with RC_NEED 0): hold</text>
+  <text x="330" y="366" class="e">attitude lost, gyro lost</text>
+  <text x="330" y="380" class="e">in Manual, height lost</text>
+  <text x="330" y="394" class="e">without RC: no hold</text>
+
+  <!-- Hold -> previous mode -->
+  <line x1="500" y1="440" x2="500" y2="316" stroke="#15803d" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#g)"/>
+  <text x="508" y="352" class="e">link back</text>
+  <text x="508" y="366" class="e">in the hold:</text>
+  <text x="508" y="380" class="e">previous mode</text>
+
+  <!-- Automatic -> SafetyOverride -->
+  <line x1="680" y1="314" x2="680" y2="406" stroke="#b91c1c" stroke-width="2" marker-end="url(#r)"/>
+  <text x="690" y="332" class="e">Mission: link lost (hold);</text>
+  <text x="690" y="346" class="e">attitude, position or</text>
+  <text x="690" y="360" class="e">height lost; fence breach</text>
+
+  <!-- Hold over -> Return -->
+  <line x1="900" y1="406" x2="900" y2="280" stroke="#15803d" stroke-width="2" marker-end="url(#g)"/>
+  <text x="890" y="378" class="e" text-anchor="end">hold over, home and</text>
+  <text x="890" y="392" class="e" text-anchor="end">position known: Return</text>
+
+  <!-- To Disarmed -->
+  <line x1="250" y1="500" x2="120" y2="324" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+  <line x1="248" y1="292" x2="194" y2="292" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="30" y="372" class="e">From any armed mode:</text>
+  <text x="30" y="386" class="e">disarm on the ground,</text>
+  <text x="30" y="400" class="e">kill switch, forced</text>
+  <text x="30" y="414" class="e">disarm, tilt cut-off,</text>
+  <text x="30" y="428" class="e">landing detected,</text>
+  <text x="30" y="442" class="e">idle (DISARM_IDLE_T)</text>
+
+  <!-- Footer -->
+  <text x="24" y="604" class="s">Battery critical (BAT_CRIT_ACT): 1 Land (default), 2 Return when possible, else Land; no height estimate: the failsafe descent; a landing under way is kept.</text>
+  <text x="24" y="622" class="s">Fence breach in the air: Return when that is the action and possible, else SafetyOverride; a battery action in force is not replaced.</text>
+  <text x="24" y="640" class="s">Return or Mission without position: SafetyOverride. Land without height: SafetyOverride. A thrust hop ends by itself (ramp down) and disarms.</text>
+  <text x="24" y="666" class="s">Disarm in the air from a ground station is refused (NotLanded) unless forced (param2 21196); the RC arm switch, the kill switch and failsafe disarms are not refused.</text>
+</svg>

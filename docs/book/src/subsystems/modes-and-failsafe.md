@@ -5,6 +5,34 @@ failsafe lives there too (`supervise`, `enter_failsafe`); `core-failsafe`
 is an empty placeholder crate. Where each rule is decided:
 [Code map](../reference/code-map.md).
 
+![Arming, modes and the failsafe chain](../diagrams/modes-failsafe.svg)
+
+The state diagram is drawn from `FlightMode` and from `supervise` and the
+functions it calls. An accepted arm always enters Stabilize; the operator
+modes (Manual, Stabilize, AltHold, PositionHold) and the automatic ones
+(Mission, Land, Return) change by the mode switch or a command, each with
+its own entry checks. A lost supervising link (RC, or the ground station
+with `RC_NEED` 0) sends an operator mode or Mission into SafetyOverride
+with a hold of `FS_HOLD_T` when there is a height estimate; the link back
+in the hold returns the previous mode, the hold over returns home when
+home and position are known, else the vehicle descends where it is. Other
+losses go to SafetyOverride without the hold, a lost position in
+PositionHold falls back to AltHold, a lost height in AltHold to Stabilize
+when RC frames are fresh. A critical battery lands (or returns), a fence
+breach returns or lands. Every armed mode ends in Disarmed: a detected
+landing, a disarm on the ground, the kill switch, a forced disarm, the
+tilt cut-off or idling on the ground. The sections below give each rule
+with its tests.
+
+*Text version:* Disarmed -(arm accepted)-> Stabilize. Operator modes <->
+automatic modes (mode switch, SetMode). Operator mode or Mission -(link
+lost)-> SafetyOverride/Hold -(link back)-> previous mode; Hold -(over,
+home and position known, in the air)-> Return, else descend in place.
+Attitude lost (not Manual), gyro lost (Manual), position lost (Return,
+Mission), height lost (Land; AltHold/PositionHold without RC) ->
+SafetyOverride. Battery critical -> Land or Return. Fence breach ->
+Return or SafetyOverride. Any armed mode -> Disarmed.
+
 ## Modes
 
 | Mode | Needs | Behaviour |
@@ -35,14 +63,13 @@ flies attitude with:
   holds a heading starts from the current one, without a jump, and so
   does switching the option to 1 in flight. On the bench (the airframe
   cannot turn, or is turned by hand) no heading error is left to drive
-  the yaw once the stick is centred. This does **not** mean the yaw
-  outputs are quiet: on the GEPRC (2026-11-17, props off) a yaw limit
-  cycle of the rate loop itself (about 35..45 Hz, from the model's wrong
-  yaw inertia) stayed on the outputs, aliased by the 8 Hz motor
-  telemetry into a steady-looking 100..150 us diagonal difference (the
-  cause was INDI's vehicle model; since ADR-0030 the rate loop is PX4's
-  PID, [Control](control.md#rate-pid-adr-0030)); status slot 17
-  (`yaw osc ...`) shows the frequency on the board.
+  the yaw once the stick is centred. A limit cycle of the rate loop itself
+  would still show on the yaw outputs; status slot 17 (`yaw osc ...`)
+  shows its frequency on the board. (History: on the GEPRC, 2026-11-17,
+  props off, the INDI rate law of that time cycled at about 35..45 Hz from
+  its model's wrong yaw inertia, aliased by the 8 Hz motor telemetry into
+  a steady-looking 100..150 us diagonal difference; since ADR-0030 the
+  rate loop is PX4's PID, [Control](control.md#rate-pid-adr-0030).)
 - Since ADR-0030, with the throttle above idle while still landed (a
   pilot's take-off in Stabilize or AltHold) the heading target follows the
   measured heading every step in both settings, as it already did at idle,

@@ -15,6 +15,18 @@ Both repositories are covered: Oxipilot (this one) and OxiDeck
 
 ## Where we are
 
+As of 2026-11-21 (the entries below keep the dates they were written on):
+
+- Nothing has flown a real flight yet. Two boards run the firmware: the
+  GEPRC F405 on the bench (propellers off; it runs the current main) and
+  the Crazyflie 2.1+. The control law is PX4's cascade (ADR-0030; INDI,
+  ADR-0020, is gone). The gates run locally (`bash tools/ci/kapilar.sh`);
+  GitHub Actions is turned off.
+- Crazyflie, 2026-11-21: repeated thrust hops to 0.70 tipped the vehicle
+  over during the ramp down; the root cause is open (the open follow-ups
+  of "PX4 rate loop on the Crazyflie: first hops" in
+  `docs/work-packages.md` still stand: a separate, slower ramp down, the
+  ground station's tilt rule landing instead of disarming).
 - Firmware runs on the GEPRC F405 (ICM-42688-P, DPS310, CRSF, DShot,
   on-board log, parameters in flash, watchdog, board image).
 - Bench-verified: motor order and response in Stabilize and Manual, arming
@@ -266,7 +278,8 @@ CF (Crazyflie first flights) in parallel; shares B1/B2 (battery) and the drivers
 D -> F (multi-vehicle) -> G (certification); G1-G3 can start any time
 ```
 
-The next steps (2026-11-18): the board checks of A2-A11 that were not part
+The next step on the Crazyflie (2026-11-21): find the cause of the tip-over
+in the hop's ramp down before CF10. The next steps (2026-11-18): the board checks of A2-A11 that were not part
 of the two bench runs, the battery-dependent checks (cell count and levels
 on a discharge, A7, A8, B11, B12), then C1 with propellers once Gate B is
 closed. The battery voltage (B1) has been read on the board.

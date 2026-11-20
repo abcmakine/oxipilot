@@ -6,7 +6,9 @@ into the analog picture: 30 columns by 16 rows on PAL, 13 on NTSC, each
 cell one glyph from the chip's own font memory.
 
 **State:** code done 2026-11-18, host-tested, firmware builds for the
-GEPRC and the Crazyflie; not run on a board.
+GEPRC and the Crazyflie. On the GEPRC the chip answers and the control
+step's cost is unchanged (2026-11-18); the picture on a camera and the
+settings save are not verified.
 
 ## Pieces
 

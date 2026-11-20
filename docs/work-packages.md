@@ -3655,7 +3655,7 @@ code side are prepared (file and policy skeletons exist).
 | Linking exception text | Same | `docs/lisanslama.md` section 5 |
 | TÜRKPATENT trademark application (Class 9 + 42) | Official application | `docs/lisanslama.md` section 6 |
 | First contact with SHGM (civil aviation authority), query on the certification test scope | Institutional correspondence | `core-compliance` was kept isolated |
-| Flight test on the real F405 board | Physical hardware | `crates/firmware` is flashed and bench-tested on the GEPRC F405 (F15b onward); the first flight is the owner's |
+| Flight test on the real F405 board | Physical hardware | `crates/firmware` is flashed and bench-tested on the GEPRC F405 (F15b onward) and on the Crazyflie 2.1+ (thrust hops since 2026-11-19; the tip-over in the ramp down of 2026-11-21 is open); the first flight is the owner's |
 | Setting up the HIL test bench | Physical hardware | `crates/platform-hil` skeleton |
 | Ferrocene commercial licence | Purchase; a Phase 3 item | `rust-toolchain.toml` is pinned, version compatibility can be tracked |
 

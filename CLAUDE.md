@@ -9,7 +9,8 @@ pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
 |---|---|
 | What we are doing, which work package is next | `docs/work-packages.md` ← **look here first** |
 | What comes next, in phases and steps (bench, first flight, position flight, beyond) | `docs/roadmap.md` |
-| How the system works today (developer book, English) | `docs/book/` (mdBook; `mdbook serve docs/book`) |
+| How the system works today (developer book, English) | `docs/book/` (mdBook; `mdbook serve docs/book`); its introduction's "Start here" lists five pages in order |
+| The system at a glance (layers, control step, tasks and topics, board to boot, modes and failsafe, log and replay) | `docs/book/src/diagrams/*.svg` (hand-written SVG, embedded in those pages) |
 | Why a decision was made this way | `docs/adr/` (0001..0031) |
 | The whole plan (892 lines, market + regulation + roadmap) | `docs/plan/project-plan.md` |
 | Which license applies to which crate | `docs/lisanslama.md` |
@@ -73,8 +74,9 @@ In every work package, the relevant page of the developer book is updated in
 the same PR; the parameter page is not written by hand: `cargo run -p paramgen
 -- --write docs/book/src/reference/parameters.md`. The `docs` gate checks both.
 
-CI (`.github/workflows/ci.yml`) only calls this script; a new gate is added to
-the script and wired into the workflow as one step.
+GitHub Actions is turned off (since 2026-11-20): the gate is this script, run
+locally. `.github/workflows/ci.yml` only calls it; a new gate is added to the
+script and wired into the workflow as one step.
 
 `crates/firmware` and `crates/platform-embassy` are **outside** the main
 workspace (they build for a different target; they are in the `exclude` list).

@@ -7,7 +7,7 @@ tests and simulation) and `thumbv7em-none-eabihf` (STM32F405).
 cargo test                                   # host tests (workspace)
 cargo clippy --all-targets -- -D warnings    # lint gate
 cargo check -p <crate> --target thumbv7em-none-eabihf   # no_std check
-bash tools/ci/kapilar.sh                     # every CI gate, as CI runs them
+bash tools/ci/kapilar.sh                     # every gate
 bash tools/ci/kapilar.sh lint test           # selected gates
 ```
 
@@ -18,6 +18,8 @@ workspace because they build for the MCU only:
 cd crates/firmware && cargo build --release
 ```
 
-CI (`.github/workflows/ci.yml`) only calls `tools/ci/kapilar.sh`, so a
-local run gives the same verdict. A new gate is added to the script and
-then wired into the workflow as one step. See [CI gates](../reference/gates.md).
+The gates are run locally: GitHub Actions is turned off for the repository
+(since 2026-11-20). The workflow `.github/workflows/ci.yml` only calls
+`tools/ci/kapilar.sh`, so it would give the same verdict; a new gate is
+added to the script and wired into the workflow as one step. See
+[CI gates](../reference/gates.md).
