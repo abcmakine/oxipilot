@@ -30,6 +30,8 @@ mod motors;
 mod notices;
 mod osd;
 mod params;
+#[cfg(feature = "plain-bench")]
+mod plainbench;
 mod ports;
 mod rc;
 mod syslink;
@@ -991,6 +993,8 @@ async fn main(_thread: Spawner) {
     });
     check_firmware();
     bench::run();
+    #[cfg(feature = "plain-bench")]
+    plainbench::run();
 
     let mut boot = BOOT_OK;
     let (imu, rotation) = match &image {
@@ -1481,8 +1485,20 @@ async fn mavlink_link(mut class: Transport) -> ! {
                     let bd = bdshot::requested();
                     let osd_on = osd::present();
                     let slots = 20 + u32::from(sys) + u32::from(bd) + u32::from(osd_on);
+                    // Feature `plain-bench`: the bus lane costs, last.
+                    #[cfg(feature = "plain-bench")]
+                    let slots = slots + plainbench::LINES;
                     let slot = (if bench { second / 2 } else { second }) % slots;
                     let st = match slot {
+                        #[cfg(feature = "plain-bench")]
+                        s if s + plainbench::LINES >= slots => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            plainbench::text(&mut t, s + plainbench::LINES - slots);
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
+                        }
                         s if s >= 20 => extra_text(s - 20, sys, bd),
                         19 => {
                             let mut t = TextBuf { b: [0; 50], n: 0 };

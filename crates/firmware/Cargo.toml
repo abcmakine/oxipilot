@@ -50,6 +50,11 @@ default = ["tier0"]
 tier0 = []
 tier1 = []
 tier2 = []
+# Bench build only (ADR-0031): times the bus lanes (Local / Smp, publish /
+# latest, Vec3 / Outputs) once at boot with the cycle counter and adds the
+# results to the STATUSTEXT rotation (`src/plainbench.rs`). Off, the binary
+# is byte for byte the one without it.
+plain-bench = ["core-types/plain"]
 
 [profile.release]
 opt-level = "z"

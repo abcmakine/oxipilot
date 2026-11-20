@@ -6,11 +6,17 @@
 //! `impl oxi_plain::Plain` (`Words = [u32; WORDS]`) for:
 //!
 //! - a struct with named fields, a tuple struct or a unit struct: the
-//!   fields' images in declaration order;
-//! - an enum with unit, tuple or struct variants: one tag word, the
-//!   variant's declaration index, followed by the payload of the largest
-//!   variant (a shorter variant leaves the rest zero and ignores it when
-//!   read). An unknown tag decodes to `None`.
+//!   fields' images in declaration order, small fields packed into shared
+//!   words (`oxi_plain::layout` has the rule; the positions are constants);
+//! - an enum with unit, tuple or struct variants: a tag of as few bits as
+//!   the variant count needs, the variant's declaration index, followed by
+//!   the variant's fields laid out like a struct's after the tag. An
+//!   unknown tag decodes to `None`. A fieldless enum whose discriminants
+//!   are the declaration indices is written with `as` and read with one
+//!   range check and a table load, not a jump table.
+//!
+//! The generated code writes to a `Sink` and reads from a `Source` word by
+//! word, so the bus stores into and loads from its atomics directly.
 //!
 //! Refused with a compile error: generic parameters (the word count of a
 //! generic type is not a constant the array type can name on stable Rust),
@@ -50,6 +56,13 @@ enum Fields {
     Tuple(Vec<String>),
 }
 
+struct Variant {
+    name: String,
+    fields: Fields,
+    /// The tokens after `=`, if the variant has an explicit discriminant.
+    discriminant: Option<String>,
+}
+
 enum Item {
     Struct {
         name: String,
@@ -57,7 +70,7 @@ enum Item {
     },
     Enum {
         name: String,
-        variants: Vec<(String, Fields)>,
+        variants: Vec<Variant>,
     },
 }
 
@@ -206,29 +219,39 @@ fn fields_of(group: &Group) -> Result<Fields, String> {
     }
 }
 
-fn variants_of(body: &Group) -> Result<Vec<(String, Fields)>, String> {
+fn variants_of(body: &Group) -> Result<Vec<Variant>, String> {
     let mut variants = Vec::new();
     for part in split_top_level(body) {
         let mut i = 0;
         skip_attributes_and_visibility(&part, &mut i);
         let name = ident_at(&part, i).ok_or("derive(Plain): expected a variant name")?;
         i += 1;
-        // An explicit discriminant (`= 3`) does not matter: the tag is the
-        // declaration index.
         let fields = match part.get(i) {
-            Some(TokenTree::Group(g)) => fields_of(g)?,
+            Some(TokenTree::Group(g)) => {
+                i += 1;
+                fields_of(g)?
+            }
             _ => Fields::Unit,
         };
-        variants.push((name, fields));
+        // The tag is the declaration index; an explicit discriminant only
+        // decides whether `as` gives that index too.
+        let discriminant = match part.get(i) {
+            Some(TokenTree::Punct(p)) if p.as_char() == '=' => {
+                Some(tokens_to_string(&part[i + 1..]))
+            }
+            _ => None,
+        };
+        variants.push(Variant {
+            name,
+            fields,
+            discriminant,
+        });
     }
     Ok(variants)
 }
 
 const FIELD: &str = "::oxi_plain::Field";
-
-fn words_of(ty: &str) -> String {
-    format!("<{ty} as {FIELD}>::WORDS")
-}
+const L: &str = "::oxi_plain::layout";
 
 impl Fields {
     fn types(&self) -> Vec<&str> {
@@ -239,18 +262,39 @@ impl Fields {
         }
     }
 
-    /// The sum of the field word counts, as a constant expression.
-    fn words(&self) -> String {
-        let mut s = String::from("0usize");
-        for t in self.types() {
-            s.push_str(" + ");
-            s.push_str(&words_of(t));
-        }
-        s
+    /// The fields' shapes as an array expression.
+    fn shapes(&self) -> String {
+        let s: Vec<String> = self
+            .types()
+            .iter()
+            .map(|t| format!("{L}::shape::<{t}>()"))
+            .collect();
+        format!("[{}]", s.join(", "))
+    }
+
+    /// `const AT: [usize; n]`, the fields' starting bits from bit `first`
+    /// (a constant expression of type `usize`).
+    fn starts(&self, first: &str) -> String {
+        format!(
+            "const AT: [usize; {}] = {L}::starts({first}, {});",
+            self.types().len(),
+            self.shapes()
+        )
+    }
+
+    /// The bit after the last field, as a constant expression.
+    fn end(&self, first: &str) -> String {
+        format!("{L}::end({first}, &{})", self.shapes())
+    }
+
+    /// The width if the list is small as a whole, else 0.
+    fn packed(&self, first: &str) -> String {
+        format!("{L}::packed({first}, &{})", self.shapes())
     }
 
     /// A pattern binding the fields to `f0, f1, ...` (by reference when
-    /// matched through `&self`), after `path`.
+    /// matched through `&self`), after `path`; also the expression that
+    /// builds the value from them.
     fn pattern(&self, path: &str) -> String {
         match self {
             Fields::Unit => path.to_string(),
@@ -269,91 +313,212 @@ impl Fields {
         }
     }
 
-    /// Each field's word offset from `start`, as constant expressions (the
-    /// compiler folds them; no run-time offset arithmetic, no overflow
-    /// check).
-    fn offsets(&self, start: &str) -> Vec<String> {
-        let mut at = format!("{start}usize");
-        let mut out = Vec::new();
-        for t in self.types() {
-            out.push(format!("({at})"));
-            at = format!("{at} + {}", words_of(t));
-        }
-        out
-    }
-
-    /// Statements writing `f0, f1, ...` (references) from word `start` on.
-    fn put(&self, start: &str) -> String {
+    /// Statements adding `f0, f1, ...` (references) to packer `p`.
+    fn put(&self) -> String {
         let mut s = String::new();
-        for (i, (t, at)) in self.types().iter().zip(self.offsets(start)).enumerate() {
-            s.push_str(&format!("::oxi_plain::put_at::<{t}>(f{i}, dst, {at});"));
+        for i in 0..self.types().len() {
+            s.push_str(&format!("p.field(dst, f{i}, AT[{i}]);"));
         }
         s
     }
 
-    /// Statements reading `f0, f1, ...` from word `start` on (returning
+    /// Statements reading `f0, f1, ...` through unpacker `r` (returning
     /// `None` from the function on an invalid field).
-    fn get(&self, start: &str) -> String {
+    fn get(&self) -> String {
         let mut s = String::new();
-        for (i, (t, at)) in self.types().iter().zip(self.offsets(start)).enumerate() {
+        for (i, t) in self.types().iter().enumerate() {
             s.push_str(&format!(
-                "let f{i}: {t} = ::oxi_plain::get_at::<{t}>(src, {at})?;"
+                "let f{i}: {t} = r.field::<OxiPlainIo, {t}>(src, AT[{i}])?;"
+            ));
+        }
+        s
+    }
+
+    /// The packed form of `f0, f1, ...` (references), or'ed onto `base`.
+    fn pack(&self, base: &str) -> String {
+        let mut s = base.to_string();
+        for i in 0..self.types().len() {
+            s.push_str(&format!(" | {L}::shifted({FIELD}::pack(f{i}), AT[{i}])"));
+        }
+        s
+    }
+
+    /// Statements unpacking `f0, f1, ...` from `bits`.
+    fn unpack(&self) -> String {
+        let mut s = String::new();
+        for (i, t) in self.types().iter().enumerate() {
+            s.push_str(&format!(
+                "let f{i}: {t} = <{t} as {FIELD}>::unpack({L}::bits_at(bits, AT[{i}], <{t} as {FIELD}>::BITS))?;"
             ));
         }
         s
     }
 }
 
-fn generate(item: &Item) -> String {
-    let (name, words, put, get) = match item {
-        Item::Struct { name, fields } => {
-            let pattern = fields.pattern(name);
-            (
-                name,
-                fields.words(),
-                format!("let {pattern} = self; {}", fields.put("0")),
-                format!(
-                    "{} ::core::option::Option::Some({pattern})",
-                    fields.get("0")
-                ),
-            )
-        }
-        Item::Enum { name, variants } => {
-            let mut payload = String::from("0usize");
-            let mut put_arms = String::new();
-            let mut get_arms = String::new();
-            for (tag, (variant, fields)) in variants.iter().enumerate() {
-                payload = format!("::oxi_plain::max({payload}, {})", fields.words());
-                let pattern = fields.pattern(&format!("{name}::{variant}"));
-                put_arms.push_str(&format!(
-                    "{pattern} => {{ ::oxi_plain::put_at::<u32>(&{tag}u32, dst, 0); {} }}",
-                    fields.put("1")
-                ));
-                get_arms.push_str(&format!(
-                    "{tag}u32 => {{ {} ::core::option::Option::Some({pattern}) }}",
-                    fields.get("1")
-                ));
-            }
-            (
-                name,
-                format!("1usize + {payload}"),
-                format!("match self {{ {put_arms} }}"),
-                format!(
-                    "match ::oxi_plain::get_at::<u32>(src, 0)? {{ {get_arms} _ => ::core::option::Option::None, }}"
-                ),
-            )
-        }
+/// The four methods and two constants of a `Field` impl.
+struct Body {
+    words: String,
+    bits: String,
+    put: String,
+    get: String,
+    pack: String,
+    unpack: String,
+}
+
+fn struct_body(name: &str, fields: &Fields) -> Body {
+    let pattern = fields.pattern(name);
+    let at = fields.starts("0usize");
+    Body {
+        words: format!("{L}::words({})", fields.end("0usize")),
+        bits: fields.packed("0usize"),
+        put: format!(
+            "{at} let {pattern} = self; let mut p = {L}::Packer::new(at); {} p.finish(dst);",
+            fields.put()
+        ),
+        get: format!(
+            "{at} let mut r = {L}::Unpacker::new(at); {} r.finish()?; ::core::option::Option::Some({pattern})",
+            fields.get()
+        ),
+        pack: format!("{at} let {pattern} = self; {}", fields.pack("0u32")),
+        unpack: format!(
+            "{at} {} ::core::option::Option::Some({pattern})",
+            fields.unpack()
+        ),
+    }
+}
+
+/// An enum whose `as` cast is the declaration index: no fields anywhere,
+/// and every explicit discriminant equal to its index.
+fn tag_is_cast(variants: &[Variant]) -> bool {
+    variants.iter().enumerate().all(|(i, v)| {
+        matches!(v.fields, Fields::Unit)
+            && v.discriminant
+                .as_ref()
+                .is_none_or(|d| d.trim() == i.to_string())
+    })
+}
+
+fn enum_body(name: &str, variants: &[Variant]) -> Body {
+    let tag = format!(
+        "const TAG: u32 = {L}::tag_bits({}); const FIRST: usize = TAG as usize;",
+        variants.len()
+    );
+    let mut words = String::from("0usize");
+    let mut packed = Vec::new();
+    let mut put_arms = String::new();
+    let mut get_arms = String::new();
+    let mut pack_arms = String::new();
+    let mut unpack_arms = String::new();
+    for (index, v) in variants.iter().enumerate() {
+        let f = &v.fields;
+        let first = format!("({L}::tag_bits({}) as usize)", variants.len());
+        words = format!("{L}::max({words}, {L}::words({}))", f.end(&first));
+        packed.push(f.packed(&first));
+        let pattern = f.pattern(&format!("{name}::{}", v.name));
+        let at = f.starts("FIRST");
+        put_arms.push_str(&format!(
+            "{pattern} => {{ {at} p.raw(dst, 0, {index}u32); {} }}",
+            f.put()
+        ));
+        get_arms.push_str(&format!("{index}u32 => {{ {at} {} {pattern} }}", f.get()));
+        pack_arms.push_str(&format!(
+            "{pattern} => {{ {at} {} }}",
+            f.pack(&format!("{index}u32"))
+        ));
+        unpack_arms.push_str(&format!(
+            "{index}u32 => {{ {at} const END: usize = {}; if !{L}::clear_from(bits, END) {{ return ::core::option::Option::None; }} {} ::core::option::Option::Some({pattern}) }}",
+            f.end("FIRST"),
+            f.unpack()
+        ));
+    }
+    let cast = tag_is_cast(variants);
+    let (put, pack) = if cast {
+        (
+            format!(
+                "{tag} let mut p = {L}::Packer::new(at); p.raw(dst, 0, *self as u32); p.finish(dst);"
+            ),
+            "*self as u32".to_string(),
+        )
+    } else {
+        (
+            format!(
+                "{tag} let mut p = {L}::Packer::new(at); match self {{ {put_arms} }} p.finish(dst);"
+            ),
+            format!("{tag} match self {{ {pack_arms} }}"),
+        )
     };
+    let (get, unpack) = if cast {
+        // The tag is the discriminant: one range check and a load from a
+        // table of the values, no jump table.
+        let all: Vec<String> = variants
+            .iter()
+            .map(|v| format!("{name}::{}", v.name))
+            .collect();
+        let table = format!(
+            "const ALL: [{name}; {}] = [{}];",
+            variants.len(),
+            all.join(", ")
+        );
+        (
+            format!(
+                "{tag} {table} let mut r = {L}::Unpacker::new(at); \
+                 let v = *ALL.get(r.raw(src, 0, TAG)? as usize)?; \
+                 r.finish()?; ::core::option::Option::Some(v)"
+            ),
+            format!("{tag} {table} ALL.get(bits as usize).copied()"),
+        )
+    } else {
+        (
+            format!(
+                "{tag} let mut r = {L}::Unpacker::new(at); \
+                 let v = match r.raw(src, 0, TAG)? {{ {get_arms} _ => return ::core::option::Option::None, }}; \
+                 r.finish()?; ::core::option::Option::Some(v)"
+            ),
+            format!(
+                "{tag} match bits & {L}::mask(TAG) {{ {unpack_arms} _ => ::core::option::Option::None, }}"
+            ),
+        )
+    };
+    Body {
+        words,
+        bits: format!("{L}::all_or_none(&[{}])", packed.join(", ")),
+        put,
+        get,
+        pack,
+        unpack,
+    }
+}
+
+fn generate(item: &Item) -> String {
+    let (name, b) = match item {
+        Item::Struct { name, fields } => (name, struct_body(name, fields)),
+        Item::Enum { name, variants } => (name, enum_body(name, variants)),
+    };
+    let Body {
+        words,
+        bits,
+        put,
+        get,
+        pack,
+        unpack,
+    } = b;
     format!(
         "#[automatically_derived]
+        #[allow(unused_variables, unused_mut, dead_code, non_upper_case_globals, clippy::all, clippy::pedantic)]
         impl {FIELD} for {name} {{
             const WORDS: usize = {words};
+            const BITS: u32 = {bits};
             #[inline(always)]
-            #[allow(unused_variables, unused_mut, clippy::let_unit_value)]
-            fn put(&self, dst: &mut [u32]) {{ {put} }}
+            fn put<OxiPlainIo: ::oxi_plain::Sink + ?::core::marker::Sized>(&self, dst: &mut OxiPlainIo, at: usize) {{ {put} }}
             #[inline(always)]
-            #[allow(unused_variables, unused_mut, clippy::let_unit_value)]
-            fn get(src: &[u32]) -> ::core::option::Option<Self> {{ {get} }}
+            fn get<OxiPlainIo: ::oxi_plain::Source + ?::core::marker::Sized>(src: &OxiPlainIo, at: usize) -> ::core::option::Option<Self> {{ {get} }}
+            #[inline(always)]
+            fn pack(&self) -> u32 {{ {pack} }}
+            #[inline(always)]
+            fn unpack(bits: u32) -> ::core::option::Option<Self> {{
+                if <Self as {FIELD}>::BITS == 0 {{ return ::core::option::Option::None; }}
+                {unpack}
+            }}
         }}
         #[automatically_derived]
         impl ::oxi_plain::Plain for {name} {{
