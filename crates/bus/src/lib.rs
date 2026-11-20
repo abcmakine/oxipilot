@@ -54,6 +54,17 @@
 //! (e.g. `Outputs`) this time is measured in the SIH timing test. `Topic` is
 //! `Sync`: the platform layer can keep a bus as a `static` — `static mut` is
 //! not needed. In the core there is no `static` at all (ADR-0003 rule 3).
+//!
+//! # Lanes (ADR-0031)
+//!
+//! A topic's third type parameter, its [`Lane`], decides how its storage is
+//! synchronised. It defaults to [`Local`], so `Topic<T, N>` is
+//! `Topic<T, N, Local>`: the critical section and ring described above,
+//! for a topic whose publisher and readers all run on one core. Every topic
+//! of a single-core board is `Local`. The lanes for topics that cross a
+//! core (a lock-free sequence ring in one image, the same ring in shared
+//! memory between two images) are later packages of ADR-0031 and do not
+//! exist yet; the API of `Topic` and `Subscriber` stays the same for them.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -61,22 +72,55 @@
 use core::cell::RefCell;
 use critical_section::Mutex;
 
-struct Ring<T, const N: usize> {
-    slots: [Option<T>; N],
-    /// Total number of messages published so far; the sequence number of the
-    /// next one to be written. `u64`: at 8 kHz it takes ~73 million years to
-    /// overflow, so wrapping arithmetic is not needed.
-    written: u64,
+mod sealed {
+    /// Only `oxi-bus` defines lanes: a lane is a synchronisation protocol
+    /// whose correctness the bus proves, not an extension point.
+    pub trait Sealed {}
 }
+
+/// How a topic's storage is synchronised (ADR-0031).
+///
+/// Chosen at build time per topic, never at run time. The only lane today is
+/// [`Local`]; the trait is sealed.
+pub trait Lane: sealed::Sealed {
+    /// The storage of a topic of `N` messages of type `T` in this lane.
+    type Cell<T: Copy, const N: usize>;
+}
+
+/// The single-core lane: a ring behind `critical-section`.
+///
+/// Correct when the publisher and every reader of the topic run on one core
+/// (any interrupt priority). It is the default lane of [`Topic`].
+pub enum Local {}
+
+impl sealed::Sealed for Local {}
+
+impl Lane for Local {
+    type Cell<T: Copy, const N: usize> = Mutex<RefCell<local::Ring<T, N>>>;
+}
+
+mod local {
+    /// The storage of a [`Local`](super::Local) topic.
+    pub struct Ring<T, const N: usize> {
+        pub(crate) slots: [Option<T>; N],
+        /// Total number of messages published so far; the sequence number of
+        /// the next one to be written. `u64`: at 8 kHz it takes ~73 million
+        /// years to overflow, so wrapping arithmetic is not needed.
+        pub(crate) written: u64,
+    }
+}
+
+use local::Ring;
 
 /// A publish topic with fixed capacity.
 ///
 /// `N` is the capacity of the ring buffer and must be greater than zero (zero
 /// capacity is a compile error). The capacity decides how many messages the
 /// slowest subscriber can fall behind; the RAM budget grows by
-/// `N * size_of::<T>()`.
-pub struct Topic<T: Copy, const N: usize> {
-    ring: Mutex<RefCell<Ring<T, N>>>,
+/// `N * size_of::<T>()`. `L` is the [`Lane`]; leaving it out means
+/// [`Local`].
+pub struct Topic<T: Copy, const N: usize, L: Lane = Local> {
+    ring: L::Cell<T, N>,
 }
 
 impl<T: Copy, const N: usize> Default for Topic<T, N> {
@@ -192,9 +236,9 @@ impl<T: Copy, const N: usize> Topic<T, N> {
 }
 
 /// A subscriber of a topic. It carries its own cursor; it has read-only access
-/// to the topic.
-pub struct Subscriber<'a, T: Copy, const N: usize> {
-    topic: &'a Topic<T, N>,
+/// to the topic. `L` is the topic's [`Lane`] and defaults to [`Local`].
+pub struct Subscriber<'a, T: Copy, const N: usize, L: Lane = Local> {
+    topic: &'a Topic<T, N, L>,
     next: u64,
     lost: u64,
 }
@@ -261,3 +305,6 @@ impl<T: Copy, const N: usize> Subscriber<'_, T, N> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_lane;
