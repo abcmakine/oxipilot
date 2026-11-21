@@ -46,19 +46,31 @@ pub struct ImuSample {
     pub accel_mps2: Vec3,
     /// Sensor temperature (°C). Carried for temperature-dependent bias correction.
     pub temp_c: f32,
+    /// At least one gyro axis read its full scale (HL1, ADR-0010 update):
+    /// the sensor clipped, so the true rotation in this sample is unknown
+    /// and was faster than `gyro_rps` says. Set by the driver, the only
+    /// place that knows the range it configured: a clipped axis reads the
+    /// full scale and never more (a ±2000 °/s part tops out at 1999.94 °/s),
+    /// so no threshold on the converted value can see it.
+    pub gyro_clipped: bool,
 }
 
+/// Largest gyro reading that can be a measurement, rad/s (±4000 °/s, the
+/// widest full scale of MEMS gyros). Above it the value is a bus or scale
+/// error, not a rotation. Not a clip threshold: that is the driver's
+/// [`ImuSample::gyro_clipped`].
+pub const GYRO_PLAUSIBLE_RPS: f32 = 4000.0 * core::f32::consts::PI / 180.0;
+
 impl ImuSample {
-    /// Whether the sample is healthy: all components finite and gyro in a plausible range.
-    ///
-    /// The threshold of 35 rad/s (~2000 °/s) is the typical MEMS gyro full-scale limit;
-    /// a value above it means saturation or a bus error and must
-    /// not enter the estimator.
+    /// Whether the sample is healthy: all components finite, the gyro
+    /// within [`GYRO_PLAUSIBLE_RPS`] and the accelerometer within 400 m/s².
+    /// A clipped sample is healthy (the sensor works; the estimator handles
+    /// the rotation it missed).
     #[must_use]
     pub fn is_plausible(&self) -> bool {
         self.gyro_rps.is_finite()
             && self.accel_mps2.is_finite()
-            && self.gyro_rps.max_abs() < 35.0
+            && self.gyro_rps.max_abs() < GYRO_PLAUSIBLE_RPS
             && self.accel_mps2.max_abs() < 400.0
     }
 }
@@ -309,7 +321,21 @@ mod tests {
             gyro_rps: gyro,
             accel_mps2: accel,
             temp_c: 25.0,
+            gyro_clipped: false,
         }
+    }
+
+    #[test]
+    fn a_rate_beyond_2000_dps_is_plausible_and_a_clip_is_still_healthy() {
+        // A wider-range gyro may read 3000 deg/s; the core does not assume
+        // the 2000 deg/s of today's drivers.
+        let fast = sample(Vec3::new(52.0, 0.0, 0.0), Vec3::new(0.0, 0.0, -9.81));
+        assert!(fast.is_plausible());
+        let clipped = ImuSample {
+            gyro_clipped: true,
+            ..sample(Vec3::new(34.9, 0.0, 0.0), Vec3::new(0.0, 0.0, -9.81))
+        };
+        assert!(clipped.is_plausible());
     }
 
     #[test]

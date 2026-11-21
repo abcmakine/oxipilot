@@ -54,8 +54,10 @@ Nothing has flown a real flight yet. Two boards run the firmware: the
 **GEPRC F405** on the bench (propellers off; it runs the current main) and
 the **Crazyflie 2.1+**, the first-flight vehicle (ADR-0024), which is
 flashed, linked over its radio and Bluetooth and has done thrust hops;
-repeated 70 % hops on 2026-11-21 tipped over during the ramp down, and the
-root cause is open. The control law is PX4's cascade (ADR-0030; INDI,
+repeated 70 % hops on 2026-11-21 tipped over during the ramp down. Since
+HL1 a hop that left the ground lands through Land (no fall), its rate
+integrator waits on the ground, and a clipped gyro is seen; whether that
+stops the tip-over is not yet seen on the vehicle. The control law is PX4's cascade (ADR-0030; INDI,
 ADR-0020, was removed); the gates run locally (`bash tools/ci/kapilar.sh`,
 GitHub Actions is off).
 

@@ -181,6 +181,11 @@ pub struct PlantErrors {
     pub yaw_friction_nms: Option<f32>,
     /// Fixed accelerometer offset, body, m/s².
     pub accel_offset_mps2: Option<[f32; 3]>,
+    /// Propeller wash on the barometer: pressure rise on the floor per unit
+    /// mean motor command, Pa (`BaroWash`; absent: none).
+    pub baro_wash_pa: Option<f32>,
+    /// Height where that rise has faded to zero, m (default 0.5).
+    pub baro_wash_height_m: Option<f32>,
     /// Linear air drag, N/(m/s) (the 2 kg model's 0.1 makes wind nearly
     /// harmless; 0.5 is a realistic frame). Without `params` the core
     /// boots with it as `EKF_DRAG`, as from an airframe file.
@@ -282,6 +287,10 @@ impl PlantErrors {
             && self
                 .accel_offset_mps2
                 .is_none_or(|a| a.iter().all(|v| finite_in(*v, -2.0, 2.0)))
+            && self.baro_wash_pa.is_none_or(|v| finite_in(v, 0.0, 500.0))
+            && self
+                .baro_wash_height_m
+                .is_none_or(|v| finite_in(v, 0.01, 10.0))
             && self.drag_ns_per_m.is_none_or(|v| finite_in(v, 0.0, 2.0))
             && self.gnss_drift_m.is_none_or(|v| finite_in(v, 0.0, 20.0))
             && self
@@ -290,7 +299,7 @@ impl PlantErrors {
         if ok {
             Ok(())
         } else {
-            Err("scenario.plant: a value out of range (thrust_scale 0.5..1.5, cg_offset_m within 5 cm, floor_tilt_deg within 20, yaw_per_thrust_m within 0.01, motor_tau_s 0.005..0.5, yaw_friction_nms 0..1, accel_offset_mps2 within 2, drag_ns_per_m 0..2, gnss_drift_m 0..20, gnss_drift_tau_s 1..3600)".into())
+            Err("scenario.plant: a value out of range (thrust_scale 0.5..1.5, cg_offset_m within 5 cm, floor_tilt_deg within 20, yaw_per_thrust_m within 0.01, motor_tau_s 0.005..0.5, yaw_friction_nms 0..1, accel_offset_mps2 within 2, baro_wash_pa 0..500, baro_wash_height_m 0.01..10, drag_ns_per_m 0..2, gnss_drift_m 0..20, gnss_drift_tau_s 1..3600)".into())
         }
     }
 }
@@ -1468,6 +1477,10 @@ impl Header {
                 .plant
                 .and_then(|p| p.floor_tilt_deg)
                 .map_or([0.0; 2], |[r, p]| [r.to_radians(), p.to_radians()]),
+            baro_wash: crate::BaroWash {
+                pa_per_cmd: self.plant.and_then(|p| p.baro_wash_pa).unwrap_or(0.0),
+                height_m: self.plant.and_then(|p| p.baro_wash_height_m).unwrap_or(0.5),
+            },
             battery: self.battery.map(|b| sim_vehicles::battery::BatteryParams {
                 cells: b.cells,
                 charge: b.charge,

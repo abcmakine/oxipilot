@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+# The bench's clean case (65 %, 2026-11-21) on the nano plant, which hovers
+# at 0.70: the hop at 0.65 with OxiDeck's defaults (1.5 s ramp, 1 s hold)
+# never leaves the ground. 0.65 is above 90 % of THR_HOVER (0.63), so the
+# core counts it as off the ground and the end of the hold hands it to
+# Land (HL1); Land asks for a descent, the vehicle stays still on the
+# floor, the touchdown is confirmed, the thrust is taken away and it
+# disarms. The rate integrator was held at zero up to 0.63 and frozen
+# again once the thrust is near idle.
+
+[scenario]
+name = "thrust_hop_no_liftoff"
+description = "Nano, hop just under hover: it never leaves the ground, ends through Land and disarms by itself"
+vehicle = "quad_nano"
+duration_s = 12.0
+seed = 75
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "thrust_hop"
+ceiling = 0.65
+ramp_s = 1.5
+hold_s = 1.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "TiltCutoff"
+max = 0
+
+[[assert]]
+check = "events"
+event = "ThrustHopEnded"
+min = 1
+max = 1
+
+# It never leaves the floor.
+[[assert]]
+check = "max_alt_m"
+max = 0.01
+from_s = 5.5
+
+[[assert]]
+check = "max_tilt_deg"
+max = 1.0
+from_s = 5.5
+
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 5.01
+to_s = 7.99
+
+# Ended at 8.0 s, disarmed on the ground within 3 s.
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 11.0
+
+[[assert]]
+check = "max_motor_cmd"
+max = 0.0
+from_s = 11.0

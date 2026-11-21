@@ -245,6 +245,7 @@ fn run() -> Result<(), String> {
             gyro_rps: gyro_dps * (core::f32::consts::PI / 180.0),
             accel_mps2: acc,
             temp_c: 25.0,
+            gyro_clipped: false,
         }];
         let baro = bf_alt_m.take().map(|h| BaroSample {
             t,

@@ -5,11 +5,13 @@
 # compass). The ground station's 1 Hz heartbeat runs throughout; it arms at
 # 5 s and sends the hop at 5.5 s: ramp from idle to 0.72 (the nano plant
 # hovers at sqrt(0.294 / 0.6) = 0.70 of its motor range) over 1.5 s, hold
-# 0.3 s, ramp down at the same rate (1.5 s), disarm at about 8.8 s. The
-# vehicle leaves the ground by about 5 cm, stays level, comes back and
-# disarms by itself. Open loop, so the height is the thrust's surplus over
-# hover integrated: 0.74 with a 0.6 s hold gave 0.45 m and a 2.3 m/s
-# touchdown, 0.73 without a hold stayed on the ground.
+# 0.3 s. The ramp up is open loop, so the height is the thrust's surplus
+# over hover integrated: the vehicle leaves the ground by about 3 cm. At
+# the end of the hold the hop lands through Land (HL1): the barometer's
+# vertical estimate is valid, so the descent is FS_DESCENT_VEL on the
+# climb controller, the touchdown is detected, and it disarms by itself at
+# about 9.5 s. Before HL1 the ramp down was open loop at the ramp-up rate
+# (5 cm up, then a fall; 0.74 with a 0.6 s hold landed at 2.3 m/s).
 
 [scenario]
 name = "thrust_hop"
@@ -76,12 +78,19 @@ max = 0
 check = "mode"
 equals = "Stabilize"
 from_s = 5.01
-to_s = 8.7
+to_s = 7.29
+
+# The hold ends at 7.3 s: Land brings it down.
+[[assert]]
+check = "mode"
+equals = "Land"
+from_s = 7.31
+to_s = 9.4
 
 # Left the ground (the plant's height, not the estimate), not far.
 [[assert]]
 check = "max_alt_m"
-min = 0.03
+min = 0.02
 max = 0.2
 from_s = 5.5
 to_s = 12.0
@@ -92,17 +101,18 @@ max = 5.0
 from_s = 5.5
 to_s = 12.0
 
+# A descent, not a fall (0.40 m/s).
 [[assert]]
 check = "touchdown_speed_mps"
-max = 1.0
+max = 0.6
 from_s = 6.5
 
 [[assert]]
 check = "mode"
 equals = "Disarmed"
 
-# It disarmed by itself at the end of the ramp down (about 8.8 s).
+# It disarmed by itself on the ground (about 9.5 s).
 [[assert]]
 check = "mode"
 equals = "Disarmed"
-from_s = 9.0
+from_s = 9.6

@@ -98,6 +98,7 @@ impl Scenario {
             gyro_rps: omega + self.truth.bg + gn,
             accel_mps2: sf + self.truth.ba + an,
             temp_c: 25.0,
+            gyro_clipped: false,
         }];
         let mag = [MagSample {
             t,
@@ -301,6 +302,7 @@ fn initialization_without_a_magnetometer_has_invalid_heading_and_valid_tilt() {
             gyro_rps: Vec3::ZERO,
             accel_mps2: Vec3::new(0.0, 0.0, -G),
             temp_c: 25.0,
+            gyro_clipped: false,
         }];
         let _ = est.update(t, &Inputs::with_imu(&imu));
     }
@@ -375,6 +377,7 @@ fn nan_sample_does_not_enter_the_filter() {
         gyro_rps: Vec3::new(f32::NAN, 0.0, 0.0),
         accel_mps2: Vec3::new(0.0, 0.0, -G),
         temp_c: 25.0,
+        gyro_clipped: false,
     }];
     let mag = [MagSample {
         t,
@@ -583,15 +586,16 @@ fn gyro_saturation_invalidates_attitude_then_it_converges_again() {
     let mut est = Estimator::new(EstimatorConfig::default());
     sc.run(&mut est, 5000);
     assert!(est.state(sc.t()).flags.supports_attitude_control());
-    // Outside the gyro measurement range for 20 ms (e.g. a hard impact).
+    // Clipped for 20 ms (e.g. a hard impact): the driver says so.
     for _ in 0..20 {
         let t = sc.t();
         let imu = [ImuSample {
             t,
             id: SensorId(0),
-            gyro_rps: Vec3::new(40.0, 0.0, 0.0),
+            gyro_rps: Vec3::new(34.9, 0.0, 0.0),
             accel_mps2: Vec3::new(0.0, 0.0, -G),
             temp_c: 25.0,
+            gyro_clipped: true,
         }];
         let _ = est.update(t, &Inputs::with_imu(&imu));
         sc.k += 1;
@@ -796,4 +800,142 @@ fn fusions_do_not_starve_the_covariance_prediction() {
         let _ = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
         assert!(est.cov_n < cfg.cov_every_n_imu * 2);
     }
+}
+
+/// Still and level, IMU only (no GNSS, no compass: a nano on the floor),
+/// the ground hint on; the gyro reads `gyro` in the first `k` of `n`
+/// samples, with the driver's clip flag `clipped` on them.
+fn on_the_floor(est: &mut Estimator, t0: &mut u64, n: u64, k: u64, gyro: Vec3, clipped: bool) {
+    for i in 0..n {
+        let t = Timestamp::from_micros(*t0 * DT_US);
+        let imu = [ImuSample {
+            t,
+            id: SensorId(0),
+            gyro_rps: if i < k { gyro } else { Vec3::ZERO },
+            accel_mps2: Vec3::new(0.0, 0.0, -G),
+            temp_c: 25.0,
+            gyro_clipped: i < k && clipped,
+        }];
+        let _ = est.update(t, &Inputs::with_imu(&imu));
+        *t0 += 1;
+    }
+}
+
+#[test]
+fn a_gyro_clipped_at_its_full_scale_is_saturation_not_a_rotation() {
+    // The largest reading of a gyro at +-2000 deg/s (BMI088, ICM-42688-P):
+    // 32767 LSB at 16.384 LSB per deg/s, under the old 35 rad/s threshold:
+    // only the driver can tell it clipped.
+    let clipped = f32::from(i16::MAX) / 16.384 * core::f32::consts::PI / 180.0;
+    assert!(clipped < 35.0);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    est.set_ground_hint(true);
+    let mut t0 = 0;
+    on_the_floor(&mut est, &mut t0, 5000, 0, Vec3::ZERO, false);
+    assert!(
+        est.state(Timestamp::from_micros(t0 * DT_US))
+            .flags
+            .attitude_valid
+    );
+    // 10 ms at full scale in pitch (a leg striking the floor): the true
+    // rotation is unknown, not 20 degrees.
+    on_the_floor(
+        &mut est,
+        &mut t0,
+        10,
+        10,
+        Vec3::new(0.0, clipped, 0.0),
+        true,
+    );
+    let t = Timestamp::from_micros(t0 * DT_US);
+    assert!(
+        !est.state(t).flags.attitude_valid,
+        "a clipped gyro must not leave the attitude valid"
+    );
+    // Still on the floor, the tilt is found again within seconds.
+    on_the_floor(&mut est, &mut t0, 3000, 0, Vec3::ZERO, false);
+    let t = Timestamp::from_micros(t0 * DT_US);
+    let pitch = est.nav.q.to_euler().y;
+    assert!(est.state(t).flags.attitude_valid);
+    assert!(pitch.abs() < 0.02, "pitch {pitch} rad after 3 s still");
+}
+
+#[test]
+fn the_same_rate_unclipped_is_a_rotation_whatever_the_range() {
+    // A wider-range gyro (or one that did not clip) reading 2000 deg/s:
+    // integrated as it is, the core assumes no full scale. 5 ms at
+    // 34.9 rad/s is 0.17 rad of pitch (one sample either way: 0.035).
+    let mut est = Estimator::new(EstimatorConfig::default());
+    est.set_ground_hint(true);
+    let mut t0 = 0;
+    on_the_floor(&mut est, &mut t0, 5000, 0, Vec3::ZERO, false);
+    let before = est.nav.q.to_euler().y;
+    on_the_floor(&mut est, &mut t0, 5, 5, Vec3::new(0.0, 34.9, 0.0), false);
+    let turned = est.nav.q.to_euler().y - before;
+    assert!((turned - 0.1745).abs() < 0.04, "turned {turned} rad");
+    assert!(
+        est.state(Timestamp::from_micros(t0 * DT_US))
+            .flags
+            .attitude_valid
+    );
+}
+
+/// Still and level, IMU at 1 kHz, a barometer at 50 Hz; on the ground (the
+/// zero-speed hint) for 3 s, then off it with the barometer reading `low_m`
+/// below the start for `n` ms, ground effect `expected` meanwhile. The
+/// height estimate at the end, m above the start.
+fn baro_low(expected: bool, low_m: f32, n: u64) -> f32 {
+    let mut est = Estimator::new(EstimatorConfig::default());
+    let p = |h: f32| 101_325.0 * libm::powf(1.0 - 2.255_77e-5 * h, 5.255_88);
+    let mut start = 0.0;
+    let mut height = 0.0;
+    for k in 0..(3000 + n) {
+        let t = Timestamp::from_micros(k * DT_US);
+        let imu = [ImuSample {
+            t,
+            id: SensorId(0),
+            gyro_rps: Vec3::ZERO,
+            accel_mps2: Vec3::new(0.0, 0.0, -G),
+            temp_c: 25.0,
+            gyro_clipped: false,
+        }];
+        let h = if k < 3000 { 0.0 } else { -low_m };
+        let baro = [BaroSample {
+            t,
+            id: SensorId(0),
+            pressure_pa: p(100.0 + h),
+            temp_c: 25.0,
+        }];
+        est.set_ground_hint(k < 3000);
+        est.set_ground_effect(expected && k >= 3000);
+        let input = Inputs {
+            imu: &imu,
+            baro: if k % 20 == 0 { &baro } else { &[] },
+            ..Inputs::empty()
+        };
+        let _ = est.update(t, &input);
+        height = est.state(t).altitude_m();
+        if k == 2999 {
+            start = height;
+        }
+    }
+    height - start
+}
+
+#[test]
+fn rotor_wash_on_the_barometer_is_not_followed_while_ground_effect_is_expected() {
+    // 2 m low for 3 s (the bench's prop wash): followed without the hint...
+    let free = baro_low(false, 2.0, 3000);
+    assert!(free < -1.0, "free {free}");
+    // ...held inside the 4 m dead zone with it.
+    let held = baro_low(true, 2.0, 3000);
+    assert!(held.abs() < 0.2, "held {held}");
+    // Beyond the dead zone it is believed again (only the part beyond it
+    // drives the estimate; the speed that builds keeps it going inside
+    // the zone, where nothing corrects it).
+    let beyond = baro_low(true, 6.0, 3000);
+    assert!(beyond < -1.0 && beyond > -5.5, "beyond {beyond}");
+    // Reading high is always believed.
+    let high = baro_low(true, -1.0, 3000);
+    assert!(high > 0.5, "high {high}");
 }

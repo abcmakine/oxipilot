@@ -69,6 +69,39 @@ pub struct SimConfig {
     /// there until the thrust lifts it (the ground model has no tipping and
     /// no sliding). Level by default.
     pub floor_tilt_rad: [f32; 2],
+    /// Propeller wash on the barometer near the ground; off by default.
+    pub baro_wash: BaroWash,
+}
+
+/// Propeller wash on the barometer near the ground (HL1): a static
+/// pressure rise of `pa_per_cmd` × the mean motor command, full on the
+/// floor and fading linearly to nothing at `height_m` above it. The
+/// barometer then reads low, more so with more thrust. Fitted to one bench
+/// observation only (Crazyflie 2.1+, 2026-11-19, weighted down on a desk,
+/// ADR-0024 6.7): +2.5 Pa at idle (8 %), +10..14 Pa at 25..29 %, which a
+/// line through zero at 44 Pa per unit command meets within about 1 Pa.
+/// The height fade is not measured: 0.5 m is where PX4 and ArduPilot
+/// expect ground effect on the barometer (`EKF2_GND_MAX_HGT`,
+/// `GNDEFF_ALT`). Zero `pa_per_cmd` (default): off.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct BaroWash {
+    /// Pressure rise on the floor per unit mean motor command, Pa.
+    pub pa_per_cmd: f32,
+    /// Height above the floor where the rise has faded to zero, m.
+    pub height_m: f32,
+}
+
+impl BaroWash {
+    /// The pressure rise for a mean motor command `cmd` at `height_m`
+    /// above the floor, Pa.
+    #[must_use]
+    pub fn rise_pa(&self, cmd: f32, height_m: f32) -> f32 {
+        if self.pa_per_cmd <= 0.0 || self.height_m <= 0.0 || !cmd.is_finite() {
+            return 0.0;
+        }
+        let fade = (1.0 - height_m.max(0.0) / self.height_m).max(0.0);
+        self.pa_per_cmd * cmd.max(0.0) * fade
+    }
 }
 
 /// Gust model: a first-order Gauss-Markov process per axis.
@@ -100,6 +133,7 @@ impl Default for SimConfig {
             params: None,
             battery: None,
             floor_tilt_rad: [0.0; 2],
+            baro_wash: BaroWash::default(),
         }
     }
 }
@@ -587,7 +621,19 @@ impl Sim {
             env.wind_ned_mps += self.gust;
         }
 
-        let r = self.sensors.sample(t_us, &self.body, &env);
+        let mut r = self.sensors.sample(t_us, &self.body, &env);
+        if let Some(b) = r.baro.as_mut() {
+            // The wash of the motors as last commanded (off by default).
+            let n = sim_vehicles::frames::geometry(self.quad.params.frame).len();
+            let m = &self.last_outputs.actuators.motors[..n];
+            #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
+            let cmd = if n > 0 {
+                m.iter().sum::<f32>() / n as f32
+            } else {
+                0.0
+            };
+            b.pressure_pa += self.cfg.baro_wash.rise_pa(cmd, self.body.altitude_m());
+        }
         let sampled = [
             r.imu.is_some(),
             r.baro.is_some(),
@@ -778,6 +824,7 @@ fn to_imu(r: ImuReading) -> ImuSample {
         gyro_rps: v3(r.gyro_rps),
         accel_mps2: v3(r.accel_mps2),
         temp_c: r.temp_c,
+        gyro_clipped: false,
     }
 }
 

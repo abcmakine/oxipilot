@@ -3,9 +3,10 @@
 # right after the arm (its last heartbeat at 5 s) and the hop's hold is
 # long (2 s). With RC_NEED 0 the core sees the loss 3 s after the last
 # heartbeat, at 8 s, in the hold (the hop started at 5.8 s, ramp 1.5 s to
-# 0.71): it ends the hop there and ramps down at the hop's own rate from
-# where it is (about 1.5 s), then disarms, all in Stabilize: no failsafe
-# mode, no height used. Nobody sends anything after the hop.
+# 0.71): it ends the hop there and lands through Land (HL1: the vehicle
+# left the ground and the barometer's vertical estimate is valid), which
+# carries on without the link and disarms on the ground at about 10.3 s.
+# No failsafe mode, no Hold. Nobody sends anything after the hop.
 
 [scenario]
 name = "thrust_hop_link_loss"
@@ -77,12 +78,18 @@ check = "events"
 event = "ThrustHopEnded"
 max = 1
 
-# No failsafe mode: the hop's own ramp down.
+# No failsafe mode: the hop, then Land.
 [[assert]]
 check = "mode"
 equals = "Stabilize"
 from_s = 5.01
-to_s = 9.3
+to_s = 8.0
+
+[[assert]]
+check = "mode"
+equals = "Land"
+from_s = 8.01
+to_s = 10.2
 
 [[assert]]
 check = "max_alt_m"
@@ -99,7 +106,7 @@ to_s = 12.0
 
 [[assert]]
 check = "touchdown_speed_mps"
-max = 1.5
+max = 0.8
 from_s = 7.0
 
 [[assert]]
@@ -107,8 +114,8 @@ check = "events"
 event = "TiltCutoff"
 max = 0
 
-# Disarmed by itself well before the planned end (9.3 s + 1.5 s).
+# Disarmed by itself before the planned end would have (9.3 s + 1.5 s).
 [[assert]]
 check = "mode"
 equals = "Disarmed"
-from_s = 9.7
+from_s = 10.4

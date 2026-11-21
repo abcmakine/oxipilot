@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+# The hop of thrust_hop_hard_touchdown.toml (0.72 on the nano plant, which
+# hovers at 0.70, OxiDeck's 1.5 s ramp and 1 s hold) without a barometer:
+# no vertical estimate, so neither Land's descent rate nor its touchdown
+# can be known. The end of the hold (8.0 s) starts the hop's own ramp
+# down, but not at the ramp-up rate (HL1): from the thrust that sinks the
+# vehicle at 0.3 m/s^2 (PX4's descent without a vertical speed), and from
+# hover to idle in no less than 5 s, then the disarm at idle (about
+# 12.8 s). Before HL1 this hop fell from 0.39 m at 2.0 m/s; now it lands at
+# about 1.5 m/s: softer, not soft. The vehicle is still climbing at about
+# 0.5 m/s when the hold ends and nothing measures the height, so an open
+# loop cannot do much better (hover to idle in 10 s instead of 5 gave
+# 1.24 m/s for twice the time at near-hover thrust on the floor). A
+# vehicle with a barometer takes the Land path (thrust_hop_hard_touchdown).
+
+[scenario]
+name = "thrust_hop_no_height"
+description = "Nano, no barometer: the hop's slow open-loop ramp down lands it softer than a fall and disarms"
+vehicle = "quad_nano"
+duration_s = 15.0
+seed = 76
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "baro0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "thrust_hop"
+ceiling = 0.72
+ramp_s = 1.5
+hold_s = 1.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "TiltCutoff"
+max = 0
+
+[[assert]]
+check = "events"
+event = "ThrustHopEnded"
+min = 1
+max = 1
+
+[[assert]]
+check = "max_tilt_deg"
+max = 1.0
+from_s = 5.5
+
+# Softer than the fall of the fast ramp (2.0 m/s).
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.7
+from_s = 8.0
+
+# The hop's ramp down: no mode change until the disarm.
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 5.01
+to_s = 12.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 13.5
