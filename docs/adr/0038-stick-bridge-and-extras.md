@@ -8,8 +8,8 @@ need them and by people doing R&D". Asked whether the tool or OxiDeck
 should own the link, the owner left it to the assistant: "whichever is
 more functional and does not hold back later development" (DL46). Stages
 SB1 to SB3 are built and checked on the Crazyflie, over USB and over
-Bluetooth (DL47 to DL49); SB4 is built and not yet tried (DL50). Nothing
-here has moved a motor.
+Bluetooth (DL47 to DL49); SB4 is built (DL50) and has armed and disarmed the weighted vehicle at
+idle over Bluetooth (DL51); no throttle has been sent to an armed vehicle.
 
 ## Context
 

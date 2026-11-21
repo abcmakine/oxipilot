@@ -179,6 +179,30 @@ tests):
 - Over Bluetooth a command goes up before sticks and other frames, after
   the frame in progress only, and is never refused by a full queue.
 
+On the Crazyflie 2.1 over Bluetooth (2026-11-21, cable out, battery in,
+the vehicle weighted down, `--max-throttle 0`, so the motors only idled):
+
+| Step | Seen in the bridge's log |
+|---|---|
+| Arm switch on | two or three arm requests, then the vehicle reports Stabilize, armed, about 1 s after the switch |
+| Left armed at idle | the vehicle disarms itself after 5 s (`DISARM_IDLE_T`); the switch still on does not arm it again |
+| Arm switch off after 2 s | five forced disarms, 250 ms apart, until the heartbeat says disarmed |
+| Stop switch on after 2 s | four forced disarms until the heartbeat says disarmed |
+| Arm switch cycled with the stop switch on | no arm request |
+
+The owner saw the motors start and stop on the switches. How long a motor
+runs on after the switch is not measured: the bridge sees the disarm only
+in the next heartbeat (one a second, through the slow downlink), which is
+why it repeats the command for about a second. In one of the 60 status
+lines of that run the vehicle reported its RC input not healthy, between
+two switch tests: at least once the sticks did not arrive for 500 ms.
+With the vehicle armed that is its RC-loss failsafe. Cause not known.
+
+A fault found in this run and fixed: with `--max-throttle 0` the limited
+throttle (always zero) was what the arm rule saw, so "throttle at the
+bottom" did not look at the stick. Only the frame that is sent is limited
+now.
+
 ## Stages
 
 | Stage | What | Checked by |
@@ -186,7 +210,7 @@ tests):
 | SB1 | workspace, monitor, mapping window | done: the owner's Boxer mapped with the window |
 | SB2 | serial link, UDP router, stick stream, mapping file | done: on the Crazyflie over USB, battery out, `RC_CHANNELS` follow the sticks |
 | SB3 | Bluetooth link, round trip measured | done: sticks arrive; a parameter round trip is 0.5 s (median), see above |
-| SB4 | arm and forced-disarm switches, throttle limit | built and unit-tested (2026-11-21); on the vehicle: not yet |
+| SB4 | arm and forced-disarm switches, throttle limit | built; arming and both ways of disarming seen on the weighted vehicle at idle (2026-11-21). Throttle from the radio: not yet |
 
 SB4 was built on the owner's word after SB3's numbers (DL50): try it with the
 vehicle weighted down, and learn from that.
