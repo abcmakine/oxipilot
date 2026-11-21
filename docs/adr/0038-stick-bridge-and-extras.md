@@ -7,7 +7,8 @@ Crazyflie from a radio (a RadioMaster Boxer) plugged into the computer,
 need them and by people doing R&D". Asked whether the tool or OxiDeck
 should own the link, the owner left it to the assistant: "whichever is
 more functional and does not hold back later development" (DL46). Stages
-SB1 and SB2 are built (DL47); nothing here has moved a motor.
+SB1 and SB2 are built and checked on the Crazyflie over USB, battery out
+(DL47, DL48); nothing here has moved a motor.
 
 ## Context
 

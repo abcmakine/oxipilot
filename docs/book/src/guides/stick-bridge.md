@@ -14,7 +14,8 @@ Crazyflie.
 ## What is built today
 
 Stages SB1 and SB2 (2026-11-21, last built against main c92f008). Checked
-on the host and against the simulator; not yet on a board.
+on the host, against the simulator and on the Crazyflie over USB (no
+battery, not armed).
 
 ```
 cargo build --release --manifest-path extras/stick-bridge/Cargo.toml
@@ -50,8 +51,19 @@ Measured against the simulator (`sim-runner --mavlink`, a stand-in ground
 station on UDP): 567 frames forwarded in 7 s, each as one whole datagram;
 a parameter list request sent through the bridge was answered (96
 parameters); the stream was held back as long as the radio's throttle was
-not at the bottom. The stick stream itself reaching a vehicle is not yet
-checked.
+not at the bottom.
+
+On the Crazyflie 2.1 over USB (2026-11-21, battery out, main 39da08d on
+the board, a RadioMaster Boxer): before the stream started the board
+reported no RC channels; with the throttle pulled to the bottom the
+stream started and `RC_CHANNELS` read 1501 1500 1000 1500; roll right
+gave channel 1 at 2000, pitch back channel 2 below 1500, yaw right
+channel 4 at 2000, throttle up channel 3 rising; 1155 stick frames in
+about 46 s (25 Hz). Through the bridge at the same time: 102 of 102
+parameters answered, the log stream and all telemetry forwarded as whole
+datagrams. The vehicle stayed Disarmed throughout. Not checked: OxiDeck
+itself on the UDP side (a stand-in listener was used), and what the
+stream's delay is.
 
 A known limit: Windows reports an axis only after it has moved, so until
 then a throttle or a switch reads as centred. The stream's start rule
@@ -98,7 +110,7 @@ switches are shown but not acted on until SB4:
 | Stage | What | Checked by |
 |---|---|---|
 | SB1 | workspace, monitor, mapping window | done: the owner's Boxer mapped with the window |
-| SB2 | serial link, UDP router, stick stream, mapping file | built; routing measured against the simulator. Open: cable in, battery out, `RC_CHANNELS` follow the sticks |
+| SB2 | serial link, UDP router, stick stream, mapping file | done: on the Crazyflie over USB, battery out, `RC_CHANNELS` follow the sticks |
 | SB3 | Bluetooth link, round trip measured | cable out, not armed |
 | SB4 | arm and forced-disarm switches | a hop from the radio |
 
