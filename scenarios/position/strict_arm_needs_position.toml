@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+# Review item F1, ADR-0035 amendment: ARM_POS_REQ 1 is the strict
+# behaviour of PX4 (with a Return fence action) and ArduPilot (with a
+# circle fence). The receiver is off: the arm at 5 s is refused with
+# NoPosition ("arm refused: no position (ARM_POS_REQ 1)"). The receiver
+# comes on at 8 s; once the estimator has a position the arm at 20 s is
+# accepted and says nothing about a missing position.
+
+[scenario]
+name = "strict_arm_needs_position"
+description = "ARM_POS_REQ 1: arming without a position is refused, with one it is accepted"
+vehicle = "quad_x_2kg"
+duration_s = 24.0
+seed = 513
+params = { ARM_POS_REQ = 1 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 8.0
+kind = "sensor_restore"
+target = "gnss0"
+
+[[events]]
+t_s = 20.0
+kind = "command"
+command = "arm"
+
+[[assert]]
+check = "events"
+event = "ArmRejected"
+min = 1
+max = 1
+from_s = 4.9
+to_s = 5.1
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 5.0
+to_s = 19.9
+
+[[assert]]
+check = "events"
+event = "ArmRejected"
+max = 1
+
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 20.01
+to_s = 21.0
+
+[[assert]]
+check = "events"
+event = "ArmedWithoutPosition"
+max = 0

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Core events the pilot must see at once: an arm refusal and its reason,
 //! a refused command, a mode change, calibration progress, a thrust hop's
-//! start and end, the tilt cut-off. The control
+//! start and end, the tilt cut-off, an arm without a position and a home
+//! set in the air. The control
 //! interrupt queues them ([`scan`]); the telemetry loop sends them in
 //! order, one STATUSTEXT each ([`take`]).
 //!
@@ -76,6 +77,10 @@ const HOP_START: u32 = 13;
 const HOP_END: u32 = 14;
 /// The tilt cut-off acted: `b` the tilt in degrees.
 const TILT_CUT: u32 = 15;
+/// Armed without a horizontal position (no payload).
+const NO_POSITION: u32 = 16;
+/// Home set in the air (no payload).
+const HOME_IN_AIR: u32 = 17;
 
 /// Queues the step's notices, in event order; called from the control
 /// interrupt. Never blocks: a full queue overwrites its oldest entry.
@@ -121,6 +126,8 @@ pub fn scan(o: &Outputs) {
             }
             Event::ThrustHopEnded { reason } => HOP_END << 16 | reason as u32,
             Event::TiltCutoff { tilt_deg } => TILT_CUT << 16 | u32::from(tilt_deg),
+            Event::ArmedWithoutPosition => NO_POSITION << 16,
+            Event::HomeSetInAir => HOME_IN_AIR << 16,
             // Outcome in the top 4 bits of the payload, field mG below.
             Event::MagCalibration { outcome, field_mg } => {
                 MAG_CAL << 16 | (outcome as u32) << 12 | u32::from(field_mg.min(4095))
@@ -281,6 +288,12 @@ pub fn take() -> Option<StatusText> {
         HOP_START => return Some(oxi_report::hop_started_text(a, b, v >> 24)),
         HOP_END => return Some(oxi_report::hop_ended_text(b)),
         TILT_CUT => return Some(oxi_report::tilt_cutoff_text(b)),
+        NO_POSITION => {
+            return Some(oxi_report::warning_text(
+                oxi_report::ARMED_WITHOUT_POSITION,
+            ));
+        }
+        HOME_IN_AIR => return Some(oxi_report::warning_text(oxi_report::HOME_SET_IN_AIR)),
         GYRO_CAL if b == 1 => {
             let _ = write!(t, "gyro calibration done");
             severity::INFO

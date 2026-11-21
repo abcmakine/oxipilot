@@ -45,7 +45,7 @@ Default layout (column, row), the same on PAL and NTSC (rows 1..12):
 | Cell | `4.10V` | pack / `BAT_CELLS`, or the count from the voltage (`BAT_DET_V`, the core's rule) |
 | Mode | `MANUAL`, `STAB`, `ALTHLD`, `POSHLD`, `MISSN`, `RTL`, `LAND`, `FAILSF`; blank while disarmed | `OUTPUTS` |
 | Armed | `ARMED` / `DISARMED` | `OUTPUTS` |
-| Warning | `FAILSAFE`, `LOW BATTERY`, else the pre-arm reason while disarmed (the `prearm:` words up to the first `(`, `:` or `,`) | outputs, `BATTERY_LOW`, the pre-arm answer |
+| Warning | `FAILSAFE`, `LOW BATTERY`, else the pre-arm reason while disarmed (the `prearm:` words up to the first `(`, `:` or `,`), else `NO POSITION` while a GNSS receiver is fitted and the estimate has no horizontal position, armed or not (ADR-0035 amendment: the horizontal fence and Return are off) | outputs, `BATTERY_LOW`, the pre-arm answer, `gnss::INSTANCE` and the state flags |
 | Time | armed time of this flight `MM:SS` (99:59 at most) | `OUTPUTS` |
 | Altitude | `A 12.3M` (`A 123M` from 100 m), `A ---M` without a height | `Outputs::height_m` (above the ground reference: zero while disarmed), `vertical_valid` |
 | Climb | `VS 1.2` m/s | estimate |

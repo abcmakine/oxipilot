@@ -218,6 +218,16 @@ fn the_hop_and_tilt_lines_say_what_happened_in_the_words_a_ground_station_parses
     assert_eq!(text(&st), "TILT CUT-OFF: 87 deg, motors stopped");
     assert_eq!(st.severity, severity::CRITICAL);
     assert!(event_text(&Event::RcLost).is_none());
+    let st = event_text(&Event::ArmedWithoutPosition).unwrap();
+    assert_eq!(text(&st), "no position: horizontal fence and Return off");
+    assert_eq!(st.severity, severity::WARNING);
+    let st = event_text(&Event::HomeSetInAir).unwrap();
+    assert_eq!(text(&st), "home set in the air, not the take-off point");
+    assert_eq!(st.severity, severity::WARNING);
+    assert_eq!(
+        reason_text(RejectReason::NoPosition as u32, PlatformContext::PLAIN),
+        "no position (ARM_POS_REQ 1)"
+    );
     assert_eq!(whole(f32::NAN), 0);
     assert_eq!(whole(-3.0), 0);
 }

@@ -792,6 +792,9 @@ impl Autopilot {
         if rep.heading_reset {
             out.events.push(t, Event::HeadingReset);
         }
+        if self.mode.allows_armed() {
+            self.follow_estimator_reset(&rep);
+        }
         out.state = self.estimator.state(t);
         // Ground reference: while disarmed the vehicle stands on the
         // ground, so the reference follows the estimate and a barometer
@@ -941,11 +944,20 @@ impl Autopilot {
             self.enter_failsafe(t, false, events);
         }
         let flags = self.estimator.state(t).flags;
-        if self.home_ne.is_none() && self.landed && flags.supports_position_control() {
-            // There was no position at arming: while on the ground, the first valid position becomes home.
+        if self.home_ne.is_none() && flags.supports_position_control() {
+            // There was no position at arming: the first valid position
+            // becomes home. On the ground it is the take-off point; in the
+            // air it is where the vehicle is now (said so), and the
+            // horizontal fence acts from here. The vertical reference
+            // stays the arming point in the air, so the ceiling does not
+            // move up with it (ADR-0035 amendment).
             let st = self.estimator.state(t);
             self.home_ne = Some([st.pos_ned_m.x, st.pos_ned_m.y]);
-            self.home_alt_m = st.altitude_m();
+            if self.landed {
+                self.home_alt_m = st.altitude_m();
+            } else {
+                events.push(t, Event::HomeSetInAir);
+            }
         }
         if matches!(self.mode, FlightMode::ReturnToLaunch | FlightMode::Mission)
             && !flags.supports_position_control()
@@ -1303,6 +1315,68 @@ impl Autopilot {
         if let Some(n) = next {
             self.rtl_phase = n;
             self.rtl_phase_since = t;
+            // A nudge's braking in the climb ends with it: the next phase
+            // has a target of its own (home).
+            self.brake_to_stop = false;
+        }
+    }
+
+    /// The sticks may nudge a forced fence landing (ADR-0035 amendment):
+    /// the fence's `SafetyOverride` descent, with fresh RC and no touchdown
+    /// suspected (the nudge yields to the touchdown handling).
+    fn forced_landing_nudge(&self, t: Timestamp) -> bool {
+        self.fence_forced
+            && self.mode == FlightMode::SafetyOverride
+            && !self.fs_hold
+            && self.landing_since.is_none()
+            && self.rc_ok(t)
+    }
+
+    /// Whether the sticks nudge Return now (ADR-0035 amendment): in the
+    /// descent of any Return until a touchdown is suspected (ArduPilot's
+    /// reposition); in the other phases only when the fence forced it
+    /// (sideways and inward; in the cruise sideways only). Fresh RC only.
+    fn return_nudge(&self, t: Timestamp) -> bool {
+        let phase = match self.rtl_phase {
+            RtlPhase::Descend => self.landing_since.is_none(),
+            RtlPhase::Climb | RtlPhase::Return | RtlPhase::Loiter => self.fence_forced,
+        };
+        phase && self.rc_ok(t)
+    }
+
+    /// F3 (PX4's estimator reset handlers): a reset moves the estimate,
+    /// not the vehicle, so what the vehicle holds "here" moves with it,
+    /// by the reported delta: the PositionHold point, the Land and failsafe
+    /// point (the brake point included), Return's climb point, and the
+    /// hold height of the height modes. Places stay where they are: home
+    /// (the fence and Return's target), a waypoint, a height above home
+    /// (Return's and the mission's). The heading to hold turns with a
+    /// heading reset in every mode.
+    fn follow_estimator_reset(&mut self, rep: &core_estimator::Report) {
+        if rep.heading_reset && rep.heading_delta_rad.is_finite() {
+            self.yaw_sp = wrap_pi(self.yaw_sp + rep.heading_delta_rad);
+        }
+        let Some(d) = rep.pos_reset_ned_m.filter(|d| d.is_finite()) else {
+            return;
+        };
+        let here = match self.mode {
+            FlightMode::PositionHold | FlightMode::Land | FlightMode::SafetyOverride => true,
+            FlightMode::ReturnToLaunch => self.rtl_phase == RtlPhase::Climb,
+            _ => false,
+        };
+        if here {
+            self.pos_sp_ne[0] += d.x;
+            self.pos_sp_ne[1] += d.y;
+        }
+        if matches!(
+            self.mode,
+            FlightMode::PositionHold
+                | FlightMode::AltHold
+                | FlightMode::Land
+                | FlightMode::SafetyOverride
+        ) {
+            // Altitude is up, the delta's z down.
+            self.alt_sp -= d.z;
         }
     }
 
@@ -1502,7 +1576,8 @@ impl Autopilot {
                     (0.0, Vec3::ZERO, ControlMode::PositionControl)
                 } else {
                     self.advance_return(t, &st);
-                    let sp = self.position_attitude_setpoint(&st, dt, false);
+                    let sticks = self.return_nudge(t);
+                    let sp = self.position_attitude_setpoint(&st, dt, sticks);
                     let tq = self.att_ctrl.update(st.att, st.gyro_rps, &sp);
                     let v_sp = if descending {
                         -self.params.f32(params::FS_DESCENT_VEL)
@@ -1581,7 +1656,8 @@ impl Autopilot {
                         ControlMode::AttitudeControl,
                     )
                 } else if st.flags.supports_attitude_control() {
-                    let nudge = self.mode == FlightMode::Land && self.rc_ok(t);
+                    let nudge = (self.mode == FlightMode::Land && self.rc_ok(t))
+                        || self.forced_landing_nudge(t);
                     let sp = if st.flags.supports_position_control() {
                         self.position_attitude_setpoint(&st, dt, nudge)
                     } else if nudge {
@@ -1858,15 +1934,27 @@ impl Autopilot {
             (0.0, 0.0)
         };
         let yaw = st.att.to_euler().z;
-        let v_sp = if sr.abs() > ALT_DEADBAND || sp.abs() > ALT_DEADBAND {
-            self.pos_sp_ne = pos;
-            // Stick: forward = pitch stick up, right = roll stick right.
+        let stick = sr.abs() > ALT_DEADBAND || sp.abs() > ALT_DEADBAND;
+        // A forced Return's cruise keeps its target (home); the stick only
+        // adds a sideways speed (ADR-0035 amendment).
+        let cruise = self.mode == FlightMode::ReturnToLaunch && self.rtl_phase == RtlPhase::Return;
+        // Stick: forward = pitch stick up, right = roll stick right.
+        let stick_v = {
             let (fwd, right) = (
                 sp * self.params.f32(params::POS_VEL_MAX),
                 sr * self.params.f32(params::POS_VEL_MAX),
             );
             let (s, c) = (libm::sinf(yaw), libm::cosf(yaw));
             [c * fwd - s * right, s * fwd + c * right]
+        };
+        let v_sp = if stick && !cruise {
+            self.pos_sp_ne = pos;
+            if self.fence_forced {
+                // Released, it brakes and holds where it stops: the
+                // position loop never pulls it back out (ADR-0035).
+                self.brake_to_stop = true;
+            }
+            stick_v
         } else {
             if self.brake_to_stop {
                 // Braking: the target rides with the vehicle (speed target
@@ -1890,11 +1978,20 @@ impl Autopilot {
                 [0.0; 2]
             }
         };
+        let v_sp = if stick && cruise {
+            let side = self.compliance.sideways_only_ne(&self.fence_input, stick_v);
+            [v_sp[0] + side[0], v_sp[1] + side[1]]
+        } else {
+            v_sp
+        };
         // Geofence: the outward speed is capped so the vehicle stops inside
         // (beyond the boundary it drives it back in). Not in the fence's
         // own forced landing: that lands where it stopped, outside
-        // (ADR-0035).
-        let v_sp = if self.fence_forced && self.mode == FlightMode::SafetyOverride {
+        // (ADR-0035). A stick during a forced action may not take the
+        // vehicle further out, wherever it is.
+        let v_sp = if self.fence_forced && stick {
+            self.compliance.limit_outward_ne(&self.fence_input, v_sp)
+        } else if self.fence_forced && self.mode == FlightMode::SafetyOverride {
             v_sp
         } else {
             self.compliance.limit_velocity_ne(&self.fence_input, v_sp)
@@ -2657,6 +2754,11 @@ impl Autopilot {
                     self.hover = hover::HoverThrust::new(stored_hover(&self.params));
                     self.hover_learned_s = 0.0;
                     self.set_mode(t, FlightMode::Stabilize, events);
+                    if self.home_ne.is_none() {
+                        // ADR-0035 amendment: allowed (ARM_POS_REQ 0), but
+                        // the pilot is told; the ceiling still works.
+                        events.push(t, Event::ArmedWithoutPosition);
+                    }
                 }
             },
             Command::SetMode(FlightMode::PositionHold) => {
@@ -2990,6 +3092,13 @@ impl Autopilot {
             Some(RejectReason::NotLevel)
         } else if !self.fence_step.verdict.allows_arm() {
             Some(RejectReason::ComplianceDenied)
+        } else if self.params.i32(params::ARM_POS_REQ) == 1
+            && !self.estimator.state(t).flags.supports_position_control()
+        {
+            // Strict (ADR-0035 amendment; PX4 with a Return fence action,
+            // ArduPilot's "Fence requires position"): no horizontal fence
+            // and no Return without a position.
+            Some(RejectReason::NoPosition)
         } else if self.battery.below_warning(params::battery(&self.params)) {
             // Only with a battery sample: no sensor and USB power never
             // block arming.
@@ -3034,6 +3143,7 @@ impl Autopilot {
         events.push(t, Event::ModeChanged { from, to });
         if to == FlightMode::Disarmed {
             self.fence_forced = false;
+            self.compliance.clear_breach();
             if from.allows_armed() {
                 self.store_hover(t, events);
             }
@@ -3237,6 +3347,8 @@ fn is_stop_command(c: Command) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_fence;
 #[cfg(test)]
 mod tests_gcs;
 #[cfg(test)]

@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 95;
+pub const COUNT: usize = 96;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -168,6 +168,10 @@ pub const GYRO_DLPF_HZ: usize = 93;
 /// Drag fusion of the estimator without GNSS: the vehicle's linear drag
 /// over its mass, 1/s; 0 off (PX4 `EKF2_DRAG_CTRL` and `EKF2_MCOEF`).
 pub const EKF_DRAG: usize = 94;
+/// Whether arming needs a horizontal position (ADR-0035 amendment): 0
+/// (default) arms without one, with a warning; 1 refuses
+/// (`RejectReason::NoPosition`).
+pub const ARM_POS_REQ: usize = 95;
 
 /// The hover thrust a vehicle with no learned one starts from (normalised
 /// collective; PX4's `MPC_THR_HOVER` default).
@@ -1053,6 +1057,15 @@ pub static DEFS: [ParamDef; COUNT] = [
         "1/s",
         "Drag fusion of the estimator from the next boot: the horizontal specific force a multirotor's drag makes per m/s of airspeed (linear drag over mass; PX4 EKF2_MCOEF, which PX4 fuses only with EKF2_DRAG_CTRL, off by default). 0 (default) off. Gives a velocity, and the tilt with it, without GNSS when set near the vehicle's value: about 0.05 for 5- to 10-inch quads, about 0.2 for a 30 g nano; a wrong value is worse than none",
     ),
+    ParamDef {
+        name: "ARM_POS_REQ",
+        default: ParamValue::I32(0),
+        min: 0.0,
+        max: 1.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "Whether arming needs a horizontal position (a GNSS fix). 0 (default): the vehicle arms without one in the modes that need none (Stabilize, AltHold, Manual), says \"no position: horizontal fence and Return off\", keeps the ceiling from the arming point, and sets home in the air when a position arrives. 1: arming without a position is refused (\"no position (ARM_POS_REQ 1)\"), as PX4 with a Return fence action and ArduPilot with a circle fence do",
+    },
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -1399,6 +1412,7 @@ mod tests {
                     "RATE_Y_I",
                     "GYRO_DLPF_HZ",
                     "EKF_DRAG",
+                    "ARM_POS_REQ",
                 ],
             ),
         ];

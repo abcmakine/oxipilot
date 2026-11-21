@@ -216,12 +216,24 @@ impl Default for EstimatorConfig {
 }
 
 /// Report of one `update` call.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+///
+/// A reset that keeps the filter running reports its delta, so a caller
+/// can carry it into what it holds in the same frame (PX4's
+/// `delta_xy` / `delta_heading`): the position setpoints and the heading
+/// to hold. A full restart (`diverged` with the filter re-initialised)
+/// has no delta; its flags go invalid instead.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Report {
     /// The filter diverged in this step (and was reset).
     pub diverged: bool,
     /// The heading was reset to the magnetometer in this step.
     pub heading_reset: bool,
+    /// That heading reset's change of the yaw, new minus old, rad (wrapped
+    /// to ±π); 0 without one.
+    pub heading_delta_rad: f32,
+    /// The position was reset to GNSS in this step: new minus old position,
+    /// NED, m.
+    pub pos_reset_ned_m: Option<Vec3>,
 }
 
 /// Initialization accumulation: IMU average over the still window.
@@ -560,8 +572,9 @@ impl Estimator {
             Some(SRC_GNSS_POS) => {
                 if let Some(g) = self.pending.gnss_pos.take() {
                     let reset = self.fuse_gnss_pos(t, &g);
-                    rep.diverged |= reset;
-                    if !reset && g.vel_ned_mps.is_finite() {
+                    rep.diverged |= reset.is_some();
+                    rep.pos_reset_ned_m = reset;
+                    if reset.is_none() && g.vel_ned_mps.is_finite() {
                         self.pending.gnss_vel = Some(g);
                     }
                 }
@@ -577,8 +590,11 @@ impl Estimator {
                 }
             }
             Some(SRC_MAG) => {
-                if let Some(m) = self.pending.mag.take() {
-                    rep.heading_reset |= self.fuse_mag(t, m);
+                if let Some(m) = self.pending.mag.take()
+                    && let Some(d) = self.fuse_mag(t, m)
+                {
+                    rep.heading_reset = true;
+                    rep.heading_delta_rad = d;
                 }
             }
             Some(SRC_PSEUDO) => self.fuse_pseudo(t),
@@ -884,13 +900,14 @@ impl Estimator {
         self.last_imu_t = Some(s.t);
     }
 
-    /// Magnetometer fusion. `true` if the heading was reset.
-    fn fuse_mag(&mut self, t: Timestamp, m_body: Vec3) -> bool {
+    /// Magnetometer fusion. `Some(change of the yaw)` if the heading was
+    /// reset.
+    fn fuse_mag(&mut self, t: Timestamp, m_body: Vec3) -> Option<f32> {
         let w = self.nav.q.rotate(m_body);
         let horiz = libm::sqrtf(w.x * w.x + w.y * w.y);
         // Near the magnetic poles (weak horizontal component) the heading is undefined.
         if horiz < 0.1 * w.norm() || horiz <= 0.0 {
-            return false;
+            return None;
         }
         let r = wrap_pi(libm::atan2f(w.y, w.x) - self.cfg.mag_declination_rad);
         let mut h = [0.0; N];
@@ -901,7 +918,7 @@ impl Estimator {
             self.apply(&dx);
             self.t_mag = Some(t);
             self.mag_reject_since = None;
-            return false;
+            return None;
         }
         // Continuous rejection: the heading may have drifted a lot and the gate never
         // corrects it. When the time is up the heading is reset to the measured magnetic heading
@@ -910,8 +927,9 @@ impl Estimator {
         // about the world z; velocity and position are world vectors and do not change.
         let since = *self.mag_reject_since.get_or_insert(t);
         if t < since || t.duration_since(since).as_micros() < self.cfg.mag_reset_after_us {
-            return false;
+            return None;
         }
+        // The rotation about the world z by -r: the yaw changes by -r.
         self.nav.q = Quat::from_rotvec(Vec3::new(0.0, 0.0, -r))
             .compose(self.nav.q)
             .normalize();
@@ -922,7 +940,7 @@ impl Estimator {
         let _ = self.cov.set(IR + 2, IR + 2, sd * sd);
         self.t_mag = Some(t);
         self.mag_reject_since = None;
-        true
+        Some(wrap_pi(-r))
     }
 
     fn fuse_baro(&mut self, t: Timestamp, alt_m: f32) {
@@ -1062,10 +1080,11 @@ impl Estimator {
         }
     }
 
-    /// GNSS position. `true` if a reset was done as a result of the
-    /// position being rejected for a long time (the reset takes the fix's
-    /// velocity too, so that fix's velocity is not fused afterwards).
-    fn fuse_gnss_pos(&mut self, t: Timestamp, g: &GnssFix) -> bool {
+    /// GNSS position. `Some(new minus old position)` if a reset was done as
+    /// a result of the position being rejected for a long time (the reset
+    /// takes the fix's velocity too, so that fix's velocity is not fused
+    /// afterwards).
+    fn fuse_gnss_pos(&mut self, t: Timestamp, g: &GnssFix) -> Option<Vec3> {
         let origin = match self.origin {
             Some(o) => o,
             None if g.fix_type.has_vertical() => {
@@ -1073,7 +1092,7 @@ impl Estimator {
                 self.origin = Some(o);
                 o
             }
-            None => return false,
+            None => return None,
         };
         let y = origin.to_ned(g.lat_1e7, g.lon_1e7, g.alt_mm);
         let pos_sd_h = finite_or(g.h_acc_m, 0.0).max(self.cfg.gnss_pos_noise_min_m);
@@ -1101,14 +1120,15 @@ impl Estimator {
         if ok[0] && ok[1] {
             self.t_gnss_pos = Some(t);
             self.gnss_reject_since = None;
-            return false;
+            return None;
         }
         let since = *self.gnss_reject_since.get_or_insert(t);
         if t.duration_since(since).as_micros() < self.cfg.gnss_reset_after_us
             || !g.vel_ned_mps.is_finite()
         {
-            return false;
+            return None;
         }
+        let before = self.nav.p;
         // The filter keeps contradicting GNSS: position and velocity are reset to GNSS,
         // the related covariance rows/columns are cleared and rebuilt
         // with the measurement uncertainty.
@@ -1126,7 +1146,7 @@ impl Estimator {
             let _ = self.cov.set(IV + i, IV + i, vel_sd * vel_sd);
         }
         self.gnss_reject_since = None;
-        true
+        Some(self.nav.p - before)
     }
 
     /// GNSS velocity of a fix whose position was fused a step earlier.

@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: Apache-2.0
+# Review item F1, ADR-0035 amendment: a pilot with no GNSS fix arms and
+# flies. The receiver is off from the start, so there is no horizontal
+# position and no home. Arming is allowed (ARM_POS_REQ 0, the default)
+# and says so (ArmedWithoutPosition, "no position: horizontal fence and
+# Return off"). The ceiling still works: it is the height above the
+# arming point from the barometer alone. The pilot climbs in AltHold with
+# full throttle for 25 s, far more than the 20 m ceiling; the climb is
+# cut half a margin under it and held there, no breach, no forced action.
+# Before D7b there was no ceiling at all without a home.
+
+[scenario]
+name = "ceiling_without_position"
+description = "No GNSS: arming is allowed with a warning, a full-throttle AltHold climb stops under the 20 m ceiling"
+vehicle = "quad_x_2kg"
+duration_s = 40.0
+seed = 511
+wind_ned_mps = [1.0, 0.5, 0.0]
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+
+[scenario.geofence]
+radius_m = 30.0
+ceiling_m = 20.0
+margin_m = 5.0
+action = "return"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 2000, 1500]
+
+[[events]]
+t_s = 30.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[assert]]
+check = "events"
+event = "ArmRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "ArmedWithoutPosition"
+min = 1
+max = 1
+
+[[assert]]
+check = "mode"
+equals = "AltHold"
+from_s = 5.4
+
+# Stopped under the ceiling: 17.5 m is the stop line (half a margin under
+# 20 m); the barometer's error is on top.
+[[assert]]
+check = "max_alt_m"
+max = 20.0
+
+[[assert]]
+check = "min_alt_m"
+min = 14.0
+from_s = 22.0
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+max = 0
+
+[[assert]]
+check = "events"
+event = "HomeSetInAir"
+max = 0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 7.0

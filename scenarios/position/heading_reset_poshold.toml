@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: Apache-2.0
+# Review item F3: an estimator heading reset is carried into the heading
+# the vehicle holds (PX4's reset handlers). PositionHold at 10 m in light
+# wind; at 20 s the field the compass sees turns by 60 degrees (steel or
+# a power lead next to it; `mode = "offset"` of mag0). The estimator's
+# gate refuses the compass and the heading follows the gyro; after 5 s of
+# refusals it resets the heading to the compass (HeadingReset) and
+# reports the change. The core turns its heading setpoint by the same
+# change, so the vehicle does not turn: the estimate's heading is now
+# wrong, the airframe's is not. At 25.5 s the disturbance goes away and the
+# same happens back (the reset at about 30.5 s). While the heading estimate
+# is 60 degrees wrong PositionHold works in a turned frame and slowly
+# circles away (under a metre here; held 9 s, the GNSS gate refuses the
+# position and PositionHold falls back to AltHold, review item F2's
+# missing heading check against the GNSS velocity). Before D7b the
+# vehicle turned by each reset: 62.7 degrees measured here (now 1.1),
+# drift 0.96 m (now 0.73).
+
+[scenario]
+name = "heading_reset_poshold"
+description = "Compass disturbed by 60 degrees in PositionHold: two heading resets, the vehicle does not turn with them"
+vehicle = "quad_x_2kg"
+duration_s = 50.0
+seed = 515
+wind_ned_mps = [1.0, 0.5, 0.0]
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 0.5
+gnss_drift_tau_s = 60.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 20.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "offset"
+heading_deg = 60.0
+
+[[events]]
+t_s = 25.5
+kind = "sensor_restore"
+target = "mag0"
+
+[[assert]]
+check = "events"
+event = "HeadingReset"
+min = 1
+max = 1
+from_s = 24.5
+to_s = 26.0
+
+[[assert]]
+check = "events"
+event = "HeadingReset"
+min = 2
+max = 2
+
+[[assert]]
+check = "mode"
+equals = "PositionHold"
+from_s = 11.01
+
+# The airframe does not turn with the resets.
+[[assert]]
+check = "max_yaw_change_deg"
+max = 5.0
+from_s = 19.0
+
+[[assert]]
+check = "max_drift_m"
+max = 6.0
+from_s = 19.0
