@@ -294,7 +294,7 @@ What blocks which step:
 | Before | Close |
 |---|---|
 | Any board is flashed with the two-slot store (E1, E1b) | closed in E1b (P1, P2, P5); on the board: the bench checks of ADR-0034 |
-| The next Crazyflie hop (CF track) | closed in HL2 (H1, H4) and HL3 (Land on the floor, found at the 65 % hop of 2026-11-21); on the bench: the 65 % hop again (Land should disarm in about 2 s), a Land from a hover watched for thrust dips, the six-side accelerometer calibration |
+| The next Crazyflie hop (CF track) | H1 and H4 closed in HL2 (no tip-over in seven hops up to 65 % on 2026-11-21). HL3 (Land on the floor) is **not confirmed on the vehicle**: one 65 % hop still spent 10.1 s in Land, with the height estimate metres off (DL45). Before more code: the six-side accelerometer calibration, then a 65 % hop logged in full |
 | Position flight leaves simulation (D4, D5) | closed in simulation: F2, F13 (D7c), F1, F3, F4, F5, H2, H3 (D7b, HL2). Not closed: a wrong heading is bounded, not corrected (D13, deferred by the owner); five seconds of dead reckoning on a real IMU is not measured |
 | A board uses a DRV1 driver (E9, BC7) | D1, D2, D3 and that driver's own items |
 | The terrain check is relied on for a mission (D8) | closed in OxiDeck (T1, T2); open: the core reporting its path constants and fence parameters |
