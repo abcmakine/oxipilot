@@ -3586,6 +3586,44 @@ overrun.
   battery voltage read 4.21 V with no battery in (the charger's output on
   USB power, as it seems; not looked into).
 
+### HL3 on the vehicle: hops at 25, 50 and 65 % (2026-11-21)
+
+Crazyflie 2.1, main 39da08d, over Bluetooth with the cable out, held from
+above by the owner, battery 4.01 V at the start; each hop sent after the
+owner's yes. Times and angles are from OxiDeck's link log (ATTITUDE,
+LOCAL_POSITION_NED, status texts); motor outputs and the raw IMU do not
+come over this link, so what the motors did is the owner's word.
+
+| Hop | Tilt, max | Yaw turned | Height estimate | Hop's end to disarm | Owner saw |
+|---|---|---|---|---|---|
+| 25 %, ramp 2.5 s, hold 0.5 s | 0.5 deg | about 4 deg | 0.69 m under the floor, vz +0.26 m/s | about 3 s | turned a little, stopped |
+| 50 %, 2.5 s, 0.5 s | 1.7 deg | 33 deg | 0.51 m under | 2.4 s | turned, did not lift |
+| 65 %, 2.5 s, 0.5 s | 3 deg | 31 deg | **5.0 m above** the floor, vz -1.05 m/s for about 4 s | **10.1 s** in Land | lifted very little, came down, spun on the floor "a little long" |
+| 65 %, 2.5 s, 1.0 s | 2.3 deg | 27 deg | **5.5 m under**, vz +2.28 m/s | 2.4 s: Land, 1.3 s later Failsafe, 1.1 s later disarmed | "this was better" |
+
+- **HL3 is not confirmed on the vehicle.** At 65 % with the 0.5 s hold the
+  Land lasted 10.1 s, about what it was before HL3 (11.7 s); the motors
+  stopped only once the estimate's vertical speed had come back to zero,
+  so the IMU ground cue did not act. Why is not known: the cue's inputs
+  are not in this log.
+- **The height estimate is wrong by metres in a hop, in either
+  direction** (1.6 m under on the earlier bench, 5.0 m above and 5.5 m
+  under here), with a vertical speed of 1 to 2 m/s on a vehicle that left
+  the floor by centimetres. The simulated plant of HL3 (a shift of
+  0.3 m/s² per unit command) does not reach these numbers. The
+  accelerometer is not calibrated on this board.
+- **The second 65 % hop ended quickly through another path**: Land turned
+  into Failsafe 1.3 s later and that disarmed. Which condition raised the
+  failsafe is not in the link log.
+- **Yaw:** about 30 degrees on the floor at 50 and 65 %, mostly in the
+  hold and the ramp down; on the bench before HL2 the owner saw almost
+  none at 50 %. Not explained.
+- Battery sagged to 3.78 V in the first 65 % hop; 3.96 V at rest after.
+- **Next on the bench, nothing new in code first:** the six-side
+  accelerometer calibration, then a 65 % hop with the full log (`LOG_MODE`
+  2) so the cue's inputs and the accelerometer during the hop are seen.
+  Over Bluetooth the full log does not come; the owner decides how.
+
 ## Bench notes (2026-11-18, second run): battery, RC, armed without propellers
 
 GEPRC F405, 6S pack, RC on, propellers off; the owner armed and moved the
