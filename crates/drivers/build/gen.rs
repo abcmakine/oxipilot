@@ -46,6 +46,10 @@ struct Entry {
     tier: Option<u8>,
     #[serde(default)]
     test_only: bool,
+    /// Run on a real board (read by boardlint, not by the generator).
+    #[serde(default)]
+    #[allow(dead_code)]
+    verified: bool,
 }
 
 /// How a driver family reaches its hardware.

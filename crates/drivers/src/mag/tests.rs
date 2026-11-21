@@ -82,8 +82,37 @@ fn name(d: &Dev) -> &'static str {
     match d {
         MagDevice::Qmc5883l(_) => "qmc5883l",
         MagDevice::Ist8310(_) => "ist8310",
+        MagDevice::Lis3mdl(_) => "lis3mdl",
+        MagDevice::Hmc5883l(_) => "hmc5883l",
+        MagDevice::Ak09916(_) => "ak09916",
+        MagDevice::Rm3100(_) => "rm3100",
         MagDevice::__Never(n, _) => match *n {},
     }
+}
+
+#[test]
+fn an_hmc5883l_and_an_lis3mdl_share_0x1e_and_are_told_apart() {
+    let hmc = Bus::default().with(0x1E, &[(0x0A, 0x48), (0x0B, 0x34), (0x0C, 0x33)]);
+    let (d, a): (Dev, u8) = probe(hmc, "lis3mdl", 0x1E, SensorId(0)).ok().unwrap();
+    assert_eq!((name(&d), a), ("hmc5883l", 0x1E));
+    let lis = Bus::default().with(0x1E, &[(0x0F, 0x3D)]);
+    let (d, a): (Dev, u8) = probe(lis, "hmc5883l", 0x1E, SensorId(0)).ok().unwrap();
+    assert_eq!((name(&d), a), ("lis3mdl", 0x1E));
+}
+
+#[test]
+fn an_ak09916_at_the_ist8310_address_is_not_taken_for_one() {
+    let ak = Bus::default().with(0x0C, &[(0x00, 0x48), (0x01, 0x09)]);
+    let (d, a): (Dev, u8) = probe(ak, "qmc5883l", 0x0D, SensorId(0)).ok().unwrap();
+    assert_eq!((name(&d), a), ("ak09916", 0x0C));
+}
+
+#[test]
+fn an_rm3100_is_found_at_any_of_its_four_addresses() {
+    let rm = Bus::default().with(0x23, &[(0x36, 0x22), (0x04, 0x00), (0x05, 0xC8)]);
+    // The fake chip keeps what is written, so the cycle counts read back.
+    let (d, a): (Dev, u8) = probe(rm, "", 0, SensorId(0)).ok().unwrap();
+    assert_eq!((name(&d), a), ("rm3100", 0x23));
 }
 
 #[test]
@@ -107,7 +136,14 @@ fn another_chip_than_the_board_names_is_found_by_the_probe() {
 fn an_empty_bus_gives_the_bus_back_after_trying_every_address() {
     let r: Result<(Dev, u8), Bus> = probe(Bus::default(), "ist8310", 0x0E, SensorId(0));
     let bus = r.err().unwrap();
-    assert_eq!(bus.seen, [0x0E, 0x0D, 0x0C]);
+    // ist8310 (the board's) at 0x0E, qmc5883l, ist8310's other address,
+    // then lis3mdl, hmc5883l, ak09916 and rm3100 at theirs.
+    assert_eq!(
+        bus.seen,
+        [
+            0x0E, 0x0D, 0x0C, 0x1E, 0x1C, 0x1E, 0x0C, 0x20, 0x21, 0x22, 0x23
+        ]
+    );
 }
 
 #[test]

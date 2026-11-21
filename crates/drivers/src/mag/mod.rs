@@ -18,8 +18,12 @@ use oxi_hal::i2c::I2c;
 
 use crate::DriverError;
 
+pub mod ak09916;
+pub mod hmc5883l;
 pub mod ist8310;
+pub mod lis3mdl;
 pub mod qmc5883l;
+pub mod rm3100;
 
 /// What a magnetometer is configured to deliver.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -61,15 +65,45 @@ pub(crate) fn le_i16(b: &[u8], i: usize) -> f32 {
     }
 }
 
-/// The addresses [`probe`] tries for `id`, its usual one first.
+/// The addresses [`probe`] tries for `id`, its usual one first; empty for
+/// an id that is not compiled into this binary (tier filter).
 #[must_use]
 pub fn addresses(id: &str) -> &'static [u8] {
     match id {
         "qmc5883l" => &[qmc5883l::ADDRESS],
         "ist8310" => &ist8310::ADDRESSES,
+        #[cfg(feature = "tier1")]
+        "lis3mdl" => &lis3mdl::ADDRESSES,
+        #[cfg(feature = "tier1")]
+        "hmc5883l" => &[hmc5883l::ADDRESS],
+        #[cfg(feature = "tier1")]
+        "ak09916" => &[ak09916::ADDRESS],
+        #[cfg(feature = "tier1")]
+        "rm3100" => &rm3100::ADDRESSES,
         _ => &[],
     }
 }
+
+/// The ids [`probe`] tries after the board's choice, in order.
+#[cfg(feature = "tier0")]
+const PROBE_ORDER: &[&str] = &[
+    "qmc5883l",
+    "ist8310",
+    #[cfg(feature = "tier1")]
+    "lis3mdl",
+    #[cfg(feature = "tier1")]
+    "hmc5883l",
+    #[cfg(feature = "tier1")]
+    "ak09916",
+    #[cfg(feature = "tier1")]
+    "rm3100",
+];
+
+/// Room for every (id, address) pair [`probe`] can try.
+#[cfg(all(feature = "tier0", not(feature = "tier1")))]
+const MAX_TRIES: usize = 4;
+#[cfg(feature = "tier1")]
+const MAX_TRIES: usize = 12;
 
 /// Finds a magnetometer on `bus`: the board file's choice first
 /// (`preferred` id at `preferred_addr`), then every driver of this family
@@ -87,13 +121,14 @@ pub fn probe<S, B: I2c>(
     sensor: SensorId,
 ) -> Result<(crate::MagDevice<S, B>, u8), B> {
     let mut bus = bus;
-    let mut tries: [(&str, u8); 4] = [("", 0); 4];
+    use crate::MagDevice as M;
+    let mut tries: [(&str, u8); MAX_TRIES] = [("", 0); MAX_TRIES];
     let mut n = 0;
     if !addresses(preferred).is_empty() {
         tries[0] = (preferred, preferred_addr);
         n = 1;
     }
-    for id in ["qmc5883l", "ist8310"] {
+    for &id in PROBE_ORDER {
         for &a in addresses(id) {
             if n < tries.len() && !tries[..n].contains(&(id, a)) {
                 tries[n] = (id, a);
@@ -101,22 +136,28 @@ pub fn probe<S, B: I2c>(
             }
         }
     }
+    // One arm per driver: create, identify, hand the bus back on failure.
+    macro_rules! attempt {
+        ($bus:ident, $addr:ident, $module:ident, $variant:ident) => {{
+            let mut d = $module::Driver::new($bus, $addr, sensor);
+            if d.init().is_ok() {
+                return Ok((M::$variant(d), $addr));
+            }
+            d.release()
+        }};
+    }
     for &(id, addr) in &tries[..n] {
         bus = match id {
-            "qmc5883l" => {
-                let mut d = qmc5883l::Driver::new(bus, addr, sensor);
-                if d.init().is_ok() {
-                    return Ok((crate::MagDevice::Qmc5883l(d), addr));
-                }
-                d.release()
-            }
-            _ => {
-                let mut d = ist8310::Driver::new(bus, addr, sensor);
-                if d.init().is_ok() {
-                    return Ok((crate::MagDevice::Ist8310(d), addr));
-                }
-                d.release()
-            }
+            "qmc5883l" => attempt!(bus, addr, qmc5883l, Qmc5883l),
+            #[cfg(feature = "tier1")]
+            "lis3mdl" => attempt!(bus, addr, lis3mdl, Lis3mdl),
+            #[cfg(feature = "tier1")]
+            "hmc5883l" => attempt!(bus, addr, hmc5883l, Hmc5883l),
+            #[cfg(feature = "tier1")]
+            "ak09916" => attempt!(bus, addr, ak09916, Ak09916),
+            #[cfg(feature = "tier1")]
+            "rm3100" => attempt!(bus, addr, rm3100, Rm3100),
+            _ => attempt!(bus, addr, ist8310, Ist8310),
         };
     }
     Err(bus)
