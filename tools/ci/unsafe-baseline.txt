@@ -1,0 +1,34 @@
+count crates/board/src/placement/tests.rs 1
+count crates/firmware/build.rs 1
+count crates/firmware/src/bench.rs 1
+count crates/firmware/src/log.rs 9
+count crates/firmware/src/main.rs 9
+count crates/platform-embassy/src/bdshot.rs 17
+count crates/platform-embassy/src/board.rs 1
+count crates/platform-embassy/src/dfu.rs 6
+count crates/platform-embassy/src/dshot.rs 9
+count crates/platform-embassy/src/gpio.rs 1
+count crates/platform-embassy/src/i2c.rs 6
+count crates/platform-embassy/src/onewire.rs 9
+count crates/platform-embassy/src/param_flash.rs 9
+count crates/platform-embassy/src/pwm.rs 8
+count crates/platform-embassy/src/uart.rs 7
+count crates/platform-embassy/src/watchdog.rs 4
+forbid crates/bus/src/lib.rs
+forbid crates/core-allocation/src/lib.rs
+forbid crates/core-autopilot/src/lib.rs
+forbid crates/core-control/src/lib.rs
+forbid crates/core-estimator/src/lib.rs
+forbid crates/core-math/src/lib.rs
+forbid crates/core-types/src/lib.rs
+forbid crates/core-vehicle/src/lib.rs
+forbid crates/crtp/src/lib.rs
+forbid crates/esc/src/lib.rs
+forbid crates/log/src/lib.rs
+forbid crates/mavlink/src/lib.rs
+forbid crates/plain-derive/src/lib.rs
+forbid crates/plain/src/lib.rs
+forbid sim/physics/src/lib.rs
+forbid sim/sensors/src/lib.rs
+forbid sim/simlink/src/lib.rs
+forbid sim/vehicles/src/lib.rs
