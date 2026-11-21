@@ -92,6 +92,7 @@ two-slot format):
 | F10 | C | The land detector does not look at horizontal motion or rotation (sliding on a slope, hanging on an obstacle). | PX4 and ArduPilot require both. | With H1 below. |
 | F11 | C | Home is kept between flights; carrying the vehicle further than the radius refuses arming. | - | Clear home on disarm. |
 | F12 | C | The fence configuration is not validated; matters when D12 makes it parameters. | ArduPilot rejects a radius under the margin. | With D12. |
+| F13 | A | Found while closing F3: the position-valid flag drops one second after the gate starts refusing GNSS, four seconds before the estimator resets to it; PositionHold has fallen back to AltHold by then and the vehicle drifts with the wind (83 m in 30 s at 3.4 m/s in a probe run), with nobody on the sticks in a Return or a mission. | PX4 stays valid on dead reckoning from the fused velocity until the reset. | An estimator package of its own: how long a position may be held on dead reckoning, and the scenarios that bound it. |
 
 Accepted differences: the fence action is not overridable by a mode change
 (ArduPilot offers the same as an option); Return always climbs to the
