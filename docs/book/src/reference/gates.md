@@ -1,8 +1,11 @@
 # CI gates
 
-`bash tools/ci/kapilar.sh [gate...]` runs them (all by default); CI runs
-each as one step. Gate names are still Turkish (`kapilar` = gates); they
-are migrated gradually.
+`bash tools/ci/kapilar.sh [gate...]` runs them (all by default, in the
+order `bicim lint test loom nostd bagimlilik lisans yasakli boyut hotpath
+senaryo boardlint docs jsbsim`). The gates are run locally: GitHub Actions
+is turned off for the repository (since 2026-11-20), although
+`.github/workflows/ci.yml` still calls each gate as one step. Gate names
+are still Turkish (`kapilar` = gates); they are migrated gradually.
 
 | Gate | Checks |
 |---|---|

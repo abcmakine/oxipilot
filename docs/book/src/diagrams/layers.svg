@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Layers and the dependency rule. Hand-written; checked against the
+     Cargo.toml files of the workspace (2026-11-21), ADR-0003, ADR-0004,
+     ADR-0010 and the bagimlilik gate of tools/ci/kapilar.sh. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 712" width="960" height="712" role="img" aria-labelledby="t d" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+  <title id="t">Oxipilot layers and the dependency rule</title>
+  <desc id="d">The ground station talks to the vehicle over MAVLink 2 only. The firmware, sim-runner and the GPL host tools run the core. The core crates depend on nothing below them; the platform-side crates use core-types and the Apache-2.0 interfaces; Apache-2.0 crates never depend on a GPL crate, and the core never depends on oxi-hal, platform crates or Embassy.</desc>
+  <style>
+    .t { font-size: 20px; font-weight: 700; fill: #0f172a; }
+    .sub { font-size: 12.5px; fill: #334155; }
+    .h { font-size: 14px; font-weight: 700; fill: #0f172a; }
+    .l { font-size: 13px; fill: #0f172a; }
+    .s { font-size: 11.5px; fill: #334155; }
+    .m { font-size: 12px; fill: #0f172a; font-family: Consolas, 'DejaVu Sans Mono', Menlo, monospace; }
+    .bad { font-size: 11.5px; fill: #b91c1c; font-weight: 600; }
+    .c { text-anchor: middle; }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/>
+    </marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#b91c1c"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="958" height="710" rx="12" fill="#f8fafc" stroke="#64748b" stroke-width="2"/>
+
+  <text x="24" y="34" class="t">Layers and the dependency rule</text>
+  <text x="24" y="54" class="sub">Arrows point from a crate to what it may depend on (ADR-0003, ADR-0004, ADR-0010; gate bagimlilik).</text>
+
+  <!-- Ground station -->
+  <rect x="330" y="68" width="300" height="52" rx="8" fill="#e2e8f0" stroke="#475569" stroke-width="1.5"/>
+  <text x="480" y="90" class="h c">OxiDeck ground station</text>
+  <text x="480" y="108" class="s c">separate repository (ADR-0011)</text>
+  <line x1="400" y1="120" x2="185" y2="150" stroke="#475569" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <line x1="560" y1="120" x2="775" y2="150" stroke="#475569" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="480" y="140" class="s c">MAVLink 2 only: USB, Crazyflie radio or BLE, UDP in SITL</text>
+
+  <!-- Runners of the core -->
+  <rect x="40" y="152" width="290" height="64" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+  <text x="185" y="175" class="h c">sim-runner (GPL)</text>
+  <text x="185" y="194" class="s c">SITL, scenarios, JSBSim bridge;</text>
+  <text x="185" y="208" class="s c">uses the Apache sim models below</text>
+
+  <rect x="350" y="152" width="260" height="64" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+  <text x="480" y="175" class="h c">Host tools (GPL)</text>
+  <text x="480" y="194" class="s c">replay, logdec, msp-bench, paramgen;</text>
+  <text x="480" y="208" class="s c">they link the core and oxi-log</text>
+
+  <rect x="630" y="152" width="290" height="64" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+  <text x="775" y="175" class="h c">firmware (GPL, the F405 binary)</text>
+  <text x="775" y="194" class="s c">the only place where core and</text>
+  <text x="775" y="208" class="s c">platform are joined; outside the workspace</text>
+
+  <line x1="185" y1="216" x2="185" y2="258" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+  <line x1="480" y1="216" x2="480" y2="258" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+  <line x1="660" y1="216" x2="532" y2="258" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+  <line x1="800" y1="216" x2="800" y2="258" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+
+  <!-- Core -->
+  <rect x="40" y="260" width="500" height="216" rx="10" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.8"/>
+  <text x="56" y="282" class="h">Core: core-* (GPL, no_std)</text>
+  <text x="56" y="300" class="s">no HAL, no clock, no globals, no allocation after init, no f64, no panics</text>
+  <rect x="60" y="310" width="460" height="36" rx="6" fill="#ffffff" stroke="#1d4ed8"/>
+  <text x="290" y="333" class="m c">core-autopilot   Autopilot::step(t, &amp;Inputs) -&gt; Outputs</text>
+
+  <rect x="60" y="356" width="108" height="32" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+  <text x="114" y="376" class="m c" font-size="11">core-estimator</text>
+  <rect x="177" y="356" width="108" height="32" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+  <text x="231" y="376" class="m c" font-size="11">core-control</text>
+  <rect x="294" y="356" width="108" height="32" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+  <text x="348" y="376" class="m c" font-size="11">core-allocation</text>
+  <rect x="411" y="356" width="108" height="32" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+  <text x="465" y="376" class="m c" font-size="11">core-vehicle</text>
+
+  <rect x="60" y="396" width="108" height="32" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+  <text x="114" y="416" class="m c" font-size="11">core-mission</text>
+  <rect x="177" y="396" width="108" height="32" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+  <text x="231" y="416" class="m c" font-size="11">core-compliance</text>
+  <rect x="294" y="396" width="108" height="32" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+  <text x="348" y="416" class="m c" font-size="11">oxi-params</text>
+  <rect x="411" y="396" width="108" height="32" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+  <text x="465" y="416" class="m c" font-size="11">core-math</text>
+
+  <rect x="60" y="436" width="460" height="28" rx="5" fill="#ffffff" stroke="#1d4ed8"/>
+  <text x="290" y="455" class="m c" font-size="11">core-types: Inputs, Outputs, Timestamp, events</text>
+
+  <!-- Platform side -->
+  <rect x="600" y="260" width="320" height="216" rx="10" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.8"/>
+  <text x="616" y="282" class="h">Platform side (GPL)</text>
+  <text x="616" y="300" class="s">the core never sees it; it uses core-types</text>
+  <rect x="620" y="310" width="135" height="34" rx="5" fill="#ffffff" stroke="#6d28d9"/>
+  <text x="687" y="331" class="m c" font-size="11">platform-embassy</text>
+  <rect x="765" y="310" width="135" height="34" rx="5" fill="#ffffff" stroke="#6d28d9"/>
+  <text x="832" y="331" class="m c" font-size="11">oxi-drivers</text>
+  <rect x="620" y="352" width="135" height="34" rx="5" fill="#ffffff" stroke="#6d28d9"/>
+  <text x="687" y="373" class="m c" font-size="11">oxi-bus</text>
+  <rect x="765" y="352" width="135" height="34" rx="5" fill="#ffffff" stroke="#6d28d9"/>
+  <text x="832" y="373" class="m c" font-size="11">oxi-log</text>
+  <rect x="620" y="394" width="135" height="34" rx="5" fill="#ffffff" stroke="#6d28d9"/>
+  <text x="687" y="415" class="m c" font-size="11">oxi-report</text>
+  <rect x="765" y="394" width="135" height="34" rx="5" fill="#ffffff" stroke="#6d28d9"/>
+  <text x="832" y="415" class="m c" font-size="11">oxi-osd</text>
+  <text x="620" y="452" class="s">platform-embassy: STM32F4 on Embassy,</text>
+  <text x="620" y="466" class="s">async for I/O only (ADR-0002)</text>
+
+  <line x1="600" y1="380" x2="544" y2="380" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+
+  <!-- Between the middle row and the Apache row -->
+  <line x1="300" y1="478" x2="300" y2="516" stroke="#b91c1c" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#r)"/>
+  <path d="M292,489 L308,505 M308,489 L292,505" stroke="#b91c1c" stroke-width="2.5"/>
+  <text x="316" y="502" class="bad">core to oxi-hal, platform-*, embassy-*: forbidden</text>
+
+  <line x1="660" y1="478" x2="660" y2="516" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="670" y="502" class="s">allowed</text>
+
+  <line x1="880" y1="516" x2="880" y2="480" stroke="#b91c1c" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#r)"/>
+  <path d="M872,489 L888,505 M888,489 L872,505" stroke="#b91c1c" stroke-width="2.5"/>
+  <text x="864" y="502" class="bad" text-anchor="end">Apache to GPL: never</text>
+
+  <!-- Apache-2.0 -->
+  <rect x="40" y="518" width="880" height="128" rx="10" fill="#dcfce7" stroke="#15803d" stroke-width="1.8"/>
+  <text x="56" y="540" class="h">Interfaces, models and tools (Apache-2.0)</text>
+  <text x="56" y="558" class="s">depend only on Apache-2.0 crates; so the HAL counts time in u64 microseconds, not in the core's Timestamp</text>
+  <rect x="60" y="568" width="135" height="30" rx="5" fill="#ffffff" stroke="#15803d"/>
+  <text x="127" y="588" class="m c" font-size="11">oxi-hal</text>
+  <rect x="203" y="568" width="135" height="30" rx="5" fill="#ffffff" stroke="#15803d"/>
+  <text x="270" y="588" class="m c" font-size="11">oxi-board</text>
+  <rect x="346" y="568" width="135" height="30" rx="5" fill="#ffffff" stroke="#15803d"/>
+  <text x="413" y="588" class="m c" font-size="11">oxi-mavlink</text>
+  <rect x="489" y="568" width="135" height="30" rx="5" fill="#ffffff" stroke="#15803d"/>
+  <text x="556" y="588" class="m c" font-size="11">oxi-plain</text>
+  <rect x="632" y="568" width="135" height="30" rx="5" fill="#ffffff" stroke="#15803d"/>
+  <text x="699" y="588" class="m c" font-size="11">oxi-crtp</text>
+  <rect x="775" y="568" width="125" height="30" rx="5" fill="#ffffff" stroke="#15803d"/>
+  <text x="837" y="588" class="m c" font-size="11">oxi-esc</text>
+  <rect x="60" y="606" width="420" height="28" rx="5" fill="#ffffff" stroke="#15803d"/>
+  <text x="270" y="625" class="m c" font-size="11">sim-physics, sim-sensors, sim-vehicles, oxi-simlink</text>
+  <rect x="490" y="606" width="410" height="28" rx="5" fill="#ffffff" stroke="#15803d"/>
+  <text x="695" y="625" class="m c" font-size="11">boardlint, fwstamp, hotpath, logget</text>
+
+  <!-- Legend -->
+  <line x1="40" y1="676" x2="84" y2="676" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="92" y="680" class="s">may depend on</text>
+  <line x1="200" y1="676" x2="244" y2="676" stroke="#b91c1c" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#r)"/>
+  <text x="252" y="680" class="s">forbidden, checked by the gates</text>
+  <rect x="460" y="668" width="14" height="14" fill="#dbeafe" stroke="#1d4ed8"/>
+  <text x="480" y="680" class="s">core</text>
+  <rect x="524" y="668" width="14" height="14" fill="#ede9fe" stroke="#6d28d9"/>
+  <text x="544" y="680" class="s">platform</text>
+  <rect x="610" y="668" width="14" height="14" fill="#fef3c7" stroke="#b45309"/>
+  <text x="630" y="680" class="s">runs the core</text>
+  <rect x="726" y="668" width="14" height="14" fill="#dcfce7" stroke="#15803d"/>
+  <text x="746" y="680" class="s">Apache-2.0</text>
+  <text x="40" y="700" class="s">firmware and platform-embassy build for thumbv7em-none-eabihf and are outside the main workspace.</text>
+</svg>

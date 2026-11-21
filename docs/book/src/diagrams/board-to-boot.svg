@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- From a board file to a running board. Hand-written; checked against
+     crates/firmware/build.rs, tools/boardlint, tools/fwstamp,
+     crates/board/src/image.rs, getting-started/board.md (flash layout)
+     and subsystems/firmware-boot.md (boot sequence), 2026-11-21. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 700" width="960" height="700" role="img" aria-labelledby="t d" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+  <title id="t">From board file to running board</title>
+  <desc id="d">The board file, the MCU table, the driver manifest and the task manifest are read by boardlint, which writes the board image (.oxb), and by the firmware build, whose build.rs generates the link layout, the executors, the spawn lists and the topic types. The binary is converted with llvm-objcopy, stamped with its length and CRC by fwstamp and flashed at 0x08000000 (0x08004000 after a kept bootloader); the image goes to sector 11 at 0x080E0000; parameters live in sector 10. At boot the firmware loads parameters, reads and checks the image, checks its own CRC, sets up the sensors and ports the image names, builds the core and starts the control timer and the tasks.</desc>
+  <style>
+    .t { font-size: 20px; font-weight: 700; fill: #0f172a; }
+    .sub { font-size: 12.5px; fill: #334155; }
+    .h { font-size: 13px; font-weight: 700; fill: #0f172a; }
+    .s { font-size: 11px; fill: #334155; }
+    .m { font-size: 11.5px; fill: #0f172a; font-family: Consolas, 'DejaVu Sans Mono', Menlo, monospace; }
+    .c { text-anchor: middle; }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#0f172a"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="958" height="698" rx="12" fill="#f8fafc" stroke="#64748b" stroke-width="2"/>
+  <text x="24" y="34" class="t">From board file to running board</text>
+  <text x="24" y="54" class="sub">One firmware binary; the hardware is data (ADR-0008). Pins, timers, buses and rates live only in boards/*.toml.</text>
+
+  <!-- Input files -->
+  <text x="20" y="84" class="h">Data files</text>
+  <rect x="20" y="92" width="210" height="48" rx="6" fill="#dcfce7" stroke="#15803d"/>
+  <text x="30" y="111" class="m">boards/&lt;board&gt;.toml</text>
+  <text x="30" y="128" class="s">pins, buses, sensors, outputs, loop_hz</text>
+  <rect x="20" y="150" width="210" height="48" rx="6" fill="#dcfce7" stroke="#15803d"/>
+  <text x="30" y="169" class="m">mcu/stm32f405.toml</text>
+  <text x="30" y="186" class="s">pin functions, timers, DMA, cores</text>
+  <rect x="20" y="208" width="210" height="48" rx="6" fill="#dcfce7" stroke="#15803d"/>
+  <text x="30" y="227" class="m">drivers/manifest.toml</text>
+  <text x="30" y="244" class="s">drivers, their bus and tier</text>
+  <rect x="20" y="266" width="210" height="48" rx="6" fill="#dcfce7" stroke="#15803d"/>
+  <text x="30" y="285" class="m">firmware/tasks.toml</text>
+  <text x="30" y="302" class="s">tasks, topics, shared statics</text>
+
+  <g stroke="#0f172a" stroke-width="1.5">
+    <line x1="230" y1="116" x2="250" y2="116"/>
+    <line x1="230" y1="174" x2="250" y2="174"/>
+    <line x1="230" y1="232" x2="250" y2="232"/>
+    <line x1="230" y1="290" x2="250" y2="290"/>
+    <line x1="250" y1="116" x2="250" y2="350"/>
+  </g>
+  <line x1="250" y1="130" x2="278" y2="130" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+  <line x1="250" y1="350" x2="278" y2="350" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="20" y="336" class="s">All four are read by both paths;</text>
+  <text x="20" y="350" class="s">the build reads the board file only</text>
+  <text x="20" y="364" class="s">with OXI_BOARD=&lt;file&gt; (else the</text>
+  <text x="20" y="378" class="s">MCU's default link and placement).</text>
+
+  <!-- Path 1: board image -->
+  <rect x="280" y="80" width="230" height="110" rx="8" fill="#ffffff" stroke="#15803d" stroke-width="1.5"/>
+  <text x="292" y="100" class="h">boardlint</text>
+  <text x="292" y="118" class="s">pin can do the function, no conflicts,</text>
+  <text x="292" y="133" class="s">timer and DMA solved, drivers known,</text>
+  <text x="292" y="148" class="s">placement against tasks and cores,</text>
+  <text x="292" y="163" class="s">every static a topic or listed</text>
+  <text x="292" y="180" class="s">(gate boardlint, every board file)</text>
+  <line x1="510" y1="135" x2="548" y2="135" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+
+  <rect x="550" y="100" width="170" height="70" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
+  <text x="635" y="122" class="m c">&lt;board&gt;.oxb</text>
+  <text x="635" y="140" class="s c">board image: OXB1,</text>
+  <text x="635" y="155" class="s c">records, CRC-32</text>
+  <line x1="720" y1="135" x2="758" y2="135" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="739" y="124" class="s c">dfu-util</text>
+
+  <!-- Path 2: firmware -->
+  <rect x="280" y="226" width="230" height="200" rx="8" fill="#ffffff" stroke="#b45309" stroke-width="1.5"/>
+  <text x="292" y="246" class="h">firmware build</text>
+  <text x="292" y="262" class="m">cargo build --release</text>
+  <text x="292" y="284" class="s">firmware build.rs writes to OUT_DIR:</text>
+  <text x="300" y="300" class="s">memory.x moved by app_offset</text>
+  <text x="300" y="315" class="s">layout.rs: flash base, offset, length</text>
+  <text x="300" y="330" class="s">placement.rs, executors.rs:</text>
+  <text x="300" y="345" class="s">  executors, spawn lists (ADR-0031)</text>
+  <text x="300" y="360" class="s">topics.rs: topic types and lanes</text>
+  <text x="292" y="382" class="s">oxi-drivers build.rs: driver enums</text>
+  <text x="292" y="397" class="s">and create() from the manifest (tier)</text>
+  <text x="292" y="415" class="s">gates: boyut (size), hotpath</text>
+  <line x1="510" y1="250" x2="548" y2="250" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+
+  <rect x="550" y="226" width="170" height="48" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+  <text x="635" y="246" class="h c">ELF, then .bin</text>
+  <text x="635" y="263" class="m c">llvm-objcopy -O binary</text>
+  <line x1="635" y1="274" x2="635" y2="300" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+  <rect x="550" y="302" width="170" height="56" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+  <text x="635" y="322" class="m c">fwstamp file.bin</text>
+  <text x="635" y="339" class="s c">writes length and CRC-32</text>
+  <text x="635" y="352" class="s c">into the image, in place</text>
+  <line x1="720" y1="330" x2="758" y2="330" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="739" y="319" class="s c">dfu-util</text>
+
+  <!-- Flash map -->
+  <text x="760" y="84" class="h">STM32F405 flash</text>
+  <rect x="760" y="92" width="180" height="74" rx="6" fill="#dcfce7" stroke="#15803d" stroke-width="1.5"/>
+  <text x="770" y="111" class="h">sector 11</text>
+  <text x="770" y="127" class="m">0x080E0000</text>
+  <text x="770" y="144" class="s">board image (once per board)</text>
+  <text x="770" y="158" class="s">read at every boot</text>
+  <rect x="760" y="172" width="180" height="74" rx="6" fill="#e2e8f0" stroke="#475569" stroke-width="1.5"/>
+  <text x="770" y="191" class="h">sector 10</text>
+  <text x="770" y="207" class="m">0x080C0000</text>
+  <text x="770" y="224" class="s">parameters, written by the</text>
+  <text x="770" y="238" class="s">firmware on Save</text>
+  <rect x="760" y="252" width="180" height="174" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
+  <text x="770" y="271" class="h">sectors 0-9 (768 KB)</text>
+  <text x="770" y="287" class="m">0x08000000</text>
+  <text x="770" y="304" class="s">the stamped firmware</text>
+  <text x="770" y="326" class="s">A board that keeps its own</text>
+  <text x="770" y="340" class="s">bootloader links after it:</text>
+  <text x="770" y="356" class="m">0x08004000</text>
+  <text x="770" y="372" class="s">on the Crazyflie (app_offset</text>
+  <text x="770" y="386" class="s">0x4000; OXI_BOARD build)</text>
+
+  <!-- Boot -->
+  <text x="20" y="470" class="h">Boot (crates/firmware/src/main.rs; Firmware boot page)</text>
+  <g>
+    <rect x="20" y="482" width="140" height="92" rx="8" fill="#ffffff" stroke="#475569"/>
+    <text x="30" y="500" class="h">1 start</text>
+    <text x="30" y="517" class="s">VTOR if app_offset;</text>
+    <text x="30" y="532" class="s">DFU request? reset</text>
+    <text x="30" y="547" class="s">cause from RCC_CSR</text>
+    <rect x="176" y="482" width="140" height="92" rx="8" fill="#ffffff" stroke="#475569"/>
+    <text x="186" y="500" class="h">2 parameters</text>
+    <text x="186" y="517" class="s">pending save written,</text>
+    <text x="186" y="532" class="s">stored table loaded</text>
+    <text x="186" y="547" class="s">over the defaults</text>
+    <rect x="332" y="482" width="140" height="92" rx="8" fill="#dcfce7" stroke="#15803d"/>
+    <text x="342" y="500" class="h">3 board image</text>
+    <text x="342" y="517" class="s">CRC, app_offset and</text>
+    <text x="342" y="532" class="s">loop_hz must fit this</text>
+    <text x="342" y="547" class="s">build; clocks from</text>
+    <text x="342" y="562" class="s">its crystal value</text>
+    <rect x="488" y="482" width="140" height="92" rx="8" fill="#ffffff" stroke="#475569"/>
+    <text x="498" y="500" class="h">4 firmware CRC</text>
+    <text x="498" y="517" class="s">flash against the</text>
+    <text x="498" y="532" class="s">fwstamp values;</text>
+    <text x="498" y="547" class="s">mismatch: arming</text>
+    <text x="498" y="562" class="s">refused</text>
+    <rect x="644" y="482" width="140" height="92" rx="8" fill="#ffffff" stroke="#475569"/>
+    <text x="654" y="500" class="h">5 hardware</text>
+    <text x="654" y="517" class="s">IMU, barometer, ports,</text>
+    <text x="654" y="532" class="s">GNSS, compass, LEDs,</text>
+    <text x="654" y="547" class="s">motors: only what the</text>
+    <text x="654" y="562" class="s">image names</text>
+    <rect x="800" y="482" width="140" height="92" rx="8" fill="#dbeafe" stroke="#1d4ed8"/>
+    <text x="810" y="500" class="h">6 run</text>
+    <text x="810" y="517" class="s">Autopilot::new(Config);</text>
+    <text x="810" y="532" class="s">watchdog; TIM6 at</text>
+    <text x="810" y="547" class="s">loop_hz; the placed</text>
+    <text x="810" y="562" class="s">tasks start</text>
+  </g>
+  <g stroke="#0f172a" stroke-width="1.5" marker-end="url(#a)">
+    <line x1="160" y1="528" x2="174" y2="528"/>
+    <line x1="316" y1="528" x2="330" y2="528"/>
+    <line x1="472" y1="528" x2="486" y2="528"/>
+    <line x1="628" y1="528" x2="642" y2="528"/>
+    <line x1="784" y1="528" x2="798" y2="528"/>
+  </g>
+  <text x="20" y="604" class="s">A boot fault (no image, an image this build does not fit, IMU missing, CRC mismatch, parameter store fault) is reported in the boot STATUSTEXT and</text>
+  <text x="20" y="620" class="s">sets Config::platform_fault: the core refuses every arm with PlatformFault. A missing crystal value is only a warning.</text>
+  <text x="20" y="646" class="s">Adding a board (its drivers already in the binary): one TOML file and its image; a rebuild only for a link offset or a placement other than the MCU default.</text>
+  <text x="20" y="672" class="s">The firmware never branches on a board's name. The exact commands are on the page Running on a board.</text>
+</svg>

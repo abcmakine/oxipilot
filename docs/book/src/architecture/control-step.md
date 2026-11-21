@@ -10,6 +10,29 @@ The rule behind all of it: `Autopilot::step(t, &Inputs) -> Outputs`
 reads no clock, does no I/O and allocates nothing. Whoever calls it owns
 time, sensors and actuators ([Layers and the core contract](overview.md)).
 
+![One control step on the board: sources, Inputs, the phases of
+Autopilot::step, Outputs and what reads them](../diagrams/control-step.svg)
+
+The diagram is the board's step, left to right. The TIM6 interrupt reads
+the clock once (the red box: the only place time enters), reads the IMU
+itself, and takes from each bus topic only a sample newer than the one it
+handed over last step. Those become one `Inputs`. `Autopilot::step` runs
+its phases in a fixed order: time check, sensor health and calibrations,
+the InEKF, the compliance verdict, RC, parameters and commands,
+supervision (failsafe), then the control chain of ADR-0030 (outer loop for
+height and position, attitude P, PX4's rate PID) and the mixer of
+ADR-0019. What comes out drives the motors, the flight log, the
+STATUSTEXT notices and the output topics, and only then is the watchdog
+fed.
+
+*Text version:* t = now - t0 (once) -> IMU read + newest BARO, rc::FRAME,
+gnss::FIX, mag::SAMPLE, battery::SAMPLE, bdshot::SAMPLE, COMMANDS,
+params::CHANGES, flags -> Inputs -> step: 1 time, 2 sensors, 3 InEKF, 3b
+compliance, 4-5 RC/params/commands, 6 supervise, 7 outer loop -> attitude
+P -> rate PID -> Mixer::allocate -> Outputs -> Motors::update,
+log::Feed::step, notices::scan, OUTPUTS/EVENT_OUTPUTS, params::TABLE,
+wdg.feed().
+
 ## On the board: one TIM6 interrupt
 
 ```text
@@ -24,10 +47,17 @@ time, sensors and actuators ([Layers and the core contract](overview.md)).
  |  baro   BARO topic, newest sample if new           <- baro_task (I/O, every 31 ms)
  |  params params::CHANGES, up to 4, stamped t        <- PARAM_SET   (mavlink_link)
  |  cmds   COMMANDS, up to 4 per step, stamped t      <- COMMAND_LONG (mavlink_link)
- |  rc     rc::FRAME, newest frame if new, stamped t  <- rc::task (CRSF, DMA)
+ |  bat    battery::SAMPLE, newest if new, stamped t  <- battery task (ADC) or syslink
+ |  rc     rc::FRAME, newest frame if new, stamped t  <- rc::task (CRSF, DMA), links
+ |  gnss   gnss::FIX, newest if new                   <- gnss task
+ |  mag    mag::SAMPLE, newest if new                 <- mag task
+ |  rpm    bdshot::SAMPLE, newest if new, stamped t   <- bdshot task (MOT_BIDIR 1)
+ |  flags  GCS_HEARTBEATS changed, escid::held || power_hold, load window
  |              |
  |              v
- |        Inputs { imu, baro, rc, params, commands, motor_outputs_held, ..empty }
+ |        Inputs { imu, baro, esc_rpm, battery, gnss, mag, rc, params,
+ |                 commands, motor_outputs_held, system_overloaded,
+ |                 gcs_heartbeat, ..empty }
  |              |
  |              v
  |   o = Autopilot::step(t, &inputs)                  (the core, see below)
@@ -56,8 +86,9 @@ Details that matter when you change this path:
 - **Time.** `t0_us` is taken when `Ctrl` is built; every input of the
   step carries the same `t`. The barometer sample keeps the time its task
   stamped (`Timestamp` from the same `t0_us`).
-- **Only new data enters.** The baro and RC topics are compared with the
-  `published()` count already handed over (`baro_seen`, `rc_seen`); a
+- **Only new data enters.** Every topic input (baro, RC, battery, GNSS,
+  compass, ESC rpm) is compared with the `published()` count already
+  handed over (`baro_seen`, `rc_seen`, `battery_seen`, ...); a
   step without a new frame passes `None`, which the core reads as "no
   frame this step", not as a lost link.
 - **Commands per step.** The firmware drains up to the core's
@@ -255,6 +286,32 @@ from a log header and feeds it the logged `Inputs`; see
 | `led::task` | I/O executor | mode for the LED pattern |
 | `vtx::task` | I/O executor | armed flag (power and pit mode) |
 | `log::run` (normal mode) | thread mode | outputs at 25 Hz |
+
+## Around the step: tasks and topics
+
+![Tasks, the control interrupt and bus topics on the F405, from
+crates/firmware/tasks.toml](../diagrams/tasks-topics.svg)
+
+The step does not talk to the I/O tasks directly: everything goes through
+`oxi-bus` topics, declared with their publishers and readers in the task
+manifest `crates/firmware/tasks.toml` (ADR-0031). On the F405 there are
+three execution contexts on one core: the control interrupt (TIM6, the
+`[control]` entry of the manifest), the I/O interrupt executor with
+sixteen tasks (its root is `mavlink_usb`), and the thread-mode executor
+with the log writer alone. The table lists the sixteen topics: the
+control interrupt publishes three (blue rows), reads eight (amber rows),
+and five pass between I/O tasks only. Today every topic is the `Local`
+lane: one core, one image, the MCU file's default placement. How the
+bus and the placement work in detail: [Timing](timing.md#the-bus-between-tasks).
+
+*Text version:* control publishes outputs (read by log_encoder,
+hover_save, led, osd, vtx, links), event_outputs (log_encoder),
+params_table (hover_save, battery, osd, vtx, mag, links). Control reads
+commands and param_changes (from the links), rc_frame (rc, links), baro
+(baro), battery (battery, syslink), gnss_fix (gnss), mag (mag), esc_rpm
+(bdshot). I/O only: gnss_raw and gnss_status (gnss), rc_device (rc),
+vtx_status (vtx) to the links; osd_table (links) to osd and the links.
+"links" are `mavlink_usb` and `radio_link`.
 
 The ground-station side of this loop is the next page:
 [Life of a ground-station command](ground-command.md).

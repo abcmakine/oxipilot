@@ -11,7 +11,8 @@ Plan §6.7. Every board, driver and port is to carry a `support` and a
 | **Deprecated** | 12 months without maintenance | One release with a warning, then removed |
 
 **Not implemented yet:** the board and driver files do not have these
-fields, and `boardlint` does not check them. Until then the GEPRC
-GEP-F405-HD v1 is the only board run on hardware; `boards/ornek-f405.toml`
-is an example; `boards/crazyflie-2-1.toml` (ADR-0024) is described and
-linted, and the firmware builds for it, but it has not run on a vehicle.
+fields, and `boardlint` does not check them. Until then two boards have
+run on hardware (2026-11-21): the GEPRC GEP-F405-HD v1 (bench, propellers
+off) and the Crazyflie 2.1+ (`boards/crazyflie-2-1.toml`, ADR-0024;
+flashed, thrust hops, no real flight yet); `boards/ornek-f405.toml` is an
+example.

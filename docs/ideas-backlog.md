@@ -11,14 +11,16 @@ typestate, Wasm and `no_std` ML are already in place. Today: Embassy only
 for I/O (ADR-0002); no RTIC, no typestate API, no Wasm, no ML runtime. The
 plan has an ML *policy runtime* for Tier 2 (§3.4), not today.
 
+"State today" was last checked on 2026-11-21.
+
 | # | Idea | Fits the plan | State today | Verdict |
 |---|---|---|---|---|
-| 1 | Formal verification (Kani / Verus) of the core; Ferrocene for DO-178C | Yes: plan §3.5 Ferrocene, Phase 3 certification; binding rule 6 (no panics in the core) | Rules enforced by CI gates and tests, not proofs | **Take, early and small** |
+| 1 | Formal verification (Kani / Verus) of the core; Ferrocene for DO-178C | Yes: plan §3.5 Ferrocene, Phase 3 certification; binding rule 6 (no panics in the core) | Rules enforced by gates and tests, not proofs; one model check (loom) of the bus's cross-core cell (ADR-0031) | **Take, early and small** |
 | 2 | Factor-graph / sliding-window navigation, tightly coupled fusion, GNSS spoofing detection | Partly: the plan's estimator is the InEKF (§3.1), which the review itself names as the alternative to EKF | InEKF running; loosely coupled GNSS; innovation gates; GNSS-free flight with pseudo-measurements | **Take the spoofing check; keep InEKF** |
 | 3 | Zero-trust bus: Cyphal/DroneCAN with authenticated nodes, secure boot, encrypted blackbox | Yes: plan §5.7 DroneCAN/Cyphal for peripherals; compliance by design | No CAN yet; firmware CRC check at boot; plain-text flight log | **Take later, in steps** |
-| 4 | Heterogeneous SoC (Cortex-A + Cortex-M), shared-memory IPC instead of UART/MAVLink | Yes: Tier 2 is Linux/Cortex-A (§5.5); the core is platform-free (ADR-0003), so a shared-memory platform is a new `platform-*` | F405 only | **Keep for Tier 2** |
+| 4 | Heterogeneous SoC (Cortex-A + Cortex-M), shared-memory IPC instead of UART/MAVLink | Yes: Tier 2 is Linux/Cortex-A (§5.5); the core is platform-free (ADR-0003), so a shared-memory platform is a new `platform-*` | STM32F405 boards only; ADR-0031 prepares the bus and a build-time task placement for more cores and images | **Keep for Tier 2** |
 | 5 | Swarm consensus and mesh routing in the flight controller | Partly: the plan wants two autopilots side by side for swarm simulation (rule 3), not swarm logic in the core | Rule 3 holds; no inter-vehicle link | **Park** |
-| 6 | Dynamic control allocation (embedded QP / active set), motor-out reconfiguration | Yes: plan §5.1 "allocation + vehicle plug-in", §3.2 INDI fault tolerance, TinyMPC (§3.3) | Fixed X-quad allocation with saturation handling | **Take, Phase 2** |
+| 6 | Dynamic control allocation (embedded QP / active set), motor-out reconfiguration | Yes: plan §5.1 "allocation + vehicle plug-in", §3.2 fault tolerance (written for INDI, which ADR-0030 replaced), TinyMPC (§3.3) | Pseudo-inverse of the frame's effectiveness matrix (quad, hexa, octo; ADR-0016, ADR-0019) with PX4's sequential desaturation and airmode; no motor-out reconfiguration | **Take, Phase 2** |
 
 ## What to do with each
 
@@ -54,8 +56,9 @@ plan has an ML *policy runtime* for Tier 2 (§3.4), not today.
 6. **Control allocation.** The plan's allocation layer is the place: an
    embedded QP (active set) with actuator limits and a motor-out mode,
    still bounded in time for Tier 0, measured on the board like the
-   estimator. Fits Phase 2 (multi-vehicle) and the INDI fault-tolerance
-   story.
+   estimator. Fits Phase 2 (multi-vehicle) and the plan's fault-tolerance
+   story (§3.2 told it for INDI; the rate loop is PX4's PID since
+   ADR-0030).
 
 ## Positioning
 
