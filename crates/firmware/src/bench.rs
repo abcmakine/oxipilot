@@ -20,6 +20,7 @@ fn imu(t_us: u64) -> ImuSample {
         gyro_rps: Vec3::new(0.001, -0.002, 0.0005),
         accel_mps2: Vec3::new(0.0, 0.0, -9.806_65),
         temp_c: 25.0,
+        gyro_clipped: false,
     }
 }
 

@@ -203,13 +203,15 @@ impl<B: SpiDevice> Core<B> {
         }
         let mut b = [0u8; 14];
         self.read_regs(ACCEL_XOUT_H, &mut b)?;
-        let f = |i: usize| f32::from(i16::from_be_bytes([b[2 * i], b[2 * i + 1]]));
+        let raw = |i: usize| i16::from_be_bytes([b[2 * i], b[2 * i + 1]]);
+        let f = |i: usize| f32::from(raw(i));
         Ok(ImuSample {
             t,
             id: self.sensor,
             accel_mps2: Vec3::new(f(0), f(1), f(2)) * ACCEL_MPS2_PER_LSB,
             gyro_rps: Vec3::new(f(3), f(4), f(5)) * GYRO_RPS_PER_LSB,
             temp_c: f(6) / TEMP_LSB_PER_C + TEMP_OFFSET_C,
+            gyro_clipped: super::gyro_clipped([raw(3), raw(4), raw(5)]),
         })
     }
 

@@ -98,13 +98,15 @@ impl<B: SpiDevice> Imu for Driver<B> {
         if buf[0] & 0x01 == 0 {
             return Err(DriverError::DataNotReady);
         }
-        let word = |i: usize| f32::from(i16::from_be_bytes([buf[1 + 2 * i], buf[2 + 2 * i]]));
+        let raw = |i: usize| i16::from_be_bytes([buf[1 + 2 * i], buf[2 + 2 * i]]);
+        let word = |i: usize| f32::from(raw(i));
         Ok(ImuSample {
             t,
             id: self.sensor,
             gyro_rps: Vec3::new(word(1), word(2), word(3)) * GYRO_RPS_PER_LSB,
             accel_mps2: Vec3::new(word(4), word(5), word(6)) * ACCEL_MPS2_PER_LSB,
             temp_c: word(0) * TEMP_C_PER_LSB,
+            gyro_clipped: super::gyro_clipped([raw(1), raw(2), raw(3)]),
         })
     }
 

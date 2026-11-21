@@ -143,6 +143,6 @@
   <!-- Footer -->
   <text x="24" y="604" class="s">Battery critical (BAT_CRIT_ACT): 1 Land (default), 2 Return when possible, else Land; no height estimate: the failsafe descent; a landing under way is kept.</text>
   <text x="24" y="622" class="s">Fence breach in the air: Return when that is the action and possible, else SafetyOverride; a battery action in force is not replaced.</text>
-  <text x="24" y="640" class="s">Return or Mission without position: SafetyOverride. Land without height: SafetyOverride. A thrust hop ends by itself (ramp down) and disarms.</text>
+  <text x="24" y="640" class="s">Return or Mission without position: SafetyOverride. Land without height: SafetyOverride. A thrust hop ends by itself (in the air with a height: Land; else a ramp down) and disarms.</text>
   <text x="24" y="666" class="s">Disarm in the air from a ground station is refused (NotLanded) unless forced (param2 21196); the RC arm switch, the kill switch and failsafe disarms are not refused.</text>
 </svg>

@@ -49,6 +49,35 @@ copyleft.
 - CI (A10) enforces this direction: no `core-*` → `oxi-hal` dependency; no
   `oxi-hal` → GPL dependency.
 
+## Update (2026-11-21, HL1): a sensor's limits travel with its sample
+
+The core sees measurements, not buses (`core-types::sensor`), so a
+property of the sensor that changes what a sample means is carried in the
+sample, set by the driver, not configured into the core:
+
+- `ImuSample::gyro_clipped`: at least one gyro axis read its full scale.
+  Each 16-bit IMU driver sets it from the raw count (99.9 % of the
+  converter's limit or beyond, `oxi_drivers::imu::gyro_clipped`; PX4's
+  driver library flags clipping per sample the same way, from the range
+  its driver set). The driver is the only place that knows the range it
+  configured. A clipped axis reads the full scale and never more (a
+  ±2000 °/s part tops out at 1999.94 °/s), so a threshold on the converted
+  value, which the estimator used before (35 rad/s), cannot see it, and a
+  threshold that would see it has to assume the range.
+- Why per sample and not a range in `EstimatorConfig` filled at boot from
+  `ImuCaps`: the flag is exact (the raw count, not a converted value
+  compared with a nominal range), survives the board rotation applied
+  after the driver (it is "any axis"), reaches the log and so the replay
+  without another header field, and needs no platform code to copy a
+  driver property into the core. `ImuCaps::gyro_range_rps` stays for the
+  platform's own use.
+- Cost: one byte per IMU sample in the log (schema 25); every place that
+  builds an `ImuSample` names the field. The simulator's IMU has no range
+  and never clips; `msp-bench` gets Betaflight's converted values and
+  sets it false.
+- What remains in the core is a plausibility bound beyond any gyro's range
+  (`GYRO_PLAUSIBLE_RPS`, ±4000 °/s): a bus or scale error, not a clip.
+
 ## Alternatives and why they were rejected
 - **Defining the whole surface ourselves:** gives full control, but every
   port would have to write adapters to wrap a ready-made HAL; this raises the

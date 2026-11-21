@@ -159,6 +159,7 @@ fn gyro_only(rate_hz: f64, seconds: f64, f: impl Fn(f64) -> [f64; 3]) -> Decoded
                         gyro_rps: Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32),
                         accel_mps2: Vec3::new(0.0, 0.0, -9.81),
                         temp_c: 30.0,
+                        gyro_clipped: false,
                     },
                 )
             })
@@ -395,6 +396,7 @@ fn synthetic_in(
             gyro_rps: Vec3::new(g[0] as f32, g[1] as f32, g[2] as f32),
             accel_mps2: Vec3::new(0.0, 0.0, -9.81),
             temp_c: 30.0,
+            gyro_clipped: false,
         }];
         let rc = k.is_multiple_of(20).then(|| {
             let mut ch = [1500u16; core_types::MAX_RC_CHANNELS];
