@@ -267,6 +267,9 @@ const GRAVITY_MPS2: f32 = 9.806_65;
 const POS_P: f32 = 1.0;
 /// PositionHold: horizontal-speed target limit while holding position, m/s.
 const POS_HOLD_MAX_MPS: f32 = 3.0;
+/// A braking landing takes its point once the horizontal speed is under
+/// this, m/s (ADR-0035).
+const BRAKE_DONE_MPS: f32 = 0.5;
 /// Return: arrival radius at home, m.
 const RTL_ARRIVE_RADIUS_M: f32 = 1.0;
 /// Return: speed must be below this on arrival, m/s.
@@ -498,6 +501,10 @@ pub struct Autopilot {
     /// The fence action is in force: manual modes are refused until the
     /// vehicle is back inside.
     fence_forced: bool,
+    /// The forced fence landing is still braking: its position target
+    /// follows the vehicle until it is slow, so it lands where it stops
+    /// (PX4), not back at the breach point (ADR-0035).
+    brake_to_stop: bool,
     /// `Inputs::motor_outputs_held` of the current step (ADR-0018).
     outputs_held: bool,
     /// `Inputs::system_overloaded` of the current step.
@@ -598,6 +605,7 @@ impl Autopilot {
             fence_step: StepResult::default(),
             fence_input: FenceInput::default(),
             fence_forced: false,
+            brake_to_stop: false,
             outputs_held: false,
             overloaded: false,
             esc_rpm_ok_t: None,
@@ -1164,6 +1172,10 @@ impl Autopilot {
                     }
                 } else if self.mode != FlightMode::SafetyOverride || self.fs_hold {
                     self.enter_failsafe(t, false, events);
+                    // PX4: brake, then land where it stopped; flying back
+                    // to the breach point would take it inside before the
+                    // touchdown (ADR-0035).
+                    self.brake_to_stop = true;
                 }
             }
         }
@@ -1195,6 +1207,7 @@ impl Autopilot {
         self.fs_prior = self.mode;
         self.fs_since = Some(t);
         self.fs_hold = hold && st.flags.vertical_valid;
+        self.brake_to_stop = false;
         self.vel_ctrl.reset();
         self.climb_ctrl.reset();
         self.landing_since = None;
@@ -1223,6 +1236,7 @@ impl Autopilot {
         self.vel_ctrl.reset();
         self.fs_since = None;
         self.fs_hold = false;
+        self.brake_to_stop = false;
         self.landing_since = None;
         self.idle_since = None;
         // The mode switch leaves Land on its next change, not on the next
@@ -1243,6 +1257,7 @@ impl Autopilot {
     fn enter_return(&mut self, t: Timestamp, events: &mut EventQueue) {
         let st = self.estimator.state(t);
         self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
+        self.brake_to_stop = false;
         self.rtl_alt_m = st
             .altitude_m()
             .max(self.home_alt_m + self.params.f32(params::RTL_RETURN_ALT));
@@ -1853,6 +1868,15 @@ impl Autopilot {
             let (s, c) = (libm::sinf(yaw), libm::cosf(yaw));
             [c * fwd - s * right, s * fwd + c * right]
         } else {
+            if self.brake_to_stop {
+                // Braking: the target rides with the vehicle (speed target
+                // zero) until it is slow; that point is where it lands.
+                if libm::sqrtf(vel[0] * vel[0] + vel[1] * vel[1]) > BRAKE_DONE_MPS {
+                    self.pos_sp_ne = pos;
+                } else {
+                    self.brake_to_stop = false;
+                }
+            }
             let v = [
                 POS_P * (self.pos_sp_ne[0] - pos[0]),
                 POS_P * (self.pos_sp_ne[1] - pos[1]),
@@ -1866,8 +1890,15 @@ impl Autopilot {
                 [0.0; 2]
             }
         };
-        // Geofence: the outward speed is capped so the vehicle stops inside.
-        let v_sp = self.compliance.limit_velocity_ne(&self.fence_input, v_sp);
+        // Geofence: the outward speed is capped so the vehicle stops inside
+        // (beyond the boundary it drives it back in). Not in the fence's
+        // own forced landing: that lands where it stopped, outside
+        // (ADR-0035).
+        let v_sp = if self.fence_forced && self.mode == FlightMode::SafetyOverride {
+            v_sp
+        } else {
+            self.compliance.limit_velocity_ne(&self.fence_input, v_sp)
+        };
         let a = self.vel_ctrl.update(v_sp, vel, dt, self.tilt_sat);
         let (roll, pitch, sat) = tilt_from_accel(
             a,
@@ -2706,6 +2737,12 @@ impl Autopilot {
                     reject(events, RejectReason::NotArmed);
                 } else if self.mode == FlightMode::ReturnToLaunch {
                     reject(events, RejectReason::AlreadyInState);
+                } else if self.fence_forced {
+                    // The fence's forced landing (action Land, or Return
+                    // that was impossible at the breach) is not swapped for
+                    // a Return either: the configured action stands while
+                    // the vehicle is outside (ADR-0035).
+                    reject(events, RejectReason::ComplianceDenied);
                 } else if !self.can_return(t) {
                     reject(events, RejectReason::MissingSensorForMode);
                 } else {

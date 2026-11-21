@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: Apache-2.0
+# Roadmap D7 in SITL, the Land action (ADR-0035): the flight of
+# geofence_breach_return, but the fence's configured action is Land. The
+# breach (between 13 and 16 s) forces the landing in place
+# (SafetyOverride's descent); the pilot keeps the stick forward and asks
+# for Return, AltHold, PositionHold, Stabilize and Land, one every
+# quarter second from 16.1 s, while outside.
+# Every one is refused, Return included: the configured action stands.
+# As PX4 does, the landing brakes and lands where the vehicle stopped,
+# outside the fence (about 37 m from home); it is not driven back to the
+# boundary, so the fence is never restored before the touchdown. Then it
+# disarms.
+
+[scenario]
+name = "geofence_breach_land"
+description = "AltHold flown out of a 30 m fence with action Land: brakes and lands outside where it stopped, five mode changes (Return too) refused"
+vehicle = "quad_x_2kg"
+duration_s = 45.0
+seed = 504
+wind_ned_mps = [3.0, 1.5, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[scenario.geofence]
+radius_m = 30.0
+ceiling_m = 30.0
+margin_m = 5.0
+action = "land"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "rc"
+sticks = [1500, 1700, 1500, 1500]
+
+[[events]]
+t_s = 16.1
+kind = "command"
+command = "return"
+
+[[events]]
+t_s = 16.35
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 16.6
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 16.85
+kind = "command"
+command = "set_mode"
+flight_mode = "Stabilize"
+
+[[events]]
+t_s = 17.1
+kind = "command"
+command = "set_mode"
+flight_mode = "Land"
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+min = 1
+max = 1
+from_s = 12.0
+to_s = 16.1
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+max = 1
+
+# The forced landing from the breach to the touchdown.
+[[assert]]
+check = "mode"
+equals = "SafetyOverride"
+from_s = 16.1
+to_s = 20.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+min = 5
+max = 5
+from_s = 16.1
+to_s = 17.2
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 5
+
+# Outside until the touchdown: never back inside.
+[[assert]]
+check = "events"
+event = "GeofenceRestored"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "SafetyOverride"
+from_s = 16.1
+to_s = 22.0
+
+# Braked by 17 s (0.57 m measured from there on): it lands where it
+# stopped, not back at the breach point or the boundary.
+[[assert]]
+check = "max_drift_m"
+max = 1.5
+from_s = 17.5
+
+# Touchdown outside the 30 m radius, beyond the 27.5 m the fence limiter
+# would have driven it back to.
+[[assert]]
+check = "touchdown_home_dist_m"
+min = 32.0
+max = 42.0
+from_s = 15.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 15.0
+
+[[assert]]
+check = "max_alt_m"
+max = 9.0
+from_s = 15.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

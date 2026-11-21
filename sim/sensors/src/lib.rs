@@ -436,6 +436,13 @@ pub struct GnssConfig {
     pub vel_noise_mps: f32,
     /// Reported number of satellites.
     pub satellites: u8,
+    /// Slowly wandering horizontal position error (1σ per axis), m: a
+    /// first-order Gauss-Markov process on top of the white noise, as a
+    /// real receiver's solution wanders with the satellite geometry and the
+    /// atmosphere. 0: none (the default).
+    pub drift_sigma_m: f32,
+    /// Correlation time of that wander, s.
+    pub drift_tau_s: f32,
 }
 
 impl Default for GnssConfig {
@@ -447,6 +454,8 @@ impl Default for GnssConfig {
             v_noise_m: 0.8,
             vel_noise_mps: 0.1,
             satellites: 14,
+            drift_sigma_m: 0.0,
+            drift_tau_s: 60.0,
         }
     }
 }
@@ -461,6 +470,11 @@ pub struct GnssModel {
     pub cfg: GnssConfig,
     sch: Schedule,
     rng: SimRng,
+    /// Its own generator, so that switching the wander on does not change
+    /// the white noise sequence.
+    drift_rng: SimRng,
+    /// Current wander, north and east, m (`None` before the first sample).
+    drift_m: Option<[f32; 2]>,
 }
 
 impl GnssModel {
@@ -471,7 +485,39 @@ impl GnssModel {
             sch: Schedule::new(cfg.common.rate_hz),
             cfg,
             rng: SimRng::new(seed),
+            drift_rng: SimRng::new(seed ^ 0x0D21_F700_0000_0001),
+            drift_m: None,
         }
+    }
+
+    /// The current horizontal wander, north and east, m (zero without one).
+    #[must_use]
+    pub fn drift_m(&self) -> [f32; 2] {
+        self.drift_m.unwrap_or([0.0; 2])
+    }
+
+    /// Advances the wander by one sample period: `x ← a·x + σ·√(1−a²)·n`,
+    /// `a = exp(−Δt/τ)`, which keeps its spread at `σ`; the first sample
+    /// starts from that stationary spread. Draws nothing when `σ` is 0.
+    fn advance_drift(&mut self) -> [f32; 2] {
+        let c = self.cfg;
+        if !(c.drift_sigma_m > 0.0 && c.drift_tau_s > 0.0 && c.common.rate_hz > 0.0) {
+            return [0.0; 2];
+        }
+        let s = c.drift_sigma_m;
+        let d = match self.drift_m {
+            None => [self.drift_rng.gaussian() * s, self.drift_rng.gaussian() * s],
+            Some([n, e]) => {
+                let a = libm::expf(-1.0 / (c.common.rate_hz * c.drift_tau_s));
+                let b = s * libm::sqrtf((1.0 - a * a).max(0.0));
+                [
+                    a * n + b * self.drift_rng.gaussian(),
+                    a * e + b * self.drift_rng.gaussian(),
+                ]
+            }
+        };
+        self.drift_m = Some(d);
+        d
     }
 
     /// Produces a sample.
@@ -489,8 +535,9 @@ impl GnssModel {
             return None;
         }
         let c = self.cfg;
-        let north = s.pos_ned_m.x + self.rng.gaussian() * c.h_noise_m;
-        let east = s.pos_ned_m.y + self.rng.gaussian() * c.h_noise_m;
+        let [dn, de] = self.advance_drift();
+        let north = s.pos_ned_m.x + dn + self.rng.gaussian() * c.h_noise_m;
+        let east = s.pos_ned_m.y + de + self.rng.gaussian() * c.h_noise_m;
         let up = s.altitude_m() + self.rng.gaussian() * c.v_noise_m;
         let rad_to_1e7deg = 180.0 / core::f32::consts::PI * 1e7;
         let lat0_rad = origin.lat_1e7 as f32 * 1e-7 * core::f32::consts::PI / 180.0;
@@ -504,7 +551,8 @@ impl GnssModel {
                 .alt_mm
                 .saturating_add(libm::roundf(up * 1000.0) as i32),
             vel_ned_mps: s.vel_ned_mps + self.rng.gaussian_v3(c.vel_noise_mps),
-            h_acc_m: c.h_noise_m,
+            // A receiver's reported accuracy covers its wander too.
+            h_acc_m: libm::sqrtf(c.h_noise_m * c.h_noise_m + c.drift_sigma_m * c.drift_sigma_m),
             v_acc_m: c.v_noise_m,
             s_acc_mps: c.vel_noise_mps,
             satellites: c.satellites,

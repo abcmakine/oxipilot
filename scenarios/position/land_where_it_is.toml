@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: Apache-2.0
+# Roadmap D6 in SITL: Land lands where it is. The flight of
+# return_home_and_land (same wind, gusts, drag, wandering GNSS; 30 m away
+# in PositionHold), but at 26 s the ground station sends Land. The core
+# descends on the spot at FS_DESCENT_VEL (holding position against the
+# wind), touches down there and disarms; it does not go home.
+
+[scenario]
+name = "land_where_it_is"
+description = "Fly 30 m away in PositionHold, command Land: descends in place in the wind, touches down within 1.5 m, disarms"
+vehicle = "quad_x_2kg"
+duration_s = 60.0
+seed = 503
+wind_ned_mps = [3.0, 1.5, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 16.0
+kind = "rc"
+sticks = [1500, 2000, 1500, 1500]
+
+[[events]]
+t_s = 22.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 26.0
+kind = "command"
+command = "land"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Land"
+from_s = 26.01
+to_s = 30.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.0
+to_s = 30.0
+
+# Where it is: the true position from the Land command to the end stays
+# within 1.5 m, so the touchdown point does too.
+[[assert]]
+check = "max_drift_m"
+max = 1.5
+from_s = 26.0
+
+# Not home: it landed out where it was.
+[[assert]]
+check = "touchdown_home_dist_m"
+min = 25.0
+from_s = 26.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 26.0
+
+[[assert]]
+check = "max_alt_m"
+max = 9.0
+from_s = 26.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

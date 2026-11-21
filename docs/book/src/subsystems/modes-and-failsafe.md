@@ -49,6 +49,17 @@ Return or SafetyOverride. Any armed mode -> Disarmed.
 
 The MAVLink `custom_mode` numbers are in the [MAVLink contract](../reference/mavlink.md).
 
+PositionHold, Return and Land are flown together in SITL by
+`scenarios/position/` (roadmap D5, D6): 3.4 m/s wind with 1 m/s gusts,
+a draggy frame and a GNSS that wanders by 1 m. Measured on the committed
+seeds: PositionHold holds within 1.34 m of its point for 80 s; Return
+from 36 m touches down 0.23 m from the take-off point at 0.72 m/s; Land
+stays within 0.55 m of where it was asked and touches down at 0.69 m/s.
+Over eight other seeds each: PositionHold within 2.1 m, Land within
+0.75 m, the Return touchdown within 2.4 m of home (the receiver's wander
+moves where the core believes home is), which is why that criterion is
+3 m.
+
 ### Heading in Stabilize and AltHold
 
 `STAB_YAW_HOLD` picks what the yaw stick does in the two modes the pilot
@@ -441,10 +452,18 @@ Return is replaced, and neither RC loss nor a geofence breach replaces it
 afterwards. Details: [Battery monitoring](battery.md), ADR-0023.
 
 A geofence breach in the air forces the configured action (Return, else
-the SafetyOverride landing). While it is in force no operator mode can be
-selected, Manual included, neither from the mode switch nor from a ground
-station (`ComplianceDenied`); back inside the fence, control is handed
-back on request.
+the SafetyOverride landing; or the landing directly with the action
+Land). While it is in force no mode can be selected, Manual included,
+and a forced landing is not swapped for a Return either (ADR-0035),
+neither from the mode switch, the Return switch nor a ground station
+(`ComplianceDenied`); back inside the fence, control is handed back on
+request. The fence's forced landing brakes and lands where the vehicle
+stopped, outside (PX4's Land): its position target follows the vehicle
+until it is under 0.5 m/s, and the fence limiter does not pull it back
+in, so it is not restored before the touchdown (ADR-0035; measured 36.7 m
+from home at a 30 m fence). SITL: `tests_compliance.rs`; scenarios
+`scenarios/position/geofence_breach_return.toml`,
+`geofence_breach_land.toml`, `geofence_poshold_stops_inside.toml`.
 
 ### Landing detection
 

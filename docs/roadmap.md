@@ -169,12 +169,14 @@ Goal: the second half of the Phase 1 gate: position hold.
 | D2 | Compass driver and task | Heading from the magnetometer; rejected when inconsistent | code, board. Code done 2026-11-18 (QMC5883L, IST8310; host-tested, not on the board; D2 notes) |
 | D3 | Compass calibration | A rotate-the-vehicle calibration in OxiDeck, stored as parameters | code, board. Core and MAVLink side done 2026-11-18 (host-tested; OxiDeck page and board run open; D3 notes) |
 | D4 | Estimator with real GNSS and compass | Outdoor walk test: the position trace matches the path; no divergence | board |
-| D5 | PositionHold flight | Holds position within a few metres in light wind | flight |
-| D6 | Return and Land | Return comes home and lands; Land lands where it is | flight |
-| D7 | Geofence in the air | Breach triggers the configured action; cannot be overridden by a mode change | flight |
+| D5 | PositionHold flight | Holds position within a few metres in light wind | flight. Proven in SITL 2026-11-21 (`scenarios/position/`, D5-D7 notes); not flown |
+| D6 | Return and Land | Return comes home and lands; Land lands where it is | flight. Proven in SITL 2026-11-21; not flown |
+| D7 | Geofence in the air | Breach triggers the configured action; cannot be overridden by a mode change | flight. Proven in SITL 2026-11-21 (ADR-0035: Return cannot replace a forced landing either); not flown |
 | D8 | Missions | Upload from OxiDeck, take-off, waypoints, landing | code, flight |
 | D9 | Map ground in OxiDeck | A tile provider chosen by the owner; vehicle, home and plan on a real map | code, owner |
 | D10 | Remote ID | A transmitter on the board or a decision recorded on how the requirement is met | code, owner |
+| D11 | Magnetic declination from a world magnetic model at the GNSS position (PX4's way) | The heading is true, not magnetic. Reason, measured in SITL (`poshold_light_wind`): of the 4.57° heading error, 4.4° is the simulated field's declination, which the core never corrects (`mag_declination_rad` is 0) | code |
+| D12 | Geofence action and cylinder as parameters (PX4 `GF_ACTION` and its distances) | Set per vehicle from the ground station. Reason: they are a boot configuration (`ComplianceConfig`), so every board flies the 300 m / 120 m cylinder with Return | code |
 
 Gate D = the plan's Phase 1 gate: stabilize and position-hold flight on
 the F405, 20 hours cumulative, flash under budget. The Phase 1 open

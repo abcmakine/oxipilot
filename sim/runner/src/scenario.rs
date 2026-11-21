@@ -10,8 +10,32 @@
 //! duration_s = 3.0
 //! seed = 7                      # optional, default 1
 //! initial_alt_m = 10.0          # optional, default 0
-//! wind_ned_mps = [3.0, 0.0, 0.0] # optional, constant wind
+//! wind_ned_mps = [3.0, 0.0, 0.0] # optional, mean wind
+//! gust = { sigma_mps = 1.0, tau_s = 3.0 }  # optional, gusts on top
 //! params = { RC_NEED = 0 }      # optional, the core's table at boot
+//!
+//! [scenario.geofence]           # optional, else the SITL default
+//! radius_m = 30.0
+//! ceiling_m = 30.0
+//! margin_m = 5.0                # optional, default 5
+//! action = "return"             # warn | return | land
+//!
+//! [scenario.plant]              # optional, errors the core is not told
+//! drag_ns_per_m = 0.5           # (and thrust_scale, cg_offset_m, ...)
+//! gnss_drift_m = 1.0            # wandering GNSS solution, 1 sigma
+//! gnss_drift_tau_s = 60.0
+//!
+//! [[events]]
+//! t_s = 0.0
+//! kind = "rc"                   # the transmitter sends these from now
+//! sticks = [1500, 1500, 1000, 1500]  # µs, roll pitch throttle yaw
+//!                               # (rc_off: the transmitter goes silent)
+//!
+//! [[events]]
+//! t_s = 5.3
+//! kind = "command"
+//! command = "set_mode"          # needs flight_mode, the core's name
+//! flight_mode = "PositionHold"
 //!
 //! [[events]]
 //! t_s = 1.0
@@ -23,7 +47,8 @@
 //! [[events]]
 //! t_s = 6.0
 //! kind = "command"              # a ground-station command to the core
-//! command = "takeoff"           # arm | disarm | takeoff | land | thrust_hop
+//! command = "takeoff"           # arm | disarm | takeoff | land | return
+//!                               # | set_mode | thrust_hop
 //! alt_m = 0.3                   # takeoff only
 //! # thrust_hop: ceiling = 0.74 (level motor command), ramp_s, hold_s
 //!
@@ -60,11 +85,14 @@ use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use core_types::{Command, Event, FlightMode, ParamValue, Severity};
+use core_types::{
+    Command, ComplianceConfig, Event, FenceAction, FlightMode, GeofenceConfig, ParamValue, Severity,
+};
 use serde::Deserialize;
 use sim_physics::V3;
+use sim_sensors::GeoOrigin;
 
-use crate::{Sim, SimConfig, StepRecord, Summary};
+use crate::{GustConfig, Sim, SimConfig, StepRecord, Summary};
 
 /// Upper limit of a scenario's duration, s. So that a CI gate does not
 /// accidentally run for hours.
@@ -105,9 +133,16 @@ pub struct Header {
     /// Initial height, m.
     #[serde(default)]
     pub initial_alt_m: f32,
-    /// Constant wind, NED, m/s. Gusts are not modelled yet.
+    /// Mean wind, NED, m/s.
     #[serde(default)]
     pub wind_ned_mps: [f32; 3],
+    /// Gusts on top of the mean wind, none if not given.
+    #[serde(default)]
+    pub gust: Option<GustDef>,
+    /// The geofence (`[scenario.geofence]`); the SITL default (300 m
+    /// radius, 120 m ceiling, Return) if not given.
+    #[serde(default)]
+    pub geofence: Option<FenceDef>,
     /// Control and physics rate, Hz; the runner default if not given.
     #[serde(default)]
     pub rate_hz: Option<f32>,
@@ -151,6 +186,86 @@ pub struct PlantErrors {
     pub baro_wash_pa: Option<f32>,
     /// Height where that rise has faded to zero, m (default 0.5).
     pub baro_wash_height_m: Option<f32>,
+    /// Linear air drag, N/(m/s) (the 2 kg model's 0.1 makes wind nearly
+    /// harmless; 0.5 is a realistic frame). Without `params` the core
+    /// boots with it as `EKF_DRAG`, as from an airframe file.
+    pub drag_ns_per_m: Option<f32>,
+    /// Slowly wandering GNSS position error, 1σ per horizontal axis, m.
+    pub gnss_drift_m: Option<f32>,
+    /// Correlation time of that wander, s (default 60).
+    pub gnss_drift_tau_s: Option<f32>,
+}
+
+/// `gust = { sigma_mps = 1.0, tau_s = 2.0 }`: seeded Gauss-Markov gusts
+/// (`GustConfig`).
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GustDef {
+    /// Horizontal standard deviation, m/s.
+    pub sigma_mps: f32,
+    /// Correlation time, s.
+    pub tau_s: f32,
+}
+
+/// `[scenario.geofence]`: a cylinder around home.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FenceDef {
+    /// Horizontal radius, m.
+    pub radius_m: f32,
+    /// Height ceiling above home, m.
+    pub ceiling_m: f32,
+    /// Buffer zone inside the boundary, m (default 5).
+    #[serde(default = "default_margin")]
+    pub margin_m: f32,
+    /// Action on a breach in the air.
+    pub action: FenceActionName,
+}
+
+const fn default_margin() -> f32 {
+    5.0
+}
+
+/// `FenceAction` by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FenceActionName {
+    /// `FenceAction::Warn`.
+    Warn,
+    /// `FenceAction::Return`.
+    Return,
+    /// `FenceAction::Land`.
+    Land,
+}
+
+impl FenceDef {
+    fn validate(&self) -> Result<(), String> {
+        if finite_in(self.margin_m, 0.0, 100.0)
+            && finite_in(self.radius_m, self.margin_m + 1.0, 100_000.0)
+            && finite_in(self.ceiling_m, self.margin_m + 1.0, 10_000.0)
+        {
+            Ok(())
+        } else {
+            Err(
+                "scenario.geofence: margin_m 0..100, radius_m and ceiling_m at least margin_m + 1"
+                    .into(),
+            )
+        }
+    }
+
+    fn config(&self) -> GeofenceConfig {
+        GeofenceConfig {
+            enabled: true,
+            max_radius_m: self.radius_m,
+            max_alt_m: self.ceiling_m,
+            margin_m: self.margin_m,
+            action: match self.action {
+                FenceActionName::Warn => FenceAction::Warn,
+                FenceActionName::Return => FenceAction::Return,
+                FenceActionName::Land => FenceAction::Land,
+            },
+        }
+    }
 }
 
 impl PlantErrors {
@@ -175,11 +290,16 @@ impl PlantErrors {
             && self.baro_wash_pa.is_none_or(|v| finite_in(v, 0.0, 500.0))
             && self
                 .baro_wash_height_m
-                .is_none_or(|v| finite_in(v, 0.01, 10.0));
+                .is_none_or(|v| finite_in(v, 0.01, 10.0))
+            && self.drag_ns_per_m.is_none_or(|v| finite_in(v, 0.0, 2.0))
+            && self.gnss_drift_m.is_none_or(|v| finite_in(v, 0.0, 20.0))
+            && self
+                .gnss_drift_tau_s
+                .is_none_or(|v| finite_in(v, 1.0, 3600.0));
         if ok {
             Ok(())
         } else {
-            Err("scenario.plant: a value out of range (thrust_scale 0.5..1.5, cg_offset_m within 5 cm, floor_tilt_deg within 20, yaw_per_thrust_m within 0.01, motor_tau_s 0.005..0.5, yaw_friction_nms 0..1, accel_offset_mps2 within 2, baro_wash_pa 0..500, baro_wash_height_m 0.01..10)".into())
+            Err("scenario.plant: a value out of range (thrust_scale 0.5..1.5, cg_offset_m within 5 cm, floor_tilt_deg within 20, yaw_per_thrust_m within 0.01, motor_tau_s 0.005..0.5, yaw_friction_nms 0..1, accel_offset_mps2 within 2, baro_wash_pa 0..500, baro_wash_height_m 0.01..10, drag_ns_per_m 0..2, gnss_drift_m 0..20, gnss_drift_tau_s 1..3600)".into())
         }
     }
 }
@@ -264,6 +384,12 @@ pub struct FaultEvent {
     /// Share of its thrust the motor still gives, `[0, 1]` (`motor_fault`).
     #[serde(default)]
     pub scale: Option<f32>,
+    /// The mode to select (`command = "set_mode"` only).
+    #[serde(default)]
+    pub flight_mode: Option<ModeName>,
+    /// Stick positions, µs, AETR `[roll, pitch, throttle, yaw]` (`rc` only).
+    #[serde(default)]
+    pub sticks: Option<[u16; 4]>,
 }
 
 /// A ground-station command a scenario can send.
@@ -280,6 +406,10 @@ pub enum CommandName {
     Land,
     /// `Command::ThrustHop` (needs `ceiling`, `ramp_s`, `hold_s`).
     ThrustHop,
+    /// `Command::SetMode` (needs `flight_mode`).
+    SetMode,
+    /// `Command::ReturnToLaunch`.
+    Return,
 }
 
 /// Event kind.
@@ -299,6 +429,10 @@ pub enum EventKind {
     /// A motor of the simulated vehicle loses thrust (`motor`, `scale`):
     /// the plant's own thrust scale, nothing the core is told.
     MotorFault,
+    /// The RC transmitter sends `sticks` from now on (50 Hz).
+    Rc,
+    /// The RC transmitter goes silent (the link is lost).
+    RcOff,
 }
 
 /// Target sensor. For now there is one instance of each kind.
@@ -417,6 +551,20 @@ pub enum Check {
     /// Largest heading change from the start of the window, degrees.
     /// Fields: `min`/`max`, window.
     MaxYawChangeDeg,
+    /// Largest horizontal distance from home (where the vehicle starts,
+    /// the simulation origin), m. Fields: `min`/`max`, window.
+    MaxHomeDistM,
+    /// Horizontal distance from home at the first touchdown in the window,
+    /// m; fails if there is no touchdown. Fields: `min`/`max`, window.
+    TouchdownHomeDistM,
+    /// Largest horizontal error of the core's position estimate against
+    /// the true position, m, over the steps where the core calls its
+    /// position valid; fails if it never does. Fields: `min`/`max`, window.
+    MaxPosErrorM,
+    /// Largest error of the core's heading estimate against the true
+    /// heading, degrees, over the steps where the core calls its heading
+    /// valid; fails if it never does. Fields: `min`/`max`, window.
+    MaxHeadingErrorDeg,
 }
 
 impl Check {
@@ -435,6 +583,10 @@ impl Check {
             Self::MaxTiltDeg => "max_tilt_deg",
             Self::MaxDriftM => "max_drift_m",
             Self::MaxYawChangeDeg => "max_yaw_change_deg",
+            Self::MaxHomeDistM => "max_home_dist_m",
+            Self::TouchdownHomeDistM => "touchdown_home_dist_m",
+            Self::MaxPosErrorM => "max_pos_error_m",
+            Self::MaxHeadingErrorDeg => "max_heading_error_deg",
         }
     }
 
@@ -472,6 +624,20 @@ impl ModeName {
             FlightMode::ReturnToLaunch => Self::ReturnToLaunch,
             FlightMode::Land => Self::Land,
             FlightMode::SafetyOverride => Self::SafetyOverride,
+        }
+    }
+
+    const fn mode(self) -> FlightMode {
+        match self {
+            Self::Disarmed => FlightMode::Disarmed,
+            Self::Manual => FlightMode::Manual,
+            Self::Stabilize => FlightMode::Stabilize,
+            Self::AltHold => FlightMode::AltHold,
+            Self::PositionHold => FlightMode::PositionHold,
+            Self::Mission => FlightMode::Mission,
+            Self::ReturnToLaunch => FlightMode::ReturnToLaunch,
+            Self::Land => FlightMode::Land,
+            Self::SafetyOverride => FlightMode::SafetyOverride,
         }
     }
 }
@@ -672,6 +838,14 @@ impl Scenario {
         if let Some(p) = h.plant {
             p.validate()?;
         }
+        if let Some(g) = h.gust
+            && !(finite_in(g.sigma_mps, 0.0, 20.0) && finite_in(g.tau_s, 0.1, 600.0))
+        {
+            return Err("scenario.gust: sigma_mps 0..20, tau_s 0.1..600".into());
+        }
+        if let Some(f) = h.geofence {
+            f.validate()?;
+        }
         for (i, e) in self.events.iter().enumerate() {
             e.validate(h.duration_s)
                 .map_err(|m| format!("events[{i}]: {m}"))?;
@@ -726,6 +900,22 @@ impl FaultEvent {
         {
             return Err("motor_fault: motor 0..7, scale [0, 1]".into());
         }
+        if self.flight_mode.is_some() != (self.command == Some(CommandName::SetMode)) {
+            return Err(
+                "flight_mode goes with command = \"set_mode\" (and it requires one)".into(),
+            );
+        }
+        let rc = self.kind == EventKind::Rc;
+        if self.sticks.is_some() != rc {
+            return Err("sticks go with kind = \"rc\" (and it requires them)".into());
+        }
+        if rc
+            && self
+                .sticks
+                .is_some_and(|s| s.iter().any(|v| !(800..=2200).contains(v)))
+        {
+            return Err("rc: sticks must be within 800..2200 µs".into());
+        }
         if !sensor && (self.mode.is_some() || self.prob.is_some()) {
             return Err("mode/prob are only used with sensor events".into());
         }
@@ -759,7 +949,9 @@ impl FaultEvent {
                 EventKind::Command
                 | EventKind::GcsLinkUp
                 | EventKind::GcsLinkDown
-                | EventKind::MotorFault,
+                | EventKind::MotorFault
+                | EventKind::Rc
+                | EventKind::RcOff,
                 ..,
             ) => Ok(()),
         }
@@ -780,10 +972,24 @@ impl FaultEvent {
                         ramp_s: self.ramp_s.unwrap_or(f32::NAN),
                         hold_s: self.hold_s.unwrap_or(f32::NAN),
                     },
+                    Some(CommandName::SetMode) => match self.flight_mode {
+                        Some(m) => Command::SetMode(m.mode()),
+                        // Validation rejects this.
+                        None => return,
+                    },
+                    Some(CommandName::Return) => Command::ReturnToLaunch,
                     // Validation rejects this.
                     None => return,
                 };
                 sim.send_command(c);
+                return;
+            }
+            (EventKind::Rc, _) => {
+                sim.set_rc(self.sticks);
+                return;
+            }
+            (EventKind::RcOff, _) => {
+                sim.set_rc(None);
                 return;
             }
             (EventKind::GcsLinkUp, _) => {
@@ -832,7 +1038,9 @@ impl FaultEvent {
                 EventKind::Command
                 | EventKind::GcsLinkUp
                 | EventKind::GcsLinkDown
-                | EventKind::MotorFault,
+                | EventKind::MotorFault
+                | EventKind::Rc
+                | EventKind::RcOff,
                 _,
             ) => {}
         }
@@ -932,6 +1140,49 @@ struct Acc {
     last_mode: Option<FlightMode>,
     /// Horizontal position and heading at the start of the window.
     start: Option<(f32, f32, f32)>,
+    /// Distance from home at the first touchdown in the window, m.
+    touchdown_home: Option<f32>,
+}
+
+/// True heading of the body x axis, degrees.
+fn true_yaw_deg(b: &sim_physics::BodyState) -> f32 {
+    let x = b.att.rotate(V3::new(1.0, 0.0, 0.0));
+    x.y.atan2(x.x).to_degrees()
+}
+
+/// `d` wrapped into `[-180, 180]`, degrees.
+fn wrap_deg(mut d: f32) -> f32 {
+    if d > 180.0 {
+        d -= 360.0;
+    } else if d < -180.0 {
+        d += 360.0;
+    }
+    d
+}
+
+/// Horizontal error of the core's position estimate, m: the true position
+/// is moved into the estimator's frame (its local origin is its first GNSS
+/// solution, not the simulation origin).
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "the origin differences are small"
+)]
+fn position_error_m(rec: &StepRecord, origin: &GeoOrigin) -> f32 {
+    let s = &rec.outputs.state;
+    let m_per_1e7 = 6_378_137.0 * core::f32::consts::PI / 180.0 * 1e-7;
+    let lat0 = (origin.lat_1e7 as f32 * 1e-7).to_radians();
+    let dn = (s.origin_lat_1e7 - origin.lat_1e7) as f32 * m_per_1e7;
+    let de = (s.origin_lon_1e7 - origin.lon_1e7) as f32 * m_per_1e7 * lat0.cos();
+    let p = rec.truth.pos_ned_m;
+    let (en, ee) = (p.x - dn - s.pos_ned_m.x, p.y - de - s.pos_ned_m.y);
+    (en * en + ee * ee).sqrt()
+}
+
+/// Heading of the core's attitude estimate, degrees.
+fn estimated_yaw_deg(q: &core_types::Quat) -> f32 {
+    (2.0 * (q.w * q.z + q.x * q.y))
+        .atan2(1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        .to_degrees()
 }
 
 fn fmax(a: Option<f32>, b: f32) -> Option<f32> {
@@ -944,7 +1195,7 @@ fn fmin(a: Option<f32>, b: f32) -> Option<f32> {
 
 impl Acc {
     #[allow(clippy::cast_precision_loss, reason = "the time is small")]
-    fn update(&mut self, a: &Assert, rec: &StepRecord) {
+    fn update(&mut self, a: &Assert, rec: &StepRecord, origin: &GeoOrigin) {
         let t_s = rec.t_us as f32 * 1e-6;
         if !a.in_window(t_s) {
             return;
@@ -990,8 +1241,7 @@ impl Acc {
             }
             Check::MaxDriftM | Check::MaxYawChangeDeg => {
                 let b = &rec.truth;
-                let x = b.att.rotate(V3::new(1.0, 0.0, 0.0));
-                let yaw = x.y.atan2(x.x).to_degrees();
+                let yaw = true_yaw_deg(b);
                 let (x0, y0, yaw0) = *self
                     .start
                     .get_or_insert((b.pos_ned_m.x, b.pos_ned_m.y, yaw));
@@ -999,15 +1249,30 @@ impl Acc {
                     let (dx, dy) = (b.pos_ned_m.x - x0, b.pos_ned_m.y - y0);
                     (dx * dx + dy * dy).sqrt()
                 } else {
-                    let mut d = yaw - yaw0;
-                    if d > 180.0 {
-                        d -= 360.0;
-                    } else if d < -180.0 {
-                        d += 360.0;
-                    }
-                    d.abs()
+                    wrap_deg(yaw - yaw0).abs()
                 };
                 self.max = fmax(self.max, v);
+            }
+            Check::MaxHomeDistM => {
+                let p = rec.truth.pos_ned_m;
+                self.max = fmax(self.max, (p.x * p.x + p.y * p.y).sqrt());
+            }
+            Check::TouchdownHomeDistM => {
+                if let (None, Some(_)) = (self.touchdown_home, rec.impact_speed_mps) {
+                    let p = rec.truth.pos_ned_m;
+                    self.touchdown_home = Some((p.x * p.x + p.y * p.y).sqrt());
+                }
+            }
+            Check::MaxPosErrorM => {
+                if o.state.flags.horizontal_position_valid {
+                    self.max = fmax(self.max, position_error_m(rec, origin));
+                }
+            }
+            Check::MaxHeadingErrorDeg => {
+                if o.state.flags.heading_valid {
+                    let d = wrap_deg(estimated_yaw_deg(&o.state.att) - true_yaw_deg(&rec.truth));
+                    self.max = fmax(self.max, d.abs());
+                }
             }
             Check::MaxTiltDeg => {
                 let z = rec
@@ -1051,7 +1316,11 @@ impl Acc {
             | Check::MaxMotorCmd
             | Check::MaxTiltDeg
             | Check::MaxDriftM
-            | Check::MaxYawChangeDeg => num(self.max),
+            | Check::MaxYawChangeDeg
+            | Check::MaxHomeDistM
+            | Check::MaxPosErrorM
+            | Check::MaxHeadingErrorDeg => num(self.max),
+            Check::TouchdownHomeDistM => num(self.touchdown_home),
             Check::MinAltM => num(self.min),
             Check::TouchdownTimeS => num(self.touchdown.map(|(t, _)| t)),
             Check::TouchdownSpeedMps => num(self.touchdown.map(|(_, v)| v)),
@@ -1189,9 +1458,20 @@ impl Header {
                     if let Some(t) = p.motor_tau_s {
                         q.motor_tau_s = t;
                     }
+                    if let Some(k) = p.drag_ns_per_m {
+                        q.drag_ns_per_m = k;
+                    }
                 }
                 q
             },
+            gust: self.gust.map_or(d.gust, |g| GustConfig {
+                sigma_mps: g.sigma_mps,
+                tau_s: g.tau_s,
+            }),
+            compliance: self.geofence.map_or(d.compliance, |f| ComplianceConfig {
+                geofence: f.config(),
+                ..ComplianceConfig::sitl()
+            }),
             params,
             floor_tilt_rad: self
                 .plant
@@ -1228,6 +1508,15 @@ pub fn run(sc: &Scenario, log: Option<Box<dyn Write>>) -> io::Result<Report> {
     if let Some([x, y, z]) = sc.scenario.plant.and_then(|p| p.accel_offset_mps2) {
         sim.sensors_mut().imu.cfg.accel_offset_mps2 = V3::new(x, y, z);
     }
+    if let Some(p) = sc.scenario.plant {
+        let g = &mut sim.sensors_mut().gnss.cfg;
+        if let Some(s) = p.gnss_drift_m {
+            g.drift_sigma_m = s;
+        }
+        if let Some(t) = p.gnss_drift_tau_s {
+            g.drift_tau_s = t;
+        }
+    }
     if let Some(w) = log {
         sim.set_log(w)?;
     }
@@ -1249,7 +1538,7 @@ pub fn run(sc: &Scenario, log: Option<Box<dyn Write>>) -> io::Result<Report> {
         let rec = sim.step();
         sum.record(&rec);
         for (acc, a) in accs.iter_mut().zip(&sc.asserts) {
-            acc.update(a, &rec);
+            acc.update(a, &rec, &cfg.origin);
         }
     }
     sum.finish(&sim);

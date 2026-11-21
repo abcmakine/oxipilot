@@ -4,7 +4,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	37177 insns	118518 bytes	168 functions
+# total	37228 insns	118686 bytes	168 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
@@ -64,16 +64,16 @@ fn	211	636	0	core_autopilot::Autopilot::arm_reject_reason
 fn	122	404	0	core_autopilot::Autopilot::begin_item
 fn	38	106	0	core_autopilot::Autopilot::can_return
 fn	266	912	0	core_autopilot::Autopilot::end_hop
-fn	81	238	0	core_autopilot::Autopilot::enter_failsafe
-fn	146	428	0	core_autopilot::Autopilot::enter_land
-fn	113	348	0	core_autopilot::Autopilot::enter_return
-fn	1348	4240	0	core_autopilot::Autopilot::handle_command
+fn	84	246	0	core_autopilot::Autopilot::enter_failsafe
+fn	148	436	0	core_autopilot::Autopilot::enter_land
+fn	116	356	0	core_autopilot::Autopilot::enter_return
+fn	1358	4268	0	core_autopilot::Autopilot::handle_command
 fn	161	400	0	core_autopilot::Autopilot::handle_commands
-fn	501	1728	0	core_autopilot::Autopilot::position_attitude_setpoint
+fn	531	1836	0	core_autopilot::Autopilot::position_attitude_setpoint
 fn	101	312	0	core_autopilot::Autopilot::rc_ok
 fn	149	424	0	core_autopilot::Autopilot::set_mode
 fn	120	338	0	core_autopilot::Autopilot::start_mission
-fn	9820	32548	0	core_autopilot::Autopilot::step
+fn	9823	32556	0	core_autopilot::Autopilot::step
 fn	46	142	0	core_autopilot::Autopilot::stick
 fn	188	608	0	core_autopilot::Autopilot::stick_attitude_setpoint
 fn	33	104	0	core_autopilot::Autopilot::tilt_rad
@@ -307,7 +307,7 @@ call	3	core_autopilot::Autopilot::position_attitude_setpoint	core_types::rc::RcI
 call	2	core_autopilot::Autopilot::position_attitude_setpoint	libm::math::atan2f::atan2f
 call	2	core_autopilot::Autopilot::position_attitude_setpoint	libm::math::cosf::cosf
 call	2	core_autopilot::Autopilot::position_attitude_setpoint	libm::math::sinf::sinf
-call	4	core_autopilot::Autopilot::position_attitude_setpoint	libm::math::sqrt::sqrtf
+call	5	core_autopilot::Autopilot::position_attitude_setpoint	libm::math::sqrt::sqrtf
 call	1	core_autopilot::Autopilot::rc_ok	(cold path)
 call	1	core_autopilot::Autopilot::rc_ok	__aeabi_f2lz
 call	3	core_autopilot::Autopilot::set_mode	core_types::event::EventQueue::push

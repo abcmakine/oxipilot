@@ -105,25 +105,44 @@ cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14550   # fly it from a
 ## Scenarios
 
 A scenario (`scenarios/**/*.toml`) is data: a header (`vehicle`,
-`quad_x_2kg` or `quad_nano`, `duration_s`, `seed`, start height, wind,
-`rate_hz`, optionally a battery pack
+`quad_x_2kg` or `quad_nano`, `duration_s`, `seed`, start height, mean
+wind, gusts `gust = { sigma_mps = 1.0, tau_s = 3.0 }`, `rate_hz`,
+optionally a battery pack
 `battery = { cells = 4, charge = 0.05, capacity_ah = 5.0 }`; without it
-there is no battery sensor; and optionally the core's boot parameters
+there is no battery sensor; a geofence
+`geofence = { radius_m = 30.0, ceiling_m = 30.0, margin_m = 5.0, action = "return" }`
+(`warn`, `return` or `land`; without it the SITL default cylinder);
+`[scenario.plant]` errors the core is not told (thrust, centre of
+gravity, floor slope, motor lag, accelerometer offset, air drag
+`drag_ns_per_m`, a slowly wandering GNSS solution `gnss_drift_m` /
+`gnss_drift_tau_s`); and optionally the core's boot parameters
 `params = { RC_NEED = 0, THR_HOVER = 0.7 }`, by name; without a table the
 runner boots the core with the plant's hover command as `THR_HOVER` and its
 drag as `EKF_DRAG`, as an airframe file would),
 timed `[[events]]`
 (`sensor_fault` / `sensor_restore` on `imu0`, `baro0`, `gnss0`, `mag0`
 with `off`, `dropout` or `corrupt`; `command` with `command = "arm"`,
-`"disarm"`, `"takeoff"` (and `alt_m`) or `"land"`, sent as a ground
-station's; `gcs_link_up` / `gcs_link_down`, a ground station's 1 Hz
-heartbeat starting or stopping), and `[[assert]]` checks (`mode`,
+`"disarm"`, `"takeoff"` (and `alt_m`), `"land"`, `"return"` or
+`"set_mode"` (and `flight_mode = "PositionHold"`, the core's mode name),
+sent as a ground station's; `rc` with `sticks = [roll, pitch, throttle,
+yaw]` in µs, a transmitter that sends them from then on, and `rc_off`;
+`gcs_link_up` / `gcs_link_down`, a ground station's 1 Hz
+heartbeat starting or stopping; `motor_fault`), and `[[assert]]` checks (`mode`,
 `events` with an `event` name and `severity`, `dropped_events`,
 `samples`, `max_alt_m`, `min_alt_m`, `touchdown_time_s`,
-`touchdown_speed_mps`, `no_touchdown`, `max_motor_cmd`) over a time
-window. An unknown key is an error, so a typo cannot turn into a check
-that always passes. The format is documented in the module comment of
-`sim/runner/src/scenario.rs`.
+`touchdown_speed_mps`, `no_touchdown`, `max_motor_cmd`, `max_tilt_deg`,
+`max_drift_m` and `max_yaw_change_deg` from the window's start,
+`max_home_dist_m` and `touchdown_home_dist_m` from the take-off point,
+`max_pos_error_m` and `max_heading_error_deg` of the core's estimate
+against the truth) over a time window. An unknown key is an error, so a
+typo cannot turn into a check that always passes. The format is
+documented in the module comment of `sim/runner/src/scenario.rs`.
+
+`scenarios/position/` is roadmap D5..D7 in SITL: PositionHold in light
+wind, Return and Land, and the geofence (breach with Return, breach with
+Land, PositionHold stopping inside). They fly with the transmitter on
+(`rc` events), 3.4 m/s wind with 1 m/s gusts, a 0.5 N/(m/s) frame and a
+GNSS wandering by 1 m; every pass criterion is against the true state.
 
 ```sh
 cargo run --release -p sim-runner -- --scenario scenarios                          # all, the senaryo gate

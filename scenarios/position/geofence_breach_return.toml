@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: Apache-2.0
+# Roadmap D7 in SITL: a geofence breach in the air forces the configured
+# action (Return) and no mode change overrides it while the vehicle is
+# outside. Fence: 30 m radius, 30 m ceiling, 5 m buffer, Return.
+#
+# AltHold does not limit horizontal speed (only PositionHold, Return and
+# missions slow down at the buffer), so the pilot flies out in AltHold
+# with the pitch stick held forward from 11 s and keeps it there to the
+# end. The breach (between 13 and 16 s over the seeds tried) forces
+# Return. The pilot then asks for AltHold, Stabilize, PositionHold and
+# Land, one every quarter second from 16.1 s, while still outside: every
+# one is refused (ComplianceDenied) and the mode stays Return. Return
+# brings it back inside (GeofenceRestored, 4 to 5 s after the breach),
+# home, and lands it; the pilot's forward stick does not move it. Same
+# wind, gusts, drag and wandering GNSS as the other position scenarios;
+# the touchdown is within 3 m of the take-off point because the
+# receiver's wander moves where the core believes home is.
+
+[scenario]
+name = "geofence_breach_return"
+description = "AltHold flown out of a 30 m fence: Return is forced, four mode changes are refused outside, it comes home and lands"
+vehicle = "quad_x_2kg"
+duration_s = 70.0
+seed = 504
+wind_ned_mps = [3.0, 1.5, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[scenario.geofence]
+radius_m = 30.0
+ceiling_m = 30.0
+margin_m = 5.0
+action = "return"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "rc"
+sticks = [1500, 1700, 1500, 1500]
+
+[[events]]
+t_s = 16.1
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 16.35
+kind = "command"
+command = "set_mode"
+flight_mode = "Stabilize"
+
+[[events]]
+t_s = 16.6
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 16.85
+kind = "command"
+command = "set_mode"
+flight_mode = "Land"
+
+# One breach, and it is the radius flown through in AltHold.
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+min = 1
+max = 1
+from_s = 12.0
+to_s = 16.1
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+max = 1
+
+[[assert]]
+check = "mode"
+equals = "AltHold"
+from_s = 5.31
+to_s = 12.0
+
+# The forced action holds from the breach to the touchdown.
+[[assert]]
+check = "mode"
+equals = "ReturnToLaunch"
+from_s = 16.1
+to_s = 45.0
+
+# All four mode changes refused outside the fence, nothing else refused.
+[[assert]]
+check = "events"
+event = "CommandRejected"
+min = 4
+max = 4
+from_s = 16.1
+to_s = 17.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 4
+
+[[assert]]
+check = "events"
+event = "GeofenceRestored"
+min = 1
+max = 1
+to_s = 30.0
+
+# Overshoot past the radius while turning back stays bounded.
+[[assert]]
+check = "max_home_dist_m"
+min = 30.0
+max = 40.0
+
+[[assert]]
+check = "max_alt_m"
+max = 30.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.0
+to_s = 45.0
+
+[[assert]]
+check = "touchdown_home_dist_m"
+max = 3.0
+from_s = 15.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 15.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

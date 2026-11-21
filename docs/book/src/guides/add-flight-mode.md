@@ -54,8 +54,9 @@ into the catch-all and was refused with `ModeUnsupportedForVehicle`.
    (raise the array size) and give it a short name. The board's
    `COMMAND_ACK` for a mode request compares the heartbeat's mode with the
    one asked for (`Done` in `main.rs`): nothing to add there.
-9. **Scenarios.** `ModeName` in `sim/runner/src/scenario.rs` and
-   `ModeName::of` (no wildcard: does not compile until named).
+9. **Scenarios.** `ModeName` in `sim/runner/src/scenario.rs`,
+   `ModeName::of` and `ModeName::mode` (no wildcard: does not compile
+   until named; `set_mode` events select it by that name).
 10. **OxiDeck** has its own mode mapping (`mode_from_custom` in
     `src-tauri/src/mavlink_link.rs` of that repository).
 11. **Tests**: entering and refusing (`crates/core-autopilot/src/tests.rs`),

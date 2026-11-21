@@ -135,6 +135,45 @@ fn gnss_1_km_north_increases_the_latitude_correctly() {
 }
 
 #[test]
+#[allow(clippy::cast_precision_loss, reason = "small counts")]
+fn gnss_wander_is_slow_has_the_configured_spread_and_leaves_the_white_noise_alone() {
+    let o = GeoOrigin::default();
+    let s = BodyState::at_altitude(10.0);
+    let white = GnssConfig::default();
+    let wander = GnssConfig {
+        drift_sigma_m: 1.5,
+        drift_tau_s: 30.0,
+        ..white
+    };
+    let (mut a, mut b) = (GnssModel::new(white, 5), GnssModel::new(wander, 5));
+    let (mut sum_sq, mut sum_step, mut prev) = (0.0f32, 0.0f32, None);
+    let n = 36_000u64; // one hour at 10 Hz
+    for k in 0..n {
+        let t = k * 100_000;
+        let ra = a.sample(t, &s, &o).unwrap();
+        let rb = b.sample(t, &s, &o).unwrap();
+        // The same white noise: only the wander tells them apart.
+        assert_eq!(ra.vel_ned_mps, rb.vel_ned_mps, "sample {k}");
+        assert_eq!(ra.alt_mm, rb.alt_mm, "sample {k}");
+        let d = b.drift_m();
+        sum_sq += d[0] * d[0];
+        if let Some(p) = prev {
+            sum_step += libm::fabsf(d[0] - p);
+        }
+        prev = Some(d[0]);
+    }
+    let rms = libm::sqrtf(sum_sq / n as f32);
+    assert!((1.0..2.0).contains(&rms), "wander spread {rms} m");
+    // sigma * sqrt(2 dt / tau) is about 0.12 m per sample (mean |step|
+    // about 0.1 m): slow, not a second white noise (that would be ~1.7 m).
+    let mean_step = sum_step / (n - 1) as f32;
+    assert!(mean_step < 0.15, "mean step {mean_step} m");
+    // Without a wander nothing is drawn and the reported accuracy is the noise's.
+    assert_eq!(a.drift_m(), [0.0; 2]);
+    assert!(b.sample(n * 100_000, &s, &o).unwrap().h_acc_m > white.h_noise_m);
+}
+
+#[test]
 fn same_seed_same_sequence_different_seed_different_sequence() {
     let (s, env) = stationary();
     let sequence = |seed| {

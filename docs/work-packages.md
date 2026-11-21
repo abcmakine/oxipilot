@@ -126,6 +126,7 @@ owner's bench; what can be done in SITL comes first.
 | BC7a (ADR-0033, 2026-11-21) | The H7 port, step 1 (ADR-0031 P7): design and data only. Survey of every F405 assumption in `platform-embassy`, `firmware` (src, `build.rs`, `link/memory.x`, `.cargo`), `crates/board` and `tools/*`, grouped by peripheral (shared with addresses as data: GPIO, timers, DMA streams, IWDG, reset flags, USB, DWT; per family: USART v4, I2C v2, SPI v4, ADC v4, H7 flash, clock and direct-SMPS power, caches/MPU, `init_primary`). ADR-0033: one cargo feature per MCU table chooses the embassy chip and the platform family, `build.rs` checks it against the board's MCU; F4 files untouched, H7 files behind `#[path]` in the same modules (F405 symbols and bytes unchanged); a hotpath baseline per MCU; memory plan (stack and step state in DTCM, `.data/.bss` in AXI SRAM, DMA buffers in a non-cacheable D2 section, SRAM4 shared); the Cube's bootloader kept (app at `0x08020000`, board image after the firmware in the same upload, parameters in the FRAM, M4 park stub at `0x08100000`); staged plan BC7b..BC7f to "boots on the Cube, MAVLink over USB, sensors read", then P8. `mcu/stm32h757.toml` (cores, default placement on the M7, `[shared]` SRAM4, the Cube's pins from `stm32-metapac`'s chip metadata, all unverified, no DMA entries) and a partial `boards/cube-orange-plus.toml` (I2C buses, UARTs, ADC, LED, app offset, USB log) | **Done (design, data).** No code changed: the F405 build is the one of main. Left out of the board file because the schema cannot carry them (schema stage S1, BC7b): every SPI bus (the lint asks fixed DMA slots, the H7 has DMAMUX), so both ICM-42688-P; power switches (PE3, PA8), idle chip selects, the MS5611s, AK09916, FRAM, microSD, outputs. Not verified: every table entry (DS12930/RM0399 not opened), the bootloader facts (read in ArduPilot's sources, to be confirmed on the board), the chip's package | `docs/adr/0033-second-mcu-family.md`; `mcu/stm32h757.toml`; `boards/cube-orange-plus.toml`; reading log in `docs/temiz-oda-politikasi.md`; book `contributing/decisions.md`, `contributing/support-levels.md`, `reference/crates.md` |
 | HL1 hop landing (2026-11-21) | After three tip-overs of three at 70 % on the Crazyflie (study branch `fix/hop-rampdown-study`), the hop's end and ground handling compared with PX4, ArduPilot, Betaflight and INAV and the agreeing parts applied. (1) A hop that left the ground (level at 90 % of hover) ends through **Land** when the attitude and a vertical estimate are valid (descent at `FS_DESCENT_VEL`, touchdown confirm and thrust ramp, idle with no torque and the rate integrator cleared, disarm); without a vertical estimate the hop's ramp down from the thrust that sinks at 0.3 m/s² (PX4's `FlightTaskDescend` without a vertical speed), hover to idle in at least 5 s; a hop still on the ground ramps down as before. (2) The rate integrator is cleared at the start and held at zero until the 90 % level (ArduPilot's take-off resets its rate I terms while still landed; PX4 only freezes at idle + 0.01 in Stabilize). (3) Gyro clipping: `ImuSample::gyro_clipped`, set by every 16-bit IMU driver from the raw count at 99.9 % of full scale (PX4's margin and per-sample flag); the estimator's saturation path takes it; `EstimatorConfig::gyro_range_rps` and the study's 2000 °/s constant gone; the core's plausibility bound is ±4000 °/s (`GYRO_PLAUSIBLE_RPS`); log schema 25; ADR-0010 update, ADR-0024 6.7 note | **Done on the host, not on the vehicle.** SITL nano, 0.72 with OxiDeck's defaults: peak 0.39 → 0.29 m, touchdown 2.04 → 0.70 m/s, disarmed 2.7 s after the hold; 0.65 stays on the floor but is counted off the ground (its level is above 0.9 × 0.7), so it ends through Land, which disarms it within 3 s; without a barometer 2.04 → 1.46 m/s (the slow ramp: softer, not soft); `thrust_hop` 0.60 → 0.40 m/s; bench-error plant tilt 2.9 → 1.9 degrees, drift 0.21 → 0.07 m. The tip-over itself cannot be reproduced (the simulated floor does not tip a vehicle). (4) **Barometer ground effect** (follow-up in the same package): this puts the barometer back in the loop at the end of a hop, which ADR-0024 6.7 avoided (prop-wash error 0.8..1.2 m on 2026-11-19, a desk Land that did not end). `Estimator::set_ground_effect`, set by the core each step (armed and a hop, a commanded take-off, or a landing descent: Land, the failsafe's descent, Return's descent, a mission's Land), held 10 s after (PX4); while it holds a baro innovation below -0.5 m (one baro sigma, ArduPilot's floor) fuses as zero down to 4 m (PX4 and ArduPilot dead zone) and beyond that is shifted by 4 m. No parameter (two free slots left in the table; both references default to 4 m). SITL barometer wash model `[scenario.plant] baro_wash_pa` (off by default; 44 Pa per unit motor command on the floor, fading to zero at 0.5 m; fitted to the one bench observation, the fade not measured). With it, before: take-off to 0.3 m climbed to 1.75 m, Land never ended (estimate 3.5 m under the floor, hover thrust on the floor at 22 s), the 0.72 hop's Land still on the floor at hover thrust at 16 s; after: take-off peak 0.77 m, Land disarmed 2.8 s after the command, the hop disarmed 2.7 s after its hold (`land_low_baro_wash.toml`, `thrust_hop_baro_wash.toml`). PX4's zero-edge dead zone was tried first and kept the simulated nano on the floor in a commanded take-off (only the upward half of the baro noise fused: +0.66 m in 5 s); ArduPilot's held floor kept Land from ending under a constant wash. Not applied: PX4's immediate thrust cut at ground contact (our touchdown confirm + ramp stay), Betaflight's PID-off on gyro overflow, ArduPilot's landed gain reduction. STATUSTEXT lines unchanged ("..., ramping down" also when Land takes over). Flash 311284 B (main 311508 B: −224), RAM 98592 B (main 98848 B: −256); hotpath baseline rewritten: 167 -> 168 functions, 37085 -> 37115 instructions, 118226 -> 118278 B, 1165 call sites; `end_hop` 95 -> 266 insns (now holds the Land handover and the slow-ramp choice), new `oxi_drivers::imu::gyro_clipped` 19 insns (2 call sites from TIM6_DAC), `step` 9987 -> 9781 (the ends moved into `end_hop`). With the ground-effect follow-up: flash 311892 B (+608 over the first HL1 commit, +384 over main), RAM 98608 B (+16; −240 against main); hotpath 168 functions, 37115 -> 37177 instructions, 118278 -> 118518 B, 1165 -> 1167 call sites: `Estimator::fuse_baro` 79 -> 125 insns (the dead zone and the 10 s hold), one more `Mission::get` call from `step` (whether a mission's Land item is a landing descent), one cold-path call from `fuse_baro` | `crates/core-autopilot/src/{hop,lib}.rs`, `tests_hop.rs`; `crates/core-types/src/sensor.rs`; `crates/core-estimator/src/{lib,tests}.rs`; `crates/drivers/src/imu/*`; `crates/log` (schema 25); scenarios `thrust_hop{,_hard_touchdown,_link_loss,_no_liftoff,_no_height}.toml`; book `subsystems/{control,modes-and-failsafe,estimator,drivers,log-and-replay}.md`, `reference/mavlink.md`, `introduction.md`, modes diagram; ADR-0010, ADR-0024; reading log `docs/temiz-oda-politikasi.md` |
 | E1 (ADR-0034, 2026-11-21) | Power-safe parameter store: two slots (sector 10 = slot 0, sector 9 = slot 1 on the F405), each the single-slot payload (core table at 0, OSD record at 2048) plus a 16-byte trailer (sequence, length, CRC-32, magic `OXS1` programmed last); Save erases and writes the slot that is not current, boot takes the newest valid slot, a store of the old format in sector 10 is read when no slot is valid (migration). Sector numbers and addresses from the MCU table (`[flash]`, `[param_store]` in `mcu/stm32f405.toml`, written into `layout.rs` by `build.rs`, which refuses a firmware region that reaches a store sector); firmware region 768 -> 640 KB. Logic in `oxi_params::store` behind a `Flash` trait; fake flash with a power cut at every erase and every word (word half or partly programmed, sector partly erased or randomly set) from every starting state; boot outcomes "loaded (old format)" and "loaded, last Save did not complete" | **Open: host side done and tested; firmware builds; not flashed.** Not verified on the board: the erase of sector 9, the migration of a real F15g store, the erase and program times, a power cut during a Save | `oxi_params::store` (`select`, `save`, 20 tests), `oxi_params::image_len`, `crc32_update`; `oxi_board::mcu::{FlashDef, ParamStoreDef, StoreSlot}`, `McuDef::param_slots` (3 tests); `platform_embassy::param_flash` (F4 `Flash`, `open`), firmware `params::boot`; ADR-0034; book *Parameters and storage* |
+| D5-D7 SITL (ADR-0035, 2026-11-21) | Position flight proven in SITL: PositionHold in light wind on simulated GNSS and compass, Return and Land, the geofence in the air. PositionHold (F5), Return (F10), Land and the fence (F13) existed and had Rust SITL tests, but had never been flown together with wind, gusts, a draggy frame and a realistic GNSS; the scenario format could not express a transmitter, a mode change, a Return, gusts, a fence or a check against home or the estimate | **Done in simulation only; nothing flown, firmware not built** (see D5-D7 notes). One core change (ADR-0035): a Return asked for during a forced fence landing is refused (`ComplianceDenied`); before it a Return command, `SetMode(ReturnToLaunch)` or the RC Return switch replaced the landing. And the forced fence landing now brakes and lands outside where it stopped (PX4), without the fence limiter pulling it back inside (`brake_to_stop`, `BRAKE_DONE_MPS` in `position_attitude_setpoint`). Both are in the step: `hotpath` may move; `boyut` and `hotpath` not run here (nested worktree) | `sim_sensors::GnssConfig::drift_sigma_m` / `drift_tau_s` (Gauss-Markov wander, own generator, reported in `h_acc_m`); scenario header `gust`, `geofence`, plant `drag_ns_per_m`, `gnss_drift_m`, `gnss_drift_tau_s`; events `rc`, `rc_off`, commands `set_mode` (`flight_mode`), `return`; checks `max_home_dist_m`, `touchdown_home_dist_m`, `max_pos_error_m`, `max_heading_error_deg`; `scenarios/position/` (6); 1 sensor, 5 scenario, 1 SITL compliance test, 1 core test extended; ADR-0035; book `contributing/testing.md`, `subsystems/modes-and-failsafe.md`, `subsystems/compliance.md`, `subsystems/estimator.md` (declination open), `guides/add-flight-mode.md` |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -211,6 +212,7 @@ owner's bench; what can be done in SITL comes first.
 | DRV1 common FC drivers (2026-11-21) | flash 311516 B (GEPRC, default build) | RAM 98848 B | against 2a8e45b (310092 B, 98848 B): +1424 B flash (MS5611 in tier 0 +1320 B; the tier-1 ids in the generated `MANIFEST_IDS` +104 B), +0 B RAM; hotpath unchanged (167 functions, 37085 instructions, 1165 call sites; 118230 B against 118226 B) |
 | HL1 hop landing (2026-11-21) | flash 311892 B (GEPRC, default build) | RAM 98608 B | against main b846b39 (311508 B, 98848 B): +384 B flash, -240 B RAM (first commit 311284 B / 98592 B, then +608 / +16 for the barometer ground-effect dead zone) (the hop's end moved into `end_hop` and `step` shrank by 206 instructions; `EstimatorConfig::gyro_range_rps` gone; one `bool` per `ImuSample`); hotpath baseline rewritten (167 -> 168 functions, 37085 -> 37115 instructions) |
 | E1 two-slot parameter store (2026-11-21) | flash 312268 B (GEPRC, default build) | RAM 98852 B | against origin/main b846b39 rebuilt the same way (311516 B, 98848 B): +752 B flash (the slot selection, trailer CRC and save order, the F4 flash behind the trait), +4 B RAM (the chosen slot, +8 B .bss; the reset-surviving buffer 2576 -> 2572 B); llvm-size: .text 252416, .rodata 31124, .data 28336, .bss 67944, .uninit 2572, .vector_table 392; the firmware region is now 640 KB (327 KB left); after the merge with main (HL1 in): flash 312660 B, RAM 98612 B (main 311892 B / 98608 B: +768 B, +4 B), all 15 gates passed, `hotpath` baseline unchanged; not flashed |
+| D5-D7 position flight in SITL (ADR-0035, 2026-11-21) | flash 312828 B (GEPRC, default build) | RAM 98612 B | against main 584c5bb (312660 B, 98612 B): +168 B flash, +0 B RAM (Return refused during a forced fence action; the forced fence landing takes its point where the vehicle stops and the fence speed limiter stays out of it); `hotpath` baseline rewritten on purpose: 168 functions, 37177 -> 37228 instructions, 118518 -> 118686 B, 1167 -> 1168 call sites, all of it in `Autopilot::position_attitude_setpoint` (501 -> 531 instructions, one more `sqrtf` call for the speed that decides the landing point); all 15 gates passed; not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1694,6 +1696,78 @@ Configuration"); the code was not read.
   choices to be revisited on the first logs. The idle command 0.08 is
   mirrored from the core (`IDLE_CMD`, private there). The normal-mode
   copy mirrors the firmware's rules; if they change it must follow.
+## D5-D7 notes — position flight in SITL (2026-11-21)
+
+**What existed.** PositionHold (F5: position P, speed PI, tilt; GNSS loss
+falls back to AltHold), Return (F10, PX4's climb / return / loiter /
+descend / disarm), Land (land in place), the geofence (F13: buffer
+limits, forced Return or landing, operator modes refused outside), the
+GNSS and compass sensor models and their fusion; Rust SITL tests for each
+(`tests_flight.rs`, `tests_compliance.rs`). They had never been flown
+together, and nothing in `scenarios/` flew a position mode.
+
+**What was missing.** (1) The scenario format could not hold a
+transmitter, a mode change, a Return, gusts, a fence, a draggy frame, or
+any check against home or the estimate. (2) The GNSS model had white
+noise only, so a position hold looked better than a real receiver
+allows. (3) A Return asked for during a forced fence landing (action
+Land, or a Return impossible at the breach) was accepted and replaced
+the landing: a mode change overriding the fence action, against D7 and
+the rule written in the code's own comment. Fixed in the core
+(ADR-0035). (4) The estimator has no magnetic declination
+(`mag_declination_rad` 0, never set): the heading is magnetic. Not fixed
+(open below).
+
+**The plant of every position scenario.** 2 kg quad, mean wind
+[3.0, 1.5, 0] m/s (3.4 m/s) with 1 m/s gusts (τ 3 s), drag 0.5 N/(m/s),
+GNSS 0.5 m white noise plus a 1 m (1σ per axis, τ 60 s) wander. The
+transmitter is on throughout; the take-off is the pilot's (AltHold, full
+throttle for 4 s). Every criterion is against the true state.
+
+| Scenario | Criterion | Measured (committed seed) | Worst over 8 other seeds |
+|---|---|---|---|
+| `poshold_light_wind` (D5) | true position within 3 m of its point, 20..100 s | 1.34 m | 2.06 m |
+| | estimate vs truth, horizontal | 1.78 m (≤ 4) | |
+| | heading estimate vs truth | 4.57° (≤ 6; 4.4° is declination) | |
+| | tilt after 15 s / saturation after 15 s | 10.3° / 0 | |
+| `return_home_and_land` (D6) | went away / return height / touchdown from home / touchdown speed | 36.2 m / 10.04 m / 0.23 m (≤ 3) / 0.72 m/s (≤ 1) | touchdown 2.34 m from home |
+| `land_where_it_is` (D6) | drift from the Land command / touchdown from home / speed | 0.55 m (≤ 1.5) / 32.5 m / 0.69 m/s | drift 0.75 m |
+| `geofence_breach_return` (D7) | breaches / refused mode changes outside / mode Return to touchdown / overshoot / touchdown from home / speed | 1 / 4 of 4 / held / 36.7 m / 1.30 m / 0.70 m/s | touchdown 2.17 m |
+| `geofence_breach_land` (D7) | breaches / refused (Return included) / SafetyOverride to touchdown / restored before touchdown / drift after braking (from 17.5 s) / touchdown from home / speed | 1 / 5 of 5 / held / 0 / 0.67 m (≤ 1.5) / 36.7 m (32..42; was 26.9 m before the change below) / 0.72 m/s | touchdown 37.5..40.1 m, drift 0.56 m |
+| `geofence_poshold_stops_inside` (D7) | breaches / farthest with full stick at a 30 m fence | 0 / 28.3 m | all passed |
+
+All 6 pass, and all 48 seed variants (seeds 11..88) pass. The breach
+comes between 13 and 16 s over the seeds; the refused commands are sent
+from 16.1 s, while the vehicle is still outside (with the action Return
+it is back inside 4 to 5 s after the breach).
+
+**Behaviour seen.** The switch from AltHold to PositionHold brakes the
+drift the wind gave AltHold (about 4 m in 1.5 s) at up to
+`POS_TILT_MAX`, with a few saturated steps. The forced landing of the
+action Land first held the position estimated at the breach, and the
+fence limiter drove it back to half a margin inside: it overshot to
+37 m, came back to 26.9 m and was counted back inside before the
+touchdown. Changed on the owner's decision (ADR-0035 decision 2) to
+PX4's behaviour: the target follows the vehicle until it is under
+0.5 m/s, the limiter does not act in that landing, and it lands outside
+where it stopped (36.7 m), never restored before the touchdown. The
+Return path gives the same numbers as before the change. After a
+touchdown in wind the motors saturate at idle for the 2 s until the
+disarm (none in calm air).
+
+**Not proven here.** Anything on a vehicle (D5..D7 stay "flight");
+GNSS latency, multipath jumps, a fix lost and regained in the air (only
+`gnss_blackout` on the ground and the Rust tests); a compass with hard
+iron or a disturbed field; wind above 5 m/s in a scenario (the Rust
+tests use 8 m/s with strong gusts); the RC mode switch path into a
+refused mode (the core test covers it, the scenario transmitter has four
+channels); the firmware size and the step's machine code.
+
+**Decided (owner, 2026-11-21).** ADR-0035 accepted (renumbered from
+0034, which the parameter-store ADR takes); the forced fence landing
+lands where it stops (above). Declination and the fence as parameters
+are later steps: roadmap D11 and D12.
+
 ## D3 notes — compass calibration
 
 - **Plan check:** roadmap D3 ("a rotate-the-vehicle calibration in
