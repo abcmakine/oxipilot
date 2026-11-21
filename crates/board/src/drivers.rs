@@ -7,7 +7,7 @@
 //! usable on boards with no other change. This crate is Apache-2.0 and the
 //! driver crate GPL, so the manifest is read as data, never linked.
 //!
-//! Only `id`, `bus` and `test_only` are read; the full manifest schema is
+//! Only `id`, `bus`, `test_only` and `verified` are read; the full manifest schema is
 //! enforced by the driver crate's generator.
 
 use std::collections::BTreeMap;
@@ -25,6 +25,8 @@ struct Entry {
     bus: String,
     #[serde(default)]
     test_only: bool,
+    #[serde(default)]
+    verified: bool,
 }
 
 /// One manifest driver as boards see it.
@@ -34,6 +36,9 @@ pub struct DriverInfo {
     pub bus: String,
     /// Test-only drivers never reach firmware and are not valid on boards.
     pub test_only: bool,
+    /// Has run on a real board; `false` = written from the datasheet and
+    /// tested on the host only (boardlint warns).
+    pub verified: bool,
 }
 
 /// Driver ids per family (`imu`, `baro`, `gnss`, `rc`, ...).
@@ -60,6 +65,7 @@ impl DriverCatalog {
                             DriverInfo {
                                 bus: e.bus,
                                 test_only: e.test_only,
+                                verified: e.verified,
                             },
                         )
                     })
@@ -74,6 +80,12 @@ impl DriverCatalog {
     #[must_use]
     pub fn get(&self, family: &str, id: &str) -> Option<&DriverInfo> {
         self.families.get(family)?.get(id)
+    }
+
+    /// The driver `id` of any family (ids are unique across families).
+    #[must_use]
+    pub fn find(&self, id: &str) -> Option<&DriverInfo> {
+        self.families.values().find_map(|ids| ids.get(id))
     }
 
     /// Whether `family` exists in the manifest.
@@ -133,6 +145,15 @@ mod tests {
         for f in ["crsf", "mavlink2", "sbus", "ubx"] {
             assert!(uart.contains(&f), "{f}: {uart:?}");
         }
+    }
+
+    #[test]
+    fn a_driver_is_unverified_unless_the_manifest_says_otherwise() {
+        let c = DriverCatalog::parse(MANIFEST).unwrap();
+        assert_eq!(c.find("icm42688p").map(|d| d.verified), Some(true));
+        assert_eq!(c.find("mpu6000").map(|d| d.verified), Some(false));
+        assert_eq!(c.find("ubx").map(|d| d.verified), Some(false));
+        assert!(c.find("no-such-chip").is_none());
     }
 
     #[test]

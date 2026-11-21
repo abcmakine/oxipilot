@@ -1,7 +1,7 @@
 # CI gates
 
 `bash tools/ci/kapilar.sh [gate...]` runs them (all by default, in the
-order `bicim lint test loom nostd bagimlilik lisans yasakli boyut hotpath
+order `bicim lint test loom nostd bagimlilik lisans yasakli unsafe boyut hotpath
 senaryo boardlint docs jsbsim`). The gates are run locally: GitHub Actions
 is turned off for the repository (since 2026-11-20), although
 `.github/workflows/ci.yml` still calls each gate as one step. Gate names
@@ -16,6 +16,7 @@ are still Turkish (`kapilar` = gates); they are migrated gradually.
 | `bagimlilik` | Dependency direction in the workspace: no `oxi-hal`, `platform-*` or `embassy*` under any `core-*` crate; `core-compliance` depends on no core crate but `core-types`; no Apache crate depends on a GPL crate (ADR-0003, ADR-0004) |
 | `lisans` | Third-party dependencies of the workspace and of `crates/firmware` have a license, and none is GPL, MPL, SSPL, BUSL, EUPL or CDDL (`docs/lisanslama.md` §3) |
 | `yasakli` | A text search of `crates/core-*/src` (comment lines skipped) for `f64`, `static mut`, `lazy_static`, `Instant::`, `now()`, `millis()`, `extern crate alloc`, `alloc::` |
+| `unsafe` | `tools/ci/unsafe.awk` over every tracked `*.rs`: per file, the lines that use `unsafe` or declare a `static mut` (line comments skipped), and the crate roots with `#![forbid(unsafe_code)]`, must equal `tools/ci/unsafe-baseline.txt`; unsafe code needs a `SAFETY` note on its line or in the ten lines above (ADR-0032). `UNSAFE_WRITE=1` rewrites the baseline; say why in the PR |
 | `boyut` | `crates/firmware` builds in release and fits the budget measured with `llvm-size`: flash (vector table, text, rodata, data) at most `FLASH_BUTCE_B` (1 MB), static RAM (data, bss, uninit) at most `RAM_BUTCE_B` (128 KB); both can be set from the environment |
 | `hotpath` | The code reachable from the control interrupt (`TIM6_DAC`) in the default board's release firmware against `tools/hotpath/baseline.txt` (ADR-0026): per function at most 2 % or 8 instructions more, 1 % in total, and no new out-of-line call site. `HOTPATH_WRITE=1` rewrites the baseline; `HOTPATH_BOARDS` adds board builds. How to read it: [Timing](../architecture/timing.md#the-step-does-not-depend-on-the-rest-of-the-binary) |
 | `senaryo` | `sim-runner --scenario scenarios`: every TOML scenario passes (exit 1 a check failed, 2 an invalid file) |
