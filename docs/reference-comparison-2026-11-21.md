@@ -1,0 +1,124 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# What the other flight controllers guard against that we do not (2026-11-21)
+
+A review of the work merged on 2026-11-21 (hop landing HL1, common drivers
+DRV1, the two-slot parameter store E1, position flight D5-D7, and OxiDeck's
+terrain elevation and log viewer) against PX4, ArduPilot, Betaflight and
+INAV. Their sources were read for behaviour and design only; the reads are
+in the reading log (`docs/temiz-oda-politikasi.md`). Ground-station
+statements marked *(memory)* were not read from a page.
+
+**Result: the work is not without gaps.** Nothing found is a regression
+against main before today, but several items are things the references
+foresaw and we did not. None is fixed by this document; each has an id so a
+work package can name it. Severity: **A** could lose a vehicle or its
+parameters, **B** degrades or misleads, **C** cosmetic.
+
+Where our design is ahead: the parameter store survives a power cut at any
+point (Betaflight and INAV erase their one sector and then write it;
+ArduPilot's flash storage has no checksum), and the fence's speed limiter
+prevents a breach instead of predicting one.
+
+## Parameter store (E1, ADR-0034)
+
+The on-flash format has not been written by any board yet; P1, P2 and P5
+change it and are cheapest to fix before a board is flashed.
+
+| Id | Sev | Gap | What the references do | Direction |
+|---|---|---|---|---|
+| P1 | A | The trailer sits at an offset that is a build constant (`MAX_LEN + OSD_MAX_LEN`) and the slot does not record its layout. A firmware that raises the capacity sees no valid slot, reads slot 0 as an old store (possibly the older table), loses the OSD record, and its next Save erases the newest table. | Betaflight checks each group's size and version and reports a mismatch; ArduPilot keeps its backup away from storage that may change size. | Trailer at a fixed place from the sector's end; capacity and record offsets written in it. |
+| P2 | A | Downgrade, Save under the old firmware, upgrade: slot 1's trailer wins over the newer old-format store in sector 10; the changes vanish silently and the next Save erases them. | PX4 treats a legacy record as the newest state, since only old firmware writes one. | The trailer records the CRC of the old store it replaced; a different old store at boot is newer. |
+| P3 | B | Every value is stored, defaults included, so after one Save (or one automatic hover-thrust save) a corrected default in a later firmware never takes effect. | ArduPilot and PX4 do not store a value equal to its default; Betaflight and INAV reset on a version change. | Store only values that differ from the default. |
+| P4 | B | A renamed, retyped or narrowed parameter silently returns to its default; the boot ignores the skipped count. No rename table. | ArduPilot converts old parameters by key with scaling; PX4 translates on import and warns. | Report the skipped count at boot; a rename table when the first rename happens. |
+| P5 | B | The buffer that carries a Save across the reset has no checksum, and `save` commits without checking the record. Garbage there gets a valid trailer, becomes the newest slot, fails as a record ("defaults", arming refused), and the next Save erases the good slot. | Betaflight and INAV re-validate the content after writing; PX4 verifies its own parse. | Validate the record before the erase; `select` falls back when the chosen slot's record does not decode. |
+| P6 | B | No factory reset (only `PREFLIGHT_STORAGE` param1 1); the way back to defaults is a chip erase, which also removes the board image. | ArduPilot erases all parameters on param1 2. | Handle the reset request while disarmed. |
+| P7 | B | One attempt per flash operation; a transient error is "SAVE FAILED" and arming refused. | Three to five attempts everywhere. | Retry the save into the same target slot. |
+| P8 | C | A store that is neither erased nor readable is reported as "nothing stored" and arming is allowed. | PX4 and Betaflight tell empty from corrupt. | A separate boot outcome. |
+| P9 | A (latent) | Not portable to H7 or G4 internal flash: four programs into one 256-bit flash word, and reading a torn word is a bus fault. Not reachable today (the H7 keeps parameters in FRAM, ADR-0033). | ArduPilot writes whole rows and scans for ECC errors in the bootloader. | Stated in ADR-0034 as a limit of the F4 implementation. |
+| P10 | C | The F4 data-cache errata is avoided only by boot order. | ArduPilot turns the cache off around flash operations. | An explicit check before the commit. |
+| P11 | C | Saving an unchanged table still erases and restarts. | Betaflight compares a hash first. | Compare before saving. |
+
+Accepted differences: Save refused while armed; no autosave of a changed
+parameter; one backup generation; no wear counter.
+
+## Position flight and the geofence (D5-D7, ADR-0035)
+
+| Id | Sev | Gap | What the references do | Direction |
+|---|---|---|---|---|
+| F1 | A | Arming is allowed with no home or position; the fence is then off for the whole flight, the ceiling included, with no warning. A position that arrives in the air never becomes home. | PX4 and ArduPilot refuse to arm ("Fence requires position"); ArduPilot's altitude fence works without a horizontal position. | Refuse arming when a fence is configured and there is no position; evaluate the ceiling from the height above the arming point alone. |
+| F2 | A | The fence action is raised once and never re-evaluated: no escalation if the vehicle keeps going outward, no progress check in Return, no heading check against GNSS velocity. A disturbed compass or too much wind makes a forced Return fly away. | ArduPilot sets a backup fence 20 m further and lands beyond 100 m; INAV and Betaflight check progress toward home; PX4 and ArduPilot reset yaw from GNSS velocity. | A backup fence that forces the landing; a progress check in Return. |
+| F3 | A | An estimator position or heading reset is not carried into the setpoints: the vehicle flies at up to 3 m/s to a point offset by the jump, or yaws by the heading change. | PX4 adds the reset delta to the position and yaw setpoints. | The estimator reports the delta; the autopilot shifts its setpoints. |
+| F4 | A | Losing the position while outside clears the breach memory: either every mode change stays refused until disarm, or the action restarts again and again as the fix flickers. | PX4 and ArduPilot keep the last result while the position is invalid. | Keep the verdict while it is unknown. |
+| F5 | A | During a forced action the pilot has no input at all, not even a stick nudge; a forced Return toward an obstacle or a forced landing onto a road can only be stopped by cutting the motors. ADR-0035 did not consider the nudge. | ArduPilot's equivalent option still allows repositioning by stick in Land and in Return's descent; PX4 allows a takeover; INAV bounds its avoidance by a timeout. | A nudge limited to inward and sideways (the limiter already knows the direction); ADR-0035 amended. |
+| F6 | B | A Return that cannot complete has no way out: the climb has no timeout, arrival needs 1 m and 0.5 m/s, and a critical battery does not turn a stuck Return into Land. | Betaflight accepts the reached height after a failed climb. | Timeouts that end in Land. |
+| F7 | B | No battery-aware Return and no wind limit. | PX4 estimates the time to return and has a wind limit. | With the hover and wind estimates; roadmap. |
+| F8 | B | No GNSS quality check before arming: home can come from a poor fix; satellites and drift at rest are unused. | PX4 checks fix type, satellites, accuracy and drift at rest; INAV a maximum accuracy. | An arming check on accuracy and drift. |
+| F9 | B | One landing speed (0.7 m/s) from any height: about three minutes from the default ceiling. | ArduPilot descends fast above a low altitude, then slow. | Two-stage descent. |
+| F10 | C | The land detector does not look at horizontal motion or rotation (sliding on a slope, hanging on an obstacle). | PX4 and ArduPilot require both. | With H1 below. |
+| F11 | C | Home is kept between flights; carrying the vehicle further than the radius refuses arming. | - | Clear home on disarm. |
+| F12 | C | The fence configuration is not validated; matters when D12 makes it parameters. | ArduPilot rejects a radius under the margin. | With D12. |
+
+Accepted differences: the fence action is not overridable by a mode change
+(ArduPilot offers the same as an option); Return always climbs to the
+return altitude; heading held in Return; no rally points; the fence uses
+the fused estimate only.
+
+## Landing and ground handling (HL1)
+
+| Id | Sev | Gap | What the references do | Direction |
+|---|---|---|---|---|
+| H1 | A | While a touchdown is suspected the horizontal controller keeps full tilt authority and its integrators; only the collective is ramped. This fits the three tip-overs of 2026-11-21 better than anything found so far. | PX4 empties the setpoint and resets the integrators at ground contact and limits the tilt until take-off is complete; ArduPilot resets the horizontal targets "to prevent tipping over". | Level setpoint and cleared horizontal integrators from the touchdown suspicion on. |
+| H2 | B | Accelerometer clipping is neither flagged nor handled; a hard touchdown above the sensor's range gives a false vertical speed, which can un-land the vehicle and bring thrust back on the floor. | PX4 flags clipping per axis and distrusts the accelerometer; ArduPilot logs it and has a vibration failsafe. | An `accel_clipped` flag next to `gyro_clipped`; the estimator and the land detector use it. |
+| H3 | B | The ground-effect expectation covers the hop, a commanded take-off and landing descents only; a stick take-off or stick landing in AltHold or PositionHold is not covered. | ArduPilot expects take-off whenever landed, in any mode. | Set it whenever armed and landed, and in a slow descent near the take-off height. |
+| H4 | A | Land without a vertical estimate holds 0.9 of hover thrust forever ("the operator disarms"); in a link-loss failsafe nobody can. | ArduPilot's land detector does not need the height estimate; PX4 falls back to a timed minimum thrust. | The hop's slow ramp for every landing without a vertical estimate. |
+| H5 | B | The crash check is tilt above 60 degrees only; a vehicle propped at 20 to 55 degrees with the motors fighting is not caught. | ArduPilot: attitude error above 30 degrees for 2 s while not moving. | An attitude-error check. |
+| H6 | B | No runaway take-off prevention for a wrong motor order or direction. | Betaflight disarms on a large correction with rotation before take-off. | With the first-flight checks. |
+| H7 | C | No thrust-loss check. | ArduPilot: level, full throttle and descending. | Later. |
+
+## Drivers written from datasheets (DRV1)
+
+None of these drivers has run on hardware; only the MS5611 is in the F405
+image. The gaps below are to be closed before a board uses the driver.
+
+| Id | Sev | Gap | What the references do |
+|---|---|---|---|
+| D1 | A | No periodic register check and no re-initialisation: an IMU that browns out comes back at its reset range (an 8x scale error) or asleep, with no recovery. This also holds for the verified drivers. | PX4 checks a register every 100 ms and resets the chip; ArduPilot has checked registers. |
+| D2 | A | No stuck-value or floating-bus detection: all-ones reads as valid near-zero motion; the MS5611 accepts 0xFFFFFF and the estimator takes its reference from the first sample. | Betaflight, ArduPilot and PX4 reject these and stale repeats. |
+| D3 | A (latent) | SPI clock limits are not enforced: one fixed 10.5 MHz; the MPU-6000 allows 1 MHz for register writes, the ICM-20948 and ICM-20649 7 MHz. | Separate configuration and data speeds per chip. Must come from the driver manifest, not the code. |
+| D4 | B | ICM-20602: the I2C interface is probably never disabled (the MPU-6000's bit is written, which this chip does not have). | PX4 writes the chip's own register right after reset. |
+| D5 | B | ICM-20602 quirks not handled (an undocumented register write, an offset register that changes in flight). | ArduPilot handles them. |
+| D6 | B | MPU-6000 product id not read (two revisions have half the accelerometer sensitivity). | ArduPilot and Betaflight read it. |
+| D7 | B | An MS5607 passes the PROM check and gets MS5611 compensation (pressure about half); no pressure range check. | ArduPilot offers a setting. |
+| D8 | C | AK09916 identity byte and overrun flag not checked. | - |
+
+Covered: the MS5611 PROM CRC agrees with ArduPilot's on 20,000 random PROMs;
+reset delays; bank handling; overflow flags of the compasses.
+
+## Terrain elevation in OxiDeck
+
+| Id | Sev | Gap | Direction |
+|---|---|---|---|
+| T1 | A | The clearance check draws a straight line between waypoints, but the core takes the new height at once, climbs or descends at up to 1 m/s and flies horizontally independently: a descending leg is low early, a steep climbing leg arrives before it has climbed. The check can pass a leg the vehicle flies lower than drawn. | Model the core's real path in the check, or make the core fly the line (ArduPilot's terrain look-ahead takes the climb ratio). Until then the check must say so. |
+| T2 | B | No model-error term; the errors of the two points add with distance and barometer drift is not counted. `docs/map.md` says the difference is "better", which holds only near home. | A stated model margin added to the user's clearance; correct the text. |
+| T3 | C | Bilinear interpolation smooths ridges; the highest of the four pixels is the conservative choice for a clearance check. | - |
+| T4 | C | The docs call the model bare earth; SRTM partly returns from canopy and buildings *(memory)*. | Correct the text. |
+
+## Flight log and its viewer
+
+| Id | Sev | Gap | What the references do |
+|---|---|---|---|
+| L1 | A | The log header has no firmware version, build hash, board name or sensor identities; a replay must run the same core and cannot know which. | ULog and DataFlash carry version and board. |
+| L2 | A | A second header in one file (a capture across a reset) is ignored by the viewer: times restart and are merged, the reset cause is dropped. An in-flight reset, the key incident, is hidden. | - |
+| L3 | B | Time gaps are not shown; charts join across skipped or damaged frames. | ULog has a dropout record; Flight Review a sampling-regularity plot. |
+| L4 | B | The format is not self-describing: every schema change breaks the viewer (refused, not misread). | ULog and DataFlash describe their own records. |
+| L5 | B | The viewer drops logged inputs: accelerometer, barometer, compass, GNSS quality, estimator validity, position. Raw barometer against the estimate is exactly the HL1 diagnosis. | Flight Review shows them. |
+| L6 | B | The firmware does not log accelerometer clipping or sensor error counts. | ArduPilot logs both. |
+| L7 | C | No UTC anchor. | ULog has one. |
+
+## What follows
+
+The items of severity A in code that is flown (F1 to F5, H1, H4), the
+store format (P1, P2, P5) and the two that mislead (T1, L2) are the ones to
+close before the next step that depends on them: the store before any board
+is flashed with it, H1 and H4 before the next Crazyflie hop, F1 to F5 before
+position flight leaves simulation. The rest are roadmap items.

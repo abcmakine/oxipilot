@@ -271,6 +271,21 @@ work yet.
 |---|---|---|---|
 | OD1 | **Vehicle class.** Should a board carry only what its vehicle class uses? Today one firmware serves every frame (ADR-0016) and F2 says "class by parameter, without reflashing". The other way, as PX4 does with the modules a board file lists: every parameter carries a class tag (common, multirotor, plane, rover), the class is chosen at build time, and the board file says which classes the board is for, so a plane board holds no multirotor code or parameters. Measured today: 95 parameters cost 2005 B of flash, so the parameters are cheap; the code behind them and the parameter list the user sees are the real cost. The tag is cheap to add early; the split waits for a second class and a size measurement. | F2, F3, F4; the parameter table and `paramgen`; the ground station's parameter pages | 2026-11-20, owner |
 
+## Gaps found against the references (2026-11-21)
+
+`docs/reference-comparison-2026-11-21.md` lists what PX4, ArduPilot,
+Betaflight and INAV guard against that the work of 2026-11-21 does not.
+What blocks which step:
+
+| Before | Close |
+|---|---|
+| Any board is flashed with the two-slot store (E1) | P1, P2, P5 |
+| The next Crazyflie hop (CF track) | H1, H4 |
+| Position flight leaves simulation (D4, D5) | F1, F2, F3, F4, F5; H2, H3 |
+| A board uses a DRV1 driver (E9, BC7) | D1, D2, D3 and that driver's own items |
+| The terrain check is relied on for a mission (D8) | T1, T2 |
+| A log is used to explain an incident | L1, L2 |
+
 ## Order and dependencies
 
 ```
