@@ -151,3 +151,15 @@ few seconds (F15g), which agrees with it but is not a measurement.
   new timing on the running loop.
 - **A third slot or a sector-wide log of records to cut wear.** Not
   needed at the expected Save rate.
+
+## Known gaps (review of 2026-11-21)
+
+A comparison with ArduPilot, PX4, Betaflight and INAV
+(`docs/reference-comparison-2026-11-21.md`, items P1 to P11) found that the
+power-cut handling holds, and that the format has gaps in how it changes
+between firmware versions: the trailer's place is a build constant and the
+slot does not record its layout (P1), a Save made under an older firmware is
+shadowed after the upgrade (P2), and a record is not validated before it is
+committed (P5). No board has written this format yet; P1, P2 and P5 are to
+be closed before one does. This implementation is for F4 flash only: an H7
+or G4 cannot program one flash word four times (P9).

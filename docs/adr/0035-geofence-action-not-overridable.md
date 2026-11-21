@@ -78,3 +78,17 @@ in SITL).
 - **Land at the breach point (the first version).** Rejected: after the
   overshoot it flies back, and with the limiter it ends up inside the
   fence before the touchdown, which hands control back mid-landing.
+
+## Known gaps (review of 2026-11-21)
+
+A comparison with PX4, ArduPilot, INAV and Betaflight
+(`docs/reference-comparison-2026-11-21.md`, items F1 to F12) found what
+this decision did not consider: the pilot has no input at all during the
+forced action, not even a stick nudge, so a forced Return toward an
+obstacle can only be stopped by cutting the motors (F5; ArduPilot's
+equivalent option still lets the pilot reposition by stick); the action is
+never escalated if it does not bring the vehicle back (F2); the fence is
+silently off when the vehicle was armed without a position (F1); and a
+position dropout while outside clears the breach memory (F4). The rule
+itself stands; these are to be closed before position flight leaves
+simulation.
