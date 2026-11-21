@@ -91,19 +91,28 @@ packet write gives up after 100 ms (`USB_WRITE_TIMEOUT`), cancels the
 packet, stops a running motor test and waits for the host again. Status
 slot 7 counts the cancelled packets (`ua N`).
 
-The receive side has its own guard. The USB driver (embassy-usb-synopsys-otg
-0.3.3) arms the CDC OUT endpoint again only when it hands a packet over,
-and then only by clearing NAK; on the bench a single host write of 64 bytes
-or more left the board deaf until a reset. The link loop waits for a packet
-at most 40 ms (5 ms while a log streams or downloads) so the 25 Hz pace
-holds; ending that wait drops the read, which this driver allows (a
-pending read changes nothing, a packet that arrives meanwhile waits in the
-driver's buffer). Each poll of the read (`usb_read_packet`) runs in a
-critical section: when the read is still pending, the driver holds no
-packet, and if the endpoint is NAKing, or disabled right after a full-size
-packet or for 200 ms, it is armed the reference stacks' way (one packet,
-NAK clear, enabled; the decision is `oxi_drivers::usb::OutWatch`). Slot 7
-counts these re-arms (`ur N`); not yet tried on a board.
+The receive side has its own task, `usb_rx` (spawned by `mavlink_usb`,
+which keeps the send half of the CDC class). It reads the OUT endpoint
+whatever the link loop is doing (a write there can wait 100 ms a packet)
+and passes the bytes on through a 512-byte pipe (`USB_RX_BYTES`); the
+link loop waits on that pipe at most 40 ms (5 ms while a log streams or
+downloads), so the 25 Hz pace holds. The USB driver (embassy-usb-synopsys-otg
+0.3.3) arms the OUT endpoint again only when it hands a packet over, and
+then only by clearing NAK. Every poll of the read (`usb_read_packet`) runs
+in a critical section, at least every 2 ms; the driver holds no packet at
+that moment, and if the endpoint NAKs, or is disabled right after a
+full-size packet or for 200 ms, it is armed the reference stacks' way
+(one packet, NAK clear, enabled; the decision is
+`oxi_drivers::usb::OutWatch`).
+
+The link's parser drops a frame that started and got no byte for 500 ms
+(`STALE_FRAME_MS`): a frame cut off by a host write the host gave up on
+would otherwise lend a wrong length to the next frame's start and hold
+back everything after it (bench 2026-11-21). Four STATUSTEXT lines
+(`usbrx` twice, `usbR`, `usbL`) show the receive counters and the OUT
+endpoint's registers, every 15 s and right after a receive event; their
+fields are in the [MAVLink contract](../reference/mavlink.md). Not yet
+tried on a board.
 
 ## Bench tools
 

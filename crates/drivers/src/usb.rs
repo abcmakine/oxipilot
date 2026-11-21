@@ -58,6 +58,13 @@ impl OutWatch {
         }
     }
 
+    /// Whether the last delivered packet was full size (and the endpoint
+    /// has not been armed for it yet).
+    #[must_use]
+    pub const fn last_full(&self) -> bool {
+        self.last_full
+    }
+
     /// The driver delivered a packet of `len` bytes on an endpoint of
     /// `max_packet` bytes (and armed the endpoint its own way).
     pub fn delivered(&mut self, len: usize, max_packet: usize) {

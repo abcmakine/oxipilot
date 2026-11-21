@@ -330,7 +330,7 @@ the causes are `power-on`, `pin`, `software`, `WATCHDOG`, `BROWNOUT`,
 `unknown`, from the MCU's reset flags); 1 loop timing (last, max, overruns, IMU errors); 2
 barometer with the IMU temperature; 3 parameter storage outcome; 4
 firmware CRC; 5 on-board estimator bench; 6 worst step with and without
-baro, and notices lost from the queue; 7 motor outputs, DShot frames sent (`dshot`) and the edge spread (`spread`, largest spread of edge lateness in a frame, CPU cycles), `ua`, the USB packets cancelled because the host did not take them, and `ur`, the times the USB OUT endpoint was armed again because the driver had left it unable to receive; 8 RC link counters (bytes,
+baro, and notices lost from the queue; 7 motor outputs, DShot frames sent and the edge spread (largest spread of edge lateness in a frame, CPU cycles) and `ua`, the USB packets cancelled because the host did not take them; 8 RC link counters (bytes,
 good and bad frames, pings, answers); 9 the receiver's name, version and
 first four channels; 10 VTX state; 11 flight log (`log flash f<N> <K>KB drop <D> hi <H> feed <F>us`, `log flash f<N> PAUSED: download, drop <D>` while a download session runs, `log usb <B>B/s drop <C>+<S> wr <W>us feed <F>us` for the USB stream, every other time a WARNING about a refused `LOG_DEST` or a lowered `LOG_MODE` when one stands, which is also sent once at the start of every link session; [Log and replay](../subsystems/log-and-replay.md#destinations-where-the-board-logs-adr-0028)); 12 serial port
 assignment; 13 VTX power levels; 14 the slowest step taken apart
@@ -366,6 +366,21 @@ dps` (gyro noise is about 0.05 deg/s, under the hysteresis). A notice
 takes the slot of that second; the `prearm:` line has its own tick and
 takes none. The firmware's `SYS_STATUS` `load` field carries the same
 1 s average as slot 16, in per mille.
+
+On USB four receive lines (bench 2026-11-21) have their own tick too
+(second tick 18), every 15 s and right after a receive event (an empty
+packet, a read error, an endpoint re-arm, a cut half frame), one a
+second: `usbrx p<P> b<B> z<Z> d<D> o<O> w<W>` (packets the driver
+delivered, their bytes, empty packets, reads refused as `Disabled`, as
+`BufferOverflow`, waits for the link to take the bytes);
+`usbrx r<N>/<F>/<I> g<G> f<FR> x<X> n<NP> c<C>` (OUT endpoint re-arms
+because it NAKed, because it was disabled after a full-size packet,
+because it was disabled for 200 ms; the longest gap between two looks at
+the endpoint, ms; frames handled, bytes the parser skipped, bytes it
+holds now, half frames cut after 500 ms); `usbR` and `usbL`, each
+`c<DOEPCTL> s<DOEPTSIZ> i<DOEPINT> g<GINTSTS> q<GRXSTSR>` in hex: the
+CDC OUT endpoint's registers at the last re-arm (before it) and now
+(GRXSTSR is read without popping the FIFO).
 With the bench profile on, the bench warning (WARNING severity) goes out
 every other second and the rotation advances every two seconds, so every
 slot is still sent (a 40 s cycle).

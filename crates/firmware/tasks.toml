@@ -38,6 +38,11 @@ needs = ["usb"]
 started_by = "mavlink_usb"
 
 [[task]]
+name = "usb_rx"         # reads the CDC OUT endpoint for mavlink_usb; spawned by it
+needs = ["usb"]
+started_by = "mavlink_usb"
+
+[[task]]
 name = "log_encoder"
 reads = ["event_outputs", "outputs"]
 
@@ -555,10 +560,17 @@ share = "core"
 work = "counted by the USB device's reset hook and by the links' USB writes: one writer"
 
 [[shared]]
-statics = ["main::USB_RX_REARMS"]
-writes = ["mavlink_usb", "radio_link"]
+statics = ["main::USB_RX_BYTES"]
+writes = ["usb_rx"]
+reads = ["mavlink_usb", "radio_link"]
 share = "core"
-work = "counted by the USB transport's read, which both links' code reaches (only the USB link at run time): one writer"
+work = "an embassy-sync Pipe (critical section and wakers) from usb_rx to the USB link, which both links' code reaches (only the USB link at run time): one consumer"
+
+[[shared]]
+statics = ["main::USB_RX"]
+writes = ["usb_rx", "mavlink_usb", "radio_link"]
+share = "core"
+work = "the USB receive counters: usb_rx's and the USB link's parser fields, which both links' code reaches (only the USB link at run time): one writer per field"
 
 # motors.rs (the motor segment runs in the control interrupt)
 
