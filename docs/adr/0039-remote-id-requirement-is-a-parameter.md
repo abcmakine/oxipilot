@@ -3,7 +3,8 @@
 
 **Status:** Accepted (2026-11-21, owner: "make this a full-throttle test
 now", then "yes, start with the ADR" to the proposal below). Built and
-tested on the host; not flown, not yet on a board.
+tested on the host; on the Crazyflie 2.1 since 2026-11-21 (DL55), not
+flown.
 
 ## Context
 

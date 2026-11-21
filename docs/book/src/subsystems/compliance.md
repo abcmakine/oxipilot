@@ -148,7 +148,9 @@ fly. ADR-0039 makes the requirement a parameter:
   (`DID_ENABLE` 0): turning it off is the operator's declaration that
   the flight needs no Remote ID.
 
-Host-tested (2026-11-21); not yet on a board, not flown.
+Host-tested and on the Crazyflie 2.1 (2026-11-21, DL55): with both
+parameters off the board boots, reports the warning above and no bench
+profile. Not flown.
 
 ### Bench profile
 
