@@ -71,6 +71,7 @@ mod tests {
         let s = Sample {
             axes: vec![(3, -250)],
             buttons: vec![(7, true), (8, false)],
+            unseen: Vec::new(),
         };
         assert_eq!(line(0, &s), "axes 0:3= -250 | buttons down 0:7");
     }

@@ -2,15 +2,16 @@
 //! Stick bridge (ADR-0038): a radio plugged in as a USB game controller
 //! becomes the vehicle's sticks.
 //!
-//! `map` and `monitor` open no link and send nothing: they show what the
-//! controller reports and write the radio's mapping file. `run` is the
-//! bridge itself: sticks, routing, and the arm and stop switches.
+//! `map` and `monitor` show what the controller reports; `map` writes the
+//! radio's mapping file and can start the bridge from its window. `run`
+//! is the bridge itself: sticks, routing, and the arm and stop switches.
 
 mod app;
 mod ble;
 mod bridge;
 mod framer;
 mod input;
+mod launch;
 mod mapping;
 mod monitor;
 mod stream;
@@ -21,20 +22,23 @@ mod wizard;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "stick-bridge [map] [--out FILE]
+const USAGE: &str = "stick-bridge [map] [--out FILE] [--link LINK]
     Open a window that asks for each stick and switch in turn and writes
     the radio's mapping file (default: stick-map.toml in the current
-    folder). Sends nothing to any vehicle.
+    folder). Its Connect button starts the bridge with that file
+    (LINK as below, default ble); until then nothing is sent.
 stick-bridge run --map FILE --link LINK [--gcs ADDR] [--max-throttle PCT]
                  [--seconds N] [--ping] [--arm-on-cable]
     Send the radio's sticks to the vehicle and route all other MAVLink
     to a ground station on UDP (default 127.0.0.1:14550). LINK is
     serial:PORT[:BAUD], ble or ble:ADDRESS (a Crazyflie over Bluetooth),
     or udp:ADDR:PORT to listen for the simulator.
-    THE ARM SWITCH ARMS THE VEHICLE (off to on, throttle at the bottom);
-    off, or the stop switch, is the forced disarm. Over a serial port
-    the switch only disarms unless --arm-on-cable is given (propellers
-    off). The throttle sent is limited to --max-throttle (default 65).
+    Sticks go out as soon as the link is up. THE ARM SWITCH ARMS THE
+    VEHICLE (off to on, throttle at the bottom); off, or the stop
+    switch, is the forced disarm. Over a serial port the switch only
+    disarms unless --arm-on-cable is given (propellers off).
+    --max-throttle cuts the top of the throttle off (default 100: no
+    limit).
     --ping times a parameter read every 2 s.
 stick-bridge monitor [--seconds N]
     List the game controllers and print every axis and button as it
@@ -58,7 +62,7 @@ fn main() -> ExitCode {
             let mut opts = bridge::Options {
                 seconds: None,
                 ping: false,
-                max_throttle_pct: 65,
+                max_throttle_pct: 100,
                 arm_on_cable: false,
             };
             let mut gcs: std::net::SocketAddr = ([127, 0, 0, 1], 14550).into();
@@ -102,12 +106,16 @@ fn main() -> ExitCode {
             bridge::run(&map, &link, gcs, &opts)
         }
         Some("map") | None => {
-            let out = match (it.next(), it.next(), it.next()) {
-                (None, ..) => PathBuf::from("stick-map.toml"),
-                (Some("--out"), Some(v), None) => PathBuf::from(v),
-                _ => return usage(),
-            };
-            app::run(out)
+            let mut out = PathBuf::from("stick-map.toml");
+            let mut link = "ble".to_owned();
+            while let Some(arg) = it.next() {
+                match (arg, it.next()) {
+                    ("--out", Some(v)) => out = PathBuf::from(v),
+                    ("--link", Some(v)) => v.clone_into(&mut link),
+                    _ => return usage(),
+                }
+            }
+            app::run(out, link)
         }
         _ => return usage(),
     };

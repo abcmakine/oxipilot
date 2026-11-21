@@ -19,7 +19,7 @@ over Bluetooth (not armed).
 
 ```
 cargo build --release --manifest-path extras/stick-bridge/Cargo.toml
-stick-bridge map [--out FILE]
+stick-bridge map [--out FILE] [--link LINK]
 stick-bridge run --map FILE --link LINK [--gcs ADDR] [--max-throttle PCT] [--ping]
 stick-bridge monitor [--seconds N]
 ```
@@ -71,9 +71,18 @@ itself on the UDP side (a stand-in listener was used), and what the
 stream's delay is.
 
 A known limit: Windows reports an axis only after it has moved, so until
-then a throttle or a switch reads as centred. The stream's start rule
-(throttle seen at the bottom) is safe against it; the arm switch of stage
-SB4 will have to be seen moving before it is trusted.
+then a throttle or a switch reads as centred. A throttle that has not
+reported yet is therefore sent as zero, and the bridge says so in a line
+of its own. **The stick may be anywhere at that moment:** arming is
+allowed, and the first movement of the stick sends its real position.
+
+**The Connect button.** Under the save button the window has a field
+for the vehicle link (`ble` by default, or what `--link` gave) and a
+Connect button. It starts the bridge with the saved mapping as a second
+process (`run --map FILE --link LINK`) and shows its last lines;
+Disconnect, or closing the window, ends it. Ending it sends nothing: a
+vehicle still armed is left to its RC-loss rule. A ground station opened
+beside it connects on UDP 127.0.0.1:14550 as before.
 
 ## Over Bluetooth (SB3)
 
@@ -155,8 +164,10 @@ radio (USB game controller) -> stick-bridge -> serial or Bluetooth -> vehicle
 Decided in ADR-0038 and built (`stream.rs`, `switches.rs`, each with its
 tests):
 
-- Nothing is sent before the throttle was seen at the bottom with the arm
-  and stop switches off.
+- The stream starts as soon as the link and the controller are there,
+  whatever the sticks and switches say. (Until DL53 it waited for the
+  throttle at the bottom with both switches off.) A switch left on
+  still does not arm: arming is an edge.
 - **The arm switch arms the vehicle.** Off to on asks the vehicle to arm
   (`COMPONENT_ARM_DISARM`), only while the stream runs, the throttle is
   at the bottom and the stop switch is off; an edge that does not meet
@@ -169,8 +180,8 @@ tests):
   send the forced disarm (param2 21196, honoured in the air), every
   250 ms until the vehicle reports disarmed. This is what an RC arm
   switch does on a board with a receiver.
-- The throttle sent is limited (`--max-throttle`, default 65 %): the top
-  of the stick is cut off, not rescaled.
+- `--max-throttle` cuts the top of the stick off (not rescaled). The
+  default is 100, no limit (65 until DL53).
 - The stream stops when the controller disappears; no command is sent
   then, the vehicle's RC-loss rule lands it, and the arm switch has to be
   seen off again before it can arm.
@@ -203,6 +214,23 @@ throttle (always zero) was what the arm rule saw, so "throttle at the
 bottom" did not look at the stick. Only the frame that is sent is limited
 now.
 
+With `--max-throttle 30` on the same weighted vehicle the same day the
+owner judged the response to the sticks good; arms ran 9 s and 5 s
+cleanly, and an arm with the throttle up was refused. Once, in the first
+arm with the stick at the top, the vehicle went to SafetyOverride and
+reported no sticks arriving, then disarmed, while the bridge was writing
+18 to 19 stick frames a second. Cause not known; the vehicle's status
+text was not captured then (the bridge prints it since). A later run
+meant for a free flight did not arm: the throttle had not been moved, so
+the start rule of that time held the stream back. That run showed the
+board announcing its bench profile (`BENCH_PROFILE`: motors capped at
+50 %, armed for 60 s at most); whether to fly under it is the owner's
+decision.
+
+Changed after these runs on the owner's word (DL53): no start rule, no
+throttle limit by default, and a Connect button in the mapping window.
+None of the three has been tried on the vehicle yet.
+
 ## Stages
 
 | Stage | What | Checked by |
@@ -210,7 +238,7 @@ now.
 | SB1 | workspace, monitor, mapping window | done: the owner's Boxer mapped with the window |
 | SB2 | serial link, UDP router, stick stream, mapping file | done: on the Crazyflie over USB, battery out, `RC_CHANNELS` follow the sticks |
 | SB3 | Bluetooth link, round trip measured | done: sticks arrive; a parameter round trip is 0.5 s (median), see above |
-| SB4 | arm and forced-disarm switches, throttle limit | built; arming and both ways of disarming seen on the weighted vehicle at idle (2026-11-21). Throttle from the radio: not yet |
+| SB4 | arm and forced-disarm switches, throttle limit | built; arming and both ways of disarming seen on the weighted vehicle at idle (2026-11-21). Throttle from the radio at 30 % on the weighted vehicle: response good, one unexplained SafetyOverride (DL52). Free flight: not yet |
 
 SB4 was built on the owner's word after SB3's numbers (DL50): try it with the
 vehicle weighted down, and learn from that.

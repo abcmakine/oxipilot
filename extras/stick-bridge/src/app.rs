@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The mapping window: one instruction at a time with a picture of the
 //! movement, a bar that fills while it is held, and a live picture of
-//! what the vehicle would get. It opens no link and sends nothing.
+//! what the vehicle would get. The window itself opens no link; its
+//! Connect button starts the bridge with the saved mapping (`launch.rs`).
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -9,6 +10,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 use crate::input::{Info, Input, Sample};
+use crate::launch::Bridge;
 use crate::mapping::Mapping;
 use crate::wizard::{Cue, Phase, Step, Wizard};
 
@@ -16,7 +18,7 @@ const GREEN: Color32 = Color32::from_rgb(46, 160, 90);
 const RED: Color32 = Color32::from_rgb(210, 70, 60);
 const BLUE: Color32 = Color32::from_rgb(60, 130, 230);
 
-pub fn run(out: PathBuf) -> Result<(), String> {
+pub fn run(out: PathBuf, link: String) -> Result<(), String> {
     let input = Input::new()?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -32,6 +34,9 @@ pub fn run(out: PathBuf) -> Result<(), String> {
         out,
         saved: None,
         show_raw: false,
+        link,
+        bridge: None,
+        bridge_error: None,
     };
     eframe::run_native(
         "stick-bridge",
@@ -49,6 +54,10 @@ struct App {
     /// The result of the last save: the message and whether it worked.
     saved: Option<(String, bool)>,
     show_raw: bool,
+    /// The vehicle link the Connect button uses (`run --link`).
+    link: String,
+    bridge: Option<Bridge>,
+    bridge_error: Option<String>,
 }
 
 impl eframe::App for App {
@@ -71,6 +80,8 @@ impl eframe::App for App {
                 ui.add_space(12.0);
                 self.result(ui, pad.as_ref().map(|p| &p.0), &sample);
                 ui.add_space(12.0);
+                self.connect(ui);
+                ui.add_space(12.0);
                 self.raw(ui, &sample);
             });
         });
@@ -84,7 +95,7 @@ impl App {
         match info {
             Some(i) => {
                 let _ = ui.label(format!(
-                    "Controller: {} (vendor {:04x}, product {:04x}). Nothing here is sent to a vehicle.",
+                    "Controller: {} (vendor {:04x}, product {:04x}). Nothing is sent to a vehicle before Connect.",
                     i.name, i.vendor, i.product
                 ));
             }
@@ -211,6 +222,55 @@ impl App {
                 }
             }
         });
+    }
+
+    /// The bridge from here: Connect runs it with the saved mapping, and
+    /// what it prints is shown below the button.
+    fn connect(&mut self, ui: &mut egui::Ui) {
+        let _ = ui.label(RichText::new("Fly with it").strong());
+        let running = self.bridge.as_mut().is_some_and(Bridge::running);
+        let _ = ui.horizontal(|ui| {
+            let _ = ui.label("Vehicle link");
+            let _ = ui.add_enabled(
+                !running,
+                egui::TextEdit::singleline(&mut self.link).desired_width(220.0),
+            );
+            if running {
+                let stop = egui::Button::new(RichText::new("Disconnect").size(16.0));
+                if ui.add(stop).clicked() {
+                    self.bridge = None;
+                }
+                let _ = ui.colored_label(GREEN, "bridge running");
+            } else {
+                let saved = self.out.is_file();
+                let go = egui::Button::new(RichText::new("Connect").size(16.0));
+                if ui.add_enabled(saved, go).clicked() {
+                    match Bridge::start(&self.out, self.link.trim()) {
+                        Ok(b) => {
+                            self.bridge = Some(b);
+                            self.bridge_error = None;
+                        }
+                        Err(e) => self.bridge_error = Some(e),
+                    }
+                }
+                if !saved {
+                    let _ = ui.weak("Save the mapping first.");
+                } else if self.bridge.is_some() {
+                    let _ = ui.colored_label(RED, "bridge ended");
+                }
+            }
+        });
+        let _ = ui.weak(
+            "ble, ble:ADDRESS, serial:PORT or udp:ADDR:PORT. The arm switch arms the vehicle.              The ground station connects on UDP 127.0.0.1:14550. Disconnect while armed              leaves the vehicle to its RC-loss rule.",
+        );
+        if let Some(e) = &self.bridge_error {
+            let _ = ui.colored_label(RED, e);
+        }
+        if let Some(b) = &self.bridge {
+            for line in b.lines() {
+                let _ = ui.add(egui::Label::new(RichText::new(line).monospace().size(11.0)).wrap());
+            }
+        }
     }
 
     fn raw(&mut self, ui: &mut egui::Ui, sample: &Sample) {

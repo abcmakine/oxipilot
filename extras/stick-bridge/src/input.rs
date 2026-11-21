@@ -6,7 +6,7 @@
 //!
 //! An axis is scaled to -1000..1000, the scale `MANUAL_CONTROL` uses.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gilrs_core::{EventType, Gilrs};
 
@@ -17,6 +17,10 @@ pub struct Sample {
     pub axes: Vec<(u32, i32)>,
     /// Every button: (code, pressed), ordered by code.
     pub buttons: Vec<(u32, bool)>,
+    /// Axes that have not reported a value yet. Some systems (Windows)
+    /// report an axis only once it moves; until then its value above is
+    /// 0, which is not where the stick is.
+    pub unseen: Vec<u32>,
 }
 
 impl Sample {
@@ -43,6 +47,8 @@ pub struct Info {
 struct Pad {
     axes: BTreeMap<u32, i32>,
     buttons: BTreeMap<u32, bool>,
+    /// Axes that have reported at least once.
+    seen: BTreeSet<u32>,
 }
 
 /// The controllers, polled.
@@ -104,6 +110,7 @@ impl Input {
                     self.attach(ev.id);
                     if let Some(pad) = self.pads.get_mut(&ev.id) {
                         let _ = pad.axes.insert(code.into_u32(), scale(raw, range));
+                        let _ = pad.seen.insert(code.into_u32());
                     }
                 }
                 _ => changed = false,
@@ -132,6 +139,12 @@ impl Input {
                 let sample = Sample {
                     axes: pad.axes.iter().map(|(&c, &v)| (c, v)).collect(),
                     buttons: pad.buttons.iter().map(|(&c, &v)| (c, v)).collect(),
+                    unseen: pad
+                        .axes
+                        .keys()
+                        .filter(|c| !pad.seen.contains(c))
+                        .copied()
+                        .collect(),
                 };
                 (id, info, sample)
             })

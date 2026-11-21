@@ -10,11 +10,13 @@ release.
 the bridge over a serial port, over Bluetooth to a Crazyflie, or to the
 simulator.
 
-**The arm switch arms the vehicle** (off to on, throttle at the bottom);
-the arm switch off, or the stop switch on, is the forced disarm. Over a
-serial port the switch only disarms unless `--arm-on-cable` is given.
-The throttle sent is limited to `--max-throttle` (default 65 %). The
-switches are unit-tested and not yet tried on a vehicle.
+Sticks go out as soon as the link is up. **The arm switch arms the
+vehicle** (off to on, throttle at the bottom); the arm switch off, or
+the stop switch on, is the forced disarm. Over a serial port the switch
+only disarms unless `--arm-on-cable` is given. `--max-throttle` cuts the
+top of the throttle off (default 100: no limit). The mapping window has
+a Connect button that starts the bridge with the saved mapping. Tried on
+a weighted Crazyflie over Bluetooth up to 30 % throttle; not flown.
 
 ```
 cargo build --release --manifest-path extras/stick-bridge/Cargo.toml

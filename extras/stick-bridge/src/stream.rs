@@ -2,12 +2,15 @@
 //! The stick stream as pure logic: what the mapping makes of a sample, and
 //! whether it may be sent (ADR-0038, decision 6).
 //!
-//! - Nothing is sent before the throttle has been seen at the bottom with
-//!   the arm and stop switches off. A throttle left up, or a switch left
-//!   on, never reaches the vehicle as the first thing it hears.
-//! - Once sending, the stream goes on while the controller is there. When
-//!   it disappears the stream stops, the vehicle's own RC-loss rule takes
-//!   over, and the start condition has to be met again.
+//! - The stream starts as soon as the controller and its mapping are
+//!   there, whatever the sticks and switches say (DL52: the start rule of
+//!   decision 6 is withdrawn on the owner's word). What keeps a switch
+//!   left on from arming is in `switches.rs`: arming is an edge.
+//! - A throttle axis that has not reported yet is sent as zero: where
+//!   the system reports an axis only once it moves, its value until then
+//!   is the middle, which is not where the stick is.
+//! - When the controller disappears the stream stops and the vehicle's
+//!   own RC-loss rule takes over.
 
 use oxi_mavlink::ManualControl;
 
@@ -40,7 +43,14 @@ impl Sticks {
         Some(Self {
             roll: map.roll?.centred(s),
             pitch: map.pitch?.centred(s),
-            throttle: map.throttle?.throttle(s),
+            throttle: {
+                let t = map.throttle?;
+                if s.unseen.contains(&t.axis) {
+                    0
+                } else {
+                    t.throttle(s)
+                }
+            },
             yaw: map.yaw?.centred(s),
             arm: map.arm.map(|sw| sw.on(s)),
             stop: map.kill.map(|sw| sw.on(s)),
@@ -61,57 +71,28 @@ impl Sticks {
     }
 }
 
-/// Why the stream is, or is not, being sent.
+/// Whether the stream is being sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gate {
     NoController,
-    ThrottleUp,
-    ArmOn,
-    StopOn,
     Sending,
 }
 
 impl Gate {
+    /// The gate for this turn's sticks (`None`: no controller, or no
+    /// mapping for it).
+    pub const fn of(sticks: Option<&Sticks>) -> Self {
+        match sticks {
+            Some(_) => Self::Sending,
+            None => Self::NoController,
+        }
+    }
+
     pub const fn text(self) -> &'static str {
         match self {
             Self::NoController => "NOT SENDING: no controller",
-            Self::ThrottleUp => {
-                "NOT SENDING: push the throttle up once, then pull it to the bottom"
-            }
-            Self::ArmOn => "NOT SENDING: put the arm switch to disarmed",
-            Self::StopOn => "NOT SENDING: put the stop switch to normal",
             Self::Sending => "sending",
         }
-    }
-}
-
-#[derive(Default)]
-pub struct Stream {
-    sending: bool,
-}
-
-impl Stream {
-    /// One turn: the sticks now (`None`: no controller, or no mapping for
-    /// it). Returns whether this turn's sticks are sent.
-    pub fn step(&mut self, sticks: Option<&Sticks>) -> Gate {
-        let Some(s) = sticks else {
-            self.sending = false;
-            return Gate::NoController;
-        };
-        if self.sending {
-            return Gate::Sending;
-        }
-        if s.throttle > THROTTLE_LOW {
-            return Gate::ThrottleUp;
-        }
-        if s.arm == Some(true) {
-            return Gate::ArmOn;
-        }
-        if s.stop == Some(true) {
-            return Gate::StopOn;
-        }
-        self.sending = true;
-        Gate::Sending
     }
 }
 
@@ -129,62 +110,42 @@ mod tests {
     };
 
     #[test]
-    fn a_throttle_left_up_is_not_sent_until_it_was_seen_at_the_bottom() {
-        let mut st = Stream::default();
-        let up = Sticks {
-            throttle: 500,
-            ..REST
-        };
-        assert_eq!(st.step(Some(&up)), Gate::ThrottleUp);
-        assert_eq!(st.step(Some(&REST)), Gate::Sending);
-        assert_eq!(
-            st.step(Some(&up)),
-            Gate::Sending,
-            "once started, the throttle is free"
-        );
-    }
-
-    #[test]
-    fn an_arm_or_stop_switch_left_on_holds_the_stream_back() {
-        let mut st = Stream::default();
-        assert_eq!(
-            st.step(Some(&Sticks {
-                arm: Some(true),
-                ..REST
-            })),
-            Gate::ArmOn
-        );
-        assert_eq!(
-            st.step(Some(&Sticks {
-                stop: Some(true),
-                ..REST
-            })),
-            Gate::StopOn
-        );
-        assert_eq!(st.step(Some(&REST)), Gate::Sending);
-    }
-
-    #[test]
-    fn a_radio_without_those_switches_starts_on_the_throttle_alone() {
-        let mut st = Stream::default();
-        let bare = Sticks {
-            arm: None,
-            stop: None,
-            ..REST
-        };
-        assert_eq!(st.step(Some(&bare)), Gate::Sending);
-    }
-
-    #[test]
-    fn a_controller_that_disappears_stops_the_stream_and_must_start_again() {
-        let mut st = Stream::default();
-        assert_eq!(st.step(Some(&REST)), Gate::Sending);
-        assert_eq!(st.step(None), Gate::NoController);
-        let up = Sticks {
+    fn the_stream_runs_whenever_the_controller_is_there() {
+        let anything = Sticks {
             throttle: 700,
+            arm: Some(true),
+            stop: Some(true),
             ..REST
         };
-        assert_eq!(st.step(Some(&up)), Gate::ThrottleUp);
+        assert_eq!(Gate::of(Some(&anything)), Gate::Sending);
+        assert_eq!(Gate::of(None), Gate::NoController);
+    }
+
+    #[test]
+    fn a_throttle_axis_that_has_not_reported_is_sent_as_zero() {
+        use crate::mapping::Stick;
+        let stick = |axis| {
+            Some(Stick {
+                axis,
+                low: -1000,
+                high: 1000,
+            })
+        };
+        let map = Mapping {
+            roll: stick(0),
+            pitch: stick(1),
+            throttle: stick(2),
+            yaw: stick(3),
+            ..Mapping::default()
+        };
+        let mut sample = Sample {
+            axes: (0..4).map(|c| (c, 0)).collect(),
+            buttons: Vec::new(),
+            unseen: vec![2],
+        };
+        assert_eq!(Sticks::read(&map, &sample).map(|s| s.throttle), Some(0));
+        sample.unseen.clear();
+        assert_eq!(Sticks::read(&map, &sample).map(|s| s.throttle), Some(500));
     }
 
     #[test]

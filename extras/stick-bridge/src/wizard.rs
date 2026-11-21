@@ -475,6 +475,7 @@ mod tests {
                 s: Sample {
                     axes: (0..6).map(|c| (c, 0)).collect(),
                     buttons: vec![(0, false), (1, false)],
+                    unseen: Vec::new(),
                 },
             };
             for &(axis, v) in axes {

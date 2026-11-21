@@ -31,7 +31,7 @@ use crate::ble::Ble;
 use crate::framer::Framer;
 use crate::input::Input;
 use crate::mapping::Mapping;
-use crate::stream::{Gate, Sticks, Stream};
+use crate::stream::{Gate, Sticks};
 use crate::switches::{Action, Switches};
 
 /// The stick stream's period: 25 Hz, as OxiDeck's virtual sticks.
@@ -283,7 +283,6 @@ pub fn run(
     let _ = std::thread::spawn(move || gcs_to_vehicle(&s));
 
     let started = Instant::now();
-    let mut stream = Stream::default();
     let mut seq = 0u8;
     let mut sent = 0u64;
     let mut next_heartbeat = started;
@@ -292,14 +291,29 @@ pub fn run(
     // Over Bluetooth every byte counts: see `compact`.
     let narrow = matches!(link, LinkSpec::Ble(_));
     let mut switches = Switches::default();
+    let mut throttle_unseen = false;
     let mut out = [0u8; MAX_FRAME_LEN];
     while seconds.is_none_or(|s| started.elapsed() < Duration::from_secs(s)) {
         let turn = Instant::now();
         let _ = input.poll();
-        let sticks = input
-            .first()
-            .and_then(|(_, sample)| Sticks::read(&map, &sample));
-        let gate = stream.step(sticks.as_ref());
+        let sample = input.first().map(|p| p.1);
+        let sticks = sample.as_ref().and_then(|s| Sticks::read(&map, s));
+        let gate = Gate::of(sticks.as_ref());
+        let unseen = sample
+            .as_ref()
+            .zip(map.throttle)
+            .is_some_and(|(s, t)| s.unseen.contains(&t.axis));
+        if unseen != throttle_unseen {
+            throttle_unseen = unseen;
+            println!(
+                "{}",
+                if unseen {
+                    "the throttle has not reported yet: sent as 0 until the stick moves"
+                } else {
+                    "the throttle reports: sent as it is"
+                }
+            );
+        }
         // The pilot's ceiling: the stick's top is cut off, not rescaled.
         // Only what is sent is limited: the start rule, the arm rule and
         // the status line see the stick itself.

@@ -218,6 +218,7 @@ mod tests {
         Sample {
             axes: axes.to_vec(),
             buttons: buttons.to_vec(),
+            unseen: Vec::new(),
         }
     }
 

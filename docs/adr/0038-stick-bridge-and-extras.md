@@ -9,7 +9,9 @@ should own the link, the owner left it to the assistant: "whichever is
 more functional and does not hold back later development" (DL46). Stages
 SB1 to SB3 are built and checked on the Crazyflie, over USB and over
 Bluetooth (DL47 to DL49); SB4 is built (DL50) and has armed and disarmed the weighted vehicle at
-idle over Bluetooth (DL51); no throttle has been sent to an armed vehicle.
+idle over Bluetooth (DL51) and run it weighted at 30 % throttle (DL52).
+It has not flown. DL53 removes the start rule and the default throttle
+limit and adds a Connect button to the mapping window.
 
 ## Context
 
@@ -67,7 +69,9 @@ idle over Bluetooth (DL51); no throttle has been sent to an armed vehicle.
 6. **Safety rules of the stream** (built; the book page has them as
    built, with two additions of DL50: the arm switch going off is the
    forced disarm, as an RC arm switch, and the throttle sent is
-   limited, 65 % by default):
+   limited, 65 % by default; and two withdrawals of DL53 on the owner's
+   word: the first rule below is gone, the stream starts with the link,
+   and the throttle limit is off unless asked for):
    - nothing is sent before the throttle has been seen at the bottom and
      the arm switch off;
    - arm and disarm are `COMMAND_LONG`s sent on the arm switch's edges;
