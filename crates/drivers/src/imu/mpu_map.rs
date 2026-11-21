@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The original InvenSense register map, shared by the MPU-6000 and the
+//! ICM-20602, over SPI.
+//!
+//! Not verified on hardware as of 2026-11-21; written from the datasheet.
+//!
+//! Written from the InvenSense MPU-6000/MPU-6050 register map
+//! (RM-MPU-6000A-00 rev 4.0) and the ICM-20602 datasheet (DS-000176 rev
+//! 1.0); no vendor or third-party driver code was used (clean room). This
+//! file holds only what both chips' documents give at the same address
+//! with the same meaning; what differs (identity, clock choice,
+//! temperature scale, filter bandwidth) is the [`Chip`] each chip's own
+//! module (`imu::mpu6000`, `imu::icm20602`) passes in.
+//!
+//! Configuration: gyro ±2000 °/s, accel ±16 g, digital low-pass setting 1
+//! with no rate divider (1 kHz output on both chips), data-ready interrupt
+//! flag enabled, I2C interface disabled (SPI only). Polling:
+//! `INT_STATUS.DATA_RDY_INT` (cleared by the read), then 14 big-endian data
+//! bytes from `ACCEL_XOUT_H`: accel, temperature, gyro.
+//!
+//! Axes are the chip's own; the board's `rotation` is applied by the
+//! platform.
+
+use core_types::{ImuSample, SensorId, Timestamp, Vec3};
+use oxi_hal::spi::{Operation, SpiDevice};
+
+use crate::DriverError;
+use crate::imu::ImuCaps;
+
+/// SPI read flag.
+pub const READ: u8 = 0x80;
+/// `SMPLRT_DIV`: sample rate = internal rate / (1 + value).
+pub const SMPLRT_DIV: u8 = 0x19;
+/// `CONFIG`: `DLPF_CFG` [2:0].
+pub const CONFIG: u8 = 0x1A;
+/// `GYRO_CONFIG`: `FS_SEL` [4:3].
+pub const GYRO_CONFIG: u8 = 0x1B;
+/// `ACCEL_CONFIG`: `AFS_SEL` [4:3].
+pub const ACCEL_CONFIG: u8 = 0x1C;
+/// `INT_ENABLE`: `DATA_RDY_EN` bit 0.
+pub const INT_ENABLE: u8 = 0x38;
+/// `INT_STATUS`: `DATA_RDY_INT` bit 0, cleared on read.
+pub const INT_STATUS: u8 = 0x3A;
+/// `ACCEL_XOUT_H`, first of the 14 data bytes.
+pub const ACCEL_XOUT_H: u8 = 0x3B;
+/// `SIGNAL_PATH_RESET`: per-sensor path reset bits (which: [`Chip`]).
+pub const SIGNAL_PATH_RESET: u8 = 0x68;
+/// `USER_CTRL`: `I2C_IF_DIS` bit 4.
+pub const USER_CTRL: u8 = 0x6A;
+/// `PWR_MGMT_1`: `DEVICE_RESET` bit 7, `SLEEP` bit 6, `CLKSEL` [2:0].
+pub const PWR_MGMT_1: u8 = 0x6B;
+/// `PWR_MGMT_2`: standby bits; 0 = every axis on.
+pub const PWR_MGMT_2: u8 = 0x6C;
+/// `WHO_AM_I`.
+pub const WHO_AM_I: u8 = 0x75;
+
+const DEVICE_RESET: u8 = 0x80;
+const I2C_IF_DIS: u8 = 0x10;
+const ALL_AXES_ON: u8 = 0x00;
+/// `DLPF_CFG` = 1: 1 kHz internal rate on both chips.
+const DLPF_1: u8 = 0x01;
+const NO_DIVIDER: u8 = 0x00;
+const DATA_RDY_EN: u8 = 0x01;
+/// `FS_SEL` = 3: ±2000 °/s.
+pub const GYRO_2000DPS: u8 = 0x18;
+/// `AFS_SEL` = 3: ±16 g.
+pub const ACCEL_16G: u8 = 0x18;
+const DATA_RDY_INT: u8 = 0x01;
+
+/// 16.4 LSB per °/s at ±2000 °/s (both datasheets).
+const GYRO_RPS_PER_LSB: f32 = core::f32::consts::PI / 180.0 / 16.4;
+/// 2048 LSB per g at ±16 g (both datasheets).
+const ACCEL_MPS2_PER_LSB: f32 = 9.806_65 / 2048.0;
+
+/// What differs between the chips that share this map.
+pub struct Chip {
+    /// Expected `WHO_AM_I`.
+    pub who_am_i: u8,
+    /// `PWR_MGMT_1` value after reset: awake, the chip's best clock.
+    pub pwr_mgmt_1: u8,
+    /// Wait after `DEVICE_RESET`, ns.
+    pub reset_delay_ns: u32,
+    /// `SIGNAL_PATH_RESET` bits this chip has.
+    pub path_reset: u8,
+    /// Wait after `SIGNAL_PATH_RESET`, ns.
+    pub path_reset_delay_ns: u32,
+    /// Temperature: raw / this + [`Chip::temp_offset_c`].
+    pub temp_lsb_per_c: f32,
+    /// Temperature at raw 0, °C.
+    pub temp_offset_c: f32,
+    /// Gyro bandwidth of `DLPF_CFG` = 1, Hz; `0.0` = not asserted.
+    pub gyro_lpf_hz: f32,
+}
+
+/// The shared driver; each chip's module wraps it with its [`Chip`].
+pub struct Core<B> {
+    bus: B,
+    sensor: SensorId,
+    chip: &'static Chip,
+    ready: bool,
+}
+
+impl<B: SpiDevice> Core<B> {
+    /// Creates the driver; does not touch the bus.
+    pub fn new(bus: B, sensor: SensorId, chip: &'static Chip) -> Self {
+        Self {
+            bus,
+            sensor,
+            chip,
+            ready: false,
+        }
+    }
+
+    /// Returns the bus.
+    pub fn release(self) -> B {
+        self.bus
+    }
+
+    fn read_regs(&mut self, reg: u8, buf: &mut [u8]) -> Result<(), DriverError> {
+        self.bus
+            .transaction(&mut [Operation::Write(&[reg | READ]), Operation::Read(buf)])
+            .map_err(DriverError::spi)
+    }
+
+    fn write_reg(&mut self, reg: u8, value: u8) -> Result<(), DriverError> {
+        self.bus
+            .transaction(&mut [Operation::Write(&[reg, value])])
+            .map_err(DriverError::spi)
+    }
+
+    fn delay(&mut self, ns: u32) -> Result<(), DriverError> {
+        self.bus
+            .transaction(&mut [Operation::DelayNs(ns)])
+            .map_err(DriverError::spi)
+    }
+
+    fn expect(&mut self, reg: u8, value: u8) -> Result<(), DriverError> {
+        let mut b = [0u8];
+        self.read_regs(reg, &mut b)?;
+        if b[0] == value {
+            Ok(())
+        } else {
+            Err(DriverError::ConfigNotKept { reg, got: b[0] })
+        }
+    }
+
+    /// Reset, identity, configuration, read-back of the ranges.
+    ///
+    /// # Errors
+    /// Bus error, identity mismatch, or a range register that did not
+    /// keep its value.
+    pub fn init(&mut self) -> Result<(), DriverError> {
+        self.ready = false;
+        self.write_reg(PWR_MGMT_1, DEVICE_RESET)?;
+        self.delay(self.chip.reset_delay_ns)?;
+        self.write_reg(SIGNAL_PATH_RESET, self.chip.path_reset)?;
+        self.delay(self.chip.path_reset_delay_ns)?;
+        let mut id = [0u8];
+        self.read_regs(WHO_AM_I, &mut id)?;
+        if id[0] != self.chip.who_am_i {
+            return Err(DriverError::WhoAmI {
+                expected: self.chip.who_am_i,
+                got: id[0],
+            });
+        }
+        self.write_reg(PWR_MGMT_1, self.chip.pwr_mgmt_1)?;
+        self.write_reg(USER_CTRL, I2C_IF_DIS)?;
+        self.write_reg(PWR_MGMT_2, ALL_AXES_ON)?;
+        self.write_reg(CONFIG, DLPF_1)?;
+        self.write_reg(SMPLRT_DIV, NO_DIVIDER)?;
+        self.write_reg(GYRO_CONFIG, GYRO_2000DPS)?;
+        self.write_reg(ACCEL_CONFIG, ACCEL_16G)?;
+        self.write_reg(INT_ENABLE, DATA_RDY_EN)?;
+        self.expect(GYRO_CONFIG, GYRO_2000DPS)?;
+        self.expect(ACCEL_CONFIG, ACCEL_16G)?;
+        self.ready = true;
+        Ok(())
+    }
+
+    /// One sample, if the chip has a new one.
+    ///
+    /// # Errors
+    /// Bus error, `init` not done, or no new sample.
+    #[inline(never)]
+    pub fn read(&mut self, t: Timestamp) -> Result<ImuSample, DriverError> {
+        if !self.ready {
+            return Err(DriverError::NotInitialized);
+        }
+        let mut status = [0u8];
+        self.read_regs(INT_STATUS, &mut status)?;
+        if status[0] & DATA_RDY_INT == 0 {
+            return Err(DriverError::DataNotReady);
+        }
+        let mut b = [0u8; 14];
+        self.read_regs(ACCEL_XOUT_H, &mut b)?;
+        let f = |i: usize| f32::from(i16::from_be_bytes([b[2 * i], b[2 * i + 1]]));
+        Ok(ImuSample {
+            t,
+            id: self.sensor,
+            accel_mps2: Vec3::new(f(0), f(1), f(2)) * ACCEL_MPS2_PER_LSB,
+            temp_c: f(3) / self.chip.temp_lsb_per_c + self.chip.temp_offset_c,
+            gyro_rps: Vec3::new(f(4), f(5), f(6)) * GYRO_RPS_PER_LSB,
+        })
+    }
+
+    /// The configured capabilities.
+    pub fn caps(&self) -> ImuCaps {
+        ImuCaps {
+            sample_rate_hz: 1000.0,
+            gyro_range_rps: 2000.0 * core::f32::consts::PI / 180.0,
+            accel_range_mps2: 16.0 * 9.806_65,
+            internal_lpf_hz: self.chip.gyro_lpf_hz,
+        }
+    }
+}

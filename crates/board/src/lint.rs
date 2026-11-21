@@ -150,6 +150,38 @@ fn check_drivers(board: &BoardDef, drivers: &DriverCatalog, r: &mut Report) {
     }
 }
 
+/// A board that names a driver no one has run on a real board yet gets a
+/// warning, as an unverified MCU table entry does: the driver was written
+/// from the datasheet and tested on the host only.
+fn warn_unverified_drivers(board: &BoardDef, drivers: &DriverCatalog, r: &mut Report) {
+    let mut used: Vec<String> = Vec::new();
+    for (name, s) in &board.sensor {
+        if drivers
+            .get(family_of(name), &s.kind)
+            .is_some_and(|d| !d.test_only && !d.verified)
+        {
+            used.push(format!("sensor.{name} = {}", s.kind));
+        }
+    }
+    for (name, u) in &board.uart {
+        if let Some(f) = &u.default
+            && drivers.find(f).is_some_and(|d| !d.test_only && !d.verified)
+        {
+            used.push(format!("uart.{name} = {f}"));
+        }
+    }
+    if !used.is_empty() {
+        r.push(
+            Severity::Warning,
+            Level::Schema,
+            format!(
+                "drivers not yet verified on hardware in use (host tests only): [{}]",
+                used.join(", ")
+            ),
+        );
+    }
+}
+
 /// The log flash must not share the IMU's SPI bus: the IMU is read in the
 /// control interrupt, which would preempt a flash transfer in thread mode
 /// on the same bus mid-frame. The firmware also refuses it at boot.
@@ -363,6 +395,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
     check_i2c_addresses(board, &mut r);
     check_adc(board, mcu, &mut r);
     check_drivers(board, drivers, &mut r);
+    warn_unverified_drivers(board, drivers, &mut r);
     check_log_flash_bus(board, &mut r);
     check_log_dests(board, &mut r);
     check_osd(board, &mut r);
@@ -1185,6 +1218,22 @@ current = \"PC1\"");
             .collect();
         assert_eq!(u.len(), 1);
         assert!(u[0].message.contains("PA2"));
+    }
+
+    #[test]
+    fn a_driver_not_yet_run_on_a_board_gives_a_warning_not_an_error() {
+        let warned = |sensor: &str| {
+            let r = run(&std::format!(
+                "[bus.spi1]\nsck = \"PA0\"\nmiso = \"PA1\"\nmosi = \"PC1\"\n\
+                 [sensor.imu0]\ntype = \"{sensor}\"\nbus = \"spi1\"\ncs = \"PA0\"\n"
+            ));
+            r.diagnostics
+                .iter()
+                .filter(|d| d.severity == Severity::Warning)
+                .any(|d| d.message.contains("not yet verified on hardware"))
+        };
+        assert!(warned("mpu6000"));
+        assert!(!warned("icm42688p"));
     }
 
     #[test]

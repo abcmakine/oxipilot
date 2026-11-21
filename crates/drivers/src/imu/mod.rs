@@ -6,9 +6,15 @@ use core_types::{ImuSample, Timestamp};
 use crate::DriverError;
 
 pub mod bmi088;
+pub mod icm20602;
+pub mod icm20649;
+pub mod icm20948;
 pub mod icm42688p;
+pub mod icm_bank_map;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
+pub mod mpu6000;
+pub mod mpu_map;
 
 /// The capabilities of an IMU: the estimator and the filter tuning are set according to them.
 #[derive(Clone, Copy, PartialEq, Debug)]
