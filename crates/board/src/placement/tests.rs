@@ -35,6 +35,11 @@ peripherals = ["uart", "i2c", "spi", "gpio"]
 [placement_default]
 control = "m7"
 m7 = { io = "*", thread = ["writer"] }
+
+[shared]
+region = "SRAM4"
+origin = 0x38000000
+length = 0x10000
 "#;
 
 const DUAL_TASKS: &str = r#"
@@ -82,6 +87,7 @@ depth = 2
 type = "Fix"
 depth = 2
 plain = true
+words = 3
 
 [topic.cmd]
 type = "Cmd"
@@ -610,17 +616,289 @@ fn an_unmarked_topic_crossing_cores_is_rejected() {
 }
 
 #[test]
-fn a_topic_crossing_images_needs_the_shm_lane_which_is_not_built() {
-    // DUAL_GOOD: `fix` from the m4 image to the m7 image.
+fn a_topic_crossing_images_needs_a_shared_region_and_its_word_count() {
+    // DUAL_GOOD: `fix` from the m4 image to the m7 image, without the
+    // fixture's [shared] and `words`.
     let b = board("dual", DUAL_GOOD);
-    let (resolved, msgs) = run(DUAL_MCU, DUAL_TASKS, Some(&b));
+    let tasks = DUAL_TASKS.replace("words = 3\n", "");
+    let (resolved, msgs) = run(&shm_mcu(""), &tasks, Some(&b));
+    assert!(resolved.is_none());
+    assert!(
+        msgs.iter().any(|m| m.contains(
+            "topic \"fix\" crosses images (m7, m4), but mcu/dual.toml has no [shared] region to hold it"
+        )),
+        "{msgs:#?}"
+    );
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("topic \"fix\" crosses images (m7, m4) but has no words")),
+        "{msgs:#?}"
+    );
+}
+
+// --- The shared region (ADR-0031 P6) ---
+
+const SHARED: &str = "
+[shared]
+region = \"SRAM4\"
+origin = 0x38000000
+length = 0x10000
+";
+
+/// The fixture MCU with `shared` in place of its own shared region.
+fn shm_mcu(shared: &str) -> String {
+    let base = DUAL_MCU.split("[shared]").next().unwrap_or_default();
+    format!("{base}{shared}")
+}
+
+/// The fixture's tasks with message types of the bus's own Shm test
+/// (`crates/bus/src/tests_shm.rs`) and the word counts of their images.
+fn shm_tasks() -> String {
+    DUAL_TASKS
+        .replace(
+            "type = \"Out\"\ndepth = 2",
+            "type = \"crate::tests_shm::Out\"\ndepth = 2\nplain = true\nwords = 5",
+        )
+        .replace("type = \"Fix\"", "type = \"crate::tests_shm::Fix\"")
+        .replace("type = \"Cmd\"", "type = \"crate::tests_shm::Cmd\"")
+}
+
+/// The GNSS and the OSD in the m4 image: `fix` (m4 -> m7) and `out`
+/// (m7 -> m4) cross images, `cmd` stays on the m7.
+const SHM_PLACEMENT: &str = r#"
+[placement]
+control = "m7"
+
+[placement.m7]
+io = ["link", "usbdev", "motor"]
+thread = ["writer"]
+
+[placement.m4]
+io = ["gps", "osd"]
+"#;
+
+fn shm_plan(mcu: &str, tasks: &str) -> (Option<Resolved>, Vec<String>) {
+    let b = board("dual", SHM_PLACEMENT);
+    run(mcu, tasks, Some(&b))
+}
+
+fn good_shm() -> Resolved {
+    let (r, msgs) = shm_plan(&shm_mcu(SHARED), &shm_tasks());
     assert!(msgs.is_empty(), "{msgs:#?}");
-    let r = resolved.unwrap();
+    r.unwrap()
+}
+
+#[test]
+fn cross_image_topics_are_laid_out_after_the_header_in_name_order() {
+    let r = good_shm();
     assert_eq!(lane(&r, "fix"), TopicLane::Shm);
-    assert_eq!(lane(&r, "out"), TopicLane::Local);
-    for image in [0, 1] {
-        let err = topics_rs(&r, image).unwrap_err();
-        assert!(err.contains("the Shm lane is ADR-0031 P6"), "{err}");
+    assert_eq!(lane(&r, "out"), TopicLane::Shm);
+    assert_eq!(lane(&r, "cmd"), TopicLane::Local);
+    let shm = r.shm.as_ref().unwrap();
+    let at: Vec<(&str, usize, usize)> = shm
+        .topics
+        .iter()
+        .map(|t| (t.name.as_str(), t.offset, t.words()))
+        .collect();
+    // fix: 3 + 2 * (1 + 3) = 11 words; out: 3 + 2 * (1 + 5) = 15.
+    assert_eq!(at, vec![("fix", 8, 11), ("out", 19, 15)]);
+    assert_eq!(shm.words, 34);
+    assert_eq!(r.control_image, 0);
+}
+
+#[test]
+fn the_layout_hash_is_a_function_of_the_manifest() {
+    let a = good_shm().shm.unwrap().hash;
+    assert_eq!(
+        a,
+        good_shm().shm.unwrap().hash,
+        "two builds of one manifest"
+    );
+    let changed = |from: &str, to: &str| {
+        let (r, msgs) = shm_plan(&shm_mcu(SHARED), &shm_tasks().replace(from, to));
+        assert!(msgs.is_empty(), "{msgs:#?}");
+        r.unwrap().shm.unwrap().hash
+    };
+    let depth = changed("Fix\"\ndepth = 2", "Fix\"\ndepth = 3");
+    let words = changed("words = 3", "words = 4");
+    assert_ne!(a, depth, "a depth changed");
+    assert_ne!(a, words, "a word count changed");
+    assert_ne!(depth, words);
+    // A topic renamed (and its users with it).
+    let tasks = shm_tasks()
+        .replace("[topic.fix]", "[topic.pos]")
+        .replace("\"fix\"", "\"pos\"");
+    let (r, msgs) = shm_plan(&shm_mcu(SHARED), &tasks);
+    assert!(msgs.is_empty(), "{msgs:#?}");
+    assert_ne!(a, r.unwrap().shm.unwrap().hash, "a topic renamed");
+    // A topic that stops crossing images leaves the layout.
+    let b = board(
+        "dual",
+        &SHM_PLACEMENT
+            .replace("[\"gps\", \"osd\"]", "[\"gps\"]")
+            .replace("\"motor\"]", "\"motor\", \"osd\"]"),
+    );
+    let (r, msgs) = run(&shm_mcu(SHARED), &shm_tasks(), Some(&b));
+    assert!(msgs.is_empty(), "{msgs:#?}");
+    let one = r.unwrap().shm.unwrap();
+    assert_eq!(one.topics.len(), 1);
+    assert_ne!(a, one.hash, "a topic left the region");
+}
+
+#[test]
+fn the_cross_image_topics_must_fit_the_shared_region() {
+    // 34 words = 136 bytes; 128 bytes is too small.
+    let small = SHARED.replace("0x10000", "128");
+    let (r, msgs) = shm_plan(&shm_mcu(&small), &shm_tasks());
+    assert!(r.is_none());
+    assert!(
+        msgs.iter().any(|m| m.contains(
+            "the cross-image topics (fix 11 words, out 15 words) need 34 words (136 bytes) with the header, but mcu/dual.toml [shared] SRAM4 has 128 bytes"
+        )),
+        "{msgs:#?}"
+    );
+    let exact = SHARED.replace("0x10000", "136");
+    let (r, msgs) = shm_plan(&shm_mcu(&exact), &shm_tasks());
+    assert!(r.is_some(), "{msgs:#?}");
+}
+
+#[test]
+fn a_bad_shared_region_is_rejected() {
+    for (bad, want) in [
+        ("region = \"SRAM4\"", "region = \"sram-4\""),
+        ("origin = 0x38000000", "origin = 0x38000002"),
+        ("length = 0x10000", "length = 0x10002"),
+        ("length = 0x10000", "length = 16"),
+        ("origin = 0x38000000", "origin = 0xFFFFFF00"),
+        ("length = 0x10000", "length = 0x10000\ncacheable = true"),
+    ] {
+        let mcu = shm_mcu(&SHARED.replace(bad, want));
+        let (_, msgs) = shm_plan(&mcu, &shm_tasks());
+        assert!(
+            msgs.iter().any(|m| m.contains("mcu/dual.toml [shared]")),
+            "{want}: {msgs:#?}"
+        );
+    }
+    // An unknown key is a schema error of the MCU file.
+    assert!(crate::mcu::parse(&shm_mcu(&format!("{SHARED}size = 4\n"))).is_err());
+}
+
+#[test]
+fn words_belong_to_a_plain_topic() {
+    let tasks = DUAL_TASKS.replace("type = \"Cmd\"", "type = \"Cmd\"\nwords = 2");
+    let (_, msgs) = run(DUAL_MCU, &tasks, None);
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("[topic.cmd]: words is the word image of a plain type")),
+        "{msgs:#?}"
+    );
+}
+
+#[test]
+fn the_generator_refuses_a_layout_the_lint_would_not_allow() {
+    let good = good_shm();
+    let mut r = good.clone();
+    r.shm = None;
+    assert!(topics_rs(&r, 0).unwrap_err().contains("no shared region"));
+    let mut r = good.clone();
+    if let Some(s) = &mut r.shm {
+        s.region.length = 128;
+    }
+    assert!(topics_rs(&r, 1).unwrap_err().contains("need 34 words"));
+    let mut r = good.clone();
+    for t in &mut r.topics {
+        t.words = None;
+    }
+    assert!(topics_rs(&r, 0).unwrap_err().contains("has no words"));
+    let mut r = good;
+    for t in &mut r.topics {
+        t.plain = false;
+    }
+    assert!(
+        topics_rs(&r, 0)
+            .unwrap_err()
+            .contains("is not plain = true")
+    );
+}
+
+#[test]
+fn every_image_gets_the_same_layout_but_only_one_formats() {
+    let r = good_shm();
+    let m7 = topics_rs(&r, 0).unwrap();
+    let m4 = topics_rs(&r, 1).unwrap();
+    let layout = |s: &str| s[s.find("pub(crate) mod shm").unwrap()..].to_string();
+    assert_eq!(
+        layout(&m7).replace("FORMATS: bool = true", "FORMATS: bool = false"),
+        layout(&m4)
+    );
+    assert!(m7.contains("FORMATS: bool = true") && m4.contains("FORMATS: bool = false"));
+    for src in [&m7, &m4] {
+        assert!(
+            src.contains(
+                "pub(crate) type Fix = ::oxi_bus::Topic<crate::tests_shm::Fix, 2, ::oxi_bus::Shm>;"
+            ),
+            "{src}"
+        );
+        assert!(src.contains("pub(crate) const FIX: usize = 8;"), "{src}");
+        assert!(src.contains("pub(crate) const OUT: usize = 19;"), "{src}");
+    }
+    assert!(m7.contains("type Cmd =") && !m4.contains("type Cmd ="));
+}
+
+#[test]
+fn the_shared_region_gives_a_linker_fragment() {
+    let mcu = crate::mcu::parse(&shm_mcu(SHARED)).unwrap();
+    let x = shared_memory_x(&mcu).unwrap();
+    assert!(
+        x.contains("SRAM4 : ORIGIN = 0x38000000, LENGTH = 0x10000"),
+        "{x}"
+    );
+    assert!(
+        x.contains(".oxi_shared (NOLOAD)") && x.contains("} > SRAM4"),
+        "{x}"
+    );
+    let f405 = crate::mcu::parse(REAL_MCU).unwrap();
+    assert!(f405.shared.is_none() && shared_memory_x(&f405).is_none());
+}
+
+/// The bus's two-image test includes these generated sources: two images
+/// of one placement, and an image built from a manifest whose `fix` is one
+/// message deeper. `OXI_BLESS=1` rewrites them.
+#[test]
+fn the_bus_fixture_is_what_the_generator_writes() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../bus/src/shm_fixture");
+    let r = good_shm();
+    let (deeper, msgs) = shm_plan(
+        &shm_mcu(SHARED),
+        &shm_tasks().replace("Fix\"\ndepth = 2", "Fix\"\ndepth = 3"),
+    );
+    assert!(msgs.is_empty(), "{msgs:#?}");
+    let deeper = deeper.unwrap();
+    for (file, plan, image) in [
+        ("image0.rs", &r, 0),
+        ("image1.rs", &r, 1),
+        ("image1_deeper.rs", &deeper, 1),
+    ] {
+        let want = format!(
+            "// SPDX-License-Identifier: GPL-3.0-or-later\n\
+             // Generated by oxi_board::placement::topics_rs (image {image}) from the Shm fixture of\n\
+             // crates/board/src/placement/tests.rs; do not edit. OXI_BLESS=1 cargo test -p oxi-board\n\
+             // --features std rewrites it.\n{}",
+            topics_rs(plan, image).unwrap()
+        );
+        let path = dir.join(file);
+        if std::env::var_os("OXI_BLESS").is_some() {
+            std::fs::write(&path, &want).unwrap();
+        }
+        let have = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        assert_eq!(
+            have,
+            want,
+            "{} is stale; OXI_BLESS=1 rewrites it",
+            path.display()
+        );
     }
 }
 

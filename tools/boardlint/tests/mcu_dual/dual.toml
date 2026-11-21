@@ -23,3 +23,10 @@ peripherals = ["uart", "i2c", "spi", "adc", "gpio"]
 [placement_default]
 control = "m7"
 m7 = { io = "*", thread = ["log_writer"] }
+
+# The region every image maps for the bus's cross-image topics (ADR-0031
+# P6); made up like the rest of this file.
+[shared]
+region = "SRAM4"
+origin = 0x38000000
+length = 0x10000

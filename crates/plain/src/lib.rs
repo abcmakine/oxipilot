@@ -134,6 +134,14 @@ pub trait Field: Copy {
     /// occupies whole words.
     const BITS: u32 = 0;
 
+    /// A fingerprint of the image's shape ([`schema`]): the primitive
+    /// types, field and variant names, array lengths and nesting, in
+    /// order. Two builds that agree on it lay the type's image out the
+    /// same way; a moved, renamed, retyped or added field changes it. The
+    /// `Shm` lane of the bus folds it into the shared region's layout hash
+    /// (ADR-0031 P6).
+    const SCHEMA: u64;
+
     /// Writes the image into words `at..at + WORDS` of `dst`.
     fn put<S: Sink + ?Sized>(&self, dst: &mut S, at: usize);
 
@@ -519,6 +527,7 @@ macro_rules! small {
         impl Field for $t {
             const WORDS: usize = 1;
             const BITS: u32 = $bits;
+            const SCHEMA: u64 = schema::named(stringify!($t));
             #[inline(always)]
             fn put<S: Sink + ?Sized>(&self, dst: &mut S, at: usize) {
                 put_small(self, dst, at);
@@ -560,6 +569,7 @@ macro_rules! one_word {
     ($($t:ty => |$v:ident| $to:expr, |$w:ident| $from:expr;)*) => {$(
         impl Field for $t {
             const WORDS: usize = 1;
+            const SCHEMA: u64 = schema::named(stringify!($t));
             #[inline(always)]
             fn put<S: Sink + ?Sized>(&self, dst: &mut S, at: usize) {
                 let $v = *self;
@@ -589,6 +599,7 @@ macro_rules! two_words {
     ($($t:ty => |$v:ident| $to:expr, |$x:ident| $from:expr;)*) => {$(
         impl Field for $t {
             const WORDS: usize = 2;
+            const SCHEMA: u64 = schema::named(stringify!($t));
             #[inline(always)]
             #[allow(
                 clippy::cast_possible_truncation,
@@ -625,6 +636,7 @@ two_words! {
 
 impl Field for () {
     const WORDS: usize = 0;
+    const SCHEMA: u64 = schema::named("()");
     #[inline(always)]
     fn put<S: Sink + ?Sized>(&self, _: &mut S, _: usize) {}
     #[inline(always)]
@@ -645,6 +657,7 @@ impl<T: Field> Field for Option<T> {
         0
     };
     const WORDS: usize = if Self::BITS > 0 { 1 } else { 1 + T::WORDS };
+    const SCHEMA: u64 = schema::mix(schema::named("Option"), T::SCHEMA);
 
     #[inline(always)]
     fn put<S: Sink + ?Sized>(&self, dst: &mut S, at: usize) {
@@ -714,6 +727,7 @@ impl<T: Field, const K: usize> Field for [T; K] {
     } else {
         K * T::WORDS
     };
+    const SCHEMA: u64 = schema::mix(schema::mix(schema::named("array"), T::SCHEMA), K as u64);
 
     #[inline(always)]
     fn put<S: Sink + ?Sized>(&self, dst: &mut S, at: usize) {
@@ -848,6 +862,11 @@ macro_rules! tuple {
         impl<$($t: Field),+> Field for ($($t,)+) {
             const WORDS: usize = layout::words(layout::end(0, &[$(layout::shape::<$t>()),+]));
             const BITS: u32 = layout::packed(0, &[$(layout::shape::<$t>()),+]);
+            const SCHEMA: u64 = {
+                let h = schema::named("tuple");
+                $( let h = schema::mix(h, $t::SCHEMA); )+
+                h
+            };
             #[inline(always)]
             fn put<S: Sink + ?Sized>(&self, dst: &mut S, at: usize) {
                 let starts = const { layout::starts(0, [$(layout::shape::<$t>()),+]) };
@@ -884,3 +903,47 @@ tuple!(0 A);
 tuple!(0 A, 1 B);
 tuple!(0 A, 1 B, 2 C);
 tuple!(0 A, 1 B, 2 C, 3 D);
+
+/// The shape fingerprint behind [`Field::SCHEMA`]: FNV-1a (64 bit) over
+/// names and numbers, in `const fn`s, so a fingerprint is a constant of
+/// the build.
+///
+/// It identifies the *shape* of an image, not the Rust type: a type renamed
+/// with the same fields keeps its fingerprint, a field renamed, moved,
+/// retyped, added or removed changes it, and so does an array length or a
+/// variant. It is not a cryptographic hash; it guards against two builds
+/// disagreeing by mistake, not against an adversary.
+pub mod schema {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    /// The fingerprint so far, `h`, extended by the bytes of `s` and a
+    /// terminating zero (so `"ab", "c"` differs from `"a", "bc"`).
+    #[must_use]
+    pub const fn text(mut h: u64, s: &str) -> u64 {
+        let b = s.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            h = (h ^ b[i] as u64).wrapping_mul(PRIME);
+            i += 1;
+        }
+        (h ^ 0xff).wrapping_mul(PRIME)
+    }
+
+    /// `h` extended by the eight bytes of `v`, low first.
+    #[must_use]
+    pub const fn mix(mut h: u64, v: u64) -> u64 {
+        let mut i = 0;
+        while i < 8 {
+            h = (h ^ ((v >> (8 * i)) & 0xff)).wrapping_mul(PRIME);
+            i += 1;
+        }
+        h
+    }
+
+    /// A fresh fingerprint of one name.
+    #[must_use]
+    pub const fn named(s: &str) -> u64 {
+        text(OFFSET, s)
+    }
+}
