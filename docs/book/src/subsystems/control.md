@@ -193,7 +193,10 @@ expects ground effect (armed and landed in any mode, a hop, a commanded
 take-off, a landing descent, a slow stick landing near the ground, and
 10 s after), a barometer reading below the estimate is not believed
 within a 4 m dead zone. The simulator's barometer can carry a wash model
-(`[scenario.plant] baro_wash_pa`, off by default), fitted to that one
+(`[scenario.plant] baro_wash_pa`, off by default; since HL3 with an
+optional lag behind the motors, `baro_wash_tau_s`, and a motor-vibration
+shift and noise on the accelerometer, `accel_vib_bias_mps2` and
+`accel_vib_noise_mps2`), fitted to that one
 bench observation. With it, before the dead zone: a take-off to 0.3 m
 climbed to 1.75 m and a Land from there never ended (the estimate 3.5 m
 under the floor, the thrust at hover on the floor), and the 0.72 hop's

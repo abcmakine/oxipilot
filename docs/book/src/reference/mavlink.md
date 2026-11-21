@@ -95,7 +95,7 @@ ESC rpm reply (MOT_BIDIR 1)`.
 | `GPS_RAW_INT` | - | out, 5 Hz while a port has the GPS role: the receiver's own solution (not the estimate). `fix_type` 1 no fix .. 6 RTK fixed (1 with zeros while nothing came for 2 s), `lat`/`lon` 1e-7 deg, `alt` above mean sea level and `alt_ellipsoid`, mm; `eph` carries the position DOP of `NAV-PVT` (there is no HDOP in it), `epv` 65535; `vel` ground speed cm/s, `cog` course cdeg (65535 under 0.5 m/s); `satellites_visible` the satellites used; `h_acc`, `v_acc` mm and `vel_acc` mm/s from the receiver; `time_usec` UTC when the receiver has resolved it, else since boot. Not sent without a GPS port |
 | `RC_CHANNELS` | - | out, ~8 Hz: 16 CRSF channels while frames arrive, `chancount` 0 otherwise, link quality in `rssi` (0..254) |
 | `SYS_STATUS` | out, 1 Hz: the core's filtered pack voltage and the simulated current, the sensor, `AHRS` and `PREARM_CHECK` bits (B7a) | out, 1 Hz: the ADC task's latest pack voltage (B1; on the GEPRC 2026-11-18 a 6S pack read 22.26 V against 22.65 V on a meter), current -1 (not read), the sensor, `AHRS` and `PREARM_CHECK` bits and the load (B7a; seen on the GEPRC and in OxiDeck's pre-flight card, 2026-11-18); its own frame slot, so the `GPS_RAW_INT` of the same tick goes out too (five a second) |
-| `STATUSTEXT` | out: the boot line and `prearm: <reason>` (B7a), `arm refused: <reason>` / `refused: <reason>` for a refused command, the thrust hop's, the tilt cut-off's and the position lines below as the board words them (`oxi_report::event_text`); no other notices, no rotation | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned hover thrust `hover thrust 0.612 learned: saving, reboot in 8 s`; thrust hop start and end (see `USER_3` below); CRITICAL `TILT CUT-OFF: 87 deg, motors stopped` (the tilt cut-off, [Failsafe](../subsystems/modes-and-failsafe.md#failsafe)); battery `battery 4S, 16.42 V` (INFO), `battery low: 13.95 V` (WARNING), `BATTERY CRITICAL: 13.10 V` (CRITICAL); WARNING `no position: horizontal fence and Return off` at an arm without a horizontal position and `home set in the air, not the take-off point` when one arrives in the air (ADR-0035 amendment, [Compliance](../subsystems/compliance.md#without-a-position)); `arm refused: no position (ARM_POS_REQ 1)` with the strict parameter; `crates/firmware/src/notices.rs`) and a rotating status (see below) |
+| `STATUSTEXT` | out: the boot line and `prearm: <reason>` (B7a), `arm refused: <reason>` / `refused: <reason>` for a refused command, the thrust hop's, the tilt cut-off's and the position lines below as the board words them (`oxi_report::event_text`); no other notices, no rotation | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned hover thrust `hover thrust 0.612 learned: saving, reboot in 8 s`; thrust hop start and end (see `USER_3` below); CRITICAL `TILT CUT-OFF: 87 deg, motors stopped` (the tilt cut-off, [Failsafe](../subsystems/modes-and-failsafe.md#failsafe)); battery `battery 4S, 16.42 V` (INFO), `battery low: 13.95 V` (WARNING), `BATTERY CRITICAL: 13.10 V` (CRITICAL); WARNING `no position: horizontal fence and Return off` at an arm without a horizontal position and `home set in the air, not the take-off point` when one arrives in the air (ADR-0035 amendment, [Compliance](../subsystems/compliance.md#without-a-position)); `arm refused: no position (ARM_POS_REQ 1)` with the strict parameter; CRITICAL `fence: still going out, landing`, `fence: still going out, landing level`, `Return: no way home, landing`, `Return: cannot climb, landing` (D7c, [Failsafe](../subsystems/modes-and-failsafe.md#failsafe)); `crates/firmware/src/notices.rs`) and a rotating status (see below) |
 | `COMMAND_LONG` / `COMMAND_ACK` | in / out | in / out |
 | `SET_MODE` | in, as `DO_SET_MODE` (one handler, `CommandLong::from_set_mode`), answered with its `COMMAND_ACK` | in, on USB or the radio: taken as the `DO_SET_MODE` it means (param1 `base_mode`, param2 `custom_mode`) through the same handler and rules, answered with a `COMMAND_ACK` for `DO_SET_MODE` (176), as PX4 does |
 | `MANUAL_CONTROL` | in (joystick to RC) | in, on USB or the radio tunnel, only on a board that runs no receiver port: the same AETR mapping (`ManualControl::sticks`) published as the RC input; frames that stop for `RC_TIMEOUT_T` run the RC-loss chain (ADR-0024 D2) |
@@ -366,6 +366,21 @@ dps` (gyro noise is about 0.05 deg/s, under the hysteresis). A notice
 takes the slot of that second; the `prearm:` line has its own tick and
 takes none. The firmware's `SYS_STATUS` `load` field carries the same
 1 s average as slot 16, in per mille.
+
+On USB four receive lines (bench 2026-11-21) have their own tick too
+(second tick 18), every 15 s and right after a receive event (an empty
+packet, a read error, an endpoint re-arm, a cut half frame), one a
+second: `usbrx p<P> b<B> z<Z> d<D> o<O> w<W>` (packets the driver
+delivered, their bytes, empty packets, reads refused as `Disabled`, as
+`BufferOverflow`, waits for the link to take the bytes);
+`usbrx r<N>/<F>/<I> g<G> f<FR> x<X> n<NP> c<C>` (OUT endpoint re-arms
+because it NAKed, because it was disabled after a full-size packet,
+because it was disabled for 200 ms; the longest gap between two looks at
+the endpoint, ms; frames handled, bytes the parser skipped, bytes it
+holds now, half frames cut after 500 ms); `usbR` and `usbL`, each
+`c<DOEPCTL> s<DOEPTSIZ> i<DOEPINT> g<GINTSTS> q<GRXSTSR>` in hex: the
+CDC OUT endpoint's registers at the last re-arm (before it) and now
+(GRXSTSR is read without popping the FIFO).
 With the bench profile on, the bench warning (WARNING severity) goes out
 every other second and the rotation advances every two seconds, so every
 slot is still sent (a 40 s cycle).

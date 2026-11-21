@@ -68,9 +68,18 @@
 //! If the state or covariance is not finite, a covariance diagonal entry is negative, or
 //! it exceeds physical limits, the filter is considered **diverged**: the report
 //! returns `diverged` (the core produces `Event::EstimatorDiverged`) and the filter
-//! returns to starting from scratch. If the GNSS position is rejected continuously for a long time (5 s by default),
-//! the position/velocity are reset to GNSS; this is also
+//! returns to starting from scratch. If the GNSS position is rejected continuously for a long time (7 s by default,
+//! PX4's `reset_timeout_max`), the position/velocity are reset to GNSS; this is also
 //! reported as divergence (the filter was contradicting its own measurement).
+//!
+//! # Dead reckoning (ADR-0037)
+//!
+//! The horizontal position and velocity flags follow PX4's EKF2: they stay
+//! valid while a GNSS position or a GNSS velocity was fused within the
+//! last `noaid_timeout_us` (5 s), so a position the gate refuses is flown on
+//! the fused velocity and, with neither, on the IMU alone for at most that
+//! long; the position flag also needs its uncertainty under
+//! [`EPH_VALID_M`] (kept up to [`EPH_KEEP_FACTOR`] times it once valid).
 //!
 //! # Initialization
 //!
@@ -136,9 +145,18 @@ pub struct EstimatorConfig {
     /// An IMU gap longer than this is not integrated, µs.
     pub max_imu_gap_us: i64,
     /// If a measurement does not arrive for this long, the relevant flag drops, µs.
+    /// For the horizontal flags it is the time after which a source no
+    /// longer counts as aiding (PX4 `no_aid_timeout_max`, 1 s).
     pub sensor_timeout_us: i64,
-    /// If the GNSS position is rejected continuously for this long, the position is reset, µs.
+    /// If no GNSS position has been fused for this long and the gate refuses the one that
+    /// arrives, the position is reset to it, µs (ADR-0037: PX4 `reset_timeout_max`, 7 s,
+    /// counted from the last fused one: after a longer outage at once).
     pub gnss_reset_after_us: i64,
+    /// How long the horizontal position and velocity stay valid on inertial
+    /// dead reckoning, with neither a GNSS position nor a GNSS velocity
+    /// fused, µs (ADR-0037: PX4 `EKF2_NOAID_TOUT`, 5 s). A GNSS velocity
+    /// that is still fused keeps them valid while the position is refused.
+    pub noaid_timeout_us: i64,
     /// Noise (1σ), m, of the fixed-position pseudo-measurement applied to the last position
     /// in flight when there is no aiding measurement (no GNSS position/velocity). It is kept large:
     /// the aim is not to know the position, but to prevent unbounded drift of velocity and keep
@@ -194,7 +212,8 @@ impl EstimatorConfig {
             init_duration_us: 200_000,
             max_imu_gap_us: 50_000,
             sensor_timeout_us: 1_000_000,
-            gnss_reset_after_us: 5_000_000,
+            gnss_reset_after_us: 7_000_000,
+            noaid_timeout_us: 5_000_000,
             no_aid_pos_noise_m: 10.0,
             zupt_vel_noise_mps: 0.2,
             pseudo_period_us: 100_000,
@@ -297,6 +316,12 @@ pub struct Estimator {
     t_gnss_pos: Option<Timestamp>,
     t_gnss_vel: Option<Timestamp>,
     gnss_reject_since: Option<Timestamp>,
+    /// The first moment the GNSS horizontal velocity was refused
+    /// continuously (ADR-0037).
+    gnss_vel_reject_since: Option<Timestamp>,
+    /// The horizontal position's uncertainty passed its level check at the
+    /// last update (ADR-0037: the hysteresis of PX4's `COM_POS_FS_EPH`).
+    h_pos_ok: bool,
     /// "Vehicle on the ground" hint from the caller (disarm or landing detection).
     ground_hint: bool,
     /// "Ground effect expected" from the caller (HL1): take-off or landing
@@ -378,6 +403,19 @@ pub const GND_EFFECT_HOLD_US: i64 = 10_000_000;
 /// make it right; it only makes the next height or speed measurement count.
 pub const ACCEL_CLIP_SD_MPS2: f32 = 4.9;
 
+/// The horizontal position uncertainty (1 sigma, the root of the summed
+/// north and east variances) under which the position becomes valid, m
+/// (ADR-0037). PX4 gates its autonomous modes on 5 m (`COM_POS_FS_EPH`);
+/// ours is the stricter 3 m it always was, since home is taken from the
+/// first valid position.
+pub const EPH_VALID_M: f32 = 3.0;
+
+/// Once valid, the position stays valid up to this many times
+/// [`EPH_VALID_M`] (PX4's factor in `checkPosVelValidity`, 2.5): an
+/// uncertainty that grows on dead reckoning does not flicker the flag at
+/// the threshold.
+pub const EPH_KEEP_FACTOR: f32 = 2.5;
+
 impl Estimator {
     /// Uninitialized filter.
     #[must_use]
@@ -403,6 +441,8 @@ impl Estimator {
             t_gnss_pos: None,
             t_gnss_vel: None,
             gnss_reject_since: None,
+            gnss_vel_reject_since: None,
+            h_pos_ok: false,
             ground_hint: false,
             gnd_effect: false,
             gnd_effect_t: None,
@@ -619,7 +659,53 @@ impl Estimator {
             rep.diverged = true;
             *self = Self::new(self.cfg);
         }
+        // The uncertainty's level check, with PX4's hysteresis: valid under
+        // `EPH_VALID_M`, kept up to `EPH_KEEP_FACTOR` times it.
+        let eph2 = self.horizontal_pos_var();
+        let limit = if self.h_pos_ok {
+            EPH_KEEP_FACTOR * EPH_VALID_M
+        } else {
+            EPH_VALID_M
+        };
+        self.h_pos_ok = eph2 < limit * limit;
         rep
+    }
+
+    /// North plus east position variance, m² (the square of PX4's `eph`).
+    fn horizontal_pos_var(&self) -> f32 {
+        self.cov.quadratic_form(&pos_row(&self.nav, 0))
+            + self.cov.quadratic_form(&pos_row(&self.nav, 1))
+    }
+
+    /// Whether the horizontal estimate is still aided or within its dead
+    /// reckoning time (ADR-0037, PX4's `isLocalHorizontalPositionValid`):
+    /// a GNSS position has been fused since the start, and a GNSS position
+    /// or velocity was fused within [`EstimatorConfig::noaid_timeout_us`].
+    /// The barometer, the compass and the pseudo-measurements do not count
+    /// (they do not bound the horizontal drift); neither does the drag
+    /// fusion (PX4 counts it only together with airspeed on a fixed wing).
+    ///
+    /// A receiver that keeps reporting while the gate refuses both its
+    /// position and its velocity is not silence: the estimate contradicts
+    /// it (a wrong heading flies the vehicle one way while the estimate
+    /// goes the other). That ends the dead reckoning after
+    /// [`EstimatorConfig::sensor_timeout_us`] of refused velocity, as
+    /// ArduPilot's EKF failsafe acts on a second of failing innovations
+    /// and PX4 resets its yaw after the same second; dead reckoning on
+    /// the IMU alone is for a receiver that went silent.
+    fn horizontal_aided(&self, t: Timestamp) -> bool {
+        let last = match (self.t_gnss_pos, self.t_gnss_vel) {
+            (Some(p), Some(v)) => p.max(v),
+            (Some(p), None) => p,
+            (None, _) => return false,
+        };
+        let contradicted = !self.recent(self.t_gnss_pos, t)
+            && self.gnss_vel_reject_since.is_some_and(|s| {
+                t >= s && t.duration_since(s).as_micros() >= self.cfg.sensor_timeout_us
+            });
+        !contradicted
+            && t >= last
+            && t.duration_since(last).as_micros() <= self.cfg.noaid_timeout_us
     }
 
     /// Interpreted state exposed to the outside.
@@ -658,15 +744,19 @@ impl Estimator {
         let d = self.cov.diagonal();
         let pos_var = |i: usize| self.cov.quadratic_form(&pos_row(&self.nav, i));
         let vel_var = |i: usize| self.cov.quadratic_form(&vel_row(&self.nav, i));
+        // ADR-0037 (PX4): the horizontal position and velocity stay valid
+        // while a GNSS position or velocity was fused within the dead
+        // reckoning time; a position the gate refuses while its velocity
+        // still fuses is followed on that velocity, and the uncertainty
+        // that grows meanwhile is checked against its limit.
+        let aided = self.horizontal_aided(t);
         StateFlags {
             initialized: true,
             // Tilt 1σ < ~3°, yaw 1σ < ~9°.
             attitude_valid: d[IR] + d[IR + 1] < 0.05 * 0.05,
             heading_valid: d[IR + 2] < 0.15 * 0.15,
-            horizontal_velocity_valid: self.recent(self.t_gnss_vel, t)
-                && vel_var(0) + vel_var(1) < 1.0,
-            horizontal_position_valid: self.recent(self.t_gnss_pos, t)
-                && pos_var(0) + pos_var(1) < 9.0,
+            horizontal_velocity_valid: aided && vel_var(0) + vel_var(1) < 1.0,
+            horizontal_position_valid: aided && self.h_pos_ok,
             vertical_valid: self.recent(self.t_vert, t) && pos_var(2) < 4.0,
         }
     }
@@ -1156,8 +1246,13 @@ impl Estimator {
             self.gnss_reject_since = None;
             return None;
         }
-        let since = *self.gnss_reject_since.get_or_insert(t);
-        if t.duration_since(since).as_micros() < self.cfg.gnss_reset_after_us
+        // The reset time counts from the last position fused, not from the
+        // first refusal (PX4's `time_last_fuse`): a receiver back from an
+        // outage longer than it and refused is taken at once.
+        let first = *self.gnss_reject_since.get_or_insert(t);
+        let since = self.t_gnss_pos.map_or(first, |l| l.min(first));
+        if t < since
+            || t.duration_since(since).as_micros() < self.cfg.gnss_reset_after_us
             || !g.vel_ned_mps.is_finite()
         {
             return None;
@@ -1180,6 +1275,14 @@ impl Estimator {
             let _ = self.cov.set(IV + i, IV + i, vel_sd * vel_sd);
         }
         self.gnss_reject_since = None;
+        // The reset is the measurement taken in full (PX4 marks its aiding
+        // source fused at a reset): the dead reckoning ends here.
+        self.t_gnss_pos = Some(t);
+        self.t_gnss_vel = Some(t);
+        self.gnss_vel_reject_since = None;
+        if dims == 3 {
+            self.t_vert = Some(t);
+        }
         Some(self.nav.p - before)
     }
 
@@ -1190,9 +1293,9 @@ impl Estimator {
         let prior = self.nav;
         let mut dx = [0.0; N];
         let rv = prior.v - g.vel_ned_mps;
-        let mut vel_ok = false;
-        for i in 0..dims {
-            vel_ok |= self.fuse_scalar(
+        let mut ok = [false; 3];
+        for (i, oki) in ok.iter_mut().enumerate().take(dims) {
+            *oki = self.fuse_scalar(
                 &vel_row(&prior, i),
                 rv.to_array()[i],
                 vel_sd * vel_sd,
@@ -1200,8 +1303,15 @@ impl Estimator {
             );
         }
         self.apply(&dx);
-        if vel_ok {
+        // Horizontal aiding is the horizontal velocity, as a whole (ADR-0037,
+        // PX4's `_time_last_hor_vel_fuse`): a vertical component that passes
+        // while north or east is refused does not keep the dead reckoning
+        // aided (a wrong heading is refused that way).
+        if ok[0] && ok[1] {
             self.t_gnss_vel = Some(t);
+            self.gnss_vel_reject_since = None;
+        } else {
+            let _ = self.gnss_vel_reject_since.get_or_insert(t);
         }
     }
 

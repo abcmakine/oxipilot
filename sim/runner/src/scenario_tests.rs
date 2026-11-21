@@ -56,6 +56,25 @@ fn inconsistent_events_are_rejected() {
     )
     .unwrap_err();
     assert!(e.contains("only modelled for imu0"), "{e}");
+    for body in [
+        "target = \"gnss0\"
+mode = \"off\"
+rate_mps = [0.3, 0.0]",
+        "target = \"gnss0\"
+mode = \"offset\"
+offset_m = [0.0, 0.0]
+rate_mps = [90.0, 0.0]",
+    ] {
+        let e = scenario_from(&format!(
+            "[[events]]
+t_s = 1.0
+kind = \"sensor_fault\"
+{body}
+"
+        ))
+        .unwrap_err();
+        assert!(e.contains("rate_mps"), "{body:?}: {e}");
+    }
     let e = scenario_from("[[events]]\nt_s = 5.0\nkind = \"sensor_restore\"\ntarget = \"imu0\"\n")
         .unwrap_err();
     assert!(e.contains("t_s"), "{e}");

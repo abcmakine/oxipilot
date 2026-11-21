@@ -11,7 +11,7 @@ uid = "smp-vtx"
 control = "c0"
 
 [placement.c0]
-io = ["usb", "mavlink_usb", "radio_link", "log_encoder", "escid", "hover_save",
+io = ["usb", "usb_rx", "mavlink_usb", "radio_link", "log_encoder", "escid", "hover_save",
       "bdshot", "led", "battery", "osd", "rc", "gnss", "mag", "baro", "syslink"]
 thread = ["log_writer"]
 

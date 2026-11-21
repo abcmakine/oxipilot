@@ -130,7 +130,9 @@ owner's bench; what can be done in SITL comes first.
 | E1b (ADR-0034 revised, 2026-11-21) | Parameter store format closes review gaps P1, P2, P5 and half of P4 (`docs/reference-comparison-2026-11-21.md`) before any board wrote the two-slot format: a 48-byte trailer at the end of the erase unit (length from the MCU table) records format version 2, payload length, the place and room of the core and OSD records, slot 0's fingerprint and its own length; open mark `OPEN` programmed first, magic `OXPS` last; readers take the record places from the trailer (P1); a slot of an unknown version is reported ("newer format in flash", arming refused) and erased only by the operator's Save, numbered past it; an old-format store in slot 0 that differs from the fingerprint the newest slot recorded is the newest state (a Save under older firmware after a downgrade, P2); records checked before the erase, the carry-over buffer (`store::Carry`) with a CRC, `select` falls back when the chosen slot's core record does not decode (P5); the boot reports how many stored values were not applied (P4, no rename table). New boot outcomes "loaded (saved by older firmware)", "newest slot unreadable, older loaded", "newer format in flash, not loaded"; the automatic hover-thrust save is marked as not deliberate | **Open: host side done and tested; firmware builds; not flashed.** Not verified on the board: everything E1 lists, plus the trailer at the sector's end, the skipped-count text, a real downgrade-save-upgrade with F15g firmware | `oxi_params::store` (`select`, `save`, `Carry`, `F15G_LAYOUT`, 48 tests in the crate, 9 mutations of the store logic each caught); `platform_embassy::param_flash` (`request_save(.., deliberate)`, `commit_pending`, `open`, records read where the trailer places them); firmware `params::boot`, `boot_status`; ADR-0034 "Revision E1b"; book *Parameters and storage*; unsafe baseline `param_flash.rs` 12 -> 9 lines (the buffer is one `&mut` now, sector reads share one helper) |
 | D5-D7 SITL (ADR-0035, 2026-11-21) | Position flight proven in SITL: PositionHold in light wind on simulated GNSS and compass, Return and Land, the geofence in the air. PositionHold (F5), Return (F10), Land and the fence (F13) existed and had Rust SITL tests, but had never been flown together with wind, gusts, a draggy frame and a realistic GNSS; the scenario format could not express a transmitter, a mode change, a Return, gusts, a fence or a check against home or the estimate | **Done in simulation only; nothing flown, firmware not built** (see D5-D7 notes). One core change (ADR-0035): a Return asked for during a forced fence landing is refused (`ComplianceDenied`); before it a Return command, `SetMode(ReturnToLaunch)` or the RC Return switch replaced the landing. And the forced fence landing now brakes and lands outside where it stopped (PX4), without the fence limiter pulling it back inside (`brake_to_stop`, `BRAKE_DONE_MPS` in `position_attitude_setpoint`). Both are in the step: `hotpath` may move; `boyut` and `hotpath` not run here (nested worktree) | `sim_sensors::GnssConfig::drift_sigma_m` / `drift_tau_s` (Gauss-Markov wander, own generator, reported in `h_acc_m`); scenario header `gust`, `geofence`, plant `drag_ns_per_m`, `gnss_drift_m`, `gnss_drift_tau_s`; events `rc`, `rc_off`, commands `set_mode` (`flight_mode`), `return`; checks `max_home_dist_m`, `touchdown_home_dist_m`, `max_pos_error_m`, `max_heading_error_deg`; `scenarios/position/` (6); 1 sensor, 5 scenario, 1 SITL compliance test, 1 core test extended; ADR-0035; book `contributing/testing.md`, `subsystems/modes-and-failsafe.md`, `subsystems/compliance.md`, `subsystems/estimator.md` (declination open), `guides/add-flight-mode.md` |
 | D7b fence gaps (ADR-0035 amendment, 2026-11-21) | Review items F1, F3, F4, F5 (`docs/reference-comparison-2026-11-21.md`) closed, the owner's hobby-to-industry rule kept (a pilot with no computer arms, flies and lands; strict behaviour by a parameter). **F1:** arming without a horizontal position stays allowed in Stabilize, AltHold, Manual and says `no position: horizontal fence and Return off` (`Event::ArmedWithoutPosition`); the ceiling needs only the vertical estimate (height above the arming point), so it works without home; a position in the air sets home there (`Event::HomeSetInAir`, `home set in the air, not the take-off point`), the vertical reference stays the arming point; `ARM_POS_REQ` 1 refuses (`RejectReason::NoPosition`); the OSD warning line shows `no position` while a GNSS receiver is fitted and there is none. **F3:** the estimator reports a reset's delta (`Report::pos_reset_ned_m`, `heading_delta_rad`); the core shifts the PositionHold, Land, failsafe and Return-climb points, the hold heights and the yaw setpoint (`follow_estimator_reset`); home and waypoints stay. **F4:** `Compliance::evaluate` keeps a breached zone while it cannot be evaluated; restore when that zone is inside again; cleared at the disarm. **F5:** during a forced action the sticks nudge sideways and inward (`limit_outward_ne`), sideways only in a forced Return's cruise (`sideways_only_ne`), and any Return's descent is nudged; the nudge yields to a suspected touchdown; mode changes still refused | **Done in simulation only; nothing flown, firmware build-checked only (`cargo check`), not measured** (see D7b notes). Log schema 26; 96 parameters (one free slot left). Control step changed (`evaluate`, `position_attitude_setpoint`, `follow_estimator_reset`, two nudge predicates): the `hotpath` baseline will move; `boyut` and `hotpath` not run (nested worktree) | `crates/core-compliance/src/{lib,tests}.rs`; `crates/core-autopilot/src/{lib,params,tests_fence}.rs`; `crates/core-estimator/src/{lib,tests}.rs`; `crates/core-types/src/event.rs`; `crates/log` (schema 26); `crates/report`; `crates/firmware/src/{notices,osd}.rs`; `sim_sensors` GNSS `offset_m`, compass `heading_offset_rad`; scenario fault mode `offset` (`offset_m`, `heading_deg`); 8 new scenarios in `scenarios/position/`, two adjusted (`geofence_breach_land`, `geofence_breach_return`: the pilot lets go of the stick); ADR-0035 amended; book `subsystems/{modes-and-failsafe,compliance,estimator,osd,log-and-replay}.md`, `reference/{mavlink,parameters}.md`; reading log |
+| D7c position validity and fence escalation (ADR-0037, ADR-0035 amendment D7c, 2026-11-21) | Review items F13, F2 and most of F6 (`docs/reference-comparison-2026-11-21.md`), the way the references do it (owner: "if the other flight controllers work this way, we do the same"). **F13 (ADR-0037, PX4 EKF2):** the horizontal position and velocity stay valid while a GNSS position or horizontal velocity (north and east both through the gate) fused within 5 s (`noaid_timeout_us`, PX4 `EKF2_NOAID_TOUT`); a receiver whose position and velocity are both refused ends it after 1 s; `eph` under 3 m to become valid, 7.5 m to stay (PX4's 2.5); the reset to GNSS 7 s after the last position fused (`gnss_reset_after_us`, PX4 `reset_timeout_max`), at once after a longer outage; fallbacks unchanged (PX4's). **F2:** ArduPilot's backup fence 20 m beyond the breach (`FENCE_BACKUP_M`, set again at each crossing): the first crossing of a forced action gives the forced landing, the next its level descent (`level_landing`), never a motor cut (`Event::GeofenceEscalated`); a breach during a landing does not start Return (PX4); Betaflight's progress check in every Return (`supervise_return`: 10 s of no climb, 20 s of no approach to home, counted up and down once a second) lands where it is (`Event::ReturnStalled`), Land or the forced landing. The heading against the GNSS velocity (EKF-GSF) left open | **Done in simulation only; nothing flown, firmware build-checked only (`cargo check`), not measured** (see D7c notes). Log schema 27; 96 parameters (no new one; the free slot is kept). Control step changed (`Estimator::update` and `flags`, `Compliance::evaluate`, `supervise_fence`, `supervise_return`, one flag in the failsafe branch): the `hotpath` baseline will move; `boyut` and `hotpath` not run (nested worktree) | `crates/core-estimator/src/{lib,tests}.rs`; `crates/core-compliance/src/{lib,tests}.rs`; `crates/core-autopilot/src/{lib,tests,tests_fence}.rs`; `crates/core-types/src/event.rs`; `crates/log` (schema 27); `crates/report`; `crates/firmware/src/notices.rs`; `sim_sensors` GNSS `offset_rate_mps`, scenario field `rate_mps`; `sim/runner/src/tests_dead_reckoning.rs`; 13 new scenarios in `scenarios/position/`, three adjusted (`gnss_jump_poshold`, `gnss_jump_land`, `geofence_dropout_outside`); ADR-0037, ADR-0035 amended; book `subsystems/{estimator,modes-and-failsafe,compliance,log-and-replay}.md`, `contributing/{testing,decisions}.md`, `reference/mavlink.md`, `diagrams/modes-failsafe.svg`; reading log |
 | HL2 touchdown handling (ADR-0036, 2026-11-21) | H1-H4 of `docs/reference-comparison-2026-11-21.md`, the way PX4 and ArduPilot do it. (H1) From the touchdown suspicion on (the 0.3 s confirm passed, the thrust ramp starting; PX4's ground contact holds 0.35 s) in every landing with an automatic throttle (Land and the hop's Land, the failsafe's, Return's, a mission's, a stick landing in AltHold/PositionHold): level attitude target at the held heading, horizontal velocity integrators cleared and the position target on the vehicle every step (PX4 empty set point and integrator reset; ArduPilot soften-for-landing), the rate integrator frozen (PX4 maybe landed), the mixer's airmode off (ArduPilot's throttle mix at minimum in a landing; PX4 `MC_AIRMODE` 0); a suspicion that was not one resumes from where the vehicle is; 12 degrees of tilt (PX4 `MPC_TILTMAX_LND`) within 1 m of the arming height in a landing descent and through a commanded take-off's ramp. F10 decided: no horizontal-speed or rotation gate in the land detector (it would keep the lean and torque on when the feet are held; no horizontal velocity on the first vehicle; rotation left to H5). (H4) Every landing without a vertical estimate (or attitude), the link-loss failsafe included, is the **blind descent** (`blind.rs`; the first version's slow ramp to idle landed harder from height and was not accepted): a sink thrust from just under hover holding `FS_DESCENT_VEL` on the estimator's dead-reckoned vertical speed (P 3/s), within 2 sigma of a valid hover estimate (0.032) below and above it; a ground cue (an impact above 1.5 g, or the specific force settled at 1 g with the rotation quiet for 1 s) starts a thrust probe to idle in 0.5 s that the floor answers (1 g stays: landed, disarm 1 s later) and the air does not (0.6 m/s² under 1 g calls it off); a time bound of 1.5 x the last height over `FS_DESCENT_VEL` + 5 s, at most 60 s (60 s with no height ever), then hover to idle in 5 s and the disarm; a height that comes back hands it to the closed-loop descent; the hop's own end keeps HL1's ramp. (H3) Ground effect expected whenever armed and landed (any mode) and in a slow stick landing near the arming height in AltHold/PositionHold (ArduPilot `AP_GroundEffect`: at most 1 m/s asked or 0.6 m/s measured). (H2) `ImuSample::accel_clipped`, set by every 16-bit IMU driver by the gyro's rule (`oxi_drivers::imu::clipped`, `CLIP_COUNTS`; `gyro_clipped`/`GYRO_CLIP_COUNTS` renamed); the estimator adds (4.9 m/s^2 dt)^2 velocity variance per clipped sample (PX4 `BADACC_BIAS_PNOISE`) and leaves it out of the still detector and the drag sum; the land detector does not act on the vertical speed for 0.3 s after a clip. Log schema 25 -> 26: `STEP` IMU sample `... temp_c f32, gyro_clipped u8, accel_clipped u8`; `BLOCK` IMU item a flags byte after `temp_c` (bit 0 gyro, bit 1 accel, others zero), which in 25 carried no flag at all (the board's block log lost `gyro_clipped`); logdec's `imu.csv` gains both columns. Simulation: `AttitudeController::attitude_setpoint` and `Autopilot::attitude_setpoint` (diagnostic), `StepRecord::{att_sp,wrench}`, scenario checks `max_tilt_sp_deg`, `max_lateral_thrust`, `max_tilt_torque_nm` and the window field `after_touchdown_s`. No parameter (constants with their origin) | **Done on the host, not on the vehicle; not proven to prevent the Crazyflie's tip-over** (the simulated floor holds a vehicle still and cannot tip it; measured is the precondition). SITL before -> after: 2 kg Land in 3 m/s wind, commanded tilt from contact + 0.35 s 11.0 -> 0.0 degrees, lateral thrust share 0.078 -> 0, at the contact itself 11.0 -> 9.9 degrees (the confirm), roll/pitch torque on the floor 0.23 -> 0.67 N·m (levelling a vehicle held 10 degrees tilted), touchdown 0.73 -> 0.72 m/s (`land_touchdown_in_wind`); stick landing then stick up during the ramp: tilt while suspected 5.6 -> 0.0 degrees, after leaving 6.9 -> 8.5 degrees and drift 0.22 -> 0.44 m (the wind's share learned again; `poshold_touch_and_go`); nano hop through Land with bench errors: target level before and after, torque on the floor 2.47e-4 -> 2.26e-4 N·m (`thrust_hop_touchdown_torque`); H4 main -> first version -> blind descent (touchdown, time from the loss to the disarm): barometer lost at 2.5 m 2.51 m/s never -> 4.09 m/s 4.8 s -> 0.63 m/s 6.3 s, at 10 m 4.33 never -> 9.40 4.8 s -> 0.54 18.8 s; no barometer, RC lost at 2.5 m 2.68 never -> 4.38 4.8 s -> 0.67 6.5 s; hover estimate +1 sigma 2.01 -> 4.50 -> 0.31 m/s (rises 0.4 m first), -1 sigma 3.21 -> 4.39 -> 0.84 m/s; armed on the floor, never lifted: main lifted it to 3.85 m at 0.9 of hover and never disarmed -> 4.8 s -> 2.5 s; gusts 2.45 -> 3.40 -> 0.72 m/s, no gust taken for the ground (`baro_loss_at_{2m5,10m}`, `rc_loss_no_height{,_hover_high,_hover_low,_on_the_ground,_gusts}`); H1's levelling torque on the floor peaks at 0.67 N·m and is gone 0.65 s later with the thrust ramp (a bench check: set down on one leg it must sit down); nano AltHold stick take-off in the barometer wash peak 1.25 -> 0.89 m, the stick landing not ended by 22 s -> disarmed (`althold_stick_baro_wash`). `logdec`'s normal-mode RC test now allows a stick change 20 ms after a frame (the firmware's rule; the take-off's stick change moved). Size and hotpath not measured (the gates do not run in a nested worktree); expected: `step` a few dozen instructions more, `gyro_clipped` -> `clipped` with four call sites, `AttitudeController::update` stores its target | `crates/core-autopilot/src/{lib,tests_touchdown}.rs`; `crates/core-control/src/lib.rs`; `crates/core-estimator/src/{lib,tests}.rs`; `crates/core-types/src/sensor.rs`; `crates/drivers/src/imu/*`; `crates/log` (schema 26); `tools/logdec`; `sim/runner` (checks); `crates/core-autopilot/src/blind.rs`; scenarios `land_touchdown_in_wind`, `poshold_touch_and_go`, `thrust_hop_touchdown_torque`, `rc_loss_no_height{,_hover_high,_hover_low,_on_the_ground,_gusts}`, `baro_loss_at_{2m5,10m}`, `althold_stick_baro_wash`; book `subsystems/{control,modes-and-failsafe,estimator,drivers,log-and-replay}.md`, modes diagram; ADR-0036, ADR-0010 note; reading log `docs/temiz-oda-politikasi.md`; review status in `docs/reference-comparison-2026-11-21.md` |
+| HL3 landing on the floor (ADR-0036 amended, 2026-11-21) | The Crazyflie bench of 2026-11-21 (main 94cb832): Land after a 65 % hop on the floor took 11.7 s to disarm (bench notes below). Mechanism, reproduced in SITL: an accelerometer shift that exists only with the motors running (vibration rectification on an uncalibrated sensor) biases the vertical speed (0.2 to 0.7 m/s of false sink, -0.3 m/s after the disarm), so the estimate-based "|vz| < 0.15 m/s for 0.3 s" never holds; the barometer wash and the ground-effect dead zone's edge alone give 0.3 to 0.45 m and a 2 s Land, so the dead zone is unchanged. Fix: a second, independent way to the touchdown suspicion (`ground.rs`, `GroundCue`; ArduPilot's land detector reads no EKF height, PX4 has a ground-contact path and a minimum-thrust time): in a landing with an automatic throttle, with the estimate 0.2 m or more under the arming height or after 2 s of low thrust in a landing descent, the accelerometer's cue (an impact, or a steady reading within 1.5 m/s^2 of 1 g with the rotation quiet for 1 s) starts the touchdown ramp at once as a probe; the floor keeps the reading (landed, not un-landed by a vertical speed: `landed_by_imu`), the air drops it (a 0.05 s filter 0.6 m/s^2 under the start calls it off within about 0.1 s, 2 s back-off). The blind descent keeps its own tighter tuning. SITL plant: `baro_wash_tau_s` (the wash's lag behind the motors), `accel_vib_bias_mps2` and `accel_vib_noise_mps2` (per unit mean motor command). No parameter. | **Done on the host, not on the vehicle.** SITL main -> HL3, Land to disarm: the bench case (`thrust_hop_bench_floor_land`: +0.35 m/s^2 per unit command, 10 Pa wash lagging 1 s, fitted to the trace: estimate 1.6 m under the floor) 21.3 -> 1.7 s; vibration shift only (`thrust_hop_floor_vibration`, +0.3) 8.7 -> 1.7 s; the shift the other way, estimate above the floor (`thrust_hop_floor_estimate_up`) 22.4 -> 5.5 s (the low-thrust bound); in the air with the bench plant (`land_vibration_bias_from_height`) and in gusts with vibration noise (`land_gusts_vibration`) unchanged (0.61 and 0.78 m/s); the 45 scenarios of main unchanged (touchdown speed equal, disarm within 4 ms). 50 scenarios pass. Not measured on the vehicle: the vibration shift itself. Size and hotpath not measured (nested worktree); expected: `step` grows by the cue's three filters and the probe test, `update_landed` by the IMU branch | `crates/core-autopilot/src/{lib,ground,tests_touchdown}.rs`; `sim/runner/src/{lib,scenario}.rs`; scenarios `gcs/thrust_hop_bench_floor_land`, `gcs/thrust_hop_floor_vibration`, `gcs/thrust_hop_floor_estimate_up`, `gcs/land_vibration_bias_from_height`, `gcs/land_gusts_vibration`; book `subsystems/{modes-and-failsafe,estimator,control}.md`; ADR-0036 amendment; bench notes 2026-11-21 below |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -220,6 +222,9 @@ owner's bench; what can be done in SITL comes first.
 | E1b parameter store format (2026-11-21) | flash 315132 B (GEPRC, default build) | RAM 98652 B | against origin/main 6380ac3 (312828 B / 98612 B by the gate): +2304 B flash (self-describing trailer, fingerprint, fallback and newer-format handling in `select`, the carry CRC, the skipped-count text), +40 B RAM (.uninit 2572 -> 2596: the carry header; .bss +16: the chosen slot's record places, the skipped count); llvm-size: .text 255280, .rodata 31364, .data 28096, .bss 67960, .uninit 2596, .vector_table 392; built with an empty `[workspace]` table added for the build only (nested worktree); `hotpath` and `boyut` not run here; not flashed |
 | D7b fence gaps F1, F3, F4, F5 (ADR-0035 amended, 2026-11-21) | flash 317732 B (GEPRC, default build) | RAM 98692 B | against main efb2eac (315124 B, 98652 B): +2608 B flash, +40 B RAM (the ceiling without home, home set in the air, `ARM_POS_REQ`, setpoints that follow an estimator reset, the fence's zone memory, the nudge that cannot go outward, two notices); `hotpath` baseline rewritten on purpose: 168 -> 170 functions, 37228 -> 37823 instructions (+1.5 %), 118686 -> 120544 B, 1168 -> 1177 call sites: new `Autopilot::forced_landing_nudge` (119) and `Compliance::outward_unit` (40), `step` 9823 -> 10043, `position_attitude_setpoint` 531 -> 596, `arm_reject_reason` 211 -> 249, `Estimator::update` 1780 -> 1826; not flashed |
 | HL2 touchdown handling H1-H4 (ADR-0036, 2026-11-21) | flash 320604 B (GEPRC, default build) | RAM 98852 B | against main e818842 (317732 B, 98692 B): +2872 B flash, +160 B RAM (the ground-contact setpoint, the blind descent with its probe, `accel_clipped`, the wider ground-effect expectation, the stored attitude target); `hotpath` baseline rewritten on purpose: 170 -> 172 functions, 37823 -> 38683 instructions (+2.2 %), 120544 -> 123616 B, 1177 -> 1213 call sites: `step` 10043 -> 10696, `update_landed` now its own function (150), `stick_attitude_setpoint` 188 -> 241, `position_attitude_setpoint` 596 -> 640, `Estimator::on_imu` 427 -> 455, `imu::clipped` (19) replaces `gyro_clipped`, and a 64-bit division (`__aeabi_ldivmod`, 47 instructions) reached from `step` in the blind descent only; not flashed, the step's time on the board not measured |
+| D7c position validity and fence escalation (ADR-0037, 2026-11-21) | flash 322308 B (GEPRC, default build) | RAM 98908 B | against main 94cb832 (320604 B, 98852 B): +1704 B flash, +56 B RAM (the dead-reckoning validity with its uncertainty check, the backup fence, Return's progress check, two events). Control step 38683 to 39089 instructions (+406, 1.05 %; 1213 to 1228 call sites): the position uncertainty is two 15x15 quadratic forms per estimator update; hotpath baseline accepted. |
+| USB receive task and parser cut (2026-11-21) | flash 325388 B (GEPRC, default build) | RAM 99460 B | against main e0882c5 (322308 B, 98908 B), by the gate: +3080 B flash, +552 B RAM (the `usb_rx` task and its future, the 512 B pipe, the receive counters and their four lines, the re-arm check). The control step is not touched (39089 instructions, as the baseline). Flashed on the Crazyflie 2.1 and checked, see the bench notes. |
+| HL3 landing on the floor (ADR-0036 amended, 2026-11-21) | flash 326892 B (GEPRC, default build) | RAM 99540 B | against main with the USB fix (325388 B, 99460 B), by the gate: +1504 B flash, +80 B RAM (the IMU ground cue with its filters and the probe in every automatic landing). Control step 39089 to 39552 instructions (+463, 1.18 %; 172 to 173 functions, 1228 to 1246 call sites): the cue's four filters run every step; hotpath baseline accepted. |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -1823,6 +1828,102 @@ in-air home event, the landing branch by `forced_landing_nudge`, Return by
 `return_nudge`; new small functions in the compliance crate. Roughly
 +100..200 instructions on the step path; the baseline must be rewritten
 with a reason when the gate runs outside a nested worktree.
+## D7c notes — position validity on dead reckoning and fence escalation (2026-11-21)
+
+- **Plan check:** review items F13, F2 and F6, recorded as the next work
+  after the day's fixes (DL34). The owner's rule: do as the other flight
+  controllers do, PX4 where they differ; nothing that grounds or surprises
+  a pilot with no computer (DL22). No deviation from the plan; one
+  deviation from the review's direction for F2: the heading check against
+  the GNSS velocity is left open (a second estimator, ADR-0037 "Open").
+- **What the references do (sources in the reading log):** PX4 keeps the
+  local position valid while a GNSS position or horizontal velocity fused
+  within 1 s and for `EKF2_NOAID_TOUT` (5 s) after; resets to GNSS 7 s
+  after the last fusion; checks `eph` against `COM_POS_FS_EPH` (5 m, 2.5
+  times once valid) for Return and missions; falls back PositionHold to
+  Altitude, RTL to Land to Descend; never escalates a geofence action;
+  recovers a bad heading with its EKF-GSF yaw reset after 1 s of failing
+  GNSS innovations. ArduPilot keeps the absolute position until 10 s (7 s
+  without velocity) without a GNSS position, then resets; lands without
+  GNSS after 1 s of failing innovations (EKF failsafe); sets a backup
+  fence 20 m beyond the breach, again at each crossing, and lands beyond
+  100 m. INAV keeps its position while `eph` (growing 1 m/s) is under
+  10 m; ends RTH in an emergency landing when the distance grows 500 m.
+  Betaflight's GPS Rescue: 10 s of a stalled climb, 20 s without progress
+  home, counted up and down once a second.
+- **Before and after**, measured in SITL (`cargo run --release -p
+  sim-runner -- --scenario <file>`); before = main at 94cb832 with only the simulator's `rate_mps` added, the same scenario
+  files:
+
+| Case (3.4 m/s wind, gusts) | Scenario | Before | After |
+|---|---|---|---|
+| 15 m jump 2 s, PositionHold: true drift to the end | `gnss_glitch_2s_poshold` | 131.4 m (AltHold 0.9 s after) | 0.60 m, PositionHold |
+| 15 m jump 6 s, PositionHold | `gnss_glitch_6s_poshold` | 132.3 m | 0.60 m |
+| 15 m jump 20 s, PositionHold | `gnss_glitch_20s_poshold` | 129.7 m | 1.88 m (two resets) |
+| GNSS lost for good, PositionHold: drift by 40 s on | `gnss_loss_poshold` | 116.1 m (AltHold at 20.9 s) | 124.9 m (held 5 s: 2.7 m; AltHold at 24.9 s) |
+| 15 m jump 2 s, Return: touchdown from home | `gnss_glitch_2s_return` | 27.4 m (level descent) | 0.75 m |
+| 15 m jump 6 s, Return | `gnss_glitch_6s_return` | 27.7 m | 0.74 m |
+| 15 m jump 20 s, Return | `gnss_glitch_20s_return` | 27.3 m | 1.41 m (reset back before the touchdown) |
+| GNSS lost for good, Return | `gnss_loss_return` | 50.2 m | 31.1 m |
+| mission holding a waypoint, jump 2 / 6 / 20 s: worst from the waypoint | `tests_dead_reckoning.rs` | 1.1 / 10.9 / 9.8 m, mission abandoned each time | 1.2 / 1.2 / 14.8 m, the mission goes on |
+| mission, GNSS lost for good | `tests_dead_reckoning.rs` | 53.8 m | 53.9 m |
+| GNSS walking 0.3 m/s for 40 s, then back: drift | `gnss_walk_poshold` | 32.7 m (AltHold after the snap back) | 10.2 m: 8.7 m followed during the walk, 1.65 m at the snap back and reset |
+| compass turned 180 degrees in a forced Return (seed 504): farthest from home | `fence_compass_return` | 207.1 m | 119.0 m (one escalation) |
+| the same, six seeds (504, 511 to 515) | - | 164 to 207 m | 92 to 119 m |
+| compass turned 90 degrees, six seeds | - | 81 to 264 m | 62 to 244 m (seed 504: 83 before, 134 after) |
+| wind 5.5 m/s beyond the vehicle, forced Return | `fence_strong_wind_return` | still in Return, 217 m out at 150 s | two escalations, lands 84.1 m out |
+| the same wind, Return without a fence | `return_strong_wind_stalls` | still in Return, 94.3 m out at 120 s | stalls, lands 55.9 m out (a level descent there: 104.9 m) |
+| motors down to 0.415 of their thrust, Return from 3.7 m | `return_climb_stalled` | sinks to the ground, armed in Return to the end | gives up 10 s on, Land, disarmed |
+| normal breach cases | `geofence_breach_return`, `geofence_breach_land`, `geofence_land_nudge`, `geofence_poshold_stops_inside`, `return_home_and_land` | - | identical numbers; `home_set_in_air` touchdown 7.70 -> 7.68 m |
+
+Findings worth keeping:
+
+- The first version counted a GNSS velocity as fused when any one
+  component passed the gate (the vertical one always does): with a wrong
+  heading the position stayed "aided" for 7 s while the estimate flew home
+  and the vehicle flew away. Now north and east must both pass, and a
+  receiver refused in both position and velocity ends the dead reckoning
+  after 1 s (decision 3 of ADR-0037).
+- A wrong heading corrupts the tilt estimate too (GNSS velocity fused
+  against the wrong frame): the failsafe's "level" descent was not level
+  and reached 12 m/s in one run. Only a heading check against the GNSS
+  velocity cures it; the escalation only bounds it.
+- The fence's forced landing with a wrong heading flew 577 m in the first
+  try (its position loop at a 175 degree error); hence the second
+  escalation to a level descent and PX4's rule that a landing is not
+  replaced by Return on a new breach.
+- After an outage longer than the reset time the receiver came back
+  refused and the position stayed invalid 7 more seconds; PX4 counts its
+  reset time from the last fusion, so it takes the receiver at once. Done
+  so.
+- The progress check first sent a stalled cruise to the level descent
+  (INAV's and Betaflight's emergency landing); in a wind beyond the
+  vehicle that drifted twice as far as Land, so both stalls land in Land
+  (or the forced landing).
+
+Hotpath expectation (not measured): `Estimator::update` grows by the
+hysteresis (two covariance quadratic forms and a compare each step) and
+`flags` by two timestamp comparisons; `fuse_gnss_vel` by the per-axis
+result; `Compliance::evaluate` by the backup (a lookup, a compare, a
+store); `supervise` by `supervise_return` (a compare each step, the
+check's body once a second with one `sqrtf`); `supervise_fence` by the
+escalation branch; the failsafe branch of `control` by one flag. Roughly
++80..150 instructions on the step path (the quadratic forms are 15x15
+each, about 450 multiply-adds: possibly more); the baseline must be
+rewritten with a reason when the gate runs outside a nested worktree.
+
+Log schema 27: events `GeofenceEscalated { zone: u8, level: bool }` (tag
+36) and `ReturnStalled { climbing: bool }` (tag 37); nothing else.
+OxiDeck reads 24 to 26: it needs 27 and the two tags (texts in
+`oxi_report`: `fence: still going out, landing`, `fence: still going out,
+landing level`, `Return: no way home, landing`, `Return: cannot climb,
+landing`).
+
+Not done / not verified: nothing flown, firmware not built for size or
+measured on the board; the dead reckoning time and the reset time are
+PX4's numbers, not tuned on our IMUs (5 s on a real MEMS IMU may drift
+more than in SITL); no event says "dead reckoning"; the heading check
+against the GNSS velocity is open.
 ## D3 notes — compass calibration
 
 - **Plan check:** roadmap D3 ("a rotate-the-vehicle calibration in
@@ -2845,6 +2946,47 @@ flight of the Crazyflie (no log flash) is recorded on the PC.
   outside the core's table. The OSD layout took the second way (ADR-0027):
   its own table and record, nothing added to these two.
 
+## Bench notes (2026-11-21): HL2 on the Crazyflie 2.1+, Land on the floor
+
+Main 94cb832 flashed, driven over Bluetooth from OxiDeck. No GNSS, no
+compass, no range sensor.
+
+- **Parameter store migration** seen on the board: "loaded (old format)",
+  Save accepted, "saved and loaded", 102 of 102 parameters identical
+  before and after; cold boot "loaded from flash".
+- **Control step**: worst 1041 to 1135 us of the 2000 us step at 500 Hz,
+  no overruns.
+- **Status lines**: "Accelerometer calibration: not calibrated (offsets 0,
+  scales 1)" (OxiDeck's check), "yaw osc 141 Hz 35 dps", loop max 1135 us,
+  barometer 99899 Pa.
+- **Hops of 25 % and 50 %** (1.5 s ramp, 1 s hold): stayed on the floor,
+  ramped down and disarmed by themselves, clean.
+- **65 %** (ramp 2.5 s, hold 0.5 s): the owner saw it lift very slightly
+  and come straight back down; then the motors ran on the floor for a long
+  time; it did not tip over (roll -0.5, pitch -0.9 degrees afterwards) and
+  disarmed by itself. Telemetry (LOCAL_POSITION_NED at about 1.5 Hz; z
+  down, positive z is under the arming point):
+  - ramp up: z 0.00, 0.03, 0.16, 0.26, 0.29, 0.39, 0.43 (the estimate sinks
+    0.4 m into the floor while the vehicle sits on it), vz about 0;
+  - hold done at t0, `Stabilize -> Land` 0.13 s later: z 0.75 (t0 - 0.3),
+    0.80 (+0.6), 1.04 (+1.5), 1.28 (+2.1), 1.32 (+3.1), 1.20, 1.14, 1.15
+    (+5.3), 1.30, 1.38, 1.43, 1.54, 1.60 (+9.1), 1.52, 1.29, 1.01 (+11.3);
+    vz +0.07 .. +0.57 m/s (down) throughout;
+  - `Land -> Disarmed` at t0 + 11.8 s; disarmed on the floor afterwards,
+    z 0.00 (the reference follows the estimate while disarmed) and vz
+    -0.21, -0.32, -0.36, -0.37, -0.36, -0.34, -0.32, decaying slowly.
+- **Reading** (HL3, ADR-0036 amendment): the estimate's vertical speed was
+  biased the whole Land, so the touchdown suspicion (|vz| under 0.15 m/s
+  for 0.3 s) did not come; in SITL with the HL1 wash model it took under
+  3 s. SITL reproduces the trace with an accelerometer shift that exists
+  only with the motors on (+0.3 to +0.35 m/s^2 per unit command, fitted,
+  not measured); the wash alone does not. HL3 adds the IMU's ground cue
+  and thrust probe to every landing.
+- **Next on the bench**: the same 65 % hop; Land should disarm within about
+  2 s on the floor. A Land from a hover: no thrust dips in the air.
+  Calibrate the accelerometer and repeat; a `LOG_MODE` 2 log of a few
+  seconds on the floor at 65 % (motors on, then off) measures the shift.
+
 ## Bench notes (2026-11-18): first run of the merged main on the GEPRC F405
 
 USB power only, no battery, no RC, no propellers; firmware built from main
@@ -3218,6 +3360,209 @@ in the long holds; hover thrust learning (needs a Stabilize flight above
 - The attitude estimate after a hard landing recovers slowly.
 - A logged free hop needs a log path that is not the USB cable (the vehicle
   has no flash for logs; the radio link carries 15 packets/s).
+
+## Bench notes (2026-11-21): long USB writes leave the vehicle deaf
+
+**Finding** (Crazyflie 2.1+, USB full speed CDC, Windows 11 `usbser`, main
+94cb832): a single host write of 35, 44 or 63 bytes is received and
+handled. A single write of 65, 84 or 105 bytes (one full 64-byte packet and
+a short one) fails on the host with `ERROR_SEM_TIMEOUT` after its 1.5 s
+write timeout, and from then on the vehicle receives nothing (a later
+35-byte parameter list request is not answered) until a reset, while its
+telemetry goes on.
+
+**What the sources rule out** (embassy-usb 0.6.0, embassy-usb-synopsys-otg
+0.3.3, the versions in `crates/firmware/Cargo.lock`):
+
+- *Cancelling the read.* `CdcAcmClass::read_packet` is the endpoint's
+  `read` (`embassy-usb-0.6.0/src/class/cdc_acm.rs:337`). The driver's
+  `read` (`embassy-usb-synopsys-otg-0.3.3/src/lib.rs:1243-1304`) is one
+  `poll_fn` with no await inside: a pending poll changes nothing but the
+  waker, and the copy, the buffer release and the re-arm happen in one
+  poll. The interrupt copies a packet into the endpoint's own buffer
+  (`lib.rs:74-96`) whether a read is waiting or not, so a packet that
+  arrives while no read exists is returned by the next one. Dropping the
+  read at the 40 ms or 5 ms timeout loses nothing. The crate does not
+  document cancel safety, but the code has no state to lose.
+- *A 64-byte buffer.* `BufferOverflow` is returned only for a packet
+  longer than the buffer (`lib.rs:1261`); 64 into 64 fits.
+
+**What is left, ranked** (not proven without the board):
+
+1. *The re-arm after a full-size packet does not take.* The driver arms
+   an OUT endpoint with `EPENA` once, when it is enabled (`lib.rs:1079-1089`);
+   after delivering a packet it writes the size, one packet, and clears NAK
+   only (`lib.rs:1272-1298`). The reference manual says the core clears
+   `EPENA` when a transfer completes; the reference stacks (ST's HAL,
+   Linux dwc2) set it again every time. That short packets keep working
+   says that a NAK clear alone is enough after a short packet on this
+   core; a transfer ended by the packet count (full-size packet) is the
+   case left. Predicts: a single 64-byte write already leaves the vehicle
+   deaf, although that write itself succeeds on the host; the first
+   packet's frames are handled.
+2. *The core's NAK lands after the driver's NAK clear.* The OUT
+   transfer-complete entry, when popped, makes the core set NAK; the
+   driver only clears NAK when it delivers a packet (`lib.rs:1294-1297`).
+   If the endpoint ends up NAKing while the driver holds no packet, it
+   stays so; two packets back to back are where such an ordering differs
+   from one. Predicts: a 64-byte write and everything after it work; only
+   writes of two or more packets break.
+3. *A packet discarded as overflow* (`lib.rs:97-105`: a packet that comes
+   in while the driver still holds one is dropped). Loses data but does
+   not stall; it does not explain the host's timeout and is listed only
+   as what the fix must not make more likely.
+
+**Fix** (`fix/usb-rx-stall`): the USB read (`usb_read_packet` in
+`crates/firmware/src/main.rs`) polls the driver's read inside a critical
+section. When that poll is pending, the driver holds no packet and the USB
+interrupt cannot hand it one before the check, so the CDC OUT endpoint's
+state is read without a race: if it NAKs, or is disabled right after a
+full-size packet, or has been disabled for 200 ms, it is armed the way the
+reference stacks do (NAK, size of one packet, NAK clear, enable). Nothing
+is done while the receive FIFO holds an entry (that packet reaches the
+driver, which then arms the endpoint itself), so no packet can be let in
+on top of one the driver holds (candidate 3). The decision is
+`oxi_drivers::usb::OutWatch` with host tests; the timeout around the read
+stays, as cancelling it is safe (above), so the 25 Hz pace and the 5 ms
+turn while streaming are unchanged and no task or ring is added. Status
+slot 7 counts the re-arms (`ur N`; the line is now `motors .. dshot ..
+spread .. ua .. ur ..`).
+
+**Not yet tried on the board.** The bench check, with the ground station's
+link closed and a script writing raw bytes to the CDC port, GCS heartbeats
+(21 bytes each, 64 and 65 bytes made of whole heartbeats plus the start of
+one more): single writes of 64, 65, 84, 105, 200 and 300 bytes, each must
+complete on the host and be counted (the syslink status line's `hb` grows
+by the whole heartbeats in it), then a parameter list request must be
+answered. Read slot 7's `ur` before and after: still 0 means neither
+candidate happened (the fix is then not shown); growing by one per full
+packet points at candidate 1, growing only on multi-packet writes at
+candidate 2; growing by about five a second with no writes at all means
+the endpoint reads disabled while it still receives after short packets
+(the 200 ms rule then arms it, which does no harm but should be known).
+To tell the candidates apart on main 94cb832 (no fix): a
+single 64-byte write followed by a 35-byte parameter list request; no
+answer is candidate 1, an answer and a stall only after the 65-byte write
+is candidate 2.
+
+### Second round (2026-11-21): the first fix on the board, and what it showed
+
+**Seen** (0183e80 on the Crazyflie): on main, a 64-byte write followed by
+a list request was answered in full (102 of 102): candidate 1 is out. On
+0183e80, 64 bytes ok, then 65, 84, 105, 200 and 300 bytes each failed on
+the host (`ERROR_SEM_TIMEOUT`), the re-arm ran (`ur 7`, later 9), and
+three 35-byte list requests afterwards completed on the host but were not
+answered. Telemetry, loop and resets normal.
+
+**Two separate faults.** (b), short writes accepted but not acted on, is
+proven on the host and is in the firmware, not in USB: what reached the
+vehicle was the first 64-byte packet of each failed write. The 84-byte
+write's first packet ends with the fourth heartbeat's STX (`0xFD`); the
+next packet's STX then reads as that frame's length (253) and its
+heartbeat length byte as the incompat flags (9: signed), so the parser
+waits for a 278-byte frame and every later byte, the requests included,
+sits inside it. On a CRC failure it rescans, but the link loop took only
+the frame `push` returned and never drained `poll`, so frames found by
+the rescan came out one per later byte at best. Host tests in
+`crates/mavlink/src/tests.rs`:
+`only_first_packets_of_the_bench_writes_hold_the_next_requests_back`
+(the bench's exact first packets, then three requests: none comes out;
+after a cut at a pause they do) and
+`whole_writes_of_padded_heartbeats_leave_the_parser_clean` (all six
+lengths received whole: every heartbeat and the request come out).
+
+(a), a two-packet write timing out on the host, is still not explained.
+The receive FIFO is 62 words (30 extra + 16 + 16, `embassy-stm32
+usb/otg.rs:47`, `synopsys-otg lib.rs:787`), enough for a packet and its
+status words whatever the IN traffic; `BufferOverflow` cannot happen
+with a 64-byte buffer; a cancelled read loses nothing. What the code
+does show: the link loop read one packet per turn, after its writes,
+and a write could wait 100 ms a packet and kept writing the rest of a
+turn's frames after a failure; `ua 521` says the host often did not take
+IN packets for 100 ms. So the first fix's look at the endpoint ran only
+once a turn, possibly long after the host started retrying the second
+packet. What clears the endpoint's NAK after the first packet is the
+driver's read that takes that packet; whether `EPENA` must be set again
+(the reference manual) or not (main keeps receiving short writes after a
+full one) is exactly what the registers below answer.
+
+**Fix, second round** (the first one is kept, it is part of this):
+
+- `usb_rx`, a new task (tasks.toml, started by `mavlink_usb`), owns the
+  receive half of the CDC class and keeps reading it, looking at the OUT
+  endpoint at least every 2 ms and right after each packet the driver
+  delivers (in the same critical section as that delivery: the driver
+  holds no packet then, so arming cannot let a packet in on top of one).
+  Bytes go to the link loop through a 512-byte pipe (`USB_RX_BYTES`).
+  The link loop never touches the USB OUT endpoint any more.
+- The link loop drains the parser after every byte and, when a frame
+  started and nothing came for 500 ms (`STALE_FRAME_MS`), drops it and
+  takes the frames it hid (`Parser::end_of_datagram`): fault (b) is gone
+  whatever happens to (a).
+- After a failed write the loop does not write the rest of that turn's
+  frames.
+- Instrumentation (MAVLink contract page): `usbrx p b z d o w`,
+  `usbrx r<nak>/<full>/<idle> g f x n c`, `usbR` (registers at the last
+  re-arm, before it) and `usbL` (registers now), every 15 s and right
+  after any receive event.
+
+**The bench check** (run on the board, result in the next section), raw single writes as
+before (whole heartbeats, zero padded), each followed by reading the four
+lines (they come one a second right after a receive event; otherwise
+every 15 s):
+
+1. After boot, note the four lines.
+2. 64 bytes: host ok; `p` +1, `b` +64, `hb` +3.
+3. 65 bytes, then a 35-byte list request 2 s later. The request must be
+   answered in every case (fault b). For the write:
+   - host ok, `p` +2, `b` +65: (a) is fixed by reading at once.
+   - host timeout, `p` +1, `b` +64: the second packet never arrived.
+     Then `usbR`/`usbL` say why. DOEPCTL bit 31 EPENA, bit 17 NAKSTS,
+     bit 15 USBAEP, bit 21 STALL; DOEPTSIZ bits 19..28 PKTCNT, 0..18
+     XFRSIZ; GINTSTS bit 4 RXFLVL, bit 7 GONAKEFF; DOEPINT bit 0 XFRC,
+     bit 4 OTEPDIS, bit 13 NAK. EPENA 1, NAKSTS 0, PKTCNT 1 in `usbL`
+     while the host retries means the core is armed and still refuses:
+     not a software state (look at GONAKEFF and DOEPINT). NAKSTS 1 that
+     comes back after every re-arm (`r` first number climbing) means
+     something sets NAK again. `g` above about 10 ms means `usb_rx` was
+     starved.
+   - `o` or `z` above 0, or `d` climbing: the driver itself returned
+     something unexpected; the line says which.
+   - `c` +1 about 0.5 s after a failed write: the cut half frame
+     (expected after a failure).
+4. 84, 105, 200 and 300 bytes, each followed by a list request: the same
+   reading.
+
+### Second round on the board (2026-11-21): both faults gone
+
+Crazyflie 2.1 on USB, battery out, no motor command; image of commit
+df32045 (323720 B, `firmware crc ok`, loop max 860 us of 2000). Single raw
+writes of whole heartbeats, zero padded, each followed by a 35-byte
+parameter list request.
+
+| Write | Host | After it: `p` / `b` | List request |
+|---|---|---|---|
+| 64 B | ok | 1 / 64 | 102 of 102 parameters |
+| 65 B | ok | 4 / 164 | 102 of 102 |
+| 84 B | ok | 7 / 283 | 102 of 102 |
+| 105 B | ok | 10 / 423 | 102 of 102 |
+| 200 B | ok | 15 / 658 | 102 of 102 |
+| 300 B | ok | 21 / 993 | 102 of 102 |
+
+- **Seen:** no write timed out; every byte sent was counted (`b` 1028 at
+  the end, the six writes plus six requests); `d`, `o`, `z` stayed 0; no
+  half frame was cut (`c` 0); the longest gap between endpoint checks was
+  3 ms; the pipe was waited on twice (the 200 and 300 byte writes).
+- **What it says about fault (a):** the endpoint was re-armed 11 times
+  "after a full packet" and 11 times "idle", never for NAK (`r0/11/11`).
+  A full 64-byte packet does leave the OUT endpoint disabled, and
+  re-arming it within 2 ms is what lets the host's next packet in. With
+  the first round's re-arm once per link turn the host had already given
+  up. The slow re-arm was the cause; the registers were not needed.
+- **Not checked:** a ground station's own traffic (OxiDeck over USB, a
+  parameter write, a log download); the radio link is not affected by any
+  of this. The four diagnostic lines stay for now (one group every 15 s)
+  and can go once a ground station session has run clean.
 
 ## Bench notes (2026-11-18, second run): battery, RC, armed without propellers
 

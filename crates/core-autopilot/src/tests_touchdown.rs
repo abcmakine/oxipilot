@@ -387,3 +387,90 @@ fn an_accelerometer_clip_neither_unlands_nor_ends_or_starts_a_suspicion() {
     a.update_landed(later, 1.0, false, false);
     assert!(!a.landed, "a climb after the hold is a take-off");
 }
+
+/// HL3: `update_landed` stepped at 2 ms from `from` for `n` steps with the
+/// vertical speed `climb` and a descent wanted, the IMU's ground cue fed
+/// `accel(k)` m/s² with the rotation quiet.
+fn imu_landing(a: &mut Autopilot, from: u64, n: u64, climb: f32, accel: impl Fn(u64) -> f32) {
+    for k in from..from + n {
+        let ts = t(k * 2000);
+        a.imu_ground.update(ts, 0.002, accel(k), false, 0.0);
+        a.update_landed(ts, climb, false, true);
+    }
+}
+
+#[test]
+fn the_imu_lands_a_vehicle_whose_height_estimate_runs_off_under_the_floor() {
+    // The bench case of 2026-11-21: on the floor, but the estimate 1.6 m
+    // under it and sinking at 0.4 m/s, so it never reads still.
+    let mut a = flying(1500);
+    let _ = step(&mut a, 3003, rc8(1500, 2000, 1500), &land());
+    a.below_arming = true;
+    // The floor carries it: 1 g (here with an uncalibrated offset) whatever
+    // the thrust. Settled 1 s, then the 0.7 s touchdown ramp as the probe.
+    imu_landing(&mut a, 2000, 300, 0.4, |_| G - 0.4);
+    assert!(!a.landed, "settling");
+    imu_landing(&mut a, 2300, 600, 0.4, |_| G - 0.4);
+    assert!(a.landed && a.landed_by_imu, "landed by the IMU");
+    // The vertical speed that kept the estimate from seeing it does not
+    // un-land it; a take-off asked for does.
+    a.update_landed(t(2900 * 2000), 0.6, false, true);
+    assert!(a.landed);
+    a.update_landed(t(2901 * 2000), 0.6, true, false);
+    assert!(!a.landed);
+}
+
+#[test]
+fn an_imu_probe_in_the_air_is_called_off_and_the_thrust_comes_back() {
+    // In a steady descent the accelerometer also reads 1 g; the probe
+    // (the touchdown ramp) lowers the thrust, and in the air the specific
+    // force follows it down.
+    let mut a = flying(1500);
+    let _ = step(&mut a, 3003, rc8(1500, 2000, 1500), &land());
+    // Settled first (the estimate above the floor: no probe yet), then
+    // the estimate under it: the probe starts.
+    a.below_arming = false;
+    imu_landing(&mut a, 2000, 519, 0.7, |_| G);
+    assert!(!a.imu_probe);
+    a.below_arming = true;
+    imu_landing(&mut a, 2519, 1, 0.7, |_| G);
+    assert!(a.imu_probe, "a probe runs");
+    let at = a.touchdown;
+    // The air: the force falls with the thrust (the share given up).
+    let mut k = 2520;
+    while a.imu_probe && k < 2700 {
+        let share = a.touchdown;
+        imu_landing(&mut a, k, 1, 0.7, |_| G * share);
+        k += 1;
+    }
+    assert!(!a.imu_probe && !a.landed, "called off at step {k}");
+    assert!(
+        a.touchdown > 0.7 && at > a.touchdown - 0.3,
+        "the thrust dipped to {}",
+        a.touchdown
+    );
+    assert!(a.imu_ground.aborted == 1);
+    // The thrust comes back, and no new probe for the back-off.
+    imu_landing(&mut a, k, 500, 0.7, |_| G);
+    assert!((a.touchdown - 1.0).abs() < 1e-6);
+    assert!(!a.imu_probe);
+}
+
+#[test]
+fn with_the_estimate_above_the_floor_only_a_long_low_thrust_lets_the_imu_decide() {
+    let mut a = flying(1500);
+    let _ = step(&mut a, 3003, rc8(1500, 2000, 1500), &land());
+    a.below_arming = false;
+    a.low_thrust_s = 0.0;
+    imu_landing(&mut a, 2000, 1500, 0.7, |_| G);
+    assert!(
+        !a.imu_probe && !a.landed,
+        "a normal descent: the estimate decides"
+    );
+    a.low_thrust_s = LOW_THRUST_CUE_S;
+    imu_landing(&mut a, 3500, 1000, 0.7, |_| G);
+    assert!(
+        a.landed && a.landed_by_imu,
+        "2 s of low thrust: the IMU's probe"
+    );
+}

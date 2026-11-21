@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+# HL3 (ADR-0036): the plant of thrust_hop_bench_floor_land (the bench
+# vehicle's vibration shift on the accelerometer, a lagging barometer
+# wash) flown up to 1.5 m by a commanded take-off and landed by Land. The
+# shift drags the height estimate down while it flies, so it reads under
+# the arming height with the vehicle still in the air: the IMU's cue is
+# taken there and its probes (the touchdown ramp) must be called off in
+# the air (the accelerometer follows the thrust down) without a fall.
+# Then it lands and disarms on the floor.
+
+[scenario]
+name = "land_vibration_bias_from_height"
+description = "Nano with the bench vibration shift, Land from 1.5 m: probes in the air (the estimate under the floor) are called off; it lands and disarms"
+vehicle = "quad_nano"
+duration_s = 26.0
+seed = 92
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[scenario.plant]
+thrust_scale = [1.08, 1.08, 1.08, 1.08]
+baro_wash_pa = 10.0
+baro_wash_tau_s = 1.0
+accel_vib_bias_mps2 = [0.0, 0.0, 0.35]
+accel_vib_noise_mps2 = 2.0
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "takeoff"
+alt_m = 1.5
+
+[[events]]
+t_s = 14.0
+kind = "command"
+command = "land"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.5
+to_s = 14.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 0.8
+from_s = 14.0
+
+[[assert]]
+check = "mode"
+equals = "Land"
+from_s = 14.01
+to_s = 19.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 25.0

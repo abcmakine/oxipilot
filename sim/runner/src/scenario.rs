@@ -46,6 +46,8 @@
 //! prob = 0.5                    # dropout only
 //! offset_m = [10.0, 0.0]        # gnss0 offset: the reported position
 //!                               # jumps north/east by this, m
+//! rate_mps = [0.3, 0.0]         # gnss0 offset, optional: it then keeps
+//!                               # walking at this, m/s (Doppler right)
 //! heading_deg = 60.0            # mag0 offset: the field it sees turns
 //!                               # about the vertical by this, degrees
 //!
@@ -191,6 +193,14 @@ pub struct PlantErrors {
     pub baro_wash_pa: Option<f32>,
     /// Height where that rise has faded to zero, m (default 0.5).
     pub baro_wash_height_m: Option<f32>,
+    /// Time constant of the wash behind the motor command, s (HL3; default
+    /// 0: at once).
+    pub baro_wash_tau_s: Option<f32>,
+    /// Accelerometer shift per unit mean motor command, body, m/s² (HL3,
+    /// `ImuVibration`).
+    pub accel_vib_bias_mps2: Option<[f32; 3]>,
+    /// Accelerometer noise 1σ per unit mean motor command, m/s² (HL3).
+    pub accel_vib_noise_mps2: Option<f32>,
     /// Linear air drag, N/(m/s) (the 2 kg model's 0.1 makes wind nearly
     /// harmless; 0.5 is a realistic frame). Without `params` the core
     /// boots with it as `EKF_DRAG`, as from an airframe file.
@@ -293,6 +303,13 @@ impl PlantErrors {
                 .accel_offset_mps2
                 .is_none_or(|a| a.iter().all(|v| finite_in(*v, -2.0, 2.0)))
             && self.baro_wash_pa.is_none_or(|v| finite_in(v, 0.0, 500.0))
+            && self.baro_wash_tau_s.is_none_or(|v| finite_in(v, 0.0, 10.0))
+            && self
+                .accel_vib_bias_mps2
+                .is_none_or(|c| c.iter().all(|v| finite_in(*v, -5.0, 5.0)))
+            && self
+                .accel_vib_noise_mps2
+                .is_none_or(|v| finite_in(v, 0.0, 50.0))
             && self
                 .baro_wash_height_m
                 .is_none_or(|v| finite_in(v, 0.01, 10.0))
@@ -304,7 +321,7 @@ impl PlantErrors {
         if ok {
             Ok(())
         } else {
-            Err("scenario.plant: a value out of range (thrust_scale 0.5..1.5, cg_offset_m within 5 cm, floor_tilt_deg within 20, yaw_per_thrust_m within 0.01, motor_tau_s 0.005..0.5, yaw_friction_nms 0..1, accel_offset_mps2 within 2, baro_wash_pa 0..500, baro_wash_height_m 0.01..10, drag_ns_per_m 0..2, gnss_drift_m 0..20, gnss_drift_tau_s 1..3600)".into())
+            Err("scenario.plant: a value out of range (thrust_scale 0.5..1.5, cg_offset_m within 5 cm, floor_tilt_deg within 20, yaw_per_thrust_m within 0.01, motor_tau_s 0.005..0.5, yaw_friction_nms 0..1, accel_offset_mps2 within 2, baro_wash_pa 0..500, baro_wash_height_m 0.01..10, baro_wash_tau_s 0..10, accel_vib_bias_mps2 within 5, accel_vib_noise_mps2 0..50, drag_ns_per_m 0..2, gnss_drift_m 0..20, gnss_drift_tau_s 1..3600)".into())
         }
     }
 }
@@ -372,6 +389,10 @@ pub struct FaultEvent {
     /// only).
     #[serde(default)]
     pub offset_m: Option<[f32; 2]>,
+    /// The offset's walk after its step, north and east, m/s (`offset` of
+    /// `gnss0` only, optional).
+    #[serde(default)]
+    pub rate_mps: Option<[f32; 2]>,
     /// The turn of the field the compass sees, degrees (`offset` of `mag0`
     /// only).
     #[serde(default)]
@@ -741,6 +762,8 @@ pub enum EventName {
     TiltCutoff,
     ArmedWithoutPosition,
     HomeSetInAir,
+    GeofenceEscalated,
+    ReturnStalled,
 }
 
 impl EventName {
@@ -783,6 +806,8 @@ impl EventName {
             Event::TiltCutoff { .. } => Self::TiltCutoff,
             Event::ArmedWithoutPosition => Self::ArmedWithoutPosition,
             Event::HomeSetInAir => Self::HomeSetInAir,
+            Event::GeofenceEscalated { .. } => Self::GeofenceEscalated,
+            Event::ReturnStalled { .. } => Self::ReturnStalled,
         }
     }
 }
@@ -973,6 +998,15 @@ impl FaultEvent {
         {
             return Err("offset_m goes with an offset of gnss0, heading_deg with one of mag0 (and each requires it)".into());
         }
+        if self.rate_mps.is_some()
+            && !(offset
+                && gnss
+                && self
+                    .rate_mps
+                    .is_some_and(|r| r.iter().all(|v| finite_in(*v, -50.0, 50.0))))
+        {
+            return Err("rate_mps goes with an offset of gnss0, within 50 m/s".into());
+        }
         if offset
             && !(self
                 .offset_m
@@ -1089,6 +1123,7 @@ impl FaultEvent {
                 }
                 if target == Target::Gnss0 {
                     sim.sensors_mut().gnss.cfg.offset_m = [0.0; 2];
+                    sim.sensors_mut().gnss.cfg.offset_rate_mps = [0.0; 2];
                 }
                 if target == Target::Mag0 {
                     sim.sensors_mut().mag.cfg.heading_offset_rad = 0.0;
@@ -1098,6 +1133,7 @@ impl FaultEvent {
                 let s = sim.sensors_mut();
                 if let Some(o) = self.offset_m {
                     s.gnss.cfg.offset_m = o;
+                    s.gnss.cfg.offset_rate_mps = self.rate_mps.unwrap_or([0.0; 2]);
                 }
                 if let Some(d) = self.heading_deg {
                     s.mag.cfg.heading_offset_rad = d.to_radians();
@@ -1615,6 +1651,17 @@ impl Header {
             baro_wash: crate::BaroWash {
                 pa_per_cmd: self.plant.and_then(|p| p.baro_wash_pa).unwrap_or(0.0),
                 height_m: self.plant.and_then(|p| p.baro_wash_height_m).unwrap_or(0.5),
+                tau_s: self.plant.and_then(|p| p.baro_wash_tau_s).unwrap_or(0.0),
+            },
+            imu_vibration: crate::ImuVibration {
+                bias_mps2_per_cmd: self
+                    .plant
+                    .and_then(|p| p.accel_vib_bias_mps2)
+                    .map_or(V3::ZERO, |[x, y, z]| V3::new(x, y, z)),
+                noise_mps2_per_cmd: self
+                    .plant
+                    .and_then(|p| p.accel_vib_noise_mps2)
+                    .unwrap_or(0.0),
             },
             battery: self.battery.map(|b| sim_vehicles::battery::BatteryParams {
                 cells: b.cells,

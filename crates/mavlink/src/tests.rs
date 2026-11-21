@@ -816,3 +816,104 @@ fn an_unknown_local_position_is_nan_on_the_wire_not_zero() {
     assert!(back.x.is_nan() && back.y.is_nan() && back.vx.is_nan());
     assert_eq!(back.z, -0.5);
 }
+
+/// The bench's host writes of 2026-11-21: `len` bytes of whole GCS
+/// heartbeats padded with zero bytes.
+fn heartbeat_write(len: usize) -> ([u8; 300], usize) {
+    let hb = Heartbeat {
+        mav_type: 6,
+        mavlink_version: 3,
+        ..Heartbeat::default()
+    };
+    let mut f = [0u8; MAX_FRAME_LEN];
+    let n = encode(&hb, 0, OURS, &mut f);
+    assert_eq!(n, 21);
+    let mut out = [0u8; 300];
+    let mut k = 0;
+    while k + n <= len {
+        out[k..k + n].copy_from_slice(&f[..n]);
+        k += n;
+    }
+    (out, len)
+}
+
+/// Feeds bytes as the firmware's link loop does (frames from `push`, then
+/// the ones still buffered from `poll`); returns (heartbeats, list requests).
+fn feed(p: &mut Parser, bytes: &[u8]) -> (usize, usize) {
+    let mut counts = (0, 0);
+    let take = |f: Frame, c: &mut (usize, usize)| {
+        if f.parse::<Heartbeat>().is_some() {
+            c.0 += 1;
+        } else if f.parse::<ParamRequestList>().is_some() {
+            c.1 += 1;
+        }
+    };
+    for &b in bytes {
+        if let Some(f) = p.push(b) {
+            take(f, &mut counts);
+            while let Some(f) = p.poll() {
+                take(f, &mut counts);
+            }
+        }
+    }
+    counts
+}
+
+fn list_request() -> ([u8; MAX_FRAME_LEN], usize) {
+    let mut f = [0u8; MAX_FRAME_LEN];
+    let n = encode(
+        &ParamRequestList {
+            target_system: 1,
+            target_component: 1,
+        },
+        0,
+        OURS,
+        &mut f,
+    );
+    (f, n)
+}
+
+#[test]
+fn whole_writes_of_padded_heartbeats_leave_the_parser_clean() {
+    // 64, 65, 84, 105, 200, 300 bytes, each received whole.
+    let mut p = Parser::new();
+    for len in [64, 65, 84, 105, 200, 300] {
+        let (w, n) = heartbeat_write(len);
+        let (hb, _) = feed(&mut p, &w[..n]);
+        assert_eq!(hb, len / 21, "{len}");
+    }
+    let (r, n) = list_request();
+    assert_eq!(feed(&mut p, &r[..n]), (0, 1));
+    assert_eq!(p.pending(), 0);
+}
+
+#[test]
+fn only_first_packets_of_the_bench_writes_hold_the_next_requests_back() {
+    // What reached the vehicle on the bench: the first 64-byte packet of
+    // each write longer than 64 (the host gave up on the rest), then three
+    // list requests. A heartbeat cut after its STX makes the next packet's
+    // STX a length byte (0xFD: 253, signed): the parser waits for a
+    // 278-byte frame and the requests sit in it.
+    let mut p = Parser::new();
+    for len in [64, 65, 84, 105, 200, 300] {
+        let (w, _) = heartbeat_write(len);
+        let _ = feed(&mut p, &w[..64]);
+    }
+    let (r, n) = list_request();
+    let mut answered = 0;
+    for _ in 0..3 {
+        answered += feed(&mut p, &r[..n]).1;
+    }
+    assert_eq!(answered, 0, "the stream parser alone answers none");
+    assert!(p.pending() > 0);
+    // The cut at a pause (what the firmware does after a quiet gap) frees
+    // what is buffered: the requests come back.
+    let mut freed = 0;
+    while let Some(f) = p.end_of_datagram() {
+        freed += usize::from(f.parse::<ParamRequestList>().is_some());
+    }
+    assert!(freed >= 1, "{freed}");
+    assert_eq!(p.pending(), 0);
+    // And the next request is answered at once.
+    assert_eq!(feed(&mut p, &r[..n]), (0, 1));
+}

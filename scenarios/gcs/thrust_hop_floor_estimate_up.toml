@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# HL3 (ADR-0036): the bench case with the vibration shift the other way
+# (-0.5 m/s^2 per unit command, 3 m/s^2 noise, the 44 Pa wash with a 1 s
+# lag): the height estimate climbs away above the floor, so the IMU's cue
+# is not taken near the ground by the estimate; the low thrust Land then
+# commands takes it after 2 s (LOW_THRUST_CUE). On main the Land never
+# ended in 26 s.
+
+[scenario]
+name = "thrust_hop_floor_estimate_up"
+description = "Bench case, the estimate climbing away: the low-thrust bound ends the Land within 6 s"
+vehicle = "quad_nano"
+duration_s = 40.0
+seed = 90
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[scenario.plant]
+thrust_scale = [1.08, 1.08, 1.08, 1.08]
+baro_wash_pa = 44.0
+baro_wash_tau_s = 1.0
+accel_vib_bias_mps2 = [0.0, 0.0, -0.5]
+accel_vib_noise_mps2 = 3.0
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 10.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 10.5
+kind = "command"
+command = "thrust_hop"
+ceiling = 0.65
+ramp_s = 2.5
+hold_s = 0.5
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "TiltCutoff"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 19.5

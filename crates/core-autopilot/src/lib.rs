@@ -77,6 +77,7 @@ use params::Params;
 mod accel_cal;
 pub mod battery;
 mod blind;
+mod ground;
 pub mod hop;
 pub mod hover;
 mod mag_cal;
@@ -101,6 +102,19 @@ const LANDING_CONFIRM: Duration = Duration::from_millis(300);
 const TOUCHDOWN_RAMP_S: f32 = 0.7;
 /// The thrust comes back this fast when the vehicle turns out to be flying.
 const TOUCHDOWN_RECOVER_S: f32 = 0.15;
+/// A landing descent that has commanded a low thrust (the maybe-landed
+/// level, idle plus 10 % of the way to hover) this long takes the IMU's
+/// ground cue whatever the height estimate says (HL3; PX4 lands on its
+/// minimum thrust after 8 s without a vertical speed; here the probe still
+/// decides, so a shorter time costs nothing in the air).
+const LOW_THRUST_CUE_S: f32 = 2.0;
+/// The height estimate this far under the arming height, m, lets the IMU's
+/// ground cue start a touchdown probe (HL3). Above it (a normal descent) the
+/// estimate-based detection is left alone: a probe in the air costs a short
+/// thrust dip, and in a steady descent near the floor the cue would come
+/// every few seconds. Flat ground is assumed, as for [`NEAR_GROUND_M`];
+/// a landing on a higher spot takes the low-thrust bound instead.
+const BELOW_ARMING_M: f32 = 0.2;
 /// Tilt limit near the ground, rad (ADR-0036): in the last
 /// [`NEAR_GROUND_M`] of a landing descent and through a commanded
 /// take-off's ramp. PX4's `MPC_TILTMAX_LND` default, 12 degrees, which PX4
@@ -317,6 +331,22 @@ const BRAKE_DONE_MPS: f32 = 0.5;
 const RTL_ARRIVE_RADIUS_M: f32 = 1.0;
 /// Return: speed must be below this on arrival, m/s.
 const RTL_ARRIVE_SPEED_MPS: f32 = 0.5;
+/// Return's progress check (D7c, Betaflight's GPS Rescue sanity check, as
+/// INAV's RTH check, ends a Return that does not work in a landing): once a
+/// second the climb's height gain or the cruise's approach to home is
+/// compared with these; a second below adds one to a count, a second above
+/// takes one off (never under zero), so a gust does not end it.
+const RTL_CHECK_PERIOD: Duration = Duration::from_millis(1000);
+/// The least climb in a second that counts as climbing, m (a tenth of the
+/// slowest climb Return commands near its height, 1.5 m/s per m).
+const RTL_CLIMB_MIN_M: f32 = 0.2;
+/// Seconds of a stalled climb before the landing (Betaflight: 10).
+const RTL_CLIMB_STALL_S: u8 = 10;
+/// The least approach to home in a second that counts as progress, m:
+/// a fifth of the cruise speed (Betaflight: 20 % of its ground speed).
+const RTL_PROGRESS_MIN_M: f32 = 0.2 * POS_HOLD_MAX_MPS;
+/// Seconds without progress toward home before the landing (Betaflight: 20).
+const RTL_PROGRESS_STALL_S: u8 = 20;
 
 /// Return (RTL) phases.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -490,6 +520,26 @@ pub struct Autopilot {
     near_ground: bool,
     /// The last step an IMU sample's accelerometer clipped (HL2).
     accel_clip_t: Option<Timestamp>,
+    /// The IMU's ground cue and probe for the landing descents (HL3,
+    /// ADR-0036): a way to the touchdown that does not use the height
+    /// estimate.
+    imu_ground: ground::GroundCue,
+    /// The touchdown suspicion under way came from the IMU's cue: its
+    /// thrust ramp is the probe, and only the accelerometer calls it off.
+    imu_probe: bool,
+    /// The vehicle counts as landed because the IMU's probe found the floor
+    /// (HL3): the vertical speed that kept the estimate-based detection
+    /// from seeing it does not un-land it; a take-off asked for does.
+    landed_by_imu: bool,
+    /// How long a landing descent has commanded a low thrust, s, counted up
+    /// while low and down while not (a thrust that flickers above the
+    /// threshold does not restart it) (HL3: the bound on low thrust on a
+    /// floor the estimate does not see).
+    low_thrust_s: f32,
+    /// The last step's height estimate was [`BELOW_ARMING_M`] or more under
+    /// the height the vehicle was armed at (HL3: on flat ground, a vehicle
+    /// cannot be there; the estimate has run off).
+    below_arming: bool,
     /// Arm switch state (`None` until the first reading).
     arm_sw: Option<bool>,
     /// Return switch state (`None` until the first reading).
@@ -544,6 +594,11 @@ pub struct Autopilot {
     rtl_phase: RtlPhase,
     rtl_phase_since: Timestamp,
     rtl_alt_m: f32,
+    /// Return's progress check: the last check, the height (climb) or the
+    /// distance to home (cruise) then, and the count of bad seconds.
+    rtl_check_t: Timestamp,
+    rtl_check_ref: f32,
+    rtl_bad_s: u8,
     compliance: Compliance,
     /// Active parameter values.
     params: Params,
@@ -565,6 +620,10 @@ pub struct Autopilot {
     /// follows the vehicle until it is slow, so it lands where it stops
     /// (PX4), not back at the breach point (ADR-0035).
     brake_to_stop: bool,
+    /// The failsafe's descent is level, without the position loop, even
+    /// with a position (D7c): a forced landing that kept going out, whose
+    /// position loop is not to be trusted (a wrong heading flies it away).
+    level_landing: bool,
     /// `Inputs::motor_outputs_held` of the current step (ADR-0018).
     outputs_held: bool,
     /// `Inputs::system_overloaded` of the current step.
@@ -634,6 +693,11 @@ impl Autopilot {
             stick_landing: false,
             near_ground: false,
             accel_clip_t: None,
+            imu_ground: ground::GroundCue::new(),
+            imu_probe: false,
+            landed_by_imu: false,
+            low_thrust_s: 0.0,
+            below_arming: false,
             arm_sw: None,
             rtl_sw: None,
             mode_pos: None,
@@ -661,6 +725,9 @@ impl Autopilot {
             rtl_phase: RtlPhase::Climb,
             rtl_phase_since: Timestamp::ZERO,
             rtl_alt_m: 0.0,
+            rtl_check_t: Timestamp::ZERO,
+            rtl_check_ref: f32::NAN,
+            rtl_bad_s: 0,
             compliance: Compliance::new(config.compliance),
             params: config.params,
             mission: Mission::new(),
@@ -671,6 +738,7 @@ impl Autopilot {
             fence_input: FenceInput::default(),
             fence_forced: false,
             brake_to_stop: false,
+            level_landing: false,
             outputs_held: false,
             overloaded: false,
             esc_rpm_ok_t: None,
@@ -1065,6 +1133,7 @@ impl Autopilot {
         }
         self.supervise_battery(t, events);
         self.supervise_fence(t, events);
+        self.supervise_return(t, events);
         self.supervise_tilt(t, att_ok, events);
         self.att_was_valid = att_ok;
     }
@@ -1247,27 +1316,129 @@ impl Autopilot {
             let action = self.compliance.config().geofence.action;
             if !self.landed && action != FenceAction::Warn {
                 self.fence_forced = true;
-                if self.bat_forced {
+                if self.bat_forced || self.landing_now() {
                     // A battery action in force is not replaced: it brings
                     // the vehicle down (or home) on a pack that cannot
-                    // wait. Manual modes stay refused outside the fence.
+                    // wait. A landing under way is not replaced by Return
+                    // either (PX4's failsafe: "if already landing, do not go
+                    // into Return"; D7c). Manual modes stay refused outside
+                    // the fence.
                 } else if action == FenceAction::Return && self.can_return(t) {
                     if self.mode != FlightMode::ReturnToLaunch {
                         self.enter_return(t, events);
                     }
                 } else if self.mode != FlightMode::SafetyOverride || self.fs_hold {
-                    self.enter_failsafe(t, false, events);
                     // PX4: brake, then land where it stopped; flying back
                     // to the breach point would take it inside before the
                     // touchdown (ADR-0035).
-                    self.brake_to_stop = true;
+                    self.forced_landing(t, events);
                 }
+            }
+        }
+        if let Some(zone) = self.fence_step.escalated
+            && self.fence_forced
+            && !self.landed
+        {
+            // The action did not bring it back: 20 m further out than the
+            // breach (ArduPilot's backup fence), the forced landing; a
+            // landing 20 m further on still, level (its position loop is
+            // not working: PX4's Descend). Never a motor cut (D7c).
+            let level = self.landing_now();
+            events.push(t, Event::GeofenceEscalated { zone, level });
+            if level {
+                self.level_landing = true;
+            } else {
+                self.forced_landing(t, events);
             }
         }
         if self.fence_step.restored {
             events.push(t, Event::GeofenceRestored);
             self.fence_forced = false;
         }
+    }
+
+    /// Whether a landing is under way: Land, or the failsafe's descent.
+    fn landing_now(&self) -> bool {
+        self.mode == FlightMode::Land || (self.mode == FlightMode::SafetyOverride && !self.fs_hold)
+    }
+
+    /// The fence's forced landing (ADR-0035 decision 2): it brakes and
+    /// lands where it stops, mode changes refused while outside.
+    fn forced_landing(&mut self, t: Timestamp, events: &mut EventQueue) {
+        self.enter_failsafe(t, false, events);
+        self.brake_to_stop = true;
+    }
+
+    /// Return's progress check (D7c), once a second in its climb and its
+    /// cruise: a climb that gains nothing for [`RTL_CLIMB_STALL_S`], or a
+    /// cruise that gets no closer to home for [`RTL_PROGRESS_STALL_S`]
+    /// (net of the good seconds), lands where it is: the fence's forced
+    /// landing while the fence forces Return, Land otherwise (the pilot may
+    /// take over from it). Both hold the position as they descend, which
+    /// in a wind beyond the vehicle drifts least; a wrong heading has
+    /// already made the position invalid (ADR-0037) and a forced landing
+    /// still going out descends level (the fence's second escalation). The
+    /// loiter has its own time and the descent is a landing already.
+    fn supervise_return(&mut self, t: Timestamp, events: &mut EventQueue) {
+        let climbing = self.rtl_phase == RtlPhase::Climb;
+        if self.mode != FlightMode::ReturnToLaunch
+            || self.landed
+            || !(climbing || self.rtl_phase == RtlPhase::Return)
+        {
+            return;
+        }
+        let Some(home) = self.home_ne else {
+            return;
+        };
+        if t < self.rtl_check_t || t.duration_since(self.rtl_check_t) < RTL_CHECK_PERIOD {
+            return;
+        }
+        let st = self.estimator.state(t);
+        let now = if climbing {
+            st.altitude_m()
+        } else {
+            let (n, e) = (st.pos_ned_m.x - home[0], st.pos_ned_m.y - home[1]);
+            libm::sqrtf(n * n + e * e)
+        };
+        if !self.return_stalled(t, now, climbing) {
+            return;
+        }
+        events.push(t, Event::ReturnStalled { climbing });
+        if self.fence_forced {
+            self.forced_landing(t, events);
+        } else {
+            self.enter_land(t, events);
+        }
+    }
+
+    /// One second of Return's progress check: `now` the height (climbing)
+    /// or the distance to home (cruise). Whether the count of bad seconds
+    /// has reached its limit.
+    fn return_stalled(&mut self, t: Timestamp, now: f32, climbing: bool) -> bool {
+        let before = self.rtl_check_ref;
+        self.rtl_check_t = t;
+        self.rtl_check_ref = now;
+        if !(before.is_finite() && now.is_finite()) {
+            return false;
+        }
+        let (gained, min, limit) = if climbing {
+            (now - before, RTL_CLIMB_MIN_M, RTL_CLIMB_STALL_S)
+        } else {
+            (before - now, RTL_PROGRESS_MIN_M, RTL_PROGRESS_STALL_S)
+        };
+        self.rtl_bad_s = if gained < min {
+            self.rtl_bad_s.saturating_add(1)
+        } else {
+            self.rtl_bad_s.saturating_sub(1)
+        };
+        self.rtl_bad_s >= limit
+    }
+
+    /// Starts Return's progress check afresh (a new Return or phase).
+    fn restart_return_check(&mut self, t: Timestamp) {
+        self.rtl_check_t = t;
+        self.rtl_check_ref = f32::NAN;
+        self.rtl_bad_s = 0;
     }
 
     /// Compliance input from the estimate and home.
@@ -1293,6 +1464,7 @@ impl Autopilot {
         self.fs_since = Some(t);
         self.fs_hold = hold && st.flags.vertical_valid;
         self.brake_to_stop = false;
+        self.level_landing = false;
         self.vel_ctrl.reset();
         self.climb_ctrl.reset();
         self.landing_since = None;
@@ -1323,6 +1495,7 @@ impl Autopilot {
         self.fs_since = None;
         self.fs_hold = false;
         self.brake_to_stop = false;
+        self.level_landing = false;
         self.landing_since = None;
         self.idle_since = None;
         self.blind = None;
@@ -1355,6 +1528,7 @@ impl Autopilot {
         self.alt_sp = self.rtl_alt_m;
         self.rtl_phase = RtlPhase::Climb;
         self.rtl_phase_since = t;
+        self.restart_return_check(t);
         self.vel_ctrl.reset();
         self.landing_since = None;
         self.idle_since = None;
@@ -1390,6 +1564,7 @@ impl Autopilot {
         if let Some(n) = next {
             self.rtl_phase = n;
             self.rtl_phase_since = t;
+            self.restart_return_check(t);
             // A nudge's braking in the climb ends with it: the next phase
             // has a target of its own (home).
             self.brake_to_stop = false;
@@ -1499,6 +1674,31 @@ impl Autopilot {
             .set_integrating(!maybe_landed && !hop_grounded && !suspected);
         self.near_ground =
             st.flags.vertical_valid && st.altitude_m() - self.home_alt_m < NEAR_GROUND_M;
+        self.below_arming =
+            st.flags.vertical_valid && st.altitude_m() - self.home_alt_m < -BELOW_ARMING_M;
+        // The IMU's ground cue (HL3) runs every armed step; the landing
+        // descents read it in `update_landed`.
+        if self.mode.allows_armed() {
+            let clipped_now = self.accel_clip_t == Some(t);
+            self.imu_ground.update(
+                t,
+                dt,
+                libm::sqrtf(self.accel_mps2.norm_squared()),
+                clipped_now,
+                libm::sqrtf(st.gyro_rps.norm_squared()),
+            );
+        } else {
+            self.imu_ground = ground::GroundCue::new();
+            self.imu_probe = false;
+        }
+        let low_auto = c <= idle + MAYBE_LANDED_HOVER_SHARE * (hover - idle).max(0.0);
+        self.low_thrust_s = if !self.landing_descent() || self.landed {
+            0.0
+        } else if low_auto {
+            self.low_thrust_s + dt
+        } else {
+            (self.low_thrust_s - dt).max(0.0)
+        };
         if !self.mode.allows_armed() {
             self.last_height_m = None;
         } else if st.flags.vertical_valid && st.altitude_m().is_finite() {
@@ -1785,6 +1985,7 @@ impl Autopilot {
                             // The floor carries it: landed, idle, and the
                             // failsafe's disarm 1 s later.
                             self.landed = true;
+                            self.landed_by_imu = true;
                             self.landing_since = None;
                             None
                         }
@@ -1819,7 +2020,7 @@ impl Autopilot {
                 } else {
                     let nudge = (self.mode == FlightMode::Land && self.rc_ok(t))
                         || self.forced_landing_nudge(t);
-                    let sp = if st.flags.supports_position_control() {
+                    let sp = if st.flags.supports_position_control() && !self.level_landing {
                         self.position_attitude_setpoint(&st, dt, nudge)
                     } else if nudge {
                         // Level with the sticks centred; the pilot may tilt
@@ -2003,6 +2204,7 @@ impl Autopilot {
         {
             h.airborne = true;
             self.landed = false;
+            self.landed_by_imu = false;
         }
         let torque = if st.flags.supports_attitude_control() {
             self.yaw_sp = st.att.to_euler().z;
@@ -2274,10 +2476,63 @@ impl Autopilot {
         let dt = self.config.dt_s();
         if self.landed {
             self.touchdown = 1.0;
-            if wants_up || (!clipped && climb > 2.0 * STILL_CLIMB_MPS) {
+            self.imu_probe = false;
+            let climbing = !clipped && !self.landed_by_imu && climb > 2.0 * STILL_CLIMB_MPS;
+            if wants_up || climbing {
                 self.landed = false;
+                self.landed_by_imu = false;
                 self.landing_since = None;
             }
+            return;
+        }
+        // HL3: the IMU's way to the touchdown, independent of the height
+        // estimate (ArduPilot's land detector reads no EKF height; PX4 has
+        // a ground-contact path and a minimum-thrust time). With an
+        // automatic throttle in a descent, a cue (an impact, or a steady
+        // 1 g with the rotation quiet) with the estimate under the arming
+        // height (where, on flat ground, nothing can be), or any cue after
+        // `LOW_THRUST_CUE_S` of low thrust in a landing descent, starts the touchdown ramp as the probe; the floor keeps
+        // the specific force where it was, the air does not, and only the
+        // accelerometer calls this ramp off.
+        let auto = !self.manual_throttle() && self.hop.is_none();
+        if auto && wants_down && self.imu_probe {
+            if self.imu_ground.air() {
+                self.imu_ground.abort(t);
+                self.imu_probe = false;
+                self.landing_since = None;
+            } else if self.touchdown > 0.0 {
+                self.touchdown = (self.touchdown - dt / TOUCHDOWN_RAMP_S).max(0.0);
+                return;
+            } else {
+                self.imu_ground.end_probe();
+                self.imu_probe = false;
+                self.landed = true;
+                self.landed_by_imu = true;
+                self.landing_since = None;
+                self.touchdown = 1.0;
+                return;
+            }
+        } else if self.imu_probe {
+            // The descent is no longer wanted (a take-off asked for).
+            self.imu_ground.end_probe();
+            self.imu_probe = false;
+            self.landing_since = None;
+        }
+        let low_long = self.low_thrust_s >= LOW_THRUST_CUE_S;
+        if auto
+            && wants_down
+            && self.landing_since.is_none()
+            && (self.below_arming || low_long)
+            && self.imu_ground.cue(t)
+        {
+            self.imu_ground.start_probe();
+            self.imu_probe = true;
+            // The confirm is the cue's own settle time: the ramp starts now.
+            self.landing_since = Some(Timestamp::from_micros(
+                t.as_micros()
+                    .saturating_sub(LANDING_CONFIRM.as_micros().unsigned_abs()),
+            ));
+            self.touchdown = (self.touchdown - dt / TOUCHDOWN_RAMP_S).max(0.0);
             return;
         }
         if !(wants_down && still) {
@@ -2982,6 +3237,7 @@ impl Autopilot {
                     self.rc_used = self.rc_needed() || self.rc_ok(t);
                     self.gcs_lost = false;
                     self.landed = true;
+                    self.landed_by_imu = false;
                     self.landing_since = None;
                     self.idle_since = None;
                     self.home_ne = st

@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# HL3 (ADR-0036): the Crazyflie 2.1+ bench case of 2026-11-21. A 65 %
+# hop (ramp 2.5 s, hold 0.5 s) on a nano that hovers just under it
+# (thrust scale 1.08: hover 0.648), so it barely lifts and the hop ends
+# through Land with the vehicle on the floor. The plant carries what the
+# bench vehicle had: an uncalibrated accelerometer with brushed motors on
+# it, modelled as a specific-force shift of +0.35 m/s^2 along body z per
+# unit mean motor command (it is not there at rest, so neither the
+# estimator's start nor a calibration sees it) with 2 m/s^2 of noise per
+# unit command, and a barometer wash of 10 Pa per unit command that
+# follows the motors with a 1 s lag. Fitted to the bench trace, not
+# measured on the bench: the height estimate goes 1.6 m under the floor
+# with a downward vertical speed of 0.3 to 0.7 m/s that never reads
+# "still". On main (94cb832) the Land does not end for 21 s (the bench:
+# 11.8 s); since HL3 the IMU's ground cue (steady 1 g, rotation quiet,
+# with the estimate under the arming height) starts the touchdown ramp as
+# a probe the floor answers, and it disarms 1.7 s after Land.
+
+[scenario]
+name = "thrust_hop_bench_floor_land"
+description = "Crazyflie bench case: a 65 % hop ends through Land on the floor with a vibration-biased height estimate; disarmed within 3 s of Land"
+vehicle = "quad_nano"
+duration_s = 40.0
+seed = 90
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[scenario.plant]
+thrust_scale = [1.08, 1.08, 1.08, 1.08]
+baro_wash_pa = 10.0
+baro_wash_tau_s = 1.0
+accel_vib_bias_mps2 = [0.0, 0.0, 0.35]
+accel_vib_noise_mps2 = 2.0
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 10.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 10.5
+kind = "command"
+command = "thrust_hop"
+ceiling = 0.65
+ramp_s = 2.5
+hold_s = 0.5
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "TiltCutoff"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 16.5
+
+[[assert]]
+check = "max_motor_cmd"
+max = 0.7
+from_s = 13.6

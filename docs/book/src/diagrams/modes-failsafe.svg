@@ -7,7 +7,7 @@
      crates/core-autopilot/src/lib.rs (2026-11-21). -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 700" width="960" height="700" role="img" aria-labelledby="t d" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
   <title id="t">Arming, modes and the failsafe chain</title>
-  <desc id="d">Disarmed goes to Stabilize when an arm passes every check. The operator modes Manual, Stabilize, AltHold and PositionHold and the automatic modes Mission, Land and Return switch between each other by the mode switch or commands. A lost supervising link puts an operator mode or Mission into SafetyOverride with a hold; the link coming back during the hold returns to the previous mode; when the hold is over the vehicle returns home if home and position are known, else it descends where it is. Lost attitude, gyro, position or height, a fence breach and a critical battery lead to SafetyOverride, Land or Return as shown. A landing that is detected, a disarm on the ground, the kill switch, a forced disarm and the tilt cut-off end in Disarmed.</desc>
+  <desc id="d">Disarmed goes to Stabilize when an arm passes every check. The operator modes Manual, Stabilize, AltHold and PositionHold and the automatic modes Mission, Land and Return switch between each other by the mode switch or commands. A lost supervising link puts an operator mode or Mission into SafetyOverride with a hold; the link coming back during the hold returns to the previous mode; when the hold is over the vehicle returns home if home and position are known, else it descends where it is. Lost attitude, gyro, position or height, a fence breach and a critical battery lead to SafetyOverride, Land or Return as shown. A fence action that does not bring the vehicle back escalates to the forced landing, and a Return that makes no progress lands. A landing that is detected, a disarm on the ground, the kill switch, a forced disarm and the tilt cut-off end in Disarmed.</desc>
   <style>
     .t { font-size: 20px; font-weight: 700; fill: #0f172a; }
     .sub { font-size: 12.5px; fill: #334155; }
@@ -142,7 +142,9 @@
 
   <!-- Footer -->
   <text x="24" y="604" class="s">Battery critical (BAT_CRIT_ACT): 1 Land (default), 2 Return when possible, else Land; no height estimate: the failsafe descent; a landing under way is kept.</text>
-  <text x="24" y="622" class="s">Fence breach in the air: Return when that is the action and possible, else SafetyOverride; a battery action in force is not replaced.</text>
-  <text x="24" y="640" class="s">Return or Mission without position: SafetyOverride. Land without height: SafetyOverride. A thrust hop ends by itself (in the air with a height: Land; else a ramp down) and disarms.</text>
-  <text x="24" y="666" class="s">Disarm in the air from a ground station is refused (NotLanded) unless forced (param2 21196); the RC arm switch, the kill switch and failsafe disarms are not refused.</text>
+  <text x="24" y="622" class="s">Fence breach in the air: Return when that is the action and possible, else SafetyOverride; a battery action or a landing under way is kept.</text>
+  <text x="24" y="640" class="s">Fence, 20 m further out than the breach: the forced landing; 20 m more: level. Return, no progress for 20 s or no climb for 10 s: Land (forced: the forced landing).</text>
+  <text x="24" y="658" class="s">Return or Mission without position (after 5 s of dead reckoning, or 1 s while the receiver contradicts the estimate): SafetyOverride.</text>
+  <text x="24" y="676" class="s">Land without height: SafetyOverride. A thrust hop ends by itself (in the air with a height: Land; else a ramp down) and disarms.</text>
+  <text x="24" y="696" class="s">Disarm in the air from a ground station is refused (NotLanded) unless forced (param2 21196); the RC arm switch, the kill switch and failsafe disarms are not refused.</text>
 </svg>
