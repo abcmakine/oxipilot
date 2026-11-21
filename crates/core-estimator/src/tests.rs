@@ -42,6 +42,10 @@ struct Scenario {
     mag_disturbance: Quat,
     /// Replaces the magnetometer reading when set.
     mag_override: Option<Vec3>,
+    /// No GNSS fix arrives (the receiver is gone).
+    gnss_off: bool,
+    /// Added to the GNSS velocity (a receiver that contradicts the IMU).
+    gnss_vel_offset: Vec3,
 }
 
 const DT_US: u64 = 1000;
@@ -61,6 +65,8 @@ impl Scenario {
             gnss_offset: Vec3::ZERO,
             mag_disturbance: Quat::IDENTITY,
             mag_override: None,
+            gnss_off: false,
+            gnss_vel_offset: Vec3::ZERO,
         }
     }
 
@@ -115,13 +121,21 @@ impl Scenario {
             pressure_pa: 101_325.0 * libm::powf(1.0 - 2.255_77e-5 * alt, 5.255_88),
             temp_c: 25.0,
         }];
-        let gnss = [self.gnss(t, self.truth.p + pn + self.gnss_offset, self.truth.v + vn)];
+        let gnss = [self.gnss(
+            t,
+            self.truth.p + pn + self.gnss_offset,
+            self.truth.v + vn + self.gnss_vel_offset,
+        )];
         let k = self.k;
         let input = Inputs {
             imu: &imu,
             mag: if k.is_multiple_of(10) { &mag } else { &[] },
             baro: if k.is_multiple_of(20) { &baro } else { &[] },
-            gnss: if k.is_multiple_of(100) { &gnss } else { &[] },
+            gnss: if k.is_multiple_of(100) && !self.gnss_off {
+                &gnss
+            } else {
+                &[]
+            },
             ..Inputs::empty()
         };
         let rep = est.update(t, &input);
@@ -435,12 +449,14 @@ fn position_resets_when_gnss_is_rejected_continuously() {
     // The GNSS solution suddenly jumps 1 km (e.g. spoofed signal or receiver fault).
     sc.gnss_offset = Vec3::new(1000.0, 0.0, 0.0);
     let mut divergences = 0;
-    for _ in 0..4900 {
+    for _ in 0..6900 {
         divergences += u32::from(sc.step(&mut est, Vec3::ZERO, Vec3::ZERO).diverged);
     }
-    assert_eq!(divergences, 0, "must not reset before 5 s have passed");
+    assert_eq!(divergences, 0, "must not reset before 7 s have passed");
     assert!(est.nav.p.x.abs() < 5.0, "the gate must reject the jump");
-    assert!(!est.state(sc.t()).flags.horizontal_position_valid);
+    // ADR-0037: the velocity still fuses, so the position stays valid on
+    // it (PX4) while the jump is refused.
+    assert!(est.state(sc.t()).flags.horizontal_position_valid);
     let mut delta = None;
     for _ in 0..300 {
         let before = est.nav.p;
@@ -461,6 +477,95 @@ fn position_resets_when_gnss_is_rejected_continuously() {
     );
     assert!((est.nav.p.x - 1000.0).abs() < 3.0);
     assert!(est.covariance().cholesky().is_some());
+}
+
+#[test]
+fn a_refused_position_is_flown_on_the_fused_velocity_with_a_growing_uncertainty() {
+    // ADR-0037 (PX4 EKF2): a GNSS jump the gate refuses while its velocity
+    // still fuses keeps the position valid; its uncertainty grows honestly.
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    let before = est.horizontal_pos_var();
+    sc.gnss_offset = Vec3::new(15.0, 0.0, 0.0);
+    for _ in 0..6000 {
+        let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+        assert!(!rep.diverged, "no reset within the reset time");
+        let f = est.state(sc.t()).flags;
+        assert!(f.horizontal_position_valid && f.horizontal_velocity_valid);
+    }
+    assert!(est.nav.p.x.abs() < 3.0, "the jump is not followed");
+    assert!(
+        est.horizontal_pos_var() > before,
+        "{} vs {before}",
+        est.horizontal_pos_var()
+    );
+}
+
+#[test]
+fn without_any_gnss_the_position_is_valid_for_the_dead_reckoning_time_only() {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    sc.gnss_off = true;
+    // The last fix was at most 0.1 s before; 4.8 s later still valid.
+    sc.run(&mut est, 4800);
+    let f = est.state(sc.t()).flags;
+    assert!(f.horizontal_position_valid && f.horizontal_velocity_valid);
+    sc.run(&mut est, 400);
+    let f = est.state(sc.t()).flags;
+    assert!(!f.horizontal_position_valid && !f.horizontal_velocity_valid);
+    // A fix that fuses again makes it valid at once.
+    sc.gnss_off = false;
+    sc.run(&mut est, 300);
+    assert!(est.state(sc.t()).flags.horizontal_position_valid);
+}
+
+#[test]
+fn a_receiver_whose_position_and_velocity_are_both_refused_ends_the_dead_reckoning_in_a_second() {
+    // Not silence: the estimate contradicts a receiver that keeps
+    // reporting (a wrong heading), so it is not flown on for 5 s.
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    sc.gnss_offset = Vec3::new(40.0, 0.0, 0.0);
+    sc.gnss_vel_offset = Vec3::new(5.0, 0.0, 0.0);
+    sc.run(&mut est, 800);
+    assert!(est.state(sc.t()).flags.horizontal_position_valid);
+    sc.run(&mut est, 1000);
+    let f = est.state(sc.t()).flags;
+    assert!(!f.horizontal_position_valid && !f.horizontal_velocity_valid);
+}
+
+#[test]
+fn the_position_uncertainty_check_has_hysteresis() {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    assert!(est.state(sc.t()).flags.horizontal_position_valid);
+    let set_sd = |est: &mut Estimator, sd: f32| {
+        let _ = est.cov.set(IP, IP, 0.5 * sd * sd);
+        let _ = est.cov.set(IP + 1, IP + 1, 0.5 * sd * sd);
+    };
+    // Steps without a fix (k is not a multiple of 100 here).
+    let step = |sc: &mut Scenario, est: &mut Estimator| {
+        while sc.k.is_multiple_of(100) {
+            let _ = sc.step(est, Vec3::ZERO, Vec3::ZERO);
+        }
+        let _ = sc.step(est, Vec3::ZERO, Vec3::ZERO);
+        est.state(sc.t()).flags.horizontal_position_valid
+    };
+    set_sd(&mut est, 6.0);
+    assert!(
+        step(&mut sc, &mut est),
+        "6 m is kept once valid (7.5 m limit)"
+    );
+    set_sd(&mut est, 8.0);
+    assert!(!step(&mut sc, &mut est), "8 m is beyond the keep limit");
+    set_sd(&mut est, 4.0);
+    assert!(!step(&mut sc, &mut est), "4 m does not make it valid again");
+    set_sd(&mut est, 2.0);
+    assert!(step(&mut sc, &mut est), "under 3 m it is valid again");
 }
 
 #[test]

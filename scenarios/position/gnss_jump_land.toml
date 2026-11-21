@@ -3,14 +3,15 @@
 # setpoints (PX4's reset handlers). Land from a hover at 10 m in light
 # wind; half a second after the Land command the GNSS solution jumps 15 m
 # north (a multipath jump; `mode = "offset"`). The estimator's gate
-# refuses the jump, the horizontal position is invalid a second later and
-# Land descends level; after 5 s of refusals the estimator resets its
-# position to GNSS (EstimatorDiverged) and reports the jump. The core
-# moves Land's point by it, so when the position is valid again Land
-# holds where the vehicle physically was, not a point 15 m away: the true
-# excursion from the Land command to the touchdown is the wind's drift
-# during the level part only. Before D7b the vehicle flew to the point
-# offset by the jump.
+# refuses the jump; its Doppler velocity still fuses, so since D7c
+# (ADR-0037, PX4) the position stays valid on it and Land holds its point.
+# 7 s after the last position fused the estimator resets its position to
+# GNSS (EstimatorDiverged) and reports the jump, before the touchdown. The
+# core moves Land's point by it, so Land holds where the vehicle
+# physically was, not a point 15 m away. Measured: 0.58 m from the Land
+# command to the touchdown (1.8 m in D7b, when the position was invalid
+# for 4 s and Land descended level meanwhile; 10.5 m before D7b, which
+# flew to the point offset by the jump).
 
 [scenario]
 name = "gnss_jump_land"
@@ -74,8 +75,8 @@ check = "events"
 event = "EstimatorDiverged"
 min = 1
 max = 1
-from_s = 25.0
-to_s = 26.0
+from_s = 27.0
+to_s = 28.0
 
 [[assert]]
 check = "mode"
@@ -83,18 +84,17 @@ equals = "Land"
 from_s = 20.1
 to_s = 30.0
 
-# Level descent while the position is refused: the wind's drift.
+# Held on the fused velocity while the position is refused.
 [[assert]]
 check = "max_drift_m"
-max = 2.5
+max = 1.0
 from_s = 20.0
-to_s = 25.4
+to_s = 27.4
 
-# Land command to touchdown: 1.8 m measured; 10.5 m without the shift
-# (flown toward the point the jump moved).
+# Land command to touchdown, the reset included.
 [[assert]]
 check = "max_drift_m"
-max = 3.0
+max = 1.5
 from_s = 20.0
 
 [[assert]]

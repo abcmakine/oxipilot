@@ -317,6 +317,22 @@ const BRAKE_DONE_MPS: f32 = 0.5;
 const RTL_ARRIVE_RADIUS_M: f32 = 1.0;
 /// Return: speed must be below this on arrival, m/s.
 const RTL_ARRIVE_SPEED_MPS: f32 = 0.5;
+/// Return's progress check (D7c, Betaflight's GPS Rescue sanity check, as
+/// INAV's RTH check, ends a Return that does not work in a landing): once a
+/// second the climb's height gain or the cruise's approach to home is
+/// compared with these; a second below adds one to a count, a second above
+/// takes one off (never under zero), so a gust does not end it.
+const RTL_CHECK_PERIOD: Duration = Duration::from_millis(1000);
+/// The least climb in a second that counts as climbing, m (a tenth of the
+/// slowest climb Return commands near its height, 1.5 m/s per m).
+const RTL_CLIMB_MIN_M: f32 = 0.2;
+/// Seconds of a stalled climb before the landing (Betaflight: 10).
+const RTL_CLIMB_STALL_S: u8 = 10;
+/// The least approach to home in a second that counts as progress, m:
+/// a fifth of the cruise speed (Betaflight: 20 % of its ground speed).
+const RTL_PROGRESS_MIN_M: f32 = 0.2 * POS_HOLD_MAX_MPS;
+/// Seconds without progress toward home before the landing (Betaflight: 20).
+const RTL_PROGRESS_STALL_S: u8 = 20;
 
 /// Return (RTL) phases.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -544,6 +560,11 @@ pub struct Autopilot {
     rtl_phase: RtlPhase,
     rtl_phase_since: Timestamp,
     rtl_alt_m: f32,
+    /// Return's progress check: the last check, the height (climb) or the
+    /// distance to home (cruise) then, and the count of bad seconds.
+    rtl_check_t: Timestamp,
+    rtl_check_ref: f32,
+    rtl_bad_s: u8,
     compliance: Compliance,
     /// Active parameter values.
     params: Params,
@@ -565,6 +586,10 @@ pub struct Autopilot {
     /// follows the vehicle until it is slow, so it lands where it stops
     /// (PX4), not back at the breach point (ADR-0035).
     brake_to_stop: bool,
+    /// The failsafe's descent is level, without the position loop, even
+    /// with a position (D7c): a forced landing that kept going out, whose
+    /// position loop is not to be trusted (a wrong heading flies it away).
+    level_landing: bool,
     /// `Inputs::motor_outputs_held` of the current step (ADR-0018).
     outputs_held: bool,
     /// `Inputs::system_overloaded` of the current step.
@@ -661,6 +686,9 @@ impl Autopilot {
             rtl_phase: RtlPhase::Climb,
             rtl_phase_since: Timestamp::ZERO,
             rtl_alt_m: 0.0,
+            rtl_check_t: Timestamp::ZERO,
+            rtl_check_ref: f32::NAN,
+            rtl_bad_s: 0,
             compliance: Compliance::new(config.compliance),
             params: config.params,
             mission: Mission::new(),
@@ -671,6 +699,7 @@ impl Autopilot {
             fence_input: FenceInput::default(),
             fence_forced: false,
             brake_to_stop: false,
+            level_landing: false,
             outputs_held: false,
             overloaded: false,
             esc_rpm_ok_t: None,
@@ -1065,6 +1094,7 @@ impl Autopilot {
         }
         self.supervise_battery(t, events);
         self.supervise_fence(t, events);
+        self.supervise_return(t, events);
         self.supervise_tilt(t, att_ok, events);
         self.att_was_valid = att_ok;
     }
@@ -1247,27 +1277,129 @@ impl Autopilot {
             let action = self.compliance.config().geofence.action;
             if !self.landed && action != FenceAction::Warn {
                 self.fence_forced = true;
-                if self.bat_forced {
+                if self.bat_forced || self.landing_now() {
                     // A battery action in force is not replaced: it brings
                     // the vehicle down (or home) on a pack that cannot
-                    // wait. Manual modes stay refused outside the fence.
+                    // wait. A landing under way is not replaced by Return
+                    // either (PX4's failsafe: "if already landing, do not go
+                    // into Return"; D7c). Manual modes stay refused outside
+                    // the fence.
                 } else if action == FenceAction::Return && self.can_return(t) {
                     if self.mode != FlightMode::ReturnToLaunch {
                         self.enter_return(t, events);
                     }
                 } else if self.mode != FlightMode::SafetyOverride || self.fs_hold {
-                    self.enter_failsafe(t, false, events);
                     // PX4: brake, then land where it stopped; flying back
                     // to the breach point would take it inside before the
                     // touchdown (ADR-0035).
-                    self.brake_to_stop = true;
+                    self.forced_landing(t, events);
                 }
+            }
+        }
+        if let Some(zone) = self.fence_step.escalated
+            && self.fence_forced
+            && !self.landed
+        {
+            // The action did not bring it back: 20 m further out than the
+            // breach (ArduPilot's backup fence), the forced landing; a
+            // landing 20 m further on still, level (its position loop is
+            // not working: PX4's Descend). Never a motor cut (D7c).
+            let level = self.landing_now();
+            events.push(t, Event::GeofenceEscalated { zone, level });
+            if level {
+                self.level_landing = true;
+            } else {
+                self.forced_landing(t, events);
             }
         }
         if self.fence_step.restored {
             events.push(t, Event::GeofenceRestored);
             self.fence_forced = false;
         }
+    }
+
+    /// Whether a landing is under way: Land, or the failsafe's descent.
+    fn landing_now(&self) -> bool {
+        self.mode == FlightMode::Land || (self.mode == FlightMode::SafetyOverride && !self.fs_hold)
+    }
+
+    /// The fence's forced landing (ADR-0035 decision 2): it brakes and
+    /// lands where it stops, mode changes refused while outside.
+    fn forced_landing(&mut self, t: Timestamp, events: &mut EventQueue) {
+        self.enter_failsafe(t, false, events);
+        self.brake_to_stop = true;
+    }
+
+    /// Return's progress check (D7c), once a second in its climb and its
+    /// cruise: a climb that gains nothing for [`RTL_CLIMB_STALL_S`], or a
+    /// cruise that gets no closer to home for [`RTL_PROGRESS_STALL_S`]
+    /// (net of the good seconds), lands where it is: the fence's forced
+    /// landing while the fence forces Return, Land otherwise (the pilot may
+    /// take over from it). Both hold the position as they descend, which
+    /// in a wind beyond the vehicle drifts least; a wrong heading has
+    /// already made the position invalid (ADR-0037) and a forced landing
+    /// still going out descends level (the fence's second escalation). The
+    /// loiter has its own time and the descent is a landing already.
+    fn supervise_return(&mut self, t: Timestamp, events: &mut EventQueue) {
+        let climbing = self.rtl_phase == RtlPhase::Climb;
+        if self.mode != FlightMode::ReturnToLaunch
+            || self.landed
+            || !(climbing || self.rtl_phase == RtlPhase::Return)
+        {
+            return;
+        }
+        let Some(home) = self.home_ne else {
+            return;
+        };
+        if t < self.rtl_check_t || t.duration_since(self.rtl_check_t) < RTL_CHECK_PERIOD {
+            return;
+        }
+        let st = self.estimator.state(t);
+        let now = if climbing {
+            st.altitude_m()
+        } else {
+            let (n, e) = (st.pos_ned_m.x - home[0], st.pos_ned_m.y - home[1]);
+            libm::sqrtf(n * n + e * e)
+        };
+        if !self.return_stalled(t, now, climbing) {
+            return;
+        }
+        events.push(t, Event::ReturnStalled { climbing });
+        if self.fence_forced {
+            self.forced_landing(t, events);
+        } else {
+            self.enter_land(t, events);
+        }
+    }
+
+    /// One second of Return's progress check: `now` the height (climbing)
+    /// or the distance to home (cruise). Whether the count of bad seconds
+    /// has reached its limit.
+    fn return_stalled(&mut self, t: Timestamp, now: f32, climbing: bool) -> bool {
+        let before = self.rtl_check_ref;
+        self.rtl_check_t = t;
+        self.rtl_check_ref = now;
+        if !(before.is_finite() && now.is_finite()) {
+            return false;
+        }
+        let (gained, min, limit) = if climbing {
+            (now - before, RTL_CLIMB_MIN_M, RTL_CLIMB_STALL_S)
+        } else {
+            (before - now, RTL_PROGRESS_MIN_M, RTL_PROGRESS_STALL_S)
+        };
+        self.rtl_bad_s = if gained < min {
+            self.rtl_bad_s.saturating_add(1)
+        } else {
+            self.rtl_bad_s.saturating_sub(1)
+        };
+        self.rtl_bad_s >= limit
+    }
+
+    /// Starts Return's progress check afresh (a new Return or phase).
+    fn restart_return_check(&mut self, t: Timestamp) {
+        self.rtl_check_t = t;
+        self.rtl_check_ref = f32::NAN;
+        self.rtl_bad_s = 0;
     }
 
     /// Compliance input from the estimate and home.
@@ -1293,6 +1425,7 @@ impl Autopilot {
         self.fs_since = Some(t);
         self.fs_hold = hold && st.flags.vertical_valid;
         self.brake_to_stop = false;
+        self.level_landing = false;
         self.vel_ctrl.reset();
         self.climb_ctrl.reset();
         self.landing_since = None;
@@ -1323,6 +1456,7 @@ impl Autopilot {
         self.fs_since = None;
         self.fs_hold = false;
         self.brake_to_stop = false;
+        self.level_landing = false;
         self.landing_since = None;
         self.idle_since = None;
         self.blind = None;
@@ -1355,6 +1489,7 @@ impl Autopilot {
         self.alt_sp = self.rtl_alt_m;
         self.rtl_phase = RtlPhase::Climb;
         self.rtl_phase_since = t;
+        self.restart_return_check(t);
         self.vel_ctrl.reset();
         self.landing_since = None;
         self.idle_since = None;
@@ -1390,6 +1525,7 @@ impl Autopilot {
         if let Some(n) = next {
             self.rtl_phase = n;
             self.rtl_phase_since = t;
+            self.restart_return_check(t);
             // A nudge's braking in the climb ends with it: the next phase
             // has a target of its own (home).
             self.brake_to_stop = false;
@@ -1819,7 +1955,7 @@ impl Autopilot {
                 } else {
                     let nudge = (self.mode == FlightMode::Land && self.rc_ok(t))
                         || self.forced_landing_nudge(t);
-                    let sp = if st.flags.supports_position_control() {
+                    let sp = if st.flags.supports_position_control() && !self.level_landing {
                         self.position_attitude_setpoint(&st, dt, nudge)
                     } else if nudge {
                         // Level with the sticks centred; the pilot may tilt

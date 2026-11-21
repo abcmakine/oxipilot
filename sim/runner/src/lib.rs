@@ -889,6 +889,8 @@ mod tests_battery;
 #[cfg(test)]
 mod tests_compliance;
 #[cfg(test)]
+mod tests_dead_reckoning;
+#[cfg(test)]
 mod tests_estimator;
 #[cfg(test)]
 mod tests_flight;

@@ -919,6 +919,15 @@ impl Wire for Event {
             }
             Self::ArmedWithoutPosition => 34u8.put(w),
             Self::HomeSetInAir => 35u8.put(w),
+            Self::GeofenceEscalated { zone, level } => {
+                36u8.put(w);
+                zone.put(w);
+                level.put(w);
+            }
+            Self::ReturnStalled { climbing } => {
+                37u8.put(w);
+                climbing.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -1016,6 +1025,13 @@ impl Wire for Event {
             },
             34 => Self::ArmedWithoutPosition,
             35 => Self::HomeSetInAir,
+            36 => Self::GeofenceEscalated {
+                zone: Wire::get(r)?,
+                level: Wire::get(r)?,
+            },
+            37 => Self::ReturnStalled {
+                climbing: Wire::get(r)?,
+            },
             t => return Err(DecodeError::BadTag(t)),
         })
     }

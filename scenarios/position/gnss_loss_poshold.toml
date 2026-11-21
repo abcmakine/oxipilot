@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: Apache-2.0
+# F13, ADR-0037 (PX4 EKF2): a hover at 10 m in PositionHold in a 3.4 m/s
+# wind with gusts and nobody on the sticks. At 20 s the receiver goes silent for good.
+# The estimate dead-reckons on the IMU alone for 5 s (PX4 EKF2_NOAID_TOUT),
+# PositionHold holds on it (2.7 m true drift), then the position is invalid
+# and PositionHold falls back to AltHold as in PX4; the wind takes it from
+# there. Before D7c the fallback came 1 s after the loss; the drift by the
+# end is about the same (116 m before, 125 m after): dead reckoning buys
+# 4 s, not a position.
+
+[scenario]
+name = "gnss_loss_poshold"
+description = "GNSS lost for good in PositionHold in 3.4 m/s wind: 5 s on the IMU, then AltHold"
+vehicle = "quad_x_2kg"
+duration_s = 60.0
+seed = 601
+wind_ned_mps = [3.0, 1.6, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 0.5
+gnss_drift_tau_s = 60.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 20.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[assert]]
+check = "mode"
+equals = "PositionHold"
+from_s = 11.01
+to_s = 24.8
+
+[[assert]]
+check = "mode"
+equals = "AltHold"
+from_s = 25.2
+
+[[assert]]
+check = "max_drift_m"
+max = 4.0
+from_s = 19.0
+to_s = 24.8

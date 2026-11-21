@@ -447,6 +447,10 @@ pub struct GnssConfig {
     /// multipath jump or a receiver that changed its solution); zero by
     /// default. Not covered by the reported accuracy.
     pub offset_m: [f32; 2],
+    /// A slow walk of that offset, north and east, m/s: it grows by this
+    /// at every sample (a solution creeping away under multipath, its
+    /// Doppler velocity still right); zero by default.
+    pub offset_rate_mps: [f32; 2],
 }
 
 impl Default for GnssConfig {
@@ -461,6 +465,7 @@ impl Default for GnssConfig {
             drift_sigma_m: 0.0,
             drift_tau_s: 60.0,
             offset_m: [0.0; 2],
+            offset_rate_mps: [0.0; 2],
         }
     }
 }
@@ -538,6 +543,11 @@ impl GnssModel {
     pub fn sample(&mut self, t_us: u64, s: &BodyState, origin: &GeoOrigin) -> Option<GnssReading> {
         if !gate(&self.cfg.common, &mut self.sch, &mut self.rng, t_us) {
             return None;
+        }
+        if self.cfg.common.rate_hz > 0.0 {
+            let k = 1.0 / self.cfg.common.rate_hz;
+            self.cfg.offset_m[0] += self.cfg.offset_rate_mps[0] * k;
+            self.cfg.offset_m[1] += self.cfg.offset_rate_mps[1] * k;
         }
         let c = self.cfg;
         let [dn, de] = self.advance_drift();

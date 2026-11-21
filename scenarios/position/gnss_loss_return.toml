@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+# F13, ADR-0037 (PX4 EKF2): the flight of return_home_and_land in a
+# 3.4 m/s wind with gusts: 30 m out in PositionHold, Return at 26 s, nobody
+# on the sticks. At 30 s the receiver goes silent for good.
+# Return goes on for the 5 s of dead reckoning on the IMU (PX4
+# EKF2_NOAID_TOUT), then the position is invalid and Return becomes the
+# failsafe's level descent (PX4: RTL and Land need a position, so Descend),
+# which drifts with the wind. Measured: touchdown 31.1 m from the take-off
+# point; before D7c the descent began 1 s after the loss: 50.2 m.
+
+[scenario]
+name = "gnss_loss_return"
+description = "GNSS lost for good in Return in 3.4 m/s wind: 5 s more toward home, then the level descent"
+vehicle = "quad_x_2kg"
+duration_s = 90.0
+seed = 602
+wind_ned_mps = [3.0, 1.6, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 0.5
+gnss_drift_tau_s = 60.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 16.0
+kind = "rc"
+sticks = [1500, 2000, 1500, 1500]
+
+[[events]]
+t_s = 22.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 26.0
+kind = "command"
+command = "return"
+
+[[events]]
+t_s = 30.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[assert]]
+check = "mode"
+equals = "ReturnToLaunch"
+from_s = 26.01
+to_s = 34.8
+
+[[assert]]
+check = "mode"
+equals = "SafetyOverride"
+from_s = 35.2
+to_s = 40.0
+
+[[assert]]
+check = "touchdown_home_dist_m"
+max = 40.0
+from_s = 26.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: Apache-2.0
+# F13, ADR-0037 (PX4 EKF2): a hover at 10 m in PositionHold in a 3.4 m/s
+# wind with gusts and nobody on the sticks. At 20 s the reported position jumps
+# 15 m north for 20 s (its Doppler velocity stays right). The gate refuses
+# the position, the velocity still fuses, so the position stays valid on
+# dead reckoning from it and PositionHold holds. Longer than the 7 s reset time: the estimator resets to the
+# wrong receiver at 27 s and back to the right one 7 s after the
+# glitch (two EstimatorDiverged); each reset moves the held point
+# with the estimate (D7b), so the vehicle does not lurch.
+# Measured: true drift 1.88 m over the whole run. Before D7c the
+# position was invalid 1 s after the jump, PositionHold fell back to AltHold
+# and the wind took it 129.7 m by the end.
+
+[scenario]
+name = "gnss_glitch_20s_poshold"
+description = "GNSS jumps 15 m for 20 s in PositionHold in 3.4 m/s wind: it holds on the fused velocity"
+vehicle = "quad_x_2kg"
+duration_s = 60.0
+seed = 601
+wind_ned_mps = [3.0, 1.6, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 0.5
+gnss_drift_tau_s = 60.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 20.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "offset"
+offset_m = [15.0, 0.0]
+
+[[events]]
+t_s = 40.0
+kind = "sensor_restore"
+target = "gnss0"
+
+[[assert]]
+check = "mode"
+equals = "PositionHold"
+from_s = 11.01
+
+[[assert]]
+check = "events"
+event = "EstimatorDiverged"
+min = 2
+max = 2
+
+[[assert]]
+check = "max_drift_m"
+max = 1.5
+from_s = 19.0
+to_s = 30.0
+
+[[assert]]
+check = "max_drift_m"
+max = 3.0
+from_s = 19.0

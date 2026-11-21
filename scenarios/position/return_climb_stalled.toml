@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: Apache-2.0
+# F6, D7c (Betaflight's climb check): a Return whose climb cannot
+# complete. Up to 3.7 m in AltHold, 20 m out in PositionHold, then at 18 s
+# all four motors lose most of their thrust (0.415 of it: barely the
+# weight). Return is asked for at 20 s: its climb to 10 m gains nothing, the
+# vehicle sinks and settles on the ground at 16 m from home. Once a second
+# a climb under 0.2 m counts one up; at 10 the Return gives up
+# (ReturnStalled) and lands there (Land: the horizontal loop still works),
+# which disarms on the ground. Before D7c the Return went on asking for a
+# climb on the ground, armed, to the end of the run (40 s).
+
+[scenario]
+name = "return_climb_stalled"
+description = "A Return that cannot climb: 10 s without height, it gives up and lands where it is"
+vehicle = "quad_x_2kg"
+duration_s = 60.0
+seed = 506
+wind_ned_mps = [1.0, 0.5, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 7.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 9.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 10.0
+kind = "rc"
+sticks = [1500, 2000, 1500, 1500]
+
+[[events]]
+t_s = 14.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 18.0
+kind = "motor_fault"
+motor = 0
+scale = 0.415
+
+[[events]]
+t_s = 18.0
+kind = "motor_fault"
+motor = 1
+scale = 0.415
+
+[[events]]
+t_s = 18.0
+kind = "motor_fault"
+motor = 2
+scale = 0.415
+
+[[events]]
+t_s = 18.0
+kind = "motor_fault"
+motor = 3
+scale = 0.415
+
+[[events]]
+t_s = 20.0
+kind = "command"
+command = "return"
+
+[[assert]]
+check = "mode"
+equals = "ReturnToLaunch"
+from_s = 20.01
+to_s = 29.0
+
+[[assert]]
+check = "events"
+event = "ReturnStalled"
+min = 1
+max = 1
+from_s = 29.0
+to_s = 33.0
+
+[[assert]]
+check = "max_alt_m"
+max = 2.5
+from_s = 20.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
