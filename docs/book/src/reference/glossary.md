@@ -98,6 +98,7 @@ Gate names are Turkish words; `kapılar` means "gates".
 | `bagimlilik` | dependency | dependency direction (no HAL under the core, no GPL under Apache, `core-compliance` on `core-types` only) |
 | `lisans` | license | third-party licenses are permissive |
 | `yasakli` | forbidden | no `f64`, `static mut`, clock reads or `alloc` in `crates/core-*` |
+| `unsafe` | - | the per-file `unsafe` inventory equals its baseline, and every use has a `SAFETY` note (ADR-0032) |
 | `boyut` | size | the firmware builds and fits the F405 flash and RAM budget |
 | `senaryo` | scenario | every TOML scenario passes |
 | `boardlint` | - | every board file lints and builds an image |

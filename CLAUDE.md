@@ -11,7 +11,7 @@ pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
 | What comes next, in phases and steps (bench, first flight, position flight, beyond) | `docs/roadmap.md` |
 | How the system works today (developer book, English) | `docs/book/` (mdBook; `mdbook serve docs/book`); its introduction's "Start here" lists five pages in order |
 | The system at a glance (layers, control step, tasks and topics, board to boot, modes and failsafe, log and replay) | `docs/book/src/diagrams/*.svg` (hand-written SVG, embedded in those pages) |
-| Why a decision was made this way | `docs/adr/` (0001..0031) |
+| Why a decision was made this way | `docs/adr/` (0001..0032) |
 | The whole plan (892 lines, market + regulation + roadmap) | `docs/plan/project-plan.md` |
 | Which license applies to which crate | `docs/lisanslama.md` |
 | Code copying rules | `docs/temiz-oda-politikasi.md` |
@@ -52,6 +52,11 @@ plus the relevant ADR is enough.
 9. **The step's machine code does not depend on the rest of the binary**
    (ADR-0026): per-step driver code out of line with plain index loops, no
    machine outliner; gate `hotpath` (`HOTPATH_WRITE=1` to accept, with a reason).
+
+10. **`unsafe` is allowed but inventoried** (ADR-0032): where the language
+    cannot express it or a measurement calls for it, with a `SAFETY` note;
+    gate `unsafe` (`UNSAFE_WRITE=1` to accept, with a reason). Crate roots
+    that carry `#![forbid(unsafe_code)]` keep it unless the PR says why not.
 
 ## Commands
 

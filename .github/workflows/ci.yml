@@ -49,6 +49,8 @@ jobs:
         run: bash tools/ci/kapilar.sh lisans
       - name: Forbidden patterns in the core
         run: bash tools/ci/kapilar.sh yasakli
+      - name: Unsafe inventory (ADR-0032)
+        run: bash tools/ci/kapilar.sh unsafe
       - name: Lint
         run: bash tools/ci/kapilar.sh lint
       - name: Host testleri

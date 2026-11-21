@@ -10,7 +10,7 @@
 #     bash tools/ci/kapilar.sh            # all gates
 #     bash tools/ci/kapilar.sh bagimlilik # only one
 #
-# Gates: bicim, lint, test, loom, nostd, bagimlilik, lisans, yasakli, boyut, hotpath,
+# Gates: bicim, lint, test, loom, nostd, bagimlilik, lisans, yasakli, unsafe, boyut, hotpath,
 # senaryo, boardlint, docs, jsbsim
 # (the gate names are referenced by CLAUDE.md, the docs and the CI workflow,
 # so they are kept as they are)
@@ -171,6 +171,35 @@ kapi_yasakli() {
     fi
 }
 
+kapi_unsafe() {
+    # Every use of `unsafe` is on a list (owner's policy, 2026-11-21: unsafe
+    # is allowed where the architecture and a measurement call for it, with
+    # precautions). tools/ci/unsafe.awk counts, per file, the lines that use
+    # `unsafe` or declare a `static mut`, lists the crate roots that carry
+    # `#![forbid(unsafe_code)]`, and reports unsafe code with no SAFETY note
+    # near it. The counts and the forbid list must equal the committed
+    # baseline, so new unsafe (or a dropped forbid) shows up in the diff.
+    # Accept a deliberate change: UNSAFE_WRITE=1 bash tools/ci/kapilar.sh unsafe
+    # (commit tools/ci/unsafe-baseline.txt, say why in the PR).
+    section "unsafe inventory"
+    local baseline=tools/ci/unsafe-baseline.txt scan missing current
+    scan="$(git ls-files '*.rs' | xargs awk -f tools/ci/unsafe.awk | LC_ALL=C sort)"
+    missing="$(echo "$scan" | grep '^missing ' || true)"
+    current="$(echo "$scan" | grep -v '^missing ' || true)"
+    if [[ -n "$missing" ]]; then
+        echo "$missing"
+        fail "unsafe: code with no SAFETY note"
+    fi
+    if [[ "${UNSAFE_WRITE:-0}" == 1 ]]; then
+        printf '%s\n' "$current" >"$baseline"
+        echo "baseline written: $baseline"
+    elif ! diff <(tr -d '\r' <"$baseline") <(echo "$current"); then
+        fail "unsafe: the inventory differs from $baseline ('<' baseline, '>' now)"
+    fi
+    echo "$current" | awk '$1 == "count" { f++; n += $3 } $1 == "forbid" { c++ }
+        END { printf "%d lines in %d files; %d crate roots forbid unsafe\n", n, f, c }'
+}
+
 kapi_boyut() {
     section "F405 size budget"
     (cd crates/firmware && cargo build --release) || {
@@ -328,7 +357,7 @@ kapi_jsbsim() {
         fail "jsbsim: not identical in log replay"
 }
 
-ALL_GATES=(bicim lint test loom nostd bagimlilik lisans yasakli boyut hotpath senaryo boardlint docs jsbsim)
+ALL_GATES=(bicim lint test loom nostd bagimlilik lisans yasakli unsafe boyut hotpath senaryo boardlint docs jsbsim)
 SELECTED=("$@")
 [[ ${#SELECTED[@]} -eq 0 ]] && SELECTED=("${ALL_GATES[@]}")
 
