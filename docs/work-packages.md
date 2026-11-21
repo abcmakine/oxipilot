@@ -3564,6 +3564,28 @@ parameter list request.
   of this. The four diagnostic lines stay for now (one group every 15 s)
   and can go once a ground station session has run clean.
 
+### Main 39da08d on the board, and an OxiDeck session over USB (2026-11-21)
+
+Crazyflie 2.1 on USB, battery out, no motor command. Main with the USB
+fix, HL3 and D7c flashed (326888 B): `firmware crc ok`, `params: loaded
+from flash`, loop max 956 us at boot and 1000 us over the session, no
+overrun.
+
+- **Write lengths again:** 64 to 300 bytes, the same counts as on the
+  fix's own image; 102 of 102 parameters after each.
+- **OxiDeck over USB, about 80 s:** connected, 102 of 102 parameters;
+  `ARM_POS_REQ` written to 1 (the vehicle's `prearm: no position
+  (ARM_POS_REQ 1)` line followed), written back to 0, both read back; the
+  list requested again and complete. Over the session the board counted
+  178 packets, 3752 bytes and 178 frames, no byte skipped, no read error,
+  no half frame cut (`d0 o0 z0 c0`); the USB log stream ran at about
+  26 KB/s with no drop.
+- **Not checked:** a parameter Save from OxiDeck, a log download (this
+  board has no log flash), HL3 on the vehicle (the 65 % hop, over
+  Bluetooth with the cable out), the accelerometer calibration. The
+  battery voltage read 4.21 V with no battery in (the charger's output on
+  USB power, as it seems; not looked into).
+
 ## Bench notes (2026-11-18, second run): battery, RC, armed without propellers
 
 GEPRC F405, 6S pack, RC on, propellers off; the owner armed and moved the
