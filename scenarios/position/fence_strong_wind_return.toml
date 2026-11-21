@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: Apache-2.0
+# F2, ADR-0035 amendment D7c: wind stronger than the vehicle can fly
+# against. A 5.5 m/s wind away from home on a draggy frame (2 N s/m: at its
+# 25 degree tilt limit it flies about 4.6 m/s through the air) with gusts;
+# the fence is 30 m with Return. It takes off in AltHold and the wind
+# carries it out: the breach forces Return, which cannot make headway. 20 m
+# beyond the breach the action escalates to the forced landing (ArduPilot's
+# backup fence), which holds against the wind as best it can while it
+# descends; 20 m further on it descends level. Measured: touchdown 84.1 m
+# from home, two escalations. Before D7c it stayed in Return, drifting out
+# for as long as it flew (217 m when the run ended at 150 s, still going).
+
+[scenario]
+name = "fence_strong_wind_return"
+description = "Wind beyond the vehicle in a forced Return: escalates to the forced landing and lands, never a motor cut"
+vehicle = "quad_x_2kg"
+duration_s = 150.0
+seed = 505
+wind_ned_mps = [5.5, 0.0, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 2.0
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[scenario.geofence]
+radius_m = 30.0
+ceiling_m = 30.0
+margin_m = 5.0
+action = "return"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "GeofenceEscalated"
+min = 1
+max = 3
+
+[[assert]]
+check = "touchdown_home_dist_m"
+max = 95.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

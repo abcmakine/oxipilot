@@ -29,9 +29,13 @@ automatic modes (mode switch, SetMode). Operator mode or Mission -(link
 lost)-> SafetyOverride/Hold -(link back)-> previous mode; Hold -(over,
 home and position known, in the air)-> Return, else descend in place.
 Attitude lost (not Manual), gyro lost (Manual), position lost (Return,
-Mission), height lost (Land; AltHold/PositionHold without RC) ->
-SafetyOverride. Battery critical -> Land or Return. Fence breach ->
-Return or SafetyOverride. Any armed mode -> Disarmed.
+Mission; after 5 s of dead reckoning, 1 s while the receiver contradicts
+the estimate, ADR-0037), height lost (Land; AltHold/PositionHold without
+RC) -> SafetyOverride. Battery critical -> Land or Return. Fence breach ->
+Return or SafetyOverride (a landing under way is kept); 20 m further out
+than the breach -> the forced landing (SafetyOverride), 20 m more -> its
+level descent. Return without progress (20 s) or climb (10 s) -> Land (the
+forced landing while the fence forces it). Any armed mode -> Disarmed.
 
 ## Modes
 
@@ -465,6 +469,45 @@ in, so it is not restored before the touchdown (ADR-0035; measured 36.7 m
 from home at a 30 m fence). SITL: `tests_compliance.rs`; scenarios
 `scenarios/position/geofence_breach_return.toml`,
 `geofence_breach_land.toml`, `geofence_poshold_stops_inside.toml`.
+
+**When the action does not bring the vehicle back** (ADR-0035
+amendment D7c, review item F2). At the breach the compliance module sets
+a backup fence 20 m beyond where the breach was found (ArduPilot's,
+`FENCE_BACKUP_M`); crossing it while the action is forced in the air turns
+the action into the forced landing, and a forced landing that crosses the
+next backup, 20 m further, descends level without the position loop
+(PX4's Descend: with a wrong heading the position loop flies it away).
+`Event::GeofenceEscalated { zone, level }`, `fence: still going out,
+landing` and `... landing level`; never a motor cut. A breach found while
+a landing is under way does not start Return (PX4's "if already landing,
+do not go into Return"). Measured: a compass turned 180 degrees during a
+forced Return, 119 m from home at most (207 m before;
+`fence_compass_return.toml`); a wind beyond the vehicle, lands 84 m from
+home (before: still in Return 217 m out at 150 s;
+`fence_strong_wind_return.toml`). Tests:
+`a_return_that_keeps_going_out_becomes_the_forced_landing_then_a_level_one`,
+`a_breach_found_during_a_landing_does_not_start_return`.
+
+**Return's progress check** (D7c, review items F2 and F6; Betaflight's
+GPS Rescue checks, INAV's RTH sanity check in spirit), in every Return:
+once a second in the climb a height gain under 0.2 m counts one up and a
+larger one one down (never under zero), in the cruise an approach to home
+under a fifth of the cruise speed (0.6 m) the same; at 10 (climb) or 20
+(cruise) the Return gives up and lands where it is
+(`Event::ReturnStalled { climbing }`, `Return: cannot climb, landing` /
+`Return: no way home, landing`): Land, from which the pilot may take over,
+or the forced landing while the fence forces the Return. Both hold the
+position as they descend (in a wind beyond the vehicle a level descent
+drifted twice as far). The arrival (1 m, 0.5 m/s) that gusts never let
+happen now ends after 20 s near home in a landing there. Measured: a
+Return against a wind beyond the vehicle lands 56 m from home (before:
+94 m out at 120 s and drifting; `return_strong_wind_stalls.toml`); a
+Return whose climb cannot complete gives up and disarms on the ground
+(before: armed in Return on the ground; `return_climb_stalled.toml`).
+Tests: `a_return_that_gets_no_closer_for_20_seconds_stalls` (the
+count), `a_gusty_return_that_makes_progress_on_the_whole_does_not_stall`,
+`a_climb_that_gains_nothing_for_10_seconds_stalls_and_a_slow_one_does_not`,
+`a_stalled_return_lands_where_it_is_and_a_forced_one_in_the_forced_landing`.
 
 **The stick during a forced action** (ADR-0035 amendment, D7b). Mode
 changes stay refused, but with fresh RC frames the sticks nudge the

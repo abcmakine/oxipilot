@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0
+# F2/F6, D7c (Betaflight's GPS Rescue and INAV's RTH sanity checks): a
+# Return that makes no progress toward home ends in a landing. The wind and
+# frame of fence_strong_wind_return, the SITL fence (300 m) far away: up in
+# AltHold, PositionHold at 11 s (it cannot hold, it drifts out at about
+# 1 m/s), Return at 20 s. The cruise gets no closer to home: once a second
+# an approach under a fifth of the cruise speed counts one up, one above it
+# one down; at 20 the Return gives up (ReturnStalled) and lands there in
+# Land, which holds against the wind as it descends (a level descent would
+# drift with the whole wind: 56 m more, measured while this was written);
+# the pilot may take over. Measured: touchdown 55.9 m from home. Before D7c it
+# stayed in Return, drifting out for as long as it flew (94.3 m at 120 s).
+
+[scenario]
+name = "return_strong_wind_stalls"
+description = "Return against a wind beyond the vehicle: no progress for 20 s, it lands where it is"
+vehicle = "quad_x_2kg"
+duration_s = 120.0
+seed = 507
+wind_ned_mps = [5.5, 0.0, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 2.0
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 20.0
+kind = "command"
+command = "return"
+
+[[assert]]
+check = "events"
+event = "ReturnStalled"
+min = 1
+max = 1
+
+[[assert]]
+check = "mode"
+equals = "ReturnToLaunch"
+from_s = 20.01
+to_s = 40.0
+
+[[assert]]
+check = "touchdown_home_dist_m"
+max = 65.0
+from_s = 20.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

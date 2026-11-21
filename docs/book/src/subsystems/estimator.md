@@ -99,7 +99,7 @@ Two resets keep the filter running but move its estimate at once:
 
 | Reset | When | `Report` |
 |---|---|---|
-| Position (and velocity) to GNSS | GNSS position refused by the gate for `gnss_reset_after_us` (5 s) | `diverged`, `pos_reset_ned_m`: new minus old position, NED, m |
+| Position (and velocity) to GNSS | a GNSS position refused by the gate `gnss_reset_after_us` (7 s, PX4 `reset_timeout_max`) after the last one fused (ADR-0037; at once after a longer outage) | `diverged`, `pos_reset_ned_m`: new minus old position, NED, m |
 | Heading to the compass | the compass refused for `mag_reset_after_us` (5 s) | `heading_reset`, `heading_delta_rad`: new minus old yaw, wrapped |
 
 The vehicle did not move; the estimate did. So the core carries the delta
@@ -121,17 +121,77 @@ A full restart (the filter unhealthy) has no delta: the flags drop and
 the modes fall back as for a lost estimate.
 
 What it changes in flight (SITL, before and after): a GNSS jump of 15 m
-during Land moved the vehicle 10.5 m toward the jumped point; now 1.8 m,
-the wind's drift (`gnss_jump_land.toml`). A compass turned by 60 degrees
-in PositionHold: two heading resets turned the airframe 62.7 degrees; now
-1.1 (`heading_reset_poshold.toml`). In PositionHold a GNSS jump does not
-reach a held point at all: the position is invalid one second after the
-gate starts refusing it (the timeout), PositionHold falls back to
-AltHold, and the reset four seconds later finds no horizontal setpoint
-(`gnss_jump_poshold.toml`; the same numbers either way). Tests:
+during Land moved the vehicle 10.5 m toward the jumped point; 1.8 m in
+D7b, and 0.58 m since D7c, when Land holds on the fused velocity until
+the reset (`gnss_jump_land.toml`). A compass turned by 60 degrees in
+PositionHold: two heading resets turned the airframe 62.7 degrees; now
+1.1 (`heading_reset_poshold.toml`). In PositionHold a GNSS jump is held
+on the velocity and the reset 7 s later moves the held point with the
+estimate: 0.47 m of drift (`gnss_jump_poshold.toml`; in D7b the position
+was invalid a second after the jump and AltHold drifted). Tests:
 `position_resets_when_gnss_is_rejected_continuously`,
 `heading_resets_when_the_magnetometer_is_rejected_continuously` (the
 deltas), `a_position_reset_moves_the_held_point_with_the_estimate_not_home`.
+
+## Dead reckoning: how long the position stays valid (ADR-0037)
+
+The horizontal position and velocity flags follow PX4's EKF2 (review item
+F13, D7c):
+
+- **Aiding** is a GNSS position fused (north and east both through the
+  gate) or a GNSS horizontal velocity fused (north and east both). The
+  barometer, the compass, the pseudo-measurements and drag fusion do not
+  count.
+- **Valid while aided, and for `noaid_timeout_us` (5 s, PX4
+  `EKF2_NOAID_TOUT`) after the last aiding**, once a GNSS position has
+  been fused since the start. A position the gate refuses while its
+  velocity still fuses (a multipath jump) stays valid on the velocity; a
+  receiver that went silent leaves 5 s on the IMU alone.
+- **A receiver that contradicts the estimate is not silence:** while it
+  keeps reporting and both its position and its horizontal velocity are
+  refused (a wrong heading flies one way, the estimate goes the other),
+  the flags drop after `sensor_timeout_us` (1 s), as ArduPilot's EKF
+  failsafe acts on a second of failing innovations and PX4 resets its yaw
+  after the same second.
+- **The uncertainty:** the position becomes valid with `eph` (the root of
+  the north and east variances) under `EPH_VALID_M` (3 m) and stays valid
+  up to `EPH_KEEP_FACTOR` (2.5, PX4's hysteresis) times it, 7.5 m.
+- **The reset** comes 7 s after the last position fused (above); it
+  counts as aiding.
+
+When the flags drop the core falls back as PX4 does: PositionHold to
+AltHold, Return and Mission to the failsafe's descent in place, level
+without a position ([Modes](modes-and-failsafe.md#failsafe)).
+
+| Fault, 3.4 m/s wind (SITL) | Before (main) | After (D7c) |
+|---|---|---|
+| GNSS jumps 15 m for 2 / 6 / 20 s, PositionHold: true drift | 131 / 132 / 130 m (AltHold) | 0.60 / 0.60 / 1.88 m, still PositionHold |
+| the same in Return: touchdown from home | 27.4 / 27.7 / 27.3 m (level descent) | 0.75 / 0.74 / 1.41 m |
+| the same in a mission holding a waypoint: worst distance from it | 1.1 / 10.9 / 9.8 m, the mission abandoned | 1.2 / 1.2 / 14.8 m, the mission goes on |
+| GNSS lost for good, PositionHold: drift by 40 s later | 116 m | 125 m (5 s held, then AltHold) |
+| GNSS lost for good, Return: touchdown from home | 50.2 m | 31.1 m |
+| mission, GNSS lost for good: worst from the waypoint | 53.8 m | 53.9 m |
+
+A glitch longer than the reset time is followed: the estimate is reset
+to the wrong receiver, the points that mean "here" move with it (no
+lurch), but home and waypoints are places and are flown up to the jump
+off until the reset back (14.8 m in the 20 s mission case); PX4 and
+ArduPilot alike. A slow wrong drift stays inside the gate and is
+followed in part: a receiver walking 0.3 m/s for 40 s with its Doppler
+right moved the vehicle 8.7 m of the 12 m (`gnss_walk_poshold.toml`).
+
+Scenarios: `gnss_glitch_{2s,6s,20s}_{poshold,return}.toml`,
+`gnss_loss_{poshold,return}.toml`, `gnss_walk_poshold.toml`; the mission
+in `sim/runner/src/tests_dead_reckoning.rs`. Tests:
+`a_refused_position_is_flown_on_the_fused_velocity_with_a_growing_uncertainty`,
+`without_any_gnss_the_position_is_valid_for_the_dead_reckoning_time_only`,
+`a_receiver_whose_position_and_velocity_are_both_refused_ends_the_dead_reckoning_in_a_second`,
+`the_position_uncertainty_check_has_hysteresis`.
+
+**Open:** the heading is not checked against the GNSS velocity (PX4's and
+ArduPilot's EKF-GSF emergency yaw reset): a compass turned and believed in
+flight still makes the position invalid within a second rather than being
+corrected. No event says "dead reckoning" yet.
 
 ## Gyro bias and calibration
 

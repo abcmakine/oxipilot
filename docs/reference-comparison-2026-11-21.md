@@ -124,6 +124,44 @@ the fused estimate only.
   changes stay refused.
 - F2 open (not nearly free after F4: see the D7b notes).
 
+**Status (D7c, 2026-11-21; ADR-0035 amendment D7c, ADR-0037; SITL only,
+not flown):**
+
+- **F13 closed (ADR-0037), as PX4's EKF2.** The horizontal position and
+  velocity stay valid while a GNSS position or horizontal velocity fused
+  within 5 s (`EKF2_NOAID_TOUT`): a refused position flies on its fused
+  velocity, a silent receiver leaves 5 s on the IMU; a receiver whose
+  position and velocity are both refused ends it after 1 s (ArduPilot's
+  EKF failsafe, PX4's yaw-reset delay); the uncertainty under 3 m to
+  become valid, 7.5 m to stay (PX4's 2.5); the reset to GNSS 7 s after the
+  last position fused (`reset_timeout_max`). Fallbacks unchanged (PX4's).
+  A 15 m jump of 2, 6 or 20 s in a 3.4 m/s wind: PositionHold drifts 0.60,
+  0.60, 1.88 m (130 m before), Return lands 0.75, 0.74, 1.41 m from home
+  (27 m before), a mission goes on (it was abandoned). A permanent loss
+  buys 5 s, not a position (PositionHold about the same, Return 31 m
+  instead of 50 m). Read in the sources: PX4 `ekf_helper.cpp`,
+  `gps_control.cpp`, `estimatorCheck.cpp`, `failsafe/framework.cpp`;
+  ArduPilot `AP_NavEKF3_Control.cpp`, `AP_NavEKF3_PosVelFusion.cpp`,
+  `ekf_check.cpp`; INAV `navigation_pos_estimator.c`.
+- **F2 closed (ADR-0035 amendment D7c), what the references have in
+  common.** ArduPilot's backup fence 20 m beyond the breach: crossing it
+  turns a forced action into the forced landing, the next one 20 m further
+  into its level descent; never a motor cut. A breach during a landing no
+  longer starts Return (PX4). Betaflight's progress check in every Return:
+  10 s of no climb or 20 s of no approach to home (counted up and down
+  once a second) ends it in a landing where it is. A compass turned 180
+  degrees during a forced Return: 119 m from home at most instead of 207
+  (six seeds: 92 to 119 against 164 to 207 m; at 90 degrees 62 to 244
+  against 81 to 264 m, one seed of six worse); a wind beyond the vehicle:
+  lands 84 m out (before: still in Return 217 m out). The heading against
+  the GNSS velocity (PX4's and ArduPilot's EKF-GSF yaw reset) is a second
+  estimator: open, not started (ADR-0037).
+- **F6 mostly closed** by the progress check: a stuck climb and a cruise
+  that cannot arrive (the 1 m / 0.5 m/s arrival included) land after 10 s
+  or 20 s. Remains: a critical battery during a progressing Return lets it
+  go on (as PX4 and ArduPilot), and a failed climb lands rather than going
+  home lower (Betaflight).
+
 ## Landing and ground handling (HL1)
 
 | Id | Sev | Gap | What the references do | Direction |
@@ -227,9 +265,12 @@ flashed or flown): P1, P2, P5 and half of P4 (E1b, PR 48); F1, F3, F4, F5
 (D7b, PR 49); H1, H2, H3, H4 (HL2, PR 50); T1 to T4, L2, L3 (oxideck PR
 26, 27). F13 was found while closing F3.
 
-Still open, most serious first: F2 (no escalation when the fence action
-does not bring the vehicle back) and F13 (the position flag drops before
-the estimator's reset); D1, D2 and D3 before a board uses a DRV1 driver;
+Closed afterwards in D7c (host and SITL only): F2, F13 and most of F6
+(ADR-0035 amendment D7c, ADR-0037).
+
+Still open, most serious first: the heading against the GNSS velocity
+(left open by F2 and ADR-0037: a disturbed compass in flight is bounded,
+not corrected); D1, D2 and D3 before a board uses a DRV1 driver;
 L1 (no firmware version or board identity in the log header); then P3,
 P4's rename table, P6, P7, F6 to F9, H5, H6, T's open note, L4, L5; the
 rest are cosmetic. The roadmap says which open item blocks which step.

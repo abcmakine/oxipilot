@@ -49,6 +49,11 @@ use core_types::{
 pub const REMOTE_ID_TIMEOUT: Duration = Duration::from_millis(3000);
 /// Gain from remaining distance to allowed approach speed, 1/s.
 pub const APPROACH_GAIN_PER_S: f32 = 1.0;
+/// How much further out than at the breach the vehicle may get before the
+/// action escalates, m (ADR-0035 amendment D7c): ArduPilot's multicopter
+/// backup fence, set 20 m beyond where the breach was found, through its
+/// radius and its ceiling alike, and set again 20 m beyond each crossing.
+pub const FENCE_BACKUP_M: f32 = 20.0;
 
 /// Where the vehicle is, relative to home.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -76,6 +81,10 @@ pub struct StepResult {
     pub breached: Option<u8>,
     /// The vehicle is back inside after a breach.
     pub restored: bool,
+    /// The vehicle got [`FENCE_BACKUP_M`] further out through this zone
+    /// than where its breach was found (or than where it last escalated),
+    /// while the breach stands: the action did not bring it back.
+    pub escalated: Option<u8>,
     /// The Remote ID transmitter just failed.
     pub remote_id_failed: bool,
 }
@@ -88,6 +97,10 @@ pub struct Compliance {
     /// The zone last found outside, kept while that zone cannot be
     /// evaluated (`None`: no breach held).
     held: Option<u8>,
+    /// The backup fence of the breach in force: its zone and the remaining
+    /// distance (negative, outside) beyond which the action escalates;
+    /// `None` without a breach.
+    backup: Option<(u8, f32)>,
     remote_id: RemoteIdStatus,
     remote_id_ok_at: Option<Timestamp>,
 }
@@ -100,6 +113,7 @@ impl Compliance {
             config,
             fence: GeofenceVerdict::Unknown,
             held: None,
+            backup: None,
             remote_id: if config.remote_id_required {
                 RemoteIdStatus::Pending
             } else {
@@ -156,6 +170,7 @@ impl Compliance {
             _ => None,
         };
         let restored = was_outside && !self.fence.is_outside();
+        let escalated = self.update_backup(breached, restored, &remaining);
         let remote_id_failed = self.update_remote_id(t, report);
 
         let g = &self.config.geofence;
@@ -174,8 +189,33 @@ impl Compliance {
             },
             breached,
             restored,
+            escalated,
             remote_id_failed,
         }
+    }
+
+    /// The backup fence (ArduPilot's): set at a breach [`FENCE_BACKUP_M`]
+    /// beyond where the breach zone was found, cleared at the restore;
+    /// crossing it escalates and sets it again that much further out. A
+    /// zone that cannot be evaluated does not cross it (the breach itself
+    /// is held, ADR-0035 decision 4).
+    fn update_backup(
+        &mut self,
+        breached: Option<u8>,
+        restored: bool,
+        remaining: &[Option<f32>; 2],
+    ) -> Option<u8> {
+        let at = |z: u8| remaining.get(usize::from(z)).copied().flatten();
+        if restored {
+            self.backup = None;
+        }
+        if let Some(z) = breached {
+            self.backup = Some((z, at(z).unwrap_or(0.0).min(0.0) - FENCE_BACKUP_M));
+        }
+        let (zone, limit) = self.backup?;
+        let r = at(zone).filter(|r| *r < limit)?;
+        self.backup = Some((zone, r - FENCE_BACKUP_M));
+        Some(zone)
     }
 
     fn update_remote_id(&mut self, t: Timestamp, report: Option<RemoteIdReport>) -> bool {
@@ -206,6 +246,7 @@ impl Compliance {
     /// ground the next evaluation starts from what it can see.
     pub fn clear_breach(&mut self) {
         self.held = None;
+        self.backup = None;
         if self.fence.is_outside() {
             self.fence = GeofenceVerdict::Unknown;
         }

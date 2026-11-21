@@ -219,6 +219,25 @@ pub enum Event {
     /// where the vehicle is now (not the take-off point) and the horizontal
     /// fence acts from here.
     HomeSetInAir,
+    /// The fence action did not bring the vehicle back (ADR-0035
+    /// amendment D7c): it got `FENCE_BACKUP_M` (20 m) further out through
+    /// this zone than where the breach was found, or than where it last
+    /// escalated (ArduPilot's backup fence). The first time the action
+    /// becomes the forced landing; a forced landing still going out
+    /// descends level, without the position loop. Never a motor cut.
+    GeofenceEscalated {
+        /// The zone (`GeofenceConfig::ZONE_*`).
+        zone: u8,
+        /// It now descends level (the forced landing went on going out).
+        level: bool,
+    },
+    /// A Return made no progress for its bounded time and lands where it
+    /// is (D7c, Betaflight's and INAV's sanity checks): `climbing` its
+    /// climb gained nothing; otherwise it got no closer to home.
+    ReturnStalled {
+        /// The climb stalled, not the way home.
+        climbing: bool,
+    },
 }
 
 /// Why a thrust hop ended. The numbers are part of the log schema.
@@ -313,6 +332,8 @@ impl Event {
             | Self::GroundStationLost
             | Self::RemoteIdFailed
             | Self::TiltCutoff { .. }
+            | Self::GeofenceEscalated { .. }
+            | Self::ReturnStalled { .. }
             | Self::BatteryCritical { .. } => Severity::Critical,
         }
     }
