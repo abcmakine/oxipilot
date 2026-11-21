@@ -357,12 +357,33 @@ pub const ARMED_WITHOUT_POSITION: &str = "no position: horizontal fence and Retu
 /// `home set in the air, not the take-off point` (warning): a position
 /// arrived in the air; the horizontal fence acts from here.
 pub const HOME_SET_IN_AIR: &str = "home set in the air, not the take-off point";
+/// `fence: still going out, landing` (critical): the fence action did not
+/// bring the vehicle back, it escalates to the forced landing (D7c).
+pub const FENCE_ESCALATED: &str = "fence: still going out, landing";
+/// `fence: still going out, landing level` (critical): the forced landing
+/// went on going out; it descends level (D7c).
+pub const FENCE_ESCALATED_LEVEL: &str = "fence: still going out, landing level";
+/// `Return: no way home, landing` (critical): a Return got no closer to
+/// home for its bounded time (D7c).
+pub const RETURN_NO_PROGRESS: &str = "Return: no way home, landing";
+/// `Return: cannot climb, landing` (critical): a Return's climb gained
+/// nothing for its bounded time (D7c).
+pub const RETURN_NO_CLIMB: &str = "Return: cannot climb, landing";
 
 /// A warning line with a fixed text.
 #[must_use]
 pub fn warning_text(text: &str) -> StatusText {
     StatusText {
         severity: severity::WARNING,
+        text: Text50::from_text(text),
+    }
+}
+
+/// A critical line with a fixed text.
+#[must_use]
+pub fn critical_text(text: &str) -> StatusText {
+    StatusText {
+        severity: severity::CRITICAL,
         text: Text50::from_text(text),
     }
 }
@@ -388,6 +409,10 @@ pub fn event_text(e: &Event) -> Option<StatusText> {
         Event::TiltCutoff { tilt_deg } => Some(tilt_cutoff_text(u32::from(tilt_deg))),
         Event::ArmedWithoutPosition => Some(warning_text(ARMED_WITHOUT_POSITION)),
         Event::HomeSetInAir => Some(warning_text(HOME_SET_IN_AIR)),
+        Event::GeofenceEscalated { level: false, .. } => Some(critical_text(FENCE_ESCALATED)),
+        Event::GeofenceEscalated { level: true, .. } => Some(critical_text(FENCE_ESCALATED_LEVEL)),
+        Event::ReturnStalled { climbing: false } => Some(critical_text(RETURN_NO_PROGRESS)),
+        Event::ReturnStalled { climbing: true } => Some(critical_text(RETURN_NO_CLIMB)),
         _ => None,
     }
 }

@@ -231,6 +231,65 @@ fn a_breach_ends_when_its_own_zone_is_inside_again() {
 }
 
 #[test]
+fn going_20_m_further_out_than_the_breach_escalates_and_again_20_m_on() {
+    // ArduPilot's backup fence: 20 m beyond where the breach was found.
+    let mut m = Compliance::new(small());
+    assert_eq!(
+        m.evaluate(at(0), &fence(51.0, 0.0, 5.0), None).breached,
+        Some(0)
+    );
+    for (k, d) in [60.0, 70.0, 70.9].into_iter().enumerate() {
+        let r = m.evaluate(at(1 + k as u64), &fence(d, 0.0, 5.0), None);
+        assert!(r.escalated.is_none(), "{d} m is within the backup");
+    }
+    let r = m.evaluate(at(10), &fence(71.2, 0.0, 5.0), None);
+    assert_eq!(r.escalated, Some(0));
+    assert!(r.breached.is_none() && r.verdict.geofence.is_outside());
+    // The next backup is 20 m beyond that crossing.
+    let r = m.evaluate(at(11), &fence(85.0, 0.0, 5.0), None);
+    assert!(r.escalated.is_none());
+    let r = m.evaluate(at(12), &fence(91.5, 0.0, 5.0), None);
+    assert_eq!(r.escalated, Some(0));
+}
+
+#[test]
+fn the_backup_fence_works_for_the_ceiling_and_a_dropout_does_not_cross_it() {
+    let mut m = Compliance::new(small());
+    assert_eq!(
+        m.evaluate(at(0), &fence(0.0, 0.0, 31.0), None).breached,
+        Some(1)
+    );
+    let mut lost = fence(0.0, 0.0, 80.0);
+    lost.vertical_valid = false;
+    assert!(m.evaluate(at(1), &lost, None).escalated.is_none());
+    assert_eq!(
+        m.evaluate(at(2), &fence(0.0, 0.0, 51.5), None).escalated,
+        Some(1)
+    );
+}
+
+#[test]
+fn a_restore_clears_the_backup_and_a_new_breach_sets_its_own() {
+    let mut m = Compliance::new(small());
+    let _ = m.evaluate(at(0), &fence(51.0, 0.0, 5.0), None);
+    assert!(m.evaluate(at(1), &fence(40.0, 0.0, 5.0), None).restored);
+    assert_eq!(
+        m.evaluate(at(2), &fence(60.0, 0.0, 5.0), None).breached,
+        Some(0)
+    );
+    // The new backup is 20 m beyond 60 m, not beyond 51 m.
+    assert!(
+        m.evaluate(at(3), &fence(75.0, 0.0, 5.0), None)
+            .escalated
+            .is_none()
+    );
+    assert_eq!(
+        m.evaluate(at(4), &fence(80.5, 0.0, 5.0), None).escalated,
+        Some(0)
+    );
+}
+
+#[test]
 fn the_disarm_forgets_a_held_breach() {
     let mut m = Compliance::new(small());
     let _ = m.evaluate(at(0), &fence(51.0, 0.0, 5.0), None);

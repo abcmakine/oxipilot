@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: Apache-2.0
+# F13, ADR-0037 (PX4 EKF2): a hover at 10 m in PositionHold in a 3.4 m/s
+# wind with gusts and nobody on the sticks. A wrong receiver that creeps rather than
+# jumps: from 20 s the reported position walks north at 0.3 m/s for 40 s
+# (12 m; its Doppler velocity stays right), then snaps back. What the gate
+# does: a walk this slow stays inside it, so the position is fused and the
+# estimate is pulled along, held back only by the right velocity; the
+# vehicle, holding its point in the estimate, moves 8.7 m south of it, nearly
+# three quarters of the walk (the same in PX4 and ArduPilot, whose gates work the
+# same way). The snap back is refused, the estimate dead-reckons on the
+# velocity, and the reset 7 s later moves the held point with it, so
+# nothing lurches. Before D7c the snap back made the position invalid,
+# PositionHold fell back to AltHold and the wind took it 32.7 m.
+
+[scenario]
+name = "gnss_walk_poshold"
+description = "GNSS walks 12 m at 0.3 m/s in PositionHold: followed in part, the snap back refused and reset without a lurch"
+vehicle = "quad_x_2kg"
+duration_s = 80.0
+seed = 603
+wind_ned_mps = [3.0, 1.6, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 0.5
+gnss_drift_tau_s = 60.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 20.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "offset"
+offset_m = [0.0, 0.0]
+rate_mps = [0.3, 0.0]
+
+[[events]]
+t_s = 60.0
+kind = "sensor_restore"
+target = "gnss0"
+
+[[assert]]
+check = "mode"
+equals = "PositionHold"
+from_s = 11.01
+
+# Followed in part (8.7 m of the 12 m walk).
+[[assert]]
+check = "max_drift_m"
+min = 7.0
+max = 11.0
+from_s = 19.0
+to_s = 60.0
+
+[[assert]]
+check = "events"
+event = "EstimatorDiverged"
+min = 1
+max = 1
+from_s = 66.0
+to_s = 69.0
+
+# No lurch at the snap back or at the reset (1.65 m).
+[[assert]]
+check = "max_drift_m"
+max = 2.0
+from_s = 60.0

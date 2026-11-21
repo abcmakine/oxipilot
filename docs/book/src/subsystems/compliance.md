@@ -59,6 +59,20 @@ Tests: `a_breach_is_kept_while_the_position_is_unknown`,
 `the_disarm_forgets_a_held_breach`; scenario
 `geofence_dropout_outside.toml`.
 
+### The backup fence: escalation (D7c)
+
+At a breach `evaluate` sets a backup `FENCE_BACKUP_M` (20 m) beyond where
+the breached zone was found (ArduPilot's multicopter backup fence, the
+radius and the ceiling alike); crossing it raises `StepResult::escalated`
+once and sets the next backup 20 m further; the restore and the disarm
+clear it, and a zone that cannot be evaluated does not cross it. The
+autopilot turns the first escalation of a forced action into the forced
+landing and the next into its level descent; never a motor cut
+([Modes](modes-and-failsafe.md#failsafe), ADR-0035 amendment D7c). Tests:
+`going_20_m_further_out_than_the_breach_escalates_and_again_20_m_on`,
+`the_backup_fence_works_for_the_ceiling_and_a_dropout_does_not_cross_it`,
+`a_restore_clears_the_backup_and_a_new_breach_sets_its_own`.
+
 ### Without a position
 
 ADR-0035 amendment (the owner: a pilot with no computer must be able to

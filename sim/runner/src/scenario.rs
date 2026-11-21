@@ -747,6 +747,8 @@ pub enum EventName {
     TiltCutoff,
     ArmedWithoutPosition,
     HomeSetInAir,
+    GeofenceEscalated,
+    ReturnStalled,
 }
 
 impl EventName {
@@ -789,6 +791,8 @@ impl EventName {
             Event::TiltCutoff { .. } => Self::TiltCutoff,
             Event::ArmedWithoutPosition => Self::ArmedWithoutPosition,
             Event::HomeSetInAir => Self::HomeSetInAir,
+            Event::GeofenceEscalated { .. } => Self::GeofenceEscalated,
+            Event::ReturnStalled { .. } => Self::ReturnStalled,
         }
     }
 }

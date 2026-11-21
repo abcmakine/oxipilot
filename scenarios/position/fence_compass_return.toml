@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: Apache-2.0
+# F2, ADR-0035 amendment D7c: a disturbed compass during a forced Return.
+# The flight of geofence_breach_return (AltHold flown out of a 30 m fence,
+# action Return, the stick let go at 16 s), but at 13 s something next to
+# the compass turns the field it sees by 180 degrees. The estimator refuses
+# it for 5 s, then resets its heading to it (HeadingReset): the heading is
+# now wrong by about 175 degrees and Return's position loop drives the
+# vehicle away from home. The receiver's position and velocity are then
+# both refused: a second later the position is invalid (ADR-0037: a
+# receiver that contradicts the estimate is not silence) and Return becomes
+# the failsafe's level descent. A breach found during a landing no longer
+# starts Return again (PX4), and 20 m beyond the breach the action escalates
+# (ArduPilot's backup fence), level from the next 20 m on; never a motor
+# cut. Measured: 119.9 m from home at most, touchdown 109.6 m. Before D7c:
+# 207.1 m (six seeds: 164 to 207 m before, 92 to 120 m after; the same
+# with 90 degrees: 81 to 264 m before, 62 to 173 m after, one seed of six
+# worse). What would stop it is a heading checked against the GNSS velocity
+# (PX4's and ArduPilot's EKF-GSF yaw estimator), open (ADR-0037).
+
+[scenario]
+name = "fence_compass_return"
+description = "Compass turned 180 degrees during a forced Return: the escalation and the level descent bound the flyaway"
+vehicle = "quad_x_2kg"
+duration_s = 150.0
+seed = 504
+wind_ned_mps = [3.0, 1.5, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[scenario.geofence]
+radius_m = 30.0
+ceiling_m = 30.0
+margin_m = 5.0
+action = "return"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "rc"
+sticks = [1500, 1700, 1500, 1500]
+
+[[events]]
+t_s = 16.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 13.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "offset"
+heading_deg = 180.0
+
+[[assert]]
+check = "events"
+event = "HeadingReset"
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "GeofenceEscalated"
+min = 1
+
+[[assert]]
+check = "max_home_dist_m"
+max = 130.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

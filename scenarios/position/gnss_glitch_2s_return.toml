@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+# F13, ADR-0037 (PX4 EKF2): the flight of return_home_and_land in a
+# 3.4 m/s wind with gusts: 30 m out in PositionHold, Return at 26 s, nobody
+# on the sticks. At 30 s, on the way home, the reported
+# position jumps 15 m north for 2 s. The position stays valid on the fused
+# velocity and Return goes on. Measured: touchdown 0.75 m
+# from the take-off point. Before D7c the position was invalid 1 s after the
+# jump, Return became the failsafe's level descent and the wind put it down
+# 27.4 m away.
+
+[scenario]
+name = "gnss_glitch_2s_return"
+description = "GNSS jumps 15 m for 2 s in Return in 3.4 m/s wind: Return goes on and lands home"
+vehicle = "quad_x_2kg"
+duration_s = 90.0
+seed = 602
+wind_ned_mps = [3.0, 1.6, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 0.5
+gnss_drift_tau_s = 60.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 16.0
+kind = "rc"
+sticks = [1500, 2000, 1500, 1500]
+
+[[events]]
+t_s = 22.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 26.0
+kind = "command"
+command = "return"
+
+[[events]]
+t_s = 30.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "offset"
+offset_m = [15.0, 0.0]
+
+[[events]]
+t_s = 32.0
+kind = "sensor_restore"
+target = "gnss0"
+
+[[assert]]
+check = "mode"
+equals = "ReturnToLaunch"
+from_s = 26.01
+to_s = 45.0
+
+[[assert]]
+check = "events"
+event = "EstimatorDiverged"
+min = 0
+max = 0
+
+[[assert]]
+check = "touchdown_home_dist_m"
+max = 2.0
+from_s = 26.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

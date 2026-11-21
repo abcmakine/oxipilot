@@ -145,6 +145,14 @@ wind, Return and Land, and the geofence (breach with Return, breach with
 Land, PositionHold stopping inside). They fly with the transmitter on
 (`rc` events), 3.4 m/s wind with 1 m/s gusts, a 0.5 N/(m/s) frame and a
 GNSS wandering by 1 m; every pass criterion is against the true state.
+Since D7c also the GNSS faults of ADR-0037 (`gnss_glitch_*`, a 15 m jump
+for 2, 6 and 20 s in PositionHold and in Return; `gnss_loss_*`;
+`gnss_walk_poshold`, a solution creeping at 0.3 m/s with `rate_mps` on a
+`gnss0` offset) and the fence's escalation and Return's progress check
+(`fence_compass_return`, `fence_strong_wind_return`,
+`return_strong_wind_stalls`, `return_climb_stalled`); the mission with
+the same GNSS faults is a Rust test (`tests_dead_reckoning.rs`: the
+format cannot upload a mission).
 
 ```sh
 cargo run --release -p sim-runner -- --scenario scenarios                          # all, the senaryo gate
