@@ -318,7 +318,8 @@ wire_struct!(ImuSample {
     id,
     gyro_rps,
     accel_mps2,
-    temp_c
+    temp_c,
+    gyro_clipped
 });
 wire_struct!(MagSample { t, id, field_gauss });
 wire_struct!(BaroSample {

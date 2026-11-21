@@ -804,7 +804,8 @@ Configuration"); the code was not read.
   rebuilt, `Event::HeadingReset` (Warning). In the test a heading shifted by
   90° came back within 0.1 rad after 5 s.
 - **Implementation — gyro saturation:** a finite sample above `gyro_range_rps`
-  (35 rad/s) is not integrated; the link of the attitude to the other states is
+  (35 rad/s; since HL1 a sample its driver flags `gyro_clipped`, or one
+  beyond `GYRO_PLAUSIBLE_RPS`) is not integrated; the link of the attitude to the other states is
   cut, and its variance is inflated by σ 0.3 rad at every sample (tilt ≤ 0.25
   rad², yaw ≤ 1 rad²: below the `healthy()` limit, the filter is not reset). The
   attitude becomes invalid and the core goes to failsafe; it converges again

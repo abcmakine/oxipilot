@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The thrust hop's profile (`Command::ThrustHop`, ADR-0024): a level
-//! motor command that ramps linearly from idle to a ceiling, holds there,
-//! and ramps back to idle at the same rate. Only the profile lives here;
-//! `Autopilot` flies it (attitude, mixer) and acts on its end.
+//! motor command that ramps linearly from idle to a ceiling and holds
+//! there. Only the profile lives here; `Autopilot` flies it (attitude,
+//! mixer) and decides how it ends (HL1): a vehicle in the air lands through
+//! Land when a vertical estimate exists; otherwise the profile ramps back to
+//! idle from a level and at a rate the caller gives ([`Hop::end`]).
 //!
 //! Time is an argument: every value is a function of the step's time and
 //! the hop's start, so the profile does not depend on the loop rate.
@@ -49,10 +51,11 @@ pub struct Hop {
     ceiling: f32,
     ramp_s: f32,
     hold_s: f32,
-    /// Command units per second, up and down.
+    /// Command units per second, up (and down, unless the end says less).
     rate: f32,
-    /// The ramp down: when it started (s after `start`) and from where.
-    down: Option<(f32, f32)>,
+    /// The ramp down: when it started (s after `start`), from where, and
+    /// how fast (command units per second).
+    down: Option<(f32, f32, f32)>,
     /// The reason the ramp down started, once said.
     ended: Option<HopEnd>,
     /// The vehicle counts as off the ground (the core's `landed` false).
@@ -64,6 +67,9 @@ pub struct Hop {
 pub enum Level {
     /// Fly this level motor command.
     Fly(f32),
+    /// The hold time is over and nothing has ended the hop yet: the caller
+    /// ends it ([`Hop::end`], reason `HopEnd::Completed`).
+    HoldOver,
     /// The ramp down reached idle: the hop is over (disarm).
     Done,
 }
@@ -116,45 +122,56 @@ impl Hop {
         (self.idle + self.rate * el).min(self.ceiling)
     }
 
-    /// Starts the ramp down at `t` from the level in force, for `reason`;
-    /// `true` the first time (the caller reports it), `false` when the
-    /// hop is already coming down.
-    pub fn end(&mut self, t: Timestamp, reason: HopEnd) -> bool {
+    /// Ends the hop at `t` for `reason`: the ramp down starts from the level
+    /// in force, or from `cap` when that is lower, at `rate` command units
+    /// per second, or at the ramp-up rate when that is slower or `rate` is
+    /// not a positive number. `true` the first time (the caller reports
+    /// it), `false` when the hop has already ended.
+    pub fn end(&mut self, t: Timestamp, reason: HopEnd, cap: f32, rate: f32) -> bool {
         if self.ended.is_some() {
             return false;
         }
         let el = self.elapsed_s(t);
-        let from = match self.down {
-            Some(_) => self.level_at(el),
-            None => self.planned(el),
+        let level = self.level_at(el);
+        let from = if cap < level {
+            cap.max(self.idle)
+        } else {
+            level
         };
-        self.down = Some((el, from));
+        let rate = if rate > 0.0 && rate < self.rate {
+            rate
+        } else {
+            self.rate
+        };
+        self.down = Some((el, from, rate));
         self.ended = Some(reason);
         true
     }
 
     fn level_at(&self, el: f32) -> f32 {
         match self.down {
-            Some((at, from)) => from - self.rate * (el - at).max(0.0),
+            Some((at, from, rate)) => from - rate * (el - at).max(0.0),
             None => self.planned(el),
         }
     }
 
-    /// The level command at `t`; the planned end (hold time over) starts
-    /// the ramp down here, reported by the second value (`true` once).
-    pub fn level(&mut self, t: Timestamp) -> (Level, bool) {
+    /// The level command at `t`.
+    #[must_use]
+    pub fn level(&self, t: Timestamp) -> Level {
         let el = self.elapsed_s(t);
-        let mut completed = false;
-        if self.down.is_none() && el >= self.ramp_s + self.hold_s {
-            self.down = Some((self.ramp_s + self.hold_s, self.ceiling));
-            self.ended = Some(HopEnd::Completed);
-            completed = true;
+        if self.down.is_none() {
+            return if el >= self.ramp_s + self.hold_s {
+                Level::HoldOver
+            } else {
+                Level::Fly(self.planned(el))
+            };
         }
         let v = self.level_at(el);
-        if self.down.is_some() && v <= self.idle + 1e-6 {
-            (Level::Done, completed)
+        // A NaN level is not a level to fly: over.
+        if v.is_nan() || v <= self.idle + 1e-6 {
+            Level::Done
         } else {
-            (Level::Fly(v.max(self.idle)), completed)
+            Level::Fly(v)
         }
     }
 }
@@ -167,48 +184,73 @@ mod tests {
         Timestamp::from_micros(ms * 1000)
     }
 
-    fn fly(h: &mut Hop, ms: u64) -> f32 {
-        match h.level(t(ms)).0 {
+    fn fly(h: &Hop, ms: u64) -> f32 {
+        match h.level(t(ms)) {
             Level::Fly(v) => v,
-            Level::Done => f32::NAN,
+            Level::HoldOver | Level::Done => f32::NAN,
         }
     }
 
     #[test]
-    fn the_profile_ramps_up_holds_and_ramps_down_at_the_same_rate() {
+    fn the_profile_ramps_up_holds_and_says_when_the_hold_is_over() {
         // Idle 0.1 to 0.5 in 2 s, 1 s hold.
         let mut h = Hop::new(t(1000), 0.1, 0.5, 2.0, 1.0);
-        assert!((fly(&mut h, 1000) - 0.1).abs() < 1e-6);
-        assert!((fly(&mut h, 2000) - 0.3).abs() < 1e-5);
-        assert!((fly(&mut h, 3000) - 0.5).abs() < 1e-5);
-        assert!((fly(&mut h, 3500) - 0.5).abs() < 1e-6);
+        assert!((fly(&h, 1000) - 0.1).abs() < 1e-6);
+        assert!((fly(&h, 2000) - 0.3).abs() < 1e-5);
+        assert!((fly(&h, 3000) - 0.5).abs() < 1e-5);
+        assert!((fly(&h, 3500) - 0.5).abs() < 1e-6);
         assert_eq!(h.ended(), None);
-        let (l, completed) = h.level(t(4000));
-        assert!(completed && l == Level::Fly(0.5));
+        // Over until ended, then the ramp down at the ramp-up rate.
+        assert_eq!(h.level(t(4000)), Level::HoldOver);
+        assert_eq!(h.level(t(4001)), Level::HoldOver);
+        assert!(h.end(t(4000), HopEnd::Completed, f32::INFINITY, f32::INFINITY));
         assert_eq!(h.ended(), Some(HopEnd::Completed));
-        assert!((fly(&mut h, 5000) - 0.3).abs() < 1e-5);
-        assert!(!h.level(t(5000)).1, "completed is said once");
-        assert_eq!(h.level(t(6000)).0, Level::Done);
+        assert!((fly(&h, 5000) - 0.3).abs() < 1e-5);
+        assert_eq!(h.level(t(6000)), Level::Done);
     }
 
     #[test]
     fn an_early_end_ramps_down_from_where_it_is() {
         let mut h = Hop::new(t(0), 0.1, 0.5, 2.0, 5.0);
-        let _ = fly(&mut h, 1000);
-        assert!(h.end(t(1000), HopEnd::Land));
-        assert!(!h.end(t(1100), HopEnd::LinkLost), "the first reason stays");
+        let _ = fly(&h, 1000);
+        assert!(h.end(t(1000), HopEnd::Land, f32::INFINITY, 0.0));
+        assert!(
+            !h.end(t(1100), HopEnd::LinkLost, 0.0, 1.0),
+            "the first reason stays"
+        );
         assert_eq!(h.ended(), Some(HopEnd::Land));
         // 0.3 at the end, down at 0.2/s: 0.2 after 0.5 s, idle after 1 s.
-        assert!((fly(&mut h, 1500) - 0.2).abs() < 1e-5);
-        assert!(!h.level(t(1999)).1);
-        assert_eq!(h.level(t(2000)).0, Level::Done);
+        assert!((fly(&h, 1500) - 0.2).abs() < 1e-5);
+        assert!(fly(&h, 1999) > 0.1);
+        assert_eq!(h.level(t(2000)), Level::Done);
+    }
+
+    #[test]
+    fn an_end_may_start_lower_and_come_down_slower_never_faster() {
+        let mut h = Hop::new(t(0), 0.1, 0.5, 1.0, 5.0);
+        // At 0.5, capped to 0.45, down at 0.05/s: idle after 7 s.
+        assert!(h.end(t(2000), HopEnd::Completed, 0.45, 0.05));
+        assert!((fly(&h, 2000) - 0.45).abs() < 1e-5);
+        assert!((fly(&h, 4000) - 0.35).abs() < 1e-5);
+        assert!(fly(&h, 8990) > 0.1);
+        assert_eq!(h.level(t(9000)), Level::Done);
+        // A faster rate than the ramp up is not taken; a cap below idle
+        // starts at idle.
+        let mut h = Hop::new(t(0), 0.1, 0.5, 1.0, 5.0);
+        assert!(h.end(t(2000), HopEnd::Completed, f32::NAN, 9.0));
+        assert!((fly(&h, 2500) - 0.3).abs() < 1e-5);
+        let mut h = Hop::new(t(0), 0.1, 0.5, 1.0, 5.0);
+        assert!(h.end(t(2000), HopEnd::Completed, -1.0, 0.1));
+        assert_eq!(h.level(t(2000)), Level::Done);
     }
 
     #[test]
     fn a_ceiling_at_idle_ends_after_its_hold() {
         let mut h = Hop::new(t(0), 0.1, 0.1, 1.0, 0.0);
-        assert!((fly(&mut h, 500) - 0.1).abs() < 1e-6);
-        assert_eq!(h.level(t(1000)).0, Level::Done);
+        assert!((fly(&h, 500) - 0.1).abs() < 1e-6);
+        assert_eq!(h.level(t(1000)), Level::HoldOver);
+        assert!(h.end(t(1000), HopEnd::Completed, f32::INFINITY, 0.0));
+        assert_eq!(h.level(t(1000)), Level::Done);
     }
 
     #[test]

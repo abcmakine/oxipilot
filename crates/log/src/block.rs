@@ -340,6 +340,7 @@ mod decode {
                         gyro_rps: Vec3::get(&mut r)?,
                         accel_mps2: Vec3::get(&mut r)?,
                         temp_c: f32::get(&mut r)?,
+                        gyro_clipped: false,
                     });
                 }
             }

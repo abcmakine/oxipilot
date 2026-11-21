@@ -95,7 +95,8 @@ pub mod nav;
 use core_math::ext::wrap_pi;
 use core_math::{Mat3, QuatExt, Vec3Ext};
 use core_types::{
-    BaroSample, GnssFix, ImuSample, Inputs, MagSample, Quat, State, StateFlags, Timestamp, Vec3,
+    BaroSample, GYRO_PLAUSIBLE_RPS, GnssFix, ImuSample, Inputs, MagSample, Quat, State, StateFlags,
+    Timestamp, Vec3,
 };
 use nav::{Cov, IBA, IBG, IP, IR, IV, N, Nav};
 
@@ -159,10 +160,6 @@ pub struct EstimatorConfig {
     pub drag_noise_mps2: f32,
     /// If the magnetometer is rejected continuously for this long, the heading is reset to it, µs.
     pub mag_reset_after_us: i64,
-    /// Gyro measurement range, rad/s (each axis). In a sample that reaches it the
-    /// current rotation is unknown (the sensor clips at its full scale, so a
-    /// saturated axis reads the full scale, never more).
-    pub gyro_range_rps: f32,
     /// Added to the attitude variance for every saturated gyro sample, rad (1σ).
     pub gyro_saturation_att_sd_rad: f32,
     /// Covariance prediction every this many IMU samples (ADR-0012); the
@@ -172,16 +169,6 @@ pub struct EstimatorConfig {
     /// the next step, so the two costs never add up in one step.
     pub cov_every_n_imu: u8,
 }
-
-/// Default [`EstimatorConfig::gyro_range_rps`]: 99 % of the ±2000 °/s full
-/// scale the IMU drivers set (BMI088, ICM-42688-P). The largest reading such
-/// a sensor gives is 32767 LSB at 16.384 LSB per °/s, 1999.94 °/s or
-/// 34.906 rad/s, so a threshold of 35 rad/s was never reached by a clipped
-/// sample: a rotation faster than full scale was integrated at full scale
-/// as if it were true, the attitude went wrong by the missing part and
-/// stayed "valid" (a nano's leg striking the floor spins it faster than
-/// that).
-pub const GYRO_SATURATED_RPS: f32 = 0.99 * 2000.0 * core::f32::consts::PI / 180.0;
 
 impl EstimatorConfig {
     /// Multicopter default.
@@ -210,7 +197,6 @@ impl EstimatorConfig {
             drag_coeff_per_s: 0.0,
             drag_noise_mps2: 0.02,
             mag_reset_after_us: 5_000_000,
-            gyro_range_rps: GYRO_SATURATED_RPS,
             gyro_saturation_att_sd_rad: 0.3,
             cov_every_n_imu: 4,
         }
@@ -613,7 +599,7 @@ impl Estimator {
     // ------------------------------------------------------------- prediction
 
     fn on_imu(&mut self, s: &ImuSample, fusing: bool) {
-        if !s.is_plausible() || s.gyro_rps.max_abs() >= self.cfg.gyro_range_rps {
+        if !s.is_plausible() || s.gyro_clipped {
             self.on_gyro_saturation(s);
             return;
         }
@@ -813,7 +799,9 @@ impl Estimator {
         self.cov.symmetrize();
     }
 
-    /// A (finite) gyro sample that exceeds the gyro measurement range: the current rotation is unknown.
+    /// A gyro sample the sensor clipped (`ImuSample::gyro_clipped`, set by
+    /// its driver), or a finite one beyond any gyro's range: the current
+    /// rotation is unknown.
     ///
     /// The sample is not integrated (its value is wrong), but the attitude uncertainty is
     /// honestly increased: otherwise the filter would stay "valid" without knowing the rotation it missed.
@@ -822,7 +810,9 @@ impl Estimator {
     /// algorithm in the same situation; the idea is from its README.)
     fn on_gyro_saturation(&mut self, s: &ImuSample) {
         let g = s.gyro_rps;
-        let saturated = g.is_finite() && g.max_abs() >= self.cfg.gyro_range_rps;
+        // Clipped, as the driver says (only it knows the range it set), or
+        // finite beyond the range of any gyro.
+        let saturated = s.gyro_clipped || (g.is_finite() && g.max_abs() >= GYRO_PLAUSIBLE_RPS);
         if !(self.running && saturated) {
             return;
         }

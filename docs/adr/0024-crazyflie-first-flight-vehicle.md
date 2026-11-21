@@ -512,6 +512,16 @@ not run on a vehicle):
   idle + 0.01 (PX4's maybe-landed rule); the proportional-only law below
   and the thrust-gain learning went with INDI. The ceiling is still the
   motor command every motor gets when level.
+- **Superseded in part by HL1 (2026-11-21)**, after three tip-overs of
+  three at 70 % on the bench: the rate integrator is held at zero until
+  the level reaches 90 % of hover (ArduPilot's take-off rule), and the
+  end of a hop that left the ground is no longer the same-rate ramp
+  down (a fall, 2.0 m/s in SITL at 0.72): with a valid attitude and
+  vertical estimate it is Land (the mode turns Land), without a vertical
+  estimate a slow ramp from just under hover. A hop still on the ground
+  ramps down as before. This puts the barometer back in the loop at the
+  end of a hop, which 6.7 avoided because of the propeller-wash error
+  seen on 2026-11-19; to be watched on the bench (work-packages, HL1).
 - **Spin direction and output order (2026-11-19):** the board file states
   them (`[out.motor] positions = [1, 4, 2, 3]`, `spin = "frame"`, image
   record 8), so a fresh board needs neither `OUTn_FUNC` nor any direction

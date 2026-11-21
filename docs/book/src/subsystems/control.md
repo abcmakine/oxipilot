@@ -62,12 +62,16 @@ set-point step) through its own first-order low-pass, `GYRO_DLPF_HZ`
   0.01 with a manual throttle or in a thrust hop, at most idle + 10 % of
   the way to the hover thrust with an automatic throttle (PX4's land
   detector thresholds); it keeps its value while frozen;
-- a reset (disarm, idle on the ground) clears it.
+- in a thrust hop it is **held at zero until the hop leaves the ground**
+  (the level at 90 % of hover, HL1), as ArduPilot's take-off resets its
+  rate I terms every step while still landed;
+- a reset (disarm, idle on the ground, the start of a hop) clears it.
 
 So, as in PX4, the integrator runs on the ground once the thrust is above
-those thresholds: held on the ground at 90 % of hover on a tilted floor it
-winds to its 0.3 limit (simulated motor spread 0.44 → 0.92 in 4 s). This
-is known behaviour of the base values (ADR-0030), not mitigated.
+those thresholds with a pilot's throttle: held on the ground at 90 % of
+hover on a tilted floor it winds to its 0.3 limit (simulated motor spread
+0.44 → 0.92 in 4 s). This is known behaviour of the base values (ADR-0030),
+not mitigated in Stabilize; the hop no longer does it.
 
 ### Gyro filter (ADR-0021)
 
@@ -111,17 +115,49 @@ the small climb a 0.3 m take-off asks). A pilot's take-off in Stabilize and
 a thrust hop need no ramp: the throttle or the hop's own profile is the
 ramp. All three fly the same rate loop with the same maybe-landed rule.
 
-The hop's ramp down is open loop and as fast as its ramp up: once the
-level falls below hover the vehicle falls, it does not descend. On the
-simulated nano (hover at 0.70, OxiDeck's 1.5 s ramp and 1 s hold) 0.70
-does not leave the ground, 0.72 rises 0.39 m and lands at 2.0 m/s, 0.75
-rises 1.3 m and lands at 4.4 m/s (`scenarios/gcs/thrust_hop_hard_touchdown.toml`).
-After touchdown nothing changes until the profile reaches idle: the hop has
-no land detector, so the attitude loop and its integrator keep acting on
-a vehicle that stands on its feet at about half its weight in thrust. The
-simulated floor cannot tip a vehicle over; a real one can (bench,
-2026-11-21: three tip-overs of three at 70 % on the Crazyflie, none at
-65 %). Known behaviour, not mitigated.
+### How a thrust hop ends (HL1)
+
+The hop's ramp up and hold are open loop. Its end (the hold over, Land,
+the supervising link lost, a critical battery) depends on whether it left
+the ground (the level reached 90 % of hover) and on the estimate:
+
+| Case | End |
+|---|---|
+| Never left the ground | The hop's own ramp down at the ramp-up rate, the disarm at idle: nothing can fall. |
+| Left, attitude and vertical estimate valid (a barometer is enough) | **Land**: the descent at `FS_DESCENT_VEL` on the climb controller, the touchdown detected and the thrust ramped away before it is believed, then idle with no torque and the rate integrator cleared, the disarm 1 s later. The mode reads Land. |
+| Left, no vertical estimate | The hop's ramp down, from at most the thrust that sinks the vehicle at 0.3 m/s² (PX4's descent without a vertical speed) and from hover to idle in no less than 5 s; the disarm at idle. |
+
+Before HL1 every hop ramped down open loop at the ramp-up rate: below
+hover the vehicle fell rather than descended, and after touchdown the
+attitude loop and its integrator kept acting on a vehicle standing on its
+feet. On the simulated nano (hover 0.70, OxiDeck's 1.5 s ramp and 1 s
+hold) 0.72 rose 0.39 m and landed at 2.0 m/s; through Land it rises
+0.29 m and lands at 0.70 m/s, disarmed 2.7 s after the hold
+(`scenarios/gcs/thrust_hop_hard_touchdown.toml`). 0.65 never leaves the
+ground, ends through Land and disarms within 3 s
+(`thrust_hop_no_liftoff.toml`). Without a barometer the slow ramp lands
+the 0.72 hop at 1.5 m/s: softer than the fall, not soft
+(`thrust_hop_no_height.toml`).
+
+The simulated floor cannot tip a vehicle over, so the bench case (2026-11-21,
+three tip-overs of three at 70 % on the Crazyflie, none at 65 %) is not
+reproduced, only its precondition: the touchdown speed. Whether Land's
+touchdown stops the tip-over is to be seen on the bench. One known
+difference from PX4 stays: PX4 drops to the minimum thrust once ground
+contact has held for a third of a second; our touchdown confirm (0.3 s)
+and thrust ramp (0.7 s) keep the attitude loop acting on the ground for
+about a second.
+
+**Open risk on the Crazyflie.** The hop exists because the bench of
+2026-11-19 found its barometer unusable near the ground: the pressure rises
+with thrust under the propellers (0.8..1.2 m low at 25..29 %), and a Land
+on the desk did not end in 5 s. The estimator still calls that height
+valid, so a hop that left the ground now lands on it. The simulator has
+neither propeller wash nor ground effect, so the scenarios above do not
+show it. PX4 handles it in its estimator: while its land detector reports
+ground effect (the take-off ramp, a descent), negative barometer
+innovations within a dead zone are not fused (`EKF2_GND_EFF_DZ`, 4 m,
+below `EKF2_GND_MAX_HGT`, 0.5 m); ours has no such handling. To be watched on the first hop through Land.
 
 ### Drag fusion (ADR-0030)
 

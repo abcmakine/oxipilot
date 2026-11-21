@@ -47,7 +47,7 @@ use wire::{Reader, Wire, Writer};
 pub use wire::DecodeError;
 
 /// Log schema version. Increased on every backward-incompatible change in the encoding.
-pub const SCHEMA_VERSION: u16 = 24;
+pub const SCHEMA_VERSION: u16 = 25;
 
 /// The firmware's buffer for one `OUTPUTS` record (both log modes encode
 /// the outputs through it); a test keeps the largest record within it.

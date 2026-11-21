@@ -778,6 +778,7 @@ fn to_imu(r: ImuReading) -> ImuSample {
         gyro_rps: v3(r.gyro_rps),
         accel_mps2: v3(r.accel_mps2),
         temp_c: r.temp_c,
+        gyro_clipped: false,
     }
 }
 

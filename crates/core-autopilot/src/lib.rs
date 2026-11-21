@@ -164,10 +164,26 @@ const ARM_TILT_MAX_RAD: f32 = 30.0 * core::f32::consts::PI / 180.0;
 /// level thrust reaches this share of the hover thrust (`THR_HOVER`, the
 /// learned or default one). Below hover on purpose: a vehicle a little
 /// stronger than the estimate leaves the ground near it, and the estimator
-/// must not be told "standing still" in the air. The rate integrator does
-/// not wait for it: it is frozen only at idle + `MAYBE_LANDED_MANUAL`
-/// (ADR-0030), so it runs on the ground through most of the ramps.
+/// must not be told "standing still" in the air. The rate integrator is
+/// held at zero until then (HL1, ArduPilot's take-off: its rate I terms are
+/// reset every step while it is still landed and the throttle rises, until
+/// 90 % throttle or a climb; PX4's position loop resets its integrators
+/// before the take-off for the same reason): on the ground a held attitude
+/// error winds it up against the floor, and the vehicle leaves it with a
+/// torque the air does not need.
 const HOP_AIRBORNE_HOVER_FRACTION: f32 = 0.9;
+/// Thrust hop that left the ground, no vertical estimate (HL1): the ramp
+/// down starts at most at the thrust that sinks the vehicle at this
+/// acceleration, m/s² (PX4's descent without a vertical speed,
+/// `FlightTaskDescend`: 0.3 m/s² downward on the hover thrust), so it sinks
+/// from the first step rather than climbing on...
+const HOP_DESCEND_ACCEL_MPS2: f32 = 0.3;
+/// ...and comes down from there no faster than hover to idle in this long,
+/// s, rather than at the ramp-up rate (a fall). PX4 holds its descent
+/// thrust until the operator disarms: without a vertical speed its land
+/// detector needs the minimum thrust for 8 s, which that descent never
+/// commands. A hop is to end by itself, so it ramps on to idle and disarms.
+const HOP_DESCEND_S: f32 = 5.0;
 /// Tilt cut-off: in a self-levelling mode a tilt beyond this, held for
 /// [`TILT_CUTOFF_T`], stops the motors. 60 degrees: twice the default stick
 /// tilt (`STAB_TILT_MAX` 30) and above the position modes' largest
@@ -989,13 +1005,44 @@ impl Autopilot {
         }
     }
 
-    /// Ends a running hop for `reason`: its ramp down starts (reported
-    /// once); nothing without a hop.
+    /// Ends a running hop for `reason` (reported once; nothing without a
+    /// hop or when it has already ended), HL1:
+    /// - It never left the ground (the level stayed under
+    ///   [`HOP_AIRBORNE_HOVER_FRACTION`] of hover): its own ramp down to idle
+    ///   at the ramp-up rate, then the disarm; nothing can fall.
+    /// - It left, with an attitude and a vertical estimate: Land, as the
+    ///   operator's "land here" (PX4 has no hop; its landing is the model):
+    ///   a descent at `FS_DESCENT_VEL` on the climb controller, touchdown
+    ///   detected and the thrust taken away before it is believed, then idle
+    ///   with no torque and the rate integrator cleared, and the disarm.
+    /// - It left, no vertical estimate: neither a descent rate nor a
+    ///   touchdown can be known; its ramp down from at most the thrust that
+    ///   sinks at [`HOP_DESCEND_ACCEL_MPS2`], hover to idle in no less than
+    ///   [`HOP_DESCEND_S`], then the disarm.
     fn end_hop(&mut self, t: Timestamp, reason: HopEnd, events: &mut EventQueue) {
-        if let Some(h) = self.hop.as_mut()
-            && h.end(t, reason)
-        {
-            events.push(t, Event::ThrustHopEnded { reason });
+        let hover = self.hover.get();
+        let idle = motor_idle(&self.params);
+        let st = self.estimator.state(t);
+        let can_land = st.flags.supports_attitude_control() && st.flags.vertical_valid;
+        let Some(h) = self.hop.as_mut() else {
+            return;
+        };
+        let (cap, rate) = if h.airborne {
+            (
+                hover * (1.0 - HOP_DESCEND_ACCEL_MPS2 / GRAVITY_MPS2),
+                (hover - idle) / HOP_DESCEND_S,
+            )
+        } else {
+            (f32::INFINITY, f32::INFINITY)
+        };
+        let land = h.airborne && can_land;
+        if !h.end(t, reason, cap, rate) {
+            return;
+        }
+        events.push(t, Event::ThrustHopEnded { reason });
+        if land {
+            // The hop has said why it ended; the mode change takes it.
+            self.enter_land(t, events);
         }
     }
 
@@ -1274,7 +1321,10 @@ impl Autopilot {
         } else {
             c <= idle + MAYBE_LANDED_HOVER_SHARE * (hover - idle).max(0.0)
         };
-        self.att_ctrl.set_integrating(!maybe_landed);
+        // A hop still on the ground holds it at zero (HL1).
+        let hop_grounded = self.hop.is_some_and(|h| !h.airborne);
+        self.att_ctrl
+            .set_integrating(!maybe_landed && !hop_grounded);
         let (collective, torque, control_mode) = match self.mode {
             FlightMode::Stabilize if self.hop.is_some() => {
                 self.fly_hop(t, &st, hover, &mut out.events)
@@ -1651,9 +1701,10 @@ impl Autopilot {
     /// that command when level; no tilt compensation, so a tilted vehicle
     /// gets no more thrust), the attitude held level with the yaw rate at
     /// zero. The rate loop is the same PID as every mode's (ADR-0030), its
-    /// integrator frozen only at idle as PX4 freezes it while maybe landed
-    /// (a hop has no land detector: it cannot tell the ground from the
-    /// air). The sticks are not read. The end of the ramp down disarms.
+    /// integrator held at zero until the level says the vehicle left the
+    /// ground, and frozen at idle as PX4 freezes it while maybe landed. The
+    /// sticks are not read. The hold's end ends the hop ([`Self::end_hop`]:
+    /// Land, or the ramp down); the end of a ramp down disarms.
     fn fly_hop(
         &mut self,
         t: Timestamp,
@@ -1661,18 +1712,19 @@ impl Autopilot {
         hover: f32,
         events: &mut EventQueue,
     ) -> (f32, Vec3, ControlMode) {
-        let Some(h) = self.hop.as_mut() else {
+        let Some(h) = self.hop else {
             return (0.0, Vec3::ZERO, ControlMode::AttitudeControl);
         };
-        let (level, completed) = h.level(t);
-        if completed {
-            events.push(
-                t,
-                Event::ThrustHopEnded {
-                    reason: HopEnd::Completed,
-                },
-            );
-        }
+        let level = match h.level(t) {
+            hop::Level::HoldOver => {
+                self.end_hop(t, HopEnd::Completed, events);
+                // Handed to Land (no hop left): it flies from the next
+                // step, this one keeps the level.
+                self.hop
+                    .map_or(hop::Level::Fly(h.ceiling()), |h| h.level(t))
+            }
+            l => l,
+        };
         let hop::Level::Fly(level) = level else {
             // The ramp down reached idle.
             self.set_mode(t, FlightMode::Disarmed, events);
@@ -1681,7 +1733,10 @@ impl Autopilot {
         // Every motor at `level` when level: the collective is the motor
         // command (ADR-0030).
         let collective = level;
-        if !h.airborne && collective >= HOP_AIRBORNE_HOVER_FRACTION * hover {
+        if let Some(h) = self.hop.as_mut()
+            && !h.airborne
+            && collective >= HOP_AIRBORNE_HOVER_FRACTION * hover
+        {
             h.airborne = true;
             self.landed = false;
         }
@@ -2656,8 +2711,9 @@ impl Autopilot {
                 }
             }
             Command::Land | Command::SetMode(FlightMode::Land) if self.hop.is_some() => {
-                // During a hop Land is its end: the ramp down from where it
-                // is (no height is needed for it), then the disarm.
+                // During a hop Land is its end (`end_hop`: Land itself for
+                // a vehicle in the air with a vertical estimate, otherwise
+                // the hop's ramp down), then the disarm.
                 if self.hop.is_some_and(|h| h.ended().is_some()) {
                     reject(events, RejectReason::AlreadyInState);
                 } else {
@@ -2789,6 +2845,9 @@ impl Autopilot {
             reject(events, RejectReason::BatteryLow);
         } else if let Some((ceiling, ramp_s, hold_s)) = args {
             self.hop = Some(hop::Hop::new(t, idle, ceiling, ramp_s, hold_s));
+            // The rate integrator starts from zero and stays there until
+            // the vehicle leaves the ground (HL1).
+            self.att_ctrl.reset(self.estimator.state(t).gyro_rps);
             self.landing_since = None;
             self.idle_since = None;
             self.tilt_since = None;

@@ -377,6 +377,7 @@ fn to_samples(f: &SensorFrame, t: Timestamp) -> Samples {
                 gyro_rps: v3(f.gyro_rps),
                 accel_mps2: v3(f.accel_mps2),
                 temp_c: f.temp_c,
+                gyro_clipped: false,
             }]
         } else {
             Vec::new()

@@ -18,15 +18,23 @@ serves air, land and sea vehicles - only measurement models change.
   Joseph-form update and an innovation gate.
 - **Health:** non-finite or implausible inputs never enter; a diverged
   filter resets itself and the core sees the flags drop.
-- **Gyro saturation:** a sample with an axis at 99 % of the drivers'
-  ±2000 °/s full scale or beyond (`GYRO_SATURATED_RPS`, 34.56 rad/s) is
-  not integrated: the rotation it missed is unknown, so the attitude
-  variance grows and the attitude flag drops until the accelerometer finds
-  the tilt again (about a second still on the ground). A clipped sensor
-  reads its full scale, 1999.94 °/s at most, never more: the earlier
-  35 rad/s threshold was never reached, and a frame spun faster than full
+- **Gyro saturation (HL1):** a sample the sensor clipped is not
+  integrated: the rotation it missed is unknown, so the attitude variance
+  grows and the attitude flag drops until the accelerometer finds the tilt
+  again (about a second still on the ground). The driver says so
+  (`ImuSample::gyro_clipped`, ADR-0010 update): only it knows the range it
+  configured, and a clipped axis reads the full scale, never more
+  (1999.94 °/s on a ±2000 °/s part), so no threshold on the converted value
+  can see it. Every 16-bit IMU driver flags a raw axis at 99.9 % of its
+  converter's limit or beyond (`oxi_drivers::imu::gyro_clipped`, PX4's
+  margin). The core assumes no range: an unclipped 2000 °/s is integrated
+  (a wider-range part may read it), and only a finite value beyond
+  ±4000 °/s (`GYRO_PLAUSIBLE_RPS`, the widest MEMS full scale) counts as
+  implausible. Before, a 35 rad/s threshold stood in for the range and was
+  never reached by a clipped ±2000 °/s part: a frame spun faster than full
   scale (a nano's leg striking the floor) kept a tilt error of 10 to 15
-  degrees with the flag still up.
+  degrees with the flag still up. The simulator's IMU has no range and
+  never clips.
 
 Jacobians are analytic and checked against numeric derivatives in tests
 (for drag the right-invariant error makes the attitude column vanish).

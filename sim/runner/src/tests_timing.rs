@@ -46,6 +46,7 @@ fn timing_breakdown_of_a_step() {
         gyro_rps: Vec3::new(0.001, -0.002, 0.0005),
         accel_mps2: Vec3::new(0.0, 0.0, -9.806_65),
         temp_c: 25.0,
+        gyro_clipped: false,
     };
     for _ in 0..3000 {
         t_us += 1000;
