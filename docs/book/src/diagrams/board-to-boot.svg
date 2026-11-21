@@ -6,7 +6,7 @@
      and subsystems/firmware-boot.md (boot sequence), 2026-11-21. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 700" width="960" height="700" role="img" aria-labelledby="t d" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
   <title id="t">From board file to running board</title>
-  <desc id="d">The board file, the MCU table, the driver manifest and the task manifest are read by boardlint, which writes the board image (.oxb), and by the firmware build, whose build.rs generates the link layout, the executors, the spawn lists and the topic types. The binary is converted with llvm-objcopy, stamped with its length and CRC by fwstamp and flashed at 0x08000000 (0x08004000 after a kept bootloader); the image goes to sector 11 at 0x080E0000; parameters live in sector 10. At boot the firmware loads parameters, reads and checks the image, checks its own CRC, sets up the sensors and ports the image names, builds the core and starts the control timer and the tasks.</desc>
+  <desc id="d">The board file, the MCU table, the driver manifest and the task manifest are read by boardlint, which writes the board image (.oxb), and by the firmware build, whose build.rs generates the link layout, the executors, the spawn lists and the topic types. The binary is converted with llvm-objcopy, stamped with its length and CRC by fwstamp and flashed at 0x08000000 (0x08004000 after a kept bootloader); the image goes to sector 11 at 0x080E0000; parameters live in sectors 10 and 9 (two slots). At boot the firmware loads parameters, reads and checks the image, checks its own CRC, sets up the sensors and ports the image names, builds the core and starts the control timer and the tasks.</desc>
   <style>
     .t { font-size: 20px; font-weight: 700; fill: #0f172a; }
     .sub { font-size: 12.5px; fill: #334155; }
@@ -105,12 +105,12 @@
   <text x="770" y="144" class="s">board image (once per board)</text>
   <text x="770" y="158" class="s">read at every boot</text>
   <rect x="760" y="172" width="180" height="74" rx="6" fill="#e2e8f0" stroke="#475569" stroke-width="1.5"/>
-  <text x="770" y="191" class="h">sector 10</text>
-  <text x="770" y="207" class="m">0x080C0000</text>
-  <text x="770" y="224" class="s">parameters, written by the</text>
-  <text x="770" y="238" class="s">firmware on Save</text>
+  <text x="770" y="191" class="h">sectors 10 and 9</text>
+  <text x="770" y="207" class="m">0x080C0000, 0x080A0000</text>
+  <text x="770" y="224" class="s">parameters in two slots,</text>
+  <text x="770" y="238" class="s">one written on each Save</text>
   <rect x="760" y="252" width="180" height="174" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
-  <text x="770" y="271" class="h">sectors 0-9 (768 KB)</text>
+  <text x="770" y="271" class="h">sectors 0-8 (640 KB)</text>
   <text x="770" y="287" class="m">0x08000000</text>
   <text x="770" y="304" class="s">the stamped firmware</text>
   <text x="770" y="326" class="s">A board that keeps its own</text>

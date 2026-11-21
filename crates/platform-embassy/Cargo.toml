@@ -12,5 +12,6 @@ publish = false
 core-types = { path = "../core-types" }
 oxi-hal = { path = "../hal", features = ["adc"] }
 oxi-board = { path = "../board", default-features = false }
+oxi-params = { path = "../params" }
 embassy-stm32 = { version = "0.6.0", features = ["stm32f405rg", "unstable-pac"] }
 cortex-m = "0.7"

@@ -308,8 +308,8 @@ region, the layout hash, the fit, a bad `[shared]`).
 ### Shared state outside the bus
 
 The bus is not the only channel between tasks. The firmware and its
-platform layer have 207 `static` items: 16 are the topics, the other 191
-(158 atomics, counting an array once; four `embassy-sync` primitives:
+platform layer have 208 `static` items: 16 are the topics, the other 192
+(159 atomics, counting an array once; four `embassy-sync` primitives:
 `escid::START`, `escid::STORE`, `syslink::DOWN`, `syslink::UP`; the log's
 five hand-written rings `log::STEPS`, `DL_REQ`, `DL_OUT`, `RING`,
 `STREAM`; ten `StaticCell` buffers; two `static mut` words that survive a
@@ -336,7 +336,7 @@ that branch at run time. `share` says how the static may be shared:
 | `share` | Meaning | Statics |
 |---|---|---|
 | `core`, no `work` | single-core, and the manifest pins its tasks to one core (control, boot and `movable = false` tasks; or a task and the tasks it starts) | 34 |
-| `image` | may be touched from several cores of one image as it is: atomics, or a one-producer ring with acquire/release indices, written by one task or only from the control core | 111 |
+| `image` | may be touched from several cores of one image as it is: atomics, or a one-producer ring with acquire/release indices, written by one task or only from the control core | 112 |
 | `core` with `work` | single-core until the stated work is done; the text says what | 43 |
 | `const` | no interior mutability (`main::FW_STAMP`, the DShot warm-up table) | 3 |
 

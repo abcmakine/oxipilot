@@ -41,6 +41,7 @@ that changes is updated in place with the reason, not silently.
 | 0031 | The bus across cores and which task runs on which core: a topic's lane chosen at build time from the board's placement table, a lock-free single-writer sequence ring between cores, the control step whole on one core |
 | 0032 | Where `unsafe` is allowed (what the language cannot express, and measured performance), the `SAFETY` note, and the per-file inventory gate |
 | 0033 | A second MCU family (STM32H757, Cube Orange+): one cargo feature per MCU table chooses the embassy chip and the platform family, build.rs checks it against the board's MCU; F4 code stays at its paths byte for byte, H7 code behind `#[path]` in the same modules; per-MCU hotpath baselines; the staged BC7 plan |
+| 0034 | A power-safe parameter store: two flash slots (sectors 10 and 9 on the F405, from the MCU table), a trailer with sequence number and CRC programmed last, the newest valid slot at boot, the old single-slot store read once |
 
 The ADR files are in the repository: `docs/adr/` (file names are still
 Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).

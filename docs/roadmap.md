@@ -187,7 +187,7 @@ Goal: other people can use it. Runs partly in parallel with C and D.
 
 | Id | Step | Done when | Who |
 |---|---|---|---|
-| E1 | Power-safe parameter store | Two slots with a sequence number; a power cut during Save keeps the old table | code |
+| E1 | Power-safe parameter store | Two slots with a sequence number; a power cut during Save keeps the old table. Code done 2026-11-21 (ADR-0034): sectors 10 and 9, host-tested with a power cut at every erase and word, old single-slot store migrated; not yet on the board | code |
 | E2 | Firmware flashing from OxiDeck | Firmware, board image and stamp check through DFU inside the app | code |
 | E3 | Vehicle identity | AUTOPILOT_VERSION with firmware version and board id; shown in OxiDeck | code |
 | E4 | Parameter metadata for ground stations | Units, ranges and descriptions generated from the table for OxiDeck and QGC | code |

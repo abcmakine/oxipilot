@@ -13,6 +13,8 @@ use core_types::{ParamId, ParamUpdate, ParamValue as Value, Timestamp};
 use oxi_mavlink::{Name16, ParamValue, param_type};
 use platform_embassy::param_flash;
 
+use crate::layout;
+
 /// Table in effect, published by the control loop.
 pub static TABLE: crate::topic::ParamsTable = crate::topic::ParamsTable::new();
 /// Changes from the ground, drained by the control loop.
@@ -23,26 +25,43 @@ pub static BOOT: AtomicU8 = AtomicU8::new(0);
 const DEFAULTS: u8 = 0;
 const LOADED: u8 = 1;
 const STORE_INVALID: u8 = 2;
-/// The save failed but a valid table was still read from flash (the erase
-/// failed before anything was programmed).
+/// The save failed and the table saved before it was read from flash (the
+/// slot it is in is never touched by a save, ADR-0034).
 const SAVE_FAILED: u8 = 3;
 const SAVED: u8 = 4;
-/// The save failed and no valid table is left in flash (erased, partly
-/// programmed or damaged): defaults are in effect.
+/// The save failed and no valid table is left in flash (only possible
+/// when none was stored before, ADR-0034): defaults are in effect.
 const SAVE_FAILED_DEFAULTS: u8 = 5;
+/// Loaded from a store in the single-slot format of F15g (migration; the
+/// next save writes the two-slot format and keeps this one as the fallback).
+const LOADED_OLD: u8 = 6;
+/// Loaded, and the other slot holds a save that did not complete (power
+/// cut during a boot that followed a Save): the table in effect is the
+/// one saved before it.
+const LOADED_SAVE_CUT: u8 = 7;
+
+// Every slot of the MCU table holds the payload and its trailer.
+const _: () = assert!(
+    layout::PARAM_SLOTS[0].length >= param_flash::SLOT_LEN
+        && layout::PARAM_SLOTS[1].length >= param_flash::SLOT_LEN
+);
 
 /// Writes a pending save, then loads the stored table over the defaults.
 /// Call before the watchdog starts.
 pub fn boot() -> Params {
-    let saved = param_flash::commit_pending();
+    let saved = param_flash::commit_pending(&layout::PARAM_SLOTS);
+    let found = param_flash::open(&layout::PARAM_SLOTS);
     let mut p = Params::new(&DEFS);
     let loaded = p.load(param_flash::stored());
     let code = match (saved, loaded) {
-        // What is in effect after a failed save is what the load found,
-        // not "the previous table": the erase may already have removed it.
+        // A failed save leaves the slot that was current untouched
+        // (ADR-0034): what loads is that table, or defaults when there
+        // was none.
         (Some(Err(_)), Ok(_)) => SAVE_FAILED,
         (Some(Err(_)), Err(_)) => SAVE_FAILED_DEFAULTS,
-        (Some(Ok(())), Ok(_)) => SAVED,
+        (Some(Ok(_)), Ok(_)) => SAVED,
+        (None, Ok(_)) if found.format == param_flash::Format::Legacy => LOADED_OLD,
+        (None, Ok(_)) if found.other_incomplete => LOADED_SAVE_CUT,
         (None, Ok(_)) => LOADED,
         (_, Err(oxi_params::StorageError::BadChecksum)) => STORE_INVALID,
         (_, Err(_)) => DEFAULTS,
@@ -152,10 +171,12 @@ pub fn fault_text() -> &'static str {
 pub fn boot_text() -> &'static str {
     match BOOT.load(Ordering::Relaxed) {
         LOADED => "params: loaded from flash",
+        LOADED_OLD => "params: loaded (old format)",
+        LOADED_SAVE_CUT => "params: loaded, last Save did not complete",
         SAVED => "params: saved and loaded",
         STORE_INVALID => "params: stored table corrupt, defaults",
         SAVE_FAILED => "params: SAVE FAILED, stored table kept",
-        SAVE_FAILED_DEFAULTS => "params: SAVE FAILED, flash erased, defaults",
+        SAVE_FAILED_DEFAULTS => "params: SAVE FAILED, nothing stored, defaults",
         _ => "params: defaults (nothing stored)",
     }
 }

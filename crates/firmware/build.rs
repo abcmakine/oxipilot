@@ -82,6 +82,7 @@ fn main() {
         fs::write(out.join("memory.x"), memory.replace(line, &moved)).expect("write memory.x");
         println!("cargo:rustc-link-search={}", out.display());
     }
+    let store = param_slots(&dir, origin, len);
     fs::write(
         out.join("layout.rs"),
         format!(
@@ -90,11 +91,44 @@ fn main() {
              /// Where the firmware starts after it (board.app_offset; 0: at the base).\n\
              pub const APP_OFFSET: usize = {offset:#x};\n\
              /// Length of the firmware region from that start.\n\
-             pub const APP_LEN: usize = {:#x};\n",
+             pub const APP_LEN: usize = {:#x};\n{store}",
             len - offset
         ),
     )
     .expect("write layout.rs");
+}
+
+/// The parameter store's slots from the MCU table (`[flash]`,
+/// `[param_store]`, ADR-0034) as a `PARAM_SLOTS` constant; refuses a slot
+/// that overlaps the firmware region of `memory.x`.
+fn param_slots(dir: &Path, origin: u32, len: u32) -> String {
+    let mcu = mcu_table(dir);
+    let slots = mcu
+        .param_slots()
+        .unwrap_or_else(|e| panic!("mcu/{FIRMWARE_MCU}.toml: {e}"));
+    let end = u64::from(origin) + u64::from(len);
+    let mut s = String::from(
+        "/// The parameter store's slots, slot 0 first (MCU table `[param_store]`).\n\
+         pub const PARAM_SLOTS: [platform_embassy::param_flash::Sector; 2] = [\n",
+    );
+    for slot in slots {
+        let (a, b) = (
+            u64::from(slot.origin),
+            u64::from(slot.origin) + u64::from(slot.length),
+        );
+        assert!(
+            b <= u64::from(origin) || a >= end,
+            "mcu/{FIRMWARE_MCU}.toml: parameter sector {} ({a:#x}..{b:#x}) overlaps the firmware region of memory.x ({origin:#x}..{end:#x})",
+            slot.sector
+        );
+        let _ = writeln!(
+            s,
+            "    platform_embassy::param_flash::Sector {{ number: {}, origin: {:#010x}, length: {:#x} }},",
+            slot.sector, slot.origin, slot.length
+        );
+    }
+    s.push_str("];\n");
+    s
 }
 
 /// The FLASH line of `memory.x` and its origin and length in bytes.
