@@ -18,6 +18,15 @@ serves air, land and sea vehicles - only measurement models change.
   Joseph-form update and an innovation gate.
 - **Health:** non-finite or implausible inputs never enter; a diverged
   filter resets itself and the core sees the flags drop.
+- **Gyro saturation:** a sample with an axis at 99 % of the drivers'
+  ±2000 °/s full scale or beyond (`GYRO_SATURATED_RPS`, 34.56 rad/s) is
+  not integrated: the rotation it missed is unknown, so the attitude
+  variance grows and the attitude flag drops until the accelerometer finds
+  the tilt again (about a second still on the ground). A clipped sensor
+  reads its full scale, 1999.94 °/s at most, never more: the earlier
+  35 rad/s threshold was never reached, and a frame spun faster than full
+  scale (a nano's leg striking the floor) kept a tilt error of 10 to 15
+  degrees with the flag still up.
 
 Jacobians are analytic and checked against numeric derivatives in tests
 (for drag the right-invariant error makes the attitude column vanish).

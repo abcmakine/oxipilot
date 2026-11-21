@@ -797,3 +797,51 @@ fn fusions_do_not_starve_the_covariance_prediction() {
         assert!(est.cov_n < cfg.cov_every_n_imu * 2);
     }
 }
+
+/// Still and level, IMU only (no GNSS, no compass: a nano on the floor),
+/// the ground hint on; the gyro reads `gyro` in the first `k` of `n` samples.
+fn on_the_floor(est: &mut Estimator, t0: &mut u64, n: u64, k: u64, gyro: Vec3) {
+    for i in 0..n {
+        let t = Timestamp::from_micros(*t0 * DT_US);
+        let imu = [ImuSample {
+            t,
+            id: SensorId(0),
+            gyro_rps: if i < k { gyro } else { Vec3::ZERO },
+            accel_mps2: Vec3::new(0.0, 0.0, -G),
+            temp_c: 25.0,
+        }];
+        let _ = est.update(t, &Inputs::with_imu(&imu));
+        *t0 += 1;
+    }
+}
+
+#[test]
+fn a_gyro_clipped_at_its_full_scale_is_saturation_not_a_rotation() {
+    // The largest reading of a gyro at +-2000 deg/s (BMI088, ICM-42688-P):
+    // 32767 LSB at 16.384 LSB per deg/s, under the old 35 rad/s threshold.
+    let clipped = f32::from(i16::MAX) / 16.384 * core::f32::consts::PI / 180.0;
+    assert!(clipped < 35.0);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    est.set_ground_hint(true);
+    let mut t0 = 0;
+    on_the_floor(&mut est, &mut t0, 5000, 0, Vec3::ZERO);
+    assert!(
+        est.state(Timestamp::from_micros(t0 * DT_US))
+            .flags
+            .attitude_valid
+    );
+    // 10 ms at full scale in pitch (a leg striking the floor): the true
+    // rotation is unknown, not 20 degrees.
+    on_the_floor(&mut est, &mut t0, 10, 10, Vec3::new(0.0, clipped, 0.0));
+    let t = Timestamp::from_micros(t0 * DT_US);
+    assert!(
+        !est.state(t).flags.attitude_valid,
+        "a clipped gyro must not leave the attitude valid"
+    );
+    // Still on the floor, the tilt is found again within seconds.
+    on_the_floor(&mut est, &mut t0, 3000, 0, Vec3::ZERO);
+    let t = Timestamp::from_micros(t0 * DT_US);
+    let pitch = est.nav.q.to_euler().y;
+    assert!(est.state(t).flags.attitude_valid);
+    assert!(pitch.abs() < 0.02, "pitch {pitch} rad after 3 s still");
+}
