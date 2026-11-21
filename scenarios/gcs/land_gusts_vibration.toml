@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# HL3 (ADR-0036): the IMU's ground cue must not end a landing in the air.
+# The nano takes off to 1.5 m on its barometer, then Land at 14 s in a
+# gusty wind (2 m/s, 1.5 m/s gusts), the accelerometer carrying 2 m/s^2 of
+# motor-vibration noise per unit command. In the last metre (the estimate
+# under 1 m) a steady descent reads 1 g, which the cue takes; the probe
+# (the touchdown ramp) is called off when the accelerometer follows the
+# thrust down, so the descent goes on. The checks: Land holds until the
+# touchdown, the touchdown is not harder than on main (0.56 m/s, measured
+# on 94cb832), and it disarms on the floor.
+
+[scenario]
+name = "land_gusts_vibration"
+description = "Nano, Land from 1.5 m in gusts with vibration noise: no probe in the air ends it early"
+vehicle = "quad_nano"
+duration_s = 26.0
+seed = 91
+rate_hz = 500.0
+wind_ned_mps = [2.0, 0.0, 0.0]
+gust = { sigma_mps = 1.5, tau_s = 1.0 }
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[scenario.plant]
+accel_vib_noise_mps2 = 2.0
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "takeoff"
+alt_m = 1.5
+
+[[events]]
+t_s = 14.0
+kind = "command"
+command = "land"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.5
+to_s = 14.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 0.8
+from_s = 14.0
+
+[[assert]]
+check = "mode"
+equals = "Land"
+from_s = 14.01
+to_s = 16.3
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 25.0

@@ -77,6 +77,7 @@ use params::Params;
 mod accel_cal;
 pub mod battery;
 mod blind;
+mod ground;
 pub mod hop;
 pub mod hover;
 mod mag_cal;
@@ -101,6 +102,19 @@ const LANDING_CONFIRM: Duration = Duration::from_millis(300);
 const TOUCHDOWN_RAMP_S: f32 = 0.7;
 /// The thrust comes back this fast when the vehicle turns out to be flying.
 const TOUCHDOWN_RECOVER_S: f32 = 0.15;
+/// A landing descent that has commanded a low thrust (the maybe-landed
+/// level, idle plus 10 % of the way to hover) this long takes the IMU's
+/// ground cue whatever the height estimate says (HL3; PX4 lands on its
+/// minimum thrust after 8 s without a vertical speed; here the probe still
+/// decides, so a shorter time costs nothing in the air).
+const LOW_THRUST_CUE_S: f32 = 2.0;
+/// The height estimate this far under the arming height, m, lets the IMU's
+/// ground cue start a touchdown probe (HL3). Above it (a normal descent) the
+/// estimate-based detection is left alone: a probe in the air costs a short
+/// thrust dip, and in a steady descent near the floor the cue would come
+/// every few seconds. Flat ground is assumed, as for [`NEAR_GROUND_M`];
+/// a landing on a higher spot takes the low-thrust bound instead.
+const BELOW_ARMING_M: f32 = 0.2;
 /// Tilt limit near the ground, rad (ADR-0036): in the last
 /// [`NEAR_GROUND_M`] of a landing descent and through a commanded
 /// take-off's ramp. PX4's `MPC_TILTMAX_LND` default, 12 degrees, which PX4
@@ -490,6 +504,26 @@ pub struct Autopilot {
     near_ground: bool,
     /// The last step an IMU sample's accelerometer clipped (HL2).
     accel_clip_t: Option<Timestamp>,
+    /// The IMU's ground cue and probe for the landing descents (HL3,
+    /// ADR-0036): a way to the touchdown that does not use the height
+    /// estimate.
+    imu_ground: ground::GroundCue,
+    /// The touchdown suspicion under way came from the IMU's cue: its
+    /// thrust ramp is the probe, and only the accelerometer calls it off.
+    imu_probe: bool,
+    /// The vehicle counts as landed because the IMU's probe found the floor
+    /// (HL3): the vertical speed that kept the estimate-based detection
+    /// from seeing it does not un-land it; a take-off asked for does.
+    landed_by_imu: bool,
+    /// How long a landing descent has commanded a low thrust, s, counted up
+    /// while low and down while not (a thrust that flickers above the
+    /// threshold does not restart it) (HL3: the bound on low thrust on a
+    /// floor the estimate does not see).
+    low_thrust_s: f32,
+    /// The last step's height estimate was [`BELOW_ARMING_M`] or more under
+    /// the height the vehicle was armed at (HL3: on flat ground, a vehicle
+    /// cannot be there; the estimate has run off).
+    below_arming: bool,
     /// Arm switch state (`None` until the first reading).
     arm_sw: Option<bool>,
     /// Return switch state (`None` until the first reading).
@@ -634,6 +668,11 @@ impl Autopilot {
             stick_landing: false,
             near_ground: false,
             accel_clip_t: None,
+            imu_ground: ground::GroundCue::new(),
+            imu_probe: false,
+            landed_by_imu: false,
+            low_thrust_s: 0.0,
+            below_arming: false,
             arm_sw: None,
             rtl_sw: None,
             mode_pos: None,
@@ -1499,6 +1538,31 @@ impl Autopilot {
             .set_integrating(!maybe_landed && !hop_grounded && !suspected);
         self.near_ground =
             st.flags.vertical_valid && st.altitude_m() - self.home_alt_m < NEAR_GROUND_M;
+        self.below_arming =
+            st.flags.vertical_valid && st.altitude_m() - self.home_alt_m < -BELOW_ARMING_M;
+        // The IMU's ground cue (HL3) runs every armed step; the landing
+        // descents read it in `update_landed`.
+        if self.mode.allows_armed() {
+            let clipped_now = self.accel_clip_t == Some(t);
+            self.imu_ground.update(
+                t,
+                dt,
+                libm::sqrtf(self.accel_mps2.norm_squared()),
+                clipped_now,
+                libm::sqrtf(st.gyro_rps.norm_squared()),
+            );
+        } else {
+            self.imu_ground = ground::GroundCue::new();
+            self.imu_probe = false;
+        }
+        let low_auto = c <= idle + MAYBE_LANDED_HOVER_SHARE * (hover - idle).max(0.0);
+        self.low_thrust_s = if !self.landing_descent() || self.landed {
+            0.0
+        } else if low_auto {
+            self.low_thrust_s + dt
+        } else {
+            (self.low_thrust_s - dt).max(0.0)
+        };
         if !self.mode.allows_armed() {
             self.last_height_m = None;
         } else if st.flags.vertical_valid && st.altitude_m().is_finite() {
@@ -1785,6 +1849,7 @@ impl Autopilot {
                             // The floor carries it: landed, idle, and the
                             // failsafe's disarm 1 s later.
                             self.landed = true;
+                            self.landed_by_imu = true;
                             self.landing_since = None;
                             None
                         }
@@ -2003,6 +2068,7 @@ impl Autopilot {
         {
             h.airborne = true;
             self.landed = false;
+            self.landed_by_imu = false;
         }
         let torque = if st.flags.supports_attitude_control() {
             self.yaw_sp = st.att.to_euler().z;
@@ -2274,10 +2340,63 @@ impl Autopilot {
         let dt = self.config.dt_s();
         if self.landed {
             self.touchdown = 1.0;
-            if wants_up || (!clipped && climb > 2.0 * STILL_CLIMB_MPS) {
+            self.imu_probe = false;
+            let climbing = !clipped && !self.landed_by_imu && climb > 2.0 * STILL_CLIMB_MPS;
+            if wants_up || climbing {
                 self.landed = false;
+                self.landed_by_imu = false;
                 self.landing_since = None;
             }
+            return;
+        }
+        // HL3: the IMU's way to the touchdown, independent of the height
+        // estimate (ArduPilot's land detector reads no EKF height; PX4 has
+        // a ground-contact path and a minimum-thrust time). With an
+        // automatic throttle in a descent, a cue (an impact, or a steady
+        // 1 g with the rotation quiet) with the estimate under the arming
+        // height (where, on flat ground, nothing can be), or any cue after
+        // `LOW_THRUST_CUE_S` of low thrust in a landing descent, starts the touchdown ramp as the probe; the floor keeps
+        // the specific force where it was, the air does not, and only the
+        // accelerometer calls this ramp off.
+        let auto = !self.manual_throttle() && self.hop.is_none();
+        if auto && wants_down && self.imu_probe {
+            if self.imu_ground.air() {
+                self.imu_ground.abort(t);
+                self.imu_probe = false;
+                self.landing_since = None;
+            } else if self.touchdown > 0.0 {
+                self.touchdown = (self.touchdown - dt / TOUCHDOWN_RAMP_S).max(0.0);
+                return;
+            } else {
+                self.imu_ground.end_probe();
+                self.imu_probe = false;
+                self.landed = true;
+                self.landed_by_imu = true;
+                self.landing_since = None;
+                self.touchdown = 1.0;
+                return;
+            }
+        } else if self.imu_probe {
+            // The descent is no longer wanted (a take-off asked for).
+            self.imu_ground.end_probe();
+            self.imu_probe = false;
+            self.landing_since = None;
+        }
+        let low_long = self.low_thrust_s >= LOW_THRUST_CUE_S;
+        if auto
+            && wants_down
+            && self.landing_since.is_none()
+            && (self.below_arming || low_long)
+            && self.imu_ground.cue(t)
+        {
+            self.imu_ground.start_probe();
+            self.imu_probe = true;
+            // The confirm is the cue's own settle time: the ramp starts now.
+            self.landing_since = Some(Timestamp::from_micros(
+                t.as_micros()
+                    .saturating_sub(LANDING_CONFIRM.as_micros().unsigned_abs()),
+            ));
+            self.touchdown = (self.touchdown - dt / TOUCHDOWN_RAMP_S).max(0.0);
             return;
         }
         if !(wants_down && still) {
@@ -2982,6 +3101,7 @@ impl Autopilot {
                     self.rc_used = self.rc_needed() || self.rc_ok(t);
                     self.gcs_lost = false;
                     self.landed = true;
+                    self.landed_by_imu = false;
                     self.landing_since = None;
                     self.idle_since = None;
                     self.home_ne = st
