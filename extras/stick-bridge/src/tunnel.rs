@@ -20,6 +20,8 @@
 //!   up is replaced, never queued: stale sticks are worse than none.
 //! - Stick frames and the other frames (heartbeat, a ground station's
 //!   requests) take turns frame by frame, so neither starves the other.
+//! - A command (`COMMAND_LONG`: arm, the forced disarm) goes before both,
+//!   after the frame in progress only.
 //! - A frame in progress is finished first: the stream has no framing of
 //!   its own.
 
@@ -38,6 +40,8 @@ pub const VALUE_MAX: usize = 20;
 pub const QUEUE_MAX: usize = 1024;
 /// The MAVLink message id of `MANUAL_CONTROL`.
 const MANUAL_CONTROL: u32 = 69;
+/// The MAVLink message id of `COMMAND_LONG`.
+const COMMAND_LONG: u32 = 76;
 
 const fn control(start: bool, pid: u8, len_field: u8) -> u8 {
     ((start as u8) << 7) | ((pid & 0x03) << 5) | (len_field & 0x1F)
@@ -64,12 +68,10 @@ pub fn values(packet: &Packet, pid: u8) -> Vec<Vec<u8>> {
     out
 }
 
-/// Whether a MAVLink 2 frame is a stick frame.
-fn is_sticks(frame: &[u8]) -> bool {
-    frame.len() >= 10
-        && frame[0] == 0xFD
-        && u32::from(frame[7]) | u32::from(frame[8]) << 8 | u32::from(frame[9]) << 16
-            == MANUAL_CONTROL
+/// The message id of a MAVLink 2 frame.
+fn message_id(frame: &[u8]) -> Option<u32> {
+    (frame.len() >= 10 && frame[0] == 0xFD)
+        .then(|| u32::from(frame[7]) | u32::from(frame[8]) << 8 | u32::from(frame[9]) << 16)
 }
 
 /// Counters of the uplink, for the status line.
@@ -91,12 +93,15 @@ pub struct UpStats {
 #[derive(Default)]
 pub struct Uplink {
     sticks: Option<Vec<u8>>,
+    commands: VecDeque<Vec<u8>>,
     others: VecDeque<Vec<u8>>,
     queued: usize,
     /// The frame going up, how much of it went, and whether it is sticks.
     current: Option<(Vec<u8>, usize, bool)>,
     /// The last whole frame was a stick frame: an other frame is due.
     sticks_went: bool,
+    /// The frame going up is a command.
+    command_now: bool,
     pid: u8,
     backlog: VecDeque<Vec<u8>>,
     stats: UpStats,
@@ -105,11 +110,19 @@ pub struct Uplink {
 impl Uplink {
     /// Takes a MAVLink frame for the vehicle; false when it was refused.
     pub fn push(&mut self, frame: &[u8]) -> bool {
-        if is_sticks(frame) {
-            if self.sticks.replace(frame.to_vec()).is_some() {
-                self.stats.sticks_replaced += 1;
+        match message_id(frame) {
+            Some(MANUAL_CONTROL) => {
+                if self.sticks.replace(frame.to_vec()).is_some() {
+                    self.stats.sticks_replaced += 1;
+                }
+                return true;
             }
-            return true;
+            // Never refused and never behind a queue: a disarm among them.
+            Some(COMMAND_LONG) => {
+                self.commands.push_back(frame.to_vec());
+                return true;
+            }
+            _ => {}
         }
         if self.queued + frame.len() > QUEUE_MAX {
             self.stats.others_refused += 1;
@@ -128,6 +141,7 @@ impl Uplink {
     /// for it is sent later).
     pub fn clear(&mut self) {
         self.sticks = None;
+        self.commands.clear();
         self.others.clear();
         self.queued = 0;
         self.current = None;
@@ -135,6 +149,12 @@ impl Uplink {
     }
 
     fn start_frame(&mut self) {
+        if let Some(frame) = self.commands.pop_front() {
+            // Counted with the other frames; the turn order is not changed.
+            self.current = Some((frame, 0, self.sticks_went));
+            self.command_now = true;
+            return;
+        }
         let other_due = self.sticks_went || self.sticks.is_none();
         let next = if other_due && !self.others.is_empty() {
             self.others.pop_front().map(|f| (f, false))
@@ -164,6 +184,8 @@ impl Uplink {
                 let packet = tunnel::packet(&frame[at..end]);
                 if end < frame.len() {
                     self.current = Some((frame, end, sticks));
+                } else if core::mem::take(&mut self.command_now) {
+                    self.stats.others_sent += 1;
                 } else {
                     self.sticks_went = sticks;
                     if sticks {
@@ -334,6 +356,22 @@ mod tests {
             .map(|f| f[7])
             .collect();
         assert_eq!(got, vec![0, 20]);
+    }
+
+    #[test]
+    fn a_command_goes_before_sticks_and_other_frames_and_is_never_refused() {
+        let mut up = Uplink::default();
+        let big = frame(22, 200, 0);
+        while up.push(&big) {}
+        assert!(up.push(&frame(69, 18, 1)));
+        assert!(
+            up.push(&frame(76, 18, 2)),
+            "a command is taken with the queue full"
+        );
+        let first = carried(&up.next_value()).unwrap();
+        assert_eq!(first[7], 76);
+        let second = carried(&up.next_value()).unwrap();
+        assert_eq!(second[7], 69, "the sticks keep their turn after it");
     }
 
     #[test]

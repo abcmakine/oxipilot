@@ -6,10 +6,15 @@ vehicle's sticks over MAVLink (`MANUAL_CONTROL`). An optional tool
 (ADR-0038): its own workspace, not built by the gates, not part of a
 release.
 
-**State (2026-11-21): stages SB1 to SB3.** Mapping window, monitor, and
+**State (2026-11-21): stages SB1 to SB4.** Mapping window, monitor, and
 the bridge over a serial port, over Bluetooth to a Crazyflie, or to the
-simulator. The bridge sends sticks only: no arm, no disarm, no mode.
-The arm and stop switches (SB4) are not built.
+simulator.
+
+**The arm switch arms the vehicle** (off to on, throttle at the bottom);
+the arm switch off, or the stop switch on, is the forced disarm. Over a
+serial port the switch only disarms unless `--arm-on-cable` is given.
+The throttle sent is limited to `--max-throttle` (default 65 %). The
+switches are unit-tested and not yet tried on a vehicle.
 
 ```
 cargo build --release --manifest-path extras/stick-bridge/Cargo.toml

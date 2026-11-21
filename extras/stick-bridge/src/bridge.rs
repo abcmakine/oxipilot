@@ -9,9 +9,9 @@
 //!        ground station <-> bridge <-> vehicle (serial, or UDP for the simulator)
 //! ```
 //!
-//! This stage sends sticks and a heartbeat and nothing else: no arm, no
-//! disarm, no mode, no parameter. The arm and stop switches are shown,
-//! not acted on (that is stage SB4).
+//! It sends sticks, a heartbeat and, on the arm and stop switches, the
+//! arm request and the forced disarm (`switches.rs`). No mode, no
+//! parameter of its own.
 
 use std::fmt::Write as _;
 use std::io;
@@ -22,8 +22,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use oxi_mavlink::{
-    Endpoint, Heartbeat, MAX_FRAME_LEN, Name16, ParamRequestRead, ParamValue, Parser, RcChannels,
-    SysStatus, encode,
+    CommandLong, Endpoint, Heartbeat, MAX_FRAME_LEN, Name16, ParamRequestRead, ParamValue, Parser,
+    RcChannels, SysStatus, encode,
 };
 use serial2::SerialPort;
 
@@ -32,6 +32,7 @@ use crate::framer::Framer;
 use crate::input::Input;
 use crate::mapping::Mapping;
 use crate::stream::{Gate, Sticks, Stream};
+use crate::switches::{Action, Switches};
 
 /// The stick stream's period: 25 Hz, as OxiDeck's virtual sticks.
 const STICK_PERIOD: Duration = Duration::from_millis(40);
@@ -50,10 +51,26 @@ const SELF: Endpoint = Endpoint {
     compid: 191,
 };
 const MAV_TYPE_GCS: u8 = 6;
+const COMPONENT_ARM_DISARM: u16 = 400;
+/// `COMPONENT_ARM_DISARM` param2 that forces the disarm, in the air too.
+const FORCE_DISARM: f32 = 21196.0;
 /// `MAV_SYS_STATUS_SENSOR_RC_RECEIVER`.
 const SENSOR_RC_RECEIVER: u32 = 1 << 16;
 const MAV_AUTOPILOT_INVALID: u8 = 8;
 const BASE_MODE_ARMED: u8 = 128;
+
+/// What `run` was asked for besides the mapping and the link.
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    /// Stop after this many seconds (`None`: until stopped).
+    pub seconds: Option<u64>,
+    /// Time a parameter read every 2 s.
+    pub ping: bool,
+    /// The highest throttle sent, percent.
+    pub max_throttle_pct: i32,
+    /// Let the arm switch arm over a serial port (propellers off).
+    pub arm_on_cable: bool,
+}
 
 /// Where the vehicle is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -219,9 +236,9 @@ pub fn run(
     map_path: &Path,
     link: &LinkSpec,
     gcs_addr: SocketAddr,
-    seconds: Option<u64>,
-    ping: bool,
+    opts: &Options,
 ) -> Result<(), String> {
+    let (seconds, ping) = (opts.seconds, opts.ping);
     let text = std::fs::read_to_string(map_path)
         .map_err(|e| format!("cannot read the mapping {}: {e}", map_path.display()))?;
     let map = Mapping::from_toml(&text).map_err(|e| format!("{}: {e}", map_path.display()))?;
@@ -247,7 +264,18 @@ pub fn run(
     });
     println!("vehicle link: {link:?}");
     println!("ground station: frames go to {gcs_addr} (UDP); connect it there");
-    println!("this stage sends sticks only: no arm, no disarm, no mode");
+    // No motor runs with a cable in: over a serial port the arm switch
+    // only disarms, unless the bench says the propellers are off.
+    let may_arm = opts.arm_on_cable || !matches!(link, LinkSpec::Serial(..));
+    println!(
+        "throttle limited to {} %; the arm switch {}",
+        opts.max_throttle_pct,
+        if may_arm {
+            "ARMS THE VEHICLE"
+        } else {
+            "cannot arm on this link"
+        }
+    );
 
     let s = Arc::clone(&shared);
     let _ = std::thread::spawn(move || vehicle_to_gcs(&s));
@@ -263,6 +291,7 @@ pub fn run(
     let mut next_ping = started + PING_PERIOD;
     // Over Bluetooth every byte counts: see `compact`.
     let narrow = matches!(link, LinkSpec::Ble(_));
+    let mut switches = Switches::default();
     let mut out = [0u8; MAX_FRAME_LEN];
     while seconds.is_none_or(|s| started.elapsed() < Duration::from_secs(s)) {
         let turn = Instant::now();
@@ -271,6 +300,11 @@ pub fn run(
             .first()
             .and_then(|(_, sample)| Sticks::read(&map, &sample));
         let gate = stream.step(sticks.as_ref());
+        // The pilot's ceiling: the stick's top is cut off, not rescaled.
+        let sticks = sticks.map(|s| Sticks {
+            throttle: s.throttle.min(opts.max_throttle_pct * 10),
+            ..s
+        });
         let vehicle = *shared
             .vehicle
             .lock()
@@ -292,6 +326,29 @@ pub fn run(
             seq = seq.wrapping_add(1);
             put(n, &out)?;
             sent += 1;
+        }
+        let fresh = vehicle
+            .heartbeat
+            .filter(|h| turn.saturating_duration_since(h.0) < VEHICLE_FRESH);
+        let sending = sticks.as_ref().filter(|_| gate == Gate::Sending);
+        let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if let Some(action) = switches.step(now_ms, sending, fresh.map(|h| h.2), may_arm) {
+            let command = CommandLong {
+                param1: if action == Action::Arm { 1.0 } else { 0.0 },
+                param2: if action == Action::Arm {
+                    0.0
+                } else {
+                    FORCE_DISARM
+                },
+                command: COMPONENT_ARM_DISARM,
+                target_system: if vehicle.sysid == 0 { 1 } else { vehicle.sysid },
+                target_component: 1,
+                ..CommandLong::default()
+            };
+            let n = encode(&command, seq, SELF, &mut out);
+            seq = seq.wrapping_add(1);
+            put(n, &out)?;
+            println!("-> {action:?}");
         }
         if turn >= next_heartbeat {
             next_heartbeat = turn + HEARTBEAT_PERIOD;
@@ -328,7 +385,15 @@ pub fn run(
             next_status = turn + STATUS_PERIOD;
             println!(
                 "{}",
-                status(gate, sticks.as_ref(), &vehicle, &shared, sent, turn)
+                status(
+                    gate,
+                    sticks.as_ref(),
+                    &vehicle,
+                    &shared,
+                    sent,
+                    turn,
+                    switches.note()
+                )
             );
         }
         std::thread::sleep(STICK_PERIOD.saturating_sub(turn.elapsed()));
@@ -424,6 +489,7 @@ fn status(
     shared: &Shared,
     sent: u64,
     now: Instant,
+    note: &str,
 ) -> String {
     let on = |s: Option<bool>| match s {
         Some(true) => "ON",
@@ -462,6 +528,11 @@ fn status(
             )
         }
         None => "vehicle: not heard".to_owned(),
+    };
+    let craft = if note.is_empty() {
+        craft
+    } else {
+        format!("{craft} | {note}")
     };
     let mut line = format!(
         "{} ({sent}) | {radio} | {craft} | frames from vehicle {}, from ground station {}",

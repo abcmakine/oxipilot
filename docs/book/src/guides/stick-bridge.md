@@ -13,14 +13,14 @@ Crazyflie.
 
 ## What is built today
 
-Stages SB1 to SB3 (2026-11-21, last built against main c92f008). Checked
+Stages SB1 to SB4 (2026-11-21, last built against main c92f008). Checked
 on the host, against the simulator and on the Crazyflie over USB and
 over Bluetooth (not armed).
 
 ```
 cargo build --release --manifest-path extras/stick-bridge/Cargo.toml
 stick-bridge map [--out FILE]
-stick-bridge run --map FILE --link LINK [--gcs ADDR] [--ping]
+stick-bridge run --map FILE --link LINK [--gcs ADDR] [--max-throttle PCT] [--ping]
 stick-bridge monitor [--seconds N]
 ```
 
@@ -42,12 +42,13 @@ and forwards every frame from the vehicle to a ground station on UDP
 (default `127.0.0.1:14550`, where OxiDeck's MAVLink source listens) and
 every datagram from there to the vehicle. A line a second says whether
 the sticks are sent, what the radio and the vehicle report, and how many
-frames went each way; when the vehicle sends no RC channels (the radio
+frames went each way, and what the last switch edge led to; when the
+vehicle sends no RC channels (the radio
 link) it says whether the vehicle reports a healthy RC input, that is,
 whether the sticks arrive. `--ping` times a parameter read every 2 s.
-**It sends sticks only:** no arm, no disarm, no
-mode. The firmware gives the four virtual channels no arm switch
-(`RC_ARM_CH` is channel 5), so sticks alone cannot arm.
+Arming is by command from the arm switch (below); the firmware gives
+the four virtual channels no arm switch of their own (`RC_ARM_CH` is
+channel 5). It sends no mode: the vehicle flies the mode it arms in.
 
 **`monitor`** prints the controller's raw axes and buttons as text.
 
@@ -149,19 +150,34 @@ radio (USB game controller) -> stick-bridge -> serial or Bluetooth -> vehicle
 - The radio's mapping (which axis is roll, which switch arms) is a TOML
   file next to the tool.
 
-## Rules of the stick stream
+## Rules of the stick stream and the switches
 
-Decided in ADR-0038. The first and the third are built (`stream.rs`); the
-switches are shown but not acted on until SB4:
+Decided in ADR-0038 and built (`stream.rs`, `switches.rs`, each with its
+tests):
 
-- nothing is sent before the throttle was seen at the bottom and the arm
-  switch off;
-- arming and disarming are commands sent on the arm switch's edges; a
-  second switch is the forced disarm;
-- the stream stops when the controller disappears or its samples are
-  older than 100 ms, and the vehicle's RC-loss rule lands it;
-- on a serial link the bridge refuses to arm unless started with an
-  explicit flag (no motor runs with the cable in).
+- Nothing is sent before the throttle was seen at the bottom with the arm
+  and stop switches off.
+- **The arm switch arms the vehicle.** Off to on asks the vehicle to arm
+  (`COMPONENT_ARM_DISARM`), only while the stream runs, the throttle is
+  at the bottom and the stop switch is off; an edge that does not meet
+  this is dropped and the switch has to be cycled. The request is
+  repeated up to five times, 400 ms apart, until the vehicle reports
+  armed, and never again after that: a vehicle that disarmed itself is
+  not armed again by a switch left on. Whether it arms is the vehicle's
+  decision (its own checks).
+- **Off is off.** The arm switch going off, and the stop switch being on,
+  send the forced disarm (param2 21196, honoured in the air), every
+  250 ms until the vehicle reports disarmed. This is what an RC arm
+  switch does on a board with a receiver.
+- The throttle sent is limited (`--max-throttle`, default 65 %): the top
+  of the stick is cut off, not rescaled.
+- The stream stops when the controller disappears; no command is sent
+  then, the vehicle's RC-loss rule lands it, and the arm switch has to be
+  seen off again before it can arm.
+- On a serial link the arm switch only disarms (no motor runs with the
+  cable in), unless `--arm-on-cable` says the propellers are off.
+- Over Bluetooth a command goes up before sticks and other frames, after
+  the frame in progress only, and is never refused by a full queue.
 
 ## Stages
 
@@ -170,6 +186,7 @@ switches are shown but not acted on until SB4:
 | SB1 | workspace, monitor, mapping window | done: the owner's Boxer mapped with the window |
 | SB2 | serial link, UDP router, stick stream, mapping file | done: on the Crazyflie over USB, battery out, `RC_CHANNELS` follow the sticks |
 | SB3 | Bluetooth link, round trip measured | done: sticks arrive; a parameter round trip is 0.5 s (median), see above |
-| SB4 | arm and forced-disarm switches | a hop from the radio |
+| SB4 | arm and forced-disarm switches, throttle limit | built and unit-tested (2026-11-21); on the vehicle: not yet |
 
-SB4 is not started: the numbers of SB3 are the owner's to judge first.
+SB4 was built on the owner's word after SB3's numbers (DL50): try it with the
+vehicle weighted down, and learn from that.

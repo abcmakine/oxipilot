@@ -8,7 +8,8 @@ need them and by people doing R&D". Asked whether the tool or OxiDeck
 should own the link, the owner left it to the assistant: "whichever is
 more functional and does not hold back later development" (DL46). Stages
 SB1 to SB3 are built and checked on the Crazyflie, over USB and over
-Bluetooth (DL47 to DL49); nothing here has moved a motor.
+Bluetooth (DL47 to DL49); SB4 is built and not yet tried (DL50). Nothing
+here has moved a motor.
 
 ## Context
 
@@ -63,8 +64,10 @@ Bluetooth (DL47 to DL49); nothing here has moved a motor.
    (`stick-bridge map`) that asks for one movement at a time and
    recognises it by itself; the controller is read raw, without a
    gamepad layout.
-6. **Safety rules of the stream** (to be built in SB2 and SB4, stated
-   now):
+6. **Safety rules of the stream** (built; the book page has them as
+   built, with two additions of DL50: the arm switch going off is the
+   forced disarm, as an RC arm switch, and the throttle sent is
+   limited, 65 % by default):
    - nothing is sent before the throttle has been seen at the bottom and
      the arm switch off;
    - arm and disarm are `COMMAND_LONG`s sent on the arm switch's edges;
