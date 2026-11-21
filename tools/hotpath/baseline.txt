@@ -4,7 +4,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	37085 insns	118226 bytes	167 functions
+# total	37115 insns	118278 bytes	168 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
@@ -21,7 +21,7 @@ fn	13	34	0	<oxi_drivers::imu::bmi088::I2cPort<B> as oxi_drivers::imu::bmi088::Po
 fn	285	792	0	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction
 fn	93	260	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
-fn	2397	7296	0	TIM6_DAC
+fn	2439	7444	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -63,17 +63,17 @@ fn	304	992	0	core_allocation::desaturate
 fn	211	636	0	core_autopilot::Autopilot::arm_reject_reason
 fn	122	404	0	core_autopilot::Autopilot::begin_item
 fn	38	106	0	core_autopilot::Autopilot::can_return
-fn	95	316	0	core_autopilot::Autopilot::end_hop
+fn	266	912	0	core_autopilot::Autopilot::end_hop
 fn	81	238	0	core_autopilot::Autopilot::enter_failsafe
 fn	146	428	0	core_autopilot::Autopilot::enter_land
 fn	113	348	0	core_autopilot::Autopilot::enter_return
-fn	1351	4248	0	core_autopilot::Autopilot::handle_command
+fn	1348	4240	0	core_autopilot::Autopilot::handle_command
 fn	161	400	0	core_autopilot::Autopilot::handle_commands
 fn	501	1728	0	core_autopilot::Autopilot::position_attitude_setpoint
 fn	101	312	0	core_autopilot::Autopilot::rc_ok
 fn	148	422	0	core_autopilot::Autopilot::set_mode
 fn	120	338	0	core_autopilot::Autopilot::start_mission
-fn	9987	33128	0	core_autopilot::Autopilot::step
+fn	9781	32388	0	core_autopilot::Autopilot::step
 fn	46	142	0	core_autopilot::Autopilot::stick
 fn	188	608	0	core_autopilot::Autopilot::stick_attitude_setpoint
 fn	33	104	0	core_autopilot::Autopilot::tilt_rad
@@ -97,7 +97,7 @@ fn	454	1536	0	core_estimator::Estimator::fuse_gnss_pos
 fn	134	440	0	core_estimator::Estimator::fuse_gnss_vel
 fn	181	600	0	core_estimator::Estimator::fuse_mag
 fn	398	1498	0	core_estimator::Estimator::fuse_scalar
-fn	420	1516	0	core_estimator::Estimator::on_imu
+fn	427	1528	0	core_estimator::Estimator::on_imu
 fn	18	52	0	core_estimator::Estimator::set_gyro_bias
 fn	606	2196	0	core_estimator::Estimator::state
 fn	1788	5732	0	core_estimator::Estimator::update
@@ -150,6 +150,7 @@ fn	25	76	0	oxi_bus::Topic<T,_>::publish
 fn	5	14	0	oxi_drivers::esc::dshot::command_frame
 fn	9	26	0	oxi_drivers::esc::dshot::frame
 fn	38	136	0	oxi_drivers::esc::dshot::throttle
+fn	19	44	0	oxi_drivers::imu::gyro_clipped
 fn	17	44	0	oxi_drivers::imu::icm42688p::Driver<B>::read_regs
 fn	58	172	0	oxi_log::block::BlockWriter<_>::finish
 fn	2020	5652	0	oxi_log::block::BlockWriter<_>::push
@@ -226,6 +227,7 @@ call	1	TIM6_DAC	firmware::params::hover_autosave
 call	3	TIM6_DAC	fminf
 call	2	TIM6_DAC	oxi_bus::Topic<T,_>::latest
 call	1	TIM6_DAC	oxi_bus::Topic<T,_>::publish
+call	2	TIM6_DAC	oxi_drivers::imu::gyro_clipped
 call	2	TIM6_DAC	oxi_drivers::imu::icm42688p::Driver<B>::read_regs
 call	2	TIM6_DAC	oxi_log::block::BlockWriter<_>::push
 call	1	TIM6_DAC	oxi_log::write_outputs
@@ -261,11 +263,13 @@ call	1	core_autopilot::Autopilot::begin_item	core_types::geo::LocalOrigin::to_ne
 call	1	core_autopilot::Autopilot::begin_item	fminf
 call	1	core_autopilot::Autopilot::begin_item	libm::math::cosf::cosf
 call	1	core_autopilot::Autopilot::can_return	core_estimator::Estimator::state
-call	2	core_autopilot::Autopilot::end_hop	__aeabi_ul2f
-call	1	core_autopilot::Autopilot::end_hop	__aeabi_uldivmod
-call	1	core_autopilot::Autopilot::end_hop	core_types::event::EventQueue::push
-call	1	core_autopilot::Autopilot::end_hop	fmaxf
-call	1	core_autopilot::Autopilot::end_hop	fminf
+call	4	core_autopilot::Autopilot::end_hop	__aeabi_ul2f
+call	2	core_autopilot::Autopilot::end_hop	__aeabi_uldivmod
+call	1	core_autopilot::Autopilot::end_hop	core_autopilot::Autopilot::enter_land
+call	1	core_autopilot::Autopilot::end_hop	core_estimator::Estimator::state
+call	2	core_autopilot::Autopilot::end_hop	core_types::event::EventQueue::push
+call	3	core_autopilot::Autopilot::end_hop	fmaxf
+call	2	core_autopilot::Autopilot::end_hop	fminf
 call	1	core_autopilot::Autopilot::enter_failsafe	core_estimator::Estimator::state
 call	2	core_autopilot::Autopilot::enter_failsafe	core_types::event::EventQueue::push
 call	1	core_autopilot::Autopilot::enter_land	(cold path)
@@ -288,8 +292,8 @@ call	1	core_autopilot::Autopilot::handle_command	core_autopilot::Autopilot::ente
 call	4	core_autopilot::Autopilot::handle_command	core_autopilot::Autopilot::rc_ok
 call	4	core_autopilot::Autopilot::handle_command	core_autopilot::Autopilot::set_mode
 call	1	core_autopilot::Autopilot::handle_command	core_autopilot::Autopilot::start_mission
-call	1	core_autopilot::Autopilot::handle_command	core_control::AttitudeController::reset
-call	18	core_autopilot::Autopilot::handle_command	core_estimator::Estimator::state
+call	2	core_autopilot::Autopilot::handle_command	core_control::AttitudeController::reset
+call	19	core_autopilot::Autopilot::handle_command	core_estimator::Estimator::state
 call	1	core_autopilot::Autopilot::handle_command	core_types::event::EventQueue::push
 call	1	core_autopilot::Autopilot::handle_command	fmaxf
 call	2	core_autopilot::Autopilot::handle_command	fminf
@@ -326,11 +330,12 @@ call	1	core_autopilot::Autopilot::step	__aeabi_memclr8
 call	6	core_autopilot::Autopilot::step	__aeabi_memcpy4
 call	5	core_autopilot::Autopilot::step	__aeabi_memcpy8
 call	1	core_autopilot::Autopilot::step	__aeabi_memmove4
-call	8	core_autopilot::Autopilot::step	__aeabi_ul2f
-call	4	core_autopilot::Autopilot::step	__aeabi_uldivmod
+call	4	core_autopilot::Autopilot::step	__aeabi_ul2f
+call	2	core_autopilot::Autopilot::step	__aeabi_uldivmod
 call	3	core_autopilot::Autopilot::step	core_allocation::desaturate
 call	1	core_autopilot::Autopilot::step	core_autopilot::Autopilot::begin_item
 call	1	core_autopilot::Autopilot::step	core_autopilot::Autopilot::can_return
+call	4	core_autopilot::Autopilot::step	core_autopilot::Autopilot::end_hop
 call	8	core_autopilot::Autopilot::step	core_autopilot::Autopilot::enter_failsafe
 call	1	core_autopilot::Autopilot::step	core_autopilot::Autopilot::enter_land
 call	3	core_autopilot::Autopilot::step	core_autopilot::Autopilot::enter_return
@@ -355,15 +360,15 @@ call	10	core_autopilot::Autopilot::step	core_estimator::Estimator::state
 call	1	core_autopilot::Autopilot::step	core_estimator::Estimator::update
 call	2	core_autopilot::Autopilot::step	core_mission::Mission::get
 call	3	core_autopilot::Autopilot::step	core_types::actuator::ActuatorSet::sanitize
-call	41	core_autopilot::Autopilot::step	core_types::event::EventQueue::push
+call	36	core_autopilot::Autopilot::step	core_types::event::EventQueue::push
 call	4	core_autopilot::Autopilot::step	core_types::param::ParamId::as_str
 call	7	core_autopilot::Autopilot::step	core_types::rc::RcInput::normalized
 call	1	core_autopilot::Autopilot::step	core_types::sensor::ImuSample::is_plausible
 call	7	core_autopilot::Autopilot::step	core_types::vec::Vec3::is_finite
 call	1	core_autopilot::Autopilot::step	core_vehicle::Frame::geometry
 call	2	core_autopilot::Autopilot::step	core_vehicle::Vehicle::safe_state
-call	42	core_autopilot::Autopilot::step	fmaxf
-call	55	core_autopilot::Autopilot::step	fminf
+call	38	core_autopilot::Autopilot::step	fmaxf
+call	53	core_autopilot::Autopilot::step	fminf
 call	1	core_autopilot::Autopilot::step	libm::math::acosf::acosf
 call	1	core_autopilot::Autopilot::step	libm::math::cbrtf::cbrtf
 call	8	core_autopilot::Autopilot::step	libm::math::sqrt::sqrtf
