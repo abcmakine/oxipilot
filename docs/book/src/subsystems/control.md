@@ -111,6 +111,18 @@ the small climb a 0.3 m take-off asks). A pilot's take-off in Stabilize and
 a thrust hop need no ramp: the throttle or the hop's own profile is the
 ramp. All three fly the same rate loop with the same maybe-landed rule.
 
+The hop's ramp down is open loop and as fast as its ramp up: once the
+level falls below hover the vehicle falls, it does not descend. On the
+simulated nano (hover at 0.70, OxiDeck's 1.5 s ramp and 1 s hold) 0.70
+does not leave the ground, 0.72 rises 0.39 m and lands at 2.0 m/s, 0.75
+rises 1.3 m and lands at 4.4 m/s (`scenarios/gcs/thrust_hop_hard_touchdown.toml`).
+After touchdown nothing changes until the profile reaches idle: the hop has
+no land detector, so the attitude loop and its integrator keep acting on
+a vehicle that stands on its feet at about half its weight in thrust. The
+simulated floor cannot tip a vehicle over; a real one can (bench,
+2026-11-21: three tip-overs of three at 70 % on the Crazyflie, none at
+65 %). Known behaviour, not mitigated.
+
 ### Drag fusion (ADR-0030)
 
 Without GNSS the estimator can use a multirotor's drag to observe its

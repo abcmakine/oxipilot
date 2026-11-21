@@ -164,8 +164,9 @@ const ARM_TILT_MAX_RAD: f32 = 30.0 * core::f32::consts::PI / 180.0;
 /// level thrust reaches this share of the hover thrust (`THR_HOVER`, the
 /// learned or default one). Below hover on purpose: a vehicle a little
 /// stronger than the estimate leaves the ground near it, and the estimator
-/// must not be told "standing still" in the air. The rate integrator waits
-/// for the hover thrust itself (`Hop::light`, ADR-0030).
+/// must not be told "standing still" in the air. The rate integrator does
+/// not wait for it: it is frozen only at idle + `MAYBE_LANDED_MANUAL`
+/// (ADR-0030), so it runs on the ground through most of the ramps.
 const HOP_AIRBORNE_HOVER_FRACTION: f32 = 0.9;
 /// Tilt cut-off: in a self-levelling mode a tilt beyond this, held for
 /// [`TILT_CUTOFF_T`], stops the motors. 60 degrees: twice the default stick

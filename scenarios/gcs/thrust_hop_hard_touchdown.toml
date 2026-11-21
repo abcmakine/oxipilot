@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+# Known behaviour, not mitigated (bench, 2026-11-21: the Crazyflie tipped
+# over three times of three right after the ramp down of a 70 % hop began,
+# never at 65 %). The thrust hop with OxiDeck's defaults (1.5 s ramp, 1 s
+# hold) at 0.72 on the nano plant, which hovers at 0.70: at 0.70 it stays
+# on the ground, at 0.72 it climbs open loop through the hold and the ramp
+# down, as fast as the ramp up, takes the thrust below hover at once, so
+# the vehicle falls rather than descends and lands at about 2 m/s (0.75:
+# 1.3 m up, 4.4 m/s down). Level in the air the whole time: the simulated
+# floor cannot tip a vehicle over, so the tip-over itself is not
+# reproduced; this is its precondition. When the hop's ramp down is made to
+# descend, the touchdown check below fails and is to be turned around.
+
+[scenario]
+name = "thrust_hop_hard_touchdown"
+description = "Nano, hop 2 % above hover with OxiDeck's defaults: level in the air, but a 2 m/s touchdown"
+vehicle = "quad_nano"
+duration_s = 12.0
+seed = 71
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "thrust_hop"
+ceiling = 0.72
+ramp_s = 1.5
+hold_s = 1.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "TiltCutoff"
+max = 0
+
+# Climbs well above the 5 cm the hop is meant for.
+[[assert]]
+check = "max_alt_m"
+min = 0.3
+max = 0.5
+from_s = 5.5
+
+# Level throughout: nothing in the air tips it.
+[[assert]]
+check = "max_tilt_deg"
+max = 1.0
+from_s = 5.5
+
+# The ramp down starts at 8.0 s; the touchdown is a fall.
+[[assert]]
+check = "touchdown_speed_mps"
+min = 1.5
+from_s = 8.0
+
+# Disarmed by the end of the ramp down (about 9.5 s), not before.
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 5.01
+to_s = 9.4
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 9.6

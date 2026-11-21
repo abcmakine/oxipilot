@@ -159,8 +159,9 @@ pub struct EstimatorConfig {
     pub drag_noise_mps2: f32,
     /// If the magnetometer is rejected continuously for this long, the heading is reset to it, µs.
     pub mag_reset_after_us: i64,
-    /// Gyro measurement range, rad/s (each axis). In a sample that exceeds it the
-    /// current rotation is unknown.
+    /// Gyro measurement range, rad/s (each axis). In a sample that reaches it the
+    /// current rotation is unknown (the sensor clips at its full scale, so a
+    /// saturated axis reads the full scale, never more).
     pub gyro_range_rps: f32,
     /// Added to the attitude variance for every saturated gyro sample, rad (1σ).
     pub gyro_saturation_att_sd_rad: f32,
@@ -171,6 +172,16 @@ pub struct EstimatorConfig {
     /// the next step, so the two costs never add up in one step.
     pub cov_every_n_imu: u8,
 }
+
+/// Default [`EstimatorConfig::gyro_range_rps`]: 99 % of the ±2000 °/s full
+/// scale the IMU drivers set (BMI088, ICM-42688-P). The largest reading such
+/// a sensor gives is 32767 LSB at 16.384 LSB per °/s, 1999.94 °/s or
+/// 34.906 rad/s, so a threshold of 35 rad/s was never reached by a clipped
+/// sample: a rotation faster than full scale was integrated at full scale
+/// as if it were true, the attitude went wrong by the missing part and
+/// stayed "valid" (a nano's leg striking the floor spins it faster than
+/// that).
+pub const GYRO_SATURATED_RPS: f32 = 0.99 * 2000.0 * core::f32::consts::PI / 180.0;
 
 impl EstimatorConfig {
     /// Multicopter default.
@@ -199,7 +210,7 @@ impl EstimatorConfig {
             drag_coeff_per_s: 0.0,
             drag_noise_mps2: 0.02,
             mag_reset_after_us: 5_000_000,
-            gyro_range_rps: 35.0,
+            gyro_range_rps: GYRO_SATURATED_RPS,
             gyro_saturation_att_sd_rad: 0.3,
             cov_every_n_imu: 4,
         }
@@ -602,7 +613,7 @@ impl Estimator {
     // ------------------------------------------------------------- prediction
 
     fn on_imu(&mut self, s: &ImuSample, fusing: bool) {
-        if !s.is_plausible() {
+        if !s.is_plausible() || s.gyro_rps.max_abs() >= self.cfg.gyro_range_rps {
             self.on_gyro_saturation(s);
             return;
         }
