@@ -16,8 +16,10 @@ publish = false
 [workspace]
 
 [dependencies]
-# Game controllers on Windows, Linux and macOS (Apache-2.0 OR MIT).
-gilrs = { version = "0.11", default-features = false, features = ["wgi"] }
+# Game controllers on Windows, Linux and macOS, raw (Apache-2.0 OR MIT).
+gilrs-core = "0.6"
+# The mapping window (egui and eframe: Apache-2.0 OR MIT).
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 
 [lints.rust]
 unsafe_code = "forbid"
