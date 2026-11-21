@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: Apache-2.0
+# Roadmap D6 in SITL: Return comes home and lands. The take-off of
+# poshold_light_wind (same wind, gusts, drag and wandering GNSS), then
+# the pilot flies away with full forward stick in PositionHold from 16 to
+# 22 s (POS_VEL_MAX, 5 m/s), lets go, and asks for Return at 26 s. PX4's
+# sequence: climb to RTL_RETURN_ALT (10 m) above home, fly home, loiter
+# RTL_LOITER_T (2 s), descend at FS_DESCENT_VEL, land and disarm. Nobody
+# touches the sticks after 22 s.
+
+[scenario]
+name = "return_home_and_land"
+description = "Fly 30 m away in PositionHold, command Return: climbs, comes home, lands within 3 m of the take-off point, disarms"
+vehicle = "quad_x_2kg"
+duration_s = 90.0
+seed = 502
+wind_ned_mps = [3.0, 1.5, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 16.0
+kind = "rc"
+sticks = [1500, 2000, 1500, 1500]
+
+[[events]]
+t_s = 22.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 26.0
+kind = "command"
+command = "return"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+# It really went away.
+[[assert]]
+check = "max_home_dist_m"
+min = 25.0
+to_s = 26.0
+
+[[assert]]
+check = "mode"
+equals = "ReturnToLaunch"
+from_s = 26.01
+to_s = 45.0
+
+# Climbed to the return height (10 m above home) on the way.
+[[assert]]
+check = "max_alt_m"
+min = 9.5
+max = 11.5
+from_s = 26.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.0
+to_s = 45.0
+
+# Came home: the true touchdown point within 3 m of the take-off point
+# (the receiver's 1 m wander moves where the core believes home is; up to
+# 2.3 m measured over the seeds tried).
+[[assert]]
+check = "touchdown_home_dist_m"
+max = 3.0
+from_s = 26.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 26.0
+
+[[assert]]
+check = "max_pos_error_m"
+max = 4.0
+from_s = 11.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

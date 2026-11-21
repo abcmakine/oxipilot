@@ -172,6 +172,67 @@ fn stabilize_breach_forces_return_and_blocks_manual_modes() {
 }
 
 #[test]
+fn a_land_action_lands_at_the_breach_and_not_even_return_overrides_it() {
+    // ADR-0034: with the action Land, the forced landing outside cannot be
+    // swapped for a Return (nor any other mode) by command or RC switch.
+    let mut s = Sim::new(SimConfig {
+        duration_s: 0.0,
+        seed: 46,
+        compliance: ComplianceConfig {
+            geofence: GeofenceConfig {
+                enabled: true,
+                max_radius_m: 30.0,
+                max_alt_m: 20.0,
+                margin_m: 5.0,
+                action: FenceAction::Land,
+            },
+            ..ComplianceConfig::sitl()
+        },
+        ..SimConfig::default()
+    });
+    take_off_in(&mut s, FlightMode::AltHold, 5.0);
+    // AltHold does not slow down at the fence: fly out with the pitch stick.
+    s.set_rc(Some([MID, 1700, MID, MID]));
+    let mut steps = 0;
+    while !s.step().outputs.compliance.geofence.is_outside() {
+        steps += 1;
+        assert!(steps < 40_000, "no breach in 40 s ({} m)", horizontal_m(&s));
+    }
+    run(&mut s, 0.1, |_| {});
+    assert_eq!(s.autopilot().mode(), FlightMode::SafetyOverride);
+    for c in [
+        Command::ReturnToLaunch,
+        Command::SetMode(FlightMode::ReturnToLaunch),
+        Command::SetMode(FlightMode::PositionHold),
+        Command::Land,
+    ] {
+        s.send_command(c);
+        let r = s.step();
+        assert!(
+            r.outputs.events.iter().any(|(_, e)| matches!(
+                e,
+                Event::CommandRejected {
+                    reason: RejectReason::ComplianceDenied
+                }
+            )),
+            "{c:?} was not refused"
+        );
+        assert_eq!(s.autopilot().mode(), FlightMode::SafetyOverride, "{c:?}");
+    }
+    // It lands near where it crossed the fence and disarms; never home.
+    let mut touchdown = None;
+    run(&mut s, 30.0, |r| {
+        if r.impact_speed_mps.is_some() && touchdown.is_none() {
+            let p = r.truth.pos_ned_m;
+            touchdown = Some(libm::sqrtf(p.x * p.x + p.y * p.y));
+        }
+    });
+    let d = touchdown.expect("did not land");
+    assert!(d > 24.0, "landed {d:.1} m from home");
+    assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
+}
+
+#[test]
 fn required_remote_id_gates_arming() {
     let mut s = fenced(45, true);
     s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));

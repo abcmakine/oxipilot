@@ -2379,6 +2379,12 @@ fn a_fence_forced_landing_cannot_be_left_not_even_for_land() {
             CommandSource::GroundStation,
             Command::SetMode(FlightMode::Stabilize),
         ),
+        // Nor for a Return: the configured action stands (ADR-0034).
+        cmd(CommandSource::GroundStation, Command::ReturnToLaunch),
+        cmd(
+            CommandSource::Rc,
+            Command::SetMode(FlightMode::ReturnToLaunch),
+        ),
     ] {
         let mut q = EventQueue::default();
         a.handle_command(t(3_003_000), &c, &mut q);

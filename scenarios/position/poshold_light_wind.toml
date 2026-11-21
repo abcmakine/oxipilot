@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+# Roadmap D5 in SITL: PositionHold in light wind on simulated GNSS and
+# compass. The pilot's transmitter is on throughout with the sticks
+# centred after the climb. Arm at 5 s, AltHold at 5.3 s, full throttle
+# from 5.5 to 9.5 s (a climb at ALT_VEL_UP), centred sticks, PositionHold
+# at 11 s, then a minute and a half with nobody touching anything.
+#
+# The plant: a 3.4 m/s mean wind with 1 m/s gusts on a frame with
+# realistic drag (0.5 N/(m/s)), and a GNSS whose solution wanders by 1 m
+# (1 sigma per axis, 60 s correlation) on top of its 0.5 m white noise,
+# as a single-band receiver does. The core holds its estimate still, so
+# the true position wanders with the receiver: the check is against the
+# true position, which is what an observer on the ground would measure.
+
+[scenario]
+name = "poshold_light_wind"
+description = "PositionHold in 3.4 m/s wind with gusts and a wandering GNSS: holds within a few metres"
+vehicle = "quad_x_2kg"
+duration_s = 100.0
+seed = 501
+wind_ned_mps = [3.0, 1.5, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "PositionHold"
+from_s = 11.01
+
+# Held: the true position stays within 3 m of where it was 9 s after the
+# switch, for 80 s, in the wind.
+[[assert]]
+check = "max_drift_m"
+max = 3.0
+from_s = 20.0
+
+# The estimator is fed by GNSS and compass: its position follows the true
+# one within the receiver's error, its heading within a few degrees.
+[[assert]]
+check = "max_pos_error_m"
+max = 4.0
+from_s = 11.0
+
+# The simulated field has a 4.4 degree declination (east 0.02 G of 0.26 G
+# horizontal) and the core does not correct for declination yet
+# (`mag_declination_rad` is 0, no world magnetic model): most of this
+# error is that offset, not noise.
+[[assert]]
+check = "max_heading_error_deg"
+max = 6.0
+from_s = 11.0
+
+# The climb stopped near 10 m and the height held.
+[[assert]]
+check = "min_alt_m"
+min = 7.0
+from_s = 11.0
+
+[[assert]]
+check = "max_alt_m"
+max = 13.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.0
+
+# AltHold drifted with the wind (about 4 m in the 1.5 s before the
+# switch): PositionHold brakes that at up to POS_TILT_MAX (25 degrees)
+# and the motors saturate briefly. After 15 s holding the wind and gusts
+# takes a few degrees and never saturates.
+[[assert]]
+check = "max_tilt_deg"
+max = 26.0
+from_s = 11.0
+to_s = 15.0
+
+[[assert]]
+check = "max_tilt_deg"
+max = 12.0
+from_s = 15.0
+
+[[assert]]
+check = "events"
+event = "ActuatorSaturated"
+max = 0
+from_s = 15.0

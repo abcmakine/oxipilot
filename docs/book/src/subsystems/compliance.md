@@ -12,16 +12,24 @@ the log header.
 ## Geofence
 
 A cylinder (radius, ceiling, margin) around home. Near the boundary the
-climb rate and the outward speed are limited in AltHold, PositionHold,
-Return and Mission (`Compliance::limit_climb`, `limit_velocity_ne`); a
+climb rate is limited in AltHold, PositionHold, Return and Mission
+(`Compliance::limit_climb`) and the outward speed in PositionHold,
+Return and Mission (`limit_velocity_ne`); AltHold, Stabilize and Manual
+have no horizontal speed to limit, so they can fly through it. A
 breach in the air forces the configured action (`FenceAction::Return`
 when home and position are known, otherwise, and for
 `FenceAction::Land`, the SafetyOverride descent; `FenceAction::Warn`
-only raises the event) and the operator cannot switch to an operator
-mode, Manual included, while outside (`supervise_fence`). On the ground
+only raises the event) and no mode change overrides it while outside,
+Manual and Return included (`supervise_fence`, ADR-0034). On the ground
 a breach only raises `GeofenceBreach`. **An unknown position is
 not a permission:** the verdict is `Unknown`, autonomous modes are not
 entered.
+
+The action and the cylinder are a boot configuration
+(`ComplianceConfig`), not parameters yet: the firmware flies the
+profile's 300 m / 120 m cylinder with Return. Scenarios set their own
+(`geofence = { ... }`, see [Testing](../contributing/testing.md)); the
+D7 proof in SITL is `scenarios/position/geofence_*.toml`.
 
 ## Remote ID
 

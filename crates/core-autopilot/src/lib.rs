@@ -2624,6 +2624,12 @@ impl Autopilot {
                     reject(events, RejectReason::NotArmed);
                 } else if self.mode == FlightMode::ReturnToLaunch {
                     reject(events, RejectReason::AlreadyInState);
+                } else if self.fence_forced {
+                    // The fence's forced landing (action Land, or Return
+                    // that was impossible at the breach) is not swapped for
+                    // a Return either: the configured action stands while
+                    // the vehicle is outside (ADR-0034).
+                    reject(events, RejectReason::ComplianceDenied);
                 } else if !self.can_return(t) {
                     reject(events, RejectReason::MissingSensorForMode);
                 } else {

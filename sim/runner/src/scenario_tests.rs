@@ -294,6 +294,136 @@ fn thrust_hop_and_motor_fault_events_need_their_own_fields() {
 }
 
 #[test]
+fn rc_and_mode_events_need_their_own_fields() {
+    for (body, expected) in [
+        ("kind = \"rc\"", "sticks go with"),
+        (
+            "kind = \"rc_off\"\nsticks = [1500, 1500, 1000, 1500]",
+            "sticks go with",
+        ),
+        (
+            "kind = \"rc\"\nsticks = [1500, 1500, 3000, 1500]",
+            "800..2200",
+        ),
+        (
+            "kind = \"command\"\ncommand = \"set_mode\"",
+            "flight_mode goes with",
+        ),
+        (
+            "kind = \"command\"\ncommand = \"return\"\nflight_mode = \"Land\"",
+            "flight_mode goes with",
+        ),
+    ] {
+        let e = scenario_from(&format!("[[events]]\nt_s = 1.0\n{body}\n")).unwrap_err();
+        assert!(e.contains(expected), "{body:?}: {e}");
+    }
+    // A mode name the core does not have is a parse error, not a silent no-op.
+    assert!(
+        scenario_from(
+            "[[events]]\nt_s = 1.0\nkind = \"command\"\ncommand = \"set_mode\"\nflight_mode = \"Loiter\"\n"
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn fence_gust_and_plant_values_are_range_checked_and_reach_the_run() {
+    let with = |extra: &str| {
+        parse(&format!(
+            "[scenario]\nname = \"f\"\nvehicle = \"quad_x_2kg\"\nduration_s = 1.0\n{extra}\n"
+        ))
+    };
+    for (extra, expected) in [
+        (
+            "geofence = { radius_m = 3.0, ceiling_m = 30.0, action = \"land\" }",
+            "scenario.geofence",
+        ),
+        (
+            "geofence = { radius_m = 30.0, ceiling_m = 30.0, action = \"terminate\" }",
+            "terminate",
+        ),
+        ("gust = { sigma_mps = -1.0, tau_s = 2.0 }", "scenario.gust"),
+        ("plant = { drag_ns_per_m = 5.0 }", "drag_ns_per_m 0..2"),
+        ("plant = { gnss_drift_m = 50.0 }", "gnss_drift_m 0..20"),
+    ] {
+        let e = with(extra).unwrap_err();
+        assert!(e.contains(expected), "{extra}: {e}");
+    }
+    let sc = with(
+        "geofence = { radius_m = 40.0, ceiling_m = 25.0, action = \"land\" }\n\
+         gust = { sigma_mps = 1.5, tau_s = 4.0 }\nplant = { drag_ns_per_m = 0.5 }",
+    )
+    .unwrap();
+    let c = sc.scenario.sim_config();
+    let g = c.compliance.geofence;
+    assert!(g.enabled && g.action == FenceAction::Land);
+    assert!((g.max_radius_m - 40.0).abs() < 1e-6 && (g.max_alt_m - 25.0).abs() < 1e-6);
+    // The buffer defaults to 5 m; the rest of the profile is SITL's.
+    assert!((g.margin_m - 5.0).abs() < 1e-6);
+    assert!(!c.compliance.remote_id_required);
+    assert!((c.gust.sigma_mps - 1.5).abs() < 1e-6 && (c.gust.tau_s - 4.0).abs() < 1e-6);
+    assert!((c.quad.drag_ns_per_m - 0.5).abs() < 1e-6);
+    // Without them: the SITL fence and no gusts.
+    let d = with("").unwrap().scenario.sim_config();
+    assert_eq!(d.compliance, ComplianceConfig::sitl());
+    assert!(d.gust.sigma_mps.abs() < f32::EPSILON);
+}
+
+#[test]
+fn wind_carries_a_falling_vehicle_away_from_home_and_the_home_checks_see_it() {
+    // Nothing armed: the 2 kg quad falls 10 m (about 1.4 s) with a 10 m/s
+    // wind and a draggy frame (2 N/(m/s)): it is blown well over a metre
+    // north before it lands, and the touchdown is measured from home.
+    let sc = parse(
+        "[scenario]\nname = \"w\"\nvehicle = \"quad_x_2kg\"\nduration_s = 2.0\n\
+         initial_alt_m = 10.0\nwind_ned_mps = [10.0, 0.0, 0.0]\n\
+         plant = { drag_ns_per_m = 2.0 }\n\n\
+         [[assert]]\ncheck = \"touchdown_home_dist_m\"\nmin = 1.0\n\n\
+         [[assert]]\ncheck = \"max_home_dist_m\"\nmin = 1.0\n",
+    )
+    .unwrap();
+    let r = run(&sc, None).unwrap();
+    assert!(r.passed(), "{r}");
+    // Calm air: it lands where it started.
+    let calm = run_body(
+        "[[assert]]\ncheck = \"touchdown_home_dist_m\"\nmax = 0.01\n\n\
+         [[assert]]\ncheck = \"max_home_dist_m\"\nmax = 0.01\n",
+    );
+    assert!(calm.passed(), "{calm}");
+}
+
+#[test]
+fn estimate_checks_need_the_estimate_they_measure() {
+    // No GNSS: the core never calls its position valid, so the check
+    // cannot pass by measuring nothing.
+    let r = run_body(
+        "[[events]]\nt_s = 0.0\nkind = \"sensor_fault\"\ntarget = \"gnss0\"\nmode = \"off\"\n\n\
+         [[assert]]\ncheck = \"max_pos_error_m\"\nmax = 100.0\n",
+    );
+    assert!(!r.passed());
+    assert_eq!(r.results[0].measured, "no measurement");
+}
+
+#[test]
+fn rc_and_mode_commands_reach_the_core() {
+    // On the ground: transmitter on, arm, AltHold, then the transmitter
+    // goes silent and the core sees the loss.
+    let sc = parse(
+        "[scenario]\nname = \"m\"\nvehicle = \"quad_x_2kg\"\nduration_s = 7.0\n\n\
+         [[events]]\nt_s = 0.0\nkind = \"rc\"\nsticks = [1500, 1500, 1000, 1500]\n\n\
+         [[events]]\nt_s = 5.0\nkind = \"command\"\ncommand = \"arm\"\n\n\
+         [[events]]\nt_s = 5.3\nkind = \"command\"\ncommand = \"set_mode\"\nflight_mode = \"AltHold\"\n\n\
+         [[events]]\nt_s = 6.0\nkind = \"rc_off\"\n\n\
+         [[assert]]\ncheck = \"mode\"\nequals = \"AltHold\"\nfrom_s = 5.31\nto_s = 5.99\n\n\
+         [[assert]]\ncheck = \"events\"\nevent = \"RcLost\"\nmin = 1\nfrom_s = 6.0\n\n\
+         [[assert]]\ncheck = \"events\"\nevent = \"CommandRejected\"\nmax = 0\n",
+    )
+    .unwrap();
+    let r = run(&sc, None).unwrap();
+    assert!(r.passed(), "{r}");
+}
+
+#[test]
 fn a_dead_motor_in_the_air_shows_in_the_tilt_check() {
     // 2 kg quad falling from 10 m, nothing armed: the tilt stays where the
     // plant leaves it; with a motor scale change nothing moves either (the
