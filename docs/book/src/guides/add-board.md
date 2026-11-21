@@ -9,8 +9,11 @@ that the one firmware binary reads at boot. Background:
 
 1. **Is the MCU supported?** Only the STM32F405 has a platform layer
    (`crates/platform-embassy`) and a capability table (`mcu/stm32f405.toml`).
-   A new MCU is a port: a platform crate, a memory layout, a table in
-   `mcu/` and a firmware build; that is far more than this guide.
+   The STM32H743 and H757 have tables (`mcu/stm32h743.toml`,
+   `mcu/stm32h757.toml`, sharing `mcu/family/stm32h7.toml`; ADR-0033), so
+   boards on them are linted and get an image, but no firmware runs on
+   them yet. A new MCU is a port: a platform crate, a memory layout, a
+   table in `mcu/` and a firmware build; that is far more than this guide.
 2. **Collect the facts** from the board, its schematic or the maker's
    documentation: MCU, crystal, every SPI/I2C bus and its pins, every
    UART that reaches a pad (with the silkscreen label), the sensors with
@@ -43,6 +46,20 @@ that the one firmware binary reads at boot. Background:
      `protocol`: `dshot150` / `dshot300` / `dshot600` for ESCs, or
      `brushed` with `pwm_hz` (the PWM frequency) for brushed motors on
      transistors; the firmware drives these two kinds.
+   A board whose parts need more before they answer (an STM32H7 board
+   such as the Cube Orange; schema S1,
+   [Board image](../subsystems/board-image.md#schema-s1-what-a-board-needs-before-its-sensors-answer-adr-0033))
+   also gives, only when it has them:
+   - `[board] supply` (how the core supply is wired; required when the MCU
+     table offers more than one, a wrong value can hang the boot);
+   - `[[power]]` (`name`, `pin`, `active_low`, `settle_ms`) for every rail
+     switch, in the order they are switched on;
+   - `idle_cs` on an SPI bus: the chip selects of parts no listed sensor
+     drives, held high so they do not answer on the bus;
+   - `alternatives` on a sensor whose place may carry another chip (the
+     firmware tries each by its identity register);
+   - `[storage.<use>]` (`kind = "fram"`, `bus`, `cs`) and `[heater]`
+     (`pin` and `active_low`, or `coprocessor = true`).
    Unknown fields are rejected, so a typo is an error, not a default.
 4. **IMU rotation.** Use the name Betaflight uses for this board's gyro
    alignment (`GYRO_1_ALIGN` in its target, or `align_gyro` in a CLI dump):
@@ -68,7 +85,12 @@ that the one firmware binary reads at boot. Background:
    A single-core board leaves `[placement]` out. An MCU with more than
    one image (cores built separately, `image = 1`) also needs `[shared]`
    (`region`, `origin`, `length`): the RAM region all images map, where
-   the bus's cross-image topics live.
+   the bus's cross-image topics live. Since schema S1 a table also says
+   its `family`, `embassy_chip` and `vector_table_align`, its
+   `[[memory]]`, the shared peripherals (`[periph.<name>]`), the reset
+   flags and, on a chip with a DMA request multiplexer, `[dma_mux]` with
+   `request` numbers in place of fixed `options`; members of one family
+   share a file through `[mcu] extends` (`mcu/family/stm32h7.toml`).
 6. **Lint and build the image:**
 
    ```sh

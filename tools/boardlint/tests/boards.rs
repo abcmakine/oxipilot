@@ -146,6 +146,39 @@ fn two_outputs_needing_the_same_dma_stream_are_rejected() {
 }
 
 #[test]
+fn schema_s1_mistakes_are_rejected_on_the_real_h7_table() {
+    expect_rejected(
+        "s1_bad",
+        real_mcu(),
+        &[
+            "board.supply = \"direct_smps\": the stm32h743 table offers ldo, bypass",
+            "PC13 is used in two places: power[0] sensors_3v3 and sensor.imu0.cs",
+            "bus.i2c1.idle_cs: chip selects belong to an SPI bus",
+            "storage.params and sensor.imu0 share bus `spi4`",
+            "[heater]: give either a pin of this MCU or coprocessor = true",
+        ],
+    );
+}
+
+#[test]
+fn the_cube_boards_pass_with_their_dmamux_streams() {
+    let (code, output) = run_with_tasks(
+        &real_mcu(),
+        &repo_root().join("crates/firmware/tasks.toml"),
+        &repo_root().join("boards/cube-orange.toml"),
+    );
+    assert_eq!(code, 0, "{output}");
+    for want in [
+        "spi4_rx -> dma1.s4.r83",
+        "usart2_rx -> dma2.s1.r43",
+        "out.motor[0] PE14 -> tim1_ch4",
+    ] {
+        assert!(output.contains(want), "missing '{want}'\n{output}");
+    }
+    assert!(!output.contains("error["), "{output}");
+}
+
+#[test]
 fn a_missing_mcu_table_is_a_usage_error() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/invalid_boards/no_such_mcu.toml");
     let (code, output) = run_boardlint(&real_mcu(), &[file]);

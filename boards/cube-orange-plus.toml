@@ -1,67 +1,84 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# CubePilot Cube Orange+ (STM32H757, M7 + M4; ADR-0033 stage BC7a).
+# CubePilot Cube Orange+ (STM32H757, M7 + M4; ADR-0033 stages BC7a, BC7b).
 #
-# DATA ONLY, AND PARTIAL: no firmware is built for this board yet
-# (crates/firmware is built for the stm32f405 only and refuses this file;
-# BC7b..BC7h), and only what today's schema carries is written (below:
-# what is left out and why). boardlint checks it like every board in
-# boards/.
+# NOT THE COMPLETED TARGET (2026-11-21): the owner's bench board turned out
+# to be a Cube Orange (STM32H743, boards/cube-orange.toml), which BC7c..BC7f
+# serve first. This file stays valid under schema S1 for the dual-core work
+# (BC8), which has no board on the bench; nothing here was read from a real
+# Orange+.
+#
+# DATA ONLY: no firmware is built for this board (crates/firmware is built
+# for the stm32f405 and refuses this file). boardlint checks it like every
+# board in boards/.
 #
 # Source of the wiring: ArduPilot's hwdef for this board (CubeOrangePlus
 # hwdef.dat including CubeOrange/hwdef.inc and sdcard.inc; GPL-3.0), read
 # for facts only (which pin a part is on, which bus, the crystal, the
-# bootloader's size), per the reading log in docs/temiz-oda-politikasi.md.
-# Alternate-function numbers come from mcu/stm32h757.toml, not from there.
-# Every connection is to be confirmed on the owner's board by Oxipilot's
-# own probe (WHO_AM_I, bus scans) before it is marked verified.
+# bootloader's size, the supply wiring), per the reading log in
+# docs/temiz-oda-politikasi.md. Alternate-function numbers and DMA requests
+# come from mcu/stm32h757.toml, not from there. Every connection is to be
+# confirmed by Oxipilot's own probe (WHO_AM_I, bus scans) before it is
+# marked verified.
 #
-# Known from that file and NOT expressible in this schema (ADR-0033, schema
-# stage S1), so not here:
-# - The SPI buses and everything on them, the IMUs included: boardlint asks
-#   every SPI bus for its rx/tx DMA requests, and the MCU table cannot list
-#   them (DMAMUX, see mcu/stm32h757.toml). As soon as it can:
-#     [bus.spi1] sck PA5, miso PA6, mosi PA7 (third IMU, MS5611)
-#     [bus.spi2] sck PB13, miso PB14, mosi PB15 (FRAM)
-#     [bus.spi4] sck PE2, miso PE5, mosi PE6 (isolated sensor board)
-#     [sensor.imu0] icm42688p on spi4, cs PC15 (ArduPilot's IMU instance 0,
-#       "ACCEL_EXT_CS"; newer units may carry an ICM-45686 there)
-#     [sensor.imu1] icm42688p on spi4, cs PC13 (instance 1, "GYRO_EXT_CS")
-# - Power switches that must be set before any sensor answers: PE3 enables
-#   the sensors' 3.3 V rail (high = on; the bootloader leaves it low), PA8
-#   the peripherals' 5 V rail (low = on). Without them the IMUs are
-#   unpowered.
-# - Chip selects of parts without an Oxipilot driver that share the IMU
-#   buses and must be held high: SPI1 PC2 (ICM-20649), PG1 (ICM-45686 on
-#   newer units), PD7 (MS5611); SPI4 PC14 (MS5611), PE4 (ICM-20948); PC1
-#   (an older units' magnetometer select).
-# - Two MS5611 barometers on SPI (SPI1 CS PD7, SPI4 CS PC14): no MS5611
-#   driver, and the platform has no SPI barometer path.
-# - The internal compass: AK09916 on I2C4 at 0x0C (no driver).
-# - The third IMU on SPI1 (ICM-20649, CS PC2, or ICM-45686, CS PG1): no driver.
-# - FRAM (parameter storage) on SPI2, CS PD10: no FRAM driver or schema kind.
+# The first two IMUs: an ICM-42688-P at each select on older units, an
+# ICM-45686 on newer ones (ADR-0033 open question 8): `alternatives` says
+# so, and the firmware decides by the identity register at boot; there is
+# no ICM-45686 driver yet (boardlint warns).
+#
+# Expressed here but not driven yet: the two MS5611 on SPI (the driver
+# reads I2C only), the FRAM, the heater on the IO co-processor.
+#
+# Not here:
+# - The third IMU on SPI1 (ICM-20649 at PC2 or ICM-45686 at PG1, two
+#   different selects): both selects are held idle; listing it is for when
+#   one of them is chosen on the owner's unit.
+# - The internal compass: AK09916 on I2C4 at 0x0C (no AK09916 driver).
 # - microSD on SDMMC1 (PC8..PC12, PD2): no SDMMC bus kind.
-# - The 8 MAIN outputs: they belong to the IO co-processor (an STM32F1 on
-#   USART6, PC6/PC7), not to the H757. The 6 AUX outputs are the H757's
-#   (TIM1 CH4/CH3/CH2/CH1 on PE14/PE13/PE11/PE9, TIM4 CH2/CH3 on
-#   PD13/PD14), but a DShot group needs DMA entries the MCU table cannot
-#   express yet (DMAMUX), so no [out] group is written.
+# - The 8 MAIN outputs (on the IO co-processor, USART6 PC6/PC7).
 # - USB VBUS sense (PA9), the PWM voltage select (PB4), IMU data ready
-#   (PD15), the IMU heater, the safety switch and buzzer (on the IO
-#   co-processor).
+#   (PD15), the safety switch and buzzer.
 #
 # The IMU rotations are not set: ArduPilot names ROTATION_YAW_90 (imu0) and
 # ROTATION_PITCH_180_YAW_90 (imu1), in its own driver's axis convention,
-# which is not this schema's (Betaflight's). They are measured on the bench
-# (level check, tilt test) before anything arms, as on the GEPRC F405.
+# which is not this schema's (Betaflight's). They are measured on the bench.
 
 [board]
 name = "CubePilot Cube Orange+"
 mcu = "stm32h757"
 uid = "cube-orange-plus"
-hse_mhz = 24        # ArduPilot hwdef: OSCILLATOR_HZ 24000000
-led = "PE12"        # amber FMU LED, lights when low (open drain in ArduPilot's hwdef)
+hse_mhz = 24          # hwdef: OSCILLATOR_HZ 24000000
+led = "PE12"          # amber FMU LED, lights when low (open drain in the hwdef)
 app_offset = 0x20000  # the board keeps its serial bootloader in the first 128 KB sector
+supply = "direct_smps"  # hwdef SMPS_PWR: PWR_CR3 = SMPSEN | USB33DEN
+
+[[power]]
+name = "periph_5v"    # hwdef nVDD_5V_PERIPH_EN: low = on
+pin = "PA8"
+active_low = true
+
+[[power]]
+name = "sensors_3v3"  # hwdef VDD_3V3_SENSORS_EN: high = on
+pin = "PE3"
+active_low = false
+settle_ms = 20
+
+[bus.spi1]  # third IMU, MS5611
+sck = "PA5"
+miso = "PA6"
+mosi = "PA7"
+idle_cs = ["PC2", "PG1", "PC1"]  # ICM-20649, ICM-45686 (newer units), an older magnetometer select
+
+[bus.spi2]  # FRAM
+sck = "PB13"
+miso = "PB14"
+mosi = "PB15"
+
+[bus.spi4]  # the isolated sensor board
+sck = "PE2"
+miso = "PE5"
+mosi = "PE6"
+idle_cs = ["PE4"]     # ICM-20948 on some units (hwdef MPU_EXT_CS)
 
 [bus.i2c1]  # external (GPS2 / I2C connectors)
 scl = "PB8"
@@ -74,6 +91,37 @@ sda = "PB11"
 [bus.i2c4]  # internal: AK09916 compass (no driver yet)
 scl = "PF14"
 sda = "PF15"
+
+[sensor.imu0]  # ArduPilot's instance 0, hwdef ACCEL_EXT_CS
+type = "icm42688p"
+alternatives = ["icm45686"]
+bus = "spi4"
+cs = "PC15"
+
+[sensor.imu1]  # instance 1, hwdef GYRO_EXT_CS
+type = "icm42688p"
+alternatives = ["icm45686"]
+bus = "spi4"
+cs = "PC13"
+
+[sensor.baro0]
+type = "ms5611"
+bus = "spi4"
+cs = "PC14"           # hwdef BARO_EXT_CS
+
+[sensor.baro1]
+type = "ms5611"
+bus = "spi1"
+cs = "PD7"            # hwdef BARO_CS
+
+[storage.params]
+kind = "fram"
+bus = "spi2"
+cs = "PD10"           # hwdef FRAM_CS
+
+[heater]
+coprocessor = true
+target_c = 45
 
 [uart.usart2]
 label = "TELEM1"
@@ -102,8 +150,13 @@ label = "SERIAL5"
 tx = "PE8"
 rx = "PE7"
 
-[adc]  # power brick port (ArduPilot: ADC1 inputs 14 and 15)
+# The six AUX outputs (AUX1..AUX6): TIM1 CH4/CH3/CH2/CH1, TIM4 CH2/CH3.
+[out.motor]
+pins = ["PE14", "PE13", "PE11", "PE9", "PD13", "PD14"]
+protocol = "pwm"
+
+[adc]  # power brick port (hwdef: ADC1 inputs 14 and 15)
 battery = "PA2"
 current = "PA3"
 
-[log.dest.usb]  # no log flash on the board (the microSD has no schema yet): the log streams over USB (ADR-0028)
+[log.dest.usb]

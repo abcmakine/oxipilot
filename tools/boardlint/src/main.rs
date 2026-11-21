@@ -321,14 +321,7 @@ fn check(
     Outcome::Ok
 }
 
+/// The MCU table with the family file it extends (schema S1).
 fn load_mcu(path: &Path) -> Result<McuDef, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("MCU table {} unreadable: {e}", path.display()))?;
-    mcu::parse(&text).map_err(|e| {
-        format!(
-            "MCU table {} is corrupt: {}",
-            path.display(),
-            e.to_string().trim_end()
-        )
-    })
+    mcu::load(path)
 }

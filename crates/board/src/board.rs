@@ -55,6 +55,85 @@ pub struct BoardDef {
     /// for it (`crates/firmware/build.rs`); the board image does not carry it.
     #[serde(default)]
     pub placement: Option<crate::placement::Placement>,
+    /// Power switches the firmware turns on before it touches a sensor
+    /// (`[[power]]`, schema S1, ADR-0033), in the order they are switched.
+    #[serde(default)]
+    pub power: Vec<PowerSwitch>,
+    /// Non-volatile storage chips (`[storage.<name>]`, schema S1); the key
+    /// names the chip's use (`params`).
+    #[serde(default)]
+    pub storage: BTreeMap<String, StorageDef>,
+    /// The IMU heater (`[heater]`, schema S1), when the board has one.
+    #[serde(default)]
+    pub heater: Option<HeaterDef>,
+}
+
+/// Supply configurations of an MCU's power block (`board.supply`; the
+/// MCU table's `[power] supplies` says which the chip has). The list
+/// index is the code in the board image; append only.
+pub const SUPPLIES: &[&str] = &[
+    "ldo",
+    "direct_smps",
+    "smps_1v8_ldo",
+    "smps_2v5_ldo",
+    "smps_1v8_ldo_ext",
+    "smps_2v5_ldo_ext",
+    "bypass",
+];
+
+/// Storage chip kinds (`[storage.<name>] kind`); the list index is the
+/// code in the board image. SDMMC comes later (ADR-0033).
+pub const STORAGE_KINDS: &[&str] = &["fram"];
+
+/// One `[[power]]` entry: a GPIO that switches a supply rail.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PowerSwitch {
+    /// The rail's name in boot messages (`sensors_3v3`).
+    pub name: String,
+    /// The switch's pin.
+    pub pin: String,
+    /// The rail is on when the pin is low (required: boards wire both ways).
+    pub active_low: bool,
+    /// Time the rail needs after switching on before its parts answer, ms.
+    #[serde(default)]
+    pub settle_ms: u16,
+}
+
+/// One `[storage.<name>]` entry.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StorageDef {
+    /// Chip kind ([`STORAGE_KINDS`]).
+    pub kind: String,
+    /// Its SPI bus (a `[bus.spiN]` key).
+    pub bus: String,
+    /// Chip-select pin.
+    pub cs: String,
+    /// Size in bytes, when the board's documentation gives it; absent: the
+    /// driver reads it from the chip's identification.
+    #[serde(default)]
+    pub size: Option<u32>,
+}
+
+/// The `[heater]` section: what keeps the IMU at temperature. Either a
+/// pin of this MCU (`pin`, `active_low`) or the board's IO co-processor
+/// (`coprocessor = true`), which this firmware does not drive yet.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeaterDef {
+    /// The heater's switch pin on this MCU.
+    #[serde(default)]
+    pub pin: Option<String>,
+    /// The heater is on when `pin` is low (required with `pin`).
+    #[serde(default)]
+    pub active_low: Option<bool>,
+    /// The heater is driven by the IO co-processor, not by a pin here.
+    #[serde(default)]
+    pub coprocessor: bool,
+    /// The maker's default IMU temperature, degrees C.
+    #[serde(default)]
+    pub target_c: Option<u8>,
 }
 
 /// The `[log]` section: the log destinations the board offers
@@ -163,6 +242,10 @@ pub struct BoardInfo {
     /// to arm instead of running another one silently.
     #[serde(default)]
     pub loop_hz: Option<u16>,
+    /// How the board feeds the MCU's core supply ([`SUPPLIES`]; schema S1):
+    /// a fact of the wiring, written once per power-up on an STM32H7.
+    #[serde(default)]
+    pub supply: Option<String>,
 }
 
 const fn yes() -> bool {
@@ -184,6 +267,10 @@ pub struct BusDef {
     pub scl: Option<String>,
     /// I2C data.
     pub sda: Option<String>,
+    /// SPI only: chip selects of parts on the bus that no listed sensor
+    /// drives, held high (deselected) before the bus is used (schema S1).
+    #[serde(default)]
+    pub idle_cs: Vec<String>,
 }
 
 impl BusDef {
@@ -251,6 +338,11 @@ pub struct SensorDef {
     /// Mounting rotation.
     #[serde(default)]
     pub rotation: Rotation,
+    /// Other chips that may sit at the same place (schema S1, ADR-0033
+    /// open question 8): the firmware reads the identity register at boot
+    /// and uses the first of `type`, then these, that answers.
+    #[serde(default)]
+    pub alternatives: Vec<String>,
 }
 
 /// A motor or servo output group. All pins of a group speak the same
