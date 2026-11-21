@@ -121,7 +121,9 @@ runner boots the core with the plant's hover command as `THR_HOVER` and its
 drag as `EKF_DRAG`, as an airframe file would),
 timed `[[events]]`
 (`sensor_fault` / `sensor_restore` on `imu0`, `baro0`, `gnss0`, `mag0`
-with `off`, `dropout` or `corrupt`; `command` with `command = "arm"`,
+with `off`, `dropout` or `corrupt`, or `offset`: a GNSS jump
+`offset_m = [north, east]` on `gnss0`, a compass field turned by
+`heading_deg` on `mag0`, taken back by `sensor_restore`; `command` with `command = "arm"`,
 `"disarm"`, `"takeoff"` (and `alt_m`), `"land"`, `"return"` or
 `"set_mode"` (and `flight_mode = "PositionHold"`, the core's mode name),
 sent as a ground station's; `rc` with `sticks = [roll, pitch, throttle,

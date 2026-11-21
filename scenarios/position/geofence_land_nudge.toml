@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: Apache-2.0
+# Review item F5, ADR-0035 amendment: during the forced fence landing the
+# pilot keeps a stick nudge that cannot undo the action. The flight of
+# geofence_breach_land (AltHold flown north-east out of a 30 m fence, the
+# action Land, the breach between 13 and 16 s, the stick let go at 16 s);
+# from 19 to 25 s the pilot holds the stick forward and right, which
+# points both away from home and across. The part away from home is cut
+# (`Compliance::limit_outward_ne`): the vehicle moves about 9 m across,
+# its distance from home grows by under half a metre (moving across in a
+# straight line from 37 m would add about 1 m; the wind and the braking
+# take the rest), the fence is never restored, and it lands outside where
+# it stopped. The nudge ends by itself at the suspected touchdown.
+# Before D7b the sticks did nothing in the forced landing.
+
+[scenario]
+name = "geofence_land_nudge"
+description = "Forced fence landing nudged by the pilot: it moves across, never further out, and lands outside"
+vehicle = "quad_x_2kg"
+duration_s = 45.0
+seed = 504
+wind_ned_mps = [3.0, 1.5, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[scenario.geofence]
+radius_m = 30.0
+ceiling_m = 30.0
+margin_m = 5.0
+action = "land"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "rc"
+sticks = [1500, 1700, 1500, 1500]
+
+[[events]]
+t_s = 16.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 19.0
+kind = "rc"
+sticks = [1800, 1800, 1500, 1500]
+
+[[events]]
+t_s = 25.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+min = 1
+max = 1
+
+[[assert]]
+check = "mode"
+equals = "SafetyOverride"
+from_s = 16.1
+to_s = 25.0
+
+# Moved by the stick: about 9 m across in 6 s.
+[[assert]]
+check = "max_drift_m"
+min = 5.0
+from_s = 19.0
+to_s = 25.0
+
+# Never further out: 37.4 m at 19 s; at most 37.8 m measured.
+[[assert]]
+check = "max_home_dist_m"
+max = 38.5
+from_s = 19.0
+
+[[assert]]
+check = "events"
+event = "GeofenceRestored"
+max = 0
+
+[[assert]]
+check = "touchdown_home_dist_m"
+min = 32.0
+max = 42.0
+from_s = 15.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 15.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

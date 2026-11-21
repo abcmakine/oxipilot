@@ -211,6 +211,14 @@ pub enum Event {
         /// Tilt when it acted, degrees (saturates at 180).
         tilt_deg: u8,
     },
+    /// Armed without a horizontal position (ADR-0035 amendment): no home,
+    /// so the horizontal fence and Return are unavailable until a position
+    /// arrives; the ceiling works from the arming point.
+    ArmedWithoutPosition,
+    /// A position arrived in the air after an arm without one: home is set
+    /// where the vehicle is now (not the take-off point) and the horizontal
+    /// fence acts from here.
+    HomeSetInAir,
 }
 
 /// Why a thrust hop ended. The numbers are part of the log schema.
@@ -293,7 +301,9 @@ impl Event {
             | Self::MagCalibration { .. }
             | Self::MissionRejected { .. }
             | Self::ThrustHopEnded { .. }
-            | Self::BatteryWarning { .. } => Severity::Warning,
+            | Self::BatteryWarning { .. }
+            | Self::ArmedWithoutPosition
+            | Self::HomeSetInAir => Severity::Warning,
             Self::SensorTimeout { .. }
             | Self::GeofenceBreach { .. }
             | Self::EstimatorDiverged
@@ -453,6 +463,9 @@ pub enum RejectReason {
     /// ground-station heartbeat arrived within the link timeout
     /// (`Inputs::gcs_heartbeat`): nothing would notice the link go silent.
     NoGroundStation,
+    /// `ARM_POS_REQ` is 1 and there is no horizontal position (no GNSS fix
+    /// yet): the horizontal fence and Return would be unavailable.
+    NoPosition,
 }
 
 /// Fixed-capacity event queue.

@@ -19,6 +19,13 @@
 //! there a breach is reported by [`StepResult::breached`] and the autopilot
 //! forces the configured [`FenceAction`].
 //!
+//! The two zones need different inputs (ADR-0035 amendment): the radius
+//! needs home and a horizontal position; the ceiling only the height above
+//! the arming point from the vertical estimate, so it works on a vehicle
+//! armed without a position. A zone that was breached stays breached while
+//! it cannot be evaluated (PX4 and ArduPilot keep their last result): a
+//! position dropout outside neither ends the action nor starts it again.
+//!
 //! Cause and effect follow PX4 (`GF_ACTION`, pre-arm "outside geofence")
 //! and ArduPilot (`FENCE_ACTION` with avoidance in position modes), taken
 //! from their public documentation; no code was read.
@@ -46,7 +53,8 @@ pub const APPROACH_GAIN_PER_S: f32 = 1.0;
 /// Where the vehicle is, relative to home.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct FenceInput {
-    /// Home is known (both offsets below are meaningful).
+    /// The horizontal home is known (`offset_ne_m` is meaningful). The
+    /// ceiling does not need it.
     pub home_set: bool,
     /// Horizontal position estimate usable.
     pub horizontal_valid: bool,
@@ -54,7 +62,8 @@ pub struct FenceInput {
     pub vertical_valid: bool,
     /// Position minus home, `[north, east]`, m.
     pub offset_ne_m: [f32; 2],
-    /// Height above home, m.
+    /// Height above the vertical reference (the arming point), m;
+    /// meaningful whenever `vertical_valid`, with or without home.
     pub height_m: f32,
 }
 
@@ -76,6 +85,9 @@ pub struct StepResult {
 pub struct Compliance {
     config: ComplianceConfig,
     fence: GeofenceVerdict,
+    /// The zone last found outside, kept while that zone cannot be
+    /// evaluated (`None`: no breach held).
+    held: Option<u8>,
     remote_id: RemoteIdStatus,
     remote_id_ok_at: Option<Timestamp>,
 }
@@ -87,6 +99,7 @@ impl Compliance {
         Self {
             config,
             fence: GeofenceVerdict::Unknown,
+            held: None,
             remote_id: if config.remote_id_required {
                 RemoteIdStatus::Pending
             } else {
@@ -116,12 +129,33 @@ impl Compliance {
         report: Option<RemoteIdReport>,
     ) -> StepResult {
         let was_outside = self.fence.is_outside();
-        self.fence = classify(&self.config.geofence, fence);
+        let remaining = zone_remaining(&self.config.geofence, fence);
+        // A held breach ends only when its zone is evaluated inside again.
+        if let Some(z) = self.held
+            && remaining
+                .get(usize::from(z))
+                .copied()
+                .flatten()
+                .is_some_and(|r| r >= 0.0)
+        {
+            self.held = None;
+        }
+        self.fence = match classify_remaining(&self.config.geofence, &remaining) {
+            GeofenceVerdict::Outside { zone } => {
+                self.held = Some(zone);
+                GeofenceVerdict::Outside { zone }
+            }
+            // Unknown, or inside the evaluated zone while another held one
+            // cannot be evaluated: the breach stands.
+            v => self
+                .held
+                .map_or(v, |zone| GeofenceVerdict::Outside { zone }),
+        };
         let breached = match self.fence {
             GeofenceVerdict::Outside { zone } if !was_outside => Some(zone),
             _ => None,
         };
-        let restored = was_outside && self.fence.allows_autonomous();
+        let restored = was_outside && !self.fence.is_outside();
         let remote_id_failed = self.update_remote_id(t, report);
 
         let g = &self.config.geofence;
@@ -168,6 +202,15 @@ impl Compliance {
         before != RemoteIdStatus::Failed && self.remote_id == RemoteIdStatus::Failed
     }
 
+    /// Forgets a held breach (the autopilot calls it at the disarm): on the
+    /// ground the next evaluation starts from what it can see.
+    pub fn clear_breach(&mut self) {
+        self.held = None;
+        if self.fence.is_outside() {
+            self.fence = GeofenceVerdict::Unknown;
+        }
+    }
+
     /// Height the fence allows above home, if a ceiling is active: the
     /// boundary minus the buffer (where an autonomous climb should stop).
     #[must_use]
@@ -177,11 +220,12 @@ impl Compliance {
     }
 
     /// Caps a climb rate (up positive) so the vehicle stops half a margin
-    /// under the ceiling; above that it is driven back down.
+    /// under the ceiling; above that it is driven back down. Needs only the
+    /// vertical estimate (the height is above the arming point).
     #[must_use]
     pub fn limit_climb(&self, fence: &FenceInput, climb_mps: f32) -> f32 {
         let g = &self.config.geofence;
-        if !g.enabled || !fence.home_set || !fence.vertical_valid {
+        if !g.enabled || !fence.vertical_valid {
             return climb_mps;
         }
         let stop = g.max_alt_m - 0.5 * g.margin_m;
@@ -217,35 +261,81 @@ impl Compliance {
             v_ne
         }
     }
+
+    /// Removes the outward (away from home) component of a horizontal
+    /// velocity, whatever the distance: the stick nudge during a forced
+    /// fence action may move the vehicle sideways and inward, never further
+    /// out (ADR-0035 amendment). Unchanged without home or a horizontal
+    /// position (no outward direction is known) or with the fence off.
+    #[must_use]
+    pub fn limit_outward_ne(&self, fence: &FenceInput, v_ne: [f32; 2]) -> [f32; 2] {
+        let Some(u) = self.outward_unit(fence) else {
+            return v_ne;
+        };
+        let radial = v_ne[0] * u[0] + v_ne[1] * u[1];
+        if radial > 0.0 {
+            [v_ne[0] - radial * u[0], v_ne[1] - radial * u[1]]
+        } else {
+            v_ne
+        }
+    }
+
+    /// Keeps only the component of a horizontal velocity across the way
+    /// home (perpendicular to the home direction): the nudge in a forced
+    /// Return's cruise. Unchanged where [`Self::limit_outward_ne`] is.
+    #[must_use]
+    pub fn sideways_only_ne(&self, fence: &FenceInput, v_ne: [f32; 2]) -> [f32; 2] {
+        let Some(u) = self.outward_unit(fence) else {
+            return v_ne;
+        };
+        let radial = v_ne[0] * u[0] + v_ne[1] * u[1];
+        [v_ne[0] - radial * u[0], v_ne[1] - radial * u[1]]
+    }
+
+    /// The unit vector from home to the vehicle, if it is known.
+    fn outward_unit(&self, fence: &FenceInput) -> Option<[f32; 2]> {
+        let g = &self.config.geofence;
+        if !g.enabled || !fence.home_set || !fence.horizontal_valid {
+            return None;
+        }
+        let [n, e] = fence.offset_ne_m;
+        let d = libm::sqrtf(n * n + e * e);
+        (d > 1e-3 && d.is_finite()).then(|| [n / d, e / d])
+    }
 }
 
-/// Classifies the vehicle against the cylinder; the most severe zone wins,
-/// and `Unknown` beats `Inside` (a fence that cannot be checked is not
-/// "inside").
-#[must_use]
-pub fn classify(g: &GeofenceConfig, f: &FenceInput) -> GeofenceVerdict {
-    if !g.enabled {
-        return GeofenceVerdict::Inside;
-    }
-    if !f.home_set {
-        return GeofenceVerdict::Unknown;
-    }
-    let radius = f.horizontal_valid.then(|| {
+/// Remaining distance to each zone's boundary (negative: outside), `None`
+/// where it cannot be evaluated: the radius needs home and a horizontal
+/// position, the ceiling the vertical estimate only. Zone order is the
+/// index order ([`GeofenceConfig::ZONE_RADIUS`] first).
+fn zone_remaining(g: &GeofenceConfig, f: &FenceInput) -> [Option<f32>; 2] {
+    let radius = (f.home_set && f.horizontal_valid).then(|| {
         let [n, e] = f.offset_ne_m;
         g.max_radius_m - libm::sqrtf(n * n + e * e)
     });
     let ceiling = f.vertical_valid.then_some(g.max_alt_m - f.height_m);
-    let zones = [
-        (GeofenceConfig::ZONE_RADIUS, radius),
-        (GeofenceConfig::ZONE_CEILING, ceiling),
-    ];
+    // NaN position: cannot be checked.
+    [radius, ceiling].map(|r| r.filter(|v| !v.is_nan()))
+}
 
+/// Classifies the vehicle against the cylinder; the most severe zone wins,
+/// and `Unknown` beats `Inside` (a fence that cannot be checked is not
+/// "inside"). Without memory: [`Compliance::evaluate`] also holds a breach
+/// while its zone cannot be evaluated.
+#[must_use]
+pub fn classify(g: &GeofenceConfig, f: &FenceInput) -> GeofenceVerdict {
+    classify_remaining(g, &zone_remaining(g, f))
+}
+
+fn classify_remaining(g: &GeofenceConfig, remaining: &[Option<f32>; 2]) -> GeofenceVerdict {
+    if !g.enabled {
+        return GeofenceVerdict::Inside;
+    }
+    let zones = [GeofenceConfig::ZONE_RADIUS, GeofenceConfig::ZONE_CEILING];
     let mut unknown = false;
     let mut closest: Option<(u8, f32)> = None;
-    for (zone, remaining) in zones {
-        match remaining {
-            // NaN position: cannot be checked.
-            Some(r) if r.is_nan() => unknown = true,
+    for (zone, r) in zones.into_iter().zip(remaining.iter().copied()) {
+        match r {
             Some(r) if r < 0.0 => return GeofenceVerdict::Outside { zone },
             Some(r) => {
                 if closest.is_none_or(|(_, c)| r < c) {

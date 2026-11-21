@@ -5,13 +5,16 @@
 #
 # AltHold does not limit horizontal speed (only PositionHold, Return and
 # missions slow down at the buffer), so the pilot flies out in AltHold
-# with the pitch stick held forward from 11 s and keeps it there to the
-# end. The breach (between 13 and 16 s over the seeds tried) forces
+# with the pitch stick held forward from 11 s and keeps it there until
+# 25 s. The breach (between 13 and 16 s over the seeds tried) forces
 # Return. The pilot then asks for AltHold, Stabilize, PositionHold and
 # Land, one every quarter second from 16.1 s, while still outside: every
 # one is refused (ComplianceDenied) and the mode stays Return. Return
 # brings it back inside (GeofenceRestored, 4 to 5 s after the breach),
-# home, and lands it; the pilot's forward stick does not move it. Same
+# home, and lands it; the pilot's forward stick, which points away from
+# home, does not move it: the forced Return's nudge (ADR-0035 amendment)
+# keeps only the part across the way home. The stick is let go at 25 s,
+# before the descent, where a held stick would reposition the landing. Same
 # wind, gusts, drag and wandering GNSS as the other position scenarios;
 # the touchdown is within 3 m of the take-off point because the
 # receiver's wander moves where the core believes home is.
@@ -66,6 +69,11 @@ sticks = [1500, 1500, 1500, 1500]
 t_s = 11.0
 kind = "rc"
 sticks = [1500, 1700, 1500, 1500]
+
+[[events]]
+t_s = 25.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
 
 [[events]]
 t_s = 16.1

@@ -63,6 +63,31 @@ Accepted differences: the fence action is not overridable by a mode change
 return altitude; heading held in Return; no rally points; the fence uses
 the fused estimate only.
 
+**Status (D7b, 2026-11-21; ADR-0035 amendment; SITL only, not flown):**
+
+- **F1 closed, differently from the direction above** (owner: a pilot
+  with no computer must be able to arm). Arming without a position is
+  allowed in the modes that need none and says so (`no position:
+  horizontal fence and Return off`, and `no position` on the OSD); the
+  ceiling works from the arming point; a position in the air sets home
+  there (`home set in the air, not the take-off point`); `ARM_POS_REQ` 1
+  refuses as PX4 (Return action) and ArduPilot do. Read in the sources:
+  PX4 refuses only with a Return action and otherwise allows with a
+  warning (`COM_ARM_WO_GPS` 1); INAV refuses with navigation modes unless
+  the yaw stick bypasses it.
+- **F3 closed.** The estimator reports the delta of a position and a
+  heading reset; the held points, hold heights and the yaw setpoint move
+  with it, home and waypoints do not. In PositionHold our estimator drops
+  the position before it resets it, so PositionHold has fallen back to
+  AltHold by then (finding in the D7b notes).
+- **F4 closed.** A breached zone stays breached while it cannot be
+  evaluated; restore when it is inside again.
+- **F5 closed.** A stick nudge sideways and inward during the forced
+  landing and Return's climb, sideways only in a forced Return's cruise,
+  in every Return's descent; it yields to a suspected touchdown; mode
+  changes stay refused.
+- F2 open (not nearly free after F4: see the D7b notes).
+
 ## Landing and ground handling (HL1)
 
 | Id | Sev | Gap | What the references do | Direction |

@@ -25,7 +25,69 @@ it while outside,
 Manual and Return included (`supervise_fence`, ADR-0035). On the ground
 a breach only raises `GeofenceBreach`. **An unknown position is
 not a permission:** the verdict is `Unknown`, autonomous modes are not
-entered.
+entered. During the forced action the sticks may nudge the vehicle
+sideways and inward, never further out (`limit_outward_ne`; in a forced
+Return's cruise `sideways_only_ne`): see
+[Modes](modes-and-failsafe.md#failsafe).
+
+### Zones and what each needs
+
+| Zone | Index | Needs | Without it |
+|---|---|---|---|
+| Radius | 0 (`ZONE_RADIUS`) | home and a horizontal position | not evaluated |
+| Ceiling | 1 (`ZONE_CEILING`) | the vertical estimate only: the height above the arming point (the ground reference frozen at the arm) | not evaluated |
+
+`classify` gives the most severe zone; a zone that cannot be evaluated
+makes the verdict `Unknown` unless another is outside. Before D7b the
+ceiling needed home too, so a vehicle armed without a position had no
+ceiling at all (review item F1).
+
+### The breach is kept while it cannot be checked
+
+`Compliance::evaluate` remembers the zone last found outside (`held`). While
+that zone cannot be evaluated (a GNSS dropout outside) the verdict stays
+`Outside { zone }`: the action stays in force, a fix that comes back still
+outside raises no second breach, and `restored` comes when that zone is
+evaluated inside again (whatever the other zone says). PX4's fence check
+returns without touching its last result while the position is invalid;
+ArduPilot's circle stays breached while home cannot be updated. Before
+D7b the dropout cleared the memory: with the fix back outside the action
+started again, and coming back inside during the dropout never restored
+it (review item F4). The disarm clears the memory (`clear_breach`).
+Tests: `a_breach_is_kept_while_the_position_is_unknown`,
+`a_breach_ends_when_its_own_zone_is_inside_again`,
+`the_disarm_forgets_a_held_breach`; scenario
+`geofence_dropout_outside.toml`.
+
+### Without a position
+
+ADR-0035 amendment (the owner: a pilot with no computer must be able to
+arm, fly and land; strict behaviour is a parameter):
+
+- `ARM_POS_REQ` 0 (default): the vehicle arms without a horizontal
+  position in Stabilize, AltHold or Manual; the arm raises
+  `ArmedWithoutPosition` (`no position: horizontal fence and Return off`).
+  The ceiling works. The firmware's OSD shows `no position` on its warning
+  line while a GNSS receiver is fitted and there is no position.
+- A position that arrives in the air sets home where the vehicle is then
+  (`HomeSetInAir`, `home set in the air, not the take-off point`); the
+  radius acts from there. The vertical reference stays the arming point,
+  so the ceiling does not move up. On the ground the first position is
+  home as before, without a message.
+- `ARM_POS_REQ` 1: arming without a position is refused
+  (`NoPosition`, `arm refused: no position (ARM_POS_REQ 1)`).
+
+| Reference | Without a position at arming |
+|---|---|
+| PX4 | refused when `GF_ACTION` is Return ("Geofence Return action requires valid home"); otherwise allowed with a warning (`COM_ARM_WO_GPS` 1); in-air home only with `COM_HOME_IN_AIR` |
+| ArduPilot | refused with a circle fence ("Fence requires position"); the altitude fence needs no horizontal position |
+| INAV | refused when a navigation mode is configured (`nav_extra_arming_safety`), unless the pilot holds yaw high while arming; another arming beep without a fix |
+| Oxipilot | allowed with a warning, the ceiling works, home in the air; `ARM_POS_REQ` 1 refuses |
+
+Scenarios: `ceiling_without_position.toml` (a full-throttle AltHold climb
+stops at 17.6 m under a 20 m ceiling, no GNSS), `home_set_in_air.toml`
+(home set 8.6 m from the take-off point, the 30 m fence breaches 40 m out
+and Return lands 7.7 m from the take-off point), `strict_arm_needs_position.toml`.
 
 The action and the cylinder are a boot configuration
 (`ComplianceConfig`), not parameters yet: the firmware flies the
