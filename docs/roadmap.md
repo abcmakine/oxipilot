@@ -279,12 +279,12 @@ What blocks which step:
 
 | Before | Close |
 |---|---|
-| Any board is flashed with the two-slot store (E1) | P1, P2, P5 |
-| The next Crazyflie hop (CF track) | H1, H4 |
-| Position flight leaves simulation (D4, D5) | F1, F2, F3, F4, F5; H2, H3 |
+| Any board is flashed with the two-slot store (E1, E1b) | closed in E1b (P1, P2, P5); on the board: the bench checks of ADR-0034 |
+| The next Crazyflie hop (CF track) | closed in HL2 (H1, H4); on the bench: the checks of ADR-0036 |
+| Position flight leaves simulation (D4, D5) | F2, F13 (F1, F3, F4, F5, H2, H3 closed in D7b and HL2) |
 | A board uses a DRV1 driver (E9, BC7) | D1, D2, D3 and that driver's own items |
-| The terrain check is relied on for a mission (D8) | T1, T2 |
-| A log is used to explain an incident | L1, L2 |
+| The terrain check is relied on for a mission (D8) | closed in OxiDeck (T1, T2); open: the core reporting its path constants and fence parameters |
+| A log is used to explain an incident | L1 (L2 closed in OxiDeck) |
 
 ## Order and dependencies
 
