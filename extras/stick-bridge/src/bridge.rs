@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use oxi_mavlink::{
     CommandLong, Endpoint, Heartbeat, MAX_FRAME_LEN, Name16, ParamRequestRead, ParamValue, Parser,
-    RcChannels, SysStatus, encode,
+    RcChannels, StatusText, SysStatus, encode,
 };
 use serial2::SerialPort;
 
@@ -437,6 +437,10 @@ fn vehicle_to_gcs(shared: &Shared) {
                 v.rc = Some([rc.chan1_raw, rc.chan2_raw, rc.chan3_raw, rc.chan4_raw]);
             } else if let Some(st) = f.parse::<SysStatus>() {
                 v.rc_ok = Some(st.onboard_control_sensors_health & SENSOR_RC_RECEIVER != 0);
+            } else if let Some(t) = f.parse::<StatusText>() {
+                // What the vehicle says about itself: why it refused, why it
+                // took over. Shown as it comes, not once a second.
+                println!("vehicle says: {}", t.text.as_str().unwrap_or("?"));
             } else if let Some(pv) = f.parse::<ParamValue>()
                 && pv.param_index == 0
             {
