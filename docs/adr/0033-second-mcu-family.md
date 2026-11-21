@@ -1,0 +1,374 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# ADR-0033: A second MCU family (STM32H757 on the Cube Orange+), single-core first
+
+**Status:** Proposed (2026-11-21, BC7a: design and data only; no H7 code
+yet). Stage P7 of ADR-0031.
+
+## Context
+
+- The firmware runs on one MCU, the STM32F405: `crates/platform-embassy`
+  and `crates/firmware` (outside the workspace) are built with
+  `embassy-stm32` feature `stm32f405rg`, and the platform layer programs
+  F4 registers at fixed F4 addresses.
+- The owner's Cube Orange+ carries an STM32H757 (Cortex-M7 480 MHz with a
+  double-precision FPU, plus a Cortex-M4 240 MHz). It ran ArduPilot, so a
+  serial bootloader sits at the start of its flash. ADR-0031 P7: first the
+  H7 with everything on the M7, the M4 held off; P8 adds the M4 image.
+- Owner's rules that bind the design: nothing board-specific in code (no
+  `if board == ...`; pins, rates, addresses stay in `boards/*.toml`);
+  MCU- and component-specific things stay in their own definition files;
+  do not break the existing structure to a large extent; do not limit the
+  design to the hardware at hand. `unsafe` is allowed for what the
+  language cannot express and for measured performance, with a SAFETY note
+  per use (owner, 2026-11-21; ADR-0032, in review).
+- ADR-0026: the control step's machine code is compared with a committed
+  baseline (`hotpath`); the F405 path must stay byte-identical where it can.
+
+## Survey: what assumes the F405 today
+
+Measured by reading and grepping the tree at 3aa0ecd (`crates/platform-
+embassy/src`, `crates/firmware/{src,build.rs,link,.cargo}`, `crates/board`,
+`tools/*`, `tools/ci/kapilar.sh`); there is no root `.cargo/config.toml`.
+H7 facts come from `stm32-metapac` 21.0.0's chip metadata for the
+STM32H757ZI (the data embassy-stm32 0.6.0 is built on, generated from ST's
+CubeMX database) and from embassy-stm32 0.6.0's sources; they are to be
+compared with ST RM0399 / DS12930 (not opened in this session).
+"Shared" means the same code can serve both families with addresses and
+bit positions moved into data; "per family" means a second implementation.
+
+### Build, chip selection, entry
+
+| Where | F405 assumption | H7 needs | Kind |
+|---|---|---|---|
+| `crates/firmware/Cargo.toml` | `embassy-stm32` features `stm32f405rg`, `time-driver-tim5`; `cortex-m` `critical-section-single-core` | chip `stm32h757??-cm7`; TIM5 exists (32-bit) on H7, keep; single-core critical section is right for P7 only | data (feature) |
+| `crates/platform-embassy/Cargo.toml` | also names `stm32f405rg`: two chip features would unify into one build | the chip must be chosen in one place only (the firmware) | move |
+| `crates/firmware/build.rs:47,273` | `const FIRMWARE_MCU = "stm32f405"`, asserts `board.mcu == FIRMWARE_MCU`, reads `mcu/stm32f405.toml` | the MCU of the enabled feature, checked against the board file | data |
+| `crates/firmware/src/main.rs:985` | `embassy_stm32::init(config)` | with a `-cm7`/`-cm4` chip feature embassy-stm32 has no `init`; `init_primary(config, &'static MaybeUninit<SharedData>)` (verified in `src/lib.rs`, `_dual-core`) | per family |
+| `crates/firmware/.cargo/config.toml` | triple `thumbv7em-none-eabihf`, rustflags `-Tlink.x`, no machine outliner | same triple (see Decision 3); per-family rustflags cannot key on the triple | data |
+
+### Memory, link layout, flash layout
+
+| Where | F405 assumption | H7 needs | Kind |
+|---|---|---|---|
+| `crates/firmware/link/memory.x` | FLASH `0x08000000`, 768 K ("sectors 0-9; 10 = parameters, 11 = board image"); RAM `0x20000000` 128 K | `0x20000000` is the H7's DTCM, which DMA1/DMA2 cannot reach; RAM for `.data/.bss` must be AXI SRAM (`0x24000000`, 512 K), stack and step state in DTCM (Decision 6). Flash 2 x 1 MB banks, 128 K sectors; the app starts at `0x08020000` | data (per MCU) |
+| `crates/firmware/build.rs` (`flash_region`, `app_offset`) | moves FLASH by `board.app_offset`; writes `layout.rs` | works as is for the Cube's `0x20000` | shared |
+| `crates/platform-embassy/src/board.rs:13,17` | board image at `0x080E0000` (sector 11), parameters at `0x080C0000` (sector 10) | the Cube's bootloader erases every sector above itself on each upload (bootloader section): the image cannot live in a sector of its own | data + design (Decision 7) |
+| `crates/firmware/src/main.rs:451` | boot text "no board image in flash sector 11" | text names no sector | text |
+| `crates/platform-embassy/src/param_flash.rs:21-44,160` | sector 10, F4 `FLASH` at `0x40023C00` (`KEYR` 0x04, `SR` 0x0C, `CR` 0x10; `SER` bit 1, `SNB` from bit 3, `STRT` bit 16, `LOCK` bit 31, `PSIZE` x32), save across a reset because one bank stalls on erase | H7 `FLASH` at `0x52002000`, per-bank `KEYR/CR/SR/CCR` (`LOCK` bit 0, `PG` 1, `SER` 2, `PSIZE` 4-5, `START` 7, `SNB` 8-10), 32-byte flash words with ECC; two banks, so an erase in bank 2 does not stall code in bank 1. On the Cube, parameters belong in the FRAM (Decision 7) | per family |
+| `crates/platform-embassy/src/dfu.rs:14` | system memory (ROM DFU) at `0x1FFF0000` | H7 system memory at `0x1FF00000` (to confirm in RM0399); on the Cube the normal way back is the board's own bootloader (Decision 7) | data + per board kind |
+| `crates/firmware/src/main.rs:960` | writes VTOR when `APP_OFFSET != 0` | needed on the Cube; unchanged | shared |
+| `crates/board/src/fwstamp.rs`, `tools/fwstamp` | length + CRC of the `.bin`, found by magic | MCU-independent | shared |
+| `crates/board/src/lint.rs:383` | `VECTOR_TABLE_ALIGN = 512` ("every STM32F4") | H757: 16 + 150 vectors = 664 bytes, VTOR alignment 1024; the Cube's `0x20000` passes either way | data (per MCU) |
+
+### Clock tree and timing constants
+
+| Where | F405 assumption | H7 needs | Kind |
+|---|---|---|---|
+| `crates/firmware/src/main.rs:494` (`clocks`) | HSE 4..26 MHz to a 1 MHz PLL input, `MUL336`, P /2, Q /7: 168 MHz, APB1 /4, APB2 /2, 48 MHz USB from Q | power supply first: the Cube's H757 is wired for direct SMPS (ArduPilot's hwdef: `SMPS_PWR`, which writes `PWR_CR3 = SMPSEN | USB33DEN`); embassy's default is `SupplyConfig::LDO`. The supply setting is write-once per power-up, and the bootloader has already written it: a different value is refused and can hang the boot. Then VOS, PLL1 from 24 MHz, 400 MHz at VOS1 first (480 needs VOS0), USB 48 MHz from HSI48 or PLL3, `USB33DEN` | per family |
+| `crates/platform-embassy/src/lib.rs:24` | `SYSCLK_HZ = 168_000_000`, used by `delay_ns` | from the clock setup, one place | data |
+| `crates/platform-embassy/src/{uart,i2c,spi,adc,pwm,onewire,dshot}.rs` | `PCLK1 42 MHz`, `PCLK2 84 MHz`, `PCLK1_MHZ 42`, `APB1_HZ`/`APB2_HZ`, timer clocks `SYSCLK` and `SYSCLK/2`, `TIMER_HZ 84 MHz` (exact ARR for 96 kHz), DShot bit `SYSCLK / rate` | H7 peripherals have kernel-clock muxes (`D2CCIP2R.USART234578SEL`, `SPI45SEL`, ...); every rate must come from the clock setup, not from literals | data |
+| `crates/firmware/src/main.rs:665,836,887,908,922`, `bench.rs:46`, `plainbench.rs` | TIM6 prescaler 83 (84 MHz timer clock); cycles to us as `/ 168` | prescaler and cycles-per-us from the clock setup | data |
+| `crates/firmware/src/main.rs:994` | F4 `FLASH.ACR` prefetch, I- and D-cache (the ART) | no ART on H7; the M7's L1 caches (16 K I, 16 K D) instead (Decision 6) | per family |
+
+### Peripherals
+
+| Peripheral | Where | F405 assumption | H7 (metadata) | Kind |
+|---|---|---|---|---|
+| GPIO | `gpio.rs:9,52`; `dshot.rs:74`; `bdshot.rs:45`; `onewire.rs` via `port_register` | base `0x40020000`, ports `0x400` apart, clock in `RCC_AHB1ENR` (through the F4 PAC) | GPIO v2 on both (same MODER/OTYPER/OSPEEDR/PUPDR/IDR/BSRR/AFR layout); base `0x58020000`, `0x400` apart, A..K; clock in `RCC_AHB4ENR` (`0x580244E0`), same bit per port | shared, data |
+| USART | `uart.rs` | USART v1 (`SR` 0x00, `DR` 0x04, `BRR` 0x08, `CR1` 0x0C ...), bases and `RCC_APB1ENR`/`APB2ENR` bits per instance, 1..6 only | USART v4 (`CR1` 0x00, `CR2`, `CR3`, `BRR` 0x0C, `ISR` 0x1C, `RDR` 0x24, `TDR` 0x28, FIFO, `RXINV`/`TXINV`); USART2/3, UART4/5 and USART1/6 at the same addresses as on the F4, UART7 `0x40007800`, UART8 `0x40007C00`; enables in `APB1LENR`/`APB2ENR` | per family |
+| USART RX DMA | `uart.rs:148-160` | the F405 request map is in code (USART1 DMA2 S2 ch4, ... USART6 DMA2 S1 ch5): MCU data that left its file | DMAMUX request numbers (USART2 43, USART3 45, UART4 63, USART6 71, UART7 79, UART8 81) | data (move to the MCU table) |
+| I2C | `i2c.rs:23,49,158` | I2C v1 (`CR1/CR2/CCR/TRISE`, `SB/ADDR/BTF/POS`), instances 1..3 at `0x40005400..`, `PCLK1 42 MHz` | I2C v2 (`TIMINGR`, `CR2.NBYTES/AUTOEND`, `ISR.TXIS/RXNE/TC/NACKF`); I2C1..3 same addresses, I2C4 at `0x58001C00` (D3, `APB4`); the NVIC hold logic (`hold`/`release`) is ARMv7-M and shared | per family (+ shared NVIC part) |
+| SPI | `spi.rs` | SPI v1 through the F4 PAC (`CR1.BR/CPOL/CPHA`, `SR.TXE/RXNE/BSY`, `DR`), SPI1..3, APB/8 | SPI v4 (`CFG1.MBR/DSIZE`, `CFG2`, `CR1.SPE/CSTART`, `SR.TXP/RXP/EOT`, `TXDR/RXDR`, `TSIZE`); SPI4 at `0x40013400`. `SpiDev::transaction` is in the step (hotpath baseline) | per family |
+| DMA streams | `uart.rs:164-181`, `bdshot.rs:51-52,250-400` | DMA1 `0x40026000`, DMA2 `0x40026400`, stream registers at `0x10 + 0x18 n` with `CHSEL` in `CR` bits 25-27; clocks `AHB1ENR` bits 21/22 | same stream block at DMA1 `0x40020000`, DMA2 `0x40020400`, no `CHSEL`: the request is set in `DMAMUX1` (`0x40020800`, one channel register per stream); DMA1/2 do not reach DTCM/ITCM; the D-cache needs maintenance or a non-cacheable region | shared streams + per-family request select |
+| Timers, PWM | `pwm.rs:84-126`, `onewire.rs:50,315` | bases for TIM1-4, 8-14, enables through the F4 PAC, clocks `SYSCLK`/`SYSCLK/2` | same addresses for TIM1-8, 12-14, same channel layout (CR1, EGR, CCMR1/2, CCER, PSC, ARR, CCR1..4, BDTR); TIM9-11 do not exist, TIM15-17 do; enables in `APB1LENR`/`APB2ENR` | shared, data |
+| Control timer | `main.rs:662-689,941` | TIM6, `TIM6_DAC` vector, 84 MHz | TIM6 at the same address, vector also `TIM6_DAC`; clock differs | shared, data |
+| ADC | `adc.rs` | ADC v2 (`ADCPRE`, `SMPR` 480 cycles, `CR2.SWSTART`), 12 bit | ADC v4 (16 bit, calibration, `DEEPPWD`/`ADVREGEN`, kernel clock mux); ADC12 inputs `INPn` | per family |
+| Watchdog | `watchdog.rs:12` | IWDG at `0x40003000` | IWDG1 at `0x58004800`, same `KR/PR/RLR/SR` | shared, data |
+| Reset cause | `watchdog.rs:21-29` | `RCC_CSR` `0x40023874`, flags 24..31 | `RCC_RSR` at `0x580244D0` (and per core `RCC_C1_RSR`): `RMVF` 16, `BORRSTF` 21, `PINRSTF` 22, `PORRSTF` 23, `SFTRSTF` 24, `IWDG1RSTF` 26, `WWDG1RSTF` 28, `LPWRRSTF` 30 (metadata) | shared decode, data |
+| USB | `main.rs:76,1152,1200-1208,2247,2394` | `OTG_FS` on PA11/PA12, `pac::USB_OTG_FS` registers for the IN-endpoint abort | `USB_OTG_FS` at `0x40080000` on PA11/PA12 (AF10), vector `OTG_FS`: same names; same OTG IP (`otg v1`); needs `USB33DEN` and a 48 MHz kernel clock | shared |
+| Cycle counter | `main.rs:681`, `dshot.rs:77`, `onewire.rs:61`, `bench.rs:55` | DWT `CYCCNT` at `0xE0001004`, enabled through `DCB`/`DWT` | the same, but the M7's DWT has a software lock (`DWT_LAR`): `cortex_m`'s `DWT::unlock()` before enabling (to confirm on silicon) | shared + one call |
+| Executor interrupt | `build.rs` (`IO_SWI` from the MCU's `swi`) | `UART4` | data: `mcu/stm32h757.toml` gives `SPDIF_RX` | shared |
+
+### Ports, parameters, board schema, tools
+
+| Where | F405 assumption | H7 needs |
+|---|---|---|
+| `crates/firmware/src/ports.rs:20`, `core-autopilot` params `SER1_FUNC..SER6_FUNC` | UART instances 1..6: `assign` skips any higher instance, so the Cube's UART7 and UART8 (GPS2) are never offered | `SER7_FUNC`/`SER8_FUNC` (a core parameter change: its own package, outside BC7's platform work) |
+| `crates/firmware/src/{main,mag}.rs` | status texts "bus is not i2c1..3" | the H757 has I2C4 (the Cube's internal compass) |
+| `crates/board/src/lib.rs:157`, `mcu.rs:104`, `lint.rs` (DMA solver) | `DmaSlot { dma, stream, channel 0..7 }`; `gpio_dma` "STM32F4: DMA2 only"; every SPI bus and every DShot output needs fixed DMA slots | a DMAMUX form: any stream of the controllers the table names, with a request number (schema S1) |
+| `crates/board/src/board.rs` | no power switches, no idle chip selects, no SDMMC, no FRAM kind, no memory regions | the Cube needs all of them to read a sensor (board file header) |
+| `tools/ci/kapilar.sh:27-30,173-213` (`boyut`) | budget 1 MB / 128 KB (F405), one firmware build, sections `.vector_table/.text/.rodata/.data`, RAM `.data/.bss/.uninit` | per-MCU budgets from the MCU table; extra RAM sections (`.dtcm`, `.dma`) counted |
+| `tools/ci/kapilar.sh:215-252`, `tools/hotpath` | one baseline (`baseline.txt`, root `TIM6_DAC`), "the default board"; `HOTPATH_BOARDS` against the same baseline | a baseline per MCU (Decision 5) |
+| `tools/sizecheck` | a stub ("not implemented yet") | nothing |
+| book (`guides/flash`, F15 notes) | dfu-util to `0x08000000` and the image to `0x080E0000` | the Cube is flashed through its bootloader (Decision 7) |
+
+What the survey changes in the picture: register-level code is not only
+addresses. GPIO, timers, DMA streams, IWDG, reset flags, USB and the DWT
+can be shared once their numbers are data; USART, I2C, SPI, ADC, flash
+programming, the clock and power setup, the caches/MPU and embassy's init
+need an H7 implementation. Two F4 facts sit in code today and should move
+into `mcu/stm32f405.toml` when the schema grows (the USART RX DMA map, the
+vector-table alignment), without changing the F405 binary.
+
+## Decision
+
+1. **One MCU table, one cargo feature, one family directory.**
+   - Each `mcu/<name>.toml` gets (schema S1) `family` (`stm32f4`,
+     `stm32h7`) and `embassy_chip` (`stm32f405rg`, `stm32h757??-cm7`).
+   - The firmware crate gets one feature per MCU table,
+     `mcu-stm32f405` (in `default`, so `cargo build --release` stays the
+     F405 build) and `mcu-stm32h757`; each enables exactly one
+     `embassy-stm32/<chip>` and one `platform-embassy/<family>` feature.
+     `platform-embassy` stops naming a chip; it refuses to build with no
+     family or two (`compile_error!`).
+   - `build.rs` replaces `FIRMWARE_MCU` with the one `mcu-*` feature
+     enabled, reads that MCU table, and fails the build when the board
+     file's `mcu`, the table's `embassy_chip` (checked against the
+     feature's own entry in `Cargo.toml`) or the core's `target` (against
+     `TARGET`) disagree. Nothing in code names a board; the only branch
+     is the feature, and the feature is the MCU table's name.
+   - Inside `platform-embassy` the family split is a module boundary
+     that keeps every module path: `#[cfg_attr(feature = "stm32h7", path
+     = "h7/uart.rs")] pub mod uart;` for the per-family modules
+     (`uart`, `i2c`, `spi`, `adc`, `param_flash`, `clock`, `memory`), one
+     shared file with family constants generated by `build.rs` from the
+     MCU table for the shared ones (`gpio`, `pwm`, `dshot`, `bdshot`,
+     `onewire`, `watchdog`). The F4 files stay where they are, untouched.
+   - The H7 build is `OXI_BOARD=../../boards/cube-orange-plus.toml cargo
+     build --release --no-default-features --features tier0,mcu-stm32h757
+     --target-dir target/stm32h757`, run by `kapilar.sh` (Cargo cannot
+     pick a feature from an environment variable; the script reads the
+     board's `mcu`, `build.rs` checks it).
+
+   Compared:
+
+   | Mechanism | Chooses the embassy chip? | F405 symbols and bytes | Cost |
+   |---|---|---|---|
+   | cfg emitted by `build.rs` from `OXI_BOARD` | **no**: dependency features are resolved before any build script runs | unchanged | cannot work alone; used here only for generated constants |
+   | per-family sub-crates (`platform-stm32f4`, `platform-stm32h7`) | yes, through optional dependencies | every platform symbol is renamed (`platform_embassy::spi::...` becomes `platform_stm32f4::spi::...`): the hotpath baseline must be rewritten, and shared code needs a third crate | three crates, a baseline rewrite |
+   | **one feature per MCU table + `#[path]` family files (chosen)** | yes | module paths, symbols, file paths (panic locations in `.rodata`) unchanged | two features, one checked mapping |
+
+2. **The F405 stays byte-identical.** The package that adds the
+   features and the H7 directory (BC7c) is accepted only if the F405
+   `.bin` from `llvm-objcopy -O binary` is byte for byte the one before
+   (as BC2 did), `hotpath` passes on the unchanged `baseline.txt`, and
+   `boyut` reads the same flash and RAM. F4 facts that move into the MCU
+   table become `const`s with the same values, which compile to the same
+   code; where a move cannot be shown identical it is left for later.
+
+3. **Target triple and the FPU.** Both families build for
+   `thumbv7em-none-eabihf` (`[[core]] target`, already data; the M4 of
+   P8 too). The triple's FPU is single precision; the M7 has FPv5 with
+   double precision. The core's no-`f64` rule is about the core's own
+   arithmetic and does not change. What does change: `libm`'s `f32`
+   functions use `f64` inside (the F405 baseline's step reaches
+   `__aeabi_dmul`, `__aeabi_dadd`, `__adddf3`, `__muldf3`, `__divdf3`
+   from `sinf`, `cosf`, `k_sinf`, `k_cosf`, `rem_pio2f`, `cbrtf`, and
+   `__aeabi_f2d`/`__aeabi_d2f` from `Quat::to_euler`), all soft-float
+   today. Hardware double (`-C target-cpu=cortex-m7`, plus `+fp64` if the
+   objdump shows no `vmul.f64` without it) is a separate, measured
+   package (BC7 after the end point): IEEE-754 results are the same in
+   software and hardware, which keeps replay (ADR-0006), and it is the
+   first per-family rustflag, passed by `kapilar.sh` with `--config`
+   because `.cargo/config.toml` keys on the triple both families share.
+   P7 starts without it, so the core's part of the step compiles to the
+   same instructions on both MCUs.
+
+4. **What is data and what is code.** Data in `mcu/*.toml` (schema S1):
+   memory regions, peripheral bases and RCC enable bits for the shared
+   modules, DMA (fixed slots for F4, DMAMUX request numbers for H7), the
+   vector-table alignment, the reset-flag bit map. Code per family: the
+   IP drivers named in the survey. Board data in `boards/*.toml` (schema
+   S1): power switches (pin, on level, settle time), idle chip selects
+   per bus, the supply configuration (`supply = "direct_smps"`: it is a
+   fact of the board's wiring, not of the MCU), storage kinds (FRAM;
+   SDMMC later).
+
+5. **hotpath gets a baseline per MCU.** `tools/hotpath/baseline.txt`
+   stays the F405's (no rename, no churn); the H7 gets
+   `tools/hotpath/baseline-stm32h757.txt`, written once with
+   `HOTPATH_WRITE=1` by the first package whose H7 build runs the step
+   (BC7e), with the reason in the PR. The gate builds each MCU's
+   reference board (F405: the default build; H7: the Cube) and checks it
+   against its own file. The step's driver code differs between the
+   families (SPI v4, GPIO base), so one baseline cannot serve both; while
+   the rustflags are equal, the `core_*` functions of the two baselines
+   must have equal instruction counts, which the gate can assert as a
+   cross-check.
+
+6. **Memory, caches and the MPU on the M7.**
+   - Flash: our image from `0x08020000`; code from bank 1; flash wait
+     states set by embassy for the chosen clock.
+   - DTCM (128 KB, zero wait, never cached, out of DMA1/2's reach): the
+     stack (`_stack_start` at its top in `memory.x`) and, from BC7f, the
+     control step's state (the `Autopilot`, the estimator, the IMU
+     sample), placed in a `.dtcm` section and written at boot before the
+     control interrupt starts.
+   - AXI SRAM (512 KB): `.data`, `.bss`, `.uninit` (the DFU and
+     save-pending words survive a system reset there).
+   - SRAM1-3 (D2, next to DMA1/2): a `.dma` section for every DMA buffer
+     (UART rings, the DShot capture), non-cacheable through the MPU.
+   - SRAM4 (D3): the `[shared]` region of P8, non-cacheable.
+   - ITCM (64 KB): the step reaches 118 KB of code (F405 baseline), so
+     ITCM can hold only its hottest part; whether that buys anything over
+     the 16 KB I-cache is measured (BC7f), not assumed.
+   - Order: the first boot runs with the I-cache on and the D-cache off
+     (no coherence question); the D-cache with the `.dma` MPU region
+     comes with BC7f, with a boot-time read-back of the MPU regions.
+   - `unsafe` (ADR-0032, a SAFETY note each): MPU region writes; the
+     `#[unsafe(link_section)]` statics in `.dtcm` and `.dma`; cache clean
+     and invalidate where a buffer is not in the non-cacheable region;
+     DMAMUX and stream registers (raw volatile, as today); the RTC backup
+     register and `PWR_CR1.DBP` for the bootloader handshake; H7 flash
+     programming; the M4 park stub (below); `init_primary`'s shared data
+     (P8).
+
+7. **Bootloader, flashing and where things live on the Cube.**
+
+   Known from documents (ArduPilot's bootloader and hwdef sources, read
+   for facts; see the reading log):
+   - The bootloader occupies the first 128 KB sector (bootloader hwdef:
+     `FLASH_RESERVE_START_KB 0`, `FLASH_BOOTLOADER_LOAD_KB 128`; app hwdef:
+     `FLASH_RESERVE_START_KB 128`): the application starts at
+     `0x08020000`. Its board id is 1063 (`AP_HW_CUBEORANGEPLUS`), its USB
+     ids `0x2DAE`/`0x1058`.
+   - It boots the application only when the first words are programmed
+     and the reset vector points inside `[0x08020000, 0x08020000 +
+     fw_size)`; it sets VTOR to the application start before the jump.
+     The firmware check of signed or "check firmware" builds (an app
+     descriptor with CRCs) is a build option, off by default.
+   - It waits for an uploader (by default 5 s), or stays when RTC backup
+     register 0 holds `0xB0070001` ("hold"), or boots at once on
+     `0xB0070002` and after a watchdog reset (fast-boot builds).
+   - Its upload protocol, over USB CDC (and some UARTs): command byte,
+     arguments, `EOC` `0x20`; replies `INSYNC` `0x12` then `OK` `0x10` /
+     `FAILED` `0x11` / `INVALID` `0x13`. `GET_SYNC` `0x21`; `GET_DEVICE`
+     `0x22` (bootloader revision, board id, board revision, flash size
+     for the application, ...); `CHIP_ERASE` `0x23`, which erases
+     **every** application sector; `PROG_MULTI` `0x27` (at most 64
+     bytes); `GET_CRC` `0x29`; `BOOT` `0x30`. The first words are held
+     back and written at `BOOT`, so an interrupted upload never boots.
+   - Ground stations upload `.apj` files: JSON with `board_id`, `magic`
+     `"APJFWv1"`, `image` (base64 of the zlib-compressed `.bin`),
+     `image_size` and descriptive fields.
+
+   Placement on the Cube (and on any board whose bootloader erases its
+   whole application area):
+   - `0x08000000`-`0x0801FFFF`: the board's bootloader, never written by us.
+   - `0x08020000`: our vector table and firmware, the stamp inside it as
+     today.
+   - The **board image directly after the firmware**, at the next 32-byte
+     boundary after the stamp's length; the packer (`fwstamp` grown into
+     a packer, or a sibling tool) appends it and writes the `.bin` and an
+     `.apj`. One upload carries both, so an erase never leaves a firmware
+     without its board. The F405 keeps sector 11; where the image lives
+     is a board/MCU layout fact in the table, not a branch on a board.
+   - **Parameters in the FRAM** on SPI2 (CS PD10): they survive uploads,
+     and writing them stalls nothing. Until the FRAM driver exists the
+     table lives in RAM (defaults at each boot, said in the boot line).
+   - The M4's default boot address is the start of bank 2, `0x08100000`
+     (to confirm in the option bytes). Our link keeps a tiny park stub
+     there (an initial stack pointer and a reset handler that waits for an
+     event forever), so whatever the M4's boot option, it never runs our
+     M7 code.
+   - "Reboot to bootloader" on the Cube writes the hold value to RTC
+     backup register 0 and resets: the board's bootloader stays on USB
+     and the uploader takes over. The ROM DFU (`0x1FF00000`) stays
+     reachable only as an explicit second command, because DFU can
+     overwrite the board's bootloader.
+
+   To confirm on the owner's board (read-only steps, the owner flashes):
+   the bootloader's revision, board id and application size (`GET_DEVICE`),
+   whether it is a firmware-checking or signed build, that the hold value
+   keeps it on USB, the BCM4/BCM7 option bits and the M4 boot address, the
+   chip's package (it selects the embassy feature), the direct-SMPS
+   supply, the 24 MHz crystal, that the bootloader leaves the sensor rail
+   (PE3) off.
+
+## Staged plan for the rest of BC7
+
+Each package lands alone; the F405 binary stays identical throughout.
+
+| Package | What | What it proves | Gate |
+|---|---|---|---|
+| BC7a | This ADR, `mcu/stm32h757.toml`, partial `boards/cube-orange-plus.toml` | the survey; the data the schema carries | `boardlint`, `docs` |
+| BC7b | Schema S1 (host): MCU `family`, `embassy_chip`, `vector_table_align`, `[[memory]]`, peripheral bases for the shared modules, the DMAMUX form (`dma_mux`, request numbers, stream pool); board power switches, idle chip selects, `supply`, FRAM kind; lint and image tags for them (optional, absent on the F405 boards). The Cube file completed: SPI buses, both ICM-42688-P, power switches, idle selects, AUX outputs | F405 images byte-identical (a test compares), the Cube passes, new invalid-board tests fail as meant | `boardlint`, `test` |
+| BC7c | Build plumbing: `mcu-*` features, chip feature out of `platform-embassy`, `build.rs` checks, `#[path]` skeleton for `h7/`, family constants generated from the table, `kapilar.sh` builds both | F405 `.bin` byte-identical, hotpath and size unchanged; the H7 firmware type-checks (`cargo check`) | `boyut`, `hotpath`, a new `h7` build step |
+| BC7d | H7 platform on the host: clock and power setup (direct SMPS, 400 MHz), `init_primary`, GPIO/TIM/IWDG/reset decode through the shared modules, USART v4 + DMAMUX RX, I2C v2, SPI v4, `memory.x` from the table (AXI SRAM, DTCM stack), M4 park stub, VTOR, I-cache, DWT unlock | the H7 firmware links; its size is in budget; unit tests for the data-driven parts (reset decode, DMAMUX channel index, register offsets against the metadata) | `boyut` (H7 budget), `test` |
+| BC7e | Boot on the Cube: packer (image after the firmware, `.apj` with board id 1063), reboot-to-bootloader by the RTC hold value, LED, watchdog and reset cause, USB CDC MAVLink heartbeat and boot STATUSTEXT, control loop running without sensors (arming refused) | **boots on the Cube, MAVLink over USB**; the hold handshake; the bootloader facts confirmed | `hotpath` baseline-stm32h757 written; owner's bench |
+| BC7f | Sensors: power switches and idle chip selects from the image, ICM-42688-P on SPI4 read in the control loop, rotation measured on the bench, external compass on I2C1/2 with the existing drivers, GNSS on GPS1 by USART v4 DMA | **sensors read** (WHO_AM_I, samples in telemetry, IMU temperature) | `hotpath` (H7) updated with the reason; bench |
+
+After the end point, still before a flight on the Cube: DTCM state,
+D-cache with the `.dma` MPU region, ITCM measured; hardware double
+(`target-cpu=cortex-m7`) measured; FRAM driver and parameter storage; DShot
+on the six AUX outputs (bitbang at the H7's GPIO base, then the DMAMUX
+capture); ADC v4 battery monitor; MS5611 driver and an SPI barometer path;
+AK09916 on I2C4; `SER7_FUNC`/`SER8_FUNC`; the IO co-processor question
+(open question 5).
+
+### What P8 adds (BC8)
+
+The M4 image: a second build (`OXI_CORE=m4`, chip `-cm4`, `init_secondary`)
+with its own `memory.x` (code in bank 2 instead of the park stub, data in
+SRAM1-3); the M7 releases the M4 (with BCM4 off: `RCC_GCR.BOOT_C2`, with
+an HSEM handshake) after `init_primary` has written `SharedData` in SRAM4;
+SRAM4 non-cacheable on the M7's MPU; the `Shm` topics attached there
+(ADR-0031 P6); the HSEM doorbell; peripheral ownership checked by
+boardlint; one `.apj` carrying both images at their addresses; GNSS,
+compass and barometer moved to the M4 by the board's `[placement]`; a
+critical section that is correct across cores where one is needed.
+
+## Open questions for the owner
+
+1. **Board image on a board whose bootloader erases everything.**
+   Recommendation: directly after the firmware in the same upload
+   (above). Alternatives: compiled into the firmware from `OXI_BOARD`
+   (loses ADR-0008's "board without a rebuild"), or a fixed last sector
+   (every upload pads to it: about 1 MB more per upload).
+2. **Parameters on the Cube.** Recommendation: the FRAM (as the board's
+   design intends). Alternative: the last flash sector of bank 2, saved
+   without a reset but erased by every upload.
+3. **Keep the Cube's bootloader?** Recommendation: yes; upload through it
+   (`.apj` from Mission Planner or QGroundControl first, our own uploader
+   later). Replacing it through ST's ROM DFU is possible but can leave the
+   board without a recovery path.
+4. **Clock.** Recommendation: 400 MHz at VOS1 first; 480 MHz at VOS0
+   later, as a measured package.
+5. **The eight MAIN outputs belong to the IO co-processor (an STM32F1 on
+   USART6).** Recommendation: P7 and the first flights use only the six
+   AUX outputs of the H757 (enough for a quad or hexa); a driver for the
+   co-processor's protocol is a separate decision, after BC8.
+6. **Hardware double precision on the M7.** Recommendation: a separate
+   measured package after the end point, with its own hotpath baseline
+   change.
+7. **The gate's cost.** Building the H7 firmware in every gate run adds
+   minutes. Recommendation: yes, from BC7c on; a firmware that only one
+   family builds rots.
+8. **ICM-45686 on newer Cube Orange+ units.** ArduPilot probes either an
+   ICM-42688-P or an ICM-45686 at the same chip selects. Recommendation:
+   the firmware reads WHO_AM_I and says which chip it found; a 45686
+   driver only if the owner's unit has one.
+
+## Consequences
+
+- One MCU table and one feature decide a family; `boardlint` keeps
+  checking every board, and a board file for an MCU the firmware is not
+  built for is refused by `build.rs` with the command to use.
+- Two builds in the gate, two hotpath baselines, two size budgets.
+- The schema grows (S1) before any H7 code: the F405 board files and
+  images do not change.
+- `boards/cube-orange-plus.toml` is partial until S1: no SPI bus, no IMU,
+  no outputs (its header lists what is left out and why).
+
+## Alternatives and why they were rejected
+
+- **A board-name branch or a `cfg(board)`**: forbidden by the owner's rule.
+- **Per-family sub-crates**: rename every platform symbol (hotpath
+  baseline rewrite for the F405) and need a third crate for shared code;
+  the `#[path]` split gives the same boundary without either.
+- **`build.rs`-emitted `cfg` alone**: cannot pick the embassy chip.
+- **Bending the F4 DMA schema for DMAMUX** (writing request numbers into
+  `channel`): would pass the lint with numbers that mean something else;
+  rejected for the schema stage.
+- **Flashing the Cube through ST's DFU and our own layout**: possible, but
+  gives up the board's recoverable bootloader for no gain at this stage.

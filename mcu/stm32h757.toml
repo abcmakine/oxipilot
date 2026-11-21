@@ -1,0 +1,307 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# STM32H757 capability table (ADR-0008; ADR-0033 stage BC7a).
+#
+# SOURCE: the chip metadata of `stm32-metapac` 21.0.0 (the crate
+# embassy-stm32 0.6.0 is built on; MIT OR Apache-2.0), file
+# `src/chips/metadata_0489.rs` (STM32H757ZI, M7 view), which the embassy
+# project generates from ST's STM32CubeMX database: alternate functions,
+# ADC inputs, DMAMUX request numbers, interrupt names, memory regions. ST's
+# DS12930 (datasheet) and RM0399 (reference manual) were not opened in this
+# session. No data is TAKEN from the target/pin files of another autopilot
+# project (docs/temiz-oda-politikasi.md): which pins are listed follows
+# boards/cube-orange-plus.toml, but every number here is the metadata's.
+#
+# STATUS (2026-11-21, BC7a): every entry is `verified = false` until it is
+# compared with DS12930 / RM0399 (write the document revision in `source`
+# then). The package of the owner's part (ZI = LQFP144, XI = TFBGA240, ...)
+# is not known yet: the pins listed exist in both the ZI and the XI
+# metadata.
+#
+# SCOPE: as narrow as the F405 table: only the pins the Cube Orange+ board
+# file uses, and for each pin only the signals it uses (plus a few that
+# show a conflict). A pin missing here is "not in the table", not "not on
+# the chip".
+#
+# NOT EXPRESSIBLE YET (ADR-0033, schema stage S1), so left out instead of
+# bent into the F4 shapes:
+# - DMA: the H7 routes requests through DMAMUX1 (any of DMA1/DMA2's 16
+#   streams takes any request by its request number), the F4 schema lists
+#   fixed (dma, stream, channel) slots. No [dma.*] entry is written, so no
+#   board on this table can have DShot outputs or the bidirectional DShot
+#   capture yet. Request numbers, for the schema stage (metadata, DMAMUX1):
+#   spi1 rx 37 tx 38, spi2 rx 39 tx 40, spi4 rx 83 tx 84, usart2 rx 43,
+#   usart3 rx 45, uart4 rx 63, usart6 rx 71, uart7 rx 79, uart8 rx 81,
+#   tim1 ch1..ch4 11..14 up 15, tim4 ch1..ch3 29..31 up 32 (TIM4 has no
+#   CH4 request). I2C4 is in D3 and is served by BDMA/DMAMUX2 only.
+# - Memory regions (ITCM 64 KB at 0x0, DTCM 128 KB at 0x20000000, AXI SRAM
+#   512 KB at 0x24000000, SRAM1/2 128 KB each at 0x30000000/0x30020000,
+#   SRAM3 32 KB at 0x30040000, SRAM4 64 KB at 0x38000000; flash 2 x 1 MB
+#   banks at 0x08000000 and 0x08100000, 128 KB sectors, 32-byte program
+#   word) and the vector table size (16 + 150 vectors: 1024-byte VTOR
+#   alignment).
+# - The embassy-stm32 chip feature and the IP versions of the peripherals
+#   (usart v4, i2c v2, spi v4, adc v4, flash h7, iwdg v2, dma with DMAMUX).
+#
+# Format: as mcu/stm32f405.toml.
+
+[mcu]
+name = "stm32h757"
+source = "stm32-metapac 21.0.0 chip metadata (STM32H757ZI, from ST's STM32CubeMX database); ST DS12930 / RM0399 to be compared at verification"
+# USART v4: CR2 has RXINV and TXINV (metadata register block), so an SBUS
+# receiver needs no inverter pad.
+uart_invert = true
+# gpio_dma is left empty: whether DMA1/DMA2 (D2) can copy a GPIO input
+# register (AHB4, D3) is to be read in RM0399's bus matrix. Empty: no board
+# gets the bidirectional DShot capture (ADR-0025).
+
+# --- Cores and the default task placement (ADR-0031) ---
+#
+# Two cores, two images: the Cortex-M7 (480 MHz at VOS0, double-precision
+# FPU) and the Cortex-M4 (240 MHz, single-precision FPU). Stage P7 runs
+# everything on the M7; the M4 stays in reset or stop (ADR-0033). `swi`:
+# vectors of peripherals no Oxipilot driver uses and the Cube does not
+# wire (each core has its own NVIC, so the two lists need not differ; they
+# do, for readable traces).
+
+[[core]]
+id = "m7"
+target = "thumbv7em-none-eabihf"
+image = 0
+control = true
+swi = ["SPDIF_RX", "CEC"]
+
+[[core]]
+id = "m4"
+target = "thumbv7em-none-eabihf"
+image = 1
+control = true
+swi = ["SAI4", "LPTIM5"]
+
+# A board without [placement]: everything on the M7 (stage P7).
+[placement_default]
+control = "m7"
+m7 = { io = "*", thread = ["log_writer"] }
+
+# The region both images map for the bus's cross-image topics (ADR-0031
+# P6) and, from P8, embassy's `SharedData`: SRAM4 in D3 (metadata memory
+# region). The M7's MPU marks it non-cacheable at boot (P8).
+[shared]
+region = "SRAM4"
+origin = 0x38000000
+length = 0x10000
+
+# --- ADC inputs: analog mode, ADC12_INPn ---
+
+[pin.PA2]
+af = { usart2_tx = 7 }  # Cube: power brick voltage (analog); USART2 is on PD5/PD6 there
+adc = 14
+verified = false
+
+[pin.PA3]
+af = { usart2_rx = 7 }  # Cube: power brick current (analog)
+adc = 15
+verified = false
+
+[pin.PA4]
+af = { spi1_nss = 5 }  # Cube: 5 V rail sense (analog)
+adc = 18
+verified = false
+
+# --- SPI1 ---
+
+[pin.PA5]
+af = { spi1_sck = 5 }
+verified = false
+
+[pin.PA6]
+af = { spi1_miso = 5 }
+verified = false
+
+[pin.PA7]
+af = { spi1_mosi = 5, tim1_ch1n = 1 }
+verified = false
+
+# --- SPI2 ---
+
+[pin.PB13]
+af = { spi2_sck = 5, tim1_ch1n = 1 }
+verified = false
+
+[pin.PB14]
+af = { spi2_miso = 5, tim1_ch2n = 1 }
+verified = false
+
+[pin.PB15]
+af = { spi2_mosi = 5, tim1_ch3n = 1 }
+verified = false
+
+# --- SPI4 ---
+
+[pin.PE2]
+af = { spi4_sck = 5 }
+verified = false
+
+[pin.PE5]
+af = { spi4_miso = 5 }
+verified = false
+
+[pin.PE6]
+af = { spi4_mosi = 5 }
+verified = false
+
+# --- I2C1, I2C2, I2C4 ---
+
+[pin.PB8]
+af = { i2c1_scl = 4, i2c4_scl = 6, tim4_ch3 = 2, uart4_rx = 8 }
+verified = false
+
+[pin.PB9]
+af = { i2c1_sda = 4, i2c4_sda = 6, tim4_ch4 = 2, uart4_tx = 8 }
+verified = false
+
+[pin.PB10]
+af = { i2c2_scl = 4, usart3_tx = 7 }
+verified = false
+
+[pin.PB11]
+af = { i2c2_sda = 4, usart3_rx = 7 }
+verified = false
+
+[pin.PF14]
+af = { i2c4_scl = 4 }
+verified = false
+
+[pin.PF15]
+af = { i2c4_sda = 4 }
+verified = false
+
+# --- UARTs ---
+
+[pin.PD5]
+af = { usart2_tx = 7 }
+verified = false
+
+[pin.PD6]
+af = { usart2_rx = 7 }
+verified = false
+
+[pin.PD8]
+af = { usart3_tx = 7 }
+verified = false
+
+[pin.PD9]
+af = { usart3_rx = 7 }
+verified = false
+
+[pin.PA0]
+af = { uart4_tx = 8, tim5_ch1 = 2 }
+verified = false
+
+[pin.PA1]
+af = { uart4_rx = 8, tim5_ch2 = 2 }
+verified = false
+
+[pin.PE8]
+af = { uart7_tx = 7, tim1_ch1n = 1 }
+verified = false
+
+[pin.PE7]
+af = { uart7_rx = 7 }
+verified = false
+
+[pin.PE1]
+af = { uart8_tx = 8 }
+verified = false
+
+[pin.PE0]
+af = { uart8_rx = 8 }
+verified = false
+
+[pin.PC6]
+af = { usart6_tx = 7 }
+verified = false
+
+[pin.PC7]
+af = { usart6_rx = 7 }
+verified = false
+
+# --- Timer outputs: TIM1 (AF1), TIM4 (AF2) ---
+
+[pin.PE9]
+af = { tim1_ch1 = 1 }
+verified = false
+
+[pin.PE11]
+af = { tim1_ch2 = 1, spi4_nss = 5 }
+verified = false
+
+[pin.PE13]
+af = { tim1_ch3 = 1, spi4_miso = 5 }
+verified = false
+
+[pin.PE14]
+af = { tim1_ch4 = 1, spi4_mosi = 5 }
+verified = false
+
+[pin.PD13]
+af = { tim4_ch2 = 2, i2c4_sda = 4 }
+verified = false
+
+[pin.PD14]
+af = { tim4_ch3 = 2, uart8_cts = 8 }
+verified = false
+
+# --- Plain GPIO (chip selects, LED, power switches, sense inputs) ---
+
+[pin.PC1]
+af = {}
+verified = false
+
+[pin.PC2]
+af = {}
+verified = false
+
+[pin.PC13]
+af = {}
+verified = false
+
+[pin.PC14]
+af = {}
+verified = false
+
+[pin.PC15]
+af = {}
+verified = false
+
+[pin.PD7]
+af = {}
+verified = false
+
+[pin.PD10]
+af = {}
+verified = false
+
+[pin.PD15]
+af = {}
+verified = false
+
+[pin.PE3]
+af = {}
+verified = false
+
+[pin.PE4]
+af = {}
+verified = false
+
+[pin.PE12]
+af = {}
+verified = false
+
+[pin.PG1]
+af = {}
+verified = false
+
+[pin.PA8]
+af = {}
+verified = false

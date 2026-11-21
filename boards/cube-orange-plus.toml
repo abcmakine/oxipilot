@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# CubePilot Cube Orange+ (STM32H757, M7 + M4; ADR-0033 stage BC7a).
+#
+# DATA ONLY, AND PARTIAL: no firmware is built for this board yet
+# (crates/firmware is built for the stm32f405 only and refuses this file;
+# BC7b..BC7h), and only what today's schema carries is written (below:
+# what is left out and why). boardlint checks it like every board in
+# boards/.
+#
+# Source of the wiring: ArduPilot's hwdef for this board (CubeOrangePlus
+# hwdef.dat including CubeOrange/hwdef.inc and sdcard.inc; GPL-3.0), read
+# for facts only (which pin a part is on, which bus, the crystal, the
+# bootloader's size), per the reading log in docs/temiz-oda-politikasi.md.
+# Alternate-function numbers come from mcu/stm32h757.toml, not from there.
+# Every connection is to be confirmed on the owner's board by Oxipilot's
+# own probe (WHO_AM_I, bus scans) before it is marked verified.
+#
+# Known from that file and NOT expressible in this schema (ADR-0033, schema
+# stage S1), so not here:
+# - The SPI buses and everything on them, the IMUs included: boardlint asks
+#   every SPI bus for its rx/tx DMA requests, and the MCU table cannot list
+#   them (DMAMUX, see mcu/stm32h757.toml). As soon as it can:
+#     [bus.spi1] sck PA5, miso PA6, mosi PA7 (third IMU, MS5611)
+#     [bus.spi2] sck PB13, miso PB14, mosi PB15 (FRAM)
+#     [bus.spi4] sck PE2, miso PE5, mosi PE6 (isolated sensor board)
+#     [sensor.imu0] icm42688p on spi4, cs PC15 (ArduPilot's IMU instance 0,
+#       "ACCEL_EXT_CS"; newer units may carry an ICM-45686 there)
+#     [sensor.imu1] icm42688p on spi4, cs PC13 (instance 1, "GYRO_EXT_CS")
+# - Power switches that must be set before any sensor answers: PE3 enables
+#   the sensors' 3.3 V rail (high = on; the bootloader leaves it low), PA8
+#   the peripherals' 5 V rail (low = on). Without them the IMUs are
+#   unpowered.
+# - Chip selects of parts without an Oxipilot driver that share the IMU
+#   buses and must be held high: SPI1 PC2 (ICM-20649), PG1 (ICM-45686 on
+#   newer units), PD7 (MS5611); SPI4 PC14 (MS5611), PE4 (ICM-20948); PC1
+#   (an older units' magnetometer select).
+# - Two MS5611 barometers on SPI (SPI1 CS PD7, SPI4 CS PC14): no MS5611
+#   driver, and the platform has no SPI barometer path.
+# - The internal compass: AK09916 on I2C4 at 0x0C (no driver).
+# - The third IMU on SPI1 (ICM-20649, CS PC2, or ICM-45686, CS PG1): no driver.
+# - FRAM (parameter storage) on SPI2, CS PD10: no FRAM driver or schema kind.
+# - microSD on SDMMC1 (PC8..PC12, PD2): no SDMMC bus kind.
+# - The 8 MAIN outputs: they belong to the IO co-processor (an STM32F1 on
+#   USART6, PC6/PC7), not to the H757. The 6 AUX outputs are the H757's
+#   (TIM1 CH4/CH3/CH2/CH1 on PE14/PE13/PE11/PE9, TIM4 CH2/CH3 on
+#   PD13/PD14), but a DShot group needs DMA entries the MCU table cannot
+#   express yet (DMAMUX), so no [out] group is written.
+# - USB VBUS sense (PA9), the PWM voltage select (PB4), IMU data ready
+#   (PD15), the IMU heater, the safety switch and buzzer (on the IO
+#   co-processor).
+#
+# The IMU rotations are not set: ArduPilot names ROTATION_YAW_90 (imu0) and
+# ROTATION_PITCH_180_YAW_90 (imu1), in its own driver's axis convention,
+# which is not this schema's (Betaflight's). They are measured on the bench
+# (level check, tilt test) before anything arms, as on the GEPRC F405.
+
+[board]
+name = "CubePilot Cube Orange+"
+mcu = "stm32h757"
+uid = "cube-orange-plus"
+hse_mhz = 24        # ArduPilot hwdef: OSCILLATOR_HZ 24000000
+led = "PE12"        # amber FMU LED, lights when low (open drain in ArduPilot's hwdef)
+app_offset = 0x20000  # the board keeps its serial bootloader in the first 128 KB sector
+
+[bus.i2c1]  # external (GPS2 / I2C connectors)
+scl = "PB8"
+sda = "PB9"
+
+[bus.i2c2]  # external (GPS1 connector)
+scl = "PB10"
+sda = "PB11"
+
+[bus.i2c4]  # internal: AK09916 compass (no driver yet)
+scl = "PF14"
+sda = "PF15"
+
+[uart.usart2]
+label = "TELEM1"
+tx = "PD5"
+rx = "PD6"
+default = "mavlink2"
+
+[uart.usart3]
+label = "TELEM2"
+tx = "PD8"
+rx = "PD9"
+
+[uart.uart4]
+label = "GPS1"
+tx = "PA0"
+rx = "PA1"
+default = "ubx"
+
+[uart.uart8]  # instance 8: the firmware's SERn_FUNC covers 1..6 only (ADR-0033 survey)
+label = "GPS2"
+tx = "PE1"
+rx = "PE0"
+
+[uart.uart7]  # instance 7: as UART8
+label = "SERIAL5"
+tx = "PE8"
+rx = "PE7"
+
+[adc]  # power brick port (ArduPilot: ADC1 inputs 14 and 15)
+battery = "PA2"
+current = "PA3"
+
+[log.dest.usb]  # no log flash on the board (the microSD has no schema yet): the log streams over USB (ADR-0028)

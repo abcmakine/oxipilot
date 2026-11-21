@@ -15,4 +15,6 @@ fields, and `boardlint` does not check them. Until then two boards have
 run on hardware (2026-11-21): the GEPRC GEP-F405-HD v1 (bench, propellers
 off) and the Crazyflie 2.1+ (`boards/crazyflie-2-1.toml`, ADR-0024;
 flashed, thrust hops, no real flight yet); `boards/ornek-f405.toml` is an
-example.
+example. `boards/cube-orange-plus.toml` (STM32H757, ADR-0033) is data
+only: linted, partial (what the schema cannot carry yet is listed in its
+header), and no firmware is built for it.
