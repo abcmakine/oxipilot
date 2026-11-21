@@ -174,6 +174,7 @@ fn todays_f405(r: &Resolved) {
         c.io.started,
         vec![
             ("usb".to_string(), "mavlink_usb".to_string()),
+            ("usb_rx".to_string(), "mavlink_usb".to_string()),
             ("radio_link".to_string(), "syslink".to_string()),
         ]
     );
@@ -204,7 +205,7 @@ fn every_board_resolves_to_todays_arrangement_with_and_without_an_explicit_place
 control = "m4"
 
 [placement.m4]
-io = ["usb", "mavlink_usb", "radio_link", "log_encoder", "escid", "hover_save",
+io = ["usb", "usb_rx", "mavlink_usb", "radio_link", "log_encoder", "escid", "hover_save",
       "bdshot", "led", "battery", "osd", "rc", "vtx", "gnss", "mag", "baro", "syslink"]
 thread = ["log_writer"]
 "#;
@@ -1003,7 +1004,7 @@ fn the_f405_inventory_has_every_class() {
     }
     assert_eq!(n.get(&SharedClass::SingleCore), Some(&34), "{n:?}");
     assert_eq!(n.get(&SharedClass::OneImage), Some(&113), "{n:?}");
-    assert_eq!(n.get(&SharedClass::NeedsWork), Some(&43), "{n:?}");
+    assert_eq!(n.get(&SharedClass::NeedsWork), Some(&45), "{n:?}");
     assert_eq!(n.get(&SharedClass::Const), Some(&3), "{n:?}");
 }
 

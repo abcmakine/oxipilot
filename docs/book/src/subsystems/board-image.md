@@ -293,7 +293,7 @@ board that wants to be explicit writes:
 control = "m4"            # the core that runs the control interrupt
 
 [placement.m4]            # one section per core it uses
-io = ["usb", "mavlink_usb", "radio_link", "log_encoder", "escid", "hover_save",
+io = ["usb", "usb_rx", "mavlink_usb", "radio_link", "log_encoder", "escid", "hover_save",
       "bdshot", "led", "battery", "osd", "rc", "vtx", "gnss", "mag", "baro", "syslink"]
 thread = ["log_writer"]
 ```
