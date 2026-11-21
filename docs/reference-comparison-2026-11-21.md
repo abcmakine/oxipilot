@@ -88,9 +88,13 @@ host, not on the vehicle):**
   left to H5. Whether it prevents the Crazyflie's tip-over is not shown:
   the hop's Land without a position was level already.
 - **H4 closed.** Every landing without a vertical estimate (the link-loss
-  failsafe included) takes the hop's slow ramp and disarms (SITL nano:
-  4.8 s after the loss); from 2.5 m it lands harder than before (4.4
-  against 2.7 m/s).
+  failsafe included) is the blind descent: a sink thrust holding
+  `FS_DESCENT_VEL` on the dead-reckoned vertical speed within 2 sigma of
+  the hover estimate, the floor found by a thrust probe the accelerometer
+  answers (1 g on the floor, less in the air), a time bound from the last
+  height; it ends by itself and is softer than before (SITL nano from
+  2.5 m 2.5 -> 0.63 m/s, from 10 m 4.3 -> 0.54 m/s; the first version's
+  slow ramp to idle, 4.1 and 9.4 m/s, was not accepted).
 - **H3 closed.** Ground effect is expected whenever armed and landed, and
   in a slow stick landing near the ground in AltHold and PositionHold.
 - **H2 closed.** `ImuSample::accel_clipped` from the drivers; the

@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: Apache-2.0
+# HL2 (ADR-0036), H4: rc_loss_no_height in gusty wind (3 m/s mean, 1.5
+# m/s gusts): the gusts must not be taken for the ground (a probe in the
+# air is called off when the accelerometer follows the thrust down). The
+# check: no disarm before the touchdown, and a soft one.
+
+[scenario]
+name = "rc_loss_no_height_gusts"
+description = "Nano, no barometer, RC lost in gusty wind: no gust is taken for the ground"
+vehicle = "quad_nano"
+duration_s = 50.0
+seed = 78
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0 }
+wind_ned_mps = [3.0, 0.0, 0.0]
+gust = { sigma_mps = 1.5, tau_s = 1.0 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "baro0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1740, 1500]
+
+[[events]]
+t_s = 6.5
+kind = "rc"
+sticks = [1500, 1500, 1700, 1500]
+
+[[events]]
+t_s = 9.0
+kind = "rc_off"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.2
+from_s = 9.0
+
+[[assert]]
+check = "mode"
+equals = "SafetyOverride"
+from_s = 9.6
+to_s = 12.3
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 15.0

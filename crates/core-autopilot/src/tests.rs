@@ -636,7 +636,11 @@ fn failsafe_without_a_height_estimate_levels_and_does_not_cut_the_motors_at_once
         let ts = t(k * 1000);
         let mut s = imu(Vec3::ZERO);
         s.t = ts;
-        s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+        // Still on the floor first; in the air below hover from 1.5 s (the
+        // accelerometer reads thrust over mass, not 1 g: ADR-0036's blind
+        // descent reads 1 g as the ground).
+        let g = if k < 1500 { 9.806_65 } else { 9.3 };
+        s.accel_mps2 = Vec3::new(0.0, 0.0, -g);
         a.step(
             ts,
             &Inputs {
@@ -663,7 +667,7 @@ fn failsafe_without_a_height_estimate_levels_and_does_not_cut_the_motors_at_once
     assert_eq!(a.mode(), FlightMode::SafetyOverride);
     // Levelled by the attitude loop, not only rate damping; and a climb
     // rate that means nothing is not read as "landed": no motor cut. (The
-    // slow ramp down and the disarm that end it since ADR-0036 are in
+    // blind descent and the disarm that end it since ADR-0036 are in
     // `tests_touchdown`.)
     assert_eq!(o.control_mode, ControlMode::AttitudeControl);
     assert!(o.actuators.active_motors().iter().all(|m| *m > 0.3));

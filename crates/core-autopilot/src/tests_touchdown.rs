@@ -207,24 +207,33 @@ fn the_tilt_is_limited_near_the_ground_in_a_landing_and_not_above_it() {
     }
 }
 
-#[test]
-fn a_landing_without_a_height_ramps_down_and_disarms_by_itself() {
-    // IMU only: an attitude, never a height. In the air in Stabilize, then
-    // the RC link is gone: the failsafe's level descent.
+/// A SITL autopilot on the IMU alone (an attitude, never a height), in
+/// the air in Stabilize from step 1500 with the RC link gone at once: the
+/// failsafe's descent without a height. From then on the accelerometer
+/// reads `accel(k, thrust)` m/s², `thrust` the last mean motor command over
+/// the hover estimate (1 g: the floor or a terminal sink; less: in the
+/// air below hover, following the thrust). Returns the steps from the failsafe to the disarm and
+/// the lowest and highest mean motor command flown before it.
+fn blind_landing(
+    accel: impl Fn(u64, f32) -> f32,
+    until: u64,
+) -> (Option<u64>, f32, f32, Autopilot) {
     let mut a = Autopilot::new(Config::sitl());
-    let one = |a: &mut Autopilot, k: u64| {
+    let one = |a: &mut Autopilot, k: u64, g: f32| {
         let ts = t(k * 1000);
+        let mut s = still_imu(ts, false);
+        s.accel_mps2 = Vec3::new(0.0, 0.0, -g);
         a.step(
             ts,
             &Inputs {
-                imu: &[still_imu(ts, false)],
+                imu: &[s],
                 ..Inputs::empty()
             },
         )
     };
     let mut o = Outputs::default();
     for k in 0..1500 {
-        o = one(&mut a, k);
+        o = one(&mut a, k, G);
     }
     assert!(o.state.flags.supports_attitude_control());
     assert!(!o.state.flags.vertical_valid);
@@ -234,44 +243,75 @@ fn a_landing_without_a_height_ramps_down_and_disarms_by_itself() {
     r.channels[..4].copy_from_slice(&[1500, 1500, 1600, 1500]);
     r.channel_count = 4;
     a.rc = Some(r);
-    a.rc_t = Some(t(1_500_000));
-    let hover = a.hover.get();
-    let idle = motor_idle(&a.params);
+    a.rc_t = Some(t(1_000_000));
+    let (mut lo, mut hi) = (f32::INFINITY, 0.0f32);
     let mut started = None;
-    let mut last = f32::INFINITY;
-    let mut disarmed = None;
-    for k in 1500..20_000 {
-        o = one(&mut a, k);
+    let mut share = 1.0;
+    for k in 1500..until {
+        o = one(&mut a, k, accel(k, share));
+        let m = o.actuators.active_motors();
+        #[allow(clippy::cast_precision_loss, reason = "four motors")]
+        let mean = m.iter().sum::<f32>() / m.len() as f32;
+        share = mean / a.hover.get();
         if !o.is_armed() {
-            disarmed = Some(k);
-            break;
+            return (started.map(|s| k - s), lo, hi, a);
         }
-        if a.mode() != FlightMode::SafetyOverride {
+        if a.mode() != FlightMode::SafetyOverride || a.landed {
             continue;
         }
         started.get_or_insert(k);
-        assert_eq!(o.control_mode, ControlMode::AttitudeControl, "levelled");
-        let m = o.actuators.active_motors();
-        let mean = m.iter().sum::<f32>() / m.len() as f32;
-        // From at most the thrust that sinks at 0.3 m/s^2, never up again.
-        assert!(mean <= hover * (1.0 - 0.3 / G) + 0.01, "step {k}: {mean}");
-        assert!(mean <= last + 1e-4, "step {k}: {mean} after {last}");
-        assert!(mean > idle - 1e-3);
-        last = mean;
+        lo = lo.min(mean);
+        hi = hi.max(mean);
     }
-    let (s, d) = (
-        started.expect("no failsafe"),
-        disarmed.expect("never disarmed"),
-    );
-    // Hover to idle in 5 s, from 0.97 of hover: (0.97 h - idle) / ((h - idle) / 5).
-    let expect_ms = (hover * (1.0 - 0.3 / G) - idle) / ((hover - idle) / 5.0) * 1000.0;
+    (None, lo, hi, a)
+}
+
+#[test]
+fn a_landing_without_a_height_holds_a_sink_thrust_in_the_air_until_its_bound() {
+    // In the air the accelerometer reads thrust over mass: below hover,
+    // never the floor's 1 g.
+    let (took, lo, hi, a) = blind_landing(|_, share| share * G, 70_000);
+    let hover = a.hover.get();
+    let idle = motor_idle(&a.params);
+    // Between 2 sigma of a valid hover estimate below and above it until
+    // the bound, then the final ramp to idle.
+    let band = 2.0 * blind::HOVER_SIGMA;
+    assert!(hi <= hover + band + 0.01, "highest {hi}");
+    let took = took.expect("the bound ends it");
+    // No height was ever known: the 60 s bound, then hover to idle in 5 s
+    // from where it was, at most 2 sigma above hover.
+    let ramp_max_ms = (hover + band - idle) / ((hover - idle) / 5.0) * 1000.0;
     #[allow(clippy::cast_precision_loss, reason = "test")]
-    let took = (d - s) as f32;
+    let took_ms = took as f32;
     assert!(
-        (took - expect_ms).abs() < 50.0,
-        "took {took} ms, {expect_ms} expected"
+        took_ms >= 60_000.0 && took_ms <= 60_000.0 + ramp_max_ms + 100.0,
+        "disarmed {took_ms} ms after the failsafe"
     );
-    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(lo > idle - 1e-3, "lowest {lo}");
+}
+
+#[test]
+fn a_landing_without_a_height_on_the_ground_ends_within_three_seconds() {
+    // The floor's 1 g from the start (armed, never took off): settled 1 s,
+    // the 0.5 s probe to idle, landed, the failsafe's disarm 1 s later.
+    let (took, lo, _, _) = blind_landing(|_, _| G, 10_000);
+    let took = took.expect("disarmed");
+    assert!(
+        (2400..2700).contains(&took),
+        "disarmed {took} ms after the failsafe"
+    );
+    assert!(lo < 0.2, "the probe went to idle: {lo}");
+}
+
+#[test]
+fn a_blind_landing_does_not_take_a_bump_in_the_air_for_the_ground() {
+    // An impact-like spike at 3 s in the air (a hand, a gust): a probe,
+    // called off when the accelerometer follows the thrust down.
+    let (took, lo, _, a) =
+        blind_landing(|k, share| if k == 4500 { 3.0 * G } else { share * G }, 8000);
+    assert_eq!(took, None, "still flying");
+    assert!(a.mode().allows_armed() && !a.landed);
+    assert!(lo > motor_idle(&a.params) + 0.1, "lowest {lo}");
 }
 
 #[test]

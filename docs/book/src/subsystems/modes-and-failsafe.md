@@ -546,13 +546,45 @@ What SafetyOverride does depends on what the estimator still offers:
 | Attitude | Height | Behaviour |
 |---|---|---|
 | valid | valid | level (or hold position), hold then descend at `FS_DESCENT_VEL`, disarm on the ground |
-| valid | lost | level, open-loop descent on the hop's slow ramp (ADR-0036): from the thrust that sinks the vehicle at 0.3 m/s² (PX4's descent without a vertical speed), hover to idle in no less than 5 s, then the disarm; landing is **not** detected (a climb rate that means nothing must not cut the motors in the air), the ramp ends it by itself, a link-loss failsafe included. A height that comes back hands it to the closed-loop descent |
-| lost | - | angular-rate damping only, the same slow ramp and disarm |
+| valid | lost | level, the **blind descent** (ADR-0036, below): a sink thrust, never idle while it may be in the air, until the IMU shows the floor or a time bound passes; then idle and the disarm, a link-loss failsafe included. A height that comes back hands it to the closed-loop descent |
+| lost | - | angular-rate damping only, the same blind descent |
 
-The ramp's price: from height it lands harder than the 90 % of hover
-thrust held before ADR-0036 did (SITL nano from 2.5 m: 4.4 against 2.7
-m/s; `rc_loss_no_height.toml`), which then stood on the floor at that
-thrust until someone disarmed it; from a hop's 0.3 m it is 1.5 m/s.
+**The blind descent** (`blind.rs`). Without a height neither a descent
+rate nor a touchdown can be read from one:
+
+- The **sink thrust** starts just under hover (the thrust that sinks at
+  0.3 m/s², PX4's descent without a vertical speed) and holds
+  `FS_DESCENT_VEL` on the estimator's dead-reckoned vertical speed
+  (`hover (1 + 3 (v - target) / g)`), coming down slowly, going up fast,
+  kept within 2 sigma of a valid hover estimate (0.032, 4.5 % of a 0.7
+  hover) below and above it: an estimate wrong by that much still
+  descends and is still caught.
+- The **ground**: an impact (above 1.5 g) or the specific force settled at
+  1 g with the rotation quiet for 1 s starts a **probe**: the thrust is
+  ramped to idle in 0.5 s. On the floor the accelerometer stays at 1 g
+  (the floor carries what the thrust gives up): landed, the disarm 1 s
+  later. In the air it falls with the thrust: the probe is called off at
+  0.6 m/s² below 1 g and the sink thrust comes back (a sinking vehicle at
+  its terminal speed also reads 1 g; a gust can start a probe, none can
+  finish one).
+- The **time bound**: 1.5 times the time to come down the last valid
+  height at `FS_DESCENT_VEL`, plus 5 s, at most 60 s; with no height ever
+  known 60 s (Betaflight's failsafe landing time). Then hover to idle in
+  5 s and the disarm.
+- **On the ground from the start** (armed, never left it): the 1 g
+  settles at once; disarmed about 2.5 s after the failsafe.
+
+SITL, nano, touchdown speed and time to the disarm (before ADR-0036: 90 %
+of hover for ever; its first version: the hop's slow ramp to idle):
+barometer lost at 2.5 m 2.51 m/s, never -> 4.09 m/s, 4.8 s -> 0.63 m/s,
+6.3 s; at 10 m 4.33 m/s, never -> 9.40 m/s -> 0.54 m/s, 18.8 s; no
+barometer, RC lost at 2.5 m 2.68 -> 4.38 -> 0.67 m/s, disarmed 6.5 s after
+the loss; the hover estimate one sigma high 0.31 m/s (it rises 0.4 m
+first) and one sigma low 0.84 m/s; on the floor from the start disarmed
+in 2.5 s (before, 90 % of hover lifted it off the floor to 3.85 m); in
+gusts 0.72 m/s, no gust taken for the ground (`scenarios/regression/
+baro_loss_at_{2m5,10m}.toml`, `rc_loss_no_height*.toml`). A thrust hop's
+own end without a height keeps HL1's slow ramp.
 
 Position modes (PositionHold, Return, Mission) need a valid **heading** as
 well as position and velocity: a velocity command becomes a tilt in the

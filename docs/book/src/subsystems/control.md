@@ -176,9 +176,12 @@ that was not one (`poshold_touch_and_go.toml`: the stick raised during
 the ramp) resumes from where the vehicle is, the wind's share learned
 again: 0.44 m of drift against 0.22 m before.
 
-Without a vertical estimate every landing (the failsafe's, a link loss
-included) now ends on the hop's slow ramp of the third row and disarms
-(modes page); before, it held 90 % of hover until someone disarmed it.
+Without a vertical estimate every other landing (the failsafe's, a link
+loss included) is now the blind descent (modes page): a sink thrust that
+holds `FS_DESCENT_VEL` on the dead-reckoned vertical speed until the
+accelerometer shows the floor (a thrust probe the floor answers and the
+air does not) or a time bound passes, then idle and the disarm; before, it
+held 90 % of hover until someone disarmed it.
 
 **Barometer in the propeller wash (HL1).** The hop exists because the
 bench of 2026-11-19 found the Crazyflie's barometer unusable near the
