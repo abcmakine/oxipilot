@@ -2,14 +2,17 @@
 //! Stick bridge (ADR-0038): a radio plugged in as a USB game controller
 //! becomes the vehicle's sticks.
 //!
-//! Stage SB1: the monitor and the mapping window. Neither opens a link or
-//! sends anything; they show what the controller reports and write the
-//! radio's mapping file.
+//! `map` and `monitor` open no link and send nothing: they show what the
+//! controller reports and write the radio's mapping file. `run` is the
+//! bridge itself (stage SB2: sticks and routing, no arming).
 
 mod app;
+mod bridge;
+mod framer;
 mod input;
 mod mapping;
 mod monitor;
+mod stream;
 mod wizard;
 
 use std::path::PathBuf;
@@ -19,6 +22,11 @@ const USAGE: &str = "stick-bridge [map] [--out FILE]
     Open a window that asks for each stick and switch in turn and writes
     the radio's mapping file (default: stick-map.toml in the current
     folder). Sends nothing to any vehicle.
+stick-bridge run --map FILE --link LINK [--gcs ADDR] [--seconds N]
+    Send the radio's sticks to the vehicle and route all other MAVLink
+    to a ground station on UDP (default 127.0.0.1:14550). LINK is
+    serial:PORT[:BAUD], or udp:ADDR:PORT to listen for the simulator.
+    Sticks only: no arm, no disarm, no mode.
 stick-bridge monitor [--seconds N]
     List the game controllers and print every axis and button as it
     changes (raw values, no dead band). Sends nothing to any vehicle.
@@ -36,6 +44,36 @@ fn main() -> ExitCode {
             },
             _ => return usage(),
         },
+        Some("run") => {
+            let (mut map, mut link, mut seconds) = (None, None, None);
+            let mut gcs: std::net::SocketAddr = ([127, 0, 0, 1], 14550).into();
+            while let Some(arg) = it.next() {
+                let Some(v) = it.next() else { return usage() };
+                match arg {
+                    "--map" => map = Some(PathBuf::from(v)),
+                    "--link" => match bridge::LinkSpec::parse(v) {
+                        Ok(l) => link = Some(l),
+                        Err(e) => {
+                            eprintln!("stick-bridge: {e}");
+                            return ExitCode::from(2);
+                        }
+                    },
+                    "--gcs" => match v.parse() {
+                        Ok(a) => gcs = a,
+                        Err(_) => return usage(),
+                    },
+                    "--seconds" => match v.parse() {
+                        Ok(n) => seconds = Some(n),
+                        Err(_) => return usage(),
+                    },
+                    _ => return usage(),
+                }
+            }
+            let (Some(map), Some(link)) = (map, link) else {
+                return usage();
+            };
+            bridge::run(&map, &link, gcs, seconds)
+        }
         Some("map") | None => {
             let out = match (it.next(), it.next(), it.next()) {
                 (None, ..) => PathBuf::from("stick-map.toml"),

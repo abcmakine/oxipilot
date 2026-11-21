@@ -6,8 +6,8 @@ Crazyflie from a radio (a RadioMaster Boxer) plugged into the computer,
 "without dirtying the main code", in a folder of tools "built by those who
 need them and by people doing R&D". Asked whether the tool or OxiDeck
 should own the link, the owner left it to the assistant: "whichever is
-more functional and does not hold back later development" (DL46). Stage
-SB1 only is built; nothing here has moved a motor.
+more functional and does not hold back later development" (DL46). Stages
+SB1 and SB2 are built (DL47); nothing here has moved a motor.
 
 ## Context
 
@@ -58,7 +58,10 @@ SB1 only is built; nothing here has moved a motor.
 5. **The radio's mapping is data.** Which axis is roll, which switch
    arms: a TOML file per radio next to the tool, not code. The tool has a
    monitor mode that prints what the controller reports, from which that
-   file is written.
+   file is written. Since DL47 that file is written by a window
+   (`stick-bridge map`) that asks for one movement at a time and
+   recognises it by itself; the controller is read raw, without a
+   gamepad layout.
 6. **Safety rules of the stream** (to be built in SB2 and SB4, stated
    now):
    - nothing is sent before the throttle has been seen at the bottom and

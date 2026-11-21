@@ -3,6 +3,7 @@
 //! switch, and what the vehicle gets from a sample. Written as a TOML file
 //! per radio (ADR-0038: the mapping is data, not code).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::input::{Info, Sample};
@@ -95,6 +96,74 @@ impl Mapping {
     /// Whether the four sticks are all set: the least a mapping needs.
     pub fn has_sticks(&self) -> bool {
         self.roll.is_some() && self.pitch.is_some() && self.throttle.is_some() && self.yaw.is_some()
+    }
+
+    /// Reads a mapping file: the sections `roll`, `pitch`, `throttle`,
+    /// `yaw` (`axis`, `low`, `high`) and `arm`, `kill` (`axis` and `on`,
+    /// or `button`). Lines before the first section name the controller
+    /// and are not needed to fly.
+    pub fn from_toml(text: &str) -> Result<Self, String> {
+        let mut sections: BTreeMap<String, BTreeMap<String, i64>> = BTreeMap::new();
+        let mut section = None;
+        for (n, line) in text.lines().enumerate() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                section = Some(name.trim().to_owned());
+                let _ = sections.entry(name.trim().to_owned()).or_default();
+                continue;
+            }
+            let Some(name) = &section else { continue };
+            let bad = || format!("line {}: expected `key = number`", n + 1);
+            let (key, value) = line.split_once('=').ok_or_else(bad)?;
+            let value = value.trim().parse().map_err(|_| bad())?;
+            let _ = sections
+                .entry(name.clone())
+                .or_default()
+                .insert(key.trim().to_owned(), value);
+        }
+        let get = |name: &str, key: &str| -> Result<Option<i64>, String> {
+            Ok(sections.get(name).and_then(|s| s.get(key)).copied())
+        };
+        let need = |name: &str, key: &str| -> Result<i64, String> {
+            get(name, key)?.ok_or_else(|| format!("[{name}] has no `{key}`"))
+        };
+        let code = |v: i64| u32::try_from(v).map_err(|_| format!("{v} is not an element code"));
+        let value = |v: i64| i32::try_from(v).map_err(|_| format!("{v} is out of range"));
+        let stick = |name: &str| -> Result<Option<Stick>, String> {
+            if !sections.contains_key(name) {
+                return Ok(None);
+            }
+            Ok(Some(Stick {
+                axis: code(need(name, "axis")?)?,
+                low: value(need(name, "low")?)?,
+                high: value(need(name, "high")?)?,
+            }))
+        };
+        let switch = |name: &str| -> Result<Option<Switch>, String> {
+            if !sections.contains_key(name) {
+                return Ok(None);
+            }
+            if let Some(button) = get(name, "button")? {
+                return Ok(Some(Switch::Button {
+                    button: code(button)?,
+                }));
+            }
+            Ok(Some(Switch::Axis {
+                axis: code(need(name, "axis")?)?,
+                on: value(need(name, "on")?)?,
+            }))
+        };
+        Ok(Self {
+            roll: stick("roll")?,
+            pitch: stick("pitch")?,
+            throttle: stick("throttle")?,
+            yaw: stick("yaw")?,
+            arm: switch("arm")?,
+            kill: switch("kill")?,
+        })
     }
 
     /// The mapping file's text.
@@ -260,5 +329,74 @@ mod tests {
         assert!(m.uses_axis(3) && m.uses_axis(5) && !m.uses_axis(4));
         assert!(m.uses_button(2) && !m.uses_button(3));
         assert!(!m.has_sticks());
+    }
+
+    #[test]
+    fn a_written_file_reads_back_as_the_same_mapping() {
+        let m = Mapping {
+            roll: Some(Stick {
+                axis: 65536,
+                low: -1000,
+                high: 996,
+            }),
+            pitch: Some(Stick {
+                axis: 65537,
+                low: 1000,
+                high: -1000,
+            }),
+            throttle: Some(Stick {
+                axis: 65538,
+                low: -1000,
+                high: 1000,
+            }),
+            yaw: Some(Stick {
+                axis: 65539,
+                low: -1000,
+                high: 1000,
+            }),
+            arm: Some(Switch::Axis {
+                axis: 65540,
+                on: 1000,
+            }),
+            kill: Some(Switch::Button { button: 3 }),
+        };
+        let info = Info {
+            name: "HID # radio = x".into(),
+            vendor: 1,
+            product: 2,
+        };
+        assert_eq!(Mapping::from_toml(&m.to_toml(&info)), Ok(m));
+    }
+
+    #[test]
+    fn a_file_with_a_stick_half_written_is_refused_and_says_what_is_missing() {
+        let e = Mapping::from_toml(
+            "[roll]
+axis = 1
+low = -1000
+",
+        )
+        .unwrap_err();
+        assert_eq!(e, "[roll] has no `high`");
+        assert!(
+            Mapping::from_toml(
+                "[arm]
+axis = x
+"
+            )
+            .unwrap_err()
+            .contains("line 2")
+        );
+    }
+
+    #[test]
+    fn a_file_without_a_section_is_a_mapping_with_nothing_set() {
+        assert_eq!(
+            Mapping::from_toml(
+                "controller = \"x\"
+"
+            ),
+            Ok(Mapping::default())
+        );
     }
 }

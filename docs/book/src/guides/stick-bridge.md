@@ -13,20 +13,52 @@ Crazyflie.
 
 ## What is built today
 
-Stage SB1 (2026-11-21, last built against main c92f008): the monitor. It
-opens no link and sends nothing.
+Stages SB1 and SB2 (2026-11-21, last built against main c92f008). Checked
+on the host and against the simulator; not yet on a board.
 
 ```
 cargo build --release --manifest-path extras/stick-bridge/Cargo.toml
-extras/stick-bridge/target/release/stick-bridge monitor [--seconds N]
+stick-bridge map [--out FILE]
+stick-bridge run --map FILE --link serial:PORT[:BAUD] [--gcs ADDR]
+stick-bridge monitor [--seconds N]
 ```
 
-It lists the controllers the operating system reports and prints a line
-when an axis or a button changes: `controller:code=value`, axes on
-`MANUAL_CONTROL`'s scale (-1000..1000), raw, with no dead band. The codes
-are what the radio's mapping file will name. Not yet checked with a radio.
+**`map`** opens a window that writes the radio's mapping file. It asks for
+one movement at a time, with a picture of it, and recognises the movement
+by itself: a stick end held for about half a second, a switch flipped on
+and back. Nobody presses "next". Under the instruction the window shows
+what the vehicle would get (two sticks and the two switches), so a wrong
+direction is seen before the file is saved. The controller is read raw
+(`gilrs-core`), not through a gamepad layout: a radio's channels 5 and 6
+are axes, not an Xbox pad's triggers. `maps/radiomaster-boxer.toml` is a
+file written this way.
 
-## How it will work
+**`run`** is the bridge. It reads the mapping, opens the vehicle link
+(`serial:COM7`, or `udp:ADDR:PORT` to listen for `sim-runner --mavlink`),
+sends `MANUAL_CONTROL` at 25 Hz and a ground-station heartbeat at 1 Hz,
+and forwards every frame from the vehicle to a ground station on UDP
+(default `127.0.0.1:14550`, where OxiDeck's MAVLink source listens) and
+every datagram from there to the vehicle. A line a second says whether
+the sticks are sent, what the radio and the vehicle report, and how many
+frames went each way. **It sends sticks only:** no arm, no disarm, no
+mode. The firmware gives the four virtual channels no arm switch
+(`RC_ARM_CH` is channel 5), so sticks alone cannot arm.
+
+**`monitor`** prints the controller's raw axes and buttons as text.
+
+Measured against the simulator (`sim-runner --mavlink`, a stand-in ground
+station on UDP): 567 frames forwarded in 7 s, each as one whole datagram;
+a parameter list request sent through the bridge was answered (96
+parameters); the stream was held back as long as the radio's throttle was
+not at the bottom. The stick stream itself reaching a vehicle is not yet
+checked.
+
+A known limit: Windows reports an axis only after it has moved, so until
+then a throttle or a switch reads as centred. The stream's start rule
+(throttle seen at the bottom) is safe against it; the arm switch of stage
+SB4 will have to be seen moving before it is trusted.
+
+## How it works
 
 ```
 radio (USB game controller) -> stick-bridge -> serial or Bluetooth -> vehicle
@@ -42,13 +74,15 @@ radio (USB game controller) -> stick-bridge -> serial or Bluetooth -> vehicle
 - The bridge owns the vehicle link, adds its stick stream and forwards
   every other frame both ways to a UDP port, so a ground station still
   sees telemetry and can command. A Crazyflie accepts one Bluetooth
-  connection; the bridge is that one.
+  connection; the bridge will be that one (SB3; today the link is a
+  serial port or the simulator's UDP).
 - The radio's mapping (which axis is roll, which switch arms) is a TOML
   file next to the tool.
 
 ## Rules of the stick stream
 
-Decided in ADR-0038, built in the later stages:
+Decided in ADR-0038. The first and the third are built (`stream.rs`); the
+switches are shown but not acted on until SB4:
 
 - nothing is sent before the throttle was seen at the bottom and the arm
   switch off;
@@ -63,8 +97,8 @@ Decided in ADR-0038, built in the later stages:
 
 | Stage | What | Checked by |
 |---|---|---|
-| SB1 | workspace, monitor | the radio listed, its axes and switches printed |
-| SB2 | serial link, UDP router, stick stream, mapping file | cable in, battery out: `RC_CHANNELS` follow the sticks |
+| SB1 | workspace, monitor, mapping window | done: the owner's Boxer mapped with the window |
+| SB2 | serial link, UDP router, stick stream, mapping file | built; routing measured against the simulator. Open: cable in, battery out, `RC_CHANNELS` follow the sticks |
 | SB3 | Bluetooth link, round trip measured | cable out, not armed |
 | SB4 | arm and forced-disarm switches | a hop from the radio |
 

@@ -21,9 +21,16 @@ gilrs-core = "0.6"
 # The mapping window (egui and eframe: Apache-2.0 OR MIT).
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 
+# MAVLink 2 framing and messages: the repository's own interface crate.
+oxi-mavlink = { path = "../../crates/mavlink" }
+# Serial ports (BSD-2-Clause OR Apache-2.0).
+serial2 = "0.2"
+
 [lints.rust]
 unsafe_code = "forbid"
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
+# Product names in comments are not code.
+doc_markdown = "allow"
