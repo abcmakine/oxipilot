@@ -62,6 +62,19 @@ serves air, land and sea vehicles - only measurement models change.
   scale (a nano's leg striking the floor) kept a tilt error of 10 to 15
   degrees with the flag still up. The simulator's IMU has no range and
   never clips.
+- **A vibration shift (HL3, measured only in SITL, fitted to the bench):**
+  an accelerometer whose mean reading shifts with the motors running (an
+  asymmetric vibration, a nonlinearity, aliasing: it is not there at rest,
+  so a calibration and the start do not see it) drives the vertical
+  velocity: the barometer holds the position, the velocity carries the
+  shift until the slow accelerometer-bias state learns it, and the other
+  way once the motors stop. The Crazyflie bench showed 0.2 to 0.5 m/s of
+  false sink on the floor and -0.36 m/s after the disarm; SITL reproduces
+  it with `[scenario.plant] accel_vib_bias_mps2` (0.3 to 0.35 m/s² per
+  unit command). Nothing in the estimator changes for it; the land
+  detector does not depend on it any more (modes page). The ground-effect
+  dead zone is not the cause: with the wash alone the estimate goes 0.3 to
+  0.45 m under the floor and Land ends in 2 s.
 - **Accelerometer clipping (HL2, ADR-0036):** a sample whose
   accelerometer the driver flags (`ImuSample::accel_clipped`, the same
   99.9 % rule) saw more than its range: a hard touchdown above 16 g, a

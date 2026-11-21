@@ -578,6 +578,25 @@ vehicle; the modes use it to idle the motors and start the disarm timer.
 3. **Landed** when the ramp ends: motors idle, controllers reset, and the
    vehicle disarms after `DISARM_IDLE_T`.
 
+**The IMU's way to the touchdown** (HL3, ADR-0036 amendment, `ground.rs`).
+Steps 1 and 2 read the height estimate's vertical speed. An uncalibrated
+accelerometer on vibrating motors (the Crazyflie bench, 2026-11-21) shifts
+it with the motors running: the estimate ran 1.6 m under the floor with
+0.2 to 0.5 m/s of false sink, never "still", and Land took 11.7 s on the
+floor. So there is a second way, as in ArduPilot (its land detector reads
+no EKF height) and PX4 (a ground-contact path, a minimum-thrust time): in
+a landing with an automatic throttle, when the estimate is 0.2 m or more
+under the arming height or after 2 s of low thrust in a landing descent,
+the accelerometer's cue (an impact, or a steady reading near 1 g with the
+rotation quiet for 1 s) starts the thrust ramp of step 2 at once as a
+probe. On the floor the reading stays where it was: landed when the ramp
+ends, and a vertical speed does not un-land it (a take-off asked for
+does). In the air the reading falls with the thrust: the probe is called
+off within about a tenth of a second and the thrust comes back. In SITL
+with the bench's fitted plant (`thrust_hop_bench_floor_land.toml`) Land
+disarms 1.7 s after it starts (main: 21 s); every other landing is
+unchanged.
+
 Near the ground (ADR-0036): in a landing descent within 1 m of the height
 the vehicle was armed at, and through a commanded take-off's ramp, the
 tilt is limited to 12 degrees (PX4's `MPC_TILTMAX_LND`, which PX4 applies

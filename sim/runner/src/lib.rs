@@ -71,6 +71,24 @@ pub struct SimConfig {
     pub floor_tilt_rad: [f32; 2],
     /// Propeller wash on the barometer near the ground; off by default.
     pub baro_wash: BaroWash,
+    /// Motor vibration on the accelerometer; off by default.
+    pub imu_vibration: ImuVibration,
+}
+
+/// Motor vibration on the accelerometer (HL3): what a soft-mounted IMU on
+/// brushed motors shows and an ideal one does not. Per unit mean motor
+/// command (so nothing at rest, where a gyro and accelerometer calibration
+/// or the estimator's start see none of it): a steady shift of the
+/// specific force, body frame, m/s² (rectification: an asymmetric
+/// vibration, a sensor nonlinearity, aliasing into the sampled band all
+/// leave a mean that is not there at rest), and white noise of that 1σ,
+/// m/s². Zero (default): off.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct ImuVibration {
+    /// Specific-force shift per unit mean motor command, body FRD, m/s².
+    pub bias_mps2_per_cmd: V3,
+    /// Noise 1σ per unit mean motor command, m/s².
+    pub noise_mps2_per_cmd: f32,
 }
 
 /// Propeller wash on the barometer near the ground (HL1): a static
@@ -89,6 +107,10 @@ pub struct BaroWash {
     pub pa_per_cmd: f32,
     /// Height above the floor where the rise has faded to zero, m.
     pub height_m: f32,
+    /// The wash follows the mean motor command with this time constant, s
+    /// (HL3: the air in and around the board takes time to build up and
+    /// to clear; 0: at once, HL1's model).
+    pub tau_s: f32,
 }
 
 impl BaroWash {
@@ -134,6 +156,7 @@ impl Default for SimConfig {
             battery: None,
             floor_tilt_rad: [0.0; 2],
             baro_wash: BaroWash::default(),
+            imu_vibration: ImuVibration::default(),
         }
     }
 }
@@ -198,6 +221,10 @@ pub struct Sim {
     remote_id: Option<RemoteIdReport>,
     gust: V3,
     gust_rng: sim_sensors::SimRng,
+    /// The vibration noise's own stream (HL3).
+    vib_rng: sim_sensors::SimRng,
+    /// The mean motor command the barometer's wash follows (its lag).
+    wash_cmd: f32,
     rc_next_us: u64,
     pending: Vec<StampedCommand>,
     pending_params: Vec<ParamUpdate>,
@@ -362,6 +389,8 @@ impl Sim {
             remote_id: None,
             gust: V3::ZERO,
             gust_rng: sim_sensors::SimRng::new(cfg.seed ^ 0x6057_0000_0000_0001),
+            vib_rng: sim_sensors::SimRng::new(cfg.seed ^ 0x7718_0000_0000_0002),
+            wash_cmd: 0.0,
             rc_next_us: 0,
             pending: Vec::new(),
             pending_params: Vec::new(),
@@ -627,17 +656,39 @@ impl Sim {
         }
 
         let mut r = self.sensors.sample(t_us, &self.body, &env);
+        // The motors as last commanded: the wash (with its lag) and the
+        // vibration (both off by default).
+        let n = sim_vehicles::frames::geometry(self.quad.params.frame).len();
+        let m = &self.last_outputs.actuators.motors[..n];
+        #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
+        let cmd = if n > 0 {
+            m.iter().sum::<f32>() / n as f32
+        } else {
+            0.0
+        };
+        let tau = self.cfg.baro_wash.tau_s;
+        self.wash_cmd = if tau > 0.0 {
+            self.wash_cmd + (cmd - self.wash_cmd) * dt / (tau + dt)
+        } else {
+            cmd
+        };
         if let Some(b) = r.baro.as_mut() {
-            // The wash of the motors as last commanded (off by default).
-            let n = sim_vehicles::frames::geometry(self.quad.params.frame).len();
-            let m = &self.last_outputs.actuators.motors[..n];
-            #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
-            let cmd = if n > 0 {
-                m.iter().sum::<f32>() / n as f32
-            } else {
-                0.0
-            };
-            b.pressure_pa += self.cfg.baro_wash.rise_pa(cmd, self.body.altitude_m());
+            b.pressure_pa += self
+                .cfg
+                .baro_wash
+                .rise_pa(self.wash_cmd, self.body.altitude_m());
+        }
+        let vib = self.cfg.imu_vibration;
+        if let Some(i) = r.imu.as_mut()
+            && (vib.noise_mps2_per_cmd > 0.0 || vib.bias_mps2_per_cmd.norm() > 0.0)
+        {
+            let s = vib.noise_mps2_per_cmd * cmd;
+            let noise = V3::new(
+                self.vib_rng.gaussian(),
+                self.vib_rng.gaussian(),
+                self.vib_rng.gaussian(),
+            ) * s;
+            i.accel_mps2 += vib.bias_mps2_per_cmd * cmd + noise;
         }
         let sampled = [
             r.imu.is_some(),

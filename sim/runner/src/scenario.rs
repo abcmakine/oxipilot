@@ -193,6 +193,14 @@ pub struct PlantErrors {
     pub baro_wash_pa: Option<f32>,
     /// Height where that rise has faded to zero, m (default 0.5).
     pub baro_wash_height_m: Option<f32>,
+    /// Time constant of the wash behind the motor command, s (HL3; default
+    /// 0: at once).
+    pub baro_wash_tau_s: Option<f32>,
+    /// Accelerometer shift per unit mean motor command, body, m/s² (HL3,
+    /// `ImuVibration`).
+    pub accel_vib_bias_mps2: Option<[f32; 3]>,
+    /// Accelerometer noise 1σ per unit mean motor command, m/s² (HL3).
+    pub accel_vib_noise_mps2: Option<f32>,
     /// Linear air drag, N/(m/s) (the 2 kg model's 0.1 makes wind nearly
     /// harmless; 0.5 is a realistic frame). Without `params` the core
     /// boots with it as `EKF_DRAG`, as from an airframe file.
@@ -295,6 +303,13 @@ impl PlantErrors {
                 .accel_offset_mps2
                 .is_none_or(|a| a.iter().all(|v| finite_in(*v, -2.0, 2.0)))
             && self.baro_wash_pa.is_none_or(|v| finite_in(v, 0.0, 500.0))
+            && self.baro_wash_tau_s.is_none_or(|v| finite_in(v, 0.0, 10.0))
+            && self
+                .accel_vib_bias_mps2
+                .is_none_or(|c| c.iter().all(|v| finite_in(*v, -5.0, 5.0)))
+            && self
+                .accel_vib_noise_mps2
+                .is_none_or(|v| finite_in(v, 0.0, 50.0))
             && self
                 .baro_wash_height_m
                 .is_none_or(|v| finite_in(v, 0.01, 10.0))
@@ -306,7 +321,7 @@ impl PlantErrors {
         if ok {
             Ok(())
         } else {
-            Err("scenario.plant: a value out of range (thrust_scale 0.5..1.5, cg_offset_m within 5 cm, floor_tilt_deg within 20, yaw_per_thrust_m within 0.01, motor_tau_s 0.005..0.5, yaw_friction_nms 0..1, accel_offset_mps2 within 2, baro_wash_pa 0..500, baro_wash_height_m 0.01..10, drag_ns_per_m 0..2, gnss_drift_m 0..20, gnss_drift_tau_s 1..3600)".into())
+            Err("scenario.plant: a value out of range (thrust_scale 0.5..1.5, cg_offset_m within 5 cm, floor_tilt_deg within 20, yaw_per_thrust_m within 0.01, motor_tau_s 0.005..0.5, yaw_friction_nms 0..1, accel_offset_mps2 within 2, baro_wash_pa 0..500, baro_wash_height_m 0.01..10, baro_wash_tau_s 0..10, accel_vib_bias_mps2 within 5, accel_vib_noise_mps2 0..50, drag_ns_per_m 0..2, gnss_drift_m 0..20, gnss_drift_tau_s 1..3600)".into())
         }
     }
 }
@@ -1636,6 +1651,17 @@ impl Header {
             baro_wash: crate::BaroWash {
                 pa_per_cmd: self.plant.and_then(|p| p.baro_wash_pa).unwrap_or(0.0),
                 height_m: self.plant.and_then(|p| p.baro_wash_height_m).unwrap_or(0.5),
+                tau_s: self.plant.and_then(|p| p.baro_wash_tau_s).unwrap_or(0.0),
+            },
+            imu_vibration: crate::ImuVibration {
+                bias_mps2_per_cmd: self
+                    .plant
+                    .and_then(|p| p.accel_vib_bias_mps2)
+                    .map_or(V3::ZERO, |[x, y, z]| V3::new(x, y, z)),
+                noise_mps2_per_cmd: self
+                    .plant
+                    .and_then(|p| p.accel_vib_noise_mps2)
+                    .unwrap_or(0.0),
             },
             battery: self.battery.map(|b| sim_vehicles::battery::BatteryParams {
                 cells: b.cells,

@@ -2,7 +2,7 @@
 # ADR-0036: Touchdown handling
 
 **Status:** Accepted (2026-11-21, owner via the coordinator; work package
-HL2). Amends ADR-0024 (6.7, the hop's end), ADR-0030 (decision 4, maybe
+HL2; amended the same day for HL3, below). Amends ADR-0024 (6.7, the hop's end), ADR-0030 (decision 4, maybe
 landed) and ADR-0010 (the IMU sample). Closes H1 to H4 of
 `docs/reference-comparison-2026-11-21.md`.
 
@@ -258,3 +258,111 @@ that half second.
 - Not proven: that any of this prevents the Crazyflie's tip-over. The
   hop's own Land had a level target already; on that vehicle what changes
   at the floor is the frozen rate integrator and the airmode off.
+
+## Amendment (HL3, 2026-11-21): a landing on the floor the estimate does not see
+
+**Bench (Crazyflie 2.1+, main 94cb832, over Bluetooth).** A 65 % hop (2.5 s
+ramp, 0.5 s hold) barely lifted and ended through Land on the floor; the
+motors ran on for 11.7 s before Land disarmed. Telemetry: the height
+estimate sank 0.43 m into the floor during the ramp, went to 1.6 m under
+it with a downward vertical speed of 0.07 to 0.57 m/s through the whole
+Land (so `update_landed`'s "|vz| under 0.15 m/s for 0.3 s" never held),
+and after the disarm read -0.21 to -0.37 m/s, decaying slowly. The
+accelerometer was uncalibrated (offsets 0, scales 1); brushed motors.
+
+**Mechanism, from the code and reproduced in SITL.** Two candidates:
+
+1. *The dead zone's edge* (`Estimator::fuse_baro`): in ground effect an
+   innovation between -0.5 m and 0 passes unchanged, so a wash that grows
+   gradually could be followed down half a metre at a time. SITL with the
+   44 Pa wash, instant or following the motors with a 1 s lag
+   (`baro_wash_tau_s`, new): the estimate goes 0.3 to 0.45 m under the
+   floor and Land ends in 2.0 s. **Not the cause** on its own: the
+   barometer's noise (0.5 m) keeps the gain of each fusion small, and the
+   wash stays constant on the floor.
+2. *An accelerometer shift that only exists with the motors running*
+   (vibration rectification: an asymmetric vibration, a sensor
+   nonlinearity, aliasing; a calibration at rest and the estimator's start
+   cannot see it): the vertical velocity state integrates it; the
+   barometer corrects the position, but the velocity carries the shift
+   until the slow accelerometer-bias state learns it, and the opposite way
+   once the motors stop. SITL plant `accel_vib_bias_mps2` (new; per unit
+   mean motor command, body FRD) with `accel_vib_noise_mps2`: +0.3 m/s² per
+   unit command, 2 m/s² noise, no wash: the estimate 0.7 m under the floor,
+   vz +0.3 to +0.4 m/s for 7 s, Land disarms after 8.7 s, vz -0.3 m/s
+   decaying slowly after the disarm; +0.35 with a 10 Pa wash lagging 1 s:
+   1.6 m under, vz +0.3 to +0.7 m/s, Land after 21 s. **This reproduces
+   the bench trace** (its depth and its sign after the disarm); the wash
+   makes it deeper. The numbers are fitted to the trace, not measured: an
+   uncalibrated BMI088's zero-g offset is up to 20 mg (about 0.2 m/s²) per
+   axis by its datasheet *(memory)*; the vibration shift and noise of the
+   Crazyflie's brushed motors were not measured. With the shift the other
+   way (-0.5 per unit command, 3 m/s² noise, 44 Pa wash) the estimate climbs
+   away above the floor and main never ended Land in 26 s.
+
+So the estimate-based touchdown detection fails whenever the vertical
+speed carries a bias larger than its 0.15 m/s "still" band, which an
+uncalibrated vibrating IMU produces. The dead zone (HL1) is **not
+changed**: in SITL it is not the cause, and its edge stays ArduPilot's.
+
+**Fix: a second, independent way to the touchdown suspicion**
+(`core-autopilot/src/ground.rs`, `GroundCue`), as ArduPilot's land
+detector (it reads no EKF height or vertical speed: the throttle at its
+lower limit, the acceleration near 1 g, little rotation, for a time) and
+PX4's ground-contact path and minimum-thrust time:
+
+- **Cue**: an impact (above 1.5 g, or a clipped sample), or the specific
+  force steady (a 0.2 s filter within 0.5 m/s² of a 1 s one) and near
+  1 g (within 1.5 m/s²: wide, for an uncalibrated sensor and the
+  vibration shift) with the rotation quiet (under 0.3 rad/s) for 1 s.
+- **When it is taken**: in a landing with an automatic throttle (every
+  landing descent and a stick landing), not landed, a descent wanted, when
+  the height estimate is 0.2 m or more under the arming height (on flat
+  ground nothing can be there: the estimate has run off), or after 2 s of
+  low thrust in a landing descent (the maybe-landed level; counted up
+  while low and down while not, so a flicker does not restart it; PX4
+  lands on its minimum thrust after 8 s without a vertical speed, here
+  the probe still decides). In a normal descent neither holds, so the
+  estimate-based detection is left alone.
+- **Probe**: the cue starts the existing touchdown ramp (0.7 s to zero
+  thrust) at once, the cue's settle time standing for the 0.3 s confirm,
+  and with it the suspicion's handling (level target, integrators,
+  airmode off). On the floor the specific force stays where it was: the
+  ramp's end is landed, and a vertical speed does not un-land a vehicle
+  the IMU landed (`landed_by_imu`; a take-off asked for does). In the air
+  it falls with the thrust: a 0.05 s filter 0.6 m/s² under its value at
+  the probe's start (the reference is the vehicle's own reading, not
+  1 g, so an offset does not matter) calls the probe off within about a
+  tenth of a second; the thrust comes back at the existing recovery rate;
+  no settled cue for 2 s (an impact still counts).
+- The blind descent (H4) keeps its own, tighter tuning of the same idea
+  (1 g within 0.2 m/s², judged against 1 g): it takes its cue at any
+  height; moving it to the wider band put more probes in the air and
+  changed its measured landings.
+
+**Measured (SITL; main 94cb832 against HL3).** Every other scenario
+(the 45 of main) gives the same touchdown speed and the same disarm time
+within 4 ms.
+
+| Scenario | main: Land to disarm | HL3 |
+|---|---|---|
+| `thrust_hop_bench_floor_land` (the bench case: +0.35 m/s² per unit command, 10 Pa lagging wash) | 21.3 s (estimate 1.6 m under the floor) | **1.7 s** |
+| `thrust_hop_floor_vibration` (+0.3, no wash) | 8.7 s | **1.7 s** |
+| `thrust_hop_floor_estimate_up` (-0.5, 44 Pa wash: the estimate above the floor) | 22.4 s | **5.5 s** (the low-thrust bound) |
+| `land_vibration_bias_from_height` (bench plant, take-off to 1.5 m, Land: probes possible in the air) | touchdown 0.61 m/s, disarm 2.0 s after | 0.61 m/s, 2.0 s after |
+| `land_gusts_vibration` (2 m/s wind, 1.5 m/s gusts, 2 m/s² vibration noise) | touchdown 0.78 m/s | 0.78 m/s |
+
+Host tests (`tests_touchdown`): the IMU lands a vehicle whose estimate
+runs off under the floor, and a vertical speed does not un-land it; a
+probe in the air is called off with the thrust above 70 % and comes back;
+with the estimate above the floor only the low-thrust time lets the IMU
+decide. `ground.rs` unit tests: settling, impact, floor against air.
+
+**Bench to check next**: Land after a hop on the floor disarms within
+about 2 s; a Land from a hover still descends at `FS_DESCENT_VEL` (no
+thrust dips in the air: OxiDeck's motor trace); calibrate the
+accelerometer (six sides) and see whether the vertical speed on the floor
+with the motors at hover stays within 0.15 m/s, which would confirm the
+vibration shift and how much the calibration removes; and log
+`LOG_MODE` 2 on the floor at 65 % for a few seconds to measure the shift
+(the mean specific force with the motors on and off).
