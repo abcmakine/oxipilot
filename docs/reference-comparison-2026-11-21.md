@@ -193,6 +193,14 @@ reset delays; bank handling; overflow flags of the compasses.
 | T3 | C | Bilinear interpolation smooths ridges; the highest of the four pixels is the conservative choice for a clearance check. | - |
 | T4 | C | The docs call the model bare earth; SRTM partly returns from canopy and buildings *(memory)*. | Correct the text. |
 
+**Status (oxideck PR 26, 2026-11-21; seen in a browser, not in the app
+window):** T1 closed: the check and the profile use the path the core
+flies, modelled from the core's rates, the lower of two runs per leg. T2
+closed as three levels: below the clearance is a failure, inside the
+model's stated error is a caution, not a failure. T3 and T4 closed. Open:
+the model uses today's core constants and the default fence ceiling until
+the core reports them over MAVLink.
+
 ## Flight log and its viewer
 
 | Id | Sev | Gap | What the references do |
@@ -205,10 +213,23 @@ reset delays; bank handling; overflow flags of the compasses.
 | L6 | B | The firmware does not log accelerometer clipping or sensor error counts. | ArduPilot logs both. |
 | L7 | C | No UTC anchor. | ULog has one. |
 
+**Status (oxideck PR 26 and PR 27, 2026-11-21):** L2 closed: a second
+header starts a segment with its own reset cause and parameters, the
+reset is an event and a gap. L3 closed: damaged frames, lost-frame notes
+and time gaps are drawn as bands and lines do not join across them. The
+viewer reads schema 26 (which also carries `accel_clipped`, part of L6).
+Open: L1, L4, L5, the sensor error counts of L6, L7.
+
 ## What follows
 
-The items of severity A in code that is flown (F1 to F5, H1, H4), the
-store format (P1, P2, P5) and the two that mislead (T1, L2) are the ones to
-close before the next step that depends on them: the store before any board
-is flashed with it, H1 and H4 before the next Crazyflie hop, F1 to F5 before
-position flight leaves simulation. The rest are roadmap items.
+Closed on the same day, on the host and in simulation only (nothing was
+flashed or flown): P1, P2, P5 and half of P4 (E1b, PR 48); F1, F3, F4, F5
+(D7b, PR 49); H1, H2, H3, H4 (HL2, PR 50); T1 to T4, L2, L3 (oxideck PR
+26, 27). F13 was found while closing F3.
+
+Still open, most serious first: F2 (no escalation when the fence action
+does not bring the vehicle back) and F13 (the position flag drops before
+the estimator's reset); D1, D2 and D3 before a board uses a DRV1 driver;
+L1 (no firmware version or board identity in the log header); then P3,
+P4's rename table, P6, P7, F6 to F9, H5, H6, T's open note, L4, L5; the
+rest are cosmetic. The roadmap says which open item blocks which step.
