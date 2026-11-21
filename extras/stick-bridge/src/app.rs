@@ -27,12 +27,27 @@ pub fn run(out: PathBuf, link: String) -> Result<(), String> {
             .with_min_inner_size([620.0, 560.0]),
         ..Default::default()
     };
+    // A mapping saved earlier is what the window opens with.
+    let earlier = std::fs::read_to_string(&out)
+        .ok()
+        .map(|text| Mapping::from_toml(&text));
+    let (wizard, saved) = match earlier {
+        Some(Ok(map)) => (
+            Wizard::loaded(map),
+            Some((format!("Loaded from {}", out.display()), true)),
+        ),
+        Some(Err(e)) => (
+            Wizard::new(),
+            Some((format!("{} was not read: {e}", out.display()), false)),
+        ),
+        None => (Wizard::new(), None),
+    };
     let app = App {
         input,
-        wizard: Wizard::new(),
+        wizard,
         started: Instant::now(),
         out,
-        saved: None,
+        saved,
         show_raw: false,
         link,
         bridge: None,

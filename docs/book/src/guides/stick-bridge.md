@@ -76,6 +76,9 @@ reported yet is therefore sent as zero, and the bridge says so in a line
 of its own. **The stick may be anywhere at that moment:** arming is
 allowed, and the first movement of the stick sends its real position.
 
+The window opens with the mapping already in its file, if there is one:
+nothing is asked again, and "Ask again" goes back a step.
+
 **The Connect button.** Under the save button the window has a field
 for the vehicle link (`ble` by default, or what `--link` gave) and a
 Connect button. It starts the bridge with the saved mapping as a second

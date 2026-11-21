@@ -150,6 +150,17 @@ impl Wizard {
         }
     }
 
+    /// A wizard that starts from a mapping made earlier: nothing is asked
+    /// again when it has the four sticks ("Ask again" still goes back).
+    pub fn loaded(map: Mapping) -> Self {
+        let mut w = Self::new();
+        if map.has_sticks() {
+            w.step = Step::Done;
+        }
+        w.map = map;
+        w
+    }
+
     pub const fn step(&self) -> Step {
         self.step
     }
@@ -454,6 +465,17 @@ fn progress(held_ms: u64, of_ms: u64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mapping_made_earlier_is_not_asked_for_again() {
+        let text = "[roll]\naxis = 0\nlow = -1000\nhigh = 1000\n[pitch]\naxis = 1\nlow = -1000\nhigh = 1000\n\
+                    [throttle]\naxis = 2\nlow = -1000\nhigh = 1000\n[yaw]\naxis = 3\nlow = -1000\nhigh = 1000\n";
+        let map = Mapping::from_toml(text).unwrap();
+        let w = Wizard::loaded(map.clone());
+        assert_eq!(w.step(), Step::Done);
+        assert_eq!(w.map, map);
+        assert_eq!(Wizard::loaded(Mapping::default()).step(), Step::Roll);
+    }
 
     /// A radio with six axes (0..5) and two buttons, driven in 10 ms turns.
     struct Bench {
