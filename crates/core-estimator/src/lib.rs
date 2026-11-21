@@ -160,6 +160,11 @@ pub struct EstimatorConfig {
     pub drag_noise_mps2: f32,
     /// If the magnetometer is rejected continuously for this long, the heading is reset to it, µs.
     pub mag_reset_after_us: i64,
+    /// Barometer dead zone while ground effect is expected
+    /// ([`Estimator::set_ground_effect`]), m: a barometer height up to this
+    /// far below the estimate is not believed (PX4 `EKF2_GND_EFF_DZ`,
+    /// ArduPilot `EK3_GND_EFF_DZ`, both 4 m). 0 off.
+    pub gnd_effect_dead_zone_m: f32,
     /// Added to the attitude variance for every saturated gyro sample, rad (1σ).
     pub gyro_saturation_att_sd_rad: f32,
     /// Covariance prediction every this many IMU samples (ADR-0012); the
@@ -197,6 +202,7 @@ impl EstimatorConfig {
             drag_coeff_per_s: 0.0,
             drag_noise_mps2: 0.02,
             mag_reset_after_us: 5_000_000,
+            gnd_effect_dead_zone_m: 4.0,
             gyro_saturation_att_sd_rad: 0.3,
             cov_every_n_imu: 4,
         }
@@ -281,6 +287,12 @@ pub struct Estimator {
     gnss_reject_since: Option<Timestamp>,
     /// "Vehicle on the ground" hint from the caller (disarm or landing detection).
     ground_hint: bool,
+    /// "Ground effect expected" from the caller (HL1): take-off or landing
+    /// near the ground, where rotor wash makes the barometer read low.
+    gnd_effect: bool,
+    /// The last update at which it was expected (it holds for
+    /// [`GND_EFFECT_HOLD_US`] after).
+    gnd_effect_t: Option<Timestamp>,
     /// The first moment the IMU has been continuously still.
     still_since: Option<Timestamp>,
     /// Fixed-position reference (horizontal) when there is no aiding measurement.
@@ -336,6 +348,11 @@ const SRC_PSEUDO: u8 = 4;
 const SRC_PSEUDO_POS: u8 = 5;
 const SRC_COUNT: u8 = 6;
 
+/// How long the ground-effect dead zone holds after the caller last
+/// expected ground effect, µs (PX4's `GNDEFFECT_TIMEOUT`, 10 s): it covers
+/// the climb out of a take-off and the last of a landing.
+pub const GND_EFFECT_HOLD_US: i64 = 10_000_000;
+
 impl Estimator {
     /// Uninitialized filter.
     #[must_use]
@@ -362,6 +379,8 @@ impl Estimator {
             t_gnss_vel: None,
             gnss_reject_since: None,
             ground_hint: false,
+            gnd_effect: false,
+            gnd_effect_t: None,
             still_since: None,
             no_aid_ref: None,
             t_pseudo: None,
@@ -384,6 +403,26 @@ impl Estimator {
     /// zero". The zero-velocity pseudo-measurement is made only while this hint is on.
     pub fn set_ground_hint(&mut self, on_ground: bool) {
         self.ground_hint = on_ground;
+    }
+
+    /// "Ground effect expected" (HL1): the caller supplies it every step,
+    /// `true` while the vehicle is armed on the ground, taking off or
+    /// descending to land. Rotor wash near the ground raises the static
+    /// pressure, so the barometer reads low; while this holds, and for
+    /// [`GND_EFFECT_HOLD_US`] after (PX4's timeout), a barometer that reads
+    /// below the estimate is believed only beyond
+    /// [`EstimatorConfig::gnd_effect_dead_zone_m`]. Cleared at once when it
+    /// is off on the ground (disarmed).
+    pub fn set_ground_effect(&mut self, expected: bool) {
+        self.gnd_effect = expected;
+    }
+
+    /// Whether the barometer's ground-effect dead zone applies at `t`.
+    fn in_ground_effect(&self, t: Timestamp) -> bool {
+        self.gnd_effect
+            || self
+                .gnd_effect_t
+                .is_some_and(|at| t >= at && t.duration_since(at).as_micros() <= GND_EFFECT_HOLD_US)
     }
 
     /// Configuration.
@@ -450,6 +489,12 @@ impl Estimator {
     /// sample does not enter the filter.
     pub fn update(&mut self, t: Timestamp, input: &Inputs<'_>) -> Report {
         let mut rep = Report::default();
+        if self.gnd_effect {
+            self.gnd_effect_t = Some(t);
+        } else if self.ground_hint {
+            // Not expected and on the ground (PX4: not in the air): off.
+            self.gnd_effect_t = None;
+        }
         let mag = latest_mag(input.mag).map(|m| {
             let d = m - self.mag_offset;
             Vec3::new(
@@ -888,9 +933,25 @@ impl Estimator {
             return;
         };
         let z = -(alt_m - base);
-        let r = self.nav.p.z - z;
-        let mut dx = [0.0; N];
+        let mut r = self.nav.p.z - z;
+        // Ground effect (HL1, PX4 EKF2 and ArduPilot EKF3): rotor wash
+        // raises the pressure, the barometer reads low, the innovation is
+        // negative. A negative one is believed only beyond the dead zone.
+        let dz = self.cfg.gnd_effect_dead_zone_m;
         let sd = self.cfg.baro_noise_m;
+        if dz > 0.0 && self.in_ground_effect(t) && r < -sd {
+            // PX4's dead zone (an innovation inside it fuses as zero,
+            // beyond it shifted by its width), but, as ArduPilot does, one
+            // barometer sigma below zero still fuses as measured: PX4's
+            // zero edge passes only the positive half of the noise, which
+            // pushed the simulated nano's height estimate up 0.66 m in 5 s
+            // of take-off and kept it on the floor. ArduPilot holds the
+            // innovation at its edge instead of zero; a sustained offset
+            // (the wash) then drives the estimate down at that rate, which
+            // in SITL kept a Land on the floor from ending.
+            r = if r <= -dz { r + dz } else { 0.0 };
+        }
+        let mut dx = [0.0; N];
         if self.fuse_scalar(&pos_row(&self.nav, 2), r, sd * sd, &mut dx) {
             self.apply(&dx);
             self.t_vert = Some(t);

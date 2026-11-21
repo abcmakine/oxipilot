@@ -521,7 +521,12 @@ not run on a vehicle):
   estimate a slow ramp from just under hover. A hop still on the ground
   ramps down as before. This puts the barometer back in the loop at the
   end of a hop, which 6.7 avoided because of the propeller-wash error
-  seen on 2026-11-19; to be watched on the bench (work-packages, HL1).
+  seen on 2026-11-19; so the estimator now has PX4's and ArduPilot's
+  ground-effect dead zone (a barometer reading up to 4 m below the
+  estimate is not believed during a hop, a take-off or a landing
+  descent, and 10 s after). In SITL with a wash model fitted to that
+  bench observation it lets Land end; on the vehicle it is to be seen
+  (work-packages, HL1).
 - **Spin direction and output order (2026-11-19):** the board file states
   them (`[out.motor] positions = [1, 4, 2, 3]`, `spin = "frame"`, image
   record 8), so a fresh board needs neither `OUTn_FUNC` nor any direction

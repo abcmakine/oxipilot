@@ -18,6 +18,26 @@ serves air, land and sea vehicles - only measurement models change.
   Joseph-form update and an innovation gate.
 - **Health:** non-finite or implausible inputs never enter; a diverged
   filter resets itself and the core sees the flags drop.
+- **Barometer in ground effect (HL1):** rotor wash near the ground raises
+  the static pressure, so the barometer reads low, more with more thrust
+  (Crazyflie bench, 2026-11-19: 0.8..1.2 m low at 25..29 %). The core
+  says when to expect it (`Estimator::set_ground_effect`, every step, like
+  the ground hint): armed and in a thrust hop, a commanded take-off (its
+  ramp or until it has left the ground), or a landing descent (Land, the
+  failsafe's descent, Return's descent, a mission's Land). While expected,
+  and for 10 s after (`GND_EFFECT_HOLD_US`, PX4's timeout; cleared at
+  once on the ground without it), a barometer innovation below minus one
+  barometer sigma (0.5 m) fuses as zero down to the dead zone, 4 m
+  (`gnd_effect_dead_zone_m`, PX4 `EKF2_GND_EFF_DZ` and ArduPilot
+  `EK3_GND_EFF_DZ` defaults), and beyond it shifted by 4 m; a reading
+  above the estimate is always believed. The sigma that still passes is
+  ArduPilot's (it holds the innovation at -0.5 m); PX4's dead zone starts
+  at zero, which with a noisy barometer passes only the upward half of
+  the noise and lifted the simulated nano's estimate 0.66 m during a
+  take-off, while ArduPilot's held value drives the estimate down at a
+  steady rate under a constant wash. No parameter: the table has two
+  free slots and both references default to 4 m, which the bench's
+  offset is well inside.
 - **Gyro saturation (HL1):** a sample the sensor clipped is not
   integrated: the rotation it missed is unknown, so the attitude variance
   grows and the attitude flag drops until the accelerometer finds the tilt

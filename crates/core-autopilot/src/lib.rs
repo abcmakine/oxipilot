@@ -775,6 +775,8 @@ impl Autopilot {
         //    measurement is made only on the ground (hover also looks still to the IMU).
         self.estimator
             .set_ground_hint(!self.mode.allows_armed() || self.landed);
+        self.estimator
+            .set_ground_effect(self.ground_effect_expected());
         let rep = self.estimator.update(t, input);
         if rep.diverged {
             out.events.push(t, Event::EstimatorDiverged);
@@ -1007,10 +1009,12 @@ impl Autopilot {
 
     /// Ends a running hop for `reason` (reported once; nothing without a
     /// hop or when it has already ended), HL1:
-    /// - It never left the ground (the level stayed under
-    ///   [`HOP_AIRBORNE_HOVER_FRACTION`] of hover): its own ramp down to idle
-    ///   at the ramp-up rate, then the disarm; nothing can fall.
-    /// - It left, with an attitude and a vertical estimate: Land, as the
+    /// - Counted on the ground (the level stayed under
+    ///   [`HOP_AIRBORNE_HOVER_FRACTION`] of hover; a level, not a
+    ///   measurement): its own ramp down to idle at the ramp-up rate, then
+    ///   the disarm; nothing can fall.
+    /// - Counted off the ground (`airborne`, even if the floor still holds
+    ///   it), with an attitude and a vertical estimate: Land, as the
     ///   operator's "land here" (PX4 has no hop; its landing is the model):
     ///   a descent at `FS_DESCENT_VEL` on the climb controller, touchdown
     ///   detected and the thrust taken away before it is believed, then idle
@@ -2018,6 +2022,28 @@ impl Autopilot {
         let up = !at_min
             && (c >= 0.9 * hover || !vertical || climb > STILL_CLIMB_MPS || rise > TAKEOFF_RISE_M);
         (up, at_min && vertical)
+    }
+
+    /// Whether rotor wash on the barometer is to be expected (HL1; the
+    /// estimator's ground-effect dead zone, `set_ground_effect`): armed and
+    /// on the ground (ArduPilot expects take-off from the arm on), in a
+    /// thrust hop (its ramp up starts on the floor), in a commanded take-off
+    /// (PX4: its take-off ramp), or with a landing descent commanded (PX4: a
+    /// descent near the ground; ArduPilot: touchdown expected): Land, the
+    /// failsafe's descent, Return's descent, a mission's Land. Read from
+    /// the previous step's state, as the ground hint is.
+    fn ground_effect_expected(&self) -> bool {
+        if !self.mode.allows_armed() {
+            return false;
+        }
+        let landing = match self.mode {
+            FlightMode::Land => true,
+            FlightMode::SafetyOverride => !self.fs_hold,
+            FlightMode::ReturnToLaunch => self.rtl_phase == RtlPhase::Descend,
+            FlightMode::Mission => matches!(self.current_item(), Some(MissionItem::Land)),
+            _ => false,
+        };
+        self.hop.is_some() || self.takeoff_pending || self.takeoff_ramp.is_some() || landing
     }
 
     /// Disarms if it stays on the ground at low thrust for `after`.

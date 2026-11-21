@@ -234,8 +234,10 @@ Crazyflie).
   `scenarios/gcs/thrust_hop.toml` (nano: ceiling 0.72, the plant hovers at
   0.70; up 3 cm, level, Land, touchdown 0.4 m/s, disarmed by itself),
   `thrust_hop_hard_touchdown.toml` (OxiDeck's defaults: 0.29 m up, Land,
-  0.70 m/s; 2.0 m/s before HL1), `thrust_hop_no_liftoff.toml` (0.65: never
-  leaves the ground, disarmed by itself), `thrust_hop_no_height.toml` (no
+  0.70 m/s; 2.0 m/s before HL1), `thrust_hop_no_liftoff.toml` (0.65: stays on
+  the floor, but above 90 % of `THR_HOVER`, so it ends through Land, which
+  disarms it), `thrust_hop_baro_wash.toml` (the barometer in propeller
+  wash: Land ends thanks to the ground-effect dead zone), `thrust_hop_no_height.toml` (no
   barometer: the slow ramp, 1.5 m/s), `thrust_hop_link_loss.toml`,
   `thrust_hop_tip_over.toml`, `thrust_hop_bench_errors.toml`.
 

@@ -118,14 +118,16 @@ ramp. All three fly the same rate loop with the same maybe-landed rule.
 ### How a thrust hop ends (HL1)
 
 The hop's ramp up and hold are open loop. Its end (the hold over, Land,
-the supervising link lost, a critical battery) depends on whether it left
-the ground (the level reached 90 % of hover) and on the estimate:
+the supervising link lost, a critical battery) depends on whether the core
+counts it as off the ground and on the estimate. "Off the ground" is the
+level, not a measurement: the level reached 90 % of `THR_HOVER` (a vehicle
+whose real hover is above the estimate may still be standing):
 
 | Case | End |
 |---|---|
-| Never left the ground | The hop's own ramp down at the ramp-up rate, the disarm at idle: nothing can fall. |
-| Left, attitude and vertical estimate valid (a barometer is enough) | **Land**: the descent at `FS_DESCENT_VEL` on the climb controller, the touchdown detected and the thrust ramped away before it is believed, then idle with no torque and the rate integrator cleared, the disarm 1 s later. The mode reads Land. |
-| Left, no vertical estimate | The hop's ramp down, from at most the thrust that sinks the vehicle at 0.3 m/s² (PX4's descent without a vertical speed) and from hover to idle in no less than 5 s; the disarm at idle. |
+| Level stayed under 90 % of hover (counted on the ground) | The hop's own ramp down at the ramp-up rate, the disarm at idle: nothing can fall. |
+| Level reached 90 % of hover, attitude and vertical estimate valid (a barometer is enough) | **Land**: the descent at `FS_DESCENT_VEL` on the climb controller, the touchdown detected and the thrust ramped away before it is believed, then idle with no torque and the rate integrator cleared, the disarm 1 s later. The mode reads Land. |
+| Level reached 90 % of hover, no vertical estimate | The hop's ramp down, from at most the thrust that sinks the vehicle at 0.3 m/s² (PX4's descent without a vertical speed) and from hover to idle in no less than 5 s; the disarm at idle. |
 
 Before HL1 every hop ramped down open loop at the ramp-up rate: below
 hover the vehicle fell rather than descended, and after touchdown the
@@ -133,8 +135,10 @@ attitude loop and its integrator kept acting on a vehicle standing on its
 feet. On the simulated nano (hover 0.70, OxiDeck's 1.5 s ramp and 1 s
 hold) 0.72 rose 0.39 m and landed at 2.0 m/s; through Land it rises
 0.29 m and lands at 0.70 m/s, disarmed 2.7 s after the hold
-(`scenarios/gcs/thrust_hop_hard_touchdown.toml`). 0.65 never leaves the
-ground, ends through Land and disarms within 3 s
+(`scenarios/gcs/thrust_hop_hard_touchdown.toml`). 0.65 does not leave
+the floor, but its level is above 90 % of `THR_HOVER` 0.7 (0.63), so the
+core counts it as off the ground: it ends through Land (the second row),
+which finds it still on the floor and disarms within 3 s
 (`thrust_hop_no_liftoff.toml`). Without a barometer the slow ramp lands
 the 0.72 hop at 1.5 m/s: softer than the fall, not soft
 (`thrust_hop_no_height.toml`).
@@ -148,16 +152,24 @@ contact has held for a third of a second; our touchdown confirm (0.3 s)
 and thrust ramp (0.7 s) keep the attitude loop acting on the ground for
 about a second.
 
-**Open risk on the Crazyflie.** The hop exists because the bench of
-2026-11-19 found its barometer unusable near the ground: the pressure rises
-with thrust under the propellers (0.8..1.2 m low at 25..29 %), and a Land
-on the desk did not end in 5 s. The estimator still calls that height
-valid, so a hop that left the ground now lands on it. The simulator has
-neither propeller wash nor ground effect, so the scenarios above do not
-show it. PX4 handles it in its estimator: while its land detector reports
-ground effect (the take-off ramp, a descent), negative barometer
-innovations within a dead zone are not fused (`EKF2_GND_EFF_DZ`, 4 m,
-below `EKF2_GND_MAX_HGT`, 0.5 m); ours has no such handling. To be watched on the first hop through Land.
+**Barometer in the propeller wash (HL1).** The hop exists because the
+bench of 2026-11-19 found the Crazyflie's barometer unusable near the
+ground: the pressure rises with thrust under the propellers (0.8..1.2 m
+low at 25..29 %), and a Land on the desk did not end in 5 s. A hop that
+left the ground now lands on that height, so the estimator has PX4's and
+ArduPilot's ground-effect handling (estimator page): while the core
+expects ground effect (a hop, a commanded take-off, a landing descent, and
+10 s after), a barometer reading below the estimate is not believed
+within a 4 m dead zone. The simulator's barometer can carry a wash model
+(`[scenario.plant] baro_wash_pa`, off by default), fitted to that one
+bench observation. With it, before the dead zone: a take-off to 0.3 m
+climbed to 1.75 m and a Land from there never ended (the estimate 3.5 m
+under the floor, the thrust at hover on the floor), and the 0.72 hop's
+Land was still on the floor at hover thrust 8 s later; with it, the
+take-off peaks at 0.77 m and the Land disarms 2.8 s after the command,
+the hop disarms 2.7 s after its hold (`land_low_baro_wash.toml`,
+`thrust_hop_baro_wash.toml`). Whether the real wash is as the model
+says is the bench's to show.
 
 ### Drag fusion (ADR-0030)
 
