@@ -46,6 +46,8 @@
 //! prob = 0.5                    # dropout only
 //! offset_m = [10.0, 0.0]        # gnss0 offset: the reported position
 //!                               # jumps north/east by this, m
+//! rate_mps = [0.3, 0.0]         # gnss0 offset, optional: it then keeps
+//!                               # walking at this, m/s (Doppler right)
 //! heading_deg = 60.0            # mag0 offset: the field it sees turns
 //!                               # about the vertical by this, degrees
 //!
@@ -372,6 +374,10 @@ pub struct FaultEvent {
     /// only).
     #[serde(default)]
     pub offset_m: Option<[f32; 2]>,
+    /// The offset's walk after its step, north and east, m/s (`offset` of
+    /// `gnss0` only, optional).
+    #[serde(default)]
+    pub rate_mps: Option<[f32; 2]>,
     /// The turn of the field the compass sees, degrees (`offset` of `mag0`
     /// only).
     #[serde(default)]
@@ -973,6 +979,15 @@ impl FaultEvent {
         {
             return Err("offset_m goes with an offset of gnss0, heading_deg with one of mag0 (and each requires it)".into());
         }
+        if self.rate_mps.is_some()
+            && !(offset
+                && gnss
+                && self
+                    .rate_mps
+                    .is_some_and(|r| r.iter().all(|v| finite_in(*v, -50.0, 50.0))))
+        {
+            return Err("rate_mps goes with an offset of gnss0, within 50 m/s".into());
+        }
         if offset
             && !(self
                 .offset_m
@@ -1089,6 +1104,7 @@ impl FaultEvent {
                 }
                 if target == Target::Gnss0 {
                     sim.sensors_mut().gnss.cfg.offset_m = [0.0; 2];
+                    sim.sensors_mut().gnss.cfg.offset_rate_mps = [0.0; 2];
                 }
                 if target == Target::Mag0 {
                     sim.sensors_mut().mag.cfg.heading_offset_rad = 0.0;
@@ -1098,6 +1114,7 @@ impl FaultEvent {
                 let s = sim.sensors_mut();
                 if let Some(o) = self.offset_m {
                     s.gnss.cfg.offset_m = o;
+                    s.gnss.cfg.offset_rate_mps = self.rate_mps.unwrap_or([0.0; 2]);
                 }
                 if let Some(d) = self.heading_deg {
                     s.mag.cfg.heading_offset_rad = d.to_radians();

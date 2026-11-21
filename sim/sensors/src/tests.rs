@@ -135,6 +135,35 @@ fn gnss_1_km_north_increases_the_latitude_correctly() {
 }
 
 #[test]
+fn a_walking_gnss_offset_creeps_at_its_rate_and_leaves_the_velocity_right() {
+    let cfg = GnssConfig {
+        h_noise_m: 0.0,
+        v_noise_m: 0.0,
+        vel_noise_mps: 0.0,
+        offset_rate_mps: [0.5, 0.0],
+        ..GnssConfig::default()
+    };
+    let o = GeoOrigin::default();
+    let s = BodyState::at_altitude(10.0);
+    let mut m = GnssModel::new(cfg, 1);
+    let mut last = None;
+    // 10 Hz for 10 s: 5 m north.
+    for k in 0..100u64 {
+        if let Some(r) = m.sample(k * 100_000, &s, &o) {
+            last = Some(r);
+        }
+    }
+    let r = last.unwrap();
+    // 5 m is about 449 units of 1e-7 degree.
+    assert!(
+        (r.lat_1e7 - o.lat_1e7 - 449).abs() < 10,
+        "Δlat {}",
+        r.lat_1e7 - o.lat_1e7
+    );
+    assert_eq!(r.vel_ned_mps, s.vel_ned_mps);
+}
+
+#[test]
 #[allow(clippy::cast_precision_loss, reason = "small counts")]
 fn gnss_wander_is_slow_has_the_configured_spread_and_leaves_the_white_noise_alone() {
     let o = GeoOrigin::default();
