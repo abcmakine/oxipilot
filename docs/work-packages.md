@@ -221,7 +221,7 @@ owner's bench; what can be done in SITL comes first.
 | D7b fence gaps F1, F3, F4, F5 (ADR-0035 amended, 2026-11-21) | flash 317732 B (GEPRC, default build) | RAM 98692 B | against main efb2eac (315124 B, 98652 B): +2608 B flash, +40 B RAM (the ceiling without home, home set in the air, `ARM_POS_REQ`, setpoints that follow an estimator reset, the fence's zone memory, the nudge that cannot go outward, two notices); `hotpath` baseline rewritten on purpose: 168 -> 170 functions, 37228 -> 37823 instructions (+1.5 %), 118686 -> 120544 B, 1168 -> 1177 call sites: new `Autopilot::forced_landing_nudge` (119) and `Compliance::outward_unit` (40), `step` 9823 -> 10043, `position_attitude_setpoint` 531 -> 596, `arm_reject_reason` 211 -> 249, `Estimator::update` 1780 -> 1826; not flashed |
 | HL2 touchdown handling H1-H4 (ADR-0036, 2026-11-21) | flash 320604 B (GEPRC, default build) | RAM 98852 B | against main e818842 (317732 B, 98692 B): +2872 B flash, +160 B RAM (the ground-contact setpoint, the blind descent with its probe, `accel_clipped`, the wider ground-effect expectation, the stored attitude target); `hotpath` baseline rewritten on purpose: 170 -> 172 functions, 37823 -> 38683 instructions (+2.2 %), 120544 -> 123616 B, 1177 -> 1213 call sites: `step` 10043 -> 10696, `update_landed` now its own function (150), `stick_attitude_setpoint` 188 -> 241, `position_attitude_setpoint` 596 -> 640, `Estimator::on_imu` 427 -> 455, `imu::clipped` (19) replaces `gyro_clipped`, and a 64-bit division (`__aeabi_ldivmod`, 47 instructions) reached from `step` in the blind descent only; not flashed, the step's time on the board not measured |
 | D7c position validity and fence escalation (ADR-0037, 2026-11-21) | flash 322308 B (GEPRC, default build) | RAM 98908 B | against main 94cb832 (320604 B, 98852 B): +1704 B flash, +56 B RAM (the dead-reckoning validity with its uncertainty check, the backup fence, Return's progress check, two events). Control step 38683 to 39089 instructions (+406, 1.05 %; 1213 to 1228 call sites): the position uncertainty is two 15x15 quadratic forms per estimator update; hotpath baseline accepted. |
-| USB receive task and parser cut (2026-11-21) | flash 323732 B (GEPRC, default build) | RAM 99404 B | against origin/main 94cb832 (320604 B / 98852 B by the gate): +3128 B flash, +552 B RAM (the `usb_rx` task and its future, the 512 B pipe, the receive counters and their four lines, the re-arm check; the first round alone was +552 B / +56 B); llvm-size: .text 262920, .rodata 32140, .data 28280, .bss 68528, .uninit 2596, .vector_table 392; built with an empty `[workspace]` table added for the build only (nested worktree); `hotpath` and `boyut` not run here; the control step's code is not touched; not flashed |
+| USB receive task and parser cut (2026-11-21) | flash 325388 B (GEPRC, default build) | RAM 99460 B | against main e0882c5 (322308 B, 98908 B), by the gate: +3080 B flash, +552 B RAM (the `usb_rx` task and its future, the 512 B pipe, the receive counters and their four lines, the re-arm check). The control step is not touched (39089 instructions, as the baseline). Flashed on the Crazyflie 2.1 and checked, see the bench notes. |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -3462,7 +3462,7 @@ full one) is exactly what the registers below answer.
   re-arm, before it) and `usbL` (registers now), every 15 s and right
   after any receive event.
 
-**Not yet tried on the board.** The bench check, raw single writes as
+**The bench check** (run on the board, result in the next section), raw single writes as
 before (whole heartbeats, zero padded), each followed by reading the four
 lines (they come one a second right after a receive event; otherwise
 every 15 s):
@@ -3488,6 +3488,37 @@ every 15 s):
      (expected after a failure).
 4. 84, 105, 200 and 300 bytes, each followed by a list request: the same
    reading.
+
+### Second round on the board (2026-11-21): both faults gone
+
+Crazyflie 2.1 on USB, battery out, no motor command; image of commit
+df32045 (323720 B, `firmware crc ok`, loop max 860 us of 2000). Single raw
+writes of whole heartbeats, zero padded, each followed by a 35-byte
+parameter list request.
+
+| Write | Host | After it: `p` / `b` | List request |
+|---|---|---|---|
+| 64 B | ok | 1 / 64 | 102 of 102 parameters |
+| 65 B | ok | 4 / 164 | 102 of 102 |
+| 84 B | ok | 7 / 283 | 102 of 102 |
+| 105 B | ok | 10 / 423 | 102 of 102 |
+| 200 B | ok | 15 / 658 | 102 of 102 |
+| 300 B | ok | 21 / 993 | 102 of 102 |
+
+- **Seen:** no write timed out; every byte sent was counted (`b` 1028 at
+  the end, the six writes plus six requests); `d`, `o`, `z` stayed 0; no
+  half frame was cut (`c` 0); the longest gap between endpoint checks was
+  3 ms; the pipe was waited on twice (the 200 and 300 byte writes).
+- **What it says about fault (a):** the endpoint was re-armed 11 times
+  "after a full packet" and 11 times "idle", never for NAK (`r0/11/11`).
+  A full 64-byte packet does leave the OUT endpoint disabled, and
+  re-arming it within 2 ms is what lets the host's next packet in. With
+  the first round's re-arm once per link turn the host had already given
+  up. The slow re-arm was the cause; the registers were not needed.
+- **Not checked:** a ground station's own traffic (OxiDeck over USB, a
+  parameter write, a log download); the radio link is not affected by any
+  of this. The four diagnostic lines stay for now (one group every 15 s)
+  and can go once a ground station session has run clean.
 
 ## Bench notes (2026-11-18, second run): battery, RC, armed without propellers
 
