@@ -775,6 +775,11 @@ share = "core"
 work = "a static mut (reset-surviving save request) written with plain stores by hover_save and the links; its SAFETY note assumes one I/O executor: one writer task"
 
 [[shared]]
+statics = ["platform_embassy::param_flash::CURRENT"]   # the store slot chosen at boot (ADR-0034)
+writes = ["boot"]
+share = "image"
+
+[[shared]]
 statics = ["platform_embassy::pwm::CCR_ADDR", "platform_embassy::pwm::PIN_CODE"]
 writes = ["boot"]
 share = "image"

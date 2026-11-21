@@ -10,7 +10,7 @@ count crates/platform-embassy/src/dshot.rs 9
 count crates/platform-embassy/src/gpio.rs 1
 count crates/platform-embassy/src/i2c.rs 6
 count crates/platform-embassy/src/onewire.rs 9
-count crates/platform-embassy/src/param_flash.rs 9
+count crates/platform-embassy/src/param_flash.rs 12
 count crates/platform-embassy/src/pwm.rs 8
 count crates/platform-embassy/src/uart.rs 7
 count crates/platform-embassy/src/watchdog.rs 4

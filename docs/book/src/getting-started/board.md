@@ -34,7 +34,7 @@ control timer and the tasks. Any boot fault blocks arming
 (0x080E0000). Same files -> cargo build --release (build.rs: memory.x,
 layout.rs, placement.rs, executors.rs, topics.rs) -> ELF -> llvm-objcopy
 -> .bin -> fwstamp -> 0x08000000 (0x08004000 on the Crazyflie).
-Parameters: sector 10 (0x080C0000). Boot: VTOR, DFU request, reset cause
+Parameters: sectors 10 and 9 (0x080C0000, 0x080A0000). Boot: VTOR, DFU request, reset cause
 -> parameters -> board image -> firmware CRC -> sensors and ports ->
 Autopilot::new -> watchdog, TIM6, tasks.
 
@@ -42,8 +42,9 @@ Autopilot::new -> watchdog, TIM6, tasks.
 
 | Sectors | Address | Content |
 |---|---|---|
-| 0-9 | `0x08000000` (768 KB) | Firmware (a board with `app_offset` keeps its bootloader below and the firmware starts after it, for example `0x08004000` on the Crazyflie: [Add a board](../guides/add-board.md)) |
-| 10 | `0x080C0000` | Parameters ([storage](../subsystems/parameters.md)) |
+| 0-8 | `0x08000000` (640 KB) | Firmware (a board with `app_offset` keeps its bootloader below and the firmware starts after it, for example `0x08004000` on the Crazyflie: [Add a board](../guides/add-board.md)) |
+| 9 | `0x080A0000` | Parameters, slot 1 ([storage](../subsystems/parameters.md), ADR-0034) |
+| 10 | `0x080C0000` | Parameters, slot 0 (also where the single-slot store of older firmware is read once) |
 | 11 | `0x080E0000` | Board image |
 
 ## Build, stamp, flash

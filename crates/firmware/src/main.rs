@@ -365,7 +365,7 @@ mod topic {
 }
 /// Where this firmware starts in flash (its vector table).
 const FLASH_BASE: usize = layout::FLASH_ORIGIN + layout::APP_OFFSET;
-/// Firmware region from there: sectors 0-9 (memory.x) minus the offset.
+/// Firmware region from there: sectors 0-8 (memory.x) minus the offset.
 const FIRMWARE_MAX: usize = layout::APP_LEN;
 /// The control loop rate [`start_loop_timer`] runs, Hz: the board image's
 /// `loop_hz` ([`fits_this_firmware`]), [`DEFAULT_LOOP_HZ`] without an image

@@ -16,6 +16,7 @@
 //! [`ParamSet::encode`] / [`ParamSet::load`] are the storage format the
 //! platform writes to flash: names are stored with the values, so a table
 //! that gained or lost parameters still loads what it recognises.
+//! [`store`] keeps those images power-safe in two flash slots (ADR-0034).
 
 #![no_std]
 #![forbid(clippy::mem_forget)]
@@ -208,16 +209,9 @@ impl<const N: usize> ParamSet<N> {
     /// # Errors
     /// Malformed image or checksum mismatch; the table is then untouched.
     pub fn load(&mut self, image: &[u8]) -> Result<(usize, usize), StorageError> {
-        if image.len() < STORAGE_OVERHEAD || image[..4] != STORAGE_MAGIC {
-            return Err(StorageError::BadFormat);
-        }
+        let n = image_len(image)?;
+        let data = &image[..n];
         let count = usize::from(u16::from_le_bytes([image[4], image[5]]));
-        let n = STORAGE_OVERHEAD + count * ENTRY_LEN;
-        let data = image.get(..n).ok_or(StorageError::BadFormat)?;
-        let stored = u32::from_le_bytes([data[n - 4], data[n - 3], data[n - 2], data[n - 1]]);
-        if crc32(&data[..n - 4]) != stored {
-            return Err(StorageError::BadChecksum);
-        }
         let (mut applied, mut skipped) = (0, 0);
         for k in 0..count {
             let e = &data[6 + k * ENTRY_LEN..6 + (k + 1) * ENTRY_LEN];
@@ -268,10 +262,36 @@ fn value_from_bytes(tag: u8, raw: [u8; 4]) -> Option<ParamValue> {
     }
 }
 
+/// Length of the storage image at the start of `image` (magic, count,
+/// entries, CRC-32), checked; bytes after it are not looked at.
+///
+/// # Errors
+/// Missing magic or truncated ([`StorageError::BadFormat`]), checksum
+/// mismatch ([`StorageError::BadChecksum`]).
+pub fn image_len(image: &[u8]) -> Result<usize, StorageError> {
+    if image.len() < STORAGE_OVERHEAD || image[..4] != STORAGE_MAGIC {
+        return Err(StorageError::BadFormat);
+    }
+    let count = usize::from(u16::from_le_bytes([image[4], image[5]]));
+    let n = STORAGE_OVERHEAD + count * ENTRY_LEN;
+    let data = image.get(..n).ok_or(StorageError::BadFormat)?;
+    let stored = u32::from_le_bytes([data[n - 4], data[n - 3], data[n - 2], data[n - 1]]);
+    if crc32(&data[..n - 4]) != stored {
+        return Err(StorageError::BadChecksum);
+    }
+    Ok(n)
+}
+
 /// CRC-32 (IEEE, reflected, polynomial 0xEDB88320).
 #[must_use]
 pub fn crc32(data: &[u8]) -> u32 {
-    let mut c = 0xFFFF_FFFFu32;
+    !crc32_update(0xFFFF_FFFF, data)
+}
+
+/// Feeds `data` into a running CRC-32 register `c` (start at
+/// `0xFFFF_FFFF`, invert at the end, as [`crc32`] does).
+#[must_use]
+pub fn crc32_update(mut c: u32, data: &[u8]) -> u32 {
     for &b in data {
         c ^= u32::from(b);
         for _ in 0..8 {
@@ -282,8 +302,10 @@ pub fn crc32(data: &[u8]) -> u32 {
             };
         }
     }
-    !c
+    c
 }
+
+pub mod store;
 
 #[cfg(test)]
 mod tests;
