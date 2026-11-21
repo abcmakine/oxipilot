@@ -81,6 +81,11 @@ const TILT_CUT: u32 = 15;
 const NO_POSITION: u32 = 16;
 /// Home set in the air (no payload).
 const HOME_IN_AIR: u32 = 17;
+/// The fence action escalated: `a` 1 to the level descent, 0 to the
+/// landing; `b` the zone.
+const FENCE_ESCALATED: u32 = 18;
+/// A Return stalled and lands: `b` 1 its climb, 0 the way home.
+const RETURN_STALLED: u32 = 19;
 
 /// Queues the step's notices, in event order; called from the control
 /// interrupt. Never blocks: a full queue overwrites its oldest entry.
@@ -128,6 +133,10 @@ pub fn scan(o: &Outputs) {
             Event::TiltCutoff { tilt_deg } => TILT_CUT << 16 | u32::from(tilt_deg),
             Event::ArmedWithoutPosition => NO_POSITION << 16,
             Event::HomeSetInAir => HOME_IN_AIR << 16,
+            Event::GeofenceEscalated { zone, level } => {
+                FENCE_ESCALATED << 16 | u32::from(level) << 8 | u32::from(zone)
+            }
+            Event::ReturnStalled { climbing } => RETURN_STALLED << 16 | u32::from(climbing),
             // Outcome in the top 4 bits of the payload, field mG below.
             Event::MagCalibration { outcome, field_mg } => {
                 MAG_CAL << 16 | (outcome as u32) << 12 | u32::from(field_mg.min(4095))
@@ -294,6 +303,18 @@ pub fn take() -> Option<StatusText> {
             ));
         }
         HOME_IN_AIR => return Some(oxi_report::warning_text(oxi_report::HOME_SET_IN_AIR)),
+        FENCE_ESCALATED if a == 1 => {
+            return Some(oxi_report::critical_text(
+                oxi_report::FENCE_ESCALATED_LEVEL,
+            ));
+        }
+        FENCE_ESCALATED => return Some(oxi_report::critical_text(oxi_report::FENCE_ESCALATED)),
+        RETURN_STALLED if b == 1 => {
+            return Some(oxi_report::critical_text(oxi_report::RETURN_NO_CLIMB));
+        }
+        RETURN_STALLED => {
+            return Some(oxi_report::critical_text(oxi_report::RETURN_NO_PROGRESS));
+        }
         GYRO_CAL if b == 1 => {
             let _ = write!(t, "gyro calibration done");
             severity::INFO

@@ -3,19 +3,22 @@
 # keeps the breach (PX4 and ArduPilot keep their last result), so there is
 # one breach, the action stays in force, and the restore still works.
 #
-# The flight of geofence_breach_return (AltHold flown out of a 30 m fence,
-# action Return, the breach between 13 and 16 s; the pilot lets go of the
-# stick at 16 s). The receiver goes off at 17 s, outside: one second later
-# the position is invalid and Return, which needs it, becomes the level
-# failsafe descent; the fence verdict stays Outside, so the pilot's
-# PositionHold is still refused. The receiver is back at 20 s, the vehicle
-# still outside: no second breach, the descent goes on. From 22 to 26 s
-# the pilot pulls the stick back, towards home: the forced landing's
-# nudge takes the vehicle inward (never outward), it crosses back inside
-# (GeofenceRestored, once), and the PositionHold asked for at 26.5 s is
-# accepted in the air. Before D7b the dropout cleared the breach memory:
-# the action never ended (no restore) or, with a flickering fix, started
-# again at each return of the position.
+# Up to about 19 m in AltHold, then flown north out of a 30 m fence with
+# the action Land (the breach between 16 and 17 s); the pilot lets go of
+# the stick at 18 s and the forced landing brakes and descends outside.
+# The receiver goes off at 19 s. Since D7c (ADR-0037) the estimate first
+# dead-reckons on the IMU for 5 s; then the position is invalid and the
+# landing goes on level. The fence verdict stays Outside, so the pilot's
+# PositionHold at 24.5 s is refused. The receiver is back at 27 s, the
+# vehicle still outside: no second breach, the landing goes on. From 28
+# to 36 s the pilot pulls the stick back, towards home: the forced
+# landing's nudge takes the vehicle inward (never outward), it crosses
+# back inside (GeofenceRestored, once), and the PositionHold asked for at
+# 36.5 s is accepted in the air. Before D7b the dropout cleared the breach
+# memory: the action never ended (no restore) or, with a flickering fix,
+# started again at each return of the position. (Before D7c the dropout
+# was 3 s in a forced Return: with dead reckoning a Return now flies home
+# through it, so the case is a forced landing, which stays outside.)
 
 [scenario]
 name = "geofence_dropout_outside"
@@ -35,7 +38,7 @@ gnss_drift_tau_s = 60.0
 radius_m = 30.0
 ceiling_m = 30.0
 margin_m = 5.0
-action = "return"
+action = "land"
 
 [[events]]
 t_s = 0.0
@@ -56,64 +59,63 @@ flight_mode = "AltHold"
 [[events]]
 t_s = 5.5
 kind = "rc"
-sticks = [1500, 1500, 1900, 1500]
+sticks = [1500, 1500, 2000, 1500]
 
 [[events]]
-t_s = 9.5
+t_s = 12.5
 kind = "rc"
-sticks = [1500, 1500, 1500, 1500]
+sticks = [1500, 1700, 2000, 1500]
 
 [[events]]
-t_s = 11.0
+t_s = 13.0
 kind = "rc"
 sticks = [1500, 1700, 1500, 1500]
 
 [[events]]
-t_s = 16.0
+t_s = 18.0
 kind = "rc"
 sticks = [1500, 1500, 1500, 1500]
 
 [[events]]
-t_s = 17.0
+t_s = 19.0
 kind = "sensor_fault"
 target = "gnss0"
 mode = "off"
 
 [[events]]
-t_s = 19.0
+t_s = 24.5
 kind = "command"
 command = "set_mode"
 flight_mode = "PositionHold"
 
 [[events]]
-t_s = 20.0
+t_s = 27.0
 kind = "sensor_restore"
 target = "gnss0"
 
 [[events]]
-t_s = 22.0
+t_s = 28.0
 kind = "rc"
 sticks = [1500, 1200, 1500, 1500]
 
 [[events]]
-t_s = 26.0
+t_s = 36.0
 kind = "rc"
 sticks = [1500, 1500, 1500, 1500]
 
 [[events]]
-t_s = 26.5
+t_s = 36.5
 kind = "command"
 command = "set_mode"
 flight_mode = "PositionHold"
-
 
 [[assert]]
 check = "events"
 event = "GeofenceBreach"
 min = 1
 max = 1
-from_s = 12.0
-to_s = 16.1
+from_s = 14.0
+to_s = 18.0
 
 # One breach in the whole flight: the dropout and the fix's return do not
 # raise another.
@@ -122,18 +124,12 @@ check = "events"
 event = "GeofenceBreach"
 max = 1
 
-[[assert]]
-check = "mode"
-equals = "ReturnToLaunch"
-from_s = 16.1
-to_s = 17.5
-
-# Position lost in Return: the failsafe descent, still forced.
+# The forced landing from the breach through the dropout.
 [[assert]]
 check = "mode"
 equals = "SafetyOverride"
-from_s = 18.5
-to_s = 26.4
+from_s = 18.0
+to_s = 36.4
 
 # PositionHold refused while outside, with or without a position.
 [[assert]]
@@ -141,14 +137,14 @@ check = "events"
 event = "CommandRejected"
 min = 1
 max = 1
-from_s = 18.9
-to_s = 19.1
+from_s = 24.4
+to_s = 24.6
 
 [[assert]]
 check = "events"
 event = "GeofenceRestored"
 max = 0
-to_s = 22.0
+to_s = 28.0
 
 [[assert]]
 check = "events"
@@ -156,10 +152,11 @@ event = "GeofenceRestored"
 min = 1
 max = 1
 
+# Back inside and still in the air: the pilot has the vehicle again.
 [[assert]]
 check = "mode"
 equals = "PositionHold"
-from_s = 26.6
+from_s = 36.6
 
 [[assert]]
 check = "events"
@@ -168,7 +165,7 @@ max = 1
 
 [[assert]]
 check = "max_home_dist_m"
-max = 40.0
+max = 50.0
 
 [[assert]]
 check = "no_touchdown"

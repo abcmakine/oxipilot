@@ -1,20 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
-# Review item F3 in PositionHold: what a GNSS reset jump does there. A
-# hover at 10 m in PositionHold; at 20 s the GNSS solution jumps 15 m
-# north. The estimator's gate refuses it and the horizontal position is
-# invalid after its 1 s timeout: PositionHold falls back to AltHold (as in
-# PX4), so when the estimator resets its position to GNSS 5 s after the
-# jump (EstimatorDiverged) there is no position setpoint left to lurch to,
-# with or without carrying the reset into the setpoints (the same
-# numbers measured both ways). What remains is AltHold's drift with the
-# wind and nobody on the sticks; the pilot can select PositionHold again,
-# which starts from where the vehicle is. The reset that does move a held
-# point is in `gnss_jump_land` (Land keeps its point across the dropout)
-# and `heading_reset_poshold` (the heading stays valid).
+# Review items F3 and F13 in PositionHold: what a GNSS jump and its reset
+# do there. A hover at 10 m in PositionHold in light wind; at 20 s the GNSS
+# solution jumps 15 m north and stays there. The estimator's gate refuses
+# the position; the Doppler velocity still fuses, so since D7c (ADR-0037,
+# PX4) the position stays valid on it and PositionHold holds. 7 s after
+# the last position fused the estimator resets its position to the
+# receiver (EstimatorDiverged); the core moves the held point by the same
+# delta (F3), so the vehicle does not lurch toward a point 15 m away.
+# Measured: 0.47 m of drift over the whole run. In D7b the position was
+# invalid 1 s after the jump and PositionHold fell back to AltHold, which
+# drifted 3.82 m with this light wind (83 m in 30 s at 3.4 m/s in a probe
+# run: review item F13; `gnss_glitch_*_poshold` measure it in that wind).
 
 [scenario]
 name = "gnss_jump_poshold"
-description = "GNSS jumps 15 m in PositionHold: it falls back to AltHold, the reset 5 s later moves nothing, no lurch"
+description = "GNSS jumps 15 m in PositionHold: it holds on the fused velocity, the reset 7 s later moves the held point, no lurch"
 vehicle = "quad_x_2kg"
 duration_s = 40.0
 seed = 514
@@ -68,36 +68,29 @@ offset_m = [15.0, 0.0]
 check = "mode"
 equals = "PositionHold"
 from_s = 11.01
-to_s = 20.5
-
-[[assert]]
-check = "mode"
-equals = "AltHold"
-from_s = 21.5
 
 [[assert]]
 check = "events"
 event = "EstimatorDiverged"
 min = 1
 max = 1
-from_s = 24.5
-to_s = 25.5
+from_s = 26.5
+to_s = 27.5
 
-# No lurch at the reset: the true position moves with the light wind only
-# (measured 0.39, 1.10 and 3.82 m; without the shift 0.39, 1.04, 3.54 m).
+# No lurch at the jump or at the reset.
+[[assert]]
+check = "max_drift_m"
+max = 0.5
+from_s = 19.0
+to_s = 27.0
+
 [[assert]]
 check = "max_drift_m"
 max = 1.0
-from_s = 19.0
-to_s = 25.0
-
-[[assert]]
-check = "max_drift_m"
-max = 2.0
-from_s = 25.0
+from_s = 26.0
 to_s = 30.0
 
 [[assert]]
 check = "max_drift_m"
-max = 6.0
+max = 1.0
 from_s = 19.0
