@@ -30,6 +30,7 @@ fn imu(gyro: Vec3) -> ImuSample {
         accel_mps2: Vec3::new(0.0, 0.0, -9.81),
         temp_c: 25.0,
         gyro_clipped: false,
+        accel_clipped: false,
     }
 }
 
@@ -628,7 +629,7 @@ fn estimator_divergence_produces_an_event() {
 }
 
 #[test]
-fn failsafe_without_a_height_estimate_levels_and_keeps_the_motors_running() {
+fn failsafe_without_a_height_estimate_levels_and_does_not_cut_the_motors_at_once() {
     // IMU only: the attitude becomes valid on the ground, the height never.
     let mut a = Autopilot::new(Config::sitl());
     let step = |a: &mut Autopilot, k: u64| {
@@ -661,7 +662,9 @@ fn failsafe_without_a_height_estimate_levels_and_keeps_the_motors_running() {
     }
     assert_eq!(a.mode(), FlightMode::SafetyOverride);
     // Levelled by the attitude loop, not only rate damping; and a climb
-    // rate that means nothing is not read as "landed": no motor cut.
+    // rate that means nothing is not read as "landed": no motor cut. (The
+    // slow ramp down and the disarm that end it since ADR-0036 are in
+    // `tests_touchdown`.)
     assert_eq!(o.control_mode, ControlMode::AttitudeControl);
     assert!(o.actuators.active_motors().iter().all(|m| *m > 0.3));
 }

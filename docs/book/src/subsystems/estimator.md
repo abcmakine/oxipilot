@@ -24,7 +24,14 @@ serves air, land and sea vehicles - only measurement models change.
   says when to expect it (`Estimator::set_ground_effect`, every step, like
   the ground hint): armed and in a thrust hop, a commanded take-off (its
   ramp or until it has left the ground), or a landing descent (Land, the
-  failsafe's descent, Return's descent, a mission's Land). While expected,
+  failsafe's descent, Return's descent, a mission's Land); since HL2
+  (ADR-0036), as ArduPilot, also armed and landed in any mode (a stick
+  take-off is expected from the ground) and a stick landing in AltHold or
+  PositionHold (a descent asked for, at most 1 m/s asked or at most
+  0.6 m/s measured, within 1 m of the arming height). SITL, nano with the
+  wash model: an AltHold stick take-off at 0.56 m/s for 1.5 s peaked at
+  1.25 m before and 0.89 m after, and its stick landing, which had not
+  ended by 22 s, disarms (`althold_stick_baro_wash.toml`). While expected,
   and for 10 s after (`GND_EFFECT_HOLD_US`, PX4's timeout; cleared at
   once on the ground without it), a barometer innovation below minus one
   barometer sigma (0.5 m) fuses as zero down to the dead zone, 4 m
@@ -46,7 +53,7 @@ serves air, land and sea vehicles - only measurement models change.
   configured, and a clipped axis reads the full scale, never more
   (1999.94 °/s on a ±2000 °/s part), so no threshold on the converted value
   can see it. Every 16-bit IMU driver flags a raw axis at 99.9 % of its
-  converter's limit or beyond (`oxi_drivers::imu::gyro_clipped`, PX4's
+  converter's limit or beyond (`oxi_drivers::imu::clipped`, PX4's
   margin). The core assumes no range: an unclipped 2000 °/s is integrated
   (a wider-range part may read it), and only a finite value beyond
   ±4000 °/s (`GYRO_PLAUSIBLE_RPS`, the widest MEMS full scale) counts as
@@ -55,6 +62,20 @@ serves air, land and sea vehicles - only measurement models change.
   scale (a nano's leg striking the floor) kept a tilt error of 10 to 15
   degrees with the flag still up. The simulator's IMU has no range and
   never clips.
+- **Accelerometer clipping (HL2, ADR-0036):** a sample whose
+  accelerometer the driver flags (`ImuSample::accel_clipped`, the same
+  99.9 % rule) saw more than its range: a hard touchdown above 16 g, a
+  strong vibration. As PX4's EKF2 does on a clip, it still propagates (it
+  is the best there is) but its velocity increment is trusted no better
+  than 4.9 m/s² (`ACCEL_CLIP_SD_MPS2`, PX4's `BADACC_BIAS_PNOISE`): each
+  velocity variance grows by `(4.9 · dt)²` at the next covariance
+  prediction, so the next height or speed measurement takes most of the
+  error the clip left. It is no measurement either: it does not count as
+  still (the zero-velocity fusion waits) and stays out of the drag
+  fusion's average (PX4 skips its gravity fusion). Not taken from PX4:
+  the accelerometer bias learning it inhibits on a clipped axis, and its
+  clip counters (a "bad accelerometer" state after 50 % of a second
+  clipped).
 
 Jacobians are analytic and checked against numeric derivatives in tests
 (for drag the right-invariant error makes the attitude column vanish).

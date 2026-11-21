@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: Apache-2.0
+# HL2 (ADR-0036), H4: the nano without a barometer (no vertical
+# estimate) flown by RC in Stabilize; the RC goes silent at 9 s in the
+# air. The failsafe descends level, but nothing can tell its height or a
+# touchdown. Before ADR-0036 it held 0.9 of the hover thrust for ever
+# ("the operator disarms"; after a link loss nobody can): on the floor at
+# 90 % of hover until the battery ran out. Since, the hop's slow ramp: from
+# the thrust that sinks at 0.3 m/s^2 (PX4's descent without a vertical
+# speed), hover to idle in no less than 5 s, then the disarm.
+
+[scenario]
+name = "rc_loss_no_height"
+description = "Nano, no barometer, RC lost in Stabilize: the level descent ramps down and disarms by itself"
+vehicle = "quad_nano"
+duration_s = 22.0
+seed = 78
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "baro0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1740, 1500]
+
+[[events]]
+t_s = 6.5
+kind = "rc"
+sticks = [1500, 1500, 1700, 1500]
+
+[[events]]
+t_s = 9.0
+kind = "rc_off"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.0
+to_s = 9.0
+
+[[assert]]
+check = "max_tilt_deg"
+max = 3.0
+from_s = 9.0
+
+# The price of ending by itself (ADR-0036): from 2.5 m the ramp brings it
+# down at 4.4 m/s; the constant 0.9 of hover did at 2.7 m/s, then held it
+# on the floor. A hop's 0.3 m lands at 1.5 m/s (thrust_hop_no_height).
+[[assert]]
+check = "touchdown_speed_mps"
+max = 5.0
+from_s = 9.0
+
+# RC lost at 9.48 s; the ramp from 0.97 of hover to idle takes 4.8 s.
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 15.0
+
+[[assert]]
+check = "max_alt_m"
+max = 3.0
+from_s = 9.0

@@ -160,6 +160,7 @@ fn gyro_only(rate_hz: f64, seconds: f64, f: impl Fn(f64) -> [f64; 3]) -> Decoded
                         accel_mps2: Vec3::new(0.0, 0.0, -9.81),
                         temp_c: 30.0,
                         gyro_clipped: false,
+                        accel_clipped: false,
                     },
                 )
             })
@@ -397,6 +398,7 @@ fn synthetic_in(
             accel_mps2: Vec3::new(0.0, 0.0, -9.81),
             temp_c: 30.0,
             gyro_clipped: false,
+            accel_clipped: false,
         }];
         let rc = k.is_multiple_of(20).then(|| {
             let mut ch = [1500u16; core_types::MAX_RC_CHANNELS];
@@ -876,7 +878,15 @@ fn the_normal_mode_copy_keeps_the_firmware_rates() {
         d.rc.windows(2)
             .map(|p| p[1].t.as_micros() - p[0].t.as_micros())
             .collect();
-    assert!(rc_dt.iter().all(|dt| *dt >= 100_000), "{rc_dt:?}");
+    // The 100-step pace, or a stick that moved, at least RC_CHANGE_GAP_MS
+    // after the last frame (the take-off's stick change falls wherever the
+    // climb to 3 m ends: HL2's ground-effect expectation moved it).
+    let gap_us = u64::from(oxi_log::pace::RC_CHANGE_GAP_MS) * 1000;
+    assert!(rc_dt.iter().all(|dt| *dt >= gap_us), "{rc_dt:?}");
+    assert!(
+        rc_dt.iter().filter(|dt| **dt < 100_000).count() <= 2,
+        "{rc_dt:?}"
+    );
     assert!(d.gnss.is_empty() && d.mag.is_empty());
     assert_eq!(d.counts.unknown, 0);
 }

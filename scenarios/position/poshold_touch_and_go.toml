@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: Apache-2.0
+# HL2 (ADR-0036), H1's way back: a PositionHold stick landing of the 2 kg
+# reference in a 3 m/s wind, and the pilot raises the stick again while the
+# touchdown is only suspected (the thrust ramping down, not yet landed):
+# the vehicle un-lands. The simulated floor is inelastic and cannot bounce
+# a vehicle, so this is the bounce as the core sees it: a suspected
+# touchdown that turns out not to be one. The way back must be clean: the
+# position target is where the vehicle is (not where it was before the
+# suspicion), the horizontal integrators start from zero, and the attitude
+# target leaves level without a step. The price, as in PX4 (its ground
+# contact resets the integrators): the wind's share is learned again, so
+# the vehicle drifts a little downwind after it leaves.
+
+[scenario]
+name = "poshold_touch_and_go"
+description = "2 kg in a 3 m/s wind: a stick landing whose touchdown is suspected, then a take-off; control comes back without a jump"
+vehicle = "quad_x_2kg"
+duration_s = 26.0
+seed = 505
+wind_ned_mps = [3.0, 1.5, 0.0]
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1800, 1500]
+
+[[events]]
+t_s = 7.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 8.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 12.0
+kind = "rc"
+sticks = [1500, 1500, 1200, 1500]
+
+[[events]]
+t_s = 15.3
+kind = "rc"
+sticks = [1500, 1500, 1800, 1500]
+
+[[events]]
+t_s = 17.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "touchdown_time_s"
+min = 14.4
+max = 14.9
+from_s = 12.0
+
+# Not landed: it never disarms and is in PositionHold at the end.
+[[assert]]
+check = "mode"
+equals = "PositionHold"
+from_s = 8.01
+
+# Leaving: the attitude target grows from level as the wind's share is
+# learned again (before ADR-0036: 6.9 degrees, the lean kept; since 8.5),
+# and the vehicle drifts a little downwind (before 0.22 m, since 0.44 m).
+[[assert]]
+check = "max_tilt_sp_deg"
+max = 12.0
+from_s = 15.3
+to_s = 20.0
+
+[[assert]]
+check = "max_drift_m"
+max = 0.8
+from_s = 15.3
+to_s = 22.0
+
+# While the touchdown is suspected (its thrust ramp, before the stick
+# goes up): the attitude target is level (before ADR-0036: 5.6 degrees).
+[[assert]]
+check = "max_tilt_sp_deg"
+max = 0.5
+from_s = 15.0
+to_s = 15.29

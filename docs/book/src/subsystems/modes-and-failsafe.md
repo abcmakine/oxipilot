@@ -477,9 +477,40 @@ vehicle; the modes use it to idle the motors and start the disarm timer.
 2. **Test (automatic throttle only):** the thrust is ramped to zero over
    0.7 s. In the air the vehicle sinks within centimetres, is no longer
    still, and the thrust comes back in 0.15 s. On the ground it stays
-   still.
+   still. Meanwhile (ADR-0036, PX4's ground contact) the vehicle is
+   handled as if the floor held it: the attitude target is level at the
+   held heading whatever the position loop or the sticks ask, the
+   horizontal velocity integrators are cleared and the position target
+   follows the vehicle every step, the rate integrator is frozen, and the
+   mixer's airmode is off, so the torque comes down with the thrust
+   instead of raising the motors on one side against the floor. If it
+   was not a touchdown (it sinks, a take-off is asked, it bounced),
+   control resumes from where the vehicle is: no old target to jump back
+   to, no integrator to unwind (in wind the horizontal loop learns the
+   wind's share again: a short downwind drift, as in PX4).
 3. **Landed** when the ramp ends: motors idle, controllers reset, and the
    vehicle disarms after `DISARM_IDLE_T`.
+
+Near the ground (ADR-0036): in a landing descent within 1 m of the height
+the vehicle was armed at, and through a commanded take-off's ramp, the
+tilt is limited to 12 degrees (PX4's `MPC_TILTMAX_LND`, which PX4 applies
+through its take-off ramp), in the position modes and for the RC nudge in
+Land alike. Flat ground is assumed (the height is the estimate above the
+arming point).
+
+The land detector does not look at horizontal speed or rotation (PX4 blocks
+ground contact above 1.5 m/s and maybe landed above 20 deg/s): the
+suspicion is what levels the vehicle and takes the torque away, so
+blocking it on a sliding or rocking vehicle would keep the lean and the
+torque on exactly when the feet are held, and the first vehicle has no
+horizontal speed estimate (PX4 then skips the check too). A rotation check
+is left to the attitude-error crash check (review item H5).
+
+After an accelerometer clip (`ImuSample::accel_clipped`, a hard touchdown
+above the sensor's range) the land detector does not act on the vertical
+speed for 0.3 s: a landed vehicle does not un-land on the false climb the
+clip leaves in the estimate (a take-off asked for still un-lands it), a
+suspicion under way carries on, and none starts.
 
 Under the bench profile (props off) landed does not zero the torque in
 the stick modes (Manual, Stabilize, AltHold, PositionHold), so the sticks
@@ -515,8 +546,13 @@ What SafetyOverride does depends on what the estimator still offers:
 | Attitude | Height | Behaviour |
 |---|---|---|
 | valid | valid | level (or hold position), hold then descend at `FS_DESCENT_VEL`, disarm on the ground |
-| valid | lost | level, open-loop descent at 90 % of hover thrust; landing is **not** detected (a climb rate that means nothing must not cut the motors in the air), the operator disarms |
-| lost | - | angular-rate damping only, 90 % of hover thrust |
+| valid | lost | level, open-loop descent on the hop's slow ramp (ADR-0036): from the thrust that sinks the vehicle at 0.3 m/s² (PX4's descent without a vertical speed), hover to idle in no less than 5 s, then the disarm; landing is **not** detected (a climb rate that means nothing must not cut the motors in the air), the ramp ends it by itself, a link-loss failsafe included. A height that comes back hands it to the closed-loop descent |
+| lost | - | angular-rate damping only, the same slow ramp and disarm |
+
+The ramp's price: from height it lands harder than the 90 % of hover
+thrust held before ADR-0036 did (SITL nano from 2.5 m: 4.4 against 2.7
+m/s; `rc_loss_no_height.toml`), which then stood on the floor at that
+thrust until someone disarmed it; from a hop's 0.3 m it is 1.5 m/s.
 
 Position modes (PositionHold, Return, Mission) need a valid **heading** as
 well as position and velocity: a velocity command becomes a tilt in the

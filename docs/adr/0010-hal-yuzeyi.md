@@ -57,7 +57,7 @@ sample, set by the driver, not configured into the core:
 
 - `ImuSample::gyro_clipped`: at least one gyro axis read its full scale.
   Each 16-bit IMU driver sets it from the raw count (99.9 % of the
-  converter's limit or beyond, `oxi_drivers::imu::gyro_clipped`; PX4's
+  converter's limit or beyond, `oxi_drivers::imu::clipped`; PX4's
   driver library flags clipping per sample the same way, from the range
   its driver set). The driver is the only place that knows the range it
   configured. A clipped axis reads the full scale and never more (a
@@ -77,6 +77,11 @@ sample, set by the driver, not configured into the core:
   sets it false.
 - What remains in the core is a plausibility bound beyond any gyro's range
   (`GYRO_PLAUSIBLE_RPS`, ±4000 °/s): a bus or scale error, not a clip.
+- HL2 (ADR-0036): `ImuSample::accel_clipped`, the same for the
+  accelerometer, by the same rule (the driver function is
+  `oxi_drivers::imu::clipped` for both since). Log schema 26: a second
+  byte in a `STEP` record's IMU sample, and one flags byte in a `BLOCK`
+  record's IMU item, which until 25 carried neither flag.
 
 ## Alternatives and why they were rejected
 - **Defining the whole surface ourselves:** gives full control, but every

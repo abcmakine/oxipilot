@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Touchdown handling (ADR-0036, HL2) at the `step()` contract: the level
+//! target and the cleared horizontal integrators from a suspected
+//! touchdown on, the way back when it was not one, the tilt limit near the
+//! ground, the slow ramp of a landing without a height, the ground-effect
+//! expectation of a stick take-off and landing, the accelerometer clip in
+//! the land detector. No plant: the vehicle stands still, which the land
+//! detector reads as a touchdown. The flights are in the SITL scenarios
+//! (`land_touchdown_in_wind`, `poshold_touch_and_go`, `rc_loss_no_height`,
+//! `althold_stick_baro_wash`, `thrust_hop_touchdown_torque`).
+
+use super::*;
+use core_types::{GnssFix, GnssFixType, ImuSample, MagSample, RcInput, SensorId};
+
+const G: f32 = 9.806_65;
+
+fn t(us: u64) -> Timestamp {
+    Timestamp::from_micros(us)
+}
+
+fn still_imu(ts: Timestamp, accel_clipped: bool) -> ImuSample {
+    ImuSample {
+        t: ts,
+        id: SensorId(0),
+        gyro_rps: Vec3::ZERO,
+        accel_mps2: Vec3::new(0.0, 0.0, -G),
+        temp_c: 25.0,
+        gyro_clipped: false,
+        accel_clipped,
+    }
+}
+
+/// Sticks centred, throttle, arm switch (channel 5), mode switch (6).
+fn rc8(throttle_us: u16, arm_us: u16, mode_us: u16) -> RcInput {
+    let mut r = RcInput::default();
+    r.channels[..6].copy_from_slice(&[1500, 1500, throttle_us, 1500, arm_us, mode_us]);
+    r.channel_count = 8;
+    r
+}
+
+/// One still step at `k` ms with GNSS (10 Hz) and a compass: a position
+/// and a height estimate.
+fn step(a: &mut Autopilot, k: u64, r: RcInput, commands: &[StampedCommand]) -> Outputs {
+    let ts = t(k * 1000);
+    let imu = [still_imu(ts, false)];
+    let mag = [MagSample {
+        t: ts,
+        id: SensorId(0),
+        field_gauss: Vec3::new(0.26, 0.0, 0.37),
+    }];
+    let gnss = [GnssFix {
+        t: ts,
+        id: SensorId(0),
+        fix_type: GnssFixType::Fix3d,
+        lat_1e7: 399_334_000,
+        lon_1e7: 328_597_000,
+        alt_mm: 938_000,
+        vel_ned_mps: Vec3::ZERO,
+        h_acc_m: 0.5,
+        v_acc_m: 0.8,
+        s_acc_mps: 0.1,
+        satellites: 14,
+        utc_us: 0,
+    }];
+    a.step(
+        ts,
+        &Inputs {
+            imu: &imu,
+            mag: &mag,
+            gnss: if k.is_multiple_of(100) { &gnss } else { &[] },
+            rc: Some(r),
+            commands,
+            ..Inputs::empty()
+        },
+    )
+}
+
+/// A SITL autopilot with position, armed with the mode switch at
+/// `mode_us`, counted in the air from step 3003.
+fn flying(mode_us: u16) -> Autopilot {
+    let mut a = Autopilot::new(Config::sitl());
+    let idle = rc8(1000, 1000, mode_us);
+    let mut o = Outputs::default();
+    for k in 0..3000 {
+        o = step(&mut a, k, idle, &[]);
+    }
+    assert!(o.state.flags.supports_position_control());
+    let _ = step(&mut a, 3000, idle, &[]);
+    let _ = step(&mut a, 3001, rc8(1000, 2000, mode_us), &[]);
+    let _ = step(&mut a, 3002, rc8(1500, 2000, mode_us), &[]);
+    assert!(a.mode().allows_armed());
+    a.landed = false;
+    a
+}
+
+/// The tilt of the attitude target, degrees (`None`: no attitude loop ran).
+fn tilt_sp_deg(a: &Autopilot) -> Option<f32> {
+    a.attitude_setpoint().map(|q| {
+        let z = (1.0 - 2.0 * (q.x * q.x + q.y * q.y)).clamp(-1.0, 1.0);
+        libm::acosf(z).to_degrees()
+    })
+}
+
+fn land() -> [StampedCommand; 1] {
+    [StampedCommand {
+        t: Timestamp::ZERO,
+        source: CommandSource::GroundStation,
+        command: Command::Land,
+    }]
+}
+
+#[test]
+fn a_suspected_touchdown_levels_the_target_and_clears_the_horizontal_integrators() {
+    let mut a = flying(1500);
+    let r = rc8(1500, 2000, 1500);
+    let _ = step(&mut a, 3003, r, &land());
+    assert_eq!(a.mode(), FlightMode::Land);
+    // The position target 3 m north of the vehicle (wind, a displaced
+    // target): the position loop leans towards it.
+    let st = a.estimator.state(t(3_003_000));
+    a.pos_sp_ne = [st.pos_ned_m.x + 3.0, st.pos_ned_m.y];
+    let mut leaned = 0.0f32;
+    for k in 3004..3300 {
+        let _ = step(&mut a, k, r, &[]);
+        leaned = leaned.max(tilt_sp_deg(&a).unwrap_or(0.0));
+    }
+    assert!(leaned > 5.0, "before the suspicion it leans: {leaned} deg");
+    assert!(a.vel_ctrl.integrator()[0] > 0.0);
+    // The vehicle has been still for the confirm time: suspected.
+    let mut rate_i = None;
+    for k in 3300..3900 {
+        let o = step(&mut a, k, r, &[]);
+        if !a.touchdown_suspected(t(k * 1000)) {
+            continue;
+        }
+        assert_eq!(tilt_sp_deg(&a), Some(0.0), "step {k}: level");
+        assert_eq!(a.vel_ctrl.integrator(), [0.0, 0.0]);
+        let pos = [o.state.pos_ned_m.x, o.state.pos_ned_m.y];
+        assert_eq!(a.pos_sp_ne, pos, "the target is where it stands");
+        // The rate integrator is frozen, not grown.
+        let i = a.att_ctrl.integrator();
+        assert_eq!(*rate_i.get_or_insert(i), i, "step {k}");
+    }
+    assert!(rate_i.is_some(), "a touchdown was suspected");
+}
+
+#[test]
+fn a_touchdown_that_was_not_one_resumes_from_where_the_vehicle_is() {
+    // PositionHold, the stick down: a stick landing on the still IMU.
+    let mut a = flying(2000);
+    assert_eq!(a.mode(), FlightMode::PositionHold);
+    let down = rc8(1100, 2000, 2000);
+    let _ = step(&mut a, 3003, down, &[]);
+    let st = a.estimator.state(t(3_003_000));
+    a.pos_sp_ne = [st.pos_ned_m.x + 3.0, st.pos_ned_m.y];
+    let mut k = 3004;
+    while !a.touchdown_suspected(t(k * 1000)) {
+        let _ = step(&mut a, k, down, &[]);
+        k += 1;
+        assert!(k < 3400, "never suspected");
+    }
+    for _ in 0..200 {
+        let _ = step(&mut a, k, down, &[]);
+        k += 1;
+    }
+    assert!(!a.landed, "still in the thrust ramp");
+    assert!(a.touchdown < 1.0);
+    // The stick goes up: it was not a touchdown (or it bounced).
+    let up = rc8(1900, 2000, 2000);
+    let o = step(&mut a, k, up, &[]);
+    assert!(!a.touchdown_suspected(t((k + 1) * 1000)));
+    // No jump back to the old target 3 m away: the target is here, the
+    // integrators start from zero, the attitude target stays near level.
+    let pos = [o.state.pos_ned_m.x, o.state.pos_ned_m.y];
+    let d = libm::hypotf(a.pos_sp_ne[0] - pos[0], a.pos_sp_ne[1] - pos[1]);
+    assert!(d < 0.01, "target {d} m from the vehicle");
+    let mut worst = 0.0f32;
+    for j in 1..500 {
+        let _ = step(&mut a, k + j, up, &[]);
+        worst = worst.max(tilt_sp_deg(&a).unwrap_or(0.0));
+    }
+    assert!(worst < 1.0, "tilt target {worst} deg after the way back");
+    assert!((a.touchdown - 1.0).abs() < 1e-6, "the thrust is back");
+}
+
+#[test]
+fn the_tilt_is_limited_near_the_ground_in_a_landing_and_not_above_it() {
+    for (up_m, cap) in [(0.0f32, true), (5.0, false)] {
+        let mut a = flying(1500);
+        let r = rc8(1500, 2000, 1500);
+        // Armed `up_m` below where it now is.
+        a.home_alt_m -= up_m;
+        let _ = step(&mut a, 3003, r, &land());
+        let st = a.estimator.state(t(3_003_000));
+        a.pos_sp_ne = [st.pos_ned_m.x + 30.0, st.pos_ned_m.y];
+        let mut worst = 0.0f32;
+        for k in 3004..3250 {
+            let _ = step(&mut a, k, r, &[]);
+            worst = worst.max(tilt_sp_deg(&a).unwrap_or(0.0));
+        }
+        if cap {
+            assert!(worst <= 12.01, "near the ground: {worst} deg");
+            assert!(worst > 11.0, "the limit is reached: {worst} deg");
+        } else {
+            assert!(worst > 13.0, "5 m up, POS_TILT_MAX: {worst} deg");
+        }
+    }
+}
+
+#[test]
+fn a_landing_without_a_height_ramps_down_and_disarms_by_itself() {
+    // IMU only: an attitude, never a height. In the air in Stabilize, then
+    // the RC link is gone: the failsafe's level descent.
+    let mut a = Autopilot::new(Config::sitl());
+    let one = |a: &mut Autopilot, k: u64| {
+        let ts = t(k * 1000);
+        a.step(
+            ts,
+            &Inputs {
+                imu: &[still_imu(ts, false)],
+                ..Inputs::empty()
+            },
+        )
+    };
+    let mut o = Outputs::default();
+    for k in 0..1500 {
+        o = one(&mut a, k);
+    }
+    assert!(o.state.flags.supports_attitude_control());
+    assert!(!o.state.flags.vertical_valid);
+    a.mode = FlightMode::Stabilize;
+    a.landed = false;
+    let mut r = RcInput::default();
+    r.channels[..4].copy_from_slice(&[1500, 1500, 1600, 1500]);
+    r.channel_count = 4;
+    a.rc = Some(r);
+    a.rc_t = Some(t(1_500_000));
+    let hover = a.hover.get();
+    let idle = motor_idle(&a.params);
+    let mut started = None;
+    let mut last = f32::INFINITY;
+    let mut disarmed = None;
+    for k in 1500..20_000 {
+        o = one(&mut a, k);
+        if !o.is_armed() {
+            disarmed = Some(k);
+            break;
+        }
+        if a.mode() != FlightMode::SafetyOverride {
+            continue;
+        }
+        started.get_or_insert(k);
+        assert_eq!(o.control_mode, ControlMode::AttitudeControl, "levelled");
+        let m = o.actuators.active_motors();
+        let mean = m.iter().sum::<f32>() / m.len() as f32;
+        // From at most the thrust that sinks at 0.3 m/s^2, never up again.
+        assert!(mean <= hover * (1.0 - 0.3 / G) + 0.01, "step {k}: {mean}");
+        assert!(mean <= last + 1e-4, "step {k}: {mean} after {last}");
+        assert!(mean > idle - 1e-3);
+        last = mean;
+    }
+    let (s, d) = (
+        started.expect("no failsafe"),
+        disarmed.expect("never disarmed"),
+    );
+    // Hover to idle in 5 s, from 0.97 of hover: (0.97 h - idle) / ((h - idle) / 5).
+    let expect_ms = (hover * (1.0 - 0.3 / G) - idle) / ((hover - idle) / 5.0) * 1000.0;
+    #[allow(clippy::cast_precision_loss, reason = "test")]
+    let took = (d - s) as f32;
+    assert!(
+        (took - expect_ms).abs() < 50.0,
+        "took {took} ms, {expect_ms} expected"
+    );
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn ground_effect_is_expected_when_landed_in_any_mode_and_in_a_slow_stick_landing() {
+    // Armed in Stabilize on the ground: a stick take-off is coming.
+    let mut a = flying(1000);
+    a.landed = true;
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    assert!(a.ground_effect_expected());
+    a.landed = false;
+    assert!(!a.ground_effect_expected(), "flying in Stabilize");
+    // AltHold near the ground, the stick a little down: a slow descent.
+    let mut a = flying(1500);
+    assert_eq!(a.mode(), FlightMode::AltHold);
+    let _ = step(&mut a, 3003, rc8(1500, 2000, 1500), &[]);
+    let _ = step(&mut a, 3004, rc8(1500, 2000, 1500), &[]);
+    assert!(!a.ground_effect_expected(), "holding the height");
+    let _ = step(&mut a, 3005, rc8(1350, 2000, 1500), &[]);
+    let _ = step(&mut a, 3006, rc8(1350, 2000, 1500), &[]);
+    assert!(
+        a.ground_effect_expected(),
+        "a slow stick descent near the ground"
+    );
+    // The same 5 m above where it was armed: not near the ground.
+    a.home_alt_m -= 5.0;
+    let _ = step(&mut a, 3007, rc8(1350, 2000, 1500), &[]);
+    let _ = step(&mut a, 3008, rc8(1350, 2000, 1500), &[]);
+    assert!(!a.ground_effect_expected(), "5 m up");
+    // A fast descent asked for and measured still is still a slow one
+    // (ArduPilot: a descent asked for with at most 0.6 m/s measured).
+    a.home_alt_m += 5.0;
+    let _ = step(&mut a, 3009, rc8(1000, 2000, 1500), &[]);
+    let _ = step(&mut a, 3010, rc8(1000, 2000, 1500), &[]);
+    assert!(
+        a.ground_effect_expected(),
+        "full stick down, standing still"
+    );
+}
+
+#[test]
+fn an_accelerometer_clip_neither_unlands_nor_ends_or_starts_a_suspicion() {
+    let mut a = flying(1500);
+    // The flag reaches the land detector from the IMU sample.
+    let ts = t(3_003_000);
+    let _ = a.step(
+        ts,
+        &Inputs {
+            imu: &[still_imu(ts, true)],
+            ..Inputs::empty()
+        },
+    );
+    assert_eq!(a.accel_clip_t, Some(ts));
+    let now = t(3_003_100);
+    // Landed: a false climb right after the clip does not un-land it.
+    a.landed = true;
+    a.update_landed(now, 1.0, false, false);
+    assert!(a.landed);
+    // A take-off asked for still does.
+    a.update_landed(now, 1.0, true, false);
+    assert!(!a.landed);
+    // A suspicion under way carries on through the false climb.
+    a.landed = false;
+    a.landing_since = Some(t(3_002_000));
+    a.update_landed(now, 1.0, false, true);
+    assert_eq!(a.landing_since, Some(t(3_002_000)));
+    // None starts on a clipped sample, however still it reads.
+    a.landing_since = None;
+    a.update_landed(now, 0.0, false, true);
+    assert_eq!(a.landing_since, None);
+    // After the hold the vertical speed counts again.
+    let later = ts.saturating_add(ACCEL_CLIP_HOLD);
+    a.landed = true;
+    a.update_landed(later, 1.0, false, false);
+    assert!(!a.landed, "a climb after the hold is a take-off");
+}

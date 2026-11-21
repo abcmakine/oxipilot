@@ -158,6 +158,7 @@ fn normal_log(seconds: u32, raw: bool) -> Vec<u8> {
             accel_mps2: Vec3::new(0.0, 0.0, -9.81),
             temp_c: 30.0,
             gyro_clipped: false,
+            accel_clipped: false,
         });
         let baro = (k % 20 == 0).then_some(BaroSample {
             t,
@@ -317,6 +318,7 @@ fn a_vibration_above_nyquist_shows_as_its_alias() {
                     accel_mps2: Vec3::ZERO,
                     temp_c: 0.0,
                     gyro_clipped: false,
+                    accel_clipped: false,
                 },
             )
         })

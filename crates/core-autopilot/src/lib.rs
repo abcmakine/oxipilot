@@ -23,8 +23,9 @@
 //! [`FlightMode::SafetyOverride`]: level attitude, controlled descent at 0.7 m/s,
 //! automatic disarm 1 s after touchdown. The operator can select
 //! Stabilize again when RC returns. If the attitude estimate is lost in flight, the same
-//! mode is entered; without attitude the vehicle descends using only angular-rate damping and
-//! 90% of the hover thrust (full failsafe matrix at the end of Phase 1).
+//! mode is entered; without attitude (or without a height estimate) the vehicle descends on a
+//! thrust ramped from just under hover to idle in about 5 s, then disarms (ADR-0036; without
+//! attitude on angular-rate damping only).
 //!
 //! **Compliance** (`core-compliance`, F13) is evaluated every step after the
 //! estimator and before commands, so arming sees the current decision:
@@ -99,6 +100,34 @@ const LANDING_CONFIRM: Duration = Duration::from_millis(300);
 const TOUCHDOWN_RAMP_S: f32 = 0.7;
 /// The thrust comes back this fast when the vehicle turns out to be flying.
 const TOUCHDOWN_RECOVER_S: f32 = 0.15;
+/// Tilt limit near the ground, rad (ADR-0036): in the last
+/// [`NEAR_GROUND_M`] of a landing descent and through a commanded
+/// take-off's ramp. PX4's `MPC_TILTMAX_LND` default, 12 degrees, which PX4
+/// applies until its take-off is complete ("tighter tilt limit during
+/// take-off to avoid tip over"); here also at the other end of the flight.
+const LAND_TILT_MAX_RAD: f32 = 12.0 * core::f32::consts::PI / 180.0;
+/// Height above home under which the vehicle counts as near the ground,
+/// m (ADR-0036): the landing tilt limit and the stick landing's
+/// ground-effect expectation. PX4's land detector counts below 1 m as close
+/// to the ground (with a distance sensor; here the height above where it
+/// was armed, flat ground assumed as ArduPilot's ground-effect code assumes
+/// without a rangefinder).
+const NEAR_GROUND_M: f32 = 1.0;
+/// A stick descent no faster than this, m/s, near the ground is a landing
+/// for the barometer's ground-effect dead zone (ArduPilot: a slow descent,
+/// at most 1 m/s asked, or a descent asked with at most 0.6 m/s measured,
+/// [`SLOW_DESCENT_MEASURED_MPS`]).
+const SLOW_DESCENT_MPS: f32 = 1.0;
+const SLOW_DESCENT_MEASURED_MPS: f32 = 0.6;
+/// How long after an accelerometer clip (`ImuSample::accel_clipped`, HL2)
+/// the land detector does not act on the vertical speed: a landed vehicle
+/// does not un-land on it, a suspected touchdown is not called off by it,
+/// and none is suspected. The impact itself lasts milliseconds; the
+/// vertical speed it leaves in the estimate lasts until the barometer
+/// corrects it (the estimator trusts the clipped samples less, so the next
+/// fusions take most of it). The same 0.3 s the detector needs to believe a
+/// still vehicle ([`LANDING_CONFIRM`]).
+const ACCEL_CLIP_HOLD: Duration = Duration::from_millis(300);
 /// Bounds of the hover thrust (normalised collective, `THR_HOVER`; PX4
 /// `MPC_THR_HOVER` 0.1..0.8).
 const HOVER_MIN: f32 = 0.1;
@@ -136,6 +165,17 @@ pub const BENCH_MOTOR_MAX: f32 = 0.5;
 pub const BENCH_MOTOR_MAX_PCT: u8 = (BENCH_MOTOR_MAX * 100.0 + 0.5) as u8;
 /// Bench profile: armed time after which the vehicle disarms.
 pub const BENCH_ARM_LIMIT: Duration = Duration::from_millis(60_000);
+/// The slow ramp of a landing without a vertical estimate (HL1's hop,
+/// ADR-0036 every such landing): `(from, rate)`, the thrust that sinks the
+/// vehicle at [`HOP_DESCEND_ACCEL_MPS2`] on the hover thrust, and the rate
+/// that takes hover to idle in [`HOP_DESCEND_S`], command units per second.
+fn slow_ramp(hover: f32, idle: f32) -> (f32, f32) {
+    (
+        hover * (1.0 - HOP_DESCEND_ACCEL_MPS2 / GRAVITY_MPS2),
+        (hover - idle) / HOP_DESCEND_S,
+    )
+}
+
 /// Disarm delay after touchdown in a controlled landing (failsafe).
 const FAILSAFE_DISARM_AFTER: Duration = Duration::from_millis(1000);
 /// Vertical speed below this counts as "still", m/s.
@@ -172,17 +212,19 @@ const ARM_TILT_MAX_RAD: f32 = 30.0 * core::f32::consts::PI / 180.0;
 /// error winds it up against the floor, and the vehicle leaves it with a
 /// torque the air does not need.
 const HOP_AIRBORNE_HOVER_FRACTION: f32 = 0.9;
-/// Thrust hop that left the ground, no vertical estimate (HL1): the ramp
-/// down starts at most at the thrust that sinks the vehicle at this
-/// acceleration, m/s² (PX4's descent without a vertical speed,
-/// `FlightTaskDescend`: 0.3 m/s² downward on the hover thrust), so it sinks
-/// from the first step rather than climbing on...
+/// A landing without a vertical estimate (HL1 for a hop that left the
+/// ground, ADR-0036 for every one: the failsafe's descent, a link loss
+/// included): the ramp down starts at most at the thrust that sinks the
+/// vehicle at this acceleration, m/s² (PX4's descent without a vertical
+/// speed, `FlightTaskDescend`: 0.3 m/s² downward on the hover thrust), so it
+/// sinks from the first step rather than climbing on...
 const HOP_DESCEND_ACCEL_MPS2: f32 = 0.3;
 /// ...and comes down from there no faster than hover to idle in this long,
 /// s, rather than at the ramp-up rate (a fall). PX4 holds its descent
 /// thrust until the operator disarms: without a vertical speed its land
 /// detector needs the minimum thrust for 8 s, which that descent never
-/// commands. A hop is to end by itself, so it ramps on to idle and disarms.
+/// commands. Here the landing ends by itself: it ramps on to idle and
+/// disarms (after a link loss nobody is there to disarm it).
 const HOP_DESCEND_S: f32 = 5.0;
 /// Tilt cut-off: in a self-levelling mode a tilt beyond this, held for
 /// [`TILT_CUTOFF_T`], stops the motors. 60 degrees: twice the default stick
@@ -430,6 +472,18 @@ pub struct Autopilot {
     landing_since: Option<Timestamp>,
     /// Thrust scale during a suspected touchdown, 1 (normal) to 0.
     touchdown: f32,
+    /// A landing descent without a vertical estimate started its slow
+    /// thrust ramp here (ADR-0036, H4); `None` otherwise.
+    blind_since: Option<Timestamp>,
+    /// The last step was a stick landing in AltHold or PositionHold near
+    /// the ground: the ground-effect expectation (ADR-0036, H3, see
+    /// [`Self::ground_effect_expected`]).
+    stick_landing: bool,
+    /// The last step's estimate was within [`NEAR_GROUND_M`] of the height
+    /// it was armed at (a valid vertical estimate needed).
+    near_ground: bool,
+    /// The last step an IMU sample's accelerometer clipped (HL2).
+    accel_clip_t: Option<Timestamp>,
     /// Arm switch state (`None` until the first reading).
     arm_sw: Option<bool>,
     /// Return switch state (`None` until the first reading).
@@ -569,6 +623,10 @@ impl Autopilot {
             fs_hold: false,
             landing_since: None,
             touchdown: 1.0,
+            blind_since: None,
+            stick_landing: false,
+            near_ground: false,
+            accel_clip_t: None,
             arm_sw: None,
             rtl_sw: None,
             mode_pos: None,
@@ -653,6 +711,14 @@ impl Autopilot {
         &self.estimator
     }
 
+    /// The attitude target of the last step's attitude loop; `None` when
+    /// none ran (idle on the ground, rate-only control, disarmed). For
+    /// diagnostics and the simulation's touchdown measurements (HL2).
+    #[must_use]
+    pub const fn attitude_setpoint(&self) -> Option<core_types::Quat> {
+        self.att_ctrl.attitude_setpoint()
+    }
+
     /// One control step.
     ///
     /// No side effects, no I/O, no sleep, no allocation, no panic. The same `t` and
@@ -710,6 +776,9 @@ impl Autopilot {
         for s in input.imu {
             self.accel_z_mps2 = s.accel_mps2.z;
             self.accel_mps2 = s.accel_mps2;
+            if s.accel_clipped {
+                self.accel_clip_t = Some(t);
+            }
             if s.is_plausible() {
                 self.imu_ok_t = Some(t);
                 if let Some(c) = self.gyro_cal.as_mut() {
@@ -1040,10 +1109,7 @@ impl Autopilot {
             return;
         };
         let (cap, rate) = if h.airborne {
-            (
-                hover * (1.0 - HOP_DESCEND_ACCEL_MPS2 / GRAVITY_MPS2),
-                (hover - idle) / HOP_DESCEND_S,
-            )
+            slow_ramp(hover, idle)
         } else {
             (f32::INFINITY, f32::INFINITY)
         };
@@ -1212,6 +1278,7 @@ impl Autopilot {
         self.climb_ctrl.reset();
         self.landing_since = None;
         self.idle_since = None;
+        self.blind_since = None;
         self.set_mode(t, FlightMode::SafetyOverride, events);
     }
 
@@ -1239,6 +1306,7 @@ impl Autopilot {
         self.brake_to_stop = false;
         self.landing_since = None;
         self.idle_since = None;
+        self.blind_since = None;
         // The mode switch leaves Land on its next change, not on the next
         // frame (it acts "once" when its position is not known).
         if let Some(us) = self.rc_channel_us(self.params.i32(params::RC_MODE_CH)) {
@@ -1342,8 +1410,15 @@ impl Autopilot {
         };
         // A hop still on the ground holds it at zero (HL1).
         let hop_grounded = self.hop.is_some_and(|h| !h.airborne);
+        // A suspected touchdown (ADR-0036) freezes it too, as PX4 freezes
+        // it while maybe landed: on the floor a held attitude error winds it
+        // up against the feet.
+        let suspected = self.touchdown_suspected(t);
         self.att_ctrl
-            .set_integrating(!maybe_landed && !hop_grounded);
+            .set_integrating(!maybe_landed && !hop_grounded && !suspected);
+        self.near_ground =
+            st.flags.vertical_valid && st.altitude_m() - self.home_alt_m < NEAR_GROUND_M;
+        self.stick_landing = false;
         let (collective, torque, control_mode) = match self.mode {
             FlightMode::Stabilize if self.hop.is_some() => {
                 self.fly_hop(t, &st, hover, &mut out.events)
@@ -1362,6 +1437,11 @@ impl Autopilot {
                     self.position_attitude_setpoint(&st, dt, true)
                 } else {
                     self.stick_attitude_setpoint(dt)
+                };
+                let sp = if suspected {
+                    self.ground_contact_setpoint(&st)
+                } else {
+                    sp
                 };
                 let (collective, mode, wants_up, wants_down) = if self.manual_throttle() {
                     let thr = self.stick(RC_THROTTLE).map_or(0.0, |v| 0.5 * (v + 1.0));
@@ -1390,6 +1470,9 @@ impl Autopilot {
                     let v_sp = self.althold_climb_setpoint(st.altitude_m());
                     let v_sp = self.compliance.limit_climb(&self.fence_input, v_sp);
                     let asked = v_sp;
+                    self.stick_landing = self.near_ground
+                        && asked < 0.0
+                        && (asked >= -SLOW_DESCENT_MPS || climb.abs() <= SLOW_DESCENT_MEASURED_MPS);
                     let v_sp = self.takeoff_ramp_limit(v_sp, dt);
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
                     let c = tilt_compensate(hover * (1.0 + a / GRAVITY_MPS2), st.att);
@@ -1503,6 +1586,11 @@ impl Autopilot {
                 } else {
                     self.advance_return(t, &st);
                     let sp = self.position_attitude_setpoint(&st, dt, false);
+                    let sp = if suspected {
+                        self.ground_contact_setpoint(&st)
+                    } else {
+                        sp
+                    };
                     let tq = self.att_ctrl.update(st.att, st.gyro_rps, &sp);
                     let v_sp = if descending {
                         -self.params.f32(params::FS_DESCENT_VEL)
@@ -1534,6 +1622,11 @@ impl Autopilot {
                 } else {
                     self.advance_mission(t, &st, &mut out.events);
                     let sp = self.position_attitude_setpoint(&st, dt, false);
+                    let sp = if suspected {
+                        self.ground_contact_setpoint(&st)
+                    } else {
+                        sp
+                    };
                     let tq = self.att_ctrl.update(st.att, st.gyro_rps, &sp);
                     let v_sp = if landing {
                         -self.params.f32(params::FS_DESCENT_VEL)
@@ -1558,29 +1651,56 @@ impl Autopilot {
                 // No landing is requested in the Hold phase; it is requested in the action (Land/Descend).
                 // Without a vertical estimate the climb rate means nothing:
                 // "still" would be read as "on the ground" in the air and
-                // the motors cut. Landing is then not detected; the
-                // operator disarms.
+                // the motors cut. Landing is then not detected; the slow
+                // ramp below ends it (ADR-0036, H4).
                 self.update_landed(t, climb, false, !self.fs_hold && st.flags.vertical_valid);
+                let blind = !(st.flags.supports_attitude_control() && st.flags.vertical_valid);
+                if !blind {
+                    // A vertical estimate (back): the closed-loop descent
+                    // and its touchdown detection; a ramp that ran stops.
+                    self.blind_since = None;
+                }
                 if self.landed {
                     // Touched down: moment is cut, motors drop to idle.
                     self.hold_idle(st.gyro_rps, st.att);
                     self.update_idle_disarm(t, true, FAILSAFE_DISARM_AFTER, &mut out.events);
                     (0.0, Vec3::ZERO, ControlMode::VelocityControl)
-                } else if st.flags.supports_attitude_control() && !st.flags.vertical_valid {
-                    // Attitude but no height: level the vehicle (it would
-                    // otherwise keep the tilt it had and drift away) and
-                    // descend open-loop at slightly less than hover thrust.
-                    let sp = AttitudeSetpoint {
-                        att: attitude_from_euler(0.0, 0.0, self.yaw_sp),
-                        yaw_rate_ff_rps: 0.0,
+                } else if blind {
+                    // No height (or no attitude): neither a descent rate
+                    // nor a touchdown can be known. The hop's slow ramp
+                    // (ADR-0036, H4): from the thrust that sinks at
+                    // `HOP_DESCEND_ACCEL_MPS2`, hover to idle in no less
+                    // than `HOP_DESCEND_S`, then the disarm. Level with an
+                    // attitude (it would otherwise keep the tilt it had and
+                    // drift away); rate damping alone without one.
+                    let since = *self.blind_since.get_or_insert(t);
+                    let el = if t >= since {
+                        t.duration_since(since).as_secs_f32()
+                    } else {
+                        0.0
                     };
-                    let tq = self.att_ctrl.update(st.att, st.gyro_rps, &sp);
-                    (
-                        tilt_compensate(0.9 * hover, st.att),
-                        tq,
-                        ControlMode::AttitudeControl,
-                    )
-                } else if st.flags.supports_attitude_control() {
+                    let (from, rate) = slow_ramp(hover, idle);
+                    let level = from - rate * el;
+                    if level.is_nan() || level <= idle + 1e-6 {
+                        self.blind_since = None;
+                        self.set_mode(t, FlightMode::Disarmed, &mut out.events);
+                        (0.0, Vec3::ZERO, ControlMode::AttitudeControl)
+                    } else if st.flags.supports_attitude_control() {
+                        let sp = AttitudeSetpoint {
+                            att: attitude_from_euler(0.0, 0.0, self.yaw_sp),
+                            yaw_rate_ff_rps: 0.0,
+                        };
+                        let tq = self.att_ctrl.update(st.att, st.gyro_rps, &sp);
+                        (
+                            tilt_compensate(level, st.att),
+                            tq,
+                            ControlMode::AttitudeControl,
+                        )
+                    } else {
+                        let tq = self.att_ctrl.update_rate(st.gyro_rps, Vec3::ZERO);
+                        (level, tq, ControlMode::RateControl)
+                    }
+                } else {
                     let nudge = self.mode == FlightMode::Land && self.rc_ok(t);
                     let sp = if st.flags.supports_position_control() {
                         self.position_attitude_setpoint(&st, dt, nudge)
@@ -1593,6 +1713,11 @@ impl Autopilot {
                             att: attitude_from_euler(0.0, 0.0, self.yaw_sp),
                             yaw_rate_ff_rps: 0.0,
                         }
+                    };
+                    let sp = if suspected {
+                        self.ground_contact_setpoint(&st)
+                    } else {
+                        sp
                     };
                     let tq = self.att_ctrl.update(st.att, st.gyro_rps, &sp);
                     let v_sp = if self.fs_hold {
@@ -1608,10 +1733,6 @@ impl Autopilot {
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
                     let collective = tilt_compensate(hover * (1.0 + a / GRAVITY_MPS2), st.att);
                     (collective, tq, ControlMode::VelocityControl)
-                } else {
-                    // No attitude: only angular-rate damping.
-                    let tq = self.att_ctrl.update_rate(st.gyro_rps, Vec3::ZERO);
-                    (0.9 * hover, tq, ControlMode::RateControl)
                 }
             }
             _ => {
@@ -1653,8 +1774,15 @@ impl Autopilot {
             out.control_mode = ControlMode::Passthrough;
             return;
         };
-        let airmode =
-            Airmode::from_code(self.params.i32(params::ALLOC_AIRMODE)).unwrap_or_default();
+        // A suspected touchdown (ADR-0036): no airmode, so the torque comes
+        // down with the thrust instead of raising the motors on one side
+        // against the floor (ArduPilot's throttle mix at its minimum in a
+        // landing descent; PX4's `MC_AIRMODE` default 0).
+        let airmode = if suspected {
+            Airmode::Off
+        } else {
+            Airmode::from_code(self.params.i32(params::ALLOC_AIRMODE)).unwrap_or_default()
+        };
         let bench = self.config.compliance.bench_profile;
         // A thrust hop is not under the bench profile's motor cap (owner,
         // 2026-11-19: 30 % and then 50 % did not lift the first vehicle;
@@ -1816,10 +1944,10 @@ impl Autopilot {
 
     /// Attitude target from the RC sticks (shared by Stabilize and AltHold).
     fn stick_attitude_setpoint(&mut self, dt: f32) -> AttitudeSetpoint {
-        let roll = self.stick(RC_ROLL).unwrap_or(0.0)
-            * params::radians(&self.params, params::STAB_TILT_MAX);
-        let pitch = -self.stick(RC_PITCH).unwrap_or(0.0)
-            * params::radians(&self.params, params::STAB_TILT_MAX);
+        let tilt_max =
+            params::radians(&self.params, params::STAB_TILT_MAX).min(self.tilt_cap_rad());
+        let roll = self.stick(RC_ROLL).unwrap_or(0.0) * tilt_max;
+        let pitch = -self.stick(RC_PITCH).unwrap_or(0.0) * tilt_max;
         let yaw_rate = self.stick(RC_YAW).unwrap_or(0.0)
             * params::radians(&self.params, params::STAB_YAW_RATE);
         self.yaw_sp = wrap_pi(self.yaw_sp + yaw_rate * dt);
@@ -1904,7 +2032,7 @@ impl Autopilot {
             a,
             yaw,
             GRAVITY_MPS2,
-            params::radians(&self.params, params::POS_TILT_MAX),
+            params::radians(&self.params, params::POS_TILT_MAX).min(self.tilt_cap_rad()),
         );
         self.tilt_sat = sat;
         AttitudeSetpoint {
@@ -1992,12 +2120,23 @@ impl Autopilot {
     /// The thrust itself is not looked at: on the ground the rate loop may
     /// build up torque and the allocation may raise the thrust to make room.
     fn update_landed(&mut self, t: Timestamp, climb: f32, wants_up: bool, wants_down: bool) {
+        // Shortly after an accelerometer clip (HL2) the vertical speed is
+        // not acted on: a hard touchdown above the sensor's range leaves a
+        // false one in the estimate. A suspicion under way carries on, none
+        // starts, and landed stays landed unless a take-off is asked for.
+        let clipped = self
+            .accel_clip_t
+            .is_some_and(|c| t >= c && t.duration_since(c) < ACCEL_CLIP_HOLD);
         // A NaN vertical speed is not "still".
-        let still = !climb.is_nan() && climb.abs() < STILL_CLIMB_MPS;
+        let still = if clipped {
+            self.landing_since.is_some()
+        } else {
+            !climb.is_nan() && climb.abs() < STILL_CLIMB_MPS
+        };
         let dt = self.config.dt_s();
         if self.landed {
             self.touchdown = 1.0;
-            if wants_up || climb > 2.0 * STILL_CLIMB_MPS {
+            if wants_up || (!clipped && climb > 2.0 * STILL_CLIMB_MPS) {
                 self.landed = false;
                 self.landing_since = None;
             }
@@ -2063,18 +2202,84 @@ impl Autopilot {
     /// descent near the ground; ArduPilot: touchdown expected): Land, the
     /// failsafe's descent, Return's descent, a mission's Land. Read from
     /// the previous step's state, as the ground hint is.
+    ///
+    /// Since ADR-0036 (H3) also, as ArduPilot: armed and landed in any mode
+    /// (a stick take-off is expected from the ground; the estimator holds
+    /// the dead zone 10 s after it leaves), and a stick landing in AltHold
+    /// or PositionHold: a descent asked for, slow (at most
+    /// [`SLOW_DESCENT_MPS`] asked, or at most [`SLOW_DESCENT_MEASURED_MPS`]
+    /// measured), within [`NEAR_GROUND_M`] of the height it was armed at.
+    /// Deviation: ArduPilot also asks for slow horizontal motion; not here
+    /// (the dead zone only holds a barometer that reads below the estimate).
     fn ground_effect_expected(&self) -> bool {
         if !self.mode.allows_armed() {
             return false;
         }
-        let landing = match self.mode {
+        let stick_landing = self.stick_landing
+            && matches!(self.mode, FlightMode::AltHold | FlightMode::PositionHold);
+        self.landed
+            || self.hop.is_some()
+            || self.takeoff_pending
+            || self.takeoff_ramp.is_some()
+            || self.landing_descent()
+            || stick_landing
+    }
+
+    /// A landing descent is commanded (HL1): Land, the failsafe's descent,
+    /// Return's descent, a mission's Land.
+    fn landing_descent(&self) -> bool {
+        match self.mode {
             FlightMode::Land => true,
             FlightMode::SafetyOverride => !self.fs_hold,
             FlightMode::ReturnToLaunch => self.rtl_phase == RtlPhase::Descend,
             FlightMode::Mission => matches!(self.current_item(), Some(MissionItem::Land)),
             _ => false,
-        };
-        self.hop.is_some() || self.takeoff_pending || self.takeoff_ramp.is_some() || landing
+        }
+    }
+
+    /// The tilt limit in force near the ground (ADR-0036): PX4's
+    /// [`LAND_TILT_MAX_RAD`] in a landing descent within [`NEAR_GROUND_M`]
+    /// of the height it was armed at and through a commanded take-off's
+    /// ramp; no limit (infinity) otherwise.
+    fn tilt_cap_rad(&self) -> f32 {
+        if (self.landing_descent() && self.near_ground) || self.takeoff_ramp.is_some() {
+            LAND_TILT_MAX_RAD
+        } else {
+            f32::INFINITY
+        }
+    }
+
+    /// A touchdown is suspected (ADR-0036, H1): with an automatic throttle,
+    /// not landed, and a descent wanted with the vehicle still for
+    /// [`LANDING_CONFIRM`] (the moment [`Self::update_landed`] starts taking
+    /// the thrust away; PX4's ground contact, which holds its conditions
+    /// 0.35 s). Read from the previous step, as the ground hint is.
+    fn touchdown_suspected(&self, t: Timestamp) -> bool {
+        !self.landed
+            && !self.manual_throttle()
+            && self.hop.is_none()
+            && self
+                .landing_since
+                .is_some_and(|s| t >= s && t.duration_since(s) >= LANDING_CONFIRM)
+    }
+
+    /// The attitude target while a touchdown is suspected (ADR-0036, H1):
+    /// level at the held heading, whatever the position loop or the sticks
+    /// ask for, with the horizontal velocity integrators cleared and the
+    /// position target moved to where the vehicle is, every step. PX4 at
+    /// ground contact: an empty set point and its integrators reset;
+    /// ArduPilot: its position target decays to the vehicle and its I term
+    /// is held while it may be landed. If the vehicle turns out to be
+    /// flying, control resumes from here: no old target to jump back to,
+    /// no integrator to unwind.
+    fn ground_contact_setpoint(&mut self, st: &core_types::State) -> AttitudeSetpoint {
+        self.vel_ctrl.reset();
+        self.tilt_sat = false;
+        self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
+        AttitudeSetpoint {
+            att: attitude_from_euler(0.0, 0.0, self.yaw_sp),
+            yaw_rate_ff_rps: 0.0,
+        }
     }
 
     /// Disarms if it stays on the ground at low thrust for `after`.
@@ -3241,3 +3446,5 @@ mod tests;
 mod tests_gcs;
 #[cfg(test)]
 mod tests_hop;
+#[cfg(test)]
+mod tests_touchdown;

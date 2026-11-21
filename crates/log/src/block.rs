@@ -15,8 +15,11 @@
 //!   ground-station heartbeat, have no payload: the bit is the value;
 //!   bit 13, battery samples, and bit 14, ESC rpm replies, are lists
 //!   written last, in that order)
-//!   IMU items: t as a zigzag varint relative to the step time, then the
-//!              rest as in `STEP`; other items exactly as in `STEP`
+//!   IMU items: t as a zigzag varint relative to the step time, then id,
+//!              gyro, accel and temperature as in `STEP`, then one flags
+//!              byte (schema 26): bit 0 `gyro_clipped`, bit 1
+//!              `accel_clipped`, the other bits zero; other items exactly
+//!              as in `STEP`
 //! ```
 //!
 //! Sample values are written unchanged, so a replay from blocks is exactly
@@ -52,6 +55,11 @@ const ESC_RPM: u16 = 1 << 14;
 /// `Inputs::gcs_heartbeat` (schema 22); no payload. The last free bit:
 /// another input needs a wider mask (a schema change).
 const GCS_HEARTBEAT: u16 = 1 << 15;
+
+/// IMU item flags byte (schema 26): `ImuSample::gyro_clipped`.
+const IMU_GYRO_CLIPPED: u8 = 1 << 0;
+/// IMU item flags byte (schema 26): `ImuSample::accel_clipped`.
+const IMU_ACCEL_CLIPPED: u8 = 1 << 1;
 
 pub(crate) fn put_varint(w: &mut Writer<'_>, mut v: u64) {
     loop {
@@ -134,6 +142,15 @@ fn put_imu(w: &mut Writer<'_>, t: Timestamp, s: &ImuSample) {
     s.gyro_rps.put(w);
     s.accel_mps2.put(w);
     s.temp_c.put(w);
+    // Until schema 25 the flag was not written here (a replay from blocks
+    // lost the gyro's clip); one byte carries both since 26.
+    let flags = if s.gyro_clipped { IMU_GYRO_CLIPPED } else { 0 }
+        | if s.accel_clipped {
+            IMU_ACCEL_CLIPPED
+        } else {
+            0
+        };
+    flags.put(w);
 }
 
 /// Builds `BLOCK` frames step by step in its own `N`-byte buffer (the
@@ -294,8 +311,9 @@ mod decode {
     use core_types::{ImuSample, Timestamp, Vec3};
 
     use super::{
-        AIRSPEED, BARO, BATTERY, COMMANDS, ESC_RPM, GCS_HEARTBEAT, GNSS, HELD, IMU, MAG, MISSION,
-        OVERLOADED, PARAMS, RANGE, RC, REMOTE_ID, get_varint, unzigzag,
+        AIRSPEED, BARO, BATTERY, COMMANDS, ESC_RPM, GCS_HEARTBEAT, GNSS, HELD, IMU,
+        IMU_ACCEL_CLIPPED, IMU_GYRO_CLIPPED, MAG, MISSION, OVERLOADED, PARAMS, RANGE, RC,
+        REMOTE_ID, get_varint, unzigzag,
     };
     use crate::LoggedStep;
     use crate::wire::{DecodeError, Reader, Wire};
@@ -334,13 +352,22 @@ mod decode {
                 for _ in 0..n {
                     let d = unzigzag(get_varint(&mut r)?);
                     let st = t.checked_add_signed(d).ok_or(DecodeError::Truncated)?;
+                    let id = Wire::get(&mut r)?;
+                    let gyro_rps = Vec3::get(&mut r)?;
+                    let accel_mps2 = Vec3::get(&mut r)?;
+                    let temp_c = f32::get(&mut r)?;
+                    let flags = u8::get(&mut r)?;
+                    if flags & !(IMU_GYRO_CLIPPED | IMU_ACCEL_CLIPPED) != 0 {
+                        return Err(DecodeError::BadTag(flags));
+                    }
                     s.imu.push(ImuSample {
                         t: Timestamp::from_micros(st),
-                        id: Wire::get(&mut r)?,
-                        gyro_rps: Vec3::get(&mut r)?,
-                        accel_mps2: Vec3::get(&mut r)?,
-                        temp_c: f32::get(&mut r)?,
-                        gyro_clipped: false,
+                        id,
+                        gyro_rps,
+                        accel_mps2,
+                        temp_c,
+                        gyro_clipped: flags & IMU_GYRO_CLIPPED != 0,
+                        accel_clipped: flags & IMU_ACCEL_CLIPPED != 0,
                     });
                 }
             }

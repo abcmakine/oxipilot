@@ -302,6 +302,10 @@ pub struct Estimator {
     /// Sum of the horizontal specific force in the last period, for drag fusion.
     acc_xy_sum: [f32; 2],
     acc_n: u32,
+    /// Velocity variance owed to accelerometer samples that clipped since
+    /// the last covariance prediction, (m/s)² per axis (HL2; added at the
+    /// next [`Self::flush_cov`]).
+    clip_vel_var: f32,
     /// The first moment the magnetometer was rejected continuously.
     mag_reject_since: Option<Timestamp>,
     /// State at the start of the covariance interval not yet predicted.
@@ -353,6 +357,15 @@ const SRC_COUNT: u8 = 6;
 /// the climb out of a take-off and the last of a landing.
 pub const GND_EFFECT_HOLD_US: i64 = 10_000_000;
 
+/// The acceleration uncertainty of a sample whose accelerometer clipped
+/// (`ImuSample::accel_clipped`, HL2), m/s² one sigma: its velocity increment
+/// adds `(ACCEL_CLIP_SD_MPS2 · dt)²` to each velocity variance. PX4's EKF2
+/// replaces its accelerometer noise by the same value on a clip
+/// (`BADACC_BIAS_PNOISE`, 4.9 m/s², half a g). A constant, not a parameter:
+/// the sample's true value is unknown beyond the range, so no setting can
+/// make it right; it only makes the next height or speed measurement count.
+pub const ACCEL_CLIP_SD_MPS2: f32 = 4.9;
+
 impl Estimator {
     /// Uninitialized filter.
     #[must_use]
@@ -386,6 +399,7 @@ impl Estimator {
             t_pseudo: None,
             acc_xy_sum: [0.0; 2],
             acc_n: 0,
+            clip_vel_var: 0.0,
             mag_reject_since: None,
             cov_from: Nav::ZERO,
             cov_dt: 0.0,
@@ -665,7 +679,10 @@ impl Estimator {
         };
         self.last_imu_t = Some(s.t);
         self.gyro_raw = s.gyro_rps;
-        let still = (s.gyro_rps - self.nav.bg).norm() < 0.05
+        // A clipped accelerometer sample (HL2) is not still, whatever it
+        // reads: the sensor saw more than its range.
+        let still = !s.accel_clipped
+            && (s.gyro_rps - self.nav.bg).norm() < 0.05
             && (s.accel_mps2.norm() - self.cfg.gravity_mps2).abs() < 0.3;
         if still {
             self.still_since.get_or_insert(s.t);
@@ -679,11 +696,21 @@ impl Estimator {
         if dt_us > self.cfg.max_imu_gap_us {
             return;
         }
-        self.acc_xy_sum[0] += s.accel_mps2.x;
-        self.acc_xy_sum[1] += s.accel_mps2.y;
-        self.acc_n = self.acc_n.saturating_add(1);
         #[allow(clippy::cast_precision_loss, reason = "dt_us ≤ max_imu_gap_us")]
         let dt = dt_us as f32 * 1e-6;
+        if s.accel_clipped {
+            // HL2, PX4's EKF2 on an accelerometer clip: the sample still
+            // propagates (it is the best there is), but its velocity
+            // increment is trusted no better than [`ACCEL_CLIP_SD_MPS2`],
+            // and it is no measurement (PX4 skips its gravity fusion; here
+            // the drag fusion's sum and the still detector leave it out).
+            let sd = ACCEL_CLIP_SD_MPS2 * dt;
+            self.clip_vel_var += sd * sd;
+        } else {
+            self.acc_xy_sum[0] += s.accel_mps2.x;
+            self.acc_xy_sum[1] += s.accel_mps2.y;
+            self.acc_n = self.acc_n.saturating_add(1);
+        }
         let g = Vec3::new(0.0, 0.0, self.cfg.gravity_mps2);
         if self.cov_n == 0 {
             self.cov_from = self.nav;
@@ -722,6 +749,12 @@ impl Estimator {
             c.accel_bias_walk * c.accel_bias_walk,
             dt,
         );
+        let clip = core::mem::take(&mut self.clip_vel_var);
+        if clip > 0.0 && clip.is_finite() {
+            for i in IV..IV + 3 {
+                self.cov.m[i][i] += clip;
+            }
+        }
         self.cov.symmetrize();
         self.cov_n = 0;
         self.cov_dt = 0.0;
@@ -731,7 +764,8 @@ impl Estimator {
 
     fn accumulate_init(&mut self, s: &ImuSample) {
         let g = self.cfg.gravity_mps2;
-        let still = s.gyro_rps.norm() < 0.3 && (s.accel_mps2.norm() - g).abs() < 1.5;
+        let still =
+            !s.accel_clipped && s.gyro_rps.norm() < 0.3 && (s.accel_mps2.norm() - g).abs() < 1.5;
         if !still {
             self.init = InitAccum::EMPTY;
             return;

@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: Apache-2.0
+# HL2 (ADR-0036), H1: a Land in a 3 m/s wind with gusts, the 2 kg
+# reference holding its position on GNSS. In the descent the horizontal
+# controller leans into the wind (its integrator carries the wind's share).
+# At the touchdown the simulated floor stops the vehicle (inelastic, no
+# friction model, it cannot tip a vehicle over), so what a real one would
+# do with its feet held is not shown; this measures the precondition: what
+# the core commands at and after the contact. Before ADR-0036 the attitude
+# target stayed leaning into the wind until the vehicle counted as landed
+# (the thrust ramped, the lean and the integrators kept); since, from the
+# touchdown suspicion on it is level, the horizontal integrators are
+# cleared and the torque follows the thrust down (no airmode).
+
+[scenario]
+name = "land_touchdown_in_wind"
+description = "2 kg, Land in a 3 m/s wind: level attitude target and little lateral thrust at and after the contact"
+vehicle = "quad_x_2kg"
+duration_s = 30.0
+seed = 504
+wind_ned_mps = [3.0, 1.5, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 8.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 9.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 15.0
+kind = "command"
+command = "land"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.0
+to_s = 15.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 15.0
+
+# At the contact the target still leans into the wind: the suspicion needs
+# the vehicle still for 0.3 s (PX4's ground contact 0.35 s). Measured
+# before ADR-0036: 11.0 degrees, lateral share 0.086; since: 9.9, 0.086.
+[[assert]]
+check = "max_tilt_sp_deg"
+max = 12.0
+from_s = 15.0
+after_touchdown_s = 0.0
+
+# From the suspicion on (0.35 s after the contact): level, no lateral
+# thrust. Before: 11.0 degrees and 0.07 until it counted as landed.
+[[assert]]
+check = "max_tilt_sp_deg"
+max = 0.5
+from_s = 15.0
+after_touchdown_s = 0.35
+
+[[assert]]
+check = "max_lateral_thrust"
+max = 0.005
+from_s = 15.0
+after_touchdown_s = 0.35
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 28.0

@@ -511,6 +511,12 @@ pub struct Assert {
     /// Event-kind filter for `events`.
     #[serde(default)]
     pub event: Option<EventName>,
+    /// The window starts this long after the first touchdown inside
+    /// `from_s`..`to_s`, s (0: at the contact; HL2: what the core commands
+    /// at and after it); no touchdown, no steps, and the check fails. Not
+    /// for the touchdown checks.
+    #[serde(default)]
+    pub after_touchdown_s: Option<f32>,
 }
 
 /// Check kind and the fields it accepts.
@@ -565,6 +571,20 @@ pub enum Check {
     /// heading, degrees, over the steps where the core calls its heading
     /// valid; fails if it never does. Fields: `min`/`max`, window.
     MaxHeadingErrorDeg,
+    /// Largest commanded tilt (the core's attitude target, its body z from
+    /// the vertical), degrees, over the steps where the attitude loop ran.
+    /// On the simulated floor, which holds the vehicle still, this and the
+    /// two below are the precondition of a tip-over the floor cannot show
+    /// (HL2). Fields: `min`/`max`, window.
+    MaxTiltSpDeg,
+    /// Largest horizontal share of the commanded thrust: the mean motor
+    /// command times the sine of the commanded tilt (1 = every motor at
+    /// full command, thrust horizontal), over the steps where the attitude
+    /// loop ran. Fields: `min`/`max`, window.
+    MaxLateralThrust,
+    /// Largest roll/pitch torque the motors applied, N·m (the plant's
+    /// wrench, about body x and y). Fields: `min`/`max`, window.
+    MaxTiltTorqueNm,
 }
 
 impl Check {
@@ -587,6 +607,9 @@ impl Check {
             Self::TouchdownHomeDistM => "touchdown_home_dist_m",
             Self::MaxPosErrorM => "max_pos_error_m",
             Self::MaxHeadingErrorDeg => "max_heading_error_deg",
+            Self::MaxTiltSpDeg => "max_tilt_sp_deg",
+            Self::MaxLateralThrust => "max_lateral_thrust",
+            Self::MaxTiltTorqueNm => "max_tilt_torque_nm",
         }
     }
 
@@ -1065,6 +1088,17 @@ impl Assert {
             "min/max",
             !c.takes_range() && (self.min.is_some() || self.max.is_some()),
         )?;
+        reject(
+            "after_touchdown_s",
+            self.after_touchdown_s.is_some()
+                && matches!(
+                    c,
+                    Check::TouchdownTimeS
+                        | Check::TouchdownSpeedMps
+                        | Check::NoTouchdown
+                        | Check::TouchdownHomeDistM
+                ),
+        )?;
         if c == Check::Mode && self.equals.is_none() {
             return Err("mode requires equals".into());
         }
@@ -1073,6 +1107,12 @@ impl Assert {
         }
         if c.takes_range() && self.min.is_none() && self.max.is_none() {
             return Err(format!("{} requires min or max", c.name()));
+        }
+        if self
+            .after_touchdown_s
+            .is_some_and(|d| !(0.0..=60.0).contains(&d))
+        {
+            return Err("after_touchdown_s must be within 0..60 s".into());
         }
         if [self.min, self.max, self.from_s, self.to_s]
             .into_iter()
@@ -1112,6 +1152,9 @@ impl Assert {
         if let Some(x) = self.severity {
             s += &format!(" [{x:?}]");
         }
+        if let Some(d) = self.after_touchdown_s {
+            s += &format!(" [from touchdown + {d} s]");
+        }
         match (self.min, self.max) {
             (Some(a), Some(b)) => s += &format!(" ∈ [{a}, {b}]"),
             (Some(a), None) => s += &format!(" ≥ {a}"),
@@ -1142,6 +1185,9 @@ struct Acc {
     start: Option<(f32, f32, f32)>,
     /// Distance from home at the first touchdown in the window, m.
     touchdown_home: Option<f32>,
+    /// `after_touchdown_s`: when the touchdown that opens the window was
+    /// seen, s.
+    touched_s: Option<f32>,
 }
 
 /// True heading of the body x axis, degrees.
@@ -1199,6 +1245,14 @@ impl Acc {
         let t_s = rec.t_us as f32 * 1e-6;
         if !a.in_window(t_s) {
             return;
+        }
+        if let Some(d) = a.after_touchdown_s {
+            if self.touched_s.is_none() && rec.impact_speed_mps.is_some() {
+                self.touched_s = Some(t_s);
+            }
+            if self.touched_s.is_none_or(|at| t_s < at + d) {
+                return;
+            }
         }
         let o = &rec.outputs;
         self.steps += 1;
@@ -1283,6 +1337,29 @@ impl Acc {
                     .clamp(-1.0, 1.0);
                 self.max = fmax(self.max, z.acos().to_degrees());
             }
+            Check::MaxTiltSpDeg | Check::MaxLateralThrust => {
+                if let Some(q) = rec.att_sp {
+                    // The world z of the body z axis of a unit quaternion.
+                    let z = (1.0 - 2.0 * (q.x * q.x + q.y * q.y)).clamp(-1.0, 1.0);
+                    let tilt = z.acos();
+                    let v = if a.check == Check::MaxTiltSpDeg {
+                        tilt.to_degrees()
+                    } else {
+                        let n = usize::from(o.actuators.motor_count).min(o.actuators.motors.len());
+                        let mean = if n > 0 {
+                            o.actuators.motors[..n].iter().sum::<f32>() / n as f32
+                        } else {
+                            0.0
+                        };
+                        mean * tilt.sin()
+                    };
+                    self.max = fmax(self.max, v);
+                }
+            }
+            Check::MaxTiltTorqueNm => {
+                let tq = rec.wrench.torque_body_nm;
+                self.max = fmax(self.max, tq.x.hypot(tq.y));
+            }
         }
     }
 
@@ -1294,6 +1371,8 @@ impl Acc {
         }
         let range = |v: f32| a.min.is_none_or(|m| v >= m) && a.max.is_none_or(|m| v <= m);
         let num = |v: Option<f32>| match v {
+            // Small values (torques of a 30 g vehicle) in three figures.
+            Some(v) if v != 0.0 && v.abs() < 0.01 => (range(v), format!("{v:.3e}")),
             Some(v) => (range(v), format!("{v:.3}")),
             None => (false, "no measurement".into()),
         };
@@ -1319,7 +1398,10 @@ impl Acc {
             | Check::MaxYawChangeDeg
             | Check::MaxHomeDistM
             | Check::MaxPosErrorM
-            | Check::MaxHeadingErrorDeg => num(self.max),
+            | Check::MaxHeadingErrorDeg
+            | Check::MaxTiltSpDeg
+            | Check::MaxLateralThrust
+            | Check::MaxTiltTorqueNm => num(self.max),
             Check::TouchdownHomeDistM => num(self.touchdown_home),
             Check::MinAltM => num(self.min),
             Check::TouchdownTimeS => num(self.touchdown.map(|(t, _)| t)),

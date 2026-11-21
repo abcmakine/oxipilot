@@ -211,7 +211,8 @@ impl<B: SpiDevice> Core<B> {
             accel_mps2: Vec3::new(f(0), f(1), f(2)) * ACCEL_MPS2_PER_LSB,
             gyro_rps: Vec3::new(f(3), f(4), f(5)) * GYRO_RPS_PER_LSB,
             temp_c: f(6) / TEMP_LSB_PER_C + TEMP_OFFSET_C,
-            gyro_clipped: super::gyro_clipped([raw(3), raw(4), raw(5)]),
+            gyro_clipped: super::clipped([raw(3), raw(4), raw(5)]),
+            accel_clipped: super::clipped([raw(0), raw(1), raw(2)]),
         })
     }
 

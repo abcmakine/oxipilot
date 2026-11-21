@@ -47,6 +47,7 @@ fn timing_breakdown_of_a_step() {
         accel_mps2: Vec3::new(0.0, 0.0, -9.806_65),
         temp_c: 25.0,
         gyro_clipped: false,
+        accel_clipped: false,
     };
     for _ in 0..3000 {
         t_us += 1000;

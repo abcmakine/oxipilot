@@ -64,6 +64,7 @@ fn step(
         accel_mps2: Vec3::new(0.0, G * libm::sinf(roll), -G * libm::cosf(roll)),
         temp_c: 25.0,
         gyro_clipped: false,
+        accel_clipped: false,
     }];
     let mag = [core_types::MagSample {
         t: ts,
@@ -307,6 +308,7 @@ fn a_lost_ground_station_ends_the_hop_without_a_failsafe() {
             accel_mps2: Vec3::new(0.0, 0.0, -G),
             temp_c: 25.0,
             gyro_clipped: false,
+            accel_clipped: false,
         }];
         let o = a.step(
             ts,

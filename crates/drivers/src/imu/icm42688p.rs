@@ -153,7 +153,8 @@ impl<B: SpiDevice> Imu for Driver<B> {
             accel_mps2: Vec3::new(f(1), f(2), f(3)) * ACCEL_MPS2_PER_LSB,
             gyro_rps: Vec3::new(f(4), f(5), f(6)) * GYRO_RPS_PER_LSB,
             temp_c: f(0) / TEMP_LSB_PER_C + TEMP_OFFSET_C,
-            gyro_clipped: super::gyro_clipped([word(4), word(5), word(6)]),
+            gyro_clipped: super::clipped([word(4), word(5), word(6)]),
+            accel_clipped: super::clipped([word(1), word(2), word(3)]),
         })
     }
 
