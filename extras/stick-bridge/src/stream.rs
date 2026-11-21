@@ -75,7 +75,9 @@ impl Gate {
     pub const fn text(self) -> &'static str {
         match self {
             Self::NoController => "NOT SENDING: no controller",
-            Self::ThrottleUp => "NOT SENDING: move the throttle to the bottom",
+            Self::ThrottleUp => {
+                "NOT SENDING: push the throttle up once, then pull it to the bottom"
+            }
             Self::ArmOn => "NOT SENDING: put the arm switch to disarmed",
             Self::StopOn => "NOT SENDING: put the stop switch to normal",
             Self::Sending => "sending",
