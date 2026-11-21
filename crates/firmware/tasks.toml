@@ -518,7 +518,7 @@ reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["main::BOOT", "main::FW_CRC", "main::BENCH"]
+statics = ["main::BOOT", "main::FW_CRC", "main::BENCH", "main::NO_RID"]
 writes = ["boot"]
 reads = ["control", "led", "mavlink_usb", "radio_link"]
 share = "image"

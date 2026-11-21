@@ -48,7 +48,7 @@ code, the code is given.
 | **İHATTYS** | Turkey's drone traffic management system; modelled as a link state only. |
 | **Remote ID** | Broadcast identification; required by the regulated profile before arming. |
 | **Bench profile** | `BENCH_PROFILE`: arming on the desk without Remote ID, motors squeezed to at most 50 % (30 % until 2026-11-19) and a 60 s arm limit; next boot only, in the log header ([compliance](../subsystems/compliance.md#bench-profile)). |
-| **Regulated / SITL / bench profile** | `ComplianceConfig::regulated()` (firmware default), `sitl()`, `bench()`. |
+| **Regulated / SITL / bench profile** | `ComplianceConfig::regulated()` (firmware default), `without_remote_id()` (`RID_REQUIRED` false, ADR-0039), `sitl()`, `bench()`. |
 
 ## Platform and board
 

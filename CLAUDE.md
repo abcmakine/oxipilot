@@ -11,7 +11,7 @@ pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
 | What comes next, in phases and steps (bench, first flight, position flight, beyond) | `docs/roadmap.md` |
 | How the system works today (developer book, English) | `docs/book/` (mdBook; `mdbook serve docs/book`); its introduction's "Start here" lists five pages in order |
 | The system at a glance (layers, control step, tasks and topics, board to boot, modes and failsafe, log and replay) | `docs/book/src/diagrams/*.svg` (hand-written SVG, embedded in those pages) |
-| Why a decision was made this way | `docs/adr/` (0001..0038) |
+| Why a decision was made this way | `docs/adr/` (0001..0039) |
 | What was decided during the work, by whom, and where it is written | `docs/decision-log.md` (add a row for every decision taken in a session) |
 | Gaps against PX4, ArduPilot, Betaflight and INAV found in the review of 2026-11-21 (ids P, F, H, D, T, L) | `docs/reference-comparison-2026-11-21.md` |
 | The whole plan (892 lines, market + regulation + roadmap) | `docs/plan/project-plan.md` |

@@ -255,6 +255,17 @@ impl ComplianceConfig {
         }
     }
 
+    /// Flight where the operator declared that no Remote ID is needed
+    /// (parameter `RID_REQUIRED` false, ADR-0039): the regulated profile
+    /// without that one requirement. No motor cap, no time limit.
+    #[must_use]
+    pub const fn without_remote_id() -> Self {
+        Self {
+            remote_id_required: false,
+            ..Self::regulated()
+        }
+    }
+
     /// Simulation: geofence on, no Remote ID transmitter required.
     #[must_use]
     pub const fn sitl() -> Self {
