@@ -6,7 +6,7 @@
 //! unknown names unanswered) is the same contract as `sim-runner`'s
 //! `mavlink_link`, so the ground station sees one behaviour.
 
-use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use core_autopilot::params::{DEFS, Params};
 use core_types::{ParamId, ParamUpdate, ParamValue as Value, Timestamp};
@@ -39,6 +39,19 @@ const LOADED_OLD: u8 = 6;
 /// cut during a boot that followed a Save): the table in effect is the
 /// one saved before it.
 const LOADED_SAVE_CUT: u8 = 7;
+/// Loaded from slot 0 in the old format, written after the newest slot:
+/// a Save under older firmware after a downgrade (ADR-0034 E1b).
+const LOADED_OLDER_FIRMWARE: u8 = 8;
+/// The newest slot's core record does not decode; the one before it was
+/// loaded (a complete saved table, not the newest).
+const LOADED_FALLBACK: u8 = 9;
+/// A slot of a newer format version (newer firmware) is in flash and was
+/// not loaded: the values in effect are not the ones last saved.
+const NEWER_FORMAT: u8 = 10;
+
+/// Stored values of the core's table that were not applied at boot
+/// (unknown name, other type, out of range): they kept their defaults.
+static BOOT_SKIPPED: AtomicU16 = AtomicU16::new(0);
 
 // Every slot of the MCU table holds the payload and its trailer.
 const _: () = assert!(
@@ -53,6 +66,8 @@ pub fn boot() -> Params {
     let found = param_flash::open(&layout::PARAM_SLOTS);
     let mut p = Params::new(&DEFS);
     let loaded = p.load(param_flash::stored());
+    let newer = found.newer_format.is_some();
+    let legacy = found.format == param_flash::Format::Legacy;
     let code = match (saved, loaded) {
         // A failed save leaves the slot that was current untouched
         // (ADR-0034): what loads is that table, or defaults when there
@@ -60,12 +75,21 @@ pub fn boot() -> Params {
         (Some(Err(_)), Ok(_)) => SAVE_FAILED,
         (Some(Err(_)), Err(_)) => SAVE_FAILED_DEFAULTS,
         (Some(Ok(_)), Ok(_)) => SAVED,
-        (None, Ok(_)) if found.format == param_flash::Format::Legacy => LOADED_OLD,
+        (_, _) if newer => NEWER_FORMAT,
+        (None, Ok(_)) if found.fell_back => LOADED_FALLBACK,
+        (None, Ok(_)) if legacy && found.after_downgrade => LOADED_OLDER_FIRMWARE,
+        (None, Ok(_)) if legacy => LOADED_OLD,
         (None, Ok(_)) if found.other_incomplete => LOADED_SAVE_CUT,
         (None, Ok(_)) => LOADED,
         (_, Err(oxi_params::StorageError::BadChecksum)) => STORE_INVALID,
+        (_, Err(_)) if found.fell_back => STORE_INVALID,
         (_, Err(_)) => DEFAULTS,
     };
+    let skipped = loaded.map_or(0, |(_, s)| s);
+    BOOT_SKIPPED.store(
+        u16::try_from(skipped).unwrap_or(u16::MAX),
+        Ordering::Relaxed,
+    );
     BOOT.store(code, Ordering::Relaxed);
     BOOT_HOVER.store(
         p.f32(core_autopilot::params::THR_HOVER).to_bits(),
@@ -141,7 +165,7 @@ pub async fn hover_save_task() -> ! {
             .map_or(1.0, |p| p.f32(core_autopilot::params::THR_HOVER));
         if hover_autosave() && hover_differs(hover) && fits() && !crate::is_armed() {
             crate::escid::SAVE_PENDING.store(true, Ordering::Relaxed);
-            save();
+            save(false);
             // Returned: nothing was saved, no reset is coming.
             crate::escid::SAVE_PENDING.store(false, Ordering::Relaxed);
         }
@@ -155,7 +179,7 @@ pub async fn hover_save_task() -> ! {
 pub fn store_fault() -> bool {
     matches!(
         BOOT.load(Ordering::Relaxed),
-        STORE_INVALID | SAVE_FAILED | SAVE_FAILED_DEFAULTS
+        STORE_INVALID | SAVE_FAILED | SAVE_FAILED_DEFAULTS | NEWER_FORMAT
     )
 }
 
@@ -163,8 +187,20 @@ pub fn store_fault() -> bool {
 pub fn fault_text() -> &'static str {
     match BOOT.load(Ordering::Relaxed) {
         SAVE_FAILED => "param save failed: check, Save again",
+        NEWER_FORMAT => "params of newer firmware: check, Save",
         _ => "params reset to defaults: check, Save",
     }
+}
+
+/// Boot outcome for STATUSTEXT; on every other turn (`second_line`) the
+/// number of stored values not applied, when there are any.
+pub fn boot_status(out: &mut impl core::fmt::Write, second_line: bool) {
+    let skipped = BOOT_SKIPPED.load(Ordering::Relaxed);
+    let _ = if second_line && skipped > 0 {
+        write!(out, "params: {skipped} stored values not applied")
+    } else {
+        out.write_str(boot_text())
+    };
 }
 
 /// Boot outcome for STATUSTEXT.
@@ -172,6 +208,9 @@ pub fn boot_text() -> &'static str {
     match BOOT.load(Ordering::Relaxed) {
         LOADED => "params: loaded from flash",
         LOADED_OLD => "params: loaded (old format)",
+        LOADED_OLDER_FIRMWARE => "params: loaded (saved by older firmware)",
+        LOADED_FALLBACK => "params: newest slot unreadable, older loaded",
+        NEWER_FORMAT => "params: newer format in flash, not loaded",
         LOADED_SAVE_CUT => "params: loaded, last Save did not complete",
         SAVED => "params: saved and loaded",
         STORE_INVALID => "params: stored table corrupt, defaults",
@@ -199,8 +238,9 @@ pub fn fits() -> bool {
 
 /// Encodes the table in effect, with the OSD settings (ADR-0027), and
 /// saves both across a reset; returns only when there is no table yet or
-/// it does not fit.
-pub fn save() {
+/// it does not fit. `deliberate`: the operator's Save (only that replaces
+/// a slot of a newer format, ADR-0034 E1b), not the automatic one.
+pub fn save(deliberate: bool) {
     let Some(p) = TABLE.latest() else { return };
     let mut b = [0u8; param_flash::MAX_LEN];
     if p.encoded_len() > b.len() {
@@ -210,7 +250,7 @@ pub fn save() {
     // The OSD settings share the sector: every save writes both records.
     let mut o = [0u8; param_flash::OSD_MAX_LEN];
     let m = crate::osd::encode(&mut o);
-    let _ = param_flash::request_save(&b[..n], &o[..m]);
+    let _ = param_flash::request_save(&b[..n], &o[..m], deliberate);
 }
 
 /// Read-only platform parameters after the core's: `SERn_ALLOW`, the

@@ -20,13 +20,15 @@
 //!
 //! A slot's payload holds two records, as the single-slot store did: the
 //! core's table at offset 0 and the OSD settings (ADR-0027) at
-//! [`MAX_LEN`]. One save writes both; a record left empty stays erased
-//! and loads as defaults.
+//! [`MAX_LEN`] ([`LAYOUT`]). One save writes both; a record left empty
+//! stays erased and loads as defaults. The trailer at the end of the
+//! sector says where the records are, so [`stored`] and [`stored_osd`]
+//! read them from there, not from these constants (E1b).
 
-use core::ptr::{addr_of, addr_of_mut, read_volatile, write_volatile};
+use core::ptr::{addr_of_mut, read_volatile, write_volatile};
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use oxi_params::store::{self, Flash};
+use oxi_params::store::{self, Carry, F15G_LAYOUT, Flash, Layout, Region};
 pub use oxi_params::store::{Format, SaveError, Selection};
 
 /// One flash sector of the store (from the MCU table).
@@ -47,8 +49,14 @@ pub const OSD_MAX_LEN: usize = 512;
 /// A slot's payload: both records.
 pub const CAPACITY: usize = MAX_LEN + OSD_MAX_LEN;
 /// Bytes a sector must have to be a slot (payload and trailer).
-pub const SLOT_LEN: usize = store::slot_len(CAPACITY);
-const WORDS: usize = CAPACITY / 4;
+pub const SLOT_LEN: usize = CAPACITY + store::TRAILER_LEN;
+/// Where this firmware writes its records (the F15g places, so older
+/// firmware still reads slot 0 after a downgrade).
+#[allow(clippy::cast_possible_truncation, reason = "a few KB")]
+pub const LAYOUT: Layout = [
+    Region::new(0, MAX_LEN as u32),
+    Region::new(MAX_LEN as u32, OSD_MAX_LEN as u32),
+];
 
 const FLASH: usize = 0x4002_3C00;
 const KEYR: *mut u32 = (FLASH + 0x04) as *mut u32;
@@ -65,27 +73,16 @@ const SR_BSY: u32 = 1 << 16;
 /// WRPERR | PGAERR | PGPERR | PGSERR.
 const SR_ERRORS: u32 = 0xF0;
 
-/// "PSV!" in ASCII: a save is pending.
-const PENDING_MAGIC: u32 = 0x5053_5621;
-
-/// Survives a reset (not zeroed by the runtime).
-#[repr(C)]
-struct Pending {
-    magic: u32,
-    /// Whole payload words in `data` (always [`WORDS`] when written).
-    words: u32,
-    data: [u32; WORDS],
-}
-
+/// The save request carried across the reset: the payload, its layout,
+/// whether the operator asked, and a CRC over it (`store::Carry`).
+/// Survives a reset (not zeroed by the runtime); every bit pattern is a
+/// valid value, and only a checked one is saved.
 #[unsafe(link_section = ".uninit.params")]
-static mut PENDING: Pending = Pending {
-    magic: 0,
-    words: 0,
-    data: [0; WORDS],
-};
+static mut PENDING: Carry<CAPACITY> = Carry::new();
 
-/// The origin of the slot [`open`] chose; 0 before it ran.
-static CURRENT: AtomicUsize = AtomicUsize::new(0);
+/// What [`open`] chose: the slot's origin and length, then offset and
+/// room of the core record and of the OSD record; origin 0 before it ran.
+static CURRENT: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
 
 /// Why a save could not be requested.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -123,16 +120,23 @@ impl F4 {
     }
 }
 
+/// The bytes of a store sector, memory-mapped.
+fn sector_bytes(origin: usize, length: usize) -> &'static [u8] {
+    if origin == 0 {
+        return &[];
+    }
+    // SAFETY: `origin`/`length` are a sector of this MCU's memory-mapped
+    // flash (the MCU table's `[flash]` list, via `layout.rs`); only
+    // `commit_pending` changes it, before any reader exists, and it holds
+    // no reference into it while it erases or programs.
+    unsafe { core::slice::from_raw_parts(origin as *const u8, length) }
+}
+
 impl Flash for F4 {
     fn read(&self, slot: usize) -> &[u8] {
         self.slots
             .get(slot)
-            // SAFETY: a sector of this MCU's memory-mapped flash (the MCU
-            // table's `[flash]` list); only `commit_pending` changes it,
-            // and it holds no reference into it while it does.
-            .map_or(&[], |s| unsafe {
-                core::slice::from_raw_parts(s.origin as *const u8, s.length)
-            })
+            .map_or(&[], |s| sector_bytes(s.origin, s.length))
     }
 
     fn erase(&mut self, slot: usize) -> Result<(), store::FlashError> {
@@ -175,100 +179,82 @@ fn wait_idle() -> u32 {
 }
 
 /// Puts `blob` (the core's table) and `osd` (the OSD settings) in
-/// reset-surviving RAM and resets; the next boot writes both.
+/// reset-surviving RAM, with a CRC, and resets; the next boot writes
+/// both. `deliberate`: the operator asked (a slot of a newer format is
+/// replaced only then).
 ///
 /// # Errors
 /// [`FlashError::TooLong`]; on success it does not return.
-pub fn request_save(blob: &[u8], osd: &[u8]) -> Result<core::convert::Infallible, FlashError> {
-    if blob.len() > MAX_LEN || osd.len() > OSD_MAX_LEN {
-        return Err(FlashError::TooLong);
-    }
-    let word = |i: usize| -> u32 {
-        let (rec, at) = if i < MAX_LEN / 4 {
-            (blob, 4 * i)
-        } else {
-            (osd, 4 * i - MAX_LEN)
-        };
-        let mut w = [0xFF; 4];
-        for (k, b) in w.iter_mut().enumerate() {
-            if let Some(&x) = rec.get(at + k) {
-                *b = x;
-            }
-        }
-        u32::from_le_bytes(w)
-    };
-    // SAFETY: single writer (the I/O task), interrupts about to stop with
-    // the reset; the struct is only read again at the next boot.
-    unsafe {
-        let p = addr_of_mut!(PENDING);
-        for i in 0..WORDS {
-            write_volatile(addr_of_mut!((*p).data[i]), word(i));
-        }
-        write_volatile(addr_of_mut!((*p).words), WORDS as u32);
-        write_volatile(addr_of_mut!((*p).magic), PENDING_MAGIC);
-    }
+pub fn request_save(
+    blob: &[u8],
+    osd: &[u8],
+    deliberate: bool,
+) -> Result<core::convert::Infallible, FlashError> {
+    // SAFETY: the only reference to PENDING while it lives: one writer
+    // (the I/O executor's task that saves, ADR-0031 inventory), and the
+    // boot's `commit_pending` ran long before; the buffer is read again
+    // only at the next boot, after the reset below.
+    let pending = unsafe { &mut *addr_of_mut!(PENDING) };
+    pending
+        .put([blob, osd], LAYOUT, deliberate)
+        .map_err(|_| FlashError::TooLong)?;
     cortex_m::peripheral::SCB::sys_reset()
 }
 
-/// Call early at boot, before the watchdog starts: writes a pending save
-/// into the slot that is not current. Returns `Some(result)` when one was
-/// pending.
+/// Call early at boot, before the watchdog starts: checks a pending save
+/// and writes it into the slot that is not current. Returns
+/// `Some(result)` when one was pending (a buffer that fails its CRC is
+/// `SaveError::BadCarry`, nothing erased).
 pub fn commit_pending(slots: &[Sector; 2]) -> Option<Result<Selection, SaveError>> {
-    // SAFETY: read once at boot before anything else touches PENDING.
-    let (magic, words) = unsafe {
-        let p = addr_of!(PENDING);
-        (
-            read_volatile(addr_of!((*p).magic)),
-            read_volatile(addr_of!((*p).words)),
-        )
-    };
-    if magic != PENDING_MAGIC {
-        return None;
-    }
-    // SAFETY: clear first, so a failure cannot repeat on every boot.
-    unsafe { write_volatile(addr_of_mut!((*addr_of_mut!(PENDING)).magic), 0) };
-    if words as usize != WORDS {
-        return Some(Err(SaveError::TooLong));
-    }
     // SAFETY: boot, one thread, no interrupt uses PENDING; `request_save`,
-    // its only writer, runs much later and never while this reference
+    // its only other user, runs much later and never while this reference
     // lives (it ends with this function).
-    let data: &[u32; WORDS] = unsafe { &*addr_of!((*addr_of!(PENDING)).data) };
+    let pending = unsafe { &mut *addr_of_mut!(PENDING) };
     let mut flash = F4 { slots: *slots };
-    Some(store::save(&mut flash, CAPACITY, data))
+    pending.commit(&mut flash, F15G_LAYOUT)
 }
 
-/// Picks the slot to read (the newest valid one, or an old single-slot
-/// store in slot 0) for [`stored`] and [`stored_osd`]. Call once at boot,
-/// after [`commit_pending`].
+/// Picks the slot to read (the newest one whose core record decodes, an
+/// old single-slot store in slot 0 when it is newer or nothing else is
+/// there) for [`stored`] and [`stored_osd`]. Call once at boot, after
+/// [`commit_pending`].
 pub fn open(slots: &[Sector; 2]) -> Selection {
     let flash = F4 { slots: *slots };
-    let sel = store::select(&flash, CAPACITY);
-    let origin = slots.get(sel.slot).map_or(0, |s| s.origin);
-    CURRENT.store(origin, Ordering::Relaxed);
+    let sel = store::select(&flash, F15G_LAYOUT);
+    if let Some(s) = slots.get(sel.slot) {
+        let r = sel.records;
+        let words = [
+            s.origin,
+            s.length,
+            r[0].offset as usize,
+            r[0].room as usize,
+            r[1].offset as usize,
+            r[1].room as usize,
+        ];
+        for (c, w) in CURRENT.iter().zip(words) {
+            c.store(w, Ordering::Relaxed);
+        }
+    }
     sel
 }
 
-fn current(at: usize, len: usize) -> &'static [u8] {
-    match CURRENT.load(Ordering::Relaxed) {
-        0 => &[],
-        // SAFETY: inside a store sector of memory-mapped flash (`open`
-        // took it from the MCU table, and a slot holds `SLOT_LEN` bytes,
-        // checked at build time by the firmware); nothing writes flash
-        // after `commit_pending`, which runs before any reader.
-        origin => unsafe { core::slice::from_raw_parts((origin + at) as *const u8, len) },
-    }
+/// Record `k` of the slot [`open`] chose, as the trailer placed it.
+fn current(k: usize) -> &'static [u8] {
+    let w = |i: usize| CURRENT[i].load(Ordering::Relaxed);
+    #[allow(clippy::cast_possible_truncation, reason = "offsets inside a sector")]
+    let r = Region::new(w(2 + 2 * k) as u32, w(3 + 2 * k) as u32);
+    r.bytes(sector_bytes(w(0), w(1)))
 }
 
 /// The core's stored table as bytes (erased flash reads 0xFF; empty
 /// before [`open`]).
 #[must_use]
 pub fn stored() -> &'static [u8] {
-    current(0, MAX_LEN)
+    current(0)
 }
 
 /// The stored OSD settings record as bytes (erased flash reads 0xFF).
 #[must_use]
 pub fn stored_osd() -> &'static [u8] {
-    current(MAX_LEN, OSD_MAX_LEN)
+    current(1)
 }
