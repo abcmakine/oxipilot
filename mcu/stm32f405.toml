@@ -54,6 +54,37 @@ swi = ["UART4"]
 control = "m4"
 m4 = { io = "*", thread = ["log_writer"] }
 
+# --- Flash (ADR-0034) ---
+#
+# RM0090 "Flash module organization" (1 MB devices, one bank): sectors 0-3
+# of 16 KB, 4 of 64 KB, 5-11 of 128 KB. The list index is the sector number
+# of the erase command (FLASH_CR.SNB). Datasheet figures the store relies on
+# (DS8626 "Flash memory programming", x32 parallelism): 128 KB sector erase
+# 1 s typical / 2 s max, 32-bit word program 16 us typical / 100 us max,
+# 10 000 erase cycles per sector minimum.
+[flash]
+verified = false
+sectors = [
+  { origin = 0x08000000, length = 0x4000 },   # 0
+  { origin = 0x08004000, length = 0x4000 },   # 1
+  { origin = 0x08008000, length = 0x4000 },   # 2
+  { origin = 0x0800C000, length = 0x4000 },   # 3
+  { origin = 0x08010000, length = 0x10000 },  # 4
+  { origin = 0x08020000, length = 0x20000 },  # 5
+  { origin = 0x08040000, length = 0x20000 },  # 6
+  { origin = 0x08060000, length = 0x20000 },  # 7
+  { origin = 0x08080000, length = 0x20000 },  # 8
+  { origin = 0x080A0000, length = 0x20000 },  # 9
+  { origin = 0x080C0000, length = 0x20000 },  # 10
+  { origin = 0x080E0000, length = 0x20000 },  # 11 (board image)
+]
+
+# The power-safe parameter store's two slots, slot 0 first. Slot 0 is
+# sector 10, where the single-slot store of F15g lived (read once as the
+# old format); the firmware region (link/memory.x) ends below sector 9.
+[param_store]
+sectors = [10, 9]
+
 # --- ADC inputs (battery monitor): analog mode, ADC123_INn ---
 
 [pin.PC0]

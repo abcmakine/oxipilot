@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The board image in flash and sensor mounting rotation.
 //!
-//! Flash layout (STM32F405, 1 MB): firmware in sectors 0-9 (768 KB),
-//! parameters in sector 10, the board image in sector 11. Flashing a new
-//! board image there changes the board without rebuilding the firmware
-//! (ADR-0008).
+//! Flash layout (STM32F405, 1 MB): firmware in sectors 0-8 (640 KB),
+//! parameters in sectors 9 and 10 (the MCU table's `[param_store]`,
+//! ADR-0034), the board image in sector 11. Flashing a new board image
+//! there changes the board without rebuilding the firmware (ADR-0008).
 
 use core_types::Vec3;
 use oxi_board::image::{BoardImage, ImageError};
@@ -13,8 +13,6 @@ use oxi_board::image::{BoardImage, ImageError};
 pub const IMAGE_ADDR: usize = 0x080E_0000;
 /// Bytes read for decoding (images are a few hundred bytes).
 pub const IMAGE_MAX: usize = 2048;
-/// Start of flash sector 10 (parameter storage).
-pub const PARAMS_ADDR: usize = 0x080C_0000;
 
 /// Reads and decodes the board image from flash.
 ///

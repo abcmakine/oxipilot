@@ -33,8 +33,8 @@ Three execution contexts, by priority (ADR-0002):
 Board-specific facts (pins, buses, sensors, ports, motor pins) never live
 here: they come from the board image ([board definition](board-image.md)).
 
-Outside `src`: `link/memory.x` gives the linker 768 KB of flash (sectors 0-9;
-sector 10 is parameters, 11 the board image) and 128 KB SRAM. It is in
+Outside `src`: `link/memory.x` gives the linker 640 KB of flash (sectors 0-8;
+sectors 9 and 10 are the parameter store, 11 the board image) and 128 KB SRAM. It is in
 `link/`, not the crate root, because the linker looks in its working
 directory (the crate root) before the search paths, so a `memory.x`
 there could not be replaced. `build.rs` points the linker at it, or,
@@ -67,7 +67,7 @@ firmware's clock configuration).
 | File | What it does | Hardware | Called by (context) |
 |---|---|---|---|
 | `lib.rs` | Module list, `SYSCLK_HZ` (168 MHz), `delay_ns` (busy wait on the cycle count, meant for sensor timing at boot) | - | `spi.rs` for a driver's `DelayNs` operation |
-| `board.rs` | Flash layout constants (`IMAGE_ADDR` 0x080E0000 sector 11, `PARAMS_ADDR` 0x080C0000 sector 10, `IMAGE_MAX` 2048 B); `load` decodes the board image straight from memory-mapped flash; `rotate` applies the image's rotation code in the chip's z-up frame, then turns forward-left-up into the core's FRD (x forward, y right, z down) | on-chip flash (read only) | `main` at boot (`load`); TIM6 handler on every IMU sample (`rotate`, gyro and accel); the compass task on every compass sample |
+| `board.rs` | Flash layout constants (`IMAGE_ADDR` 0x080E0000 sector 11, `IMAGE_MAX` 2048 B; the parameter sectors come from the MCU table, see `param_flash.rs`); `load` decodes the board image straight from memory-mapped flash; `rotate` applies the image's rotation code in the chip's z-up frame, then turns forward-left-up into the core's FRD (x forward, y right, z down) | on-chip flash (read only) | `main` at boot (`load`); TIM6 handler on every IMU sample (`rotate`, gyro and accel); the compass task on every compass sample |
 | `dfu.rs` | Reboot into the ST system bootloader without the BOOT button: `reboot_to_bootloader` writes "DFU!" to a reset-surviving word (`.uninit.dfu`) and resets; `check`, first thing in `main`, clears it and jumps to system memory 0x1FFF0000 | SCB reset | `check`: `main` at boot; `reboot_to_bootloader`: MAVLink link task on `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 3 (I/O executor, refused while armed) |
 | `gpio.rs` | `Pin` from the image's pin byte (port A = 0 in the high nibble, pin number in the low nibble; `None` for "no pin" or a port past K); clock enable and modes: alternate push-pull, alternate with pull-down (SmartAudio), alternate open-drain with pull-up (I2C), push-pull output, `set` through BSRR, `input` (floating or pull-up) and `is_high` (a flow-control line) | GPIOA..GPIOK, RCC AHB1ENR | every other file here; `led.rs`, `motors.rs`, `log.rs`, `main.rs` for chip selects and the LED |
 | `spi.rs` | Blocking polled SPI master (`SpiBus::init` from the image's bus), mode 3 at APB/8 (10.5 MHz on SPI1, 5.25 MHz on SPI2/3); `SpiDev` per chip select implements the `SpiDevice` trait, so the drivers in `oxi-drivers` run unchanged. The image's SPI DMA slots are not used yet | SPI1 (APB2), SPI2/SPI3 (APB1), no DMA, no interrupt | `main` at boot for the IMU, then the TIM6 handler reads it every step; `log.rs` for the W25Q log flash (thread-mode writer) |
@@ -78,7 +78,7 @@ firmware's clock configuration).
 | `bdshot.rs` | Bidirectional DShot reply capture (ADR-0025): per GPIO port of the motor pins a timer-paced DMA stream copies the input register after each frame into one of two buffers (free, filling, ready), handed to the decoder with `take`; resources from the image, none named in code |
 | `onewire.rs` | One-wire half-duplex software UART on one motor pin for the ESC bootloader link (ADR-0018): 19200 baud, TIM7 ticks at 96 kHz, only during an identification session; see [ESC link](esc-link.md) | TIM7, one motor pin | TIM7 interrupt (priority 0x00); `escid.rs` starts and stops it |
 | `watchdog.rs` | `take_reset_cause` reads and clears RCC_CSR (watchdog beats pin, power-on beats brown-out); `Iwdg::start` starts the independent watchdog, prescaler /32, 50 ms nominal (34-94 ms over the LSI tolerance), irreversible until reset; `feed` implements the HAL `Watchdog` trait | IWDG, RCC_CSR | `main` at boot (`take_reset_cause` first, `Iwdg::start` just before the control timer); TIM6 handler feeds it after every completed step |
-| `param_flash.rs` | Parameter storage in sector 10: `stored` is the memory-mapped region (`MAX_LEN` 2048 B); `request_save` copies the encoded table into reset-surviving RAM (`.uninit.params`, magic "PSV!") and resets; `commit_pending`, at the next boot, erases the sector and programs the blob word by word before the watchdog and the loop start (the single flash bank stalls code fetch for 1-2 s during an erase). The blob format is `oxi-params`' | flash controller (FLASH_CR/SR/KEYR) | `params::boot` in `main` (`commit_pending`, `stored`); `params::save` from the MAVLink link on `MAV_CMD_PREFLIGHT_STORAGE` (`request_save`) |
+| `param_flash.rs` | The F4 flash behind `oxi_params::store::Flash` (ADR-0034): the two store sectors are passed in from `layout::PARAM_SLOTS` (MCU table `[param_store]`); `request_save` copies both records into reset-surviving RAM (`.uninit.params`, magic "PSV!") and resets; `commit_pending`, at the next boot, runs `store::save` (erase the slot that is not current, payload, trailer, magic last) before the watchdog and the loop start (the single flash bank stalls code fetch for 1-2 s during an erase); `open` picks the newest valid slot, `stored` / `stored_osd` are memory-mapped slices of it (`MAX_LEN` 2048 B, `OSD_MAX_LEN` 512 B) | flash controller (FLASH_CR/SR/KEYR) | `params::boot` in `main` (`commit_pending`, `open`, `stored`); `osd::boot` (`stored_osd`); `params::save` from the MAVLink link on `MAV_CMD_PREFLIGHT_STORAGE` (`request_save`) |
 
 ## Boot sequence (GEPRC F405)
 
@@ -92,8 +92,9 @@ firmware's clock configuration).
    ready, reset: pin`, and a boot problem too, `board image has no
    crystal; reset: power-on` (the problem texts are at most 33 characters
    so the cause always fits the STATUSTEXT).
-3. **Parameters:** a pending save is written to sector 10, then the
-   stored table is loaded over the defaults ([storage](parameters.md)).
+3. **Parameters:** a pending save is written to the store slot that is
+   not current, then the newest valid slot's table is loaded over the
+   defaults ([storage](parameters.md)).
    `BENCH_PROFILE` from that table picks the compliance profile.
 4. **Board image** from sector 11; clocks from its crystal value
    (168 MHz system, 48 MHz USB). Right after, the flash accelerator is

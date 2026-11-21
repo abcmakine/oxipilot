@@ -8,6 +8,7 @@
 //! warning.
 
 use std::collections::BTreeMap;
+use std::format;
 use std::string::String;
 use std::vec::Vec;
 
@@ -39,6 +40,91 @@ pub struct McuDef {
     /// image needs it.
     #[serde(default)]
     pub shared: Option<SharedRegion>,
+    /// The flash's erase sectors (`[flash]`, ADR-0034).
+    #[serde(default)]
+    pub flash: Option<FlashDef>,
+    /// Which sectors hold the parameter store (`[param_store]`, ADR-0034).
+    #[serde(default)]
+    pub param_store: Option<ParamStoreDef>,
+}
+
+/// The `[flash]` section: the on-chip flash as erase sectors.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FlashDef {
+    /// Every sector in order; its index in this list is its number for
+    /// the erase command.
+    pub sectors: Vec<FlashSector>,
+    /// Compared with the manufacturer's document.
+    #[serde(default)]
+    pub verified: bool,
+}
+
+/// One erase sector.
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FlashSector {
+    /// First byte's address.
+    pub origin: u32,
+    /// Bytes.
+    pub length: u32,
+}
+
+/// The `[param_store]` section: the two slots of the power-safe store.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ParamStoreDef {
+    /// Sector numbers, slot 0 first. Slot 0 is where an older single-slot
+    /// store is looked for.
+    pub sectors: Vec<u8>,
+}
+
+/// A parameter store slot: its sector number, origin and length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoreSlot {
+    /// Sector number (erase command).
+    pub sector: u8,
+    /// First byte's address.
+    pub origin: u32,
+    /// Bytes.
+    pub length: u32,
+}
+
+impl McuDef {
+    /// The two slots of `[param_store]`, checked against `[flash]`: two
+    /// different sectors that exist.
+    ///
+    /// # Errors
+    /// A missing section, not exactly two sectors, a repeated or unknown
+    /// sector.
+    pub fn param_slots(&self) -> Result<[StoreSlot; 2], String> {
+        let flash = self.flash.as_ref().ok_or("no [flash] section")?;
+        let store = self
+            .param_store
+            .as_ref()
+            .ok_or("no [param_store] section")?;
+        let [a, b] = store.sectors[..] else {
+            return Err(format!(
+                "[param_store] sectors: {} given, two are needed",
+                store.sectors.len()
+            ));
+        };
+        if a == b {
+            return Err(format!("[param_store] sectors: sector {a} twice"));
+        }
+        let slot = |n: u8| -> Result<StoreSlot, String> {
+            let s = flash
+                .sectors
+                .get(usize::from(n))
+                .ok_or_else(|| format!("[param_store] sectors: no sector {n} in [flash]"))?;
+            Ok(StoreSlot {
+                sector: n,
+                origin: s.origin,
+                length: s.length,
+            })
+        };
+        Ok([slot(a)?, slot(b)?])
+    }
 }
 
 /// The `[shared]` section: one region of RAM every image of the MCU reaches
@@ -137,4 +223,64 @@ pub struct DmaRequest {
 /// MCU table from TOML text.
 pub fn parse(text: &str) -> Result<McuDef, toml::de::Error> {
     toml::from_str(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: &str = "[mcu]\nname = \"x\"\nsource = \"test\"\n";
+    const FLASH: &str = "[flash]\nsectors = [{ origin = 0x1000, length = 0x100 }, \
+                         { origin = 0x1100, length = 0x100 }, { origin = 0x1200, length = 0x200 }]\n";
+
+    fn slots(store: &str) -> Result<[StoreSlot; 2], String> {
+        parse(&format!("{MIN}{FLASH}{store}"))
+            .unwrap()
+            .param_slots()
+    }
+
+    #[test]
+    fn the_f405_store_is_sectors_10_and_9() {
+        let m = parse(include_str!("../../../mcu/stm32f405.toml")).unwrap();
+        let s = m.param_slots().unwrap();
+        assert_eq!(
+            s,
+            [
+                StoreSlot {
+                    sector: 10,
+                    origin: 0x080C_0000,
+                    length: 0x2_0000
+                },
+                StoreSlot {
+                    sector: 9,
+                    origin: 0x080A_0000,
+                    length: 0x2_0000
+                },
+            ]
+        );
+        let f = m.flash.unwrap();
+        assert_eq!(f.sectors.len(), 12);
+        assert_eq!(f.sectors.iter().map(|s| s.length).sum::<u32>(), 1024 * 1024);
+        assert!(
+            f.sectors
+                .windows(2)
+                .all(|w| w[0].origin + w[0].length == w[1].origin),
+            "sectors follow each other"
+        );
+    }
+
+    #[test]
+    fn slots_come_from_the_sector_list() {
+        let s = slots("[param_store]\nsectors = [2, 0]\n").unwrap();
+        assert_eq!((s[0].origin, s[0].length, s[1].sector), (0x1200, 0x200, 0));
+    }
+
+    #[test]
+    fn a_bad_store_section_is_refused() {
+        assert!(slots("[param_store]\nsectors = [1]\n").is_err());
+        assert!(slots("[param_store]\nsectors = [1, 1]\n").is_err());
+        assert!(slots("[param_store]\nsectors = [1, 3]\n").is_err());
+        assert!(slots("").is_err());
+        assert!(parse(MIN).unwrap().param_slots().is_err());
+    }
 }

@@ -54,7 +54,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Which commands the firmware handles itself | firmware `main.rs` `handle_command` (Save, reboot, hang test, motor test, beep, ESC identify) |
 | ESC identification session and its interlocks | firmware `escid.rs` `try_start`, `session`, `held` / `after_step` (pin handover in `TIM6_DAC`); `oxi_esc::Client` (protocol), `oxi_esc::ident` (decoding, line text); wire `platform_embassy::onewire` (TIM7 tick) |
 | Parameter protocol | firmware `params.rs` `request_set`, `value`, `index_of`, `count`; SITL `mavlink_link.rs` |
-| Parameter store and save across a reset | `crates/params` `ParamSet::encode` / `load`; firmware `params.rs` `boot`, `save`, `store_fault`; `platform_embassy::param_flash` `request_save`, `commit_pending` |
+| Parameter store and save across a reset | `crates/params` `ParamSet::encode` / `load`; firmware `params.rs` `boot`, `save`, `store_fault`; `oxi_params::store` `select`, `save` (two slots, ADR-0034); `platform_embassy::param_flash` `request_save`, `commit_pending`, `open` |
 | Boot faults that block arming | firmware `main.rs` `platform_fault`, `boot_fault`, `check_firmware`; `params::store_fault`; text `platform_fault_text` |
 | Reset cause | `platform_embassy::watchdog::take_reset_cause`, firmware `core_reset`; core `ResetCause::is_fault` |
 | Watchdog | `platform_embassy::watchdog::Iwdg`; fed at the end of `TIM6_DAC` |
@@ -67,7 +67,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | VTX power and channel | firmware `vtx.rs`; `oxi_drivers::vtx` (`Levels::pick`, `BANDS_MHZ`) |
 | What the OSD draws and where | `oxi_osd::render::render` (elements, warning order in firmware `osd.rs` `snapshot`); positions `oxi_osd::settings` (`DEFS`, `pack`) |
 | OSD chip life (probe, re-init, standard) | firmware `osd.rs` `task`, `start`; `oxi_drivers::osd::max7456` (`check`, `flush`) |
-| OSD settings over MAVLink (component 157) and their storage | firmware `main.rs` `handle_params`, `send_param`; `osd.rs` `request_set`, `value`, `boot`, `encode`; `platform_embassy::param_flash` (`OSD_BASE`) |
+| OSD settings over MAVLink (component 157) and their storage | firmware `main.rs` `handle_params`, `send_param`; `osd.rs` `request_set`, `value`, `boot`, `encode`; `platform_embassy::param_flash` (`stored_osd`, at `MAX_LEN` in the slot) |
 
 ## Formats and tools
 
