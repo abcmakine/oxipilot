@@ -301,7 +301,9 @@ pub fn run(
             .and_then(|(_, sample)| Sticks::read(&map, &sample));
         let gate = stream.step(sticks.as_ref());
         // The pilot's ceiling: the stick's top is cut off, not rescaled.
-        let sticks = sticks.map(|s| Sticks {
+        // Only what is sent is limited: the start rule, the arm rule and
+        // the status line see the stick itself.
+        let limited = sticks.map(|s| Sticks {
             throttle: s.throttle.min(opts.max_throttle_pct * 10),
             ..s
         });
@@ -315,7 +317,7 @@ pub fn run(
                 .to_vehicle(&out[..n])
                 .map_err(|e| format!("the vehicle link failed: {e}"))
         };
-        if let (Gate::Sending, Some(st)) = (gate, sticks.as_ref()) {
+        if let (Gate::Sending, Some(st)) = (gate, limited.as_ref()) {
             let target = if vehicle.sysid == 0 { 1 } else { vehicle.sysid };
             let message = if narrow {
                 compact(st).message(0)
