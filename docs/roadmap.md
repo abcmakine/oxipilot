@@ -48,6 +48,19 @@ As of 2026-11-21 (the entries below keep the dates they were written on):
   loop's sign, hover thrust learning, the commanded take-off with the new
   loop. See "PX4 rate loop on the Crazyflie: first hops" in
   `docs/work-packages.md`.
+- As of 2026-11-21, on main: the two-slot parameter store (ADR-0034,
+  migration seen on the Crazyflie: 102 of 102 values kept across a save, a
+  reset and a cold boot), position flight with the fence, dead reckoning and
+  escalation (ADR-0035, ADR-0037; simulation only), touchdown handling
+  (ADR-0036; HL1 and HL2 flown as hops at 25, 50 and 65 %, none tipped; HL3
+  in simulation only), the USB receive fix (checked on the Crazyflie). Step
+  time on the Crazyflie 956 to 1135 us of 2000. The decisions of that day
+  are DL1 to DL44 in `docs/decision-log.md`; the gaps against the reference
+  autopilots and what is still open are in
+  `docs/reference-comparison-2026-11-21.md`.
+- The H7 port: the bench board is a Cube Orange (STM32H743, one core), read
+  from the running autopilot; board schema S1 and its board file are data
+  only so far (BC7b), nothing has been written to that board.
 - The plan's Phase 1 gate is: stabilize and position-hold flight on the
   F405, 20 hours of cumulative flight, flash under budget.
 
@@ -191,7 +204,7 @@ Goal: other people can use it. Runs partly in parallel with C and D.
 | Id | Step | Done when | Who |
 |---|---|---|---|
 | E1 | Power-safe parameter store | Two slots with a sequence number; a power cut during Save keeps the old table. Code done 2026-11-21 (ADR-0034): sectors 10 and 9, host-tested with a power cut at every erase and word, old single-slot store migrated; not yet on the board | code |
-| E2 | Firmware flashing from OxiDeck | Firmware, board image and stamp check through DFU inside the app | code |
+| E2 | Firmware flashing from OxiDeck: one first-install and update flow for every board | Firmware, board image and stamp check through DFU inside the app. Owner's requirement (2026-11-21, DL39): the same steps on every board, as Betaflight's and INAV's configurators do; no per-board procedure for the user. The DFU scripts and addresses used on the bench (a Crazyflie's firmware after Bitcraze's bootloader, a Cube's after its own) are what the flow has to hide, read from the board file | code |
 | E3 | Vehicle identity | AUTOPILOT_VERSION with firmware version and board id; shown in OxiDeck | code |
 | E4 | Parameter metadata for ground stations | Units, ranges and descriptions generated from the table for OxiDeck and QGC | code |
 | E5 | QGroundControl compatibility pass | Connect, parameters, arming, missions and calibration checked against QGC; gaps listed | code, board |
@@ -281,11 +294,13 @@ What blocks which step:
 | Before | Close |
 |---|---|
 | Any board is flashed with the two-slot store (E1, E1b) | closed in E1b (P1, P2, P5); on the board: the bench checks of ADR-0034 |
-| The next Crazyflie hop (CF track) | closed in HL2 (H1, H4); on the bench: the checks of ADR-0036 |
-| Position flight leaves simulation (D4, D5) | F2, F13 (F1, F3, F4, F5, H2, H3 closed in D7b and HL2) |
+| The next Crazyflie hop (CF track) | closed in HL2 (H1, H4) and HL3 (Land on the floor, found at the 65 % hop of 2026-11-21); on the bench: the 65 % hop again (Land should disarm in about 2 s), a Land from a hover watched for thrust dips, the six-side accelerometer calibration |
+| Position flight leaves simulation (D4, D5) | closed in simulation: F2, F13 (D7c), F1, F3, F4, F5, H2, H3 (D7b, HL2). Not closed: a wrong heading is bounded, not corrected (D13, deferred by the owner); five seconds of dead reckoning on a real IMU is not measured |
 | A board uses a DRV1 driver (E9, BC7) | D1, D2, D3 and that driver's own items |
 | The terrain check is relied on for a mission (D8) | closed in OxiDeck (T1, T2); open: the core reporting its path constants and fence parameters |
 | A log is used to explain an incident | L1 (L2 closed in OxiDeck) |
+| A ground station is used over USB | closed on the board (USB receive fix, DL43): host writes over 64 bytes; still to see: an OxiDeck session over USB with a parameter write and a log download, then the diagnostic lines go |
+| The H7 port's first flash (BC7c to BC7e) | the bench Cube is a Cube Orange, STM32H743 (DL42): the MCU and its supply confirmed from the bootloader's board id before anything is written |
 
 ## Order and dependencies
 

@@ -268,9 +268,17 @@ flashed or flown): P1, P2, P5 and half of P4 (E1b, PR 48); F1, F3, F4, F5
 Closed afterwards in D7c (host and SITL only): F2, F13 and most of F6
 (ADR-0035 amendment D7c, ADR-0037).
 
+Found on the bench the same day and closed: a Land on the floor that
+took 11.7 s after a 65 % hop (HL3, PR 55: an IMU ground cue and thrust
+probe in every automatic landing; in simulation only, the hop is to be
+repeated), and a USB receive stall on host writes over 64 bytes (PR 54,
+checked on the Crazyflie). Neither was in this review: the references'
+land detectors (ArduPilot's reads no EKF height) would have pointed at
+the first.
+
 Still open, most serious first: the heading against the GNSS velocity
 (left open by F2 and ADR-0037: a disturbed compass in flight is bounded,
-not corrected); D1, D2 and D3 before a board uses a DRV1 driver;
+not corrected; roadmap D13, deferred by the owner); D1, D2 and D3 before a board uses a DRV1 driver;
 L1 (no firmware version or board identity in the log header); then P3,
 P4's rename table, P6, P7, F6 to F9, H5, H6, T's open note, L4, L5; the
 rest are cosmetic. The roadmap says which open item blocks which step.
