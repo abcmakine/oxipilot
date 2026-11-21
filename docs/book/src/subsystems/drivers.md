@@ -40,6 +40,14 @@ AK09916 and RM3100 were added on 2026-11-21 from the manufacturers'
 datasheets; "Common flight controller chips" below says what each one
 does and what could not be confirmed.
 
+**Gyro clipping (HL1, ADR-0010 update).** An IMU driver sets
+`ImuSample::gyro_clipped` when a raw gyro axis is at 99.9 % of its 16-bit
+converter's limit or beyond (`imu::gyro_clipped`, `GYRO_CLIP_COUNTS`):
+the driver is the only place that knows the range it configured, and a
+clipped axis reads the full scale, never more. The flag is any axis, so
+the board rotation applied after the driver does not change it. The
+estimator does not integrate such a sample (estimator page).
+
 Driver tests replay register traces (`TraceI2c` and friends) written from
 the datasheets, to be replaced by hardware recordings. An I2C trace line
 may name its address (`> @0x69 R 0x00 -> 0x0F`) for chips that answer on

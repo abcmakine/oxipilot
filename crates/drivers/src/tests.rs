@@ -35,7 +35,19 @@ fn sample_is_converted_to_si_units() {
     assert!(near(s.accel_mps2, Vec3::new(0.0, 0.0, -9.81)));
     assert!((s.temp_c - 25.0).abs() < 1e-4);
     assert!(s.is_plausible());
+    assert!(!s.gyro_clipped);
     assert_eq!(d.release().finish(), Ok(()));
+}
+
+#[test]
+fn a_gyro_axis_at_full_scale_is_clipped_either_way_and_below_it_is_not() {
+    use crate::imu::gyro_clipped;
+    assert!(gyro_clipped([0, i16::MAX, 0]));
+    assert!(gyro_clipped([i16::MIN, 0, 0]));
+    assert!(gyro_clipped([0, 0, -32_734]));
+    // 99.8 % of full scale is a measurement (1996 deg/s on a 2000 deg/s part).
+    assert!(!gyro_clipped([32_700, -32_700, 32_733]));
+    assert!(!gyro_clipped([0, 0, 0]));
 }
 
 #[test]

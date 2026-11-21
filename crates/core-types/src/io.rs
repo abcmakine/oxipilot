@@ -270,6 +270,7 @@ mod tests {
             gyro_rps: Vec3::ZERO,
             accel_mps2: Vec3::new(0.0, 0.0, -9.81),
             temp_c: 25.0,
+            gyro_clipped: false,
         }
     }
 

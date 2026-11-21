@@ -49,7 +49,7 @@ Blocks halve the input data (76.5 -> 39 B per step in SITL); with
 outputs every 50th step (`sim-runner --log-out-every 50`) a flight costs
 ~44 KB/s, about 6 minutes on a 16 MB flash, and still replays exactly.
 
-**Schema version** (`oxi_log::SCHEMA_VERSION`, now **24**). It changes with any
+**Schema version** (`oxi_log::SCHEMA_VERSION`, now **25**). It changes with any
 field added to the header, to `Inputs` or to `Outputs`, or a new wire tag
 (an event, a reject reason, a command, a flight mode, a frame;
 `crates/log/src/wire.rs`). A log of a different version is refused, never
@@ -85,7 +85,7 @@ command `ThrustHop`, tag 12 (ceiling, ramp, hold as `f32`), the events
 `ThrustHopStarted` (the same three), `ThrustHopEnded` (the `HopEnd` code
 as a byte: 0 completed, 1 Land, 2 link lost, 3 battery critical, 4
 attitude lost, 5 disarmed, 6 another mode) and `TiltCutoff` (degrees as a
-byte), tags 31..33; nothing in the header, `Inputs` or `Outputs`; 24 (ADR-0030) the parameter table of PX4's rate loop (`VEH_PROP_IN` and `INDI_YAW_G2` gone, `THR_GAIN` renamed `THR_HOVER`, seven added: an older log's header names parameters this table does not know) and the header's `board_positions` (the board file's motor positions, 8 bytes after `board_outputs`); the event `ThrustGainLearned` is `HoverThrustLearned` (tag 23, the same `f32`). The header frame may be 3072 B since then (`MAX_FIRMWARE_FRAME`).
+byte), tags 31..33; nothing in the header, `Inputs` or `Outputs`; 24 (ADR-0030) the parameter table of PX4's rate loop (`VEH_PROP_IN` and `INDI_YAW_G2` gone, `THR_GAIN` renamed `THR_HOVER`, seven added: an older log's header names parameters this table does not know) and the header's `board_positions` (the board file's motor positions, 8 bytes after `board_outputs`); the event `ThrustGainLearned` is `HoverThrustLearned` (tag 23, the same `f32`). The header frame may be 3072 B since then (`MAX_FIRMWARE_FRAME`); 25 (HL1) `ImuSample::gyro_clipped`, the driver's "a gyro axis read its full scale", a byte after `temp_c` in every IMU sample.
 
 ## On a block storage (`oxi_log::store`)
 

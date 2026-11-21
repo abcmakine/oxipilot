@@ -29,6 +29,7 @@ fn imu(gyro: Vec3) -> ImuSample {
         gyro_rps: gyro,
         accel_mps2: Vec3::new(0.0, 0.0, -9.81),
         temp_c: 25.0,
+        gyro_clipped: false,
     }
 }
 
@@ -1325,12 +1326,12 @@ fn flying_in(mode: FlightMode) -> Autopilot {
     a
 }
 
-/// Steps with gyro readings beyond the sensor's range: implausible, they
+/// Steps with gyro readings beyond any gyro's range: implausible, they
 /// leave the attitude estimate invalid.
 fn saturate_gyro(a: &mut Autopilot, from: u64, n: u64) {
     for k in from..from + n {
         let ts = t(k * 1000);
-        let mut s = imu(Vec3::new(40.0, 0.0, 0.0));
+        let mut s = imu(Vec3::new(100.0, 0.0, 0.0));
         s.t = ts;
         s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
         let _ = a.step(

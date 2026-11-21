@@ -473,13 +473,15 @@ impl<P: Port> Imu for Bmi088<P> {
             self.temp_countdown = TEMP_EVERY;
         }
         self.temp_countdown -= 1;
-        let word = |b: &[u8; 6], i: usize| f32::from(i16::from_le_bytes([b[2 * i], b[2 * i + 1]]));
+        let raw = |b: &[u8; 6], i: usize| i16::from_le_bytes([b[2 * i], b[2 * i + 1]]);
+        let word = |b: &[u8; 6], i: usize| f32::from(raw(b, i));
         Ok(ImuSample {
             t,
             id: self.sensor,
             accel_mps2: Vec3::new(word(&a, 0), word(&a, 1), word(&a, 2)) * ACCEL_MPS2_PER_LSB,
             gyro_rps: Vec3::new(word(&g, 0), word(&g, 1), word(&g, 2)) * GYRO_RPS_PER_LSB,
             temp_c: self.temp_c,
+            gyro_clipped: super::gyro_clipped([raw(&g, 0), raw(&g, 1), raw(&g, 2)]),
         })
     }
 

@@ -63,6 +63,7 @@ fn step(
         gyro_rps: Vec3::new(roll_rate, 0.0, 0.0),
         accel_mps2: Vec3::new(0.0, G * libm::sinf(roll), -G * libm::cosf(roll)),
         temp_c: 25.0,
+        gyro_clipped: false,
     }];
     let mag = [core_types::MagSample {
         t: ts,
@@ -233,7 +234,9 @@ fn land_during_a_hop_ramps_down_from_where_it_is_and_disarms() {
     let mut a = armed(Config::sitl());
     let _ = command(&mut a, 501, HOP);
     let _ = run(&mut a, 502, 499);
-    // At 0.24, Land: no height is needed, no Land mode, the ramp down.
+    // At 0.24, Land: under 90 % of hover the vehicle has not left the
+    // ground, so no Land mode, the hop's own ramp down (HL1: one that left
+    // it with a vertical estimate lands in Land, the SITL scenarios).
     let o = command(&mut a, 1001, Command::Land);
     assert_eq!(rejected(&o), None);
     assert_eq!(hop_end(&o), Some(HopEnd::Land));
@@ -248,6 +251,37 @@ fn land_during_a_hop_ramps_down_from_where_it_is_and_disarms() {
     assert_eq!(a.mode(), FlightMode::Stabilize);
     let _ = run(&mut a, 1483, 40);
     assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn the_rate_integrator_stays_at_zero_until_the_hop_leaves_the_ground() {
+    // Standing 3 degrees off level (a floor that is not flat): the
+    // attitude loop asks for a correction the floor holds back.
+    let roll = 3.0_f32.to_radians();
+    let mut a = ap(Config::sitl());
+    for k in 0..500 {
+        let _ = step(&mut a, k, roll, 0.0, &[]);
+    }
+    let _ = step(&mut a, 500, roll, 0.0, &[gcs(Command::Arm)]);
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // Ramp to 0.6 over 1 s with the default hover 0.5: off the ground
+    // (0.45) after about 0.7 s.
+    let hop = Command::ThrustHop {
+        ceiling: 0.6,
+        ramp_s: 1.0,
+        hold_s: 2.0,
+    };
+    assert_eq!(rejected(&step(&mut a, 501, roll, 0.0, &[gcs(hop)])), None);
+    for k in 502..1150 {
+        let _ = step(&mut a, k, roll, 0.0, &[]);
+        assert_eq!(a.att_ctrl.integrator(), Vec3::ZERO, "{k} ms");
+    }
+    for k in 1150..1600 {
+        let _ = step(&mut a, k, roll, 0.0, &[]);
+    }
+    // Off the ground it integrates (a real tilt in the air is the
+    // integrator's to correct).
+    assert!(a.att_ctrl.integrator().x.abs() > 0.0);
 }
 
 #[test]
@@ -272,6 +306,7 @@ fn a_lost_ground_station_ends_the_hop_without_a_failsafe() {
             gyro_rps: Vec3::ZERO,
             accel_mps2: Vec3::new(0.0, 0.0, -G),
             temp_c: 25.0,
+            gyro_clipped: false,
         }];
         let o = a.step(
             ts,

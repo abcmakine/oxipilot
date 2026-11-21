@@ -182,37 +182,47 @@ Crazyflie).
   profile, to its cap (50 %); the ramp to 0.2..5 s; the hold to 0..10 s.
   `ThrustHopStarted` carries the values in effect.
 - **Profile**: from `MOT_IDLE` up to the ceiling over the ramp, the hold,
-  down at the same rate, then the core disarms by itself. The collective is
+  then the end (HL1, [control](control.md#how-a-thrust-hop-ends-hl1)): a
+  hop that never left the ground ramps down at the same rate and disarms
+  at idle; one that left it lands through **Land** when the attitude and
+  a vertical estimate are valid (the mode turns Land: descent at
+  `FS_DESCENT_VEL`, touchdown, idle, disarm), and without a vertical
+  estimate ramps down slowly from just under hover (0.3 m/s² of sink,
+  hover to idle in at least 5 s) and disarms at idle. The collective is
   the level motor command itself (ADR-0030: the mixer's actuators are
   motor commands), no tilt compensation. Attitude target level, yaw rate
   zero, through the attitude P loop and the rate loop, the usual mixer;
   the sticks are not read.
 - **Rate loop** (ADR-0030): PX4's PID, as in every mode. Its integrator is
-  frozen only while the level command is at most idle + 0.01 (PX4's
-  maybe-landed rule for a manual throttle): without a height the core
-  cannot tell the ground from the air. So the integrator runs on the
-  ground through the ramp; held there near hover on a tilted floor it
-  winds to its 0.3 limit (known behaviour of the base values: ADR-0030).
+  cleared at the start and held at zero until the level command reaches
+  90 % of `THR_HOVER` (HL1: ArduPilot resets its rate I terms through a
+  take-off until the vehicle has left the ground), then frozen again
+  while the level is at most idle + 0.01 (PX4's maybe-landed rule for a
+  manual throttle). Before HL1 it ran on the ground through the ramp and,
+  near hover on a tilted floor, wound to its 0.3 limit.
   The hover thrust is not learned during a hop. `landed` turns false (no
   zero-speed hint to the estimator; a plain disarm is then refused, the
   forced one is not) once the level command reaches 90 % of `THR_HOVER`.
   Airmode is `ALLOC_AIRMODE` as always.
 - **With the errors of a real vehicle** (SITL bench error plant, ADR-0029,
-  ADR-0030): ceiling 0.72 on the nano tilts 3..5 degrees in the first second,
-  slides 0.2..0.3 m, turns about 10 degrees (scenario
+  ADR-0030): ceiling 0.72 on the nano tilts about 2 degrees, slides 0.07 m,
+  turns about 13 degrees (since HL1; before it, with the integrator
+  running on the ground and the fast ramp down: 3 degrees, 0.21 m, 14;
+  scenario
   `thrust_hop_bench_errors.toml`); the hop of before (INDI's proportional
   law) tilted 18, slid 0.75 m and turned 28.
-- **Ends early**, ramping down from where it is at the same rate: `Land`
-  (or `SetMode(Land)`; no Land mode, no height needed), the supervising
-  link lost (ground station with `RC_NEED` 0, or RC once it supervises;
-  no failsafe mode is entered), battery critical (whatever
-  `BAT_CRIT_ACT`), attitude lost (rate damping only on the way down). A
+- **Ends early**, the same way as at the end of the hold (on the ground
+  the ramp down, in the air Land or the slow ramp down): `Land` (or
+  `SetMode(Land)`), the supervising link lost (ground station with
+  `RC_NEED` 0, or RC once it supervises; no failsafe mode is entered, and
+  Land carries on without the link), battery critical (whatever
+  `BAT_CRIT_ACT`), attitude lost (the ramp down, rate damping only). A
   disarm, the forced disarm, the kill switch, the bench time limit or the
   tilt cut-off stop the motors at once; another mode (a mode command, a
   fence action) drops the hop and flies. A second hop and a take-off are
   refused while one runs (`AlreadyInState`).
 - **Events**: `ThrustHopStarted { ceiling, ramp_s, hold_s }`,
-  `ThrustHopEnded { reason }` (`Completed` at the planned ramp down,
+  `ThrustHopEnded { reason }` (`Completed` at the end of the hold,
   `Land`, `LinkLost`, `BatteryCritical`, `AttitudeLost`, `Disarmed`,
   `ModeChanged`); the disarm follows as `ModeChanged`. Board and SITL
   lines: `thrust hop: to 45%, ramp 1.5 s, hold 2.0 s`, `thrust hop: <why>,
@@ -222,9 +232,14 @@ Crazyflie).
 - Tests: `crates/core-autopilot/src/tests_hop.rs`, `hop.rs`; SITL
   `a_thrust_hop_is_acknowledged_said_and_ends_by_itself`; scenarios
   `scenarios/gcs/thrust_hop.toml` (nano: ceiling 0.72, the plant hovers at
-  0.70; up 5.5 cm, level, touchdown 0.6 m/s, disarmed by itself),
-  `thrust_hop_link_loss.toml`, `thrust_hop_tip_over.toml`,
-  `thrust_hop_bench_errors.toml`.
+  0.70; up 3 cm, level, Land, touchdown 0.4 m/s, disarmed by itself),
+  `thrust_hop_hard_touchdown.toml` (OxiDeck's defaults: 0.29 m up, Land,
+  0.70 m/s; 2.0 m/s before HL1), `thrust_hop_no_liftoff.toml` (0.65: stays on
+  the floor, but above 90 % of `THR_HOVER`, so it ends through Land, which
+  disarms it), `thrust_hop_baro_wash.toml` (the barometer in propeller
+  wash: Land ends thanks to the ground-effect dead zone), `thrust_hop_no_height.toml` (no
+  barometer: the slow ramp, 1.5 m/s), `thrust_hop_link_loss.toml`,
+  `thrust_hop_tip_over.toml`, `thrust_hop_bench_errors.toml`.
 
 ## Arming
 

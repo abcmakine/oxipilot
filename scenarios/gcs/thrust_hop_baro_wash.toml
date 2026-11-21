@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Apache-2.0
+# thrust_hop_hard_touchdown.toml (0.72 on the nano plant, which hovers at
+# 0.70, OxiDeck's 1.5 s ramp and 1 s hold) with propeller wash on the
+# barometer, sized as in land_low_baro_wash.toml (44 Pa per unit mean motor
+# command on the floor, fading to nothing at 0.5 m; fitted to one bench
+# observation). The hop hands the vehicle to Land at 8.0 s (HL1); Land
+# flies on a barometer that reads low near the floor. With the
+# ground-effect dead zone the Land ends and disarms.
+
+[scenario]
+name = "thrust_hop_baro_wash"
+description = "Nano, hop 2 % above hover with the barometer in propeller wash: Land still brings it down and disarms"
+vehicle = "quad_nano"
+duration_s = 16.0
+seed = 71
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[scenario.plant]
+baro_wash_pa = 44.0
+baro_wash_height_m = 0.5
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "thrust_hop"
+ceiling = 0.72
+ramp_s = 1.5
+hold_s = 1.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "TiltCutoff"
+max = 0
+
+[[assert]]
+check = "max_alt_m"
+max = 0.5
+from_s = 5.5
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 8.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 12.0
