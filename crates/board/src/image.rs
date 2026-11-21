@@ -35,6 +35,12 @@
 //! [`TAG_LOG_DEST`] (ADR-0028): one record per `[log.dest.<name>]` of the
 //! board file. A board without a `[log]` section keeps its image, and its
 //! `flash` sensor stays its only log destination.
+//!
+//! **Schema S1** (ADR-0033 BC7b): supply, power switches, idle chip
+//! selects, sensor alternatives, storage, heater and multiplexer UART
+//! streams travel in a separate block after the base image's CRC
+//! ([`S1_MAGIC`], [`BoardSetup::decode`]); a board without them has no
+//! block, and [`BoardImage::decode`] never sees it.
 
 /// Magic bytes.
 pub const MAGIC: [u8; 4] = *b"OXB1";
@@ -845,6 +851,289 @@ impl BoardImage {
     }
 }
 
+/// Magic of the schema-S1 block (ADR-0033 BC7b) that may follow the base
+/// image (after its CRC): `OXS1`, `u16` version, `u16` length, records
+/// `tag u8, length u8, data`, CRC-32 of the block before it.
+///
+/// A separate block, not more records in the base payload: a board without
+/// S1 data keeps its image byte for byte, and [`BoardImage::decode`] (and
+/// with it the F405 firmware) stays as it is, since it reads only the
+/// length its header gives. [`BoardSetup::decode`] reads the block.
+pub const S1_MAGIC: [u8; 4] = *b"OXS1";
+/// Version of the S1 block.
+pub const S1_VERSION: u16 = 1;
+/// S1 record: the supply configuration (`u8`, index of
+/// [`crate::board::SUPPLIES`] on the host).
+pub const S1_SUPPLY: u8 = 1;
+/// S1 record (one per power switch, in switching order): pin (`u8`),
+/// flags (`u8`, bit 0: on when low), settle time (`u16`, ms).
+pub const S1_POWER: u8 = 2;
+/// S1 record (one per SPI bus that has them): bus index (`u8`), then one
+/// pin byte per idle chip select.
+pub const S1_IDLE_CS: u8 = 3;
+/// S1 record (one per sensor that has them): sensor index (`u8`), then the
+/// alternative driver ids as names (length byte plus ASCII).
+pub const S1_ALTERNATIVES: u8 = 4;
+/// S1 record (one per storage chip): kind (`u8`), bus index (`u8`), chip
+/// select (`u8`), size (`u32`, 0: read from the chip).
+pub const S1_STORAGE: u8 = 5;
+/// S1 record: the IMU heater: pin (`u8`, `NONE` when the co-processor
+/// drives it), flags (`u8`, bit 0 on when low, bit 1 co-processor), target
+/// temperature (`u8`, C, 0: not given).
+pub const S1_HEATER: u8 = 6;
+/// S1 record (one per UART on an MCU with a DMA request multiplexer): UART
+/// index (`u8`), then the receive stream: controller, stream, request
+/// number.
+pub const S1_UART_RX_DMA: u8 = 7;
+/// Most power switches a board lists.
+pub const MAX_POWER: usize = 4;
+/// Most idle chip selects per bus.
+pub const MAX_IDLE_CS: usize = 8;
+/// Most alternative chips per sensor.
+pub const MAX_ALTERNATIVES: usize = 2;
+/// Most storage chips.
+pub const MAX_STORAGE: usize = 2;
+
+/// One power switch ([`S1_POWER`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PowerSwitch {
+    /// Pin code.
+    pub pin: u8,
+    /// The rail is on when the pin is low.
+    pub active_low: bool,
+    /// Wait after switching on, ms.
+    pub settle_ms: u16,
+}
+
+/// The idle chip selects of one bus ([`S1_IDLE_CS`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct IdleSelects {
+    /// Index into [`BoardImage::buses`].
+    pub bus: u8,
+    /// Pin codes, `NONE` after the last.
+    pub pins: [u8; MAX_IDLE_CS],
+}
+
+/// The alternative chips of one sensor ([`S1_ALTERNATIVES`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Alternatives {
+    /// Index into [`BoardImage::sensors`].
+    pub sensor: u8,
+    /// Driver ids in the order to try; empty names after the last.
+    pub drivers: [Name; MAX_ALTERNATIVES],
+}
+
+/// One storage chip ([`S1_STORAGE`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Storage {
+    /// Kind (index of [`crate::board::STORAGE_KINDS`] on the host; 0 = FRAM).
+    pub kind: u8,
+    /// Index into [`BoardImage::buses`].
+    pub bus: u8,
+    /// Chip-select pin code.
+    pub cs: u8,
+    /// Bytes; 0: read from the chip.
+    pub size: u32,
+}
+
+/// The IMU heater ([`S1_HEATER`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Heater {
+    /// Pin code (`NONE`: driven by the co-processor).
+    pub pin: u8,
+    /// On when the pin is low.
+    pub active_low: bool,
+    /// Driven by the board's IO co-processor.
+    pub coprocessor: bool,
+    /// The maker's default temperature, C (0: not given).
+    pub target_c: u8,
+}
+
+/// The receive DMA of one UART ([`S1_UART_RX_DMA`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct UartRxDma {
+    /// Index into [`BoardImage::uarts`].
+    pub uart: u8,
+    /// Controller, stream and request number.
+    pub dma: Dma,
+}
+
+/// The schema-S1 part of a board image (ADR-0033): what a board needs
+/// before its sensors answer, decoded from the block after the base image
+/// (fixed capacity, `Copy`). All empty for a board without the block.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BoardSetup {
+    /// Supply configuration code (`NONE`: the board does not say).
+    pub supply: u8,
+    /// Power switches in switching order.
+    pub power: [Option<PowerSwitch>; MAX_POWER],
+    /// Idle chip selects per bus.
+    pub idle_cs: [Option<IdleSelects>; MAX_BUSES],
+    /// Alternative chips per sensor.
+    pub alternatives: [Option<Alternatives>; MAX_SENSORS],
+    /// Storage chips.
+    pub storage: [Option<Storage>; MAX_STORAGE],
+    /// The IMU heater.
+    pub heater: Option<Heater>,
+    /// UART receive streams (multiplexer MCUs).
+    pub uart_rx_dma: [Option<UartRxDma>; MAX_UARTS],
+}
+
+impl BoardSetup {
+    /// Nothing.
+    pub const EMPTY: Self = Self {
+        supply: NONE,
+        power: [None; MAX_POWER],
+        idle_cs: [None; MAX_BUSES],
+        alternatives: [None; MAX_SENSORS],
+        storage: [None; MAX_STORAGE],
+        heater: None,
+        uart_rx_dma: [None; MAX_UARTS],
+    };
+
+    /// Decodes the S1 block after the base image `img` starts with. No
+    /// block (the bytes after the base image are not [`S1_MAGIC`], e.g.
+    /// erased flash): [`BoardSetup::EMPTY`].
+    ///
+    /// # Errors
+    /// Not a board image, a bad S1 header or checksum, a malformed or
+    /// unknown record, more entries than the capacity.
+    pub fn decode(img: &[u8]) -> Result<Self, ImageError> {
+        if img.len() < 8 || img[..4] != MAGIC {
+            return Err(ImageError::BadHeader);
+        }
+        let start = 8 + usize::from(u16::from_le_bytes([img[6], img[7]])) + 4;
+        let Some(head) = img.get(start..start + 8) else {
+            return Ok(Self::EMPTY);
+        };
+        if head[..4] != S1_MAGIC {
+            return Ok(Self::EMPTY);
+        }
+        if u16::from_le_bytes([head[4], head[5]]) != S1_VERSION {
+            return Err(ImageError::BadHeader);
+        }
+        let end = start + 8 + usize::from(u16::from_le_bytes([head[6], head[7]]));
+        let crc = img.get(end..end + 4).ok_or(ImageError::BadData)?;
+        if crc32(&img[start..end]) != u32::from_le_bytes([crc[0], crc[1], crc[2], crc[3]]) {
+            return Err(ImageError::BadChecksum);
+        }
+        let mut r = Rd {
+            b: &img[start + 8..end],
+            i: 0,
+        };
+        let mut out = Self::EMPTY;
+        while r.i < r.b.len() {
+            out.record(&mut r)?;
+        }
+        Ok(out)
+    }
+
+    fn record(&mut self, r: &mut Rd<'_>) -> Result<(), ImageError> {
+        fn free<T>(slots: &mut [Option<T>]) -> Result<&mut Option<T>, ImageError> {
+            slots
+                .iter_mut()
+                .find(|s| s.is_none())
+                .ok_or(ImageError::TooMany)
+        }
+        let tag = r.u8()?;
+        let len = usize::from(r.u8()?);
+        let end = r.i + len;
+        match tag {
+            S1_SUPPLY if len == 1 && self.supply == NONE => self.supply = r.u8()?,
+            S1_POWER if len == 4 => {
+                let (pin, flags, settle_ms) = (r.u8()?, r.u8()?, r.u16()?);
+                *free(&mut self.power)? = Some(PowerSwitch {
+                    pin,
+                    active_low: flags & 1 != 0,
+                    settle_ms,
+                });
+            }
+            S1_IDLE_CS if (2..=1 + MAX_IDLE_CS).contains(&len) => {
+                let bus = r.u8()?;
+                if usize::from(bus) >= MAX_BUSES
+                    || self.idle_cs.iter().flatten().any(|x| x.bus == bus)
+                {
+                    return Err(ImageError::BadData);
+                }
+                let mut pins = [NONE; MAX_IDLE_CS];
+                for p in pins.iter_mut().take(len - 1) {
+                    *p = r.u8()?;
+                }
+                *free(&mut self.idle_cs)? = Some(IdleSelects { bus, pins });
+            }
+            S1_ALTERNATIVES if len >= 2 => {
+                let sensor = r.u8()?;
+                if usize::from(sensor) >= MAX_SENSORS
+                    || self
+                        .alternatives
+                        .iter()
+                        .flatten()
+                        .any(|x| x.sensor == sensor)
+                {
+                    return Err(ImageError::BadData);
+                }
+                let mut drivers = [Name::default(); MAX_ALTERNATIVES];
+                let mut n = 0;
+                while r.i < end {
+                    *drivers.get_mut(n).ok_or(ImageError::TooMany)? = r.name()?;
+                    n += 1;
+                }
+                *free(&mut self.alternatives)? = Some(Alternatives { sensor, drivers });
+            }
+            S1_STORAGE if len == 7 => {
+                let s = Storage {
+                    kind: r.u8()?,
+                    bus: r.u8()?,
+                    cs: r.u8()?,
+                    size: r.u32()?,
+                };
+                if usize::from(s.bus) >= MAX_BUSES || s.cs == NONE {
+                    return Err(ImageError::BadData);
+                }
+                *free(&mut self.storage)? = Some(s);
+            }
+            S1_HEATER if len == 3 && self.heater.is_none() => {
+                let (pin, flags, target_c) = (r.u8()?, r.u8()?, r.u8()?);
+                let coprocessor = flags & 2 != 0;
+                if coprocessor == (pin != NONE) {
+                    return Err(ImageError::BadData);
+                }
+                self.heater = Some(Heater {
+                    pin,
+                    active_low: flags & 1 != 0,
+                    coprocessor,
+                    target_c,
+                });
+            }
+            S1_UART_RX_DMA if len == 4 => {
+                let uart = r.u8()?;
+                if usize::from(uart) >= MAX_UARTS
+                    || self.uart_rx_dma.iter().flatten().any(|x| x.uart == uart)
+                {
+                    return Err(ImageError::BadData);
+                }
+                let dma = r.dma()?;
+                *free(&mut self.uart_rx_dma)? = Some(UartRxDma { uart, dma });
+            }
+            _ => return Err(ImageError::BadData),
+        }
+        if r.i == end {
+            Ok(())
+        } else {
+            Err(ImageError::BadData)
+        }
+    }
+
+    /// The alternatives of sensor `index` (image order), if any.
+    #[must_use]
+    pub fn alternatives_of(&self, index: u8) -> Option<&Alternatives> {
+        self.alternatives
+            .iter()
+            .flatten()
+            .find(|a| a.sensor == index)
+    }
+}
+
 #[cfg(feature = "std")]
 pub use build::build;
 
@@ -855,9 +1144,10 @@ mod build {
     use std::vec::Vec;
 
     use super::{
-        MAGIC, NONE, OSD_MAX7456, TAG_APP_OFFSET, TAG_BDSHOT_CAPTURE, TAG_LOG_DEST, TAG_LOOP_HZ,
-        TAG_MOTOR_LAYOUT, TAG_OSD, TAG_OUTPUT_HZ, TAG_UART_EXTRA, VERSION, crc32, pin_code,
-        protocol_code, rotation_code,
+        MAGIC, NONE, OSD_MAX7456, S1_ALTERNATIVES, S1_HEATER, S1_IDLE_CS, S1_MAGIC, S1_POWER,
+        S1_STORAGE, S1_SUPPLY, S1_UART_RX_DMA, S1_VERSION, TAG_APP_OFFSET, TAG_BDSHOT_CAPTURE,
+        TAG_LOG_DEST, TAG_LOOP_HZ, TAG_MOTOR_LAYOUT, TAG_OSD, TAG_OUTPUT_HZ, TAG_UART_EXTRA,
+        VERSION, crc32, pin_code, protocol_code, rotation_code,
     };
     use crate::Pin;
     use crate::board::BoardDef;
@@ -908,13 +1198,20 @@ mod build {
             .map_err(|_| format!("`{key}`: no instance number"))
     }
 
-    /// `dmaD.sS.cC` from a solver label.
+    /// `dmaD.sS.cC` (fixed slot: channel) or `dmaD.sS.rR` (multiplexer:
+    /// request number) from a solver label; the image's DMA byte triple
+    /// carries the channel or the request number in its third byte.
     fn dma_of(label: &str) -> Option<[u8; 3]> {
         let d = label.split_whitespace().find(|t| t.starts_with("dma"))?;
         let mut it = d.split('.');
         let c = it.next()?.strip_prefix("dma")?.parse().ok()?;
         let s = it.next()?.strip_prefix('s')?.parse().ok()?;
-        let ch = it.next()?.strip_prefix('c')?.parse().ok()?;
+        let line = it.next()?;
+        let ch = line
+            .strip_prefix('c')
+            .or_else(|| line.strip_prefix('r'))?
+            .parse()
+            .ok()?;
         Some([c, s, ch])
     }
 
@@ -1162,7 +1459,93 @@ mod build {
         img.extend(p);
         let crc = crc32(&img);
         img.extend_from_slice(&crc.to_le_bytes());
+        let s1 = s1_records(board, &buses, report)?;
+        if !s1.is_empty() {
+            let len = u16::try_from(s1.len()).map_err(|_| "S1 block too large".to_string())?;
+            let start = img.len();
+            img.extend_from_slice(&S1_MAGIC);
+            img.extend_from_slice(&S1_VERSION.to_le_bytes());
+            img.extend_from_slice(&len.to_le_bytes());
+            img.extend(s1);
+            let crc = crc32(&img[start..]);
+            img.extend_from_slice(&crc.to_le_bytes());
+        }
         Ok(img)
+    }
+
+    /// The schema-S1 records of a board (ADR-0033); empty when it has none.
+    fn s1_records(
+        board: &BoardDef,
+        buses: &[(&String, &crate::board::BusDef)],
+        report: &Report,
+    ) -> Result<Vec<u8>, String> {
+        let mut p = Vec::new();
+        let mut record = |tag: u8, data: &[u8]| -> Result<(), String> {
+            p.push(tag);
+            p.push(u8::try_from(data.len()).map_err(|_| "record too long".to_string())?);
+            p.extend_from_slice(data);
+            Ok(())
+        };
+        let index = |what: &str, i: Option<usize>| -> Result<u8, String> {
+            i.and_then(|i| u8::try_from(i).ok())
+                .ok_or(format!("{what}: not in the image"))
+        };
+        let bus_index = |key: &str| index(key, buses.iter().position(|(k, _)| *k == key));
+        if let Some(s) = &board.board.supply {
+            let code = crate::board::SUPPLIES
+                .iter()
+                .position(|x| x == s)
+                .ok_or(format!("board.supply `{s}`: unknown"))?;
+            record(S1_SUPPLY, &[index("board.supply", Some(code))?])?;
+        }
+        for sw in &board.power {
+            let mut data = std::vec![pin_code(Some(pin(&sw.pin)?)), u8::from(sw.active_low)];
+            data.extend_from_slice(&sw.settle_ms.to_le_bytes());
+            record(S1_POWER, &data)?;
+        }
+        for (key, b) in buses.iter().filter(|(_, b)| !b.idle_cs.is_empty()) {
+            let mut data = std::vec![bus_index(key)?];
+            for c in &b.idle_cs {
+                data.push(pin_code(Some(pin(c)?)));
+            }
+            record(S1_IDLE_CS, &data)?;
+        }
+        for (i, (key, s)) in board.sensor.iter().enumerate() {
+            if s.alternatives.is_empty() {
+                continue;
+            }
+            let mut data = std::vec![index(key, Some(i))?];
+            for a in &s.alternatives {
+                name(&mut data, a)?;
+            }
+            record(S1_ALTERNATIVES, &data)?;
+        }
+        for (key, s) in &board.storage {
+            let kind = crate::board::STORAGE_KINDS
+                .iter()
+                .position(|k| *k == s.kind)
+                .ok_or(format!("storage.{key}.kind `{}`: unknown", s.kind))?;
+            let mut data = std::vec![
+                index("storage kind", Some(kind))?,
+                bus_index(&s.bus)?,
+                pin_code(Some(pin(&s.cs)?)),
+            ];
+            data.extend_from_slice(&s.size.unwrap_or(0).to_le_bytes());
+            record(S1_STORAGE, &data)?;
+        }
+        if let Some(h) = &board.heater {
+            let flags = u8::from(h.active_low == Some(true)) | (u8::from(h.coprocessor) << 1);
+            let code = pin_code(h.pin.as_deref().map(pin).transpose()?);
+            record(S1_HEATER, &[code, flags, h.target_c.unwrap_or(0)])?;
+        }
+        for (i, key) in board.uart.keys().enumerate() {
+            if let Some(d) = solved(report, &format!("{key}_rx")).and_then(dma_of) {
+                let mut data = std::vec![index(key, Some(i))?];
+                data.extend_from_slice(&d);
+                record(S1_UART_RX_DMA, &data)?;
+            }
+        }
+        Ok(p)
     }
 }
 
@@ -1179,6 +1562,256 @@ mod tests {
         let d = crate::drivers::DriverCatalog::parse(MANIFEST).unwrap();
         let r = crate::lint::lint(&b, &mcu, &d);
         build(&b, &mcu, &r).unwrap()
+    }
+
+    /// The F405 boards' images, byte for byte as they were before schema S1
+    /// (`tests/golden/*.oxb`, written by boardlint at 94cb832): S1 adds
+    /// fields that these boards do not use, so their images must not move
+    /// (ADR-0033 Decision 2). A deliberate format change rewrites the files
+    /// and says why in its PR.
+    #[test]
+    fn the_f405_images_are_byte_identical_to_before_schema_s1() {
+        for (board, golden) in [
+            (
+                "ornek-f405",
+                &include_bytes!("../tests/golden/ornek-f405.oxb")[..],
+            ),
+            (
+                "geprc-f405-hd",
+                &include_bytes!("../tests/golden/geprc-f405-hd.oxb")[..],
+            ),
+            (
+                "crazyflie-2-1",
+                &include_bytes!("../tests/golden/crazyflie-2-1.oxb")[..],
+            ),
+        ] {
+            let path = std::format!("{}/../../boards/{board}.toml", env!("CARGO_MANIFEST_DIR"));
+            let img = image_of(&path);
+            assert!(img == golden, "{board}: the image changed");
+            assert_eq!(BoardSetup::decode(&img), Ok(BoardSetup::EMPTY), "{board}");
+        }
+    }
+
+    /// The image of a board file in `boards/` on its own MCU table (with
+    /// the family file it extends).
+    fn image_of_board(uid: &str) -> std::vec::Vec<u8> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(root.join(std::format!("boards/{uid}.toml"))).unwrap();
+        let b = crate::board::parse(&text).unwrap();
+        let mcu = crate::mcu::load(&root.join(std::format!("mcu/{}.toml", b.board.mcu))).unwrap();
+        let d = crate::drivers::DriverCatalog::parse(MANIFEST).unwrap();
+        let r = crate::lint::lint(&b, &mcu, &d);
+        build(&b, &mcu, &r).unwrap()
+    }
+
+    fn code(p: &str) -> u8 {
+        pin_code(crate::Pin::parse(p))
+    }
+
+    #[test]
+    fn the_cube_orange_round_trips_with_its_s1_block() {
+        let img = image_of_board("cube-orange");
+        // The base image reads as before: the S1 block is past its CRC.
+        let b = BoardImage::decode(&img).unwrap();
+        assert_eq!(
+            (b.uid.as_str(), b.mcu.as_str()),
+            ("cube-orange", "stm32h743")
+        );
+        assert_eq!((b.hse_mhz, b.app_offset), (24, 0x2_0000));
+        // Buses in key order: i2c1, i2c2, spi1, spi2, spi4. SPI DMA from
+        // the pool, the third byte the DMAMUX request number.
+        let spi4 = b.buses[4].unwrap();
+        assert_eq!((spi4.kind, spi4.instance), (BusKind::Spi, 4));
+        assert_eq!(spi4.dma[0].channel, 83);
+        assert_eq!(spi4.dma[1].channel, 84);
+        let imus: std::vec::Vec<&str> = b
+            .sensors()
+            .filter(|s| s.family.as_str() == "imu")
+            .map(|s| s.driver.as_str())
+            .collect();
+        assert_eq!(imus, ["icm20602", "icm20948", "icm20649"]);
+        assert_eq!(b.outputs.iter().flatten().count(), 6);
+
+        let s = BoardSetup::decode(&img).unwrap();
+        assert_eq!(s.supply, 0, "ldo");
+        let p: std::vec::Vec<PowerSwitch> = s.power.iter().flatten().copied().collect();
+        assert_eq!(
+            p,
+            [
+                PowerSwitch {
+                    pin: code("PA8"),
+                    active_low: true,
+                    settle_ms: 0
+                },
+                PowerSwitch {
+                    pin: code("PE3"),
+                    active_low: false,
+                    settle_ms: 20
+                },
+            ]
+        );
+        let idle: std::vec::Vec<(u8, u8)> = s
+            .idle_cs
+            .iter()
+            .flatten()
+            .map(|i| (i.bus, i.pins[0]))
+            .collect();
+        assert_eq!(idle, [(2, code("PC1")), (4, code("PC15"))]);
+        assert_eq!(
+            s.storage[0],
+            Some(Storage {
+                kind: 0,
+                bus: 3,
+                cs: code("PD10"),
+                size: 0
+            })
+        );
+        assert_eq!(
+            s.heater,
+            Some(Heater {
+                pin: NONE,
+                active_low: false,
+                coprocessor: true,
+                target_c: 45
+            })
+        );
+        // Every UART's receive stream, none shared with another or a bus.
+        let rx: std::vec::Vec<UartRxDma> = s.uart_rx_dma.iter().flatten().copied().collect();
+        assert_eq!(rx.len(), 5);
+        let mut streams: std::vec::Vec<(u8, u8)> = rx
+            .iter()
+            .map(|u| (u.dma.controller, u.dma.stream))
+            .chain(
+                b.buses
+                    .iter()
+                    .flatten()
+                    .flat_map(|x| x.dma)
+                    .map(|d| (d.controller, d.stream)),
+            )
+            .filter(|&(c, _)| c != NONE)
+            .collect();
+        let n = streams.len();
+        streams.sort_unstable();
+        streams.dedup();
+        assert_eq!((n, streams.len()), (11, 11));
+        let gps = b
+            .uarts
+            .iter()
+            .position(|u| u.is_some_and(|u| u.instance == 4))
+            .unwrap();
+        assert_eq!(
+            rx.iter()
+                .find(|u| usize::from(u.uart) == gps)
+                .map(|u| u.dma.channel),
+            Some(63)
+        );
+        assert!(s.alternatives.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn the_cube_orange_plus_carries_its_imu_alternatives_and_smps() {
+        let img = image_of_board("cube-orange-plus");
+        let b = BoardImage::decode(&img).unwrap();
+        let s = BoardSetup::decode(&img).unwrap();
+        assert_eq!(s.supply, 1, "direct_smps");
+        assert_eq!(b.sensors().count(), 4);
+        for (i, sensor) in b.sensors().enumerate() {
+            let alt = s.alternatives_of(u8::try_from(i).unwrap());
+            if sensor.family.as_str() == "imu" {
+                let a = alt.unwrap();
+                assert_eq!(sensor.driver.as_str(), "icm42688p");
+                assert_eq!(
+                    (a.drivers[0].as_str(), a.drivers[1].as_str()),
+                    ("icm45686", "")
+                );
+            } else {
+                assert!(alt.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn a_bad_s1_block_is_rejected_and_a_missing_one_is_empty() {
+        let base = image_of(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../boards/ornek-f405.toml"
+        ));
+        let with = |recs: &[u8], version: u16| {
+            let mut img = base.clone();
+            let start = img.len();
+            img.extend_from_slice(&S1_MAGIC);
+            img.extend_from_slice(&version.to_le_bytes());
+            img.extend_from_slice(&u16::try_from(recs.len()).unwrap().to_le_bytes());
+            img.extend_from_slice(recs);
+            let crc = crc32(&img[start..]);
+            img.extend_from_slice(&crc.to_le_bytes());
+            img
+        };
+        let ok = with(&[S1_SUPPLY, 1, 3, S1_POWER, 4, 0x08, 1, 5, 0], S1_VERSION);
+        let s = BoardSetup::decode(&ok).unwrap();
+        assert_eq!(s.supply, 3);
+        assert_eq!(
+            s.power[0],
+            Some(PowerSwitch {
+                pin: 0x08,
+                active_low: true,
+                settle_ms: 5
+            })
+        );
+        // The base decoder does not see the block.
+        assert_eq!(BoardImage::decode(&ok), BoardImage::decode(&base));
+        // Erased flash after the image, or nothing: no block.
+        let mut erased = base.clone();
+        erased.extend_from_slice(&[0xFF; 64]);
+        assert_eq!(BoardSetup::decode(&erased), Ok(BoardSetup::EMPTY));
+        assert_eq!(BoardSetup::decode(&base), Ok(BoardSetup::EMPTY));
+        // A flipped bit, another version, an unknown tag, wrong lengths,
+        // a second supply, too many entries, out-of-range indices.
+        let mut bad = ok.clone();
+        let at = bad.len() - 6;
+        bad[at] ^= 1;
+        assert_eq!(BoardSetup::decode(&bad), Err(ImageError::BadChecksum));
+        assert_eq!(
+            BoardSetup::decode(&with(&[], 2)),
+            Err(ImageError::BadHeader)
+        );
+        for recs in [
+            &[0x7F, 0][..],
+            &[S1_SUPPLY, 2, 0, 0],
+            &[S1_SUPPLY, 1, 0, S1_SUPPLY, 1, 1],
+            &[S1_POWER, 3, 0x08, 1, 5],
+            &[S1_IDLE_CS, 1, 2],
+            &[S1_IDLE_CS, 2, 9, 0x08],
+            &[S1_IDLE_CS, 2, 1, 0x08, S1_IDLE_CS, 2, 1, 0x09],
+            &[S1_ALTERNATIVES, 4, 0, 2, b'a', b'b', b'c'],
+            &[S1_ALTERNATIVES, 4, 9, 2, b'a', b'b'],
+            &[S1_STORAGE, 7, 0, 1, NONE, 0, 0, 0, 0],
+            &[S1_HEATER, 3, NONE, 0, 45],
+            &[S1_HEATER, 3, 0x08, 2, 45],
+            &[S1_UART_RX_DMA, 4, 8, 1, 0, 43],
+            &[S1_UART_RX_DMA, 3, 0, 1, 0],
+        ] {
+            assert_eq!(
+                BoardSetup::decode(&with(recs, S1_VERSION)),
+                Err(ImageError::BadData),
+                "{recs:?}"
+            );
+        }
+        let many: std::vec::Vec<u8> = (0..5).flat_map(|i| [S1_POWER, 4, i, 0, 0, 0]).collect();
+        assert_eq!(
+            BoardSetup::decode(&with(&many, S1_VERSION)),
+            Err(ImageError::TooMany)
+        );
+        let alts = [S1_ALTERNATIVES, 7, 0, 1, b'a', 1, b'b', 1, b'c'];
+        assert_eq!(
+            BoardSetup::decode(&with(&alts, S1_VERSION)),
+            Err(ImageError::TooMany)
+        );
+        // A truncated block.
+        let mut short = ok.clone();
+        short.truncate(short.len() - 2);
+        assert_eq!(BoardSetup::decode(&short), Err(ImageError::BadData));
+        assert_eq!(BoardSetup::decode(b"NOPE"), Err(ImageError::BadHeader));
     }
 
     #[test]

@@ -1,0 +1,497 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# STM32H7 family facts shared by mcu/stm32h743.toml and mcu/stm32h757.toml
+# (ADR-0033, schema S1 `[mcu] extends`). Not a chip table: no board names
+# it (boardlint refuses a board whose `mcu` is not the table's own name).
+# A chip table lays its own values over this file: a table merges key by
+# key, any other value replaces this one.
+#
+# SOURCE: the chip metadata of `stm32-metapac` 21.0.0 (MIT OR Apache-2.0;
+# the data embassy-stm32 0.6.0 is built on, generated from ST's STM32CubeMX
+# database), compared entry by entry between the STM32H743ZI and VI
+# (`metadata_0448`, `metadata_0446`; register file `rcc_h7rm0433`) and the
+# STM32H757ZI M7 view (`metadata_0489`; `rcc_h7`) on 2026-11-21: every
+# value below is the same in all three (the VI has no port F, so PF14/PF15
+# exist on the ZI and larger packages only). Extracted by a script reading
+# the metadata files, not typed from memory. ST's RM0433 / RM0399 and
+# DS12110 / DS12930 were not opened: every entry stays `verified = false`
+# until compared with them (write the document revision in `source`).
+#
+# SCOPE: as narrow as the F405 table: the pins the Cube Orange and Cube
+# Orange+ board files use, and for each pin only the signals they use plus
+# a few that show a conflict. A pin missing here is "not in the table", not
+# "not on the chip". No data is taken from another autopilot project's
+# target files (docs/temiz-oda-politikasi.md): which pins are listed follows
+# the board files, every number is the metadata's.
+
+[mcu]
+name = "stm32h7"
+source = "stm32-metapac 21.0.0 chip metadata (STM32H743ZI/VI, STM32H757ZI-CM7; from ST's STM32CubeMX database); ST RM0433/RM0399, DS12110/DS12930 to be compared at verification"
+family = "stm32h7"
+# USART v4: CR2 has RXINV and TXINV, so an SBUS receiver needs no inverter pad.
+uart_invert = true
+# 16 system + 150 peripheral vectors (metadata: highest IRQ 149) = 664
+# bytes, rounded up to a power of two.
+vector_table_align = 1024
+# gpio_dma is left empty: whether DMA1/DMA2 (D2) can copy a GPIO input
+# register (AHB4, D3) is to be read in the reference manual's bus matrix.
+# Empty: no board gets the bidirectional DShot capture (ADR-0025).
+
+# --- Memory (metadata memory regions) ---
+#
+# `dma`: DMA1/DMA2 do not reach the TCMs (ADR-0033 Decision 6); SRAM1-3
+# sit in D2 next to them. AXI SRAM and SRAM4 are left unsaid until the bus
+# matrix is read.
+
+[[memory]]
+name = "ITCM"
+kind = "ram"
+origin = 0x00000000
+length = 0x10000
+dma = []
+verified = false
+
+[[memory]]
+name = "BANK_1"
+kind = "flash"
+origin = 0x08000000
+length = 0x100000   # 8 sectors of 128 KB, 32-byte program word
+verified = false
+
+[[memory]]
+name = "BANK_2"
+kind = "flash"
+origin = 0x08100000
+length = 0x100000
+verified = false
+
+[[memory]]
+name = "DTCM"
+kind = "ram"
+origin = 0x20000000
+length = 0x20000
+dma = []
+verified = false
+
+[[memory]]
+name = "AXISRAM"
+kind = "ram"
+origin = 0x24000000
+length = 0x80000
+verified = false
+
+[[memory]]
+name = "SRAM1"
+kind = "ram"
+origin = 0x30000000
+length = 0x20000
+dma = [1, 2]
+verified = false
+
+[[memory]]
+name = "SRAM2"
+kind = "ram"
+origin = 0x30020000
+length = 0x20000
+dma = [1, 2]
+verified = false
+
+[[memory]]
+name = "SRAM3"
+kind = "ram"
+origin = 0x30040000
+length = 0x8000
+dma = [1, 2]
+verified = false
+
+[[memory]]
+name = "SRAM4"
+kind = "ram"
+origin = 0x38000000
+length = 0x10000
+verified = false
+
+# --- Peripherals of the shared modules (gpio, pwm, dshot, bdshot,
+# onewire, watchdog): base, stride, RCC enable register and bit ---
+
+[periph.gpio]
+base = 0x58020000
+stride = 0x400
+count = 11          # ports A..K
+enable = { register = 0x580244E0, bit = 0 }  # RCC_AHB4ENR.GPIOAEN
+ip = "gpio_v2"
+verified = false
+
+[periph.tim1]
+base = 0x40010000
+enable = { register = 0x580244F0, bit = 0 }  # RCC_APB2ENR.TIM1EN
+ip = "timer_v3"
+verified = false
+
+[periph.tim4]
+base = 0x40000800
+enable = { register = 0x580244E8, bit = 2 }  # RCC_APB1LENR.TIM4EN
+ip = "timer_v3"
+verified = false
+
+[periph.tim6]
+base = 0x40001000
+enable = { register = 0x580244E8, bit = 4 }  # RCC_APB1LENR.TIM6EN
+ip = "timer_v3"
+verified = false
+
+[periph.dma1]
+base = 0x40020000
+enable = { register = 0x580244D8, bit = 0 }  # RCC_AHB1ENR.DMA1EN
+ip = "dma_v1"
+verified = false
+
+[periph.dma2]
+base = 0x40020400
+enable = { register = 0x580244D8, bit = 1 }
+ip = "dma_v1"
+verified = false
+
+[periph.dmamux1]
+base = 0x40020800
+ip = "dmamux_v1"
+verified = false
+
+[periph.iwdg]
+base = 0x58004800   # IWDG1
+ip = "iwdg_v2"
+verified = false
+
+[periph.usb_otg_fs]
+base = 0x40080000
+enable = { register = 0x580244D8, bit = 27 }  # RCC_AHB1ENR.USB_OTG_FSEN
+ip = "otg_v1"
+verified = false
+
+# Reset cause: RCC_RSR (the M7's own copy is RCC_C1_RSR at 0x58024530 with
+# the same bits).
+[reset]
+register = 0x580244D0
+clear = 16          # RMVF
+brownout = 21
+pin = 22
+power_on = 23
+software = 24
+watchdog = 26       # IWDG1RSTF
+window_watchdog = 28
+low_power = 30
+verified = false
+
+# --- DMA: DMAMUX1 in front of DMA1 and DMA2 ---
+#
+# Any of the 16 streams takes any request by number; DMAMUX1 channel n is
+# DMA1 stream n (0..7), channel 8 + n DMA2 stream n (metadata
+# `dmamux_channel`). BDMA/DMAMUX2 (D3: I2C4, SPI6, ...) is not in the pool.
+[dma_mux]
+pool = [
+  { dma = 1, streams = 8, channel = 0 },
+  { dma = 2, streams = 8, channel = 8 },
+]
+verified = false
+
+# Request numbers (DMAMUX1 DMAREQ_ID).
+[dma.spi1_rx]
+request = 37
+verified = false
+
+[dma.spi1_tx]
+request = 38
+verified = false
+
+[dma.spi2_rx]
+request = 39
+verified = false
+
+[dma.spi2_tx]
+request = 40
+verified = false
+
+[dma.spi4_rx]
+request = 83
+verified = false
+
+[dma.spi4_tx]
+request = 84
+verified = false
+
+[dma.usart2_rx]
+request = 43
+verified = false
+
+[dma.usart3_rx]
+request = 45
+verified = false
+
+[dma.uart4_rx]
+request = 63
+verified = false
+
+[dma.usart6_rx]
+request = 71
+verified = false
+
+[dma.uart7_rx]
+request = 79
+verified = false
+
+[dma.uart8_rx]
+request = 81
+verified = false
+
+[dma.tim1_ch1]
+request = 11
+verified = false
+
+[dma.tim1_ch2]
+request = 12
+verified = false
+
+[dma.tim1_ch3]
+request = 13
+verified = false
+
+[dma.tim1_ch4]
+request = 14
+verified = false
+
+[dma.tim1_up]
+request = 15
+verified = false
+
+[dma.tim4_ch1]
+request = 29
+verified = false
+
+[dma.tim4_ch2]
+request = 30
+verified = false
+
+[dma.tim4_ch3]
+request = 31
+verified = false
+
+[dma.tim4_up]
+request = 32
+verified = false
+
+# --- ADC inputs: analog mode, ADC12_INPn ---
+
+[pin.PA2]
+af = { usart2_tx = 7 }  # Cube: power brick voltage (analog); USART2 is on PD5/PD6 there
+adc = 14
+verified = false
+
+[pin.PA3]
+af = { usart2_rx = 7 }  # Cube: power brick current (analog)
+adc = 15
+verified = false
+
+[pin.PA4]
+af = { spi1_nss = 5 }  # Cube: 5 V rail sense (analog)
+adc = 18
+verified = false
+
+# --- SPI1 ---
+
+[pin.PA5]
+af = { spi1_sck = 5 }
+verified = false
+
+[pin.PA6]
+af = { spi1_miso = 5 }
+verified = false
+
+[pin.PA7]
+af = { spi1_mosi = 5, tim1_ch1n = 1 }
+verified = false
+
+# --- SPI2 ---
+
+[pin.PB13]
+af = { spi2_sck = 5, tim1_ch1n = 1 }
+verified = false
+
+[pin.PB14]
+af = { spi2_miso = 5, tim1_ch2n = 1 }
+verified = false
+
+[pin.PB15]
+af = { spi2_mosi = 5, tim1_ch3n = 1 }
+verified = false
+
+# --- SPI4 ---
+
+[pin.PE2]
+af = { spi4_sck = 5 }
+verified = false
+
+[pin.PE5]
+af = { spi4_miso = 5 }
+verified = false
+
+[pin.PE6]
+af = { spi4_mosi = 5 }
+verified = false
+
+# --- I2C1, I2C2, I2C4 ---
+
+[pin.PB8]
+af = { i2c1_scl = 4, i2c4_scl = 6, tim4_ch3 = 2, uart4_rx = 8 }
+verified = false
+
+[pin.PB9]
+af = { i2c1_sda = 4, i2c4_sda = 6, tim4_ch4 = 2, uart4_tx = 8 }
+verified = false
+
+[pin.PB10]
+af = { i2c2_scl = 4, usart3_tx = 7, spi2_sck = 5 }
+verified = false
+
+[pin.PB11]
+af = { i2c2_sda = 4, usart3_rx = 7 }
+verified = false
+
+[pin.PF14]
+af = { i2c4_scl = 4 }  # not on the VI (LQFP100) package
+verified = false
+
+[pin.PF15]
+af = { i2c4_sda = 4 }
+verified = false
+
+# --- UARTs ---
+
+[pin.PD5]
+af = { usart2_tx = 7 }
+verified = false
+
+[pin.PD6]
+af = { usart2_rx = 7 }
+verified = false
+
+[pin.PD8]
+af = { usart3_tx = 7 }
+verified = false
+
+[pin.PD9]
+af = { usart3_rx = 7 }
+verified = false
+
+[pin.PA0]
+af = { uart4_tx = 8 }
+verified = false
+
+[pin.PA1]
+af = { uart4_rx = 8 }
+verified = false
+
+[pin.PE8]
+af = { uart7_tx = 7, tim1_ch1n = 1 }
+verified = false
+
+[pin.PE7]
+af = { uart7_rx = 7 }
+verified = false
+
+[pin.PE1]
+af = { uart8_tx = 8 }
+verified = false
+
+[pin.PE0]
+af = { uart8_rx = 8 }
+verified = false
+
+[pin.PC6]
+af = { usart6_tx = 7 }
+verified = false
+
+[pin.PC7]
+af = { usart6_rx = 7 }
+verified = false
+
+# --- Timer outputs: TIM1 (AF1), TIM4 (AF2) ---
+
+[pin.PE9]
+af = { tim1_ch1 = 1 }
+verified = false
+
+[pin.PE11]
+af = { tim1_ch2 = 1, spi4_nss = 5 }
+verified = false
+
+[pin.PE13]
+af = { tim1_ch3 = 1, spi4_miso = 5 }
+verified = false
+
+[pin.PE14]
+af = { tim1_ch4 = 1, spi4_mosi = 5 }
+verified = false
+
+[pin.PD13]
+af = { tim4_ch2 = 2, i2c4_sda = 4 }
+verified = false
+
+[pin.PD14]
+af = { tim4_ch3 = 2 }
+verified = false
+
+# --- Plain GPIO (chip selects, LED, power switches, sense inputs). The
+# metadata's alternate functions of these pins are left out: the boards
+# use them as GPIO only. ---
+
+[pin.PA8]
+af = {}  # also tim1_ch1 (AF1)
+verified = false
+
+[pin.PC1]
+af = {}
+verified = false
+
+[pin.PC2]
+af = {}
+verified = false
+
+[pin.PC13]
+af = {}
+verified = false
+
+[pin.PC14]
+af = {}
+verified = false
+
+[pin.PC15]
+af = {}
+verified = false
+
+[pin.PD7]
+af = {}  # also spi1_mosi (AF5)
+verified = false
+
+[pin.PD10]
+af = {}
+verified = false
+
+[pin.PD15]
+af = {}  # also tim4_ch4 (AF2)
+verified = false
+
+[pin.PE3]
+af = {}
+verified = false
+
+[pin.PE4]
+af = {}  # also spi4_nss (AF5)
+verified = false
+
+[pin.PE12]
+af = {}  # also spi4_sck (AF5)
+verified = false
+
+[pin.PG1]
+af = {}
+verified = false

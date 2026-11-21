@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0033: A second MCU family (STM32H757 on the Cube Orange+), single-core first
 
-**Status:** Proposed (2026-11-21, BC7a: design and data only; no H7 code
-yet). Stage P7 of ADR-0031.
+**Status:** Proposed (2026-11-21, BC7a: design and data only; BC7b:
+schema S1 on the host, see "BC7b notes"; no H7 code yet). Stage P7 of
+ADR-0031. The bench board is a Cube Orange (STM32H743): see the note of
+2026-11-21 at the end.
 
 ## Context
 
@@ -358,7 +360,8 @@ critical section that is correct across cores where one is needed.
 - The schema grows (S1) before any H7 code: the F405 board files and
   images do not change.
 - `boards/cube-orange-plus.toml` is partial until S1: no SPI bus, no IMU,
-  no outputs (its header lists what is left out and why).
+  no outputs (its header lists what is left out and why). (BC7b: S1 is in;
+  both Cube files carry their buses, IMUs, switches and outputs.)
 
 ## Alternatives and why they were rejected
 
@@ -372,3 +375,113 @@ critical section that is correct across cores where one is needed.
   rejected for the schema stage.
 - **Flashing the Cube through ST's DFU and our own layout**: possible, but
   gives up the board's recoverable bootloader for no gain at this stage.
+
+## Note (2026-11-21): the bench board is a Cube Orange
+
+Read over USB while it runs ArduPilot (read-only): USB `0x2DAE:0x1016`,
+banner "CubeOrange", `board_version` `0x8c0000`, an IO co-processor, and
+ArduPilot's device ids of an ICM-20602, ICM-20948 and ICM-20649 and two
+MS5611. The owner's board is a **Cube Orange (STM32H743, one Cortex-M7)**,
+not a Cube Orange+ (STM32H757). Consequences, without rewriting the
+decisions above (the owner will be asked):
+
+- The staged plan BC7c..BC7f is for the H743 first: `mcu/stm32h743.toml`
+  and `boards/cube-orange.toml` (completed in BC7b) are the reference MCU
+  and board of the H7 build; where the text above says H757 or Cube
+  Orange+, the same step applies to the H743 and the Cube Orange.
+- The H743 has no SMPS: its supply is the LDO (`supply = "ldo"`; the
+  direct-SMPS caution of the survey applies to the Orange+ only).
+- The dual-core work (P8, BC8) has no board on the bench.
+  `mcu/stm32h757.toml` and `boards/cube-orange-plus.toml` stay valid under
+  schema S1, so the two-image placement keeps a real table to lint
+  against, but they are no longer the completed target.
+- The bootloader facts above were read from the CubeOrangePlus sources;
+  the Cube Orange's hwdef keeps the same 128 KB bootloader and application
+  start (`FLASH_RESERVE_START_KB 128`), its board id is
+  `AP_HW_CUBEORANGE` and its USB product id `0x1016`: to confirm with
+  `GET_DEVICE` as listed in Decision 7.
+
+## BC7b notes (schema S1, 2026-11-21)
+
+What the package added and the details the plan left open, decided here.
+
+1. **The MCU table** gains, all optional: `[mcu] family`, `embassy_chip`,
+   `vector_table_align` (absent: 128, the ARMv7-M minimum; the F405 table
+   says 512, the H7 family 1024); `[[memory]]` (`name`, `kind` flash/ram,
+   `origin`, `length`, `dma`: the controllers that reach it, absent = not
+   said); `[periph.<name>]` (`base`, `stride` + `count` for the GPIO
+   ports, `enable = { register, bit }` with an absolute register address,
+   `ip` the IP block and version); `[reset]` (register, clear bit, one bit
+   per cause); `[dma_mux] pool` (per controller: `dma`, `streams`, the
+   multiplexer `channel` of stream 0); `[dma.<request>] request` (the
+   DMAMUX request number) as the second form of a DMA entry; `[power]
+   supplies`. Lint checks each against the table itself (`check_table`):
+   one DMA form per table (fixed `options` without a pool, `request` with
+   one), no overlapping memory, `[shared]` and `[flash]` inside a region,
+   bits inside 32, known supply names.
+2. **One family file** (`[mcu] extends = "family/stm32h7"`,
+   `mcu/family/stm32h7.toml`): the H743 and H757 share pins, DMA requests,
+   the pool, memory, peripheral bases and reset flags (compared in the
+   metadata of both chips: equal); each chip file adds its cores, its
+   `[shared]` region, its supplies and its embassy chip. Tables merge key
+   by key, arrays replace; one level only. `oxi_board::mcu::load` reads
+   it (boardlint uses it; `crates/firmware/build.rs` still reads the F405
+   table with `parse`, which BC7c changes when it reads H7 tables).
+3. **The board file** gains, all optional: `[board] supply`, required when
+   the MCU offers more than one (a wrong value can hang the boot);
+   `[[power]]` (`name`, `pin`, `active_low`, `settle_ms`; switched in file
+   order, so the order is data); `[bus.spiN] idle_cs` (pins held high
+   before the bus is used; an I2C bus refuses them); `[storage.<use>]`
+   (`kind = "fram"`, `bus`, `cs`, optional `size`: absent means the driver
+   reads the chip's identification); `[heater]` (`pin` + `active_low`, or
+   `coprocessor = true` for a heater the IO co-processor drives, as on
+   both Cubes; `target_c`). A storage chip must not share a bus with an
+   IMU (the log-flash rule). Every new pin counts in the pin-conflict
+   check.
+4. **Open question 8, decided in the schema:** `[sensor.<x>] alternatives
+   = ["icm45686"]`: the chips that may sit at the same chip select, tried
+   after `type` by their own identity check at boot (the WHO_AM_I register
+   and value are the driver's, not the board's). A known driver must fit
+   the family and bus like `type`; an id with no driver yet is a warning
+   (the firmware then reports "not a chip I drive" and leaves the sensor
+   unused), so the Orange+ file can say it now. Different selects (the
+   Orange+'s third IMU at PC2 or PG1) are not alternatives: they are two
+   sensors or idle selects.
+5. **A chip on an interface its driver does not read yet:** the driver
+   manifest gains `other_buses` (`ms5611`: `["spi"]`, read by boardlint,
+   ignored by the generator). A board may then wire the chip there: a
+   warning, not an error; the image carries the sensor on its SPI bus.
+6. **DMA with a multiplexer:** a request with a number may take any pool
+   stream, in pool order; the solver's label is `dmaD.sS.rR` and the image's
+   DMA triple carries the request number where the F4 carries the channel
+   (the firmware is built for one family, so the byte's meaning is fixed by
+   the build). On a pool table the solver also reserves every UART's
+   receive stream (`<uart>_rx`), since nothing is fixed in platform code
+   there; on fixed-slot tables the F4 map stays in `uart.rs` until BC7c can
+   move it without changing the F405's picks.
+7. **Board image: a separate S1 block**, not more records in the base
+   payload: `OXS1`, `u16` version 1, `u16` length, records, CRC-32, placed
+   right after the base image's CRC. `BoardImage::decode` reads only the
+   length its header gives, so it, and the F405 firmware, are unchanged
+   (the F405 `.bin` is byte-identical before and after this package); a
+   board without S1 data has no block, so the three F405 images are
+   byte-identical (a test compares them with the copies in
+   `crates/board/tests/golden/`). `BoardSetup::decode` (no_std, fixed
+   capacity) reads the block: supply, power switches, idle selects per
+   bus, sensor alternatives, storage, heater, UART receive streams. The
+   cost: a firmware from before S1 ignores the block instead of refusing
+   it; it is refused anyway by the board's MCU name, and firmware and image
+   are flashed together.
+8. **Facts and their status.** H7 values were extracted by a script from
+   `stm32-metapac` 21.0.0's metadata files (H743ZI, H743VI, H757ZI-CM7;
+   RCC register files for the bit numbers), F405 S1 values from its F405RG
+   metadata, and agree with the constants in today's F4 code (a test
+   checks the GPIO, TIM8 and IWDG bases and the reset bits). ST's reference
+   manuals and datasheets were not opened: every new entry is `verified =
+   false`. The H743's package is not known (the `embassy_chip` is the ZI;
+   ZI and VI agree on every listed entry the Cube Orange uses). Board
+   facts are from ArduPilot's hwdef (reading log) and agree with the bench
+   read above.
+9. **Outputs:** the six AUX outputs are `protocol = "pwm"` on both Cubes
+   (no DMA: DShot on the H7 is a later package); the stream pool then
+   holds the six SPI and five UART receive streams (11 of 16).

@@ -59,6 +59,10 @@ code, the code is given.
 | **Board file** | `boards/*.toml`: a board described as data (buses, UARTs, sensors, outputs, LED). |
 | **MCU table** | `mcu/*.toml`: what each pin of an MCU can do; boardlint checks board files against it. |
 | **Board image** | The binary form of a board file (`OXB1`, CRC-32), built by `boardlint` and flashed to sector 11; `.oxb` is its file extension. |
+| **Schema S1** | The board and MCU table fields an STM32H7 board needs (ADR-0033 BC7b): supply, power switches, idle chip selects, storage, heater, sensor alternatives, memory, peripheral bases, DMAMUX. Carried in the image's separate `OXS1` block, read by `BoardSetup::decode`. |
+| **Family file** | `mcu/family/<family>.toml`: what the members of an MCU family share, read before a chip table that names it in `[mcu] extends`. |
+| **DMAMUX** | The STM32H7's DMA request multiplexer: any stream of DMA1/DMA2 takes any request by number (`[dma_mux]` pool, `[dma.<request>] request`), where the F4 has fixed (stream, channel) slots. |
+| **Idle chip select** | A select of a part on an SPI bus that no listed sensor drives (`idle_cs`); held high so the part stays off the bus. |
 | **Driver manifest** | `crates/drivers/manifest.toml`: the drivers that exist; `build.rs` generates the driver enums from it (ADR-0007). |
 | **Rotation** | A sensor's mounting in the board file, with Betaflight's names (`cw0` .. `cw270_flip`). |
 | **Firmware stamp** | Length and CRC-32 written into the binary by `fwstamp` and checked at boot; "unstamped" is a development build, a mismatch a platform fault. |

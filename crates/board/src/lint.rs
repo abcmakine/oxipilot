@@ -228,6 +228,149 @@ fn check_osd(board: &BoardDef, r: &mut Report) {
     }
 }
 
+/// Whether `s` is a name of the `[a-z0-9_]` form (power rails).
+fn plain_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Schema S1 (ADR-0033): the supply, power switches, storage chips, the
+/// heater and sensor alternatives. Their pins are checked with the other
+/// usages.
+fn check_s1(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog, r: &mut Report) {
+    use crate::board::{STORAGE_KINDS, SUPPLIES};
+    if let Some(s) = &board.board.supply {
+        let offered: &[String] = mcu.power.as_ref().map_or(&[], |p| &p.supplies);
+        if !SUPPLIES.contains(&s.as_str()) {
+            r.schema(format!(
+                "board.supply = \"{s}\": unknown supply configuration (known: {})",
+                SUPPLIES.join(", ")
+            ));
+        } else if !offered.contains(s) {
+            r.schema(format!(
+                "board.supply = \"{s}\": the {} table offers {}",
+                mcu.mcu.name,
+                if offered.is_empty() {
+                    "no supply configuration to choose ([power] supplies)".to_string()
+                } else {
+                    offered.join(", ")
+                }
+            ));
+        }
+    } else if mcu.power.as_ref().is_some_and(|p| p.supplies.len() > 1) {
+        r.schema(format!(
+            "board.supply is required: the {} power block can be wired as {} (a wrong value can hang the boot)",
+            mcu.mcu.name,
+            mcu.power.as_ref().map_or(String::new(), |p| p.supplies.join(", "))
+        ));
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for (i, p) in board.power.iter().enumerate() {
+        if !plain_name(&p.name) {
+            r.schema(format!(
+                "power[{i}].name = \"{}\": lowercase letters, digits and '_'",
+                p.name
+            ));
+        } else if names.contains(&p.name.as_str()) {
+            r.schema(format!("power[{i}].name = \"{}\": listed twice", p.name));
+        }
+        names.push(&p.name);
+        if p.settle_ms > 1000 {
+            r.schema(format!(
+                "power[{i}].settle_ms = {}: expected 0..=1000 ms",
+                p.settle_ms
+            ));
+        }
+    }
+    for (name, s) in &board.storage {
+        if !STORAGE_KINDS.contains(&s.kind.as_str()) {
+            r.schema(format!(
+                "storage.{name}.kind = \"{}\": unknown storage kind (known: {})",
+                s.kind,
+                STORAGE_KINDS.join(", ")
+            ));
+        }
+        match board.bus.get(&s.bus).map(|_| bus_kind(&s.bus)) {
+            None => r.schema(format!(
+                "storage.{name}.bus = \"{}\": no such [bus.{}] is defined",
+                s.bus, s.bus
+            )),
+            Some(Some("spi")) => {}
+            Some(_) => r.schema(format!(
+                "storage.{name}.bus = \"{}\": the storage chip needs an SPI bus",
+                s.bus
+            )),
+        }
+        // As the log flash: written from thread mode, it must not share a
+        // bus with an IMU the control interrupt reads.
+        for (iname, _) in board
+            .sensor
+            .iter()
+            .filter(|(k, i)| family_of(k) == "imu" && i.bus == s.bus)
+        {
+            r.schema(format!(
+                "storage.{name} and sensor.{iname} share bus `{}`: the storage chip needs a bus without an IMU",
+                s.bus
+            ));
+        }
+        if s.size == Some(0) {
+            r.schema(format!("storage.{name}.size = 0: must be above 0"));
+        }
+    }
+    if let Some(h) = &board.heater {
+        match (&h.pin, h.coprocessor, h.active_low) {
+            (Some(_), false, Some(_)) | (None, true, None) => {}
+            (Some(_), true, _) | (None, false, _) => r.schema(
+                "[heater]: give either a pin of this MCU or coprocessor = true".to_string(),
+            ),
+            (Some(_), false, None) => {
+                r.schema("heater.active_low is required with heater.pin".to_string());
+            }
+            (None, true, Some(_)) => {
+                r.schema("heater.active_low belongs to heater.pin".to_string());
+            }
+        }
+        if let Some(t) = h.target_c
+            && !(20..=80).contains(&t)
+        {
+            r.schema(format!("heater.target_c = {t}: expected 20..=80 C"));
+        }
+    }
+    for (key, s) in &board.sensor {
+        let family = family_of(key);
+        for (i, alt) in s.alternatives.iter().enumerate() {
+            let at = format!("sensor.{key}.alternatives[{i}] = \"{alt}\"");
+            if *alt == s.kind || s.alternatives[..i].contains(alt) {
+                r.schema(format!("{at}: listed twice"));
+                continue;
+            }
+            match drivers.get(family, alt) {
+                Some(_) => check_driver(r, drivers, key, alt, bus_kind(&s.bus)),
+                None if drivers.find(alt).is_some() => r.schema(format!(
+                    "{at}: a driver of another family, not {family}"
+                )),
+                None if alt.is_empty()
+                    || !alt
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') =>
+                {
+                    r.schema(format!(
+                        "{at}: a chip id is lowercase letters, digits and '-'"
+                    ));
+                }
+                None => r.push(
+                    Severity::Warning,
+                    Level::Schema,
+                    format!(
+                        "{at}: no {family} driver for this chip yet; if the chip at this place is one, the firmware reports it and leaves sensor.{key} unused"
+                    ),
+                ),
+            }
+        }
+    }
+}
+
 fn check_log_flash_bus(board: &BoardDef, r: &mut Report) {
     use crate::drivers::family_of;
     for (fname, f) in board.sensor.iter().filter(|(k, _)| family_of(k) == "flash") {
@@ -349,6 +492,19 @@ fn check_driver(r: &mut Report, drivers: &DriverCatalog, key: &str, id: &str, bu
         Some(d) => {
             if let Some(b) = bus
                 && b != d.bus
+                && d.other_buses.iter().any(|o| o == b)
+            {
+                r.push(
+                    Severity::Warning,
+                    Level::Schema,
+                    format!(
+                        "sensor.{key}.type = \"{id}\": the chip also has an {} interface, but the driver reads it over {} only: the sensor is listed, not read",
+                        b.to_uppercase(),
+                        d.bus.to_uppercase()
+                    ),
+                );
+            } else if let Some(b) = bus
+                && b != d.bus
             {
                 r.schema(format!(
                     "sensor.{key}.type = \"{id}\": driver expects a {} bus, sensor is on {b}",
@@ -389,7 +545,11 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
         ));
     }
 
-    check_board_values(board, &mut r);
+    for m in crate::mcu::check_table(mcu) {
+        r.schema(format!("mcu/{}.toml: {m}", mcu.mcu.name));
+    }
+    check_board_values(board, mcu, &mut r);
+    check_s1(board, mcu, drivers, &mut r);
     let usages = collect_usages(board, mcu, &mut r);
     check_conflicts(&usages, mcu, &mut r);
     check_i2c_addresses(board, &mut r);
@@ -411,18 +571,17 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
     r
 }
 
-/// The Cortex-M vector table must sit on a boundary of its size rounded up
-/// to a power of two; 512 bytes covers every STM32F4 (up to 128 vectors).
-const VECTOR_TABLE_ALIGN: u32 = 512;
-
 /// Plain values: the application offset, the loop rate, output
 /// frequencies, UART extras.
-fn check_board_values(board: &BoardDef, r: &mut Report) {
+fn check_board_values(board: &BoardDef, mcu: &McuDef, r: &mut Report) {
+    // The Cortex-M vector table sits on a boundary of its size rounded up
+    // to a power of two: the MCU table's `vector_table_align`.
+    let align = mcu.vector_table_align();
     if let Some(off) = board.board.app_offset
-        && off % VECTOR_TABLE_ALIGN != 0
+        && off % align != 0
     {
         r.schema(format!(
-            "board.app_offset = {off:#x}: must be a multiple of {VECTOR_TABLE_ALIGN:#x} (vector table alignment)"
+            "board.app_offset = {off:#x}: must be a multiple of {align:#x} (vector table alignment)"
         ));
     }
     if let Some(hz) = board.board.loop_hz
@@ -545,6 +704,24 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
                 Some(format!("{name}_{s}")),
             );
         }
+        if !bus.idle_cs.is_empty() && bus_kind(name) != Some("spi") {
+            r.schema(format!(
+                "bus.{name}.idle_cs: chip selects belong to an SPI bus"
+            ));
+        }
+        for (i, pin) in bus.idle_cs.iter().enumerate() {
+            add(r, pin, format!("bus.{name}.idle_cs[{i}]"), None);
+        }
+    }
+
+    for (i, p) in board.power.iter().enumerate() {
+        add(r, &p.pin, format!("power[{i}] {}", p.name), None);
+    }
+    for (name, s) in &board.storage {
+        add(r, &s.cs, format!("storage.{name}.cs"), None);
+    }
+    if let Some(pin) = board.heater.as_ref().and_then(|h| h.pin.as_ref()) {
+        add(r, pin, "heater.pin".to_string(), None);
     }
 
     for (name, u) in &board.uart {
@@ -723,12 +900,45 @@ fn build_requests(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Request
             };
             reqs.push(Request {
                 name: req,
-                options: d
-                    .options
+                options: mcu
+                    .dma_choices(d)
                     .iter()
                     .map(|s| Choice {
-                        label: s.to_string(),
-                        res: std::vec![Res::Exclusive(stream_key(s))],
+                        label: s.label(),
+                        res: std::vec![Res::Exclusive(s.stream_key())],
+                    })
+                    .collect(),
+            });
+        }
+    }
+
+    // With a request multiplexer nothing is fixed in the platform code: a
+    // UART's receive stream comes from the pool too, so the solver
+    // reserves it (schema S1). On fixed-slot tables (F4) the platform keeps
+    // its own map until it moves into the table (ADR-0033 BC7b notes).
+    if mcu.dma_mux.is_some() {
+        for name in board
+            .uart
+            .iter()
+            .filter(|(_, u)| u.rx.is_some())
+            .map(|(n, _)| n)
+        {
+            let req = format!("{name}_rx");
+            let Some(d) = mcu.dma.get(&req) else {
+                r.resource(format!(
+                    "uart.{name}: DMA request {req} is not in the {} table",
+                    mcu.mcu.name
+                ));
+                continue;
+            };
+            reqs.push(Request {
+                name: req,
+                options: mcu
+                    .dma_choices(d)
+                    .iter()
+                    .map(|s| Choice {
+                        label: s.label(),
+                        res: std::vec![Res::Exclusive(s.stream_key())],
                     })
                     .collect(),
             });
@@ -769,11 +979,11 @@ fn build_requests(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Request
                 match mcu.dma.get(ch) {
                     None => missing_dma.push(ch),
                     Some(d) => {
-                        for s in &d.options {
+                        for s in mcu.dma_choices(d) {
                             let mut res = base.clone();
-                            res.push(Res::Exclusive(stream_key(s)));
+                            res.push(Res::Exclusive(s.stream_key()));
                             options.push(Choice {
-                                label: format!("{ch} + {s}"),
+                                label: format!("{ch} + {}", s.label()),
                                 res,
                             });
                         }
@@ -798,10 +1008,6 @@ fn build_requests(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Request
         }
     }
     reqs
-}
-
-fn stream_key(s: &crate::DmaSlot) -> String {
-    format!("dma{}.s{}", s.dma, s.stream)
 }
 
 fn compatible(held: &[(Res, usize)], res: &[Res]) -> bool {
@@ -945,15 +1151,15 @@ fn solve_capture(board: &BoardDef, mcu: &McuDef, reqs: &[Request], r: &mut Repor
                     .filter(|t| t[3..].bytes().all(|b| b.is_ascii_digit()))
             });
             let Some(tim) = tim else { continue };
-            for s in d
-                .options
-                .iter()
+            for s in mcu
+                .dma_choices(d)
+                .into_iter()
                 .filter(|s| mcu.mcu.gpio_dma.contains(&s.dma))
             {
                 options.push(Choice {
-                    label: format!("{name} + {s}"),
+                    label: format!("{name} + {}", s.label()),
                     res: std::vec![
-                        Res::Exclusive(stream_key(s)),
+                        Res::Exclusive(s.stream_key()),
                         Res::Exclusive(name.clone()),
                         Res::Shared(tim.to_string(), "bdshot capture".to_string()),
                     ],
@@ -1016,13 +1222,28 @@ fn warn_unverified(
     dma.retain(|d| mcu.dma.get(d).is_some_and(|x| !x.verified));
     dma.sort();
     dma.dedup();
+    // Schema S1 sections a board relies on.
+    let mut other: Vec<&str> = Vec::new();
+    let uses_dma = reqs.iter().any(|q| mcu.dma.contains_key(&q.name))
+        || board.out.values().any(|o| o.protocol.needs_dma());
+    if uses_dma && mcu.dma_mux.as_ref().is_some_and(|m| !m.verified) {
+        other.push("dma_mux");
+    }
+    if board.board.supply.is_some() && mcu.power.as_ref().is_some_and(|p| !p.verified) {
+        other.push("power");
+    }
 
-    if !pins.is_empty() || !dma.is_empty() {
+    if !pins.is_empty() || !dma.is_empty() || !other.is_empty() {
+        let other = if other.is_empty() {
+            String::new()
+        } else {
+            format!(", other: [{}]", other.join(", "))
+        };
         r.push(
             Severity::Warning,
             Level::Resource,
             format!(
-                "unverified {} entries in use — pin: [{}], dma: [{}]",
+                "unverified {} entries in use — pin: [{}], dma: [{}]{other}",
                 mcu.mcu.name,
                 pins.join(", "),
                 dma.join(", ")
@@ -1039,6 +1260,7 @@ mod tests {
 [mcu]
 name = "testmcu"
 source = "test"
+vector_table_align = 512
 [pin.PA0]
 af = { tim1_ch1 = 1, tim1_ch1n = 2 }
 verified = true
@@ -1345,6 +1567,369 @@ current = \"PC1\"");
 
     fn says(r: &Report, text: &str) -> bool {
         r.diagnostics.iter().any(|d| d.message.contains(text))
+    }
+
+    /// An MCU with a DMA multiplexer and a power block (schema S1).
+    const MUX: &str = r#"
+[mcu]
+name = "muxmcu"
+source = "test"
+[power]
+supplies = ["ldo", "direct_smps"]
+verified = true
+[dma_mux]
+pool = [{ dma = 1, streams = 2, channel = 0 }, { dma = 2, streams = 1, channel = 2 }]
+verified = true
+[pin.PA0]
+af = { spi1_sck = 5 }
+verified = true
+[pin.PA1]
+af = { spi1_miso = 5 }
+verified = true
+[pin.PA2]
+af = { spi1_mosi = 5 }
+verified = true
+[pin.PB0]
+af = { usart2_tx = 7 }
+verified = true
+[pin.PB1]
+af = { usart2_rx = 7 }
+verified = true
+[pin.PB2]
+af = { usart3_rx = 7 }
+verified = true
+[pin.PC0]
+af = {}
+verified = true
+[pin.PC1]
+af = {}
+verified = true
+[pin.PC2]
+af = {}
+verified = true
+[pin.PC3]
+af = {}
+verified = true
+[dma.spi1_rx]
+request = 37
+verified = true
+[dma.spi1_tx]
+request = 38
+verified = true
+[dma.usart2_rx]
+request = 43
+verified = true
+"#;
+
+    const SPI1: &str = "[bus.spi1]\nsck = \"PA0\"\nmiso = \"PA1\"\nmosi = \"PA2\"\n";
+
+    fn run_on(mcu: &str, board_text: &str) -> Report {
+        let mcu = crate::mcu::parse(mcu).unwrap();
+        let text = std::format!(
+            "[board]\nname = \"T\"\nmcu = \"{}\"\nuid = \"t\"\n{board_text}",
+            mcu.mcu.name
+        );
+        let drivers =
+            crate::drivers::DriverCatalog::parse(include_str!("../../drivers/manifest.toml"))
+                .unwrap();
+        lint(&crate::board::parse(&text).unwrap(), &mcu, &drivers)
+    }
+
+    fn errors(r: &Report) -> Vec<String> {
+        r.diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.message.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_multiplexer_board_takes_pool_streams_for_spi_and_uart_receive() {
+        let r = run_on(
+            MUX,
+            &std::format!("supply = \"ldo\"\n{SPI1}[uart.usart2]\ntx = \"PB0\"\nrx = \"PB1\"\n"),
+        );
+        assert!(!r.has_errors(), "{:?}", r.diagnostics);
+        assert_eq!(
+            r.assignment,
+            std::vec![
+                ("spi1_rx".into(), "dma1.s0.r37".into()),
+                ("spi1_tx".into(), "dma1.s1.r38".into()),
+                ("usart2_rx".into(), "dma2.s0.r43".into()),
+            ]
+        );
+        // Every request verified, the pool too: no warning.
+        assert!(r.diagnostics.is_empty(), "{:?}", r.diagnostics);
+    }
+
+    #[test]
+    fn a_multiplexer_board_runs_out_of_streams_or_requests() {
+        // usart3 has no request number in the table.
+        let r = run_on(MUX, "supply = \"ldo\"\n[uart.usart3]\nrx = \"PB2\"\n");
+        assert!(says(
+            &r,
+            "uart.usart3: DMA request usart3_rx is not in the muxmcu table"
+        ));
+        // Three streams in the pool: two SPI buses and a UART need four.
+        let mux = MUX.replace("streams = 2", "streams = 1");
+        let r = run_on(
+            &mux,
+            &std::format!("supply = \"ldo\"\n{SPI1}[uart.usart2]\ntx = \"PB0\"\nrx = \"PB1\"\n"),
+        );
+        assert!(
+            says(&r, "usart2_rx: no timer/DMA choice without a conflict"),
+            "{:?}",
+            r.diagnostics
+        );
+    }
+
+    #[test]
+    fn the_supply_must_be_one_the_mcu_offers() {
+        assert!(says(
+            &run_on(MUX, "supply = \"smps\""),
+            "unknown supply configuration"
+        ));
+        assert!(says(
+            &run_on(MUX, "supply = \"bypass\""),
+            "the muxmcu table offers ldo, direct_smps"
+        ));
+        assert!(says(&run_on(MUX, ""), "board.supply is required"));
+        assert!(says(
+            &run("supply = \"ldo\""),
+            "offers no supply configuration"
+        ));
+        assert!(!run_on(MUX, "supply = \"direct_smps\"").has_errors());
+        // A table without a power block needs none.
+        assert!(!run("").has_errors());
+    }
+
+    #[test]
+    fn power_switches_are_named_once_timed_and_own_their_pins() {
+        let sw = |name: &str, pin: &str, settle: u16| {
+            std::format!(
+                "[[power]]\nname = \"{name}\"\npin = \"{pin}\"\nactive_low = true\nsettle_ms = {settle}\n"
+            )
+        };
+        let ok = std::format!(
+            "supply = \"ldo\"\n{}{}",
+            sw("a_5v", "PC0", 0),
+            sw("b", "PC1", 20)
+        );
+        assert!(
+            !run_on(MUX, &ok).has_errors(),
+            "{:?}",
+            run_on(MUX, &ok).diagnostics
+        );
+        let bad = std::format!(
+            "supply = \"ldo\"\n{}{}{}{}",
+            sw("Rail", "PC0", 0),
+            sw("b", "PC1", 2000),
+            sw("b", "PC2", 0),
+            sw("c", "PC2", 0)
+        );
+        let e = errors(&run_on(MUX, &bad));
+        for want in [
+            "power[0].name = \"Rail\"",
+            "power[1].settle_ms = 2000",
+            "power[2].name = \"b\": listed twice",
+            "PC2 is used in two places: power[2] b and power[3] c",
+        ] {
+            assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+        }
+        // active_low is required.
+        assert!(
+            crate::board::parse("[board]\nname = \"T\"\nmcu = \"x\"\nuid = \"t\"\n[[power]]\nname = \"a\"\npin = \"PC0\"\n")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn idle_selects_belong_to_an_spi_bus_and_to_no_one_else() {
+        let r = run_on(
+            MUX,
+            &std::format!(
+                "supply = \"ldo\"\n{SPI1}idle_cs = [\"PC0\", \"PC1\"]\n[sensor.imu0]\ntype = \"icm42688p\"\nbus = \"spi1\"\ncs = \"PC2\"\n"
+            ),
+        );
+        assert!(!r.has_errors(), "{:?}", r.diagnostics);
+        let r = run_on(
+            MUX,
+            &std::format!(
+                "supply = \"ldo\"\n{SPI1}idle_cs = [\"PC2\"]\n[sensor.imu0]\ntype = \"icm42688p\"\nbus = \"spi1\"\ncs = \"PC2\"\n"
+            ),
+        );
+        assert!(says(&r, "PC2 is used in two places"), "{:?}", r.diagnostics);
+        let r = run("[bus.i2c1]\nscl = \"PA0\"\nsda = \"PA1\"\nidle_cs = [\"PC1\"]\n");
+        assert!(says(
+            &r,
+            "bus.i2c1.idle_cs: chip selects belong to an SPI bus"
+        ));
+    }
+
+    #[test]
+    fn a_storage_chip_needs_a_known_kind_and_an_spi_bus_without_an_imu() {
+        let st = |kind: &str, bus: &str| {
+            std::format!("[storage.params]\nkind = \"{kind}\"\nbus = \"{bus}\"\ncs = \"PC0\"\n")
+        };
+        let ok = std::format!("supply = \"ldo\"\n{SPI1}{}", st("fram", "spi1"));
+        assert!(
+            !run_on(MUX, &ok).has_errors(),
+            "{:?}",
+            run_on(MUX, &ok).diagnostics
+        );
+        assert!(says(
+            &run_on(
+                MUX,
+                &std::format!("supply = \"ldo\"\n{SPI1}{}", st("eeprom", "spi1"))
+            ),
+            "unknown storage kind"
+        ));
+        assert!(says(
+            &run_on(
+                MUX,
+                &std::format!("supply = \"ldo\"\n{}", st("fram", "spi2"))
+            ),
+            "no such [bus.spi2]"
+        ));
+        let r = run_on(
+            MUX,
+            &std::format!(
+                "supply = \"ldo\"\n{SPI1}{}[sensor.imu0]\ntype = \"icm42688p\"\nbus = \"spi1\"\ncs = \"PC1\"\n",
+                st("fram", "spi1")
+            ),
+        );
+        assert!(says(&r, "storage.params and sensor.imu0 share bus `spi1`"));
+        let r = run_on(
+            MUX,
+            &std::format!("supply = \"ldo\"\n{SPI1}{}size = 0\n", st("fram", "spi1")),
+        );
+        assert!(says(&r, "storage.params.size = 0"));
+        let r = run(
+            "[bus.i2c1]\nscl = \"PA0\"\nsda = \"PA1\"\n[storage.params]\nkind = \"fram\"\nbus = \"i2c1\"\ncs = \"PC1\"\n",
+        );
+        assert!(says(&r, "the storage chip needs an SPI bus"));
+    }
+
+    #[test]
+    fn a_heater_is_a_pin_or_the_coprocessor_not_both() {
+        assert!(!run("[heater]\ncoprocessor = true\ntarget_c = 45").has_errors());
+        assert!(!run("[heater]\npin = \"PC1\"\nactive_low = false").has_errors());
+        for (text, want) in [
+            (
+                "[heater]\ntarget_c = 45",
+                "either a pin of this MCU or coprocessor",
+            ),
+            (
+                "[heater]\npin = \"PC1\"\nactive_low = true\ncoprocessor = true",
+                "either a pin",
+            ),
+            ("[heater]\npin = \"PC1\"", "heater.active_low is required"),
+            (
+                "[heater]\ncoprocessor = true\nactive_low = true",
+                "belongs to heater.pin",
+            ),
+            (
+                "[heater]\ncoprocessor = true\ntarget_c = 90",
+                "heater.target_c = 90",
+            ),
+            (
+                "[heater]\npin = \"PC1\"\nactive_low = true\n[adc]\nbattery = \"PC1\"",
+                "PC1 is used in two places",
+            ),
+        ] {
+            assert!(
+                says(&run(text), want),
+                "{want}: {:?}",
+                run(text).diagnostics
+            );
+        }
+    }
+
+    #[test]
+    fn alternatives_are_checked_like_the_type_and_an_unknown_chip_is_a_warning() {
+        let imu = |alts: &str| {
+            run_on(
+                MUX,
+                &std::format!(
+                    "supply = \"ldo\"\n{SPI1}[sensor.imu0]\ntype = \"icm42688p\"\nalternatives = [{alts}]\nbus = \"spi1\"\ncs = \"PC0\"\n"
+                ),
+            )
+        };
+        let r = imu("\"icm20602\", \"icm45686\"");
+        assert!(!r.has_errors(), "{:?}", r.diagnostics);
+        assert!(r.diagnostics.iter().any(|d| {
+            d.severity == Severity::Warning
+                && d.message
+                    .contains("alternatives[1] = \"icm45686\": no imu driver for this chip yet")
+        }));
+        assert!(says(&imu("\"icm42688p\""), "listed twice"));
+        assert!(says(&imu("\"icm20602\", \"icm20602\""), "listed twice"));
+        assert!(says(
+            &imu("\"dps310\""),
+            "a driver of another family, not imu"
+        ));
+        assert!(says(&imu("\"ICM 45686\""), "a chip id is lowercase"));
+        assert!(says(&imu("\"bmi088\""), "driver expects a i2c bus"));
+        assert!(says(&imu("\"mock-imu\""), "test-only driver"));
+    }
+
+    #[test]
+    fn a_chip_on_an_interface_its_driver_does_not_read_yet_is_a_warning() {
+        // MS5611: an I2C driver, the chip also speaks SPI.
+        let r = run_on(
+            MUX,
+            &std::format!(
+                "supply = \"ldo\"\n{SPI1}[sensor.baro0]\ntype = \"ms5611\"\nbus = \"spi1\"\ncs = \"PC0\"\n"
+            ),
+        );
+        assert!(!r.has_errors(), "{:?}", r.diagnostics);
+        assert!(says(
+            &r,
+            "the chip also has an SPI interface, but the driver reads it over I2C only"
+        ));
+        // DPS310: no other interface listed, still an error.
+        let r = run_on(
+            MUX,
+            &std::format!(
+                "supply = \"ldo\"\n{SPI1}[sensor.baro0]\ntype = \"dps310\"\nbus = \"spi1\"\ncs = \"PC0\"\n"
+            ),
+        );
+        assert!(says(&r, "driver expects a i2c bus, sensor is on spi"));
+    }
+
+    #[test]
+    fn a_broken_mcu_table_is_reported_on_its_boards() {
+        let r = run_on(
+            &MUX.replace(
+                "[dma.spi1_rx]\nrequest = 37",
+                "[dma.spi1_rx]\noptions = [{ dma = 1, stream = 0, channel = 3 }]",
+            ),
+            "supply = \"ldo\"",
+        );
+        assert!(
+            says(
+                &r,
+                "mcu/muxmcu.toml: [dma.spi1_rx] options: the table has a [dma_mux]"
+            ),
+            "{:?}",
+            r.diagnostics
+        );
+    }
+
+    #[test]
+    fn the_vector_table_alignment_comes_from_the_table() {
+        let mcu = MCU.replace("vector_table_align = 512", "vector_table_align = 1024");
+        assert!(says(
+            &run_on(&mcu, "app_offset = 0x4200"),
+            "multiple of 0x400"
+        ));
+        // Without the field: the architecture's 128 bytes.
+        let mcu = MCU.replace("vector_table_align = 512\n", "");
+        assert!(!run_on(&mcu, "app_offset = 0x4080").has_errors());
+        assert!(says(
+            &run_on(&mcu, "app_offset = 0x4040"),
+            "multiple of 0x80"
+        ));
     }
 
     #[test]

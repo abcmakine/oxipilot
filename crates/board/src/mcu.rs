@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::format;
-use std::string::String;
+use std::string::{String, ToString};
 use std::vec::Vec;
 
 use serde::Deserialize;
@@ -46,6 +46,244 @@ pub struct McuDef {
     /// Which sectors hold the parameter store (`[param_store]`, ADR-0034).
     #[serde(default)]
     pub param_store: Option<ParamStoreDef>,
+    /// The memory regions (`[[memory]]`, schema S1, ADR-0033), in address
+    /// order as the file lists them. Empty: the table does not say.
+    #[serde(default)]
+    pub memory: Vec<MemoryRegion>,
+    /// Peripherals of the modules both families share (`[periph.<name>]`,
+    /// schema S1): base address, instance stride and RCC enable bit.
+    #[serde(default)]
+    pub periph: BTreeMap<String, Periph>,
+    /// The reset-cause register and its flag bits (`[reset]`, schema S1).
+    #[serde(default)]
+    pub reset: Option<ResetFlags>,
+    /// A DMA request multiplexer (`[dma_mux]`, schema S1): every stream of
+    /// the pool takes any request by number. Absent: fixed slots
+    /// (`[dma.*] options`, the STM32F4 form).
+    #[serde(default)]
+    pub dma_mux: Option<DmaMux>,
+    /// The supply configurations the MCU's power block offers (`[power]`,
+    /// schema S1). Absent: there is nothing to choose, and a board must
+    /// not give `board.supply`.
+    #[serde(default)]
+    pub power: Option<PowerDef>,
+}
+
+/// MCU families the platform layer has (or is getting) an implementation
+/// for (ADR-0033 Decision 1): the value of `[mcu] family`.
+pub const FAMILIES: &[&str] = &["stm32f4", "stm32h7"];
+
+/// The smallest vector-table alignment the ARMv7-M architecture allows
+/// (`VTOR.TBLOFF` starts at bit 7); used when a table gives no
+/// `vector_table_align`.
+pub const ARCH_VECTOR_TABLE_ALIGN: u32 = 128;
+
+/// One `[[memory]]` region.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryRegion {
+    /// Linker region name (upper case, digits, `_`): `DTCM`, `AXISRAM`.
+    pub name: String,
+    /// `flash` or `ram`.
+    pub kind: String,
+    /// First byte.
+    pub origin: u32,
+    /// Bytes.
+    pub length: u32,
+    /// The DMA controllers whose memory port reaches the region; `None`:
+    /// the table does not say (an empty list: none does, e.g. a TCM).
+    #[serde(default)]
+    pub dma: Option<Vec<u8>>,
+    /// Compared with the manufacturer's document.
+    #[serde(default)]
+    pub verified: bool,
+}
+
+/// One `[periph.<name>]` entry.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Periph {
+    /// Address of (the first) instance.
+    pub base: u32,
+    /// Distance between instances (`gpio`: the ports), with `count`.
+    #[serde(default)]
+    pub stride: Option<u32>,
+    /// Number of instances at `stride` (`gpio`: ports A, B, ...).
+    #[serde(default)]
+    pub count: Option<u8>,
+    /// The clock enable bit; with `count`, instance `n` is at `bit + n`.
+    #[serde(default)]
+    pub enable: Option<EnableBit>,
+    /// The IP block and version (`gpio_v2`, `timer_v3`, `dma_v1`): two
+    /// families share a module's code only where these agree.
+    #[serde(default)]
+    pub ip: Option<String>,
+    /// Compared with the manufacturer's document.
+    #[serde(default)]
+    pub verified: bool,
+}
+
+/// An RCC clock enable bit.
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct EnableBit {
+    /// Absolute address of the enable register.
+    pub register: u32,
+    /// Bit number.
+    pub bit: u8,
+}
+
+/// The `[reset]` section: where the reset cause is read and how it is
+/// cleared. Every flag is optional (a family without it leaves it out).
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResetFlags {
+    /// Absolute address of the reset status register.
+    pub register: u32,
+    /// The bit that clears the flags when written 1.
+    pub clear: u8,
+    /// Reset pin (NRST).
+    pub pin: Option<u8>,
+    /// Power-on / power-down reset.
+    pub power_on: Option<u8>,
+    /// Brown-out reset.
+    pub brownout: Option<u8>,
+    /// Software reset (`SYSRESETREQ`).
+    pub software: Option<u8>,
+    /// Independent watchdog.
+    pub watchdog: Option<u8>,
+    /// Window watchdog.
+    pub window_watchdog: Option<u8>,
+    /// Low-power management reset.
+    pub low_power: Option<u8>,
+    /// Compared with the manufacturer's document.
+    #[serde(default)]
+    pub verified: bool,
+}
+
+impl ResetFlags {
+    /// `(name, bit)` of every flag the table gives, clear bit first.
+    pub fn bits(&self) -> impl Iterator<Item = (&'static str, u8)> {
+        [
+            ("clear", Some(self.clear)),
+            ("pin", self.pin),
+            ("power_on", self.power_on),
+            ("brownout", self.brownout),
+            ("software", self.software),
+            ("watchdog", self.watchdog),
+            ("window_watchdog", self.window_watchdog),
+            ("low_power", self.low_power),
+        ]
+        .into_iter()
+        .filter_map(|(n, b)| b.map(|b| (n, b)))
+    }
+}
+
+/// The `[dma_mux]` section: the stream pool a request multiplexer serves.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DmaMux {
+    /// The controllers whose streams the multiplexer feeds, in the order
+    /// boardlint hands their streams out.
+    pub pool: Vec<MuxController>,
+    /// Compared with the manufacturer's document.
+    #[serde(default)]
+    pub verified: bool,
+}
+
+/// One controller of the DMAMUX pool.
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MuxController {
+    /// DMA controller number.
+    pub dma: u8,
+    /// Its streams (0..streams).
+    pub streams: u8,
+    /// The multiplexer channel of its stream 0 (stream `s` is channel
+    /// `channel + s`).
+    pub channel: u8,
+}
+
+/// The `[power]` section of an MCU table.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PowerDef {
+    /// The supply configurations the power block offers
+    /// ([`crate::board::SUPPLIES`] names).
+    pub supplies: Vec<String>,
+    /// Compared with the manufacturer's document.
+    #[serde(default)]
+    pub verified: bool,
+}
+
+/// A place a DMA request can be bound to, as boardlint offers it: a fixed
+/// slot, or a pool stream with the request number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DmaChoice {
+    /// Controller.
+    pub dma: u8,
+    /// Stream.
+    pub stream: u8,
+    /// F4: the stream's channel; with a multiplexer: the request number.
+    pub line: u8,
+    /// Whether `line` is a multiplexer request number.
+    pub mux: bool,
+}
+
+impl DmaChoice {
+    /// The solver label: `dma2.s3.c3` (channel) or `dma1.s0.r37` (request).
+    #[must_use]
+    pub fn label(&self) -> String {
+        let k = if self.mux { 'r' } else { 'c' };
+        format!("dma{}.s{}.{k}{}", self.dma, self.stream, self.line)
+    }
+
+    /// The conflict unit: the stream.
+    #[must_use]
+    pub fn stream_key(&self) -> String {
+        format!("dma{}.s{}", self.dma, self.stream)
+    }
+}
+
+impl McuDef {
+    /// The vector-table alignment the table gives, else the
+    /// architecture's minimum.
+    #[must_use]
+    pub fn vector_table_align(&self) -> u32 {
+        self.mcu
+            .vector_table_align
+            .unwrap_or(ARCH_VECTOR_TABLE_ALIGN)
+    }
+
+    /// Every place request `d` can be bound to: its fixed slots, or every
+    /// stream of the multiplexer pool in pool order.
+    #[must_use]
+    pub fn dma_choices(&self, d: &DmaRequest) -> Vec<DmaChoice> {
+        match (d.request, &self.dma_mux) {
+            (Some(req), Some(mux)) => mux
+                .pool
+                .iter()
+                .flat_map(|c| {
+                    (0..c.streams).map(move |s| DmaChoice {
+                        dma: c.dma,
+                        stream: s,
+                        line: req,
+                        mux: true,
+                    })
+                })
+                .collect(),
+            _ => d
+                .options
+                .iter()
+                .map(|s| DmaChoice {
+                    dma: s.dma,
+                    stream: s.stream,
+                    line: s.channel,
+                    mux: false,
+                })
+                .collect(),
+        }
+    }
 }
 
 /// The `[flash]` section: the on-chip flash as erase sectors.
@@ -191,6 +429,22 @@ pub struct McuInfo {
     /// the MCU table does not say, and no board gets the capture.
     #[serde(default)]
     pub gpio_dma: Vec<u8>,
+    /// A file of facts this table shares with other members of its family
+    /// (`family/stm32h7`: `mcu/family/stm32h7.toml`), read first; this
+    /// file's values are laid over it ([`load`]; schema S1).
+    #[serde(default)]
+    pub extends: Option<String>,
+    /// The family's platform implementation ([`FAMILIES`]; schema S1).
+    #[serde(default)]
+    pub family: Option<String>,
+    /// The `embassy-stm32` chip feature the firmware is built with for
+    /// this table (`stm32f405rg`; schema S1).
+    #[serde(default)]
+    pub embassy_chip: Option<String>,
+    /// The vector table's alignment, bytes: its size rounded up to a power
+    /// of two (VTOR; schema S1). Absent: [`ARCH_VECTOR_TABLE_ALIGN`].
+    #[serde(default)]
+    pub vector_table_align: Option<u32>,
 }
 
 /// Capabilities of a pin.
@@ -209,12 +463,17 @@ pub struct PinCaps {
     pub verified: bool,
 }
 
-/// Options of a DMA request.
+/// Options of a DMA request: fixed slots (`options`, F4) or, on an MCU with
+/// `[dma_mux]`, the multiplexer's request number (`request`).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DmaRequest {
     /// Options; lint looks for a conflict-free one among them.
+    #[serde(default)]
     pub options: Vec<DmaSlot>,
+    /// The request number at the multiplexer (DMAMUX `DMAREQ_ID`).
+    #[serde(default)]
+    pub request: Option<u8>,
     /// Whether the entry was compared line by line with the source document.
     #[serde(default)]
     pub verified: bool,
@@ -223,6 +482,300 @@ pub struct DmaRequest {
 /// MCU table from TOML text.
 pub fn parse(text: &str) -> Result<McuDef, toml::de::Error> {
     toml::from_str(text)
+}
+
+/// Reads the MCU table at `path`, with the family file its `[mcu] extends`
+/// names (relative to the table's directory, `.toml` added) read first and
+/// this file laid over it: a table merges key by key into the family's,
+/// any other value (an array such as `[[core]]` or `[[memory]]` included)
+/// replaces the family's. One level only: a family file extends nothing.
+///
+/// # Errors
+/// An unreadable file, a TOML error, a family file that extends again, or
+/// a merged table that is not an MCU table; the text names the file.
+pub fn load(path: &std::path::Path) -> Result<McuDef, String> {
+    fn read(path: &std::path::Path) -> Result<toml::Table, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("MCU table {} unreadable: {e}", path.display()))?;
+        text.parse::<toml::Table>().map_err(|e| {
+            format!(
+                "MCU table {} is corrupt: {}",
+                path.display(),
+                e.to_string().trim_end()
+            )
+        })
+    }
+    fn merge(base: &mut toml::Table, over: toml::Table) {
+        for (k, v) in over {
+            match (base.get_mut(&k), v) {
+                (Some(toml::Value::Table(b)), toml::Value::Table(o)) => merge(b, o),
+                (_, v) => {
+                    base.insert(k, v);
+                }
+            }
+        }
+    }
+    let extends = |t: &toml::Table| {
+        t.get("mcu")
+            .and_then(|m| m.get("extends"))
+            .and_then(toml::Value::as_str)
+            .map(str::to_string)
+    };
+    let own = read(path)?;
+    let table = match extends(&own) {
+        None => own,
+        Some(name) => {
+            let fpath = path
+                .parent()
+                .unwrap_or(std::path::Path::new("."))
+                .join(format!("{name}.toml"));
+            let mut base = read(&fpath)?;
+            if extends(&base).is_some() {
+                return Err(format!(
+                    "MCU table {}: family file {} extends another (one level only)",
+                    path.display(),
+                    fpath.display()
+                ));
+            }
+            merge(&mut base, own);
+            base
+        }
+    };
+    toml::Value::Table(table).try_into::<McuDef>().map_err(|e| {
+        format!(
+            "MCU table {} is corrupt: {}",
+            path.display(),
+            e.to_string().trim_end()
+        )
+    })
+}
+
+fn linker_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// The schema-S1 checks of a table on its own (ADR-0033): what boardlint
+/// reports, prefixed with the table's file name, for every board on it.
+#[must_use]
+pub fn check_table(mcu: &McuDef) -> Vec<String> {
+    let mut e = Vec::new();
+    let info = &mcu.mcu;
+    if let Some(f) = &info.family
+        && !FAMILIES.contains(&f.as_str())
+    {
+        e.push(format!(
+            "[mcu] family = \"{f}\": unknown family (known: {})",
+            FAMILIES.join(", ")
+        ));
+    }
+    if let Some(c) = &info.embassy_chip
+        && (c.is_empty()
+            || !c
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+    {
+        e.push(format!(
+            "[mcu] embassy_chip = \"{c}\": an embassy-stm32 feature name (lowercase, digits, '-')"
+        ));
+    }
+    if let Some(a) = info.vector_table_align
+        && (!a.is_power_of_two() || a < ARCH_VECTOR_TABLE_ALIGN)
+    {
+        e.push(format!(
+            "[mcu] vector_table_align = {a}: a power of two of at least {ARCH_VECTOR_TABLE_ALIGN}"
+        ));
+    }
+    check_memory(mcu, &mut e);
+    check_periph(mcu, &mut e);
+    if let Some(r) = &mcu.reset {
+        if r.register % 4 != 0 {
+            e.push(format!(
+                "[reset] register = {:#x}: not word aligned",
+                r.register
+            ));
+        }
+        let mut seen: BTreeMap<u8, &str> = BTreeMap::new();
+        for (n, b) in r.bits() {
+            if b > 31 {
+                e.push(format!("[reset] {n} = {b}: a bit of a 32-bit register"));
+            } else if let Some(first) = seen.insert(b, n) {
+                e.push(format!("[reset] {n} = {b}: the same bit as {first}"));
+            }
+        }
+    }
+    check_dma_form(mcu, &mut e);
+    if let Some(p) = &mcu.power {
+        for s in &p.supplies {
+            if !crate::board::SUPPLIES.contains(&s.as_str()) {
+                e.push(format!(
+                    "[power] supplies: \"{s}\" is not a supply configuration (known: {})",
+                    crate::board::SUPPLIES.join(", ")
+                ));
+            }
+        }
+        if p.supplies.is_empty() {
+            e.push("[power] supplies: empty".into());
+        }
+    }
+    e
+}
+
+fn check_memory(mcu: &McuDef, e: &mut Vec<String>) {
+    let mut names: Vec<&str> = Vec::new();
+    for (i, m) in mcu.memory.iter().enumerate() {
+        let at = format!("[[memory]] {}", m.name);
+        if !linker_name(&m.name) {
+            e.push(format!(
+                "{at}: a linker region name (upper case, digits, '_')"
+            ));
+        }
+        if names.contains(&m.name.as_str()) {
+            e.push(format!("{at}: listed twice"));
+        }
+        names.push(&m.name);
+        if m.kind != "flash" && m.kind != "ram" {
+            e.push(format!("{at}: kind = \"{}\": `flash` or `ram`", m.kind));
+        }
+        if m.length == 0 || m.origin.checked_add(m.length - 1).is_none() {
+            e.push(format!(
+                "{at}: {:#x} + {:#x} is not a region of the 32-bit address space",
+                m.origin, m.length
+            ));
+            continue;
+        }
+        for o in &mcu.memory[..i] {
+            let end = |r: &MemoryRegion| u64::from(r.origin) + u64::from(r.length);
+            if u64::from(m.origin) < end(o) && u64::from(o.origin) < end(m) {
+                e.push(format!("{at} overlaps [[memory]] {}", o.name));
+            }
+        }
+    }
+    let inside = |kind: &str, origin: u32, length: u32| {
+        mcu.memory.iter().any(|m| {
+            m.kind == kind
+                && origin >= m.origin
+                && u64::from(origin) + u64::from(length)
+                    <= u64::from(m.origin) + u64::from(m.length)
+        })
+    };
+    if mcu.memory.is_empty() {
+        return;
+    }
+    if let Some(s) = &mcu.shared
+        && !inside("ram", s.origin, s.length)
+    {
+        e.push(format!(
+            "[shared] {} ({:#x}, {:#x} bytes) is in no ram region of [[memory]]",
+            s.region, s.origin, s.length
+        ));
+    }
+    if let Some(f) = &mcu.flash {
+        for (n, s) in f.sectors.iter().enumerate() {
+            if !inside("flash", s.origin, s.length) {
+                e.push(format!(
+                    "[flash] sector {n} ({:#x}) is in no flash region of [[memory]]",
+                    s.origin
+                ));
+            }
+        }
+    }
+}
+
+fn check_periph(mcu: &McuDef, e: &mut Vec<String>) {
+    for (name, p) in &mcu.periph {
+        let at = format!("[periph.{name}]");
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        {
+            e.push(format!("{at}: a lowercase peripheral name"));
+        }
+        if p.base % 4 != 0 {
+            e.push(format!("{at} base = {:#x}: not word aligned", p.base));
+        }
+        match (p.stride, p.count) {
+            (Some(s), Some(n)) => {
+                if s == 0 || s % 4 != 0 || n == 0 {
+                    e.push(format!(
+                        "{at}: stride {s:#x} and count {n} must be above 0, the stride word aligned"
+                    ));
+                } else if u64::from(p.base) + u64::from(s) * u64::from(n) > 1 << 32 {
+                    e.push(format!(
+                        "{at}: {n} instances at {s:#x} leave the address space"
+                    ));
+                }
+            }
+            (None, None) => {}
+            _ => e.push(format!("{at}: stride and count go together")),
+        }
+        if let Some(en) = p.enable {
+            let last = u32::from(en.bit) + u32::from(p.count.unwrap_or(1).max(1)) - 1;
+            if en.register % 4 != 0 {
+                e.push(format!(
+                    "{at} enable.register = {:#x}: not word aligned",
+                    en.register
+                ));
+            }
+            if last > 31 {
+                e.push(format!(
+                    "{at} enable.bit = {}: the last instance's bit {last} is past bit 31",
+                    en.bit
+                ));
+            }
+        }
+    }
+}
+
+/// One DMA form per table: fixed slots everywhere, or request numbers
+/// everywhere with a `[dma_mux]` pool.
+fn check_dma_form(mcu: &McuDef, e: &mut Vec<String>) {
+    if let Some(mux) = &mcu.dma_mux {
+        if mux.pool.is_empty() {
+            e.push("[dma_mux] pool: empty".into());
+        }
+        let mut channels: Vec<(u16, u16, u8)> = Vec::new();
+        for (i, c) in mux.pool.iter().enumerate() {
+            if c.dma == 0 || c.streams == 0 || c.streams > 16 {
+                e.push(format!(
+                    "[dma_mux] pool: dma {} with {} streams: a controller number above 0 and 1..=16 streams",
+                    c.dma, c.streams
+                ));
+            }
+            if mux.pool[..i].iter().any(|o| o.dma == c.dma) {
+                e.push(format!("[dma_mux] pool: dma {} twice", c.dma));
+            }
+            let (a, b) = (
+                u16::from(c.channel),
+                u16::from(c.channel) + u16::from(c.streams),
+            );
+            if let Some(&(_, _, o)) = channels.iter().find(|(x, y, _)| a < *y && *x < b) {
+                e.push(format!(
+                    "[dma_mux] pool: the channels of dma {} overlap those of dma {o}",
+                    c.dma
+                ));
+            }
+            channels.push((a, b, c.dma));
+        }
+    }
+    for (name, d) in &mcu.dma {
+        let mux = mcu.dma_mux.is_some();
+        match (d.request.is_some(), !d.options.is_empty()) {
+            (true, true) => e.push(format!(
+                "[dma.{name}]: fixed options and a request number; one form per entry"
+            )),
+            (false, false) => e.push(format!("[dma.{name}]: no options and no request")),
+            (true, false) if !mux => e.push(format!(
+                "[dma.{name}] request: a request number needs a [dma_mux] pool"
+            )),
+            (false, true) if mux => e.push(format!(
+                "[dma.{name}] options: the table has a [dma_mux]; give the request number instead of fixed slots"
+            )),
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -273,6 +826,258 @@ mod tests {
     fn slots_come_from_the_sector_list() {
         let s = slots("[param_store]\nsectors = [2, 0]\n").unwrap();
         assert_eq!((s[0].origin, s[0].length, s[1].sector), (0x1200, 0x200, 0));
+    }
+
+    fn table(name: &str) -> McuDef {
+        load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../mcu/{name}.toml")),
+        )
+        .unwrap()
+    }
+
+    /// The findings of `check_table` on `MIN` plus `extra`.
+    fn findings(extra: &str) -> Vec<String> {
+        check_table(&parse(&format!("{MIN}{extra}")).unwrap())
+    }
+
+    fn finds(extra: &str, want: &str) {
+        let f = findings(extra);
+        assert!(f.iter().any(|m| m.contains(want)), "{want}: {f:?}");
+    }
+
+    #[test]
+    fn every_real_table_passes_its_own_checks() {
+        for name in ["stm32f405", "stm32h743", "stm32h757"] {
+            let m = table(name);
+            assert_eq!(check_table(&m), Vec::<String>::new(), "{name}");
+            assert!(
+                m.mcu.family.is_some() && m.mcu.embassy_chip.is_some(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_two_h7_tables_agree_where_the_family_file_says_and_differ_in_their_own() {
+        let (a, b) = (table("stm32h743"), table("stm32h757"));
+        assert_eq!(a.mcu.family.as_deref(), Some("stm32h7"));
+        assert_eq!(
+            (a.mcu.name.as_str(), b.mcu.name.as_str()),
+            ("stm32h743", "stm32h757")
+        );
+        assert_eq!(a.memory, b.memory);
+        assert_eq!(a.periph, b.periph);
+        assert_eq!(a.reset, b.reset);
+        assert_eq!(a.dma_mux, b.dma_mux);
+        assert_eq!(
+            a.pin.keys().collect::<Vec<_>>(),
+            b.pin.keys().collect::<Vec<_>>()
+        );
+        assert_eq!(a.vector_table_align(), 1024);
+        // Their own: one core or two, the shared region, the SMPS.
+        assert_eq!((a.core.len(), b.core.len()), (1, 2));
+        assert!(a.shared.is_none() && b.shared.is_some());
+        let s = |m: &McuDef| m.power.as_ref().unwrap().supplies.clone();
+        assert_eq!(s(&a), ["ldo", "bypass"]);
+        assert!(s(&b).contains(&"direct_smps".to_string()));
+        assert_eq!(a.mcu.embassy_chip.as_deref(), Some("stm32h743zi"));
+    }
+
+    #[test]
+    fn the_f405_table_keeps_the_numbers_its_code_has() {
+        // The values the F4 platform code holds today (platform-embassy
+        // gpio.rs, pwm.rs, watchdog.rs), which BC7c turns into constants.
+        let m = table("stm32f405");
+        assert_eq!(m.vector_table_align(), 512);
+        assert_eq!(m.periph["gpio"].base, 0x4002_0000);
+        assert_eq!(m.periph["tim8"].base, 0x4001_0400);
+        assert_eq!(m.periph["iwdg"].base, 0x4000_3000);
+        let r = m.reset.unwrap();
+        assert_eq!(
+            (r.register, r.clear, r.watchdog),
+            (0x4002_3874, 24, Some(29))
+        );
+        assert!(m.dma_mux.is_none());
+    }
+
+    #[test]
+    fn a_multiplexer_offers_every_pool_stream_with_the_request_number() {
+        let m = table("stm32h743");
+        let c = m.dma_choices(&m.dma["spi4_rx"]);
+        assert_eq!(c.len(), 16);
+        assert_eq!(c[0].label(), "dma1.s0.r83");
+        assert_eq!(c[15].label(), "dma2.s7.r83");
+        assert_eq!(c[9].stream_key(), "dma2.s1");
+        // Fixed slots stay as they were.
+        let f = table("stm32f405");
+        let c = f.dma_choices(&f.dma["spi1_rx"]);
+        assert_eq!(
+            c.iter().map(DmaChoice::label).collect::<Vec<_>>(),
+            ["dma2.s0.c3", "dma2.s2.c3"]
+        );
+    }
+
+    #[test]
+    fn a_family_file_is_read_first_and_extends_only_one_level() {
+        let dir = std::env::temp_dir().join(format!("oxi-mcu-extends-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("fam")).unwrap();
+        std::fs::write(
+            dir.join("fam/f.toml"),
+            "[mcu]\nname = \"f\"\nsource = \"fam\"\nfamily = \"stm32h7\"\n[pin.PA0]\naf = { x = 1 }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("c.toml"),
+            "[mcu]\nname = \"c\"\nsource = \"own\"\nextends = \"fam/f\"\n[pin.PA1]\naf = {}\n",
+        )
+        .unwrap();
+        let m = load(&dir.join("c.toml")).unwrap();
+        assert_eq!((m.mcu.name.as_str(), m.mcu.source.as_str()), ("c", "own"));
+        assert_eq!(m.mcu.family.as_deref(), Some("stm32h7"));
+        assert_eq!(m.pin.len(), 2, "pins merge key by key");
+        std::fs::write(
+            dir.join("fam/f.toml"),
+            "[mcu]\nname = \"f\"\nsource = \"fam\"\nextends = \"g\"\n",
+        )
+        .unwrap();
+        assert!(
+            load(&dir.join("c.toml"))
+                .unwrap_err()
+                .contains("one level only")
+        );
+        assert!(
+            load(&dir.join("none.toml"))
+                .unwrap_err()
+                .contains("unreadable")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bad_identity_fields_are_reported() {
+        let id = |f: &str| format!("[mcu]\nname = \"x\"\nsource = \"t\"\n{f}\n");
+        let check = |f: &str, want: &str| {
+            let e = check_table(&parse(&id(f)).unwrap());
+            assert!(e.iter().any(|m| m.contains(want)), "{want}: {e:?}");
+        };
+        check("family = \"stm32f9\"", "unknown family");
+        check("embassy_chip = \"STM32H743\"", "embassy-stm32 feature name");
+        check("vector_table_align = 768", "a power of two");
+        check("vector_table_align = 64", "a power of two");
+        assert!(check_table(&parse(&id("vector_table_align = 1024")).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn bad_memory_regions_are_reported() {
+        let r = |name: &str, kind: &str, o: u32, l: u32| {
+            format!(
+                "[[memory]]\nname = \"{name}\"\nkind = \"{kind}\"\norigin = {o}\nlength = {l}\n"
+            )
+        };
+        finds(&r("dtcm", "ram", 0, 16), "a linker region name");
+        finds(
+            &(r("A", "ram", 0, 16) + &r("A", "ram", 64, 16)),
+            "listed twice",
+        );
+        finds(&r("A", "rom", 0, 16), "`flash` or `ram`");
+        finds(&r("A", "ram", 0, 0), "not a region");
+        finds(
+            &(r("A", "ram", 0, 32) + &r("B", "ram", 16, 32)),
+            "overlaps [[memory]] A",
+        );
+        finds(
+            &(r("A", "ram", 0, 32) + "[shared]\nregion = \"S\"\norigin = 0x1000\nlength = 64\n"),
+            "is in no ram region",
+        );
+        finds(&(r("A", "ram", 0, 32) + FLASH), "is in no flash region");
+        assert!(findings(&(r("A", "flash", 0x1000, 0x400) + FLASH)).is_empty());
+    }
+
+    #[test]
+    fn bad_peripheral_entries_are_reported() {
+        finds(
+            "[periph.Gpio]\nbase = 0x1000\n",
+            "lowercase peripheral name",
+        );
+        finds("[periph.tim1]\nbase = 0x1002\n", "not word aligned");
+        finds(
+            "[periph.gpio]\nbase = 0x1000\nstride = 0x400\n",
+            "go together",
+        );
+        finds(
+            "[periph.gpio]\nbase = 0x1000\nstride = 0x400\ncount = 0\n",
+            "above 0",
+        );
+        finds(
+            "[periph.gpio]\nbase = 0x1000\nstride = 0x400\ncount = 4\nenable = { register = 0x2000, bit = 30 }\n",
+            "past bit 31",
+        );
+        finds(
+            "[periph.tim1]\nbase = 0x1000\nenable = { register = 0x2001, bit = 0 }\n",
+            "enable.register",
+        );
+        assert!(findings("[periph.gpio]\nbase = 0x1000\nstride = 0x400\ncount = 4\nenable = { register = 0x2000, bit = 28 }\nip = \"gpio_v2\"\n").is_empty());
+    }
+
+    #[test]
+    fn bad_reset_flags_are_reported() {
+        finds(
+            "[reset]\nregister = 0x1000\nclear = 32\n",
+            "a bit of a 32-bit register",
+        );
+        finds(
+            "[reset]\nregister = 0x1000\nclear = 3\npin = 3\n",
+            "the same bit as clear",
+        );
+        finds(
+            "[reset]\nregister = 0x1001\nclear = 3\n",
+            "not word aligned",
+        );
+    }
+
+    #[test]
+    fn one_dma_form_per_table() {
+        let mux = "[dma_mux]\npool = [{ dma = 1, streams = 8, channel = 0 }]\n";
+        finds("[dma.spi1_rx]\nrequest = 37\n", "needs a [dma_mux] pool");
+        finds(
+            &format!("{mux}[dma.spi1_rx]\noptions = [{{ dma = 1, stream = 0, channel = 3 }}]\n"),
+            "give the request number",
+        );
+        finds(
+            &format!(
+                "{mux}[dma.spi1_rx]\nrequest = 1\noptions = [{{ dma = 1, stream = 0, channel = 3 }}]\n"
+            ),
+            "one form per entry",
+        );
+        finds(
+            "[dma.spi1_rx]\nverified = true\n",
+            "no options and no request",
+        );
+        finds("[dma_mux]\npool = []\n", "pool: empty");
+        finds(
+            "[dma_mux]\npool = [{ dma = 1, streams = 8, channel = 0 }, { dma = 1, streams = 8, channel = 8 }]\n",
+            "dma 1 twice",
+        );
+        finds(
+            "[dma_mux]\npool = [{ dma = 1, streams = 8, channel = 0 }, { dma = 2, streams = 8, channel = 4 }]\n",
+            "overlap those of dma 1",
+        );
+        finds(
+            "[dma_mux]\npool = [{ dma = 0, streams = 8, channel = 0 }]\n",
+            "above 0",
+        );
+        assert!(findings(&format!("{mux}[dma.spi1_rx]\nrequest = 37\n")).is_empty());
+    }
+
+    #[test]
+    fn supply_lists_name_known_configurations() {
+        finds(
+            "[power]\nsupplies = [\"smps\"]\n",
+            "is not a supply configuration",
+        );
+        finds("[power]\nsupplies = []\n", "supplies: empty");
+        assert!(findings("[power]\nsupplies = [\"ldo\", \"direct_smps\"]\n").is_empty());
     }
 
     #[test]

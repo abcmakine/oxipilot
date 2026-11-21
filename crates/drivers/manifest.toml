@@ -28,6 +28,10 @@
 #             that did it says which). Absent = false: written from the
 #             datasheet and tested on the host only; boardlint warns about
 #             a board file that uses such a driver.
+#   other_buses  interfaces the chip also has that the driver does not use
+#             yet (`ms5611`: SPI). A board may wire the chip there; boardlint
+#             then warns that the sensor is listed but not read (ADR-0033
+#             BC7b). Not read by the generator.
 
 [[imu]]
 id        = "mock-imu"
@@ -96,6 +100,7 @@ id     = "ms5611"
 module = "baro::ms5611"
 bus    = "i2c"
 tier   = 0
+other_buses = ["spi"]   # the chip's PS pin selects SPI (Cube Orange: two on SPI)
 
 [[mag]]
 id     = "qmc5883l"

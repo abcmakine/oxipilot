@@ -10,9 +10,13 @@ once, as data:
    outputs (timer, channel, protocol, PWM frequency), crystal frequency,
    LEDs, and for a board that keeps its own bootloader the firmware's
    flash offset and the loop rate it is meant to run.
-2. **MCU capability table** (`mcu/stm32f405.toml`): which pin can do what
-   (alternate functions, timers, DMA), from the datasheet. Entries are
-   `verified = false` until confirmed on hardware.
+2. **MCU capability table** (`mcu/stm32f405.toml`, `mcu/stm32h743.toml`,
+   `mcu/stm32h757.toml`): which pin can do what (alternate functions,
+   timers, DMA), from the datasheet or the chip metadata, and since schema
+   S1 the memory, the shared peripherals' addresses and the DMAMUX
+   ([below](#schema-s1-what-a-board-needs-before-its-sensors-answer-adr-0033)).
+   Entries are `verified = false` until compared with the manufacturer's
+   documents.
 3. **Driver manifest** (`crates/drivers/manifest.toml`): which drivers
    exist, on which bus, in which tier.
 
@@ -446,3 +450,85 @@ board with a `[log]` section: all three board files since ADR-0028; record 8 on 
 rejects an image that has them (trailing data), and the current decoder
 rejects an unknown tag or a record of the wrong length: a board feature
 is never dropped silently.
+
+## Schema S1: what a board needs before its sensors answer (ADR-0033)
+
+Added in BC7b for the STM32H7 boards (the Cube Orange, the Cube Orange+),
+all optional; the F405 boards use none of it and their images are byte
+for byte what they were (a test compares them with
+`crates/board/tests/golden/`).
+
+**Board file:**
+
+```toml
+[board]
+supply = "ldo"            # how the board feeds the core supply; required
+                          # when the MCU offers more than one ([power])
+
+[[power]]                 # rails switched on in this order at boot
+name = "sensors_3v3"
+pin = "PE3"
+active_low = false        # required: boards wire both ways
+settle_ms = 20            # wait after switching on
+
+[bus.spi1]
+sck = "PA5"
+miso = "PA6"
+mosi = "PA7"
+idle_cs = ["PC1"]         # selects of parts no listed sensor drives: held high
+
+[sensor.imu0]
+type = "icm42688p"
+alternatives = ["icm45686"]   # other chips at this select, tried by their
+bus = "spi4"                  # identity register at boot (no driver yet:
+cs = "PC15"                   # a boardlint warning)
+
+[storage.params]          # the key names the use
+kind = "fram"
+bus = "spi2"              # an SPI bus without an IMU
+cs = "PD10"
+# size = 32768            # absent: read from the chip
+
+[heater]
+coprocessor = true        # or: pin = "PXn", active_low = ...
+target_c = 45
+```
+
+A chip may sit on an interface its driver does not read yet when the
+driver manifest lists it in `other_buses` (the MS5611: SPI): boardlint
+warns, the sensor is in the image, nothing reads it.
+
+**MCU table:** `[mcu] family`, `embassy_chip`, `vector_table_align`
+(the `app_offset` check uses it; absent: 128 bytes), `[[memory]]`,
+`[periph.<name>]` (base, stride and count, RCC enable bit, IP version),
+`[reset]` (the reset-cause bits), `[power] supplies`, and the DMAMUX form:
+`[dma_mux] pool` (controllers, their streams, the multiplexer channel of
+stream 0) with `[dma.<request>] request = <number>` instead of fixed
+`options`. On a pool table every SPI request and every UART's receive
+request takes a free pool stream (`boardlint -v`: `spi4_rx ->
+dma1.s4.r83`), and the image's DMA triple carries the request number in
+its last byte. `[mcu] extends = "family/stm32h7"` reads
+`mcu/family/stm32h7.toml` first, where the H743 and H757 agree, and lays
+the chip file over it (tables merge key by key, arrays replace).
+
+**Image: the S1 block.** Not more base records: a separate block right
+after the base image's CRC, `OXS1`, `u16` version 1, `u16` length,
+records `tag, length, data`, CRC-32. `BoardImage::decode` reads only the
+length its header gives, so it does not see the block (and the F405
+firmware did not change); `BoardSetup::decode` reads it, and returns an
+empty setup when the bytes after the base image are not `OXS1` (erased
+flash).
+
+| Tag | Record | Data |
+|---|---|---|
+| 1 | `S1_SUPPLY` | supply code (index of `oxi_board::board::SUPPLIES`) |
+| 2 | `S1_POWER` | one per switch, in order: pin, flags (bit 0 on when low), `u16` settle ms |
+| 3 | `S1_IDLE_CS` | one per bus: bus index, then one pin per idle select |
+| 4 | `S1_ALTERNATIVES` | one per sensor: sensor index, then driver ids (length byte, ASCII), at most 2 |
+| 5 | `S1_STORAGE` | kind (0 FRAM), bus index, chip select, `u32` size (0: from the chip) |
+| 6 | `S1_HEATER` | pin (`0xFF`: the co-processor), flags (bit 0 on when low, bit 1 co-processor), target C |
+| 7 | `S1_UART_RX_DMA` | one per UART on a pool MCU: UART index, controller, stream, request |
+
+No firmware reads the block yet: the H7 firmware does from BC7f (power
+switches and idle selects before the first sensor probe). An F405
+firmware ignores it; a board on another MCU is refused by its MCU name.

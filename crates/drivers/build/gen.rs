@@ -50,6 +50,11 @@ struct Entry {
     #[serde(default)]
     #[allow(dead_code)]
     verified: bool,
+    /// Interfaces the chip has beyond `bus` that the driver does not use
+    /// yet (read by boardlint, not by the generator).
+    #[serde(default)]
+    #[allow(dead_code)]
+    other_buses: Vec<String>,
 }
 
 /// How a driver family reaches its hardware.

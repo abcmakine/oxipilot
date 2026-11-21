@@ -4,7 +4,11 @@ Two boards run the firmware today: the **GEPRC GEP-F405-HD v1**
 (STM32F405, ICM-42688-P, DPS310; `boards/geprc-f405-hd.toml`), the bench
 board, and the **Crazyflie 2.1+** (STM32F405, BMI088, BMP388, brushed
 motors, syslink radio; `boards/crazyflie-2-1.toml`), the first-flight
-vehicle (ADR-0024). Neither has flown a real flight yet. The firmware is
+vehicle (ADR-0024). Neither has flown a real flight yet. A third board is
+described but has no firmware yet: the **Cube Orange** (STM32H743;
+`boards/cube-orange.toml`), the target of the H7 port (ADR-0033); it is
+linted and gets an image like the others, and its power switches, idle
+chip selects and DMAMUX streams are in the image's S1 block. The firmware is
 one binary for every supported board; the board is described by a TOML
 file and flashed as a separate **board image**
 (see [Board definition and board image](../subsystems/board-image.md)).

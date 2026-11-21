@@ -7,7 +7,8 @@
 //! usable on boards with no other change. This crate is Apache-2.0 and the
 //! driver crate GPL, so the manifest is read as data, never linked.
 //!
-//! Only `id`, `bus`, `test_only` and `verified` are read; the full manifest schema is
+//! Only `id`, `bus`, `test_only`, `verified` and `other_buses` are read;
+//! the full manifest schema is
 //! enforced by the driver crate's generator.
 
 use std::collections::BTreeMap;
@@ -27,6 +28,8 @@ struct Entry {
     test_only: bool,
     #[serde(default)]
     verified: bool,
+    #[serde(default)]
+    other_buses: Vec<String>,
 }
 
 /// One manifest driver as boards see it.
@@ -39,6 +42,10 @@ pub struct DriverInfo {
     /// Has run on a real board; `false` = written from the datasheet and
     /// tested on the host only (boardlint warns).
     pub verified: bool,
+    /// Interfaces the chip also has that the driver does not use yet
+    /// (`ms5611`: `spi`): a board may wire the chip there, and boardlint
+    /// warns that the sensor is listed but not read.
+    pub other_buses: Vec<String>,
 }
 
 /// Driver ids per family (`imu`, `baro`, `gnss`, `rc`, ...).
@@ -66,6 +73,7 @@ impl DriverCatalog {
                                 bus: e.bus,
                                 test_only: e.test_only,
                                 verified: e.verified,
+                                other_buses: e.other_buses,
                             },
                         )
                     })

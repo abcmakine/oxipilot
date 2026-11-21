@@ -33,6 +33,16 @@ source = "ST DS8626 (alternate function mapping), ST RM0090 (DMA request mapping
 # port is connected to the AHB1 bus that holds the GPIO ports, so only DMA2
 # can read a port's input register (bidirectional DShot capture, ADR-0025).
 gpio_dma = [2]
+# Schema S1 (ADR-0033 BC7b; read by boardlint, not yet by the firmware,
+# whose F4 code keeps these numbers until BC7c moves them here with the
+# same values). Source of the three and of every S1 section below:
+# stm32-metapac 21.0.0 chip metadata for the STM32F405RG (metadata_0176,
+# registers rcc_f4), which embassy-stm32 0.6.0 is built on; not yet
+# compared with RM0090 / DS8626 (verified = false).
+family = "stm32f4"
+embassy_chip = "stm32f405rg"
+# 16 system + 82 peripheral vectors (metadata: highest IRQ 81) = 392 bytes.
+vector_table_align = 512
 
 # --- Cores and the default task placement (ADR-0031) ---
 #
@@ -344,4 +354,130 @@ verified = false
 
 [pin.PC3]
 af = {}
+verified = false
+
+# --- Schema S1 (ADR-0033 BC7b) ---
+#
+# Source: stm32-metapac 21.0.0, STM32F405RG (see [mcu]). Data only: the
+# F405 firmware does not read these sections yet (BC7c turns them into
+# constants with the values its code has today), so they cannot change the
+# F405 binary.
+
+# Memory regions. The metadata splits the flash into three linker regions
+# (64 K, 64 K, 896 K); one region here, its sectors are [flash]. `dma`:
+# the SRAM is where today's DMA buffers live; the CCM data RAM is on the
+# CPU's data bus only (RM0090 knowledge, not in the metadata).
+[[memory]]
+name = "FLASH"
+kind = "flash"
+origin = 0x08000000
+length = 0x100000
+verified = false
+
+[[memory]]
+name = "CCMRAM"
+kind = "ram"
+origin = 0x10000000
+length = 0x10000
+dma = []
+verified = false
+
+[[memory]]
+name = "SRAM1"
+kind = "ram"
+origin = 0x20000000
+length = 0x1C000
+dma = [1, 2]
+verified = false
+
+[[memory]]
+name = "SRAM2"
+kind = "ram"
+origin = 0x2001C000
+length = 0x4000
+dma = [1, 2]
+verified = false
+
+# Peripherals of the shared modules (gpio, pwm, dshot, bdshot, onewire,
+# watchdog): base, instance stride, RCC enable register and bit. GPIO
+# ports A..I (port n at base + n * stride, enable bit + n).
+[periph.gpio]
+base = 0x40020000
+stride = 0x400
+count = 9
+enable = { register = 0x40023830, bit = 0 }  # RCC_AHB1ENR.GPIOAEN
+ip = "gpio_v2"
+verified = false
+
+[periph.tim1]
+base = 0x40010000
+enable = { register = 0x40023844, bit = 0 }  # RCC_APB2ENR.TIM1EN
+ip = "timer_v1"
+verified = false
+
+[periph.tim2]
+base = 0x40000000
+enable = { register = 0x40023840, bit = 0 }  # RCC_APB1ENR.TIM2EN
+ip = "timer_v1"
+verified = false
+
+[periph.tim3]
+base = 0x40000400
+enable = { register = 0x40023840, bit = 1 }
+ip = "timer_v1"
+verified = false
+
+[periph.tim4]
+base = 0x40000800
+enable = { register = 0x40023840, bit = 2 }
+ip = "timer_v1"
+verified = false
+
+[periph.tim6]
+base = 0x40001000
+enable = { register = 0x40023840, bit = 4 }
+ip = "timer_v1"
+verified = false
+
+[periph.tim8]
+base = 0x40010400
+enable = { register = 0x40023844, bit = 1 }  # RCC_APB2ENR.TIM8EN
+ip = "timer_v1"
+verified = false
+
+[periph.dma1]
+base = 0x40026000
+enable = { register = 0x40023830, bit = 21 }  # RCC_AHB1ENR.DMA1EN
+ip = "dma_v2"
+verified = false
+
+[periph.dma2]
+base = 0x40026400
+enable = { register = 0x40023830, bit = 22 }
+ip = "dma_v2"
+verified = false
+
+[periph.iwdg]
+base = 0x40003000
+ip = "iwdg_v1"
+verified = false
+
+[periph.usb_otg_fs]
+base = 0x50000000
+enable = { register = 0x40023834, bit = 7 }  # RCC_AHB2ENR.OTGFSEN
+ip = "otg_v1"
+verified = false
+
+# Reset cause: RCC_CSR (metadata field names RMVF, BORRSTF, PADRSTF,
+# PORRSTF, SFTRSTF, WDGRSTF, WWDGRSTF, LPWRRSTF).
+[reset]
+register = 0x40023874
+clear = 24
+brownout = 25
+pin = 26
+power_on = 27
+software = 28
+watchdog = 29
+window_watchdog = 30
+low_power = 31
 verified = false

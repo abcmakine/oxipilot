@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Schema S1 mistakes on the real H743 table (ADR-0033 BC7b): a supply the
+# chip does not have, a power switch on a pin the IMU uses, an idle select
+# on an I2C bus, a FRAM on the IMU's bus, a heater with neither pin nor
+# co-processor.
+
+[board]
+name = "S1 mistakes"
+mcu = "stm32h743"
+uid = "s1-bad"
+supply = "direct_smps"
+
+[[power]]
+name = "sensors_3v3"
+pin = "PC13"
+active_low = false
+
+[bus.spi4]
+sck = "PE2"
+miso = "PE5"
+mosi = "PE6"
+
+[bus.i2c1]
+scl = "PB8"
+sda = "PB9"
+idle_cs = ["PC1"]
+
+[sensor.imu0]
+type = "icm20602"
+bus = "spi4"
+cs = "PC13"
+
+[storage.params]
+kind = "fram"
+bus = "spi4"
+cs = "PD10"
+
+[heater]
+target_c = 45

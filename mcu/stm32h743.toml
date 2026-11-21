@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# STM32H743 capability table (ADR-0008; ADR-0033 stage BC7b). The chip of
+# the owner's bench board, a CubePilot Cube Orange (boards/cube-orange.toml).
+#
+# Everything the H743 shares with the H757 is in mcu/family/stm32h7.toml
+# (pins, DMA requests and the DMAMUX pool, memory, peripheral bases, reset
+# flags; source and status there). This file adds what is the H743's own.
+#
+# SOURCE of this file's entries: stm32-metapac 21.0.0 chip metadata for
+# the STM32H743ZI (`metadata_0448`, interrupts) and embassy-stm32 0.6.0's
+# power setup for `pwr_h7rm0433` (`rcc/h.rs`: PWR_CR3 with SCUEN, LDOEN,
+# BYPASS; no SMPS on this chip). ST RM0433 / DS12110 not opened:
+# `verified = false`.
+#
+# The package of the owner's part is not known (the Cube does not report
+# it): `embassy_chip` names the ZI (LQFP144). The ZI and VI metadata agree
+# on every pin and peripheral the family file lists except PF14/PF15 (no
+# port F on the VI), which only the Cube Orange+ uses, so the choice does
+# not change the firmware for the Cube Orange. To confirm from the chip's
+# marking.
+
+[mcu]
+name = "stm32h743"
+source = "stm32-metapac 21.0.0 chip metadata (STM32H743ZI); embassy-stm32 0.6.0 pwr_h7rm0433; ST RM0433 / DS12110 to be compared at verification"
+extends = "family/stm32h7"
+embassy_chip = "stm32h743zi"
+
+# One Cortex-M7 core (480 MHz at VOS0, double-precision FPU). `swi`:
+# vectors of peripherals no Oxipilot driver uses and the Cube does not wire
+# (metadata interrupts SPDIF_RX 97, CEC 94).
+[[core]]
+id = "m7"
+target = "thumbv7em-none-eabihf"
+image = 0
+control = true
+swi = ["SPDIF_RX", "CEC"]
+
+# A board without [placement]: everything on the one core.
+[placement_default]
+control = "m7"
+m7 = { io = "*", thread = ["log_writer"] }
+
+# The core supply: the internal LDO or an external supply (BYPASS). PWR_CR3
+# is written once per power-up.
+[power]
+supplies = ["ldo", "bypass"]
+verified = false
