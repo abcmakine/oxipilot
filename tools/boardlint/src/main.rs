@@ -305,6 +305,18 @@ fn check(
                 }
             }
         }
+        if let Some(shm) = placed.as_ref().and_then(|p| p.shm.as_ref()) {
+            println!(
+                "  shared {}: {} of {} words, layout hash {:#018x}",
+                shm.region.region,
+                shm.words,
+                shm.region_words(),
+                shm.hash
+            );
+            for t in &shm.topics {
+                println!("    {} at word {} ({} words)", t.name, t.offset, t.words());
+            }
+        }
     }
     Outcome::Ok
 }

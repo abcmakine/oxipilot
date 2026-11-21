@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Execution contexts, tasks and bus topics of the F405 firmware.
+     Hand-written; checked against crates/firmware/tasks.toml (publishes,
+     reads, executor, root), mcu/stm32f405.toml ([[core]],
+     [placement_default]) and docs/book/src/architecture/timing.md
+     (priorities), 2026-11-21. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 800" width="960" height="800" role="img" aria-labelledby="t d" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+  <title id="t">Tasks, the control interrupt and bus topics on the F405</title>
+  <desc id="d">Three execution contexts on one core: the control interrupt TIM6_DAC, the I/O interrupt executor with sixteen tasks, and the thread-mode executor with the log writer. A table lists the sixteen bus topics with their message type and depth, who publishes each and who reads it. The control interrupt publishes outputs, event_outputs and params_table and reads baro, battery, rc_frame, gnss_fix, mag, esc_rpm, commands and param_changes.</desc>
+  <style>
+    .t { font-size: 20px; font-weight: 700; fill: #0f172a; }
+    .sub { font-size: 12.5px; fill: #334155; }
+    .h { font-size: 13px; font-weight: 700; fill: #0f172a; }
+    .s { font-size: 11px; fill: #334155; }
+    .cell { font-size: 11.5px; fill: #0f172a; }
+    .m { font-size: 12px; fill: #0f172a; font-family: Consolas, 'DejaVu Sans Mono', Menlo, monospace; }
+    .ctl { font-weight: 700; fill: #1d4ed8; }
+  </style>
+
+  <rect x="1" y="1" width="958" height="798" rx="12" fill="#f8fafc" stroke="#64748b" stroke-width="2"/>
+  <text x="24" y="34" class="t">Tasks, the control interrupt and bus topics (F405)</text>
+  <text x="24" y="54" class="sub">From crates/firmware/tasks.toml. One core (m4), one image: every topic is the Local lane of oxi-bus.</text>
+
+  <!-- Execution contexts -->
+  <rect x="20" y="68" width="300" height="78" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+  <text x="32" y="88" class="h">Control interrupt TIM6_DAC</text>
+  <text x="32" y="106" class="s">priority 0x10, at the board's loop_hz</text>
+  <text x="32" y="121" class="s">owns the Autopilot, the IMU driver, the motors;</text>
+  <text x="32" y="136" class="s">reads the IMU itself (no topic); [control] below</text>
+
+  <rect x="330" y="68" width="300" height="78" rx="8" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.5"/>
+  <text x="342" y="88" class="h">I/O executor (interrupt executor)</text>
+  <text x="342" y="106" class="s">software interrupt UART4, priority 0x70; root mavlink_usb</text>
+  <text x="342" y="121" class="s">usb, log_encoder, escid, hover_save, bdshot, led,</text>
+  <text x="342" y="136" class="s">battery, osd, rc, vtx, gnss, mag, baro, syslink, radio_link</text>
+
+  <rect x="640" y="68" width="300" height="78" rx="8" fill="#f1f5f9" stroke="#475569" stroke-width="1.5"/>
+  <text x="652" y="88" class="h">Thread mode executor</text>
+  <text x="652" y="106" class="s">lowest priority; root log_writer</text>
+  <text x="652" y="121" class="s">its flash waits (a 64 KB erase is ~150 ms)</text>
+  <text x="652" y="136" class="s">hold up nothing but the log (ADR-0013)</text>
+
+  <text x="24" y="168" class="s">Placement today: [placement_default] control = "m4", m4 = { io = "*", thread = ["log_writer"] }; build.rs generates the executors, spawns and topic types.</text>
+
+  <!-- Table header -->
+  <rect x="20" y="180" width="920" height="28" fill="#e2e8f0" stroke="#94a3b8"/>
+  <text x="30" y="199" class="h">Published by</text>
+  <text x="262" y="199" class="h">Topic</text>
+  <text x="400" y="199" class="h">Message, depth</text>
+  <text x="590" y="199" class="h">Read by</text>
+
+  <!-- Rows: blue = the control interrupt publishes, amber = it reads, grey = I/O only -->
+  <g stroke="#cbd5e1">
+    <rect x="20" y="208" width="920" height="28" fill="#dbeafe"/>
+    <rect x="20" y="236" width="920" height="28" fill="#dbeafe"/>
+    <rect x="20" y="264" width="920" height="28" fill="#dbeafe"/>
+    <rect x="20" y="292" width="920" height="28" fill="#fef3c7"/>
+    <rect x="20" y="320" width="920" height="28" fill="#fef3c7"/>
+    <rect x="20" y="348" width="920" height="28" fill="#fef3c7"/>
+    <rect x="20" y="376" width="920" height="28" fill="#fef3c7"/>
+    <rect x="20" y="404" width="920" height="28" fill="#fef3c7"/>
+    <rect x="20" y="432" width="920" height="28" fill="#fef3c7"/>
+    <rect x="20" y="460" width="920" height="28" fill="#fef3c7"/>
+    <rect x="20" y="488" width="920" height="28" fill="#fef3c7"/>
+    <rect x="20" y="516" width="920" height="28" fill="#ffffff"/>
+    <rect x="20" y="544" width="920" height="28" fill="#ffffff"/>
+    <rect x="20" y="572" width="920" height="28" fill="#ffffff"/>
+    <rect x="20" y="600" width="920" height="28" fill="#ffffff"/>
+    <rect x="20" y="628" width="920" height="28" fill="#ffffff"/>
+  </g>
+  <g stroke="#94a3b8">
+    <line x1="252" y1="180" x2="252" y2="656"/>
+    <line x1="390" y1="180" x2="390" y2="656"/>
+    <line x1="580" y1="180" x2="580" y2="656"/>
+  </g>
+
+  <!-- 1..3: the control interrupt publishes -->
+  <text x="30" y="226" class="cell ctl">control</text>
+  <text x="262" y="226" class="m">outputs</text>
+  <text x="400" y="226" class="cell">Outputs, 2</text>
+  <text x="590" y="226" class="cell">log_encoder, hover_save, led, osd, vtx, links</text>
+
+  <text x="30" y="254" class="cell ctl">control (steps with an event)</text>
+  <text x="262" y="254" class="m">event_outputs</text>
+  <text x="400" y="254" class="cell">Outputs, 4</text>
+  <text x="590" y="254" class="cell">log_encoder</text>
+
+  <text x="30" y="282" class="cell ctl">control</text>
+  <text x="262" y="282" class="m">params_table</text>
+  <text x="400" y="282" class="cell">Params, 1</text>
+  <text x="590" y="282" class="cell">hover_save, battery, osd, vtx, mag, links</text>
+
+  <!-- 4..11: the control interrupt reads -->
+  <text x="30" y="310" class="cell">links</text>
+  <text x="262" y="310" class="m">commands</text>
+  <text x="400" y="310" class="cell">StampedCommand, 4</text>
+  <text x="590" y="310" class="cell ctl">control</text>
+
+  <text x="30" y="338" class="cell">links</text>
+  <text x="262" y="338" class="m">param_changes</text>
+  <text x="400" y="338" class="cell">ParamUpdate, 4</text>
+  <text x="590" y="338" class="cell ctl">control</text>
+
+  <text x="30" y="366" class="cell">rc, links</text>
+  <text x="262" y="366" class="m">rc_frame</text>
+  <text x="400" y="366" class="cell">RcInput, 1</text>
+  <text x="590" y="366" class="cell ctl">control</text>
+
+  <text x="30" y="394" class="cell">baro</text>
+  <text x="262" y="394" class="m">baro</text>
+  <text x="400" y="394" class="cell">BaroSample, 2</text>
+  <text x="590" y="394" class="cell"><tspan class="ctl">control</tspan>, links</text>
+
+  <text x="30" y="422" class="cell">battery (ADC), syslink</text>
+  <text x="262" y="422" class="m">battery</text>
+  <text x="400" y="422" class="cell">BatterySample, 1</text>
+  <text x="590" y="422" class="cell ctl">control</text>
+
+  <text x="30" y="450" class="cell">gnss</text>
+  <text x="262" y="450" class="m">gnss_fix</text>
+  <text x="400" y="450" class="cell">GnssFix, 2</text>
+  <text x="590" y="450" class="cell"><tspan class="ctl">control</tspan>, osd, links</text>
+
+  <text x="30" y="478" class="cell">mag</text>
+  <text x="262" y="478" class="m">mag</text>
+  <text x="400" y="478" class="cell">MagSample, 2</text>
+  <text x="590" y="478" class="cell ctl">control</text>
+
+  <text x="30" y="506" class="cell">bdshot</text>
+  <text x="262" y="506" class="m">esc_rpm</text>
+  <text x="400" y="506" class="cell">EscRpmSample, 1</text>
+  <text x="590" y="506" class="cell ctl">control</text>
+
+  <!-- 12..16: between I/O tasks only -->
+  <text x="30" y="534" class="cell">gnss</text>
+  <text x="262" y="534" class="m">gnss_raw</text>
+  <text x="400" y="534" class="cell">GpsRawInt, 1</text>
+  <text x="590" y="534" class="cell">links</text>
+
+  <text x="30" y="562" class="cell">gnss</text>
+  <text x="262" y="562" class="m">gnss_status</text>
+  <text x="400" y="562" class="cell">ubx SetupStatus, 1</text>
+  <text x="590" y="562" class="cell">links</text>
+
+  <text x="30" y="590" class="cell">rc</text>
+  <text x="262" y="590" class="m">rc_device</text>
+  <text x="400" y="590" class="cell">crsf DeviceInfo, 1</text>
+  <text x="590" y="590" class="cell">links</text>
+
+  <text x="30" y="618" class="cell">vtx</text>
+  <text x="262" y="618" class="m">vtx_status</text>
+  <text x="400" y="618" class="cell">vtx Status, 1</text>
+  <text x="590" y="618" class="cell">links</text>
+
+  <text x="30" y="646" class="cell">links</text>
+  <text x="262" y="646" class="m">osd_table</text>
+  <text x="400" y="646" class="cell">osd settings Table, 1</text>
+  <text x="590" y="646" class="cell">osd, links</text>
+
+  <!-- Legend and notes -->
+  <rect x="20" y="672" width="14" height="14" fill="#dbeafe" stroke="#94a3b8"/>
+  <text x="40" y="684" class="s">the control interrupt publishes</text>
+  <rect x="230" y="672" width="14" height="14" fill="#fef3c7" stroke="#94a3b8"/>
+  <text x="250" y="684" class="s">the control interrupt reads (newest sample, if new)</text>
+  <rect x="530" y="672" width="14" height="14" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="550" y="684" class="s">between I/O tasks only</text>
+  <text x="24" y="712" class="s">links = mavlink_usb (MAVLink over USB) and radio_link (MAVLink over the Crazyflie's syslink radio, started by syslink).</text>
+  <text x="24" y="730" class="s">A placed task starts only when the board image has its hardware: no GNSS in the image, no gnss task. usb is started by mavlink_usb;</text>
+  <text x="24" y="748" class="s">escid and log_writer use no topic. The other shared statics (atomics, rings) are listed in tasks.toml [[shared]] and checked by boardlint.</text>
+  <text x="24" y="774" class="s">Depth N: a ring of N messages; publish never waits and overwrites the oldest; a lagging subscriber counts what it lost.</text>
+</svg>

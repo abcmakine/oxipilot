@@ -1,9 +1,42 @@
 # Running on a board
 
-The reference board is the **GEPRC GEP-F405-HD v1** (STM32F405, ICM-42688-P,
-DPS310). The firmware is one binary for every supported board; the board
-is described by a TOML file and flashed as a separate **board image**
+Two boards run the firmware today: the **GEPRC GEP-F405-HD v1**
+(STM32F405, ICM-42688-P, DPS310; `boards/geprc-f405-hd.toml`), the bench
+board, and the **Crazyflie 2.1+** (STM32F405, BMI088, BMP388, brushed
+motors, syslink radio; `boards/crazyflie-2-1.toml`), the first-flight
+vehicle (ADR-0024). Neither has flown a real flight yet. The firmware is
+one binary for every supported board; the board is described by a TOML
+file and flashed as a separate **board image**
 (see [Board definition and board image](../subsystems/board-image.md)).
+
+![From board file to running board: data files, boardlint and the board
+image, the firmware build, stamp, flash layout and the boot
+sequence](../diagrams/board-to-boot.svg)
+
+The diagram follows a board from its files to a running vehicle. Four
+data files describe it: the board file, the MCU capability table, the
+driver manifest and the firmware's task manifest. `boardlint` checks them
+together and writes the board image (`.oxb`: magic `OXB1`, records,
+CRC-32). The firmware build reads the same files: its `build.rs` links at
+the board's `app_offset` (only with `OXI_BOARD=<board file>`) and
+generates the executors, spawn lists and topic types from the placement;
+the drivers' `build.rs` generates the driver enums from the manifest. The
+binary is converted with `llvm-objcopy`, stamped by `fwstamp` with its
+length and CRC-32, and flashed; the image goes to its own sector. At boot
+the firmware loads the parameters, reads and checks the image (CRC, and
+that its `app_offset` and `loop_hz` fit this build), checks its own CRC,
+sets up only the hardware the image names, builds the core and starts the
+control timer and the tasks. Any boot fault blocks arming
+([Firmware boot](../subsystems/firmware-boot.md)).
+
+*Text version:* boards/*.toml + mcu/stm32f405.toml + drivers/manifest.toml
++ firmware/tasks.toml -> boardlint -> board.oxb -> sector 11
+(0x080E0000). Same files -> cargo build --release (build.rs: memory.x,
+layout.rs, placement.rs, executors.rs, topics.rs) -> ELF -> llvm-objcopy
+-> .bin -> fwstamp -> 0x08000000 (0x08004000 on the Crazyflie).
+Parameters: sector 10 (0x080C0000). Boot: VTOR, DFU request, reset cause
+-> parameters -> board image -> firmware CRC -> sensors and ports ->
+Autopilot::new -> watchdog, TIM6, tasks.
 
 ## Flash layout (F405)
 
@@ -23,6 +56,12 @@ cargo run --release -p boardlint -- --mcu-dir mcu --image-dir target/boards boar
 dfu-util -a 0 -s 0x08000000:leave -D target/flash/oxipilot-f405.bin
 dfu-util -a 0 -s 0x080E0000 -D target/boards/geprc-f405-hd.oxb      # once per board
 ```
+
+For the Crazyflie the build names the board,
+`OXI_BOARD=../../boards/crazyflie-2-1.toml cargo build --release` in
+`crates/firmware` (the path is relative to that crate, or absolute; see
+[Add a board](../guides/add-board.md)), so the firmware links after
+Bitcraze's bootloader and is flashed at `0x08004000`.
 
 `llvm-objcopy` and `llvm-size` ship with the toolchain under
 `~/.rustup/toolchains/1.94.0-*/lib/rustlib/*/bin/`. An unstamped image

@@ -18,6 +18,10 @@
 //! The generated code writes to a `Sink` and reads from a `Source` word by
 //! word, so the bus stores into and loads from its atomics directly.
 //!
+//! `Field::SCHEMA`, the shape fingerprint, is `struct` or `enum`, then per
+//! variant its name, then per field its name (its index in a tuple) and
+//! its type's own `SCHEMA`, in declaration order (`oxi_plain::schema`).
+//!
 //! Refused with a compile error: generic parameters (the word count of a
 //! generic type is not a constant the array type can name on stable Rust),
 //! `where` clauses, unions, enums without variants.
@@ -252,6 +256,7 @@ fn variants_of(body: &Group) -> Result<Vec<Variant>, String> {
 
 const FIELD: &str = "::oxi_plain::Field";
 const L: &str = "::oxi_plain::layout";
+const S: &str = "::oxi_plain::schema";
 
 impl Fields {
     fn types(&self) -> Vec<&str> {
@@ -285,6 +290,23 @@ impl Fields {
     /// The bit after the last field, as a constant expression.
     fn end(&self, first: &str) -> String {
         format!("{L}::end({first}, &{})", self.shapes())
+    }
+
+    /// Statements extending the fingerprint `h` by each field's name (its
+    /// index for a tuple) and its type's fingerprint, in order.
+    fn schema(&self) -> String {
+        let mut s = String::new();
+        let names: Vec<String> = match self {
+            Fields::Unit => Vec::new(),
+            Fields::Named(f) => f.iter().map(|(n, _)| n.clone()).collect(),
+            Fields::Tuple(t) => (0..t.len()).map(|i| i.to_string()).collect(),
+        };
+        for (n, t) in names.iter().zip(self.types()) {
+            s.push_str(&format!(
+                "let h = {S}::text(h, {n:?}); let h = {S}::mix(h, <{t} as {FIELD}>::SCHEMA);"
+            ));
+        }
+        s
     }
 
     /// The width if the list is small as a whole, else 0.
@@ -358,6 +380,7 @@ impl Fields {
 /// The four methods and two constants of a `Field` impl.
 struct Body {
     words: String,
+    schema: String,
     bits: String,
     put: String,
     get: String,
@@ -370,6 +393,10 @@ fn struct_body(name: &str, fields: &Fields) -> Body {
     let at = fields.starts("0usize");
     Body {
         words: format!("{L}::words({})", fields.end("0usize")),
+        schema: format!(
+            "{{ let h = {S}::named(\"struct\"); {} h }}",
+            fields.schema()
+        ),
         bits: fields.packed("0usize"),
         put: format!(
             "{at} let {pattern} = self; let mut p = {L}::Packer::new(at); {} p.finish(dst);",
@@ -409,8 +436,14 @@ fn enum_body(name: &str, variants: &[Variant]) -> Body {
     let mut get_arms = String::new();
     let mut pack_arms = String::new();
     let mut unpack_arms = String::new();
+    let mut schema = format!("let h = {S}::named(\"enum\");");
     for (index, v) in variants.iter().enumerate() {
         let f = &v.fields;
+        schema.push_str(&format!(
+            "let h = {S}::text(h, {:?}); {}",
+            v.name,
+            f.schema()
+        ));
         let first = format!("({L}::tag_bits({}) as usize)", variants.len());
         words = format!("{L}::max({words}, {L}::words({}))", f.end(&first));
         packed.push(f.packed(&first));
@@ -481,6 +514,7 @@ fn enum_body(name: &str, variants: &[Variant]) -> Body {
     };
     Body {
         words,
+        schema: format!("{{ {schema} h }}"),
         bits: format!("{L}::all_or_none(&[{}])", packed.join(", ")),
         put,
         get,
@@ -496,6 +530,7 @@ fn generate(item: &Item) -> String {
     };
     let Body {
         words,
+        schema,
         bits,
         put,
         get,
@@ -508,6 +543,7 @@ fn generate(item: &Item) -> String {
         impl {FIELD} for {name} {{
             const WORDS: usize = {words};
             const BITS: u32 = {bits};
+            const SCHEMA: u64 = {schema};
             #[inline(always)]
             fn put<OxiPlainIo: ::oxi_plain::Sink + ?::core::marker::Sized>(&self, dst: &mut OxiPlainIo, at: usize) {{ {put} }}
             #[inline(always)]

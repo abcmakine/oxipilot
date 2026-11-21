@@ -229,11 +229,14 @@ fn a_two_core_placement_needs_plain_topics_to_cross() {
     );
 }
 
-/// Today's manifest with every topic marked plain (what P3/P4 are for);
-/// `with_shared = false` also drops the shared-state inventory (P5).
+/// Today's manifest with every topic marked plain (what P3/P4 are for) and
+/// given a placeholder word count of 16 (boardlint lays the shared region
+/// out from the manifest's `words`; the firmware build checks them against
+/// the types, P6); `with_shared = false` also drops the shared-state
+/// inventory (P5).
 fn plain_tasks(with_shared: bool) -> PathBuf {
     let real = std::fs::read_to_string(repo_root().join("crates/firmware/tasks.toml")).unwrap();
-    let mut plain = real.replace("\ndepth = ", "\nplain = true\ndepth = ");
+    let mut plain = real.replace("\ndepth = ", "\nplain = true\nwords = 16\ndepth = ");
     if !with_shared {
         let cut = plain
             .find("# --- shared state outside the bus")
@@ -259,6 +262,31 @@ fn a_two_core_placement_with_plain_topics_resolves_its_executors() {
     assert_eq!(code, 0, "{output}");
     assert!(
         output.contains("m4.io: spawn [\"led\", \"osd\", \"vtx\", \"gnss\", \"mag\", \"baro\"]"),
+        "{output}"
+    );
+    // The topics that cross images, laid out in the shared region.
+    assert!(output.contains("  shared SRAM4: "), "{output}");
+    assert!(output.contains("    baro at word 8 ("), "{output}");
+}
+
+#[test]
+fn cross_image_topics_must_fit_the_shared_region() {
+    // The same placement on a copy of the two-image MCU whose region holds
+    // only the header and a little more.
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mcu_dual_small");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mcu = std::fs::read_to_string(dual_mcu().join("dual.toml")).unwrap();
+    std::fs::write(
+        dir.join("dual.toml"),
+        mcu.replace("length = 0x10000", "length = 256"),
+    )
+    .unwrap();
+    let tasks = plain_tasks(false);
+    let (code, output) = run_with_tasks(&dir, &tasks, &placement_board("dual_good"));
+    assert_eq!(code, 1, "{output}");
+    assert!(output.contains("the cross-image topics (baro "), "{output}");
+    assert!(
+        output.contains("but mcu/dual.toml [shared] SRAM4 has 256 bytes"),
         "{output}"
     );
 }

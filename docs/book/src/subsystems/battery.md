@@ -100,8 +100,10 @@ hold is waived: a bench run is on the cable by nature, with propellers
 off, motors capped and a time limit (CF6, [modes and failsafe](modes-and-failsafe.md)).
 1S warning and critical levels are parameter values to set on the desk
 (ADR-0024 §8). On brushed outputs the filtered voltage also scales the
-motor duty (battery compensation, see [drivers](drivers.md)). Build only,
-not run on a board.
+motor duty (battery compensation, see [drivers](drivers.md)). Seen on a
+Crazyflie 2.1+ (2026-11-19): the battery state arrives over syslink
+(`battery 1S, 3.83 V` on the status line). The warning and critical
+levels on a real discharge are not verified there either.
 
 Tests: `crates/core-autopilot/src/battery.rs` (the monitor),
 `crates/core-autopilot/src/tests.rs` (battery section: arming, USB power,

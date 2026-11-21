@@ -318,6 +318,23 @@ control = "m4"
 m4 = { io = "*", thread = ["log_writer"] }
 ```
 
+An MCU whose cores run more than one image (an STM32H7's M7 and M4) also
+names the RAM region every image maps at the same address, where the
+bus's cross-image (`Shm`) topics are laid out (ADR-0031 P6):
+
+```toml
+[shared]
+region = "SRAM4"          # linker region name: upper case, digits, _
+origin = 0x38000000       # word aligned
+length = 0x10000          # bytes, whole words, at least the 8-word header
+# cacheable = false       # default; true is refused (no cache maintenance)
+```
+
+A single-image MCU (the F405) leaves it out. boardlint checks the
+section on its own and that the cross-image topics fit it; `boardlint -v`
+prints the layout (each topic's first word and size, the words used and
+the manifest's layout hash).
+
 boardlint (and the firmware build) reject: a core the MCU does not have;
 a `control` core without `control = true`; `control` listed as a task; a
 task the manifest does not know, placed twice, or not placed; a task on
@@ -331,12 +348,15 @@ UART driver takes no interrupt); a single-core static of the manifest's
 shared-state inventory (`[[shared]]`, `share = "core"`) touched by tasks
 on two cores, or any of its non-constant statics touched by tasks on two
 images ([Shared state outside the
-bus](../architecture/timing.md#shared-state-outside-the-bus)). No topic of `tasks.toml` is
-`plain = true` yet (the mark says the message type implements
-`oxi_plain::Plain`), so a placement that makes a topic cross cores is
-refused. The placement also gives each topic its bus lane (`Local` on
-one core, `Smp` across cores of one image), from which the firmware's
-topic types are generated. The firmware build handles one core per
+bus](../architecture/timing.md#shared-state-outside-the-bus)); a topic
+crossing images without `words` (its message's word count) in the
+manifest, on an MCU without `[shared]`, or with the other cross-image
+topics too large for it. No topic of `tasks.toml` is `plain = true` yet
+(the mark says the message type implements `oxi_plain::Plain`), so a
+placement that makes a topic cross cores is refused. The placement also
+gives each topic its bus lane (`Local` on one core, `Smp` across cores of
+one image, `Shm` across images, laid out in the shared region), from
+which the firmware's topic types are generated. The firmware build handles one core per
 image; how it is generated:
 [Timing](../architecture/timing.md#which-task-runs-where-adr-0031) and
 [Topic types](../architecture/timing.md#topic-types-from-the-placement).

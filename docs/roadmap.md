@@ -15,6 +15,18 @@ Both repositories are covered: Oxipilot (this one) and OxiDeck
 
 ## Where we are
 
+As of 2026-11-21 (the entries below keep the dates they were written on):
+
+- Nothing has flown a real flight yet. Two boards run the firmware: the
+  GEPRC F405 on the bench (propellers off; it runs the current main) and
+  the Crazyflie 2.1+. The control law is PX4's cascade (ADR-0030; INDI,
+  ADR-0020, is gone). The gates run locally (`bash tools/ci/kapilar.sh`);
+  GitHub Actions is turned off.
+- Crazyflie, 2026-11-21: repeated thrust hops to 0.70 tipped the vehicle
+  over during the ramp down; the root cause is open (the open follow-ups
+  of "PX4 rate loop on the Crazyflie: first hops" in
+  `docs/work-packages.md` still stand: a separate, slower ramp down, the
+  ground station's tilt rule landing instead of disarming).
 - Firmware runs on the GEPRC F405 (ICM-42688-P, DPS310, CRSF, DShot,
   on-board log, parameters in flash, watchdog, board image).
 - Bench-verified: motor order and response in Stabilize and Manual, arming
@@ -228,7 +240,7 @@ the ADR's staged plan P1..P8; the mechanism is not limited to two cores.
 | BC3 | P3: the `Smp` lane in safe Rust (amended 2026-11-20): `oxi-plain`, a safe field-wise conversion to atomic words, with our own `#[derive(Plain)]` (no `bytemuck`, no new third-party dependency), and the sequence ring in `oxi-bus` under `forbid(unsafe_code)`; first planned as an unsafe `oxi-seqring` crate | loom (two and three readers, gate `loom`) and a stress run in CI; the bus contract tests pass on `Smp`; the conversion cost measured on the target (ADR-0031 "Amendments: the safe cell"). Done 2026-11-20 on the host; F405 hotpath and size unchanged | code |
 | BC4 | P4: generated `topics.rs`, the firmware's topics typed from the placement | All `Local` on the F405; hotpath and size equal. Done 2026-11-21 on the host and in the firmware build: every topic `Local`, flash and RAM size and hotpath on the old baselines; an `Smp` alias so far only in host tests (no topic is `plain`, no multi-core executor), ADR-0031 "P4 as built" | code |
 | BC5 | P5: inventory of the other shared state (atomics, `embassy-sync` statics, the log rings) | Each item a topic or declared single-core; a host lint that a static is touched by one image's tasks only. Done 2026-11-21 on the host: 207 statics, 16 topics and 191 in the `tasks.toml` `[[shared]]` inventory (34 single-core, 111 shared within an image, 43 single-core until reworked, 3 constant); boardlint rejects a single-core static across cores and any static across images, and checks the inventory against the source; F405 hotpath and size unchanged; ADR-0031 "P5 as built" | code |
-| BC6 | P6: `Shm` lane: `#[repr(C)]` ring, shared header with a layout hash, linker section from the MCU's `[shared]`; the RP2350 question revisited | Host tests (layout hash, two images over one buffer) | code, owner |
+| BC6 | P6: `Shm` lane: `#[repr(C)]` ring, shared header with a layout hash, linker section from the MCU's `[shared]`; the RP2350 question revisited | Host tests (layout hash, two images over one buffer). Done 2026-11-21 on the host: the ring as a word layout (no `#[repr(C)]` type), the region handed in at init, the hash from the manifest and the types' shape fingerprints, the fit in boardlint, the memory.x fragment generated but not linked; RP2350 deferred again by the owner; F405 hotpath and size unchanged; ADR-0031 "P6 as built" | code, owner |
 | BC7 | P7: single-core H7 port, everything on the M7 (part of F7) | Its own work package; the F405 untouched | code, board |
 | BC8 | P8: the M4 image (link and log on the M4, the M7 runs the control step): second build, `init_secondary`, MPU, HSEM doorbell | On the Cube Orange+ (H757) bench | code, board |
 
@@ -266,7 +278,8 @@ CF (Crazyflie first flights) in parallel; shares B1/B2 (battery) and the drivers
 D -> F (multi-vehicle) -> G (certification); G1-G3 can start any time
 ```
 
-The next steps (2026-11-18): the board checks of A2-A11 that were not part
+The next step on the Crazyflie (2026-11-21): find the cause of the tip-over
+in the hop's ramp down before CF10. The next steps (2026-11-18): the board checks of A2-A11 that were not part
 of the two bench runs, the battery-dependent checks (cell count and levels
 on a discharge, A7, A8, B11, B12), then C1 with propellers once Gate B is
 closed. The battery voltage (B1) has been read on the board.

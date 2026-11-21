@@ -1,12 +1,37 @@
 # Layers and the core contract
 
+![Layers and the dependency rule](../diagrams/layers.svg)
+
+The picture shows who may depend on whom, as the `Cargo.toml` files have
+it today. The core crates (`core-*`, with `oxi-params`) sit in the middle
+and depend on nothing outside themselves; `core-autopilot` joins them
+behind `Autopilot::step`. Three things run the core: the firmware, which
+is the only place where the core meets the platform; `sim-runner`; and
+the GPL host tools. The platform side (`platform-embassy`, `oxi-drivers`,
+`oxi-bus`, `oxi-log`, `oxi-report`, `oxi-osd`) uses `core-types` and the
+Apache-2.0 interfaces below it. Two directions are forbidden and checked by
+the `bagimlilik` gate: a core crate reaching `oxi-hal`, a `platform-*`
+crate or Embassy (ADR-0003), and an Apache-2.0 crate depending on a GPL one
+(ADR-0004); that second rule is why the HAL counts time in `u64`
+microseconds instead of the core's `Timestamp` (ADR-0010). The ground
+station is another repository and speaks MAVLink 2 only (ADR-0011).
+
+*Text version:* OxiDeck -> MAVLink 2 -> {firmware, sim-runner}.
+{firmware, sim-runner, replay/logdec/msp-bench/paramgen} -> core.
+firmware -> platform side -> {core-types, oxi-hal, oxi-board, oxi-mavlink,
+...}. sim-runner -> sim-physics, sim-sensors, sim-vehicles, oxi-simlink.
+Forbidden: core -> oxi-hal, platform-*, embassy-*; Apache-2.0 -> GPL.
+
 ## Layers (plan §5.1)
+
+The plan's layer picture, with the crate that holds each layer today:
 
 ```text
 +--------------------------------------------------------+
 |  Mission / navigation (3D air, 2D land/sea abstract)   |  core-mission
 +--------------------------------------------------------+
-|  Control: rate PID | TinyMPC | safety filter            |  core-control
+|  Control: attitude P + rate PID (TinyMPC, safety        |  core-control
+|  filter: planned)                                       |
 +--------------------------------------------------------+
 |  Allocation + vehicle plug-in  (the ONLY vehicle-       |  core-allocation,
 |  specific place)                                        |  core-vehicle
@@ -40,8 +65,11 @@ impl Autopilot {
 }
 ```
 
-- `Inputs`: sensor samples (IMU, baro, GNSS, mag), RC, commands,
-  parameter changes, mission upload, Remote ID transmitter health.
+- `Inputs`: sensor samples (IMU, magnetometer, baro, GNSS, airspeed,
+  range, battery, ESC rpm), RC, commands, parameter changes, mission
+  upload, Remote ID transmitter health, and three platform flags (motor
+  outputs held, system overloaded, a ground-station heartbeat in this
+  step).
 - `Outputs`: actuator commands, estimated state, mode, compliance
   decision, events.
 - `Config`: what is fixed for one run - loop rate, RNG seed, vehicle,
@@ -76,12 +104,14 @@ They are made impossible to break, not recommended (enforced by CI, see
 ## Workspace layout
 
 ```text
-crates/   core-* (no_std, no HAL)  bus params log board hal drivers mavlink
-          platform-embassy platform-host platform-hil  firmware
-sim/      physics vehicles sensors (Apache)  runner simlink
+crates/   core-* (no_std, no HAL)  params
+          bus log drivers report osd                    (platform side, GPL)
+          hal board mavlink plain plain-derive crtp esc (interfaces, Apache-2.0)
+          platform-embassy platform-host platform-hil  firmware (+ tasks.toml)
+sim/      physics vehicles sensors simlink (Apache)  runner jsbsim/
 tools/    boardlint fwstamp hotpath logdec logget msp-bench paramgen replay sizecheck ci/
-boards/   board TOML files        mcu/  MCU capability tables
-scenarios/regression              docs/  adr/ plan/ book/
+boards/   geprc-f405-hd crazyflie-2-1 ornek-f405     mcu/  stm32f405
+scenarios/regression battery gcs  docs/  adr/ plan/ book/ roadmap work-packages
 ```
 
 Every crate and its license: [Crates](../reference/crates.md).

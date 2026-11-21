@@ -34,6 +34,33 @@ pub struct McuDef {
     /// What a board without `[placement]` gets (ADR-0031).
     #[serde(default)]
     pub placement_default: Option<Placement>,
+    /// The memory region every image maps, for the bus's cross-image topics
+    /// (`[shared]`, ADR-0031 P6). Only an MCU whose cores run more than one
+    /// image needs it.
+    #[serde(default)]
+    pub shared: Option<SharedRegion>,
+}
+
+/// The `[shared]` section: one region of RAM every image of the MCU reaches
+/// at the same address. The bus's `Shm` topics are laid out in it from its
+/// start (`oxi_board::placement::ShmPlan`); the linker keeps it out of
+/// every image's other sections.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SharedRegion {
+    /// The name of the region (a linker memory region name: upper case,
+    /// digits, `_`), e.g. `SRAM4`.
+    pub region: String,
+    /// Its first byte, word aligned.
+    pub origin: u32,
+    /// Its length in bytes, a whole number of words.
+    pub length: u32,
+    /// Whether a core's data cache may hold it. The `Shm` lane needs every
+    /// image to see the other's stores, so a cacheable region is refused
+    /// until cache maintenance exists; the platform marks it non-cacheable
+    /// (on the H7, the M7's MPU) at boot.
+    #[serde(default)]
+    pub cacheable: bool,
 }
 
 /// One `[[core]]` entry: a processor core of the MCU.

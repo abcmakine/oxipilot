@@ -65,7 +65,10 @@ that the one firmware binary reads at boot. Background:
    `image`, `control`, `swi`, optionally `peripherals`) and the
    `[placement_default]` a board without `[placement]` gets (ADR-0031;
    [Task placement](../subsystems/board-image.md#task-placement-placement)).
-   A single-core board leaves `[placement]` out.
+   A single-core board leaves `[placement]` out. An MCU with more than
+   one image (cores built separately, `image = 1`) also needs `[shared]`
+   (`region`, `origin`, `length`): the RAM region all images map, where
+   the bus's cross-image topics live.
 6. **Lint and build the image:**
 
    ```sh

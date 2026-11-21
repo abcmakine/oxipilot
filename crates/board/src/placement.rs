@@ -179,6 +179,12 @@ pub struct TopicDef {
     /// compiler agree.
     #[serde(default)]
     pub plain: bool,
+    /// The message image's word count (`<T as oxi_plain::Field>::WORDS`).
+    /// Required for a topic that crosses images: the shared region's
+    /// layout is computed from it at build time, before the type is
+    /// compiled, and the generated code asserts it against the type.
+    #[serde(default)]
+    pub words: Option<u32>,
 }
 
 /// The manifest's `[control]` section.
@@ -240,10 +246,137 @@ pub enum TaskList {
 pub struct Resolved {
     /// The control core's id.
     pub control: String,
+    /// The control core's image (it formats the shared region).
+    pub control_image: u8,
     /// Every core of the MCU.
     pub cores: Vec<CorePlan>,
     /// Every topic of the manifest, with the lane its placement needs.
     pub topics: Vec<TopicPlan>,
+    /// The shared region's layout, when a topic crosses images.
+    pub shm: Option<ShmPlan>,
+}
+
+/// The `oxi_bus::shm` protocol version the layout is computed for; the
+/// generated code asserts it equals the bus's.
+pub const SHM_PROTOCOL: u32 = 1;
+/// Words of the region's header (`oxi_bus::shm::HEADER_WORDS`).
+pub const SHM_HEADER_WORDS: usize = 8;
+/// Words of a topic's message count (`oxi_bus::shm::COUNT_WORDS`).
+pub const SHM_COUNT_WORDS: usize = 3;
+
+/// Words a cross-image topic takes in the region
+/// (`oxi_bus::shm::topic_words`).
+pub fn shm_topic_words(msg_words: u32, depth: u16) -> usize {
+    SHM_COUNT_WORDS + usize::from(depth) * (1 + msg_words as usize)
+}
+
+/// The shared region's bus layout (ADR-0031 P6): the header, then every
+/// topic that crosses images, in name order, back to back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShmPlan {
+    /// The MCU's `[shared]` region.
+    pub region: crate::mcu::SharedRegion,
+    /// The cross-image topics, in offset order.
+    pub topics: Vec<ShmTopic>,
+    /// Words used, header included.
+    pub words: usize,
+    /// The hash of the layout as the manifest gives it ([`shm_hash`]);
+    /// the generated code folds the message types' shape fingerprints
+    /// into it.
+    pub hash: u64,
+}
+
+/// One topic in the shared region.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShmTopic {
+    /// The manifest name.
+    pub name: String,
+    /// The message type.
+    pub kind: String,
+    /// Its first word in the region.
+    pub offset: usize,
+    /// Words of one message image (manifest `words`).
+    pub msg_words: u32,
+    /// Ring depth.
+    pub depth: u16,
+}
+
+impl ShmTopic {
+    /// Words it takes in the region.
+    pub fn words(&self) -> usize {
+        shm_topic_words(self.msg_words, self.depth)
+    }
+}
+
+impl ShmPlan {
+    /// The layout of `topics` (cross-image topics, in name order) in
+    /// `region`; the fit is not checked here.
+    pub fn new(region: crate::mcu::SharedRegion, topics: &[&TopicPlan]) -> ShmPlan {
+        let mut at = SHM_HEADER_WORDS;
+        let mut out = Vec::new();
+        for t in topics {
+            let st = ShmTopic {
+                name: t.name.clone(),
+                kind: t.kind.clone(),
+                offset: at,
+                msg_words: t.words.unwrap_or(0),
+                depth: t.depth,
+            };
+            at += st.words();
+            out.push(st);
+        }
+        let hash = shm_hash(&out, at);
+        ShmPlan {
+            region,
+            topics: out,
+            words: at,
+            hash,
+        }
+    }
+
+    /// The region's length in words.
+    pub fn region_words(&self) -> usize {
+        self.region.length as usize / 4
+    }
+}
+
+/// The manifest part of the layout hash: FNV-1a (64 bit) over the
+/// protocol version, the header size, and per topic in offset order its
+/// name, offset, message words and depth, then the words used. A function
+/// of the manifest and the placement only, so every image of one placement
+/// computes the same value.
+pub fn shm_hash(topics: &[ShmTopic], words: usize) -> u64 {
+    let mut h = Fnv::new();
+    h.text("oxi-shm");
+    h.num(u64::from(SHM_PROTOCOL));
+    h.num(SHM_HEADER_WORDS as u64);
+    for t in topics {
+        h.text(&t.name);
+        h.num(t.offset as u64);
+        h.num(u64::from(t.msg_words));
+        h.num(u64::from(t.depth));
+    }
+    h.num(words as u64);
+    h.0
+}
+
+/// FNV-1a, 64 bit.
+struct Fnv(u64);
+
+impl Fnv {
+    fn new() -> Fnv {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+    fn byte(&mut self, b: u8) {
+        self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    fn text(&mut self, s: &str) {
+        s.bytes().for_each(|b| self.byte(b));
+        self.byte(0xff);
+    }
+    fn num(&mut self, v: u64) {
+        v.to_le_bytes().into_iter().for_each(|b| self.byte(b));
+    }
 }
 
 /// The `oxi-bus` lane of a topic, from where its ends run (ADR-0031 §3).
@@ -253,8 +386,8 @@ pub enum TopicLane {
     Local,
     /// Ends on more than one core of one image.
     Smp,
-    /// Ends on more than one image; the lane does not exist yet (ADR-0031
-    /// P6), so no topic source can be generated for it.
+    /// Ends on more than one image: laid out in the MCU's shared region
+    /// ([`ShmPlan`]).
     Shm,
 }
 
@@ -280,6 +413,8 @@ pub struct TopicPlan {
     pub depth: u16,
     /// Marked `plain = true` in the manifest.
     pub plain: bool,
+    /// The manifest's `words`, the message image's word count.
+    pub words: Option<u32>,
     /// The lane its ends need.
     pub lane: TopicLane,
     /// The cores its publishers and readers run on, in MCU order (the
@@ -755,6 +890,13 @@ fn check_manifest(m: &TaskManifest, r: &mut Report) -> bool {
             ));
         }
     }
+    for (name, def) in &m.topic {
+        if def.words.is_some() && !def.plain {
+            r.placement(format!(
+                "tasks.toml: [topic.{name}]: words is the word image of a plain type; set plain = true or drop it"
+            ));
+        }
+    }
     for topic in m.control.publishes.iter().chain(&m.control.reads) {
         if !m.topic.contains_key(topic) {
             r.placement(format!(
@@ -805,6 +947,7 @@ pub fn lint(
             }
         }
     }
+    check_shared_region(mcu, r);
     let (placement, origin) = match (
         board.and_then(|b| b.placement.as_ref()),
         &mcu.placement_default,
@@ -1001,10 +1144,52 @@ pub fn lint(
             kind: def.kind.clone(),
             depth: def.depth,
             plain: def.plain,
+            words: def.words,
             lane,
             cores,
             images,
         });
+    }
+
+    // The shared region: every topic across images laid out in it.
+    let crossing: Vec<&TopicPlan> = topics.iter().filter(|t| t.lane == TopicLane::Shm).collect();
+    let mut shm = None;
+    if let Some(first) = crossing.first() {
+        for t in crossing.iter().filter(|t| t.words.is_none()) {
+            r.placement(format!(
+                "{origin}: topic \"{}\" crosses images ({}) but has no words = <the word count of {}> in tasks.toml; the shared region's layout needs it",
+                t.name,
+                t.cores.join(", "),
+                t.kind
+            ));
+        }
+        match &mcu.shared {
+            None => r.placement(format!(
+                "{origin}: topic \"{}\" crosses images ({}), but mcu/{}.toml has no [shared] region to hold it",
+                first.name,
+                first.cores.join(", "),
+                mcu.mcu.name
+            )),
+            Some(region) => {
+                let plan = ShmPlan::new(region.clone(), &crossing);
+                if plan.words > plan.region_words() {
+                    r.placement(format!(
+                        "{origin}: the cross-image topics ({}) need {} words ({} bytes) with the header, but mcu/{}.toml [shared] {} has {} bytes",
+                        plan.topics
+                            .iter()
+                            .map(|t| format!("{} {} words", t.name, t.words()))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        plan.words,
+                        plan.words * 4,
+                        mcu.mcu.name,
+                        region.region,
+                        region.length
+                    ));
+                }
+                shm = Some(plan);
+            }
+        }
     }
 
     // Shared state outside the bus (P5): never across images (each image
@@ -1116,11 +1301,74 @@ pub fn lint(
     if r.diagnostics.len() != before {
         return None;
     }
+    let control_image = mcu
+        .core
+        .iter()
+        .find(|c| c.id == placement.control)
+        .map_or(0, |c| c.image);
     Some(Resolved {
         control: placement.control.clone(),
+        control_image,
         cores,
         topics,
+        shm,
     })
+}
+
+/// `[shared]` of the MCU file, on its own: a linker region name, a word
+/// aligned origin, a whole number of words that holds at least the header,
+/// inside the 32-bit address space, not cacheable.
+fn check_shared_region(mcu: &McuDef, r: &mut Report) {
+    let Some(s) = &mcu.shared else { return };
+    let at = format!("mcu/{}.toml [shared]", mcu.mcu.name);
+    let name_ok = s.region.starts_with(|c: char| c.is_ascii_uppercase())
+        && s.region
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    if !name_ok {
+        r.placement(format!(
+            "{at}: region = \"{}\" is not a linker region name (upper case, digits, _)",
+            s.region
+        ));
+    }
+    if s.origin % 4 != 0 {
+        r.placement(format!("{at}: origin {:#x} is not word aligned", s.origin));
+    }
+    if s.length % 4 != 0 || (s.length as usize / 4) < SHM_HEADER_WORDS {
+        r.placement(format!(
+            "{at}: length {:#x} is not a whole number of words of at least the {SHM_HEADER_WORDS}-word header",
+            s.length
+        ));
+    }
+    if u64::from(s.origin) + u64::from(s.length) > 1 << 32 {
+        r.placement(format!(
+            "{at}: origin {:#x} + length {:#x} is past the 32-bit address space",
+            s.origin, s.length
+        ));
+    }
+    if s.cacheable {
+        r.placement(format!(
+            "{at}: cacheable = true: the Shm lane needs every image to see the others' stores; mark the region non-cacheable at boot (cacheable = false)"
+        ));
+    }
+}
+
+/// The linker script fragment that reserves the MCU's shared region in an
+/// image (ADR-0031 P6): a `MEMORY` entry and a `NOLOAD` section spanning
+/// it, with `__oxi_shared_start` / `__oxi_shared_end`. `None` without a
+/// `[shared]`. Not linked by any build yet (the first two-image target,
+/// P8, includes it).
+pub fn shared_memory_x(mcu: &McuDef) -> Option<String> {
+    let s = mcu.shared.as_ref()?;
+    Some(format!(
+        "/* The shared region (mcu/{name}.toml [shared], ADR-0031 P6): every image\n   maps it at the same address; the bus's Shm topics are laid out in it. */\n\
+         MEMORY\n{{\n  {region} : ORIGIN = {origin:#010x}, LENGTH = {length:#x}\n}}\n\
+         SECTIONS\n{{\n  .oxi_shared (NOLOAD) : ALIGN(4)\n  {{\n    __oxi_shared_start = .;\n    . += {length:#x};\n    __oxi_shared_end = .;\n  }} > {region}\n}}\n",
+        name = mcu.mcu.name,
+        region = s.region,
+        origin = s.origin,
+        length = s.length
+    ))
 }
 
 /// The firmware's topic types for `image`, as Rust source (the body of
@@ -1132,9 +1380,14 @@ pub fn lint(
 /// the manifest gives them, so a path into the firmware itself starts with
 /// `crate::`.
 ///
-/// Refused: a topic that needs `Shm` (ADR-0031 P6), and one that needs
-/// `Smp` without `plain = true` (which [`lint`] already rejects; checked
-/// again so that the generator never writes a lane the lint did not allow).
+/// When a topic crosses images, a module `shm` follows with the shared
+/// region's layout ([`shm_rs`]); it is the same in every image of the
+/// placement except for `FORMATS`.
+///
+/// Refused: a topic that needs `Smp` or `Shm` without `plain = true`, and
+/// `Shm` topics without a shared region that holds them or without their
+/// `words` (all of which [`lint`] already rejects; checked again so that
+/// the generator never writes a lane the lint did not allow).
 pub fn topics_rs(plan: &Resolved, image: u8) -> Result<String, String> {
     let mut s = String::new();
     for t in &plan.topics {
@@ -1142,14 +1395,7 @@ pub fn topics_rs(plan: &Resolved, image: u8) -> Result<String, String> {
             continue;
         }
         match t.lane {
-            TopicLane::Shm => {
-                return Err(format!(
-                    "topic \"{}\" crosses images ({}): the Shm lane is ADR-0031 P6, not built yet",
-                    t.name,
-                    t.cores.join(", ")
-                ));
-            }
-            TopicLane::Smp if !t.plain => {
+            TopicLane::Smp | TopicLane::Shm if !t.plain => {
                 return Err(format!(
                     "topic \"{}\" crosses cores ({}) but its type {} is not plain = true",
                     t.name,
@@ -1174,7 +1420,100 @@ pub fn topics_rs(plan: &Resolved, image: u8) -> Result<String, String> {
             t.name
         ));
     }
+    if plan.topics.iter().any(|t| t.lane == TopicLane::Shm) {
+        s.push_str(&shm_rs(plan, image)?);
+    }
     Ok(s)
+}
+
+/// The module `shm` of `topics.rs`: the layout (`LAYOUT`, an
+/// `oxi_bus::shm::Layout`: the manifest hash folded with every
+/// cross-image message type's shape fingerprint), the region's origin and
+/// length, whether this image formats the region (`FORMATS`: the control
+/// core's image) and every cross-image topic's first word, plus
+/// compile-time checks that the bus's protocol constants and each type's
+/// word count are the ones the layout was computed with.
+fn shm_rs(plan: &Resolved, image: u8) -> Result<String, String> {
+    let Some(shm) = &plan.shm else {
+        return Err(
+            "a topic crosses images but the placement has no shared region ([shared] in the MCU file)"
+                .to_string(),
+        );
+    };
+    if let Some(t) = plan
+        .topics
+        .iter()
+        .find(|t| t.lane == TopicLane::Shm && t.words.is_none())
+    {
+        return Err(format!(
+            "topic \"{}\" crosses images but has no words in tasks.toml",
+            t.name
+        ));
+    }
+    if shm.words > shm.region_words() {
+        return Err(format!(
+            "the cross-image topics need {} words, the shared region {} has {}",
+            shm.words,
+            shm.region.region,
+            shm.region_words()
+        ));
+    }
+    let schemas: Vec<String> = shm
+        .topics
+        .iter()
+        .map(|t| format!("::oxi_bus::shm::schema::<{}>()", t.kind))
+        .collect();
+    let mut s = format!(
+        "\n/// The bus's layout of the shared region (ADR-0031 P6): `[shared]` {region} at {origin}, {length} bytes;\n\
+         /// header and topics use {words} words. The same in every image of this placement but `FORMATS`.\n\
+         pub(crate) mod shm {{\n\
+         /// The layout and its hash, checked against the region's header.\n\
+         pub(crate) const LAYOUT: ::oxi_bus::shm::Layout =\n    ::oxi_bus::shm::Layout::new({hash}, &[{schemas}], {words});\n\
+         /// The region's first byte.\n\
+         pub(crate) const ORIGIN: usize = {origin};\n\
+         /// The region's length in bytes.\n\
+         pub(crate) const LENGTH: usize = {length};\n\
+         /// This image formats the region at boot (the control core's image); the others attach to it.\n\
+         pub(crate) const FORMATS: bool = {formats};\n\
+         const _: () = assert!(\n    ::oxi_bus::shm::PROTOCOL == {SHM_PROTOCOL}\n        && ::oxi_bus::shm::HEADER_WORDS == {SHM_HEADER_WORDS}\n        && ::oxi_bus::shm::COUNT_WORDS == {SHM_COUNT_WORDS},\n    \"oxi-bus's shared region protocol is not the one oxi-board laid out\"\n);\n",
+        region = shm.region.region,
+        origin = hex(u64::from(shm.region.origin)),
+        length = hex(u64::from(shm.region.length)),
+        words = shm.words,
+        hash = hex(shm.hash),
+        schemas = schemas.join(", "),
+        formats = image == plan.control_image,
+    );
+    for t in &shm.topics {
+        s.push_str(&format!(
+            "/// Topic `{name}`: its first word in the region ({size} words).\n\
+             pub(crate) const {upper}: usize = {offset};\n\
+             const _: () = assert!(\n    ::oxi_bus::shm::image_words::<{kind}>() == {w}\n        && ::oxi_bus::shm::topic_words({w}, {depth}) == {size},\n    \"tasks.toml: [topic.{name}] words = {w} is not the word image of {kind}\"\n);\n",
+            name = t.name,
+            upper = t.name.to_ascii_uppercase(),
+            offset = t.offset,
+            size = t.words(),
+            kind = t.kind,
+            w = t.msg_words,
+            depth = t.depth,
+        ));
+    }
+    s.push_str("}\n");
+    Ok(s)
+}
+
+/// `0x3800_0000`: hexadecimal in groups of four digits (a Rust literal
+/// that clippy's `unreadable_literal` accepts).
+fn hex(v: u64) -> String {
+    let digits = format!("{v:x}");
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 4 == 0 {
+            out.push('_');
+        }
+        out.push(c);
+    }
+    format!("0x{out}")
 }
 
 /// `gnss_fix` -> `GnssFix`.

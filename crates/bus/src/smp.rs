@@ -33,7 +33,7 @@ use oxi_plain::{Plain, Sink, Source, WordArray};
 use crate::{Lane, NewCell, Smp, Subscriber, Topic, sealed};
 
 /// The atomics: `core`'s, or loom's for the model-checked tests.
-mod sync {
+pub(crate) mod sync {
     #[cfg(loom)]
     pub(crate) use loom::sync::atomic::{AtomicBool, AtomicU32, Ordering, fence};
 
@@ -152,7 +152,7 @@ pub(crate) struct Count {
     clippy::cast_possible_truncation,
     reason = "splitting a u64 into its two halves"
 )]
-const fn split(v: u64) -> (u32, u32) {
+pub(crate) const fn split(v: u64) -> (u32, u32) {
     ((v >> 32) as u32, v as u32)
 }
 
@@ -182,9 +182,48 @@ impl Count {
         }
     }
 
+    #[inline(always)]
+    fn view(&self) -> CountRef<'_> {
+        CountRef {
+            lo: &self.lo,
+            hi_first: &self.hi_first,
+            hi_last: &self.hi_last,
+        }
+    }
+
     /// The count, from any core.
     #[inline]
     pub(crate) fn load(&self) -> u64 {
+        self.view().load()
+    }
+
+    /// The count, read by its writer (no other writer can change it).
+    #[inline]
+    pub(crate) fn own(&self) -> u64 {
+        self.view().own()
+    }
+
+    /// Moves the count from `old` to `new`; writer only.
+    #[inline]
+    pub(crate) fn store(&self, old: u64, new: u64) {
+        self.view().store(old, new);
+    }
+}
+
+/// The three words of a [`Count`], wherever they are: in a [`Count`] (the
+/// `Smp` lane) or in a shared region (the `Shm` lane, one protocol for
+/// both).
+#[derive(Clone, Copy)]
+pub(crate) struct CountRef<'a> {
+    pub(crate) lo: &'a AtomicU32,
+    pub(crate) hi_first: &'a AtomicU32,
+    pub(crate) hi_last: &'a AtomicU32,
+}
+
+impl CountRef<'_> {
+    /// The count, from any core.
+    #[inline]
+    pub(crate) fn load(self) -> u64 {
         let mut newest_hi = 0;
         for _ in 0..READ_ATTEMPTS {
             let h_last = self.hi_last.load(Ordering::Acquire);
@@ -202,7 +241,7 @@ impl Count {
 
     /// The count, read by its writer (no other writer can change it).
     #[inline]
-    pub(crate) fn own(&self) -> u64 {
+    pub(crate) fn own(self) -> u64 {
         join(
             self.hi_first.load(Ordering::Relaxed),
             self.lo.load(Ordering::Relaxed),
@@ -211,7 +250,7 @@ impl Count {
 
     /// Moves the count from `old` to `new`; writer only.
     #[inline]
-    pub(crate) fn store(&self, old: u64, new: u64) {
+    pub(crate) fn store(self, old: u64, new: u64) {
         let (old_hi, _) = split(old);
         let (hi, lo) = split(new);
         if hi != old_hi {
@@ -296,7 +335,7 @@ where
     clippy::cast_possible_truncation,
     reason = "marks wrap at 2^31 messages; see the module documentation"
 )]
-const fn mark(k: u64) -> u32 {
+pub(crate) const fn mark(k: u64) -> u32 {
     (k as u32).wrapping_mul(2).wrapping_add(2)
 }
 

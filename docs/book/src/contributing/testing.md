@@ -286,7 +286,7 @@ Then, on the desk, **props off**:
     10 deg/s or more is a limit cycle of the rate loop (as on 2026-11-17
     with INDI's reference model). Do not judge it from `SERVO_OUTPUT_RAW`:
     at 8 Hz it aliases a 40 Hz cycle into a steady difference.
-11. **Battery voltage against a multimeter** (B1; not done yet, 2026-11-18).
+11. **Battery voltage against a multimeter** (B1; done on the GEPRC on 2026-11-18: a 6S pack read 22.26 V against 22.65 V on the meter).
     Battery in, props off. Measure the pack at the balance or main lead
     with a multimeter and compare with `SYS_STATUS.voltage_battery` in the
     ground station (and the boot notice `battery 4S, 16.42 V`). They must
