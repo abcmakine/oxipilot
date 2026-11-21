@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # ADR-0034: A power-safe parameter store in two flash slots
 
-**Status:** Accepted (2026-11-21). Roadmap E1. Amends ADR-0022's
+**Status:** Accepted (2026-11-21), slot format revised the same day
+(E1b, see "Revision E1b" below; no board had written the first format).
+Roadmap E1. Amends ADR-0022's
 consequence "power pulled during the 1-2 s erase loses the table" and
 F15g's single-sector store.
 Touches ADR-0027 (the OSD record shares the store), ADR-0032 (the flash
@@ -70,28 +72,71 @@ few seconds (F15g), which agrees with it but is not a measurement.
    No sector number or address is left in the store code. (The board
    image's sector 11 stays a constant in `platform_embassy::board`, as
    before; moving it is not part of E1.)
-4. **Slot format.** The payload keeps the single-slot layout byte for byte
-   (the core's record at offset 0, the OSD record at 2048, both in
-   `oxi-params`' blob format with their own CRC-32), so a slot is also
-   readable as an old store. A 16-byte trailer follows the payload at
-   offset 2560: sequence number, payload length, CRC-32 over sequence,
-   length and payload, and the magic `OXS1`. The magic is programmed
-   last: it is the commit. A slot is valid when the magic is there, the
-   length fits and the CRC matches what is read back.
-5. **Save** (`oxi_params::store::save`): pick the target (the slot that is
-   not current; slot 0 when none is valid), erase it, program the payload
-   words (words that are `0xFFFFFFFF` are left erased), then the
-   sequence, length and CRC words, then the magic; read the slot back and
-   check that it is now the one selected. The new sequence number is the
-   current one plus one (1 after an old store or none).
-6. **Boot** (`oxi_params::store::select`): the valid slot with the newest
-   sequence number (serial-number comparison, so a wrap does not matter);
-   with none valid, **slot 0 read as an old single-slot store** when its
-   core record is valid (migration: a board in the field keeps its
-   parameters; the first Save writes slot 1 and leaves the old store as
-   the fallback); with nothing at all, slot 0's bytes as they are, which
-   gives the same "defaults" or "store corrupt" outcome as before. An old
-   store always ranks below a slot with a trailer.
+4. **Slot format (E1b).** The payload keeps the single-slot layout byte for
+   byte today (the core's record at offset 0, the OSD record at 2048,
+   both in `oxi-params`' blob format with their own CRC-32), so a slot is
+   also readable by older firmware. The slot describes itself: a 48-byte
+   trailer sits at the **end of the erase unit** (its length comes from
+   the MCU table, so no build constant places it), and records the
+   format version (2), the payload length, the offset and room of each
+   record (core table, OSD record), the fingerprint of slot 0 (item 6)
+   and the trailer's own length. Offsets from the end of the slot:
+
+   | From the end | Word |
+   |---|---|
+   | -48 | payload length in bytes |
+   | -44, -40 | core record: offset, room |
+   | -36, -32 | OSD record: offset, room |
+   | -28 | slot 0's fingerprint when this slot was committed |
+   | -24 | trailer length (48) |
+   | -20 | CRC-32 over the payload, the words -48..-24, sequence and version |
+   | -16 | open mark `OPEN`, programmed first |
+   | -12 | sequence number |
+   | -8 | format version |
+   | -4 | magic `OXPS`, programmed last: the commit |
+
+   The last four words keep their place in every future version, so any
+   firmware finds the commit, the version and the sequence number of a
+   slot it cannot otherwise read. A slot is valid when the magic is
+   there, the version is 2, the lengths and record places fit inside the
+   slot and the CRC matches what is read back. A reader takes the record
+   places from the trailer, never from its own constants: a firmware
+   with a different table capacity reads both slots.
+5. **Save** (`oxi_params::store::save`): first the records are checked,
+   before anything is erased: the core record must decode (magic, length,
+   CRC) and the OSD record must decode or be empty, inside the room the
+   layout gives it. Then pick the target (the slot that is not current;
+   slot 0 when nothing is valid), erase it, program the open mark, the
+   payload words (words that are `0xFFFFFFFF` are left erased), the
+   trailer words, the CRC, sequence and version, and the magic last; read
+   the slot back and check that it is now the one selected. The new
+   sequence number is one past the newest sequence found in either slot
+   (1 when none). The RAM buffer that carries a Save across the reset
+   (`store::Carry`) has its own CRC over its layout, flags and data; a
+   buffer that does not check is reported as a failed save and nothing
+   is erased.
+6. **Boot** (`oxi_params::store::select`): the candidates, newest first,
+   are the valid slots by sequence number (serial-number comparison, so
+   a wrap does not matter) and **slot 0 read as an old single-slot store**
+   (F15g layout, fixed forever) when slot 0 has no valid trailer, no open
+   mark and a valid core record. The first candidate whose core record
+   decodes wins; when a newer one is passed over the boot reports it.
+   The old store ranks below the newest slot unless slot 0's fingerprint
+   (CRC-32 of the old layout's 2560 bytes) differs from the one the
+   newest slot recorded: then slot 0 was rewritten after that slot was
+   committed, and only older firmware writes slot 0 without a trailer,
+   so it is the newest state (as PX4 treats a legacy record). The open
+   mark tells a save of ours cut in slot 0 from an older firmware's
+   store; a torn erase that leaves slot 0's old records but no mark
+   gives the recorded fingerprint, so it does not win either. With no
+   candidate at all, the newest slot with a broken record or slot 0's
+   bytes as they are give the "store corrupt" or "defaults" outcome.
+6a. **A newer format is kept.** A slot with the magic and another version
+   is not read; when its sequence number is newer than what was loaded,
+   the boot reports "newer format in flash" and refuses arming (the
+   values in effect are not the ones last saved). An automatic save
+   (`THR_HOVER_SAVE`) never erases it; only the operator's Save does,
+   with a sequence number past it.
 7. **Host-tested behind a small trait.** `oxi_params::store::Flash` (read
    a slot, erase a slot, program a word) is implemented by
    `platform_embassy::param_flash` for the F4 registers and by a fake
@@ -102,9 +147,12 @@ few seconds (F15g), which agrees with it but is not a measurement.
    table existed.
 8. **Unchanged:** Save across a reset, before the watchdog and the loop;
    refused while armed (`MAV_CMD_PREFLIGHT_STORAGE`) and the automatic
-   save only while disarmed; one erase per Save; the reset-surviving RAM
-   buffer (2576 B, same size); the boot outcomes and arming refusal of a
-   store fault, plus one new outcome, "loaded (old format)".
+   save only while disarmed; one erase per Save; the boot outcomes and
+   arming refusal of a store fault, plus the new outcomes "loaded (old
+   format)", "loaded (saved by older firmware)", "newest slot unreadable,
+   older loaded" and "newer format in flash, not loaded". The boot also
+   reports how many stored values were not applied (unknown name, type or
+   range), which used to be dropped silently.
 
 ## Consequences
 
@@ -130,8 +178,16 @@ few seconds (F15g), which agrees with it but is not a measurement.
 - 128 KB less room for the firmware (640 KB left, 312 KB used).
 - **Downgrade:** older firmware reads only sector 10's payload. It still
   loads it when the newest table happens to be in slot 0; when the newest
-  is in slot 1 it loads slot 0's older table. Nothing is damaged either
-  way.
+  is in slot 1 it loads slot 0's older table. A Save under the older
+  firmware rewrites sector 10 without a trailer; after the upgrade that
+  store differs from the fingerprint the newest slot recorded and loads
+  as the newest. One case stays: when the older firmware saves exactly
+  the bytes slot 0 held when the newest slot was committed, the newest
+  slot is loaded instead (the two cannot be told apart).
+- **Changing the payload layout** (a larger table, another record room)
+  needs no migration: the trailer says where the records are. Downgrade
+  compatibility with F15g holds only while the core record stays at
+  offset 0 and the OSD record at 2048.
 - Sector 9 may hold leftovers of a former firmware (a stock image larger
   than 640 KB). Without the trailer it is never valid; the first Save
   that targets it erases it.
@@ -152,14 +208,37 @@ few seconds (F15g), which agrees with it but is not a measurement.
 - **A third slot or a sector-wide log of records to cut wear.** Not
   needed at the expected Save rate.
 
-## Known gaps (review of 2026-11-21)
+## Revision E1b (2026-11-21): what changed and why
 
 A comparison with ArduPilot, PX4, Betaflight and INAV
 (`docs/reference-comparison-2026-11-21.md`, items P1 to P11) found that the
-power-cut handling holds, and that the format has gaps in how it changes
-between firmware versions: the trailer's place is a build constant and the
-slot does not record its layout (P1), a Save made under an older firmware is
-shadowed after the upgrade (P2), and a record is not validated before it is
-committed (P5). No board has written this format yet; P1, P2 and P5 are to
-be closed before one does. This implementation is for F4 flash only: an H7
-or G4 cannot program one flash word four times (P9).
+power-cut handling held, and that the first format had gaps in how it
+changes between firmware versions. No board had written it, so the format
+was changed instead of migrated:
+
+- **P1 (closed):** the trailer sat at `MAX_LEN + OSD_MAX_LEN`, a build
+  constant, and the slot did not record its layout; a firmware with a
+  larger table would have seen no valid slot and erased the newest table
+  at its next Save. Now the trailer is at the end of the erase unit and
+  carries the version, the payload length and the record places (items 4,
+  6a).
+- **P2 (closed):** a Save under older firmware after a downgrade was
+  shadowed by slot 1 after the upgrade and erased by the next Save. Now
+  each slot records slot 0's fingerprint and an old store that differs
+  from it is the newest (item 6).
+- **P5 (closed):** the carry buffer had no checksum and `save` committed
+  whatever it was given; garbage would have become the newest slot,
+  loaded as defaults and been followed by an erase of the good slot. Now
+  the buffer has a CRC, the records are checked before the erase, and
+  `select` falls back when the chosen slot's core record does not decode
+  (items 5, 6).
+- **P4 (half closed):** the boot reports the number of stored values not
+  applied. A rename table is left for the first rename.
+
+Still open from that review: P3 (every value is stored, defaults
+included), P6 to P8, P10, P11. **P9:** this implementation is for F4
+flash only: it programs single 32-bit words and reads torn words. An H7
+or G4 cannot program one flash word (256 or 64 bits with ECC) more than
+once, and reading a torn word there is a bus fault; such a target needs
+whole-word records and an ECC-aware read. Not reachable today (the H7
+keeps its parameters in the FRAM, ADR-0033).

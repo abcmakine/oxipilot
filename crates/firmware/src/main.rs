@@ -1493,7 +1493,8 @@ async fn mavlink_link(mut class: Transport) -> ! {
                     // Feature `plain-bench`: the bus lane costs, last.
                     #[cfg(feature = "plain-bench")]
                     let slots = slots + plainbench::LINES;
-                    let slot = (if bench { second / 2 } else { second }) % slots;
+                    let turn = if bench { second / 2 } else { second };
+                    let slot = turn % slots;
                     let st = match slot {
                         #[cfg(feature = "plain-bench")]
                         s if s + plainbench::LINES >= slots => {
@@ -1627,10 +1628,16 @@ async fn mavlink_link(mut class: Transport) -> ! {
                         1 => timing(),
                         14 => worst_text(),
                         2 => baro_status(),
-                        3 => StatusText {
-                            severity: severity::INFO,
-                            text: Text50::from_text(params::boot_text()),
-                        },
+                        3 => {
+                            // Every other round: the stored values not
+                            // applied at boot, when there are any.
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            params::boot_status(&mut t, (turn / slots) % 2 == 1);
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
+                        }
                         _ => StatusText {
                             severity: if FW_CRC.load(Ordering::Relaxed) == 2 {
                                 severity::CRITICAL
@@ -2232,7 +2239,7 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
             escid::SAVE_PENDING.store(false, Ordering::Relaxed);
             send_ack(c.command, result::DENIED, class, seq).await;
         } else {
-            params::save();
+            params::save(true);
             // Returned: nothing was saved, no reset is coming.
             escid::SAVE_PENDING.store(false, Ordering::Relaxed);
         }

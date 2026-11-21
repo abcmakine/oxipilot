@@ -41,6 +41,41 @@ change it and are cheapest to fix before a board is flashed.
 Accepted differences: Save refused while armed; no autosave of a changed
 parameter; one backup generation; no wear counter.
 
+Status (work package E1b, ADR-0034 revised, before any board wrote the
+two-slot format):
+
+- **P1: closed.** The trailer is the last 48 bytes of the erase unit
+  (length from the MCU table) and records format version 2, payload
+  length, the offset and room of the core and OSD records and its own
+  length; readers take the record places from it. A slot of an unknown
+  version is reported ("newer format in flash", arming refused) and only
+  the operator's Save erases it. Tests:
+  `a_store_written_with_one_capacity_is_read_by_a_build_with_another`,
+  `the_trailer_is_found_at_the_end_of_any_slot_length`,
+  `a_newer_format_is_reported_and_kept_unless_the_save_is_deliberate`.
+- **P2: closed.** Each slot records slot 0's fingerprint (FNV-1a of the
+  old layout's 2560 B; a CRC-32 cannot tell records apart that end in
+  their own CRC-32); an old-format store in slot 0 that differs from the
+  newest slot's record, with no open mark, is the newest state. The open
+  mark, programmed first, tells a cut save of ours in slot 0 from older
+  firmware's store. Left: older firmware saving exactly the bytes slot 0
+  held when the newest slot was written is not told apart. Tests:
+  `a_save_under_older_firmware_wins_after_the_upgrade_in_every_arrangement`,
+  `a_cut_save_under_older_firmware_gives_a_whole_core_table`,
+  `a_torn_erase_of_slot_0_that_keeps_its_records_does_not_win`.
+- **P5: closed.** The carry-over buffer (`store::Carry`) has a CRC;
+  `save` checks the records before the erase; `select` falls back when
+  the chosen slot's core record does not decode and reports it
+  ("newest slot unreadable, older loaded"). Tests:
+  `a_garbage_carry_buffer_is_refused_and_erases_nothing`,
+  `a_save_with_a_broken_record_erases_nothing`,
+  `a_slot_with_a_valid_trailer_and_a_broken_record_falls_back`.
+- **P4: half closed.** The boot reports the skipped count
+  (`params: N stored values not applied`, every other turn of the
+  parameter status slot). No rename table yet.
+- P3, P6, P7, P8, P10, P11: open. P9: stated in ADR-0034 as a limit of
+  the F4 implementation.
+
 ## Position flight and the geofence (D5-D7, ADR-0035)
 
 | Id | Sev | Gap | What the references do | Direction |
