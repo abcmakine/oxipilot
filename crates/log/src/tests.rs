@@ -21,6 +21,7 @@ fn imu(us: u64) -> ImuSample {
         accel_mps2: Vec3::new(0.0, 0.0, -9.81),
         temp_c: 31.5,
         gyro_clipped: false,
+        accel_clipped: false,
     }
 }
 
@@ -482,6 +483,49 @@ fn a_block_gives_back_every_step_exactly() {
     let f = single_frame(&bytes);
     assert_eq!(f.kind, kind::BLOCK);
     assert_eq!(decode_block(f.payload).unwrap(), steps.to_vec());
+}
+
+#[test]
+fn both_clip_flags_survive_a_block_and_a_step_frame() {
+    // Schema 25 wrote `gyro_clipped` in STEP frames only; a replay from
+    // blocks (the board's normal mode) lost it.
+    let clipped = |us: u64, g: bool, a: bool| LoggedStep {
+        t: ts(us),
+        imu: alloc::vec![ImuSample {
+            gyro_clipped: g,
+            accel_clipped: a,
+            ..imu(us)
+        }],
+        ..LoggedStep::default()
+    };
+    let steps = [
+        clipped(1000, true, false),
+        clipped(2000, false, true),
+        clipped(3000, true, true),
+        clipped(4000, false, false),
+    ];
+    let bytes = block_of(&steps);
+    assert_eq!(
+        decode_block(single_frame(&bytes).payload).unwrap(),
+        steps.to_vec()
+    );
+    for s in &steps {
+        let bytes = write_step_bytes(s);
+        let f = single_frame(&bytes);
+        assert_eq!(LoggedStep::decode(f.payload).unwrap(), *s);
+    }
+}
+
+#[test]
+fn an_imu_flags_byte_with_an_unknown_bit_is_refused() {
+    let bytes = block_of(&[imu_only(1000)]);
+    let f = single_frame(&bytes);
+    let mut payload = f.payload.to_vec();
+    // An IMU-only step: the item's flags byte is the payload's last.
+    let last = payload.len() - 1;
+    assert_eq!(payload[last], 0);
+    payload[last] = 0x04;
+    assert!(decode_block(&payload).is_err());
 }
 
 #[test]

@@ -53,6 +53,7 @@ fn still<'a>(a: &mut Autopilot, k: u64, extra: Inputs<'a>) -> Outputs {
         accel_mps2: Vec3::new(0.0, 0.0, -9.806_65),
         temp_c: 25.0,
         gyro_clipped: false,
+        accel_clipped: false,
     }];
     let mag = [core_types::MagSample {
         t: ts,
@@ -301,6 +302,7 @@ fn takeoff_is_refused_without_a_height_estimate() {
             accel_mps2: Vec3::new(0.0, 0.0, -9.806_65),
             temp_c: 25.0,
             gyro_clipped: false,
+            accel_clipped: false,
         }];
         let c = [gcs(Command::Arm)];
         o = a.step(

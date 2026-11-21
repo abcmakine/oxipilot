@@ -54,6 +54,7 @@ fn step(a: &mut Autopilot, k: u64, gnss: bool, commands: &[StampedCommand]) -> O
         accel_mps2: Vec3::new(0.0, 0.0, -9.806_65),
         temp_c: 25.0,
         gyro_clipped: false,
+        accel_clipped: false,
     }];
     let mag = [core_types::MagSample {
         t: ts,

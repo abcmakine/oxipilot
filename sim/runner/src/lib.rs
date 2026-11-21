@@ -153,6 +153,11 @@ pub struct StepRecord {
     pub impact_speed_mps: Option<f32>,
     /// Whether a sample was given to the core in this step: `[imu, baro, gnss, mag]`.
     pub sampled: [bool; 4],
+    /// The core's attitude target in this step, `None` when its attitude
+    /// loop did not run (HL2: the commanded tilt at a touchdown).
+    pub att_sp: Option<core_types::Quat>,
+    /// What the motors applied in this step (body frame, N and N·m).
+    pub wrench: sim_physics::Wrench,
 }
 
 /// Run summary.
@@ -742,6 +747,12 @@ impl Sim {
             outputs,
             impact_speed_mps: info.touched_down.then_some(info.impact_speed_mps),
             sampled,
+            att_sp: if hung {
+                None
+            } else {
+                self.ap.attitude_setpoint()
+            },
+            wrench,
         }
     }
 
@@ -825,6 +836,7 @@ fn to_imu(r: ImuReading) -> ImuSample {
         accel_mps2: v3(r.accel_mps2),
         temp_c: r.temp_c,
         gyro_clipped: false,
+        accel_clipped: false,
     }
 }
 

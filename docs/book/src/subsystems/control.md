@@ -152,13 +152,45 @@ contact has held for a third of a second; our touchdown confirm (0.3 s)
 and thrust ramp (0.7 s) keep the attitude loop acting on the ground for
 about a second.
 
+**Touchdown handling (HL2, ADR-0036).** In that second the core now does
+what PX4 does at ground contact, from the moment the confirm has passed
+(the touchdown is suspected) in every landing with an automatic throttle
+(Land and so the hop's Land, the failsafe's, Return's, a mission's, a
+stick landing in AltHold or PositionHold): a level attitude target at the
+held heading, the horizontal velocity integrators cleared and the
+position target on the vehicle every step, the rate integrator frozen,
+and no airmode in the mixer (the torque comes down with the thrust, as
+ArduPilot's throttle mix at its minimum in a landing). Near the ground
+(within 1 m of the arming height in a landing descent, and through a
+commanded take-off's ramp) the tilt is limited to 12 degrees, PX4's
+`MPC_TILTMAX_LND`. What the simulated floor shows (it holds the vehicle
+still, so this is the precondition of a tip-over, not one): in a 3 m/s
+wind on the 2 kg reference the commanded tilt from the suspicion on goes
+from 11 degrees to level and the lateral share of the thrust from 0.078
+to zero (`land_touchdown_in_wind.toml`); at the contact itself, before
+the 0.3 s confirm, it still leans (9.9 degrees). On the hop's Land
+without a position the target was level already; there the frozen
+integrator and the airmode off are what change (torque on the floor
+2.5e-4 to 2.3e-4 N·m, `thrust_hop_touchdown_torque.toml`). A suspicion
+that was not one (`poshold_touch_and_go.toml`: the stick raised during
+the ramp) resumes from where the vehicle is, the wind's share learned
+again: 0.44 m of drift against 0.22 m before.
+
+Without a vertical estimate every other landing (the failsafe's, a link
+loss included) is now the blind descent (modes page): a sink thrust that
+holds `FS_DESCENT_VEL` on the dead-reckoned vertical speed until the
+accelerometer shows the floor (a thrust probe the floor answers and the
+air does not) or a time bound passes, then idle and the disarm; before, it
+held 90 % of hover until someone disarmed it.
+
 **Barometer in the propeller wash (HL1).** The hop exists because the
 bench of 2026-11-19 found the Crazyflie's barometer unusable near the
 ground: the pressure rises with thrust under the propellers (0.8..1.2 m
 low at 25..29 %), and a Land on the desk did not end in 5 s. A hop that
 left the ground now lands on that height, so the estimator has PX4's and
 ArduPilot's ground-effect handling (estimator page): while the core
-expects ground effect (a hop, a commanded take-off, a landing descent, and
+expects ground effect (armed and landed in any mode, a hop, a commanded
+take-off, a landing descent, a slow stick landing near the ground, and
 10 s after), a barometer reading below the estimate is not believed
 within a 4 m dead zone. The simulator's barometer can carry a wash model
 (`[scenario.plant] baro_wash_pa`, off by default), fitted to that one

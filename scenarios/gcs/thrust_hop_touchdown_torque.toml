@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+# HL2 (ADR-0036), H1 on the first-flight vehicle: the 0.72 hop of
+# thrust_hop_hard_touchdown (it ends through Land on the barometer) on the
+# nano plant with the bench's errors of thrust_hop_bench_errors (motors a
+# few percent apart, the centre of gravity 2 mm off, slower motors). The
+# simulated floor holds the vehicle still and cannot tip it over (the
+# bench vehicle tipped three times of three, 2026-11-21); this measures
+# what the core asks of the motors at and after the contact: the roll and
+# pitch torque the motors make, the attitude target, the lateral share of
+# the thrust. Without a position estimate Land's attitude target was
+# already level; what ADR-0036 changes here is the torque: from the
+# touchdown suspicion on the rate integrator is frozen and the mixer's
+# airmode is off, so the torque comes down with the thrust instead of
+# raising the motors on one side to make room for it.
+
+[scenario]
+name = "thrust_hop_touchdown_torque"
+description = "Nano with the bench's errors, hop 2 % above hover through Land: the torque at and after the contact comes down with the thrust"
+vehicle = "quad_nano"
+duration_s = 12.0
+seed = 77
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+
+[scenario.plant]
+thrust_scale = [1.03, 0.97, 0.98, 1.02]
+cg_offset_m = [-0.002, -0.001, 0.0]
+yaw_per_thrust_m = 0.0005
+motor_tau_s = 0.05
+accel_offset_mps2 = [0.05, -0.04, 0.0]
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "thrust_hop"
+ceiling = 0.72
+ramp_s = 1.5
+hold_s = 1.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "TiltCutoff"
+max = 0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 0.8
+from_s = 8.0
+
+[[assert]]
+check = "max_tilt_sp_deg"
+max = 0.5
+from_s = 8.0
+after_touchdown_s = 0.0
+
+[[assert]]
+check = "max_tilt_torque_nm"
+max = 0.001
+from_s = 8.0
+after_touchdown_s = 0.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 11.0

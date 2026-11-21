@@ -136,6 +136,35 @@ the fused estimate only.
 | H6 | B | No runaway take-off prevention for a wrong motor order or direction. | Betaflight disarms on a large correction with rotation before take-off. | With the first-flight checks. |
 | H7 | C | No thrust-loss check. | ArduPilot: level, full throttle and descending. | Later. |
 
+**Status (HL2, ADR-0036, branch `fix/landing-ground-handling`; on the
+host, not on the vehicle):**
+- **H1 closed in code.** From the touchdown suspicion on (the 0.3 s
+  confirm passed) in every landing with an automatic throttle: level
+  target, horizontal integrators cleared and the position target on the
+  vehicle, rate integrator frozen, airmode off; 12 degrees of tilt in the
+  last metre of a landing descent and through a commanded take-off's
+  ramp; a suspicion that was not one resumes from where the vehicle is.
+  F10 decided there: no horizontal-speed or rotation gate (it would keep
+  the lean and the torque on when the feet are held); a rotation check is
+  left to H5. Whether it prevents the Crazyflie's tip-over is not shown:
+  the hop's Land without a position was level already.
+- **H4 closed.** Every landing without a vertical estimate (the link-loss
+  failsafe included) is the blind descent: a sink thrust holding
+  `FS_DESCENT_VEL` on the dead-reckoned vertical speed within 2 sigma of
+  the hover estimate, the floor found by a thrust probe the accelerometer
+  answers (1 g on the floor, less in the air), a time bound from the last
+  height; it ends by itself and is softer than before (SITL nano from
+  2.5 m 2.5 -> 0.63 m/s, from 10 m 4.3 -> 0.54 m/s; the first version's
+  slow ramp to idle, 4.1 and 9.4 m/s, was not accepted).
+- **H3 closed.** Ground effect is expected whenever armed and landed, and
+  in a slow stick landing near the ground in AltHold and PositionHold.
+- **H2 closed.** `ImuSample::accel_clipped` from the drivers; the
+  estimator trusts such a sample less (PX4's 4.9 m/s^2) and does not take
+  it as still; the land detector does not act on the vertical speed for
+  0.3 s after a clip. Log schema 26 (it also fixes `gyro_clipped`, which
+  the board's block-mode log did not carry). L6's accelerometer half is
+  closed with it; sensor error counts remain.
+
 ## Drivers written from datasheets (DRV1)
 
 None of these drivers has run on hardware; only the MS5611 is in the F405

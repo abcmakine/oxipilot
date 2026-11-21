@@ -271,6 +271,7 @@ mod tests {
             accel_mps2: Vec3::new(0.0, 0.0, -9.81),
             temp_c: 25.0,
             gyro_clipped: false,
+            accel_clipped: false,
         }
     }
 

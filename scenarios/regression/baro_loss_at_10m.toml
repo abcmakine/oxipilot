@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+# HL2 (ADR-0036), H4: as baro_loss_at_2m5 from 10 m (the bound 1.5 x
+# 8.2 s + 3 s = 15.2 s).
+
+[scenario]
+name = "baro_loss_at_10m"
+description = "Nano, commanded take-off to 10 m, the barometer dies with no RC: the blind descent is not harder than the old 90 % of hover"
+vehicle = "quad_nano"
+duration_s = 60.0
+seed = 81
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0, TKO_ALT_MAX = 10.0 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "takeoff"
+alt_m = 10.0
+
+[[events]]
+t_s = 26.0
+kind = "sensor_fault"
+target = "baro0"
+mode = "off"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.5
+to_s = 26.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 26.0
+
+[[assert]]
+check = "max_alt_m"
+max = 10.6
+from_s = 26.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 46.5

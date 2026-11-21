@@ -115,6 +115,10 @@ pub struct AttitudeController {
     /// The body-rate target of the last rate-loop step, rad/s; zero after
     /// a reset (logged as the rate setpoint).
     rate_sp_rps: Vec3,
+    /// The attitude target of the last attitude-loop step; `None` after a
+    /// reset or a rate-only step (diagnostics: the simulation measures the
+    /// commanded tilt with it, HL2).
+    att_sp: Option<Quat>,
 }
 
 impl AttitudeController {
@@ -143,7 +147,16 @@ impl AttitudeController {
             integrating: false,
             unallocated: Vec3::ZERO,
             rate_sp_rps: Vec3::ZERO,
+            att_sp: None,
         }
+    }
+
+    /// The attitude target the last attitude-loop step ran on (body to
+    /// NED); `None` after a reset or when the last step was a rate-only
+    /// one ([`Self::update_rate`] called directly).
+    #[must_use]
+    pub const fn attitude_setpoint(&self) -> Option<Quat> {
+        self.att_sp
     }
 
     /// The body-rate target the last rate-loop step ran on, rad/s (body
@@ -198,6 +211,7 @@ impl AttitudeController {
         self.accel_f = Vec3::ZERO;
         self.integ = Vec3::ZERO;
         self.rate_sp_rps = Vec3::ZERO;
+        self.att_sp = None;
     }
 
     /// Angular-rate target from the attitude error (body frame).
@@ -226,7 +240,9 @@ impl AttitudeController {
     /// One step: normalised torque command (body).
     pub fn update(&mut self, att: Quat, gyro_rps: Vec3, sp: &AttitudeSetpoint) -> Vec3 {
         let w_sp = self.rate_setpoint(att, sp);
-        self.update_rate(gyro_rps, w_sp)
+        let tau = self.update_rate(gyro_rps, w_sp);
+        self.att_sp = Some(sp.att);
+        tau
     }
 
     /// One step with the yaw as a rate only (Betaflight angle mode): roll
@@ -240,12 +256,15 @@ impl AttitudeController {
             w.y,
             clamp_sym(sp.yaw_rate_ff_rps, self.gains.rate_max_rps.z),
         );
-        self.update_rate(gyro_rps, w_sp)
+        let tau = self.update_rate(gyro_rps, w_sp);
+        self.att_sp = Some(sp.att);
+        tau
     }
 
     /// The angular-rate PID: `w_sp` is the body angular-rate target. It
     /// needs no attitude (damping with `w_sp = 0` works on the gyro alone).
     pub fn update_rate(&mut self, gyro_rps: Vec3, w_sp: Vec3) -> Vec3 {
+        self.att_sp = None;
         self.rate_sp_rps = if w_sp.is_finite() { w_sp } else { Vec3::ZERO };
         let w_f = self.gyro_f.apply(gyro_rps);
         let raw = if self.dt_s > 0.0 {
@@ -370,6 +389,12 @@ impl HorizontalVelocityController {
     /// Resets the integrator.
     pub fn reset(&mut self) {
         self.integ = [0.0; 2];
+    }
+
+    /// The integrator `[north, east]`, m/s².
+    #[must_use]
+    pub const fn integrator(&self) -> [f32; 2] {
+        self.integ
     }
 
     /// Requested horizontal acceleration `[north, east]`, m/s² (its magnitude is limited by `accel_max`).

@@ -85,7 +85,7 @@ command `ThrustHop`, tag 12 (ceiling, ramp, hold as `f32`), the events
 `ThrustHopStarted` (the same three), `ThrustHopEnded` (the `HopEnd` code
 as a byte: 0 completed, 1 Land, 2 link lost, 3 battery critical, 4
 attitude lost, 5 disarmed, 6 another mode) and `TiltCutoff` (degrees as a
-byte), tags 31..33; nothing in the header, `Inputs` or `Outputs`; 24 (ADR-0030) the parameter table of PX4's rate loop (`VEH_PROP_IN` and `INDI_YAW_G2` gone, `THR_GAIN` renamed `THR_HOVER`, seven added: an older log's header names parameters this table does not know) and the header's `board_positions` (the board file's motor positions, 8 bytes after `board_outputs`); the event `ThrustGainLearned` is `HoverThrustLearned` (tag 23, the same `f32`). The header frame may be 3072 B since then (`MAX_FIRMWARE_FRAME`); 25 (HL1) `ImuSample::gyro_clipped`, the driver's "a gyro axis read its full scale", a byte after `temp_c` in every IMU sample; 26 (D7b, ADR-0035 amendment) the events `ArmedWithoutPosition` and `HomeSetInAir`, tags 34 and 35, the reason `NoPosition`, 28, and the parameter `ARM_POS_REQ` at the end of the table (an older log's header has one parameter fewer).
+byte), tags 31..33; nothing in the header, `Inputs` or `Outputs`; 24 (ADR-0030) the parameter table of PX4's rate loop (`VEH_PROP_IN` and `INDI_YAW_G2` gone, `THR_GAIN` renamed `THR_HOVER`, seven added: an older log's header names parameters this table does not know) and the header's `board_positions` (the board file's motor positions, 8 bytes after `board_outputs`); the event `ThrustGainLearned` is `HoverThrustLearned` (tag 23, the same `f32`). The header frame may be 3072 B since then (`MAX_FIRMWARE_FRAME`); 25 (HL1) `ImuSample::gyro_clipped`, the driver's "a gyro axis read its full scale", a byte after `temp_c` in every IMU sample of a `STEP` record (a `BLOCK` record's IMU items did not carry it: the board's normal mode lost it); 26 carries two changes made side by side, before any board or tool wrote it: (D7b, ADR-0035 amendment) the events `ArmedWithoutPosition` and `HomeSetInAir`, tags 34 and 35, the reason `NoPosition`, 28, and the parameter `ARM_POS_REQ` at the end of the table (an older log's header has one parameter fewer); and (HL2, ADR-0036) `ImuSample::accel_clipped`, the same for the accelerometer: in a `STEP` record's IMU sample a second byte after `gyro_clipped` (`... temp_c f32, gyro_clipped u8, accel_clipped u8`, each 0 or 1), and in a `BLOCK` record's IMU item one flags byte after `temp_c` (bit 0 `gyro_clipped`, bit 1 `accel_clipped`, the other bits zero, refused otherwise), so the board's normal-mode log now keeps both.
 
 ## On a block storage (`oxi_log::store`)
 
@@ -391,7 +391,8 @@ cargo run --release -p logdec -- target/b.oxl --gyro-spectrum --from 12 --to 22 
 
 - **CSV**, one file per record kind (each starts with `t_us` as logged
   and `t_s`, seconds since the first step): `imu.csv` (gyro, accel,
-  temperature, with the carrying step's time), `baro.csv`, `battery.csv`,
+  temperature, with the carrying step's time, and since schema 26 the
+  driver's `gyro_clipped` and `accel_clipped` as 0/1), `baro.csv`, `battery.csv`,
   `esc_rpm.csv` (schema 20: per output `erpm_k` as the ESC reported it
   and `rpm_k`, motor rpm from the header's `MOT_POLES`; empty: no valid
   reply), `mag.csv`,

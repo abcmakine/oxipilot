@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+# HL2 (ADR-0036), H3: a stick take-off and a stick landing in AltHold on
+# the nano, barometer in propeller wash (the model of land_low_baro_wash:
+# 44 Pa per unit mean motor command on the floor, fading to nothing at
+# 0.5 m; fitted to one bench observation, the fade not measured). The
+# pilot raises the stick for 1.5 s (about 0.56 m/s asked), centres it, and
+# lowers it for a slow descent at 10 s. HL1's ground-effect expectation
+# covered a commanded take-off and the landing descents only, not the
+# stick; ArduPilot expects take-off whenever it is landed, in any mode, and
+# touchdown in a slow descent near the take-off height. Since ADR-0036 the
+# core does the same, so the barometer's low reading near the floor is
+# held in the estimator's dead zone instead of read as a sink.
+
+[scenario]
+name = "althold_stick_baro_wash"
+description = "Nano, barometer in propeller wash: an AltHold stick take-off does not climb away, the stick landing disarms"
+vehicle = "quad_nano"
+duration_s = 24.0
+seed = 79
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0 }
+
+[scenario.plant]
+baro_wash_pa = 44.0
+baro_wash_height_m = 0.5
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1650, 1500]
+
+[[events]]
+t_s = 7.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 10.0
+kind = "rc"
+sticks = [1500, 1500, 1350, 1500]
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+# The take-off and the hold do not climb away on a barometer that reads
+# low near the floor.
+[[assert]]
+check = "max_alt_m"
+max = 1.5
+from_s = 5.5
+to_s = 10.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 10.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 22.0

@@ -246,6 +246,7 @@ fn run() -> Result<(), String> {
             accel_mps2: acc,
             temp_c: 25.0,
             gyro_clipped: false,
+            accel_clipped: false,
         }];
         let baro = bf_alt_m.take().map(|h| BaroSample {
             t,

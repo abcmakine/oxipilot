@@ -36,18 +36,34 @@ fn sample_is_converted_to_si_units() {
     assert!((s.temp_c - 25.0).abs() < 1e-4);
     assert!(s.is_plausible());
     assert!(!s.gyro_clipped);
+    assert!(!s.accel_clipped);
     assert_eq!(d.release().finish(), Ok(()));
 }
 
 #[test]
-fn a_gyro_axis_at_full_scale_is_clipped_either_way_and_below_it_is_not() {
-    use crate::imu::gyro_clipped;
-    assert!(gyro_clipped([0, i16::MAX, 0]));
-    assert!(gyro_clipped([i16::MIN, 0, 0]));
-    assert!(gyro_clipped([0, 0, -32_734]));
+fn an_axis_at_full_scale_is_clipped_either_way_and_below_it_is_not() {
+    use crate::imu::clipped;
+    assert!(clipped([0, i16::MAX, 0]));
+    assert!(clipped([i16::MIN, 0, 0]));
+    assert!(clipped([0, 0, -32_734]));
     // 99.8 % of full scale is a measurement (1996 deg/s on a 2000 deg/s part).
-    assert!(!gyro_clipped([32_700, -32_700, 32_733]));
-    assert!(!gyro_clipped([0, 0, 0]));
+    assert!(!clipped([32_700, -32_700, 32_733]));
+    assert!(!clipped([0, 0, 0]));
+}
+
+#[test]
+fn an_accelerometer_word_at_full_scale_flags_the_sample_and_the_gyro_stays_unflagged() {
+    // A hard touchdown: az at -32768, the gyro (0.1, -0.1, 0) as in the
+    // read trace.
+    let trace = "> R 0x0F -> 0x4F\n> W 0x10 0x01\n\
+                 > R 0x1F -> 0x01 0x09 0xC4 0x00 0x64 0xFF 0x9C 0x00 0x00 0x00 0x00 0x00 0x00 0x80 0x00\n";
+    let mut d = mock::Driver::new(TraceSpi::new(trace, mock::READ), SensorId(0));
+    d.init().unwrap();
+    let s = d.read(Timestamp::from_micros(1)).unwrap();
+    assert!(s.accel_clipped);
+    assert!(!s.gyro_clipped);
+    assert!(s.is_plausible(), "a clipped sample is still a healthy one");
+    assert_eq!(d.release().finish(), Ok(()));
 }
 
 #[test]

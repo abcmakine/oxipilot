@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+# HL2 (ADR-0036), H4: armed on the floor, no barometer, the stick a little
+# up (Stabilize counts it as a take-off without a height: losing torque in
+# the air is the worse mistake) but not enough to lift; the RC goes
+# silent. The failsafe's blind descent starts on the floor: the 1 g
+# settles, the probe finds the floor, idle, disarm, within about 3 s.
+
+[scenario]
+name = "rc_loss_no_height_on_the_ground"
+description = "Nano, no barometer, armed on the floor with the stick a little up, RC lost: disarmed within about 3 s"
+vehicle = "quad_nano"
+duration_s = 50.0
+seed = 78
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "baro0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1300, 1500]
+
+[[events]]
+t_s = 6.5
+kind = "rc"
+sticks = [1500, 1500, 1300, 1500]
+
+[[events]]
+t_s = 9.0
+kind = "rc_off"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "no_touchdown"
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 12.5

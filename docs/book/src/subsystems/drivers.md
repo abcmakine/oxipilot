@@ -40,13 +40,19 @@ AK09916 and RM3100 were added on 2026-11-21 from the manufacturers'
 datasheets; "Common flight controller chips" below says what each one
 does and what could not be confirmed.
 
-**Gyro clipping (HL1, ADR-0010 update).** An IMU driver sets
-`ImuSample::gyro_clipped` when a raw gyro axis is at 99.9 % of its 16-bit
-converter's limit or beyond (`imu::gyro_clipped`, `GYRO_CLIP_COUNTS`):
-the driver is the only place that knows the range it configured, and a
-clipped axis reads the full scale, never more. The flag is any axis, so
-the board rotation applied after the driver does not change it. The
-estimator does not integrate such a sample (estimator page).
+**Gyro and accelerometer clipping (HL1, HL2; ADR-0010 update,
+ADR-0036).** An IMU driver sets `ImuSample::gyro_clipped` when a raw gyro
+axis is at 99.9 % of its 16-bit converter's limit or beyond, and
+`ImuSample::accel_clipped` when a raw accelerometer axis is (one rule for
+both: `imu::clipped`, `CLIP_COUNTS`; PX4's driver library uses the same
+margin for both counters): the driver is the only place that knows the
+range it configured, and a clipped axis reads the full scale, never more.
+The flags are any axis, so the board rotation applied after the driver
+does not change them. The estimator does not integrate a gyro-clipped
+sample, and trusts an accelerometer-clipped one less (estimator page);
+the land detector does not act on the vertical speed for 0.3 s after an
+accelerometer clip (modes page). A new driver of a 16-bit part calls
+`clipped` on its raw gyro words and on its raw accelerometer words.
 
 Driver tests replay register traces (`TraceI2c` and friends) written from
 the datasheets, to be replaced by hardware recordings. An I2C trace line

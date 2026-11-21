@@ -53,6 +53,15 @@ pub struct ImuSample {
     /// full scale and never more (a ±2000 °/s part tops out at 1999.94 °/s),
     /// so no threshold on the converted value can see it.
     pub gyro_clipped: bool,
+    /// At least one accelerometer axis read its full scale (HL2,
+    /// ADR-0036): the specific force in this sample is larger than
+    /// `accel_mps2` says (a hard touchdown above the sensor's range, a
+    /// strong vibration). Set by the driver from the raw count, as
+    /// [`Self::gyro_clipped`]. The estimator distrusts the accelerometer
+    /// for this sample (PX4's EKF2 does the same with its per-axis clip
+    /// flag) and the land detector does not take a vertical speed it
+    /// produced as a take-off.
+    pub accel_clipped: bool,
 }
 
 /// Largest gyro reading that can be a measurement, rad/s (±4000 °/s, the
@@ -322,6 +331,7 @@ mod tests {
             accel_mps2: accel,
             temp_c: 25.0,
             gyro_clipped: false,
+            accel_clipped: false,
         }
     }
 
@@ -336,6 +346,11 @@ mod tests {
             ..sample(Vec3::new(34.9, 0.0, 0.0), Vec3::new(0.0, 0.0, -9.81))
         };
         assert!(clipped.is_plausible());
+        let accel_clipped = ImuSample {
+            accel_clipped: true,
+            ..sample(Vec3::ZERO, Vec3::new(0.0, 0.0, -156.9))
+        };
+        assert!(accel_clipped.is_plausible());
     }
 
     #[test]

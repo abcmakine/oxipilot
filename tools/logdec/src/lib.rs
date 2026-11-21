@@ -521,12 +521,12 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
         let mut w = open(dir, "imu.csv", &mut files)?;
         writeln!(
             w,
-            "t_us,t_s,step_t_us,id,gyro_x_rps,gyro_y_rps,gyro_z_rps,accel_x_mps2,accel_y_mps2,accel_z_mps2,temp_c"
+            "t_us,t_s,step_t_us,id,gyro_x_rps,gyro_y_rps,gyro_z_rps,accel_x_mps2,accel_y_mps2,accel_z_mps2,temp_c,gyro_clipped,accel_clipped"
         )?;
         for (st, i) in &d.imu {
             writeln!(
                 w,
-                "{},{:.6},{},{},{},{},{},{},{},{},{}",
+                "{},{:.6},{},{},{},{},{},{},{},{},{},{},{}",
                 i.t.as_micros(),
                 secs(i.t, t0),
                 st.as_micros(),
@@ -537,7 +537,9 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
                 i.accel_mps2.x,
                 i.accel_mps2.y,
                 i.accel_mps2.z,
-                i.temp_c
+                i.temp_c,
+                u8::from(i.gyro_clipped),
+                u8::from(i.accel_clipped)
             )?;
         }
         w.flush()?;
