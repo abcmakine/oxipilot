@@ -2411,9 +2411,11 @@ fn a_fence_forced_landing_takes_its_point_where_the_vehicle_stops() {
     a.fence_forced = true;
     a.enter_failsafe(t(3_002_500), false, &mut EventQueue::default());
     a.brake_to_stop = true;
-    let mut st = core_types::State::default();
-    st.pos_ned_m = Vec3::new(40.0, 5.0, -8.0);
-    st.vel_ned_mps = Vec3::new(3.0, 0.5, 0.0);
+    let mut st = core_types::State {
+        pos_ned_m: Vec3::new(40.0, 5.0, -8.0),
+        vel_ned_mps: Vec3::new(3.0, 0.5, 0.0),
+        ..Default::default()
+    };
     let _ = a.position_attitude_setpoint(&st, 0.001, false);
     assert_eq!(a.pos_sp_ne, [40.0, 5.0], "the point follows while braking");
     assert!(a.brake_to_stop);
