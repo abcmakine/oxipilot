@@ -165,6 +165,104 @@ fn limits_do_nothing_without_a_usable_estimate() {
 }
 
 #[test]
+fn the_ceiling_works_without_home_or_a_horizontal_position() {
+    // ADR-0035 amendment: armed without a position, the height above the
+    // arming point still has a ceiling.
+    let mut f = fence(0.0, 0.0, 31.0);
+    f.home_set = false;
+    f.horizontal_valid = false;
+    let g = small().geofence;
+    assert_eq!(
+        classify(&g, &f),
+        GeofenceVerdict::Outside {
+            zone: GeofenceConfig::ZONE_CEILING
+        }
+    );
+    // Under it the radius is still unknown: not a permission.
+    f.height_m = 10.0;
+    assert_eq!(classify(&g, &f), GeofenceVerdict::Unknown);
+    let m = Compliance::new(small());
+    f.height_m = 26.5;
+    assert!((m.limit_climb(&f, 2.5) - 1.0).abs() < 1e-4);
+}
+
+#[test]
+fn a_breach_is_kept_while_the_position_is_unknown() {
+    // PX4 and ArduPilot keep their last result: a dropout outside neither
+    // restores nor breaches again.
+    let mut m = Compliance::new(small());
+    assert_eq!(
+        m.evaluate(at(0), &fence(51.0, 0.0, 5.0), None).breached,
+        Some(0)
+    );
+    let mut lost = fence(f32::NAN, 0.0, 5.0);
+    lost.horizontal_valid = false;
+    for k in 1..5 {
+        let r = m.evaluate(at(k), &lost, None);
+        assert!(r.verdict.geofence.is_outside(), "held at {k}");
+        assert!(!r.restored && r.breached.is_none());
+    }
+    // Back, still outside: no second breach.
+    let r = m.evaluate(at(5), &fence(52.0, 0.0, 5.0), None);
+    assert!(r.breached.is_none() && !r.restored);
+    // Flickering again, then back inside: restored once.
+    assert!(m.evaluate(at(6), &lost, None).verdict.geofence.is_outside());
+    let r = m.evaluate(at(7), &fence(45.0, 0.0, 5.0), None);
+    assert!(r.restored);
+    assert!(r.breached.is_none());
+}
+
+#[test]
+fn a_breach_ends_when_its_own_zone_is_inside_again() {
+    // A ceiling breach with no home: restored under the ceiling even
+    // though the radius is never known.
+    let mut m = Compliance::new(small());
+    let mut f = fence(0.0, 0.0, 31.0);
+    f.home_set = false;
+    f.horizontal_valid = false;
+    assert_eq!(m.evaluate(at(0), &f, None).breached, Some(1));
+    f.vertical_valid = false;
+    assert!(m.evaluate(at(1), &f, None).verdict.geofence.is_outside());
+    f.vertical_valid = true;
+    f.height_m = 20.0;
+    let r = m.evaluate(at(2), &f, None);
+    assert!(r.restored);
+    assert_eq!(r.verdict.geofence, GeofenceVerdict::Unknown);
+}
+
+#[test]
+fn the_disarm_forgets_a_held_breach() {
+    let mut m = Compliance::new(small());
+    let _ = m.evaluate(at(0), &fence(51.0, 0.0, 5.0), None);
+    m.clear_breach();
+    let mut lost = fence(0.0, 0.0, 0.0);
+    lost.horizontal_valid = false;
+    let r = m.evaluate(at(1), &lost, None);
+    assert_eq!(r.verdict.geofence, GeofenceVerdict::Unknown);
+    assert!(r.verdict.allows_arm());
+}
+
+#[test]
+fn the_nudge_cut_removes_only_the_outward_part() {
+    let m = Compliance::new(small());
+    let f = fence(40.0, 0.0, 5.0);
+    // Outward and sideways: sideways kept.
+    assert_eq!(m.limit_outward_ne(&f, [2.0, 3.0]), [0.0, 3.0]);
+    // Inward is kept, far inside too.
+    assert_eq!(m.limit_outward_ne(&f, [-2.0, 1.0]), [-2.0, 1.0]);
+    assert_eq!(
+        m.limit_outward_ne(&fence(5.0, 0.0, 0.0), [2.0, 0.0]),
+        [0.0, 0.0]
+    );
+    // Across the way home only.
+    assert_eq!(m.sideways_only_ne(&f, [-2.0, 1.0]), [0.0, 1.0]);
+    // No direction known: unchanged.
+    let mut lost = f;
+    lost.horizontal_valid = false;
+    assert_eq!(m.limit_outward_ne(&lost, [2.0, 3.0]), [2.0, 3.0]);
+}
+
+#[test]
 fn required_remote_id_must_report_before_arming() {
     let mut c = small();
     c.remote_id_required = true;

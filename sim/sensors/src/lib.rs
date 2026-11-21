@@ -443,6 +443,10 @@ pub struct GnssConfig {
     pub drift_sigma_m: f32,
     /// Correlation time of that wander, s.
     pub drift_tau_s: f32,
+    /// A step in the reported horizontal position, north and east, m (a
+    /// multipath jump or a receiver that changed its solution); zero by
+    /// default. Not covered by the reported accuracy.
+    pub offset_m: [f32; 2],
 }
 
 impl Default for GnssConfig {
@@ -456,6 +460,7 @@ impl Default for GnssConfig {
             satellites: 14,
             drift_sigma_m: 0.0,
             drift_tau_s: 60.0,
+            offset_m: [0.0; 2],
         }
     }
 }
@@ -536,8 +541,8 @@ impl GnssModel {
         }
         let c = self.cfg;
         let [dn, de] = self.advance_drift();
-        let north = s.pos_ned_m.x + dn + self.rng.gaussian() * c.h_noise_m;
-        let east = s.pos_ned_m.y + de + self.rng.gaussian() * c.h_noise_m;
+        let north = s.pos_ned_m.x + dn + c.offset_m[0] + self.rng.gaussian() * c.h_noise_m;
+        let east = s.pos_ned_m.y + de + c.offset_m[1] + self.rng.gaussian() * c.h_noise_m;
         let up = s.altitude_m() + self.rng.gaussian() * c.v_noise_m;
         let rad_to_1e7deg = 180.0 / core::f32::consts::PI * 1e7;
         let lat0_rad = origin.lat_1e7 as f32 * 1e-7 * core::f32::consts::PI / 180.0;
@@ -569,6 +574,9 @@ pub struct MagConfig {
     pub earth_field_ned_gauss: V3,
     /// Noise (1σ), Gauss.
     pub noise_gauss: f32,
+    /// The field the compass sees turned about the vertical by this, rad
+    /// (steel or a power lead next to it); zero by default.
+    pub heading_offset_rad: f32,
 }
 
 impl Default for MagConfig {
@@ -578,6 +586,7 @@ impl Default for MagConfig {
             common: Common::at(100.0),
             earth_field_ned_gauss: V3::new(0.26, 0.02, 0.37),
             noise_gauss: 0.005,
+            heading_offset_rad: 0.0,
         }
     }
 }
@@ -607,10 +616,15 @@ impl MagModel {
         if !gate(&self.cfg.common, &mut self.sch, &mut self.rng, t_us) {
             return None;
         }
+        let f = self.cfg.earth_field_ned_gauss;
+        let (sn, cs) = (
+            libm::sinf(self.cfg.heading_offset_rad),
+            libm::cosf(self.cfg.heading_offset_rad),
+        );
+        let turned = V3::new(cs * f.x - sn * f.y, sn * f.x + cs * f.y, f.z);
         Some(MagReading {
             t_us,
-            field_gauss: s.att.rotate_inv(self.cfg.earth_field_ned_gauss)
-                + self.rng.gaussian_v3(self.cfg.noise_gauss),
+            field_gauss: s.att.rotate_inv(turned) + self.rng.gaussian_v3(self.cfg.noise_gauss),
         })
     }
 }

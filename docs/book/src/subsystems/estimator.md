@@ -42,8 +42,8 @@ serves air, land and sea vehicles - only measurement models change.
   at zero, which with a noisy barometer passes only the upward half of
   the noise and lifted the simulated nano's estimate 0.66 m during a
   take-off, while ArduPilot's held value drives the estimate down at a
-  steady rate under a constant wash. No parameter: the table has two
-  free slots and both references default to 4 m, which the bench's
+  steady rate under a constant wash. No parameter: the table had two
+  free slots (one since `ARM_POS_REQ`) and both references default to 4 m, which the bench's
   offset is well inside.
 - **Gyro saturation (HL1):** a sample the sensor clipped is not
   integrated: the rotation it missed is unknown, so the attitude variance
@@ -79,6 +79,46 @@ serves air, land and sea vehicles - only measurement models change.
 
 Jacobians are analytic and checked against numeric derivatives in tests
 (for drag the right-invariant error makes the attitude column vanish).
+
+## Resets and the setpoints
+
+Two resets keep the filter running but move its estimate at once:
+
+| Reset | When | `Report` |
+|---|---|---|
+| Position (and velocity) to GNSS | GNSS position refused by the gate for `gnss_reset_after_us` (5 s) | `diverged`, `pos_reset_ned_m`: new minus old position, NED, m |
+| Heading to the compass | the compass refused for `mag_reset_after_us` (5 s) | `heading_reset`, `heading_delta_rad`: new minus old yaw, wrapped |
+
+The vehicle did not move; the estimate did. So the core carries the delta
+into what it holds "here" (review item F3, PX4's reset handlers:
+`FlightTaskManualAcceleration` adds `delta_xy` to its position setpoint,
+the tasks add `delta_heading` to the yaw setpoint;
+`Autopilot::follow_estimator_reset`):
+
+- shifted: the PositionHold point, the Land and failsafe point (the
+  forced landing's brake point included), Return's climb point, the hold
+  height of AltHold, PositionHold, Land and the failsafe; the heading to
+  hold, in every mode;
+- not shifted, because they are places: home (the fence's centre and
+  Return's target; PX4 keeps its local home too, only its yaw follows a
+  heading reset), mission waypoints (from latitude and longitude), the
+  heights above home of Return and the mission, the take-off reference.
+
+A full restart (the filter unhealthy) has no delta: the flags drop and
+the modes fall back as for a lost estimate.
+
+What it changes in flight (SITL, before and after): a GNSS jump of 15 m
+during Land moved the vehicle 10.5 m toward the jumped point; now 1.8 m,
+the wind's drift (`gnss_jump_land.toml`). A compass turned by 60 degrees
+in PositionHold: two heading resets turned the airframe 62.7 degrees; now
+1.1 (`heading_reset_poshold.toml`). In PositionHold a GNSS jump does not
+reach a held point at all: the position is invalid one second after the
+gate starts refusing it (the timeout), PositionHold falls back to
+AltHold, and the reset four seconds later finds no horizontal setpoint
+(`gnss_jump_poshold.toml`; the same numbers either way). Tests:
+`position_resets_when_gnss_is_rejected_continuously`,
+`heading_resets_when_the_magnetometer_is_rejected_continuously` (the
+deltas), `a_position_reset_moves_the_held_point_with_the_estimate_not_home`.
 
 ## Gyro bias and calibration
 

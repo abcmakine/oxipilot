@@ -441,10 +441,24 @@ fn position_resets_when_gnss_is_rejected_continuously() {
     assert_eq!(divergences, 0, "must not reset before 5 s have passed");
     assert!(est.nav.p.x.abs() < 5.0, "the gate must reject the jump");
     assert!(!est.state(sc.t()).flags.horizontal_position_valid);
+    let mut delta = None;
     for _ in 0..300 {
-        divergences += u32::from(sc.step(&mut est, Vec3::ZERO, Vec3::ZERO).diverged);
+        let before = est.nav.p;
+        let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+        divergences += u32::from(rep.diverged);
+        if let Some(d) = rep.pos_reset_ned_m {
+            // The reported delta is the jump itself (F3: the caller shifts
+            // its setpoints by it), within the step's own prediction.
+            let moved = est.nav.p - before;
+            assert!((moved - d).max_abs() < 0.05, "{d:?} vs {moved:?}");
+            delta = Some(d);
+        }
     }
     assert_eq!(divergences, 1);
+    assert!(
+        delta.is_some_and(|d| (d.x - 1000.0).abs() < 5.0),
+        "{delta:?}"
+    );
     assert!((est.nav.p.x - 1000.0).abs() < 3.0);
     assert!(est.covariance().cholesky().is_some());
 }
@@ -571,7 +585,18 @@ fn heading_resets_when_the_magnetometer_is_rejected_continuously() {
         "the gate cannot correct a large error"
     );
     for _ in 0..300 {
-        resets += u32::from(sc.step(&mut est, Vec3::ZERO, Vec3::ZERO).heading_reset);
+        let before = est.nav.q.to_euler().z;
+        let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+        resets += u32::from(rep.heading_reset);
+        if rep.heading_reset {
+            // The reported change is the yaw's own (about -90 degrees here),
+            // within the gyro's drift over one step.
+            let moved = wrap_pi(est.nav.q.to_euler().z - before);
+            assert!((moved - rep.heading_delta_rad).abs() < 0.01, "{moved}");
+            assert!((rep.heading_delta_rad + 1.57).abs() < 0.2);
+        } else {
+            assert!(rep.heading_delta_rad == 0.0);
+        }
     }
     assert_eq!(resets, 1);
     assert!(

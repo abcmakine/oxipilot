@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: Apache-2.0
+# Review item F1, ADR-0035 amendment: a position that arrives in the air
+# becomes home there, and the horizontal fence acts from that point.
+#
+# The receiver is off until 16 s: the vehicle arms without a position
+# (ArmedWithoutPosition), climbs in AltHold, and from 12 s the pilot flies
+# east with the roll stick. At 16 s the receiver comes on; once the
+# estimator has a position (its first fix makes the local origin), home
+# is set where the vehicle is then, about 9 m east of the take-off point
+# (HomeSetInAir, "home set in the air, not the take-off point"). The pilot
+# keeps flying east: 30 m from that in-air home, not from the take-off
+# point, the fence breaches (between 20 and 25 s, 40 m from the take-off
+# point) and forces Return. The pilot lets go of the stick at 26 s (a
+# held stick would nudge Return's descent); Return brings the vehicle back
+# to the in-air home and lands it there. Measured: home set between 16.0
+# and 16.5 s, 8.6 m east of the take-off point.
+
+[scenario]
+name = "home_set_in_air"
+description = "No fix at arming; a fix in the air sets home there; the 30 m fence breaches from that home and Return lands at it"
+vehicle = "quad_x_2kg"
+duration_s = 75.0
+seed = 512
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+
+[scenario.geofence]
+radius_m = 30.0
+ceiling_m = 30.0
+margin_m = 5.0
+action = "return"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 12.0
+kind = "rc"
+sticks = [1620, 1500, 1500, 1500]
+
+[[events]]
+t_s = 16.0
+kind = "sensor_restore"
+target = "gnss0"
+
+[[events]]
+t_s = 26.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[assert]]
+check = "events"
+event = "ArmedWithoutPosition"
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "HomeSetInAir"
+min = 1
+max = 1
+from_s = 16.0
+to_s = 16.5
+
+[[assert]]
+check = "events"
+event = "HomeSetInAir"
+max = 1
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+min = 1
+max = 1
+
+[[assert]]
+check = "mode"
+equals = "ReturnToLaunch"
+from_s = 45.0
+to_s = 50.0
+
+# The breach is 30 m from the in-air home, so further than 30 m from the
+# take-off point.
+[[assert]]
+check = "max_home_dist_m"
+min = 38.0
+
+# It lands at the in-air home, not at the take-off point.
+[[assert]]
+check = "touchdown_home_dist_m"
+min = 5.0
+max = 13.0
+from_s = 20.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 20.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

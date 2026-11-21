@@ -41,6 +41,41 @@ change it and are cheapest to fix before a board is flashed.
 Accepted differences: Save refused while armed; no autosave of a changed
 parameter; one backup generation; no wear counter.
 
+Status (work package E1b, ADR-0034 revised, before any board wrote the
+two-slot format):
+
+- **P1: closed.** The trailer is the last 48 bytes of the erase unit
+  (length from the MCU table) and records format version 2, payload
+  length, the offset and room of the core and OSD records and its own
+  length; readers take the record places from it. A slot of an unknown
+  version is reported ("newer format in flash", arming refused) and only
+  the operator's Save erases it. Tests:
+  `a_store_written_with_one_capacity_is_read_by_a_build_with_another`,
+  `the_trailer_is_found_at_the_end_of_any_slot_length`,
+  `a_newer_format_is_reported_and_kept_unless_the_save_is_deliberate`.
+- **P2: closed.** Each slot records slot 0's fingerprint (FNV-1a of the
+  old layout's 2560 B; a CRC-32 cannot tell records apart that end in
+  their own CRC-32); an old-format store in slot 0 that differs from the
+  newest slot's record, with no open mark, is the newest state. The open
+  mark, programmed first, tells a cut save of ours in slot 0 from older
+  firmware's store. Left: older firmware saving exactly the bytes slot 0
+  held when the newest slot was written is not told apart. Tests:
+  `a_save_under_older_firmware_wins_after_the_upgrade_in_every_arrangement`,
+  `a_cut_save_under_older_firmware_gives_a_whole_core_table`,
+  `a_torn_erase_of_slot_0_that_keeps_its_records_does_not_win`.
+- **P5: closed.** The carry-over buffer (`store::Carry`) has a CRC;
+  `save` checks the records before the erase; `select` falls back when
+  the chosen slot's core record does not decode and reports it
+  ("newest slot unreadable, older loaded"). Tests:
+  `a_garbage_carry_buffer_is_refused_and_erases_nothing`,
+  `a_save_with_a_broken_record_erases_nothing`,
+  `a_slot_with_a_valid_trailer_and_a_broken_record_falls_back`.
+- **P4: half closed.** The boot reports the skipped count
+  (`params: N stored values not applied`, every other turn of the
+  parameter status slot). No rename table yet.
+- P3, P6, P7, P8, P10, P11: open. P9: stated in ADR-0034 as a limit of
+  the F4 implementation.
+
 ## Position flight and the geofence (D5-D7, ADR-0035)
 
 | Id | Sev | Gap | What the references do | Direction |
@@ -57,11 +92,37 @@ parameter; one backup generation; no wear counter.
 | F10 | C | The land detector does not look at horizontal motion or rotation (sliding on a slope, hanging on an obstacle). | PX4 and ArduPilot require both. | With H1 below. |
 | F11 | C | Home is kept between flights; carrying the vehicle further than the radius refuses arming. | - | Clear home on disarm. |
 | F12 | C | The fence configuration is not validated; matters when D12 makes it parameters. | ArduPilot rejects a radius under the margin. | With D12. |
+| F13 | A | Found while closing F3: the position-valid flag drops one second after the gate starts refusing GNSS, four seconds before the estimator resets to it; PositionHold has fallen back to AltHold by then and the vehicle drifts with the wind (83 m in 30 s at 3.4 m/s in a probe run), with nobody on the sticks in a Return or a mission. | PX4 stays valid on dead reckoning from the fused velocity until the reset. | An estimator package of its own: how long a position may be held on dead reckoning, and the scenarios that bound it. |
 
 Accepted differences: the fence action is not overridable by a mode change
 (ArduPilot offers the same as an option); Return always climbs to the
 return altitude; heading held in Return; no rally points; the fence uses
 the fused estimate only.
+
+**Status (D7b, 2026-11-21; ADR-0035 amendment; SITL only, not flown):**
+
+- **F1 closed, differently from the direction above** (owner: a pilot
+  with no computer must be able to arm). Arming without a position is
+  allowed in the modes that need none and says so (`no position:
+  horizontal fence and Return off`, and `no position` on the OSD); the
+  ceiling works from the arming point; a position in the air sets home
+  there (`home set in the air, not the take-off point`); `ARM_POS_REQ` 1
+  refuses as PX4 (Return action) and ArduPilot do. Read in the sources:
+  PX4 refuses only with a Return action and otherwise allows with a
+  warning (`COM_ARM_WO_GPS` 1); INAV refuses with navigation modes unless
+  the yaw stick bypasses it.
+- **F3 closed.** The estimator reports the delta of a position and a
+  heading reset; the held points, hold heights and the yaw setpoint move
+  with it, home and waypoints do not. In PositionHold our estimator drops
+  the position before it resets it, so PositionHold has fallen back to
+  AltHold by then (finding in the D7b notes).
+- **F4 closed.** A breached zone stays breached while it cannot be
+  evaluated; restore when it is inside again.
+- **F5 closed.** A stick nudge sideways and inward during the forced
+  landing and Return's climb, sideways only in a forced Return's cruise,
+  in every Return's descent; it yields to a suspected touchdown; mode
+  changes stay refused.
+- F2 open (not nearly free after F4: see the D7b notes).
 
 ## Landing and ground handling (HL1)
 

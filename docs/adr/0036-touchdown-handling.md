@@ -237,7 +237,7 @@ that half second.
   a take-off from the ramp) starts the horizontal loop from zero: in wind
   the vehicle drifts downwind until the integrator has the wind again
   (0.44 m against 0.22 m in the scenario). PX4 pays the same.
-- **Log schema 25 → 26**: `ImuSample` gains `accel_clipped`. A `STEP`
+- **Log schema 25 → 26** (one schema 26 with D7b's events and `ARM_POS_REQ`, merged before anything wrote it): `ImuSample` gains `accel_clipped`. A `STEP`
   frame's IMU sample is `t u64, id u8, gyro 3×f32, accel 3×f32, temp f32,
   gyro_clipped u8 (0/1), accel_clipped u8 (0/1)` (one byte more). A
   `BLOCK` frame's IMU item is `dt zigzag varint, id u8, gyro 3×f32,

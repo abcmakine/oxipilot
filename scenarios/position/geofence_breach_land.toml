@@ -2,9 +2,11 @@
 # Roadmap D7 in SITL, the Land action (ADR-0035): the flight of
 # geofence_breach_return, but the fence's configured action is Land. The
 # breach (between 13 and 16 s) forces the landing in place
-# (SafetyOverride's descent); the pilot keeps the stick forward and asks
-# for Return, AltHold, PositionHold, Stabilize and Land, one every
-# quarter second from 16.1 s, while outside.
+# (SafetyOverride's descent); the pilot keeps the stick forward until
+# 16 s (the forced landing's nudge cuts the part that points away from
+# home, ADR-0035 amendment; `geofence_land_nudge` flies the nudge), lets
+# go, and asks for Return, AltHold, PositionHold, Stabilize and Land, one
+# every quarter second from 16.1 s, while outside.
 # Every one is refused, Return included: the configured action stands.
 # As PX4 does, the landing brakes and lands where the vehicle stopped,
 # outside the fence (about 37 m from home); it is not driven back to the
@@ -61,6 +63,11 @@ sticks = [1500, 1500, 1500, 1500]
 t_s = 11.0
 kind = "rc"
 sticks = [1500, 1700, 1500, 1500]
+
+[[events]]
+t_s = 16.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
 
 [[events]]
 t_s = 16.1

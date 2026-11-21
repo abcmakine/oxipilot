@@ -273,8 +273,16 @@ fn snapshot(o: Option<&core_types::Outputs>, flown_s: u32) -> Snapshot<'static> 
         Some("failsafe")
     } else if crate::BATTERY_LOW.load(Ordering::Relaxed) {
         Some("low battery")
+    } else if let Some(r) = crate::prearm_refusal() {
+        Some(crate::notices::reason(r))
+    } else if crate::gnss::INSTANCE.load(Ordering::Relaxed) != 0
+        && o.is_some_and(|o| !o.state.flags.supports_position_control())
+    {
+        // A GNSS receiver is fitted but there is no position (ADR-0035
+        // amendment): armed, the horizontal fence and Return are off.
+        Some(oxi_report::ARMED_WITHOUT_POSITION)
     } else {
-        crate::prearm_refusal().map(crate::notices::reason)
+        None
     };
     let state = o.map(|o| o.state);
     let vertical = state.filter(|s| s.flags.vertical_valid);

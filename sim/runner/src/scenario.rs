@@ -42,7 +42,12 @@
 //! kind = "sensor_fault"         # or "sensor_restore"
 //! target = "imu0"               # imu0 | baro0 | gnss0 | mag0
 //! mode = "dropout"              # off | dropout | corrupt (imu0 only)
+//!                               # | offset (gnss0, mag0)
 //! prob = 0.5                    # dropout only
+//! offset_m = [10.0, 0.0]        # gnss0 offset: the reported position
+//!                               # jumps north/east by this, m
+//! heading_deg = 60.0            # mag0 offset: the field it sees turns
+//!                               # about the vertical by this, degrees
 //!
 //! [[events]]
 //! t_s = 6.0
@@ -363,6 +368,14 @@ pub struct FaultEvent {
     /// Probability that a sample is lost, `[0, 1]` (`dropout` only).
     #[serde(default)]
     pub prob: Option<f32>,
+    /// The step in the reported GNSS position, north and east, m (`offset`
+    /// only).
+    #[serde(default)]
+    pub offset_m: Option<[f32; 2]>,
+    /// The turn of the field the compass sees, degrees (`offset` of `mag0`
+    /// only).
+    #[serde(default)]
+    pub heading_deg: Option<f32>,
     /// The command (`command` only).
     #[serde(default)]
     pub command: Option<CommandName>,
@@ -479,6 +492,9 @@ pub enum FaultMode {
     Dropout,
     /// Samples go to the core as NaN (`imu0` only).
     Corrupt,
+    /// `gnss0`: the reported position jumps by `offset_m`; `mag0`: the
+    /// field turns by `heading_deg`. A restore takes it back.
+    Offset,
 }
 
 /// `[[assert]]` entry.
@@ -723,6 +739,8 @@ pub enum EventName {
     ThrustHopStarted,
     ThrustHopEnded,
     TiltCutoff,
+    ArmedWithoutPosition,
+    HomeSetInAir,
 }
 
 impl EventName {
@@ -763,6 +781,8 @@ impl EventName {
             Event::ThrustHopStarted { .. } => Self::ThrustHopStarted,
             Event::ThrustHopEnded { .. } => Self::ThrustHopEnded,
             Event::TiltCutoff { .. } => Self::TiltCutoff,
+            Event::ArmedWithoutPosition => Self::ArmedWithoutPosition,
+            Event::HomeSetInAir => Self::HomeSetInAir,
         }
     }
 }
@@ -945,6 +965,24 @@ impl FaultEvent {
         if !sensor {
             return Ok(());
         }
+        let offset = self.mode == Some(FaultMode::Offset);
+        let gnss = self.target == Some(Target::Gnss0);
+        let mag = self.target == Some(Target::Mag0);
+        if (offset && gnss) != self.offset_m.is_some()
+            || (offset && mag) != self.heading_deg.is_some()
+        {
+            return Err("offset_m goes with an offset of gnss0, heading_deg with one of mag0 (and each requires it)".into());
+        }
+        if offset
+            && !(self
+                .offset_m
+                .is_some_and(|o| o.iter().all(|v| finite_in(*v, -10_000.0, 10_000.0)))
+                || self
+                    .heading_deg
+                    .is_some_and(|d| finite_in(d, -180.0, 180.0)))
+        {
+            return Err("offset: gnss0 offset_m within 10 km, mag0 heading_deg within 180".into());
+        }
         match (self.kind, self.mode, self.prob) {
             (EventKind::SensorRestore, None, None) => Ok(()),
             (EventKind::SensorRestore, ..) => Err("sensor_restore takes no mode/prob".into()),
@@ -1048,6 +1086,21 @@ impl FaultEvent {
                 c.dropout_prob = 0.0;
                 if target == Target::Imu0 {
                     sim.set_imu_corrupt(false);
+                }
+                if target == Target::Gnss0 {
+                    sim.sensors_mut().gnss.cfg.offset_m = [0.0; 2];
+                }
+                if target == Target::Mag0 {
+                    sim.sensors_mut().mag.cfg.heading_offset_rad = 0.0;
+                }
+            }
+            (EventKind::SensorFault, Some(FaultMode::Offset)) => {
+                let s = sim.sensors_mut();
+                if let Some(o) = self.offset_m {
+                    s.gnss.cfg.offset_m = o;
+                }
+                if let Some(d) = self.heading_deg {
+                    s.mag.cfg.heading_offset_rad = d.to_radians();
                 }
             }
             (EventKind::SensorFault, Some(FaultMode::Off)) => c.enabled = false,

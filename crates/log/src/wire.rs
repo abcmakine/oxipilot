@@ -631,6 +631,7 @@ wire_enum!(RejectReason {
     ArmSwitchHigh = 25,
     NoEscRpm = 26,
     NoGroundStation = 27,
+    NoPosition = 28,
 });
 wire_enum!(Frame {
     QuadX = 0,
@@ -916,6 +917,8 @@ impl Wire for Event {
                 33u8.put(w);
                 tilt_deg.put(w);
             }
+            Self::ArmedWithoutPosition => 34u8.put(w),
+            Self::HomeSetInAir => 35u8.put(w),
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -1011,6 +1014,8 @@ impl Wire for Event {
             33 => Self::TiltCutoff {
                 tilt_deg: Wire::get(r)?,
             },
+            34 => Self::ArmedWithoutPosition,
+            35 => Self::HomeSetInAir,
             t => return Err(DecodeError::BadTag(t)),
         })
     }

@@ -618,7 +618,7 @@ reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["osd::BOOT", "params::BOOT"]
+statics = ["osd::BOOT", "params::BOOT", "params::BOOT_SKIPPED"]
 writes = ["boot"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
@@ -772,10 +772,10 @@ statics = ["platform_embassy::param_flash::PENDING"]
 writes = ["hover_save", "mavlink_usb", "radio_link"]
 reads = ["boot"]
 share = "core"
-work = "a static mut (reset-surviving save request) written with plain stores by hover_save and the links; its SAFETY note assumes one I/O executor: one writer task"
+work = "a static mut (reset-surviving save request, oxi_params::store::Carry with its CRC) filled through one &mut by hover_save or the links; its SAFETY note assumes one I/O executor: one writer task"
 
 [[shared]]
-statics = ["platform_embassy::param_flash::CURRENT"]   # the store slot chosen at boot (ADR-0034)
+statics = ["platform_embassy::param_flash::CURRENT"]   # the store slot chosen at boot and its record places (ADR-0034)
 writes = ["boot"]
 share = "image"
 

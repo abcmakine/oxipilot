@@ -73,7 +73,7 @@ pub fn sys_status(h: &Health) -> SysStatus {
 }
 
 /// Every [`RejectReason`], so a code (`reason as u32`) maps back.
-const REASONS: [RejectReason; 28] = [
+const REASONS: [RejectReason; 29] = [
     RejectReason::EstimatorNotReady,
     RejectReason::ModeUnsupportedForVehicle,
     RejectReason::MissingSensorForMode,
@@ -102,6 +102,7 @@ const REASONS: [RejectReason; 28] = [
     RejectReason::ArmSwitchHigh,
     RejectReason::NoEscRpm,
     RejectReason::NoGroundStation,
+    RejectReason::NoPosition,
 ];
 
 /// The reason whose code (`reason as u32`) is `code`.
@@ -166,6 +167,7 @@ pub fn reason_text(code: u32, platform: PlatformContext) -> &'static str {
         Some(RejectReason::ArmSwitchHigh) => "arm switch was on: off, then on",
         Some(RejectReason::NoEscRpm) => "no ESC rpm reply (MOT_BIDIR 1)",
         Some(RejectReason::NoGroundStation) => "no ground station heartbeat",
+        Some(RejectReason::NoPosition) => "no position (ARM_POS_REQ 1)",
         None => "?",
     }
 }
@@ -349,9 +351,26 @@ pub fn tilt_cutoff_text(tilt_deg: u32) -> StatusText {
     }
 }
 
+/// `no position: horizontal fence and Return off` (warning): armed
+/// without a horizontal position (ADR-0035 amendment); the ceiling works.
+pub const ARMED_WITHOUT_POSITION: &str = "no position: horizontal fence and Return off";
+/// `home set in the air, not the take-off point` (warning): a position
+/// arrived in the air; the horizontal fence acts from here.
+pub const HOME_SET_IN_AIR: &str = "home set in the air, not the take-off point";
+
+/// A warning line with a fixed text.
+#[must_use]
+pub fn warning_text(text: &str) -> StatusText {
+    StatusText {
+        severity: severity::WARNING,
+        text: Text50::from_text(text),
+    }
+}
+
 /// The line for a core event the operator must see at once that has no
-/// other home (the thrust hop's start and end, the tilt cut-off); `None`
-/// for every other event. The SITL sends these as they come; the board
+/// other home (the thrust hop's start and end, the tilt cut-off, an arm
+/// without a position, a home set in the air); `None` for every other
+/// event. The SITL sends these as they come; the board
 /// packs them into its notice queue and calls the functions above.
 #[must_use]
 pub fn event_text(e: &Event) -> Option<StatusText> {
@@ -367,6 +386,8 @@ pub fn event_text(e: &Event) -> Option<StatusText> {
         )),
         Event::ThrustHopEnded { reason } => Some(hop_ended_text(reason as u32)),
         Event::TiltCutoff { tilt_deg } => Some(tilt_cutoff_text(u32::from(tilt_deg))),
+        Event::ArmedWithoutPosition => Some(warning_text(ARMED_WITHOUT_POSITION)),
+        Event::HomeSetInAir => Some(warning_text(HOME_SET_IN_AIR)),
         _ => None,
     }
 }

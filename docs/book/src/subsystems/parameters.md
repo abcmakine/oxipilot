@@ -81,9 +81,16 @@ again. To keep a change, save it:
    slot that is not current is erased and written (below), then the
    newest valid slot is loaded.
 
-STATUSTEXT reports the outcome: loaded, loaded (old format), loaded with
-"last Save did not complete", saved and loaded, defaults, store corrupt,
-or save failed.
+STATUSTEXT reports the outcome: loaded, loaded (old format), loaded
+(saved by older firmware), loaded with "last Save did not complete",
+newest slot unreadable (older loaded), newer format in flash (not
+loaded), saved and loaded, defaults, store corrupt, or save failed. On
+every other turn of that status slot the board also says how many
+stored values were not applied (`params: N stored values not applied`:
+a name this firmware does not know, another type, or a value out of
+range; those parameters keep their defaults). Nothing renames a
+parameter yet: a renamed one is counted there and returns to its
+default.
 
 ## Two slots: a power cut keeps the old table
 
@@ -97,69 +104,117 @@ and refuses to link if the firmware region of `link/memory.x` (sectors
 host; `platform_embassy::param_flash` is only the F4 flash behind its
 `Flash` trait (read a slot, erase a slot, program a word).
 
-A slot is the payload, laid out exactly as the single-slot store was,
-then a 16-byte trailer at offset 2560:
+A slot is the payload, laid out today exactly as the single-slot store
+was (the core's table, an `OXP1` blob, at 0 with 2048 B kept; the OSD
+settings, same blob format, at 2048 with 512 B kept), and a 48-byte
+trailer at the **end of the sector** (format version 2, revised in
+E1b). The trailer describes the slot, so a reader never uses its own
+build constants to find anything:
 
-| Offset | Content |
+| From the sector's end | Content |
 |---|---|
-| 0 | the core's table (`OXP1` blob, 2048 B kept) |
-| 2048 | the OSD settings (same blob format, 512 B kept) |
-| 2560 | sequence number |
-| 2564 | payload length |
-| 2568 | CRC-32 over sequence, length and payload |
-| 2572 | magic `OXS1`, programmed last |
+| -48 | payload length |
+| -44, -40 | core record: offset, room |
+| -36, -32 | OSD record: offset, room |
+| -28 | slot 0's fingerprint when this slot was committed (FNV-1a of its first 2560 B) |
+| -24 | trailer length (48) |
+| -20 | CRC-32 over payload, the words above, sequence and version |
+| -16 | open mark `OPEN`, programmed first |
+| -12 | sequence number |
+| -8 | format version (2) |
+| -4 | magic `OXPS`, programmed last: the commit |
 
-A save writes the slot that is not current: erase, payload words (erased
-`0xFFFFFFFF` words are skipped), sequence, length, CRC, and the magic
-last; then it reads the slot back and checks that it is now the one
-chosen. At boot the valid slot with the newest sequence number wins (a
-slot is valid when the magic is there and the CRC matches). Wherever
-the power goes during a save, the slot that was current is untouched,
-so the next boot loads it: the new values are lost, not the old ones.
+The last four words stay where they are in every future version.
 
-- **Migration.** With no valid slot, slot 0 is read as a store of the
-  single-slot format (F15g): when its first record is a valid table it is
-  loaded ("loaded (old format)"). The first Save then writes slot 1 and
-  leaves the old store as the fallback; the second Save replaces it.
-  A board in the field keeps its parameters across the update.
+A save first checks the records, before anything is erased: the core
+record must decode and the OSD record must decode or be empty. Then it
+writes the slot that is not current: erase, open mark, payload words
+(erased `0xFFFFFFFF` words are skipped), the trailer words, CRC,
+sequence and version, and the magic last; then it reads the slot back
+and checks that it is now the one chosen. The sequence number is one
+past the newest found in either slot. At boot the newest valid slot
+(magic, version 2, places inside the slot, CRC) whose core record
+decodes wins; when a newer one is passed over because its record does
+not decode, the boot says "newest slot unreadable, older loaded".
+Wherever the power goes during a save, the slot that was current is
+untouched, so the next boot loads it: the new values are lost, not the
+old ones. The RAM buffer that carries the Save across the reset has its
+own CRC; one that does not check is a failed save and nothing is
+erased.
+
+- **Migration.** Slot 0 without a trailer and without the open mark is
+  read as a store of the single-slot format (F15g, records at 0 and
+  2048): when its core record is valid it is loaded ("loaded (old
+  format)"). The first Save then writes slot 1 and leaves the old store
+  as the fallback; the second Save replaces it. A board in the field
+  keeps its parameters across the update.
+- **Downgrade, Save, upgrade.** Older firmware reads only sector 10's
+  payload: it loads the newest table when that is in slot 0 and the one
+  before it when the newest is in slot 1. A Save under the older firmware
+  rewrites sector 10 without a trailer. After the upgrade that store
+  differs from the fingerprint the newest slot recorded, so it is the
+  newest state and loads ("loaded (saved by older firmware)"); the next
+  Save goes to slot 1 and keeps it as the fallback. Only when the older
+  firmware saved exactly the bytes slot 0 held when the newest slot was
+  written does the newest slot win (the two cannot be told apart).
+- **Another table capacity.** A firmware with a larger table or other
+  record rooms reads both slots, since the trailer says where the
+  records are; its own Save writes its own layout.
+- **A newer format** (a slot of version 3 or later, from newer firmware,
+  with a newer sequence number) is not loaded and is reported as "newer
+  format in flash, not loaded"; arming is refused, as for a store fault.
+  The automatic `THR_HOVER` save never erases it; the operator's Save
+  does, and numbers its slot past it.
 - **An interrupted save** shows at the next boots as "loaded, last Save
-  did not complete" (the other slot is neither valid nor erased) until a
-  Save completes. It does not block arming: the values in effect are a
-  complete saved table, only not the newest one asked for. After an old
-  store it is not reported (sector 9 may hold a former firmware's code).
+  did not complete" (the other slot has the open mark but no commit, or
+  is neither valid nor erased) until a Save completes. It does not block
+  arming: the values in effect are a complete saved table, only not the
+  newest one asked for. Leftovers of a former firmware in sector 9 are
+  not reported.
 - **Wear and time.** Each Save erases one sector, alternately, so the
   datasheet's 10 000 cycles per sector give about 20 000 Saves. A boot
   after a Save takes one erase longer, as before; other boots only read
-  and check two 2.5 KB slots.
-- **Downgrade.** Older firmware reads only sector 10's payload: it loads
-  the newest table when that is in slot 0 and the one before it when the
-  newest is in slot 1.
+  and check the two slots' payloads (2.5 KB each) and slot 0's first
+  2560 B.
+- **F4 only.** The store programs single 32-bit words and reads torn
+  ones; an H7 or G4 flash cannot (one 256- or 64-bit ECC word is
+  programmed once, a torn one is a bus fault). The H7 keeps its
+  parameters in the FRAM (ADR-0033).
 
 Tests (`crates/params/src/store/tests.rs`): a fake flash obeying NOR
 rules cuts the power at every erase and every word of a save, leaving
 the interrupted word half or partly programmed or the sector partly
 erased or randomly set, from every starting state (blank, old store,
-old store with leftovers in sector 9, one slot, both slots, two cuts in
-a row, the board's 2560-byte payload): the next boot always finds the
-old table or the new one.
+old store with leftovers in sector 9, one slot, both slots, after the
+migration, two cuts in a row, the board's 2560-byte payload): the next
+boot always finds the old table or the new one. Also: a store written
+with one record layout read by a build with another (both directions);
+Save under older firmware in every slot arrangement, with every cut of
+the following Save and of the older firmware's own save; a newer format
+kept by the automatic save and replaced by the operator's; a slot with
+a valid trailer and a broken record; a garbage carry-over buffer (every
+byte and every header field).
 
 **Two records in a slot: the core's table and the OSD settings**
 (ADR-0027). The OSD settings are a table of the platform's own
 (`oxi_osd::settings`, same blob format), not the core's and not in the
-log header, at offset `param_flash::MAX_LEN` (2048, 512 B kept) of the
-slot. One save writes both (the ground station's Save and the automatic
+log header, written at offset `param_flash::MAX_LEN` (2048, 512 B kept)
+of the slot and read from wherever the slot's trailer places it. One
+save writes both (the ground station's Save and the automatic
 `THR_HOVER` save); a missing or damaged OSD record loads its defaults and
 blocks nothing. The ground station reaches that table as MAVLink
 component 157 ([Analog OSD](osd.md)).
 
 **A store fault blocks arming.** When the stored table was corrupt
-(defaults in effect) or a save failed (the flash reported an error: the
-table saved before it, or defaults when there was none), the values in
-effect are not the ones last asked for: `OUTn_FUNC`, `MOT_REV` or the RC
-map may be the defaults. The core
+(defaults in effect), a save failed (the flash reported an error, the
+records did not check, or the carry-over buffer did not: the table saved
+before it, or defaults when there was none), or a newer format is in
+flash, the values in effect are not the ones last asked for:
+`OUTn_FUNC`, `MOT_REV` or the RC map may be the defaults. The core
 then refuses every arm with `PlatformFault` (`Config::platform_fault`)
 and the arm refusal reads `params reset to defaults: check, Save` (or
-`param save failed: check, Save again`). Recovery without reflashing:
+`param save failed: check, Save again`, or `params of newer firmware:
+check, Save`). Recovery without reflashing:
 
 1. Check and correct the parameters in the ground station.
 2. Save (`PREFLIGHT_STORAGE` param1 1; accepted while disarmed, the fault

@@ -36,8 +36,12 @@ static DEFS: [ParamDef; 2] = [
 const CAP: usize = 192;
 /// Where the second record (the OSD settings on the board) starts.
 const SECOND: usize = 96;
-/// A sector is larger than the slot; the rest stays erased.
+/// A sector is larger than the payload; the trailer sits at its end.
 const SECTOR: usize = 256;
+/// The records as the test firmware writes them, and as the test's "old
+/// single-slot store" kept them in slot 0.
+const LAYOUT: Layout = [Region::new(0, 96), Region::new(96, 96)];
+const LEGACY: Layout = LAYOUT;
 
 /// How a power cut leaves the operation it interrupts.
 #[derive(Clone, Copy, Debug)]
@@ -76,8 +80,12 @@ struct Fake {
 
 impl Fake {
     fn blank() -> Self {
+        Self::sectors(SECTOR, SECTOR)
+    }
+
+    fn sectors(a: usize, b: usize) -> Self {
         Self {
-            slots: [vec![0xFF; SECTOR], vec![0xFF; SECTOR]],
+            slots: [vec![0xFF; a], vec![0xFF; b]],
             ops: 0,
             cut: None,
             dead: false,
@@ -179,10 +187,8 @@ impl Flash for Fake {
     }
 }
 
-/// A payload with two records: the test table with `alt` and a second
-/// table (the OSD settings on the board) with `action`.
-fn payload(alt: f32, action: i32) -> Vec<u32> {
-    let mut b = [0xFFu8; CAP];
+/// A record of the test table with `alt` and `action`.
+fn record(alt: f32, action: i32, out: &mut [u8]) {
     let mut t = ParamSet::new(&DEFS);
     t.set(
         &ParamId::from_name("RTL_RETURN_ALT"),
@@ -190,106 +196,133 @@ fn payload(alt: f32, action: i32) -> Vec<u32> {
         false,
     )
     .unwrap();
-    let n = t.encode(&mut b[..SECOND]);
-    assert!(n > 0);
-    let mut s = ParamSet::new(&DEFS);
-    s.set(
+    t.set(
         &ParamId::from_name("FS_ACTION"),
         ParamValue::I32(action),
         false,
     )
     .unwrap();
-    assert!(s.encode(&mut b[SECOND..]) > 0);
-    b.chunks_exact(4)
-        .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
-        .collect()
+    assert!(t.encode(out) > 0);
 }
 
-fn bytes(words: &[u32]) -> Vec<u8> {
-    words.iter().flat_map(|w| w.to_le_bytes()).collect()
+/// A payload of `layout`: the core record with `alt` and the second
+/// record (the OSD settings on the board) with `action`.
+fn payload_in(layout: &Layout, alt: f32, action: i32) -> Vec<u8> {
+    let end = layout.iter().map(|r| r.end().unwrap()).max().unwrap();
+    let mut b = vec![0xFFu8; end];
+    let r0 = layout[0].offset as usize;
+    let r1 = layout[1].offset as usize;
+    record(alt, 1, &mut b[r0..r0 + layout[0].room as usize]);
+    record(10.0, action, &mut b[r1..r1 + layout[1].room as usize]);
+    b
+}
+
+fn payload(alt: f32, action: i32) -> Vec<u8> {
+    payload_in(&LAYOUT, alt, action)
+}
+
+/// The records of a slot, each cut to its image (empty when it does not
+/// decode): what a boot would load.
+type Tables = (Vec<u8>, Vec<u8>);
+
+fn tables_in(slot: &[u8], layout: &Layout) -> Tables {
+    let one = |r: Region| {
+        let b = r.bytes(slot);
+        image_len(b).map_or_else(|_| Vec::new(), |n| b[..n].to_vec())
+    };
+    (one(layout[0]), one(layout[1]))
+}
+
+fn tables(p: &[u8]) -> Tables {
+    tables_in(p, &LAYOUT)
+}
+
+/// The records the boot would load.
+fn loaded(f: &Fake) -> (Selection, Tables) {
+    let sel = select(f, LEGACY);
+    (sel, tables_in(f.read(sel.slot), &sel.records))
+}
+
+fn sv(f: &mut Fake, p: &[u8]) -> Result<Selection, SaveError> {
+    save(f, LEGACY, p, LAYOUT, true)
 }
 
 /// A board with the single-slot store of F15g: the records at the start
 /// of slot 0, no trailer.
-fn legacy_flash(p: &[u32]) -> Fake {
+fn legacy_flash(p: &[u8]) -> Fake {
     let mut f = Fake::blank();
-    let b = bytes(p);
-    f.slots[0][..b.len()].copy_from_slice(&b);
+    f.slots[0][..p.len()].copy_from_slice(p);
     f
 }
 
-/// The records the boot would load: the selected slot's payload.
-fn loaded(f: &Fake) -> (Selection, Vec<u8>) {
-    let sel = select(f, CAP);
-    (sel, f.read(sel.slot)[..CAP].to_vec())
+/// What older firmware does on Save: erase slot 0, write the records in
+/// the old layout, no trailer.
+fn old_firmware_save(f: &mut Fake, p: &[u8]) -> Result<(), FlashError> {
+    f.erase(0)?;
+    for (i, w) in p.chunks_exact(4).enumerate() {
+        let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        if w != ERASED {
+            f.program(0, 4 * i, w)?;
+        }
+    }
+    Ok(())
 }
 
 /// What a boot after a cut may find: the table current before the save,
 /// or the new one, and nothing else.
-fn assert_old_or_new(f: &Fake, old: Option<&[u32]>, new: &[u32], what: &str) {
+fn assert_old_or_new(f: &Fake, old: Option<&Tables>, new: &Tables, what: &str) {
     let (sel, got) = loaded(f);
-    let new_b = bytes(new);
-    let old_b = old.map(bytes);
     match sel.format {
-        Format::Slot => assert!(
-            got == new_b || old_b.as_ref() == Some(&got),
-            "{what}: a slot was selected that is neither the old nor the new table ({sel:?})"
+        Format::Slot | Format::Legacy => assert!(
+            &got == new || old == Some(&got),
+            "{what}: the boot found neither the old nor the new table ({sel:?})"
         ),
-        Format::Legacy => {
-            // Only the first record is checked by the format; it must be
-            // one of the two whole tables' first record.
-            let n = image_len(&got).unwrap();
-            let same = |b: &Vec<u8>| b[..n] == got[..n];
-            assert!(
-                same(&new_b) || old_b.as_ref().is_some_and(same),
-                "{what}: an old-format read that is neither table ({sel:?})"
-            );
-        }
         Format::Nothing => assert!(
             old.is_none(),
-            "{what}: a valid table existed and the boot found none"
+            "{what}: a valid table existed and the boot found none ({sel:?})"
         ),
     }
 }
 
 /// Number of flash operations a save from this state takes.
-fn ops_of_save(f: &Fake, p: &[u32]) -> usize {
+fn ops_of_save(f: &Fake, p: &[u8]) -> usize {
     let mut g = f.reboot();
-    save(&mut g, CAP, p).unwrap();
+    sv(&mut g, p).unwrap();
     g.ops
 }
 
 /// Cuts a save from `start` at every operation and every tear; the next
 /// boot must find `old` or `new`, and a following save must succeed.
-fn sweep(start: &Fake, old: Option<&[u32]>, label: &str) {
+fn sweep(start: &Fake, old: Option<&[u8]>, label: &str) {
     let new = payload(42.0, 2);
     let after = payload(7.0, 0);
+    let old = old.map(tables);
     let total = ops_of_save(start, &new);
     for op in 0..total {
         for tear in TEARS {
             let mut f = start.reboot().cut_at(op, tear);
             assert!(
-                save(&mut f, CAP, &new).is_err(),
+                sv(&mut f, &new).is_err(),
                 "{label}: a cut save reported success"
             );
             let what = std::format!("{label}, cut at op {op} of {total} ({tear:?})");
             let boot = f.reboot();
-            assert_old_or_new(&boot, old, &new, &what);
+            assert_old_or_new(&boot, old.as_ref(), &tables(&new), &what);
             // Saving again after the cut works and becomes current.
             let mut g = boot.reboot();
-            let sel = save(&mut g, CAP, &after).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            let sel = sv(&mut g, &after).unwrap_or_else(|e| panic!("{what}: {e:?}"));
             assert_eq!(sel.format, Format::Slot, "{what}");
             assert_eq!(
                 loaded(&g).1,
-                bytes(&after),
+                tables(&after),
                 "{what}: the save after the cut"
             );
         }
     }
     // Uncut, the new table is current.
     let mut f = start.reboot();
-    let sel = save(&mut f, CAP, &new).unwrap();
-    assert_eq!(loaded(&f), (sel, bytes(&new)), "{label}: uncut save");
+    let sel = sv(&mut f, &new).unwrap();
+    assert_eq!(loaded(&f), (sel, tables(&new)), "{label}: uncut save");
 }
 
 #[test]
@@ -310,7 +343,7 @@ fn leftovers_in_the_second_sector_do_not_hide_an_old_store() {
     for (i, b) in f.slots[1].iter_mut().enumerate() {
         *b = u8::try_from(i % 251).unwrap().wrapping_mul(37); // a former firmware's code
     }
-    assert_eq!(select(&f, CAP).format, Format::Legacy);
+    assert_eq!(select(&f, LEGACY).format, Format::Legacy);
     sweep(&f, Some(&old), "old store, leftovers in slot 1");
 }
 
@@ -318,7 +351,7 @@ fn leftovers_in_the_second_sector_do_not_hide_an_old_store() {
 fn a_cut_save_after_one_save_keeps_it() {
     let old = payload(15.0, 0);
     let mut f = Fake::blank();
-    save(&mut f, CAP, &old).unwrap();
+    sv(&mut f, &old).unwrap();
     sweep(&f, Some(&old), "one slot written");
 }
 
@@ -327,14 +360,25 @@ fn a_cut_save_with_both_slots_written_keeps_the_newest() {
     let older = payload(5.0, 1);
     let old = payload(15.0, 0);
     let mut f = Fake::blank();
-    save(&mut f, CAP, &older).unwrap();
-    save(&mut f, CAP, &old).unwrap();
-    assert_eq!(select(&f, CAP).seq, 2);
+    sv(&mut f, &older).unwrap();
+    sv(&mut f, &old).unwrap();
+    assert_eq!(select(&f, LEGACY).seq, 2);
     sweep(&f, Some(&old), "both slots written");
     // And from slot 0 current as well (three saves).
-    save(&mut f, CAP, &older).unwrap();
-    assert_eq!(select(&f, CAP).slot, 0);
+    sv(&mut f, &older).unwrap();
+    assert_eq!(select(&f, LEGACY).slot, 0);
     sweep(&f, Some(&older), "both slots written, slot 0 newest");
+}
+
+#[test]
+fn a_cut_save_after_the_migration_keeps_the_newest() {
+    // Old store in slot 0, the first save in slot 1: the next save
+    // replaces the old store, and a cut there keeps slot 1.
+    let old = payload(15.0, 0);
+    let first = payload(16.0, 1);
+    let mut f = legacy_flash(&old);
+    sv(&mut f, &first).unwrap();
+    sweep(&f, Some(&first), "after the migration");
 }
 
 #[test]
@@ -345,25 +389,21 @@ fn two_cut_saves_in_a_row_still_keep_the_old_table() {
     let first = payload(42.0, 2);
     let second = payload(7.0, 1);
     let mut start = Fake::blank();
-    save(&mut start, CAP, &old).unwrap();
+    sv(&mut start, &old).unwrap();
     let total = ops_of_save(&start, &first);
     for op1 in 0..total {
         for tear1 in TEARS {
             let mut f = start.reboot().cut_at(op1, tear1);
-            let _ = save(&mut f, CAP, &first);
+            let _ = sv(&mut f, &first);
             let between = f.reboot();
             let (_, found) = loaded(&between);
-            let found_words: Vec<u32> = found
-                .chunks_exact(4)
-                .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
-                .collect();
             let total2 = ops_of_save(&between, &second);
             for op2 in (0..total2).step_by(3) {
                 for tear2 in [Tear::A, Tear::C] {
                     let mut g = between.reboot().cut_at(op2, tear2);
-                    let _ = save(&mut g, CAP, &second);
+                    let _ = sv(&mut g, &second);
                     let what = std::format!("cuts {op1} ({tear1:?}) then {op2} ({tear2:?})");
-                    assert_old_or_new(&g.reboot(), Some(&found_words), &second, &what);
+                    assert_old_or_new(&g.reboot(), Some(&found), &tables(&second), &what);
                 }
             }
         }
@@ -372,7 +412,8 @@ fn two_cut_saves_in_a_row_still_keep_the_old_table() {
 
 #[test]
 fn every_cut_at_the_firmware_capacity() {
-    // The board's payload: 2048 B core table + 512 B OSD record.
+    // The board's payload: 2048 B core table + 512 B OSD record, in a
+    // larger sector, read with the F15g layout as the old one.
     const BOARD_CAP: usize = 2560;
     let mut old_b = vec![0xFFu8; BOARD_CAP];
     let mut new_b = vec![0xFFu8; BOARD_CAP];
@@ -381,28 +422,26 @@ fn every_cut_at_the_firmware_capacity() {
     t.set(&ParamId::from_name("FS_ACTION"), ParamValue::I32(2), false)
         .unwrap();
     assert!(t.encode(&mut new_b) > 0);
-    // Fill the rest with a pattern, so every payload word is programmed.
-    for (i, b) in new_b.iter_mut().enumerate().skip(64) {
+    // Fill the rest of the core record's room with a pattern, and the OSD
+    // record's room after its image, so every payload word is programmed.
+    for (i, b) in new_b.iter_mut().enumerate().take(2048).skip(64) {
         *b = u8::try_from(i % 251).unwrap();
     }
-    let words = |b: &[u8]| -> Vec<u32> {
-        b.chunks_exact(4)
-            .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
-            .collect()
-    };
-    let (old, new) = (words(&old_b), words(&new_b));
-    let mut start = Fake::blank();
-    start.slots = [vec![0xFF; 4096], vec![0xFF; 4096]];
-    save(&mut start, BOARD_CAP, &old).unwrap();
+    let n = t.encode(&mut new_b[2048..]);
+    for (i, b) in new_b.iter_mut().enumerate().skip(2048 + n) {
+        *b = u8::try_from(i % 241).unwrap();
+    }
+    let mut start = Fake::sectors(4096, 4096);
+    save(&mut start, F15G_LAYOUT, &old_b, F15G_LAYOUT, true).unwrap();
     let mut probe = start.reboot();
-    save(&mut probe, BOARD_CAP, &new).unwrap();
+    save(&mut probe, F15G_LAYOUT, &new_b, F15G_LAYOUT, true).unwrap();
     let total = probe.ops;
     assert!(total > 600, "every word is programmed ({total} operations)");
     for op in 0..total {
         for tear in TEARS {
             let mut f = start.reboot().cut_at(op, tear);
-            let _ = save(&mut f, BOARD_CAP, &new);
-            let sel = select(&f, BOARD_CAP);
+            let _ = save(&mut f, F15G_LAYOUT, &new_b, F15G_LAYOUT, true);
+            let sel = select(&f, F15G_LAYOUT);
             let got = &f.read(sel.slot)[..BOARD_CAP];
             assert_eq!(sel.format, Format::Slot, "cut at {op} ({tear:?})");
             assert!(
@@ -423,36 +462,50 @@ fn every_cut_at_the_firmware_capacity() {
 fn a_cut_save_reports_the_other_slot_incomplete() {
     let old = payload(15.0, 0);
     let mut f = Fake::blank();
-    save(&mut f, CAP, &old).unwrap();
+    sv(&mut f, &old).unwrap();
     assert!(
-        !select(&f, CAP).other_incomplete,
+        !select(&f, LEGACY).other_incomplete,
         "the other slot is erased"
     );
     let mut g = f.reboot().cut_at(5, Tear::A);
-    let _ = save(&mut g, CAP, &payload(2.5, 1));
-    let sel = select(&g, CAP);
+    let _ = sv(&mut g, &payload(2.5, 1));
+    let sel = select(&g, LEGACY);
     assert_eq!((sel.format, sel.slot, sel.seq), (Format::Slot, 0, 1));
     assert!(sel.other_incomplete);
     // A complete save clears it: the other slot then holds the older table.
     let mut h = g.reboot();
-    save(&mut h, CAP, &payload(2.0, 1)).unwrap();
-    assert!(!select(&h, CAP).other_incomplete);
+    sv(&mut h, &payload(2.0, 1)).unwrap();
+    assert!(!select(&h, LEGACY).other_incomplete);
+}
+
+#[test]
+fn a_cut_first_save_after_an_old_store_is_reported_by_its_open_mark() {
+    let mut f = legacy_flash(&payload(15.0, 0));
+    let mut g = f.reboot().cut_at(4, Tear::After);
+    let _ = sv(&mut g, &payload(2.5, 1));
+    let sel = select(&g, LEGACY);
+    assert_eq!(sel.format, Format::Legacy);
+    assert!(sel.other_incomplete, "slot 1 has the open mark");
+    // Leftovers of a former firmware are not a cut save.
+    f.slots[1].fill(0x5A);
+    assert!(!select(&f, LEGACY).other_incomplete);
 }
 
 #[test]
 fn the_first_save_after_an_old_store_keeps_it_as_the_fallback() {
     let old = payload(15.0, 0);
     let mut f = legacy_flash(&old);
-    let sel = save(&mut f, CAP, &payload(42.0, 2)).unwrap();
+    let sel = sv(&mut f, &payload(42.0, 2)).unwrap();
     assert_eq!((sel.slot, sel.seq), (1, 1));
     assert_eq!(f.erases, [0, 1], "the old store is not erased");
     assert!(
         !sel.other_incomplete,
         "an old store is not an incomplete save"
     );
-    assert_eq!(&f.read(0)[..CAP], &bytes(&old)[..]);
+    assert!(!sel.after_downgrade, "the old store is older than the slot");
+    assert_eq!(&f.read(0)[..CAP], &old[..]);
     // The next save goes to slot 0 and replaces the old store.
-    let sel = save(&mut f, CAP, &payload(43.0, 2)).unwrap();
+    let sel = sv(&mut f, &payload(43.0, 2)).unwrap();
     assert_eq!((sel.slot, sel.seq, f.erases), (0, 2, [1, 1]));
 }
 
@@ -461,12 +514,52 @@ fn saves_alternate_between_the_slots() {
     let mut f = Fake::blank();
     for k in 1..=6u32 {
         let p = payload(f32::from(u8::try_from(k).unwrap()) + 2.0, 1);
-        let sel = save(&mut f, CAP, &p).unwrap();
+        let sel = sv(&mut f, &p).unwrap();
         assert_eq!(sel.seq, k);
         assert_eq!(sel.slot, usize::from(k % 2 == 0));
-        assert_eq!(loaded(&f).1, bytes(&p));
+        assert_eq!(loaded(&f).1, tables(&p));
     }
     assert_eq!(f.erases, [3, 3], "wear is shared");
+}
+
+/// Writes a version-2 slot by hand: `payload` with `layout`, sequence
+/// `seq`, the given slot-0 fingerprint.
+fn write_slot(f: &mut Fake, slot: usize, p: &[u8], layout: Layout, seq: u32, fp: u32) {
+    f.erase(slot).unwrap();
+    let t = f.read(slot).len() - TRAILER_LEN;
+    for (i, w) in p.chunks_exact(4).enumerate() {
+        let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+        if w != ERASED {
+            f.program(slot, 4 * i, w).unwrap();
+        }
+    }
+    let d = [
+        u32::try_from(p.len()).unwrap(),
+        layout[0].offset,
+        layout[0].room,
+        layout[1].offset,
+        layout[1].room,
+        fp,
+        TRAILER_WORD,
+    ];
+    for (i, &w) in d.iter().enumerate() {
+        f.program(slot, t + 4 * i, w).unwrap();
+    }
+    f.program(slot, t + T_CRC, trailer_crc(p, &d, seq)).unwrap();
+    f.program(slot, t + T_OPEN, OPEN_MARK).unwrap();
+    f.program(slot, t + T_SEQ, seq).unwrap();
+    f.program(slot, t + T_VERSION, FORMAT_VERSION).unwrap();
+    f.program(slot, t + T_MAGIC, SLOT_MAGIC).unwrap();
+}
+
+/// Writes only the fixed tail of a slot of another format version.
+fn write_foreign(f: &mut Fake, slot: usize, version: u32, seq: u32) {
+    f.erase(slot).unwrap();
+    let t = f.read(slot).len() - TRAILER_LEN;
+    f.slots[slot][..64].fill(0x3C); // its records, unreadable to us
+    f.program(slot, t + T_SEQ, seq).unwrap();
+    f.program(slot, t + T_VERSION, version).unwrap();
+    f.program(slot, t + T_MAGIC, SLOT_MAGIC).unwrap();
 }
 
 #[test]
@@ -475,54 +568,43 @@ fn the_newest_sequence_wins_across_a_wrap() {
     assert!(newer(0, u32::MAX));
     assert!(!newer(u32::MAX, 0));
     assert!(!newer(5, 5));
-    // A slot numbered u32::MAX followed by 0.
     let p = payload(9.0, 1);
-    // Rewrite slot 0's trailer as sequence u32::MAX.
     let mut g = Fake::blank();
-    write_slot(&mut g, 0, &payload(3.0, 1), u32::MAX);
-    let sel = save(&mut g, CAP, &p).unwrap();
+    write_slot(&mut g, 0, &payload(3.0, 1), LAYOUT, u32::MAX, 0);
+    let sel = sv(&mut g, &p).unwrap();
     assert_eq!((sel.slot, sel.seq), (1, 0));
-    assert_eq!(loaded(&g).1, bytes(&p));
-}
-
-/// Writes a slot by hand with sequence `seq`.
-fn write_slot(f: &mut Fake, slot: usize, p: &[u32], seq: u32) {
-    f.erase(slot).unwrap();
-    for (i, &w) in p.iter().enumerate() {
-        f.program(slot, 4 * i, w).unwrap();
-    }
-    let len = u32::try_from(p.len() * 4).unwrap();
-    f.program(slot, CAP, seq).unwrap();
-    f.program(slot, CAP + 4, len).unwrap();
-    f.program(slot, CAP + 8, trailer_crc(seq, len, p.iter().copied()))
-        .unwrap();
-    f.program(slot, CAP + 12, SLOT_MAGIC).unwrap();
+    assert_eq!(loaded(&g).1, tables(&p));
 }
 
 #[test]
 fn equal_sequence_numbers_choose_slot_0() {
     let mut f = Fake::blank();
-    write_slot(&mut f, 0, &payload(3.0, 1), 4);
-    write_slot(&mut f, 1, &payload(9.0, 1), 4);
-    assert_eq!(select(&f, CAP).slot, 0);
+    write_slot(&mut f, 0, &payload(3.0, 1), LAYOUT, 4, 0);
+    write_slot(&mut f, 1, &payload(9.0, 1), LAYOUT, 4, 0);
+    assert_eq!(select(&f, LEGACY).slot, 0);
 }
 
 #[test]
 fn a_damaged_trailer_or_payload_is_not_valid() {
     let p = payload(3.0, 1);
+    let t = SECTOR - TRAILER_LEN;
     for (at, bit) in [
         (0, 0x01),
         (SECOND + 3, 0x80),
-        (CAP, 0x01),
-        (CAP + 4, 0x10),
-        (CAP + 8, 0x02),
-        (CAP + 12, 0x01),
+        (t + T_LEN, 0x04),
+        (t + T_REC, 0x01),
+        (t + T_REC + 12, 0x10),
+        (t + T_FP, 0x01),
+        (t + T_TLEN, 0x10),
+        (t + T_CRC, 0x02),
+        (t + T_SEQ, 0x01),
+        (t + T_MAGIC, 0x01),
     ] {
         let mut f = Fake::blank();
-        write_slot(&mut f, 1, &p, 3);
+        write_slot(&mut f, 1, &p, LAYOUT, 3, 0);
         f.slots[1][at] ^= bit;
         assert_eq!(
-            select(&f, CAP).format,
+            select(&f, LEGACY).format,
             Format::Nothing,
             "bit flipped at {at}"
         );
@@ -530,41 +612,61 @@ fn a_damaged_trailer_or_payload_is_not_valid() {
 }
 
 #[test]
-fn a_trailer_length_beyond_the_capacity_is_not_valid() {
-    let mut f = Fake::blank();
+fn a_trailer_length_or_record_beyond_the_slot_is_not_valid() {
     let p = payload(3.0, 1);
-    write_slot(&mut f, 0, &p, 1);
-    // Same CRC rule, but a length the payload cannot have.
-    let len = u32::try_from(CAP + 4).unwrap();
-    f.slots[0][CAP + 4..CAP + 8].copy_from_slice(&len.to_le_bytes());
-    assert_eq!(
-        select(&f, CAP).format,
-        Format::Legacy,
-        "the first record still reads"
-    );
+    let t = SECTOR - TRAILER_LEN;
+    for (at, value) in [
+        (T_LEN, u32::try_from(t + 4).unwrap()),
+        (T_LEN, 6),
+        (T_REC + 12, 200),
+        (T_REC + 8, u32::MAX),
+        (T_TLEN, 64),
+    ] {
+        let mut f = Fake::blank();
+        write_slot(&mut f, 0, &p, LAYOUT, 1, 0);
+        // The same CRC rule, but a value the slot cannot have.
+        let mut d = [0u32; 7];
+        for (k, x) in d.iter_mut().enumerate() {
+            *x = word_at(&f.slots[0], t + 4 * k).unwrap();
+        }
+        d[at / 4] = value;
+        let n = (d[0] as usize).min(t);
+        let crc = trailer_crc(&f.slots[0][..n], &d, 1);
+        f.slots[0][t + at..t + at + 4].copy_from_slice(&value.to_le_bytes());
+        f.slots[0][t + T_CRC..t + T_CRC + 4].copy_from_slice(&crc.to_le_bytes());
+        assert_ne!(
+            select(&f, LEGACY).format,
+            Format::Slot,
+            "word {at} = {value}"
+        );
+    }
 }
 
 #[test]
 fn a_short_or_missing_slot_is_never_valid_and_does_not_panic() {
     let mut f = Fake::blank();
     f.slots[1] = vec![0xFF; 7];
-    assert_eq!(select(&f, CAP).format, Format::Nothing);
+    assert_eq!(select(&f, LEGACY).format, Format::Nothing);
+    assert_eq!(sv(&mut f, &payload(3.0, 1)).map(|s| s.slot), Ok(0));
+    assert_eq!(sv(&mut f, &payload(4.0, 1)), Err(SaveError::TooLong));
     let mut g = Fake::blank();
-    write_slot(&mut g, 0, &payload(3.0, 1), 1);
+    write_slot(&mut g, 0, &payload(3.0, 1), LAYOUT, 1, 0);
     g.slots[1].clear();
-    let sel = select(&g, CAP);
+    let sel = select(&g, LEGACY);
     assert_eq!((sel.format, sel.slot), (Format::Slot, 0));
     assert!(sel.other_incomplete, "a slot too short to hold a table");
 }
 
 #[test]
-fn a_payload_longer_than_the_capacity_is_refused_untouched() {
+fn a_payload_longer_than_the_slot_is_refused_untouched() {
     let mut f = Fake::blank();
+    let mut long = vec![0xFF; SECTOR - TRAILER_LEN + 4];
+    long[..CAP].copy_from_slice(&payload(3.0, 1));
+    assert_eq!(sv(&mut f, &long), Err(SaveError::TooLong));
     assert_eq!(
-        save(&mut f, CAP, &[0; CAP / 4 + 1]),
+        sv(&mut f, &payload(3.0, 1)[..CAP - 2]),
         Err(SaveError::TooLong)
     );
-    assert_eq!(save(&mut f, CAP + 2, &[0; 4]), Err(SaveError::TooLong));
     assert_eq!(f.ops, 0, "nothing erased");
 }
 
@@ -572,21 +674,27 @@ fn a_payload_longer_than_the_capacity_is_refused_untouched() {
 fn a_shorter_payload_is_valid_and_the_rest_reads_erased() {
     let mut f = Fake::blank();
     let p = payload(3.0, 1);
-    let sel = save(&mut f, CAP, &p[..SECOND / 4]).unwrap();
+    let layout = [LAYOUT[0], Region::new(96, 0)];
+    let sel = save(&mut f, LEGACY, &p[..SECOND], layout, true).unwrap();
     assert_eq!(sel.format, Format::Slot);
-    assert!(f.read(0)[SECOND..CAP].iter().all(|&b| b == 0xFF));
+    assert!(
+        f.read(0)[SECOND..SECTOR - TRAILER_LEN]
+            .iter()
+            .all(|&b| b == 0xFF)
+    );
 }
 
 #[test]
 fn erased_words_are_not_programmed() {
     let mut f = Fake::blank();
-    let mut p = vec![ERASED; CAP / 4];
-    p[0] = 1;
-    save(&mut f, CAP, &p).unwrap();
+    let mut p = vec![0xFF; CAP];
+    record(3.0, 1, &mut p[..SECOND]);
+    let words = p.chunks_exact(4).filter(|w| w != &[0xFF; 4]).count();
+    sv(&mut f, &p).unwrap();
     assert_eq!(
         f.ops,
-        1 + 1 + 4,
-        "erase, one payload word, four trailer words"
+        1 + 1 + words + 7 + 4,
+        "erase, open mark, the record's words, seven trailer words, CRC, sequence, version, magic"
     );
 }
 
@@ -609,21 +717,426 @@ impl Flash for Stuck {
 fn a_save_that_does_not_read_back_fails_and_keeps_the_old_table() {
     let old = payload(15.0, 0);
     let mut f = Fake::blank();
-    save(&mut f, CAP, &old).unwrap();
+    sv(&mut f, &old).unwrap();
     let mut s = Stuck(f.reboot());
-    assert_eq!(save(&mut s, CAP, &payload(2.5, 1)), Err(SaveError::Verify));
-    assert_eq!(loaded(&s.0).1, bytes(&old));
+    assert_eq!(
+        save(&mut s, LEGACY, &payload(2.5, 1), LAYOUT, true),
+        Err(SaveError::Verify)
+    );
+    assert_eq!(loaded(&s.0).1, tables(&old));
 }
 
 #[test]
 fn flash_errors_are_reported_and_keep_the_old_table() {
     let old = payload(15.0, 0);
     let mut f = Fake::blank();
-    save(&mut f, CAP, &old).unwrap();
+    sv(&mut f, &old).unwrap();
     let mut e = f.reboot().cut_at(0, Tear::Before);
-    assert_eq!(save(&mut e, CAP, &payload(2.5, 1)), Err(SaveError::Erase));
+    assert_eq!(sv(&mut e, &payload(2.5, 1)), Err(SaveError::Erase));
     let mut p = f.reboot().cut_at(3, Tear::B);
-    assert_eq!(save(&mut p, CAP, &payload(2.5, 1)), Err(SaveError::Program));
-    assert_eq!(loaded(&e.reboot()).1, bytes(&old));
-    assert_eq!(loaded(&p.reboot()).1, bytes(&old));
+    assert_eq!(sv(&mut p, &payload(2.5, 1)), Err(SaveError::Program));
+    assert_eq!(loaded(&e.reboot()).1, tables(&old));
+    assert_eq!(loaded(&p.reboot()).1, tables(&old));
+}
+
+// --- P1: the slot describes itself ------------------------------------
+
+/// Layouts of firmware builds with other capacities.
+const WIDE: Layout = [Region::new(0, 144), Region::new(144, 64)];
+const NARROW: Layout = [Region::new(0, 64), Region::new(64, 64)];
+
+#[test]
+fn a_store_written_with_one_capacity_is_read_by_a_build_with_another() {
+    for (first, then) in [
+        (LAYOUT, WIDE),
+        (WIDE, LAYOUT),
+        (NARROW, WIDE),
+        (WIDE, NARROW),
+    ] {
+        let what = std::format!("{first:?} then {then:?}");
+        let a = payload_in(&first, 15.0, 0);
+        let b = payload_in(&then, 42.0, 2);
+        let mut f = Fake::blank();
+        save(&mut f, LEGACY, &a, first, true).unwrap();
+        // The other build finds the slot and both records where the
+        // first one put them.
+        let sel = select(&f, LEGACY);
+        assert_eq!((sel.format, sel.records), (Format::Slot, first), "{what}");
+        assert_eq!(loaded(&f).1, tables_in(&a, &first), "{what}");
+        assert!(
+            !loaded(&f).1.1.is_empty(),
+            "{what}: the second record is found"
+        );
+        // Its save goes to the other slot and keeps the first as the
+        // fallback, readable with its own layout.
+        let sel = save(&mut f, LEGACY, &b, then, true).unwrap();
+        assert_eq!((sel.slot, sel.seq, sel.records), (1, 2, then), "{what}");
+        assert_eq!(f.erases, [1, 1], "{what}: nothing else erased");
+        assert_eq!(loaded(&f).1, tables_in(&b, &then), "{what}");
+        f.slots[1][0] ^= 0x01; // the newest slot broken: the fallback
+        assert_eq!(loaded(&f).1, tables_in(&a, &first), "{what}: fallback");
+    }
+}
+
+#[test]
+fn the_trailer_is_found_at_the_end_of_any_slot_length() {
+    let mut f = Fake::sectors(SECTOR, 2 * SECTOR);
+    let a = payload(15.0, 0);
+    sv(&mut f, &a).unwrap();
+    let b = payload(16.0, 1);
+    let sel = sv(&mut f, &b).unwrap();
+    assert_eq!(sel.slot, 1);
+    assert_eq!(&f.read(1)[2 * SECTOR - 4..], &SLOT_MAGIC.to_le_bytes());
+    assert_eq!(loaded(&f).1, tables(&b));
+}
+
+#[test]
+fn a_newer_format_is_reported_and_kept_unless_the_save_is_deliberate() {
+    let ours = payload(15.0, 0);
+    let mut f = Fake::blank();
+    sv(&mut f, &ours).unwrap(); // slot 0, seq 1
+    write_foreign(&mut f, 1, 3, 10);
+    let sel = select(&f, LEGACY);
+    assert_eq!(
+        (sel.format, sel.slot, sel.newer_format),
+        (Format::Slot, 0, Some(3))
+    );
+    assert!(!sel.other_incomplete, "a newer format is not a cut save");
+    assert_eq!(loaded(&f).1, tables(&ours));
+    // The automatic save leaves it alone.
+    let mut g = f.reboot();
+    assert_eq!(
+        save(&mut g, LEGACY, &payload(2.5, 1), LAYOUT, false),
+        Err(SaveError::NewerFormat)
+    );
+    assert_eq!(g.ops, 0, "nothing erased");
+    // The operator's Save replaces it, numbered past it.
+    let sel = sv(&mut g, &payload(2.5, 1)).unwrap();
+    assert_eq!((sel.slot, sel.seq, sel.newer_format), (1, 11, None));
+}
+
+#[test]
+fn an_older_foreign_slot_is_not_reported() {
+    let mut f = Fake::blank();
+    write_foreign(&mut f, 0, 7, 1);
+    let sel = select(&f, LEGACY);
+    assert_eq!((sel.format, sel.newer_format), (Format::Nothing, Some(7)));
+    // Nothing of ours: an automatic save goes to the free slot.
+    let sel = save(&mut f, LEGACY, &payload(3.0, 1), LAYOUT, false).unwrap();
+    assert_eq!((sel.slot, sel.seq, sel.newer_format), (1, 2, None));
+    // Both slots foreign: only a deliberate save, into slot 0.
+    let mut g = Fake::blank();
+    write_foreign(&mut g, 0, 3, 5);
+    write_foreign(&mut g, 1, 3, 6);
+    assert_eq!(
+        save(&mut g, LEGACY, &payload(3.0, 1), LAYOUT, false),
+        Err(SaveError::NewerFormat)
+    );
+    let sel = sv(&mut g, &payload(3.0, 1)).unwrap();
+    assert_eq!((sel.slot, sel.seq, sel.newer_format), (0, 7, None));
+}
+
+// --- P2: a Save under older firmware is the newest state --------------
+
+/// The arrangements the slots can be in when the board is downgraded,
+/// with the table older firmware then loads from slot 0.
+fn arrangements() -> Vec<(&'static str, Fake)> {
+    let mut v = Vec::new();
+    let mut a = legacy_flash(&payload(15.0, 0));
+    sv(&mut a, &payload(16.0, 0)).unwrap();
+    v.push(("old store, slot 1 newest", a.reboot()));
+    sv(&mut a, &payload(17.0, 0)).unwrap();
+    v.push(("slot 0 newest, slot 1 older", a.reboot()));
+    sv(&mut a, &payload(18.0, 0)).unwrap();
+    v.push(("slot 1 newest, slot 0 older", a.reboot()));
+    let mut d = Fake::blank();
+    sv(&mut d, &payload(19.0, 0)).unwrap();
+    v.push(("slot 0 only", d));
+    let mut e = Fake::blank();
+    write_slot(&mut e, 1, &payload(20.0, 0), LAYOUT, 4, 0);
+    v.push(("slot 1 only", e));
+    v
+}
+
+#[test]
+fn a_save_under_older_firmware_wins_after_the_upgrade_in_every_arrangement() {
+    let down = payload(33.0, 2);
+    for (label, start) in arrangements() {
+        let mut f = start.reboot();
+        old_firmware_save(&mut f, &down).unwrap();
+        let (sel, got) = loaded(&f);
+        assert_eq!(got, tables(&down), "{label}: the downgrade's table loads");
+        assert_eq!(sel.format, Format::Legacy, "{label}");
+        // Reported as written by older firmware when a slot it beat is
+        // left (with slot 0 the only slot, it is a plain old store).
+        let slot_left = matches!(classify(start.read(1)), Kind::Valid(_));
+        assert_eq!(sel.after_downgrade, slot_left, "{label}");
+        // The next save keeps it as the fallback and becomes current.
+        let up = payload(44.0, 1);
+        let before = f.erases;
+        let sel = sv(&mut f, &up).unwrap();
+        assert_eq!(sel.slot, 1, "{label}: the old store is not erased");
+        assert_eq!(f.erases[0], before[0], "{label}");
+        assert_eq!(loaded(&f).1, tables(&up), "{label}");
+        // A cut in that save keeps the downgrade's table.
+        let mut g = start.reboot();
+        old_firmware_save(&mut g, &down).unwrap();
+        let total = ops_of_save(&g, &up);
+        for op in 0..total {
+            for tear in TEARS {
+                let mut h = g.reboot().cut_at(op, tear);
+                let _ = sv(&mut h, &up);
+                let what = std::format!("{label}: cut at {op} ({tear:?})");
+                assert_old_or_new(&h.reboot(), Some(&tables(&down)), &tables(&up), &what);
+            }
+        }
+    }
+}
+
+#[test]
+fn no_save_under_older_firmware_leaves_the_newest_slot_in_effect() {
+    // Downgraded and upgraded again without a Save: slot 0 is as it was.
+    for (label, start) in arrangements() {
+        let sel = select(&start, LEGACY);
+        assert!(!sel.after_downgrade, "{label}");
+        assert_eq!(sel.format, Format::Slot, "{label}");
+    }
+}
+
+#[test]
+fn a_cut_save_under_older_firmware_gives_a_whole_core_table() {
+    // Older firmware is not power safe itself; whatever its cut leaves,
+    // the upgraded boot loads a core table that was saved, never garbage.
+    let down = payload(33.0, 2);
+    for (label, start) in arrangements() {
+        let ever: Vec<Vec<u8>> = [15.0, 16.0, 17.0, 18.0, 19.0, 20.0, 33.0]
+            .iter()
+            .map(|&a| tables(&payload(a, 0)).0)
+            .collect();
+        let mut probe = start.reboot();
+        old_firmware_save(&mut probe, &down).unwrap();
+        for op in 0..probe.ops {
+            for tear in TEARS {
+                let mut f = start.reboot().cut_at(op, tear);
+                let _ = old_firmware_save(&mut f, &down);
+                let (sel, got) = loaded(&f.reboot());
+                if sel.format != Format::Nothing {
+                    assert!(
+                        ever.contains(&got.0),
+                        "{label}: cut at {op} ({tear:?}) gave a table never saved ({sel:?})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_older_firmware_save_of_the_very_same_bytes_cannot_be_told_apart() {
+    // The documented limit: older firmware saves exactly what slot 0 held
+    // when the newest slot was committed; the newest slot stays in effect.
+    let mut f = legacy_flash(&payload(15.0, 0));
+    let newest = payload(16.0, 1);
+    sv(&mut f, &newest).unwrap();
+    old_firmware_save(&mut f, &payload(15.0, 0)).unwrap();
+    let (sel, got) = loaded(&f);
+    assert_eq!((sel.format, sel.slot), (Format::Slot, 1));
+    assert_eq!(got, tables(&newest));
+}
+
+#[test]
+fn a_torn_erase_of_slot_0_that_keeps_its_records_does_not_win() {
+    // Slot 1 newest; a save into slot 0 whose erase only cleared the
+    // trailer: the records left there are the ones slot 1 recorded.
+    let mut f = Fake::blank();
+    sv(&mut f, &payload(15.0, 0)).unwrap();
+    let newest = payload(16.0, 1);
+    sv(&mut f, &newest).unwrap();
+    let t = SECTOR - TRAILER_LEN;
+    f.slots[0][t..].fill(0xFF);
+    let (sel, got) = loaded(&f);
+    assert_eq!(
+        (sel.format, sel.slot, sel.after_downgrade),
+        (Format::Slot, 1, false)
+    );
+    assert_eq!(got, tables(&newest));
+}
+
+// --- P5: records checked before the erase, and at boot ----------------
+
+#[test]
+fn a_save_with_a_broken_record_erases_nothing() {
+    let old = payload(15.0, 0);
+    let mut f = Fake::blank();
+    sv(&mut f, &old).unwrap();
+    let mut g = f.reboot();
+    let mut bad = payload(42.0, 2);
+    bad[10] ^= 0x20; // core record
+    assert_eq!(sv(&mut g, &bad), Err(SaveError::BadRecord));
+    let mut bad = payload(42.0, 2);
+    bad[SECOND + 10] ^= 0x20; // OSD record, neither valid nor empty
+    assert_eq!(sv(&mut g, &bad), Err(SaveError::BadRecord));
+    let garbage = vec![0x5Au8; CAP];
+    assert_eq!(sv(&mut g, &garbage), Err(SaveError::BadRecord));
+    let beyond = [LAYOUT[0], Region::new(96, 200)];
+    assert_eq!(
+        save(&mut g, LEGACY, &old, beyond, true),
+        Err(SaveError::BadRecord)
+    );
+    assert_eq!(g.ops, 0, "nothing erased");
+    assert_eq!(loaded(&g).1, tables(&old));
+    // An empty OSD record is fine.
+    let mut p = payload(42.0, 2);
+    p[SECOND..].fill(0xFF);
+    assert!(sv(&mut g, &p).is_ok());
+}
+
+#[test]
+fn a_slot_with_a_valid_trailer_and_a_broken_record_falls_back() {
+    let good = payload(15.0, 0);
+    let mut broken = payload(42.0, 2);
+    broken[10] ^= 0x20; // committed anyway (a firmware bug), CRC over it
+    // The other slot holds a good table.
+    let mut f = Fake::blank();
+    sv(&mut f, &good).unwrap();
+    let fp = fingerprint(&f.slots[0], &LEGACY);
+    write_slot(&mut f, 1, &broken, LAYOUT, 2, fp);
+    let (sel, got) = loaded(&f);
+    assert_eq!(
+        (sel.format, sel.slot, sel.fell_back),
+        (Format::Slot, 0, true)
+    );
+    assert_eq!(got, tables(&good));
+    // The next save replaces the broken slot, not the good one.
+    let sel = sv(&mut f, &payload(7.0, 1)).unwrap();
+    assert_eq!((sel.slot, sel.seq, sel.fell_back), (1, 3, false));
+    // An old store behind it.
+    let mut g = legacy_flash(&good);
+    let fp = fingerprint(&g.slots[0], &LEGACY);
+    write_slot(&mut g, 1, &broken, LAYOUT, 1, fp);
+    let (sel, got) = loaded(&g);
+    assert_eq!((sel.format, sel.fell_back), (Format::Legacy, true));
+    assert_eq!(got, tables(&good));
+    // Nothing behind it: reported, and the broken slot is what is read.
+    let mut h = Fake::blank();
+    write_slot(&mut h, 1, &broken, LAYOUT, 1, 0);
+    let sel = select(&h, LEGACY);
+    assert_eq!(
+        (sel.format, sel.slot, sel.fell_back),
+        (Format::Nothing, 1, true)
+    );
+}
+
+#[test]
+fn a_carried_save_is_written_once() {
+    let mut f = Fake::blank();
+    let mut c: Carry<CAP> = Carry::new();
+    assert_eq!(c.commit(&mut f, LEGACY), None, "nothing pending");
+    let p = payload(42.0, 2);
+    c.put([&p[..80], &p[SECOND..SECOND + 80]], LAYOUT, true)
+        .unwrap();
+    assert!(c.pending());
+    let sel = c.commit(&mut f, LEGACY).unwrap().unwrap();
+    assert_eq!(sel.format, Format::Slot);
+    assert_eq!(loaded(&f).1, tables(&p));
+    assert_eq!(c.commit(&mut f, LEGACY), None, "not again at the next boot");
+}
+
+#[test]
+fn a_garbage_carry_buffer_is_refused_and_erases_nothing() {
+    let old = payload(15.0, 0);
+    let mut f = Fake::blank();
+    sv(&mut f, &old).unwrap();
+    let p = payload(42.0, 2);
+    // Every byte of a filled buffer flipped in turn, as RAM after a
+    // brown-out may hold it.
+    let mut good: Carry<CAP> = Carry::new();
+    good.put([&p[..SECOND], &p[SECOND..]], LAYOUT, true)
+        .unwrap();
+    let crc = good.crc;
+    for k in 0..CAP {
+        let mut c: Carry<CAP> = Carry::new();
+        c.put([&p[..SECOND], &p[SECOND..]], LAYOUT, true).unwrap();
+        c.data[k] ^= 0x04;
+        let mut g = f.reboot();
+        assert_eq!(
+            c.commit(&mut g, LEGACY),
+            Some(Err(SaveError::BadCarry)),
+            "byte {k}"
+        );
+        assert_eq!(g.ops, 0, "byte {k}: nothing erased");
+        assert!(!c.pending(), "byte {k}: cleared");
+    }
+    for (what, change) in [("flags", 0usize), ("layout", 1), ("length", 2), ("crc", 3)] {
+        let mut c: Carry<CAP> = Carry::new();
+        c.put([&p[..SECOND], &p[SECOND..]], LAYOUT, true).unwrap();
+        match change {
+            0 => c.flags ^= 2,
+            1 => c.records[1].room ^= 4,
+            2 => c.len = u32::MAX,
+            _ => c.crc = crc ^ 1,
+        }
+        let mut g = f.reboot();
+        assert_eq!(
+            c.commit(&mut g, LEGACY),
+            Some(Err(SaveError::BadCarry)),
+            "{what}"
+        );
+        assert_eq!(g.ops, 0, "{what}: nothing erased");
+    }
+    // A buffer whose checksum holds but whose record does not decode is
+    // refused by the record check, still before the erase.
+    let mut c: Carry<CAP> = Carry::new();
+    c.put([&[0x5A; 40], &[]], LAYOUT, true).unwrap();
+    let mut g = f.reboot();
+    assert_eq!(c.commit(&mut g, LEGACY), Some(Err(SaveError::BadRecord)));
+    assert_eq!(g.ops, 0);
+    assert_eq!(loaded(&g).1, tables(&old));
+}
+
+#[test]
+fn a_carry_keeps_whether_the_operator_asked() {
+    let mut f = Fake::blank();
+    sv(&mut f, &payload(15.0, 0)).unwrap();
+    write_foreign(&mut f, 1, 3, 9);
+    let p = payload(42.0, 2);
+    let mut c: Carry<CAP> = Carry::new();
+    c.put([&p[..SECOND], &p[SECOND..]], LAYOUT, false).unwrap();
+    assert_eq!(
+        c.commit(&mut f.reboot(), LEGACY),
+        Some(Err(SaveError::NewerFormat))
+    );
+    c.put([&p[..SECOND], &p[SECOND..]], LAYOUT, true).unwrap();
+    let mut g = f.reboot();
+    assert_eq!(
+        c.commit(&mut g, LEGACY).map(|r| r.map(|s| s.slot)),
+        Some(Ok(1))
+    );
+}
+
+#[test]
+fn the_fingerprint_tells_tables_of_one_length_apart() {
+    // A CRC-32 would not: each record ends in its own CRC-32.
+    let fps: Vec<u32> = [15.0, 16.0, 33.0]
+        .iter()
+        .map(|&a| fingerprint(&legacy_flash(&payload(a, 0)).slots[0], &LEGACY))
+        .collect();
+    assert!(
+        fps[0] != fps[1] && fps[1] != fps[2] && fps[0] != fps[2],
+        "{fps:x?}"
+    );
+}
+
+#[test]
+fn a_carry_refuses_a_record_longer_than_its_room() {
+    let mut c: Carry<CAP> = Carry::new();
+    assert_eq!(
+        c.put([&[0; 97], &[]], LAYOUT, true),
+        Err(SaveError::TooLong)
+    );
+    assert_eq!(
+        c.put([&[], &[]], [Region::new(0, 96), Region::new(96, 100)], true),
+        Err(SaveError::TooLong)
+    );
+    assert!(!c.pending());
 }
