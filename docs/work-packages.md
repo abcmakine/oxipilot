@@ -219,6 +219,7 @@ owner's bench; what can be done in SITL comes first.
 | E1b parameter store format (2026-11-21) | flash 315132 B (GEPRC, default build) | RAM 98652 B | against origin/main 6380ac3 (312828 B / 98612 B by the gate): +2304 B flash (self-describing trailer, fingerprint, fallback and newer-format handling in `select`, the carry CRC, the skipped-count text), +40 B RAM (.uninit 2572 -> 2596: the carry header; .bss +16: the chosen slot's record places, the skipped count); llvm-size: .text 255280, .rodata 31364, .data 28096, .bss 67960, .uninit 2596, .vector_table 392; built with an empty `[workspace]` table added for the build only (nested worktree); `hotpath` and `boyut` not run here; not flashed |
 | D7b fence gaps F1, F3, F4, F5 (ADR-0035 amended, 2026-11-21) | flash 317732 B (GEPRC, default build) | RAM 98692 B | against main efb2eac (315124 B, 98652 B): +2608 B flash, +40 B RAM (the ceiling without home, home set in the air, `ARM_POS_REQ`, setpoints that follow an estimator reset, the fence's zone memory, the nudge that cannot go outward, two notices); `hotpath` baseline rewritten on purpose: 168 -> 170 functions, 37228 -> 37823 instructions (+1.5 %), 118686 -> 120544 B, 1168 -> 1177 call sites: new `Autopilot::forced_landing_nudge` (119) and `Compliance::outward_unit` (40), `step` 9823 -> 10043, `position_attitude_setpoint` 531 -> 596, `arm_reject_reason` 211 -> 249, `Estimator::update` 1780 -> 1826; not flashed |
 | HL2 touchdown handling H1-H4 (ADR-0036, 2026-11-21) | flash 320604 B (GEPRC, default build) | RAM 98852 B | against main e818842 (317732 B, 98692 B): +2872 B flash, +160 B RAM (the ground-contact setpoint, the blind descent with its probe, `accel_clipped`, the wider ground-effect expectation, the stored attitude target); `hotpath` baseline rewritten on purpose: 170 -> 172 functions, 37823 -> 38683 instructions (+2.2 %), 120544 -> 123616 B, 1177 -> 1213 call sites: `step` 10043 -> 10696, `update_landed` now its own function (150), `stick_attitude_setpoint` 188 -> 241, `position_attitude_setpoint` 596 -> 640, `Estimator::on_imu` 427 -> 455, `imu::clipped` (19) replaces `gyro_clipped`, and a 64-bit division (`__aeabi_ldivmod`, 47 instructions) reached from `step` in the blind descent only; not flashed, the step's time on the board not measured |
+| USB receive re-arm (2026-11-21) | flash 321156 B (GEPRC, default build) | RAM 98908 B | against origin/main 94cb832 (320604 B / 98852 B by the gate): +552 B flash, +56 B RAM (the re-arm check in the USB read and its counter, the watch state in the link task's future); llvm-size: .text 260512, .rodata 31972, .data 28280, .bss 68032, .uninit 2596, .vector_table 392; built with an empty `[workspace]` table added for the build only (nested worktree); `hotpath` and `boyut` not run here; the control step's code is not touched; not flashed |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -3217,6 +3218,90 @@ in the long holds; hover thrust learning (needs a Stabilize flight above
 - The attitude estimate after a hard landing recovers slowly.
 - A logged free hop needs a log path that is not the USB cable (the vehicle
   has no flash for logs; the radio link carries 15 packets/s).
+
+## Bench notes (2026-11-21): long USB writes leave the vehicle deaf
+
+**Finding** (Crazyflie 2.1+, USB full speed CDC, Windows 11 `usbser`, main
+94cb832): a single host write of 35, 44 or 63 bytes is received and
+handled. A single write of 65, 84 or 105 bytes (one full 64-byte packet and
+a short one) fails on the host with `ERROR_SEM_TIMEOUT` after its 1.5 s
+write timeout, and from then on the vehicle receives nothing (a later
+35-byte parameter list request is not answered) until a reset, while its
+telemetry goes on.
+
+**What the sources rule out** (embassy-usb 0.6.0, embassy-usb-synopsys-otg
+0.3.3, the versions in `crates/firmware/Cargo.lock`):
+
+- *Cancelling the read.* `CdcAcmClass::read_packet` is the endpoint's
+  `read` (`embassy-usb-0.6.0/src/class/cdc_acm.rs:337`). The driver's
+  `read` (`embassy-usb-synopsys-otg-0.3.3/src/lib.rs:1243-1304`) is one
+  `poll_fn` with no await inside: a pending poll changes nothing but the
+  waker, and the copy, the buffer release and the re-arm happen in one
+  poll. The interrupt copies a packet into the endpoint's own buffer
+  (`lib.rs:74-96`) whether a read is waiting or not, so a packet that
+  arrives while no read exists is returned by the next one. Dropping the
+  read at the 40 ms or 5 ms timeout loses nothing. The crate does not
+  document cancel safety, but the code has no state to lose.
+- *A 64-byte buffer.* `BufferOverflow` is returned only for a packet
+  longer than the buffer (`lib.rs:1261`); 64 into 64 fits.
+
+**What is left, ranked** (not proven without the board):
+
+1. *The re-arm after a full-size packet does not take.* The driver arms
+   an OUT endpoint with `EPENA` once, when it is enabled (`lib.rs:1079-1089`);
+   after delivering a packet it writes the size, one packet, and clears NAK
+   only (`lib.rs:1272-1298`). The reference manual says the core clears
+   `EPENA` when a transfer completes; the reference stacks (ST's HAL,
+   Linux dwc2) set it again every time. That short packets keep working
+   says that a NAK clear alone is enough after a short packet on this
+   core; a transfer ended by the packet count (full-size packet) is the
+   case left. Predicts: a single 64-byte write already leaves the vehicle
+   deaf, although that write itself succeeds on the host; the first
+   packet's frames are handled.
+2. *The core's NAK lands after the driver's NAK clear.* The OUT
+   transfer-complete entry, when popped, makes the core set NAK; the
+   driver only clears NAK when it delivers a packet (`lib.rs:1294-1297`).
+   If the endpoint ends up NAKing while the driver holds no packet, it
+   stays so; two packets back to back are where such an ordering differs
+   from one. Predicts: a 64-byte write and everything after it work; only
+   writes of two or more packets break.
+3. *A packet discarded as overflow* (`lib.rs:97-105`: a packet that comes
+   in while the driver still holds one is dropped). Loses data but does
+   not stall; it does not explain the host's timeout and is listed only
+   as what the fix must not make more likely.
+
+**Fix** (`fix/usb-rx-stall`): the USB read (`usb_read_packet` in
+`crates/firmware/src/main.rs`) polls the driver's read inside a critical
+section. When that poll is pending, the driver holds no packet and the USB
+interrupt cannot hand it one before the check, so the CDC OUT endpoint's
+state is read without a race: if it NAKs, or is disabled right after a
+full-size packet, or has been disabled for 200 ms, it is armed the way the
+reference stacks do (NAK, size of one packet, NAK clear, enable). Nothing
+is done while the receive FIFO holds an entry (that packet reaches the
+driver, which then arms the endpoint itself), so no packet can be let in
+on top of one the driver holds (candidate 3). The decision is
+`oxi_drivers::usb::OutWatch` with host tests; the timeout around the read
+stays, as cancelling it is safe (above), so the 25 Hz pace and the 5 ms
+turn while streaming are unchanged and no task or ring is added. Status
+slot 7 counts the re-arms (`ur N`; the line is now `motors .. dshot ..
+spread .. ua .. ur ..`).
+
+**Not yet tried on the board.** The bench check, with the ground station's
+link closed and a script writing raw bytes to the CDC port, GCS heartbeats
+(21 bytes each, 64 and 65 bytes made of whole heartbeats plus the start of
+one more): single writes of 64, 65, 84, 105, 200 and 300 bytes, each must
+complete on the host and be counted (the syslink status line's `hb` grows
+by the whole heartbeats in it), then a parameter list request must be
+answered. Read slot 7's `ur` before and after: still 0 means neither
+candidate happened (the fix is then not shown); growing by one per full
+packet points at candidate 1, growing only on multi-packet writes at
+candidate 2; growing by about five a second with no writes at all means
+the endpoint reads disabled while it still receives after short packets
+(the 200 ms rule then arms it, which does no harm but should be known).
+To tell the candidates apart on main 94cb832 (no fix): a
+single 64-byte write followed by a 35-byte parameter list request; no
+answer is candidate 1, an answer and a stall only after the 65-byte write
+is candidate 2.
 
 ## Bench notes (2026-11-18, second run): battery, RC, armed without propellers
 

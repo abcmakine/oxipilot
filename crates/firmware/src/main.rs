@@ -58,6 +58,7 @@ use embassy_usb::driver::EndpointError;
 use oxi_board::fwstamp;
 use oxi_board::image::{BoardImage, BusKind, NONE};
 use oxi_board::load::{DEFAULT_LOOP_HZ, LoadWindow, OVERLOAD_PERCENT, steps_in_ms};
+use oxi_drivers::usb::{OutState, OutWatch};
 use oxi_drivers::{Baro, BaroDevice, BusHandle, Imu, ImuDevice};
 use oxi_hal::Watchdog as _;
 use oxi_log::download::{Reply, Request};
@@ -1218,7 +1219,7 @@ async fn io_main(
         &mut [],
         CONTROL_BUF.init([0; 64]),
     );
-    let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), 64);
+    let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), USB_PACKET as u16);
     static RESET_HOOK: StaticCell<UsbResetHook> = StaticCell::new();
     builder.handler(RESET_HOOK.init(UsbResetHook));
     let usb = builder.build();
@@ -1338,7 +1339,8 @@ const RADIO_SPARE_BELOW: usize = 18;
 async fn mavlink_link(mut class: Transport) -> ! {
     let mut seq: u8 = 0;
     let mut parser = Parser::new();
-    let mut rx = [0u8; 64];
+    let mut rx = [0u8; USB_PACKET];
+    let mut rx_watch = OutWatch::new();
     let radio = class.is_radio();
     // The log stream (ADR-0028) only ever on USB: the radio carries a few
     // hundred bytes a second.
@@ -1591,11 +1593,12 @@ async fn mavlink_link(mut class: Transport) -> ! {
                             let mut t = TextBuf { b: [0; 50], n: 0 };
                             let _ = write!(
                                 t,
-                                "motors {} dshot frames {} edge spread {} ua {}",
+                                "motors {} dshot {} spread {} ua {} ur {}",
                                 MOTOR_COUNT.load(Ordering::Relaxed),
                                 motors::FRAMES.load(Ordering::Relaxed),
                                 motors::EDGE_SPREAD_MAX.load(Ordering::Relaxed),
-                                USB_ABORTS.load(Ordering::Relaxed)
+                                USB_ABORTS.load(Ordering::Relaxed),
+                                USB_RX_REARMS.load(Ordering::Relaxed)
                             );
                             StatusText {
                                 severity: severity::INFO,
@@ -1699,10 +1702,13 @@ async fn mavlink_link(mut class: Transport) -> ! {
             );
             // Incoming: poll briefly so the 25 Hz pace holds (a download
             // spent most of it sending; the stream turns the loop often).
+            // Ending the wait drops the read, which the driver allows: a
+            // pending read changes nothing, a packet that arrives meanwhile
+            // stays in the driver's buffer for the next one.
             let poll_ms = if streaming || stream { 5 } else { 40 };
             if let Ok(Ok(n)) = embassy_time::with_timeout(
                 embassy_time::Duration::from_millis(poll_ms),
-                class.read_packet(&mut rx),
+                class.read_packet(&mut rx, &mut rx_watch),
             )
             .await
             {
@@ -2448,6 +2454,83 @@ impl embassy_usb::Handler for UsbResetHook {
     }
 }
 
+/// The CDC data endpoints' packet size, bytes (USB full speed bulk).
+const USB_PACKET: usize = 64;
+
+/// OUT endpoint re-arms done by [`usb_read_packet`] since boot (status slot
+/// 7, `ur`).
+static USB_RX_REARMS: AtomicU32 = AtomicU32::new(0);
+
+/// Reads one USB packet; while the read waits, arms the CDC OUT endpoint
+/// again if the driver left it unable to receive.
+///
+/// Bench, 2026-11-21: a single host write of 64 bytes or more (a full-size
+/// first packet) left the board deaf until a reset while it kept sending.
+/// embassy-usb-synopsys-otg 0.3.3 re-arms an OUT endpoint only when it
+/// hands a packet to a reader, and then by clearing NAK alone (`EPENA` is
+/// set once, when the endpoint is enabled); an endpoint that NAKs or is
+/// disabled while the driver holds no packet stays so. Every poll of the
+/// read runs in a critical section, so when the read is pending the driver
+/// holds no packet and the USB interrupt cannot deliver one before the
+/// check; [`OutWatch`] decides, and the arm is the reference stacks' one.
+async fn usb_read_packet(
+    class: &mut Usb,
+    buf: &mut [u8],
+    watch: &mut OutWatch,
+) -> Result<usize, EndpointError> {
+    let mut read = core::pin::pin!(class.read_packet(buf));
+    let r = core::future::poll_fn(|cx| {
+        critical_section::with(|_| match read.as_mut().poll(cx) {
+            core::task::Poll::Ready(r) => core::task::Poll::Ready(r),
+            core::task::Poll::Pending => {
+                usb_out_check(watch);
+                core::task::Poll::Pending
+            }
+        })
+    })
+    .await;
+    if let Ok(n) = r {
+        watch.delivered(n, USB_PACKET);
+    }
+    r
+}
+
+/// The re-arm check of [`usb_read_packet`]; inside its critical section.
+fn usb_out_check(watch: &mut OutWatch) {
+    use embassy_stm32::pac::otg::vals::Eptyp;
+    let r = pac::USB_OTG_FS;
+    let fifo_pending = r.gintsts().read().rxflvl();
+    // The CDC data OUT endpoint is the only bulk OUT one; 0 is the
+    // control pipe.
+    for i in 1..4usize {
+        let c = r.doepctl(i).read();
+        if !c.usbaep() || c.eptyp() != Eptyp::BULK {
+            continue;
+        }
+        let ep = OutState {
+            active: true,
+            enabled: c.epena(),
+            nak: c.naksts(),
+            fifo_pending,
+        };
+        if watch.check(ep, embassy_time::Instant::now().as_millis()) {
+            // NAK while the size is written, then one packet, NAK clear,
+            // enabled: as the driver does when it enables the endpoint.
+            r.doepctl(i).modify(|w| w.set_snak(true));
+            r.doeptsiz(i).modify(|w| {
+                w.set_xfrsiz(USB_PACKET as u32);
+                w.set_pktcnt(1);
+            });
+            r.doepctl(i).modify(|w| {
+                w.set_cnak(true);
+                w.set_epena(true);
+            });
+            USB_RX_REARMS.fetch_add(1, Ordering::Relaxed);
+        }
+        return;
+    }
+}
+
 /// Writes a frame: in 64-byte USB packets, or into the radio tunnel
 /// (which never fails: a frame the radio has no room for is dropped).
 async fn write(class: &mut Transport, bytes: &[u8]) -> Result<(), EndpointError> {
@@ -2488,9 +2571,13 @@ impl Transport {
         }
     }
 
-    async fn read_packet(&mut self, buf: &mut [u8]) -> Result<usize, EndpointError> {
+    async fn read_packet(
+        &mut self,
+        buf: &mut [u8],
+        watch: &mut OutWatch,
+    ) -> Result<usize, EndpointError> {
         match self {
-            Self::Usb(c) => c.read_packet(buf).await,
+            Self::Usb(c) => usb_read_packet(c, buf, watch).await,
             Self::Radio(t) => Ok(t.read(buf).await),
         }
     }

@@ -390,7 +390,7 @@ the input of the later packages):
   (`log::STREAM_ON`, `STREAM_GEN`, `STREAM_STOPPED`, `STREAM_BPS`,
   `STREAM_WRITE_MAX_US`, `STREAM_CMD`, `WARN_TURN`), `main::RADIO_UP_BYTES`,
   `RADIO_UP_FRAMES`, `WANT_DFU`, `WANT_REBOOT`, `USB_ABORTS`,
-  `GCS_HEARTBEATS` and `HANG_TEST` (both read by the control interrupt),
+  `USB_RX_REARMS`, `GCS_HEARTBEATS` and `HANG_TEST` (both read by the control interrupt),
   `escid::LINK_SEEN_MS`, `platform_embassy::dfu::REQUEST` (a `static
   mut`). Needed: one copy per link, or a topic.
 - *One-producer or one-consumer rings that both links reach* (only the USB
