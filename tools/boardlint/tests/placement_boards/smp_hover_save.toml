@@ -12,7 +12,7 @@ uid = "smp-hover-save"
 control = "c0"
 
 [placement.c0]
-io = ["usb", "mavlink_usb", "radio_link", "log_encoder", "escid", "bdshot", "led",
+io = ["usb", "usb_rx", "mavlink_usb", "radio_link", "log_encoder", "escid", "bdshot", "led",
       "battery", "osd", "rc", "vtx", "gnss", "mag", "baro", "syslink"]
 thread = ["log_writer"]
 

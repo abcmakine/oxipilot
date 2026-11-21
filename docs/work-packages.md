@@ -221,6 +221,7 @@ owner's bench; what can be done in SITL comes first.
 | D7b fence gaps F1, F3, F4, F5 (ADR-0035 amended, 2026-11-21) | flash 317732 B (GEPRC, default build) | RAM 98692 B | against main efb2eac (315124 B, 98652 B): +2608 B flash, +40 B RAM (the ceiling without home, home set in the air, `ARM_POS_REQ`, setpoints that follow an estimator reset, the fence's zone memory, the nudge that cannot go outward, two notices); `hotpath` baseline rewritten on purpose: 168 -> 170 functions, 37228 -> 37823 instructions (+1.5 %), 118686 -> 120544 B, 1168 -> 1177 call sites: new `Autopilot::forced_landing_nudge` (119) and `Compliance::outward_unit` (40), `step` 9823 -> 10043, `position_attitude_setpoint` 531 -> 596, `arm_reject_reason` 211 -> 249, `Estimator::update` 1780 -> 1826; not flashed |
 | HL2 touchdown handling H1-H4 (ADR-0036, 2026-11-21) | flash 320604 B (GEPRC, default build) | RAM 98852 B | against main e818842 (317732 B, 98692 B): +2872 B flash, +160 B RAM (the ground-contact setpoint, the blind descent with its probe, `accel_clipped`, the wider ground-effect expectation, the stored attitude target); `hotpath` baseline rewritten on purpose: 170 -> 172 functions, 37823 -> 38683 instructions (+2.2 %), 120544 -> 123616 B, 1177 -> 1213 call sites: `step` 10043 -> 10696, `update_landed` now its own function (150), `stick_attitude_setpoint` 188 -> 241, `position_attitude_setpoint` 596 -> 640, `Estimator::on_imu` 427 -> 455, `imu::clipped` (19) replaces `gyro_clipped`, and a 64-bit division (`__aeabi_ldivmod`, 47 instructions) reached from `step` in the blind descent only; not flashed, the step's time on the board not measured |
 | D7c position validity and fence escalation (ADR-0037, 2026-11-21) | flash 322308 B (GEPRC, default build) | RAM 98908 B | against main 94cb832 (320604 B, 98852 B): +1704 B flash, +56 B RAM (the dead-reckoning validity with its uncertainty check, the backup fence, Return's progress check, two events). Control step 38683 to 39089 instructions (+406, 1.05 %; 1213 to 1228 call sites): the position uncertainty is two 15x15 quadratic forms per estimator update; hotpath baseline accepted. |
+| USB receive task and parser cut (2026-11-21) | flash 325388 B (GEPRC, default build) | RAM 99460 B | against main e0882c5 (322308 B, 98908 B), by the gate: +3080 B flash, +552 B RAM (the `usb_rx` task and its future, the 512 B pipe, the receive counters and their four lines, the re-arm check). The control step is not touched (39089 instructions, as the baseline). Flashed on the Crazyflie 2.1 and checked, see the bench notes. |
 
 Budget: 1 MB flash / 128 KB SRAM. The measurement is taken on every PR with
 `tools/ci/kapilar.sh boyut` and written into the work summary. The threshold
@@ -3315,6 +3316,209 @@ in the long holds; hover thrust learning (needs a Stabilize flight above
 - The attitude estimate after a hard landing recovers slowly.
 - A logged free hop needs a log path that is not the USB cable (the vehicle
   has no flash for logs; the radio link carries 15 packets/s).
+
+## Bench notes (2026-11-21): long USB writes leave the vehicle deaf
+
+**Finding** (Crazyflie 2.1+, USB full speed CDC, Windows 11 `usbser`, main
+94cb832): a single host write of 35, 44 or 63 bytes is received and
+handled. A single write of 65, 84 or 105 bytes (one full 64-byte packet and
+a short one) fails on the host with `ERROR_SEM_TIMEOUT` after its 1.5 s
+write timeout, and from then on the vehicle receives nothing (a later
+35-byte parameter list request is not answered) until a reset, while its
+telemetry goes on.
+
+**What the sources rule out** (embassy-usb 0.6.0, embassy-usb-synopsys-otg
+0.3.3, the versions in `crates/firmware/Cargo.lock`):
+
+- *Cancelling the read.* `CdcAcmClass::read_packet` is the endpoint's
+  `read` (`embassy-usb-0.6.0/src/class/cdc_acm.rs:337`). The driver's
+  `read` (`embassy-usb-synopsys-otg-0.3.3/src/lib.rs:1243-1304`) is one
+  `poll_fn` with no await inside: a pending poll changes nothing but the
+  waker, and the copy, the buffer release and the re-arm happen in one
+  poll. The interrupt copies a packet into the endpoint's own buffer
+  (`lib.rs:74-96`) whether a read is waiting or not, so a packet that
+  arrives while no read exists is returned by the next one. Dropping the
+  read at the 40 ms or 5 ms timeout loses nothing. The crate does not
+  document cancel safety, but the code has no state to lose.
+- *A 64-byte buffer.* `BufferOverflow` is returned only for a packet
+  longer than the buffer (`lib.rs:1261`); 64 into 64 fits.
+
+**What is left, ranked** (not proven without the board):
+
+1. *The re-arm after a full-size packet does not take.* The driver arms
+   an OUT endpoint with `EPENA` once, when it is enabled (`lib.rs:1079-1089`);
+   after delivering a packet it writes the size, one packet, and clears NAK
+   only (`lib.rs:1272-1298`). The reference manual says the core clears
+   `EPENA` when a transfer completes; the reference stacks (ST's HAL,
+   Linux dwc2) set it again every time. That short packets keep working
+   says that a NAK clear alone is enough after a short packet on this
+   core; a transfer ended by the packet count (full-size packet) is the
+   case left. Predicts: a single 64-byte write already leaves the vehicle
+   deaf, although that write itself succeeds on the host; the first
+   packet's frames are handled.
+2. *The core's NAK lands after the driver's NAK clear.* The OUT
+   transfer-complete entry, when popped, makes the core set NAK; the
+   driver only clears NAK when it delivers a packet (`lib.rs:1294-1297`).
+   If the endpoint ends up NAKing while the driver holds no packet, it
+   stays so; two packets back to back are where such an ordering differs
+   from one. Predicts: a 64-byte write and everything after it work; only
+   writes of two or more packets break.
+3. *A packet discarded as overflow* (`lib.rs:97-105`: a packet that comes
+   in while the driver still holds one is dropped). Loses data but does
+   not stall; it does not explain the host's timeout and is listed only
+   as what the fix must not make more likely.
+
+**Fix** (`fix/usb-rx-stall`): the USB read (`usb_read_packet` in
+`crates/firmware/src/main.rs`) polls the driver's read inside a critical
+section. When that poll is pending, the driver holds no packet and the USB
+interrupt cannot hand it one before the check, so the CDC OUT endpoint's
+state is read without a race: if it NAKs, or is disabled right after a
+full-size packet, or has been disabled for 200 ms, it is armed the way the
+reference stacks do (NAK, size of one packet, NAK clear, enable). Nothing
+is done while the receive FIFO holds an entry (that packet reaches the
+driver, which then arms the endpoint itself), so no packet can be let in
+on top of one the driver holds (candidate 3). The decision is
+`oxi_drivers::usb::OutWatch` with host tests; the timeout around the read
+stays, as cancelling it is safe (above), so the 25 Hz pace and the 5 ms
+turn while streaming are unchanged and no task or ring is added. Status
+slot 7 counts the re-arms (`ur N`; the line is now `motors .. dshot ..
+spread .. ua .. ur ..`).
+
+**Not yet tried on the board.** The bench check, with the ground station's
+link closed and a script writing raw bytes to the CDC port, GCS heartbeats
+(21 bytes each, 64 and 65 bytes made of whole heartbeats plus the start of
+one more): single writes of 64, 65, 84, 105, 200 and 300 bytes, each must
+complete on the host and be counted (the syslink status line's `hb` grows
+by the whole heartbeats in it), then a parameter list request must be
+answered. Read slot 7's `ur` before and after: still 0 means neither
+candidate happened (the fix is then not shown); growing by one per full
+packet points at candidate 1, growing only on multi-packet writes at
+candidate 2; growing by about five a second with no writes at all means
+the endpoint reads disabled while it still receives after short packets
+(the 200 ms rule then arms it, which does no harm but should be known).
+To tell the candidates apart on main 94cb832 (no fix): a
+single 64-byte write followed by a 35-byte parameter list request; no
+answer is candidate 1, an answer and a stall only after the 65-byte write
+is candidate 2.
+
+### Second round (2026-11-21): the first fix on the board, and what it showed
+
+**Seen** (0183e80 on the Crazyflie): on main, a 64-byte write followed by
+a list request was answered in full (102 of 102): candidate 1 is out. On
+0183e80, 64 bytes ok, then 65, 84, 105, 200 and 300 bytes each failed on
+the host (`ERROR_SEM_TIMEOUT`), the re-arm ran (`ur 7`, later 9), and
+three 35-byte list requests afterwards completed on the host but were not
+answered. Telemetry, loop and resets normal.
+
+**Two separate faults.** (b), short writes accepted but not acted on, is
+proven on the host and is in the firmware, not in USB: what reached the
+vehicle was the first 64-byte packet of each failed write. The 84-byte
+write's first packet ends with the fourth heartbeat's STX (`0xFD`); the
+next packet's STX then reads as that frame's length (253) and its
+heartbeat length byte as the incompat flags (9: signed), so the parser
+waits for a 278-byte frame and every later byte, the requests included,
+sits inside it. On a CRC failure it rescans, but the link loop took only
+the frame `push` returned and never drained `poll`, so frames found by
+the rescan came out one per later byte at best. Host tests in
+`crates/mavlink/src/tests.rs`:
+`only_first_packets_of_the_bench_writes_hold_the_next_requests_back`
+(the bench's exact first packets, then three requests: none comes out;
+after a cut at a pause they do) and
+`whole_writes_of_padded_heartbeats_leave_the_parser_clean` (all six
+lengths received whole: every heartbeat and the request come out).
+
+(a), a two-packet write timing out on the host, is still not explained.
+The receive FIFO is 62 words (30 extra + 16 + 16, `embassy-stm32
+usb/otg.rs:47`, `synopsys-otg lib.rs:787`), enough for a packet and its
+status words whatever the IN traffic; `BufferOverflow` cannot happen
+with a 64-byte buffer; a cancelled read loses nothing. What the code
+does show: the link loop read one packet per turn, after its writes,
+and a write could wait 100 ms a packet and kept writing the rest of a
+turn's frames after a failure; `ua 521` says the host often did not take
+IN packets for 100 ms. So the first fix's look at the endpoint ran only
+once a turn, possibly long after the host started retrying the second
+packet. What clears the endpoint's NAK after the first packet is the
+driver's read that takes that packet; whether `EPENA` must be set again
+(the reference manual) or not (main keeps receiving short writes after a
+full one) is exactly what the registers below answer.
+
+**Fix, second round** (the first one is kept, it is part of this):
+
+- `usb_rx`, a new task (tasks.toml, started by `mavlink_usb`), owns the
+  receive half of the CDC class and keeps reading it, looking at the OUT
+  endpoint at least every 2 ms and right after each packet the driver
+  delivers (in the same critical section as that delivery: the driver
+  holds no packet then, so arming cannot let a packet in on top of one).
+  Bytes go to the link loop through a 512-byte pipe (`USB_RX_BYTES`).
+  The link loop never touches the USB OUT endpoint any more.
+- The link loop drains the parser after every byte and, when a frame
+  started and nothing came for 500 ms (`STALE_FRAME_MS`), drops it and
+  takes the frames it hid (`Parser::end_of_datagram`): fault (b) is gone
+  whatever happens to (a).
+- After a failed write the loop does not write the rest of that turn's
+  frames.
+- Instrumentation (MAVLink contract page): `usbrx p b z d o w`,
+  `usbrx r<nak>/<full>/<idle> g f x n c`, `usbR` (registers at the last
+  re-arm, before it) and `usbL` (registers now), every 15 s and right
+  after any receive event.
+
+**The bench check** (run on the board, result in the next section), raw single writes as
+before (whole heartbeats, zero padded), each followed by reading the four
+lines (they come one a second right after a receive event; otherwise
+every 15 s):
+
+1. After boot, note the four lines.
+2. 64 bytes: host ok; `p` +1, `b` +64, `hb` +3.
+3. 65 bytes, then a 35-byte list request 2 s later. The request must be
+   answered in every case (fault b). For the write:
+   - host ok, `p` +2, `b` +65: (a) is fixed by reading at once.
+   - host timeout, `p` +1, `b` +64: the second packet never arrived.
+     Then `usbR`/`usbL` say why. DOEPCTL bit 31 EPENA, bit 17 NAKSTS,
+     bit 15 USBAEP, bit 21 STALL; DOEPTSIZ bits 19..28 PKTCNT, 0..18
+     XFRSIZ; GINTSTS bit 4 RXFLVL, bit 7 GONAKEFF; DOEPINT bit 0 XFRC,
+     bit 4 OTEPDIS, bit 13 NAK. EPENA 1, NAKSTS 0, PKTCNT 1 in `usbL`
+     while the host retries means the core is armed and still refuses:
+     not a software state (look at GONAKEFF and DOEPINT). NAKSTS 1 that
+     comes back after every re-arm (`r` first number climbing) means
+     something sets NAK again. `g` above about 10 ms means `usb_rx` was
+     starved.
+   - `o` or `z` above 0, or `d` climbing: the driver itself returned
+     something unexpected; the line says which.
+   - `c` +1 about 0.5 s after a failed write: the cut half frame
+     (expected after a failure).
+4. 84, 105, 200 and 300 bytes, each followed by a list request: the same
+   reading.
+
+### Second round on the board (2026-11-21): both faults gone
+
+Crazyflie 2.1 on USB, battery out, no motor command; image of commit
+df32045 (323720 B, `firmware crc ok`, loop max 860 us of 2000). Single raw
+writes of whole heartbeats, zero padded, each followed by a 35-byte
+parameter list request.
+
+| Write | Host | After it: `p` / `b` | List request |
+|---|---|---|---|
+| 64 B | ok | 1 / 64 | 102 of 102 parameters |
+| 65 B | ok | 4 / 164 | 102 of 102 |
+| 84 B | ok | 7 / 283 | 102 of 102 |
+| 105 B | ok | 10 / 423 | 102 of 102 |
+| 200 B | ok | 15 / 658 | 102 of 102 |
+| 300 B | ok | 21 / 993 | 102 of 102 |
+
+- **Seen:** no write timed out; every byte sent was counted (`b` 1028 at
+  the end, the six writes plus six requests); `d`, `o`, `z` stayed 0; no
+  half frame was cut (`c` 0); the longest gap between endpoint checks was
+  3 ms; the pipe was waited on twice (the 200 and 300 byte writes).
+- **What it says about fault (a):** the endpoint was re-armed 11 times
+  "after a full packet" and 11 times "idle", never for NAK (`r0/11/11`).
+  A full 64-byte packet does leave the OUT endpoint disabled, and
+  re-arming it within 2 ms is what lets the host's next packet in. With
+  the first round's re-arm once per link turn the host had already given
+  up. The slow re-arm was the cause; the registers were not needed.
+- **Not checked:** a ground station's own traffic (OxiDeck over USB, a
+  parameter write, a log download); the radio link is not affected by any
+  of this. The four diagnostic lines stay for now (one group every 15 s)
+  and can go once a ground station session has run clean.
 
 ## Bench notes (2026-11-18, second run): battery, RC, armed without propellers
 

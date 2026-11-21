@@ -221,6 +221,12 @@ impl Parser {
         self.dropped
     }
 
+    /// Bytes held for a frame not complete yet (0: between frames).
+    #[must_use]
+    pub const fn pending(&self) -> usize {
+        self.n
+    }
+
     /// Adds a byte; returns the completed valid frame.
     pub fn push(&mut self, b: u8) -> Option<Frame> {
         if self.n == 0 && b != STX_V2 {

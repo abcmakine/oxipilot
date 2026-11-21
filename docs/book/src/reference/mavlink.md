@@ -366,6 +366,21 @@ dps` (gyro noise is about 0.05 deg/s, under the hysteresis). A notice
 takes the slot of that second; the `prearm:` line has its own tick and
 takes none. The firmware's `SYS_STATUS` `load` field carries the same
 1 s average as slot 16, in per mille.
+
+On USB four receive lines (bench 2026-11-21) have their own tick too
+(second tick 18), every 15 s and right after a receive event (an empty
+packet, a read error, an endpoint re-arm, a cut half frame), one a
+second: `usbrx p<P> b<B> z<Z> d<D> o<O> w<W>` (packets the driver
+delivered, their bytes, empty packets, reads refused as `Disabled`, as
+`BufferOverflow`, waits for the link to take the bytes);
+`usbrx r<N>/<F>/<I> g<G> f<FR> x<X> n<NP> c<C>` (OUT endpoint re-arms
+because it NAKed, because it was disabled after a full-size packet,
+because it was disabled for 200 ms; the longest gap between two looks at
+the endpoint, ms; frames handled, bytes the parser skipped, bytes it
+holds now, half frames cut after 500 ms); `usbR` and `usbL`, each
+`c<DOEPCTL> s<DOEPTSIZ> i<DOEPINT> g<GINTSTS> q<GRXSTSR>` in hex: the
+CDC OUT endpoint's registers at the last re-arm (before it) and now
+(GRXSTSR is read without popping the FIFO).
 With the bench profile on, the bench warning (WARNING severity) goes out
 every other second and the rotation advances every two seconds, so every
 slot is still sent (a 40 s cycle).
