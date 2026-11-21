@@ -1,17 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
-# Roadmap D7 in SITL, the Land action (ADR-0034): the flight of
+# Roadmap D7 in SITL, the Land action (ADR-0035): the flight of
 # geofence_breach_return, but the fence's configured action is Land. The
 # breach (between 13 and 16 s) forces the landing in place
 # (SafetyOverride's descent); the pilot keeps the stick forward and asks
 # for Return, AltHold, PositionHold, Stabilize and Land, one every
 # quarter second from 16.1 s, while outside.
 # Every one is refused, Return included: the configured action stands.
-# The vehicle lands where the core saw the breach (on the boundary, so it
-# counts as back inside before the touchdown), not at home, and disarms.
+# As PX4 does, the landing brakes and lands where the vehicle stopped,
+# outside the fence (about 37 m from home); it is not driven back to the
+# boundary, so the fence is never restored before the touchdown. Then it
+# disarms.
 
 [scenario]
 name = "geofence_breach_land"
-description = "AltHold flown out of a 30 m fence with action Land: lands at the breach point, five mode changes (Return too) refused"
+description = "AltHold flown out of a 30 m fence with action Land: brakes and lands outside where it stopped, five mode changes (Return too) refused"
 vehicle = "quad_x_2kg"
 duration_s = 45.0
 seed = 504
@@ -122,15 +124,11 @@ check = "events"
 event = "CommandRejected"
 max = 5
 
-# The landing holds the position estimated at the breach, on the boundary:
-# after the overshoot (37 m) it comes back onto it, and the estimate is
-# inside again near 19 s (GeofenceRestored) with the landing still in
-# force. It touches down by the boundary, nowhere near home.
+# Outside until the touchdown: never back inside.
 [[assert]]
 check = "events"
 event = "GeofenceRestored"
-max = 1
-from_s = 17.2
+max = 0
 
 [[assert]]
 check = "mode"
@@ -138,10 +136,19 @@ equals = "SafetyOverride"
 from_s = 16.1
 to_s = 22.0
 
+# Braked by 17 s (0.57 m measured from there on): it lands where it
+# stopped, not back at the breach point or the boundary.
+[[assert]]
+check = "max_drift_m"
+max = 1.5
+from_s = 17.5
+
+# Touchdown outside the 30 m radius, beyond the 27.5 m the fence limiter
+# would have driven it back to.
 [[assert]]
 check = "touchdown_home_dist_m"
-min = 24.0
-max = 40.0
+min = 32.0
+max = 42.0
 from_s = 15.0
 
 [[assert]]

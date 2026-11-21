@@ -97,7 +97,7 @@ heading is reset to the compass (F9).
 field has a 4.4° declination and the position scenarios measure the
 heading 4.6° off the truth with it; PositionHold and Return are not
 disturbed by it (GNSS gives the position). PX4 takes the declination
-from a world magnetic model at the GNSS position; that is still to do.
+from a world magnetic model at the GNSS position; that is roadmap D11.
 
 `MAG_OFF_X/Y/Z` (Gauss, hard iron) and `MAG_SCALE_X/Y/Z` (diagonal soft
 iron and axis gains) hold the compass calibration; the estimator uses

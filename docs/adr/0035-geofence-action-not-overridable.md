@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# ADR-0034: A geofence action in the air is not overridden while outside
+# ADR-0035: A geofence action in the air is not overridden while outside
 
-**Status:** Proposed (2026-11-21, roadmap D7 in SITL).
+**Status:** Accepted (2026-11-21, owner via the coordinator; roadmap D7
+in SITL).
 
 ## Context
 
@@ -23,19 +24,40 @@
   Land actions are cleared by a mode change, so the pilot can take over;
   only Terminate refuses it. Oxipilot already departs from PX4 here on
   purpose (F13).
+- The same scenario showed where the forced landing came down: it held
+  the position estimated at the breach, and the fence's speed limiter
+  (`limit_velocity_ne`, which drives a vehicle beyond the radius back in
+  to half a margin inside) pulled it back. It overshot to 37 m from home
+  at a 30 m fence, came back to 26.9 m, was counted back inside
+  (`GeofenceRestored`) before the touchdown and landed there. PX4's Land
+  brakes and lands where the vehicle stops.
 
 ## Decision
 
-While a geofence action is forced in the air, no command and no RC
-switch changes the mode, Return included; the forced action ends only
-when the vehicle is back inside (`GeofenceRestored`) or disarmed. After
-the restore the operator can select any mode again.
+1. While a geofence action is forced in the air, no command and no RC
+   switch changes the mode, Return included; the forced action ends only
+   when the vehicle is back inside (`GeofenceRestored`) or disarmed.
+   After the restore the operator can select any mode again.
+2. The forced fence landing lands where the vehicle stops braking (PX4):
+   its position target rides with the vehicle until the horizontal speed
+   is under 0.5 m/s (`BRAKE_DONE_MPS`), then holds that point; the fence
+   limiter does not act in it. The vehicle stays outside until the
+   touchdown.
 
 ## Consequences
 
 - A Return asked for during a forced fence landing is refused with
   `ComplianceDenied` (core change, one branch in `handle_command`; it is
   part of the step, so the `hotpath` baseline may move).
+- The forced landing (decision 2) adds a flag (`brake_to_stop`) and two
+  branches in `position_attitude_setpoint`, also in the step. Measured in
+  SITL (`geofence_breach_land`): touchdown 36.7 m from home (was 26.9),
+  0.67 m from where it stopped, no `GeofenceRestored`; over eight other
+  seeds 37.5 to 40.1 m. The Return path is unchanged (identical numbers).
+  Other landings (Land, the RC-loss failsafe, Return's descent) keep
+  their point and the limiter as before.
+- It lands outside, so the operator gets control back only after the
+  disarm; that is what a Land action means.
 - A pilot who knows Return would be better than the configured Land
   cannot choose it while outside. The configured action is the
   operator's choice made before the flight; that is the point.
@@ -44,7 +66,7 @@ the restore the operator can select any mode again.
   mode).
 - The action is still a boot configuration (`ComplianceConfig`), not a
   parameter: a board flies the profile's Return. Making it a parameter
-  (PX4 `GF_ACTION`) is an open item, outside this decision.
+  (PX4 `GF_ACTION`) is an open item, outside this decision (roadmap D12).
 
 ## Alternatives and why they were rejected
 
@@ -53,3 +75,6 @@ the restore the operator can select any mode again.
 - **Allow Return only (it heads home, so back towards inside).**
   Rejected: the configured action may be Land because the way home
   crosses where the vehicle must not go; the core cannot know that.
+- **Land at the breach point (the first version).** Rejected: after the
+  overshoot it flies back, and with the limiter it ends up inside the
+  fence before the touchdown, which hands control back mid-landing.

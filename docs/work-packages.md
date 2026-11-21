@@ -124,7 +124,7 @@ owner's bench; what can be done in SITL comes first.
 | UG1 (ADR-0032, 2026-11-21) | The unsafe policy and its gate. Owner's decision: `unsafe` is allowed where the language cannot express it or a measurement calls for it, with precautions. Gate `unsafe` (`tools/ci/unsafe.awk`, baseline `tools/ci/unsafe-baseline.txt`): per-file count of lines that use `unsafe` or declare a `static mut`, the list of crate roots with `#![forbid(unsafe_code)]`, and a `SAFETY` note within ten lines above every use. State when accepted: 98 lines in 16 files (`platform-embassy` 77 in 11, firmware 20 in 4, one test fixture), 18 crate roots forbid; no line was missing a note. The two `static mut` (`dfu::REQUEST`, `param_flash::PENDING`) reviewed and kept. No code change: flash, RAM and hotpath unchanged. | done |
 | DRV1 common FC drivers (2026-11-21) | Drivers for the chips most flight controllers carry, written from the manufacturers' datasheets; **none tried on hardware**. IMU: MPU-6000, ICM-20602 (shared map `imu::mpu_map`), ICM-20948, ICM-20649 (shared map `imu::icm_bank_map`), all SPI. Barometer: MS5611 (I2C; PROM CRC as identity). Compass: LIS3MDL, HMC5883L, AK09916 (plain I2C), RM3100; the probe tries them in host builds. Manifest `verified` flag (absent = host tests only; set for icm42688p, dps310, crsf, w25q) and a boardlint warning for a board that uses an unverified driver | **Done on the host, not verified on hardware.** Only the MS5611 is in the F405 image (+1320 B flash); the IMUs are tier 1 because a new IMU variant grows the control step (`hotpath` refused the MPU-6000 in tier 0: `TIM6_DAC` 2397 -> 2472 instructions), the compasses because the probe would try their addresses on the existing boards. Flash 311516 B (baseline 310092 B: +1424 B, of which +104 B are the new ids in the generated `MANIFEST_IDS`), RAM 98848 B (unchanged); hotpath 167 functions, 37085 instructions, 1165 call sites (bytes 118226 -> 118230), no new baseline. boardlint now warns on all three existing boards (GEPRC: `qmc5883l`, `ubx`; ornek: `bmp280`; Crazyflie: `bmi088`, `bmp388`). Skipped: BMI270 (Bosch's 8 KB configuration blob is a licence decision), SPL06 (no public datasheet), iBUS (no manufacturer document). Uncertain per driver: book `subsystems/drivers.md` | `crates/drivers/src/imu/{mpu_map,mpu6000,icm20602,icm_bank_map,icm20948,icm20649}.rs`, `baro/ms5611.rs`, `mag/{lis3mdl,hmc5883l,ak09916,rm3100}.rs`, `mag/mod.rs` (probe), `manifest.toml`, `build/gen.rs`; `crates/board/src/{drivers,lint}.rs`; 54 new driver tests, 2 new board tests; book `subsystems/drivers.md`, `guides/add-board.md`; reading log `docs/temiz-oda-politikasi.md` |
 | BC7a (ADR-0033, 2026-11-21) | The H7 port, step 1 (ADR-0031 P7): design and data only. Survey of every F405 assumption in `platform-embassy`, `firmware` (src, `build.rs`, `link/memory.x`, `.cargo`), `crates/board` and `tools/*`, grouped by peripheral (shared with addresses as data: GPIO, timers, DMA streams, IWDG, reset flags, USB, DWT; per family: USART v4, I2C v2, SPI v4, ADC v4, H7 flash, clock and direct-SMPS power, caches/MPU, `init_primary`). ADR-0033: one cargo feature per MCU table chooses the embassy chip and the platform family, `build.rs` checks it against the board's MCU; F4 files untouched, H7 files behind `#[path]` in the same modules (F405 symbols and bytes unchanged); a hotpath baseline per MCU; memory plan (stack and step state in DTCM, `.data/.bss` in AXI SRAM, DMA buffers in a non-cacheable D2 section, SRAM4 shared); the Cube's bootloader kept (app at `0x08020000`, board image after the firmware in the same upload, parameters in the FRAM, M4 park stub at `0x08100000`); staged plan BC7b..BC7f to "boots on the Cube, MAVLink over USB, sensors read", then P8. `mcu/stm32h757.toml` (cores, default placement on the M7, `[shared]` SRAM4, the Cube's pins from `stm32-metapac`'s chip metadata, all unverified, no DMA entries) and a partial `boards/cube-orange-plus.toml` (I2C buses, UARTs, ADC, LED, app offset, USB log) | **Done (design, data).** No code changed: the F405 build is the one of main. Left out of the board file because the schema cannot carry them (schema stage S1, BC7b): every SPI bus (the lint asks fixed DMA slots, the H7 has DMAMUX), so both ICM-42688-P; power switches (PE3, PA8), idle chip selects, the MS5611s, AK09916, FRAM, microSD, outputs. Not verified: every table entry (DS12930/RM0399 not opened), the bootloader facts (read in ArduPilot's sources, to be confirmed on the board), the chip's package | `docs/adr/0033-second-mcu-family.md`; `mcu/stm32h757.toml`; `boards/cube-orange-plus.toml`; reading log in `docs/temiz-oda-politikasi.md`; book `contributing/decisions.md`, `contributing/support-levels.md`, `reference/crates.md` |
-| D5-D7 SITL (ADR-0034, 2026-11-21) | Position flight proven in SITL: PositionHold in light wind on simulated GNSS and compass, Return and Land, the geofence in the air. PositionHold (F5), Return (F10), Land and the fence (F13) existed and had Rust SITL tests, but had never been flown together with wind, gusts, a draggy frame and a realistic GNSS; the scenario format could not express a transmitter, a mode change, a Return, gusts, a fence or a check against home or the estimate | **Done in simulation only; nothing flown, firmware not built** (see D5-D7 notes). One core change (ADR-0034): a Return asked for during a forced fence landing is refused (`ComplianceDenied`); before it a Return command, `SetMode(ReturnToLaunch)` or the RC Return switch replaced the landing. It is in `handle_command`, part of the step: `hotpath` may move; `boyut` and `hotpath` not run here (nested worktree) | `sim_sensors::GnssConfig::drift_sigma_m` / `drift_tau_s` (Gauss-Markov wander, own generator, reported in `h_acc_m`); scenario header `gust`, `geofence`, plant `drag_ns_per_m`, `gnss_drift_m`, `gnss_drift_tau_s`; events `rc`, `rc_off`, commands `set_mode` (`flight_mode`), `return`; checks `max_home_dist_m`, `touchdown_home_dist_m`, `max_pos_error_m`, `max_heading_error_deg`; `scenarios/position/` (6); 1 sensor, 5 scenario, 1 SITL compliance test, 1 core test extended; ADR-0034; book `contributing/testing.md`, `subsystems/modes-and-failsafe.md`, `subsystems/compliance.md`, `subsystems/estimator.md` (declination open), `guides/add-flight-mode.md` |
+| D5-D7 SITL (ADR-0035, 2026-11-21) | Position flight proven in SITL: PositionHold in light wind on simulated GNSS and compass, Return and Land, the geofence in the air. PositionHold (F5), Return (F10), Land and the fence (F13) existed and had Rust SITL tests, but had never been flown together with wind, gusts, a draggy frame and a realistic GNSS; the scenario format could not express a transmitter, a mode change, a Return, gusts, a fence or a check against home or the estimate | **Done in simulation only; nothing flown, firmware not built** (see D5-D7 notes). One core change (ADR-0035): a Return asked for during a forced fence landing is refused (`ComplianceDenied`); before it a Return command, `SetMode(ReturnToLaunch)` or the RC Return switch replaced the landing. And the forced fence landing now brakes and lands outside where it stopped (PX4), without the fence limiter pulling it back inside (`brake_to_stop`, `BRAKE_DONE_MPS` in `position_attitude_setpoint`). Both are in the step: `hotpath` may move; `boyut` and `hotpath` not run here (nested worktree) | `sim_sensors::GnssConfig::drift_sigma_m` / `drift_tau_s` (Gauss-Markov wander, own generator, reported in `h_acc_m`); scenario header `gust`, `geofence`, plant `drag_ns_per_m`, `gnss_drift_m`, `gnss_drift_tau_s`; events `rc`, `rc_off`, commands `set_mode` (`flight_mode`), `return`; checks `max_home_dist_m`, `touchdown_home_dist_m`, `max_pos_error_m`, `max_heading_error_deg`; `scenarios/position/` (6); 1 sensor, 5 scenario, 1 SITL compliance test, 1 core test extended; ADR-0035; book `contributing/testing.md`, `subsystems/modes-and-failsafe.md`, `subsystems/compliance.md`, `subsystems/estimator.md` (declination open), `guides/add-flight-mode.md` |
 
 ## Size history (F405, release, `opt-level = "z"`, LTO)
 
@@ -1708,7 +1708,7 @@ allows. (3) A Return asked for during a forced fence landing (action
 Land, or a Return impossible at the breach) was accepted and replaced
 the landing: a mode change overriding the fence action, against D7 and
 the rule written in the code's own comment. Fixed in the core
-(ADR-0034). (4) The estimator has no magnetic declination
+(ADR-0035). (4) The estimator has no magnetic declination
 (`mag_declination_rad` 0, never set): the heading is magnetic. Not fixed
 (open below).
 
@@ -1727,20 +1727,25 @@ throttle for 4 s). Every criterion is against the true state.
 | `return_home_and_land` (D6) | went away / return height / touchdown from home / touchdown speed | 36.2 m / 10.04 m / 0.23 m (≤ 3) / 0.72 m/s (≤ 1) | touchdown 2.34 m from home |
 | `land_where_it_is` (D6) | drift from the Land command / touchdown from home / speed | 0.55 m (≤ 1.5) / 32.5 m / 0.69 m/s | drift 0.75 m |
 | `geofence_breach_return` (D7) | breaches / refused mode changes outside / mode Return to touchdown / overshoot / touchdown from home / speed | 1 / 4 of 4 / held / 36.7 m / 1.30 m / 0.70 m/s | touchdown 2.17 m |
-| `geofence_breach_land` (D7) | breaches / refused (Return included) / SafetyOverride to touchdown / touchdown from home / speed | 1 / 5 of 5 / held / 26.9 m / 0.73 m/s | touchdown 26.5..29.6 m |
+| `geofence_breach_land` (D7) | breaches / refused (Return included) / SafetyOverride to touchdown / restored before touchdown / drift after braking (from 17.5 s) / touchdown from home / speed | 1 / 5 of 5 / held / 0 / 0.67 m (≤ 1.5) / 36.7 m (32..42; was 26.9 m before the change below) / 0.72 m/s | touchdown 37.5..40.1 m, drift 0.56 m |
 | `geofence_poshold_stops_inside` (D7) | breaches / farthest with full stick at a 30 m fence | 0 / 28.3 m | all passed |
 
 All 6 pass, and all 48 seed variants (seeds 11..88) pass. The breach
 comes between 13 and 16 s over the seeds; the refused commands are sent
-from 16.1 s, while the vehicle is still outside (back inside 4 to 5 s
-after the breach).
+from 16.1 s, while the vehicle is still outside (with the action Return
+it is back inside 4 to 5 s after the breach).
 
 **Behaviour seen.** The switch from AltHold to PositionHold brakes the
 drift the wind gave AltHold (about 4 m in 1.5 s) at up to
 `POS_TILT_MAX`, with a few saturated steps. The forced landing of the
-action Land holds the position estimated at the breach, so after the
-overshoot it flies back onto the boundary and the core counts it as back
-inside before the touchdown (PX4 lands where it stops braking). After a
+action Land first held the position estimated at the breach, and the
+fence limiter drove it back to half a margin inside: it overshot to
+37 m, came back to 26.9 m and was counted back inside before the
+touchdown. Changed on the owner's decision (ADR-0035 decision 2) to
+PX4's behaviour: the target follows the vehicle until it is under
+0.5 m/s, the limiter does not act in that landing, and it lands outside
+where it stopped (36.7 m), never restored before the touchdown. The
+Return path gives the same numbers as before the change. After a
 touchdown in wind the motors saturate at idle for the 2 s until the
 disarm (none in calm air).
 
@@ -1752,13 +1757,10 @@ tests use 8 m/s with strong gusts); the RC mode switch path into a
 refused mode (the core test covers it, the scenario transmitter has four
 channels); the firmware size and the step's machine code.
 
-**Open for the owner.** (1) Declination: PX4 takes it from a world
-magnetic model at the GNSS position; without it the heading is off by
-the local declination. (2) The fence action and
-cylinder are a boot configuration, not parameters (PX4 has `GF_ACTION`
-and its distance parameters): on the board every profile flies
-300 m / 120 m with Return. (3) Whether the forced landing should land
-where it stops instead of returning to the breach point.
+**Decided (owner, 2026-11-21).** ADR-0035 accepted (renumbered from
+0034, which the parameter-store ADR takes); the forced fence landing
+lands where it stops (above). Declination and the fence as parameters
+are later steps: roadmap D11 and D12.
 
 ## D3 notes — compass calibration
 

@@ -18,16 +18,18 @@ Return and Mission (`limit_velocity_ne`); AltHold, Stabilize and Manual
 have no horizontal speed to limit, so they can fly through it. A
 breach in the air forces the configured action (`FenceAction::Return`
 when home and position are known, otherwise, and for
-`FenceAction::Land`, the SafetyOverride descent; `FenceAction::Warn`
-only raises the event) and no mode change overrides it while outside,
-Manual and Return included (`supervise_fence`, ADR-0034). On the ground
+`FenceAction::Land`, the SafetyOverride descent, which brakes and lands
+outside where the vehicle stopped, without the limiter pulling it back;
+`FenceAction::Warn` only raises the event) and no mode change overrides
+it while outside,
+Manual and Return included (`supervise_fence`, ADR-0035). On the ground
 a breach only raises `GeofenceBreach`. **An unknown position is
 not a permission:** the verdict is `Unknown`, autonomous modes are not
 entered.
 
 The action and the cylinder are a boot configuration
 (`ComplianceConfig`), not parameters yet: the firmware flies the
-profile's 300 m / 120 m cylinder with Return. Scenarios set their own
+profile's 300 m / 120 m cylinder with Return (parameters: roadmap D12). Scenarios set their own
 (`geofence = { ... }`, see [Testing](../contributing/testing.md)); the
 D7 proof in SITL is `scenarios/position/geofence_*.toml`.
 

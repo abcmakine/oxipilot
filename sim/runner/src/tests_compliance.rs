@@ -172,8 +172,8 @@ fn stabilize_breach_forces_return_and_blocks_manual_modes() {
 }
 
 #[test]
-fn a_land_action_lands_at_the_breach_and_not_even_return_overrides_it() {
-    // ADR-0034: with the action Land, the forced landing outside cannot be
+fn a_land_action_lands_outside_where_it_stopped_and_not_even_return_overrides_it() {
+    // ADR-0035: with the action Land, the forced landing outside cannot be
     // swapped for a Return (nor any other mode) by command or RC switch.
     let mut s = Sim::new(SimConfig {
         duration_s: 0.0,
@@ -219,16 +219,28 @@ fn a_land_action_lands_at_the_breach_and_not_even_return_overrides_it() {
         );
         assert_eq!(s.autopilot().mode(), FlightMode::SafetyOverride, "{c:?}");
     }
-    // It lands near where it crossed the fence and disarms; never home.
+    // As PX4: it brakes and lands where it stopped, outside the fence; it
+    // is neither flown back to the breach point nor driven back inside, so
+    // the fence is not restored before the touchdown.
     let mut touchdown = None;
+    let mut restored = false;
     run(&mut s, 30.0, |r| {
+        restored |= touchdown.is_none()
+            && r.outputs
+                .events
+                .iter()
+                .any(|(_, e)| matches!(e, Event::GeofenceRestored));
         if r.impact_speed_mps.is_some() && touchdown.is_none() {
             let p = r.truth.pos_ned_m;
             touchdown = Some(libm::sqrtf(p.x * p.x + p.y * p.y));
         }
     });
     let d = touchdown.expect("did not land");
-    assert!(d > 24.0, "landed {d:.1} m from home");
+    assert!(
+        d > 31.0,
+        "landed {d:.1} m from home, not outside the 30 m fence"
+    );
+    assert!(!restored, "back inside before the touchdown");
     assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
 }
 

@@ -439,12 +439,14 @@ afterwards. Details: [Battery monitoring](battery.md), ADR-0023.
 A geofence breach in the air forces the configured action (Return, else
 the SafetyOverride landing; or the landing directly with the action
 Land). While it is in force no mode can be selected, Manual included,
-and a forced landing is not swapped for a Return either (ADR-0034),
+and a forced landing is not swapped for a Return either (ADR-0035),
 neither from the mode switch, the Return switch nor a ground station
 (`ComplianceDenied`); back inside the fence, control is handed back on
-request. The forced landing holds the position estimated at the breach,
-so after braking it comes back onto the boundary (PX4 lands where it
-stops). SITL: `tests_compliance.rs`; scenarios
+request. The fence's forced landing brakes and lands where the vehicle
+stopped, outside (PX4's Land): its position target follows the vehicle
+until it is under 0.5 m/s, and the fence limiter does not pull it back
+in, so it is not restored before the touchdown (ADR-0035; measured 36.7 m
+from home at a 30 m fence). SITL: `tests_compliance.rs`; scenarios
 `scenarios/position/geofence_breach_return.toml`,
 `geofence_breach_land.toml`, `geofence_poshold_stops_inside.toml`.
 

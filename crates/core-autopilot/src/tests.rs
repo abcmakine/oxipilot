@@ -2379,7 +2379,7 @@ fn a_fence_forced_landing_cannot_be_left_not_even_for_land() {
             CommandSource::GroundStation,
             Command::SetMode(FlightMode::Stabilize),
         ),
-        // Nor for a Return: the configured action stands (ADR-0034).
+        // Nor for a Return: the configured action stands (ADR-0035).
         cmd(CommandSource::GroundStation, Command::ReturnToLaunch),
         cmd(
             CommandSource::Rc,
@@ -2400,6 +2400,33 @@ fn a_fence_forced_landing_cannot_be_left_not_even_for_land() {
     // The mode switch cannot either.
     let _ = rc_gnss_step(&mut a, 3004, rc8(1500, 2000, 1500), &[]);
     assert_eq!(a.mode(), FlightMode::SafetyOverride);
+}
+
+#[test]
+fn a_fence_forced_landing_takes_its_point_where_the_vehicle_stops() {
+    // ADR-0035, PX4's behaviour: while the vehicle still moves the landing
+    // point rides with it; once it is slow, that point is kept.
+    let mut a = flying_with_position(1000);
+    a.fence_forced = true;
+    a.enter_failsafe(t(3_002_500), false, &mut EventQueue::default());
+    a.brake_to_stop = true;
+    let mut st = core_types::State::default();
+    st.pos_ned_m = Vec3::new(40.0, 5.0, -8.0);
+    st.vel_ned_mps = Vec3::new(3.0, 0.5, 0.0);
+    let _ = a.position_attitude_setpoint(&st, 0.001, false);
+    assert_eq!(a.pos_sp_ne, [40.0, 5.0], "the point follows while braking");
+    assert!(a.brake_to_stop);
+    st.pos_ned_m = Vec3::new(41.0, 5.2, -8.0);
+    st.vel_ned_mps = Vec3::new(0.2, 0.1, 0.0);
+    let _ = a.position_attitude_setpoint(&st, 0.001, false);
+    assert!(!a.brake_to_stop, "slow: braking is over");
+    // From here the point holds while the vehicle moves (the wind).
+    st.pos_ned_m = Vec3::new(41.5, 5.0, -8.0);
+    let _ = a.position_attitude_setpoint(&st, 0.001, false);
+    assert_ne!(a.pos_sp_ne, [41.5, 5.0]);
+    // A Return or any other landing does not brake this way.
+    a.enter_land(t(3_003_000), &mut EventQueue::default());
+    assert!(!a.brake_to_stop);
 }
 
 #[test]
