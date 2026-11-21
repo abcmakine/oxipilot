@@ -23,6 +23,13 @@ eframe = { version = "0.31", default-features = false, features = ["glow", "defa
 
 # MAVLink 2 framing and messages: the repository's own interface crate.
 oxi-mavlink = { path = "../../crates/mavlink" }
+# The Crazyflie's packet framing and its MAVLink tunnel (this repository).
+oxi-crtp = { path = "../../crates/crtp" }
+# Bluetooth LE (MIT / Apache-2.0 / BSD-3-Clause) and what it needs to run.
+btleplug = "0.13"
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+futures-util = { version = "0.3", default-features = false }
+uuid = { version = "1", default-features = false }
 # Serial ports (BSD-2-Clause OR Apache-2.0).
 serial2 = "0.2"
 

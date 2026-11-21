@@ -13,6 +13,7 @@
 //! disarm, no mode, no parameter. The arm and stop switches are shown,
 //! not acted on (that is stage SB4).
 
+use std::fmt::Write as _;
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use std::path::Path;
@@ -20,9 +21,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use oxi_mavlink::{Endpoint, Heartbeat, MAX_FRAME_LEN, Parser, RcChannels, encode};
+use oxi_mavlink::{
+    Endpoint, Heartbeat, MAX_FRAME_LEN, Name16, ParamRequestRead, ParamValue, Parser, RcChannels,
+    encode,
+};
 use serial2::SerialPort;
 
+use crate::ble::Ble;
 use crate::framer::Framer;
 use crate::input::Input;
 use crate::mapping::Mapping;
@@ -33,6 +38,10 @@ const STICK_PERIOD: Duration = Duration::from_millis(40);
 const HEARTBEAT_PERIOD: Duration = Duration::from_secs(1);
 const STATUS_PERIOD: Duration = Duration::from_secs(1);
 const READ_TIMEOUT: Duration = Duration::from_millis(100);
+/// How often `--ping` asks for a parameter to time the round trip.
+const PING_PERIOD: Duration = Duration::from_secs(2);
+/// Yaw within this of the centre is sent as zero over Bluetooth (of 1000).
+const YAW_DEAD_BAND: i32 = 40;
 /// The vehicle counts as heard while a heartbeat is younger than this.
 const VEHICLE_FRESH: Duration = Duration::from_secs(3);
 /// Who the bridge is on the link: a ground station system, its own component.
@@ -51,11 +60,21 @@ pub enum LinkSpec {
     Serial(String, u32),
     /// A UDP address to listen on; the vehicle (the simulator) sends to it.
     Udp(SocketAddr),
+    /// Bluetooth LE to a Crazyflie: its address, or empty for the first
+    /// one found.
+    Ble(String),
 }
 
 impl LinkSpec {
-    /// `serial:COM7`, `serial:/dev/ttyACM0:115200` or `udp:127.0.0.1:14560`.
+    /// `serial:COM7`, `serial:/dev/ttyACM0:115200`, `udp:127.0.0.1:14560`,
+    /// `ble` or `ble:EB:F4:36:82:51:80`.
     pub fn parse(text: &str) -> Result<Self, String> {
+        if text == "ble" {
+            return Ok(Self::Ble(String::new()));
+        }
+        if let Some(address) = text.strip_prefix("ble:") {
+            return Ok(Self::Ble(address.to_owned()));
+        }
         if let Some(rest) = text.strip_prefix("udp:") {
             return rest
                 .parse()
@@ -64,7 +83,7 @@ impl LinkSpec {
         }
         let Some(rest) = text.strip_prefix("serial:") else {
             return Err(format!(
-                "--link {text}: expected serial:PORT[:BAUD] or udp:ADDR:PORT"
+                "--link {text}: expected serial:PORT[:BAUD], udp:ADDR:PORT or ble[:ADDRESS]"
             ));
         };
         match rest.rsplit_once(':') {
@@ -81,6 +100,7 @@ impl LinkSpec {
 enum Link {
     Serial(SerialPort),
     Udp(UdpSocket, Mutex<Option<SocketAddr>>),
+    Ble(Ble),
 }
 
 impl Link {
@@ -102,6 +122,12 @@ impl Link {
                     .map_err(|e| format!("{addr}: {e}"))?;
                 Ok(Self::Udp(s, Mutex::new(None)))
             }
+            LinkSpec::Ble(address) => {
+                println!("looking for the vehicle over Bluetooth...");
+                let ble = Ble::open(address)?;
+                println!("Bluetooth connected: {}", ble.name);
+                Ok(Self::Ble(ble))
+            }
         }
     }
 
@@ -113,6 +139,7 @@ impl Link {
                 *peer.lock().unwrap_or_else(PoisonError::into_inner) = Some(from);
                 n
             }),
+            Self::Ble(b) => b.recv(buf),
         };
         // A UDP peer that went away shows up on Windows as a reset on the
         // next read; the socket is still there for when it comes back.
@@ -138,6 +165,10 @@ impl Link {
                 let to = *peer.lock().unwrap_or_else(PoisonError::into_inner);
                 to.map_or(Ok(()), |to| s.send_to(frame, to).map(|_| ()))
             }
+            Self::Ble(b) => {
+                b.send(frame);
+                Ok(())
+            }
         }
     }
 }
@@ -150,6 +181,14 @@ struct Vehicle {
     rc: Option<[u16; 4]>,
 }
 
+/// The round trip of a parameter read, for `--ping`.
+#[derive(Default)]
+struct Ping {
+    asked: Option<Instant>,
+    times_ms: Vec<u64>,
+    unanswered: u64,
+}
+
 struct Shared {
     link: Link,
     /// One writer at a time: frames must not interleave on a serial port.
@@ -159,6 +198,7 @@ struct Shared {
     vehicle: Mutex<Vehicle>,
     from_vehicle: AtomicU64,
     from_gcs: AtomicU64,
+    ping: Mutex<Ping>,
 }
 
 impl Shared {
@@ -169,11 +209,13 @@ impl Shared {
 }
 
 /// Runs the bridge until `seconds` have passed (`None`: until stopped).
+#[allow(clippy::too_many_lines)]
 pub fn run(
     map_path: &Path,
     link: &LinkSpec,
     gcs_addr: SocketAddr,
     seconds: Option<u64>,
+    ping: bool,
 ) -> Result<(), String> {
     let text = std::fs::read_to_string(map_path)
         .map_err(|e| format!("cannot read the mapping {}: {e}", map_path.display()))?;
@@ -196,6 +238,7 @@ pub fn run(
         vehicle: Mutex::new(Vehicle::default()),
         from_vehicle: AtomicU64::new(0),
         from_gcs: AtomicU64::new(0),
+        ping: Mutex::new(Ping::default()),
     });
     println!("vehicle link: {link:?}");
     println!("ground station: frames go to {gcs_addr} (UDP); connect it there");
@@ -212,6 +255,9 @@ pub fn run(
     let mut sent = 0u64;
     let mut next_heartbeat = started;
     let mut next_status = started;
+    let mut next_ping = started + PING_PERIOD;
+    // Over Bluetooth every byte counts: see `compact`.
+    let narrow = matches!(link, LinkSpec::Ble(_));
     let mut out = [0u8; MAX_FRAME_LEN];
     while seconds.is_none_or(|s| started.elapsed() < Duration::from_secs(s)) {
         let turn = Instant::now();
@@ -232,7 +278,12 @@ pub fn run(
         };
         if let (Gate::Sending, Some(st)) = (gate, sticks.as_ref()) {
             let target = if vehicle.sysid == 0 { 1 } else { vehicle.sysid };
-            let n = encode(&st.message(target), seq, SELF, &mut out);
+            let message = if narrow {
+                compact(st).message(0)
+            } else {
+                st.message(target)
+            };
+            let n = encode(&message, seq, SELF, &mut out);
             seq = seq.wrapping_add(1);
             put(n, &out)?;
             sent += 1;
@@ -248,6 +299,23 @@ pub fn run(
                 mavlink_version: 3,
             };
             let n = encode(&hb, seq, SELF, &mut out);
+            seq = seq.wrapping_add(1);
+            put(n, &out)?;
+        }
+        if ping && turn >= next_ping {
+            next_ping = turn + PING_PERIOD;
+            let mut p = shared.ping.lock().unwrap_or_else(PoisonError::into_inner);
+            if p.asked.replace(turn).is_some() {
+                p.unanswered += 1;
+            }
+            drop(p);
+            let ask = ParamRequestRead {
+                param_index: 0,
+                target_system: if vehicle.sysid == 0 { 1 } else { vehicle.sysid },
+                target_component: 1,
+                param_id: Name16([0; 16]),
+            };
+            let n = encode(&ask, seq, SELF, &mut out);
             seq = seq.wrapping_add(1);
             put(n, &out)?;
         }
@@ -295,6 +363,15 @@ fn vehicle_to_gcs(shared: &Shared) {
                 }
             } else if let Some(rc) = f.parse::<RcChannels>() {
                 v.rc = Some([rc.chan1_raw, rc.chan2_raw, rc.chan3_raw, rc.chan4_raw]);
+            } else if let Some(pv) = f.parse::<ParamValue>()
+                && pv.param_index == 0
+            {
+                drop(v);
+                let mut p = shared.ping.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(asked) = p.asked.take() {
+                    let ms = u64::try_from(asked.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    p.times_ms.push(ms);
+                }
             }
         }
     }
@@ -377,12 +454,55 @@ fn status(
         }
         None => "vehicle: not heard".to_owned(),
     };
-    format!(
+    let mut line = format!(
         "{} ({sent}) | {radio} | {craft} | frames from vehicle {}, from ground station {}",
         gate.text(),
         shared.from_vehicle.load(Ordering::Relaxed),
         shared.from_gcs.load(Ordering::Relaxed),
-    )
+    );
+    if let Link::Ble(b) = &shared.link {
+        let (up, lost) = b.stats();
+        let _ = write!(
+            line,
+            " | air: sticks {} (replaced {}), other {} (refused {}), polls {}, lost down {lost}",
+            up.sticks_sent, up.sticks_replaced, up.others_sent, up.others_refused, up.polls
+        );
+    }
+    let p = shared.ping.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(summary) = ping_summary(&p.times_ms) {
+        let _ = write!(line, " | ping {summary}, unanswered {}", p.unanswered);
+    }
+    line
+}
+
+/// The sticks as they go over Bluetooth. A stick frame is 18 bytes, one
+/// Bluetooth value, only while its yaw is zero (MAVLink drops trailing
+/// zero bytes and yaw is the last field that is ever non-zero); with any
+/// yaw it is 20 bytes and costs two values, 45 ms more. A small dead band
+/// around the yaw centre keeps a resting stick's noise from doing that.
+fn compact(s: &Sticks) -> Sticks {
+    Sticks {
+        yaw: if s.yaw.abs() < YAW_DEAD_BAND {
+            0
+        } else {
+            s.yaw
+        },
+        ..*s
+    }
+}
+
+/// Round trips so far: the last one, then min, median and max, ms.
+fn ping_summary(times_ms: &[u64]) -> Option<String> {
+    let last = *times_ms.last()?;
+    let mut sorted = times_ms.to_vec();
+    sorted.sort_unstable();
+    Some(format!(
+        "{last} ms (min {} median {} max {} of {})",
+        sorted[0],
+        sorted[sorted.len() / 2],
+        sorted[sorted.len() - 1],
+        sorted.len()
+    ))
 }
 
 #[cfg(test)]
@@ -402,6 +522,41 @@ mod tests {
         assert_eq!(
             LinkSpec::parse("udp:127.0.0.1:14560"),
             Ok(LinkSpec::Udp("127.0.0.1:14560".parse().unwrap()))
+        );
+    }
+
+    #[test]
+    fn a_bluetooth_link_is_an_address_or_the_first_device_found() {
+        assert_eq!(LinkSpec::parse("ble"), Ok(LinkSpec::Ble(String::new())));
+        assert_eq!(
+            LinkSpec::parse("ble:EB:F4:36:82:51:80"),
+            Ok(LinkSpec::Ble("EB:F4:36:82:51:80".into()))
+        );
+    }
+
+    #[test]
+    fn a_resting_yaw_is_sent_as_zero_so_the_frame_is_one_bluetooth_value() {
+        let s = Sticks {
+            roll: 300,
+            pitch: -200,
+            throttle: 450,
+            yaw: 25,
+            arm: None,
+            stop: None,
+        };
+        let mut out = [0u8; MAX_FRAME_LEN];
+        assert_eq!(encode(&compact(&s).message(0), 0, SELF, &mut out), 18);
+        let turning = Sticks { yaw: 300, ..s };
+        assert_eq!(compact(&turning).yaw, 300);
+        assert_eq!(encode(&compact(&turning).message(0), 0, SELF, &mut out), 20);
+    }
+
+    #[test]
+    fn the_ping_summary_is_last_min_median_max() {
+        assert_eq!(ping_summary(&[]), None);
+        assert_eq!(
+            ping_summary(&[300, 100, 200]).as_deref(),
+            Some("200 ms (min 100 median 200 max 300 of 3)")
         );
     }
 
