@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use oxi_mavlink::{
     Endpoint, Heartbeat, MAX_FRAME_LEN, Name16, ParamRequestRead, ParamValue, Parser, RcChannels,
-    encode,
+    SysStatus, encode,
 };
 use serial2::SerialPort;
 
@@ -50,6 +50,8 @@ const SELF: Endpoint = Endpoint {
     compid: 191,
 };
 const MAV_TYPE_GCS: u8 = 6;
+/// `MAV_SYS_STATUS_SENSOR_RC_RECEIVER`.
+const SENSOR_RC_RECEIVER: u32 = 1 << 16;
 const MAV_AUTOPILOT_INVALID: u8 = 8;
 const BASE_MODE_ARMED: u8 = 128;
 
@@ -179,6 +181,9 @@ struct Vehicle {
     sysid: u8,
     heartbeat: Option<(Instant, u32, bool)>,
     rc: Option<[u16; 4]>,
+    /// Whether the vehicle reports a healthy RC input (`SYS_STATUS`): on
+    /// a board without a receiver, that the stick stream is arriving.
+    rc_ok: Option<bool>,
 }
 
 /// The round trip of a parameter read, for `--ping`.
@@ -363,6 +368,8 @@ fn vehicle_to_gcs(shared: &Shared) {
                 }
             } else if let Some(rc) = f.parse::<RcChannels>() {
                 v.rc = Some([rc.chan1_raw, rc.chan2_raw, rc.chan3_raw, rc.chan4_raw]);
+            } else if let Some(st) = f.parse::<SysStatus>() {
+                v.rc_ok = Some(st.onboard_control_sensors_health & SENSOR_RC_RECEIVER != 0);
             } else if let Some(pv) = f.parse::<ParamValue>()
                 && pv.param_index == 0
             {
@@ -442,10 +449,12 @@ fn status(
         .filter(|h| now.saturating_duration_since(h.0) < VEHICLE_FRESH);
     let craft = match heard {
         Some((_, mode, armed)) => {
-            let rc = vehicle.rc.map_or_else(
-                || "rc -".to_owned(),
-                |c| format!("rc {} {} {} {}", c[0], c[1], c[2], c[3]),
-            );
+            let rc = match (vehicle.rc, vehicle.rc_ok) {
+                (Some(c), _) => format!("rc {} {} {} {}", c[0], c[1], c[2], c[3]),
+                (None, Some(true)) => "sticks arriving".to_owned(),
+                (None, Some(false)) => "NO STICKS ARRIVING".to_owned(),
+                (None, None) => "rc -".to_owned(),
+            };
             format!(
                 "vehicle: {}{}, {rc}",
                 mode_name(mode),

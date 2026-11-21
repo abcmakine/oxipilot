@@ -13,14 +13,14 @@ Crazyflie.
 
 ## What is built today
 
-Stages SB1 and SB2 (2026-11-21, last built against main c92f008). Checked
-on the host, against the simulator and on the Crazyflie over USB (no
-battery, not armed).
+Stages SB1 to SB3 (2026-11-21, last built against main c92f008). Checked
+on the host, against the simulator and on the Crazyflie over USB and
+over Bluetooth (not armed).
 
 ```
 cargo build --release --manifest-path extras/stick-bridge/Cargo.toml
 stick-bridge map [--out FILE]
-stick-bridge run --map FILE --link serial:PORT[:BAUD] [--gcs ADDR]
+stick-bridge run --map FILE --link LINK [--gcs ADDR] [--ping]
 stick-bridge monitor [--seconds N]
 ```
 
@@ -35,13 +35,17 @@ are axes, not an Xbox pad's triggers. `maps/radiomaster-boxer.toml` is a
 file written this way.
 
 **`run`** is the bridge. It reads the mapping, opens the vehicle link
-(`serial:COM7`, or `udp:ADDR:PORT` to listen for `sim-runner --mavlink`),
+(`serial:COM7`, `ble` for a Crazyflie over Bluetooth, or `udp:ADDR:PORT`
+to listen for `sim-runner --mavlink`),
 sends `MANUAL_CONTROL` at 25 Hz and a ground-station heartbeat at 1 Hz,
 and forwards every frame from the vehicle to a ground station on UDP
 (default `127.0.0.1:14550`, where OxiDeck's MAVLink source listens) and
 every datagram from there to the vehicle. A line a second says whether
 the sticks are sent, what the radio and the vehicle report, and how many
-frames went each way. **It sends sticks only:** no arm, no disarm, no
+frames went each way; when the vehicle sends no RC channels (the radio
+link) it says whether the vehicle reports a healthy RC input, that is,
+whether the sticks arrive. `--ping` times a parameter read every 2 s.
+**It sends sticks only:** no arm, no disarm, no
 mode. The firmware gives the four virtual channels no arm switch
 (`RC_ARM_CH` is channel 5), so sticks alone cannot arm.
 
@@ -70,6 +74,61 @@ then a throttle or a switch reads as centred. The stream's start rule
 (throttle seen at the bottom) is safe against it; the arm switch of stage
 SB4 will have to be seen moving before it is trusted.
 
+## Over Bluetooth (SB3)
+
+`--link ble` (or `ble:ADDRESS`) opens a Crazyflie's Bluetooth link from
+the bridge itself; OxiDeck must not hold it. The framing is the one
+OxiDeck's profile measured on the device: a value of at most 20 bytes
+every 45 ms, written without a response, MAVLink in CRTP port 10 in
+pieces of 18 bytes (`oxi-crtp`'s tunnel), a null packet as a poll when
+nothing waits. That is about 22 values, 400 bytes, a second each way, for
+everything, so the uplink is ordered (`tunnel.rs`):
+
+- only the newest stick frame is kept; one that has not gone up when a
+  newer arrives is replaced, never queued;
+- stick frames and other frames (heartbeat, the ground station's
+  requests) take turns frame by frame;
+- a resting yaw (within 40 of 1000 of the centre) is sent as zero. MAVLink
+  drops trailing zero bytes and yaw is the last field that is ever
+  non-zero, so the stick frame is then 18 bytes, one value; with yaw it
+  is 20 bytes and costs a second value.
+
+When the connection is lost, or nothing comes down for 2 s, the bridge
+stops with an error. It does not reconnect: the vehicle's RC-loss rule
+has acted by then.
+
+On the Crazyflie 2.1 (2026-11-21, cable out, battery in, not armed, main
+39da08d, a Windows PC's own adapter):
+
+| What | Result |
+|---|---|
+| Connection | found by address, held for 75 s and for 35 s; no downlink value lost |
+| Stick frames written, yaw centred | 17 to 20 a second |
+| Stick frames written, yaw moving | 9 to 14 a second |
+| The vehicle's RC input (`SYS_STATUS`, RC receiver healthy) | healthy for the 33 s the stream ran; not healthy while the stream was held back |
+| Round trip of a parameter read (`--ping`, 32 answers) | 152 ms at best, median 491 ms, 1488 ms at worst; 4 of 36 unanswered |
+| A parameter list asked through the bridge | 54 of 102 arrived in 75 s |
+| Frames from the vehicle | 9 to 10 a second |
+
+What this says, and what it does not:
+
+- The stick stream reaches the vehicle over Bluetooth: the RC input stays
+  healthy, which needs a frame every 500 ms at least. How many of the
+  written frames arrive, and how old a stick is when it does, is **not
+  measured**: values are written without a response, and the firmware
+  sends no RC channels on the radio and has nothing that answers a stick
+  frame. From the pacing alone a stick waits 45 to 135 ms before it is on
+  the air.
+- The downlink is the narrow side. The vehicle's own telemetry fills it,
+  and an answer waits behind it: the half second of the parameter round
+  trip is that queue, not the uplink. A ground station on the UDP side
+  will see a slow vehicle; a parameter list does not complete while the
+  sticks run.
+- OxiDeck's plan asks for a round trip under 50 ms at the 95th percentile
+  before a human flies through Bluetooth. This link does not meet it by
+  the only round trip that can be measured today. Whether it is good
+  enough to fly is the owner's decision for SB4, on these numbers.
+
 ## How it works
 
 ```
@@ -86,8 +145,7 @@ radio (USB game controller) -> stick-bridge -> serial or Bluetooth -> vehicle
 - The bridge owns the vehicle link, adds its stick stream and forwards
   every other frame both ways to a UDP port, so a ground station still
   sees telemetry and can command. A Crazyflie accepts one Bluetooth
-  connection; the bridge will be that one (SB3; today the link is a
-  serial port or the simulator's UDP).
+  connection; the bridge is that one.
 - The radio's mapping (which axis is roll, which switch arms) is a TOML
   file next to the tool.
 
@@ -111,8 +169,7 @@ switches are shown but not acted on until SB4:
 |---|---|---|
 | SB1 | workspace, monitor, mapping window | done: the owner's Boxer mapped with the window |
 | SB2 | serial link, UDP router, stick stream, mapping file | done: on the Crazyflie over USB, battery out, `RC_CHANNELS` follow the sticks |
-| SB3 | Bluetooth link, round trip measured | cable out, not armed |
+| SB3 | Bluetooth link, round trip measured | done: sticks arrive; a parameter round trip is 0.5 s (median), see above |
 | SB4 | arm and forced-disarm switches | a hop from the radio |
 
-The Bluetooth delay with a human on the sticks is not measured; SB4 does
-not start before SB3 has measured it.
+SB4 is not started: the numbers of SB3 are the owner's to judge first.
