@@ -29,6 +29,8 @@ pub mod drivers;
 pub mod fwstamp;
 pub mod image;
 #[cfg(feature = "std")]
+pub mod layout;
+#[cfg(feature = "std")]
 pub mod lint;
 pub mod load;
 pub mod logdest;
@@ -37,6 +39,8 @@ pub mod mcu;
 #[cfg(feature = "std")]
 pub mod placement;
 pub mod ports;
+pub mod sha256;
+pub mod usb_id;
 
 use core::fmt;
 

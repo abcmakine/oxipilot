@@ -41,6 +41,43 @@ parameters `VEH_MASS`, `VEH_ARM`, `VEH_THRUST_MAX` and later `VEH_PROP_IN`
 existed and were removed). What a vehicle the base values do not fit needs
 is in [First flight and tuning](../guides/first-flight-tuning.md).
 
+### PositionHold: stick, velocity and tilt (DL122)
+
+PX4's acceleration-based Position mode (`MPC_POS_MODE` 4), its
+behaviour in our code (`StickAccelerationXy` in `core-control`, used by
+`position_attitude_setpoint`):
+
+- The roll and pitch sticks ask for an acceleration, `2 POS_ACC_HOR` at
+  full stick, in the yaw frame. A drag proportional to the velocity set
+  point settles full stick at `POS_VEL_MAX` (10 m/s; time constant
+  `POS_VEL_MAX / (2 POS_ACC_HOR)`, 1.7 s). Released, the drag is boosted
+  to `max(2, √POS_VEL_MAX)` through a 0.8 s low-pass and grows as a
+  square root below 1 m/s, so the set point reaches exactly zero; it is
+  never reversed. The acceleration changes at most at `POS_JERK_MAX` and
+  stays inside the tilt limit, and the velocity set point is its integral.
+- While the set point moves the position target follows the vehicle; when
+  it reaches zero the position is held where the vehicle is. Before DL122
+  the stick set the velocity directly and the release point became the
+  target, so a vehicle at speed was pulled back to it at up to 3 m/s.
+- The velocity PI (`HorizontalVelocityController`) gets the shaped
+  acceleration as feedforward and has no acceleration limit of its own:
+  the tilt limit (`POS_TILT_MAX`, 45 deg, and the take-off cap) bounds it,
+  and its saturation stops the integrator. Before DL122 a fixed 5 m/s²
+  (27 deg) limit cut the output without stopping the integrator, which
+  is why at 45 deg the integrator wound up during a stop and the vehicle
+  was still moving at 0.4 m/s 5 s later (DL80).
+- The geofence's outward limit acts on the shaped set point and removes
+  the acceleration that pushed into it ([Compliance](compliance.md)).
+
+Not taken from PX4: the stick expo (`MPC_XY_MAN_EXPO`), the separate side
+and back speeds (`MPC_VEL_MAN_SIDE`, `MPC_VEL_MAN_BACK`), PX4's velocity
+gains (`MPC_XY_VEL_P_ACC` 1.8, `_I_ACC` 0.4, `_D_ACC` 0.2; ours P 2.0,
+I 0.6, no D) and the thrust share kept for the horizontal
+(`MPC_THR_XY_MARG`). Measured in SITL on the 2 kg reference at PX4's
+defaults (`poshold_moves_with_the_stick_and_stops_on_release`): 9.24 m/s
+after 5 s of full stick; released, under 0.3 m/s for good after 2.5 s,
+11.5 m past the release point (at `POS_VEL_MAX` 5: 2.1 s, 4.3 m).
+
 ### Rate PID (ADR-0030)
 
 | Term | Roll, pitch | Yaw | Parameter (PX4) |
@@ -127,7 +164,7 @@ whose real hover is above the estimate may still be standing):
 | Case | End |
 |---|---|
 | Level stayed under 90 % of hover (counted on the ground) | The hop's own ramp down at the ramp-up rate, the disarm at idle: nothing can fall. |
-| Level reached 90 % of hover, attitude and vertical estimate valid (a barometer is enough) | **Land**: the descent at `FS_DESCENT_VEL` on the climb controller, the touchdown detected and the thrust ramped away before it is believed, then idle with no torque and the rate integrator cleared, the disarm 1 s later. The mode reads Land. |
+| Level reached 90 % of hover, attitude and vertical estimate valid (a barometer is enough) | **Land**: the staged descent ([landing descent](modes-and-failsafe.md#landing-descent)) on the climb controller, the touchdown detected and the thrust ramped away before it is believed, then idle with no torque and the rate integrator cleared, the disarm 1 s later. The mode reads Land. |
 | Level reached 90 % of hover, no vertical estimate | The hop's ramp down, from at most the thrust that sinks the vehicle at 0.3 m/s² (PX4's descent without a vertical speed) and from hover to idle in no less than 5 s; the disarm at idle. |
 
 Before HL1 every hop ramped down open loop at the ramp-up rate: below

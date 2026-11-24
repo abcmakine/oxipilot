@@ -43,6 +43,22 @@ family = "stm32f4"
 embassy_chip = "stm32f405rg"
 # 16 system + 82 peripheral vectors (metadata: highest IRQ 81) = 392 bytes.
 vector_table_align = 512
+# ADR-0042: the chip proves what it is to OxiBoot and the host. DEV_ID in
+# DBGMCU_IDCODE bits 11:0 (RM0090 "MCU device ID code"; value as ADR-0042
+# part 4 gives it, not yet compared with the document).
+dev_id = 0x413
+dev_id_register = 0xE0042000
+
+# --- ROM loader (ADR-0042 part 4) ---
+#
+# The system-memory bootloader: USB DFU (DfuSe) on the OTG FS port, reached
+# by BOOT0 high at reset or by a jump from software. Address and entries as
+# ADR-0042 names them; ST AN2606 not yet opened (verified = false).
+[rom_loader]
+address = 0x1FFF0000
+protocol = "dfuse"
+entry = ["boot0", "jump"]
+verified = false
 
 # --- Cores and the default task placement (ADR-0031) ---
 #
@@ -74,6 +90,10 @@ m4 = { io = "*", thread = ["log_writer"] }
 # 10 000 erase cycles per sector minimum.
 [flash]
 verified = false
+program_bytes = 4    # x32 parallelism (2.7-3.6 V)
+erase_ms_max = 2000  # 128 KB sector, DS8626
+ecc = false
+rww_banks = 1
 sectors = [
   { origin = 0x08000000, length = 0x4000 },   # 0
   { origin = 0x08004000, length = 0x4000 },   # 1
@@ -86,7 +106,7 @@ sectors = [
   { origin = 0x08080000, length = 0x20000 },  # 8
   { origin = 0x080A0000, length = 0x20000 },  # 9
   { origin = 0x080C0000, length = 0x20000 },  # 10
-  { origin = 0x080E0000, length = 0x20000 },  # 11 (board image)
+  { origin = 0x080E0000, length = 0x20000 },  # 11
 ]
 
 # The power-safe parameter store's two slots, slot 0 first. Slot 0 is
@@ -94,6 +114,20 @@ sectors = [
 # old format); the firmware region (link/memory.x) ends below sector 9.
 [param_store]
 sectors = [10, 9]
+
+# OxiBoot's layout L1 (ADR-0042 part 5, Decision 1): one firmware slot.
+# Sectors 0-1 OxiBoot (32 KB), 2 the board image, 3 the boot record, 4-8
+# slot A (576 KB), 9-10 the parameter store above (unchanged), 11 spare
+# (the staging area of OxiBoot's own update). Read by boardlint and the
+# packer; the firmware still links at the flash base until OB3, and today's
+# board image stays in sector 11 until then.
+[boot_layout]
+name = "L1"
+oxiboot = [0, 1]
+slot_a = [4, 5, 6, 7, 8]
+board_image = [2]
+boot_record = [3]
+spare = [11]
 
 # --- ADC inputs (battery monitor): analog mode, ADC123_INn ---
 

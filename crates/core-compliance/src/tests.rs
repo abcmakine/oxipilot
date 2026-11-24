@@ -97,7 +97,7 @@ fn disabled_fence_never_restricts() {
     let f = fence(500.0, 0.0, 400.0);
     assert_eq!(classify(&c.geofence, &f), GeofenceVerdict::Inside);
     assert_eq!(m.limit_climb(&f, 3.0), 3.0);
-    assert_eq!(m.limit_velocity_ne(&f, [5.0, 0.0]), [5.0, 0.0]);
+    assert_eq!(m.limit_velocity_ne(&f, [5.0, 0.0], ACC, JERK), [5.0, 0.0]);
     assert_eq!(m.ceiling_m(), None);
 }
 
@@ -125,23 +125,52 @@ fn outward_speed_is_cut_near_the_radius_and_tangential_kept() {
     let m = Compliance::new(small());
     // 10 m from home: far inside, untouched.
     assert_eq!(
-        m.limit_velocity_ne(&fence(10.0, 0.0, 5.0), [5.0, 2.0]),
+        m.limit_velocity_ne(&fence(10.0, 0.0, 5.0), [5.0, 2.0], ACC, JERK),
         [5.0, 2.0]
     );
-    // 46 m out (stop line at 47.5 m): outward allowed 1.5 m/s.
-    let v = m.limit_velocity_ne(&fence(46.0, 0.0, 5.0), [5.0, 2.0]);
+    // 46 m out (stop line at 47.5 m): outward allowed 1.5 m/s, the speed
+    // that stops in 1.5 m at 3 m/s^2 reached at 8 m/s^3.
+    let v = m.limit_velocity_ne(&fence(46.0, 0.0, 5.0), [5.0, 2.0], ACC, JERK);
     assert!(
         (v[0] - 1.5).abs() < 1e-4 && (v[1] - 2.0).abs() < 1e-6,
         "{v:?}"
     );
     // Inward motion is never limited.
     assert_eq!(
-        m.limit_velocity_ne(&fence(46.0, 0.0, 5.0), [-5.0, 0.0]),
+        m.limit_velocity_ne(&fence(46.0, 0.0, 5.0), [-5.0, 0.0], ACC, JERK),
         [-5.0, 0.0]
     );
     // Beyond the stop line a hold (zero) becomes a push back in.
-    let v = m.limit_velocity_ne(&fence(49.5, 0.0, 5.0), [0.0, 0.0]);
+    let v = m.limit_velocity_ne(&fence(49.5, 0.0, 5.0), [0.0, 0.0], ACC, JERK);
     assert!(v[0] < -1.9, "{v:?}");
+}
+
+/// PX4's `MPC_ACC_HOR` and `MPC_JERK_MAX` defaults.
+const ACC: f32 = 3.0;
+const JERK: f32 = 8.0;
+
+#[test]
+fn the_allowed_speed_is_one_the_vehicle_can_stop_from_in_the_distance_left() {
+    // 10 m/s needs 10^2 / (2 * 3) + 10 * 2 * 3 / 8 = 24.2 m.
+    let v = max_speed_from_distance(JERK, ACC, 24.17, 0.0);
+    assert!((v - 10.0).abs() < 0.01, "{v}");
+    // Further away: faster; closer: slower; at the line: nothing.
+    assert!(max_speed_from_distance(JERK, ACC, 40.0, 0.0) > 12.0);
+    assert!(max_speed_from_distance(JERK, ACC, 5.0, 0.0) < 3.7);
+    assert_eq!(max_speed_from_distance(JERK, ACC, 0.0, 0.0), 0.0);
+    // Never below the speed wanted at the end.
+    assert_eq!(max_speed_from_distance(JERK, ACC, 0.1, 2.0), 2.0);
+}
+
+#[test]
+fn a_nonsense_braking_limit_allows_no_outward_speed_and_does_not_panic() {
+    for (j, a) in [(0.0, ACC), (JERK, 0.0), (f32::NAN, ACC), (JERK, -1.0)] {
+        assert_eq!(max_speed_from_distance(j, a, 10.0, 0.0), 0.0);
+    }
+    assert_eq!(max_speed_from_distance(JERK, ACC, f32::NAN, 0.0), 0.0);
+    let m = Compliance::new(small());
+    let v = m.limit_velocity_ne(&fence(30.0, 0.0, 5.0), [5.0, 0.0], f32::NAN, JERK);
+    assert_eq!(v, [0.0, 0.0]);
 }
 
 #[test]
@@ -161,7 +190,7 @@ fn limits_do_nothing_without_a_usable_estimate() {
     f.vertical_valid = false;
     f.horizontal_valid = false;
     assert_eq!(m.limit_climb(&f, 2.0), 2.0);
-    assert_eq!(m.limit_velocity_ne(&f, [3.0, 0.0]), [3.0, 0.0]);
+    assert_eq!(m.limit_velocity_ne(&f, [3.0, 0.0], ACC, JERK), [3.0, 0.0]);
 }
 
 #[test]

@@ -123,7 +123,7 @@ of `handle_command`:
 2. Accepted from any armed mode, a failsafe hold included:
    `enter_land` takes the position and height here as the targets and
    enters `FlightMode::Land`; `control` flies it in the SafetyOverride
-   branch (hold position, else level; `FS_DESCENT_VEL`; touchdown
+   branch (hold position, else level; the staged descent; touchdown
    detection; disarm 1 s after landing).
 3. The ACK is ACCEPTED once the heartbeat says Land. The pilot leaves it
    by moving the mode switch or by another mode command. See

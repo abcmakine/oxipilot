@@ -730,6 +730,73 @@ decision, why, what was weighed against it, when it is revisited.
   the parameters, and on the Cube and the Crazyflie the ROM loader is not
   reachable by the user without opening the board.
 
+## OB1 notes
+
+Built (2026-11-25, worker session; decision-log rows DL100 to DL106): the
+schema, the layout and the image format, described in full in the book's
+[Boot layout and image format](../book/src/reference/boot-layout.md). No
+bootloader code, no firmware change.
+
+- **MCU tables.** `[mcu] dev_id` and `dev_id_register`, `[rom_loader]`,
+  `[flash] program_bytes`, `erase_ms_max`, `ecc`, `rww_banks` and a
+  per-sector `bank`; the H7 sector list in `mcu/family/stm32h7.toml`;
+  `[boot_layout]` with `name`, `oxiboot`, `slot_a`, `slot_b`,
+  `board_image`, `boot_record`, `params`, `spare`. F405: L1 as part 5;
+  H743: part 5's two-slot table. All `verified = false` (AN2606, RM0090,
+  RM0433 not opened).
+- **Checks** (`crates/board/src/layout.rs`, reported by boardlint for
+  every board on the chip): sectors exist and follow each other, no
+  sector in two regions, a parameter sector inside a slot named as such,
+  OxiBoot at sector 0, slot A on the vector-table alignment, slot B at
+  least slot A plus its largest sector, every sector in a region or
+  `spare`. The layout id is a CRC-32 of the regions.
+- **Image format** (`crates/board/src/fwstamp/mcuboot.rs`): MCUboot's
+  32-byte header and TLV areas as its design document describes them; our
+  identity in vendor TLVs `0x00A0` to `0x00A4`; SHA-256 TLV; key hash and
+  ED25519 TLVs carried and read, not verified. The 16-byte stamp
+  (format 1) is unchanged and sits inside the packed firmware.
+- **Board files.** `[boot]` on the GEPRC (`button`), the example F405
+  (`pads`, `wait_ms = 3000`) and the Cube (`none`, with `[boot.interim]`:
+  ArduPilot's bootloader, board id 1063, RTC backup register 0 hold value
+  `0xB0070001`, parameters in RAM). The Crazyflie's file is unchanged.
+- **Packer.** `tools/fwstamp pack` and `show`; the plain stamp mode as
+  before.
+
+Deviations and choices, with their reasons:
+
+1. **The H743's parameter slots are `[boot_layout] params`, not a
+   `[param_store]`** (DL102): the firmware's build script makes a flash
+   store of any `[param_store]`, which would change the Cube's firmware
+   (part 10 recommends flash with ADR-0034's store, but that is a
+   firmware package).
+2. **`ih_load_addr` holds slot A's start** although MCUboot reads the
+   field only with `IMAGE_F_RAM_LOAD` (DL101): part 4 lists the load
+   address in the header, and with the flag clear a standard reader
+   ignores it. `ih_hdr_size` is the vector-table alignment (`0x200`,
+   `0x400`), so the firmware's vectors land aligned after the header; the
+   firmware's link moves by it in OB3.
+3. **The design document does not say what ED25519 signs**; its diagram
+   says the signature is over the hash ("only hash"), so the format fixes
+   a 64-byte signature of the 32-byte SHA-256, with the key hash TLV.
+   OB9 confirms this against `imgtool` before verification is written.
+4. **The board image's `[boot]` block follows the S1 block** (DL103). Not
+   a new record in the S1 block: a GEPRC with `[boot]` would then grow an
+   S1 block. The F405 images are byte-identical without `[boot]`; with it
+   the same bytes are followed by the block (22 bytes on the GEPRC), which
+   today's firmware never reads. So the GEPRC's board image file grows,
+   its behaviour does not change.
+5. **SHA-256 is written in the crate** (DL104), not a dependency, so the
+   firmware's lock file and its crates' build hashes stay as they are
+   (the byte-identity rule of DL66).
+6. **USB ids** (DL105): `0x0000:0x0000` and `0x0000:0x0001`, marked
+   `assigned: false`; nothing enumerates with them.
+7. Board class is `0` = any board of the chip for now (DL100): one
+   firmware per chip family runs every board through its board image.
+
+Not done or not verified: `imgtool` reading a packed image (not installed
+on the machine; part 6's "unconfirmed until tried" stays open); every
+chip value against ST's documents; nothing of it runs on a board.
+
 ## Sources
 
 - PX4-Autopilot, read locally for behaviour and numbers (read log in

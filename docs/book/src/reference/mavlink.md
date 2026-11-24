@@ -218,7 +218,7 @@ What a ground station sends to fly a vehicle with no RC transmitter
    `LOCAL_POSITION_NED.z` (negated) at 5 Hz. It holds there until the next
    command.
 4. **Land**: `COMMAND_LONG` `NAV_LAND` (21) or `DO_SET_MODE` 7. ACK
-   ACCEPTED: Land, descending at `FS_DESCENT_VEL`; on the ground the
+   ACCEPTED: Land, the staged landing descent; on the ground the
    vehicle disarms by itself (heartbeat armed flag off, `custom_mode` 0).
 5. **Stop**: `COMPONENT_ARM_DISARM` param1 0 disarms on the ground; in the
    air only with param2 21196 (the motors stop at once: the vehicle

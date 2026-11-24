@@ -277,3 +277,64 @@ fn without_a_declination_parameter_yaw_drifts_by_the_declination() {
     );
     assert!(last.tilt < 0.5f32.to_radians(), "{last:?}");
 }
+
+/// ADR-0041 package E2's end point: the EKF2 filter (`core_estimator::ekf`,
+/// not yet in the core) fed with the simulated IMU and a barometer only,
+/// through its boundary of part 6 (one delayed unit per step), holds the
+/// height of an open-loop hover. The core and the simulator run as in the
+/// hover test above; the filter only reads the record and its own
+/// barometer model, sampled on the true state.
+#[test]
+fn ekf2_filter_with_imu_and_barometer_holds_the_height_of_a_hover() {
+    use core_estimator::ekf::filter::{Config, Ekf};
+    use core_estimator::ekf::imu::ImuInput;
+    let mut s = sim(20.0, 5);
+    hover(&mut s);
+    let mut baro = sim_sensors::BaroModel::new(sim_sensors::BaroConfig::default(), 77);
+    let mut f: Ekf<24> = Ekf::new(Config::EKF2);
+    let mut prev = None;
+    let h0 = s.truth().altitude_m();
+    let (mut worst, mut sum2, mut n, mut worst_vz) = (0.0f32, 0.0f64, 0u32, 0.0f32);
+    let (mut h_min, mut h_max) = (f32::MAX, f32::MIN);
+    for k in 0..steps(40.0) {
+        let rec = s.step();
+        if let Some(imu) = rec.imu {
+            if let Some(i) = ImuInput::from_sample(&imu, prev) {
+                f.on_imu(&i);
+            }
+            prev = Some(imu.t);
+        }
+        if let Some(b) = baro.sample(rec.t_us, &rec.truth, &s.cfg.origin) {
+            f.push_baro(b.t_us, b.pressure_pa);
+        }
+        if k % 20 == 0 {
+            f.push_flags(rec.t_us, true, false);
+        }
+        let _ = f.run_delayed_unit();
+        let o = f.output();
+        if k >= steps(10.0) {
+            let h_true = rec.truth.altitude_m() - h0;
+            let e = -o.pos_ned_m.z - h_true;
+            worst = worst.max(e.abs());
+            sum2 += f64::from(e * e);
+            n += 1;
+            worst_vz = worst_vz.max((o.vel_ned_mps.z - rec.truth.vel_ned_mps.z).abs());
+            h_min = h_min.min(h_true);
+            h_max = h_max.max(h_true);
+        }
+    }
+    let st = f.status();
+    let rms = (sum2 / f64::from(n.max(1))).sqrt();
+    println!(
+        "EKF2 E2 hover: height error worst {worst:.3} m, rms {rms:.3} m, vz worst {worst_vz:.3} m/s; \
+         true height {h_min:.2}..{h_max:.2} m; {st:?}"
+    );
+    assert!(s.truth().altitude_m() > 15.0, "{}", s.truth().altitude_m());
+    assert!(st.delayed.baro_hgt, "{st:?}");
+    assert_eq!(st.delayed.faults.negative_variance, 0, "{st:?}");
+    assert_eq!(st.delayed.faults.innovation_variance, 0, "{st:?}");
+    assert_eq!(st.delayed.time_slip_us, 0, "{st:?}");
+    assert_eq!(st.resets.pos_d_count, 1, "only the start: {st:?}");
+    assert!(worst < 1.0, "height error {worst} m");
+    assert!(worst_vz < 0.5, "vertical speed error {worst_vz} m/s");
+}

@@ -55,6 +55,7 @@
 - [MAVLink contract](reference/mavlink.md)
 - [Crates](reference/crates.md)
 - [CI gates](reference/gates.md)
+- [Boot layout and image format](reference/boot-layout.md)
 
 # Contributing
 

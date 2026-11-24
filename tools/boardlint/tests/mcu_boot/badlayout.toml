@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Synthetic test table: not a real MCU. Eight 16 KB sectors and a boot
+# layout with every mistake boardlint must catch (ADR-0042 OB1).
+[mcu]
+name = "badlayout"
+source = "test data"
+dev_id = 0x1413
+
+[rom_loader]
+address = 0x08000000
+protocol = "xmodem"
+entry = ["boot1"]
+
+[[memory]]
+name = "FLASH"
+kind = "flash"
+origin = 0x08000000
+length = 0x20000
+
+[flash]
+program_bytes = 3
+sectors = [
+  { origin = 0x08000000, length = 0x4000 },
+  { origin = 0x08004000, length = 0x4000 },
+  { origin = 0x08008000, length = 0x4000 },
+  { origin = 0x0800C000, length = 0x4000 },
+  { origin = 0x08010000, length = 0x4000 },
+  { origin = 0x08014000, length = 0x4000 },
+  { origin = 0x08018000, length = 0x4000 },
+  { origin = 0x0801C000, length = 0x4000 },
+]
+
+[boot_layout]
+name = "BAD"
+oxiboot = [1]
+slot_a = [2, 3, 4]
+slot_b = [5, 6]
+board_image = [4]
+boot_record = [7]
+params = [3, 0]

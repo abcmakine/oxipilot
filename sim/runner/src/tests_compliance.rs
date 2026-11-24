@@ -81,16 +81,22 @@ fn take_off_in(s: &mut Sim, mode: FlightMode, alt_m: f32) {
 fn position_hold_stops_at_the_radius_with_full_stick() {
     let mut s = fenced(41, false);
     take_off_in(&mut s, FlightMode::PositionHold, 5.0);
-    // Full forward stick for 25 s (5 m/s would be 125 m).
+    // Full forward stick for 25 s (POS_VEL_MAX, PX4's 10 m/s: 250 m). It
+    // brakes at the speed that stops in the distance left (POS_ACC_HOR,
+    // POS_JERK_MAX).
     s.set_rc(Some([MID, 2000, MID, MID]));
     let mut farthest: f32 = 0.0;
+    let mut fastest: f32 = 0.0;
     let mut breached = false;
     run(&mut s, 25.0, |r| {
+        let v = r.truth.vel_ned_mps;
+        fastest = fastest.max(libm::sqrtf(v.x * v.x + v.y * v.y));
         farthest = farthest.max(libm::sqrtf(
             r.truth.pos_ned_m.x * r.truth.pos_ned_m.x + r.truth.pos_ned_m.y * r.truth.pos_ned_m.y,
         ));
         breached |= r.outputs.compliance.geofence.is_outside();
     });
+    std::println!("fence 40 m: fastest {fastest:.2} m/s, farthest {farthest:.2} m");
     assert!(!breached, "fence breached");
     assert!(farthest < 40.0, "reached {farthest:.1} m");
     assert!(farthest > 34.0, "stopped too early at {farthest:.1} m");
