@@ -41,6 +41,13 @@
 //! streams travel in a separate block after the base image's CRC
 //! ([`S1_MAGIC`], [`BoardSetup::decode`]); a board without them has no
 //! block, and [`BoardImage::decode`] never sees it.
+//!
+//! **Boot block** (ADR-0042 OB1, [`boot`]): the board file's `[boot]`
+//! table, in a block of the same form after the S1 block (or after the
+//! base image when there is none). A board without `[boot]` has none, so
+//! its image keeps every byte; the decoders above stop before it.
+
+pub mod boot;
 
 /// Magic bytes.
 pub const MAGIC: [u8; 4] = *b"OXB1";
@@ -1470,6 +1477,7 @@ mod build {
             let crc = crc32(&img[start..]);
             img.extend_from_slice(&crc.to_le_bytes());
         }
+        img.extend(crate::image::boot::block(board)?);
         Ok(img)
     }
 
@@ -1586,9 +1594,82 @@ mod tests {
             ),
         ] {
             let path = std::format!("{}/../../boards/{board}.toml", env!("CARGO_MANIFEST_DIR"));
-            let img = image_of(&path);
+            let full = image_of(&path);
+            // Without `[boot]` (ADR-0042 OB1): today's bytes, every one.
+            let img = image_without_boot(&path);
             assert!(img == golden, "{board}: the image changed");
             assert_eq!(BoardSetup::decode(&img), Ok(BoardSetup::EMPTY), "{board}");
+            assert_eq!(boot::BootSetup::decode(&img), Ok(None), "{board}");
+            // With it: the same bytes, then the boot block, which the
+            // firmware's decoders do not see.
+            assert!(
+                full.starts_with(golden),
+                "{board}: the boot block moved the image"
+            );
+            assert_eq!(BoardSetup::decode(&full), Ok(BoardSetup::EMPTY), "{board}");
+            assert_eq!(
+                BoardImage::decode(&full).map(|i| i.uid),
+                BoardImage::decode(&img).map(|i| i.uid)
+            );
+        }
+    }
+
+    /// [`image_of`] with the board file's `[boot]` table left out.
+    fn image_without_boot(board_path: &str) -> std::vec::Vec<u8> {
+        let mcu = crate::mcu::load(std::path::Path::new(&std::format!(
+            "{}/../../mcu/stm32f405.toml",
+            env!("CARGO_MANIFEST_DIR")
+        )))
+        .unwrap();
+        let text = std::fs::read_to_string(board_path).unwrap();
+        let mut b = crate::board::parse(&text).unwrap();
+        b.boot = None;
+        let d = crate::drivers::DriverCatalog::parse(MANIFEST).unwrap();
+        let r = crate::lint::lint(&b, &mcu, &d);
+        build(&b, &mcu, &r).unwrap()
+    }
+
+    #[test]
+    fn the_boot_tables_reach_the_image_and_read_back() {
+        let g = boot::BootSetup::decode(&image_of_board("geprc-f405-hd"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(g.rom_entry, 0, "button");
+        assert_eq!(g.led, code("PC14"));
+        assert!(g.led_active_low);
+        assert_eq!((g.button, g.vbus), (NONE, NONE));
+        assert_eq!(g.wait_ms, boot::WAIT_DEFAULT);
+        assert_eq!(g.interim, None);
+        // The Cube: after its S1 block, with the interim of stage 1.
+        let img = image_of_board("cube-orange");
+        assert!(BoardSetup::decode(&img).is_ok());
+        let c = boot::BootSetup::decode(&img).unwrap().unwrap();
+        assert_eq!(c.rom_entry, 3, "none");
+        assert_eq!(
+            c.interim,
+            Some(boot::Interim {
+                loader: 0,
+                stay_register: 0,
+                params: 0,
+                board_id: 1063,
+                stay_value: 0xB007_0001,
+            })
+        );
+    }
+
+    #[test]
+    fn a_damaged_boot_block_is_refused() {
+        let img = image_of_board("cube-orange");
+        let n = img.len();
+        let mut bad = img.clone();
+        bad[n - 6] ^= 1;
+        assert_eq!(boot::BootSetup::decode(&bad), Err(ImageError::BadChecksum));
+        assert_eq!(
+            boot::BootSetup::decode(&img[..n - 2]),
+            Err(ImageError::BadData)
+        );
+        for k in 0..n {
+            let _ = boot::BootSetup::decode(&img[..k]);
         }
     }
 
@@ -1732,7 +1813,7 @@ mod tests {
 
     #[test]
     fn a_bad_s1_block_is_rejected_and_a_missing_one_is_empty() {
-        let base = image_of(concat!(
+        let base = image_without_boot(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../boards/ornek-f405.toml"
         ));
@@ -2111,7 +2192,7 @@ mod tests {
 
     #[test]
     fn corrupted_or_foreign_images_are_rejected() {
-        let mut img = image_of(concat!(
+        let mut img = image_without_boot(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../boards/ornek-f405.toml"
         ));

@@ -66,6 +66,72 @@ pub struct BoardDef {
     /// The IMU heater (`[heater]`, schema S1), when the board has one.
     #[serde(default)]
     pub heater: Option<HeaterDef>,
+    /// What OxiBoot needs of the board (`[boot]`, ADR-0042 part 4).
+    #[serde(default)]
+    pub boot: Option<BootDef>,
+}
+
+/// How a board's ROM loader is entered by hand ([`BootDef::rom_entry`]).
+pub const ROM_ENTRY_WAYS: &[&str] = &["button", "pads", "coprocessor", "none"];
+/// Bootloaders a board may still ship under ([`InterimDef::loader`]).
+pub const INTERIM_LOADERS: &[&str] = &["ardupilot"];
+/// Where a shipped bootloader reads its stay request
+/// ([`InterimDef::stay_register`]).
+pub const STAY_REGISTERS: &[&str] = &["rtc_bkp0"];
+/// Where the parameters live under an interim bootloader
+/// ([`InterimDef::params`]).
+pub const INTERIM_PARAMS: &[&str] = &["ram"];
+
+/// The `[boot]` section (ADR-0042 part 4): board facts OxiBoot reads from
+/// the board image at run time, and how its ROM loader is reached.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BootDef {
+    /// How the ROM loader is entered on this board ([`ROM_ENTRY_WAYS`]):
+    /// a BOOT button, pads to bridge, only through a co-processor, or not
+    /// by hand at all. For the guide and the host tool's prompt.
+    pub rom_entry: String,
+    /// OxiBoot's LED. Absent: `board.led`.
+    #[serde(default)]
+    pub led: Option<String>,
+    /// OxiBoot's LED lights when low. Absent: `board.led_active_low`.
+    #[serde(default)]
+    pub led_active_low: Option<bool>,
+    /// A button (or pin) held at reset to stay in OxiBoot.
+    #[serde(default)]
+    pub button: Option<String>,
+    /// The level of `button` when pressed: `"low"` or `"high"`.
+    #[serde(default)]
+    pub button_level: Option<String>,
+    /// USB VBUS sense pin. Absent: the chip's fixed OTG pin.
+    #[serde(default)]
+    pub vbus: Option<String>,
+    /// How long OxiBoot waits for the host with USB power, ms. Absent:
+    /// OxiBoot's default (5000; Decision 4).
+    #[serde(default)]
+    pub wait_ms: Option<u16>,
+    /// The board still runs under the bootloader it shipped with (a stated
+    /// interim, ADR-0042 part 9.2 stage 1).
+    #[serde(default)]
+    pub interim: Option<InterimDef>,
+}
+
+/// `[boot.interim]`: the facts of a shipped bootloader the firmware is
+/// loaded through for now. Deleted when OxiBoot replaces it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InterimDef {
+    /// Which bootloader ([`INTERIM_LOADERS`]).
+    pub loader: String,
+    /// The board id its upload file carries (`.apj` `board_id`).
+    pub board_id: u32,
+    /// Where the firmware writes the request to stay in it
+    /// ([`STAY_REGISTERS`]).
+    pub stay_register: String,
+    /// The value that asks it to stay on USB.
+    pub stay_value: u32,
+    /// Where the parameters live meanwhile ([`INTERIM_PARAMS`]).
+    pub params: String,
 }
 
 /// Supply configurations of an MCU's power block (`board.supply`; the
