@@ -350,3 +350,32 @@ with the number of sources.
 `State::flags` tells the core what it may rely on: attitude, heading,
 horizontal velocity and position (only with real GNSS, never from a
 pseudo-measurement), vertical. Modes and arming check these flags.
+
+## The EKF2 filter: layout (not yet in use)
+
+> **Not in use.** Package E1 of ADR-0041 wrote the new filter's state
+> layout and covariance arithmetic beside today's filter, to measure
+> their cost; nothing in the core calls it until E7. The equations, as
+> implemented, and the tests that confirm each block are ADR-0041 part 5,
+> "As implemented in E1"; the measured cost is part 4.
+
+Module `core_estimator::ekf`:
+
+| File | Holds |
+|---|---|
+| `state.rs` | the layout of the four state sets (24, 22 without wind, 18 without the magnetic states, 16 without both; the terrain state in every one), the nominal state, the error injection (attitude as a navigation-frame rotation, the rest additive) |
+| `covariance.rs` | the nominal prediction, the block-form covariance prediction in place (no scratch matrix), the process noise, and a dense `F P F^T` kept only as the tests' and the timing's reference |
+| `fuse.rs` | one scalar fusion: EKF2's innovation gate and variance checks, the Joseph update expanded to O(N^2) on the upper triangle, a gain mask for held states |
+| `output.rs` | the output predictor's data (a ring of 32 outputs, the correction integrals, the tracking errors); its step arrives with E2 |
+| `magtable.rs`, `magmodel.rs` | the world magnetic model's three 19 x 37 tables (**placeholder values** until E4 generates them) and the bilinear lookup |
+
+The arithmetic is generic over the number of error states; a build
+uses one set, `ekf::STATES`, chosen by the crate feature `ekf-22`,
+`ekf-18` or `ekf-16` (none: 24). In E7 the board file chooses it
+(ADR-0041 decision 3).
+
+Cost: `cargo test --release -p sim-runner timing_ekf -- --ignored
+--nocapture` prints, per set, the operation counts, the host time of one
+prediction and one scalar fusion, and the RAM; the board's numbers come
+from a firmware built with the feature `ekf-bench`, whose boot bench adds
+an `ekf<N> us pred min/mean/max fuse min/mean/max mag mean` status text.

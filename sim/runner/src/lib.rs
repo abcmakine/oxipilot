@@ -953,4 +953,6 @@ mod tests_takeoff;
 #[cfg(test)]
 mod tests_timing;
 #[cfg(test)]
+mod tests_timing_ekf;
+#[cfg(test)]
 mod tests_watchdog;

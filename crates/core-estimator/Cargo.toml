@@ -16,3 +16,10 @@ workspace = true
 core-types.workspace = true
 core-math.workspace = true
 libm.workspace = true
+
+[features]
+# The EKF2 filter's state set (ADR-0041 decision 3): none of these is the
+# 24-state default; at most one may be enabled.
+ekf-22 = []
+ekf-18 = []
+ekf-16 = []
