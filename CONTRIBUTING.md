@@ -1,89 +1,72 @@
-# Contributing guide
+# Contributing
 
-## First: the CLA
+Thank you for looking. Oxipilot has not flown yet and moves quickly, so
+**open an issue before a large change**: the design may already be decided,
+or about to be.
 
-To submit a contribution you must sign a Contributor License Agreement (CLA).
-The project is distributed under BSD-3-Clause (ADR-0040) and all rights stay
-with the project; that holds only if the economic rights are held in one
-hand. Without a CLA a project effectively gives every contributor a veto.
+## Before your first pull request
 
-**Status: the CLA text is not ready yet.** Points to consider under Turkish law
-(FSEK):
+- **Licence and CLA.** The whole repository is BSD-3-Clause
+  ([ADR-0040](docs/adr/0040-bsd-3-clause.md),
+  [`docs/lisanslama.md`](docs/lisanslama.md)). A Contributor License
+  Agreement will be required for outside contributions; its text is not
+  ready yet, so until it is, an outside pull request cannot be merged.
+  Issues, board reports and discussion are welcome now.
+- **Clean room.** Other autopilots are read for behaviour, numbers and
+  parameter meanings, never for code: nothing is copied or translated
+  from another project's source, and every read of a
+  reference tree is logged. The rules and the log are in
+  [`docs/temiz-oda-politikasi.md`](docs/temiz-oda-politikasi.md).
 
-- Economic rights can be assigned by a written contract, and the assigned
-  rights must be listed one by one (adaptation, reproduction, distribution,
-  representation, communication to the public).
-- Moral rights cannot be assigned; the authority to use them can be.
-- For this reason, instead of a "copyright assignment", a model of a broad,
-  irrevocable, sublicensable, worldwide and perpetual grant of rights of use
-  (similar to the Apache ICLA + the authority to relicense) is preferred.
+## How work is done
 
-The text will be written by an intellectual property lawyer; a template will
-not be copied. The CLA bot will be mandatory **from the first PR on**;
-collecting signatures retroactively later is practically impossible.
+- **English everywhere** public: identifiers, comments, docs, commit
+  messages, pull request text, log and error strings.
+- **An SPDX line first** in every source file, in the file's comment syntax:
+  `SPDX-License-Identifier: BSD-3-Clause`. Every crate manifest says
+  `license = "BSD-3-Clause"`. The `lisans` gate checks both.
+- **The binding rules** of the core (no HAL dependency, time as an argument,
+  no global mutable state, no allocation after init, no `f64`, no panics,
+  the F405 size budget) are gates, not advice. They are listed in the book's
+  [rules page](docs/book/src/contributing/rules.md).
+- **Units in field names** (`_mps2`, `_pa`, `_m`, `_1e7`) and the frame too
+  (`_ned`, `_body`); no newtype wrappers. Tests describe behaviour.
+- **Decisions are written down.** A design decision becomes an ADR under
+  [`docs/adr`](docs/adr/) (indexed in the
+  [book](docs/book/src/contributing/decisions.md)); a decision taken while
+  working gets a row in [`docs/decision-log.md`](docs/decision-log.md).
+- **The book changes with the code.** A change updates its page in
+  [`docs/book`](docs/book/src/SUMMARY.md) in the same pull request. A new
+  parameter regenerates the parameter page:
+  `cargo run -p paramgen -- --write docs/book/src/reference/parameters.md`.
 
-## Clean room
+## Gates
 
-The [clean-room policy](docs/temiz-oda-politikasi.md) must be read and
-accepted. Code cannot be copied from other autopilot projects.
+GitHub Actions is turned off on purpose; the gates run on your machine:
 
-## Kinds of contribution and acceptance criteria
-
-### New board definition: target is hours, no code
-
-The PR contains **only** a TOML file under `boards/` and a statement that it
-"was tested on this board". `boardlint` must pass. A board that needs a code
-change means either a new sensor or a new MCU; it is split off as a separate
-work item. This rule is kept strict; it leaks most often here.
-
-### New sensor driver: target is 1-3 days
-
-All four are required; without one of them it is not merged:
-
-1. The driver module (generic over the HAL traits).
-2. A bus transaction trace test (under `tests/traces/`).
-3. A sensor behaviour model (`sim/sensors/`): noise, bias, scale, delay,
-   dropout.
-4. A `crates/drivers/manifest.toml` line + use in at least one board definition.
-
-### New MCU family: target is 2-4 weeks
-
-A platform crate + an `mcu/<name>.toml` capability table + passing the
-`hal-conformance` test suite at the defined thresholds. A port that does not
-pass can be merged with the `experimental` label, but board definitions cannot
-be bound to it.
-
-### New scenario
-
-A TOML file under `scenarios/`. No Rust knowledge is needed.
-
-## Support levels
-
-Every board, driver and port file carries a `support` and a `maintainer` field:
-
-| Level | Condition | Promise |
-|---|---|---|
-| `core` | The team tests it, it is on the HIL bench | Regression guarantee, blocks the release |
-| `community` | Conformance/trace tests pass, it has a maintainer | Built in CI, the maintainer is notified if it breaks |
-| `experimental` | Builds, tests are missing | Shipped with a warning, does not block the release |
-| `deprecated` | 12 months unmaintained | One release with a warning, then removed |
-
-Without this, three years from now we would be left with dozens of board
-definitions nobody owns; this is exactly the source of the problem ArduPilot
-has today.
-
-## PR gates
-
-A PR is not merged if any of the following is red: `cargo test`, the dependency
-graph (no core → HAL dependency), the F405 size budget, the no-alloc check,
-`boardlint`, the regression scenarios, golden log replay, the SPDX and licence scan.
-
-## Code style
-
-```
-cargo fmt --all
-cargo clippy --all-targets -- -D warnings
+```sh
+bash tools/ci/kapilar.sh                 # all of them
+bash tools/ci/kapilar.sh bicim lint test # or the ones your change touches
 ```
 
-`f64` is not used in core code (the F405 FPU is single precision). In the core,
-`now()`, `static mut` and dynamic allocation are forbidden (ADR-0003).
+Which gates belong to which part of the tree is in the book's
+[testing page](docs/book/src/contributing/testing.md). A pull request says
+which gates were run locally and what was not verified.
+
+## Kinds of contribution
+
+- **A new board** is a TOML file under `boards/` that passes `boardlint`,
+  with a note on what was tested on the real board. A board that needs code
+  means a new sensor or a new MCU, which is a separate piece of work. See
+  [Add a board](docs/book/src/guides/add-board.md).
+- **A new sensor driver** comes with its trace test, a sensor model for the
+  simulator and its line in `crates/drivers/manifest.toml`. See
+  [Add a sensor driver](docs/book/src/guides/add-sensor-driver.md).
+- **A new scenario** is a TOML file under `scenarios/`; no Rust is needed.
+- The planned support levels for boards and drivers are on the
+  [support levels page](docs/book/src/contributing/support-levels.md).
+
+## Hardware safety
+
+Anything with a battery on the bench is tested with the propellers off.
+Report hardware problems with the board report issue template.
