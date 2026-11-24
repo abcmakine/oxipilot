@@ -8,7 +8,14 @@ lines; search it, do not read it whole.
 ```
 cargo build --release                                            # default board (GEPRC F405)
 OXI_BOARD=../../boards/crazyflie-2-1.toml cargo build --release  # a named board
+OXI_BOARD=../../boards/cube-orange.toml cargo build --release \
+    --no-default-features --features tier0,mcu-stm32h743 \
+    --target-dir target/stm32h743-cube-orange                    # the H7 (links, not yet run on a board)
 ```
+
+The MCU is a feature, one per `mcu/<name>.toml` (`mcu-stm32f405` by
+default); the H7's link layout, clock and peripheral numbers come from its
+table (`[link]`, `[clock]`, `[periph.*]`).
 
 Then `llvm-objcopy -O binary`, then `cargo run --release -p fwstamp -- FILE`
 (book `getting-started/board.md`). The code is board-independent; a board
@@ -32,6 +39,12 @@ overwrite it).
   `GroundStationLost` are).
 - No board name in the code: pins, timers, addresses and rates come from
   `boards/*.toml` only.
+- **Family-dependent lines** in `main.rs` are under
+  `cfg(oxi_family = "...")`, set by `build.rs` from the MCU table; never
+  branch on a board or chip name. A change to an F4 file must keep the
+  F405's control step and function set (DL66). A static in
+  `platform-embassy/src/h7/` is listed in `tasks.toml` as
+  `platform_embassy::h7::<module>::<NAME>`.
 
 ## Hardware
 

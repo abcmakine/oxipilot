@@ -133,7 +133,10 @@ What the references do, read from their sources (reading log
    arrives in the air, home is set there and then
    (`Event::HomeSetInAir`, "home set in the air, not the take-off
    point") and the horizontal fence acts from then on; the vertical
-   reference stays the arming point. **`ARM_POS_REQ` 1** (default 0)
+   reference stays the arming point. **`ARM_POS_REQ` 1** (default 0;
+   since 2026-11-24 PX4 `COM_ARM_WO_GPS`'s values, DL69: 0 refuses, 1
+   allows with the warning and is the default, 2 allows without it; the
+   values below are the old encoding)
    makes it strict as PX4 with a Return action and ArduPilot do: arming
    without a horizontal position is refused (`RejectReason::NoPosition`).
 4. **The fence keeps its verdict while the position is unknown (PX4,

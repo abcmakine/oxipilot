@@ -20,11 +20,32 @@ vehicle is disarmed. Otherwise an event says why.
 
 ## Storage format
 
-`ParamSet::encode` / `load`: magic `OXP1`, count, entries (16-byte name,
-type tag, 4-byte value), CRC-32. Names are stored with values, so a table
-that gained or lost parameters still loads what it recognises.
+`ParamSet::encode` / `load`: magic `OXP` and the format digit, count,
+entries (16-byte name, type tag, 4-byte value), CRC-32. Names are stored
+with values, so a table that gained or lost parameters still loads what
+it recognises.
 
-The store holds `param_flash::MAX_LEN` bytes (2048: 97 parameters at 21
+**Format version and saved units** (DL69). The magic's last byte is the
+storage format (`oxi_params::STORAGE_FORMAT`): `OXP1` until 2026-11-24,
+`OXP2` since the PX4 units and encodings. `load` reads both; any other
+digit is `BadFormat`. A parameter whose unit or encoding changed carries
+in its `ParamDef::convert` how a value from an older format reads now:
+`Convert::Remap { before, map }` maps old integers to new ones (an old
+value not in the map is skipped and keeps its current value),
+`Convert::Linear { before, scale, offset }` rescales a float. An image of
+format `before` or newer loads as it is; the next save writes the new
+format. So a board's saved table keeps its physical meaning across a
+unit change, and the old number is never read in the new unit.
+
+| Parameter | Changed with format | Old value | Loads as |
+|---|---|---|---|
+| `ARM_POS_REQ` | 2 | 0 (allow, warn), 1 (refuse) | 1, 0 (PX4 `COM_ARM_WO_GPS`) |
+
+A build of format 1 refuses an `OXP2` image (`BadFormat`) and boots on the
+defaults: going back to an older firmware after a save loses the saved
+table, calibration included.
+
+The store holds `param_flash::MAX_LEN` bytes (2048: 96 parameters at 21
 bytes each). A table that outgrows it fails the firmware build
 (`crates/firmware/src/params.rs`), and a save that cannot be done answers
 FAILED; before this check a 49th parameter would have made saving do
@@ -105,7 +126,7 @@ host; `platform_embassy::param_flash` is only the F4 flash behind its
 `Flash` trait (read a slot, erase a slot, program a word).
 
 A slot is the payload, laid out today exactly as the single-slot store
-was (the core's table, an `OXP1` blob, at 0 with 2048 B kept; the OSD
+was (the core's table, an `OXP1` or `OXP2` blob, at 0 with 2048 B kept; the OSD
 settings, same blob format, at 2048 with 512 B kept), and a 48-byte
 trailer at the **end of the sector** (format version 2, revised in
 E1b). The trailer describes the slot, so a reader never uses its own

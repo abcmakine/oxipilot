@@ -19,6 +19,7 @@ static DEFS: [ParamDef; 2] = [
         disarmed_only: false,
         unit: "m",
         doc: "test",
+        convert: crate::Convert::Same,
     },
     ParamDef {
         name: "FS_ACTION",
@@ -28,6 +29,7 @@ static DEFS: [ParamDef; 2] = [
         disarmed_only: true,
         unit: "",
         doc: "test",
+        convert: crate::Convert::Same,
     },
 ];
 

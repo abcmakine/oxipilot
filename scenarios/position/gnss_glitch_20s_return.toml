@@ -15,6 +15,10 @@
 name = "gnss_glitch_20s_return"
 description = "GNSS jumps 15 m for 20 s in Return in 3.4 m/s wind: Return goes on and lands home"
 vehicle = "quad_x_2kg"
+# RTL_LOITER_T 2 s (PX4 lands at once): the touchdown must come after the reset back at 57 s, as written above.
+# THR_HOVER and EKF_DRAG are the plant's own (what the runner sets without
+# a params table).
+params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, RTL_LOITER_T = 2.0 }
 duration_s = 90.0
 seed = 602
 wind_ned_mps = [3.0, 1.6, 0.0]

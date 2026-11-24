@@ -112,11 +112,16 @@ the 3072 B frame); the hover estimator's noise and gate (`HTE_*`, 6).
   and spin (ADR-0024; PX4: an airframe file); a thrust hop (our own
   command) is flown with the same rate loop and PX4's maybe-landed rule
   (idle + 0.01); Stabilize keeps `STAB_YAW_HOLD` (heading hold or rate
-  only); no companion computer, no GNSS on the first vehicle.
+  only; removed 2026-11-24, DL70: the yaw is a rate only); no companion computer, no GNSS on the first vehicle.
 - `ALLOC_AIRMODE` stays 1 (ADR-0019 kept the old mixer's behaviour); PX4's
   default 0, its Crazyflie airframe 1.
 - `GYRO_LPF_HZ` 60 (INAV) against PX4's 40: at 40 Hz the 5-inch plant
   diverges on the base gains (below).
+- Amended 2026-11-24 (DL69): `ALLOC_AIRMODE` 0, `GYRO_LPF_HZ` 40 and
+  `GYRO_DLPF_HZ` 20 are PX4's defaults now; a vehicle that needs other
+  values sets them (the Crazyflie: PX4's airframe values 1, 100 Hz, 70 Hz,
+  `docs/vehicles/crazyflie-2-1.md`; the 5-inch: half the base gains or a
+  higher cutoff, as below).
 - The attitude loop's yaw weight and PX4's take-off spool-up time are not
   taken; our climb controller (P 3, I 1) is not PX4's velocity controller.
 

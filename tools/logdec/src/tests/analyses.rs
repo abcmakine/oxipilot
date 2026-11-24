@@ -317,7 +317,7 @@ fn a_calm_bench_and_a_calm_hover_are_not_flagged() {
             assert!(o.findings.is_empty(), "{label} {name}: {:?}", o.findings);
             let v = vibration::analyse(&d, &w, 3.0).unwrap();
             assert!(v.advice.line.is_none(), "{label} {name}: {:?}", v.advice);
-            assert!(v.advice.reasons[0].contains("keep 60 Hz"));
+            assert!(v.advice.reasons[0].contains("keep 40 Hz"));
         }
     }
 }
@@ -446,7 +446,7 @@ fn yaw_stick(t: f64) -> u16 {
 
 /// First order to the setpoint, then back to 5 % of it.
 fn yaw_rate(t: f64) -> f64 {
-    let target = (0.4 * 115.0f64).to_radians();
+    let target = (0.4 * 150.0f64).to_radians();
     if t < STEP_AT {
         0.0
     } else if t < 4.0 {
@@ -474,7 +474,7 @@ fn a_first_order_rate_step_gives_its_time_constant() {
     let up = &r.steps[0];
     assert_eq!((up.axis, up.kind, up.clean), (2, steps::Kind::Rate, true));
     assert!((up.t_s - STEP_AT).abs() < 1e-9);
-    assert!((up.to - 0.4 * 115f64.to_radians()).abs() < 1e-6);
+    assert!((up.to - 0.4 * 150f64.to_radians()).abs() < 1e-6);
     // 63 % of a first order: τ·ln(1/0.37); 10..90 %: τ·ln 9; within 5 %
     // of the final value: τ·ln 20. One sample is 1 ms.
     let (lo, hi) = up.t63_s.unwrap();
@@ -484,10 +484,10 @@ fn a_first_order_rate_step_gives_its_time_constant() {
     assert!(up.overshoot.unwrap() < 0.001);
     assert!((up.settle_s.unwrap().0 - TAU_S * 20f64.ln()).abs() < 0.002);
     assert!(up.steady_error.unwrap().abs() < 0.001);
-    // Back down to 5 % of the setpoint: a steady error of +2.3 deg/s, and
+    // Back down to 5 % of the setpoint: a steady error of +3 deg/s, and
     // 63 % of the setpoint change is reached later (0.95 of the swing).
     let down = &r.steps[1];
-    assert!((down.steady_error.unwrap().to_degrees() - 2.3).abs() < 0.05);
+    assert!((down.steady_error.unwrap().to_degrees() - 3.0).abs() < 0.05);
     let (lo, _) = down.t63_s.unwrap();
     assert!(
         (lo - TAU_S * (1.0 / (1.0 - 0.63 / 0.95f64)).ln()).abs() < 0.001,
@@ -577,9 +577,9 @@ fn in_a_normal_mode_log_a_step_away_from_the_last_logged_frame_has_its_exact_tim
 
 #[test]
 fn an_angle_step_is_read_from_25_hz_attitude_and_250_hz_gyro() {
-    // Roll to 0.4 stick (12 deg at the default tilt limit), first order;
+    // Roll to 0.4 stick (14 deg at the default tilt limit), first order;
     // a 0.5 deg/s gyro bias the attitude does not have.
-    let target = 12f64.to_radians();
+    let target = 14f64.to_radians();
     let roll = move |t: f64| {
         if t < STEP_AT {
             0.0
@@ -686,7 +686,11 @@ fn simulated_stick_steps_give_the_true_response_times() {
             (m.rise_s.unwrap() - s.rise_s.unwrap()).abs() < 0.008,
             "{s:?}\n{m:?}"
         );
-        assert!((m.overshoot.unwrap() - s.overshoot.unwrap()).abs() < 0.01);
+        assert!(
+            (m.overshoot.unwrap() - s.overshoot.unwrap()).abs() < 0.01,
+            "{s:?}
+{m:?}"
+        );
         assert!((m.steady_error.unwrap() - s.steady_error.unwrap()).abs() < 0.2f64.to_radians());
     }
     let sum = steps::summary(&r);

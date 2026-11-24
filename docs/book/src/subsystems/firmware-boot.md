@@ -60,39 +60,64 @@ BC7c):
 | Feature | Chip (`embassy-stm32`) | Family (`platform-embassy`) | State |
 |---|---|---|---|
 | `mcu-stm32f405` (default) | `stm32f405rg` | `stm32f4` | the flying firmware |
-| `mcu-stm32h743` | `stm32h743zi` | `stm32h7` | type-checks only (`cargo check`); the H7 platform is a stub until BC7d |
+| `mcu-stm32h743` | `stm32h743zi` | `stm32h7` | builds and links for the Cube Orange (BC7d); nothing has run on the board yet |
 
 `cargo build --release` stays the F405 build. Another MCU says so on the
 command line, because Cargo resolves features before any build script
 runs and cannot take one from `OXI_BOARD`:
 
 ```
-OXI_BOARD=../../boards/cube-orange.toml cargo check --release \
-    --no-default-features --features tier0,mcu-stm32h743 --target-dir target/stm32h743
+OXI_BOARD=../../boards/cube-orange.toml cargo build --release \
+    --no-default-features --features tier0,mcu-stm32h743 --target-dir target/stm32h743-cube-orange
 ```
 
-The `h7` gate runs exactly that. `build.rs` takes the one `mcu-*` feature
-enabled (none or two stop it), reads that table (with its `extends`
-family file) and stops when the feature's chip is not the table's
-`embassy_chip`, its family is not the table's `family`, the image's core
-is not built for the target triple, or the board file names another MCU.
-A table without `[param_store]` (the H7 tables) gets two empty parameter
-slots, which the firmware reads as "no store". The link layout is still
-`link/memory.x` (the F405's) for every MCU: the H7's comes from its table
-in BC7d, so an H7 `cargo build` is not meaningful before then.
+The `h7` gate runs exactly that and measures the result against the
+table's regions. `build.rs` takes the one `mcu-*` feature enabled (none
+or two stop it), reads that table (with its `extends` family file) and
+stops when the feature's chip is not the table's `embassy_chip`, its
+family is not the table's `family`, the image's core is not built for the
+target triple, or the board file names another MCU. A table without
+`[param_store]` (the H7 tables) gets two empty parameter slots, which the
+firmware reads as "no store".
+
+**Link layout.** A table with `[link]` (the H7) gets a `memory.x`
+generated from its `[[memory]]` regions: FLASH is the `[link] flash`
+region after the board's `app_offset` (the Cube: `BANK_1` from
+0x08020000, 896 KB), RAM the `[link] ram` region (`AXISRAM`, 512 KB:
+data, bss and the DMA buffers, the D-cache being off), and the stack
+starts at the top of the `[link] stack` region (`DTCM`, 128 KB) with
+`_stack_end` at its bottom. A table without `[link]` (the F405) links
+with `link/memory.x` as before.
 
 Inside `platform-embassy` the family is a module boundary that keeps every
 module path: the modules whose IP differs (`adc`, `i2c`, `param_flash`,
 `spi`, `uart`) have an H7 file under `src/h7/`, chosen by
 `#[cfg_attr(feature = "stm32h7", path = "h7/<module>.rs")]`; the F4 files
-stay where they were. In BC7c the H7 files carry the F4 modules' public
-surface with stub bodies: no register is touched, every bus and USART
-refuses to start, there is no parameter store. The shared modules
-(`gpio`, `dshot`, `bdshot`, `watchdog`) take the family's addresses from
-`family.rs`, which the layer's `build.rs` writes from every MCU table of
-the family (they must agree): `GPIO_BASE`, `GPIO_STRIDE`, `IWDG_BASE`. The
-RCC enable bits, timer and DMA code of the shared modules are still the
-F4's; they move to the table in BC7d.
+stay where they were. The H7 has three modules of its own: `clock`
+(embassy's configuration from the table's `[clock]`: PLL1 from a 2 MHz
+reference made from the board image's crystal or the HSI, 400 MHz at
+VOS1, AHB 200 MHz, every APB 100 MHz, timers 200 MHz, the LDO supply;
+`timer_1mhz` for the control-loop timer), `memory` (I-cache on, the DWT
+unlocked) and `dma` (a DMA1/2 stream behind the DMAMUX). On the H7:
+
+| File | What it does |
+|---|---|
+| `h7/uart.rs` | USART v4: polled transmit, circular DMA receive on the stream and request number the board image's S1 block gives the UART; instance, clock enable and kernel clock (for the baud) from the table |
+| `h7/spi.rs` | SPI v4 master, mode 3, polled, 8-bit `TXDR`/`RXDR` access; kernel clock / 8 by default |
+| `h7/i2c.rs` | I2C v2 master, 400 kHz (`TIMINGR` worked out from the kernel clock), polled with bounded waits, `PE` reset on a stuck bus, the same control-interrupt hold as the F4 |
+| `h7/adc.rs`, `h7/param_flash.rs` | stubs: no ADC reading, no parameter store (the Cube's is its FRAM, later) |
+
+The shared modules take the family's numbers from `family.rs`, which the
+layer's `build.rs` writes from every MCU table of the family (they must
+agree): the GPIO base, stride and port clock bit, the IWDG base, the
+reset register and flag masks, and for a table with `[clock]` the clock
+tree and, per kind (USART, SPI, I2C, TIM), each instance's base, clock
+enable and kernel clock. `gpio`, `pwm` (timer bases, clocks, enables),
+`onewire` (TIM7), `watchdog` (reset cause) and `dshot` (core clock) use
+them; on the F4 the same constants keep their old values, so the F405
+binary is unchanged. Not on the H7 yet: the board image's place (BC7e;
+`board::IMAGE_ADDR` is the F4's sector 11), the ROM DFU, USB, DShot and
+its capture.
 
 ## Platform layer (`crates/platform-embassy/src`)
 
@@ -108,7 +133,9 @@ wired in code, and that lives in the firmware's `main.rs`, not here. The
 layer owns no interrupts and no tasks: each function runs in the context
 of whoever calls it, listed below. Clock assumptions are constants in the
 files: 168 MHz system clock, APB1 42 MHz, APB2 84 MHz (set by the
-firmware's clock configuration).
+firmware's clock configuration). The table below describes the F4 files;
+the H7 files and their clock tree from the MCU table are in
+[Building for an MCU family](#building-for-an-mcu-family).
 
 | File | What it does | Hardware | Called by (context) |
 |---|---|---|---|
@@ -198,8 +225,8 @@ reset stops it, so the DFU path is unaffected.
 
 **After a watchdog or brown-out reset** the core refuses to arm
 (`UnexpectedReset`) until a deliberate restart; disarm is always allowed.
-What to do after a reset *in the air* (ArduPilot resumes armed) is an open
-decision.
+What to do after a reset *in the air* is an open decision (to be settled
+against PX4's behaviour, DL57).
 
 **Virtual:** `sim-runner` models the same watchdog on simulated time;
 `Sim::hang_core` stops the core, and the restarted core is disarmed with

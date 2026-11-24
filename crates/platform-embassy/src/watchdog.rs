@@ -18,15 +18,17 @@ const KEY_START: u32 = 0xCCCC;
 const KEY_UNLOCK: u32 = 0x5555;
 const KEY_FEED: u32 = 0xAAAA;
 
-const RCC_CSR: *mut u32 = 0x4002_3874 as *mut u32;
-const CSR_RMVF: u32 = 1 << 24;
-const CSR_BORRSTF: u32 = 1 << 25;
-const CSR_PINRSTF: u32 = 1 << 26;
-const CSR_PORRSTF: u32 = 1 << 27;
-const CSR_SFTRSTF: u32 = 1 << 28;
-const CSR_IWDGRSTF: u32 = 1 << 29;
-const CSR_WWDGRSTF: u32 = 1 << 30;
-const CSR_LPWRRSTF: u32 = 1 << 31;
+// The reset status register and its flags (the MCU table's `[reset]`;
+// RCC_CSR on the F4, RCC_RSR on the H7).
+const RCC_CSR: *mut u32 = crate::family::RESET_REGISTER as *mut u32;
+const CSR_RMVF: u32 = crate::family::RESET_CLEAR;
+const CSR_BORRSTF: u32 = crate::family::RESET_BROWNOUT;
+const CSR_PINRSTF: u32 = crate::family::RESET_PIN;
+const CSR_PORRSTF: u32 = crate::family::RESET_POWER_ON;
+const CSR_SFTRSTF: u32 = crate::family::RESET_SOFTWARE;
+const CSR_IWDGRSTF: u32 = crate::family::RESET_WATCHDOG;
+const CSR_WWDGRSTF: u32 = crate::family::RESET_WINDOW_WATCHDOG;
+const CSR_LPWRRSTF: u32 = crate::family::RESET_LOW_POWER;
 
 /// Nominal timeout, ms (LSI / 32 = 1 kHz tick).
 pub const TIMEOUT_MS: u32 = 50;

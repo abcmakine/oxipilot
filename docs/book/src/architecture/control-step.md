@@ -218,7 +218,7 @@ is maybe landed (ADR-0030), then takes one branch per mode:
 | Mode | Setpoint | Thrust | Landing input |
 |---|---|---|---|
 | Manual | body rates from the sticks with `expo` (`AttitudeController::update_rate`) | stick, no tilt compensation | `manual_takeoff_landing` |
-| Stabilize | `stick_attitude_setpoint`; with `STAB_YAW_HOLD` 0 (`yaw_rate_only`) `yaw_sp` follows the measured heading and `AttitudeController::update_yaw_rate` takes the yaw rate from the stick alone | stick, `tilt_compensate` | `manual_takeoff_landing` |
+| Stabilize | `stick_attitude_setpoint`; `yaw_rate_only` (always in Stabilize and AltHold, DL70): `yaw_sp` follows the measured heading and `AttitudeController::update_yaw_rate` takes the yaw rate from the stick alone | stick, `tilt_compensate` | `manual_takeoff_landing` |
 | AltHold | `stick_attitude_setpoint`, yaw as Stabilize | `althold_climb_setpoint` -> `ClimbRateController` | climb setpoint sign |
 | PositionHold | `position_attitude_setpoint` (sticks) | as AltHold | climb setpoint sign |
 | Return | `advance_return`, `position_attitude_setpoint` | to `rtl_alt_m`, then `FS_DESCENT_VEL` | descending phase |

@@ -199,7 +199,7 @@ the vehicle weighted down, `--max-throttle 0`, so the motors only idled):
 | Step | Seen in the bridge's log |
 |---|---|
 | Arm switch on | two or three arm requests, then the vehicle reports Stabilize, armed, about 1 s after the switch |
-| Left armed at idle | the vehicle disarms itself after 5 s (`DISARM_IDLE_T`); the switch still on does not arm it again |
+| Left armed at idle | the vehicle disarms itself after 2 s (`DISARM_IDLE_T`); the switch still on does not arm it again |
 | Arm switch off after 2 s | five forced disarms, 250 ms apart, until the heartbeat says disarmed |
 | Stop switch on after 2 s | four forced disarms until the heartbeat says disarmed |
 | Arm switch cycled with the stop switch on | no arm request |

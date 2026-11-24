@@ -4,7 +4,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	39693 insns	126434 bytes	173 functions
+# total	39549 insns	126206 bytes	173 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
@@ -21,7 +21,7 @@ fn	13	34	0	<oxi_drivers::imu::bmi088::I2cPort<B> as oxi_drivers::imu::bmi088::Po
 fn	285	792	0	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction
 fn	93	260	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
-fn	2486	7592	0	TIM6_DAC
+fn	2486	7600	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -62,30 +62,30 @@ fn	23	62	0	core::ops::range::RangeInclusive<Idx>::contains
 fn	12	34	0	core::result::Result<T,E>::map_err
 fn	156	378	0	core::str::converts::from_utf8
 fn	304	992	0	core_allocation::desaturate
-fn	250	744	0	core_autopilot::Autopilot::arm_reject_reason
-fn	118	396	0	core_autopilot::Autopilot::begin_item
+fn	248	740	0	core_autopilot::Autopilot::arm_reject_reason
+fn	122	404	0	core_autopilot::Autopilot::begin_item
 fn	38	106	0	core_autopilot::Autopilot::can_return
-fn	5674	19204	0	core_autopilot::Autopilot::control
-fn	267	916	0	core_autopilot::Autopilot::end_hop
+fn	5662	19168	0	core_autopilot::Autopilot::control
+fn	267	912	0	core_autopilot::Autopilot::end_hop
 fn	86	254	0	core_autopilot::Autopilot::enter_failsafe
 fn	157	446	0	core_autopilot::Autopilot::enter_land
-fn	123	384	0	core_autopilot::Autopilot::enter_return
-fn	1372	4316	0	core_autopilot::Autopilot::handle_command
+fn	124	384	0	core_autopilot::Autopilot::enter_return
+fn	1386	4348	0	core_autopilot::Autopilot::handle_command
 fn	161	400	0	core_autopilot::Autopilot::handle_commands
-fn	640	2196	0	core_autopilot::Autopilot::position_attitude_setpoint
+fn	641	2200	0	core_autopilot::Autopilot::position_attitude_setpoint
 fn	101	312	0	core_autopilot::Autopilot::rc_ok
-fn	156	448	0	core_autopilot::Autopilot::set_mode
+fn	153	444	0	core_autopilot::Autopilot::set_mode
 fn	120	338	0	core_autopilot::Autopilot::start_mission
-fn	5677	17984	0	core_autopilot::Autopilot::step
+fn	5550	17828	0	core_autopilot::Autopilot::step
 fn	46	142	0	core_autopilot::Autopilot::stick
 fn	241	792	0	core_autopilot::Autopilot::stick_attitude_setpoint
 fn	33	104	0	core_autopilot::Autopilot::tilt_rad
-fn	353	1196	0	core_autopilot::Autopilot::update_landed
+fn	356	1208	0	core_autopilot::Autopilot::update_landed
 fn	89	324	0	core_autopilot::accel_cal::AccelCal::result
 fn	58	180	0	core_autopilot::params::battery
-fn	510	1314	0	core_autopilot::params::motor_outputs_valid
+fn	509	1310	0	core_autopilot::params::motor_outputs_valid
 fn	97	264	0	core_autopilot::params::rc_channels_valid
-fn	216	600	0	core_autopilot::params::set_vec3
+fn	196	524	0	core_autopilot::params::set_vec3
 fn	26	88	0	core_compliance::Compliance::limit_climb
 fn	40	136	0	core_compliance::Compliance::outward_unit
 fn	148	560	0	core_control::AttitudeController::rate_setpoint
@@ -93,7 +93,7 @@ fn	64	246	0	core_control::AttitudeController::reset
 fn	27	80	0	core_control::AttitudeController::update
 fn	423	1580	0	core_control::AttitudeController::update_rate
 fn	54	180	0	core_control::AttitudeController::update_yaw_rate
-fn	62	208	0	core_control::ClimbRateController::update
+fn	59	200	0	core_control::ClimbRateController::update
 fn	12	28	0	core_control::attitude_from_euler
 fn	31	108	0	core_control::tilt_compensate
 fn	1427	5200	0	core_estimator::Estimator::flush_cov
@@ -164,7 +164,7 @@ fn	1362	3762	0	oxi_log::write_outputs
 fn	31	86	0	oxi_params::check
 fn	37	134	0	platform_embassy::board::rotate
 fn	84	248	0	platform_embassy::dshot::Dshot::send
-fn	291	840	0	platform_embassy::dshot::Dshot::send_bidirectional
+fn	292	840	0	platform_embassy::dshot::Dshot::send_bidirectional
 fn	52	148	0	platform_embassy::dshot::frame
 fn	21	52	0	platform_embassy::gpio::Pin::set
 fn	9	20	0	platform_embassy::i2c::I2cBus::clear
@@ -338,7 +338,7 @@ call	2	core_autopilot::Autopilot::handle_command	core_control::AttitudeControlle
 call	19	core_autopilot::Autopilot::handle_command	core_estimator::Estimator::state
 call	2	core_autopilot::Autopilot::handle_command	core_types::event::EventQueue::push
 call	1	core_autopilot::Autopilot::handle_command	fmaxf
-call	2	core_autopilot::Autopilot::handle_command	fminf
+call	1	core_autopilot::Autopilot::handle_command	fminf
 call	7	core_autopilot::Autopilot::handle_commands	core_autopilot::Autopilot::handle_command
 call	5	core_autopilot::Autopilot::handle_commands	core_types::event::EventQueue::push
 call	2	core_autopilot::Autopilot::position_attitude_setpoint	(cold path)
@@ -390,7 +390,7 @@ call	1	core_autopilot::Autopilot::step	core_estimator::Estimator::update
 call	1	core_autopilot::Autopilot::step	core_math::ext::wrap_pi
 call	1	core_autopilot::Autopilot::step	core_mission::Mission::get
 call	1	core_autopilot::Autopilot::step	core_types::actuator::ActuatorSet::sanitize
-call	39	core_autopilot::Autopilot::step	core_types::event::EventQueue::push
+call	40	core_autopilot::Autopilot::step	core_types::event::EventQueue::push
 call	4	core_autopilot::Autopilot::step	core_types::param::ParamId::as_str
 call	1	core_autopilot::Autopilot::step	core_types::rc::RcInput::normalized
 call	1	core_autopilot::Autopilot::step	core_types::sensor::ImuSample::is_plausible

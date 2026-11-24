@@ -15,7 +15,10 @@
 //!
 //! [`ParamSet::encode`] / [`ParamSet::load`] are the storage format the
 //! platform writes to flash: names are stored with the values, so a table
-//! that gained or lost parameters still loads what it recognises.
+//! that gained or lost parameters still loads what it recognises. The
+//! magic carries the format version; a parameter whose unit or encoding
+//! changed says in its [`Convert`] how a value saved in an older format
+//! reads in the new one (DL69).
 //! [`store`] keeps those images power-safe in two flash slots (ADR-0034).
 
 #![no_std]
@@ -40,6 +43,64 @@ pub struct ParamDef {
     pub unit: &'static str,
     /// One-line description.
     pub doc: &'static str,
+    /// How a value saved before this parameter's unit or encoding last
+    /// changed is read ([`Convert::Same`] for nearly all).
+    pub convert: Convert,
+}
+
+/// How [`ParamSet::load`] reads a value saved in an image of an older
+/// storage format, for a parameter whose unit or encoding changed with a
+/// later format. Values in an image of format `before` or newer load as
+/// they are.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Convert {
+    /// Unchanged since the first format.
+    Same,
+    /// The integer encoding changed with format `before`: an older value
+    /// `old` loads as `new` for each `(old, new)` pair; an older value not
+    /// listed is skipped (the parameter keeps its current value).
+    Remap {
+        /// First format that stores the new encoding.
+        before: u8,
+        /// `(old, new)` pairs.
+        map: &'static [(i32, i32)],
+    },
+    /// The unit changed with format `before`: an older value `x` loads as
+    /// `x * scale + offset`.
+    Linear {
+        /// First format that stores the new unit.
+        before: u8,
+        /// Factor from the old unit to the new.
+        scale: f32,
+        /// Offset added after the factor, in the new unit.
+        offset: f32,
+    },
+}
+
+impl Convert {
+    /// The value `v` saved in storage format `format`, in today's unit or
+    /// encoding; `None` if it has no counterpart (skipped on load).
+    #[must_use]
+    pub fn apply(self, format: u8, v: ParamValue) -> Option<ParamValue> {
+        match (self, v) {
+            (Self::Remap { before, map }, ParamValue::I32(x)) if format < before => map
+                .iter()
+                .find(|(old, _)| *old == x)
+                .map(|(_, new)| ParamValue::I32(*new)),
+            (
+                Self::Linear {
+                    before,
+                    scale,
+                    offset,
+                },
+                ParamValue::F32(x),
+            ) if format < before => Some(ParamValue::F32(x * scale + offset)),
+            (Self::Remap { before, .. } | Self::Linear { before, .. }, _) if format < before => {
+                None
+            }
+            _ => Some(v),
+        }
+    }
 }
 
 /// Why a change was refused.
@@ -64,8 +125,14 @@ pub enum StorageError {
     BadChecksum,
 }
 
-/// Storage magic and format version.
-pub const STORAGE_MAGIC: [u8; 4] = *b"OXP1";
+/// Storage format this build writes: the last byte of the magic, an
+/// ASCII digit. 1 until 2026-11-24; 2 since the PX4 units and encodings
+/// of DL69 (a format-1 image is converted on load, [`Convert`]).
+pub const STORAGE_FORMAT: u8 = 2;
+/// Storage magic and format version (`OXP` and [`STORAGE_FORMAT`]).
+pub const STORAGE_MAGIC: [u8; 4] = [b'O', b'X', b'P', b'0' + STORAGE_FORMAT];
+/// Oldest storage format [`ParamSet::load`] still reads.
+pub const STORAGE_FORMAT_OLDEST: u8 = 1;
 /// Bytes per stored entry: name (16) + type tag (1) + value (4).
 pub const ENTRY_LEN: usize = 21;
 /// Header (magic + count) and trailer (CRC-32) bytes.
@@ -202,14 +269,17 @@ impl<const N: usize> ParamSet<N> {
         n
     }
 
-    /// Loads a storage image over the current values. Unknown names and
-    /// values that fail validation are skipped (they keep their current
-    /// value); returns `(applied, skipped)`.
+    /// Loads a storage image over the current values. An image of an
+    /// older format has each value converted as its definition's
+    /// [`Convert`] says. Unknown names, values without a counterpart in
+    /// the new encoding and values that fail validation are skipped (they
+    /// keep their current value); returns `(applied, skipped)`.
     ///
     /// # Errors
     /// Malformed image or checksum mismatch; the table is then untouched.
     pub fn load(&mut self, image: &[u8]) -> Result<(usize, usize), StorageError> {
         let n = image_len(image)?;
+        let format = image[3].wrapping_sub(b'0');
         let data = &image[..n];
         let count = usize::from(u16::from_le_bytes([image[4], image[5]]));
         let (mut applied, mut skipped) = (0, 0);
@@ -218,8 +288,15 @@ impl<const N: usize> ParamSet<N> {
             let mut name = [0u8; 16];
             name.copy_from_slice(&e[..16]);
             let raw = [e[17], e[18], e[19], e[20]];
+            let id = ParamId::from_bytes(name);
             let ok = value_from_bytes(e[16], raw)
-                .is_some_and(|v| self.set(&ParamId::from_bytes(name), v, false).is_ok());
+                .and_then(
+                    |v| match self.index_of(&id).and_then(|i| self.defs.get(i)) {
+                        Some(d) => d.convert.apply(format, v),
+                        None => Some(v),
+                    },
+                )
+                .is_some_and(|v| self.set(&id, v, false).is_ok());
             if ok {
                 applied += 1;
             } else {
@@ -269,7 +346,11 @@ fn value_from_bytes(tag: u8, raw: [u8; 4]) -> Option<ParamValue> {
 /// Missing magic or truncated ([`StorageError::BadFormat`]), checksum
 /// mismatch ([`StorageError::BadChecksum`]).
 pub fn image_len(image: &[u8]) -> Result<usize, StorageError> {
-    if image.len() < STORAGE_OVERHEAD || image[..4] != STORAGE_MAGIC {
+    let formats = b'0' + STORAGE_FORMAT_OLDEST..=b'0' + STORAGE_FORMAT;
+    if image.len() < STORAGE_OVERHEAD
+        || image[..3] != STORAGE_MAGIC[..3]
+        || !formats.contains(&image[3])
+    {
         return Err(StorageError::BadFormat);
     }
     let count = usize::from(u16::from_le_bytes([image[4], image[5]]));

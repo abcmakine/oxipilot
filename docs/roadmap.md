@@ -59,8 +59,10 @@ As of 2026-11-21 (the entries below keep the dates they were written on):
   autopilots and what is still open are in
   `docs/reference-comparison-2026-11-21.md`.
 - The H7 port: the bench board is a Cube Orange (STM32H743, one core), read
-  from the running autopilot; board schema S1 and its board file are data
-  only so far (BC7b), nothing has been written to that board.
+  from the running autopilot. Its firmware builds and links (BC7c, BC7d:
+  the `mcu-stm32h743` feature, clock, link layout and drivers from the MCU
+  table, gate `h7` builds it and checks its size); nothing has been written
+  to that board, and BC7e (boot on the Cube, USB) is next.
 - The plan's Phase 1 gate is: stabilize and position-hold flight on the
   F405, 20 hours of cumulative flight, flash under budget.
 
@@ -95,7 +97,7 @@ is in flight configuration.
 | A8 | VTX with a battery | Band, channel, power and pit mode change on the transmitter; the full power list is shown | board, battery |
 | A9 | Status LED patterns | Each state in `board-image.md` shows its pattern | board |
 | A10 | RC switch setup with Detect | A switch is found and assigned from OxiDeck; six mode slots follow the switch | board |
-| A11 | Flight configuration | `BENCH_PROFILE` 0, `DISARM_IDLE_T` 5, calibration saved, parameters saved and reloaded after a power cycle | board |
+| A11 | Flight configuration | `BENCH_PROFILE` 0, the vehicle's own settings (the Crazyflie's in `docs/vehicles/crazyflie-2-1.md`, `DISARM_IDLE_T` 5 among them), calibration saved, parameters saved and reloaded after a power cycle | board |
 
 Gate A: A2-A11 ticked in `docs/work-packages.md` with what was seen.
 
@@ -221,7 +223,7 @@ Goal: other people can use it. Runs partly in parallel with C and D.
 | E15 | Stock ESC tools over USB (ADR-0018) | esc-configurator and the AM32 configurator read and write ESC settings through our USB port (MSP 4-way passthrough); interlocks reviewed for writes | code, board |
 | E16 | OxiDeck ESC card | OxiDeck shows E14's results per output (read-only); settings stay in the stock tools | code |
 | E17 | Effectiveness-matrix allocation (ADR-0019) | The mixer built from B at boot flies the bench checks of A on the board (motor order, roll/pitch/yaw response) as the old mixer did; `ALLOC_AIRMODE` 0 and 2 checked props-off. Host side written 2026-11-17 (equivalent to the old mixer in the default airmode) | code, board |
-| E18 | Yaw as a rate in Stabilize and AltHold (`STAB_YAW_HOLD`) | Default 0: the yaw stick is a yaw rate and nothing holds the heading (Betaflight angle mode); 1 holds it as before. On the bench no heading error is left to drive the yaw after a yaw stick input or a hand turn (the yaw outputs are not quiet while the rate loop cycles; that is B12). Host side written 2026-11-17 | code, board |
+| E18 | Yaw as a rate in Stabilize and AltHold | The yaw stick is a yaw rate and nothing holds the heading, as PX4's Stabilized; the `STAB_YAW_HOLD` option of 2026-11-17 was removed on 2026-11-24 (DL70). On the bench no heading error is left to drive the yaw after a yaw stick input or a hand turn (the yaw outputs are not quiet while the rate loop cycles; that is B12). Host side written 2026-11-17 | code, board |
 | E21 | Analog OSD (ADR-0027) | The MAX7456 on the GEPRC draws battery, cell voltage, mode, armed state, the pre-arm reason, flight time, height, climb rate, throttle, RC link, satellites, heading, a horizon and a crosshair over the camera; PAL/NTSC from the camera; a brown-out of the chip is recovered; the layout is read and moved over MAVLink component 157 and kept by Save. Code done 2026-11-18 (host-tested, firmware builds for both boards, not on the board); the OxiDeck page is a separate job | code, board |
 
 ## Phase F - More than a quadcopter (plan Phase 2)
@@ -258,8 +260,8 @@ the ADR's staged plan P1..P8; the mechanism is not limited to two cores.
 | BC4 | P4: generated `topics.rs`, the firmware's topics typed from the placement | All `Local` on the F405; hotpath and size equal. Done 2026-11-21 on the host and in the firmware build: every topic `Local`, flash and RAM size and hotpath on the old baselines; an `Smp` alias so far only in host tests (no topic is `plain`, no multi-core executor), ADR-0031 "P4 as built" | code |
 | BC5 | P5: inventory of the other shared state (atomics, `embassy-sync` statics, the log rings) | Each item a topic or declared single-core; a host lint that a static is touched by one image's tasks only. Done 2026-11-21 on the host: 207 statics, 16 topics and 191 in the `tasks.toml` `[[shared]]` inventory (34 single-core, 111 shared within an image, 43 single-core until reworked, 3 constant); boardlint rejects a single-core static across cores and any static across images, and checks the inventory against the source; F405 hotpath and size unchanged; ADR-0031 "P5 as built" | code |
 | BC6 | P6: `Shm` lane: `#[repr(C)]` ring, shared header with a layout hash, linker section from the MCU's `[shared]`; the RP2350 question revisited | Host tests (layout hash, two images over one buffer). Done 2026-11-21 on the host: the ring as a word layout (no `#[repr(C)]` type), the region handed in at init, the hash from the manifest and the types' shape fingerprints, the fit in boardlint, the memory.x fragment generated but not linked; RP2350 deferred again by the owner; F405 hotpath and size unchanged; ADR-0031 "P6 as built" | code, owner |
-| BC7 | P7: single-core H7 port, everything on the M7 (part of F7); plan and packages BC7a..BC7f in ADR-0033 (BC7a, design and data, done; BC7b, schema S1 on the host, done 2026-11-21; BC7c, build plumbing, done 2026-11-24: `mcu-*` features, the `h7/` stub skeleton, family constants from the table, gate `h7` type-checks the Cube Orange firmware, F405 code unchanged, hotpath and size equal, DL66). The bench board is a Cube Orange (STM32H743, one core): BC7c..BC7f target `mcu/stm32h743.toml` and `boards/cube-orange.toml` first (ADR-0033 note of 2026-11-21) | Its own work package; the F405 untouched | code, board |
-| BC8 | P8: the M4 image (link and log on the M4, the M7 runs the control step): second build, `init_secondary`, MPU, HSEM doorbell | On a Cube Orange+ (H757) bench: no such board on the bench today; `mcu/stm32h757.toml` and `boards/cube-orange-plus.toml` are kept valid for it | code, board |
+| BC7 | P7: single-core H7 port, everything on the M7 (part of F7); plan and packages BC7a..BC7f in ADR-0033 (BC7a, design and data, done; BC7b, schema S1 on the host, done 2026-11-21; BC7c, build plumbing, done 2026-11-24: `mcu-*` features, the `h7/` stub skeleton, family constants from the table, gate `h7` type-checks the Cube Orange firmware, F405 code unchanged, hotpath and size equal, DL66; BC7d, the H7 platform on the host, done 2026-11-24: clock 400 MHz and link layout from the table, USART v4 with DMAMUX, SPI v4, I2C v2, the H7 firmware links and fits, F405 ELF byte-identical; nothing run on the board; next BC7e, boot on the Cube: packer, bootloader hand-over, USB, the board image's place). The bench board is a Cube Orange (STM32H743, one core): BC7c..BC7f target `mcu/stm32h743.toml` and `boards/cube-orange.toml` first (ADR-0033 note of 2026-11-21) | Its own work package; the F405 untouched | code, board |
+| BC8 | P8: the M4 image (link and log on the M4, the M7 runs the control step): second build, `init_secondary`, MPU, HSEM doorbell; and what BC7d left for the H757: the direct-SMPS supply, `init_primary`, the M4 park stub, an `mcu-stm32h757` feature | On a Cube Orange+ (H757) bench: no such board on the bench today; `mcu/stm32h757.toml` and `boards/cube-orange-plus.toml` are kept valid for it | code, board |
 
 A separate measured package after BC1, not part of it: a one-call read of
 a latest value and its number for the control interrupt (one critical
@@ -284,7 +286,7 @@ work yet.
 
 | Id | Question | Where it bites | Raised |
 |---|---|---|---|
-| OD1 | **Vehicle class.** Should a board carry only what its vehicle class uses? Today one firmware serves every frame (ADR-0016) and F2 says "class by parameter, without reflashing". The other way, as PX4 does with the modules a board file lists: every parameter carries a class tag (common, multirotor, plane, rover), the class is chosen at build time, and the board file says which classes the board is for, so a plane board holds no multirotor code or parameters. Measured today: 95 parameters cost 2005 B of flash, so the parameters are cheap; the code behind them and the parameter list the user sees are the real cost. The tag is cheap to add early; the split waits for a second class and a size measurement. | F2, F3, F4; the parameter table and `paramgen`; the ground station's parameter pages | 2026-11-20, owner |
+| OD1 | **Vehicle class. Decided 2026-11-24 (DL71; ADR-0016 "Amendment (2026-11-24)"): yes, the board file lists its classes and the firmware is built for a set of classes.** As raised: should a board carry only what its vehicle class uses? Today one firmware serves every frame (ADR-0016) and F2 says "class by parameter, without reflashing". The other way, as PX4 does with the modules a board file lists: every parameter carries a class tag (common, multirotor, plane, rover), the class is chosen at build time, and the board file says which classes the board is for, so a plane board holds no multirotor code or parameters. Measured today: 95 parameters cost 2005 B of flash, so the parameters are cheap; the code behind them and the parameter list the user sees are the real cost. The tag is cheap to add early; the split waits for a second class and a size measurement. | F2, F3, F4; the parameter table and `paramgen`; the ground station's parameter pages | 2026-11-20, owner |
 
 ## Gaps found against the references (2026-11-21)
 

@@ -463,7 +463,10 @@ vehicle):
   control and landing detection, level attitude, no time limit (the
   ground station sends Land; the "optional time limit" sketched in 6.2 B
   was not added, so `RC_NEED` and `TKO_ALT_MAX` are the only new
-  parameters).
+  parameters). Amended 2026-11-24 (DL70): `TKO_ALT_MAX` is no longer a
+  ceiling but PX4's take-off altitude (`MIS_TAKEOFF_ALT`, 2.5 m), the
+  height a take-off without a height climbs to; the Crazyflie keeps 2 m
+  as its own setting (`docs/vehicles/crazyflie-2-1.md`).
 - **Bench profile**: a take-off with the propellers off is accepted; the
   climb controller winds the motors up to the bench limit (30 % then, 50 % since 2026-11-19), Land
   brings them down, the 60 s arm limit still holds.
