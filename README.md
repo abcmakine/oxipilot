@@ -1,38 +1,51 @@
-<p align="center"><img src="docs/assets/logo.svg" width="128" alt="Oxipilot logo"></p>
+<p align="center"><img src="docs/assets/logo.svg" width="160" alt="Oxipilot logo: an orange rounded diamond around a white ring crossed by a bar"></p>
 
-# Oxipilot
+<h1 align="center">Oxipilot</h1>
 
-An open-source autopilot written in Rust, with one core for air, land and sea
-vehicles.
+<p align="center">An autopilot for air, land and sea vehicles, written in <code>no_std</code> Rust.</p>
 
-## Status (2026-11-21)
+Oxipilot is one control core for multirotors, fixed wings, rovers and boats.
+The core is a plain Rust library with no allocation, no global state and no
+clock of its own: `Autopilot::step(t, &Inputs) -> Outputs` takes time as an
+argument, so the same code runs on a flight controller, in the simulator and
+in the log replay tool. Underneath it runs bare metal on
+[Embassy](https://embassy.dev) rather than on an RTOS, and the hardware is
+described in tables, not code: a board file and an MCU capability table are
+checked at build time and turned into a board image the firmware reads at
+boot. The flight behaviour and the meaning of the parameters follow PX4's,
+so its tuning knowledge applies; the code, the names and the platform
+underneath are the project's own.
 
-Phase 1, before the first flight: **nothing has flown a real flight yet.**
+> **Status: nothing has flown a real flight yet.** The firmware runs on one
+> bench board with the propellers off; flight modes are exercised in
+> simulation only.
 
-- **In simulation** (built-in physics and JSBSim): Stabilize, AltHold,
-  PositionHold, Return, Land, the PX4-style failsafe chain, GNSS-free
-  flight, the commanded take-off and the thrust hop, MAVLink 2.
-- **Control law:** the InEKF estimator feeding PX4's cascade, attitude P
-  and rate PID with PX4's take-off handling and hover thrust estimate
-  (ADR-0030, which replaced the earlier INDI rate law), into a mixer that
-  is the pseudo-inverse of the frame's effectiveness matrix (ADR-0019).
-- **GEPRC F405** (bench, propellers off): runs the current main. Seen on
-  it: the 1 kHz loop, IMU, barometer, ExpressLRS receiver with arm and mode
-  switches, DShot motor order and direction, the on-board log and its
-  download, parameters in flash, VTX control, the pre-arm report, a 6S
-  battery voltage read against a multimeter, arming with RC.
-- **Crazyflie 2.1+** (the first-flight vehicle, ADR-0024): flashed, linked
-  over its radio and Bluetooth, thrust hops done. Repeated 70 % hops on
-  2026-11-21 tipped over during the ramp down; the root cause is open.
-- **Code only**, not verified on a board: GNSS, compass and its
-  calibration, the hover thrust learned in flight, the battery levels on a
-  real discharge, bidirectional DShot replies.
+## Where it stands
 
-Details and dates: [`docs/work-packages.md`](docs/work-packages.md); what
-comes next: [`docs/roadmap.md`](docs/roadmap.md). How it works and how to
-contribute: the developer guide in [`docs/book`](docs/book/src/SUMMARY.md)
-(`mdbook serve docs/book`), starting with its
-[Start here](docs/book/src/introduction.md#start-here) reading path.
+| | What | Where it was seen |
+|---|---|---|
+| **On the bench** | 1 kHz control step, IMU, barometer, ExpressLRS receiver with arm and mode switches, DShot motor order and direction, on-board log and its download, parameters in flash, accelerometer and gyro calibration, pre-arm report, battery voltage, arming from RC | GEPRC F405, propellers off |
+| **In simulation** | Stabilize, altitude hold, position hold, Return, Land, the failsafe chain, geofence, dead reckoning without GNSS, MAVLink 2 to a ground station, bit-exact log replay | built-in physics and JSBSim |
+| **Code only** | GNSS, compass and its calibration, learned hover thrust, battery levels on a real discharge, bidirectional DShot | not verified on hardware |
+| **Building** | A new 24-state estimator, replacing today's invariant EKF ([ADR-0041](docs/adr/0041-estimator-follows-ekf2.md)) | in progress |
+| **Links, not run** | STM32H743 firmware (Cube Orange) | builds and links; never written to a board |
+| **Planned** | OxiBoot, the project's own bootloader ([ADR-0042](docs/adr/0042-own-bootloader.md)); vehicle classes chosen per board ([DL71](docs/decision-log.md)); first flight | designed, not built |
+
+Dates and details: [`docs/roadmap.md`](docs/roadmap.md) ("Where we are").
+
+## What is new in it
+
+- **A `no_std` Rust core** that is a pure function of time and inputs: no
+  allocation after init, no `f64`, no panics, two instances side by side.
+- **Embassy instead of an RTOS** for I/O; the control step itself runs in a
+  timer interrupt, not in async code ([ADR-0002](docs/adr/0002-kontrol-dongusu-executor-disinda.md)).
+- **One firmware across boards, from tables.** A new flight controller is a
+  TOML file under `boards/`, checked by `boardlint` against the MCU table
+  and the driver and task manifests.
+- **A typed message bus resolved at compile time:** a topic is a struct
+  field, with no registry and no lookup by name at run time.
+- **Replayable logs:** an input-complete log re-runs through the core and
+  must reproduce the outputs exactly.
 
 ## How it fits together
 
@@ -40,103 +53,52 @@ contribute: the developer guide in [`docs/book`](docs/book/src/SUMMARY.md)
 firmware, sim-runner and host tools run the core; the core never depends
 on the HAL](docs/book/src/diagrams/layers.svg)
 
-The core (`core-*`) is a pure function of time and inputs; the firmware,
-the simulator and the replay tool are the only things that call it.
-Hardware reaches it only through the platform side, and the ground station
-only through MAVLink 2.
+The core (`crates/core-*`) never sees the hardware layer ([ADR-0003](docs/adr/0003-cekirdek-rtos-bagimsizligi.md)). The
+firmware, the simulator and the replay tool are the only callers of
+`Autopilot::step`. The ground station,
+[OxiDeck](https://github.com/abcmakine/oxideck), is a separate project
+that talks to the vehicle over MAVLink 2 only.
 
-![One control step: the TIM6 interrupt reads the clock once, gathers the
-newest sensor samples into Inputs, calls Autopilot::step (estimator,
-modes and failsafe, attitude P, rate PID, mixer) and hands the Outputs to
-the motors, the log and the telemetry](docs/book/src/diagrams/control-step.svg)
+## Boards
 
-One control step runs in a timer interrupt, not in async code: the clock
-is read once, the newest samples go into `Inputs`, and
-`Autopilot::step` returns the motor commands. More diagrams (tasks and
-topics, board files to boot, modes and failsafe, log and replay) are in
-the developer guide.
+| Board | MCU | State |
+|---|---|---|
+| GEPRC GEP-F405-HD v1 | STM32F405 | runs on the bench (propellers off) |
+| CubePilot Cube Orange | STM32H743 | board file done; firmware links, not yet run |
+| CubePilot Cube Orange+ | STM32H757 | board file only |
 
-## Why
+Adding a board: [book, "Add a board"](docs/book/src/guides/add-board.md).
 
-- **One binary, boards by configuration.** Adding a flight controller is one
-  TOML file, checked against the MCU capability table, the driver manifest
-  and the task manifest, and turned into a board image the firmware reads
-  at boot; no code change. A rebuild is needed only for a board that keeps
-  its own bootloader (the Crazyflie) or places tasks on other cores.
-- **Tiered capability, one code base.** The same source from STM32F405 up to
-  Cortex-A, scaled by compile-time features. Tier 0 is not a stripped-down
-  fork.
-- **Domain-independent core.** An invariant EKF (InEKF) estimator and PX4's
-  cascaded control (attitude P, rate PID; ADR-0030). The vehicle type lives only in the vehicle plug-in layer:
-  multirotor, fixed wing, rover, USV.
-- **Compliance by design.** Geofence, Remote ID and traffic-management
-  integration are an isolated module that can be verified on its own, not
-  sprinkled through the control loop.
-- **Deterministic and replayable.** `Autopilot::step(t, &Inputs) -> Outputs`
-  is a pure function: time is an argument, there is no global state and no
-  allocation after init. Input-complete logs replay bit for bit.
+## Build and run
 
-## Tier profiles
+The toolchain is pinned in `rust-toolchain.toml`.
 
-| | Tier 0 | Tier 1 | Tier 2 |
-|---|---|---|---|
-| Target | F405/F411 | F7/H7 | Linux / Cortex-A |
-| Estimation | Reduced InEKF (15 states) | Full InEKF | VIO / SLAM fusion |
-| Control | Cascade (rate PID) | Cascade + TinyMPC | + learned policy |
-| Compliance module | full | full | full |
+```sh
+cargo test                                                   # host tests
+cargo run --release -p sim-runner -- --alt 10 --duration 3   # a short simulated flight
+cargo run --release -p sim-runner -- --scenario scenarios    # the TOML scenarios
+cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14550   # simulator + ground station
+cd crates/firmware && cargo build --release                  # F405 firmware
+```
 
-## Repository layout
+The firmware is outside the main workspace; flashing a board is described
+in the book's [getting started](docs/book/src/getting-started/board.md).
 
-    crates/core-*          core: estimation, control, allocation, vehicle, mission,
-                           compliance, autopilot; no_std, NO HAL dependency, host-tested
-    crates/bus, params, log, drivers, report, osd
-                           platform side: topics, parameter store, flight log,
-                           drivers over the HAL traits, MAVLink reports, analog OSD
-    crates/hal, board, mavlink, plain, crtp, esc
-                           interfaces: HAL traits, board files and image,
-                           MAVLink 2, safe word conversion, Crazyflie link, ESC link
-    crates/platform-*      Embassy (STM32F4) platform; host and HIL are placeholders
-    crates/firmware        the binary: the only place everything is wired together;
-                           tasks.toml is its task manifest
-    sim/                   physics, sensor and vehicle models, runner, JSBSim bridge
-    scenarios/             TOML scenarios: regression, battery, ground station
-    tools/                 boardlint, fwstamp, hotpath, logdec, logget, msp-bench,
-                           paramgen, replay, sizecheck (placeholder), ci/kapilar.sh
-    boards/                board definition TOMLs (GEPRC F405, Crazyflie 2.1, example)
-    mcu/                   MCU capability tables
-    docs/                  developer guide (book/), ADRs (adr/), plan, roadmap,
-                           work packages
+## Documentation
 
-The ground control station, **OxiDeck**, lives in its own repository and
-talks to the autopilot only over MAVLink 2 (ADR-0011).
+The developer book is in [`docs/book`](docs/book/src/SUMMARY.md)
+(`mdbook serve docs/book`); its
+[Start here](docs/book/src/introduction.md#start-here) path gives the whole
+system in five pages. Design decisions are ADRs in [`docs/adr`](docs/adr/),
+indexed in the book's [decisions page](docs/book/src/contributing/decisions.md).
 
-## Binding rules
+## Contributing
 
-These are gates, not suggestions (ADR-0002, ADR-0003). The gates run
-locally with `bash tools/ci/kapilar.sh`; GitHub Actions is turned off for
-this repository.
+See [CONTRIBUTING.md](CONTRIBUTING.md). In short: English everywhere, the
+gates run locally with `bash tools/ci/kapilar.sh`, code from other
+autopilots is never copied, and every decision is written down.
 
-1. Core crates cannot see the HAL.
-2. Time is an argument, not a call: no `now()` in the core.
-3. No global mutable state; two autopilot instances can run side by side.
-4. No dynamic allocation after init; no `f64`; no panics in the core.
-5. A PR that exceeds the F405 size budget is rejected.
+## Licence
 
-## Development
-
-    cargo test                                        # host tests
-    cargo clippy --all-targets -- -D warnings         # lint
-    bash tools/ci/kapilar.sh                          # every gate
-    cargo run --release -p sim-runner -- --alt 10 --duration 3    # SITL flight
-    cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14550 # SITL + QGC/OxiDeck
-    cd crates/firmware && cargo build --release       # F405 binary
-
-The toolchain is pinned in `rust-toolchain.toml`; deterministic builds are a
-precondition for golden-log comparison.
-
-## License
-
-The whole repository is **BSD-3-Clause** (see `LICENSE`). Details:
-`docs/lisanslama.md` and ADR-0040.
-
-Contributions require a signed CLA (`CONTRIBUTING.md`).
+BSD-3-Clause for the whole repository ([LICENSE](LICENSE),
+[ADR-0040](docs/adr/0040-bsd-3-clause.md)).
