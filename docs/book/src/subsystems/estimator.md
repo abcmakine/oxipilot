@@ -1,9 +1,9 @@
 # Estimator (InEKF)
 
 > **This page describes today's estimator.** By decision DL59 it is to be
-> replaced by one that follows PX4's EKF2; the proposal, with the
+> replaced by one that follows PX4's EKF2; the decision, with the
 > comparison, the cost and the staged plan, is
-> ADR-0041 (Proposed, `docs/adr/0041-estimator-follows-ekf2.md`, listed
+> ADR-0041 (Accepted, DL78, `docs/adr/0041-estimator-follows-ekf2.md`, listed
 > in [Decisions](../contributing/decisions.md)). This page changes when
 > the code does.
 

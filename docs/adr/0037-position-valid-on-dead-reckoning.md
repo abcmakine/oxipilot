@@ -4,7 +4,7 @@
 **Status:** Accepted (2026-11-21, owner via the coordinator: "if the other
 flight controllers work this way, we do the same"; work package D7c,
 review item F13). SITL only, not flown.
-**See also:** ADR-0041 (Proposed, 2026-11-24): the new estimator keeps these EKF2 timeouts and restates this ADR's tests (package E3); the one-second rule for a contradicting receiver is replaced by EKF2's GNSS fault handling.
+**See also:** ADR-0041 (Accepted 2026-11-24, DL78): the new estimator keeps these EKF2 timeouts and restates this ADR's tests (package E3); the one-second rule for a contradicting receiver is replaced by EKF2's GNSS fault handling.
 
 ## Context
 

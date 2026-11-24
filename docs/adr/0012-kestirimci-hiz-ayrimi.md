@@ -2,7 +2,7 @@
 # ADR-0012: Estimator rate split - fast state, slower covariance and fusion
 
 **Status:** Accepted (2026-11-13), implemented in F15e
-**See also:** ADR-0041 (Proposed, 2026-11-24) replaces this split with EKF2's: the filter at 100 Hz on a delayed horizon, an output predictor every IMU sample, still inside the step.
+**See also:** ADR-0041 (Accepted 2026-11-24, DL78) replaces this split with EKF2's: the filter at 100 Hz on a delayed horizon, an output predictor every IMU sample, still inside the step.
 
 ## Context
 The InEKF propagates its 15x15 covariance on every IMU sample (1 kHz). On
