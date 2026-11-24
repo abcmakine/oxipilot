@@ -807,8 +807,10 @@ prediction and after every applied fusion, each variance above its
 ceiling is reduced by one zero-innovation scalar, at most 16 in one
 pass for 24 states (attitude 3, velocity 3, position 3, biases 6,
 terrain 1). The ceilings (1 rad^2, 1e6 m^2, 1 for the biases, 1e4 for
-the terrain) are not reached in normal running: none fired in the 40 s
-hover or in the tests other than the one that forces it. So the
+the terrain) are far from normal running. In the 40 s hover the
+terrain variance, the fastest-growing one, reaches about 10 m^2 of its
+1e4 m^2 (estimated from its growth per period; the reductions were not
+counted). So the
 ordinary worst is one scalar per step, about 94 us. A unit is one
 entry of the period's list, and the list can be split as finely as
 needed: in E3 the GNSS position and velocity (six scalars) can be six
