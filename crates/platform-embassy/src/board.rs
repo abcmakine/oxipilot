@@ -25,6 +25,17 @@ pub fn load() -> Result<BoardImage, ImageError> {
     BoardImage::decode(bytes)
 }
 
+/// The image's schema-S1 block (ADR-0033): supply, power switches, idle
+/// chip selects, the UART receive streams. No image or no block:
+/// [`BoardSetup::EMPTY`].
+#[cfg(feature = "stm32h7")]
+#[must_use]
+pub fn setup() -> oxi_board::image::BoardSetup {
+    // SAFETY: as in `load`.
+    let bytes = unsafe { core::slice::from_raw_parts(IMAGE_ADDR as *const u8, IMAGE_MAX) };
+    oxi_board::image::BoardSetup::decode(bytes).unwrap_or(oxi_board::image::BoardSetup::EMPTY)
+}
+
 /// Applies a board-image rotation code (see `oxi_board::image::rotation_code`)
 /// to a sensor vector, giving the vehicle body frame (FRD: x forward, y
 /// right, z down).

@@ -82,6 +82,7 @@ static PIN_CODE: [AtomicU8; MAX_OUTPUTS] =
 
 /// Base address of a timer with output channels; `None` for the timers
 /// this platform keeps for itself or that have no channels.
+#[cfg(feature = "stm32f4")]
 pub(crate) const fn base(timer: u8) -> Option<usize> {
     Some(match timer {
         1 => 0x4001_0000,
@@ -99,10 +100,43 @@ pub(crate) const fn base(timer: u8) -> Option<usize> {
     })
 }
 
+/// Base address of a timer with output channels (`[periph.timN]` of the
+/// MCU table); `None` for the timers this platform keeps for itself
+/// (TIM5 the time driver, TIM6 the control loop, TIM7 the 1-wire tick)
+/// or that the table does not list.
+#[cfg(feature = "stm32h7")]
+pub(crate) const fn base(timer: u8) -> Option<usize> {
+    match timer_instance(timer) {
+        Some(t) => Some(t.base),
+        None => None,
+    }
+}
+
+#[cfg(feature = "stm32h7")]
+const fn timer_instance(timer: u8) -> Option<crate::family::Instance> {
+    let k = timer as usize;
+    if matches!(timer, 5..=7) || k >= crate::family::TIM.len() {
+        None
+    } else {
+        crate::family::TIM[k]
+    }
+}
+
+/// Counter clock of a timer (its kernel clock from the MCU table).
+#[cfg(feature = "stm32h7")]
+#[must_use]
+pub const fn timer_clock_hz(timer: u8) -> Option<u32> {
+    match timer_instance(timer) {
+        Some(t) => Some(t.clock_hz),
+        None => None,
+    }
+}
+
 /// Counter clock of a timer as `embassy_stm32::init` sets the clocks up
 /// (168 MHz core): timers on APB2 (TIM1, TIM8..TIM11) run at 168 MHz,
 /// timers on APB1 at 84 MHz. `None` for a timer [`TimerPwm`] does not
 /// drive.
+#[cfg(feature = "stm32f4")]
 #[must_use]
 pub const fn timer_clock_hz(timer: u8) -> Option<u32> {
     match timer {
@@ -130,10 +164,15 @@ pub(crate) fn enable_clock(timer: u8) {
     }
 }
 
-/// BC7d stub: the H7's timer clocks (the MCU table's `[periph.timN]
-/// enable`) are not enabled yet.
+/// The timer's clock enable bit (`[periph.timN] enable`).
 #[cfg(feature = "stm32h7")]
-pub(crate) fn enable_clock(_timer: u8) {}
+pub(crate) fn enable_clock(timer: u8) {
+    if let Some(t) = timer_instance(timer) {
+        // SAFETY: the RCC enable register and bit of this timer (MCU
+        // table); read-modify-write of that bit only, at boot.
+        unsafe { crate::periph::set_bit(t.enable, u32::from(t.bit)) };
+    }
+}
 
 /// # Safety
 /// `addr` must be a peripheral register of this MCU.

@@ -73,7 +73,7 @@ pub const MAX_MOTORS: usize = 8;
 const MAX_PORTS: usize = 4;
 use crate::family::{GPIO_BASE, GPIO_STRIDE};
 const BSRR: usize = 0x18;
-const SYSCLK_HZ: u32 = 168_000_000;
+const SYSCLK_HZ: u32 = crate::SYSCLK_HZ;
 const DWT_CYCCNT: usize = 0xE000_1004;
 /// Cycles from reading the start time to the first rising edge, so the
 /// first edge waits like every other edge.

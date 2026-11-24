@@ -78,6 +78,10 @@ name = "AXISRAM"
 kind = "ram"
 origin = 0x24000000
 length = 0x80000
+# DMA1/2 reach it through the D2-to-D1 bus (RM0433 bus matrix; not from
+# the metadata, which does not list masters): the UART receive buffers
+# live here until the `.dma` section of BC7f.
+dma = [1, 2]
 verified = false
 
 [[memory]]
@@ -125,18 +129,21 @@ verified = false
 [periph.tim1]
 base = 0x40010000
 enable = { register = 0x580244F0, bit = 0 }  # RCC_APB2ENR.TIM1EN
+clock = "timer2"
 ip = "timer_v3"
 verified = false
 
 [periph.tim4]
 base = 0x40000800
 enable = { register = 0x580244E8, bit = 2 }  # RCC_APB1LENR.TIM4EN
+clock = "timer1"
 ip = "timer_v3"
 verified = false
 
 [periph.tim6]
 base = 0x40001000
 enable = { register = 0x580244E8, bit = 4 }  # RCC_APB1LENR.TIM6EN
+clock = "timer1"
 ip = "timer_v3"
 verified = false
 
@@ -168,6 +175,180 @@ enable = { register = 0x580244D8, bit = 27 }  # RCC_AHB1ENR.USB_OTG_FSEN
 ip = "otg_v1"
 verified = false
 
+
+# The drivers of the family files (uart, spi, i2c) and the timers of the
+# outputs and the 1-wire passthrough. Same source and extraction as
+# above (`metadata_0448`, `rcc_h7rm0433`; ADR-0033 BC7d). `clock`: the
+# kernel clock after reset (the D2CCIPxR/D3CCIPR muxes are left as they
+# reset), read against [clock].
+
+[periph.usart1]
+base = 0x40011000
+enable = { register = 0x580244f0, bit = 4 }  # RCC_APB2ENR; USART1EN; kernel USART16910SEL at reset: pclk2
+ip = "usart_v4"
+clock = "pclk2"
+verified = false
+
+[periph.usart2]
+base = 0x40004400
+enable = { register = 0x580244e8, bit = 17 }  # RCC_APB1LENR; USART2EN; kernel USART234578SEL at reset: pclk1
+ip = "usart_v4"
+clock = "pclk1"
+verified = false
+
+[periph.usart3]
+base = 0x40004800
+enable = { register = 0x580244e8, bit = 18 }  # RCC_APB1LENR
+ip = "usart_v4"
+clock = "pclk1"
+verified = false
+
+[periph.uart4]
+base = 0x40004c00
+enable = { register = 0x580244e8, bit = 19 }  # RCC_APB1LENR
+ip = "usart_v4"
+clock = "pclk1"
+verified = false
+
+[periph.uart5]
+base = 0x40005000
+enable = { register = 0x580244e8, bit = 20 }  # RCC_APB1LENR
+ip = "usart_v4"
+clock = "pclk1"
+verified = false
+
+[periph.usart6]
+base = 0x40011400
+enable = { register = 0x580244f0, bit = 5 }  # RCC_APB2ENR
+ip = "usart_v4"
+clock = "pclk2"
+verified = false
+
+[periph.uart7]
+base = 0x40007800
+enable = { register = 0x580244e8, bit = 30 }  # RCC_APB1LENR
+ip = "usart_v4"
+clock = "pclk1"
+verified = false
+
+[periph.uart8]
+base = 0x40007c00
+enable = { register = 0x580244e8, bit = 31 }  # RCC_APB1LENR
+ip = "usart_v4"
+clock = "pclk1"
+verified = false
+
+[periph.spi1]
+base = 0x40013000
+enable = { register = 0x580244f0, bit = 12 }  # RCC_APB2ENR; SPI1EN; kernel SPI123SEL at reset: pll1_q
+ip = "spi_v4"
+clock = "pll1_q"
+verified = false
+
+[periph.spi2]
+base = 0x40003800
+enable = { register = 0x580244e8, bit = 14 }  # RCC_APB1LENR
+ip = "spi_v4"
+clock = "pll1_q"
+verified = false
+
+[periph.spi3]
+base = 0x40003c00
+enable = { register = 0x580244e8, bit = 15 }  # RCC_APB1LENR
+ip = "spi_v4"
+clock = "pll1_q"
+verified = false
+
+[periph.spi4]
+base = 0x40013400
+enable = { register = 0x580244f0, bit = 13 }  # RCC_APB2ENR; SPI4EN; kernel SPI45SEL at reset: pclk2
+ip = "spi_v4"
+clock = "pclk2"
+verified = false
+
+[periph.spi5]
+base = 0x40015000
+enable = { register = 0x580244f0, bit = 20 }  # RCC_APB2ENR
+ip = "spi_v4"
+clock = "pclk2"
+verified = false
+
+[periph.spi6]
+base = 0x58001400
+enable = { register = 0x580244f4, bit = 5 }  # RCC_APB4ENR; SPI6EN; kernel SPI6SEL at reset: pclk4
+ip = "spi_v4"
+clock = "pclk4"
+verified = false
+
+[periph.i2c1]
+base = 0x40005400
+enable = { register = 0x580244e8, bit = 21 }  # RCC_APB1LENR; I2C1EN; kernel I2C123SEL at reset: pclk1
+ip = "i2c_v2"
+clock = "pclk1"
+verified = false
+
+[periph.i2c2]
+base = 0x40005800
+enable = { register = 0x580244e8, bit = 22 }  # RCC_APB1LENR
+ip = "i2c_v2"
+clock = "pclk1"
+verified = false
+
+[periph.i2c3]
+base = 0x40005c00
+enable = { register = 0x580244e8, bit = 23 }  # RCC_APB1LENR
+ip = "i2c_v2"
+clock = "pclk1"
+verified = false
+
+[periph.i2c4]
+base = 0x58001c00
+enable = { register = 0x580244f4, bit = 7 }  # RCC_APB4ENR; I2C4EN; kernel I2C4SEL at reset: pclk4
+ip = "i2c_v2"
+clock = "pclk4"
+verified = false
+
+[periph.tim2]
+base = 0x40000000
+enable = { register = 0x580244e8, bit = 0 }  # RCC_APB1LENR
+ip = "timer_v3"
+clock = "timer1"
+verified = false
+
+[periph.tim3]
+base = 0x40000400
+enable = { register = 0x580244e8, bit = 1 }  # RCC_APB1LENR
+ip = "timer_v3"
+clock = "timer1"
+verified = false
+
+[periph.tim5]
+base = 0x40000c00
+enable = { register = 0x580244e8, bit = 3 }  # RCC_APB1LENR; the time driver (embassy, TIM5)
+ip = "timer_v3"
+clock = "timer1"
+verified = false
+
+[periph.tim7]
+base = 0x40001400
+enable = { register = 0x580244e8, bit = 5 }  # RCC_APB1LENR; the 1-wire passthrough clock
+ip = "timer_v3"
+clock = "timer1"
+verified = false
+
+[periph.tim8]
+base = 0x40010400
+enable = { register = 0x580244f0, bit = 1 }  # RCC_APB2ENR
+ip = "timer_v3"
+clock = "timer2"
+verified = false
+
+[periph.tim12]
+base = 0x40001800
+enable = { register = 0x580244e8, bit = 6 }  # RCC_APB1LENR
+ip = "timer_v3"
+clock = "timer1"
+verified = false
 # Reset cause: RCC_RSR (the M7's own copy is RCC_C1_RSR at 0x58024530 with
 # the same bits).
 [reset]
@@ -495,3 +676,26 @@ verified = false
 [pin.PG1]
 af = {}
 verified = false
+
+# --- Clock tree and link layout (ADR-0033 BC7d) ---
+#
+# 400 MHz at voltage scale 1 (open question 4: 480 MHz at VOS0 is a later,
+# measured package). The PLL runs from a 2 MHz reference (the board's
+# crystal or the 64 MHz internal oscillator divided down), VCO 800 MHz, P
+# /2 for the core, Q /8 = 100 MHz for SPI1-3. AHB /2 = 200 MHz, every APB
+# /2 = 100 MHz, timers 200 MHz. The limits at VOS1 (400 / 200 / 100 MHz)
+# are embassy-stm32 0.6.0's (`rcc/h.rs`, RM0433 parts).
+[clock]
+sys_hz = 400000000
+ahb_div = 2
+apb_div = 2
+pll_q_hz = 100000000
+voltage_scale = 1
+verified = false
+
+# The firmware in bank 1 (after the board's bootloader), data in AXI SRAM,
+# the stack at the top of DTCM (zero wait, never cached; Decision 6).
+[link]
+flash = "BANK_1"
+ram = "AXISRAM"
+stack = "DTCM"
