@@ -81,7 +81,7 @@ fn take_off_in(s: &mut Sim, mode: FlightMode, alt_m: f32) {
 fn position_hold_stops_at_the_radius_with_full_stick() {
     let mut s = fenced(41, false);
     take_off_in(&mut s, FlightMode::PositionHold, 5.0);
-    // Full forward stick for 25 s (POS_VEL_MAX, 5 m/s: 125 m). It
+    // Full forward stick for 25 s (POS_VEL_MAX, PX4's 10 m/s: 250 m). It
     // brakes at the speed that stops in the distance left (POS_ACC_HOR,
     // POS_JERK_MAX).
     s.set_rc(Some([MID, 2000, MID, MID]));

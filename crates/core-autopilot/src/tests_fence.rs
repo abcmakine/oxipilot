@@ -339,14 +339,24 @@ fn a_forced_landing_can_be_nudged_sideways_but_not_further_out() {
     );
     assert_eq!(a.pos_sp_ne, [40.0, 0.0], "the point follows the vehicle");
     assert!(a.brake_to_stop, "released, it brakes where it is");
-    // Sideways: it tilts east.
+    // Sideways: it tilts east (the stick asks for an acceleration that
+    // rises at POS_JERK_MAX, so it is looked at after 0.3 s).
     let (mut a, st) = forced_landing(1900, 1500);
-    let sp = a.position_attitude_setpoint(&st, 0.001, true);
+    let sp = nudge_for(&mut a, &st, 300);
     assert!(sp.att.to_euler().x > 0.01, "sideways stick moves it");
     // Inward (pitch back, south toward home): it tilts back.
     let (mut a, st) = forced_landing(1500, 1100);
-    let sp = a.position_attitude_setpoint(&st, 0.001, true);
+    let sp = nudge_for(&mut a, &st, 300);
     assert!(sp.att.to_euler().y > 0.01, "inward stick moves it");
+}
+
+/// `steps` control steps of 1 ms with the sticks as they are.
+fn nudge_for(a: &mut Autopilot, st: &core_types::State, steps: u32) -> AttitudeSetpoint {
+    let mut sp = a.position_attitude_setpoint(st, 0.001, true);
+    for _ in 1..steps {
+        sp = a.position_attitude_setpoint(st, 0.001, true);
+    }
+    sp
 }
 
 #[test]

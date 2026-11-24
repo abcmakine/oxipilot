@@ -256,7 +256,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     f(
         "POS_VEL_MAX",
-        5.0,
+        10.0,
         0.5,
         15.0,
         false,
@@ -265,7 +265,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     f(
         "POS_TILT_MAX",
-        25.0,
+        45.0,
         5.0,
         45.0,
         false,

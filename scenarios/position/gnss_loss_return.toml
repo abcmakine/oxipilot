@@ -14,7 +14,9 @@ description = "GNSS lost for good in Return in 3.4 m/s wind: 5 s more toward hom
 vehicle = "quad_x_2kg"
 # A 10 m Return altitude (PX4's 60 m is flown by return_home_and_land):
 # the timed events and windows here are sized for a short Return (DL82).
-params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, RTL_RETURN_ALT = 10.0 }
+# 5 m/s at full stick (PX4's 10 since DL122): the timed stick flies
+# the distance this flight is sized for (DL82).
+params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, RTL_RETURN_ALT = 10.0, POS_VEL_MAX = 5.0 }
 duration_s = 90.0
 seed = 602
 wind_ned_mps = [3.0, 1.6, 0.0]

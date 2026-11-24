@@ -106,12 +106,13 @@ check = "no_touchdown"
 from_s = 6.0
 
 # AltHold drifted with the wind (about 4 m in the 1.5 s before the
-# switch): PositionHold brakes that at up to POS_TILT_MAX (25 degrees)
-# and the motors saturate briefly. After 15 s holding the wind and gusts
-# takes a few degrees and never saturates.
+# switch): PositionHold brakes that at up to POS_TILT_MAX (PX4's 45
+# degrees since DL122; 30.4 measured) and the motors saturate briefly.
+# After 15 s holding the wind and gusts takes a few degrees and never
+# saturates. The bound is POS_TILT_MAX and 1 degree, as before.
 [[assert]]
 check = "max_tilt_deg"
-max = 26.0
+max = 46.0
 from_s = 11.0
 to_s = 15.0
 

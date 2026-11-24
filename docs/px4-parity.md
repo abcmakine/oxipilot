@@ -20,8 +20,8 @@ releases, so a row is checked again when its package is done.
 
 | Verdict | Parameters |
 |---|---|
-| `same meaning` | 44 |
-| `same meaning, different unit or default` | 21 |
+| `same meaning` | 46 |
+| `same meaning, different unit or default` | 19 |
 | `no PX4 counterpart, platform side` (stays ours) | 30 |
 | `no PX4 counterpart, application side` (needs a decision) | 3 |
 | `estimator, replaced with EKF2 (DL59)` | 1 |
@@ -31,7 +31,8 @@ Counts as of 2026-11-24 after the default changes of DL69 and the two
 code items of DL70 (`STAB_YAW_HOLD` removed, `TKO_ALT_MAX` given PX4's
 meaning) and `ARM_POS_REQ` in PX4's encoding (DL84); before them 24, 37, 30, 5, 1 of 97. On 2026-11-25 `LAND_SLOW_ALT` and
 `LAND_FINAL_ALT` were added and `RTL_RETURN_ALT` took PX4's default (DL120),
-then `POS_ACC_HOR` and `POS_JERK_MAX` (DL121).
+then `POS_ACC_HOR` and `POS_JERK_MAX` (DL121); `POS_VEL_MAX` and
+`POS_TILT_MAX` took PX4's defaults (DL122).
 
 The verdict is about meaning, not the name. Of the 97 names only
 `RTL_RETURN_ALT`, `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_YAW` are already
@@ -57,8 +58,8 @@ index (`1` for the first battery, `0` for the first sensor).
 | `STAB_YAW_RATE` | deg/s | 150 | `MPC_MAN_Y_MAX` | deg/s | 150 | S; default changed (DL69) |
 | `ALT_VEL_UP` | m/s | 3 | `MPC_Z_VEL_MAX_UP` | m/s | 3.0 | S; default changed (DL69) |
 | `ALT_VEL_DOWN` | m/s | 1.5 | `MPC_Z_VEL_MAX_DN` | m/s | 1.5 | S (range 0.3..5 vs 0.5..4); also an automatic landing's rate above `LAND_SLOW_ALT`, as PX4's landing stage uses it (DL120) |
-| `POS_VEL_MAX` | m/s | 5 | `MPC_VEL_MANUAL` | m/s | 10 | D: default (range 0.5..15 vs 3..20). Kept (DL80): at 10 m/s PositionHold runs through the geofence, whose speed limit near the radius has no braking distance |
-| `POS_TILT_MAX` | deg | 25 | `MPC_TILTMAX_AIR` | deg | 45 | D: default; PX4's is the limit in every mode, ours PositionHold/Return only. Kept (DL80): at 45 deg the 2 kg reference is still moving 5 s after a stop from 5 m/s |
+| `POS_VEL_MAX` | m/s | 10 | `MPC_VEL_MANUAL` | m/s | 10 | S (range 0.5..15 vs 3..20); PX4's default since the fence brakes (DL121) and the stick is shaped as PX4's (DL122) |
+| `POS_TILT_MAX` | deg | 45 | `MPC_TILTMAX_AIR` | deg | 45 | S: PX4's default since the position loop is PX4's in structure (DL122); PX4's is the limit in every mode, ours PositionHold/Return only |
 | `ACRO_RATE` | deg/s | 100 | `MC_ACRO_R_MAX`, `MC_ACRO_P_MAX` | deg/s | 100 each | S (one value for both); default changed (DL69) |
 | `ACRO_YAW_RATE` | deg/s | 100 | `MC_ACRO_Y_MAX` | deg/s | 100 | S; default changed (DL69) |
 | `ACRO_EXPO` | - | 0 | `MC_ACRO_EXPO` | - | 0.0 | S; default changed (DL69) |
@@ -264,8 +265,8 @@ silently returns to its default on every board, so package 0 comes first.
 | 10 | Estimator to EKF2, with `EKF_DRAG` to `EKF2_MCOEF` / `EKF2_DRAG_CTRL` | its own package line (DL59) | - |
 
 Status 2026-11-25: package 8 is done for 14 rows (DL69) and for
-`RTL_RETURN_ALT` (DL120, after the staged landing descent); `POS_VEL_MAX`
-and `POS_TILT_MAX` keep ours for the reasons in their rows (DL80); the six `RC_MAP_*`, `RC_ARM_CH`, `RC_MODE_CH` rows keep ours
+`RTL_RETURN_ALT`, `POS_VEL_MAX` and `POS_TILT_MAX` (DL120 to DL123, after
+the PX4 pieces DL80 named); the six `RC_MAP_*`, `RC_ARM_CH`, `RC_MODE_CH` rows keep ours
 too (DL81). Package 9: `STAB_YAW_HOLD` is removed and `TKO_ALT_MAX` has
 PX4's meaning (DL70). Of the unit and encoding rows only `ARM_POS_REQ` is
 done (DL84); the others wait as DL85 says. The Crazyflie's own values are in

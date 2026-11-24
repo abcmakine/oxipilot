@@ -23,7 +23,9 @@ description = "Compass turned 180 degrees during a forced Return: the escalation
 vehicle = "quad_x_2kg"
 # A 10 m Return altitude (PX4's 60 m is flown by return_home_and_land):
 # the timed events and windows here are sized for a short Return (DL82).
-params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, RTL_RETURN_ALT = 10.0 }
+# A 25 degree tilt limit (PX4's 45 since DL122): the wind here is sized
+# to beat a vehicle that leans no further (DL82).
+params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, RTL_RETURN_ALT = 10.0, POS_TILT_MAX = 25.0 }
 duration_s = 150.0
 seed = 504
 wind_ned_mps = [3.0, 1.5, 0.0]

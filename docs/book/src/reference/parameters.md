@@ -15,8 +15,8 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `STAB_YAW_RATE` | float | 150 | 10 .. 360 | deg/s | no | Yaw rate at full yaw stick |
 | `ALT_VEL_UP` | float | 3 | 0.5 .. 8 | m/s | no | AltHold: climb rate at full stick (PX4 MPC_Z_VEL_MAX_UP) |
 | `ALT_VEL_DOWN` | float | 1.5 | 0.3 .. 5 | m/s | no | AltHold: descent rate at full stick; also an automatic landing's descent above LAND_SLOW_ALT (PX4 MPC_Z_VEL_MAX_DN, which PX4's landing uses the same way) |
-| `POS_VEL_MAX` | float | 5 | 0.5 .. 15 | m/s | no | PositionHold: speed at full stick |
-| `POS_TILT_MAX` | float | 25 | 5 .. 45 | deg | no | PositionHold/Return: maximum tilt (PX4 MPC_TILTMAX_AIR) |
+| `POS_VEL_MAX` | float | 10 | 0.5 .. 15 | m/s | no | PositionHold: speed at full stick |
+| `POS_TILT_MAX` | float | 45 | 5 .. 45 | deg | no | PositionHold/Return: maximum tilt (PX4 MPC_TILTMAX_AIR) |
 | `RTL_RETURN_ALT` | float | 60 | 2 .. 120 | m | no | Return: height above home (PX4 RTL_RETURN_ALT) |
 | `RTL_LOITER_T` | float | 0 | 0 .. 60 | s | no | Return: loiter over home before landing |
 | `RTL_CLIMB_VEL` | float | 3 | 0.5 .. 8 | m/s | no | Return: climb rate |

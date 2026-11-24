@@ -58,7 +58,8 @@ use core_allocation::{Airmode, Axis, Limits, Mixer, MixerError};
 use core_compliance::{Compliance, FenceInput, StepResult};
 use core_control::{
     AttitudeController, AttitudeGains, AttitudeSetpoint, ClimbRateController,
-    HorizontalVelocityController, attitude_from_euler, tilt_compensate, tilt_from_accel,
+    HorizontalVelocityController, StickAccelerationXy, StickLimits, attitude_from_euler,
+    tilt_compensate, tilt_from_accel,
 };
 use core_estimator::{Estimator, EstimatorConfig};
 use core_math::QuatExt;
@@ -452,6 +453,9 @@ pub struct Autopilot {
     att_ctrl: AttitudeController,
     climb_ctrl: ClimbRateController,
     vel_ctrl: HorizontalVelocityController,
+    /// PositionHold's stick shaping (PX4's acceleration-based Position
+    /// mode, DL122): moving while the stick is out or the vehicle brakes.
+    stick_acc: StickAccelerationXy,
     /// PositionHold horizontal position target, local NED `[north, east]`, m.
     pos_sp_ne: [f32; 2],
     /// Whether position control hit the tilt limit in the previous step (windup).
@@ -718,6 +722,7 @@ impl Autopilot {
             tilt_since: None,
             alt_sp: 0.0,
             vel_ctrl: HorizontalVelocityController::multirotor_default(),
+            stick_acc: StickAccelerationXy::new(),
             pos_sp_ne: [0.0; 2],
             tilt_sat: false,
             home_ne: None,
@@ -1466,6 +1471,7 @@ impl Autopilot {
         self.brake_to_stop = false;
         self.level_landing = false;
         self.vel_ctrl.reset();
+        self.stick_acc = StickAccelerationXy::new();
         self.climb_ctrl.reset();
         self.landing_since = None;
         self.idle_since = None;
@@ -1513,6 +1519,7 @@ impl Autopilot {
             self.climb_ctrl.reset();
         }
         self.vel_ctrl.reset();
+        self.stick_acc = StickAccelerationXy::new();
         self.fs_since = None;
         self.fs_hold = false;
         self.brake_to_stop = false;
@@ -1551,6 +1558,7 @@ impl Autopilot {
         self.rtl_phase_since = t;
         self.restart_return_check(t);
         self.vel_ctrl.reset();
+        self.stick_acc = StickAccelerationXy::new();
         self.landing_since = None;
         self.idle_since = None;
         self.set_mode(t, FlightMode::ReturnToLaunch, events);
@@ -1851,6 +1859,7 @@ impl Autopilot {
                     }
                     self.climb_ctrl.reset();
                     self.vel_ctrl.reset();
+                    self.stick_acc = StickAccelerationXy::new();
                     self.alt_sp = st.altitude_m();
                     self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
                 }
@@ -2299,9 +2308,11 @@ impl Autopilot {
     /// PositionHold attitude target: position → speed → acceleration → tilt.
     ///
     /// If `sticks` is set and the roll/pitch sticks are outside the dead zone, they
-    /// command speed in the yaw frame (forward/right, at most `POS_VEL_MAX`) and
-    /// the position target follows the current position; when the stick is released the vehicle stops and
-    /// holds there. `sticks == false` (failsafe) only holds the target.
+    /// command an acceleration in the yaw frame that settles at `POS_VEL_MAX`
+    /// (PX4's acceleration-based stick, `StickAccelerationXy`); the position
+    /// target follows the vehicle. Released, it brakes within `POS_ACC_HOR`,
+    /// `POS_JERK_MAX` and the tilt limit and holds where it stops.
+    /// `sticks == false` (failsafe) only holds the target.
     fn position_attitude_setpoint(
         &mut self,
         st: &core_types::State,
@@ -2330,23 +2341,41 @@ impl Autopilot {
         // adds a sideways speed (ADR-0035 amendment).
         let cruise = self.mode == FlightMode::ReturnToLaunch && self.rtl_phase == RtlPhase::Return;
         // Stick: forward = pitch stick up, right = roll stick right.
-        let stick_v = {
-            let (fwd, right) = (
-                sp * self.params.f32(params::POS_VEL_MAX),
-                sr * self.params.f32(params::POS_VEL_MAX),
-            );
+        let stick_ne = {
+            let (fwd, right) = if stick { (sp, sr) } else { (0.0, 0.0) };
             let (s, c) = (libm::sinf(yaw), libm::cosf(yaw));
             [c * fwd - s * right, s * fwd + c * right]
         };
-        let v_sp = if stick && !cruise {
+        let v_max = self.params.f32(params::POS_VEL_MAX);
+        let stick_v = [stick_ne[0] * v_max, stick_ne[1] * v_max];
+        let tilt_max = params::radians(&self.params, params::POS_TILT_MAX).min(self.tilt_cap_rad());
+        // The stick shapes a velocity set point (DL122) while it is out and
+        // while the vehicle brakes after it; then the position is held
+        // where the set point reached zero.
+        let shaping = sticks && !cruise && (stick || self.stick_acc.moving());
+        let mut accel_ff = [0.0f32; 2];
+        let v_sp = if shaping {
+            if !self.stick_acc.moving() {
+                // From a hold: start from the velocity flown.
+                self.stick_acc.reset(vel);
+            }
+            let lim = StickLimits {
+                vel_max_mps: v_max,
+                accel_mps2: self.params.f32(params::POS_ACC_HOR),
+                jerk_mps3: self.params.f32(params::POS_JERK_MAX),
+                accel_tilt_mps2: GRAVITY_MPS2 * libm::tanf(tilt_max),
+            };
+            self.stick_acc.update(stick_ne, &lim, dt);
             self.pos_sp_ne = pos;
-            if self.fence_forced {
+            if self.fence_forced && stick {
                 // Released, it brakes and holds where it stops: the
                 // position loop never pulls it back out (ADR-0035).
                 self.brake_to_stop = true;
             }
-            stick_v
+            accel_ff = self.stick_acc.acceleration();
+            self.stick_acc.velocity()
         } else {
+            self.stick_acc = StickAccelerationXy::new();
             if self.brake_to_stop {
                 // Braking: the target rides with the vehicle (speed target
                 // zero) until it is slow; that point is where it lands.
@@ -2392,13 +2421,16 @@ impl Autopilot {
                 self.params.f32(params::POS_JERK_MAX),
             )
         };
+        if shaping {
+            // A limit applied to the set point is the shaping's state too,
+            // its push into the limit removed (as PX4's collision
+            // prevention acts inside its stick shaping).
+            self.stick_acc.limit_velocity(v_sp);
+            accel_ff = self.stick_acc.acceleration();
+        }
         let a = self.vel_ctrl.update(v_sp, vel, dt, self.tilt_sat);
-        let (roll, pitch, sat) = tilt_from_accel(
-            a,
-            yaw,
-            GRAVITY_MPS2,
-            params::radians(&self.params, params::POS_TILT_MAX).min(self.tilt_cap_rad()),
-        );
+        let a = [a[0] + accel_ff[0], a[1] + accel_ff[1]];
+        let (roll, pitch, sat) = tilt_from_accel(a, yaw, GRAVITY_MPS2, tilt_max);
         self.tilt_sat = sat;
         AttitudeSetpoint {
             att: attitude_from_euler(roll, pitch, self.yaw_sp),
@@ -2692,6 +2724,7 @@ impl Autopilot {
     /// no integrator to unwind.
     fn ground_contact_setpoint(&mut self, st: &core_types::State) -> AttitudeSetpoint {
         self.vel_ctrl.reset();
+        self.stick_acc = StickAccelerationXy::new();
         self.tilt_sat = false;
         self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
         AttitudeSetpoint {
@@ -3032,6 +3065,7 @@ impl Autopilot {
             reject(events, RejectReason::OutOfRange);
         } else {
             self.vel_ctrl.reset();
+            self.stick_acc = StickAccelerationXy::new();
             self.landing_since = None;
             self.idle_since = None;
             self.set_mode(t, FlightMode::Mission, events);
@@ -3308,6 +3342,7 @@ impl Autopilot {
                     self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
                     self.climb_ctrl.reset();
                     self.vel_ctrl.reset();
+                    self.stick_acc = StickAccelerationXy::new();
                     self.set_mode(t, FlightMode::PositionHold, events);
                 }
             }
