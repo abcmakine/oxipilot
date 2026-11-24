@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Magnetometer driver contract and the external-bus probe.
 //!
 //! A driver reports the field in **the chip's own axes** (as its data

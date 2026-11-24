@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "oxi-hal"
 description = "Hardware abstraction surface: traits only, no implementation."
-license = "Apache-2.0"
+license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,9 +12,8 @@ authors.workspace = true
 [lints]
 workspace = true
 
-# LICENSE RULE: this crate is Apache-2.0 and CANNOT depend on any GPL-licensed
-# crate (core-types included); otherwise the interface layer would be tied to
-# the copyleft (ADR-0004, ADR-0010).
+# This crate does not depend on core-types (ADR-0010). It began as a licence
+# rule (ADR-0004); since ADR-0040 everything is BSD-3-Clause.
 [dependencies]
 embedded-hal.workspace = true
 embedded-io.workspace = true

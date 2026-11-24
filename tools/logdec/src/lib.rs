@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Flight-log decoder (`.oxl`): CSV files per record kind, a summary and a
 //! gyro spectrum.
 //!

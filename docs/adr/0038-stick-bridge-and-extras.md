@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0038: Optional host tools live in `extras/`; the first is a stick bridge that owns the vehicle link
 
 **Status:** Accepted (2026-11-21). The owner asked for a way to fly the

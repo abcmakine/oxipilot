@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Two-slot store behaviour, with a flash that loses power anywhere.
 
 extern crate std;

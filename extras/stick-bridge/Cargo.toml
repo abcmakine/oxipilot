@@ -1,11 +1,11 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # An optional host tool (ADR-0038): its own workspace, outside the main one
 # and outside the gates. Build:
 #   cargo build --release --manifest-path extras/stick-bridge/Cargo.toml
 [package]
 name = "stick-bridge"
 description = "A radio plugged in as a USB game controller becomes the vehicle's sticks over MAVLink (MANUAL_CONTROL)."
-license = "Apache-2.0"
+license = "BSD-3-Clause"
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.94"

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Motor and servo outputs (PWM, OneShot125, DShot).
 //!
 //! # Raw value units

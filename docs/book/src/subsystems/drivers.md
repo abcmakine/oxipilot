@@ -155,7 +155,7 @@ already existed.
 
 ## Crazyflie link (`oxi-crtp`)
 
-Apache-2.0 protocol crate next to `oxi-mavlink` and `oxi-esc`, `no_std`,
+Protocol crate next to `oxi-mavlink` and `oxi-esc`, `no_std`,
 no allocation, no dependencies:
 
 - `syslink`: `BC CF type len data ck_a ck_b` frames between the STM32

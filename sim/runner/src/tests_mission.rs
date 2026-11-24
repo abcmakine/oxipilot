@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Closed-loop mission tests (F14b): upload, take-off from the ground,
 //! waypoints in the local frame, Return at the end, and the PX4-style rules
 //! around it.

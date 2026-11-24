@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The thrust hop of thrust_hop.toml on a nano plant carrying the errors the
 # Crazyflie bench showed (ADR-0030; sensor noise left out: it would stop
 # the estimate from settling before the arm): motors a few percent apart,

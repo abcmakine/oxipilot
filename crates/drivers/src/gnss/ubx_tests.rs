@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! UBX parser and setup tests: constructed byte streams, and a simulated
 //! receiver of each generation for the baud-rate search.
 

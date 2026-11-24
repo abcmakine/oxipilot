@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Hardware-free driver tests from a bus transaction trace (plan §6.6).
 //!
 //! A trace is a text file; each line is one bus transaction:

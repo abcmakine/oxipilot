@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! iSentek IST8310 three-axis magnetometer over I2C.
 //!
 //! Written from the public datasheet (IST8310); no vendor or third-party

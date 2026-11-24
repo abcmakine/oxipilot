@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Brushed motor output: motor command to timer PWM duty, and the timer
 //! period for a board's `pwm_hz`.
 //!

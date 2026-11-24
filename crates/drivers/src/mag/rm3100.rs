@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! PNI RM3100 three-axis magneto-inductive magnetometer over I2C.
 //!
 //! Not verified on hardware as of 2026-11-21; written from the datasheet.

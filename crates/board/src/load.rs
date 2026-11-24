@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Control loop load: the average step time over a 1 s window, as a
 //! percentage of the step period.
 //!

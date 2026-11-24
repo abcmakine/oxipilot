@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Host tests: framing round trips, garbage, split reads, corrupt
 //! checksums, setpoint and battery decoding.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The analyses on known signals: synthetic ones for the spectrum math and
 //! the step metrics, simulated flights (replay logs and their normal-mode
 //! copies, `thin::thin_to_normal`) for the whole path.

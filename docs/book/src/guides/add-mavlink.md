@@ -1,7 +1,7 @@
 # Add a MAVLink message or command
 
 The vehicle speaks only the MAVLink 2 messages it needs, written from the
-specification in `crates/mavlink` (`oxi-mavlink`, Apache-2.0, `no_std`).
+specification in `crates/mavlink` (`oxi-mavlink`, `no_std`).
 Read [Life of a ground-station command](../architecture/ground-command.md)
 first; the contract the ground station relies on is the
 [MAVLink contract](../reference/mavlink.md).

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Review item F5, ADR-0035 amendment: during the forced fence landing the
 # pilot keeps a stick nudge that cannot undo the action. The flight of
 # geofence_breach_land (AltHold flown north-east out of a 30 m fence, the

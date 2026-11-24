@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Tests of the manifest -> enum -> driver -> trace chain.
 
 use core_types::{SensorId, Timestamp, Vec3};

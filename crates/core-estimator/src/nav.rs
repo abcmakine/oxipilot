@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Navigation state, IMU prediction and the error-dynamics Jacobian.
 //!
 //! The functions here are pure functions (they take no state, no side effects):

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! The bridge started from the mapping window: this same program run
 //! again as `run`, with what it prints kept for the window to show.
 //!

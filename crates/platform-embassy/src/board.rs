@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The board image in flash and sensor mounting rotation.
 //!
 //! Flash layout (STM32F405, 1 MB): firmware in sectors 0-8 (640 KB),

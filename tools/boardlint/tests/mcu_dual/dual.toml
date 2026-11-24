@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # A synthetic two-core, two-image MCU for the placement checks (no such MCU
 # file is in mcu/; the first real one comes with the H7 port, ADR-0031 P7).
 [mcu]

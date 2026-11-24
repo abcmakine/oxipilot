@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Hand-written binary encoding.
 //!
 //! All numbers are little-endian, and `f32` is written with its bit pattern

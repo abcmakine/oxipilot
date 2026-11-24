@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Six-side accelerometer calibration (`Command::CalibrateAccel`), as
 //! PX4, ArduPilot and INAV do it: the vehicle is held still on each of
 //! its six sides, in any order; each side gives the reading of one axis

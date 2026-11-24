@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The core's central contract: `Inputs` go in, `Outputs` come out.
 //!
 //! ```text

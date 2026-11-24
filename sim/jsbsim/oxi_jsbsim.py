@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 """JSBSim <-> Oxipilot bridge (oxi-simlink adapter).
 
 JSBSim provides rigid-body dynamics, WGS84 gravity/geodesy, the standard

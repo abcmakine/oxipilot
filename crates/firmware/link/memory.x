@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later
+/* SPDX-License-Identifier: BSD-3-Clause
    STM32F405RG: 1 MB flash, 128 KB SRAM + 64 KB CCM.
    The baseline consumption measurement and the size budget gate are done against this map. */
 MEMORY

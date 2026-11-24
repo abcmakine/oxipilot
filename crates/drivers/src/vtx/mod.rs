@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Video transmitter control: SmartAudio (1, 2, 2.1) and IRC Tramp.
 //!
 //! Both protocols answer three questions: which frequency, which power,

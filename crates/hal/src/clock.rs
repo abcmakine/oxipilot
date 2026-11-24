@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Monotonic clock.
 //!
 //! The platform layer is the only place that reads time: the `Clock::now_us()`

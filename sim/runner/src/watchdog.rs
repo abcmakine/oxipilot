@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Virtual watchdog: the SITL model of the board's independent watchdog.
 //!
 //! Fed after every completed core step with simulated time, it expires when

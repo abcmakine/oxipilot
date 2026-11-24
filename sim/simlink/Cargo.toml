@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "oxi-simlink"
-description = "External simulator bridge protocol: sensor/actuator frames, lockstep. Apache-2.0 so simulator adapters can use it without copyleft."
-license = "Apache-2.0"
+description = "External simulator bridge protocol: sensor/actuator frames, lockstep. Simulator adapters can use it on its own."
+license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

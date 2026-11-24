@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Log download end to end on the host: flights written by the board's
 //! writer policy (`oxi_log::store`) on a simulated flash, served by the
 //! board's download logic (`oxi_log::download::Server`) as MAVLink LOG_*

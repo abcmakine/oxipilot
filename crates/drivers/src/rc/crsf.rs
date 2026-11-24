@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! CRSF receiver protocol (Crossfire / ExpressLRS), receive side.
 //!
 //! Written from the publicly documented CRSF frame format; no third-party

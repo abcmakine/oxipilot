@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL2 (ADR-0036), H1's way back: a PositionHold stick landing of the 2 kg
 # reference in a 3 m/s wind, and the pilot raises the stick again while the
 # touchdown is only suspected (the thrust ramping down, not yet landed):

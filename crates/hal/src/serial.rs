@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Serial port (UART + DMA).
 //!
 //! The data path is defined by the `embedded-io` 0.6 traits (`Read`, `Write`,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! `RC_NEED` 0 (the ground station supervises the flight) and the
 //! commanded take-off (`Command::Takeoff`), at the `step()` contract.
 //! The flight itself (climb, hover, landing on a plant) is in the SITL

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! MSP v1 framing (MultiWii Serial Protocol, as documented publicly by the
 //! Betaflight/Cleanflight projects; no code taken from them).
 //!

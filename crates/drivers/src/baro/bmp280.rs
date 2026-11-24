@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Bosch BMP280 barometer over I2C.
 //!
 //! Written from the public datasheet (BST-BMP280-DS001); no vendor or

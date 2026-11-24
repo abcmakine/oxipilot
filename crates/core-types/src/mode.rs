@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Flight/drive/navigation modes.
 //!
 //! Modes are named domain-independently: the same enum is used for air, ground and sea

@@ -1,6 +1,6 @@
 # ADR-0004: Two license layers: GPLv3 core, Apache-2.0 interface
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0040](0040-bsd-3-clause.md) on 2026-11-24 (the whole repository is BSD-3-Clause); accepted 2026-09-10. The text below is kept as it was.
 **Date:** 2026-09-10
 
 ## Context

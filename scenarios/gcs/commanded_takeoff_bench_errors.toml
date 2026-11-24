@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The commanded take-off of commanded_hop_and_land.toml on the nano plant
 # with the bench's errors (see thrust_hop_bench_errors.toml; ADR-0030):
 # PX4's take-off ramp, PX4's rate loop, THR_HOVER 0.7 (PX4's Crazyflie

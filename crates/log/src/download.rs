@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Log download from a block storage: the vehicle side of the MAVLink log
 //! protocol (LOG_REQUEST_LIST / LOG_ENTRY, LOG_REQUEST_DATA / LOG_DATA,
 //! LOG_REQUEST_END), without MAVLink types so the platform adds only the

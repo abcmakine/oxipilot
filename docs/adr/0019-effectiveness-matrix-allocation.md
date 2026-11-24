@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0019: Control allocation from an effectiveness matrix
 
 **Status:** Accepted (2026-11-17). Amended by ADR-0030 (2026-11-19): the effectiveness is built from the frame table alone (unit lever and thrust, the rotors' yaw sign) and normalised as PX4 does; the actuators are motor commands (linear thrust model). "Not taken: column normalisation" below is taken now.

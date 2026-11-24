@@ -3,9 +3,9 @@
 ## First: the CLA
 
 To submit a contribution you must sign a Contributor License Agreement (CLA).
-The project is distributed under GPLv3 plus a commercial dual licence; this is
-only possible if the economic rights are held in one hand. Without a CLA a
-project effectively gives every contributor a veto.
+The project is distributed under BSD-3-Clause (ADR-0040) and all rights stay
+with the project; that holds only if the economic rights are held in one
+hand. Without a CLA a project effectively gives every contributor a veto.
 
 **Status: the CLA text is not ready yet.** Points to consider under Turkish law
 (FSEK):

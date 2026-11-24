@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # On the synthetic symmetric two-core MCU: only the VTX task on the second
 # core. Its statics are its own or shared within an image (one writer, the
 # links read), so with its topics plain this placement passes.

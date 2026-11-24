@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! SE₂(3): carries attitude, velocity and position in a single matrix Lie group.
 //!
 //! The group element is a 5×5 matrix:

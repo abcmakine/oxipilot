@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Replay tests: an SITL log end to end, tampered logs and corrupt logs.
 
 use super::*;

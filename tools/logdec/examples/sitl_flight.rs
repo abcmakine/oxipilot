@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Writes the replay log of a scripted SITL flight, and optionally what a
 //! `LOG_MODE` 1 board would have logged of it, to try the analyses on:
 //!

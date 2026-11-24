@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "paramgen"
 description = "Generates the parameter reference page from the core's parameter table."
-license = "GPL-3.0-or-later"
+license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

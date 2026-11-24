@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! A radio's mapping: which axis is which stick, which element is which
 //! switch, and what the vehicle gets from a sample. Written as a TOML file
 //! per radio (ADR-0038: the mapping is data, not code).

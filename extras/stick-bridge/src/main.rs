@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Stick bridge (ADR-0038): a radio plugged in as a USB game controller
 //! becomes the vehicle's sticks.
 //!

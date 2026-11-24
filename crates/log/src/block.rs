@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Step blocks (ADR-0013): many `step()` records in one frame, lossless.
 //!
 //! A `STEP` frame costs 9 bytes of framing per step and stores every time

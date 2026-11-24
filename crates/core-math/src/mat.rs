@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Fixed-size matrix that lives on the stack.
 //!
 //! A small const-generic type is used instead of an external linear algebra

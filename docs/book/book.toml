@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 [book]
 title = "Oxipilot Developer Guide"
 description = "How the Oxipilot autopilot is built, why, and how to work on it."

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0028: Log destinations as a board capability, USB stream first
 
 **Status:** Accepted (2026-11-19, owner's decision); code done on the

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Roadmap D7 in SITL: a geofence breach in the air forces the configured
 # action (Return) and no mode change overrides it while the vehicle is
 # outside. Fence: 30 m radius, 30 m ceiling, 5 m buffer, Return.

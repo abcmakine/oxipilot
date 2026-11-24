@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # On the synthetic two-core MCU: the USB link on a core without USB, the
 # ESC session (movable = false) off the control core, and the battery
 # topic published from both cores (battery on m7, syslink on m4).

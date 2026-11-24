@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! One ESC's read-only session as a sans-I/O state machine.
 //!
 //! The caller owns the wire and the clock. In a loop it hands every byte

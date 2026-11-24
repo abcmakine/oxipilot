@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Persistent storage: the parameter area and the flight log area.
 //!
 //! The back end can be internal flash, external QSPI/SPI NOR or SD; the trait

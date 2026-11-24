@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Why the processor last started. The platform reads it once at boot
 //! (reset flags) and hands it to the core as start-up configuration; the
 //! core never reads hardware.

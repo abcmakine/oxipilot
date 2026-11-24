@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Failsafe state machine.
 #![no_std]
 #![forbid(clippy::mem_forget)]

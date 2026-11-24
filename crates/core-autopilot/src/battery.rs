@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Battery monitor (roadmap B2, ADR-0023): the pack voltage filtered, the
 //! cell count, and the warning and critical levels.
 //!

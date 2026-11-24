@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Compile-time size limits.
 //!
 //! Since dynamic memory allocation after init is forbidden (ADR-0003), every

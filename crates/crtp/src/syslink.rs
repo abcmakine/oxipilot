@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Syslink: the framing on the UART between the STM32 and the nRF51.
 //!
 //! A frame is `0xBC 0xCF type len data[len] ck_a ck_b` (1 Mbaud, 8N1).

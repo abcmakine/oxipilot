@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # commanded_hop_and_land.toml (take-off to 0.3 m, Land at 12 s, barometer
 # only) with propeller wash on the barometer (HL1): a pressure rise of
 # 44 Pa per unit mean motor command on the floor, fading to nothing at

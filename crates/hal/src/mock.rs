@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! In-memory fake implementations (for host tests and SITL).
 //!
 //! Exposed with the `mock` feature. These are only reference behaviours that

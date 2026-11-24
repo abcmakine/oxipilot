@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 #
 # Example F405 board — a FICTIONAL board. It is not the pin layout of a real
 # product; it was written to exercise the format and boardlint (A8). It was

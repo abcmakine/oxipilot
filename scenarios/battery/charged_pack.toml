@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # A charged 4S pack raises only its detection, no warning or critical
 # event (B2).
 

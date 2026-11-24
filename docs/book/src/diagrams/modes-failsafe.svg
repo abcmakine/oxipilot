@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- Arming, flight modes and the failsafe chain. Hand-written; checked
      against FlightMode (crates/core-types/src/mode.rs) and supervise,
      link_lost, link_restored, enter_failsafe, can_return, height_lost,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Commands that come from outside.
 //!
 //! Commands enter the core in `Inputs`, and the core accepts or

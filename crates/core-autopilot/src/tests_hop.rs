@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The thrust hop (`Command::ThrustHop`) and the tilt cut-off at the
 //! `step()` contract, with `RC_NEED` 0 and no plant (the vehicle stands
 //! still). The flight itself is in the SITL scenarios

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The IMU loses half of its samples for 1 s, then recovers. Lost
 # samples "do not arrive later": about 500 samples are expected in the window at 1 kHz.
 #

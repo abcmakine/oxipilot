@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Bootloader requests and replies.
 //!
 //! A request is a command byte, a parameter byte (and for set address two

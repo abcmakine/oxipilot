@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0016: One firmware for every frame; the frame is a parameter
 
 **Status:** Accepted (2026-11-15)

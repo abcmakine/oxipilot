@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Board definition format (unified target, ADR-0008) parser and validator.
 //!
 //! Two layers:

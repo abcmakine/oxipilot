@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! TOML scenarios: timed fault injection and structured checks.
 //!
 //! Scenarios are data, not code (plan §6.5). A file has three sections:

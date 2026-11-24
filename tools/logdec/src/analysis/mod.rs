@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Judging a flight from its log (roadmap C4 and C8): step responses per
 //! axis ([`steps`]), gyro and accelerometer spectra with a `GYRO_LPF_HZ`
 //! recommendation ([`vibration`]), sustained narrow-band oscillation of the

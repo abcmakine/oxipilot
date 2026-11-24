@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Gyro spectrum over a time window: the dominant frequencies per axis.
 //!
 //! A direct Fourier sum over the logged sample times (not an FFT), so

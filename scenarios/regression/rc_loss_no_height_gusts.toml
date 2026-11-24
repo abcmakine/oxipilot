@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL2 (ADR-0036), H4: rc_loss_no_height in gusty wind (3 m/s mean, 1.5
 # m/s gusts): the gusts must not be taken for the ground (a probe in the
 # air is called off when the accelerometer follows the thrust down). The

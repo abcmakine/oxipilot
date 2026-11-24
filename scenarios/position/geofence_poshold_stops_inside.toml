@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Roadmap D7 in SITL, the preventing half: in PositionHold the fence is
 # not breached at all. The take-off of the other position scenarios, a
 # 30 m fence, then full forward stick in PositionHold from 16 s for 25 s

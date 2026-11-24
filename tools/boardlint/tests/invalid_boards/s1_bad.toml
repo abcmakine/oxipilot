@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Schema S1 mistakes on the real H743 table (ADR-0033 BC7b): a supply the
 # chip does not have, a power switch on a pin the IMU uses, an idle select
 # on an I2C bus, a FRAM on the IMU's bus, a heater with neither pin nor

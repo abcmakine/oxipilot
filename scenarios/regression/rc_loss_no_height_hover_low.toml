@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL2 (ADR-0036), H4: rc_loss_no_height with the hover thrust estimate
 # one sigma (0.032) below the truth (THR_HOVER 0.668): it sinks faster at
 # the same thrust; the speed hold must keep the touchdown soft.

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0011: Ground station (OxiDeck) lives in its own repository; the contract is MAVLink 2
 
 **Status:** Accepted; licensing updated 2026-11-14 (see the end)

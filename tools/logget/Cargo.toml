@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "logget"
 description = "Downloads flight logs from the vehicle over MAVLink (LOG_REQUEST_LIST / LOG_REQUEST_DATA)."
-license = "Apache-2.0"
+license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

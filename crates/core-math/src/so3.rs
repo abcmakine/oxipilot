@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! SO(3): exponential/logarithm maps and the left Jacobian.
 //!
 //! Rules (directly from Rodrigues' formula):

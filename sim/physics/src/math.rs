@@ -1,8 +1,8 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! The simulation's small vector and quaternion math.
 //!
-//! It is deliberately independent of its counterparts in the core (`core-types`/`core-math`, GPL);
-//! see the licence note in the crate documentation.
+//! It is deliberately independent of its counterparts in the core (`core-types`/`core-math`);
+//! see the independence note in the crate documentation.
 
 use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub};
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! A character screen and the glyphs drawn on it.
 //!
 //! **Glyphs.** The chip draws each code from its own font memory, which

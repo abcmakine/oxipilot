@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Host-side cost breakdown of one control step (relative shares; absolute
 //! numbers are the board's job). Run with:
 //! `cargo test --release -p sim-runner timing -- --ignored --nocapture`

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Analog video transmitter control on the port with the VTX role:
 //! SmartAudio (1, 2, 2.1) or IRC Tramp (`VTX_PROTO`).
 //!

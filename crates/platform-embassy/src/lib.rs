@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! STM32F4 platform layer (F15b).
 //!
 //! Binding rules (plan §6.1, ADR-0002, ADR-0008):

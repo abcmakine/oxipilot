@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Hover thrust estimate (ADR-0030): PX4's zero-order hover thrust
 //! estimator (`mc_hover_thrust_estimator`, behaviour and default numbers;
 //! clean-room log 2026-11-19), in our own code.

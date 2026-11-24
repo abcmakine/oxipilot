@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Estimator unit tests: numerical verification of the Jacobians and
 //! behaviour tests with synthetic (analytic) sensor data. End-to-end
 //! verification with realistic physics is in the `sim-runner` tests.

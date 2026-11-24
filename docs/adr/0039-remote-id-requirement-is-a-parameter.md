@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0039: Whether arming needs Remote ID is a parameter
 
 **Status:** Accepted (2026-11-21, owner: "make this a full-throttle test

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The OSD settings table (ADR-0027) and its ground-station contract.
 //!
 //! A table of its own, separate from the core's: the core's table is in

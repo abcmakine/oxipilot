@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Finding a u-blox receiver's baud rate and configuring it (sans I/O).
 //!
 //! The firmware task owns the UART; this state machine only says what to

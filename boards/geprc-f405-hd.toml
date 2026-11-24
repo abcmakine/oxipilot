@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 #
 # GEPRC GEP-F405-HD v1 (Betaflight reports board_name GEPRCF405,
 # manufacturer GEPR; MCU STM32F405, ICM-42688-P, DPS310).

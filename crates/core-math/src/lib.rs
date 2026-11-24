@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! SO(3)/SE_2(3) Lie group operations, quaternion, fixed-size matrix helpers.
 //!
 //! `core-types` carries only data types; everything that needs a transcendental

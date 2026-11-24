@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # F2, ADR-0035 amendment D7c: wind stronger than the vehicle can fly
 # against. A 5.5 m/s wind away from home on a draggy frame (2 N s/m: at its
 # 25 degree tilt limit it flies about 4.6 m/s through the air) with gusts;

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # A 4S pack at 5.5 % charge (about 3.24 V a cell at rest, under the
 # 3.3 V critical level) on a disarmed vehicle: it is counted as 4S after
 # 0.5 s, the filtered voltage stays under both levels for 2 s, so the

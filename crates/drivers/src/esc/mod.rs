@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Motor output protocols (frame encoding only).
 //!
 //! The output protocol is chosen by the board file (`[out.motor] protocol`)

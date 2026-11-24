@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Deliberate errors: driver ids checked against crates/drivers/manifest.toml.
 [board]
 name = "Test"

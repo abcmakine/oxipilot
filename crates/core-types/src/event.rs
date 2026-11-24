@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Events and the fixed-capacity event queue.
 //!
 //! Because the core does no I/O (ADR-0003), it returns the "something happened" information in

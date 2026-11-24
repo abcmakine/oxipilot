@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The fence without a position, its memory, the estimator reset carried
 //! into the setpoints and the stick nudge during a forced action
 //! (ADR-0035 amendment, review items F1, F3, F4, F5), at the `step()`

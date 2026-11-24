@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The commanded first hop of a nano vehicle (ADR-0024 D2 option B,
 # roadmap CF6): no RC transmitter at all, RC_NEED 0 (the ground station
 # supervises), barometer height only (no GNSS, no compass). The ground

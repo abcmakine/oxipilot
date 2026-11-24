@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Intentional error: two DShot outputs need a single DMA stream (test table).
 [board]
 name = "Test"

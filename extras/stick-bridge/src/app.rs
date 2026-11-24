@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! The mapping window: one instruction at a time with a picture of the
 //! movement, a bar that fills while it is held, and a live picture of
 //! what the vehicle would get. The window itself opens no link; its

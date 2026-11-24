@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "oxi-crtp"
-description = "Crazyflie syslink framing (STM32 <-> nRF51) and CRTP packet codec, with commander setpoint and battery decoding. no_std, allocation-free; Apache-2.0 so that ground stations can use it."
-license = "Apache-2.0"
+description = "Crazyflie syslink framing (STM32 <-> nRF51) and CRTP packet codec, with commander setpoint and battery decoding. no_std, allocation-free; ground stations can use it on its own."
+license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,5 +15,5 @@ workspace = true
 [dependencies]
 
 [dev-dependencies]
-# Tunnel tests reassemble real MAVLink 2 frames (Apache-2.0 too).
+# Tunnel tests reassemble real MAVLink 2 frames.
 oxi-mavlink.workspace = true

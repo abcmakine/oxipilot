@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL2 (ADR-0036), H4: the barometer of the nano dies at 16 s, 2.5 m up
 # in a commanded hover, and there is no RC (RC_NEED 0): AltHold's height
 # is gone, the failsafe descends without one. Before ADR-0036 it held 0.9

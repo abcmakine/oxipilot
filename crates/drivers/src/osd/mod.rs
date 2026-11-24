@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Analog OSD character-overlay chips (ADR-0027).
 //!
 //! The chip mixes a grid of characters from its own font memory into the

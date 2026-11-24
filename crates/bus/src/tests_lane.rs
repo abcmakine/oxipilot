@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Lane tests (ADR-0031 P1): leaving the lane out means `Local`.
 
 use super::*;

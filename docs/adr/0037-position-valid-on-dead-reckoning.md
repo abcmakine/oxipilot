@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0037: The horizontal position stays valid on dead reckoning for a bounded time
 
 **Status:** Accepted (2026-11-21, owner via the coordinator: "if the other

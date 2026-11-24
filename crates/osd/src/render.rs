@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Draws flight data into a [`Screen`] with the layout of the settings.
 //!
 //! The screen is drawn from blank every time; the chip driver compares it

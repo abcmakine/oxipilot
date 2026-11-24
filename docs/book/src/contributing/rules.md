@@ -4,10 +4,10 @@ These are CI gates, not recommendations (plan §5.4, §6.4). A pull request
 that breaks one is not merged.
 
 1. **The core cannot see the HAL.** No `oxi-hal`, `platform-*` or
-   `embassy-*` in the dependency tree of a `core-*` crate (ADR-0003). In
-   the other direction, Apache-2.0 interface crates (`oxi-hal`,
-   `oxi-board`) cannot depend on a GPL crate; the HAL therefore uses `u64`
-   microseconds, not `Timestamp` (ADR-0010).
+   `embassy-*` in the dependency tree of a `core-*` crate (ADR-0003). There
+   is no licence direction between crates (everything is BSD-3-Clause,
+   ADR-0040); the HAL still uses `u64` microseconds, not `Timestamp`
+   (ADR-0010).
 2. **Time is an argument.** No `now()`, `Instant::now()`, `millis()` in the
    core; time enters `step()` as a parameter.
 3. **No global mutable state.** No `static mut`, singletons or

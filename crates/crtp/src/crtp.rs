@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! CRTP packets: what a syslink `RADIO_RAW` frame carries.
 //!
 //! One header byte, then up to [`MAX_DATA`] bytes. Header bits: 7..4 the

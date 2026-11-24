@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Parameters on the board: load at boot, MAVLink parameter protocol,
 //! save across a reset (see `platform_embassy::param_flash`).
 //!

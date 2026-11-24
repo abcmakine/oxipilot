@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Parameter table and persistent storage format.
 //!
 //! A table is a fixed list of definitions ([`ParamDef`], `&'static`) plus a

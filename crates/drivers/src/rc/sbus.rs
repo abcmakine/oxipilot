@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! SBUS receiver protocol.
 //!
 //! Written from the publicly documented frame layout; no third-party code

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Bidirectional DShot capture (B11, ADR-0025): the ESCs' replies on the
 //! motor wires, copied into memory by DMA while the CPU does other work.
 //!

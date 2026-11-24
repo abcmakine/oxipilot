@@ -1,6 +1,6 @@
 # Board definition and board image
 
-Crate: `oxi-board` (Apache-2.0), tool `boardlint`. Plan §5.3, ADR-0008.
+Crate: `oxi-board`, tool `boardlint`. Plan §5.3, ADR-0008.
 
 One firmware binary runs on every supported board. A board is described
 once, as data:

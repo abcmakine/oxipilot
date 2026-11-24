@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Cuts a byte stream from the vehicle into whole MAVLink 2 frames, so
 //! that each can go out as one UDP datagram (a ground station expects a
 //! frame not to be split across two). Frames are cut by their length

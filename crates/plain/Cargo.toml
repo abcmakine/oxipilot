@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "oxi-plain"
 description = "Safe word image of plain message types: field-wise conversion to and from 32-bit words, for topics that cross a core (ADR-0031)."
-license = "Apache-2.0"
+license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

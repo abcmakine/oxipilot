@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! What the operating system reports for the game controllers, raw: every
 //! axis and button under the code the system gives it, with no gamepad
 //! layout laid over it. A radio's channels are not an Xbox pad's sticks

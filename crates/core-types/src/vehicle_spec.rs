@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! What the vehicle type tells the core: degrees of freedom, domain and
 //! generalized force.
 //!

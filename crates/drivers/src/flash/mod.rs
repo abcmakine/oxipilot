@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! NOR flash chips for the flight log (ADR-0013), and the adapter that
 //! presents one as the HAL's `Storage` (`Region::Log`).
 //!

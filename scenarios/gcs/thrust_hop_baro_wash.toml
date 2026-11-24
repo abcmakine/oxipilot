@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # thrust_hop_hard_touchdown.toml (0.72 on the nano plant, which hovers at
 # 0.70, OxiDeck's 1.5 s ramp and 1 s hold) with propeller wash on the
 # barometer, sized as in land_low_baro_wash.toml (44 Pa per unit mean motor

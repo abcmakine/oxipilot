@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0031: The bus across cores, and which task runs on which core
 
 **Status:** Accepted (2026-11-20); amended 2026-11-20 (P2 as built, see "Amendments"); amended 2026-11-20 (the cross-core cell in safe Rust, P3 as built, see "Amendments: the safe cell"); amended 2026-11-21 (the derive made cheaper, ibid. 7); amended 2026-11-21 (P4 as built, see "Amendments (2026-11-21): P4 as built"); amended 2026-11-21 (P5 as built, see "Amendments (2026-11-21): P5 as built"); amended 2026-11-21 (P6 as built, see "Amendments (2026-11-21): P6 as built", and two owner decisions under "Decided by the owner (2026-11-21)"). The owner's answers to the open

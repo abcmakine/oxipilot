@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The vehicle free-falls from 10 m without the core arming. Drag-free analytic
 # result: sqrt(2h/g) = 1.428 s, sqrt(2gh) = 14.0 m/s; linear drag delays
 # the landing slightly and slows it down.

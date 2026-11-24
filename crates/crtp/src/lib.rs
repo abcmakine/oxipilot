@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Crazyflie links (ADR-0024): the syslink framing between the STM32 and
 //! the nRF51, and the CRTP packets it carries.
 //!

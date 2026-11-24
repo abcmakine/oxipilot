@@ -11,7 +11,7 @@ code, the code is given.
 | **FRD** | Forward-right-down: the body frame (`_body` fields). The IMU is turned into it by `platform_embassy::board::rotate` on the board and by the simulator's sensor model in SITL. |
 | **Specific force** | What an accelerometer measures: acceleration minus gravity. Level and still it reads `(0, 0, -9.81)` m/s^2 in FRD. |
 | **Unit suffix** | The unit is the last part of a field name: `_rps` rad/s, `_mps` m/s, `_mps2` m/s^2, `_pa` Pa, `_m`, `_mm`, `_us`, `_1e7` (degrees times 10^7, latitude and longitude as integers). No newtypes. |
-| **`Timestamp`** | Microseconds since the platform's start, given to `step` as an argument; the core has no clock. The HAL uses plain `u64` microseconds instead (Apache crates cannot depend on GPL `core-types`). |
+| **`Timestamp`** | Microseconds since the platform's start, given to `step` as an argument; the core has no clock. The HAL uses plain `u64` microseconds instead (ADR-0010). |
 
 ## Core
 
@@ -54,7 +54,7 @@ code, the code is given.
 
 | Term | Meaning |
 |---|---|
-| **HAL** | `oxi-hal`: the narrow trait surface (SPI, I2C, serial, clock, storage, PWM, watchdog...), Apache-2.0, never seen by the core (ADR-0010). |
+| **HAL** | `oxi-hal`: the narrow trait surface (SPI, I2C, serial, clock, storage, PWM, watchdog...), never seen by the core (ADR-0010). |
 | **Platform** | The crate that implements the HAL for an MCU (`platform-embassy` for STM32F4) and the firmware that joins it to the core. |
 | **Board file** | `boards/*.toml`: a board described as data (buses, UARTs, sensors, outputs, LED). |
 | **MCU table** | `mcu/*.toml`: what each pin of an MCU can do; boardlint checks board files against it. |
@@ -99,7 +99,7 @@ Gate names are Turkish words; `kapılar` means "gates".
 | `lint` | - | clippy on the workspace, all targets, warnings are errors |
 | `test` | - | `cargo test --workspace` |
 | `nostd` | - | core and interface crates build for `thumbv7em-none-eabihf` |
-| `bagimlilik` | dependency | dependency direction (no HAL under the core, no GPL under Apache, `core-compliance` on `core-types` only) |
+| `bagimlilik` | dependency | dependency direction (no HAL under the core, `core-compliance` on `core-types` only) |
 | `lisans` | license | third-party licenses are permissive |
 | `yasakli` | forbidden | no `f64`, `static mut`, clock reads or `alloc` in `crates/core-*` |
 | `unsafe` | - | the per-file `unsafe` inventory equals its baseline, and every use has a `SAFETY` note (ADR-0032) |

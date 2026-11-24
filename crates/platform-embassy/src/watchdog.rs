@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! STM32F4 independent watchdog (IWDG) and reset flags (RCC_CSR).
 //!
 //! The IWDG runs from the internal LSI oscillator (32 kHz nominal, 17-47 kHz

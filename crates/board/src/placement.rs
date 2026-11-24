@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Which task runs on which core and executor (ADR-0031, stage P2), and
 //! which bus lane each topic needs for it (stage P4).
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! CRC-16/ARC: polynomial 0x8005 reflected (0xA001), initial value 0, no
 //! final XOR. The bootloaders send it after a request or a read reply, low
 //! byte first.

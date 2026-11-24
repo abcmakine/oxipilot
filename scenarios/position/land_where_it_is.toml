@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Roadmap D6 in SITL: Land lands where it is. The flight of
 # return_home_and_land (same wind, gusts, drag, wandering GNSS; 30 m away
 # in PositionHold), but at 26 s the ground station sends Land. The core

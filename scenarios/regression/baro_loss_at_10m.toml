@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL2 (ADR-0036), H4: as baro_loss_at_2m5 from 10 m (the bound 1.5 x
 # 8.2 s + 3 s = 15.2 s).
 

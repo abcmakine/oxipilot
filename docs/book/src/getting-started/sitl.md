@@ -2,8 +2,8 @@
 
 The simulator runs the real core in lockstep with a physics model, faster
 than real time. Physics, vehicles and sensor models (`sim/physics`,
-`sim/vehicles`, `sim/sensors`) are Apache-2.0; the runner (`sim/runner`)
-links the core and is GPL.
+`sim/vehicles`, `sim/sensors`) do not depend on the core; the runner
+(`sim/runner`) links the core.
 
 ```sh
 cargo run --release -p sim-runner -- --alt 10 --duration 3            # one flight

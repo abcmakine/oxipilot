@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! The bridge (ADR-0038, stage SB2): it owns the vehicle link, adds the
 //! stick stream, and routes every other MAVLink frame both ways to a
 //! ground station on UDP.

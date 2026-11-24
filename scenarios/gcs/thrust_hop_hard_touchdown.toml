@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The bench case of 2026-11-21 (the Crazyflie tipped over three times of
 # three right after the ramp down of a 70 % hop began, never at 65 %): the
 # thrust hop with OxiDeck's defaults (1.5 s ramp, 1 s hold) at 0.72 on the

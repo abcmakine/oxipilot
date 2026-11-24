@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! The mapping wizard as pure logic: it is given the time and the
 //! controller's sample, asks for one movement at a time and recognises it
 //! by itself. Nobody presses "next": holding a stick at its end for a

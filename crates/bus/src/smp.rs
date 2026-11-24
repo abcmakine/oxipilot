@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The [`Smp`] lane: a single-writer sequence ring over atomic words
 //! (ADR-0031, decisions 4 and 5 as amended 2026-11-20).
 //!

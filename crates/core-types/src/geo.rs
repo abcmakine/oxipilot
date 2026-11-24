@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Global <-> local NED conversion shared by the estimator and the mission.
 //!
 //! Equirectangular projection around a local origin: accurate to well under

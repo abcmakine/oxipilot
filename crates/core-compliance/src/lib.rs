@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Compliance module: geofence and Remote ID (traffic management adapter
 //! later). Depends on `core-types` only, so it can be analysed on its own
 //! (plan §6.4).

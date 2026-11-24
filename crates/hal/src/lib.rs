@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Hardware abstraction surface (HAL).
 //!
 //! The cost of porting to a new MCU is directly proportional to the width of
@@ -31,9 +31,9 @@
 //! compiled into that binary. USB is not defined yet; it will come together
 //! with the configurator (Phase 2).
 //!
-//! # License and dependency direction
+//! # Dependency direction
 //!
-//! This crate is Apache-2.0 and cannot depend on any GPL-licensed crate. So
+//! This crate does not depend on the core's crates (ADR-0010). So
 //! time is given as plain `u64` microseconds instead of
 //! `core-types::Timestamp`; the conversion is done in the platform layer. The
 //! core (`core-*`) never sees this crate (ADR-0003).

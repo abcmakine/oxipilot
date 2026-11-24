@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- Oxipilot mark for small sizes: the bar through the tilted ring, in
      currentColor, on a transparent background (same geometry as logo.svg). -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="132 134 248 248" width="248" height="248">

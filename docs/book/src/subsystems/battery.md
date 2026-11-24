@@ -58,7 +58,7 @@ take over with a mode change, as in PX4. On the ground nothing happens
 
 ## Simulation
 
-`sim_vehicles::battery` (Apache-2.0): a LiPo whose open-circuit cell
+`sim_vehicles::battery`: a LiPo whose open-circuit cell
 voltage follows the charge drawn (3.0 V empty, 3.45 V at 10 %, 3.75 V at
 half, 4.2 V full, linear between), a current of an idle draw plus a share
 per motor with the cube of its speed, and a resistance sag; the default

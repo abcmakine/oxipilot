@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Analog-to-digital converter (optional, `adc` feature).
 //!
 //! Typical use: battery voltage and current, an analog airspeed sensor, RSSI.

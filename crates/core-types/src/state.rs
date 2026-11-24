@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Estimated vehicle state.
 //!
 //! This struct is the **interpreted** state the InEKF exposes: the filter's internal

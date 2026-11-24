@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Step responses per axis from the stick steps in a log (roadmap C4).
 //!
 //! **What the setpoint is.** The log holds the RC frames, the parameters

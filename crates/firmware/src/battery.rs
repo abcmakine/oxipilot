@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Battery voltage (roadmap B1): the board image's battery pin, read by
 //! ADC1 ten times a second in an I/O task (never in the control
 //! interrupt), scaled by `BAT_V_SCALE` and handed to the core as a

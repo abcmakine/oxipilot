@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Intentionally faulty board files: each must be rejected at the right level, with a readable message and
 //! a meaningful exit code.
 

@@ -59,10 +59,10 @@ Every area also runs `bicim`, `lint` and `test`.
 | What comes next, in phases and steps | `docs/roadmap.md` |
 | How the system works today (developer book, English) | `docs/book/` (mdBook); its introduction's "Start here" lists five pages |
 | The system at a glance | `docs/book/src/diagrams/*.svg` |
-| Why a decision was made this way | `docs/adr/` (0001..0039) |
+| Why a decision was made this way | `docs/adr/` (0001..0040) |
 | What was decided during the work, by whom, where it is written | `docs/decision-log.md` (a row for every decision taken in a session) |
 | Gaps against PX4, ArduPilot, Betaflight, INAV (review of 2026-11-21) | `docs/reference-comparison-2026-11-21.md` |
-| Which license applies to which crate | `docs/lisanslama.md` |
+| The project's licence (BSD-3-Clause) and the dependency policy | `docs/lisanslama.md` |
 | Code copying rules | `docs/temiz-oda-politikasi.md` |
 | The core's entry point (`Autopilot::step`) | `crates/core-autopilot` |
 | Shared types (`Inputs`/`Outputs`, time, events) | `crates/core-types` |
@@ -71,12 +71,11 @@ Every area also runs `bicim`, `lint` and `test`.
 ## Binding rules (not recommendations, CI gates)
 
 1. **The core cannot see the HAL.** `oxi-hal`, `platform-*`, `embassy-*` cannot
-   appear in the dependency tree of the `core-*` crates (ADR-0003). In the
-   opposite direction too: Apache-2.0 interface crates (`oxi-hal`, `oxi-board`)
-   cannot depend on a GPL crate — for this reason the HAL uses `u64` µs, not
-   `Timestamp` (ADR-0010). The tools that run the core (`sim-runner`, `replay`)
-   are therefore GPL; `sim-physics`/`sim-sensors`/`sim-vehicles` stay Apache
-   and carry their own small vector types (ADR-0004 update).
+   appear in the dependency tree of the `core-*` crates (ADR-0003). The whole
+   repository is BSD-3-Clause (ADR-0040), so there is no licence direction
+   between crates any more; the HAL still uses `u64` µs, not `Timestamp`
+   (ADR-0010), and `sim-physics`/`sim-sensors`/`sim-vehicles` still carry
+   their own small vector types.
 2. **Time is an argument.** There is no `now()`, `Instant::now()`, `millis()`
    in the core. Time enters `step()` as a parameter.
 3. **No global mutable state.** No `static mut`, singleton, `lazy_static` —
@@ -128,8 +127,8 @@ the main workspace (in the `exclude` list).
   identifiers, comments, `docs/`, ADRs, commit messages, PR text, log and
   error strings. Existing Turkish content is translated when touched.
   Conversation with the owner stays Turkish.
-- The first line of every source file is an SPDX header: `GPL-3.0-or-later` for
-  the core, `Apache-2.0` for interfaces/tools/data.
+- The first line of every source file is an SPDX header: `BSD-3-Clause`,
+  the same for every file (ADR-0040; the `lisans` gate checks it).
 - The unit is in the field name's suffix: `_rps`, `_mps2`, `_pa`, `_m`, `_mm`,
   `_1e7`; the frame too: `_ned` (world) or `_body` (body). No newtype wrappers.
 - Tests describe behavior, not field assignment: "division by zero does not

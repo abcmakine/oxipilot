@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! GPIO at register level, addressed by the board image's pin byte
 //! (`(port - 'A') << 4 | number`).
 

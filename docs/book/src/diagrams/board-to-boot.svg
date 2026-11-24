@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- From a board file to a running board. Hand-written; checked against
      crates/firmware/build.rs, tools/boardlint, tools/fwstamp,
      crates/board/src/image.rs, getting-started/board.md (flash layout)

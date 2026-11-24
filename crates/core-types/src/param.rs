@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Parameter identifier and value.
 //!
 //! Parameters enter the core in `Inputs` and are written to the log (ADR-0006):

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 #
 # CubePilot Cube Orange (STM32H743, one core; ADR-0033 stage BC7b). The
 # owner's bench board: it identified itself over USB on 2026-11-21 while

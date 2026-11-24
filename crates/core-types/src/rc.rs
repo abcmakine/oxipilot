@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Remote control (RC) input.
 
 use crate::limits::MAX_RC_CHANNELS;

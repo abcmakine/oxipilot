@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Operations on `Vec3` and `Quat` that need `libm` (extension traits).
 //!
 //! Quaternion convention: Hamilton product, `w, x, y, z` order, body-to-

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The bench's clean case (65 %, 2026-11-21) on the nano plant, which hovers
 # at 0.70: the hop at 0.65 with OxiDeck's defaults (1.5 s ramp, 1 s hold)
 # never leaves the ground. 0.65 is above 90 % of THR_HOVER (0.63), so the

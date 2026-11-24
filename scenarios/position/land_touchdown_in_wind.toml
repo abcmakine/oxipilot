@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL2 (ADR-0036), H1: a Land in a 3 m/s wind with gusts, the 2 kg
 # reference holding its position on GNSS. In the descent the horizontal
 # controller leans into the wind (its integrator carries the wind's share).

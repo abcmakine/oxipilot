@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Driver enum generator (ADR-0007): `manifest.toml` -> `devices.rs`.
 //!
 //! Shared by `build.rs` and the library's unit tests (schema tests), so it

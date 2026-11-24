@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The thrust hop of thrust_hop.toml with a 2 s hold, and one motor of the
 # simulated vehicle dies at 8.0 s, in the hold (the core
 # is not told: the plant's thrust scale for that motor goes to 0). Three

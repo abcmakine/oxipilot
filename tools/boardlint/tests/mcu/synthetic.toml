@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Synthetic test table: not a real MCU. Two timer channels are the same and
 # can be bound to a single DMA stream; two DShot outputs cannot be assigned together.
 [mcu]

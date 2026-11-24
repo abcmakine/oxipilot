@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Generates the parameter reference page from the core's parameter table
 //! (`core_autopilot::params::DEFS`), so the documentation cannot drift from
 //! the code.
@@ -8,7 +8,7 @@
 //! paramgen --check docs/book/src/reference/parameters.md   # CI: fails if stale
 //! ```
 //!
-//! GPL because it links the core (CLAUDE.md rule 1).
+//! It links the core.
 
 use std::process::ExitCode;
 

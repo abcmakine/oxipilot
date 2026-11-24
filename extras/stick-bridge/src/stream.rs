@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! The stick stream as pure logic: what the mapping makes of a sample, and
 //! whether it may be sent (ADR-0038, decision 6).
 //!

@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "msp-bench"
 description = "Bench tool: a Betaflight board's sensors over MSP feed the Oxipilot core on the host."
-license = "GPL-3.0-or-later"
+license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Who an ESC is: device class from the bootloader signature, where its
 //! settings block is, and what that block says.
 //!

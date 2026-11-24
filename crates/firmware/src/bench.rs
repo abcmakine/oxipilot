@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! On-board cost measurement of the estimator's parts, run once at boot
 //! before the control loop starts (DWT cycle counter, 168 MHz). Host
 //! timings do not carry over to the F405 (no cache model, different FPU

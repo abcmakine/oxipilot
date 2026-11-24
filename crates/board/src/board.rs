@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Board definition schema (`boards/*.toml`).
 //!
 //! Table keys are peripheral names and carry meaning: `[bus.spi1]` selects

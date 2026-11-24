@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The toolchain is pinned: deterministic builds and golden-log comparison
 # only make sense with a fixed compiler version (see docs/adr/0006-determinizm.md).
 [toolchain]

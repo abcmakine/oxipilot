@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The IMU's ground cue and thrust probe (ADR-0036, HL2 H4 and HL3): a way
 //! to the touchdown that does not use the height estimate.
 //!

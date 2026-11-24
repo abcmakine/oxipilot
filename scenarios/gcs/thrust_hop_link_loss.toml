@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The thrust hop of thrust_hop.toml, but the ground station goes silent
 # right after the arm (its last heartbeat at 5 s) and the hop's hold is
 # long (2 s). With RC_NEED 0 the core sees the loss 3 s after the last

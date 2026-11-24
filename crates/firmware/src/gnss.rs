@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! GNSS receiver (u-blox UBX) on the UART with the GPS role (ADR-0014).
 //!
 //! [`task`] owns the port: it runs the receiver search and configuration

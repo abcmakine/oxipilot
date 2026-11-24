@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! QST QMC5883L three-axis magnetometer over I2C.
 //!
 //! Written from the public datasheet (QMC5883L, rev 1.0); no vendor or

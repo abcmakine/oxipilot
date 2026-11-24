@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Firmware integrity stamp: length and CRC-32 of the flashed image.
 //!
 //! The firmware carries a [`Stamp`] with a placeholder. After the build,
