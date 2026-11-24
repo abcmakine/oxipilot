@@ -42,16 +42,23 @@ pub struct Sector {
     pub length: usize,
 }
 
-/// Bytes kept for the core's table (the table needs a few hundred).
-pub const MAX_LEN: usize = 2048;
+/// Bytes kept for the core's table: 4096 (DL124) leaves room for the
+/// estimator's parameters to come (`COUNT` 100 takes 2110). The same
+/// value is in the H7 stub (`h7/param_flash.rs`): the two files are
+/// swapped by a `path` attribute, so a shared definition would need a
+/// module of its own.
+pub const MAX_LEN: usize = 4096;
 /// Bytes kept for the OSD settings record, right after the core's.
 pub const OSD_MAX_LEN: usize = 512;
 /// A slot's payload: both records.
 pub const CAPACITY: usize = MAX_LEN + OSD_MAX_LEN;
 /// Bytes a sector must have to be a slot (payload and trailer).
 pub const SLOT_LEN: usize = CAPACITY + store::TRAILER_LEN;
-/// Where this firmware writes its records (the F15g places, so older
-/// firmware still reads slot 0 after a downgrade).
+/// Where this firmware writes its records. A slot written before DL124
+/// (records at 0 and 2048) still loads: its trailer says where its
+/// records are. Firmware older than E1b, which reads the F15g places, does
+/// not find the OSD record of a slot written by this one after a
+/// downgrade.
 #[allow(clippy::cast_possible_truncation, reason = "a few KB")]
 pub const LAYOUT: Layout = [
     Region::new(0, MAX_LEN as u32),
@@ -178,25 +185,35 @@ fn wait_idle() -> u32 {
     }
 }
 
-/// Puts `blob` (the core's table) and `osd` (the OSD settings) in
-/// reset-surviving RAM, with a CRC, and resets; the next boot writes
-/// both. `deliberate`: the operator asked (a slot of a newer format is
-/// replaced only then).
+/// Has `encode` write the core's table straight into the reset-surviving
+/// buffer (it gets the record's room, [`MAX_LEN`] bytes, and returns the
+/// length it wrote, `None` if it could not), adds `osd` (the OSD
+/// settings) and a CRC, and resets; the next boot writes both. No copy of
+/// the image is made on a stack. `deliberate`: the operator asked (a slot
+/// of a newer format is replaced only then).
 ///
 /// # Errors
 /// [`FlashError::TooLong`]; on success it does not return.
 pub fn request_save(
-    blob: &[u8],
+    encode: impl FnOnce(&mut [u8]) -> Option<usize>,
     osd: &[u8],
     deliberate: bool,
 ) -> Result<core::convert::Infallible, FlashError> {
-    // SAFETY: the only reference to PENDING while it lives: one writer
-    // (the I/O executor's task that saves, ADR-0031 inventory), and the
-    // boot's `commit_pending` ran long before; the buffer is read again
-    // only at the next boot, after the reset below.
+    // A save asked for while another is being written to flash cannot
+    // happen: the flash is written only at the next boot (`commit_pending`,
+    // before any task exists), and a request that succeeds never returns.
+    // A request that fails (`TooLong`) clears the mark first, so no older
+    // image is left half replaced; nothing is pending at run time anyway
+    // (the boot's commit cleared it).
+    //
+    // SAFETY: the only reference to PENDING while it lives. Its callers
+    // (`params::save`, from the hover-save task and the MAVLink command
+    // handler) all run on the I/O executor and nothing here yields before
+    // the reset, so two cannot hold it at once; no interrupt handler
+    // touches PENDING, and `encode` does not call back here.
     let pending = unsafe { &mut *addr_of_mut!(PENDING) };
     pending
-        .put([blob, osd], LAYOUT, deliberate)
+        .put_encoded(encode, osd, LAYOUT, deliberate)
         .map_err(|_| FlashError::TooLong)?;
     cortex_m::peripheral::SCB::sys_reset()
 }

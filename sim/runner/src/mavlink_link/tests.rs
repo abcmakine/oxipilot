@@ -231,7 +231,7 @@ fn param_list_sends_every_parameter_once() {
     assert!(
         v.iter()
             .any(|p| p.param_id.as_str() == Some("RTL_RETURN_ALT")
-                && (p.param_value - 10.0).abs() < 1e-6)
+                && (p.param_value - 60.0).abs() < 1e-6)
     );
 }
 

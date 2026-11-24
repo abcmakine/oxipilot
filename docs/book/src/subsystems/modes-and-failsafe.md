@@ -107,7 +107,8 @@ ground station (`DO_SET_MODE` 7, `NAV_LAND`), the mode switch (an
   (`EstimatorNotReady`) or height (`MissingSensorForMode`: neither the
   descent nor the touchdown could be known), and while a geofence action
   is in force (`ComplianceDenied`).
-- **Descent** where it is, at `FS_DESCENT_VEL`, with the same code as the
+- **Descent** where it is, at the [landing descent](#landing-descent)
+  rate, with the same code as the
   failsafe landing (the SafetyOverride branch of `control`, without its
   hold): the horizontal position is held when the estimate supports
   position control, otherwise the attitude is levelled. While RC is
@@ -125,6 +126,23 @@ ground station (`DO_SET_MODE` 7, `NAV_LAND`), the mode switch (an
   of attitude or of the height estimate hands over to SafetyOverride
   (rate damping, or the level open-loop descent); loss of position only
   stops the position hold (levelled instead).
+
+### Landing descent
+
+Every automatic landing with a height estimate (Land, the failsafe's
+descent, Return's last phase, a mission's Land) descends in PX4's stages
+(`land_descent_mps`, DL120): at `ALT_VEL_DOWN` (1.5 m/s, PX4
+`MPC_Z_VEL_MAX_DN`, which PX4's landing uses the same way) above
+`LAND_SLOW_ALT` (10 m, `MPC_LAND_ALT1`), at `FS_DESCENT_VEL` (0.7 m/s,
+`MPC_LAND_SPEED`) below `LAND_FINAL_ALT` (5 m, `MPC_LAND_ALT2`), linear
+in the height above home between the two. `LAND_SLOW_ALT` is read as at
+least `LAND_FINAL_ALT`; `LAND_FINAL_ALT` above the flight gives one rate
+all the way. A descent without a height (the blind descent) keeps
+`FS_DESCENT_VEL`. PX4's third stage (`MPC_LAND_ALT3`, `MPC_LAND_CRWL`)
+needs a distance sensor and is not taken. Measured in SITL
+(`rtl_command_climbs_returns_home_lands_and_disarms`): a Return from
+PX4's `RTL_RETURN_ALT` of 60 m descends in 44.9 s (67.9 s from the
+command, 30 m out); at one rate of 0.7 m/s the descent took 86 s.
 
 ### Commanded take-off
 
@@ -198,8 +216,8 @@ Crazyflie).
   then the end (HL1, [control](control.md#how-a-thrust-hop-ends-hl1)): a
   hop that never left the ground ramps down at the same rate and disarms
   at idle; one that left it lands through **Land** when the attitude and
-  a vertical estimate are valid (the mode turns Land: descent at
-  `FS_DESCENT_VEL`, touchdown, idle, disarm), and without a vertical
+  a vertical estimate are valid (the mode turns Land: the staged
+  descent, touchdown, idle, disarm), and without a vertical
   estimate ramps down slowly from just under hover (0.3 m/s² of sink,
   hover to idle in at least 5 s) and disarms at idle. The collective is
   the level motor command itself (ADR-0030: the mixer's actuators are
@@ -411,7 +429,7 @@ estimator loss in flight lead to SafetyOverride. After an RC loss with a
 height estimate it first holds for `FS_HOLD_T` (RC coming back in that
 time returns the previous mode); then it returns home when home and
 position are known (`can_return`), and otherwise stays in SafetyOverride
-and descends at `FS_DESCENT_VEL` where it is, mirroring PX4's failsafe
+and descends where it is ([landing descent](#landing-descent)), mirroring PX4's failsafe
 chain.
 
 With `RC_NEED` 0 the **ground station's silence** (no HEARTBEAT for 3 s

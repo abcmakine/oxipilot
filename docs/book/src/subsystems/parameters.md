@@ -45,8 +45,11 @@ A build of format 1 refuses an `OXP2` image (`BadFormat`) and boots on the
 defaults: going back to an older firmware after a save loses the saved
 table, calibration included.
 
-The store holds `param_flash::MAX_LEN` bytes (2048: 96 parameters at 21
-bytes each). A table that outgrows it fails the firmware build
+The store holds `param_flash::MAX_LEN` bytes (4096 since DL124: 194
+parameters at 21 bytes each; 2048, room for 97, before; the table has
+100). The image is encoded straight into the reset-surviving save buffer
+(`request_save` hands the encoder its room), so no copy of it is made on
+a stack. A table that outgrows it fails the firmware build
 (`crates/firmware/src/params.rs`), and a save that cannot be done answers
 FAILED; before this check a 49th parameter would have made saving do
 nothing while still answering "accepted". The flight-log header carries
@@ -126,8 +129,9 @@ host; `platform_embassy::param_flash` is only the F4 flash behind its
 `Flash` trait (read a slot, erase a slot, program a word).
 
 A slot is the payload, laid out today exactly as the single-slot store
-was (the core's table, an `OXP1` or `OXP2` blob, at 0 with 2048 B kept; the OSD
-settings, same blob format, at 2048 with 512 B kept), and a 48-byte
+was (the core's table, an `OXP1` or `OXP2` blob, at 0 with 4096 B kept; the OSD
+settings, same blob format, at 4096 with 512 B kept; before DL124 2048 and
+2048), and a 48-byte
 trailer at the **end of the sector** (format version 2, revised in
 E1b). The trailer describes the slot, so a reader never uses its own
 build constants to find anything:
@@ -219,7 +223,7 @@ byte and every header field).
 **Two records in a slot: the core's table and the OSD settings**
 (ADR-0027). The OSD settings are a table of the platform's own
 (`oxi_osd::settings`, same blob format), not the core's and not in the
-log header, written at offset `param_flash::MAX_LEN` (2048, 512 B kept)
+log header, written at offset `param_flash::MAX_LEN` (4096, 512 B kept)
 of the slot and read from wherever the slot's trailer places it. One
 save writes both (the ground station's Save and the automatic
 `THR_HOVER` save); a missing or damaged OSD record loads its defaults and

@@ -65,6 +65,12 @@ fn events_of(r: &StepRecord, f: impl Fn(&Event) -> bool) -> usize {
 #[test]
 fn mission_takes_off_flies_waypoints_returns_and_lands() {
     let mut s = armed_on_ground(51);
+    // The mission's own height is the question, so its Return keeps it
+    // (DL82): a 10 m Return altitude, at the mission's 10 m.
+    s.set_param(
+        core_types::ParamId::from_name("RTL_RETURN_ALT"),
+        core_types::ParamValue::F32(10.0),
+    );
     let (lat_a, lon_a) = global(&mut s, 20.0, 0.0);
     let (lat_b, lon_b) = global(&mut s, 20.0, 20.0);
     s.upload_mission(vec![

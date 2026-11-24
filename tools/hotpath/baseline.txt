@@ -4,7 +4,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	39549 insns	126206 bytes	173 functions
+# total	40607 insns	129752 bytes	175 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
@@ -21,7 +21,7 @@ fn	13	34	0	<oxi_drivers::imu::bmi088::I2cPort<B> as oxi_drivers::imu::bmi088::Po
 fn	285	792	0	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction
 fn	93	260	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
-fn	2486	7600	0	TIM6_DAC
+fn	2494	7556	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -65,25 +65,25 @@ fn	304	992	0	core_allocation::desaturate
 fn	248	740	0	core_autopilot::Autopilot::arm_reject_reason
 fn	122	404	0	core_autopilot::Autopilot::begin_item
 fn	38	106	0	core_autopilot::Autopilot::can_return
-fn	5662	19168	0	core_autopilot::Autopilot::control
+fn	5896	19900	0	core_autopilot::Autopilot::control
 fn	267	912	0	core_autopilot::Autopilot::end_hop
-fn	86	254	0	core_autopilot::Autopilot::enter_failsafe
-fn	157	446	0	core_autopilot::Autopilot::enter_land
-fn	124	384	0	core_autopilot::Autopilot::enter_return
-fn	1386	4348	0	core_autopilot::Autopilot::handle_command
+fn	96	312	0	core_autopilot::Autopilot::enter_failsafe
+fn	167	474	0	core_autopilot::Autopilot::enter_land
+fn	132	416	0	core_autopilot::Autopilot::enter_return
+fn	1403	4412	0	core_autopilot::Autopilot::handle_command
 fn	161	400	0	core_autopilot::Autopilot::handle_commands
-fn	641	2200	0	core_autopilot::Autopilot::position_attitude_setpoint
+fn	1212	4152	0	core_autopilot::Autopilot::position_attitude_setpoint
 fn	101	312	0	core_autopilot::Autopilot::rc_ok
 fn	153	444	0	core_autopilot::Autopilot::set_mode
-fn	120	338	0	core_autopilot::Autopilot::start_mission
-fn	5550	17828	0	core_autopilot::Autopilot::step
+fn	130	374	0	core_autopilot::Autopilot::start_mission
+fn	5553	17840	0	core_autopilot::Autopilot::step
 fn	46	142	0	core_autopilot::Autopilot::stick
 fn	241	792	0	core_autopilot::Autopilot::stick_attitude_setpoint
 fn	33	104	0	core_autopilot::Autopilot::tilt_rad
 fn	356	1208	0	core_autopilot::Autopilot::update_landed
 fn	89	324	0	core_autopilot::accel_cal::AccelCal::result
 fn	58	180	0	core_autopilot::params::battery
-fn	509	1310	0	core_autopilot::params::motor_outputs_valid
+fn	510	1314	0	core_autopilot::params::motor_outputs_valid
 fn	97	264	0	core_autopilot::params::rc_channels_valid
 fn	196	524	0	core_autopilot::params::set_vec3
 fn	26	88	0	core_compliance::Compliance::limit_climb
@@ -143,12 +143,14 @@ fn	107	400	0	libm::math::cosf::cosf
 fn	60	200	0	libm::math::generic::scalbn::scalbn
 fn	62	216	0	libm::math::k_cosf::k_cosf
 fn	71	224	0	libm::math::k_sinf::k_sinf
+fn	105	344	0	libm::math::k_tanf::k_tanf
 fn	283	1120	0	libm::math::powf::powf
 fn	889	2712	0	libm::math::rem_pio2f::rem_pio2f
 fn	23	72	0	libm::math::round::roundf
 fn	154	604	0	libm::math::sincosf::sincosf
 fn	121	472	0	libm::math::sinf::sinf
 fn	74	228	3	libm::math::sqrt::sqrtf
+fn	81	328	0	libm::math::tanf::tanf
 fn	44	116	0	memcmp
 fn	76	224	0	oxi_bus::Topic<T,_>::latest
 fn	25	76	0	oxi_bus::Topic<T,_>::publish
@@ -302,7 +304,7 @@ call	2	core_autopilot::Autopilot::control	core_types::event::EventQueue::push
 call	6	core_autopilot::Autopilot::control	core_types::rc::RcInput::normalized
 call	1	core_autopilot::Autopilot::control	core_vehicle::Frame::geometry
 call	2	core_autopilot::Autopilot::control	core_vehicle::Vehicle::safe_state
-call	30	core_autopilot::Autopilot::control	fmaxf
+call	33	core_autopilot::Autopilot::control	fmaxf
 call	43	core_autopilot::Autopilot::control	fminf
 call	7	core_autopilot::Autopilot::control	libm::math::sqrt::sqrtf
 call	4	core_autopilot::Autopilot::end_hop	__aeabi_ul2f
@@ -345,14 +347,16 @@ call	2	core_autopilot::Autopilot::position_attitude_setpoint	(cold path)
 call	1	core_autopilot::Autopilot::position_attitude_setpoint	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
 call	2	core_autopilot::Autopilot::position_attitude_setpoint	core_compliance::Compliance::outward_unit
 call	1	core_autopilot::Autopilot::position_attitude_setpoint	core_control::attitude_from_euler
-call	2	core_autopilot::Autopilot::position_attitude_setpoint	core_math::ext::wrap_pi
+call	1	core_autopilot::Autopilot::position_attitude_setpoint	core_math::ext::wrap_pi
 call	1	core_autopilot::Autopilot::position_attitude_setpoint	core_mission::Mission::get
 call	3	core_autopilot::Autopilot::position_attitude_setpoint	core_types::rc::RcInput::normalized
+call	2	core_autopilot::Autopilot::position_attitude_setpoint	fmaxf
 call	1	core_autopilot::Autopilot::position_attitude_setpoint	fminf
 call	2	core_autopilot::Autopilot::position_attitude_setpoint	libm::math::atan2f::atan2f
 call	2	core_autopilot::Autopilot::position_attitude_setpoint	libm::math::cosf::cosf
 call	2	core_autopilot::Autopilot::position_attitude_setpoint	libm::math::sinf::sinf
-call	5	core_autopilot::Autopilot::position_attitude_setpoint	libm::math::sqrt::sqrtf
+call	12	core_autopilot::Autopilot::position_attitude_setpoint	libm::math::sqrt::sqrtf
+call	1	core_autopilot::Autopilot::position_attitude_setpoint	libm::math::tanf::tanf
 call	1	core_autopilot::Autopilot::rc_ok	(cold path)
 call	1	core_autopilot::Autopilot::rc_ok	__aeabi_f2lz
 call	3	core_autopilot::Autopilot::set_mode	core_types::event::EventQueue::push
@@ -585,6 +589,10 @@ call	7	libm::math::k_cosf::k_cosf	__aeabi_dmul
 call	1	libm::math::k_sinf::k_sinf	__aeabi_d2f
 call	4	libm::math::k_sinf::k_sinf	__aeabi_dadd
 call	8	libm::math::k_sinf::k_sinf	__aeabi_dmul
+call	1	libm::math::k_tanf::k_tanf	__aeabi_d2f
+call	6	libm::math::k_tanf::k_tanf	__aeabi_dadd
+call	1	libm::math::k_tanf::k_tanf	__aeabi_ddiv
+call	10	libm::math::k_tanf::k_tanf	__aeabi_dmul
 call	1	libm::math::powf::powf	(cold path)
 call	1	libm::math::rem_pio2f::rem_pio2f	(cold path)
 call	5	libm::math::rem_pio2f::rem_pio2f	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
@@ -615,6 +623,10 @@ call	2	libm::math::sinf::sinf	libm::math::k_cosf::k_cosf
 call	1	libm::math::sinf::sinf	libm::math::k_sinf::k_sinf
 call	1	libm::math::sinf::sinf	libm::math::rem_pio2f::rem_pio2f
 call	2	libm::math::sqrt::sqrtf	<u32 as core::ops::arith::AddAssign>::add_assign
+call	2	libm::math::tanf::tanf	__aeabi_dadd
+call	1	libm::math::tanf::tanf	__aeabi_f2d
+call	1	libm::math::tanf::tanf	libm::math::k_tanf::k_tanf
+call	1	libm::math::tanf::tanf	libm::math::rem_pio2f::rem_pio2f
 call	1	oxi_bus::Topic<T,_>::latest	(cold path)
 call	2	oxi_bus::Topic<T,_>::latest	__aeabi_memcpy
 call	1	oxi_bus::Topic<T,_>::latest	__aeabi_memcpy4

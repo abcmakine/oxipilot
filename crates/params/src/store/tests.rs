@@ -1045,6 +1045,64 @@ fn a_carried_save_is_written_once() {
 }
 
 #[test]
+fn a_table_encoded_in_place_is_the_same_save_as_one_copied_in() {
+    let p = payload(42.0, 2);
+    let mut copied: Carry<CAP> = Carry::new();
+    copied
+        .put([&p[..80], &p[SECOND..SECOND + 80]], LAYOUT, true)
+        .unwrap();
+    let mut in_place: Carry<CAP> = Carry::new();
+    let encode = |b: &mut [u8]| {
+        // The room is erased, and the whole record's room is given.
+        assert_eq!(b.len(), 96);
+        assert!(b.iter().all(|&x| x == 0xFF));
+        b[..80].copy_from_slice(&p[..80]);
+        Some(80)
+    };
+    in_place
+        .put_encoded(encode, &p[SECOND..SECOND + 80], LAYOUT, true)
+        .unwrap();
+    assert!(in_place.pending());
+    assert_eq!(in_place.data, copied.data);
+    assert_eq!(in_place.crc, copied.crc);
+    let mut f = Fake::blank();
+    let sel = in_place.commit(&mut f, LEGACY).unwrap().unwrap();
+    assert_eq!(sel.format, Format::Slot);
+    assert_eq!(loaded(&f).1, tables(&p));
+}
+
+#[test]
+fn an_encoder_that_fails_or_overruns_leaves_nothing_pending() {
+    let p = payload(42.0, 2);
+    let osd = &p[SECOND..SECOND + 80];
+    let mut c: Carry<CAP> = Carry::new();
+    assert_eq!(
+        c.put_encoded(|_| None, osd, LAYOUT, false),
+        Err(SaveError::TooLong)
+    );
+    assert!(!c.pending());
+    assert_eq!(
+        c.put_encoded(|b| Some(b.len() + 1), osd, LAYOUT, false),
+        Err(SaveError::TooLong)
+    );
+    assert!(!c.pending());
+    // An OSD record longer than its room: refused before encoding.
+    let long = [0u8; 97];
+    let mut called = false;
+    let r = c.put_encoded(
+        |_| {
+            called = true;
+            Some(0)
+        },
+        &long,
+        LAYOUT,
+        false,
+    );
+    assert_eq!(r, Err(SaveError::TooLong));
+    assert!(!called && !c.pending());
+}
+
+#[test]
 fn a_garbage_carry_buffer_is_refused_and_erases_nothing() {
     let old = payload(15.0, 0);
     let mut f = Fake::blank();

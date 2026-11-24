@@ -616,6 +616,58 @@ impl<const N: usize> Carry<N> {
         Ok(())
     }
 
+    /// As [`Self::put`], but record 0 is written in place: `encode` gets
+    /// that record's room in the buffer (erased, `0xFF`) and returns the
+    /// bytes it wrote, so the caller needs no copy of the image of its
+    /// own. `None`, or more than the room, is [`SaveError::TooLong`]; the
+    /// buffer is then not pending. Bytes of the room after the ones written
+    /// are left erased, as [`Self::put`] leaves them.
+    ///
+    /// # Errors
+    /// [`SaveError::TooLong`], as [`Self::put`], or from `encode`.
+    pub fn put_encoded(
+        &mut self,
+        encode: impl FnOnce(&mut [u8]) -> Option<usize>,
+        osd: &[u8],
+        records: Layout,
+        deliberate: bool,
+    ) -> Result<(), SaveError> {
+        self.magic = 0;
+        let end = records
+            .iter()
+            .map(|r| r.end())
+            .try_fold(0, |m, e| e.map(|e| m.max(e)));
+        let len = end
+            .and_then(|e| e.checked_next_multiple_of(4))
+            .filter(|&n| n <= N)
+            .ok_or(SaveError::TooLong)?;
+        if records[1].bytes(&self.data[..len]).len() < osd.len() {
+            return Err(SaveError::TooLong);
+        }
+        self.data[..len].fill(0xFF);
+        let at = usize::try_from(records[0].offset).map_err(|_| SaveError::TooLong)?;
+        let room = usize::try_from(records[0].room).map_err(|_| SaveError::TooLong)?;
+        let rec = self
+            .data
+            .get_mut(at..at.saturating_add(room).min(len))
+            .ok_or(SaveError::TooLong)?;
+        let n = encode(rec)
+            .filter(|&n| n <= rec.len())
+            .ok_or(SaveError::TooLong)?;
+        rec[n..].fill(0xFF);
+        let at = usize::try_from(records[1].offset).unwrap_or(usize::MAX);
+        if let Some(d) = self.data.get_mut(at..at.saturating_add(osd.len())) {
+            d.copy_from_slice(osd);
+        }
+        self.flags = if deliberate { CARRY_DELIBERATE } else { 0 };
+        self.records = records;
+        self.len = u32::try_from(len).map_err(|_| SaveError::TooLong)?;
+        self.crc = self.checksum();
+        compiler_fence(Ordering::SeqCst);
+        self.magic = CARRY_MAGIC;
+        Ok(())
+    }
+
     /// A save request is pending (it may still fail its check).
     #[must_use]
     pub fn pending(&self) -> bool {

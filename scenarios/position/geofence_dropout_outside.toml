@@ -24,6 +24,9 @@
 name = "geofence_dropout_outside"
 description = "GNSS lost while outside the fence: one breach, the action stays, an inward nudge restores it and PositionHold is accepted"
 vehicle = "quad_x_2kg"
+# The landing at one rate (FS_DESCENT_VEL all the way, LAND_FINAL_ALT
+# above the flight): the timed events here are sized for it (DL82).
+params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, LAND_FINAL_ALT = 122.0 }
 duration_s = 70.0
 seed = 504
 wind_ned_mps = [3.0, 1.5, 0.0]

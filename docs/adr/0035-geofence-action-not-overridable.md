@@ -335,6 +335,15 @@ the motors by default.
   flew the vehicle 577 m; ArduPilot sets its backup again at each
   crossing, and here the second crossing descends level.
 
+## Amendment (2026-11-25, DL121): the speed limit brakes
+
+The outward speed limit near the radius (`limit_velocity_ne`) no longer
+falls linearly with the distance left (1 m/s per metre), which let a
+vehicle at 10 m/s through: it is the speed from which the vehicle stops
+on the stop line at `POS_ACC_HOR` with `POS_JERK_MAX`, PX4's collision
+prevention rule. The forced action is unchanged: it cannot be overridden,
+and the limiter still does not act in the fence's own forced landing.
+
 ## Known gaps (after D7c)
 
 Closed by the amendments: F1 (decision 3), F4 (decision 4), F5 (decision

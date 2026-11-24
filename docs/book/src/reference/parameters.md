@@ -14,14 +14,14 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `STAB_TILT_MAX` | float | 35 | 5 .. 60 | deg | no | Stabilize: tilt at full roll/pitch stick |
 | `STAB_YAW_RATE` | float | 150 | 10 .. 360 | deg/s | no | Yaw rate at full yaw stick |
 | `ALT_VEL_UP` | float | 3 | 0.5 .. 8 | m/s | no | AltHold: climb rate at full stick (PX4 MPC_Z_VEL_MAX_UP) |
-| `ALT_VEL_DOWN` | float | 1.5 | 0.3 .. 5 | m/s | no | AltHold: descent rate at full stick (PX4 MPC_Z_VEL_MAX_DN) |
-| `POS_VEL_MAX` | float | 5 | 0.5 .. 15 | m/s | no | PositionHold: speed at full stick |
-| `POS_TILT_MAX` | float | 25 | 5 .. 45 | deg | no | PositionHold/Return: maximum tilt (PX4 MPC_TILTMAX_AIR) |
-| `RTL_RETURN_ALT` | float | 10 | 2 .. 120 | m | no | Return: height above home (PX4 RTL_RETURN_ALT) |
+| `ALT_VEL_DOWN` | float | 1.5 | 0.3 .. 5 | m/s | no | AltHold: descent rate at full stick; also an automatic landing's descent above LAND_SLOW_ALT (PX4 MPC_Z_VEL_MAX_DN, which PX4's landing uses the same way) |
+| `POS_VEL_MAX` | float | 10 | 0.5 .. 15 | m/s | no | PositionHold: speed at full stick |
+| `POS_TILT_MAX` | float | 45 | 5 .. 45 | deg | no | PositionHold/Return: maximum tilt (PX4 MPC_TILTMAX_AIR) |
+| `RTL_RETURN_ALT` | float | 60 | 2 .. 120 | m | no | Return: height above home (PX4 RTL_RETURN_ALT) |
 | `RTL_LOITER_T` | float | 0 | 0 .. 60 | s | no | Return: loiter over home before landing |
 | `RTL_CLIMB_VEL` | float | 3 | 0.5 .. 8 | m/s | no | Return: climb rate |
 | `FS_HOLD_T` | float | 5 | 0 .. 30 | s | no | Failsafe: hold before the action (PX4 COM_FAIL_ACT_T) |
-| `FS_DESCENT_VEL` | float | 0.7 | 0.3 .. 3 | m/s | no | Failsafe/Return: landing descent rate |
+| `FS_DESCENT_VEL` | float | 0.7 | 0.3 .. 3 | m/s | no | Automatic landing (Return, Land, failsafe, mission Land): descent rate below LAND_FINAL_ALT, and the whole descent without a height (PX4 MPC_LAND_SPEED) |
 | `DISARM_IDLE_T` | float | 2 | 1 .. 60 | s | no | Disarm after idling on the ground (PX4 COM_DISARM_LAND) |
 | `RC_TIMEOUT_T` | float | 0.5 | 0.1 .. 5 | s | yes | RC lost after this long without frames (PX4 COM_RC_LOSS_T) |
 | `BENCH_PROFILE` | bool | false | - | - | yes | Bench profile from the next boot: no Remote ID, motors capped at 50 %, arm timed to 60 s, arming allowed on USB power |
@@ -107,3 +107,7 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `EKF_DRAG` | float | 0 | 0 .. 1 | 1/s | yes | Drag fusion of the estimator from the next boot: the horizontal specific force a multirotor's drag makes per m/s of airspeed (linear drag over mass; PX4 EKF2_MCOEF, which PX4 fuses only with EKF2_DRAG_CTRL, off by default). 0 (default) off. Gives a velocity, and the tilt with it, without GNSS when set near the vehicle's value: about 0.05 for 5- to 10-inch quads, about 0.2 for a 30 g nano; a wrong value is worse than none |
 | `ARM_POS_REQ` | int32 | 1 | 0 .. 2 | - | no | Arming without a horizontal position (a GNSS fix), PX4 COM_ARM_WO_GPS's values. 0: refused ("no position (ARM_POS_REQ 0)"), as PX4 with a Return fence action does. 1 (default): the vehicle arms without one in the modes that need none (Stabilize, AltHold, Manual), says "no position: horizontal fence and Return off", keeps the ceiling from the arming point, and sets home in the air when a position arrives. 2: the same without the warning. A table saved before storage format 2 (0 allow, 1 refuse) is converted on load |
 | `RID_REQUIRED` | bool | true | - | - | yes | Whether arming needs a confirmed Remote ID broadcast, from the next boot. true (default): arming is refused without one. false: arming does not look at Remote ID, and nothing else changes (geofence, checks and failsafes as in normal flight, no motor cap, no time limit); the vehicle says so every other second and the log header records it. Turning it off is the operator's declaration that the flight needs no Remote ID. BENCH_PROFILE, when on, decides instead |
+| `LAND_SLOW_ALT` | float | 10 | 0 .. 122 | m | no | Automatic landing: height above home below which the descent slows from ALT_VEL_DOWN, reaching FS_DESCENT_VEL at LAND_FINAL_ALT (PX4 MPC_LAND_ALT1); read as at least LAND_FINAL_ALT |
+| `LAND_FINAL_ALT` | float | 5 | 0 .. 122 | m | no | Automatic landing: height above home below which the descent is FS_DESCENT_VEL (PX4 MPC_LAND_ALT2) |
+| `POS_ACC_HOR` | float | 3 | 2 .. 15 | m/s^2 | no | PositionHold: horizontal braking acceleration; the outward speed near the geofence radius is the one that stops at this rate in the distance left (PX4 MPC_ACC_HOR) |
+| `POS_JERK_MAX` | float | 8 | 0.5 .. 500 | m/s^3 | no | PositionHold: horizontal jerk; the braking acceleration near the geofence is taken as reached 2 POS_ACC_HOR / POS_JERK_MAX late (PX4 MPC_JERK_MAX) |
