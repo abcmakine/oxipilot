@@ -7,6 +7,20 @@
 //! [`verify`] over its own flash: a flipped bit or a partial flash shows up
 //! before anything flies. (ArduPilot and PX4 bootloaders do the same check
 //! before they start the application.)
+//!
+//! Two formats (ADR-0042 part 4, "header version 2"):
+//!
+//! - **version 1**, this module: the 16-byte [`Stamp`] inside the firmware.
+//!   It stays: the firmware checks it at boot as before, and a packed image
+//!   carries the stamped firmware unchanged.
+//! - **version 2**, [`mcuboot`]: MCUboot's header and TLVs around the
+//!   stamped firmware, with our identity and a SHA-256, written by the
+//!   packer (`tools/fwstamp pack`) and checked by OxiBoot before it starts
+//!   or writes anything.
+//!
+//! [`format`] tells them apart.
+
+pub mod mcuboot;
 
 /// Marks the stamp in the image.
 pub const MAGIC: [u8; 8] = *b"OXFWSTMP";
@@ -114,6 +128,54 @@ pub fn stamp(image: &mut [u8]) -> Result<Stamp, StampError> {
     })
 }
 
+/// Which format a file is in ([`format`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Format {
+    /// Starts with MCUboot's header ([`mcuboot::IMAGE_MAGIC`]).
+    Mcuboot,
+    /// A plain firmware whose stamp holds this length ([`find`]).
+    Stamp,
+    /// A plain firmware with an unfilled stamp, or something else.
+    Unknown,
+}
+
+/// Tells a packed image from a stamped firmware.
+#[must_use]
+pub fn format(b: &[u8]) -> Format {
+    if b.get(..4) == Some(&mcuboot::IMAGE_MAGIC.to_le_bytes()[..]) {
+        Format::Mcuboot
+    } else if find(b).is_some() {
+        Format::Stamp
+    } else {
+        Format::Unknown
+    }
+}
+
+/// The filled stamp of a stamped firmware `image` (exactly the image, no
+/// trailing bytes): the 4-aligned [`MAGIC`] whose length field is the
+/// image's length. `None`: unstamped, or not exactly one such stamp.
+#[must_use]
+pub fn find(image: &[u8]) -> Option<(usize, Stamp)> {
+    let len = u32::try_from(image.len()).ok()?;
+    let mut found = None;
+    for (i, w) in image.windows(LEN).enumerate().step_by(4) {
+        if w[..8] == MAGIC && u32::from_le_bytes([w[8], w[9], w[10], w[11]]) == len {
+            if found.is_some() {
+                return None;
+            }
+            found = Some((
+                i,
+                Stamp {
+                    magic: MAGIC,
+                    len,
+                    crc: u32::from_le_bytes([w[12], w[13], w[14], w[15]]),
+                },
+            ));
+        }
+    }
+    found
+}
+
 /// Boot check: `flash` starts at the image start and is at least as long
 /// as the stamp says; `stamp_at` is the stamp's offset in it.
 #[must_use]
@@ -200,6 +262,16 @@ mod tests {
         img[201..209].copy_from_slice(&MAGIC);
         let s = stamp(&mut img).unwrap();
         assert_eq!(verify(&img, at, &s), Verdict::Ok);
+    }
+
+    #[test]
+    fn a_stamped_image_is_found_and_told_from_a_packed_one() {
+        let (mut img, at) = built();
+        assert_eq!(format(&img), Format::Unknown);
+        let s = stamp(&mut img).unwrap();
+        assert_eq!(find(&img), Some((at, s)));
+        assert_eq!(format(&img), Format::Stamp);
+        assert_eq!(format(&mcuboot::IMAGE_MAGIC.to_le_bytes()), Format::Mcuboot);
     }
 
     #[test]

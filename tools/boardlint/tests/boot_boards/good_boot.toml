@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Every [boot] field, on a chip with a good two-slot layout
+# (tests/mcu_boot/goodlayout.toml): boardlint accepts it.
+
+[board]
+name = "Good boot"
+mcu = "goodlayout"
+uid = "good-boot"
+led = "PC14"
+
+[boot]
+rom_entry = "button"
+led_active_low = false
+button = "PA0"
+button_level = "high"
+vbus = "PA0"
+wait_ms = 0

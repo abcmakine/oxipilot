@@ -58,6 +58,24 @@ supply = "ldo"        # the H743 has no SMPS; the hwdef sets no SMPS_PWR (PWR_CR
 
 # Rails switched on before any sensor is touched, in this order. The
 # bootloader leaves them off (to confirm on the bench).
+# OxiBoot (ADR-0042): the H743's ROM loader is not reachable by hand
+# without opening the board. Until OxiBoot replaces the shipped bootloader
+# (stage 2, OB7), the firmware is loaded through it (stage 1, ADR-0042 part
+# 9.2, ADR-0033 BC7e): an `.apj` with board id 1063, the board image in the
+# same upload at its layout address (sector 6, 0x080C0000), the parameters
+# in RAM (defaults at each boot), and "reboot to bootloader" by the hold
+# value in RTC backup register 0. Stage 2 deletes [boot.interim] and, in
+# OB3, board.app_offset.
+[boot]
+rom_entry = "none"
+
+[boot.interim]
+loader = "ardupilot"
+board_id = 1063
+stay_register = "rtc_bkp0"
+stay_value = 0xB0070001
+params = "ram"
+
 [[power]]
 name = "periph_5v"    # hwdef nVDD_5V_PERIPH_EN: low = on
 pin = "PA8"

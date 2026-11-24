@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# A board on a chip whose [boot_layout] is wrong (tests/mcu_boot/badlayout.toml):
+# boardlint reports the table's findings for every board on it.
+
+[board]
+name = "Bad layout"
+mcu = "badlayout"
+uid = "layout-bad"
