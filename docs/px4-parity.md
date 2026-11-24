@@ -35,7 +35,7 @@ The verdict is about meaning, not the name. Of the 97 names only
 `RTL_RETURN_ALT`, `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_YAW` are already
 PX4's name for the same thing (and `VTX_POWER`, `VTX_BAND`, `VTX_CHANNEL`
 share a name with PX4's VTX driver, which is platform side). Every other
-`same meaning` row is a rename. Of the 30 platform rows, 24 have a PX4
+`same meaning` row keeps our name (DL68); the table maps it to PX4's. Of the 30 platform rows, 24 have a PX4
 analogue on PX4's own platform side (driver or output configuration),
 named in the table for reference only.
 
@@ -225,6 +225,15 @@ does not read.
 
 ## 5. Proposed order of change
 
+**Status 2026-11-24.** Packages 0 and 2 to 7 are withdrawn by DL68
+(parameter names stay Oxipilot's own, nothing is renamed, so no alias
+table is needed either) and package 1 by DL67 (the vehicle does not
+present itself as PX4, PX4's `custom_mode` encoding is not adopted). What
+is left of them is DL69: where a row's meaning is the same, its unit and
+default become PX4's, under our name. The table of section 2 stays as the
+map between the two parameter sets. The package table below is kept as it
+was proposed, for the record.
+
 Each package fits one session. Every package that renames a parameter
 touches: `crates/core-autopilot/src/params.rs` in its four places (book
 `guides/add-parameter.md`), the generated page through `paramgen`, the
@@ -236,14 +245,14 @@ silently returns to its default on every board, so package 0 comes first.
 
 | # | Package | Files | Depends on |
 |---|---|---|---|
-| 0 | Old-name aliases in the parameter load, so a board's saved table keeps its values across a rename; one test per alias | `crates/params/src/lib.rs`, `crates/params/src/tests.rs`, book `subsystems/parameters.md` | - |
-| 1 | PX4 mode reporting: `autopilot` 12 and PX4's `custom_mode` encoding in HEARTBEAT and in `SET_MODE` / `DO_SET_MODE`; the log's mode tags stay ours (DL59) | `crates/mavlink/src/lib.rs` (`custom_mode`), `crates/mavlink/src/tests.rs`, `crates/firmware/src/main.rs` (`mode_to_custom`, heartbeat, mode command; one writer), book `reference/mavlink.md`; OxiDeck's mode decoding in the same release | owner decision on `autopilot` 12: it makes QGroundControl treat the vehicle as PX4 and expect PX4's parameters |
-| 2 | Renames with the same meaning, rate loop and filters: `RATE_*` split into `MC_ROLLRATE_*`, `MC_PITCHRATE_*`, `MC_YAWRATE_*`; `GYRO_LPF_HZ`, `GYRO_DLPF_HZ` to `IMU_*`; `ALLOC_AIRMODE` to `MC_AIRMODE` | `params.rs`, `crates/core-allocation/src/lib.rs`, the rate controller's reader in `crates/core-autopilot/src/lib.rs` (one writer), firmware gyro filter setup in `crates/firmware/src/main.rs` (one writer) | 0 |
-| 3 | Renames with the same meaning, calibration: `ACC_*`, `MAG_OFF_*`, `MAG_SCALE_*` to `CAL_ACC0_*`, `CAL_MAG0_*`; `MAG_ROT` with PX4's rotation table needs an encoding map | `params.rs`, the calibration code (where it reads them; not located here), `crates/firmware/src/main.rs` | 0 |
-| 4 | Renames, manual flight and RC: `STAB_*`, `ALT_VEL_*`, `POS_*`, `ACRO_*` (split roll and pitch), `RC_MAP_THR`, `RC_ARM_CH`, `RC_RTL_CH`, `RC_KILL_CH`, `RC_MODE_CH` | `params.rs`, `crates/core-autopilot/src/lib.rs` (one writer), `tests*.rs`, stick bridge docs | 0 |
-| 5 | Mode slots: `RC_MODE1..6` to `COM_FLTMODE1..6` with PX4's values | `params.rs`, mode selection in `crates/core-autopilot/src/lib.rs`, book `subsystems/modes-and-failsafe.md`, ADR-0015 | 0, 1 |
-| 6 | Failsafe and arming: `FS_HOLD_T`, `FS_DESCENT_VEL`, `DISARM_IDLE_T`, `RC_TIMEOUT_T`, `RTL_LOITER_T`, `RTL_CLIMB_VEL` renamed; `RC_NEED` to `COM_RC_IN_MODE` with its encoding; `COM_DL_LOSS_T`, `NAV_DLL_ACT`, `NAV_RCL_ACT` from today's fixed values; `ARM_POS_REQ` to `COM_ARM_WO_GPS`; `RID_REQUIRED` to `COM_ARM_ODID` | `params.rs`, `crates/core-autopilot/src/lib.rs` (one writer), `tests_gcs.rs`, `tests_fence.rs`, `crates/firmware/src/main.rs` (ground-station heartbeat check), `scenarios/gcs/*.toml` | 0 |
-| 7 | Battery: thresholds as state of charge (`BAT_LOW_THR`, `BAT_CRIT_THR`, `BATn_V_EMPTY`, `BATn_V_CHARGED`), `BAT_CRIT_ACT` to `COM_LOW_BAT_ACT` values, `BAT_CELLS` to `BATn_N_CELLS` | `params.rs`, `crates/core-autopilot/src/battery.rs`, `crates/firmware/src/battery.rs`, ADR-0023, book `subsystems/battery.md` | 0; owner decision on the cell count |
+| 0 | **Withdrawn (DL68).** Old-name aliases in the parameter load, so a board's saved table keeps its values across a rename; one test per alias | `crates/params/src/lib.rs`, `crates/params/src/tests.rs`, book `subsystems/parameters.md` | - |
+| 1 | **Withdrawn (DL67).** PX4 mode reporting: `autopilot` 12 and PX4's `custom_mode` encoding in HEARTBEAT and in `SET_MODE` / `DO_SET_MODE`; the log's mode tags stay ours (DL59) | `crates/mavlink/src/lib.rs` (`custom_mode`), `crates/mavlink/src/tests.rs`, `crates/firmware/src/main.rs` (`mode_to_custom`, heartbeat, mode command; one writer), book `reference/mavlink.md`; OxiDeck's mode decoding in the same release | owner decision on `autopilot` 12: it makes QGroundControl treat the vehicle as PX4 and expect PX4's parameters |
+| 2 | **Withdrawn (DL68).** Renames with the same meaning, rate loop and filters: `RATE_*` split into `MC_ROLLRATE_*`, `MC_PITCHRATE_*`, `MC_YAWRATE_*`; `GYRO_LPF_HZ`, `GYRO_DLPF_HZ` to `IMU_*`; `ALLOC_AIRMODE` to `MC_AIRMODE` | `params.rs`, `crates/core-allocation/src/lib.rs`, the rate controller's reader in `crates/core-autopilot/src/lib.rs` (one writer), firmware gyro filter setup in `crates/firmware/src/main.rs` (one writer) | 0 |
+| 3 | **Withdrawn (DL68).** Renames with the same meaning, calibration: `ACC_*`, `MAG_OFF_*`, `MAG_SCALE_*` to `CAL_ACC0_*`, `CAL_MAG0_*`; `MAG_ROT` with PX4's rotation table needs an encoding map | `params.rs`, the calibration code (where it reads them; not located here), `crates/firmware/src/main.rs` | 0 |
+| 4 | **Withdrawn (DL68).** Renames, manual flight and RC: `STAB_*`, `ALT_VEL_*`, `POS_*`, `ACRO_*` (split roll and pitch), `RC_MAP_THR`, `RC_ARM_CH`, `RC_RTL_CH`, `RC_KILL_CH`, `RC_MODE_CH` | `params.rs`, `crates/core-autopilot/src/lib.rs` (one writer), `tests*.rs`, stick bridge docs | 0 |
+| 5 | **Withdrawn (DL68).** Mode slots: `RC_MODE1..6` to `COM_FLTMODE1..6` with PX4's values | `params.rs`, mode selection in `crates/core-autopilot/src/lib.rs`, book `subsystems/modes-and-failsafe.md`, ADR-0015 | 0, 1 |
+| 6 | **Withdrawn (DL68).** Failsafe and arming: `FS_HOLD_T`, `FS_DESCENT_VEL`, `DISARM_IDLE_T`, `RC_TIMEOUT_T`, `RTL_LOITER_T`, `RTL_CLIMB_VEL` renamed; `RC_NEED` to `COM_RC_IN_MODE` with its encoding; `COM_DL_LOSS_T`, `NAV_DLL_ACT`, `NAV_RCL_ACT` from today's fixed values; `ARM_POS_REQ` to `COM_ARM_WO_GPS`; `RID_REQUIRED` to `COM_ARM_ODID` | `params.rs`, `crates/core-autopilot/src/lib.rs` (one writer), `tests_gcs.rs`, `tests_fence.rs`, `crates/firmware/src/main.rs` (ground-station heartbeat check), `scenarios/gcs/*.toml` | 0 |
+| 7 | **Withdrawn (DL68).** Battery: thresholds as state of charge (`BAT_LOW_THR`, `BAT_CRIT_THR`, `BATn_V_EMPTY`, `BATn_V_CHARGED`), `BAT_CRIT_ACT` to `COM_LOW_BAT_ACT` values, `BAT_CELLS` to `BATn_N_CELLS` | `params.rs`, `crates/core-autopilot/src/battery.rs`, `crates/firmware/src/battery.rs`, ADR-0023, book `subsystems/battery.md` | 0; owner decision on the cell count |
 | 8 | Defaults: the D rows whose only difference is a default (tilt, rates, expo, `RTL_RETURN_ALT` 10 vs 60 m, `MC_AIRMODE`, filter cutoffs, `MOT_IDLE`) | `params.rs` only, then `senaryo` and `jsbsim`: scenarios tuned to today's defaults may move | owner decision per row; a hobby-sized default can stay with a decision-log row |
 | 9 | The five application-side rows: `BENCH_PROFILE`, `FRAME_TYPE` (against `CA_*` geometry), `STAB_YAW_HOLD`, `BAT_DET_V`, `TKO_ALT_MAX` (against `MIS_TAKEOFF_ALT`) | a decision first, no code | - |
 | 10 | Estimator to EKF2, with `EKF_DRAG` to `EKF2_MCOEF` / `EKF2_DRAG_CTRL` | its own package line (DL59) | - |

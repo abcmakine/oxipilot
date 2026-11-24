@@ -95,7 +95,7 @@ is in flight configuration.
 | A8 | VTX with a battery | Band, channel, power and pit mode change on the transmitter; the full power list is shown | board, battery |
 | A9 | Status LED patterns | Each state in `board-image.md` shows its pattern | board |
 | A10 | RC switch setup with Detect | A switch is found and assigned from OxiDeck; six mode slots follow the switch | board |
-| A11 | Flight configuration | `BENCH_PROFILE` 0, `DISARM_IDLE_T` 5, calibration saved, parameters saved and reloaded after a power cycle | board |
+| A11 | Flight configuration | `BENCH_PROFILE` 0, the vehicle's own settings (the Crazyflie's in `docs/vehicles/crazyflie-2-1.md`, `DISARM_IDLE_T` 5 among them), calibration saved, parameters saved and reloaded after a power cycle | board |
 
 Gate A: A2-A11 ticked in `docs/work-packages.md` with what was seen.
 
@@ -221,7 +221,7 @@ Goal: other people can use it. Runs partly in parallel with C and D.
 | E15 | Stock ESC tools over USB (ADR-0018) | esc-configurator and the AM32 configurator read and write ESC settings through our USB port (MSP 4-way passthrough); interlocks reviewed for writes | code, board |
 | E16 | OxiDeck ESC card | OxiDeck shows E14's results per output (read-only); settings stay in the stock tools | code |
 | E17 | Effectiveness-matrix allocation (ADR-0019) | The mixer built from B at boot flies the bench checks of A on the board (motor order, roll/pitch/yaw response) as the old mixer did; `ALLOC_AIRMODE` 0 and 2 checked props-off. Host side written 2026-11-17 (equivalent to the old mixer in the default airmode) | code, board |
-| E18 | Yaw as a rate in Stabilize and AltHold (`STAB_YAW_HOLD`) | Default 0: the yaw stick is a yaw rate and nothing holds the heading (Betaflight angle mode); 1 holds it as before. On the bench no heading error is left to drive the yaw after a yaw stick input or a hand turn (the yaw outputs are not quiet while the rate loop cycles; that is B12). Host side written 2026-11-17 | code, board |
+| E18 | Yaw as a rate in Stabilize and AltHold | The yaw stick is a yaw rate and nothing holds the heading, as PX4's Stabilized; the `STAB_YAW_HOLD` option of 2026-11-17 was removed on 2026-11-24 (DL70). On the bench no heading error is left to drive the yaw after a yaw stick input or a hand turn (the yaw outputs are not quiet while the rate loop cycles; that is B12). Host side written 2026-11-17 | code, board |
 | E21 | Analog OSD (ADR-0027) | The MAX7456 on the GEPRC draws battery, cell voltage, mode, armed state, the pre-arm reason, flight time, height, climb rate, throttle, RC link, satellites, heading, a horizon and a crosshair over the camera; PAL/NTSC from the camera; a brown-out of the chip is recovered; the layout is read and moved over MAVLink component 157 and kept by Save. Code done 2026-11-18 (host-tested, firmware builds for both boards, not on the board); the OxiDeck page is a separate job | code, board |
 
 ## Phase F - More than a quadcopter (plan Phase 2)

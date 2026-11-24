@@ -46,7 +46,7 @@ pub const RC_TIMEOUT_T: usize = 12;
 pub const BENCH_PROFILE: usize = 13;
 /// Video transmitter flight power, mW. Read by the platform's VTX task;
 /// the core does not use it (one table for every parameter, as in
-/// ArduPilot and PX4).
+/// PX4).
 pub const VTX_POWER: usize = 14;
 /// Video transmitter at its lowest power while disarmed (platform).
 pub const VTX_LOW_DISARM: usize = 15;
@@ -339,7 +339,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         max: 1000.0,
         disarmed_only: false,
         unit: "mW",
-        doc: "VTX power when armed, rounded down to a level the VTX has (ArduPilot VTX_POWER); 25 mW is the 5.8 GHz limit in TR/EU",
+        doc: "VTX power when armed, rounded down to a level the VTX has (PX4's VTX driver has VTX_POWER); 25 mW is the 5.8 GHz limit in TR/EU",
         convert: oxi_params::Convert::Same,
     },
     ParamDef {
@@ -349,7 +349,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         max: 1.0,
         disarmed_only: false,
         unit: "",
-        doc: "VTX at its lowest power while disarmed (Betaflight vtx_low_power_disarm)",
+        doc: "VTX at its lowest power while disarmed",
         convert: oxi_params::Convert::Same,
     },
     ParamDef {
@@ -839,7 +839,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         200.0,
         true,
         "Hz",
-        "Main gyro low-pass cutoff from the next boot (second order; INAV's gyro_main_lpf_hz). The rate loop's P and D act on the filtered gyro. Lower is smoother and slower (PX4 IMU_GYRO_CUTOFF and its default); small, stiff frames fly higher",
+        "Main gyro low-pass cutoff from the next boot (second order). The rate loop's P and D act on the filtered gyro. Lower is smoother and slower (PX4 IMU_GYRO_CUTOFF and its default); small, stiff frames fly higher",
     ),
     f(
         "THR_HOVER",
@@ -857,7 +857,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         max: 12.0,
         disarmed_only: true,
         unit: "",
-        doc: "Battery cells in series (PX4 BAT1_N_CELLS, INAV bat_cells). 0 counts them from the voltage once it has stood still for 0.5 s, as INAV does (one more than the voltage over BAT_DET_V; raised later if the voltage is more than the counted cells can hold, never lowered; 7, 9, 11 taken for 8, 10, 12): a pack plugged in under about 3.2 V a cell is counted one short, set the count then",
+        doc: "Battery cells in series (PX4 BAT1_N_CELLS; PX4's 0 means unknown). 0 counts them from the voltage once it has stood still for 0.5 s (one more than the voltage over BAT_DET_V; raised later if the voltage is more than the counted cells can hold, never lowered; 7, 9, 11 taken for 8, 10, 12): a pack plugged in under about 3.2 V a cell is counted one short, set the count then",
         convert: oxi_params::Convert::Same,
     },
     f(
@@ -867,7 +867,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         4.2,
         false,
         "V",
-        "Battery warning voltage per cell (INAV vbat_warning_cell_voltage): arming is refused under it, and in flight the filtered voltage held under it for 2 s raises one warning",
+        "Battery warning voltage per cell (PX4 sets its BAT_LOW_THR as a state of charge instead): arming is refused under it, and in flight the filtered voltage held under it for 2 s raises one warning",
     ),
     f(
         "BAT_CRIT_V",
@@ -876,7 +876,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         4.2,
         false,
         "V",
-        "Battery critical voltage per cell (INAV vbat_min_cell_voltage): the filtered voltage held under it for 2 s raises one critical event, and in the air BAT_CRIT_ACT acts. Taken as at most BAT_WARN_V",
+        "Battery critical voltage per cell (PX4 BAT_CRIT_THR, as a state of charge): the filtered voltage held under it for 2 s raises one critical event, and in the air BAT_CRIT_ACT acts. Taken as at most BAT_WARN_V",
     ),
     ParamDef {
         name: "BAT_CRIT_ACT",
@@ -895,7 +895,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         100.0,
         true,
         "",
-        "Battery voltage divider: pack volts per volt at the ADC pin (Betaflight vbat_scale 110 = 11). Read by the board; check against a multimeter",
+        "Battery voltage divider: pack volts per volt at the ADC pin (PX4 BAT1_V_DIV). Read by the board; check against a multimeter",
     ),
     ParamDef {
         name: "MAG_ROT",
@@ -904,7 +904,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         max: 7.0,
         disarmed_only: true,
         unit: "",
-        doc: "Compass mounting, the chip's axes to the vehicle's: -1 the board file's rotation, else 0 cw0, 1 cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6 cw180_flip, 7 cw270_flip, the names meaning what Betaflight's align_mag does (ArduPilot COMPASS_ORIENT, PX4 CAL_MAG0_ROT for the same job). A compass in a GNSS module needs the module's own mounting. Read by the platform; takes effect at once while disarmed",
+        doc: "Compass mounting, the chip's axes to the vehicle's: -1 the board file's rotation, else 0 cw0, 1 cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6 cw180_flip, 7 cw270_flip, the names meaning what Betaflight's align_mag does (PX4 CAL_MAG0_ROT for the same job, with its own table). A compass in a GNSS module needs the module's own mounting. Read by the platform; takes effect at once while disarmed",
         convert: oxi_params::Convert::Same,
     },
     f(
@@ -978,7 +978,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         4.5,
         true,
         "V",
-        "Highest voltage of a charged cell for the automatic cell count with BAT_CELLS 0 (INAV vbat_cell_detect_voltage): the count is one more than the pack voltage over it, taken once the voltage has stood still. Raise it for high-voltage cells (4.35 V)",
+        "Highest voltage of a charged cell for the automatic cell count with BAT_CELLS 0: the count is one more than the pack voltage over it, taken once the voltage has stood still. Raise it for high-voltage cells (4.35 V)",
     ),
     f(
         "MOT_IDLE",
@@ -987,7 +987,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         0.2,
         true,
         "",
-        "Lowest motor command while armed, as a share of full command (Betaflight motor_idle, once dshot_idle_value, defaults to 5.5 %, 7 % for brushed motors): the motors do not drop below it in the air, so they keep turning and answer at once. Too low and a motor can stop or lose sync in a fast descent; too high and the vehicle will not come down at low throttle",
+        "Lowest motor command while armed, as a share of full command (PX4 DSHOT_MIN and its default; brushed motors want more, the Crazyflie 0.08): the motors do not drop below it in the air, so they keep turning and answer at once. Too low and a motor can stop or lose sync in a fast descent; too high and the vehicle will not come down at low throttle",
     ),
     ParamDef {
         name: "MOT_BIDIR",
@@ -1108,7 +1108,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         max: 2.0,
         disarmed_only: false,
         unit: "",
-        doc: "Arming without a horizontal position (a GNSS fix), PX4 COM_ARM_WO_GPS's values. 0: refused (\"no position (ARM_POS_REQ 0)\"), as PX4 with a Return fence action and ArduPilot with a circle fence do. 1 (default): the vehicle arms without one in the modes that need none (Stabilize, AltHold, Manual), says \"no position: horizontal fence and Return off\", keeps the ceiling from the arming point, and sets home in the air when a position arrives. 2: the same without the warning. A table saved before storage format 2 (0 allow, 1 refuse) is converted on load",
+        doc: "Arming without a horizontal position (a GNSS fix), PX4 COM_ARM_WO_GPS's values. 0: refused (\"no position (ARM_POS_REQ 0)\"), as PX4 with a Return fence action does. 1 (default): the vehicle arms without one in the modes that need none (Stabilize, AltHold, Manual), says \"no position: horizontal fence and Return off\", keeps the ceiling from the arming point, and sets home in the air when a position arrives. 2: the same without the warning. A table saved before storage format 2 (0 allow, 1 refuse) is converted on load",
         convert: oxi_params::Convert::Remap {
             before: 2,
             map: &[(0, 1), (1, 0)],

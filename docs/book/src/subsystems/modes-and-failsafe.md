@@ -48,7 +48,7 @@ forced landing while the fence forces it). Any armed mode -> Disarmed.
 | PositionHold | + horizontal position (real GNSS) | Holds position and altitude |
 | Mission | position, a valid mission | Flies the uploaded items ([Missions](missions.md)) |
 | Return | position, home | Back to home, hover, land, disarm |
-| Land | attitude, vertical estimate | "Land here, now" (PX4 Land, ArduPilot LAND), see [below](#land) |
+| Land | attitude, vertical estimate | "Land here, now" (PX4 Land), see [below](#land) |
 | SafetyOverride | - | Level attitude and controlled descent when RC or attitude is lost (in Manual: when the gyro is lost) |
 
 The MAVLink `custom_mode` numbers are in the [MAVLink contract](../reference/mavlink.md).
@@ -70,8 +70,7 @@ In the two modes the pilot flies attitude with, the yaw stick does one
 thing (as in PX4's Stabilized; DL70 removed the heading-hold option
 `STAB_YAW_HOLD`):
 
-- **Yaw is a rate only**, as PX4's Stabilized and Betaflight's angle
-  mode. The yaw stick commands a body yaw rate (`STAB_YAW_RATE` at full
+- **Yaw is a rate only**, as PX4's Stabilized. The yaw stick commands a body yaw rate (`STAB_YAW_RATE` at full
   stick); with the stick centred the yaw rate is only damped to zero, no
   heading is held. Roll and pitch still come from the attitude error
   (`AttitudeController::update_yaw_rate`). The heading target
@@ -89,7 +88,7 @@ thing (as in PX4's Stabilized; DL70 removed the heading-hold option
   pilot's take-off in Stabilize or AltHold) the heading target follows the
   measured heading every step, as it already does at idle,
   so the heading held after lift-off is where the vehicle points when it
-  leaves the ground (PX4 and ArduPilot reset the yaw target on the ground
+  leaves the ground (PX4 resets the yaw target on the ground
   too). That target matters only when the mode changes to one that holds
   a heading.
 
@@ -122,7 +121,7 @@ ground station (`DO_SET_MODE` 7, `NAV_LAND`), the mode switch (an
   SafetyOverride, not Land: the fence's cannot be left until the vehicle
   is back inside (Land included), a failsafe's follows the failsafe rules
   below.
-- **Losses**: RC loss does not interrupt it (as PX4 and ArduPilot); loss
+- **Losses**: RC loss does not interrupt it (as in PX4); loss
   of attitude or of the height estimate hands over to SafetyOverride
   (rate damping, or the level open-loop descent); loss of position only
   stops the position hold (levelled instead).
@@ -209,7 +208,7 @@ Crazyflie).
   the sticks are not read.
 - **Rate loop** (ADR-0030): PX4's PID, as in every mode. Its integrator is
   cleared at the start and held at zero until the level command reaches
-  90 % of `THR_HOVER` (HL1: ArduPilot resets its rate I terms through a
+  90 % of `THR_HOVER` (HL1: the rate I terms stay reset through a
   take-off until the vehicle has left the ground), then frozen again
   while the level is at most idle + 0.01 (PX4's maybe-landed rule for a
   manual throttle). Before HL1 it ran on the ground through the ramp and,
@@ -318,7 +317,7 @@ command to the core through `COMMANDS`, where it gets the same checks.
 - **On the ground** (`landed`) a disarm is accepted from every source.
 - **In the air** a ground station or onboard disarm (`Disarm` or
   `SetMode(Disarmed)`) is refused with `NotLanded` (`CommandRejected`;
-  MAVLink `COMMAND_ACK` DENIED), as PX4 and ArduPilot do: it would drop
+  MAVLink `COMMAND_ACK` DENIED), as PX4 does: it would drop
   the vehicle. A **forced** disarm, MAVLink `COMPONENT_ARM_DISARM` param1 0
   with param2 21196, is taken as a confirmed emergency stop and always
   works.
@@ -471,8 +470,8 @@ from home at a 30 m fence). SITL: `tests_compliance.rs`; scenarios
 
 **When the action does not bring the vehicle back** (ADR-0035
 amendment D7c, review item F2). At the breach the compliance module sets
-a backup fence 20 m beyond where the breach was found (ArduPilot's,
-`FENCE_BACKUP_M`); crossing it while the action is forced in the air turns
+a backup fence 20 m beyond where the breach was found
+(`FENCE_BACKUP_M`); crossing it while the action is forced in the air turns
 the action into the forced landing, and a forced landing that crosses the
 next backup, 20 m further, descends level without the position loop
 (PX4's Descend: with a wrong heading the position loop flies it away).
@@ -487,8 +486,7 @@ home (before: still in Return 217 m out at 150 s;
 `a_return_that_keeps_going_out_becomes_the_forced_landing_then_a_level_one`,
 `a_breach_found_during_a_landing_does_not_start_return`.
 
-**Return's progress check** (D7c, review items F2 and F6; Betaflight's
-GPS Rescue checks, INAV's RTH sanity check in spirit), in every Return:
+**Return's progress check** (D7c, review items F2 and F6), in every Return:
 once a second in the climb a height gain under 0.2 m counts one up and a
 larger one one down (never under zero), in the cruise an approach to home
 under a fifth of the cruise speed (0.6 m) the same; at 10 (climb) or 20
@@ -530,8 +528,8 @@ yields to the touchdown handling. Tests (`tests_fence.rs`):
 scenario `geofence_land_nudge.toml` (9 m across, 0.46 m further out,
 lands outside).
 
-**A position dropout outside** keeps the breach (PX4 and ArduPilot keep
-their last result): the verdict stays `Outside`, a fix that comes back
+**A position dropout outside** keeps the breach (PX4 keeps
+its last result): the verdict stays `Outside`, a fix that comes back
 still outside raises no second `GeofenceBreach`, and `GeofenceRestored`
 comes when the breached zone is evaluated inside again. Scenario
 `geofence_dropout_outside.toml` (one breach where there were two; an
@@ -582,8 +580,8 @@ Steps 1 and 2 read the height estimate's vertical speed. An uncalibrated
 accelerometer on vibrating motors (the Crazyflie bench, 2026-11-21) shifts
 it with the motors running: the estimate ran 1.6 m under the floor with
 0.2 to 0.5 m/s of false sink, never "still", and Land took 11.7 s on the
-floor. So there is a second way, as in ArduPilot (its land detector reads
-no EKF height) and PX4 (a ground-contact path, a minimum-thrust time): in
+floor. So there is a second way, as in PX4 (a ground-contact path, a
+minimum-thrust time): in
 a landing with an automatic throttle, when the estimate is 0.2 m or more
 under the arming height or after 2 s of low thrust in a landing descent,
 the accelerometer's cue (an impact, or a steady reading near 1 g with the
@@ -631,8 +629,8 @@ thrust-to-weight 6.5 quad hovers at a 39 % command against the default
 torque), so with a manual throttle:
 
 - **landing** needs the stick at the bottom and a vertical estimate
-  (without one "still" means nothing, as in SafetyOverride), as PX4 and
-  ArduPilot effectively require;
+  (without one "still" means nothing, as in SafetyOverride), as PX4
+  effectively requires;
 - **take-off** needs the stick above the bottom and one of: thrust at
   90 % of the learned hover, a climb above 0.15 m/s, or a rise of 0.5 m
   over the height the vehicle last idled at on the ground. Without a
@@ -643,8 +641,7 @@ torque), so with a manual throttle:
 The hover thrust estimate keeps learning while a manual-throttle
 touchdown is only suspected; with an automatic throttle it pauses, because there the
 suspicion is usually the ground already carrying the vehicle. PX4
-(ground contact, maybe landed, landed) and ArduPilot (motors at the lower
-limit first) stage it the same way.
+(ground contact, maybe landed, landed) stages it the same way.
 
 What SafetyOverride does depends on what the estimator still offers:
 
@@ -674,7 +671,7 @@ rate nor a touchdown can be read from one:
   finish one).
 - The **time bound**: 1.5 times the time to come down the last valid
   height at `FS_DESCENT_VEL`, plus 5 s, at most 60 s; with no height ever
-  known 60 s (Betaflight's failsafe landing time). Then hover to idle in
+  known 60 s. Then hover to idle in
   5 s and the disarm.
 - **On the ground from the start** (armed, never left it): the 1 g
   settles at once; disarmed about 2.5 s after the failsafe.

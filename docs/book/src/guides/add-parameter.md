@@ -24,7 +24,7 @@ Background: [Parameters and storage](../subsystems/parameters.md).
    `F32` parameters, or a `ParamDef { .. }` literal for `I32` and `Bool`.
    Give default, `min`, `max`, `disarmed_only` (true for anything that
    would be unsafe to change in flight, or that is read only at boot),
-   unit and a one-line description. Name the PX4 or ArduPilot parameter
+   unit and a one-line description. Name the PX4 parameter
    with the same cause and effect in the description when there is one.
    `convert: oxi_params::Convert::Same` for a new parameter. Changing the
    unit or the encoding of an existing one instead raises

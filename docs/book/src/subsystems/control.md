@@ -63,8 +63,8 @@ set-point step) through its own first-order low-pass, `GYRO_DLPF_HZ`
   the way to the hover thrust with an automatic throttle (PX4's land
   detector thresholds); it keeps its value while frozen;
 - in a thrust hop it is **held at zero until the hop leaves the ground**
-  (the level at 90 % of hover, HL1), as ArduPilot's take-off resets its
-  rate I terms every step while still landed;
+  (the level at 90 % of hover, HL1): the rate I terms are reset every
+  step while still landed;
 - a reset (disarm, idle on the ground, the start of a hop) clears it.
 
 So, as in PX4, the integrator runs on the ground once the thrust is above
@@ -77,7 +77,7 @@ not mitigated in Stabilize; the hop no longer does it.
 
 The gyro passes a second-order low-pass before the rate loop; the cutoff
 is `GYRO_LPF_HZ` (default 40 Hz, PX4's `IMU_GYRO_CUTOFF`; 10..200, read
-at boot; INAV's `gyro_main_lpf_hz`; small, stiff frames fly higher, the
+at boot; small, stiff frames fly higher, the
 Crazyflie 100). Too high passes motor
 noise into the motors (they run hot), too low costs phase and the vehicle
 wobbles: the simulated 5-inch on PX4's base gains is in a roll limit cycle
@@ -160,8 +160,7 @@ what PX4 does at ground contact, from the moment the confirm has passed
 stick landing in AltHold or PositionHold): a level attitude target at the
 held heading, the horizontal velocity integrators cleared and the
 position target on the vehicle every step, the rate integrator frozen,
-and no airmode in the mixer (the torque comes down with the thrust, as
-ArduPilot's throttle mix at its minimum in a landing). Near the ground
+and no airmode in the mixer (the torque comes down with the thrust). Near the ground
 (within 1 m of the arming height in a landing descent, and through a
 commanded take-off's ramp) the tilt is limited to 12 degrees, PX4's
 `MPC_TILTMAX_LND`. What the simulated floor shows (it holds the vehicle
@@ -188,8 +187,8 @@ held 90 % of hover until someone disarmed it.
 bench of 2026-11-19 found the Crazyflie's barometer unusable near the
 ground: the pressure rises with thrust under the propellers (0.8..1.2 m
 low at 25..29 %), and a Land on the desk did not end in 5 s. A hop that
-left the ground now lands on that height, so the estimator has PX4's and
-ArduPilot's ground-effect handling (estimator page): while the core
+left the ground now lands on that height, so the estimator has PX4's
+ground-effect handling (estimator page): while the core
 expects ground effect (armed and landed in any mode, a hop, a commanded
 take-off, a landing descent, a slow stick landing near the ground, and
 10 s after), a barometer reading below the estimate is not believed

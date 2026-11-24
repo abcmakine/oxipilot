@@ -49,8 +49,7 @@ that zone cannot be evaluated (a GNSS dropout outside) the verdict stays
 `Outside { zone }`: the action stays in force, a fix that comes back still
 outside raises no second breach, and `restored` comes when that zone is
 evaluated inside again (whatever the other zone says). PX4's fence check
-returns without touching its last result while the position is invalid;
-ArduPilot's circle stays breached while home cannot be updated. Before
+returns without touching its last result while the position is invalid. Before
 D7b the dropout cleared the memory: with the fix back outside the action
 started again, and coming back inside during the dropout never restored
 it (review item F4). The disarm clears the memory (`clear_breach`).
@@ -62,7 +61,7 @@ Tests: `a_breach_is_kept_while_the_position_is_unknown`,
 ### The backup fence: escalation (D7c)
 
 At a breach `evaluate` sets a backup `FENCE_BACKUP_M` (20 m) beyond where
-the breached zone was found (ArduPilot's multicopter backup fence, the
+the breached zone was found (the
 radius and the ceiling alike); crossing it raises `StepResult::escalated`
 once and sets the next backup 20 m further; the restore and the disarm
 clear it, and a zone that cannot be evaluated does not cross it. The
@@ -99,8 +98,6 @@ a table saved before is converted on load, see
 | Reference | Without a position at arming |
 |---|---|
 | PX4 | refused when `GF_ACTION` is Return ("Geofence Return action requires valid home"); otherwise allowed with a warning (`COM_ARM_WO_GPS` 1); in-air home only with `COM_HOME_IN_AIR` |
-| ArduPilot | refused with a circle fence ("Fence requires position"); the altitude fence needs no horizontal position |
-| INAV | refused when a navigation mode is configured (`nav_extra_arming_safety`), unless the pilot holds yaw high while arming; another arming beep without a fix |
 | Oxipilot | allowed with a warning, the ceiling works, home in the air; `ARM_POS_REQ` 0 refuses, 2 allows without the warning |
 
 Scenarios: `ceiling_without_position.toml` (a full-throttle AltHold climb
@@ -149,8 +146,7 @@ fly. ADR-0039 makes the requirement a parameter:
 - The log header records it (`remote_id_required`) and the firmware
   sends the WARNING `REMOTE ID NOT REQUIRED (RID_REQUIRED 0)` every other
   second.
-- The default is strict, unlike PX4 (`COM_ARM_ODID` 0) and ArduPilot
-  (`DID_ENABLE` 0): turning it off is the operator's declaration that
+- The default is strict, unlike PX4 (`COM_ARM_ODID` 0): turning it off is the operator's declaration that
   the flight needs no Remote ID.
 
 Host-tested and on the Crazyflie 2.1 (2026-11-21, DL55): with both
