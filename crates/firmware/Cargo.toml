@@ -65,6 +65,12 @@ tier2 = []
 # results to the STATUSTEXT rotation (`src/plainbench.rs`). Off, the binary
 # is byte for byte the one without it.
 plain-bench = ["core-types/plain"]
+# Bench build only (ADR-0041 package E1): times the EKF2 filter's
+# prediction, one scalar fusion and the magnetic lookup once at boot for
+# the state set built (`core-estimator/ekf-22`, `-18`, `-16`; none: 24)
+# and adds a line to the boot bench's status text (`src/bench.rs`). Off,
+# the binary is byte for byte the one without it.
+ekf-bench = []
 
 [profile.release]
 opt-level = "z"

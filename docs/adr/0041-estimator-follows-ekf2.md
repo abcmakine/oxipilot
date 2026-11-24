@@ -293,6 +293,65 @@ of the filter and of the table from the `boyut` gate's report and the
 RAM from the map file. The numbers replace this part's estimates, and
 they decide whether any F405 board needs a reduced set (decision 3).
 
+### Measured in E1
+
+**Host** (x86-64 Windows, release, `cargo test --release -p sim-runner
+timing_ekf -- --ignored --nocapture`, `sim/runner/src/tests_timing_ekf.rs`;
+mean of 10 000 calls on a recorded-like coning sequence, two runs; the
+Windows clock ticks in 100 ns, so the worst case is not meaningful there).
+Flops are counted by hand from the loops (`predict_flops`, `fuse_flops`;
+each multiply, add or subtract one); the prediction's flops are the
+covariance only, its time includes the nominal state.
+
+| Set | Prediction flops | Prediction, ns | Dense reference flops | Dense, ns | Fusion (4 entries) flops | Fusion, ns | RAM of the filter state |
+|---|---|---|---|---|---|---|---|
+| 24 | 1 946 | 980 to 1 190 | 55 388 | 18 000 to 19 200 | 2 197 | 770 to 790 | 4 056 B |
+| 22 | 1 834 | 1 000 to 1 040 | 42 680 | 13 100 to 14 000 | 1 883 | 610 to 650 | 3 680 B |
+| 18 | 1 612 | 840 to 910 | 23 410 | 7 500 to 8 000 | 1 327 | 480 to 510 | 3 024 B |
+| 16 | 1 500 | 770 | 16 462 | 5 100 to 5 600 | 1 085 | 390 to 400 | 2 744 B |
+
+Magnetic lookup: 56 ns. Today's filter in the same build: an IMU-only
+`update` (at 1 kHz it includes its share of the 15-state prediction)
+1 650 to 1 940 ns, with a barometer sample 3 700 to 3 900 ns. The block
+prediction is 16 to 28 times cheaper than the dense reference. RAM is
+the delayed half (state and full covariance) plus the output predictor
+(32 entries of 48 B plus its correction, 1 640 B); the IMU and
+observation queues (E2) come on top. On the host evidence the 24-state
+prediction fits the step budget: at the estimate of part 4 of 2 to 4
+cycles per operation it is 2 000 to 8 000 cycles, 12 to 50 us at 168 MHz.
+
+Seen while timing: 100 s of prediction with no fusion (from variances of
+0.1) leaves the `f32` covariance indefinite, and the fusion's
+negative-variance check refuses the next update. EKF2's variance limits
+and row resets (E2) are what prevent this in flight.
+
+**F405 image** (GEPRC default board, release, `llvm-size`; built outside
+the worktree by the worker): without the feature `ekf-bench` the image
+is byte for byte HEAD's (`.text` 266 536, `.rodata` 33 840, `.data`
+28 416, `.bss` 68 528). With it:
+
+| Set | `.text` delta | `.rodata` delta | `.bss` delta |
+|---|---|---|---|
+| 24 | +4 992 B | +4 280 B | +32 B |
+| 22 | +4 952 B | +4 280 B | +32 B |
+| 18 | +4 744 B | +4 280 B | +32 B |
+| 16 | +4 576 B | +4 280 B | +32 B |
+
+`.text` holds the prediction, the fusion, the lookup and the bench code
+itself; `.rodata` is the three tables (4 218 B) and the bench's strings;
+`.bss` the eight result slots. The filter's state lives on the boot
+stack during the bench.
+
+**Board** (to be filled by the coordinator: GEPRC F405, flash accelerator
+on, boot bench, `ekf<N> us pred min/mean/max fuse min/mean/max mag mean`):
+
+| Set | Prediction min / mean / worst, us | Fusion min / mean / worst, us | Lookup mean, us |
+|---|---|---|---|
+| 24 | | | |
+| 22 | | | |
+| 18 | | | |
+| 16 | | | |
+
 ## 5. The covariance equations
 
 Decision 2 (part 8): written **by hand, block-sparse, checked
@@ -404,6 +463,90 @@ random states including tilts up to 80 degrees and large rates):
 5. **Consistency over time** (simulator): the normalized estimation
    error squared against the simulator's truth stays within its
    chi-square bounds over the scenarios of E8.
+
+### As implemented in E1
+
+Code: `crates/core-estimator/src/ekf/` (not called by the core yet). The
+arithmetic is generic over the number of error states `N`; the set a
+build uses is `ekf::STATES`, chosen by the crate feature `ekf-22`,
+`ekf-18` or `ekf-16` (none: 24). Tests: `ekf/tests.rs`, every one run
+for `N` = 24, 22, 18 and 16.
+
+**Layout** (`ekf/state.rs`): attitude 0..3, velocity 3..6, position 6..9,
+gyro bias 9..12, accelerometer bias 12..15; then the Earth field and the
+body field bias (15..21, sets 24 and 22), the wind (21..23 in 24, 15..17
+in 18), and the terrain last (23, 21, 17, 15). The nominal state is the
+quaternion plus an array of `N` values at the error-state indices
+(entries 0..3 unused, DL91). Injection: `q <- dq(dth) q` (navigation
+frame), every other state added. Confirmed by
+`only_the_four_sets_have_a_layout` and
+`the_attitude_error_is_a_navigation_frame_rotation`.
+
+**Transition ingredients** (`covariance::transition`), at the state
+before the step: `R = R(q)`, `R dt`, `u = dv_m - b_a dt`, `a = R u`.
+
+| Block of `F = I + E` | As implemented | Confirmed by |
+|---|---|---|
+| attitude <- attitude | identity | test 1 |
+| attitude <- gyro bias | `-R dt` | test 1, within the ADR tolerance plus `abs(dtheta)/2` of the block: the block is exact to first order in the period's rotation (the exact one is `-R J(dtheta) dt`, `J = I + [dtheta]x/2 + ...`), DL93 |
+| velocity <- attitude | `-[a]x`, applied as `-(a x column)` | test 1 |
+| velocity <- accel bias | `-R dt` | test 1 |
+| position <- velocity | `I dt` | test 1 |
+| every other entry | identity rows and columns (magnetic, wind, terrain), zero otherwise | test 1 |
+
+Test 1 (`test1_transition_blocks_match_the_nonlinear_prediction_in_every_set`):
+200 random estimates per set (tilts to 80 degrees, rates to 10 rad/s,
+specific force to 20 m/s^2, 10 ms periods); every column of `F` against
+the central difference of `predict_state`, the error injected and read
+back with `inject` and `error_from`; tolerance relative 1e-3, absolute
+1e-5; `eps` 0.02 rad for the attitude, 0.01 for velocity, position and
+the magnetic, wind and terrain states, 0.05 for the biases.
+
+**Covariance prediction** (`covariance::predict`), in place, no scratch
+matrix (DL94):
+
+1. `A = F P`: in every column `j`, rows 0..9 become
+   `pos += dt vel`, then `vel -= a x att + R dt b_a`, then
+   `att -= R dt b_g` (each reads the old values it needs; the bias
+   entries are rows 9..15, unchanged).
+2. `P+ = A F^T`: the same map on each row of the 9x9 corner (`F^T`
+   changes only columns 0..9; the columns 9.. of rows 0..9 are final).
+3. Rows 9.. of columns 0..9 are mirrored from rows 0..9; the 9x9 corner
+   is averaged with its transpose, so `P+` is exactly symmetric.
+4. `Q` as the table above: attitude `(GYR_NOISE dt)^2`, velocity
+   `R diag(acc_noise^2) R^T dt^2` (full 3x3), the biases and fields
+   `(noise dt)^2`, the wind `WIND_NSD^2 dt`; an inhibited magnetic or
+   wind group gets none; the terrain is held (no noise) until its
+   package.
+
+Work: `54 N + 486 + 72` flops plus the noise (`covariance::predict_flops`);
+the transition's ingredients add about 55. Test 3
+(`test3_block_prediction_equals_the_dense_product_in_every_set`): 100
+random symmetric positive `P` per set, with the magnetic and wind
+inhibitions varied, against `predict_dense` (the full `F` from
+`transition_matrix`, two dense products, the same `Q`): equal within
+1e-5 of the largest entry, and the block result exactly symmetric.
+
+**Scalar fusion** (`fuse::fuse_scalar`): `u = P h^T` over the non-zero
+entries of `h` (at most 8); `s = h u + r`; a fault (no update) when `s`
+is not finite or `s < r`; the test ratio `innov^2 / (gate^2 s)`, rejected
+above one; `K = u / s` with the entries of held states zeroed (a mask);
+a fault (no update) when any `P_ii - 2 K_i u_i + s K_i^2` would be
+negative; then `P_ij += -K_i u_j - u_i K_j + s K_i K_j` on the upper
+triangle, mirrored; `dx = -K innov` (EKF2's sign: innovation = predicted
+less measured, DL96). Work: `fuse::fuse_flops`. Test 4
+(`test4_joseph_update_equals_matrix_form_in_every_set`): 200 random
+`P`, rows of 1 to 8 entries, half with two states masked, against
+`(I - K h) P (I - K h)^T + K r K^T` built densely with the same gain:
+equal within 1e-5 of the largest entry, `dx` equal, `P+` exactly
+symmetric. Test 4, second half
+(`test4_ten_thousand_steps_keep_the_covariance_valid_in_every_set`):
+10 000 random predictions with 0 to 2 random fusions each; after every
+step the variances are finite and non-negative and `P` is exactly
+symmetric; no fault, more than 5 000 updates applied. Behaviour tests
+of the checks: an innovation outside the gate leaves `P` unchanged; a
+negative innovation variance is a fault; an index outside the set is
+refused; a held state is not corrected and keeps its variance.
 
 ## 6. Where it runs
 
