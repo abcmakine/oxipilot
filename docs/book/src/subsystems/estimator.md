@@ -1,5 +1,12 @@
 # Estimator (InEKF)
 
+> **This page describes today's estimator.** By decision DL59 it is to be
+> replaced by one that follows PX4's EKF2; the decision, with the
+> comparison, the cost and the staged plan, is
+> ADR-0041 (Accepted, DL78, `docs/adr/0041-estimator-follows-ekf2.md`, listed
+> in [Decisions](../contributing/decisions.md)). This page changes when
+> the code does.
+
 Crate: `core-estimator`. Plan §3.1, Tier 0 profile (ADR-0009).
 
 ## Model
@@ -25,7 +32,7 @@ serves air, land and sea vehicles - only measurement models change.
   the ground hint): armed and in a thrust hop, a commanded take-off (its
   ramp or until it has left the ground), or a landing descent (Land, the
   failsafe's descent, Return's descent, a mission's Land); since HL2
-  (ADR-0036), as ArduPilot, also armed and landed in any mode (a stick
+  (ADR-0036), also armed and landed in any mode (a stick
   take-off is expected from the ground) and a stick landing in AltHold or
   PositionHold (a descent asked for, at most 1 m/s asked or at most
   0.6 m/s measured, within 1 m of the arming height). SITL, nano with the
@@ -35,13 +42,12 @@ serves air, land and sea vehicles - only measurement models change.
   and for 10 s after (`GND_EFFECT_HOLD_US`, PX4's timeout; cleared at
   once on the ground without it), a barometer innovation below minus one
   barometer sigma (0.5 m) fuses as zero down to the dead zone, 4 m
-  (`gnd_effect_dead_zone_m`, PX4 `EKF2_GND_EFF_DZ` and ArduPilot
-  `EK3_GND_EFF_DZ` defaults), and beyond it shifted by 4 m; a reading
-  above the estimate is always believed. The sigma that still passes is
-  ArduPilot's (it holds the innovation at -0.5 m); PX4's dead zone starts
+  (`gnd_effect_dead_zone_m`, PX4's `EKF2_GND_EFF_DZ` default), and beyond it shifted by 4 m; a reading
+  above the estimate is always believed. The sigma that still passes
+  (it holds the innovation at -0.5 m) differs from PX4, whose dead zone starts
   at zero, which with a noisy barometer passes only the upward half of
   the noise and lifted the simulated nano's estimate 0.66 m during a
-  take-off, while ArduPilot's held value drives the estimate down at a
+  take-off, while the held value drives the estimate down at a
   steady rate under a constant wash. No parameter: the table had two
   free slots (one since `ARM_POS_REQ`) and both references default to 4 m, which the bench's
   offset is well inside.
@@ -150,9 +156,8 @@ F13, D7c):
 - **A receiver that contradicts the estimate is not silence:** while it
   keeps reporting and both its position and its horizontal velocity are
   refused (a wrong heading flies one way, the estimate goes the other),
-  the flags drop after `sensor_timeout_us` (1 s), as ArduPilot's EKF
-  failsafe acts on a second of failing innovations and PX4 resets its yaw
-  after the same second.
+  the flags drop after `sensor_timeout_us` (1 s), the second after which
+  PX4 resets its yaw.
 - **The uncertainty:** the position becomes valid with `eph` (the root of
   the north and east variances) under `EPH_VALID_M` (3 m) and stays valid
   up to `EPH_KEEP_FACTOR` (2.5, PX4's hysteresis) times it, 7.5 m.
@@ -175,8 +180,8 @@ without a position ([Modes](modes-and-failsafe.md#failsafe)).
 A glitch longer than the reset time is followed: the estimate is reset
 to the wrong receiver, the points that mean "here" move with it (no
 lurch), but home and waypoints are places and are flown up to the jump
-off until the reset back (14.8 m in the 20 s mission case); PX4 and
-ArduPilot alike. A slow wrong drift stays inside the gate and is
+off until the reset back (14.8 m in the 20 s mission case), as in
+PX4. A slow wrong drift stays inside the gate and is
 followed in part: a receiver walking 0.3 m/s for 40 s with its Doppler
 right moved the vehicle 8.7 m of the 12 m (`gnss_walk_poshold.toml`).
 
@@ -188,8 +193,8 @@ in `sim/runner/src/tests_dead_reckoning.rs`. Tests:
 `a_receiver_whose_position_and_velocity_are_both_refused_ends_the_dead_reckoning_in_a_second`,
 `the_position_uncertainty_check_has_hysteresis`.
 
-**Open:** the heading is not checked against the GNSS velocity (PX4's and
-ArduPilot's EKF-GSF emergency yaw reset): a compass turned and believed in
+**Open:** the heading is not checked against the GNSS velocity (PX4's
+EKF-GSF emergency yaw reset): a compass turned and believed in
 flight still makes the position invalid within a second rather than being
 corrected. No event says "dead reckoning" yet.
 
@@ -225,7 +230,7 @@ calibration; the estimator uses every sample as `(raw - offset) * scale`
 keeps the raw sample). Defaults 0 and 1 mean "not calibrated": the filter
 absorbs a small offset in its accel bias state, but not a scale error and
 not before take-off, which is why the values are measured and stored, as
-PX4, ArduPilot and INAV do.
+PX4 does.
 
 `Command::CalibrateAccel` (MAVLink `PREFLIGHT_CALIBRATION` param5 1, the
 ground station's Sensors page) starts the six-side calibration in
@@ -283,7 +288,7 @@ field, so an uncalibrated heading can be off by tens of degrees.
 starts the rotate-the-vehicle calibration in
 `core-autopilot/src/mag_cal.rs`. Disarmed only (`NotDisarmed`), one at a
 time (`AlreadyInState`); arming cancels it. The vehicle is turned through
-every attitude, as for PX4 and ArduPilot. The readings are sorted into
+every attitude, as for PX4. The readings are sorted into
 the eight octants around the centre of their running minimum and
 maximum; a reading is kept when it is at least 0.02 G (or a tenth of
 the radius) from the last one kept and its octant holds fewer than
@@ -307,8 +312,8 @@ eight. Each octant that reaches four readings raises
 
 A good result is written to the six parameters (in effect at once;
 **Save** keeps it) with `Event::MagCalibration { outcome: Done, field_mg
-}`; every other end changes nothing. Off-diagonal soft iron (ArduPilot's
-`COMPASS_ODI`) is not fitted: on a small quad it is the smallest term and
+}`; every other end changes nothing. Off-diagonal soft iron is not
+fitted: on a small quad it is the smallest term and
 the least well determined by a hand-held run; the diagonal is, because
 the calibration demands readings in all eight octants. The MAVLink side:
 [MAVLink contract](../reference/mavlink.md#compass-calibration).
@@ -333,9 +338,9 @@ the pseudo fixed position. A source is at most three scalar updates; a
 newer sample replaces a waiting one of the same source; a waiting source
 is served within a few milliseconds. When fusions kept the prediction
 waiting for twice its interval, the prediction goes first and the sources
-wait one step. This is how ArduPilot's EKF3 levels its load (a fusion
-waits a frame when an expensive one ran); PX4 instead runs the whole
-filter at 100 Hz in a thread the rate controller can interrupt. A new
+wait one step. PX4 instead runs the whole filter at 100 Hz in a thread
+the rate controller can interrupt; ADR-0041 proposes EKF2's rate inside
+the step. A new
 measurement type (airspeed, sideslip, optical flow for a fixed wing or a
 VTOL) is one more entry in the list, and the worst step does not grow
 with the number of sources.

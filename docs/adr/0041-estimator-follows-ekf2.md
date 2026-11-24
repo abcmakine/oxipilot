@@ -1,0 +1,692 @@
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+# ADR-0041: The estimator follows EKF2 - comparison, cost and staged replacement
+
+**Status:** Accepted (2026-11-24, owner, decision-log row DL78: the eight
+questions of the proposal answered, see part 8, with a standing
+instruction to take PX4's approach on the application side without an
+interim of our own). Carries out the first point of DL59; nothing is
+built yet. The numbers in part 4 are estimates until package E1 has
+measured them.
+
+## 1. Context
+
+- DL57 makes PX4 the single reference; DL58 draws the line at Embassy:
+  above it the application works as PX4 does. DL59 (1) settles the
+  estimator: it follows PX4's EKF2 in its states, its fusion and reset
+  behaviour, its parameters and what it reports. Today's estimator, the
+  right-invariant EKF on SE2(3) with the two IMU biases in
+  `crates/core-estimator` (about 2800 lines with tests), is **replaced,
+  not tuned towards EKF2**.
+- What "follows EKF2" means here:
+  - **States:** the same error-state vector (part 2), in the same frames
+    and units, with the same states held or released under the same
+    conditions.
+  - **Fusion:** the same measurements, with the same models, gates
+    (in standard deviations), noise floors and the same fusion time
+    horizon with an output predictor in front of it.
+  - **Resets and faults:** the same timeouts, the same reset targets, the
+    same numerical safeguards, and the deltas a reset hands to the
+    controllers.
+  - **Reports:** the same information as EKF2's status and status flags
+    (what is fused, what is faulty, accuracies, test ratios, reset
+    counters), so that a ground station and the log see the same story.
+- What it does not mean: our names stay our own (DL68) - parameters,
+  types, crates and flags carry Oxipilot names, with
+  `docs/px4-parity.md` as the map; a parameter takes its meaning, unit
+  and default from its EKF2 counterpart (DL69). The vehicle never names
+  PX4 (DL67). The clean-room rule holds: equations, behaviour, names and
+  numbers are read from PX4's documentation and derivation sources; its
+  code, the generated covariance code included, is not copied (every
+  read is logged in `docs/temiz-oda-politikasi.md`).
+- The binding rules of the core stay: no allocation (EKF2's ring
+  buffers become fixed-size arrays), no `f64` (EKF2 is single precision
+  already), no global state, no panics, time as an argument.
+- Targets: STM32F405 (single-precision FPU, 168 MHz; the control step is
+  2000 us, of which 956 to 1135 us are used on the Crazyflie today; flash
+  328 KB of 1 MB used) and later the STM32H743.
+
+## 2. EKF2 as read
+
+Read from PX4's EKF2 documentation, the state definition and the list
+of fused measurements in its derivation script, its parameter
+definitions and its status messages (read log 2026-11-24).
+
+**State vector.** 25 stored values, **24 error states** (the attitude
+is a quaternion of four values whose error is a three-element rotation
+vector):
+
+| State | Size | Unit, frame |
+|---|---|---|
+| attitude (quaternion, NED to body) | 3 (4 stored) | rad |
+| velocity | 3 | m/s, NED |
+| position | 3 | m, local NED (published also as latitude, longitude, altitude) |
+| gyro bias | 3 | rad/s, body |
+| accelerometer bias | 3 | m/s^2, body |
+| Earth magnetic field | 3 | gauss, NED |
+| body magnetic field bias | 3 | gauss, body |
+| wind velocity | 2 | m/s, north and east |
+| terrain height | 1 | m |
+
+The derivation can be generated without the six magnetic states, without
+the two wind states, or without both: 18, 22 or 16 error states. Heading
+fusion remains without the magnetic states; drag, airspeed and sideslip
+fusion need the wind states. The terrain state is always present.
+
+**Measurements fused** (each as a scalar or per axis, Joseph form):
+
+| Source | Model | Rate needed or used |
+|---|---|---|
+| IMU | prediction input only (delta angle and delta velocity), never an observation | sensor rate, down-sampled to the filter period `EKF2_PREDICT_US` = 10 000 us (100 Hz) |
+| GNSS position and velocity | horizontal position, height, 3D velocity; quality checks before use (`GNSS_CHECK`, `GNSS_REQ_*`, 10 s healthy at start) | receiver rate, typically 5 to 10 Hz |
+| GNSS yaw (dual antenna) | yaw | receiver rate |
+| barometer | height, with ground-effect dead zone and optional static-pressure position-error correction | at least 5 Hz for any height source |
+| magnetometer | 3-axis field (attitude, field and bias states) or heading only; declination as a synthetic measurement | at least 5 Hz |
+| range finder | height above terrain, conditionally (`EKF2_RNG_CTRL` 1: below a speed and height) or always | sensor rate |
+| optical flow | flow rate against terrain | sensor rate |
+| airspeed, synthetic sideslip | fixed wing: wind states | sensor rate |
+| drag specific force | multirotor: wind states (`EKF2_DRAG_CTRL`, `EKF2_MCOEF`, `EKF2_BCOEF_*`) | IMU |
+| gravity vector | accelerometer as tilt observation (`EKF2_IMU_CTRL`) | IMU |
+| external vision, auxiliary velocity, auxiliary global position, ranging beacon | position, velocity, yaw, height | sensor rate |
+| fake position / held height | when nothing else aids (`EKF2_NOAID_NOISE` 10 m) | filter period |
+
+At most one sample per sensor enters each filter period (the observation
+buffers are spaced so).
+
+**Fusion time horizon and output predictor.** The filter runs on a
+delayed horizon so that every measurement is fused at the time it was
+taken: each sensor's samples wait in a FIFO buffer and are taken out when
+the horizon reaches them. Buffer length is `EKF2_DELAY_MAX` (200 ms)
+divided by the filter period, at least two (IMU buffer 20 entries at the
+defaults); the observation buffers are sized from the largest configured
+`EKF2_*_DELAY`. Delays: barometer 0 ms, magnetometer 0 ms, range finder
+5 ms, airspeed 100 ms. A complementary filter, the output predictor,
+carries the states from the horizon to the current time on every IMU
+sample and pulls itself towards the delayed solution with time constants
+`EKF2_TAU_VEL` and `EKF2_TAU_POS` (0.25 s each); its tracking errors are
+reported (`output_tracking_error`).
+
+**Resets and faults.**
+
+- Horizontal dead reckoning is allowed for 7 s (`reset_timeout_max`)
+  before a reset to the measurement or a change of what is fused; height
+  fusion may fail for 5 s (`hgt_fusion_timeout_max`) before a reset; the
+  horizontal solution is reported valid for `EKF2_NOAID_TOUT` (5 s)
+  without aiding. Today's ADR-0037 already follows the 7 s and the 5 s
+  of horizontal dead reckoning.
+- `EKF2_GPS_MODE` 0 (automatic) resets to GNSS on a fusion timeout when
+  no other position source fuses; 1 (dead reckoning) avoids resets while
+  other position or velocity sources fuse and marks a drifting receiver
+  faulty. The height follows `EKF2_HGT_REF` (default barometer).
+- `EKF2_MAG_TYPE`: automatic (heading only before arming, the full
+  attitude after), heading only, none, init only. A magnetometer that
+  fails its checks (`EKF2_MAG_CHECK`, strength and inclination
+  tolerances) is declared faulty and left out.
+- Numerical safeguards on every update: an innovation variance below the
+  observation variance or an update that would make a variance negative
+  skips the update and resets the affected rows and columns; variances
+  are kept non-negative and below an upper limit; symmetry is forced; the
+  fault is reported in `filter_fault_flags`.
+- Every reset is counted (horizontal and vertical position and velocity,
+  attitude) and its delta is published with the local position, so the
+  controllers can shift their setpoints (today's `Report` does the
+  latter for position and heading).
+
+**What it reports.** `estimator_status`: horizontal and vertical
+accuracy, innovation test ratios per source, GNSS check failure bits,
+the control-status bitmask, filter fault flags, solution-status flags,
+reset counters, time slip, magnetic field strength and inclination, and
+pre-flight innovation failures. `estimator_status_flags`: about 50
+booleans for what is being fused or is faulty (tilt and yaw aligned,
+GNSS position and velocity, baro height, magnetic heading or 3D, in air,
+wind, at rest, inertial dead reckoning, ground effect, fake position, and
+the bad-sensor flags such as accelerometer clipping).
+
+**Main parameters** (default, unit):
+
+| Group | Parameters |
+|---|---|
+| filter | `EKF2_PREDICT_US` 10000 us; `EKF2_DELAY_MAX` 200 ms; `EKF2_TAU_VEL` 0.25 s; `EKF2_TAU_POS` 0.25 s; `EKF2_VEL_LIM` 100 m/s; `EKF2_NOAID_TOUT` 5000000 us; `EKF2_NOAID_NOISE` 10 m; `EKF2_ANGERR_INIT` 0.1 rad; `EKF2_HGT_REF` 1 (barometer); `EKF2_IMU_POS_X/Y/Z` 0 m |
+| IMU | `EKF2_GYR_NOISE` 0.015 rad/s; `EKF2_ACC_NOISE` 0.35 m/s^2; `EKF2_GYR_B_NOISE` 0.001 rad/s^2; `EKF2_ACC_B_NOISE` 0.003 m/s^3; `EKF2_GBIAS_INIT` 0.1 rad/s; `EKF2_ABIAS_INIT` 0.2 m/s^2; `EKF2_GYR_B_LIM` 0.15 rad/s; `EKF2_ABL_LIM` 0.4 m/s^2; `EKF2_ABL_ACCLIM` 25 m/s^2; `EKF2_ABL_GYRLIM` 3 rad/s; `EKF2_ABL_TAU` 0.5 s; `EKF2_IMU_CTRL` 7; `EKF2_GRAV_NOISE` 1 g0 |
+| GNSS | `EKF2_GPS_CTRL` 7; `EKF2_GPS_MODE` 0; `EKF2_GPS_P_NOISE` 0.5 m; `EKF2_GPS_V_NOISE` 0.3 m/s; `EKF2_GPS_P_GATE` 5 SD; `EKF2_GPS_V_GATE` 5 SD; `EKF2_GPS_YAW_RST` 10 s |
+| barometer | `EKF2_BARO_CTRL` 1; `EKF2_BARO_NOISE` 3.5 m; `EKF2_BARO_GATE` 5 SD; `EKF2_BARO_DELAY` 0 ms; `EKF2_GND_EFF_DZ` 4 m; `EKF2_GND_MAX_HGT` 0.5 m; `EKF2_PCOEF_*` 0 |
+| magnetometer | `EKF2_MAG_TYPE` 0; `EKF2_MAG_NOISE` 0.05 gauss; `EKF2_MAG_GATE` 3 SD; `EKF2_MAG_DELAY` 0 ms; `EKF2_MAG_B_NOISE` 0.0001 gauss/s; `EKF2_MAG_E_NOISE` 0.001 gauss/s; `EKF2_DECL_TYPE` 3; `EKF2_MAG_ACCLIM` 0.5 m/s^2; `EKF2_MAG_CHECK` 1; `EKF2_MAG_CHK_STR` 0.2 gauss; `EKF2_MAG_CHK_INC` 20 deg; `EKF2_HDG_GATE` 2.6 SD; `EKF2_HEAD_NOISE` 0.3 rad |
+| wind, drag | `EKF2_WIND_NSD` 0.05 m/s^2/sqrt(Hz); `EKF2_DRAG_CTRL` 0; `EKF2_DRAG_NOISE` 2.5 (m/s^2)^2; `EKF2_MCOEF` 0.15 1/s; `EKF2_BCOEF_X/Y` 100 kg/m^2 |
+| terrain, range | `EKF2_TERR_NOISE` 5 m/s; `EKF2_TERR_GRAD` 0.5 m/m; `EKF2_RNG_CTRL` 1; `EKF2_RNG_NOISE` 0.1 m; `EKF2_RNG_GATE` 5 SD; `EKF2_RNG_DELAY` 5 ms |
+
+## 3. Today's estimator set against it
+
+| Topic | Today (`core-estimator`) | EKF2 | Verdict |
+|---|---|---|---|
+| filter | right-invariant EKF on SE2(3), error `x = exp(xi) x_hat` | multiplicative error-state EKF, quaternion | differs: replaced |
+| states | 15: attitude, velocity, position, gyro bias, accel bias | 24: the same 15 plus Earth field 3, body field bias 3, wind 2, terrain 1 | missing 9 |
+| prediction | nominal state every IMU sample (1 kHz); covariance every 4th sample (250 Hz, ADR-0012) | state and covariance at the filter period (100 Hz) on down-sampled increments; output predictor every IMU sample | differs |
+| time horizon | none: fused when it arrives, at most a few ms late | delayed horizon, per-sensor delay, output predictor | missing |
+| barometer | height, 0.5 m noise, gate 5 SD, ground-effect dead zone with the ArduPilot-style held sigma | height, 3.5 m, gate 5 SD, dead zone from zero (`EKF2_GND_EFF_DZ`, `EKF2_GND_MAX_HGT`) | differs: EKF2's rule (part 8, decision 6) |
+| GNSS | position and velocity, noise floors 0.3 m and 0.05 m/s, reset after 7 s, no quality checks | position, height and velocity, floors 0.5 m and 0.3 m/s, `GNSS_REQ_*` checks, `EKF2_GPS_MODE` | partly; checks missing |
+| magnetometer | heading only, 0.05 rad, reset after 5 s, no declination (roadmap D11, now part of this work) | 3-axis field with field and bias states, or heading; `EKF2_MAG_TYPE`; field checks; declination | mostly missing |
+| pseudo-measurements | zero velocity on the ground, loose fixed position in the air (10 m), drag | at-rest detection, fake position (10 m), held height, drag into the wind states | similar, differs in detail |
+| gravity / tilt | through the pseudo-measurements | gravity vector fusion (`EKF2_IMU_CTRL`) | missing |
+| clipping | gyro clip: not integrated; accel clip: velocity variance grown by 4.9 m/s^2 (already EKF2's number) | the same accel rule, bias learning inhibited on a clipped axis, bad-accelerometer state | partly |
+| bias learning limits | gyro bias limited to 0.2 rad/s | `EKF2_GYR_B_LIM` 0.15 rad/s; accel bias learning gated by `EKF2_ABL_*` | differs |
+| dead reckoning | ADR-0037: aiding, 5 s, `eph` 3 m with 2.5 hysteresis | the source of those numbers | same |
+| resets | position to GNSS, heading to the compass; deltas in `Report` | the same plus velocity, height and attitude resets with counters | partly |
+| numerical safeguards | Joseph form, gate, reset on divergence | the safeguards in part 2 with fault flags | partly |
+| reports | `StateFlags`: six booleans; `Report`: diverged, two resets | status, status flags, accuracies, test ratios, counters | mostly missing |
+| configuration | `EstimatorConfig`, constants; one parameter (`EKF_DRAG`) | about 100 parameters | missing |
+
+**Callers that depend on today's interface:**
+
+- `crates/core-autopilot/src/lib.rs`: builds `Estimator::new(EstimatorConfig
+  { drag_coeff_per_s, ..multirotor_default() })`; every step calls
+  `set_ground_hint`, `set_ground_effect`, `set_mag_cal`, `set_accel_cal`,
+  `update(t, input)` and `state(t)`; `set_gyro_bias` after a gyro
+  calibration; `is_initialized` for arming; `follow_estimator_reset`
+  reads `Report` (`pos_reset_ned_m`, `heading_reset`,
+  `heading_delta_rad`, `diverged`); about 25 reads of `state(t)` and its
+  `flags` in the modes, failsafe and arming code.
+- `crates/core-autopilot/src/tests*.rs` (four files), the on-board cost
+  bench `crates/firmware/src/bench.rs`, and the host timing test
+  `sim/runner/src/tests_timing.rs` (which reaches into `nav`).
+- Everything else reads `core_types::State` and `StateFlags` from the
+  step's output (modes, MAVLink, log). Keeping that contract keeps those
+  untouched; EKF2's richer report is added beside it, not into it.
+
+## 4. Cost on the F405 (estimates)
+
+All numbers in this part are **estimates**, scaled from today's
+measurements on the GEPRC F405 with the flash accelerator on (ADR-0012:
+15-state covariance prediction 155 us, one scalar fusion about 90 us,
+the estimator about 1.1 KB) and from operation counts. Package E1
+replaces them with measurements.
+
+**RAM** (`f32`, fixed-size arrays, defaults of part 2):
+
+| Item | 24 states | 16 states |
+|---|---|---|
+| covariance, full matrix | 2304 B | 1024 B |
+| a second matrix as scratch for the prediction (if not done in place) | 2304 B | 1024 B |
+| state (25 values) and its delayed copy | 200 B | 136 B |
+| IMU buffer, 20 entries of about 40 B | 800 B | 800 B |
+| output predictor buffer, 20 entries of about 48 B | 960 B | 960 B |
+| observation buffers (GNSS, barometer, magnetometer, range), up to 20 each | about 2 KB | about 1.8 KB |
+| **total** | **about 8.5 KB** (6 KB without scratch) | **about 5.7 KB** |
+
+Today: about 1.1 KB. The F405 has 128 KB SRAM and 64 KB CCM; the amount
+fits, but the scratch must not sit on the stack (2.3 KB). Because the
+core does not allocate (binding rule 4), the buffers have a capacity
+fixed at build time (32 entries proposed); `EKF2_DELAY_MAX` divided by
+`EKF2_PREDICT_US` beyond that capacity is refused when the parameter is
+set, with that reason.
+
+**Arithmetic of one prediction.** With the transition written in the
+block form of part 5 (`F = I + E`, four non-zero 3x3 blocks in `E`),
+`F P F^T = P + E P + (E P)^T + E P E^T`: `E P` is four 3x3-by-3x24
+products (about 860 multiply-adds), its transpose is free by symmetry,
+`E P E^T` touches the 9x9 kinematic corner (about 300), and the noise
+adds a few dozen. About **1 500 multiply-adds**, under 50 us at 2 to 4
+cycles each. Today's block code for 15 states, of the same shape, runs
+at 155 us, so the implementation's overhead (copies, generic matrix
+code) dominates; the estimate is therefore **50 to 400 us** until E1
+measures it. A dense `F P F^T` (28 000 multiply-adds, 330 to 500 us) is
+built in E1 only as the reference. At 100 Hz instead of 250 Hz the
+prediction's share of the CPU stays at or below today's 3.9 %.
+
+**Arithmetic of one scalar fusion:** `u = P h^T` costs N times the
+non-zeros of `h` (usually 1 to 7); the Joseph update written as in
+part 5 costs about 3 N^2 / 2 = 860 multiply-adds with symmetry. **15 to
+40 us per scalar.** Today's 90 us for 15 states shows today's update is
+not written that way; scaled unchanged it would be about 230 us, so E1
+measures the O(N^2) form. A GNSS sample (6 scalars) costs 90 to 240 us,
+a 3-axis magnetometer sample 45 to 120 us.
+
+**Output predictor**, every IMU sample: a quaternion, velocity and
+position update plus the correction, about today's `nav::propagate`:
+**5 to 15 us**.
+
+**World magnetic model** (part 8, decision 5): three tables of 19 x 37
+16-bit values (declination, inclination, strength on a 10 degree grid,
+EKF2's layout) are **4.2 KB of flash**; a lookup is a bilinear
+interpolation of four corners per table, **under 5 us**, made only when
+the GNSS position moves the declination (not per step).
+
+**What it suggests for the step.** With the placement of part 6, the
+worst step carries the per-sample work plus one unit of the delayed half
+(the prediction or one source). Today's estimator share of the worst
+step is one source (up to three scalars, about 265 us) or one prediction
+(155 us). Estimated change of the worst step: **-50 to +150 us**. On the
+Crazyflie the margin is 865 to 1044 us.
+
+**Flash.** Today's estimator is not measured on its own. Estimated for
+the first EKF2 subset (prediction, GNSS, barometer, magnetometer with the
+magnetic model, drag and wind, control logic, reports): **30 to 55 KB**,
+the table included. 328 KB of 1 MB are used: it fits.
+
+**States switched off on a small board:** the four supported sets and
+how a board selects one are decision 3 (part 8). Run time inhibition is
+EKF2's own: a state stays in the vector but is held (no process noise,
+zeroed cross-covariances, its gain entries zeroed) while it is not
+observable or not enabled (`EKF2_MAG_TYPE` none, `EKF2_DRAG_CTRL` 0, no
+range finder for the terrain state).
+
+**Measurement package (E1).** What it builds: the state layout and
+covariance for the four sets, the block-form covariance prediction of
+part 5 and the dense reference, the scalar Joseph update, the output
+predictor step, and a magnetic-model lookup on a table of the final
+shape (placeholder values; E4 generates the real ones, the size is the
+same). How it is timed on the host: a timing test beside
+`sim/runner/src/tests_timing.rs` that runs each part 10 000 times on
+recorded inputs and prints the median and the worst in ns (reported, not
+gated), together with today's prediction and fusion for the same build.
+What the coordinator runs on a board: the boot bench in
+`crates/firmware/src/bench.rs` gets one entry per part and per set (DWT
+cycle counter, the existing output); the coordinator flashes the GEPRC
+F405, reads the numbers with the accelerator on, notes the flash delta
+of the filter and of the table from the `boyut` gate's report and the
+RAM from the map file. The numbers replace this part's estimates, and
+they decide whether any F405 board needs a reduced set (decision 3).
+
+## 5. The covariance equations
+
+Decision 2 (part 8): written **by hand, block-sparse, checked
+numerically**; a symbolic script of our own only if E1's numbers
+require it, kept in the repository and run by hand, not in the build.
+This part is the mathematics, so that it can be followed without the
+code. It follows EKF2's process and observation models as its
+derivation states them; the expressions below are written out here, not
+taken from PX4's generated code.
+
+**Notation.** `q` is the attitude, body to NED; `R = R(q)` rotates a
+body vector into NED. Per filter period `dt` the down-sampled IMU gives
+the delta angle `dtheta_m` and delta velocity `dv_m` (body). `b_g`,
+`b_a` are the biases (rad/s, m/s^2), `g_ned = (0, 0, g)`. `[a]x` is the
+skew matrix of `a` (`[a]x b = a x b`).
+
+**Nominal prediction** (the first-order form the covariance is derived
+from):
+
+- `q+ = q * dq(dtheta_m - b_g dt)`
+- `v+ = v + R (dv_m - b_a dt) + g_ned dt`
+- `p+ = p + v dt` (the velocity before the update)
+- every other state unchanged.
+
+**Error state.** The attitude error `dth` is a small rotation in the
+**navigation frame**: true `q = dq(dth) * q_est`, so true
+`R = (I + [dth]x) R_est`. Every other error is additive (true = estimate
++ error). The 24-element error vector is ordered as the state table of
+part 2.
+
+**Transition `F = I + E`.** Substituting the true state into the
+prediction, keeping first-order terms and dropping `dt^2` terms, gives
+four non-zero blocks of `E` (row block from column block):
+
+| Block | Value | Origin |
+|---|---|---|
+| attitude from gyro bias | `-R dt` | a bias error `db_g` turns the body by `-db_g dt`; seen in the navigation frame through `R` |
+| velocity from attitude | `-[R (dv_m - b_a dt)]x` | `(I + [dth]x) R u = R u + [dth]x R u = R u - [R u]x dth` with `u` the corrected delta velocity |
+| velocity from accel bias | `-R dt` | a bias error `db_a` changes the delta velocity by `-db_a dt`, rotated into NED |
+| position from velocity | `I dt` | `p+ = p + v dt` |
+
+All diagonal blocks are `I` (the attitude error does not rotate in the
+navigation frame to first order); the magnetic, wind and terrain states
+have identity rows and columns. This is why the hand form is cheap
+(part 4): only the rows of attitude, velocity and position change.
+
+**Process noise `Q`**, added after `F P F^T`:
+
+| States | Variance added per period | From |
+|---|---|---|
+| attitude | `(EKF2_GYR_NOISE dt)^2` on each axis | gyro noise through `-R dt`; isotropic, so `R` drops out |
+| velocity | `R diag(sa_x^2, sa_y^2, sa_z^2) R^T dt^2`, `sa = EKF2_ACC_NOISE` | accel noise through `-R dt`; per axis because a clipped axis is inflated to 4.9 m/s^2 (part 3) |
+| gyro bias | `(EKF2_GYR_B_NOISE dt)^2` | random walk, rad/s^2 |
+| accel bias | `(EKF2_ACC_B_NOISE dt)^2` | random walk, m/s^3 |
+| Earth field | `(EKF2_MAG_E_NOISE dt)^2` | random walk, gauss/s |
+| body field | `(EKF2_MAG_B_NOISE dt)^2` | random walk, gauss/s |
+| wind | `EKF2_WIND_NSD^2 dt` | spectral density, m/s^2/sqrt(Hz) |
+| terrain | from `EKF2_TERR_NOISE` and `EKF2_TERR_GRAD` with the horizontal speed | form read in the package that releases the state |
+
+The form of the bias, field and wind rows follows from each parameter's
+unit; E2 confirms it against EKF2's documentation, and an inhibited
+state gets no noise.
+
+**Measurement models** (non-zero columns of `h` only):
+
+| Measurement | Predicted value | Jacobian |
+|---|---|---|
+| barometer height | `-p_D` (the barometer's offset is EKF2's separate bias estimator, outside the 24 states) | `p_D: -1` |
+| GNSS position, antenna at `r` (body) | `p + R r` | `p: I`, `attitude: -[R r]x` |
+| GNSS velocity | `v + R (w x r)`, `w` the corrected rate | `v: I`, `attitude: -[R (w x r)]x` |
+| magnetometer, 3 axes | `R^T m_I + m_B` | `attitude: R^T [m_I]x`, `m_I: R^T`, `m_B: I` |
+| heading (yaw, 321 sequence) | `psi(R)` | `attitude: (tan(theta) cos(psi), tan(theta) sin(psi), 1)`; near 90 degrees of pitch EKF2 changes the rotation sequence (read in E5) |
+| declination | `atan2(m_I_E, m_I_N)` | `m_I: (-m_I_E, m_I_N, 0) / (m_I_N^2 + m_I_E^2)` |
+| drag, momentum form, body x and y | `-k (R^T (v - w))_xy`, `k = EKF2_MCOEF`, `w = (w_N, w_E, 0)` | `v: -k (R^T)_xy`, `wind: +k (R^T)_xy` (north and east columns), `attitude: -k (R^T [v - w]x)_xy`; the ballistic term (`EKF2_BCOEF_*`) in E6 |
+| gravity | `-R^T g_ned` | `attitude: -R^T [g_ned]x` |
+| zero velocity, fake position, fake height | `v`, `p_NE`, `p_D` | `I` on those states |
+
+Each line follows from `R_true = (I + [dth]x) R` and
+`R_true^T = R^T (I - [dth]x)`, keeping first-order terms.
+
+**Update.** For a scalar with Jacobian `h`, observation variance `r`:
+`u = P h^T`, `s = h u + r`, `K = u / s`;
+`P+ = (I - K h) P (I - K h)^T + K r K^T`, which expands to
+`P+ = P - K u^T - u K^T + s K K^T`, O(N^2), computed on the upper
+triangle and mirrored. The Joseph form is kept, as in EKF2, because the
+gain is not always the optimal one: the entries of inhibited states are
+zeroed (EKF2's conditional update), and the Joseph form stays a valid
+covariance for any gain. EKF2's safeguards of part 2 apply to every
+update.
+
+**How the numerical tests confirm it** (host tests, `f32`, seeded
+random states including tilts up to 80 degrees and large rates):
+
+1. **Each transition block:** the nonlinear true-state prediction is run
+   from the estimate with one error component injected the way the
+   filter defines it (attitude by left-multiplying `dq(eps e_i)`, the
+   others by adding `eps e_i`), by central differences; the resulting
+   error after the step, column by column, is compared with `F`
+   (relative 1e-3, absolute 1e-5; `eps` scaled per state).
+2. **Each measurement Jacobian:** the same injection into the predicted
+   measurement, compared with `h`.
+3. **The block product:** `F P F^T + Q` from the block code against a
+   dense product of the full `F` assembled from the same blocks, on
+   random symmetric positive `P` (catches index and transpose
+   mistakes, exact to rounding).
+4. **The update:** the O(N^2) Joseph form against the matrix form, and
+   symmetry and non-negative variances after 10 000 random predictions
+   and fusions.
+5. **Consistency over time** (simulator): the normalized estimation
+   error squared against the simulator's truth stays within its
+   chi-square bounds over the scenarios of E8.
+
+## 6. Where it runs
+
+Decision 1 (part 8): **in the control step, split by rate, behind a
+boundary that lets the delayed half move to a task later.**
+
+**The boundary.** The filter has two halves, each a struct with its own
+data, and four kinds of call:
+
+| Call | Half | Data it touches | When |
+|---|---|---|---|
+| `on_imu(sample)` | current | down-sampler accumulator; output predictor state; appends one entry to the IMU queue when a filter period's increment is complete | every IMU sample, in the step |
+| `push(source, sample)` | current | appends to that source's observation queue (at most one sample per source per period, EKF2's spacing) | when a sample arrives, in the step |
+| `run_delayed_unit()` | delayed | reads the IMU and observation queues up to the fusion horizon; owns the delayed state and the covariance; does one unit: the prediction, or one source's fusion, in EKF2's order (magnetometer, optical flow, GNSS, ranging beacon, air data, sideslip, drag, height, gravity, external vision, auxiliary velocity, terrain, fake position, fake height, dead-reckoning status); after the period's last unit it writes the **correction**: the delayed state and its time | at most once per step |
+| `output()` / `status()` | current | the output predictor applies the latest correction and returns `State`, `StateFlags`, the reset deltas and the status of part 7 | every step |
+
+Only three things cross between the halves: the **IMU queue** and the
+**observation queues** (current to delayed), and the **correction**
+(delayed to current). Neither half reads the other's fields.
+
+**The arithmetic is EKF2's, the schedule is ours.** EKF2 does a period's
+prediction and fusions in one call; here they are spread over the steps
+of the period, in the same order, all at the same horizon time, and the
+correction is published only after the last of them. The delayed state
+therefore goes through exactly the same sequence of operations as in
+EKF2; only the moment the output predictor sees it moves by at most one
+period (10 ms), which the output predictor's time constants (0.25 s)
+absorb. A period has 10 steps at 1 kHz and 5 at 500 Hz (Crazyflie): one
+prediction plus up to 4 or 9 sources. If a period has more units than
+steps, the rest run in the next period's steps before its prediction,
+and the delay is counted and reported as EKF2's `time_slip`.
+
+**On a one-core board** (F405, H743) everything above runs in the
+control step. The worst step is the per-sample work plus the dearest
+single unit (part 4); nothing is preemptive, nothing depends on timing.
+
+**On a multi-core board** (ADR-0031) the same placement is the default:
+the filter runs in the step on the control core. The board file can
+place other tasks on the other core as today; the filter does not move
+until a board's measurement shows the step needs the room, and that move
+is its own ADR (below).
+
+**Bit-exact replay.** The unit run in a step is a function of the step
+index and the inputs only (the queues' contents), never of elapsed
+time; the filter period (`EKF2_PREDICT_US`) and the delays are
+parameters, in the log's header or as logged parameter changes (the
+`.oxl` format already records both). The same log therefore gives the
+same sequence of units and the same output, bit for bit.
+
+**The `hotpath` gate.** The filter is part of the step's machine code.
+It arrives with one accepted baseline (`HOTPATH_WRITE=1`, reason: the
+estimator replacement) in E7 and is guarded from then on as today; its
+per-step code follows ADR-0026 (plain index loops, out-of-line driver
+code, no machine outliner).
+
+**What a later move to a task would change.** The queues become
+single-producer single-consumer queues across tasks and the correction
+an OxiBus topic (ADR-0031's cells across cores); the correction is
+applied at a fixed step index (for example the first step of the period
+after next) so replay stays exact, and a task that misses that deadline
+is a reported fault, not a silent change; the filter needs a timing
+guard of its own because `hotpath` covers only the step; ADR-0002 gets a
+note, since the delayed half then runs in a second scheduled context.
+The filter's code and arithmetic do not change.
+
+## 7. Staged plan
+
+Each package fits one session; `crates/core-autopilot/src/lib.rs` and
+`crates/firmware/src/main.rs` have one writer at a time. The new filter
+is written beside today's, in `crates/core-estimator/src/ekf/` (`pub mod
+ekf;` is the only line of today's `lib.rs` touched before E10), so that
+every caller keeps its import until the switch. Until E7 the filter
+takes its settings from a config struct holding EKF2's defaults (DL69);
+parameters arrive in E7. Every behaviour is EKF2's from the start;
+where a package finds that its measurement shows a problem, the numbers
+go to the owner (standing instruction, part 8).
+
+| # | Package | Files | Tests | Gates | Done when |
+|---|---|---|---|---|---|
+| E1 | **State layout and cost measurement** | `crates/core-estimator/src/ekf/{mod,state,covariance,fuse,output}.rs`, `lib.rs` (one line), a placeholder magnetic table of the final shape, `sim/runner/src/tests_timing.rs` (or a sibling file), `crates/firmware/src/bench.rs` (firmware writer) | tests 1, 3 and 4 of part 5 for the four sets | `bicim lint test nostd yasakli`; `boyut` by the coordinator | the coordinator has run the board bench; part 4 holds measured numbers for the four sets and the table |
+| E2 | **The delayed filter with IMU and barometer** | `ekf/{buffer,imu,init,baro,health}.rs` | EKF2's tilt alignment and initial bias variances; a delayed barometer step reaches the output through the predictor with `TAU_POS`; `time_slip` when units overflow a period; a negative variance is caught and the rows reset; EKF2's ground-effect dead zone; accelerometer clipping as EKF2 (bias learning inhibited on the axis, bad-accelerometer state); bias limits | `bicim lint test nostd yasakli` | a hover with barometer only holds height on the host |
+| E3 | **GNSS** | `ekf/{gnss,checks,reset}.rs` | EKF2's quality checks and the 10 s start; position and velocity gates; reset after 7 s; `GPS_MODE` 0 and 1; dead reckoning valid for `NOAID_TOUT` with EKF2's accuracy test (ADR-0037's tests restated) | as E2 | ADR-0037's test list passes against the new filter |
+| E4 | **World magnetic model** (roadmap D11 joins this work) | `tools/magtable/` (a host tool of our own, run by hand, not in the build), the public WMM coefficient file it reads, the generated `ekf/magtable.rs`, `ekf/magmodel.rs` (lookup) | the lookup against the model's published test values within the table's resolution; the tool's output equals the committed table | `bicim lint test nostd lisans` | declination, inclination and strength at any latitude and longitude; independent of E2 and E3, so it can run beside them |
+| E5 | **Magnetometer and declination** | `ekf/mag.rs` | `MAG_TYPE` automatic, heading, none, init only; field strength and inclination checks against the model; the declination source order of part 8 (decision 5), including indoor flight without GNSS; heading reset with its delta; the 18- and 16-state sets fuse heading only | as E2 | today's compass tests and the heading-reset delta pass; the heading is true, not magnetic |
+| E6 | **Wind, drag, fake position, terrain held, status report** | `ekf/{wind,drag,aiding,status}.rs`; `crates/core-types/src/state.rs` (the status struct of part 8, decision 4, beside `StateFlags`) | drag into wind (momentum and ballistic); fake position at 10 m when nothing aids; the status bits and counters; the mapping to `StateFlags` | as E2 | the new filter produces `State`, `StateFlags`, the reset deltas and the status |
+| E7 | **Selection in the core, comparison tools, parameters** | `crates/core-autopilot/src/lib.rs` (one writer), `core-autopilot/src/params.rs`, `tools/replay` (shadow mode), `sim/runner` (`--estimator`), board file field and its table for the state set (decision 3), `docs/px4-parity.md`, book `subsystems/estimator.md`, `reference/parameters.md` (paramgen) | every core test passes with each estimator; replay of an `.oxl` log stays bit-exact with the logged estimator | all 15 by the coordinator; `hotpath` baseline | a temporary build-time choice of estimator (default today's) works in the simulator, the tests and replay |
+| E8 | **Comparison campaign** | `sim/runner` reports, `scenarios/` (only where a scenario encodes today's filter's numbers), the book | every TOML scenario and the JSBSim flight with both estimators; errors against the simulator's truth and test 5 of part 5; the barometer in ground effect with the wash model (decision 6); `replay --shadow` on the bench logs, including any with clipped gyro samples | `senaryo jsbsim` and all 15 by the coordinator | each scenario at least as good with the new filter, or the numbers that are not are with the owner |
+| E9 | **Firmware and board** | `crates/firmware/src/main.rs` (one writer), `bench.rs`, `tasks.toml` if a static moves | board bench; step time on the GEPRC F405 and the Crazyflie by the coordinator, IMU only, with barometer, with GNSS where present | `boyut hotpath unsafe boardlint` by the coordinator | worst step and overruns measured on the bench, motors off, inside the budget |
+| E10 | **Default and removal** | `crates/core-estimator/src/{lib,nav,tests}.rs` (today's filter removed; the new one becomes the crate's `Estimator`), `crates/core-autopilot` (the choice removed), `sim/runner/src/tests_timing.rs`, the book, ADR-0012 marked superseded | the whole suite | all 15 | one estimator remains; the owner has flown it (coordinator) |
+
+**Comparing old and new before removal.** The simulator has the truth:
+from E7 every scenario can run with either estimator, and E8 tabulates
+the errors and the pass/fail per scenario side by side. Replay
+(`tools/replay`) re-runs a `.oxl` log in the core bit-exactly with the
+estimator the log was recorded with; E7 adds a shadow mode that feeds the
+same logged sensor samples (the log keeps raw samples) into the new
+filter as well and prints the difference of its state from the logged
+one per step, with a tolerance, so bench and flight logs from the
+Crazyflie and the GEPRC board are compared before any of them flies on
+the new filter.
+
+**Parameters**, all in E7, possibly over two sessions because each one
+touches four places in `params.rs` (book `guides/add-parameter.md`).
+Our own names, chosen there and mapped in `docs/px4-parity.md`; PX4's
+meaning, unit and default (DL68, DL69):
+
+- filter and IMU: `PREDICT_US`, `DELAY_MAX` (both limited by the buffer
+  capacity of part 4), `TAU_VEL`, `TAU_POS`, `NOAID_TOUT`, `NOAID_NOISE`,
+  `GYR_NOISE`, `ACC_NOISE`, `GYR_B_NOISE`, `ACC_B_NOISE`, `GBIAS_INIT`,
+  `ABIAS_INIT`, `ANGERR_INIT`, `GYR_B_LIM`, `ABL_*`, `HGT_REF`,
+  `IMU_CTRL`, `GRAV_NOISE`;
+- barometer: `BARO_CTRL`, `BARO_NOISE`, `BARO_GATE`, `BARO_DELAY`,
+  `GND_EFF_DZ`, `GND_MAX_HGT`;
+- GNSS: `GPS_CTRL`, `GPS_MODE`, `GPS_P_NOISE`, `GPS_V_NOISE`,
+  `GPS_P_GATE`, `GPS_V_GATE`, and the `GNSS_CHECK` / `GNSS_REQ_*` set;
+- magnetometer: `MAG_TYPE`, `MAG_NOISE`, `MAG_GATE`, `MAG_DELAY`,
+  `MAG_B_NOISE`, `MAG_E_NOISE`, `MAG_CHECK`, `MAG_CHK_STR`,
+  `MAG_CHK_INC`, `MAG_ACCLIM`, `HDG_GATE`, `HEAD_NOISE`, `DECL_TYPE`,
+  and the saved declination `MAG_DECL` (EKF2 writes it on disarm);
+- wind and drag: today's `EKF_DRAG` becomes `MCOEF` with `DRAG_CTRL`,
+  `DRAG_NOISE`, `BCOEF_X`, `BCOEF_Y`, `WIND_NSD`.
+
+About 50 parameters. A parameter of a state the build's set leaves out
+does not exist in the table (decision 3), as DL71 does for classes.
+Later, with their sources: range finder and terrain, optical flow,
+airspeed and sideslip, external vision. The Crazyflie's values are
+written down as that vehicle's own settings in E7, before E9
+(decision 7).
+
+## 8. Decisions of the owner (2026-11-24, DL78)
+
+The owner answered the eight questions of the proposal and added a
+standing instruction for the rest of the work: **where PX4 has an
+approach on the application side, it is taken without an interim of our
+own, confirmed by measurement, and a question comes back only when a
+measurement shows a problem.**
+
+1. **Where it runs:** in the control step, split by rate, behind a
+   boundary that lets the delayed half move to a task later. Documented
+   in part 6: the boundary's calls and data, one-core and multi-core
+   boards, replay, `hotpath`, and what a move would change.
+2. **The equations:** by hand, block-sparse, checked numerically; our
+   own symbolic script only if E1's numbers require it, then kept in the
+   repository and run by hand, not in the build. Documented in part 5:
+   every block, its origin and its test.
+3. **The states:** 24 by default everywhere; a reduced set is a build
+   option, used only where E1's numbers require it. Only these four sets
+   are supported, no free combination:
+
+   | Set | Drops | Chosen by | Why |
+   |---|---|---|---|
+   | **24** | nothing | every board by default: multirotor, plane, VTOL, rover and boat on any board that fits it (F405 if E1 allows, H743) | EKF2 as a whole; every source and every `MAG_TYPE` |
+   | **22** | wind (2) | a board too small for 24 carrying only classes that do not estimate wind: a rover or boat, or a multirotor that keeps drag fusion off (`EKF2_DRAG_CTRL` 0 is EKF2's default) | without drag, airspeed or sideslip fusion the wind states are never observed, so nothing is lost; not allowed for a board listing plane or VTOL |
+   | **18** | Earth field and body field bias (6) | a board too small for 24 whose vehicle has no compass or one that cannot be trusted near high current | heading fusion remains (`MAG_TYPE` heading, none or init only); 3-axis fusion and the in-flight field and bias learning are gone |
+   | **16** | both (8) | the smallest boards, for example a micro multirotor indoors on an F405, if E1 shows the step needs it | both of the above; the smallest covariance (1 KB) |
+
+   The terrain state is in every set (EKF2's derivation always keeps
+   it). The set reaches the build from the board file the way the
+   vehicle classes do (DL71, ADR-0016 "Amendment (2026-11-24)"): a field
+   of the board file, carried as a `cfg` from a table as the MCU family
+   is since BC7c (ADR-0033); `boardlint` checks it is one of the four and
+   compatible with the board's classes (no 22 or 16 with plane or VTOL);
+   the firmware refuses at boot a board image that asks for a set it was
+   not built with; a parameter of a dropped state does not exist, and a
+   `MAG_TYPE` that needs the dropped states is refused when set.
+4. **The interface:** two layers.
+
+   *Filtered layer* — the contract the modes, failsafes and arming
+   read; it stays `core_types::State` and `StateFlags`, plus today's
+   reset report. Its source in the new filter (EKF2 publishes the same
+   kind of layer as its local position, attitude and global position):
+
+   | Field | Meaning, from EKF2 | Read by |
+   |---|---|---|
+   | `t` | time of the output (current, not the horizon) | everything |
+   | `pos_ned_m`, `vel_ned_mps`, `att` | the output predictor's position, velocity and attitude | modes, controllers, fence, MAVLink, log |
+   | `gyro_rps` | the gyro reading less the estimated bias | rate controller |
+   | `gyro_bias_rps`, `accel_bias_mps2` | the bias states | log, ground station, gyro calibration |
+   | `wind_ned_mps` | the wind states, down component 0; zero in the 22 and 16 sets | modes that use wind, log |
+   | `origin_lat_1e7`, `origin_lon_1e7`, `origin_alt_mm` | the local origin | navigation, MAVLink |
+   | `flags.initialized` | tilt and yaw alignment complete | arming |
+   | `flags.attitude_valid` | tilt aligned and the attitude solution good | every mode |
+   | `flags.heading_valid` | yaw aligned and the heading good for control | position modes |
+   | `flags.horizontal_velocity_valid` | EKF2's horizontal velocity valid | position modes |
+   | `flags.horizontal_position_valid` | EKF2's horizontal position valid (aiding, `NOAID_TOUT`, accuracy test) | position modes, Return, mission |
+   | `flags.vertical_valid` | EKF2's height and vertical velocity valid | altitude modes, land |
+   | reset report: position, height, velocity and heading deltas | EKF2's reset deltas, one per reset (today: position and heading) | `follow_estimator_reset` |
+
+   *Status layer* — a separate struct for the log and the ground
+   station, not read by the modes: the fused-source and mode bits
+   (EKF2's control status: aligned, which sources fuse, in air, at rest,
+   wind, ground effect, fake position, inertial and wind dead
+   reckoning, magnetometer modes, faults per source), the fault bits
+   (bad magnetometer axes, heading, declination, vertical acceleration,
+   clipping) and the numerical filter faults, the GNSS check failure
+   bits, the accuracies (horizontal and vertical position, horizontal
+   and vertical velocity), the innovation test ratios per source, the
+   reset counters, the output predictor's tracking errors, the time
+   slip, the measured and the model's field strength and inclination,
+   and the pre-flight innovation failures. Read by the log and by the
+   MAVLink estimator status (a later protocols package).
+
+   A mode or check that needs a detailed flag gets it added to the
+   filtered layer, with the reason written down; it does not read the
+   status struct. PX4's pre-arm estimator checks (innovation failures,
+   GNSS checks) are expected to be the first such addition, when the
+   arming checks follow PX4.
+5. **Declination:** PX4's logic directly, no stored-declination interim;
+   roadmap D11 becomes part of this work (packages E4 and E5). As EKF2
+   does by default (`EKF2_DECL_TYPE` 3, both bits): when a GNSS position
+   is available, declination, inclination and strength come from the
+   world magnetic model at that position, and are applied again when the
+   declination changes by more than a degree; the model's field also
+   resets the magnetic states and serves the field checks. The
+   declination the filter uses is, in order: the one the Earth field
+   states imply while they are estimated; the model's; the saved
+   `EKF2_MAG_DECL` (EKF2 writes the filter's value to it on disarm);
+   otherwise zero. **Without a GNSS position (indoor flight)** the model
+   is not available, so the saved value from the last flight with a
+   position is used; and while the 3-axis magnetometer is fused without
+   any north-east aiding, the declination is fused as an observation
+   (even zero when nothing is known) so that the heading does not drift.
+   The table is generated by our own host tool (`tools/magtable`) from
+   the public WMM coefficient file, on EKF2's grid (10 degrees, 19 x 37,
+   bilinear interpolation); PX4's table file is not used, and PX4's own
+   script, which asks NOAA's web calculator, is not followed: our tool
+   evaluates the model itself. The table's flash cost is measured in E1.
+6. **Barometer in ground effect:** EKF2's rule (dead zone from zero,
+   `EKF2_GND_EFF_DZ`, `EKF2_GND_MAX_HGT`), measured in SITL with the wash
+   model in E8. If the lift seen before (0.66 m on the simulated nano)
+   returns, the numbers go to the owner; no exception is defined
+   beforehand.
+7. **Defaults:** EKF2's (DL69), for example a barometer noise of 3.5 m
+   and a GNSS velocity floor of 0.3 m/s; the Crazyflie's values are its
+   own settings, written down in E7 before it flies the new filter.
+8. **Removal of the old filter:** after E8 shows every scenario at least
+   as good and E9 shows the F405's budget holds; the build-time choice
+   of E7 is removed in E10, not kept.
+
+**Adjusted under the standing instruction** (places where the proposal
+had a variant of our own):
+
+- the filter period was a build constant; it is now EKF2's parameter
+  (`EKF2_PREDICT_US`), which the log records, so replay stays exact;
+- the rate split's own schedule (one source per step, round-robin, from
+  ADR-0012) is replaced by EKF2's order within a period, so the
+  arithmetic is EKF2's (part 6);
+- gyro clipping: today a clipped gyro sample is not integrated; EKF2
+  has no such rule (it handles accelerometer clipping only), so the new
+  filter integrates it as EKF2 does, and E8 measures it on any bench log
+  with clipped samples (the simulator never clips);
+- the start: today's still-window average for the gyro bias is replaced
+  by EKF2's alignment with its initial variances (`GBIAS_INIT`,
+  `ABIAS_INIT`, `ANGERR_INIT`);
+- accelerometer clipping: EKF2's rule in full (bias learning inhibited
+  on the axis, the bad-accelerometer state), not only the variance
+  inflation;
+- the ground effect and the declination, as decisions 5 and 6.
+
+## 9. Out of scope
+
+- **Yaw from GNSS velocity (EKF-GSF, roadmap D13):** deferred by the
+  owner; not planned here.
+- **Several filter instances and the selector** (`EKF2_MULTI_*`, the
+  selector module): needs several IMUs; the filter's struct allows two
+  instances already (no global state), the selection is later.
+- **Optical flow, range finder, airspeed and sideslip, external vision,
+  auxiliary velocity and global position, ranging beacon, GNSS yaw:**
+  each a later package with its sensor; the terrain state is held until
+  then.
+- **The MAVLink estimator status messages:** a protocols package once
+  E6's status struct exists.
+- **ULog and uORB:** DL59 (2) and (3) keep OxiLog and OxiBus.
+- **Static-pressure position-error correction** (`EKF2_PCOEF_*`): fixed
+  wing; added with airspeed fusion.
+- **Where the sensor calibrations are applied** (today in the estimator,
+  `set_accel_cal`, `set_mag_cal`, and the gyro calibration command; PX4
+  applies them in its sensor layer): unchanged by this ADR, a decision
+  of its own.
+- **Tuning for the H743:** the same filter; its numbers are measured
+  when that board runs.
+
+## What could not be determined from the reading
+
+- The GNSS measurement delay: no `EKF2_GPS_DELAY` exists among the EKF2
+  parameter files of the checkout read; where EKF2 takes it from is
+  found in E3.
+- The exact process noise of the terrain state and the yaw rotation
+  sequence switch near 90 degrees of pitch: read in the packages that
+  build them (E6, E5).
+- Whether `EKF2_PREDICT_US` needs a reboot in PX4: not marked in the
+  lines read; here it takes effect when the filter starts, as the
+  buffers are sized then.
+- The size of today's estimator in flash: measured in E1.
