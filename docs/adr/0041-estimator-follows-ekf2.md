@@ -534,7 +534,7 @@ above one; `K = u / s` with the entries of held states zeroed (a mask);
 a fault (no update) when any `P_ii - 2 K_i u_i + s K_i^2` would be
 negative; then `P_ij += -K_i u_j - u_i K_j + s K_i K_j` on the upper
 triangle, mirrored; `dx = -K innov` (EKF2's sign: innovation = predicted
-less measured, DL95). Work: `fuse::fuse_flops`. Test 4
+less measured, DL96). Work: `fuse::fuse_flops`. Test 4
 (`test4_joseph_update_equals_matrix_form_in_every_set`): 200 random
 `P`, rows of 1 to 8 entries, half with two states masked, against
 `(I - K h) P (I - K h)^T + K r K^T` built densely with the same gain:

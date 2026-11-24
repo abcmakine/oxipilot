@@ -99,8 +99,8 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-pub mod magmodel;
 pub mod ekf;
+pub mod magmodel;
 pub mod nav;
 
 use core_math::ext::wrap_pi;
