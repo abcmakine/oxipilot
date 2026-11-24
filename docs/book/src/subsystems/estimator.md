@@ -401,13 +401,14 @@ with the number of sources.
 horizontal velocity and position (only with real GNSS, never from a
 pseudo-measurement), vertical. Modes and arming check these flags.
 
-## The EKF2 filter: layout (not yet in use)
+## The EKF2 filter (not yet in use)
 
-> **Not in use.** Package E1 of ADR-0041 wrote the new filter's state
-> layout and covariance arithmetic beside today's filter, to measure
-> their cost; nothing in the core calls it until E7. The equations, as
-> implemented, and the tests that confirm each block are ADR-0041 part 5,
-> "As implemented in E1"; the measured cost is part 4.
+> **Not in use.** Packages E1 and E2 of ADR-0041 wrote the new filter
+> beside today's: E1 the state layout and the covariance arithmetic, E2
+> the delayed filter with the IMU and the barometer; nothing in the core
+> calls it until E7. The equations, as implemented, are ADR-0041 part 5;
+> the measured cost part 4; every E2 behaviour with the EKF2 rule it
+> follows is the ADR's "E2 notes".
 
 Module `core_estimator::ekf`:
 
@@ -416,7 +417,13 @@ Module `core_estimator::ekf`:
 | `state.rs` | the layout of the four state sets (24, 22 without wind, 18 without the magnetic states, 16 without both; the terrain state in every one), the nominal state, the error injection (attitude as a navigation-frame rotation, the rest additive) |
 | `covariance.rs` | the nominal prediction, the block-form covariance prediction in place (no scratch matrix), the process noise, and a dense `F P F^T` kept only as the tests' and the timing's reference |
 | `fuse.rs` | one scalar fusion: EKF2's innovation gate and variance checks, the Joseph update expanded to O(N^2) on the upper triangle, a gain mask for held states |
-| `output.rs` | the output predictor's data (a ring of 32 outputs, the correction integrals, the tracking errors); its step arrives with E2 |
+| `output.rs` | the output predictor: every IMU sample carries the output forward, every correction pulls it towards the delayed state with `TAU_VEL` and `TAU_POS` (0.25 s), alignment and resets shift its history |
+| `buffer.rs` | the fixed-size ring (storage 32) of the IMU queue, the observation queues and the output history, with EKF2's "newest at or before the horizon" take |
+| `imu.rs` | one sample's increments, EKF2's down-sampling to the 10 ms filter period (quaternion accumulation for coning, frame rotation of the delta velocity for sculling), the clipped axes |
+| `init.rs` | the tilt alignment (filtered specific force onto up, within 0.8..1.2 g and below 15 deg/s) and EKF2's initial variances |
+| `baro.rs` | barometer height at the horizon: gate, start, reset after 5 s or 0.5 s of bad vertical acceleration, the ground-effect dead zone (4 m) |
+| `health.rs` | variance and state limits, the numerical-fault reset, bias-learning inhibition, the clipping and bad-vertical-acceleration checks |
+| `filter.rs` | `Ekf<N>`: the current half, the delayed half, the queues and the correction between them, and the schedule of one unit per step |
 | `magtable.rs`, `magmodel.rs` | the world magnetic model's three 19 x 37 tables (**placeholder values** until E4 generates them) and the bilinear lookup |
 
 The arithmetic is generic over the number of error states; a build
@@ -429,3 +436,36 @@ Cost: `cargo test --release -p sim-runner timing_ekf -- --ignored
 prediction and one scalar fusion, and the RAM; the board's numbers come
 from a firmware built with the feature `ekf-bench`, whose boot bench adds
 an `ekf<N> us pred min/mean/max fuse min/mean/max mag mean` status text.
+
+### How a sample travels (E2)
+
+The filter keeps the two halves of ADR-0041 part 6 apart. Each IMU
+sample goes to `Ekf::on_imu`: the output predictor carries the current
+output forward, and the down-sampler adds the sample to the period;
+every 10 ms the period's increment enters the IMU queue and the output
+is stored in its history. A barometer sample goes to `Ekf::push_baro`,
+which converts it to a height and queues it with its time (less
+`BARO_DELAY` and half a period); `Ekf::push_flags` queues the land
+detector's in-air and ground-effect flags the same way.
+
+`Ekf::run_delayed_unit`, called once per step, works 200 ms in the past
+(the fusion horizon: the queue's 20 entries). When the queue is full it
+takes the oldest period and runs its units, one per call: `Predict` (the
+alignment filters, the tilt alignment on the first still period, the
+bias-learning inhibition, the state and covariance prediction) and
+`Control` (the system flags, the tilt monitor, the vertical
+accelerometer health, the ground-effect flag, the barometer). After the
+last unit it writes the correction: the delayed state and its time. The
+next `on_imu` or `output` applies it to the output predictor, which
+compares it with its stored output of the same instant and pulls the
+whole history and the current output towards it. If the units fall
+behind, the queue grows past 20 and the excess is reported as the time
+slip.
+
+With the IMU and the barometer only, the height and vertical velocity
+are observed; the tilt and the horizontal states are not (EKF2 levels
+the tilt with GNSS, fake position or gravity fusion, none of which E2
+has): the tilt-aligned flag is not set and the horizontal velocity
+drifts. In the simulator's open-loop hover the height stays within
+0.42 m of the truth over 30 s (`sim/runner`,
+`ekf2_filter_with_imu_and_barometer_holds_the_height_of_a_hover`).

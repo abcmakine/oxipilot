@@ -72,6 +72,9 @@ pub struct Noise {
     pub mag_body_gps: f32,
     /// `EKF2_WIND_NSD`, m/s^2/sqrt(Hz).
     pub wind_nsd: f32,
+    /// `EKF2_MAG_NOISE`, gauss: the field states get process noise only
+    /// while their variance is below its square (EKF2).
+    pub mag_noise_gauss: f32,
 }
 
 impl Noise {
@@ -84,6 +87,7 @@ impl Noise {
         mag_earth_gps: 0.001,
         mag_body_gps: 0.0001,
         wind_nsd: 0.05,
+        mag_noise_gauss: 0.05,
     };
 }
 
@@ -259,20 +263,40 @@ pub fn add_process_noise<const N: usize>(
             }
         }
     }
-    add3(p, GYRO_BIAS, sq(noise.gyr_bias_rps2 * dt));
-    add3(p, ACCEL_BIAS, sq(noise.acc_bias_mps3 * dt));
+    // EKF2 adds the noise of a stationary state only while its variance
+    // is below a cap: the gyro noise variance for the gyro bias, the axis's
+    // accelerometer noise variance for its bias, `MAG_NOISE^2` for the
+    // fields, the initial wind variance (1 (m/s)^2) for the wind.
+    let add_capped = |p: &mut Cov<N>, i: usize, q: f32, cap: f32| {
+        if p[i][i] < cap {
+            p[i][i] += q;
+        }
+    };
+    let acc = noise.acc_mps2.to_array();
+    for k in 0..3 {
+        add_capped(
+            p,
+            GYRO_BIAS + k,
+            sq(noise.gyr_bias_rps2 * dt),
+            sq(noise.gyr_rps),
+        );
+        add_capped(p, ACCEL_BIAS + k, sq(noise.acc_bias_mps3 * dt), sq(acc[k]));
+    }
     if let Some(m) = l.mag
         && !inhibit.mag
     {
-        add3(p, m, sq(noise.mag_earth_gps * dt));
-        add3(p, m + 3, sq(noise.mag_body_gps * dt));
+        let cap = sq(noise.mag_noise_gauss);
+        for k in 0..3 {
+            add_capped(p, m + k, sq(noise.mag_earth_gps * dt), cap);
+            add_capped(p, m + 3 + k, sq(noise.mag_body_gps * dt), cap);
+        }
     }
     if let Some(w) = l.wind
         && !inhibit.wind
     {
         let q = sq(noise.wind_nsd) * dt;
-        p[w][w] += q;
-        p[w + 1][w + 1] += q;
+        add_capped(p, w, q, 1.0);
+        add_capped(p, w + 1, q, 1.0);
     }
 }
 
