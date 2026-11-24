@@ -133,7 +133,9 @@ wired in code, and that lives in the firmware's `main.rs`, not here. The
 layer owns no interrupts and no tasks: each function runs in the context
 of whoever calls it, listed below. Clock assumptions are constants in the
 files: 168 MHz system clock, APB1 42 MHz, APB2 84 MHz (set by the
-firmware's clock configuration).
+firmware's clock configuration). The table below describes the F4 files;
+the H7 files and their clock tree from the MCU table are in
+[Building for an MCU family](#building-for-an-mcu-family).
 
 | File | What it does | Hardware | Called by (context) |
 |---|---|---|---|
@@ -223,8 +225,8 @@ reset stops it, so the DFU path is unaffected.
 
 **After a watchdog or brown-out reset** the core refuses to arm
 (`UnexpectedReset`) until a deliberate restart; disarm is always allowed.
-What to do after a reset *in the air* (ArduPilot resumes armed) is an open
-decision.
+What to do after a reset *in the air* is an open decision (to be settled
+against PX4's behaviour, DL57).
 
 **Virtual:** `sim-runner` models the same watchdog on simulated time;
 `Sim::hang_core` stops the core, and the restarted core is disarmed with
