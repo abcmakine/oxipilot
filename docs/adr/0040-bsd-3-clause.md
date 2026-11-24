@@ -44,7 +44,11 @@ change: SPDX headers, manifests, the licence text, the policy, the gates.
    `license = "BSD-3-Clause"`. The `lisans` gate checks both, and that
    the root `LICENSE` is the only licence text.
 4. **All rights stay with the project**, as before. Contributions still
-   need the CLA (`CONTRIBUTING.md`).
+   need the CLA (`CONTRIBUTING.md`). The copyright line of `LICENSE` is
+   `Copyright (c) 2026, abcmakine`: the holder is the project owner,
+   under the name of the GitHub account that owns the repository. If a
+   legal entity takes over the rights, the line is changed in that one
+   place; source files carry only the SPDX header, no copyright line.
 5. **OxiDeck is not part of this decision.** The ground station is
    another repository with its own licence (ADR-0011).
 6. **The third-party dependency policy is unchanged**

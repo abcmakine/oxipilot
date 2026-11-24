@@ -15,6 +15,11 @@ root `LICENSE` file; there is no other licence text in the repository.
 All rights stay with the project. Contributions need the CLA
 (`CONTRIBUTING.md`).
 
+The copyright line is in `LICENSE` and nowhere else:
+`Copyright (c) 2026, abcmakine`. The holder is the project owner, under the
+name of the GitHub account that owns the repository. If a legal entity takes
+over the rights, the line is changed in that one place.
+
 The first line of every source file is an SPDX identifier (in the comment
 syntax of the file's language):
 
