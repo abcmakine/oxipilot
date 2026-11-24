@@ -11,7 +11,10 @@
 //! apply so that a breach is **prevented**, not only reported (SHT-İHA):
 //!
 //! - [`Compliance::limit_velocity_ne`]: the outward horizontal speed is
-//!   capped so the vehicle comes to rest half a margin inside the boundary;
+//!   capped so the vehicle comes to rest half a margin inside the boundary,
+//!   at the speed from which it can still stop in the distance left with
+//!   the given acceleration and jerk (PX4's collision prevention law,
+//!   [`max_speed_from_distance`]);
 //! - [`Compliance::limit_climb`]: the same for the climb rate under the
 //!   ceiling.
 //!
@@ -47,8 +50,36 @@ use core_types::{
 
 /// Silence after which a broadcasting transmitter counts as failed.
 pub const REMOTE_ID_TIMEOUT: Duration = Duration::from_millis(3000);
-/// Gain from remaining distance to allowed approach speed, 1/s.
+/// Gain from remaining distance to allowed approach speed, 1/s: the
+/// ceiling's approach, and the push back in beyond the radius's stop line.
 pub const APPROACH_GAIN_PER_S: f32 = 1.0;
+
+/// The highest speed from which a vehicle stops within `distance_m` and
+/// arrives at `final_mps`, braking at `accel_mps2` reached after a ramp at
+/// `jerk_mps3` (PX4's trajectory rule, as its collision prevention and
+/// its waypoint approach use it: the braking acceleration is assumed to
+/// start `2 accel / jerk` late). Never below `final_mps`; without a usable
+/// acceleration or jerk (not positive, not a number) `final_mps`, and a
+/// distance that is not positive gives `final_mps` too.
+#[must_use]
+pub fn max_speed_from_distance(
+    jerk_mps3: f32,
+    accel_mps2: f32,
+    distance_m: f32,
+    final_mps: f32,
+) -> f32 {
+    if !(jerk_mps3 > 0.0 && accel_mps2 > 0.0 && distance_m > 0.0) {
+        return final_mps;
+    }
+    let b = 4.0 * accel_mps2 * accel_mps2 / jerk_mps3;
+    let c = -2.0 * accel_mps2 * distance_m - final_mps * final_mps;
+    let v = 0.5 * (-b + libm::sqrtf(b * b - 4.0 * c));
+    if v.is_finite() {
+        v.max(final_mps)
+    } else {
+        final_mps
+    }
+}
 /// How much further out than at the breach the vehicle may get before the
 /// action escalates, m (ADR-0035 amendment D7c): ArduPilot's multicopter
 /// backup fence, set 20 m beyond where the breach was found, through its
@@ -279,10 +310,18 @@ impl Compliance {
     }
 
     /// Caps the outward (away from home) component of a horizontal velocity
-    /// setpoint so the vehicle stops half a margin inside the radius; beyond
-    /// that it is driven back in. The tangential component is kept.
+    /// setpoint so the vehicle stops half a margin inside the radius: at
+    /// most the speed from which it stops in the distance left braking at
+    /// `accel_mps2` with `jerk_mps3` ([`max_speed_from_distance`]); beyond
+    /// that line it is driven back in. The tangential component is kept.
     #[must_use]
-    pub fn limit_velocity_ne(&self, fence: &FenceInput, v_ne: [f32; 2]) -> [f32; 2] {
+    pub fn limit_velocity_ne(
+        &self,
+        fence: &FenceInput,
+        v_ne: [f32; 2],
+        accel_mps2: f32,
+        jerk_mps3: f32,
+    ) -> [f32; 2] {
         let g = &self.config.geofence;
         if !g.enabled || !fence.home_set || !fence.horizontal_valid {
             return v_ne;
@@ -294,7 +333,12 @@ impl Compliance {
         }
         let u = [n / d, e / d];
         let radial = v_ne[0] * u[0] + v_ne[1] * u[1];
-        let allowed = APPROACH_GAIN_PER_S * (g.max_radius_m - 0.5 * g.margin_m - d);
+        let left = g.max_radius_m - 0.5 * g.margin_m - d;
+        let allowed = if left > 0.0 {
+            max_speed_from_distance(jerk_mps3, accel_mps2, left, 0.0)
+        } else {
+            APPROACH_GAIN_PER_S * left
+        };
         if radial > allowed {
             let cut = radial - allowed;
             [v_ne[0] - cut * u[0], v_ne[1] - cut * u[1]]

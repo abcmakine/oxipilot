@@ -2385,7 +2385,12 @@ impl Autopilot {
         } else if self.fence_forced && self.mode == FlightMode::SafetyOverride {
             v_sp
         } else {
-            self.compliance.limit_velocity_ne(&self.fence_input, v_sp)
+            self.compliance.limit_velocity_ne(
+                &self.fence_input,
+                v_sp,
+                self.params.f32(params::POS_ACC_HOR),
+                self.params.f32(params::POS_JERK_MAX),
+            )
         };
         let a = self.vel_ctrl.update(v_sp, vel, dt, self.tilt_sat);
         let (roll, pitch, sat) = tilt_from_accel(

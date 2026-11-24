@@ -20,17 +20,18 @@ releases, so a row is checked again when its package is done.
 
 | Verdict | Parameters |
 |---|---|
-| `same meaning` | 42 |
+| `same meaning` | 44 |
 | `same meaning, different unit or default` | 21 |
 | `no PX4 counterpart, platform side` (stays ours) | 30 |
 | `no PX4 counterpart, application side` (needs a decision) | 3 |
 | `estimator, replaced with EKF2 (DL59)` | 1 |
-| **Total** | **98** |
+| **Total** | **100** |
 
 Counts as of 2026-11-24 after the default changes of DL69 and the two
 code items of DL70 (`STAB_YAW_HOLD` removed, `TKO_ALT_MAX` given PX4's
 meaning) and `ARM_POS_REQ` in PX4's encoding (DL84); before them 24, 37, 30, 5, 1 of 97. On 2026-11-25 `LAND_SLOW_ALT` and
-`LAND_FINAL_ALT` were added and `RTL_RETURN_ALT` took PX4's default (DL120).
+`LAND_FINAL_ALT` were added and `RTL_RETURN_ALT` took PX4's default (DL120),
+then `POS_ACC_HOR` and `POS_JERK_MAX` (DL121).
 
 The verdict is about meaning, not the name. Of the 97 names only
 `RTL_RETURN_ALT`, `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_YAW` are already
@@ -95,6 +96,8 @@ index (`1` for the first battery, `0` for the first sensor).
 | `ARM_POS_REQ` | enum | 1 | `COM_ARM_WO_GPS` | enum | 1 | S since 2026-11-24: PX4's values (0 deny, 1 allow with warning, 2 allow silently); a table saved in the old encoding (0 allow, 1 deny) is converted on load (DL84) |
 | `LAND_SLOW_ALT` | m | 10 | `MPC_LAND_ALT1` | m | 10 | S: an automatic landing slows from `ALT_VEL_DOWN` below it (DL120) |
 | `LAND_FINAL_ALT` | m | 5 | `MPC_LAND_ALT2` | m | 5 | S: an automatic landing descends at `FS_DESCENT_VEL` below it (DL120) |
+| `POS_ACC_HOR` | m/s^2 | 3 | `MPC_ACC_HOR` | m/s^2 | 3 | S (range 2..15): the braking acceleration of the fence's speed limit (DL121) |
+| `POS_JERK_MAX` | m/s^3 | 8 | `MPC_JERK_MAX` | m/s^3 | 8 | S (range 0.5..500): the braking jerk of the fence's speed limit (DL121) |
 | `RID_REQUIRED` | bool | true | `COM_ARM_ODID` | enum | 0 | D: default (PX4 off) and encoding (PX4 0 off, 1 warn, 2 error, 3-5 in-flight action) |
 | `TKO_ALT_MAX` | m | 2.5 | `MIS_TAKEOFF_ALT` | m | 2.5 | S since DL70: the height a take-off without a height climbs to (no longer a ceiling) |
 | `RTL_RETURN_ALT` | m | 60 | `RTL_RETURN_ALT` | m | 60 | S (range 2..120 vs 0..); PX4's default since the staged landing descent (`LAND_SLOW_ALT`, `LAND_FINAL_ALT`, DL120): 45 s down from 60 m |
@@ -169,7 +172,7 @@ not read, the row says "not checked".
 | `MC_RR_INT_LIM` (and pitch, yaw) | - | 0.3 | fixed 0.3 (`RATE_RP_I` description) |
 | `MPC_XY_P`, `MPC_Z_P`, `MPC_XY_VEL_P_ACC`, `MPC_Z_VEL_P_ACC` | - | 0.95, 1.0, 1.8, 4.0 | position and velocity gains, not checked |
 | `MPC_XY_VEL_MAX` | m/s | 12 | not checked |
-| `MPC_ACC_HOR_MAX`, `MPC_ACC_UP_MAX`, `MPC_ACC_DOWN_MAX`, `MPC_JERK_AUTO` | m/s^2, m/s^3 | 5, 4, 3, 4 | not checked |
+| `MPC_ACC_HOR_MAX`, `MPC_ACC_UP_MAX`, `MPC_ACC_DOWN_MAX`, `MPC_JERK_AUTO` | m/s^2, m/s^3 | 5, 4, 3, 4 | not checked (`MPC_ACC_HOR` and `MPC_JERK_MAX` are `POS_ACC_HOR`, `POS_JERK_MAX`) |
 | `MPC_Z_V_AUTO_DN` | m/s | 1.5 | not needed yet: PX4 uses it for a Return's descent to `RTL_DESCEND_ALT`, which we do not have; PX4's landing stage itself uses `MPC_Z_VEL_MAX_DN` (ours `ALT_VEL_DOWN`), as ours does (DL120) |
 | `MPC_TKO_SPEED`, `MPC_TKO_RAMP_T` | m/s, s | 1.5, 3.0 | commanded take-off exists (`TKO_ALT_MAX`), its climb rate not checked |
 | `MPC_LAND_ALT3`, `MPC_LAND_CRWL` | m, m/s | 1, 0.3 | no crawl stage: PX4 uses it only with a distance sensor |

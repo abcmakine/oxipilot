@@ -15,7 +15,18 @@ A cylinder (radius, ceiling, margin) around home. Near the boundary the
 climb rate is limited in AltHold, PositionHold, Return and Mission
 (`Compliance::limit_climb`) and the outward speed in PositionHold,
 Return and Mission (`limit_velocity_ne`); AltHold, Stabilize and Manual
-have no horizontal speed to limit, so they can fly through it. A
+have no horizontal speed to limit, so they can fly through it. The
+outward speed is capped at the speed from which the vehicle still stops
+on a line half a margin inside the radius, braking at `POS_ACC_HOR`
+(3 m/s², PX4 `MPC_ACC_HOR`) reached at `POS_JERK_MAX` (8 m/s³,
+`MPC_JERK_MAX`): `max_speed_from_distance`, the rule PX4's collision
+prevention applies to an obstacle in Position mode (`v² + v·4a²/j = 2ad`;
+10 m/s needs 24.2 m). PX4's geofence itself does not slow the vehicle; it
+acts on the breach. Beyond the stop line the vehicle is driven back in at
+1 m/s per metre. Measured in SITL (`position_hold_stops_at_the_radius_with_full_stick`,
+40 m radius, 5 m margin): from full stick at 9.86 m/s the farthest point is
+37.43 m, the stop line 37.5 m (DL121); the linear limit used before
+(1 m/s per metre left) let it through at 10 m/s (DL80). A
 breach in the air forces the configured action (`FenceAction::Return`
 when home and position are known, otherwise, and for
 `FenceAction::Land`, the SafetyOverride descent, which brakes and lands

@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 98;
+pub const COUNT: usize = 100;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -181,6 +181,12 @@ pub const LAND_SLOW_ALT: usize = 96;
 /// Height above home below which an automatic landing descends at
 /// `FS_DESCENT_VEL`, m (PX4 `MPC_LAND_ALT2`).
 pub const LAND_FINAL_ALT: usize = 97;
+/// Horizontal acceleration of PositionHold's braking, m/s^2 (PX4
+/// `MPC_ACC_HOR`): the fence's braking distance.
+pub const POS_ACC_HOR: usize = 98;
+/// Horizontal jerk of PositionHold's braking, m/s^3 (PX4 `MPC_JERK_MAX`):
+/// the fence's braking distance.
+pub const POS_JERK_MAX: usize = 99;
 
 /// The hover thrust a vehicle with no learned one starts from (normalised
 /// collective; PX4's `MPC_THR_HOVER` default).
@@ -1149,6 +1155,24 @@ pub static DEFS: [ParamDef; COUNT] = [
         "m",
         "Automatic landing: height above home below which the descent is FS_DESCENT_VEL (PX4 MPC_LAND_ALT2)",
     ),
+    f(
+        "POS_ACC_HOR",
+        3.0,
+        2.0,
+        15.0,
+        false,
+        "m/s^2",
+        "PositionHold: horizontal braking acceleration; the outward speed near the geofence radius is the one that stops at this rate in the distance left (PX4 MPC_ACC_HOR)",
+    ),
+    f(
+        "POS_JERK_MAX",
+        8.0,
+        0.5,
+        500.0,
+        false,
+        "m/s^3",
+        "PositionHold: horizontal jerk; the braking acceleration near the geofence is taken as reached 2 POS_ACC_HOR / POS_JERK_MAX late (PX4 MPC_JERK_MAX)",
+    ),
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -1498,6 +1522,8 @@ mod tests {
                     "RID_REQUIRED",
                     "LAND_SLOW_ALT",
                     "LAND_FINAL_ALT",
+                    "POS_ACC_HOR",
+                    "POS_JERK_MAX",
                 ],
             ),
         ];

@@ -530,18 +530,34 @@ fn poshold_moves_with_the_stick_and_stops_on_release() {
     poshold_take_off(&mut s, 5.0);
     run_for(&mut s, 3.0, |_| {});
     let yaw = yaw_deg(s.truth()).to_radians();
-    // Full forward stick: 5 m/s in the direction the vehicle faces.
+    // Full forward stick: POS_VEL_MAX in the direction the vehicle faces.
     s.set_rc(Some([MID, 2000, MID, MID]));
     run_for(&mut s, 5.0, |_| {});
     let v = s.truth().vel_ned_mps;
     let forward = v.x * libm::cosf(yaw) + v.y * libm::sinf(yaw);
+    let v_max = s
+        .autopilot()
+        .params()
+        .f32(core_autopilot::params::POS_VEL_MAX);
     assert!(
-        (forward - 5.0).abs() < 0.8,
+        (forward - v_max).abs() < 0.8,
         "forward speed {forward:.2} m/s ({v:?})"
     );
     // On release it stops and holds the new point.
     s.set_rc(Some([MID, MID, MID, MID]));
-    run_for(&mut s, 5.0, |_| {});
+    let release = horizontal_pos(s.truth());
+    let mut settled = None;
+    let mut k = 0u32;
+    run_for(&mut s, 5.0, |r| {
+        k += 1;
+        let v = r.truth.vel_ned_mps;
+        if libm::sqrtf(v.x * v.x + v.y * v.y) >= 0.3 {
+            settled = None;
+        } else if settled.is_none() {
+            settled = Some((k, distance(horizontal_pos(&r.truth), release)));
+        }
+    });
+    std::println!("stop from {forward:.2} m/s: below 0.3 m/s for good after {settled:?} (ms, m)");
     let v = s.truth().vel_ned_mps;
     assert!(libm::sqrtf(v.x * v.x + v.y * v.y) < 0.3, "{v:?}");
     let dev = horizontal_dev(&mut s, 0.0, 5.0);
