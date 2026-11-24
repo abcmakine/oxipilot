@@ -9,7 +9,7 @@
 use core::ptr::{read_volatile, write_volatile};
 use oxi_hal::watchdog::{ResetCause, Watchdog};
 
-const IWDG: usize = 0x4000_3000;
+const IWDG: usize = crate::family::IWDG_BASE;
 const IWDG_KR: *mut u32 = IWDG as *mut u32;
 const IWDG_PR: *mut u32 = (IWDG + 0x04) as *mut u32;
 const IWDG_RLR: *mut u32 = (IWDG + 0x08) as *mut u32;

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "platform-embassy"
-description = "STM32F4 platform layer: peripherals configured from the board image at boot, Embassy for I/O."
+description = "STM32 platform layer (F4; H7 from ADR-0033): peripherals configured from the board image at boot, Embassy for I/O."
 license = "BSD-3-Clause"
 version = "0.0.1"
 edition = "2024"
@@ -13,5 +13,16 @@ core-types = { path = "../core-types" }
 oxi-hal = { path = "../hal", features = ["adc"] }
 oxi-board = { path = "../board", default-features = false }
 oxi-params = { path = "../params" }
-embassy-stm32 = { version = "0.6.0", features = ["stm32f405rg", "unstable-pac"] }
+embassy-stm32 = { version = "0.6.0", features = ["unstable-pac"] }  # the chip is chosen by the firmware (mcu-* feature)
 cortex-m = "0.7"
+
+[build-dependencies]
+# build.rs writes the family constants from the MCU tables (ADR-0033).
+oxi-board = { path = "../board", features = ["std"] }
+
+[features]
+# The MCU family; exactly one, enabled by the firmware's mcu-* feature
+# (ADR-0033 Decision 1). The family's per-IP modules are chosen by
+# `#[path]` in lib.rs; the shared ones read `family.rs` (from build.rs).
+stm32f4 = []
+stm32h7 = []

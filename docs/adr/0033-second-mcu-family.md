@@ -2,7 +2,8 @@
 # ADR-0033: A second MCU family (STM32H757 on the Cube Orange+), single-core first
 
 **Status:** Proposed (2026-11-21, BC7a: design and data only; BC7b:
-schema S1 on the host, see "BC7b notes"; no H7 code yet). Stage P7 of
+schema S1 on the host, see "BC7b notes"; BC7c: build plumbing, see
+"BC7c notes"; the H7 firmware type-checks, its platform is a stub). Stage P7 of
 ADR-0031. The bench board is a Cube Orange (STM32H743): see the note of
 2026-11-21 at the end.
 
@@ -150,13 +151,36 @@ vector-table alignment), without changing the F405 binary.
    | per-family sub-crates (`platform-stm32f4`, `platform-stm32h7`) | yes, through optional dependencies | every platform symbol is renamed (`platform_embassy::spi::...` becomes `platform_stm32f4::spi::...`): the hotpath baseline must be rewritten, and shared code needs a third crate | three crates, a baseline rewrite |
    | **one feature per MCU table + `#[path]` family files (chosen)** | yes | module paths, symbols, file paths (panic locations in `.rodata`) unchanged | two features, one checked mapping |
 
-2. **The F405 stays byte-identical.** The package that adds the
-   features and the H7 directory (BC7c) is accepted only if the F405
-   `.bin` from `llvm-objcopy -O binary` is byte for byte the one before
-   (as BC2 did), `hotpath` passes on the unchanged `baseline.txt`, and
-   `boyut` reads the same flash and RAM. F4 facts that move into the MCU
-   table become `const`s with the same values, which compile to the same
-   code; where a move cannot be shown identical it is left for later.
+   *Amended 2026-11-24 (BC7c, DL66):* "symbols unchanged" holds for the
+   demangled paths, not for the symbol hashes. A new cargo feature, build
+   script or build-dependency changes the crate's `-C metadata`, so its
+   symbol hashes change and the linked layout of the F405 moves (measured
+   in BC7c: an empty `mcu-stm32f405 = []` feature on the firmware alone,
+   or an empty `build.rs` in `platform-embassy` alone, changes the `.bin`).
+   The mechanism stays the chosen one; what the F405 is held to is
+   Decision 2 as amended.
+
+2. **The F405 keeps its code.** *Superseded wording (2026-11-21):* "The
+   package that adds the features and the H7 directory (BC7c) is accepted
+   only if the F405 `.bin` from `llvm-objcopy -O binary` is byte for byte
+   the one before (as BC2 did), `hotpath` passes on the unchanged
+   `baseline.txt`, and `boyut` reads the same flash and RAM."
+
+   *Amended 2026-11-24 (owner, DL66):* BC7c and every later MCU-family
+   package are accepted when the F405 build passes `hotpath` on the
+   existing `baseline.txt` without rewriting it, stays inside the size
+   budget (`boyut`), and has the same function set (names and sizes). The
+   `.bin` need not be byte-identical: no second family can meet that,
+   because the `mcu-*` feature changes the crates' metadata hashes and
+   with them the link order (Decision 1, amendment). Measured on BC7c
+   (commit 099f8ab, main checkout): hotpath 173 functions, 39693
+   instructions, 126434 bytes, 1245 call sites, equal to the baseline
+   with no baseline change; flash 328072 B against 328080 B on main; RAM
+   99580 B on both; all 747 functions the same names and sizes.
+
+   F4 facts that move into the MCU table become `const`s with the same
+   values, which compile to the same code; where a move cannot be shown
+   to keep the code, it is left for later.
 
 3. **Target triple and the FPU.** Both families build for
    `thumbv7em-none-eabihf` (`[[core]] target`, already data; the M4 of
@@ -295,7 +319,7 @@ Each package lands alone; the F405 binary stays identical throughout.
 |---|---|---|---|
 | BC7a | This ADR, `mcu/stm32h757.toml`, partial `boards/cube-orange-plus.toml` | the survey; the data the schema carries | `boardlint`, `docs` |
 | BC7b | Schema S1 (host): MCU `family`, `embassy_chip`, `vector_table_align`, `[[memory]]`, peripheral bases for the shared modules, the DMAMUX form (`dma_mux`, request numbers, stream pool); board power switches, idle chip selects, `supply`, FRAM kind; lint and image tags for them (optional, absent on the F405 boards). The Cube file completed: SPI buses, both ICM-42688-P, power switches, idle selects, AUX outputs | F405 images byte-identical (a test compares), the Cube passes, new invalid-board tests fail as meant | `boardlint`, `test` |
-| BC7c | Build plumbing: `mcu-*` features, chip feature out of `platform-embassy`, `build.rs` checks, `#[path]` skeleton for `h7/`, family constants generated from the table, `kapilar.sh` builds both | F405 `.bin` byte-identical, hotpath and size unchanged; the H7 firmware type-checks (`cargo check`) | `boyut`, `hotpath`, a new `h7` build step |
+| BC7c | Build plumbing: `mcu-*` features, chip feature out of `platform-embassy`, `build.rs` checks, `#[path]` skeleton for `h7/`, family constants generated from the table, `kapilar.sh` builds both (done 2026-11-24, "BC7c notes") | ~~F405 `.bin` byte-identical,~~ (superseded by DL66: a feature moves the link order) F405 hotpath on the unchanged baseline, size in budget, same function set; the H7 firmware type-checks (`cargo check`) | `boyut`, `hotpath`, a new `h7` build step |
 | BC7d | H7 platform on the host: clock and power setup (direct SMPS, 400 MHz), `init_primary`, GPIO/TIM/IWDG/reset decode through the shared modules, USART v4 + DMAMUX RX, I2C v2, SPI v4, `memory.x` from the table (AXI SRAM, DTCM stack), M4 park stub, VTOR, I-cache, DWT unlock | the H7 firmware links; its size is in budget; unit tests for the data-driven parts (reset decode, DMAMUX channel index, register offsets against the metadata) | `boyut` (H7 budget), `test` |
 | BC7e | Boot on the Cube: packer (image after the firmware, `.apj` with board id 1063), reboot-to-bootloader by the RTC hold value, LED, watchdog and reset cause, USB CDC MAVLink heartbeat and boot STATUSTEXT, control loop running without sensors (arming refused) | **boots on the Cube, MAVLink over USB**; the hold handshake; the bootloader facts confirmed | `hotpath` baseline-stm32h757 written; owner's bench |
 | BC7f | Sensors: power switches and idle chip selects from the image, ICM-42688-P on SPI4 read in the control loop, rotation measured on the bench, external compass on I2C1/2 with the existing drivers, GNSS on GPS1 by USART v4 DMA | **sensors read** (WHO_AM_I, samples in telemetry, IMU temperature) | `hotpath` (H7) updated with the reason; bench |
@@ -485,3 +509,63 @@ What the package added and the details the plan left open, decided here.
 9. **Outputs:** the six AUX outputs are `protocol = "pwm"` on both Cubes
    (no DMA: DShot on the H7 is a later package); the stream pool then
    holds the six SPI and five UART receive streams (11 of 16).
+
+## BC7c notes (build plumbing, 2026-11-24)
+
+What the package built, and where it differs from the text above.
+
+1. **Features.** `crates/firmware` has `mcu-stm32f405` (in `default`) and
+   `mcu-stm32h743`; each enables one `embassy-stm32/<chip>` and one
+   `platform-embassy/<family>` (`stm32f4`, `stm32h7`). `platform-embassy`
+   names no chip and stops with `compile_error!` on no family or two. The
+   H7 feature is the H743's, not the H757's (the Note of 2026-11-21): a
+   feature exists only for a table the firmware is built for; the H757's
+   comes with P8, which needs `init_primary` (DL60).
+2. **`build.rs` checks.** `FIRMWARE_MCU` is gone: the firmware's build
+   script takes the one `mcu-*` feature enabled (it lists them from its own
+   `Cargo.toml`), loads `mcu/<name>.toml` with `mcu::load` (so `extends`
+   works), and stops when the feature's chip is not the table's
+   `embassy_chip`, its family not the table's `family`, the image's core
+   not built for `TARGET`, or `OXI_BOARD` names another MCU (the message
+   says which feature to pass). A table without `[param_store]` (both H7
+   tables) gets two empty `PARAM_SLOTS`, which the firmware reads as "no
+   store"; the compile-time size check in `params.rs` accepts that (DL64).
+3. **`#[path]` skeleton.** `src/h7/{adc,i2c,param_flash,spi,uart}.rs`,
+   chosen by `#[cfg_attr(feature = "stm32h7", path = "h7/<module>.rs")]`:
+   the F4 modules' public surface with stub bodies that touch no register,
+   use no `unsafe` and hold no `static`: every bus and USART returns its
+   "bad instance" error, ADC reads fail, there is no parameter store (a
+   save request returns `NoStore`). `clock` and `memory` are not created:
+   they have no F4 counterpart yet and nothing to say before BC7d (DL62).
+4. **Family constants.** `platform-embassy` has its own `build.rs`: it
+   loads every `mcu/*.toml` of the enabled family, requires them to agree,
+   and writes `family.rs` with `GPIO_BASE`, `GPIO_STRIDE`, `IWDG_BASE`,
+   used by `gpio`, `dshot`, `bdshot` and `watchdog` in place of their
+   literals (same values on the F405). The RCC enable bits, timer, DMA and
+   USB addresses and the F4 UART DMA map stay in code: moving them to the
+   table changes the F405's instructions, so they move with BC7d, whose H7
+   code needs them anyway (DL61). In the shared modules the F4-only RCC
+   enables (`gpio`, `pwm`, `onewire`) are family-gated, with empty H7
+   stubs marked BC7d.
+5. **`main.rs`.** Only what the H7 type-check forced, family-gated by
+   `cfg(oxi_family = "...")`, which `build.rs` sets from the table's
+   `family` (never a board or chip name): the RCC imports and `clocks()`
+   (an H7 stub returning embassy's defaults), the TIM6 clock enable
+   (`APB1LENR` on the H7) and the F4 flash accelerator. `params.rs`: the
+   size assertion above (DL63).
+6. **Gate `h7`** (`tools/ci/kapilar.sh`, after `hotpath`): for
+   `cube-orange` (or `H7_BOARDS`) it reads the board's `mcu` and runs
+   `OXI_BOARD=../../boards/<board>.toml cargo check --release
+   --no-default-features --features tier0,mcu-<mcu> --target-dir
+   target/<mcu>`. A check, not a build: the link layout is still
+   `link/memory.x` (the F405's) for every MCU, and the H7's `memory.x`
+   from the table is BC7d's, so an H7 link before then means nothing. Like
+   `boyut` and `hotpath` it fails inside `.claude/worktrees/*` (DL65).
+7. **The F405 keeps its code, not its bytes.** The four F405 `.bin`
+   (default, `geprc-f405-hd`, `crazyflie-2-1`, `ornek-f405`) differ from
+   the ones built from `main` (same path, same size, 328080 B in the
+   worktree copy), and every function has the same name and size: the
+   new features and the new build script change the crates' metadata
+   hashes and the link order moves (Decision 1, amendment). The owner
+   replaced the byte-identity condition (Decision 2, amended; DL66); the
+   numbers are in Decision 2.

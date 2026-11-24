@@ -312,7 +312,9 @@ pub fn start(pin: Pin) {
     TX.clear();
     RX.clear();
     SENDING.store(false, Ordering::Relaxed);
+    #[cfg(feature = "stm32f4")]
     pac::RCC.apb1enr().modify(|w| w.set_tim7en(true));
+    // BC7d: the H7's TIM7 clock (RCC_APB1LENR) is not enabled yet.
     let t = pac::TIM7;
     t.cr1().modify(|w| w.set_cen(false));
     t.psc().write_value(0);

@@ -47,10 +47,12 @@ use core_math::QuatExt;
 use core_types::{FlightMode, ImuSample, Inputs, Outputs, ResetCause, SensorId, Timestamp};
 use embassy_executor::Spawner;
 use embassy_stm32::pac::interrupt;
+#[cfg(oxi_family = "stm32f4")]
 use embassy_stm32::rcc::{
     AHBPrescaler, APBPrescaler, Hse, HseMode, Pll, PllMul, PllPDiv, PllPreDiv, PllQDiv, PllSource,
     Sysclk,
 };
+#[cfg(oxi_family = "stm32f4")]
 use embassy_stm32::time::Hertz;
 use embassy_stm32::{bind_interrupts, pac, peripherals, usb};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
@@ -497,6 +499,7 @@ fn fits_this_firmware(b: &BoardImage) -> Result<u16, u8> {
 
 /// 168 MHz from the crystal named by the board image (1 MHz PLL input);
 /// internal 16 MHz oscillator if there is none.
+#[cfg(oxi_family = "stm32f4")]
 fn clocks(hse_mhz: Option<u8>) -> embassy_stm32::Config {
     let mut c = embassy_stm32::Config::default();
     let (src, prediv) = match hse_mhz {
@@ -522,6 +525,13 @@ fn clocks(hse_mhz: Option<u8>) -> embassy_stm32::Config {
     c.rcc.apb2_pre = APBPrescaler::DIV2;
     c.rcc.sys = Sysclk::PLL1_P;
     c
+}
+
+/// BC7d stub (ADR-0033): embassy's defaults (the internal oscillator, no
+/// PLL); the H7 clock and power setup (LDO, 400 MHz) comes with BC7d.
+#[cfg(oxi_family = "stm32h7")]
+fn clocks(_hse_mhz: Option<u8>) -> embassy_stm32::Config {
+    embassy_stm32::Config::default()
 }
 
 /// Creates and initialises the IMU named by the image, on the bus kind the
@@ -666,7 +676,12 @@ fn baro_status() -> StatusText {
 /// TIM6 update interrupt at `loop_hz` ([`LOOP_HZ`]; APB1 timer clock
 /// 84 MHz, prescaled to 1 MHz: the reload is the period in microseconds).
 fn start_loop_timer(loop_hz: u16) {
+    #[cfg(oxi_family = "stm32f4")]
     pac::RCC.apb1enr().modify(|w| w.set_tim6en(true));
+    // BC7d: on the H7 the enable bit is in APB1LENR and the prescaler
+    // follows its clock tree.
+    #[cfg(oxi_family = "stm32h7")]
+    pac::RCC.apb1lenr().modify(|w| w.set_tim6en(true));
     let t = pac::TIM6;
     t.psc().write_value(83); // 1 MHz
     let period_us = 1_000_000 / u32::from(loop_hz.max(1));
@@ -1003,6 +1018,8 @@ async fn main(_thread: Spawner) {
     // the DShot frame's edges wait for absolute cycle-counter times, so its
     // timing no longer depends on code speed (`platform_embassy::dshot`;
     // measured: every edge within a few cycles, accelerator on or off).
+    // BC7d: the M7 has no ART accelerator here; its caches are the core's.
+    #[cfg(oxi_family = "stm32f4")]
     pac::FLASH.acr().modify(|w| {
         w.set_prften(true);
         w.set_icen(true);

@@ -33,6 +33,13 @@
 //! one core). The image built is the one of the core
 //! `OXI_CORE` names, by default the control core; this stage generates one
 //! core per image (no multi-core executor yet).
+//!
+//! The MCU (ADR-0033 Decision 1) is the one `mcu-<name>` feature enabled
+//! (`mcu-stm32f405` by default); its table is `mcu/<name>.toml`. The build
+//! stops when the feature's `embassy-stm32/<chip>` (in Cargo.toml) is not
+//! the table's `embassy_chip`, its `platform-embassy/<family>` is not the
+//! table's `family`, the image's core is not built for `TARGET`, or the
+//! board file (`OXI_BOARD`) names another MCU.
 
 use std::env;
 use std::fmt::Write as _;
@@ -42,13 +49,10 @@ use std::path::{Path, PathBuf};
 use oxi_board::board::BoardDef;
 use oxi_board::placement::{self, Slot};
 
-/// The MCU this firmware is compiled for (`embassy-stm32` feature in
-/// Cargo.toml); a board file for another MCU cannot be linked here.
-const FIRMWARE_MCU: &str = "stm32f405";
-
 fn main() {
     let dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let mcu = firmware_mcu(&dir);
     println!("cargo:rerun-if-changed=link/memory.x");
     println!("cargo:rerun-if-env-changed=OXI_BOARD");
     println!("cargo:rerun-if-env-changed=OXI_CORE");
@@ -60,12 +64,12 @@ fn main() {
     let (offset, board, def) = match env::var("OXI_BOARD") {
         Ok(path) if !path.is_empty() => {
             println!("cargo:rerun-if-changed={path}");
-            let def = board_def(&dir, Path::new(&path));
+            let def = board_def(&dir, Path::new(&path), &mcu);
             (def.board.app_offset.unwrap_or(0), path, Some(def))
         }
         _ => (0, String::new(), None),
     };
-    write_placement(&dir, &out, def.as_ref(), &board);
+    write_placement(&dir, &out, def.as_ref(), &board, &mcu);
 
     if offset == 0 {
         println!("cargo:rustc-link-search={}", link.display());
@@ -82,7 +86,7 @@ fn main() {
         fs::write(out.join("memory.x"), memory.replace(line, &moved)).expect("write memory.x");
         println!("cargo:rustc-link-search={}", out.display());
     }
-    let store = param_slots(&dir, origin, len);
+    let store = param_slots(&dir, origin, len, &mcu);
     fs::write(
         out.join("layout.rs"),
         format!(
@@ -100,12 +104,21 @@ fn main() {
 
 /// The parameter store's slots from the MCU table (`[flash]`,
 /// `[param_store]`, ADR-0034) as a `PARAM_SLOTS` constant; refuses a slot
-/// that overlaps the firmware region of `memory.x`.
-fn param_slots(dir: &Path, origin: u32, len: u32) -> String {
-    let mcu = mcu_table(dir);
+/// that overlaps the firmware region of `memory.x`. A table without
+/// `[param_store]` (the H7 tables: the Cube's store is its FRAM, a later
+/// package) gets two empty slots, which the firmware reads as "no store".
+fn param_slots(dir: &Path, origin: u32, len: u32, name: &str) -> String {
+    let mcu = mcu_table(dir, name);
+    if mcu.param_store.is_none() {
+        return format!(
+            "/// No parameter store: mcu/{name}.toml has no `[param_store]`.\n\
+             pub const PARAM_SLOTS: [platform_embassy::param_flash::Sector; 2] =\n    \
+             [platform_embassy::param_flash::Sector {{ number: 0, origin: 0, length: 0 }}; 2];\n"
+        );
+    }
     let slots = mcu
         .param_slots()
-        .unwrap_or_else(|e| panic!("mcu/{FIRMWARE_MCU}.toml: {e}"));
+        .unwrap_or_else(|e| panic!("mcu/{name}.toml: {e}"));
     let end = u64::from(origin) + u64::from(len);
     let mut s = String::from(
         "/// The parameter store's slots, slot 0 first (MCU table `[param_store]`).\n\
@@ -118,7 +131,7 @@ fn param_slots(dir: &Path, origin: u32, len: u32) -> String {
         );
         assert!(
             b <= u64::from(origin) || a >= end,
-            "mcu/{FIRMWARE_MCU}.toml: parameter sector {} ({a:#x}..{b:#x}) overlaps the firmware region of memory.x ({origin:#x}..{end:#x})",
+            "mcu/{name}.toml: parameter sector {} ({a:#x}..{b:#x}) overlaps the firmware region of memory.x ({origin:#x}..{end:#x})",
             slot.sector
         );
         let _ = writeln!(
@@ -165,16 +178,77 @@ fn number(t: &str) -> Option<u32> {
     digits.parse::<u32>().ok()?.checked_mul(scale)
 }
 
-/// The MCU table this firmware is built for.
-fn mcu_table(dir: &Path) -> oxi_board::mcu::McuDef {
-    let mcu_path = dir.join(format!("../../mcu/{FIRMWARE_MCU}.toml"));
+/// The MCU table this firmware is built for (with its family file).
+fn mcu_table(dir: &Path, name: &str) -> oxi_board::mcu::McuDef {
+    let mcu_path = dir.join(format!("../../mcu/{name}.toml"));
     println!("cargo:rerun-if-changed={}", mcu_path.display());
-    oxi_board::mcu::parse(&fs::read_to_string(&mcu_path).expect("MCU table")).expect("MCU table")
+    println!(
+        "cargo:rerun-if-changed={}",
+        dir.join("../../mcu/family").display()
+    );
+    oxi_board::mcu::load(&mcu_path).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The MCU this firmware is compiled for: the one `mcu-<name>` feature
+/// enabled, checked against its table (see the crate comment).
+fn firmware_mcu(dir: &Path) -> String {
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    let manifest = fs::read_to_string(dir.join("Cargo.toml")).expect("Cargo.toml");
+    // `mcu-<name> = ["embassy-stm32/<chip>", "platform-embassy/<family>"]`
+    let features: Vec<(&str, &str)> = manifest
+        .lines()
+        .filter_map(|l| {
+            let (key, value) = l.split_once('=')?;
+            Some((key.trim().strip_prefix("mcu-")?, value))
+        })
+        .collect();
+    let enabled: Vec<&(&str, &str)> = features
+        .iter()
+        .filter(|(name, _)| {
+            env::var_os(format!(
+                "CARGO_FEATURE_MCU_{}",
+                name.to_uppercase().replace('-', "_")
+            ))
+            .is_some()
+        })
+        .collect();
+    let all: Vec<String> = features.iter().map(|(n, _)| format!("mcu-{n}")).collect();
+    let [&(name, value)] = enabled[..] else {
+        panic!(
+            "enable exactly one MCU feature ({}); {} enabled",
+            all.join(", "),
+            enabled.len()
+        );
+    };
+    let named = |dep: &str| -> String {
+        value
+            .split('"')
+            .find_map(|t| t.strip_prefix(dep))
+            .unwrap_or_else(|| panic!("Cargo.toml: feature mcu-{name} names no {dep}<..>"))
+            .to_string()
+    };
+    let (chip, family) = (named("embassy-stm32/"), named("platform-embassy/"));
+    let table = mcu_table(dir, name);
+    assert!(
+        table.mcu.embassy_chip.as_deref() == Some(chip.as_str()),
+        "feature mcu-{name} enables embassy-stm32/{chip}, mcu/{name}.toml says embassy_chip = {:?}",
+        table.mcu.embassy_chip
+    );
+    assert!(
+        table.mcu.family.as_deref() == Some(family.as_str()),
+        "feature mcu-{name} enables platform-embassy/{family}, mcu/{name}.toml says family = {:?}",
+        table.mcu.family
+    );
+    // The family as a cfg for the few lines of main.rs that differ by
+    // family (clock setup, timer clock enable); never a board or chip name.
+    println!("cargo::rustc-check-cfg=cfg(oxi_family, values(\"stm32f4\", \"stm32h7\"))");
+    println!("cargo::rustc-cfg=oxi_family=\"{family}\"");
+    name.to_string()
 }
 
 /// Lints the placement and writes `placement.rs` and `executors.rs`.
-fn write_placement(dir: &Path, out: &Path, board: Option<&BoardDef>, name: &str) {
-    let mcu = mcu_table(dir);
+fn write_placement(dir: &Path, out: &Path, board: Option<&BoardDef>, name: &str, mcu_name: &str) {
+    let mcu = mcu_table(dir, mcu_name);
     let tasks = placement::TaskManifest::parse(
         &fs::read_to_string(dir.join("tasks.toml")).expect("tasks.toml"),
     )
@@ -189,8 +263,19 @@ fn write_placement(dir: &Path, out: &Path, board: Option<&BoardDef>, name: &str)
         _ => plan.control.clone(),
     };
     let Some(core) = plan.cores.iter().find(|c| c.id == core_id) else {
-        panic!("OXI_CORE={core_id}: mcu/{FIRMWARE_MCU}.toml has no such core");
+        panic!("OXI_CORE={core_id}: mcu/{mcu_name}.toml has no such core");
     };
+    let target = env::var("TARGET").expect("TARGET");
+    let triple = mcu
+        .core
+        .iter()
+        .find(|c| c.id == core.id)
+        .map(|c| c.target.as_str());
+    assert!(
+        triple == Some(target.as_str()),
+        "core {}: mcu/{mcu_name}.toml builds it for {triple:?}, this build is for {target}",
+        core.id
+    );
     assert!(
         plan.cores
             .iter()
@@ -209,7 +294,7 @@ fn write_placement(dir: &Path, out: &Path, board: Option<&BoardDef>, name: &str)
     let source = if board.is_some_and(|b| b.placement.is_some()) {
         format!("the [placement] of {name}")
     } else {
-        format!("the [placement_default] of mcu/{FIRMWARE_MCU}.toml")
+        format!("the [placement_default] of mcu/{mcu_name}.toml")
     };
 
     let mut p = String::new();
@@ -293,7 +378,7 @@ fn lists(p: &mut String, kind: &str, slot: &Slot) {
 }
 
 /// Lints the board file and returns it.
-fn board_def(dir: &Path, path: &Path) -> BoardDef {
+fn board_def(dir: &Path, path: &Path, firmware_mcu: &str) -> BoardDef {
     let path = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -304,17 +389,18 @@ fn board_def(dir: &Path, path: &Path) -> BoardDef {
     let board = oxi_board::board::parse(&text)
         .unwrap_or_else(|e| panic!("OXI_BOARD {}: {e}", path.display()));
     assert!(
-        board.board.mcu == FIRMWARE_MCU,
-        "OXI_BOARD {}: board.mcu is {}, this firmware is built for {FIRMWARE_MCU}",
+        board.board.mcu == firmware_mcu,
+        "OXI_BOARD {}: board.mcu is {}, this firmware is built for {firmware_mcu} \
+         (--no-default-features --features tier0,mcu-{} selects that MCU)",
         path.display(),
+        board.board.mcu,
         board.board.mcu
     );
     let root = dir.join("../..");
     let mcu_path = root.join(format!("mcu/{}.toml", board.board.mcu));
     let manifest_path = root.join("crates/drivers/manifest.toml");
     println!("cargo:rerun-if-changed={}", mcu_path.display());
-    let mcu = oxi_board::mcu::parse(&fs::read_to_string(&mcu_path).expect("MCU table"))
-        .expect("MCU table");
+    let mcu = oxi_board::mcu::load(&mcu_path).unwrap_or_else(|e| panic!("{e}"));
     let drivers = oxi_board::drivers::DriverCatalog::parse(
         &fs::read_to_string(&manifest_path).expect("driver manifest"),
     )

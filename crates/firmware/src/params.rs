@@ -53,10 +53,12 @@ const NEWER_FORMAT: u8 = 10;
 /// (unknown name, other type, out of range): they kept their defaults.
 static BOOT_SKIPPED: AtomicU16 = AtomicU16::new(0);
 
-// Every slot of the MCU table holds the payload and its trailer.
+// Every slot of the MCU table holds the payload and its trailer, or the
+// table has no store (two empty slots: the H7 tables until the FRAM store).
 const _: () = assert!(
-    layout::PARAM_SLOTS[0].length >= param_flash::SLOT_LEN
-        && layout::PARAM_SLOTS[1].length >= param_flash::SLOT_LEN
+    (layout::PARAM_SLOTS[0].length >= param_flash::SLOT_LEN
+        && layout::PARAM_SLOTS[1].length >= param_flash::SLOT_LEN)
+        || (layout::PARAM_SLOTS[0].length == 0 && layout::PARAM_SLOTS[1].length == 0)
 );
 
 /// Writes a pending save, then loads the stored table over the defaults.
