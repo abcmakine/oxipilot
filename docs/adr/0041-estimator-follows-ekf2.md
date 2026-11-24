@@ -796,6 +796,43 @@ PX4's EKF2 (hand-written files and parameter definitions, read log
   below 0.05 m/s; no numerical fault, no time slip, one height reset
   (the start).
 
+**Scalars per step** (the coordinator's bench of 2026-11-25 on the
+GEPRC F405, 24 states: one scalar fusion 94 us, a prediction 134 us,
+the control step 231 us typical and 499 us worst). The delayed half
+runs at most one unit per step (`Ekf::run_delayed_unit`), so a step
+carries the prediction or one source's unit, never both. In E2 the
+`Control` unit fuses one scalar (the barometer height). The bound
+beyond that is the variance-ceiling rule (`health.rs`): after the
+prediction and after every applied fusion, each variance above its
+ceiling is reduced by one zero-innovation scalar, at most 16 in one
+pass for 24 states (attitude 3, velocity 3, position 3, biases 6,
+terrain 1). The ceilings (1 rad^2, 1e6 m^2, 1 for the biases, 1e4 for
+the terrain) are not reached in normal running: none fired in the 40 s
+hover or in the tests other than the one that forces it. So the
+ordinary worst is one scalar per step, about 94 us. A unit is one
+entry of the period's list, and the list can be split as finely as
+needed: in E3 the GNSS position and velocity (six scalars) can be six
+units, or two of three, at the same horizon and in EKF2's order. The
+arithmetic stays EKF2's (part 6). A period has 10 steps at 1 kHz: one
+prediction plus up to 9 units. More units than steps move the rest into
+the next period's steps, and the delay shows as time slip.
+
+**For E3: cost in `fuse.rs`** (noted, not changed). The covariance
+update does 6 flops per entry of the upper triangle,
+`P_ij - K_i u_j - u_i K_j + s K_i K_j`. Where neither state is held,
+`K = u / s` makes the last two terms cancel, so the entry is
+`P_ij - K_i u_j` (2 flops). With held states,
+`P_ij - K_i u_j - K_j w_i` with `w_i = u_i - s K_i`, which is zero
+except on held rows (4 flops, or 2 where `w_i` is zero). That is about
+a third of today's triangle work, and the triangle is about 80 % of
+`fuse_flops(24, 4)` = 2 197 flops. The variance pre-check pass could
+also be folded into the diagonal of the same loop. The measured 94 us
+is also far above what 2 197 flops cost at one flop per cycle at
+168 MHz (about 13 us). That points to overhead beyond the arithmetic,
+for example bounds checks on the sparse `h.idx` indexing and the
+column-strided mirror writes `p[j][i]`. Worth a look with the map file
+and the bench before E3 adds GNSS. Not measured here.
+
 **Found, for the owner** (numbers, no exception defined):
 
 - *No package carries EKF2's gravity fusion* (value 4 of
