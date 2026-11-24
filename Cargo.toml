@@ -44,7 +44,8 @@ members = [
 ]
 # firmware and platform-embassy build for a separate target (thumbv7em); they
 # are kept outside so they do not break the host tests, and set up their own workspaces.
-exclude = ["crates/firmware", "crates/platform-embassy"]
+# extras/* are optional host tools with their own dependencies (ADR-0038).
+exclude = ["crates/firmware", "crates/platform-embassy", "extras/stick-bridge"]
 
 [workspace.package]
 version = "0.0.1"

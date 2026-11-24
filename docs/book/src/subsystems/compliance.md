@@ -125,8 +125,32 @@ adapter will live inside `core-compliance`.
 | Profile | Geofence | Remote ID | Limits | Use |
 |---|---|---|---|---|
 | `ComplianceConfig::regulated()` | on | required | - | Firmware default, flight |
+| `ComplianceConfig::without_remote_id()` | on | not required | - | Flight where the operator declared that none is needed (`RID_REQUIRED` false, ADR-0039) |
 | `ComplianceConfig::sitl()` | on | not required | - | Simulation |
 | `ComplianceConfig::bench()` | on | not required | motors scaled to <= 50 %, disarm after 60 s | Props-off desk tests, tethered first hops |
+
+### Flying without Remote ID
+
+A vehicle without a transmitter could not fly at all: the regulated
+profile refuses to arm and the bench profile is built so that it cannot
+fly. ADR-0039 makes the requirement a parameter:
+
+- `RID_REQUIRED` (bool, default true; changed while disarmed, read at
+  boot, stored in flash). False: arming does not look at Remote ID.
+- Nothing else changes: geofence, arming checks and failsafes as in the
+  regulated profile, no motor cap, no time limit, and the hold on USB
+  power or charging stays.
+- `BENCH_PROFILE` decides when both are set.
+- The log header records it (`remote_id_required`) and the firmware
+  sends the WARNING `REMOTE ID NOT REQUIRED (RID_REQUIRED 0)` every other
+  second.
+- The default is strict, unlike PX4 (`COM_ARM_ODID` 0) and ArduPilot
+  (`DID_ENABLE` 0): turning it off is the operator's declaration that
+  the flight needs no Remote ID.
+
+Host-tested and on the Crazyflie 2.1 (2026-11-21, DL55): with both
+parameters off the board boots, reports the warning above and no bench
+profile. Not flown.
 
 ### Bench profile
 

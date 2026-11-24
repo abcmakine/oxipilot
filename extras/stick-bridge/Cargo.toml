@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# An optional host tool (ADR-0038): its own workspace, outside the main one
+# and outside the gates. Build:
+#   cargo build --release --manifest-path extras/stick-bridge/Cargo.toml
+[package]
+name = "stick-bridge"
+description = "A radio plugged in as a USB game controller becomes the vehicle's sticks over MAVLink (MANUAL_CONTROL)."
+license = "Apache-2.0"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.94"
+repository = "https://github.com/abcmakine/oxipilot"
+authors = ["Oxipilot contributors"]
+publish = false
+
+[workspace]
+
+[dependencies]
+# Game controllers on Windows, Linux and macOS, raw (Apache-2.0 OR MIT).
+gilrs-core = "0.6"
+# The mapping window (egui and eframe: Apache-2.0 OR MIT).
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+
+# MAVLink 2 framing and messages: the repository's own interface crate.
+oxi-mavlink = { path = "../../crates/mavlink" }
+# The Crazyflie's packet framing and its MAVLink tunnel (this repository).
+oxi-crtp = { path = "../../crates/crtp" }
+# Bluetooth LE (MIT / Apache-2.0 / BSD-3-Clause) and what it needs to run.
+btleplug = "0.13"
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+futures-util = { version = "0.3", default-features = false }
+uuid = { version = "1", default-features = false }
+# Serial ports (BSD-2-Clause OR Apache-2.0).
+serial2 = "0.2"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Product names in comments are not code.
+doc_markdown = "allow"

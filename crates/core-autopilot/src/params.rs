@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 96;
+pub const COUNT: usize = 97;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -172,6 +172,9 @@ pub const EKF_DRAG: usize = 94;
 /// (default) arms without one, with a warning; 1 refuses
 /// (`RejectReason::NoPosition`).
 pub const ARM_POS_REQ: usize = 95;
+/// Whether arming needs a confirmed Remote ID broadcast (ADR-0039):
+/// true (default) refuses without one. Read by the platform at boot.
+pub const RID_REQUIRED: usize = 96;
 
 /// The hover thrust a vehicle with no learned one starts from (normalised
 /// collective; PX4's `MPC_THR_HOVER` default).
@@ -1066,6 +1069,15 @@ pub static DEFS: [ParamDef; COUNT] = [
         unit: "",
         doc: "Whether arming needs a horizontal position (a GNSS fix). 0 (default): the vehicle arms without one in the modes that need none (Stabilize, AltHold, Manual), says \"no position: horizontal fence and Return off\", keeps the ceiling from the arming point, and sets home in the air when a position arrives. 1: arming without a position is refused (\"no position (ARM_POS_REQ 1)\"), as PX4 with a Return fence action and ArduPilot with a circle fence do",
     },
+    ParamDef {
+        name: "RID_REQUIRED",
+        default: ParamValue::Bool(true),
+        min: 0.0,
+        max: 1.0,
+        disarmed_only: true,
+        unit: "",
+        doc: "Whether arming needs a confirmed Remote ID broadcast, from the next boot. true (default): arming is refused without one. false: arming does not look at Remote ID, and nothing else changes (geofence, checks and failsafes as in normal flight, no motor cap, no time limit); the vehicle says so every other second and the log header records it. Turning it off is the operator's declaration that the flight needs no Remote ID. BENCH_PROFILE, when on, decides instead",
+    },
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -1413,6 +1425,7 @@ mod tests {
                     "GYRO_DLPF_HZ",
                     "EKF_DRAG",
                     "ARM_POS_REQ",
+                    "RID_REQUIRED",
                 ],
             ),
         ];

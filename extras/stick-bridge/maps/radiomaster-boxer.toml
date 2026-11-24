@@ -1,0 +1,34 @@
+# Written by `stick-bridge map`. Axis values are on the tool's scale
+# (-1000..1000): `low` is the stick at left, back or down, `high` at
+# right, forward or up; `on` is the switch position that arms or stops.
+controller = "HID uyumlu oyun denetleyicisi"
+vendor = 4617
+product = 20308
+
+[roll]
+axis = 65536
+low = -1000
+high = 996
+
+[pitch]
+axis = 65537
+low = -1000
+high = 1000
+
+[throttle]
+axis = 65538
+low = -1000
+high = 1000
+
+[yaw]
+axis = 65539
+low = -1000
+high = 1000
+
+[arm]
+axis = 65540
+on = 1000
+
+[kill]
+axis = 65543
+on = 1000

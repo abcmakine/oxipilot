@@ -49,6 +49,7 @@ crate:
 | `scenarios/` | Apache-2.0 | TOML scenarios for `sim-runner --scenario` (A7): `regression/` (IMU dropout, IMU corruption, GNSS off, 10 m free fall), `battery/` (charged and empty pack, no battery sensor), `gcs/` (commanded take-off, thrust hops, ground-station link loss). The `senaryo` gate runs them all |
 | `sim/jsbsim/` | Apache-2.0 | Not a crate: `oxi_jsbsim.py` (Python adaptor that speaks the `oxi-simlink` UDP protocol, lockstep at 1 ms, rotor model and noisy sensors), `aircraft/oxiquad/oxiquad.xml` (the JSBSim quad), `README.md`. JSBSim itself (LGPL-2.1) runs as a separate process from a venv in `target/simvenv`; the `jsbsim` gate flies the profile and replays the log with tolerance 0 |
 | `tools/ci/kapilar.sh` | Apache-2.0 | Not a crate: every CI gate as one bash script (`bash tools/ci/kapilar.sh [gate...]`); see [CI gates](gates.md) |
+| `extras/` | Apache-2.0 | Optional host tools, each its own workspace outside the main one and outside the gates (ADR-0038). `extras/stick-bridge`: a radio as a USB game controller becomes the vehicle's sticks; see [Sticks from a radio on USB](../guides/stick-bridge.md) |
 | `docs/` | - | This guide (`docs/book`), ADRs (`docs/adr`), the plan (`docs/plan`), work packages (`docs/work-packages.md`), licensing and clean-room policy, ideas backlog |
 
 Inside crates, besides `src/`: `crates/drivers/manifest.toml` and

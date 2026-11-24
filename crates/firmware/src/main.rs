@@ -332,6 +332,9 @@ const CMD_ESC_BEEP: u16 = 31_010;
 const CMD_MOTOR_TEST: u16 = 209;
 /// Bench profile chosen at this boot (parameter `BENCH_PROFILE`).
 static BENCH: AtomicBool = AtomicBool::new(false);
+/// Arming without Remote ID chosen at this boot (parameter
+/// `RID_REQUIRED` false, and not the bench profile; ADR-0039).
+static NO_RID: AtomicBool = AtomicBool::new(false);
 
 /// Whether external power holds the motor outputs: the power co-processor
 /// reports the vehicle charging or on USB power (ADR-0024 section 8).
@@ -982,6 +985,12 @@ async fn main(_thread: Spawner) {
         Some(core_types::ParamValue::Bool(true))
     );
     BENCH.store(bench, Ordering::Relaxed);
+    // ADR-0039: anything but a stored `false` keeps the requirement.
+    let rid_required = !matches!(
+        table.get(core_autopilot::params::RID_REQUIRED),
+        Some(core_types::ParamValue::Bool(false))
+    );
+    NO_RID.store(!bench && !rid_required, Ordering::Relaxed);
     RESET.store(reset as u8, Ordering::Relaxed);
     let image = platform_embassy::board::load();
     let hse = image.ok().map(|b| b.hse_mhz).filter(|&m| m != NONE);
@@ -1066,6 +1075,8 @@ async fn main(_thread: Spawner) {
         platform_fault: platform_fault(),
         compliance: if bench {
             core_types::ComplianceConfig::bench()
+        } else if !rid_required {
+            core_types::ComplianceConfig::without_remote_id()
         } else {
             core_types::ComplianceConfig::regulated()
         },
@@ -1505,7 +1516,9 @@ async fn mavlink_link(mut class: Transport) -> ! {
                     // so and the rotation runs at half speed, so every slot is
                     // still sent (odd seconds used to replace slots 1, 3, 5).
                     let second = tick / 25;
-                    let bench = BENCH.load(Ordering::Relaxed);
+                    // The same holds while Remote ID is not required (ADR-0039).
+                    let no_rid = NO_RID.load(Ordering::Relaxed);
+                    let bench = BENCH.load(Ordering::Relaxed) || no_rid;
                     let bench_warning = bench && second % 2 == 1;
                     // One more slot while a syslink port runs, one while
                     // bidirectional DShot is asked for (`MOT_BIDIR` 1) and one
@@ -1548,6 +1561,14 @@ async fn mavlink_link(mut class: Transport) -> ! {
                         }
                         16 => load_text(),
                         17 => yaw_osc_text(),
+                        _ if bench_warning && no_rid => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            let _ = write!(t, "REMOTE ID NOT REQUIRED (RID_REQUIRED 0)");
+                            StatusText {
+                                severity: severity::WARNING,
+                                text: Text50(t.b),
+                            }
+                        }
                         _ if bench_warning => {
                             // From the core's constants: "BENCH PROFILE: no
                             // Remote ID, motors 50%, 60 s".

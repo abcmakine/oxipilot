@@ -1122,6 +1122,27 @@ fn manual_cannot_override_a_forced_fence_action() {
 }
 
 #[test]
+fn flight_without_remote_id_is_the_regulated_profile_less_that_one_requirement() {
+    let open = core_types::ComplianceConfig::without_remote_id();
+    let strict = core_types::ComplianceConfig::regulated();
+    assert!(strict.remote_id_required && !open.remote_id_required);
+    assert!(!open.bench_profile, "no motor cap, no time limit");
+    assert_eq!(
+        core_types::ComplianceConfig {
+            remote_id_required: true,
+            ..open
+        },
+        strict
+    );
+    // The requirement is on unless somebody turned it off.
+    assert_eq!(
+        params::DEFS[params::RID_REQUIRED].default,
+        ParamValue::Bool(true)
+    );
+    assert!(params::DEFS[params::RID_REQUIRED].disarmed_only);
+}
+
+#[test]
 fn the_bench_profile_texts_name_the_cap_in_force() {
     // The cap is defined once (`BENCH_MOTOR_MAX`); the parameter's own
     // description is a literal and must follow it.

@@ -3,29 +3,70 @@
 A Rust autopilot for air/land/sea that runs from a single core. Rust 1.94 is
 pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
 
+## Sessions and token budget (read this first)
+
+Context is the cost: every turn re-reads the whole session. So:
+
+1. **One task, one session.** The coordinator session holds the plan, the
+   conversation with the owner, the hardware and the merges. Work that
+   stands on its own goes to a worker session with a brief and is closed
+   when it reports. Small things (a few commands, one file) stay where
+   they are: a new session pays to rebuild its context.
+2. **A brief names its files.** Area (table below), the files or folders
+   to read and to change, the ADR or decision-log row it rests on, what
+   done looks like, which gates to run. A worker does not read outside
+   its brief; if it needs to, it says so in its report instead.
+3. **Two sessions never write the same files.** `core-autopilot/src/lib.rs`
+   and `firmware/src/main.rs` are one file each: one writer at a time.
+4. **Read narrowly.** Search first, then read the lines around the hit.
+   Never read whole: `crates/core-autopilot/src/lib.rs` (3900 lines),
+   `crates/firmware/src/main.rs` (3200), `docs/work-packages.md` (4200),
+   `docs/plan/project-plan.md`. From `docs/decision-log.md` read the row
+   by its id. The reference trees (`Desktop/referans`) only when the brief
+   asks, and every read is logged in `docs/temiz-oda-politikasi.md`.
+5. **Keep output small.** Pipe builds, tests and gates through `tail` or
+   `grep`; write long output to a file under `target/` and read the part
+   that matters.
+6. **Gates.** A worker runs its area's gates. All 15 are run once, by the
+   coordinator, before a merge. Read an area's traps (below, and the
+   area's own `CLAUDE.md`) before the first run, not after it fails.
+7. **Hardware is the coordinator's alone.** A worker never flashes, arms,
+   sends a command to a board, or opens a serial or Bluetooth port.
+8. **A worker's report is short:** what changed (files), what was run and
+   its result, what is not done or not verified. No retelling.
+
+### Areas
+
+Every area also runs `bicim`, `lint` and `test`.
+
+| Area | Paths | Its gates | Read first |
+|---|---|---|---|
+| Core | `crates/core-*`, `crates/params`, `crates/report` | `nostd`, `hotpath`, `senaryo`, `yasakli` | the ADR in the brief; book `subsystems/` page of the topic |
+| Firmware and platform | `crates/firmware`, `crates/platform-embassy`, `crates/drivers`, `crates/osd`, `crates/esc` | `boyut`, `hotpath`, `unsafe`, `boardlint` | `crates/firmware/CLAUDE.md` |
+| Boards | `boards/`, `mcu/`, `crates/board`, `tools/boardlint` | `boardlint` | book `guides/add-board.md` |
+| Protocols | `crates/mavlink`, `crates/crtp`, `crates/plain*`, `crates/bus` | `nostd`, `loom` | book `reference/mavlink.md` |
+| Log and replay | `crates/log`, `tools/logdec`, `tools/logget`, `tools/replay` | - | book `subsystems/log-and-replay.md` |
+| Simulation | `sim/*`, `scenarios/` | `senaryo`, `jsbsim` | book `architecture/validation.md` |
+| Docs | `docs/` | `docs` | - |
+| Extras (host tools) | `extras/*` (own workspaces, outside the gates) | own `clippy` and `test` | `extras/stick-bridge/CLAUDE.md` |
+| Ground station | separate repo `abcmakine/oxideck` (ADR-0011) | its own | contract is MAVLink 2 |
+
 ## Where to look
 
 | Question | File |
 |---|---|
-| What we are doing, which work package is next | `docs/work-packages.md` ← **look here first** |
-| What comes next, in phases and steps (bench, first flight, position flight, beyond) | `docs/roadmap.md` |
-| How the system works today (developer book, English) | `docs/book/` (mdBook; `mdbook serve docs/book`); its introduction's "Start here" lists five pages in order |
-| The system at a glance (layers, control step, tasks and topics, board to boot, modes and failsafe, log and replay) | `docs/book/src/diagrams/*.svg` (hand-written SVG, embedded in those pages) |
-| Why a decision was made this way | `docs/adr/` (0001..0037) |
-| What was decided during the work, by whom, and where it is written | `docs/decision-log.md` (add a row for every decision taken in a session) |
-| Gaps against PX4, ArduPilot, Betaflight and INAV found in the review of 2026-11-21 (ids P, F, H, D, T, L) | `docs/reference-comparison-2026-11-21.md` |
-| The whole plan (892 lines, market + regulation + roadmap) | `docs/plan/project-plan.md` |
+| Which work package is next | `docs/work-packages.md` (search it; do not read it whole) |
+| What comes next, in phases and steps | `docs/roadmap.md` |
+| How the system works today (developer book, English) | `docs/book/` (mdBook); its introduction's "Start here" lists five pages |
+| The system at a glance | `docs/book/src/diagrams/*.svg` |
+| Why a decision was made this way | `docs/adr/` (0001..0039) |
+| What was decided during the work, by whom, where it is written | `docs/decision-log.md` (a row for every decision taken in a session) |
+| Gaps against PX4, ArduPilot, Betaflight, INAV (review of 2026-11-21) | `docs/reference-comparison-2026-11-21.md` |
 | Which license applies to which crate | `docs/lisanslama.md` |
 | Code copying rules | `docs/temiz-oda-politikasi.md` |
 | The core's entry point (`Autopilot::step`) | `crates/core-autopilot` |
 | Shared types (`Inputs`/`Outputs`, time, events) | `crates/core-types` |
 | Hardware surface (port contract) | `crates/hal` + ADR-0010 |
-| Messaging between tasks (platform side; the core does not see it) | `crates/bus` |
-| Simulation (physics/vehicle/sensors Apache; runner GPL) | `sim/*`, runner: `sim/runner` |
-| Ground station (GCS) | separate repo `abcmakine/oxideck` (ADR-0011); contract is MAVLink 2 |
-
-You do not need to read the whole plan in every session; `docs/work-packages.md`
-plus the relevant ADR is enough.
 
 ## Binding rules (not recommendations, CI gates)
 
@@ -37,26 +78,22 @@ plus the relevant ADR is enough.
    are therefore GPL; `sim-physics`/`sim-sensors`/`sim-vehicles` stay Apache
    and carry their own small vector types (ADR-0004 update).
 2. **Time is an argument.** There is no `now()`, `Instant::now()`, `millis()`
-   in the core. Time enters `step()` as a parameter. `core-types::time`
-   deliberately offers no `now()`.
+   in the core. Time enters `step()` as a parameter.
 3. **No global mutable state.** No `static mut`, singleton, `lazy_static` —
-   two autopilot instances must be able to run side by side in the same
-   process.
+   two autopilot instances must be able to run side by side in one process.
 4. **No allocation after init.** A crate that uses `alloc` does not enter the
    core.
 5. **No `f64`.** The F405 FPU is single precision. Latitude/longitude are
    integer-scaled (`lat_1e7`).
 6. **No panics in the core.** An out-of-range index returns `None`, division
    by zero produces a neutral value, a `NaN` input is pulled to the safe side.
-7. **F405 size budget.** If it is exceeded, the PR is rejected. Latest
-   measurement and history: `docs/work-packages.md` → "Size history".
+7. **F405 size budget.** If it is exceeded, the PR is rejected. History:
+   `docs/work-packages.md` → "Size history".
 8. **The control loop is not async** (ADR-0002). Async is for I/O only.
 9. **The step's machine code does not depend on the rest of the binary**
    (ADR-0026): per-step driver code out of line with plain index loops, no
    machine outliner; gate `hotpath` (`HOTPATH_WRITE=1` to accept, with a reason).
-
-10. **`unsafe` is allowed but inventoried** (ADR-0032): where the language
-    cannot express it or a measurement calls for it, with a `SAFETY` note;
+10. **`unsafe` is allowed but inventoried** (ADR-0032): with a `SAFETY` note;
     gate `unsafe` (`UNSAFE_WRITE=1` to accept, with a reason). Crate roots
     that carry `#![forbid(unsafe_code)]` keep it unless the PR says why not.
 
@@ -67,52 +104,49 @@ cargo test                                   # host tests (workspace)
 cargo clippy --all-targets -- -D warnings    # lint gate
 cargo check -p <crate> --target thumbv7em-none-eabihf   # no_std verification
 cd crates/firmware && cargo build --release  # F405 binary
-cargo run --release -p fwstamp -- target/flash/oxipilot-f405.bin   # stamp length + CRC (after objcopy)
 cargo run --release -p sim-runner -- --alt 10 --duration 3   # SITL
-cargo run --release -p sim-runner -- --duration 3 --log target/u.oxl   # SITL + input-complete log
-cargo run --release -p replay -- target/u.oxl   # re-run the log in the core
-cargo run --release -p msp-bench -- --port COM6 --seconds 20   # Betaflight board sensors into the host core (bench)
-cargo run --release -p sim-runner -- --scenario scenarios   # TOML scenarios (exit code 0 all passed / 1 some failed / 2 invalid)
-bash tools/ci/kapilar.sh [gate...]           # all CI gates, or just the named ones
-bash tools/ci/kapilar.sh jsbsim              # flight in JSBSim (venv: target/simvenv)
+cargo run --release -p sim-runner -- --scenario scenarios   # TOML scenarios (0 passed / 1 failed / 2 invalid)
+cargo run --release -p replay -- target/u.oxl   # re-run a log in the core
+bash tools/ci/kapilar.sh [gate...]           # all 15 gates, or just the named ones
 ```
 
-In every work package, the relevant page of the developer book is updated in
-the same PR; the parameter page is not written by hand: `cargo run -p paramgen
--- --write docs/book/src/reference/parameters.md`. The `docs` gate checks both.
+Gate names: `bicim lint test loom nostd bagimlilik lisans yasakli unsafe boyut
+hotpath senaryo boardlint docs jsbsim`. GitHub Actions is off (since
+2026-11-20): the gate is this script, run locally, and a PR says "locally".
 
-GitHub Actions is turned off (since 2026-11-20): the gate is this script, run
-locally. `.github/workflows/ci.yml` only calls it; a new gate is added to the
-script and wired into the workflow as one step.
+In every work package the relevant page of the developer book is updated in
+the same PR, and every decision gets a row in `docs/decision-log.md`. The
+parameter page is generated: `cargo run -p paramgen -- --write
+docs/book/src/reference/parameters.md`. The `docs` gate checks both.
 
-`crates/firmware` and `crates/platform-embassy` are **outside** the main
-workspace (they build for a different target; they are in the `exclude` list).
-
-Size measurement:
-
-```
-llvm-size -A crates/firmware/target/thumbv7em-none-eabihf/release/firmware
-# llvm-size: ~/.rustup/toolchains/1.94.0-*/lib/rustlib/*/bin/llvm-size.exe
-```
+`crates/firmware`, `crates/platform-embassy` and `extras/*` are **outside**
+the main workspace (in the `exclude` list).
 
 ## Code style and language
 
-- **Everything public-facing is English** (decided 2026-11-10): file/dir/script
-  names, identifiers, test names, doc and code comments, `docs/`, ADRs, README,
-  commit messages, PR text, log/error strings. Existing Turkish content
-  (`kapilar.sh`, test names, comments, docs…) is migrated gradually: no bulk
-  pass; translate what you touch or what stands out. Conversation with the owner stays Turkish.
+- **Everything public-facing is English** (decided 2026-11-10): names,
+  identifiers, comments, `docs/`, ADRs, commit messages, PR text, log and
+  error strings. Existing Turkish content is translated when touched.
+  Conversation with the owner stays Turkish.
 - The first line of every source file is an SPDX header: `GPL-3.0-or-later` for
   the core, `Apache-2.0` for interfaces/tools/data.
 - The unit is in the field name's suffix: `_rps`, `_mps2`, `_pa`, `_m`, `_mm`,
-  `_1e7`. No newtype wrappers are used (they create friction in matrix math).
-- The frame is also in the field name: `_ned` (world) or `_body` (body).
+  `_1e7`; the frame too: `_ned` (world) or `_body` (body). No newtype wrappers.
 - Tests describe behavior, not field assignment: "division by zero does not
   panic", "unknown position is not permission".
 
-## Known environment traps
+## Known traps
 
-- A backtick or a multi-line markdown code block inside a Bash heredoc causes a
-  parsing error; use Write/Edit when writing files.
+- A backtick or a multi-line code block inside a Bash heredoc breaks the
+  shell tool's parser: write files with Write/Edit, then run them.
 - `.gitignore` has `target/` (not the root `/target`): `crates/firmware/target`
   is a separate directory.
+- The gates `boyut` and `hotpath` fail inside `.claude/worktrees/*`.
+- **A new parameter** (book `guides/add-parameter.md`) touches four places in `core-autopilot/src/params.rs`
+  (`COUNT`, the index constant, `DEFS`, the name list in its test), then
+  `paramgen`, and it moves the control step's machine code: expect `hotpath`
+  to ask for its baseline.
+- **A new `static` in the firmware or the platform layer** is listed in
+  `crates/firmware/tasks.toml`, and two tests carry the totals:
+  `tools/boardlint/tests/boards.rs` (statics) and
+  `crates/board/src/placement/tests.rs` (per class).

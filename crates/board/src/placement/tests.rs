@@ -1003,7 +1003,7 @@ fn the_f405_inventory_has_every_class() {
         *n.entry(s.class()).or_insert(0) += s.statics.len();
     }
     assert_eq!(n.get(&SharedClass::SingleCore), Some(&34), "{n:?}");
-    assert_eq!(n.get(&SharedClass::OneImage), Some(&113), "{n:?}");
+    assert_eq!(n.get(&SharedClass::OneImage), Some(&114), "{n:?}");
     assert_eq!(n.get(&SharedClass::NeedsWork), Some(&45), "{n:?}");
     assert_eq!(n.get(&SharedClass::Const), Some(&3), "{n:?}");
 }
