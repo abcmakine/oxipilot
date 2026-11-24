@@ -167,7 +167,7 @@ pub fn reason_text(code: u32, platform: PlatformContext) -> &'static str {
         Some(RejectReason::ArmSwitchHigh) => "arm switch was on: off, then on",
         Some(RejectReason::NoEscRpm) => "no ESC rpm reply (MOT_BIDIR 1)",
         Some(RejectReason::NoGroundStation) => "no ground station heartbeat",
-        Some(RejectReason::NoPosition) => "no position (ARM_POS_REQ 1)",
+        Some(RejectReason::NoPosition) => "no position (ARM_POS_REQ 0)",
         None => "?",
     }
 }

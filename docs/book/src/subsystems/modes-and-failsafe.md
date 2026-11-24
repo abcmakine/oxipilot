@@ -281,7 +281,7 @@ path from the ground station is in
 | 9 | `EstimatorNotReady` (0) | the attitude estimate is not good enough for control | `estimator not ready` | `arming_is_refused_before_the_estimate_is_ready` |
 | 10 | `NotLevel` (18) | tilted more than 30 degrees or upside down (`ARM_TILT_MAX_RAD`, fixed; not `STAB_TILT_MAX`, so a tuned-down stick tilt does not block arming on a slope); a wrong IMU rotation shows here first | `not level (or IMU rotation wrong)` | `arming_is_refused_upside_down_or_tilted_and_allowed_level`, `the_arming_tilt_limit_does_not_follow_the_stick_tilt_parameter` |
 | 11 | `ComplianceDenied` (3) | outside the geofence, or Remote ID required and not broadcasting ([Compliance](compliance.md)) | `compliance (Remote ID/fence)` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready`; SITL `required_remote_id_gates_arming` |
-| 11a | `NoPosition` (28) | `ARM_POS_REQ` 1 and no horizontal position (no GNSS fix yet); with 0 (default) the arm is accepted and says `no position: horizontal fence and Return off` (`Event::ArmedWithoutPosition`, ADR-0035 amendment) | `no position (ARM_POS_REQ 1)` | `the_strict_parameter_refuses_to_arm_without_a_position`; scenario `strict_arm_needs_position.toml` |
+| 11a | `NoPosition` (28) | `ARM_POS_REQ` 0 and no horizontal position (no GNSS fix yet); with 1 (default) the arm is accepted and says `no position: horizontal fence and Return off` (`Event::ArmedWithoutPosition`, ADR-0035 amendment) | `no position (ARM_POS_REQ 0)` | `the_strict_parameter_refuses_to_arm_without_a_position`; scenario `strict_arm_needs_position.toml` |
 | 12 | `BatteryLow` (24) | a battery is known and its filtered voltage is under `BAT_WARN_V` a cell; never without a battery sample ([Battery](battery.md)) | `battery low (BAT_WARN_V)` | `arming_is_refused_under_the_battery_warning_level`, `no_battery_sample_or_usb_power_never_blocks_arming`; SITL `arming_is_refused_under_the_warning_level_and_allowed_on_a_charged_pack` |
 | 13 | `RcMissing` (11) | `RC_NEED` 1 (default) and no RC frame within `RC_TIMEOUT_T`, or the receiver's failsafe flag | `no RC` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready` |
 | 14 | `NoGroundStation` (27) | `RC_NEED` 0 and no ground-station HEARTBEAT within 3 s (`Inputs::gcs_heartbeat`): nothing would notice the supervising link go silent | `no ground station heartbeat` | `rc_need_0_arms_without_any_rc_and_needs_the_ground_station_instead` |
@@ -544,7 +544,7 @@ Manual; PositionHold, Return and Mission are refused with
 and Return off`. The ceiling acts from the arming point. A position that
 arrives in the air sets home there (`HomeSetInAir`, `home set in the air,
 not the take-off point`); the vertical reference stays the arming point.
-`ARM_POS_REQ` 1 refuses the arm instead (`NoPosition`). Scenarios
+`ARM_POS_REQ` 0 refuses the arm instead (`NoPosition`). Scenarios
 `ceiling_without_position.toml`, `home_set_in_air.toml`,
 `strict_arm_needs_position.toml`.
 

@@ -78,7 +78,11 @@ landing and the next into its level descent; never a motor cut
 ADR-0035 amendment (the owner: a pilot with no computer must be able to
 arm, fly and land; strict behaviour is a parameter):
 
-- `ARM_POS_REQ` 0 (default): the vehicle arms without a horizontal
+`ARM_POS_REQ` has PX4 `COM_ARM_WO_GPS`'s values since 2026-11-24 (DL69;
+a table saved before is converted on load, see
+[Parameters](parameters.md#storage-format)):
+
+- `ARM_POS_REQ` 1 (default): the vehicle arms without a horizontal
   position in Stabilize, AltHold or Manual; the arm raises
   `ArmedWithoutPosition` (`no position: horizontal fence and Return off`).
   The ceiling works. The firmware's OSD shows `no position` on its warning
@@ -88,15 +92,16 @@ arm, fly and land; strict behaviour is a parameter):
   radius acts from there. The vertical reference stays the arming point,
   so the ceiling does not move up. On the ground the first position is
   home as before, without a message.
-- `ARM_POS_REQ` 1: arming without a position is refused
-  (`NoPosition`, `arm refused: no position (ARM_POS_REQ 1)`).
+- `ARM_POS_REQ` 2: the same without the warning.
+- `ARM_POS_REQ` 0: arming without a position is refused
+  (`NoPosition`, `arm refused: no position (ARM_POS_REQ 0)`).
 
 | Reference | Without a position at arming |
 |---|---|
 | PX4 | refused when `GF_ACTION` is Return ("Geofence Return action requires valid home"); otherwise allowed with a warning (`COM_ARM_WO_GPS` 1); in-air home only with `COM_HOME_IN_AIR` |
 | ArduPilot | refused with a circle fence ("Fence requires position"); the altitude fence needs no horizontal position |
 | INAV | refused when a navigation mode is configured (`nav_extra_arming_safety`), unless the pilot holds yaw high while arming; another arming beep without a fix |
-| Oxipilot | allowed with a warning, the ceiling works, home in the air; `ARM_POS_REQ` 1 refuses |
+| Oxipilot | allowed with a warning, the ceiling works, home in the air; `ARM_POS_REQ` 0 refuses, 2 allows without the warning |
 
 Scenarios: `ceiling_without_position.toml` (a full-throttle AltHold climb
 stops at 17.6 m under a 20 m ceiling, no GNSS), `home_set_in_air.toml`

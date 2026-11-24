@@ -3255,9 +3255,10 @@ impl Autopilot {
                     self.hover = hover::HoverThrust::new(stored_hover(&self.params));
                     self.hover_learned_s = 0.0;
                     self.set_mode(t, FlightMode::Stabilize, events);
-                    if self.home_ne.is_none() {
-                        // ADR-0035 amendment: allowed (ARM_POS_REQ 0), but
-                        // the pilot is told; the ceiling still works.
+                    if self.home_ne.is_none() && self.params.i32(params::ARM_POS_REQ) != 2 {
+                        // ADR-0035 amendment: allowed (ARM_POS_REQ 1), and
+                        // the pilot is told (2: not told, PX4's
+                        // "allow arming, no warning"); the ceiling still works.
                         events.push(t, Event::ArmedWithoutPosition);
                     }
                 }
@@ -3599,7 +3600,7 @@ impl Autopilot {
             Some(RejectReason::NotLevel)
         } else if !self.fence_step.verdict.allows_arm() {
             Some(RejectReason::ComplianceDenied)
-        } else if self.params.i32(params::ARM_POS_REQ) == 1
+        } else if self.params.i32(params::ARM_POS_REQ) == 0
             && !self.estimator.state(t).flags.supports_position_control()
         {
             // Strict (ADR-0035 amendment; PX4 with a Return fence action,

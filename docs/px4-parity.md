@@ -20,8 +20,8 @@ releases, so a row is checked again when its package is done.
 
 | Verdict | Parameters |
 |---|---|
-| `same meaning` | 39 |
-| `same meaning, different unit or default` | 23 |
+| `same meaning` | 40 |
+| `same meaning, different unit or default` | 22 |
 | `no PX4 counterpart, platform side` (stays ours) | 30 |
 | `no PX4 counterpart, application side` (needs a decision) | 3 |
 | `estimator, replaced with EKF2 (DL59)` | 1 |
@@ -29,7 +29,7 @@ releases, so a row is checked again when its package is done.
 
 Counts as of 2026-11-24 after the default changes of DL69 and the two
 code items of DL70 (`STAB_YAW_HOLD` removed, `TKO_ALT_MAX` given PX4's
-meaning); before them 24, 37, 30, 5, 1 of 97.
+meaning) and `ARM_POS_REQ` in PX4's encoding (DL84); before them 24, 37, 30, 5, 1 of 97.
 
 The verdict is about meaning, not the name. Of the 97 names only
 `RTL_RETURN_ALT`, `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_YAW` are already
@@ -91,7 +91,7 @@ index (`1` for the first battery, `0` for the first sensor).
 | `DISARM_IDLE_T` | s | 2 | `COM_DISARM_LAND` | s | 2.0 | S; default changed (DL69). PX4 also has `COM_DISARM_PRFLT` (10 s) for "armed, never took off", which ours covers with the same timer |
 | `RC_TIMEOUT_T` | s | 0.5 | `COM_RC_LOSS_T` | s | 0.5 | S (range 0.1..5 vs 0..35) |
 | `RC_NEED` | enum | 1 | `COM_RC_IN_MODE` | enum | 3 | D: encoding (ours 1 RC / 0 ground station; PX4 0 RC only, 1 MAVLink only, 2 RC or MAVLink with fallback, 3 keep the first until reboot, 4 none, 5-6 priorities). Our fixed 3 s ground-station timeout is PX4's `COM_DL_LOSS_T` (10 s) |
-| `ARM_POS_REQ` | enum | 0 | `COM_ARM_WO_GPS` | enum | 1 | D: inverted encoding (ours 0 allow, 1 deny; PX4 0 deny, 1 allow with warning, 2 allow silently). Same default behaviour |
+| `ARM_POS_REQ` | enum | 1 | `COM_ARM_WO_GPS` | enum | 1 | S since 2026-11-24: PX4's values (0 deny, 1 allow with warning, 2 allow silently); a table saved in the old encoding (0 allow, 1 deny) is converted on load (DL84) |
 | `RID_REQUIRED` | bool | true | `COM_ARM_ODID` | enum | 0 | D: default (PX4 off) and encoding (PX4 0 off, 1 warn, 2 error, 3-5 in-flight action) |
 | `TKO_ALT_MAX` | m | 2.5 | `MIS_TAKEOFF_ALT` | m | 2.5 | S since DL70: the height a take-off without a height climbs to (no longer a ceiling) |
 | `RTL_RETURN_ALT` | m | 10 | `RTL_RETURN_ALT` | m | 60 | D: default (range 2..120 vs 0..). Kept (DL80): our Return descends all the way at `FS_DESCENT_VEL` (0.7 m/s, 86 s from 60 m); PX4 descends faster above its landing altitudes (`MPC_Z_V_AUTO_DN`, `MPC_LAND_ALT1`, `MPC_LAND_ALT2`), which we do not have yet |
@@ -252,7 +252,8 @@ Status 2026-11-24: package 8 is done for 14 rows (DL69); `POS_VEL_MAX`,
 `POS_TILT_MAX` and `RTL_RETURN_ALT` keep ours for the reasons in their
 rows (DL80); the six `RC_MAP_*`, `RC_ARM_CH`, `RC_MODE_CH` rows keep ours
 too (DL81). Package 9: `STAB_YAW_HOLD` is removed and `TKO_ALT_MAX` has
-PX4's meaning (DL70). The Crazyflie's own values are in
+PX4's meaning (DL70). Of the unit and encoding rows only `ARM_POS_REQ` is
+done (DL84); the others wait as DL85 says. The Crazyflie's own values are in
 `docs/vehicles/crazyflie-2-1.md`.
 
 Platform-side rows (section 2, verdict P) do not change.

@@ -166,9 +166,10 @@ pub const GYRO_DLPF_HZ: usize = 92;
 /// Drag fusion of the estimator without GNSS: the vehicle's linear drag
 /// over its mass, 1/s; 0 off (PX4 `EKF2_DRAG_CTRL` and `EKF2_MCOEF`).
 pub const EKF_DRAG: usize = 93;
-/// Whether arming needs a horizontal position (ADR-0035 amendment): 0
-/// (default) arms without one, with a warning; 1 refuses
-/// (`RejectReason::NoPosition`).
+/// Whether arming without a horizontal position is allowed (ADR-0035
+/// amendment; PX4 `COM_ARM_WO_GPS` encoding since storage format 2): 0
+/// refuses (`RejectReason::NoPosition`), 1 (default) arms with a warning,
+/// 2 arms without one.
 pub const ARM_POS_REQ: usize = 94;
 /// Whether arming needs a confirmed Remote ID broadcast (ADR-0039):
 /// true (default) refuses without one. Read by the platform at boot.
@@ -198,6 +199,7 @@ const fn f(
         disarmed_only,
         unit,
         doc,
+        convert: oxi_params::Convert::Same,
     }
 }
 
@@ -328,6 +330,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Bench profile from the next boot: no Remote ID, motors capped at 50 %, arm timed to 60 s, arming allowed on USB power",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "VTX_POWER",
@@ -337,6 +340,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "mW",
         doc: "VTX power when armed, rounded down to a level the VTX has (ArduPilot VTX_POWER); 25 mW is the 5.8 GHz limit in TR/EU",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "VTX_LOW_DISARM",
@@ -346,6 +350,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "VTX at its lowest power while disarmed (Betaflight vtx_low_power_disarm)",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "SER1_FUNC",
@@ -355,6 +360,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "UART1 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "SER2_FUNC",
@@ -364,6 +370,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "UART2 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "SER3_FUNC",
@@ -373,6 +380,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "UART3 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "SER4_FUNC",
@@ -382,6 +390,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "UART4 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "SER5_FUNC",
@@ -391,6 +400,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "UART5 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "SER6_FUNC",
@@ -400,6 +410,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "UART6 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_PROTO",
@@ -409,6 +420,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Receiver protocol on the RC port, from the next boot: 0 board default, 1 CRSF / ExpressLRS, 2 SBUS",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "OUT1_FUNC",
@@ -418,6 +430,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Output M1 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "OUT2_FUNC",
@@ -427,6 +440,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Output M2 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "OUT3_FUNC",
@@ -436,6 +450,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Output M3 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "OUT4_FUNC",
@@ -445,6 +460,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Output M4 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "OUT5_FUNC",
@@ -454,6 +470,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Output M5 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "OUT6_FUNC",
@@ -463,6 +480,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Output M6 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "OUT7_FUNC",
@@ -472,6 +490,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Output M7 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "OUT8_FUNC",
@@ -481,6 +500,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Output M8 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "MOT_REV",
@@ -490,6 +510,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Motor spin reversed, a bit per output (bit 0 = M1); sent to the ESCs as DShot commands while disarmed",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_MAP_ROLL",
@@ -499,6 +520,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Receiver channel of the roll stick",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_MAP_PITCH",
@@ -508,6 +530,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Receiver channel of the pitch stick",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_MAP_THR",
@@ -517,6 +540,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Receiver channel of the throttle stick",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_MAP_YAW",
@@ -526,6 +550,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Receiver channel of the yaw stick",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_ARM_CH",
@@ -535,6 +560,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Arm switch channel (0: none): arms on low-to-high with throttle low, disarms when low on the ground or at low throttle",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_MODE_CH",
@@ -544,6 +570,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "Mode switch channel (0: none); six positions, RC_MODE1..6",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_MODE1",
@@ -553,6 +580,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "Flight mode at mode switch position 1: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_MODE2",
@@ -562,6 +590,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "Flight mode at mode switch position 2: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_MODE3",
@@ -571,6 +600,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "Flight mode at mode switch position 3: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_MODE4",
@@ -580,6 +610,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "Flight mode at mode switch position 4: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_MODE5",
@@ -589,6 +620,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "Flight mode at mode switch position 5: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_MODE6",
@@ -598,6 +630,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "Flight mode at mode switch position 6: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "LOG_MODE",
@@ -607,6 +640,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Flight log from the next boot: 0 off, 1 normal (IMU 250 Hz, state 25 Hz, every other input; PX4's default profile), 2 replay (every input of every step, for exact replay; PX4 SDLOG_PROFILE replay)",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "FRAME_TYPE",
@@ -616,6 +650,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Multirotor frame from the next boot: 0 quad X, 1 quad +, 2 hexa X, 3 hexa +, 4 octo X, 5 octo +",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "VTX_BAND",
@@ -625,6 +660,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "VTX band: 0 leave the transmitter as it is, 1 A, 2 B, 3 E, 4 F (Fatshark), 5 R (Raceband)",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "VTX_CHANNEL",
@@ -634,6 +670,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "VTX channel in VTX_BAND, 1..8 (used when VTX_BAND is not 0)",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "VTX_PROTO",
@@ -643,6 +680,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "VTX protocol on the VTX port, from the next boot: 0 board default, 1 SmartAudio, 2 IRC Tramp",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "VTX_FREQ",
@@ -652,6 +690,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "MHz",
         doc: "VTX frequency set directly (custom band tables); 0: use VTX_BAND and VTX_CHANNEL",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "VTX_LEVEL",
@@ -661,6 +700,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "VTX power level by number (1 = the transmitter's lowest); 0: choose by VTX_POWER",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "VTX_PIT",
@@ -670,6 +710,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "VTX pit mode while disarmed where the transmitter supports it (SmartAudio 2.1, Tramp); otherwise VTX_LOW_DISARM applies",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_RTL_CH",
@@ -679,6 +720,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Return switch channel (0: none): high starts Return, low gives the mode switch back",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_KILL_CH",
@@ -688,6 +730,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Kill switch channel (0: none): high stops the motors at once, also in the air; arming is refused while it is high",
+        convert: oxi_params::Convert::Same,
     },
     f(
         "ACRO_RATE",
@@ -787,6 +830,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "How the collective thrust makes room for the torques when the motors saturate (PX4 MC_AIRMODE): 0 thrust is only lowered, roll/pitch gives way at low thrust (default, as PX4); 1 thrust moves up or down for roll/pitch, yaw never raises it; 2 thrust moves for yaw too",
+        convert: oxi_params::Convert::Same,
     },
     f(
         "GYRO_LPF_HZ",
@@ -814,6 +858,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Battery cells in series (PX4 BAT1_N_CELLS, INAV bat_cells). 0 counts them from the voltage once it has stood still for 0.5 s, as INAV does (one more than the voltage over BAT_DET_V; raised later if the voltage is more than the counted cells can hold, never lowered; 7, 9, 11 taken for 8, 10, 12): a pack plugged in under about 3.2 V a cell is counted one short, set the count then",
+        convert: oxi_params::Convert::Same,
     },
     f(
         "BAT_WARN_V",
@@ -841,6 +886,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "What the critical battery level does in the air (PX4 COM_LOW_BAT_ACT): 0 warn only, 1 Land where it is (default), 2 Return home (Land when Return is not possible). A landing already under way is kept; the pilot can take over with a mode change",
+        convert: oxi_params::Convert::Same,
     },
     f(
         "BAT_V_SCALE",
@@ -859,6 +905,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Compass mounting, the chip's axes to the vehicle's: -1 the board file's rotation, else 0 cw0, 1 cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6 cw180_flip, 7 cw270_flip, the names meaning what Betaflight's align_mag does (ArduPilot COMPASS_ORIENT, PX4 CAL_MAG0_ROT for the same job). A compass in a GNSS module needs the module's own mounting. Read by the platform; takes effect at once while disarmed",
+        convert: oxi_params::Convert::Same,
     },
     f(
         "MAG_OFF_X",
@@ -922,6 +969,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "What the board does with a hover thrust learned in flight (ADR-0022): 0 (default) keeps it until power-off and says so, the operator saves it with Save; 1 saves the whole parameter table by itself 8 s after the disarm and restarts. On the F405 a save erases a flash sector across a reset: power lost in that second or two loses the stored table",
+        convert: oxi_params::Convert::Same,
     },
     f(
         "BAT_DET_V",
@@ -949,6 +997,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Bidirectional DShot from the next boot (ADR-0025): 0 (default) normal DShot; 1 inverted frames, and the ESCs answer each frame with their motor speed (Bluejay, BLHeli_32, AM32). An ESC without it does not spin on inverted frames, so with 1 arming is refused until every ESC has answered; a board that cannot read the replies says so at boot and keeps normal DShot",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "MOT_POLES",
@@ -958,6 +1007,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: false,
         unit: "",
         doc: "Magnet poles of the motors (count the magnets on the bell; 14 on most 5-inch motors), to turn the ESCs' electrical rpm into motor rpm for display; does not affect flight",
+        convert: oxi_params::Convert::Same,
     },
     ParamDef {
         name: "RC_NEED",
@@ -967,6 +1017,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Which link supervises the flight: 1 (default) the RC transmitter, arming needs its frames and the throttle stick low; 0 the ground station, arming needs its HEARTBEAT within the last 3 s instead, and its silence for 3 s while armed starts the failsafe as an RC loss does (FS_HOLD_T, then Return, Land or the level descent). With 0 an RC transmitter still works if present (sticks, switches, its own loss), and the stick modes stay refused without it",
+        convert: oxi_params::Convert::Same,
     },
     f(
         "TKO_ALT_MAX",
@@ -985,6 +1036,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Where the flight log goes from the next boot (ADR-0028), among the destinations the board file declares: 0 (default) the board's own default, 1 the board's SPI log flash, 2 a live stream over the USB cable (MAVLink LOGGING_DATA; logget --stream saves it), 3 a region of the MCU's flash (reserved, no firmware writes it yet). A destination the board does not offer is refused at boot with a warning and the board's default is used; a LOG_MODE above the destination's limit is lowered to it, also with a warning",
+        convert: oxi_params::Convert::Same,
     },
     f(
         "RATE_RP_P",
@@ -1051,12 +1103,16 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     ParamDef {
         name: "ARM_POS_REQ",
-        default: ParamValue::I32(0),
+        default: ParamValue::I32(1),
         min: 0.0,
-        max: 1.0,
+        max: 2.0,
         disarmed_only: false,
         unit: "",
-        doc: "Whether arming needs a horizontal position (a GNSS fix). 0 (default): the vehicle arms without one in the modes that need none (Stabilize, AltHold, Manual), says \"no position: horizontal fence and Return off\", keeps the ceiling from the arming point, and sets home in the air when a position arrives. 1: arming without a position is refused (\"no position (ARM_POS_REQ 1)\"), as PX4 with a Return fence action and ArduPilot with a circle fence do",
+        doc: "Arming without a horizontal position (a GNSS fix), PX4 COM_ARM_WO_GPS's values. 0: refused (\"no position (ARM_POS_REQ 0)\"), as PX4 with a Return fence action and ArduPilot with a circle fence do. 1 (default): the vehicle arms without one in the modes that need none (Stabilize, AltHold, Manual), says \"no position: horizontal fence and Return off\", keeps the ceiling from the arming point, and sets home in the air when a position arrives. 2: the same without the warning. A table saved before storage format 2 (0 allow, 1 refuse) is converted on load",
+        convert: oxi_params::Convert::Remap {
+            before: 2,
+            map: &[(0, 1), (1, 0)],
+        },
     },
     ParamDef {
         name: "RID_REQUIRED",
@@ -1066,6 +1122,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         disarmed_only: true,
         unit: "",
         doc: "Whether arming needs a confirmed Remote ID broadcast, from the next boot. true (default): arming is refused without one. false: arming does not look at Remote ID, and nothing else changes (geofence, checks and failsafes as in normal flight, no motor cap, no time limit); the vehicle says so every other second and the log header records it. Turning it off is the operator's declaration that the flight needs no Remote ID. BENCH_PROFILE, when on, decides instead",
+        convert: oxi_params::Convert::Same,
     },
 ];
 
@@ -1615,6 +1672,56 @@ mod tests {
         for (i, a) in DEFS.iter().enumerate() {
             assert!(DEFS[i + 1..].iter().all(|b| b.name != a.name), "{}", a.name);
         }
+    }
+
+    /// A table saved by a build before storage format 2: `p` encoded with
+    /// the magic's last digit set to `1`.
+    fn saved_as_format_1(p: &Params, buf: &mut [u8]) -> usize {
+        let n = p.encode(buf);
+        buf[3] = b'1';
+        let crc = oxi_params::crc32(&buf[..n - 4]);
+        buf[n - 4..n].copy_from_slice(&crc.to_le_bytes());
+        n
+    }
+
+    #[test]
+    fn arm_pos_req_saved_in_the_old_encoding_keeps_its_meaning() {
+        // Before format 2: 0 allowed arming without a position, 1 refused.
+        // Now PX4's COM_ARM_WO_GPS: 0 refuses, 1 allows with a warning.
+        let mut buf = [0u8; 4096];
+        for (old, new) in [(0, 1), (1, 0)] {
+            let mut saved = Params::new(&DEFS);
+            // The old number as the old build stored it.
+            saved
+                .set(
+                    &core_types::ParamId::from_name("ARM_POS_REQ"),
+                    ParamValue::I32(old),
+                    false,
+                )
+                .unwrap();
+            let n = saved_as_format_1(&saved, &mut buf);
+            let mut p = Params::new(&DEFS);
+            let (applied, skipped) = p.load(&buf[..n]).unwrap();
+            assert_eq!((applied, skipped), (COUNT, 0));
+            assert_eq!(p.i32(ARM_POS_REQ), new, "saved {old}");
+        }
+    }
+
+    #[test]
+    fn a_table_saved_now_loads_unchanged() {
+        let mut buf = [0u8; 4096];
+        let mut saved = Params::new(&DEFS);
+        saved
+            .set(
+                &core_types::ParamId::from_name("ARM_POS_REQ"),
+                ParamValue::I32(2),
+                false,
+            )
+            .unwrap();
+        let n = saved.encode(&mut buf);
+        let mut p = Params::new(&DEFS);
+        assert_eq!(p.load(&buf[..n]), Ok((COUNT, 0)));
+        assert_eq!(p, saved);
     }
 
     #[test]

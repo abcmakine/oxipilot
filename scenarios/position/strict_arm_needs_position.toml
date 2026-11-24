@@ -1,18 +1,18 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Review item F1, ADR-0035 amendment: ARM_POS_REQ 1 is the strict
+# Review item F1, ADR-0035 amendment: ARM_POS_REQ 0 is the strict
 # behaviour of PX4 (with a Return fence action) and ArduPilot (with a
 # circle fence). The receiver is off: the arm at 5 s is refused with
-# NoPosition ("arm refused: no position (ARM_POS_REQ 1)"). The receiver
+# NoPosition ("arm refused: no position (ARM_POS_REQ 0)"). The receiver
 # comes on at 8 s; once the estimator has a position the arm at 20 s is
 # accepted and says nothing about a missing position.
 
 [scenario]
 name = "strict_arm_needs_position"
-description = "ARM_POS_REQ 1: arming without a position is refused, with one it is accepted"
+description = "ARM_POS_REQ 0: arming without a position is refused, with one it is accepted"
 vehicle = "quad_x_2kg"
 duration_s = 24.0
 seed = 513
-params = { ARM_POS_REQ = 1 }
+params = { ARM_POS_REQ = 0 }
 
 [[events]]
 t_s = 0.0

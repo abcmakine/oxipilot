@@ -12,6 +12,7 @@ static DEFS: [ParamDef; 3] = [
         disarmed_only: false,
         unit: "m",
         doc: "test",
+        convert: Convert::Same,
     },
     ParamDef {
         name: "FS_ACTION",
@@ -21,6 +22,7 @@ static DEFS: [ParamDef; 3] = [
         disarmed_only: true,
         unit: "",
         doc: "test",
+        convert: Convert::Same,
     },
     ParamDef {
         name: "GF_ENABLE",
@@ -30,6 +32,7 @@ static DEFS: [ParamDef; 3] = [
         disarmed_only: true,
         unit: "",
         doc: "test",
+        convert: Convert::Same,
     },
 ];
 
@@ -131,6 +134,110 @@ fn corrupted_storage_is_rejected_and_table_untouched() {
     assert_eq!(p.encode(&mut [0u8; 10]), 0);
 }
 
+/// Two parameters whose encoding and unit changed with storage format 2.
+static CONVERTED: [ParamDef; 2] = [
+    ParamDef {
+        name: "ARM_MODE",
+        default: ParamValue::I32(1),
+        min: 0.0,
+        max: 2.0,
+        disarmed_only: false,
+        unit: "",
+        doc: "format 1: 0 allow, 1 deny; format 2: 0 deny, 1 allow, 2 allow quietly",
+        convert: Convert::Remap {
+            before: 2,
+            map: &[(0, 1), (1, 0)],
+        },
+    },
+    ParamDef {
+        name: "LEVEL",
+        default: ParamValue::F32(0.5),
+        min: 0.0,
+        max: 1.0,
+        disarmed_only: false,
+        unit: "norm",
+        doc: "format 1: volts per cell 3.6..4.2; format 2: 0..1",
+        convert: Convert::Linear {
+            before: 2,
+            scale: 1.0 / 0.6,
+            offset: -6.0,
+        },
+    },
+];
+
+/// `p` encoded as a storage image of `format` (the magic's last digit),
+/// with its checksum.
+fn image_of_format<const N: usize>(p: &ParamSet<N>, format: u8, buf: &mut [u8]) -> usize {
+    let n = p.encode(buf);
+    buf[3] = b'0' + format;
+    let crc = crc32(&buf[..n - 4]);
+    buf[n - 4..n].copy_from_slice(&crc.to_le_bytes());
+    n
+}
+
+/// Raw values (unchecked) for writing an old image: what an older build
+/// had stored.
+fn with_raw(values: [ParamValue; 2]) -> ParamSet<2> {
+    let mut p = ParamSet::new(&CONVERTED);
+    p.values = values;
+    p
+}
+
+#[test]
+fn this_build_writes_format_2() {
+    let mut buf = [0u8; 128];
+    let n = ParamSet::new(&DEFS).encode(&mut buf);
+    assert_eq!(&buf[..4], b"OXP2");
+    assert_eq!(image_len(&buf[..n]), Ok(n));
+}
+
+#[test]
+fn a_format_1_image_is_converted_to_the_new_encoding_and_unit() {
+    let mut buf = [0u8; 128];
+    for (old, new) in [(0, 1), (1, 0)] {
+        let saved = with_raw([ParamValue::I32(old), ParamValue::F32(3.9)]);
+        let n = image_of_format(&saved, 1, &mut buf);
+        let mut p = ParamSet::new(&CONVERTED);
+        assert_eq!(p.load(&buf[..n]), Ok((2, 0)));
+        assert_eq!(p.i32(0), new, "saved {old}");
+        // 3.9 V per cell is half way between 3.6 and 4.2.
+        assert!((p.f32(1) - 0.5).abs() < 1e-5, "{}", p.f32(1));
+    }
+}
+
+#[test]
+fn a_format_2_image_loads_as_it_is() {
+    let mut buf = [0u8; 128];
+    let saved = with_raw([ParamValue::I32(2), ParamValue::F32(0.15)]);
+    let n = image_of_format(&saved, 2, &mut buf);
+    let mut p = ParamSet::new(&CONVERTED);
+    assert_eq!(p.load(&buf[..n]), Ok((2, 0)));
+    assert_eq!(p, saved);
+}
+
+#[test]
+fn an_old_value_without_a_counterpart_keeps_the_current_one() {
+    // Format 1 had no 2; a 7 (out of range then too) has no counterpart.
+    let mut buf = [0u8; 128];
+    for old in [2, 7] {
+        let saved = with_raw([ParamValue::I32(old), ParamValue::F32(3.9)]);
+        let n = image_of_format(&saved, 1, &mut buf);
+        let mut p = ParamSet::new(&CONVERTED);
+        assert_eq!(p.load(&buf[..n]), Ok((1, 1)));
+        assert_eq!(p.i32(0), 1);
+    }
+}
+
+#[test]
+fn an_image_of_an_unknown_format_is_refused() {
+    let mut buf = [0u8; 128];
+    for format in [0, 3, 9] {
+        let n = image_of_format(&ParamSet::new(&DEFS), format, &mut buf);
+        let mut q = ParamSet::new(&DEFS);
+        assert_eq!(q.load(&buf[..n]), Err(StorageError::BadFormat), "{format}");
+    }
+}
+
 #[test]
 fn stored_values_of_another_schema_load_what_they_can() {
     static OLD: [ParamDef; 2] = [
@@ -142,6 +249,7 @@ fn stored_values_of_another_schema_load_what_they_can() {
             disarmed_only: false,
             unit: "m",
             doc: "old schema, wider range",
+            convert: Convert::Same,
         },
         ParamDef {
             name: "REMOVED_PARAM",
@@ -151,6 +259,7 @@ fn stored_values_of_another_schema_load_what_they_can() {
             disarmed_only: false,
             unit: "",
             doc: "gone",
+            convert: Convert::Same,
         },
     ];
     let mut old = ParamSet::new(&OLD);

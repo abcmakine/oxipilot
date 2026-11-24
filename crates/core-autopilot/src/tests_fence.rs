@@ -35,7 +35,7 @@ fn ap(strict: bool) -> Autopilot {
     a.params
         .set(
             &ParamId::from_name("ARM_POS_REQ"),
-            ParamValue::I32(i32::from(strict)),
+            ParamValue::I32(if strict { 0 } else { 1 }),
             false,
         )
         .unwrap();
@@ -194,6 +194,24 @@ fn the_strict_parameter_refuses_to_arm_without_a_position() {
     let o = run(&mut a, 3001, 3000, true);
     assert!(o.state.flags.supports_position_control());
     let o = step(&mut a, 6001, true, &[gcs(Command::Arm)]);
+    assert_eq!(o.mode, FlightMode::Stabilize);
+    assert!(!events(&o).any(|e| e == Event::ArmedWithoutPosition));
+}
+
+#[test]
+fn arm_pos_req_2_arms_without_a_position_and_without_the_warning() {
+    // PX4 COM_ARM_WO_GPS 2: "allow arming, no warning".
+    let mut a = ap(false);
+    a.params
+        .set(
+            &ParamId::from_name("ARM_POS_REQ"),
+            ParamValue::I32(2),
+            false,
+        )
+        .unwrap();
+    let o = run(&mut a, 0, 3000, false);
+    assert!(!o.state.flags.supports_position_control());
+    let o = step(&mut a, 3000, false, &[gcs(Command::Arm)]);
     assert_eq!(o.mode, FlightMode::Stabilize);
     assert!(!events(&o).any(|e| e == Event::ArmedWithoutPosition));
 }

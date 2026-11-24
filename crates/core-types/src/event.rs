@@ -484,7 +484,7 @@ pub enum RejectReason {
     /// ground-station heartbeat arrived within the link timeout
     /// (`Inputs::gcs_heartbeat`): nothing would notice the link go silent.
     NoGroundStation,
-    /// `ARM_POS_REQ` is 1 and there is no horizontal position (no GNSS fix
+    /// `ARM_POS_REQ` is 0 and there is no horizontal position (no GNSS fix
     /// yet): the horizontal fence and Return would be unavailable.
     NoPosition,
 }

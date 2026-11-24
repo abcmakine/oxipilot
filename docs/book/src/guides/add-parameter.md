@@ -26,6 +26,12 @@ Background: [Parameters and storage](../subsystems/parameters.md).
    would be unsafe to change in flight, or that is read only at boot),
    unit and a one-line description. Name the PX4 or ArduPilot parameter
    with the same cause and effect in the description when there is one.
+   `convert: oxi_params::Convert::Same` for a new parameter. Changing the
+   unit or the encoding of an existing one instead raises
+   `oxi_params::STORAGE_FORMAT` (if the change is the first since the last
+   release) and sets its `convert` (`Remap` or `Linear`, `before` the new
+   format), with a test that a table saved in the old format loads with
+   the same physical meaning ([Parameters](../subsystems/parameters.md#storage-format)).
 4. **`COUNT`** in the same file: one more. `DEFS` is `[ParamDef; COUNT]`,
    so a mismatch does not compile.
 5. **Use it** through the typed getters: `params.f32(NAME)`,

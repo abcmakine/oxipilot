@@ -136,6 +136,7 @@ const fn setting(name: &'static str, max: f32, doc: &'static str) -> ParamDef {
         disarmed_only: false,
         unit: "",
         doc,
+        convert: oxi_params::Convert::Same,
     }
 }
 
@@ -149,6 +150,7 @@ const fn element(name: &'static str, col: u8, row: u8, doc: &'static str) -> Par
         disarmed_only: false,
         unit: "",
         doc,
+        convert: oxi_params::Convert::Same,
     }
 }
 
