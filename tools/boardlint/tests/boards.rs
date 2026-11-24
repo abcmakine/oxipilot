@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -267,7 +268,22 @@ fn a_two_core_placement_needs_plain_topics_to_cross() {
 /// out from the manifest's `words`; the firmware build checks them against
 /// the types, P6); `with_shared = false` also drops the shared-state
 /// inventory (P5).
+///
+/// Each of the two files is written once per test run: the tests run in
+/// parallel, and a second write would truncate the file while another
+/// test's boardlint is reading it.
 fn plain_tasks(with_shared: bool) -> PathBuf {
+    static WITH_SHARED: OnceLock<PathBuf> = OnceLock::new();
+    static TOPICS_ONLY: OnceLock<PathBuf> = OnceLock::new();
+    let cell = if with_shared {
+        &WITH_SHARED
+    } else {
+        &TOPICS_ONLY
+    };
+    cell.get_or_init(|| write_plain_tasks(with_shared)).clone()
+}
+
+fn write_plain_tasks(with_shared: bool) -> PathBuf {
     let real = std::fs::read_to_string(repo_root().join("crates/firmware/tasks.toml")).unwrap();
     let mut plain = real.replace("\ndepth = ", "\nplain = true\nwords = 16\ndepth = ");
     if !with_shared {
