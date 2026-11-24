@@ -13,6 +13,10 @@
 name = "return_climb_stalled"
 description = "A Return that cannot climb: 10 s without height, it gives up and lands where it is"
 vehicle = "quad_x_2kg"
+# ALT_VEL_UP 2.5 m/s: the climb to 3.7 m is a timed stick, written for that rate (PX4's 3 climbs higher).
+# THR_HOVER and EKF_DRAG are the plant's own (what the runner sets without
+# a params table).
+params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, ALT_VEL_UP = 2.5 }
 duration_s = 60.0
 seed = 506
 wind_ned_mps = [1.0, 0.5, 0.0]

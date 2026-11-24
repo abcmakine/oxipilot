@@ -43,7 +43,8 @@ with per-vehicle defaults.
    and RPM stages off. The cutoff is not derived from `VEH_PROP_IN`.
 4. **Stages:**
    - **Stage 1 (done):** the main low-pass cutoff is the parameter
-     `GYRO_LPF_HZ` (10..200 Hz, default 60, read at boot).
+     `GYRO_LPF_HZ` (10..200 Hz, default 60, read at boot; PX4's 40 since
+     2026-11-24, DL69).
    - **Stage 2:** dynamic notch from a gyro spectrum computed outside the
      control interrupt; needs flight logs to tune and judge (roadmap C8).
    - **Stage 3:** RPM notches; needs bidirectional DShot (roadmap B11),

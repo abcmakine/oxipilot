@@ -43,7 +43,7 @@ forced landing while the fence forces it). Any armed mode -> Disarmed.
 |---|---|---|
 | Disarmed | - | Motors at zero |
 | Manual | RC | Rate mode: sticks give body rates (`ACRO_RATE` roll/pitch, `ACRO_YAW_RATE` yaw, shaped by `ACRO_EXPO` / `ACRO_EXPO_Y`: `(1 - e) x + e x^3`, PX4's curve) and collective thrust, passed straight through (no tilt compensation); nothing levels the vehicle (PX4's Acro). Flies on the gyro alone: losing the attitude estimate does not force it out, losing the gyro (no plausible IMU sample for 100 ms) does |
-| Stabilize | attitude, RC | Sticks give tilt, yaw rate and collective thrust. Yaw as `STAB_YAW_HOLD` says, see [Heading in Stabilize and AltHold](#heading-in-stabilize-and-althold). Every arm enters it; without fresh RC frames (`RC_NEED` 0) no stick is the throttle at the bottom: motors at idle on the ground, see [Without an RC transmitter](#without-an-rc-transmitter-rc_need-0). A [thrust hop](#thrust-hop) runs inside it |
+| Stabilize | attitude, RC | Sticks give tilt, yaw rate and collective thrust. The yaw stick is a rate, no heading is held, see [Heading in Stabilize and AltHold](#heading-in-stabilize-and-althold). Every arm enters it; without fresh RC frames (`RC_NEED` 0) no stick is the throttle at the bottom: motors at idle on the ground, see [Without an RC transmitter](#without-an-rc-transmitter-rc_need-0). A [thrust hop](#thrust-hop) runs inside it |
 | AltHold | + vertical estimate | Throttle stick is a climb rate; tilt and yaw as in Stabilize. Also the mode a [take-off command](#commanded-take-off) flies in, sticks centred when there are none |
 | PositionHold | + horizontal position (real GNSS) | Holds position and altitude |
 | Mission | position, a valid mission | Flies the uploaded items ([Missions](missions.md)) |
@@ -66,17 +66,17 @@ moves where the core believes home is), which is why that criterion is
 
 ### Heading in Stabilize and AltHold
 
-`STAB_YAW_HOLD` picks what the yaw stick does in the two modes the pilot
-flies attitude with:
+In the two modes the pilot flies attitude with, the yaw stick does one
+thing (as in PX4's Stabilized; DL70 removed the heading-hold option
+`STAB_YAW_HOLD`):
 
-- **0 (default): yaw is a rate only**, as Betaflight's and INAV's angle
+- **Yaw is a rate only**, as PX4's Stabilized and Betaflight's angle
   mode. The yaw stick commands a body yaw rate (`STAB_YAW_RATE` at full
   stick); with the stick centred the yaw rate is only damped to zero, no
   heading is held. Roll and pitch still come from the attitude error
   (`AttitudeController::update_yaw_rate`). The heading target
   (`yaw_sp`) follows the measured heading every step, so a mode that
-  holds a heading starts from the current one, without a jump, and so
-  does switching the option to 1 in flight. On the bench (the airframe
+  holds a heading starts from the current one, without a jump. On the bench (the airframe
   cannot turn, or is turned by hand) no heading error is left to drive
   the yaw once the stick is centred. A limit cycle of the rate loop itself
   would still show on the yaw outputs; status slot 17 (`yaw osc ...`)
@@ -87,17 +87,15 @@ flies attitude with:
   rate loop is PX4's PID, [Control](control.md#rate-pid-adr-0030).)
 - Since ADR-0030, with the throttle above idle while still landed (a
   pilot's take-off in Stabilize or AltHold) the heading target follows the
-  measured heading every step in both settings, as it already did at idle,
+  measured heading every step, as it already does at idle,
   so the heading held after lift-off is where the vehicle points when it
   leaves the ground (PX4 and ArduPilot reset the yaw target on the ground
-  too). In the air both settings behave as before.
-- **1: the heading is held** while the stick is centred (the behaviour
-  before 2026-11-17): the stick moves the heading target at its rate,
-  and the attitude error pulls the vehicle back to it.
+  too). That target matters only when the mode changes to one that holds
+  a heading.
 
 PositionHold, Mission, Return and Land (and the failsafe landing) always
-hold the heading whatever the option: they fly in a frame tied to it.
-Manual is a rate mode on all three axes and does not read it.
+hold the heading: they fly in a frame tied to it. Manual is a rate mode
+on all three axes.
 
 ### Land
 
@@ -145,8 +143,9 @@ ADR-0024 D2 option B), for a flight without a pilot on the sticks:
   reference plus `alt_m`. The ground reference is `home_alt_m`, the
   estimate's height frozen at arming, where `Outputs::height_m` reads
   zero: 0.3 m means 0.3 m above the ground the vehicle stands on, as the
-  ground station is shown. Clamped to `TKO_ALT_MAX` (default 2 m) and to
-  the geofence ceiling. **PX4's take-off ramp** (ADR-0030): the thrust
+  ground station is shown. A command without a height (MAVLink NaN)
+  climbs to `TKO_ALT_MAX` (default 2.5 m, PX4's `MIS_TAKEOFF_ALT`; DL70:
+  no longer a ceiling); the geofence ceiling still clamps. **PX4's take-off ramp** (ADR-0030): the thrust
   rises from zero over 3 s (the climb set point ramps from `-g / k_p`), the
   climb integrator held at zero meanwhile; it stands on `THR_HOVER` (a
   vehicle hovering at 0.7 against the default 0.5 is slow to leave the
@@ -349,7 +348,7 @@ option B: commanded flight from the computer, no sticks streamed):
   `RC_TIMEOUT_T`; with `RC_NEED` 1 the RC loss has acted by then). Arming
   still enters Stabilize: with no stick the throttle is at the bottom, so
   the motors idle on the ground (`MOT_IDLE`, no moment) and the idle
-  disarm runs (`DISARM_IDLE_T`, 5 s): a take-off must follow within it.
+  disarm runs (`DISARM_IDLE_T`, 2 s as PX4's `COM_DISARM_LAND`): a take-off must follow within it.
   Selecting Manual, Stabilize, AltHold or PositionHold is refused without
   fresh frames (`RcMissing`, unchanged), so no stick mode can be entered
   in the air with nobody on the sticks; the take-off command enters

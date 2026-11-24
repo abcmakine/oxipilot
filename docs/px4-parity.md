@@ -20,12 +20,16 @@ releases, so a row is checked again when its package is done.
 
 | Verdict | Parameters |
 |---|---|
-| `same meaning` | 24 |
-| `same meaning, different unit or default` | 37 |
+| `same meaning` | 39 |
+| `same meaning, different unit or default` | 23 |
 | `no PX4 counterpart, platform side` (stays ours) | 30 |
-| `no PX4 counterpart, application side` (needs a decision) | 5 |
+| `no PX4 counterpart, application side` (needs a decision) | 3 |
 | `estimator, replaced with EKF2 (DL59)` | 1 |
-| **Total** | **97** |
+| **Total** | **96** |
+
+Counts as of 2026-11-24 after the default changes of DL69 and the two
+code items of DL70 (`STAB_YAW_HOLD` removed, `TKO_ALT_MAX` given PX4's
+meaning); before them 24, 37, 30, 5, 1 of 97.
 
 The verdict is about meaning, not the name. Of the 97 names only
 `RTL_RETURN_ALT`, `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_YAW` are already
@@ -47,17 +51,16 @@ index (`1` for the first battery, `0` for the first sensor).
 
 | Oxipilot | Unit | Default | PX4 | Unit | Default | Verdict |
 |---|---|---|---|---|---|---|
-| `STAB_TILT_MAX` | deg | 30 | `MPC_MAN_TILT_MAX` | deg | 35 | D: default (range 5..60 vs 1..70) |
-| `STAB_YAW_RATE` | deg/s | 115 | `MPC_MAN_Y_MAX` | deg/s | 150 | D: default |
-| `STAB_YAW_HOLD` | - | 0 | none found | | | A: PX4 has no switch between rate-only yaw and heading hold in Stabilized |
-| `ALT_VEL_UP` | m/s | 2.5 | `MPC_Z_VEL_MAX_UP` | m/s | 3.0 | D: default |
+| `STAB_TILT_MAX` | deg | 35 | `MPC_MAN_TILT_MAX` | deg | 35 | S (range 5..60 vs 1..70); default changed 2026-11-24 (DL69) |
+| `STAB_YAW_RATE` | deg/s | 150 | `MPC_MAN_Y_MAX` | deg/s | 150 | S; default changed (DL69) |
+| `ALT_VEL_UP` | m/s | 3 | `MPC_Z_VEL_MAX_UP` | m/s | 3.0 | S; default changed (DL69) |
 | `ALT_VEL_DOWN` | m/s | 1.5 | `MPC_Z_VEL_MAX_DN` | m/s | 1.5 | S (range 0.3..5 vs 0.5..4) |
-| `POS_VEL_MAX` | m/s | 5 | `MPC_VEL_MANUAL` | m/s | 10 | D: default (range 0.5..15 vs 3..20) |
-| `POS_TILT_MAX` | deg | 25 | `MPC_TILTMAX_AIR` | deg | 45 | D: default; PX4's is the limit in every mode, ours PositionHold/Return only |
-| `ACRO_RATE` | deg/s | 200 | `MC_ACRO_R_MAX`, `MC_ACRO_P_MAX` | deg/s | 100 each | D: default, and one value for two PX4 parameters |
-| `ACRO_YAW_RATE` | deg/s | 150 | `MC_ACRO_Y_MAX` | deg/s | 100 | D: default |
-| `ACRO_EXPO` | - | 0.3 | `MC_ACRO_EXPO` | - | 0.0 | D: default |
-| `ACRO_EXPO_Y` | - | 0.3 | `MC_ACRO_EXPO_Y` | - | 0.0 | D: default |
+| `POS_VEL_MAX` | m/s | 5 | `MPC_VEL_MANUAL` | m/s | 10 | D: default (range 0.5..15 vs 3..20). Kept (DL80): at 10 m/s PositionHold runs through the geofence, whose speed limit near the radius has no braking distance |
+| `POS_TILT_MAX` | deg | 25 | `MPC_TILTMAX_AIR` | deg | 45 | D: default; PX4's is the limit in every mode, ours PositionHold/Return only. Kept (DL80): at 45 deg the 2 kg reference is still moving 5 s after a stop from 5 m/s |
+| `ACRO_RATE` | deg/s | 100 | `MC_ACRO_R_MAX`, `MC_ACRO_P_MAX` | deg/s | 100 each | S (one value for both); default changed (DL69) |
+| `ACRO_YAW_RATE` | deg/s | 100 | `MC_ACRO_Y_MAX` | deg/s | 100 | S; default changed (DL69) |
+| `ACRO_EXPO` | - | 0 | `MC_ACRO_EXPO` | - | 0.0 | S; default changed (DL69) |
+| `ACRO_EXPO_Y` | - | 0 | `MC_ACRO_EXPO_Y` | - | 0.0 | S; default changed (DL69) |
 
 ### Rate control, filters, allocation, motors
 
@@ -68,12 +71,12 @@ index (`1` for the first battery, `0` for the first sensor).
 | `RATE_RP_D` | - | 0.003 | `MC_ROLLRATE_D`, `MC_PITCHRATE_D` | - | 0.003 | S (one value for both; our range to 0.03, PX4 roll to 0.01) |
 | `RATE_Y_P` | - | 0.2 | `MC_YAWRATE_P` | - | 0.2 | S |
 | `RATE_Y_I` | - | 0.1 | `MC_YAWRATE_I` | - | 0.1 | S |
-| `GYRO_LPF_HZ` | Hz | 60 | `IMU_GYRO_CUTOFF` | Hz | 40 | D: default |
-| `GYRO_DLPF_HZ` | Hz | 30 | `IMU_DGYRO_CUTOFF` | Hz | 20 | D: default. Our description says "PX4's default"; this clone has 20 |
-| `ALLOC_AIRMODE` | enum | 1 | `MC_AIRMODE` | enum | 0 | D: default (same three values: off, roll/pitch, roll/pitch/yaw) |
+| `GYRO_LPF_HZ` | Hz | 40 | `IMU_GYRO_CUTOFF` | Hz | 40 | S; default changed (DL69) |
+| `GYRO_DLPF_HZ` | Hz | 20 | `IMU_DGYRO_CUTOFF` | Hz | 20 | S; default changed (DL69) |
+| `ALLOC_AIRMODE` | enum | 0 | `MC_AIRMODE` | enum | 0 | S (same three values: off, roll/pitch, roll/pitch/yaw); default changed (DL69) |
 | `THR_HOVER` | - | 0.5 | `MPC_THR_HOVER` | norm | 0.5 | S (range 0.1..0.8 vs 0.1..0.9) |
 | `FRAME_TYPE` | enum | 0 | `CA_AIRFRAME`, `CA_ROTOR_COUNT`, rotor geometry | | 0 | A: PX4 describes the frame by rotor count and positions, not by a frame enum |
-| `MOT_IDLE` | - | 0.08 | `DSHOT_MIN` | norm | 0.055 | D: default (PX4 keeps it in the DShot driver) |
+| `MOT_IDLE` | - | 0.055 | `DSHOT_MIN` | norm | 0.055 | S (PX4 keeps it in the DShot driver); default changed (DL69) |
 | `MOT_REV` | bits | 0 | none (`CA_R_REV` is reversible 3D motors, a different thing) | | | P |
 | `MOT_BIDIR` | - | 0 | PX4 selects it with the output protocol; exact parameter not determined | | | P |
 | `MOT_POLES` | - | 14 | not found in the files read | | | P |
@@ -85,15 +88,15 @@ index (`1` for the first battery, `0` for the first sensor).
 |---|---|---|---|---|---|---|
 | `FS_HOLD_T` | s | 5 | `COM_FAIL_ACT_T` | s | 5.0 | S (range 0..30 vs 0..25) |
 | `FS_DESCENT_VEL` | m/s | 0.7 | `MPC_LAND_SPEED` | m/s | 0.7 | S |
-| `DISARM_IDLE_T` | s | 5 | `COM_DISARM_LAND` | s | 2.0 | D: default; PX4 also has `COM_DISARM_PRFLT` (10 s) for "armed, never took off", which ours covers with the same timer |
+| `DISARM_IDLE_T` | s | 2 | `COM_DISARM_LAND` | s | 2.0 | S; default changed (DL69). PX4 also has `COM_DISARM_PRFLT` (10 s) for "armed, never took off", which ours covers with the same timer |
 | `RC_TIMEOUT_T` | s | 0.5 | `COM_RC_LOSS_T` | s | 0.5 | S (range 0.1..5 vs 0..35) |
 | `RC_NEED` | enum | 1 | `COM_RC_IN_MODE` | enum | 3 | D: encoding (ours 1 RC / 0 ground station; PX4 0 RC only, 1 MAVLink only, 2 RC or MAVLink with fallback, 3 keep the first until reboot, 4 none, 5-6 priorities). Our fixed 3 s ground-station timeout is PX4's `COM_DL_LOSS_T` (10 s) |
 | `ARM_POS_REQ` | enum | 0 | `COM_ARM_WO_GPS` | enum | 1 | D: inverted encoding (ours 0 allow, 1 deny; PX4 0 deny, 1 allow with warning, 2 allow silently). Same default behaviour |
 | `RID_REQUIRED` | bool | true | `COM_ARM_ODID` | enum | 0 | D: default (PX4 off) and encoding (PX4 0 off, 1 warn, 2 error, 3-5 in-flight action) |
-| `TKO_ALT_MAX` | m | 2 | nearest `MIS_TAKEOFF_ALT` | m | 2.5 | A: ours is a ceiling on a commanded take-off, PX4's is the take-off height used when none is given |
-| `RTL_RETURN_ALT` | m | 10 | `RTL_RETURN_ALT` | m | 60 | D: default (range 2..120 vs 0..) |
-| `RTL_LOITER_T` | s | 2 | `RTL_LAND_DELAY` | s | 0.0 | D: default (PX4 -1 means loiter without landing) |
-| `RTL_CLIMB_VEL` | m/s | 2.5 | `MPC_Z_V_AUTO_UP` | m/s | 3.0 | D: default; PX4's applies to every autonomous mode |
+| `TKO_ALT_MAX` | m | 2.5 | `MIS_TAKEOFF_ALT` | m | 2.5 | S since DL70: the height a take-off without a height climbs to (no longer a ceiling) |
+| `RTL_RETURN_ALT` | m | 10 | `RTL_RETURN_ALT` | m | 60 | D: default (range 2..120 vs 0..). Kept (DL80): our Return descends all the way at `FS_DESCENT_VEL` (0.7 m/s, 86 s from 60 m); PX4 descends faster above its landing altitudes (`MPC_Z_V_AUTO_DN`, `MPC_LAND_ALT1`, `MPC_LAND_ALT2`), which we do not have yet |
+| `RTL_LOITER_T` | s | 0 | `RTL_LAND_DELAY` | s | 0.0 | S (PX4 -1 means loiter without landing, ours has no -1); default changed (DL69) |
+| `RTL_CLIMB_VEL` | m/s | 3 | `MPC_Z_V_AUTO_UP` | m/s | 3.0 | S (PX4's applies to every autonomous mode); default changed (DL69) |
 | `BENCH_PROFILE` | bool | false | none | | | A: a bundle (no Remote ID, 50 % motor cap, 60 s arm, arm on USB) with no PX4 counterpart |
 
 ### Battery
@@ -121,7 +124,7 @@ index (`1` for the first battery, `0` for the first sensor).
 
 | Oxipilot | Unit | Default | PX4 | Unit | Default | Verdict |
 |---|---|---|---|---|---|---|
-| `RC_MAP_ROLL` | ch | 1 | `RC_MAP_ROLL` | ch | 0 | D: default (PX4 0 = unassigned until RC calibration) |
+| `RC_MAP_ROLL` | ch | 1 | `RC_MAP_ROLL` | ch | 0 | D: default (PX4 0 = unassigned until RC calibration). Kept with the next five rows (DL81): PX4's 0 waits for its ground station's RC calibration, which OxiDeck does not have; at 0 a new board has no sticks and no arm switch |
 | `RC_MAP_PITCH` | ch | 2 | `RC_MAP_PITCH` | ch | 0 | D: default |
 | `RC_MAP_THR` | ch | 3 | `RC_MAP_THROTTLE` | ch | 0 | D: default |
 | `RC_MAP_YAW` | ch | 4 | `RC_MAP_YAW` | ch | 0 | D: default |
@@ -244,5 +247,12 @@ silently returns to its default on every board, so package 0 comes first.
 | 8 | Defaults: the D rows whose only difference is a default (tilt, rates, expo, `RTL_RETURN_ALT` 10 vs 60 m, `MC_AIRMODE`, filter cutoffs, `MOT_IDLE`) | `params.rs` only, then `senaryo` and `jsbsim`: scenarios tuned to today's defaults may move | owner decision per row; a hobby-sized default can stay with a decision-log row |
 | 9 | The five application-side rows: `BENCH_PROFILE`, `FRAME_TYPE` (against `CA_*` geometry), `STAB_YAW_HOLD`, `BAT_DET_V`, `TKO_ALT_MAX` (against `MIS_TAKEOFF_ALT`) | a decision first, no code | - |
 | 10 | Estimator to EKF2, with `EKF_DRAG` to `EKF2_MCOEF` / `EKF2_DRAG_CTRL` | its own package line (DL59) | - |
+
+Status 2026-11-24: package 8 is done for 14 rows (DL69); `POS_VEL_MAX`,
+`POS_TILT_MAX` and `RTL_RETURN_ALT` keep ours for the reasons in their
+rows (DL80); the six `RC_MAP_*`, `RC_ARM_CH`, `RC_MODE_CH` rows keep ours
+too (DL81). Package 9: `STAB_YAW_HOLD` is removed and `TKO_ALT_MAX` has
+PX4's meaning (DL70). The Crazyflie's own values are in
+`docs/vehicles/crazyflie-2-1.md`.
 
 Platform-side rows (section 2, verdict P) do not change.

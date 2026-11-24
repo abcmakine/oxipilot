@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 97;
+pub const COUNT: usize = 96;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -103,78 +103,76 @@ pub const ACC_OFF_FIRST: usize = 58;
 pub const ACC_SCALE_FIRST: usize = 61;
 /// Allocation airmode (ADR-0019): 0 off, 1 roll/pitch, 2 roll/pitch/yaw.
 pub const ALLOC_AIRMODE: usize = 64;
-/// Stabilize/AltHold: 0 yaw is rate only (Betaflight angle mode), 1 the
-/// heading is held while the yaw stick is centred.
-pub const STAB_YAW_HOLD: usize = 65;
 /// Main gyro low-pass cutoff, Hz.
-pub const GYRO_LPF_HZ: usize = 66;
+pub const GYRO_LPF_HZ: usize = 65;
 /// Normalised hover thrust each arm starts from: written by the core at
 /// disarm after a flight that learned it (B5, ADR-0030), saved by the
 /// platform.
-pub const THR_HOVER: usize = 67;
+pub const THR_HOVER: usize = 66;
 /// Battery cells in series, 0 counted from the voltage (B2); the first of
 /// the battery group: `BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`,
 /// `BAT_CRIT_ACT`, `BAT_V_SCALE`.
-pub const BAT_CELLS: usize = 68;
+pub const BAT_CELLS: usize = 67;
 /// Battery warning voltage per cell.
-pub const BAT_WARN_V: usize = 69;
+pub const BAT_WARN_V: usize = 68;
 /// Battery critical voltage per cell.
-pub const BAT_CRIT_V: usize = 70;
+pub const BAT_CRIT_V: usize = 69;
 /// What the critical battery level does in the air: 0 warn, 1 Land,
 /// 2 Return (Land when Return is not possible).
-pub const BAT_CRIT_ACT: usize = 71;
+pub const BAT_CRIT_ACT: usize = 70;
 /// Battery voltage divider scale (pack volts per volt at the ADC pin);
 /// read by the platform.
-pub const BAT_V_SCALE: usize = 72;
+pub const BAT_V_SCALE: usize = 71;
 /// Magnetometer mounting rotation (read by the platform).
-pub const MAG_ROT: usize = 73;
+pub const MAG_ROT: usize = 72;
 /// `MAG_OFF_X`: first of three compass offsets (x, y, z).
-pub const MAG_OFF_FIRST: usize = 74;
+pub const MAG_OFF_FIRST: usize = 73;
 /// `MAG_SCALE_X`: first of three compass scales (x, y, z).
-pub const MAG_SCALE_FIRST: usize = 77;
+pub const MAG_SCALE_FIRST: usize = 76;
 /// Whether the platform saves a learned `THR_HOVER` by itself (read by the
 /// platform).
-pub const THR_HOVER_SAVE: usize = 80;
+pub const THR_HOVER_SAVE: usize = 79;
 /// Cell voltage the automatic cell count divides by.
-pub const BAT_DET_V: usize = 81;
+pub const BAT_DET_V: usize = 80;
 /// Lowest motor command while armed.
-pub const MOT_IDLE: usize = 82;
+pub const MOT_IDLE: usize = 81;
 /// Bidirectional DShot (B11): 0 off, 1 on; read by the platform at boot,
 /// and by the arm check (`RejectReason::NoEscRpm`).
-pub const MOT_BIDIR: usize = 83;
+pub const MOT_BIDIR: usize = 82;
 /// Magnet poles of the motors, for mechanical rpm from the ESCs' eRPM
 /// (read by the platform; display only).
-pub const MOT_POLES: usize = 84;
+pub const MOT_POLES: usize = 83;
 /// Whether arming needs an RC transmitter (1, default) or the ground
 /// station is the supervising link (0).
-pub const RC_NEED: usize = 85;
-/// The highest take-off height `Command::Takeoff` climbs to, m.
-pub const TKO_ALT_MAX: usize = 86;
+pub const RC_NEED: usize = 84;
+/// The take-off height `Command::Takeoff` climbs to when the command gives
+/// none, m (DL70).
+pub const TKO_ALT_MAX: usize = 85;
 /// Where the flight log goes (platform, ADR-0028): 0 the board's default,
 /// then the destination numbers of `oxi_board::logdest`.
-pub const LOG_DEST: usize = 87;
+pub const LOG_DEST: usize = 86;
 /// Roll and pitch rate P (ADR-0030, PX4 `MC_ROLLRATE_P` / `MC_PITCHRATE_P`).
-pub const RATE_RP_P: usize = 88;
+pub const RATE_RP_P: usize = 87;
 /// Roll and pitch rate I (PX4 `MC_ROLLRATE_I` / `MC_PITCHRATE_I`).
-pub const RATE_RP_I: usize = 89;
+pub const RATE_RP_I: usize = 88;
 /// Roll and pitch rate D (PX4 `MC_ROLLRATE_D` / `MC_PITCHRATE_D`).
-pub const RATE_RP_D: usize = 90;
+pub const RATE_RP_D: usize = 89;
 /// Yaw rate P (PX4 `MC_YAWRATE_P`).
-pub const RATE_Y_P: usize = 91;
+pub const RATE_Y_P: usize = 90;
 /// Yaw rate I (PX4 `MC_YAWRATE_I`).
-pub const RATE_Y_I: usize = 92;
+pub const RATE_Y_I: usize = 91;
 /// Low-pass cutoff of the rate loop's D term, Hz (PX4 `IMU_DGYRO_CUTOFF`).
-pub const GYRO_DLPF_HZ: usize = 93;
+pub const GYRO_DLPF_HZ: usize = 92;
 /// Drag fusion of the estimator without GNSS: the vehicle's linear drag
 /// over its mass, 1/s; 0 off (PX4 `EKF2_DRAG_CTRL` and `EKF2_MCOEF`).
-pub const EKF_DRAG: usize = 94;
+pub const EKF_DRAG: usize = 93;
 /// Whether arming needs a horizontal position (ADR-0035 amendment): 0
 /// (default) arms without one, with a warning; 1 refuses
 /// (`RejectReason::NoPosition`).
-pub const ARM_POS_REQ: usize = 95;
+pub const ARM_POS_REQ: usize = 94;
 /// Whether arming needs a confirmed Remote ID broadcast (ADR-0039):
 /// true (default) refuses without one. Read by the platform at boot.
-pub const RID_REQUIRED: usize = 96;
+pub const RID_REQUIRED: usize = 95;
 
 /// The hover thrust a vehicle with no learned one starts from (normalised
 /// collective; PX4's `MPC_THR_HOVER` default).
@@ -207,7 +205,7 @@ const fn f(
 pub static DEFS: [ParamDef; COUNT] = [
     f(
         "STAB_TILT_MAX",
-        30.0,
+        35.0,
         5.0,
         60.0,
         false,
@@ -216,7 +214,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     f(
         "STAB_YAW_RATE",
-        115.0,
+        150.0,
         10.0,
         360.0,
         false,
@@ -225,7 +223,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     f(
         "ALT_VEL_UP",
-        2.5,
+        3.0,
         0.5,
         8.0,
         false,
@@ -270,7 +268,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     f(
         "RTL_LOITER_T",
-        2.0,
+        0.0,
         0.0,
         60.0,
         false,
@@ -279,7 +277,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     f(
         "RTL_CLIMB_VEL",
-        2.5,
+        3.0,
         0.5,
         8.0,
         false,
@@ -306,7 +304,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     f(
         "DISARM_IDLE_T",
-        5.0,
+        2.0,
         1.0,
         60.0,
         false,
@@ -693,7 +691,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     },
     f(
         "ACRO_RATE",
-        200.0,
+        100.0,
         30.0,
         1000.0,
         false,
@@ -702,7 +700,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     f(
         "ACRO_YAW_RATE",
-        150.0,
+        100.0,
         30.0,
         1000.0,
         false,
@@ -711,7 +709,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     f(
         "ACRO_EXPO",
-        0.3,
+        0.0,
         0.0,
         1.0,
         false,
@@ -720,7 +718,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     f(
         "ACRO_EXPO_Y",
-        0.3,
+        0.0,
         0.0,
         1.0,
         false,
@@ -783,30 +781,21 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     ParamDef {
         name: "ALLOC_AIRMODE",
-        default: ParamValue::I32(1),
+        default: ParamValue::I32(0),
         min: 0.0,
         max: 2.0,
         disarmed_only: true,
         unit: "",
-        doc: "How the collective thrust makes room for the torques when the motors saturate (PX4 MC_AIRMODE): 0 thrust is only lowered, roll/pitch gives way at low thrust; 1 thrust moves up or down for roll/pitch, yaw never raises it (default); 2 thrust moves for yaw too",
-    },
-    ParamDef {
-        name: "STAB_YAW_HOLD",
-        default: ParamValue::I32(0),
-        min: 0.0,
-        max: 1.0,
-        disarmed_only: false,
-        unit: "",
-        doc: "Stabilize/AltHold heading: 0 yaw is rate only, the yaw stick commands a yaw rate and a centred stick only damps the yaw rate (Betaflight angle mode, default); 1 the heading is held while the yaw stick is centred. PositionHold, Mission, Return and Land always hold the heading",
+        doc: "How the collective thrust makes room for the torques when the motors saturate (PX4 MC_AIRMODE): 0 thrust is only lowered, roll/pitch gives way at low thrust (default, as PX4); 1 thrust moves up or down for roll/pitch, yaw never raises it; 2 thrust moves for yaw too",
     },
     f(
         "GYRO_LPF_HZ",
-        60.0,
+        40.0,
         10.0,
         200.0,
         true,
         "Hz",
-        "Main gyro low-pass cutoff from the next boot (second order; INAV's gyro_main_lpf_hz). The rate loop's P and D act on the filtered gyro. Lower is smoother and slower: multirotors 60 to 110, large or flexible frames lower",
+        "Main gyro low-pass cutoff from the next boot (second order; INAV's gyro_main_lpf_hz). The rate loop's P and D act on the filtered gyro. Lower is smoother and slower (PX4 IMU_GYRO_CUTOFF and its default); small, stiff frames fly higher",
     ),
     f(
         "THR_HOVER",
@@ -945,7 +934,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     f(
         "MOT_IDLE",
-        0.08,
+        0.055,
         0.02,
         0.2,
         true,
@@ -981,12 +970,12 @@ pub static DEFS: [ParamDef; COUNT] = [
     },
     f(
         "TKO_ALT_MAX",
-        2.0,
+        2.5,
         0.1,
         50.0,
         false,
         "m",
-        "Highest take-off height: a take-off command (MAVLink NAV_TAKEOFF) asking for more climbs to this height above the ground reference. The default keeps a first commanded flight low, where a fall is short and a barometer-only height is still close to the truth",
+        "Take-off height: a take-off command (MAVLink NAV_TAKEOFF) that gives no height (NaN) climbs to this height above the ground reference; one that gives a height climbs to that, below the fence ceiling (PX4 MIS_TAKEOFF_ALT)",
     ),
     ParamDef {
         name: "LOG_DEST",
@@ -1044,7 +1033,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     f(
         "GYRO_DLPF_HZ",
-        30.0,
+        20.0,
         10.0,
         200.0,
         true,
@@ -1308,7 +1297,7 @@ mod tests {
     fn every_index_constant_points_at_the_parameter_of_its_name() {
         // (index constant, the names from it on): a group constant
         // (`*_FIRST`) names every member, so a shifted table fails here.
-        let groups: [(usize, &[&str]); 47] = [
+        let groups: [(usize, &[&str]); 46] = [
             (STAB_TILT_MAX, &["STAB_TILT_MAX"]),
             (STAB_YAW_RATE, &["STAB_YAW_RATE"]),
             (ALT_VEL_UP, &["ALT_VEL_UP"]),
@@ -1387,7 +1376,6 @@ mod tests {
                 &["ACC_SCALE_X", "ACC_SCALE_Y", "ACC_SCALE_Z"],
             ),
             (ALLOC_AIRMODE, &["ALLOC_AIRMODE"]),
-            (STAB_YAW_HOLD, &["STAB_YAW_HOLD"]),
             (GYRO_LPF_HZ, &["GYRO_LPF_HZ"]),
             (THR_HOVER, &["THR_HOVER"]),
             (
@@ -1633,6 +1621,6 @@ mod tests {
     fn unit_helpers_convert() {
         let p = Params::new(&DEFS);
         assert_eq!(seconds(&p, FS_HOLD_T), Duration::from_millis(5000));
-        assert!((radians(&p, STAB_TILT_MAX) - core::f32::consts::FRAC_PI_6).abs() < 1e-6);
+        assert!((radians(&p, STAB_TILT_MAX) - 35.0f32.to_radians()).abs() < 1e-6);
     }
 }

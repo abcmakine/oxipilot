@@ -9,6 +9,10 @@
 name = "land_where_it_is"
 description = "Fly 30 m away in PositionHold, command Land: descends in place in the wind, touches down within 1.5 m, disarms"
 vehicle = "quad_x_2kg"
+# ALT_VEL_UP 2.5 m/s: the climb is a timed stick, written for that rate (PX4's 3 climbs higher).
+# THR_HOVER and EKF_DRAG are the plant's own (what the runner sets without
+# a params table).
+params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, ALT_VEL_UP = 2.5 }
 duration_s = 60.0
 seed = 503
 wind_ned_mps = [3.0, 1.5, 0.0]

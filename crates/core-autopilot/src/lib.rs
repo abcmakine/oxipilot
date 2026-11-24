@@ -2254,11 +2254,10 @@ impl Autopilot {
         self.yaw_sp = att.to_euler().z;
     }
 
-    /// Stabilize and AltHold with `STAB_YAW_HOLD` 0: the yaw is a rate only
-    /// and no heading is held. Every other mode holds its heading.
+    /// Stabilize and AltHold: the yaw is a rate only and no heading is held
+    /// (as PX4, DL70). Every other mode holds its heading.
     fn yaw_rate_only(&self) -> bool {
         matches!(self.mode, FlightMode::Stabilize | FlightMode::AltHold)
-            && self.params.i32(params::STAB_YAW_HOLD) == 0
     }
 
     /// Attitude target from the RC sticks (shared by Stabilize and AltHold).
@@ -3425,11 +3424,18 @@ impl Autopilot {
     /// `Command::Takeoff`: from the ground, armed, in Stabilize or AltHold
     /// with a height estimate, AltHold with its height set point at the
     /// ground reference (`home_alt_m`, frozen at arming: `Outputs::height_m`
-    /// reads zero there) plus `alt_m`, at most `TKO_ALT_MAX` and the fence
-    /// ceiling. AltHold's own climb controller and landing detection fly
+    /// reads zero there) plus `alt_m` (`TKO_ALT_MAX` when `alt_m` is NaN),
+    /// at most the fence ceiling. AltHold's own climb controller and landing detection fly
     /// it; the attitude is held level (no sticks: centred), no horizontal
     /// position is used. Stays in AltHold until another command.
     fn takeoff(&mut self, t: Timestamp, alt_m: f32, events: &mut EventQueue) {
+        // No height given (MAVLink NaN): the take-off height (PX4
+        // MIS_TAKEOFF_ALT's meaning, DL70).
+        let alt_m = if alt_m.is_nan() {
+            self.params.f32(params::TKO_ALT_MAX)
+        } else {
+            alt_m
+        };
         let reject = |events: &mut EventQueue, reason| {
             events.push(t, Event::CommandRejected { reason });
         };
@@ -3455,8 +3461,7 @@ impl Autopilot {
         } else if self.fence_forced {
             reject(events, RejectReason::ComplianceDenied);
         } else {
-            let max = self.params.f32(params::TKO_ALT_MAX);
-            let mut sp = self.home_alt_m + alt_m.min(max);
+            let mut sp = self.home_alt_m + alt_m;
             if let Some(c) = self.compliance.ceiling_m() {
                 sp = sp.min(self.home_alt_m + c);
             }

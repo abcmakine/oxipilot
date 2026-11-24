@@ -10,6 +10,22 @@ fn ap() -> Autopilot {
     Autopilot::new(Config::multirotor_default())
 }
 
+/// Sets parameter `name` to `v` as a test's vehicle setting (accepted
+/// while armed).
+pub(crate) fn set_param(a: &mut Autopilot, name: &str, v: ParamValue) {
+    assert!(
+        a.params.set(&ParamId::from_name(name), v, false).is_ok(),
+        "{name}"
+    );
+}
+
+/// A test that sits armed at idle on the ground for longer than the idle
+/// disarm (`DISARM_IDLE_T`, PX4's 2 s) to watch something else: the old
+/// 5 s, so the idle disarm does not end it first.
+pub(crate) fn idle_disarm_after_5_s(a: &mut Autopilot) {
+    set_param(a, "DISARM_IDLE_T", ParamValue::F32(5.0));
+}
+
 fn t(us: u64) -> Timestamp {
     Timestamp::from_micros(us)
 }
@@ -557,7 +573,7 @@ fn arm_conditions_are_checked_in_order_when_the_estimate_is_ready() {
         o.actuators
             .active_motors()
             .iter()
-            .all(|m| (*m - 0.08).abs() < 1e-3)
+            .all(|m| (*m - a.params.f32(params::MOT_IDLE)).abs() < 1e-3)
     );
 }
 
@@ -2606,6 +2622,9 @@ fn desk_roll(a: &mut Autopilot, throttle_us: u16, ms: u64) -> (f32, f32) {
 fn on_the_bench_a_roll_stick_moves_the_motors_at_low_throttle() {
     for thr in [1050, 1300] {
         let mut a = on_the_desk(true);
+        // At the bottom of the throttle only airmode leaves room for a
+        // roll difference (PX4 MC_AIRMODE 0 lowers the thrust only).
+        set_param(&mut a, "ALLOC_AIRMODE", ParamValue::I32(1));
         let (first, last) = desk_roll(&mut a, thr, 1000);
         assert!(a.landed, "{thr}: still on the ground");
         assert!(first > 0.05 && last > 0.05, "{thr}: {first} {last}");
@@ -2639,19 +2658,6 @@ fn off_the_bench_the_hover_thrust_is_not_learned_on_the_ground() {
     assert_eq!(a.hover_thrust(), params::THR_HOVER_DEFAULT);
 }
 
-/// `STAB_YAW_HOLD` set to `v` (accepted while armed).
-fn set_yaw_hold(a: &mut Autopilot, v: i32) {
-    assert!(
-        a.params
-            .set(
-                &ParamId::from_name("STAB_YAW_HOLD"),
-                ParamValue::I32(v),
-                false
-            )
-            .is_ok()
-    );
-}
-
 /// One desk step (as [`desk_step`]) with the body turning at `yaw_rps`
 /// about z: the airframe turned by hand.
 fn desk_turn_step(a: &mut Autopilot, k: u64, r: RcInput, yaw_rps: f32) -> Outputs {
@@ -2676,14 +2682,12 @@ fn desk_turn_step(a: &mut Autopilot, k: u64, r: RcInput, yaw_rps: f32) -> Output
     )
 }
 
-/// On the bench desk (Stabilize, `STAB_YAW_HOLD` = `hold`, throttle raised):
-/// 300 ms of full right yaw stick on an airframe that cannot turn, then
-/// 1.5 s centred (the rotor-acceleration term spreads the last increments
-/// over up to 0.25 s). The yaw torque demand during the pulse and at the
-/// end.
-fn desk_yaw_pulse(hold: i32) -> (f32, f32) {
+/// On the bench desk (Stabilize, throttle raised): 300 ms of full right
+/// yaw stick on an airframe that cannot turn, then 1.5 s centred (the
+/// rotor-acceleration term spreads the last increments over up to
+/// 0.25 s). The yaw torque demand during the pulse and at the end.
+fn desk_yaw_pulse() -> (f32, f32) {
     let mut a = on_the_desk(true);
-    set_yaw_hold(&mut a, hold);
     let mut r = rc8(1300, 2000, 1000);
     r.channels[3] = 2000;
     let mut during = 0.0;
@@ -2699,27 +2703,18 @@ fn desk_yaw_pulse(hold: i32) -> (f32, f32) {
 }
 
 #[test]
-fn by_default_a_yaw_stick_pulse_leaves_no_yaw_torque_when_the_vehicle_did_not_turn() {
-    let (during, end) = desk_yaw_pulse(0);
+fn a_yaw_stick_pulse_leaves_no_yaw_torque_when_the_vehicle_did_not_turn() {
+    // Stabilize holds no heading (DL70): the stick is a yaw rate only.
+    let (during, end) = desk_yaw_pulse();
     assert!(during > 1e-3, "the stick asks for a yaw rate: {during}");
     assert!(end.abs() < 0.01 * during, "{during} -> {end}");
 }
 
-#[test]
-fn with_yaw_hold_the_heading_of_before_the_pulse_is_held() {
-    // Today's behaviour, as a choice: the heading target moved with the
-    // stick, the airframe did not, so the yaw torque stays.
-    let (during, end) = desk_yaw_pulse(1);
-    assert!(during > 1e-3, "{during}");
-    assert!(end > 0.3 * during, "{during} -> {end}");
-}
-
-/// Bench desk, Stabilize, `STAB_YAW_HOLD` = `hold`: the airframe is turned
-/// by hand at 1 rad/s for 0.5 s, then held still for 1 s. The yaw torque
-/// demand at the end, and the heading change.
-fn desk_hand_turn(hold: i32) -> (f32, f32) {
+/// Bench desk, Stabilize: the airframe is turned by hand at 1 rad/s for
+/// 0.5 s, then held still for 1 s. The yaw torque demand at the end, and
+/// the heading change.
+fn desk_hand_turn() -> (f32, f32) {
     let mut a = on_the_desk(true);
-    set_yaw_hold(&mut a, hold);
     let r = rc8(1300, 2000, 1000);
     let yaw0 = a.estimator.state(t(1_501_000)).att.to_euler().z;
     for k in 1502..2002 {
@@ -2734,42 +2729,18 @@ fn desk_hand_turn(hold: i32) -> (f32, f32) {
 }
 
 #[test]
-fn by_default_a_hand_turned_airframe_gets_no_sustained_yaw_torque() {
-    let (end, turned) = desk_hand_turn(0);
+fn a_hand_turned_airframe_gets_no_sustained_yaw_torque() {
+    let (end, turned) = desk_hand_turn();
     assert!(turned > 0.3, "the estimate saw the turn: {turned}");
-    let (held, _) = desk_hand_turn(1);
-    // With the heading held the torque pulls back towards the old heading.
-    assert!(held < -1e-3, "{held}");
-    // What is left is the rate integrator of the turn (it ran: the throttle
-    // is above idle), a fiftieth of what a held heading asks for.
-    assert!(end.abs() < 0.02 * held.abs(), "{end} vs {held}");
+    // Nothing pulls back towards the old heading. What is left is the rate
+    // integrator of the turn (it ran: the throttle is above idle), small
+    // against what full yaw stick asks for.
+    let (full_stick, _) = desk_yaw_pulse();
+    assert!(end.abs() < 0.05 * full_stick, "{end} vs {full_stick}");
 }
 
 #[test]
-fn switching_yaw_hold_on_after_a_hand_turn_holds_the_new_heading_without_a_jump() {
-    let mut a = on_the_desk(true);
-    set_yaw_hold(&mut a, 0);
-    let r = rc8(1300, 2000, 1000);
-    for k in 1502..2002 {
-        let _ = desk_turn_step(&mut a, k, r, 1.0);
-    }
-    for k in 2002..2102 {
-        let _ = desk_step(&mut a, k, r);
-    }
-    set_yaw_hold(&mut a, 1);
-    let mut worst = 0.0f32;
-    for k in 2102..3102 {
-        let z = desk_step(&mut a, k, r).demanded_wrench.torque_nm.z;
-        worst = worst.max(z.abs());
-    }
-    // The torque a held old heading gives (the jump a stale target would
-    // make); what is left is the estimate settling after the turn.
-    let (held, _) = desk_hand_turn(1);
-    assert!(worst < 0.05 * held.abs(), "{worst} vs {held}");
-}
-
-#[test]
-fn position_hold_keeps_its_heading_whatever_the_yaw_hold_option() {
+fn position_hold_keeps_its_heading_and_stabilize_does_not() {
     // A yaw stick pulse moves the heading target ahead of the (still)
     // airframe; PositionHold keeps that target, Stabilize does not.
     for (mode, held) in [
@@ -2777,7 +2748,6 @@ fn position_hold_keeps_its_heading_whatever_the_yaw_hold_option() {
         (FlightMode::Stabilize, false),
     ] {
         let mut a = flying_with_position(1000);
-        set_yaw_hold(&mut a, 0);
         let _ = rc_gnss_step(
             &mut a,
             3003,
@@ -2806,7 +2776,6 @@ fn position_hold_keeps_its_heading_whatever_the_yaw_hold_option() {
 #[test]
 fn a_heading_mode_entered_from_rate_only_stabilize_starts_at_the_current_heading() {
     let mut a = flying_with_position(1000);
-    set_yaw_hold(&mut a, 0);
     let _ = rc_gnss_step(
         &mut a,
         3003,
@@ -3049,6 +3018,7 @@ fn a_critical_battery_on_the_ground_raises_the_event_but_does_not_land() {
     // Armed on a charged pack, still on the desk; the pack then reads
     // 3.1 V a cell (an instant drop, as a test, kept counted as 4S).
     let (mut a, _) = arm_on_battery(Some(16.4));
+    idle_disarm_after_5_s(&mut a);
     let mut critical = 0;
     for k in 1502..6000 {
         let o = battery_step(&mut a, k, rc8(1000, 2000, 1000), Some(12.4));
@@ -3214,6 +3184,7 @@ fn a_drifting_barometer_does_not_lift_a_disarmed_vehicle_off_the_ground() {
 
     // Armed, the reference stays: a further change shows as height.
     let _ = desk_step_at(&mut a, 16_500, rc8(1000, 2000, 1000), 89_970.0);
+    idle_disarm_after_5_s(&mut a);
     assert_eq!(a.mode(), FlightMode::Stabilize);
     for k in 16_501..21_500 {
         let p = 89_970.0 - 10.0 * (k - 16_500) as f32 / 5000.0;
