@@ -584,7 +584,7 @@ built, and what the row leaves to later packages.
    them, and the USART/UART 1-8, SPI 1-6, I2C 1-4 and TIM 2, 3, 5, 7, 8,
    12 entries (bases, RCC enable bits, kernel clocks after reset),
    extracted by a script from `stm32-metapac` 21.0.0 like BC7b. The F405
-   table gets none of them: its code keeps its own numbers (DL72).
+   table gets none of them: its code keeps its own numbers (DL73).
 2. **Clock and power** (open question 4 as recommended: 400 MHz at VOS1).
    `platform_embassy::clock::config` builds embassy's `Config`: PLL1 from
    a 2 MHz reference (the board image's crystal divided by half its MHz,
@@ -592,7 +592,7 @@ built, and what the row leaves to later packages.
    APB /2, timers 200 MHz; `VoltageScale::Scale1`. The numbers are the
    table's; `const` asserts refuse a table the PLL cannot make. Supply:
    embassy-stm32 sets the LDO on RM0433 parts, which is the Cube's
-   `supply = "ldo"` (DL71).
+   `supply = "ldo"` (DL72).
 3. **Family constants** (`platform-embassy/build.rs`): besides BC7c's,
    the reset register and flag masks (both families; the F4 values are
    the ones `watchdog.rs` had), and for a table with `[clock]` the clock
@@ -619,7 +619,7 @@ built, and what the row leaves to later packages.
    `app_offset` (0x08020000, 896 KB), RAM = `AXISRAM` (512 KB; the DMA
    buffers too, D-cache off), the stack at the top of `DTCM` with
    `_stack_end` at its bottom (cortex-m-rt's check). AXI SRAM is marked
-   `dma = [1, 2]` (the RM0433 bus matrix; not in the metadata, DL73).
+   `dma = [1, 2]` (the RM0433 bus matrix; not in the metadata, DL74).
    `platform_embassy::memory::init` turns the I-cache on and unlocks the
    DWT; VTOR is written by `main` as for any board with an offset. The
    `.dma` region in SRAM1-3, the D-cache and the MPU stay BC7f's.
@@ -627,16 +627,16 @@ built, and what the row leaves to later packages.
    path (`platform_embassy::h7::i2c::LOOP_BUSES`, `LOOP_IRQ`), listed in
    the same `tasks.toml` row; totals 214 statics, 47 single-core until
    reworked. New `unsafe` (register access, each with a SAFETY note) is in
-   the inventory, accepted with this reason (DL74).
+   the inventory, accepted with this reason (DL75).
 8. **Gate `h7` builds.** `cargo build --release` for the Cube Orange,
-   then flash and static RAM against the generated `memory.x` (DL75).
+   then flash and static RAM against the generated `memory.x` (DL76).
    Measured: flash 327384 / 917504 B, RAM 96972 / 524288 B (AXI SRAM;
    the stack is in DTCM).
 9. **The F405** (DL66's measure): its release ELF from this branch is
    byte-identical to `main`'s (747 functions, flash 328080 B, RAM
    99580 B), since no crate's features or dependencies changed and the
    moved constants keep their values.
-10. **Left to later packages** (DL76). BC7e: where the board image lives
+10. **Left to later packages** (DL77). BC7e: where the board image lives
     on the Cube (`board::IMAGE_ADDR` is still the F4's sector 11, which on
     the H743 lies inside the firmware region, so an H7 build finds no
     image), the ROM DFU address (`dfu.rs`), USB (the firmware's OTG code
