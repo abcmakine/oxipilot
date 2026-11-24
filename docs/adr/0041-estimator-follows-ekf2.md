@@ -342,15 +342,33 @@ itself; `.rodata` is the three tables (4 218 B) and the bench's strings;
 `.bss` the eight result slots. The filter's state lives on the boot
 stack during the bench.
 
-**Board** (to be filled by the coordinator: GEPRC F405, flash accelerator
-on, boot bench, `ekf<N> us pred min/mean/max fuse min/mean/max mag mean`):
+**Board** (GEPRC F405, flash accelerator on, boot bench,
+`ekf<N> us pred min/mean/max fuse min/mean/max mag mean`; measured by the
+coordinator on 2026-11-25 over USB, battery out, motors not run, image
+338 464 B, crc 42a07292, built from main d6906c0 with `ekf-bench`):
 
 | Set | Prediction min / mean / worst, us | Fusion min / mean / worst, us | Lookup mean, us |
 |---|---|---|---|
-| 24 | | | |
-| 22 | | | |
-| 18 | | | |
-| 16 | | | |
+| 24 | 134 / 134 / 135 | 93 / 94 / 94 | 1 |
+| 22 | not measured | | |
+| 18 | not measured | | |
+| 16 | not measured | | |
+
+What the 24-state numbers say against the estimates above: the
+covariance prediction was estimated at 250 to 400 us before exploiting
+the block structure and measures 134 us; one scalar fusion was estimated
+at 15 to 40 us and measures 94 us, more than twice the upper estimate.
+EKF2 predicts the covariance at 100 Hz, so the prediction adds 134 us to
+one control step in ten on a 1 kHz loop. A fusion costs 94 us per scalar,
+and a GNSS update is six scalars: about 560 us if they were fused in one
+step, which with the board's present worst step of 499 us of 1000 would
+not fit; the delayed half therefore has to spread scalar fusions over
+steps (ADR part 6 allows it) or the fusion has to get cheaper. That is
+for E2 and E3 to settle with these numbers; it is not settled here. The
+reduced sets were not measured because 24 states fit: the bench is one
+build per set. Same board, same day, the normal firmware built from main
+d6906c0 (329 176 B, crc 6eef2f30): loop last 231 us, worst 499 us of
+1000, no overruns.
 
 ## 5. The covariance equations
 
