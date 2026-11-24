@@ -11,7 +11,7 @@
 #     bash tools/ci/kapilar.sh bagimlilik # only one
 #
 # Gates: bicim, lint, test, loom, nostd, bagimlilik, lisans, yasakli, unsafe, boyut, hotpath,
-# senaryo, boardlint, docs, jsbsim
+# h7, senaryo, boardlint, docs, jsbsim
 # (the gate names are referenced by CLAUDE.md, the docs and the CI workflow,
 # so they are kept as they are)
 #
@@ -261,6 +261,28 @@ kapi_boyut() {
     ((ram <= RAM_BUTCE_B)) || fail "RAM budget exceeded: $ram > $RAM_BUTCE_B"
 }
 
+kapi_h7() {
+    # ADR-0033 (BC7c): the second MCU family is built in every gate run.
+    # The firmware for the H7 reference board is type-checked (cargo check:
+    # until BC7d the H7 platform layer is a stub and does not link). Cargo
+    # cannot pick a feature from an environment variable, so the MCU
+    # feature is read here from the board file's `mcu`; the firmware's
+    # build.rs checks that feature against the board and the MCU table.
+    # H7_BOARDS="cube-orange ..." checks other H7 boards.
+    section "H7 firmware (type-check)"
+    local board mcu
+    for board in ${H7_BOARDS:-cube-orange}; do
+        mcu="$(sed -n 's/^mcu *= *"\([^"]*\)".*/\1/p' "boards/$board.toml" | head -1)"
+        if [[ -z "$mcu" ]]; then
+            fail "h7: boards/$board.toml names no mcu"
+            continue
+        fi
+        (cd crates/firmware && OXI_BOARD="../../boards/$board.toml" cargo check --release \
+            --no-default-features --features "tier0,mcu-$mcu" --target-dir "target/$mcu") ||
+            fail "h7: the firmware does not type-check for $board (mcu-$mcu)"
+    done
+}
+
 kapi_hotpath() {
     # ADR-0026: the control step's machine code must not depend on what else
     # is in the binary. The code reachable from the control interrupt in the
@@ -382,7 +404,7 @@ kapi_jsbsim() {
         fail "jsbsim: not identical in log replay"
 }
 
-ALL_GATES=(bicim lint test loom nostd bagimlilik lisans yasakli unsafe boyut hotpath senaryo boardlint docs jsbsim)
+ALL_GATES=(bicim lint test loom nostd bagimlilik lisans yasakli unsafe boyut hotpath h7 senaryo boardlint docs jsbsim)
 SELECTED=("$@")
 [[ ${#SELECTED[@]} -eq 0 ]] && SELECTED=("${ALL_GATES[@]}")
 

@@ -5,8 +5,8 @@
 use embassy_stm32::pac;
 use embassy_stm32::pac::gpio::vals::{Moder, Ospeedr, Ot, Pupdr};
 
-/// Base address of GPIOA; ports are 0x400 apart on the F4.
-const GPIO_BASE: usize = 0x4002_0000;
+/// Base address of GPIOA and the distance between ports (MCU table).
+use crate::family::{GPIO_BASE, GPIO_STRIDE};
 
 /// One GPIO pin.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -44,10 +44,13 @@ impl Pin {
 
     fn regs(self) -> pac::gpio::Gpio {
         // SAFETY: the address is a GPIO port block of this MCU (A..K are
-        // 0x400 apart); register access is volatile through the PAC.
-        unsafe { pac::gpio::Gpio::from_ptr((GPIO_BASE + 0x400 * usize::from(self.port)) as _) }
+        // GPIO_STRIDE apart); register access is volatile through the PAC.
+        unsafe {
+            pac::gpio::Gpio::from_ptr((GPIO_BASE + GPIO_STRIDE * usize::from(self.port)) as _)
+        }
     }
 
+    #[cfg(feature = "stm32f4")]
     fn enable_clock(self) {
         pac::RCC.ahb1enr().modify(|w| match self.port {
             0 => w.set_gpioaen(true),
@@ -63,6 +66,12 @@ impl Pin {
             _ => w.set_gpioken(true),
         });
     }
+
+    /// BC7d stub: the H7's port clocks are RCC_AHB4ENR bits (the MCU
+    /// table's `[periph.gpio] enable`); nothing is enabled yet.
+    #[cfg(feature = "stm32h7")]
+    #[allow(clippy::unused_self, reason = "BC7d stub")]
+    fn enable_clock(self) {}
 
     /// Alternate function `af`, push-pull, very high speed.
     pub fn alternate(self, af: u8) {
@@ -161,7 +170,7 @@ impl Pin {
     /// read-modify-write helpers (the one-wire tick).
     #[must_use]
     pub const fn port_register(self, offset: usize) -> usize {
-        GPIO_BASE + 0x400 * self.port as usize + offset
+        GPIO_BASE + GPIO_STRIDE * self.port as usize + offset
     }
 
     /// Drives the pin (output mode).

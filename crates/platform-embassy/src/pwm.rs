@@ -25,6 +25,7 @@
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
+#[cfg(feature = "stm32f4")]
 use embassy_stm32::pac;
 
 use crate::gpio::Pin;
@@ -111,6 +112,7 @@ pub const fn timer_clock_hz(timer: u8) -> Option<u32> {
     }
 }
 
+#[cfg(feature = "stm32f4")]
 pub(crate) fn enable_clock(timer: u8) {
     match timer {
         1 => pac::RCC.apb2enr().modify(|w| w.set_tim1en(true)),
@@ -127,6 +129,11 @@ pub(crate) fn enable_clock(timer: u8) {
         _ => {}
     }
 }
+
+/// BC7d stub: the H7's timer clocks (the MCU table's `[periph.timN]
+/// enable`) are not enabled yet.
+#[cfg(feature = "stm32h7")]
+pub(crate) fn enable_clock(_timer: u8) {}
 
 /// # Safety
 /// `addr` must be a peripheral register of this MCU.
