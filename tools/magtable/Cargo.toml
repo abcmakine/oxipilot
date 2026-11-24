@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-3-Clause
+[package]
+name = "magtable"
+description = "Generates the core's world magnetic model table from the public WMM coefficient file (run by hand)."
+license = "BSD-3-Clause"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+# No dependencies: the spherical-harmonic model is evaluated here, in f64.
+[dependencies]

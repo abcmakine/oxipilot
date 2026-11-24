@@ -64,6 +64,22 @@ Deliberate choices:
 - **InEKF:** the reference implementation is not copied; it is written from
   scratch. The literature is open; references are used only for validation.
 
+### Third-party data
+
+A data file that is not the project's own work is kept byte for byte in a
+folder of its own, with a `README.md` beside it that gives the exact URL,
+the date fetched, the SHA-256, the version and validity, and the
+publisher's own statement of its terms with that statement's URL. It is
+listed here and gets a decision-log row. Accepted: public domain and the
+dependency licences above; data under terms that restrict redistribution
+or use is not committed. The `lisans` gate does not scan data files; the
+generated Rust source derived from them carries the project's SPDX header
+and names the data's origin in its header comment.
+
+| Data | Folder | Publisher, version | Terms (publisher's statement) | Recorded |
+|---|---|---|---|---|
+| World Magnetic Model coefficients and test values | `tools/magtable/data/` | NOAA NCEI with the British Geological Survey; WMM2025, epoch 2025.0, expires 2029-12-31; fetched 2026-11-24 from <https://www.ncei.noaa.gov/sites/default/files/2024-12/WMM2025COF.zip>, `WMM.COF` SHA-256 `dfa85978...b075582f` | "The information and software may be used freely by the public" (public domain, not under copyright; 17 U.S.C. 403 notice given), <https://www.ncei.noaa.gov/products/world-magnetic-model> | `tools/magtable/data/README.md`, DL95 |
+
 ## 4. What BSD-3-Clause does not give
 
 Stated plainly, because the earlier policy was built on them (ADR-0040,

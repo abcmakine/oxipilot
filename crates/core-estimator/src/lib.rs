@@ -99,6 +99,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod magmodel;
 pub mod ekf;
 pub mod nav;
 
