@@ -1181,7 +1181,7 @@ impl Autopilot {
     /// - Counted off the ground (`airborne`, even if the floor still holds
     ///   it), with an attitude and a vertical estimate: Land, as the
     ///   operator's "land here" (PX4 has no hop; its landing is the model):
-    ///   a descent at `FS_DESCENT_VEL` on the climb controller, touchdown
+    ///   a staged descent (`land_descent_mps`) on the climb controller, touchdown
     ///   detected and the thrust taken away before it is believed, then idle
     ///   with no torque and the rate integrator cleared, and the disarm.
     /// - It left, no vertical estimate: neither a descent rate nor a
@@ -1478,7 +1478,28 @@ impl Autopilot {
         self.home_ne.is_some() && self.estimator.state(t).flags.supports_position_control()
     }
 
-    /// Enters Land: descends where it is at `FS_DESCENT_VEL`, holding the
+    /// The descent rate of an automatic landing (Return, Land, the
+    /// failsafe's descent, a mission's Land), m/s, positive down, as PX4's
+    /// landing stage: `ALT_VEL_DOWN` above `LAND_SLOW_ALT`, `FS_DESCENT_VEL`
+    /// below `LAND_FINAL_ALT`, linear in the height above home between them.
+    /// `LAND_SLOW_ALT` is read as at least `LAND_FINAL_ALT`. A height that
+    /// is not a number gives the landing rate (the slow side).
+    fn land_descent_mps(&self, st: &core_types::State) -> f32 {
+        let slow = self.params.f32(params::FS_DESCENT_VEL);
+        let fast = self.params.f32(params::ALT_VEL_DOWN);
+        let low = self.params.f32(params::LAND_FINAL_ALT);
+        let high = self.params.f32(params::LAND_SLOW_ALT).max(low);
+        let h = st.altitude_m() - self.home_alt_m;
+        if !h.is_finite() || h <= low {
+            slow
+        } else if h >= high {
+            fast
+        } else {
+            slow + (fast - slow) * (h - low) / (high - low)
+        }
+    }
+
+    /// Enters Land: descends where it is (`land_descent_mps`), holding the
     /// horizontal position when the estimate supports it, otherwise level;
     /// touchdown is detected as in the failsafe landing and the vehicle
     /// disarms on the ground. The climb integrator is kept from a height
@@ -1880,7 +1901,7 @@ impl Autopilot {
                     };
                     let tq = self.att_ctrl.update(st.att, st.gyro_rps, &sp);
                     let v_sp = if descending {
-                        -self.params.f32(params::FS_DESCENT_VEL)
+                        -self.land_descent_mps(&st)
                     } else {
                         let v = ALT_P * (self.alt_sp - st.altitude_m());
                         let v = if v.is_finite() {
@@ -1916,7 +1937,7 @@ impl Autopilot {
                     };
                     let tq = self.att_ctrl.update(st.att, st.gyro_rps, &sp);
                     let v_sp = if landing {
-                        -self.params.f32(params::FS_DESCENT_VEL)
+                        -self.land_descent_mps(&st)
                     } else {
                         let v = ALT_P * (self.alt_sp - st.altitude_m());
                         let v = if v.is_finite() {
@@ -2046,7 +2067,7 @@ impl Autopilot {
                             0.0
                         }
                     } else {
-                        -self.params.f32(params::FS_DESCENT_VEL)
+                        -self.land_descent_mps(&st)
                     };
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
                     let collective = tilt_compensate(hover * (1.0 + a / GRAVITY_MPS2), st.att);

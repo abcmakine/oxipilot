@@ -2909,7 +2909,7 @@ fn a_nonsense_stored_hover_thrust_falls_back_to_the_default() {
     // autopilot starts from the default.
     for bad in [f32::NAN, 0.95, -1.0, f32::INFINITY] {
         let p = Params::new(&params::DEFS);
-        let mut img = [0u8; 2048];
+        let mut img = [0u8; 4096];
         let n = p.encode(&mut img);
         let at = oxi_params::STORAGE_OVERHEAD - 4 + params::THR_HOVER * oxi_params::ENTRY_LEN;
         img[at + 17..at + 21].copy_from_slice(&bad.to_le_bytes());

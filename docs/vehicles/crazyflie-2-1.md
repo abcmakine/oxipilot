@@ -25,7 +25,7 @@ defaults before DL69, which suit this vehicle.
 | `ALT_VEL_UP` | 2.5 m/s | 3 m/s | Indoors, a slower stick climb leaves time before the ceiling. |
 | `RTL_CLIMB_VEL` | 2.5 m/s | 3 m/s | The same for the Return's climb. |
 | `RTL_LOITER_T` | 2 s | 0 s | Without GNSS the position over home settles before the descent starts. |
-| `RTL_RETURN_ALT` | 10 m | 10 m | The value DL69 names for this vehicle. PX4's default is 60 m; ours stays 10 m for now (DL80), and set here so that a 60 m default never reaches this vehicle. |
+| `RTL_RETURN_ALT` | 10 m | 10 m | The value DL69 names for this vehicle. PX4's default is 60 m, ours too since DL120: set here so that it never reaches this vehicle. |
 
 Parameters not listed keep their defaults. A change to a default that
 touches this vehicle adds or updates a row here before its next flight.

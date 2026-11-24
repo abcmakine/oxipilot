@@ -14,6 +14,9 @@
 name = "fence_strong_wind_return"
 description = "Wind beyond the vehicle in a forced Return: escalates to the forced landing and lands, never a motor cut"
 vehicle = "quad_x_2kg"
+# A 10 m Return altitude (PX4's 60 m is flown by return_home_and_land):
+# the timed events and windows here are sized for a short Return (DL82).
+params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, RTL_RETURN_ALT = 10.0 }
 duration_s = 150.0
 seed = 505
 wind_ned_mps = [5.5, 0.0, 0.0]

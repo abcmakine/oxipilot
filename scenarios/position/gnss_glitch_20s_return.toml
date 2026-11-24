@@ -18,7 +18,11 @@ vehicle = "quad_x_2kg"
 # RTL_LOITER_T 2 s (PX4 lands at once): the touchdown must come after the reset back at 57 s, as written above.
 # THR_HOVER and EKF_DRAG are the plant's own (what the runner sets without
 # a params table).
-params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, RTL_LOITER_T = 2.0 }
+# A 10 m Return altitude (PX4's 60 m is flown by return_home_and_land):
+# the timed events and windows here are sized for a short Return (DL82).
+# The landing at one rate (FS_DESCENT_VEL all the way, LAND_FINAL_ALT
+# above the flight): the timed events here are sized for it (DL82).
+params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, RTL_LOITER_T = 2.0, RTL_RETURN_ALT = 10.0, LAND_FINAL_ALT = 122.0 }
 duration_s = 90.0
 seed = 602
 wind_ned_mps = [3.0, 1.6, 0.0]

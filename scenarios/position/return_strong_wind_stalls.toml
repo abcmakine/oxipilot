@@ -15,6 +15,9 @@
 name = "return_strong_wind_stalls"
 description = "Return against a wind beyond the vehicle: no progress for 20 s, it lands where it is"
 vehicle = "quad_x_2kg"
+# A 10 m Return altitude (PX4's 60 m is flown by return_home_and_land):
+# the timed events and windows here are sized for a short Return (DL82).
+params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, RTL_RETURN_ALT = 10.0 }
 duration_s = 120.0
 seed = 507
 wind_ned_mps = [5.5, 0.0, 0.0]

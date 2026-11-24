@@ -3,15 +3,16 @@
 # poshold_light_wind (same wind, gusts, drag and wandering GNSS), then
 # the pilot flies away with full forward stick in PositionHold from 16 to
 # 22 s (POS_VEL_MAX, 5 m/s), lets go, and asks for Return at 26 s. PX4's
-# sequence: climb to RTL_RETURN_ALT (10 m) above home, fly home, loiter
-# RTL_LOITER_T (2 s), descend at FS_DESCENT_VEL, land and disarm. Nobody
-# touches the sticks after 22 s.
+# sequence: climb to RTL_RETURN_ALT (60 m, PX4's default) above home, fly
+# home, loiter RTL_LOITER_T, descend at ALT_VEL_DOWN (1.5 m/s) to
+# LAND_SLOW_ALT (10 m), slow to FS_DESCENT_VEL (0.7 m/s) at LAND_FINAL_ALT
+# (5 m), land and disarm. Nobody touches the sticks after 22 s.
 
 [scenario]
 name = "return_home_and_land"
 description = "Fly 30 m away in PositionHold, command Return: climbs, comes home, lands within 3 m of the take-off point, disarms"
 vehicle = "quad_x_2kg"
-duration_s = 90.0
+duration_s = 150.0
 seed = 502
 wind_ned_mps = [3.0, 1.5, 0.0]
 gust = { sigma_mps = 1.0, tau_s = 3.0 }
@@ -85,11 +86,11 @@ equals = "ReturnToLaunch"
 from_s = 26.01
 to_s = 45.0
 
-# Climbed to the return height (10 m above home) on the way.
+# Climbed to the return height (60 m above home) on the way.
 [[assert]]
 check = "max_alt_m"
-min = 9.5
-max = 11.5
+min = 59.5
+max = 61.5
 from_s = 26.0
 
 [[assert]]

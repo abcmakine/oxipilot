@@ -19,6 +19,11 @@
 name = "home_set_in_air"
 description = "No fix at arming; a fix in the air sets home there; the 30 m fence breaches from that home and Return lands at it"
 vehicle = "quad_x_2kg"
+# A 10 m Return altitude (PX4's 60 m is flown by return_home_and_land):
+# the timed events and windows here are sized for a short Return (DL82).
+# The landing at one rate (FS_DESCENT_VEL all the way, LAND_FINAL_ALT
+# above the flight): the timed events here are sized for it (DL82).
+params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, RTL_RETURN_ALT = 10.0, LAND_FINAL_ALT = 122.0 }
 duration_s = 75.0
 seed = 512
 

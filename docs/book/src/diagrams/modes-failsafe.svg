@@ -71,7 +71,7 @@
   <text x="785" y="150" class="s c">position and a valid mission</text>
   <rect x="660" y="172" width="250" height="46" rx="8" fill="#ffffff" stroke="#6d28d9"/>
   <text x="785" y="192" class="st c">Land</text>
-  <text x="785" y="208" class="s c">descend here at FS_DESCENT_VEL</text>
+  <text x="785" y="208" class="s c">descend here (staged landing rate)</text>
   <rect x="660" y="230" width="250" height="46" rx="8" fill="#ffffff" stroke="#6d28d9"/>
   <text x="785" y="250" class="st c">Return (ReturnToLaunch)</text>
   <text x="785" y="266" class="s c">home, hover, land</text>
@@ -94,7 +94,7 @@
   <text x="370" y="499" class="s c">estimate exists; position held</text>
   <rect x="500" y="446" width="200" height="60" rx="8" fill="#ffffff" stroke="#b91c1c"/>
   <text x="600" y="468" class="st c">Descend in place</text>
-  <text x="600" y="485" class="s c">FS_DESCENT_VEL; level or hold</text>
+  <text x="600" y="485" class="s c">staged descent; level or hold</text>
   <text x="600" y="499" class="s c">position; no height: blind sink</text>
   <rect x="730" y="446" width="180" height="60" rx="8" fill="#ffffff" stroke="#b91c1c"/>
   <text x="820" y="468" class="st c">Rate damping</text>

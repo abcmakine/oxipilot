@@ -127,7 +127,7 @@ whose real hover is above the estimate may still be standing):
 | Case | End |
 |---|---|
 | Level stayed under 90 % of hover (counted on the ground) | The hop's own ramp down at the ramp-up rate, the disarm at idle: nothing can fall. |
-| Level reached 90 % of hover, attitude and vertical estimate valid (a barometer is enough) | **Land**: the descent at `FS_DESCENT_VEL` on the climb controller, the touchdown detected and the thrust ramped away before it is believed, then idle with no torque and the rate integrator cleared, the disarm 1 s later. The mode reads Land. |
+| Level reached 90 % of hover, attitude and vertical estimate valid (a barometer is enough) | **Land**: the staged descent ([landing descent](modes-and-failsafe.md#landing-descent)) on the climb controller, the touchdown detected and the thrust ramped away before it is believed, then idle with no torque and the rate integrator cleared, the disarm 1 s later. The mode reads Land. |
 | Level reached 90 % of hover, no vertical estimate | The hop's ramp down, from at most the thrust that sinks the vehicle at 0.3 m/s² (PX4's descent without a vertical speed) and from hover to idle in no less than 5 s; the disarm at idle. |
 
 Before HL1 every hop ramped down open loop at the ramp-up rate: below

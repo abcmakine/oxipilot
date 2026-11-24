@@ -22,6 +22,17 @@ fn sim(seed: u64) -> Sim {
     })
 }
 
+/// Sets a 10 m Return altitude for a test whose question is not the
+/// Return's height (DL82: the script sets the value it needs and says
+/// why): its 60 s window is sized for a short Return. The Return from
+/// PX4's 60 m is `rtl_command_climbs_returns_home_lands_and_disarms`.
+fn short_return(s: &mut Sim) {
+    s.set_param(
+        core_types::ParamId::from_name("RTL_RETURN_ALT"),
+        core_types::ParamValue::F32(10.0),
+    );
+}
+
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -127,6 +138,7 @@ fn tilt_parameter_changed_in_flight_changes_the_stick_response() {
 #[test]
 fn rc_loss_lands_softly_and_disarms() {
     let mut s = sim(13);
+    short_return(&mut s);
     take_off(&mut s, 5.0);
     run_for(&mut s, 1.0, |_| {});
     s.set_rc(None);
@@ -544,6 +556,7 @@ fn poshold_moves_with_the_stick_and_stops_on_release() {
 #[test]
 fn poshold_rc_loss_in_wind_returns_home_and_lands() {
     let mut s = sim_with(33, draggy_vehicle(), V3::new(8.0, 0.0, 0.0), STRONG_GUSTS);
+    short_return(&mut s);
     let home = horizontal_pos(s.truth());
     poshold_take_off(&mut s, 5.0);
     run_for(&mut s, 5.0, |_| {});
@@ -852,21 +865,64 @@ fn watch_return(s: &mut Sim, duration_s: f32) -> (f32, Option<([f32; 2], f32)>) 
 
 #[test]
 fn rtl_command_climbs_returns_home_lands_and_disarms() {
+    // PX4's defaults: RTL_RETURN_ALT 60 m, and the landing descends at
+    // ALT_VEL_DOWN (1.5 m/s) above LAND_SLOW_ALT (10 m), slowing to
+    // FS_DESCENT_VEL (0.7 m/s) at LAND_FINAL_ALT (5 m).
     let mut s = sim(41);
     let home = move_away(&mut s, 5.0, 3.0);
     s.send_command(Command::ReturnToLaunch);
     run_for(&mut s, 0.1, |_| {});
     assert_eq!(s.autopilot().mode(), FlightMode::ReturnToLaunch);
-    let (max_alt, contact) = watch_return(&mut s, 60.0);
-    // It started from 5 m: climbed to the return altitude of home + 10 m.
-    assert!(max_alt > 9.3, "return altitude {max_alt:.2} m");
-    let (spot, v) = contact.expect("did not land");
+    let mut max_alt: f32 = 0.0;
+    let mut top_s = 0.0;
+    let mut touchdown = None;
+    let mut fast_dn: f32 = 0.0;
+    let mut last_dn: f32 = 0.0;
+    let mut k = 0u32;
+    while touchdown.is_none() && k < 150_000 {
+        let r = s.step();
+        #[allow(clippy::cast_precision_loss, reason = "a step count")]
+        let t = k as f32 / 1000.0;
+        let a = r.truth.altitude_m();
+        if a > max_alt {
+            max_alt = a;
+            top_s = t;
+        }
+        let dn = r.truth.vel_ned_mps.z;
+        if a > 20.0 && a < 50.0 && t > top_s {
+            fast_dn = fast_dn.max(dn);
+        }
+        if a > 1.0 && a < 4.0 {
+            last_dn = last_dn.max(dn);
+        }
+        if let Some(v) = r.impact_speed_mps {
+            touchdown = Some((horizontal_pos(&r.truth), v, t));
+        }
+        k += 1;
+    }
+    // It started from 5 m: climbed to the return altitude of home + 60 m.
+    assert!(max_alt > 59.3, "return altitude {max_alt:.2} m");
+    let (spot, v, t) = touchdown.expect("did not land in 150 s");
+    // From the top to touchdown: 50 m at 1.5 m/s, the slowing stage and
+    // 5 m at 0.7 m/s make 45 s (one rate of 0.7 m/s all the way: 86 s).
+    let descent_s = t - top_s;
+    std::println!("Return from 60 m: {t:.1} s, descent {descent_s:.1} s");
+    assert!(
+        (40.0..52.0).contains(&descent_s),
+        "descent from {max_alt:.1} m took {descent_s:.1} s"
+    );
+    assert!(
+        (fast_dn - 1.5).abs() < 0.3,
+        "upper descent {fast_dn:.2} m/s"
+    );
+    assert!(last_dn < 0.9, "descent below 4 m {last_dn:.2} m/s");
     assert!(
         distance(spot, home) < 1.5,
         "landed {:.2} m from home",
         distance(spot, home)
     );
     assert!(v < 1.5, "touchdown speed {v:.2} m/s");
+    run_for(&mut s, 3.0, |_| {});
     assert_eq!(s.autopilot().mode(), FlightMode::Disarmed);
 }
 
@@ -894,6 +950,7 @@ fn rtl_from_high_returns_without_descending() {
 #[test]
 fn rc_loss_holds_then_returns_home() {
     let mut s = sim(43);
+    short_return(&mut s);
     let home = move_away(&mut s, 5.0, 3.0);
     let departure = horizontal_pos(s.truth());
     s.set_rc(None);

@@ -10,7 +10,7 @@ use core_vehicle::{Frame, MAX_FRAME_MOTORS};
 use oxi_params::{ParamDef, ParamSet};
 
 /// Number of parameters.
-pub const COUNT: usize = 96;
+pub const COUNT: usize = 98;
 
 /// Parameter set of this autopilot.
 pub type Params = ParamSet<COUNT>;
@@ -174,6 +174,13 @@ pub const ARM_POS_REQ: usize = 94;
 /// Whether arming needs a confirmed Remote ID broadcast (ADR-0039):
 /// true (default) refuses without one. Read by the platform at boot.
 pub const RID_REQUIRED: usize = 95;
+/// Height above home below which an automatic landing (Return, Land, the
+/// failsafe's descent, a mission's Land) slows from `ALT_VEL_DOWN` towards
+/// `FS_DESCENT_VEL`, m (PX4 `MPC_LAND_ALT1`).
+pub const LAND_SLOW_ALT: usize = 96;
+/// Height above home below which an automatic landing descends at
+/// `FS_DESCENT_VEL`, m (PX4 `MPC_LAND_ALT2`).
+pub const LAND_FINAL_ALT: usize = 97;
 
 /// The hover thrust a vehicle with no learned one starts from (normalised
 /// collective; PX4's `MPC_THR_HOVER` default).
@@ -239,7 +246,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         5.0,
         false,
         "m/s",
-        "AltHold: descent rate at full stick (PX4 MPC_Z_VEL_MAX_DN)",
+        "AltHold: descent rate at full stick; also an automatic landing's descent above LAND_SLOW_ALT (PX4 MPC_Z_VEL_MAX_DN, which PX4's landing uses the same way)",
     ),
     f(
         "POS_VEL_MAX",
@@ -261,7 +268,7 @@ pub static DEFS: [ParamDef; COUNT] = [
     ),
     f(
         "RTL_RETURN_ALT",
-        10.0,
+        60.0,
         2.0,
         120.0,
         false,
@@ -302,7 +309,7 @@ pub static DEFS: [ParamDef; COUNT] = [
         3.0,
         false,
         "m/s",
-        "Failsafe/Return: landing descent rate",
+        "Automatic landing (Return, Land, failsafe, mission Land): descent rate below LAND_FINAL_ALT, and the whole descent without a height (PX4 MPC_LAND_SPEED)",
     ),
     f(
         "DISARM_IDLE_T",
@@ -1124,6 +1131,24 @@ pub static DEFS: [ParamDef; COUNT] = [
         doc: "Whether arming needs a confirmed Remote ID broadcast, from the next boot. true (default): arming is refused without one. false: arming does not look at Remote ID, and nothing else changes (geofence, checks and failsafes as in normal flight, no motor cap, no time limit); the vehicle says so every other second and the log header records it. Turning it off is the operator's declaration that the flight needs no Remote ID. BENCH_PROFILE, when on, decides instead",
         convert: oxi_params::Convert::Same,
     },
+    f(
+        "LAND_SLOW_ALT",
+        10.0,
+        0.0,
+        122.0,
+        false,
+        "m",
+        "Automatic landing: height above home below which the descent slows from ALT_VEL_DOWN, reaching FS_DESCENT_VEL at LAND_FINAL_ALT (PX4 MPC_LAND_ALT1); read as at least LAND_FINAL_ALT",
+    ),
+    f(
+        "LAND_FINAL_ALT",
+        5.0,
+        0.0,
+        122.0,
+        false,
+        "m",
+        "Automatic landing: height above home below which the descent is FS_DESCENT_VEL (PX4 MPC_LAND_ALT2)",
+    ),
 ];
 
 /// `p` as the header of a log that holds every input of every step
@@ -1471,6 +1496,8 @@ mod tests {
                     "EKF_DRAG",
                     "ARM_POS_REQ",
                     "RID_REQUIRED",
+                    "LAND_SLOW_ALT",
+                    "LAND_FINAL_ALT",
                 ],
             ),
         ];

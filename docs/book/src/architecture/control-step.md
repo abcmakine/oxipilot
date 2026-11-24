@@ -221,10 +221,10 @@ is maybe landed (ADR-0030), then takes one branch per mode:
 | Stabilize | `stick_attitude_setpoint`; `yaw_rate_only` (always in Stabilize and AltHold, DL70): `yaw_sp` follows the measured heading and `AttitudeController::update_yaw_rate` takes the yaw rate from the stick alone | stick, `tilt_compensate` | `manual_takeoff_landing` |
 | AltHold | `stick_attitude_setpoint`, yaw as Stabilize | `althold_climb_setpoint` -> `ClimbRateController` | climb setpoint sign |
 | PositionHold | `position_attitude_setpoint` (sticks) | as AltHold | climb setpoint sign |
-| Return | `advance_return`, `position_attitude_setpoint` | to `rtl_alt_m`, then `FS_DESCENT_VEL` | descending phase |
+| Return | `advance_return`, `position_attitude_setpoint` | to `rtl_alt_m`, then `land_descent_mps` | descending phase |
 | Mission | `advance_mission`, `position_attitude_setpoint` | to the item's height | a Land item |
-| SafetyOverride | level or hold position; rate damping without attitude | hold, then `FS_DESCENT_VEL`; 90 % hover without height | after the hold, with a height estimate |
-| Land | the SafetyOverride branch: hold position, else level; the sticks nudge it while RC is there | `FS_DESCENT_VEL` (no hold) | always (it needs a height estimate) |
+| SafetyOverride | level or hold position; rate damping without attitude | hold, then `land_descent_mps`; 90 % hover without height | after the hold, with a height estimate |
+| Land | the SafetyOverride branch: hold position, else level; the sticks nudge it while RC is there | `land_descent_mps` (no hold) | always (it needs a height estimate) |
 | Disarmed | - | - | the safe output, controllers reset |
 
 Each armed branch calls `update_landed` and `update_idle_disarm`. After
