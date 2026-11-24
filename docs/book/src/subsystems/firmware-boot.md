@@ -53,7 +53,7 @@ the control-path crates (`core-estimator`, `core-control`,
 
 ## Platform layer (`crates/platform-embassy/src`)
 
-`#![no_std]`, GPL-3.0-or-later, outside the workspace like the firmware
+`#![no_std]`, outside the workspace like the firmware
 (depends on `core-types`, `oxi-hal`, `oxi-board`, `embassy-stm32` 0.6 with
 the `stm32f405rg` PAC, `cortex-m`). Every peripheral is programmed at
 register level from the pin, alternate-function and instance numbers in

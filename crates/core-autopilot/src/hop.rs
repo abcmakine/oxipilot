@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The thrust hop's profile (`Command::ThrustHop`, ADR-0024): a level
 //! motor command that ramps linearly from idle to a ceiling and holds
 //! there. Only the profile lives here; `Autopilot` flies it (attitude,

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # F2/F6, D7c (Betaflight's GPS Rescue and INAV's RTH sanity checks): a
 # Return that makes no progress toward home ends in a landing. The wind and
 # frame of fence_strong_wind_return, the SITL fence (300 m) far away: up in

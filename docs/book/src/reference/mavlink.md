@@ -1,6 +1,6 @@
 # MAVLink contract
 
-Oxipilot speaks MAVLink 2 (`oxi-mavlink`, Apache-2.0, `no_std`, no
+Oxipilot speaks MAVLink 2 (`oxi-mavlink`, `no_std`, no
 allocation). It is the contract with ground stations; OxiDeck, the
 project's ground station, lives in its own repository (ADR-0011).
 

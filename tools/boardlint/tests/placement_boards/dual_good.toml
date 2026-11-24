@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The ADR-0031 dual-core example on the synthetic MCU (with the syslink
 # tasks and the battery, which share a topic, on the control core). It passes
 # only once its cross-core topics are plain; with today's manifest it is

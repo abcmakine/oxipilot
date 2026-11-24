@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! The common error classification for this crate's own traits.
 //!
 //! Each implementation carries its own error type; the upper layers decide by

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Bench tool: a flight controller running Betaflight streams its sensors
 //! over MSP (USB), and the Oxipilot core runs on the host with them.
 //!

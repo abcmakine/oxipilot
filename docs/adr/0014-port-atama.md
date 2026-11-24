@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0014: Serial ports - the board states what each port can do, the user chooses
 
 **Status:** Accepted (2026-11-14); point 3 amended the same day (roles, see "Amendment")

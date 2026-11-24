@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! The log stream (ADR-0028): `.oxl` frames out of LOGGING_DATA messages,
 //! live from the serial port or from a ground station's `.tlog`.
 //!

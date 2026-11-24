@@ -1,6 +1,6 @@
 # Add a sensor driver
 
-Drivers live in `crates/drivers` (`oxi-drivers`, GPL). They are generic
+Drivers live in `crates/drivers` (`oxi-drivers`). They are generic
 over the HAL bus traits and produce core measurement types; the core
 never sees them. Background: [Drivers](../subsystems/drivers.md) and
 ADR-0007 (enum dispatch from a manifest).
@@ -71,11 +71,11 @@ ADR-0007 (enum dispatch from a manifest).
 
 ## HAL traits
 
-The driver sees only `oxi-hal` (Apache-2.0, ADR-0010): `spi::SpiDevice`
+The driver sees only `oxi-hal` (ADR-0010): `spi::SpiDevice`
 and `i2c::I2c` are `embedded-hal` 1.0 re-exported, serial is
 `embedded-io`. If a driver needs something the HAL does not offer, the
 HAL surface is a decision (ADR-0010), not a quick addition: the HAL must
-stay small and must not depend on any GPL crate.
+stay small.
 
 ## Gates that catch a miss
 

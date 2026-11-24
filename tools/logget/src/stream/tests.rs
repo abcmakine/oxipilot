@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! The stream side against a simulated vehicle: the board's packer
 //! (`oxi_mavlink::logging::Packer`) over queued `.oxl`-shaped frames, with
 //! messages lost on the way.

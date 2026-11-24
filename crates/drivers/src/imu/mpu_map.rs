@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The original InvenSense register map, shared by the MPU-6000 and the
 //! ICM-20602, over SPI.
 //!

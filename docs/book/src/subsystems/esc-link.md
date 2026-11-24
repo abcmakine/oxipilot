@@ -31,7 +31,7 @@ tools through our USB port is the next step (E15).
                                pins low, hold 5 s, OWNED cleared --> DShot stop frames again
 ```
 
-- **`oxi_esc`** (`crates/esc`, Apache-2.0, `no_std`, host-tested) holds the
+- **`oxi_esc`** (`crates/esc`, `no_std`, host-tested) holds the
   protocol: CRC-16/ARC, the requests (connect, set address, read,
   keep-alive, run; the erase and write requests do not exist in the
   crate), reply parsing, the identification decoding and its one-line

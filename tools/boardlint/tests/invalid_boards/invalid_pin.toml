@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Intentional error: there is no pin called PA16.
 [board]
 name = "Test"

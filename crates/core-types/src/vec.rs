@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Three-dimensional vector and quaternion **data** types.
 //!
 //! This module deliberately contains only operations that can be expressed with `core`:

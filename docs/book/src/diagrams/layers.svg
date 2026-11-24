@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- Layers and the dependency rule. Hand-written; checked against the
      Cargo.toml files of the workspace (2026-11-21), ADR-0003, ADR-0004,
      ADR-0010 and the bagimlilik gate of tools/ci/kapilar.sh. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 712" width="960" height="712" role="img" aria-labelledby="t d" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
   <title id="t">Oxipilot layers and the dependency rule</title>
-  <desc id="d">The ground station talks to the vehicle over MAVLink 2 only. The firmware, sim-runner and the GPL host tools run the core. The core crates depend on nothing below them; the platform-side crates use core-types and the Apache-2.0 interfaces; Apache-2.0 crates never depend on a GPL crate, and the core never depends on oxi-hal, platform crates or Embassy.</desc>
+  <desc id="d">The ground station talks to the vehicle over MAVLink 2 only. The firmware, sim-runner and the host tools run the core. The core crates depend on nothing below them; the platform-side crates use core-types and the interfaces; the core never depends on oxi-hal, platform crates or Embassy.</desc>
   <style>
     .t { font-size: 20px; font-weight: 700; fill: #0f172a; }
     .sub { font-size: 12.5px; fill: #334155; }
@@ -40,17 +40,17 @@
 
   <!-- Runners of the core -->
   <rect x="40" y="152" width="290" height="64" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
-  <text x="185" y="175" class="h c">sim-runner (GPL)</text>
+  <text x="185" y="175" class="h c">sim-runner</text>
   <text x="185" y="194" class="s c">SITL, scenarios, JSBSim bridge;</text>
-  <text x="185" y="208" class="s c">uses the Apache sim models below</text>
+  <text x="185" y="208" class="s c">uses the sim models below</text>
 
   <rect x="350" y="152" width="260" height="64" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
-  <text x="480" y="175" class="h c">Host tools (GPL)</text>
+  <text x="480" y="175" class="h c">Host tools</text>
   <text x="480" y="194" class="s c">replay, logdec, msp-bench, paramgen;</text>
   <text x="480" y="208" class="s c">they link the core and oxi-log</text>
 
   <rect x="630" y="152" width="290" height="64" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>
-  <text x="775" y="175" class="h c">firmware (GPL, the F405 binary)</text>
+  <text x="775" y="175" class="h c">firmware (the F405 binary)</text>
   <text x="775" y="194" class="s c">the only place where core and</text>
   <text x="775" y="208" class="s c">platform are joined; outside the workspace</text>
 
@@ -61,7 +61,7 @@
 
   <!-- Core -->
   <rect x="40" y="260" width="500" height="216" rx="10" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.8"/>
-  <text x="56" y="282" class="h">Core: core-* (GPL, no_std)</text>
+  <text x="56" y="282" class="h">Core: core-* (no_std)</text>
   <text x="56" y="300" class="s">no HAL, no clock, no globals, no allocation after init, no f64, no panics</text>
   <rect x="60" y="310" width="460" height="36" rx="6" fill="#ffffff" stroke="#1d4ed8"/>
   <text x="290" y="333" class="m c">core-autopilot   Autopilot::step(t, &amp;Inputs) -&gt; Outputs</text>
@@ -89,7 +89,7 @@
 
   <!-- Platform side -->
   <rect x="600" y="260" width="320" height="216" rx="10" fill="#ede9fe" stroke="#6d28d9" stroke-width="1.8"/>
-  <text x="616" y="282" class="h">Platform side (GPL)</text>
+  <text x="616" y="282" class="h">Platform side</text>
   <text x="616" y="300" class="s">the core never sees it; it uses core-types</text>
   <rect x="620" y="310" width="135" height="34" rx="5" fill="#ffffff" stroke="#6d28d9"/>
   <text x="687" y="331" class="m c" font-size="11">platform-embassy</text>
@@ -108,7 +108,7 @@
 
   <line x1="600" y1="380" x2="544" y2="380" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
 
-  <!-- Between the middle row and the Apache row -->
+  <!-- Between the middle row and the interface row -->
   <line x1="300" y1="478" x2="300" y2="516" stroke="#b91c1c" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#r)"/>
   <path d="M292,489 L308,505 M308,489 L292,505" stroke="#b91c1c" stroke-width="2.5"/>
   <text x="316" y="502" class="bad">core to oxi-hal, platform-*, embassy-*: forbidden</text>
@@ -118,12 +118,12 @@
 
   <line x1="880" y1="516" x2="880" y2="480" stroke="#b91c1c" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#r)"/>
   <path d="M872,489 L888,505 M888,489 L872,505" stroke="#b91c1c" stroke-width="2.5"/>
-  <text x="864" y="502" class="bad" text-anchor="end">Apache to GPL: never</text>
+  <text x="864" y="502" class="bad" text-anchor="end">do not depend on the core</text>
 
-  <!-- Apache-2.0 -->
+  <!-- Interfaces, models and tools -->
   <rect x="40" y="518" width="880" height="128" rx="10" fill="#dcfce7" stroke="#15803d" stroke-width="1.8"/>
-  <text x="56" y="540" class="h">Interfaces, models and tools (Apache-2.0)</text>
-  <text x="56" y="558" class="s">depend only on Apache-2.0 crates; so the HAL counts time in u64 microseconds, not in the core's Timestamp</text>
+  <text x="56" y="540" class="h">Interfaces, models and tools</text>
+  <text x="56" y="558" class="s">stand on their own; the HAL counts time in u64 microseconds, not in the core's Timestamp</text>
   <rect x="60" y="568" width="135" height="30" rx="5" fill="#ffffff" stroke="#15803d"/>
   <text x="127" y="588" class="m c" font-size="11">oxi-hal</text>
   <rect x="203" y="568" width="135" height="30" rx="5" fill="#ffffff" stroke="#15803d"/>
@@ -153,6 +153,6 @@
   <rect x="610" y="668" width="14" height="14" fill="#fef3c7" stroke="#b45309"/>
   <text x="630" y="680" class="s">runs the core</text>
   <rect x="726" y="668" width="14" height="14" fill="#dcfce7" stroke="#15803d"/>
-  <text x="746" y="680" class="s">Apache-2.0</text>
+  <text x="746" y="680" class="s">interfaces</text>
   <text x="40" y="700" class="s">firmware and platform-embassy build for thumbv7em-none-eabihf and are outside the main workspace.</text>
 </svg>

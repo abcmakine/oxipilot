@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Serial port assignment at boot (ADR-0014).
 //!
 //! For every UART of the board image: the role is the user's `SERn_FUNC`

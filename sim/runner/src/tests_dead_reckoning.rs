@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! ADR-0037 in a mission (review item F13): a GNSS glitch of 2 s, 6 s and
 //! 20 s and a permanent loss while a mission holds at a waypoint in a
 //! 3.4 m/s wind with gusts. The scenario format cannot upload a mission, so

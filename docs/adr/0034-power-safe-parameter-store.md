@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0034: A power-safe parameter store in two flash slots
 
 **Status:** Accepted (2026-11-21), slot format revised the same day

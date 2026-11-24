@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Board image: the binary form of a board TOML that the firmware reads at
 //! boot (ADR-0008: one binary, board behaviour from a runtime definition).
 //!

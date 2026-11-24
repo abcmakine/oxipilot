@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! RC receiver contract (UART byte-stream protocols).
 
 use core_types::{RcInput, Timestamp};

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Review item F3: an estimator position reset is carried into the
 # setpoints (PX4's reset handlers). Land from a hover at 10 m in light
 # wind; half a second after the Land command the GNSS solution jumps 15 m

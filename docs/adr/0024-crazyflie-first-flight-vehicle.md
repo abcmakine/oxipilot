@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0024: Crazyflie as the first-flight vehicle
 
 **Status:** Accepted with the recommendations, 2026-11-18: the owner
@@ -866,7 +866,7 @@ have passed boardlint but meant something else (servo PWM; an unused
 port), which would have been bending the schema silently.
 
 ```toml
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # DRAFT, needs CF2 schema changes. Crazyflie 2.1 / 2.1+ (brushed),
 # schematic Rev.B (ADR-0024 sources S1, S3).
 [board]

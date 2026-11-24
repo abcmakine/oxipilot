@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "platform-hil"
 description = "HIL platform layer: the bridge that connects host physics to the MCU core."
-license = "GPL-3.0-or-later"
+license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # F13, ADR-0037 (PX4 EKF2): a hover at 10 m in PositionHold in a 3.4 m/s
 # wind with gusts and nobody on the sticks. At 20 s the receiver goes silent for good.
 # The estimate dead-reckons on the IMU alone for 5 s (PX4 EKF2_NOAID_TOUT),

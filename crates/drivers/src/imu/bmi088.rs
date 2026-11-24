@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Bosch BMI088 6-axis IMU over I2C (Crazyflie 2.1, ADR-0024) or SPI.
 //!
 //! Written from the public datasheet (BST-BMI088-DS000-19, rev 1.9); no

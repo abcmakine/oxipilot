@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The autopilot's parameter table (schema).
 //!
 //! Order is part of the log and MAVLink schema (`param_index`); append new

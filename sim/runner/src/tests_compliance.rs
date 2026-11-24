@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Closed-loop compliance tests (F13): the geofence actually prevents a
 //! breach in position modes, forces Return after a breach in Stabilize, and
 //! Remote ID gates arming.

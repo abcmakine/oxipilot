@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # F2, ADR-0035 amendment D7c: a disturbed compass during a forced Return.
 # The flight of geofence_breach_return (AltHold flown out of a 30 m fence,
 # action Return, the stick let go at 16 s), but at 13 s something next to

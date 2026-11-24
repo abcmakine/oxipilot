@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Closed-loop flight tests: estimation + PX4's rate loop (ADR-0030) + allocation, against the true state
 //! (ground truth).
 //!

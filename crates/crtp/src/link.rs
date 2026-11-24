@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! The STM32 side of the syslink conversation with the radio and power
 //! co-processor, as pure logic: what to send next, what a received frame
 //! means, and whether the radio link is alive. The platform owns the UART,

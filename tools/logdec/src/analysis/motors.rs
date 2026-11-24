@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The motor outputs while armed: per motor the mean and spread, the time
 //! at either limit, and how much of the differences between the motors is
 //! roll, pitch and yaw.

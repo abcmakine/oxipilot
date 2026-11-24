@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Analog OSD (ADR-0027): the MAX7456 named by the board image's OSD
 //! record, drawn from what the control loop and the I/O tasks already
 //! publish, from a task on the I/O executor. Nothing here runs in the

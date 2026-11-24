@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Placement errors on the real F405 table (ADR-0031): an unknown task, a
 # task placed twice, the control interrupt listed as a task, and every task
 # not listed left unplaced (no "*").

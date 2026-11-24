@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Armed by command with RC_NEED 0 and no RC, idling on the ground, then the
 # ground station goes silent before any take-off: as for an RC loss on the
 # ground, the failsafe takes over 3 s after the last heartbeat and the

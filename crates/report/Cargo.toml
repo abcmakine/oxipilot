@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "oxi-report"
-description = "What the vehicle tells the ground station about itself in MAVLink (SYS_STATUS bits, pre-arm and boot lines, the height message), shared by the firmware and the SITL. no_std, allocation-free. GPL: it reads the core's types."
-license = "GPL-3.0-or-later"
+description = "What the vehicle tells the ground station about itself in MAVLink (SYS_STATUS bits, pre-arm and boot lines, the height message), shared by the firmware and the SITL. no_std, allocation-free. It reads the core's types."
+license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

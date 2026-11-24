@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The commanded hop of commanded_hop_and_land, but the ground station goes
 # silent at 10 s in the hover (its last heartbeat at 10 s). With RC_NEED 0
 # the core sees the loss 3 s after the last heartbeat and, with FS_HOLD_T 0

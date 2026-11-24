@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Review item F1, ADR-0035 amendment: a pilot with no GNSS fix arms and
 # flies. The receiver is off from the start, so there is no horizontal
 # position and no home. Arming is allowed (ARM_POS_REQ 0, the default)

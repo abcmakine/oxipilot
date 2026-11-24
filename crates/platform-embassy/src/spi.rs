@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Blocking SPI master at register level, configured from the board image.
 //!
 //! Implements `embedded-hal`'s `SpiDevice` (one chip select per device), so

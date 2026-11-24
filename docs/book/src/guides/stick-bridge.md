@@ -3,7 +3,7 @@
 `extras/` holds optional host tools (ADR-0038). Each is its own cargo
 workspace with its own lock file, listed in the root `exclude`: the gates,
 `cargo test` and the F405 image do not see them, and their dependencies
-stay out of the main tree. They may use the Apache-2.0 interface crates
+stay out of the main tree. They may use the interface crates
 (`oxi-mavlink`, `oxi-crtp`) by path and nothing of the core. They are not
 part of a release and may lag behind main.
 

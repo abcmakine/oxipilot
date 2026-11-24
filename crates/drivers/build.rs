@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Generates the driver enums from `manifest.toml` (ADR-0007).
 
 #[path = "build/gen.rs"]

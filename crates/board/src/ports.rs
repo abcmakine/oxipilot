@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Which UART function a port can carry (ADR-0014).
 //!
 //! The user assigns a [`Role`] to a port (receiver, GNSS, ...); the

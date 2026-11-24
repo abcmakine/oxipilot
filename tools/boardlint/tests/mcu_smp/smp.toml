@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # A synthetic symmetric two-core MCU: both cores in one image (RP2350-like;
 # made up, no such MCU file is in mcu/). For the shared-state checks of
 # ADR-0031 P5: a single-core static may not be touched from both cores, a

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # F13, ADR-0037 (PX4 EKF2): the flight of return_home_and_land in a
 # 3.4 m/s wind with gusts: 30 m out in PositionHold, Return at 26 s, nobody
 # on the sticks. At 30 s, on the way home, the reported

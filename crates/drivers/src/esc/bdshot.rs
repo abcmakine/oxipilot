@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Bidirectional DShot (B11, ADR-0025): the ESC's reply on the motor wire.
 //!
 //! Written from the publicly documented protocol; no third-party code was

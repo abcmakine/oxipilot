@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Core events the pilot must see at once: an arm refusal and its reason,
 //! a refused command, a mode change, calibration progress, a thrust hop's
 //! start and end, the tilt cut-off, an arm without a position and a home

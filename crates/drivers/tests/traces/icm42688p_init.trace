@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # ICM-42688-P boot sequence (bank 0, soft reset, id, config, power on).
 # Written from the datasheet; to be replaced by a recording from hardware.
 > W 0x76 0x00            # REG_BANK_SEL = bank 0

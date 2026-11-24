@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Monotonic time types.
 //!
 //! By ADR-0003 this module **deliberately** does not offer a `now()` function.

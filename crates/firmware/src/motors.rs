@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Motor outputs: the one place that decides what goes to the ESCs.
 //!
 //! **Safety rules** (the board is powered through the ESCs, so with a

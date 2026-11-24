@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! u-blox UBX protocol: `NAV-PVT` decoding, receiver detection and boot
 //! configuration.
 //!

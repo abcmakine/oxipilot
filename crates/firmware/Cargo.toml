@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "firmware"
 description = "Autopilot firmware binary: the only place that connects the platform layer to the core."
-license = "GPL-3.0-or-later"
+license = "BSD-3-Clause"
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.94"

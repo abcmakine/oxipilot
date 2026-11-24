@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! ESC identification over the motor signal wires (ADR-0018, roadmap
 //! E14): read-only.
 //!

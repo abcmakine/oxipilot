@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! External simulator bridge protocol (`oxi-simlink`).
 //!
 //! The single common contract for connecting Gazebo, JSBSim or another simulator to the autopilot.

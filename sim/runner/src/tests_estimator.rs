@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Validation of the estimator in SITL against the ground truth.
 //!
 //! Scenarios: stationary on the ground, hover with fixed motors (no controller: the motors

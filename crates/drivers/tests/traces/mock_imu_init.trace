@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # mock-imu boot sequence (register map in src/imu/mock.rs).
 > R 0x0F -> 0x4F        # WHO_AM_I
 > W 0x10 0x01           # CTRL: start measurement

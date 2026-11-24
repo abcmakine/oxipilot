@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! What the vehicle tells the ground station about itself, in MAVLink
 //! words: the `SYS_STATUS` sensor bits, the `prearm: <reason>` line, the
 //! boot line with its reset cause, and the height message.
@@ -9,8 +9,8 @@
 //! gathers the facts (which sensor exists, which task is healthy, what the
 //! core's arm check said); this crate only turns them into messages.
 //!
-//! GPL because it reads the core's types (`RejectReason`, `ResetCause`,
-//! `State`); the Apache interface crates cannot depend on it (ADR-0004).
+//! It reads the core's types (`RejectReason`, `ResetCause`, `State`), so
+//! it sits on the platform side, not among the interface crates.
 //! `no_std`, allocation-free, no clock: every time is an argument.
 
 #![cfg_attr(not(test), no_std)]

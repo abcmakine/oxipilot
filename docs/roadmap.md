@@ -269,13 +269,13 @@ section instead of two per input; it changes the hotpath).
 
 | Id | Step | Who |
 |---|---|---|
-| G1 | CLA text under Turkish copyright law; linking exception text | owner |
+| G1 | CLA text under Turkish copyright law (the linking exception is not needed since ADR-0040) | owner |
 | G2 | Trademark application | owner |
 | G3 | First contact with the civil aviation authority on the certification test scope | owner |
 | G4 | İHATTYS adapter once the protocol is published | code, owner |
 | G5 | Ferrocene, requirements traceability, structural coverage | owner, code |
-| G6 | Commercial licence programme | owner |
-| G7 | `logdec` licence decision (GPL or split schema) | owner |
+| G6 | Commercial licence programme (no lever since ADR-0040: the code is BSD-3-Clause) | owner |
+| G7 | `logdec` licence decision: closed by ADR-0040 (everything is BSD-3-Clause) | owner |
 
 ## Open decisions
 

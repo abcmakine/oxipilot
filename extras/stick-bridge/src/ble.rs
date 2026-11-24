@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! The Bluetooth LE carrier of the vehicle link, on `btleplug` (MIT /
 //! Apache-2.0 / BSD-3-Clause). It only moves values: every
 //! [`tunnel::SPACING`] it writes what [`Uplink`] gives next to the up

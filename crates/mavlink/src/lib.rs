@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! MAVLink 2 (plan §5.7: the primary protocol; compatibility with the
 //! QGroundControl, Mission Planner and MAVSDK ecosystem).
 //!

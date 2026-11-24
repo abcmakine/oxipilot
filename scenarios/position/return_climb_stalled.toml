@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # F6, D7c (Betaflight's climb check): a Return whose climb cannot
 # complete. Up to 3.7 m in AltHold, 20 m out in PositionHold, then at 18 s
 # all four motors lose most of their thrust (0.415 of it: barely the

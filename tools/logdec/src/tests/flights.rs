@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Simulated flights with a replay log and the true body motion: what the
 //! analysis tests check against, and what `examples/sitl_flight.rs` writes
 //! for a look at the reports. The plants and the bench set-up are those of

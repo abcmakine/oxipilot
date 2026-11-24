@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0035: A geofence action in the air is not overridden while outside
 
 **Status:** Accepted (2026-11-21, owner via the coordinator; roadmap D7

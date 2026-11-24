@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0036: Touchdown handling
 
 **Status:** Accepted (2026-11-21, owner via the coordinator; work package

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! AKM AK09916 three-axis magnetometer on a plain I2C bus.
 //!
 //! Not verified on hardware as of 2026-11-21; written from the datasheet.

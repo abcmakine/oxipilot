@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Re-runs an input-complete log in the core (ADR-0006).
 //!
 //! The `Autopilot` is built from the header with the same configuration, each step record is

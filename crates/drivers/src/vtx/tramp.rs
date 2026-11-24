@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! IRC Tramp (analog video transmitter control).
 //!
 //! Written from the protocol as publicly described; Betaflight's driver

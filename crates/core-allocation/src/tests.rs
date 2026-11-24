@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Mixer tests: inverse, limits, airmodes, saturation order.
 
 extern crate std;

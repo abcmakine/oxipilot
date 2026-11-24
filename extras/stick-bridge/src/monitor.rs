@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! The monitor: what the operating system reports for each controller, as
 //! text. A line is printed when something changes: every axis as
 //! `controller:code=value` (-1000..1000, raw, no dead band) and the codes

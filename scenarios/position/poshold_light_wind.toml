@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Roadmap D5 in SITL: PositionHold in light wind on simulated GNSS and
 # compass. The pilot's transmitter is on throughout with the sticks
 # centred after the climb. Arm at 5 s, AltHold at 5.3 s, full throttle

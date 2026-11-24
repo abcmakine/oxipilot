@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The on-board flight log (ADR-0013).
 //!
 //! - **Control loop** ([`Feed`]): every step goes into a `BLOCK` (10 steps

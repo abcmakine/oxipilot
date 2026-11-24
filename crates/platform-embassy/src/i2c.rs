@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Register-level I2C master for the STM32F4 (the "v1" I2C peripheral),
 //! configured from the board image (instance, pins, AF), 400 kHz.
 //!

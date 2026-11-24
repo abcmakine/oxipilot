@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL2 (ADR-0036), H3: a stick take-off and a stick landing in AltHold on
 # the nano, barometer in propeller wash (the model of land_low_baro_wash:
 # 44 Pa per unit mean motor command on the floor, fading to nothing at

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! CAN bus (optional, `can` feature).
 //!
 //! For DroneCAN/Cyphal peripherals (GNSS, ESC telemetry, air data). For now

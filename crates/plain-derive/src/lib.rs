@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! `#[derive(Plain)]` for `oxi-plain` (ADR-0031, decision 4 as amended
 //! 2026-11-20).
 //!

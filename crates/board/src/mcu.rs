@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! MCU capability table schema (`mcu/*.toml`).
 //!
 //! The table is extracted once from the manufacturer's documents (clean-room

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL3 (ADR-0036): the IMU's ground cue must not end a landing in the air.
 # The nano takes off to 1.5 m on its barometer, then Land at 14 s in a
 # gusty wind (2 m/s, 1.5 m/s gusts), the accelerometer carrying 2 m/s^2 of

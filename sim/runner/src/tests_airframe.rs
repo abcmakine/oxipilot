@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The rate loop's defaults across vehicle classes (ADR-0030): the
 //! autopilot is told nothing about the plant (rotor reaction torque and
 //! output delay included) but, where a test says so, the effectiveness the

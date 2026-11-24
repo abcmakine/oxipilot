@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Timer PWM outputs (brushed motors), from the board image's output
 //! entries: pin, alternate function, timer instance and channel, all
 //! solved by boardlint. Nothing here knows a board; the frequency and the

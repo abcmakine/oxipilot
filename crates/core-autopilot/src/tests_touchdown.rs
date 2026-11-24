@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Touchdown handling (ADR-0036, HL2) at the `step()` contract: the level
 //! target and the cleared horizontal integrators from a suspected
 //! touchdown on, the way back when it was not one, the tilt limit near the

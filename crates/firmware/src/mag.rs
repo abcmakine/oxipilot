@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Compass on the I2C bus the board image names for `mag0`.
 //!
 //! The compass usually sits in the GNSS module, which may be absent,

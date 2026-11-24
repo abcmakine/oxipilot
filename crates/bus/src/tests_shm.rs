@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The `Shm` lane (ADR-0031 P6): two images over one region.
 //!
 //! The two "images" are the modules `image0` and `image1` below: each

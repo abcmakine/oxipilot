@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "oxi-bus"
 description = "Static message bus resolved at compile time: topics with fixed ring buffers, one cursor per subscriber."
-license = "GPL-3.0-or-later"
+license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,7 +16,7 @@ workspace = true
 # The binary provides the implementation: cortex-m "critical-section-single-core"
 # in the firmware, critical-section "std" on the host.
 critical-section.workspace = true
-# The word image of a message on the Smp lane (ADR-0031); Apache-2.0, no_std.
+# The word image of a message on the Smp lane (ADR-0031); no_std.
 oxi-plain.workspace = true
 
 # Model checking of the Smp cell: RUSTFLAGS="--cfg loom" (gate `loom`).

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Roadmap D7 in SITL, the Land action (ADR-0035): the flight of
 # geofence_breach_return, but the fence's configured action is Land. The
 # breach (between 13 and 16 s) forces the landing in place

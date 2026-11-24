@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Scenario parsing, validation and evaluation tests.
 
 use std::cell::RefCell;

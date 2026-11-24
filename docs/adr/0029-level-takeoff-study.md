@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0029: Level take-off: how established flight controllers do it
 
 **Status:** Accepted (2026-11-19) as a study. Its first design (a bounded

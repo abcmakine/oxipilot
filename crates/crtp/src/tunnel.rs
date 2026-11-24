@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! MAVLink 2 tunnelled in CRTP (ADR-0024 D4): one byte stream in each
 //! direction on [`port::MAVLINK`] channel [`CHANNEL`].
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Bosch BMP388 (and the register-compatible BMP390) barometer over I2C.
 //!
 //! Written from the public datasheets (BST-BMP388-DS001-07 rev 1.7,

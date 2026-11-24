@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! A log streamed live in LOGGING_DATA (#266), both sides.
 //!
 //! The log is a sequence of whole **records** (Oxipilot: `.oxl` frames).

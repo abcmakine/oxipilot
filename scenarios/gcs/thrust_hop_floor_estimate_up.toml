@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL3 (ADR-0036): the bench case with the vibration shift the other way
 # (-0.5 m/s^2 per unit command, 3 m/s^2 noise, the 44 Pa wash with a 1 s
 # lag): the height estimate climbs away above the floor, so the IMU's cue

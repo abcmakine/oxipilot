@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0030: PX4's rate loop and take-off handling instead of INDI
 
 **Status:** Accepted (2026-11-19). Supersedes ADR-0020. Amends ADR-0019

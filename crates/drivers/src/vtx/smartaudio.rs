@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! TBS SmartAudio (analog video transmitter control), versions 1, 2, 2.1.
 //!
 //! Written from the public SmartAudio description; Betaflight's driver was

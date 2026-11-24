@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Independent watchdog and the reset cause it leaves behind.
 
 /// A hardware watchdog that resets the processor unless fed in time.

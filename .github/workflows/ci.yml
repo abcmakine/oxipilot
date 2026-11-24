@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 #
 # CI gates (plan §6.5, A10). The logic of the gates lives in tools/ci/kapilar.sh;
 # it is only called in order here, so running the same command locally

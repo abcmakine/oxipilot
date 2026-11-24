@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Review item F1, ADR-0035 amendment: ARM_POS_REQ 1 is the strict
 # behaviour of PX4 (with a Return fence action) and ArduPilot (with a
 # circle fence). The receiver is off: the arm at 5 s is refused with

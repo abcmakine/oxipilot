@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Log download over MAVLink, the ground side: the standard LOG_* messages
 //! (LOG_REQUEST_LIST / LOG_ENTRY, LOG_REQUEST_DATA / LOG_DATA,
 //! LOG_REQUEST_END), so the vehicle side works with stock ground stations

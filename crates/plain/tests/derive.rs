@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! `derive(Plain)` and the primitive images: values round-trip, small
 //! fields share words, invalid patterns give no value.
 

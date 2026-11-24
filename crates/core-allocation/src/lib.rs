@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Control allocation (mixer) and saturation handling (ADR-0019).
 //!
 //! The vehicle plug-in gives an effectiveness matrix B (`core_vehicle::Effectiveness`:

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL3 (ADR-0036): the plant of thrust_hop_bench_floor_land (the bench
 # vehicle's vibration shift on the accelerometer, a lagging barometer
 # wash) flown up to 1.5 m by a commanded take-off and landed by Land. The

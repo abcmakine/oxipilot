@@ -1,8 +1,8 @@
 # Clean-room policy
 
-Purpose: to protect copyright cleanliness, which is the precondition of dual
-licensing. A single line of copied GPLv3 code permanently destroys the
-possibility of a commercial license.
+Purpose: to protect copyright cleanliness: all rights in the code stay with
+the project, which publishes it under BSD-3-Clause (ADR-0040). A single line
+of copied GPLv3 code cannot be published under that licence at all.
 
 This policy is read and accepted by everyone who contributes to the project.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Log destinations as a board capability (ADR-0028).
 //!
 //! The board file lists where the board can write its flight log and the

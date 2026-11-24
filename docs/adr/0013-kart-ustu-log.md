@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0013: Flight logging - one format, one policy, pluggable storage
 
 **Status:** Accepted (2026-11-14); amended 2026-11-15 (`LOG_MODE`, see "Amendment"), 2026-11-17 (pacing), 2026-11-18 (RC on a change, rate setpoint) and 2026-11-19 (destinations, ADR-0028)

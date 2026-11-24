@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Sensor and actuator drivers, generic over the HAL traits.
 //!
 //! Drivers are generic over `oxi-hal`'s `SpiDevice` / `I2c` traits (or fed

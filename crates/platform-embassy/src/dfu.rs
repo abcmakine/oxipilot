@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Reboot into the STM32 system bootloader (USB DFU) without the BOOT
 //! button, so a new firmware or board image can be flashed from the host.
 //!

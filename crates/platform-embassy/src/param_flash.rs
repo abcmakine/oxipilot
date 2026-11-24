@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Parameter storage in two flash sectors of the F405 (ADR-0034).
 //!
 //! The store logic (which slot is current, the trailer, the write order)

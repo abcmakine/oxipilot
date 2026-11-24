@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! ADC1 at register level: single software-started conversions for the
 //! battery monitor (roadmap B1), never from the control interrupt.
 //!

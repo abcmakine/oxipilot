@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Battery monitoring in closed loop (roadmap B2, ADR-0023): the simulated
 //! 4S 5 Ah pack (`sim_vehicles::battery`, 0.03 ohm: about 0.8 V of sag in
 //! a hover, 3 V at full throttle) against the core's rules.

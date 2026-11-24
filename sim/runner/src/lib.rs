@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! SITL runner.
 //!
 //! Physics, the vehicle model, the sensor models and the core run in **lockstep**: at each
@@ -7,9 +7,8 @@
 //! the simulation advances as fast as the processor allows (accelerated time).
 //! This is a direct payoff of ADR-0003's "time is an argument" rule.
 //!
-//! The conversion between simulation types (Apache `sim-*`) and core types (GPL
-//! `core-types`) is done in this crate; that is why this crate
-//! is GPL (ADR-0004 update).
+//! The conversion between simulation types (`sim-*`) and core types
+//! (`core-types`) is done in this crate.
 //!
 //! For now physics and control run at the same rate (1:1). Physics sub-steps
 //! (e.g. 4 kHz physics / 1 kHz control) will be added when needed.

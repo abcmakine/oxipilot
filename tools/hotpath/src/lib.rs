@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Control-step machine-code gate (ADR-0026).
 //!
 //! Reads the disassembly of the release firmware (`llvm-objdump -d -C`),

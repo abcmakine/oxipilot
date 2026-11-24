@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Syslink to a radio and power co-processor (ADR-0024) on the UART the
 //! board image names `syslink`, honouring the port's flow-control input.
 //!

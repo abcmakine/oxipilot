@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! One-wire half-duplex software UART on one GPIO pin: the ESC bootloader
 //! link on a motor signal wire (ADR-0018). 19200 baud, 8N1, idle high, LSB
 //! first.

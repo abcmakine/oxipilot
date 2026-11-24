@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Client tests against a scripted vehicle that loses messages. The
 //! end-to-end test against the real vehicle side (`oxi_log::download`
 //! over a flash image) is in `logdec`'s tests.

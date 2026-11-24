@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # On the synthetic symmetric two-core MCU: only hover_save on the second
 # core. Its topics (outputs, params_table) may cross once plain, but it
 # shares single-core state with the control interrupt and the links

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # No battery monitor at all (a board without the sensor, or USB power):
 # no battery event of any kind (B2).
 

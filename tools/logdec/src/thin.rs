@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! What a board in `LOG_MODE` 1 would have logged of a replay log.
 //!
 //! The same selection as the firmware's normal mode

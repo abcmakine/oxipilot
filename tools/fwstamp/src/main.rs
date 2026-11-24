@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! `fwstamp <firmware.bin>`: fills the firmware's integrity stamp in place
 //! (image length and CRC-32), so the board can check its own flash at boot.
 

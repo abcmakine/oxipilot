@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Sensor behaviour models.
 //!
 //! Each model produces a measurement from the true state (ground truth) and adds noise,

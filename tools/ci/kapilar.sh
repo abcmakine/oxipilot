@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 #
 # CI gates (plan §6.5, work package A10).
 #
@@ -102,7 +102,7 @@ kapi_nostd() {
 }
 
 kapi_bagimlilik() {
-    section "dependency direction (ADR-0003, ADR-0004)"
+    section "dependency direction (ADR-0003)"
     local c violation
 
     # Rule 1: the core cannot see the HAL, the platform or Embassy.
@@ -121,13 +121,6 @@ kapi_bagimlilik() {
         fail "core-compliance depends on another core crate: $(echo "$violation" | tr '\n' ' ')"
     fi
 
-    # An Apache-2.0 crate cannot depend on a GPL crate.
-    for c in $(members | grep -E '\|Apache-2\.0$' | cut -d'|' -f1); do
-        violation="$(tree_of "$c" | grep -E 'GPL' | cut -d'|' -f1 || true)"
-        if [[ -n "$violation" ]]; then
-            fail "Apache crate $c depends on GPL: $(echo "$violation" | tr '\n' ' ')"
-        fi
-    done
     echo "ok"
 }
 
@@ -151,6 +144,38 @@ kapi_lisans() {
         fail "dependency with no license stated: $(echo "$bad" | tr '\n' ' ')"
     fi
     echo "$(echo "$lines" | grep -c .) third-party packages scanned"
+
+    # The project's own licence (ADR-0040): every manifest and every SPDX
+    # header says BSD-3-Clause, and the text is the root LICENSE file.
+    section "own licence (ADR-0040)"
+    bad="$(git ls-files '*Cargo.toml' | while read -r f; do
+        # A manifest with no [package] (the workspace root) has no licence key.
+        grep -qE '^license = "BSD-3-Clause"$' "$f" ||
+            ! grep -qE '^\[package\]' "$f" || echo "$f"
+    done)"
+    if [[ -n "$bad" ]]; then
+        fail "manifest without license = \"BSD-3-Clause\": $(echo "$bad" | tr '\n' ' ')"
+    fi
+    bad="$(git grep -n 'SPDX-License-Identifier:' -- . ':!tools/ci/kapilar.sh' |
+        grep -v 'SPDX-License-Identifier: BSD-3-Clause' | cut -d: -f1,2 || true)"
+    if [[ -n "$bad" ]]; then
+        fail "SPDX header is not BSD-3-Clause: $(echo "$bad" | tr '\n' ' ')"
+    fi
+    bad="$(git ls-files '*.rs' '*.sh' '*.py' 'boards/*.toml' 'mcu/*.toml' |
+        while read -r f; do
+            head -n 2 "$f" | grep -q 'SPDX-License-Identifier: BSD-3-Clause' || echo "$f"
+        done)"
+    if [[ -n "$bad" ]]; then
+        fail "source file without an SPDX header: $(echo "$bad" | tr '\n' ' ')"
+    fi
+    if ! grep -q 'Redistribution and use in source and binary forms' LICENSE 2>/dev/null ||
+        [[ -n "$(git ls-files 'LICENSE-*' 'COPYING*')" ]]; then
+        fail "the root LICENSE must be the BSD-3-Clause text, and the only licence file"
+    fi
+    if ! grep -qE '^Copyright \(c\) [0-9]{4}(-[0-9]{4})?, [^<]+$' LICENSE 2>/dev/null; then
+        fail "the root LICENSE does not name its copyright holder"
+    fi
+    echo "ok"
 }
 
 kapi_yasakli() {

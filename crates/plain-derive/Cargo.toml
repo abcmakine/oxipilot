@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "oxi-plain-derive"
 description = "derive(Plain) for oxi-plain: generates the field-wise word conversion. No dependencies beyond the compiler's proc_macro."
-license = "Apache-2.0"
+license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

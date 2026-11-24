@@ -11,7 +11,7 @@ that changes is updated in place with the reason, not silently.
 | 0001 | Rust as the language |
 | 0002 | The control loop runs outside the async executor |
 | 0003 | The core is independent of the RTOS and the HAL |
-| 0004 | License layers (GPL core, Apache interfaces and models) |
+| 0004 | License layers (GPL core, Apache interfaces and models); superseded by 0040 |
 | 0005 | Zephyr not used |
 | 0006 | Determinism and replay |
 | 0007 | Enum dispatch for drivers and vehicles |
@@ -47,6 +47,7 @@ that changes is updated in place with the reason, not silently.
 | 0037 | The horizontal position stays valid on dead reckoning as PX4's EKF2: while a GNSS position or horizontal velocity was fused within 5 s (a refused position flies on its fused velocity), 1 s once the receiver contradicts both; the uncertainty under 3 m to become valid, 7.5 m to stay; the reset to GNSS 7 s after the last position fused |
 | 0038 | Optional host tools live in `extras/` (own workspaces, outside the gates and the main lock file); the first is a stick bridge: a radio as a USB game controller, `MANUAL_CONTROL` to the vehicle over a link the tool owns (serial or Bluetooth), all other MAVLink routed to a loopback UDP port; mapping in a data file; staged SB1 to SB4 |
 | 0039 | Whether arming needs Remote ID is a parameter, `RID_REQUIRED` (default true); off, the regulated profile runs without that one requirement, with a warning and a log entry; the bench profile is unchanged | Optional host tools live in `extras/` (own workspaces, outside the gates and the main lock file); the first is a stick bridge: a radio as a USB game controller, `MANUAL_CONTROL` to the vehicle over a link the tool owns (serial or Bluetooth), all other MAVLink routed to a loopback UDP port; mapping in a data file; staged SB1 to SB4 |
+| 0040 | The whole repository is BSD-3-Clause, one licence text, all rights with the project; supersedes 0004. No copyleft (the commercial licence has no lever) and no explicit patent grant; the Apache-to-GPL direction rule is gone, the core still cannot see the HAL (0003); OxiDeck and the third-party dependency policy are unchanged |
 
 The ADR files are in the repository: `docs/adr/` (file names are still
 Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).

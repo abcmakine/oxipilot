@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! ST LIS3MDL three-axis magnetometer over I2C.
 //!
 //! Not verified on hardware as of 2026-11-21; written from the datasheet.

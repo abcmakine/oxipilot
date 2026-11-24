@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! The arm and stop switches as pure logic (ADR-0038, decision 6; stage
 //! SB4): which command, if any, goes to the vehicle this turn.
 //!

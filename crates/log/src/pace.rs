@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! How much of the periodic data a normal-mode log takes, from the arm
 //! state (ADR-0013, amendment of 2026-11-17).
 //!

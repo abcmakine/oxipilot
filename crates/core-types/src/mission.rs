@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Mission items as the core sees them.
 //!
 //! A mission is uploaded as a whole (`Inputs::mission`) and is therefore in

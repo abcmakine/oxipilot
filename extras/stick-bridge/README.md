@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # stick-bridge
 
 A radio plugged into the computer as a USB game controller becomes the
@@ -42,7 +42,7 @@ Dependencies and their licenses: `gilrs-core` (Apache-2.0 OR MIT), `eframe`
 and `egui` (Apache-2.0 OR MIT), `serial2` (BSD-2-Clause OR Apache-2.0), `btleplug` (MIT / Apache-2.0 /
 BSD-3-Clause), `tokio` (MIT), `futures-util` and `uuid` (MIT OR
 Apache-2.0), `oxi-crtp` and
-`oxi-mavlink` (this repository, Apache-2.0), and what they pull in.
+`oxi-mavlink` (this repository, BSD-3-Clause), and what they pull in.
 
 The plan, the safety rules of the stick stream and the stages are in
 `docs/adr/0038-stick-bridge-and-extras.md` and in the book page

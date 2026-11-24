@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 #
 # STM32H7 family facts shared by mcu/stm32h743.toml and mcu/stm32h757.toml
 # (ADR-0033, schema S1 `[mcu] extends`). Not a chip table: no board names

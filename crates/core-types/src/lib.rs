@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Common types of the autopilot core.
 //!
 //! This crate defines the language that all layers of the core speak: time,

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # What the other flight controllers guard against that we do not (2026-11-21)
 
 A review of the work merged on 2026-11-21 (hop landing HL1, common drivers

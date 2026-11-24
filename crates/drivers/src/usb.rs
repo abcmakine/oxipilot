@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! USB device helpers that do not depend on a chip.
 //!
 //! [`OutWatch`] decides when a Synopsys OTG (STM32 `OTG_FS`) bulk OUT

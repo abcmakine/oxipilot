@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "platform-embassy"
 description = "STM32F4 platform layer: peripherals configured from the board image at boot, Embassy for I/O."
-license = "GPL-3.0-or-later"
+license = "BSD-3-Clause"
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.94"

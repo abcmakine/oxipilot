@@ -1,11 +1,11 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Driver catalog read from the driver manifest (`crates/drivers/manifest.toml`).
 //!
 //! Board files name drivers by id (`[sensor.imu0] type = "icm42688p"`,
 //! `[uart.usart2] default = "crsf"`). The ids are checked against the
 //! manifest itself, not a copy, so adding a driver to the manifest makes it
-//! usable on boards with no other change. This crate is Apache-2.0 and the
-//! driver crate GPL, so the manifest is read as data, never linked.
+//! usable on boards with no other change. This crate does not depend on the
+//! driver crate: the manifest is read as data, never linked.
 //!
 //! Only `id`, `bus`, `test_only`, `verified` and `other_buses` are read;
 //! the full manifest schema is

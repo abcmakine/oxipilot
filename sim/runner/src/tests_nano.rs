@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The nano class vehicle (ADR-0024 D3, roadmap CF6) at a 500 Hz loop:
 //! a 30 g brushed quad (`QuadParams::quad_nano`), barometer-only height
 //! (no GNSS, no compass: D5), flown only through MAVLink. D2 option A,

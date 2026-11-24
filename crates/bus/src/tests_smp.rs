@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The `Smp` lane (ADR-0031 P3): the contract tests of `tests.rs`, unchanged,
 //! run against it, then what only this lane has.
 

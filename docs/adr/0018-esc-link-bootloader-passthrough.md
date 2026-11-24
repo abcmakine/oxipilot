@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0018: ESC link: bootloader passthrough on the motor signal wire
 
 **Status:** Accepted (2026-11-17)

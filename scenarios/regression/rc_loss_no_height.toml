@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL2 (ADR-0036), H4: the nano without a barometer (no vertical
 # estimate) flown by RC in Stabilize; the RC goes silent at 9 s, 2.5 m up.
 # The failsafe descends level, but no height can tell it where the floor

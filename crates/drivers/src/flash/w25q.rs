@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Winbond W25Q SPI NOR flash (W25Q16..W25Q256 family; 3-byte addressing,
 //! so up to 16 MB), from the public datasheet.
 //!

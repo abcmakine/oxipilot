@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Validates board definitions against the MCU capability table (ADR-0008, levels 1-2).
 //!
 //! ```text

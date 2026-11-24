@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Usage error: there is no such MCU table (exit 2).
 [board]
 name = "Test"

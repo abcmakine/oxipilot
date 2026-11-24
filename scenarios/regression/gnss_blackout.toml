@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # GNSS goes completely silent between 1 and 2 s, then comes back. No fix
 # should arrive while it is off; the 10 Hz stream must resume when it is back on; other sensors must be unaffected.
 # The wind also checks that switching off a sensor does not change the physics (vehicle on the ground).

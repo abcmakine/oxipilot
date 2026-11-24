@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Cycle cost of the bus lanes on the board (feature `plain-bench`, off by
 //! default; ADR-0031 "the safe cell"): `Local` and `Smp` publish and
 //! latest, for a Vec3 and for the core's `Outputs`.

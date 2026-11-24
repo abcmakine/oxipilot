@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Six-degree-of-freedom rigid body and environment.
 
 use crate::math::{Quat, V3};

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Review items F3 and F13 in PositionHold: what a GNSS jump and its reset
 # do there. A hover at 10 m in PositionHold in light wind; at 20 s the GNSS
 # solution jumps 15 m north and stays there. The estimator's gate refuses

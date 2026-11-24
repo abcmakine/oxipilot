@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! A landing without a vertical estimate (ADR-0036, H4): neither a descent
 //! rate nor a touchdown can be read from a height, so the descent is held at
 //! a gentle sink thrust until the IMU says the ground carries the vehicle,

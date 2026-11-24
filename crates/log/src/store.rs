@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Flight logs on a block storage (ADR-0013): the writer policy and the
 //! reader, over the HAL's `Storage` (`Region::Log`), for any medium that
 //! erases in blocks (SPI NOR, internal flash; an SD backend fits too).

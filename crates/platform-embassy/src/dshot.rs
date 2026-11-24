@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! DShot output by CPU-timed GPIO ("bitbang"), from the board image's
 //! motor pins.
 //!

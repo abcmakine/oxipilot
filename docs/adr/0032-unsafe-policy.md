@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0032: Where `unsafe` is allowed, and how it is kept in view
 
 **Status:** Accepted (2026-11-21, owner's decision).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Model-checked tests of the `Smp` cell (ADR-0031 P3, gate `loom`).
 //!
 //! `RUSTFLAGS="--cfg loom" cargo test -p oxi-bus --release --lib`

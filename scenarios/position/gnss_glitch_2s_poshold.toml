@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # F13, ADR-0037 (PX4 EKF2): a hover at 10 m in PositionHold in a 3.4 m/s
 # wind with gusts and nobody on the sticks. At 20 s the reported position jumps
 # 15 m north for 2 s (its Doppler velocity stays right). The gate refuses

@@ -38,7 +38,7 @@ contribute: the developer guide in [`docs/book`](docs/book/src/SUMMARY.md)
 
 ![Layers and the dependency rule: the ground station talks MAVLink 2 only;
 firmware, sim-runner and host tools run the core; the core never depends
-on the HAL; Apache-2.0 crates never depend on GPL crates](docs/book/src/diagrams/layers.svg)
+on the HAL](docs/book/src/diagrams/layers.svg)
 
 The core (`core-*`) is a pure function of time and inputs; the firmware,
 the simulator and the replay tool are the only things that call it.
@@ -90,10 +90,10 @@ the developer guide.
     crates/core-*          core: estimation, control, allocation, vehicle, mission,
                            compliance, autopilot; no_std, NO HAL dependency, host-tested
     crates/bus, params, log, drivers, report, osd
-                           platform side (GPL): topics, parameter store, flight log,
+                           platform side: topics, parameter store, flight log,
                            drivers over the HAL traits, MAVLink reports, analog OSD
     crates/hal, board, mavlink, plain, crtp, esc
-                           interfaces (Apache-2.0): HAL traits, board files and image,
+                           interfaces: HAL traits, board files and image,
                            MAVLink 2, safe word conversion, Crazyflie link, ESC link
     crates/platform-*      Embassy (STM32F4) platform; host and HIL are placeholders
     crates/firmware        the binary: the only place everything is wired together;
@@ -136,8 +136,7 @@ precondition for golden-log comparison.
 
 ## License
 
-Two layers: the core is **GPL-3.0-or-later** (a commercial license is also
-available), the interface and tooling layer is **Apache-2.0**. Details:
-`docs/lisanslama.md` and ADR-0004.
+The whole repository is **BSD-3-Clause** (see `LICENSE`). Details:
+`docs/lisanslama.md` and ADR-0040.
 
 Contributions require a signed CLA (`CONTRIBUTING.md`).

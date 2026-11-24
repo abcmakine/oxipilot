@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- The log and replay loop. Hand-written; checked against
      crates/firmware/src/log.rs (LOG_MODE, Feed, encoder, writer),
      tools/logget, tools/logdec, tools/replay and

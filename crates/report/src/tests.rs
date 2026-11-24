@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Report tests: the bits a pre-flight card reads, the texts it parses.
 
 use super::*;

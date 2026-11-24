@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Vibration: gyro and accelerometer spectra over a window, the strongest
 //! lines per axis, the noise in frequency bands, and a `GYRO_LPF_HZ`
 //! recommendation with its reasoning (roadmap C8).

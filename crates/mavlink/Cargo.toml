@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "oxi-mavlink"
-description = "MAVLink 2 framing, CRC and the messages Oxipilot uses. no_std, allocation-free; Apache-2.0 so that ground stations can use it without copyleft."
-license = "Apache-2.0"
+description = "MAVLink 2 framing, CRC and the messages Oxipilot uses. no_std, allocation-free; ground stations can use it on its own."
+license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

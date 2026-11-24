@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Analog OSD, the part that is not the chip (ADR-0027).
 //!
 //! - [`settings`]: the OSD settings table. It is **not** in the core's

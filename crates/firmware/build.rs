@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Link layout of the firmware, from `memory.x` and, when one is named, a
 //! board definition.
 //!

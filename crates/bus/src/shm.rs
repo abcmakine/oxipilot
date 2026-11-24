@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! The [`Shm`] lane: the [`Smp`](crate::Smp) sequence ring laid out in a
 //! region of 32-bit words that several images map (ADR-0031, stage P6).
 //!

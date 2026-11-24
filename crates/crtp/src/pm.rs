@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Power management and link reports from the nRF51, and the frames the
 //! STM32 sends to it.
 //!

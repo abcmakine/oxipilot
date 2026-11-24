@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The hop of thrust_hop_hard_touchdown.toml (0.72 on the nano plant, which
 # hovers at 0.70, OxiDeck's 1.5 s ramp and 1 s hold) without a barometer:
 # no vertical estimate, so neither Land's descent rate nor its touchdown

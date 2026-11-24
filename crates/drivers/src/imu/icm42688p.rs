@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! TDK InvenSense ICM-42688-P 6-axis IMU over SPI.
 //!
 //! Written from the public datasheet (DS-000347); no vendor or third-party

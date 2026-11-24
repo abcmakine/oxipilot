@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! MAX7456 and AT7456E analog OSD, from the public MAX7456 datasheet.
 //!
 //! The SPI frame is a register byte followed by a data byte; a read sends

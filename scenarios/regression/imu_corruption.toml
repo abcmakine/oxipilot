@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # IMU samples arrive as NaN for 0.5 s. The core's plausibility check must
 # report every corrupt sample as `SensorRejected`; the event must
 # stop when the corruption ends. A corrupt sample never enters the estimate.

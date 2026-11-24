@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Sustained narrow-band oscillation of the body rates: a limit cycle of
 //! the rate loop such as the 35..45 Hz yaw cycle of the props-off bench
 //! (E18, E19 notes).

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Types carrying the compliance module's configuration and decisions.
 //!
 //! These types live in `core-types` so that `core-compliance` depends on no

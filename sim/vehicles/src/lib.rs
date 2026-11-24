@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Simulation vehicle models.
 //!
 //! A vehicle model turns actuator commands into the force and torque acting on the body

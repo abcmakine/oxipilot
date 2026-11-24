@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # Ideas backlog: external review (2026-11-14)
 
 An experienced engineer heard a short description of the project and

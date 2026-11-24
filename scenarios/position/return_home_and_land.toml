@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Roadmap D6 in SITL: Return comes home and lands. The take-off of
 # poshold_light_wind (same wind, gusts, drag and wandering GNSS), then
 # the pilot flies away with full forward stick in PositionHold from 16 to

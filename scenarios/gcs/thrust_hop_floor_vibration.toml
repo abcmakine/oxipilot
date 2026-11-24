@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL3 (ADR-0036): the bench case of thrust_hop_bench_floor_land with the
 # vibration shift alone (+0.3 m/s^2 per unit command, 2 m/s^2 noise, no
 # barometer wash): the estimate 0.7 m under the floor and sinking at 0.3

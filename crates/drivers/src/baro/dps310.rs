@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Infineon DPS310 barometer over I2C.
 //!
 //! Written from the public datasheet; no vendor or third-party driver code

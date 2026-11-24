@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Sensor sample types.
 //!
 //! The abstraction is **at the measurement level**, not at the bus level. The core

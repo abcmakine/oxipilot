@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Oxipilot firmware for STM32F405 boards: sensors, control loop, DShot
 //! outputs (see `motors.rs` for the safety rules), USB MAVLink.
 //!

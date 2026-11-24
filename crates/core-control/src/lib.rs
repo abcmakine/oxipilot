@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Control: attitude (P) → angular rate (PID) and vertical speed (PI).
 //!
 //! # The rate loop (ADR-0030)

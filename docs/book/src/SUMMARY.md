@@ -15,7 +15,7 @@
 - [Layers and the core contract](architecture/overview.md)
 - [Timing: control loop and I/O](architecture/timing.md)
 - [Validation: SITL, replay, HIL](architecture/validation.md)
-- [Licensing layers](architecture/licensing.md)
+- [Licensing](architecture/licensing.md)
 
 # Subsystems
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! A simple LiPo pack: the voltage follows the charge drawn and sags with
 //! the current through the pack's resistance.
 //!

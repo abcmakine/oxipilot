@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! InvenSense MPU-6000 6-axis IMU over SPI.
 //!
 //! Not verified on hardware as of 2026-11-21; written from the datasheet.

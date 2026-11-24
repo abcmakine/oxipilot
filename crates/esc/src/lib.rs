@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! ESC link over the motor signal wire (ADR-0018), read-only (roadmap E14).
 //!
 //! The BLHeli family of ESC bootloaders (BLHeli_S and Bluejay on SiLabs

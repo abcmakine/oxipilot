@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL3 (ADR-0036): the Crazyflie 2.1+ bench case of 2026-11-21. A 65 %
 # hop (ramp 2.5 s, hold 0.5 s) on a nano that hovers just under it
 # (thrust scale 1.08: hover 0.648), so it barely lifts and the hop ends

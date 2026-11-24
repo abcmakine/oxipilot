@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Discrete-time filters.
 //!
 //! The rate loop's D term (ADR-0030) takes the derivative of the filtered

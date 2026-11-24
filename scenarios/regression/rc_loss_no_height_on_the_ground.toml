@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # HL2 (ADR-0036), H4: armed on the floor, no barometer, the stick a little
 # up (Stabilize counts it as a take-off without a height: losing torque in
 # the air is the worse mistake) but not enough to lift; the RC goes

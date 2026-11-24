@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Input-complete binary flight log (ADR-0006).
 //!
 //! The log carries enough **input** to run the core again: in the header the

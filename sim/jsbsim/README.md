@@ -28,7 +28,7 @@ tilt < 5°, touchdown speed < 2 m/s, disarmed at the end.
 
 ## Licence
 
-The files in this directory are Apache-2.0. JSBSim is LGPL-2.1 and runs as a **separate process**,
+The files in this directory are BSD-3-Clause, like the rest of the repository. JSBSim is LGPL-2.1 and runs as a **separate process**,
 talking over UDP; it does not enter any Oxipilot crate as a dependency
 (docs/lisanslama.md §3 is not affected).
 

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0015: Motor outputs, motor test, and RC arm and mode switches
 
 **Status:** Accepted (2026-11-14)

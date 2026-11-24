@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # Review item F3: an estimator heading reset is carried into the heading
 # the vehicle holds (PX4's reset handlers). PositionHold at 10 m in light
 # wind; at 20 s the field the compass sees turns by 60 degrees (steel or

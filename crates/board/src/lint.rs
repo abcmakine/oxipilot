@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Board definition lint: the first two levels of ADR-0008.
 //!
 //! 1. **Schema:** fields, pin names, whether the pin exists in the MCU table,

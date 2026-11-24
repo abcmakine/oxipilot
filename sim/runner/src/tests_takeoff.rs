@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Level take-off with the errors of a real small vehicle present
 //! (ADR-0029): per-motor thrust mismatch, a centre of gravity off the
 //! centre, a tilted floor, an accelerometer offset, gyro and accelerometer

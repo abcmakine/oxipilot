@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! End-to-end SITL tests: physics + sensors + core.
 //!
 //! Since the core has not armed yet, the meaningful end-to-end scenario is free

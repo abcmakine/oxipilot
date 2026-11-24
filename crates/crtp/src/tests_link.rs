@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: BSD-3-Clause
 //! Host tests of the syslink session (flow control, reports, one downlink
 //! packet per uplink packet, link alive) and of the MAVLink tunnel
 //! (pieces, reassembly through the MAVLink parser, loss, a start in the

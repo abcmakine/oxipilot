@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 //! Register-level USART for the STM32F4, configured from the board image
 //! (instance, TX/RX pins and their alternate function).
 //!

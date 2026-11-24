@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "core-types"
 description = "Common types of the autopilot core: time, units, Inputs/Outputs. Zero mandatory dependencies."
-license = "GPL-3.0-or-later"
+license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,7 +18,7 @@ workspace = true
 serde = { workspace = true, optional = true }
 libm.workspace = true
 # Optional and OFF by default: the word image of the message types that may
-# cross a core (ADR-0031, the Smp lane). Apache-2.0, no_std, no unsafe.
+# cross a core (ADR-0031, the Smp lane). no_std, no unsafe.
 oxi-plain = { workspace = true, optional = true }
 
 [features]

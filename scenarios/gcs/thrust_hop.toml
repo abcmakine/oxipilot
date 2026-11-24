@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause
 # The first flight of ADR-0024 as the owner plans it: a thrust hop, no
 # height estimate in the loop. The nano vehicle, no RC transmitter at all,
 # RC_NEED 0 (the ground station supervises), barometer only (no GNSS, no
