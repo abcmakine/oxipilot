@@ -75,6 +75,67 @@ pub struct McuDef {
     /// BC7d). Absent: the firmware links with its own `link/memory.x`.
     #[serde(default)]
     pub link: Option<LinkDef>,
+    /// The chip's ROM loader (`[rom_loader]`, ADR-0042): first install and
+    /// recovery.
+    #[serde(default)]
+    pub rom_loader: Option<RomLoaderDef>,
+    /// OxiBoot's flash layout on this chip (`[boot_layout]`, ADR-0042 part
+    /// 5), resolved and checked by [`crate::layout`].
+    #[serde(default)]
+    pub boot_layout: Option<BootLayoutDef>,
+}
+
+/// Ways a chip's ROM loader can be entered ([`RomLoaderDef::entry`]).
+pub const ROM_ENTRIES: &[&str] = &["boot0", "jump", "boot_add"];
+/// ROM loader protocols the host tool knows ([`RomLoaderDef::protocol`]).
+pub const ROM_PROTOCOLS: &[&str] = &["dfuse"];
+
+/// The `[rom_loader]` section: the loader in the chip's system memory.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RomLoaderDef {
+    /// Start of the system memory that holds it.
+    pub address: u32,
+    /// Its protocol over USB ([`ROM_PROTOCOLS`]).
+    pub protocol: String,
+    /// The ways in on this chip ([`ROM_ENTRIES`]): the BOOT0 pin, a
+    /// software jump, the boot-address option bytes.
+    pub entry: Vec<String>,
+    /// Compared with the manufacturer's document (AN2606).
+    #[serde(default)]
+    pub verified: bool,
+}
+
+/// The `[boot_layout]` section: every region as a list of `[flash]` sector
+/// numbers (ADR-0042 part 5). [`crate::layout::resolve`] turns it into
+/// addresses and checks it.
+#[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BootLayoutDef {
+    /// A short name of the layout (`"L1"`); it enters the layout id.
+    pub name: String,
+    /// OxiBoot's own region, from the first sector.
+    pub oxiboot: Vec<u8>,
+    /// Firmware slot A: the firmware runs here.
+    pub slot_a: Vec<u8>,
+    /// Firmware slot B (two-slot chips): at least slot A plus one sector,
+    /// for a swap with rollback.
+    #[serde(default)]
+    pub slot_b: Vec<u8>,
+    /// The board image's sector(s).
+    pub board_image: Vec<u8>,
+    /// The boot record (OxiBoot's state: request word, swap progress).
+    pub boot_record: Vec<u8>,
+    /// The parameter slots, slot 0 first, where the chip has no
+    /// `[param_store]` yet (the H743: its firmware keeps the parameters in
+    /// RAM until OB3; a `[param_store]` would move the Cube's store to
+    /// flash). With `[param_store]` this is left out, or equal to it.
+    #[serde(default)]
+    pub params: Vec<u8>,
+    /// Sectors deliberately left free (the F405's sector 11 in L1, the
+    /// staging area of OxiBoot's own update).
+    #[serde(default)]
+    pub spare: Vec<u8>,
 }
 
 /// The `[clock]` section: the core clock the PLL makes and the bus
@@ -382,6 +443,20 @@ pub struct FlashDef {
     /// Every sector in order; its index in this list is its number for
     /// the erase command.
     pub sectors: Vec<FlashSector>,
+    /// The smallest unit one program operation writes, bytes (F405: 4 at
+    /// x32 parallelism; H7: the 32-byte flash word). Absent: not given.
+    #[serde(default)]
+    pub program_bytes: Option<u32>,
+    /// Longest erase of the largest sector, ms (datasheet maximum).
+    /// Absent: not read yet.
+    #[serde(default)]
+    pub erase_ms_max: Option<u32>,
+    /// The flash corrects single-bit errors (H7).
+    #[serde(default)]
+    pub ecc: bool,
+    /// Banks that can be read while another is written (1: none).
+    #[serde(default)]
+    pub rww_banks: Option<u8>,
     /// Compared with the manufacturer's document.
     #[serde(default)]
     pub verified: bool,
@@ -395,6 +470,9 @@ pub struct FlashSector {
     pub origin: u32,
     /// Bytes.
     pub length: u32,
+    /// Bank (1-based) on a chip with several; absent: the only one.
+    #[serde(default)]
+    pub bank: Option<u8>,
 }
 
 /// The `[param_store]` section: the two slots of the power-safe store.
@@ -534,6 +612,14 @@ pub struct McuInfo {
     /// of two (VTOR; schema S1). Absent: [`ARCH_VECTOR_TABLE_ALIGN`].
     #[serde(default)]
     pub vector_table_align: Option<u32>,
+    /// The device id the chip reports (DBGMCU IDCODE `DEV_ID`, bits 11:0;
+    /// ADR-0042): OxiBoot and the host check a firmware's device-id TLV
+    /// against it.
+    #[serde(default)]
+    pub dev_id: Option<u16>,
+    /// Address of the register that holds [`McuInfo::dev_id`].
+    #[serde(default)]
+    pub dev_id_register: Option<u32>,
 }
 
 /// Capabilities of a pin.
@@ -696,6 +782,7 @@ pub fn check_table(mcu: &McuDef) -> Vec<String> {
         }
     }
     check_dma_form(mcu, &mut e);
+    check_boot(mcu, &mut e);
     if let Some(p) = &mcu.power {
         for s in &p.supplies {
             if !crate::board::SUPPLIES.contains(&s.as_str()) {
@@ -710,6 +797,91 @@ pub fn check_table(mcu: &McuDef) -> Vec<String> {
         }
     }
     e
+}
+
+/// ADR-0042 OB1: the device id, the ROM loader, the flash geometry and the
+/// boot layout ([`crate::layout::resolve`]).
+fn check_boot(mcu: &McuDef, e: &mut Vec<String>) {
+    let info = &mcu.mcu;
+    if let Some(d) = info.dev_id
+        && d > 0xFFF
+    {
+        e.push(format!("[mcu] dev_id = {d:#x}: DEV_ID has 12 bits"));
+    }
+    match (info.dev_id, info.dev_id_register) {
+        (Some(_), None) | (None, Some(_)) => {
+            e.push("[mcu] dev_id and dev_id_register are given together".into());
+        }
+        (Some(_), Some(r)) if r % 4 != 0 => {
+            e.push(format!("[mcu] dev_id_register = {r:#x}: not word aligned"));
+        }
+        _ => {}
+    }
+    if let Some(r) = &mcu.rom_loader {
+        if !ROM_PROTOCOLS.contains(&r.protocol.as_str()) {
+            e.push(format!(
+                "[rom_loader] protocol = \"{}\": unknown (known: {})",
+                r.protocol,
+                ROM_PROTOCOLS.join(", ")
+            ));
+        }
+        if r.entry.is_empty() {
+            e.push("[rom_loader] entry: empty (how is the loader reached?)".into());
+        }
+        for x in &r.entry {
+            if !ROM_ENTRIES.contains(&x.as_str()) {
+                e.push(format!(
+                    "[rom_loader] entry: \"{x}\" is not a way in (known: {})",
+                    ROM_ENTRIES.join(", ")
+                ));
+            }
+        }
+        let in_flash = mcu.memory.iter().any(|m| {
+            m.kind == "flash"
+                && r.address >= m.origin
+                && u64::from(r.address) < u64::from(m.origin) + u64::from(m.length)
+        });
+        if in_flash {
+            e.push(format!(
+                "[rom_loader] address = {:#x}: inside the main flash (the ROM loader is in system memory)",
+                r.address
+            ));
+        }
+    }
+    if let Some(f) = &mcu.flash {
+        if let Some(p) = f.program_bytes
+            && !p.is_power_of_two()
+        {
+            e.push(format!("[flash] program_bytes = {p}: a power of two"));
+        }
+        let banks = f.rww_banks.unwrap_or(1);
+        if banks == 0 {
+            e.push("[flash] rww_banks = 0: at least 1".into());
+        }
+        let given = f.sectors.iter().filter(|s| s.bank.is_some()).count();
+        if given != 0 && given != f.sectors.len() {
+            e.push("[flash] sectors: give `bank` on every sector or on none".into());
+        }
+        for (n, s) in f.sectors.iter().enumerate() {
+            if let Some(b) = s.bank
+                && (b == 0 || b > banks)
+            {
+                e.push(format!(
+                    "[flash] sector {n}: bank = {b}, the chip has {banks} (rww_banks)"
+                ));
+            }
+            if let Some(p) = f.program_bytes
+                && (s.origin % p != 0 || s.length % p != 0)
+            {
+                e.push(format!(
+                    "[flash] sector {n}: not on the program unit ({p} bytes)"
+                ));
+            }
+        }
+    }
+    if let Err(l) = crate::layout::resolve(mcu) {
+        e.extend(l);
+    }
 }
 
 fn check_memory(mcu: &McuDef, e: &mut Vec<String>) {

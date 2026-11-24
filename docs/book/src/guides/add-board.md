@@ -64,6 +64,24 @@ that the one firmware binary reads at boot. Background:
      firmware tries each by its identity register);
    - `[storage.<use>]` (`kind = "fram"`, `bus`, `cs`) and `[heater]`
      (`pin` and `active_low`, or `coprocessor = true`).
+   Every board also gives `[boot]`, what the project's bootloader OxiBoot
+   needs of it (ADR-0042; fields and image block in
+   [Boot layout and image format](../reference/boot-layout.md#board-facts-boot-in-boardstoml)):
+   - `rom_entry`: how the chip's ROM loader is reached on this board,
+     `button` (a BOOT button held at power-up), `pads` (two pads to
+     bridge), `coprocessor` (only through another chip) or `none` (not by
+     hand); the guide and the host tool's prompt use it;
+   - only when they differ from the defaults: `led` and `led_active_low`
+     (default `board.led`), `button` with `button_level` (`low`/`high`, a
+     pin held at reset to stay in OxiBoot), `vbus` (USB VBUS sense pin;
+     default the chip's OTG pin), `wait_ms` (wait with USB power, default
+     5000, at most 60000);
+   - `[boot.interim]` only for a board still loaded through the
+     bootloader it shipped with (today the Cube Orange): `loader`,
+     `board_id`, `stay_register`, `stay_value`, `params`. It is deleted
+     when OxiBoot replaces that bootloader.
+   The chip's flash layout is not a board fact: it is the MCU table's
+   `[boot_layout]`, shared by every board on the chip.
    Unknown fields are rejected, so a typo is an error, not a default.
 4. **IMU rotation.** One of `cw0`, `cw90`, `cw180`, `cw270`, `cw0_flip`,
    `cw90_flip`, `cw180_flip`, `cw270_flip`: the chip's mounting in its own
@@ -170,3 +188,5 @@ that the one firmware binary reads at boot. Background:
 | A sensor or UART driver that has not run on a board yet (no `verified = true` in `crates/drivers/manifest.toml`) | `boardlint` (warning); run it on the desk, then mark it in the manifest |
 | Rotation, motor order, crystal frequency | only the desk (a wrong crystal: USB does not enumerate) |
 | Firmware built for another `app_offset`, a `loop_hz` the firmware does not run | boot fault, arming refused |
+| `[boot]`: an unknown `rom_entry`, a pin not in the MCU table, a button without its level, an interim without the shipped bootloader's offset | `boardlint` |
+| `[boot_layout]` of the MCU table: overlap, a hole, a parameter sector inside a slot, slot B too small for a swap | `boardlint` (for every board on the chip) |

@@ -146,6 +146,54 @@ fn two_outputs_needing_the_same_dma_stream_are_rejected() {
     );
 }
 
+fn boot_mcu() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mcu_boot")
+}
+
+#[test]
+fn boot_table_mistakes_are_rejected_on_the_real_f405_table() {
+    expect_rejected(
+        "boot_bad",
+        real_mcu(),
+        &[
+            "boot.rom_entry = \"magic\": unknown",
+            "boot.button = \"PZ9\": not a pin of the stm32f405 table",
+            "boot.button_level is required with boot.button",
+            "boot.wait_ms = 65000",
+            "boot.interim.stay_register = \"rtc_bkp7\": unknown",
+            "boot.interim.params = \"flash\": unknown",
+            "boot.interim: a shipped bootloader keeps the flash below the firmware",
+        ],
+    );
+}
+
+#[test]
+fn a_bad_boot_layout_is_reported_for_a_board_on_its_chip() {
+    expect_rejected(
+        "layout_bad",
+        boot_mcu(),
+        &[
+            "mcu/badlayout.toml: [mcu] dev_id = 0x1413: DEV_ID has 12 bits",
+            "[mcu] dev_id and dev_id_register are given together",
+            "[rom_loader] protocol = \"xmodem\": unknown",
+            "[rom_loader] entry: \"boot1\" is not a way in",
+            "[rom_loader] address = 0x8000000: inside the main flash",
+            "[flash] program_bytes = 3: a power of two",
+            "board_image: sector 4 is already in slot_a",
+            "params[0]: parameter sector 3 is inside slot_a",
+            "oxiboot: must start at sector 0",
+            "slot_b: 0x8000 bytes, a swap needs slot A",
+        ],
+    );
+}
+
+#[test]
+fn a_good_boot_table_on_a_good_layout_passes() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boot_boards/good_boot.toml");
+    let (code, output) = run_boardlint(&boot_mcu(), &[file]);
+    assert_eq!(code, 0, "{output}");
+}
+
 #[test]
 fn schema_s1_mistakes_are_rejected_on_the_real_h7_table() {
     expect_rejected(

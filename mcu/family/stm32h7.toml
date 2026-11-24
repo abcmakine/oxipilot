@@ -65,6 +65,38 @@ origin = 0x08100000
 length = 0x100000
 verified = false
 
+# --- Flash as erase sectors (ADR-0042 OB1) ---
+#
+# Two banks of eight 128 KB sectors (the [[memory]] BANK_1 and BANK_2
+# above), a 32-byte flash word with ECC, each bank readable while the
+# other is written. The list index is used as the sector number of the
+# layout; the erase command takes the bank and the sector within it
+# (index modulo 8). From ADR-0042 part 5 and the metadata's flash regions;
+# RM0433 not opened (sector erase time not read: left out).
+[flash]
+verified = false
+program_bytes = 32
+ecc = true
+rww_banks = 2
+sectors = [
+  { origin = 0x08000000, length = 0x20000, bank = 1 },  # bank 1, sector 0
+  { origin = 0x08020000, length = 0x20000, bank = 1 },  # bank 1, sector 1
+  { origin = 0x08040000, length = 0x20000, bank = 1 },  # bank 1, sector 2
+  { origin = 0x08060000, length = 0x20000, bank = 1 },  # bank 1, sector 3
+  { origin = 0x08080000, length = 0x20000, bank = 1 },  # bank 1, sector 4
+  { origin = 0x080A0000, length = 0x20000, bank = 1 },  # bank 1, sector 5
+  { origin = 0x080C0000, length = 0x20000, bank = 1 },  # bank 1, sector 6
+  { origin = 0x080E0000, length = 0x20000, bank = 1 },  # bank 1, sector 7
+  { origin = 0x08100000, length = 0x20000, bank = 2 },  # bank 2, sector 0
+  { origin = 0x08120000, length = 0x20000, bank = 2 },  # bank 2, sector 1
+  { origin = 0x08140000, length = 0x20000, bank = 2 },  # bank 2, sector 2
+  { origin = 0x08160000, length = 0x20000, bank = 2 },  # bank 2, sector 3
+  { origin = 0x08180000, length = 0x20000, bank = 2 },  # bank 2, sector 4
+  { origin = 0x081A0000, length = 0x20000, bank = 2 },  # bank 2, sector 5
+  { origin = 0x081C0000, length = 0x20000, bank = 2 },  # bank 2, sector 6
+  { origin = 0x081E0000, length = 0x20000, bank = 2 },  # bank 2, sector 7
+]
+
 [[memory]]
 name = "DTCM"
 kind = "ram"

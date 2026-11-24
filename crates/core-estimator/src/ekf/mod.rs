@@ -13,12 +13,26 @@
 //! - [`covariance`]: the nominal prediction and the block-form covariance
 //!   prediction (and the dense reference).
 //! - [`fuse`]: one scalar fusion with EKF2's gate and variance checks.
-//! - [`output`]: the output predictor's data.
+//! - [`output`]: the output predictor.
+//! - [`buffer`]: the fixed-size ring buffers (package E2).
+//! - [`imu`]: IMU increments, down-sampling, clipping (E2).
+//! - [`init`]: tilt alignment and the initial variances (E2).
+//! - [`baro`]: barometer height fusion (E2).
+//! - [`health`]: variance and state limits, numerical faults, bias
+//!   inhibition, bad accelerometer (E2).
+//! - [`filter`]: the filter behind the boundary of ADR-0041 part 6:
+//!   both halves, the queues, the correction (E2).
 //! - [`magtable`], [`magmodel`]: the world magnetic model tables
 //!   (placeholder values) and their lookup.
 
+pub mod baro;
+pub mod buffer;
 pub mod covariance;
+pub mod filter;
 pub mod fuse;
+pub mod health;
+pub mod imu;
+pub mod init;
 pub mod magmodel;
 pub mod magtable;
 pub mod output;
@@ -26,6 +40,8 @@ pub mod state;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_e2;
 
 #[cfg(any(
     all(feature = "ekf-22", feature = "ekf-18"),
@@ -103,10 +119,17 @@ pub const fn all_states(n: usize) -> u32 {
     if n >= 32 { u32::MAX } else { (1u32 << n) - 1 }
 }
 
-/// Bytes of RAM the filter's state of `N` error states takes in E1: the
-/// delayed half (state and covariance) and the output predictor. The
-/// IMU and observation queues (E2) come on top.
+/// Bytes of RAM of E1's part of the filter for `N` error states: the
+/// delayed state and covariance and the output predictor (with its
+/// history ring). The whole filter is [`filter_ram_bytes`].
 #[must_use]
 pub const fn ram_bytes<const N: usize>() -> usize {
     core::mem::size_of::<Delayed<N>>() + core::mem::size_of::<output::OutputPredictor>()
+}
+
+/// Bytes of RAM of the whole filter of `N` error states (package E2):
+/// both halves, the IMU and observation queues and the correction.
+#[must_use]
+pub const fn filter_ram_bytes<const N: usize>() -> usize {
+    core::mem::size_of::<filter::Ekf<N>>()
 }
