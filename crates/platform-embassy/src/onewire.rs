@@ -47,11 +47,30 @@ pub const BAUD: u32 = 19_200;
 /// Timer ticks per bit.
 pub const TICKS_PER_BIT: u8 = 5;
 /// APB1 timer clock (TIM7), Hz.
+#[cfg(feature = "stm32f4")]
 const TIMER_HZ: u32 = 84_000_000;
 /// Auto-reload for one tick: 874 (96 kHz).
+#[cfg(feature = "stm32f4")]
 const ARR: u16 = {
     let v = TIMER_HZ / (BAUD * TICKS_PER_BIT as u32) - 1;
     assert!(v < 0x1_0000 && TIMER_HZ.is_multiple_of(BAUD * TICKS_PER_BIT as u32));
+    #[allow(clippy::cast_possible_truncation, reason = "checked above")]
+    let a = v as u16;
+    a
+};
+/// TIM7's kernel clock (`[periph.tim7] clock`), Hz.
+#[cfg(feature = "stm32h7")]
+const TIM7: crate::family::Instance = match crate::family::TIM[7] {
+    Some(t) => t,
+    None => panic!("the MCU table has no [periph.tim7]"),
+};
+/// Auto-reload for one tick, rounded (200 MHz / 96 kHz is not whole: the
+/// tick is 0.02 % fast, far inside a UART's tolerance).
+#[cfg(feature = "stm32h7")]
+const ARR: u16 = {
+    let tick = BAUD * TICKS_PER_BIT as u32;
+    let v = (TIM7.clock_hz + tick / 2) / tick - 1;
+    assert!(v < 0x1_0000);
     #[allow(clippy::cast_possible_truncation, reason = "checked above")]
     let a = v as u16;
     a
@@ -314,7 +333,12 @@ pub fn start(pin: Pin) {
     SENDING.store(false, Ordering::Relaxed);
     #[cfg(feature = "stm32f4")]
     pac::RCC.apb1enr().modify(|w| w.set_tim7en(true));
-    // BC7d: the H7's TIM7 clock (RCC_APB1LENR) is not enabled yet.
+    // SAFETY: TIM7's RCC enable register and bit (MCU table), set once
+    // before the timer is programmed.
+    #[cfg(feature = "stm32h7")]
+    unsafe {
+        crate::periph::set_bit(TIM7.enable, u32::from(TIM7.bit));
+    }
     let t = pac::TIM7;
     t.cr1().modify(|w| w.set_cen(false));
     t.psc().write_value(0);

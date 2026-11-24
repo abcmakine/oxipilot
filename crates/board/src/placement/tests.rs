@@ -1004,7 +1004,7 @@ fn the_f405_inventory_has_every_class() {
     }
     assert_eq!(n.get(&SharedClass::SingleCore), Some(&34), "{n:?}");
     assert_eq!(n.get(&SharedClass::OneImage), Some(&114), "{n:?}");
-    assert_eq!(n.get(&SharedClass::NeedsWork), Some(&45), "{n:?}");
+    assert_eq!(n.get(&SharedClass::NeedsWork), Some(&47), "{n:?}");
     assert_eq!(n.get(&SharedClass::Const), Some(&3), "{n:?}");
 }
 

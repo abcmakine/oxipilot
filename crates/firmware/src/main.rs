@@ -527,11 +527,11 @@ fn clocks(hse_mhz: Option<u8>) -> embassy_stm32::Config {
     c
 }
 
-/// BC7d stub (ADR-0033): embassy's defaults (the internal oscillator, no
-/// PLL); the H7 clock and power setup (LDO, 400 MHz) comes with BC7d.
+/// The H7 clock tree from the MCU table's `[clock]` (ADR-0033 BC7d) and
+/// the board image's crystal.
 #[cfg(oxi_family = "stm32h7")]
-fn clocks(_hse_mhz: Option<u8>) -> embassy_stm32::Config {
-    embassy_stm32::Config::default()
+fn clocks(hse_mhz: Option<u8>) -> embassy_stm32::Config {
+    platform_embassy::clock::config(hse_mhz)
 }
 
 /// Creates and initialises the IMU named by the image, on the bus kind the
@@ -678,12 +678,14 @@ fn baro_status() -> StatusText {
 fn start_loop_timer(loop_hz: u16) {
     #[cfg(oxi_family = "stm32f4")]
     pac::RCC.apb1enr().modify(|w| w.set_tim6en(true));
-    // BC7d: on the H7 the enable bit is in APB1LENR and the prescaler
-    // follows its clock tree.
+    // The H7: TIM6's clock bit and kernel clock from the MCU table.
     #[cfg(oxi_family = "stm32h7")]
-    pac::RCC.apb1lenr().modify(|w| w.set_tim6en(true));
+    let psc = platform_embassy::clock::timer_1mhz(6).unwrap_or(0);
     let t = pac::TIM6;
+    #[cfg(oxi_family = "stm32f4")]
     t.psc().write_value(83); // 1 MHz
+    #[cfg(oxi_family = "stm32h7")]
+    t.psc().write_value(psc); // 1 MHz
     let period_us = 1_000_000 / u32::from(loop_hz.max(1));
     #[allow(
         clippy::cast_possible_truncation,
@@ -698,6 +700,9 @@ fn start_loop_timer(loop_hz: u16) {
     // (ADR-0002); USB is lowered below it so it can never delay a step.
     unsafe {
         let mut cp = cortex_m::Peripherals::steal();
+        // The M7: I-cache on, the DWT unlocked before its counter starts.
+        #[cfg(oxi_family = "stm32h7")]
+        platform_embassy::memory::init(&mut cp.SCB);
         cp.DCB.enable_trace();
         cp.DWT.enable_cycle_counter();
         cp.NVIC.set_priority(pac::Interrupt::TIM6_DAC, 0x10);

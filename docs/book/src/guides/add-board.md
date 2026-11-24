@@ -7,20 +7,24 @@ that the one firmware binary reads at boot. Background:
 
 ## Steps
 
-1. **Is the MCU supported?** Only the STM32F405 has a platform layer
-   (`crates/platform-embassy`) and a capability table (`mcu/stm32f405.toml`).
-   The STM32H743 and H757 have tables (`mcu/stm32h743.toml`,
-   `mcu/stm32h757.toml`, sharing `mcu/family/stm32h7.toml`; ADR-0033), so
-   boards on them are linted and get an image, but no firmware runs on
-   them yet. A new MCU is a port: a platform crate, a memory layout, a
-   table in `mcu/` and a firmware build; that is far more than this guide.
+1. **Is the MCU supported?** The firmware is built per MCU table, one
+   `mcu-<name>` feature each ([Building for an MCU family](../subsystems/firmware-boot.md#building-for-an-mcu-family)):
+   the STM32F405 (`mcu/stm32f405.toml`, the flying firmware) and the
+   STM32H743 (`mcu/stm32h743.toml` with `mcu/family/stm32h7.toml`; its
+   firmware builds and links since ADR-0033 BC7d, but has not run on a
+   board). The STM32H757 has a table (`mcu/stm32h757.toml`), so its boards
+   are linted and get an image, but no firmware feature yet. A new chip of
+   a supported family is a table in `mcu/` and a feature; a new family is
+   a port (a platform family directory, its table entries, a firmware
+   feature), far more than this guide.
 2. **Collect the facts** from the board, its schematic or the maker's
    documentation: MCU, crystal, every SPI/I2C bus and its pins, every
    UART that reaches a pad (with the silkscreen label), the sensors with
    chip select or address, the motor pads in the maker's numbering, the
-   status LED. Using another firmware's target file for where a part is
-   wired is allowed as a hint only and goes into the reading log of
-   `docs/temiz-oda-politikasi.md` ([Clean-room policy](../contributing/clean-room.md)).
+   status LED. PX4's board configuration for the same board, where PX4
+   has one, may be read as a hint for where a part is wired (the
+   project's single reference, DL57); every such read goes into the
+   reading log of `docs/temiz-oda-politikasi.md` ([Clean-room policy](../contributing/clean-room.md)).
    The header comment of `boards/geprc-f405-hd.toml` shows how to record
    the sources.
 3. **Write `boards/<uid>.toml`** with the sections:
@@ -61,17 +65,19 @@ that the one firmware binary reads at boot. Background:
    - `[storage.<use>]` (`kind = "fram"`, `bus`, `cs`) and `[heater]`
      (`pin` and `active_low`, or `coprocessor = true`).
    Unknown fields are rejected, so a typo is an error, not a default.
-4. **IMU rotation.** Use the name Betaflight uses for this board's gyro
-   alignment (`GYRO_1_ALIGN` in its target, or `align_gyro` in a CLI dump):
-   `cw0`, `cw90`, `cw180`, `cw270`, `cw0_flip`, `cw90_flip`, `cw180_flip`,
-   `cw270_flip` mean exactly Betaflight's `sensor_align_e` values
-   (`oxi_board::image::mount_rotation`). If there is no such source,
-   derive it from the chip's pin-1 mark and the arrow on the board, then
-   verify it on the desk (step 8).
-5. **MCU table.** Every pin function the board uses must be in
-   `mcu/stm32f405.toml` (alternate function numbers, timer options of
-   motor pins, DMA requests). The table lists only what boards here use;
-   add an entry for a new pin from ST's DS8626 / RM0090. New entries stay
+4. **IMU rotation.** One of `cw0`, `cw90`, `cw180`, `cw270`, `cw0_flip`,
+   `cw90_flip`, `cw180_flip`, `cw270_flip`: the chip's mounting in its own
+   z-up frame, turned clockwise seen from above, `_flip` upside down
+   (`oxi_board::image::mount_rotation` defines each). Derive it from the
+   chip's pin-1 mark and the arrow on the board (or the maker's
+   documentation), then verify it on the desk (step 8).
+5. **MCU table.** Every pin function the board uses must be in its MCU
+   table (`mcu/stm32f405.toml`, or `mcu/family/stm32h7.toml` for the H7
+   chips): alternate function numbers, timer options of motor pins, DMA
+   requests. The table lists only what boards here use; add an entry for
+   a new pin from ST's datasheet and reference manual (DS8626 / RM0090 for
+   the F405; the H7 entries so far come from `stm32-metapac`'s chip
+   metadata, ADR-0033). New entries stay
    `verified = false` until compared with the documents, and boardlint
    warns about a board that uses them. A new MCU table also says in
    `[mcu] gpio_dma` which DMA controllers can read the GPIO ports and
@@ -90,7 +96,13 @@ that the one firmware binary reads at boot. Background:
    `[[memory]]`, the shared peripherals (`[periph.<name>]`), the reset
    flags and, on a chip with a DMA request multiplexer, `[dma_mux]` with
    `request` numbers in place of fixed `options`; members of one family
-   share a file through `[mcu] extends` (`mcu/family/stm32h7.toml`).
+   share a file through `[mcu] extends` (`mcu/family/stm32h7.toml`). A
+   family whose platform code reads its numbers from the table (the H7,
+   ADR-0033 BC7d) also gives `[clock]` (core clock, bus dividers, PLL Q,
+   voltage scale), `[link]` (the `[[memory]]` regions of the image, the
+   data and the stack: the firmware's `memory.x` is generated from them)
+   and, per `[periph.*]` the drivers use, its `enable` bit and kernel
+   `clock`.
 6. **Lint and build the image:**
 
    ```sh
@@ -106,7 +118,9 @@ that the one firmware binary reads at boot. Background:
    default) against `crates/firmware/tasks.toml` (`--tasks` names another
    manifest). It writes `target/boards/<uid>.oxb` (`OXB1`, image version 4,
    CRC-32).
-7. **Flash** the firmware (if not already) and the image to sector 11:
+7. **Flash** (an F405 board) the firmware (if not already) and the
+   image to sector 11; where an H7 board keeps its image is ADR-0033
+   BC7e's, not settled yet:
 
    ```sh
    dfu-util -a 0 -s 0x080E0000 -D target/boards/<uid>.oxb
