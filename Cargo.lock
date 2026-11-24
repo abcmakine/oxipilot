@@ -255,6 +255,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "magtable"
+version = "0.0.1"
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
