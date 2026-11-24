@@ -222,9 +222,9 @@ pub fn boot_text() -> &'static str {
     }
 }
 
-// The table must fit the store, or saving would silently do nothing: 46
-// parameters take 976 of the 1024 bytes the store had. Adding parameters
-// beyond this fails the build, not a flight.
+// The table must fit the store, or saving would silently do nothing (the
+// store had 1024 bytes, then 2048, 4096 since DL124: room for 194).
+// Adding parameters beyond this fails the build, not a flight.
 const _: () = assert!(
     oxi_params::STORAGE_OVERHEAD + core_autopilot::params::COUNT * oxi_params::ENTRY_LEN
         <= param_flash::MAX_LEN
@@ -244,15 +244,19 @@ pub fn fits() -> bool {
 /// a slot of a newer format, ADR-0034 E1b), not the automatic one.
 pub fn save(deliberate: bool) {
     let Some(p) = TABLE.latest() else { return };
-    let mut b = [0u8; param_flash::MAX_LEN];
-    if p.encoded_len() > b.len() {
+    if p.encoded_len() > param_flash::MAX_LEN {
         return;
     }
-    let n = p.encode(&mut b);
     // The OSD settings share the sector: every save writes both records.
     let mut o = [0u8; param_flash::OSD_MAX_LEN];
     let m = crate::osd::encode(&mut o);
-    let _ = param_flash::request_save(&b[..n], &o[..m], deliberate);
+    // The table is encoded straight into the platform's save buffer (no
+    // copy of the image on this stack, DL124).
+    let encode = |b: &mut [u8]| {
+        let n = p.encode(b);
+        (n > 0).then_some(n)
+    };
+    let _ = param_flash::request_save(encode, &o[..m], deliberate);
 }
 
 /// Read-only platform parameters after the core's: `SERn_ALLOW`, the

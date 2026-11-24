@@ -21,7 +21,7 @@ pub struct Sector {
 }
 
 /// Bytes kept for the core's table (the table needs a few hundred).
-pub const MAX_LEN: usize = 2048;
+pub const MAX_LEN: usize = 4096;
 /// Bytes kept for the OSD settings record, right after the core's.
 pub const OSD_MAX_LEN: usize = 512;
 /// A slot's payload: both records.
@@ -71,7 +71,7 @@ impl Flash for NoStore {
 /// # Errors
 /// Always [`FlashError::NoStore`].
 pub fn request_save(
-    _blob: &[u8],
+    _encode: impl FnOnce(&mut [u8]) -> Option<usize>,
     _osd: &[u8],
     _deliberate: bool,
 ) -> Result<core::convert::Infallible, FlashError> {
