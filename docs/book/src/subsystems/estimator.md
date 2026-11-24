@@ -273,7 +273,9 @@ heading is reset to the compass (F9).
 field has a 4.4° declination and the position scenarios measure the
 heading 4.6° off the truth with it; PositionHold and Return are not
 disturbed by it (GNSS gives the position). PX4 takes the declination
-from a world magnetic model at the GNSS position; that is roadmap D11.
+from a world magnetic model at the GNSS position; the model's table and
+lookup exist now ([below](#world-magnetic-model), ADR-0041 package E4),
+and package E5 connects them to the filter.
 
 `MAG_OFF_X/Y/Z` (Gauss, hard iron) and `MAG_SCALE_X/Y/Z` (diagonal soft
 iron and axis gains) hold the compass calibration; the estimator uses
@@ -317,6 +319,54 @@ fitted: on a small quad it is the smallest term and
 the least well determined by a hand-held run; the diagonal is, because
 the calibration demands readings in all eight octants. The MAVLink side:
 [MAVLink contract](../reference/mavlink.md#compass-calibration).
+
+## World magnetic model
+
+Where the declination comes from (ADR-0041, decision 5): with a GNSS
+position, from the World Magnetic Model at that position, as EKF2 does by
+default. `core_estimator::magmodel::lookup(lat_1e7, lon_1e7)` returns the
+declination, inclination (both rad) and total strength (Gauss) by
+bilinear interpolation of a table on EKF2's grid: 10 degrees, latitude
+-90..90 by longitude -180..180, 19 x 37 points, three `i16` tables
+(0.01 degree, 0.01 degree, 10 nT), 4218 bytes. The declination's corners
+are unwrapped across +-180 degrees before they are interpolated. A
+position off the globe or a non-finite one gives `MagField::NEUTRAL`
+(strength 0, `is_known()` false); the lookup does not panic and uses no
+`f64`. It is made when the position moves, not per step.
+
+How good the 10-degree grid is, against the model itself on a 1-degree
+grid: declination within 2.2 degrees up to 50 degrees of latitude and up
+to 10 degrees near the south magnetic pole (55 to 60 S); inclination 3.6
+degrees; strength 560 nT. At the publisher's test points on the grid the
+lookup is exact to the table's rounding (0.00 degree, 4 nT).
+
+**The table is generated, not written.** `tools/magtable` (a host tool,
+`f64`, not part of the build) reads the public coefficient file
+`tools/magtable/data/WMM.COF`, evaluates the spherical-harmonic model
+itself (WGS84 geodetic to geocentric, degree 12, reference radius
+6371.2 km) at height 0 for the date `TABLE_YEAR`, and writes
+`crates/core-estimator/src/magmodel/table.rs`. Its tests check that the
+model reproduces the publisher's 112 test values and that the committed
+table equals the tool's output, so an edited table or a changed tool
+fails `cargo test`. The data's source, checksum and terms (public
+domain) are in `tools/magtable/data/README.md` and `docs/lisanslama.md`.
+
+**The model expires.** WMM2025 (epoch 2025.0) is valid until
+2029-12-31; the table is evaluated for 2027.5, the middle of that span,
+and leaves the secular change out (up to about 0.5 degree a year at high
+latitudes). When NOAA NCEI publishes WMM2030 (expected at the end of
+2029):
+
+1. Download the new coefficient file and test values from NCEI (only
+   from there), check the file's shape, replace the files in
+   `tools/magtable/data/` and update their URL, date, SHA-256 and terms
+   in its `README.md` and in `docs/lisanslama.md`.
+2. Set `TABLE_YEAR` and `EXPIRES` in `tools/magtable/src/lib.rs` (and
+   the test values the tool's and the lookup's tests name).
+3. `cargo run -p magtable -- --write`, then `cargo run -p magtable --
+   --report` to see the grid's error; `cargo test -p magtable -p
+   core-estimator`.
+4. A decision-log row for the new epoch.
 
 ## Rate split
 
