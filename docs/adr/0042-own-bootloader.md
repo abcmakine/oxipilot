@@ -10,7 +10,9 @@ packer and hand-over parts of BC7e).
 **Target boards (owner, 2026-11-24).** Ordinary flight controller
 boards. The GEPRC F405 is the first board to get OxiBoot and the bench
 board for its tests (its ROM loader, entered by its button, is the
-recovery path); the Cube Orange is the H7 target after it. The
+recovery path); the Cube Orange is the H7 target after it, in two
+stages (part 9.2): first under the bootloader it shipped with, as a
+stated interim, then OxiBoot. The
 Crazyflie 2.1 is treated as not at hand: every Crazyflie part below is
 marked **deferred** and is off the staged plan's critical path.
 Co-processors (the Crazyflie's nRF51, the Cube's IO processor) are one
@@ -190,7 +192,10 @@ Schema additions for a later package (OB1):
    slot A plus one sector when present.
 2. `boards/*.toml`: `[boot]` with `rom_entry` (`"button"`, `"pads"`,
    `"coprocessor"`, `"none"`), `led` (default the board's `led`),
-   `button` and `button_level`, `vbus`, `wait_ms`; into the image as a
+   `button` and `button_level`, `vbus`, `wait_ms`, and for a board still
+   under a shipped bootloader an `interim` entry (its stay request, for
+   example a backup register and value, and `params = "ram"`; the
+   Cube's stage 1, part 9.2); into the image as a
    new optional block (ADR-0033 S1 style: F405 images stay identical
    when it is absent).
 3. `app_offset` leaves the board files: the firmware's load address is
@@ -425,7 +430,7 @@ the station turns them into the same few words.
 | Board | Route | Risk without a probe |
 |---|---|---|
 | GEPRC F405 (first) | the ROM loader (software jump or BOOT button), then OxiBoot by DFU, then board image and firmware through OxiBoot | none if bench check G1 passes: the ROM loader by the button recovers any cut write |
-| Cube Orange (second) | route (a), the installer through the shipped bootloader, a one-time bridge (Decision 2) | none at any step except the two option-byte writes (steps 4 and 7 below): a cut there needs the probe, which is a precondition |
+| Cube Orange (second) | stage 1: the firmware through the shipped bootloader (ADR-0033 BC7e), nothing of it touched; stage 2: route (a), the installer through the shipped bootloader, a one-time bridge (Decision 2) | stage 1: none. Stage 2: none at any step except the two option-byte writes (steps 4 and 7 below); there is no probe, so a cut there can leave the Cube out of service until one is bought |
 | Crazyflie 2.1 (**deferred**) | the ROM loader by the firmware's software jump; by hand only through the nRF51's power-button sequence, not confirmed | unknown until its bench check; off the critical path |
 
 ### 9.1 GEPRC F405, step by step
@@ -440,7 +445,40 @@ the station turns them into the same few words.
 | 5 | the station downloads the firmware (region "firmware", slot A, sectors 4-8) | OxiBoot checks header, identity and hash, boots it; the heartbeat appears; the parameters are the ones from before |
 | 6 | the checks of "working" (below), then the old image in sector 11 is erased by OxiBoot (it becomes the staging area) | the board is entirely on our chain |
 
-### 9.2 Cube Orange, route (a): the one-time bridge
+### 9.2 Cube Orange: stage 1 under the shipped bootloader, stage 2 by the bridge
+
+**Stage 1, now (the owner's stated interim, not a design choice).** The
+firmware is loaded through the bootloader the Cube shipped with, as
+ADR-0033's BC7e plans it: an `.apj` packed with board id 1063, the board
+image carried in the same upload at its final address (sector 6,
+`0x080C0000`, the upload padded to it) because that bootloader erases
+every application sector, the parameters not kept in flash (defaults at
+each boot, said in the boot text). Nothing of the shipped bootloader is
+touched. The purpose is to see our firmware run on the H7. The firmware
+does not depend on which bootloader started it beyond what the tables
+say: slot A is `0x08020000` and the board image is in sector 6 under
+both; the Cube's board file carries, for stage 1 only, a `[boot]
+interim` entry (how to ask the shipped bootloader to stay: RTC backup
+register 0 and its hold value; parameters in RAM), and stage 2 deletes
+that entry. DL86's principle stands: a foreign bootloader is never the
+target state. **Stage 1 ends when stage 2 is verified** (9.3 passed on
+sector 0's OxiBoot, step 8).
+
+**Stage 2, later ("the proper version").** OxiBoot replaces the shipped
+bootloader only after (i) OxiBoot is proven on the GEPRC (OB4, OB5),
+where the ROM loader by its button recovers any failed write, and (ii)
+the Cube's read-only bench checks C2 to C6 show route (a) possible.
+
+**Risk statement.** The owner has no SWD probe. Route (c) therefore does
+not exist, and route (b) stays excluded. If the bench checks show (a)
+not possible, the Cube keeps its shipped bootloader (stage 1 continues)
+until a probe is at hand. Even with (a), a power cut during one of the
+two option-byte writes (steps 4 and 7) can leave the chip with no
+bootable address and no way in by hand: the Cube would be out of service
+until a probe is bought and connected, and its flash content (firmware,
+board image) would have to be written again through the probe. Each
+write takes a fraction of a second (to confirm in RM0433); the steps are
+run on a bench supply, not a battery, with the owner's word for each.
 
 The bridge exists only to cross from the shipped bootloader to OxiBoot;
 after step 8 nothing of the shipped bootloader is relied on or kept, and
@@ -451,14 +489,14 @@ is linked for bank 1 sector 7 (`0x080E0000`), the final one for
 
 | Step | Action | Board state after it | Way back |
 |---|---|---|---|
-| 0 | bench checks C1 to C6, the probe connected | unchanged | - |
+| 0 | bench checks C2 to C6 passed; GEPRC packages OB4 and OB5 done | stage 1 (shipped bootloader, our firmware) | - |
 | 1 | upload the installer `.apj` (board id 1063) through the shipped bootloader | shipped bootloader in sector 0, installer in the application area (the shipped bootloader erased the rest) | re-upload any `.apj` |
 | 2 | the installer reports over USB, read-only: read-out protection, write protection, `BOOT_ADD0`/`BOOT_ADD1`, flash size; it stops on anything that blocks the bridge (then route (c)) | unchanged | as step 1 |
 | 3 | the installer writes the staged OxiBoot into sector 7 and checks its hash | sector 0 still the shipped bootloader, which still boots the installer | as step 1 |
-| 4 | the installer sets `BOOT_ADD0` to sector 7 and resets | the chip boots the staged OxiBoot; the shipped bootloader is intact but unused. **A cut during the option-byte write: probe** | station "abort bridge": `BOOT_ADD0` back, shipped bootloader again |
+| 4 | the installer sets `BOOT_ADD0` to sector 7 and resets | the chip boots the staged OxiBoot; the shipped bootloader is intact but unused. **A cut during the option-byte write: out of service until a probe** | station "abort bridge": `BOOT_ADD0` back, shipped bootloader again |
 | 5 | the checks of "working" (below) on the staged OxiBoot, with a firmware downloaded into slot A by DFU | the board runs our chain from sector 7 | as step 4 |
 | 6 | with the owner's word: the station downloads the final OxiBoot (region "oxiboot", staged in bank 2); the staged copy checks it, erases sector 0, writes it, checks it | sector 0 holds OxiBoot; the chip still boots from sector 7, so a cut in this step only repeats it | repeat step 6 |
-| 7 | the staged copy sets `BOOT_ADD0` back to `0x08000000` and resets | OxiBoot boots from sector 0. **A cut during the option-byte write: probe** | probe |
+| 7 | the staged copy sets `BOOT_ADD0` back to `0x08000000` and resets | OxiBoot boots from sector 0. **A cut during the option-byte write: out of service until a probe** | a probe (none at hand) |
 | 8 | the short checks again on sector 0's OxiBoot, then it erases sector 7 (it becomes the boot record) and the bank-2 staging | the board is entirely on our chain; the shipped bootloader is gone | - |
 
 ### 9.3 What "working" means (before a bridge or an old image is removed)
@@ -519,11 +557,12 @@ GEPRC F405 (before OB4's first write):
   so one is bound); whether a fresh Windows needs a one-time binding (the
   station then ships it).
 
-Cube Orange (before OB7):
+Cube Orange (before OB7, stage 2; stage 1 needs none of them beyond ADR-0033's BC7e checks):
 
-- C1. A debug probe (SWD) is at hand and the Cube exposes the port
-  (whether the owner has one is not known yet: a precondition; without
-  it, no write).
+- C1. No SWD probe is at hand (owner, 2026-11-24): there is no route
+  (c), and the risk of the option-byte steps stands as stated in 9.2. If
+  a probe is bought later, whether the Cube exposes the port is checked
+  then.
 - C2. The shipped bootloader's `GET_DEVICE`: revision, board id 1063,
   flash size; whether it is a signed or "check firmware" build that
   would refuse the installer.
@@ -540,15 +579,16 @@ sequence, the debug adapter, the nRF51's version.
 
 ## 10. What this changes in ADR-0033
 
-- **BC7e** keeps its goal (the firmware boots on the Cube, MAVLink over
-  USB) and may still be run under the shipped bootloader, because slot A
-  of the H7 layout is the same `0x08020000`. It loses: the board image
-  appended to the firmware (the image goes to sector 6 at `0x080C0000`;
-  while the shipped bootloader is in place it is uploaded in the same
-  `.apj`, padded, and read from its final address from the start),
-  the reboot-to-bootloader by RTC hold value as the permanent path (it
-  stays only as the way to start the installer), and the `.apj` packer
-  as a permanent tool (it stays for the installer only).
+- **BC7e is not withdrawn: it is stage 1** (9.2), an interim under the
+  shipped bootloader, with its goal unchanged (the firmware boots on the
+  Cube, MAVLink over USB) and its `.apj` packer, board id 1063 and RTC
+  hold value. One change: the board image is not appended after the
+  firmware but uploaded in the same `.apj` at its final address (sector
+  6, `0x080C0000`), so the firmware reads it from the same place under
+  both bootloaders; slot A is `0x08020000` under both. The stage-1 facts
+  are the board file's `[boot] interim` entry, nothing in code. After
+  stage 1 the packer and the hold value stay in use only to start the
+  installer of stage 2.
 - **BC7f** is unchanged; OxiBoot leaves the sensor and peripheral rails
   in their reset state, so the firmware's power-switch handling is the
   same with either bootloader.
@@ -569,13 +609,13 @@ Each package fits one session. Gates always include `bicim`, `lint`,
 
 | Package | What, files | Tests | Gates | Done when |
 |---|---|---|---|---|
-| OB1 | Schema, layout and image format. `crates/board/src/mcu.rs` (`dev_id`, `[rom_loader]`, the H7 sector list, `[boot_layout]`), a new `crates/board/src/layout.rs`, `crates/board/src/fwstamp.rs` grown into the MCUboot header and TLV writer and reader (identity TLVs, hash TLV, the signature TLV's format fixed), the two USB id constants in `oxi-board`; `mcu/stm32f405.toml` (L1), `mcu/family/stm32h7.toml`, `mcu/stm32h743.toml`; `[boot]` in `boards/geprc-f405-hd.toml`, `boards/ornek-f405.toml`, `boards/cube-orange.toml`; `tools/boardlint`; `tools/fwstamp` as the packer; book `reference/` page for the layout | layout overlap and alignment, a parameter sector inside a slot refused, header and TLV round trip, the old 16-byte stamp still read, F405 board images identical without `[boot]`; `imgtool` reads a packed image (tried if available, else noted) | `boardlint`, `docs` | the tables carry the layout and the packer writes the format; nothing on a board changes |
+| OB1 | Schema, layout and image format (with the board file's `[boot] interim` entry for the Cube's stage 1). `crates/board/src/mcu.rs` (`dev_id`, `[rom_loader]`, the H7 sector list, `[boot_layout]`), a new `crates/board/src/layout.rs`, `crates/board/src/fwstamp.rs` grown into the MCUboot header and TLV writer and reader (identity TLVs, hash TLV, the signature TLV's format fixed), the two USB id constants in `oxi-board`; `mcu/stm32f405.toml` (L1), `mcu/family/stm32h7.toml`, `mcu/stm32h743.toml`; `[boot]` in `boards/geprc-f405-hd.toml`, `boards/ornek-f405.toml`, `boards/cube-orange.toml`; `tools/boardlint`; `tools/fwstamp` as the packer; book `reference/` page for the layout | layout overlap and alignment, a parameter sector inside a slot refused, header and TLV round trip, the old 16-byte stamp still read, F405 board images identical without `[boot]`; `imgtool` reads a packed image (tried if available, else noted) | `boardlint`, `docs` | the tables carry the layout and the packer writes the format; nothing on a board changes |
 | OB2 | OxiBoot for the F4 family. New `crates/oxiboot` (outside the workspace, in the `exclude` list of the root `Cargo.toml`): boot decision, header and identity check, jump, request word, wait rule, board-image reader with chip defaults, HSE from the image or measured, DFU through embassy-usb with MS OS 2.0 descriptors, regions "firmware" and "board" (and "oxiboot" staged in sector 11); `tools/ci/kapilar.sh` (gate `oxiboot`); the `unsafe` inventory; book `subsystems/` page | the decision table, a power cut at every write step, foreign images refused before erase | `oxiboot`, `unsafe`, `nostd` | OxiBoot builds for the F405 and fits 32 KB; the image reader's size is measured |
 | OB3 | Firmware side for L1. `crates/firmware/build.rs` and `link/memory.x` (slot A from the layout), `crates/firmware/src/main.rs` (request word, `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param 1 = 3), `crates/platform-embassy/src/board.rs` (`IMAGE_ADDR` from the layout), `crates/platform-embassy/src/dfu.rs` (the ROM jump only as an explicit second command), `app_offset` removed from `boards/geprc-f405-hd.toml` and `boards/cube-orange.toml` (the Crazyflie's stays until its deferred package); book `getting-started/board.md` and the flashing guide | address source tests; boot text | `boyut`, `hotpath` (the link address moves: baseline with the reason), `h7`, `boardlint`, `docs` | the firmware builds for L1 and for the H7 layout |
 | OB4 | **Bench, GEPRC (coordinator)**: G1 to G5, then 9.1 steps 1 to 6 | 9.3 on the board | all 16 (coordinator) | the GEPRC updates through OxiBoot; parameters survive |
 | OB5 | OxiBoot's own update on the F4 (9.4): region "oxiboot", the RAM writer, the station's flow; then on the GEPRC (coordinator) | a cut at each step on the host; on the board, an OxiBoot update and a deliberate cut recovered by the button | `oxiboot`, `unsafe` | OxiBoot updates itself on the GEPRC |
-| OB6 | OxiBoot for the H7 family (HSI48 USB, 32-byte word, ECC scrub, two banks) and the installer of 9.2 with its `.apj` | the installer's step order with a cut at each step; the stop rules of step 2 | `oxiboot` (H7), `h7`, `unsafe` | the installer and both OxiBoot builds exist for the H743 |
-| OB7 | **Bench, Cube (coordinator)**: C1 to C6, then 9.2 with the owner's word at steps 1, 4 and 6 | 9.3 at step 5 and step 8 | all 16 | the Cube runs OxiBoot from sector 0; the bridge is gone |
+| OB6 | OxiBoot for the H743 (H7 family build) (HSI48 USB, 32-byte word, ECC scrub, two banks) and the installer of 9.2 with its `.apj` | the installer's step order with a cut at each step; the stop rules of step 2 | `oxiboot` (H7), `h7`, `unsafe` | the installer and both OxiBoot builds exist for the H743 |
+| OB7 | **Bench, Cube stage 2 (coordinator)**: only after OB4 and OB5; C2 to C6 first (read-only); if they show route (a) possible, 9.2 with the owner's word at steps 1, 4, 6 and 7; if not, stop: stage 1 continues until a probe is at hand | 9.3 at step 5 and step 8 | all 16 | the Cube runs OxiBoot from sector 0; the bridge and stage 1 are gone, the `[boot] interim` entry deleted |
 | OB8 | Two slots on the H743 (S3, S4) with MCUboot's swap and confirm, the firmware's confirm after a healthy start, a rollback reported as STATUSTEXT; OxiBoot's own update on the H7 (9.4) | a cut at every swap step; a firmware that never confirms is rolled back | `oxiboot`, `hotpath` if the confirm touches the step, `docs` | an update can be undone by the board itself |
 | OB9 | Signature verification (S5), off by default; required by a board-file field or a production setting; build-time signing | a flipped byte or a wrong key refused when required; an unsigned own build accepted when not | `oxiboot`, `bagimlilik`, `lisans` | a release image is refused when altered where signing is required |
 | OB10 | Further faces of the upload layer: UF2 on chips with room, a UART, the telemetry link | the same write-path tests | `oxiboot` | a second transport without a format or layout change |
@@ -586,6 +626,10 @@ needs for it: the GEPRC on USB, G1 to G5 answered, `dfu-util`, OxiBoot
 from OB2 and the firmware and board image from OB3, and the owner's word
 before step 2. No arming is needed.
 
+The Cube's stage 1 is ADR-0033's BC7e and runs on its own schedule,
+before or alongside OB1 to OB5; it touches nothing of this plan except
+the board image's address (sector 6) and the `[boot] interim` entry.
+
 ## 12. Decisions of the owner
 
 Answered on 2026-11-24 (DL87, recorded by the coordinator). Each: the
@@ -593,18 +637,26 @@ decision, why, what was weighed against it, when it is revisited.
 
 1. **F405 layout: L1, one slot.** Why, the alternative L2 and the
    condition for L2: part 5 (both tables are kept there).
-2. **Cube first install: route (a), with a probe at hand; route (c), the
-   probe from the start, if the bench shows (a) impossible; route (b),
-   PX4's direct rewrite of sector 0, is not used.** Why: (a) keeps
-   bootable code at every step but two short option-byte writes, while
-   (b) has an unprotected window of seconds on a board whose ROM loader
-   is not reachable by hand. (a) is a one-time bridge: once the checks of
-   9.3 pass, the board is entirely on our chain, the shipped bootloader is
-   erased and nothing of it is relied on, and OxiBoot updates itself our
-   way (9.4). Step by step with the board's state: 9.2. Whether the owner
-   has an SWD probe is not known yet: it is bench precondition C1.
-   Revisit when: C2 to C4 show the option bytes locked or the installer
-   refused (then (c)).
+2. **Cube Orange: two stages.** Stage 1, now, a stated interim: the
+   firmware through the bootloader the Cube shipped with (ADR-0033
+   BC7e: `.apj` with board id 1063, the board image in the same upload,
+   parameters not in flash), nothing of that bootloader touched, to see
+   our firmware run on the H7. Stage 2, later, the proper version:
+   OxiBoot replaces it by route (a), the one-time bridge (9.2), only
+   after OxiBoot is proven on the GEPRC and the Cube's read-only checks
+   show (a) possible. **Stage 1 ends when stage 2 is verified** (9.3 on
+   sector 0's OxiBoot). Route (b), PX4's direct rewrite of sector 0, is
+   excluded (seconds of unprotected window on a board whose ROM loader
+   is not reachable by hand); route (c) does not exist, since the owner
+   has no SWD probe. Why stage 1 at all: it is the owner's exception in
+   time, not a design choice; DL86's principle stands (no foreign
+   second bootloader as the target state), and the firmware is the same
+   under both stages (slot A and the board image at the same addresses,
+   the stage-1 facts only in the board file). Risk: a cut during either
+   option-byte write of stage 2 can leave the Cube out of service until
+   a probe is bought (9.2). Revisit when: the checks show (a) not
+   possible (then the Cube stays in stage 1 until a probe is at hand),
+   or a probe is bought (then (c) becomes the fallback).
 3. **USB identity: one vendor and product id pair for OxiBoot and one
    for the firmware, the same on every board, from an open registry to
    start with.** Where from: a registry that gives product ids under its
