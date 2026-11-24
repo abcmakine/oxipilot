@@ -351,7 +351,7 @@ fn statics_outside_the_bus_keep_the_two_image_example_from_passing() {
     for want in [
         "static gnss::BAD, gnss::NMEA, gnss::LAST_MS is touched by tasks of more than one image, on m7 (image 0: mavlink_usb, radio_link) and m4 (image 1: gnss)",
         "static main::PREARM, main::PREARM_MS, main::BATTERY_LOW is touched by tasks of more than one image",
-        "static platform_embassy::i2c::LOOP_BUSES, platform_embassy::i2c::LOOP_IRQ is touched by tasks of more than one image",
+        "static platform_embassy::i2c::LOOP_BUSES, platform_embassy::i2c::LOOP_IRQ, platform_embassy::h7::i2c::LOOP_BUSES, platform_embassy::h7::i2c::LOOP_IRQ is touched by tasks of more than one image",
         "each image has its own copy, so it must become a topic first (ADR-0031 P5)",
     ] {
         assert!(output.contains(want), "missing '{want}'\n{output}");
@@ -429,7 +429,7 @@ fn the_inventory_names_every_static_of_the_firmware_and_its_platform_layer() {
     );
     assert_eq!(code, 0, "{output}");
     assert!(
-        output.contains("shared-state inventory: 212 statics: 16 topics,"),
+        output.contains("shared-state inventory: 214 statics: 16 topics,"),
         "{output}"
     );
     assert!(!output.contains("INCOMPLETE"), "{output}");

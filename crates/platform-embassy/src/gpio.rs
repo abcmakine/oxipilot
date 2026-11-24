@@ -67,11 +67,16 @@ impl Pin {
         });
     }
 
-    /// BC7d stub: the H7's port clocks are RCC_AHB4ENR bits (the MCU
-    /// table's `[periph.gpio] enable`); nothing is enabled yet.
+    /// The port's clock: bit `bit + port` of the enable register
+    /// (`[periph.gpio] enable` of the MCU table).
     #[cfg(feature = "stm32h7")]
-    #[allow(clippy::unused_self, reason = "BC7d stub")]
-    fn enable_clock(self) {}
+    fn enable_clock(self) {
+        let (reg, bit) = crate::family::GPIO_ENABLE;
+        // SAFETY: the RCC enable register of the GPIO ports (MCU table);
+        // read-modify-write of this port's bit only, at boot, before the
+        // port is used.
+        unsafe { crate::periph::set_bit(reg, u32::from(bit) + u32::from(self.port)) };
+    }
 
     /// Alternate function `af`, push-pull, very high speed.
     pub fn alternate(self, af: u8) {

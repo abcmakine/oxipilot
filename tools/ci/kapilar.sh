@@ -262,24 +262,47 @@ kapi_boyut() {
 }
 
 kapi_h7() {
-    # ADR-0033 (BC7c): the second MCU family is built in every gate run.
-    # The firmware for the H7 reference board is type-checked (cargo check:
-    # until BC7d the H7 platform layer is a stub and does not link). Cargo
-    # cannot pick a feature from an environment variable, so the MCU
+    # ADR-0033: the second MCU family is built in every gate run (BC7c:
+    # type-check; BC7d: a release build that links). The firmware for the
+    # H7 reference board is built and its flash and static RAM measured
+    # against the regions of the memory.x its build.rs generated from the
+    # MCU table's [link] (the FLASH region after the board's offset, RAM).
+    # Cargo cannot pick a feature from an environment variable, so the MCU
     # feature is read here from the board file's `mcu`; the firmware's
     # build.rs checks that feature against the board and the MCU table.
-    # H7_BOARDS="cube-orange ..." checks other H7 boards.
-    section "H7 firmware (type-check)"
-    local board mcu
+    # H7_BOARDS="cube-orange ..." builds other H7 boards.
+    section "H7 firmware (build and size)"
+    local board mcu dir elf memx measured flash ram flash_max ram_max host size
+    host="$(rustc -vV | sed -n 's/^host: //p')"
+    size="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-size"
+    [[ -x "$size" ]] || size="$size.exe"
     for board in ${H7_BOARDS:-cube-orange}; do
         mcu="$(sed -n 's/^mcu *= *"\([^"]*\)".*/\1/p' "boards/$board.toml" | head -1)"
         if [[ -z "$mcu" ]]; then
             fail "h7: boards/$board.toml names no mcu"
             continue
         fi
-        (cd crates/firmware && OXI_BOARD="../../boards/$board.toml" cargo check --release \
-            --no-default-features --features "tier0,mcu-$mcu" --target-dir "target/$mcu") ||
-            fail "h7: the firmware does not type-check for $board (mcu-$mcu)"
+        dir="target/$mcu-$board"
+        (cd crates/firmware && OXI_BOARD="../../boards/$board.toml" cargo build --release \
+            --no-default-features --features "tier0,mcu-$mcu" --target-dir "$dir") || {
+            fail "h7: the firmware does not build for $board (mcu-$mcu)"
+            continue
+        }
+        elf="crates/firmware/$dir/$TARGET/release/firmware"
+        memx="$(ls -t crates/firmware/"$dir"/$TARGET/release/build/firmware-*/out/memory.x 2>/dev/null | head -1)"
+        if [[ ! -x "$size" || -z "$memx" ]]; then
+            fail "h7: llvm-size or the generated memory.x not found ($board)"
+            continue
+        fi
+        flash_max="$(awk '$1 == "FLASH" { for (i = 1; i <= NF; i++) if ($i == "LENGTH") { v = $(i + 2); sub(/,$/, "", v); print strtonum(v) } }' "$memx")"
+        ram_max="$(awk '$1 == "RAM" { for (i = 1; i <= NF; i++) if ($i == "LENGTH") { v = $(i + 2); sub(/,$/, "", v); print strtonum(v) } }' "$memx")"
+        measured="$("$size" -A "$elf")"
+        flash="$(echo "$measured" | awk '$1 ~ /^\.(vector_table|text|rodata|data)$/ { s += $2 } END { print s + 0 }')"
+        ram="$(echo "$measured" | awk '$1 ~ /^\.(data|bss|uninit)$/ { s += $2 } END { print s + 0 }')"
+        printf '%s (%s): flash %d / %d B   ram %d / %d B (stack in its own region)\n' \
+            "$board" "$mcu" "$flash" "$flash_max" "$ram" "$ram_max"
+        ((flash <= flash_max)) || fail "h7: flash budget exceeded on $board: $flash > $flash_max"
+        ((ram <= ram_max)) || fail "h7: RAM budget exceeded on $board: $ram > $ram_max"
     done
 }
 

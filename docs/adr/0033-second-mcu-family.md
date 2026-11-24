@@ -3,7 +3,8 @@
 
 **Status:** Proposed (2026-11-21, BC7a: design and data only; BC7b:
 schema S1 on the host, see "BC7b notes"; BC7c: build plumbing, see
-"BC7c notes"; the H7 firmware type-checks, its platform is a stub). Stage P7 of
+"BC7c notes"; BC7d: the H7 platform, see "BC7d notes"; the H7 firmware
+links, nothing has run on the board). Stage P7 of
 ADR-0031. The bench board is a Cube Orange (STM32H743): see the note of
 2026-11-21 at the end.
 
@@ -320,7 +321,7 @@ Each package lands alone; the F405 binary stays identical throughout.
 | BC7a | This ADR, `mcu/stm32h757.toml`, partial `boards/cube-orange-plus.toml` | the survey; the data the schema carries | `boardlint`, `docs` |
 | BC7b | Schema S1 (host): MCU `family`, `embassy_chip`, `vector_table_align`, `[[memory]]`, peripheral bases for the shared modules, the DMAMUX form (`dma_mux`, request numbers, stream pool); board power switches, idle chip selects, `supply`, FRAM kind; lint and image tags for them (optional, absent on the F405 boards). The Cube file completed: SPI buses, both ICM-42688-P, power switches, idle selects, AUX outputs | F405 images byte-identical (a test compares), the Cube passes, new invalid-board tests fail as meant | `boardlint`, `test` |
 | BC7c | Build plumbing: `mcu-*` features, chip feature out of `platform-embassy`, `build.rs` checks, `#[path]` skeleton for `h7/`, family constants generated from the table, `kapilar.sh` builds both (done 2026-11-24, "BC7c notes") | ~~F405 `.bin` byte-identical,~~ (superseded by DL66: a feature moves the link order) F405 hotpath on the unchanged baseline, size in budget, same function set; the H7 firmware type-checks (`cargo check`) | `boyut`, `hotpath`, a new `h7` build step |
-| BC7d | H7 platform on the host: clock and power setup (direct SMPS, 400 MHz), `init_primary`, GPIO/TIM/IWDG/reset decode through the shared modules, USART v4 + DMAMUX RX, I2C v2, SPI v4, `memory.x` from the table (AXI SRAM, DTCM stack), M4 park stub, VTOR, I-cache, DWT unlock | the H7 firmware links; its size is in budget; unit tests for the data-driven parts (reset decode, DMAMUX channel index, register offsets against the metadata) | `boyut` (H7 budget), `test` |
+| BC7d | H7 platform on the host: clock and power setup (direct SMPS, 400 MHz), `init_primary`, GPIO/TIM/IWDG/reset decode through the shared modules, USART v4 + DMAMUX RX, I2C v2, SPI v4, `memory.x` from the table (AXI SRAM, DTCM stack), M4 park stub, VTOR, I-cache, DWT unlock (done 2026-11-24 for the H743, "BC7d notes"; the H757 parts, direct SMPS, `init_primary` and the M4 park stub, wait for P8) | the H7 firmware links; its size is in budget; unit tests for the data-driven parts (reset decode, DMAMUX channel index, register offsets against the metadata) | `boyut` (H7 budget), `test` |
 | BC7e | Boot on the Cube: packer (image after the firmware, `.apj` with board id 1063), reboot-to-bootloader by the RTC hold value, LED, watchdog and reset cause, USB CDC MAVLink heartbeat and boot STATUSTEXT, control loop running without sensors (arming refused) | **boots on the Cube, MAVLink over USB**; the hold handshake; the bootloader facts confirmed | `hotpath` baseline-stm32h757 written; owner's bench |
 | BC7f | Sensors: power switches and idle chip selects from the image, ICM-42688-P on SPI4 read in the control loop, rotation measured on the bench, external compass on I2C1/2 with the existing drivers, GNSS on GPS1 by USART v4 DMA | **sensors read** (WHO_AM_I, samples in telemetry, IMU temperature) | `hotpath` (H7) updated with the reason; bench |
 
@@ -569,3 +570,81 @@ What the package built, and where it differs from the text above.
    hashes and the link order moves (Decision 1, amendment). The owner
    replaced the byte-identity condition (Decision 2, amended; DL66); the
    numbers are in Decision 2.
+
+## BC7d notes (H7 platform on the host, 2026-11-24)
+
+Target: the STM32H743 of the Cube Orange (one M7, LDO supply). What was
+built, and what the row leaves to later packages.
+
+1. **Table first.** Schema S1 grows three optional parts (`crates/board`
+   `mcu.rs`, linted by `check_table`): `[clock]` (`sys_hz`, `ahb_div`,
+   `apb_div`, `pll_q_hz`, `voltage_scale`), `[link]` (the `[[memory]]`
+   regions of the flash image, the data and the stack) and a `clock` per
+   `[periph.*]` (its kernel clock by name). `mcu/family/stm32h7.toml` gets
+   them, and the USART/UART 1-8, SPI 1-6, I2C 1-4 and TIM 2, 3, 5, 7, 8,
+   12 entries (bases, RCC enable bits, kernel clocks after reset),
+   extracted by a script from `stm32-metapac` 21.0.0 like BC7b. The F405
+   table gets none of them: its code keeps its own numbers (DL72).
+2. **Clock and power** (open question 4 as recommended: 400 MHz at VOS1).
+   `platform_embassy::clock::config` builds embassy's `Config`: PLL1 from
+   a 2 MHz reference (the board image's crystal divided by half its MHz,
+   or the 64 MHz HSI), VCO 800 MHz, P /2 = 400, Q /8 = 100; AHB /2, every
+   APB /2, timers 200 MHz; `VoltageScale::Scale1`. The numbers are the
+   table's; `const` asserts refuse a table the PLL cannot make. Supply:
+   embassy-stm32 sets the LDO on RM0433 parts, which is the Cube's
+   `supply = "ldo"` (DL71).
+3. **Family constants** (`platform-embassy/build.rs`): besides BC7c's,
+   the reset register and flag masks (both families; the F4 values are
+   the ones `watchdog.rs` had), and for a table with `[clock]` the clock
+   tree, the GPIO enable bit, DMA1/2 and DMAMUX1, and per kind an array of
+   instances (base, enable register and bit, kernel clock) by number.
+   All tables of the family must produce the same text.
+4. **Shared modules through the table.** `gpio` (port clocks), `pwm`
+   (timer bases, clocks and enables; TIM5-7 stay the platform's), `onewire`
+   (TIM7 enable and its reload, rounded: 0.02 % fast), `watchdog` (reset
+   cause from `[reset]`; the IWDG1 block is the F4's layout) and `dshot`
+   (`SYSCLK_HZ`). On the F4 the same constants keep the same values.
+5. **Drivers** (`h7/`), against the HAL traits (ADR-0010) and raw
+   registers, no embassy driver type: USART v4 (polled transmit, circular
+   DMA receive through the DMAMUX on the stream and request number the
+   board image's S1 block gives the UART, `BoardSetup::uart_rx_dma`), SPI
+   v4 (polled, mode 3, 8-bit `TXDR`/`RXDR` access, endless transfer
+   started once), I2C v2 (polled, `TIMINGR` from the kernel clock,
+   `AUTOEND`, `PE` reset on a stuck bus, the control-interrupt hold of
+   the F4). `h7/dma.rs` programs a stream and its multiplexer channel.
+   Every register offset and bit was checked against metapac's register
+   files (read log); the write sequences are not yet run on a board.
+6. **Memory and core.** The firmware's `build.rs` writes `memory.x` from
+   `[link]` when the table has one: FLASH = `BANK_1` after the board's
+   `app_offset` (0x08020000, 896 KB), RAM = `AXISRAM` (512 KB; the DMA
+   buffers too, D-cache off), the stack at the top of `DTCM` with
+   `_stack_end` at its bottom (cortex-m-rt's check). AXI SRAM is marked
+   `dma = [1, 2]` (the RM0433 bus matrix; not in the metadata, DL73).
+   `platform_embassy::memory::init` turns the I-cache on and unlocks the
+   DWT; VTOR is written by `main` as for any board with an offset. The
+   `.dma` region in SRAM1-3, the D-cache and the MPU stay BC7f's.
+7. **New state.** `h7/i2c.rs` keeps the F4's two atomics under its own
+   path (`platform_embassy::h7::i2c::LOOP_BUSES`, `LOOP_IRQ`), listed in
+   the same `tasks.toml` row; totals 214 statics, 47 single-core until
+   reworked. New `unsafe` (register access, each with a SAFETY note) is in
+   the inventory, accepted with this reason (DL74).
+8. **Gate `h7` builds.** `cargo build --release` for the Cube Orange,
+   then flash and static RAM against the generated `memory.x` (DL75).
+   Measured: flash 327384 / 917504 B, RAM 96972 / 524288 B (AXI SRAM;
+   the stack is in DTCM).
+9. **The F405** (DL66's measure): its release ELF from this branch is
+   byte-identical to `main`'s (747 functions, flash 328080 B, RAM
+   99580 B), since no crate's features or dependencies changed and the
+   moved constants keep their values.
+10. **Left to later packages** (DL76). BC7e: where the board image lives
+    on the Cube (`board::IMAGE_ADDR` is still the F4's sector 11, which on
+    the H743 lies inside the firmware region, so an H7 build finds no
+    image), the ROM DFU address (`dfu.rs`), USB (the firmware's OTG code
+    compiles for the H7 but its clock is not set), the packer and the
+    bootloader hand-over. Later: DShot and the bidirectional capture on
+    the H7 (`dshot`, `bdshot` keep F4 DMA addresses; the Cube's outputs
+    are PWM), the ADC (still a stub), the parameter store (FRAM). The
+    H757: its direct SMPS (embassy's `supply_config`), `init_primary` and
+    the M4 park stub are not written; `mcu/stm32h757.toml` has the
+    family's `[clock]` and `[link]` through `extends`, but no firmware
+    feature (DL60), so nothing builds it until P8.

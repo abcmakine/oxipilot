@@ -27,6 +27,7 @@ compile_error!(
 compile_error!("platform-embassy: two MCU families (stm32f4 and stm32h7); enable exactly one");
 
 /// The family's addresses for the shared modules (from the MCU tables).
+#[allow(dead_code, reason = "a family uses the constants it needs")]
 mod family {
     include!(concat!(env!("OUT_DIR"), "/family.rs"));
 }
@@ -35,14 +36,25 @@ mod family {
 pub mod adc;
 pub mod bdshot;
 pub mod board;
+#[cfg(feature = "stm32h7")]
+#[path = "h7/clock.rs"]
+pub mod clock;
 pub mod dfu;
+#[cfg(feature = "stm32h7")]
+#[path = "h7/dma.rs"]
+mod dma;
 pub mod dshot;
 pub mod gpio;
 #[cfg_attr(feature = "stm32h7", path = "h7/i2c.rs")]
 pub mod i2c;
+#[cfg(feature = "stm32h7")]
+#[path = "h7/memory.rs"]
+pub mod memory;
 pub mod onewire;
 #[cfg_attr(feature = "stm32h7", path = "h7/param_flash.rs")]
 pub mod param_flash;
+#[cfg(feature = "stm32h7")]
+mod periph;
 pub mod pwm;
 #[cfg_attr(feature = "stm32h7", path = "h7/spi.rs")]
 pub mod spi;
@@ -53,10 +65,9 @@ pub mod watchdog;
 /// Core clock after `embassy_stm32::init` with the PLL at 168 MHz.
 #[cfg(feature = "stm32f4")]
 pub const SYSCLK_HZ: u32 = 168_000_000;
-/// Core clock on the H7. BC7d stub: the value the clock setup of BC7d is
-/// to reach (400 MHz); nothing sets it yet.
+/// Core clock on the H7 (`[clock] sys_hz`; set by [`clock::config`]).
 #[cfg(feature = "stm32h7")]
-pub const SYSCLK_HZ: u32 = 400_000_000;
+pub const SYSCLK_HZ: u32 = family::SYS_HZ;
 
 /// Busy-waits at least `ns` nanoseconds (sensor timing in the boot
 /// sequence; never in the control loop's steady state).

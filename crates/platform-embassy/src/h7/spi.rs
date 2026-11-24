@@ -1,20 +1,50 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! STM32H7 SPI (v4 IP). **BC7d stub** (ADR-0033): the F4 module's public
-//! surface, so the firmware type-checks for the H7; no register is
-//! touched. Every bus refuses to start ([`BusError::BadInstance`]), so no
-//! SPI sensor is found.
+//! STM32H7 SPI master (v4 IP, ADR-0033 BC7d), blocking and polled, the
+//! same public surface as the F4 module: mode 3, 8-bit frames, software
+//! chip select per device. Instances, clock enables and kernel clocks come
+//! from the MCU table (`[periph.spiN]`); pins from the board image. The
+//! transfer runs endless (`TSIZE` 0), started once; each byte is one
+//! 8-bit write to `TXDR` and one 8-bit read of `RXDR` (a 32-bit access
+//! would move four frames). No DMA, no interrupt.
 
 use core::convert::Infallible;
+use core::ptr::{read_volatile, write_volatile};
 
-use oxi_board::image::Bus;
+use oxi_board::image::{Bus, BusKind};
 use oxi_hal::spi::{ErrorType, Operation, SpiDevice};
 
+use crate::family;
 use crate::gpio::Pin;
+use crate::periph::{self, rd, wr};
+
+const CR1: usize = 0x00;
+const CFG1: usize = 0x08;
+const CFG2: usize = 0x0C;
+const SR: usize = 0x14;
+const TXDR: usize = 0x20;
+const RXDR: usize = 0x30;
+const CR1_SPE: u32 = 1 << 0;
+const CR1_CSTART: u32 = 1 << 9;
+const CR1_SSI: u32 = 1 << 12;
+/// 8-bit frames (`DSIZE` = bits - 1).
+const CFG1_DSIZE_8: u32 = 7;
+const CFG1_MBR_SHIFT: u32 = 28;
+const CFG2_MASTER: u32 = 1 << 22;
+const CFG2_CPHA: u32 = 1 << 24;
+const CFG2_CPOL: u32 = 1 << 25;
+const CFG2_SSM: u32 = 1 << 26;
+/// Keep the pins driven while the peripheral is idle.
+const CFG2_AFCNTR: u32 = 1 << 31;
+const SR_RXP: u32 = 1 << 0;
+const SR_TXP: u32 = 1 << 1;
+const SR_TXC: u32 = 1 << 12;
+/// The default divider exponent: kernel clock / 8 (as the F4's `init`).
+const DEFAULT_MBR: u8 = 2;
 
 /// Why a bus could not be set up.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BusError {
-    /// No SPI driver yet (BC7d), or an instance this MCU does not have.
+    /// Not an SPI bus, or an instance the MCU table does not list.
     BadInstance,
     /// A pin of the bus is missing in the image.
     MissingPin,
@@ -23,41 +53,93 @@ pub enum BusError {
 /// An SPI peripheral with its pins configured.
 #[derive(Clone, Copy)]
 pub struct SpiBus {
-    _private: (),
+    base: usize,
 }
 
 impl SpiBus {
-    /// BC7d stub: always [`BusError::BadInstance`].
+    /// Enables and configures the bus described by the image (kernel
+    /// clock / 8).
     ///
     /// # Errors
-    /// Always, until BC7d.
-    pub fn init(_bus: &Bus) -> Result<Self, BusError> {
-        Err(BusError::BadInstance)
+    /// See [`BusError`].
+    pub fn init(bus: &Bus) -> Result<Self, BusError> {
+        Self::init_mbr(bus, DEFAULT_MBR)
     }
 
-    /// BC7d stub: always [`BusError::BadInstance`].
+    /// Like [`init`](Self::init), with the fastest clock at or under
+    /// `max_hz` (at most kernel / 2, at least kernel / 256); returns the
+    /// clock too.
     ///
     /// # Errors
-    /// Always, until BC7d.
-    pub fn init_max_hz(_bus: &Bus, _max_hz: u32) -> Result<(Self, u32), BusError> {
-        Err(BusError::BadInstance)
+    /// See [`BusError`].
+    pub fn init_max_hz(bus: &Bus, max_hz: u32) -> Result<(Self, u32), BusError> {
+        let inst = periph::instance(&family::SPI, bus.instance).ok_or(BusError::BadInstance)?;
+        let (mut k, mut hz) = (0u8, inst.clock_hz / 2);
+        while k < 7 && hz > max_hz {
+            k += 1;
+            hz /= 2;
+        }
+        Ok((Self::init_mbr(bus, k)?, hz))
     }
 
-    /// A device on this bus with chip select `cs` (never reached: no bus
-    /// starts).
+    fn init_mbr(bus: &Bus, mbr: u8) -> Result<Self, BusError> {
+        if bus.kind != BusKind::Spi {
+            return Err(BusError::BadInstance);
+        }
+        let inst = periph::instance(&family::SPI, bus.instance).ok_or(BusError::BadInstance)?;
+        periph::enable(&inst);
+        for p in &bus.pins {
+            let pin = Pin::from_code(p.pin).ok_or(BusError::MissingPin)?;
+            pin.alternate(p.af);
+        }
+        let s = Self { base: inst.base };
+        s.wr(CR1, 0);
+        s.wr(CFG1, (u32::from(mbr & 7) << CFG1_MBR_SHIFT) | CFG1_DSIZE_8);
+        s.wr(
+            CFG2,
+            CFG2_AFCNTR | CFG2_SSM | CFG2_CPOL | CFG2_CPHA | CFG2_MASTER,
+        );
+        s.wr(CR1, CR1_SSI);
+        s.wr(CR1, CR1_SSI | CR1_SPE);
+        s.wr(CR1, CR1_SSI | CR1_SPE | CR1_CSTART);
+        Ok(s)
+    }
+
+    fn rd(&self, off: usize) -> u32 {
+        // SAFETY: a register of the SPI chosen in `init` (MCU table).
+        unsafe { rd(self.base + off) }
+    }
+
+    fn wr(&self, off: usize, v: u32) {
+        // SAFETY: as in `rd`.
+        unsafe { wr(self.base + off, v) }
+    }
+
+    fn transfer_byte(&self, b: u8) -> u8 {
+        while self.rd(SR) & SR_TXP == 0 {}
+        // SAFETY: an 8-bit write to TXDR of this SPI pushes one frame.
+        unsafe { write_volatile((self.base + TXDR) as *mut u8, b) };
+        while self.rd(SR) & SR_RXP == 0 {}
+        // SAFETY: an 8-bit read of RXDR pops one frame.
+        unsafe { read_volatile((self.base + RXDR) as *const u8) }
+    }
+
+    fn wait_idle(&self) {
+        while self.rd(SR) & SR_TXC == 0 {}
+    }
+
+    /// A device on this bus with chip select `cs` (GPIO, active low).
     #[must_use]
     pub fn device(self, cs: Pin) -> SpiDev {
-        SpiDev {
-            _bus: self,
-            _cs: cs,
-        }
+        cs.output(true);
+        SpiDev { bus: self, cs }
     }
 }
 
 /// One chip on an [`SpiBus`].
 pub struct SpiDev {
-    _bus: SpiBus,
-    _cs: Pin,
+    bus: SpiBus,
+    cs: Pin,
 }
 
 impl ErrorType for SpiDev {
@@ -65,15 +147,41 @@ impl ErrorType for SpiDev {
 }
 
 impl SpiDevice for SpiDev {
-    /// BC7d stub: reads zeros, writes nothing.
     fn transaction(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), Infallible> {
+        self.cs.set(false);
         for op in ops {
             match op {
-                Operation::Read(r) | Operation::TransferInPlace(r) => r.fill(0),
-                Operation::Transfer(r, _) => r.fill(0),
-                Operation::Write(_) | Operation::DelayNs(_) => {}
+                Operation::Write(w) => {
+                    for &b in w.iter() {
+                        let _ = self.bus.transfer_byte(b);
+                    }
+                }
+                Operation::Read(r) => {
+                    for b in r.iter_mut() {
+                        *b = self.bus.transfer_byte(0);
+                    }
+                }
+                Operation::Transfer(r, w) => {
+                    for i in 0..r.len().max(w.len()) {
+                        let v = self.bus.transfer_byte(w.get(i).copied().unwrap_or(0));
+                        if let Some(x) = r.get_mut(i) {
+                            *x = v;
+                        }
+                    }
+                }
+                Operation::TransferInPlace(buf) => {
+                    for b in buf.iter_mut() {
+                        *b = self.bus.transfer_byte(*b);
+                    }
+                }
+                Operation::DelayNs(ns) => {
+                    self.bus.wait_idle();
+                    crate::delay_ns(*ns);
+                }
             }
         }
+        self.bus.wait_idle();
+        self.cs.set(true);
         Ok(())
     }
 }
