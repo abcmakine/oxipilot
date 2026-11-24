@@ -548,6 +548,21 @@ of the checks: an innovation outside the gate leaves `P` unchanged; a
 negative innovation variance is a fault; an index outside the set is
 refused; a held state is not corrected and keeps its variance.
 
+### Changed in E2
+
+- **Process noise caps** (`covariance::add_process_noise`, EKF2's
+  `predictCovariance`): the gyro bias gets `(GYR_B_NOISE dt)^2` only
+  while its variance is below `GYR_NOISE^2`; an accelerometer bias axis
+  `(ACC_B_NOISE dt)^2` only below that axis's accelerometer noise
+  variance (4.9^2 while it clips); the fields `(noise dt)^2` only below
+  `MAG_NOISE^2`; the wind `WIND_NSD^2 dt` only below 1 (m/s)^2. EKF2
+  does not inhibit the field or wind noise; the filter passes no
+  inhibition (`Inhibit` stays for the tests and the bench).
+- **Terrain**: `(dt TERR_NOISE)^2 + (dt TERR_GRAD)^2 (vn^2 + ve^2)` per
+  period, while the height reference is not the range finder.
+- **Barometer row**: `h = e_D` (the down position alone), innovation
+  `x_D + (h_baro - h0)`, `R = BARO_NOISE^2`.
+
 ## 6. Where it runs
 
 Decision 1 (part 8): **in the control step, split by rate, behind a
@@ -612,6 +627,26 @@ guard of its own because `hotpath` covers only the step; ADR-0002 gets a
 note, since the delayed half then runs in a second scheduled context.
 The filter's code and arithmetic do not change.
 
+### As built in E2
+
+`ekf::filter::Ekf<N>` owns the four parts of the table above: `Current`
+(down-sampler, output predictor), `Queues` (the IMU queue, the barometer
+and system-flag queues, with the newest IMU time and the last
+barometer push time that the start conditions read), `DelayedHalf<N>`
+(state, covariance, alignment, barometer control, health) and
+`Correction` (the delayed state with its horizon time, the average
+filter period, the reset counters with their summed deltas, and the
+delayed half's status). `on_imu` writes the IMU queue and the output
+history, `push_baro` and `push_flags` the observation queues,
+`run_delayed_unit` reads the queues and writes the correction,
+`output` and `status` apply and read it. A period is two units in E2,
+`Predict` and `Control` (system flags, the tilt monitor, the height);
+a correction is written after `Control`. The output predictor applies a
+correction the next time `on_imu` or `output` runs: the alignment
+first, then any reset deltas not yet applied (from the summed deltas,
+so none is lost if two corrections are written between), then the
+correction itself.
+
 ## 7. Staged plan
 
 Each package fits one session; `crates/core-autopilot/src/lib.rs` and
@@ -627,7 +662,7 @@ go to the owner (standing instruction, part 8).
 | # | Package | Files | Tests | Gates | Done when |
 |---|---|---|---|---|---|
 | E1 | **State layout and cost measurement** | `crates/core-estimator/src/ekf/{mod,state,covariance,fuse,output}.rs`, `lib.rs` (one line), a placeholder magnetic table of the final shape, `sim/runner/src/tests_timing.rs` (or a sibling file), `crates/firmware/src/bench.rs` (firmware writer) | tests 1, 3 and 4 of part 5 for the four sets | `bicim lint test nostd yasakli`; `boyut` by the coordinator | the coordinator has run the board bench; part 4 holds measured numbers for the four sets and the table |
-| E2 | **The delayed filter with IMU and barometer** | `ekf/{buffer,imu,init,baro,health}.rs` | EKF2's tilt alignment and initial bias variances; a delayed barometer step reaches the output through the predictor with `TAU_POS`; `time_slip` when units overflow a period; a negative variance is caught and the rows reset; EKF2's ground-effect dead zone; accelerometer clipping as EKF2 (bias learning inhibited on the axis, bad-accelerometer state); bias limits | `bicim lint test nostd yasakli` | a hover with barometer only holds height on the host |
+| E2 | **The delayed filter with IMU and barometer** (**done 2026-11-25**, E2 notes below) | `ekf/{buffer,imu,init,baro,health}.rs`, and `ekf/filter.rs` for the assembly | EKF2's tilt alignment and initial bias variances; a delayed barometer step reaches the output through the predictor with `TAU_POS`; `time_slip` when units overflow a period; a negative variance is caught and the rows reset; EKF2's ground-effect dead zone; accelerometer clipping as EKF2 (bias learning inhibited on the axis, bad-accelerometer state); bias limits | `bicim lint test nostd yasakli` | a hover with barometer only holds height on the host |
 | E3 | **GNSS** | `ekf/{gnss,checks,reset}.rs` | EKF2's quality checks and the 10 s start; position and velocity gates; reset after 7 s; `GPS_MODE` 0 and 1; dead reckoning valid for `NOAID_TOUT` with EKF2's accuracy test (ADR-0037's tests restated) | as E2 | ADR-0037's test list passes against the new filter |
 | E4 | **World magnetic model** (roadmap D11 joins this work) | `tools/magtable/` (a host tool of our own, run by hand, not in the build), the public WMM coefficient file it reads (`tools/magtable/data/`, recorded in `docs/lisanslama.md` and DL95), the generated `magmodel/table.rs` and the lookup `magmodel/mod.rs`. **Deviation (DL95):** the module is the crate's top-level `core-estimator/src/magmodel/`, not `ekf/magtable.rs` and `ekf/magmodel.rs`, because `ekf/` was being created by package E1 at the same time; E5 uses it from there | the lookup against the model's published test values within the table's resolution; the tool's output equals the committed table; the tool's model reproduces all 112 published test values | `bicim lint test nostd lisans` | declination, inclination and strength at any latitude and longitude; independent of E2 and E3, so it can run beside them. **Done (2026-11-24):** WMM2025 at 2027.5, 10-degree grid, 4218 bytes of table data |
 | E5 | **Magnetometer and declination** | `ekf/mag.rs` | `MAG_TYPE` automatic, heading, none, init only; field strength and inclination checks against the model; the declination source order of part 8 (decision 5), including indoor flight without GNSS; heading reset with its delta; the 18- and 16-state sets fuse heading only | as E2 | today's compass tests and the heading-reset delta pass; the heading is true, not magnetic |
@@ -675,6 +710,110 @@ Later, with their sources: range finder and terrain, optical flow,
 airspeed and sideslip, external vision. The Crazyflie's values are
 written down as that vehicle's own settings in E7, before E9
 (decision 7).
+
+### E2 notes (2026-11-25)
+
+Package E2 built the delayed filter with the IMU and the barometer,
+behind the boundary of part 6. Code: `crates/core-estimator/src/ekf/`
+(`buffer`, `imu`, `init`, `baro`, `health`, `filter`, and the output
+predictor in `output`); still not called by the core (E7). Tests:
+`ekf/tests_e2.rs`, and the end point in
+`sim/runner/src/tests_estimator.rs`. Everything below was read from
+PX4's EKF2 (hand-written files and parameter definitions, read log
+2026-11-25); no generated code was read.
+
+**What each behaviour is and where its number comes from.**
+
+| Behaviour | As built | From EKF2 |
+|---|---|---|
+| ring buffers | one fixed type, storage 32; IMU queue storage 32 (the horizon of 20 plus room for late periods), barometer and system-flag queues 20 (`round(1.5 DELAY_MAX / PREDICT_US)`, at most the IMU length); a full ring overwrites its oldest | the ring's overwrite; `max(2, ceil(DELAY_MAX / PREDICT_US))` and the observation length |
+| taking an observation | the newest entry at or before the horizon and less than 100 ms before it; it and every older entry leave the queue | the ring's "first older than" |
+| observation spacing | a sample enters only if at least `(t_imu - t_oldest) / (obs_len - 1)` after the newest | `_min_obs_interval_us` |
+| barometer time | the sample's time less `BARO_DELAY` and half the average filter period | `setBaroData` |
+| down-sampling | quaternion accumulation of the delta angle (coning), delta velocity rotated into the newest frame and the new sample added at the mean of the two frames (sculling to first order), `round(T / dt_avg)` samples with the time above `max(dt_avg (n - 1), dt_avg / 2)` or the time above the target, `dt_avg` filtered `0.9 / 0.1` from 5 ms, target constrained to 1..100 ms, the period's times constrained to `[T/2, 2T]`, clipping OR-ed | the IMU down-sampler and `setIMUData` |
+| filter period average | `0.99 / 0.01` of the period constrained to `[T/2, 2T]` | `update` |
+| tilt alignment | accelerometer and rate low-passed (0.09 s, alpha 0.1), aligned within 0.8..1.2 g and below 15 deg/s, the shortest rotation of the specific force onto up | `initialiseTilt` |
+| initial variances | tilt `ANGERR_INIT^2` = 0.01, yaw 0, velocity N/E `GPS_V_NOISE^2` = 0.09 and D 1.5^2 of that, position N/E `GPS_P_NOISE^2` = 0.25 and D `BARO_NOISE^2` = 12.25, gyro bias `GBIAS_INIT^2` = 0.01, accelerometer bias `ABIAS_INIT^2` = 0.04, fields `MAG_NOISE^2`, wind 1, terrain `MIN_RNG^2` = 1e-4; uncorrelated | `initialiseCovariance` and the per-group resets |
+| tilt aligned flag | tilt variance (sum of the two axes) below (3 deg)^2 | `controlFusionModes` |
+| prediction | E1's block prediction; accelerometer noise of a clipped axis, or of every axis with bad vertical acceleration, 4.9 m/s^2; bias, field and wind process noise only below a cap (part 5, "Changed in E2"); terrain noise `(dt TERR_NOISE)^2 + (dt TERR_GRAD)^2 (vn^2 + ve^2)`; velocity limited to `VEL_LIM` | `predictCovariance`, `predictState` |
+| variance limits | after every prediction and update: attitude 1e-9..1, velocity and position 1e-6..1e6, biases 1e-9..1 with a ratio of at most 1e6, terrain 0..1e4; above the ceiling a zero innovation with ten times the variance; while the heading is not observable the yaw row uncorrelated and at most `HEAD_NOISE^2` | `constrainStateVariances`, `uncorrelateAndLimitHeadingCovariance` |
+| state limits | after an update: velocity +-1000 m/s, gyro bias +-`GYR_B_LIM` (0.15 rad/s), accelerometer bias +-`ABL_LIM` (0.4 m/s^2), per axis | `fuse` |
+| held states | gains zeroed for yaw while the heading is not observable, inhibited bias axes, the magnetic states while not fused | `clearInhibitedStateKalmanGains` |
+| bias inhibition | rate and specific force peak-held with decay `1 - dt / ABL_TAU`; above `ABL_GYRLIM` (3 rad/s) or `ABL_ACCLIM` (25 m/s^2), with bad vertical acceleration, or with the accelerometer-bias value (2) of `IMU_CTRL` clear: every accelerometer axis; a clipped axis alone; gyro axes only by the gyro-bias value (1) | `updateIMUBiasInhibit` |
+| bad accelerometer | per-axis clip counter to `1 / dt_ekf_avg`; warning at half, critical at full; `bad_acc_clipping` = all warning or any critical; the falling likelihood from the height innovations (fail above 3 SD, minimum above 1 SD); bad vertical acceleration held for 3 s | `checkVerticalAccelerationHealth`, `estimateInertialNavFallingLikelihood` |
+| barometer | ISA height, low-pass 0.09 s; observation `-(h - h0)`, variance `BARO_NOISE^2`; gate `max(BARO_GATE, 1)`, decided before the dead zone; with bad vertical acceleration a rejected innovation clipped to the gate and fused; start after more samples than the observation queue and a push within 0.4 s, resetting the height; reset of height (to the low-passed height) and vertical velocity (to 0, variance 10) when bad vertical acceleration lasts 0.5 s or no height fused for 5 s; stop after 5 s without a fusion or 0.4 s without a sample | `controlBaroHeightFusion`, `isHeightResetRequired`, `resetAltitudeTo`, `resetVerticalVelocityTo` |
+| ground effect | while set and `GND_EFF_DZ` (4 m) > 0, a negative innovation (the barometer reads low: rotor wash raises the static pressure) between 0 and -4 m becomes 0, below it is shifted up by 4 m; set by the land detector through the system flags at the horizon; cleared on the ground and 10 s after it was last set | `controlBaroHeightFusion`, `updateGroundEffect`, `GNDEFFECT_TIMEOUT` |
+| output predictor | as part 2; every sample: bias-corrected increments plus the NED attitude correction, gravity, trapezoidal position, sample period averaged `0.8 / 0.2` from 5 ms; every correction: attitude error `2 imag(q q_out^-1)` times `0.5 dt_avg / delay`, velocity and position gains `dt_c / clamp(tau, dt_c, 10)` plus a tenth of the gain squared on the summed error, applied to the whole history; `dt_c` averaged `0.8 / 0.2` from 10 ms; alignment and resets shift the history by the delta | `calculateOutputStates`, `correctOutputStates`, `alignOutputFilter`, `reset*` |
+
+**Deviations, and why.**
+
+- *The horizon starts with a full queue* (DL111). EKF2's ring returns
+  its first sample as the oldest until it has filled, so in the first
+  200 ms EKF2 aligns and predicts with that one sample repeatedly; here
+  the delayed half waits until the queue holds the horizon's 20 entries.
+  The difference is confined to the start, at rest, before the
+  barometer starts.
+- *The output history is written by the current half* (DL111). EKF2
+  pushes the output when it corrects, in the same call as the IMU push;
+  here a period's output is pushed when its IMU entry is queued and the
+  correction finds its entry by time, because the correction arrives a
+  few steps later (part 6).
+- *Time slip* (DL111) is the number of IMU entries past the horizon when
+  a period starts, times the period, and a count of late periods; EKF2's
+  `time_slip` compares IMU time with the scheduler's clock, which this
+  single-step design does not have.
+- *Clipping per axis from one flag* (DL110): `ImuSample` carries one
+  accelerometer clip flag; the clipped axes are those at the largest
+  magnitude (a clipped axis reads its full scale). EKF2 gets one flag
+  per axis from its driver.
+- *The numerical-fault reset* (DL112): in the PX4 tree read the Joseph
+  update has no negative-variance check (the expanded form keeps the
+  covariance positive in exact arithmetic); E1's check and the reset of
+  the affected rows follow this ADR's part 2 reading. A refused update
+  resets the group of the state with the negative variance (or of every
+  state of the row for a bad innovation variance) to its initial
+  variance, uncorrelated, and is counted.
+- *Not carried over* (DL114): the barometer bias estimator (inactive for
+  the height reference, the only case E2 has), the height-above-ground
+  route of the ground-effect flag (needs a terrain estimate), the
+  fallback to a second height reference, the output's vertical
+  derivative filter, its unaided yaw and IMU-offset velocity, Earth rate
+  and transport rate (no origin until E3), WGS-84 gravity (E3). System
+  flags are not time-shifted (EKF2's exact shift not checked).
+
+**Measured.**
+
+- RAM (host build; on the F405 each ring's three indices take 12 B
+  less): the whole filter 7 256 B (24 states), 6 880 B (22), 6 224 B
+  (18), 5 944 B (16); of it the IMU queue 1 304 B, the barometer and
+  the system-flag queues 536 B each, the output predictor with its
+  history 1 704 B, the delayed half 2 752 B (24) and 1 440 B (16). Part
+  4 estimated 6 KB without scratch for 24 states; the observation
+  queues are 32 entries of storage each (20 in use).
+- Hover with IMU and barometer only (simulator, open-loop motors,
+  10..40 s after start): height error worst 0.42 m, rms 0.32 m (mostly
+  the start offset of one noisy barometer sample), vertical speed error
+  below 0.05 m/s; no numerical fault, no time slip, one height reset
+  (the start).
+
+**Found, for the owner** (numbers, no exception defined):
+
+- *No package carries EKF2's gravity fusion* (value 4 of
+  `EKF2_IMU_CTRL`, on by default). With the IMU and the barometer only, nothing observes
+  the tilt: its variance stays at least at its initial 0.02 rad^2, above the
+  (3 deg)^2 = 0.0027 rad^2 of EKF2's tilt-aligned flag, so the flag is
+  never set, and the horizontal velocity drifts with the tilt error
+  (the output predictor's position tracking error reached 0.84 m in the
+  40 s hover). GNSS (E3) or fake position (E6) level the tilt in EKF2
+  too; gravity fusion is what EKF2 uses without them. It needs a row in
+  part 7.
+- *E1's position prediction is rectangular* (`p + v dt`), EKF2's is
+  trapezoidal (`p + (v + v+) dt / 2`); E1's test 1 is written against
+  its own form. Left as E1 built it.
+- *A constantly clipped axis alternates* between critical and not every
+  period: EKF2's counter rises only below its limit and otherwise falls,
+  so it oscillates at the limit. Kept as EKF2 has it; the z-axis warning
+  (half the limit) is stable and drives the bad vertical acceleration.
 
 ## 8. Decisions of the owner (2026-11-24, DL78)
 
