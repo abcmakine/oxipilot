@@ -7,6 +7,7 @@ schema S1 on the host, see "BC7b notes"; BC7c: build plumbing, see
 links, nothing has run on the board). Stage P7 of
 ADR-0031. The bench board is a Cube Orange (STM32H743): see the note of
 2026-11-21 at the end.
+The bootloader decision (Decision 7, open questions 1 to 3, the packer and hand-over parts of BC7e) is superseded by ADR-0042 (own bootloader, OxiBoot; Proposed).
 
 ## Context
 
