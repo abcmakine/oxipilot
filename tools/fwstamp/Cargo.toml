@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "fwstamp"
-description = "Writes the length and CRC-32 into a built firmware image (checked at boot)."
+description = "Writes the firmware integrity stamp, and packs the firmware in the MCUboot-format image of ADR-0042."
 license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
@@ -13,4 +13,4 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-oxi-board = { workspace = true }
+oxi-board = { workspace = true, features = ["std"] }

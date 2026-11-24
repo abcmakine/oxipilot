@@ -28,6 +28,12 @@ uid = "geprc-f405-hd"
 hse_mhz = 8  # Betaflight reports PLLP-HSE; 8 MHz assumed, check at first flash (USB enumerates only if right)
 led = "PC14"  # LED0, lights when low
 
+# OxiBoot (ADR-0042 part 4): the ROM loader by the BOOT button held at
+# power-up (how the board is flashed today). LED: board.led. No VBUS sense
+# pin is wired that we know of (PA9 is motor 2 here): OxiBoot's default.
+[boot]
+rom_entry = "button"
+
 [bus.spi1]  # OSD only
 sck = "PA5"
 miso = "PA6"

@@ -25,6 +25,10 @@ name = "stm32h743"
 source = "stm32-metapac 21.0.0 chip metadata (STM32H743ZI); embassy-stm32 0.6.0 pwr_h7rm0433; ST RM0433 / DS12110 to be compared at verification"
 extends = "family/stm32h7"
 embassy_chip = "stm32h743zi"
+# ADR-0042: DEV_ID in DBGMCU_IDCODE bits 11:0 (RM0433 "DBGMCU" not yet
+# opened; the value ADR-0042 part 4 gives).
+dev_id = 0x450
+dev_id_register = 0x5C001000
 
 # One Cortex-M7 core (480 MHz at VOS0, double-precision FPU). `swi`:
 # vectors of peripherals no Oxipilot driver uses and the Cube does not wire
@@ -46,3 +50,31 @@ m7 = { io = "*", thread = ["log_writer"] }
 [power]
 supplies = ["ldo", "bypass"]
 verified = false
+
+# --- ROM loader (ADR-0042 part 4) ---
+#
+# The system-memory bootloader (USB DFU on OTG FS) at the start of system
+# memory (ADR-0033's figure). Reached by BOOT0, a jump from software, or the
+# boot-address option bytes (BOOT_ADD0/BOOT_ADD1). ST AN2606 not yet opened.
+[rom_loader]
+address = 0x1FF00000
+protocol = "dfuse"
+entry = ["boot0", "jump", "boot_add"]
+verified = false
+
+# OxiBoot's two-slot layout (ADR-0042 part 5). Bank 1: OxiBoot (sector 0),
+# slot A (1-5, 640 KB, the firmware runs at 0x08020000 as under the
+# shipped bootloader), the board image (6), the boot record (7). Bank 2:
+# slot B (0-5, 768 KB = slot A plus one sector for a swap with rollback),
+# the parameter slots (6-7, written while the code runs from bank 1).
+# `params` is here and not a [param_store] because the firmware's build
+# script would then move the Cube's store to flash, a firmware change left
+# to a later package (the Cube keeps its parameters in RAM for now).
+[boot_layout]
+name = "H7-AB"
+oxiboot = [0]
+slot_a = [1, 2, 3, 4, 5]
+slot_b = [8, 9, 10, 11, 12, 13]
+board_image = [6]
+boot_record = [7]
+params = [15, 14]

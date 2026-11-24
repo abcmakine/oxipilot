@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# [boot] mistakes on the real F405 table (ADR-0042 OB1): an unknown way
+# into the ROM loader, a button pin not in the table and without a level,
+# a wait longer than a minute, an interim on a board with no bootloader
+# space below the firmware.
+
+[board]
+name = "Boot mistakes"
+mcu = "stm32f405"
+uid = "boot-bad"
+
+[boot]
+rom_entry = "magic"
+button = "PZ9"
+wait_ms = 65000
+
+[boot.interim]
+loader = "ardupilot"
+board_id = 1
+stay_register = "rtc_bkp7"
+stay_value = 1
+params = "flash"
