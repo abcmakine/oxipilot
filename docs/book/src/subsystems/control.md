@@ -27,7 +27,7 @@ setpoint (sticks / hold / mission) -> attitude P -> angular rate PID -> normalis
 - **Yaw as a rate only** (`AttitudeController::update_yaw_rate`): roll
   and pitch rates from the attitude error, the yaw rate target is the
   stick's feed-forward alone, so no heading error reaches the yaw torque.
-  Stabilize and AltHold use it with `STAB_YAW_HOLD` 0, the default
+  Stabilize and AltHold always use it, as PX4's Stabilized
   ([Heading in Stabilize and AltHold](modes-and-failsafe.md#heading-in-stabilize-and-althold)).
 - **Outer loops** for AltHold and PositionHold set the attitude and the
   collective: `collective = THR_HOVER-estimate · (1 + a_up / g) / cos(tilt)`.
@@ -53,7 +53,7 @@ is in [First flight and tuning](../guides/first-flight-tuning.md).
 Roll and pitch share one value (PX4's default and Crazyflie airframes do
 too). The D term acts on the derivative of the filtered gyro (no kick on a
 set-point step) through its own first-order low-pass, `GYRO_DLPF_HZ`
-(PX4 `IMU_DGYRO_CUTOFF`, 30 Hz). The integrator, as PX4's:
+(PX4 `IMU_DGYRO_CUTOFF` and its default, 20 Hz; the Crazyflie 70). The integrator, as PX4's:
 
 - its gain falls for large errors (`1 − (e / 400 deg/s)²`);
 - it does not grow towards the side the mixer could not deliver on the
@@ -63,8 +63,8 @@ set-point step) through its own first-order low-pass, `GYRO_DLPF_HZ`
   the way to the hover thrust with an automatic throttle (PX4's land
   detector thresholds); it keeps its value while frozen;
 - in a thrust hop it is **held at zero until the hop leaves the ground**
-  (the level at 90 % of hover, HL1), as ArduPilot's take-off resets its
-  rate I terms every step while still landed;
+  (the level at 90 % of hover, HL1): the rate I terms are reset every
+  step while still landed;
 - a reset (disarm, idle on the ground, the start of a hop) clears it.
 
 So, as in PX4, the integrator runs on the ground once the thrust is above
@@ -76,8 +76,9 @@ not mitigated in Stabilize; the hop no longer does it.
 ### Gyro filter (ADR-0021)
 
 The gyro passes a second-order low-pass before the rate loop; the cutoff
-is `GYRO_LPF_HZ` (default 60 Hz, 10..200, read at boot; INAV's
-`gyro_main_lpf_hz`, PX4's `IMU_GYRO_CUTOFF` is 40). Too high passes motor
+is `GYRO_LPF_HZ` (default 40 Hz, PX4's `IMU_GYRO_CUTOFF`; 10..200, read
+at boot; small, stiff frames fly higher, the
+Crazyflie 100). Too high passes motor
 noise into the motors (they run hot), too low costs phase and the vehicle
 wobbles: the simulated 5-inch on PX4's base gains is in a roll limit cycle
 at 60 Hz, diverges at 40, and is clean at 80 or at half the gains. The
@@ -159,8 +160,7 @@ what PX4 does at ground contact, from the moment the confirm has passed
 stick landing in AltHold or PositionHold): a level attitude target at the
 held heading, the horizontal velocity integrators cleared and the
 position target on the vehicle every step, the rate integrator frozen,
-and no airmode in the mixer (the torque comes down with the thrust, as
-ArduPilot's throttle mix at its minimum in a landing). Near the ground
+and no airmode in the mixer (the torque comes down with the thrust). Near the ground
 (within 1 m of the arming height in a landing descent, and through a
 commanded take-off's ramp) the tilt is limited to 12 degrees, PX4's
 `MPC_TILTMAX_LND`. What the simulated floor shows (it holds the vehicle
@@ -187,8 +187,8 @@ held 90 % of hover until someone disarmed it.
 bench of 2026-11-19 found the Crazyflie's barometer unusable near the
 ground: the pressure rises with thrust under the propellers (0.8..1.2 m
 low at 25..29 %), and a Land on the desk did not end in 5 s. A hop that
-left the ground now lands on that height, so the estimator has PX4's and
-ArduPilot's ground-effect handling (estimator page): while the core
+left the ground now lands on that height, so the estimator has PX4's
+ground-effect handling (estimator page): while the core
 expects ground effect (armed and landed in any mode, a hop, a commanded
 take-off, a landing descent, a slow stick landing near the ground, and
 10 s after), a barometer reading below the estimate is not believed
@@ -273,10 +273,11 @@ idle .. 1 (motor commands: PX4's default linear thrust model,
    PX4's two-pass gain; raised is `thrust_lower`, lowered `thrust_upper`;
 3. yaw: added last and scaled into the room left (flag `yaw`).
 
-`ALLOC_AIRMODE` picks how far step 2 may go: 0 only down (roll/pitch
-gives way at low thrust instead, no authority at zero throttle), **1 up
-or down for roll/pitch, yaw never raises thrust (default, the
-behaviour since the first mixer)**, 2 the collective moves for yaw too (yaw is scaled
+`ALLOC_AIRMODE` picks how far step 2 may go: **0 only down
+(roll/pitch gives way at low thrust instead, no authority at zero
+throttle; the default, PX4's)**, 1 up or down for roll/pitch, yaw never
+raises thrust (the default until 2026-11-24, and PX4's Crazyflie
+airframe's), 2 the collective moves for yaw too (yaw is scaled
 to fit the spread first). Every mode keeps the limits and roll/pitch
 before yaw. PX4's 15 % yaw margin above full thrust is not used.
 

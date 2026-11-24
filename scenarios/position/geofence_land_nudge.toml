@@ -16,6 +16,10 @@
 name = "geofence_land_nudge"
 description = "Forced fence landing nudged by the pilot: it moves across, never further out, and lands outside"
 vehicle = "quad_x_2kg"
+# STAB_TILT_MAX 30 deg: the AltHold flight out of the fence is a timed stick, written for that tilt (PX4's 35 flies farther).
+# THR_HOVER and EKF_DRAG are the plant's own (what the runner sets without
+# a params table).
+params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, STAB_TILT_MAX = 30.0 }
 duration_s = 45.0
 seed = 504
 wind_ned_mps = [3.0, 1.5, 0.0]

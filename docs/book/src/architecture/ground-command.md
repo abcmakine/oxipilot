@@ -142,7 +142,7 @@ height in param7 (ADR-0024 D2 option B):
    `FailsafeActive`, `ModeUnsupportedForVehicle` (not Stabilize or
    AltHold), `AlreadyInState` (in the air) or `ComplianceDenied`.
    Accepted: AltHold with the height set point at the ground reference
-   plus the height (at most `TKO_ALT_MAX`), a take-off request until the
+   plus the height (`TKO_ALT_MAX` when none is given), a take-off request until the
    vehicle has left the ground; AltHold's climb control flies it.
 3. The ACK, 20 ms later on the board: ACCEPTED when the heartbeat's mode
    is AltHold and the core raised no refusal since the command was handed

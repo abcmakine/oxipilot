@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Review item F1, ADR-0035 amendment: a pilot with no GNSS fix arms and
 # flies. The receiver is off from the start, so there is no horizontal
-# position and no home. Arming is allowed (ARM_POS_REQ 0, the default)
+# position and no home. Arming is allowed (ARM_POS_REQ 1, the default)
 # and says so (ArmedWithoutPosition, "no position: horizontal fence and
 # Return off"). The ceiling still works: it is the height above the
 # arming point from the barometer alone. The pilot climbs in AltHold with

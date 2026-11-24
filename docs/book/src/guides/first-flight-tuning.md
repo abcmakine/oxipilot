@@ -33,7 +33,7 @@ what you see. Nothing here asks for the vehicle's mass, arm or motors.
 | Yaw oscillates | `RATE_Y_P` | lower |
 | AltHold or a commanded take-off sits on the ground, then jumps | `THR_HOVER` | set it near the hover motor command (Crazyflie 0.7); or fly step 2 first |
 | AltHold climbs hard after take-off | `THR_HOVER` | lower (a strong 5-inch hovers near 0.4) |
-| Roll authority gone at low throttle | `ALLOC_AIRMODE` | 1 (default) lets the thrust rise for roll and pitch, 2 for yaw too |
+| Roll authority gone at low throttle | `ALLOC_AIRMODE` | 1 lets the thrust rise for roll and pitch (default 0, PX4's), 2 for yaw too |
 | No GNSS, drifts and the estimated tilt lags in manoeuvres | `EKF_DRAG` | 0 (off, default) or the vehicle's drag over mass: about 0.05 for 5..10-inch, 0.2 for a 30 g nano; a wrong value is worse than none |
 | Motors rise on the ground before take-off, the vehicle tips on a foot | (none) | known behaviour of PX4's rule: the rate integrator runs once the thrust is above idle; take off briskly, do not hold near hover on the ground |
 

@@ -161,13 +161,23 @@ fn five_inch() -> SimConfig {
 
 /// The 5-inch at half of PX4's default rate gains in AltHold: take-off,
 /// then per axis a step to +0.4 stick, back to centre, to -0.4 and back,
-/// each held 1.5 s; yaw first, then roll, then pitch. 0.4 is 46 deg/s of
-/// yaw and 12 deg of tilt at the defaults. `delay_s` more hover before the
+/// each held 1.5 s; yaw first, then roll, then pitch. 0.4 is 60 deg/s of
+/// yaw and 14 deg of tilt at the defaults. `delay_s` more hover before the
 /// first step moves the steps against the 100-step grid of the normal
-/// mode's RC frames.
+/// mode's RC frames. The gyro cutoffs are a 5-inch's 60 Hz and 30 Hz, not
+/// PX4's 40 Hz and 20 Hz: with those the yaw step's overshoot is a peak
+/// shorter than a normal-mode sample, and the replay/normal comparison
+/// would measure the log rate instead of the analysis.
 #[must_use]
 pub fn steps(delay_s: f32) -> Flight {
-    let mut r = Rec::new(five_inch());
+    let mut cfg = five_inch();
+    if let Some(p) = cfg.params.as_mut() {
+        for (name, hz) in [("GYRO_LPF_HZ", 60.0), ("GYRO_DLPF_HZ", 30.0)] {
+            p.set(&ParamId::from_name(name), ParamValue::F32(hz), false)
+                .expect("gyro cutoff");
+        }
+    }
+    let mut r = Rec::new(cfg);
     r.take_off();
     r.run(delay_s);
     for axis in [3usize, 0, 1] {

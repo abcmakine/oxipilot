@@ -243,7 +243,7 @@ fn without_sticks_stabilize_idles_on_the_ground_and_stick_modes_are_refused() {
         o.actuators
             .active_motors()
             .iter()
-            .all(|m| (*m - 0.08).abs() < 1e-3),
+            .all(|m| (*m - a.params.f32(params::MOT_IDLE)).abs() < 1e-3),
         "{:?}",
         o.actuators.active_motors()
     );
@@ -256,8 +256,8 @@ fn without_sticks_stabilize_idles_on_the_ground_and_stick_modes_are_refused() {
         let o = command(&mut a, 501, Command::SetMode(m));
         assert_eq!(rejected(&o), Some(RejectReason::RcMissing), "{m:?}");
     }
-    // Idling on the ground disarms after DISARM_IDLE_T (5 s), as with RC.
-    let _ = run(&mut a, 502, 5100, true);
+    // Idling on the ground disarms after DISARM_IDLE_T (2 s), as with RC.
+    let _ = run(&mut a, 502, 2100, true);
     assert_eq!(a.mode(), FlightMode::Disarmed);
 }
 
@@ -271,7 +271,7 @@ fn takeoff_is_refused_with_the_reason_that_applies() {
     let o = command(&mut a, 501, Command::Takeoff { alt_m: 0.3 });
     assert_eq!(rejected(&o), Some(RejectReason::NotArmed));
     let _ = arm(&mut a, 502);
-    for alt_m in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+    for alt_m in [0.0, -1.0, f32::INFINITY] {
         let o = command(&mut a, 503, Command::Takeoff { alt_m });
         assert_eq!(rejected(&o), Some(RejectReason::OutOfRange), "{alt_m}");
         assert_eq!(a.mode(), FlightMode::Stabilize);
@@ -346,14 +346,17 @@ fn takeoff_climbs_in_althold_to_the_ground_reference_plus_the_height_clamped() {
     assert!(!a.landed);
     assert!(a.takeoff_ramp.is_some());
     assert!(o.actuators.active_motors().iter().all(|m| *m < 0.1));
-    // More than TKO_ALT_MAX (2 m) climbs to TKO_ALT_MAX.
-    let mut a = ap(false);
-    let _ = run(&mut a, 0, 500, true);
-    let _ = arm(&mut a, 500);
-    let home = a.home_alt_m;
-    let o = command(&mut a, 501, Command::Takeoff { alt_m: 25.0 });
-    assert_eq!(rejected(&o), None);
-    assert!((a.alt_sp - (home + 2.0)).abs() < 1e-4, "{}", a.alt_sp);
+    // A given height is the target, however high (DL70: TKO_ALT_MAX is no
+    // ceiling); no height (NaN) climbs to TKO_ALT_MAX (2.5 m).
+    for (alt_m, want) in [(25.0, 25.0), (f32::NAN, 2.5)] {
+        let mut a = ap(false);
+        let _ = run(&mut a, 0, 500, true);
+        let _ = arm(&mut a, 500);
+        let home = a.home_alt_m;
+        let o = command(&mut a, 501, Command::Takeoff { alt_m });
+        assert_eq!(rejected(&o), None);
+        assert!((a.alt_sp - (home + want)).abs() < 1e-4, "{}", a.alt_sp);
+    }
     // A low target still leaves the ground (AltHold's own take-off
     // request needs 0.3 m/s; the command asks for the take-off itself).
     let mut a = ap(false);
@@ -371,6 +374,8 @@ fn ground_station_loss_on_the_ground_disarms_and_in_the_air_lands() {
     let mut a = ap(false);
     let _ = run(&mut a, 0, 500, true);
     let _ = arm(&mut a, 500);
+    // The ground-station timeout (3 s) comes after PX4's idle disarm (2 s).
+    super::tests::idle_disarm_after_5_s(&mut a);
     let mut lost_at = None;
     for k in 501..5000 {
         let o = still(&mut a, k, Inputs::empty());

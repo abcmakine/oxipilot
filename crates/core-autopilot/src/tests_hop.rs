@@ -103,6 +103,8 @@ fn armed(config: Config) -> Autopilot {
     let o = command(&mut a, 500, Command::Arm);
     assert_eq!(rejected(&o), None);
     assert_eq!(a.mode(), FlightMode::Stabilize);
+    // The tilt tests hold an armed vehicle at idle for 2 s.
+    super::tests::idle_disarm_after_5_s(&mut a);
     a
 }
 
@@ -127,10 +129,10 @@ fn a_hop_ramps_holds_ramps_down_and_disarms_by_itself() {
             ramp_s: 1.0,
             hold_s: 1.0
         }));
-    // Idle 0.08 to 0.4 in 1 s: 0.24 half way, every motor (level, still).
+    // Idle 0.055 to 0.4 in 1 s: 0.2275 half way, every motor (level, still).
     let o = run(&mut a, 502, 499);
     for m in motors(&o) {
-        assert!((m - 0.24).abs() < 0.01, "{:?}", motors(&o));
+        assert!((m - 0.2275).abs() < 0.01, "{:?}", motors(&o));
     }
     let o = run(&mut a, 1001, 1000);
     for m in motors(&o) {
@@ -235,7 +237,7 @@ fn land_during_a_hop_ramps_down_from_where_it_is_and_disarms() {
     let mut a = armed(Config::sitl());
     let _ = command(&mut a, 501, HOP);
     let _ = run(&mut a, 502, 499);
-    // At 0.24, Land: under 90 % of hover the vehicle has not left the
+    // At about 0.23, Land: under 90 % of hover the vehicle has not left the
     // ground, so no Land mode, the hop's own ramp down (HL1: one that left
     // it with a vertical estimate lands in Land, the SITL scenarios).
     let o = command(&mut a, 1001, Command::Land);
@@ -405,7 +407,7 @@ fn the_bench_profile_does_not_cap_a_hop_and_its_output_is_the_level_command() {
     );
     let o = run(&mut a, 502, 499);
     for m in motors(&o) {
-        assert!((m - 0.24).abs() < 0.01, "{:?}", motors(&o));
+        assert!((m - 0.2275).abs() < 0.01, "{:?}", motors(&o));
     }
 }
 

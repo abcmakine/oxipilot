@@ -84,8 +84,8 @@ fn stabilize_takes_off_and_stays_level() {
         "fell: {}",
         s.truth().altitude_m()
     );
-    // Yaw stick centred: the yaw rate is damped (no heading is held with
-    // the default `STAB_YAW_HOLD` 0), so the heading drift in 10 s is small.
+    // Yaw stick centred: the yaw rate is damped (Stabilize holds no
+    // heading, DL70), so the heading drift in 10 s is small.
     let mut yaw_drift = (yaw_deg(s.truth()) - yaw0).abs();
     if yaw_drift > 180.0 {
         yaw_drift = 360.0 - yaw_drift;
@@ -98,11 +98,11 @@ fn stabilize_takes_off_and_stays_level() {
 fn roll_stick_gives_the_requested_tilt() {
     let mut s = sim(12);
     take_off(&mut s, 3.0);
-    // Half stick → 15° roll to the right.
+    // Half stick → 17.5° roll to the right (STAB_TILT_MAX 35°).
     s.set_rc(Some([1750, MID, THROTTLE_HOVER, MID]));
     run_for(&mut s, 1.5, |_| {});
     let roll = roll_deg(s.truth());
-    assert!((roll - 15.0).abs() < 1.5, "roll {roll:.2}°");
+    assert!((roll - 17.5).abs() < 1.5, "roll {roll:.2}°");
     // When the stick is released it returns to level.
     s.set_rc(Some([MID, MID, THROTTLE_HOVER, MID]));
     run_for(&mut s, 1.5, |_| {});
@@ -208,11 +208,11 @@ fn althold_climbs_and_descends_with_the_stick_and_disarms() {
     let mut s = sim(15);
     althold_hover(&mut s, 3.0);
     run_for(&mut s, 3.0, |_| {});
-    // Full stick up: 2.5 m/s climb.
+    // Full stick up: 3 m/s climb (ALT_VEL_UP).
     s.set_rc(Some([MID, MID, 2000, MID]));
     run_for(&mut s, 3.0, |_| {});
     let climb = -s.truth().vel_ned_mps.z;
-    assert!((climb - 2.5).abs() < 0.4, "climb {climb:.2} m/s");
+    assert!((climb - 3.0).abs() < 0.4, "climb {climb:.2} m/s");
     // When the stick is released it stops at the current altitude.
     s.set_rc(Some([MID, MID, MID, MID]));
     run_for(&mut s, 4.0, |_| {});
@@ -244,6 +244,12 @@ fn nothing_builds_on_the_ground_at_the_idle_throttle() {
     // thrust is at most idle + 1 % (maybe landed); the proportional part
     // answers the tilted sticks and stays as it is.
     let mut s = sim(16);
+    // Five seconds at idle are watched: the idle disarm (PX4's 2 s) set
+    // to the 5 s this test was written against.
+    s.set_param(
+        core_types::ParamId::from_name("DISARM_IDLE_T"),
+        core_types::ParamValue::F32(5.0),
+    );
     s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
     run_for(&mut s, 5.0, |_| {});
     s.send_command(Command::Arm);
@@ -361,7 +367,7 @@ fn roll_stick_works_under_model_error() {
     s.set_rc(Some([1750, MID, MID, MID]));
     run_for(&mut s, 2.0, |_| {});
     let roll = roll_deg(s.truth());
-    assert!((roll - 15.0).abs() < 2.0, "roll {roll:.2}°");
+    assert!((roll - 17.5).abs() < 2.0, "roll {roll:.2}°");
 }
 
 /// A nominal vehicle with realistic drag (0.5 N/(m/s); the default 0.1 makes wind
@@ -1110,7 +1116,7 @@ fn vehicles_the_model_does_not_describe_fly_and_land_in_althold() {
         s.set_rc(Some([1700, MID, MID, MID]));
         run_for(&mut s, 1.5, |_| {});
         let roll = roll_deg(s.truth()).abs();
-        assert!((10.0..13.5).contains(&roll), "{name}: roll {roll:.1} deg");
+        assert!((12.0..15.5).contains(&roll), "{name}: roll {roll:.1} deg");
         s.set_rc(Some([MID, MID, MID, MID]));
         run_for(&mut s, 2.0, |_| {});
         // Down with the stick: lands, and the touchdown does not teach the
@@ -1213,7 +1219,7 @@ fn every_frame_takes_off_holds_height_and_lands() {
         s.set_rc(Some([1700, MID, MID, MID]));
         run_for(&mut s, 1.5, |_| {});
         let roll = roll_deg(s.truth()).abs();
-        assert!((10.0..13.5).contains(&roll), "frame {code}: roll {roll:.1}");
+        assert!((12.0..15.5).contains(&roll), "frame {code}: roll {roll:.1}");
         s.set_rc(Some([MID, MID, 1100, MID]));
         let mut i = 0;
         while s.autopilot().mode() != FlightMode::Disarmed {

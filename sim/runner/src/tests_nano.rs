@@ -45,10 +45,24 @@ fn nano_params() -> Params {
     let mut p = Params::new(&params::DEFS);
     // THR_HOVER 0.7: PX4's Crazyflie airframe value (ADR-0030); the nano
     // plant hovers at a command of 0.70.
-    for (name, v) in [("FS_HOLD_T", 0.0), ("THR_HOVER", 0.7)] {
+    // The gyro cutoffs and airmode are PX4's Crazyflie 2.1 airframe values
+    // (`docs/vehicles/crazyflie-2-1.md`): at PX4's defaults (40 Hz, 20 Hz,
+    // airmode off) the nano plant's height loop does not lift it.
+    for (name, v) in [
+        ("FS_HOLD_T", 0.0),
+        ("THR_HOVER", 0.7),
+        ("GYRO_LPF_HZ", 100.0),
+        ("GYRO_DLPF_HZ", 70.0),
+    ] {
         p.set(&ParamId::from_name(name), ParamValue::F32(v), false)
             .expect("nano parameter refused");
     }
+    p.set(
+        &ParamId::from_name("ALLOC_AIRMODE"),
+        ParamValue::I32(1),
+        false,
+    )
+    .expect("nano parameter refused");
     p
 }
 

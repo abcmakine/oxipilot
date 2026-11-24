@@ -133,12 +133,12 @@ pub(crate) fn hover_sim(quad: QuadParams, eff: Eff, lpf_hz: Option<f32>) -> (Sim
     (s, r)
 }
 
-/// Yaw stick step from a hover (to 0.4 of `STAB_YAW_RATE`, 46 deg/s):
+/// Yaw stick step from a hover (to 0.4 of `STAB_YAW_RATE`, 60 deg/s):
 /// `(time to 63 % in ms, overshoot in %, yaw-rate rms about the target
 /// over the last second in deg/s)`.
 #[allow(clippy::cast_precision_loss, reason = "short series")]
 pub(crate) fn yaw_step(s: &mut Sim) -> (f32, f32, f32) {
-    let target = 0.4 * 115.0f32.to_radians();
+    let target = 0.4 * 150.0f32.to_radians();
     s.set_rc(Some([MID, MID, MID, 1700]));
     let mut w = Vec::new();
     run_for(s, 2.0, |r| w.push(r.truth.omega_body_rps.z));

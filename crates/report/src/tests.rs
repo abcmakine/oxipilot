@@ -226,7 +226,7 @@ fn the_hop_and_tilt_lines_say_what_happened_in_the_words_a_ground_station_parses
     assert_eq!(st.severity, severity::WARNING);
     assert_eq!(
         reason_text(RejectReason::NoPosition as u32, PlatformContext::PLAIN),
-        "no position (ARM_POS_REQ 1)"
+        "no position (ARM_POS_REQ 0)"
     );
     assert_eq!(whole(f32::NAN), 0);
     assert_eq!(whole(-3.0), 0);
