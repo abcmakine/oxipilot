@@ -42,7 +42,7 @@ pub const MAX_PORTS: usize = 4;
 /// Most motor outputs (as `crate::dshot::MAX_MOTORS`).
 const MAX_MOTORS: usize = 8;
 
-const GPIO_BASE: usize = 0x4002_0000;
+use crate::family::{GPIO_BASE, GPIO_STRIDE};
 const MODER: usize = 0x00;
 const PUPDR: usize = 0x0C;
 const IDR: usize = 0x10;
@@ -257,7 +257,7 @@ impl Capture {
             // CHSEL, priority very high, half-word memory and peripheral,
             // memory increment, peripheral to memory.
             let cr = u32::from(p.channel) << 25 | 0b11 << 16 | 0b01 << 13 | 0b01 << 11 | 1 << 10;
-            let gpio = GPIO_BASE + 0x400 * usize::from(port);
+            let gpio = GPIO_BASE + GPIO_STRIDE * usize::from(port);
             let mut mask = 0u32;
             let mut out = 0u32;
             for &(pp, num) in pins {

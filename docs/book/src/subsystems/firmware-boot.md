@@ -51,11 +51,57 @@ the control-path crates (`core-estimator`, `core-control`,
 `core-allocation`, `core-math`, `core-autopilot`, `oxi-log`) at
 `opt-level = 3`, because a step took ~2 ms at `"z"` on the board.
 
+## Building for an MCU family
+
+The firmware is built for one MCU table (`mcu/<name>.toml`) at a time,
+chosen by a cargo feature named after it (ADR-0033 Decision 1, package
+BC7c):
+
+| Feature | Chip (`embassy-stm32`) | Family (`platform-embassy`) | State |
+|---|---|---|---|
+| `mcu-stm32f405` (default) | `stm32f405rg` | `stm32f4` | the flying firmware |
+| `mcu-stm32h743` | `stm32h743zi` | `stm32h7` | type-checks only (`cargo check`); the H7 platform is a stub until BC7d |
+
+`cargo build --release` stays the F405 build. Another MCU says so on the
+command line, because Cargo resolves features before any build script
+runs and cannot take one from `OXI_BOARD`:
+
+```
+OXI_BOARD=../../boards/cube-orange.toml cargo check --release \
+    --no-default-features --features tier0,mcu-stm32h743 --target-dir target/stm32h743
+```
+
+The `h7` gate runs exactly that. `build.rs` takes the one `mcu-*` feature
+enabled (none or two stop it), reads that table (with its `extends`
+family file) and stops when the feature's chip is not the table's
+`embassy_chip`, its family is not the table's `family`, the image's core
+is not built for the target triple, or the board file names another MCU.
+A table without `[param_store]` (the H7 tables) gets two empty parameter
+slots, which the firmware reads as "no store". The link layout is still
+`link/memory.x` (the F405's) for every MCU: the H7's comes from its table
+in BC7d, so an H7 `cargo build` is not meaningful before then.
+
+Inside `platform-embassy` the family is a module boundary that keeps every
+module path: the modules whose IP differs (`adc`, `i2c`, `param_flash`,
+`spi`, `uart`) have an H7 file under `src/h7/`, chosen by
+`#[cfg_attr(feature = "stm32h7", path = "h7/<module>.rs")]`; the F4 files
+stay where they were. In BC7c the H7 files carry the F4 modules' public
+surface with stub bodies: no register is touched, every bus and USART
+refuses to start, there is no parameter store. The shared modules
+(`gpio`, `dshot`, `bdshot`, `watchdog`) take the family's addresses from
+`family.rs`, which the layer's `build.rs` writes from every MCU table of
+the family (they must agree): `GPIO_BASE`, `GPIO_STRIDE`, `IWDG_BASE`. The
+RCC enable bits, timer and DMA code of the shared modules are still the
+F4's; they move to the table in BC7d.
+
 ## Platform layer (`crates/platform-embassy/src`)
 
 `#![no_std]`, outside the workspace like the firmware
-(depends on `core-types`, `oxi-hal`, `oxi-board`, `embassy-stm32` 0.6 with
-the `stm32f405rg` PAC, `cortex-m`). Every peripheral is programmed at
+(depends on `core-types`, `oxi-hal`, `oxi-board`, `embassy-stm32` 0.6,
+`cortex-m`). The layer names no chip: the firmware's MCU feature chooses
+the `embassy-stm32` chip and one family feature here (`stm32f4` or
+`stm32h7`; none or two stop the build), see
+[Building for an MCU family](#building-for-an-mcu-family). Every peripheral is programmed at
 register level from the pin, alternate-function and instance numbers in
 the board image; only what the MCU fixes itself (USB on PA11/PA12) is
 wired in code, and that lives in the firmware's `main.rs`, not here. The

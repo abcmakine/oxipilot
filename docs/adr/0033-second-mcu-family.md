@@ -2,7 +2,8 @@
 # ADR-0033: A second MCU family (STM32H757 on the Cube Orange+), single-core first
 
 **Status:** Proposed (2026-11-21, BC7a: design and data only; BC7b:
-schema S1 on the host, see "BC7b notes"; no H7 code yet). Stage P7 of
+schema S1 on the host, see "BC7b notes"; BC7c: build plumbing, see
+"BC7c notes"; the H7 firmware type-checks, its platform is a stub). Stage P7 of
 ADR-0031. The bench board is a Cube Orange (STM32H743): see the note of
 2026-11-21 at the end.
 

@@ -71,7 +71,7 @@ use crate::gpio::Pin;
 pub const MAX_MOTORS: usize = 8;
 /// GPIO ports the motor pins may span.
 const MAX_PORTS: usize = 4;
-const GPIO_BASE: usize = 0x4002_0000;
+use crate::family::{GPIO_BASE, GPIO_STRIDE};
 const BSRR: usize = 0x18;
 const SYSCLK_HZ: u32 = 168_000_000;
 const DWT_CYCCNT: usize = 0xE000_1004;
@@ -128,7 +128,7 @@ impl Dshot {
         };
         for &p in pins.iter().take(MAX_MOTORS) {
             p.output(false);
-            let addr = GPIO_BASE + 0x400 * usize::from(p.port()) + BSRR;
+            let addr = GPIO_BASE + GPIO_STRIDE * usize::from(p.port()) + BSRR;
             let bit = 1u32 << p.num();
             let idx = if let Some(i) = d.ports[..d.n_ports].iter().position(|x| x.0 == addr) {
                 i
@@ -194,7 +194,7 @@ impl Dshot {
             let addr = self.ports[slot].0;
             #[allow(clippy::cast_possible_truncation, reason = "port index < 11, pin < 16")]
             let (port, num) = (
-                ((addr - GPIO_BASE - BSRR) / 0x400) as u8,
+                ((addr - GPIO_BASE - BSRR) / GPIO_STRIDE) as u8,
                 bit.trailing_zeros() as u8,
             );
             pins[k] = (port, num);
