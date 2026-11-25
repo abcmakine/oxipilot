@@ -58,7 +58,7 @@ code, the code is given.
 | **Platform** | The crate that implements the HAL for an MCU (`platform-embassy` for STM32F4) and the firmware that joins it to the core. |
 | **Board file** | `boards/*.toml`: a board described as data (buses, UARTs, sensors, outputs, LED). |
 | **MCU table** | `mcu/*.toml`: what each pin of an MCU can do; boardlint checks board files against it. |
-| **Board image** | The binary form of a board file (`OXB1`, CRC-32), built by `boardlint` and flashed to sector 11; `.oxb` is its file extension. |
+| **Board image** | The binary form of a board file (`OXB1`, CRC-32), built by `boardlint` and flashed to the layout's board image region (F405: sector 2); `.oxb` is its file extension. |
 | **Schema S1** | The board and MCU table fields an STM32H7 board needs (ADR-0033 BC7b): supply, power switches, idle chip selects, storage, heater, sensor alternatives, memory, peripheral bases, DMAMUX. Carried in the image's separate `OXS1` block, read by `BoardSetup::decode`. |
 | **Family file** | `mcu/family/<family>.toml`: what the members of an MCU family share, read before a chip table that names it in `[mcu] extends`. |
 | **DMAMUX** | The STM32H7's DMA request multiplexer: any stream of DMA1/DMA2 takes any request by number (`[dma_mux]` pool, `[dma.<request>] request`), where the F4 has fixed (stream, channel) slots. |

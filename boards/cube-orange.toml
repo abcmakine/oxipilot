@@ -53,7 +53,6 @@ mcu = "stm32h743"
 uid = "cube-orange"
 hse_mhz = 24          # hwdef: OSCILLATOR_HZ 24000000
 led = "PE12"          # amber FMU LED, lights when low (open drain in the hwdef)
-app_offset = 0x20000  # the board keeps its serial bootloader in the first 128 KB sector
 supply = "ldo"        # the H743 has no SMPS; the hwdef sets no SMPS_PWR (PWR_CR3 = LDOEN)
 
 # Rails switched on before any sensor is touched, in this order. The
@@ -64,8 +63,9 @@ supply = "ldo"        # the H743 has no SMPS; the hwdef sets no SMPS_PWR (PWR_CR
 # 9.2, ADR-0033 BC7e): an `.apj` with board id 1063, the board image in the
 # same upload at its layout address (sector 6, 0x080C0000), the parameters
 # in RAM (defaults at each boot), and "reboot to bootloader" by the hold
-# value in RTC backup register 0. Stage 2 deletes [boot.interim] and, in
-# OB3, board.app_offset.
+# value in RTC backup register 0. The firmware links at slot A's start
+# (0x08020000, where that bootloader jumps) without the image header while
+# [boot.interim] is here (ADR-0042 OB3); stage 2 deletes [boot.interim].
 [boot]
 rom_entry = "none"
 

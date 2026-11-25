@@ -110,14 +110,29 @@ fn pack(args: &[String]) -> Result<(), String> {
         .mcu
         .dev_id
         .ok_or_else(|| format!("{mcu_path}: no [mcu] dev_id"))?;
-    let hdr_size = u16::try_from(table.vector_table_align().max(32))
-        .map_err(|_| "vector table alignment above 64 KB")?;
+    // The same rule the firmware's build script links by (ADR-0042 OB3):
+    // the header size is what puts the vector table where it is linked.
+    let link = oxi_board::layout::firmware_link(&table, None)?
+        .ok_or_else(|| format!("{mcu_path}: no [boot_layout]"))?;
+    let hdr_size =
+        u16::try_from(link.hdr_size).map_err(|_| "vector table alignment above 64 KB")?;
     let mut fw = read(input)?;
     let s = fwstamp::stamp(&mut fw).map_err(|e| format!("{input}: stamp: {e:?}"))?;
-    let room = layout
-        .slot_a
-        .length
-        .saturating_sub(u32::from(hdr_size) + 1024);
+    let room = link.length;
+    // A firmware linked elsewhere (before OB3 at the flash base) would be
+    // refused by OxiBoot's vector check only on the board: say it here.
+    let reset = fw
+        .get(4..8)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) & !1)
+        .unwrap_or(0);
+    if !(link.origin..link.origin + link.length).contains(&reset) {
+        return Err(format!(
+            "{input}: reset vector {reset:#010x} is not in slot A as linked ({:#010x}..{:#010x}): build the firmware for layout {}",
+            link.origin,
+            link.origin + link.length,
+            link.layout
+        ));
+    }
     if s.len > room {
         return Err(format!(
             "{input}: {} bytes do not fit slot A ({:#x} bytes with header and TLVs)",

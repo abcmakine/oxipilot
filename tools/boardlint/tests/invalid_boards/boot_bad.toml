@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # [boot] mistakes on the real F405 table (ADR-0042 OB1): an unknown way
 # into the ROM loader, a button pin not in the table and without a level,
-# a wait longer than a minute, an interim on a board with no bootloader
-# space below the firmware.
+# a wait longer than a minute, an interim next to a board.app_offset (the
+# firmware links at the layout's slot A, OB3).
 
 [board]
 name = "Boot mistakes"
 mcu = "stm32f405"
 uid = "boot-bad"
+app_offset = 0x10000
 
 [boot]
 rom_entry = "magic"

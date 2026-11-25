@@ -36,6 +36,7 @@ mod family {
 pub mod adc;
 pub mod bdshot;
 pub mod board;
+pub mod boot_request;
 #[cfg(feature = "stm32h7")]
 #[path = "h7/clock.rs"]
 pub mod clock;

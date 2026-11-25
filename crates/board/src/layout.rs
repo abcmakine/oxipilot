@@ -275,6 +275,106 @@ pub fn resolve(mcu: &McuDef) -> Result<Option<Layout>, Vec<String>> {
     Ok(Some(l))
 }
 
+/// Bytes kept free at the end of slot A for the TLVs the packer appends
+/// after the firmware (the hash, the signature later): the firmware's link
+/// region stops this much before the slot's end, and `fwstamp pack`
+/// refuses a firmware that would not leave it.
+pub const TLV_ROOM: u32 = 1024;
+
+/// What starts the firmware, so where it is linked (ADR-0042 OB3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Starter {
+    /// OxiBoot: the image in slot A starts with the MCUboot header, the
+    /// vector table follows it at `hdr_size`.
+    OxiBoot,
+    /// A shipped bootloader the board is still loaded through
+    /// (`[boot.interim]`, part 9.2 stage 1): it jumps to slot A's start,
+    /// so the vector table is there and the image has no header.
+    Interim,
+}
+
+/// The firmware's place in flash, from the layout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirmwareLink {
+    /// The layout's name (`L1`).
+    pub layout: String,
+    /// The layout's id.
+    pub layout_id: u32,
+    /// Who starts the firmware.
+    pub starter: Starter,
+    /// Slot A's start: the image's load address.
+    pub slot_origin: u32,
+    /// Slot A's length.
+    pub slot_length: u32,
+    /// The MCUboot header's size (`ih_hdr_size`): the vector table's
+    /// alignment under OxiBoot, 0 under an interim bootloader.
+    pub hdr_size: u32,
+    /// The vector table: the linker's FLASH origin and the VTOR value.
+    pub origin: u32,
+    /// The linker's FLASH length: the slot less the header and
+    /// [`TLV_ROOM`] (under OxiBoot), the whole slot (interim).
+    pub length: u32,
+    /// The board image's address (the layout's `board_image`).
+    pub board_image: u32,
+}
+
+/// Where the firmware links on this chip for this board (`board`: the
+/// board file's `[boot]` and `board.app_offset`, `None` for a build
+/// without `OXI_BOARD`).
+///
+/// `Ok(None)`: the firmware does not start from the layout. The chip has
+/// no `[boot_layout]`, or the board keeps a foreign bootloader below the
+/// firmware through `board.app_offset` (the Crazyflie until its deferred
+/// package); the caller then links as before OB3.
+///
+/// # Errors
+/// The layout's findings ([`resolve`]); an interim stay register this
+/// firmware cannot write.
+pub fn firmware_link(
+    mcu: &McuDef,
+    board: Option<&crate::board::BoardDef>,
+) -> Result<Option<FirmwareLink>, String> {
+    if board.is_some_and(|b| b.board.app_offset.unwrap_or(0) != 0) {
+        return Ok(None);
+    }
+    let Some(l) = resolve(mcu).map_err(|e| e.join("; "))? else {
+        return Ok(None);
+    };
+    let interim = board
+        .and_then(|b| b.boot.as_ref())
+        .and_then(|b| b.interim.as_ref());
+    let (starter, hdr_size, tail) = match interim {
+        Some(_) => (Starter::Interim, 0, 0),
+        None => (
+            Starter::OxiBoot,
+            mcu.vector_table_align()
+                .max(u32::try_from(crate::fwstamp::mcuboot::HEADER_LEN).unwrap_or(u32::MAX)),
+            TLV_ROOM,
+        ),
+    };
+    let length = l
+        .slot_a
+        .length
+        .checked_sub(hdr_size + tail)
+        .ok_or_else(|| {
+            format!(
+                "slot A ({:#x} bytes) is smaller than its header",
+                l.slot_a.length
+            )
+        })?;
+    Ok(Some(FirmwareLink {
+        layout: l.name.clone(),
+        layout_id: l.id,
+        starter,
+        slot_origin: l.slot_a.origin,
+        slot_length: l.slot_a.length,
+        hdr_size,
+        origin: l.slot_a.origin + hdr_size,
+        length,
+        board_image: l.board_image.origin,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,5 +556,80 @@ mod tests {
             e.iter().any(|m| m.contains("differs from [param_store]")),
             "{e:?}"
         );
+    }
+
+    fn board(name: &str) -> crate::board::BoardDef {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../boards/{name}.toml"));
+        crate::board::parse(&std::fs::read_to_string(p).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_f405_firmware_links_after_the_header_in_slot_a_of_l1() {
+        let t = table("stm32f405");
+        for b in [
+            Some(board("geprc-f405-hd")),
+            Some(board("ornek-f405")),
+            None,
+        ] {
+            let f = firmware_link(&t, b.as_ref()).unwrap().unwrap();
+            assert_eq!(f.starter, Starter::OxiBoot);
+            assert_eq!(f.layout, "L1");
+            assert_eq!((f.slot_origin, f.hdr_size), (0x0801_0000, 0x200));
+            assert_eq!(f.origin, 0x0801_0200, "the vector table, VTOR");
+            assert_eq!(f.origin % t.vector_table_align(), 0);
+            assert_eq!(f.length, 0x9_0000 - 0x200 - TLV_ROOM);
+            assert_eq!(f.board_image, 0x0800_8000);
+        }
+    }
+
+    #[test]
+    fn the_cube_under_its_shipped_bootloader_links_at_slot_a_without_a_header() {
+        let t = table("stm32h743");
+        let f = firmware_link(&t, Some(&board("cube-orange")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(f.starter, Starter::Interim);
+        assert_eq!((f.origin, f.hdr_size, f.length), (0x0802_0000, 0, 0xA_0000));
+        assert_eq!(f.board_image, 0x080C_0000);
+    }
+
+    #[test]
+    fn the_h743_under_oxiboot_links_after_its_1024_byte_header() {
+        let f = firmware_link(&table("stm32h743"), None).unwrap().unwrap();
+        assert_eq!(f.starter, Starter::OxiBoot);
+        assert_eq!(
+            (f.slot_origin, f.hdr_size, f.origin),
+            (0x0802_0000, 0x400, 0x0802_0400)
+        );
+        assert_eq!(f.length, 0xA_0000 - 0x400 - TLV_ROOM);
+    }
+
+    #[test]
+    fn a_board_with_its_own_bootloader_offset_is_not_on_the_layout() {
+        let t = table("stm32f405");
+        assert_eq!(firmware_link(&t, Some(&board("crazyflie-2-1"))), Ok(None));
+        assert_eq!(firmware_link(&table("stm32h757"), None), Ok(None));
+    }
+
+    #[test]
+    fn the_packed_header_agrees_with_the_link() {
+        use crate::fwstamp::mcuboot;
+        for (chip, b) in [("stm32f405", None), ("stm32h743", None)] {
+            let f = firmware_link(&table(chip), b).unwrap().unwrap();
+            let img = mcuboot::pack(
+                &[0u8; 64],
+                &mcuboot::Pack {
+                    load_addr: f.slot_origin,
+                    hdr_size: u16::try_from(f.hdr_size).unwrap(),
+                    version: mcuboot::Version::default(),
+                    identity: mcuboot::Identity::default(),
+                    signature: None,
+                },
+            )
+            .unwrap();
+            let h = mcuboot::header(&img).unwrap();
+            assert_eq!(h.load_addr + u32::from(h.hdr_size), f.origin, "{chip}");
+        }
     }
 }

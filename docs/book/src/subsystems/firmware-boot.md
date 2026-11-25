@@ -33,18 +33,27 @@ Three execution contexts, by priority (ADR-0002):
 Board-specific facts (pins, buses, sensors, ports, motor pins) never live
 here: they come from the board image ([board definition](board-image.md)).
 
-Outside `src`: `link/memory.x` gives the linker 640 KB of flash (sectors 0-8;
-sectors 9 and 10 are the parameter store, 11 the board image) and 128 KB SRAM. It is in
-`link/`, not the crate root, because the linker looks in its working
+Outside `src`: `link/memory.x` describes the F405 (1 MB flash, 128 KB
+SRAM); `build.rs` links a copy of it with the FLASH line replaced. It is
+in `link/`, not the crate root, because the linker looks in its working
 directory (the crate root) before the search paths, so a `memory.x`
-there could not be replaced. `build.rs` points the linker at it, or,
-when `OXI_BOARD` names a board file with a `board.app_offset` (a board
-that keeps its own bootloader), lints that board and links at a copy
-moved up and shortened by the offset; it writes `layout.rs` (flash base,
-offset, region length) for `main.rs`, whose `FLASH_BASE` and
-`FIRMWARE_MAX` (boot CRC) and VTOR write follow it
+there could not be replaced. The FLASH region comes from
+`oxi_board::layout::firmware_link` (ADR-0042 OB3): slot A of the MCU
+table's `[boot_layout]` after the image header (F405 layout L1: vector
+table at `0x08010200`, 576 KB less the 512-byte header and 1 KB for the
+TLVs), or slot A's start without a header when the board file has a
+`[boot.interim]` (the Cube under its shipped bootloader). When
+`OXI_BOARD` names a board file with a `board.app_offset` (a board that
+keeps a foreign bootloader and is not on a layout: the Crazyflie) it
+links at the flash region moved up and shortened by the offset, as
+before. The script also defines `__oxi_board_image`, the layout's board
+image address, for `platform_embassy::board`. `layout.rs` gives
+`main.rs` the vector table's address, the region's length, slot A, the
+layout's name, what starts the firmware and the stay word; `FLASH_BASE`
+and `FIRMWARE_MAX` (boot CRC), the VTOR write, the boot text and the
+reboot command follow it
 ([board definition](board-image.md#firmware-start-after-a-kept-bootloader-app_offset)).
-The code knows no board: the offset is data. `.cargo/config.toml` makes
+The code knows no board: the layout is data. `.cargo/config.toml` makes
 `thumbv7em-none-eabihf` the default target and links with `link.x`;
 `Cargo.toml` builds everything at `opt-level = "z"` with fat LTO except
 the control-path crates (`core-estimator`, `core-control`,
@@ -81,9 +90,9 @@ target triple, or the board file names another MCU. A table without
 firmware reads as "no store".
 
 **Link layout.** A table with `[link]` (the H7) gets a `memory.x`
-generated from its `[[memory]]` regions: FLASH is the `[link] flash`
-region after the board's `app_offset` (the Cube: `BANK_1` from
-0x08020000, 896 KB), RAM the `[link] ram` region (`AXISRAM`, 512 KB:
+generated from its `[[memory]]` regions: FLASH is the firmware's part
+of the `[link] flash` region (the Cube under its shipped bootloader:
+slot A, 0x08020000, 640 KB), RAM the `[link] ram` region (`AXISRAM`, 512 KB:
 data, bss and the DMA buffers, the D-cache being off), and the stack
 starts at the top of the `[link] stack` region (`DTCM`, 128 KB) with
 `_stack_end` at its bottom. A table without `[link]` (the F405) links
@@ -115,9 +124,9 @@ tree and, per kind (USART, SPI, I2C, TIM), each instance's base, clock
 enable and kernel clock. `gpio`, `pwm` (timer bases, clocks, enables),
 `onewire` (TIM7), `watchdog` (reset cause) and `dshot` (core clock) use
 them; on the F4 the same constants keep their old values, so the F405
-binary is unchanged. Not on the H7 yet: the board image's place (BC7e;
-`board::IMAGE_ADDR` is the F4's sector 11), the ROM DFU, USB, DShot and
-its capture.
+binary is unchanged. The board image's place is the layout's on both
+(H743: sector 6, `0x080C0000`). Not on the H7 yet: the ROM DFU, USB,
+DShot and its capture.
 
 ## Platform layer (`crates/platform-embassy/src`)
 
@@ -140,8 +149,9 @@ the H7 files and their clock tree from the MCU table are in
 | File | What it does | Hardware | Called by (context) |
 |---|---|---|---|
 | `lib.rs` | Module list, `SYSCLK_HZ` (168 MHz), `delay_ns` (busy wait on the cycle count, meant for sensor timing at boot) | - | `spi.rs` for a driver's `DelayNs` operation |
-| `board.rs` | Flash layout constants (`IMAGE_ADDR` 0x080E0000 sector 11, `IMAGE_MAX` 2048 B; the parameter sectors come from the MCU table, see `param_flash.rs`); `load` decodes the board image straight from memory-mapped flash; `rotate` applies the image's rotation code in the chip's z-up frame, then turns forward-left-up into the core's FRD (x forward, y right, z down) | on-chip flash (read only) | `main` at boot (`load`); TIM6 handler on every IMU sample (`rotate`, gyro and accel); the compass task on every compass sample |
-| `dfu.rs` | Reboot into the ST system bootloader without the BOOT button: `reboot_to_bootloader` writes "DFU!" to a reset-surviving word (`.uninit.dfu`) and resets; `check`, first thing in `main`, clears it and jumps to system memory 0x1FFF0000 | SCB reset | `check`: `main` at boot; `reboot_to_bootloader`: MAVLink link task on `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 3 (I/O executor, refused while armed) |
+| `board.rs` | The board image's address (`image_addr`: the link script's `__oxi_board_image`, the layout's `board_image`; F405 L1 sector 2 `0x08008000`), `IMAGE_MAX` 2048 B; the parameter sectors come from the MCU table, see `param_flash.rs`); `load` decodes the board image straight from memory-mapped flash; `rotate` applies the image's rotation code in the chip's z-up frame, then turns forward-left-up into the core's FRD (x forward, y right, z down) | on-chip flash (read only) | `main` at boot (`load`); TIM6 handler on every IMU sample (`rotate`, gyro and accel); the compass task on every compass sample |
+| `dfu.rs` | Reboot into the chip's ROM loader without the BOOT button: `reboot_to_rom_loader` writes "DFU!" to a reset-surviving word (`.uninit.dfu`) and resets; `check`, first thing in `main`, clears it and jumps to system memory 0x1FFF0000 | SCB reset | `check`: `main` at boot; `reboot_to_rom_loader`: MAVLink link task on `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 97, the explicit second command (param1 3 on a board not on a layout; I/O executor, refused while armed) |
+| `boot_request.rs` | The request word to the bootloader (ADR-0042, DL132) in RTC backup register 0: `write`, `reset_with` (param1 3: `STAY`, or an interim bootloader's stay value; param1 1: `BOOT`), `confirm` (clears OxiBoot's trial mark) | PWR (DBP), RTC backup register | MAVLink link task (reboot); `main` after the I/O executor started (`confirm`) |
 | `gpio.rs` | `Pin` from the image's pin byte (port A = 0 in the high nibble, pin number in the low nibble; `None` for "no pin" or a port past K); clock enable and modes: alternate push-pull, alternate with pull-down (SmartAudio), alternate open-drain with pull-up (I2C), push-pull output, `set` through BSRR, `input` (floating or pull-up) and `is_high` (a flow-control line) | GPIOA..GPIOK, RCC AHB1ENR | every other file here; `led.rs`, `motors.rs`, `log.rs`, `main.rs` for chip selects and the LED |
 | `spi.rs` | Blocking polled SPI master (`SpiBus::init` from the image's bus), mode 3 at APB/8 (10.5 MHz on SPI1, 5.25 MHz on SPI2/3); `SpiDev` per chip select implements the `SpiDevice` trait, so the drivers in `oxi-drivers` run unchanged. The image's SPI DMA slots are not used yet | SPI1 (APB2), SPI2/SPI3 (APB1), no DMA, no interrupt | `main` at boot for the IMU, then the TIM6 handler reads it every step; `log.rs` for the W25Q log flash (thread-mode writer) |
 | `i2c.rs` | Register-level F4 ("v1") I2C master, 400 kHz fast mode, polled; every wait bounded (~1 ms, `SPIN_LIMIT`), a stuck bus gives `Timeout` and the peripheral is reset; reads end with RM0090's sequences (1 byte, 2 bytes with POS, n > 2 stretched on BTF) so an interrupting control step cannot make it ACK one byte too many. Implements the HAL `I2c` trait | I2C1/2/3 (APB1), critical sections two register writes long | `main` builds the buses for the barometer and the compass at boot; their tasks (I/O executor) run every transaction, and since no transaction awaits, two tasks can share one bus. An IMU on I2C (`setup_imu`) is read from the TIM6 handler; its bus is then marked with `share_with_interrupt`, and every transaction on it holds TIM6 off in the NVIC while it runs (restored after), so the handler never cuts into the barometer's or compass's transaction |
@@ -169,7 +179,7 @@ the H7 files and their clock tree from the MCU table are in
    not current, then the newest valid slot's table is loaded over the
    defaults ([storage](parameters.md)).
    `BENCH_PROFILE` from that table picks the compliance profile.
-4. **Board image** from sector 11; clocks from its crystal value
+4. **Board image** from the layout's region (F405 L1: sector 2); clocks from its crystal value
    (168 MHz system, 48 MHz USB). Right after, the flash accelerator is
    switched on (prefetch, instruction and data cache in `FLASH_ACR`):
    embassy-stm32 sets only the wait states, and without it the worst

@@ -17,11 +17,18 @@ The MCU is a feature, one per `mcu/<name>.toml` (`mcu-stm32f405` by
 default); the H7's link layout, clock and peripheral numbers come from its
 table (`[link]`, `[clock]`, `[periph.*]`).
 
-Then `llvm-objcopy -O binary`, then `cargo run --release -p fwstamp -- FILE`
-(book `getting-started/board.md`). The code is board-independent; a board
-with `app_offset` only moves the link address (Crazyflie: `0x08004000`,
-after Bitcraze's bootloader; the GEPRC image at `0x08000000` would
-overwrite it).
+Then `llvm-objcopy -O binary`, then `cargo run --release -p fwstamp --
+pack --mcu mcu/stm32f405.toml IN OUT` (book `getting-started/board.md`).
+The firmware links in slot A of the MCU table's `[boot_layout]`
+(ADR-0042 OB3, `oxi_board::layout::firmware_link`): F405 vector table at
+`0x08010200`, after OxiBoot's image header; it starts only under OxiBoot.
+A board with `[boot.interim]` (the Cube) links at slot A's start without
+a header; a board with `app_offset` (the Crazyflie, `0x08004000`) is not
+on a layout and is stamped with the plain `fwstamp FILE`.
+
+**Inside a worktree** the build stops ("believes it's in a workspace"):
+add a `[workspace]` table to `Cargo.toml` for the build and remove it
+before committing.
 
 ## Traps
 

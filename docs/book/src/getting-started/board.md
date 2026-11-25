@@ -21,12 +21,15 @@ The diagram follows a board from its files to a running vehicle. Four
 data files describe it: the board file, the MCU capability table, the
 driver manifest and the firmware's task manifest. `boardlint` checks them
 together and writes the board image (`.oxb`: magic `OXB1`, records,
-CRC-32). The firmware build reads the same files: its `build.rs` links at
-the board's `app_offset` (only with `OXI_BOARD=<board file>`) and
-generates the executors, spawn lists and topic types from the placement;
-the drivers' `build.rs` generates the driver enums from the manifest. The
-binary is converted with `llvm-objcopy`, stamped by `fwstamp` with its
-length and CRC-32, and flashed; the image goes to its own sector. At boot
+CRC-32). The firmware build reads the same files: its `build.rs` links in
+slot A of the MCU table's boot layout (ADR-0042; the board's
+`app_offset` instead on a board not on a layout, only with
+`OXI_BOARD=<board file>`) and generates the executors, spawn lists and
+topic types from the placement; the drivers' `build.rs` generates the
+driver enums from the manifest. The binary is converted with
+`llvm-objcopy`, stamped by `fwstamp` with its length and CRC-32, packed
+with the image header (`fwstamp pack`) and written by OxiBoot; the image
+goes to its own sector. At boot
 the firmware loads the parameters, reads and checks the image (CRC, and
 that its `app_offset` and `loop_hz` fit this build), checks its own CRC,
 sets up only the hardware the image names, builds the core and starts the
@@ -34,47 +37,79 @@ control timer and the tasks. Any boot fault blocks arming
 ([Firmware boot](../subsystems/firmware-boot.md)).
 
 *Text version:* boards/*.toml + mcu/stm32f405.toml + drivers/manifest.toml
-+ firmware/tasks.toml -> boardlint -> board.oxb -> sector 11
-(0x080E0000). Same files -> cargo build --release (build.rs: memory.x,
++ firmware/tasks.toml -> boardlint -> board.oxb -> sector 2
+(0x08008000). Same files -> cargo build --release (build.rs: memory.x,
 layout.rs, placement.rs, executors.rs, topics.rs) -> ELF -> llvm-objcopy
--> .bin -> fwstamp -> 0x08000000 (0x08004000 on the Crazyflie).
-Parameters: sectors 10 and 9 (0x080C0000, 0x080A0000). Boot: VTOR, DFU request, reset cause
--> parameters -> board image -> firmware CRC -> sensors and ports ->
-Autopilot::new -> watchdog, TIM6, tasks.
+-> .bin -> fwstamp pack -> OxiBoot -> slot A 0x08010000, vector table
+0x08010200 (0x08004000 on the Crazyflie, not on a layout).
+Parameters: sectors 10 and 9 (0x080C0000, 0x080A0000). Boot: OxiBoot ->
+VTOR, ROM loader request, reset cause -> parameters -> board image ->
+firmware CRC -> sensors and ports -> Autopilot::new -> watchdog, TIM6,
+tasks -> OxiBoot's trial mark cleared.
 
-## Flash layout (F405)
+## Flash layout (F405, layout L1)
 
 | Sectors | Address | Content |
 |---|---|---|
-| 0-8 | `0x08000000` (640 KB) | Firmware (a board with `app_offset` keeps its bootloader below and the firmware starts after it, for example `0x08004000` on the Crazyflie: [Add a board](../guides/add-board.md)) |
+| 0-1 | `0x08000000` (32 KB) | OxiBoot ([OxiBoot](../subsystems/oxiboot.md), ADR-0042) |
+| 2 | `0x08008000` | Board image |
+| 3 | `0x0800C000` | Boot record (unused in L1) |
+| 4-8 | `0x08010000` (576 KB) | Firmware, slot A: the 512-byte image header, then the vector table at `0x08010200` |
 | 9 | `0x080A0000` | Parameters, slot 1 ([storage](../subsystems/parameters.md), ADR-0034) |
 | 10 | `0x080C0000` | Parameters, slot 0 (also where the single-slot store of older firmware is read once) |
-| 11 | `0x080E0000` | Board image |
+| 11 | `0x080E0000` | Spare; OxiBoot's own update is staged here. A board not on a layout (`app_offset`, the Crazyflie) keeps its firmware at `0x08004000` and its board image here, as before |
 
-## Build, stamp, flash
+The whole layout and the image format: [Boot layout and image
+format](../reference/boot-layout.md).
+
+## Build, pack, flash
 
 ```sh
 cd crates/firmware && cargo build --release && cd ../..
 llvm-objcopy -O binary crates/firmware/target/thumbv7em-none-eabihf/release/firmware target/flash/oxipilot-f405.bin
-cargo run --release -p fwstamp -- target/flash/oxipilot-f405.bin     # length + CRC, checked at boot
+cargo run --release -p fwstamp -- pack --mcu mcu/stm32f405.toml target/flash/oxipilot-f405.bin target/flash/oxipilot-f405.img
 cargo run --release -p boardlint -- --mcu-dir mcu --image-dir target/boards boards/geprc-f405-hd.toml   # board image (.oxb)
-dfu-util -a 0 -s 0x08000000:leave -D target/flash/oxipilot-f405.bin
-dfu-util -a 0 -s 0x080E0000 -D target/boards/geprc-f405-hd.oxb      # once per board
+dfu-util -d 1209:0001 -a board    -D target/boards/geprc-f405-hd.oxb   # through OxiBoot, once per board
+dfu-util -d 1209:0001 -a firmware -D target/flash/oxipilot-f405.img
 ```
+
+`fwstamp pack` fills the firmware's own stamp (length and CRC, checked at
+boot) and wraps it in the header and TLVs OxiBoot checks (chip, layout,
+SHA-256); it refuses a firmware not linked for slot A. OxiBoot starts the
+firmware once the download is written.
+
+**A board without OxiBoot yet** (every board before its first install):
+a firmware linked for slot A does not start there on its own. OxiBoot
+goes first, through the chip's ROM loader (BOOT button held at power-up on
+the GEPRC, or param1 97 below from a running firmware): ADR-0042 part 9.1,
+
+```sh
+dfu-util -a 0 -s 0x08000000:leave -D crates/oxiboot/target/thumbv7em-none-eabihf/release/oxiboot.bin
+```
+
+then the board image and the firmware through OxiBoot as above. Nothing
+else in flash is erased by that write (DfuSe erases only the sectors it
+writes): the parameters stay. This is the coordinator's bench step (OB4).
 
 For the Crazyflie the build names the board,
 `OXI_BOARD=../../boards/crazyflie-2-1.toml cargo build --release` in
 `crates/firmware` (the path is relative to that crate, or absolute; see
-[Add a board](../guides/add-board.md)), so the firmware links after
-Bitcraze's bootloader and is flashed at `0x08004000`.
+[Add a board](../guides/add-board.md)): it is not on a layout, so the
+firmware links after Bitcraze's bootloader, is stamped with the plain
+`fwstamp <file>` and is flashed at `0x08004000`, its image at
+`0x080E0000`.
 
 `llvm-objcopy` and `llvm-size` ship with the toolchain under
 `~/.rustup/toolchains/1.94.0-*/lib/rustlib/*/bin/`. An unstamped image
 runs but reports "firmware not stamped".
 
-The running firmware enters the ST bootloader (USB DFU) on
-`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` with `param1 = 3`, so the BOOT button
-is not needed after the first flash.
+The running firmware reboots into its bootloader on
+`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` with `param1 = 3`: under OxiBoot it
+writes the request word `STAY` and OxiBoot stays on USB; on the Cube
+under its shipped bootloader that bootloader's stay value; on a board not
+on a layout the ST ROM loader. The ROM loader itself, which can overwrite
+OxiBoot, only on `param1 = 97`. Both refused while armed. The rotating
+firmware line says where the firmware runs: `firmware crc ok; L1 slot A`.
 
 ## What the board reports
 

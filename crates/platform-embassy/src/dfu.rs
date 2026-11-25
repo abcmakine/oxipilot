@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Reboot into the STM32 system bootloader (USB DFU) without the BOOT
-//! button, so a new firmware or board image can be flashed from the host.
+//! Reboot into the chip's ROM loader (the STM32 system bootloader, USB
+//! DFU) without the BOOT button.
+//!
+//! Since OxiBoot (ADR-0042 OB3) this is not the way to a new firmware: a
+//! reboot to the bootloader writes the request word
+//! ([`crate::boot_request`]) and OxiBoot stays on USB. The ROM loader can
+//! erase and overwrite OxiBoot itself, so the firmware enters it only on
+//! an explicit second command (`main.rs`: `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`
+//! param 1 = 3 with param 2 = the ROM loader value), for OxiBoot's first
+//! install or a recovery; on a board not on a layout (no OxiBoot), the one
+//! reboot-to-bootloader command still comes here.
 //!
 //! A magic word in RAM that survives a reset (not zeroed by the runtime) is
 //! set and the MCU resets; first thing at boot, [`check`] finds the word and
@@ -17,16 +26,16 @@ const SYSTEM_MEMORY: u32 = 0x1FFF_0000;
 static mut REQUEST: u32 = 0;
 
 /// Requests the bootloader and resets; does not return.
-pub fn reboot_to_bootloader() -> ! {
+pub fn reboot_to_rom_loader() -> ! {
     // SAFETY: a single aligned word written before reset; nothing else
     // touches it concurrently (interrupts are about to stop anyway).
     unsafe { write_volatile(addr_of_mut!(REQUEST), MAGIC) };
     cortex_m::peripheral::SCB::sys_reset()
 }
 
-/// Call first in `main`: jumps to the bootloader if it was requested.
+/// Call first in `main`: jumps to the ROM loader if it was requested.
 pub fn check() {
-    // SAFETY: see `reboot_to_bootloader`; read once at boot.
+    // SAFETY: see `reboot_to_rom_loader`; read once at boot.
     let requested = unsafe { read_volatile(addr_of_mut!(REQUEST)) } == MAGIC;
     if !requested {
         return;

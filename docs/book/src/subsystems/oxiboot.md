@@ -4,9 +4,9 @@ OxiBoot is the project's own bootloader (ADR-0042). It sits in the first
 flash sectors, decides at every reset whether to start the firmware, and
 when asked (or when there is nothing valid to start) takes a new firmware,
 board image or OxiBoot over USB DFU and writes it only into its own region.
-Package OB2 built it for the STM32F4 family (the F405, layout L1); the
-firmware side (the request word, the link address in slot A) is OB3, and
-nothing of it has run on a board yet. The data side (layout, image format,
+Package OB2 built it for the STM32F4 family (the F405, layout L1); OB3
+moved the firmware into slot A and gave it the request word (below,
+"The firmware's side"). Nothing of it has run on a board yet. The data side (layout, image format,
 `[boot]`) is on [Boot layout and image format](../reference/boot-layout.md).
 
 The chain is: chip ROM loader (first install, recovery) → OxiBoot →
@@ -65,9 +65,8 @@ shared with the firmware):
 
 Every start writes the trial mark; a firmware that never clears it lands
 in OxiBoot after three resets in a row (PX4's "boot fail detect" with a
-count, so one crash-reset does not stop a vehicle). **Until OB3 the
-firmware does not clear it**: three resets without a power cycle bring
-up OxiBoot with no timeout. Any other value reads as "nothing asked". OxiBoot reads the word before
+count, so one crash-reset does not stop a vehicle). The firmware clears
+it once its start went through (below). Any other value reads as "nothing asked". OxiBoot reads the word before
 the HAL's clock setup and writes it after; it keeps the HAL's default
 low-speed clock setting, the same as the firmware's, because the HAL
 resets the backup domain (and the word with it) when that setting
@@ -168,11 +167,45 @@ the HAL's clock setup, SHA-256 and the image parser.
 build --release --target thumbv7em-none-eabihf` builds the F405 binary.
 The crate has its own `[workspace]`, so both work inside a worktree.
 
+## The firmware's side (OB3)
+
+- **Link address.** `oxi_board::layout::firmware_link` is the one rule:
+  the firmware's `build.rs` links by it, `fwstamp pack` writes its header
+  by it, and an OxiBoot test checks that an image made by both starts at
+  the address it was linked for. On the F405 (L1) the vector table is at
+  `0x08010200`, after the 512-byte header at slot A's start `0x08010000`;
+  on the H743 under OxiBoot at `0x08020400`. A board still under the
+  bootloader it shipped with (`[boot.interim]`, the Cube Orange) links at
+  slot A's start with no header, where that bootloader jumps. A board
+  with `board.app_offset` (the Crazyflie) is not on the layout and links
+  as before. `fwstamp pack` refuses a firmware whose reset vector is not
+  in slot A as linked.
+- **Board image.** Read from the layout's `board_image` (L1: sector 2,
+  `0x08008000`; H743: sector 6), passed to the platform layer as the link
+  script's symbol `__oxi_board_image`.
+- **Request word** (`platform_embassy::boot_request`):
+  `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 3 writes `STAY` and resets
+  (under an interim bootloader its own stay value); param1 1 writes
+  `BOOT`, so a plain reboot does not wait 5 s on USB. Both refused while
+  armed or during an ESC link session.
+- **The ROM loader** only by an explicit second command, param1 97: it
+  can overwrite OxiBoot. On a board not on a layout param1 3 still goes
+  there.
+- **Confirm.** Once the control loop runs and the I/O executor is started,
+  the firmware clears a trial mark (`confirm`; any other word is left).
+  A firmware that resets before that three times in a row stays in
+  OxiBoot.
+- **Boot text.** The rotating firmware line names where it runs:
+  `firmware crc ok; L1 slot A` (`; slot A, interim` on the Cube, `; at
+  0x08004000` on the Crazyflie).
+- **First install** on a board without OxiBoot: through the ROM loader,
+  OxiBoot first (ADR-0042 part 9.1, and "OB3 notes" there). A firmware
+  linked for slot A does not start without OxiBoot.
+
 ## Not done yet
 
-- The firmware side: writing `STAY`, `BOOT`, `OFF`, clearing the trial
-  mark, linking into slot A (OB3). Until then a firmware built today does
-  not start under OxiBoot (it is linked at `0x08000000`).
+- `OFF` (shutdown) is not written by the firmware: it has no shutdown
+  command yet.
 - OxiBoot's self-install from sector 11 (OB5), the H7 build (OB6), two
   slots and rollback (OB8), signatures (OB9).
 - Nothing has run on a board. Unverified against ST's documents (RM0090,
