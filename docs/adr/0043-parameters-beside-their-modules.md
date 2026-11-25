@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0043: Parameters are declared beside the modules that use them
 
-**Status:** Proposed (2026-11-25, worker session for the coordinator;
-decision-log rows DL150 to DL155). Design and staged plan only; no code
+**Status:** Accepted (2026-11-25, by the owner, with the four
+recommendations of part 9; proposed the same day by a worker session
+for the coordinator; decision-log rows DL150 to DL156). Design and staged plan only; no code
 is changed by this ADR. Touches ADR-0006 (the log carries the table),
 ADR-0022 (values the core writes), ADR-0026 (`hotpath`), ADR-0027 (the
 OSD's own table), ADR-0034 (the two-slot store), ADR-0041 E7 (the
@@ -470,6 +471,17 @@ schema.
    `lisans` gate's policy, `docs/lisanslama.md`). *Recommendation:
    release assets; the schema copied only if its licence passes the
    policy, otherwise the test checks the fields we write.*
+
+### 9.1 The owner's answers (2026-11-25)
+
+The owner accepted all four recommendations (DL156):
+
+| Question | Answer |
+|---|---|
+| 1. Order | PM1 and PM2 come before ADR-0041 E7. |
+| 2. Platform parameters | They leave the core's table in PM3, after PM2, beside E7. |
+| 3. Metadata on the vehicle | Shipped as a file with the firmware first; served from flash on the H7; on the F405 decided by the size history after E7. |
+| 4. Publication | Release assets of the firmware repository beside the `.bin`, fetched by OxiDeck and cached by CRC; MAVLink's schema is copied only if its licence passes the policy, otherwise the test checks the fields we write. |
 
 ## 10. On the coordinator's first assessment
 
