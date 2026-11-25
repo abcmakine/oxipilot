@@ -53,12 +53,13 @@ default = ["tier0", "mcu-stm32f405"]
 # cannot pick a feature from an environment variable, so a build for
 # another MCU says it: `--no-default-features --features tier0,mcu-<name>`.
 mcu-stm32f405 = ["embassy-stm32/stm32f405rg", "platform-embassy/stm32f4"]
-# STM32H743 (Cube Orange). BC7c: type-checks only; the H7 platform is a
-# stub until BC7d.
-mcu-stm32h743 = ["embassy-stm32/stm32h743zi", "platform-embassy/stm32h7"]
+# STM32H743 (Cube Orange). With the wide driver package (tier 1): the
+# Cube's IMUs (ICM-20602, -20948, -20649) and its SPI barometers are tier-1
+# drivers, and the H7's flash has room for them (ADR-0033 BC7f).
+mcu-stm32h743 = ["embassy-stm32/stm32h743zi", "platform-embassy/stm32h7", "tier1"]
 # Tiered capability profiles (plan §5.5). Tier 0 is a first-class citizen.
 tier0 = []
-tier1 = []
+tier1 = ["oxi-drivers/tier1"]
 tier2 = []
 # Bench build only (ADR-0031): times the bus lanes (Local / Smp, publish /
 # latest, Vec3 / Outputs) once at boot with the cycle counter and adds the

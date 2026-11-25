@@ -500,8 +500,18 @@ target_c = 45
 ```
 
 A chip may sit on an interface its driver does not read yet when the
-driver manifest lists it in `other_buses` (the MS5611: SPI): boardlint
-warns, the sensor is in the image, nothing reads it.
+driver manifest lists it in `other_buses`: boardlint warns, the sensor
+is in the image, nothing reads it. A chip whose entry has an
+`spi_module` (the MS5611 since BC7f) is read on SPI from that module's
+tier on, and boardlint accepts it there without a warning.
+
+**At boot (H7 family, BC7f):** `oxi_board::bringup::plan` turns the
+block into steps: the rails on in file order, then every chip select of
+the board high (the SPI sensors', the idle selects, the storage chips'),
+then the last rail's settle time; the selects never go high before the
+rails are on. `bringup::order` and `bringup::baro_order` give the probe
+order (IMUs in key order; barometers off the IMU's bus first). See
+[Firmware boot](firmware-boot.md#sensor-bring-up-h7-family-adr-0033-bc7f).
 
 **MCU table:** `[mcu] family`, `embassy_chip`, `vector_table_align`
 (the `app_offset` check uses it; absent: 128 bytes), `[[memory]]`,

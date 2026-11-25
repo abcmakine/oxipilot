@@ -559,6 +559,7 @@ fn check_driver(r: &mut Report, drivers: &DriverCatalog, key: &str, id: &str, bu
         Some(d) if d.test_only => r.schema(format!(
             "sensor.{key}.type = \"{id}\": test-only driver, not usable on a board"
         )),
+        Some(d) if bus == Some("spi") && d.bus == "i2c" && d.spi_tier.is_some() => {}
         Some(d) => {
             if let Some(b) = bus
                 && b != d.bus
@@ -1946,7 +1947,26 @@ verified = true
 
     #[test]
     fn a_chip_on_an_interface_its_driver_does_not_read_yet_is_a_warning() {
-        // MS5611: an I2C driver, the chip also speaks SPI.
+        // A manifest whose MS5611 has no SPI module (as before BC7f).
+        let manifest = include_str!("../../drivers/manifest.toml")
+            .replace(
+                "spi_module = \"baro::ms5611_spi\"",
+                "other_buses = [\"spi\"]",
+            )
+            .replace("spi_tier   = 1", "");
+        let drivers = crate::drivers::DriverCatalog::parse(&manifest).unwrap();
+        let mcu = crate::mcu::parse(MUX).unwrap();
+        let text = std::format!(
+            "[board]\nname = \"T\"\nmcu = \"{}\"\nuid = \"t\"\nsupply = \"ldo\"\n{SPI1}[sensor.baro0]\ntype = \"ms5611\"\nbus = \"spi1\"\ncs = \"PC0\"\n",
+            mcu.mcu.name
+        );
+        let r = lint(&crate::board::parse(&text).unwrap(), &mcu, &drivers);
+        assert!(!r.has_errors(), "{:?}", r.diagnostics);
+        assert!(says(
+            &r,
+            "the chip also has an SPI interface, but the driver reads it over I2C only"
+        ));
+        // With its SPI module (the real manifest): read there, no warning.
         let r = run_on(
             MUX,
             &std::format!(
@@ -1954,10 +1974,7 @@ verified = true
             ),
         );
         assert!(!r.has_errors(), "{:?}", r.diagnostics);
-        assert!(says(
-            &r,
-            "the chip also has an SPI interface, but the driver reads it over I2C only"
-        ));
+        assert!(!says(&r, "the chip also has an SPI interface"));
         // DPS310: no other interface listed, still an error.
         let r = run_on(
             MUX,

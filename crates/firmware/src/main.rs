@@ -36,6 +36,8 @@ mod params;
 mod plainbench;
 mod ports;
 mod rc;
+#[cfg(oxi_family = "stm32h7")]
+mod sensors_h7;
 mod syslink;
 mod vtx;
 
@@ -46,7 +48,9 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use core_autopilot::{Autopilot, Config};
 use core_math::QuatExt;
-use core_types::{FlightMode, ImuSample, Inputs, Outputs, ResetCause, SensorId, Timestamp};
+use core_types::{FlightMode, ImuSample, Inputs, Outputs, ResetCause, Timestamp};
+#[cfg(oxi_family = "stm32f4")]
+use core_types::SensorId;
 use embassy_executor::Spawner;
 use embassy_stm32::pac::interrupt;
 #[cfg(oxi_family = "stm32f4")]
@@ -62,10 +66,14 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::pipe::Pipe;
 use embassy_usb::driver::EndpointError;
 use oxi_board::fwstamp;
-use oxi_board::image::{BoardImage, BusKind, NONE};
+use oxi_board::image::{BoardImage, NONE};
+#[cfg(oxi_family = "stm32f4")]
+use oxi_board::image::BusKind;
 use oxi_board::load::{DEFAULT_LOOP_HZ, LoadWindow, OVERLOAD_PERCENT, steps_in_ms};
 use oxi_drivers::usb::{OutState, OutWatch};
-use oxi_drivers::{Baro, BaroDevice, BusHandle, Imu, ImuDevice};
+use oxi_drivers::{Baro, BaroDevice, Imu, ImuDevice};
+#[cfg(oxi_family = "stm32f4")]
+use oxi_drivers::BusHandle;
 use oxi_hal::Watchdog as _;
 use oxi_log::download::{Reply, Request};
 use oxi_mavlink::{
@@ -74,9 +82,12 @@ use oxi_mavlink::{
     ParamRequestList, ParamRequestRead, ParamSet, Parser, SetMode, StatusText, SysStatus, Text50,
     cmd, custom_mode, encode, mode_flag, result, severity, state,
 };
+#[cfg(oxi_family = "stm32f4")]
 use platform_embassy::gpio::Pin;
 use platform_embassy::i2c::I2cBus;
-use platform_embassy::spi::{SpiBus, SpiDev};
+use platform_embassy::spi::SpiDev;
+#[cfg(oxi_family = "stm32f4")]
+use platform_embassy::spi::SpiBus;
 use platform_embassy::watchdog::Iwdg;
 use static_cell::StaticCell;
 
@@ -115,7 +126,13 @@ impl oxi_hal::spi::SpiDevice for NoSpi {
     }
 }
 
+#[cfg(oxi_family = "stm32f4")]
 type BaroDev = BaroDevice<NoSpi, I2cBus>;
+/// The H7: a barometer on SPI too (ADR-0033 BC7f).
+#[cfg(oxi_family = "stm32h7")]
+type BaroDev = BaroDevice<sensors_h7::BaroSpi, I2cBus>;
+#[cfg(oxi_family = "stm32h7")]
+use sensors_h7::{setup_baro, setup_imu};
 
 /// State owned by the control interrupt.
 struct Ctrl {
@@ -586,6 +603,7 @@ fn clocks(hse_mhz: Option<u8>) -> embassy_stm32::Config {
 /// shared with the loop interrupt: the barometer or compass on the same bus
 /// then hold the loop off during their transactions instead of cutting into
 /// a sample read.
+#[cfg(oxi_family = "stm32f4")]
 fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
     let s = b
         .sensors()
@@ -629,6 +647,7 @@ fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
 
 /// Creates the barometer named by the image (not initialised yet: the
 /// chip may still be booting; the I/O task retries).
+#[cfg(oxi_family = "stm32f4")]
 fn setup_baro(b: &BoardImage) -> Result<BaroDev, u8> {
     let s = b
         .sensors()
@@ -788,6 +807,8 @@ fn TIM6_DAC() {
                 Ok(mut s) => {
                     #[allow(clippy::cast_possible_truncation, reason = "plausible range")]
                     IMU_TEMP_DC.store((s.temp_c * 10.0) as i32, Ordering::Relaxed);
+                    #[cfg(oxi_family = "stm32h7")]
+                    sensors_h7::count_sample();
                     s.gyro_rps = platform_embassy::board::rotate(c.rotation, s.gyro_rps);
                     s.accel_mps2 = platform_embassy::board::rotate(c.rotation, s.accel_mps2);
                     sample = Some(s);
@@ -1073,6 +1094,12 @@ async fn main(_thread: Spawner) {
     #[cfg(feature = "plain-bench")]
     plainbench::run();
 
+    // ADR-0033 BC7f: the sensor rails and idle chip selects, before any
+    // bus is probed.
+    #[cfg(oxi_family = "stm32h7")]
+    if let Ok(b) = &image {
+        sensors_h7::power_up(b);
+    }
     let mut boot = BOOT_OK;
     let (imu, rotation) = match &image {
         Ok(b) => match fits_this_firmware(b).and_then(|hz| {
@@ -1599,6 +1626,11 @@ async fn mavlink_link(mut class: Transport) -> ! {
                     let bd = bdshot::requested();
                     let osd_on = osd::present();
                     let slots = 20 + u32::from(sys) + u32::from(bd) + u32::from(osd_on);
+                    // The H7: the sensor bring-up lines (ADR-0033 BC7f).
+                    #[cfg(oxi_family = "stm32h7")]
+                    let h7_first = slots;
+                    #[cfg(oxi_family = "stm32h7")]
+                    let slots = slots + sensors_h7::LINES;
                     // Feature `plain-bench`: the bus lane costs, last.
                     #[cfg(feature = "plain-bench")]
                     let slots = slots + plainbench::LINES;
@@ -1613,6 +1645,10 @@ async fn mavlink_link(mut class: Transport) -> ! {
                                 severity: severity::INFO,
                                 text: Text50(t.b),
                             }
+                        }
+                        #[cfg(oxi_family = "stm32h7")]
+                        s if s >= h7_first && s < h7_first + sensors_h7::LINES => {
+                            sensors_h7::text(s - h7_first)
                         }
                         s if s >= 20 => extra_text(s - 20, sys, bd),
                         19 => {

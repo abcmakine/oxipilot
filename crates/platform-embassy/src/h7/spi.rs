@@ -6,12 +6,21 @@
 //! transfer runs endless (`TSIZE` 0), started once; each byte is one
 //! 8-bit write to `TXDR` and one 8-bit read of `RXDR` (a 32-bit access
 //! would move four frames). No DMA, no interrupt.
+//!
+//! Every flag wait is bounded (ADR-0033 BC7f, `oxi_board::bringup::
+//! spin_until`): a bus whose kernel clock never runs, or a probe before the
+//! watchdog starts, ends in [`SpiTimeout`] instead of a hang. A transaction
+//! stops at its first timed-out byte and still releases the chip select.
+//! The kernel clocks of the sensor buses run at 100 MHz (MCU table), so the
+//! default divider is 16: 6.25 MHz, under the ICM-20948's and ICM-20649's
+//! 7 MHz and the ICM-20602's 10 MHz.
 
-use core::convert::Infallible;
 use core::ptr::{read_volatile, write_volatile};
 
+use oxi_board::bringup::spin_until;
+
 use oxi_board::image::{Bus, BusKind};
-use oxi_hal::spi::{ErrorType, Operation, SpiDevice};
+use oxi_hal::spi::{Error, ErrorKind, ErrorType, Operation, SpiDevice};
 
 use crate::family;
 use crate::gpio::Pin;
@@ -38,8 +47,24 @@ const CFG2_AFCNTR: u32 = 1 << 31;
 const SR_RXP: u32 = 1 << 0;
 const SR_TXP: u32 = 1 << 1;
 const SR_TXC: u32 = 1 << 12;
-/// The default divider exponent: kernel clock / 8 (as the F4's `init`).
-const DEFAULT_MBR: u8 = 2;
+/// The default divider exponent: kernel clock / 16 (the F4's `init`
+/// divides a slower clock by 8).
+const DEFAULT_MBR: u8 = 3;
+/// Polls of a flag before a byte counts as lost. One byte at the slowest
+/// divider (256) is 2048 kernel cycles; one poll takes at least one CPU
+/// cycle, so this is many byte times even at full speed, and well under a
+/// millisecond at any.
+const SPIN_LIMIT: u32 = 20_000;
+
+/// A flag of the bus never came within [`SPIN_LIMIT`] polls.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SpiTimeout;
+
+impl Error for SpiTimeout {
+    fn kind(&self) -> ErrorKind {
+        ErrorKind::Other
+    }
+}
 
 /// Why a bus could not be set up.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -58,7 +83,7 @@ pub struct SpiBus {
 
 impl SpiBus {
     /// Enables and configures the bus described by the image (kernel
-    /// clock / 8).
+    /// clock / 16).
     ///
     /// # Errors
     /// See [`BusError`].
@@ -115,17 +140,25 @@ impl SpiBus {
         unsafe { wr(self.base + off, v) }
     }
 
-    fn transfer_byte(&self, b: u8) -> u8 {
-        while self.rd(SR) & SR_TXP == 0 {}
+    fn transfer_byte(&self, b: u8) -> Result<u8, SpiTimeout> {
+        if !spin_until(SPIN_LIMIT, || self.rd(SR) & SR_TXP != 0) {
+            return Err(SpiTimeout);
+        }
         // SAFETY: an 8-bit write to TXDR of this SPI pushes one frame.
         unsafe { write_volatile((self.base + TXDR) as *mut u8, b) };
-        while self.rd(SR) & SR_RXP == 0 {}
+        if !spin_until(SPIN_LIMIT, || self.rd(SR) & SR_RXP != 0) {
+            return Err(SpiTimeout);
+        }
         // SAFETY: an 8-bit read of RXDR pops one frame.
-        unsafe { read_volatile((self.base + RXDR) as *const u8) }
+        Ok(unsafe { read_volatile((self.base + RXDR) as *const u8) })
     }
 
-    fn wait_idle(&self) {
-        while self.rd(SR) & SR_TXC == 0 {}
+    fn wait_idle(&self) -> Result<(), SpiTimeout> {
+        if spin_until(SPIN_LIMIT, || self.rd(SR) & SR_TXC != 0) {
+            Ok(())
+        } else {
+            Err(SpiTimeout)
+        }
     }
 
     /// A device on this bus with chip select `cs` (GPIO, active low).
@@ -143,27 +176,26 @@ pub struct SpiDev {
 }
 
 impl ErrorType for SpiDev {
-    type Error = Infallible;
+    type Error = SpiTimeout;
 }
 
-impl SpiDevice for SpiDev {
-    fn transaction(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), Infallible> {
-        self.cs.set(false);
+impl SpiDev {
+    fn run(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), SpiTimeout> {
         for op in ops {
             match op {
                 Operation::Write(w) => {
                     for &b in w.iter() {
-                        let _ = self.bus.transfer_byte(b);
+                        self.bus.transfer_byte(b)?;
                     }
                 }
                 Operation::Read(r) => {
                     for b in r.iter_mut() {
-                        *b = self.bus.transfer_byte(0);
+                        *b = self.bus.transfer_byte(0)?;
                     }
                 }
                 Operation::Transfer(r, w) => {
                     for i in 0..r.len().max(w.len()) {
-                        let v = self.bus.transfer_byte(w.get(i).copied().unwrap_or(0));
+                        let v = self.bus.transfer_byte(w.get(i).copied().unwrap_or(0))?;
                         if let Some(x) = r.get_mut(i) {
                             *x = v;
                         }
@@ -171,17 +203,24 @@ impl SpiDevice for SpiDev {
                 }
                 Operation::TransferInPlace(buf) => {
                     for b in buf.iter_mut() {
-                        *b = self.bus.transfer_byte(*b);
+                        *b = self.bus.transfer_byte(*b)?;
                     }
                 }
                 Operation::DelayNs(ns) => {
-                    self.bus.wait_idle();
+                    self.bus.wait_idle()?;
                     crate::delay_ns(*ns);
                 }
             }
         }
-        self.bus.wait_idle();
+        self.bus.wait_idle()
+    }
+}
+
+impl SpiDevice for SpiDev {
+    fn transaction(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), SpiTimeout> {
+        self.cs.set(false);
+        let r = self.run(ops);
         self.cs.set(true);
-        Ok(())
+        r
     }
 }

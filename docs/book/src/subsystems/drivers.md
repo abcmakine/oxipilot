@@ -19,13 +19,13 @@ in the one F405 image (manifest tier 0) or only in host builds (tier 1).
 | IMU | ICM-42688-P (`icm42688p`) | SPI | verified on a board | yes | GEPRC F405, SPI3, 1 kHz |
 | IMU | BMI088 (`bmi088`) | I2C (SPI by `new_spi`) | host tests only | yes | Crazyflie (ADR-0024): `setup_imu` creates it on the I2C bus the image names (build only) |
 | IMU | MPU-6000 (`mpu6000`) | SPI | host tests only | no | - |
-| IMU | ICM-20602 (`icm20602`) | SPI | host tests only | no | - |
-| IMU | ICM-20948 (`icm20948`), accel and gyro | SPI | host tests only | no | - |
-| IMU | ICM-20649 (`icm20649`) | SPI | host tests only | no | - |
+| IMU | ICM-20602 (`icm20602`) | SPI | host tests only | no | Cube Orange (H7 build, tier 1): `imu0` on SPI4, tried first (ADR-0033 BC7f); not yet run on the board |
+| IMU | ICM-20948 (`icm20948`), accel and gyro | SPI | host tests only | no | Cube Orange: `imu1` on SPI4, tried second |
+| IMU | ICM-20649 (`icm20649`) | SPI | host tests only | no | Cube Orange: `imu2` on SPI1, tried third |
 | Barometer | DPS310 (`dps310`) | I2C | verified on a board | yes | GEPRC F405, I2C2, 32 Hz |
 | Barometer | BMP280 (`bmp280`) | I2C | host tests only | yes | selectable from the board image |
 | Barometer | BMP388 / BMP390 (`bmp388`) | I2C | host tests only | yes | Crazyflie, by the same `setup_baro` (build only) |
-| Barometer | MS5611 (`ms5611`) | I2C | host tests only | yes | selectable from the board image |
+| Barometer | MS5611 (`ms5611`) | I2C; SPI from tier 1 (`baro::ms5611_spi`) | host tests only | yes (I2C) | selectable from the board image; Cube Orange (H7): the one on SPI1, off the IMU's bus (BC7f) |
 | Compass | QMC5883L (`qmc5883l`), IST8310 (`ist8310`) | I2C | host tests only | yes | task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; not yet tried on the board |
 | Compass | LIS3MDL (`lis3mdl`), HMC5883L (`hmc5883l`), AK09916 (`ak09916`), RM3100 (`rm3100`) | I2C | host tests only | no | in the host probe only |
 | GNSS | u-blox UBX (`ubx`), M8, M9, M10 | UART | host tests only | yes | task on the port with the GPS role (USART6 on the GEPRC F405): baud search, configuration, `NAV-PVT` to the core; host-tested against a simulated receiver |
@@ -121,6 +121,17 @@ converted to the expected value, and a bus error.
   temperature, seven pressures). The datasheet's integer compensation,
   first and second order; the test reproduces its example (20.07 °C,
   1000.09 mbar) exactly.
+- **MS5611 over SPI** (`baro::ms5611_spi`, ADR-0033 BC7f): the same
+  chip with its PS pin low. Its commands are the same on both
+  interfaces, so the module carries the I2C driver's commands on an SPI
+  device (`SpiPort`: one selection per command, the reply clocked out in
+  it, the address ignored) and keeps all of its logic. The manifest
+  entry stays `ms5611`; its `spi_module` and `spi_tier = 1` make the
+  generator add an `Ms5611Spi` variant and a `("ms5611",
+  BusHandle::Spi(..))` arm from tier 1 on, so a board says `type =
+  "ms5611"` on either bus and the tier-0 (F405) image is unchanged (no
+  new id). Tests replay the datasheet's example over SPI and refuse a
+  bus that reads zeros.
 - **LIS3MDL** (`mag::lis3mdl`): ultra-high performance, 80 Hz, ±8 G
   (3421 LSB/G), block data update, burst read with auto-increment.
 - **HMC5883L** (`mag::hmc5883l`): "H43" identity, 75 Hz, 8 averaged,

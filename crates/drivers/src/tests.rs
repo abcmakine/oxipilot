@@ -289,6 +289,30 @@ fn tier_filter_selects_variants() {
 }
 
 #[test]
+fn an_i2c_chip_with_an_spi_module_gets_its_spi_variant_from_its_spi_tier() {
+    let m = r#"
+[[baro]]
+id = "two-bus"
+module = "baro::a"
+bus = "i2c"
+tier = 0
+spi_module = "baro::a_spi"
+spi_tier = 1
+"#;
+    let t0 = generate(m, Some(0)).unwrap();
+    assert!(t0.contains("TwoBus(crate::baro::a::Driver<I>)"));
+    assert!(!t0.contains("TwoBusSpi"), "{t0}");
+    let t1 = generate(m, Some(1)).unwrap();
+    assert!(t1.contains("TwoBusSpi(crate::baro::a_spi::Driver<S>)"));
+    assert!(t1.contains(
+        "(\"two-bus\", BusHandle::Spi(b)) => Ok(Self::TwoBusSpi(crate::baro::a_spi::Driver::new(b, sensor)))"
+    ));
+    assert!(t1.contains("Self::TwoBusSpi(d) => d.init(),"));
+    // One id, compiled or not.
+    assert_eq!(t1.matches("\"two-bus\", ];").count(), 1);
+}
+
+#[test]
 fn tier_features_are_additive() {
     assert_eq!(selected_tier(false, false), None);
     assert_eq!(selected_tier(true, false), Some(0));

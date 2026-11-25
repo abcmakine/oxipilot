@@ -55,6 +55,9 @@ struct Entry {
     #[serde(default)]
     #[allow(dead_code)]
     other_buses: Vec<String>,
+    /// Module that reads an `i2c` chip over SPI, and from which tier.
+    spi_module: Option<String>,
+    spi_tier: Option<u8>,
 }
 
 /// How a driver family reaches its hardware.
@@ -292,6 +295,16 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
     };
     let en = kind.enum_name;
     let bus = kind.attach == Attach::Bus;
+    // I2C chips that a second module reads over SPI, at this tier.
+    let spi_extra: Vec<(&Entry, &str)> = compiled
+        .iter()
+        .filter(|e| bus && e.bus == "i2c" && !e.test_only)
+        .filter_map(|e| {
+            let m = e.spi_module.as_deref()?;
+            let t = e.spi_tier?;
+            max_tier.is_some_and(|x| t <= x).then_some((*e, m))
+        })
+        .collect();
     // Generic parameters on the enum and its impls.
     let (params, bounds) = if bus {
         ("<S, I>", "<S: SpiDevice, I: I2c>")
@@ -323,6 +336,14 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
             g = gate(e),
             v = variant_name(&e.id),
             m = e.module
+        );
+    }
+    for (e, m) in &spi_extra {
+        let _ = writeln!(
+            out,
+            "    /// `{id}` (`spi`)\n    {v}Spi(crate::{m}::Driver<S>),",
+            id = e.id,
+            v = variant_name(&e.id),
         );
     }
     if bus {
@@ -385,6 +406,14 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
                 e.id
             );
         }
+        for (e, m) in &spi_extra {
+            let _ = writeln!(
+                out,
+                "            (\"{}\", BusHandle::Spi(b)) => Ok(Self::{}Spi(crate::{m}::Driver::new(b, sensor))),",
+                e.id,
+                variant_name(&e.id)
+            );
+        }
         out.push_str(
             "            (id, bus) if Self::IDS.contains(&id) => Err((DriverError::BusMismatch, bus)),\n            \
              (id, bus) if Self::MANIFEST_IDS.contains(&id) => Err((DriverError::NotCompiled, bus)),\n            \
@@ -435,6 +464,13 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
                 out,
                 "            {}Self::{}(d) => d.{call},",
                 gate(e).trim_end(),
+                variant_name(&e.id)
+            );
+        }
+        for (e, _) in &spi_extra {
+            let _ = writeln!(
+                out,
+                "            Self::{}Spi(d) => d.{call},",
                 variant_name(&e.id)
             );
         }

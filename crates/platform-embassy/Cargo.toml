@@ -25,4 +25,4 @@ oxi-board = { path = "../board", features = ["std"] }
 # (ADR-0033 Decision 1). The family's per-IP modules are chosen by
 # `#[path]` in lib.rs; the shared ones read `family.rs` (from build.rs).
 stm32f4 = []
-stm32h7 = []
+stm32h7 = ["oxi-board/bringup"]

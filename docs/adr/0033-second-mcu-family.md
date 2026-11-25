@@ -3,8 +3,9 @@
 
 **Status:** Proposed (2026-11-21, BC7a: design and data only; BC7b:
 schema S1 on the host, see "BC7b notes"; BC7c: build plumbing, see
-"BC7c notes"; BC7d: the H7 platform, see "BC7d notes"; the H7 firmware
-links, nothing has run on the board). Stage P7 of
+"BC7c notes"; BC7d: the H7 platform, see "BC7d notes"; BC7e: boot under
+the shipped bootloader, "BC7e notes"; BC7f: sensors, "BC7f notes"; nothing
+has run on the board yet). Stage P7 of
 ADR-0031. The bench board is a Cube Orange (STM32H743): see the note of
 2026-11-21 at the end.
 The bootloader decision (Decision 7, open questions 1 to 3, the packer and hand-over parts of BC7e) is superseded by ADR-0042 (own bootloader, OxiBoot; Proposed).
@@ -803,3 +804,161 @@ trial mark, not in stage 1); the SPI4 probe's behaviour with the sensor
 rail off (a hang there, before the watchdog starts, would leave USB down:
 recovery by B9); the ArduPilot bootloader's exact 5 s window and its
 product string (from the 2026-11-21 read only).
+
+## BC7f notes (sensors on the Cube Orange, 2026-11-26)
+
+Built by a worker session (decision-log rows DL220 to DL228). Nothing has
+been written to the Cube; the bench steps below are the coordinator's.
+
+**The board is an Orange, so the row's chip is not there** (DL220). The
+row names an ICM-42688-P on SPI4: that is the Orange+'s population (this
+ADR's survey). The bench board reported ICM-20602 and ICM-20948 on SPI4,
+ICM-20649 on SPI1 and two MS5611 (SPI4, SPI1) under its previous
+autopilot (2026-11-21), and `boards/cube-orange.toml` already lists those.
+All five have drivers in `crates/drivers` (the three IMUs since
+2026-11-21, tier 1, host tests only; the MS5611 over I2C, now also over
+SPI). Nothing new needed a datasheet register map except the MS5611's SPI
+framing.
+
+What the firmware does on the H7, before the watchdog and the control
+timer (`crates/firmware/src/sensors_h7.rs`; book
+[Firmware boot](../book/src/subsystems/firmware-boot.md)):
+
+1. **Rails and idle selects from the image** (DL221):
+   `oxi_board::bringup::plan` gives `PA8` low, `PE3` high, then every
+   chip select of the board high (`PC14`, `PD7`, `PC13`, `PE4`, `PC2`,
+   the idle `PC1`, `PC15`, the FRAM's `PD10`), then `PE3`'s 20 ms. The
+   selects go high only after the last rail (never into an unpowered
+   chip) and before any transfer (never two chips selected on one bus).
+2. **Bounded probes** (DL223): every flag wait of the H7's SPI (TXP, RXP,
+   TXC) and the I2C reset wait are bounded (`bringup::spin_until`, 20000
+   polls): a bus that never clocks returns `SpiTimeout` and the chip
+   select is released. A chip that does not answer costs its driver's
+   reset delays (200 ms for the MPU-style chips) and the next is tried.
+   The SPI divider on the H7 is now kernel / 16 (100 MHz -> 6.25 MHz;
+   kernel / 8 was 12.5 MHz, over the ICM-20948's and ICM-20649's 7 MHz
+   and the ICM-20602's 10 MHz).
+3. **IMU** (DL222): the image's IMUs in key order (`imu0` ICM-20602 on
+   SPI4, `imu1` ICM-20948 on SPI4, `imu2` ICM-20649 on SPI1); the first
+   whose `init` passes (reset, WHO_AM_I, ranges read back) is read in the
+   control loop with its own `rotation` from the board file.
+4. **Barometer** (DL222, DL225): the image's barometers off the IMU's bus
+   first: with the ICM-20602 on SPI4 that is `baro1`, the MS5611 on SPI1
+   (`PD7`). One on the IMU's SPI bus would be read with interrupts off
+   around each transaction (`BaroSpi`). The MS5611's SPI module is
+   `baro::ms5611_spi`, the I2C driver's logic on an SPI device.
+5. **Compass** on I2C2 (the GPS1 connector), `[sensor.mag0]` added
+   (`ist8310`, 0x0E first; the probe then tries every compass driver of
+   the tier-1 build) and **GNSS** on UART4 (GPS1, `default = "ubx"`) go
+   through the existing `mag` and `gnss` tasks on the H7's I2C v2 and
+   USART v4 with DMAMUX reception (BC7d). Nothing H7-specific was added
+   there (DL227).
+6. **Status texts**: as on the F405, the barometer line carries the IMU
+   temperature and, when an IMU failed, `imu id want 0x12 got 0x00`; the
+   loop line carries `imu err`. Two H7 lines join the rotation (after the
+   board's other extra lines, so the numbered slots of the F405 are
+   unchanged): `imu icm20602 spi4 rot 0 n 123456 probe ok` (chip, bus,
+   rotation code, samples read, one entry per IMU tried: `ok`, the
+   WHO_AM_I byte read when wrong, `?` for a bus or read-back fault) or
+   `imu: none answered, probe 00 00 ff`; and `baro ms5611 spi1 err 0`.
+
+Built (worktree, temporary `[workspace]` table, not committed): H7 for
+`boards/cube-orange.toml`: text 298684, data 27296, bss 67764 (BC7e:
+290636 / 27296 / 67756; the tier-1 drivers, about 8 KB). **F405 release
+`.bin` byte-identical** to `main` (8e82e77), both built at the same path:
+text 291360, data 27296, bss 72412 (DL226).
+
+Deviations from the row, with their reasons:
+
+1. **ICM-20602 (and two fall-backs), not an ICM-42688-P** (DL220): the
+   bench board's population.
+2. **The H7 build is tier 1** (DL224): the Cube's IMUs are tier-1
+   drivers; `mcu-stm32h743` enables the firmware's `tier1`, which now
+   forwards to `oxi-drivers/tier1`. The F405's default stays tier 0. The
+   documented `--features tier0,mcu-stm32h743` builds them too.
+3. **The MS5611 on SPI keeps its id** (DL225): an `spi_module` on the
+   `ms5611` manifest entry, compiled from `spi_tier = 1`, not a new
+   `ms5611-spi` id: a new id grows every image's `MANIFEST_IDS`, which
+   moved the F405's `.rodata` by 120 bytes (measured).
+4. **No H7 `hotpath` baseline yet** (DL228): the gate still builds only
+   the default (F405) board, and the H7 step now reads an IMU and counts
+   its samples. The F405's step is unchanged (its binary is).
+5. **Not done** (DL228): the `.dtcm` placement of the control state, the
+   D-cache with the `.dma` MPU region and the I-cache vs ITCM measurement
+   (Decision 6 named them for BC7f); the ICM-20948's AK09916 (behind its
+   I2C master); the IMU heater (the IO co-processor's); the FRAM; the
+   IMU data-ready pin (`PD15`, the loop reads on its timer as on the
+   F405); the second and third IMU as redundant inputs (one IMU is read);
+   GPS2 on UART8 (`SERn_FUNC` covers 1..6 only, survey).
+
+### Bench list BC7f (coordinator)
+
+Prerequisite: BC7e's B4 to B6 (our firmware runs on the Cube, heartbeat
+and status texts in OxiDeck). Load the BC7f build the same way (B5,
+**WRITES** flash sectors 1 to 15, the owner's word). USB only; no
+battery, no RC, nothing on the outputs; no arm command.
+
+- S1. **IMU line**: `imu icm20602 spi4 rot 0 n ... probe ok`, `n`
+  growing by about the loop rate per second (1000 at 1 kHz). `probe 00
+  ok` or `probe 00 00 ok` means the first IMUs did not answer and a later
+  one is read: note the bytes. The timing line `imu err 0` stays 0.
+- S2. **Barometer line**: `baro <Pa> Pa <t> C imu <t> C err 0`, pressure
+  near the local QNH-free value (about 101325 minus 12 Pa per metre of
+  altitude), the IMU temperature a few degrees over the room (no heater
+  runs). The H7 line: `baro ms5611 spi1 err 0`. A growing `err` with
+  `baro: starting` means the PROM CRC does not check out (wrong select,
+  no chip): note it.
+- S3. **Rotation by hand** (the board level on the table first): in
+  OxiDeck's ATTITUDE (or the horizon), roll and pitch near 0. Then, one
+  at a time, each slowly and back:
+  - tilt right (right side down): roll goes **positive**, `rollspeed`
+    positive while moving;
+  - nose up: pitch goes **positive**, `pitchspeed` positive while moving;
+  - turn clockwise seen from above: `yawspeed` **positive** while
+    turning, yaw grows.
+  Upside down at rest (roll near 180 when level) means the chip's z is
+  flipped; an axis swap (tilt right shows up as pitch) or a wrong sign
+  means another mounting code. The codes are `cw0`, `cw90`, `cw180`,
+  `cw270` and their `_flip` forms (`oxi_board::image::mount_rotation`,
+  Betaflight's meaning): choose the one that maps the observed motion to
+  the expected axis, write it as `rotation = "..."` under the IMU that
+  the IMU line names in `boards/cube-orange.toml`, rebuild the board image
+  and the `.apj` (book, Running on a board), load again (B5), repeat S3.
+  ArduPilot's names for the same chips (board file header) are in its own
+  axis convention and are not codes here. Record the code that passes and
+  which IMU it belongs to; each IMU has its own.
+- S4. **Compass** (only with a GNSS module on GPS1): `mag <chip> i2c2
+  0x.. rot 0 ... mG err 0`, a field of a few hundred mG. Without a module
+  `mag i2c2: no compass answers, probe N` is expected. A module whose
+  compass is not found: note its make (its chip may be the ICM-20948's
+  AK09916 behind a bypass, which the probe may not reach).
+- S5. **GNSS** (only with the module): the `gps uart4` line goes from
+  `starting` to a baud rate and satellites; `GPS_RAW_INT` in OxiDeck.
+  Indoors a fix is not expected; the line moving past `starting` is.
+
+If a sensor does not answer:
+
+- `imu: none answered, probe 00 00 00` or `ff ff ff`: no chip drives
+  MISO on either bus. Most likely the sensor rail: check with a meter
+  that `PE3`'s rail is up (3.3 V on the sensor board), or that the
+  board's previous autopilot sees its IMUs (BC7e B9 puts it back). The
+  probe itself cannot hang (bounded); if USB does not come up at all,
+  recovery is BC7e's B9.
+- A byte that is not `00` or `ff` (say `47`, the ICM-42688-P's, or `e9`,
+  the ICM-45686's): another chip at that select. Note it: the board is
+  then another population, and the board file's `type` (or
+  `alternatives`) changes, not the firmware.
+- `?` for an IMU: it identified but a range register did not read back,
+  or a bus fault; the barometer line's `imu reg 0x.. reads 0x..` gives
+  the register.
+- Barometer `err` growing on SPI1: the SPI4 one (`baro0`, `PC14`) is
+  the other choice: swapping the two keys' order in the board file has
+  no effect (the choice is by bus), so note it for a follow-up instead.
+
+Not verified: anything on the board; the rail switch levels and the
+20 ms settle (from the board file, ArduPilot's hwdef facts); the 6.25 MHz
+SPI clock against the chips (inside the datasheet limits, unmeasured);
+the MS5611 over SPI (host trace only); whether the shipped bootloader
+starts the IWDG (it would reset during the 200 ms IMU resets per chip;
+the BC7e boot reached the loop without sensors, so not before then); the
+H7's I2C and UART under a real module.

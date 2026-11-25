@@ -126,7 +126,10 @@ identity (no erase, no write). The parameters are defaults at each boot
 (`params: defaults (nothing stored)`) until the FRAM store exists; the
 firmware line reads `firmware crc ok; slot A, interim`. The bench steps,
 including putting the previous autopilot back, are ADR-0033's "BC7e
-notes".
+notes"; the sensor checks (which IMU answered, its rotation by hand) are
+its "BC7f notes". The `mcu-stm32h743` feature brings the tier-1 drivers
+with it (the Cube's IMUs are tier 1), so `--features tier0,...` builds
+them too.
 
 `llvm-objcopy` and `llvm-size` ship with the toolchain under
 `~/.rustup/toolchains/1.94.0-*/lib/rustlib/*/bin/`. An unstamped image

@@ -28,7 +28,8 @@ pub static SAMPLE: crate::topic::Mag = crate::topic::Mag::new();
 static STATE: AtomicU8 = AtomicU8::new(NONE);
 static ERRORS: AtomicU32 = AtomicU32::new(0);
 static PROBES: AtomicU32 = AtomicU32::new(0);
-/// Found chip: 1 QMC5883L, 2 IST8310 (0: none yet).
+/// Found chip: 1 QMC5883L, 2 IST8310, 3 LIS3MDL, 4 HMC5883L, 5 AK09916,
+/// 6 RM3100 (the last four in tier-1 builds; 0: none yet).
 static CHIP: AtomicU8 = AtomicU8::new(0);
 static ADDR: AtomicU8 = AtomicU8::new(0);
 static BUS: AtomicU8 = AtomicU8::new(0);
@@ -98,6 +99,14 @@ fn chip_name(code: u8) -> &'static str {
     match code {
         1 => "qmc5883l",
         2 => "ist8310",
+        #[cfg(feature = "tier1")]
+        3 => "lis3mdl",
+        #[cfg(feature = "tier1")]
+        4 => "hmc5883l",
+        #[cfg(feature = "tier1")]
+        5 => "ak09916",
+        #[cfg(feature = "tier1")]
+        6 => "rm3100",
         _ => "?",
     }
 }
@@ -124,6 +133,14 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
             match &dev {
                 MagDevice::Qmc5883l(_) => 1,
                 MagDevice::Ist8310(_) => 2,
+                #[cfg(feature = "tier1")]
+                MagDevice::Lis3mdl(_) => 3,
+                #[cfg(feature = "tier1")]
+                MagDevice::Hmc5883l(_) => 4,
+                #[cfg(feature = "tier1")]
+                MagDevice::Ak09916(_) => 5,
+                #[cfg(feature = "tier1")]
+                MagDevice::Rm3100(_) => 6,
                 MagDevice::__Never(n, _) => match *n {},
             },
             Ordering::Relaxed,

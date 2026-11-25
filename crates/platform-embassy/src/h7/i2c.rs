@@ -198,9 +198,12 @@ impl I2cBus {
     }
 
     /// Clears `PE` (the peripheral's software reset), then enables it.
+    /// The wait for `PE` to read back clear is bounded like every flag
+    /// wait (ADR-0033 BC7f): a peripheral without its clock reads back
+    /// whatever it reads, and the start must not hang on it.
     fn reset(&self) {
         self.wr(CR1, 0);
-        while self.rd(CR1) & CR1_PE != 0 {}
+        let _ = oxi_board::bringup::spin_until(SPIN_LIMIT, || self.rd(CR1) & CR1_PE == 0);
         self.wr(CR1, CR1_PE);
     }
 
