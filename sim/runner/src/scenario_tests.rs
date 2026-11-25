@@ -276,7 +276,7 @@ fn boot_parameters_are_checked_by_name_and_type() {
     let sc = with("RC_NEED = 0").unwrap();
     let c = sc.scenario.sim_config();
     let p = c.params.expect("boot table");
-    assert_eq!(p.i32(core_autopilot::params::RC_NEED), 0);
+    assert_eq!(p.rc.need, 0);
     assert!((c.quad.mass_kg - sim_vehicles::QuadParams::quad_nano().mass_kg).abs() < 1e-6);
 }
 

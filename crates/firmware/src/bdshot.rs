@@ -72,7 +72,7 @@ pub fn running() -> bool {
 /// Outputs that are not DShot: say so when bidirectional DShot was asked
 /// for.
 pub fn not_dshot(table: &core_autopilot::params::Params) {
-    if table.i32(core_autopilot::params::MOT_BIDIR) == 1 {
+    if table.outputs.mot_bidir == 1 {
         STATE.store(NOT_DSHOT, Ordering::Relaxed);
     }
 }
@@ -87,10 +87,10 @@ pub fn setup(b: &BoardImage, table: &core_autopilot::params::Params, d: &mut Dsh
         reason = "clamped"
     )]
     POLES.store(
-        table.i32(core_autopilot::params::MOT_POLES).clamp(2, 48) as u8,
+        table.outputs.mot_poles.clamp(2, 48) as u8,
         Ordering::Relaxed,
     );
-    if table.i32(core_autopilot::params::MOT_BIDIR) != 1 {
+    if table.outputs.mot_bidir != 1 {
         return;
     }
     let mut ports = [CapturePort {

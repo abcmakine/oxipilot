@@ -14,6 +14,8 @@
 //! `HTE_THR_RANGE`). The caller runs it only in flight (PX4: armed and in
 //! the air); time is an argument.
 
+pub mod params;
+
 /// Process noise, normalised thrust per second (PX4 `HTE_HT_NOISE`).
 pub const PROCESS_NOISE: f32 = 0.0036;
 /// Innovation gate, standard deviations (PX4 `HTE_ACC_GATE`).

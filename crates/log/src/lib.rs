@@ -44,7 +44,7 @@ use core_types::{ComplianceConfig, Inputs, Outputs, Timestamp};
 use core_vehicle::Vehicle;
 use wire::{Reader, Wire, Writer};
 
-pub use wire::DecodeError;
+pub use wire::{DecodeError, UnknownParams};
 
 /// Log schema version. Increased on every backward-incompatible change in the encoding.
 pub const SCHEMA_VERSION: u16 = 27;
@@ -129,6 +129,18 @@ impl LogHeader {
     ///
     /// A different schema version or magic bytes: [`DecodeError::BadHeader`].
     pub fn decode(payload: &[u8]) -> Result<Self, DecodeError> {
+        Self::decode_reporting(payload).map(|(h, _)| h)
+    }
+
+    /// As [`decode`](Self::decode), and the parameters of the log this
+    /// build does not have (ADR-0043): their values are dropped, the rest
+    /// of the table is the log's. A log with any is not re-run bit-exact.
+    ///
+    /// # Errors
+    ///
+    /// As [`decode`](Self::decode).
+    pub fn decode_reporting(payload: &[u8]) -> Result<(Self, UnknownParams), DecodeError> {
+        let mut unknown = UnknownParams::default();
         let mut r = Reader::new(payload);
         if r.bytes(4)? != MAGIC || u16::get(&mut r)? != SCHEMA_VERSION {
             return Err(DecodeError::BadHeader);
@@ -138,14 +150,14 @@ impl LogHeader {
             rng_seed: Wire::get(&mut r)?,
             vehicle: Wire::get(&mut r)?,
             compliance: Wire::get(&mut r)?,
-            params: Wire::get(&mut r)?,
+            params: wire::get_params(&mut r, &mut unknown)?,
             reset_cause: Wire::get(&mut r)?,
             board_outputs: Wire::get(&mut r)?,
             board_positions: Wire::get(&mut r)?,
             platform_fault: Wire::get(&mut r)?,
         };
         r.finish()?;
-        Ok(h)
+        Ok((h, unknown))
     }
 }
 

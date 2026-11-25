@@ -12,7 +12,8 @@
 //! a pilot's take-off in Stabilize. Each test prints its numbers; they are
 //! the simulation's, not a vehicle's.
 
-use core_autopilot::params::{self, Params};
+use core_autopilot::params::Params;
+use core_autopilot::params::Table as _;
 use core_types::{Command, FlightMode, ParamId, ParamValue};
 use sim_physics::{BodyState, V3};
 use sim_vehicles::QuadParams;
@@ -164,7 +165,7 @@ fn yaw_of(b: &BodyState) -> f32 {
 }
 
 fn table(rc_need: bool) -> Params {
-    let mut p = Params::new(&params::DEFS);
+    let mut p = Params::DEFAULT;
     p.set(
         &ParamId::from_name("FS_HOLD_T"),
         ParamValue::F32(0.0),

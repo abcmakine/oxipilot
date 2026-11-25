@@ -5,11 +5,16 @@ Crates: `oxi-params` (table, groups and `table!`, storage format, two-slot store
 
 ## Table
 
-A fixed list of definitions (`ParamDef`: name, default and type, range,
-disarmed-only flag, unit, description) and a value array of the same
-length: no allocation, `Copy`. The core's table is
-`core_autopilot::params::DEFS`, `COUNT` (87) entries; the board adds six
-read-only `SERn_ALLOW` after them. Adding one: [Add a parameter](../guides/add-parameter.md). The definitions are the schema, and the
+The core's table is `core_autopilot::params::Params` (ADR-0043, since
+PM2): a struct of groups, each a struct of typed fields declared beside
+the module that reads it, 100 parameters in 21 groups; no allocation,
+`Copy`. The control step reads fields (`self.params.rate.rp_p`): no index,
+no bounds check, no type test. The platform's parameters are groups of
+the same table until PM3 moves them out; the board adds six read-only
+`SERn_ALLOW` after them. The MAVLink `param_index` is the position in
+`Params::DEFS` for this build (the groups in the `table!`'s order); the
+store, the log and every change are keyed by name. The OSD's settings
+(component 157) are still a `ParamSet` until PM3. Adding one: [Add a parameter](../guides/add-parameter.md). The definitions are the schema, and the
 [reference page](../reference/parameters.md) is generated from them.
 
 A change enters the core through `Inputs::params`, so it is in the log and
@@ -20,10 +25,10 @@ vehicle is disarmed. Otherwise an event says why.
 
 ## Groups and tables (ADR-0043, PM1)
 
-`oxi-params` also has the pieces of ADR-0043: parameters declared beside
-the module that reads them, composed into one table at compile time. They
-exist with no user yet (PM2 moves the core's table onto them; until then
-`ParamSet` above is what runs).
+The pieces of ADR-0043 in `oxi-params`: parameters declared beside the
+module that reads them, composed into one table at compile time. The
+core's table is built with them; `ParamSet` is left only for the OSD's
+settings until PM3 removes it.
 
 - **A group** is a plain struct of `f32`, `i32` and `bool` fields written
   with `oxi_params::group!`, one line per field:
@@ -73,8 +78,9 @@ exist with no user yet (PM2 moves the core's table onto them; until then
   turn it on.
 - **The fixture** `crates/params/tests/fixtures/core-table-pm1.oxp` is
   today's core table (100 parameters, format 2) with every value moved off
-  its default, as `ParamSet` saved it before the move. It is frozen: PM2
-  loads it into the composed core table and checks every value.
+  its default, as `ParamSet` saved it before the move. It is frozen; a
+  test in `crates/core-autopilot/src/params.rs` loads it into the
+  composed table and checks every value against the image's entry.
 
 ## Storage format
 

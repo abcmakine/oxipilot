@@ -85,9 +85,29 @@ fn main() -> ExitCode {
         );
     }
 
+    let unknown = r.unknown_params;
+    if unknown.count > 0 {
+        let names: Vec<&str> = unknown
+            .first
+            .iter()
+            .flatten()
+            .filter_map(|id| id.as_str())
+            .collect();
+        let more = if usize::from(unknown.count) > names.len() {
+            ", ..."
+        } else {
+            ""
+        };
+        println!(
+            "params        : not bit-exact: {} parameters of the log are not in this build ({}{more})",
+            unknown.count,
+            names.join(", ")
+        );
+    }
+
     if damaged {
         ExitCode::from(2)
-    } else if r.mismatch_count > 0 {
+    } else if r.mismatch_count > 0 || unknown.count > 0 {
         ExitCode::from(1)
     } else {
         println!("result        : identical");

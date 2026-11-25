@@ -13,4 +13,5 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+oxi-params.workspace = true
 core-types.workspace = true

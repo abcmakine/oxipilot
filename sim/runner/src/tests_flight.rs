@@ -535,10 +535,7 @@ fn poshold_moves_with_the_stick_and_stops_on_release() {
     run_for(&mut s, 5.0, |_| {});
     let v = s.truth().vel_ned_mps;
     let forward = v.x * libm::cosf(yaw) + v.y * libm::sinf(yaw);
-    let v_max = s
-        .autopilot()
-        .params()
-        .f32(core_autopilot::params::POS_VEL_MAX);
+    let v_max = s.autopilot().params().position.vel_max_mps;
     assert!(
         (forward - v_max).abs() < 0.8,
         "forward speed {forward:.2} m/s ({v:?})"
@@ -1216,7 +1213,7 @@ fn vehicles_the_model_does_not_describe_fly_and_land_in_althold() {
 /// (0.5 +- 0.2), the weak vehicle; half the rate gains on a small, strong
 /// quad (arm under 0.15 m), which PX4's defaults set oscillating.
 fn table_for(mass: f32, arm: f32, thrust: f32) -> core_autopilot::params::Params {
-    let mut p = core_autopilot::params::Params::new(&core_autopilot::params::DEFS);
+    let mut p = core_autopilot::params::Params::DEFAULT;
     if arm < 0.15 {
         p = half_gains(p);
     }
@@ -1453,9 +1450,7 @@ fn the_learned_thrust_gain_survives_a_restart() {
         duration_s: 0.0,
         seed: 15,
         quad: other_vehicle(2.0, 0.25, 24.0),
-        params: Some(core_autopilot::params::Params::new(
-            &core_autopilot::params::DEFS,
-        )),
+        params: Some(core_autopilot::params::Params::DEFAULT),
         ..SimConfig::default()
     };
     let mut first = Sim::new(cfg);
@@ -1472,7 +1467,7 @@ fn the_learned_thrust_gain_survives_a_restart() {
         "learned {gain:.3}, vehicle 0.452"
     );
     let saved = *first.autopilot().params();
-    assert_eq!(saved.f32(core_autopilot::params::THR_HOVER), gain);
+    assert_eq!(saved.hover.thr_hover, gain);
 
     let mut second = Sim::new(SimConfig {
         params: Some(saved),

@@ -147,10 +147,14 @@ are **outside** the main workspace (in the `exclude` list).
   is a separate directory.
 - The gates `boyut`, `hotpath` and `h7` fail inside `.claude/worktrees/*`
   (`oxiboot` does not: its manifest carries its own `[workspace]`).
-- **A new parameter** (book `guides/add-parameter.md`) touches four places in `core-autopilot/src/params.rs`
-  (`COUNT`, the index constant, `DEFS`, the name list in its test), then
-  `paramgen`, and it moves the control step's machine code: expect `hotpath`
-  to ask for its baseline.
+- **A new parameter** (book `guides/add-parameter.md`, ADR-0043) is one
+  field line in the `group!` of the module that reads it (its crate's
+  `params.rs`; a new group is also one line in the `table!` of
+  `core-autopilot/src/params.rs`), then `paramgen`. There is no index or
+  count to keep: names, ranges and duplicates are checked at compile time.
+  A field in a group the step reads moves the step's machine code: expect
+  `hotpath` to ask for its baseline. The firmware reads fields
+  (`table.vtx.power_mw`) and changes when a field it reads is renamed.
 - **A new `static` in the firmware or the platform layer** is listed in
   `crates/firmware/tasks.toml`, and two tests carry the totals:
   `tools/boardlint/tests/boards.rs` (statics) and

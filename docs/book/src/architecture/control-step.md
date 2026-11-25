@@ -188,7 +188,7 @@ current throttle; parameters before commands, so a command sees the new
 values.
 
 - `apply_params`: at most `MAX_PARAM_UPDATES_PER_STEP` (4) changes; each
-  goes through `ParamSet::set` (name, exact type, finite, range,
+  goes through `Table::set` on the core's `Params` (name, exact type, finite, range,
   disarmed-only) and a refusal is `ParamRejected`.
 - `upload_mission`: replaces the stored mission atomically
   (`MissionAccepted` / `MissionRejected`).

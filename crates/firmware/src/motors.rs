@@ -288,7 +288,7 @@ impl Motors {
             clippy::cast_sign_loss,
             reason = "0..=255"
         )]
-        let reversed = table.i32(params::MOT_REV).clamp(0, 255) as u8;
+        let reversed = table.outputs.mot_rev.clamp(0, 255) as u8;
         if reversed != self.reversed {
             self.reversed = reversed;
             self.idle_frames = 0;

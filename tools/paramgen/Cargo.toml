@@ -15,3 +15,5 @@ workspace = true
 [dependencies]
 core-autopilot.workspace = true
 core-types.workspace = true
+# The descriptions are compiled in only with `meta` (ADR-0043).
+oxi-params = { workspace = true, features = ["meta"] }

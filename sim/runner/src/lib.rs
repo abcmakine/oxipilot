@@ -20,6 +20,7 @@
 //! The [`scenario`] module runs TOML scenario files (timed fault injection +
 //! structured checks) on this simulation.
 
+use core_autopilot::params::Table as _;
 use std::io::{self, Write};
 
 use core_autopilot::{Autopilot, Config};
@@ -327,7 +328,7 @@ impl Sim {
         let frame = core_vehicle::Frame::from_code(i32::from(cfg.quad.frame))
             .unwrap_or(core_vehicle::Frame::QuadX);
         let mut model = core_autopilot::params::vehicle(
-            &core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
+            &core_autopilot::params::Params::DEFAULT,
             cfg.quad.spin_reversed,
         );
         model.frame = frame;

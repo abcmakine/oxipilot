@@ -184,7 +184,7 @@ fn header_round_trips() {
             core_vehicle::Frame::HexX,
         )),
         compliance: core_types::ComplianceConfig::regulated(),
-        params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
+        params: core_autopilot::params::Params::DEFAULT,
         reset_cause: core_types::ResetCause::Watchdog,
         board_outputs: 4,
         board_positions: [1, 4, 2, 3, 0, 0, 0, 0],
@@ -210,7 +210,7 @@ fn different_schema_version_is_rejected() {
         rng_seed: 1,
         vehicle: core_vehicle::Vehicle::Multirotor(core_vehicle::MultirotorParams::quad_x_2kg()),
         compliance: core_types::ComplianceConfig::regulated(),
-        params: core_autopilot::params::Params::new(&core_autopilot::params::DEFS),
+        params: core_autopilot::params::Params::DEFAULT,
         reset_cause: core_types::ResetCause::PowerOn,
         board_outputs: 0,
         board_positions: [0; 8],
@@ -227,6 +227,66 @@ fn different_schema_version_is_rejected() {
     let mut payload = single_frame(&buf[..n]).payload.to_vec();
     payload[4] = payload[4].wrapping_add(1); // version field
     assert_eq!(LogHeader::decode(&payload), Err(DecodeError::BadHeader));
+}
+
+/// A header payload whose table has a non-default `RATE_RP_P` and the
+/// name `STAB_TILT_MAX` replaced by `name`.
+fn header_naming(name: &str) -> Vec<u8> {
+    let mut params = core_autopilot::params::Params::DEFAULT;
+    params.rate.rp_p = 0.25;
+    let h = LogHeader {
+        loop_rate_hz: 1000.0,
+        rng_seed: 7,
+        vehicle: core_vehicle::Vehicle::Multirotor(core_vehicle::MultirotorParams::quad_x_2kg()),
+        compliance: core_types::ComplianceConfig::regulated(),
+        params,
+        reset_cause: core_types::ResetCause::PowerOn,
+        board_outputs: 0,
+        board_positions: [0; 8],
+        platform_fault: false,
+    };
+    let mut buf = [0u8; RECOMMENDED_BUF];
+    let n = write_header(&h, &mut buf).unwrap();
+    let mut payload = single_frame(&buf[..n]).payload.to_vec();
+    let old = core_types::ParamId::from_name("STAB_TILT_MAX");
+    let at = payload
+        .windows(16)
+        .position(|w| w == old.as_bytes())
+        .unwrap();
+    payload[at..at + 16].copy_from_slice(core_types::ParamId::from_name(name).as_bytes());
+    payload
+}
+
+#[test]
+fn a_log_naming_a_parameter_this_build_lacks_decodes_and_says_so() {
+    let payload = header_naming("OLD_TILT_MAX");
+    let (h, unknown) = LogHeader::decode_reporting(&payload).unwrap();
+    assert_eq!(unknown.count, 1);
+    assert_eq!(
+        unknown.first[0],
+        Some(core_types::ParamId::from_name("OLD_TILT_MAX"))
+    );
+    assert_eq!(unknown.first[1], None);
+    // The known values are the log's; the missing one is this build's default.
+    assert_eq!(h.params.rate.rp_p, 0.25);
+    assert_eq!(
+        h.params.stabilize.tilt_max_deg,
+        core_autopilot::params::Params::DEFAULT
+            .stabilize
+            .tilt_max_deg
+    );
+    // The plain decoder reads it as well.
+    assert_eq!(LogHeader::decode(&payload), Ok(h));
+}
+
+#[test]
+fn a_log_value_its_parameter_refuses_is_a_decode_error() {
+    // RATE_RP_P's name moved onto the entry of STAB_TILT_MAX (35, above
+    // RATE_RP_P's maximum 0.6): the name is known, the value is not valid.
+    assert_eq!(
+        LogHeader::decode(&header_naming("RATE_RP_P")),
+        Err(DecodeError::BadParam)
+    );
 }
 
 #[test]

@@ -17,7 +17,6 @@
 
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
-use core_autopilot::params::MAG_ROT;
 use core_math::Vec3Ext as _;
 use core_types::{SensorId, Timestamp};
 use oxi_board::image::{BoardImage, Name, Sensor};
@@ -90,7 +89,7 @@ pub fn setup(b: &BoardImage) -> Option<MagSetup> {
 fn rotation(image: u8) -> u8 {
     crate::params::TABLE
         .latest()
-        .and_then(|t| u8::try_from(t.i32(MAG_ROT)).ok())
+        .and_then(|t| u8::try_from(t.sensors.mag_rot).ok())
         .filter(|&c| c <= 7)
         .unwrap_or(image)
 }

@@ -17,7 +17,7 @@
 
 use core_autopilot::{Autopilot, Config};
 use core_types::{Outputs, Timestamp, Vec3};
-use oxi_log::{DecodeError, Frames, LogHeader, LoggedStep, kind};
+use oxi_log::{DecodeError, Frames, LogHeader, LoggedStep, UnknownParams, kind};
 
 /// The largest number of mismatches written in detail to the report (the total is counted separately).
 pub const MAX_REPORTED: usize = 20;
@@ -55,6 +55,10 @@ pub struct Mismatch {
 pub struct Report {
     /// The log's header.
     pub header: LogHeader,
+    /// Parameters the log names that this build does not have (ADR-0043):
+    /// the re-run uses this build's defaults for what they replaced, so it
+    /// is not bit-exact when there are any.
+    pub unknown_params: UnknownParams,
     /// Number of steps re-run.
     pub steps: u64,
     /// Number of `Outputs` records compared.
@@ -81,6 +85,7 @@ impl Report {
             && self.skipped_bytes == 0
             && self.decode_errors == 0
             && self.orphan_outputs == 0
+            && self.unknown_params.count == 0
     }
 }
 
@@ -95,13 +100,10 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
     if first.kind != kind::HEADER {
         return Err(ReplayError::NoHeader);
     }
-    let header = LogHeader::decode(first.payload).map_err(ReplayError::BadHeader)?;
-    // Logs written before LOG_MODE existed have no such parameter: replay.
-    if header
-        .params
-        .get(core_autopilot::params::LOG_MODE)
-        .is_some_and(|v| v != core_types::ParamValue::I32(2))
-    {
+    let (header, unknown_params) =
+        LogHeader::decode_reporting(first.payload).map_err(ReplayError::BadHeader)?;
+    // A log that does not name LOG_MODE reads as this build's default (1).
+    if header.params.system.log_mode != 2 {
         return Err(ReplayError::NotReplayable);
     }
     let mut ap = Autopilot::new(Config {
@@ -118,6 +120,7 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
 
     let mut rep = Report {
         header,
+        unknown_params,
         steps: 0,
         compared: 0,
         mismatch_count: 0,

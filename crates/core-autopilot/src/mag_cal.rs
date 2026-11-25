@@ -35,6 +35,8 @@
 //! No time source and no allocation: the caller feeds every raw sample
 //! (body frame, before calibration) with its timestamp.
 
+pub mod params;
+
 use core_math::Vec3Ext as _;
 use core_types::{Duration, MagCalOutcome, Timestamp, Vec3};
 

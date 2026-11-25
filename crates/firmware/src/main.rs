@@ -922,9 +922,7 @@ fn TIM6_DAC() {
         // sent at all (its masked section would cut a UART bit).
         let esc_owned = escid::after_step(o.is_armed());
         if let (false, Some(m)) = (esc_owned, c.motors.as_mut()) {
-            let thr =
-                usize::try_from(c.ap.params().i32(core_autopilot::params::RC_MAP_FIRST + 2) - 1)
-                    .unwrap_or(2);
+            let thr = usize::try_from(c.ap.params().rc.map_thr - 1).unwrap_or(2);
             m.update(
                 &o,
                 now_ms,
@@ -1046,16 +1044,10 @@ async fn main(_thread: Spawner) {
     // Before the watchdog: a pending save erases flash (the CPU stalls).
     let table = params::boot();
     osd::boot();
-    let bench = matches!(
-        table.get(core_autopilot::params::BENCH_PROFILE),
-        Some(core_types::ParamValue::Bool(true))
-    );
+    let bench = table.system.bench_profile;
     BENCH.store(bench, Ordering::Relaxed);
     // ADR-0039: anything but a stored `false` keeps the requirement.
-    let rid_required = !matches!(
-        table.get(core_autopilot::params::RID_REQUIRED),
-        Some(core_types::ParamValue::Bool(false))
-    );
+    let rid_required = table.system.rid_required;
     NO_RID.store(!bench && !rid_required, Ordering::Relaxed);
     RESET.store(reset as u8, Ordering::Relaxed);
     let image = platform_embassy::board::load();
@@ -1154,12 +1146,13 @@ async fn main(_thread: Spawner) {
     // offers; a refused or lowered choice is said at every connection.
     let choice = log::choose(
         image.as_ref().ok(),
-        table.i32(core_autopilot::params::LOG_DEST),
-        table.i32(core_autopilot::params::LOG_MODE),
+        table.system.log_dest,
+        table.system.log_mode,
     );
     // The header says the mode the log really has (replay trusts it).
     let mut header_params = config.params;
-    let _ = header_params.set(
+    let _ = core_autopilot::params::Table::set(
+        &mut header_params,
         &core_types::ParamId::from_name("LOG_MODE"),
         core_types::ParamValue::I32(i32::from(choice.mode)),
         false,

@@ -39,7 +39,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Compass calibration | `crates/core-autopilot/src/mag_cal.rs` `MagCal::add`, `result`, `solve6`; lib.rs `mag_cal_progress`; `Estimator::set_mag_cal`; firmware `notices.rs` (`MAG_OCTANT`, `MAG_CAL`) |
 | GNSS and compass drivers | `crates/drivers/src/gnss/ubx.rs` (`Driver`), `ubx_setup.rs` (`Setup`), `crates/drivers/src/mag/` (`probe`); firmware `gnss.rs`, `mag.rs` |
 | Estimator start-up, flags, reset | `crates/core-estimator/src/lib.rs` `accumulate_init`, `try_finish_init`, `flags`, `healthy`, `update` |
-| Parameter checks | `crates/params` `ParamSet::set` (`check`); lib.rs `apply_params` |
+| Parameter checks | `crates/params` `Table::set` (`check`); lib.rs `apply_params` |
 | Time going backwards | lib.rs `step` phase 1 (`TimeRegression`, `handle_commands` with `clock_fault`) |
 
 ## Platform decisions (the firmware)
@@ -54,7 +54,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Which commands the firmware handles itself | firmware `main.rs` `handle_command` (Save, reboot, hang test, motor test, beep, ESC identify) |
 | ESC identification session and its interlocks | firmware `escid.rs` `try_start`, `session`, `held` / `after_step` (pin handover in `TIM6_DAC`); `oxi_esc::Client` (protocol), `oxi_esc::ident` (decoding, line text); wire `platform_embassy::onewire` (TIM7 tick) |
 | Parameter protocol | firmware `params.rs` `request_set`, `value`, `index_of`, `count`; SITL `mavlink_link.rs` |
-| Parameter store and save across a reset | `crates/params` `ParamSet::encode` / `load`; firmware `params.rs` `boot`, `save`, `store_fault`; `oxi_params::store` `select`, `save`, `Carry` (two slots, ADR-0034); `platform_embassy::param_flash` `request_save`, `commit_pending`, `open` |
+| Parameter store and save across a reset | `crates/params` `Table::encode` / `load`; firmware `params.rs` `boot`, `save`, `store_fault`; `oxi_params::store` `select`, `save`, `Carry` (two slots, ADR-0034); `platform_embassy::param_flash` `request_save`, `commit_pending`, `open` |
 | Boot faults that block arming | firmware `main.rs` `platform_fault`, `boot_fault`, `check_firmware`; `params::store_fault`; text `platform_fault_text` |
 | Reset cause | `platform_embassy::watchdog::take_reset_cause`, firmware `core_reset`; core `ResetCause::is_fault` |
 | Watchdog | `platform_embassy::watchdog::Iwdg`; fed at the end of `TIM6_DAC` |

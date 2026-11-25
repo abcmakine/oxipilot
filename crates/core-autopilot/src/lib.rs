@@ -73,7 +73,7 @@ use core_types::{
 };
 use core_types::{MagCalOutcome, MissionError, MissionItem};
 use core_vehicle::{MultirotorParams, Vehicle};
-use params::Params;
+use params::{Group as _, Params, Table as _};
 
 mod accel_cal;
 pub mod battery;
@@ -410,7 +410,7 @@ impl Config {
             rng_seed: 0,
             vehicle: Vehicle::Multirotor(MultirotorParams::quad_x_2kg()),
             compliance: ComplianceConfig::regulated(),
-            params: Params::new(&params::DEFS),
+            params: Params::DEFAULT,
             reset_cause: ResetCause::PowerOn,
             board_outputs: 0,
             board_positions: [0; params::OUTPUTS],
@@ -661,8 +661,8 @@ impl Autopilot {
             }),
             att_ctrl: AttitudeController::new(
                 AttitudeGains {
-                    filter_hz: config.params.f32(params::GYRO_LPF_HZ),
-                    d_filter_hz: config.params.f32(params::GYRO_DLPF_HZ),
+                    filter_hz: config.params.rate.gyro_lpf_hz,
+                    d_filter_hz: config.params.rate.gyro_dlpf_hz,
                     ..AttitudeGains::multirotor_default()
                 },
                 config.loop_rate_hz,
@@ -912,10 +912,8 @@ impl Autopilot {
                 self.mag_cal_progress(t, p, &mut out.events);
             }
         }
-        self.estimator.set_mag_cal(
-            params::vec3(&self.params, params::MAG_OFF_FIRST),
-            params::vec3(&self.params, params::MAG_SCALE_FIRST),
-        );
+        self.estimator
+            .set_mag_cal(self.params.mag_cal.offset(), self.params.mag_cal.scale());
 
         // Accelerometer calibration: arming ends it. The estimator uses
         // the stored calibration, which a finished one has just changed.
@@ -924,8 +922,8 @@ impl Autopilot {
             out.events.push(t, Event::AccelCalibration { ok: false });
         }
         self.estimator.set_accel_cal(
-            params::vec3(&self.params, params::ACC_OFF_FIRST),
-            params::vec3(&self.params, params::ACC_SCALE_FIRST),
+            self.params.accel_cal.offset(),
+            self.params.accel_cal.scale(),
         );
 
         // 3. Estimation. "On the ground" hint: when there is no auxiliary measurement, the fake zero-speed
@@ -1054,7 +1052,7 @@ impl Autopilot {
         if self.mode == FlightMode::SafetyOverride
             && self.fs_hold
             && self.fs_since.is_some_and(|s| {
-                t.duration_since(s) >= params::seconds(&self.params, params::FS_HOLD_T)
+                t.duration_since(s) >= params::seconds(self.params.failsafe.hold_s)
             })
         {
             // Hold finished: action. PX4 order: Return; if that is impossible (no home or
@@ -1157,7 +1155,7 @@ impl Autopilot {
         }
         let tilt = self.tilt_rad(t);
         let limit = TILT_CUTOFF_RAD
-            .max(params::radians(&self.params, params::STAB_TILT_MAX) + TILT_CUTOFF_MARGIN_RAD);
+            .max(self.params.stabilize.tilt_max_deg.to_radians() + TILT_CUTOFF_MARGIN_RAD);
         // A NaN tilt is not beyond the limit.
         if tilt.is_nan() || tilt <= limit {
             self.tilt_since = None;
@@ -1220,7 +1218,7 @@ impl Autopilot {
     /// Whether RC supervises flights (`RC_NEED` 1, the default) rather than
     /// the ground station.
     fn rc_needed(&self) -> bool {
-        self.params.i32(params::RC_NEED) != 0
+        self.params.rc.need != 0
     }
 
     /// A ground-station heartbeat within [`GCS_TIMEOUT`] before `t`.
@@ -1290,7 +1288,7 @@ impl Autopilot {
             return;
         }
         self.bat_handled = true;
-        let act = self.params.i32(params::BAT_CRIT_ACT);
+        let act = self.params.battery.crit_act;
         let landing = self.mode == FlightMode::Land
             || (self.mode == FlightMode::SafetyOverride && !self.fs_hold);
         if act == 0 || landing {
@@ -1491,10 +1489,10 @@ impl Autopilot {
     /// `LAND_SLOW_ALT` is read as at least `LAND_FINAL_ALT`. A height that
     /// is not a number gives the landing rate (the slow side).
     fn land_descent_mps(&self, st: &core_types::State) -> f32 {
-        let slow = self.params.f32(params::FS_DESCENT_VEL);
-        let fast = self.params.f32(params::ALT_VEL_DOWN);
-        let low = self.params.f32(params::LAND_FINAL_ALT);
-        let high = self.params.f32(params::LAND_SLOW_ALT).max(low);
+        let slow = self.params.failsafe.descent_vel_mps;
+        let fast = self.params.altitude.vel_down_mps;
+        let low = self.params.landing.final_alt_m;
+        let high = self.params.landing.slow_alt_m.max(low);
         let h = st.altitude_m() - self.home_alt_m;
         if !h.is_finite() || h <= low {
             slow
@@ -1529,7 +1527,7 @@ impl Autopilot {
         self.blind = None;
         // The mode switch leaves Land on its next change, not on the next
         // frame (it acts "once" when its position is not known).
-        if let Some(us) = self.rc_channel_us(self.params.i32(params::RC_MODE_CH)) {
+        if let Some(us) = self.rc_channel_us(self.params.rc.mode_ch) {
             self.mode_pos = Some(mode_switch_position(us));
         }
         self.set_mode(t, FlightMode::Land, events);
@@ -1548,7 +1546,7 @@ impl Autopilot {
         self.brake_to_stop = false;
         self.rtl_alt_m = st
             .altitude_m()
-            .max(self.home_alt_m + self.params.f32(params::RTL_RETURN_ALT));
+            .max(self.home_alt_m + self.params.rtl.return_alt_m);
         if let Some(ceiling) = self.compliance.ceiling_m() {
             // Never return above the fence ceiling.
             self.rtl_alt_m = self.rtl_alt_m.min(self.home_alt_m + ceiling);
@@ -1584,7 +1582,7 @@ impl Autopilot {
             }
             RtlPhase::Loiter
                 if t.duration_since(self.rtl_phase_since)
-                    >= params::seconds(&self.params, params::RTL_LOITER_T) =>
+                    >= params::seconds(self.params.rtl.loiter_s) =>
             {
                 Some(RtlPhase::Descend)
             }
@@ -1666,14 +1664,11 @@ impl Autopilot {
         // 0..1 the motor command, torque 1 the normalised mixer's full
         // demand about an axis.
         let rp = (
-            self.params.f32(params::RATE_RP_P),
-            self.params.f32(params::RATE_RP_I),
-            self.params.f32(params::RATE_RP_D),
+            self.params.rate.rp_p,
+            self.params.rate.rp_i,
+            self.params.rate.rp_d,
         );
-        let (yp, yi) = (
-            self.params.f32(params::RATE_Y_P),
-            self.params.f32(params::RATE_Y_I),
-        );
+        let (yp, yi) = (self.params.rate.y_p, self.params.rate.y_i);
         self.att_ctrl.set_rate_gains(
             Vec3::new(rp.0, rp.0, yp),
             Vec3::new(rp.1, rp.1, yi),
@@ -1830,7 +1825,7 @@ impl Autopilot {
                 self.update_idle_disarm(
                     t,
                     low,
-                    params::seconds(&self.params, params::DISARM_IDLE_T),
+                    params::seconds(self.params.arming.disarm_idle_s),
                     &mut out.events,
                 );
                 // Bench profile (props off): the sticks still move the
@@ -1868,10 +1863,10 @@ impl Autopilot {
                 } else if self.mode == FlightMode::Manual {
                     // Rate mode: the sticks command body rates; nothing
                     // levels the vehicle.
-                    let rate = params::radians(&self.params, params::ACRO_RATE);
-                    let yaw_rate = params::radians(&self.params, params::ACRO_YAW_RATE);
-                    let e = self.params.f32(params::ACRO_EXPO);
-                    let ey = self.params.f32(params::ACRO_EXPO_Y);
+                    let rate = self.params.manual.rate_dps.to_radians();
+                    let yaw_rate = self.params.manual.yaw_rate_dps.to_radians();
+                    let e = self.params.manual.expo;
+                    let ey = self.params.manual.expo_y;
                     let s = |axis| self.stick(axis).unwrap_or(0.0);
                     let w_sp = Vec3::new(
                         expo(s(RC_ROLL), e) * rate,
@@ -1914,7 +1909,7 @@ impl Autopilot {
                     } else {
                         let v = ALT_P * (self.alt_sp - st.altitude_m());
                         let v = if v.is_finite() {
-                            v.clamp(-ALT_HOLD_MAX_MPS, self.params.f32(params::RTL_CLIMB_VEL))
+                            v.clamp(-ALT_HOLD_MAX_MPS, self.params.rtl.climb_vel_mps)
                         } else {
                             0.0
                         };
@@ -1932,7 +1927,7 @@ impl Autopilot {
                 self.update_landed(t, climb, taking_off, landing);
                 if self.landed {
                     self.hold_idle(st.gyro_rps, st.att);
-                    let after = params::seconds(&self.params, params::DISARM_IDLE_T)
+                    let after = params::seconds(self.params.arming.disarm_idle_s)
                         .min(Duration::from_millis(1000));
                     self.update_idle_disarm(t, true, after, &mut out.events);
                     (0.0, Vec3::ZERO, ControlMode::PositionControl)
@@ -1950,7 +1945,7 @@ impl Autopilot {
                     } else {
                         let v = ALT_P * (self.alt_sp - st.altitude_m());
                         let v = if v.is_finite() {
-                            v.clamp(-ALT_HOLD_MAX_MPS, self.params.f32(params::RTL_CLIMB_VEL))
+                            v.clamp(-ALT_HOLD_MAX_MPS, self.params.rtl.climb_vel_mps)
                         } else {
                             0.0
                         };
@@ -1992,7 +1987,7 @@ impl Autopilot {
                     // the last known height passes; then idle. Level with
                     // an attitude (it would otherwise keep the tilt it had
                     // and drift away); rate damping alone without one.
-                    let target = self.params.f32(params::FS_DESCENT_VEL);
+                    let target = self.params.failsafe.descent_vel_mps;
                     let bound = blind::bound_s(self.last_height_m, target);
                     let d = self
                         .blind
@@ -2129,7 +2124,7 @@ impl Autopilot {
         let airmode = if suspected {
             Airmode::Off
         } else {
-            Airmode::from_code(self.params.i32(params::ALLOC_AIRMODE)).unwrap_or_default()
+            Airmode::from_code(self.params.allocation.airmode).unwrap_or_default()
         };
         let bench = self.config.compliance.bench_profile;
         // A thrust hop is not under the bench profile's motor cap (owner,
@@ -2292,12 +2287,16 @@ impl Autopilot {
 
     /// Attitude target from the RC sticks (shared by Stabilize and AltHold).
     fn stick_attitude_setpoint(&mut self, dt: f32) -> AttitudeSetpoint {
-        let tilt_max =
-            params::radians(&self.params, params::STAB_TILT_MAX).min(self.tilt_cap_rad());
+        let tilt_max = self
+            .params
+            .stabilize
+            .tilt_max_deg
+            .to_radians()
+            .min(self.tilt_cap_rad());
         let roll = self.stick(RC_ROLL).unwrap_or(0.0) * tilt_max;
         let pitch = -self.stick(RC_PITCH).unwrap_or(0.0) * tilt_max;
-        let yaw_rate = self.stick(RC_YAW).unwrap_or(0.0)
-            * params::radians(&self.params, params::STAB_YAW_RATE);
+        let yaw_rate =
+            self.stick(RC_YAW).unwrap_or(0.0) * self.params.stabilize.yaw_rate_dps.to_radians();
         self.yaw_sp = wrap_pi(self.yaw_sp + yaw_rate * dt);
         AttitudeSetpoint {
             att: attitude_from_euler(roll, pitch, self.yaw_sp),
@@ -2320,7 +2319,7 @@ impl Autopilot {
         sticks: bool,
     ) -> AttitudeSetpoint {
         let yaw_rate = if sticks {
-            self.stick(RC_YAW).unwrap_or(0.0) * params::radians(&self.params, params::STAB_YAW_RATE)
+            self.stick(RC_YAW).unwrap_or(0.0) * self.params.stabilize.yaw_rate_dps.to_radians()
         } else {
             0.0
         };
@@ -2346,9 +2345,14 @@ impl Autopilot {
             let (s, c) = (libm::sinf(yaw), libm::cosf(yaw));
             [c * fwd - s * right, s * fwd + c * right]
         };
-        let v_max = self.params.f32(params::POS_VEL_MAX);
+        let v_max = self.params.position.vel_max_mps;
         let stick_v = [stick_ne[0] * v_max, stick_ne[1] * v_max];
-        let tilt_max = params::radians(&self.params, params::POS_TILT_MAX).min(self.tilt_cap_rad());
+        let tilt_max = self
+            .params
+            .position
+            .tilt_max_deg
+            .to_radians()
+            .min(self.tilt_cap_rad());
         // The stick shapes a velocity set point (DL122) while it is out and
         // while the vehicle brakes after it; then the position is held
         // where the set point reached zero.
@@ -2361,8 +2365,8 @@ impl Autopilot {
             }
             let lim = StickLimits {
                 vel_max_mps: v_max,
-                accel_mps2: self.params.f32(params::POS_ACC_HOR),
-                jerk_mps3: self.params.f32(params::POS_JERK_MAX),
+                accel_mps2: self.params.position.acc_hor_mps2,
+                jerk_mps3: self.params.position.jerk_max_mps3,
                 accel_tilt_mps2: GRAVITY_MPS2 * libm::tanf(tilt_max),
             };
             self.stick_acc.update(stick_ne, &lim, dt);
@@ -2417,8 +2421,8 @@ impl Autopilot {
             self.compliance.limit_velocity_ne(
                 &self.fence_input,
                 v_sp,
-                self.params.f32(params::POS_ACC_HOR),
-                self.params.f32(params::POS_JERK_MAX),
+                self.params.position.acc_hor_mps2,
+                self.params.position.jerk_max_mps3,
             )
         };
         if shaping {
@@ -2456,9 +2460,9 @@ impl Autopilot {
             self.alt_sp = alt_m;
             let k = (s.abs() - ALT_DEADBAND) / (1.0 - ALT_DEADBAND);
             if s > 0.0 {
-                k * self.params.f32(params::ALT_VEL_UP)
+                k * self.params.altitude.vel_up_mps
             } else {
-                -k * self.params.f32(params::ALT_VEL_DOWN)
+                -k * self.params.altitude.vel_down_mps
             }
         }
     }
@@ -2777,7 +2781,7 @@ impl Autopilot {
         match (self.rc, self.rc_t) {
             (Some(rc), Some(at)) => {
                 !rc.link.failsafe
-                    && t.duration_since(at) <= params::seconds(&self.params, params::RC_TIMEOUT_T)
+                    && t.duration_since(at) <= params::seconds(self.params.failsafe.rc_timeout_s)
             }
             _ => false,
         }
@@ -2794,7 +2798,7 @@ impl Autopilot {
         if !self.rc_fresh {
             return None;
         }
-        let ch = self.params.i32(params::RC_MAP_FIRST + axis) - 1;
+        let ch = self.params.rc.map().get(axis).copied().unwrap_or(0) - 1;
         self.rc
             .and_then(|r| r.normalized(usize::try_from(ch).ok()?))
     }
@@ -2812,7 +2816,7 @@ impl Autopilot {
     /// The kill switch is high (above 1700 us). Off without the channel or
     /// with a lost link.
     fn kill_switch_on(&self) -> bool {
-        self.rc_channel_us(self.params.i32(params::RC_KILL_CH))
+        self.rc_channel_us(self.params.rc.kill_ch)
             .is_some_and(|us| us >= 1700)
     }
 
@@ -2833,7 +2837,7 @@ impl Autopilot {
         }
         // Arm switch: high above 1700 us, low below 1300 us, unchanged in
         // between (no chatter at the edge).
-        if let Some(us) = self.rc_channel_us(self.params.i32(params::RC_ARM_CH)) {
+        if let Some(us) = self.rc_channel_us(self.params.rc.arm_ch) {
             let high = match us {
                 0..1300 => false,
                 1700.. => true,
@@ -2873,16 +2877,14 @@ impl Autopilot {
         // Return switch: tracked on every frame, armed or not, and the
         // first reading sets the state without an edge (as the arm switch):
         // arming with it already high does not start Return.
-        let rtl = self
-            .rc_channel_us(self.params.i32(params::RC_RTL_CH))
-            .map(|us| {
-                let high = match us {
-                    0..1300 => false,
-                    1700.. => true,
-                    _ => self.rtl_sw.unwrap_or(false),
-                };
-                (high, self.rtl_sw.replace(high))
-            });
+        let rtl = self.rc_channel_us(self.params.rc.rtl_ch).map(|us| {
+            let high = match us {
+                0..1300 => false,
+                1700.. => true,
+                _ => self.rtl_sw.unwrap_or(false),
+            };
+            (high, self.rtl_sw.replace(high))
+        });
         // Mode switch: acts on a change of position, and once after arming.
         if !self.mode.allows_armed() || self.mode == FlightMode::SafetyOverride {
             self.mode_pos = None;
@@ -2901,7 +2903,7 @@ impl Autopilot {
                 return;
             }
         }
-        let Some(us) = self.rc_channel_us(self.params.i32(params::RC_MODE_CH)) else {
+        let Some(us) = self.rc_channel_us(self.params.rc.mode_ch) else {
             return;
         };
         let pos = mode_switch_position(us);
@@ -2909,7 +2911,8 @@ impl Autopilot {
             return;
         }
         self.mode_pos = Some(pos);
-        if let Some(m) = params::mode_from_code(self.params.i32(params::RC_MODE_FIRST + pos))
+        if let Some(m) =
+            params::mode_from_code(self.params.rc.modes().get(pos).copied().unwrap_or(0))
             && m != self.mode
         {
             self.handle_command(t, &cmd(Command::SetMode(m)), events);
@@ -2932,8 +2935,15 @@ impl Autopilot {
             Progress::Finished(r) => {
                 self.accel_cal = None;
                 let ok = r.is_some_and(|r| {
-                    params::set_vec3(&mut self.params, params::ACC_OFF_FIRST, r.offset)
-                        && params::set_vec3(&mut self.params, params::ACC_SCALE_FIRST, r.scale)
+                    params::set_vec3(
+                        &mut self.params,
+                        params::AccelCalParams::DEFS.iter(),
+                        r.offset,
+                    ) && params::set_vec3(
+                        &mut self.params,
+                        params::AccelCalParams::DEFS.iter().skip(3),
+                        r.scale,
+                    )
                 });
                 events.push(t, Event::AccelCalibration { ok });
             }
@@ -2958,8 +2968,15 @@ impl Autopilot {
                 self.mag_cal = None;
                 events.push(t, Event::MagCalProgress { done: 0xFF });
                 let written = r.ok().filter(|f| {
-                    params::set_vec3(&mut self.params, params::MAG_OFF_FIRST, f.offset)
-                        && params::set_vec3(&mut self.params, params::MAG_SCALE_FIRST, f.scale)
+                    params::set_vec3(
+                        &mut self.params,
+                        params::MagCalParams::DEFS.iter(),
+                        f.offset,
+                    ) && params::set_vec3(
+                        &mut self.params,
+                        params::MagCalParams::DEFS.iter().skip(3),
+                        f.scale,
+                    )
                 });
                 events.push(
                     t,
@@ -3315,7 +3332,7 @@ impl Autopilot {
                     self.hover = hover::HoverThrust::new(stored_hover(&self.params));
                     self.hover_learned_s = 0.0;
                     self.set_mode(t, FlightMode::Stabilize, events);
-                    if self.home_ne.is_none() && self.params.i32(params::ARM_POS_REQ) != 2 {
+                    if self.home_ne.is_none() && self.params.arming.pos_req != 2 {
                         // ADR-0035 amendment: allowed (ARM_POS_REQ 1), and
                         // the pilot is told (2: not told, PX4's
                         // "allow arming, no warning"); the ceiling still works.
@@ -3494,7 +3511,7 @@ impl Autopilot {
         // No height given (MAVLink NaN): the take-off height (PX4
         // MIS_TAKEOFF_ALT's meaning, DL70).
         let alt_m = if alt_m.is_nan() {
-            self.params.f32(params::TKO_ALT_MAX)
+            self.params.landing.takeoff_alt_max_m
         } else {
             alt_m
         };
@@ -3636,7 +3653,7 @@ impl Autopilot {
             // (INAV refuses at 100 %). Arming only: an armed vehicle
             // is never disarmed for it.
             Some(RejectReason::SystemOverloaded)
-        } else if self.params.i32(params::MOT_BIDIR) == 1 && !self.esc_rpm_recent(t) {
+        } else if self.params.outputs.mot_bidir == 1 && !self.esc_rpm_recent(t) {
             // B11 (ADR-0025): with bidirectional DShot an ESC that does not
             // know it ignores the inverted frames and will not spin; every
             // output must have answered lately, so that shows on the bench.
@@ -3661,7 +3678,7 @@ impl Autopilot {
             Some(RejectReason::NotLevel)
         } else if !self.fence_step.verdict.allows_arm() {
             Some(RejectReason::ComplianceDenied)
-        } else if self.params.i32(params::ARM_POS_REQ) == 0
+        } else if self.params.arming.pos_req == 0
             && !self.estimator.state(t).flags.supports_position_control()
         {
             // Strict (ADR-0035 amendment; PX4 with a Return fence action,
@@ -3747,7 +3764,7 @@ impl Autopilot {
 /// already refuses such values; this keeps the core safe whatever table it
 /// is given.
 fn stored_hover(p: &Params) -> f32 {
-    let h = p.f32(params::THR_HOVER);
+    let h = p.hover.thr_hover;
     if h.is_finite() && (HOVER_MIN..=HOVER_MAX).contains(&h) {
         h
     } else {
@@ -3757,7 +3774,7 @@ fn stored_hover(p: &Params) -> f32 {
 
 /// `EKF_DRAG` within its range; anything else is off.
 fn drag_coeff(p: &Params) -> f32 {
-    let k = p.f32(params::EKF_DRAG);
+    let k = p.estimator.drag;
     if k.is_finite() {
         k.clamp(0.0, 1.0)
     } else {
@@ -3829,7 +3846,7 @@ fn authority(mixer: &Result<Mixer, MixerError>) -> Vec3 {
 /// The lowest motor command while armed (`MOT_IDLE`), kept inside its
 /// range; a value that is not a number is the default.
 fn motor_idle(p: &Params) -> f32 {
-    let v = p.f32(params::MOT_IDLE);
+    let v = p.allocation.mot_idle;
     if v.is_finite() {
         v.clamp(0.02, 0.2)
     } else {

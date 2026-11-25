@@ -37,6 +37,7 @@
 //! The logic is independent of the socket ([`MavlinkBridge`]); [`run`] only adds UDP and
 //! timing.
 
+use core_autopilot::params::Table as _;
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use std::time::{Duration as StdDuration, Instant};
@@ -590,7 +591,7 @@ fn index_by_name(p: &Params, name: Name16) -> Option<usize> {
 /// The value as the table's type; integers arrive C-cast in the float.
 fn to_value(p: &Params, i: usize, v: f32) -> Value {
     #[allow(clippy::cast_possible_truncation, reason = "validated by the core")]
-    match p.defs().get(i).map(|d| d.default) {
+    match p.def(i).map(|d| d.param.default) {
         Some(Value::I32(_)) => Value::I32(v as i32),
         Some(Value::Bool(_)) => Value::Bool(v != 0.0),
         _ => Value::F32(v),
@@ -600,7 +601,7 @@ fn to_value(p: &Params, i: usize, v: f32) -> Value {
 /// `PARAM_VALUE` for index `i`.
 #[must_use]
 pub fn param_value(p: &Params, i: usize) -> Option<ParamValue> {
-    let d = p.defs().get(i)?;
+    let d = &p.def(i)?.param;
     #[allow(clippy::cast_precision_loss, reason = "small integers")]
     let (value, ty) = match p.get(i)? {
         Value::F32(f) => (f, param_type::REAL32),

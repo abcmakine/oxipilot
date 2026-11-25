@@ -270,7 +270,10 @@ fn param_set_goes_through_the_core_and_reads_back_the_value_in_effect() {
     assert_eq!(v.len(), 1);
     assert!((v[0].param_value - 25.0).abs() < 1e-6);
     let i = usize::from(v[0].param_index);
-    assert_eq!(sim.autopilot().params().f32(i), 25.0);
+    assert_eq!(
+        sim.autopilot().params().get(i),
+        Some(core_types::ParamValue::F32(25.0))
+    );
 
     // Out of range: refused by the core, the old value is read back.
     br.handle(&frame_of(&set("RTL_RETURN_ALT", 500.0)), &mut sim);

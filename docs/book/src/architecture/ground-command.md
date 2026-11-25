@@ -159,7 +159,7 @@ height in param7 (ADR-0024 D2 option B):
    C-cast, `Bool`: non-zero, `F32`: as is) and published on
    `params::CHANGES`.
 2. The control interrupt drains it into `Inputs::params`; `apply_params`
-   calls `ParamSet::set`, which refuses an unknown name, a wrong type, a
+   calls `Table::set` on the core's `Params`, which refuses an unknown name, a wrong type, a
    non-finite or out-of-range value, and a disarmed-only parameter while
    armed. A refusal is `Event::ParamRejected { id }` (in the log, no
    STATUSTEXT).
