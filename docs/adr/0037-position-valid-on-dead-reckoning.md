@@ -6,6 +6,8 @@ flight controllers work this way, we do the same"; work package D7c,
 review item F13). SITL only, not flown.
 **See also:** ADR-0041 (Accepted 2026-11-24, DL78): the new estimator keeps these EKF2 timeouts and restates this ADR's tests (package E3); the one-second rule for a contradicting receiver is replaced by EKF2's GNSS fault handling. **Restated in E3 (2026-11-25, DL145):** the tests run against the new filter (`crates/core-estimator/src/ekf/tests_e3.rs`); there the accuracy test keeps 3 m and adds PX4's second of passing before the flag is valid again, the velocity flag uses PX4's 1 m/s, and a receiver refused in both position and velocity is dead-reckoned for `NOAID_TOUT` and then reset after 7 s.
 
+**Note (2026-11-25, DL180):** in the new estimator (ADR-0041, package E3b) the position accuracy threshold of decision 4 is PX4's 5 m (`COM_POS_FS_EPH`), kept up to 12.5 m, instead of the 3 m kept by DL145; the rejected alternative below ("PX4's 5 m and 12.5 m") is taken there, under the owner's standing rule to take PX4's default where PX4 has one. Today's estimator (`EPH_VALID_M` in `crates/core-estimator/src/lib.rs`, its own constant) keeps 3 m until ADR-0041 E10 removes it.
+
 ## Context
 
 - Review item F13 (`docs/reference-comparison-2026-11-21.md`, DL28): the

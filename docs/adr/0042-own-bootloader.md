@@ -882,6 +882,110 @@ low-speed clock setting (OxiBoot's): another one makes the HAL reset the
 backup domain at each start and wipe the trial mark. The firmware still links at `0x08000000` (OB3),
 so no firmware built today starts under OxiBoot.
 
+## OB3 notes
+
+Built (2026-11-25, worker session; decision-log rows DL190 to DL196): the
+firmware's side of layout L1, described in the book's
+[OxiBoot, the bootloader](../book/src/subsystems/oxiboot.md) ("The
+firmware's side") and [Running on a board](../book/src/getting-started/board.md).
+Nothing has run on a board.
+
+- **One address rule** (DL190): `oxi_board::layout::firmware_link` gives
+  slot A, the header size (the vector table's alignment), the vector
+  table's address, the link length (slot A less the header and 1 KB for
+  the TLVs) and the board image's address. The firmware's `build.rs`
+  links by it, `fwstamp pack` writes its header by it (and refuses a
+  firmware whose reset vector is not in slot A as linked), and an
+  OxiBoot test packs a firmware by it and checks that OxiBoot's chip
+  facts start it at the address it was linked for. F405, L1: vector table
+  `0x08010200`, `0x8FA00` bytes; H743 under OxiBoot: `0x08020400`.
+- **Request word** (DL193): `platform_embassy::boot_request` writes RTC
+  backup register 0. `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param 1 = 3
+  writes `STAY` and resets; param 1 = 1 writes `BOOT` (no 5 s USB wait).
+  The ROM loader only on param 1 = 97, the explicit second command.
+- **Confirm** (DL194): once the control loop runs and the I/O executor is
+  started, the firmware clears a trial mark (only a trial mark).
+- **Boot text** (DL196): the rotating firmware line names the slot,
+  `firmware crc ok; L1 slot A`.
+- **Board files**: the GEPRC had no `app_offset`; the Cube's is removed;
+  the Crazyflie's and the Cube Orange+'s (H757, no layout yet) stay.
+- **Built** (in the worktree, with a temporary `[workspace]` table, not
+  committed): F405 default build 333544 bytes (text 305004, data 28536,
+  bss 73236), packed 334132 bytes, OxiBoot's check (`OXIBOOT_IMAGE=...
+  cargo test built_image` in `crates/oxiboot`) accepts it: VTOR
+  `0x08010200`, SP `0x20020000`, reset `0x08010389`. Cube Orange (H7)
+  332344 bytes (text 303808, data 28536, bss 68580), linked at
+  `0x08020000`, board image symbol `0x080C0000`.
+
+Deviations and choices, with their reasons:
+
+1. **The Cube links at slot A's start without a header** while it has
+   `[boot.interim]` (DL191). Its shipped bootloader jumps to `0x08020000`
+   and knows no MCUboot header, so "slot A from the layout" there means
+   the slot's start; under OxiBoot (stage 2, when `[boot.interim]` is
+   deleted) the same build links at `0x08020400`. `board.app_offset` next
+   to `[boot.interim]` is now a boardlint error (it was required before).
+2. **The board image's address reaches the platform layer through the
+   link script** (`__oxi_board_image`, DL192), not a constant of the
+   platform crate: the platform layer is built per family, and in one
+   family the H757 has no layout and the Crazyflie is not on L1. A
+   firmware not on a layout keeps the pre-OB3 place `0x080E0000`
+   (`PRE_LAYOUT_BOARD_IMAGE` in `build.rs`), which goes with the last such
+   board.
+3. **The ROM loader's command is param 1 = 97** (DL193), a project value
+   like the bench tests' 98 and 99, not a repeated param 1 = 3 or a
+   param 2 (MAVLink's companion-computer field). On a board not on a
+   layout (the Crazyflie) param 1 = 3 still enters the ROM loader: it has
+   no other bootloader of ours.
+4. **The confirm is at the end of the start, not after a healthy period**
+   (DL194): a period needs a task or a timer of its own (a new static in
+   the inventory) and is OB8's concern (two slots and rollback). What it
+   catches: a firmware that cannot finish its start (clock, flash, a
+   fault in setup) three times in a row stays in OxiBoot.
+5. `OFF` is not written: the firmware has no shutdown command yet.
+6. The ROM loader's address in `dfu.rs` stays the F405's constant (the
+   MCU table's `[rom_loader]` is on the F405 and the H743 but not the
+   H757, and the platform's family text must be the same for every table
+   of a family).
+
+**A board without OxiBoot yet** (the open point of the brief, DL195): a
+firmware linked for slot A does not start there on its own, so OxiBoot
+goes first, through the chip's ROM loader, as part 9.1 orders it: OxiBoot
+at `0x08000000` by `dfu-util` (step 2), then the board image and the
+packed firmware through OxiBoot (steps 4 and 5). No combined image is
+built: it would write the firmware past OxiBoot's checks on its first
+install, and needs a format of its own that the station would have to
+carry. A fallback that needs nothing new: while still in the ROM loader,
+`dfu-util` can also write the board image at `0x08008000` and the packed
+image at `0x08010000` (DfuSe writes any address); OxiBoot then checks the
+image at its first start as at every start.
+
+Bench list for OB4 (GEPRC, coordinator; after G1 to G5 and 9.1 steps 1
+to 5):
+
+1. The firmware line reads `firmware crc ok; L1 slot A`; the control loop
+   runs (interrupts through the vector table at `0x08010200`); the board
+   image is read from sector 2 (the boot line is not "no board image").
+2. Param 1 = 3: the board comes back as OxiBoot (`1209:0001`, release
+   `0xB001`), no timeout: the firmware's write of RTC backup register 0
+   (PWR clock, DBP) survived the reset.
+3. Param 1 = 1: the firmware is back without OxiBoot's 5 s wait (`BOOT`).
+4. Three plain reboots and three power cycles in a row never stop in
+   OxiBoot: the trial mark is cleared (and the firmware's clock setup
+   does not reset the backup domain).
+5. Param 1 = 97: the ROM loader (`0483:df11`) comes up; leave it without
+   writing; OxiBoot and the firmware start as before.
+6. The parameters in sectors 9 and 10 read back as before the install.
+7. Refused while armed: not tried on the bench (no arming); read from the
+   code.
+
+Cube Orange: built only. Its stage 1 (the shipped bootloader) and the H7
+backup register write (RTC APB clock, DBP) are not tried.
+
+Not done or not verified: anything on a board; the H7 boot request
+registers against RM0433; OxiDeck's update flow (not read: outside this
+package) may still expect the ST ROM loader after param 1 = 3.
+
 ## Sources
 
 - PX4-Autopilot, read locally for behaviour and numbers (read log in

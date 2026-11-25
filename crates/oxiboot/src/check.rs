@@ -418,4 +418,59 @@ pub(crate) mod tests {
             assert!(firmware(&bad, &L1, V).is_err(), "byte {at}");
         }
     }
+
+    /// The MCU table this build is for, as the firmware's build script
+    /// reads it.
+    fn table() -> oxi_board::mcu::McuDef {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        oxi_board::mcu::load(&root.join(std::format!("mcu/{}.toml", crate::chip::CHIP.mcu)))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_firmware_linked_and_packed_by_the_layout_rule_is_started_where_it_is_linked() {
+        // ADR-0042 OB3: the firmware's link address and the packer's header
+        // come from `oxi_board::layout::firmware_link`; OxiBoot's chip
+        // facts from the same table. All three must agree.
+        let chip = &crate::chip::CHIP;
+        let link = oxi_board::layout::firmware_link(&table(), None)
+            .unwrap()
+            .unwrap();
+        let img = mcuboot::pack(
+            &body(link.origin, 4000),
+            &Pack {
+                load_addr: link.slot_origin,
+                hdr_size: u16::try_from(link.hdr_size).unwrap(),
+                version: Version::parse("0.1.0").unwrap(),
+                identity: Identity {
+                    dev_id: Some(chip.dev_id),
+                    layout_id: Some(link.layout_id),
+                    board_class: Some(BOARD_CLASS_ANY),
+                    vehicles: Some(1),
+                    min_oxiboot: None,
+                },
+                signature: None,
+            },
+        )
+        .unwrap();
+        let e = firmware(&img, chip, crate::chip::VERSION).unwrap();
+        assert_eq!(e.vtor, link.origin);
+        assert_eq!(link.slot_origin, chip.slot_a.origin);
+        assert_eq!(link.board_image, chip.board_image.origin);
+        assert_eq!(link.layout_id, chip.layout_id);
+    }
+
+    /// `OXIBOOT_IMAGE=<packed.img> cargo test built_image`: a firmware
+    /// packed by `fwstamp pack` is checked as OxiBoot checks slot A at boot
+    /// (skipped without the variable).
+    #[test]
+    fn built_image_passes_the_boot_check() {
+        let Ok(path) = std::env::var("OXIBOOT_IMAGE") else {
+            return;
+        };
+        let img = std::fs::read(&path).unwrap();
+        let e = firmware(&img, &crate::chip::CHIP, crate::chip::VERSION);
+        std::println!("{path}: {e:?}");
+        assert!(e.is_ok(), "{path}: {e:?}");
+    }
 }

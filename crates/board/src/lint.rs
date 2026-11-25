@@ -283,28 +283,19 @@ fn check_boot(board: &BoardDef, mcu: &McuDef, r: &mut Report) {
         one_of(r, "interim.loader", &i.loader, INTERIM_LOADERS);
         one_of(r, "interim.stay_register", &i.stay_register, STAY_REGISTERS);
         one_of(r, "interim.params", &i.params, INTERIM_PARAMS);
-        if board.board.app_offset.unwrap_or(0) == 0 {
+        // ADR-0042 OB3: the firmware's start is the layout's slot A, where
+        // the shipped bootloader jumps too; `board.app_offset` left the
+        // board files that have a layout.
+        if let Some(off) = board.board.app_offset.filter(|o| *o != 0) {
+            r.schema(format!(
+                "boot.interim: board.app_offset {off:#x}: the firmware links at the layout's slot A; remove the offset"
+            ));
+        }
+        if !matches!(crate::layout::resolve(mcu), Ok(Some(_))) {
             r.schema(
-                "boot.interim: a shipped bootloader keeps the flash below the firmware (board.app_offset)"
-                    .into(),
+                "boot.interim: the MCU table has no [boot_layout] to say where slot A is".into(),
             );
         }
-    }
-    if let Ok(Some(l)) = crate::layout::resolve(mcu)
-        && let Some(off) = board.board.app_offset.filter(|o| *o != 0)
-        && let Some(base) = mcu
-            .flash
-            .as_ref()
-            .and_then(|f| f.sectors.first())
-            .map(|s| s.origin)
-        && base.checked_add(off) != Some(l.slot_a.origin)
-        && b.interim.is_some()
-    {
-        r.schema(format!(
-            "boot.interim: board.app_offset {off:#x} puts the firmware at {:#x}, not at the layout's slot A {:#x}",
-            base.wrapping_add(off),
-            l.slot_a.origin
-        ));
     }
 }
 

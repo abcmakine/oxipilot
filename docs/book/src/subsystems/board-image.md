@@ -22,7 +22,9 @@ once, as data:
 
 `boardlint` checks a board against the MCU table and the manifest
 (pin conflicts, a pin that cannot do the function, unknown drivers) and
-writes a **board image** (`OXB1`, CRC-32) that is flashed to sector 11.
+writes a **board image** (`OXB1`, CRC-32) that is flashed to the
+layout's board image region (F405 layout L1: sector 2; H743: sector 6;
+sector 11 on a board not on a layout).
 At boot the platform layer configures GPIO, SPI, I2C and clocks from the
 image; Embassy is used for clocks, time and USB only.
 
@@ -254,8 +256,11 @@ image (unknown record), so image and firmware go together.
 
 ## Firmware start after a kept bootloader (`app_offset`)
 
-A board that keeps its own bootloader at the bottom of flash says where
-the firmware starts: `[board] app_offset = 0x4000` (bytes after the
+On a chip with an OxiBoot layout the firmware starts in slot A and the
+board file has no `app_offset` (ADR-0042 OB3; a board still under the
+bootloader it shipped with says so in `[boot.interim]`). A board that
+keeps a foreign bootloader on a chip without one, or until its own
+package (the Crazyflie), says where the firmware starts: `[board] app_offset = 0x4000` (bytes after the
 flash base; a multiple of 0x200, the vector table's alignment). This is
 a link-time fact, so it reaches the firmware twice:
 

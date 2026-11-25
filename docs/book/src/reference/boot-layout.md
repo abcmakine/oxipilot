@@ -71,9 +71,11 @@ STM32F405, layout **L1** (one slot; id `0x570B8902`):
 | spare | 11 | `0x080E0000` | 128 KB |
 
 The parameter slots are the existing `[param_store]` (ADR-0034,
-unchanged). Until OB3 the firmware still links at `0x08000000` and the
-board image is still read from sector 11: the layout is in the table, not
-yet in use.
+unchanged). Since OB3 the firmware links in slot A
+(`oxi_board::layout::firmware_link`): its vector table at `0x08010200`,
+after the 512-byte header, and it reads the board image from sector 2.
+A board with `board.app_offset` (the Crazyflie) is not on the layout and
+keeps the old places (`0x08004000`, sector 11).
 
 STM32H743, layout **H7-AB** (two slots; id `0x87260E7E`):
 
@@ -109,8 +111,10 @@ parameters in RAM until a later package.
 `[boot.interim]` (the Cube's stage 1, ADR-0042 part 9.2): `loader`
 (`ardupilot`), `board_id` (its upload file's board id, 1063), `stay_register`
 (`rtc_bkp0`, RTC backup register 0), `stay_value` (`0xB0070001`, "stay on
-USB"), `params` (`ram`). It needs a `board.app_offset` that puts the
-firmware at the layout's slot A. Stage 2 deletes it.
+USB"), `params` (`ram`). The firmware then links at slot A's start
+with no image header (where that bootloader jumps) and writes the stay
+value for "reboot to bootloader"; `board.app_offset` is refused next to
+it (OB3). Stage 2 deletes it.
 
 The `[boot]` pins are OxiBoot's, used before the firmware runs: boardlint
 checks that they are pins of the MCU table, not whether the firmware also

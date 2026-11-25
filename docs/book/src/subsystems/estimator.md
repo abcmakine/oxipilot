@@ -403,14 +403,15 @@ pseudo-measurement), vertical. Modes and arming check these flags.
 
 ## The EKF2 filter (not yet in use)
 
-> **Not in use.** Packages E1, E2 and E3 of ADR-0041 wrote the new
+> **Not in use.** Packages E1, E2, E3 and E3b of ADR-0041 wrote the new
 > filter beside today's: E1 the state layout and the covariance
 > arithmetic, E2 the delayed filter with the IMU and the barometer, E3
 > GNSS (quality checks, position and velocity fusion, resets, dead
-> reckoning); nothing in the core calls it until E7. The equations, as
-> implemented, are ADR-0041 part 5; the measured cost part 4; every E2
-> and E3 behaviour with the EKF2 rule it follows is in the ADR's "E2
-> notes" and "E3 notes".
+> reckoning), E3b GNSS height with the height reference and the bias
+> between the height sources; nothing in the core calls it until E7. The
+> equations, as implemented, are ADR-0041 part 5; the measured cost
+> part 4; every E2, E3 and E3b behaviour with the EKF2 rule it follows is
+> in the ADR's "E2 notes", "E3 notes" and "E3b notes".
 
 Module `core_estimator::ekf`:
 
@@ -423,7 +424,9 @@ Module `core_estimator::ekf`:
 | `buffer.rs` | the fixed-size ring (storage 32) of the IMU queue, the observation queues and the output history, with EKF2's "newest at or before the horizon" take |
 | `imu.rs` | one sample's increments, EKF2's down-sampling to the 10 ms filter period (quaternion accumulation for coning, frame rotation of the delta velocity for sculling), the clipped axes |
 | `init.rs` | the tilt alignment (filtered specific force onto up, within 0.8..1.2 g and below 15 deg/s) and EKF2's initial variances |
-| `baro.rs` | barometer height at the horizon: gate, start, reset after 5 s or 0.5 s of bad vertical acceleration, the ground-effect dead zone (4 m) |
+| `baro.rs` | barometer height at the horizon: gate, start (as the reference, or through its bias), reset after 5 s or 0.5 s of bad vertical acceleration, the ground-effect dead zone (4 m) |
+| `hgt_bias.rs` | the bias of a height source against the filter's height, estimated while the source fuses and is not the reference (EKF2's height bias estimator) |
+| `gnss_hgt.rs` | GNSS height at the horizon, the height reference and its fallback, the height origin, the height resets |
 | `health.rs` | variance and state limits, the numerical-fault reset, bias-learning inhibition, the clipping and bad-vertical-acceleration checks |
 | `checks.rs` | PX4's GNSS quality checks on every receiver sample (fix, satellites, PDOP, accuracies, spoofing, jamming, drift at rest), strict and relaxed, and the 10 s of passing before a receiver is used |
 | `gnss.rs` | GNSS velocity and horizontal position at the horizon: the receiver delay, the gates, start, fusion, the reset or stop after 7 s, `GPS_MODE` 0 and 1, the receiver fault; the queue of scalar operations |
@@ -461,7 +464,8 @@ alignment filters, the tilt alignment on the first still period, the
 bias-learning inhibition, the state and covariance prediction) and
 `Control` (the system flags, the tilt monitor, the heading request and
 the GNSS control, E3) and `Height` (the vertical accelerometer health,
-the ground-effect flag, the barometer, then fake position); scalar
+the ground-effect flag, the barometer, the GNSS height and the height
+reference's fallback (E3b), then fake position); scalar
 fusions a unit has queued run in `Fuse` units in between (E3, below).
 After the last unit it writes the correction: the delayed state and its time. The
 next `on_imu` or `output` applies it to the output predictor, which
@@ -473,9 +477,13 @@ slip.
 With the IMU and the barometer only, the height and vertical velocity
 are observed; the horizontal states are held by fake position (E3), which
 also levels the tilt as EKF2 does before GNSS. In the simulator's
-open-loop hover the height stays within 0.39 m of the truth over 30 s
+open-loop hover the height stays within 0.08 m of the truth over 30 s
 (`sim/runner`,
-`ekf2_filter_with_imu_and_barometer_holds_the_height_of_a_hover`).
+`ekf2_filter_with_imu_and_barometer_holds_the_height_of_a_hover`): the
+barometer is the reference by fallback (EKF2's configured reference is
+GNSS) and starts through its bias, without resetting the height; with
+the barometer as the configured reference, which resets the height to
+its first reading, the same hover gives 0.39 m.
 
 ### GNSS (E3)
 
@@ -500,18 +508,58 @@ marked faulty and the filter dead-reckons until it agrees again.
 
 The horizontal solution is valid while GNSS aided within the last
 second, and for `NOAID_TOUT` (5 s) of dead reckoning after; on top, the
-accuracy test of ADR-0037 with PX4's hysteresis: valid below 3 m (the
-root of the north and east variances) after a second of passing, kept
-up to 7.5 m. The velocity flag uses 1 m/s the same way.
+accuracy test of ADR-0037 with PX4's hysteresis: valid below 5 m (PX4's
+`COM_POS_FS_EPH`; ADR-0037's 3 m until DL180), the root of the north
+and east variances, after a second of passing, kept up to 12.5 m. The
+velocity flag uses 1 m/s the same way.
 
 **Schedule.** The control decides in one unit and queues its scalar
 fusions and resets in EKF2's order; they run one scalar per unit
 (`Config::fusions_per_unit`), so no step carries more than one
 94 us scalar or the 134 us prediction (the F405's measured costs). A
-GNSS period is seven units at 1 kHz, five with two scalars per unit at
-500 Hz; the estimate is the same either way. Measured on the host: in
+GNSS period is eight units at 1 kHz (seven before the GNSS height,
+E3b), five with two scalars per unit at 500 Hz; the estimate is the
+same either way. Measured on the host: in
 the simulator's hover with GNSS, the horizontal position within 0.21 m
 of the truth and the velocity within 0.09 m/s
 (`ekf2_filter_with_gnss_holds_position_and_velocity_in_a_hover`); the
-filter's RAM is 9 640 B for 24 states. ADR-0037's tests run against
-the new filter in `ekf/tests_e3.rs`.
+filter's RAM is 9 840 B for 24 states (9 640 B before E3b). ADR-0037's
+tests run against the new filter in `ekf/tests_e3.rs`.
+
+### GNSS height and the height reference (E3b)
+
+Every height source observes the same down position; one of them is the
+**height reference** and the height follows it. The configured
+reference is `Config::hgt_ref` (EKF2's `EKF2_HGT_REF`): GNSS by
+default, as in EKF2, or the barometer. Every other source fuses through
+a **bias**, its reading less the filter's height, estimated while it
+fuses (process noise 0.13 m/s/sqrt(Hz), a 3-SD gate, faster growth when
+its innovations keep one sign); the reference's bias is held. So with
+GNSS as the reference the barometer's pressure offset and its slow
+drift go into its bias, and with the barometer as the reference the
+receiver's height offset does.
+
+When the reference stops (GNSS: no sample for 1 s, 5 s without a
+fusion, or GNSS fusion stopped), the first source still fusing in the
+fallback order takes over (GNSS, barometer for a GNSS reference; the
+other way round for a barometer reference), with the bias it has
+learnt, so the height does not jump. The configured reference takes the
+reference back when it starts again: it fuses if its reading is inside
+the gate, otherwise the height is reset to it. A source refused for the
+5 s height timeout stops while another fuses; a reference whose
+refusal outlives every source resets the height. In `GPS_MODE` 1 a GNSS
+height may not be reset to while the barometer fuses: it is marked
+faulty and starts again only after 5 s inside its gate.
+
+GNSS height uses the receiver's vertical accuracy, at least 1.5 times
+`GPS_P_NOISE` (0.75 m), capped at `NOAID_NOISE` without another height
+source, behind the position's 5-SD gate, and the `GPS_CTRL` bit 1 (value 2). The
+height origin (EKF2's origin altitude) is set by the configured
+reference's first start; the published origin's height stays the
+receiver's height at the horizontal origin (DL143).
+
+In the simulator's hover (`ekf2_filter_with_gnss_height_holds_the_height_and_falls_back_to_the_barometer`)
+the height stays within 0.21 m of the truth on GNSS, within 0.15 m on
+the barometer for the 6 s the receiver is silent, and within 0.18 m
+after GNSS takes the reference back, with no height reset. The tests are
+`ekf/tests_e3b.rs`.

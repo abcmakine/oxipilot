@@ -3,8 +3,10 @@
 //! outputs (see `motors.rs` for the safety rules), USB MAVLink.
 //!
 //! Boot (ADR-0008, plan §6.6):
-//! 1. a pending "reboot to bootloader" request jumps to USB DFU;
-//! 2. the board image is read from flash sector 11; its crystal frequency
+//! 1. a pending "reboot to the ROM loader" request jumps to USB DFU (the
+//!    bootloader request itself is OxiBoot's, ADR-0042: the request word);
+//! 2. the board image is read from the layout's board image region (F405
+//!    layout L1: sector 2); its crystal frequency
 //!    sets the clock tree (168 MHz, 48 MHz for USB);
 //! 3. the IMU named by the image is created from the driver manifest on the
 //!    image's SPI pins and must answer its WHO_AM_I;
@@ -317,7 +319,15 @@ static IMU_ERRORS: AtomicU8 = AtomicU8::new(0);
 /// register that did not keep its value, 3 the bus) in bits 16.., then
 /// two bytes of detail.
 static IMU_INIT_DETAIL: AtomicU32 = AtomicU32::new(0);
-static WANT_DFU: AtomicBool = AtomicBool::new(false);
+/// A reboot to a bootloader was accepted: 0 none, [`TO_BOOTLOADER`],
+/// [`TO_ROM_LOADER`].
+static WANT_DFU: AtomicU8 = AtomicU8::new(0);
+/// [`WANT_DFU`]: the board's bootloader (OxiBoot through the request word;
+/// an interim bootloader through its stay value; the ROM loader on a
+/// board without a layout).
+const TO_BOOTLOADER: u8 = 1;
+/// [`WANT_DFU`]: the chip's ROM loader, the explicit second command.
+const TO_ROM_LOADER: u8 = 2;
 /// A plain reboot was accepted (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1).
 static WANT_REBOOT: AtomicBool = AtomicBool::new(false);
 /// Bench test: the control loop stops (spins) so the watchdog must reset.
@@ -352,8 +362,24 @@ pub(crate) fn power_hold() -> bool {
 static FW_STAMP: fwstamp::Stamp = fwstamp::Stamp::PLACEHOLDER;
 /// Boot check result: 0 ok, 1 unstamped, 2 mismatch.
 static FW_CRC: AtomicU8 = AtomicU8::new(1);
-/// Link layout written by `build.rs`: `memory.x`, moved up by the
-/// `board.app_offset` of the board file `OXI_BOARD` names, if any.
+/// What starts this firmware (`layout::STARTER`, from `build.rs`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Starter {
+    /// OxiBoot, from slot A after the image header.
+    #[allow(dead_code, reason = "a build has one starter")]
+    OxiBoot,
+    /// The bootloader the board shipped with, from slot A's start
+    /// (`[boot.interim]`).
+    #[allow(dead_code, reason = "a build has one starter")]
+    Interim,
+    /// Nothing of ours: a board without a layout (`board.app_offset`).
+    #[allow(dead_code, reason = "a build has one starter")]
+    Direct,
+}
+
+/// Link layout written by `build.rs` (ADR-0042 OB3): slot A of the MCU
+/// table's `[boot_layout]`, or the flash region moved up by the
+/// `board.app_offset` of a board not on a layout.
 mod layout {
     include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 }
@@ -372,9 +398,17 @@ mod topic {
     include!(concat!(env!("OUT_DIR"), "/topics.rs"));
 }
 /// Where this firmware starts in flash (its vector table).
-const FLASH_BASE: usize = layout::FLASH_ORIGIN + layout::APP_OFFSET;
-/// Firmware region from there: sectors 0-8 (memory.x) minus the offset.
+const FLASH_BASE: usize = layout::APP_START;
+/// Firmware region from there (slot A less the header and the TLV room).
 const FIRMWARE_MAX: usize = layout::APP_LEN;
+// The vector table is in slot A (at most one header after its start), and
+// the board image is outside the firmware (build.rs, from the layout).
+const _: () =
+    assert!(layout::APP_START >= layout::SLOT_A && layout::APP_START - layout::SLOT_A <= 0x400);
+const _: () = assert!(
+    layout::BOARD_IMAGE + platform_embassy::board::IMAGE_MAX <= FLASH_BASE
+        || layout::BOARD_IMAGE >= FLASH_BASE + FIRMWARE_MAX
+);
 /// The control loop rate [`start_loop_timer`] runs, Hz: the board image's
 /// `loop_hz` ([`fits_this_firmware`]), [`DEFAULT_LOOP_HZ`] without an image
 /// or with a rate this firmware does not run (that boot is a fault). Written
@@ -440,6 +474,18 @@ fn firmware_text() -> &'static str {
     }
 }
 
+/// The firmware line: the image check and where the firmware runs
+/// (ADR-0042 OB3): "firmware crc ok; L1 slot A", "...; slot A, interim",
+/// or the address on a board not on a layout. At most 50 characters.
+fn firmware_line(t: &mut TextBuf) {
+    let _ = t.write_str(firmware_text());
+    let _ = match layout::STARTER {
+        Starter::OxiBoot => write!(t, "; {} slot A", layout::LAYOUT),
+        Starter::Interim => write!(t, "; slot A, interim"),
+        Starter::Direct => write!(t, "; at {:#010x}", layout::APP_START),
+    };
+}
+
 const BOOT_OK: u8 = 0;
 const BOOT_NO_IMAGE: u8 = 1;
 const BOOT_NO_IMU: u8 = 2;
@@ -456,7 +502,7 @@ const BOOT_LOOP_RATE: u8 = 8;
 /// (`Oxipilot `, `no board image`, `board image `, `imu `).
 fn boot_text(code: u8) -> &'static str {
     match code {
-        BOOT_NO_IMAGE => "no board image in flash sector 11",
+        BOOT_NO_IMAGE => "no board image in flash",
         BOOT_NO_IMU => "board image has no imu sensor",
         BOOT_IMU_BUS => "imu bus could not be configured",
         BOOT_IMU_DRIVER => "imu driver not in this firmware",
@@ -981,9 +1027,9 @@ fn TIM7() {
 
 #[embassy_executor::main]
 async fn main(_thread: Spawner) {
-    if layout::APP_OFFSET != 0 {
-        // Linked after a bootloader the board keeps: the vector table is
-        // ours to point to, whatever the bootloader left in VTOR.
+    if layout::APP_START != layout::FLASH_ORIGIN {
+        // Linked after a bootloader (OxiBoot, or one the board keeps): the
+        // vector table is ours to point to, whatever it left in VTOR.
         // SAFETY: a write of the vector table address, before any
         // interrupt is enabled; `FLASH_BASE` is where the linker put it.
         #[allow(clippy::cast_possible_truncation, reason = "32-bit address")]
@@ -1189,6 +1235,13 @@ async fn main(_thread: Spawner) {
         )
         .unwrap(),
     );
+    // ADR-0042 OB3 (DL132): the start went through (clocks, board image,
+    // parameters, the control loop running, the I/O executor started), so
+    // OxiBoot's trial mark is cleared; three starts in a row that never
+    // got here keep the board in OxiBoot instead.
+    if layout::STARTER == Starter::OxiBoot {
+        let _ = platform_embassy::boot_request::confirm();
+    }
     // Thread mode's tasks, by their tasks.toml names.
     macro_rules! start {
         (log_writer) => {
@@ -1247,7 +1300,11 @@ async fn io_main(
         &mut [],
         CONTROL_BUF.init([0; 64]),
     );
-    let class = CdcAcmClass::new(&mut builder, CDC_STATE.init(State::new()), USB_PACKET as u16);
+    let class = CdcAcmClass::new(
+        &mut builder,
+        CDC_STATE.init(State::new()),
+        USB_PACKET as u16,
+    );
     static RESET_HOOK: StaticCell<UsbResetHook> = StaticCell::new();
     builder.handler(RESET_HOOK.init(UsbResetHook));
     let usb = builder.build();
@@ -1704,7 +1761,11 @@ async fn mavlink_link(mut class: Transport) -> ! {
                             } else {
                                 severity::INFO
                             },
-                            text: Text50::from_text(firmware_text()),
+                            text: {
+                                let mut t = TextBuf { b: [0; 50], n: 0 };
+                                firmware_line(&mut t);
+                                Text50(t.b)
+                            },
                         },
                     };
                     add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
@@ -1809,14 +1870,14 @@ async fn mavlink_link(mut class: Transport) -> ! {
                 }
             }
             let dfu = WANT_DFU.load(Ordering::Relaxed);
-            if dfu || WANT_REBOOT.load(Ordering::Relaxed) {
+            if dfu != 0 || WANT_REBOOT.load(Ordering::Relaxed) {
                 // The ACK went out with the command; give it time to leave.
                 embassy_time::Timer::after_millis(50).await;
                 // Re-checked right before the reboot: armed since the
                 // command arrived (RC switch) or an ESC link session
                 // started cancels it.
                 if is_armed() || escid::busy() {
-                    WANT_DFU.store(false, Ordering::Relaxed);
+                    WANT_DFU.store(0, Ordering::Relaxed);
                     WANT_REBOOT.store(false, Ordering::Relaxed);
                     send_ack(
                         cmd::PREFLIGHT_REBOOT_SHUTDOWN,
@@ -1825,10 +1886,8 @@ async fn mavlink_link(mut class: Transport) -> ! {
                         &mut seq,
                     )
                     .await;
-                } else if dfu {
-                    platform_embassy::dfu::reboot_to_bootloader();
                 } else {
-                    cortex_m::peripheral::SCB::sys_reset();
+                    reboot(dfu);
                 }
             }
         }
@@ -2172,7 +2231,7 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     let hang = reboot && c.param1 == HANG_TEST_PARAM1;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
-    let dfu = reboot && c.param1 == 3.0;
+    let dfu = reboot && (c.param1 == 3.0 || c.param1 == ROM_LOADER_PARAM1);
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     let replug = reboot && c.param1 == REPLUG_TEST_PARAM1;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
@@ -2198,7 +2257,13 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
     } else if replug {
         result::ACCEPTED
     } else if dfu {
-        WANT_DFU.store(true, Ordering::Relaxed);
+        #[allow(clippy::float_cmp, reason = "exact protocol values")]
+        let to = if c.param1 == ROM_LOADER_PARAM1 {
+            TO_ROM_LOADER
+        } else {
+            TO_BOOTLOADER
+        };
+        WANT_DFU.store(to, Ordering::Relaxed);
         result::ACCEPTED
     } else if restart {
         // Plain reboot (system reset), after the ACK, as the DFU reboot.
@@ -2409,6 +2474,30 @@ async fn send_ack(command: u16, r: u8, class: &mut Transport, seq: &mut u8) {
     let n = encode(&CommandAck { command, result: r }, *seq, VEHICLE, &mut b);
     *seq = seq.wrapping_add(1);
     let _ = write(class, &b[..n]).await;
+}
+
+/// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 value that enters the chip's
+/// ROM loader (not a MAVLink value; refused while armed). The explicit
+/// second command of ADR-0042 part 3: the ROM loader can overwrite
+/// OxiBoot, so param1 3 ("stay in the bootloader") never goes there on a
+/// board with a layout. For OxiBoot's first install and recovery.
+const ROM_LOADER_PARAM1: f32 = 97.0;
+
+/// Carries out an accepted reboot ([`WANT_DFU`], else a plain one).
+/// Under OxiBoot it writes the request word first (`STAY` to stay on USB,
+/// `BOOT` so a plain reboot starts the firmware without OxiBoot's USB
+/// wait); under an interim bootloader its stay value; on a board without a
+/// layout the ROM loader is the bootloader.
+fn reboot(dfu: u8) -> ! {
+    use platform_embassy::boot_request;
+    match (dfu, layout::STARTER) {
+        (TO_ROM_LOADER, _) | (TO_BOOTLOADER, Starter::Direct) => {
+            platform_embassy::dfu::reboot_to_rom_loader()
+        }
+        (TO_BOOTLOADER, _) => boot_request::reset_with(layout::STAY_WORD),
+        (_, Starter::OxiBoot) => boot_request::reset_with(oxi_board::boot_request::BOOT),
+        _ => cortex_m::peripheral::SCB::sys_reset(),
+    }
 }
 
 /// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 value for the bench

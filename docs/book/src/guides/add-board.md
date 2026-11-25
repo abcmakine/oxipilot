@@ -31,8 +31,11 @@ that the one firmware binary reads at boot. Background:
    - `[board]`: `name`, `mcu` (the file name in `mcu/` without `.toml`),
      `uid` (also the image file name), `hse_mhz` (crystal; missing means
      the internal oscillator and a boot warning), `led`, `led_active_low`;
-     only when the board needs them: `app_offset` (the board keeps its
-     own bootloader; the firmware is then built for it, step 7) and
+     only when the board needs them: `app_offset` (the board keeps a
+     foreign bootloader below the firmware and its chip has no OxiBoot
+     layout, today only the Crazyflie; a chip with a `[boot_layout]`
+     takes the firmware's place from slot A instead, ADR-0042 OB3; the
+     firmware is then built for it, step 7) and
      `loop_hz` (a loop rate other than 1 kHz: 500 or 1000, the rates the
      firmware runs; any other is a boot fault and a boardlint warning);
    - `[led.<name>]` (`pin`, `active_low`) for further LEDs;
@@ -136,12 +139,14 @@ that the one firmware binary reads at boot. Background:
    default) against `crates/firmware/tasks.toml` (`--tasks` names another
    manifest). It writes `target/boards/<uid>.oxb` (`OXB1`, image version 4,
    CRC-32).
-7. **Flash** (an F405 board) the firmware (if not already) and the
-   image to sector 11; where an H7 board keeps its image is ADR-0033
-   BC7e's, not settled yet:
+7. **Flash** (an F405 board) the image to the layout's board image
+   region through OxiBoot (region `board`; L1: sector 2), then the
+   firmware (region `firmware`; [Running on a board](../getting-started/board.md)).
+   An H743 keeps its image in sector 6. A board not on a layout
+   (`app_offset`) keeps it in sector 11 as before:
 
    ```sh
-   dfu-util -a 0 -s 0x080E0000 -D target/boards/<uid>.oxb
+   dfu-util -d 1209:0001 -a board -D target/boards/<uid>.oxb
    ```
 
    A board with `app_offset` needs a firmware built for it; the build
