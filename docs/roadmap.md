@@ -17,6 +17,23 @@ Both repositories are covered: Oxipilot (this one) and OxiDeck
 
 As of 2026-11-21 (the entries below keep the dates they were written on):
 
+- 2026-11-26: the GEPRC F405 starts through the project's own bootloader
+  (OxiBoot, ADR-0042 OB4): installed through the ROM loader, updated
+  through OxiBoot over USB DFU, its 106 parameters unchanged; it runs
+  `main` at 190f492 (worst step 498 us at rest). Still in the bench
+  profile.
+- 2026-11-26, GEPRC bench (USB, then a 6S battery, propellers off, no
+  arming): A2 seen (right tilt roll +36 deg, nose up pitch +35 deg,
+  clockwise turn yaw rate positive, as the owner moved the board in that
+  order). The cell count reads 6S at 21.92 V (B2's corrected count, first
+  seen with a battery). The receiver reports 16 channels at link quality
+  100 %, arm switch low, throttle 989 us; OxiDeck's pre-flight card shows
+  every item ready except compliance (bench profile). Not done by the
+  owner's decision the same day: stick directions, the motor test, a
+  first flight. Open before a flight: `RC_KILL_CH` and `RC_RTL_CH` are 0,
+  `BENCH_PROFILE` is 1, `BAT_V_SCALE` is 11.0 (11.19 fitted the meter on
+  2026-11-18). The board restarted when the battery was plugged in with
+  USB connected (seen once, not looked into).
 - Nothing has flown a real flight yet. Two boards run the firmware: the
   GEPRC F405 on the bench (propellers off; it runs the current main) and
   the Crazyflie 2.1+. The control law is PX4's cascade (ADR-0030; INDI,

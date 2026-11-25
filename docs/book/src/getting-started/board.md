@@ -89,7 +89,12 @@ dfu-util -a 0 -s 0x08000000:leave -D crates/oxiboot/target/thumbv7em-none-eabihf
 
 then the board image and the firmware through OxiBoot as above. Nothing
 else in flash is erased by that write (DfuSe erases only the sectors it
-writes): the parameters stay. This is the coordinator's bench step (OB4).
+writes): the parameters stay. Unplug and plug the board in again after this write: on a board with
+no firmware yet the ROM loader's leave request does not bring OxiBoot
+up on USB (seen on the GEPRC, 2026-11-26; ADR-0042 "OB4 notes").
+`dfu-util` ends a download through OxiBoot with exit code 74 although
+the download is complete: OxiBoot restarts before the last status
+request is answered.
 
 For the Crazyflie the build names the board,
 `OXI_BOARD=../../boards/crazyflie-2-1.toml cargo build --release` in
