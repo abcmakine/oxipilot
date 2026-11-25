@@ -623,7 +623,7 @@ Each package fits one session. Gates always include `bicim`, `lint`,
 | OB1 | Schema, layout and image format (with the board file's `[boot] interim` entry for the Cube's stage 1). `crates/board/src/mcu.rs` (`dev_id`, `[rom_loader]`, the H7 sector list, `[boot_layout]`), a new `crates/board/src/layout.rs`, `crates/board/src/fwstamp.rs` grown into the MCUboot header and TLV writer and reader (identity TLVs, hash TLV, the signature TLV's format fixed), the two USB id constants in `oxi-board`; `mcu/stm32f405.toml` (L1), `mcu/family/stm32h7.toml`, `mcu/stm32h743.toml`; `[boot]` in `boards/geprc-f405-hd.toml`, `boards/ornek-f405.toml`, `boards/cube-orange.toml`; `tools/boardlint`; `tools/fwstamp` as the packer; book `reference/` page for the layout | layout overlap and alignment, a parameter sector inside a slot refused, header and TLV round trip, the old 16-byte stamp still read, F405 board images identical without `[boot]`; `imgtool` reads a packed image (tried if available, else noted) | `boardlint`, `docs` | the tables carry the layout and the packer writes the format; nothing on a board changes |
 | OB2 | OxiBoot for the F4 family. New `crates/oxiboot` (outside the workspace, in the `exclude` list of the root `Cargo.toml`): boot decision, header and identity check, jump, request word, wait rule, board-image reader with chip defaults, HSE from the image or measured, DFU through embassy-usb with MS OS 2.0 descriptors, regions "firmware" and "board" (and "oxiboot" staged in sector 11); `tools/ci/kapilar.sh` (gate `oxiboot`); the `unsafe` inventory; book `subsystems/` page | the decision table, a power cut at every write step, foreign images refused before erase | `oxiboot`, `unsafe`, `nostd` | OxiBoot builds for the F405 and fits 32 KB; the image reader's size is measured |
 | OB3 | Firmware side for L1. `crates/firmware/build.rs` and `link/memory.x` (slot A from the layout), `crates/firmware/src/main.rs` (request word, `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param 1 = 3), `crates/platform-embassy/src/board.rs` (`IMAGE_ADDR` from the layout), `crates/platform-embassy/src/dfu.rs` (the ROM jump only as an explicit second command), `app_offset` removed from `boards/geprc-f405-hd.toml` and `boards/cube-orange.toml` (the Crazyflie's stays until its deferred package); book `getting-started/board.md` and the flashing guide | address source tests; boot text | `boyut`, `hotpath` (the link address moves: baseline with the reason), `h7`, `boardlint`, `docs` | the firmware builds for L1 and for the H7 layout |
-| OB4 | **Bench, GEPRC (coordinator)**: G1 to G5, then 9.1 steps 1 to 6 | 9.3 on the board | all 16 (coordinator) | the GEPRC updates through OxiBoot; parameters survive |
+| OB4 (done 2026-11-26, "OB4 notes") | **Bench, GEPRC (coordinator)**: G1 to G5, then 9.1 steps 1 to 6 | 9.3 on the board | all 16 (coordinator) | the GEPRC updates through OxiBoot; parameters survive |
 | OB5 | OxiBoot's own update on the F4 (9.4): region "oxiboot", the RAM writer, the station's flow; then on the GEPRC (coordinator) | a cut at each step on the host; on the board, an OxiBoot update and a deliberate cut recovered by the button | `oxiboot`, `unsafe` | OxiBoot updates itself on the GEPRC |
 | OB6 | OxiBoot for the H743 (H7 family build) (HSI48 USB, 32-byte word, ECC scrub, two banks) and the installer of 9.2 with its `.apj` | the installer's step order with a cut at each step; the stop rules of step 2 | `oxiboot` (H7), `h7`, `unsafe` | the installer and both OxiBoot builds exist for the H743 |
 | OB7 | **Bench, Cube stage 2 (coordinator)**: only after OB4 and OB5; C2 to C6 first (read-only); if they show route (a) possible, 9.2 with the owner's word at steps 1, 4, 6 and 7; if not, stop: stage 1 continues until a probe is at hand | 9.3 at step 5 and step 8 | all 16 | the Cube runs OxiBoot from sector 0; the bridge and stage 1 are gone, the `[boot] interim` entry deleted |
@@ -986,6 +986,73 @@ backup register write (RTC APB clock, DBP) are not tried.
 Not done or not verified: anything on a board; the H7 boot request
 registers against RM0433; OxiDeck's update flow (not read: outside this
 package) may still expect the ST ROM loader after param 1 = 3.
+
+## OB4 notes
+
+Bench, GEPRC F405, 2026-11-26, by the coordinator with the owner's word
+at each write. Propellers off, no battery, USB only. Files: OxiBoot and
+the firmware built from `main` at 190f492 (after ADR-0043 PM2), the
+packed image 319244 B, the board image 351 B.
+
+What was done, in order (part 9.1):
+
+1. The 106 parameters were read over MAVLink and kept before anything
+   was written.
+2. The running firmware (the old layout) went to the ROM loader; OxiBoot
+   was written at `0x08000000`.
+3. The ROM loader's leave request did not bring OxiBoot up on USB: the
+   ROM loader stayed listed, in `dfuMANIFEST-WAIT-RESET`. After a power
+   cycle OxiBoot enumerated (`1209:0001`, release `0xB001`, the three
+   regions) and stayed, with no valid firmware. Windows bound it with no
+   driver install.
+4. The board image and then the firmware were downloaded through OxiBoot
+   (16 s for the firmware). **The firmware did not come up**: the board
+   was absent from USB for more than two minutes.
+5. Cause: OxiBoot's `jump` masked interrupts and never unmasked them, so
+   the firmware started with PRIMASK set and served no interrupt (no USB,
+   no control loop). Fixed in `crates/oxiboot/src/f4.rs`: interrupts are
+   unmasked just before the branch, after every interrupt line is
+   disabled and cleared (DL197). The fixed OxiBoot was written through
+   the ROM loader (BOOT button) and read back identical; slot A still
+   held the firmware from step 4. After a power cycle the firmware
+   started.
+
+The bench list of the OB3 notes, on the fixed OxiBoot:
+
+| Item | Result |
+|---|---|
+| 1. Firmware line, control loop, board image | `firmware crc ok; L1 slot A`; the loop runs (last 229 to 375 us, worst 498 us, no overruns, no IMU errors); no "no board image" text. |
+| 2. Param 1 = 3 | OxiBoot on USB with its three regions; still there 25 s later. |
+| 3. Param 1 = 1 | The firmware is back 1.1 to 1.3 s after the command, three times in a row; boot text `reset: software`. |
+| 4. Three plain reboots and three power cycles | None stopped in OxiBoot; after the power cycles the boot text is `reset: power-on`. |
+| 5. Param 1 = 97 | The ROM loader (`0483:df11`); a leave request without a write started OxiBoot and the firmware. |
+| 6. Parameters | 106 before the install, 106 after the install, after an update through OxiBoot and after the power cycles; no name missing or new, no value changed. |
+| 7. Refused while armed | Not tried (no arming on this bench run). |
+
+An update through OxiBoot (the same image downloaded again from the
+"stay" state) took 9 s and started the firmware. OB4's "done when"
+holds: the GEPRC updates through OxiBoot and its parameters survive.
+
+Found and open:
+
+1. **The first install needs a power cycle after OxiBoot is written**
+   (DL198). With a firmware in slot A the ROM loader's leave request
+   works (item 5); with none, OxiBoot has to bring up USB itself on what
+   the ROM loader left, and it did not show. The cause is not
+   established. The book's install order says to replug.
+2. `dfu-util` ends every download through OxiBoot with exit code 74
+   ("unable to read DFU status after completion"): OxiBoot restarts
+   before it answers the last status request. The download is complete;
+   a station must not read that as a failure, or OxiBoot answers first.
+3. OxiBoot's USB serial number reads `UNKNOWN`: two boards in OxiBoot on
+   one computer cannot be told apart.
+4. The firmware and OxiBoot enumerate with the same id pair
+   (`1209:0001`); they differ in release number, name and interfaces.
+5. The step's time with PM2's machine code on the board: worst 498 us
+   here against 504 us read from the previous firmware the same hour, at
+   rest on USB power. Not measured armed.
+6. The cut-recovery cases of part 9.3 (a power cut during a download)
+   were not tried on the board; they are host-tested.
 
 ## Sources
 

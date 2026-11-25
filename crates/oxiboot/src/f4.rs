@@ -405,6 +405,13 @@ fn jump(e: check::Entry) -> ! {
         p.SCB.vtor.write(e.vtor);
         cortex_m::asm::dsb();
         cortex_m::asm::isb();
+        // The firmware expects the core as a reset leaves it: interrupts
+        // not masked. Every interrupt line is disabled and cleared above
+        // and SysTick is off, so nothing can fire between here and the
+        // firmware's own setup. (Bench, OB4: without this the firmware
+        // started with PRIMASK set and never served an interrupt.)
+        p.SCB.icsr.write((1 << 25) | (1 << 27)); // clear pending SysTick and PendSV
+        cortex_m::interrupt::enable();
         cortex_m::asm::bootload(e.vtor as *const u32)
     }
 }
