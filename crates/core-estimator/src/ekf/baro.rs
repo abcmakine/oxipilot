@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Barometer height fusion at the delayed horizon (ADR-0041 part 2,
-//! "barometer"; part 8, decision 6), as EKF2 does it with the barometer as
-//! the height reference (`EKF2_HGT_REF` 1, read 2026-11-24).
+//! "barometer"; part 8, decision 6), as EKF2 does it (read 2026-11-24 and,
+//! for the bias and the reference, 2026-11-25, package E3b).
 //!
 //! **Queue.** A sample's height (ISA) enters the queue with its time less
 //! `BARO_DELAY` and half the average filter period, if it is at least the
@@ -10,28 +10,36 @@
 //! 100 ms before it, is taken; older ones are dropped.
 //!
 //! **Each sample taken:** a low-pass of the height (0.09 s, as the
-//! alignment filters) and a counter. The observation in the down axis is
-//! `-(h - h0)` with `h0` the local origin's height (fixed when barometer
-//! fusion first starts), variance `BARO_NOISE^2`; the innovation is the
-//! predicted down position less the observation, its variance `P_dd + R`,
-//! the gate `max(BARO_GATE, 1)` SD. With bad vertical acceleration a
+//! alignment filters) and a counter; until the counter passes the
+//! observation queue's length the bias is set to the low-passed height
+//! less the filter's height. The observation in the down axis is
+//! `-(h - b)` with `b` the barometer's bias (`hgt_bias.rs`), variance
+//! `BARO_NOISE^2` plus the bias's; the innovation is the predicted down
+//! position less the observation, its variance `P_dd + R`, the gate
+//! `max(BARO_GATE, 1)` SD; then the bias is fused (not while the
+//! barometer is the height reference). With bad vertical acceleration a
 //! rejected innovation is clipped to the gate and fused. **Ground
 //! effect** (decision 6, EKF2's rule as it is): while the flag is set and
 //! `GND_EFF_DZ` > 0, a negative innovation (the barometer reads low:
 //! rotor wash raises the static pressure) is moved towards zero by `GND_EFF_DZ`: between 0 and
 //! `-GND_EFF_DZ` it becomes 0, below it it is shifted up by `GND_EFF_DZ`.
-//! The gate is decided before the dead zone. As the reference sensor the
-//! barometer has no bias state (EKF2's bias estimator is inactive for the
-//! reference).
+//! The gate is decided before the dead zone.
 //!
 //! **Start:** with `BARO_CTRL` set, after more samples than the
 //! observation queue's length, and with a push within 0.4 s
-//! (`2 BARO_MAX_INTERVAL`): the height is reset to the measurement.
+//! (`2 BARO_MAX_INTERVAL`). With the barometer the configured height
+//! reference (`HGT_REF` 0) it becomes the reference: the height is
+//! initialised to the measurement (`gnss_hgt.rs`) and the bias zeroed;
+//! otherwise the bias is set so that the innovation is zero.
 //! **Running:** fused every sample; if the height reset rule holds
 //! (`health.rs`: bad vertical acceleration for 0.5 s or no height fusion
-//! for 5 s) the height is reset to the filtered measurement and the
-//! vertical velocity to zero (variance 10); otherwise after 5 s without a
-//! fusion the barometer stops. No sample for 0.4 s also stops it.
+//! for 5 s) and the barometer is the reference, the height is reset to the
+//! filtered measurement less the bias and, without a vertical velocity
+//! source, the vertical velocity to zero (variance 10); otherwise after
+//! 5 s without a fusion the barometer stops, and is declared faulty if
+//! another height source fused within 5 s. No sample for 0.4 s also stops
+//! it. A stop of the reference leaves the fallback to choose
+//! (`gnss_hgt.rs`).
 //!
 //! **Ground effect flag:** set by the land detector through the system
 //! flags at the horizon; cleared on the ground, and 10 s after it was
@@ -39,7 +47,7 @@
 //! needs a terrain estimate (a range finder), which E2 does not have.
 
 use super::buffer::Stamped;
-use super::filter::{Config, DelayedHalf, Queues};
+use super::filter::{Config, DelayedHalf, HeightRef, Queues};
 use super::fuse::{Fusion, SparseRow};
 use super::health::uncorrelate;
 use super::imu::ImuEntry;
@@ -131,8 +139,6 @@ pub struct BaroControl {
     pub fusing: bool,
     /// Declared faulty.
     pub fault: bool,
-    /// The local origin's height, m (fixed at the first start).
-    pub origin_hgt_m: Option<f32>,
     /// The last innovation.
     pub aid: AidStatus,
 }
@@ -146,7 +152,6 @@ impl BaroControl {
             lpf_m: 0.0,
             fusing: false,
             fault: false,
-            origin_hgt_m: None,
             aid: AidStatus {
                 innovation: 0.0,
                 innov_var: 0.0,
@@ -172,19 +177,6 @@ impl<const N: usize> DelayedHalf<N> {
         }
     }
 
-    /// Sets the down position to `pos_d_m` with variance `var` (EKF2's
-    /// `resetAltitudeTo`), recording the delta.
-    pub fn reset_pos_d(&mut self, pos_d_m: f32, var: f32) {
-        let i = POS + 2;
-        let old = self.d.x.x[i];
-        self.d.x.x[i] = pos_d_m;
-        uncorrelate(&mut self.d.p, i, var.max(1e-4));
-        let r = &mut self.resets;
-        r.pos_d_count = r.pos_d_count.wrapping_add(1);
-        r.pos_d_last_m = pos_d_m - old;
-        r.pos_d_sum_m += pos_d_m - old;
-    }
-
     /// Sets the down velocity to `vel_d_mps` with variance `var` (EKF2's
     /// `resetVerticalVelocityTo`): the height is uncorrelated too.
     pub fn reset_vel_d(&mut self, vel_d_mps: f32, var: f32) {
@@ -200,13 +192,22 @@ impl<const N: usize> DelayedHalf<N> {
         r.vel_d_sum_mps += vel_d_mps - old;
     }
 
+    /// EKF2's `stopBaroHgtFusion`.
     fn stop_baro(&mut self) {
+        if self.baro.fusing {
+            if self.is_height_ref(HeightRef::Baro) {
+                self.height_ref = None;
+            }
+            self.baro_bias.active = false;
+        }
         self.baro.fusing = false;
         self.status.baro_hgt = false;
     }
 
     /// EKF2's `controlBaroHeightFusion` (module documentation).
     pub fn control_baro(&mut self, cfg: &Config, q: &mut Queues, e: &ImuEntry) {
+        let is_ref = self.is_height_ref(HeightRef::Baro);
+        self.baro_bias.predict(self.dt_ekf_avg_s, is_ref);
         let sample_recent = q.baro_last_push_us != 0
             && q.baro_last_push_us + 2 * BARO_MAX_INTERVAL_US > q.time_latest_us;
         let Some(s) = q.baro.pop_first_older_than(e.t_us) else {
@@ -218,6 +219,8 @@ impl<const N: usize> DelayedHalf<N> {
         let meas = s.hgt_m;
         let var = cfg.baro_noise_m * cfg.baro_noise_m;
         let valid = meas.is_finite() && var.is_finite();
+        let obs_len = u32::try_from(q.baro.len_max()).unwrap_or(u32::MAX);
+        let a = self.local_height_m();
         let b = &mut self.baro;
         if valid {
             if b.counter == 0 {
@@ -229,14 +232,18 @@ impl<const N: usize> DelayedHalf<N> {
                 b.lpf_m += k * (meas - b.lpf_m);
                 b.counter = b.counter.saturating_add(1);
             }
+            if b.counter <= obs_len {
+                // The pressure offset starts in the bias.
+                self.baro_bias.bias_m = b.lpf_m - a;
+            }
         }
         // Innovation in the down axis (EKF2's sign: predicted less
         // observed).
-        let h0 = b.origin_hgt_m.unwrap_or(meas);
-        let obs = -(meas - h0);
+        let obs = -(meas - self.baro_bias.bias_m);
+        let obs_var = var + self.baro_bias.var_m2;
         let pz = self.d.p[POS + 2][POS + 2];
         let mut innov = self.d.x.x[POS + 2] - obs;
-        let innov_var = pz + var;
+        let innov_var = pz + obs_var;
         let gate = cfg.baro_gate_sd.max(1.0);
         let test_ratio = innov * innov / (gate * gate * innov_var);
         let mut rejected = test_ratio.is_nan() || test_ratio > 1.0;
@@ -256,8 +263,12 @@ impl<const N: usize> DelayedHalf<N> {
         self.status.baro_innov_m = innov;
         self.status.baro_innov_var_m2 = innov_var;
         self.status.baro_test_ratio = test_ratio;
+        // The bias, after its innovation was used and before the fusion.
+        if valid {
+            self.baro_bias.fuse(meas - a, var + pz, var, is_ref);
+        }
 
-        let obs_len = u32::try_from(q.baro.len_max()).unwrap_or(u32::MAX);
+        let b = &self.baro;
         let continuing = cfg.baro_ctrl && valid && b.counter > obs_len && !b.fault;
         let starting = continuing && sample_recent;
         if self.baro.fusing {
@@ -268,35 +279,45 @@ impl<const N: usize> DelayedHalf<N> {
             if !rejected {
                 let h = SparseRow::new(&[(POS + 2, 1.0)]);
                 if let Fusion::Applied { .. } =
-                    self.fuse_checked(cfg, &h, innov, var, f32::INFINITY)
+                    self.fuse_checked(cfg, &h, innov, obs_var, f32::INFINITY)
                 {
                     self.baro.aid.time_last_fuse_us = self.time_delayed_us;
                     self.time_last_hgt_fuse_us = self.time_delayed_us;
                 }
             }
             let failing = self.timed_out(self.baro.aid.time_last_fuse_us, HGT_FUSION_TIMEOUT_US);
-            if self.height_reset_required(HGT_FUSION_TIMEOUT_US) {
-                let h0 = self.baro.origin_hgt_m.unwrap_or(self.baro.lpf_m);
-                self.reset_pos_d(-(self.baro.lpf_m - h0), var);
-                // No other vertical velocity source in E2.
-                self.reset_vel_d(0.0, 10.0);
+            if self.height_reset_required(HGT_FUSION_TIMEOUT_US)
+                && self.is_height_ref(HeightRef::Baro)
+            {
+                // Every height source is failing.
+                let lpf = self.baro.lpf_m;
+                self.reset_altitude(lpf - self.baro_bias.bias_m, var);
+                self.baro_bias.bias_m = lpf - self.local_height_m();
+                if !self.vertical_velocity_aiding_active() {
+                    self.reset_vel_d(0.0, 10.0);
+                }
                 self.baro.aid.innovation = 0.0;
                 self.baro.aid.time_last_fuse_us = self.time_delayed_us;
             } else if failing {
                 self.stop_baro();
-                // Another height source still fusing would make the
-                // barometer faulty; E2 has none.
+                // Another height source is still working.
                 if self.recent(self.time_last_hgt_fuse_us, HGT_FUSION_TIMEOUT_US) {
                     self.baro.fault = true;
                     self.status.baro_fault = true;
                 }
             }
         } else if starting {
-            // Height reference: reset the height to the measurement.
-            let h0 = *self.baro.origin_hgt_m.get_or_insert(meas);
-            self.reset_pos_d(-(meas - h0), var);
-            self.baro.aid.innovation = 0.0;
+            if cfg.hgt_ref == HeightRef::Baro {
+                self.height_ref = Some(HeightRef::Baro);
+                self.initialise_altitude(meas, var);
+                let h0 = self.hgt_origin_or_zero();
+                self.baro_bias.reset(h0);
+                self.baro.aid.innovation = 0.0;
+            } else {
+                self.baro_bias.bias_m = self.baro.lpf_m - self.local_height_m();
+            }
             self.baro.aid.time_last_fuse_us = self.time_delayed_us;
+            self.baro_bias.active = true;
             self.baro.fusing = true;
             self.status.baro_hgt = true;
         }

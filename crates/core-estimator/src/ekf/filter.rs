@@ -41,7 +41,9 @@ use super::checks::{CHECK_SACC, CheckConfig, CheckContext, GnssChecks, GnssInput
 use super::covariance::Inhibit;
 use super::covariance::Noise;
 use super::gnss::{GnssControl, GnssEntry, GnssMode, Ops};
+use super::gnss_hgt::GnssHgtControl;
 use super::health::{BADACC_BIAS_PNOISE_MPS2, FilterFaults, Health, limit_velocity};
+use super::hgt_bias::HeightBias;
 use super::imu::{DownSampler, ImuEntry, ImuInput};
 use super::init::Alignment;
 use super::output::{DelayedState, OutputPredictor, OutputSample};
@@ -50,12 +52,19 @@ use core_math::QuatExt;
 use core_types::geo::LocalOrigin;
 use core_types::{Quat, Vec3};
 
-/// Which sensor is the height reference (`EKF2_HGT_REF`). E2 implements
-/// the barometer, EKF2's default.
+/// A height source, and the choice of the height reference
+/// (`EKF2_HGT_REF`; EKF2's range finder (2) and vision (3) do not exist
+/// here). The height follows the reference; every other source fuses
+/// through its bias (`hgt_bias.rs`). When the reference stops, the first
+/// source still fusing in the fallback order takes over: GNSS then
+/// barometer for a GNSS reference, the other way round for a barometer
+/// reference (`gnss_hgt.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeightRef {
-    /// Barometer (`EKF2_HGT_REF` 1).
+    /// Barometer (`EKF2_HGT_REF` 0).
     Baro,
+    /// GNSS (`EKF2_HGT_REF` 1, EKF2's default).
+    Gnss,
 }
 
 /// The filter's settings, EKF2's names in the field documentation and
@@ -103,7 +112,7 @@ pub struct Config {
     pub gnd_eff_dz_m: f32,
     /// `EKF2_GND_MAX_HGT`, m.
     pub gnd_max_hgt_m: f32,
-    /// `EKF2_HGT_REF`.
+    /// `EKF2_HGT_REF`: the configured height reference (default GNSS).
     pub hgt_ref: HeightRef,
     /// `EKF2_GPS_P_NOISE`, m (initial horizontal position variance).
     pub gps_p_noise_m: f32,
@@ -122,8 +131,8 @@ pub struct Config {
     pub terr_grad: f32,
     /// The IMU and bias process noise.
     pub noise: Noise,
-    /// `EKF2_GPS_CTRL` bits: 1 horizontal position, 2 height (not fused
-    /// in E3), 4 velocity.
+    /// `EKF2_GPS_CTRL` bit values: 1 horizontal position, 2 height (E3b), 4
+    /// velocity.
     pub gps_ctrl: u8,
     /// `EKF2_GPS_MODE`.
     pub gps_mode: GnssMode,
@@ -139,8 +148,8 @@ pub struct Config {
     pub noaid_noise_m: f32,
     /// The GNSS quality checks (`GNSS_CHECK`, `GNSS_REQ_*`).
     pub gnss_checks: CheckConfig,
-    /// Horizontal position accuracy for the valid flag, m (ADR-0037's
-    /// `EPH_VALID_M`; PX4's `COM_POS_FS_EPH` is 5 m, DL145).
+    /// Horizontal position accuracy for the valid flag, m (PX4's
+    /// `COM_POS_FS_EPH`, 5 m; ADR-0037's 3 m until DL180).
     pub eph_valid_m: f32,
     /// Horizontal velocity accuracy for the valid flag, m/s (PX4's
     /// `COM_VEL_FS_EVH`).
@@ -173,7 +182,7 @@ impl Config {
         baro_delay_ms: 0.0,
         gnd_eff_dz_m: 4.0,
         gnd_max_hgt_m: 0.5,
-        hgt_ref: HeightRef::Baro,
+        hgt_ref: HeightRef::Gnss,
         gps_p_noise_m: 0.5,
         gps_v_noise_mps: 0.3,
         mag_noise_gauss: 0.05,
@@ -190,7 +199,7 @@ impl Config {
         noaid_tout_us: 5_000_000,
         noaid_noise_m: 10.0,
         gnss_checks: CheckConfig::PX4,
-        eph_valid_m: 3.0,
+        eph_valid_m: 5.0,
         evh_valid_mps: 1.0,
         fusions_per_unit: 1,
     };
@@ -408,6 +417,27 @@ pub struct DelayedStatus {
     pub gnss_pos_test_ratio: [f32; 2],
     /// The local origin (fixed by the first GNSS position reset).
     pub origin: Option<LocalOrigin>,
+    /// GNSS height is fused (EKF2's `gps_hgt`).
+    pub gnss_hgt: bool,
+    /// GNSS height was refused for the height timeout and may not be
+    /// reset to (EKF2's `gnss_hgt_fault`).
+    pub gnss_hgt_fault: bool,
+    /// The height reference in use (`None`: none fuses).
+    pub height_ref: Option<HeightRef>,
+    /// The height origin's altitude in the reference's scale, m (EKF2's
+    /// `_local_origin_alt`; `None` until a reference initialised it).
+    pub hgt_origin_m: Option<f32>,
+    /// The barometer's bias in EKF2's frame (its reading less the
+    /// altitude), m.
+    pub baro_bias_m: f32,
+    /// The GNSS height bias in EKF2's frame, m.
+    pub gnss_hgt_bias_m: f32,
+    /// GNSS height innovation, m.
+    pub gnss_hgt_innov_m: f32,
+    /// GNSS height test ratio.
+    pub gnss_hgt_test_ratio: f32,
+    /// EKF2's `_vertical_position_deadreckon_time_exceeded`.
+    pub vertical_dr_exceeded: bool,
 }
 
 /// Delayed half to current half: the delayed state of the last completed
@@ -537,6 +567,19 @@ pub struct DelayedHalf<const N: usize> {
     pub pos_accuracy: AccuracyTest,
     /// The horizontal velocity accuracy test.
     pub vel_accuracy: AccuracyTest,
+    /// GNSS height control.
+    pub gnss_hgt: GnssHgtControl,
+    /// The barometer's bias.
+    pub baro_bias: HeightBias,
+    /// The height reference in use (EKF2's `_height_sensor_ref`; `None`
+    /// is EKF2's `UNKNOWN`).
+    pub height_ref: Option<HeightRef>,
+    /// EKF2's `_local_origin_alt`, m (module `gnss_hgt.rs`).
+    pub hgt_origin_m: Option<f32>,
+    /// EKF2's `_time_last_v_pos_aiding`, us.
+    pub time_last_v_pos_aiding_us: u64,
+    /// EKF2's `_vertical_position_deadreckon_time_exceeded`.
+    pub vertical_dr_exceeded: bool,
 }
 
 /// The output at the current time (the filtered layer's source).
@@ -657,6 +700,12 @@ impl<const N: usize> Ekf<N> {
                     valid: false,
                     time_last_fail_us: 0,
                 },
+                gnss_hgt: GnssHgtControl::new(),
+                baro_bias: HeightBias::new(),
+                height_ref: None,
+                hgt_origin_m: None,
+                time_last_v_pos_aiding_us: 0,
+                vertical_dr_exceeded: true,
             },
             correction: Correction {
                 seq: 0,
@@ -777,6 +826,7 @@ impl<const N: usize> Ekf<N> {
                 alt_mm: g.alt_mm,
                 vel_ned_mps: g.vel_ned_mps,
                 hacc_m: g.hacc_m,
+                vacc_m: g.vacc_m,
                 sacc_mps: g.sacc_mps,
                 usable,
                 sacc_passes_strict,
@@ -1034,11 +1084,13 @@ impl<const N: usize> DelayedHalf<N> {
     }
 
     /// The height unit: vertical accelerometer health, ground effect,
-    /// barometer.
+    /// barometer, GNSS height (its scalar queued), the reference fallback.
     fn unit_height(&mut self, cfg: &Config, q: &mut Queues, e: &ImuEntry) {
         self.check_vertical_accel_health(e);
         self.update_ground_effect();
         self.control_baro(cfg, q, e);
+        self.control_gnss_hgt(cfg, q);
+        self.height_ref_fallback(cfg);
     }
 
     /// Runs queued operations in order, at most `budget` scalar fusions
@@ -1061,6 +1113,7 @@ impl<const N: usize> DelayedHalf<N> {
     /// heading observability for the next period.
     fn finish_period(&mut self, cfg: &Config) {
         self.update_dead_reckoning(cfg);
+        self.update_vertical_dead_reckoning(cfg);
         // North-east aiding constrains the heading only when not at rest
         // (EKF2's `heading_observable`; yaw aiding is E5's).
         self.heading_observable = self.horizontal_aiding_active() && !self.at_rest;
@@ -1082,6 +1135,16 @@ impl<const N: usize> DelayedHalf<N> {
         self.status.gnss_pos_innov_m = g.pos.innovation;
         self.status.gnss_pos_test_ratio = g.pos.test_ratio;
         self.status.origin = self.origin;
+        let h0 = self.hgt_origin_m.unwrap_or(0.0);
+        self.status.gnss_hgt = self.gnss_hgt.fusing;
+        self.status.gnss_hgt_fault = self.gnss_hgt.fault;
+        self.status.height_ref = self.height_ref;
+        self.status.hgt_origin_m = self.hgt_origin_m;
+        self.status.baro_bias_m = self.baro_bias.bias_m - h0;
+        self.status.gnss_hgt_bias_m = self.gnss_hgt.bias.bias_m - h0;
+        self.status.gnss_hgt_innov_m = self.gnss_hgt.aid.innovation;
+        self.status.gnss_hgt_test_ratio = self.gnss_hgt.aid.test_ratio;
+        self.status.vertical_dr_exceeded = self.vertical_dr_exceeded;
         let x = &self.d.x;
         self.status.accel_bias_inhibit = self.health.accel_bias_inhibit;
         self.status.bad_acc_vertical = self.health.bad_acc_vertical;

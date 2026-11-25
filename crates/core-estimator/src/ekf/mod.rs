@@ -29,6 +29,10 @@
 //!   deltas, the local origin (E3).
 //! - [`aiding`]: fake position, dead reckoning, the validity and accuracy
 //!   of the horizontal solution (E3; fake position planned for E6).
+//! - [`hgt_bias`]: the bias of a height source against the filter's
+//!   height (E3b).
+//! - [`gnss_hgt`]: GNSS height fusion and the height reference with its
+//!   fallback (E3b).
 //! - [`magtable`], [`magmodel`]: the world magnetic model tables
 //!   (placeholder values) and their lookup.
 
@@ -40,7 +44,9 @@ pub mod covariance;
 pub mod filter;
 pub mod fuse;
 pub mod gnss;
+pub mod gnss_hgt;
 pub mod health;
+pub mod hgt_bias;
 pub mod imu;
 pub mod init;
 pub mod magmodel;
@@ -55,6 +61,8 @@ mod tests;
 mod tests_e2;
 #[cfg(test)]
 mod tests_e3;
+#[cfg(test)]
+mod tests_e3b;
 
 #[cfg(any(
     all(feature = "ekf-22", feature = "ekf-18"),

@@ -571,7 +571,11 @@ fn the_ground_effect_flag_clears_on_the_ground_and_after_ten_seconds() {
 
 #[test]
 fn barometer_fusion_stops_without_samples_and_restarts_with_a_reset() {
-    let mut r: Rig<24> = Rig::new(Config::EKF2);
+    // The barometer as the configured height reference (EKF2's default is
+    // GNSS since E3b; `tests_e3b.rs` covers the barometer as its fallback).
+    let mut cfg = Config::EKF2;
+    cfg.hgt_ref = super::filter::HeightRef::Baro;
+    let mut r: Rig<24> = Rig::new(cfg);
     r.rest(5.0, Some(50.0));
     assert!(r.f.status().delayed.baro_hgt);
     r.rest(1.0, None);

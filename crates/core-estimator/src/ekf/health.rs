@@ -338,8 +338,8 @@ impl<const N: usize> DelayedHalf<N> {
         }
     }
 
-    /// EKF2's `checkVerticalAccelerationHealth`, with the barometer as the
-    /// only height source of E2.
+    /// EKF2's `checkVerticalAccelerationHealth` with the barometer, the
+    /// GNSS height and the GNSS down velocity (E3b).
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -347,14 +347,36 @@ impl<const N: usize> DelayedHalf<N> {
     )]
     pub fn check_vertical_accel_health(&mut self, e: &ImuEntry) {
         // Falling likelihood from the vertical sources.
-        let mut checks: [(Option<RefKind>, bool, bool); 1] = [(None, false, false)];
-        if self.baro.fusing && self.baro.aid.innov_var > f32::EPSILON {
-            let ratio = self.baro.aid.innovation / libm::sqrtf(self.baro.aid.innov_var);
-            checks[0] = (
-                Some(RefKind::Pressure),
-                ratio > VERT_INNOV_TEST_MIN,
-                ratio > VERT_INNOV_TEST_LIM,
-            );
+        let sources = [
+            (
+                RefKind::Pressure,
+                self.baro.fusing,
+                self.baro.aid.innovation,
+                self.baro.aid.innov_var,
+            ),
+            (
+                RefKind::Gnss,
+                self.gnss_hgt.fusing,
+                self.gnss_hgt.aid.innovation,
+                self.gnss_hgt.aid.innov_var,
+            ),
+            (
+                RefKind::Gnss,
+                self.gnss.fusing_vel,
+                self.gnss.vel.innovation[2],
+                self.gnss.vel.innov_var[2],
+            ),
+        ];
+        let mut checks: [(Option<RefKind>, bool, bool); 3] = [(None, false, false); 3];
+        for (c, (kind, used, innov, innov_var)) in checks.iter_mut().zip(sources) {
+            if used && innov_var > f32::EPSILON {
+                let ratio = innov / libm::sqrtf(innov_var);
+                *c = (
+                    Some(kind),
+                    ratio > VERT_INNOV_TEST_MIN,
+                    ratio > VERT_INNOV_TEST_LIM,
+                );
+            }
         }
         let mut medium = false;
         let mut high = false;
