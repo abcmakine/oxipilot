@@ -259,7 +259,9 @@ vector-table alignment), without changing the F405 binary.
      `FLASH_RESERVE_START_KB 0`, `FLASH_BOOTLOADER_LOAD_KB 128`; app hwdef:
      `FLASH_RESERVE_START_KB 128`): the application starts at
      `0x08020000`. Its board id is 1063 (`AP_HW_CUBEORANGEPLUS`), its USB
-     ids `0x2DAE`/`0x1058`.
+     ids `0x2DAE`/`0x1058`. *(Corrected in BC7e, DL210: those are the
+     Orange+'s; the bench board is a Cube Orange, board id 140, USB
+     `0x2DAE`/`0x1016`.)*
    - It boots the application only when the first words are programmed
      and the reset vector points inside `[0x08020000, 0x08020000 +
      fw_size)`; it sets VTOR to the application start before the jump.
@@ -323,7 +325,7 @@ Each package lands alone; the F405 binary stays identical throughout.
 | BC7b | Schema S1 (host): MCU `family`, `embassy_chip`, `vector_table_align`, `[[memory]]`, peripheral bases for the shared modules, the DMAMUX form (`dma_mux`, request numbers, stream pool); board power switches, idle chip selects, `supply`, FRAM kind; lint and image tags for them (optional, absent on the F405 boards). The Cube file completed: SPI buses, both ICM-42688-P, power switches, idle selects, AUX outputs | F405 images byte-identical (a test compares), the Cube passes, new invalid-board tests fail as meant | `boardlint`, `test` |
 | BC7c | Build plumbing: `mcu-*` features, chip feature out of `platform-embassy`, `build.rs` checks, `#[path]` skeleton for `h7/`, family constants generated from the table, `kapilar.sh` builds both (done 2026-11-24, "BC7c notes") | ~~F405 `.bin` byte-identical,~~ (superseded by DL66: a feature moves the link order) F405 hotpath on the unchanged baseline, size in budget, same function set; the H7 firmware type-checks (`cargo check`) | `boyut`, `hotpath`, a new `h7` build step |
 | BC7d | H7 platform on the host: clock and power setup (direct SMPS, 400 MHz), `init_primary`, GPIO/TIM/IWDG/reset decode through the shared modules, USART v4 + DMAMUX RX, I2C v2, SPI v4, `memory.x` from the table (AXI SRAM, DTCM stack), M4 park stub, VTOR, I-cache, DWT unlock (done 2026-11-24 for the H743, "BC7d notes"; the H757 parts, direct SMPS, `init_primary` and the M4 park stub, wait for P8) | the H7 firmware links; its size is in budget; unit tests for the data-driven parts (reset decode, DMAMUX channel index, register offsets against the metadata) | `boyut` (H7 budget), `test` |
-| BC7e | Boot on the Cube: packer (image after the firmware, `.apj` with board id 1063), reboot-to-bootloader by the RTC hold value, LED, watchdog and reset cause, USB CDC MAVLink heartbeat and boot STATUSTEXT, control loop running without sensors (arming refused) | **boots on the Cube, MAVLink over USB**; the hold handshake; the bootloader facts confirmed | `hotpath` baseline-stm32h757 written; owner's bench |
+| BC7e | Boot on the Cube: packer (image after the firmware, `.apj` with board id 1063; as built: the image at sector 6, board id 140, "BC7e notes"), reboot-to-bootloader by the RTC hold value, LED, watchdog and reset cause, USB CDC MAVLink heartbeat and boot STATUSTEXT, control loop running without sensors (arming refused) | **boots on the Cube, MAVLink over USB**; the hold handshake; the bootloader facts confirmed | `hotpath` baseline-stm32h757 written; owner's bench |
 | BC7f | Sensors: power switches and idle chip selects from the image, ICM-42688-P on SPI4 read in the control loop, rotation measured on the bench, external compass on I2C1/2 with the existing drivers, GNSS on GPS1 by USART v4 DMA | **sensors read** (WHO_AM_I, samples in telemetry, IMU temperature) | `hotpath` (H7) updated with the reason; bench |
 
 After the end point, still before a flight on the Cube: DTCM state,
@@ -649,3 +651,155 @@ built, and what the row leaves to later packages.
     the M4 park stub are not written; `mcu/stm32h757.toml` has the
     family's `[clock]` and `[link]` through `extends`, but no firmware
     feature (DL60), so nothing builds it until P8.
+
+## BC7e notes (stage 1 on the Cube Orange, 2026-11-26)
+
+Built by a worker session (decision-log rows DL210 to DL215); ADR-0042
+part 9.2 stage 1. Nothing has been written to the Cube. The steps below
+are the coordinator's, with the owner's word for each step marked
+**WRITES**.
+
+What the firmware does on the Cube, and where:
+
+- **Clocks**: `platform_embassy::clock` from the MCU table's `[clock]`
+  (400 MHz from the 24 MHz crystal, LDO supply, BC7d) and, new, the USB
+  kernel clock: HSI48 synced by the clock recovery system to USB
+  start-of-frame (DL213). Before this the H7's USB kernel clock was off at
+  reset, so USB could never enumerate.
+- **Watchdog and reset cause**: the shared IWDG module (50 ms) and the
+  reset decode on `RCC_RSR` (BC7d, unchanged); the cause is in the
+  rotating status text.
+- **LED**: the board file's `led = "PE12"`, active low (the schema's
+  default), the shared patterns (`led.rs`).
+- **USB CDC, MAVLink 2**: heartbeat and the rotating STATUSTEXT, VID:PID
+  `1209:0001`, as on the F405. The firmware line reads `firmware crc ok;
+  slot A, interim`; the parameter line `params: defaults (nothing
+  stored)` (stage 1 keeps the table in RAM).
+- **Control loop without sensors**: the sensor rails (PE3, PA8) are not
+  switched yet (BC7f), so the IMU probe on SPI4 reads nothing; the boot
+  code and the IMU detail go into the status text and the core refuses
+  arming for the missing IMU, with its pre-arm reason in the text.
+- **Reboot into the shipped bootloader**: `PREFLIGHT_REBOOT_SHUTDOWN`
+  param1 3 writes the board file's `stay_value` (`0xB0070001`) into RTC
+  backup register 0 and resets (`platform_embassy::boot_request`, OB3).
+  Param1 97 (the ROM loader) is refused here (DL214).
+- **Upload file**: `fwstamp apj` (DL212), command in the book's
+  [Running on a board](../book/src/getting-started/board.md).
+
+**Never written by anything of this package** (DL214): the shipped
+bootloader's sector 0 and the option bytes. Enforced by: no option-byte
+register in the firmware or the platform layer (`grep -i
+'optcr\|optsr\|optkey\|boot_add'` finds nothing); the H743's MCU table has
+no `[param_store]`, so the H7 store's erase and write do nothing; the
+ROM-loader command refused under `[boot.interim]`; the `.apj` has no
+address (the shipped bootloader writes it at `0x08020000` and erases from
+sector 1); `fwstamp apj` refuses a firmware whose reset vector is outside
+slot A. The FRAM on SPI2 (where ArduPilot keeps its parameters) is not
+touched: there is no FRAM driver.
+
+Built (worktree, temporary `[workspace]` table, not committed): H7 for
+`boards/cube-orange.toml`, text 290636, data 27296, bss 67756; the `.bin`
+317936 bytes; `.apj` image 655808 bytes (firmware, `0xFF` to `0xA0000`,
+the 431-byte board image), decoded with Python's `zlib` and `json`: board
+id 140, `APJFWv1`, `image_maxsize` 1966080, initial SP `0x20020000`,
+reset `0x08020299`. F405 release binary byte-identical before and after
+this package (text 291360, data 27296, bss 72412).
+
+Deviations from the row, with their reasons:
+
+1. **Board id 140, not 1063** (DL210): 1063 is the Cube Orange+; this
+   ADR's survey carried the Orange+ facts from before DL42 found the bench
+   board to be an Orange. ADR-0042's mentions of 1063 mean this board.
+2. **The board image is at sector 6 in the same upload**, not appended
+   after the firmware (ADR-0042 part 10).
+3. **Stay value kept at ArduPilot's `0xB0070001`** (DL211); PX4's
+   bootloader would want `0xB007B007` in the same register. The bench
+   check B3 decides; a change is the board file's one line.
+4. **No H7 `hotpath` baseline** (DL215): the gate does not build the H7.
+5. **The PX4 uploader's own reboot is MAVLink 1** (its fixed frame): our
+   parser reads MAVLink 2 only, so the uploader does not reboot our
+   firmware by itself; the bootloader is reached by our MAVLink 2 command
+   (param1 3) or by the 5 s window at a replug (both below).
+
+### Bench list (coordinator)
+
+Tools: the PX4 uploader from the reference tree, run as a program (not
+copied): `python Desktop/referans/PX4-Autopilot/Tools/px4_uploader.py
+--port COMn FILE` (it needs `pyserial`); OxiDeck through MCP for MAVLink.
+The PX4 bootloader logic waits 5 s at each start while USB is present
+(`BOOTLOADER_DELAY 5000`); the logged ArduPilot read says the same
+default. Every step keeps USB plugged in; no battery, no RC, nothing on
+the outputs.
+
+Read-only first:
+
+- B1. Plug the Cube in with ArduPilot as it is. Note: USB ids
+  `2DAE:1016`, the ArduPilot version and its `board_version`
+  (`0x8c0000` expected) from `AUTOPILOT_VERSION`. Save its parameter file
+  on the PC (Mission Planner or MAVProxy: a read of the board). Keep the
+  firmware version for B9.
+- B2. Unplug; run `python tools/blprobe/blprobe.py COMn`, then plug the
+  Cube in. The script sends only `GET_SYNC` and `GET_DEVICE`
+  (`GET_CHIP`, `GET_CHIP_DES` on revision 5+): no erase, program or
+  `BOOT`. **Do not use the uploader for this**: it erases at once. The
+  bootloader may enumerate on another COM number than the firmware
+  (`python -m serial.tools.list_ports` during the 5 s window). Note: the
+  bootloader's USB ids and product string, revision, board id (**140**
+  expected), flash for the application (1966080 expected), the chip
+  line. Afterwards the bootloader stays in its command loop: unplug and
+  replug, ArduPilot starts after 5 s. Stop here if the board id is not
+  140 or the bootloader is a "check firmware" or signed build (it would
+  refuse our image; ADR-0042 C2).
+- B3. Which bootloader: its USB product string and revision from B2.
+  ArduPilot's keeps `0xB0070001`; PX4's wants `0xB007B007`. If it is
+  PX4's, change `stay_value` in `boards/cube-orange.toml`, rebuild, and
+  note it in DL211.
+
+Load (each **WRITES** step needs the owner's word):
+
+- B4. Build: the H7 firmware, the board image and the `.apj`, as in the
+  book. Check the `fwstamp apj` line says board id 140.
+- B5. **WRITES (flash sectors 1 to 15, not sector 0):** unplug the Cube,
+  start `px4_uploader.py --port COMn target/flash/oxipilot-cube-orange.apj`,
+  plug the Cube in: the uploader catches the bootloader in its 5 s window,
+  erases, programs, checks the CRC and sends `BOOT`. ArduPilot is gone
+  from flash; its parameters stay in the FRAM.
+- B6. After the boot, look for: USB re-enumerates as `1209:0001` (CDC);
+  the LED blinks the firmware's pattern (not the bootloader's);
+  in OxiDeck a heartbeat at 1 Hz; status texts: `firmware crc ok; slot A,
+  interim`, the boot code and reset cause (`power on` after the replug),
+  `params: defaults (nothing stored)`, the IMU line (no sample: the
+  sensor rail is off), the loop's timing line (the control loop runs);
+  an arming refusal reason in the pre-arm text. Do not send an arm
+  command (memory: ask first; it is refused anyway).
+- B7. **WRITES (RTC backup register 0 only, not flash):** in OxiDeck,
+  `COMMAND_LONG` 246 param1 3. Look for: ACK accepted, the board leaves
+  USB and comes back with the bootloader's ids from B2 and **stays**
+  (more than 5 s): the hold handshake works. If it boots our firmware
+  again after 5 s, the hold value is the other bootloader's (B3). Then
+  `px4_uploader.py` can load again without a replug (B5 without the
+  plug step), or a replug boots our firmware after 5 s.
+- B8. Param1 97 refused (`UNSUPPORTED`), param1 1 reboots into our
+  firmware (after the 5 s window), param1 99 (watchdog test): the board
+  comes back with reset cause watchdog. All read from the status text.
+
+Putting the previous autopilot back (if B6 shows nothing, or at the end):
+
+- B9. **WRITES (flash sectors 1 to 15):** the ArduPilot `.apj` for
+  `CubeOrange` (board id 140) of the version from B1, from ArduPilot's
+  firmware server (a download: owner's word), by the same B5 sequence
+  (unplug, start the uploader, plug in). Mission Planner's "Load custom
+  firmware" works the same way. ArduPilot then finds its parameters in
+  the FRAM; if not, load the file saved in B1.
+- If our image hangs before USB (no `1209:0001`, LED dark or steady):
+  nothing is lost, the bootloader runs before our code at every start;
+  B9's replug path needs nothing from our firmware. The image cannot
+  stop the bootloader's 5 s window: it starts only after it.
+
+Not done or not verified: anything on the board; the H7 USB clock and
+the backup-domain write (RM0433 not read); whether embassy's start
+resets the backup domain on the H7 (it would only matter for OxiBoot's
+trial mark, not in stage 1); the SPI4 probe's behaviour with the sensor
+rail off (a hang there, before the watchdog starts, would leave USB down:
+recovery by B9); the ArduPilot bootloader's exact 5 s window and its
+product string (from the 2026-11-21 read only).

@@ -109,7 +109,7 @@ parameters in RAM until a later package.
 | `[boot.interim]` | the board still runs under the bootloader it shipped with | absent |
 
 `[boot.interim]` (the Cube's stage 1, ADR-0042 part 9.2): `loader`
-(`ardupilot`), `board_id` (its upload file's board id, 1063), `stay_register`
+(`ardupilot`), `board_id` (its upload file's board id, 140: the Cube Orange's, DL210), `stay_register`
 (`rtc_bkp0`, RTC backup register 0), `stay_value` (`0xB0070001`, "stay on
 USB"), `params` (`ram`). The firmware then links at slot A's start
 with no image header (where that bootloader jumps) and writes the stay

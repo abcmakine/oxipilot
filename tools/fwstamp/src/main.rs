@@ -10,19 +10,28 @@
 //!   ADR-0042 (`oxi_board::fwstamp::mcuboot`): load address = the layout's
 //!   slot A, header size = the vector table's alignment, the chip's device
 //!   id and the layout id from the MCU table.
+//! - `fwstamp apj --board <boards/x.toml> --mcu <mcu/chip.toml> --image
+//!   <board.oxb> <firmware.bin> <out.apj>`: for a board still loaded
+//!   through its shipped bootloader (`[boot.interim]`): stamps the
+//!   firmware and writes the upload file that bootloader's uploader takes,
+//!   the board image carried at its layout address ([`apj`]).
 //! - `fwstamp show <file>`: reads either format back and prints it.
+
+mod apj;
 
 use std::path::Path;
 use std::process::ExitCode;
 
 use oxi_board::fwstamp::{self, mcuboot};
 
-const USAGE: &str = "usage: fwstamp <firmware.bin>\n       fwstamp pack --mcu <mcu/chip.toml> [--version 1.2.3+4] [--vehicles copter,plane,...] [--board-class N] [--min-oxiboot 1.2.3] <firmware.bin> <out.img>\n       fwstamp show <file>";
+const USAGE: &str = "usage: fwstamp <firmware.bin>\n       fwstamp pack --mcu <mcu/chip.toml> [--version 1.2.3+4] [--vehicles copter,plane,...] [--board-class N] [--min-oxiboot 1.2.3] <firmware.bin> <out.img>\n       fwstamp apj --board <boards/x.toml> --mcu <mcu/chip.toml> --image <board.oxb> <firmware.bin> <out.apj>
+       fwstamp show <file>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("pack") => pack(&args[1..]),
+        Some("apj") => upload_file(&args[1..]),
         Some("show") => match &args[1..] {
             [f] => show(f),
             _ => Err(USAGE.into()),
@@ -165,6 +174,113 @@ fn pack(args: &[String]) -> Result<(), String> {
         layout.name,
         layout.id,
         layout.slot_a.origin
+    );
+    Ok(())
+}
+
+/// `fwstamp apj` (ADR-0033 BC7e, ADR-0042 part 9.2 stage 1).
+fn upload_file(args: &[String]) -> Result<(), String> {
+    let (mut board, mut mcu, mut image) = (None, None, None);
+    let mut files = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut val = || {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{a} needs a value"))
+        };
+        match a.as_str() {
+            "--board" => board = Some(val()?),
+            "--mcu" => mcu = Some(val()?),
+            "--image" => image = Some(val()?),
+            f if !f.starts_with('-') => files.push(f.to_string()),
+            f => {
+                return Err(format!(
+                    "unknown option {f}
+{USAGE}"
+                ));
+            }
+        }
+    }
+    let [input, output] = &files[..] else {
+        return Err(USAGE.into());
+    };
+    let board_path = board.ok_or("apj needs --board <boards/x.toml>")?;
+    let mcu_path = mcu.ok_or("apj needs --mcu <mcu/chip.toml>")?;
+    let image_path = image.ok_or("apj needs --image <board.oxb>")?;
+    let def = oxi_board::board::parse(
+        &std::fs::read_to_string(&board_path).map_err(|e| format!("{board_path}: {e}"))?,
+    )
+    .map_err(|e| format!("{board_path}: {e}"))?;
+    let interim = def
+        .boot
+        .as_ref()
+        .and_then(|b| b.interim.as_ref())
+        .ok_or_else(|| format!("{board_path}: no [boot.interim]: this board is loaded through OxiBoot (fwstamp pack)"))?;
+    let magic = match interim.loader.as_str() {
+        "ardupilot" => "APJFWv1",
+        l => {
+            return Err(format!(
+                "{board_path}: boot.interim.loader `{l}`: no upload format known"
+            ));
+        }
+    };
+    let table = oxi_board::mcu::load(Path::new(&mcu_path))?;
+    let link = oxi_board::layout::firmware_link(&table, Some(&def))?
+        .ok_or_else(|| format!("{mcu_path}: no [boot_layout]"))?;
+    if link.starter != oxi_board::layout::Starter::Interim || link.hdr_size != 0 {
+        return Err(format!(
+            "{board_path}: not linked for an interim bootloader"
+        ));
+    }
+    let flash = table
+        .flash
+        .as_ref()
+        .ok_or_else(|| format!("{mcu_path}: no [flash]"))?;
+    let end = flash
+        .sectors
+        .iter()
+        .map(|s| s.origin + s.length)
+        .max()
+        .unwrap_or(0);
+    let max = end.saturating_sub(link.slot_origin);
+    let mut fw = read(input)?;
+    let s = fwstamp::stamp(&mut fw).map_err(|e| format!("{input}: stamp: {e:?}"))?;
+    let reset = fw
+        .get(4..8)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) & !1)
+        .unwrap_or(0);
+    if !(link.origin..link.origin + link.length).contains(&reset) {
+        return Err(format!(
+            "{input}: reset vector {reset:#010x} is not in slot A ({:#010x}..{:#010x}): build the firmware for {board_path}",
+            link.origin,
+            link.origin + link.length
+        ));
+    }
+    let oxb = read(&image_path)?;
+    let board_at =
+        usize::try_from(link.board_image - link.slot_origin).map_err(|_| "board image offset")?;
+    let align = usize::try_from(flash.program_bytes.unwrap_or(4).max(4)).unwrap_or(4);
+    let img = apj::image(&fw, &oxb, board_at, align, max).map_err(|e| format!("{input}: {e}"))?;
+    let text = apj::json(
+        &apj::Apj {
+            board_id: interim.board_id,
+            magic,
+            summary: &def.board.name,
+            image_maxsize: max,
+        },
+        &img,
+    );
+    std::fs::write(output, text).map_err(|e| format!("{output}: {e}"))?;
+    println!(
+        "{output}: board id {}, image {} bytes at {:#010x} (firmware {} bytes, crc {:08x}; board image {} bytes at {:#010x})",
+        interim.board_id,
+        img.len(),
+        link.slot_origin,
+        s.len,
+        s.crc,
+        oxb.len(),
+        link.board_image
     );
     Ok(())
 }
