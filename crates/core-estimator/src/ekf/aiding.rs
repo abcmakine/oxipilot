@@ -36,9 +36,9 @@
 //! decision 4): the flag becomes valid when the solution is valid and the
 //! error is below the threshold for one second, stays valid up to 2.5
 //! times the threshold, and is lost at once beyond it. The thresholds:
-//! position `EPH_VALID_M` 3 m (ADR-0037, stricter than PX4's 5 m because
-//! home is taken from the first valid position, DL145), velocity 1 m/s
-//! (PX4's `COM_VEL_FS_EVH`).
+//! position 5 m (PX4's `COM_POS_FS_EPH`; ADR-0037's 3 m until DL180,
+//! which replaced DL145's choice), velocity 1 m/s (PX4's
+//! `COM_VEL_FS_EVH`).
 
 use super::filter::{Config, DelayedHalf};
 use super::fuse::{Fusion, SparseRow};

@@ -54,9 +54,10 @@
 //! order; they run in that order at the same horizon, at most
 //! `Config::fusions_per_unit` scalars per unit (`filter.rs`).
 //!
-//! **Not carried over** (DL142): GNSS height (`GPS_CTRL` bit 1; with the
-//! barometer as reference EKF2 fuses it through a height bias estimator,
-//! which no package has yet), the antenna lever arm (`SENS_GNSS0_OFF*`
+//! **GNSS height** is `gnss_hgt.rs` (package E3b): it takes the sample
+//! this control accepted, in the height unit.
+//!
+//! **Not carried over** (DL142): the antenna lever arm (`SENS_GNSS0_OFF*`
 //! and `IMU_POS_*`, zero by default), a second receiver, GNSS yaw, and the
 //! EKF-GSF yaw estimator with its emergency reset (ADR-0041 part 9).
 
@@ -69,7 +70,7 @@ use core_types::Vec3;
 
 /// `GPS_CTRL` bit: horizontal position.
 pub const GPS_CTRL_HPOS: u8 = 1;
-/// `GPS_CTRL` bit: height (not fused in E3, DL142).
+/// `GPS_CTRL` bit: height (`gnss_hgt.rs`).
 pub const GPS_CTRL_VPOS: u8 = 2;
 /// `GPS_CTRL` bit: 3D velocity.
 pub const GPS_CTRL_VEL: u8 = 4;
@@ -109,6 +110,8 @@ pub struct GnssEntry {
     pub vel_ned_mps: Vec3,
     /// Horizontal position accuracy, m.
     pub hacc_m: f32,
+    /// Vertical position accuracy, m.
+    pub vacc_m: f32,
     /// Speed accuracy, m/s.
     pub sacc_mps: f32,
     /// The quality checks passed.
@@ -126,6 +129,7 @@ impl GnssEntry {
         alt_mm: 0,
         vel_ned_mps: Vec3::ZERO,
         hacc_m: 0.0,
+        vacc_m: 0.0,
         sacc_mps: 0.0,
         usable: false,
         sacc_passes_strict: false,
@@ -258,6 +262,11 @@ pub struct GnssControl {
     pub meas_lon_1e7: i32,
     /// The last sample's height, mm.
     pub meas_alt_mm: i32,
+    /// The last sample's vertical accuracy, m.
+    pub meas_vacc_m: f32,
+    /// A sample was taken this period and accepted (EKF2's
+    /// `_gps_data_ready`).
+    pub data_ready: bool,
 }
 
 impl GnssControl {
@@ -275,6 +284,8 @@ impl GnssControl {
             meas_lat_1e7: 0,
             meas_lon_1e7: 0,
             meas_alt_mm: 0,
+            meas_vacc_m: 0.0,
+            data_ready: false,
         }
     }
 }
@@ -301,6 +312,10 @@ pub enum Op {
     FuseFakePos(u8),
     /// The fake-position reset (`aiding.rs`).
     ResetFakePos,
+    /// The GNSS height (`gnss_hgt.rs`).
+    FuseGnssHgt,
+    /// The height reset to the GNSS height (`gnss_hgt.rs`).
+    ResetGnssHgt,
 }
 
 impl Op {
@@ -310,13 +325,14 @@ impl Op {
     pub const fn is_fusion(self) -> bool {
         matches!(
             self,
-            Self::FuseGnssVel(_) | Self::FuseGnssPos(_) | Self::FuseFakePos(_)
+            Self::FuseGnssVel(_) | Self::FuseGnssPos(_) | Self::FuseFakePos(_) | Self::FuseGnssHgt
         )
     }
 }
 
 /// Most operations a period queues at once (GNSS: 3 + 2 fusions or two
-/// resets; fake position: 2 fusions and a reset).
+/// resets; in the height unit GNSS height, a fusion and a reset, and fake
+/// position, 2 fusions and a reset).
 pub const OPS_MAX: usize = 8;
 
 /// The queue of operations.
@@ -458,23 +474,26 @@ impl<const N: usize> DelayedHalf<N> {
         }
     }
 
+    /// EKF2's `stopGnssFusion`.
     fn stop_gnss(&mut self) {
         self.gnss.fusing_vel = false;
         self.gnss.fusing_pos = false;
+        self.stop_gnss_hgt();
     }
 
     /// EKF2's `controlGpsFusion` (module documentation).
     pub fn control_gnss(&mut self, cfg: &Config, q: &mut Queues, e: &ImuEntry) {
-        if cfg.gps_ctrl & (GPS_CTRL_HPOS | GPS_CTRL_VEL) == 0 {
+        self.gnss.data_ready = false;
+        if cfg.gps_ctrl == 0 {
             self.stop_gnss();
             return;
         }
         let now = self.time_delayed_us;
-        let using = self.gnss.fusing_vel || self.gnss.fusing_pos;
+        let using = self.gnss.fusing_vel || self.gnss.fusing_pos || self.gnss_hgt.fusing;
         let Some(s) = q.gnss.pop_first_older_than(e.t_us) else {
             let recent = q.gnss_last_push_us != 0
                 && q.gnss_last_push_us + RESET_TIMEOUT_MAX_US > q.time_latest_us;
-            if using && !recent {
+            if (self.gnss.fusing_vel || self.gnss.fusing_pos) && !recent {
                 self.stop_gnss();
             }
             return;
@@ -493,6 +512,8 @@ impl<const N: usize> DelayedHalf<N> {
         }
         self.update_gnss_pos(cfg, &s);
         self.update_gnss_vel(cfg, &s);
+        self.gnss.meas_vacc_m = s.vacc_m;
+        self.gnss.data_ready = ready;
         if ready {
             self.control_gnss_vel(cfg);
             self.control_gnss_pos(cfg);
@@ -707,6 +728,7 @@ impl<const N: usize> DelayedHalf<N> {
                 }
             }
             Op::FuseFakePos(_) | Op::ResetFakePos => self.run_fake_op(cfg, op),
+            Op::FuseGnssHgt | Op::ResetGnssHgt => self.run_gnss_hgt_op(cfg, op),
         }
     }
 }

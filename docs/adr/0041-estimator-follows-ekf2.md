@@ -682,6 +682,7 @@ go to the owner (standing instruction, part 8).
 | E1 | **State layout and cost measurement** | `crates/core-estimator/src/ekf/{mod,state,covariance,fuse,output}.rs`, `lib.rs` (one line), a placeholder magnetic table of the final shape, `sim/runner/src/tests_timing.rs` (or a sibling file), `crates/firmware/src/bench.rs` (firmware writer) | tests 1, 3 and 4 of part 5 for the four sets | `bicim lint test nostd yasakli`; `boyut` by the coordinator | the coordinator has run the board bench; part 4 holds measured numbers for the four sets and the table |
 | E2 | **The delayed filter with IMU and barometer** (**done 2026-11-25**, E2 notes below) | `ekf/{buffer,imu,init,baro,health}.rs`, and `ekf/filter.rs` for the assembly | EKF2's tilt alignment and initial bias variances; a delayed barometer step reaches the output through the predictor with `TAU_POS`; `time_slip` when units overflow a period; a negative variance is caught and the rows reset; EKF2's ground-effect dead zone; accelerometer clipping as EKF2 (bias learning inhibited on the axis, bad-accelerometer state); bias limits | `bicim lint test nostd yasakli` | a hover with barometer only holds height on the host |
 | E3 | **GNSS** (**done 2026-11-25**, E3 notes below; fake position came forward from E6, DL144) | `ekf/{gnss,checks,reset}.rs`, `ekf/aiding.rs` (fake position, dead reckoning) | EKF2's quality checks and the 10 s start; position and velocity gates; reset after 7 s; `GPS_MODE` 0 and 1; dead reckoning valid for `NOAID_TOUT` with EKF2's accuracy test (ADR-0037's tests restated) | as E2 | ADR-0037's test list passes against the new filter |
+| E3b | **GNSS height and the height reference** (added 2026-11-25, DL181; **done 2026-11-25**, E3b notes below) | `ekf/{gnss_hgt,hgt_bias}.rs`, `ekf/{baro,gnss,health,filter}.rs` | barometer-to-GNSS fallback and back; a height reset on a source refused for long; `GPS_MODE` 1 marks the receiver's height faulty instead; a delayed GNSS height sample fused at the horizon; the spread scalars equal to fusing them together, bit for bit | as E2, and `senaryo` | EKF2's `EKF2_HGT_REF` (default GNSS) with its fallback, the height bias estimator for every source not the reference, GNSS height's gate and reset; the hover in the simulator holds the height on GNSS, on the barometer when the receiver is lost, and on GNSS again |
 | E4 | **World magnetic model** (**done**, 6afd582, DL95; E4 notes below; roadmap D11 stays open until E5 applies the declination) | `tools/magtable/` (a host tool of our own, run by hand, not in the build), the public WMM coefficient file it reads (`tools/magtable/data/`, recorded in `docs/lisanslama.md` and DL95), the generated `magmodel/table.rs` and the lookup `magmodel/mod.rs`. **Deviation (DL95):** the module is the crate's top-level `core-estimator/src/magmodel/`, not `ekf/magtable.rs` and `ekf/magmodel.rs`, because `ekf/` was being created by package E1 at the same time; E5 uses it from there | the lookup against the model's published test values within the table's resolution; the tool's output equals the committed table; the tool's model reproduces all 112 published test values | `bicim lint test nostd lisans` | declination, inclination and strength at any latitude and longitude; independent of E2 and E3, so it can run beside them. **Done (2026-11-24):** WMM2025 at 2027.5, 10-degree grid, 4218 bytes of table data |
 | E5 | **Magnetometer and declination** | `ekf/mag.rs` | `MAG_TYPE` automatic, heading, none, init only; field strength and inclination checks against the model; the declination source order of part 8 (decision 5), including indoor flight without GNSS; heading reset with its delta; the 18- and 16-state sets fuse heading only | as E2 | today's compass tests and the heading-reset delta pass; the heading is true, not magnetic |
 | E6 | **Wind, drag, fake position, terrain held, status report** (fake position done in E3, DL144; fake height stays here) | `ekf/{wind,drag,aiding,status}.rs`; `crates/core-types/src/state.rs` (the status struct of part 8, decision 4, beside `StateFlags`) | drag into wind (momentum and ballistic); fake position at 10 m when nothing aids; the status bits and counters; the mapping to `StateFlags` | as E2 | the new filter produces `State`, `StateFlags`, the reset deltas and the status |
@@ -1017,6 +1018,109 @@ the board.
 - At rest on the test rig: fake position aligns the tilt within 9 s,
   GNSS starts when the 10 s of checks have passed.
 
+### E3b notes (2026-11-25)
+
+Package E3b closes the two items E3 left open: GNSS height (DL142 asked
+for a row in this part; it is the row E3b, DL181) and the position
+validity threshold (DL180). New files `ekf/gnss_hgt.rs` (GNSS height
+fusion, the height reference and its fallback, the height origin, the
+height resets) and `ekf/hgt_bias.rs` (EKF2's height bias estimator);
+`ekf/baro.rs` now fuses through the same bias and reference scheme;
+`ekf/health.rs` counts the new vertical sources; `ekf/gnss.rs` hands
+the accepted sample to the height unit. Still not called by the core
+(E7); today's estimator stays the default everywhere, so the firmware
+and the control step are untouched. Tests: `ekf/tests_e3b.rs` and
+`sim/runner/src/tests_estimator.rs` (a hover with the receiver lost for
+6 s). Read from PX4's hand-written EKF2 files (reading log 2026-11-25);
+no generated code was read.
+
+**What each behaviour is and where its number comes from.**
+
+| Behaviour | As built | From PX4 |
+|---|---|---|
+| height reference | `Config::hgt_ref`: GNSS (default) or barometer; the reference in use is held apart from the configured one; when it stops, the first source fusing in the fallback order (GNSS, barometer for a GNSS reference; barometer, GNSS for a barometer reference) becomes the reference at the end of the height unit | `EKF2_HGT_REF` (default 1, GNSS), `checkHeightSensorRefFallback` |
+| height bias | per source, the reading less the filter's height; predicted and fused only while the source fuses and is not the reference; process noise 0.13 m/s/sqrt(Hz), its variance kept within `[1e-8, R]`, gate 3 SD, the variance growth times 1000 while an offset is detected (the low-passed signed test ratio above 0.2, or 10 s of one sign) | `HeightBiasEstimator`, `BiasEstimator`; `baro_bias_nsd`, `gps_hgt_bias_nsd` (fixed, not parameters) |
+| barometer | the bias set from the low-passed height until the observation queue is full; observation `-(h - b)`, variance `BARO_NOISE^2` plus the bias's; the bias fused before the height; start: as the configured reference the height initialised to the reading and the bias zeroed, otherwise the bias set so the innovation is zero; the reset on all height sources failing only as the reference, the vertical velocity zeroed only without a vertical velocity source | `controlBaroHeightFusion` |
+| GNSS height | the accepted sample of the period; observation `-(h - b)`, variance `max(vacc, 1.5 GPS_P_NOISE)^2` (the noise capped at `NOAID_NOISE` without another height source) plus the bias's; gate `max(GPS_P_GATE, 1)` (5 SD); bad vertical acceleration clips instead of rejecting; needs `GPS_CTRL` bit 1 (value 2), the local origin, no receiver fault; a push within 1 s to start; no push for 1 s stops it, as does every stop of GNSS fusion | `controlGnssHeightFusion`, `updateVerticalPositionAidStatus`, `GNSS_MAX_INTERVAL`, `stopGnssFusion` |
+| GNSS height start | with a fault, only after 5 s without a refused sample; as the configured reference fused if the test ratio passes, otherwise reset to if allowed, either making it the reference; otherwise the bias set so the innovation is zero | as above |
+| GNSS height running | the bias fused, then the height; all height sources failing with GNSS the reference: the height reset to the reading (after the fusion) and the bias zeroed; otherwise 5 s without a fusion stop it, and if a reset is not allowed the receiver's height is marked faulty | as above, `isGnssHgtResetAllowed` |
+| reset allowed | unless `GPS_MODE` 1 and another height source fuses; always without a height origin | `isGnssHgtResetAllowed` |
+| height origin | EKF2's origin altitude, set once by the configured reference's start: with the vertical position valid so the height does not move, otherwise at the reading (the height reset to zero) | `initialiseAltitudeTo`, `_local_origin_alt` |
+| height reset | the down position set and uncorrelated, counted with its delta; the bias of every fusing height source moved by the delta | `resetAltitudeTo` |
+| vertical dead reckoning | the vertical position valid while a height source fused within `NOAID_TOUT` (initially not valid) | `updateVerticalDeadReckoningStatus`, `isLocalVerticalPositionValid` |
+| falling likelihood | the barometer, the GNSS height and the GNSS down velocity in the bad-vertical-acceleration check (E2 had the barometer only) | `estimateInertialNavFallingLikelihood` |
+| position valid flag | 5 m, kept to 12.5 m (DL180; ADR-0037's 3 m before) | `COM_POS_FS_EPH` |
+
+**Deviations, and why.**
+
+- *The local frame* (DL182). EKF2 keeps the altitude as its state; this
+  filter keeps the local down position (E3, no `f64`). The bias here is
+  the reading less the local height, which is EKF2's bias plus the
+  height origin; EKF2's zero bias is the origin's height. The status
+  reports EKF2's (`baro_bias_m`, `gnss_hgt_bias_m`). A reset that only
+  moves EKF2's altitude onto a new origin moves nothing here, and is
+  still counted, with a zero delta.
+- *Two origin heights* (DL182). EKF2's origin altitude (`hgt_origin_m`,
+  in the reference's scale) decides the GNSS altitude initialisation and
+  the reset rule; the published origin keeps DL143's receiver height at
+  the horizontal origin. With GNSS as the reference both are the
+  receiver's height at that moment.
+- *The bias monitor's low-pass* (DL183). EKF2 sets the filter constant
+  of its signed-test-ratio low-pass only when the filter period differs
+  from 10 ms by more than 1 ms, so at its default period the low-pass
+  never moves and only the 10 s sign rule detects an offset; here the
+  low-pass always runs with the period (alpha `dt / (10 s + dt)`), as
+  its documented purpose says. A question for the owner.
+- *E2's reading corrected* (DL181). E2 wrote that the barometer is
+  EKF2's default reference with `EKF2_HGT_REF` 1; 1 is GNSS (the
+  default) and 0 the barometer. With GNSS the configured reference, a
+  barometer that starts before the receiver is the reference by
+  fallback and starts through its bias, without a height reset: E2's
+  barometer-only hover now holds the height within 0.08 m (0.39 m with
+  the barometer as the configured reference, which resets the height to
+  its first reading and gives E2's number again).
+- *The GNSS control runs with any `GPS_CTRL` bit* (DL184), so that the
+  height bit alone takes samples, as EKF2's `controlGpsFusion`; E3
+  returned unless the position or velocity bit was set.
+- *Not carried over:* a receiver change resetting the height or moving
+  the offset into the bias (one receiver), the antenna lever arm (zero),
+  the range finder and vision as height sources, fake height (E6).
+
+**The schedule** (DL184). The GNSS height is decided in the `Height`
+unit after the barometer, as EKF2 orders them; its scalar and, when
+needed, its reset are queued as operations (`Op::FuseGnssHgt`,
+`Op::ResetGnssHgt`) before fake position's. The GNSS control's
+operations ran before the height unit, so the height scalar is first in
+the queue and nothing changes the state between its decision and its
+fusion: the innovation is fused as it was decided (clipped under bad
+vertical acceleration), as EKF2's `fuseVerticalPosition`. The bias is
+fused at the decision, before the height, as in EKF2. Units of a GNSS
+period at 1 kHz: Predict, Control (velocity north), 4 x Fuse, Height
+(barometer), Fuse (GNSS height): eight of the ten steps; with two
+scalars per unit five, as before. The test
+`spreading_the_height_scalars_over_units_gives_the_same_estimate_as_fusing_them_together`
+compares one scalar per unit with eight, bit for bit, for both
+references, through a height reset, the loss of the receiver and its
+return. No time slip in any test run. The worst step is unchanged: the
+new unit is one 94 us scalar (measured), the bias's arithmetic in the
+height unit about 30 flops (not measured).
+
+**Measured on the host.**
+
+- RAM (host build): the whole filter 9 840 B (24 states), 9 464 B (22),
+  8 808 B (18), 8 528 B (16); 200 B over E3 (the GNSS height control
+  88 B with its bias, the barometer's bias 40 B, the reference and
+  timers).
+- Hover in the simulator with IMU, barometer and GNSS (10 Hz, open-loop
+  motors, 20..45 s after the start): height error worst 0.21 m on GNSS,
+  0.15 m on the barometer while the receiver was silent (30..36 s), and
+  0.18 m after GNSS took the reference back; no height reset, no
+  numerical fault, no time slip. E3's horizontal numbers are unchanged
+  (0.21 m, 0.09 m/s).
+- On the test rig (barometer 0 m, receiver 100 m): GNSS becomes the
+  reference at its start with the origin at 100 m and the barometer's
+  bias at -100 m; a 30 m GNSS height step is refused for 5 s, then the
+  height is reset to it and the barometer's bias moves by the same 30 m.
 ### E4 notes (2026-11-25)
 
 - *Two tables until now.* E4 (DL95) put the generated table and its
