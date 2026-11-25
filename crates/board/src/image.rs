@@ -1651,7 +1651,7 @@ mod tests {
                 loader: 0,
                 stay_register: 0,
                 params: 0,
-                board_id: 1063,
+                board_id: 140,
                 stay_value: 0xB007_0001,
             })
         );

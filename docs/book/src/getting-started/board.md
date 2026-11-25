@@ -104,6 +104,35 @@ firmware links after Bitcraze's bootloader, is stamped with the plain
 `fwstamp <file>` and is flashed at `0x08004000`, its image at
 `0x080E0000`.
 
+**The Cube Orange** (STM32H743, stage 1 of ADR-0042 part 9.2) is loaded
+through the bootloader it shipped with, which takes an `.apj` and writes
+it at `0x08020000`; nothing of ours touches that bootloader's sector or
+the option bytes. `fwstamp apj` stamps the firmware and writes the
+`.apj`: the firmware at slot A's start, `0xFF` up to the board image's
+sector (6, `0x080C0000`), the board image, under the board id of
+`[boot.interim]` (140):
+
+```sh
+cd crates/firmware && OXI_BOARD=../../boards/cube-orange.toml cargo build --release \
+    --no-default-features --features tier0,mcu-stm32h743 --target-dir target/stm32h743-cube-orange && cd ../..
+llvm-objcopy -O binary crates/firmware/target/stm32h743-cube-orange/thumbv7em-none-eabihf/release/firmware target/flash/oxipilot-cube-orange.bin
+cargo run --release -p boardlint -- --mcu-dir mcu --image-dir target/boards boards/cube-orange.toml
+cargo run --release -p fwstamp -- apj --board boards/cube-orange.toml --mcu mcu/stm32h743.toml \
+    --image target/boards/cube-orange.oxb target/flash/oxipilot-cube-orange.bin target/flash/oxipilot-cube-orange.apj
+python tools/blprobe/blprobe.py COMn      # read-only: the bootloader's board id, then replug
+python px4_uploader.py --port COMn target/flash/oxipilot-cube-orange.apj   # writes: start it, then plug in
+```
+
+The bootloader waits 5 s at each start while USB is plugged in; the
+uploader (PX4's `Tools/px4_uploader.py`, or a ground station's "custom
+firmware") catches it there, so a board whose firmware does not start
+is reloaded by a replug. `blprobe.py` asks only for the bootloader's
+identity (no erase, no write). The parameters are defaults at each boot
+(`params: defaults (nothing stored)`) until the FRAM store exists; the
+firmware line reads `firmware crc ok; slot A, interim`. The bench steps,
+including putting the previous autopilot back, are ADR-0033's "BC7e
+notes".
+
 `llvm-objcopy` and `llvm-size` ship with the toolchain under
 `~/.rustup/toolchains/1.94.0-*/lib/rustlib/*/bin/`. An unstamped image
 runs but reports "firmware not stamped".
@@ -113,7 +142,9 @@ The running firmware reboots into its bootloader on
 writes the request word `STAY` and OxiBoot stays on USB; on the Cube
 under its shipped bootloader that bootloader's stay value; on a board not
 on a layout the ST ROM loader. The ROM loader itself, which can overwrite
-OxiBoot, only on `param1 = 97`. Both refused while armed. The rotating
+OxiBoot, only on `param1 = 97`, and never under a shipped bootloader
+(the Cube: refused, the ROM loader could write that bootloader's
+sector). Both refused while armed. The rotating
 firmware line says where the firmware runs: `firmware crc ok; L1 slot A`.
 
 ## What the board reports

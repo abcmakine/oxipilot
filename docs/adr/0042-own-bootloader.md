@@ -449,7 +449,8 @@ the station turns them into the same few words.
 
 **Stage 1, now (the owner's stated interim, not a design choice).** The
 firmware is loaded through the bootloader the Cube shipped with, as
-ADR-0033's BC7e plans it: an `.apj` packed with board id 1063, the board
+ADR-0033's BC7e plans it: an `.apj` packed with board id 1063 (140: the
+Cube Orange's, DL210; 1063 is the Orange+), the board
 image carried in the same upload at its final address (sector 6,
 `0x080C0000`, the upload padded to it) because that bootloader erases
 every application sector, the parameters not kept in flash (defaults at
@@ -490,7 +491,7 @@ is linked for bank 1 sector 7 (`0x080E0000`), the final one for
 | Step | Action | Board state after it | Way back |
 |---|---|---|---|
 | 0 | bench checks C2 to C6 passed; GEPRC packages OB4 and OB5 done | stage 1 (shipped bootloader, our firmware) | - |
-| 1 | upload the installer `.apj` (board id 1063) through the shipped bootloader | shipped bootloader in sector 0, installer in the application area (the shipped bootloader erased the rest) | re-upload any `.apj` |
+| 1 | upload the installer `.apj` (board id 140, DL210) through the shipped bootloader | shipped bootloader in sector 0, installer in the application area (the shipped bootloader erased the rest) | re-upload any `.apj` |
 | 2 | the installer reports over USB, read-only: read-out protection, write protection, `BOOT_ADD0`/`BOOT_ADD1`, flash size; it stops on anything that blocks the bridge (then route (c)) | unchanged | as step 1 |
 | 3 | the installer writes the staged OxiBoot into sector 7 and checks its hash | sector 0 still the shipped bootloader, which still boots the installer | as step 1 |
 | 4 | the installer sets `BOOT_ADD0` to sector 7 and resets | the chip boots the staged OxiBoot; the shipped bootloader is intact but unused. **A cut during the option-byte write: out of service until a probe** | station "abort bridge": `BOOT_ADD0` back, shipped bootloader again |
@@ -573,7 +574,7 @@ Cube Orange (before OB7, stage 2; stage 1 needs none of them beyond ADR-0033's B
   (c), and the risk of the option-byte steps stands as stated in 9.2. If
   a probe is bought later, whether the Cube exposes the port is checked
   then.
-- C2. The shipped bootloader's `GET_DEVICE`: revision, board id 1063,
+- C2. The shipped bootloader's `GET_DEVICE`: revision, board id 140 (DL210),
   flash size; whether it is a signed or "check firmware" build that
   would refuse the installer.
 - C3. Read-out protection and write protection of sector 0 (from the

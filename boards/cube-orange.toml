@@ -60,7 +60,7 @@ supply = "ldo"        # the H743 has no SMPS; the hwdef sets no SMPS_PWR (PWR_CR
 # OxiBoot (ADR-0042): the H743's ROM loader is not reachable by hand
 # without opening the board. Until OxiBoot replaces the shipped bootloader
 # (stage 2, OB7), the firmware is loaded through it (stage 1, ADR-0042 part
-# 9.2, ADR-0033 BC7e): an `.apj` with board id 1063, the board image in the
+# 9.2, ADR-0033 BC7e): an `.apj` with board id 140, the board image in the
 # same upload at its layout address (sector 6, 0x080C0000), the parameters
 # in RAM (defaults at each boot), and "reboot to bootloader" by the hold
 # value in RTC backup register 0. The firmware links at slot A's start
@@ -71,9 +71,9 @@ rom_entry = "none"
 
 [boot.interim]
 loader = "ardupilot"
-board_id = 1063
+board_id = 140         # the Cube Orange's (1063 is the Orange+); PX4 firmware.prototype, DL210
 stay_register = "rtc_bkp0"
-stay_value = 0xB0070001
+stay_value = 0xB0070001  # ArduPilot's bootloader's hold value; PX4's bootloader would want 0xB007B007 (DL211)
 params = "ram"
 
 [[power]]
