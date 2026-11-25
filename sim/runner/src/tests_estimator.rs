@@ -338,3 +338,111 @@ fn ekf2_filter_with_imu_and_barometer_holds_the_height_of_a_hover() {
     assert!(worst < 1.0, "height error {worst} m");
     assert!(worst_vz < 0.5, "vertical speed error {worst_vz} m/s");
 }
+
+/// Package E3 (ADR-0041): the new filter with IMU, barometer and GNSS in a
+/// hover with the motors held, the receiver model of the simulator
+/// (10 Hz, no delay), the heading given once (E5 brings the compass).
+#[test]
+#[allow(clippy::cast_precision_loss, reason = "test statistics")]
+fn ekf2_filter_with_gnss_holds_position_and_velocity_in_a_hover() {
+    use core_estimator::ekf::checks::{CheckContext, GnssInput};
+    use core_estimator::ekf::filter::{Config, Ekf};
+    use core_estimator::ekf::imu::ImuInput;
+    use core_types::geo::LocalOrigin;
+    let mut s = sim(20.0, 7);
+    hover(&mut s);
+    let mut baro = sim_sensors::BaroModel::new(sim_sensors::BaroConfig::default(), 78);
+    let mut gnss = sim_sensors::GnssModel::new(sim_sensors::GnssConfig::default(), 79);
+    let mut cfg = Config::EKF2;
+    // The simulator's receiver reports the truth of the sample's time.
+    cfg.gnss_delay_ms = 0.0;
+    let mut f: Ekf<24> = Ekf::new(cfg);
+    let mut prev = None;
+    let mut yaw_given = false;
+    let sim_origin = LocalOrigin::new(
+        s.cfg.origin.lat_1e7,
+        s.cfg.origin.lon_1e7,
+        s.cfg.origin.alt_mm,
+    );
+    let (mut worst_p, mut worst_v, mut sum2, mut n) = (0.0f32, 0.0f32, 0.0f64, 0u32);
+    for k in 0..steps(40.0) {
+        let rec = s.step();
+        if let Some(imu) = rec.imu {
+            if let Some(i) = ImuInput::from_sample(&imu, prev) {
+                f.on_imu(&i);
+            }
+            prev = Some(imu.t);
+        }
+        if let Some(b) = baro.sample(rec.t_us, &rec.truth, &s.cfg.origin) {
+            f.push_baro(b.t_us, b.pressure_pa);
+        }
+        if let Some(g) = gnss.sample(rec.t_us, &rec.truth, &s.cfg.origin) {
+            let v = g.vel_ned_mps;
+            let input = GnssInput {
+                t_us: g.t_us,
+                fix_type: 3,
+                lat_1e7: g.lat_1e7,
+                lon_1e7: g.lon_1e7,
+                alt_mm: g.alt_mm,
+                vel_ned_mps: Vec3::new(v.x, v.y, v.z),
+                hacc_m: g.h_acc_m,
+                vacc_m: g.v_acc_m,
+                sacc_mps: g.s_acc_mps,
+                nsats: g.satellites,
+                pdop: f32::NAN,
+                spoofed: false,
+                jammed: false,
+            };
+            let ctx = CheckContext {
+                armed: true,
+                in_air: true,
+                at_rest: false,
+            };
+            let _ = f.push_gnss(&input, ctx);
+        }
+        if k % 20 == 0 {
+            f.push_flags(rec.t_us, true, false);
+        }
+        if !yaw_given && f.status().delayed.initialised {
+            f.align_yaw(quat(rec.truth.att).to_euler().z, 0.01);
+            yaw_given = true;
+        }
+        let _ = f.run_delayed_unit();
+        let o = f.output();
+        if k >= steps(20.0) {
+            let st = f.status().delayed;
+            let origin = st.origin.expect("the origin is set by 20 s");
+            let shift = sim_origin.to_ned(origin.lat_1e7, origin.lon_1e7, origin.alt_mm);
+            let p = rec.truth.pos_ned_m;
+            let truth = Vec3::new(p.x, p.y, p.z) - shift;
+            let e = Vec3::new(o.pos_ned_m.x - truth.x, o.pos_ned_m.y - truth.y, 0.0).max_abs();
+            let tv = rec.truth.vel_ned_mps;
+            let ev = (o.vel_ned_mps - Vec3::new(tv.x, tv.y, tv.z)).max_abs();
+            worst_p = worst_p.max(e);
+            worst_v = worst_v.max(ev);
+            sum2 += f64::from(e * e);
+            n += 1;
+        }
+    }
+    let st = f.status();
+    let rms = (sum2 / f64::from(n.max(1))).sqrt();
+    println!(
+        "EKF2 E3 hover: horizontal position error worst {worst_p:.3} m, rms {rms:.3} m, \
+         velocity error worst {worst_v:.3} m/s; {st:?}"
+    );
+    let d = st.delayed;
+    assert!(d.gnss_pos && d.gnss_vel && d.baro_hgt, "{d:?}");
+    assert!(
+        d.horizontal_position_valid && d.horizontal_velocity_valid,
+        "{d:?}"
+    );
+    assert_eq!(
+        d.faults.negative_variance + d.faults.innovation_variance,
+        0,
+        "{d:?}"
+    );
+    assert_eq!(d.time_slip_us, 0, "{d:?}");
+    assert!(!d.gnss_fault, "{d:?}");
+    assert!(worst_p < 1.5, "horizontal position error {worst_p} m");
+    assert!(worst_v < 0.5, "velocity error {worst_v} m/s");
+}

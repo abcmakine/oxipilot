@@ -681,10 +681,10 @@ go to the owner (standing instruction, part 8).
 |---|---|---|---|---|---|
 | E1 | **State layout and cost measurement** | `crates/core-estimator/src/ekf/{mod,state,covariance,fuse,output}.rs`, `lib.rs` (one line), a placeholder magnetic table of the final shape, `sim/runner/src/tests_timing.rs` (or a sibling file), `crates/firmware/src/bench.rs` (firmware writer) | tests 1, 3 and 4 of part 5 for the four sets | `bicim lint test nostd yasakli`; `boyut` by the coordinator | the coordinator has run the board bench; part 4 holds measured numbers for the four sets and the table |
 | E2 | **The delayed filter with IMU and barometer** (**done 2026-11-25**, E2 notes below) | `ekf/{buffer,imu,init,baro,health}.rs`, and `ekf/filter.rs` for the assembly | EKF2's tilt alignment and initial bias variances; a delayed barometer step reaches the output through the predictor with `TAU_POS`; `time_slip` when units overflow a period; a negative variance is caught and the rows reset; EKF2's ground-effect dead zone; accelerometer clipping as EKF2 (bias learning inhibited on the axis, bad-accelerometer state); bias limits | `bicim lint test nostd yasakli` | a hover with barometer only holds height on the host |
-| E3 | **GNSS** | `ekf/{gnss,checks,reset}.rs` | EKF2's quality checks and the 10 s start; position and velocity gates; reset after 7 s; `GPS_MODE` 0 and 1; dead reckoning valid for `NOAID_TOUT` with EKF2's accuracy test (ADR-0037's tests restated) | as E2 | ADR-0037's test list passes against the new filter |
+| E3 | **GNSS** (**done 2026-11-25**, E3 notes below; fake position came forward from E6, DL144) | `ekf/{gnss,checks,reset}.rs`, `ekf/aiding.rs` (fake position, dead reckoning) | EKF2's quality checks and the 10 s start; position and velocity gates; reset after 7 s; `GPS_MODE` 0 and 1; dead reckoning valid for `NOAID_TOUT` with EKF2's accuracy test (ADR-0037's tests restated) | as E2 | ADR-0037's test list passes against the new filter |
 | E4 | **World magnetic model** (roadmap D11 joins this work) | `tools/magtable/` (a host tool of our own, run by hand, not in the build), the public WMM coefficient file it reads (`tools/magtable/data/`, recorded in `docs/lisanslama.md` and DL95), the generated `magmodel/table.rs` and the lookup `magmodel/mod.rs`. **Deviation (DL95):** the module is the crate's top-level `core-estimator/src/magmodel/`, not `ekf/magtable.rs` and `ekf/magmodel.rs`, because `ekf/` was being created by package E1 at the same time; E5 uses it from there | the lookup against the model's published test values within the table's resolution; the tool's output equals the committed table; the tool's model reproduces all 112 published test values | `bicim lint test nostd lisans` | declination, inclination and strength at any latitude and longitude; independent of E2 and E3, so it can run beside them. **Done (2026-11-24):** WMM2025 at 2027.5, 10-degree grid, 4218 bytes of table data |
 | E5 | **Magnetometer and declination** | `ekf/mag.rs` | `MAG_TYPE` automatic, heading, none, init only; field strength and inclination checks against the model; the declination source order of part 8 (decision 5), including indoor flight without GNSS; heading reset with its delta; the 18- and 16-state sets fuse heading only | as E2 | today's compass tests and the heading-reset delta pass; the heading is true, not magnetic |
-| E6 | **Wind, drag, fake position, terrain held, status report** | `ekf/{wind,drag,aiding,status}.rs`; `crates/core-types/src/state.rs` (the status struct of part 8, decision 4, beside `StateFlags`) | drag into wind (momentum and ballistic); fake position at 10 m when nothing aids; the status bits and counters; the mapping to `StateFlags` | as E2 | the new filter produces `State`, `StateFlags`, the reset deltas and the status |
+| E6 | **Wind, drag, fake position, terrain held, status report** (fake position done in E3, DL144; fake height stays here) | `ekf/{wind,drag,aiding,status}.rs`; `crates/core-types/src/state.rs` (the status struct of part 8, decision 4, beside `StateFlags`) | drag into wind (momentum and ballistic); fake position at 10 m when nothing aids; the status bits and counters; the mapping to `StateFlags` | as E2 | the new filter produces `State`, `StateFlags`, the reset deltas and the status |
 | E7 | **Selection in the core, comparison tools, parameters** | `crates/core-autopilot/src/lib.rs` (one writer), `core-autopilot/src/params.rs`, `tools/replay` (shadow mode), `sim/runner` (`--estimator`), board file field and its table for the state set (decision 3), `docs/px4-parity.md`, book `subsystems/estimator.md`, `reference/parameters.md` (paramgen) | every core test passes with each estimator; replay of an `.oxl` log stays bit-exact with the logged estimator | all 15 by the coordinator; `hotpath` baseline | a temporary build-time choice of estimator (default today's) works in the simulator, the tests and replay |
 | E8 | **Comparison campaign** | `sim/runner` reports, `scenarios/` (only where a scenario encodes today's filter's numbers), the book | every TOML scenario and the JSBSim flight with both estimators; errors against the simulator's truth and test 5 of part 5; the barometer in ground effect with the wash model (decision 6); `replay --shadow` on the bench logs, including any with clipped gyro samples | `senaryo jsbsim` and all 15 by the coordinator | each scenario at least as good with the new filter, or the numbers that are not are with the owner |
 | E9 | **Firmware and board** | `crates/firmware/src/main.rs` (one writer), `bench.rs`, `tasks.toml` if a static moves | board bench; step time on the GEPRC F405 and the Crazyflie by the coordinator, IMU only, with barometer, with GNSS where present | `boyut hotpath unsafe boardlint` by the coordinator | worst step and overruns measured on the bench, motors off, inside the budget |
@@ -863,7 +863,9 @@ and the bench before E3 adds GNSS. Not measured here.
   (the output predictor's position tracking error reached 0.84 m in the
   40 s hover). GNSS (E3) or fake position (E6) level the tilt in EKF2
   too; gravity fusion is what EKF2 uses without them. It needs a row in
-  part 7.
+  part 7. *E3:* fake position now aligns the tilt (DL144), so the flag
+  is set; EKF2's gravity fusion itself waits for that flag and is still
+  not carried by any package.
 - *E1's position prediction is rectangular* (`p + v dt`), EKF2's is
   trapezoidal (`p + (v + v+) dt / 2`); E1's test 1 is written against
   its own form. Left as E1 built it.
@@ -871,6 +873,149 @@ and the bench before E3 adds GNSS. Not measured here.
   period: EKF2's counter rises only below its limit and otherwise falls,
   so it oscillates at the limit. Kept as EKF2 has it; the z-axis warning
   (half the limit) is stable and drives the bad vertical acceleration.
+
+### E3 notes (2026-11-25)
+
+Package E3 added GNSS to the delayed filter: `ekf/checks.rs` (PX4's
+GNSS quality checks), `ekf/gnss.rs` (position and velocity fusion,
+`GPS_MODE`, the queued scalar operations), `ekf/reset.rs` (horizontal
+and yaw resets with their deltas, the local origin) and `ekf/aiding.rs`
+(fake position, dead reckoning, the valid flags), wired into
+`ekf/filter.rs`. Still not called by the core (E7); today's estimator
+stays the default everywhere. Tests: `ekf/tests_e3.rs` (ADR-0037's list
+restated, the checks, the gates, the resets, both modes, the schedule)
+and `sim/runner/src/tests_estimator.rs` (a hover with GNSS). Read from
+PX4's hand-written EKF2 files, the GNSS checks library, the sensors
+module's receiver parameters and the commander's position check (read
+log 2026-11-25); no generated code was read.
+
+**What each behaviour is and where its number comes from.**
+
+| Behaviour | As built | From PX4 |
+|---|---|---|
+| quality checks | strict: fix below `GNSS_REQ_FIX` (3), fewer than `GNSS_REQ_NSATS` (6) satellites, PDOP above 2.5, `hacc` above `GNSS_REQ_EPH` (3 m), `vacc` above `GNSS_REQ_EPV` (5 m), `sacc` above `GNSS_REQ_SACC` (0.5 m/s), spoofing, jamming; on the ground at rest the position drift and the speed, low-passed with 10 s, above `GNSS_REQ_HDRIFT` (0.1 m/s) or `GNSS_REQ_VDRIFT` (0.2 m/s); cleared in the air. Relaxed: no 3D fix, accuracies above 50 m, `sacc` above 10 m/s, spoofing, jamming. Each check behind its bit of `GNSS_CHECK` (2047) | `lib/gnss/gnss_checks`, `sensors/vehicle_gps_position` parameters |
+| the 10 s start | usable once the strict set passed for `GNSS_REQ_TIME` (10 s) since its last failure (the first sample counts as one); once passed, in flight a strict failure is decided by the relaxed set, which must pass a tenth of the time (at least 1 s); disarmed on the ground the strict set decides again; 7 s without a usable sample start the checks over | `GnssChecks::run` |
+| receiver delay | the sample's time less `SENS_GNSS0_DELAY` (110 ms) and half the average filter period; spaced as the other observations | `VehicleGPSPosition`, `setGpsData` |
+| accepted sample | checks passed and every velocity component within `VEL_LIM`; while GNSS is used, 7 s without one, or 7 s without a push, stop all GNSS fusion | `controlGpsFusion` |
+| velocity | variance `max(sacc, GPS_V_NOISE, 0.01)^2`, down `1.5^2` that; gate `max(GPS_V_GATE, 1)` (5 SD), the sample rejected if any axis fails; with bad vertical acceleration a down-only rejection is accepted when `sacc` passes its strict check | `updateGnssVel`, `fuseVelocity` |
+| position | the receiver's position in the local frame; variance `max(hacc, GPS_P_NOISE)^2` (0.5 m), the noise capped at `NOAID_NOISE` (10 m) without other horizontal aiding; gate `max(GPS_P_GATE, 1)` (5 SD) | `updateGnssPos`, `fuseHorizontalPosition` |
+| control | each needs its `GPS_CTRL` bit (7), tilt and yaw aligned, no receiver fault (velocity); running: fused when it passes, reset after `reset_timeout_max` (7 s) without a fusion if allowed, otherwise stopped (a position also marks the receiver faulty); starting: fused when both horizontal test ratios pass and the yaw was aligned the period before, otherwise reset if allowed; without an origin the position is always reset | `controlGnssVelFusion`, `controlGnssPosFusion` |
+| `GPS_MODE` | 0: a reset allowed unless another source of the same kind fuses; 1: only if no other horizontal source fuses, so a refused position beside a fusing velocity marks the receiver faulty, which stops the velocity too; the fault clears when the position starts again by fusing | `isGnssVelResetAllowed`, `isGnssPosResetAllowed` |
+| resets | velocity (its rows and the horizontal position's uncorrelated), horizontal position (one variance for both axes: the sum of the two observation variances for GNSS), yaw (the 3-2-1 yaw replaced, the horizontal velocity turned with it); each counted with its last and summed delta, followed by the output predictor; a reset counts as a fusion for the aiding timers | `resetHorizontalVelocityTo`, `resetHorizontalPositionTo`, `resetLatLonTo`, `resetQuatStateYaw`, the output predictor's resets |
+| origin | the first GNSS position reset; with a valid position the origin is placed so that the estimate does not move | `resetLatLonTo` |
+| fake position | while nothing aids, every 0.2 s, gate 3 SD, variance `max(NOAID_NOISE, 1)^2` in the air with the tilt aligned, `0.01^2` at rest on the ground, `0.5^2` otherwise; valid fake position at rest, fake position while the tilt variance is above (3 deg)^2 and the dead-reckoning time is exceeded; a start or 0.4 s without fusion resets the position (variance `NOAID_NOISE^2`) and the horizontal velocity to zero (variance 25) | `controlFakePosFusion`, `runFakePosStateMachine` |
+| dead reckoning | inertial dead reckoning unless the GNSS velocity or position fused within 1 s (`no_aid_timeout_max`); the time of the last aiding held 1 s back while aided; exceeded `NOAID_TOUT` (5 s) after it; the local horizontal position valid while not exceeded | `updateHorizontalDeadReckoningstatus`, `isLocalHorizontalPositionValid` |
+| accuracy | `eph` the root of the north and east position variances, at least the GNSS position innovation once the dead-reckoning time is exceeded; `evh` likewise with the velocity variances and the GNSS innovations | `get_ekf_lpos_accuracy`, `get_ekf_vel_accuracy` |
+| valid flags | valid after 1 s of the accuracy below the threshold, kept up to 2.5 times it, lost at once beyond; position 3 m (ADR-0037), velocity 1 m/s | the commander's `checkPosVelValidity`, `COM_VEL_FS_EVH` |
+| heading observable | north-east aiding while not at rest (yaw aiding is E5's) | `controlFusionModes` |
+
+**Deviations, and why.**
+
+- *Fake position comes forward from E6* (DL144). EKF2 starts GNSS
+  fusion only with the tilt aligned, and its gravity fusion waits for
+  the tilt too: before take-off the tilt is aligned by fake position.
+  Without it GNSS would never start (the E2 notes found the tilt flag
+  never set). It is `ekf/aiding.rs`, the file E6 names; E6 keeps fake
+  height and the rest.
+- *The heading comes from the caller until E5* (DL146): EKF2 needs the
+  yaw aligned for GNSS and aligns it from the magnetometer or the
+  EKF-GSF; `Ekf::align_yaw` takes a yaw and its variance at the next
+  period as EKF2's `resetQuatStateYaw`.
+- *The checks run in the filter's current half* (DL141), where PX4 runs
+  them in its sensors module before EKF2; the core's fix carries no
+  PDOP, spoofing or jamming report, so those pass until it does
+  (`GnssInput` has the fields); a missing accuracy fails here, where
+  PX4's comparison lets a `NaN` pass.
+- *Not carried over* (DL142): GNSS height (`GPS_CTRL` bit 1; with the
+  barometer as the reference EKF2 fuses it through a height bias
+  estimator, which no package builds; **it needs a row in part 7**),
+  the antenna lever arm (zero by default), receiver changes and a
+  second receiver, GNSS yaw, the EKF-GSF yaw estimator and its
+  emergency reset (part 9).
+- *The origin's height* (DL143) is the receiver's height less the local
+  height when the origin is fixed; EKF2 sets its origin altitude only
+  with GNSS height fusion or from outside, and works in latitude and
+  longitude where this filter keeps a local frame (no `f64`).
+- *ADR-0037 restated* (DL145): the accuracy test keeps ADR-0037's 3 m
+  (PX4's `COM_POS_FS_EPH` is 5 m) and gains PX4's second of passing
+  before it becomes valid again; the velocity's summed-variance check is
+  replaced by PX4's 1 m/s on `evh`; the one-second rule for a receiver
+  whose position and velocity are both refused is replaced by EKF2's
+  handling: dead reckoning for `NOAID_TOUT`, then the reset after 7 s
+  (`GPS_MODE` 0) or the receiver fault (1).
+
+**The GNSS scalars and the step** (what is measured and what is
+estimated). Measured on the GEPRC F405 (part 4, 24 states): a
+prediction 134 us, one scalar fusion 94 us; the control step with
+today's estimator 231 us typical and 499 us worst of 1000. Nothing was
+measured on a board in E3.
+
+Decided: **the fusions are spread, the fuse is not changed.** The GNSS
+control decides in one unit (`Control`), as EKF2 does, and queues its
+work as operations in EKF2's order (velocity north, east, down, then
+position north, east, or a reset in place of a source's fusion); the
+fake position does the same in the `Height` unit, after the barometer.
+The operations run in order at the same horizon, at most
+`fusions_per_unit` scalars per unit (default 1; resets do not count),
+before the period's next stage. Each fusion recomputes its innovation
+from the state, as EKF2's loop does, so the delayed state goes through
+the same operations whatever the split: the test
+`spreading_the_scalars_over_units_gives_the_same_estimate_as_fusing_them_together`
+compares one scalar per unit with eight, bit for bit.
+
+Units of a period (counted by the tests at 1 kHz):
+
+| Period | Units | Scalars |
+|---|---|---|
+| no sample | Predict, Control, Height | the barometer's 1 (when a sample is due) |
+| GNSS sample | Predict, Control (velocity north), 4 x Fuse, Height | 5 + 1 |
+| fake position (before GNSS, 5 Hz) | Predict, Control, Height, 2 x Fuse | 2 + 1 |
+| GNSS, two scalars per unit (a 500 Hz loop) | Predict, Control, 2 x Fuse, Height | 5 + 1 |
+
+Seven units fit the ten steps of a 1 kHz period; with two scalars per
+unit five fit a 500 Hz period. No time slip in any test run.
+
+**Worst step, estimated.** The dearest unit is still the prediction,
+134 us (measured). A fusion unit is one scalar, 94 us (measured), plus
+the queue handling (a few comparisons, not measured). The `Control`
+unit adds to its first scalar the decisions: the two aid-status updates
+(about 50 flops), the checks of the timers, the yaw request (a
+quaternion product when one is pending); estimated well under 10 us at
+168 MHz, so about 100 us. The `Height` unit is E2's barometer (one
+scalar) plus the fake-position decision (about 20 flops). As in E2, an
+applied fusion can be followed by the variance-ceiling scalars, which
+the hover runs do not reach. So the filter's share of the worst step is
+the prediction's 134 us, or about 100 us in a fusion unit, plus the
+current half (the output predictor's sample and the push calls, small;
+not measured on the board); at 500 Hz with two scalars per unit, about
+190 us (estimated). Today's estimator's share of the measured 499 us is
+not known on the board, so the new worst step cannot be given as a
+number: it is today's worst step less today's estimator, plus about
+134 us. E9 measures it.
+
+*The cheaper fuse is not done.* The E2 notes' observation stands: the
+triangle can drop from 6 to 2 flops per entry where no state is held,
+and the measured 94 us is about seven times what the flops cost at one
+per cycle, which points at bounds checks and strided writes. Spreading
+already keeps one scalar per step; the cheaper form changes the
+rounding of every update, and is for a package that can measure it on
+the board.
+
+**Measured on the host.**
+
+- RAM (host build): the whole filter 9 640 B (24 states), 9 264 B (22),
+  8 608 B (18), 8 328 B (16); of the growth over E2's 7 256 B, the GNSS
+  queue is 1 560 B (32 entries of 48 B), the checks 96 B, the delayed
+  half grew by 472 B (aid statuses, fake position, the operation queue,
+  timers).
+- Hover in the simulator with IMU, barometer and GNSS (10 Hz, its
+  receiver model, open-loop motors, 20..40 s after the start, heading
+  given once): horizontal position error worst 0.21 m, rms 0.12 m;
+  velocity error worst 0.09 m/s; no numerical fault, no time slip, no
+  receiver fault. The E2 hover with the barometer only: height worst
+  0.39 m (0.42 m before fake position).
+- At rest on the test rig: fake position aligns the tilt within 9 s,
+  GNSS starts when the 10 s of checks have passed.
 
 ## 8. Decisions of the owner (2026-11-24, DL78)
 
@@ -1028,8 +1173,9 @@ had a variant of our own):
 ## What could not be determined from the reading
 
 - The GNSS measurement delay: no `EKF2_GPS_DELAY` exists among the EKF2
-  parameter files of the checkout read; where EKF2 takes it from is
-  found in E3.
+  parameter files of the checkout read. **Found in E3:** PX4's sensors
+  module removes `SENS_GNSS0_DELAY` (110 ms) from the sample's time
+  before EKF2, which removes half a filter period more (DL147).
 - The exact process noise of the terrain state and the yaw rotation
   sequence switch near 90 degrees of pitch: read in the packages that
   build them (E6, E5).

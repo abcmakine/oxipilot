@@ -403,12 +403,14 @@ pseudo-measurement), vertical. Modes and arming check these flags.
 
 ## The EKF2 filter (not yet in use)
 
-> **Not in use.** Packages E1 and E2 of ADR-0041 wrote the new filter
-> beside today's: E1 the state layout and the covariance arithmetic, E2
-> the delayed filter with the IMU and the barometer; nothing in the core
-> calls it until E7. The equations, as implemented, are ADR-0041 part 5;
-> the measured cost part 4; every E2 behaviour with the EKF2 rule it
-> follows is the ADR's "E2 notes".
+> **Not in use.** Packages E1, E2 and E3 of ADR-0041 wrote the new
+> filter beside today's: E1 the state layout and the covariance
+> arithmetic, E2 the delayed filter with the IMU and the barometer, E3
+> GNSS (quality checks, position and velocity fusion, resets, dead
+> reckoning); nothing in the core calls it until E7. The equations, as
+> implemented, are ADR-0041 part 5; the measured cost part 4; every E2
+> and E3 behaviour with the EKF2 rule it follows is in the ADR's "E2
+> notes" and "E3 notes".
 
 Module `core_estimator::ekf`:
 
@@ -423,6 +425,10 @@ Module `core_estimator::ekf`:
 | `init.rs` | the tilt alignment (filtered specific force onto up, within 0.8..1.2 g and below 15 deg/s) and EKF2's initial variances |
 | `baro.rs` | barometer height at the horizon: gate, start, reset after 5 s or 0.5 s of bad vertical acceleration, the ground-effect dead zone (4 m) |
 | `health.rs` | variance and state limits, the numerical-fault reset, bias-learning inhibition, the clipping and bad-vertical-acceleration checks |
+| `checks.rs` | PX4's GNSS quality checks on every receiver sample (fix, satellites, PDOP, accuracies, spoofing, jamming, drift at rest), strict and relaxed, and the 10 s of passing before a receiver is used |
+| `gnss.rs` | GNSS velocity and horizontal position at the horizon: the receiver delay, the gates, start, fusion, the reset or stop after 7 s, `GPS_MODE` 0 and 1, the receiver fault; the queue of scalar operations |
+| `reset.rs` | the horizontal velocity, horizontal position and yaw resets with their deltas, and the local origin |
+| `aiding.rs` | fake position (which aligns the tilt before GNSS), the dead-reckoning status, the position and velocity accuracy and the valid flags with their hysteresis |
 | `filter.rs` | `Ekf<N>`: the current half, the delayed half, the queues and the correction between them, and the schedule of one unit per step |
 | `magtable.rs`, `magmodel.rs` | the world magnetic model's three 19 x 37 tables (**placeholder values** until E4 generates them) and the bilinear lookup |
 
@@ -453,9 +459,11 @@ detector's in-air and ground-effect flags the same way.
 takes the oldest period and runs its units, one per call: `Predict` (the
 alignment filters, the tilt alignment on the first still period, the
 bias-learning inhibition, the state and covariance prediction) and
-`Control` (the system flags, the tilt monitor, the vertical
-accelerometer health, the ground-effect flag, the barometer). After the
-last unit it writes the correction: the delayed state and its time. The
+`Control` (the system flags, the tilt monitor, the heading request and
+the GNSS control, E3) and `Height` (the vertical accelerometer health,
+the ground-effect flag, the barometer, then fake position); scalar
+fusions a unit has queued run in `Fuse` units in between (E3, below).
+After the last unit it writes the correction: the delayed state and its time. The
 next `on_imu` or `output` applies it to the output predictor, which
 compares it with its stored output of the same instant and pulls the
 whole history and the current output towards it. If the units fall
@@ -463,9 +471,47 @@ behind, the queue grows past 20 and the excess is reported as the time
 slip.
 
 With the IMU and the barometer only, the height and vertical velocity
-are observed; the tilt and the horizontal states are not (EKF2 levels
-the tilt with GNSS, fake position or gravity fusion, none of which E2
-has): the tilt-aligned flag is not set and the horizontal velocity
-drifts. In the simulator's open-loop hover the height stays within
-0.42 m of the truth over 30 s (`sim/runner`,
+are observed; the horizontal states are held by fake position (E3), which
+also levels the tilt as EKF2 does before GNSS. In the simulator's
+open-loop hover the height stays within 0.39 m of the truth over 30 s
+(`sim/runner`,
 `ekf2_filter_with_imu_and_barometer_holds_the_height_of_a_hover`).
+
+### GNSS (E3)
+
+A receiver sample goes to `Ekf::push_gnss` with what the vehicle is
+doing (armed, in air, at rest). PX4's quality checks run on it first:
+the strict set against the `GNSS_REQ_*` thresholds must pass for 10 s
+before the receiver is used; once it has, in flight a strict failure
+falls back to fixed relaxed limits. The sample then enters the queue
+with its time less the receiver delay (110 ms, PX4's
+`SENS_GNSS0_DELAY`) and half a period.
+
+At the horizon the `Control` unit takes it. Velocity and position are
+used only with the tilt and the yaw aligned (until the compass package,
+the caller gives the heading with `Ekf::align_yaw`). The velocity is
+fused with variance `max(sacc, 0.3 m/s)^2` (the down axis 1.5^2 times
+that), the position with `max(hacc, 0.5 m)^2`, both behind 5-SD gates;
+the first position fixes the local origin. Seven seconds without a
+fusion reset the source to the receiver in `GPS_MODE` 0, and the reset
+delta is reported (`Status::resets`); in `GPS_MODE` 1 a refused
+position is not reset while the velocity still fuses: the receiver is
+marked faulty and the filter dead-reckons until it agrees again.
+
+The horizontal solution is valid while GNSS aided within the last
+second, and for `NOAID_TOUT` (5 s) of dead reckoning after; on top, the
+accuracy test of ADR-0037 with PX4's hysteresis: valid below 3 m (the
+root of the north and east variances) after a second of passing, kept
+up to 7.5 m. The velocity flag uses 1 m/s the same way.
+
+**Schedule.** The control decides in one unit and queues its scalar
+fusions and resets in EKF2's order; they run one scalar per unit
+(`Config::fusions_per_unit`), so no step carries more than one
+94 us scalar or the 134 us prediction (the F405's measured costs). A
+GNSS period is seven units at 1 kHz, five with two scalars per unit at
+500 Hz; the estimate is the same either way. Measured on the host: in
+the simulator's hover with GNSS, the horizontal position within 0.21 m
+of the truth and the velocity within 0.09 m/s
+(`ekf2_filter_with_gnss_holds_position_and_velocity_in_a_hover`); the
+filter's RAM is 9 640 B for 24 states. ADR-0037's tests run against
+the new filter in `ekf/tests_e3.rs`.
