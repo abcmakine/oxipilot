@@ -5,3 +5,4 @@
 *.jpg binary
 *.oxl binary
 *.x text eol=lf
+*.oxp binary
