@@ -8,32 +8,46 @@
 //! owns all four and makes the calls.
 //!
 //! **Calls** (part 6): [`Ekf::on_imu`] every IMU sample;
-//! [`Ekf::push_baro`] and [`Ekf::push_flags`] when a sample arrives;
+//! [`Ekf::push_baro`], [`Ekf::push_gnss`] and [`Ekf::push_flags`] (or
+//! [`Ekf::push_system_flags`]) when a sample arrives;
 //! [`Ekf::run_delayed_unit`] at most once per step; [`Ekf::output`] and
 //! [`Ekf::status`] every step.
 //!
 //! **Schedule.** The delayed half starts a period when the IMU queue
 //! holds the horizon's length of entries (`max(2, ceil(DELAY_MAX /
 //! PREDICT_US))`, 20 at the defaults): the oldest entry is taken, and its
-//! time is the fusion horizon. A period is a fixed list of units in EKF2's
-//! order, one unit per call: in E2 [`Unit::Predict`] (alignment, bias
-//! inhibition, the state and covariance prediction) and [`Unit::Control`]
-//! (system flags, the tilt-alignment monitor, the height: vertical
-//! accelerometer health, ground effect, barometer). After the last unit
-//! the correction is written. When the units of a period run late, the
-//! queue grows past the horizon; the excess at a period's start is the
-//! time slip (EKF2's `time_slip`, here in queue entries times the period).
+//! time is the fusion horizon. A period is a list of units in EKF2's
+//! order, one unit per call: [`Unit::Predict`] (alignment, bias
+//! inhibition, the state and covariance prediction), [`Unit::Control`]
+//! (system flags, the tilt-alignment monitor, the heading request, the
+//! GNSS control, E3) and [`Unit::Height`] (vertical accelerometer health,
+//! ground effect, barometer, then fake position). A stage that queues
+//! scalar fusions runs at most [`Config::fusions_per_unit`] of them in its
+//! own unit and the rest in [`Unit::Fuse`] units before the next stage
+//! (ADR-0041, E3 notes). After the last unit the correction is written.
+//! When the units of a period run late, the queue grows past the horizon;
+//! the excess at a period's start is the time slip (EKF2's `time_slip`,
+//! here in queue entries times the period).
+//!
+//! **GNSS** ([`Ekf::push_gnss`]): PX4's quality checks run on the sample
+//! in the current half, which queues it with the result (`checks.rs`,
+//! `gnss.rs`). [`Ekf::align_yaw`] gives the heading until E5.
 
 use super::Delayed;
+use super::aiding::{AccuracyTest, FakePos};
 use super::baro::{BaroControl, BaroEntry, pressure_height_m};
 use super::buffer::{BUFFER_LEN, Ring, Stamped};
+use super::checks::{CHECK_SACC, CheckConfig, CheckContext, GnssChecks, GnssInput};
 use super::covariance::Inhibit;
 use super::covariance::Noise;
+use super::gnss::{GnssControl, GnssEntry, GnssMode, Ops};
 use super::health::{BADACC_BIAS_PNOISE_MPS2, FilterFaults, Health, limit_velocity};
 use super::imu::{DownSampler, ImuEntry, ImuInput};
 use super::init::Alignment;
 use super::output::{DelayedState, OutputPredictor, OutputSample};
 use super::state::Nominal;
+use core_math::QuatExt;
+use core_types::geo::LocalOrigin;
 use core_types::{Quat, Vec3};
 
 /// Which sensor is the height reference (`EKF2_HGT_REF`). E2 implements
@@ -108,6 +122,32 @@ pub struct Config {
     pub terr_grad: f32,
     /// The IMU and bias process noise.
     pub noise: Noise,
+    /// `EKF2_GPS_CTRL` bits: 1 horizontal position, 2 height (not fused
+    /// in E3), 4 velocity.
+    pub gps_ctrl: u8,
+    /// `EKF2_GPS_MODE`.
+    pub gps_mode: GnssMode,
+    /// `EKF2_GPS_P_GATE`, SD.
+    pub gps_p_gate_sd: f32,
+    /// `EKF2_GPS_V_GATE`, SD.
+    pub gps_v_gate_sd: f32,
+    /// The receiver's measurement delay (PX4's `SENS_GNSS0_DELAY`), ms.
+    pub gnss_delay_ms: f32,
+    /// `EKF2_NOAID_TOUT`, us.
+    pub noaid_tout_us: u64,
+    /// `EKF2_NOAID_NOISE`, m.
+    pub noaid_noise_m: f32,
+    /// The GNSS quality checks (`GNSS_CHECK`, `GNSS_REQ_*`).
+    pub gnss_checks: CheckConfig,
+    /// Horizontal position accuracy for the valid flag, m (ADR-0037's
+    /// `EPH_VALID_M`; PX4's `COM_POS_FS_EPH` is 5 m, DL145).
+    pub eph_valid_m: f32,
+    /// Horizontal velocity accuracy for the valid flag, m/s (PX4's
+    /// `COM_VEL_FS_EVH`).
+    pub evh_valid_mps: f32,
+    /// Scalar fusions a delayed unit may run (the schedule of ADR-0041
+    /// part 6 and the E3 notes; not an EKF2 setting).
+    pub fusions_per_unit: u8,
 }
 
 impl Config {
@@ -142,6 +182,17 @@ impl Config {
         terr_noise_mps: 5.0,
         terr_grad: 0.5,
         noise: Noise::EKF2,
+        gps_ctrl: 7,
+        gps_mode: GnssMode::Auto,
+        gps_p_gate_sd: 5.0,
+        gps_v_gate_sd: 5.0,
+        gnss_delay_ms: 110.0,
+        noaid_tout_us: 5_000_000,
+        noaid_noise_m: 10.0,
+        gnss_checks: CheckConfig::PX4,
+        eph_valid_m: 3.0,
+        evh_valid_mps: 1.0,
+        fusions_per_unit: 1,
     };
 
     /// The filter period, s.
@@ -198,6 +249,8 @@ pub struct FlagsEntry {
     pub in_air: bool,
     /// The land detector says the vehicle is in ground effect.
     pub gnd_effect: bool,
+    /// The land detector says the vehicle is at rest.
+    pub at_rest: bool,
 }
 
 impl FlagsEntry {
@@ -206,6 +259,7 @@ impl FlagsEntry {
         t_us: 0,
         in_air: false,
         gnd_effect: false,
+        at_rest: false,
     };
 }
 
@@ -225,6 +279,13 @@ pub struct Queues {
     pub baro: Ring<BaroEntry, BUFFER_LEN>,
     /// System flags.
     pub flags: Ring<FlagsEntry, BUFFER_LEN>,
+    /// GNSS samples.
+    pub gnss: Ring<GnssEntry, BUFFER_LEN>,
+    /// Current time of the last GNSS push, us (0: none).
+    pub gnss_last_push_us: u64,
+    /// A heading for the filter to take (yaw, rad, and its variance), until
+    /// the magnetometer's yaw alignment exists (E5, DL146).
+    pub yaw_request: Option<(f32, f32)>,
     /// Time of the newest IMU sample, us.
     pub time_latest_us: u64,
     /// Current time of the last barometer push, us (0: none).
@@ -249,6 +310,24 @@ pub struct Resets {
     pub vel_d_sum_mps: f32,
     /// Delta of the last vertical velocity reset, m/s.
     pub vel_d_last_mps: f32,
+    /// Horizontal position resets.
+    pub pos_ne_count: u32,
+    /// Sum of every horizontal position reset's delta, north and east, m.
+    pub pos_ne_sum_m: [f32; 2],
+    /// Delta of the last horizontal position reset, m.
+    pub pos_ne_last_m: [f32; 2],
+    /// Horizontal velocity resets.
+    pub vel_ne_count: u32,
+    /// Sum of every horizontal velocity reset's delta, m/s.
+    pub vel_ne_sum_mps: [f32; 2],
+    /// Delta of the last horizontal velocity reset, m/s.
+    pub vel_ne_last_mps: [f32; 2],
+    /// Yaw resets.
+    pub yaw_count: u32,
+    /// Sum of every yaw reset's delta, rad.
+    pub yaw_sum_rad: f32,
+    /// Delta of the last yaw reset, rad.
+    pub yaw_last_rad: f32,
 }
 
 /// What the delayed half reports (the status layer's delayed part).
@@ -288,6 +367,47 @@ pub struct DelayedStatus {
     pub pos_d_var_m2: f32,
     /// Variance of the vertical velocity, (m/s)^2.
     pub vel_d_var_m2s2: f32,
+    /// EKF2's `yaw_align`.
+    pub yaw_align: bool,
+    /// EKF2's `heading_observable`.
+    pub heading_observable: bool,
+    /// EKF2's `gnss_pos`: GNSS horizontal position fused.
+    pub gnss_pos: bool,
+    /// EKF2's `gnss_vel`: GNSS velocity fused.
+    pub gnss_vel: bool,
+    /// EKF2's `gnss_fault`.
+    pub gnss_fault: bool,
+    /// The last GNSS sample taken passed the quality checks.
+    pub gnss_usable: bool,
+    /// EKF2's `fake_pos`.
+    pub fake_pos: bool,
+    /// EKF2's `valid_fake_pos`.
+    pub valid_fake_pos: bool,
+    /// EKF2's `inertial_dead_reckoning`.
+    pub inertial_dead_reckoning: bool,
+    /// The dead-reckoning time (`NOAID_TOUT`) is exceeded.
+    pub dead_reckoning_exceeded: bool,
+    /// The horizontal position is valid (aiding, `NOAID_TOUT`, the
+    /// accuracy test).
+    pub horizontal_position_valid: bool,
+    /// The horizontal velocity is valid (likewise).
+    pub horizontal_velocity_valid: bool,
+    /// The horizontal position is valid and the origin is set.
+    pub global_position_valid: bool,
+    /// Horizontal position accuracy, m (EKF2's `eph`).
+    pub eph_m: f32,
+    /// Horizontal velocity accuracy, m/s (EKF2's `evh`).
+    pub evh_mps: f32,
+    /// GNSS velocity innovations, m/s.
+    pub gnss_vel_innov_mps: [f32; 3],
+    /// GNSS velocity test ratios.
+    pub gnss_vel_test_ratio: [f32; 3],
+    /// GNSS position innovations, m.
+    pub gnss_pos_innov_m: [f32; 2],
+    /// GNSS position test ratios.
+    pub gnss_pos_test_ratio: [f32; 2],
+    /// The local origin (fixed by the first GNSS position reset).
+    pub origin: Option<LocalOrigin>,
 }
 
 /// Delayed half to current half: the delayed state of the last completed
@@ -323,8 +443,13 @@ pub struct Current {
     applied_align_seq: u32,
     applied_pos_d_sum_m: f32,
     applied_vel_d_sum_mps: f32,
+    applied_pos_ne_sum_m: [f32; 2],
+    applied_vel_ne_sum_mps: [f32; 2],
+    applied_yaw_sum_rad: f32,
     /// An IMU sample has arrived (EKF2's interface initialisation).
     started: bool,
+    /// The GNSS quality checks (PX4 runs them before EKF2).
+    pub gnss_checks: GnssChecks,
 }
 
 /// The units of a period, in EKF2's order (part 6); later packages insert
@@ -335,9 +460,22 @@ pub enum Unit {
     Idle,
     /// Alignment, bias inhibition, state and covariance prediction.
     Predict,
-    /// System flags, the tilt monitor, the height sources.
+    /// System flags, the tilt monitor, the heading request, the GNSS
+    /// control (and the first queued scalars).
     Control,
+    /// Queued scalar fusions and resets (GNSS, fake position).
+    Fuse,
+    /// The height sources (vertical accelerometer health, ground effect,
+    /// barometer), then fake position and, when nothing is left queued,
+    /// the dead-reckoning status and the correction.
+    Height,
 }
+
+/// Stages of a period (the units of [`Unit`] in EKF2's order).
+const STAGE_PREDICT: u8 = 0;
+const STAGE_CONTROL: u8 = 1;
+const STAGE_HEIGHT: u8 = 2;
+const STAGE_END: u8 = 3;
 
 /// The delayed half.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -368,10 +506,37 @@ pub struct DelayedHalf<const N: usize> {
     pub time_last_hgt_fuse_us: u64,
     /// Time ground effect was last reported, us.
     pub time_last_gnd_effect_on_us: u64,
-    /// EKF2's `heading_observable` (false until yaw aiding exists, E5).
+    /// EKF2's `heading_observable`: north-east aiding while not at rest
+    /// (yaw aiding arrives with E5).
     pub heading_observable: bool,
     /// Incremented when the filter aligned.
     align_seq: u32,
+    /// GNSS control.
+    pub gnss: GnssControl,
+    /// Fake position.
+    pub fake: FakePos,
+    /// Operations queued for the period's units.
+    pub ops: Ops,
+    /// The local origin.
+    pub origin: Option<LocalOrigin>,
+    /// Horizon time of the last horizontal velocity fusion or reset, us.
+    pub time_last_hor_vel_fuse_us: u64,
+    /// Horizon time of the last horizontal position fusion or reset, us.
+    pub time_last_hor_pos_fuse_us: u64,
+    /// EKF2's `_time_last_horizontal_aiding`, us.
+    pub time_last_horizontal_aiding_us: u64,
+    /// Horizon time of the last heading reset, us.
+    pub time_last_heading_fuse_us: u64,
+    /// EKF2's `_horizontal_deadreckon_time_exceeded`.
+    pub dr_exceeded: bool,
+    /// `yaw_align` at the end of the previous period.
+    pub yaw_align_prev: bool,
+    /// At rest (from the system flags).
+    pub at_rest: bool,
+    /// The horizontal position accuracy test.
+    pub pos_accuracy: AccuracyTest,
+    /// The horizontal velocity accuracy test.
+    pub vel_accuracy: AccuracyTest,
 }
 
 /// The output at the current time (the filtered layer's source).
@@ -403,6 +568,10 @@ pub struct Status {
     pub tracking_error: [f32; 3],
     /// IMU periods lost because the queue was full.
     pub imu_dropped: u32,
+    /// Enabled strict GNSS checks that failed on the last sample.
+    pub gnss_check_fail_flags: u16,
+    /// The last GNSS sample passed the checks.
+    pub gnss_checks_passed: bool,
 }
 
 /// The filter: both halves, the queues and the correction.
@@ -435,13 +604,20 @@ impl<const N: usize> Ekf<N> {
                 applied_align_seq: 0,
                 applied_pos_d_sum_m: 0.0,
                 applied_vel_d_sum_mps: 0.0,
+                applied_pos_ne_sum_m: [0.0; 2],
+                applied_vel_ne_sum_mps: [0.0; 2],
+                applied_yaw_sum_rad: 0.0,
                 started: false,
+                gnss_checks: GnssChecks::new(),
             },
             queues: Queues {
                 // The horizon plus room for periods that start late.
                 imu: Ring::new(ImuEntry::ZERO, BUFFER_LEN),
                 baro: Ring::new(BaroEntry::ZERO, obs_len),
                 flags: Ring::new(FlagsEntry::ZERO, obs_len),
+                gnss: Ring::new(GnssEntry::ZERO, obs_len),
+                gnss_last_push_us: 0,
+                yaw_request: None,
                 time_latest_us: 0,
                 baro_last_push_us: 0,
                 imu_dropped: 0,
@@ -462,6 +638,25 @@ impl<const N: usize> Ekf<N> {
                 time_last_gnd_effect_on_us: 0,
                 heading_observable: false,
                 align_seq: 0,
+                gnss: GnssControl::new(),
+                fake: FakePos::new(),
+                ops: Ops::new(),
+                origin: None,
+                time_last_hor_vel_fuse_us: 0,
+                time_last_hor_pos_fuse_us: 0,
+                time_last_horizontal_aiding_us: 0,
+                time_last_heading_fuse_us: 0,
+                dr_exceeded: true,
+                yaw_align_prev: false,
+                at_rest: false,
+                pos_accuracy: AccuracyTest {
+                    valid: false,
+                    time_last_fail_us: 0,
+                },
+                vel_accuracy: AccuracyTest {
+                    valid: false,
+                    time_last_fail_us: 0,
+                },
             },
             correction: Correction {
                 seq: 0,
@@ -529,8 +724,14 @@ impl<const N: usize> Ekf<N> {
     }
 
     /// System flags from the land detector (current half), spaced as the
-    /// observations are.
+    /// observations are; not at rest.
     pub fn push_flags(&mut self, t_us: u64, in_air: bool, gnd_effect: bool) {
+        self.push_system_flags(t_us, in_air, gnd_effect, false);
+    }
+
+    /// System flags from the land detector with its at-rest state (current
+    /// half), spaced as the observations are.
+    pub fn push_system_flags(&mut self, t_us: u64, in_air: bool, gnd_effect: bool, at_rest: bool) {
         if !self.current.started {
             return;
         }
@@ -541,7 +742,57 @@ impl<const N: usize> Ekf<N> {
                 t_us,
                 in_air,
                 gnd_effect,
+                at_rest,
             });
+        }
+    }
+
+    /// A GNSS sample (current half): PX4's quality checks run on it
+    /// (`checks.rs`); then, once the filter has started, it enters the
+    /// queue with the result, its time less the receiver delay and half
+    /// the average filter period, if it is at least the minimum interval
+    /// after the newest. Returns the checks' result.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "delays in us are small and positive"
+    )]
+    pub fn push_gnss(&mut self, g: &GnssInput, ctx: CheckContext) -> bool {
+        let cc = self.cfg.gnss_checks;
+        let usable = self.current.gnss_checks.run(&cc, g, ctx);
+        if !self.current.started {
+            return usable;
+        }
+        let sacc_passes_strict = cc.enabled() & CHECK_SACC == 0 || g.sacc_mps <= cc.req_sacc_mps;
+        let shift = (self.cfg.gnss_delay_ms.max(0.0) * 1000.0
+            + self.correction.dt_ekf_avg_s.max(0.0) * 5e5) as u64;
+        let t = g.t_us.saturating_sub(shift);
+        let q = &mut self.queues;
+        let newest = q.gnss.newest().map_or(0, |b| b.t_us);
+        if q.gnss.is_empty() || t >= newest + self.current.min_obs_interval_us {
+            q.gnss.push(GnssEntry {
+                t_us: t,
+                lat_1e7: g.lat_1e7,
+                lon_1e7: g.lon_1e7,
+                alt_mm: g.alt_mm,
+                vel_ned_mps: g.vel_ned_mps,
+                hacc_m: g.hacc_m,
+                sacc_mps: g.sacc_mps,
+                usable,
+                sacc_passes_strict,
+            });
+            q.gnss_last_push_us = q.time_latest_us;
+        }
+        usable
+    }
+
+    /// A heading for the filter (current half): the yaw, rad, and its
+    /// variance, rad^2, taken at the next period (EKF2's
+    /// `resetQuatStateYaw`; it sets `yaw_align`). Until the magnetometer
+    /// package (E5) this is how the yaw is aligned (DL146).
+    pub fn align_yaw(&mut self, yaw_rad: f32, var_rad2: f32) {
+        if yaw_rad.is_finite() {
+            self.queues.yaw_request = Some((yaw_rad, var_rad2));
         }
     }
 
@@ -558,6 +809,27 @@ impl<const N: usize> Ekf<N> {
             c.out.align(&k.x);
             c.applied_pos_d_sum_m = k.resets.pos_d_sum_m;
             c.applied_vel_d_sum_mps = k.resets.vel_d_sum_mps;
+            c.applied_pos_ne_sum_m = k.resets.pos_ne_sum_m;
+            c.applied_vel_ne_sum_mps = k.resets.vel_ne_sum_mps;
+            c.applied_yaw_sum_rad = k.resets.yaw_sum_rad;
+        }
+        let dyaw = k.resets.yaw_sum_rad - c.applied_yaw_sum_rad;
+        if dyaw != 0.0 {
+            c.out
+                .reset_quat(Quat::from_rotvec(Vec3::new(0.0, 0.0, dyaw)));
+            c.applied_yaw_sum_rad = k.resets.yaw_sum_rad;
+        }
+        let dn = k.resets.pos_ne_sum_m[0] - c.applied_pos_ne_sum_m[0];
+        let de = k.resets.pos_ne_sum_m[1] - c.applied_pos_ne_sum_m[1];
+        if dn != 0.0 || de != 0.0 {
+            c.out.reset_pos_ne([dn, de]);
+            c.applied_pos_ne_sum_m = k.resets.pos_ne_sum_m;
+        }
+        let dvn = k.resets.vel_ne_sum_mps[0] - c.applied_vel_ne_sum_mps[0];
+        let dve = k.resets.vel_ne_sum_mps[1] - c.applied_vel_ne_sum_mps[1];
+        if dvn != 0.0 || dve != 0.0 {
+            c.out.reset_vel_ne([dvn, dve]);
+            c.applied_vel_ne_sum_mps = k.resets.vel_ne_sum_mps;
         }
         let dz = k.resets.pos_d_sum_m - c.applied_pos_d_sum_m;
         if dz != 0.0 {
@@ -595,6 +867,11 @@ impl<const N: usize> Ekf<N> {
             resets: self.correction.resets,
             tracking_error: self.current.out.tracking_error,
             imu_dropped: self.queues.imu_dropped,
+            gnss_check_fail_flags: self
+                .current
+                .gnss_checks
+                .strict_failures(&self.cfg.gnss_checks),
+            gnss_checks_passed: self.current.gnss_checks.passed,
         }
     }
 
@@ -620,24 +897,48 @@ impl<const N: usize> Ekf<N> {
                 let Some(e) = q.imu.pop_oldest() else {
                     return Unit::Idle;
                 };
-                (e, 0)
+                (e, STAGE_PREDICT)
             }
         };
+        // Operations queued by an earlier stage run before the next stage.
+        if !dh.ops.is_empty() {
+            dh.run_ops(&cfg, cfg.fusions_per_unit.max(1));
+            if dh.ops.is_empty() && unit == STAGE_END {
+                dh.period = None;
+                dh.finish_period(&cfg);
+                self.correction = dh.correction(self.correction.seq.wrapping_add(1));
+            }
+            return Unit::Fuse;
+        }
         match unit {
-            0 => {
+            STAGE_PREDICT => {
                 dh.time_delayed_us = entry.t_us;
                 if dh.unit_predict(&cfg, &entry) {
-                    dh.period = Some((entry, 1));
+                    dh.period = Some((entry, STAGE_CONTROL));
                 } else {
                     dh.period = None;
                 }
                 Unit::Predict
             }
-            _ => {
+            STAGE_CONTROL => {
                 dh.unit_control(&cfg, q, &entry);
-                dh.period = None;
-                self.correction = dh.correction(self.correction.seq.wrapping_add(1));
+                dh.period = Some((entry, STAGE_HEIGHT));
+                dh.run_ops(&cfg, cfg.fusions_per_unit.max(1));
                 Unit::Control
+            }
+            _ => {
+                // The barometer's scalar counts against the unit's budget.
+                dh.unit_height(&cfg, q, &entry);
+                dh.control_fake_pos(&cfg);
+                dh.run_ops(&cfg, cfg.fusions_per_unit.saturating_sub(1));
+                if dh.ops.is_empty() {
+                    dh.period = None;
+                    dh.finish_period(&cfg);
+                    self.correction = dh.correction(self.correction.seq.wrapping_add(1));
+                } else {
+                    dh.period = Some((entry, STAGE_END));
+                }
+                Unit::Height
             }
         }
     }
@@ -708,10 +1009,12 @@ impl<const N: usize> DelayedHalf<N> {
         self.align_seq = self.align_seq.wrapping_add(1);
     }
 
-    /// The control unit: system flags, tilt monitor, height.
+    /// The control unit: system flags, tilt monitor, the heading request,
+    /// the GNSS control.
     fn unit_control(&mut self, cfg: &Config, q: &mut Queues, e: &ImuEntry) {
         if let Some(f) = q.flags.pop_first_older_than(e.t_us) {
             self.status.in_air = f.in_air;
+            self.at_rest = f.at_rest;
             if f.gnd_effect {
                 self.status.gnd_effect = true;
                 self.time_last_gnd_effect_on_us = self.time_delayed_us;
@@ -723,14 +1026,62 @@ impl<const N: usize> DelayedHalf<N> {
                 self.status.tilt_align = true;
             }
         }
+        if let Some((yaw, var)) = q.yaw_request.take() {
+            self.reset_yaw(yaw, var);
+            self.status.yaw_align = true;
+        }
+        self.control_gnss(cfg, q, e);
+    }
+
+    /// The height unit: vertical accelerometer health, ground effect,
+    /// barometer.
+    fn unit_height(&mut self, cfg: &Config, q: &mut Queues, e: &ImuEntry) {
         self.check_vertical_accel_health(e);
         self.update_ground_effect();
         self.control_baro(cfg, q, e);
-        self.heading_observable = false;
+    }
+
+    /// Runs queued operations in order, at most `budget` scalar fusions
+    /// (resets do not count).
+    fn run_ops(&mut self, cfg: &Config, budget: u8) {
+        let mut budget = budget;
+        while let Some(op) = self.ops.peek() {
+            if op.is_fusion() {
+                if budget == 0 {
+                    break;
+                }
+                budget -= 1;
+            }
+            let _ = self.ops.pop();
+            self.run_gnss_op(cfg, op);
+        }
+    }
+
+    /// The end of a period: the dead-reckoning status and validity, the
+    /// heading observability for the next period.
+    fn finish_period(&mut self, cfg: &Config) {
+        self.update_dead_reckoning(cfg);
+        // North-east aiding constrains the heading only when not at rest
+        // (EKF2's `heading_observable`; yaw aiding is E5's).
+        self.heading_observable = self.horizontal_aiding_active() && !self.at_rest;
+        self.yaw_align_prev = self.status.yaw_align;
     }
 
     /// The correction after a period's last unit.
     fn correction(&mut self, seq: u32) -> Correction {
+        let g = self.gnss;
+        self.status.heading_observable = self.heading_observable;
+        self.status.gnss_pos = g.fusing_pos;
+        self.status.gnss_vel = g.fusing_vel;
+        self.status.gnss_fault = g.fault;
+        self.status.gnss_usable = g.usable;
+        self.status.fake_pos = self.fake.fake_pos;
+        self.status.valid_fake_pos = self.fake.valid_fake_pos;
+        self.status.gnss_vel_innov_mps = g.vel.innovation;
+        self.status.gnss_vel_test_ratio = g.vel.test_ratio;
+        self.status.gnss_pos_innov_m = g.pos.innovation;
+        self.status.gnss_pos_test_ratio = g.pos.test_ratio;
+        self.status.origin = self.origin;
         let x = &self.d.x;
         self.status.accel_bias_inhibit = self.health.accel_bias_inhibit;
         self.status.bad_acc_vertical = self.health.bad_acc_vertical;

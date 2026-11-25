@@ -268,6 +268,10 @@ pub struct Periph {
     /// against `[clock]`.
     #[serde(default)]
     pub clock: Option<String>,
+    /// USB OTG only: the chip's own VBUS sense pin (`PA9`), OxiBoot's
+    /// default when the board image names none (ADR-0042 part 4).
+    #[serde(default)]
+    pub vbus: Option<String>,
     /// Compared with the manufacturer's document.
     #[serde(default)]
     pub verified: bool,

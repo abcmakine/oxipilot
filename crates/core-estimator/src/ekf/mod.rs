@@ -22,26 +22,39 @@
 //!   inhibition, bad accelerometer (E2).
 //! - [`filter`]: the filter behind the boundary of ADR-0041 part 6:
 //!   both halves, the queues, the correction (E2).
+//! - [`checks`]: PX4's GNSS quality checks and the 10 s start (E3).
+//! - [`gnss`]: GNSS position and velocity fusion, `GPS_MODE`, the
+//!   queued scalar operations (E3).
+//! - [`reset`]: horizontal velocity, position and yaw resets with their
+//!   deltas, the local origin (E3).
+//! - [`aiding`]: fake position, dead reckoning, the validity and accuracy
+//!   of the horizontal solution (E3; fake position planned for E6).
 //! - [`magtable`], [`magmodel`]: the world magnetic model tables
 //!   (placeholder values) and their lookup.
 
+pub mod aiding;
 pub mod baro;
 pub mod buffer;
+pub mod checks;
 pub mod covariance;
 pub mod filter;
 pub mod fuse;
+pub mod gnss;
 pub mod health;
 pub mod imu;
 pub mod init;
 pub mod magmodel;
 pub mod magtable;
 pub mod output;
+pub mod reset;
 pub mod state;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_e2;
+#[cfg(test)]
+mod tests_e3;
 
 #[cfg(any(
     all(feature = "ekf-22", feature = "ekf-18"),

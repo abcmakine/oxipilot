@@ -219,6 +219,30 @@ impl OutputPredictor {
         self.for_all(|e| e.pos_ned_m.z += delta_m);
     }
 
+    /// A horizontal velocity reset by `delta_mps` (north, east).
+    pub fn reset_vel_ne(&mut self, delta_mps: [f32; 2]) {
+        self.for_all(|e| {
+            e.vel_ned_mps.x += delta_mps[0];
+            e.vel_ned_mps.y += delta_mps[1];
+        });
+    }
+
+    /// A horizontal position reset by `delta_m` (north, east).
+    pub fn reset_pos_ne(&mut self, delta_m: [f32; 2]) {
+        self.for_all(|e| {
+            e.pos_ned_m.x += delta_m[0];
+            e.pos_ned_m.y += delta_m[1];
+        });
+    }
+
+    /// An attitude reset by the NED-frame rotation `q_change` (EKF2's
+    /// `resetQuaternion`): the history, the output and the attitude
+    /// correction turn with it.
+    pub fn reset_quat(&mut self, q_change: Quat) {
+        self.for_all(|e| e.q = q_change.compose(e.q).normalize());
+        self.delta_angle_corr_ned_rad = q_change.rotate(self.delta_angle_corr_ned_rad);
+    }
+
     /// EKF2's correction with the delayed state `x`.
     #[allow(clippy::cast_precision_loss, reason = "time differences are small")]
     pub fn correct(&mut self, x: &DelayedState, tau_vel_s: f32, tau_pos_s: f32) {

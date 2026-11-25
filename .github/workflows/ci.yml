@@ -73,3 +73,5 @@ jobs:
         run: bash tools/ci/kapilar.sh docs
       - name: JSBSim bridge
         run: bash tools/ci/kapilar.sh jsbsim
+      - name: OxiBoot (host tests, build and size)
+        run: bash tools/ci/kapilar.sh oxiboot

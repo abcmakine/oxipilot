@@ -263,8 +263,11 @@ fn tilt_alignment_and_initial_variances<const N: usize>() {
         p[POS + 2][POS + 2] > 12.25 && p[POS + 2][POS + 2] < 12.4,
         "N={N}"
     );
-    // The output is aligned to the delayed solution with the correction.
-    r.step(Vec3::ZERO, f, [false; 3], None);
+    // The output is aligned to the delayed solution with the correction,
+    // written after the period's last unit (within one period of steps).
+    for _ in 0..10 {
+        r.step(Vec3::ZERO, f, [false; 3], None);
+    }
     let o = r.f.output();
     let e = (o.q.rotate_inv(down) - q_true.rotate_inv(down))
         .abs()
@@ -400,8 +403,15 @@ fn units_run_in_ekf2_order_one_per_call() {
     r.unit_every = u64::MAX;
     r.rest(0.25, None);
     let f = &mut r.f;
+    let seq0 = f.correction.seq;
     assert_eq!(f.run_delayed_unit(), Unit::Predict);
     assert_eq!(f.run_delayed_unit(), Unit::Control);
+    assert_eq!(f.correction.seq, seq0, "no correction before the last unit");
+    assert_eq!(f.run_delayed_unit(), Unit::Height);
+    // Fake position (EKF2 aligns the tilt with it) may queue scalars.
+    while f.correction.seq == seq0 {
+        assert_eq!(f.run_delayed_unit(), Unit::Fuse);
+    }
     let seq = f.correction.seq;
     assert!(seq > 0, "the correction is written after the last unit");
 }

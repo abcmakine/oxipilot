@@ -32,6 +32,7 @@
 - [Analog OSD](subsystems/osd.md)
 - [ESC link and identification](subsystems/esc-link.md)
 - [Firmware boot and watchdog](subsystems/firmware-boot.md)
+- [OxiBoot, the bootloader](subsystems/oxiboot.md)
 
 # How-to guides
 

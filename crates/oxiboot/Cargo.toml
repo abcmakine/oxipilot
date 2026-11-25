@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: BSD-3-Clause
+[package]
+name = "oxiboot"
+description = "OxiBoot, the project's own bootloader (ADR-0042): boot decision, image checks, USB DFU."
+license = "BSD-3-Clause"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+repository = "https://github.com/abcmakine/oxipilot"
+
+# Outside the main workspace (the root's `exclude` list), like the firmware:
+# the binary builds for the MCU (`--target thumbv7em-none-eabihf`), while the
+# library (decision, request word, board-image reader, write path) is plain
+# `no_std` code whose tests run on the host (`cargo test`). The chip family
+# comes from an `mcu-*` feature; build.rs reads that MCU table's
+# `[boot_layout]` and links OxiBoot into its region.
+
+# Its own workspace root, so cargo never looks above this folder (it would
+# find the main workspace, or a checkout that holds this one as a worktree).
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "oxiboot"
+path = "src/main.rs"
+test = false
+
+[features]
+default = ["mcu-stm32f405"]
+# One feature per MCU table with a `[boot_layout]` (OB2: the F4 family's
+# F405). Each names the table's `embassy_chip`.
+mcu-stm32f405 = ["embassy-stm32/stm32f405rg"]
+# Size measurement only (ADR-0042 OB2, "the image reader's size is
+# measured"): the board-image reader is replaced by "no image", so the
+# binary's size difference is the reader's cost. Never released.
+measure-no-reader = []
+
+[dependencies]
+oxi-board = { path = "../board", default-features = false }
+
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+embassy-stm32 = { version = "0.6.0", features = ["unstable-pac", "rt"] }
+embassy-usb = { version = "0.6.0", default-features = false }
+embassy-futures = "0.1.2"
+
+[dev-dependencies]
+# The tests pack images with the host packer.
+oxi-board = { path = "../board", features = ["std"] }
+
+[build-dependencies]
+oxi-board = { path = "../board", features = ["std"] }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = 2
+overflow-checks = false
+
+[profile.dev]
+opt-level = "s"
+panic = "abort"

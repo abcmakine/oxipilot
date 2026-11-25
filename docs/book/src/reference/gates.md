@@ -2,7 +2,7 @@
 
 `bash tools/ci/kapilar.sh [gate...]` runs them (all by default, in the
 order `bicim lint test loom nostd bagimlilik lisans yasakli unsafe boyut hotpath
-h7 senaryo boardlint docs jsbsim`). The gates are run locally: GitHub Actions
+h7 senaryo boardlint docs jsbsim oxiboot`). The gates are run locally: GitHub Actions
 is turned off for the repository (since 2026-11-20), although
 `.github/workflows/ci.yml` still calls each gate as one step. Gate names
 are still Turkish (`kapilar` = gates); they are migrated gradually.
@@ -14,7 +14,7 @@ are still Turkish (`kapilar` = gates); they are migrated gradually.
 | `test` | `cargo test --workspace` |
 | `nostd` | Every `core-*` crate plus `oxi-bus`, `oxi-plain`, `oxi-hal`, `oxi-drivers`, `oxi-board`, `oxi-mavlink`, `oxi-simlink`, `sim-physics`, `sim-sensors`, `sim-vehicles` build (`cargo check`) for `thumbv7em-none-eabihf` |
 | `bagimlilik` | Dependency direction in the workspace: no `oxi-hal`, `platform-*` or `embassy*` under any `core-*` crate; `core-compliance` depends on no core crate but `core-types` (ADR-0003) |
-| `lisans` | Third-party dependencies of the workspace and of `crates/firmware` have a license, and none is GPL, MPL, SSPL, BUSL, EUPL or CDDL (`docs/lisanslama.md` §3). The project's own licence: every manifest and every SPDX header says `BSD-3-Clause`, source files carry the header, and the root `LICENSE` is the only licence text (ADR-0040) |
+| `lisans` | Third-party dependencies of the workspace, of `crates/firmware` and of `crates/oxiboot` have a license, and none is GPL, MPL, SSPL, BUSL, EUPL or CDDL (`docs/lisanslama.md` §3). The project's own licence: every manifest and every SPDX header says `BSD-3-Clause`, source files carry the header, and the root `LICENSE` is the only licence text (ADR-0040) |
 | `yasakli` | A text search of `crates/core-*/src` (comment lines skipped) for `f64`, `static mut`, `lazy_static`, `Instant::`, `now()`, `millis()`, `extern crate alloc`, `alloc::` |
 | `unsafe` | `tools/ci/unsafe.awk` over every tracked `*.rs`: per file, the lines that use `unsafe` or declare a `static mut` (line comments skipped), and the crate roots with `#![forbid(unsafe_code)]`, must equal `tools/ci/unsafe-baseline.txt`; unsafe code needs a `SAFETY` note on its line or in the ten lines above (ADR-0032). `UNSAFE_WRITE=1` rewrites the baseline; say why in the PR |
 | `boyut` | `crates/firmware` builds in release and fits the budget measured with `llvm-size`: flash (vector table, text, rodata, data) at most `FLASH_BUTCE_B` (1 MB), static RAM (data, bss, uninit) at most `RAM_BUTCE_B` (128 KB); both can be set from the environment |
@@ -25,6 +25,7 @@ are still Turkish (`kapilar` = gates); they are migrated gradually.
 | `loom` | `oxi-bus`'s `Smp` cell under the loom model checker (`RUSTFLAGS="--cfg loom"`, release, `target/loom`): one writer with two and three readers, N = 1, 2, 4, wrap-around, `latest`, an overlapping second publisher, the 64-bit count's carry; the `Shm` lane over a shared region, one writer image and one reader image over N = 1 and N = 2, and an attach racing the format (ADR-0031). `LOOM_MAX_PREEMPTIONS` deepens the search |
 | `jsbsim` | Sets up `target/simvenv` with JSBSim (`JSBSIM_VERSION`, default 1.3.3), flies the hover profile through `sim-runner --external --expect-hover` and replays its log with `--tol 0` |
 | `docs` | `paramgen --check` against `docs/book/src/reference/parameters.md`, and `mdbook build docs/book` (mdBook 0.4.40 must be installed) |
+| `oxiboot` | OxiBoot ([its page](../subsystems/oxiboot.md), ADR-0042): in `crates/oxiboot` (its own workspace), `cargo fmt --check`, host `clippy -D warnings` and the host tests (decision table, write path with a power cut at every step, foreign images refused before erase); then for every `mcu/*.toml` with a `[boot_layout]` and an `mcu-<name>` feature in the crate, `clippy` and a release build for `thumbv7em-none-eabihf` (target directory `crates/oxiboot/target/<mcu>`), whose flash (vector table, text, rodata, data) and static RAM must fit the FLASH (the layout's OxiBoot region) and RAM of the `memory.x` its `build.rs` generated. A table with a layout and no feature is reported, not failed. It runs inside a worktree too |
 
 What each gate catches when you extend the system is listed at the end
 of every [how-to guide](../guides/index.md). Translations of the gate
