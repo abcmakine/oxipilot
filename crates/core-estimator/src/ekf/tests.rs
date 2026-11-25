@@ -11,7 +11,7 @@ use super::covariance::{
 };
 use super::fuse::{Fault, Fusion, MAX_NNZ, SparseRow, fuse_scalar};
 use super::state::{ACCEL_BIAS, ATT, GYRO_BIAS, Layout, Nominal, POS, VEL};
-use super::{Delayed, all_states, magmodel, magtable};
+use super::{Delayed, all_states, magmodel};
 use core_math::QuatExt;
 use core_types::{Quat, Vec3};
 
@@ -420,26 +420,25 @@ fn the_attitude_error_is_a_navigation_frame_rotation() {
 }
 
 #[test]
-fn the_magnetic_tables_have_the_final_shape_and_the_lookup_never_fails() {
+fn the_filter_sees_the_generated_magnetic_model_not_a_placeholder() {
+    let t = &magmodel::table::DECLINATION_CDEG;
     assert_eq!(
-        3 * core::mem::size_of::<magtable::Table>(),
+        3 * core::mem::size_of_val(t),
         4218,
         "three 19 x 37 tables of i16"
     );
-    // A grid point returns the table's value.
-    let m = magmodel::lookup(0, 0);
-    let i = 9;
-    let j = 18;
-    assert!((m.declination_rad - f32::from(magtable::DECLINATION[i][j]) * 1e-4).abs() < 1e-6);
-    // The edges and beyond them do not panic and stay finite.
+    // A real field everywhere on the Earth, the neutral value off it.
     for (lat, lon) in [
+        (0, 0),
         (900_000_000, 1_800_000_000),
         (-900_000_000, -1_800_000_000),
-        (i32::MAX, i32::MIN),
-        (i32::MIN, i32::MAX),
     ] {
         let m = magmodel::lookup(lat, lon);
-        assert!(m.declination_rad.is_finite() && m.strength_ga > 0.0);
+        assert!(m.is_known() && m.declination_rad.is_finite());
+        assert!(m.strength_gauss > 0.2 && m.strength_gauss < 0.7);
+    }
+    for (lat, lon) in [(i32::MAX, 0), (0, i32::MIN)] {
+        assert!(!magmodel::lookup(lat, lon).is_known());
     }
 }
 

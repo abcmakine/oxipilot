@@ -29,8 +29,9 @@
 //!   deltas, the local origin (E3).
 //! - [`aiding`]: fake position, dead reckoning, the validity and accuracy
 //!   of the horizontal solution (E3; fake position planned for E6).
-//! - [`magtable`], [`magmodel`]: the world magnetic model tables
-//!   (placeholder values) and their lookup.
+//! - [`magmodel`]: the world magnetic model (E4), re-exported from the
+//!   crate's top-level [`crate::magmodel`]; E1's placeholder tables are
+//!   gone (DL170).
 
 pub mod aiding;
 pub mod baro;
@@ -43,8 +44,7 @@ pub mod gnss;
 pub mod health;
 pub mod imu;
 pub mod init;
-pub mod magmodel;
-pub mod magtable;
+pub use crate::magmodel;
 pub mod output;
 pub mod reset;
 pub mod state;
