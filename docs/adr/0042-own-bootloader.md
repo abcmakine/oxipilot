@@ -807,12 +807,91 @@ Not done or not verified: `imgtool` reading a packed image (not installed
 on the machine; part 6's "unconfirmed until tried" stays open); every
 chip value against ST's documents; nothing of it runs on a board.
 
+## OB2 notes
+
+Built (2026-11-25, worker session; decision-log rows DL130 to DL137):
+OxiBoot for the F4 family in `crates/oxiboot` (outside the main workspace,
+with its own `[workspace]` table), described in the book's
+[OxiBoot, the bootloader](../book/src/subsystems/oxiboot.md). The decision,
+the request word, the board-image reader, the image checks and the write
+path are a `no_std` library tested on the host (35 tests: the decision
+table over all 56 input combinations, a power cut at every one of the
+erase and program steps of a 140 KB download followed by a retry, ten
+foreign images refused with the flash untouched); `src/f4.rs` is the chip
+part. Gate `oxiboot` (17 gates now). **Size on the F405: 29528 of
+32768 bytes**, 248 bytes of static RAM; without the board-image reader
+28156 bytes, so the reader (with the LED and button code it feeds) costs
+1372 bytes (part 8's open measurement). Nothing has run on a board.
+
+Deviations and choices, with their reasons:
+
+1. **Identity preview** (DL130). Part 6 S2 asks for a refusal before any
+   erase, but the identity TLVs follow the firmware, and OxiBoot receives
+   the image as a stream with no room to hold it. The packer now copies
+   the protected TLV area into the header's padding at offset 32;
+   OxiBoot checks it from the first block and, after the download, that
+   it equals the real area. A standard MCUboot reader ignores the
+   padding, the hash covers it; an image without the copy is refused.
+2. **USB ids** (DL131). The registry pair of Decision 3 is not assigned
+   (DL105), and `usb_id` forbids enumerating with the placeholder, so
+   OxiBoot uses the firmware's present test pair `1209:0001` with release
+   `0xB0xx` until `OXIBOOT.assigned` is true; the product string carries
+   version, device id, layout and board uid (part 9.3 step 1).
+3. **Request word** (DL132): RTC backup register 0 (PX4's place), values
+   `STAY` `0xB007B007` (PX4's number), `BOOT` `0xB0070002` (PX4's),
+   `OFF` `0xB0070FF0` and the trial mark `0xB0077A00 + n` (ours), in
+   `oxi_board::boot_request` for OB3. The trial mark counts: OxiBoot stays
+   on USB after **three** unconfirmed starts, not one, so a single
+   crash-reset in the air restarts the firmware instead of leaving the
+   vehicle in its bootloader. Until OB3 the firmware never confirms.
+4. **DFU** (DL133): embassy-usb's `dfu_mode::DfuState` serves one
+   alternate setting and does not tell its handler which one the host
+   chose; a small wrapper (`f4.rs`, `Regions`) adds three (`firmware`,
+   `board`, `oxiboot`) with their names and forwards to it, so the DFU
+   state machine is still embassy-usb's. Transfer size 1024; `WILL_DETACH`;
+   after a firmware OxiBoot resets with `BOOT`, after a board image or an
+   OxiBoot with `STAY`. Erases run inside the DNLOAD request (at most 2 s;
+   the host's control timeout is longer).
+5. **Crystal measurement** (DL134): TIM11 input 1 on `HSE_RTC` (the
+   crystal / 31), every 8th edge captured, 64 captures counted in HSI
+   ticks, rounded to a whole MHz within 2 %; no crystal: the PLL from the
+   HSI and USB out of specification. AN2606's own method was not read.
+6. **OxiBoot's own image** (DL135): told apart by its load address
+   (OxiBoot's region), not by a "kind" TLV (part 9.4): a firmware's load
+   address is slot A, so the two cannot be confused, and the format of
+   OB1 needs no new TLV. Only its payload is ever installed at that
+   address (its header is staged in sector 11). Region "oxiboot" stages
+   and checks it; installing it is OB5.
+7. **VBUS default** (DL136): the chip's VBUS pin is a new MCU-table key,
+   `[periph.usb_otg_fs] vbus` (F405: `PA9`), not a constant in code. On
+   the GEPRC PA9 is motor 2: read as a plain input it may read either
+   way, which only adds or removes the 5 s wait.
+8. **The write path** (DL137): sectors are erased lazily, just before the
+   first chunk reaches them (a 330 KB firmware erases four sectors, not
+   five); a board image has no held first word (its CRC-32s make a cut
+   one read as damaged); the watchdog is stretched to its longest period
+   at start and fed around every erase.
+
+Not done or not verified: every register fact of `f4.rs` against
+RM0090 (the backup register read without the PWR clock, TIM11's remap
+value, the reset values written before the jump), the HSI's 1 %, the
+erase time against the host's timeout, Windows binding WinUSB from the
+descriptors, `dfu-util` against the three alternate settings; all of it
+is for OB4 on the bench. The firmware must keep embassy's default
+low-speed clock setting (OxiBoot's): another one makes the HAL reset the
+backup domain at each start and wipe the trial mark. The firmware still links at `0x08000000` (OB3),
+so no firmware built today starts under OxiBoot.
+
 ## Sources
 
 - PX4-Autopilot, read locally for behaviour and numbers (read log in
   `docs/temiz-oda-politikasi.md`).
 - `embassy-usb` 0.6.0 `src/class/dfu/` from the local cargo registry
   (MIT OR Apache-2.0): confirmed.
+- OB2: `embassy-usb` 0.6.0 (`dfu_mode`, `msos`, the builder) and
+  `embassy-stm32` 0.6.0 with `stm32-metapac` 21.0.0 (flash, clocks, GPIO,
+  USB OTG, register names), their APIs read from the local registry;
+  RM0090, AN2606 and DS8626 still not opened.
 - `embassy-boot` 0.7.0, `embassy-boot-stm32` 0.8.0 and `embassy-usb-dfu`
   0.3.0: not in the local registry; read from docs.rs and the embassy
   repository's README. The docs.rs builds of `embassy-boot-stm32` and

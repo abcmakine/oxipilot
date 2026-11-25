@@ -11,7 +11,7 @@
 #     bash tools/ci/kapilar.sh bagimlilik # only one
 #
 # Gates: bicim, lint, test, loom, nostd, bagimlilik, lisans, yasakli, unsafe, boyut, hotpath,
-# h7, senaryo, boardlint, docs, jsbsim
+# h7, senaryo, boardlint, docs, jsbsim, oxiboot
 # (the gate names are referenced by CLAUDE.md, the docs and the CI workflow,
 # so they are kept as they are)
 #
@@ -133,6 +133,8 @@ kapi_lisans() {
         {
             cargo tree --workspace -e normal,build --prefix none --format '{p}|{l}'
             (cd crates/firmware && cargo tree -e normal,build --prefix none --format '{p}|{l}')
+            (cd crates/oxiboot && cargo tree -e normal,build --prefix none --format '{p}|{l}' \
+                --target thumbv7em-none-eabihf)
         } 2>/dev/null | grep -vE '\((/|[A-Za-z]:)' | sed -E 's/ \(\*\)$//' | sort -u
     )"
     bad="$(echo "$lines" | grep -E '\|.*(GPL|MPL|SSPL|BUSL|EUPL|CDDL)' || true)"
@@ -427,7 +429,58 @@ kapi_jsbsim() {
         fail "jsbsim: not identical in log replay"
 }
 
-ALL_GATES=(bicim lint test loom nostd bagimlilik lisans yasakli unsafe boyut hotpath h7 senaryo boardlint docs jsbsim)
+kapi_oxiboot() {
+    # ADR-0042 OB2: OxiBoot, the project's bootloader, outside the main
+    # workspace (crates/oxiboot). Its library (decision, request word,
+    # board-image reader, write path) is formatted, linted and tested on
+    # the host; the binary is built for every MCU table that has a
+    # [boot_layout] and an `mcu-<name>` feature in crates/oxiboot, linted
+    # for the MCU, and its flash and static RAM measured against the
+    # memory.x its build.rs generated (FLASH = the layout's OxiBoot region).
+    # A table with a layout and no feature yet is reported, not failed
+    # (the H7 build is OB6).
+    section "OxiBoot (host tests, build and size per chip family)"
+    local host size mcu memx elf measured flash ram flash_max ram_max
+    (cd crates/oxiboot && cargo fmt --check) || fail "oxiboot: run 'cargo fmt' in crates/oxiboot"
+    (cd crates/oxiboot && cargo clippy --all-targets -- -D warnings) || fail "oxiboot: clippy (host)"
+    (cd crates/oxiboot && cargo test) || fail "oxiboot: host tests failed"
+    host="$(rustc -vV | sed -n 's/^host: //p')"
+    size="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-size"
+    [[ -x "$size" ]] || size="$size.exe"
+    for t in mcu/*.toml; do
+        grep -q '^\[boot_layout\]' "$t" || continue
+        mcu="$(basename "$t" .toml)"
+        if ! grep -q "^mcu-$mcu *=" crates/oxiboot/Cargo.toml; then
+            echo "$mcu: has a [boot_layout], no OxiBoot build yet"
+            continue
+        fi
+        (cd crates/oxiboot && cargo clippy --release --target "$TARGET" --no-default-features \
+            --features "mcu-$mcu" --target-dir "target/$mcu" -- -D warnings) ||
+            fail "oxiboot: clippy ($mcu)"
+        (cd crates/oxiboot && cargo build --release --target "$TARGET" --no-default-features \
+            --features "mcu-$mcu" --target-dir "target/$mcu") || {
+            fail "oxiboot: does not build for $mcu"
+            continue
+        }
+        elf="crates/oxiboot/target/$mcu/$TARGET/release/oxiboot"
+        memx="$(ls -t crates/oxiboot/target/"$mcu"/$TARGET/release/build/oxiboot-*/out/memory.x 2>/dev/null | head -1)"
+        if [[ ! -x "$size" || -z "$memx" ]]; then
+            fail "oxiboot: llvm-size or the generated memory.x not found ($mcu)"
+            continue
+        fi
+        flash_max="$(awk '$1 == "FLASH" { for (i = 1; i <= NF; i++) if ($i == "LENGTH") { v = $(i + 2); sub(/,$/, "", v); print strtonum(v) } }' "$memx")"
+        ram_max="$(awk '$1 == "RAM" { for (i = 1; i <= NF; i++) if ($i == "LENGTH") { v = $(i + 2); sub(/,$/, "", v); print strtonum(v) } }' "$memx")"
+        measured="$("$size" -A "$elf")"
+        flash="$(echo "$measured" | awk '$1 ~ /^\.(vector_table|text|rodata|data)$/ { s += $2 } END { print s + 0 }')"
+        ram="$(echo "$measured" | awk '$1 ~ /^\.(data|bss|uninit)$/ { s += $2 } END { print s + 0 }')"
+        printf 'oxiboot %s: flash %d / %d B   ram %d / %d B (stack excluded)\n' \
+            "$mcu" "$flash" "$flash_max" "$ram" "$ram_max"
+        ((flash <= flash_max)) || fail "oxiboot: does not fit its region on $mcu: $flash > $flash_max"
+        ((ram <= ram_max)) || fail "oxiboot: RAM exceeded on $mcu: $ram > $ram_max"
+    done
+}
+
+ALL_GATES=(bicim lint test loom nostd bagimlilik lisans yasakli unsafe boyut hotpath h7 senaryo boardlint docs jsbsim oxiboot)
 SELECTED=("$@")
 [[ ${#SELECTED[@]} -eq 0 ]] && SELECTED=("${ALL_GATES[@]}")
 

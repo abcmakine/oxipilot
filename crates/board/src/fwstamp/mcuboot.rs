@@ -13,7 +13,21 @@
 //!
 //! All fields little endian. The SHA-256 TLV covers the header, its
 //! padding, the firmware and the protected TLV area (info included): so
-//! the identity cannot be changed without the hash failing. The
+//! the identity cannot be changed without the hash failing.
+//!
+//! **Identity preview** (ADR-0042 OB2 notes, DL130): the packer also copies
+//! the protected TLV area, byte for byte, into the header's padding at
+//! offset [`HEADER_LEN`]. MCUboot's design only says the header is padded
+//! to `hdr_size`, so a standard reader ignores the copy, and the hash
+//! covers it. OxiBoot receives an image as a stream and has to refuse a
+//! foreign one before it erases anything, which it cannot do from TLVs
+//! that arrive last; [`preview`] reads the copy from the first block, and
+//! OxiBoot checks after the download that the copy and the real area are
+//! the same bytes ([`preview_matches`]).
+//!
+//! **First word last**: OxiBoot writes everything but the magic, checks the
+//! image with [`parse_unsealed`], then writes the magic (PX4's rule in our
+//! header's form), so a cut download never reads as an image. The
 //! signature's format is fixed now ([`TLV_KEYHASH`] and [`TLV_ED25519`]
 //! over the 32-byte hash, as the design's diagram says: "only hash"); it
 //! is carried and read, not verified (ADR-0042 S5, a later package).
@@ -183,6 +197,8 @@ pub enum Error {
     NoHash,
     /// The SHA-256 does not match: the image is not what was packed.
     HashMismatch,
+    /// No identity preview in the header's padding ([`preview`]).
+    NoPreview,
 }
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
@@ -197,16 +213,22 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
 /// # Errors
 /// [`Error::BadMagic`], [`Error::Truncated`], [`Error::BadHeaderSize`].
 pub fn header(b: &[u8]) -> Result<Header, Error> {
+    header_with(b, true)
+}
+
+fn header_with(b: &[u8], sealed: bool) -> Result<Header, Error> {
     if b.len() < HEADER_LEN {
-        return Err(if b.len() >= 4 && u32_at(b, 0) != Some(IMAGE_MAGIC) {
-            Error::BadMagic
-        } else {
-            Error::Truncated
-        });
+        return Err(
+            if sealed && b.len() >= 4 && u32_at(b, 0) != Some(IMAGE_MAGIC) {
+                Error::BadMagic
+            } else {
+                Error::Truncated
+            },
+        );
     }
     let w = |at| u32_at(b, at).unwrap_or(0);
     let h = |at| u16_at(b, at).unwrap_or(0);
-    if w(0) != IMAGE_MAGIC {
+    if sealed && w(0) != IMAGE_MAGIC {
         return Err(Error::BadMagic);
     }
     let hdr = Header {
@@ -257,12 +279,78 @@ fn word(t: u16, d: &[u8], slot: &mut Option<u32>) -> Result<(), Error> {
     Ok(())
 }
 
+/// Reads one protected TLV area `[at, at + size)` (its info included).
+fn protected(b: &[u8], at: usize, size: u16) -> Result<Identity, Error> {
+    let end = at + usize::from(size);
+    if end > b.len() {
+        return Err(Error::Truncated);
+    }
+    if u16_at(b, at) != Some(TLV_PROT_INFO_MAGIC) || u16_at(b, at + 2) != Some(size) {
+        return Err(Error::BadTlvArea);
+    }
+    let mut identity = Identity::default();
+    tlvs(b, at + 4, end, |t, d| match t {
+        TLV_DEV_ID => word(t, d, &mut identity.dev_id),
+        TLV_LAYOUT_ID => word(t, d, &mut identity.layout_id),
+        TLV_BOARD_CLASS => word(t, d, &mut identity.board_class),
+        TLV_VEHICLES => word(t, d, &mut identity.vehicles),
+        TLV_MIN_OXIBOOT => word(t, d, &mut identity.min_oxiboot),
+        _ => Ok(()),
+    })?;
+    Ok(identity)
+}
+
+/// The header and the identity preview from the first bytes of an image
+/// (the first block of a download): enough to refuse a foreign image before
+/// anything is erased. Nothing is hashed here; [`parse`] or
+/// [`parse_unsealed`] check the whole image afterwards.
+///
+/// # Errors
+/// [`Error::NoPreview`] when the image has no protected area or its copy is
+/// not in the padding; the errors of [`header`]; a malformed copy.
+pub fn preview(b: &[u8]) -> Result<(Header, Identity), Error> {
+    let h = header(b)?;
+    if h.protect_tlv_size == 0
+        || HEADER_LEN + usize::from(h.protect_tlv_size) > usize::from(h.hdr_size)
+        || u16_at(b, HEADER_LEN) != Some(TLV_PROT_INFO_MAGIC)
+    {
+        return Err(Error::NoPreview);
+    }
+    Ok((h, protected(b, HEADER_LEN, h.protect_tlv_size)?))
+}
+
+/// The protected TLV area and its preview in the padding are the same
+/// bytes (`false` when either is missing).
+#[must_use]
+pub fn preview_matches(b: &[u8], h: &Header) -> bool {
+    let n = usize::from(h.protect_tlv_size);
+    let real = usize::from(h.hdr_size) + h.img_size as usize;
+    match (b.get(HEADER_LEN..HEADER_LEN + n), b.get(real..real + n)) {
+        (Some(a), Some(r)) => n != 0 && a == r,
+        _ => false,
+    }
+}
+
 /// Reads and checks a packed image: header, both TLV areas, the hash.
 ///
 /// # Errors
 /// See [`Error`].
 pub fn parse(b: &[u8]) -> Result<Image, Error> {
-    let header = header(b)?;
+    parse_with(b, true)
+}
+
+/// As [`parse`], for an image whose first word (the magic) is not written
+/// yet: the first four bytes are taken to be [`IMAGE_MAGIC`], whatever they
+/// hold (erased flash), for the header and for the hash.
+///
+/// # Errors
+/// See [`Error`] ([`Error::BadMagic`] never).
+pub fn parse_unsealed(b: &[u8]) -> Result<Image, Error> {
+    parse_with(b, false)
+}
+
+fn parse_with(b: &[u8], sealed: bool) -> Result<Image, Error> {
+    let header = header_with(b, sealed)?;
     let img_end = usize::from(header.hdr_size)
         .checked_add(header.img_size as usize)
         .ok_or(Error::Truncated)?;
@@ -272,24 +360,8 @@ pub fn parse(b: &[u8]) -> Result<Image, Error> {
     let mut identity = Identity::default();
     let mut at = img_end;
     if header.protect_tlv_size != 0 {
-        let end = at + usize::from(header.protect_tlv_size);
-        if end > b.len() {
-            return Err(Error::Truncated);
-        }
-        if u16_at(b, at) != Some(TLV_PROT_INFO_MAGIC)
-            || u16_at(b, at + 2) != Some(header.protect_tlv_size)
-        {
-            return Err(Error::BadTlvArea);
-        }
-        tlvs(b, at + 4, end, |t, d| match t {
-            TLV_DEV_ID => word(t, d, &mut identity.dev_id),
-            TLV_LAYOUT_ID => word(t, d, &mut identity.layout_id),
-            TLV_BOARD_CLASS => word(t, d, &mut identity.board_class),
-            TLV_VEHICLES => word(t, d, &mut identity.vehicles),
-            TLV_MIN_OXIBOOT => word(t, d, &mut identity.min_oxiboot),
-            _ => Ok(()),
-        })?;
-        at = end;
+        identity = protected(b, at, header.protect_tlv_size)?;
+        at += usize::from(header.protect_tlv_size);
     }
     let hashed = at;
     if u16_at(b, at) != Some(TLV_INFO_MAGIC) {
@@ -332,7 +404,10 @@ pub fn parse(b: &[u8]) -> Result<Image, Error> {
         Ok(())
     })?;
     let sha256 = sha.ok_or(Error::NoHash)?;
-    if crate::sha256::digest(&b[..hashed]) != sha256 {
+    let mut h = crate::sha256::Sha256::new();
+    h.update(&IMAGE_MAGIC.to_le_bytes());
+    h.update(&b[4..hashed]);
+    if h.finish() != sha256 {
         return Err(Error::HashMismatch);
     }
     let signature = match (key_hash, sig) {
@@ -428,13 +503,20 @@ pub fn pack(firmware: &[u8], p: &Pack) -> Result<std::vec::Vec<u8>, PackError> {
     out.extend_from_slice(&p.version.revision.to_le_bytes());
     out.extend_from_slice(&p.version.build.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
+    let mut prot_area = Vec::new();
+    if protect_tlv_size != 0 {
+        prot_area.extend_from_slice(&TLV_PROT_INFO_MAGIC.to_le_bytes());
+        prot_area.extend_from_slice(&protect_tlv_size.to_le_bytes());
+        prot_area.extend_from_slice(&prot);
+    }
+    // The identity preview: the protected area again in the padding, when
+    // it fits (it does with a vector-table-aligned header).
+    if !prot_area.is_empty() && HEADER_LEN + prot_area.len() <= usize::from(p.hdr_size) {
+        out.extend_from_slice(&prot_area);
+    }
     out.resize(usize::from(p.hdr_size), 0);
     out.extend_from_slice(firmware);
-    if protect_tlv_size != 0 {
-        out.extend_from_slice(&TLV_PROT_INFO_MAGIC.to_le_bytes());
-        out.extend_from_slice(&protect_tlv_size.to_le_bytes());
-        out.extend_from_slice(&prot);
-    }
+    out.extend_from_slice(&prot_area);
     let hash = crate::sha256::digest(&out);
     let mut area = Vec::new();
     tlv(&mut area, TLV_SHA256, &hash);
@@ -541,6 +623,36 @@ mod tests {
         let r = parse(&img).unwrap();
         let tlv_at = 0x200 + 1000 + usize::from(r.header.protect_tlv_size);
         assert_eq!(u16_at(&img, tlv_at + 2), Some(4 + 36 + 36 + 68));
+    }
+
+    #[test]
+    fn the_identity_is_readable_from_the_first_block() {
+        let img = pack(&firmware(), &params()).unwrap();
+        // 76 bytes: the header and the preview, no firmware, no TLV area.
+        let (h, id) = preview(&img[..HEADER_LEN + 44]).unwrap();
+        assert_eq!(id, params().identity);
+        assert_eq!(h.load_addr, 0x0801_0000);
+        assert!(preview_matches(&img, &h));
+        // Without the copy (a standard packer zero-fills the padding).
+        let mut plain = img.clone();
+        plain[HEADER_LEN..HEADER_LEN + 44].fill(0);
+        assert_eq!(preview(&plain), Err(Error::NoPreview));
+        assert!(!preview_matches(&plain, &h));
+        let mut p = params();
+        p.identity = Identity::default();
+        let bare = pack(&firmware(), &p).unwrap();
+        assert_eq!(preview(&bare), Err(Error::NoPreview));
+    }
+
+    #[test]
+    fn an_unsealed_image_checks_without_its_first_word() {
+        let img = pack(&firmware(), &params()).unwrap();
+        let mut held = img.clone();
+        held[..4].fill(0xFF);
+        assert_eq!(parse(&held), Err(Error::BadMagic));
+        assert_eq!(parse_unsealed(&held), parse(&img));
+        held[0x200 + 3] ^= 1;
+        assert_eq!(parse_unsealed(&held), Err(Error::HashMismatch));
     }
 
     #[test]
