@@ -17,6 +17,11 @@ Both repositories are covered: Oxipilot (this one) and OxiDeck
 
 As of 2026-11-21 (the entries below keep the dates they were written on):
 
+- 2026-11-26: the GEPRC F405 starts through the project's own bootloader
+  (OxiBoot, ADR-0042 OB4): installed through the ROM loader, updated
+  through OxiBoot over USB DFU, its 106 parameters unchanged; it runs
+  `main` at 190f492 (worst step 498 us at rest). Still in the bench
+  profile.
 - Nothing has flown a real flight yet. Two boards run the firmware: the
   GEPRC F405 on the bench (propellers off; it runs the current main) and
   the Crazyflie 2.1+. The control law is PX4's cascade (ADR-0030; INDI,
