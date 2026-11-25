@@ -571,6 +571,20 @@ PM1 is in `crates/params/src/table.rs` and `macros.rs`, with the tests in
   composed core table and compares each value with the image's own
   entry. (DL165)
 
+### 11.1 Owed: the old structure is removed (owner, 2026-11-25, DL166)
+
+PM1 leaves two ways to declare a table side by side: `ParamSet` with
+`ParamDef` literals (every table of today) and `Table` with `Def`. That
+is a state of the move, not the design. It is closed as follows, and a
+package is not done while its part is open:
+
+- **PM2** removes the core's use of `ParamSet`, its index constants and
+  the name-list test.
+- **PM3** moves the last users (the platform's parameters and the OSD's
+  table of ADR-0027), then deletes `ParamSet` from `oxi-params` and folds
+  `Def` and `ParamDef` into one type. PM3's "done" includes: no
+  `ParamSet` and no second definition type is left in the repository.
+
 ## Consequences
 
 - A module that needs a parameter changes its own file; a controller or
