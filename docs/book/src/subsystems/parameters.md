@@ -1,6 +1,6 @@
 # Parameters and storage
 
-Crates: `oxi-params` (table, storage format, two-slot store), `core-autopilot::params`
+Crates: `oxi-params` (table, groups and `table!`, storage format, two-slot store), `core-autopilot::params`
 (the core's table), firmware `params.rs`, `platform-embassy::param_flash`.
 
 ## Table
@@ -17,6 +17,64 @@ replay knows the value in effect at every step. It is applied only when
 the name is known, the type matches exactly (no silent conversion), the
 value is finite and in range, and - for disarmed-only parameters - the
 vehicle is disarmed. Otherwise an event says why.
+
+## Groups and tables (ADR-0043, PM1)
+
+`oxi-params` also has the pieces of ADR-0043: parameters declared beside
+the module that reads them, composed into one table at compile time. They
+exist with no user yet (PM2 moves the core's table onto them; until then
+`ParamSet` above is what runs).
+
+- **A group** is a plain struct of `f32`, `i32` and `bool` fields written
+  with `oxi_params::group!`, one line per field:
+
+  ```rust
+  oxi_params::group! {
+      /// Rate controller.
+      pub struct RateParams in "Rate controller" {
+          /// Roll and pitch rate P.
+          pub rp_p: f32 = 0.15 as "RATE_RP_P", range 0.01..=0.6;
+          /// Motor spin reversed, a bit per output.
+          pub mot_rev: i32 = 0 as "MOT_REV", range 0..=255, flags [DISARMED_ONLY];
+          /// Fence on.
+          pub fence: bool = true as "GF_ENABLE";
+      }
+  }
+  ```
+
+  The full line is `field: TYPE = DEFAULT as "NAME" [, range MIN..=MAX]
+  [, unit "UNIT"] [, flags [FLAG, ...]] [, convert CONVERT];`. Default and
+  range are literals; a number needs a range, a `bool` has none. The macro
+  implements `Group` (`NAME`, `DEFS` in field order, `DEFAULT`, `get` and
+  `put` by field index).
+- **A definition** (`Def`) is a `ParamDef` (the schema `ParamSet` uses)
+  plus the group's name and `Flags`: `DISARMED_ONLY` (sets
+  `ParamDef::disarmed_only`), `READ_ONLY` (refused by name with
+  `ParamError::ReadOnly`, skipped on load: the owning code writes it),
+  `REBOOT_REQUIRED` (for the station), and the vehicle class tags of DL71
+  (`MULTIROTOR`, `FIXED_WING`, `ROVER`, `BOAT`; none means every class).
+- **A table** is a struct of groups written with `oxi_params::table!`, one
+  line per group, optionally behind a `#[cfg(...)]`: a group whose `cfg`
+  is off does not exist (no field, no definition). The macro writes
+  `COUNT`, `DEFAULT`, the flat definition list in declaration order and a
+  name index sorted at compile time, and implements `Table`: `len`,
+  `def(i)`, `get(i)`, `index_of` (a binary search), `set(&ParamId, value,
+  armed)` with `ParamSet::set`'s rules, and `encode` / `load`, which write
+  and read **the same storage image** as `ParamSet` (next section), byte
+  for byte.
+- **Mistakes fail the build.** A name empty, longer than 16 characters or
+  outside `A-Z a-z 0-9 _`, an empty range, a default outside its range and
+  two parameters with one name (in a group or across a table's groups) are
+  `const` assertions the macros emit.
+- **Descriptions** are the fields' `///` comments. They are kept only with
+  the crate's `meta` feature (for `paramgen` and the station's metadata);
+  without it `ParamDef::doc` is empty, so the vehicle carries no
+  description text. The firmware is outside the workspace and does not
+  turn it on.
+- **The fixture** `crates/params/tests/fixtures/core-table-pm1.oxp` is
+  today's core table (100 parameters, format 2) with every value moved off
+  its default, as `ParamSet` saved it before the move. It is frozen: PM2
+  loads it into the composed core table and checks every value.
 
 ## Storage format
 

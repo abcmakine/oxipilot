@@ -281,7 +281,7 @@ covariance for the four sets, the block-form covariance prediction of
 part 5 and the dense reference, the scalar Joseph update, the output
 predictor step, and a magnetic-model lookup on a table of the final
 shape (placeholder values; E4 generates the real ones, the size is the
-same). How it is timed on the host: a timing test beside
+same; since DL170 the lookup timed is E4's generated table). How it is timed on the host: a timing test beside
 `sim/runner/src/tests_timing.rs` that runs each part 10 000 times on
 recorded inputs and prints the median and the worst in ns (reported, not
 gated), together with today's prediction and fusion for the same build.
@@ -682,7 +682,7 @@ go to the owner (standing instruction, part 8).
 | E1 | **State layout and cost measurement** | `crates/core-estimator/src/ekf/{mod,state,covariance,fuse,output}.rs`, `lib.rs` (one line), a placeholder magnetic table of the final shape, `sim/runner/src/tests_timing.rs` (or a sibling file), `crates/firmware/src/bench.rs` (firmware writer) | tests 1, 3 and 4 of part 5 for the four sets | `bicim lint test nostd yasakli`; `boyut` by the coordinator | the coordinator has run the board bench; part 4 holds measured numbers for the four sets and the table |
 | E2 | **The delayed filter with IMU and barometer** (**done 2026-11-25**, E2 notes below) | `ekf/{buffer,imu,init,baro,health}.rs`, and `ekf/filter.rs` for the assembly | EKF2's tilt alignment and initial bias variances; a delayed barometer step reaches the output through the predictor with `TAU_POS`; `time_slip` when units overflow a period; a negative variance is caught and the rows reset; EKF2's ground-effect dead zone; accelerometer clipping as EKF2 (bias learning inhibited on the axis, bad-accelerometer state); bias limits | `bicim lint test nostd yasakli` | a hover with barometer only holds height on the host |
 | E3 | **GNSS** (**done 2026-11-25**, E3 notes below; fake position came forward from E6, DL144) | `ekf/{gnss,checks,reset}.rs`, `ekf/aiding.rs` (fake position, dead reckoning) | EKF2's quality checks and the 10 s start; position and velocity gates; reset after 7 s; `GPS_MODE` 0 and 1; dead reckoning valid for `NOAID_TOUT` with EKF2's accuracy test (ADR-0037's tests restated) | as E2 | ADR-0037's test list passes against the new filter |
-| E4 | **World magnetic model** (roadmap D11 joins this work) | `tools/magtable/` (a host tool of our own, run by hand, not in the build), the public WMM coefficient file it reads (`tools/magtable/data/`, recorded in `docs/lisanslama.md` and DL95), the generated `magmodel/table.rs` and the lookup `magmodel/mod.rs`. **Deviation (DL95):** the module is the crate's top-level `core-estimator/src/magmodel/`, not `ekf/magtable.rs` and `ekf/magmodel.rs`, because `ekf/` was being created by package E1 at the same time; E5 uses it from there | the lookup against the model's published test values within the table's resolution; the tool's output equals the committed table; the tool's model reproduces all 112 published test values | `bicim lint test nostd lisans` | declination, inclination and strength at any latitude and longitude; independent of E2 and E3, so it can run beside them. **Done (2026-11-24):** WMM2025 at 2027.5, 10-degree grid, 4218 bytes of table data |
+| E4 | **World magnetic model** (**done**, 6afd582, DL95; E4 notes below; roadmap D11 stays open until E5 applies the declination) | `tools/magtable/` (a host tool of our own, run by hand, not in the build), the public WMM coefficient file it reads (`tools/magtable/data/`, recorded in `docs/lisanslama.md` and DL95), the generated `magmodel/table.rs` and the lookup `magmodel/mod.rs`. **Deviation (DL95):** the module is the crate's top-level `core-estimator/src/magmodel/`, not `ekf/magtable.rs` and `ekf/magmodel.rs`, because `ekf/` was being created by package E1 at the same time; E5 uses it from there | the lookup against the model's published test values within the table's resolution; the tool's output equals the committed table; the tool's model reproduces all 112 published test values | `bicim lint test nostd lisans` | declination, inclination and strength at any latitude and longitude; independent of E2 and E3, so it can run beside them. **Done (2026-11-24):** WMM2025 at 2027.5, 10-degree grid, 4218 bytes of table data |
 | E5 | **Magnetometer and declination** | `ekf/mag.rs` | `MAG_TYPE` automatic, heading, none, init only; field strength and inclination checks against the model; the declination source order of part 8 (decision 5), including indoor flight without GNSS; heading reset with its delta; the 18- and 16-state sets fuse heading only | as E2 | today's compass tests and the heading-reset delta pass; the heading is true, not magnetic |
 | E6 | **Wind, drag, fake position, terrain held, status report** (fake position done in E3, DL144; fake height stays here) | `ekf/{wind,drag,aiding,status}.rs`; `crates/core-types/src/state.rs` (the status struct of part 8, decision 4, beside `StateFlags`) | drag into wind (momentum and ballistic); fake position at 10 m when nothing aids; the status bits and counters; the mapping to `StateFlags` | as E2 | the new filter produces `State`, `StateFlags`, the reset deltas and the status |
 | E7 | **Selection in the core, comparison tools, parameters** | `crates/core-autopilot/src/lib.rs` (one writer), `core-autopilot/src/params.rs`, `tools/replay` (shadow mode), `sim/runner` (`--estimator`), board file field and its table for the state set (decision 3), `docs/px4-parity.md`, book `subsystems/estimator.md`, `reference/parameters.md` (paramgen) | every core test passes with each estimator; replay of an `.oxl` log stays bit-exact with the logged estimator | all 15 by the coordinator; `hotpath` baseline | a temporary build-time choice of estimator (default today's) works in the simulator, the tests and replay |
@@ -1016,6 +1016,27 @@ the board.
   0.39 m (0.42 m before fake position).
 - At rest on the test rig: fake position aligns the tilt within 9 s,
   GNSS starts when the 10 s of checks have passed.
+
+### E4 notes (2026-11-25)
+
+- *Two tables until now.* E4 (DL95) put the generated table and its
+  lookup in the crate's top-level `magmodel/` while E1 was writing
+  `ekf/`, so E1's placeholder `ekf/magtable.rs` and `ekf/magmodel.rs`
+  stayed beside it. They are removed (DL170): `ekf::magmodel` is now a
+  re-export of `crate::magmodel`, so the filter, E5 and the firmware's
+  `ekf-bench` timing all see the one generated table. The size is the
+  same (4218 bytes); the field is now `strength_gauss`, and a position
+  off the Earth gives the neutral value (strength 0) where the
+  placeholder clamped to the edge.
+- *Roadmap D11 is not closed by E4.* The model gives declination,
+  inclination and strength at a position; applying the declination to
+  the heading (`mag_declination_rad` is still 0 in today's estimator,
+  `core-estimator/src/lib.rs`) is E5's, as decision 5 says.
+- *Not verified here:* the firmware with `ekf-bench` was not built (the
+  firmware cannot be built inside a worktree); its call
+  `magmodel::lookup(lat_1e7, lon_1e7)` has the same signature. The
+  default firmware does not link the table (only `ekf-bench` calls it),
+  so its size does not change.
 
 ## 8. Decisions of the owner (2026-11-24, DL78)
 
