@@ -8,7 +8,7 @@ is changed by this ADR. Touches ADR-0006 (the log carries the table),
 ADR-0022 (values the core writes), ADR-0026 (`hotpath`), ADR-0027 (the
 OSD's own table), ADR-0034 (the two-slot store), ADR-0041 E7 (the
 estimator's parameters) and DL71 (parameters of a vehicle class that is
-not built do not exist).
+not built do not exist). PM1 is implemented (part 11, DL160 to DL165).
 
 **The owner's request (2026-11-25, translated).** When parameters are
 coded in one place and the functions that use them in another, a
@@ -518,6 +518,58 @@ The owner accepted all four recommendations (DL156):
   cost flash on the vehicle for nothing; the store record has a hard
   limit of 194 entries that E7 and the next sources approach; the
   "append at the end, never reorder" index rule can go.
+
+## 11. PM1 notes (2026-11-25)
+
+PM1 is in `crates/params/src/table.rs` and `macros.rs`, with the tests in
+`crates/params/tests/table.rs`. Decided while writing it (DL160 to DL165):
+
+- **`Def` wraps `ParamDef`** instead of `ParamDef` gaining `group` and
+  `flags` (a deviation from part 3.1). `ParamDef` is written as a struct
+  literal 57 times in the core's table and the OSD's; new fields would
+  change those files and add about 12 bytes per definition to the F405
+  image, and PM1 must move neither. `Group::DEFS` and `Table::DEFS` are
+  `&[Def]`; `Def::param` is the `ParamDef` the storage code already
+  checks against, so `encode`/`load` share its rules. When `ParamSet` is
+  removed the two can be folded into one type. (DL160)
+- **Grammar.** `field: TYPE = DEFAULT as "NAME" [, range MIN..=MAX]
+  [, unit "UNIT"] [, flags [FLAG, ...]] [, convert CONVERT];`, the parts in
+  this order. Default and range are literals (a `const` expression is not
+  accepted: `macro_rules!` cannot end an expression before `as`); a
+  number needs a range, a `bool` has none. `table!` takes one
+  `[#[cfg(...)]] field: GroupType` per line; part 5's `#[active]` is not
+  in PM1. (DL161)
+- **`meta`.** The description is the field's `///` lines joined. The
+  choice is made by a helper macro defined twice in `oxi-params`, so the
+  feature is `oxi-params`'s, not the declaring crate's; without it
+  `ParamDef::doc` is `""` (the field stays, so readers compile with and
+  without it). (DL161)
+- **Flags.** `DISARMED_ONLY` (sets `ParamDef::disarmed_only`),
+  `READ_ONLY`, `REBOOT_REQUIRED`, and the class tags `MULTIROTOR`,
+  `FIXED_WING`, `ROVER`, `BOAT` (none set: every class). A read-only
+  parameter is refused by name with the new `ParamError::ReadOnly` and
+  skipped on load; `encode` still writes it, so the format and the image
+  stay self-describing. (DL162)
+- **Compile-time checks** run in `const` items the macros emit: name
+  1 to 16 characters of `A-Z a-z 0-9 _`, `min <= max`, a finite default in
+  range, no two names alike in a group or across a table. The name index
+  is a heapsort in a `const fn` (`n log n` steps, so a 200-entry table
+  stays far from the compiler's evaluation limit). The `compile_fail`
+  doc tests are pinned to error `E0080` (a `const` evaluation failure), so
+  they fail for the reason they name and not for a typo. (DL163)
+- **`Table`** carries `DEFS` and `INDEX` as associated constants and
+  `encode`, `load`, `set`, `index_of` as provided methods: functions over
+  the trait, no `dyn`, no registry. Loading one record into two tables
+  (core and platform, part 3.1) is PM3's. (DL164)
+- **The fixture** `crates/params/tests/fixtures/core-table-pm1.oxp`
+  (2110 bytes) is the core's table of today, 100 parameters in format 2,
+  every value moved off its default (a `bool` flipped, a number at 37.5 %
+  of its range, or its maximum when that is the default). It was written
+  once by a throwaway test in `core-autopilot` that is not kept, so
+  `oxi-params` has no dependency on the core; it is frozen, and
+  `.gitattributes` marks `*.oxp` binary. PM2's test loads it into the
+  composed core table and compares each value with the image's own
+  entry. (DL165)
 
 ## Consequences
 
