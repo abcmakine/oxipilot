@@ -33,8 +33,9 @@
 //!   height (E3b).
 //! - [`gnss_hgt`]: GNSS height fusion and the height reference with its
 //!   fallback (E3b).
-//! - [`magtable`], [`magmodel`]: the world magnetic model tables
-//!   (placeholder values) and their lookup.
+//! - [`magmodel`]: the world magnetic model (E4), re-exported from the
+//!   crate's top-level [`crate::magmodel`]; E1's placeholder tables are
+//!   gone (DL170).
 
 pub mod aiding;
 pub mod baro;
@@ -49,8 +50,7 @@ pub mod health;
 pub mod hgt_bias;
 pub mod imu;
 pub mod init;
-pub mod magmodel;
-pub mod magtable;
+pub use crate::magmodel;
 pub mod output;
 pub mod reset;
 pub mod state;

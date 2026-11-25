@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# No default target: `cargo test` runs the library on the host; the binary
+# builds with `--target thumbv7em-none-eabihf` (gate `oxiboot`).
+[target.thumbv7em-none-eabihf]
+rustflags = ["-C", "link-arg=-Tlink.x"]

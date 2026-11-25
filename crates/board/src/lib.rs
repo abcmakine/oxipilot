@@ -24,6 +24,7 @@ extern crate std;
 
 #[cfg(feature = "std")]
 pub mod board;
+pub mod boot_request;
 #[cfg(feature = "std")]
 pub mod drivers;
 pub mod fwstamp;

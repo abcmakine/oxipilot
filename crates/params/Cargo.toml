@@ -14,3 +14,8 @@ workspace = true
 
 [dependencies]
 core-types.workspace = true
+
+[features]
+# Keep the parameters' descriptions (a group field's `///` text) in the
+# definitions: for `paramgen` and the station's metadata, not the vehicle.
+meta = []

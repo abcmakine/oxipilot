@@ -108,5 +108,6 @@ Gate names are Turkish words; `kapılar` means "gates".
 | `boardlint` | - | every board file lints and builds an image |
 | `docs` | - | the parameter page matches the code and the book builds |
 | `jsbsim` | - | a flight in JSBSim meets the hover criteria and replays with tolerance 0 |
+| `oxiboot` | - | OxiBoot's host tests pass and it builds for each chip family within its flash region |
 
 Details: [CI gates](gates.md).

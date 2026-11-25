@@ -500,6 +500,9 @@ verified = false
 base = 0x50000000
 enable = { register = 0x40023834, bit = 7 }  # RCC_AHB2ENR.OTGFSEN
 ip = "otg_v1"
+# OTG_FS_VBUS (DS8626 pin table, not opened): OxiBoot reads it as a plain
+# input when the board image names no VBUS pin (ADR-0042 part 4).
+vbus = "PA9"
 verified = false
 
 # Reset cause: RCC_CSR (metadata field names RMVF, BORRSTF, PADRSTF,

@@ -20,11 +20,20 @@
 //! changed says in its [`Convert`] how a value saved in an older format
 //! reads in the new one (DL69).
 //! [`store`] keeps those images power-safe in two flash slots (ADR-0034).
+//!
+//! [`table`] is the newer way (ADR-0043): parameters declared beside the
+//! module that reads them as typed groups ([`group!`]), composed into a
+//! table at compile time ([`table!`]) that encodes and loads the same
+//! image. [`ParamSet`] stays for the tables not moved yet.
 
 #![no_std]
 #![forbid(clippy::mem_forget)]
 
-use core_types::{ParamId, ParamValue};
+pub use core_types::{ParamId, ParamValue};
+
+#[doc(hidden)]
+pub use table::{__check_group, __count, __def, __flatten, __sort};
+pub use table::{Def, Field, Flags, Group, Table};
 
 /// One parameter's schema.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -114,6 +123,8 @@ pub enum ParamError {
     OutOfRange,
     /// The parameter can only change while disarmed.
     NotWhileArmed,
+    /// The parameter is not changeable by name ([`Flags::READ_ONLY`]).
+    ReadOnly,
 }
 
 /// Storage decoding error.
@@ -387,6 +398,9 @@ pub fn crc32_update(mut c: u32, data: &[u8]) -> u32 {
 }
 
 pub mod store;
+
+mod macros;
+pub mod table;
 
 #[cfg(test)]
 mod tests;

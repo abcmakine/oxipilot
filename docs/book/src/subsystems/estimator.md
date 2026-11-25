@@ -433,7 +433,7 @@ Module `core_estimator::ekf`:
 | `reset.rs` | the horizontal velocity, horizontal position and yaw resets with their deltas, and the local origin |
 | `aiding.rs` | fake position (which aligns the tilt before GNSS), the dead-reckoning status, the position and velocity accuracy and the valid flags with their hysteresis |
 | `filter.rs` | `Ekf<N>`: the current half, the delayed half, the queues and the correction between them, and the schedule of one unit per step |
-| `magtable.rs`, `magmodel.rs` | the world magnetic model's three 19 x 37 tables (**placeholder values** until E4 generates them) and the bilinear lookup |
+| `magmodel` | a re-export of the crate's [world magnetic model](#world-magnetic-model) (`core_estimator::magmodel`, E4); the filter has no table of its own |
 
 The arithmetic is generic over the number of error states; a build
 uses one set, `ekf::STATES`, chosen by the crate feature `ekf-22`,
