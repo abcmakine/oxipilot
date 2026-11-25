@@ -557,6 +557,16 @@ GEPRC F405 (before OB4's first write):
   so one is bound); whether a fresh Windows needs a one-time binding (the
   station then ships it).
 
+Answers on the GEPRC (2026-11-25, DL97 and DL126):
+
+| Check | Result |
+|---|---|
+| G1 | Passes: with the BOOT button held while the cable goes in, `dfu-util -l` lists `0483:df11` (serial `206A34763441`), the current firmware in place. Nothing was written. |
+| G2 | Done (DL97): the whole 1 MB kept, with its SHA-256. |
+| G3 | Done (DL97): read-out protection level 0, no write protection. |
+| G4 | 8 MHz as the board file says. Seen indirectly: the firmware configures its clocks from that value and enumerates on USB, which it would not with a wrong crystal. Not measured on the part. |
+| G5 | WinUSB, installed by hand (provider `libwdi`, as Zadig installs it), not by Windows itself. A fresh Windows therefore needs a one-time binding for the ROM loader, and the station has to ship it for the first install. OxiBoot's own USB device can carry the descriptors that make Windows bind WinUSB without an install. |
+
 Cube Orange (before OB7, stage 2; stage 1 needs none of them beyond ADR-0033's BC7e checks):
 
 - C1. No SWD probe is at hand (owner, 2026-11-24): there is no route
