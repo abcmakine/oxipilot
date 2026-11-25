@@ -13,6 +13,7 @@
 //! ([`nano_params`]); nothing here names a board. The numbers each test
 //! prints are measured in the simulation, not on a vehicle.
 
+use core_autopilot::params::Table as _;
 use core_autopilot::params::{self, Params};
 use core_types::{FlightMode, ParamId, ParamValue};
 use oxi_mavlink::{
@@ -42,7 +43,7 @@ const GCS: Endpoint = Endpoint {
 /// nano vehicle"): the propeller size picks the nano class model, and
 /// the failsafe acts at once (no hold over a small indoor area).
 fn nano_params() -> Params {
-    let mut p = Params::new(&params::DEFS);
+    let mut p = Params::DEFAULT;
     // THR_HOVER 0.7: PX4's Crazyflie airframe value (ADR-0030); the nano
     // plant hovers at a command of 0.70.
     // The gyro cutoffs and airmode are PX4's Crazyflie 2.1 airframe values

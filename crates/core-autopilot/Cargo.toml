@@ -20,6 +20,11 @@ core-compliance.workspace = true
 core-estimator.workspace = true
 core-allocation.workspace = true
 core-control.workspace = true
+core-failsafe.workspace = true
 core-math.workspace = true
 core-vehicle.workspace = true
 libm.workspace = true
+
+[dev-dependencies]
+# The descriptions (`meta`) for the tests that read them.
+oxi-params = { workspace = true, features = ["meta"] }

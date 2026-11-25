@@ -19,6 +19,8 @@
 //!   the confirmation lets through. Each level raises its event once per
 //!   pack (a pack that goes away and comes back starts again).
 
+pub mod params;
+
 use core_types::{BatterySample, Duration, Timestamp};
 
 /// Time constant of the voltage low-pass, s.

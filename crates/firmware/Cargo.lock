@@ -130,6 +130,7 @@ dependencies = [
  "core-types",
  "core-vehicle",
  "libm",
+ "oxi-params",
 ]
 
 [[package]]
@@ -140,6 +141,7 @@ dependencies = [
  "core-compliance",
  "core-control",
  "core-estimator",
+ "core-failsafe",
  "core-math",
  "core-mission",
  "core-types",
@@ -163,6 +165,7 @@ dependencies = [
  "core-math",
  "core-types",
  "libm",
+ "oxi-params",
 ]
 
 [[package]]
@@ -172,6 +175,13 @@ dependencies = [
  "core-math",
  "core-types",
  "libm",
+]
+
+[[package]]
+name = "core-failsafe"
+version = "0.0.1"
+dependencies = [
+ "oxi-params",
 ]
 
 [[package]]
@@ -187,6 +197,7 @@ name = "core-mission"
 version = "0.0.1"
 dependencies = [
  "core-types",
+ "oxi-params",
 ]
 
 [[package]]
@@ -926,6 +937,7 @@ dependencies = [
  "core-types",
  "core-vehicle",
  "oxi-hal",
+ "oxi-params",
 ]
 
 [[package]]

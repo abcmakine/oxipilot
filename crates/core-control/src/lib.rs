@@ -36,6 +36,9 @@ use core_math::QuatExt;
 use core_math::filter::LowPass2V3;
 use core_types::{Quat, SaturationFlags, Vec3};
 
+pub mod params;
+pub use params::{AltitudeParams, ManualParams, PositionParams, RateParams, StabilizeParams};
+
 /// Default cutoff of the first-order low-pass on the derivative term, Hz
 /// (PX4's `IMU_DGYRO_CUTOFF` default): the derivative of a gyro amplifies
 /// its noise with frequency.

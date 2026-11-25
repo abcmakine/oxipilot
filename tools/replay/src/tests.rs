@@ -2,6 +2,7 @@
 //! Replay tests: an SITL log end to end, tampered logs and corrupt logs.
 
 use super::*;
+use core_autopilot::params::Table as _;
 use core_types::{Command, CommandSource, FlightMode, Inputs, StampedCommand};
 use core_vehicle::{MultirotorParams, Vehicle};
 use std::cell::RefCell;
@@ -42,7 +43,7 @@ fn sitl_log_at_altitude(duration_s: f32, seed: u64, alt_m: f32) -> Vec<u8> {
 
 /// A log header as the firmware writes it with `LOG_MODE` 2 (replay).
 fn header() -> LogHeader {
-    let mut params = core_autopilot::params::Params::new(&core_autopilot::params::DEFS);
+    let mut params = core_autopilot::params::Params::DEFAULT;
     params
         .set(
             &core_types::ParamId::from_name("LOG_MODE"),

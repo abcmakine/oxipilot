@@ -14,6 +14,9 @@
 use core_types::geo::LocalOrigin;
 use core_types::{MAX_MISSION_ITEMS, MissionError, MissionItem, State, Vec3};
 
+pub mod params;
+pub use params::{LandingParams, ReturnParams};
+
 /// Highest height above home accepted in an item, m.
 pub const MAX_ALT_M: f32 = 1000.0;
 /// Longest hold accepted in a waypoint, s.

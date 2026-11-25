@@ -13,3 +13,4 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+oxi-params.workspace = true

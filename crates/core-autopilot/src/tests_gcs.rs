@@ -243,7 +243,7 @@ fn without_sticks_stabilize_idles_on_the_ground_and_stick_modes_are_refused() {
         o.actuators
             .active_motors()
             .iter()
-            .all(|m| (*m - a.params.f32(params::MOT_IDLE)).abs() < 1e-3),
+            .all(|m| (*m - a.params.allocation.mot_idle).abs() < 1e-3),
         "{:?}",
         o.actuators.active_motors()
     );

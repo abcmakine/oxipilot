@@ -84,7 +84,7 @@ pub async fn task(mut m: Monitor) -> ! {
         }
         let scale = crate::params::TABLE
             .latest()
-            .map_or(11.0, |p| p.f32(core_autopilot::params::BAT_V_SCALE));
+            .map_or(11.0, |p| p.sensors.bat_v_scale);
         let v = pack_v(sum / n, scale);
         #[allow(
             clippy::cast_possible_truncation,

@@ -21,7 +21,6 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
-use core_autopilot::params::{BAT_CELLS, BAT_DET_V, RC_MAP_FIRST};
 use core_math::ext::QuatExt as _;
 use core_types::{FlightMode, GnssFixType, ParamId, ParamValue as Value};
 use oxi_drivers::osd::Standard;
@@ -265,8 +264,8 @@ fn snapshot(o: Option<&core_types::Outputs>, flown_s: u32) -> Snapshot<'static> 
     let mode = o.map_or(FlightMode::Disarmed, |o| o.mode);
     let battery_v = crate::battery::voltage_v();
     let cells = match (params.as_ref(), battery_v) {
-        (Some(p), _) if p.i32(BAT_CELLS) > 0 => u8::try_from(p.i32(BAT_CELLS)).unwrap_or(0),
-        (Some(p), Some(v)) => core_autopilot::battery::count_cells(v, p.f32(BAT_DET_V)),
+        (Some(p), _) if p.battery.cells > 0 => u8::try_from(p.battery.cells).unwrap_or(0),
+        (Some(p), Some(v)) => core_autopilot::battery::count_cells(v, p.battery.detect_cell_v),
         _ => 0,
     };
     let warning = if mode == FlightMode::SafetyOverride {
@@ -294,7 +293,7 @@ fn snapshot(o: Option<&core_types::Outputs>, flown_s: u32) -> Snapshot<'static> 
     let throttle_pct = if crate::rc::health() == Some(true) {
         let ch = params
             .as_ref()
-            .and_then(|p| usize::try_from(p.i32(RC_MAP_FIRST + 2) - 1).ok());
+            .and_then(|p| usize::try_from(p.rc.map_thr - 1).ok());
         ch.and_then(crate::rc::channel_us)
             .map(|us| u8::try_from((us.clamp(1000, 2000) - 1000) / 10).unwrap_or(100))
     } else {

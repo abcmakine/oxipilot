@@ -15,6 +15,7 @@ pub mod oscillation;
 pub mod steps;
 pub mod vibration;
 
+use core_autopilot::params::Table as _;
 use core_types::{ParamValue, Timestamp};
 
 use crate::Decoded;
@@ -124,9 +125,9 @@ pub fn window(d: &Decoded, from: Option<f64>, to: Option<f64>) -> Window {
 /// then the changes logged up to `t_s`. Without a header, the default.
 #[must_use]
 pub fn param(d: &Decoded, name: &str, t_s: f64) -> Option<f64> {
-    let defaults = core_autopilot::params::Params::new(&core_autopilot::params::DEFS);
+    let defaults = core_autopilot::params::Params::DEFAULT;
     let table = d.headers.first().map_or(&defaults, |h| &h.params);
-    let i = table.defs().iter().position(|p| p.name == name)?;
+    let i = table.index_of(&core_types::ParamId::from_name(name))?;
     let mut v = table.get(i);
     let t0 = d.t0();
     for (t, n, val) in &d.param_changes {

@@ -10,6 +10,8 @@
 //! No time source and no allocation: the caller feeds every plausible IMU
 //! sample with its timestamp.
 
+pub mod params;
+
 use core_types::{Duration, Timestamp, Vec3};
 
 /// Standard gravity, m/s^2.

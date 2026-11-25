@@ -8,7 +8,7 @@
 
 use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
 
-use core_autopilot::params::{DEFS, Params};
+use core_autopilot::params::{Params, Table};
 use core_types::{ParamId, ParamUpdate, ParamValue as Value, Timestamp};
 use oxi_mavlink::{Name16, ParamValue, param_type};
 use platform_embassy::param_flash;
@@ -66,7 +66,7 @@ const _: () = assert!(
 pub fn boot() -> Params {
     let saved = param_flash::commit_pending(&layout::PARAM_SLOTS);
     let found = param_flash::open(&layout::PARAM_SLOTS);
-    let mut p = Params::new(&DEFS);
+    let mut p = Params::DEFAULT;
     let loaded = p.load(param_flash::stored());
     let newer = found.newer_format.is_some();
     let legacy = found.format == param_flash::Format::Legacy;
@@ -94,7 +94,7 @@ pub fn boot() -> Params {
     );
     BOOT.store(code, Ordering::Relaxed);
     BOOT_HOVER.store(
-        p.f32(core_autopilot::params::THR_HOVER).to_bits(),
+        p.hover.thr_hover.to_bits(),
         Ordering::Relaxed,
     );
     p
@@ -124,7 +124,7 @@ pub fn hover_differs(hover: f32) -> bool {
 pub fn hover_autosave() -> bool {
     TABLE
         .latest()
-        .is_some_and(|p| p.i32(core_autopilot::params::THR_HOVER_SAVE) == 1)
+        .is_some_and(|p| p.hover.thr_hover_save == 1)
 }
 
 /// The core wrote the learned hover thrust at disarm (B5); called from the
@@ -164,7 +164,7 @@ pub async fn hover_save_task() -> ! {
         HOVER_AT_MS.store(0, Ordering::Relaxed);
         let hover = TABLE
             .latest()
-            .map_or(1.0, |p| p.f32(core_autopilot::params::THR_HOVER));
+            .map_or(1.0, |p| p.hover.thr_hover);
         if hover_autosave() && hover_differs(hover) && fits() && !crate::is_armed() {
             crate::escid::SAVE_PENDING.store(true, Ordering::Relaxed);
             save(false);
@@ -226,7 +226,7 @@ pub fn boot_text() -> &'static str {
 // store had 1024 bytes, then 2048, 4096 since DL124: room for 194).
 // Adding parameters beyond this fails the build, not a flight.
 const _: () = assert!(
-    oxi_params::STORAGE_OVERHEAD + core_autopilot::params::COUNT * oxi_params::ENTRY_LEN
+    oxi_params::STORAGE_OVERHEAD + Params::COUNT * oxi_params::ENTRY_LEN
         <= param_flash::MAX_LEN
 );
 
@@ -274,7 +274,7 @@ fn info_name(k: usize) -> Name16 {
 fn info_index(name: Name16) -> Option<usize> {
     (0..INFO)
         .find(|&k| info_name(k).0 == name.0)
-        .map(|k| DEFS.len() + k)
+        .map(|k| Params::COUNT + k)
 }
 
 /// A ground request to change `name`; unknown names are dropped.
@@ -287,7 +287,7 @@ pub fn request_set(name: Name16, v: f32) -> Option<usize> {
     let id = ParamId::from_bytes(name.0);
     let i = p.index_of(&id)?;
     #[allow(clippy::cast_possible_truncation, reason = "validated by the core")]
-    let value = match p.defs().get(i).map(|d| d.default) {
+    let value = match p.def(i).map(|d| d.param.default) {
         Some(Value::I32(_)) => Value::I32(v as i32),
         Some(Value::Bool(_)) => Value::Bool(v != 0.0),
         _ => Value::F32(v),
@@ -307,7 +307,7 @@ pub fn index_of(name: Name16) -> Option<usize> {
 
 /// `PARAM_VALUE` for index `i` of the table in effect.
 pub fn value(i: usize) -> Option<ParamValue> {
-    if let Some(k) = i.checked_sub(DEFS.len()).filter(|&k| k < INFO) {
+    if let Some(k) = i.checked_sub(Params::COUNT).filter(|&k| k < INFO) {
         #[allow(clippy::cast_precision_loss, reason = "a small bitmask")]
         let mask = crate::ports::ALLOW[k].load(Ordering::Relaxed) as f32;
         return Some(ParamValue {
@@ -319,7 +319,7 @@ pub fn value(i: usize) -> Option<ParamValue> {
         });
     }
     let p = TABLE.latest()?;
-    let d = p.defs().get(i)?;
+    let d = &p.def(i)?.param;
     #[allow(clippy::cast_precision_loss, reason = "small integers")]
     let (v, ty) = match p.get(i)? {
         Value::F32(f) => (f, param_type::REAL32),
@@ -337,5 +337,5 @@ pub fn value(i: usize) -> Option<ParamValue> {
 
 /// Number of parameters.
 pub const fn count() -> usize {
-    DEFS.len() + INFO
+    Params::COUNT + INFO
 }

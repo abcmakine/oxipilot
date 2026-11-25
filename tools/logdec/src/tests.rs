@@ -95,7 +95,7 @@ fn an_sitl_replay_log_decodes_completely() {
 }
 
 fn normal_header() -> LogHeader {
-    let mut params = core_autopilot::params::Params::new(&core_autopilot::params::DEFS);
+    let mut params = core_autopilot::params::Params::DEFAULT;
     params
         .set(
             &core_types::ParamId::from_name("LOG_MODE"),

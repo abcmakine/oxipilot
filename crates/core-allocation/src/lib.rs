@@ -27,7 +27,10 @@
 #![deny(missing_docs)]
 
 use core_types::{SaturationFlags, Vec3, Wrench};
+
+pub mod params;
 pub use core_vehicle::{Axis, CTRL_AXES, Effectiveness, MAX_ALLOC_ACTUATORS};
+pub use params::AllocationParams;
 
 #[cfg(test)]
 mod tests;

@@ -15,6 +15,7 @@ pub mod analysis;
 pub mod spectrum;
 pub mod thin;
 
+use core_autopilot::params::Table as _;
 use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -112,11 +113,7 @@ impl Decoded {
     /// `LOG_MODE` of the first header (`None`: no header).
     #[must_use]
     pub fn log_mode(&self) -> Option<i32> {
-        let h = self.headers.first()?;
-        match h.params.get(core_autopilot::params::LOG_MODE) {
-            Some(ParamValue::I32(v)) => Some(v),
-            _ => None,
-        }
+        Some(self.headers.first()?.params.system.log_mode)
     }
 
     /// The time origin for `t_s` columns: the first step, else the first
@@ -380,11 +377,11 @@ pub fn summary(d: &Decoded) -> String {
             if let Some(m) = d.log_mode() {
                 let _ = writeln!(s, "LOG_MODE      : {m} {}", log_mode_name(m));
             }
-            let defaults = core_autopilot::params::Params::new(&core_autopilot::params::DEFS);
-            let defs = h.params.defs();
+            let defaults = core_autopilot::params::Params::DEFAULT;
+            let defs = core_autopilot::params::Params::DEFS;
             let changed: Vec<String> = (0..h.params.len())
                 .filter(|&i| h.params.get(i) != defaults.get(i))
-                .map(|i| format!("{} = {}", defs[i].name, value_text(h.params.get(i))))
+                .map(|i| format!("{} = {}", defs[i].param.name, value_text(h.params.get(i))))
                 .collect();
             let _ = writeln!(
                 s,
@@ -580,7 +577,7 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
         // Electrical rpm as the ESC reported it and motor rpm with the
         // header's MOT_POLES; empty: no valid reply from that output.
         let poles = d.headers.first().map_or(14, |h| {
-            u8::try_from(h.params.i32(core_autopilot::params::MOT_POLES)).unwrap_or(14)
+            u8::try_from(h.params.outputs.mot_poles).unwrap_or(14)
         });
         let mut w = open(dir, "esc_rpm.csv", &mut files)?;
         write!(w, "t_us,t_s,outputs")?;

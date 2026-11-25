@@ -36,7 +36,7 @@ kept identical in the core and in the simulator. Background:
    frame is in the logged vehicle): next free number, and raise
    `oxi_log::SCHEMA_VERSION`.
 5. **Parameter.** Raise `max` of `FRAME_TYPE` in
-   `crates/core-autopilot/src/params.rs` and add the frame to its
+   `crates/core-autopilot/src/params/platform.rs` (`OutputParams`) and add the frame to its
    description; regenerate the parameter page
    (`cargo run -p paramgen -- --write docs/book/src/reference/parameters.md`).
    The default output map needs no change: for every frame except quad X,

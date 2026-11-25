@@ -18,6 +18,7 @@
 //! rules change, this has to follow. The RC decision is not mirrored: it
 //! is the firmware's function, `oxi_log::pace::log_rc`.
 
+use core_autopilot::params::Table as _;
 use core_types::{Inputs, Outputs, ParamId, ParamValue};
 use oxi_log::pace::{Pace, Pacer};
 use oxi_log::{

@@ -573,7 +573,7 @@ fn arm_conditions_are_checked_in_order_when_the_estimate_is_ready() {
         o.actuators
             .active_motors()
             .iter()
-            .all(|m| (*m - a.params.f32(params::MOT_IDLE)).abs() < 1e-3)
+            .all(|m| (*m - a.params.allocation.mot_idle).abs() < 1e-3)
     );
 }
 
@@ -1152,10 +1152,20 @@ fn flight_without_remote_id_is_the_regulated_profile_less_that_one_requirement()
     );
     // The requirement is on unless somebody turned it off.
     assert_eq!(
-        params::DEFS[params::RID_REQUIRED].default,
+        Params::DEFS[Params::DEFAULT
+            .index_of(&ParamId::from_name("RID_REQUIRED"))
+            .unwrap()]
+        .param
+        .default,
         ParamValue::Bool(true)
     );
-    assert!(params::DEFS[params::RID_REQUIRED].disarmed_only);
+    assert!(
+        Params::DEFS[Params::DEFAULT
+            .index_of(&ParamId::from_name("RID_REQUIRED"))
+            .unwrap()]
+        .param
+        .disarmed_only
+    );
 }
 
 #[test]
@@ -1163,7 +1173,11 @@ fn the_bench_profile_texts_name_the_cap_in_force() {
     // The cap is defined once (`BENCH_MOTOR_MAX`); the parameter's own
     // description is a literal and must follow it.
     assert_eq!(BENCH_MOTOR_MAX_PCT, 50);
-    let doc = params::DEFS[params::BENCH_PROFILE].doc;
+    let doc = Params::DEFS[Params::DEFAULT
+        .index_of(&ParamId::from_name("BENCH_PROFILE"))
+        .unwrap()]
+    .param
+    .doc;
     assert!(doc.contains("50 %"), "{doc}");
     assert_eq!(BENCH_ARM_LIMIT.as_micros(), 60_000_000);
     assert!(doc.contains("60 s"), "{doc}");
@@ -1977,8 +1991,8 @@ fn the_six_side_calibration_finds_offset_and_scale() {
         end = e;
     }
     assert_eq!(end, Some(true));
-    let got_o = params::vec3(a.params(), params::ACC_OFF_FIRST);
-    let got_s = params::vec3(a.params(), params::ACC_SCALE_FIRST);
+    let got_o = a.params().accel_cal.offset();
+    let got_s = a.params().accel_cal.scale();
     assert!((got_o - offset).max_abs() < 1e-3, "{got_o:?}");
     assert!((got_s - scale).max_abs() < 1e-3, "{got_s:?}");
 }
@@ -2023,7 +2037,7 @@ fn an_accel_calibration_with_no_progress_times_out_and_changes_nothing() {
     assert_eq!(done, 1, "level is measured");
     let (_, end) = accel_steps(&mut a, 1701, 61_000, Vec3::new(0.0, 0.0, -9.9));
     assert_eq!(end, Some(false));
-    assert_eq!(params::vec3(a.params(), params::ACC_OFF_FIRST), Vec3::ZERO);
+    assert_eq!(a.params().accel_cal.offset(), Vec3::ZERO);
 }
 
 // ------------------------------------------------- compass calibration
@@ -2101,9 +2115,9 @@ fn the_compass_calibration_finds_the_hard_iron_and_writes_it() {
         panic!("{end:?}");
     };
     assert!((400..560).contains(&mg), "{mg} mG");
-    let got = params::vec3(a.params(), params::MAG_OFF_FIRST);
+    let got = a.params().mag_cal.offset();
     assert!((got - offset).max_abs() < 0.01, "{got:?}");
-    let sc = params::vec3(a.params(), params::MAG_SCALE_FIRST);
+    let sc = a.params().mag_cal.scale();
     // The product of scale and gain is the same on every axis.
     let k = sc.x * gain.x;
     assert!((sc.y * gain.y - k).abs() < 0.01 && (sc.z * gain.z - k).abs() < 0.01);
@@ -2119,11 +2133,8 @@ fn a_compass_calibration_with_a_moving_magnet_is_refused_and_changes_nothing() {
         b + Vec3::new(0.2 * libm::sinf(s * 0.5), 0.0, 0.15 * libm::cosf(s * 0.3))
     });
     assert_eq!(end, Some((MagCalOutcome::BadFit, 0)));
-    assert_eq!(params::vec3(a.params(), params::MAG_OFF_FIRST), Vec3::ZERO);
-    assert_eq!(
-        params::vec3(a.params(), params::MAG_SCALE_FIRST),
-        Vec3::new(1.0, 1.0, 1.0)
-    );
+    assert_eq!(a.params().mag_cal.offset(), Vec3::ZERO);
+    assert_eq!(a.params().mag_cal.scale(), Vec3::new(1.0, 1.0, 1.0));
 }
 
 #[test]
@@ -2838,14 +2849,14 @@ fn a_flight_that_learned_the_hover_thrust_writes_it_at_disarm() {
         "the desk taught nothing: {h}"
     );
     assert_eq!(learned_hover(&o), Some(h));
-    assert_eq!(a.params().f32(params::THR_HOVER), h);
+    assert_eq!(a.params().hover.thr_hover, h);
 }
 
 #[test]
 fn a_short_hop_does_not_write_a_half_learned_hover_thrust() {
     let (a, o) = learn_and_disarm(500);
     assert_eq!(learned_hover(&o), None);
-    assert_eq!(a.params().f32(params::THR_HOVER), params::THR_HOVER_DEFAULT);
+    assert_eq!(a.params().hover.thr_hover, params::THR_HOVER_DEFAULT);
 }
 
 #[test]
@@ -2858,7 +2869,7 @@ fn an_arm_that_never_left_the_ground_does_not_write_the_hover_thrust() {
     let o = desk_step(&mut a, 6000, rc8(1000, 1000, 1000));
     assert_eq!(a.mode(), FlightMode::Disarmed);
     assert_eq!(learned_hover(&o), None);
-    assert_eq!(a.params().f32(params::THR_HOVER), params::THR_HOVER_DEFAULT);
+    assert_eq!(a.params().hover.thr_hover, params::THR_HOVER_DEFAULT);
 }
 
 #[test]
@@ -2871,7 +2882,7 @@ fn the_bench_profile_never_writes_the_hover_thrust() {
     let o = desk_step(&mut a, 6000, rc8(1000, 1000, 1000));
     assert_eq!(a.mode(), FlightMode::Disarmed);
     assert_eq!(learned_hover(&o), None);
-    assert_eq!(a.params().f32(params::THR_HOVER), params::THR_HOVER_DEFAULT);
+    assert_eq!(a.params().hover.thr_hover, params::THR_HOVER_DEFAULT);
 }
 
 #[test]
@@ -2908,14 +2919,18 @@ fn a_nonsense_stored_hover_thrust_falls_back_to_the_default() {
     // bound 0.8), with a valid checksum: the load skips the entry and the
     // autopilot starts from the default.
     for bad in [f32::NAN, 0.95, -1.0, f32::INFINITY] {
-        let p = Params::new(&params::DEFS);
+        let p = Params::DEFAULT;
         let mut img = [0u8; 4096];
         let n = p.encode(&mut img);
-        let at = oxi_params::STORAGE_OVERHEAD - 4 + params::THR_HOVER * oxi_params::ENTRY_LEN;
+        let at = oxi_params::STORAGE_OVERHEAD - 4
+            + Params::DEFAULT
+                .index_of(&ParamId::from_name("THR_HOVER"))
+                .unwrap()
+                * oxi_params::ENTRY_LEN;
         img[at + 17..at + 21].copy_from_slice(&bad.to_le_bytes());
         let crc = oxi_params::crc32(&img[..n - 4]);
         img[n - 4..n].copy_from_slice(&crc.to_le_bytes());
-        let mut q = Params::new(&params::DEFS);
+        let mut q = Params::DEFAULT;
         assert_eq!(
             q.load(&img[..n]).map(|(_, skipped)| skipped),
             Ok(1),

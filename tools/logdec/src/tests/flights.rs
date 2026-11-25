@@ -4,6 +4,7 @@
 //! for a look at the reports. The plants and the bench set-up are those of
 //! `sim/runner/src/tests_airframe.rs` (E19).
 
+use core_autopilot::params::Table as _;
 use std::cell::RefCell;
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -127,7 +128,7 @@ impl Rec {
 /// (ADR-0030): the 5-inch plant is in a roll limit cycle at the defaults
 /// and calm at half of them.
 fn gains_times(k: f32) -> core_autopilot::params::Params {
-    let mut p = core_autopilot::params::Params::new(&core_autopilot::params::DEFS);
+    let mut p = core_autopilot::params::Params::DEFAULT;
     for (name, v) in [
         ("RATE_RP_P", 0.15),
         ("RATE_RP_I", 0.2),

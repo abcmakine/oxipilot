@@ -2,47 +2,111 @@
      the CI `docs` gate fails when this page differs from the code. -->
 # Parameters
 
-Every parameter of the core, generated from `core_autopilot::params::DEFS`.
-Ground stations read and change them with the MAVLink parameter protocol
-(see [MAVLink contract](mavlink.md)); the board stores them across
-resets (see [Parameter storage](../subsystems/parameters.md)).
+Every parameter of the core, generated from `core_autopilot::params::Params`,
+one section per group; each group is declared beside the module that reads it
+(see [Add a parameter](../guides/add-parameter.md)). Ground stations read and
+change them with the MAVLink parameter protocol (see [MAVLink contract](mavlink.md));
+the board stores them across resets, by name (see
+[Parameter storage](../subsystems/parameters.md)).
 
 *Disarmed only*: the change is refused while armed.
+
+## Rate controller
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `RATE_RP_P` | float | 0.15 | 0.01 .. 0.6 | - | no | Roll and pitch rate P: normalised torque per rad/s of rate error (PX4 MC_ROLLRATE_P and MC_PITCHRATE_P, one value for both; PX4's default). Depends on the vehicle class: PX4's Crazyflie airframe flies 0.07 |
+| `RATE_RP_I` | float | 0.2 | 0 .. 2 | - | no | Roll and pitch rate I: normalised torque per rad of integrated rate error (PX4 MC_ROLLRATE_I and MC_PITCHRATE_I; PX4's default). The integrator is limited to 0.3 and frozen while the thrust says maybe landed |
+| `RATE_RP_D` | float | 0.003 | 0 .. 0.03 | - | no | Roll and pitch rate D: normalised torque per rad/s2, on the filtered gyro (PX4 MC_ROLLRATE_D and MC_PITCHRATE_D; PX4's default). PX4's Crazyflie airframe flies 0.002 |
+| `RATE_Y_P` | float | 0.2 | 0 .. 3 | - | no | Yaw rate P (PX4 MC_YAWRATE_P; PX4's default) |
+| `RATE_Y_I` | float | 0.1 | 0 .. 1 | - | no | Yaw rate I (PX4 MC_YAWRATE_I; PX4's default) |
+| `GYRO_LPF_HZ` | float | 40 | 10 .. 200 | Hz | yes | Main gyro low-pass cutoff from the next boot (second order). The rate loop's P and D act on the filtered gyro. Lower is smoother and slower (PX4 IMU_GYRO_CUTOFF and its default); small, stiff frames fly higher |
+| `GYRO_DLPF_HZ` | float | 20 | 10 .. 200 | Hz | yes | Low-pass cutoff on the rate loop's D term (the derivative of the filtered gyro), from the next boot (PX4 IMU_DGYRO_CUTOFF and its default). Lower is quieter motors and less phase margin; PX4's Crazyflie airframe flies 70 |
+
+## Manual (rate) mode
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `ACRO_RATE` | float | 100 | 30 .. 1000 | deg/s | no | Manual (rate) mode: roll and pitch rate at full stick; nothing levels the vehicle (PX4 MC_ACRO_R_MAX) |
+| `ACRO_YAW_RATE` | float | 100 | 30 .. 1000 | deg/s | no | Manual (rate) mode: yaw rate at full stick (PX4 MC_ACRO_Y_MAX) |
+| `ACRO_EXPO` | float | 0 | 0 .. 1 | - | no | Manual (rate) mode: roll and pitch stick expo, 0 linear, 1 cubic: softer around centre, same rate at full stick (PX4 MC_ACRO_EXPO) |
+| `ACRO_EXPO_Y` | float | 0 | 0 .. 1 | - | no | Manual (rate) mode: yaw stick expo (PX4 MC_ACRO_EXPO_Y) |
+
+## Stabilize
 
 | Name | Type | Default | Range | Unit | Disarmed only | Description |
 |---|---|---|---|---|---|---|
 | `STAB_TILT_MAX` | float | 35 | 5 .. 60 | deg | no | Stabilize: tilt at full roll/pitch stick |
 | `STAB_YAW_RATE` | float | 150 | 10 .. 360 | deg/s | no | Yaw rate at full yaw stick |
+
+## AltHold
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
 | `ALT_VEL_UP` | float | 3 | 0.5 .. 8 | m/s | no | AltHold: climb rate at full stick (PX4 MPC_Z_VEL_MAX_UP) |
 | `ALT_VEL_DOWN` | float | 1.5 | 0.3 .. 5 | m/s | no | AltHold: descent rate at full stick; also an automatic landing's descent above LAND_SLOW_ALT (PX4 MPC_Z_VEL_MAX_DN, which PX4's landing uses the same way) |
+
+## PositionHold
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
 | `POS_VEL_MAX` | float | 10 | 0.5 .. 15 | m/s | no | PositionHold: speed at full stick |
 | `POS_TILT_MAX` | float | 45 | 5 .. 45 | deg | no | PositionHold/Return: maximum tilt (PX4 MPC_TILTMAX_AIR) |
+| `POS_ACC_HOR` | float | 3 | 2 .. 15 | m/s^2 | no | PositionHold: horizontal braking acceleration; the outward speed near the geofence radius is the one that stops at this rate in the distance left (PX4 MPC_ACC_HOR) |
+| `POS_JERK_MAX` | float | 8 | 0.5 .. 500 | m/s^3 | no | PositionHold: horizontal jerk; the braking acceleration near the geofence is taken as reached 2 POS_ACC_HOR / POS_JERK_MAX late (PX4 MPC_JERK_MAX) |
+
+## Failsafe
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `FS_HOLD_T` | float | 5 | 0 .. 30 | s | no | Failsafe: hold before the action (PX4 COM_FAIL_ACT_T) |
+| `FS_DESCENT_VEL` | float | 0.7 | 0.3 .. 3 | m/s | no | Automatic landing (Return, Land, failsafe, mission Land): descent rate below LAND_FINAL_ALT, and the whole descent without a height (PX4 MPC_LAND_SPEED) |
+| `RC_TIMEOUT_T` | float | 0.5 | 0.1 .. 5 | s | yes | RC lost after this long without frames (PX4 COM_RC_LOSS_T) |
+
+## Return
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
 | `RTL_RETURN_ALT` | float | 60 | 2 .. 120 | m | no | Return: height above home (PX4 RTL_RETURN_ALT) |
 | `RTL_LOITER_T` | float | 0 | 0 .. 60 | s | no | Return: loiter over home before landing |
 | `RTL_CLIMB_VEL` | float | 3 | 0.5 .. 8 | m/s | no | Return: climb rate |
-| `FS_HOLD_T` | float | 5 | 0 .. 30 | s | no | Failsafe: hold before the action (PX4 COM_FAIL_ACT_T) |
-| `FS_DESCENT_VEL` | float | 0.7 | 0.3 .. 3 | m/s | no | Automatic landing (Return, Land, failsafe, mission Land): descent rate below LAND_FINAL_ALT, and the whole descent without a height (PX4 MPC_LAND_SPEED) |
-| `DISARM_IDLE_T` | float | 2 | 1 .. 60 | s | no | Disarm after idling on the ground (PX4 COM_DISARM_LAND) |
-| `RC_TIMEOUT_T` | float | 0.5 | 0.1 .. 5 | s | yes | RC lost after this long without frames (PX4 COM_RC_LOSS_T) |
-| `BENCH_PROFILE` | bool | false | - | - | yes | Bench profile from the next boot: no Remote ID, motors capped at 50 %, arm timed to 60 s, arming allowed on USB power |
-| `VTX_POWER` | int32 | 25 | 0 .. 1000 | mW | no | VTX power when armed, rounded down to a level the VTX has (PX4's VTX driver has VTX_POWER); 25 mW is the 5.8 GHz limit in TR/EU |
-| `VTX_LOW_DISARM` | bool | true | - | - | no | VTX at its lowest power while disarmed |
-| `SER1_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART1 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER2_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART2 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER3_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART3 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER4_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART4 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER5_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART5 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER6_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART6 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `RC_PROTO` | int32 | 0 | 0 .. 2 | - | yes | Receiver protocol on the RC port, from the next boot: 0 board default, 1 CRSF / ExpressLRS, 2 SBUS |
-| `OUT1_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M1 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
-| `OUT2_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M2 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
-| `OUT3_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M3 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
-| `OUT4_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M4 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
-| `OUT5_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M5 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
-| `OUT6_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M6 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
-| `OUT7_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M7 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
-| `OUT8_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M8 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
-| `MOT_REV` | int32 | 0 | 0 .. 255 | - | yes | Motor spin reversed, a bit per output (bit 0 = M1); sent to the ESCs as DShot commands while disarmed |
+
+## Take-off and landing
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `TKO_ALT_MAX` | float | 2.5 | 0.1 .. 50 | m | no | Take-off height: a take-off command (MAVLink NAV_TAKEOFF) that gives no height (NaN) climbs to this height above the ground reference; one that gives a height climbs to that, below the fence ceiling (PX4 MIS_TAKEOFF_ALT) |
+| `LAND_SLOW_ALT` | float | 10 | 0 .. 122 | m | no | Automatic landing: height above home below which the descent slows from ALT_VEL_DOWN, reaching FS_DESCENT_VEL at LAND_FINAL_ALT (PX4 MPC_LAND_ALT1); read as at least LAND_FINAL_ALT |
+| `LAND_FINAL_ALT` | float | 5 | 0 .. 122 | m | no | Automatic landing: height above home below which the descent is FS_DESCENT_VEL (PX4 MPC_LAND_ALT2) |
+
+## Allocation
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `ALLOC_AIRMODE` | int32 | 0 | 0 .. 2 | - | yes | How the collective thrust makes room for the torques when the motors saturate (PX4 MC_AIRMODE): 0 thrust is only lowered, roll/pitch gives way at low thrust (default, as PX4); 1 thrust moves up or down for roll/pitch, yaw never raises it; 2 thrust moves for yaw too |
+| `MOT_IDLE` | float | 0.055 | 0.02 .. 0.2 | - | yes | Lowest motor command while armed, as a share of full command (PX4 DSHOT_MIN and its default; brushed motors want more, the Crazyflie 0.08): the motors do not drop below it in the air, so they keep turning and answer at once. Too low and a motor can stop or lose sync in a fast descent; too high and the vehicle will not come down at low throttle |
+
+## Battery
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `BAT_CELLS` | int32 | 0 | 0 .. 12 | - | yes | Battery cells in series (PX4 BAT1_N_CELLS; PX4's 0 means unknown). 0 counts them from the voltage once it has stood still for 0.5 s (one more than the voltage over BAT_DET_V; raised later if the voltage is more than the counted cells can hold, never lowered; 7, 9, 11 taken for 8, 10, 12): a pack plugged in under about 3.2 V a cell is counted one short, set the count then |
+| `BAT_WARN_V` | float | 3.5 | 2.8 .. 4.2 | V | no | Battery warning voltage per cell (PX4 sets its BAT_LOW_THR as a state of charge instead): arming is refused under it, and in flight the filtered voltage held under it for 2 s raises one warning |
+| `BAT_CRIT_V` | float | 3.3 | 2.5 .. 4.2 | V | no | Battery critical voltage per cell (PX4 BAT_CRIT_THR, as a state of charge): the filtered voltage held under it for 2 s raises one critical event, and in the air BAT_CRIT_ACT acts. Taken as at most BAT_WARN_V |
+| `BAT_CRIT_ACT` | int32 | 1 | 0 .. 2 | - | no | What the critical battery level does in the air (PX4 COM_LOW_BAT_ACT): 0 warn only, 1 Land where it is (default), 2 Return home (Land when Return is not possible). A landing already under way is kept; the pilot can take over with a mode change |
+| `BAT_DET_V` | float | 4.25 | 3.6 .. 4.5 | V | yes | Highest voltage of a charged cell for the automatic cell count with BAT_CELLS 0: the count is one more than the pack voltage over it, taken once the voltage has stood still. Raise it for high-voltage cells (4.35 V) |
+
+## Hover thrust
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `THR_HOVER` | float | 0.5 | 0.1 .. 0.8 | - | yes | Hover thrust each arm starts from: the motor command that holds the vehicle in a hover (PX4 MPC_THR_HOVER and its default; PX4's Crazyflie airframe sets 0.7). Learned in flight by PX4's hover thrust estimator within this value +-0.2 and written by the autopilot at disarm after a flight whose estimate converged for at least 2 s (not under BENCH_PROFILE nor in a thrust hop); the board then saves it. Set 0.5 to learn again |
+| `THR_HOVER_SAVE` | int32 | 0 | 0 .. 1 | - | yes | What the board does with a hover thrust learned in flight (ADR-0022): 0 (default) keeps it until power-off and says so, the operator saves it with Save; 1 saves the whole parameter table by itself 8 s after the disarm and restarts. On the F405 a save erases a flash sector across a reset: power lost in that second or two loses the stored table |
+
+## Radio control
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
 | `RC_MAP_ROLL` | int32 | 1 | 1 .. 16 | - | yes | Receiver channel of the roll stick |
 | `RC_MAP_PITCH` | int32 | 2 | 1 .. 16 | - | yes | Receiver channel of the pitch stick |
 | `RC_MAP_THR` | int32 | 3 | 1 .. 16 | - | yes | Receiver channel of the throttle stick |
@@ -55,59 +119,99 @@ resets (see [Parameter storage](../subsystems/parameters.md)).
 | `RC_MODE4` | int32 | 3 | 1 .. 7 | - | no | Flight mode at mode switch position 4: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land |
 | `RC_MODE5` | int32 | 4 | 1 .. 7 | - | no | Flight mode at mode switch position 5: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land |
 | `RC_MODE6` | int32 | 4 | 1 .. 7 | - | no | Flight mode at mode switch position 6: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land |
-| `LOG_MODE` | int32 | 1 | 0 .. 2 | - | yes | Flight log from the next boot: 0 off, 1 normal (IMU 250 Hz, state 25 Hz, every other input; PX4's default profile), 2 replay (every input of every step, for exact replay; PX4 SDLOG_PROFILE replay) |
-| `FRAME_TYPE` | int32 | 0 | 0 .. 5 | - | yes | Multirotor frame from the next boot: 0 quad X, 1 quad +, 2 hexa X, 3 hexa +, 4 octo X, 5 octo + |
-| `VTX_BAND` | int32 | 0 | 0 .. 5 | - | no | VTX band: 0 leave the transmitter as it is, 1 A, 2 B, 3 E, 4 F (Fatshark), 5 R (Raceband) |
-| `VTX_CHANNEL` | int32 | 1 | 1 .. 8 | - | no | VTX channel in VTX_BAND, 1..8 (used when VTX_BAND is not 0) |
-| `VTX_PROTO` | int32 | 0 | 0 .. 2 | - | yes | VTX protocol on the VTX port, from the next boot: 0 board default, 1 SmartAudio, 2 IRC Tramp |
-| `VTX_FREQ` | int32 | 0 | 0 .. 6000 | MHz | no | VTX frequency set directly (custom band tables); 0: use VTX_BAND and VTX_CHANNEL |
-| `VTX_LEVEL` | int32 | 0 | 0 .. 8 | - | no | VTX power level by number (1 = the transmitter's lowest); 0: choose by VTX_POWER |
-| `VTX_PIT` | bool | false | - | - | no | VTX pit mode while disarmed where the transmitter supports it (SmartAudio 2.1, Tramp); otherwise VTX_LOW_DISARM applies |
 | `RC_RTL_CH` | int32 | 0 | 0 .. 16 | - | yes | Return switch channel (0: none): high starts Return, low gives the mode switch back |
 | `RC_KILL_CH` | int32 | 0 | 0 .. 16 | - | yes | Kill switch channel (0: none): high stops the motors at once, also in the air; arming is refused while it is high |
-| `ACRO_RATE` | float | 100 | 30 .. 1000 | deg/s | no | Manual (rate) mode: roll and pitch rate at full stick; nothing levels the vehicle (PX4 MC_ACRO_R_MAX) |
-| `ACRO_YAW_RATE` | float | 100 | 30 .. 1000 | deg/s | no | Manual (rate) mode: yaw rate at full stick (PX4 MC_ACRO_Y_MAX) |
-| `ACRO_EXPO` | float | 0 | 0 .. 1 | - | no | Manual (rate) mode: roll and pitch stick expo, 0 linear, 1 cubic: softer around centre, same rate at full stick (PX4 MC_ACRO_EXPO) |
-| `ACRO_EXPO_Y` | float | 0 | 0 .. 1 | - | no | Manual (rate) mode: yaw stick expo (PX4 MC_ACRO_EXPO_Y) |
+| `RC_NEED` | int32 | 1 | 0 .. 1 | - | yes | Which link supervises the flight: 1 (default) the RC transmitter, arming needs its frames and the throttle stick low; 0 the ground station, arming needs its HEARTBEAT within the last 3 s instead, and its silence for 3 s while armed starts the failsafe as an RC loss does (FS_HOLD_T, then Return, Land or the level descent). With 0 an RC transmitter still works if present (sticks, switches, its own loss), and the stick modes stay refused without it |
+
+## Arming
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `ARM_POS_REQ` | int32 | 1 | 0 .. 2 | - | no | Arming without a horizontal position (a GNSS fix), PX4 COM_ARM_WO_GPS's values. 0: refused ("no position (ARM_POS_REQ 0)"), as PX4 with a Return fence action does. 1 (default): the vehicle arms without one in the modes that need none (Stabilize, AltHold, Manual), says "no position: horizontal fence and Return off", keeps the ceiling from the arming point, and sets home in the air when a position arrives. 2: the same without the warning. A table saved before storage format 2 (0 allow, 1 refuse) is converted on load |
+| `DISARM_IDLE_T` | float | 2 | 1 .. 60 | s | no | Disarm after idling on the ground (PX4 COM_DISARM_LAND) |
+
+## Estimator
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `EKF_DRAG` | float | 0 | 0 .. 1 | 1/s | yes | Drag fusion of the estimator from the next boot: the horizontal specific force a multirotor's drag makes per m/s of airspeed (linear drag over mass; PX4 EKF2_MCOEF, which PX4 fuses only with EKF2_DRAG_CTRL, off by default). 0 (default) off. Gives a velocity, and the tilt with it, without GNSS when set near the vehicle's value: about 0.05 for 5- to 10-inch quads, about 0.2 for a 30 g nano; a wrong value is worse than none |
+
+## Accelerometer calibration
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
 | `ACC_OFF_X` | float | 0 | -3 .. 3 | m/s^2 | yes | Accelerometer offset, body x: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_XOFF); 0 means not calibrated |
 | `ACC_OFF_Y` | float | 0 | -3 .. 3 | m/s^2 | yes | Accelerometer offset, body y: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_YOFF); 0 means not calibrated |
 | `ACC_OFF_Z` | float | 0 | -3 .. 3 | m/s^2 | yes | Accelerometer offset, body z: the reading is used as (raw - offset) * scale. Written by the six-side calibration (PX4 CAL_ACC0_ZOFF); 0 means not calibrated |
 | `ACC_SCALE_X` | float | 1 | 0.8 .. 1.2 | - | yes | Accelerometer scale, body x (PX4 CAL_ACC0_XSCALE). Written by the six-side calibration |
 | `ACC_SCALE_Y` | float | 1 | 0.8 .. 1.2 | - | yes | Accelerometer scale, body y (PX4 CAL_ACC0_YSCALE). Written by the six-side calibration |
 | `ACC_SCALE_Z` | float | 1 | 0.8 .. 1.2 | - | yes | Accelerometer scale, body z (PX4 CAL_ACC0_ZSCALE). Written by the six-side calibration |
-| `ALLOC_AIRMODE` | int32 | 0 | 0 .. 2 | - | yes | How the collective thrust makes room for the torques when the motors saturate (PX4 MC_AIRMODE): 0 thrust is only lowered, roll/pitch gives way at low thrust (default, as PX4); 1 thrust moves up or down for roll/pitch, yaw never raises it; 2 thrust moves for yaw too |
-| `GYRO_LPF_HZ` | float | 40 | 10 .. 200 | Hz | yes | Main gyro low-pass cutoff from the next boot (second order). The rate loop's P and D act on the filtered gyro. Lower is smoother and slower (PX4 IMU_GYRO_CUTOFF and its default); small, stiff frames fly higher |
-| `THR_HOVER` | float | 0.5 | 0.1 .. 0.8 | - | yes | Hover thrust each arm starts from: the motor command that holds the vehicle in a hover (PX4 MPC_THR_HOVER and its default; PX4's Crazyflie airframe sets 0.7). Learned in flight by PX4's hover thrust estimator within this value +-0.2 and written by the autopilot at disarm after a flight whose estimate converged for at least 2 s (not under BENCH_PROFILE nor in a thrust hop); the board then saves it. Set 0.5 to learn again |
-| `BAT_CELLS` | int32 | 0 | 0 .. 12 | - | yes | Battery cells in series (PX4 BAT1_N_CELLS; PX4's 0 means unknown). 0 counts them from the voltage once it has stood still for 0.5 s (one more than the voltage over BAT_DET_V; raised later if the voltage is more than the counted cells can hold, never lowered; 7, 9, 11 taken for 8, 10, 12): a pack plugged in under about 3.2 V a cell is counted one short, set the count then |
-| `BAT_WARN_V` | float | 3.5 | 2.8 .. 4.2 | V | no | Battery warning voltage per cell (PX4 sets its BAT_LOW_THR as a state of charge instead): arming is refused under it, and in flight the filtered voltage held under it for 2 s raises one warning |
-| `BAT_CRIT_V` | float | 3.3 | 2.5 .. 4.2 | V | no | Battery critical voltage per cell (PX4 BAT_CRIT_THR, as a state of charge): the filtered voltage held under it for 2 s raises one critical event, and in the air BAT_CRIT_ACT acts. Taken as at most BAT_WARN_V |
-| `BAT_CRIT_ACT` | int32 | 1 | 0 .. 2 | - | no | What the critical battery level does in the air (PX4 COM_LOW_BAT_ACT): 0 warn only, 1 Land where it is (default), 2 Return home (Land when Return is not possible). A landing already under way is kept; the pilot can take over with a mode change |
-| `BAT_V_SCALE` | float | 11 | 1 .. 100 | - | yes | Battery voltage divider: pack volts per volt at the ADC pin (PX4 BAT1_V_DIV). Read by the board; check against a multimeter |
-| `MAG_ROT` | int32 | -1 | -1 .. 7 | - | yes | Compass mounting, the chip's axes to the vehicle's: -1 the board file's rotation, else 0 cw0, 1 cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6 cw180_flip, 7 cw270_flip, the names meaning what Betaflight's align_mag does (PX4 CAL_MAG0_ROT for the same job, with its own table). A compass in a GNSS module needs the module's own mounting. Read by the platform; takes effect at once while disarmed |
+
+## Compass calibration
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
 | `MAG_OFF_X` | float | 0 | -1.5 .. 1.5 | G | yes | Compass hard-iron offset, body x: the reading is used as (raw - offset) * scale. Written by the compass calibration (PX4 CAL_MAG0_XOFF); 0 means not calibrated |
 | `MAG_OFF_Y` | float | 0 | -1.5 .. 1.5 | G | yes | Compass hard-iron offset, body y (PX4 CAL_MAG0_YOFF). Written by the compass calibration |
 | `MAG_OFF_Z` | float | 0 | -1.5 .. 1.5 | G | yes | Compass hard-iron offset, body z (PX4 CAL_MAG0_ZOFF). Written by the compass calibration |
 | `MAG_SCALE_X` | float | 1 | 0.8 .. 1.25 | - | yes | Compass scale, body x: the diagonal soft-iron and axis-gain correction (PX4 CAL_MAG0_XSCALE). Written by the compass calibration |
 | `MAG_SCALE_Y` | float | 1 | 0.8 .. 1.25 | - | yes | Compass scale, body y (PX4 CAL_MAG0_YSCALE). Written by the compass calibration |
 | `MAG_SCALE_Z` | float | 1 | 0.8 .. 1.25 | - | yes | Compass scale, body z (PX4 CAL_MAG0_ZSCALE). Written by the compass calibration |
-| `THR_HOVER_SAVE` | int32 | 0 | 0 .. 1 | - | yes | What the board does with a hover thrust learned in flight (ADR-0022): 0 (default) keeps it until power-off and says so, the operator saves it with Save; 1 saves the whole parameter table by itself 8 s after the disarm and restarts. On the F405 a save erases a flash sector across a reset: power lost in that second or two loses the stored table |
-| `BAT_DET_V` | float | 4.25 | 3.6 .. 4.5 | V | yes | Highest voltage of a charged cell for the automatic cell count with BAT_CELLS 0: the count is one more than the pack voltage over it, taken once the voltage has stood still. Raise it for high-voltage cells (4.35 V) |
-| `MOT_IDLE` | float | 0.055 | 0.02 .. 0.2 | - | yes | Lowest motor command while armed, as a share of full command (PX4 DSHOT_MIN and its default; brushed motors want more, the Crazyflie 0.08): the motors do not drop below it in the air, so they keep turning and answer at once. Too low and a motor can stop or lose sync in a fast descent; too high and the vehicle will not come down at low throttle |
+
+## System
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `BENCH_PROFILE` | bool | false | - | - | yes | Bench profile from the next boot: no Remote ID, motors capped at 50 %, arm timed to 60 s, arming allowed on USB power |
+| `RID_REQUIRED` | bool | true | - | - | yes | Whether arming needs a confirmed Remote ID broadcast, from the next boot. true (default): arming is refused without one. false: arming does not look at Remote ID, and nothing else changes (geofence, checks and failsafes as in normal flight, no motor cap, no time limit); the vehicle says so every other second and the log header records it. Turning it off is the operator's declaration that the flight needs no Remote ID. BENCH_PROFILE, when on, decides instead |
+| `LOG_MODE` | int32 | 1 | 0 .. 2 | - | yes | Flight log from the next boot: 0 off, 1 normal (IMU 250 Hz, state 25 Hz, every other input; PX4's default profile), 2 replay (every input of every step, for exact replay; PX4 SDLOG_PROFILE replay) |
+| `LOG_DEST` | int32 | 0 | 0 .. 3 | - | yes | Where the flight log goes from the next boot (ADR-0028), among the destinations the board file declares: 0 (default) the board's own default, 1 the board's SPI log flash, 2 a live stream over the USB cable (MAVLink LOGGING_DATA; logget --stream saves it), 3 a region of the MCU's flash (reserved, no firmware writes it yet). A destination the board does not offer is refused at boot with a warning and the board's default is used; a LOG_MODE above the destination's limit is lowered to it, also with a warning |
+
+## Ports
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `SER1_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART1 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
+| `SER2_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART2 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
+| `SER3_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART3 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
+| `SER4_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART4 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
+| `SER5_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART5 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
+| `SER6_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART6 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
+| `RC_PROTO` | int32 | 0 | 0 .. 2 | - | yes | Receiver protocol on the RC port, from the next boot: 0 board default, 1 CRSF / ExpressLRS, 2 SBUS |
+
+## Frame and outputs
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `FRAME_TYPE` | int32 | 0 | 0 .. 5 | - | yes | Multirotor frame from the next boot: 0 quad X, 1 quad +, 2 hexa X, 3 hexa +, 4 octo X, 5 octo + |
+| `OUT1_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M1 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT2_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M2 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT3_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M3 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT4_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M4 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT5_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M5 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT6_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M6 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT7_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M7 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `OUT8_FUNC` | int32 | -1 | -1 .. 8 | - | yes | Output M8 role from the next boot: -1 board default, 0 none, 1..8 motor position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
+| `MOT_REV` | int32 | 0 | 0 .. 255 | - | yes | Motor spin reversed, a bit per output (bit 0 = M1); sent to the ESCs as DShot commands while disarmed |
 | `MOT_BIDIR` | int32 | 0 | 0 .. 1 | - | yes | Bidirectional DShot from the next boot (ADR-0025): 0 (default) normal DShot; 1 inverted frames, and the ESCs answer each frame with their motor speed (Bluejay, BLHeli_32, AM32). An ESC without it does not spin on inverted frames, so with 1 arming is refused until every ESC has answered; a board that cannot read the replies says so at boot and keeps normal DShot |
 | `MOT_POLES` | int32 | 14 | 2 .. 48 | - | no | Magnet poles of the motors (count the magnets on the bell; 14 on most 5-inch motors), to turn the ESCs' electrical rpm into motor rpm for display; does not affect flight |
-| `RC_NEED` | int32 | 1 | 0 .. 1 | - | yes | Which link supervises the flight: 1 (default) the RC transmitter, arming needs its frames and the throttle stick low; 0 the ground station, arming needs its HEARTBEAT within the last 3 s instead, and its silence for 3 s while armed starts the failsafe as an RC loss does (FS_HOLD_T, then Return, Land or the level descent). With 0 an RC transmitter still works if present (sticks, switches, its own loss), and the stick modes stay refused without it |
-| `TKO_ALT_MAX` | float | 2.5 | 0.1 .. 50 | m | no | Take-off height: a take-off command (MAVLink NAV_TAKEOFF) that gives no height (NaN) climbs to this height above the ground reference; one that gives a height climbs to that, below the fence ceiling (PX4 MIS_TAKEOFF_ALT) |
-| `LOG_DEST` | int32 | 0 | 0 .. 3 | - | yes | Where the flight log goes from the next boot (ADR-0028), among the destinations the board file declares: 0 (default) the board's own default, 1 the board's SPI log flash, 2 a live stream over the USB cable (MAVLink LOGGING_DATA; logget --stream saves it), 3 a region of the MCU's flash (reserved, no firmware writes it yet). A destination the board does not offer is refused at boot with a warning and the board's default is used; a LOG_MODE above the destination's limit is lowered to it, also with a warning |
-| `RATE_RP_P` | float | 0.15 | 0.01 .. 0.6 | - | no | Roll and pitch rate P: normalised torque per rad/s of rate error (PX4 MC_ROLLRATE_P and MC_PITCHRATE_P, one value for both; PX4's default). Depends on the vehicle class: PX4's Crazyflie airframe flies 0.07 |
-| `RATE_RP_I` | float | 0.2 | 0 .. 2 | - | no | Roll and pitch rate I: normalised torque per rad of integrated rate error (PX4 MC_ROLLRATE_I and MC_PITCHRATE_I; PX4's default). The integrator is limited to 0.3 and frozen while the thrust says maybe landed |
-| `RATE_RP_D` | float | 0.003 | 0 .. 0.03 | - | no | Roll and pitch rate D: normalised torque per rad/s2, on the filtered gyro (PX4 MC_ROLLRATE_D and MC_PITCHRATE_D; PX4's default). PX4's Crazyflie airframe flies 0.002 |
-| `RATE_Y_P` | float | 0.2 | 0 .. 3 | - | no | Yaw rate P (PX4 MC_YAWRATE_P; PX4's default) |
-| `RATE_Y_I` | float | 0.1 | 0 .. 1 | - | no | Yaw rate I (PX4 MC_YAWRATE_I; PX4's default) |
-| `GYRO_DLPF_HZ` | float | 20 | 10 .. 200 | Hz | yes | Low-pass cutoff on the rate loop's D term (the derivative of the filtered gyro), from the next boot (PX4 IMU_DGYRO_CUTOFF and its default). Lower is quieter motors and less phase margin; PX4's Crazyflie airframe flies 70 |
-| `EKF_DRAG` | float | 0 | 0 .. 1 | 1/s | yes | Drag fusion of the estimator from the next boot: the horizontal specific force a multirotor's drag makes per m/s of airspeed (linear drag over mass; PX4 EKF2_MCOEF, which PX4 fuses only with EKF2_DRAG_CTRL, off by default). 0 (default) off. Gives a velocity, and the tilt with it, without GNSS when set near the vehicle's value: about 0.05 for 5- to 10-inch quads, about 0.2 for a 30 g nano; a wrong value is worse than none |
-| `ARM_POS_REQ` | int32 | 1 | 0 .. 2 | - | no | Arming without a horizontal position (a GNSS fix), PX4 COM_ARM_WO_GPS's values. 0: refused ("no position (ARM_POS_REQ 0)"), as PX4 with a Return fence action does. 1 (default): the vehicle arms without one in the modes that need none (Stabilize, AltHold, Manual), says "no position: horizontal fence and Return off", keeps the ceiling from the arming point, and sets home in the air when a position arrives. 2: the same without the warning. A table saved before storage format 2 (0 allow, 1 refuse) is converted on load |
-| `RID_REQUIRED` | bool | true | - | - | yes | Whether arming needs a confirmed Remote ID broadcast, from the next boot. true (default): arming is refused without one. false: arming does not look at Remote ID, and nothing else changes (geofence, checks and failsafes as in normal flight, no motor cap, no time limit); the vehicle says so every other second and the log header records it. Turning it off is the operator's declaration that the flight needs no Remote ID. BENCH_PROFILE, when on, decides instead |
-| `LAND_SLOW_ALT` | float | 10 | 0 .. 122 | m | no | Automatic landing: height above home below which the descent slows from ALT_VEL_DOWN, reaching FS_DESCENT_VEL at LAND_FINAL_ALT (PX4 MPC_LAND_ALT1); read as at least LAND_FINAL_ALT |
-| `LAND_FINAL_ALT` | float | 5 | 0 .. 122 | m | no | Automatic landing: height above home below which the descent is FS_DESCENT_VEL (PX4 MPC_LAND_ALT2) |
-| `POS_ACC_HOR` | float | 3 | 2 .. 15 | m/s^2 | no | PositionHold: horizontal braking acceleration; the outward speed near the geofence radius is the one that stops at this rate in the distance left (PX4 MPC_ACC_HOR) |
-| `POS_JERK_MAX` | float | 8 | 0.5 .. 500 | m/s^3 | no | PositionHold: horizontal jerk; the braking acceleration near the geofence is taken as reached 2 POS_ACC_HOR / POS_JERK_MAX late (PX4 MPC_JERK_MAX) |
+
+## Video transmitter
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `VTX_POWER` | int32 | 25 | 0 .. 1000 | mW | no | VTX power when armed, rounded down to a level the VTX has (PX4's VTX driver has VTX_POWER); 25 mW is the 5.8 GHz limit in TR/EU |
+| `VTX_LOW_DISARM` | bool | true | - | - | no | VTX at its lowest power while disarmed |
+| `VTX_BAND` | int32 | 0 | 0 .. 5 | - | no | VTX band: 0 leave the transmitter as it is, 1 A, 2 B, 3 E, 4 F (Fatshark), 5 R (Raceband) |
+| `VTX_CHANNEL` | int32 | 1 | 1 .. 8 | - | no | VTX channel in VTX_BAND, 1..8 (used when VTX_BAND is not 0) |
+| `VTX_PROTO` | int32 | 0 | 0 .. 2 | - | yes | VTX protocol on the VTX port, from the next boot: 0 board default, 1 SmartAudio, 2 IRC Tramp |
+| `VTX_FREQ` | int32 | 0 | 0 .. 6000 | MHz | no | VTX frequency set directly (custom band tables); 0: use VTX_BAND and VTX_CHANNEL |
+| `VTX_LEVEL` | int32 | 0 | 0 .. 8 | - | no | VTX power level by number (1 = the transmitter's lowest); 0: choose by VTX_POWER |
+| `VTX_PIT` | bool | false | - | - | no | VTX pit mode while disarmed where the transmitter supports it (SmartAudio 2.1, Tramp); otherwise VTX_LOW_DISARM applies |
+
+## Sensors (platform)
+
+| Name | Type | Default | Range | Unit | Disarmed only | Description |
+|---|---|---|---|---|---|---|
+| `MAG_ROT` | int32 | -1 | -1 .. 7 | - | yes | Compass mounting, the chip's axes to the vehicle's: -1 the board file's rotation, else 0 cw0, 1 cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6 cw180_flip, 7 cw270_flip, the names meaning what Betaflight's align_mag does (PX4 CAL_MAG0_ROT for the same job, with its own table). A compass in a GNSS module needs the module's own mounting. Read by the platform; takes effect at once while disarmed |
+| `BAT_V_SCALE` | float | 11 | 1 .. 100 | - | yes | Battery voltage divider: pack volts per volt at the ADC pin (PX4 BAT1_V_DIV). Read by the board; check against a multimeter |

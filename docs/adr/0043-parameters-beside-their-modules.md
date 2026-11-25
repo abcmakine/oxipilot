@@ -8,7 +8,8 @@ is changed by this ADR. Touches ADR-0006 (the log carries the table),
 ADR-0022 (values the core writes), ADR-0026 (`hotpath`), ADR-0027 (the
 OSD's own table), ADR-0034 (the two-slot store), ADR-0041 E7 (the
 estimator's parameters) and DL71 (parameters of a vehicle class that is
-not built do not exist). PM1 is implemented (part 11, DL160 to DL165).
+not built do not exist). PM1 is implemented (part 11, DL160 to DL165),
+PM2 too (part 12, DL200 to DL207).
 
 **The owner's request (2026-11-25, translated).** When parameters are
 coded in one place and the functions that use them in another, a
@@ -584,6 +585,78 @@ package is not done while its part is open:
   table of ADR-0027), then deletes `ParamSet` from `oxi-params` and folds
   `Def` and `ParamDef` into one type. PM3's "done" includes: no
   `ParamSet` and no second definition type is left in the repository.
+
+## 12. PM2 notes (2026-11-26)
+
+The core's 100 parameters are 21 groups composed by `table!` into
+`core_autopilot::params::Params`; `lib.rs`, the core's tests, `crates/log`,
+`tools/{paramgen,replay,logdec}` and `sim/runner` read fields or go
+through `Table`. No index constant, no hand-kept `COUNT` and no name-list
+test is left, and no core crate uses `ParamSet`. Names, types, defaults,
+ranges, units, the disarmed-only flags and the descriptions are unchanged:
+the regenerated reference page has the same 100 rows, only grouped.
+Decided while writing it (DL200 to DL207):
+
+- **Where the groups are** (DL200). `core-control/src/params.rs`: rate
+  loop (with `GYRO_LPF_HZ`, `GYRO_DLPF_HZ`), Manual, Stabilize, AltHold,
+  PositionHold. `core-failsafe/src/params.rs`: `FS_HOLD_T`,
+  `FS_DESCENT_VEL`, `RC_TIMEOUT_T`. `core-mission/src/params.rs`: Return;
+  take-off and landing. `core-allocation/src/params.rs`: `ALLOC_AIRMODE`,
+  `MOT_IDLE`. `core-autopilot/src/{battery,hover,accel_cal,mag_cal}/params.rs`
+  beside those modules. `core-autopilot/src/params.rs` itself: radio
+  control and arming, which `lib.rs` reads with no module of their own, and
+  the estimator's one parameter. The table's order is the groups' order, so
+  the MAVLink `param_index` of most parameters moved (DL155); the names and
+  the count did not.
+- **Deviations from part 3.1.** `EKF_DRAG` is not in
+  `core-estimator/src/ekf/params.rs`: another session writes `ekf/`, and
+  E7 moves it with the filter's groups (DL201). `core-autopilot` now
+  depends on `core-failsafe`, for its group only; the state machine there
+  is still unused. The platform's parameters are groups in
+  `core-autopilot/src/params/platform.rs` until PM3 (DL202).
+- **Parameters that were index runs** (`OUTn_FUNC`, `RC_MAP_*`,
+  `RC_MODEn`, `SERn_FUNC`, the calibration vectors) are scalar fields with
+  accessors returning arrays (`out_func()`, `map()`, `modes()`,
+  `ser_func(n)`, `offset()`, `scale()`). Values the core writes
+  (`THR_HOVER`, the calibrations) still go through `Table::set` by name,
+  so their ranges are checked as before (DL203).
+- **The log** (DL204). `LogHeader::decode_reporting` returns the header and
+  `UnknownParams` (count and the first four names); `decode` is it without
+  the report. A known name whose value its definition refuses is still
+  `BadParam`; the header's `TooMany` check on the table went (a log may
+  name more parameters than this build has). `replay` prints "not
+  bit-exact: N parameters of the log are not in this build (NAMES)" and
+  exits 1. `SCHEMA_VERSION` is unchanged (27): the wire format did not
+  change.
+- **Descriptions** (DL205). `paramgen` turns on `oxi-params/meta` and
+  writes one section per group; `core-autopilot`'s tests turn it on through
+  a dev-dependency (one test reads `BENCH_PROFILE`'s text). The firmware
+  does not: its definitions carry no description text.
+- **The firmware changed to compile** (DL206), nine files, field reads in
+  place of index reads (`battery`, `bdshot`, `mag`, `main`, `motors`,
+  `osd`, `params`, `ports`, `vtx`), nothing else. One behaviour moved:
+  `ports::choice` for a UART above the sixth read whatever parameter sat at
+  index `16 + n - 1` (UART 7 read `RC_PROTO` as a role); it now reads the
+  board file's function, as for an unset `SERn_FUNC`. No board has seven
+  UARTs in its file today.
+- **Measured.** The PM1 fixture loads into `Params` with `(100, 0)` and
+  every value equal to the image's entry
+  (`params::tests::a_table_saved_before_the_groups_loads_with_every_value`).
+  An existing log, `target/jsbsim.oxl` of the main checkout (written
+  2026-11-26 by the pre-PM2 build; 40 000 steps), replays identical at
+  `--tol 0`. Every workspace test passes (1462). F405 firmware, built from
+  a copy of the tree outside the repository (cargo refuses inside a
+  worktree), against 99300df built the same way: flash (text + data)
+  333 260 to 318 504 B (-14 756: `.rodata` -12 028, the descriptions;
+  `.text` -1 488; `.data` -1 240), RAM (data + bss) 101 772 to 99 708 B
+  (-2 064: the tables of 4-byte fields instead of 8-byte values and a
+  pointer, in every copy). The `boyut` gate's own figures are the
+  coordinator's.
+- **Not verified.** `hotpath` (the step's code changed: field loads in
+  place of index, bounds check and tag test; its baseline is the
+  coordinator's to accept), `boyut` and `h7` in the main checkout; the
+  parameter list over MAVLink on a board (no hardware in a worker
+  session); the step's cycle count on the board.
 
 ## Consequences
 

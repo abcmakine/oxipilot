@@ -11,8 +11,7 @@
 
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
-use core_autopilot::params::{Params, RC_PROTO, SER_FUNC_FIRST, VTX_PROTO};
-use core_types::ParamValue;
+use core_autopilot::params::Params;
 use oxi_board::image::{BoardImage, Uart};
 use oxi_board::ports::{Incompatible, Role, UartFunction, allowed, check};
 
@@ -46,22 +45,19 @@ pub struct Assignment {
 }
 
 fn choice(table: &Params, u: &Uart) -> Option<Role> {
-    let idx = SER_FUNC_FIRST + usize::from(u.instance).checked_sub(1)?;
-    match table.get(idx) {
-        Some(ParamValue::I32(-1)) | None => {
-            UartFunction::from_name(u.function.as_str()).map(UartFunction::role)
-        }
-        Some(ParamValue::I32(c)) => Role::from_code(c),
-        _ => None,
+    usize::from(u.instance).checked_sub(1)?;
+    match table.ports.ser_func(usize::from(u.instance)) {
+        Some(-1) | None => UartFunction::from_name(u.function.as_str()).map(UartFunction::role),
+        Some(c) => Role::from_code(c),
     }
 }
 
 /// The receiver protocol: the user's `RC_PROTO`, else the one the board
 /// file names on its receiver port, else CRSF.
 fn rc_protocol(b: &BoardImage, table: &Params) -> UartFunction {
-    match table.get(RC_PROTO) {
-        Some(ParamValue::I32(1)) => UartFunction::Crsf,
-        Some(ParamValue::I32(2)) => UartFunction::Sbus,
+    match table.ports.rc_proto {
+        1 => UartFunction::Crsf,
+        2 => UartFunction::Sbus,
         _ => b
             .uarts
             .iter()
@@ -75,9 +71,9 @@ fn rc_protocol(b: &BoardImage, table: &Params) -> UartFunction {
 /// The video transmitter protocol: the user's `VTX_PROTO`, else the one
 /// the board file names on its VTX port, else SmartAudio.
 fn vtx_protocol(b: &BoardImage, table: &Params) -> UartFunction {
-    match table.get(VTX_PROTO) {
-        Some(ParamValue::I32(1)) => UartFunction::SmartAudio,
-        Some(ParamValue::I32(2)) => UartFunction::Tramp,
+    match table.vtx.proto {
+        1 => UartFunction::SmartAudio,
+        2 => UartFunction::Tramp,
         _ => b
             .uarts
             .iter()

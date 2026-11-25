@@ -1566,15 +1566,16 @@ impl Header {
     /// An unknown name, a value that is not of the parameter's type (a
     /// fraction for an integer), or one the table refuses.
     pub fn boot_params(&self) -> Result<Option<core_autopilot::params::Params>, String> {
-        use core_autopilot::params::{DEFS, Params};
+        use core_autopilot::params::{Params, Table};
         if self.params.is_empty() {
             return Ok(None);
         }
-        let mut p = Params::new(&DEFS);
+        let mut p = Params::DEFAULT;
         for (name, &v) in &self.params {
-            let def = DEFS
-                .iter()
-                .find(|d| d.name == name.as_str())
+            let def = p
+                .index_of(&core_types::ParamId::from_name(name))
+                .and_then(|i| Params::DEFS.get(i))
+                .map(|d| &d.param)
                 .ok_or_else(|| format!("scenario.params: unknown parameter {name}"))?;
             #[allow(
                 clippy::cast_possible_truncation,

@@ -22,10 +22,6 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use core_autopilot::params::{
-    VTX_BAND, VTX_CHANNEL, VTX_FREQ, VTX_LEVEL, VTX_LOW_DISARM, VTX_PIT, VTX_POWER,
-};
-use core_types::ParamValue;
 use oxi_drivers::vtx::{self, Levels, smartaudio, tramp};
 use platform_embassy::uart::{DmaRx, Options, Uart};
 use static_cell::StaticCell;
@@ -79,12 +75,11 @@ struct Want {
 fn want(levels: &Levels) -> Option<Want> {
     let table = crate::params::TABLE.latest()?;
     let armed = crate::OUTPUTS.latest().is_some_and(|o| o.is_armed());
-    let flag = |i: usize| matches!(table.get(i), Some(ParamValue::Bool(true)));
-    let (band, channel) = (table.i32(VTX_BAND), table.i32(VTX_CHANNEL));
-    let direct = u16::try_from(table.i32(VTX_FREQ)).ok().filter(|f| *f > 0);
+    let (band, channel) = (table.vtx.band, table.vtx.channel);
+    let direct = u16::try_from(table.vtx.freq_mhz).ok().filter(|f| *f > 0);
     let from_table = vtx::table_mhz(band, channel);
-    let mw = u16::try_from(table.i32(VTX_POWER).clamp(0, 5000)).unwrap_or(25);
-    let low = !armed && !matches!(table.get(VTX_LOW_DISARM), Some(ParamValue::Bool(false)));
+    let mw = u16::try_from(table.vtx.power_mw.clamp(0, 5000)).unwrap_or(25);
+    let low = !armed && table.vtx.low_disarm;
     Some(Want {
         freq_mhz: direct.or(from_table),
         table: if direct.is_none() {
@@ -95,9 +90,9 @@ fn want(levels: &Levels) -> Option<Want> {
         level: if low {
             levels.pick(1, 0)
         } else {
-            levels.pick(table.i32(VTX_LEVEL), mw)
+            levels.pick(table.vtx.level, mw)
         },
-        pit: !armed && flag(VTX_PIT),
+        pit: !armed && table.vtx.pit,
     })
 }
 
