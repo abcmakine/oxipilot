@@ -2,9 +2,10 @@
 
 The data side of OxiBoot, the project's own bootloader (ADR-0042): where
 each thing lives in flash, what the tables say about the chip and the
-board, and the format a firmware is packed in. Built in package OB1; no
-bootloader runs yet and the firmware does not read any of it yet (OB2 and
-OB3 do). This page is enough to follow the design without the code.
+board, and the format a firmware is packed in. Built in package OB1;
+OxiBoot itself (OB2) reads it, see [OxiBoot, the bootloader](../subsystems/oxiboot.md);
+the firmware does not read any of it yet (OB3). This page is enough to
+follow the design without the code.
 
 The chain is: the chip's ROM loader (first install, recovery), then
 OxiBoot, then the firmware. Facts of the chip are in `mcu/*.toml`, facts
@@ -25,6 +26,7 @@ board name.
 | `[flash] erase_ms_max` | longest sector erase (datasheet maximum) | 2000 | not read yet |
 | `[flash] ecc`, `rww_banks` | error correction; banks readable while another is written | no, 1 | yes, 2 |
 | `[boot_layout]` | the layout below, every region as sector numbers | L1 | H7-AB |
+| `[periph.usb_otg_fs] vbus` | the chip's own VBUS sense pin, OxiBoot's default when the board names none | `PA9` | - |
 
 Every value is marked `verified = false` until it is compared with ST's
 documents (AN2606, RM0090, RM0433); the source of each is in the file's
@@ -39,7 +41,7 @@ comments.
 | `slot_a` | the firmware slot the firmware runs from |
 | `slot_b` | optional second slot; at least slot A plus one sector (MCUboot's swap with rollback) |
 | `board_image` | the board image's sector |
-| `boot_record` | OxiBoot's state (request word, swap progress) |
+| `boot_record` | OxiBoot's state (swap progress, from OB8; unused in L1 so far: the request word is in RTC backup register 0) |
 | `params` | the two parameter slots, slot 0 first; left out when the chip has a `[param_store]` (it is used instead) |
 | `spare` | sectors deliberately left free |
 
@@ -144,7 +146,9 @@ MCUboot's image format (ADR-0042 Decision 7), written from its published
 design document, not its code. All fields little endian.
 
 ```text
-offset 0          header, 32 bytes, zero padding up to hdr_size
+offset 0          header, 32 bytes
+offset 32         identity preview: a copy of the protected TLV area
+then              zero padding up to hdr_size
 offset hdr_size   the firmware, img_size bytes (its 16-byte stamp inside)
 then              protected TLV area: info 0x6908, our identity TLVs
 then              TLV area: info 0x6907, SHA-256 [, key hash, ED25519]
@@ -162,6 +166,23 @@ then              TLV area: info 0x6907, SHA-256 [, key hash, ED25519]
 | 16 | `ih_flags` u32 | 0 |
 | 20 | `ih_ver` | `major` u8, `minor` u8, `revision` u16, `build` u32 |
 | 28 | `_pad1` u32 | 0 |
+
+**Identity preview** (OB2, DL130). The packer writes a byte-for-byte copy
+of the protected TLV area (info header included) at offset 32, inside
+the header's padding. MCUboot's design only says the header is padded
+to `ih_hdr_size`, so a standard reader ignores the copy; the SHA-256
+covers it. OxiBoot receives an image as a stream and must refuse a
+foreign one before it erases anything, but the protected TLVs arrive
+last: it reads the preview from the first block
+(`oxi_board::fwstamp::mcuboot::preview`) and, after the download, checks
+that the copy and the real area are the same bytes (`preview_matches`).
+An image without a preview (packed by another tool) is refused by
+OxiBoot.
+
+**First word last.** OxiBoot writes everything but the magic, checks the
+image in flash with `parse_unsealed` (the first four bytes taken to be
+the magic), and writes the magic last, so a cut download never reads as
+an image.
 
 A TLV is `type` u16, `length` u16 (data only), data. An area starts with
 an info header: magic u16 and the area's total length including the info.
@@ -197,8 +218,9 @@ on a 4096-byte firmware gives a 4684-byte image. Its header:
 ```
 
 magic; load `0x08010000`; header `0x200`; protected area 36 bytes;
-firmware 4096 bytes; flags 0; version 0.4.0+7. After the firmware, at
-`0x1200`:
+firmware 4096 bytes; flags 0; version 0.4.0+7. The next 36 bytes (offset
+`0x20`) are the identity preview, the same bytes as the protected area
+after the firmware, at `0x1200`:
 
 ```text
 08 69 24 00                       protected info, 36 bytes
@@ -221,8 +243,9 @@ a3 00 04 00  01 00 00 00          vehicles: copter
 - `fwstamp show <file>`: reads either format and prints its fields; for a
   packed image also the inner stamp's check.
 
-In code: `oxi_board::fwstamp::mcuboot::{pack, parse}` (`parse` is
-`no_std` and allocates nothing, for OxiBoot), `oxi_board::fwstamp::format`
+In code: `oxi_board::fwstamp::mcuboot::{pack, parse, parse_unsealed,
+preview, preview_matches}` (all but `pack` are `no_std` and allocate
+nothing, for OxiBoot), `oxi_board::fwstamp::format`
 tells the two formats apart, `oxi_board::sha256` is the hash (written
 from FIPS 180-4, so the firmware's dependencies do not change).
 
