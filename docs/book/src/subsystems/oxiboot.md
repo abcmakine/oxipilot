@@ -1,0 +1,181 @@
+# OxiBoot, the bootloader
+
+OxiBoot is the project's own bootloader (ADR-0042). It sits in the first
+flash sectors, decides at every reset whether to start the firmware, and
+when asked (or when there is nothing valid to start) takes a new firmware,
+board image or OxiBoot over USB DFU and writes it only into its own region.
+Package OB2 built it for the STM32F4 family (the F405, layout L1); the
+firmware side (the request word, the link address in slot A) is OB3, and
+nothing of it has run on a board yet. The data side (layout, image format,
+`[boot]`) is on [Boot layout and image format](../reference/boot-layout.md).
+
+The chain is: chip ROM loader (first install, recovery) → OxiBoot →
+firmware. OxiBoot never writes its own sectors, the parameters or another
+region than the one a download names, never drives a pin other than its
+LED, and never stays on USB forever unless something asked it to.
+
+## Start sequence
+
+1. Stretch and feed the independent watchdog (a chip whose option bytes
+   start it in hardware would otherwise reset during a 2 s sector erase).
+2. Read the request word (RTC backup register 0).
+3. Read the board image region (sector 2): crystal, LED, button, VBUS
+   pin, wait. Without an image, or with one for another MCU or damaged:
+   the chip's defaults (no LED, no button, VBUS on the chip's own pin from
+   the MCU table, the crystal measured, 5 s wait).
+4. Clocks: PLL to 168 MHz, 48 MHz for USB from the crystal. A crystal
+   that the image does not give is measured against the internal 16 MHz
+   oscillator (TIM11 counts it while its input sees the crystal divided
+   by RTCPRE); none found: the PLL runs from the internal oscillator and
+   USB is out of its specified accuracy.
+5. Read the button and VBUS; check the firmware in slot A (header,
+   identity, SHA-256, identity preview, vectors).
+6. Decide (below). Start: write the trial mark, put clocks and
+   peripherals back to reset, set VTOR and jump. DFU: run USB. Off: idle.
+
+## The decision
+
+| # | First that holds | Action |
+|---|---|---|
+| 1 | request word `OFF` | start nothing, no USB, until a reset |
+| 2 | request word `STAY` | USB DFU, no timeout |
+| 3 | the board's button pressed | USB DFU, no timeout |
+| 4 | no valid firmware in slot A | USB DFU, no timeout |
+| 5 | started 3 times without a confirm | USB DFU, no timeout |
+| 6 | request word `BOOT` | start the firmware |
+| 7 | USB power and a wait above 0 | USB DFU for the wait (5 s, or `[boot] wait_ms`); start the firmware when it runs out unless a download began |
+| 8 | otherwise | start the firmware |
+
+PX4's order of checks and its VBUS rule (ADR-0042 part 2). The table is
+`oxiboot::decide::decide`; its test walks all 56 combinations.
+
+### The request word
+
+A word in RTC backup register 0 survives a system reset (and is lost
+when the backup domain loses power). Values (`oxi_board::boot_request`,
+shared with the firmware):
+
+| Word | Written by | Means |
+|---|---|---|
+| `0xB007B007` `STAY` | firmware (reboot to bootloader) | stay in OxiBoot, no timeout |
+| `0xB0070002` `BOOT` | firmware (plain reboot), OxiBoot after a firmware download | start the firmware at once |
+| `0xB0070FF0` `OFF` | firmware (shutdown) | start nothing |
+| `0xB0077A00` + n | OxiBoot before each start | the trial mark: n starts without a confirm |
+| `0` | firmware after a healthy start | confirmed |
+
+Every start writes the trial mark; a firmware that never clears it lands
+in OxiBoot after three resets in a row (PX4's "boot fail detect" with a
+count, so one crash-reset does not stop a vehicle). **Until OB3 the
+firmware does not clear it**: three resets without a power cycle bring
+up OxiBoot with no timeout. Any other value reads as "nothing asked". OxiBoot reads the word before
+the HAL's clock setup and writes it after; it keeps the HAL's default
+low-speed clock setting, the same as the firmware's, because the HAL
+resets the backup domain (and the word with it) when that setting
+changes.
+
+## USB
+
+One DFU 1.1 interface with three alternate settings, one per region; the
+host names the region, OxiBoot knows its address:
+
+| Alt | Name | Region (L1) | Takes |
+|---|---|---|---|
+| 0 | `firmware` | slot A, sectors 4-8 (576 KB) | a packed firmware (`fwstamp pack`) for this chip and layout |
+| 1 | `board` | sector 2 (16 KB) | a board image (`.oxb`) for this MCU |
+| 2 | `oxiboot` | sector 11 (spare, 128 KB), staged only | a packed OxiBoot: load address 0x08000000, at most 32 KB; installing it is OB5 |
+
+```text
+dfu-util -d 1209:0001 -a board    -D target/boards/geprc-f405-hd.oxb
+dfu-util -d 1209:0001 -a firmware -D firmware.img
+```
+
+- **Identity before the download.** The product string reads
+  `OxiBoot 0.1.0 dev=413 layout=L1-570b8902 board=geprc-f405-hd`: a host
+  tool refuses an image for another chip or layout before it sends it.
+- **USB ids.** The project's registry pair is not assigned yet (DL105),
+  so OxiBoot uses the test pair the firmware uses today, `1209:0001`,
+  with release number `0xB0xx` (DL131); the interface class (DFU) tells
+  them apart, and Windows keys its descriptor cache on the release.
+- **Windows without a driver install:** MS OS 2.0 descriptors (compatible
+  id `WINUSB`, a device interface GUID) in the BOS, so Windows binds
+  WinUSB by itself. The ROM loader has none (bench check G5).
+- **After a download** the device detaches (DFU `bitWillDetach`) and
+  OxiBoot resets: after a firmware with `BOOT` (it starts at once), after
+  a board image or OxiBoot with `STAY` (back into OxiBoot for the next
+  download).
+
+## The write path
+
+Every transport delivers bytes into one write path
+(`oxiboot::writer::Writer`), which owns the checks:
+
+1. Bytes are gathered into a 1024-byte chunk; nothing is erased until
+   the first chunk is in.
+2. The first chunk is checked: header, identity preview (device id,
+   layout id, minimum OxiBoot), load address against the region, size
+   against the region, stack pointer and reset vector. A foreign image
+   (another chip, another layout, another region's image, a raw binary,
+   too large) is refused here, with DFU status `errTARGET`, and **the
+   flash is untouched**.
+3. Chunks are programmed in order; each sector is erased just before the
+   first chunk that reaches it. The image's first word (the magic) is
+   held back.
+4. At the end the whole image is checked in flash with the magic still
+   missing (hash, identity, preview equal to the real TLVs, vectors);
+   only then is the magic written, and the image checked again as at
+   boot (`errVERIFY` otherwise).
+
+So a power cut at any step leaves either the rest of the region as it
+was, or a slot without a valid image (OxiBoot then stays on USB, row 4),
+or the complete new image; the host test cuts the power at every one of
+the ~140 erase and program steps of a 140 KB download and checks exactly
+that, then repeats the download. A board image has no held word: its
+CRC-32s make a cut one read as damaged (the defaults apply).
+
+**Why an identity preview.** The image's identity TLVs come after the
+firmware, so a stream cannot be checked by them before the first erase.
+The packer copies the protected TLV area into the header's padding
+(MCUboot's design only says the padding exists; standard readers ignore
+it, the hash covers it), and OxiBoot reads it from the first block
+(DL130).
+
+## Size
+
+| Build | Flash | Static RAM |
+|---|---|---|
+| OxiBoot, F405 (gate `oxiboot`) | 29528 B of the 32768 B region | 248 B (stack excluded) |
+| the same without the board-image reader (`measure-no-reader`) | 28156 B | 248 B |
+
+The reader, with the LED and button code it feeds, costs 1372 B. The
+largest parts are the USB stack and the DFU state machine (embassy-usb),
+the HAL's clock setup, SHA-256 and the image parser.
+
+## Code map
+
+| File | What |
+|---|---|
+| `crates/oxiboot/src/decide.rs` | the decision table, the trial mark, the wait |
+| `crates/oxiboot/src/bootdata.rs` | the board-image reader and its defaults |
+| `crates/oxiboot/src/check.rs` | image checks at boot and before erase |
+| `crates/oxiboot/src/writer.rs` | the write path, a simulated flash with power cuts in its tests |
+| `crates/oxiboot/src/clock.rs` | the crystal estimate, the PLL for USB |
+| `crates/oxiboot/src/ident.rs` | the identity string |
+| `crates/oxiboot/src/f4.rs` | the F4 family: watchdog, request word, crystal measurement, clocks, flash, USB DFU, jump |
+| `crates/oxiboot/build.rs` | `chip.rs` and `memory.x` from the MCU table of the `mcu-*` feature |
+| `crates/board/src/boot_request.rs` | the request word's values |
+
+`cd crates/oxiboot && cargo test` runs the logic on the host; `cargo
+build --release --target thumbv7em-none-eabihf` builds the F405 binary.
+The crate has its own `[workspace]`, so both work inside a worktree.
+
+## Not done yet
+
+- The firmware side: writing `STAY`, `BOOT`, `OFF`, clearing the trial
+  mark, linking into slot A (OB3). Until then a firmware built today does
+  not start under OxiBoot (it is linked at `0x08000000`).
+- OxiBoot's self-install from sector 11 (OB5), the H7 build (OB6), two
+  slots and rollback (OB8), signatures (OB9).
+- Nothing has run on a board. Unverified against ST's documents (RM0090,
+  AN2606, DS8626 not opened): reading the backup register without
+  enabling the PWR clock, TIM11's `HSE_RTC` input, PA9 as the OTG VBUS
+  pin, the HSI's accuracy.

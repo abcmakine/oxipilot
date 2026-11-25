@@ -27,7 +27,7 @@ Context is the cost: every turn re-reads the whole session. So:
 5. **Keep output small.** Pipe builds, tests and gates through `tail` or
    `grep`; write long output to a file under `target/` and read the part
    that matters.
-6. **Gates.** A worker runs its area's gates. All 16 are run once, by the
+6. **Gates.** A worker runs its area's gates. All 17 are run once, by the
    coordinator, before a merge. Read an area's traps (below, and the
    area's own `CLAUDE.md`) before the first run, not after it fails.
 7. **Hardware is the coordinator's alone.** A worker never flashes, arms,
@@ -43,6 +43,7 @@ Every area also runs `bicim`, `lint` and `test`.
 |---|---|---|---|
 | Core | `crates/core-*`, `crates/params`, `crates/report` | `nostd`, `hotpath`, `senaryo`, `yasakli` | the ADR in the brief; book `subsystems/` page of the topic |
 | Firmware and platform | `crates/firmware`, `crates/platform-embassy`, `crates/drivers`, `crates/osd`, `crates/esc` | `boyut`, `hotpath`, `h7`, `unsafe`, `boardlint` | `crates/firmware/CLAUDE.md` |
+| Bootloader | `crates/oxiboot` (own workspace; its logic is host-tested) | `oxiboot`, `unsafe`, `nostd` | ADR-0042; book `subsystems/oxiboot.md` |
 | Boards | `boards/`, `mcu/`, `crates/board`, `tools/boardlint` | `boardlint` | book `guides/add-board.md` |
 | Protocols | `crates/mavlink`, `crates/crtp`, `crates/plain*`, `crates/bus` | `nostd`, `loom` | book `reference/mavlink.md` |
 | Log and replay | `crates/log`, `tools/logdec`, `tools/logget`, `tools/replay` | - | book `subsystems/log-and-replay.md` |
@@ -106,11 +107,14 @@ cd crates/firmware && cargo build --release  # F405 binary
 cargo run --release -p sim-runner -- --alt 10 --duration 3   # SITL
 cargo run --release -p sim-runner -- --scenario scenarios   # TOML scenarios (0 passed / 1 failed / 2 invalid)
 cargo run --release -p replay -- target/u.oxl   # re-run a log in the core
-bash tools/ci/kapilar.sh [gate...]           # all 16 gates, or just the named ones
+bash tools/ci/kapilar.sh [gate...]           # all 17 gates, or just the named ones
+cd crates/oxiboot && cargo test              # OxiBoot's logic on the host
+cd crates/oxiboot && cargo build --release --target thumbv7em-none-eabihf   # OxiBoot for the F405
 ```
 
 Gate names: `bicim lint test loom nostd bagimlilik lisans yasakli unsafe boyut
-hotpath h7 senaryo boardlint docs jsbsim` (`h7` builds the STM32H743
+hotpath h7 senaryo boardlint docs jsbsim oxiboot` (`oxiboot` tests OxiBoot on
+the host and builds it for each chip family within its region; `h7` builds the STM32H743
 firmware for `boards/cube-orange.toml` and checks its size). GitHub Actions is off (since
 2026-11-20): the gate is this script, run locally, and a PR says "locally".
 
@@ -119,8 +123,8 @@ the same PR, and every decision gets a row in `docs/decision-log.md`. The
 parameter page is generated: `cargo run -p paramgen -- --write
 docs/book/src/reference/parameters.md`. The `docs` gate checks both.
 
-`crates/firmware`, `crates/platform-embassy` and `extras/*` are **outside**
-the main workspace (in the `exclude` list).
+`crates/firmware`, `crates/platform-embassy`, `crates/oxiboot` and `extras/*`
+are **outside** the main workspace (in the `exclude` list).
 
 ## Code style and language
 
@@ -141,7 +145,8 @@ the main workspace (in the `exclude` list).
   shell tool's parser: write files with Write/Edit, then run them.
 - `.gitignore` has `target/` (not the root `/target`): `crates/firmware/target`
   is a separate directory.
-- The gates `boyut`, `hotpath` and `h7` fail inside `.claude/worktrees/*`.
+- The gates `boyut`, `hotpath` and `h7` fail inside `.claude/worktrees/*`
+  (`oxiboot` does not: its manifest carries its own `[workspace]`).
 - **A new parameter** (book `guides/add-parameter.md`) touches four places in `core-autopilot/src/params.rs`
   (`COUNT`, the index constant, `DEFS`, the name list in its test), then
   `paramgen`, and it moves the control step's machine code: expect `hotpath`

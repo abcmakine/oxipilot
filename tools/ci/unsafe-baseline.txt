@@ -3,6 +3,7 @@ count crates/firmware/build.rs 1
 count crates/firmware/src/bench.rs 1
 count crates/firmware/src/log.rs 9
 count crates/firmware/src/main.rs 9
+count crates/oxiboot/src/f4.rs 4
 count crates/platform-embassy/src/bdshot.rs 17
 count crates/platform-embassy/src/board.rs 2
 count crates/platform-embassy/src/dfu.rs 6
@@ -31,6 +32,7 @@ forbid crates/crtp/src/lib.rs
 forbid crates/esc/src/lib.rs
 forbid crates/log/src/lib.rs
 forbid crates/mavlink/src/lib.rs
+forbid crates/oxiboot/src/lib.rs
 forbid crates/plain-derive/src/lib.rs
 forbid crates/plain/src/lib.rs
 forbid sim/physics/src/lib.rs
