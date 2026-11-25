@@ -56,6 +56,12 @@ nothing while still answering "accepted". The flight-log header carries
 the same table and has the same kind of guard
 (`oxi_log::MAX_FIRMWARE_FRAME`).
 
+Seen on a board (GEPRC F405, 2026-11-25, DL125): a table saved by the
+firmware before DL124 loads as "old format", a Save through the
+4096-byte record is accepted, and after the restart every value that was
+saved reads back unchanged. A unit conversion on load has not been seen
+on a board yet: none of that board's saved values needed one.
+
 ## Parameters the core writes
 
 Two kinds of value are written into the table by the core itself, never
