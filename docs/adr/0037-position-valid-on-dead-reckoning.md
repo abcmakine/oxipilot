@@ -4,7 +4,7 @@
 **Status:** Accepted (2026-11-21, owner via the coordinator: "if the other
 flight controllers work this way, we do the same"; work package D7c,
 review item F13). SITL only, not flown.
-**See also:** ADR-0041 (Accepted 2026-11-24, DL78): the new estimator keeps these EKF2 timeouts and restates this ADR's tests (package E3); the one-second rule for a contradicting receiver is replaced by EKF2's GNSS fault handling.
+**See also:** ADR-0041 (Accepted 2026-11-24, DL78): the new estimator keeps these EKF2 timeouts and restates this ADR's tests (package E3); the one-second rule for a contradicting receiver is replaced by EKF2's GNSS fault handling. **Restated in E3 (2026-11-25, DL145):** the tests run against the new filter (`crates/core-estimator/src/ekf/tests_e3.rs`); there the accuracy test keeps 3 m and adds PX4's second of passing before the flag is valid again, the velocity flag uses PX4's 1 m/s, and a receiver refused in both position and velocity is dead-reckoned for `NOAID_TOUT` and then reset after 7 s.
 
 ## Context
 

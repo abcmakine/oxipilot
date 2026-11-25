@@ -174,7 +174,7 @@ impl<const N: usize> DelayedHalf<N> {
 
     /// Sets the down position to `pos_d_m` with variance `var` (EKF2's
     /// `resetAltitudeTo`), recording the delta.
-    fn reset_pos_d(&mut self, pos_d_m: f32, var: f32) {
+    pub fn reset_pos_d(&mut self, pos_d_m: f32, var: f32) {
         let i = POS + 2;
         let old = self.d.x.x[i];
         self.d.x.x[i] = pos_d_m;
@@ -187,7 +187,7 @@ impl<const N: usize> DelayedHalf<N> {
 
     /// Sets the down velocity to `vel_d_mps` with variance `var` (EKF2's
     /// `resetVerticalVelocityTo`): the height is uncorrelated too.
-    fn reset_vel_d(&mut self, vel_d_mps: f32, var: f32) {
+    pub fn reset_vel_d(&mut self, vel_d_mps: f32, var: f32) {
         let i = VEL + 2;
         let old = self.d.x.x[i];
         self.d.x.x[i] = vel_d_mps;
