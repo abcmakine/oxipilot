@@ -5,7 +5,7 @@ count crates/firmware/src/log.rs 9
 count crates/firmware/src/main.rs 9
 count crates/oxiboot/src/f4.rs 4
 count crates/platform-embassy/src/bdshot.rs 17
-count crates/platform-embassy/src/board.rs 2
+count crates/platform-embassy/src/board.rs 3
 count crates/platform-embassy/src/dfu.rs 6
 count crates/platform-embassy/src/dshot.rs 9
 count crates/platform-embassy/src/gpio.rs 2

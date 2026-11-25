@@ -162,7 +162,7 @@ fn boot_table_mistakes_are_rejected_on_the_real_f405_table() {
             "boot.wait_ms = 65000",
             "boot.interim.stay_register = \"rtc_bkp7\": unknown",
             "boot.interim.params = \"flash\": unknown",
-            "boot.interim: a shipped bootloader keeps the flash below the firmware",
+            "boot.interim: board.app_offset 0x10000: the firmware links at the layout's slot A",
         ],
     );
 }

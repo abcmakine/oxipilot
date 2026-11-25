@@ -1698,7 +1698,7 @@ mod tests {
             (b.uid.as_str(), b.mcu.as_str()),
             ("cube-orange", "stm32h743")
         );
-        assert_eq!((b.hse_mhz, b.app_offset), (24, 0x2_0000));
+        assert_eq!((b.hse_mhz, b.app_offset), (24, 0));
         // Buses in key order: i2c1, i2c2, spi1, spi2, spi4. SPI DMA from
         // the pool, the third byte the DMAMUX request number.
         let spi4 = b.buses[4].unwrap();

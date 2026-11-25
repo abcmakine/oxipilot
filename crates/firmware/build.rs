@@ -6,19 +6,24 @@
 //! looks for an included script in its working directory (the crate root)
 //! before the search paths, so a `memory.x` there would always win.
 //!
-//! Without `OXI_BOARD` the firmware links where `link/memory.x` says (the
-//! MCU's flash base), as it always did. `OXI_BOARD=<board.toml>` (a path,
-//! relative to this crate or absolute) names a board file: it is linted
-//! like boardlint does, and when its `board.app_offset` is not 0 (a board
-//! that keeps its own bootloader below the firmware) a copy of `memory.x`
-//! with the FLASH region moved up and shortened by that offset is written
-//! to `OUT_DIR` and linked instead. A board without an offset links
-//! exactly as without `OXI_BOARD`.
+//! `OXI_BOARD=<board.toml>` (a path, relative to this crate or absolute)
+//! names a board file: it is linted like boardlint does. The FLASH region
+//! the firmware links into comes from
+//! `oxi_board::layout::firmware_link` (ADR-0042 OB3): on a chip whose
+//! table has a `[boot_layout]`, slot A after the image header (OxiBoot
+//! starts it), or slot A's start when the board file has a
+//! `[boot.interim]` (a shipped bootloader still starts it). A board with
+//! `board.app_offset` (the Crazyflie, until its deferred package) or a
+//! chip without a layout links as before OB3: the flash region of
+//! `link/memory.x` or the table's `[link]`, moved up by the offset. The
+//! linked script is always a copy written to `OUT_DIR`, with the board
+//! image's address as the symbol `__oxi_board_image`.
 //!
-//! Either way `OUT_DIR/layout.rs` gives `main.rs` the flash base, the
-//! offset and the firmware region's length, so the boot CRC, the vector
-//! table address (VTOR) and the image check at boot use the numbers the
-//! linker used. Nothing here knows a board: the offset is data.
+//! `OUT_DIR/layout.rs` gives `main.rs` the vector table's address, the
+//! firmware region's length, slot A, the layout's name, what starts the
+//! firmware and the request word that keeps that bootloader on USB, so
+//! the boot CRC, VTOR, the boot text and the reboot command use the
+//! numbers the linker used. Nothing here knows a board: it is data.
 //!
 //! Task placement (ADR-0031): `tasks.toml` (the firmware's task manifest),
 //! the MCU file's `[[core]]` entries and the board's `[placement]` (or,
@@ -78,44 +83,101 @@ fn main() {
     };
     write_placement(&dir, &out, def.as_ref(), &board, &mcu);
 
-    if let Some(l) = &table.link {
-        assert!(
-            offset < len,
-            "{board}: board.app_offset {offset:#x} is past the firmware region ({len:#x} bytes)"
-        );
-        let text = generated_memory_x(&table, l, &mcu, offset, &board);
-        fs::write(out.join("memory.x"), text).expect("write memory.x");
-        println!("cargo:rustc-link-search={}", out.display());
-    } else if offset == 0 {
-        println!("cargo:rustc-link-search={}", link.display());
-    } else {
-        assert!(
-            offset < len,
-            "{board}: board.app_offset {offset:#x} is past the firmware region ({len:#x} bytes)"
-        );
-        let moved = format!(
-            "  FLASH : ORIGIN = {:#010x}, LENGTH = {:#x}  /* memory.x moved by board.app_offset {offset:#x} ({board}) */",
-            origin + offset,
-            len - offset
-        );
-        fs::write(out.join("memory.x"), memory.replace(line, &moved)).expect("write memory.x");
-        println!("cargo:rustc-link-search={}", out.display());
-    }
-    let store = param_slots(&dir, origin, len, &mcu);
+    // ADR-0042 OB3: on a chip with a `[boot_layout]` the firmware links in
+    // slot A (after the image header under OxiBoot, at the slot's start
+    // under a board's interim bootloader). Without a layout, or for a
+    // board that keeps a foreign bootloader through `board.app_offset`,
+    // it links as before: the flash region moved up by the offset.
+    let fw = oxi_board::layout::firmware_link(&table, def.as_ref())
+        .unwrap_or_else(|e| panic!("mcu/{mcu}.toml: {e}"));
+    let (start, length, image) = match &fw {
+        Some(f) => (f.origin, f.length, f.board_image),
+        None => {
+            assert!(
+                offset < len,
+                "{board}: board.app_offset {offset:#x} is past the firmware region ({len:#x} bytes)"
+            );
+            (origin + offset, len - offset, PRE_LAYOUT_BOARD_IMAGE)
+        }
+    };
+    let why = match &fw {
+        Some(f) => format!(
+            "slot A of layout {} ({:?}, header {:#x})",
+            f.layout, f.starter, f.hdr_size
+        ),
+        None if offset != 0 => format!("board.app_offset {offset:#x} ({board})"),
+        None => "the flash region".into(),
+    };
+    let text = match &table.link {
+        Some(l) => generated_memory_x(&table, l, &mcu, start, length, &why),
+        None => memory.replace(
+            line,
+            &format!(
+                "  FLASH : ORIGIN = {start:#010x}, LENGTH = {length:#x}  /* {why}, by build.rs */"
+            ),
+        ),
+    };
+    // The board image's address for the platform layer
+    // (`platform_embassy::board`), from the same layout.
+    let text = format!("{text}\n__oxi_board_image = {image:#010x};\n");
+    fs::write(out.join("memory.x"), text).expect("write memory.x");
+    println!("cargo:rustc-link-search={}", out.display());
+
+    let store = param_slots(&dir, start, length, &mcu);
+    let (slot, starter, layout_name) = match &fw {
+        Some(f) => (
+            f.slot_origin,
+            match f.starter {
+                oxi_board::layout::Starter::OxiBoot => "OxiBoot",
+                oxi_board::layout::Starter::Interim => "Interim",
+            },
+            f.layout.clone(),
+        ),
+        None => (start, "Direct", String::new()),
+    };
+    let stay = def
+        .as_ref()
+        .and_then(|d| d.boot.as_ref())
+        .and_then(|b| b.interim.as_ref())
+        .map_or(oxi_board::boot_request::STAY, |i| {
+            assert_eq!(
+                i.stay_register, "rtc_bkp0",
+                "{board}: boot.interim.stay_register: the firmware writes only rtc_bkp0"
+            );
+            i.stay_value
+        });
     fs::write(
         out.join("layout.rs"),
         format!(
             "/// Flash base of the MCU (memory.x).\n\
              pub const FLASH_ORIGIN: usize = {origin:#x};\n\
-             /// Where the firmware starts after it (board.app_offset; 0: at the base).\n\
+             /// The board file's `board.app_offset` (0 without one); the board\n\
+             /// image must carry the same.\n\
              pub const APP_OFFSET: usize = {offset:#x};\n\
+             /// The firmware's vector table, where the linker put it ({why}).\n\
+             pub const APP_START: usize = {start:#x};\n\
              /// Length of the firmware region from that start.\n\
-             pub const APP_LEN: usize = {:#x};\n{store}",
-            len - offset
+             pub const APP_LEN: usize = {length:#x};\n\
+             /// Slot A's start (the packed image's load address).\n\
+             pub const SLOT_A: usize = {slot:#x};\n\
+             /// The layout's name (`[boot_layout] name`; empty: none).\n\
+             pub const LAYOUT: &str = \"{layout_name}\";\n\
+             /// What starts this firmware.\n\
+             pub const STARTER: crate::Starter = crate::Starter::{starter};\n\
+             /// The request word that keeps the bootloader on USB.\n\
+             pub const STAY_WORD: u32 = {stay:#x};\n\
+             /// The board image's address (also `__oxi_board_image`).\n\
+             pub const BOARD_IMAGE: usize = {image:#x};\n{store}"
         ),
     )
     .expect("write layout.rs");
 }
+
+/// Where the board image was before OB3 (flash sector 11 of the F405,
+/// sector 7 of the H7's bank 1), for a firmware not on a layout: a board
+/// with `board.app_offset` or a chip without `[boot_layout]`. It goes with
+/// the last of them (the Crazyflie's deferred package, the H757's layout).
+const PRE_LAYOUT_BOARD_IMAGE: u32 = 0x080E_0000;
 
 /// A `[[memory]]` region of the table by name.
 fn region<'a>(
@@ -131,15 +193,17 @@ fn region<'a>(
 }
 
 /// `memory.x` from the table's `[link]` (ADR-0033 BC7d): FLASH is the
-/// flash region after the board's offset, RAM the data region, and the
+/// firmware's part of the flash region (`start`, `length`: slot A, or the
+/// region after the board's offset), RAM the data region, and the
 /// initial stack pointer the top of the stack region (its own MEMORY
 /// entry when it is not RAM).
 fn generated_memory_x(
     table: &oxi_board::mcu::McuDef,
     l: &oxi_board::mcu::LinkDef,
     mcu: &str,
-    offset: u32,
-    board: &str,
+    start: u32,
+    length: u32,
+    why: &str,
 ) -> String {
     let flash = region(table, &l.flash, mcu);
     let ram = region(table, &l.ram, mcu);
@@ -147,19 +211,12 @@ fn generated_memory_x(
     let mut t = String::new();
     let _ = writeln!(
         t,
-        "/* Generated by build.rs from mcu/{mcu}.toml [link] and [[memory]]{}. Do not edit. */",
-        if board.is_empty() {
-            String::new()
-        } else {
-            format!(", board.app_offset {offset:#x} ({board})")
-        }
+        "/* Generated by build.rs from mcu/{mcu}.toml [link] and [[memory]]; FLASH: {why}. Do not edit. */"
     );
     let _ = writeln!(t, "MEMORY\n{{");
     let _ = writeln!(
         t,
-        "  FLASH : ORIGIN = {:#010x}, LENGTH = {:#x}  /* {} */",
-        flash.origin + offset,
-        flash.length - offset,
+        "  FLASH : ORIGIN = {start:#010x}, LENGTH = {length:#x}  /* {} */",
         flash.name
     );
     let _ = writeln!(

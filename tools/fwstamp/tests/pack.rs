@@ -22,14 +22,41 @@ fn run(args: &[&str]) -> (bool, String) {
     )
 }
 
-/// A fake built firmware: some bytes with the stamp placeholder inside.
+/// A fake built firmware: some bytes with the stamp placeholder inside,
+/// its vector table linked for slot A of layout L1 (`0x08010200`).
 fn firmware(dir: &Path) -> PathBuf {
+    firmware_at(dir, 0x0801_0200, "fw.bin")
+}
+
+/// The same, linked with its vector table at `base`.
+fn firmware_at(dir: &Path, base: u32, name: &str) -> PathBuf {
     let mut f: Vec<u8> = (0..4096u32).map(|i| (i * 31).to_le_bytes()[0]).collect();
+    f[0..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+    f[4..8].copy_from_slice(&(base + 0x199).to_le_bytes());
     f[1024..1032].copy_from_slice(&fwstamp::MAGIC);
     f[1032..1040].fill(0);
-    let p = dir.join("fw.bin");
+    let p = dir.join(name);
     std::fs::write(&p, f).unwrap();
     p
+}
+
+#[test]
+fn a_firmware_not_linked_for_slot_a_is_refused() {
+    let dir = std::env::temp_dir().join(format!("fwstamp-base-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mcu = root().join("mcu/stm32f405.toml");
+    let out = dir.join("fw.img");
+    // Linked at the flash base (before OB3): OxiBoot would never start it.
+    let old = firmware_at(&dir, 0x0800_0000, "old.bin");
+    let (ok, text) = run(&[
+        "pack",
+        "--mcu",
+        mcu.to_str().unwrap(),
+        old.to_str().unwrap(),
+        out.to_str().unwrap(),
+    ]);
+    assert!(!ok && text.contains("not in slot A"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
