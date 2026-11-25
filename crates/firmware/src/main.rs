@@ -2233,6 +2233,8 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     let dfu = reboot && (c.param1 == 3.0 || c.param1 == ROM_LOADER_PARAM1);
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
+    let rom = reboot && c.param1 == ROM_LOADER_PARAM1;
+    #[allow(clippy::float_cmp, reason = "exact protocol values")]
     let replug = reboot && c.param1 == REPLUG_TEST_PARAM1;
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     let restart = reboot && c.param1 == 1.0;
@@ -2256,6 +2258,12 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
         result::DENIED
     } else if replug {
         result::ACCEPTED
+    } else if rom && layout::STARTER == Starter::Interim {
+        // ADR-0033 BC7e: under the bootloader the board shipped with
+        // (ADR-0042 9.2 stage 1) nothing of ours may reach its sectors, and
+        // the chip's ROM loader could write them; the board is reloaded
+        // through that bootloader (param1 3) only.
+        result::UNSUPPORTED
     } else if dfu {
         #[allow(clippy::float_cmp, reason = "exact protocol values")]
         let to = if c.param1 == ROM_LOADER_PARAM1 {

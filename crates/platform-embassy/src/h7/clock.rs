@@ -9,10 +9,17 @@
 //! supply is the LDO: embassy-stm32 sets `PWR_CR3.LDOEN` on RM0433 parts
 //! (the H743), which is the board's `supply = "ldo"`. The H757's direct
 //! SMPS is not handled here (no board on the bench; P8).
+//!
+//! USB (ADR-0033 BC7e): the OTG FS kernel clock is the 48 MHz internal
+//! oscillator, trimmed by the clock recovery system from the host's
+//! start-of-frame packets; at reset the H7's USB kernel clock is off, so
+//! without this the device never enumerates. The crystal-independent
+//! source keeps USB up on a board whose image names no crystal.
 
+use embassy_stm32::rcc::mux::Usbsel;
 use embassy_stm32::rcc::{
-    AHBPrescaler, APBPrescaler, Hse, HseMode, Pll, PllDiv, PllMul, PllPreDiv, PllSource, Sysclk,
-    VoltageScale,
+    AHBPrescaler, APBPrescaler, Hse, HseMode, Hsi48Config, Pll, PllDiv, PllMul, PllPreDiv,
+    PllSource, Sysclk, VoltageScale,
 };
 use embassy_stm32::time::Hertz;
 
@@ -67,6 +74,10 @@ pub fn config(hse_mhz: Option<u8>) -> embassy_stm32::Config {
         divr: None,
     });
     c.rcc.sys = Sysclk::PLL1_P;
+    c.rcc.hsi48 = Some(Hsi48Config {
+        sync_from_usb: true,
+    });
+    c.rcc.mux.usbsel = Usbsel::HSI48;
     c.rcc.d1c_pre = AHBPrescaler::DIV1;
     c.rcc.ahb_pre = ahb(family::AHB_DIV);
     let apb = apb(family::APB_DIV);
