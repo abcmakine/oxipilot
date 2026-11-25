@@ -334,7 +334,10 @@ fn ekf2_filter_with_imu_and_barometer_holds_the_height_of_a_hover() {
     assert_eq!(st.delayed.faults.negative_variance, 0, "{st:?}");
     assert_eq!(st.delayed.faults.innovation_variance, 0, "{st:?}");
     assert_eq!(st.delayed.time_slip_us, 0, "{st:?}");
-    assert_eq!(st.resets.pos_d_count, 1, "only the start: {st:?}");
+    // EKF2's height reference is GNSS (E3b): without a receiver the
+    // barometer is the reference by fallback and starts through its bias,
+    // without a height reset.
+    assert_eq!(st.resets.pos_d_count, 0, "no height reset: {st:?}");
     assert!(worst < 1.0, "height error {worst} m");
     assert!(worst_vz < 0.5, "vertical speed error {worst_vz} m/s");
 }
@@ -431,7 +434,10 @@ fn ekf2_filter_with_gnss_holds_position_and_velocity_in_a_hover() {
          velocity error worst {worst_v:.3} m/s; {st:?}"
     );
     let d = st.delayed;
-    assert!(d.gnss_pos && d.gnss_vel && d.baro_hgt, "{d:?}");
+    assert!(
+        d.gnss_pos && d.gnss_vel && d.baro_hgt && d.gnss_hgt,
+        "{d:?}"
+    );
     assert!(
         d.horizontal_position_valid && d.horizontal_velocity_valid,
         "{d:?}"
@@ -445,4 +451,125 @@ fn ekf2_filter_with_gnss_holds_position_and_velocity_in_a_hover() {
     assert!(!d.gnss_fault, "{d:?}");
     assert!(worst_p < 1.5, "horizontal position error {worst_p} m");
     assert!(worst_v < 0.5, "velocity error {worst_v} m/s");
+}
+
+/// Package E3b (ADR-0041): the new filter's height in a hover with IMU,
+/// barometer and GNSS. GNSS is the height reference (EKF2's default) and
+/// the barometer fuses through its bias; at 30 s the receiver goes silent
+/// and the barometer takes the reference over (the fallback) with the
+/// bias it learnt; at 36 s the receiver returns and takes it back.
+#[test]
+#[allow(clippy::cast_precision_loss, reason = "test statistics")]
+fn ekf2_filter_with_gnss_height_holds_the_height_and_falls_back_to_the_barometer() {
+    use core_estimator::ekf::checks::{CheckContext, GnssInput};
+    use core_estimator::ekf::filter::{Config, Ekf, HeightRef};
+    use core_estimator::ekf::imu::ImuInput;
+    let mut s = sim(20.0, 11);
+    hover(&mut s);
+    let mut baro = sim_sensors::BaroModel::new(sim_sensors::BaroConfig::default(), 80);
+    let mut gnss = sim_sensors::GnssModel::new(sim_sensors::GnssConfig::default(), 81);
+    let mut cfg = Config::EKF2;
+    cfg.gnss_delay_ms = 0.0;
+    let mut f: Ekf<24> = Ekf::new(cfg);
+    let mut prev = None;
+    let mut yaw_given = false;
+    let origin_alt_m = s.cfg.origin.alt_mm as f32 * 1e-3;
+    let (mut worst_gnss, mut worst_baro, mut worst_back) = (0.0f32, 0.0f32, 0.0f32);
+    let (mut ref_during_cut, mut ref_after) = (None, None);
+    let mut resets_before_cut = 0;
+    for k in 0..steps(45.0) {
+        let rec = s.step();
+        if let Some(imu) = rec.imu {
+            if let Some(i) = ImuInput::from_sample(&imu, prev) {
+                f.on_imu(&i);
+            }
+            prev = Some(imu.t);
+        }
+        if let Some(b) = baro.sample(rec.t_us, &rec.truth, &s.cfg.origin) {
+            f.push_baro(b.t_us, b.pressure_pa);
+        }
+        let silent = (steps(30.0)..steps(36.0)).contains(&k);
+        if let Some(g) = gnss.sample(rec.t_us, &rec.truth, &s.cfg.origin)
+            && !silent
+        {
+            let v = g.vel_ned_mps;
+            let input = GnssInput {
+                t_us: g.t_us,
+                fix_type: 3,
+                lat_1e7: g.lat_1e7,
+                lon_1e7: g.lon_1e7,
+                alt_mm: g.alt_mm,
+                vel_ned_mps: Vec3::new(v.x, v.y, v.z),
+                hacc_m: g.h_acc_m,
+                vacc_m: g.v_acc_m,
+                sacc_mps: g.s_acc_mps,
+                nsats: g.satellites,
+                pdop: f32::NAN,
+                spoofed: false,
+                jammed: false,
+            };
+            let ctx = CheckContext {
+                armed: true,
+                in_air: true,
+                at_rest: false,
+            };
+            let _ = f.push_gnss(&input, ctx);
+        }
+        if k % 20 == 0 {
+            f.push_flags(rec.t_us, true, false);
+        }
+        if !yaw_given && f.status().delayed.initialised {
+            f.align_yaw(quat(rec.truth.att).to_euler().z, 0.01);
+            yaw_given = true;
+        }
+        let _ = f.run_delayed_unit();
+        let o = f.output();
+        let st = f.status();
+        if k == steps(30.0) {
+            resets_before_cut = st.resets.pos_d_count;
+        }
+        if k >= steps(20.0) {
+            // The local height zero is the height origin, in GNSS's scale.
+            let h0 = st.delayed.hgt_origin_m.expect("set by the GNSS start");
+            let h_true = origin_alt_m + rec.truth.altitude_m() - h0;
+            let e = (-o.pos_ned_m.z - h_true).abs();
+            if k < steps(30.0) {
+                worst_gnss = worst_gnss.max(e);
+            } else if (steps(32.0)..steps(36.0)).contains(&k) {
+                worst_baro = worst_baro.max(e);
+                ref_during_cut = st.delayed.height_ref;
+            } else if k >= steps(38.0) {
+                worst_back = worst_back.max(e);
+                ref_after = st.delayed.height_ref;
+            }
+        }
+    }
+    let st = f.status();
+    println!(
+        "EKF2 E3b hover: height error worst {worst_gnss:.3} m on GNSS, {worst_baro:.3} m on the \
+         barometer after the receiver stopped, {worst_back:.3} m after it returned; {st:?}"
+    );
+    let d = st.delayed;
+    assert!(d.gnss_hgt && d.baro_hgt && !d.gnss_hgt_fault, "{d:?}");
+    assert_eq!(ref_during_cut, Some(HeightRef::Baro));
+    assert_eq!(ref_after, Some(HeightRef::Gnss));
+    assert_eq!(
+        st.resets.pos_d_count, resets_before_cut,
+        "the receiver returned inside its gate: no height reset"
+    );
+    assert_eq!(
+        d.faults.negative_variance + d.faults.innovation_variance,
+        0,
+        "{d:?}"
+    );
+    assert_eq!(d.time_slip_us, 0, "{d:?}");
+    assert!(worst_gnss < 1.0, "height error on GNSS {worst_gnss} m");
+    assert!(
+        worst_baro < 1.0,
+        "height error on the barometer {worst_baro} m"
+    );
+    assert!(
+        worst_back < 1.0,
+        "height error after the return {worst_back} m"
+    );
 }

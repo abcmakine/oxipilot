@@ -409,8 +409,9 @@ fn every_unit_fuses_at_most_its_budget_and_a_gnss_period_fits_ten_steps() {
     assert!(most >= 7, "GNSS periods were seen: {most}");
     assert_eq!(r.st().time_slip_us, 0);
     // One scalar per unit: the control unit fuses the first velocity axis,
-    // four units the rest, in EKF2's order before the height (fake position
-    // does nothing while GNSS aids).
+    // four units the rest, in EKF2's order before the height; the height
+    // unit fuses the barometer and queues the GNSS height (E3b), which one
+    // more unit fuses (fake position does nothing while GNSS aids).
     let (list, n) = gnss_period_units(Config::EKF2);
     assert_eq!(
         &list[..n],
@@ -421,7 +422,8 @@ fn every_unit_fuses_at_most_its_budget_and_a_gnss_period_fits_ten_steps() {
             Unit::Fuse,
             Unit::Fuse,
             Unit::Fuse,
-            Unit::Height
+            Unit::Height,
+            Unit::Fuse
         ],
         "{:?}",
         &list[..n]
@@ -676,20 +678,21 @@ fn adr0037_the_position_accuracy_check_has_hysteresis() {
         }
         r.st().horizontal_position_valid
     };
+    // PX4's 5 m (`COM_POS_FS_EPH`, DL180; ADR-0037's 3 m before).
     assert!(
-        set_sd(&mut r, 6.0, 0.0),
-        "6 m is kept once valid (7.5 m limit)"
+        set_sd(&mut r, 10.0, 0.0),
+        "10 m is kept once valid (12.5 m limit)"
     );
-    assert!(!set_sd(&mut r, 8.0, 0.0), "8 m is beyond the keep limit");
+    assert!(!set_sd(&mut r, 13.0, 0.0), "13 m is beyond the keep limit");
+    assert!(
+        !set_sd(&mut r, 6.0, 0.5),
+        "6 m does not make it valid again"
+    );
     assert!(
         !set_sd(&mut r, 4.0, 0.5),
-        "4 m does not make it valid again"
+        "under 5 m: after a second of passing"
     );
-    assert!(
-        !set_sd(&mut r, 2.0, 0.5),
-        "under 3 m: after a second of passing"
-    );
-    assert!(set_sd(&mut r, 2.0, 0.7), "valid again");
+    assert!(set_sd(&mut r, 4.0, 0.7), "valid again");
 }
 
 // ---- GPS_MODE ----
