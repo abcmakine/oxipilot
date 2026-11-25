@@ -281,7 +281,7 @@ covariance for the four sets, the block-form covariance prediction of
 part 5 and the dense reference, the scalar Joseph update, the output
 predictor step, and a magnetic-model lookup on a table of the final
 shape (placeholder values; E4 generates the real ones, the size is the
-same). How it is timed on the host: a timing test beside
+same; since DL170 the lookup timed is E4's generated table). How it is timed on the host: a timing test beside
 `sim/runner/src/tests_timing.rs` that runs each part 10 000 times on
 recorded inputs and prints the median and the worst in ns (reported, not
 gated), together with today's prediction and fusion for the same build.
@@ -1016,6 +1016,27 @@ the board.
   0.39 m (0.42 m before fake position).
 - At rest on the test rig: fake position aligns the tilt within 9 s,
   GNSS starts when the 10 s of checks have passed.
+
+### E4 notes (2026-11-25)
+
+- *Two tables until now.* E4 (DL95) put the generated table and its
+  lookup in the crate's top-level `magmodel/` while E1 was writing
+  `ekf/`, so E1's placeholder `ekf/magtable.rs` and `ekf/magmodel.rs`
+  stayed beside it. They are removed (DL170): `ekf::magmodel` is now a
+  re-export of `crate::magmodel`, so the filter, E5 and the firmware's
+  `ekf-bench` timing all see the one generated table. The size is the
+  same (4218 bytes); the field is now `strength_gauss`, and a position
+  off the Earth gives the neutral value (strength 0) where the
+  placeholder clamped to the edge.
+- *Roadmap D11 is not closed by E4.* The model gives declination,
+  inclination and strength at a position; applying the declination to
+  the heading (`mag_declination_rad` is still 0 in today's estimator,
+  `core-estimator/src/lib.rs`) is E5's, as decision 5 says.
+- *Not verified here:* the firmware with `ekf-bench` was not built (the
+  firmware cannot be built inside a worktree); its call
+  `magmodel::lookup(lat_1e7, lon_1e7)` has the same signature. The
+  default firmware does not link the table (only `ekf-bench` calls it),
+  so its size does not change.
 
 ## 8. Decisions of the owner (2026-11-24, DL78)
 
