@@ -427,6 +427,11 @@ const _: () = assert!(
     layout::BOARD_IMAGE + platform_embassy::board::IMAGE_MAX <= FLASH_BASE
         || layout::BOARD_IMAGE >= FLASH_BASE + FIRMWARE_MAX
 );
+/// Core cycles per microsecond (the cycle counter runs at the core clock):
+/// 168 on the F405, the MCU table's `sys_hz` on the H7. Every step and
+/// bench time is cycles divided by this.
+const CYCLES_PER_US: u32 = platform_embassy::SYSCLK_HZ / 1_000_000;
+
 /// The control loop rate [`start_loop_timer`] runs, Hz: the board image's
 /// `loop_hz` ([`fits_this_firmware`]), [`DEFAULT_LOOP_HZ`] without an image
 /// or with a rate this firmware does not run (that boot is a fault). Written
@@ -927,7 +932,7 @@ fn TIM6_DAC() {
         at[1] = c0.wrapping_sub(before);
         c.log.step(t, &inputs, &o);
         at[2] = cycles().wrapping_sub(c0);
-        log::FEED_MAX_US.fetch_max(at[2] / 168, Ordering::Relaxed);
+        log::FEED_MAX_US.fetch_max(at[2] / CYCLES_PER_US, Ordering::Relaxed);
         flags = u32::from(had_baro)
             | u32::from(inputs.rc.is_some()) << 1
             | u32::from(nc > 0) << 2
@@ -976,7 +981,7 @@ fn TIM6_DAC() {
         // and the vehicle never reported its arm check (Crazyflie,
         // 2026-11-19). The telemetry task reports the answer.
         c.since_prearm = c.since_prearm.saturating_add(1);
-        let so_far_us = cycles().wrapping_sub(start) / 168;
+        let so_far_us = cycles().wrapping_sub(start) / CYCLES_PER_US;
         if c.since_prearm >= c.prearm_every
             && (so_far_us.saturating_mul(2) < LOOP_MAX_US.load(Ordering::Relaxed)
                 || so_far_us.saturating_mul(2) < 1_000_000 / u32::from(loop_hz().max(1)))
@@ -997,7 +1002,7 @@ fn TIM6_DAC() {
         }
         c.wdg.feed();
     }
-    let us = cycles().wrapping_sub(start) / 168;
+    let us = cycles().wrapping_sub(start) / CYCLES_PER_US;
     escid::note_step(us);
     if let Some(c) = slot.as_mut()
         && let Some(p) = c.load.add(us)
@@ -1011,10 +1016,10 @@ fn TIM6_DAC() {
         let parts = [
             us,
             (now_us / 1_000_000) as u32,
-            at[0].wrapping_sub(start) / 168,
-            at[1] / 168,
-            at[2] / 168,
-            at[3] / 168,
+            at[0].wrapping_sub(start) / CYCLES_PER_US,
+            at[1] / CYCLES_PER_US,
+            at[2] / CYCLES_PER_US,
+            at[3] / CYCLES_PER_US,
             flags,
         ];
         // An index loop (ADR-0026): measured, a `zip` here became a

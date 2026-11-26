@@ -166,11 +166,15 @@ impl<B: I2c> Driver<B> {
     }
 
     fn start(&mut self, what: Pending) -> Result<(), DriverError> {
-        self.pending = what;
+        // `pending` follows the chip: a command that did not reach it
+        // leaves the previous conversion's result in the ADC register,
+        // and the next read must take it for what it is.
         self.command(match what {
             Pending::Temperature => CONVERT_D2_4096,
             Pending::Pressure => CONVERT_D1_4096,
-        })
+        })?;
+        self.pending = what;
+        Ok(())
     }
 }
 
@@ -391,6 +395,33 @@ mod tests {
         let mut d = Driver::new(TraceI2c::new(&trace, 0x77), 0x77, SensorId(0));
         d.init().unwrap();
         assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::DataNotReady));
+        assert_eq!(d.release().finish(), Ok(()));
+    }
+
+    #[test]
+    fn a_lost_convert_command_does_not_turn_a_temperature_into_a_pressure() {
+        // The pressure conversion's command is not acknowledged: the ADC
+        // register still holds the temperature, which the next read takes
+        // as the temperature again; the sample after it is the datasheet's.
+        let trace = format!(
+            "{}> R 0x00 -> 0x82 0xC1 0x3E
+> N
+> R 0x00 -> 0x82 0xC1 0x3E
+> W 0x48
+             > R 0x00 -> 0x8A 0xA2 0x1A
+> W 0x48
+",
+            boot()
+        );
+        let mut d = Driver::new(TraceI2c::new(&trace, 0x77), 0x77, SensorId(0));
+        d.init().unwrap();
+        assert_eq!(
+            d.read(Timestamp::ZERO),
+            Err(DriverError::I2c(ErrorKind::Other))
+        );
+        assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::DataNotReady));
+        let s = d.read(Timestamp::ZERO).unwrap();
+        assert_eq!(s.pressure_pa, 100_009.0);
         assert_eq!(d.release().finish(), Ok(()));
     }
 

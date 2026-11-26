@@ -248,7 +248,13 @@ async fn session() {
     }
     REQUEST.store(false, Ordering::Release);
     if !OWNED.load(Ordering::Acquire) {
-        notice_str("ESC identify refused: armed", true);
+        // Refused by the control interrupt (armed), or never answered.
+        let why = if DENIED.load(Ordering::Acquire) {
+            "ESC identify refused: armed"
+        } else {
+            "ESC identify: control loop did not answer"
+        };
+        notice_str(why, true);
         return;
     }
     STEP_MAX_US.store(0, Ordering::Relaxed);
