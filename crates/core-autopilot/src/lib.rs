@@ -257,9 +257,14 @@ const TILT_CUTOFF_MARGIN_RAD: f32 = 20.0 * core::f32::consts::PI / 180.0;
 /// while a vehicle on its side with the motors running is stopped before
 /// the propellers dig in for long.
 const TILT_CUTOFF_T: Duration = Duration::from_millis(300);
-/// Manual (rate) mode needs only the gyro: without a plausible IMU sample
-/// for this long the gyro counts as lost and the failsafe takes over.
-const GYRO_LOSS_T: Duration = Duration::from_millis(100);
+/// An armed vehicle whose IMU has been silent for this long is disarmed:
+/// nothing can fly it, and no ground cue or tilt can be read to stop the
+/// motors any other way. Up to here the failsafe keeps its sink thrust with
+/// no torque, so samples that come back (a bus that recovers) find a vehicle
+/// that still flies. 1 s is the time the estimator gives every other sensor
+/// before its flag drops (`sensor_timeout_us`). The IMU counts as silent
+/// after the estimator's `max_imu_gap_us` (50 ms).
+const IMU_LOSS_CUT_US: i64 = 1_000_000;
 /// How long a gyro calibration averages (Betaflight and PX4 take 1-2 s).
 const GYRO_CAL_T: Duration = Duration::from_millis(2000);
 /// Largest spread (max - min) of one gyro axis over the window that still
@@ -494,7 +499,6 @@ pub struct Autopilot {
     /// A take-off command is waiting for the vehicle to leave the ground
     /// (AltHold's take-off request, whatever the height error).
     takeoff_pending: bool,
-    att_was_valid: bool,
     yaw_sp: f32,
     /// Whether the vehicle is on the ground (landing/takeoff detection). `true` at arming.
     landed: bool,
@@ -568,8 +572,12 @@ pub struct Autopilot {
     /// for 1 m above the ground, the land detector's "not landed" being no
     /// proof that the feet are off).
     in_air: bool,
-    /// When the last plausible IMU sample arrived (gyro health, Manual).
-    imu_ok_t: Option<Timestamp>,
+    /// The IMU is silent ([`Estimator::imu_silent`], read at the start of
+    /// the step). Set until a usable sample has arrived: no evidence is not
+    /// health.
+    imu_lost: bool,
+    /// The IMU that last gave a plausible sample (named by a time-out).
+    imu_id: core_types::SensorId,
     /// A gyro calibration in progress (`Command::CalibrateGyro`).
     gyro_cal: Option<GyroCal>,
     /// A six-side accelerometer calibration in progress.
@@ -684,7 +692,6 @@ impl Autopilot {
             gcs_t: None,
             gcs_lost: false,
             takeoff_pending: false,
-            att_was_valid: false,
             yaw_sp: 0.0,
             landed: true,
             fs_since: None,
@@ -711,7 +718,8 @@ impl Autopilot {
             accel_mps2: Vec3::new(f32::NAN, f32::NAN, f32::NAN),
             takeoff_ramp: None,
             in_air: false,
-            imu_ok_t: None,
+            imu_lost: true,
+            imu_id: core_types::SensorId(0),
             gyro_cal: None,
             accel_cal: None,
             mag_cal: None,
@@ -771,6 +779,16 @@ impl Autopilot {
     #[must_use]
     pub const fn mode(&self) -> FlightMode {
         self.mode
+    }
+
+    /// Whether the IMU is lost: no usable sample for longer than the
+    /// estimator integrates across (50 ms), as of the last step. `true`
+    /// from the start until the first sample: health is evidence, not the
+    /// absence of a fault. `Event::SensorTimeout` is raised when it turns
+    /// `true` after having been `false`.
+    #[must_use]
+    pub const fn imu_lost(&self) -> bool {
+        self.imu_lost
     }
 
     /// Number of accepted steps (that advanced time).
@@ -852,7 +870,21 @@ impl Autopilot {
             self.set_mode(t, FlightMode::Disarmed, &mut out.events);
         }
 
-        // 2. Sensor health.
+        // 2. Sensor health. The IMU's silence is read before this step's
+        //    samples: it is the time since the last usable one, and its
+        //    event is then the first of the step (a queue filled by what
+        //    follows cannot drop it). Health comes back on a sample only.
+        let silent = self.estimator.imu_silent(t);
+        if silent && !self.imu_lost {
+            out.events.push(
+                t,
+                Event::SensorTimeout {
+                    id: self.imu_id,
+                    kind: SensorKind::Imu,
+                },
+            );
+        }
+        self.imu_lost = silent;
         for s in input.imu {
             self.accel_z_mps2 = s.accel_mps2.z;
             self.accel_mps2 = s.accel_mps2;
@@ -860,7 +892,7 @@ impl Autopilot {
                 self.accel_clip_t = Some(t);
             }
             if s.is_plausible() {
-                self.imu_ok_t = Some(t);
+                self.imu_id = s.id;
                 if let Some(c) = self.gyro_cal.as_mut() {
                     c.add(s.gyro_rps);
                 }
@@ -1014,7 +1046,11 @@ impl Autopilot {
         if !self.mode.allows_armed() {
             self.rc_lost = false;
             self.gcs_lost = false;
-            self.att_was_valid = att_ok;
+            return;
+        }
+        if self.imu_lost && self.estimator.imu_age_us(t) > IMU_LOSS_CUT_US {
+            // Silent for too long to come back to a vehicle that flies.
+            self.set_mode(t, FlightMode::Disarmed, events);
             return;
         }
         let rc_ok = self.rc_ok(t);
@@ -1062,13 +1098,14 @@ impl Autopilot {
                 self.enter_return(t, events);
             }
         }
-        if self.att_was_valid && !att_ok {
+        // The attitude is checked by its level, on every step: whatever way
+        // a mode that needs it was entered, it is not flown without it.
+        if !att_ok && self.hop.is_some_and(|h| h.ended().is_none()) {
             // A hop comes down on rate damping (its own branch); it
             // never starts a failsafe of its own.
             self.end_hop(t, HopEnd::AttitudeLost, events);
         }
-        if self.att_was_valid
-            && !att_ok
+        if !att_ok
             && self.hop.is_none()
             && self.mode != FlightMode::Manual
             && (is_operator_mode(self.mode)
@@ -1080,11 +1117,7 @@ impl Autopilot {
             // Attitude lost: descend without waiting.
             self.enter_failsafe(t, false, events);
         }
-        if self.mode == FlightMode::Manual
-            && self
-                .imu_ok_t
-                .is_none_or(|at| t.duration_since(at) >= GYRO_LOSS_T)
-        {
+        if self.mode == FlightMode::Manual && self.imu_lost {
             // Manual (rate mode, as PX4 Acro) flies on the gyro alone and
             // keeps going without an attitude estimate; without the gyro
             // nothing can fly it.
@@ -1138,7 +1171,6 @@ impl Autopilot {
         self.supervise_fence(t, events);
         self.supervise_return(t, events);
         self.supervise_tilt(t, att_ok, events);
-        self.att_was_valid = att_ok;
     }
 
     /// The tilt cut-off: armed in a self-levelling mode (every mode but
@@ -1969,8 +2001,10 @@ impl Autopilot {
                 // Without a vertical estimate the climb rate means nothing:
                 // "still" would be read as "on the ground" in the air and
                 // the motors cut. Landing is then not detected from it; the
-                // blind descent below ends it (ADR-0036, H4).
-                self.update_landed(t, climb, false, !self.fs_hold && st.flags.vertical_valid);
+                // blind descent below ends it (ADR-0036, H4). Nor with a
+                // silent IMU: the climb rate is then the last one predicted.
+                let down = !self.fs_hold && st.flags.vertical_valid && !self.imu_lost;
+                self.update_landed(t, climb, false, down);
                 let blind = !(st.flags.supports_attitude_control() && st.flags.vertical_valid);
                 if !blind {
                     // A vertical estimate (back): the closed-loop descent
@@ -1999,15 +2033,26 @@ impl Autopilot {
                         .get_or_insert_with(|| blind::BlindDescent::new(t, bound));
                     let a = self.accel_mps2;
                     let clipped_now = self.accel_clip_t == Some(t);
+                    // A silent IMU measures nothing: its last readings are
+                    // not ground cues, nor a sink speed.
+                    let (force, rate, sink) = if self.imu_lost {
+                        (f32::NAN, f32::NAN, f32::NAN)
+                    } else {
+                        (
+                            libm::sqrtf(a.norm_squared()),
+                            libm::sqrtf(st.gyro_rps.norm_squared()),
+                            st.vel_ned_mps.z,
+                        )
+                    };
                     let level = match d.step(
                         t,
                         dt,
                         hover,
                         idle,
-                        libm::sqrtf(a.norm_squared()),
-                        clipped_now,
-                        libm::sqrtf(st.gyro_rps.norm_squared()),
-                        st.vel_ned_mps.z,
+                        force,
+                        clipped_now && !self.imu_lost,
+                        rate,
+                        sink,
                         target,
                     ) {
                         blind::Step::Fly(v) => Some(v),
@@ -2114,6 +2159,17 @@ impl Autopilot {
             collective
         } else {
             collective * self.touchdown
+        };
+        // A silent IMU: the gyro reading is the last one, not the vehicle's
+        // rate, and a rate loop on it would hold one torque for ever. No
+        // torque, and the loop starts from nothing on the first sample that
+        // comes back (this runs on that step too: its filter and derivative
+        // take the new reading as their start, not as a jump from the old).
+        let torque = if self.imu_lost {
+            self.att_ctrl.reset(st.gyro_rps);
+            Vec3::ZERO
+        } else {
+            torque
         };
         let Ok(mixer) = &self.mixer else {
             // Not reachable: no mixer refuses arming. Stop, do not guess.
@@ -3675,14 +3731,9 @@ impl Autopilot {
             // thrust; not possible with the presets) is a motor setup fault
             // too.
             Some(RejectReason::MotorOutputs)
-        } else if !self.attitude_ok(t)
-            || self
-                .imu_ok_t
-                .is_none_or(|at| t < at || t.duration_since(at) >= GYRO_LOSS_T)
-        {
-            // The estimate's flags are its uncertainty, which only grows
-            // while samples arrive: a silent IMU leaves them as they were.
-            // So a plausible sample must be recent too.
+        } else if !self.attitude_ok(t) {
+            // The same rule as in the air: no valid attitude, which a
+            // silent IMU is too (the estimator's flag drops by time).
             Some(RejectReason::EstimatorNotReady)
         } else if self.tilt_rad(t) > ARM_TILT_MAX_RAD {
             // Not on a level surface, or upside down (as PX4 and

@@ -1420,10 +1420,11 @@ fn manual_keeps_flying_without_an_attitude_estimate_but_not_without_the_gyro() {
     let o = rc_step(&mut a, 523, rc8(1600, 2000, 1000));
     assert_eq!(a.mode(), FlightMode::Manual);
     assert_eq!(o.control_mode, ControlMode::RateControl);
-    // No plausible gyro reading for GYRO_LOSS_T: the failsafe takes over.
-    saturate_gyro(&mut a, 524, 99);
+    // No plausible gyro reading (the last was at 523 ms) for longer than
+    // the estimator integrates across, 50 ms: the failsafe takes over.
+    saturate_gyro(&mut a, 524, 50);
     assert_eq!(a.mode(), FlightMode::Manual);
-    saturate_gyro(&mut a, 623, 2);
+    saturate_gyro(&mut a, 574, 1);
     assert_eq!(a.mode(), FlightMode::SafetyOverride);
     // No IMU at all is the same.
     let mut a = flying_in(FlightMode::Manual);
@@ -3271,4 +3272,289 @@ fn arming_is_refused_while_the_imu_is_silent() {
         },
     );
     assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+// ------------------------------------------------- IMU loss (DL262 to DL268)
+
+/// A step with RC (throttle up, armed) and no sensor sample at all.
+fn silent_step(a: &mut Autopilot, k: u64) -> Outputs {
+    a.step(
+        t(k * 1000),
+        &Inputs {
+            rc: Some(rc8(1600, 2000, 1000)),
+            ..Inputs::empty()
+        },
+    )
+}
+
+fn imu_timeouts(o: &Outputs) -> usize {
+    events(o)
+        .filter(|e| {
+            *e == Event::SensorTimeout {
+                id: SensorId(0),
+                kind: SensorKind::Imu,
+            }
+        })
+        .count()
+}
+
+fn motor_spread(o: &Outputs) -> f32 {
+    let m = o.actuators.active_motors();
+    let hi = m.iter().copied().fold(f32::MIN, f32::max);
+    let lo = m.iter().copied().fold(f32::MAX, f32::min);
+    hi - lo
+}
+
+#[test]
+fn a_silent_imu_in_the_air_is_a_failsafe_in_every_mode_then_a_disarm() {
+    for mode in [
+        FlightMode::Manual,
+        FlightMode::Stabilize,
+        FlightMode::AltHold,
+        FlightMode::Land,
+    ] {
+        let mut a = flying_in(mode);
+        // The last sample came at 501 ms. Up to 50 ms later nothing shows.
+        let mut reported = 0;
+        for k in 502..=551 {
+            let o = silent_step(&mut a, k);
+            reported += imu_timeouts(&o);
+            assert_eq!(a.mode(), mode, "{mode:?} at {k} ms");
+        }
+        assert_eq!(reported, 0);
+        assert!(!a.imu_lost());
+        // Past it: reported once, and the failsafe has the vehicle.
+        let o = silent_step(&mut a, 552);
+        assert_eq!(imu_timeouts(&o), 1, "{mode:?}");
+        assert_eq!(a.mode(), FlightMode::SafetyOverride, "{mode:?}");
+        assert!(a.imu_lost());
+        // While silent: thrust kept (it does not fall), no torque on the
+        // last gyro reading, every output a number, and no second report.
+        for k in 553..1501 {
+            let o = silent_step(&mut a, k);
+            assert_eq!(imu_timeouts(&o), 0);
+            assert_eq!(a.mode(), FlightMode::SafetyOverride, "{mode:?} at {k} ms");
+            let m = o.actuators.active_motors();
+            assert!(m.iter().all(|v| v.is_finite()));
+            assert!(motor_spread(&o) < 1e-6, "{mode:?}: torque at {k} ms");
+            assert!(m[0] > a.params.allocation.mot_idle + 0.05, "{mode:?}");
+            assert_eq!(o.demanded_wrench.torque_nm, Vec3::ZERO);
+        }
+        // One second after the last sample nothing can fly it: disarmed.
+        let o = silent_step(&mut a, 1502);
+        assert_eq!(a.mode(), FlightMode::Disarmed, "{mode:?}");
+        assert!(o.actuators.active_motors().iter().all(|v| *v == 0.0));
+    }
+}
+
+#[test]
+fn a_silent_imu_on_the_ground_idles_the_motors_and_disarms() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 501, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    assert!(a.landed);
+    let low = |a: &mut Autopilot, k: u64| {
+        a.step(
+            t(k * 1000),
+            &Inputs {
+                rc: Some(rc8(1000, 2000, 1000)),
+                ..Inputs::empty()
+            },
+        )
+    };
+    let mut reported = 0;
+    for k in 502..1600 {
+        let o = low(&mut a, k);
+        reported += imu_timeouts(&o);
+        if k >= 552 {
+            assert_ne!(a.mode(), FlightMode::Stabilize);
+        }
+        let idle = a.params.allocation.mot_idle;
+        assert!(
+            o.actuators
+                .active_motors()
+                .iter()
+                .all(|v| v.is_finite() && *v <= idle + 1e-3)
+        );
+    }
+    assert_eq!(reported, 1);
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn disarmed_a_silent_imu_is_reported_once_and_arming_waits_for_the_attitude() {
+    let mut a = Autopilot::new(Config::sitl());
+    assert!(a.imu_lost(), "no sample yet is not health");
+    let o = a.step(t(0), &Inputs::empty());
+    assert_eq!(imu_timeouts(&o), 0, "nothing was lost: it never answered");
+    let _ = run_still(&mut a, 1, 600, 0.0);
+    assert!(!a.imu_lost());
+    let not_ready = Some(RejectReason::EstimatorNotReady);
+    assert_ne!(a.arm_refusal(t(601_000)), not_ready);
+    // Silence: one report, and no arming while it lasts.
+    let mut reported = 0;
+    for k in 601..900 {
+        let o = a.step(t(k * 1000), &Inputs::empty());
+        reported += imu_timeouts(&o);
+        assert_eq!(a.imu_lost(), k > 650, "{k} ms");
+        if k > 650 {
+            assert_eq!(
+                a.arm_refusal(t(k * 1000)),
+                Some(RejectReason::EstimatorNotReady)
+            );
+        }
+    }
+    assert_eq!(reported, 1);
+    // Samples again: the sensor is healthy at once, the attitude is not
+    // (what the vehicle turned by meanwhile is unknown), and arming waits
+    // for it.
+    let (_, o) = run_still(&mut a, 900, 2, 0.0);
+    assert!(!a.imu_lost());
+    assert!(!o.state.flags.supports_attitude_control());
+    assert_eq!(
+        a.arm_refusal(t(902_000)),
+        Some(RejectReason::EstimatorNotReady)
+    );
+    let mut back = None;
+    for k in 902..20_000 {
+        let (_, o) = run_still(&mut a, k, 1, 0.0);
+        assert_eq!(imu_timeouts(&o), 0);
+        if o.state.flags.supports_attitude_control() {
+            back = Some(k);
+            break;
+        }
+    }
+    let back = back.expect("the attitude comes back on measurements");
+    assert_ne!(a.arm_refusal(t(back * 1000)), not_ready);
+    // A second loss is a second report.
+    let mut again = 0;
+    for k in back + 1..back + 200 {
+        again += imu_timeouts(&a.step(t(k * 1000), &Inputs::empty()));
+    }
+    assert_eq!(again, 1);
+}
+
+#[test]
+fn the_imu_loss_is_reported_even_when_the_step_overflows_its_event_queue() {
+    let mut a = flying_in(FlightMode::Stabilize);
+    for k in 502..=551 {
+        let _ = silent_step(&mut a, k);
+    }
+    // The step that declares the loss also brings four commands that are
+    // refused and eight implausible samples: more events than the queue
+    // holds.
+    let bad = [imu(Vec3::new(f32::NAN, 0.0, 0.0)); 8];
+    let c = [cmd(
+        CommandSource::Onboard,
+        Command::EmergencyStop { confirm: true },
+    ); 4];
+    let o = a.step(
+        t(552_000),
+        &Inputs {
+            imu: &bad,
+            commands: &c,
+            rc: Some(rc8(1600, 2000, 1000)),
+            ..Inputs::empty()
+        },
+    );
+    assert!(o.events.dropped() > 0, "the queue did overflow");
+    assert_eq!(imu_timeouts(&o), 1);
+}
+
+#[test]
+fn a_mode_that_needs_the_attitude_is_not_flown_without_it_however_it_was_entered() {
+    // The attitude is lost in the failsafe's hold; then the mode is put
+    // back by a path that does not ask (here: by hand).
+    let mut a = flying_in(FlightMode::Stabilize);
+    saturate_gyro(&mut a, 502, 20);
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+    for mode in [
+        FlightMode::Stabilize,
+        FlightMode::AltHold,
+        FlightMode::PositionHold,
+        FlightMode::Land,
+        FlightMode::ReturnToLaunch,
+        FlightMode::Mission,
+    ] {
+        a.mode = mode;
+        let _ = rc_step(&mut a, 522, rc8(1600, 2000, 1000));
+        assert!(!a.attitude_ok(t(522_000)));
+        assert_eq!(a.mode(), FlightMode::SafetyOverride, "{mode:?}");
+    }
+}
+
+#[test]
+fn samples_back_in_the_air_do_not_step_the_outputs() {
+    let mut a = flying_in(FlightMode::Stabilize);
+    for k in 502..700 {
+        let _ = silent_step(&mut a, k);
+    }
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+    let before = silent_step(&mut a, 700);
+    assert!(a.blind.is_some());
+    let started = a.blind;
+    // The samples return, the vehicle at rest: the failsafe keeps it (no
+    // hand-back to Stabilize), its descent is the one that was running,
+    // and no motor moves by more than the descent's own creep. The rate
+    // loop starts from the new reading: no kick from the old one.
+    let mut prev = before;
+    let mut largest = 0.0f32;
+    for k in 701..3000 {
+        let o = rc_step(&mut a, k, rc8(1600, 2000, 1000));
+        assert_eq!(a.mode(), FlightMode::SafetyOverride);
+        assert_eq!(imu_timeouts(&o), 0);
+        let (m, p) = (o.actuators.active_motors(), prev.actuators.active_motors());
+        for (x, y) in m.iter().zip(p) {
+            assert!(x.is_finite());
+            largest = largest.max((x - y).abs());
+        }
+        if k == 702 {
+            assert!(!a.imu_lost());
+            assert_eq!(a.blind.map(|b| b.aborted), started.map(|b| b.aborted));
+        }
+        prev = o;
+    }
+    assert!(largest < 0.005, "largest motor step {largest}");
+}
+
+#[test]
+fn the_rate_loop_takes_the_first_sample_back_as_its_start_not_as_a_jump() {
+    // Lost while turning at 1 rad/s, back at rest: the derivative must not
+    // see 1 rad/s vanish in one step.
+    let mut a = flying_in(FlightMode::Manual);
+    let turning = |a: &mut Autopilot, k: u64, w: f32| {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::new(w, 0.0, 0.0));
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+        a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                rc: Some(rc8(1600, 2000, 1000)),
+                ..Inputs::empty()
+            },
+        )
+    };
+    for k in 502..520 {
+        let _ = turning(&mut a, k, 1.0);
+    }
+    for k in 520..700 {
+        let _ = silent_step(&mut a, k);
+    }
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+    let o = turning(&mut a, 700, 0.0);
+    assert_eq!(
+        o.demanded_wrench.torque_nm,
+        Vec3::ZERO,
+        "the step it returns"
+    );
+    let mut largest = 0.0f32;
+    for k in 701..760 {
+        let o = turning(&mut a, k, 0.0);
+        largest = largest.max(o.demanded_wrench.torque_nm.max_abs());
+    }
+    assert!(largest < 1e-3, "torque after the return: {largest}");
 }
