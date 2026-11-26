@@ -4,21 +4,22 @@
 #     HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	39928 insns	127952 bytes	183 functions
+# total	39977 insns	127912 bytes	184 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	36	92	0	<core_autopilot::battery::params::BatteryParams as oxi_params::table::Group>::put
 fn	41	102	0	<core_autopilot::mag_cal::params::MagCalParams as oxi_params::table::Group>::put
-fn	288	744	0	<core_autopilot::params::Params as oxi_params::table::Table>::put
+fn	277	722	0	<core_autopilot::params::Params as oxi_params::table::Table>::put
 fn	95	208	0	<core_autopilot::params::RcParams as oxi_params::table::Group>::put
 fn	77	168	0	<core_autopilot::params::platform::OutputParams as oxi_params::table::Group>::put
 fn	47	104	0	<core_autopilot::params::platform::PortParams as oxi_params::table::Group>::put
+fn	42	106	0	<core_autopilot::params::platform::SensorParams as oxi_params::table::Group>::put
 fn	30	76	0	<core_autopilot::params::platform::SystemParams as oxi_params::table::Group>::put
 fn	54	136	0	<core_autopilot::params::platform::VtxParams as oxi_params::table::Group>::put
 fn	24	54	0	<core_mission::params::ReturnParams as oxi_params::table::Group>::put
 fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
 fn	34	128	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler
-fn	39	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
+fn	39	156	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
 fn	42	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
 fn	34	130	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
 fn	270	956	0	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
@@ -30,7 +31,7 @@ fn	13	34	0	<oxi_drivers::imu::bmi088::I2cPort<B> as oxi_drivers::imu::bmi088::Po
 fn	285	792	0	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction
 fn	93	260	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
-fn	2481	7588	0	TIM6_DAC
+fn	2481	7584	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -84,7 +85,7 @@ fn	1110	3856	0	core_autopilot::Autopilot::position_attitude_setpoint
 fn	88	276	0	core_autopilot::Autopilot::rc_ok
 fn	122	342	0	core_autopilot::Autopilot::set_mode
 fn	130	374	0	core_autopilot::Autopilot::start_mission
-fn	10690	35964	0	core_autopilot::Autopilot::step
+fn	10718	35872	0	core_autopilot::Autopilot::step
 fn	41	128	0	core_autopilot::Autopilot::stick
 fn	185	616	0	core_autopilot::Autopilot::stick_attitude_setpoint
 fn	33	104	0	core_autopilot::Autopilot::tilt_rad
@@ -172,7 +173,7 @@ fn	63	174	0	oxi_log::block::put_varint
 fn	1362	3762	0	oxi_log::write_outputs
 fn	31	86	0	oxi_params::check
 fn	227	632	0	oxi_params::table::Table::set
-fn	37	134	0	platform_embassy::board::rotate
+fn	27	102	0	platform_embassy::board::mount
 fn	84	248	0	platform_embassy::dshot::Dshot::send
 fn	292	840	0	platform_embassy::dshot::Dshot::send_bidirectional
 fn	52	148	0	platform_embassy::dshot::frame
@@ -195,6 +196,7 @@ call	2	<core_autopilot::params::Params as oxi_params::table::Table>::put	<core_a
 call	1	<core_autopilot::params::Params as oxi_params::table::Table>::put	<core_autopilot::params::RcParams as oxi_params::table::Group>::put
 call	1	<core_autopilot::params::Params as oxi_params::table::Table>::put	<core_autopilot::params::platform::OutputParams as oxi_params::table::Group>::put
 call	1	<core_autopilot::params::Params as oxi_params::table::Table>::put	<core_autopilot::params::platform::PortParams as oxi_params::table::Group>::put
+call	1	<core_autopilot::params::Params as oxi_params::table::Table>::put	<core_autopilot::params::platform::SensorParams as oxi_params::table::Group>::put
 call	1	<core_autopilot::params::Params as oxi_params::table::Table>::put	<core_autopilot::params::platform::SystemParams as oxi_params::table::Group>::put
 call	1	<core_autopilot::params::Params as oxi_params::table::Table>::put	<core_autopilot::params::platform::VtxParams as oxi_params::table::Group>::put
 call	3	<core_autopilot::params::Params as oxi_params::table::Table>::put	<core_mission::params::ReturnParams as oxi_params::table::Group>::put
@@ -253,7 +255,7 @@ call	4	TIM6_DAC	oxi_drivers::imu::clipped
 call	2	TIM6_DAC	oxi_drivers::imu::icm42688p::Driver<B>::read_regs
 call	2	TIM6_DAC	oxi_log::block::BlockWriter<_>::push
 call	1	TIM6_DAC	oxi_log::write_outputs
-call	2	TIM6_DAC	platform_embassy::board::rotate
+call	2	TIM6_DAC	platform_embassy::board::mount
 call	1	__aeabi_dadd	compiler_builtins::float::add::__adddf3
 call	1	__aeabi_ddiv	compiler_builtins::float::div::__divdf3
 call	1	__aeabi_dmul	compiler_builtins::float::mul::__muldf3
@@ -388,7 +390,7 @@ call	1	core_autopilot::Autopilot::step	core_estimator::Estimator::update
 call	1	core_autopilot::Autopilot::step	core_math::ext::wrap_pi
 call	4	core_autopilot::Autopilot::step	core_mission::Mission::get
 call	3	core_autopilot::Autopilot::step	core_types::actuator::ActuatorSet::sanitize
-call	41	core_autopilot::Autopilot::step	core_types::event::EventQueue::push
+call	40	core_autopilot::Autopilot::step	core_types::event::EventQueue::push
 call	7	core_autopilot::Autopilot::step	core_types::rc::RcInput::normalized
 call	1	core_autopilot::Autopilot::step	core_types::sensor::ImuSample::is_plausible
 call	8	core_autopilot::Autopilot::step	core_types::vec::Vec3::is_finite
