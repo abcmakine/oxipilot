@@ -1043,3 +1043,35 @@ Open:
 - The Cube's sensors: "imu did not answer (WHO_AM_I)", the barometer at
   "starting, err 57", no compass answer. BC7f's bring-up has not been
   checked on the board yet; not part of this change.
+
+## BC7h notes (the sensors answer on the Cube Orange, 2026-11-26)
+
+Decision-log row DL231. With the firmware running (BC7g) no sensor
+answered: "imu did not answer (WHO_AM_I)" and a barometer that never
+left "starting", on SPI4 and SPI1 alike. The same board's ArduPilot
+parameter backup lists all five SPI parts, so the hardware and the board
+file's sensor table were not the question.
+
+Cause: the order of the H7 SPI start-up in `h7/spi.rs`. `CFG2` was
+written with `SSM` and `MASTER` while `CR1.SSI` was still 0. With
+software select management the internal select then reads "selected",
+the peripheral raises a mode fault and clears `MASTER`, and every byte
+ends in a timeout. `SSI` is now set first and `IFCR` is cleared after
+`CFG2`.
+
+Measured on the board with that one change: "imu icm20602 spi4 rot 0
+probe ok" with the sample count rising, "baro ms5611 spi1 err 0",
+101.07 kPa, IMU 41.8 C, IMU error count 0, 0 overruns.
+
+Seen in the same run, not addressed here:
+
+- The step's maximum rose from 73 us to 611 us, of which the barometer
+  step is 584 us (blocking SPI inside the step). No overrun at 1 kHz,
+  but it is most of the period's margin.
+- The barometer reads 48.9 C against the IMU's 41.8 C; the heater's
+  state was not looked at.
+- "mag i2c2: no compass answers": no GNSS module was attached. The
+  board's own compass (the AK09916 inside the ICM-20948) is what
+  ArduPilot used on this unit; the firmware does not read it yet.
+- The registers were not read before the change: the mode fault is
+  inferred from the fix working, not from `SR`.
