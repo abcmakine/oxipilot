@@ -128,6 +128,18 @@ pub struct LogHeader {
 }
 
 impl LogHeader {
+    /// The schema version a header payload names, whatever it is (`None`:
+    /// not a header, the magic bytes are missing). For a reader to say
+    /// which version it refuses.
+    #[must_use]
+    pub fn schema_of(payload: &[u8]) -> Option<u16> {
+        let mut r = Reader::new(payload);
+        if r.bytes(4).ok()? != MAGIC {
+            return None;
+        }
+        u16::get(&mut r).ok()
+    }
+
     /// Decodes the header payload; checks the magic bytes and the schema version.
     ///
     /// # Errors

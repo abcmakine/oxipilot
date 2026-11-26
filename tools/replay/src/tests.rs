@@ -304,6 +304,123 @@ fn a_log_with_nothing_to_compare_is_not_called_identical() {
     assert!(!r.is_clean());
 }
 
+/// Where each frame of `log` ends.
+fn frame_ends(log: &[u8]) -> Vec<usize> {
+    let base = log.as_ptr() as usize;
+    Frames::new(log)
+        .map(|f| f.payload.as_ptr() as usize - base + f.payload.len() + 4)
+        .collect()
+}
+
+/// Four steps with their outputs, and `extra` put in after the second
+/// step's output (frames: header, then step and output per step).
+fn log_with_frame_after_two_steps(extra: &[u8]) -> Vec<u8> {
+    let log = hand_built_log(
+        &[(0, &[]), (1000, &[]), (2000, &[]), (3000, &[])],
+        |_, _| {},
+    );
+    let at = frame_ends(&log)[4];
+    let mut out = log[..at].to_vec();
+    out.extend_from_slice(extra);
+    out.extend_from_slice(&log[at..]);
+    out
+}
+
+fn note(reason: oxi_log::NoteReason, count: u32) -> Vec<u8> {
+    let mut b = [0u8; 32];
+    let n = oxi_log::write_note(reason, count, &mut b).unwrap();
+    b[..n].to_vec()
+}
+
+#[test]
+fn a_note_of_dropped_frames_stops_the_replay_and_the_log_is_not_clean() {
+    let log = log_with_frame_after_two_steps(&note(oxi_log::NoteReason::Dropped, 3));
+    let r = replay(&log, DEFAULT_TOL).unwrap();
+    assert_eq!(
+        r.stopped,
+        Some(Stop {
+            step: 2,
+            why: StopReason::FramesDropped { count: 3 }
+        })
+    );
+    // The steps after the note were not run on a core that missed some.
+    assert_eq!((r.steps, r.compared, r.frames_not_replayed), (2, 2, 4));
+    assert_eq!(r.mismatch_count, 0);
+    assert!(!r.is_clean());
+}
+
+#[test]
+fn inputs_off_ends_the_replay_and_the_outputs_after_it_are_not_orphans() {
+    let mut log = log_with_frame_after_two_steps(&note(oxi_log::NoteReason::InputsOff, 0));
+    // The tail of such a flight: outputs with no steps.
+    let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
+    let n = oxi_log::write_outputs(&Outputs::default(), &mut buf).unwrap();
+    log.extend_from_slice(&buf[..n]);
+    let r = replay(&log, DEFAULT_TOL).unwrap();
+    assert_eq!(
+        r.stopped.map(|s| (s.step, s.why)),
+        Some((2, StopReason::InputsOff))
+    );
+    assert_eq!(r.orphan_outputs, 0);
+    assert!(!r.log_damaged());
+    assert!(!r.is_clean());
+}
+
+#[test]
+fn a_second_header_stops_the_replay() {
+    let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
+    let n = oxi_log::write_header(&header(), &mut buf).unwrap();
+    let log = log_with_frame_after_two_steps(&buf[..n]);
+    let r = replay(&log, DEFAULT_TOL).unwrap();
+    assert_eq!(
+        r.stopped.map(|s| (s.step, s.why)),
+        Some((2, StopReason::SecondHeader))
+    );
+    assert_eq!(r.steps, 2);
+    assert!(!r.is_clean());
+}
+
+#[test]
+fn a_log_of_another_schema_is_refused_by_its_number() {
+    let mut log = hand_built_log(&[(0, &[]), (1000, &[])], |_, _| {});
+    // The header frame: sync 2, kind 1, length 2, then magic 4, schema 2.
+    let end = frame_ends(&log)[0];
+    let old = oxi_log::SCHEMA_VERSION - 1;
+    log[9..11].copy_from_slice(&old.to_le_bytes());
+    let crc = oxi_log::crc32(&log[2..end - 4]);
+    log[end - 4..end].copy_from_slice(&crc.to_le_bytes());
+    assert_eq!(
+        replay(&log, DEFAULT_TOL),
+        Err(ReplayError::OtherSchema { log: old })
+    );
+}
+
+#[test]
+fn the_rate_setpoint_is_compared() {
+    let log = hand_built_log(&[(0, &[]), (1000, &[])], |i, o| {
+        if i == 1 {
+            o.rate_sp_rps.y += 0.5;
+        }
+    });
+    let r = replay(&log, DEFAULT_TOL).unwrap();
+    let fields: Vec<_> = r.mismatches.iter().map(|m| (m.step, m.field)).collect();
+    assert_eq!(fields, [(1, "rate_sp_rps")]);
+}
+
+#[test]
+fn the_same_infinity_on_both_sides_is_not_a_mismatch() {
+    let a = Outputs {
+        height_m: f32::INFINITY,
+        ..Outputs::default()
+    };
+    assert!(compare(&a, &a, DEFAULT_TOL).is_empty());
+    let b = Outputs {
+        height_m: f32::NEG_INFINITY,
+        ..a
+    };
+    assert_eq!(compare(&a, &b, DEFAULT_TOL).len(), 1);
+}
+
 /// The log as a download from flash gives it (`oxi_log::download`): the
 /// frames laid into storage units of `body` bytes, none crossing a unit,
 /// the unwritten end of every unit but the last still erased (`0xFF`).

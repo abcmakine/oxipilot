@@ -403,13 +403,50 @@ Exit code 0: every compared output is identical (within `--tol`). 1:
 mismatches, or the log names parameters this build does not have. 2: the
 log cannot be judged: unreadable, no header, another schema, `LOG_MODE`
 1, damaged bytes, a record that does not decode, an output without its
-step, or nothing compared.
+step, nothing compared, or a log that is not every step of one boot.
+
+**A log that is not every step** (DL251, DL252). The re-run stops, says
+where and why (`result : incomplete: stopped after step N ...`), reads
+the rest only to count its bytes, and exits 2, at:
+
+- a `NOTE` of dropped frames: steps are missing. The note is written
+  after the loss, so mismatches just before the stop may come from the
+  loss and are not evidence against the core;
+- a `NOTE` of inputs off: the flight ran out of room for inputs, only
+  outputs follow (they are not counted as outputs without a step);
+- a `NOTE` with a reason this build does not know;
+- a second header: another boot in the same file, whose steps belong to
+  a core built from that header. Cut the file at the header to replay it.
+
+What was compared before the stop is still printed. Stepping on instead
+would compare a flight that was not flown.
+
+**Another schema** (DL253): the header's version is read first and a log
+of another version is refused by its number (`the log is schema 26, this
+build reads schema 27 only`), exit 2. An old log is replayed with the
+build that wrote it; nothing is converted.
+
+**What is compared** (DL254): every field of `Outputs` except
+`step_duration` (the platform's measurement), `rate_sp_rps` included.
+`compare` names every field of `Outputs`, `State`, `ActuatorSet` and
+`Wrench`, so a new field does not build until it is compared or named as
+left out. `NaN` on both sides is equal, and so is the same infinity.
 
 ## `logdec`
 
 Reads every log: SITL replay logs, board logs in `LOG_MODE` 1 and 2 as
 `logget` saves them, and raw dumps of the log region (unit heads and
 erased bytes are counted, not taken for damage).
+
+**Records are read only under a header of this build's schema** (DL253).
+A header of another version, one that does not decode, or records that
+stand before any header (a file cut at its start, the older flight at
+the start of a raw dump) are counted as `refused` and never decoded:
+nothing of them reaches a CSV file or an analysis. `--summary` prints the
+log's own schema next to the one this build reads (`schema : log 26;
+this build reads 27`) and a `refused` line; the reason also goes to
+standard error and the exit code is 2. In a file with several flights
+the ones under an accepted header are still decoded.
 
 ```sh
 cargo run --release -p logdec -- target/b.oxl                  # CSV into target/b_csv/

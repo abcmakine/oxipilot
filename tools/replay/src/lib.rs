@@ -10,14 +10,23 @@
 //!
 //! Per ADR-0006 the comparison is **tolerance-banded**: `f32` fields are compared with an absolute
 //! tolerance, everything else (mode, events, flags, integers) exactly.
-//! `NaN` on both sides counts as equal.
+//! `NaN` on both sides counts as equal, and so does the same infinity.
+//! [`compare`] takes `Outputs` apart field by field, so a field added to
+//! it does not compile until it is compared or named as left out.
+//!
+//! # A log that is not every step
+//!
+//! A `NOTE` record (frames dropped before storage, inputs off) or a second
+//! header says the records after it are not the unbroken steps of one
+//! boot. The re-run stops there ([`Report::stopped`]) and the log is not
+//! clean: stepping on would compare a flight that was not flown.
 //!
 //! `step_duration` is not compared: the platform fills it, not the core, and
 //! a measurement is non-deterministic by nature.
 
 use core_autopilot::{Autopilot, Config};
-use core_types::{Outputs, Timestamp, Vec3};
-use oxi_log::{DecodeError, Frames, LogHeader, LoggedStep, UnknownParams, kind};
+use core_types::{ActuatorSet, Outputs, State, Timestamp, Vec3, Wrench};
+use oxi_log::{DecodeError, Frames, LogHeader, LoggedStep, NoteReason, UnknownParams, kind};
 
 /// The largest number of mismatches written in detail to the report (the total is counted separately).
 pub const MAX_REPORTED: usize = 20;
@@ -30,7 +39,13 @@ pub const DEFAULT_TOL: f32 = 1e-5;
 pub enum ReplayError {
     /// The first valid record is not a header.
     NoHeader,
-    /// The header could not be decoded (including a different schema version).
+    /// The log was written with another schema version: refused, whatever
+    /// its records look like.
+    OtherSchema {
+        /// The log's schema version.
+        log: u16,
+    },
+    /// The header is of this schema and could not be decoded.
     BadHeader(DecodeError),
     /// The log was written with `LOG_MODE` 1 (normal): inputs are thinned,
     /// the core cannot be run again from it. Set `LOG_MODE` 2 for replay.
@@ -79,15 +94,52 @@ pub struct Report {
     pub orphan_outputs: u64,
     /// Record kinds this version does not recognise (forward compatibility; skipped).
     pub unknown_frames: u64,
+    /// Where and why the re-run stopped before the end of the log
+    /// (`None`: it ran to the end).
+    pub stopped: Option<Stop>,
+    /// Valid frames after the stop, not interpreted.
+    pub frames_not_replayed: u64,
+}
+
+/// The re-run stopped before the end of the log.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Stop {
+    /// Steps re-run before the stop.
+    pub step: u64,
+    /// Why.
+    pub why: StopReason,
+}
+
+/// Why a re-run stopped: from here the log is not every step of one boot.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StopReason {
+    /// A `NOTE`: frames were lost before storage. The note is written
+    /// after the loss, so the steps just before it may already be short of
+    /// some: mismatches near the stop are not evidence against the core.
+    FramesDropped {
+        /// Frames the logger counted as lost.
+        count: u32,
+    },
+    /// A `NOTE`: the flight ran out of room for inputs; only outputs
+    /// follow (ADR-0013).
+    InputsOff,
+    /// A `NOTE` with a reason this version does not know.
+    UnknownNote {
+        /// The reason code.
+        reason: u8,
+    },
+    /// A second header: another boot in the same file.
+    SecondHeader,
 }
 
 impl Report {
-    /// Whether the log is intact and the re-run is identical (within
-    /// tolerance). A log with no output compared proves nothing and is
-    /// not clean.
+    /// Whether the log is intact and whole and the re-run is identical
+    /// (within tolerance). A log with no output compared proves nothing
+    /// and is not clean; neither does one the re-run had to stop in.
     #[must_use]
     pub const fn is_clean(&self) -> bool {
         self.compared > 0
+            && self.stopped.is_none()
             && self.mismatch_count == 0
             && self.damaged_bytes == 0
             && self.decode_errors == 0
@@ -114,6 +166,11 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
     let first = frames.next().ok_or(ReplayError::NoHeader)?;
     if first.kind != kind::HEADER {
         return Err(ReplayError::NoHeader);
+    }
+    if let Some(log) = LogHeader::schema_of(first.payload)
+        && log != oxi_log::SCHEMA_VERSION
+    {
+        return Err(ReplayError::OtherSchema { log });
     }
     let (header, unknown_params) =
         LogHeader::decode_reporting(first.payload).map_err(ReplayError::BadHeader)?;
@@ -145,12 +202,19 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
         decode_errors: 0,
         orphan_outputs: 0,
         unknown_frames: 0,
+        stopped: None,
+        frames_not_replayed: 0,
     };
     // The last re-run step: (index, time, output). An `Outputs` record
     // only matches the step immediately before it.
     let mut last: Option<(u64, Timestamp, Outputs)> = None;
 
     for f in frames.by_ref() {
+        if rep.stopped.is_some() {
+            // Still read to the end, so the byte counts cover the file.
+            rep.frames_not_replayed += 1;
+            continue;
+        }
         match f.kind {
             kind::STEP => match LoggedStep::decode(f.payload) {
                 Ok(s) => {
@@ -196,8 +260,37 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
                     }
                 }
             },
-            // A second header or a new record kind in the middle of the log:
-            // this version does not interpret it, it skips it.
+            // The logger says the log is not every step from here (or, for
+            // dropped frames, from somewhere before here). Stepping on
+            // would run a flight that was not flown.
+            kind::NOTE => match oxi_log::decode_note(f.payload) {
+                Ok((reason, count)) => {
+                    let why = if reason == NoteReason::Dropped as u8 {
+                        StopReason::FramesDropped { count }
+                    } else if reason == NoteReason::InputsOff as u8 {
+                        StopReason::InputsOff
+                    } else {
+                        StopReason::UnknownNote { reason }
+                    };
+                    rep.stopped = Some(Stop {
+                        step: rep.steps,
+                        why,
+                    });
+                }
+                Err(_) => {
+                    rep.decode_errors += 1;
+                    last = None;
+                }
+            },
+            // Another boot in the same file: its steps belong to another
+            // core, built from another header.
+            kind::HEADER => {
+                rep.stopped = Some(Stop {
+                    step: rep.steps,
+                    why: StopReason::SecondHeader,
+                });
+            }
+            // A record kind this version does not know: counted, skipped.
             _ => rep.unknown_frames += 1,
         }
     }
@@ -211,7 +304,13 @@ fn decode_outputs(p: &[u8]) -> Result<Outputs, DecodeError> {
 }
 
 fn close(a: f32, b: f32, tol: f32) -> bool {
-    (a.is_nan() && b.is_nan()) || (a - b).abs() <= tol
+    // `inf - inf` is NaN: the same infinity is equal by value.
+    #[allow(
+        clippy::float_cmp,
+        reason = "equal infinities; finite values go by the tolerance"
+    )]
+    let same = a == b;
+    same || (a.is_nan() && b.is_nan()) || (a - b).abs() <= tol
 }
 
 fn vclose(a: Vec3, b: Vec3, tol: f32) -> bool {
@@ -221,6 +320,47 @@ fn vclose(a: Vec3, b: Vec3, tol: f32) -> bool {
 /// The differences between `logged` (from the log) and `actual` (the re-run).
 #[must_use]
 pub fn compare(logged: &Outputs, actual: &Outputs, tol: f32) -> Vec<(&'static str, String)> {
+    // Every field by name, no `..`: a field added to one of these types
+    // stops the build here until it is compared below, or named here as
+    // left out with its reason.
+    let Outputs {
+        actuators:
+            ActuatorSet {
+                motors: _,
+                servos: _,
+                motor_count: _,
+                servo_count: _,
+                saturation: _,
+            },
+        state:
+            State {
+                t: _,
+                pos_ned_m: _,
+                vel_ned_mps: _,
+                att: _,
+                gyro_rps: _,
+                gyro_bias_rps: _,
+                accel_bias_mps2: _,
+                wind_ned_mps: _,
+                origin_lat_1e7: _,
+                origin_lon_1e7: _,
+                origin_alt_mm: _,
+                flags: _,
+            },
+        mode: _,
+        control_mode: _,
+        demanded_wrench: Wrench {
+            force_n: _,
+            torque_nm: _,
+        },
+        compliance: _,
+        events: _,
+        // Left out: the platform's measurement, not the core's output.
+        step_duration: _,
+        rate_sp_rps: _,
+        height_m: _,
+    } = logged;
+
     let mut d = Vec::new();
     let (l, a) = (logged, actual);
 
@@ -292,6 +432,7 @@ pub fn compare(logged: &Outputs, actual: &Outputs, tol: f32) -> Vec<(&'static st
     }
     vec3!("demanded_wrench.force_n", demanded_wrench.force_n);
     vec3!("demanded_wrench.torque_nm", demanded_wrench.torque_nm);
+    vec3!("rate_sp_rps", rate_sp_rps);
     if !close(l.height_m, a.height_m, tol) {
         d.push(("height_m", format!("{} / {}", l.height_m, a.height_m)));
     }
