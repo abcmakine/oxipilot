@@ -113,6 +113,7 @@ cargo run --release -p sim-runner -- --alt 10 --duration 3   # SITL
 cargo run --release -p sim-runner -- --scenario scenarios   # TOML scenarios (0 passed / 1 failed / 2 invalid)
 cargo run --release -p replay -- target/u.oxl   # re-run a log in the core
 bash tools/ci/kapilar.sh [gate...]           # all 17 gates, or just the named ones
+bash tools/ci/panic-lints.sh                 # panic-lint hits per core crate (a count, not a gate)
 cd crates/oxiboot && cargo test              # OxiBoot's logic on the host
 cd crates/oxiboot && cargo build --release --target thumbv7em-none-eabihf   # OxiBoot for the F405
 ```
@@ -150,8 +151,17 @@ are **outside** the main workspace (in the `exclude` list).
   shell tool's parser: write files with Write/Edit, then run them.
 - `.gitignore` has `target/` (not the root `/target`): `crates/firmware/target`
   is a separate directory.
-- The gates `boyut`, `hotpath` and `h7` fail inside `.claude/worktrees/*`
-  (`oxiboot` does not: its manifest carries its own `[workspace]`).
+- All 17 gates run inside `.claude/worktrees/*` (DL246): `crates/firmware`
+  and `crates/platform-embassy` carry their own `[workspace]`, as
+  `crates/oxiboot` does. Never remove those tables: without one, cargo
+  walks past the worktree's root manifest (which only excludes the crate)
+  up to the main checkout's workspace and refuses the build.
+- The same commit built in two checkouts gives the same `hotpath`
+  functions, instructions and call sites, but the byte totals can differ
+  by a few bytes (seen: 4 B in one function's literal pool, 8 B of flash).
+  Compare sizes between commits in the same checkout.
+- `lisans` reads the lock files against the offline registry cache: a
+  crate it prints as "not checked" was never downloaded on this machine.
 - **A new parameter** (book `guides/add-parameter.md`, ADR-0043) is one
   field line in the `group!` of the module that reads it (its crate's
   `params.rs`; a new group is also one line in the `table!` of

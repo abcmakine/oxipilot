@@ -1,0 +1,20 @@
+let x: f64 = 1.0;
+let y = z as f64;
+static mut COUNTER: u32 = 0;
+lazy_static! { static ref T: u8 = 0; }
+let t = Instant::now();
+let t = clock.now();
+let ms = millis();
+let t = SystemTime::UNIX_EPOCH;
+extern crate alloc;
+use alloc::vec::Vec;
+static COUNT: AtomicU32 = AtomicU32::new(0);
+pub(crate) static STATE: Mutex<RefCell<u8>> = Mutex::new(RefCell::new(0));
+static CELL: SyncUnsafeCell<[u8; 4]> = SyncUnsafeCell::new([0; 4]);
+static ONCE: OnceLock<u8> = OnceLock::new();
+use once_cell::sync::Lazy;
+static TABLE: LazyLock<[f32; 4]> = LazyLock::new(build);
+thread_local! { static DEPTH: u8 = 0; }
+pub async fn step(&mut self) {}
+let fut = async move { 1 };
+let v = bus.read().await;
