@@ -3,7 +3,10 @@
 
 **Status:** Accepted (2026-11-24, owner, decision-log row DL87: the nine
 questions of the proposal answered, see part 12 "Decisions of the
-owner"). Design and staged plan only; no code yet. Supersedes the
+owner"). Written as design and staged plan; since then OB1 to OB3 are
+built ("OB1 notes" to "OB3 notes") and OB4 ran on the GEPRC F405 on
+2026-11-26 ("OB4 notes"); the staged plan's table carries the state of
+each package. Supersedes the
 bootloader parts of ADR-0033 (Decision 7, open questions 1 to 3, and the
 packer and hand-over parts of BC7e).
 
