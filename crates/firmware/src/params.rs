@@ -85,6 +85,9 @@ pub fn boot() -> Params {
         (None, Ok(_)) => LOADED,
         (_, Err(oxi_params::StorageError::BadChecksum)) => STORE_INVALID,
         (_, Err(_)) if found.fell_back => STORE_INVALID,
+        // A save that was just written and does not load is a store
+        // fault, not an empty store.
+        (Some(Ok(_)), Err(_)) => STORE_INVALID,
         (_, Err(_)) => DEFAULTS,
     };
     let skipped = loaded.map_or(0, |(_, s)| s);
