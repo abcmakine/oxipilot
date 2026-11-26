@@ -10,22 +10,26 @@
 //! as PX4 uses the whole FRAM of a Cube for its parameters. The `slots`
 //! arguments (the MCU table's sectors, empty here) are not used.
 //!
-//! An FRAM needs no erase and stalls nothing, but the save still goes
-//! across a reset as on the F4: [`request_save`] puts the records in RAM
-//! that survives a reset and resets, and [`commit_pending`] writes them at
-//! the next boot, before the watchdog, the control loop and any task
-//! exist. So no FRAM access ever runs beside the control step, the
-//! board behaves the same on both families, and a table taken at boot
-//! (`BRD_*`, ADR-0045) applies after the Save's restart.
+//! An FRAM needs no erase and stalls nothing, so [`request_save`] writes
+//! the slot at once, on the I/O executor that asked, and then resets as
+//! the F4 does (a table taken at boot, `BRD_*` of ADR-0045, applies after
+//! the Save's restart). Nothing is carried across the reset: on the Cube
+//! the board's own bootloader runs first after every reset and RAM is not
+//! guaranteed to survive it (DL306; the carried request of DL304 was lost
+//! that way on the bench), so [`commit_pending`] has nothing to do. The
+//! control step is not touched: it runs in its timer interrupt above the
+//! I/O executor and feeds the watchdog; SPI2 carries only the FRAM.
+//! A save that fails returns its error and the board does not reset.
 //!
 //! [`attach`] reads both slots into a RAM copy ([`oxi_drivers::fram::
 //! SlotStore`]); [`stored`] and [`stored_osd`] are slices of that copy,
-//! which never changes after the boot.
+//! read only at boot; a save rewrites it and resets.
 
 use core::ptr::addr_of_mut;
 
 use oxi_board::image::Bus;
-use oxi_drivers::fram::{Chip, Fram, SlotStore};
+use oxi_drivers::fram::{Chip, Fram, SlotStore, slot_state};
+pub use oxi_drivers::fram::SlotState;
 use oxi_params::store::{self, Carry, F15G_LAYOUT, Flash, Layout, Region};
 pub use oxi_params::store::{Format, SaveError, Selection};
 
@@ -71,6 +75,8 @@ pub enum FlashError {
     TooLong,
     /// No FRAM was found at boot ([`attach`]).
     NoStore,
+    /// The write into the FRAM failed; the slot saved before is kept.
+    SaveFailed(SaveError),
 }
 
 /// What [`attach`] found.
@@ -101,28 +107,34 @@ struct Store {
     /// What [`open`] chose: the slot, then offset and room of the core
     /// record and of the OSD record.
     current: [usize; 5],
+    /// What each slot held at boot.
+    slots: [SlotState; 2],
 }
 
-/// Written only at boot ([`attach`], [`commit_pending`], [`open`]), on
-/// the one thread there is then; read-only afterwards ([`stored`],
-/// [`stored_osd`], [`available`], [`describe`]).
+/// Written at boot ([`attach`], [`open`]), on the one thread there is
+/// then, and by a save ([`request_save`], on the I/O executor, which
+/// resets the board after it); read otherwise ([`stored`] and
+/// [`stored_osd`] at boot, [`available`], [`describe`]).
 static mut STORE: Store = Store {
     copy: [[0; SLOT_LEN]; 2],
     fram: None,
     size: 0,
     state: Attach::NotTried,
     current: [0; 5],
+    slots: [SlotState::Empty; 2],
 };
 
-/// The save request carried across the reset (as the F4 module).
-#[unsafe(link_section = ".uninit.params")]
+/// The save being written: the encoded records and their CRC (the F4
+/// module's carry-over type, here only a buffer: nothing crosses the
+/// reset, see the module text).
 static mut PENDING: Carry<CAPACITY> = Carry::new();
 
-/// The store, for the boot functions.
+/// The store, mutable.
 ///
 /// # Safety
 /// Only at boot, before any task or interrupt that reads the store
-/// exists, and no other reference to `STORE` may live meanwhile.
+/// exists, or from a save on the I/O executor (see `STORE`); no other
+/// reference to `STORE` may live meanwhile.
 unsafe fn store_mut() -> &'static mut Store {
     // SAFETY: see the function's contract.
     unsafe { &mut *addr_of_mut!(STORE) }
@@ -130,8 +142,9 @@ unsafe fn store_mut() -> &'static mut Store {
 
 /// The store, read-only (after the boot).
 fn store_ref() -> &'static Store {
-    // SAFETY: after the boot functions returned nothing writes STORE
-    // again (see its note); before that, only they run.
+    // SAFETY: after the boot only a save writes STORE, on the I/O
+    // executor, which is where its readers run too (see its note); a
+    // reference from here does not live across a save.
     unsafe { &*addr_of_mut!(STORE) }
 }
 
@@ -208,15 +221,34 @@ pub fn describe(out: &mut impl core::fmt::Write) -> bool {
         Attach::NoChip(b) => write!(out, "params: no FRAM found (id byte 0x{b:02X})"),
         Attach::TooSmall(n) => write!(out, "params: FRAM of {n} B too small"),
         Attach::ReadFailed => out.write_str("params: FRAM read failed"),
-        Attach::Ready(c, hz) => write!(
-            out,
-            "params: FRAM {} {} KB at {} MHz",
-            c.maker_name(),
-            c.size / 1024,
-            hz / 1_000_000
-        ),
+        Attach::Ready(c, hz) => {
+            let s = store_ref().slots;
+            write!(
+                out,
+                "params: FRAM {}KB {}MHz A:{} B:{}",
+                c.size / 1024,
+                hz / 1_000_000,
+                Slot(s[0]),
+                Slot(s[1])
+            )
+        }
     };
     true
+}
+
+/// A slot's state, short (`ok#3`, `old#2`, `empty`, `cut`, `other`).
+struct Slot(SlotState);
+
+impl core::fmt::Display for Slot {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            SlotState::Empty => f.write_str("empty"),
+            SlotState::Loaded(n) => write!(f, "ok#{n}"),
+            SlotState::NotLoaded(n) => write!(f, "old#{n}"),
+            SlotState::Cut => f.write_str("cut"),
+            SlotState::Other => f.write_str("other"),
+        }
+    }
 }
 
 /// A store with no slots (no FRAM): every slot reads empty, nothing is
@@ -269,13 +301,16 @@ unsafe fn with_flash<R>(f: impl FnOnce(&mut dyn Flash) -> R) -> R {
     }
 }
 
-/// Has `encode` write the core's table straight into the reset-surviving
-/// buffer, adds `osd` and a CRC, and resets; the next boot writes both
-/// into the FRAM (see the module text).
+/// Has `encode` write the core's table into the save buffer, adds
+/// `osd` and a CRC, writes both into the slot of the FRAM that is not
+/// current (trailer last, every byte read back) and resets; the next
+/// boot loads it. Runs on the I/O executor; the control step keeps
+/// running above it (see the module text).
 ///
 /// # Errors
-/// [`FlashError::NoStore`] without an FRAM, [`FlashError::TooLong`]; on
-/// success it does not return.
+/// [`FlashError::NoStore`] without an FRAM, [`FlashError::TooLong`],
+/// [`FlashError::SaveFailed`] when the write failed (the slot saved
+/// before is still current; no reset). On success it does not return.
 pub fn request_save(
     encode: impl FnOnce(&mut [u8]) -> Option<usize>,
     osd: &[u8],
@@ -284,25 +319,32 @@ pub fn request_save(
     if !matches!(store_ref().state, Attach::Ready(..)) {
         return Err(FlashError::NoStore);
     }
-    // SAFETY: the only reference to PENDING while it lives; its callers
-    // run on the I/O executor and nothing here yields before the reset
-    // (as the F4 module); no interrupt handler touches PENDING.
+    // SAFETY: the only reference to PENDING while it lives: its callers
+    // (`params::save`, from the hover-save task and the MAVLink command
+    // handler) all run on the one I/O executor and nothing here yields;
+    // no interrupt handler touches PENDING.
     let pending = unsafe { &mut *addr_of_mut!(PENDING) };
     pending
         .put_encoded(encode, osd, LAYOUT, deliberate)
         .map_err(|_| FlashError::TooLong)?;
-    cortex_m::peripheral::SCB::sys_reset()
+    // SAFETY: STORE is otherwise written only at boot; on this executor
+    // nothing else holds a reference to it now (`stored` and
+    // `stored_osd` are read at boot only), no interrupt touches it, and
+    // on success the board resets before anything reads it again.
+    let r = unsafe { with_flash(|f| pending.commit(f, F15G_LAYOUT)) };
+    match r {
+        Some(Ok(_)) => cortex_m::peripheral::SCB::sys_reset(),
+        Some(Err(e)) => Err(FlashError::SaveFailed(e)),
+        // `put_encoded` marked it pending; not reached.
+        None => Err(FlashError::SaveFailed(SaveError::BadCarry)),
+    }
 }
 
-/// Call at boot after [`attach`], before the watchdog starts: checks a
-/// pending save and writes it into the slot that is not current. Without
-/// an FRAM a pending save fails (`SaveError::Erase`) and is dropped.
+/// Nothing is carried across a reset on this family (see the module
+/// text): a save was written before its reset. Always `None`.
+#[must_use]
 pub fn commit_pending(_slots: &[Sector; 2]) -> Option<Result<Selection, SaveError>> {
-    // SAFETY: boot, one thread; no interrupt uses PENDING or STORE, and
-    // `request_save` runs much later.
-    let pending = unsafe { &mut *addr_of_mut!(PENDING) };
-    // SAFETY: as above.
-    unsafe { with_flash(|f| pending.commit(f, F15G_LAYOUT)) }
+    None
 }
 
 /// Picks the slot to read for [`stored`] and [`stored_osd`]. Call once at
@@ -313,6 +355,11 @@ pub fn open(_slots: &[Sector; 2]) -> Selection {
     // SAFETY: as above; the reference above has ended.
     let s = unsafe { store_mut() };
     let r = sel.records;
+    let chosen = |k: usize| sel.format == Format::Slot && sel.slot == k;
+    s.slots = [
+        slot_state(&s.copy[0], chosen(0)),
+        slot_state(&s.copy[1], chosen(1)),
+    ];
     s.current = [
         sel.slot,
         r[0].offset as usize,

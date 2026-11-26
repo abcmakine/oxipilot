@@ -382,3 +382,26 @@ fn slots_that_do_not_fit_the_chip_are_refused() {
         Err(DriverError::OutOfRange)
     ));
 }
+
+#[test]
+fn the_status_line_tells_an_empty_a_saved_a_cut_and_a_foreign_slot_apart() {
+    assert_eq!(slot_state(&[0xFF; SLOT], false), SlotState::Empty);
+    let (r, chip) = save_on(SimChip::new(FM25V02A), 42.0);
+    let sel = r.unwrap();
+    let at = sel.slot * SLOT;
+    let slot = &chip.mem[at..at + SLOT];
+    assert_eq!(slot_state(slot, true), SlotState::Loaded(sel.seq));
+    assert_eq!(slot_state(slot, false), SlotState::NotLoaded(sel.seq));
+    // The other slot still holds the earlier autopilot's bytes.
+    let other = (1 - sel.slot) * SLOT;
+    assert_eq!(
+        slot_state(&chip.mem[other..other + SLOT], false),
+        SlotState::Other
+    );
+    // A save cut after its open mark, before the commit.
+    let mut cut = SimChip::new(FM25V02A);
+    cut.budget = SLOT + 4;
+    let (r, cut) = save_on(cut, 42.0);
+    assert!(r.is_err());
+    assert_eq!(slot_state(&cut.mem[..SLOT], false), SlotState::Cut);
+}

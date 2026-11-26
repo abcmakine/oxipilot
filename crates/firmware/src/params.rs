@@ -262,8 +262,9 @@ pub fn fits() -> bool {
 }
 
 /// Encodes the table in effect, with the OSD settings (ADR-0027), and
-/// saves both across a reset; returns only when there is no table yet or
-/// it does not fit. `deliberate`: the operator's Save (only that replaces
+/// saves both (across a reset on the F4; at once, then a reset, on the
+/// H7's FRAM); returns only when there is no table yet, it does not fit,
+/// or the H7's write failed (said as `SAVE_FAILED`). `deliberate`: the operator's Save (only that replaces
 /// a slot of a newer format, ADR-0034 E1b), not the automatic one.
 pub fn save(deliberate: bool) {
     let Some(p) = TABLE.latest() else { return };
@@ -279,7 +280,15 @@ pub fn save(deliberate: bool) {
         let n = p.encode(b);
         (n > 0).then_some(n)
     };
-    let _ = param_flash::request_save(encode, &o[..m], deliberate);
+    if let Err(param_flash::FlashError::SaveFailed(_)) =
+        param_flash::request_save(encode, &o[..m], deliberate)
+    {
+        // Written at once (the H7's FRAM) and failed: the slot saved
+        // before is still current and the table in effect is not stored.
+        // Said like a failed save at boot (arming refused until a Save
+        // succeeds).
+        BOOT.store(SAVE_FAILED, Ordering::Relaxed);
+    }
 }
 
 /// Read-only platform parameters after the core's: `SERn_ALLOW`, the

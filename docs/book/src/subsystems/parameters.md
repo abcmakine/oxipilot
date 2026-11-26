@@ -339,10 +339,17 @@ refusals and the recovery above are the same on both families.
   used. A chip too small for two slots is no store.
 - **When.** The FRAM is found after the clocks and the board's rails are
   up (`store_h7::attach`), then the parameters load (`params::boot`),
-  still before the watchdog and the control loop. A Save resets and is
-  written at the next boot, as on the F4, so no FRAM access ever runs
-  beside the control step, and a parameter taken at boot (`BRD_*`,
-  ADR-0045) applies after the Save's restart.
+  still before the watchdog and the control loop. A Save is written at
+  once, on the I/O executor that received it, and the board then resets
+  (DL306), so a parameter taken at boot (`BRD_*`, ADR-0045) applies after
+  the Save's restart. Nothing is carried across the reset: the Cube's own
+  bootloader runs first after every reset and RAM is not guaranteed to
+  survive it (the first bench Save, carried in RAM as on the F4, was
+  lost that way). The control step runs in its timer interrupt above the
+  I/O executor and feeds the watchdog; SPI2 carries only the FRAM. A
+  write that fails does not reset: the boot line turns to `params: SAVE
+  FAILED, stored table kept` and arming is refused until a Save
+  succeeds.
 - **Power-safe.** An FRAM byte is written when its command completes
   and needs no erase; the store's "erase" writes `0xFF` over the slot.
   Every write is read back from the chip into the RAM copy the store
@@ -352,8 +359,11 @@ refusals and the recovery above are the same on both families.
 - **No FRAM.** Without an FRAM entry in the board image, or when the id
   read names no known chip, the board runs on its defaults, as before,
   and a Save is refused (`MAV_RESULT_FAILED`). The second parameter
-  status line names the store: `params: FRAM Cypress 32 KB at 25 MHz`,
-  or why there is none (`params: no FRAM found (id byte 0x..)`,
+  status line names the store and what each slot held at boot,
+  `params: FRAM 32KB 25MHz A:ok#3 B:old#2` (`ok#n`: loaded, sequence
+  n; `old#n`: a committed slot not loaded; `empty`; `cut`: a save that
+  did not complete; `other`: another autopilot's data), or why there is
+  none (`params: no FRAM found (id byte 0x..)`,
   `params: FRAM bus not set up`, `params: no store in the board image`,
   `params: FRAM of N B too small`, `params: FRAM read failed`).
 - **Another autopilot's data.** A Cube that ran ArduPilot or PX4 holds
@@ -369,4 +379,5 @@ three address bytes above 64 KB; nothing past the chip; the store on a
 simulated chip that loses power after any byte of a save: the next boot
 loads the old table or the new one, never anything else; a chip that
 keeps no write fails the save and keeps the old table; foreign data loads
-as nothing stored.
+as nothing stored; the status line tells an empty, a loaded, an older, a
+cut and a foreign slot apart.

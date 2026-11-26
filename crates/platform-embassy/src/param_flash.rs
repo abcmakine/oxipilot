@@ -96,6 +96,9 @@ static CURRENT: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
 pub enum FlashError {
     /// A record longer than its room ([`MAX_LEN`], [`OSD_MAX_LEN`]).
     TooLong,
+    /// A save written at once failed (the H7's FRAM); never on this
+    /// family, whose save is written at the next boot.
+    SaveFailed(SaveError),
 }
 
 /// The F4 flash registers behind the store's trait.

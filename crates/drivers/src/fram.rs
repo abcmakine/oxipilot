@@ -292,5 +292,47 @@ impl<B: SpiDevice> Flash for SlotStore<'_, B> {
     }
 }
 
+/// What a slot of the FRAM held at boot, for the status line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SlotState {
+    /// Every byte erased (`0xFF`): never written by us.
+    Empty,
+    /// The slot loaded, with its sequence number.
+    Loaded(u32),
+    /// Our commit mark, not loaded (an older save, or a record that does
+    /// not check), with its sequence number.
+    NotLoaded(u32),
+    /// Our open mark without the commit: a save that was cut.
+    Cut,
+    /// Anything else (another autopilot's data).
+    Other,
+}
+
+/// What `slot` holds, from its trailer's last words (`loaded`: the slot
+/// boot chose to read).
+#[must_use]
+pub fn slot_state(slot: &[u8], loaded: bool) -> SlotState {
+    let word = |from_end: usize| {
+        slot.len()
+            .checked_sub(from_end)
+            .and_then(|i| slot.get(i..i + 4))
+            .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    if slot.iter().all(|&b| b == 0xFF) {
+        SlotState::Empty
+    } else if word(4) == store::SLOT_MAGIC {
+        let seq = word(12);
+        if loaded {
+            SlotState::Loaded(seq)
+        } else {
+            SlotState::NotLoaded(seq)
+        }
+    } else if word(16) == store::OPEN_MARK {
+        SlotState::Cut
+    } else {
+        SlotState::Other
+    }
+}
+
 #[cfg(test)]
 mod tests;
