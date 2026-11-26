@@ -29,6 +29,8 @@ mod handover;
 mod led;
 mod log;
 mod mag;
+#[cfg(oxi_family = "stm32h7")]
+mod mag_spi;
 mod motors;
 mod notices;
 mod osd;

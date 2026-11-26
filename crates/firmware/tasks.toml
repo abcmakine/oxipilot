@@ -98,7 +98,7 @@ needs = ["uart"]
 name = "mag"
 publishes = ["mag"]
 reads = ["params_table"]
-needs = ["i2c"]
+needs = ["i2c", "spi"]   # spi: the board's compass on the H7 (mag_spi)
 
 [[task]]
 name = "baro"
@@ -480,6 +480,12 @@ share = "image"
 statics = ["mag::ERRORS", "mag::PROBES", "mag::CHIP", "mag::ADDR", "mag::ROT",
            "mag::FIELD_MG"]
 writes = ["mag"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["mag_spi::STATE", "mag_spi::FAULT", "mag_spi::STARTS", "mag_spi::ERRORS"]  # H7 family only (ADR-0033 BC7i)
+writes = ["boot", "mag"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 

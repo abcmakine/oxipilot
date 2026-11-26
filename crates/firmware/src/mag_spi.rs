@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//! The board's own compass on SPI (H7 family; ADR-0033 BC7i): a compass
+//! inside an IMU chip, reached through that chip's I2C master
+//! (`oxi_drivers::mag::icm20948_ak09916`: the AK09916 in an ICM-20948).
+//!
+//! [`setup`] takes the image's `mag` sensor on an SPI bus at boot, before
+//! the control loop starts. The compass task ([`crate::mag::task`]) calls
+//! [`Internal::tick`] every 20 ms: the driver's start steps with their
+//! waits counted in ticks (no step blocks the I/O executor), then one read
+//! per tick. The compass task publishes these samples only while no
+//! external compass answers: an external compass comes first, as PX4 gives
+//! an external one the higher priority (75 against 50). The rotation is
+//! the image's, then the board's mounting in the vehicle (`BRD_ROT`,
+//! `BRD_*_OFF`): a compass on the board follows the board, and `MAG_ROT`
+//! (an external module's mounting) does not apply to it, as PX4's
+//! internal compasses follow the board rotation.
+//!
+//! The bus is usually the control loop's IMU bus: every transaction runs
+//! with interrupts held off ([`Held`], as the barometer on that bus), so
+//! the control step never cuts into one; the longest is 12 bytes. When the
+//! chip holding the compass is itself the IMU the control loop reads, the
+//! compass is left alone (its register banks are the loop's).
+//!
+//! A failed start is retried once a second; half a second of read errors
+//! (the AK09916 no longer acknowledging on the chip's bus) starts again.
+
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+
+use core_types::{MagSample, SensorId, Timestamp};
+use oxi_board::image::{BoardImage, BusKind, Sensor};
+use oxi_board::mounting::Mounting;
+use oxi_drivers::DriverError;
+use oxi_drivers::mag::icm20948_ak09916::Driver;
+use oxi_hal::spi::{ErrorType, Operation, SpiDevice};
+use platform_embassy::gpio::Pin;
+use platform_embassy::spi::{SpiBus, SpiDev, SpiTimeout};
+
+/// What the compass on SPI is doing (`NONE`: no such sensor in the image).
+pub static STATE: AtomicU8 = AtomicU8::new(NONE);
+/// The last failed start, [`fault`]'s form.
+pub static FAULT: AtomicU32 = AtomicU32::new(0);
+/// Starts that failed or were restarted after read errors.
+pub static STARTS: AtomicU32 = AtomicU32::new(0);
+/// Read errors.
+pub static ERRORS: AtomicU32 = AtomicU32::new(0);
+
+const NONE: u8 = 0;
+const IS_IMU: u8 = 1;
+const BAD_BUS: u8 = 2;
+const STARTING: u8 = 3;
+const FAILED: u8 = 4;
+/// Running: the compass gives samples.
+pub const RUNNING: u8 = 5;
+
+/// The compass task's period, ms.
+const TICK_MS: u32 = 20;
+/// Ticks between two starts after a failure.
+const RETRY_TICKS: u32 = 1000 / TICK_MS;
+/// Read errors in a row that start the compass again.
+const LOST_AFTER: u8 = 25;
+
+/// The compass's SPI device: each transaction with interrupts off.
+pub struct Held(SpiDev);
+
+impl ErrorType for Held {
+    type Error = SpiTimeout;
+}
+
+impl SpiDevice for Held {
+    fn transaction(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), SpiTimeout> {
+        cortex_m::interrupt::free(|_| self.0.transaction(ops))
+    }
+}
+
+/// The compass on SPI and where its start is.
+pub struct Internal {
+    dev: Driver<Held>,
+    rotation: u8,
+    wait: u32,
+    fails: u8,
+}
+
+/// The image's compass on an SPI bus (none, or not usable: `None`, the
+/// reason in [`STATE`]).
+fn sensor(b: &BoardImage) -> Option<Sensor> {
+    b.sensors()
+        .find(|s| s.family.as_str() == "mag" && b.bus_of(s).is_some_and(|x| x.kind == BusKind::Spi))
+        .copied()
+}
+
+/// The IMU chip that holds `s` (same bus, same chip select).
+fn host(b: &BoardImage, s: &Sensor) -> Option<Sensor> {
+    b.sensors()
+        .find(|h| h.family.as_str() == "imu" && h.bus == s.bus && h.cs == s.cs)
+        .copied()
+}
+
+/// Builds the compass on SPI at boot (before the control loop starts).
+pub fn setup(b: &BoardImage) -> Option<Internal> {
+    let s = sensor(b)?;
+    if crate::sensors_h7::chosen_imu(b).is_some_and(|m| m.bus == s.bus && m.cs == s.cs) {
+        STATE.store(IS_IMU, Ordering::Relaxed);
+        return None;
+    }
+    let found = b
+        .bus_of(&s)
+        .and_then(|bus| SpiBus::init(bus).ok())
+        .zip(Pin::from_code(s.cs));
+    let Some((spi, cs)) = found else {
+        STATE.store(BAD_BUS, Ordering::Relaxed);
+        return None;
+    };
+    STATE.store(STARTING, Ordering::Relaxed);
+    Some(Internal {
+        dev: Driver::new(Held(spi.device(cs)), SensorId(1)),
+        rotation: s.rotation,
+        wait: 0,
+        fails: 0,
+    })
+}
+
+/// A start failure in 32 bits: kind (bits 16..), then two bytes.
+fn fault(e: DriverError) -> u32 {
+    match e {
+        DriverError::WhoAmI { expected, got } => {
+            1 << 16 | u32::from(expected) << 8 | u32::from(got)
+        }
+        DriverError::ConfigNotKept { reg, got } => 2 << 16 | u32::from(reg) << 8 | u32::from(got),
+        DriverError::I2c(oxi_hal::i2c::ErrorKind::NoAcknowledge(_)) => 3 << 16,
+        DriverError::I2c(_) => 4 << 16,
+        _ => 5 << 16,
+    }
+}
+
+impl Internal {
+    /// One tick of the compass task: a start step when its wait is over,
+    /// else a read. A sample comes back in the body frame.
+    pub fn tick(&mut self, t: Timestamp, board: &Mounting) -> Option<MagSample> {
+        if self.wait > 0 {
+            self.wait -= 1;
+            return None;
+        }
+        if !self.dev.is_ready() {
+            match self.dev.init_step() {
+                Ok(Some(ms)) => self.wait = ms.div_ceil(TICK_MS),
+                Ok(None) => {
+                    self.fails = 0;
+                    STATE.store(RUNNING, Ordering::Relaxed);
+                }
+                Err(e) => {
+                    FAULT.store(fault(e), Ordering::Relaxed);
+                    let _ = STARTS.fetch_add(1, Ordering::Relaxed);
+                    STATE.store(FAILED, Ordering::Relaxed);
+                    self.wait = RETRY_TICKS;
+                }
+            }
+            return None;
+        }
+        match self.dev.read_sample(t) {
+            Ok(mut s) => {
+                self.fails = 0;
+                s.field_gauss = platform_embassy::board::rotate(self.rotation, s.field_gauss);
+                s.field_gauss = platform_embassy::board::mount(board, s.field_gauss);
+                Some(s)
+            }
+            Err(DriverError::DataNotReady) => None,
+            Err(_) => {
+                let _ = ERRORS.fetch_add(1, Ordering::Relaxed);
+                self.fails += 1;
+                if self.fails >= LOST_AFTER {
+                    self.fails = 0;
+                    self.dev.restart();
+                    let _ = STARTS.fetch_add(1, Ordering::Relaxed);
+                    STATE.store(STARTING, Ordering::Relaxed);
+                }
+                None
+            }
+        }
+    }
+}
+
+/// Whether the compass on SPI gives samples; `None` without one.
+pub fn health() -> Option<bool> {
+    match STATE.load(Ordering::Relaxed) {
+        NONE => None,
+        s => Some(s == RUNNING),
+    }
+}
+
+/// The status line of the compass on SPI, `false` when the image has none:
+/// `mag icm20948/ak09916 spi4 rot 7 482 mG err 0`, or why it gives
+/// nothing (`probe N err ...`).
+pub fn text(t: &mut impl core::fmt::Write, field_mg: u32) -> bool {
+    let state = STATE.load(Ordering::Relaxed);
+    if state == NONE {
+        return false;
+    }
+    let image = platform_embassy::board::load().ok();
+    let found = image
+        .as_ref()
+        .and_then(|b| Some((b, sensor(b)?)))
+        .map(|(b, s)| {
+            let inst = b.bus_of(&s).map_or(0, |x| x.instance);
+            (host(b, &s).map(|h| h.driver), s, inst)
+        });
+    let Some((holder, s, inst)) = found else {
+        let _ = write!(t, "mag spi: not in board image");
+        return true;
+    };
+    let holder = holder.as_ref().map_or("?", |h| h.as_str());
+    let _ = write!(t, "mag {holder}/{} spi{inst}", s.driver.as_str());
+    let starts = STARTS.load(Ordering::Relaxed);
+    let errs = ERRORS.load(Ordering::Relaxed);
+    let f = FAULT.load(Ordering::Relaxed);
+    let (a, b) = ((f >> 8) & 0xFF, f & 0xFF);
+    let _ = match state {
+        RUNNING => write!(t, " rot {} {field_mg} mG err {errs}", s.rotation),
+        STARTING => write!(t, " probe {starts} starting"),
+        FAILED => match f >> 16 {
+            1 => write!(t, " probe {starts} err id {b:02x}"),
+            2 => write!(t, " probe {starts} err reg {a:02x}={b:02x}"),
+            3 => write!(t, " probe {starts} err no ack"),
+            4 => write!(t, " probe {starts} err idle"),
+            _ => write!(t, " probe {starts} err spi"),
+        },
+        IS_IMU => write!(t, ": the chip is the imu"),
+        _ => write!(t, ": bus or cs invalid"),
+    };
+    true
+}

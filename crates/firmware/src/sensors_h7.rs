@@ -154,7 +154,7 @@ pub fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
 }
 
 /// The IMU `setup_imu` chose, from the image and [`IMU_PROBE`].
-fn chosen_imu(b: &BoardImage) -> Option<Sensor> {
+pub(crate) fn chosen_imu(b: &BoardImage) -> Option<Sensor> {
     if BOOT.load(Ordering::Relaxed) != BOOT_OK {
         return None;
     }

@@ -20,6 +20,7 @@ use crate::DriverError;
 
 pub mod ak09916;
 pub mod hmc5883l;
+pub mod icm20948_ak09916;
 pub mod ist8310;
 pub mod lis3mdl;
 pub mod qmc5883l;

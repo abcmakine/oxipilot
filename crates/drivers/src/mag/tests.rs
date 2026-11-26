@@ -85,6 +85,7 @@ fn name(d: &Dev) -> &'static str {
         MagDevice::Lis3mdl(_) => "lis3mdl",
         MagDevice::Hmc5883l(_) => "hmc5883l",
         MagDevice::Ak09916(_) => "ak09916",
+        MagDevice::Ak09916Spi(_) => "ak09916 over spi",
         MagDevice::Rm3100(_) => "rm3100",
         MagDevice::__Never(n, _) => match *n {},
     }

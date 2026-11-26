@@ -1089,3 +1089,49 @@ Seen in the same run, not addressed here:
   ArduPilot used on this unit; the firmware does not read it yet.
 - The registers were not read before the change: the mode fault is
   inferred from the fix working, not from `SR`.
+
+## BC7i notes (the board's own compass on the Cube Orange, 2026-11-27)
+
+Decision-log rows DL289..DL291. Not tried on the board; written from the
+ICM-20948 datasheet (DS-000189) and checked against PX4's behaviour
+(reading log in `docs/temiz-oda-politikasi.md`).
+
+The Cube Orange's own compass is the AK09916 inside the ICM-20948 on
+SPI4 (`imu1`, chip select PE4). It is not on the SPI bus: it hangs off
+the ICM-20948's internal I2C master. `mag::icm20948_ak09916` configures
+the ICM-20948 over SPI to reach it (slave 4 for the one-shot transfers,
+slave 0 copying `ST1`..`ST2` at about 102 Hz; book `subsystems/drivers.md`)
+and reports the field in the ICM-20948 accelerometer's axes, so the
+board file's `[sensor.mag1]` carries the IMU's rotation (`cw270_flip`,
+still unverified).
+
+The firmware (`src/mag_spi.rs`, H7 family only) builds it at boot,
+before the control loop starts, unless the ICM-20948 is the IMU the loop
+reads (then its banks are the loop's and the compass is left alone). The
+compass task steps its start every 20 ms tick (the waits are counted in
+ticks: nothing blocks the I/O executor) and reads it at 50 Hz. Every
+transaction runs with interrupts off, as the barometer on the IMU's bus,
+so the control step never cuts into one; the step itself is unchanged
+(the samples reach it through `mag::SAMPLE`, as the external compass's).
+
+| | PX4 | Oxipilot |
+|---|---|---|
+| Both compasses present | both run; the selector takes the highest priority (external 75, internal 50) | both run; the external one is published while it answers, the board's while it does not |
+| Rotation of the board's compass | follows the board rotation (`CAL_MAGn_ROT` -1) | the image's rotation, then `BRD_ROT` / `BRD_*_OFF`; `MAG_ROT` is an external module's and does not apply |
+| Rotation given | the IMU's (`-R 10`, roll 180 yaw 90, on the `icm20948 -M` line) | the IMU's (`cw270_flip`), on its own `mag1` line |
+| Axes | the AK09916's raw axes as forward-right-down; the accelerometer's with y, z negated | the AK09916's turned into the accelerometer's, `(x, -y, -z)`; the platform's rotation then as for every compass |
+| Identity | `WIA1` 0x48 (company) | `WIA2` 0x09 (device), as the plain-I2C `ak09916` |
+| AK09916 mode | continuous mode 3, 50 Hz | continuous mode 4, 100 Hz, read at 50 Hz |
+| Master pacing | gyro at 9 kHz, slaves every 32nd slot | gyro at its reset 1125 Hz, slaves every 11th slot (about 102 Hz) |
+| One-shot writes | through slave 0 | through slave 4, each checked for done and acknowledge |
+
+Bench (coordinator, no GNSS module on I2C2): the compass status line
+should read `mag icm20948/ak09916 spi4 rot 7 <n> mG err 0` with `<n>`
+about 200..600 (the Earth's field, 0.2..0.6 G) and nearly the same in
+every attitude; a failed start reads `... spi4 probe N err ...` (`id XX`:
+the identity read back; `no ack`: the AK09916 did not answer on the chip's
+bus; `idle`: the master never ran the transfer; `reg 31=XX`: the mode was
+not kept). The rotation is checked as the IMU's: level, then turn the
+board clockwise seen from above, and the heading must increase. With a
+GNSS module on I2C2 the external compass's line comes back and takes
+over.

@@ -28,6 +28,7 @@ in the one F405 image (manifest tier 0) or only in host builds (tier 1).
 | Barometer | MS5611 (`ms5611`) | I2C; SPI from tier 1 (`baro::ms5611_spi`) | host tests only | yes (I2C) | selectable from the board image; Cube Orange (H7): the one on SPI1, off the IMU's bus (BC7f) |
 | Compass | QMC5883L (`qmc5883l`), IST8310 (`ist8310`) | I2C | host tests only | yes | task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; not yet tried on the board |
 | Compass | LIS3MDL (`lis3mdl`), HMC5883L (`hmc5883l`), AK09916 (`ak09916`), RM3100 (`rm3100`) | I2C | host tests only | no | in the host probe only |
+| Compass | AK09916 inside an ICM-20948 (`ak09916` on SPI, `mag::icm20948_ak09916`) | SPI, through the ICM-20948's I2C master (tier 1) | host tests only | no | Cube Orange (H7): `mag1`, read while no compass answers on I2C2 (BC7i) |
 | GNSS | u-blox UBX (`ubx`), M8, M9, M10 | UART | host tests only | yes | task on the port with the GPS role (USART6 on the GEPRC F405): baud search, configuration, `NAV-PVT` to the core; host-tested against a simulated receiver |
 | RC | CRSF (`crsf`) | UART | verified on a board | yes | USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches on the bench |
 | RC | SBUS (`sbus`) | UART | host tests only | yes | no task yet |
@@ -112,7 +113,7 @@ converted to the expected value, and a bus error.
   start one step higher). Bank 0 reset and 100 ms, wake with the
   automatic clock, bank 2 ranges and low-pass setting 0 (1125 Hz),
   ranges read back, back to bank 0. The ICM-20948's AK09916 behind its
-  own I2C master is not read.
+  own I2C master is read by its own module (below), not by this driver.
 - **MS5611** (`baro::ms5611`, I2C): no id register, so the PROM's CRC-4
   is the identity check; the PROM is read first and the reset (which
   needs 2.8 ms an I2C transaction cannot wait) is sent only when it does
@@ -141,6 +142,26 @@ converted to the expected value, and a bus error.
   or an ICM-20948 with its bypass on); `WIA2` 0x09, continuous mode 4,
   one 9-byte burst ending at `ST2` as the datasheet requires, 0.15 µT
   per count.
+- **AK09916 inside an ICM-20948** (`mag::icm20948_ak09916`, ADR-0033
+  BC7i): the compass sits on the ICM-20948's internal I2C bus, so the
+  driver configures the ICM-20948 over SPI (its chip select) to reach it.
+  Reset and 100 ms, `WHO_AM_I` 0xEA, wake, `LP_CONFIG` 0, master reset;
+  master on at 345.6 kHz with a stop between reads, slaves 0 and 4 every
+  11th slot of the gyro's 1125 Hz (about 102 Hz). One-shot transfers go
+  through slave 4 (soft reset `CNTL3`, `WIA2` 0x09, `CNTL2` mode 4 and its
+  read-back), each checked in `I2C_MST_STATUS` (`SLV4_DONE`, a `SLV4_NACK`
+  is an absent compass); then slave 0 copies `ST1`..`ST2` into
+  `EXT_SLV_SENS_DATA_00` at every slot, and `read` checks `SLV0_NACK`
+  (a compass that stopped answering is an error, not a frozen copy) and
+  fetches the 9 bytes in one burst. The start is a list of steps with
+  their waits (`init_step`), so the firmware waits between them without
+  blocking; `Mag::init` runs the same steps with SPI delays. The field is
+  reported in the ICM-20948 accelerometer's axes, `(x, -y, -z)` of the
+  AK09916's, so the board file gives `mag1` the IMU's rotation. The
+  manifest entry stays `ak09916`, with `spi_module` and `spi_tier = 1`
+  (as `ms5611`) and `spi_via = "icm20948"`: boardlint then accepts the
+  compass at the IMU's chip select, and refuses it when no `icm20948` is
+  listed there.
 - **RM3100** (`mag::rm3100`): `REVID` 0x22, cycle count 200 (75 counts
   per µT), ~75 Hz, continuous mode started last and never read back
   (reading it stops the mode), 24-bit results.

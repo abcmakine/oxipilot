@@ -7,8 +7,8 @@
 //! usable on boards with no other change. This crate does not depend on the
 //! driver crate: the manifest is read as data, never linked.
 //!
-//! Only `id`, `bus`, `test_only`, `verified`, `other_buses` and
-//! `spi_tier` are read;
+//! Only `id`, `bus`, `test_only`, `verified`, `other_buses`, `spi_tier`
+//! and `spi_via` are read;
 //! the full manifest schema is
 //! enforced by the driver crate's generator.
 
@@ -33,6 +33,8 @@ struct Entry {
     other_buses: Vec<String>,
     #[serde(default)]
     spi_tier: Option<u8>,
+    #[serde(default)]
+    spi_via: Option<String>,
 }
 
 /// One manifest driver as boards see it.
@@ -52,6 +54,10 @@ pub struct DriverInfo {
     /// An I2C chip the driver also reads over SPI, from this tier on
     /// (`spi_module` in the manifest; `ms5611`).
     pub spi_tier: Option<u8>,
+    /// On SPI the chip is reached through this other chip (an IMU id) at
+    /// the same bus and chip select (`spi_via` in the manifest; `ak09916`
+    /// inside an `icm20948`): the one pin both use is not a conflict.
+    pub spi_via: Option<String>,
 }
 
 /// Driver ids per family (`imu`, `baro`, `gnss`, `rc`, ...).
@@ -81,6 +87,7 @@ impl DriverCatalog {
                                 verified: e.verified,
                                 other_buses: e.other_buses,
                                 spi_tier: e.spi_tier,
+                                spi_via: e.spi_via,
                             },
                         )
                     })
