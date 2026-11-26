@@ -17,3 +17,43 @@ Everything random in the core comes from one seed in `Config`
 (ADR-0006); time is an argument; there is no global state. So the same
 `Config` and the same `Inputs` give the same `Outputs`, which is what
 replay checks with a tolerance of zero.
+
+## What a result is allowed to say
+
+A tool reports only what it looked at.
+
+**A scenario run** (`sim-runner --scenario`) ends in one of three:
+passed (exit 0), failed (1), invalid (2).
+
+- **Every number finite, always** (DL255). After each step the runner
+  looks at the motor and servo commands and at the plant's position,
+  velocity, body rate and attitude. One value that is `NaN` or infinite
+  stops the run and fails it (`[FAILED] every number finite`), whatever
+  the scenario asserts: the plant reads a `NaN` command as zero. A `NaN`
+  sample inside a `max_*` or `min_*` check fails that check; it used to
+  be dropped by `f32::max`.
+- **No evidence is not a pass** (DL256). A run is **invalid** when the
+  scenario has no check, when a check's window held no step (`[NO
+  EVIDENCE]`), or when an event was never applied. A file is refused at
+  load when an event sits at or after `duration_s` (the last step is one
+  period earlier) or a window starts there. A check with
+  `after_touchdown_s` still fails without a touchdown: the missing
+  touchdown is the failure.
+- **Checks that only say "nothing bad happened"** (`events ... max = 0`,
+  `no_touchdown`, an upper bound, `mode == Disarmed` at the end) also
+  hold for a vehicle that never armed. A scenario needs a check its
+  events must cause: an event with `min`, a height with `min` before the
+  fault, a motor command with `min`. The survey
+  `cargo test --release -p sim-runner evidence_survey -- --ignored --nocapture`
+  lists the scenarios that still pass with none of their events applied;
+  it listed five on 2026-11-26 and lists none now (DL257). It is a
+  survey, not a gate: a scenario may pass it and still miss the evidence
+  for one of its events.
+
+**Replay** stops and reports instead of stepping on when the log is not
+every step of one boot, and tells erased flash from damage
+([log and replay](../subsystems/log-and-replay.md)).
+
+Not covered yet (audit plan J.2, J.3): sensor delay and phase, a
+degraded GNSS fix, and checks on the estimate's height and attitude
+error.
