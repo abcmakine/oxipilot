@@ -342,7 +342,7 @@ Then, on the desk, **props off**:
     satellites and accuracy, 5 per second; `bad` stays at or near 0.
     Pull the module's power and give it back: slot 18 goes to searching
     and back to running. Note what each step took and the module's name
-    in `docs/work-packages.md` (D1 notes).
+    under the board's bench page, `docs/bench/<board>.md`.
 12. **Compass** (the GNSS module's SCL/SDA to the board's I2C1 pads,
     PB8/PB9 on the GEPRC F405; the new board image with `mag0` flashed).
     Slot 19 must show the chip (`mag qmc5883l i2c1 0x0d` or `mag ist8310
@@ -367,10 +367,13 @@ Then, on the desk, **props off**:
     east, south, west within about 5 degrees, and tilting no longer moves
     the heading. A deliberate bad run (a screwdriver moved next to the
     module during the turns) must end in `readings inconsistent` with the
-    parameters unchanged. Note the offsets, scales and field in
-    `docs/work-packages.md` (D3 notes).
+    parameters unchanged. Note the offsets, scales and field
+    under the board's bench page, `docs/bench/<board>.md`.
 
 One-off experiments on the board (a register flipped to test a
 hypothesis) are flashed, measured and reverted; only the conclusion is
-committed. Every board measurement and size change goes into
-`docs/work-packages.md`.
+committed. Every board measurement goes into the board's bench page
+(`docs/bench/<board>.md`, by check id and commit) and changes its cells
+in `docs/hardware-status.md`; a size change goes into the notes of the
+package (`docs/packages/`). `docs/work-packages.md` is frozen as of
+2026-11-21.
