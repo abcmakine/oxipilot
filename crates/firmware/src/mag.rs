@@ -266,7 +266,7 @@ pub fn text(t: &mut impl core::fmt::Write) {
     let errs = ERRORS.load(Ordering::Relaxed);
     let state = STATE.load(Ordering::Relaxed);
     #[cfg(oxi_family = "stm32h7")]
-    if state != RUNNING && crate::mag_spi::text(t, FIELD_MG.load(Ordering::Relaxed)) {
+    if state != RUNNING && crate::mag_spi::text(t) {
         return;
     }
     let _ = match state {

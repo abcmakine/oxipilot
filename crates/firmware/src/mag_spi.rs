@@ -26,6 +26,7 @@
 
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
+use core_math::Vec3Ext as _;
 use core_types::{MagSample, SensorId, Timestamp};
 use oxi_board::image::{BoardImage, BusKind, Sensor};
 use oxi_board::mounting::Mounting;
@@ -43,7 +44,10 @@ pub static FAULT: AtomicU32 = AtomicU32::new(0);
 pub static STARTS: AtomicU32 = AtomicU32::new(0);
 /// Read errors.
 pub static ERRORS: AtomicU32 = AtomicU32::new(0);
+/// Field strength of its last sample, mG (published or not).
+pub static FIELD_MG: AtomicU32 = AtomicU32::new(0);
 
+/// `setup` has not run (no board image at boot).
 const NONE: u8 = 0;
 const IS_IMU: u8 = 1;
 const BAD_BUS: u8 = 2;
@@ -51,6 +55,8 @@ const STARTING: u8 = 3;
 const FAILED: u8 = 4;
 /// Running: the compass gives samples.
 pub const RUNNING: u8 = 5;
+/// The image has no `mag` sensor on an SPI bus.
+const NOT_IN_IMAGE: u8 = 6;
 
 /// The compass task's period, ms.
 const TICK_MS: u32 = 20;
@@ -97,7 +103,10 @@ fn host(b: &BoardImage, s: &Sensor) -> Option<Sensor> {
 
 /// Builds the compass on SPI at boot (before the control loop starts).
 pub fn setup(b: &BoardImage) -> Option<Internal> {
-    let s = sensor(b)?;
+    let Some(s) = sensor(b) else {
+        STATE.store(NOT_IN_IMAGE, Ordering::Relaxed);
+        return None;
+    };
     if crate::sensors_h7::chosen_imu(b).is_some_and(|m| m.bus == s.bus && m.cs == s.cs) {
         STATE.store(IS_IMU, Ordering::Relaxed);
         return None;
@@ -161,6 +170,13 @@ impl Internal {
                 self.fails = 0;
                 s.field_gauss = platform_embassy::board::rotate(self.rotation, s.field_gauss);
                 s.field_gauss = platform_embassy::board::mount(board, s.field_gauss);
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "plausible range"
+                )]
+                let mg = (s.field_gauss.norm() * 1000.0).clamp(0.0, 1.0e6) as u32;
+                FIELD_MG.store(mg, Ordering::Relaxed);
                 Some(s)
             }
             Err(DriverError::DataNotReady) => None,
@@ -190,12 +206,35 @@ pub fn health() -> Option<bool> {
 /// The status line of the compass on SPI, `false` when the image has none:
 /// `mag icm20948/ak09916 spi4 rot 7 482 mG err 0`, or why it gives
 /// nothing (`probe N err ...`).
-pub fn text(t: &mut impl core::fmt::Write, field_mg: u32) -> bool {
+pub fn text(t: &mut impl core::fmt::Write) -> bool {
     let state = STATE.load(Ordering::Relaxed);
-    if state == NONE {
+    if state == NONE || state == NOT_IN_IMAGE {
         return false;
     }
+    line(t);
+    true
+}
+
+/// The board compass's own status line, whatever its state (one of the
+/// H7 sensor lines, `sensors_h7::text`): [`text`]'s line, or `mag spi:
+/// not in board image (N sensors, M mag)` (the image flashed has no
+/// `mag` sensor on SPI: an image built before `[sensor.mag1]`), or `mag
+/// spi: not started (no board image)`.
+pub fn line(t: &mut impl core::fmt::Write) {
+    let state = STATE.load(Ordering::Relaxed);
     let image = platform_embassy::board::load().ok();
+    if state == NONE || state == NOT_IN_IMAGE {
+        let _ = match &image {
+            Some(b) => write!(
+                t,
+                "mag spi: not in board image ({} sensors, {} mag)",
+                b.sensors().count(),
+                b.sensors().filter(|s| s.family.as_str() == "mag").count()
+            ),
+            None => write!(t, "mag spi: not started (no board image)"),
+        };
+        return;
+    }
     let found = image
         .as_ref()
         .and_then(|b| Some((b, sensor(b)?)))
@@ -205,7 +244,7 @@ pub fn text(t: &mut impl core::fmt::Write, field_mg: u32) -> bool {
         });
     let Some((holder, s, inst)) = found else {
         let _ = write!(t, "mag spi: not in board image");
-        return true;
+        return;
     };
     let holder = holder.as_ref().map_or("?", |h| h.as_str());
     let _ = write!(t, "mag {holder}/{} spi{inst}", s.driver.as_str());
@@ -214,7 +253,12 @@ pub fn text(t: &mut impl core::fmt::Write, field_mg: u32) -> bool {
     let f = FAULT.load(Ordering::Relaxed);
     let (a, b) = ((f >> 8) & 0xFF, f & 0xFF);
     let _ = match state {
-        RUNNING => write!(t, " rot {} {field_mg} mG err {errs}", s.rotation),
+        RUNNING => write!(
+            t,
+            " rot {} {} mG err {errs}",
+            s.rotation,
+            FIELD_MG.load(Ordering::Relaxed)
+        ),
         STARTING => write!(t, " probe {starts} starting"),
         FAILED => match f >> 16 {
             1 => write!(t, " probe {starts} err id {b:02x}"),
@@ -226,5 +270,4 @@ pub fn text(t: &mut impl core::fmt::Write, field_mg: u32) -> bool {
         IS_IMU => write!(t, ": the chip is the imu"),
         _ => write!(t, ": bus or cs invalid"),
     };
-    true
 }

@@ -1135,3 +1135,16 @@ not kept). The rotation is checked as the IMU's: level, then turn the
 board clockwise seen from above, and the heading must increase. With a
 GNSS module on I2C2 the external compass's line comes back and takes
 over.
+
+First bench run (2026-11-27, no GNSS module): the only compass line was
+the external one's (`mag i2c2: no compass answers`): the board compass
+had never started and its state had no line of its own. The compass line
+shows the board compass only while it has a state, and its module had
+none when the flashed image has no `mag` sensor on SPI (the image built
+from `boards/cube-orange.toml` does carry `mag1`: host test
+`the_cube_orange_image_carries_its_board_compass_on_spi`). The board
+compass now has its own H7 sensor line, shown in every state: the line
+above, or `mag spi: not in board image (N sensors, M mag)` (the flashed
+image lacks `[sensor.mag1]`: with it the Cube has 7 sensors, 2 mag), or
+`mag spi: not started (no board image)`. Its field strength is its own,
+whether or not its samples are published.
