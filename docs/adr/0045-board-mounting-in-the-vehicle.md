@@ -2,7 +2,7 @@
 # ADR-0045: A chip's rotation on its board and the board's mounting in the vehicle
 
 **Status:** Proposed (2026-11-26, worker session for the coordinator;
-decision-log rows DL280 to DL287). Touches ADR-0008 (board files),
+decision-log rows DL281 to DL288). Touches ADR-0008 (board files),
 ADR-0014 (`MAG_ROT`), ADR-0022 (the calibrations), ADR-0043 (where the
 new parameters live).
 
