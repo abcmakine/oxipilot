@@ -28,7 +28,7 @@
   <rect x="1" y="1" width="958" height="710" rx="12" fill="#f8fafc" stroke="#64748b" stroke-width="2"/>
 
   <text x="24" y="34" class="t">Layers and the dependency rule</text>
-  <text x="24" y="54" class="sub">Arrows point from a crate to what it may depend on (ADR-0003, ADR-0004, ADR-0010; gate bagimlilik).</text>
+  <text x="24" y="54" class="sub">Arrows point from a crate to what it may depend on (ADR-0003, ADR-0010; gate bagimlilik).</text>
 
   <!-- Ground station -->
   <rect x="330" y="68" width="300" height="52" rx="8" fill="#e2e8f0" stroke="#475569" stroke-width="1.5"/>
