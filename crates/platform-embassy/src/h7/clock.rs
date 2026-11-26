@@ -33,7 +33,8 @@ const VCO_HZ: u32 = 2 * family::SYS_HZ;
 const HSI_MHZ: u8 = 64;
 
 /// Keeps every peripheral clock running while the core sleeps: the
-/// sleep-mode enables (`RCC_xxLPENR`) back at their reset value, all ones.
+/// sleep-mode enables (`RCC_xxLPENR`) all set, as a reset leaves the
+/// implemented ones (the write is all ones, reserved bits included).
 ///
 /// A bootloader need not leave them so. Measured on the Cube Orange on
 /// 2026-11-26 (ADR-0033 "BC7g notes", DL229): its shipped bootloader enters

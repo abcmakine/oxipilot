@@ -29,6 +29,7 @@ Three execution contexts, by priority (ADR-0002):
 | `notices.rs` | Arm refusals, refused commands and mode changes as one-shot STATUSTEXT |
 | `log.rs` | Flight log: feed in the control interrupt, `encoder` task, `run` writer, `LOG_MODE` (ADR-0013) |
 | `bench.rs` | Boot-time timing of the estimator on the board |
+| `handover.rs` | The core state at reset entry: `__pre_init` (before RAM is initialised) undoes what a bootloader left in `CONTROL`, `BASEPRI`, SysTick and the NVIC; `finish` unmasks interrupts once `VTOR` is set (boot sequence below) |
 
 Board-specific facts (pins, buses, sensors, ports, motor pins) never live
 here: they come from the board image ([board definition](board-image.md)).
@@ -165,9 +166,27 @@ the H7 files and their clock tree from the MCU table are in
 
 ## Boot sequence (GEPRC F405)
 
+Before RAM is initialised, `handover.rs` (the runtime's `__pre_init`
+hook, every family) puts the core where a reset puts it, whatever the
+bootloader before it left (ADR-0033 "BC7g notes", DL229): interrupts
+masked, `BASEPRI` and `CONTROL` cleared (main stack, privileged, no
+floating-point context), the stack pointer loaded with the firmware's
+stack top, SysTick off and un-pended, PendSV un-pended, every NVIC line
+disabled and un-pended. The firmware does not assume a reset-like entry:
+the Cube Orange's shipped bootloader enters it in thread mode on its own
+process stack, with `BASEPRI` 0x20, `PRIMASK` 1 and its interrupts
+enabled, one pending. After a plain reset this changes nothing.
+
 0. **VTOR**, only in a build linked after a kept bootloader
    (`layout::APP_OFFSET` not 0): the vector table address is set to the
-   firmware's own start, whatever the bootloader left there.
+   firmware's own start, whatever the bootloader left there. Then
+   interrupts are let through again (`handover::finish`); no NVIC line is
+   enabled yet, so nothing fires until a driver enables its own. On the
+   H7, before the HAL's start, every sleep-mode clock enable
+   (`RCC_xxLPENR`) is set (`platform_embassy::clock::run_in_sleep`): the
+   Cube's bootloader leaves `APB1LLPENR` at 0, and the time driver
+   (TIM5) and the control timer (TIM6) then stop whenever the executor
+   sleeps.
 1. **DFU request?** A magic word in reset-surviving RAM means "enter the
    ST bootloader": jump to system memory before anything else.
 2. **Reset cause** from `RCC_CSR` (power-on, pin, software, watchdog,

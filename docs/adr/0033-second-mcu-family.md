@@ -4,8 +4,9 @@
 **Status:** Proposed (2026-11-21, BC7a: design and data only; BC7b:
 schema S1 on the host, see "BC7b notes"; BC7c: build plumbing, see
 "BC7c notes"; BC7d: the H7 platform, see "BC7d notes"; BC7e: boot under
-the shipped bootloader, "BC7e notes"; BC7f: sensors, "BC7f notes"; nothing
-has run on the board yet). Stage P7 of
+the shipped bootloader, "BC7e notes"; BC7f: sensors, "BC7f notes"; BC7g:
+the state a bootloader hands over, "BC7g notes", with the first start on
+the board on 2026-11-26). Stage P7 of
 ADR-0031. The bench board is a Cube Orange (STM32H743): see the note of
 2026-11-21 at the end.
 The bootloader decision (Decision 7, open questions 1 to 3, the packer and hand-over parts of BC7e) is superseded by ADR-0042 (own bootloader, OxiBoot; Proposed).
@@ -962,3 +963,83 @@ the MS5611 over SPI (host trace only); whether the shipped bootloader
 starts the IWDG (it would reset during the 200 ms IMU resets per chip;
 the BC7e boot reached the loop without sensors, so not before then); the
 H7's I2C and UART under a real module.
+
+## BC7g notes (the hand-over state, first start on the Cube Orange, 2026-11-26)
+
+Decision-log row DL229. The first start of the firmware on the Cube
+Orange under its shipped bootloader did not enumerate on USB: the
+watchdog reset the board in a loop. Nothing could be seen from outside
+(no debugger, no UART), so the state was read with a bare-metal probe
+and a bench recorder: both wrote registers to flash, and the bench read
+them back through the bootloader's CRC command over a flash range.
+
+What was measured:
+
+1. **The core is not handed over as a reset would.** At the firmware's
+   reset vector: `CONTROL.SPSEL` 1 (thread mode on the bootloader's
+   process stack; the firmware's own stack region was never used, and the
+   bootloader's stack lies in RAM the firmware links its data into),
+   `CONTROL.FPCA` 1, `BASEPRI` 0x20, `PRIMASK` 1, and the bootloader's
+   interrupts still enabled in the NVIC (`ISER0` 0x008007c0, `ISER1`
+   0x000401c0, `ISER2` 0x00040000, `ISER3` 0x04000020 after a download,
+   0x04000000 after a watchdog reset) with IRQ 80 pending. `VTOR` already
+   pointed at the firmware and `MSP` came from its vector table.
+2. **Clocks**: PLL1 is the system clock; PLL1, PLL2, PLL3, HSE and HSI48
+   run; `USBSEL` is PLL3 Q. The USB core is clocked and soft-disconnected
+   after a download, unclocked after a watchdog reset. Nothing else
+   differs between the two paths.
+3. **The sleep-mode clock enables are cleared**: `RCC_APB1LLPENR` is 0 at
+   entry, so TIM5 (the time driver) and TIM6 (the control loop) count
+   only while the core is awake. The executor sleeps when idle: the
+   control interrupt was entered 3 times in 12 s (1 ms apart, then
+   220 ms, then never), and the 50 ms watchdog reset the board before USB
+   enumerated. With the enables set: 11795 entries in 12 s (1 kHz), the
+   longest gap 1.0 ms.
+
+What was decided (DL229):
+
+1. **The first instructions put the core where a reset puts it**
+   (`crates/firmware/src/handover.rs`, the `__pre_init` hook of the
+   runtime, before RAM is initialised): interrupts masked, `BASEPRI` 0,
+   `CONTROL` 0 (main stack, privileged, no FP context), `SP` loaded with
+   the firmware's stack top, SysTick off, the SysTick and PendSV pending
+   bits cleared, every NVIC line disabled and un-pended. `main` lets
+   interrupts through (`handover::finish`) right after it has written
+   `VTOR`; no line is enabled then, so nothing fires before a driver
+   enables its own. The code is family-independent: the F405 under
+   OxiBoot runs it too, and after a plain reset it changes nothing.
+2. **On the H7 every `RCC_xxLPENR` is set to all ones**
+   (`platform_embassy::clock::run_in_sleep`, called in `main` before
+   `embassy_stm32::init`): which peripherals keep their clock while the
+   core sleeps is the firmware's choice, not the bootloader's. The HAL
+   then clears the bits it means to (the OTG ULPI clock when the internal
+   PHY is used); nothing else in it reads or clears them.
+
+Result with both, watchdog on: the board enumerates 0.5 s after start
+(`1209:0001`) and stays up; the loop takes 55 us (last) and 73 us (most),
+0 overruns; heartbeat and status texts in OxiDeck. A reboot command
+(`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 1) resets it, the bootloader
+shows its port for about 4.7 s and the firmware comes back.
+
+Assumptions that turned out wrong:
+
+1. "The bootloader hands over a reset-like core": see finding 1.
+2. "A sync command to the bootloader stops its start timeout": it does
+   not; it started the firmware about 9 s after power-on although the
+   bench sent a sync every second.
+3. Suspected and ruled out: the HAL's clock setup with PLL1 already the
+   system clock. It switches to HSI first and works.
+
+Open:
+
+- The F405 with this change has not been run on a board. OxiBoot is
+  getting a matching hand-over contract of its own (DL230, ADR-0042 "OB4b
+  notes"); the firmware does not rely on it.
+- Not normalised by `__pre_init`: the NVIC priorities and the system
+  handler priorities (a driver that enables its interrupt without
+  setting a priority gets what the bootloader left), the MPU and the
+  caches, and peripherals or DMA streams the bootloader left running.
+  None was seen to matter on the Cube; none was read either.
+- The Cube's sensors: "imu did not answer (WHO_AM_I)", the barometer at
+  "starting, err 57", no compass answer. BC7f's bring-up has not been
+  checked on the board yet; not part of this change.
