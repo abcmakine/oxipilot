@@ -13,6 +13,9 @@ use crate::periph::{rd, set_bit, wr};
 const CR_EN: u32 = 1 << 0;
 const CR_CIRC: u32 = 1 << 8;
 const CR_MINC: u32 = 1 << 10;
+/// Polls of `EN` reading back clear before the stream counts as stuck (a
+/// running stream stops within one item: a few bus cycles).
+const DISABLE_SPIN_LIMIT: u32 = 100_000;
 
 /// A stream's register block (`SxCR`); `None` for a controller or
 /// stream the table does not have.
@@ -58,7 +61,12 @@ pub(crate) unsafe fn start_circular_rx(
     unsafe {
         set_bit(enable, u32::from(bit));
         wr(s, 0);
-        while rd(s) & CR_EN != 0 {}
+        // A stream a bootloader left running stops at the end of its
+        // current item; one that never reads back disabled (no clock) must
+        // not hang the start (as every flag wait, ADR-0033 BC7f).
+        if !oxi_board::bringup::spin_until(DISABLE_SPIN_LIMIT, || rd(s) & CR_EN == 0) {
+            return None;
+        }
         wr(ccr, u32::from(request));
         wr(s + 0x08, periph as u32);
         wr(s + 0x0C, buf as u32);
