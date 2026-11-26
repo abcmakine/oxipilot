@@ -1092,7 +1092,7 @@ Seen in the same run, not addressed here:
 
 ## BC7i notes (the board's own compass on the Cube Orange, 2026-11-27)
 
-Decision-log rows DL289..DL291. Not tried on the board; written from the
+Decision-log rows DL300..DL302. Not tried on the board; written from the
 ICM-20948 datasheet (DS-000189) and checked against PX4's behaviour
 (reading log in `docs/temiz-oda-politikasi.md`).
 

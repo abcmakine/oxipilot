@@ -3,7 +3,9 @@
 <p align="center"><img src="logo.svg" width="120" alt="Oxipilot logo"></p>
 
 Oxipilot is an open-source autopilot written in Rust with **one core for
-air, land and sea vehicles**. This guide explains how it is built and why,
+air, land and sea vehicles**; today it flies multirotors only, and the
+other vehicle classes come later
+(ADR-0046). This guide explains how it is built and why,
 so that every contributor extends it the same way.
 
 The project plan (`docs/plan/project-plan.md`, Turkish) is the
