@@ -117,10 +117,15 @@ fn touchdown_check_fails_without_a_touchdown() {
 }
 
 #[test]
-fn empty_window_does_not_pass() {
-    let r = run_body("[[assert]]\ncheck = \"events\"\nmax = 0\nfrom_s = 5.0\n");
-    assert!(!r.passed());
-    assert_eq!(r.results[0].measured, "no steps in the window");
+fn a_window_after_the_end_of_the_run_is_refused_at_load() {
+    // The run is 2 s: its last step is one period before 2.0.
+    for from in ["5.0", "2.0"] {
+        let e = scenario_from(&format!(
+            "[[assert]]\ncheck = \"events\"\nmax = 0\nfrom_s = {from}\n"
+        ))
+        .unwrap_err();
+        assert!(e.contains("the window is empty"), "{e}");
+    }
 }
 
 #[test]
@@ -216,8 +221,153 @@ fn all_scenarios_in_the_repo_are_valid() {
     let files = collect(&root).unwrap();
     assert!(files.len() >= 3, "{files:?}");
     for f in files {
-        load(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+        let sc = load(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+        assert!(!sc.asserts.is_empty(), "{}: no check", f.display());
     }
+}
+
+/// The survey behind DL257, run by hand:
+/// `cargo test --release -p sim-runner evidence_survey -- --ignored --nocapture`.
+/// A scenario whose checks all pass with none of its events applied did
+/// not observe anything its events caused: nothing in it shows the
+/// vehicle armed, flew, or met the fault. Scenarios without events are
+/// left out (they have nothing to take away).
+#[test]
+#[ignore = "a survey that runs every scenario once more; not a gate"]
+fn evidence_survey_scenarios_that_pass_with_no_event_applied() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios");
+    let mut without = Vec::new();
+    for f in collect(&root).unwrap() {
+        let mut sc = load(&f).unwrap();
+        if sc.events.is_empty() {
+            continue;
+        }
+        sc.events.clear();
+        if run(&sc, None).unwrap().passed() {
+            without.push(f.display().to_string());
+        }
+    }
+    println!("pass with no event applied ({}):", without.len());
+    for f in &without {
+        println!("  {f}");
+    }
+}
+
+#[test]
+fn a_scenario_without_a_check_is_invalid_not_passed() {
+    for body in ["", "[[events]]\nt_s = 0.5\nkind = \"rc_off\"\n"] {
+        let r = run_body(body);
+        assert_eq!(r.verdict(), Verdict::NoEvidence);
+        assert!(!r.passed());
+        assert!(
+            r.to_string()
+                .contains("[NO EVIDENCE] the scenario has no check")
+        );
+    }
+}
+
+#[test]
+fn an_event_at_the_end_of_the_run_is_invalid_because_it_is_never_applied() {
+    let body = |t: &str| {
+        format!(
+            "[[events]]\nt_s = {t}\nkind = \"rc_off\"\n\n[[assert]]\ncheck = \"events\"\nmax = 100\n"
+        )
+    };
+    assert!(scenario_from(&body("1.99")).is_ok());
+    let e = scenario_from(&body("2.0")).unwrap_err();
+    assert!(e.contains("never applied"), "{e}");
+}
+
+#[test]
+fn a_check_that_looked_at_nothing_makes_the_run_invalid_not_passed() {
+    // Not reachable from a file (the window is refused at load); a
+    // scenario built in code still cannot pass on it.
+    let mut sc = scenario_from("[[assert]]\ncheck = \"events\"\nmax = 0\nfrom_s = 1.0\n").unwrap();
+    sc.asserts[0].from_s = Some(5.0);
+    let r = run(&sc, None).unwrap();
+    assert_eq!(r.results[0].verdict, Verdict::NoEvidence);
+    assert_eq!(r.verdict(), Verdict::NoEvidence);
+    assert!(!r.passed());
+    assert!(r.to_string().contains("[NO EVIDENCE] events"), "{r}");
+}
+
+#[test]
+fn an_event_that_was_not_applied_makes_the_run_invalid() {
+    let mut sc = scenario_from(
+        "[[events]]\nt_s = 1.0\nkind = \"rc_off\"\n\n[[assert]]\ncheck = \"events\"\nmax = 100\n",
+    )
+    .unwrap();
+    assert_eq!(run(&sc, None).unwrap().verdict(), Verdict::Passed);
+    sc.events[0].t_s = 2.0;
+    let r = run(&sc, None).unwrap();
+    assert_eq!((r.events_applied, r.events_given), (0, 1));
+    assert_eq!(r.verdict(), Verdict::NoEvidence);
+    assert!(r.to_string().contains("never applied"), "{r}");
+}
+
+/// One step of a quiet run, to bend.
+fn a_step() -> StepRecord {
+    Sim::new(
+        scenario_from("[[assert]]\ncheck = \"events\"\nmax = 0\n")
+            .unwrap()
+            .scenario
+            .sim_config(),
+    )
+    .step()
+}
+
+#[test]
+fn a_command_or_a_plant_state_that_is_not_a_number_is_named() {
+    let good = a_step();
+    assert_eq!(non_finite(&good), None);
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut rec = good;
+        rec.outputs.actuators.motors[2] = bad;
+        let what = non_finite(&rec).unwrap();
+        assert!(what.contains("motor command 2"), "{what}");
+        let mut rec = good;
+        rec.outputs.actuators.servos[0] = bad;
+        assert!(non_finite(&rec).unwrap().contains("servo command 0"));
+        let mut rec = good;
+        rec.truth.vel_ned_mps.z = bad;
+        assert!(non_finite(&rec).unwrap().contains("velocity"));
+    }
+}
+
+#[test]
+fn a_run_with_a_value_that_is_not_a_number_fails_whatever_its_checks_say() {
+    let sc = scenario_from("[[assert]]\ncheck = \"max_motor_cmd\"\nmax = 1.0\n").unwrap();
+    let mut r = run(&sc, None).unwrap();
+    assert!(r.passed(), "{r}");
+    r.fault = Some("at t = 0.100 s motor command 1 is NaN".into());
+    assert_eq!(r.verdict(), Verdict::Failed);
+    assert!(
+        r.to_string().contains("[FAILED] every number finite"),
+        "{r}"
+    );
+}
+
+#[test]
+fn a_sample_that_is_not_a_number_fails_a_bound_instead_of_being_dropped() {
+    // `f32::max` keeps the other operand: NaN among the motor commands
+    // used to leave the largest finite one as the measurement.
+    let sc = scenario_from("[[assert]]\ncheck = \"max_motor_cmd\"\nmax = 1.0\n").unwrap();
+    let a = &sc.asserts[0];
+    let origin = sc.scenario.sim_config().origin;
+    let good = a_step();
+    let mut nan = good;
+    nan.outputs.actuators.motors[1] = f32::NAN;
+    for recs in [[&good, &nan, &good], [&nan, &good, &good]] {
+        let mut acc = Acc::default();
+        for r in recs {
+            acc.update(a, r, &origin);
+        }
+        let (v, measured) = acc.verdict(a);
+        assert_eq!(v, Verdict::Failed, "{measured}");
+    }
+    let mut acc = Acc::default();
+    acc.update(a, &good, &origin);
+    assert_eq!(acc.verdict(a).0, Verdict::Passed);
 }
 
 #[test]

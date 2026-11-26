@@ -8,6 +8,11 @@ edition = "2024"
 rust-version = "1.94"
 publish = false
 
+# Its own workspace root, as crates/oxiboot and crates/firmware have (DL246):
+# cargo's upward search ends here, so the crate also resolves in a git
+# worktree that sits under the main checkout.
+[workspace]
+
 [dependencies]
 core-types = { path = "../core-types" }
 oxi-hal = { path = "../hal", features = ["adc"] }

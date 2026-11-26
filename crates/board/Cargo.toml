@@ -25,3 +25,4 @@ bringup = []
 [dependencies]
 serde = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
+libm.workspace = true

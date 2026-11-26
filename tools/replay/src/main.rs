@@ -5,11 +5,13 @@
 //! replay FILE [--tol X]
 //! ```
 //!
-//! Exit code: 0 identical, 1 mismatches, 2 log unreadable or corrupt.
+//! Exit code: 0 identical, 1 mismatches, 2 the log cannot be judged:
+//! unreadable, another schema, damaged, or not every step of one boot
+//! (a logger note or a second header: the re-run stops there).
 
 use std::process::ExitCode;
 
-use replay::{DEFAULT_TOL, replay};
+use replay::{DEFAULT_TOL, ReplayError, StopReason, replay};
 
 const USAGE: &str = "usage: replay FILE [--tol X]";
 
@@ -50,6 +52,13 @@ fn main() -> ExitCode {
     };
     let r = match replay(&bytes, tol) {
         Ok(r) => r,
+        Err(ReplayError::OtherSchema { log }) => {
+            eprintln!(
+                "{path}: the log is schema {log}, this build reads schema {} only: refused, not misread (replay it with the build that wrote it)",
+                oxi_log::SCHEMA_VERSION
+            );
+            return ExitCode::from(2);
+        }
         Err(e) => {
             eprintln!("{path}: could not start replay: {e:?}");
             return ExitCode::from(2);
@@ -77,11 +86,11 @@ fn main() -> ExitCode {
     if r.mismatch_count > r.mismatches.len() as u64 {
         println!("  ... (first {} shown)", r.mismatches.len());
     }
-    let damaged = r.skipped_bytes > 0 || r.decode_errors > 0 || r.orphan_outputs > 0;
-    if damaged || r.unknown_frames > 0 {
+    let damaged = r.log_damaged();
+    if damaged || r.unknown_frames > 0 || r.erased_bytes > 0 {
         println!(
-            "log           : skipped {} B, undecodable {}, orphan outputs {}, unknown kinds {}",
-            r.skipped_bytes, r.decode_errors, r.orphan_outputs, r.unknown_frames
+            "log           : damaged {} B, erased {} B (unit ends, not damage), undecodable {}, orphan outputs {}, unknown kinds {}",
+            r.damaged_bytes, r.erased_bytes, r.decode_errors, r.orphan_outputs, r.unknown_frames
         );
     }
 
@@ -105,6 +114,25 @@ fn main() -> ExitCode {
         );
     }
 
+    if let Some(stop) = r.stopped {
+        let why = match stop.why {
+            StopReason::FramesDropped { count } => format!(
+                "the logger dropped {count} frames before here; steps are missing, and mismatches just before this point may come from that"
+            ),
+            StopReason::InputsOff => {
+                "inputs off: the flight ran out of room for inputs, only outputs follow".to_owned()
+            }
+            StopReason::UnknownNote { reason } => {
+                format!("a logger note with unknown reason {reason}")
+            }
+            StopReason::SecondHeader => "a second header: another boot in the same file".to_owned(),
+        };
+        println!(
+            "result        : incomplete: stopped after step {} ({why}); {} later records not replayed",
+            stop.step, r.frames_not_replayed
+        );
+        return ExitCode::from(2);
+    }
     if damaged {
         ExitCode::from(2)
     } else if r.compared == 0 {

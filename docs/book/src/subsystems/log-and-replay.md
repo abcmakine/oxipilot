@@ -376,11 +376,77 @@ opens the port as a file like `msp-bench` (on Linux after
 `stty raw -echo`) and relies on the board's telemetry to keep reads
 short. Close the ground station first: a serial port has one user.
 
+## What a reader skips: erased bytes and damage
+
+`oxi_log::Frames` reads frames and counts the bytes between them in two
+kinds (DL250):
+
+- **Erased** (`Frames::erased`): a run of `0xFF` that starts where a
+  frame ended. That is the end of a storage unit no frame fitted into: a
+  flash log of more than one unit always has some. It is not damage.
+- **Damaged** (`Frames::damaged`): every other byte that belongs to no
+  valid frame (a cut record, a bad CRC, a bad page). Once a gap holds one
+  such byte the rest of the gap is damage too, `0xFF` included: flash
+  does not go back to erased in the middle of written bytes.
+
+`replay` prints both and treats only the second as a fault; `logdec
+--summary` prints them as `erased` and `corrupt` (and counts the unit
+heads of a raw dump apart).
+
+## `replay`
+
+```sh
+cargo run --release -p replay -- target/u.oxl [--tol X]
+```
+
+Exit code 0: every compared output is identical (within `--tol`). 1:
+mismatches, or the log names parameters this build does not have. 2: the
+log cannot be judged: unreadable, no header, another schema, `LOG_MODE`
+1, damaged bytes, a record that does not decode, an output without its
+step, nothing compared, or a log that is not every step of one boot.
+
+**A log that is not every step** (DL251, DL252). The re-run stops, says
+where and why (`result : incomplete: stopped after step N ...`), reads
+the rest only to count its bytes, and exits 2, at:
+
+- a `NOTE` of dropped frames: steps are missing. The note is written
+  after the loss, so mismatches just before the stop may come from the
+  loss and are not evidence against the core;
+- a `NOTE` of inputs off: the flight ran out of room for inputs, only
+  outputs follow (they are not counted as outputs without a step);
+- a `NOTE` with a reason this build does not know;
+- a second header: another boot in the same file, whose steps belong to
+  a core built from that header. Cut the file at the header to replay it.
+
+What was compared before the stop is still printed. Stepping on instead
+would compare a flight that was not flown.
+
+**Another schema** (DL253): the header's version is read first and a log
+of another version is refused by its number (`the log is schema 26, this
+build reads schema 27 only`), exit 2. An old log is replayed with the
+build that wrote it; nothing is converted.
+
+**What is compared** (DL254): every field of `Outputs` except
+`step_duration` (the platform's measurement), `rate_sp_rps` included.
+`compare` names every field of `Outputs`, `State`, `ActuatorSet` and
+`Wrench`, so a new field does not build until it is compared or named as
+left out. `NaN` on both sides is equal, and so is the same infinity.
+
 ## `logdec`
 
 Reads every log: SITL replay logs, board logs in `LOG_MODE` 1 and 2 as
 `logget` saves them, and raw dumps of the log region (unit heads and
 erased bytes are counted, not taken for damage).
+
+**Records are read only under a header of this build's schema** (DL253).
+A header of another version, one that does not decode, or records that
+stand before any header (a file cut at its start, the older flight at
+the start of a raw dump) are counted as `refused` and never decoded:
+nothing of them reaches a CSV file or an analysis. `--summary` prints the
+log's own schema next to the one this build reads (`schema : log 26;
+this build reads 27`) and a `refused` line; the reason also goes to
+standard error and the exit code is 2. In a file with several flights
+the ones under an accepted header are still decoded.
 
 ```sh
 cargo run --release -p logdec -- target/b.oxl                  # CSV into target/b_csv/
