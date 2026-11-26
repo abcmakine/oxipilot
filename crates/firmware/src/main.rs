@@ -1075,6 +1075,9 @@ async fn main(_thread: Spawner) {
     RESET.store(reset as u8, Ordering::Relaxed);
     let image = platform_embassy::board::load();
     let hse = image.ok().map(|b| b.hse_mhz).filter(|&m| m != NONE);
+    // The sleep-mode clock enables are not the bootloader's to choose.
+    #[cfg(oxi_family = "stm32h7")]
+    platform_embassy::clock::run_in_sleep();
     let p = embassy_stm32::init(clocks(hse));
     // Flash accelerator: embassy-stm32 sets only the wait states. At
     // 168 MHz (5 wait states) code that runs from flash is slower without

@@ -32,6 +32,29 @@ const VCO_HZ: u32 = 2 * family::SYS_HZ;
 /// The internal oscillator, MHz.
 const HSI_MHZ: u8 = 64;
 
+/// Keeps every peripheral clock running while the core sleeps: the
+/// sleep-mode enables (`RCC_xxLPENR`) back at their reset value, all ones.
+///
+/// A bootloader need not leave them so. Measured on the Cube Orange on
+/// 2026-11-26 (ADR-0033 "BC7g notes", DL229): its shipped bootloader enters
+/// the firmware with `APB1LLPENR` at 0, and with that TIM5 (the time
+/// driver) and TIM6 (the control loop) only count while the core is awake.
+/// The executor sleeps whenever it is idle, so the loop stopped after its
+/// second step and the watchdog reset the board. Call before
+/// `embassy_stm32::init`; the HAL then clears the few bits it means to.
+pub fn run_in_sleep() {
+    use embassy_stm32::pac::RCC;
+    RCC.ahb3lpenr().write(|w| w.0 = u32::MAX);
+    RCC.ahb1lpenr().write(|w| w.0 = u32::MAX);
+    RCC.ahb2lpenr().write(|w| w.0 = u32::MAX);
+    RCC.ahb4lpenr().write(|w| w.0 = u32::MAX);
+    RCC.apb3lpenr().write(|w| w.0 = u32::MAX);
+    RCC.apb1llpenr().write(|w| w.0 = u32::MAX);
+    RCC.apb1hlpenr().write(|w| w.0 = u32::MAX);
+    RCC.apb2lpenr().write(|w| w.0 = u32::MAX);
+    RCC.apb4lpenr().write(|w| w.0 = u32::MAX);
+}
+
 const _: () = assert!(
     VCO_HZ.is_multiple_of(REF_HZ)
         && VCO_HZ / REF_HZ <= 512
