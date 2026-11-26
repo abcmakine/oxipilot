@@ -68,3 +68,11 @@ from_s = 26.0
 check = "mode"
 equals = "Disarmed"
 from_s = 46.5
+
+# Positive evidence (DL257, audit S5): the vehicle is at the height the
+# scenario names when the fault comes.
+[[assert]]
+check = "min_alt_m"
+min = 9.5
+from_s = 25.0
+to_s = 26.0
