@@ -15,4 +15,4 @@ io = ["usb", "usb_rx", "bdshot", "rc", "hover_save", "log_encoder", "battery"]
 thread = ["log_writer"]
 
 [placement.m4]
-io = ["gnss", "mag", "baro", "osd", "vtx", "led", "mavlink_usb", "escid", "syslink", "radio_link"]
+io = ["gnss", "mag", "baro", "osd", "vtx", "led", "mavlink_usb", "escid", "syslink", "radio_link", "adsb"]

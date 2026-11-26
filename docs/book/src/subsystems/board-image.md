@@ -127,13 +127,16 @@ invert by itself (`uart_invert`; STM32F4 cannot). One rule,
 | SBUS | an inverted RX: an inverter pad, or an MCU that inverts |
 | SmartAudio, Tramp | TX only (one wire) |
 | Syslink | TX and RX, a normal RX, and a flow-control pin (`flow`) |
+| Traffic (ADS-B receiver, MAVLink in) | a normal RX (TX not needed) |
 
 The board's `default` is only a suggestion. The user answers two separate
 questions, as in Betaflight's Ports and Receiver tabs:
 
-- **What is plugged into the port** - a role, `SERn_FUNC` for UART n:
-  -1 board default, 0 none, 1 telemetry, 2 RC receiver, 3 GPS, 4 VTX
-  (`oxi_board::ports::Role`).
+- **What is plugged into the port** - a role, `SERn_FUNC` for UART n
+  (n = 1..8; UART7 and UART8 exist on the H7): -1 board default, 0 none,
+  1 telemetry, 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver
+  (`oxi_board::ports::Role`; 5, syslink, is refused from the parameter,
+  `Role::from_user_code`).
 - **Which protocol that device speaks** - a setting of the device:
   `RC_PROTO` (0 board default, 1 CRSF, 2 SBUS). Telemetry is MAVLink 2,
   GPS is UBX and VTX is SmartAudio; a role gets its own `*_PROTO` when a
@@ -153,7 +156,7 @@ Both are stored in flash and applied at the next boot. The flow at boot
 
 The firmware publishes what each port can carry as read-only `SERn_ALLOW`
 parameters (a bit per protocol code: 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX,
-5 SmartAudio, 6 Tramp, 7 Syslink), so the ground station offers only the roles and protocols
+5 SmartAudio, 6 Tramp, 7 Syslink, 8 Traffic), `SER1_ALLOW` .. `SER8_ALLOW`, so the ground station offers only the roles and protocols
 that fit - no copy of the board file needed.
 `boardlint` applies the same rule to the board's defaults. Board image
 version 2 carries the flags.
@@ -168,13 +171,28 @@ sending), any pin, not the UART's own CTS. `flow_pull_up = true` gives it
 the internal pull-up. `baud = <rate>` fixes the rate of a device that
 cannot be configured (the nRF51 runs syslink at 1 Mbaud); without it the
 function's own rate applies. Role `Syslink` (5) comes only from the board
-file: `SERn_FUNC` stops at 4 because the port cannot carry anything else,
-and 0 still turns it off. A port without a flow pin never offers
+file: `SERn_FUNC` refuses 5 (its range reaches 6 for the traffic
+receiver), because the port cannot carry anything else, and 0 still turns
+it off. A port without a flow pin never offers
 syslink, so the `SERn_ALLOW` of boards without one did not change.
 The firmware runs the syslink task on that port (`syslink.rs`, see
 [Drivers](drivers.md#the-syslink-task-firmware)): the port shows as
 `syslink` in the ports STATUSTEXT, and MAVLink runs over the
 co-processor's radio as a second transport beside USB.
+
+### ADS-B traffic receiver
+
+`default = "traffic"` (or `SERn_FUNC` 6) names a port wired to an ADS-B
+receiver that sends MAVLink `ADSB_VEHICLE` (the Cube Orange's ADS-B
+carrier on UART7, a pingRX-class unit elsewhere). The firmware reads it at
+57600 baud, MAVLink 1 or 2, receive only (`crates/firmware/src/adsb.rs`),
+and passes the reports to the ground station; the vehicle decides nothing
+on traffic. Only a build for a board file with a `traffic` port carries
+this code (`cfg(oxi_traffic)`, DL296); elsewhere `SERn_ALLOW` does not
+offer the role and `SERn_FUNC` 6 leaves the port without a task. The PX4 comparison, the rates and the presence lines are in
+[MAVLink](../reference/mavlink.md#ads-b-traffic). Both Cube board files
+give UART7 this role by default, as PX4's start script for these boards
+opens its receiver link there.
 
 ### I2C sensors
 

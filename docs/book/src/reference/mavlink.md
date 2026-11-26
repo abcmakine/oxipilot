@@ -93,6 +93,7 @@ ESC rpm reply (MOT_BIDIR 1)`.
 | `SERVO_OUTPUT_RAW` | - | out, ~8 Hz: what the first eight outputs get, us (1000 stop/idle .. 2000 full), after the output map, the bench limit and the motor test |
 | `ESC_STATUS` (#291) | - | out, 5 Hz on USB while bidirectional DShot replies run (`MOT_BIDIR` 1, ADR-0025; code only, not run on a board): `rpm` of outputs 1..4, motor rpm from the ESCs' eRPM and `MOT_POLES` (0 for an output silent for 1 s), `index` 0, voltage and current 0 (not measured). The common.xml message QGroundControl shows; not sent otherwise |
 | `GPS_RAW_INT` | - | out, 5 Hz while a port has the GPS role: the receiver's own solution (not the estimate). `fix_type` 1 no fix .. 6 RTK fixed (1 with zeros while nothing came for 2 s), `lat`/`lon` 1e-7 deg, `alt` above mean sea level and `alt_ellipsoid`, mm; `eph` carries the position DOP of `NAV-PVT` (there is no HDOP in it), `epv` 65535; `vel` ground speed cm/s, `cog` course cdeg (65535 under 0.5 m/s); `satellites_visible` the satellites used; `h_acc`, `v_acc` mm and `vel_acc` mm/s from the receiver; `time_usec` UTC when the receiver has resolved it, else since boot. Not sent without a GPS port |
+| `ADSB_VEHICLE` (#246) | - | in, on a port with the traffic role only (`SERn_FUNC` 6; UART7 on the Cube by default), MAVLink 1 or 2; out, each report once, re-framed with the vehicle's ids, 5 Hz on USB (up to 16 a pass) and 1 Hz on the radio (up to 2), simulated targets dropped. See [ADS-B traffic](#ads-b-traffic) |
 | `RC_CHANNELS` | - | out, ~8 Hz: 16 CRSF channels while frames arrive, `chancount` 0 otherwise, link quality in `rssi` (0..254) |
 | `SYS_STATUS` | out, 1 Hz: the core's filtered pack voltage and the simulated current, the sensor, `AHRS` and `PREARM_CHECK` bits (B7a) | out, 1 Hz: the ADC task's latest pack voltage (B1; on the GEPRC 2026-11-18 a 6S pack read 22.26 V against 22.65 V on a meter), current -1 (not read), the sensor, `AHRS` and `PREARM_CHECK` bits and the load (B7a; seen on the GEPRC and in OxiDeck's pre-flight card, 2026-11-18); its own frame slot, so the `GPS_RAW_INT` of the same tick goes out too (five a second) |
 | `STATUSTEXT` | out: the boot line and `prearm: <reason>` (B7a), `arm refused: <reason>` / `refused: <reason>` for a refused command, the thrust hop's, the tilt cut-off's and the position lines below as the board words them (`oxi_report::event_text`); no other notices, no rotation | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned hover thrust `hover thrust 0.612 learned: saving, reboot in 8 s`; thrust hop start and end (see `USER_3` below); CRITICAL `TILT CUT-OFF: 87 deg, motors stopped` (the tilt cut-off, [Failsafe](../subsystems/modes-and-failsafe.md#failsafe)); battery `battery 4S, 16.42 V` (INFO), `battery low: 13.95 V` (WARNING), `BATTERY CRITICAL: 13.10 V` (CRITICAL); WARNING `no position: horizontal fence and Return off` at an arm without a horizontal position and `home set in the air, not the take-off point` when one arrives in the air (ADR-0035 amendment, [Compliance](../subsystems/compliance.md#without-a-position)); `arm refused: no position (ARM_POS_REQ 0)` with the strict parameter; CRITICAL `fence: still going out, landing`, `fence: still going out, landing level`, `Return: no way home, landing`, `Return: cannot climb, landing` (D7c, [Failsafe](../subsystems/modes-and-failsafe.md#failsafe)); `crates/firmware/src/notices.rs`) and a rotating status (see below) |
@@ -106,6 +107,34 @@ ESC rpm reply (MOT_BIDIR 1)`.
 | `LOG_REQUEST_DATA` / `LOG_DATA` | - | in / out: 90-byte pieces from `ofs` up to `ofs + count` (clipped to the size); `count` 0 at or past the end; a new request replaces the one being sent |
 | `LOG_REQUEST_END` | - | in: ends the session, logging resumes |
 | `LOG_ERASE` | - | not supported (skipped by the parser) |
+
+## ADS-B traffic
+
+Stage 2 of the ADS-B research (`docs/research/adsb-2026-11-26.md`; owner,
+2026-11-27: following the traffic our own receiver hears is enough for
+now). A receiver on a serial port with the traffic role sends
+`ADSB_VEHICLE`; the firmware (`crates/firmware/src/adsb.rs`, an I/O task,
+never the control step) parses it with `oxi_mavlink::TrafficParser`,
+keeps the receiver's presence (`oxi_mavlink::Receiver`) and publishes each
+report on the `traffic` topic (a ring of 16). Every ground station link
+subscribes when a host connects and sends what came since. The vehicle
+makes no decision on traffic: no warning, no action, no arming check.
+
+| | PX4 | Oxipilot |
+|---|---|---|
+| Port | a MAVLink instance; on the Cube Orange and Orange+, UART7 at 57600 in mode `minimal` when no console is built in | the traffic role (`SERn_FUNC` 6, board-file `traffic`); the Cube board files give UART7 that role, 57600 |
+| Direction | a full MAVLink link: the receiver also gets PX4's minimal stream | receive only: the receiver needs nothing from the vehicle, and the bytes stay off a 57600 link |
+| Versions | MAVLink 1 and 2 | MAVLink 1 and 2 on the traffic port (`TrafficParser`); the ground station links stay MAVLink 2 (`Parser`, without the traffic code) |
+| Forwarding | `ADSB_VEHICLE` stream, 5 Hz (1 Hz in its low-bandwidth set), every queued report while the link has room, simulated dropped; queue of 16 | the same: 5 Hz on USB, 1 Hz on the radio, at most 16 / 2 a pass, simulated dropped, ring of 16 |
+| Presence | a `MAV_TYPE_ADSB` heartbeat; reports from that receiver's component also count; silent after 3 s: "Traffic avoidance system lost" (critical), "... regained" (info); absent in its health report, warned only with `COM_TRAFF_AVOID` on (default 0) | the same rule and time, shown only in the rotation line below, and only once a receiver was heard; no STATUSTEXT on loss or return, nothing to the core or the log (DL289, DL294) |
+| Report identity | a report refreshes presence when its system id is the vehicle's own and its component the receiver's | when its system and component ids are the receiver heartbeat's: the port carries only the receiver |
+| Decisions | detect and avoid, `COM_TRAFF_AVOID` | none, for now (stages 3 to 5 of the research); whatever comes later stays off without a receiver (DL289) |
+| Boards without a receiver | the code is in every build | not built: only a board file with a `traffic` port sets `cfg(oxi_traffic)` (DL296), so the F405 carries none of it |
+
+The rotation has one more line once a receiver was heard:
+`adsb uart7: 12 fwd 0 sim 3 bad, heard` (reports passed on, simulated
+dropped, bytes the parser skipped; `silent` after 3 s without the
+receiver). A port that never heard one adds nothing.
 
 ## Radio transport (MAVLink in CRTP)
 

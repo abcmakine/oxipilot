@@ -15,8 +15,8 @@ use core_autopilot::params::Params;
 use oxi_board::image::{BoardImage, Uart};
 use oxi_board::ports::{Incompatible, Role, UartFunction, allowed, check};
 
-/// UART instances 1..=6 (index 0 = UART 1).
-pub const PORTS: usize = 6;
+/// UART instances 1..=8 (index 0 = UART 1): `SER1_FUNC` .. `SER8_FUNC`.
+pub const PORTS: usize = 8;
 
 /// Bitmask of functions each UART can carry (0: no such port).
 pub static ALLOW: [AtomicU32; PORTS] = [const { AtomicU32::new(0) }; PORTS];
@@ -42,13 +42,16 @@ pub struct Assignment {
     pub gnss: Option<Uart>,
     /// Syslink to a radio co-processor (ADR-0024).
     pub syslink: Option<Uart>,
+    /// ADS-B traffic receiver (MAVLink in).
+    #[cfg(oxi_traffic)]
+    pub traffic: Option<Uart>,
 }
 
 fn choice(table: &Params, u: &Uart) -> Option<Role> {
     usize::from(u.instance).checked_sub(1)?;
     match table.ports.ser_func(usize::from(u.instance)) {
         Some(-1) | None => UartFunction::from_name(u.function.as_str()).map(UartFunction::role),
-        Some(c) => Role::from_code(c),
+        Some(c) => Role::from_user_code(c),
     }
 }
 
@@ -84,6 +87,18 @@ fn vtx_protocol(b: &BoardImage, table: &Params) -> UartFunction {
     }
 }
 
+/// What a port can carry in this build: the traffic receiver only where
+/// its task is built (`oxi_traffic`), so the ground station does not offer
+/// it elsewhere.
+fn offered(caps: oxi_board::ports::PortCaps) -> u32 {
+    let all = allowed(caps);
+    if cfg!(oxi_traffic) {
+        all
+    } else {
+        all & !(1 << UartFunction::Traffic as u32)
+    }
+}
+
 /// Resolves every port of `b`; call once at boot.
 pub fn assign(b: &BoardImage, table: &Params) -> Assignment {
     let mut a = Assignment::default();
@@ -97,7 +112,7 @@ pub fn assign(b: &BoardImage, table: &Params) -> Assignment {
         else {
             continue;
         };
-        ALLOW[slot].store(allowed(u.caps()), Ordering::Relaxed);
+        ALLOW[slot].store(offered(u.caps()), Ordering::Relaxed);
         let Some(role) = choice(table, u) else {
             continue;
         };
@@ -128,8 +143,14 @@ pub fn assign(b: &BoardImage, table: &Params) -> Assignment {
                     a.syslink = Some(*u);
                     RUNNING
                 }
+                #[cfg(oxi_traffic)]
+                UartFunction::Traffic => {
+                    a.traffic = Some(*u);
+                    RUNNING
+                }
                 UartFunction::None => RUNNING,
-                // MAVLink on a UART and SBUS have no task yet.
+                // MAVLink on a UART and SBUS have no task yet; the traffic
+                // receiver has none in a build without `oxi_traffic`.
                 _ => NO_TASK,
             }
         };
@@ -148,6 +169,7 @@ const fn short(code: u8) -> &'static str {
         5 => "sa",
         6 => "tramp",
         7 => "syslink",
+        8 => "adsb",
         _ => "?",
     }
 }

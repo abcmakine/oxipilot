@@ -477,7 +477,7 @@ fn the_inventory_names_every_static_of_the_firmware_and_its_platform_layer() {
     );
     assert_eq!(code, 0, "{output}");
     assert!(
-        output.contains("shared-state inventory: 217 statics: 16 topics,"),
+        output.contains("shared-state inventory: 223 statics: 17 topics,"),
         "{output}"
     );
     assert!(!output.contains("INCOMPLETE"), "{output}");
