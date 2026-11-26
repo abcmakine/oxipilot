@@ -19,7 +19,9 @@ As of 2026-11-21 (the entries below keep the dates they were written on):
 
 - 2026-11-26: first start of the firmware on the Cube Orange under its
   shipped bootloader (ADR-0033 BC7g, DL229): USB enumerates 0.5 s after
-  start, the loop runs at 1 kHz (73 us worst, 0 overruns), heartbeat and
+  start, the loop runs at 1 kHz (73 us worst as the board reported it,
+  about 31 us corrected: that firmware counted microseconds with the
+  F405's clock constant, fixed in d97d54b; 0 overruns), heartbeat and
   status texts reach OxiDeck, a reboot command returns through the
   bootloader. It needed the firmware to undo the core and clock state
   the bootloader hands over. The sensors do not answer yet (IMU, barometer,
