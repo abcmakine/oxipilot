@@ -819,14 +819,18 @@ impl ManualControl {
     /// The joystick as four RC channels (AETR, µs, 1000..2000): roll from
     /// `y`, pitch from `x` (forward = stick up), throttle from `z`
     /// (0..1000), yaw from `r` (clockwise). Out-of-range axes are clamped.
+    /// An axis at `i16::MAX` is MAVLink's "this axis is invalid": it reads
+    /// as the stick let go (centred; the throttle at the bottom), never as
+    /// full deflection.
     #[must_use]
     pub fn sticks(&self) -> [u16; 4] {
         let ch = |v: i32| u16::try_from(v.clamp(1000, 2000)).unwrap_or(1500);
+        let axis = |v: i16| if v == i16::MAX { 0 } else { i32::from(v) };
         [
-            ch(1500 + i32::from(self.y) / 2),
-            ch(1500 + i32::from(self.x) / 2),
-            ch(1000 + i32::from(self.z)),
-            ch(1500 + i32::from(self.r) / 2),
+            ch(1500 + axis(self.y) / 2),
+            ch(1500 + axis(self.x) / 2),
+            ch(1000 + axis(self.z)),
+            ch(1500 + axis(self.r) / 2),
         ]
     }
 }

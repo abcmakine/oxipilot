@@ -772,13 +772,27 @@ fn joystick_becomes_aetr_sticks_and_wild_axes_are_clamped() {
     };
     assert_eq!(m.sticks(), [1000, 2000, 1500, 1700]);
     let wild = ManualControl {
-        x: i16::MAX,
+        x: 20_000,
         y: i16::MIN,
         z: -300,
         r: i16::MIN,
         ..ManualControl::default()
     };
     assert_eq!(wild.sticks(), [1000, 2000, 1000, 1000]);
+}
+
+#[test]
+fn an_invalid_joystick_axis_is_the_stick_let_go_not_full_deflection() {
+    // MAVLink: INT16_MAX on an axis says the axis is invalid (a ground
+    // station that does not use it).
+    let m = ManualControl {
+        x: i16::MAX,
+        y: i16::MAX,
+        z: i16::MAX,
+        r: i16::MAX,
+        ..ManualControl::default()
+    };
+    assert_eq!(m.sticks(), [1500, 1500, 1000, 1500]);
 }
 
 #[test]
