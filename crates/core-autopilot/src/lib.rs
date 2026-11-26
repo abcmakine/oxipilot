@@ -926,12 +926,16 @@ impl Autopilot {
                 }
                 continue;
             }
-            self.accel_z_mps2 = s.accel_mps2.z;
-            self.accel_mps2 = s.accel_mps2;
-            if s.accel_clipped {
-                self.accel_clip_t = Some(t);
-            }
             if s.is_plausible() {
+                // Only a reading is a ground cue: a non-finite or
+                // out-of-range sample leaves the last one in place, so a
+                // single bad sample does not restart the blind descent's
+                // settling or call off its probe (DL264).
+                self.accel_z_mps2 = s.accel_mps2.z;
+                self.accel_mps2 = s.accel_mps2;
+                if s.accel_clipped {
+                    self.accel_clip_t = Some(t);
+                }
                 self.imu_id = s.id;
                 self.imu_future_said = false;
                 if let Some(c) = self.gyro_cal.as_mut() {
