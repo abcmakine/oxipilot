@@ -58,8 +58,10 @@ The ADR files are in the repository: `docs/adr/` (file names are still
 Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).
 
 Decisions smaller than an ADR (scope, order, a choice between two ways of
-doing a package), and who took them, are listed in `docs/decision-log.md`,
-one row each, pointing at the ADR or book page that carries the reasoning.
+doing a package), and who took them, are listed in the decision log, one row
+each, pointing at the ADR or book page that carries the reasoning. The
+rows are in `docs/decisions/`, one file per hundred ids; `docs/decision-log.md`
+is the index and holds the rules for writing a row (DL294).
 
 Plan conformance: at the start of each work package the relevant ADRs and
 the plan are checked, and a deviation is stated **before** code is

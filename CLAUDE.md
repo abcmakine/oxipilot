@@ -23,8 +23,9 @@ Context is the cost: every turn re-reads the whole session. So:
    `crates/firmware/src/main.rs` (3400), `docs/work-packages.md` (4200),
    `docs/plan/project-plan.md`, and the ADRs over 900 lines (0024, 0031,
    0033, 0041, 0042: read the section the brief names, found by its
-   heading). From `docs/decision-log.md` read the row by its id (a row
-   is one long line: search `^| DLnnn `). The reference trees (`Desktop/referans`) only when the brief
+   heading). A decision-log row is read by its id: the rows are in
+   `docs/decisions/` (one file per hundred ids; the index is
+   `docs/decision-log.md`), a row is one long line: search `^| DLnnn `. The reference trees (`Desktop/referans`) only when the brief
    asks, and every read is logged in `docs/temiz-oda-politikasi.md`.
 5. **Keep output small.** Pipe builds, tests and gates through `tail` or
    `grep`; write long output to a file under `target/` and read the part
@@ -124,7 +125,8 @@ firmware for `boards/cube-orange.toml` and checks its size). GitHub Actions is o
 2026-11-20): the gate is this script, run locally, and a PR says "locally".
 
 In every work package the relevant page of the developer book is updated in
-the same PR, and every decision gets a row in `docs/decision-log.md`. The
+the same PR, and every decision gets a row in `docs/decisions/` (the file of its hundred)
+and a line in the index `docs/decision-log.md`. The
 parameter page is generated: `cargo run -p paramgen -- --write
 docs/book/src/reference/parameters.md`. The `docs` gate checks both.
 
