@@ -46,7 +46,7 @@
   - [Add a frame type](guides/add-frame.md)
   - [Add a multi-step core command](guides/multi-step-command.md)
   - [First flight and tuning](guides/first-flight-tuning.md)
-  - [Sticks from a radio on USB (extras)](guides/stick-bridge.md)
+  - [Sticks from a ground station (MANUAL_CONTROL)](guides/stick-bridge.md)
 
 # Reference
 

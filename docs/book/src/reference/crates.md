@@ -52,7 +52,6 @@ crate:
 | `sim/jsbsim/` | BSD-3-Clause | Not a crate: `oxi_jsbsim.py` (Python adaptor that speaks the `oxi-simlink` UDP protocol, lockstep at 1 ms, rotor model and noisy sensors), `aircraft/oxiquad/oxiquad.xml` (the JSBSim quad), `README.md`. JSBSim itself (LGPL-2.1) runs as a separate process from a venv in `target/simvenv`; the `jsbsim` gate flies the profile and replays the log with tolerance 0 |
 | `tools/blprobe/` | BSD-3-Clause | Not a crate: `blprobe.py`, a read-only question to a board's shipped bootloader over its serial port (see [Running on a board](../getting-started/board.md)) |
 | `tools/ci/kapilar.sh` | BSD-3-Clause | Not a crate: every CI gate as one bash script (`bash tools/ci/kapilar.sh [gate...]`); see [CI gates](gates.md) |
-| `extras/` | BSD-3-Clause | Optional host tools, each its own workspace outside the main one and outside the gates (ADR-0038). `extras/stick-bridge`: a radio as a USB game controller becomes the vehicle's sticks; see [Sticks from a radio on USB](../guides/stick-bridge.md) |
 | `docs/` | - | This guide (`docs/book`), ADRs (`docs/adr`), the plan (`docs/plan`), work packages (`docs/work-packages.md`), licensing and clean-room policy, ideas backlog |
 
 Inside crates, besides `src/`: `crates/drivers/manifest.toml` and
