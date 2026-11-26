@@ -21,20 +21,20 @@ battery, GNSS, compass and its calibration) is the book's
 
 | Id | Check | Precondition | Source |
 |---|---|---|---|
-| G1 | **Board rotation `cw180`.** The bare board flat, top up, arrow forward, `BRD_ROT` 0: read `ATTITUDE` and the accelerometer; roll right, nose up, clockwise. The table of ADR-0045 part 5 says whether the file keeps `cw180` or becomes `cw0_flip` or `cw180_flip`, and which `BRD_ROT` the frame then needs. | USB only | DL287, ADR-0045 part 5 |
-| G2 | **OxiBoot hand-over (PR 93, ADR-0042 OB4b).** **WRITES.** With the PR's OxiBoot: the firmware starts after a reboot and after a power cycle; the DFU wait runs out with no download and the firmware starts; the ROM loader stays up longer than 70 s (no watchdog started by OxiBoot); the firmware's own watchdog test. | PR 93 built; USB only | PR 93 text, ADR-0042 OB4b notes |
-| G3 | **First run of `main` after PR 95 to PR 101.** **WRITES.** Boot text, loop line (worst step against the 498 us of OB4), no overruns; the IMU loss handling of PR 99 is not provoked on the bench. | USB only | DL289 |
-| G4 | **OxiBoot first install without a power cycle.** The ROM loader's leave request after OxiBoot was written did not bring OxiBoot up; cause not established. | **WRITES**; a board to reinstall | OB4 notes, open 1; DL198 |
-| G5 | **Safety switches, RC loss, ground-station arming, Land, LEDs, switch setup** (roadmap A3 to A6, A9, A10). `RC_KILL_CH` and `RC_RTL_CH` are 0 today. | battery, **MOTOR** for A4 | roadmap Phase A |
-| G6 | **Motor test and `MOT_REV`** (roadmap A7) with every motor connected. | battery, **MOTOR** | roadmap A7 |
-| G7 | **VTX** band, channel, power, pit mode (roadmap A8). | battery | roadmap A8 |
-| G8 | **Battery** levels on a real discharge and `BAT_V_SCALE` set to 11.19 (it is 11.0); the board restarted once when the battery was plugged in with USB connected: repeat and note. | battery | roadmap B1, B2, "Where we are" |
-| G9 | **Bidirectional DShot** (`MOT_BIDIR` 1): every ESC answers, per-motor speed in `ESC_STATUS`. | battery, **MOTOR** | roadmap B11 |
-| G10 | **Rate loop props off** (status slot 17 at 0 Hz, a few deg/s). | battery, **MOTOR** | roadmap B12 |
-| G11 | **GNSS** (book testing step 11) and **compass** with its calibration (steps 12, 13); the compass needs `MAG_ROT` after G1. | GNSS module; outdoors | roadmap D1 to D3 |
-| G12 | **Hover thrust save** survives a restart. | after a flight | roadmap B5 |
-| G13 | **OSD** draws over the camera. | camera, battery | roadmap E21 |
-| G14 | **Flight configuration** (`BENCH_PROFILE` 0, calibrations saved). Last before Phase C. | owner's word | roadmap A11 |
+| GP1 | **Board rotation `cw180`.** The bare board flat, top up, arrow forward, `BRD_ROT` 0: read `ATTITUDE` and the accelerometer; roll right, nose up, clockwise. The table of ADR-0045 part 5 says whether the file keeps `cw180` or becomes `cw0_flip` or `cw180_flip`, and which `BRD_ROT` the frame then needs. | USB only | DL287, ADR-0045 part 5 |
+| GP2 | **OxiBoot hand-over (PR 93, ADR-0042 OB4b).** **WRITES.** With the PR's OxiBoot: the firmware starts after a reboot and after a power cycle; the DFU wait runs out with no download and the firmware starts; the ROM loader stays up longer than 70 s (no watchdog started by OxiBoot); the firmware's own watchdog test. | PR 93 built; USB only | PR 93 text, ADR-0042 OB4b notes |
+| GP3 | **First run of `main` after PR 95 to PR 101.** **WRITES.** Boot text, loop line (worst step against the 498 us of OB4), no overruns; the IMU loss handling of PR 99 is not provoked on the bench. | USB only | DL289 |
+| GP4 | **OxiBoot first install without a power cycle.** The ROM loader's leave request after OxiBoot was written did not bring OxiBoot up; cause not established. | **WRITES**; a board to reinstall | OB4 notes, open 1; DL198 |
+| GP5 | **Safety switches, RC loss, ground-station arming, Land, LEDs, switch setup** (roadmap A3 to A6, A9, A10). `RC_KILL_CH` and `RC_RTL_CH` are 0 today. | battery, **MOTOR** for A4 | roadmap Phase A |
+| GP6 | **Motor test and `MOT_REV`** (roadmap A7) with every motor connected. | battery, **MOTOR** | roadmap A7 |
+| GP7 | **VTX** band, channel, power, pit mode (roadmap A8). | battery | roadmap A8 |
+| GP8 | **Battery** levels on a real discharge and `BAT_V_SCALE` set to 11.19 (it is 11.0); the board restarted once when the battery was plugged in with USB connected: repeat and note. | battery | roadmap B1, B2, "Where we are" |
+| GP9 | **Bidirectional DShot** (`MOT_BIDIR` 1): every ESC answers, per-motor speed in `ESC_STATUS`. | battery, **MOTOR** | roadmap B11 |
+| GP10 | **Rate loop props off** (status slot 17 at 0 Hz, a few deg/s). | battery, **MOTOR** | roadmap B12 |
+| GP11 | **GNSS** (book testing step 11) and **compass** with its calibration (steps 12, 13); the compass needs `MAG_ROT` after GP1. | GNSS module; outdoors | roadmap D1 to D3 |
+| GP12 | **Hover thrust save** survives a restart. | after a flight | roadmap B5 |
+| GP13 | **OSD** draws over the camera. | camera, battery | roadmap E21 |
+| GP14 | **Flight configuration** (`BENCH_PROFILE` 0, calibrations saved). Last before Phase C. | owner's word | roadmap A11 |
 
 ## Done
 

@@ -10,8 +10,8 @@ roadmap's first targets (DL296).
 
 | Id | Check | Source |
 |---|---|---|
-| W1 | **Board file.** Derived from the vendor's documents and from the board itself, not from another project's board definition (DL290). Until it exists no other check applies. | DL290 |
-| W2 | **First start** (boot, USB, loop line) with the GEPRC's checks as the model. **WRITES.** | after W1 |
+| SW1 | **Board file.** Derived from the vendor's documents and from the board itself, not from another project's board definition (DL290). Until it exists no other check applies. | DL290 |
+| SW2 | **First start** (boot, USB, loop line) with the GEPRC's checks as the model. **WRITES.** | after SW1 |
 
 ## Done
 

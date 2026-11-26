@@ -5,7 +5,9 @@ What runs on which board, what was measured there, and what has never
 been seen on it (DL292). This page holds facts already written in an ADR
 note, the roadmap or the decision log, with the source next to each; it
 does not hold new measurements. The open checks per board, with ids, are
-in [`bench/`](bench/).
+in [`bench/`](bench/); their ids carry the board's prefix (`GP` GEPRC,
+`CO` Cube Orange, `SW` SpeedyBee Wing) so that they never read as a
+roadmap step.
 
 A cell says one of: **ran** (date, what was seen), **failed** (date,
 symptom), **never run** (the code exists, the board has not run it),
