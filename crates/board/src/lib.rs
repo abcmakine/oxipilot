@@ -39,6 +39,7 @@ pub mod load;
 pub mod logdest;
 #[cfg(feature = "std")]
 pub mod mcu;
+pub mod mounting;
 #[cfg(feature = "std")]
 pub mod placement;
 pub mod ports;
@@ -92,11 +93,17 @@ impl fmt::Display for Pin {
     }
 }
 
-/// Sensor mounting rotation, named and defined exactly as Betaflight's
-/// `sensor_align_e` (`CW0_DEG` .. `CW270_DEG_FLIP`); in a board file
-/// `"cw0"`, `"cw90"`, `"cw180"`, `"cw270"`, `"cw0_flip"`, `"cw90_flip"`,
-/// `"cw180_flip"`, `"cw270_flip"`. What each one does to a chip vector is
-/// [`image::mount_rotation`].
+/// A sensor chip's placement on its board, named and defined exactly as
+/// Betaflight's `sensor_align_e` (`CW0_DEG` .. `CW270_DEG_FLIP`); in a
+/// board file `"cw0"`, `"cw90"`, `"cw180"`, `"cw270"`, `"cw0_flip"`,
+/// `"cw90_flip"`, `"cw180_flip"`, `"cw270_flip"`. What each one does to a
+/// chip vector is [`image::mount_rotation`].
+///
+/// It is a fact of the printed board only: with it, the board lying flat
+/// the way its maker intends it mounted (arrow forward, top side up) reads
+/// level and forward. How a user mounts the board in a vehicle is never
+/// written here: that is the user's `BRD_ROT` and `BRD_*_OFF`
+/// ([`mounting`], ADR-0045).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[cfg_attr(
     feature = "std",

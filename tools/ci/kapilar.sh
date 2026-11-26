@@ -30,6 +30,34 @@ TARGET="thumbv7em-none-eabihf"
 FLASH_BUTCE_B="${FLASH_BUTCE_B:-1048576}"
 RAM_BUTCE_B="${RAM_BUTCE_B:-131072}"
 
+# The accepted third-party licences (docs/lisanslama.md §3: MIT, Apache-2.0,
+# BSD-2/3, Unicode, Zlib, ISC), as SPDX identifiers. This is the only list:
+# a licence expression passes when it holds with these alone.
+LICENCES_ACCEPTED="MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,Unicode-3.0,Unicode-DFS-2016,Zlib,ISC"
+# Exception for one workspace, extras/stick-bridge (audit finding L08): its
+# GUI stack embeds fonts (OFL-1.1, Ubuntu-font-1.0) and uses two BSL-1.0
+# crates. The list above is not widened for it; the owner decided
+# (2026-11-26) that the tool leaves this repository. Until then its crates
+# under these identifiers are printed as "awaiting decision" and do not
+# fail the gate. Remove this line together with extras/stick-bridge.
+LICENCES_AWAITING_DECISION="BSL-1.0,OFL-1.1,Ubuntu-font-1.0"
+
+# Panic lints denied by the `lint` gate: "lints|crates" rows (see kapi_lint).
+# Not here yet, with the count of 2026-11-26 (target/panic-lints/counts.txt):
+#   panic                    core-estimator 1 (a const fn, compile time)
+#   arithmetic_side_effects  core-types 20, core-math 17, core-estimator 195,
+#                            core-control 3, core-allocation 2,
+#                            core-autopilot 30, oxi-params 50, oxi-plain 13,
+#                            oxi-report 1
+#   indexing_slicing         core-types 10, core-math 30, core-estimator 239,
+#                            core-control 7, core-allocation 129,
+#                            core-vehicle 8, core-mission 2,
+#                            core-autopilot 33, oxi-params 94, oxi-plain 10
+PANIC_LINTS_DENIED="unwrap_used expect_used|core-types core-math core-estimator core-control core-allocation core-vehicle core-mission core-failsafe core-compliance core-autopilot oxi-params oxi-plain oxi-report
+panic|core-types core-math core-control core-allocation core-vehicle core-mission core-failsafe core-compliance core-autopilot oxi-params oxi-plain oxi-report
+arithmetic_side_effects|core-vehicle core-mission core-failsafe core-compliance
+indexing_slicing|core-failsafe core-compliance oxi-report"
+
 FAILURES=()
 
 section() { printf '\n=== %s\n' "$1"; }
@@ -45,19 +73,54 @@ summary() {
 }
 
 # Workspace members: "name|license" lines.
+# These three helpers return non-zero when cargo fails (or names no core
+# crate), and cargo's own message stays visible: a caller that gets an
+# empty list from a broken tool must fail, not pass (DL243).
 members() {
-    cargo tree --workspace --depth 0 --prefix none --format '{p}|{l}' 2>/dev/null |
-        sed -E 's/ v[0-9][^|]*\|/|/' | grep -v '^$' | sort -u
+    local out
+    out="$(cargo tree --workspace --depth 0 --prefix none --format '{p}|{l}')" || return 1
+    echo "$out" | sed -E 's/ v[0-9][^|]*\|/|/' | grep -v '^$' | sort -u
 }
 
-# A crate's normal (not dev/build) dependency tree: "name|license".
+# A crate's normal (not dev/build) dependency tree, "name v1.2.3 (path)"
+# lines (the path only for local crates): for every target, not only the
+# host's, and with all of the crate's features on, so a dependency behind
+# `cfg(target_...)` or behind a feature is seen too.
 tree_of() {
-    cargo tree -p "$1" -e normal --prefix none --format '{p}|{l}' 2>/dev/null |
-        sed -E 's/ v[0-9][^|]*\|/|/; s/ \(\*\)$//' | sort -u
+    local out
+    out="$(cargo tree -p "$1" -e normal --target all --all-features --prefix none --format '{p}')" ||
+        return 1
+    echo "$out" | sed -E 's/ \(\*\)$//' | grep -v '^$' | sort -u
 }
 
 # Core: the crates that cannot see the HAL, the platform and the RTOS, and must be no_std.
-core_crates() { members | cut -d'|' -f1 | grep -E '^core-'; }
+core_crates() {
+    local m
+    m="$(members)" || return 1
+    echo "$m" | cut -d'|' -f1 | grep -E '^core-'
+}
+
+# What ADR-0003 keeps out of the core's dependency tree, by crate name.
+FORBIDDEN_IN_CORE='^(oxi-hal|platform-|embassy)'
+
+# The source folders the core's rules apply to, relative to the root: every
+# local crate in the dependency tree of a core-* crate (today core-*,
+# oxi-params, oxi-plain), without proc-macro crates (they run on the host
+# at build time).
+core_source_dirs() {
+    local cores c t root dirs=""
+    cores="$(core_crates)" || return 1
+    root="$ROOT"
+    command -v cygpath >/dev/null && root="$(cygpath -m "$ROOT")"
+    for c in $cores; do
+        t="$(tree_of "$c")" || return 1
+        dirs+="$(echo "$t" | sed -nE 's/^.* \((([A-Za-z]:)?[\\/][^()]*)\)$/\1/p' | tr '\\' '/')"$'\n'
+    done
+    echo "$dirs" | grep -v '^$' | sort -u | while read -r c; do
+        grep -qE '^proc-macro *= *true' "$c/Cargo.toml" && continue
+        echo "${c#"$root"/}/src"
+    done
+}
 
 kapi_bicim() {
     section "format (cargo fmt)"
@@ -67,6 +130,26 @@ kapi_bicim() {
 kapi_lint() {
     section "lint (clippy -D warnings)"
     cargo clippy --workspace --all-targets -- -D warnings || fail "clippy warnings"
+
+    # Binding rule 6 (no panics in the core), as far as it holds today
+    # (DL245): each row denies its lints in the library code (not the tests)
+    # of the crates it names. A crate is on a row only if it counted zero
+    # hits for that lint on 2026-11-26 (bash tools/ci/panic-lints.sh), so a
+    # row keeps a clean crate clean. Add a crate to a row when its count
+    # reaches zero; never take one off to make a change pass.
+    # --no-deps: the flags would otherwise reach the crate's local
+    # dependencies too.
+    section "panic lints in the core (rule 6, the clean part)"
+    local row lints crates args c l
+    while IFS='|' read -r lints crates; do
+        [[ -n "$lints" ]] || continue
+        args=()
+        for c in $crates; do args+=(-p "$c"); done
+        row=()
+        for l in $lints; do row+=(-D "clippy::$l"); done
+        cargo clippy "${args[@]}" --lib --no-deps -- -D warnings "${row[@]}" ||
+            fail "panic lint ($lints) in a crate that was clean: see above"
+    done <<<"$PANIC_LINTS_DENIED"
 }
 
 kapi_test() {
@@ -94,8 +177,12 @@ kapi_nostd() {
     # The core, bus, HAL, drivers and physics (for SIH) must build for the MCU target.
     # Access to std and alloc becomes a build error here.
     section "no_std ($TARGET)"
-    local args=()
-    for c in $(core_crates) oxi-bus oxi-plain oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-report oxi-osd oxi-esc oxi-crtp oxi-simlink sim-physics sim-sensors sim-vehicles; do
+    local args=() cores
+    cores="$(core_crates)" || {
+        fail "no_std: the workspace's core crates could not be listed"
+        return
+    }
+    for c in $cores oxi-bus oxi-plain oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-report oxi-osd oxi-esc oxi-crtp oxi-simlink sim-physics sim-sensors sim-vehicles; do
         args+=(-p "$c")
     done
     cargo check --target "$TARGET" "${args[@]}" || fail "no_std build"
@@ -103,54 +190,115 @@ kapi_nostd() {
 
 kapi_bagimlilik() {
     section "dependency direction (ADR-0003)"
-    local c violation
+    local c violation cores tree n=0
 
-    # Rule 1: the core cannot see the HAL, the platform or Embassy.
-    for c in $(core_crates); do
-        violation="$(tree_of "$c" | cut -d'|' -f1 | grep -E '^(oxi-hal|platform-|embassy)' || true)"
+    # Self-test of the name filter: three forbidden names, one allowed.
+    [[ "$(printf 'oxi-hal\nplatform-embassy\nembassy-time\nlibm\noxi-params\n' |
+        grep -cE "$FORBIDDEN_IN_CORE")" == 3 ]] ||
+        fail "bagimlilik: self-test, the forbidden-name filter is broken"
+
+    cores="$(core_crates)" || {
+        fail "bagimlilik: the workspace's core crates could not be listed"
+        return
+    }
+
+    # Rule 1: the core cannot see the HAL, the platform or Embassy: in the
+    # normal dependency tree of each core crate, on any target, with any of
+    # its features.
+    for c in $cores; do
+        tree="$(tree_of "$c")" || {
+            fail "bagimlilik: cargo tree failed for $c"
+            continue
+        }
+        n=$((n + 1))
+        violation="$(echo "$tree" | cut -d' ' -f1 | grep -E "$FORBIDDEN_IN_CORE" || true)"
         if [[ -n "$violation" ]]; then
             fail "$c forbidden dependency: $(echo "$violation" | tr '\n' ' ')"
         fi
+        # core-compliance may depend only on core-types (plan §6.4):
+        # so that it can be analysed independently in the SHGM certification.
+        if [[ "$c" == core-compliance ]]; then
+            violation="$(echo "$tree" | cut -d' ' -f1 | grep -E '^core-' |
+                grep -vE '^(core-compliance|core-types)$' || true)"
+            if [[ -n "$violation" ]]; then
+                fail "core-compliance depends on another core crate: $(echo "$violation" | tr '\n' ' ')"
+            fi
+        fi
     done
 
-    # core-compliance may depend only on core-types (plan §6.4):
-    # so that it can be analysed independently in the SHGM certification.
-    violation="$(tree_of core-compliance | cut -d'|' -f1 | grep -E '^core-' |
-        grep -vE '^(core-compliance|core-types)$' || true)"
-    if [[ -n "$violation" ]]; then
-        fail "core-compliance depends on another core crate: $(echo "$violation" | tr '\n' ' ')"
-    fi
-
-    echo "ok"
+    echo "$n core crates checked (all targets, all features)"
 }
 
 kapi_lisans() {
     # Only permissive licenses among the third-party dependencies
     # (docs/lisanslama.md §3). Local crates carry a path and are excluded.
+    #
+    # Every committed Cargo.lock is scanned (the main workspace and the ones
+    # outside it: firmware, platform layer, OxiBoot, extras), entry by entry,
+    # against the registry's unpacked sources: offline, for every target,
+    # build and dev dependencies included (tools/ci/licence.awk, DL240).
+    # A licence passes only through LICENCES_ACCEPTED; anything else fails.
+    # A scan that cannot run is a failure, never an empty result. An entry
+    # whose source is not in the offline cache is named ("not checked");
+    # LISANS_STRICT=1 turns that into a failure.
     section "third-party licenses"
-    local lines bad
-    lines="$(
-        {
-            cargo tree --workspace -e normal,build --prefix none --format '{p}|{l}'
-            (cd crates/firmware && cargo tree -e normal,build --prefix none --format '{p}|{l}')
-            (cd crates/oxiboot && cargo tree -e normal,build --prefix none --format '{p}|{l}' \
-                --target thumbv7em-none-eabihf)
-        } 2>/dev/null | grep -vE '\((/|[A-Za-z]:)' | sed -E 's/ \(\*\)$//' | sort -u
-    )"
-    bad="$(echo "$lines" | grep -E '\|.*(GPL|MPL|SSPL|BUSL|EUPL|CDDL)' || true)"
-    if [[ -n "$bad" ]]; then
-        fail "license not allowed: $(echo "$bad" | tr '\n' ' ')"
+    local bad lock ws out pending regs="" d n_ok n_wait n_miss
+    for d in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/; do
+        [[ -d "$d" ]] && regs+="${regs:+;}${d%/}"
+    done
+    [[ -n "$regs" ]] || fail "lisans: no registry sources under ${CARGO_HOME:-$HOME/.cargo}/registry/src"
+
+    # The scan is tested against a fixture first: a copyleft licence is
+    # rejected, a permissive arm of a dual licence is enough, a font licence
+    # is "pending" only where a pending list is given, a manifest with no
+    # licence and an entry that is not cached are each named, and a file
+    # that is not a lock file is an error.
+    local fx=tools/ci/fixtures/licence
+    out="$(awk -v regs="$fx/registry" -v accepted="MIT,Apache-2.0" -v pending="OFL-1.1,Ubuntu-font-1.0" \
+        -f tools/ci/licence.awk "$fx/lock.toml")" &&
+        diff <(tr -d '\r' <"$fx/expected.txt") <(echo "$out") ||
+        fail "lisans: self-test, the verdicts differ from $fx/expected.txt"
+    awk -v regs="$fx/registry" -v accepted="MIT,Apache-2.0" -v pending="" \
+        -f tools/ci/licence.awk "$fx/lock.toml" | grep -q '^bad.fonts ' ||
+        fail "lisans: self-test, a pending licence passed without a pending list"
+    if awk -v regs="$fx/registry" -v accepted="MIT" -f tools/ci/licence.awk "$fx/expected.txt" >/dev/null; then
+        fail "lisans: self-test, a file with no package was not an error"
     fi
-    bad="$(echo "$lines" | grep -E '\|$' || true)"
-    if [[ -n "$bad" ]]; then
-        fail "dependency with no license stated: $(echo "$bad" | tr '\n' ' ')"
-    fi
-    echo "$(echo "$lines" | grep -c .) third-party packages scanned"
+
+    out="$(git ls-files '*Cargo.lock')" || fail "lisans: git ls-files failed"
+    [[ -n "$out" ]] || fail "lisans: no Cargo.lock found"
+    for lock in $out; do
+        ws="$(dirname "$lock")"
+        [[ "$ws" == "." ]] && ws="main workspace"
+        # The one exception (see LICENCES_AWAITING_DECISION): everywhere
+        # else those identifiers fail like any licence not on the list.
+        pending=""
+        [[ "$lock" == extras/stick-bridge/Cargo.lock ]] && pending="$LICENCES_AWAITING_DECISION"
+        if ! out="$(awk -v regs="$regs" -v accepted="$LICENCES_ACCEPTED" -v pending="$pending" \
+            -f tools/ci/licence.awk "$lock")"; then
+            fail "lisans: the scan of $lock did not run"
+            continue
+        fi
+        n_ok="$(echo "$out" | grep -c '^ok' || true)"
+        n_wait="$(echo "$out" | grep -c '^pending' || true)"
+        n_miss="$(echo "$out" | grep -c '^unresolved' || true)"
+        printf '%s: %d third-party packages, %d accepted, %d awaiting decision, %d not checked\n' \
+            "$ws" "$(echo "$out" | grep -c . || true)" "$n_ok" "$n_wait" "$n_miss"
+        echo "$out" | awk -F'\t' '$1 == "pending" { printf "  awaiting decision: %s (%s)\n", $2, $3 }
+            $1 == "unresolved" { printf "  not checked: %s (%s)\n", $2, $3 }'
+        bad="$(echo "$out" | awk -F'\t' '$1 == "bad" { printf "%s (%s); ", $2, $3 }')"
+        [[ -z "$bad" ]] || fail "license not on the accepted list in $ws: $bad"
+        bad="$(echo "$out" | awk -F'\t' '$1 == "nolicence" { printf "%s; ", $2 }')"
+        [[ -z "$bad" ]] || fail "dependency with no license stated in $ws: $bad"
+        if [[ "${LISANS_STRICT:-0}" == 1 && "$n_miss" -gt 0 ]]; then
+            fail "lisans: $n_miss entries of $lock could not be checked offline"
+        fi
+    done
 
     # The project's own licence (ADR-0040): every manifest and every SPDX
     # header says BSD-3-Clause, and the text is the root LICENSE file.
     section "own licence (ADR-0040)"
-    bad="$(git ls-files '*Cargo.toml' | while read -r f; do
+    bad="$(git ls-files '*Cargo.toml' ':!tools/ci/fixtures' | while read -r f; do
         # A manifest with no [package] (the workspace root) has no licence key.
         grep -qE '^license = "BSD-3-Clause"$' "$f" ||
             ! grep -qE '^\[package\]' "$f" || echo "$f"
@@ -181,20 +329,55 @@ kapi_lisans() {
 }
 
 kapi_yasakli() {
-    # In the core: no f64, no global mutable state, no clock reads,
-    # no allocation (CLAUDE.md binding rules 2-5). Comment lines excluded.
+    # In the core: no f64, no global mutable state, no clock reads, no
+    # allocation, no async (CLAUDE.md binding rules 2-5 and 8; ADR-0002,
+    # ADR-0003). A text search, comment lines excluded, of every local crate
+    # the core links (core_source_dirs: core-*, oxi-params, oxi-plain) and
+    # of the two other crates of the core's area and data path that are
+    # no_std (crates/report, crates/bus).
+    #
+    # One alternative per rule:
+    #   f64                      rule 5
+    #   static mut, lazy_static, once_cell, OnceLock/OnceCell, LazyLock/
+    #   LazyCell, thread_local!, a `static` whose type holds an atomic, a
+    #   cell or a lock          rule 3 (global mutable state)
+    #   Instant::, SystemTime, now(), millis()   rule 2 (time is an argument)
+    #   extern crate alloc, alloc::              rule 4
+    #   async, .await                            rule 8
+    #
+    # There is no allow list: the search has no hit today (2026-11-26). If
+    # a hit must stay, list its "file:text" here with the reason, not by
+    # loosening a pattern.
     section "forbidden patterns in the core"
-    local found
-    found="$(
-        grep -rnE '\bf64\b|static[[:space:]]+mut\b|lazy_static|\bInstant::|\bnow\(\)|\bmillis\(\)|extern[[:space:]]+crate[[:space:]]+alloc|\balloc::' \
-            crates/core-*/src --include='*.rs' |
-            grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true
-    )"
+    local found dirs d fx=tools/ci/fixtures/yasakli
+    local pattern='\bf64\b|\bstatic[[:space:]]+mut\b|lazy_static|once_cell|\bOnce(Lock|Cell)\b|\bLazy(Lock|Cell)\b|thread_local!|\bstatic[[:space:]]+[A-Za-z_0-9]+[[:space:]]*:[^=]*(Atomic|Cell|Mutex|RwLock)|\bInstant::|\bSystemTime\b|\bnow\(\)|\bmillis\(\)|extern[[:space:]]+crate[[:space:]]+alloc|\balloc::|\basync\b|\.await\b'
+    local comment='^([^:]+:[0-9]+:)?[[:space:]]*//'
+
+    # Self-test: every line of the first fixture is a violation, no line of
+    # the second one is.
+    found="$(grep -vE "$comment" "$fx/forbidden.txt" | grep -vnE "$pattern" || true)"
+    [[ -z "$found" ]] || fail "yasakli: self-test, not caught: $(echo "$found" | tr '\n' ' ')"
+    found="$(grep -vE "$comment" "$fx/allowed.txt" | grep -nE "$pattern" || true)"
+    [[ -z "$found" ]] || fail "yasakli: self-test, wrongly caught: $(echo "$found" | tr '\n' ' ')"
+
+    dirs="$(core_source_dirs)" || {
+        fail "yasakli: the core's crates could not be listed"
+        return
+    }
+    dirs="$(printf '%s\ncrates/report/src\ncrates/bus/src\n' "$dirs" | sort -u)"
+    for d in $dirs; do
+        [[ -d "$d" ]] || {
+            fail "yasakli: $d does not exist"
+            return
+        }
+    done
+    # shellcheck disable=SC2086
+    found="$(grep -rnE "$pattern" $dirs --include='*.rs' | grep -vE "$comment" || true)"
     if [[ -n "$found" ]]; then
         echo "$found"
         fail "forbidden pattern in the core"
     else
-        echo "ok"
+        echo "ok: $(echo "$dirs" | tr '\n' ' ')"
     fi
 }
 

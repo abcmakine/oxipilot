@@ -8,6 +8,13 @@ edition = "2024"
 rust-version = "1.94"
 repository = "https://github.com/abcmakine/oxipilot"
 
+# Its own workspace root, as crates/oxiboot has (DL246). The root manifest's
+# `exclude` only stops cargo's upward search at that manifest; in a git
+# worktree under `.claude/worktrees/` cargo walks on, finds the main
+# checkout's workspace above, and refuses the build ("believes it's in a
+# workspace when it's not"). With this table the search ends here.
+[workspace]
+
 [dependencies]
 core-types = { path = "../core-types" }
 core-autopilot = { path = "../core-autopilot" }

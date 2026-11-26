@@ -38,7 +38,12 @@ pin assignments came from. Adding a board step by step: [Add a board](../guides/
 
 ## IMU axes and `rotation`
 
-A sensor's `rotation` is its mounting with Betaflight's names and
+A sensor's `rotation` is the chip's placement **on its board**: with it,
+the board lying flat the way its maker intends it mounted (top side up,
+arrow forward) reads level and forward. How a user mounts the board in a
+vehicle is never written in the board file: that is the user's `BRD_ROT`
+and `BRD_*_OFF` ([below](#board-mounting-and-the-alignment-tool),
+ADR-0045). The codes use Betaflight's names and
 meaning (`sensor_align_e`; Betaflight's `CW180_DEG` is our `cw180`), in
 the chip's own frame: right-handed, z out of the package top, so x
 forward, y left, z up. For a chip vector `(x, y, z)`
@@ -61,9 +66,9 @@ Betaflight target's `GYRO_1_ALIGN` (or `align_gyro` in its CLI dump)
 carries over by name. Before 2026-11-16 the names were `yaw90` .. and
 `roll180_yaw270`, and `yaw90`/`yaw270`, `roll180`/`roll180_yaw180` did
 not match Betaflight; the old names are now rejected, not reinterpreted.
-`platform_embassy::board::rotate` applies the mounting and then turns
-that frame into the body frame the core uses (FRD: x forward, y right, z
-down) by 180 degrees about x.
+`oxi_board::mounting::chip_to_board` applies the code and then turns
+that frame into the board's body frame (FRD: x forward, y right, z down)
+by 180 degrees about x; the board's mounting in the vehicle follows.
 
 How to verify a new board: level on the desk the estimate reads roll and
 pitch near 0 (not 180) and the accelerometer about -9.8 m/s^2 on body z;
@@ -547,3 +552,95 @@ flash).
 No firmware reads the block yet: the H7 firmware does from BC7f (power
 switches and idle selects before the first sensor probe). An F405
 firmware ignores it; a board on another MCU is refused by its MCU name.
+
+## Board mounting and the alignment tool
+
+Two rotations stand between a chip and the vehicle (ADR-0045):
+
+1. the chip on its board: the board file's `rotation`, a fact of the
+   printed board;
+2. the board in the vehicle: the user's parameters, zero for a board
+   mounted as its maker intends.
+
+| Parameter | Range | Default | Meaning |
+|---|---|---|---|
+| `BRD_ROT` | 0..=7 | 0 | coarse turn of the board in the vehicle: the eight names of the table above, in the vehicle's frame (1 `cw90`: arrow to the right; 6 `cw180_flip`: upside down, arrow forward; 4 `cw0_flip`: upside down, arrow backward) |
+| `BRD_ROLL_OFF` | -180..=180 deg | 0 | roll of the board after `BRD_ROT` |
+| `BRD_PITCH_OFF` | -180..=180 deg | 0 | pitch of the board after `BRD_ROT` |
+| `BRD_YAW_OFF` | -180..=180 deg | 0 | yaw of the board after `BRD_ROT` |
+
+The order is PX4's (`SENS_BOARD_ROT`, `SENS_BOARD_X/Y/Z_OFF`):
+
+```text
+v_vehicle = Rz(yaw) Ry(pitch) Rx(roll) * C(BRD_ROT) * FRD * chip(rotation) * v_chip
+```
+
+`oxi_board::mounting` folds it into one matrix at boot; the control
+interrupt multiplies the gyro and the accelerometer by it. A value that
+is not a number counts as zero. All four are read **at boot** (disarmed
+only): the estimator starts in the new frame, and the accelerometer and
+compass calibrations, stored per body axis, are repeated after a change
+of `BRD_ROT`. With `MAG_ROT` -1 the compass is taken as fixed to the
+board and follows the same mounting; a `MAG_ROT` code is a GNSS module's
+own mounting and is applied alone, so a board whose compass is in a
+module sets `MAG_ROT` once `BRD_ROT` is not 0.
+
+### Manual path
+
+Set `BRD_ROT` to the board's coarse turn and the three offsets in
+degrees with `PARAM_SET`, save (`MAV_CMD_PREFLIGHT_STORAGE` param1 1),
+reboot (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 1). Then check: level
+reads roll and pitch near 0; roll right, nose up and clockwise give
+positive `rollspeed`, `pitchspeed`, `yawspeed` in `ATTITUDE`.
+
+### The ground station's alignment tool (contract)
+
+The computation runs in the ground station; the firmware has no command
+for it and only reads the parameters at boot. Inputs are what the
+station already receives: `ATTITUDE` (roll, pitch, the rates) and the
+current `BRD_*` from the parameter protocol.
+
+1. **Preconditions.** Disarmed (`HEARTBEAT` base mode); `ATTITUDE`
+   arriving. Otherwise: "Disarm first" / "No attitude from the vehicle".
+2. **Pose 1, level.** The user stands the vehicle on a level surface.
+   The station waits until it is still: over 1 s, roll and pitch spread
+   less than 0.5 degrees and every rate is under 0.05 rad/s (PX4's level
+   calibration uses 0.5 degrees). It averages roll and pitch over that
+   second into `d1 = (-sin p, sin r cos p, cos r cos p)`, "down" in the
+   estimator's body frame. No still second within 20 s: "Motion during
+   pose 1".
+3. **Pose 2, nose up.** The user raises the nose by 20 to 60 degrees
+   (a block under the front) and holds it still; the same stillness test
+   gives `d2`. The angle between `d1` and `d2` must be at least 15
+   degrees, else "Raise the nose more (at least 15 degrees)". When the
+   solved forward direction is more than 45 degrees from the current one,
+   the user confirms ("The nose points N degrees from the current
+   forward: confirm"). No still second within 20 s: "Motion during
+   pose 2".
+4. **Solve.** `z = d1`; `x = -(d2 - (d2.z) z)` normalised (the nose is
+   where "down" moved away from); `y = z cross x`. The total
+   board-to-vehicle rotation is `[x; y; z] * M_old` (rows `x`, `y`, `z`;
+   `M_old` the mounting in use, from the current `BRD_*`, as
+   `oxi_board::mounting::BoardMounting::matrix` computes it). Pick the
+   code `c` in 0..=7 whose `C(c)` makes the trace of
+   `rest = total * C(c)^T` largest; then roll `atan2(rest[2][1],
+   rest[2][2])`, pitch `-asin(rest[2][0])`, yaw `atan2(rest[1][0],
+   rest[0][0])`, in degrees. This is `two_pose` in
+   `crates/board/src/mounting/tests.rs`, tested from several true
+   mountings and starting settings: the station's code is checked
+   against it.
+5. **Write.** `PARAM_SET` `BRD_ROT`, `BRD_ROLL_OFF`, `BRD_PITCH_OFF`,
+   `BRD_YAW_OFF`; each `PARAM_VALUE` echo must match (else "The vehicle
+   refused BRD_x"). Then `MAV_CMD_PREFLIGHT_STORAGE` param1 1 (ACK
+   accepted, else "Saving failed") and the prompt "Reboot to apply";
+   `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 1 on the user's yes.
+6. **After the reboot.** The station shows roll and pitch; level should
+   read within 1 degree. If `BRD_ROT` changed: "Repeat the accelerometer
+   and compass calibrations", and, when `MAG_ROT` is -1 on a board whose
+   compass is in a GNSS module: "Set MAG_ROT for the GNSS module".
+
+A level-only variant (PX4's level horizon, roll and pitch only) is the
+same solve with a synthetic pose 2 `d2 = d1 - (0.5, 0, 0)`, which keeps
+the current forward direction (tested as `level_only` beside
+`two_pose`). `MAV_CMD_PREFLIGHT_CALIBRATION` param5 2 (PX4's level
+calibration) stays unsupported.

@@ -42,11 +42,14 @@
 #   pin (PD15), the CAN buses, the buzzer (PA15, TIM2) and the safety
 #   switch (on the IO co-processor).
 #
-# The IMU rotations are not set: ArduPilot names ROTATION_ROLL_180_YAW_270
-# (ICM-20602), ROTATION_PITCH_180 (ICM-20948), ROTATION_YAW_270
-# (ICM-20649), in its own driver's axis convention, which is not this
-# schema's (Betaflight's). They are measured on the bench (level check, tilt
-# test) before anything arms, as on the GEPRC F405.
+# The IMU rotations are each chip's placement on the board (never a
+# mounting in a vehicle: that is the user's BRD_ROT and BRD_*_OFF,
+# ADR-0045), so that the Cube lying flat with its arrow forward reads level
+# and forward. They are derived from PX4's start script for this board
+# (boards/cubepilot/cubeorange/init/rc.board_sensors, BSD-3-Clause; the
+# derivation is in ADR-0045) and are UNVERIFIED until the bench check
+# (level, then roll right, nose up, turn clockwise) has been done with
+# each IMU.
 
 [board]
 name = "CubePilot Cube Orange"
@@ -118,16 +121,19 @@ sda = "PB11"
 type = "icm20602"
 bus = "spi4"
 cs = "PC13"           # hwdef GYRO_EXT_CS
+rotation = "cw0_flip"    # UNVERIFIED (PX4: pitch 180)
 
 [sensor.imu1]
 type = "icm20948"     # holds the AK09916 compass (not read)
 bus = "spi4"
 cs = "PE4"            # hwdef MPU_EXT_CS
+rotation = "cw270_flip"  # UNVERIFIED (PX4: roll 180, yaw 90)
 
 [sensor.imu2]
 type = "icm20649"
 bus = "spi1"
 cs = "PC2"            # hwdef MPU_CS
+rotation = "cw0"         # UNVERIFIED (PX4: no rotation)
 
 [sensor.baro0]
 type = "ms5611"       # on SPI: the driver's SPI module (tier 1)
