@@ -3,6 +3,8 @@
 //! host (the logic is the library, tested there).
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
+#[cfg(target_os = "none")]
+mod arm;
 #[cfg(all(target_os = "none", oxi_family = "stm32f4"))]
 mod f4;
 

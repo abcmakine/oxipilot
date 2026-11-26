@@ -1054,6 +1054,88 @@ Found and open:
 6. The cut-recovery cases of part 9.3 (a power cut during a download)
    were not tried on the board; they are host-tested.
 
+## OB4b notes
+
+Worker session, 2026-11-26 (DL230): an audit of every path on which
+OxiBoot starts the firmware, after the OB4 bench found PRIMASK left set
+and a probe on an H743 under a third-party bootloader showed what a
+careless hand-over leaves (process stack selected, BASEPRI and PRIMASK
+set, FPCA set, its NVIC lines enabled with one pending, PLLs selected, USB
+clocked). OxiBoot builds for one family (F4); it has no path into the
+ROM loader (the firmware's `platform_embassy::dfu` enters it, on the
+state the firmware has). Two paths start the firmware, both through
+`jump`: the decision's start, and a DFU wait that ran out with no
+download (USB was running).
+
+What `jump` left before, and now (the full contract is the book's
+"Hand-over contract"):
+
+| State | Before | Now |
+|---|---|---|
+| PRIMASK | clear (since DL197) | clear |
+| BASEPRI, FAULTMASK, CONTROL | not written (0 in practice: OxiBoot never sets them); `bootload` cleared only SPSEL | 0, written; CONTROL.FPCA cleared |
+| FPU | enabled (CPACR), FPCCR as left | CPACR 0, FPCCR at reset (LSPACT 0) |
+| NVIC | ICER/ICPR words 0-7 cleared; priorities as embassy set them | the same, cleared after the peripherals; IPR 0-59, SHPR1-3, SHCSR 0 |
+| SysTick | CSR 0 | CSR 0, CVR 0, not pending |
+| Clocks | HSI selected, PLL, HSE, CSS off; PLLCFGR, I2S PLL as left | also the I2S PLL off, PLLCFGR and PLLI2SCFGR at reset once stopped, HSEBYP cleared |
+| Flash | 5 wait states, prefetch and caches on (embassy's), controller as left | 0 wait states once on the HSI, caches off and reset, flags clear, locked |
+| Peripheral clocks | **left enabled** (GPIO, USB, PWR, SYSCFG): only the reset lines were pulsed | reset lines pulsed, then the enable registers at reset |
+| EXTI | not written (no reset line) | at reset |
+| Independent watchdog | **always started** by OxiBoot at /256, reload 0xFFF (about 32 s) | started only when the option bytes start it in hardware |
+| Reset flags, backup register 0 | kept | kept (deliberate) |
+
+Findings:
+
+1. **The watchdog.** Part 3 says a watchdog that the option bytes start
+   is fed; `watchdog_stretch` started it on every boot. Once started an
+   IWDG cannot be stopped, so every firmware started by OxiBoot ran
+   under a ~32 s watchdog until its own `Iwdg::start` reprogrammed it,
+   and so did the ROM loader the firmware enters (param 1 = 97): a ROM
+   session longer than the period ends in a watchdog reset (OB4's item 5
+   left the ROM loader within seconds, so the bench did not see it).
+   Now gated on `FLASH_OPTCR.WDG_SW`.
+2. **Peripheral clocks** stayed enabled after their reset pulse; a reset
+   gates them.
+3. **Flash latency and caches** stayed at embassy's 168 MHz setting.
+   Safe, but not what a reset leaves; the firmware's HAL sets them again.
+4. **NVIC words.** A first version of the shared plan computed the word
+   count as 240 / 32 = 7 and missed lines 224 to 239; its host test caught
+   it. The F405 has 82 lines, so it did not matter there.
+
+The sequence is now data (`oxiboot::handover`): `QUIET` (SysTick off,
+every line disabled), the family's plan (`handover::f4::PLAN`), `CLEAR`
+(pendings, priorities, FPU). `src/arm.rs` runs it and, in one asm block,
+writes VTOR, BASEPRI 0, CONTROL 0 with an ISB, MSP from the firmware's
+table, clears FAULTMASK and PRIMASK and branches. An H7 family file (OB6)
+reuses both and adds its own plan; the M7 adds cache clean and disable and
+the MPU off before `CLEAR`, which this package does not write.
+
+Host tests: the order of the three parts; SysTick first; ICER/ICPR words
+0-7 and IPR 0-59 covered; ICSR only clears; the FPU's access last; every
+address aligned and in the core's or the peripherals' space, VTOR not in
+a plan; each reset line pulsed then released; clocks gated after their
+reset; on a model of RM0090's clock rules (a PLL in use cannot stop, its
+configuration is written only when stopped, latency drops only on the
+HSI, cache reset only with the caches off), the F4 plan run from 168 MHz
+on the crystal (HSI on or off) ends with every register it owns at its
+reset value and `RCC_CSR` untouched; the watchdog option decoded.
+
+Not verified on a board; the bench check (GEPRC F405, OxiBoot rebuilt
+from this branch, firmware in slot A):
+
+1. Param 1 = 1 and a power cycle: the firmware comes up as in OB4 items
+   3 and 4 (USB, loop running, boot text `reset: software` and
+   `reset: power-on`).
+2. Param 1 = 3, then let OxiBoot's DFU wait run out with no download: the
+   firmware starts from the DFU path (USB was running) and enumerates.
+3. Param 1 = 97: the ROM loader stays on USB for more than 70 s (beyond
+   the longest old watchdog period) with no reset.
+4. After 1, the firmware's own watchdog still trips (the stuck-loop bench
+   test) and the boot text names it.
+5. If a probe is ever at hand: at the firmware's reset vector, CONTROL,
+   BASEPRI, PRIMASK 0; RCC_CR 0x....83, RCC_CFGR 0, FLASH_ACR 0; NVIC
+   ISER0-2 and ISPR0-2 0.
+
 ## Sources
 
 - PX4-Autopilot, read locally for behaviour and numbers (read log in
