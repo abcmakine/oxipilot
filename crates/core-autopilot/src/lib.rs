@@ -577,6 +577,10 @@ pub struct Autopilot {
     /// the step). Set until a usable sample has arrived: no evidence is not
     /// health.
     imu_lost: bool,
+    /// `Event::SensorTimeout` was raised for the IMU's present silence.
+    imu_reported: bool,
+    /// The first step's time (an IMU that never answered is timed from it).
+    first_t: Option<Timestamp>,
     /// The IMU that last gave a plausible sample (named by a time-out).
     imu_id: core_types::SensorId,
     /// A gyro calibration in progress (`Command::CalibrateGyro`).
@@ -720,6 +724,8 @@ impl Autopilot {
             takeoff_ramp: None,
             in_air: false,
             imu_lost: true,
+            imu_reported: false,
+            first_t: None,
             imu_id: core_types::SensorId(0),
             gyro_cal: None,
             accel_cal: None,
@@ -875,8 +881,20 @@ impl Autopilot {
         //    samples: it is the time since the last usable one, and its
         //    event is then the first of the step (a queue filled by what
         //    follows cannot drop it). Health comes back on a sample only.
+        //    Armed it is raised at once; disarmed only when the silence
+        //    passes IMU_LOSS_CUT_US (a pause of the step or of a driver on
+        //    the bench is not a fault until it lasts; arming is refused
+        //    meanwhile all the same), and so for an IMU that never answered
+        //    within that time of the first step (PX4's "no valid data
+        //    from gyro"). Once per loss.
         let silent = self.estimator.imu_silent(t);
-        if silent && !self.imu_lost {
+        let since = *self.first_t.get_or_insert(t);
+        let age = match self.estimator.imu_age_us(t) {
+            i64::MAX => t.duration_since(since).as_micros(),
+            a => a,
+        };
+        if silent && !self.imu_reported && (self.mode.allows_armed() || age > IMU_LOSS_CUT_US) {
+            self.imu_reported = true;
             out.events.push(
                 t,
                 Event::SensorTimeout {
@@ -886,6 +904,7 @@ impl Autopilot {
             );
         }
         self.imu_lost = silent;
+        self.imu_reported &= silent;
         for s in input.imu {
             self.accel_z_mps2 = s.accel_mps2.z;
             self.accel_mps2 = s.accel_mps2;

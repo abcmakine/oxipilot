@@ -3448,41 +3448,83 @@ fn a_silent_imu_on_the_ground_idles_the_motors_and_disarms() {
 }
 
 #[test]
-fn disarmed_a_silent_imu_is_reported_once_and_arming_waits_for_the_attitude() {
+fn an_imu_that_never_answers_is_reported_once_after_a_second() {
     let mut a = Autopilot::new(Config::sitl());
     assert!(a.imu_lost(), "no sample yet is not health");
+    let mut reported = 0;
+    for k in 0..=3000u64 {
+        let o = a.step(t(k * 1000), &Inputs::empty());
+        let n = imu_timeouts(&o);
+        reported += n;
+        if n > 0 {
+            assert_eq!(k, 1001, "a second after the first step");
+        }
+    }
+    assert_eq!(reported, 1);
+    assert_eq!(
+        a.arm_refusal(t(3_000_000)),
+        Some(RejectReason::EstimatorNotReady)
+    );
+}
+
+#[test]
+fn disarmed_a_short_pause_is_no_fault_and_arming_is_accepted_at_once() {
+    let not_ready = Some(RejectReason::EstimatorNotReady);
+    // A pause of the step itself: 60 ms between two steps.
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 600, 0.0);
+    let (_, o) = run_still(&mut a, 660, 1, 0.0);
+    assert_eq!(imu_timeouts(&o), 0);
+    assert!(o.state.flags.supports_attitude_control());
+    assert_ne!(a.arm_refusal(t(660_000)), not_ready);
+    // A pause of the samples: the steps go on, nothing arrives for 60 ms.
+    let mut reported = 0;
+    for k in 661..721 {
+        reported += imu_timeouts(&a.step(t(k * 1000), &Inputs::empty()));
+    }
+    assert!(a.imu_lost());
+    assert_eq!(a.arm_refusal(t(720_000)), not_ready, "silent: not yet");
+    assert_eq!(reported, 0, "disarmed, 60 ms is not reported");
+    // The first sample back: the arm is accepted on the next step (the
+    // gap hid too little, at rest, to cost the attitude).
+    let _ = rc_step(&mut a, 721, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 722, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+}
+
+#[test]
+fn disarmed_a_silence_is_reported_after_a_second_and_arming_waits_for_the_attitude() {
+    let mut a = Autopilot::new(Config::sitl());
     let o = a.step(t(0), &Inputs::empty());
     assert_eq!(imu_timeouts(&o), 0, "nothing was lost: it never answered");
     let _ = run_still(&mut a, 1, 600, 0.0);
     assert!(!a.imu_lost());
     let not_ready = Some(RejectReason::EstimatorNotReady);
     assert_ne!(a.arm_refusal(t(601_000)), not_ready);
-    // Silence: one report, and no arming while it lasts.
+    // Silence: no arming while it lasts, one report once it passes 1 s.
     let mut reported = 0;
-    for k in 601..900 {
+    for k in 601..1800 {
         let o = a.step(t(k * 1000), &Inputs::empty());
-        reported += imu_timeouts(&o);
+        let n = imu_timeouts(&o);
+        reported += n;
+        if n > 0 {
+            assert_eq!(k, 1601, "1 s after the last sample");
+        }
         assert_eq!(a.imu_lost(), k > 650, "{k} ms");
         if k > 650 {
-            assert_eq!(
-                a.arm_refusal(t(k * 1000)),
-                Some(RejectReason::EstimatorNotReady)
-            );
+            assert_eq!(a.arm_refusal(t(k * 1000)), not_ready);
         }
     }
     assert_eq!(reported, 1);
     // Samples again: the sensor is healthy at once, the attitude is not
-    // (what the vehicle turned by meanwhile is unknown), and arming waits
+    // (what the vehicle turned by in 1.2 s is unknown), and arming waits
     // for it.
-    let (_, o) = run_still(&mut a, 900, 2, 0.0);
+    let (_, o) = run_still(&mut a, 1800, 2, 0.0);
     assert!(!a.imu_lost());
     assert!(!o.state.flags.supports_attitude_control());
-    assert_eq!(
-        a.arm_refusal(t(902_000)),
-        Some(RejectReason::EstimatorNotReady)
-    );
+    assert_eq!(a.arm_refusal(t(1_802_000)), not_ready);
     let mut back = None;
-    for k in 902..20_000 {
+    for k in 1802..20_000 {
         let (_, o) = run_still(&mut a, k, 1, 0.0);
         assert_eq!(imu_timeouts(&o), 0);
         if o.state.flags.supports_attitude_control() {
@@ -3494,7 +3536,7 @@ fn disarmed_a_silent_imu_is_reported_once_and_arming_waits_for_the_attitude() {
     assert_ne!(a.arm_refusal(t(back * 1000)), not_ready);
     // A second loss is a second report.
     let mut again = 0;
-    for k in back + 1..back + 200 {
+    for k in back + 1..back + 1200 {
         again += imu_timeouts(&a.step(t(k * 1000), &Inputs::empty()));
     }
     assert_eq!(again, 1);

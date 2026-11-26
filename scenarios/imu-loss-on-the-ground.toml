@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# DL262, DL263: disarmed on the ground the IMU is silent for 2 s. The loss
-# is reported once; an arm request meanwhile is refused, one just after the
-# samples return is refused too (the attitude is not known again yet), and
+# DL262, DL263, DL269: disarmed on the ground the IMU is silent for 2 s.
+# Disarmed, the loss is reported once it lasts 1 s (a shorter pause is no
+# fault); an arm request meanwhile is refused, one just after the samples
+# return is refused too (the attitude is not known again after 2 s), and
 # one later is accepted.
 
 [scenario]
 name = "imu-loss-on-the-ground"
-description = "Disarmed, the IMU is silent for 2 s: reported once, arming refused until the attitude is back"
+description = "Disarmed, the IMU is silent for 2 s: reported once after 1 s, arming refused until the attitude is back"
 vehicle = "quad_nano"
 duration_s = 16.0
 seed = 93
@@ -52,16 +53,22 @@ command = "arm"
 [[assert]]
 check = "events"
 event = "SensorTimeout"
+to_s = 5.99
+max = 0
+
+[[assert]]
+check = "events"
+event = "SensorTimeout"
 severity = "critical"
-from_s = 5.0
-to_s = 5.1
+from_s = 6.0
+to_s = 6.1
 min = 1
 max = 1
 
 [[assert]]
 check = "events"
 event = "SensorTimeout"
-from_s = 5.1
+from_s = 6.1
 max = 0
 
 [[assert]]
