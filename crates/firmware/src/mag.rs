@@ -6,9 +6,11 @@
 //! expects. [`task`] therefore probes (`oxi_drivers::mag::probe`: the
 //! image's driver first, then every compass driver of this firmware) once
 //! a second until a chip answers, reads it at 50 Hz, turns the reading into
-//! the body frame (`MAG_ROT`, else the image's rotation; the same codes as
-//! the IMU's) and publishes it on [`SAMPLE`] for the control loop
-//! (`Inputs::mag`). Half a second of bus errors counts as unplugged and
+//! the body frame and publishes it on [`SAMPLE`] for the control loop
+//! (`Inputs::mag`). With `MAG_ROT` -1 the compass counts as fixed to the
+//! board: the image's rotation, then the board's mounting in the vehicle
+//! (`BRD_ROT`, `BRD_*_OFF`, as read at boot), like the IMU. A `MAG_ROT`
+//! code is the module's own mounting in the vehicle and is applied alone. Half a second of bus errors counts as unplugged and
 //! the probing starts again. Nothing here refuses an arm: without a
 //! compass the core has no heading, which only the position modes need.
 //!
@@ -86,13 +88,14 @@ pub fn setup(b: &BoardImage) -> Option<MagSetup> {
     }
 }
 
-/// `MAG_ROT`, or the image's rotation when it is -1 (or not a code).
-fn rotation(image: u8) -> u8 {
+/// `MAG_ROT` when it is a code (the module's mounting in the vehicle);
+/// `None` when it is -1 (or not a code): the image's rotation, on the
+/// board.
+fn module_rotation() -> Option<u8> {
     crate::params::TABLE
         .latest()
         .and_then(|t| u8::try_from(t.sensors.mag_rot).ok())
         .filter(|&c| c <= 7)
-        .unwrap_or(image)
 }
 
 fn chip_name(code: u8) -> &'static str {
@@ -116,6 +119,15 @@ fn chip_name(code: u8) -> &'static str {
 pub async fn task(m: MagSetup, t0_us: u64) -> ! {
     let MagSetup { mut bus, sensor } = m;
     let preferred: Name = sensor.driver;
+    // The board's mounting in the vehicle, as the control loop took it at
+    // boot (the table is published before the tasks start).
+    let board = oxi_board::mounting::Mounting::board_only(
+        &crate::params::TABLE
+            .latest()
+            .map_or(oxi_board::mounting::BoardMounting::FLAT, |t| {
+                crate::params::board_mounting(&t)
+            }),
+    );
     loop {
         STATE.store(PROBING, Ordering::Relaxed);
         let found = oxi_drivers::mag::probe::<crate::NoSpi, _>(
@@ -155,9 +167,13 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
             match dev.read(t) {
                 Ok(mut s) => {
                     fails = 0;
-                    let code = rotation(sensor.rotation);
+                    let module = module_rotation();
+                    let code = module.unwrap_or(sensor.rotation);
                     ROT.store(code, Ordering::Relaxed);
                     s.field_gauss = platform_embassy::board::rotate(code, s.field_gauss);
+                    if module.is_none() {
+                        s.field_gauss = platform_embassy::board::mount(&board, s.field_gauss);
+                    }
                     #[allow(
                         clippy::cast_possible_truncation,
                         clippy::cast_sign_loss,

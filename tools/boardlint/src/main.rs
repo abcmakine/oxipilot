@@ -18,6 +18,11 @@
 //! is its path under `DIR` (`main.rs` is `main`), after `PREFIX::` when
 //! given (`platform_embassy=crates/platform-embassy/src`).
 //!
+//! A sensor's `rotation` is the chip's placement on its board only: with
+//! it, the board flat as its maker intends it mounted reads level and
+//! forward. How a user mounts the board in a vehicle is the user's
+//! `BRD_ROT` and `BRD_*_OFF` (ADR-0045), never a board file's.
+//!
 //! Exit code: 0 all boards passed (warnings possible), 1 at least one board
 //! was rejected or the inventory is incomplete, 2 usage error, unreadable
 //! file or corrupt MCU table.

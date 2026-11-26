@@ -129,15 +129,30 @@ oxi_params::group! {
 oxi_params::group! {
     /// Sensors (platform).
     pub struct SensorParams in "Sensors (platform)" {
-        /// Compass mounting, the chip's axes to the vehicle's: -1 the board file's rotation, else 0
-        /// cw0, 1 cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6 cw180_flip, 7 cw270_flip, the
-        /// names meaning what Betaflight's align_mag does (PX4 CAL_MAG0_ROT for the same job, with its
-        /// own table). A compass in a GNSS module needs the module's own mounting. Read by the
-        /// platform; takes effect at once while disarmed
+        /// Compass mounting: -1 the compass is fixed to the board (the board file's rotation, then
+        /// the board's mounting BRD_ROT and BRD_*_OFF, as the IMU); else the module's own mounting in
+        /// the vehicle, applied alone: 0 cw0, 1 cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6
+        /// cw180_flip, 7 cw270_flip, the names meaning what Betaflight's align_mag does (PX4
+        /// CAL_MAG0_ROT for the same job, with its own table). A compass in a GNSS module needs the
+        /// module's own mounting. Read by the platform; takes effect at once while disarmed
         pub mag_rot: i32 = -1 as "MAG_ROT", range -1..=7, flags [DISARMED_ONLY];
         /// Battery voltage divider: pack volts per volt at the ADC pin (PX4 BAT1_V_DIV). Read by the
         /// board; check against a multimeter
         pub bat_v_scale: f32 = 11.0 as "BAT_V_SCALE", range 1.0..=100.0, flags [DISARMED_ONLY];
+        /// Board mounting in the vehicle from the next boot (ADR-0045; PX4 SENS_BOARD_ROT): 0 cw0, 1
+        /// cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6 cw180_flip (upside down, arrow forward),
+        /// 7 cw270_flip, turned in the vehicle's frame. 0 for a board mounted as its maker intends;
+        /// after a change, repeat the accelerometer and compass calibrations
+        pub brd_rot: i32 = 0 as "BRD_ROT", range 0..=7, flags [DISARMED_ONLY];
+        /// Board roll in the vehicle after BRD_ROT, from the next boot (ADR-0045; PX4
+        /// SENS_BOARD_X_OFF); set by the ground station's alignment tool or by hand
+        pub brd_roll_deg: f32 = 0.0 as "BRD_ROLL_OFF", range -180.0..=180.0, unit "deg", flags [DISARMED_ONLY];
+        /// Board pitch in the vehicle after BRD_ROT, from the next boot (ADR-0045; PX4
+        /// SENS_BOARD_Y_OFF); set by the ground station's alignment tool or by hand
+        pub brd_pitch_deg: f32 = 0.0 as "BRD_PITCH_OFF", range -180.0..=180.0, unit "deg", flags [DISARMED_ONLY];
+        /// Board yaw in the vehicle after BRD_ROT, from the next boot (ADR-0045; PX4
+        /// SENS_BOARD_Z_OFF); set by the ground station's two-pose alignment or by hand
+        pub brd_yaw_deg: f32 = 0.0 as "BRD_YAW_OFF", range -180.0..=180.0, unit "deg", flags [DISARMED_ONLY];
     }
 }
 

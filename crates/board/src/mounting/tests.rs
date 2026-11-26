@@ -346,6 +346,19 @@ fn two_poses_find_the_mounting_from_any_starting_setting() {
 }
 
 #[test]
+fn level_only_keeps_the_forward_direction_and_levels_the_board() {
+    // A synthetic pose 2 just behind "down" keeps the current forward.
+    let truth = mounted(6, 4.0, -3.0, 0.0);
+    let start = mounted(6, 0.0, 0.0, 0.0);
+    let d1 = seen_down(&truth, &start, DOWN);
+    let d2 = [d1[0] - 0.5, d1[1], d1[2]];
+    let found = two_pose(&start, d1, d2);
+    assert_eq!(found.rot, 6);
+    let read = mul_vec(&transpose(&truth.matrix()), LEVEL);
+    assert!(close(mul_vec(&found.matrix(), read), LEVEL));
+}
+
+#[test]
 fn the_level_pose_alone_sets_roll_and_pitch() {
     // One pose: new fine = Rx(roll) Ry(pitch) seen, times the old fine;
     // for a board with no yaw offset that is the seen roll and pitch.
