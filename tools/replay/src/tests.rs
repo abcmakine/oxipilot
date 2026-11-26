@@ -293,3 +293,13 @@ fn a_normal_mode_log_is_refused_because_its_inputs_are_thinned() {
         Err(ReplayError::NotReplayable)
     );
 }
+
+#[test]
+fn a_log_with_nothing_to_compare_is_not_called_identical() {
+    // A header alone (the flight's records lost): no step ran, nothing
+    // was compared, so nothing was shown to be the same.
+    let log = hand_built_log(&[], |_, _| {});
+    let r = replay(&log, DEFAULT_TOL).unwrap();
+    assert_eq!(r.compared, 0);
+    assert!(!r.is_clean());
+}
