@@ -9,7 +9,7 @@ the state a bootloader hands over, "BC7g notes", with the first start on
 the board on 2026-11-26). Stage P7 of
 ADR-0031. The bench board is a Cube Orange (STM32H743): see the note of
 2026-11-21 at the end.
-The bootloader decision (Decision 7, open questions 1 to 3, the packer and hand-over parts of BC7e) is superseded by ADR-0042 (own bootloader, OxiBoot; Proposed).
+The bootloader decision (Decision 7, open questions 1 to 3, the packer and hand-over parts of BC7e) is superseded by ADR-0042 (own bootloader, OxiBoot; Accepted 2026-11-24, DL87).
 
 ## Context
 
@@ -1021,6 +1021,14 @@ Result with both, watchdog on: the board enumerates 0.5 s after start
 (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 1) resets it, the bootloader
 shows its port for about 4.7 s and the firmware comes back.
 
+Correction (2026-11-26, audit finding fw F-01, fixed in d97d54b): the
+two loop times above are what the board's status text said, and that
+firmware turned CPU cycles into microseconds with the F405's 168 MHz
+constant on a 400 MHz core, so they are 400/168 = 2.38 times too high.
+Corrected: about 23 us (last) and about 31 us (most). The step and
+overrun counts and the times taken on the PC (0.5 s, 4.7 s) are not
+affected.
+
 Assumptions that turned out wrong:
 
 1. "The bootloader hands over a reset-like core": see finding 1.
@@ -1066,8 +1074,14 @@ probe ok" with the sample count rising, "baro ms5611 spi1 err 0",
 Seen in the same run, not addressed here:
 
 - The step's maximum rose from 73 us to 611 us, of which the barometer
-  step is 584 us (blocking SPI inside the step). No overrun at 1 kHz,
-  but it is most of the period's margin.
+  step is 584 us (blocking SPI inside the step), as the board reported
+  them. These three figures are 2.38 times too high (the same wrong
+  cycles-per-microsecond constant as in the BC7g notes, audit finding
+  fw F-01, fixed in d97d54b). Corrected: from about 31 us to about
+  257 us, the barometer step about 245 us. No overrun at 1 kHz. The
+  barometer step is about a quarter of the 1 ms period and still the
+  largest single item in the step; it is still to be moved out of the
+  step, and it has to be measured again with the fix in the firmware.
 - The barometer reads 48.9 C against the IMU's 41.8 C; the heater's
   state was not looked at.
 - "mag i2c2: no compass answers": no GNSS module was attached. The

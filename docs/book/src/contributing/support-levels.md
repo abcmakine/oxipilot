@@ -11,14 +11,23 @@ Plan §6.7. Every board, driver and port is to carry a `support` and a
 | **Deprecated** | 12 months without maintenance | One release with a warning, then removed |
 
 **Not implemented yet:** the board and driver files do not have these
-fields, and `boardlint` does not check them. Until then two boards have
-run on hardware (2026-11-21): the GEPRC GEP-F405-HD v1 (bench, propellers
-off) and the Crazyflie 2.1+ (`boards/crazyflie-2-1.toml`, ADR-0024;
-flashed, thrust hops, no real flight yet); `boards/ornek-f405.toml` is an
-example. `boards/cube-orange.toml` (the owner's Cube Orange, STM32H743,
-ADR-0033) is data only: linted with schema S1 and complete for what the
-schema carries (its header lists the rest), its wiring from ArduPilot's
-hwdef and matched with a read-only USB read of the board under ArduPilot,
-and no firmware is built for it yet. `boards/cube-orange-plus.toml`
+fields, and `boardlint` does not check them. Until then three boards have
+run the firmware (state of 2026-11-26): the GEPRC GEP-F405-HD v1 (bench,
+propellers off; since 2026-11-26 under OxiBoot, ADR-0042 OB4), the
+Crazyflie 2.1+ (`boards/crazyflie-2-1.toml`, ADR-0024; flashed, thrust
+hops, no real flight yet) and the owner's Cube Orange
+(`boards/cube-orange.toml`, STM32H743, ADR-0033). On the Cube the
+firmware is built by the `h7` gate and started for the first time on
+2026-11-26 (ADR-0033 "BC7g notes", DL229): USB, the 1 kHz loop, the
+heartbeat and a reboot through the bootloader were seen. Since the SPI
+start-up fix of the same day (ADR-0033 "BC7h notes", DL231) the
+ICM-20602 on SPI4 passes its probe and gives samples and the MS5611 on
+SPI1 gives a pressure, both with no errors. The other two IMUs and the
+second barometer were not exercised, and the compass is not read (no
+external one was attached; the firmware does not read the board's own
+yet). Its board file was
+written when no firmware existed for it: wiring from ArduPilot's hwdef,
+matched with a read-only USB read of the board under ArduPilot.
+`boards/ornek-f405.toml` is an example. `boards/cube-orange-plus.toml`
 (STM32H757) is the same kind of data, kept for the dual-core work, with no
 such board on the bench.

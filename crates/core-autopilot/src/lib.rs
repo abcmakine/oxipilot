@@ -1241,13 +1241,18 @@ impl Autopilot {
     }
 
     /// A lost link came back: during the Hold, control goes back to the
-    /// mode before it, once no supervising link is lost any more.
+    /// mode before it, once no supervising link is lost any more. Not
+    /// without an attitude estimate, unless that mode was Manual (which
+    /// flies on the gyro): the estimate's loss is acted on as it happens,
+    /// and during the hold it happened in the failsafe, which keeps the
+    /// vehicle.
     fn link_restored(&mut self, t: Timestamp, events: &mut EventQueue) {
         if self.mode == FlightMode::SafetyOverride
             && self.fs_hold
             && !self.fence_forced
             && !self.rc_lost
             && !self.gcs_lost
+            && (self.fs_prior == FlightMode::Manual || self.attitude_ok(t))
         {
             let prior = self.fs_prior;
             self.fs_since = None;
@@ -3670,7 +3675,14 @@ impl Autopilot {
             // thrust; not possible with the presets) is a motor setup fault
             // too.
             Some(RejectReason::MotorOutputs)
-        } else if !self.attitude_ok(t) {
+        } else if !self.attitude_ok(t)
+            || self
+                .imu_ok_t
+                .is_none_or(|at| t < at || t.duration_since(at) >= GYRO_LOSS_T)
+        {
+            // The estimate's flags are its uncertainty, which only grows
+            // while samples arrive: a silent IMU leaves them as they were.
+            // So a plausible sample must be recent too.
             Some(RejectReason::EstimatorNotReady)
         } else if self.tilt_rad(t) > ARM_TILT_MAX_RAD {
             // Not on a level surface, or upside down (as PX4 and

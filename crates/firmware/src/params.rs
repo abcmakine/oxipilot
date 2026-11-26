@@ -85,6 +85,9 @@ pub fn boot() -> Params {
         (None, Ok(_)) => LOADED,
         (_, Err(oxi_params::StorageError::BadChecksum)) => STORE_INVALID,
         (_, Err(_)) if found.fell_back => STORE_INVALID,
+        // A save that was just written and does not load is a store
+        // fault, not an empty store.
+        (Some(Ok(_)), Err(_)) => STORE_INVALID,
         (_, Err(_)) => DEFAULTS,
     };
     let skipped = loaded.map_or(0, |(_, s)| s);
@@ -233,9 +236,12 @@ const _: () = assert!(
 /// Whether the table in effect can be saved (see the assertion above; kept
 /// as a run-time answer for the command handler).
 pub fn fits() -> bool {
-    TABLE
-        .latest()
-        .is_some_and(|p| p.encoded_len() <= param_flash::MAX_LEN)
+    // No store (two empty slots: the H7 tables until the FRAM store):
+    // a Save is refused instead of acknowledged and dropped.
+    layout::PARAM_SLOTS[0].length != 0
+        && TABLE
+            .latest()
+            .is_some_and(|p| p.encoded_len() <= param_flash::MAX_LEN)
 }
 
 /// Encodes the table in effect, with the OSD settings (ADR-0027), and

@@ -1,6 +1,6 @@
 # ADR-0010: HAL surface — standard traits are reused, time is `u64` µs
 
-**Status:** Accepted
+**Status:** Accepted. Note (2026-11-26): the licence direction named in the context as the second constraint (ADR-0004) went with ADR-0040 (the whole repository is BSD-3-Clause, 2026-11-24). The decision stands without it: the HAL does not depend on `core-types`, and time in the HAL is `u64` µs.
 **Date:** 2026-09-25
 
 ## Context

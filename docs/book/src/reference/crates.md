@@ -27,6 +27,7 @@
 | `platform-embassy` | `crates/platform-embassy` | BSD-3-Clause | STM32 platform, one family per build (`stm32f4`; `stm32h7` from ADR-0033 BC7d, files in `src/h7/`), outside the workspace |
 | `platform-host`, `platform-hil` | `crates/platform-*` | BSD-3-Clause | Host and HIL platforms: **empty placeholders** today |
 | `firmware` | `crates/firmware` | BSD-3-Clause | The binary (outside the workspace) |
+| `oxiboot` | `crates/oxiboot` | BSD-3-Clause | The project's own bootloader (ADR-0042; its own workspace, outside the main one; its logic is host-tested, gate `oxiboot`); see [OxiBoot](../subsystems/oxiboot.md) |
 | `sim-physics`, `sim-sensors`, `sim-vehicles` | `sim/*` | BSD-3-Clause | Physics, sensor and vehicle models (and the battery pack, `sim_vehicles::battery`) |
 | `oxi-simlink` | `sim/simlink` | BSD-3-Clause | External simulator bridge protocol |
 | `sim-runner` | `sim/runner` | BSD-3-Clause | SITL runner, MAVLink link, scenarios |
@@ -35,6 +36,7 @@
 | `logdec` | `tools/logdec` | BSD-3-Clause | Log decoder: CSV per record kind, summary, gyro spectrum; flight analyses: step responses, vibration and `GYRO_LPF_HZ` advice, oscillation, motor outputs (links the GPL log crate) |
 | `sizecheck` | `tools/sizecheck` | BSD-3-Clause | Size tool: **placeholder, not implemented yet** (the size gate is in `tools/ci/kapilar.sh`) |
 | `replay`, `paramgen`, `msp-bench` | `tools/*` | BSD-3-Clause | Log replay, parameter reference, Betaflight bench |
+| `magtable` | `tools/magtable` | BSD-3-Clause | Generates the core's world magnetic model table from the public WMM coefficient file; run by hand (see [Estimator](../subsystems/estimator.md)) |
 
 ## Directories that are not crates
 
@@ -48,6 +50,7 @@ crate:
 | `mcu/` | BSD-3-Clause | MCU capability tables for boardlint level 2: `stm32f405.toml` (per pin only the alternate functions the boards here use, timer options of motor pins, DMA request map). Written from the author's knowledge of ST's DS8626 / RM0090 and not yet compared with them line by line, so entries carry `verified = false` and boardlint warns about a board that uses them; `family/stm32h7.toml` (ADR-0033 BC7b: what the STM32H743 and H757 share, read first through `[mcu] extends`: the Cubes' pins, the DMAMUX pool and request numbers, memory regions, peripheral bases and reset flags, from `stm32-metapac`'s chip metadata, all `verified = false`), `stm32h743.toml` (one M7 core, LDO supply) and `stm32h757.toml` (the M7 and M4 cores, the default placement on the M7, the shared SRAM4 region, the SMPS supplies) |
 | `scenarios/` | BSD-3-Clause | TOML scenarios for `sim-runner --scenario` (A7): `regression/` (IMU dropout, IMU corruption, GNSS off, 10 m free fall), `battery/` (charged and empty pack, no battery sensor), `gcs/` (commanded take-off, thrust hops, ground-station link loss). The `senaryo` gate runs them all |
 | `sim/jsbsim/` | BSD-3-Clause | Not a crate: `oxi_jsbsim.py` (Python adaptor that speaks the `oxi-simlink` UDP protocol, lockstep at 1 ms, rotor model and noisy sensors), `aircraft/oxiquad/oxiquad.xml` (the JSBSim quad), `README.md`. JSBSim itself (LGPL-2.1) runs as a separate process from a venv in `target/simvenv`; the `jsbsim` gate flies the profile and replays the log with tolerance 0 |
+| `tools/blprobe/` | BSD-3-Clause | Not a crate: `blprobe.py`, a read-only question to a board's shipped bootloader over its serial port (see [Running on a board](../getting-started/board.md)) |
 | `tools/ci/kapilar.sh` | BSD-3-Clause | Not a crate: every CI gate as one bash script (`bash tools/ci/kapilar.sh [gate...]`); see [CI gates](gates.md) |
 | `extras/` | BSD-3-Clause | Optional host tools, each its own workspace outside the main one and outside the gates (ADR-0038). `extras/stick-bridge`: a radio as a USB game controller becomes the vehicle's sticks; see [Sticks from a radio on USB](../guides/stick-bridge.md) |
 | `docs/` | - | This guide (`docs/book`), ADRs (`docs/adr`), the plan (`docs/plan`), work packages (`docs/work-packages.md`), licensing and clean-room policy, ideas backlog |

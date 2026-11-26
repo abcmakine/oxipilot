@@ -248,6 +248,7 @@ impl Parser {
             match self.try_frame() {
                 Step::Frame(f) => return Some(f),
                 Step::NeedMore => return None,
+                Step::Skipped => {}
                 // Wrong sync: shift by one byte and rescan the buffer at
                 // once (complete frames may already be inside).
                 Step::Bad => self.resync(1),
@@ -267,6 +268,7 @@ impl Parser {
             match self.try_frame() {
                 Step::Frame(f) => return Some(f),
                 Step::NeedMore if self.n == 0 => return None,
+                Step::Skipped => {}
                 Step::NeedMore | Step::Bad => self.resync(1),
             }
         }
@@ -288,16 +290,36 @@ impl Parser {
         } else {
             0
         };
+        if self.buf[2] & !INCOMPAT_SIGNED != 0 {
+            // MAVLink 2: a frame with an incompatibility flag the receiver
+            // does not know is not to be read.
+            return Step::Bad;
+        }
         let total = HEADER_LEN + len + 2 + sig;
         if self.n < total {
             return Step::NeedMore;
         }
         let msgid = u32::from_le_bytes([self.buf[7], self.buf[8], self.buf[9], 0]);
-        let ok = known_crc_extra(msgid).is_some_and(|extra| {
-            let c = crc_accumulate(extra, crc(&self.buf[1..HEADER_LEN + len]));
-            c.to_le_bytes() == [self.buf[HEADER_LEN + len], self.buf[HEADER_LEN + len + 1]]
-        });
-        if !ok {
+        let Some(extra) = known_crc_extra(msgid) else {
+            // A message this build does not know cannot be checked. Stepping
+            // one byte into it takes an STX inside its payload for a header
+            // and waits for the length that claims, holding back the frames
+            // behind it. A frame-shaped run followed by the next STX is
+            // dropped whole; the byte after it decides.
+            return match self.buf[..self.n].get(total) {
+                // (A frame that fills the buffer has no byte after it.)
+                None if total < self.buf.len() => Step::NeedMore,
+                Some(&STX_V2) => {
+                    self.dropped = self.dropped.saturating_add(1);
+                    self.buf.copy_within(total..self.n, 0);
+                    self.n -= total;
+                    Step::Skipped
+                }
+                _ => Step::Bad,
+            };
+        };
+        let c = crc_accumulate(extra, crc(&self.buf[1..HEADER_LEN + len]));
+        if c.to_le_bytes() != [self.buf[HEADER_LEN + len], self.buf[HEADER_LEN + len + 1]] {
             return Step::Bad;
         }
         let mut payload = [0u8; 255];
@@ -351,6 +373,8 @@ impl Parser {
 enum Step {
     Frame(Frame),
     NeedMore,
+    /// An unknown message was dropped whole: look again.
+    Skipped,
     Bad,
 }
 
@@ -509,7 +533,7 @@ impl SysStatus {
         let ca = current_a
             .filter(|a| a.is_finite())
             .map_or(-1, |a| (a * 100.0 + 0.5).clamp(0.0, 32_767.0) as i16);
-        let present = if voltage_v.is_some() {
+        let present = if mv != u16::MAX {
             Self::SENSOR_BATTERY
         } else {
             0
@@ -819,14 +843,18 @@ impl ManualControl {
     /// The joystick as four RC channels (AETR, µs, 1000..2000): roll from
     /// `y`, pitch from `x` (forward = stick up), throttle from `z`
     /// (0..1000), yaw from `r` (clockwise). Out-of-range axes are clamped.
+    /// An axis at `i16::MAX` is MAVLink's "this axis is invalid": it reads
+    /// as the stick let go (centred; the throttle at the bottom), never as
+    /// full deflection.
     #[must_use]
     pub fn sticks(&self) -> [u16; 4] {
         let ch = |v: i32| u16::try_from(v.clamp(1000, 2000)).unwrap_or(1500);
+        let axis = |v: i16| if v == i16::MAX { 0 } else { i32::from(v) };
         [
-            ch(1500 + i32::from(self.y) / 2),
-            ch(1500 + i32::from(self.x) / 2),
-            ch(1000 + i32::from(self.z)),
-            ch(1500 + i32::from(self.r) / 2),
+            ch(1500 + axis(self.y) / 2),
+            ch(1500 + axis(self.x) / 2),
+            ch(1000 + axis(self.z)),
+            ch(1500 + axis(self.r) / 2),
         ]
     }
 }

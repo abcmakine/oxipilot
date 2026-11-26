@@ -1,6 +1,6 @@
 # Firmware — notes for a session working here
 
-Outside the main workspace: build from this folder. `src/main.rs` is 3200
+Outside the main workspace: build from this folder. `src/main.rs` is 3400
 lines; search it, do not read it whole.
 
 ## Build

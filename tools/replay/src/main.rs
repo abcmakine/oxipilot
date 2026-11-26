@@ -107,6 +107,9 @@ fn main() -> ExitCode {
 
     if damaged {
         ExitCode::from(2)
+    } else if r.compared == 0 {
+        println!("result        : nothing compared (the log holds no step with its output)");
+        ExitCode::from(2)
     } else if r.mismatch_count > 0 || unknown.count > 0 {
         ExitCode::from(1)
     } else {

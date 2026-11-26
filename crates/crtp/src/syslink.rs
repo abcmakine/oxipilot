@@ -234,7 +234,13 @@ impl Parser {
             State::Len => {
                 if usize::from(byte) > MTU {
                     self.stats.too_long = self.stats.too_long.wrapping_add(1);
-                    self.state = State::Start1;
+                    // The byte may itself start the real frame (as after a
+                    // bad checksum).
+                    self.state = if byte == START[0] {
+                        State::Start2
+                    } else {
+                        State::Start1
+                    };
                     return None;
                 }
                 self.len = byte;

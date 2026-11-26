@@ -19,11 +19,15 @@ As of 2026-11-21 (the entries below keep the dates they were written on):
 
 - 2026-11-26: first start of the firmware on the Cube Orange under its
   shipped bootloader (ADR-0033 BC7g, DL229): USB enumerates 0.5 s after
-  start, the loop runs at 1 kHz (73 us worst, 0 overruns), heartbeat and
+  start, the loop runs at 1 kHz (73 us worst as the board reported it,
+  about 31 us corrected: that firmware counted microseconds with the
+  F405's clock constant, fixed in d97d54b; 0 overruns), heartbeat and
   status texts reach OxiDeck, a reboot command returns through the
   bootloader. It needed the firmware to undo the core and clock state
-  the bootloader hands over. The sensors do not answer yet (IMU, barometer,
-  compass: BC7f's bring-up is not checked on the board).
+  the bootloader hands over. The sensors did not answer at that start; since
+  the SPI start-up fix of the same day (BC7h, DL231) the ICM-20602 on
+  SPI4 and the MS5611 on SPI1 answer. The other two IMUs and the second
+  barometer were not exercised; the compass is not read.
 - 2026-11-26: the GEPRC F405 starts through the project's own bootloader
   (OxiBoot, ADR-0042 OB4): installed through the ROM loader, updated
   through OxiBoot over USB DFU, its 106 parameters unchanged; it runs
@@ -101,6 +105,17 @@ Rules that hold for every step: check the ADRs and the plan before writing
 code and state any deviation first; the book page changes in the same PR;
 measure on the board, do not estimate; propellers off for anything with a
 battery on the bench.
+
+**Packages that are not in the tables below.** Three pieces of work
+started on 2026-11-24 and 2026-11-25 keep their staged plan and their
+notes inside their ADR, not here and not in `docs/work-packages.md`:
+the estimator that follows EKF2 (ADR-0041, packages E1 to E10), the
+project's own bootloader (ADR-0042, OB1 to OB10) and the parameters
+beside their modules (ADR-0043, PM1 to PM6). The H7 port's packages
+(BC7a to BC7g) are in ADR-0033; the row BC7 below points there. Mind the
+ids: ADR-0041's E1 to E10 are not the steps E1 to E21 of Phase E in this
+file. In the decision log both are written bare: "E1" in DL8 is this
+file's step, "E1" in DL92 is the estimator's package.
 
 ---
 
@@ -241,8 +256,8 @@ Goal: other people can use it. Runs partly in parallel with C and D.
 | E9 | Driver set | SBUS, BMP280 on hardware, an I2C IMU and an SPI barometer (firmware types allow both buses) | code, board |
 | E10 | In-air restart policy | Decision and ADR: what happens after a watchdog reset in flight | owner, code |
 | E11 | HIL bench | `platform-hil` runs the firmware against the simulator | code, owner |
-| E12 | Firmware build in CI | The F405 image is built and size-checked on every PR | code |
-| E13 | Translate the project plan | `docs/plan/project-plan.md` in English | code |
+| E12 | Firmware build in CI | The F405 image is built and size-checked on every PR. State 2026-11-26: built and size-checked by the local gates `boyut` (F405) and `h7` (H743), run by the coordinator before a merge; not on every PR by a machine, since GitHub Actions is off (2026-11-20) | code |
+| E13 | Translate the project plan | `docs/plan/project-plan.md` in English. Done: the file is in English (seen 2026-11-26) | code |
 | E14 | ESC identification (ADR-0018) | On a ground-station command each ESC is asked over its motor wire (bootloader, read-only) and reported: firmware family, version, layout, MCU, one line per ESC; arming blocked during it and 5 s after; checked with a battery (bench procedure in the ESC link page) | code, board |
 | E15 | Stock ESC tools over USB (ADR-0018) | esc-configurator and the AM32 configurator read and write ESC settings through our USB port (MSP 4-way passthrough); interlocks reviewed for writes | code, board |
 | E16 | OxiDeck ESC card | OxiDeck shows E14's results per output (read-only); settings stay in the stock tools | code |
