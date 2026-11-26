@@ -67,8 +67,12 @@ pub struct Report {
     pub mismatch_count: u64,
     /// Details of the first [`MAX_REPORTED`] mismatches.
     pub mismatches: Vec<Mismatch>,
-    /// Bytes skipped because they were corrupt or partial.
-    pub skipped_bytes: usize,
+    /// Bytes that belong to no valid frame and are not erased flash:
+    /// corrupt or partial records.
+    pub damaged_bytes: usize,
+    /// Erased bytes (`0xFF`) between frames: the unwritten end of each
+    /// storage unit of a log read back from flash. Not damage.
+    pub erased_bytes: usize,
     /// Records with a valid CRC whose payload could not be decoded.
     pub decode_errors: u64,
     /// `Outputs` records with no step record before them.
@@ -85,10 +89,18 @@ impl Report {
     pub const fn is_clean(&self) -> bool {
         self.compared > 0
             && self.mismatch_count == 0
-            && self.skipped_bytes == 0
+            && self.damaged_bytes == 0
             && self.decode_errors == 0
             && self.orphan_outputs == 0
             && self.unknown_params.count == 0
+    }
+
+    /// Whether the log itself is damaged: bytes that are neither a frame
+    /// nor erased flash, a record that does not decode, an output with no
+    /// step. Erased unit ends are not damage.
+    #[must_use]
+    pub const fn log_damaged(&self) -> bool {
+        self.damaged_bytes > 0 || self.decode_errors > 0 || self.orphan_outputs > 0
     }
 }
 
@@ -128,7 +140,8 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
         compared: 0,
         mismatch_count: 0,
         mismatches: Vec::new(),
-        skipped_bytes: 0,
+        damaged_bytes: 0,
+        erased_bytes: 0,
         decode_errors: 0,
         orphan_outputs: 0,
         unknown_frames: 0,
@@ -188,7 +201,8 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
             _ => rep.unknown_frames += 1,
         }
     }
-    rep.skipped_bytes = frames.skipped();
+    rep.damaged_bytes = frames.damaged();
+    rep.erased_bytes = frames.erased();
     Ok(rep)
 }
 

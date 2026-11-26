@@ -376,6 +376,35 @@ opens the port as a file like `msp-bench` (on Linux after
 `stty raw -echo`) and relies on the board's telemetry to keep reads
 short. Close the ground station first: a serial port has one user.
 
+## What a reader skips: erased bytes and damage
+
+`oxi_log::Frames` reads frames and counts the bytes between them in two
+kinds (DL250):
+
+- **Erased** (`Frames::erased`): a run of `0xFF` that starts where a
+  frame ended. That is the end of a storage unit no frame fitted into: a
+  flash log of more than one unit always has some. It is not damage.
+- **Damaged** (`Frames::damaged`): every other byte that belongs to no
+  valid frame (a cut record, a bad CRC, a bad page). Once a gap holds one
+  such byte the rest of the gap is damage too, `0xFF` included: flash
+  does not go back to erased in the middle of written bytes.
+
+`replay` prints both and treats only the second as a fault; `logdec
+--summary` prints them as `erased` and `corrupt` (and counts the unit
+heads of a raw dump apart).
+
+## `replay`
+
+```sh
+cargo run --release -p replay -- target/u.oxl [--tol X]
+```
+
+Exit code 0: every compared output is identical (within `--tol`). 1:
+mismatches, or the log names parameters this build does not have. 2: the
+log cannot be judged: unreadable, no header, another schema, `LOG_MODE`
+1, damaged bytes, a record that does not decode, an output without its
+step, or nothing compared.
+
 ## `logdec`
 
 Reads every log: SITL replay logs, board logs in `LOG_MODE` 1 and 2 as

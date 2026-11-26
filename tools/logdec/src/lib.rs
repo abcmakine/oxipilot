@@ -137,17 +137,24 @@ pub const fn log_mode_name(v: i32) -> &'static str {
     }
 }
 
+/// Classifies the bytes between two frames by the rule of
+/// `oxi_log::Frames`: a run of `0xFF` is erased flash only where it starts
+/// at a frame's end or a unit head; after a corrupt byte the rest of the
+/// gap is corrupt, erased-looking bytes included.
 fn classify_gap(gap: &[u8], c: &mut Counts) {
     let mut i = 0;
+    let mut corrupt = false;
     while i < gap.len() {
-        if gap[i] == 0xFF {
-            c.erased_bytes += 1;
-            i += 1;
-        } else if gap[i..].starts_with(&UNIT_MAGIC) && gap.len() - i >= UNIT_HEAD {
+        if gap[i..].starts_with(&UNIT_MAGIC) && gap.len() - i >= UNIT_HEAD {
             c.unit_heads += 1;
             i += UNIT_HEAD;
+            corrupt = false;
+        } else if gap[i] == 0xFF && !corrupt {
+            c.erased_bytes += 1;
+            i += 1;
         } else {
             c.corrupt_bytes += 1;
+            corrupt = true;
             i += 1;
         }
     }

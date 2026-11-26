@@ -77,11 +77,11 @@ fn main() -> ExitCode {
     if r.mismatch_count > r.mismatches.len() as u64 {
         println!("  ... (first {} shown)", r.mismatches.len());
     }
-    let damaged = r.skipped_bytes > 0 || r.decode_errors > 0 || r.orphan_outputs > 0;
-    if damaged || r.unknown_frames > 0 {
+    let damaged = r.log_damaged();
+    if damaged || r.unknown_frames > 0 || r.erased_bytes > 0 {
         println!(
-            "log           : skipped {} B, undecodable {}, orphan outputs {}, unknown kinds {}",
-            r.skipped_bytes, r.decode_errors, r.orphan_outputs, r.unknown_frames
+            "log           : damaged {} B, erased {} B (unit ends, not damage), undecodable {}, orphan outputs {}, unknown kinds {}",
+            r.damaged_bytes, r.erased_bytes, r.decode_errors, r.orphan_outputs, r.unknown_frames
         );
     }
 

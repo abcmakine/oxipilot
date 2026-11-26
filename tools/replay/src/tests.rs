@@ -257,7 +257,7 @@ fn corrupt_log_is_reported_and_the_rest_runs() {
     let middle = log.len() / 2;
     log[middle] ^= 0xFF;
     let r = replay(&log, DEFAULT_TOL).unwrap();
-    assert!(r.skipped_bytes > 0);
+    assert!(r.damaged_bytes > 0);
     assert!(!r.is_clean());
     // Everything was compared except a single corrupt frame.
     assert!(r.compared >= 498, "{}", r.compared);
@@ -301,5 +301,49 @@ fn a_log_with_nothing_to_compare_is_not_called_identical() {
     let log = hand_built_log(&[], |_, _| {});
     let r = replay(&log, DEFAULT_TOL).unwrap();
     assert_eq!(r.compared, 0);
+    assert!(!r.is_clean());
+}
+
+/// The log as a download from flash gives it (`oxi_log::download`): the
+/// frames laid into storage units of `body` bytes, none crossing a unit,
+/// the unwritten end of every unit but the last still erased (`0xFF`).
+fn as_flash_units(log: &[u8], body: usize) -> Vec<u8> {
+    let base = log.as_ptr() as usize;
+    let mut out = Vec::new();
+    for f in Frames::new(log) {
+        let start = f.payload.as_ptr() as usize - base - 5;
+        let frame = &log[start..start + f.payload.len() + oxi_log::FRAME_OVERHEAD];
+        assert!(frame.len() <= body);
+        let used = out.len() % body;
+        if used + frame.len() > body {
+            out.resize(out.len() + body - used, 0xFF);
+        }
+        out.extend_from_slice(frame);
+    }
+    out
+}
+
+#[test]
+fn a_log_read_from_several_flash_units_is_not_called_damaged() {
+    let log = sitl_log(0.5, 1);
+    let flash = as_flash_units(&log, 4080);
+    assert!(flash.len() > 3 * 4080, "the image spans several units");
+    let r = replay(&flash, DEFAULT_TOL).unwrap();
+    assert!(r.erased_bytes > 0);
+    assert_eq!(r.damaged_bytes, 0);
+    assert!(!r.log_damaged());
+    assert!(r.compared >= 499, "{}", r.compared);
+    assert!(r.is_clean());
+}
+
+#[test]
+fn damage_in_a_log_read_from_flash_is_still_damage() {
+    let log = sitl_log(0.5, 1);
+    let mut flash = as_flash_units(&log, 4080);
+    flash[4080 + 2000] ^= 0x55;
+    let r = replay(&flash, DEFAULT_TOL).unwrap();
+    assert!(r.erased_bytes > 0);
+    assert!(r.damaged_bytes > 0);
+    assert!(r.log_damaged());
     assert!(!r.is_clean());
 }
