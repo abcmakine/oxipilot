@@ -29,7 +29,6 @@
 #   master) has no driver path: the icm20948 driver reads accel and gyro.
 # - The IMU heater is driven by the IO co-processor (no heater pin on the
 #   H743); this firmware has no co-processor driver (ADR-0033 question 5).
-# - The FRAM (parameter storage) has no driver yet (ADR-0033 question 2).
 #
 # Not expressible in this schema, so not here:
 # - microSD on SDMMC1 (PC8..PC12, PD2): no SDMMC bus kind.
@@ -154,9 +153,9 @@ bus = "i2c2"
 addr = 0x0E
 
 [storage.params]
-kind = "fram"         # hwdef: ramtron on SPI2; the size is read from the chip
+kind = "fram"         # PX4 px4_mtd.cpp: an FM25V02A (32 KB) on the FMU, all of it the parameter partition; the size is read from the chip
 bus = "spi2"
-cs = "PD10"           # hwdef FRAM_CS
+cs = "PD10"           # PX4 boards/cubepilot/cubeorange/src/spi.cpp: FRAM_CS
 
 [heater]
 coprocessor = true    # hwdef: HAL_HAVE_IMU_HEATER with no heater pin (BRD_HEAT_TARG)

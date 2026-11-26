@@ -805,14 +805,19 @@ writes = ["escid"]
 share = "core"
 
 [[shared]]
-statics = ["platform_embassy::param_flash::PENDING"]
+# The H7 file (`h7/param_flash.rs`, the FRAM store) keeps the same request.
+statics = ["platform_embassy::param_flash::PENDING",
+           "platform_embassy::h7::param_flash::PENDING"]
 writes = ["hover_save", "mavlink_usb", "radio_link"]
 reads = ["boot"]
 share = "core"
 work = "a static mut (reset-surviving save request, oxi_params::store::Carry with its CRC) filled through one &mut by hover_save or the links; its SAFETY note assumes one I/O executor: one writer task"
 
 [[shared]]
-statics = ["platform_embassy::param_flash::CURRENT"]   # the store slot chosen at boot and its record places (ADR-0034)
+# The store slot chosen at boot and its record places (ADR-0034); on the H7
+# STORE also holds the FRAM, its state and the RAM copy of both slots.
+statics = ["platform_embassy::param_flash::CURRENT",
+           "platform_embassy::h7::param_flash::STORE"]
 writes = ["boot"]
 share = "image"
 

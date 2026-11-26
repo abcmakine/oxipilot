@@ -255,6 +255,19 @@ pub fn open(slots: &[Sector; 2]) -> Selection {
     sel
 }
 
+/// Whether this MCU table gives the board a store a Save can write (two
+/// sectors; the H7 module answers for its FRAM).
+#[must_use]
+pub fn available(slots: &[Sector; 2]) -> bool {
+    slots[0].length != 0
+}
+
+/// A line on the store for the status text: nothing on this family (the
+/// boot line says it all), so `false`. The H7 module names its FRAM.
+pub fn describe(_out: &mut impl core::fmt::Write) -> bool {
+    false
+}
+
 /// Record `k` of the slot [`open`] chose, as the trailer placed it.
 fn current(k: usize) -> &'static [u8] {
     let w = |i: usize| CURRENT[i].load(Ordering::Relaxed);

@@ -274,7 +274,7 @@ erased.
 - **F4 only.** The store programs single 32-bit words and reads torn
   ones; an H7 or G4 flash cannot (one 256- or 64-bit ECC word is
   programmed once, a torn one is a bus fault). The H7 keeps its
-  parameters in the FRAM (ADR-0033).
+  parameters in the board's FRAM ([below](#on-the-h7-the-fram)).
 
 Tests (`crates/params/src/store/tests.rs`): a fake flash obeying NOR
 rules cuts the power at every erase and every word of a save, leaving
@@ -317,3 +317,56 @@ check, Save`). Recovery without reflashing:
 3. The board resets and writes the table; when the write succeeds the
    boot outcome is "saved and loaded" and the fault is gone. If it fails
    again a flash sector of the store is suspect.
+
+## On the H7: the FRAM
+
+The H7 MCU tables have no `[param_store]`: the Cube keeps its
+parameters in the FRAM on SPI2 (`[storage.params] kind = "fram"` in
+`boards/cube-orange.toml`), as PX4 does on that board (DL289). The
+store is the same: the two slots, the trailer, the record layout and the
+save across a reset of `oxi_params::store`, so the boot lines, the arm
+refusals and the recovery above are the same on both families.
+
+- **The chip.** `oxi_drivers::fram` reads the device id (`0x9F`) and
+  takes the size from it: Cypress/Infineon FM25V (the Cube's FM25V02A,
+  32 KB) and Fujitsu MB85RS. Nothing else is taken for an FRAM. The
+  bus starts at the fastest clock at or under 30 MHz (PX4's start;
+  25 MHz from the 100 MHz kernel clock) and halves after every failed
+  id read, down to 3 MHz. A `size` in the board file can only make the
+  store smaller than the chip.
+- **Where.** Slot 0 at the chip's first byte, slot 1 right after it
+  (4656 B each: payload and trailer), so 9312 B of a 32 KB chip are
+  used. A chip too small for two slots is no store.
+- **When.** The FRAM is found after the clocks and the board's rails are
+  up (`store_h7::attach`), then the parameters load (`params::boot`),
+  still before the watchdog and the control loop. A Save resets and is
+  written at the next boot, as on the F4, so no FRAM access ever runs
+  beside the control step, and a parameter taken at boot (`BRD_*`,
+  ADR-0045) applies after the Save's restart.
+- **Power-safe.** An FRAM byte is written when its command completes
+  and needs no erase; the store's "erase" writes `0xFF` over the slot.
+  Every write is read back from the chip into the RAM copy the store
+  logic reads, and a byte the chip did not keep (write-protected, a bus
+  fault) fails the save as a flash error does: the slot saved before
+  stays current.
+- **No FRAM.** Without an FRAM entry in the board image, or when the id
+  read names no known chip, the board runs on its defaults, as before,
+  and a Save is refused (`MAV_RESULT_FAILED`). The second parameter
+  status line names the store: `params: FRAM Cypress 32 KB at 25 MHz`,
+  or why there is none (`params: no FRAM found (id byte 0x..)`,
+  `params: FRAM bus not set up`, `params: no store in the board image`,
+  `params: FRAM of N B too small`, `params: FRAM read failed`).
+- **Another autopilot's data.** A Cube that ran ArduPilot or PX4 holds
+  their parameters in the same chip. Our first Save overwrites its first
+  9312 B: keep the previous autopilot's parameter file before saving
+  (ADR-0033 BC7e, bench step B1). Until that first Save the chip is only
+  read, and foreign data loads as "nothing stored".
+
+Tests (`crates/drivers/src/fram/tests.rs`): ids of the FM25V02A,
+FM25V10, MB85RS256B and MB85RS1MT (size, address bytes) and of no chip,
+a NOR flash and unknown densities; a write sends its own write enable;
+three address bytes above 64 KB; nothing past the chip; the store on a
+simulated chip that loses power after any byte of a save: the next boot
+loads the old table or the new one, never anything else; a chip that
+keeps no write fails the save and keeps the old table; foreign data loads
+as nothing stored.

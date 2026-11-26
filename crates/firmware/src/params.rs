@@ -54,7 +54,8 @@ const NEWER_FORMAT: u8 = 10;
 static BOOT_SKIPPED: AtomicU16 = AtomicU16::new(0);
 
 // Every slot of the MCU table holds the payload and its trailer, or the
-// table has no store (two empty slots: the H7 tables until the FRAM store).
+// table has no store (two empty slots: the H7 tables, whose store is the
+// board's FRAM, `store_h7`).
 const _: () = assert!(
     (layout::PARAM_SLOTS[0].length >= param_flash::SLOT_LEN
         && layout::PARAM_SLOTS[1].length >= param_flash::SLOT_LEN)
@@ -216,6 +217,9 @@ pub fn boot_status(out: &mut impl core::fmt::Write, second_line: bool) {
     let skipped = BOOT_SKIPPED.load(Ordering::Relaxed);
     let _ = if second_line && skipped > 0 {
         write!(out, "params: {skipped} stored values not applied")
+    } else if second_line && param_flash::describe(out) {
+        // The store itself (the H7's FRAM: which chip, or why none).
+        Ok(())
     } else {
         out.write_str(boot_text())
     };
@@ -249,9 +253,9 @@ const _: () = assert!(
 /// Whether the table in effect can be saved (see the assertion above; kept
 /// as a run-time answer for the command handler).
 pub fn fits() -> bool {
-    // No store (two empty slots: the H7 tables until the FRAM store):
-    // a Save is refused instead of acknowledged and dropped.
-    layout::PARAM_SLOTS[0].length != 0
+    // No store (no sectors on the F4, no FRAM found on the H7): a Save is
+    // refused instead of acknowledged and dropped.
+    param_flash::available(&layout::PARAM_SLOTS)
         && TABLE
             .latest()
             .is_some_and(|p| p.encoded_len() <= param_flash::MAX_LEN)
