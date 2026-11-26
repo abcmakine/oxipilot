@@ -78,10 +78,13 @@ pub struct Report {
 }
 
 impl Report {
-    /// Whether the log is intact and the re-run is identical (within tolerance).
+    /// Whether the log is intact and the re-run is identical (within
+    /// tolerance). A log with no output compared proves nothing and is
+    /// not clean.
     #[must_use]
     pub const fn is_clean(&self) -> bool {
-        self.mismatch_count == 0
+        self.compared > 0
+            && self.mismatch_count == 0
             && self.skipped_bytes == 0
             && self.decode_errors == 0
             && self.orphan_outputs == 0
