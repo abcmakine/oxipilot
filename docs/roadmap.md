@@ -24,8 +24,10 @@ As of 2026-11-21 (the entries below keep the dates they were written on):
   F405's clock constant, fixed in d97d54b; 0 overruns), heartbeat and
   status texts reach OxiDeck, a reboot command returns through the
   bootloader. It needed the firmware to undo the core and clock state
-  the bootloader hands over. The sensors do not answer yet (IMU, barometer,
-  compass: BC7f's bring-up is not checked on the board).
+  the bootloader hands over. The sensors did not answer at that start; since
+  the SPI start-up fix of the same day (BC7h, DL231) the ICM-20602 on
+  SPI4 and the MS5611 on SPI1 answer. The other two IMUs and the second
+  barometer were not exercised; the compass is not read.
 - 2026-11-26: the GEPRC F405 starts through the project's own bootloader
   (OxiBoot, ADR-0042 OB4): installed through the ROM loader, updated
   through OxiBoot over USB DFU, its 106 parameters unchanged; it runs

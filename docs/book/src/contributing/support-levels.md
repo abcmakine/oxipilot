@@ -19,9 +19,13 @@ hops, no real flight yet) and the owner's Cube Orange
 (`boards/cube-orange.toml`, STM32H743, ADR-0033). On the Cube the
 firmware is built by the `h7` gate and started for the first time on
 2026-11-26 (ADR-0033 "BC7g notes", DL229): USB, the 1 kHz loop, the
-heartbeat and a reboot through the bootloader were seen; its sensors
-(IMU, barometer, compass) did not answer, so the sensor and bus code of
-BC7f has not yet been seen working on the board. Its board file was
+heartbeat and a reboot through the bootloader were seen. Since the SPI
+start-up fix of the same day (ADR-0033 "BC7h notes", DL231) the
+ICM-20602 on SPI4 passes its probe and gives samples and the MS5611 on
+SPI1 gives a pressure, both with no errors. The other two IMUs and the
+second barometer were not exercised, and the compass is not read (no
+external one was attached; the firmware does not read the board's own
+yet). Its board file was
 written when no firmware existed for it: wiring from ArduPilot's hwdef,
 matched with a read-only USB read of the board under ArduPilot.
 `boards/ornek-f405.toml` is an example. `boards/cube-orange-plus.toml`
