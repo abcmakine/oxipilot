@@ -579,6 +579,9 @@ pub struct Autopilot {
     imu_lost: bool,
     /// `Event::SensorTimeout` was raised for the IMU's present silence.
     imu_reported: bool,
+    /// `Event::SensorRejected` was raised for the present run of IMU
+    /// samples stamped after their step.
+    imu_future_said: bool,
     /// The first step's time (an IMU that never answered is timed from it).
     first_t: Option<Timestamp>,
     /// The IMU that last gave a plausible sample (named by a time-out).
@@ -725,6 +728,7 @@ impl Autopilot {
             in_air: false,
             imu_lost: true,
             imu_reported: false,
+            imu_future_said: false,
             first_t: None,
             imu_id: core_types::SensorId(0),
             gyro_cal: None,
@@ -906,6 +910,22 @@ impl Autopilot {
         self.imu_lost = silent;
         self.imu_reported &= silent;
         for s in input.imu {
+            if s.t > t {
+                // Stamped after the step that brings it: the estimator
+                // refuses it (and counts it). Said once per run of them, so
+                // a caller that stamps wrongly sees why the IMU goes silent.
+                if !self.imu_future_said {
+                    self.imu_future_said = true;
+                    out.events.push(
+                        t,
+                        Event::SensorRejected {
+                            id: s.id,
+                            kind: SensorKind::Imu,
+                        },
+                    );
+                }
+                continue;
+            }
             self.accel_z_mps2 = s.accel_mps2.z;
             self.accel_mps2 = s.accel_mps2;
             if s.accel_clipped {
@@ -913,6 +933,7 @@ impl Autopilot {
             }
             if s.is_plausible() {
                 self.imu_id = s.id;
+                self.imu_future_said = false;
                 if let Some(c) = self.gyro_cal.as_mut() {
                     c.add(s.gyro_rps);
                 }

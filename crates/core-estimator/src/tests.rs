@@ -911,6 +911,7 @@ fn a_sample_stamped_in_the_future_is_refused_and_does_not_mute_the_imu() {
     // Stamped ten seconds ahead of the step that brings it.
     still_sample(&mut est, now, now + 10_000_000);
     assert_eq!(est.nav, before, "the future sample did not enter");
+    assert_eq!(est.imu_future_stamps(), 1, "and it is counted");
     // The samples after it are taken as before: the attitude stays valid
     // and the filter keeps integrating (a turn shows).
     sc.k += 1;

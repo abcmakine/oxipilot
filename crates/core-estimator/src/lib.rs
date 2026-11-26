@@ -317,6 +317,9 @@ pub struct Estimator {
     /// The body rate of the last sample the filter took, bias removed,
     /// rad/s: one end of a gap in the samples ([`GAP_RATE_MARGIN_RPS`]).
     last_rate_rps: Vec3,
+    /// IMU samples refused for a stamp after their step
+    /// ([`Estimator::imu_future_stamps`]).
+    imu_future_stamps: u32,
     gyro_raw: Vec3,
     /// Accelerometer calibration: `(raw - offset) * scale` per axis.
     accel_offset: Vec3,
@@ -459,6 +462,7 @@ impl Estimator {
             last_imu_t: None,
             imu_seen_t: None,
             last_rate_rps: Vec3::ZERO,
+            imu_future_stamps: 0,
             gyro_raw: Vec3::ZERO,
             accel_offset: Vec3::ZERO,
             accel_scale: Vec3::new(1.0, 1.0, 1.0),
@@ -691,9 +695,10 @@ impl Estimator {
             rep.diverged = true;
             // The filter starts again; when the IMU last answered is a fact
             // about the sensor, not about the filter, and is kept.
-            let seen = self.imu_seen_t;
+            let (seen, future) = (self.imu_seen_t, self.imu_future_stamps);
             *self = Self::new(self.cfg);
             self.imu_seen_t = seen;
+            self.imu_future_stamps = future;
         }
         // The uncertainty's level check, with PX4's hysteresis: valid under
         // `EPH_VALID_M`, kept up to `EPH_KEEP_FACTOR` times it.
@@ -770,6 +775,14 @@ impl Estimator {
         s
     }
 
+    /// How many IMU samples were refused for a stamp after the step that
+    /// brought them (since the filter was made; a restart keeps it). They
+    /// are not usable: a driver that stamps every sample so goes silent.
+    #[must_use]
+    pub const fn imu_future_stamps(&self) -> u32 {
+        self.imu_future_stamps
+    }
+
     /// How long ago the IMU last gave a usable sample, µs, at the step time
     /// `t`: `i64::MAX` if it never did, 0 for a `t` before it (no step
     /// runs with one: the core refuses a time that goes back). A sample
@@ -836,7 +849,9 @@ impl Estimator {
         if s.t > t {
             // Stamped after the step that brings it: refused. Taken, it
             // would be the newest stamp and every sample after it would
-            // count as old until time caught up with it.
+            // count as old until time caught up with it. Counted, so a
+            // caller that stamps wrongly can see why its IMU is silent.
+            self.imu_future_stamps = self.imu_future_stamps.saturating_add(1);
             return;
         }
         if !s.is_plausible() || s.gyro_clipped {

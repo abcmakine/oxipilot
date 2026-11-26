@@ -3543,6 +3543,46 @@ fn disarmed_a_silence_is_reported_after_a_second_and_arming_waits_for_the_attitu
 }
 
 #[test]
+fn samples_stamped_after_their_step_are_refused_and_said_so_once() {
+    let mut a = flying_in(FlightMode::Stabilize);
+    let rejected = |o: &Outputs| {
+        events(o)
+            .filter(|e| {
+                *e == Event::SensorRejected {
+                    id: SensorId(0),
+                    kind: SensorKind::Imu,
+                }
+            })
+            .count()
+    };
+    // A driver that stamps every sample 2 ms ahead of the step.
+    let mut said = 0;
+    let mut timeouts = 0;
+    for k in 502..1600u64 {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::ZERO);
+        s.t = t((k + 2) * 1000);
+        s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+        let o = a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                rc: Some(rc8(1600, 2000, 1000)),
+                ..Inputs::empty()
+            },
+        );
+        said += rejected(&o);
+        timeouts += imu_timeouts(&o);
+    }
+    // Said once, then the silence it makes is reported and acted on as
+    // any other: the disarm at 1 s does not come unexplained.
+    assert_eq!(said, 1);
+    assert_eq!(timeouts, 1);
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert_eq!(a.estimator.imu_future_stamps(), 1098);
+}
+
+#[test]
 fn the_imu_loss_is_reported_even_when_the_step_overflows_its_event_queue() {
     let mut a = flying_in(FlightMode::Stabilize);
     for k in 502..=551 {
