@@ -3244,3 +3244,36 @@ fn a_failsafe_hold_does_not_hand_back_a_mode_that_needs_the_attitude_it_lost() {
     assert!(events(&o).any(|e| e == Event::RcRestored));
     assert_eq!(a.mode(), FlightMode::SafetyOverride);
 }
+
+#[test]
+fn arming_is_refused_while_the_imu_is_silent() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    // The IMU stops delivering samples (a driver fault): the estimate's
+    // flags stay as they were, nothing predicts it any more.
+    let mut o = Outputs::default();
+    for k in 500..2500 {
+        o = a.step(
+            t(k * 1000),
+            &Inputs {
+                rc: Some(rc(1000)),
+                ..Inputs::empty()
+            },
+        );
+    }
+    assert!(o.state.flags.supports_attitude_control());
+    assert_eq!(
+        a.arm_refusal(t(2_500_000)),
+        Some(RejectReason::EstimatorNotReady)
+    );
+    let arm = [cmd(CommandSource::Rc, Command::Arm)];
+    let _ = a.step(
+        t(2_500_000),
+        &Inputs {
+            commands: &arm,
+            rc: Some(rc(1000)),
+            ..Inputs::empty()
+        },
+    );
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}
