@@ -51,6 +51,28 @@ serves air, land and sea vehicles - only measurement models change.
   steady rate under a constant wash. No parameter: the table had two
   free slots (one since `ARM_POS_REQ`) and both references default to 4 m, which the bench's
   offset is well inside.
+- **A silent IMU (DL260, DL261):** the attitude flag is the attitude's
+  uncertainty, and that only moves when a sample arrives. So the flag also
+  needs a usable sample within `max_imu_gap_us`, **50 ms**, counted on the
+  step's time (`Estimator::imu_silent`, `imu_age_us`): the longest
+  interval the filter integrates across, 50 missed samples at the 1 kHz
+  step. Usable is: taken by the filter, or marked clipped by its driver
+  with plausible values (the sensor answers). Not usable: a non-finite
+  sample, one beyond any gyro's range, one whose stamp does not advance (a
+  driver repeating itself), and one stamped after the step that brings it,
+  which is refused (taken, it was the newest stamp and muted every sample
+  after it until time caught up). A sample after a gap longer than 50 ms
+  is a new start and is not integrated; the rotation in the gap was not
+  measured, so the attitude's variance is raised once as a saturated
+  sample raises it (`gyro_saturation_att_sd_rad`, 0.3 rad) and the flag
+  comes back on the filter's own check, not on the first sample. A gap up
+  to 50 ms is integrated and costs nothing. A restart of the filter keeps
+  the time the sensor last answered. Tests:
+  `a_silent_imu_is_not_a_valid_attitude`,
+  `samples_back_after_a_gap_do_not_make_the_attitude_valid_at_once`,
+  `a_sample_stamped_in_the_future_is_refused_and_does_not_mute_the_imu`,
+  `a_stamp_that_does_not_advance_is_not_a_sign_of_life`,
+  `a_restart_of_the_filter_does_not_forget_when_the_imu_answered`.
 - **Gyro saturation (HL1):** a sample the sensor clipped is not
   integrated: the rotation it missed is unknown, so the attitude variance
   grows and the attitude flag drops until the accelerometer finds the tilt
@@ -397,7 +419,8 @@ with the number of sources.
 
 ## Flags
 
-`State::flags` tells the core what it may rely on: attitude, heading,
+`State::flags` tells the core what it may rely on: attitude (its
+uncertainty, and an IMU that is not silent), heading,
 horizontal velocity and position (only with real GNSS, never from a
 pseudo-measurement), vertical. Modes and arming check these flags.
 

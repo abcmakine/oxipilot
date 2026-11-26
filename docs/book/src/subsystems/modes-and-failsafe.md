@@ -28,7 +28,8 @@ with its tests.
 automatic modes (mode switch, SetMode). Operator mode or Mission -(link
 lost)-> SafetyOverride/Hold -(link back)-> previous mode; Hold -(over,
 home and position known, in the air)-> Return, else descend in place.
-Attitude lost (not Manual), gyro lost (Manual), position lost (Return,
+Attitude lost (not Manual; a silent IMU is a lost attitude), IMU silent
+(every mode, Manual too; disarmed after 1 s of it), position lost (Return,
 Mission; after 5 s of dead reckoning, 1 s while the receiver contradicts
 the estimate, ADR-0037), height lost (Land; AltHold/PositionHold without
 RC) -> SafetyOverride. Battery critical -> Land or Return. Fence breach ->
@@ -42,14 +43,14 @@ forced landing while the fence forces it). Any armed mode -> Disarmed.
 | Mode | Needs | Behaviour |
 |---|---|---|
 | Disarmed | - | Motors at zero |
-| Manual | RC | Rate mode: sticks give body rates (`ACRO_RATE` roll/pitch, `ACRO_YAW_RATE` yaw, shaped by `ACRO_EXPO` / `ACRO_EXPO_Y`: `(1 - e) x + e x^3`, PX4's curve) and collective thrust, passed straight through (no tilt compensation); nothing levels the vehicle (PX4's Acro). Flies on the gyro alone: losing the attitude estimate does not force it out, losing the gyro (no plausible IMU sample for 100 ms) does |
+| Manual | RC | Rate mode: sticks give body rates (`ACRO_RATE` roll/pitch, `ACRO_YAW_RATE` yaw, shaped by `ACRO_EXPO` / `ACRO_EXPO_Y`: `(1 - e) x + e x^3`, PX4's curve) and collective thrust, passed straight through (no tilt compensation); nothing levels the vehicle (PX4's Acro). Flies on the gyro alone: losing the attitude estimate does not force it out, losing the gyro (no usable IMU sample for 50 ms, see [IMU loss](#imu-loss)) does |
 | Stabilize | attitude, RC | Sticks give tilt, yaw rate and collective thrust. The yaw stick is a rate, no heading is held, see [Heading in Stabilize and AltHold](#heading-in-stabilize-and-althold). Every arm enters it; without fresh RC frames (`RC_NEED` 0) no stick is the throttle at the bottom: motors at idle on the ground, see [Without an RC transmitter](#without-an-rc-transmitter-rc_need-0). A [thrust hop](#thrust-hop) runs inside it |
 | AltHold | + vertical estimate | Throttle stick is a climb rate; tilt and yaw as in Stabilize. Also the mode a [take-off command](#commanded-take-off) flies in, sticks centred when there are none |
 | PositionHold | + horizontal position (real GNSS) | Holds position and altitude |
 | Mission | position, a valid mission | Flies the uploaded items ([Missions](missions.md)) |
 | Return | position, home | Back to home, hover, land, disarm |
 | Land | attitude, vertical estimate | "Land here, now" (PX4 Land), see [below](#land) |
-| SafetyOverride | - | Level attitude and controlled descent when RC or attitude is lost (in Manual: when the gyro is lost) |
+| SafetyOverride | - | Level attitude and controlled descent when RC or attitude is lost (in Manual: when the gyro is lost); with a silent IMU a sink thrust without torque, see [IMU loss](#imu-loss) |
 
 The MAVLink `custom_mode` numbers are in the [MAVLink contract](../reference/mavlink.md).
 
@@ -295,7 +296,7 @@ path from the ground station is in
 | 6 | `SystemOverloaded` (23) | the last 1 s window's average step load is 80 % of the period or more (`Inputs::system_overloaded`, [Timing](../architecture/timing.md#load-rule)); an armed vehicle is not disarmed | `system overloaded` | `an_overloaded_loop_refuses_the_arm_switch`, `an_overloaded_loop_refuses_the_ground_station_arm` |
 | 7 | `NoEscRpm` (26) | `MOT_BIDIR` is 1 and no sample in which every ESC output answered came within 500 ms (`Inputs::esc_rpm`, ADR-0025): an ESC without bidirectional DShot does not spin on inverted frames; a board that cannot read the replies is refused too | `no ESC rpm reply (MOT_BIDIR 1)` | `bidirectional_dshot_without_every_esc_answering_refuses_arming`, `unidirectional_dshot_needs_no_esc_reply_to_arm` |
 | 8 | `MotorOutputs` (15) | a motor position of the frame has no output or two (`OUTn_FUNC`), an output beyond the board's, or no mixer for the frame | `motor outputs (OUTn_FUNC)` | `arming_is_refused_when_a_motor_position_has_no_output`, `a_vehicle_whose_motors_give_no_mixer_cannot_arm` |
-| 9 | `EstimatorNotReady` (0) | the attitude estimate is not good enough for control | `estimator not ready` | `arming_is_refused_before_the_estimate_is_ready` |
+| 9 | `EstimatorNotReady` (0) | the attitude estimate is not good enough for control; a silent IMU is that too (no usable sample for 50 ms drops the flag, and it comes back on the filter's own check after the samples do, see [IMU loss](#imu-loss)) | `estimator not ready` | `arming_is_refused_before_the_estimate_is_ready` |
 | 10 | `NotLevel` (18) | tilted more than 30 degrees or upside down (`ARM_TILT_MAX_RAD`, fixed; not `STAB_TILT_MAX`, so a tuned-down stick tilt does not block arming on a slope); a wrong IMU rotation shows here first | `not level (or IMU rotation wrong)` | `arming_is_refused_upside_down_or_tilted_and_allowed_level`, `the_arming_tilt_limit_does_not_follow_the_stick_tilt_parameter` |
 | 11 | `ComplianceDenied` (3) | outside the geofence, or Remote ID required and not broadcasting ([Compliance](compliance.md)) | `compliance (Remote ID/fence)` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready`; SITL `required_remote_id_gates_arming` |
 | 11a | `NoPosition` (28) | `ARM_POS_REQ` 0 and no horizontal position (no GNSS fix yet); with 1 (default) the arm is accepted and says `no position: horizontal fence and Return off` (`Event::ArmedWithoutPosition`, ADR-0035 amendment) | `no position (ARM_POS_REQ 0)` | `the_strict_parameter_refuses_to_arm_without_a_position`; scenario `strict_arm_needs_position.toml` |
@@ -465,6 +466,74 @@ above 30 degrees. Tests: `a_vehicle_on_its_side_is_stopped_after_the_cut_off_tim
 second). A loss of attitude, of the gyro in Manual, or of position in
 Return and Mission goes to SafetyOverride without the hold. On the ground the
 vehicle disarms after `DISARM_IDLE_T` at idle.
+
+### IMU loss
+
+The attitude is checked **by its level, on every step, in every mode**
+(`supervise`; DL262): a mode that needs it (every mode but Manual and the
+failsafe itself) is left for SafetyOverride on the step the flag is down,
+whatever way that mode was entered. Arming asks the same flag, so there is
+one rule armed and disarmed. The flag is the estimator's: its uncertainty,
+and a usable IMU sample within 50 ms (see the estimator page).
+
+A **silent IMU** (no usable sample for longer than 50 ms; a non-finite
+sample, one beyond any gyro's range, one whose stamp does not advance or
+lies after the step are not usable) is a fault in every mode:
+
+| Vehicle | 0 to 50 ms | from 50 ms | from 1 s |
+|---|---|---|---|
+| Disarmed | nothing | `SensorTimeout`; arming refused (`EstimatorNotReady`) | the same, as long as it lasts |
+| Armed on the ground, any mode | nothing | `SensorTimeout`; SafetyOverride, motors at idle with no torque | disarmed |
+| Stabilize, AltHold, PositionHold, Land, Return, Mission in the air | the mode flies on (the estimate is at most 50 ms old) | `SensorTimeout`; SafetyOverride without the hold: the blind descent's sink thrust, **no torque** | disarmed (motors stop) |
+| Manual in the air | flies on | `SensorTimeout`; the same SafetyOverride | disarmed |
+| SafetyOverride (a link loss, a forced landing) | carries on | `SensorTimeout`; the same sink thrust without torque | disarmed |
+| Thrust hop | carries on | `SensorTimeout`; the hop ends (`AttitudeLost`) and ramps down, no torque | disarmed |
+
+- **The event** `SensorTimeout { id, kind: Imu }` (critical) is raised
+  once per loss, naming the IMU that last answered. It is the first event
+  of its step (the silence is read before the step's samples), so a queue
+  filled by what follows cannot drop it (DL263).
+- **Health is evidence** (`Autopilot::imu_lost`): lost from the start
+  until the first usable sample, and after a loss until the next one. An
+  IMU that never answered raises no event (nothing was lost); it shows as
+  the refused arming.
+- **The output while silent** (DL264) is defined and finite: the last gyro
+  reading is not the vehicle's rate, so the rate loop does not run on it
+  (it would hold one torque for ever): torque zero, the loop's state
+  cleared. The thrust is the blind descent's sink thrust (below), so a
+  vehicle whose samples come back still flies. The IMU's last readings are
+  no ground cue, no sink speed and no vertical speed: nothing reads the
+  floor from them, so the motors are not idled in the air on a frozen 1 g.
+- **After 1 s** of silence (`IMU_LOSS_CUT_US`) the vehicle is disarmed:
+  nothing can fly it, and neither the tilt cut-off nor a ground cue is left
+  to stop motors that would otherwise run at the sink thrust on a crashed
+  vehicle until the descent's time bound (up to 60 s).
+- **Samples back in the air** (DL265): the failsafe keeps the vehicle; it
+  is never handed back to the mode it took over from (the pilot takes it
+  back with a mode command once the attitude is valid). The attitude flag
+  stays down until the filter's own check passes. Kept: the mode, the
+  blind descent under way (its sink thrust and its time bound), the
+  estimate itself. Reset: the rate loop (integrator, filter, derivative)
+  on the step the first sample arrives, so it starts from that reading and
+  not from a jump off the old one; the attitude's variance (raised, see the
+  estimator page). From the next step the rate damping runs; level
+  attitude control and the closed-loop descent follow when the attitude
+  and the height are valid again, as after a saturated gyro.
+- **Other sensors** (DL266): the barometer, the compass and the GNSS
+  receiver raise no `SensorTimeout`. Their flags already drop by time
+  (`vertical_valid`, the dead reckoning time, the heading reset) and the
+  modes act on those.
+
+Tests: `a_silent_imu_in_the_air_is_a_failsafe_in_every_mode_then_a_disarm`,
+`a_silent_imu_on_the_ground_idles_the_motors_and_disarms`,
+`disarmed_a_silent_imu_is_reported_once_and_arming_waits_for_the_attitude`,
+`the_imu_loss_is_reported_even_when_the_step_overflows_its_event_queue`,
+`a_mode_that_needs_the_attitude_is_not_flown_without_it_however_it_was_entered`,
+`samples_back_in_the_air_do_not_step_the_outputs`,
+`the_rate_loop_takes_the_first_sample_back_as_its_start_not_as_a_jump`,
+`blind::without_a_measurement_nothing_reads_as_the_ground`; scenarios
+`imu-loss-in-hover-for-good.toml`, `imu-loss-in-hover-comes-back.toml`,
+`imu-loss-on-the-ground.toml`.
 
 A critical battery in the air (filtered voltage under `BAT_CRIT_V` a
 cell for 2 s) lands where it is by default (`BAT_CRIT_ACT` 1; 2 returns,
@@ -668,6 +737,7 @@ What SafetyOverride does depends on what the estimator still offers:
 | valid | valid | level (or hold position), hold then descend at `FS_DESCENT_VEL`, disarm on the ground |
 | valid | lost | level, the **blind descent** (ADR-0036, below): a sink thrust, never idle while it may be in the air, until the IMU shows the floor or a time bound passes; then idle and the disarm, a link-loss failsafe included. A height that comes back hands it to the closed-loop descent |
 | lost | - | angular-rate damping only, the same blind descent |
+| IMU silent | - | no torque, the blind descent's sink thrust with no ground cue read; disarmed after 1 s of silence ([IMU loss](#imu-loss)) |
 
 **The blind descent** (`blind.rs`). Without a height neither a descent
 rate nor a touchdown can be read from one:
