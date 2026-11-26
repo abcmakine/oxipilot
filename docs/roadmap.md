@@ -17,6 +17,13 @@ Both repositories are covered: Oxipilot (this one) and OxiDeck
 
 As of 2026-11-21 (the entries below keep the dates they were written on):
 
+- 2026-11-26: first start of the firmware on the Cube Orange under its
+  shipped bootloader (ADR-0033 BC7g, DL229): USB enumerates 0.5 s after
+  start, the loop runs at 1 kHz (73 us worst, 0 overruns), heartbeat and
+  status texts reach OxiDeck, a reboot command returns through the
+  bootloader. It needed the firmware to undo the core and clock state
+  the bootloader hands over. The sensors do not answer yet (IMU, barometer,
+  compass: BC7f's bring-up is not checked on the board).
 - 2026-11-26: the GEPRC F405 starts through the project's own bootloader
   (OxiBoot, ADR-0042 OB4): installed through the ROM loader, updated
   through OxiBoot over USB DFU, its 106 parameters unchanged; it runs

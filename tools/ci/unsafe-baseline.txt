@@ -1,6 +1,7 @@
 count crates/board/src/placement/tests.rs 1
 count crates/firmware/build.rs 1
 count crates/firmware/src/bench.rs 1
+count crates/firmware/src/handover.rs 1
 count crates/firmware/src/log.rs 9
 count crates/firmware/src/main.rs 9
 count crates/oxiboot/src/f4.rs 4

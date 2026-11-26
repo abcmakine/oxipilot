@@ -136,6 +136,20 @@ its "BC7f notes". The `mcu-stm32h743` feature brings the tier-1 drivers
 with it (the Cube's IMUs are tier 1), so `--features tier0,...` builds
 them too.
 
+The firmware first started on the Cube on 2026-11-26 (ADR-0033 "BC7g
+notes"): it enumerates about 0.5 s after the bootloader hands over, the
+loop runs at 1 kHz without overruns, and a reboot command
+(`param1 = 1`) brings it back through the bootloader's ~4.7 s window. The
+shipped bootloader does not hand over a reset-like core (thread mode on
+its own stack, interrupts masked and its own still enabled, the
+sleep-mode clock enables cleared), so the firmware puts that state back
+itself ([Firmware boot](../subsystems/firmware-boot.md#boot-sequence-geprc-f405)).
+It was read with no debugger and no UART: a bare-metal probe and a bench
+recorder wrote the registers to flash, and the bench read them back
+through the bootloader's CRC command over a flash range. Sending the
+bootloader a sync command does not hold it: it starts the firmware at
+the end of its own timeout regardless.
+
 `llvm-objcopy` and `llvm-size` ship with the toolchain under
 `~/.rustup/toolchains/1.94.0-*/lib/rustlib/*/bin/`. An unstamped image
 runs but reports "firmware not stamped".
