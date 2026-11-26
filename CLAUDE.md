@@ -20,9 +20,11 @@ Context is the cost: every turn re-reads the whole session. So:
    and `firmware/src/main.rs` are one file each: one writer at a time.
 4. **Read narrowly.** Search first, then read the lines around the hit.
    Never read whole: `crates/core-autopilot/src/lib.rs` (3900 lines),
-   `crates/firmware/src/main.rs` (3200), `docs/work-packages.md` (4200),
-   `docs/plan/project-plan.md`. From `docs/decision-log.md` read the row
-   by its id. The reference trees (`Desktop/referans`) only when the brief
+   `crates/firmware/src/main.rs` (3400), `docs/work-packages.md` (4200),
+   `docs/plan/project-plan.md`, and the ADRs over 900 lines (0024, 0031,
+   0033, 0041, 0042: read the section the brief names, found by its
+   heading). From `docs/decision-log.md` read the row by its id (a row
+   is one long line: search `^| DLnnn `). The reference trees (`Desktop/referans`) only when the brief
    asks, and every read is logged in `docs/temiz-oda-politikasi.md`.
 5. **Keep output small.** Pipe builds, tests and gates through `tail` or
    `grep`; write long output to a file under `target/` and read the part
@@ -41,14 +43,15 @@ Every area also runs `bicim`, `lint` and `test`.
 
 | Area | Paths | Its gates | Read first |
 |---|---|---|---|
-| Core | `crates/core-*`, `crates/params`, `crates/report` | `nostd`, `hotpath`, `senaryo`, `yasakli` | the ADR in the brief; book `subsystems/` page of the topic |
-| Firmware and platform | `crates/firmware`, `crates/platform-embassy`, `crates/drivers`, `crates/osd`, `crates/esc` | `boyut`, `hotpath`, `h7`, `unsafe`, `boardlint` | `crates/firmware/CLAUDE.md` |
+| Core | `crates/core-*`, `crates/params`, `crates/report`, `tools/paramgen`, `tools/magtable` | `nostd`, `hotpath`, `senaryo`, `yasakli` | the ADR in the brief; book `subsystems/` page of the topic |
+| Firmware and platform | `crates/firmware`, `crates/platform-embassy`, `crates/hal`, `crates/drivers`, `crates/osd`, `crates/esc`, `crates/platform-host` and `crates/platform-hil` (empty placeholders), `tools/fwstamp`, `tools/hotpath`, `tools/sizecheck`, `tools/blprobe` | `boyut`, `hotpath`, `h7`, `unsafe`, `boardlint` | `crates/firmware/CLAUDE.md` |
 | Bootloader | `crates/oxiboot` (own workspace; its logic is host-tested) | `oxiboot`, `unsafe`, `nostd` | ADR-0042; book `subsystems/oxiboot.md` |
 | Boards | `boards/`, `mcu/`, `crates/board`, `tools/boardlint` | `boardlint` | book `guides/add-board.md` |
 | Protocols | `crates/mavlink`, `crates/crtp`, `crates/plain*`, `crates/bus` | `nostd`, `loom` | book `reference/mavlink.md` |
 | Log and replay | `crates/log`, `tools/logdec`, `tools/logget`, `tools/replay` | - | book `subsystems/log-and-replay.md` |
-| Simulation | `sim/*`, `scenarios/` | `senaryo`, `jsbsim` | book `architecture/validation.md` |
-| Docs | `docs/` | `docs` | - |
+| Simulation | `sim/*`, `scenarios/`, `tools/msp-bench` | `senaryo`, `jsbsim` | book `architecture/validation.md` |
+| Docs | `docs/`, the `CLAUDE.md` files | `docs` | - |
+| Gates | `tools/ci` (the coordinator's: a worker proposes a gate change in its report) | all | book `reference/gates.md` |
 | Extras (host tools) | `extras/*` (own workspaces, outside the gates) | own `clippy` and `test` | `extras/stick-bridge/CLAUDE.md` |
 | Ground station | separate repo `abcmakine/oxideck` (ADR-0011) | its own | contract is MAVLink 2 |
 
@@ -56,11 +59,12 @@ Every area also runs `bicim`, `lint` and `test`.
 
 | Question | File |
 |---|---|
-| Which work package is next | `docs/work-packages.md` (search it; do not read it whole) |
+| Which work package is next | `docs/roadmap.md` for the phases; for the packages started since 2026-11-24 the staged plan inside their ADR: 0033 (BC7a..), 0041 (E1..E10, not the roadmap's Phase E), 0042 (OB1..), 0043 (PM1..) |
+| What was done and measured up to 2026-11-21 | `docs/work-packages.md` (search it; do not read it whole; nothing later is recorded there) |
 | What comes next, in phases and steps | `docs/roadmap.md` |
 | How the system works today (developer book, English) | `docs/book/` (mdBook); its introduction's "Start here" lists five pages |
 | The system at a glance | `docs/book/src/diagrams/*.svg` |
-| Why a decision was made this way | `docs/adr/` (0001..0040) |
+| Why a decision was made this way | `docs/adr/` (0001..0043; index with one line each: book `contributing/decisions.md`) |
 | What was decided during the work, by whom, where it is written | `docs/decision-log.md` (a row for every decision taken in a session) |
 | Gaps against PX4, ArduPilot, Betaflight, INAV (review of 2026-11-21) | `docs/reference-comparison-2026-11-21.md` |
 | The project's licence (BSD-3-Clause) and the dependency policy | `docs/lisanslama.md` |
@@ -88,7 +92,8 @@ Every area also runs `bicim`, `lint` and `test`.
 6. **No panics in the core.** An out-of-range index returns `None`, division
    by zero produces a neutral value, a `NaN` input is pulled to the safe side.
 7. **F405 size budget.** If it is exceeded, the PR is rejected. History:
-   `docs/work-packages.md` → "Size history".
+   `docs/work-packages.md` → "Size history" (its last row is of
+   2026-11-21; later sizes are in the notes of each package's ADR).
 8. **The control loop is not async** (ADR-0002). Async is for I/O only.
 9. **The step's machine code does not depend on the rest of the binary**
    (ADR-0026): per-step driver code out of line with plain index loops, no
