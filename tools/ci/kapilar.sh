@@ -42,6 +42,22 @@ LICENCES_ACCEPTED="MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,Unicode-3.0,Unicode-
 # fail the gate. Remove this line together with extras/stick-bridge.
 LICENCES_AWAITING_DECISION="BSL-1.0,OFL-1.1,Ubuntu-font-1.0"
 
+# Panic lints denied by the `lint` gate: "lints|crates" rows (see kapi_lint).
+# Not here yet, with the count of 2026-11-26 (target/panic-lints/counts.txt):
+#   panic                    core-estimator 1 (a const fn, compile time)
+#   arithmetic_side_effects  core-types 20, core-math 17, core-estimator 195,
+#                            core-control 3, core-allocation 2,
+#                            core-autopilot 30, oxi-params 50, oxi-plain 13,
+#                            oxi-report 1
+#   indexing_slicing         core-types 10, core-math 30, core-estimator 239,
+#                            core-control 7, core-allocation 129,
+#                            core-vehicle 8, core-mission 2,
+#                            core-autopilot 33, oxi-params 94, oxi-plain 10
+PANIC_LINTS_DENIED="unwrap_used expect_used|core-types core-math core-estimator core-control core-allocation core-vehicle core-mission core-failsafe core-compliance core-autopilot oxi-params oxi-plain oxi-report
+panic|core-types core-math core-control core-allocation core-vehicle core-mission core-failsafe core-compliance core-autopilot oxi-params oxi-plain oxi-report
+arithmetic_side_effects|core-vehicle core-mission core-failsafe core-compliance
+indexing_slicing|core-failsafe core-compliance oxi-report"
+
 FAILURES=()
 
 section() { printf '\n=== %s\n' "$1"; }
@@ -114,6 +130,26 @@ kapi_bicim() {
 kapi_lint() {
     section "lint (clippy -D warnings)"
     cargo clippy --workspace --all-targets -- -D warnings || fail "clippy warnings"
+
+    # Binding rule 6 (no panics in the core), as far as it holds today
+    # (DL245): each row denies its lints in the library code (not the tests)
+    # of the crates it names. A crate is on a row only if it counted zero
+    # hits for that lint on 2026-11-26 (bash tools/ci/panic-lints.sh), so a
+    # row keeps a clean crate clean. Add a crate to a row when its count
+    # reaches zero; never take one off to make a change pass.
+    # --no-deps: the flags would otherwise reach the crate's local
+    # dependencies too.
+    section "panic lints in the core (rule 6, the clean part)"
+    local row lints crates args c l
+    while IFS='|' read -r lints crates; do
+        [[ -n "$lints" ]] || continue
+        args=()
+        for c in $crates; do args+=(-p "$c"); done
+        row=()
+        for l in $lints; do row+=(-D "clippy::$l"); done
+        cargo clippy "${args[@]}" --lib --no-deps -- -D warnings "${row[@]}" ||
+            fail "panic lint ($lints) in a crate that was clean: see above"
+    done <<<"$PANIC_LINTS_DENIED"
 }
 
 kapi_test() {

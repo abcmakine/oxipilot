@@ -10,7 +10,7 @@ are still Turkish (`kapilar` = gates); they are migrated gradually.
 | Gate | Checks |
 |---|---|
 | `bicim` | `cargo fmt --all --check` |
-| `lint` | `cargo clippy --workspace --all-targets -D warnings` |
+| `lint` | `cargo clippy --workspace --all-targets -D warnings`. Then the panic lints (binding rule 6), denied in the library code of the crates that count zero hits (`PANIC_LINTS_DENIED` in the script): `unwrap_used` and `expect_used` in every `core-*` crate, `oxi-params`, `oxi-plain` and `oxi-report`; `panic` in all of those but `core-estimator`; `arithmetic_side_effects` in `core-vehicle`, `core-mission`, `core-failsafe`, `core-compliance`; `indexing_slicing` in `core-failsafe`, `core-compliance`, `oxi-report`. `bash tools/ci/panic-lints.sh` counts the rest (`target/panic-lints/counts.txt`) |
 | `test` | `cargo test --workspace` |
 | `nostd` | Every `core-*` crate plus `oxi-bus`, `oxi-plain`, `oxi-hal`, `oxi-drivers`, `oxi-board`, `oxi-mavlink`, `oxi-simlink`, `sim-physics`, `sim-sensors`, `sim-vehicles` build (`cargo check`) for `thumbv7em-none-eabihf` |
 | `bagimlilik` | Dependency direction in the workspace: no `oxi-hal`, `platform-*` or `embassy*` in the normal dependency tree of any `core-*` crate, on any target and with all of the crate's features on; `core-compliance` depends on no core crate but `core-types` (ADR-0003). If `cargo tree` fails or names no core crate, the gate fails |
