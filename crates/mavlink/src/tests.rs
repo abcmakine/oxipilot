@@ -902,12 +902,14 @@ fn whole_writes_of_padded_heartbeats_leave_the_parser_clean() {
 }
 
 #[test]
-fn only_first_packets_of_the_bench_writes_hold_the_next_requests_back() {
+fn only_first_packets_of_the_bench_writes_do_not_hold_the_next_requests_back() {
     // What reached the vehicle on the bench: the first 64-byte packet of
     // each write longer than 64 (the host gave up on the rest), then three
     // list requests. A heartbeat cut after its STX makes the next packet's
-    // STX a length byte (0xFD: 253, signed): the parser waits for a
-    // 278-byte frame and the requests sit in it.
+    // STX a length byte (0xFD: 253) and that heartbeat's length (9) the
+    // incompatibility flags: signed, so a 278-byte frame, which the parser
+    // used to wait for with the requests sitting in it. The 9 also carries
+    // a flag no MAVLink 2 frame has, so the candidate is refused at once.
     let mut p = Parser::new();
     for len in [64, 65, 84, 105, 200, 300] {
         let (w, _) = heartbeat_write(len);
@@ -918,16 +920,56 @@ fn only_first_packets_of_the_bench_writes_hold_the_next_requests_back() {
     for _ in 0..3 {
         answered += feed(&mut p, &r[..n]).1;
     }
-    assert_eq!(answered, 0, "the stream parser alone answers none");
-    assert!(p.pending() > 0);
-    // The cut at a pause (what the firmware does after a quiet gap) frees
-    // what is buffered: the requests come back.
-    let mut freed = 0;
-    while let Some(f) = p.end_of_datagram() {
-        freed += usize::from(f.parse::<ParamRequestList>().is_some());
-    }
-    assert!(freed >= 1, "{freed}");
+    assert_eq!(answered, 3);
     assert_eq!(p.pending(), 0);
-    // And the next request is answered at once.
-    assert_eq!(feed(&mut p, &r[..n]), (0, 1));
+    // The cut at a pause (what the firmware does after a quiet gap, for a
+    // candidate whose flags do read as valid) finds nothing left.
+    assert!(p.end_of_datagram().is_none());
+}
+
+#[test]
+fn an_stx_inside_an_unknown_message_does_not_hold_back_the_next_frame() {
+    // An unknown id (#147) whose payload holds an STX followed by bytes
+    // that read as a header claiming 255 bytes and a signature: stepping
+    // into it would wait for 280 bytes before the frame behind it is seen.
+    let x = [
+        STX_V2, 4, 0, 0, 0, 1, 1, 147, 0, 0, STX_V2, 0xFF, 0x01, 0x00, 0x12, 0x34,
+    ];
+    let mut a = [0u8; MAX_FRAME_LEN];
+    let ack = CommandAck {
+        command: 400,
+        result: 0,
+    };
+    let n = encode(&ack, 2, OURS, &mut a);
+    let mut p = Parser::new();
+    let mut received = 0;
+    for &b in x.iter().chain(&a[..n]) {
+        received += usize::from(p.push(b).is_some());
+    }
+    assert_eq!(received, 1, "the known frame arrives with its last byte");
+    assert_eq!(p.pending(), 0);
+}
+
+#[test]
+fn a_frame_with_an_unknown_incompatibility_flag_is_not_read() {
+    let mut a = [0u8; MAX_FRAME_LEN];
+    let ack = CommandAck {
+        command: 400,
+        result: 0,
+    };
+    let n = encode(&ack, 2, OURS, &mut a);
+    // A copy with a flag this parser does not know and a checksum that
+    // matches it, then a clean copy.
+    let mut flagged = a;
+    flagged[2] = 0x02;
+    let end = HEADER_LEN + usize::from(flagged[1]);
+    let extra = known_crc_extra(77).expect("COMMAND_ACK");
+    let c = crc_accumulate(extra, crc(&flagged[1..end]));
+    flagged[end..end + 2].copy_from_slice(&c.to_le_bytes());
+    let mut p = Parser::new();
+    let mut received = 0;
+    for &b in flagged[..n].iter().chain(&a[..n]) {
+        received += usize::from(p.push(b).is_some());
+    }
+    assert_eq!(received, 1, "only the copy without the flag");
 }
