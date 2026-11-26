@@ -17,7 +17,9 @@
 //! `--out` is given as well: then the record CSVs and the analyses' CSVs
 //! (`steps.csv`, `step_traces.csv`, `spectrum.csv`, `oscillation.csv`,
 //! `motors.csv`) go into DIR. Exit code: 0 done, 2 bad arguments,
-//! unreadable file or no frame in it.
+//! unreadable file, no frame in it, or part of it refused (a header of
+//! another schema, or records with no header before them: those are never
+//! read with this build's schema).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -169,12 +171,25 @@ fn main() -> ExitCode {
     };
     let d = logdec::decode(&bytes);
     let c = d.counts;
-    if c.headers + c.step_frames + c.blocks + c.outputs + c.notes + c.unknown == 0 {
+    if c.headers + c.step_frames + c.blocks + c.outputs + c.notes + c.unknown + c.refused_frames
+        == 0
+    {
         eprintln!("{}: no log frame found", a.path.display());
         return ExitCode::from(2);
     }
     if a.summary {
         print!("{}", logdec::summary(&d));
+    }
+    // A refused part is never read with this build's schema, on any path:
+    // the summary names the log's schema, the rest works on what was
+    // accepted (nothing, for a log of another schema) and the exit code
+    // says the file was not read whole.
+    let refusal = d.refusal();
+    if let Some(why) = &refusal {
+        eprintln!("{}: {why}", a.path.display());
+        if d.headers.is_empty() {
+            return ExitCode::from(2);
+        }
     }
     if a.spectrum {
         match logdec::spectrum::gyro_spectrum(&d.imu, d.t0(), a.from, a.to, a.min_hz) {
@@ -207,6 +222,9 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         }
+    }
+    if refusal.is_some() {
+        return ExitCode::from(2);
     }
     ExitCode::SUCCESS
 }

@@ -82,3 +82,23 @@ to_s = 9.5
 [[assert]]
 check = "mode"
 equals = "Disarmed"
+
+# Positive evidence (DL257): without these the checks above also pass
+# when the vehicle never arms and the hop never starts.
+[[assert]]
+check = "events"
+event = "ThrustHopStarted"
+min = 1
+
+[[assert]]
+check = "events"
+event = "ThrustHopEnded"
+min = 1
+max = 1
+
+# The hop was driven towards its ceiling (0.72): the motors ran.
+[[assert]]
+check = "max_motor_cmd"
+min = 0.6
+from_s = 5.5
+to_s = 9.5
