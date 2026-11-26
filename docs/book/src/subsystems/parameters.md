@@ -322,7 +322,7 @@ check, Save`). Recovery without reflashing:
 
 The H7 MCU tables have no `[param_store]`: the Cube keeps its
 parameters in the FRAM on SPI2 (`[storage.params] kind = "fram"` in
-`boards/cube-orange.toml`), as PX4 does on that board (DL289). The
+`boards/cube-orange.toml`), as PX4 does on that board (DL303). The
 store is the same: the two slots, the trailer, the record layout and the
 save across a reset of `oxi_params::store`, so the boot lines, the arm
 refusals and the recovery above are the same on both families.

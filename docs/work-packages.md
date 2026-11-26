@@ -1,4 +1,15 @@
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # Work packages board
+
+> **Frozen as of 2026-11-21 (DL293).** This file is the record of the
+> packages up to that date and is no longer written. Nothing was moved out
+> of it, so every reference to it still lands. Later work is recorded
+> elsewhere: package notes in [`packages/`](packages/README.md), the forward
+> plan in [`roadmap.md`](roadmap.md), the staged plans inside ADR-0033,
+> ADR-0041, ADR-0042 and ADR-0043, what ran on which board in
+> [`hardware-status.md`](hardware-status.md), and every decision in the
+> [decision log](decision-log.md). Where the text below says "single source
+> of truth" or "status is updated here", read it as of 2026-11-21.
 
 **How to read this file.** The two status tables (Phase 0, Phase 1) list every
 work package with its state and output. The "Size history" section holds the

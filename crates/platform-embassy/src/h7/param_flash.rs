@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Parameter store on the H7: the board's SPI FRAM (ADR-0034, DL289).
+//! Parameter store on the H7: the board's SPI FRAM (ADR-0034, DL303).
 //!
 //! The same surface and the same store as the F4 module
 //! (`oxi_params::store`: two slots, trailer last, the same record

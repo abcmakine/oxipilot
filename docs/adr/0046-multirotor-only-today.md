@@ -1,0 +1,65 @@
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+# ADR-0046: Multirotor only today; the other vehicle classes later
+
+**Status:** Accepted (2026-11-26, the owner's decision through the
+coordinator; decision-log row DL295). Narrows the reading of the project
+plan's "air, land and sea" and of ADR-0016; builds on DL71 (classes as
+build features). Touches the roadmap's Phase F.
+
+## Context
+
+The project describes itself as one control core for air, land and sea:
+`CLAUDE.md` says "an autopilot for air/land/sea", the README "one control
+core for multirotors, fixed wings, rovers and boats", and the plan's
+Phase 2 (roadmap Phase F) lists rover, fixed wing, VTOL and surface
+vehicles. A reader takes that as what the code does today.
+
+What exists on `main` (2026-11-26):
+
+- `core-vehicle`'s `Vehicle` has one variant, `Multirotor`. The
+  controller (ADR-0030), the allocation (ADR-0019), the modes and
+  failsafes, the scenarios and the SITL plants are all multirotor.
+- `core-types` describes a vehicle by its degrees of freedom and has
+  comments for a rover and a fixed wing; nothing uses them.
+- DL71 decided how classes are built when they come: a board file lists
+  its classes, each class a build feature, a parameter carries a class
+  tag, a class not built does not exist. None of it is built yet: the
+  tag and the board-file field come first, with the first second class.
+- The boards on the bench are multirotor flight controllers, except the
+  SpeedyBee F4 Wing, which has no board file.
+
+## Decision
+
+The project is multirotor only today. Plane, rover, VTOL and boat are
+later classes, started one at a time when the roadmap reaches Phase F,
+each on DL71's mechanism and each with its own ADR. Until then:
+
+1. Texts that say what the project is (`CLAUDE.md`, the README, the
+   book's introduction) say "today multirotor" next to the aim.
+2. No work package adds code, parameters or board-file fields for
+   another class. The degrees-of-freedom description in `core-types`
+   stays as it is; it is not extended for a class that is not built.
+3. DL71 stands as the design for later. Its first step (the class tag
+   and the board-file field) is done with the first second class, not
+   before.
+4. A board meant for another class (the SpeedyBee F4 Wing) gets no board
+   file until its class is started.
+
+## Consequences
+
+- The plan's Phase 1 gate (stabilize and position hold on the F405) is
+  the only vehicle goal; nothing in it waits for a class abstraction.
+- A reader of the summary lines no longer takes the other classes as
+  present.
+- When the first second class starts, the work includes the parts DL71
+  left open: the class tag on every parameter, the board-file field, the
+  boot check, and the size measurement DL71 asked for.
+
+## Alternatives
+
+- **Write the class abstraction now, before a second class exists.**
+  Rejected: an abstraction with one user is a guess at the second one;
+  DL71 already fixed the mechanism, which is enough to keep the multirotor
+  code from closing the door.
+- **Keep "air/land/sea" unqualified.** Rejected: it misleads about what
+  runs today.
