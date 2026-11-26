@@ -236,9 +236,12 @@ const _: () = assert!(
 /// Whether the table in effect can be saved (see the assertion above; kept
 /// as a run-time answer for the command handler).
 pub fn fits() -> bool {
-    TABLE
-        .latest()
-        .is_some_and(|p| p.encoded_len() <= param_flash::MAX_LEN)
+    // No store (two empty slots: the H7 tables until the FRAM store):
+    // a Save is refused instead of acknowledged and dropped.
+    layout::PARAM_SLOTS[0].length != 0
+        && TABLE
+            .latest()
+            .is_some_and(|p| p.encoded_len() <= param_flash::MAX_LEN)
 }
 
 /// Encodes the table in effect, with the OSD settings (ADR-0027), and
