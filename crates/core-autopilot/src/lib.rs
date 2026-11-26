@@ -573,8 +573,8 @@ pub struct Autopilot {
     /// for 1 m above the ground, the land detector's "not landed" being no
     /// proof that the feet are off).
     in_air: bool,
-    /// The IMU is silent ([`Estimator::imu_silent`], read at the start of
-    /// the step). Set until a usable sample has arrived: no evidence is not
+    /// The IMU is silent ([`Estimator::imu_silent`], read after the step's
+    /// samples). Set until a usable sample has arrived: no evidence is not
     /// health.
     imu_lost: bool,
     /// `Event::SensorTimeout` was raised for the IMU's present silence.
@@ -793,10 +793,10 @@ impl Autopilot {
     }
 
     /// Whether the IMU is lost: no usable sample for longer than the
-    /// estimator integrates across (50 ms), as of the last step. `true`
-    /// from the start until the first sample: health is evidence, not the
-    /// absence of a fault. `Event::SensorTimeout` is raised when it turns
-    /// `true` after having been `false`.
+    /// estimator integrates across (50 ms), as of the last step and its
+    /// samples. `true` from the start until the first sample: health is
+    /// evidence, not the absence of a fault. `Event::SensorTimeout` is
+    /// raised once per loss: armed at 50 ms, disarmed at 1 s.
     #[must_use]
     pub const fn imu_lost(&self) -> bool {
         self.imu_lost
@@ -881,10 +881,13 @@ impl Autopilot {
             self.set_mode(t, FlightMode::Disarmed, &mut out.events);
         }
 
-        // 2. Sensor health. The IMU's silence is read before this step's
-        //    samples: it is the time since the last usable one, and its
-        //    event is then the first of the step (a queue filled by what
-        //    follows cannot drop it). Health comes back on a sample only.
+        // 2. Sensor health. The IMU's silence is read twice. Before this
+        //    step's samples it is the time since the last usable one: a
+        //    loss is reported from that, as the first event of the step (a
+        //    queue filled by what follows cannot drop it), also when this
+        //    step's samples end it. After them (step 3) it says whether this
+        //    step is flown as silent: one that brings a usable sample is
+        //    not (DL269). Health comes back on a sample only.
         //    Armed it is raised at once; disarmed only when the silence
         //    passes IMU_LOSS_CUT_US (a pause of the step or of a driver on
         //    the bench is not a fault until it lasts; arming is refused
@@ -907,8 +910,6 @@ impl Autopilot {
                 },
             );
         }
-        self.imu_lost = silent;
-        self.imu_reported &= silent;
         for s in input.imu {
             if s.t > t {
                 // Stamped after the step that brings it: the estimator
@@ -1010,6 +1011,14 @@ impl Autopilot {
         self.estimator
             .set_ground_effect(self.ground_effect_expected());
         let rep = self.estimator.update(t, input);
+        let silent = self.estimator.imu_silent(t);
+        if self.imu_lost && !silent {
+            // Samples back: the rate loop starts from this reading, not from
+            // a jump off the stale one it was last cleared with.
+            self.att_ctrl.reset(self.estimator.state(t).gyro_rps);
+        }
+        self.imu_lost = silent;
+        self.imu_reported &= silent;
         if rep.diverged {
             out.events.push(t, Event::EstimatorDiverged);
         }

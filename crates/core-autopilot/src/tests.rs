@@ -3713,6 +3713,34 @@ fn a_moved_mode_switch_takes_the_vehicle_back_from_the_failsafe_once_the_mode_ca
 }
 
 #[test]
+fn a_late_step_that_brings_good_samples_is_flown_on_them_and_reports_the_gap_first() {
+    // The step itself pauses 60 ms (no step between 501 and 562 ms), and
+    // the one that comes brings a good sample and a roll stick.
+    let mut a = flying_in(FlightMode::Manual);
+    let mut r = rc8(1600, 2000, 1000);
+    r.channels[0] = 1800;
+    let o = rc_step(&mut a, 562, r);
+    // The gap is reported, as the step's first event ...
+    assert_eq!(imu_timeouts(&o), 1);
+    assert_eq!(
+        events(&o).next(),
+        Some(Event::SensorTimeout {
+            id: SensorId(0),
+            kind: SensorKind::Imu
+        })
+    );
+    // ... and the step is not flown as silent: the IMU is healthy, the
+    // mode kept, and the stick gets its torque.
+    assert!(!a.imu_lost());
+    assert_eq!(a.mode(), FlightMode::Manual);
+    assert!(
+        o.demanded_wrench.torque_nm.x.abs() > 1e-4,
+        "{:?}",
+        o.demanded_wrench
+    );
+}
+
+#[test]
 fn the_rate_loop_takes_the_first_sample_back_as_its_start_not_as_a_jump() {
     // Lost while turning at 1 rad/s, back at rest: the derivative must not
     // see 1 rad/s vanish in one step.
@@ -3738,13 +3766,10 @@ fn the_rate_loop_takes_the_first_sample_back_as_its_start_not_as_a_jump() {
         let _ = silent_step(&mut a, k);
     }
     assert_eq!(a.mode(), FlightMode::Manual);
+    // The step it returns is flown on its sample, from it: no kick.
     let o = turning(&mut a, 700, 0.0);
-    assert_eq!(
-        o.demanded_wrench.torque_nm,
-        Vec3::ZERO,
-        "the step it returns"
-    );
-    let mut largest = 0.0f32;
+    assert!(!a.imu_lost());
+    let mut largest = o.demanded_wrench.torque_nm.max_abs();
     for k in 701..760 {
         let o = turning(&mut a, k, 0.0);
         largest = largest.max(o.demanded_wrench.torque_nm.max_abs());
