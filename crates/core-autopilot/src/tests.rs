@@ -3582,6 +3582,136 @@ fn samples_stamped_after_their_step_are_refused_and_said_so_once() {
     assert_eq!(a.estimator.imu_future_stamps(), 1098);
 }
 
+/// Armed with a position (3 s of still steps with GNSS), in the air in
+/// `mode`, entered by its own command: PositionHold, Return or Mission.
+fn flying_with_position_in(mode: FlightMode) -> (Autopilot, u64) {
+    let mut a = Autopilot::new(Config::sitl());
+    let (_, o) = run_still(&mut a, 0, 3000, 0.0);
+    assert!(o.state.flags.supports_position_control());
+    let _ = sensor_step(&mut a, 3000, rc8(1000, 1000, 1000), true);
+    let _ = sensor_step(&mut a, 3001, rc8(1000, 2000, 1000), true);
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    a.landed = false;
+    let items = [core_types::MissionItem::Waypoint {
+        lat_1e7: 399_334_000 + 900,
+        lon_1e7: 328_597_000,
+        alt_m: 5.0,
+        hold_s: 0.0,
+        accept_radius_m: 1.0,
+    }];
+    let command = match mode {
+        FlightMode::ReturnToLaunch => Command::ReturnToLaunch,
+        m => Command::SetMode(m),
+    };
+    let c = [cmd(CommandSource::GroundStation, command)];
+    let ts = t(3_002_000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    let o = a.step(
+        ts,
+        &Inputs {
+            imu: &[s],
+            rc: Some(rc8(1600, 2000, 1000)),
+            mission: Some(&items),
+            commands: &c,
+            ..Inputs::empty()
+        },
+    );
+    assert_eq!(a.mode(), mode, "{:?}", events(&o).next());
+    (a, 3002)
+}
+
+#[test]
+fn a_silent_imu_in_position_hold_return_and_mission_keeps_the_mode_then_disarms() {
+    for mode in [
+        FlightMode::PositionHold,
+        FlightMode::ReturnToLaunch,
+        FlightMode::Mission,
+    ] {
+        let (mut a, last) = flying_with_position_in(mode);
+        let mut reported = 0;
+        for k in last + 1..=last + 1000 {
+            let o = sensor_step(&mut a, k, rc8(1600, 2000, 1000), false);
+            reported += imu_timeouts(&o);
+            assert_eq!(a.mode(), mode, "{mode:?} at {k} ms");
+            assert!(o.actuators.active_motors().iter().all(|v| v.is_finite()));
+            if k > last + 50 {
+                assert_eq!(o.demanded_wrench.torque_nm, Vec3::ZERO, "{mode:?}");
+            }
+        }
+        assert_eq!(reported, 1, "{mode:?}");
+        let _ = sensor_step(&mut a, last + 1001, rc8(1600, 2000, 1000), false);
+        assert_eq!(a.mode(), FlightMode::Disarmed, "{mode:?}");
+    }
+}
+
+#[test]
+fn a_silence_just_over_50_ms_in_a_turn_keeps_the_flight() {
+    // Stabilize, the vehicle yawing at 1 rad/s; 60 ms without a sample,
+    // then the same turn.
+    let mut a = flying_in(FlightMode::Stabilize);
+    let turning = |a: &mut Autopilot, k: u64| {
+        let ts = t(k * 1000);
+        let mut s = imu(Vec3::new(0.0, 0.0, 1.0));
+        s.t = ts;
+        s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+        a.step(
+            ts,
+            &Inputs {
+                imu: &[s],
+                rc: Some(rc8(1600, 2000, 1000)),
+                ..Inputs::empty()
+            },
+        )
+    };
+    for k in 502..1500 {
+        let _ = turning(&mut a, k);
+    }
+    let mut reported = 0;
+    for k in 1500..1560 {
+        reported += imu_timeouts(&silent_step(&mut a, k));
+    }
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    for k in 1560..2500 {
+        let o = turning(&mut a, k);
+        reported += imu_timeouts(&o);
+        assert_eq!(a.mode(), FlightMode::Stabilize, "at {k} ms");
+        assert!(o.state.flags.supports_attitude_control(), "at {k} ms");
+    }
+    assert_eq!(reported, 1);
+}
+
+#[test]
+fn after_a_disarm_in_the_air_arming_needs_samples_and_the_attitude_back() {
+    let mut a = flying_in(FlightMode::Stabilize);
+    for k in 502..=1502 {
+        let _ = silent_step(&mut a, k);
+    }
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    let not_ready = Some(RejectReason::EstimatorNotReady);
+    // Silent: refused. Samples back: refused while the attitude a second of
+    // silence may have turned is not known again; accepted once it is (and
+    // once the arm switch is cycled, as after any disarm).
+    assert_eq!(a.arm_refusal(t(1_502_000)), not_ready);
+    let (_, o) = run_still(&mut a, 1503, 2, 0.0);
+    assert!(!a.imu_lost());
+    assert!(!o.state.flags.supports_attitude_control());
+    assert_eq!(a.arm_refusal(t(1_504_000)), not_ready);
+    let mut back = None;
+    for k in 1505..20_000 {
+        let (_, o) = run_still(&mut a, k, 1, 0.0);
+        if o.state.flags.supports_attitude_control() {
+            back = Some(k);
+            break;
+        }
+    }
+    let back = back.expect("the attitude comes back on measurements");
+    let _ = rc_step(&mut a, back + 1, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, back + 2, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+}
+
 #[test]
 fn the_imu_loss_is_reported_even_when_the_step_overflows_its_event_queue() {
     let mut a = flying_in(FlightMode::Stabilize);

@@ -510,3 +510,53 @@ fn the_tilt_cut_off_is_not_in_manual_nor_while_disarmed() {
     // Manual needs a gyro sample each step, which `step` gives.
     assert_eq!(tip_to(&mut a, core::f32::consts::PI * 0.9, 2000).0, None);
 }
+
+/// A step with the magnetometer and a heartbeat and no IMU sample.
+fn silent(a: &mut Autopilot, k: u64) -> Outputs {
+    let ts = t(k * 1000);
+    let mag = [core_types::MagSample {
+        t: ts,
+        id: SensorId(0),
+        field_gauss: Vec3::new(0.26, 0.0, 0.37),
+    }];
+    a.step(
+        ts,
+        &Inputs {
+            mag: &mag,
+            gcs_heartbeat: k.is_multiple_of(1000),
+            ..Inputs::empty()
+        },
+    )
+}
+
+#[test]
+fn a_hop_rides_out_a_short_imu_gap_and_stops_at_a_second_of_silence() {
+    let mut a = armed(Config::sitl());
+    let o = command(&mut a, 501, HOP);
+    assert_eq!(rejected(&o), None);
+    let _ = run(&mut a, 502, 698);
+    // 100 ms without a sample during the ramp: the hop goes on, level, with
+    // no torque on the stale gyro reading.
+    for k in 1200..1300 {
+        let o = silent(&mut a, k);
+        assert_eq!(hop_end(&o), None, "at {k} ms");
+        assert!(a.mode().allows_armed());
+        if k > 1250 {
+            assert_eq!(o.demanded_wrench.torque_nm, Vec3::ZERO);
+        }
+    }
+    // Back: the ramp carries on to its ceiling at 1.5 s.
+    let o = run(&mut a, 1300, 200);
+    assert!(a.hop.is_some_and(|h| h.ended().is_none()));
+    for m in motors(&o) {
+        assert!((m - 0.4).abs() < 0.01, "{:?}", motors(&o));
+    }
+    // A second of silence stops it: the disarm, the hop's end said so.
+    let mut end = None;
+    for k in 1500..2600 {
+        let o = silent(&mut a, k);
+        end = end.or(hop_end(&o));
+    }
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert_eq!(end, Some(HopEnd::Disarmed));
+}
