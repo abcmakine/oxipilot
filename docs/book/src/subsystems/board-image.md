@@ -188,7 +188,7 @@ carrier on UART7, a pingRX-class unit elsewhere). The firmware reads it at
 57600 baud, MAVLink 1 or 2, receive only (`crates/firmware/src/adsb.rs`),
 and passes the reports to the ground station; the vehicle decides nothing
 on traffic. Only a build for a board file with a `traffic` port carries
-this code (`cfg(oxi_traffic)`, DL296); elsewhere `SERn_ALLOW` does not
+this code (`cfg(oxi_traffic)`, DL312); elsewhere `SERn_ALLOW` does not
 offer the role and `SERn_FUNC` 6 leaves the port without a task. The PX4 comparison, the rates and the presence lines are in
 [MAVLink](../reference/mavlink.md#ads-b-traffic). Both Cube board files
 give UART7 this role by default, as PX4's start script for these boards

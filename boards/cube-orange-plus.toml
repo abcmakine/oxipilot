@@ -152,7 +152,7 @@ rx = "PE0"
 
 # The ADS-B carrier's receiver, as on the Cube Orange (PX4 opens a MAVLink
 # link on UART7 at 57600 on this board too): the traffic role by default
-# for the standard carrier (DL295); on another carrier the user sets
+# for the standard carrier (DL311); on another carrier the user sets
 # SER7_FUNC.
 [uart.uart7]
 label = "SERIAL5"

@@ -83,7 +83,7 @@ fn main() {
     };
     write_placement(&dir, &out, def.as_ref(), &board, &mcu);
     // The ADS-B receiver's code (`src/adsb.rs`) only for a board whose
-    // file gives a port the traffic role (DL296): a board without a
+    // file gives a port the traffic role (DL312): a board without a
     // receiver carries none of it.
     println!("cargo::rustc-check-cfg=cfg(oxi_traffic)");
     let traffic = def.as_ref().is_some_and(|d| {

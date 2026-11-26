@@ -1,96 +1,80 @@
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
 # Roadmap from the bench to the Phase 1 gate and beyond
 
-Written 2026-11-16. This file is the forward plan: what is still to do, in
-order, split into phases and steps. It does not replace two other files:
+Written 2026-11-16, rewritten 2026-11-26 (DL296). This file is the
+forward plan: what is still to do, in order, split into phases and steps.
+Other files hold the rest:
 
 - `docs/plan/project-plan.md` is the full project plan (market,
   regulation, architecture, Phase 0-3). Its phases are the frame; this file
   breaks the road to its gates into steps.
-- `docs/work-packages.md` is the record of what was done and measured. When
-  a step here is finished, its result goes there and the step is ticked
-  here.
+- `docs/hardware-status.md` says what runs on which board and what has
+  never been seen on it; `docs/bench/<board>.md` lists each board's open
+  checks with ids (`GP*` GEPRC, `CO*` Cube Orange).
+- Package notes are in `docs/packages/` from 2026-11-26;
+  `docs/work-packages.md` is the frozen record up to 2026-11-21 (DL293).
+- Every decision is in the decision log (`docs/decision-log.md`).
 
 Both repositories are covered: Oxipilot (this one) and OxiDeck
-(`abcmakine/oxideck`, the ground station).
+(`abcmakine/oxideck`, the ground station). The project is multirotor only
+today; the other vehicle classes (Phase F) are later (ADR-0046).
+
+## First targets (2026-11-26)
+
+1. **The GEPRC F405 bench.** The plan is proven on the board in hand
+   first: the open checks of `docs/bench/geprc-f405-hd.md`, starting with
+   the first run of `main` after PR 95 (GP3), the board rotation (GP1)
+   and OxiBoot's hand-over (GP2, PR 93), then Phase A's switches and
+   failsafes and Phase B's battery checks, then the flight configuration
+   (A11) and Phase C.
+2. **The Cube Orange.** The first run of everything merged since PR 95
+   (CO1), the chip rotations (CO2), the barometer out of the step (CO3),
+   the on-board compass (CO4) and the heater (CO5), then the other sensors
+   for ADR-0044 (CO6). Its board file is derived again from PX4's board
+   support and from these measurements (DL290).
+3. **The Crazyflie is set aside** (DL296). Its code stays and is kept
+   building; track CF below is the record and is not worked on until the
+   owner takes it up again.
+
+Before any flight on either board: the anti-windup fix and the `RATE_*_I`
+defaults decided from `senaryo` and `jsbsim` (DL291).
 
 ## Where we are
 
-As of 2026-11-21 (the entries below keep the dates they were written on):
+State of 2026-11-26. Per board, with sources, in `docs/hardware-status.md`.
 
-- 2026-11-26: first start of the firmware on the Cube Orange under its
-  shipped bootloader (ADR-0033 BC7g, DL229): USB enumerates 0.5 s after
-  start, the loop runs at 1 kHz (73 us worst as the board reported it,
-  about 31 us corrected: that firmware counted microseconds with the
-  F405's clock constant, fixed in d97d54b; 0 overruns), heartbeat and
-  status texts reach OxiDeck, a reboot command returns through the
-  bootloader. It needed the firmware to undo the core and clock state
-  the bootloader hands over. The sensors did not answer at that start; since
-  the SPI start-up fix of the same day (BC7h, DL231) the ICM-20602 on
-  SPI4 and the MS5611 on SPI1 answer. The other two IMUs and the second
-  barometer were not exercised; the compass is not read.
-- 2026-11-26: the GEPRC F405 starts through the project's own bootloader
-  (OxiBoot, ADR-0042 OB4): installed through the ROM loader, updated
-  through OxiBoot over USB DFU, its 106 parameters unchanged; it runs
-  `main` at 190f492 (worst step 498 us at rest). Still in the bench
-  profile.
-- 2026-11-26, GEPRC bench (USB, then a 6S battery, propellers off, no
-  arming): A2 seen (right tilt roll +36 deg, nose up pitch +35 deg,
-  clockwise turn yaw rate positive, as the owner moved the board in that
-  order). The cell count reads 6S at 21.92 V (B2's corrected count, first
-  seen with a battery). The receiver reports 16 channels at link quality
-  100 %, arm switch low, throttle 989 us; OxiDeck's pre-flight card shows
-  every item ready except compliance (bench profile). Not done by the
-  owner's decision the same day: stick directions, the motor test, a
-  first flight. Open before a flight: `RC_KILL_CH` and `RC_RTL_CH` are 0,
-  `BENCH_PROFILE` is 1, `BAT_V_SCALE` is 11.0 (11.19 fitted the meter on
-  2026-11-18). The board restarted when the battery was plugged in with
-  USB connected (seen once, not looked into).
-- Nothing has flown a real flight yet. Two boards run the firmware: the
-  GEPRC F405 on the bench (propellers off; it runs the current main) and
-  the Crazyflie 2.1+. The control law is PX4's cascade (ADR-0030; INDI,
-  ADR-0020, is gone). The gates run locally (`bash tools/ci/kapilar.sh`);
-  GitHub Actions is turned off.
-- Crazyflie, 2026-11-21: repeated thrust hops to 0.70 tipped the vehicle
-  over during the ramp down; the root cause is open (the open follow-ups
-  of "PX4 rate loop on the Crazyflie: first hops" in
-  `docs/work-packages.md` still stand: a separate, slower ramp down, the
-  ground station's tilt rule landing instead of disarming).
-- Firmware runs on the GEPRC F405 (ICM-42688-P, DPS310, CRSF, DShot,
-  on-board log, parameters in flash, watchdog, board image).
-- Bench-verified: motor order and response in Stabilize and Manual, arming
-  from the RC switch, mode switch, six-side accelerometer calibration, gyro
-  calibration, parameter save, ESC identification (four Bluejay ESCs), USB
-  link recovery after a cable pull. On 2026-11-18 also seen: the merged main
-  with the pre-arm report, stream rates, log pacing and log download, RC
-  and arming without propellers, and a 6S battery voltage read (22.26 V
-  against 22.65 V on the meter); see the two bench notes in
-  `docs/work-packages.md`.
-- Never done: a flight with a height in the loop. GNSS, compass and its
-  calibration, the hover-thrust save, battery warning and critical levels on
-  a real discharge, and bidirectional DShot replies are code only.
-- Crazyflie track (CF), as of 2026-11-19: flashed over USB and run on the
-  bench; thrust hops flown weighted down (logged over USB) and free (over
-  Bluetooth, no full log), with PX4's rate loop (ADR-0030) since the same
-  day. A hop to 0.70 lifted and came straight down; long holds (1.5 s) and a
-  slower ramp tipped the vehicle over. Not yet shown on the vehicle: the yaw
-  loop's sign, hover thrust learning, the commanded take-off with the new
-  loop. See "PX4 rate loop on the Crazyflie: first hops" in
-  `docs/work-packages.md`.
-- As of 2026-11-21, on main: the two-slot parameter store (ADR-0034,
-  migration seen on the Crazyflie: 102 of 102 values kept across a save, a
-  reset and a cold boot), position flight with the fence, dead reckoning and
-  escalation (ADR-0035, ADR-0037; simulation only), touchdown handling
-  (ADR-0036; HL1 and HL2 flown as hops at 25, 50 and 65 %, none tipped; HL3
-  in simulation only), the USB receive fix (checked on the Crazyflie). Step
-  time on the Crazyflie 956 to 1135 us of 2000. The decisions of that day
-  are DL1 to DL44 in `docs/decision-log.md`; the gaps against the reference
-  autopilots and what is still open are in
-  `docs/reference-comparison-2026-11-21.md`.
-- The H7 port: the bench board is a Cube Orange (STM32H743, one core), read
-  from the running autopilot. Its firmware builds and links (BC7c, BC7d:
-  the `mcu-stm32h743` feature, clock, link layout and drivers from the MCU
-  table, gate `h7` builds it and checks its size); nothing has been written
-  to that board, and BC7e (boot on the Cube, USB) is next.
+- Nothing has flown a real flight. The control law is PX4's cascade
+  (ADR-0030). The gates run locally (`bash tools/ci/kapilar.sh`); GitHub
+  Actions is off.
+- **GEPRC F405** (ICM-42688-P, DPS310, CRSF, DShot, on-board log,
+  parameters in flash, watchdog, board image): starts through OxiBoot
+  (ADR-0042 OB4; installed through the ROM loader, updated over USB DFU,
+  106 parameters unchanged; worst step 498 us at rest at 190f492). Seen
+  on the bench: A2 (axes), 16 RC channels at 100 %, 6S at 21.92 V, the
+  pre-flight card ready except compliance (bench profile). Seen before
+  2026-11-21: motor order and response, arming from the RC switch, mode
+  switch, accelerometer and gyro calibration, parameter save, ESC
+  identification (four Bluejay ESCs), USB recovery, log download, battery
+  against a meter. Open before a flight: `RC_KILL_CH` and `RC_RTL_CH` are
+  0, `BENCH_PROFILE` is 1, `BAT_V_SCALE` 11.0 (11.19 fits the meter); the
+  board restarted once when the battery was plugged in with USB connected.
+  Code only on this board: GNSS, compass and its calibration, the
+  hover-thrust save, battery levels on a real discharge, bidirectional
+  DShot, the OSD.
+- **Cube Orange** (STM32H743): first start 2026-11-26 under its shipped
+  bootloader (ADR-0033 BC7g, DL229): USB, the 1 kHz loop, heartbeat and
+  status texts, reboot through the bootloader. Since the SPI start-up fix
+  (BC7h, DL231) the ICM-20602 on SPI4 and the MS5611 on SPI1 answer. The
+  other two IMUs and the other barometer were not exercised, the compass
+  is not read, the barometer is read inside the step (about 245 us of
+  257 us). Nothing merged since PR 95 has run on it.
+- **Crazyflie 2.1+**: set aside (track CF). Its last state: thrust hops
+  with PX4's rate loop; a hop to 0.70 tipped the vehicle over on the ramp
+  down, cause open (2026-11-21).
+- On `main`, simulation only: position flight with the fence, dead
+  reckoning and escalation (ADR-0035, ADR-0037), touchdown handling
+  (ADR-0036), the IMU loss handling (PR 99). The two-slot parameter store
+  (ADR-0034) migrated on the Crazyflie; not recorded on the GEPRC.
 - The plan's Phase 1 gate is: stabilize and position-hold flight on the
   F405, 20 hours of cumulative flight, flash under budget.
 
@@ -104,18 +88,21 @@ board on the desk, the owner's hands, sometimes a battery), **flight**
 Rules that hold for every step: check the ADRs and the plan before writing
 code and state any deviation first; the book page changes in the same PR;
 measure on the board, do not estimate; propellers off for anything with a
-battery on the bench.
+battery on the bench. A board step done is recorded on the board's bench
+page and in `docs/hardware-status.md`, then ticked here. The step rows
+below keep the text and dates they were written with.
 
-**Packages that are not in the tables below.** Three pieces of work
-started on 2026-11-24 and 2026-11-25 keep their staged plan and their
-notes inside their ADR, not here and not in `docs/work-packages.md`:
-the estimator that follows EKF2 (ADR-0041, packages E1 to E10), the
-project's own bootloader (ADR-0042, OB1 to OB10) and the parameters
-beside their modules (ADR-0043, PM1 to PM6). The H7 port's packages
-(BC7a to BC7g) are in ADR-0033; the row BC7 below points there. Mind the
-ids: ADR-0041's E1 to E10 are not the steps E1 to E21 of Phase E in this
-file. In the decision log both are written bare: "E1" in DL8 is this
-file's step, "E1" in DL92 is the estimator's package.
+**Packages that are not in the tables below.** Work started on 2026-11-24
+and later keeps its staged plan inside its ADR: the estimator that
+follows EKF2 (ADR-0041, packages E1 to E10), the project's own bootloader
+(ADR-0042, OB1 to OB10), the parameters beside their modules (ADR-0043,
+PM1 to PM6), redundant sensors (ADR-0044) and the board mounting
+(ADR-0045). The H7 port's packages (BC7a to BC7h) are in ADR-0033; the
+row BC7 below points there. Mind the ids: ADR-0041's E1 to E10 are not
+the steps E1 to E21 of Phase E in this file; write "roadmap E7" or
+"ADR-0041 E7", never a bare "E7" (DL294). Older decision-log rows use
+both bare: "E1" in DL8 is this file's step, "E1" in DL92 the estimator's
+package.
 
 ---
 
@@ -138,7 +125,7 @@ is in flight configuration.
 | A10 | RC switch setup with Detect | A switch is found and assigned from OxiDeck; six mode slots follow the switch | board |
 | A11 | Flight configuration | `BENCH_PROFILE` 0, the vehicle's own settings (the Crazyflie's in `docs/vehicles/crazyflie-2-1.md`, `DISARM_IDLE_T` 5 among them), calibration saved, parameters saved and reloaded after a power cycle | board |
 
-Gate A: A2-A11 ticked in `docs/work-packages.md` with what was seen.
+Gate A: A2-A11 recorded with what was seen (on the GEPRC's bench page from 2026-11-26; earlier ones in `docs/work-packages.md`).
 
 ## Phase B - What a first flight needs
 
@@ -164,6 +151,11 @@ Gate B: B1-B5, B7-B9 and B12 done; B6 if the board is not flat; B11 before C4 if
 State 2026-11-18, from the rows above: B3, B8 and B9 are done or measured as their rows say; B4 is open (`replay` of a downloaded `LOG_MODE` 2 log is not recorded); B1, B2, B5 and B7 are code done, with the board checks that were seen listed in each row and the battery-dependent ones open; B6 and B12 are not done on the board; B10 and B11 are code only (a battery test is open). Gate B is not met.
 
 ## Track CF - Crazyflie first flights (ADR-0024)
+
+**Set aside on 2026-11-26 (DL296).** The first targets are the GEPRC bench
+and the Cube. The code stays and keeps building; the table is the record
+of where the track stopped and is not worked on until the owner takes it
+up again.
 
 Goal: a commanded take-off, a short hover and a landing on a borrowed
 Bitcraze Crazyflie (about 30 g, harmless indoors), started from the
@@ -251,8 +243,8 @@ Goal: other people can use it. Runs partly in parallel with C and D.
 | E4 | Parameter metadata for ground stations | Units, ranges and descriptions generated from the table for OxiDeck and QGC | code |
 | E5 | QGroundControl compatibility pass | Connect, parameters, arming, missions and calibration checked against QGC; gaps listed | code, board |
 | E6 | Log viewer | OxiDeck opens an `.oxl` log: timeline, charts, events | code |
-| E7 | A second board | Another F405 board file from a Betaflight target; rotation table verified on it; UART3/4/5, Tramp and SmartAudio 1/2 tried | board |
-| E8 | MCU table verification | `mcu/stm32f405.toml` checked against the datasheet revision and marked verified | code |
+| E7 | A second board | Another F405 board file, derived from the vendor's documents and the board itself, never from another project's board definition (DL290); rotation table verified on it; UART3/4/5, Tramp and SmartAudio 1/2 tried. The second board on the bench today is the Cube Orange (BC7), an H743 | board |
+| E8 | MCU table verification | `mcu/stm32f405.toml` and `mcu/stm32h743.toml` checked against the datasheet revision and marked verified (the H743 table, on which the Cube's start rests, added 2026-11-26) | code |
 | E9 | Driver set | SBUS, BMP280 on hardware, an I2C IMU and an SPI barometer (firmware types allow both buses) | code, board |
 | E10 | In-air restart policy | Decision and ADR: what happens after a watchdog reset in flight | owner, code |
 | E11 | HIL bench | `platform-hil` runs the firmware against the simulator | code, owner |
@@ -267,7 +259,7 @@ Goal: other people can use it. Runs partly in parallel with C and D.
 
 ## Phase F - More than a quadcopter (plan Phase 2)
 
-Goal: one firmware, the vehicle chosen by parameter, as INAV does.
+Goal: more vehicle classes on the same core, each a build feature chosen per board (DL71). Today the project is multirotor only; this phase is later (ADR-0046).
 
 | Id | Step | Done when | Who |
 |---|---|---|---|
@@ -278,7 +270,7 @@ Goal: one firmware, the vehicle chosen by parameter, as INAV does.
 | F4 | Fixed wing | Stabilized flight, then navigation | code, flight |
 | F5 | VTOL transition | Transition logic and tests | code, flight |
 | F6 | Surface vehicle | Estimator measurement models for water | code |
-| F7 | H7 port and Tier 1 profile | Full estimator, room for TinyMPC | code, board |
+| F7 | H7 port and Tier 1 profile | Full estimator, room for TinyMPC. The port itself is track BC7 (ADR-0033); what is left here is the Tier 1 profile | code, board |
 | F8 | Community boards | Board files contributed from outside; support levels applied | owner |
 
 Gate F = the plan's Phase 2 gate.
@@ -347,14 +339,19 @@ What blocks which step:
 ## Order and dependencies
 
 ```
-A (bench) -> B (flight needs) -> C (first flights) -> D (position flight) = Phase 1 gate
-                    \-> E (hardening), in parallel from B onward
-CF (Crazyflie first flights) in parallel; shares B1/B2 (battery) and the drivers
-D -> F (multi-vehicle) -> G (certification); G1-G3 can start any time
+GEPRC bench (A, B; docs/bench/geprc-f405-hd.md) -> C (first flights) -> D (position flight) = Phase 1 gate
+Cube Orange bench (BC7; docs/bench/cube-orange.md) -> ADR-0044 stages on the Cube
+E (hardening) in parallel from B onward
+D -> F (more vehicle classes, later) -> G (certification); G1-G3 can start any time
+CF (Crazyflie) set aside
 ```
 
-The next step on the Crazyflie (2026-11-21): find the cause of the tip-over
-in the hop's ramp down before CF10. The next steps (2026-11-18): the board checks of A2-A11 that were not part
-of the two bench runs, the battery-dependent checks (cell count and levels
-on a discharge, A7, A8, B11, B12), then C1 with propellers once Gate B is
-closed. The battery voltage (B1) has been read on the board.
+The next steps (2026-11-26), in order: on the GEPRC the first run of
+`main` (GP3), the rotation (GP1) and OxiBoot's hand-over once PR 93 is
+merged (GP2); on the Cube the first run since PR 95 (CO1) and the chip
+rotations (CO2), then the barometer out of the step (CO3), the on-board
+compass (CO4) and the heater (CO5). In code, before any flight: the
+anti-windup fix with the `RATE_*_I` defaults decided from simulation
+(DL291). Then the GEPRC's battery-dependent checks (A3 to A8, B1, B2,
+B11, B12), the flight configuration (A11), and C1 with propellers once
+Gate B is closed.

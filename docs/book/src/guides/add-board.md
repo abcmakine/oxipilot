@@ -191,7 +191,7 @@ that the one firmware binary reads at boot. Background:
 
 ## Defaults for what the board carries
 
-Owner's rule (2026-11-27, DL290): whoever writes a board's file also
+Owner's rule (2026-11-27, DL307): whoever writes a board's file also
 writes the defaults for the features the board, or its standard carrier,
 brings, so the user does not have to set up what comes with the hardware.
 A port wired on the board to a known device gets that device's role as
