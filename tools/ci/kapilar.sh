@@ -57,19 +57,54 @@ summary() {
 }
 
 # Workspace members: "name|license" lines.
+# These three helpers return non-zero when cargo fails (or names no core
+# crate), and cargo's own message stays visible: a caller that gets an
+# empty list from a broken tool must fail, not pass (DL243).
 members() {
-    cargo tree --workspace --depth 0 --prefix none --format '{p}|{l}' 2>/dev/null |
-        sed -E 's/ v[0-9][^|]*\|/|/' | grep -v '^$' | sort -u
+    local out
+    out="$(cargo tree --workspace --depth 0 --prefix none --format '{p}|{l}')" || return 1
+    echo "$out" | sed -E 's/ v[0-9][^|]*\|/|/' | grep -v '^$' | sort -u
 }
 
-# A crate's normal (not dev/build) dependency tree: "name|license".
+# A crate's normal (not dev/build) dependency tree, "name v1.2.3 (path)"
+# lines (the path only for local crates): for every target, not only the
+# host's, and with all of the crate's features on, so a dependency behind
+# `cfg(target_...)` or behind a feature is seen too.
 tree_of() {
-    cargo tree -p "$1" -e normal --prefix none --format '{p}|{l}' 2>/dev/null |
-        sed -E 's/ v[0-9][^|]*\|/|/; s/ \(\*\)$//' | sort -u
+    local out
+    out="$(cargo tree -p "$1" -e normal --target all --all-features --prefix none --format '{p}')" ||
+        return 1
+    echo "$out" | sed -E 's/ \(\*\)$//' | grep -v '^$' | sort -u
 }
 
 # Core: the crates that cannot see the HAL, the platform and the RTOS, and must be no_std.
-core_crates() { members | cut -d'|' -f1 | grep -E '^core-'; }
+core_crates() {
+    local m
+    m="$(members)" || return 1
+    echo "$m" | cut -d'|' -f1 | grep -E '^core-'
+}
+
+# What ADR-0003 keeps out of the core's dependency tree, by crate name.
+FORBIDDEN_IN_CORE='^(oxi-hal|platform-|embassy)'
+
+# The source folders the core's rules apply to, relative to the root: every
+# local crate in the dependency tree of a core-* crate (today core-*,
+# oxi-params, oxi-plain), without proc-macro crates (they run on the host
+# at build time).
+core_source_dirs() {
+    local cores c t root dirs=""
+    cores="$(core_crates)" || return 1
+    root="$ROOT"
+    command -v cygpath >/dev/null && root="$(cygpath -m "$ROOT")"
+    for c in $cores; do
+        t="$(tree_of "$c")" || return 1
+        dirs+="$(echo "$t" | sed -nE 's/^.* \((([A-Za-z]:)?[\\/][^()]*)\)$/\1/p' | tr '\\' '/')"$'\n'
+    done
+    echo "$dirs" | grep -v '^$' | sort -u | while read -r c; do
+        grep -qE '^proc-macro *= *true' "$c/Cargo.toml" && continue
+        echo "${c#"$root"/}/src"
+    done
+}
 
 kapi_bicim() {
     section "format (cargo fmt)"
@@ -106,8 +141,12 @@ kapi_nostd() {
     # The core, bus, HAL, drivers and physics (for SIH) must build for the MCU target.
     # Access to std and alloc becomes a build error here.
     section "no_std ($TARGET)"
-    local args=()
-    for c in $(core_crates) oxi-bus oxi-plain oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-report oxi-osd oxi-esc oxi-crtp oxi-simlink sim-physics sim-sensors sim-vehicles; do
+    local args=() cores
+    cores="$(core_crates)" || {
+        fail "no_std: the workspace's core crates could not be listed"
+        return
+    }
+    for c in $cores oxi-bus oxi-plain oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-report oxi-osd oxi-esc oxi-crtp oxi-simlink sim-physics sim-sensors sim-vehicles; do
         args+=(-p "$c")
     done
     cargo check --target "$TARGET" "${args[@]}" || fail "no_std build"
@@ -115,25 +154,43 @@ kapi_nostd() {
 
 kapi_bagimlilik() {
     section "dependency direction (ADR-0003)"
-    local c violation
+    local c violation cores tree n=0
 
-    # Rule 1: the core cannot see the HAL, the platform or Embassy.
-    for c in $(core_crates); do
-        violation="$(tree_of "$c" | cut -d'|' -f1 | grep -E '^(oxi-hal|platform-|embassy)' || true)"
+    # Self-test of the name filter: three forbidden names, one allowed.
+    [[ "$(printf 'oxi-hal\nplatform-embassy\nembassy-time\nlibm\noxi-params\n' |
+        grep -cE "$FORBIDDEN_IN_CORE")" == 3 ]] ||
+        fail "bagimlilik: self-test, the forbidden-name filter is broken"
+
+    cores="$(core_crates)" || {
+        fail "bagimlilik: the workspace's core crates could not be listed"
+        return
+    }
+
+    # Rule 1: the core cannot see the HAL, the platform or Embassy: in the
+    # normal dependency tree of each core crate, on any target, with any of
+    # its features.
+    for c in $cores; do
+        tree="$(tree_of "$c")" || {
+            fail "bagimlilik: cargo tree failed for $c"
+            continue
+        }
+        n=$((n + 1))
+        violation="$(echo "$tree" | cut -d' ' -f1 | grep -E "$FORBIDDEN_IN_CORE" || true)"
         if [[ -n "$violation" ]]; then
             fail "$c forbidden dependency: $(echo "$violation" | tr '\n' ' ')"
         fi
+        # core-compliance may depend only on core-types (plan §6.4):
+        # so that it can be analysed independently in the SHGM certification.
+        if [[ "$c" == core-compliance ]]; then
+            violation="$(echo "$tree" | cut -d' ' -f1 | grep -E '^core-' |
+                grep -vE '^(core-compliance|core-types)$' || true)"
+            if [[ -n "$violation" ]]; then
+                fail "core-compliance depends on another core crate: $(echo "$violation" | tr '\n' ' ')"
+            fi
+        fi
     done
 
-    # core-compliance may depend only on core-types (plan §6.4):
-    # so that it can be analysed independently in the SHGM certification.
-    violation="$(tree_of core-compliance | cut -d'|' -f1 | grep -E '^core-' |
-        grep -vE '^(core-compliance|core-types)$' || true)"
-    if [[ -n "$violation" ]]; then
-        fail "core-compliance depends on another core crate: $(echo "$violation" | tr '\n' ' ')"
-    fi
-
-    echo "ok"
+    echo "$n core crates checked (all targets, all features)"
 }
 
 kapi_lisans() {
@@ -236,20 +293,55 @@ kapi_lisans() {
 }
 
 kapi_yasakli() {
-    # In the core: no f64, no global mutable state, no clock reads,
-    # no allocation (CLAUDE.md binding rules 2-5). Comment lines excluded.
+    # In the core: no f64, no global mutable state, no clock reads, no
+    # allocation, no async (CLAUDE.md binding rules 2-5 and 8; ADR-0002,
+    # ADR-0003). A text search, comment lines excluded, of every local crate
+    # the core links (core_source_dirs: core-*, oxi-params, oxi-plain) and
+    # of the two other crates of the core's area and data path that are
+    # no_std (crates/report, crates/bus).
+    #
+    # One alternative per rule:
+    #   f64                      rule 5
+    #   static mut, lazy_static, once_cell, OnceLock/OnceCell, LazyLock/
+    #   LazyCell, thread_local!, a `static` whose type holds an atomic, a
+    #   cell or a lock          rule 3 (global mutable state)
+    #   Instant::, SystemTime, now(), millis()   rule 2 (time is an argument)
+    #   extern crate alloc, alloc::              rule 4
+    #   async, .await                            rule 8
+    #
+    # There is no allow list: the search has no hit today (2026-11-26). If
+    # a hit must stay, list its "file:text" here with the reason, not by
+    # loosening a pattern.
     section "forbidden patterns in the core"
-    local found
-    found="$(
-        grep -rnE '\bf64\b|static[[:space:]]+mut\b|lazy_static|\bInstant::|\bnow\(\)|\bmillis\(\)|extern[[:space:]]+crate[[:space:]]+alloc|\balloc::' \
-            crates/core-*/src --include='*.rs' |
-            grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true
-    )"
+    local found dirs d fx=tools/ci/fixtures/yasakli
+    local pattern='\bf64\b|\bstatic[[:space:]]+mut\b|lazy_static|once_cell|\bOnce(Lock|Cell)\b|\bLazy(Lock|Cell)\b|thread_local!|\bstatic[[:space:]]+[A-Za-z_0-9]+[[:space:]]*:[^=]*(Atomic|Cell|Mutex|RwLock)|\bInstant::|\bSystemTime\b|\bnow\(\)|\bmillis\(\)|extern[[:space:]]+crate[[:space:]]+alloc|\balloc::|\basync\b|\.await\b'
+    local comment='^([^:]+:[0-9]+:)?[[:space:]]*//'
+
+    # Self-test: every line of the first fixture is a violation, no line of
+    # the second one is.
+    found="$(grep -vE "$comment" "$fx/forbidden.txt" | grep -vnE "$pattern" || true)"
+    [[ -z "$found" ]] || fail "yasakli: self-test, not caught: $(echo "$found" | tr '\n' ' ')"
+    found="$(grep -vE "$comment" "$fx/allowed.txt" | grep -nE "$pattern" || true)"
+    [[ -z "$found" ]] || fail "yasakli: self-test, wrongly caught: $(echo "$found" | tr '\n' ' ')"
+
+    dirs="$(core_source_dirs)" || {
+        fail "yasakli: the core's crates could not be listed"
+        return
+    }
+    dirs="$(printf '%s\ncrates/report/src\ncrates/bus/src\n' "$dirs" | sort -u)"
+    for d in $dirs; do
+        [[ -d "$d" ]] || {
+            fail "yasakli: $d does not exist"
+            return
+        }
+    done
+    # shellcheck disable=SC2086
+    found="$(grep -rnE "$pattern" $dirs --include='*.rs' | grep -vE "$comment" || true)"
     if [[ -n "$found" ]]; then
         echo "$found"
         fail "forbidden pattern in the core"
     else
-        echo "ok"
+        echo "ok: $(echo "$dirs" | tr '\n' ' ')"
     fi
 }
 
