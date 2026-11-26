@@ -746,6 +746,120 @@ fn gyro_saturation_invalidates_attitude_then_it_converges_again() {
     assert!(heading_error(&est, &sc.truth) < 0.05);
 }
 
+/// One still, level IMU sample stamped `stamp_us`, given to the filter in
+/// the step at `step_us`.
+fn still_sample(est: &mut Estimator, step_us: u64, stamp_us: u64) {
+    let imu = [ImuSample {
+        t: Timestamp::from_micros(stamp_us),
+        id: SensorId(0),
+        gyro_rps: Vec3::ZERO,
+        accel_mps2: Vec3::new(0.0, 0.0, -G),
+        temp_c: 25.0,
+        gyro_clipped: false,
+        accel_clipped: false,
+    }];
+    let _ = est.update(Timestamp::from_micros(step_us), &Inputs::with_imu(&imu));
+}
+
+#[test]
+fn a_silent_imu_is_not_a_valid_attitude() {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    assert!(est.imu_silent(sc.t()), "never seen is silent");
+    sc.run(&mut est, 5000);
+    let last = sc.k - 1;
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+    assert!(!est.imu_silent(sc.t()));
+    // The steps go on, the samples do not: valid up to the gap the filter
+    // integrates across (50 ms), not after it, with nothing else changed.
+    let before = est.nav;
+    for k in 1..=200u64 {
+        let t = Timestamp::from_micros((last + k) * DT_US);
+        let _ = est.update(t, &Inputs::empty());
+        let f = est.state(t).flags;
+        assert_eq!(f.attitude_valid, k <= 50, "{k} ms after the last sample");
+        assert_eq!(est.imu_silent(t), k > 50);
+        assert_eq!(est.imu_age_us(t), i64::try_from(k * DT_US).unwrap_or(0));
+    }
+    assert_eq!(est.nav.q, before.q, "silence turns nothing");
+    assert!(est.covariance().cholesky().is_some());
+}
+
+#[test]
+fn samples_back_after_a_gap_do_not_make_the_attitude_valid_at_once() {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+    // 60 ms without a sample: what the vehicle turned by is not known.
+    sc.k += 60;
+    let _ = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+    assert!(!est.imu_silent(sc.t()), "the sensor answers again");
+    let f = est.state(sc.t()).flags;
+    assert!(
+        !f.attitude_valid,
+        "one sample after a gap is not a known attitude"
+    );
+    assert!(est.nav.is_finite() && est.covariance().cholesky().is_some());
+    // The filter's own check brings it back, on measurements.
+    sc.run(&mut est, 10_000);
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+    // A gap the filter integrates across (40 ms) costs nothing.
+    sc.k += 40;
+    let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+    assert!(!rep.diverged);
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+}
+
+#[test]
+fn a_sample_stamped_in_the_future_is_refused_and_does_not_mute_the_imu() {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 2000);
+    let now = sc.k * DT_US;
+    let before = est.nav;
+    // Stamped ten seconds ahead of the step that brings it.
+    still_sample(&mut est, now, now + 10_000_000);
+    assert_eq!(est.nav, before, "the future sample did not enter");
+    // The samples after it are taken as before: the attitude stays valid
+    // and the filter keeps integrating (a turn shows).
+    sc.k += 1;
+    for _ in 0..200 {
+        let _ = sc.step(&mut est, Vec3::new(0.0, 0.0, 0.5), Vec3::ZERO);
+    }
+    let t = sc.t();
+    assert!(!est.imu_silent(t));
+    assert!(est.state(t).flags.supports_attitude_control());
+    assert!(heading_error(&est, &sc.truth) < 0.02);
+}
+
+#[test]
+fn a_stamp_that_does_not_advance_is_not_a_sign_of_life() {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 2000);
+    let last = (sc.k - 1) * DT_US;
+    // A driver that repeats its last sample for ever.
+    for k in 1..=100u64 {
+        still_sample(&mut est, last + k * DT_US, last);
+    }
+    let t = Timestamp::from_micros(last + 100 * DT_US);
+    assert!(est.imu_silent(t));
+    assert!(!est.state(t).flags.attitude_valid);
+}
+
+#[test]
+fn a_restart_of_the_filter_does_not_forget_when_the_imu_answered() {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 2000);
+    let _ = est.cov.set(0, 0, f32::NAN);
+    let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+    assert!(rep.diverged);
+    assert!(!est.imu_silent(sc.t()), "the sensor did not go silent");
+    assert!(!est.state(sc.t()).flags.attitude_valid);
+}
+
 fn some_nav() -> Nav {
     Nav {
         q: Quat::from_euler(0.3, -0.2, 1.1),

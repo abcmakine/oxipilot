@@ -144,7 +144,12 @@ pub struct EstimatorConfig {
     pub gate_sigma: f32,
     /// Still time required for initialization, µs.
     pub init_duration_us: i64,
-    /// An IMU gap longer than this is not integrated, µs.
+    /// An IMU gap longer than this is not integrated, µs: the sample after
+    /// it is a new start and the attitude's variance is raised (the
+    /// rotation in the gap was not measured). The same time without any
+    /// usable sample drops `attitude_valid` ([`Estimator::imu_silent`]):
+    /// 50 ms is 50 missed samples at the 1 kHz step, and at 2000 °/s a
+    /// tenth of a second would already be more than half a turn.
     pub max_imu_gap_us: i64,
     /// If a measurement does not arrive for this long, the relevant flag drops, µs.
     /// For the horizontal flags it is the time after which a source no
@@ -185,7 +190,8 @@ pub struct EstimatorConfig {
     /// far below the estimate is not believed (PX4 `EKF2_GND_EFF_DZ`,
     /// ArduPilot `EK3_GND_EFF_DZ`, both 4 m). 0 off.
     pub gnd_effect_dead_zone_m: f32,
-    /// Added to the attitude variance for every saturated gyro sample, rad (1σ).
+    /// Added to the attitude variance for every saturated gyro sample, and
+    /// once for a gap in the samples longer than `max_imu_gap_us`, rad (1σ).
     pub gyro_saturation_att_sd_rad: f32,
     /// Covariance prediction every this many IMU samples (ADR-0012); the
     /// state itself is propagated on every sample. 1 = every sample. A
@@ -303,6 +309,10 @@ pub struct Estimator {
     running: bool,
     init: InitAccum,
     last_imu_t: Option<Timestamp>,
+    /// The step time at which the IMU last gave a sample the filter took
+    /// (or a plausible clipped one: the sensor answers). The step's time, not the
+    /// sample's stamp: a wrong stamp cannot make a silent sensor look alive.
+    imu_seen_t: Option<Timestamp>,
     gyro_raw: Vec3,
     /// Accelerometer calibration: `(raw - offset) * scale` per axis.
     accel_offset: Vec3,
@@ -429,6 +439,7 @@ impl Estimator {
             running: false,
             init: InitAccum::EMPTY,
             last_imu_t: None,
+            imu_seen_t: None,
             gyro_raw: Vec3::ZERO,
             accel_offset: Vec3::ZERO,
             accel_scale: Vec3::new(1.0, 1.0, 1.0),
@@ -574,7 +585,7 @@ impl Estimator {
         let baro = latest_baro(input.baro);
         if !self.running {
             for s in input.imu {
-                self.on_imu(s, false);
+                self.on_imu(t, s, false);
             }
             if mag.is_some() {
                 self.last_mag = mag;
@@ -619,7 +630,7 @@ impl Estimator {
             self.next_source(t)
         };
         for s in input.imu {
-            self.on_imu(s, source.is_some());
+            self.on_imu(t, s, source.is_some());
         }
         if let Some(src) = source {
             self.turn = (src + 1) % SRC_COUNT;
@@ -659,7 +670,11 @@ impl Estimator {
         }
         if !self.healthy() {
             rep.diverged = true;
+            // The filter starts again; when the IMU last answered is a fact
+            // about the sensor, not about the filter, and is kept.
+            let seen = self.imu_seen_t;
             *self = Self::new(self.cfg);
+            self.imu_seen_t = seen;
         }
         // The uncertainty's level check, with PX4's hysteresis: valid under
         // `EPH_VALID_M`, kept up to `EPH_KEEP_FACTOR` times it.
@@ -736,6 +751,29 @@ impl Estimator {
         s
     }
 
+    /// How long ago the IMU last gave a usable sample, µs, at the step time
+    /// `t`: `i64::MAX` if it never did (or `t` lies before it). A sample
+    /// counts when the filter took it, or when its driver marked it clipped
+    /// and its values are plausible (the sensor answers); a non-finite one,
+    /// one beyond any gyro's range, one stamped after the step that brings
+    /// it, and one whose stamp does not advance do not.
+    #[must_use]
+    pub fn imu_age_us(&self, t: Timestamp) -> i64 {
+        match self.imu_seen_t {
+            Some(l) if t >= l => t.duration_since(l).as_micros(),
+            _ => i64::MAX,
+        }
+    }
+
+    /// Whether the IMU is silent at `t`: no usable sample for longer than
+    /// [`EstimatorConfig::max_imu_gap_us`], the longest interval the filter
+    /// integrates across. Past it the rotation since the last sample is
+    /// unknown whatever arrives next, so the attitude is not valid.
+    #[must_use]
+    pub fn imu_silent(&self, t: Timestamp) -> bool {
+        self.imu_age_us(t) > self.cfg.max_imu_gap_us
+    }
+
     fn recent(&self, last: Option<Timestamp>, t: Timestamp) -> bool {
         last.is_some_and(|l| {
             t >= l && t.duration_since(l).as_micros() <= self.cfg.sensor_timeout_us
@@ -754,8 +792,10 @@ impl Estimator {
         let aided = self.horizontal_aided(t);
         StateFlags {
             initialized: true,
-            // Tilt 1σ < ~3°, yaw 1σ < ~9°.
-            attitude_valid: d[IR] + d[IR + 1] < 0.05 * 0.05,
+            // Tilt 1σ < ~3°, yaw 1σ < ~9°. The uncertainty only moves when
+            // a sample arrives, so a silent IMU is checked by time: without
+            // samples the attitude is the last one, not the current one.
+            attitude_valid: !self.imu_silent(t) && d[IR] + d[IR + 1] < 0.05 * 0.05,
             heading_valid: d[IR + 2] < 0.15 * 0.15,
             horizontal_velocity_valid: aided && vel_var(0) + vel_var(1) < 1.0,
             horizontal_position_valid: aided && self.h_pos_ok,
@@ -765,9 +805,15 @@ impl Estimator {
 
     // ------------------------------------------------------------- prediction
 
-    fn on_imu(&mut self, s: &ImuSample, fusing: bool) {
+    fn on_imu(&mut self, t: Timestamp, s: &ImuSample, fusing: bool) {
+        if s.t > t {
+            // Stamped after the step that brings it: refused. Taken, it
+            // would be the newest stamp and every sample after it would
+            // count as old until time caught up with it.
+            return;
+        }
         if !s.is_plausible() || s.gyro_clipped {
-            self.on_gyro_saturation(s);
+            self.on_gyro_saturation(t, s);
             return;
         }
         let a = s.accel_mps2 - self.accel_offset;
@@ -786,6 +832,7 @@ impl Estimator {
             None => i64::MAX,
         };
         self.last_imu_t = Some(s.t);
+        self.imu_seen_t = Some(t);
         self.gyro_raw = s.gyro_rps;
         // A clipped accelerometer sample (HL2) is not still, whatever it
         // reads: the sensor saw more than its range.
@@ -802,6 +849,10 @@ impl Estimator {
             return;
         }
         if dt_us > self.cfg.max_imu_gap_us {
+            // Too long to integrate across: the rotation in the gap was
+            // not measured. The sample is the new start, and the attitude
+            // says what it does not know (as after a saturated gyro).
+            self.attitude_unknown();
             return;
         }
         #[allow(clippy::cast_precision_loss, reason = "dt_us ≤ max_imu_gap_us")]
@@ -995,14 +1046,32 @@ impl Estimator {
     /// The attitude flag drops and the core goes to failsafe;
     /// GNSS/pseudo-measurements make the attitude converge again. (x-io Fusion restarts the
     /// algorithm in the same situation; the idea is from its README.)
-    fn on_gyro_saturation(&mut self, s: &ImuSample) {
+    fn on_gyro_saturation(&mut self, t: Timestamp, s: &ImuSample) {
         let g = s.gyro_rps;
         // Clipped, as the driver says (only it knows the range it set), or
         // finite beyond the range of any gyro.
         let saturated = s.gyro_clipped || (g.is_finite() && g.max_abs() >= GYRO_PLAUSIBLE_RPS);
-        if !(self.running && saturated) {
+        if !saturated {
             return;
         }
+        if s.is_plausible() {
+            // Clipped as its driver says, within what a gyro can read: the
+            // sensor answers. Beyond any gyro's range it is not a reading.
+            self.imu_seen_t = Some(t);
+        }
+        if !self.running {
+            return;
+        }
+        self.attitude_unknown();
+        // The timestamp advances: after a saturated interval it is not integrated.
+        self.last_imu_t = Some(s.t);
+    }
+
+    /// A rotation the filter did not measure (a saturated gyro, a gap in
+    /// the samples longer than it integrates across): the attitude's
+    /// variance is raised by [`EstimatorConfig::gyro_saturation_att_sd_rad`]
+    /// and its relation to the other states is cut.
+    fn attitude_unknown(&mut self) {
         self.flush_cov();
         // The missed rotation is a new error independent of the old error: the attitude's
         // relation to the other states is cut and its variance is increased. (Increasing only the
@@ -1022,8 +1091,6 @@ impl Estimator {
             let cap = if i == IR + 2 { 1.0 } else { 0.25 };
             let _ = self.cov.set(i, i, (v + sd * sd).min(cap));
         }
-        // The timestamp advances: after a saturated interval it is not integrated.
-        self.last_imu_t = Some(s.t);
     }
 
     /// Magnetometer fusion. `Some(change of the yaw)` if the heading was
