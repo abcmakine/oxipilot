@@ -509,8 +509,12 @@ lies after the step are not usable) is a fault in every mode:
   to stop motors that would otherwise run at the sink thrust on a crashed
   vehicle until the descent's time bound (up to 60 s).
 - **Samples back in the air** (DL265): the failsafe keeps the vehicle; it
-  is never handed back to the mode it took over from (the pilot takes it
-  back with a mode command once the attitude is valid). The attitude flag
+  is never handed back to the mode it took over from by itself. The pilot
+  takes it back by moving the RC mode switch, or with a ground station's
+  mode command: either is a `SetMode` with its own checks, so a mode that
+  needs the attitude is refused until the attitude is valid (Manual is
+  not; PX4's takeover by the mode switch, DL268). A switch that has not
+  moved since the failsafe began does nothing. The attitude flag
   stays down until the filter's own check passes. Kept: the mode, the
   blind descent under way (its sink thrust and its time bound), the
   estimate itself. Reset: the rate loop (integrator, filter, derivative)

@@ -3287,11 +3287,17 @@ fn arming_is_refused_while_the_imu_is_silent() {
 /// A step with RC (throttle up, armed), the magnetometer and the GNSS of
 /// [`run_still`], and no IMU sample: only the IMU is silent.
 fn silent_step(a: &mut Autopilot, k: u64) -> Outputs {
-    silent_step_rc(a, k, rc8(1600, 2000, 1000))
+    sensor_step(a, k, rc8(1600, 2000, 1000), false)
 }
 
-fn silent_step_rc(a: &mut Autopilot, k: u64, r: RcInput) -> Outputs {
+/// A step with RC frame `r`, the magnetometer and the GNSS of
+/// [`run_still`], and a still IMU sample when `imu`.
+fn sensor_step(a: &mut Autopilot, k: u64, r: RcInput, imu_on: bool) -> Outputs {
     let ts = t(k * 1000);
+    let mut s = imu(Vec3::ZERO);
+    s.t = ts;
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    let imu_a = [s];
     let mag = [core_types::MagSample {
         t: ts,
         id: SensorId(0),
@@ -3314,6 +3320,7 @@ fn silent_step_rc(a: &mut Autopilot, k: u64, r: RcInput) -> Outputs {
     a.step(
         ts,
         &Inputs {
+            imu: if imu_on { &imu_a } else { &[] },
             mag: &mag,
             gnss: if k.is_multiple_of(100) { &gnss } else { &[] },
             rc: Some(r),
@@ -3573,6 +3580,54 @@ fn samples_back_after_a_long_gap_in_the_air_are_a_failsafe_that_does_not_step_th
         prev = o;
     }
     assert!(largest < 0.005, "largest motor step {largest}");
+}
+
+#[test]
+fn a_moved_mode_switch_takes_the_vehicle_back_from_the_failsafe_once_the_mode_can_fly() {
+    let mut a = flying_in(FlightMode::Stabilize);
+    let low = rc8(1600, 2000, 1000);
+    let mid = rc8(1600, 2000, 1500);
+    // Half a second of silence: the sample back finds the attitude
+    // invalid, and the failsafe takes the vehicle.
+    for k in 502..=1001 {
+        let _ = sensor_step(&mut a, k, low, false);
+    }
+    let _ = sensor_step(&mut a, 1002, low, true);
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+    assert!(!a.attitude_ok(t(1_002_000)));
+    // The switch moved while the attitude is not known: AltHold cannot
+    // fly, refused by its own check; the failsafe keeps the vehicle.
+    let o = sensor_step(&mut a, 1003, mid, true);
+    assert!(events(&o).any(|e| e
+        == Event::CommandRejected {
+            reason: RejectReason::EstimatorNotReady
+        }));
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+    // The attitude comes back; a switch that has not moved since does
+    // nothing: no return to a mode by itself.
+    let mut back = None;
+    for k in 1004..20_000 {
+        let _ = sensor_step(&mut a, k, mid, true);
+        assert_eq!(a.mode(), FlightMode::SafetyOverride, "at {k} ms");
+        if a.attitude_ok(t(k * 1000)) {
+            back = Some(k);
+            break;
+        }
+    }
+    let back = back.expect("the attitude comes back");
+    for k in back + 1..back + 500 {
+        let _ = sensor_step(&mut a, k, mid, true);
+    }
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+    // Moved now: the pilot has the selected mode, by the SetMode path.
+    let k = back + 500;
+    let o = sensor_step(&mut a, k, low, true);
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    assert!(events(&o).any(|e| e
+        == Event::ModeChanged {
+            from: FlightMode::SafetyOverride,
+            to: FlightMode::Stabilize
+        }));
 }
 
 #[test]

@@ -2946,7 +2946,10 @@ impl Autopilot {
             (high, self.rtl_sw.replace(high))
         });
         // Mode switch: acts on a change of position, and once after arming.
-        if !self.mode.allows_armed() || self.mode == FlightMode::SafetyOverride {
+        // In the failsafe only on a change (PX4's takeover by the mode
+        // switch, DL268): one that has not moved since does nothing, and a
+        // mode the vehicle cannot fly now is refused by its own checks.
+        if !self.mode.allows_armed() {
             self.mode_pos = None;
             return;
         }
@@ -2970,7 +2973,12 @@ impl Autopilot {
         if self.mode_pos == Some(pos) {
             return;
         }
+        let first = self.mode_pos.is_none();
         self.mode_pos = Some(pos);
+        if first && self.mode == FlightMode::SafetyOverride {
+            // The position the failsafe found is not a request.
+            return;
+        }
         if let Some(m) =
             params::mode_from_code(self.params.rc.modes().get(pos).copied().unwrap_or(0))
             && m != self.mode
