@@ -52,20 +52,30 @@ pub fn setup() -> oxi_board::image::BoardSetup {
 }
 
 /// Applies a board-image rotation code (see `oxi_board::image::rotation_code`)
-/// to a sensor vector, giving the vehicle body frame (FRD: x forward, y
-/// right, z down).
+/// to a sensor vector, giving the board's body frame (FRD: x forward, y
+/// right, z down): the vehicle's when the board is mounted as its maker
+/// intends.
 ///
 /// IMU chips report in their own right-handed frame with z out of the top
 /// of the package; with the chip's x forward that is forward-left-up. The
-/// board file's rotation is the chip's mounting in that z-up frame, each
+/// board file's rotation is the chip's placement in that z-up frame, each
 /// code meaning exactly the Betaflight alignment of the same name
 /// (`oxi_board::image::mount_rotation`, tested there against Betaflight's
 /// table), so it is applied first; then forward-left-up becomes FRD by
-/// turning 180 degrees about x. Without that last step a level board read
-/// +1 g on z and the estimator held the vehicle upside down (measured on
-/// the GEPRC F405, 2026-11-16, `cw180`).
+/// turning 180 degrees about x (`oxi_board::mounting::chip_to_board`).
 #[must_use]
 pub fn rotate(code: u8, v: Vec3) -> Vec3 {
-    let [x, y, z] = oxi_board::image::mount_rotation(code, [v.x, v.y, v.z]);
-    Vec3::new(x, -y, -z)
+    let [x, y, z] = oxi_board::mounting::chip_to_board(code, [v.x, v.y, v.z]);
+    Vec3::new(x, y, z)
+}
+
+/// A chip vector in the vehicle body frame: the chip's rotation on the
+/// board and the user's mounting of the board in the vehicle, folded into
+/// one matrix at boot (`oxi_board::mounting`, ADR-0045). One matrix
+/// product; called for the gyro and the accelerometer of every control
+/// step.
+#[must_use]
+pub fn mount(m: &oxi_board::mounting::Mounting, v: Vec3) -> Vec3 {
+    let [x, y, z] = m.apply([v.x, v.y, v.z]);
+    Vec3::new(x, y, z)
 }

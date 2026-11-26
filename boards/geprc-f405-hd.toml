@@ -94,6 +94,11 @@ default = "ubx"
 type = "icm42688p"
 bus = "spi3"
 cs = "PA15"
+# UNDER REVIEW (ADR-0045): a rotation here is the chip's placement on the
+# board only. This value was found with the board in the owner's frame,
+# where it sits upside down, so part of it may be that mounting; the bench
+# check of ADR-0045 ("GEPRC") decides, and the mounting part then moves to
+# the user's BRD_ROT.
 rotation = "cw180"
 
 [sensor.baro0]

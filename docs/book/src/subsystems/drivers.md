@@ -446,11 +446,13 @@ QMC5883P and the modules' IMU-integrated compasses are not written yet.
 A driver reports the field **in the chip's own axes**, in Gauss. The
 mounting goes the same way as the IMU's: the board file's `rotation`
 (`mount_rotation`, Betaflight's names) and then forward-left-up to FRD
-(`platform_embassy::board::rotate`). A compass in a GNSS module is
-mounted however the module is, which the board file cannot know:
-`MAG_ROT` overrides it (-1 the board file's, 0..7 the rotation codes, the
-names meaning what Betaflight's `align_mag` does), applied at once while
-disarmed so it can be found on the bench. That the chips' register axes
+(`platform_embassy::board::rotate`); with `MAG_ROT` -1 the compass is
+fixed to the board and the board's mounting in the vehicle (`BRD_ROT`,
+`BRD_*_OFF`, read at boot, ADR-0045) follows, as for the IMU. A compass
+in a GNSS module is mounted however the module is, which the board file
+cannot know: a `MAG_ROT` code (0..7, the names meaning what Betaflight's
+`align_mag` does) is the module's own mounting in the vehicle, applied
+alone and at once while disarmed so it can be found on the bench. That the chips' register axes
 are the z-up frame `rotate` expects is taken from the datasheets and not
 yet checked on a module.
 

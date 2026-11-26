@@ -139,7 +139,9 @@ use sensors_h7::{setup_baro, setup_imu};
 struct Ctrl {
     ap: Autopilot,
     imu: Option<ImuDev>,
-    rotation: u8,
+    /// Chip frame to vehicle body frame: the board file's rotation, then
+    /// the user's mounting (`BRD_ROT`, `BRD_*_OFF`), as read at boot.
+    mount: oxi_board::mounting::Mounting,
     t0_us: u64,
     /// Fed after every completed step: a stalled loop resets the board.
     wdg: Iwdg,
@@ -815,8 +817,8 @@ fn TIM6_DAC() {
                     IMU_TEMP_DC.store((s.temp_c * 10.0) as i32, Ordering::Relaxed);
                     #[cfg(oxi_family = "stm32h7")]
                     sensors_h7::count_sample();
-                    s.gyro_rps = platform_embassy::board::rotate(c.rotation, s.gyro_rps);
-                    s.accel_mps2 = platform_embassy::board::rotate(c.rotation, s.accel_mps2);
+                    s.gyro_rps = platform_embassy::board::mount(&c.mount, s.gyro_rps);
+                    s.accel_mps2 = platform_embassy::board::mount(&c.mount, s.accel_mps2);
                     sample = Some(s);
                 }
                 Err(oxi_drivers::DriverError::DataNotReady) => {}
@@ -1218,7 +1220,7 @@ async fn main(_thread: Spawner) {
         ap: Autopilot::new(config),
         log: feed,
         imu,
-        rotation,
+        mount: oxi_board::mounting::Mounting::new(rotation, &params::board_mounting(&table)),
         t0_us: embassy_time::Instant::now().as_micros(),
         wdg: Iwdg::start(),
         motors,
