@@ -428,7 +428,7 @@ mod tests {
         assert_eq!(p.load(PM1), Ok((100, 0)));
         // The same names and count as before the move: every entry of the
         // image found a parameter, and there is none more.
-        assert_eq!(Params::COUNT, 100);
+        assert_eq!(Params::COUNT, 104);
         for (id, v) in pm1_entries() {
             let i = p.index_of(&id).unwrap();
             assert_eq!(p.get(i), Some(v), "{id:?}");

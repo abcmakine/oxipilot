@@ -401,7 +401,10 @@ pub struct SensorDef {
     pub int: Option<String>,
     /// I2C 7-bit address.
     pub addr: Option<u16>,
-    /// Mounting rotation.
+    /// The chip's placement on the board (`cw0` .. `cw270_flip`): with
+    /// it the board lying flat as its maker intends it mounted reads
+    /// level and forward. Never the board's mounting in a vehicle, which
+    /// is the user's `BRD_ROT` and `BRD_*_OFF` (ADR-0045).
     #[serde(default)]
     pub rotation: Rotation,
     /// Other chips that may sit at the same place (schema S1, ADR-0033

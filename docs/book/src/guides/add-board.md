@@ -87,11 +87,17 @@ that the one firmware binary reads at boot. Background:
    `[boot_layout]`, shared by every board on the chip.
    Unknown fields are rejected, so a typo is an error, not a default.
 4. **IMU rotation.** One of `cw0`, `cw90`, `cw180`, `cw270`, `cw0_flip`,
-   `cw90_flip`, `cw180_flip`, `cw270_flip`: the chip's mounting in its own
-   z-up frame, turned clockwise seen from above, `_flip` upside down
-   (`oxi_board::image::mount_rotation` defines each). Derive it from the
-   chip's pin-1 mark and the arrow on the board (or the maker's
-   documentation), then verify it on the desk (step 8).
+   `cw90_flip`, `cw180_flip`, `cw270_flip`: the chip's placement on the
+   board in its own z-up frame, turned clockwise seen from above, `_flip`
+   upside down (`oxi_board::image::mount_rotation` defines each). Derive
+   it from the chip's pin-1 mark and the arrow on the board (or the
+   maker's documentation), then verify it on the desk (step 8) with the
+   **bare board flat, top side up, arrow forward**, `BRD_ROT` 0. Never
+   verify it in a vehicle where the board sits turned or upside down:
+   that mounting is the user's `BRD_ROT` and `BRD_*_OFF`, not the board
+   file's ([Board image](../subsystems/board-image.md#board-mounting-and-the-alignment-tool),
+   ADR-0045). A value taken from another firmware's board description is
+   marked `UNVERIFIED` until that check.
 5. **MCU table.** Every pin function the board uses must be in its MCU
    table (`mcu/stm32f405.toml`, or `mcu/family/stm32h7.toml` for the H7
    chips): alternate function numbers, timer options of motor pins, DMA

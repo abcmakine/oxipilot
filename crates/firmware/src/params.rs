@@ -122,6 +122,19 @@ pub fn hover_differs(hover: f32) -> bool {
     !(stored > 0.0 && (hover / stored - 1.0).abs() < HOVER_SAVE_MIN_CHANGE)
 }
 
+/// The user's mounting of the board in the vehicle (`BRD_ROT`,
+/// `BRD_ROLL_OFF`, `BRD_PITCH_OFF`, `BRD_YAW_OFF`; ADR-0045). Read once at
+/// boot: the estimator's attitude and the calibrations are in the frame
+/// it gives.
+pub fn board_mounting(p: &Params) -> oxi_board::mounting::BoardMounting {
+    oxi_board::mounting::BoardMounting {
+        rot: p.sensors.brd_rot,
+        roll_deg: p.sensors.brd_roll_deg,
+        pitch_deg: p.sensors.brd_pitch_deg,
+        yaw_deg: p.sensors.brd_yaw_deg,
+    }
+}
+
 /// Whether `THR_HOVER_SAVE` lets the board save a learned hover thrust by itself
 /// (default: no, the operator's Save keeps it).
 pub fn hover_autosave() -> bool {
