@@ -11,7 +11,10 @@ Plan §6.7. Every board, driver and port is to carry a `support` and a
 | **Deprecated** | 12 months without maintenance | One release with a warning, then removed |
 
 **Not implemented yet:** the board and driver files do not have these
-fields, and `boardlint` does not check them. Until then three boards have
+fields, and `boardlint` does not check them. What runs on which board,
+what was measured and what has never been seen on it is kept in
+`docs/hardware-status.md`, and the open checks of each board in
+`docs/bench/<board>.md` (DL292). Until then three boards have
 run the firmware (state of 2026-11-26): the GEPRC GEP-F405-HD v1 (bench,
 propellers off; since 2026-11-26 under OxiBoot, ADR-0042 OB4), the
 Crazyflie 2.1+ (`boards/crazyflie-2-1.toml`, ADR-0024; flashed, thrust
@@ -26,8 +29,10 @@ SPI1 gives a pressure, both with no errors. The other two IMUs and the
 second barometer were not exercised, and the compass is not read (no
 external one was attached; the firmware does not read the board's own
 yet). Its board file was
-written when no firmware existed for it: wiring from ArduPilot's hwdef,
-matched with a read-only USB read of the board under ArduPilot.
+written when no firmware existed for it, from another project's board
+definition and a read-only USB read of the board; by DL290 it is derived
+again from PX4's board support and bench measurement. The Crazyflie is set
+aside (DL296).
 `boards/ornek-f405.toml` is an example. `boards/cube-orange-plus.toml`
 (STM32H757) is the same kind of data, kept for the dual-core work, with no
 such board on the bench.
