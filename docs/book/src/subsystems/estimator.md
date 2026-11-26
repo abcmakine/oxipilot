@@ -51,25 +51,39 @@ serves air, land and sea vehicles - only measurement models change.
   steady rate under a constant wash. No parameter: the table had two
   free slots (one since `ARM_POS_REQ`) and both references default to 4 m, which the bench's
   offset is well inside.
-- **A silent IMU (DL260, DL261):** the attitude flag is the attitude's
-  uncertainty, and that only moves when a sample arrives. So the flag also
-  needs a usable sample within `max_imu_gap_us`, **50 ms**, counted on the
+- **A silent IMU (DL260, DL261, DL267):** the IMU is silent after
+  `max_imu_gap_us`, **50 ms**, without a usable sample, counted on the
   step's time (`Estimator::imu_silent`, `imu_age_us`): the longest
-  interval the filter integrates across, 50 missed samples at the 1 kHz
-  step. Usable is: taken by the filter, or marked clipped by its driver
-  with plausible values (the sensor answers). Not usable: a non-finite
-  sample, one beyond any gyro's range, one whose stamp does not advance (a
-  driver repeating itself), and one stamped after the step that brings it,
-  which is refused (taken, it was the newest stamp and muted every sample
-  after it until time caught up). A sample after a gap longer than 50 ms
-  is a new start and is not integrated; the rotation in the gap was not
-  measured, so the attitude's variance is raised once as a saturated
-  sample raises it (`gyro_saturation_att_sd_rad`, 0.3 rad) and the flag
-  comes back on the filter's own check, not on the first sample. A gap up
-  to 50 ms is integrated and costs nothing. A restart of the filter keeps
-  the time the sensor last answered. Tests:
-  `a_silent_imu_is_not_a_valid_attitude`,
-  `samples_back_after_a_gap_do_not_make_the_attitude_valid_at_once`,
+  interval the filter integrates sample by sample. Usable is: taken by the
+  filter, or marked clipped by its driver with plausible values (the
+  sensor answers). Not usable: a non-finite sample, one beyond any gyro's
+  range, one whose stamp does not advance (a driver repeating itself), and
+  one stamped after the step that brings it, which is refused and counted
+  (`imu_future_stamps`; taken, it was the newest stamp and muted every
+  sample after it until time caught up). The uncertainty only moves when a
+  sample arrives, so the attitude flag also drops by time: when no sample
+  has refreshed the attitude for `sensor_timeout_us`, **1 s** (as PX4's
+  commander calls a stale attitude invalid).
+- **A gap in the samples (DL267):** the sample after a gap longer than
+  50 ms turns the attitude through the gap at the mean of the rates at its
+  two ends (and carries the velocity and position on its specific force at
+  the middle attitude), then is the new start. What that may miss is added
+  to the attitude's variance, each axis, 1 sigma:
+  `gap * (|rate after - rate before| / 2 + GAP_RATE_MARGIN_RPS)`, the
+  margin 5 deg/s (a change of rate shows at the gap's ends; the margin is
+  what may leave no trace there, just above the still detector's 3 deg/s).
+  At rest or in a steady turn a gap up to about **350 ms** keeps the tilt
+  within its limit and the flight goes on; a gap across which the rate
+  changed by 1 rad/s invalidates it past about **60 ms**. Invalid, the flag
+  comes back on the filter's own check: in a 5 m/s turn within about
+  100 ms after gaps of 0.3 to 0.9 s (bounded at 250 ms by a test). PX4's
+  EKF2 adds nothing for a gap (it bounds each step's integration time
+  instead); ours is stricter. A restart of the filter keeps the time the
+  sensor last answered. Tests:
+  `a_silent_imu_is_silent_after_50_ms_and_its_attitude_stale_after_a_second`,
+  `a_short_gap_at_rest_keeps_the_attitude_and_a_long_one_does_not`,
+  `in_a_turn_a_gap_costs_what_the_change_of_rate_in_it_may_hide`,
+  `after_a_long_gap_in_a_turn_the_attitude_is_back_within_a_quarter_second`,
   `a_sample_stamped_in_the_future_is_refused_and_does_not_mute_the_imu`,
   `a_stamp_that_does_not_advance_is_not_a_sign_of_life`,
   `a_restart_of_the_filter_does_not_forget_when_the_imu_answered`.
@@ -420,7 +434,7 @@ with the number of sources.
 ## Flags
 
 `State::flags` tells the core what it may rely on: attitude (its
-uncertainty, and an IMU that is not silent), heading,
+uncertainty, and a sample within the last second), heading,
 horizontal velocity and position (only with real GNSS, never from a
 pseudo-measurement), vertical. Modes and arming check these flags.
 

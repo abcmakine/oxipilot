@@ -12,7 +12,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | May it arm, and why not? | lib.rs `arm_reject_reason` (order of checks), `handle_command` arm `Command::Arm` (what arming resets: home, controllers, `landed`) |
 | May it change to mode X? | lib.rs `handle_command`, one arm per `Command::SetMode(..)`; catch-all refuses `ModeUnsupportedForVehicle` |
 | Disarm in the air? | lib.rs `handle_command` (`NotLanded` for ground station and onboard sources), `is_stop_command`, `Command::EmergencyStop` |
-| RC loss, attitude loss, gyro loss in Manual, position loss | lib.rs `supervise`, `enter_failsafe`, `rc_ok`, `attitude_ok`, `imu_lost`, `IMU_LOSS_CUT_US`; estimator `imu_silent` |
+| RC loss, attitude loss, IMU loss, position loss | lib.rs `supervise`, `enter_failsafe`, `rc_ok`, `attitude_ok`, `imu_lost`, `IMU_LOSS_CUT_US`; estimator `imu_silent` |
 | What the failsafe does after the hold | lib.rs `supervise` (end of `FS_HOLD_T`: `can_return` -> `enter_return`, else stays in SafetyOverride), `control` branch `SafetyOverride` |
 | Geofence breach and restore | `crates/core-compliance` `Compliance::evaluate`, `classify`; lib.rs `supervise_fence`, `fence_input_from` |
 | Fence limits on climb and speed | `Compliance::limit_climb`, `Compliance::limit_velocity_ne`, `Compliance::ceiling_m` |
