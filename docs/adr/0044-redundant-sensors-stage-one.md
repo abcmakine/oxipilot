@@ -336,10 +336,8 @@ under the owner's delegation (DL280). No question is left open.
    (`armingCheckFailure` above `COM_ARM_IMU_ACC` 0.7 m/s² and
    `COM_ARM_IMU_GYR` 0.25 rad/s, `commander/commander_params.yaml`, no
    value disables it); ours keeps `SENS_CMP_ACT` 1 for a hobby board.
-3. **Order on the Cube:** `imu0`, then `imu2` (SPI1), then `imu1`;
-   `baro1` before `baro0`; R0's noise figures may reorder it.
-4. **`Inputs` contract:** grouped by sensor in id order.
-5. **F405:** one `hotpath` baseline change for this stage.
+3. **Cube order:** `imu0`, `imu2`, `imu1`; `baro1`, `baro0` (R0 may reorder).
+4. **`Inputs`:** grouped by sensor in id order. 5. **F405:** one `hotpath` change.
 
 ## Consequences
 
