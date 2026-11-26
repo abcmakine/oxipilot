@@ -752,7 +752,8 @@ impl Estimator {
     }
 
     /// How long ago the IMU last gave a usable sample, µs, at the step time
-    /// `t`: `i64::MAX` if it never did (or `t` lies before it). A sample
+    /// `t`: `i64::MAX` if it never did, 0 for a `t` before it (no step
+    /// runs with one: the core refuses a time that goes back). A sample
     /// counts when the filter took it, or when its driver marked it clipped
     /// and its values are plausible (the sensor answers); a non-finite one,
     /// one beyond any gyro's range, one stamped after the step that brings
@@ -761,7 +762,8 @@ impl Estimator {
     pub fn imu_age_us(&self, t: Timestamp) -> i64 {
         match self.imu_seen_t {
             Some(l) if t >= l => t.duration_since(l).as_micros(),
-            _ => i64::MAX,
+            Some(_) => 0,
+            None => i64::MAX,
         }
     }
 
