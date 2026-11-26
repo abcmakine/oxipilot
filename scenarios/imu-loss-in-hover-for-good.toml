@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# DL262 to DL264, DL267: the IMU goes silent for good in a commanded hover
+# at 3 m. 50 ms later the loss is reported once; the hover goes on with no
+# torque (the last gyro reading is not flown on); one second after the last
+# sample nothing can fly it and it is disarmed (PX4 terminates the flight
+# at the same age of the attitude). The vehicle then falls from about 3 m
+# with its motors stopped and hits the ground at several metres a second:
+# the cost of a dead IMU, asserted so that it stays visible.
+
+[scenario]
+name = "imu-loss-in-hover-for-good"
+description = "Nano, hover at 3 m, the IMU dies: SensorTimeout once, the hover goes on without torque, disarmed at 1 s, it falls"
+vehicle = "quad_nano"
+duration_s = 22.0
+seed = 91
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0, GYRO_LPF_HZ = 100.0, GYRO_DLPF_HZ = 70.0, ALLOC_AIRMODE = 1 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "takeoff"
+alt_m = 3.0
+
+[[events]]
+t_s = 18.0
+kind = "sensor_fault"
+target = "imu0"
+mode = "off"
+
+# It flew: off the ground and near the height asked for before the fault.
+[[assert]]
+check = "no_touchdown"
+from_s = 7.5
+to_s = 18.0
+
+[[assert]]
+check = "max_alt_m"
+min = 2.5
+to_s = 18.0
+
+[[assert]]
+check = "events"
+event = "SensorTimeout"
+to_s = 18.0
+max = 0
+
+[[assert]]
+check = "events"
+event = "SensorTimeout"
+severity = "critical"
+from_s = 18.0
+to_s = 18.1
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "SensorTimeout"
+from_s = 18.1
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "AltHold"
+from_s = 7.5
+to_s = 18.99
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 19.02
+
+[[assert]]
+check = "dropped_events"
+max = 0
+
+[[assert]]
+check = "touchdown_time_s"
+min = 19.0
+max = 20.5
+from_s = 18.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+min = 5.0
+from_s = 18.0

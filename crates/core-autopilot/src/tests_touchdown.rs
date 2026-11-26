@@ -304,6 +304,19 @@ fn a_landing_without_a_height_on_the_ground_ends_within_three_seconds() {
 }
 
 #[test]
+fn one_bad_sample_does_not_restart_a_blind_landing() {
+    // As above, with one non-finite sample 0.5 s into the settling: it is
+    // no reading, so the settling and the probe go on from where they were.
+    let (clean, _, _, _) = blind_landing(|_, _| G, 10_000);
+    let (bad, _, _, _) = blind_landing(|k, _| if k == 2000 { f32::NAN } else { G }, 10_000);
+    let (clean, bad) = (clean.expect("disarmed"), bad.expect("disarmed"));
+    assert!(
+        bad.abs_diff(clean) <= 2,
+        "{clean} ms clean, {bad} ms with one bad sample"
+    );
+}
+
+#[test]
 fn a_blind_landing_does_not_take_a_bump_in_the_air_for_the_ground() {
     // An impact-like spike at 3 s in the air (a hand, a gust): a probe,
     // called off when the accelerometer follows the thrust down.

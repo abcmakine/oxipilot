@@ -238,6 +238,15 @@ impl BlindDescent {
                 Step::Fly(v)
             };
         }
+        if !(accel_mps2.is_finite() && gyro_rps.is_finite()) {
+            // Nothing measured in this step (a silent IMU): no ground cue,
+            // and a probe in progress is called off, since nothing would
+            // show the air under it. The time bound alone ends the descent.
+            self.settled_since = None;
+            self.probe = None;
+            self.last = sink;
+            return Step::Fly(sink);
+        }
         let near_g = (self.force - G).abs() < SETTLE_BAND_MPS2;
         let quiet = gyro_rps.is_finite() && gyro_rps < SETTLE_GYRO_RPS;
         if near_g && quiet {
@@ -395,6 +404,33 @@ mod tests {
         });
         assert_eq!(r, None);
         assert_eq!(d.aborted, 1);
+    }
+
+    #[test]
+    fn without_a_measurement_nothing_reads_as_the_ground() {
+        let mut d = BlindDescent::new(t(0), BOUND_MAX_S);
+        // Settled at 1 g for a second, the probe has started ...
+        let r = run(&mut d, 0, 1200, |_, _| G);
+        assert_eq!(r, None);
+        assert!(d.probe.is_some());
+        // ... and the IMU goes silent: the probe is called off, and no
+        // other starts however long the silence lasts.
+        for ms in (1200..30_000).step_by(2) {
+            let s = d.step(
+                t(ms),
+                0.002,
+                0.7,
+                0.08,
+                f32::NAN,
+                false,
+                f32::NAN,
+                f32::NAN,
+                0.7,
+            );
+            let (_, floor) = BlindDescent::sink_range(0.7);
+            assert!(matches!(s, Step::Fly(v) if v >= floor - 1e-6), "{s:?}");
+            assert!(d.probe.is_none());
+        }
     }
 
     #[test]
