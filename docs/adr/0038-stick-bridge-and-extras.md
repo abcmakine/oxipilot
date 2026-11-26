@@ -1,6 +1,15 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0038: Optional host tools live in `extras/`; the first is a stick bridge that owns the vehicle link
 
+> **Status note (2026-11-26).** The tool was taken out of this repository
+> by the owner's decision because of the licences of its dependencies
+> (embedded fonts under OFL-1.1 and the Ubuntu font licence, BSL-1.0
+> crates; DL248). It is kept on the branch `archive/stick-bridge` and is
+> to return as a separate structure; `extras/` no longer exists. What this
+> ADR says about the bridge's protocol behaviour (the stick stream, the
+> switches, the Bluetooth ordering) stays valid for whoever rebuilds it.
+> The decision below is left as it was taken.
+
 **Status:** Accepted (2026-11-21). The owner asked for a way to fly the
 Crazyflie from a radio (a RadioMaster Boxer) plugged into the computer,
 "without dirtying the main code", in a folder of tools "built by those who

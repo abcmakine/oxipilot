@@ -9,7 +9,7 @@ a GPL core with a commercial licence, Apache-2.0 interfaces).
 
 The whole repository is **BSD-3-Clause**: the core, the platform side, the
 firmware, the interfaces, the protocols, the simulation, the tools, the board
-and MCU data, the scenarios, the documents and `extras/`. The text is the
+and MCU data, the scenarios and the documents. The text is the
 root `LICENSE` file; there is no other licence text in the repository.
 
 All rights stay with the project. Contributions need the CLA

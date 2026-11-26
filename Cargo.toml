@@ -45,8 +45,7 @@ members = [
 ]
 # firmware, platform-embassy and oxiboot build for a separate target (thumbv7em); they
 # are kept outside so they do not break the host tests, and set up their own workspaces.
-# extras/* are optional host tools with their own dependencies (ADR-0038).
-exclude = ["crates/firmware", "crates/platform-embassy", "crates/oxiboot", "extras/stick-bridge"]
+exclude = ["crates/firmware", "crates/platform-embassy", "crates/oxiboot"]
 
 [workspace.package]
 version = "0.0.1"

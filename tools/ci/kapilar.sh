@@ -34,13 +34,9 @@ RAM_BUTCE_B="${RAM_BUTCE_B:-131072}"
 # BSD-2/3, Unicode, Zlib, ISC), as SPDX identifiers. This is the only list:
 # a licence expression passes when it holds with these alone.
 LICENCES_ACCEPTED="MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,Unicode-3.0,Unicode-DFS-2016,Zlib,ISC"
-# Exception for one workspace, extras/stick-bridge (audit finding L08): its
-# GUI stack embeds fonts (OFL-1.1, Ubuntu-font-1.0) and uses two BSL-1.0
-# crates. The list above is not widened for it; the owner decided
-# (2026-11-26) that the tool leaves this repository. Until then its crates
-# under these identifiers are printed as "awaiting decision" and do not
-# fail the gate. Remove this line together with extras/stick-bridge.
-LICENCES_AWAITING_DECISION="BSL-1.0,OFL-1.1,Ubuntu-font-1.0"
+# There is no exception: the one workspace that had one (a host tool whose
+# GUI embedded OFL and Ubuntu font licence fonts, audit finding L08) left
+# the repository on 2026-11-26 (DL248).
 
 # Panic lints denied by the `lint` gate: "lints|crates" rows (see kapi_lint).
 # Not here yet, with the count of 2026-11-26 (target/panic-lints/counts.txt):
@@ -234,7 +230,7 @@ kapi_lisans() {
     # (docs/lisanslama.md §3). Local crates carry a path and are excluded.
     #
     # Every committed Cargo.lock is scanned (the main workspace and the ones
-    # outside it: firmware, platform layer, OxiBoot, extras), entry by entry,
+    # outside it: firmware, platform layer, OxiBoot), entry by entry,
     # against the registry's unpacked sources: offline, for every target,
     # build and dev dependencies included (tools/ci/licence.awk, DL240).
     # A licence passes only through LICENCES_ACCEPTED; anything else fails.
@@ -242,7 +238,7 @@ kapi_lisans() {
     # whose source is not in the offline cache is named ("not checked");
     # LISANS_STRICT=1 turns that into a failure.
     section "third-party licenses"
-    local bad lock ws out pending regs="" d n_ok n_wait n_miss
+    local bad lock ws out regs="" d n_ok n_wait n_miss
     for d in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/; do
         [[ -d "$d" ]] && regs+="${regs:+;}${d%/}"
     done
@@ -270,11 +266,8 @@ kapi_lisans() {
     for lock in $out; do
         ws="$(dirname "$lock")"
         [[ "$ws" == "." ]] && ws="main workspace"
-        # The one exception (see LICENCES_AWAITING_DECISION): everywhere
-        # else those identifiers fail like any licence not on the list.
-        pending=""
-        [[ "$lock" == extras/stick-bridge/Cargo.lock ]] && pending="$LICENCES_AWAITING_DECISION"
-        if ! out="$(awk -v regs="$regs" -v accepted="$LICENCES_ACCEPTED" -v pending="$pending" \
+        # No pending list: a licence not on the accepted list fails.
+        if ! out="$(awk -v regs="$regs" -v accepted="$LICENCES_ACCEPTED" -v pending="" \
             -f tools/ci/licence.awk "$lock")"; then
             fail "lisans: the scan of $lock did not run"
             continue
