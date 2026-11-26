@@ -1,0 +1,4 @@
+[package]
+name = "lgpl-arm"
+version = "0.2.0"
+license = "MIT OR Apache-2.0 OR LGPL-2.1-or-later"

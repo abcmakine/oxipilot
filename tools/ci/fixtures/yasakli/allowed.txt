@@ -1,0 +1,10 @@
+let x: f32 = 1.0;
+    // now() is not called here: time is an argument
+/// An `async` caller owns the I/O; this crate has none.
+pub static DECLINATION_CDEG: [[i16; COLS]; ROWS] = [
+static DEFS: [ParamDef; 2] = [
+pub fn step(&mut self, t: Timestamp, input: &Inputs) -> Outputs {
+fn name(&self) -> &'static str {
+let known = self.t_now_us;
+let awaited = snow(1);
+const CELL_COUNT_MAX: u8 = 12;
