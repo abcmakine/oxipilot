@@ -2,7 +2,7 @@
 # ADR-0044: Redundant sensors, stage one: read all, one primary, report disagreement
 
 **Status:** Proposed (2026-11-26, by a worker session for the coordinator;
-the owner accepts ADRs; decision-log rows DL270 to DL279). Design and
+the owner accepts ADRs; decision-log rows DL270 to DL280). Design and
 staged plan only; no code is changed. Basis:
 `docs/research/sensor-redundancy-2026-11-26.md` (stages S0 and S1) and the
 owner's decision of 2026-11-26: follow PX4's logic, start with S0 plus S1,
@@ -151,17 +151,16 @@ own accelerometer calibration (section 7). Others are read, logged and
 health-checked; the boot text says why not; they refuse nothing.
 
 **Response**, by `SENS_CMP_ACT` (0 off, 1 report, 2 report and refuse
-arming, 3 the same and hold the refusal until reboot; default 2):
+arming; default 2, the reference's behaviour):
 
 | When | Condition | Response |
 |---|---|---|
 | Disarmed | worst inconsistency above `ARM_IMU_ACC` (0.7 m/s²) or `ARM_IMU_GYR` (0.25 rad/s) | arming refused with `RejectReason::SensorsInconsistent`, the text names the sensor |
 | Armed | (inconsistency - 7 deg/s) integrated above 15 deg, or (inconsistency - 1 m/s²) integrated above 2 m/s (the reference's numbers, constants here) | `SensorInconsistent { kind, id }` once, a warning text; **no change of primary, mode or output** |
-| After such a flight | the latch set in flight | arming refused until the disarmed check has passed for 10 s without a break (value 3: until reboot) |
 
-A disagreement from vibration (the isolated pair against the hard-mounted
-ICM-20649) leaves a record and clears on the ground; a lasting one keeps
-the vehicle down. Stricter is a parameter value.
+No latch, as in the reference: the disarmed check reads the current value,
+so after an in-flight warning the next arming is refused only while the
+disagreement lasts on the ground. Value 1 reports without refusing.
 
 **What two sensors decide.** That they disagree, no more: against a mean
 of two each reads half the true difference, so the text names both. Three
@@ -276,7 +275,7 @@ with its own seed, bias, noise and mounting; fault modes `stuck`,
 | primary IMU off or stuck in flight | `SensorTimeout`, package 3's failsafe, no change of primary; after disarm the standby is primary |
 | primary off at boot | the next priority is primary, arming allowed |
 | bias step on one of three, on the ground | arming refused, that id named; `SENS_CMP_ACT` 1 arms with a text |
-| bias step on one of two, in flight | one `SensorInconsistent`, flight unchanged, next arming refused for 10 s and while it persists |
+| bias step on one of two, in flight | one `SensorInconsistent`, flight unchanged, next arming refused while it persists |
 | vibration on one IMU, below the accumulation | no event |
 | SPI4 group off | `imu2` and `baro1` carry the next flight |
 | wrong rotation on a compared IMU | arming refused once the vehicle is tilted |
@@ -284,7 +283,7 @@ with its own seed, bias, noise and mounting; fault modes `stuck`,
 **Unit tests:** each health rule at its boundary (33 and 34 repeats, the
 time-out, the density at 10 and 11); an interleaved slice is rejected
 without a panic; one sensor gives bit-identical outputs in both builds;
-the latch. **Bench, on the Cube (coordinator):** the rotations; the step
+the refusal clears with the disagreement. **Bench, on the Cube (coordinator):** the rotations; the step
 time with three reads; the inconsistencies at rest and shaken by hand; a
 standby with its chip select held shows the time-out text; the recorded
 log replays with the same events.
@@ -298,7 +297,7 @@ values and behaviour stay as today, apart from section 4's reports.
 |---|---|---|---|
 | `SENS_IMU_USE` | -1 .. 2 | -1 | Primary IMU: -1 the board's priority order; n prefers `imu`n while it is healthy. Disarmed only |
 | `SENS_BARO_USE` | -1 .. 1 | -1 | The same for the barometer |
-| `SENS_CMP_ACT` | 0 .. 3 | 2 | Response to disagreeing IMUs (section 5); 0 and 1 never refuse arming |
+| `SENS_CMP_ACT` | 0 .. 2 | 2 | Response to disagreeing IMUs (section 5); 0 and 1 never refuse arming |
 | `ARM_IMU_ACC` | 0.1 .. 1.0 m/s² | 0.7 | Accelerometer inconsistency that refuses arming (`COM_ARM_IMU_ACC`) |
 | `ARM_IMU_GYR` | 0.02 .. 0.3 rad/s | 0.25 | Gyro inconsistency that refuses arming (`COM_ARM_IMU_GYR`) |
 | `ACC1_*`, `ACC2_*`, `ACCn_ID` | as `ACC_*` | 0, 1, 0 | Per-sensor calibration (section 7) |
@@ -317,32 +316,37 @@ book page and adds its decision rows.
 | R2 | Health, primary, sub-slices, events, `Config` priorities, the feature | Core, Log | new `core-autopilot/src/sensors.rs`, hooks in `lib.rs` (one writer), `core-types/src/{event,io}.rs`, `crates/log`, `tools/logdec` | `nostd`, `hotpath`, `senaryo`, `yasakli` | audit package 3 merged; R1 |
 | R3 | Simulator instances, fault modes, targets, assertions; the scenarios of section 11 that need no comparison | Simulation | `sim/sensors`, `sim/runner/src/scenario.rs`, `scenarios/`, `tools/replay` | `senaryo`, `jsbsim` | audit package 5; R2 |
 | R4 | The H7 firmware reads every sensor with its id, barometers staggered; boot and health texts; `SYS_STATUS` from the primary | Firmware | `firmware/src/sensors.rs` (after the split), `notices.rs`, `crates/report`, `tasks.toml` | `boyut`, `hotpath`, `h7`, `unsafe`, `boardlint` | audit packages 7 and 10b (`sensors.rs`); R0, R2 |
-| R5 | Per-sensor calibration, comparison, arming check, latch, parameters, remaining scenarios | Core, Simulation | `sensors.rs`, `accel_cal`, `params.rs`, `scenarios/`, generated parameter page | `nostd`, `hotpath`, `senaryo`, `yasakli` | R2, R3 |
+| R5 | Per-sensor calibration, comparison, arming check, parameters, remaining scenarios | Core, Simulation | `sensors.rs`, `accel_cal`, `params.rs`, `scenarios/`, generated parameter page | `nostd`, `hotpath`, `senaryo`, `yasakli` | R2, R3 |
 | R6 | Bench checks of section 11 on the Cube, thresholds confirmed from its logs | coordinator, hardware | book `subsystems/drivers.md`, this ADR's notes | all 17 before the merge | R4, R5 |
 
 For the gate owner (audit package 2): `test` should also run
 `core-autopilot` without `multi-sensor`; the workspace build unifies it on.
 
-## 14. Questions for the owner (the recommendation first)
+## 14. Decided
 
-1. **The latch after an in-flight disagreement:** clears after 10 s of
-   agreement on the ground; or holds until reboot (value 3).
-2. **Default on the Cube:** refuse arming on a persistent disagreement
-   (the reference's behaviour); or report only.
-3. **Order on the Cube:** `imu0` (isolated board), then `imu2` (SPI1),
-   then `imu1`; `baro1` (SPI1) before `baro0`, as today; confirmed by
-   R0's noise figures.
-4. **The `Inputs` contract** becomes "grouped by sensor, in id order":
-   yes, it is what leaves the estimator untouched.
-5. **One `hotpath` change on the F405** for the stale check and the
-   barometer and compass time-outs: yes.
+1 and 2 from the reference (the owner's rule); 3 to 5 by the coordinator
+under the owner's delegation (DL280). No question is left open.
+
+1. **No latch after an in-flight disagreement.** The reference has none:
+   `checks/imuConsistencyCheck.cpp` returns at once while armed and,
+   disarmed, compares the current `sensors_status_imu` values; the
+   in-flight accumulation in `ekf2/EKF2Selector.cpp` feeds only the
+   filter selector, never arming.
+2. **Refusing arming is the default.** The reference refuses by default
+   (`armingCheckFailure` above `COM_ARM_IMU_ACC` 0.7 m/s² and
+   `COM_ARM_IMU_GYR` 0.25 rad/s, `commander/commander_params.yaml`, no
+   value disables it); ours keeps `SENS_CMP_ACT` 1 for a hobby board.
+3. **Order on the Cube:** `imu0`, then `imu2` (SPI1), then `imu1`;
+   `baro1` before `baro0`; R0's noise figures may reorder it.
+4. **`Inputs` contract:** grouped by sensor in id order.
+5. **F405:** one `hotpath` baseline change for this stage.
 
 ## Consequences
 
 - A board with several sensors reads and logs all of them and says when
   they disagree; it still flies on one and loses the flight if that one
   fails in the air (S2's gap).
-- Selection, health and comparison are core code that scenarios and
-  replay exercise; a Cube log can be re-run with other thresholds.
+- Selection, health and comparison are core code; scenarios and replay
+  exercise them.
 - A one-IMU board gains `SensorTimeout` for a stuck IMU and a silent
   barometer or compass; nothing else changes for it.
