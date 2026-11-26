@@ -4,7 +4,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	39892 insns	127840 bytes	183 functions
+# total	39928 insns	127952 bytes	183 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	36	92	0	<core_autopilot::battery::params::BatteryParams as oxi_params::table::Group>::put
@@ -71,7 +71,7 @@ fn	23	62	0	core::ops::range::RangeInclusive<Idx>::contains
 fn	12	34	0	core::result::Result<T,E>::map_err
 fn	156	378	0	core::str::converts::from_utf8
 fn	304	992	0	core_allocation::desaturate
-fn	231	688	0	core_autopilot::Autopilot::arm_reject_reason
+fn	251	752	0	core_autopilot::Autopilot::arm_reject_reason
 fn	122	404	0	core_autopilot::Autopilot::begin_item
 fn	38	106	0	core_autopilot::Autopilot::can_return
 fn	254	876	0	core_autopilot::Autopilot::end_hop
@@ -84,7 +84,7 @@ fn	1110	3856	0	core_autopilot::Autopilot::position_attitude_setpoint
 fn	88	276	0	core_autopilot::Autopilot::rc_ok
 fn	122	342	0	core_autopilot::Autopilot::set_mode
 fn	130	374	0	core_autopilot::Autopilot::start_mission
-fn	10674	35916	0	core_autopilot::Autopilot::step
+fn	10690	35964	0	core_autopilot::Autopilot::step
 fn	41	128	0	core_autopilot::Autopilot::stick
 fn	185	616	0	core_autopilot::Autopilot::stick_attitude_setpoint
 fn	33	104	0	core_autopilot::Autopilot::tilt_rad
@@ -383,7 +383,7 @@ call	3	core_autopilot::Autopilot::step	core_control::ClimbRateController::update
 call	7	core_autopilot::Autopilot::step	core_control::attitude_from_euler
 call	5	core_autopilot::Autopilot::step	core_control::tilt_compensate
 call	1	core_autopilot::Autopilot::step	core_estimator::Estimator::set_gyro_bias
-call	11	core_autopilot::Autopilot::step	core_estimator::Estimator::state
+call	12	core_autopilot::Autopilot::step	core_estimator::Estimator::state
 call	1	core_autopilot::Autopilot::step	core_estimator::Estimator::update
 call	1	core_autopilot::Autopilot::step	core_math::ext::wrap_pi
 call	4	core_autopilot::Autopilot::step	core_mission::Mission::get
