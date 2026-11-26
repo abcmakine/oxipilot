@@ -918,8 +918,19 @@ impl Scenario {
             e.validate(h.duration_s)
                 .map_err(|m| format!("events[{i}]: {m}"))?;
         }
+        // A scenario with no check is not refused here (a configuration
+        // can be parsed on its own); its run is invalid, never passed
+        // (`Report::verdict`, DL256).
         for (i, a) in self.asserts.iter().enumerate() {
             a.validate().map_err(|m| format!("assert[{i}]: {m}"))?;
+            // The last step is at `duration_s` less one period: a window
+            // that starts at the end looks at nothing.
+            if a.from_s.is_some_and(|f| f >= h.duration_s) {
+                return Err(format!(
+                    "assert[{i}]: from_s is not before the end of the run ({} s): the window is empty",
+                    h.duration_s
+                ));
+            }
         }
         Ok(())
     }
@@ -927,8 +938,13 @@ impl Scenario {
 
 impl FaultEvent {
     fn validate(&self, duration_s: f32) -> Result<(), String> {
-        if !finite_in(self.t_s, 0.0, duration_s) {
-            return Err(format!("t_s must be in [0, {duration_s}]: {}", self.t_s));
+        // The last step is one period before `duration_s`: an event at the
+        // end would never be applied (DL256).
+        if !(finite_in(self.t_s, 0.0, duration_s) && self.t_s < duration_s) {
+            return Err(format!(
+                "t_s must be in [0, {duration_s}) (an event at the end of the run is never applied): {}",
+                self.t_s
+            ));
         }
         let sensor = matches!(self.kind, EventKind::SensorFault | EventKind::SensorRestore);
         if sensor != self.target.is_some() {
@@ -1320,12 +1336,55 @@ fn estimated_yaw_deg(q: &core_types::Quat) -> f32 {
         .to_degrees()
 }
 
+/// The larger of the two, and `NaN` once either is: `f32::max` drops a
+/// `NaN`, which would let a sample that is not a number pass every bound.
+/// A `NaN` measurement is in no range, so the check fails.
 fn fmax(a: Option<f32>, b: f32) -> Option<f32> {
-    Some(a.map_or(b, |a| a.max(b)))
+    Some(match a {
+        Some(a) if a.is_nan() || b.is_nan() => f32::NAN,
+        Some(a) => a.max(b),
+        None => b,
+    })
 }
 
+/// As [`fmax`], the smaller.
 fn fmin(a: Option<f32>, b: f32) -> Option<f32> {
-    Some(a.map_or(b, |a| a.min(b)))
+    Some(match a {
+        Some(a) if a.is_nan() || b.is_nan() => f32::NAN,
+        Some(a) => a.min(b),
+        None => b,
+    })
+}
+
+/// The always-on check (DL255): what in this step is not a finite number
+/// (`None`: nothing). A core that commands `NaN` for one step, or a plant
+/// state that left the numbers, is a failed run whatever the scenario
+/// asserts: the plant reads a `NaN` command as zero and no bound sees it.
+fn non_finite(rec: &StepRecord) -> Option<String> {
+    let a = &rec.outputs.actuators;
+    let b = &rec.truth;
+    let v3 = |v: V3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+    let what = if let Some(i) = a.motors.iter().position(|m| !m.is_finite()) {
+        format!("motor command {i} is {}", a.motors[i])
+    } else if let Some(i) = a.servos.iter().position(|s| !s.is_finite()) {
+        format!("servo command {i} is {}", a.servos[i])
+    } else if !v3(b.pos_ned_m) {
+        "the true position is not finite".to_owned()
+    } else if !v3(b.vel_ned_mps) {
+        "the true velocity is not finite".to_owned()
+    } else if !v3(b.omega_body_rps) {
+        "the true body rate is not finite".to_owned()
+    } else if ![b.att.w, b.att.x, b.att.y, b.att.z]
+        .iter()
+        .all(|q| q.is_finite())
+    {
+        "the true attitude is not finite".to_owned()
+    } else {
+        return None;
+    };
+    #[allow(clippy::cast_precision_loss, reason = "the time is small")]
+    let t_s = rec.t_us as f32 * 1e-6;
+    Some(format!("at t = {t_s:.3} s {what}"))
 }
 
 impl Acc {
@@ -1452,9 +1511,25 @@ impl Acc {
         }
     }
 
+    /// The verdict and the text of the measured value.
+    fn verdict(&self, a: &Assert) -> (Verdict, String) {
+        // No step was looked at: nothing could have failed the check. With
+        // `after_touchdown_s` the missing touchdown is itself the failure.
+        if self.steps == 0 && a.after_touchdown_s.is_none() {
+            return (Verdict::NoEvidence, "no steps in the window".into());
+        }
+        let (passed, measured) = self.judged(a);
+        let v = if passed {
+            Verdict::Passed
+        } else {
+            Verdict::Failed
+        };
+        (v, measured)
+    }
+
     /// `(passed, text of the measured value)`.
     #[allow(clippy::cast_precision_loss, reason = "the counters are below 2^24")]
-    fn verdict(&self, a: &Assert) -> (bool, String) {
+    fn judged(&self, a: &Assert) -> (bool, String) {
         if self.steps == 0 {
             return (false, "no steps in the window".into());
         }
@@ -1503,6 +1578,18 @@ impl Acc {
     }
 }
 
+/// What a check, or a run, came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Looked at, and held.
+    Passed,
+    /// Looked at, and did not hold.
+    Failed,
+    /// Nothing was looked at that could have failed it: the scenario is
+    /// invalid, not passed (DL256).
+    NoEvidence,
+}
+
 /// The result of a check.
 #[derive(Clone, Debug)]
 pub struct AssertResult {
@@ -1510,6 +1597,9 @@ pub struct AssertResult {
     pub description: String,
     /// Whether it passed.
     pub passed: bool,
+    /// The verdict: `passed` apart, a check that did not pass either
+    /// failed or had nothing to look at.
+    pub verdict: Verdict,
     /// Measured value.
     pub measured: String,
 }
@@ -1521,6 +1611,12 @@ pub struct Report {
     pub name: String,
     /// Number of events applied.
     pub events_applied: usize,
+    /// Number of events the scenario gives.
+    pub events_given: usize,
+    /// The always-on check: the first value that was not a finite number
+    /// (a motor or servo command, the plant's state). The run stopped
+    /// there and failed.
+    pub fault: Option<String>,
     /// Run summary.
     pub summary: Summary,
     /// Check results, in file order.
@@ -1528,10 +1624,29 @@ pub struct Report {
 }
 
 impl Report {
-    /// Whether all checks passed.
+    /// Whether the run is a pass: every check passed on evidence, every
+    /// event was applied and every number was finite.
     #[must_use]
     pub fn passed(&self) -> bool {
-        self.results.iter().all(|r| r.passed)
+        self.verdict() == Verdict::Passed
+    }
+
+    /// The run's verdict. A failure outranks missing evidence; a run with
+    /// no check, with a check that looked at nothing, or with an event
+    /// that was never applied did not show what it says it shows.
+    #[must_use]
+    pub fn verdict(&self) -> Verdict {
+        let any = |v| self.results.iter().any(|r| r.verdict == v);
+        if self.fault.is_some() || any(Verdict::Failed) {
+            Verdict::Failed
+        } else if self.results.is_empty()
+            || any(Verdict::NoEvidence)
+            || self.events_applied != self.events_given
+        {
+            Verdict::NoEvidence
+        } else {
+            Verdict::Passed
+        }
     }
 }
 
@@ -1548,9 +1663,27 @@ impl fmt::Display for Report {
             "  samples (imu/baro/gnss/mag): {:?}, events (info/warning/critical): {:?}",
             s.samples, s.events
         )?;
+        if let Some(what) = &self.fault {
+            writeln!(f, "  [FAILED] every number finite → {what}; run stopped")?;
+        }
         for r in &self.results {
-            let tag = if r.passed { "PASSED" } else { "FAILED" };
+            let tag = match r.verdict {
+                Verdict::Passed => "PASSED",
+                Verdict::Failed => "FAILED",
+                Verdict::NoEvidence => "NO EVIDENCE",
+            };
             writeln!(f, "  [{tag}] {} → {}", r.description, r.measured)?;
+        }
+        if self.results.is_empty() {
+            writeln!(f, "  [NO EVIDENCE] the scenario has no check")?;
+        }
+        if self.fault.is_none() && self.events_applied != self.events_given {
+            writeln!(
+                f,
+                "  [NO EVIDENCE] {} of {} events were never applied",
+                self.events_given - self.events_applied,
+                self.events_given
+            )?;
         }
         Ok(())
     }
@@ -1712,6 +1845,7 @@ pub fn run(sc: &Scenario, log: Option<Box<dyn Write>>) -> io::Result<Report> {
     let mut next = 0;
     let mut accs = vec![Acc::default(); sc.asserts.len()];
     let mut sum = Summary::start(&sim);
+    let mut fault = None;
     for k in 0..steps {
         let t_us = k * sim.period_us;
         while next < sc.events.len() && event_us[next] <= t_us {
@@ -1723,6 +1857,10 @@ pub fn run(sc: &Scenario, log: Option<Box<dyn Write>>) -> io::Result<Report> {
         for (acc, a) in accs.iter_mut().zip(&sc.asserts) {
             acc.update(a, &rec, &cfg.origin);
         }
+        fault = non_finite(&rec);
+        if fault.is_some() {
+            break;
+        }
     }
     sum.finish(&sim);
     sim.finish_log()?;
@@ -1730,10 +1868,11 @@ pub fn run(sc: &Scenario, log: Option<Box<dyn Write>>) -> io::Result<Report> {
         .iter()
         .zip(&sc.asserts)
         .map(|(acc, a)| {
-            let (passed, measured) = acc.verdict(a);
+            let (verdict, measured) = acc.verdict(a);
             AssertResult {
                 description: a.describe(),
-                passed,
+                passed: verdict == Verdict::Passed,
+                verdict,
                 measured,
             }
         })
@@ -1741,6 +1880,8 @@ pub fn run(sc: &Scenario, log: Option<Box<dyn Write>>) -> io::Result<Report> {
     Ok(Report {
         name: sc.scenario.name.clone(),
         events_applied: next,
+        events_given: sc.events.len(),
+        fault,
         summary: sum,
         results,
     })

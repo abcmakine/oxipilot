@@ -356,3 +356,64 @@ fn a_file_without_frames_decodes_to_nothing() {
     assert!(d.headers.is_empty() && d.imu.is_empty());
     assert!(summary(&d).contains("header        : none"));
 }
+
+/// `log` with its (first) header saying schema `v`, the frame's CRC valid.
+fn with_schema(log: &[u8], v: u16) -> Vec<u8> {
+    let mut log = log.to_vec();
+    let len = Frames::new(&log).next().unwrap().payload.len();
+    // Sync 2, kind 1, length 2, then magic 4, schema 2.
+    log[9..11].copy_from_slice(&v.to_le_bytes());
+    let crc = oxi_log::crc32(&log[2..5 + len]);
+    log[5 + len..9 + len].copy_from_slice(&crc.to_le_bytes());
+    log
+}
+
+#[test]
+fn a_log_of_another_schema_has_none_of_its_records_read() {
+    let old = oxi_log::SCHEMA_VERSION - 1;
+    let log = with_schema(&sitl_log(0.2), old);
+    let d = decode(&log);
+    assert!(d.refused());
+    assert_eq!(d.schemas, [old]);
+    assert!(d.counts.refused_frames >= 200);
+    assert_eq!(d.counts.steps, 0);
+    assert!(d.imu.is_empty() && d.outputs.is_empty() && d.events.is_empty());
+    let s = summary(&d);
+    assert!(
+        s.contains(&format!(
+            "schema        : log {old}; this build reads {}",
+            oxi_log::SCHEMA_VERSION
+        )),
+        "{s}"
+    );
+    assert!(s.contains("refused       : the log is schema"), "{s}");
+    // Nothing reaches a CSV file: the event table (always written) has
+    // its column line only.
+    let dir = temp_dir("other-schema");
+    let files = write_csv(&d, &dir).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(lines(&files[0]).len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn records_before_any_header_are_refused_and_those_under_one_are_read() {
+    // A file that starts in the middle of one log and holds a whole one
+    // after it (a raw dump): the first part has no header to vouch for
+    // its schema.
+    let whole = sitl_log(0.2);
+    let header_len = Frames::new(&whole).next().unwrap().payload.len() + oxi_log::FRAME_OVERHEAD;
+    let mut file = whole[header_len..].to_vec();
+    let headless = decode(&file);
+    assert!(headless.refused());
+    assert_eq!(headless.counts.steps, 0);
+    assert!(summary(&headless).contains("schema        : log unknown (no header)"));
+
+    file.extend_from_slice(&whole);
+    let d = decode(&file);
+    let alone = decode(&whole);
+    assert!(!alone.refused());
+    assert!(d.refused());
+    assert_eq!(d.counts.steps, alone.counts.steps);
+    assert_eq!(d.outputs.len(), alone.outputs.len());
+}

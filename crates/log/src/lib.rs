@@ -17,8 +17,13 @@
 //! After a crash the log can be corrupt (a half-written last record, a
 //! corrupted flash page). The decoder skips a corrupt frame, looks for the
 //! next sync bytes and reports the number of bytes it skipped
-//! ([`Frames::skipped`]); a single corrupt page does not make the rest of the
+//! ([`Frames::damaged`]); a single corrupt page does not make the rest of the
 //! log unreadable.
+//!
+//! A log read back from flash is not one run of frames: a frame never
+//! crosses an erase unit ([`store`]), so each unit ends in bytes that were
+//! never written (`0xFF`). Those are counted apart ([`Frames::erased`]) and
+//! are not damage.
 //!
 //! # Allocation
 //!
@@ -123,6 +128,18 @@ pub struct LogHeader {
 }
 
 impl LogHeader {
+    /// The schema version a header payload names, whatever it is (`None`:
+    /// not a header, the magic bytes are missing). For a reader to say
+    /// which version it refuses.
+    #[must_use]
+    pub fn schema_of(payload: &[u8]) -> Option<u16> {
+        let mut r = Reader::new(payload);
+        if r.bytes(4).ok()? != MAGIC {
+            return None;
+        }
+        u16::get(&mut r).ok()
+    }
+
     /// Decodes the header payload; checks the magic bytes and the schema version.
     ///
     /// # Errors
@@ -364,12 +381,16 @@ pub struct Frame<'a> {
     pub payload: &'a [u8],
 }
 
-/// Iterates over the frames in a log byte sequence; skips corrupt sections
-/// and counts them.
+/// Iterates over the frames in a log byte sequence; skips what is not a
+/// frame and counts it: erased flash apart from damage.
 pub struct Frames<'a> {
     buf: &'a [u8],
     pos: usize,
-    skipped: usize,
+    erased: usize,
+    damaged: usize,
+    /// A byte that is not erased flash was skipped since the last valid
+    /// frame: the rest of this gap is damage whatever its value.
+    gap_damaged: bool,
 }
 
 impl<'a> Frames<'a> {
@@ -379,22 +400,48 @@ impl<'a> Frames<'a> {
         Self {
             buf,
             pos: 0,
-            skipped: 0,
+            erased: 0,
+            damaged: 0,
+            gap_damaged: false,
         }
     }
 
-    /// Bytes skipped so far because they did not belong to a valid frame.
+    /// Bytes skipped so far because they belong to no valid frame and are
+    /// not erased flash.
     ///
     /// If it is not zero, the log is corrupt or incomplete; replay reports
     /// this and does not pass silently.
     #[must_use]
-    pub const fn skipped(&self) -> usize {
-        self.skipped
+    pub const fn damaged(&self) -> usize {
+        self.damaged
     }
 
-    fn skip_one(&mut self) {
-        self.pos += 1;
-        self.skipped += 1;
+    /// Erased bytes (`0xFF`) skipped so far: the unwritten end of a storage
+    /// unit in a log read back from flash ([`store`]). Not damage.
+    ///
+    /// Only a run of `0xFF` that starts where a frame ended (or at the
+    /// start of the bytes) counts. A `0xFF` after a byte that was neither a
+    /// frame nor erased is part of the damage: flash does not go back to
+    /// erased in the middle of written bytes.
+    #[must_use]
+    pub const fn erased(&self) -> usize {
+        self.erased
+    }
+
+    /// Skips `n` bytes that belong to no frame.
+    fn skip(&mut self, n: usize) {
+        for _ in 0..n {
+            let Some(&b) = self.buf.get(self.pos) else {
+                return;
+            };
+            if b == 0xFF && !self.gap_damaged {
+                self.erased += 1;
+            } else {
+                self.damaged += 1;
+                self.gap_damaged = true;
+            }
+            self.pos += 1;
+        }
     }
 }
 
@@ -405,28 +452,28 @@ impl<'a> Iterator for Frames<'a> {
         loop {
             let rest = self.buf.get(self.pos..)?;
             if rest.len() < FRAME_OVERHEAD {
-                self.skipped += rest.len();
-                self.pos = self.buf.len();
+                self.skip(rest.len());
                 return None;
             }
             if rest[..2] != SYNC {
-                self.skip_one();
+                self.skip(1);
                 continue;
             }
             let len = usize::from(u16::from_le_bytes([rest[3], rest[4]]));
             let end = len + FRAME_OVERHEAD;
             let Some(frame) = rest.get(..end) else {
                 // An incomplete frame or a corrupt length field.
-                self.skip_one();
+                self.skip(1);
                 continue;
             };
             let mut stored = [0u8; 4];
             stored.copy_from_slice(&frame[5 + len..]);
             if crc32(&frame[2..5 + len]) != u32::from_le_bytes(stored) {
-                self.skip_one();
+                self.skip(1);
                 continue;
             }
             self.pos += end;
+            self.gap_damaged = false;
             return Some(Frame {
                 kind: frame[2],
                 payload: &frame[5..5 + len],

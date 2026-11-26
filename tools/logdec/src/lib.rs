@@ -60,6 +60,9 @@ pub struct Counts {
     pub unknown: u64,
     /// Frames whose CRC held but whose payload did not decode.
     pub undecodable: u64,
+    /// Frames not read because no header of this build's schema stands
+    /// before them (another schema's log, or a log without its header).
+    pub refused_frames: u64,
     /// Steps (from `STEP` and `BLOCK` frames).
     pub steps: u64,
     /// Bytes of erased flash (`0xFF`) between frames.
@@ -81,6 +84,9 @@ pub struct Decoded {
     pub headers: Vec<LogHeader>,
     /// A header that was found but did not decode (another schema).
     pub bad_header: bool,
+    /// The schema version each header in the file names, in file order
+    /// (the log's own, whether this build reads it or not).
+    pub schemas: Vec<u16>,
     /// IMU samples with the time of the step that carried them.
     pub imu: Vec<(Timestamp, ImuSample)>,
     /// Barometer samples.
@@ -110,6 +116,34 @@ pub struct Decoded {
 }
 
 impl Decoded {
+    /// Whether part of the file was refused, not read: a header this build
+    /// does not decode, or records with no accepted header before them.
+    #[must_use]
+    pub const fn refused(&self) -> bool {
+        self.bad_header || self.counts.refused_frames > 0
+    }
+
+    /// Why ([`refused`](Self::refused)), for the user.
+    #[must_use]
+    pub fn refusal(&self) -> Option<String> {
+        if !self.refused() {
+            return None;
+        }
+        let ours = oxi_log::SCHEMA_VERSION;
+        let n = self.counts.refused_frames;
+        Some(match self.schemas.iter().find(|&&v| v != ours) {
+            Some(v) => format!(
+                "the log is schema {v}, this build reads schema {ours} only: {n} records refused, not misread (read it with the build that wrote it)"
+            ),
+            None if self.bad_header => {
+                format!("a header of schema {ours} does not decode: {n} records after it refused")
+            }
+            None => format!(
+                "{n} records stand before any header, so their schema is not known: refused"
+            ),
+        })
+    }
+
     /// `LOG_MODE` of the first header (`None`: no header).
     #[must_use]
     pub fn log_mode(&self) -> Option<i32> {
@@ -137,17 +171,24 @@ pub const fn log_mode_name(v: i32) -> &'static str {
     }
 }
 
+/// Classifies the bytes between two frames by the rule of
+/// `oxi_log::Frames`: a run of `0xFF` is erased flash only where it starts
+/// at a frame's end or a unit head; after a corrupt byte the rest of the
+/// gap is corrupt, erased-looking bytes included.
 fn classify_gap(gap: &[u8], c: &mut Counts) {
     let mut i = 0;
+    let mut corrupt = false;
     while i < gap.len() {
-        if gap[i] == 0xFF {
-            c.erased_bytes += 1;
-            i += 1;
-        } else if gap[i..].starts_with(&UNIT_MAGIC) && gap.len() - i >= UNIT_HEAD {
+        if gap[i..].starts_with(&UNIT_MAGIC) && gap.len() - i >= UNIT_HEAD {
             c.unit_heads += 1;
             i += UNIT_HEAD;
+            corrupt = false;
+        } else if gap[i] == 0xFF && !corrupt {
+            c.erased_bytes += 1;
+            i += 1;
         } else {
             c.corrupt_bytes += 1;
+            corrupt = true;
             i += 1;
         }
     }
@@ -162,18 +203,35 @@ pub fn decode(bytes: &[u8]) -> Decoded {
     let mut held = false;
     let mut overloaded = false;
     let mut last_events: Vec<(Timestamp, String)> = Vec::new();
+    // Records are read only under a header this build decodes.
+    let mut accepted = false;
     for f in Frames::new(bytes) {
         let start = (f.payload.as_ptr() as usize - base).saturating_sub(5);
         if let Some(gap) = bytes.get(prev_end..start) {
             classify_gap(gap, &mut d.counts);
         }
         prev_end = start + f.payload.len() + oxi_log::FRAME_OVERHEAD;
+        if f.kind != kind::HEADER && !accepted {
+            // No header of this schema stands before the record: what
+            // schema wrote it is not known, so it is not read.
+            d.counts.refused_frames += 1;
+            continue;
+        }
         match f.kind {
             kind::HEADER => {
                 d.counts.headers += 1;
+                if let Some(v) = LogHeader::schema_of(f.payload) {
+                    d.schemas.push(v);
+                }
                 match LogHeader::decode(f.payload) {
-                    Ok(h) => d.headers.push(h),
-                    Err(_) => d.bad_header = true,
+                    Ok(h) => {
+                        d.headers.push(h);
+                        accepted = true;
+                    }
+                    Err(_) => {
+                        d.bad_header = true;
+                        accepted = false;
+                    }
                 }
             }
             kind::STEP => {
@@ -361,7 +419,24 @@ pub fn gaps(times: &[Timestamp]) -> (Option<u64>, Vec<Gap>) {
 pub fn summary(d: &Decoded) -> String {
     let mut s = String::new();
     let c = &d.counts;
-    let _ = writeln!(s, "schema        : {}", oxi_log::SCHEMA_VERSION);
+    let mut seen = d.schemas.clone();
+    seen.dedup();
+    let log_schema = if seen.is_empty() {
+        "unknown (no header)".to_owned()
+    } else {
+        seen.iter()
+            .map(u16::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let _ = writeln!(
+        s,
+        "schema        : log {log_schema}; this build reads {}",
+        oxi_log::SCHEMA_VERSION
+    );
+    if let Some(why) = d.refusal() {
+        let _ = writeln!(s, "refused       : {why}");
+    }
     match d.headers.first() {
         Some(h) => {
             let _ = writeln!(
@@ -427,8 +502,15 @@ pub fn summary(d: &Decoded) -> String {
     }
     let _ = writeln!(
         s,
-        "frames        : header {} step {} block {} outputs {} note {} unknown {} undecodable {}",
-        c.headers, c.step_frames, c.blocks, c.outputs, c.notes, c.unknown, c.undecodable
+        "frames        : header {} step {} block {} outputs {} note {} unknown {} undecodable {} refused {}",
+        c.headers,
+        c.step_frames,
+        c.blocks,
+        c.outputs,
+        c.notes,
+        c.unknown,
+        c.undecodable,
+        c.refused_frames
     );
     let _ = writeln!(
         s,
