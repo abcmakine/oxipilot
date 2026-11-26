@@ -17,6 +17,10 @@ workspace = true
 # rotation, protocol). TOML parsing and lint sit behind `std` (boardlint, tests).
 default = []
 std = ["dep:serde", "serde/std", "dep:toml"]
+# The sensor bring-up helpers (`bringup`, ADR-0033 BC7f): enabled by the
+# H7 platform. Off for the F4 family, whose firmware stays byte for byte
+# as before (a new module in this crate moved the F405's code generation).
+bringup = []
 
 [dependencies]
 serde = { workspace = true, optional = true }

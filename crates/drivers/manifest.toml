@@ -28,6 +28,10 @@
 #             that did it says which). Absent = false: written from the
 #             datasheet and tested on the host only; boardlint warns about
 #             a board file that uses such a driver.
+#   spi_module, spi_tier  an `i2c` chip that a second module reads over
+#             SPI (`Driver::new(bus, sensor)`), compiled from `spi_tier` on:
+#             the same id, the board file's bus kind picks the module
+#             (`ms5611`, ADR-0033 BC7f). boardlint accepts the chip on SPI.
 #   other_buses  interfaces the chip also has that the driver does not use
 #             yet (`ms5611`: SPI). A board may wire the chip there; boardlint
 #             then warns that the sensor is listed but not read (ADR-0033
@@ -100,7 +104,8 @@ id     = "ms5611"
 module = "baro::ms5611"
 bus    = "i2c"
 tier   = 0
-other_buses = ["spi"]   # the chip's PS pin selects SPI (Cube Orange: two on SPI)
+spi_module = "baro::ms5611_spi"   # PS pin low selects SPI (Cube Orange: two; ADR-0033 BC7f)
+spi_tier   = 1          # not in the F405 image: its boards have no SPI barometer
 
 [[mag]]
 id     = "qmc5883l"

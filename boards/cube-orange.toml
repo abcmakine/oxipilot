@@ -5,10 +5,12 @@
 # running ArduPilot (USB 0x2DAE:0x1016, "CubeOrange", board_version
 # 0x8c0000, IO co-processor present).
 #
-# DATA ONLY: no firmware is built for this board yet (crates/firmware is
-# built for the stm32f405 and refuses this file; BC7c..BC7f). boardlint
-# checks it like every board in boards/, with schema S1 (power switches,
-# idle chip selects, supply, storage, heater, DMAMUX).
+# The H7 firmware runs from this file (mcu-stm32h743; ADR-0033 BC7e boot,
+# BC7f sensors): it switches the rails below, drives every chip select
+# high, then probes the IMUs in key order (imu0, imu1, imu2) and reads the
+# first that answers, and a barometer on another SPI bus than that IMU's
+# first. boardlint checks it like every board in boards/, with schema S1
+# (power switches, idle chip selects, supply, storage, heater, DMAMUX).
 #
 # Source of the wiring: ArduPilot's hwdef for this board
 # (libraries/AP_HAL_ChibiOS/hwdef/CubeOrange/hwdef.dat, hwdef.inc,
@@ -23,7 +25,6 @@
 # MS5611 PROM CRC) before anything is marked verified.
 #
 # Expressed here but not driven yet (boardlint says so where it can):
-# - The two MS5611 are on SPI; the MS5611 driver reads I2C only (warning).
 # - The AK09916 compass inside the ICM-20948 (behind its auxiliary I2C
 #   master) has no driver path: the icm20948 driver reads accel and gyro.
 # - The IMU heater is driven by the IO co-processor (no heater pin on the
@@ -129,7 +130,7 @@ bus = "spi1"
 cs = "PC2"            # hwdef MPU_CS
 
 [sensor.baro0]
-type = "ms5611"
+type = "ms5611"       # on SPI: the driver's SPI module (tier 1)
 bus = "spi4"
 cs = "PC14"           # hwdef BARO_EXT_CS
 
@@ -137,6 +138,14 @@ cs = "PC14"           # hwdef BARO_EXT_CS
 type = "ms5611"
 bus = "spi1"
 cs = "PD7"            # hwdef BARO_CS
+
+# The compass in the GNSS module on the GPS1 connector (I2C2): the firmware
+# probes every compass driver it has on this bus, this one first; absent
+# is fine. The module's mounting is MAG_ROT (the board file cannot know it).
+[sensor.mag0]
+type = "ist8310"
+bus = "i2c2"
+addr = 0x0E
 
 [storage.params]
 kind = "fram"         # hwdef: ramtron on SPI2; the size is read from the chip

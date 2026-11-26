@@ -10,7 +10,7 @@ cargo build --release                                            # default board
 OXI_BOARD=../../boards/crazyflie-2-1.toml cargo build --release  # a named board
 OXI_BOARD=../../boards/cube-orange.toml cargo build --release \
     --no-default-features --features tier0,mcu-stm32h743 \
-    --target-dir target/stm32h743-cube-orange                    # the H7 (links, not yet run on a board)
+    --target-dir target/stm32h743-cube-orange                    # the H7 (tier 1 comes with mcu-stm32h743)
 ```
 
 The MCU is a feature, one per `mcu/<name>.toml` (`mcu-stm32f405` by

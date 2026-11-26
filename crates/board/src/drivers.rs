@@ -7,7 +7,8 @@
 //! usable on boards with no other change. This crate does not depend on the
 //! driver crate: the manifest is read as data, never linked.
 //!
-//! Only `id`, `bus`, `test_only`, `verified` and `other_buses` are read;
+//! Only `id`, `bus`, `test_only`, `verified`, `other_buses` and
+//! `spi_tier` are read;
 //! the full manifest schema is
 //! enforced by the driver crate's generator.
 
@@ -30,6 +31,8 @@ struct Entry {
     verified: bool,
     #[serde(default)]
     other_buses: Vec<String>,
+    #[serde(default)]
+    spi_tier: Option<u8>,
 }
 
 /// One manifest driver as boards see it.
@@ -46,6 +49,9 @@ pub struct DriverInfo {
     /// (`ms5611`: `spi`): a board may wire the chip there, and boardlint
     /// warns that the sensor is listed but not read.
     pub other_buses: Vec<String>,
+    /// An I2C chip the driver also reads over SPI, from this tier on
+    /// (`spi_module` in the manifest; `ms5611`).
+    pub spi_tier: Option<u8>,
 }
 
 /// Driver ids per family (`imu`, `baro`, `gnss`, `rc`, ...).
@@ -74,6 +80,7 @@ impl DriverCatalog {
                                 test_only: e.test_only,
                                 verified: e.verified,
                                 other_buses: e.other_buses,
+                                spi_tier: e.spi_tier,
                             },
                         )
                     })

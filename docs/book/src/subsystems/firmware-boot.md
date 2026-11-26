@@ -226,6 +226,42 @@ the firmware, fix the board image, or for the parameter store check the
 values and Save ([storage](parameters.md)): the save restarts the board
 and a store that then loads valid clears the fault.
 
+## Sensor bring-up (H7 family, ADR-0033 BC7f)
+
+`src/sensors_h7.rs`, compiled for the H7 family only (the F4 boards have
+no S1 data and keep their own `setup_imu` / `setup_baro` in `main.rs`;
+the F405 binary is byte for byte the one before). Between the clock
+setup and the IMU, before the watchdog and the control timer:
+
+1. **Rails and selects** (`power_up`): the steps of
+   `oxi_board::bringup::plan` from the image and its S1 block. On the
+   Cube Orange: `PA8` low (peripheral 5 V), `PE3` high (sensor 3.3 V),
+   every chip select high (`PC14`, `PD7`, `PC13`, `PE4`, `PC2`, the idle
+   `PC1`, `PC15`, the FRAM's `PD10`), 20 ms.
+2. **IMU** (`setup_imu`): the image's IMUs in key order; the first whose
+   driver passes `init` (reset, WHO_AM_I, configuration read back) is
+   read in the control loop with its own `rotation`. A chip that does
+   not answer costs its driver's reset delays (200 ms for the MPU-style
+   chips), then the next is tried. Every SPI flag wait of the H7's SPI is
+   bounded (`spin_until`, 20000 polls), so a dead bus ends in an error,
+   not a hang; the SPI clock is the kernel clock / 16 (6.25 MHz, under
+   the ICM-20948's and ICM-20649's 7 MHz).
+3. **Barometer** (`setup_baro`): the image's barometers off the chosen
+   IMU's bus first. One on the IMU's SPI bus would be read with
+   interrupts off around each transaction (`BaroSpi`, a few microseconds).
+4. **Compass and GNSS**: as on the F405 (`mag::setup` on the image's
+   `mag0` bus, `gnss::setup` on the port with the GPS role), on the H7's
+   I2C v2 and USART v4 with DMA. The H7 build is tier 1, so the compass
+   probe tries every compass driver.
+
+Two status lines join the rotation (after the board's other extra
+lines): `imu icm20602 spi4 rot 0 n 123456 probe ok` (the chosen IMU, its
+rotation code, the samples read, one entry per probe: `ok`, the WHO_AM_I
+byte read when it was wrong, `?` for a bus or configuration fault), or
+`imu: none answered, probe 00 00 ff`; and `baro ms5611 spi1 err 0`. The
+WHO_AM_I mismatch detail and the IMU temperature stay in the barometer
+line as on the F405.
+
 ## Watchdog
 
 **Hardware:** the independent watchdog (IWDG), 50 ms nominal (34-94 ms
