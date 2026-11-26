@@ -36,7 +36,8 @@ change: SPDX headers, manifests, the licence text, the policy, the gates.
 1. **Every file of this repository is `BSD-3-Clause`**: the core, the
    platform side, the firmware, the interfaces, the protocols, the
    simulation, the tools, the board and MCU data, the scenarios, the
-   documents and `extras/`. There are no layers.
+   documents and `extras/`. There are no layers. (2026-11-26: `extras/`
+   no longer exists; its one tool left the repository, DL248.)
 2. **One licence text**, `LICENSE` at the root. `LICENSE-APACHE` and the
    GPL text are removed.
 3. **Every source file's first line is

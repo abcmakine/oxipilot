@@ -52,7 +52,6 @@ Every area also runs `bicim`, `lint` and `test`.
 | Simulation | `sim/*`, `scenarios/`, `tools/msp-bench` | `senaryo`, `jsbsim` | book `architecture/validation.md` |
 | Docs | `docs/`, the `CLAUDE.md` files | `docs` | - |
 | Gates | `tools/ci` (the coordinator's: a worker proposes a gate change in its report) | all | book `reference/gates.md` |
-| Extras (host tools) | `extras/*` (own workspaces, outside the gates) | own `clippy` and `test` | `extras/stick-bridge/CLAUDE.md` |
 | Ground station | separate repo `abcmakine/oxideck` (ADR-0011) | its own | contract is MAVLink 2 |
 
 ## Where to look
@@ -129,8 +128,10 @@ the same PR, and every decision gets a row in `docs/decision-log.md`. The
 parameter page is generated: `cargo run -p paramgen -- --write
 docs/book/src/reference/parameters.md`. The `docs` gate checks both.
 
-`crates/firmware`, `crates/platform-embassy`, `crates/oxiboot` and `extras/*`
-are **outside** the main workspace (in the `exclude` list).
+`crates/firmware`, `crates/platform-embassy` and `crates/oxiboot` are
+**outside** the main workspace (in the `exclude` list). The stick bridge
+(`extras/stick-bridge`, ADR-0038) left the repository on 2026-11-26
+(DL248); it is kept on the branch `archive/stick-bridge`.
 
 ## Code style and language
 
