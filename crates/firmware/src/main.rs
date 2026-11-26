@@ -25,6 +25,7 @@ mod bdshot;
 mod bench;
 mod escid;
 mod gnss;
+mod handover;
 mod led;
 mod log;
 mod mag;
@@ -48,9 +49,9 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use core_autopilot::{Autopilot, Config};
 use core_math::QuatExt;
-use core_types::{FlightMode, ImuSample, Inputs, Outputs, ResetCause, Timestamp};
 #[cfg(oxi_family = "stm32f4")]
 use core_types::SensorId;
+use core_types::{FlightMode, ImuSample, Inputs, Outputs, ResetCause, Timestamp};
 use embassy_executor::Spawner;
 use embassy_stm32::pac::interrupt;
 #[cfg(oxi_family = "stm32f4")]
@@ -61,19 +62,19 @@ use embassy_stm32::rcc::{
 #[cfg(oxi_family = "stm32f4")]
 use embassy_stm32::time::Hertz;
 use embassy_stm32::{bind_interrupts, pac, peripherals, usb};
-use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::pipe::Pipe;
+use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_usb::driver::EndpointError;
 use oxi_board::fwstamp;
-use oxi_board::image::{BoardImage, NONE};
 #[cfg(oxi_family = "stm32f4")]
 use oxi_board::image::BusKind;
+use oxi_board::image::{BoardImage, NONE};
 use oxi_board::load::{DEFAULT_LOOP_HZ, LoadWindow, OVERLOAD_PERCENT, steps_in_ms};
-use oxi_drivers::usb::{OutState, OutWatch};
-use oxi_drivers::{Baro, BaroDevice, Imu, ImuDevice};
 #[cfg(oxi_family = "stm32f4")]
 use oxi_drivers::BusHandle;
+use oxi_drivers::usb::{OutState, OutWatch};
+use oxi_drivers::{Baro, BaroDevice, Imu, ImuDevice};
 use oxi_hal::Watchdog as _;
 use oxi_log::download::{Reply, Request};
 use oxi_mavlink::{
@@ -85,9 +86,9 @@ use oxi_mavlink::{
 #[cfg(oxi_family = "stm32f4")]
 use platform_embassy::gpio::Pin;
 use platform_embassy::i2c::I2cBus;
-use platform_embassy::spi::SpiDev;
 #[cfg(oxi_family = "stm32f4")]
 use platform_embassy::spi::SpiBus;
+use platform_embassy::spi::SpiDev;
 use platform_embassy::watchdog::Iwdg;
 use static_cell::StaticCell;
 
@@ -1060,6 +1061,7 @@ async fn main(_thread: Spawner) {
                 .write(FLASH_BASE as u32);
         }
     }
+    handover::finish();
     platform_embassy::dfu::check();
     let reset = core_reset(platform_embassy::watchdog::take_reset_cause());
     // Before the watchdog: a pending save erases flash (the CPU stalls).
@@ -1884,8 +1886,7 @@ async fn mavlink_link(mut class: Transport) -> ! {
                         next = parser.poll();
                     }
                 }
-            } else if parser.pending() > 0 && now_ms.saturating_sub(last_rx_ms) >= STALE_FRAME_MS
-            {
+            } else if parser.pending() > 0 && now_ms.saturating_sub(last_rx_ms) >= STALE_FRAME_MS {
                 // A frame started and nothing came for a long pause: its
                 // rest is lost (bench 2026-11-21: a host write the host gave
                 // up on). A wrong length read from it would hold back
@@ -2737,8 +2738,10 @@ impl UsbRxStats {
 
     fn note_parser(&self, dropped: u32, pending: usize) {
         self.parser_dropped.store(dropped, Ordering::Relaxed);
-        self.parser_pending
-            .store(u32::try_from(pending).unwrap_or(u32::MAX), Ordering::Relaxed);
+        self.parser_pending.store(
+            u32::try_from(pending).unwrap_or(u32::MAX),
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -2826,10 +2829,8 @@ fn usb_out_regs() -> [u32; 5] {
 }
 
 /// The receive half of the USB class.
-type UsbRx = embassy_usb::class::cdc_acm::Receiver<
-    'static,
-    usb::Driver<'static, peripherals::USB_OTG_FS>,
->;
+type UsbRx =
+    embassy_usb::class::cdc_acm::Receiver<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>;
 
 /// The USB receive task: keeps the CDC OUT endpoint read whatever the link
 /// loop is doing (its writes can take up to 100 ms a packet) and hands the
@@ -2986,7 +2987,8 @@ async fn write(class: &mut Transport, bytes: &[u8]) -> Result<(), EndpointError>
 
 /// The send half of the USB serial class MAVLink runs on (the receive half
 /// is `usb_rx`'s).
-type Usb = embassy_usb::class::cdc_acm::Sender<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>;
+type Usb =
+    embassy_usb::class::cdc_acm::Sender<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>;
 
 /// A MAVLink transport (ADR-0024 D4): the same handling serves USB and the
 /// radio tunnel of a syslink co-processor; only the bytes' way in and out
