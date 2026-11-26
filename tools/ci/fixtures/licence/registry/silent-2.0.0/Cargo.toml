@@ -1,0 +1,7 @@
+[package]
+name = "silent"
+version = "2.0.0"
+license-file = "LICENSE.txt"
+
+[dependencies.other]
+license = "MIT"

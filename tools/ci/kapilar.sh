@@ -30,6 +30,18 @@ TARGET="thumbv7em-none-eabihf"
 FLASH_BUTCE_B="${FLASH_BUTCE_B:-1048576}"
 RAM_BUTCE_B="${RAM_BUTCE_B:-131072}"
 
+# The accepted third-party licences (docs/lisanslama.md §3: MIT, Apache-2.0,
+# BSD-2/3, Unicode, Zlib, ISC), as SPDX identifiers. This is the only list:
+# a licence expression passes when it holds with these alone.
+LICENCES_ACCEPTED="MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,Unicode-3.0,Unicode-DFS-2016,Zlib,ISC"
+# Exception for one workspace, extras/stick-bridge (audit finding L08): its
+# GUI stack embeds fonts (OFL-1.1, Ubuntu-font-1.0) and uses two BSL-1.0
+# crates. The list above is not widened for it; the owner decided
+# (2026-11-26) that the tool leaves this repository. Until then its crates
+# under these identifiers are printed as "awaiting decision" and do not
+# fail the gate. Remove this line together with extras/stick-bridge.
+LICENCES_AWAITING_DECISION="BSL-1.0,OFL-1.1,Ubuntu-font-1.0"
+
 FAILURES=()
 
 section() { printf '\n=== %s\n' "$1"; }
@@ -127,30 +139,73 @@ kapi_bagimlilik() {
 kapi_lisans() {
     # Only permissive licenses among the third-party dependencies
     # (docs/lisanslama.md §3). Local crates carry a path and are excluded.
+    #
+    # Every committed Cargo.lock is scanned (the main workspace and the ones
+    # outside it: firmware, platform layer, OxiBoot, extras), entry by entry,
+    # against the registry's unpacked sources: offline, for every target,
+    # build and dev dependencies included (tools/ci/licence.awk, DL240).
+    # A licence passes only through LICENCES_ACCEPTED; anything else fails.
+    # A scan that cannot run is a failure, never an empty result. An entry
+    # whose source is not in the offline cache is named ("not checked");
+    # LISANS_STRICT=1 turns that into a failure.
     section "third-party licenses"
-    local lines bad
-    lines="$(
-        {
-            cargo tree --workspace -e normal,build --prefix none --format '{p}|{l}'
-            (cd crates/firmware && cargo tree -e normal,build --prefix none --format '{p}|{l}')
-            (cd crates/oxiboot && cargo tree -e normal,build --prefix none --format '{p}|{l}' \
-                --target thumbv7em-none-eabihf)
-        } 2>/dev/null | grep -vE '\((/|[A-Za-z]:)' | sed -E 's/ \(\*\)$//' | sort -u
-    )"
-    bad="$(echo "$lines" | grep -E '\|.*(GPL|MPL|SSPL|BUSL|EUPL|CDDL)' || true)"
-    if [[ -n "$bad" ]]; then
-        fail "license not allowed: $(echo "$bad" | tr '\n' ' ')"
+    local bad lock ws out pending regs="" d n_ok n_wait n_miss
+    for d in "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/; do
+        [[ -d "$d" ]] && regs+="${regs:+;}${d%/}"
+    done
+    [[ -n "$regs" ]] || fail "lisans: no registry sources under ${CARGO_HOME:-$HOME/.cargo}/registry/src"
+
+    # The scan is tested against a fixture first: a copyleft licence is
+    # rejected, a permissive arm of a dual licence is enough, a font licence
+    # is "pending" only where a pending list is given, a manifest with no
+    # licence and an entry that is not cached are each named, and a file
+    # that is not a lock file is an error.
+    local fx=tools/ci/fixtures/licence
+    out="$(awk -v regs="$fx/registry" -v accepted="MIT,Apache-2.0" -v pending="OFL-1.1,Ubuntu-font-1.0" \
+        -f tools/ci/licence.awk "$fx/lock.toml")" &&
+        diff <(tr -d '\r' <"$fx/expected.txt") <(echo "$out") ||
+        fail "lisans: self-test, the verdicts differ from $fx/expected.txt"
+    awk -v regs="$fx/registry" -v accepted="MIT,Apache-2.0" -v pending="" \
+        -f tools/ci/licence.awk "$fx/lock.toml" | grep -q '^bad.fonts ' ||
+        fail "lisans: self-test, a pending licence passed without a pending list"
+    if awk -v regs="$fx/registry" -v accepted="MIT" -f tools/ci/licence.awk "$fx/expected.txt" >/dev/null; then
+        fail "lisans: self-test, a file with no package was not an error"
     fi
-    bad="$(echo "$lines" | grep -E '\|$' || true)"
-    if [[ -n "$bad" ]]; then
-        fail "dependency with no license stated: $(echo "$bad" | tr '\n' ' ')"
-    fi
-    echo "$(echo "$lines" | grep -c .) third-party packages scanned"
+
+    out="$(git ls-files '*Cargo.lock')" || fail "lisans: git ls-files failed"
+    [[ -n "$out" ]] || fail "lisans: no Cargo.lock found"
+    for lock in $out; do
+        ws="$(dirname "$lock")"
+        [[ "$ws" == "." ]] && ws="main workspace"
+        # The one exception (see LICENCES_AWAITING_DECISION): everywhere
+        # else those identifiers fail like any licence not on the list.
+        pending=""
+        [[ "$lock" == extras/stick-bridge/Cargo.lock ]] && pending="$LICENCES_AWAITING_DECISION"
+        if ! out="$(awk -v regs="$regs" -v accepted="$LICENCES_ACCEPTED" -v pending="$pending" \
+            -f tools/ci/licence.awk "$lock")"; then
+            fail "lisans: the scan of $lock did not run"
+            continue
+        fi
+        n_ok="$(echo "$out" | grep -c '^ok' || true)"
+        n_wait="$(echo "$out" | grep -c '^pending' || true)"
+        n_miss="$(echo "$out" | grep -c '^unresolved' || true)"
+        printf '%s: %d third-party packages, %d accepted, %d awaiting decision, %d not checked\n' \
+            "$ws" "$(echo "$out" | grep -c . || true)" "$n_ok" "$n_wait" "$n_miss"
+        echo "$out" | awk -F'\t' '$1 == "pending" { printf "  awaiting decision: %s (%s)\n", $2, $3 }
+            $1 == "unresolved" { printf "  not checked: %s (%s)\n", $2, $3 }'
+        bad="$(echo "$out" | awk -F'\t' '$1 == "bad" { printf "%s (%s); ", $2, $3 }')"
+        [[ -z "$bad" ]] || fail "license not on the accepted list in $ws: $bad"
+        bad="$(echo "$out" | awk -F'\t' '$1 == "nolicence" { printf "%s; ", $2 }')"
+        [[ -z "$bad" ]] || fail "dependency with no license stated in $ws: $bad"
+        if [[ "${LISANS_STRICT:-0}" == 1 && "$n_miss" -gt 0 ]]; then
+            fail "lisans: $n_miss entries of $lock could not be checked offline"
+        fi
+    done
 
     # The project's own licence (ADR-0040): every manifest and every SPDX
     # header says BSD-3-Clause, and the text is the root LICENSE file.
     section "own licence (ADR-0040)"
-    bad="$(git ls-files '*Cargo.toml' | while read -r f; do
+    bad="$(git ls-files '*Cargo.toml' ':!tools/ci/fixtures' | while read -r f; do
         # A manifest with no [package] (the workspace root) has no licence key.
         grep -qE '^license = "BSD-3-Clause"$' "$f" ||
             ! grep -qE '^\[package\]' "$f" || echo "$f"
