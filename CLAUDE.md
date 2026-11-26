@@ -1,7 +1,8 @@
 # Oxipilot — working notes
 
-A Rust autopilot for air/land/sea that runs from a single core. Rust 1.94 is
-pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
+A Rust autopilot that runs from a single core, aimed at air, land and sea;
+today multirotor only (ADR-0046: the other vehicle classes are later).
+Rust 1.94 is pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
 
 ## Sessions and token budget (read this first)
 
@@ -60,11 +61,13 @@ Every area also runs `bicim`, `lint` and `test`.
 | Question | File |
 |---|---|
 | Which work package is next | `docs/roadmap.md` for the phases; for the packages started since 2026-11-24 the staged plan inside their ADR: 0033 (BC7a..), 0041 (E1..E10, not the roadmap's Phase E), 0042 (OB1..), 0043 (PM1..) |
-| What was done and measured up to 2026-11-21 | `docs/work-packages.md` (search it; do not read it whole; nothing later is recorded there) |
+| What was done and measured up to 2026-11-21 | `docs/work-packages.md` (frozen, DL293; search it; do not read it whole) |
+| Package notes since 2026-11-26 | `docs/packages/` (one file per track) |
+| What runs on which board, open bench checks | `docs/hardware-status.md`; `docs/bench/<board>.md` (ids `GP*`, `CO*`, `SW*`) |
 | What comes next, in phases and steps | `docs/roadmap.md` |
 | How the system works today (developer book, English) | `docs/book/` (mdBook); its introduction's "Start here" lists five pages |
 | The system at a glance | `docs/book/src/diagrams/*.svg` |
-| Why a decision was made this way | `docs/adr/` (0001..0043; index with one line each: book `contributing/decisions.md`) |
+| Why a decision was made this way | `docs/adr/` (0001..0046; index with one line each: book `contributing/decisions.md`) |
 | What was decided during the work, by whom, where it is written | `docs/decision-log.md` (a row for every decision taken in a session) |
 | Gaps against PX4, ArduPilot, Betaflight, INAV (review of 2026-11-21) | `docs/reference-comparison-2026-11-21.md` |
 | The project's licence (BSD-3-Clause) and the dependency policy | `docs/lisanslama.md` |
