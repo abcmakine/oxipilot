@@ -284,15 +284,13 @@ fn commands_over_capacity_are_not_dropped_silently() {
 
 #[test]
 fn unconfirmed_emergency_stop_is_refused() {
-    let mut a = ap();
-    a.mode = FlightMode::Stabilize; // imitate an armed vehicle
-    connect_rc(&mut a, 0);
+    let mut a = flying_in(FlightMode::Stabilize);
     let c = [cmd(
         CommandSource::Rc,
         Command::EmergencyStop { confirm: false },
     )];
     let o = a.step(
-        t(1),
+        t(502_000),
         &Inputs {
             commands: &c,
             ..Inputs::empty()
@@ -307,15 +305,13 @@ fn unconfirmed_emergency_stop_is_refused() {
 
 #[test]
 fn emergency_stop_only_from_rc_and_ground_station() {
-    let mut a = ap();
-    a.mode = FlightMode::Stabilize;
-    connect_rc(&mut a, 0);
+    let mut a = flying_in(FlightMode::Stabilize);
     let c = [cmd(
         CommandSource::Onboard,
         Command::EmergencyStop { confirm: true },
     )];
     let o = a.step(
-        t(1),
+        t(502_000),
         &Inputs {
             commands: &c,
             ..Inputs::empty()
@@ -332,7 +328,7 @@ fn emergency_stop_only_from_rc_and_ground_station() {
         Command::EmergencyStop { confirm: true },
     )];
     let o = a.step(
-        t(2),
+        t(503_000),
         &Inputs {
             commands: &c,
             ..Inputs::empty()
@@ -470,12 +466,6 @@ fn rc(throttle_us: u16) -> RcInput {
     r
 }
 
-/// Sets things up as if RC were connected while armed (tests set the mode directly).
-fn connect_rc(a: &mut Autopilot, at: u64) {
-    a.rc = Some(rc(1000));
-    a.rc_t = Some(t(at));
-}
-
 #[test]
 fn the_pre_arm_query_says_what_an_arm_request_would_get() {
     // B7a: the query is the arm check itself, so between two steps it
@@ -591,7 +581,9 @@ fn rc_loss_while_armed_switches_to_controlled_landing() {
         },
     );
     assert_eq!(a.mode(), FlightMode::Stabilize);
-    // No RC within 0.5 s: not yet a loss.
+    // No RC within 0.5 s (the sensors go on): not yet a loss.
+    let _ = run_still(&mut a, 501, 499, 0.0);
+    assert_eq!(a.mode(), FlightMode::Stabilize);
     let o = a.step(t(1_000_000), &Inputs::empty());
     assert_eq!(a.mode(), FlightMode::Stabilize);
     assert!(!events(&o).any(|e| e == Event::RcLost));
@@ -1702,7 +1694,9 @@ fn bidirectional_dshot_without_every_esc_answering_refuses_arming() {
     // All four answered, but more than 500 ms ago: refused.
     let all = [stopped; 4];
     let _ = rpm_step(&mut a, 504, rc8(1000, 1000, 1000), Some(&all));
-    let _ = rpm_step(&mut a, 1100, rc8(1000, 1000, 1000), None);
+    for k in 505..=1100 {
+        let _ = rpm_step(&mut a, k, rc8(1000, 1000, 1000), None);
+    }
     let o = rpm_step(&mut a, 1101, rc8(1000, 2000, 1000), None);
     assert!(refused_for_esc_rpm(&o));
     // Every ESC answered just now: the arm goes through.
@@ -2908,6 +2902,9 @@ fn every_arm_starts_from_thr_hover_so_a_reset_learns_again() {
             )
             .is_ok()
     );
+    for k in 7503..7600 {
+        let _ = desk_step(&mut a, k, rc8(1000, 1000, 1000));
+    }
     let _ = desk_step(&mut a, 7600, rc8(1000, 2000, 1000));
     assert_eq!(a.mode(), FlightMode::Stabilize);
     assert_eq!(a.hover_thrust(), params::THR_HOVER_DEFAULT);
@@ -3249,11 +3246,10 @@ fn a_failsafe_hold_does_not_hand_back_a_mode_that_needs_the_attitude_it_lost() {
 fn arming_is_refused_while_the_imu_is_silent() {
     let mut a = Autopilot::new(Config::sitl());
     let _ = run_still(&mut a, 0, 500, 0.0);
-    // The IMU stops delivering samples (a driver fault): the estimate's
-    // flags stay as they were, nothing predicts it any more.
-    let mut o = Outputs::default();
+    // The IMU stops delivering samples (a driver fault): nothing
+    // predicts the estimate any more.
     for k in 500..2500 {
-        o = a.step(
+        let _ = a.step(
             t(k * 1000),
             &Inputs {
                 rc: Some(rc(1000)),
@@ -3261,7 +3257,6 @@ fn arming_is_refused_while_the_imu_is_silent() {
             },
         );
     }
-    assert!(o.state.flags.supports_attitude_control());
     assert_eq!(
         a.arm_refusal(t(2_500_000)),
         Some(RejectReason::EstimatorNotReady)
