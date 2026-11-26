@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# DL262 to DL264: the IMU goes silent for good in a commanded hover at 3 m.
-# 50 ms later the loss is reported once and the failsafe has the vehicle
-# (sink thrust, no torque: the last gyro reading is not flown on); one
-# second after the last sample nothing can fly it and it is disarmed.
+# DL262 to DL264, DL267: the IMU goes silent for good in a commanded hover
+# at 3 m. 50 ms later the loss is reported once; the hover goes on with no
+# torque (the last gyro reading is not flown on); one second after the last
+# sample nothing can fly it and it is disarmed (PX4 terminates the flight
+# at the same age of the attitude). The vehicle then falls from about 3 m
+# with its motors stopped and hits the ground at several metres a second:
+# the cost of a dead IMU, asserted so that it stays visible.
 
 [scenario]
 name = "imu-loss-in-hover-for-good"
-description = "Nano, hover at 3 m, the IMU dies: SensorTimeout once, failsafe at 50 ms, disarmed at 1 s"
+description = "Nano, hover at 3 m, the IMU dies: SensorTimeout once, the hover goes on without torque, disarmed at 1 s, it falls"
 vehicle = "quad_nano"
 duration_s = 22.0
 seed = 91
@@ -74,8 +77,8 @@ max = 0
 
 [[assert]]
 check = "mode"
-equals = "SafetyOverride"
-from_s = 18.06
+equals = "AltHold"
+from_s = 7.5
 to_s = 18.99
 
 [[assert]]
@@ -86,3 +89,14 @@ from_s = 19.02
 [[assert]]
 check = "dropped_events"
 max = 0
+
+[[assert]]
+check = "touchdown_time_s"
+min = 19.0
+max = 20.5
+from_s = 18.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+min = 5.0
+from_s = 18.0

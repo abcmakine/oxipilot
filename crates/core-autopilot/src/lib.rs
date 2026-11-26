@@ -259,11 +259,12 @@ const TILT_CUTOFF_MARGIN_RAD: f32 = 20.0 * core::f32::consts::PI / 180.0;
 const TILT_CUTOFF_T: Duration = Duration::from_millis(300);
 /// An armed vehicle whose IMU has been silent for this long is disarmed:
 /// nothing can fly it, and no ground cue or tilt can be read to stop the
-/// motors any other way. Up to here the failsafe keeps its sink thrust with
-/// no torque, so samples that come back (a bus that recovers) find a vehicle
-/// that still flies. 1 s is the time the estimator gives every other sensor
-/// before its flag drops (`sensor_timeout_us`). The IMU counts as silent
-/// after the estimator's `max_imu_gap_us` (50 ms).
+/// motors any other way. Up to here the mode flies on with no torque (the
+/// gyro reading is stale), so samples that come back (a bus that recovers)
+/// find a vehicle that still flies. 1 s is when PX4's commander calls the
+/// attitude and the rates stale and terminates the flight (DL267), and the
+/// estimator's attitude flag drops at the same age (`sensor_timeout_us`).
+/// The IMU counts as silent after the estimator's `max_imu_gap_us` (50 ms).
 const IMU_LOSS_CUT_US: i64 = 1_000_000;
 /// How long a gyro calibration averages (Betaflight and PX4 take 1-2 s).
 const GYRO_CAL_T: Duration = Duration::from_millis(2000);
@@ -1117,12 +1118,10 @@ impl Autopilot {
             // Attitude lost: descend without waiting.
             self.enter_failsafe(t, false, events);
         }
-        if self.mode == FlightMode::Manual && self.imu_lost {
-            // Manual (rate mode, as PX4 Acro) flies on the gyro alone and
-            // keeps going without an attitude estimate; without the gyro
-            // nothing can fly it.
-            self.enter_failsafe(t, false, events);
-        }
+        // Manual (rate mode, as PX4 Acro) flies on the gyro alone and keeps
+        // going without an attitude estimate. A silent gyro gives it no
+        // torque (`control`) and, after IMU_LOSS_CUT_US, the disarm above,
+        // as every other mode (PX4: stale rates after 1 s, DL267).
         let flags = self.estimator.state(t).flags;
         if self.home_ne.is_none() && flags.supports_position_control() {
             // There was no position at arming: the first valid position
@@ -3731,9 +3730,12 @@ impl Autopilot {
             // thrust; not possible with the presets) is a motor setup fault
             // too.
             Some(RejectReason::MotorOutputs)
-        } else if !self.attitude_ok(t) {
-            // The same rule as in the air: no valid attitude, which a
-            // silent IMU is too (the estimator's flag drops by time).
+        } else if !self.attitude_ok(t) || self.estimator.imu_silent(t) {
+            // No valid attitude, or no IMU sample for 50 ms: the attitude
+            // then stays valid for up to a second (it would carry a flight
+            // through a short gap), but nothing starts on it. (PX4's gyro
+            // check allows 1 s; stricter here at no cost: a sample a
+            // millisecond later clears it.)
             Some(RejectReason::EstimatorNotReady)
         } else if self.tilt_rad(t) > ARM_TILT_MAX_RAD {
             // Not on a level surface, or upside down (as PX4 and

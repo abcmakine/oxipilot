@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# DL262, DL267: the IMU is silent for 0.6 s in a commanded hover at 3 m and
+# then answers again. The hover goes on with no torque while it lasts; the
+# sample that ends the gap finds more than the gap may hide and keep the
+# attitude valid (about 0.35 s at rest), so the failsafe takes the vehicle
+# then and keeps it: it is not handed back to the hover, it comes down in
+# the failsafe and disarms on the ground.
+
+[scenario]
+name = "imu-loss-in-hover-long-gap"
+description = "Nano, hover at 3 m, the IMU is silent for 0.6 s: reported once, failsafe on the return, landed and disarmed"
+vehicle = "quad_nano"
+duration_s = 60.0
+seed = 94
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0, GYRO_LPF_HZ = 100.0, GYRO_DLPF_HZ = 70.0, ALLOC_AIRMODE = 1 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "takeoff"
+alt_m = 3.0
+
+[[events]]
+t_s = 18.0
+kind = "sensor_fault"
+target = "imu0"
+mode = "off"
+
+[[events]]
+t_s = 18.6
+kind = "sensor_restore"
+target = "imu0"
+
+[[assert]]
+check = "no_touchdown"
+from_s = 7.5
+to_s = 18.0
+
+[[assert]]
+check = "events"
+event = "SensorTimeout"
+severity = "critical"
+min = 1
+max = 1
+
+[[assert]]
+check = "mode"
+equals = "AltHold"
+from_s = 7.5
+to_s = 18.59
+
+[[assert]]
+check = "mode"
+equals = "SafetyOverride"
+from_s = 18.6
+to_s = 19.5
+
+[[assert]]
+check = "max_alt_m"
+max = 3.6
+from_s = 18.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 40.0
+
+[[assert]]
+check = "dropped_events"
+max = 0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 18.0
+
+[[assert]]
+check = "max_tilt_deg"
+max = 5.0
+from_s = 18.0

@@ -145,11 +145,11 @@ pub struct EstimatorConfig {
     /// Still time required for initialization, µs.
     pub init_duration_us: i64,
     /// An IMU gap longer than this is not integrated, µs: the sample after
-    /// it is a new start and the attitude's variance is raised (the
-    /// rotation in the gap was not measured). The same time without any
-    /// usable sample drops `attitude_valid` ([`Estimator::imu_silent`]):
-    /// 50 ms is 50 missed samples at the 1 kHz step, and at 2000 °/s a
-    /// tenth of a second would already be more than half a turn.
+    /// it is a new start and the attitude's variance is raised by what the
+    /// gap may hide ([`GAP_RATE_MARGIN_RPS`]). The same time without any
+    /// usable sample makes the IMU silent ([`Estimator::imu_silent`]): 50 ms
+    /// is 50 missed samples at the 1 kHz step, and at 2000 °/s a tenth of a
+    /// second would already be more than half a turn.
     pub max_imu_gap_us: i64,
     /// If a measurement does not arrive for this long, the relevant flag drops, µs.
     /// For the horizontal flags it is the time after which a source no
@@ -190,8 +190,9 @@ pub struct EstimatorConfig {
     /// far below the estimate is not believed (PX4 `EKF2_GND_EFF_DZ`,
     /// ArduPilot `EK3_GND_EFF_DZ`, both 4 m). 0 off.
     pub gnd_effect_dead_zone_m: f32,
-    /// Added to the attitude variance for every saturated gyro sample, and
-    /// once for a gap in the samples longer than `max_imu_gap_us`, rad (1σ).
+    /// Added to the attitude variance for every saturated gyro sample, rad
+    /// (1σ). (A gap in the samples adds what it may hide instead:
+    /// [`GAP_RATE_MARGIN_RPS`].)
     pub gyro_saturation_att_sd_rad: f32,
     /// Covariance prediction every this many IMU samples (ADR-0012); the
     /// state itself is propagated on every sample. 1 = every sample. A
@@ -313,6 +314,9 @@ pub struct Estimator {
     /// (or a plausible clipped one: the sensor answers). The step's time, not the
     /// sample's stamp: a wrong stamp cannot make a silent sensor look alive.
     imu_seen_t: Option<Timestamp>,
+    /// The body rate of the last sample the filter took, bias removed,
+    /// rad/s: one end of a gap in the samples ([`GAP_RATE_MARGIN_RPS`]).
+    last_rate_rps: Vec3,
     gyro_raw: Vec3,
     /// Accelerometer calibration: `(raw - offset) * scale` per axis.
     accel_offset: Vec3,
@@ -428,6 +432,20 @@ pub const EPH_VALID_M: f32 = 3.0;
 /// the threshold.
 pub const EPH_KEEP_FACTOR: f32 = 2.5;
 
+/// How far the body rate may have strayed, unseen, from the straight line
+/// between the rates measured at the two ends of a gap in the IMU samples,
+/// rad/s (5 °/s). Across a gap longer than `max_imu_gap_us` the attitude
+/// is turned by the mean of the two rates, and what that may miss is
+/// `gap · (|ω_after − ω_before| / 2 + GAP_RATE_MARGIN_RPS)` (1σ, each axis).
+/// A change of rate shows at the gap's ends; the margin covers only what
+/// left no trace there, and is set just above what the filter itself
+/// counts as not turning (the still detector's 0.05 rad/s, 3 °/s). At rest,
+/// or in a steady turn, it is the whole bound: the tilt then stays valid up
+/// to a gap of about 350 ms; a gap across which the rate changed by
+/// 1 rad/s invalidates it past about 60 ms (DL267). PX4's EKF2 adds nothing
+/// for a gap (it bounds each step's integration time instead).
+pub const GAP_RATE_MARGIN_RPS: f32 = 5.0 * core::f32::consts::PI / 180.0;
+
 impl Estimator {
     /// Uninitialized filter.
     #[must_use]
@@ -440,6 +458,7 @@ impl Estimator {
             init: InitAccum::EMPTY,
             last_imu_t: None,
             imu_seen_t: None,
+            last_rate_rps: Vec3::ZERO,
             gyro_raw: Vec3::ZERO,
             accel_offset: Vec3::ZERO,
             accel_scale: Vec3::new(1.0, 1.0, 1.0),
@@ -769,8 +788,12 @@ impl Estimator {
 
     /// Whether the IMU is silent at `t`: no usable sample for longer than
     /// [`EstimatorConfig::max_imu_gap_us`], the longest interval the filter
-    /// integrates across. Past it the rotation since the last sample is
-    /// unknown whatever arrives next, so the attitude is not valid.
+    /// integrates sample by sample. Past it the rate the last sample read
+    /// is not the vehicle's any more, and the sample that ends the gap
+    /// adds what the gap may hide to the attitude's uncertainty
+    /// ([`GAP_RATE_MARGIN_RPS`]). The attitude itself stays valid through a
+    /// silence of up to `sensor_timeout_us` (1 s, the time after which PX4's
+    /// commander calls a stale attitude invalid, DL267).
     #[must_use]
     pub fn imu_silent(&self, t: Timestamp) -> bool {
         self.imu_age_us(t) > self.cfg.max_imu_gap_us
@@ -792,12 +815,14 @@ impl Estimator {
         // still fuses is followed on that velocity, and the uncertainty
         // that grows meanwhile is checked against its limit.
         let aided = self.horizontal_aided(t);
+        // The uncertainty only moves when a sample arrives, so a silent IMU
+        // is checked by time too: an attitude no sample has refreshed for
+        // `sensor_timeout_us` is not the vehicle's (PX4: stale after 1 s).
+        let fresh = self.imu_age_us(t) <= self.cfg.sensor_timeout_us;
         StateFlags {
             initialized: true,
-            // Tilt 1σ < ~3°, yaw 1σ < ~9°. The uncertainty only moves when
-            // a sample arrives, so a silent IMU is checked by time: without
-            // samples the attitude is the last one, not the current one.
-            attitude_valid: !self.imu_silent(t) && d[IR] + d[IR + 1] < 0.05 * 0.05,
+            // Tilt 1σ < ~3°, yaw 1σ < ~9°.
+            attitude_valid: fresh && d[IR] + d[IR + 1] < 0.05 * 0.05,
             heading_valid: d[IR + 2] < 0.15 * 0.15,
             horizontal_velocity_valid: aided && vel_var(0) + vel_var(1) < 1.0,
             horizontal_position_valid: aided && self.h_pos_ok,
@@ -836,6 +861,8 @@ impl Estimator {
         self.last_imu_t = Some(s.t);
         self.imu_seen_t = Some(t);
         self.gyro_raw = s.gyro_rps;
+        let rate_before = self.last_rate_rps;
+        self.last_rate_rps = s.gyro_rps - self.nav.bg;
         // A clipped accelerometer sample (HL2) is not still, whatever it
         // reads: the sensor saw more than its range.
         let still = !s.accel_clipped
@@ -851,10 +878,35 @@ impl Estimator {
             return;
         }
         if dt_us > self.cfg.max_imu_gap_us {
-            // Too long to integrate across: the rotation in the gap was
-            // not measured. The sample is the new start, and the attitude
-            // says what it does not know (as after a saturated gyro).
-            self.attitude_unknown();
+            // Too long to integrate sample by sample: the rotation in the
+            // gap was not measured. The attitude is turned by the mean of
+            // the rates at its two ends, the sample is the new start, and
+            // the attitude says what that may miss, no more: a short gap
+            // at rest or in a steady turn keeps it valid, a long one, or
+            // one across which the rate changed, does not.
+            // Past 10 s the bound is far beyond any limit; the cap keeps
+            // the numbers finite.
+            #[allow(clippy::cast_precision_loss, reason = "capped at 10 s")]
+            let gap_s = dt_us.min(10_000_000) as f32 * 1e-6;
+            // The velocity and position follow on this sample's specific
+            // force, taken at the gap's middle attitude.
+            let (w0, w1) = (rate_before, self.last_rate_rps);
+            let turn = (w0 + w1) * (0.5 * gap_s);
+            if turn.is_finite() {
+                let mid = self
+                    .nav
+                    .q
+                    .compose(Quat::from_rotvec(turn * 0.5))
+                    .normalize();
+                let g = Vec3::new(0.0, 0.0, self.cfg.gravity_mps2);
+                let a_ned = mid.rotate(s.accel_mps2 - self.nav.ba) + g;
+                let n = &mut self.nav;
+                n.p = n.p + n.v * gap_s + a_ned * (0.5 * gap_s * gap_s);
+                n.v += a_ned * gap_s;
+                n.q = n.q.compose(Quat::from_rotvec(turn)).normalize();
+            }
+            let sd = gap_s * (0.5 * (w1 - w0).norm() + GAP_RATE_MARGIN_RPS);
+            self.attitude_unknown(sd);
             return;
         }
         #[allow(clippy::cast_precision_loss, reason = "dt_us ≤ max_imu_gap_us")]
@@ -1064,21 +1116,21 @@ impl Estimator {
         if !self.running {
             return;
         }
-        self.attitude_unknown();
+        self.attitude_unknown(self.cfg.gyro_saturation_att_sd_rad);
         // The timestamp advances: after a saturated interval it is not integrated.
         self.last_imu_t = Some(s.t);
     }
 
-    /// A rotation the filter did not measure (a saturated gyro, a gap in
-    /// the samples longer than it integrates across): the attitude's
-    /// variance is raised by [`EstimatorConfig::gyro_saturation_att_sd_rad`]
+    /// A rotation the filter did not measure, of `sd` rad (1σ, each axis):
+    /// a saturated gyro ([`EstimatorConfig::gyro_saturation_att_sd_rad`]),
+    /// a gap in the samples longer than it integrates across
+    /// ([`GAP_RATE_MARGIN_RPS`]). The attitude's variance is raised by it
     /// and its relation to the other states is cut.
-    fn attitude_unknown(&mut self) {
+    fn attitude_unknown(&mut self, sd: f32) {
         self.flush_cov();
         // The missed rotation is a new error independent of the old error: the attitude's
         // relation to the other states is cut and its variance is increased. (Increasing only the
         // diagonal spoils the conditioning in f32 and makes Cholesky fail.)
-        let sd = self.cfg.gyro_saturation_att_sd_rad;
         for i in IR..IR + 3 {
             let v = self.cov.get(i, i).unwrap_or(0.0);
             for j in 0..N {

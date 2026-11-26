@@ -176,6 +176,22 @@ impl Scenario {
             let _ = self.step(est, Vec3::ZERO, Vec3::ZERO);
         }
     }
+
+    /// `n` steps in which the vehicle moves as in [`Self::step`] but no
+    /// sample reaches the filter (an IMU gap; the filter is not stepped).
+    fn skip(&mut self, omega: Vec3, a_ned: Vec3, n: u64) {
+        let dt = DT_US as f32 * 1e-6;
+        for _ in 0..n {
+            self.truth.q = self
+                .truth
+                .q
+                .compose(Quat::from_rotvec(omega * dt))
+                .normalize();
+            self.truth.p = self.truth.p + self.truth.v * dt + a_ned * (0.5 * dt * dt);
+            self.truth.v += a_ned * dt;
+            self.k += 1;
+        }
+    }
 }
 
 fn heading_error(est: &Estimator, truth: &Nav) -> f32 {
@@ -762,7 +778,7 @@ fn still_sample(est: &mut Estimator, step_us: u64, stamp_us: u64) {
 }
 
 #[test]
-fn a_silent_imu_is_not_a_valid_attitude() {
+fn a_silent_imu_is_silent_after_50_ms_and_its_attitude_stale_after_a_second() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
     let mut est = Estimator::new(EstimatorConfig::default());
     assert!(est.imu_silent(sc.t()), "never seen is silent");
@@ -770,14 +786,15 @@ fn a_silent_imu_is_not_a_valid_attitude() {
     let last = sc.k - 1;
     assert!(est.state(sc.t()).flags.supports_attitude_control());
     assert!(!est.imu_silent(sc.t()));
-    // The steps go on, the samples do not: valid up to the gap the filter
-    // integrates across (50 ms), not after it, with nothing else changed.
+    // The steps go on, the samples do not: silent past the gap the filter
+    // integrates sample by sample (50 ms); the attitude is the last one,
+    // valid until it is a second old (PX4's stale attitude), not after.
     let before = est.nav;
-    for k in 1..=200u64 {
+    for k in 1..=1100u64 {
         let t = Timestamp::from_micros((last + k) * DT_US);
         let _ = est.update(t, &Inputs::empty());
         let f = est.state(t).flags;
-        assert_eq!(f.attitude_valid, k <= 50, "{k} ms after the last sample");
+        assert_eq!(f.attitude_valid, k <= 1000, "{k} ms after the last sample");
         assert_eq!(est.imu_silent(t), k > 50);
         assert_eq!(est.imu_age_us(t), i64::try_from(k * DT_US).unwrap_or(0));
     }
@@ -786,29 +803,102 @@ fn a_silent_imu_is_not_a_valid_attitude() {
 }
 
 #[test]
-fn samples_back_after_a_gap_do_not_make_the_attitude_valid_at_once() {
+fn a_short_gap_at_rest_keeps_the_attitude_and_a_long_one_does_not() {
+    let gap = |ms: u64| {
+        let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+        let mut est = Estimator::new(EstimatorConfig::default());
+        sc.run(&mut est, 5000);
+        assert!(est.state(sc.t()).flags.supports_attitude_control());
+        sc.k += ms;
+        let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+        assert!(!rep.diverged);
+        assert!(!est.imu_silent(sc.t()), "the sensor answers again");
+        assert!(est.nav.is_finite() && est.covariance().cholesky().is_some());
+        (est, sc)
+    };
+    // A gap the filter integrates across (40 ms), and gaps at rest up to
+    // about 350 ms: what they may hide (5 deg/s for their length) leaves
+    // the tilt within its limit. The flight goes on.
+    for ms in [40, 60, 100, 150, 300] {
+        let (est, sc) = gap(ms);
+        assert!(
+            est.state(sc.t()).flags.supports_attitude_control(),
+            "{ms} ms"
+        );
+    }
+    // Close to half a second may hide more than the limit: not valid, and
+    // the filter's own check brings it back, on measurements.
+    let (mut est, mut sc) = gap(450);
+    assert!(!est.state(sc.t()).flags.attitude_valid);
+    sc.run(&mut est, 10_000);
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+}
+
+/// A vehicle flying a level circle at 5 m/s, turning at `w0` rad/s, loses
+/// its IMU samples for `gap_ms` while its rate goes linearly to `w1`, then
+/// flies on at `w1`. Returns whether the attitude is valid on the first
+/// sample after the gap, and how many ms it then takes to be valid again.
+fn gap_in_a_turn(w0: f32, w1: f32, gap_ms: u64) -> (bool, Option<u64>) {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
     let mut est = Estimator::new(EstimatorConfig::default());
     sc.run(&mut est, 5000);
+    sc.truth.v = Vec3::new(5.0, 0.0, 0.0);
+    let circ = |sc: &Scenario, w: f32| Vec3::new(-w * sc.truth.v.y, w * sc.truth.v.x, 0.0);
+    for _ in 0..10_000 {
+        let a = circ(&sc, w0);
+        let _ = sc.step(&mut est, Vec3::new(0.0, 0.0, w0), a);
+    }
     assert!(est.state(sc.t()).flags.supports_attitude_control());
-    // 60 ms without a sample: what the vehicle turned by is not known.
-    sc.k += 60;
-    let _ = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
-    assert!(!est.imu_silent(sc.t()), "the sensor answers again");
-    let f = est.state(sc.t()).flags;
-    assert!(
-        !f.attitude_valid,
-        "one sample after a gap is not a known attitude"
-    );
+    for i in 0..gap_ms {
+        #[allow(clippy::cast_precision_loss, reason = "test")]
+        let w = w0 + (w1 - w0) * (i as f32 + 0.5) / gap_ms as f32;
+        let a = circ(&sc, w);
+        sc.skip(Vec3::new(0.0, 0.0, w), a, 1);
+    }
+    let a = circ(&sc, w1);
+    let _ = sc.step(&mut est, Vec3::new(0.0, 0.0, w1), a);
     assert!(est.nav.is_finite() && est.covariance().cholesky().is_some());
-    // The filter's own check brings it back, on measurements.
-    sc.run(&mut est, 10_000);
-    assert!(est.state(sc.t()).flags.supports_attitude_control());
-    // A gap the filter integrates across (40 ms) costs nothing.
-    sc.k += 40;
-    let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
-    assert!(!rep.diverged);
-    assert!(est.state(sc.t()).flags.supports_attitude_control());
+    let valid = est.state(sc.t()).flags.attitude_valid;
+    if valid {
+        return (true, Some(0));
+    }
+    for k in 1..30_000u64 {
+        let a = circ(&sc, w1);
+        let _ = sc.step(&mut est, Vec3::new(0.0, 0.0, w1), a);
+        if est.state(sc.t()).flags.supports_attitude_control() {
+            return (false, Some(k));
+        }
+    }
+    (false, None)
+}
+
+#[test]
+fn in_a_turn_a_gap_costs_what_the_change_of_rate_in_it_may_hide() {
+    // A steady turn: the gap is turned through at the measured rate, and
+    // only the margin counts, as at rest.
+    assert_eq!(gap_in_a_turn(1.0, 1.0, 60), (true, Some(0)));
+    assert_eq!(gap_in_a_turn(1.0, 1.0, 300), (true, Some(0)));
+    // The rate changed by 1 rad/s across 100 ms: half of it, plus the
+    // margin, over the gap is more than the tilt's limit.
+    assert!(!gap_in_a_turn(0.0, 1.0, 100).0);
+}
+
+#[test]
+fn after_a_long_gap_in_a_turn_the_attitude_is_back_within_a_quarter_second() {
+    // In motion (5 m/s on a circle), the measurements bring the attitude
+    // back; the longest of these took about 100 ms when written (DL267).
+    for (w0, w1, ms) in [
+        (1.0, 1.0, 500),
+        (1.0, 1.0, 900),
+        (0.0, 1.0, 300),
+        (0.0, 1.0, 900),
+        (1.0, 0.0, 600),
+    ] {
+        let (valid, back) = gap_in_a_turn(w0, w1, ms);
+        assert!(!valid, "{w0} -> {w1} rad/s over {ms} ms");
+        let back = back.expect("it comes back");
+        assert!(back <= 250, "{w0} -> {w1} rad/s over {ms} ms: {back} ms");
+    }
 }
 
 #[test]
@@ -839,12 +929,14 @@ fn a_stamp_that_does_not_advance_is_not_a_sign_of_life() {
     let mut est = Estimator::new(EstimatorConfig::default());
     sc.run(&mut est, 2000);
     let last = (sc.k - 1) * DT_US;
-    // A driver that repeats its last sample for ever.
-    for k in 1..=100u64 {
+    // A driver that repeats its last sample for ever: silent after 50 ms,
+    // and its attitude stale after a second, as with no sample at all.
+    for k in 1..=1001u64 {
         still_sample(&mut est, last + k * DT_US, last);
+        let t = Timestamp::from_micros(last + k * DT_US);
+        assert_eq!(est.imu_silent(t), k > 50);
     }
-    let t = Timestamp::from_micros(last + 100 * DT_US);
-    assert!(est.imu_silent(t));
+    let t = Timestamp::from_micros(last + 1001 * DT_US);
     assert!(!est.state(t).flags.attitude_valid);
 }
 
