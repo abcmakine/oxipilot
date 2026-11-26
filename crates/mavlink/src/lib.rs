@@ -533,7 +533,7 @@ impl SysStatus {
         let ca = current_a
             .filter(|a| a.is_finite())
             .map_or(-1, |a| (a * 100.0 + 0.5).clamp(0.0, 32_767.0) as i16);
-        let present = if voltage_v.is_some() {
+        let present = if mv != u16::MAX {
             Self::SENSOR_BATTERY
         } else {
             0

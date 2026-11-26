@@ -711,10 +711,10 @@ fn sys_status_carries_the_battery_and_says_unknown_the_mavlink_way() {
     round_trip(none);
     // A voltage without a current sensor; junk is unknown, not zero.
     assert_eq!(SysStatus::battery(Some(16.0), None).current_battery, -1);
-    assert_eq!(
-        SysStatus::battery(Some(f32::NAN), None).voltage_battery,
-        u16::MAX
-    );
+    let junk = SysStatus::battery(Some(f32::NAN), None);
+    assert_eq!(junk.voltage_battery, u16::MAX);
+    // And a sensor whose voltage is unknown is not reported as present.
+    assert_eq!(junk.onboard_control_sensors_present, 0);
 }
 
 #[test]
