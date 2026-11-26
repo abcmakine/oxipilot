@@ -1,0 +1,41 @@
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+# Bench: Cube Orange (and Orange+)
+
+Board file `boards/cube-orange.toml` (STM32H743, one core; ICM-20602, ICM-20948 and an
+MS5611 on SPI4; ICM-20649 and a second MS5611 on SPI1). The
+second target of the roadmap after the GEPRC (DL296). What has run is in
+[`../hardware-status.md`](../hardware-status.md). The Orange+
+(`boards/cube-orange-plus.toml`, STM32H757) is not on the bench; its
+file is data for the dual-core work (ADR-0033 BC8) and has no checks
+here.
+
+Every check: USB only, no battery, no RC, nothing on the outputs, no arm
+command, unless the row says otherwise. **WRITES** marks a check that
+writes flash; it needs the owner's word. Loading the firmware is item B5
+of ADR-0033's "Bench list (coordinator)" in the BC7e notes; that list
+also reads the bootloader first (B1 to B3).
+
+The board file was written from another project's board definition;
+by DL290 it is derived again from PX4's board support and from what
+these checks measure, and another project's file is not opened for it.
+
+## Open
+
+| Id | Check | Source |
+|---|---|---|
+| C1 | **First run of everything merged since PR 95.** **WRITES.** The last run on this board was before PR 95 merged. Load `main` and read the boot text, the loop line and the sensor lines: the corrected cycle constant (d97d54b) must give the step's time directly (about 31 us without the barometer, about 257 us with it, against BC7h's corrected figures); the MS5611's conversion (572b3d2), the DMA stop bound (89b5425), the board mounting matrix (PR 98) and the IMU loss handling (PR 99) run here for the first time. 0 overruns, 0 IMU errors. | DL289, ADR-0033 BC7h notes |
+| C2 | **Chip rotations.** The board level, then roll right, nose up, clockwise (ADR-0033 BC7f item S3): `imu0` (ICM-20602, `cw0_flip`) must read roll +, pitch +, yaw rate +. The ICM-20948 (`cw270_flip`) and ICM-20649 (`cw0`) are checked once the firmware reads them. Each code that passes is written into the board file and its UNVERIFIED mark removed. | DL286, ADR-0045 part 4 |
+| C3 | **Barometer out of the step.** Code first (the MS5611 is read with blocking SPI inside the step, about 245 us of the step's 257 us); then the loop line again: the step's worst without the barometer item, and the barometer's rate and error count unchanged. | ADR-0033 BC7h notes |
+| C4 | **On-board compass.** Code first: the AK09916 inside the ICM-20948 is not read. Then its line, a field of a few hundred mG, `err` 0. With a GNSS module on GPS1 the external compass on I2C2 (BC7f item S4). | ADR-0033 BC7h notes, DL227 |
+| C5 | **Heater.** The barometer read 48.9 C against the IMU's 41.8 C; the heater's state was not looked at. The board file says the heater is driven by the IO co-processor, for which the firmware has no driver (target 45 C). Read whether it runs under our firmware (it may be left on, or off), and the temperatures over ten minutes from a cold start. | ADR-0033 BC7h notes, question 5 |
+| C6 | **The other sensors.** The ICM-20948, the ICM-20649 and the MS5611 on SPI4 answer and give samples (ADR-0044 stage S0 reads all of them). | ADR-0044, DL280 |
+| C7 | **The step's time with the sensors in it**, measured on the board with C1's firmware, before any step of ADR-0044 adds SPI bursts. | ADR-0033 BC7h notes |
+| C8 | **The registers behind the SPI fix.** The mode fault that the BC7h fix cured was inferred, not read from `SR`. Optional: read it once with the old order. | ADR-0033 BC7h notes |
+
+## Done
+
+| Id | Check | Seen |
+|---|---|---|
+| - | Bootloader read and first load (ADR-0033 BC7e B1 to B6) | 2026-11-26 (BC7e, BC7g notes) |
+| - | First start: USB 0.5 s after start, loop at 1 kHz, heartbeat and status texts in OxiDeck, reboot through the bootloader | 2026-11-26 (BC7g, DL229) |
+| - | ICM-20602 on SPI4 and the MS5611 on SPI1 answer, 0 errors, 101.07 kPa | 2026-11-26 (BC7h, DL231) |

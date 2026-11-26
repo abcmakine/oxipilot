@@ -1,0 +1,18 @@
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+# Bench: SpeedyBee F4 Wing
+
+STM32F405. The board is in the owner's hands; there is no board file for
+it and the firmware has never run on it. It is a fixed-wing board, and
+fixed wing is a later vehicle class (ADR-0046), so nothing here is on the
+roadmap's first targets (DL296).
+
+## Open
+
+| Id | Check | Source |
+|---|---|---|
+| W1 | **Board file.** Derived from the vendor's documents and from the board itself, not from another project's board definition (DL290). Until it exists no other check applies. | DL290 |
+| W2 | **First start** (boot, USB, loop line) with the GEPRC's checks as the model. **WRITES.** | after W1 |
+
+## Done
+
+Nothing.
