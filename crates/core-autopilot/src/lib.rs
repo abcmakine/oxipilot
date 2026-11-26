@@ -1241,13 +1241,18 @@ impl Autopilot {
     }
 
     /// A lost link came back: during the Hold, control goes back to the
-    /// mode before it, once no supervising link is lost any more.
+    /// mode before it, once no supervising link is lost any more. Not
+    /// without an attitude estimate, unless that mode was Manual (which
+    /// flies on the gyro): the estimate's loss is acted on as it happens,
+    /// and during the hold it happened in the failsafe, which keeps the
+    /// vehicle.
     fn link_restored(&mut self, t: Timestamp, events: &mut EventQueue) {
         if self.mode == FlightMode::SafetyOverride
             && self.fs_hold
             && !self.fence_forced
             && !self.rc_lost
             && !self.gcs_lost
+            && (self.fs_prior == FlightMode::Manual || self.attitude_ok(t))
         {
             let prior = self.fs_prior;
             self.fs_since = None;
