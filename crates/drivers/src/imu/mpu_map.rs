@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The original InvenSense register map, shared by the MPU-6000 and the
-//! ICM-20602, over SPI.
+//! The original InvenSense register map, shared by the MPU-6000, the
+//! ICM-20602 and the later chips that keep it (their modules list them),
+//! over SPI.
 //!
 //! Not verified on hardware as of 2026-11-21; written from the datasheet.
 //!
