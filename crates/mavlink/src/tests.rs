@@ -1232,3 +1232,52 @@ fn the_presence_clock_survives_the_millisecond_wrap() {
     assert_eq!(r.poll(1_000), None);
     assert_eq!(r.poll(2_600), Some(Presence::Lost));
 }
+
+/// A v2 frame of an id this crate does not know (`UAVIONIX_ADSB_TRANSCEIVER_HEALTH_REPORT`, 10003, here
+/// with a made-up one-byte payload and CRC: an unknown id cannot be checked anyway).
+fn unknown_v2(id: u32) -> [u8; 13] {
+    let i = id.to_le_bytes();
+    [
+        STX_V2, 1, 0, 0, 0, 1, 156, i[0], i[1], i[2], 0x01, 0xAA, 0xBB,
+    ]
+}
+
+#[test]
+fn a_traffic_port_counts_the_receivers_own_messages_and_names_the_last() {
+    let mut p = TrafficParser::traffic();
+    let mut stream = [0u8; 13 + MAX_FRAME_LEN];
+    stream[..13].copy_from_slice(&unknown_v2(10_003));
+    let mut hb = [0u8; MAX_FRAME_LEN];
+    let n = encode(&adsb_heartbeat(), 0, RECEIVER, &mut hb);
+    stream[13..13 + n].copy_from_slice(&hb[..n]);
+    let got = stream[..13 + n].iter().filter_map(|&x| p.push(x)).count();
+    assert_eq!(got, 1, "the heartbeat behind it still comes through");
+    assert_eq!((p.unknown(), p.crc_failed()), (1, 0));
+    assert_eq!(p.last_rejected(), Some((STX_V2, 10_003, false)));
+}
+
+#[test]
+fn a_traffic_port_counts_a_known_message_whose_crc_fails() {
+    let mut p = TrafficParser::traffic();
+    let mut b = [0u8; MAX_FRAME_LEN];
+    let n = encode(&adsb_heartbeat(), 0, RECEIVER, &mut b);
+    b[n - 1] ^= 0xFF;
+    assert!(b[..n].iter().all(|&x| p.push(x).is_none()));
+    assert_eq!(p.crc_failed(), 1);
+    assert_eq!(p.last_rejected(), Some((STX_V2, 0, true)));
+}
+
+#[test]
+fn the_ground_station_parser_records_no_rejects() {
+    let mut p = Parser::new();
+    let f = unknown_v2(10_003);
+    let mut hb = [0u8; MAX_FRAME_LEN];
+    let n = encode(&adsb_heartbeat(), 0, RECEIVER, &mut hb);
+    for &x in f.iter().chain(&hb[..n]) {
+        let _ = p.push(x);
+    }
+    assert_eq!(
+        (p.unknown(), p.crc_failed(), p.last_rejected()),
+        (0, 0, None)
+    );
+}

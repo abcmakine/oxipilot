@@ -34,9 +34,12 @@ pub const PER_PASS_RADIO: usize = 2;
 static RX_BUF: StaticCell<[u8; 512]> = StaticCell::new();
 /// Every report that is not simulated, for the ground station links.
 pub static REPORTS: crate::topic::Traffic = crate::topic::Traffic::new();
-/// Bytes received, reports passed on, simulated reports dropped, bytes the
-/// parser skipped.
-static COUNTS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+/// Bytes received, frames read, reports passed on, simulated reports
+/// dropped, frames of an unknown message skipped, frames whose CRC failed.
+static COUNTS: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+/// The last frame skipped or refused: start byte << 24 | message id, bit
+/// 23 for a CRC failure (`TrafficParser::last_rejected`); 0 none yet.
+static LAST: AtomicU32 = AtomicU32::new(0);
 /// 0 nothing came yet, 1 bytes came (no receiver heartbeat), 2 a receiver
 /// was heard (its `MAV_TYPE_ADSB` heartbeat).
 static HEARD: AtomicU8 = AtomicU8::new(0);
@@ -75,12 +78,14 @@ fn now_ms() -> u32 {
 pub async fn task(_uart: Uart, mut rx: DmaRx) -> ! {
     let mut parser = TrafficParser::traffic();
     let mut receiver = Receiver::new();
+    let mut frames: u32 = 0;
     loop {
         let now = now_ms();
         while let Some(b) = rx.pop() {
             let Some(f) = parser.push(b) else {
                 continue;
             };
+            frames = frames.wrapping_add(1);
             if let Heard::Report(r) = receiver.on_frame(&f, now) {
                 REPORTS.publish(r);
             }
@@ -93,10 +98,21 @@ pub async fn task(_uart: Uart, mut rx: DmaRx) -> ! {
         };
         HEARD.store(heard, Ordering::Relaxed);
         LOST.store(u8::from(receiver.is_lost()), Ordering::Relaxed);
-        COUNTS[0].store(rx.received(), Ordering::Relaxed);
-        COUNTS[1].store(receiver.reports(), Ordering::Relaxed);
-        COUNTS[2].store(receiver.simulated(), Ordering::Relaxed);
-        COUNTS[3].store(parser.dropped(), Ordering::Relaxed);
+        let counts = [
+            rx.received(),
+            frames,
+            receiver.reports(),
+            receiver.simulated(),
+            parser.unknown(),
+            parser.crc_failed(),
+        ];
+        for (c, v) in COUNTS.iter().zip(counts) {
+            c.store(v, Ordering::Relaxed);
+        }
+        if let Some((stx, id, crc)) = parser.last_rejected() {
+            let v = (u32::from(stx) << 24) | (id & 0x7F_FFFF) | if crc { 0x80_0000 } else { 0 };
+            LAST.store(v, Ordering::Relaxed);
+        }
         embassy_time::Timer::after_millis(5).await;
     }
 }
@@ -120,25 +136,39 @@ impl Forward {
     }
 }
 
-/// `adsb uart7: 5120 B 12 fwd 0 sim 3 bad, hb` for the rotation, once
-/// anything came: bytes received, reports passed on, simulated dropped,
-/// bytes the parser skipped, then `hb` (the receiver's heartbeat came),
-/// `no hb` (bytes but no heartbeat: a wrong rate shows here as skipped
-/// bytes) or `silent` (heard, then nothing for 3 s).
+/// `adsb7 1248B ok47 fwd0 sim0 unk47 crc0 FD/10003 hb` for the rotation,
+/// once anything came: bytes received, frames read, reports passed on,
+/// simulated dropped, frames of an unknown message skipped, frames whose
+/// CRC failed, the last of those two (start byte in hex / message id, `c`
+/// when its CRC failed), then `hb` (the receiver's heartbeat came), `no hb`
+/// (bytes but no heartbeat) or `silent` (heard, then nothing for 3 s).
 pub fn text(t: &mut impl core::fmt::Write) {
     let state = match (HEARD.load(Ordering::Relaxed), LOST.load(Ordering::Relaxed)) {
         (2, 0) => "hb",
         (2, _) => "silent",
         _ => "no hb",
     };
+    let c = |k: usize| COUNTS[k].load(Ordering::Relaxed);
     let _ = write!(
         t,
-        "adsb uart{}: {} B {} fwd {} sim {} bad, {}",
+        "adsb{} {}B ok{} fwd{} sim{} unk{} crc{} ",
         INSTANCE.load(Ordering::Relaxed),
-        COUNTS[0].load(Ordering::Relaxed),
-        COUNTS[1].load(Ordering::Relaxed),
-        COUNTS[2].load(Ordering::Relaxed),
-        COUNTS[3].load(Ordering::Relaxed),
-        state
+        c(0),
+        c(1),
+        c(2),
+        c(3),
+        c(4),
+        c(5)
     );
+    let last = LAST.load(Ordering::Relaxed);
+    if last != 0 {
+        let _ = write!(
+            t,
+            "{:02X}/{}{} ",
+            last >> 24,
+            last & 0x7F_FFFF,
+            if last & 0x80_0000 != 0 { "c" } else { "" }
+        );
+    }
+    let _ = write!(t, "{state}");
 }

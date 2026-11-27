@@ -272,7 +272,7 @@ writes = ["adsb"]
 share = "core"
 
 [[shared]]
-statics = ["adsb::COUNTS", "adsb::HEARD", "adsb::LOST", "adsb::INSTANCE"]
+statics = ["adsb::COUNTS", "adsb::LAST", "adsb::HEARD", "adsb::LOST", "adsb::INSTANCE"]
 writes = ["adsb"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"

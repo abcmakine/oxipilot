@@ -132,11 +132,13 @@ makes no decision on traffic: no warning, no action, no arming check.
 | Boards without a receiver | the code is in every build | not built: only a board file with a `traffic` port sets `cfg(oxi_traffic)` (DL312), so the F405 carries none of it |
 
 The rotation has one more line once anything came on the port:
-`adsb uart7: 5120 B 12 fwd 0 sim 3 bad, hb` (bytes received, reports
-passed on, simulated dropped, bytes the parser skipped; `hb` once the
-receiver's heartbeat came, `no hb` with bytes but no heartbeat, where a
-wrong rate shows as skipped bytes, `silent` after 3 s without the
-receiver). A port that never received a byte adds nothing. The ports
+`adsb7 1248B ok47 fwd0 sim0 unk47 crc0 FD/10003 hb`: bytes received,
+frames read, reports passed on, simulated dropped, frames of a message
+the parser does not know (a receiver's own status messages; skipped
+whole, harmless), frames whose CRC failed, the last of those two (start
+byte `FE` MAVLink 1 or `FD` MAVLink 2 / message id, `c` for a CRC
+failure), then `hb` once the receiver's heartbeat came, `no hb` with
+bytes but no heartbeat, `silent` after 3 s without the receiver. A port that never received a byte adds nothing. The ports
 line names the port `traffic` (`ports 2:mav- 4:ubx 7:traffic`).
 
 ## Radio transport (MAVLink in CRTP)

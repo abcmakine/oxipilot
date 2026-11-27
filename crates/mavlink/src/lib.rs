@@ -205,6 +205,12 @@ pub struct Parser<const TRAFFIC: bool = false> {
     buf: [u8; MAX_FRAME_LEN + 13],
     n: usize,
     dropped: u32,
+    /// `TRAFFIC` only (never written otherwise): frames of an unknown
+    /// message skipped whole, frames whose CRC failed, and the last of
+    /// either (start byte << 24 | message id, bit 23 set for a CRC failure).
+    unknown: u32,
+    crc_failed: u32,
+    last_rejected: u32,
 }
 
 /// The parser of a traffic receiver's port: MAVLink 1 and 2, the known
@@ -239,6 +245,9 @@ impl<const TRAFFIC: bool> Parser<TRAFFIC> {
             buf: [0; MAX_FRAME_LEN + 13],
             n: 0,
             dropped: 0,
+            unknown: 0,
+            crc_failed: 0,
+            last_rejected: 0,
         }
     }
 
@@ -258,6 +267,44 @@ impl<const TRAFFIC: bool> Parser<TRAFFIC> {
     #[must_use]
     pub const fn dropped(&self) -> u32 {
         self.dropped
+    }
+
+    /// Traffic port only: frames of a message this parser does not know,
+    /// skipped whole (a receiver's own status messages land here).
+    #[must_use]
+    pub const fn unknown(&self) -> u32 {
+        self.unknown
+    }
+
+    /// Traffic port only: frames whose CRC failed (a known message id with
+    /// another definition, or a corrupt frame).
+    #[must_use]
+    pub const fn crc_failed(&self) -> u32 {
+        self.crc_failed
+    }
+
+    /// Traffic port only: the last frame skipped or refused, as (start
+    /// byte, message id, CRC failed); `None` before the first.
+    #[must_use]
+    pub const fn last_rejected(&self) -> Option<(u8, u32, bool)> {
+        let v = self.last_rejected;
+        if v == 0 {
+            return None;
+        }
+        Some(((v >> 24) as u8, v & 0x7F_FFFF, v & 0x80_0000 != 0))
+    }
+
+    fn reject(&mut self, msgid: u32, crc_failed: bool) {
+        if TRAFFIC {
+            if crc_failed {
+                self.crc_failed = self.crc_failed.wrapping_add(1);
+            } else {
+                self.unknown = self.unknown.wrapping_add(1);
+            }
+            self.last_rejected = (u32::from(self.buf[0]) << 24)
+                | (msgid & 0x7F_FFFF)
+                | if crc_failed { 0x80_0000 } else { 0 };
+        }
     }
 
     /// Bytes held for a frame not complete yet (0: between frames).
@@ -348,10 +395,11 @@ impl<const TRAFFIC: bool> Parser<TRAFFIC> {
             // and waits for the length that claims, holding back the frames
             // behind it. A frame-shaped run followed by the next STX is
             // dropped whole; the byte after it decides.
-            return self.skip_unknown(total);
+            return self.skip_unknown(total, msgid);
         };
         let c = crc_accumulate(extra, crc(&self.buf[1..HEADER_LEN + len]));
         if c.to_le_bytes() != [self.buf[HEADER_LEN + len], self.buf[HEADER_LEN + len + 1]] {
+            self.reject(msgid, true);
             return Step::Bad;
         }
         let mut payload = [0u8; 255];
@@ -374,11 +422,12 @@ impl<const TRAFFIC: bool> Parser<TRAFFIC> {
 
     /// An unknown message of `total` bytes: dropped whole when the next
     /// byte starts a frame, else a wrong sync.
-    fn skip_unknown(&mut self, total: usize) -> Step {
+    fn skip_unknown(&mut self, total: usize, msgid: u32) -> Step {
         match self.buf[..self.n].get(total) {
             // (A frame that fills the buffer has no byte after it.)
             None if total < self.buf.len() => Step::NeedMore,
             Some(&b) if Self::is_stx(b) => {
+                self.reject(msgid, false);
                 self.dropped = self.dropped.saturating_add(1);
                 self.buf.copy_within(total..self.n, 0);
                 self.n -= total;
@@ -401,11 +450,12 @@ impl<const TRAFFIC: bool> Parser<TRAFFIC> {
         }
         let msgid = u32::from(self.buf[5]);
         let Some(extra) = Self::extra(msgid) else {
-            return self.skip_unknown(total);
+            return self.skip_unknown(total, msgid);
         };
         let end = HEADER_LEN_V1 + len;
         let c = crc_accumulate(extra, crc(&self.buf[1..end]));
         if c.to_le_bytes() != [self.buf[end], self.buf[end + 1]] {
+            self.reject(msgid, true);
             return Step::Bad;
         }
         let mut payload = [0u8; 255];
