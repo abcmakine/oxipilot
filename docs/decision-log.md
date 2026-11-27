@@ -335,11 +335,11 @@ marked "not used" was not used on `main` when the log was split
 | DL298 | 2026-11-26 | Owner | a signed MAVLink frame, whose signature is not verified today, is accepted or rejected ... |
 | DL299 | 2026-11-26 | Owner | the Turkish file and gate names (ADR files 0000..0014, docs/lisanslama.md, docs/temiz-oda-politikasi.md, kapilar.sh and its ... |
 
-## DL300 to DL399: [`decisions/dl-300-399.md`](decisions/dl-300-399.md)
+## DL-new-compass1 to DL399: [`decisions/dl-300-399.md`](decisions/dl-300-399.md)
 
 | Id | Date | Who | Decision (start of the row) |
 |---|---|---|---|
-| DL300 | 2026-11-27 | Worker session | the AK09916 inside the ICM-20948 is read over SPI through the chip's I2C master, ... |
-| DL301 | 2026-11-27 | Worker session | the external compass comes first: the board's compass is published only while none ... |
-| DL302 | 2026-11-27 | Worker session | the board file lists the compass as its own sensor ([sensor.mag1] type = "ak09916", ... |
-| DL314 | 2026-11-27 | Worker session | the board compass's start follows PX4's sequence on this chip: LP_CONFIG left at ... |
+| DL-new-compass1 | 2026-11-27 | Worker session | the AK09916 inside the ICM-20948 is read over SPI through the chip's I2C master, ... |
+| DL-new-compass2 | 2026-11-27 | Worker session | the external compass comes first: the board's compass is published only while none ... |
+| DL-new-compass3 | 2026-11-27 | Worker session | the board file lists the compass as its own sensor ([sensor.mag1] type = "ak09916", ... |
+| DL-new-compass4 | 2026-11-27 | Worker session | the board compass's start follows PX4's sequence on this chip: LP_CONFIG left at ... |
