@@ -132,6 +132,13 @@ bus    = "i2c"
 tier   = 1
 other_buses = ["spi"]
 
+[[baro]]
+id     = "bmp581"      # also accepts the BMP585
+module = "baro::bmp581"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
 [[mag]]
 id     = "qmc5883l"
 module = "mag::qmc5883l"
