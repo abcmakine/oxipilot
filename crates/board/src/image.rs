@@ -1705,6 +1705,29 @@ mod tests {
     }
 
     #[test]
+    fn the_cube_orange_image_carries_its_board_compass_on_spi() {
+        // The compass inside the ICM-20948 (ADR-0033 BC7i): a `mag`
+        // sensor on an SPI bus, at the IMU's bus and chip select.
+        let img = image_of_board("cube-orange");
+        let b = BoardImage::decode(&img).unwrap();
+        let mag = b
+            .sensors()
+            .find(|s| {
+                s.family.as_str() == "mag" && b.bus_of(s).is_some_and(|x| x.kind == BusKind::Spi)
+            })
+            .copied()
+            .unwrap();
+        assert_eq!(mag.driver.as_str(), "ak09916");
+        assert_eq!(b.bus_of(&mag).map(|x| x.instance), Some(4));
+        let imu = b
+            .sensors()
+            .find(|s| s.driver.as_str() == "icm20948")
+            .unwrap();
+        assert_eq!((imu.bus, imu.cs), (mag.bus, mag.cs));
+        assert_eq!(mag.rotation, imu.rotation);
+    }
+
+    #[test]
     fn the_cube_orange_round_trips_with_its_s1_block() {
         let img = image_of_board("cube-orange");
         // The base image reads as before: the S1 block is past its CRC.

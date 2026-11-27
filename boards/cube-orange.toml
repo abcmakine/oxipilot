@@ -25,11 +25,8 @@
 # MS5611 PROM CRC) before anything is marked verified.
 #
 # Expressed here but not driven yet (boardlint says so where it can):
-# - The AK09916 compass inside the ICM-20948 (behind its auxiliary I2C
-#   master) has no driver path: the icm20948 driver reads accel and gyro.
 # - The IMU heater is driven by the IO co-processor (no heater pin on the
 #   H743); this firmware has no co-processor driver (ADR-0033 question 5).
-# - The FRAM (parameter storage) has no driver yet (ADR-0033 question 2).
 #
 # Not expressible in this schema, so not here:
 # - microSD on SDMMC1 (PC8..PC12, PD2): no SDMMC bus kind.
@@ -124,7 +121,7 @@ cs = "PC13"           # hwdef GYRO_EXT_CS
 rotation = "cw0_flip"    # UNVERIFIED (PX4: pitch 180)
 
 [sensor.imu1]
-type = "icm20948"     # holds the AK09916 compass (not read)
+type = "icm20948"     # holds the AK09916 compass (mag1)
 bus = "spi4"
 cs = "PE4"            # hwdef MPU_EXT_CS
 rotation = "cw270_flip"  # UNVERIFIED (PX4: roll 180, yaw 90)
@@ -153,10 +150,21 @@ type = "ist8310"
 bus = "i2c2"
 addr = 0x0E
 
+# The compass inside the ICM-20948 (imu1): an AK09916 on that chip's own
+# I2C master, set up over SPI4 at the IMU's chip select (ADR-0033 BC7i).
+# Its rotation is the IMU's (the driver turns the AK09916's axes into the
+# ICM-20948 accelerometer's). Read while no compass answers on I2C2: an
+# external compass comes first, as in PX4.
+[sensor.mag1]
+type = "ak09916"
+bus = "spi4"
+cs = "PE4"
+rotation = "cw270_flip"  # UNVERIFIED (PX4: the IMU's roll 180, yaw 90)
+
 [storage.params]
-kind = "fram"         # hwdef: ramtron on SPI2; the size is read from the chip
+kind = "fram"         # PX4 px4_mtd.cpp: an FM25V02A (32 KB) on the FMU, all of it the parameter partition; the size is read from the chip
 bus = "spi2"
-cs = "PD10"           # hwdef FRAM_CS
+cs = "PD10"           # PX4 boards/cubepilot/cubeorange/src/spi.cpp: FRAM_CS
 
 [heater]
 coprocessor = true    # hwdef: HAL_HAVE_IMU_HEATER with no heater pin (BRD_HEAT_TARG)

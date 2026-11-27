@@ -103,7 +103,7 @@ needs = ["uart"]
 name = "mag"
 publishes = ["mag"]
 reads = ["params_table"]
-needs = ["i2c"]
+needs = ["i2c", "spi"]   # spi: the board's compass on the H7 (mag_spi)
 
 [[task]]
 name = "baro"
@@ -505,6 +505,14 @@ writes = ["mag"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
+[[shared]]
+statics = ["mag_spi::STATE", "mag_spi::FAULT", "mag_spi::STARTS", "mag_spi::ERRORS",
+           "mag_spi::FIELD_MG", "mag_spi::REGS",
+           "mag_spi::WROTE"]  # H7 family only (ADR-0033 BC7i)
+writes = ["boot", "mag"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
 # main.rs
 
 [[shared]]
@@ -827,7 +835,12 @@ writes = ["escid"]
 share = "core"
 
 [[shared]]
-statics = ["platform_embassy::param_flash::PENDING"]
+# The H7 file (`h7/param_flash.rs`, the FRAM store) keeps the same
+# buffer, and its save writes the FRAM and STORE (the FRAM, its state and
+# the RAM copy of both slots; written at boot too) from the same tasks.
+statics = ["platform_embassy::param_flash::PENDING",
+           "platform_embassy::h7::param_flash::PENDING",
+           "platform_embassy::h7::param_flash::STORE"]
 writes = ["hover_save", "mavlink_usb", "radio_link"]
 reads = ["boot"]
 share = "core"
