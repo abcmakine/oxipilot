@@ -245,7 +245,7 @@ already existed.
 
 ## Sensor drivers of 2026-11-27 (batch 1)
 
-Written from facts only (DL-new-drivers1, clean-room rule 7): register
+Written from facts only (DL323, clean-room rule 7): register
 addresses and values, init order, delays, ranges and scales from the
 chip maker's datasheet and from PX4's drivers, cross-checked where
 needed against ArduPilot or Betaflight driver files read one at a time;
