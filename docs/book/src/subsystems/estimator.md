@@ -142,7 +142,7 @@ Two resets keep the filter running but move its estimate at once:
 | Reset | When | `Report` |
 |---|---|---|
 | Position (and velocity) to GNSS | a GNSS position refused by the gate `gnss_reset_after_us` (7 s, PX4 `reset_timeout_max`) after the last one fused (ADR-0037; at once after a longer outage) | `diverged`, `pos_reset_ned_m`: new minus old position, NED, m |
-| Heading to the compass | the compass refused for `mag_reset_after_us` (5 s) | `heading_reset`, `heading_delta_rad`: new minus old yaw, wrapped |
+| Heading to the compass | the compass refused for `mag_reset_after_us` (5 s), or its first sample after a start without one (it aligns the yaw, see [Heading alignment](#heading-alignment)) | `heading_reset`, `heading_delta_rad`: new minus old yaw, wrapped |
 
 The vehicle did not move; the estimate did. So the core carries the delta
 into what it holds "here" (review item F3, PX4's reset handlers:
@@ -431,12 +431,47 @@ measurement type (airspeed, sideslip, optical flow for a fixed wing or a
 VTOL) is one more entry in the list, and the worst step does not grow
 with the number of sources.
 
+## Heading alignment
+
+As PX4's EKF2 (DL326). At the start the tilt comes from the averaged
+accelerometer; the yaw from the compass when a sample is there, otherwise
+zero. A yaw from the compass is **aligned** (`Estimator::yaw_aligned`,
+EKF2's `yaw_align`); a yaw of zero is not, and only a heading source
+aligns it later. Today the compass is the only one: its first sample
+resets the yaw to the measured heading (`heading_reset` with the change,
+so the core turns its held heading) and aligns it. PX4 also aligns from
+GNSS yaw, vision yaw and its yaw estimator (EKF-GSF: GNSS velocity
+against the IMU in flight); none of those is here.
+
+While the yaw is not aligned and not observable (PX4's
+`heading_observable`: no GNSS aiding, or the vehicle at rest, still for
+`still_confirm_us`), it is **held**: its correlations are cut after every
+covariance prediction, its variance stays at `UNALIGNED_YAW_VAR`
+(9 rad², unknown), and every measurement row drops its yaw entry and gives
+it no gain. It then follows the gyro alone. Before this, the barometer,
+the zero-velocity and fixed-position pseudo-measurements turned it through
+their small correlations with its 9 rad² variance (host test, a still
+board without a compass: 0.05 rad in 60 s, 0.15 rad in 100 s beyond the
+gyro; the Cube bench, 2026-11-27, read another yaw at each boot). With
+GNSS aiding while the vehicle moves the yaw is observable and is corrected,
+as in PX4, but it is not aligned by it.
+
+Tests: `without_a_compass_the_yaw_starts_at_zero_and_only_the_gyro_moves_it`,
+`a_compass_at_the_start_aligns_the_yaw_at_once`,
+`a_compass_that_starts_late_resets_the_yaw_to_its_heading_and_aligns_it`,
+`without_a_compass_gnss_at_rest_does_not_turn_the_heading`,
+`without_a_compass_gnss_in_motion_corrects_the_heading_but_does_not_align_it`.
+
 ## Flags
 
 `State::flags` tells the core what it may rely on: attitude (its
-uncertainty, and a sample within the last second), heading,
-horizontal velocity and position (only with real GNSS, never from a
-pseudo-measurement), vertical. Modes and arming check these flags.
+uncertainty, and a sample within the last second), heading (aligned by a
+heading source and its uncertainty under 0.15 rad: PX4's
+`heading_good_for_control`), horizontal velocity and position (only with
+real GNSS, never from a pseudo-measurement), vertical. Modes and arming
+check these flags: the position modes need the heading
+(`supports_position_control`), Stabilize and AltHold do not
+([Modes](modes-and-failsafe.md)).
 
 ## The EKF2 filter (not yet in use)
 

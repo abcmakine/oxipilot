@@ -89,6 +89,20 @@
 //! solution the latitude/longitude/height origin is fixed in such a way that
 //! the current estimate does not change.
 //!
+//! # Heading alignment
+//!
+//! Without a compass sample at initialization the yaw starts at zero and is
+//! not aligned (PX4's EKF2: `yaw_align` false). Until a heading source (today
+//! only the compass) aligns it, the yaw is held out of every update while it
+//! is not observable (PX4's `heading_observable`: no GNSS aiding, or the
+//! vehicle at rest): its correlations are cut after each covariance
+//! prediction and no measurement row sees or moves it, so it follows the
+//! gyro alone. GNSS aiding while the vehicle moves does correct it, as in
+//! PX4, but does not align it. The first compass sample resets it to the
+//! measured heading and aligns it ([`Estimator::yaw_aligned`]);
+//! [`StateFlags::heading_valid`] needs the alignment (PX4's
+//! `heading_good_for_control`).
+//!
 //! This module was written from scratch; no code was taken from reference
 //! implementations (`docs/lisanslama.md` §3). Source: only published
 //! mathematics (Barrau & Bonnabel, "The Invariant Extended Kalman Filter as a
@@ -364,6 +378,12 @@ pub struct Estimator {
     clip_vel_var: f32,
     /// The first moment the magnetometer was rejected continuously.
     mag_reject_since: Option<Timestamp>,
+    /// A heading source has set the yaw (PX4's `yaw_align`).
+    yaw_aligned: bool,
+    /// The yaw is not aligned and not observable this step (PX4's
+    /// `heading_observable` false): no measurement sees or moves it, it
+    /// follows the gyro alone.
+    yaw_held: bool,
     /// State at the start of the covariance interval not yet predicted.
     cov_from: Nav,
     /// Length of that interval, s, and its IMU sample count.
@@ -449,6 +469,15 @@ pub const EPH_KEEP_FACTOR: f32 = 2.5;
 /// for a gap (it bounds each step's integration time instead).
 pub const GAP_RATE_MARGIN_RPS: f32 = 5.0 * core::f32::consts::PI / 180.0;
 
+/// The yaw variance while no heading source has aligned the yaw, rad²
+/// (1σ of 3 rad: unknown). It starts there and is held at most there,
+/// uncorrelated with the other states; no measurement sees it, so its
+/// value only says "unknown" ([`StateFlags::heading_valid`] needs the
+/// alignment anyway). PX4's EKF2 starts its yaw variance small and limits
+/// it to its heading noise while the heading is not observable; its
+/// commander reads the alignment flag, not the variance.
+pub const UNALIGNED_YAW_VAR: f32 = 3.0 * 3.0;
+
 impl Estimator {
     /// Uninitialized filter.
     #[must_use]
@@ -489,6 +518,8 @@ impl Estimator {
             acc_n: 0,
             clip_vel_var: 0.0,
             mag_reject_since: None,
+            yaw_aligned: false,
+            yaw_held: true,
             cov_from: Nav::ZERO,
             cov_dt: 0.0,
             cov_n: 0,
@@ -537,6 +568,15 @@ impl Estimator {
     #[must_use]
     pub const fn is_initialized(&self) -> bool {
         self.running
+    }
+
+    /// Whether a heading source has aligned the yaw (PX4's `yaw_align`).
+    /// Only the compass does today (PX4 also has GNSS yaw, vision yaw and
+    /// its yaw estimator from GNSS velocity, none of which is here); without
+    /// one the yaw started at zero and follows the gyro alone.
+    #[must_use]
+    pub const fn yaw_aligned(&self) -> bool {
+        self.running && self.yaw_aligned
     }
 
     /// Sets the accelerometer calibration (`ACC_OFF_*`, `ACC_SCALE_*`):
@@ -619,6 +659,11 @@ impl Estimator {
             self.try_finish_init();
             return rep;
         }
+        // PX4's `heading_observable`: a yaw not aligned is still observed
+        // by GNSS aiding while the vehicle moves (a heading error then
+        // shows in the velocity), never at rest.
+        let ne_aided = self.recent(self.t_gnss_pos, t) || self.recent(self.t_gnss_vel, t);
+        self.yaw_held = !self.yaw_aligned && (!ne_aided || self.at_rest(t));
         // What arrived waits for its turn; a newer sample replaces a
         // waiting one.
         if mag.is_some() {
@@ -812,6 +857,13 @@ impl Estimator {
         self.imu_age_us(t) > self.cfg.max_imu_gap_us
     }
 
+    /// The IMU has been still for `still_confirm_us` (PX4's
+    /// `vehicle_at_rest`).
+    fn at_rest(&self, t: Timestamp) -> bool {
+        self.still_since
+            .is_some_and(|s| t >= s && t.duration_since(s).as_micros() >= self.cfg.still_confirm_us)
+    }
+
     fn recent(&self, last: Option<Timestamp>, t: Timestamp) -> bool {
         last.is_some_and(|l| {
             t >= l && t.duration_since(l).as_micros() <= self.cfg.sensor_timeout_us
@@ -834,9 +886,10 @@ impl Estimator {
         let fresh = self.imu_age_us(t) <= self.cfg.sensor_timeout_us;
         StateFlags {
             initialized: true,
-            // Tilt 1σ < ~3°, yaw 1σ < ~9°.
+            // Tilt 1σ < ~3°; the yaw aligned by a heading source and its
+            // 1σ < ~9°.
             attitude_valid: fresh && d[IR] + d[IR + 1] < 0.05 * 0.05,
-            heading_valid: d[IR + 2] < 0.15 * 0.15,
+            heading_valid: self.yaw_aligned && d[IR + 2] < 0.15 * 0.15,
             horizontal_velocity_valid: aided && vel_var(0) + vel_var(1) < 1.0,
             horizontal_position_valid: aided && self.h_pos_ok,
             vertical_valid: self.recent(self.t_vert, t) && pos_var(2) < 4.0,
@@ -984,8 +1037,25 @@ impl Estimator {
             }
         }
         self.cov.symmetrize();
+        if self.yaw_held {
+            self.hold_unaligned_yaw();
+        }
         self.cov_n = 0;
         self.cov_dt = 0.0;
+    }
+
+    /// The held yaw (not aligned, not observable) is kept out of the other
+    /// states (PX4's EKF2 while the heading is not observable): its
+    /// correlations are cut and its variance limited to
+    /// [`UNALIGNED_YAW_VAR`]. With [`Self::fuse_scalar`] ignoring it, no
+    /// measurement then moves it and it follows the gyro alone.
+    fn hold_unaligned_yaw(&mut self) {
+        let v = self.cov.get(IR + 2, IR + 2).unwrap_or(UNALIGNED_YAW_VAR);
+        for j in 0..N {
+            let _ = self.cov.set(IR + 2, j, 0.0);
+            let _ = self.cov.set(j, IR + 2, 0.0);
+        }
+        let _ = self.cov.set(IR + 2, IR + 2, v.min(UNALIGNED_YAW_VAR));
     }
 
     // ----------------------------------------------------------- initialization
@@ -1027,15 +1097,19 @@ impl Estimator {
         // While still, specific force f = Rᵀ·(0, 0, -g).
         let roll = libm::atan2f(-f.y, -f.z);
         let pitch = libm::atan2f(f.x, libm::sqrtf(f.y * f.y + f.z * f.z));
-        let (yaw, yaw_var) = match self.last_mag {
+        // Without a compass the yaw starts at zero, not aligned (PX4's
+        // EKF2 starts every boot near zero the same way).
+        let (yaw, yaw_var, aligned) = match self.last_mag {
             Some(m) => {
                 // Tilt-free field, ψ = δ - heading(R_tilt·m).
                 let h = Quat::from_euler(roll, pitch, 0.0).rotate(m);
                 let yaw = wrap_pi(self.cfg.mag_declination_rad - libm::atan2f(h.y, h.x));
-                (yaw, 0.1 * 0.1)
+                (yaw, 0.1 * 0.1, true)
             }
-            None => (0.0, 3.0 * 3.0),
+            None => (0.0, UNALIGNED_YAW_VAR, false),
         };
+        self.yaw_aligned = aligned;
+        self.yaw_held = !aligned;
         self.nav = Nav {
             q: Quat::from_euler(roll, pitch, yaw),
             v: Vec3::ZERO,
@@ -1064,7 +1138,19 @@ impl Estimator {
 
     /// Sequential scalar update. `r` is the innovation of this row (at prediction time),
     /// `dx` is the correction accumulated in this batch. Returns `true` if it passes the gate.
+    ///
+    /// While the yaw is held (not aligned, not observable) the row's yaw
+    /// entry is dropped and the yaw gets no gain (PX4's EKF2 zeroes the
+    /// heading gain while the heading is not observable): a height, a
+    /// zero-velocity or a fixed-position measurement says nothing about
+    /// the heading, and its tiny correlations with the yaw's large variance
+    /// turned the yaw at random (2026-11-27: 0.15 rad in 100 s at rest).
     fn fuse_scalar(&mut self, h: &[f32; N], r: f32, var: f32, dx: &mut [f32; N]) -> bool {
+        let mut h_held = *h;
+        if self.yaw_held {
+            h_held[IR + 2] = 0.0;
+        }
+        let h = &h_held;
         // Effect of the previous scalars in the batch: r_i - h·dx (linear model).
         let resid = r - dot(h, dx);
         let ph = self.cov.mul_vec(h);
@@ -1079,6 +1165,9 @@ impl Estimator {
         let mut k = [0.0; N];
         for (ki, &p) in k.iter_mut().zip(ph.iter()) {
             *ki = p / s;
+        }
+        if self.yaw_held {
+            k[IR + 2] = 0.0;
         }
         for (d, &ki) in dx.iter_mut().zip(k.iter()) {
             *d += ki * resid;
@@ -1157,8 +1246,16 @@ impl Estimator {
             // Tilt σ ≤ ~29°, yaw σ ≤ 1 rad: the attitude is clearly invalid but stays
             // below the `healthy()` limit (sum of tilt variances < 1);
             // otherwise the filter would be deemed diverged and start from scratch.
-            let cap = if i == IR + 2 { 1.0 } else { 0.25 };
+            // A yaw not aligned keeps its own limit.
+            let cap = match (i == IR + 2, self.yaw_aligned) {
+                (true, true) => 1.0,
+                (true, false) => UNALIGNED_YAW_VAR,
+                (false, _) => 0.25,
+            };
             let _ = self.cov.set(i, i, (v + sd * sd).min(cap));
+        }
+        if self.yaw_held {
+            self.hold_unaligned_yaw();
         }
     }
 
@@ -1176,6 +1273,14 @@ impl Estimator {
         h[IR + 2] = 1.0;
         let mut dx = [0.0; N];
         let sd = self.cfg.mag_heading_noise_rad;
+        if !self.yaw_aligned {
+            // The first heading after a start without one: the yaw is set
+            // to it and aligned (PX4's EKF2 resets its yaw to the compass
+            // when the compass starts, then sets `yaw_align`).
+            self.yaw_aligned = true;
+            self.yaw_held = false;
+            return Some(self.reset_yaw(t, r, sd));
+        }
         if self.fuse_scalar(&h, r, sd * sd, &mut dx) {
             self.apply(&dx);
             self.t_mag = Some(t);
@@ -1191,6 +1296,13 @@ impl Estimator {
         if t < since || t.duration_since(since).as_micros() < self.cfg.mag_reset_after_us {
             return None;
         }
+        Some(self.reset_yaw(t, r, sd))
+    }
+
+    /// Turns the attitude about the world z so that the compass heading's
+    /// innovation `r` becomes zero, with a yaw uncertainty of `sd` and no
+    /// correlations. Returns the change of the yaw.
+    fn reset_yaw(&mut self, t: Timestamp, r: f32, sd: f32) -> f32 {
         // The rotation about the world z by -r: the yaw changes by -r.
         self.nav.q = Quat::from_rotvec(Vec3::new(0.0, 0.0, -r))
             .compose(self.nav.q)
@@ -1202,7 +1314,7 @@ impl Estimator {
         let _ = self.cov.set(IR + 2, IR + 2, sd * sd);
         self.t_mag = Some(t);
         self.mag_reject_since = None;
-        Some(wrap_pi(-r))
+        wrap_pi(-r)
     }
 
     fn fuse_baro(&mut self, t: Timestamp, alt_m: f32) {
@@ -1287,10 +1399,7 @@ impl Estimator {
         self.t_pseudo = Some(t);
         let acc_n = core::mem::take(&mut self.acc_n);
         let acc_sum = core::mem::take(&mut self.acc_xy_sum);
-        let still = self.ground_hint
-            && self.still_since.is_some_and(|s| {
-                t >= s && t.duration_since(s).as_micros() >= self.cfg.still_confirm_us
-            });
+        let still = self.ground_hint && self.at_rest(t);
         let prior = self.nav;
         let mut dx = [0.0; N];
         if still {
