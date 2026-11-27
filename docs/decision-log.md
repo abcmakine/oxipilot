@@ -356,8 +356,8 @@ marked "not used" was not used on `main` when the log was split
 | DL303 | 2026-11-27 | Owner | a worker whose change runs on a board reports as soon as its area gates pass, so the coordinator tests on ... |
 | DL304 | 2026-11-27 | Owner | one bench command for the Cube, tools/bench/cube-flash.sh: board image, H7 build, pack (fwstamp apj, raw ... |
 | DL305 | 2026-11-27 | Owner | consecutive jobs in the same area go to the same worker session rather than a new one. |
-| DL-new-fram1 | 2026-11-27 | Worker session cube-fram | the Cube's parameters go to the FRAM on SPI2 with the F405's two-slot store, slots at the chip's start ... |
-| DL-new-fram2 | 2026-11-27 | Worker session cube-fram | on the H7 a Save still goes across a reset, every FRAM write read back ... |
-| DL-new-fram3 | 2026-11-27 | Worker session cube-fram | the FRAM is identified by its id (FM25V, MB85RS), size from the chip, 30 MHz then slower; none: no store ... |
-| DL-new-fram4 | 2026-11-27 | Worker session cube-fram | on the H7 a Save is written into the FRAM at once, then the board resets; nothing carried across the reset ... |
-| DL-new-fram5 | 2026-11-27 | Worker session cube-fram | on the H7 the cut-save text needs our open mark, not foreign data; "loaded from FRAM"; foreign data written only by the operator's Save ... |
+| DL306 | 2026-11-27 | Worker session cube-fram | the Cube's parameters go to the FRAM on SPI2 with the F405's two-slot store, slots at the chip's start ... |
+| DL307 | 2026-11-27 | Worker session cube-fram | on the H7 a Save still goes across a reset, every FRAM write read back ... |
+| DL308 | 2026-11-27 | Worker session cube-fram | the FRAM is identified by its id (FM25V, MB85RS), size from the chip, 30 MHz then slower; none: no store ... |
+| DL309 | 2026-11-27 | Worker session cube-fram | on the H7 a Save is written into the FRAM at once, then the board resets; nothing carried across the reset ... |
+| DL310 | 2026-11-27 | Worker session cube-fram | on the H7 the cut-save text needs our open mark, not foreign data; "loaded from FRAM"; foreign data written only by the operator's Save ... |

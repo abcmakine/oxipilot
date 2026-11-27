@@ -322,7 +322,7 @@ check, Save`). Recovery without reflashing:
 
 The H7 MCU tables have no `[param_store]`: the Cube keeps its
 parameters in the FRAM on SPI2 (`[storage.params] kind = "fram"` in
-`boards/cube-orange.toml`), as PX4 does on that board (DL-new-fram1). The
+`boards/cube-orange.toml`), as PX4 does on that board (DL306). The
 store is the same: the two slots, the trailer, the record layout and the
 save across a reset of `oxi_params::store`, so the boot lines, the arm
 refusals and the recovery above are the same on both families.
@@ -341,7 +341,7 @@ refusals and the recovery above are the same on both families.
   up (`store_h7::attach`), then the parameters load (`params::boot`),
   still before the watchdog and the control loop. A Save is written at
   once, on the I/O executor that received it, and the board then resets
-  (DL-new-fram4), so a parameter taken at boot (`BRD_*`, ADR-0045) applies after
+  (DL309), so a parameter taken at boot (`BRD_*`, ADR-0045) applies after
   the Save's restart. Nothing is carried across the reset: the Cube's own
   bootloader runs first after every reset and RAM is not guaranteed to
   survive it (the first bench Save, carried in RAM as on the F4, was
@@ -372,7 +372,7 @@ refusals and the recovery above are the same on both families.
   (ADR-0033 BC7e, bench step B1). The boot only reads the chip; a slot
   holding another program's data (`other` in the status line) is
   written only by the operator's Save, never by the automatic hover save
-  (DL-new-fram5). Foreign data loads as "nothing stored", and a foreign slot
+  (DL310). Foreign data loads as "nothing stored", and a foreign slot
   beside a loaded one is not taken for a cut save: the boot line is
   `params: loaded from FRAM`.
 
