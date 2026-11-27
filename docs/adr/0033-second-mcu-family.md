@@ -1176,3 +1176,13 @@ as PX4 writes its configuration until it reads back (DL314). The failure
 line ends with both read-backs, `b<REG_BANK_SEL> w<USER_CTRL>`; a
 `USER_CTRL` that never holds reads `r03=<value>`.
 
+Fourth bench run (2026-11-27, e4201ab): the start works: `mag
+icm20948/ak09916 spi4 rot 7 637 mG err 0`, then 642 mG, indoors (the
+Earth's field plus the building's; 0.2..0.6 G was the outdoor
+expectation); yaw steady at -1.80 rad (-103 deg) over 15 s on the still
+board. Not checked yet: the heading against a real compass and its sign
+when the board turns (the rotation `cw270_flip` stays unverified until
+then). The start's retries are bounded: up to three `USER_CTRL` writes
+per start, one start a second after a failure. Every status text of the
+board compass fits 50 bytes (the longest failure line is 49).
+

@@ -2,7 +2,9 @@
 //! The AK09916 compass inside a TDK InvenSense ICM-20948, read over SPI
 //! through the ICM-20948's own I2C master (its "auxiliary" bus).
 //!
-//! Not verified on hardware as of 2026-11-27; written from the datasheet.
+//! Read on the Cube Orange on 2026-11-27 (about 640 mG indoors, steady;
+//! the heading against a compass and its sign when turning not checked
+//! yet); written from the datasheet.
 //! A first start on the Cube Orange (2026-11-27, using slave 4 and
 //! `LP_CONFIG` 0) never saw slave 4 finish ("idle"); this sequence
 //! follows the one PX4 runs on the same chip instead (see below).

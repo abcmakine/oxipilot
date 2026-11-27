@@ -28,7 +28,7 @@ in the one F405 image (manifest tier 0) or only in host builds (tier 1).
 | Barometer | MS5611 (`ms5611`) | I2C; SPI from tier 1 (`baro::ms5611_spi`) | host tests only | yes (I2C) | selectable from the board image; Cube Orange (H7): the one on SPI1, off the IMU's bus (BC7f) |
 | Compass | QMC5883L (`qmc5883l`), IST8310 (`ist8310`) | I2C | host tests only | yes | task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; not yet tried on the board |
 | Compass | LIS3MDL (`lis3mdl`), HMC5883L (`hmc5883l`), AK09916 (`ak09916`), RM3100 (`rm3100`) | I2C | host tests only | no | in the host probe only |
-| Compass | AK09916 inside an ICM-20948 (`ak09916` on SPI, `mag::icm20948_ak09916`) | SPI, through the ICM-20948's I2C master (tier 1) | host tests only | no | Cube Orange (H7): `mag1`, read while no compass answers on I2C2 (BC7i) |
+| Compass | AK09916 inside an ICM-20948 (`ak09916` on SPI, `mag::icm20948_ak09916`) | SPI, through the ICM-20948's I2C master (tier 1) | read on a board (Cube Orange, 2026-11-27: about 640 mG indoors; heading not checked) | no | Cube Orange (H7): `mag1`, read while no compass answers on I2C2 (BC7i) |
 | GNSS | u-blox UBX (`ubx`), M8, M9, M10 | UART | host tests only | yes | task on the port with the GPS role (USART6 on the GEPRC F405): baud search, configuration, `NAV-PVT` to the core; host-tested against a simulated receiver |
 | RC | CRSF (`crsf`) | UART | verified on a board | yes | USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches on the bench |
 | RC | SBUS (`sbus`) | UART | host tests only | yes | no task yet |
@@ -167,7 +167,10 @@ converted to the expected value, and a bus error.
   manifest entry stays `ak09916`, with `spi_module` and `spi_tier = 1`
   (as `ms5611`) and `spi_via = "icm20948"`: boardlint then accepts the
   compass at the IMU's chip select, and refuses it when no `icm20948` is
-  listed there.
+  listed there. On the Cube Orange (2026-11-27, no GNSS module) it reads
+  `mag icm20948/ak09916 spi4 rot 7 637 mG err 0` and the yaw holds still
+  on the still board; the heading against a real compass and its sign
+  when turning are not checked yet, so `cw270_flip` is still unverified.
 - **RM3100** (`mag::rm3100`): `REVID` 0x22, cycle count 200 (75 counts
   per µT), ~75 Hz, continuous mode started last and never read back
   (reading it stops the mode), 24-bit results.
