@@ -54,6 +54,12 @@ bus      = "spi"
 tier     = 0
 verified = true         # GEPRC F405 (F15b)
 
+
+[[imu]]
+id     = "icm42670p"
+module = "imu::icm42670p"
+bus    = "spi"
+tier   = 1
 [[imu]]
 id     = "bmi088"       # Crazyflie 2.1 (ADR-0024); addr = the accelerometer's
 module = "imu::bmi088"

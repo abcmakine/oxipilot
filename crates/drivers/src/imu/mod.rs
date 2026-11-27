@@ -12,6 +12,7 @@ pub mod icm20608g;
 pub mod icm20649;
 pub mod icm20689;
 pub mod icm20948;
+pub mod icm42670p;
 pub mod icm42688p;
 pub mod icm426xx;
 pub mod icm_bank_map;
