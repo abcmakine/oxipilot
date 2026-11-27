@@ -16,7 +16,7 @@ workspace = true
 # Off by default: the firmware only sees the `no_std` value types (pin,
 # rotation, protocol). TOML parsing and lint sit behind `std` (boardlint, tests).
 default = []
-std = ["dep:serde", "serde/std", "dep:toml"]
+std = ["dep:serde", "serde/std", "dep:toml", "dep:core-vehicle", "dep:core-types"]
 # The sensor bring-up helpers (`bringup`, ADR-0033 BC7f): enabled by the
 # H7 platform. Off for the F4 family, whose firmware stays byte for byte
 # as before (a new module in this crate moved the F405's code generation).
@@ -26,3 +26,11 @@ bringup = []
 serde = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 libm.workspace = true
+# The frame presets and the motor count for the actuator metadata
+# (`metadata`, ADR-0048 AO1); host side only, behind `std`.
+core-vehicle = { workspace = true, optional = true }
+core-types = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Reads the generated metadata back in the tests (MIT OR Apache-2.0).
+serde_json = "1"

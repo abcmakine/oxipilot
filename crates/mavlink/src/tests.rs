@@ -639,6 +639,27 @@ fn logging_data_crc_extra_comes_from_its_definition_and_it_round_trips() {
 }
 
 #[test]
+fn component_metadata_crc_extra_comes_from_its_definition_and_it_round_trips() {
+    let f = [
+        ("uint32_t", "time_boot_ms", 0),
+        ("uint32_t", "file_crc", 0),
+        ("char", "uri", 100),
+    ];
+    assert_eq!(
+        crc_extra("COMPONENT_METADATA", &f),
+        ComponentMetadata::CRC_EXTRA
+    );
+    assert_eq!(known_crc_extra(397), Some(ComponentMetadata::CRC_EXTRA));
+    let m = ComponentMetadata {
+        time_boot_ms: 12_345,
+        file_crc: 0xDEAD_BEEF,
+        uri: Text100::from_text("general.json"),
+    };
+    assert_eq!(m.uri.as_str(), Some("general.json"));
+    round_trip(m);
+}
+
+#[test]
 fn log_messages_round_trip() {
     round_trip(LogRequestList {
         start: 0,

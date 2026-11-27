@@ -39,6 +39,8 @@ pub mod load;
 pub mod logdest;
 #[cfg(feature = "std")]
 pub mod mcu;
+#[cfg(feature = "std")]
+pub mod metadata;
 pub mod mounting;
 #[cfg(feature = "std")]
 pub mod placement;

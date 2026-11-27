@@ -389,3 +389,5 @@ marked "not used" was not used on `main` when the log was split
 | DL-new-dm2ext | 2026-11-27 | Worker | `[bus.*] external` (I2C only), boardlint set checks; GEPRC `mag-small`, Cubes `mag-common` + `baro-common` (ADR-0047 DM2) ... |
 | DL-new-batch | 2026-11-27 | Owner + worker | chips that change by batch: `type` then `alternatives`, probed by chip id at boot; GEPRC `baro0` dps310, bmp280 (ADR-0047 DM2) ... |
 | DL-new-dm2hot | 2026-11-27 | Worker | `hotpath` baseline rewritten once: fewer IMU variants in the GEPRC step, 2479 to 2319 insns (ADR-0047 DM2) ... |
+| DL-new-ao1meta | 2026-11-27 | Worker | `actuators.json` and `general.json` written at build from the board image; `COMPONENT_METADATA` on request with the general CRC (ADR-0048 AO1) ... |
+| DL-new-ao1lint | 2026-11-27 | Worker | optional `[out.*] labels` (Cube AUX1..AUX6); one protocol per timer across groups, said in boardlint's refusal (ADR-0048 AO1) ... |
