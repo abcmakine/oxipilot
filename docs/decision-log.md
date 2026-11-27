@@ -378,7 +378,7 @@ marked "not used" was not used on `main` when the log was split
 | DL321 | 2026-11-27 | Worker session adsb | the receiver's code is built only for a board with a traffic port (cfg(oxi_traffic)) ... |
 | DL322 | 2026-11-27 | Owner | other projects' board definition files may be read for facts, one file at a time, logged; lifts DL290 ... |
 <<<<<<< HEAD
-| DL-new-drivermodel | 2026-11-27 | Owner | drivers follow PX4: one driver per chip, measurements separate, bus an adapter, two dies two instances, accel and gyro paired by the board file; an image compiles the board's chips and named external sets; the tier goes (ADR-0047, Proposed) ... |
 =======
 | DL323 | 2026-11-27 | Owner | ArduPilot and Betaflight sensor driver files may be read for facts, one file at a time, logged; widens DL322 ... |
 >>>>>>> origin/main
+| DL324 | 2026-11-27 | Owner | drivers follow PX4: one driver per chip, measurements separate, bus an adapter, two dies two instances, accel and gyro paired by the board file; an image compiles the board's chips and named external sets; the tier goes (ADR-0047, Proposed) ... |
