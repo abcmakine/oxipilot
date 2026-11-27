@@ -27,9 +27,11 @@
 //!
 //! Start: reset and 100 ms; `WHO_AM_I` 0xEA; wake (`CLKSEL` 1), gyro and
 //! accelerometer on (`PWR_MGMT_2` 0: with the gyro on, the master runs at
-//! the gyro's output rate, datasheet `I2C_MST_ODR_CONFIG`), master on with
-//! the interface in SPI only and the master reset in the same write, 100
-//! ms (as PX4); `LP_CONFIG` is left at its reset value. Master at 345.6
+//! the gyro's output rate, datasheet `I2C_MST_ODR_CONFIG`), 20 ms, master
+//! on with the interface in SPI only and the master reset in the same
+//! write, read back with `REG_BANK_SEL` and written again (up to three
+//! times, then "not kept") until the master bits hold, 100 ms (as PX4);
+//! `LP_CONFIG` is left at its reset value. Master at 345.6
 //! kHz with a stop between reads; slave 0 every 11th slot of the gyro's
 //! 1125 Hz, about 102 Hz (`I2C_MST_DLY` 10). Then slave 0 reads `WIA2`
 //! (0x09), writes `CNTL2` power-down then mode 4 (100 Hz), reads `CNTL2`
@@ -117,6 +119,12 @@ const HOFL: u8 = 0x08;
 const RESET_WAIT_MS: u32 = RESET_DELAY_NS / 1_000_000;
 /// After the master is switched on and reset (PX4's wait).
 const MASTER_WAIT_MS: u32 = 100;
+/// After the wake, before `USER_CTRL` is written.
+const WAKE_WAIT_MS: u32 = 20;
+/// `USER_CTRL` writes before it counts as not kept.
+const USER_CTRL_TRIES: u8 = 3;
+/// The master and SPI-only bits `USER_CTRL` must keep.
+const MASTER_BITS: u8 = 0x20 | 0x10;
 /// After slave 0 is set up: several of its slots (~10 ms each).
 const SLOT_WAIT_MS: u32 = 40;
 
@@ -125,6 +133,7 @@ const SLOT_WAIT_MS: u32 = 40;
 enum Phase {
     Reset,
     Wake,
+    MasterOn,
     Master,
     AkId,
     AkMode,
@@ -140,6 +149,7 @@ pub struct Driver<B> {
     phase: Phase,
     in_bank3: bool,
     regs: [u8; 3],
+    after_write: [u8; 2],
 }
 
 impl<B: SpiDevice> Driver<B> {
@@ -151,6 +161,7 @@ impl<B: SpiDevice> Driver<B> {
             phase: Phase::Reset,
             in_bank3: false,
             regs: [0; 3],
+            after_write: [0; 2],
         }
     }
 
@@ -175,6 +186,13 @@ impl<B: SpiDevice> Driver<B> {
     #[must_use]
     pub fn regs(&self) -> [u8; 3] {
         self.regs
+    }
+
+    /// `REG_BANK_SEL` and `USER_CTRL` read right after the last write of
+    /// `USER_CTRL` (zeros before it).
+    #[must_use]
+    pub fn after_write(&self) -> [u8; 2] {
+        self.after_write
     }
 
     fn read_regs(&mut self, reg: u8, buf: &mut [u8]) -> Result<(), DriverError> {
@@ -281,9 +299,29 @@ impl<B: SpiDevice> Driver<B> {
                 }
                 self.write_reg(PWR_MGMT_1, WAKE_AUTO_CLOCK)?;
                 self.write_reg(PWR_MGMT_2, ALL_ON)?;
-                self.write_reg(USER_CTRL, MASTER_ON_RESET)?;
-                self.phase = Phase::Master;
-                Ok(Some(MASTER_WAIT_MS))
+                self.phase = Phase::MasterOn;
+                Ok(Some(WAKE_WAIT_MS))
+            }
+            Phase::MasterOn => {
+                // Written and read back, again without the master reset
+                // when it did not hold (PX4 also writes its configuration
+                // until it reads back).
+                let mut value = MASTER_ON_RESET;
+                for _ in 0..USER_CTRL_TRIES {
+                    self.write_reg(USER_CTRL, value)?;
+                    let bank = self.read_reg(REG_BANK_SEL)?;
+                    let user = self.read_reg(USER_CTRL)?;
+                    self.after_write = [bank, user];
+                    if user & MASTER_BITS == MASTER_BITS {
+                        self.phase = Phase::Master;
+                        return Ok(Some(MASTER_WAIT_MS));
+                    }
+                    value = MASTER_BITS;
+                }
+                Err(DriverError::ConfigNotKept {
+                    reg: USER_CTRL,
+                    got: self.after_write[1],
+                })
             }
             Phase::Master => {
                 self.bank(true)?;
@@ -413,7 +451,10 @@ mod tests {
 > R 0x00 -> 0xEA         # WHO_AM_I
 > W 0x06 0x01            # PWR_MGMT_1: awake, auto clock
 > W 0x07 0x00            # PWR_MGMT_2: gyro and accel on
+> D 20000000
 > W 0x03 0x32            # USER_CTRL: master on, SPI only, master reset
+> R 0x7F -> 0x00         # REG_BANK_SEL: bank 0
+> R 0x03 -> 0x30         # USER_CTRL kept (the reset bit clears itself)
 > D 100000000
 > W 0x7F 0x30            # bank 3
 > W 0x01 0x17            # I2C_MST_CTRL: stop between reads, 345.6 kHz
@@ -474,6 +515,51 @@ mod tests {
         assert_eq!(d.init(), Ok(()));
         assert!(d.is_ready());
         assert_eq!(d.regs(), [0x30, 0x01, 0x00]);
+        assert_eq!(d.after_write(), [0x00, 0x30]);
+        assert_eq!(d.release().finish(), Ok(()));
+    }
+
+    #[test]
+    fn a_user_ctrl_write_that_did_not_hold_is_written_again() {
+        let t = boot().replace(
+            "> R 0x03 -> 0x30         # USER_CTRL kept (the reset bit clears itself)
+",
+            "> R 0x03 -> 0x00
+> W 0x03 0x30
+> R 0x7F -> 0x00
+> R 0x03 -> 0x30
+",
+        );
+        let mut d = driver(&t);
+        assert_eq!(d.init(), Ok(()));
+        assert_eq!(d.release().finish(), Ok(()));
+    }
+
+    #[test]
+    fn a_user_ctrl_that_never_holds_is_a_register_not_kept() {
+        let end = TO_ID.find("> W 0x03 0x32").unwrap();
+        let t = format!(
+            "{}> W 0x03 0x32
+> R 0x7F -> 0x00
+> R 0x03 -> 0x00
+             > W 0x03 0x30
+> R 0x7F -> 0x00
+> R 0x03 -> 0x00
+             > W 0x03 0x30
+> R 0x7F -> 0x00
+> R 0x03 -> 0x00
+",
+            &TO_ID[..end]
+        );
+        let mut d = driver(&t);
+        assert_eq!(
+            d.init(),
+            Err(DriverError::ConfigNotKept {
+                reg: 0x03,
+                got: 0x00
+            })
+        );
+        assert_eq!(d.after_write(), [0x00, 0x00]);
         assert_eq!(d.release().finish(), Ok(()));
     }
 
@@ -489,7 +575,7 @@ mod tests {
         while let Some(ms) = d.init_step().unwrap() {
             waits.push(ms);
         }
-        assert_eq!(waits, [100, 100, 40, 40, 40, 40]);
+        assert_eq!(waits, [100, 20, 100, 40, 40, 40, 40]);
         assert!(d.is_ready());
         assert_eq!(d.release().finish(), Ok(()));
     }
@@ -563,7 +649,13 @@ mod tests {
     #[test]
     fn a_master_that_never_copied_anything_is_idle_and_keeps_its_registers() {
         // USER_CTRL read back 0x10: the master is off.
-        let t = format!("{}> R 0x3B -> 0x00\n", TO_ID.replace("-> 0x30", "-> 0x10"));
+        let t = format!(
+            "{}> R 0x3B -> 0x00\n",
+            TO_ID.replace(
+                "> R 0x03 -> 0x30         # USER_CTRL\n",
+                "> R 0x03 -> 0x10\n"
+            )
+        );
         let mut d = driver(&t);
         assert_eq!(d.init(), Err(DriverError::I2c(I2cErrorKind::Other)));
         assert_eq!(d.regs(), [0x10, 0x01, 0x00]);

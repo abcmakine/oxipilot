@@ -49,6 +49,9 @@ pub static FIELD_MG: AtomicU32 = AtomicU32::new(0);
 /// At the last failed start: `USER_CTRL` (bits 16..), `PWR_MGMT_1`
 /// (8..), `I2C_MST_STATUS` (0..), as the driver read them.
 pub static REGS: AtomicU32 = AtomicU32::new(0);
+/// At the last failed start: `REG_BANK_SEL` (bits 8..) and `USER_CTRL`
+/// (0..) read right after `USER_CTRL` was written.
+pub static WROTE: AtomicU32 = AtomicU32::new(0);
 
 /// `setup` has not run (no board image at boot).
 const NONE: u8 = 0;
@@ -162,6 +165,8 @@ impl Internal {
                 Err(e) => {
                     FAULT.store(fault(e), Ordering::Relaxed);
                     let [u, p, st] = self.dev.regs();
+                    let [bank, user] = self.dev.after_write();
+                    WROTE.store(u32::from(bank) << 8 | u32::from(user), Ordering::Relaxed);
                     REGS.store(
                         u32::from(u) << 16 | u32::from(p) << 8 | u32::from(st),
                         Ordering::Relaxed,
@@ -258,13 +263,13 @@ pub fn line(t: &mut impl core::fmt::Write) {
     let starts = STARTS.load(Ordering::Relaxed);
     if state == FAILED {
         // Short, to keep the registers in 50 bytes:
-        // `mag ak09916 spi4 p19 idle u30 p01 s00`.
+        // `mag ak09916 spi4 p19 idle u30 p01 s00 b00 w30`.
         let f = FAULT.load(Ordering::Relaxed);
         let (a, b) = ((f >> 8) & 0xFF, f & 0xFF);
         let _ = write!(t, "mag {} spi{inst} p{starts} ", s.driver.as_str());
         let _ = match f >> 16 {
             1 => write!(t, "id {b:02x}"),
-            2 => write!(t, "reg {a:02x}={b:02x}"),
+            2 => write!(t, "r{a:02x}={b:02x}"),
             3 => write!(t, "no ack"),
             4 => write!(t, "idle"),
             _ => write!(t, "spi"),
@@ -277,6 +282,8 @@ pub fn line(t: &mut impl core::fmt::Write) {
             r >> 8 & 0xFF,
             r & 0xFF
         );
+        let w = WROTE.load(Ordering::Relaxed);
+        let _ = write!(t, " b{:02x} w{:02x}", w >> 8 & 0xFF, w & 0xFF);
         return;
     }
     let _ = write!(t, "mag {holder}/{} spi{inst}", s.driver.as_str());

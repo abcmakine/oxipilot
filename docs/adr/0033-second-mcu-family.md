@@ -1164,3 +1164,15 @@ s<I2C_MST_STATUS>` (hex; `u30 p01` is the master on and the chip awake;
 datasheet's note that `I2C_MST_RST` should only be set on a hung master
 is kept in mind: PX4 sets it at every start and so does this one.
 
+Third bench run (2026-11-27): `mag ak09916 spi4 p19 idle u00 p01 s00`:
+`PWR_MGMT_1` held its wake value, `USER_CTRL` read 0x00, so the master
+was never on. Another chip on SPI4 cannot change this chip's register
+bank (the bank is the chip's own, and every transaction is whole with
+interrupts held), so the write itself did not hold: it came right after
+the wake. The start now waits 20 ms after the wake, writes `USER_CTRL`,
+reads `REG_BANK_SEL` and `USER_CTRL` straight back, and writes it again
+(without the master reset) up to three times until the master bits hold,
+as PX4 writes its configuration until it reads back (DL314). The failure
+line ends with both read-backs, `b<REG_BANK_SEL> w<USER_CTRL>`; a
+`USER_CTRL` that never holds reads `r03=<value>`.
+

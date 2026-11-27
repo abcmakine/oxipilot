@@ -147,7 +147,8 @@ converted to the expected value, and a bus error.
   driver configures the ICM-20948 over SPI (its chip select) to reach it.
   Reset and 100 ms, `WHO_AM_I` 0xEA, wake, gyro and accelerometer on
   (the master runs at the gyro's rate), master on with its reset in the
-  same `USER_CTRL` write and 100 ms, `LP_CONFIG` left at its reset value
+  same `USER_CTRL` write (20 ms after the wake, read back and written
+  again until the master bits hold) and 100 ms, `LP_CONFIG` left at its reset value
   (PX4's sequence; a first start with `LP_CONFIG` 0 and slave 4 never saw
   slave 4 finish). Master at 345.6 kHz with a stop between reads, slave
   0 every 11th slot of the gyro's 1125 Hz (about 102 Hz). Everything goes
