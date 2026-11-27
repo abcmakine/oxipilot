@@ -140,6 +140,12 @@ tier   = 1
 other_buses = ["spi"]
 
 [[baro]]
+id     = "icp101xx"      # ICP-10100/10101/10111/10125
+module = "baro::icp101xx"
+bus    = "i2c"
+tier   = 1
+
+[[baro]]
 id     = "ms5837"      # the 30BA (30 bar, water); the 02BA is refused
 module = "baro::ms5837"
 bus    = "i2c"

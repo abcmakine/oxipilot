@@ -9,6 +9,7 @@ pub mod bmp280;
 pub mod bmp388;
 pub mod bmp581;
 pub mod dps310;
+pub mod icp101xx;
 pub mod lps;
 pub mod mpl3115a2;
 pub mod ms5611;
