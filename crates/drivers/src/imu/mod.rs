@@ -7,6 +7,7 @@ use crate::DriverError;
 
 pub mod bmi088;
 pub mod icm20602;
+pub mod icm20608g;
 pub mod icm20649;
 pub mod icm20948;
 pub mod icm42688p;
