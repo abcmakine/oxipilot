@@ -39,7 +39,15 @@ that the one firmware binary reads at boot. Background:
      `loop_hz` (a loop rate other than 1 kHz: 500 or 1000, the rates the
      firmware runs; any other is a boot fault and a boardlint warning);
    - `[led.<name>]` (`pin`, `active_low`) for further LEDs;
-   - `[bus.spiN]` (`sck`, `miso`, `mosi`) and `[bus.i2cN]` (`scl`, `sda`);
+   - `[bus.spiN]` (`sck`, `miso`, `mosi`) and `[bus.i2cN]` (`scl`, `sda`,
+     and `external = true` for a bus that leaves the board: a GNSS
+     module's compass, an external barometer);
+   - `[drivers] external`: the manifest's driver sets the image compiles
+     for those buses, `["mag-small"]` on an F405 board, `["mag-common",
+     "baro-common"]` on a large-flash board (ADR-0047 §4.1;
+     [Drivers](../subsystems/drivers.md#what-an-image-compiles-adr-0047-dm2)).
+     An image compiles exactly the chips its sensor entries name and the
+     chips of these sets;
    - `[uart.<instance>]` for **every** UART on a pad: `tx`, `rx`, `label`,
      `rx_inverted` for a hardware inverter, and `default` only for the
      maker's suggested use (`crsf`, `sbus`, `ubx`, `mavlink2`,
@@ -49,7 +57,11 @@ that the one firmware binary reads at boot. Background:
      it), `flow_pull_up` and `baud` (a fixed rate);
    - `[sensor.<family><n>]` (`imu0`, `baro0`, `flash0`; the key's family
      picks the driver family): `type` (a manifest id), `bus`, `cs` or
-     `addr`, and for an IMU its `rotation` (step 4);
+     `addr`, and for an IMU its `rotation` (step 4). When the maker fits
+     different chips by batch, `alternatives` lists the others in the
+     order to try after `type` (the GEPRC GEP-F405-HD's barometer: `type =
+     "dps310"`, `alternatives = ["bmp280"]`); the firmware tries each by
+     its identity register at boot and uses the first that answers;
    - `[out.motor]`: `pins` in the maker's motor order (M1, M2, ...) and
      `protocol`: `dshot150` / `dshot300` / `dshot600` for ESCs, or
      `brushed` with `pwm_hz` (the PWM frequency) for brushed motors on
@@ -64,8 +76,8 @@ that the one firmware binary reads at boot. Background:
      switch, in the order they are switched on;
    - `idle_cs` on an SPI bus: the chip selects of parts no listed sensor
      drives, held high so they do not answer on the bus;
-   - `alternatives` on a sensor whose place may carry another chip (the
-     firmware tries each by its identity register);
+   - `alternatives` on an IMU whose place may carry another chip (as on
+     a barometer above);
    - `[storage.<use>]` (`kind = "fram"`, `bus`, `cs`) and `[heater]`
      (`pin` and `active_low`, or `coprocessor = true`).
    Every board also gives `[boot]`, what the project's bootloader OxiBoot

@@ -385,3 +385,7 @@ marked "not used" was not used on `main` when the log was split
 | DL328 | 2026-11-27 | Worker | driver manifest: sensor entries become `[[chip]]` with `buses` and `measures`, family derived; generated code unchanged (ADR-0047 DM1) ... |
 | DL329 | 2026-11-27 | Worker | `measures` is what the driver returns; `dies` unused before DM6; `hosts` only where read through (ADR-0047 DM1) ... |
 | DL330 | 2026-11-27 | Worker | manifest sets `mag-small`, `mag-common`, `baro-common` (no MS5837); compass and barometer only; unused until DM2 ... |
+| DL-new-dm2select | 2026-11-27 | Worker | an image compiles its board file's chips and `[drivers] external` sets; tiers gone; host builds every driver (ADR-0047 DM2) ... |
+| DL-new-dm2ext | 2026-11-27 | Worker | `[bus.*] external` (I2C only), boardlint set checks; GEPRC `mag-small`, Cubes `mag-common` + `baro-common` (ADR-0047 DM2) ... |
+| DL-new-batch | 2026-11-27 | Owner + worker | chips that change by batch: `type` then `alternatives`, probed by chip id at boot; GEPRC `baro0` dps310, bmp280 (ADR-0047 DM2) ... |
+| DL-new-dm2hot | 2026-11-27 | Worker | `hotpath` baseline rewritten once: fewer IMU variants in the GEPRC step, 2479 to 2319 insns (ADR-0047 DM2) ... |

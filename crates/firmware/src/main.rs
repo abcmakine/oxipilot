@@ -138,6 +138,13 @@ type BaroDev = BaroDevice<NoSpi, I2cBus>;
 /// The H7: a barometer on SPI too (ADR-0033 BC7f).
 #[cfg(oxi_family = "stm32h7")]
 type BaroDev = BaroDevice<sensors_h7::BaroSpi, I2cBus>;
+/// What the barometer task starts from: on the F4 the bus and the board
+/// file's candidate chips, probed by chip id (ADR-0047 DM2); on the H7 the
+/// driver `sensors_h7` chose.
+#[cfg(oxi_family = "stm32f4")]
+type BaroStart = BaroProbe;
+#[cfg(oxi_family = "stm32h7")]
+type BaroStart = BaroDev;
 #[cfg(oxi_family = "stm32h7")]
 use sensors_h7::{setup_baro, setup_imu};
 
@@ -327,6 +334,10 @@ pub(crate) fn gcs_heartbeats() -> u32 {
 static BARO: crate::topic::Baro = crate::topic::Baro::new();
 static BARO_STATE: AtomicU8 = AtomicU8::new(BARO_NONE);
 static BARO_ERRORS: AtomicU32 = AtomicU32::new(0);
+/// The barometer in use: its index in `BaroDev::IDS` plus one; 0 none yet.
+static BARO_CHIP: AtomicU8 = AtomicU8::new(0);
+/// The I2C instance the F4 probes for its barometer (status line).
+static BARO_BUS: AtomicU8 = AtomicU8::new(0);
 /// Last IMU die temperature, 0.1 C: a second thermometer to cross-check
 /// the barometer's temperature.
 static IMU_TEMP_DC: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(i32::MIN);
@@ -338,6 +349,8 @@ const BARO_NO_BUS: u8 = 4;
 const BARO_BAD_INSTANCE: u8 = 5;
 const BARO_BAD_PIN: u8 = 6;
 const BARO_NO_DRIVER: u8 = 7;
+/// No candidate answered a probe round yet (the F4's probe).
+const BARO_PROBING: u8 = 8;
 /// Boot status code, reported as STATUSTEXT ([`boot_text`]).
 static BOOT: AtomicU8 = AtomicU8::new(BOOT_OK);
 static IMU_ERRORS: AtomicU8 = AtomicU8::new(0);
@@ -674,32 +687,95 @@ fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
     Ok((imu, s.rotation))
 }
 
-/// Creates the barometer named by the image (not initialised yet: the
-/// chip may still be booting; the I/O task retries).
+/// The image's barometer bus and the chips that may sit there: the board
+/// file's `type`, then its `alternatives` (a maker that ships different
+/// chips by batch, ADR-0047 DM2).
 #[cfg(oxi_family = "stm32f4")]
-fn setup_baro(b: &BoardImage) -> Result<BaroDev, u8> {
-    let s = b
-        .sensors()
-        .find(|s| s.family.as_str() == "baro")
+pub(crate) struct BaroProbe {
+    bus: I2cBus,
+    addr: u8,
+    candidates: [oxi_board::image::Name; 1 + oxi_board::image::MAX_ALTERNATIVES],
+}
+
+/// The image's barometer bus and candidates (probed by the I/O task: the
+/// chip may still be booting).
+#[cfg(oxi_family = "stm32f4")]
+fn setup_baro(b: &BoardImage) -> Result<BaroProbe, u8> {
+    let index = b
+        .sensors
+        .iter()
+        .position(|s| s.is_some_and(|s| s.family.as_str() == "baro"))
         .ok_or(BARO_NOT_IN_IMAGE)?;
-    let bus = b.bus_of(s).ok_or(BARO_NO_BUS)?;
+    let s = b.sensors[index].ok_or(BARO_NOT_IN_IMAGE)?;
+    let bus = b.bus_of(&s).ok_or(BARO_NO_BUS)?;
+    BARO_BUS.store(bus.instance, Ordering::Relaxed);
     let i2c = I2cBus::init(bus).map_err(|e| match e {
         platform_embassy::i2c::I2cSetupError::BadInstance => BARO_BAD_INSTANCE,
         platform_embassy::i2c::I2cSetupError::MissingPin => BARO_BAD_PIN,
     })?;
-    BaroDev::create(s.driver.as_str(), BusHandle::I2c(i2c, s.addr), SensorId(0))
-        .map_err(|_| BARO_NO_DRIVER)
+    let mut candidates =
+        [oxi_board::image::Name::default(); 1 + oxi_board::image::MAX_ALTERNATIVES];
+    candidates[0] = s.driver;
+    let setup = platform_embassy::board::setup();
+    if let Some(a) = u8::try_from(index)
+        .ok()
+        .and_then(|i| setup.alternatives_of(i))
+    {
+        for (c, d) in candidates[1..].iter_mut().zip(a.drivers) {
+            *c = d;
+        }
+    }
+    if !candidates
+        .iter()
+        .any(|c| BaroDev::IDS.contains(&c.as_str()))
+    {
+        return Err(BARO_NO_DRIVER);
+    }
+    Ok(BaroProbe {
+        bus: i2c,
+        addr: s.addr,
+        candidates,
+    })
 }
 
-/// Barometer I/O (ADR-0002: I/O is async, the control loop is not): init
-/// until the chip answers, then a sample every 31 ms (32 Hz chip rate) to
-/// the control loop. A bus error is counted and the read retried.
-#[embassy_executor::task]
-async fn baro_task(mut dev: BaroDev, t0_us: u64) -> ! {
+/// Probes the candidates every 100 ms until one answers by its chip id.
+#[cfg(oxi_family = "stm32f4")]
+async fn start_baro(p: BaroProbe) -> BaroDev {
+    let names: [&str; 1 + oxi_board::image::MAX_ALTERNATIVES] =
+        core::array::from_fn(|i| p.candidates[i].as_str());
+    let mut bus = BusHandle::I2c(p.bus, p.addr);
+    loop {
+        match oxi_drivers::baro::probe(bus, &names, SensorId(0)) {
+            Ok(d) => return d,
+            Err(b) => bus = b,
+        }
+        let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
+        BARO_STATE.store(BARO_PROBING, Ordering::Relaxed);
+        embassy_time::Timer::after_millis(100).await;
+    }
+}
+
+/// `init` every 100 ms until the chip answers.
+#[cfg(oxi_family = "stm32h7")]
+async fn start_baro(mut dev: BaroDev) -> BaroDev {
     while dev.init().is_err() {
         let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
         embassy_time::Timer::after_millis(100).await;
     }
+    dev
+}
+
+/// Barometer I/O (ADR-0002: I/O is async, the control loop is not): find
+/// the chip, then a sample every 31 ms (32 Hz chip rate) to the control
+/// loop. A bus error is counted and the read retried.
+#[embassy_executor::task]
+async fn baro_task(start: BaroStart, t0_us: u64) -> ! {
+    let mut dev = start_baro(start).await;
+    let chip = BaroDev::IDS
+        .iter()
+        .position(|&i| i == dev.id())
+        .map_or(0, |i| i + 1);
+    BARO_CHIP.store(u8::try_from(chip).unwrap_or(0), Ordering::Relaxed);
     BARO_STATE.store(BARO_RUNNING, Ordering::Relaxed);
     loop {
         embassy_time::Timer::after_millis(31).await;
@@ -735,9 +811,14 @@ fn baro_status() -> StatusText {
             } else if it == i32::MIN {
                 write!(t, "baro {pa} Pa; imu: no sample yet")
             } else {
+                let chip = usize::from(BARO_CHIP.load(Ordering::Relaxed))
+                    .checked_sub(1)
+                    .and_then(|i| BaroDev::IDS.get(i))
+                    .copied()
+                    .unwrap_or("?");
                 write!(
                     t,
-                    "baro {pa} Pa {}{}.{} C imu {}{}.{} C err {errs}",
+                    "baro {chip} {pa} Pa {}{}.{} C imu {}{}.{} C err {errs}",
                     if dc < 0 { "-" } else { "" },
                     (dc / 10).abs(),
                     (dc % 10).abs(),
@@ -748,6 +829,11 @@ fn baro_status() -> StatusText {
             }
         }
         (BARO_STARTING | BARO_RUNNING, _) => write!(t, "baro: starting, err {errs}"),
+        (BARO_PROBING, _) => write!(
+            t,
+            "baro i2c{}: no barometer answers, probe {errs}",
+            BARO_BUS.load(Ordering::Relaxed)
+        ),
         (code, _) => write!(
             t,
             "baro: {}",
@@ -1330,7 +1416,7 @@ async fn io_main(
     dp: embassy_stm32::Peri<'static, peripherals::PA12>,
     dm: embassy_stm32::Peri<'static, peripherals::PA11>,
     ports: ports::Assignment,
-    baro: Result<BaroDev, u8>,
+    baro: Result<BaroStart, u8>,
     compass: Option<mag::MagSetup>,
     t0_us: u64,
     extras: (

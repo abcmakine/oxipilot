@@ -69,6 +69,9 @@ pub struct BoardDef {
     /// What OxiBoot needs of the board (`[boot]`, ADR-0042 part 4).
     #[serde(default)]
     pub boot: Option<BootDef>,
+    /// The driver sets the image compiles (`[drivers]`, ADR-0047 §4.1).
+    #[serde(default)]
+    pub drivers: Option<DriversDef>,
 }
 
 /// How a board's ROM loader is entered by hand ([`BootDef::rom_entry`]).
@@ -337,6 +340,21 @@ pub struct BusDef {
     /// drives, held high (deselected) before the bus is used (schema S1).
     #[serde(default)]
     pub idle_cs: Vec<String>,
+    /// I2C only: the bus leaves the board (a GNSS module's compass, an
+    /// external barometer); the drivers of the board's external sets
+    /// ([`DriversDef::external`]) are probed here (ADR-0047 §4.2).
+    #[serde(default)]
+    pub external: bool,
+}
+
+/// The `[drivers]` section (ADR-0047 §4.1): which named driver sets of the
+/// manifest (`[set.<name>]`) the image compiles for its external buses.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DriversDef {
+    /// Set names (`mag-small`, `mag-common`, `baro-common`).
+    #[serde(default)]
+    pub external: Vec<String>,
 }
 
 impl BusDef {

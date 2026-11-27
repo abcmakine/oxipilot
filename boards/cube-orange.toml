@@ -105,13 +105,20 @@ miso = "PE5"
 mosi = "PE6"
 idle_cs = ["PC15"]    # hwdef ACCEL_EXT_CS: an SPI4 select no part of this sensor set uses (the Orange+ has its first IMU there)
 
-[bus.i2c1]  # external (GPS2 / I2C connectors)
+[bus.i2c1]  # GPS2 / I2C connectors
 scl = "PB8"
 sda = "PB9"
+external = true
 
-[bus.i2c2]  # external (GPS1 connector)
+[bus.i2c2]  # GPS1 connector
 scl = "PB10"
 sda = "PB11"
+external = true
+
+# Every compass and barometer driver for the external buses (ADR-0047
+# §4.1; the H7 has the flash for them).
+[drivers]
+external = ["mag-common", "baro-common"]
 
 # ArduPilot's IMU instances 0, 1, 2 and barometers 1, 2, in its order.
 [sensor.imu0]

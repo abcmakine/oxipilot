@@ -97,10 +97,7 @@ pub fn boot() -> Params {
         Ordering::Relaxed,
     );
     BOOT.store(code, Ordering::Relaxed);
-    BOOT_HOVER.store(
-        p.hover.thr_hover.to_bits(),
-        Ordering::Relaxed,
-    );
+    BOOT_HOVER.store(p.hover.thr_hover.to_bits(), Ordering::Relaxed);
     p
 }
 
@@ -139,9 +136,7 @@ pub fn board_mounting(p: &Params) -> oxi_board::mounting::BoardMounting {
 /// Whether `THR_HOVER_SAVE` lets the board save a learned hover thrust by itself
 /// (default: no, the operator's Save keeps it).
 pub fn hover_autosave() -> bool {
-    TABLE
-        .latest()
-        .is_some_and(|p| p.hover.thr_hover_save == 1)
+    TABLE.latest().is_some_and(|p| p.hover.thr_hover_save == 1)
 }
 
 /// The core wrote the learned hover thrust at disarm (B5); called from the
@@ -179,9 +174,7 @@ pub async fn hover_save_task() -> ! {
             continue;
         }
         HOVER_AT_MS.store(0, Ordering::Relaxed);
-        let hover = TABLE
-            .latest()
-            .map_or(1.0, |p| p.hover.thr_hover);
+        let hover = TABLE.latest().map_or(1.0, |p| p.hover.thr_hover);
         if hover_autosave() && hover_differs(hover) && fits() && !crate::is_armed() {
             crate::escid::SAVE_PENDING.store(true, Ordering::Relaxed);
             save(false);
@@ -246,8 +239,7 @@ pub fn boot_text() -> &'static str {
 // store had 1024 bytes, then 2048, 4096 since DL124: room for 194).
 // Adding parameters beyond this fails the build, not a flight.
 const _: () = assert!(
-    oxi_params::STORAGE_OVERHEAD + Params::COUNT * oxi_params::ENTRY_LEN
-        <= param_flash::MAX_LEN
+    oxi_params::STORAGE_OVERHEAD + Params::COUNT * oxi_params::ENTRY_LEN <= param_flash::MAX_LEN
 );
 
 /// Whether the table in effect can be saved (see the assertion above; kept

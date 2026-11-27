@@ -36,8 +36,8 @@ pub static SAMPLE: crate::topic::Mag = crate::topic::Mag::new();
 static STATE: AtomicU8 = AtomicU8::new(NONE);
 static ERRORS: AtomicU32 = AtomicU32::new(0);
 static PROBES: AtomicU32 = AtomicU32::new(0);
-/// Found chip: 1 QMC5883L, 2 IST8310, 3 LIS3MDL, 4 HMC5883L, 5 AK09916,
-/// 6 RM3100 (the last four in tier-1 builds; 0: none yet).
+/// Found chip: its index in `MagDevice::IDS` plus one (the board file's
+/// compasses and sets, ADR-0047 DM2); 0: none yet.
 static CHIP: AtomicU8 = AtomicU8::new(0);
 static ADDR: AtomicU8 = AtomicU8::new(0);
 static BUS: AtomicU8 = AtomicU8::new(0);
@@ -134,36 +134,14 @@ fn module_rotation() -> Option<u8> {
 }
 
 fn chip_name(code: u8) -> &'static str {
-    match code {
-        1 => "qmc5883l",
-        2 => "ist8310",
-        #[cfg(feature = "tier1")]
-        3 => "lis3mdl",
-        #[cfg(feature = "tier1")]
-        4 => "hmc5883l",
-        #[cfg(feature = "tier1")]
-        5 => "ak09916",
-        #[cfg(feature = "tier1")]
-        6 => "rm3100",
-        #[cfg(feature = "tier1")]
-        7 => "ak09940a",
-        #[cfg(feature = "tier1")]
-        8 => "ak8963",
-        #[cfg(feature = "tier1")]
-        9 => "ist8308",
-        #[cfg(feature = "tier1")]
-        10 => "qmc5883p",
-        #[cfg(feature = "tier1")]
-        11 => "iis2mdc",
-        #[cfg(feature = "tier1")]
-        12 => "lsm303agr",
-        #[cfg(feature = "tier1")]
-        13 => "mmc5983ma",
-        #[cfg(feature = "tier1")]
-        14 => "bmm150",
-        _ => "?",
-    }
+    usize::from(code)
+        .checked_sub(1)
+        .and_then(|i| Dev::IDS.get(i))
+        .copied()
+        .unwrap_or("?")
 }
+
+type Dev = MagDevice<crate::NoSpi, I2cBus>;
 
 /// Probe, then read at 50 Hz; never returns.
 #[embassy_executor::task]
@@ -211,38 +189,11 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
             embassy_time::Timer::after_millis(1000).await;
             continue;
         };
-        CHIP.store(
-            match &dev {
-                MagDevice::Qmc5883l(_) => 1,
-                MagDevice::Ist8310(_) => 2,
-                #[cfg(feature = "tier1")]
-                MagDevice::Lis3mdl(_) => 3,
-                #[cfg(feature = "tier1")]
-                MagDevice::Hmc5883l(_) => 4,
-                #[cfg(feature = "tier1")]
-                MagDevice::Ak09916(_) | MagDevice::Ak09916Spi(_) => 5,
-                #[cfg(feature = "tier1")]
-                MagDevice::Rm3100(_) => 6,
-                #[cfg(feature = "tier1")]
-                MagDevice::Ak09940a(_) => 7,
-                #[cfg(feature = "tier1")]
-                MagDevice::Ak8963(_) => 8,
-                #[cfg(feature = "tier1")]
-                MagDevice::Ist8308(_) => 9,
-                #[cfg(feature = "tier1")]
-                MagDevice::Qmc5883p(_) => 10,
-                #[cfg(feature = "tier1")]
-                MagDevice::Iis2mdc(_) => 11,
-                #[cfg(feature = "tier1")]
-                MagDevice::Lsm303agr(_) => 12,
-                #[cfg(feature = "tier1")]
-                MagDevice::Mmc5983ma(_) => 13,
-                #[cfg(feature = "tier1")]
-                MagDevice::Bmm150(_) => 14,
-                MagDevice::__Never(n, _) => match *n {},
-            },
-            Ordering::Relaxed,
-        );
+        let code = Dev::IDS
+            .iter()
+            .position(|&i| i == dev.id())
+            .map_or(0, |i| i + 1);
+        CHIP.store(u8::try_from(code).unwrap_or(0), Ordering::Relaxed);
         ADDR.store(addr, Ordering::Relaxed);
         STATE.store(RUNNING, Ordering::Relaxed);
         let mut fails = 0u8;

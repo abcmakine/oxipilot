@@ -298,15 +298,11 @@ pub fn take() -> Option<StatusText> {
         HOP_END => return Some(oxi_report::hop_ended_text(b)),
         TILT_CUT => return Some(oxi_report::tilt_cutoff_text(b)),
         NO_POSITION => {
-            return Some(oxi_report::warning_text(
-                oxi_report::ARMED_WITHOUT_POSITION,
-            ));
+            return Some(oxi_report::warning_text(oxi_report::ARMED_WITHOUT_POSITION));
         }
         HOME_IN_AIR => return Some(oxi_report::warning_text(oxi_report::HOME_SET_IN_AIR)),
         FENCE_ESCALATED if a == 1 => {
-            return Some(oxi_report::critical_text(
-                oxi_report::FENCE_ESCALATED_LEVEL,
-            ));
+            return Some(oxi_report::critical_text(oxi_report::FENCE_ESCALATED_LEVEL));
         }
         FENCE_ESCALATED => return Some(oxi_report::critical_text(oxi_report::FENCE_ESCALATED)),
         RETURN_STALLED if b == 1 => {

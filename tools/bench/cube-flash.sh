@@ -67,7 +67,7 @@ cargo run -q --release -p boardlint -- --mcu-dir mcu --image-dir target/boards "
 
 echo "== firmware ($MCU)"
 (cd crates/firmware && OXI_BOARD="../../boards/$BOARD.toml" cargo build --release \
-    --no-default-features --features "tier0,mcu-$MCU" --target-dir "target/$MCU-$BOARD" 2>&1 |
+    --no-default-features --features "mcu-$MCU" --target-dir "target/$MCU-$BOARD" 2>&1 |
     grep -E "^(error|warning: unused)|Finished" | head -20)
 [[ -f "$ELF" ]] || { echo "cube-flash: no firmware ELF at $ELF" >&2; exit 1; }
 

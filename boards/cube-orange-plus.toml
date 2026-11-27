@@ -83,13 +83,20 @@ miso = "PE5"
 mosi = "PE6"
 idle_cs = ["PE4"]     # ICM-20948 on some units (hwdef MPU_EXT_CS)
 
-[bus.i2c1]  # external (GPS2 / I2C connectors)
+[bus.i2c1]  # GPS2 / I2C connectors
 scl = "PB8"
 sda = "PB9"
+external = true
 
-[bus.i2c2]  # external (GPS1 connector)
+[bus.i2c2]  # GPS1 connector
 scl = "PB10"
 sda = "PB11"
+external = true
+
+# Every compass and barometer driver for the external buses (ADR-0047
+# §4.1; the H7 has the flash for them).
+[drivers]
+external = ["mag-common", "baro-common"]
 
 [bus.i2c4]  # internal: AK09916 compass (no driver yet)
 scl = "PF14"

@@ -468,7 +468,7 @@ kapi_h7() {
         fi
         dir="target/$mcu-$board"
         (cd crates/firmware && OXI_BOARD="../../boards/$board.toml" cargo build --release \
-            --no-default-features --features "tier0,mcu-$mcu" --target-dir "$dir") || {
+            --no-default-features --features "mcu-$mcu" --target-dir "$dir") || {
             fail "h7: the firmware does not build for $board (mcu-$mcu)"
             continue
         }

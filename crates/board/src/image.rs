@@ -1576,7 +1576,8 @@ mod tests {
     /// (`tests/golden/*.oxb`, written by boardlint at 94cb832): S1 adds
     /// fields that these boards do not use, so their images must not move
     /// (ADR-0033 Decision 2). A deliberate format change rewrites the files
-    /// and says why in its PR.
+    /// and says why in its PR. The GEPRC's barometer alternatives (ADR-0047
+    /// DM2) are an S1 record after those bytes, as `[boot]` is.
     #[test]
     fn the_f405_images_are_byte_identical_to_before_schema_s1() {
         for (board, golden) in [
@@ -1595,10 +1596,22 @@ mod tests {
         ] {
             let path = std::format!("{}/../../boards/{board}.toml", env!("CARGO_MANIFEST_DIR"));
             let full = image_of(&path);
-            // Without `[boot]` (ADR-0042 OB1): today's bytes, every one.
+            // Without `[boot]` (ADR-0042 OB1) and sensor alternatives
+            // (DM2): today's bytes, every one.
             let img = image_without_boot(&path);
             assert!(img == golden, "{board}: the image changed");
             assert_eq!(BoardSetup::decode(&img), Ok(BoardSetup::EMPTY), "{board}");
+            let alternatives = BoardSetup::decode(&full)
+                .unwrap()
+                .alternatives
+                .iter()
+                .flatten()
+                .count();
+            assert_eq!(
+                alternatives,
+                usize::from(board == "geprc-f405-hd"),
+                "{board}"
+            );
             assert_eq!(boot::BootSetup::decode(&img), Ok(None), "{board}");
             // With it: the same bytes, then the boot block, which the
             // firmware's decoders do not see.
@@ -1606,7 +1619,6 @@ mod tests {
                 full.starts_with(golden),
                 "{board}: the boot block moved the image"
             );
-            assert_eq!(BoardSetup::decode(&full), Ok(BoardSetup::EMPTY), "{board}");
             assert_eq!(
                 BoardImage::decode(&full).map(|i| i.uid),
                 BoardImage::decode(&img).map(|i| i.uid)
@@ -1614,7 +1626,8 @@ mod tests {
         }
     }
 
-    /// [`image_of`] with the board file's `[boot]` table left out.
+    /// [`image_of`] with the board file's `[boot]` table and its sensors'
+    /// `alternatives` left out.
     fn image_without_boot(board_path: &str) -> std::vec::Vec<u8> {
         let mcu = crate::mcu::load(std::path::Path::new(&std::format!(
             "{}/../../mcu/stm32f405.toml",
@@ -1624,6 +1637,9 @@ mod tests {
         let text = std::fs::read_to_string(board_path).unwrap();
         let mut b = crate::board::parse(&text).unwrap();
         b.boot = None;
+        for s in b.sensor.values_mut() {
+            s.alternatives.clear();
+        }
         let d = crate::drivers::DriverCatalog::parse(MANIFEST).unwrap();
         let r = crate::lint::lint(&b, &mcu, &d);
         build(&b, &mcu, &r).unwrap()

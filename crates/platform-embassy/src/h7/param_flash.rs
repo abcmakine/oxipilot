@@ -28,8 +28,8 @@
 use core::ptr::addr_of_mut;
 
 use oxi_board::image::Bus;
-use oxi_drivers::fram::{Chip, Fram, SlotStore, slot_state};
 pub use oxi_drivers::fram::SlotState;
+use oxi_drivers::fram::{Chip, Fram, SlotStore, slot_state};
 use oxi_params::store::{self, Carry, F15G_LAYOUT, Flash, Layout, Region};
 pub use oxi_params::store::{Format, SaveError, Selection};
 
@@ -183,7 +183,11 @@ fn attach_into(s: &mut Store, bus: &Bus, cs: Pin, size: u32) -> Attach {
         let mut fram = Fram::new(spi.device(cs));
         match fram.init() {
             Ok(chip) => {
-                let room = if size == 0 { chip.size } else { size.min(chip.size) };
+                let room = if size == 0 {
+                    chip.size
+                } else {
+                    size.min(chip.size)
+                };
                 let [c0, c1] = &mut s.copy;
                 return match SlotStore::open(fram, room, [c0, c1]) {
                     Ok(st) => {
@@ -267,7 +271,12 @@ impl Flash for NoStore {
         Err(store::FlashError::Erase)
     }
 
-    fn program(&mut self, _slot: usize, _offset: usize, _word: u32) -> Result<(), store::FlashError> {
+    fn program(
+        &mut self,
+        _slot: usize,
+        _offset: usize,
+        _word: u32,
+    ) -> Result<(), store::FlashError> {
         Err(store::FlashError::Program)
     }
 }

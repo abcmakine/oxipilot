@@ -114,7 +114,7 @@ sector (6, `0x080C0000`), the board image, under the board id of
 
 ```sh
 cd crates/firmware && OXI_BOARD=../../boards/cube-orange.toml cargo build --release \
-    --no-default-features --features tier0,mcu-stm32h743 --target-dir target/stm32h743-cube-orange && cd ../..
+    --no-default-features --features mcu-stm32h743 --target-dir target/stm32h743-cube-orange && cd ../..
 llvm-objcopy -O binary crates/firmware/target/stm32h743-cube-orange/thumbv7em-none-eabihf/release/firmware target/flash/oxipilot-cube-orange.bin
 cargo run --release -p boardlint -- --mcu-dir mcu --image-dir target/boards boards/cube-orange.toml
 cargo run --release -p fwstamp -- apj --board boards/cube-orange.toml --mcu mcu/stm32h743.toml \
@@ -132,9 +132,9 @@ identity (no erase, no write). The parameters are defaults at each boot
 firmware line reads `firmware crc ok; slot A, interim`. The bench steps,
 including putting the previous autopilot back, are ADR-0033's "BC7e
 notes"; the sensor checks (which IMU answered, its rotation by hand) are
-its "BC7f notes". The `mcu-stm32h743` feature brings the tier-1 drivers
-with it (the Cube's IMUs are tier 1), so `--features tier0,...` builds
-them too.
+its "BC7f notes". The drivers the image carries come from the board file
+named by `OXI_BOARD` (its sensors and its `[drivers] external` sets,
+ADR-0047 DM2), not from a feature.
 
 **One bench command** (DL304). `bash tools/bench/cube-flash.sh`
 does the steps above and loads the result without a replug:

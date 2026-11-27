@@ -548,7 +548,7 @@ fn board_def(dir: &Path, path: &Path, firmware_mcu: &str) -> BoardDef {
     assert!(
         board.board.mcu == firmware_mcu,
         "OXI_BOARD {}: board.mcu is {}, this firmware is built for {firmware_mcu} \
-         (--no-default-features --features tier0,mcu-{} selects that MCU)",
+         (--no-default-features --features mcu-{} selects that MCU)",
         path.display(),
         board.board.mcu,
         board.board.mcu

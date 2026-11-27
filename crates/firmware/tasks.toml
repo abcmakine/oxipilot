@@ -554,7 +554,7 @@ reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["main::BARO_STATE", "main::BARO_ERRORS"]
+statics = ["main::BARO_STATE", "main::BARO_ERRORS", "main::BARO_CHIP", "main::BARO_BUS"]
 writes = ["baro"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
