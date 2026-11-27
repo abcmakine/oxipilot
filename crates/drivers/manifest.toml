@@ -186,6 +186,12 @@ module = "mag::iis2mdc"
 bus    = "i2c"
 tier   = 1
 
+[[mag]]
+id     = "mmc5983ma"
+module = "mag::mmc5983ma"
+bus    = "i2c"
+tier   = 1
+
 [[gnss]]
 id     = "ubx"
 module = "gnss::ubx"
