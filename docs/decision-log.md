@@ -382,3 +382,6 @@ marked "not used" was not used on `main` when the log was split
 | DL325 | 2026-11-27 | Coordinator | GEPRC keeps cw180 as the chip placement (bench GP1); the frame mounting goes into BRD_ROT; Cube imu0 cw0_flip verified ... |
 | DL326 | 2026-11-27 | Worker session | the InEKF follows PX4's EKF2 for a missing heading: yaw starts at 0 without a compass, ... |
 | DL327 | 2026-11-27 | Worker session | heading_valid needs the alignment, so without a compass the position modes are refused ... |
+| DL328 | 2026-11-27 | Worker | driver manifest: sensor entries become `[[chip]]` with `buses` and `measures`, family derived; generated code unchanged (ADR-0047 DM1) ... |
+| DL329 | 2026-11-27 | Worker | `measures` is what the driver returns; `dies` unused before DM6; `hosts` only where read through (ADR-0047 DM1) ... |
+| DL330 | 2026-11-27 | Worker | manifest sets `mag-small`, `mag-common`, `baro-common` (no MS5837); compass and barometer only; unused until DM2 ... |
