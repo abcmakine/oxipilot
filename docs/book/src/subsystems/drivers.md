@@ -23,6 +23,7 @@ in the one F405 image (manifest tier 0) or only in host builds (tier 1).
 | IMU | ICM-20948 (`icm20948`), accel and gyro | SPI | host tests only | no | Cube Orange: `imu1` on SPI4, tried second |
 | IMU | ICM-20649 (`icm20649`) | SPI | host tests only | no | Cube Orange: `imu2` on SPI1, tried third |
 | IMU | MPU-6500 (`mpu6500`) | SPI | host tests only | no | - |
+| IMU | MPU-9250 (`mpu9250`), accel and gyro | SPI | host tests only | no | - |
 | Barometer | DPS310 (`dps310`) | I2C | verified on a board | yes | GEPRC F405, I2C2, 32 Hz |
 | Barometer | BMP280 (`bmp280`) | I2C | host tests only | yes | selectable from the board image |
 | Barometer | BMP388 / BMP390 (`bmp388`) | I2C | host tests only | yes | Crazyflie, by the same `setup_baro` (build only) |
@@ -209,6 +210,7 @@ refused, a not-ready sample, a raw value converted to the expected one.
 - **MPU-6500** (`imu::mpu6500`): the MPU-6000 map (`imu::mpu_map`);
   identity 0x70, path reset of gyro, accel and temperature, temperature
   raw / 333.87 + 21 °C.
+- **MPU-9250** (`imu::mpu9250`): accel and gyro on the MPU-6000 map; identity 0x71, the MPU-6500's temperature scale; its AK8963 is not read here.
 
 ## Crazyflie link (`oxi-crtp`)
 
