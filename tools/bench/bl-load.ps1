@@ -57,12 +57,12 @@ function Wait-Sync($ms = 1500) {
     if ($s[0] -ne $INSYNC -or $s[1] -ne $OK) { throw ("bootloader said {0:x2} {1:x2}" -f $s[0], $s[1]) }
 }
 try {
-    $ok = $false
-    for ($i = 0; $i -lt 20 -and -not $ok; $i++) {
+    $synced = $false
+    for ($i = 0; $i -lt 20 -and -not $synced; $i++) {
         $p.DiscardInBuffer(); $p.Write([byte[]]($GET_SYNC, $EOC), 0, 2)
-        try { Wait-Sync 300; $ok = $true } catch { }
+        try { Wait-Sync 300; $synced = $true } catch { }
     }
-    if (-not $ok) { throw "no sync on $Port" }
+    if (-not $synced) { throw "no sync on $Port" }
     # Device info 1..4: bootloader revision, board id, board revision, application flash bytes.
     $info = @{}
     foreach ($k in 1..4) {

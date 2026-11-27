@@ -118,7 +118,7 @@ sda = "PB11"
 type = "icm20602"
 bus = "spi4"
 cs = "PC13"           # hwdef GYRO_EXT_CS
-rotation = "cw0_flip"    # UNVERIFIED (PX4: pitch 180)
+rotation = "cw0_flip"    # verified on the bench 2026-11-27 (CO2): roll +, pitch +, yaw rate + (PX4: pitch 180)
 
 [sensor.imu1]
 type = "icm20948"     # holds the AK09916 compass (mag1)
