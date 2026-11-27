@@ -1152,7 +1152,7 @@ whether or not its samples are published.
 Second bench run (2026-11-27, a fresh image): `mag icm20948/ak09916 spi4
 probe 19 err idle`: the ICM-20948 answered, its I2C master never finished
 a slave 4 transfer. The start now follows the sequence PX4 runs on this
-chip (DL303): `LP_CONFIG` left at its reset value (0x40) instead of 0,
+chip (DL314): `LP_CONFIG` left at its reset value (0x40) instead of 0,
 the master switched on in the same `USER_CTRL` write as its reset and
 100 ms given, gyro and accelerometer explicitly on (`PWR_MGMT_2` 0: the
 datasheet clocks the master from the gyro's rate when the gyro is on),

@@ -342,4 +342,4 @@ marked "not used" was not used on `main` when the log was split
 | DL300 | 2026-11-27 | Worker session | the AK09916 inside the ICM-20948 is read over SPI through the chip's I2C master, ... |
 | DL301 | 2026-11-27 | Worker session | the external compass comes first: the board's compass is published only while none ... |
 | DL302 | 2026-11-27 | Worker session | the board file lists the compass as its own sensor ([sensor.mag1] type = "ak09916", ... |
-| DL303 | 2026-11-27 | Worker session | the board compass's start follows PX4's sequence on this chip: LP_CONFIG left at ... |
+| DL314 | 2026-11-27 | Worker session | the board compass's start follows PX4's sequence on this chip: LP_CONFIG left at ... |
