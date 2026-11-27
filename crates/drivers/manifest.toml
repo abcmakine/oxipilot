@@ -86,6 +86,12 @@ tier   = 1
 
 
 
+
+[[imu]]
+id     = "iam20680hp"
+module = "imu::iam20680hp"
+bus    = "spi"
+tier   = 1
 [[imu]]
 id     = "icm20689"
 module = "imu::icm20689"

@@ -6,6 +6,7 @@ use core_types::{ImuSample, Timestamp};
 use crate::DriverError;
 
 pub mod bmi088;
+pub mod iam20680hp;
 pub mod icm20602;
 pub mod icm20608g;
 pub mod icm20649;
