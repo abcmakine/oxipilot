@@ -16,12 +16,18 @@
 //!
 //! The bus may be the barometer's: both tasks run on the I/O executor and
 //! an I2C transaction never awaits, so they cannot interleave on the wire.
+//!
+//! H7 family: a compass on the board's SPI bus (the AK09916 inside an
+//! ICM-20948, `mag_spi`) is read by the same task, every tick, and its
+//! samples are published while no external compass runs: the external
+//! one comes first (ADR-0033 BC7i). The status line is the external
+//! compass's while it runs, else the board compass's.
 
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use core_math::Vec3Ext as _;
 use core_types::{SensorId, Timestamp};
-use oxi_board::image::{BoardImage, Name, Sensor};
+use oxi_board::image::{BoardImage, BusKind, Name, Sensor};
 use oxi_drivers::{DriverError, Mag as _, MagDevice};
 use platform_embassy::i2c::{I2cBus, I2cSetupError};
 
@@ -53,17 +59,21 @@ const LOST_AFTER: u8 = 25;
 
 /// The compass bus and the image's choice, built at boot.
 pub struct MagSetup {
-    bus: I2cBus,
-    sensor: Sensor,
+    ext: Option<(I2cBus, Sensor)>,
+    #[cfg(oxi_family = "stm32h7")]
+    int: Option<crate::mag_spi::Internal>,
 }
 
-/// The `mag` sensor of the image and its bus; a reason code when there
-/// is none (reported in the status line, never a boot fault).
+/// The `mag` sensor of the image on an I2C bus and that bus (on the H7
+/// also the one on SPI, `mag_spi`); a reason code when there is none
+/// (reported in the status line, never a boot fault).
 pub fn setup(b: &BoardImage) -> Option<MagSetup> {
     let found = (|| {
         let s = *b
             .sensors()
-            .find(|s| s.family.as_str() == "mag")
+            .find(|s| {
+                s.family.as_str() == "mag" && b.bus_of(s).is_none_or(|x| x.kind != BusKind::Spi)
+            })
             .ok_or(NOT_IN_IMAGE)?;
         let bus = b.bus_of(&s).ok_or(NO_BUS)?;
         BUS.store(bus.instance, Ordering::Relaxed);
@@ -71,12 +81,9 @@ pub fn setup(b: &BoardImage) -> Option<MagSetup> {
             I2cSetupError::BadInstance => BAD_INSTANCE,
             I2cSetupError::MissingPin => BAD_PIN,
         })?;
-        Ok(MagSetup {
-            bus: i2c,
-            sensor: s,
-        })
+        Ok((i2c, s))
     })();
-    match found {
+    let ext = match found {
         Ok(m) => {
             STATE.store(PROBING, Ordering::Relaxed);
             Some(m)
@@ -85,7 +92,35 @@ pub fn setup(b: &BoardImage) -> Option<MagSetup> {
             STATE.store(code, Ordering::Relaxed);
             None
         }
-    }
+    };
+    #[cfg(oxi_family = "stm32h7")]
+    let int = crate::mag_spi::setup(b);
+    #[cfg(oxi_family = "stm32h7")]
+    let none = ext.is_none() && int.is_none();
+    #[cfg(not(oxi_family = "stm32h7"))]
+    let none = ext.is_none();
+    (!none).then_some(MagSetup {
+        ext,
+        #[cfg(oxi_family = "stm32h7")]
+        int,
+    })
+}
+
+/// Publishes a body-frame sample and its field strength.
+fn publish(s: core_types::MagSample) {
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "plausible range"
+    )]
+    let mg = (s.field_gauss.norm() * 1000.0).clamp(0.0, 1.0e6) as u32;
+    FIELD_MG.store(mg, Ordering::Relaxed);
+    SAMPLE.publish(s);
+}
+
+fn stamp(t0_us: u64) -> Timestamp {
+    let now = embassy_time::Instant::now().as_micros();
+    Timestamp::from_micros(now.saturating_sub(t0_us))
 }
 
 /// `MAG_ROT` when it is a code (the module's mounting in the vehicle);
@@ -117,8 +152,10 @@ fn chip_name(code: u8) -> &'static str {
 /// Probe, then read at 50 Hz; never returns.
 #[embassy_executor::task]
 pub async fn task(m: MagSetup, t0_us: u64) -> ! {
-    let MagSetup { mut bus, sensor } = m;
-    let preferred: Name = sensor.driver;
+    #[cfg(oxi_family = "stm32h7")]
+    let MagSetup { mut ext, mut int } = m;
+    #[cfg(not(oxi_family = "stm32h7"))]
+    let MagSetup { mut ext } = m;
     // The board's mounting in the vehicle, as the control loop took it at
     // boot (the table is published before the tasks start).
     let board = oxi_board::mounting::Mounting::board_only(
@@ -129,15 +166,32 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
             }),
     );
     loop {
-        STATE.store(PROBING, Ordering::Relaxed);
-        let found = oxi_drivers::mag::probe::<crate::NoSpi, _>(
-            &mut bus,
-            preferred.as_str(),
-            sensor.addr,
-            SensorId(0),
-        );
-        let Ok((mut dev, addr)) = found else {
-            let _ = PROBES.fetch_add(1, Ordering::Relaxed);
+        let found = ext.as_mut().map(|(bus, sensor)| {
+            STATE.store(PROBING, Ordering::Relaxed);
+            let preferred: Name = sensor.driver;
+            let r = oxi_drivers::mag::probe::<crate::NoSpi, _>(
+                bus,
+                preferred.as_str(),
+                sensor.addr,
+                SensorId(0),
+            );
+            (r, sensor.rotation)
+        });
+        let probed = found.is_some();
+        let Some((Ok((mut dev, addr)), image_rotation)) = found else {
+            if probed {
+                let _ = PROBES.fetch_add(1, Ordering::Relaxed);
+            }
+            // A second, then probe again; on the H7 the board's compass
+            // on SPI is read and published meanwhile.
+            #[cfg(oxi_family = "stm32h7")]
+            for _ in 0..50 {
+                embassy_time::Timer::after_millis(20).await;
+                if let Some(s) = int.as_mut().and_then(|i| i.tick(stamp(t0_us), &board)) {
+                    publish(s);
+                }
+            }
+            #[cfg(not(oxi_family = "stm32h7"))]
             embassy_time::Timer::after_millis(1000).await;
             continue;
         };
@@ -150,7 +204,7 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
                 #[cfg(feature = "tier1")]
                 MagDevice::Hmc5883l(_) => 4,
                 #[cfg(feature = "tier1")]
-                MagDevice::Ak09916(_) => 5,
+                MagDevice::Ak09916(_) | MagDevice::Ak09916Spi(_) => 5,
                 #[cfg(feature = "tier1")]
                 MagDevice::Rm3100(_) => 6,
                 MagDevice::__Never(n, _) => match *n {},
@@ -162,26 +216,22 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
         let mut fails = 0u8;
         while fails < LOST_AFTER {
             embassy_time::Timer::after_millis(20).await;
-            let now = embassy_time::Instant::now().as_micros();
-            let t = Timestamp::from_micros(now.saturating_sub(t0_us));
+            let t = stamp(t0_us);
+            // The board's compass keeps running (ready to take over), its
+            // samples unused while the external one answers.
+            #[cfg(oxi_family = "stm32h7")]
+            let _ = int.as_mut().and_then(|i| i.tick(t, &board));
             match dev.read(t) {
                 Ok(mut s) => {
                     fails = 0;
                     let module = module_rotation();
-                    let code = module.unwrap_or(sensor.rotation);
+                    let code = module.unwrap_or(image_rotation);
                     ROT.store(code, Ordering::Relaxed);
                     s.field_gauss = platform_embassy::board::rotate(code, s.field_gauss);
                     if module.is_none() {
                         s.field_gauss = platform_embassy::board::mount(&board, s.field_gauss);
                     }
-                    #[allow(
-                        clippy::cast_possible_truncation,
-                        clippy::cast_sign_loss,
-                        reason = "plausible range"
-                    )]
-                    let mg = (s.field_gauss.norm() * 1000.0).clamp(0.0, 1.0e6) as u32;
-                    FIELD_MG.store(mg, Ordering::Relaxed);
-                    SAMPLE.publish(s);
+                    publish(s);
                 }
                 Err(DriverError::DataNotReady) => {}
                 Err(_) => {
@@ -197,17 +247,29 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
 /// The compass for `SYS_STATUS` (B7a): `None` when the board image has
 /// none; healthy while it runs (a lost or never found chip is not).
 pub fn health() -> Option<bool> {
-    match STATE.load(Ordering::Relaxed) {
+    let ext = match STATE.load(Ordering::Relaxed) {
         NONE | NOT_IN_IMAGE => None,
         s => Some(s == RUNNING),
-    }
+    };
+    #[cfg(oxi_family = "stm32h7")]
+    let ext = match (ext, crate::mag_spi::health()) {
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (None, None) => None,
+        _ => Some(false),
+    };
+    ext
 }
 
 /// `mag qmc5883l i2c1 0x0d rot 0 484 mG err 0`, or why there is none.
 pub fn text(t: &mut impl core::fmt::Write) {
     let bus = BUS.load(Ordering::Relaxed);
     let errs = ERRORS.load(Ordering::Relaxed);
-    let _ = match STATE.load(Ordering::Relaxed) {
+    let state = STATE.load(Ordering::Relaxed);
+    #[cfg(oxi_family = "stm32h7")]
+    if state != RUNNING && crate::mag_spi::text(t) {
+        return;
+    }
+    let _ = match state {
         RUNNING => write!(
             t,
             "mag {} i2c{bus} {:#04x} rot {} {} mG err {errs}",

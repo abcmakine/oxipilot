@@ -1089,3 +1089,100 @@ Seen in the same run, not addressed here:
   ArduPilot used on this unit; the firmware does not read it yet.
 - The registers were not read before the change: the mode fault is
   inferred from the fix working, not from `SR`.
+
+## BC7i notes (the board's own compass on the Cube Orange, 2026-11-27)
+
+Decision-log rows DL311..DL313. Not tried on the board; written from the
+ICM-20948 datasheet (DS-000189) and checked against PX4's behaviour
+(reading log in `docs/temiz-oda-politikasi.md`).
+
+The Cube Orange's own compass is the AK09916 inside the ICM-20948 on
+SPI4 (`imu1`, chip select PE4). It is not on the SPI bus: it hangs off
+the ICM-20948's internal I2C master. `mag::icm20948_ak09916` configures
+the ICM-20948 over SPI to reach it (slave 4 for the one-shot transfers,
+slave 0 copying `ST1`..`ST2` at about 102 Hz; book `subsystems/drivers.md`)
+and reports the field in the ICM-20948 accelerometer's axes, so the
+board file's `[sensor.mag1]` carries the IMU's rotation (`cw270_flip`,
+still unverified).
+
+The firmware (`src/mag_spi.rs`, H7 family only) builds it at boot,
+before the control loop starts, unless the ICM-20948 is the IMU the loop
+reads (then its banks are the loop's and the compass is left alone). The
+compass task steps its start every 20 ms tick (the waits are counted in
+ticks: nothing blocks the I/O executor) and reads it at 50 Hz. Every
+transaction runs with interrupts off, as the barometer on the IMU's bus,
+so the control step never cuts into one; the step itself is unchanged
+(the samples reach it through `mag::SAMPLE`, as the external compass's).
+
+| | PX4 | Oxipilot |
+|---|---|---|
+| Both compasses present | both run; the selector takes the highest priority (external 75, internal 50) | both run; the external one is published while it answers, the board's while it does not |
+| Rotation of the board's compass | follows the board rotation (`CAL_MAGn_ROT` -1) | the image's rotation, then `BRD_ROT` / `BRD_*_OFF`; `MAG_ROT` is an external module's and does not apply |
+| Rotation given | the IMU's (`-R 10`, roll 180 yaw 90, on the `icm20948 -M` line) | the IMU's (`cw270_flip`), on its own `mag1` line |
+| Axes | the AK09916's raw axes as forward-right-down; the accelerometer's with y, z negated | the AK09916's turned into the accelerometer's, `(x, -y, -z)`; the platform's rotation then as for every compass |
+| Identity | `WIA1` 0x48 (company) | `WIA2` 0x09 (device), as the plain-I2C `ak09916` |
+| AK09916 mode | continuous mode 3, 50 Hz | continuous mode 4, 100 Hz, read at 50 Hz |
+| Master pacing | gyro at 9 kHz, slaves every 32nd slot | gyro at its reset 1125 Hz, slaves every 11th slot (about 102 Hz) |
+| Transfers of the start | slave 0 | slave 0 (slave 4 until the second bench run, below), each read checked in the copy |
+
+Bench (coordinator, no GNSS module on I2C2): the compass status line
+should read `mag icm20948/ak09916 spi4 rot 7 <n> mG err 0` with `<n>`
+about 200..600 (the Earth's field, 0.2..0.6 G) and nearly the same in
+every attitude; a failed start reads `... spi4 probe N err ...` (`id XX`:
+the identity read back; `no ack`: the AK09916 did not answer on the chip's
+bus; `idle`: the master never ran the transfer; `reg 31=XX`: the mode was
+not kept). The rotation is checked as the IMU's: level, then turn the
+board clockwise seen from above, and the heading must increase. With a
+GNSS module on I2C2 the external compass's line comes back and takes
+over.
+
+First bench run (2026-11-27, no GNSS module): the only compass line was
+the external one's (`mag i2c2: no compass answers`): the board compass
+had never started and its state had no line of its own. The compass line
+shows the board compass only while it has a state, and its module had
+none when the flashed image has no `mag` sensor on SPI (the image built
+from `boards/cube-orange.toml` does carry `mag1`: host test
+`the_cube_orange_image_carries_its_board_compass_on_spi`). The board
+compass now has its own H7 sensor line, shown in every state: the line
+above, or `mag spi: not in board image (N sensors, M mag)` (the flashed
+image lacks `[sensor.mag1]`: with it the Cube has 7 sensors, 2 mag), or
+`mag spi: not started (no board image)`. Its field strength is its own,
+whether or not its samples are published.
+
+Second bench run (2026-11-27, a fresh image): `mag icm20948/ak09916 spi4
+probe 19 err idle`: the ICM-20948 answered, its I2C master never finished
+a slave 4 transfer. The start now follows the sequence PX4 runs on this
+chip (DL314): `LP_CONFIG` left at its reset value (0x40) instead of 0,
+the master switched on in the same `USER_CTRL` write as its reset and
+100 ms given, gyro and accelerometer explicitly on (`PWR_MGMT_2` 0: the
+datasheet clocks the master from the gyro's rate when the gyro is on),
+and every transfer through slave 0, each read checked in its copy. A
+failed start's line is now short and carries the registers read at the
+failing check: `mag ak09916 spi4 p<N> <why> u<USER_CTRL> p<PWR_MGMT_1>
+s<I2C_MST_STATUS>` (hex; `u30 p01` is the master on and the chip awake;
+`s01` the compass not acknowledging; `s20` lost arbitration). The
+datasheet's note that `I2C_MST_RST` should only be set on a hung master
+is kept in mind: PX4 sets it at every start and so does this one.
+
+Third bench run (2026-11-27): `mag ak09916 spi4 p19 idle u00 p01 s00`:
+`PWR_MGMT_1` held its wake value, `USER_CTRL` read 0x00, so the master
+was never on. Another chip on SPI4 cannot change this chip's register
+bank (the bank is the chip's own, and every transaction is whole with
+interrupts held), so the write itself did not hold: it came right after
+the wake. The start now waits 20 ms after the wake, writes `USER_CTRL`,
+reads `REG_BANK_SEL` and `USER_CTRL` straight back, and writes it again
+(without the master reset) up to three times until the master bits hold,
+as PX4 writes its configuration until it reads back (DL314). The failure
+line ends with both read-backs, `b<REG_BANK_SEL> w<USER_CTRL>`; a
+`USER_CTRL` that never holds reads `r03=<value>`.
+
+Fourth bench run (2026-11-27, e4201ab): the start works: `mag
+icm20948/ak09916 spi4 rot 7 637 mG err 0`, then 642 mG, indoors (the
+Earth's field plus the building's; 0.2..0.6 G was the outdoor
+expectation); yaw steady at -1.80 rad (-103 deg) over 15 s on the still
+board. Not checked yet: the heading against a real compass and its sign
+when the board turns (the rotation `cw270_flip` stays unverified until
+then). The start's retries are bounded: up to three `USER_CTRL` writes
+per start, one start a second after a failure. Every status text of the
+board compass fits 50 bytes (the longest failure line is 49).
+

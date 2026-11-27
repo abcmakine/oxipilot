@@ -58,6 +58,11 @@ struct Entry {
     /// Module that reads an `i2c` chip over SPI, and from which tier.
     spi_module: Option<String>,
     spi_tier: Option<u8>,
+    /// The chip the SPI module reaches this one through (read by
+    /// boardlint, not by the generator).
+    #[serde(default)]
+    #[allow(dead_code)]
+    spi_via: Option<String>,
 }
 
 /// How a driver family reaches its hardware.
