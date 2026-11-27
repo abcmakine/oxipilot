@@ -499,8 +499,10 @@ kapi_hotpath() {
     # Accept a deliberate change: HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
     # (commit tools/hotpath/baseline.txt, say why in the PR).
     # HOTPATH_BOARDS="crazyflie-2-1 ..." also builds those boards and checks
-    # them against the same baseline (the code is board-independent; only
-    # the link address moves).
+    # them against the same baseline. Since DM2 an image compiles only the
+    # drivers its board file names, so a board with other sensors (the
+    # Crazyflie's IMU) has a different step and does not match the default
+    # board's baseline.
     section "control-step machine code (hotpath)"
     local baseline=tools/hotpath/baseline.txt write=() tool board
     [[ "${HOTPATH_WRITE:-0}" == 1 ]] && write=(--write)
