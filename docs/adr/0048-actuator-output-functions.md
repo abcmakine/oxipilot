@@ -3,7 +3,7 @@
 
 **Status:** Accepted (2026-11-27, the owner took every recommendation
 of section 10). Proposed the same day by a worker session for the
-coordinator; decision-log row DL-new. Design and staged plan only; no
+coordinator; decision-log row DL331. Design and staged plan only; no
 code is changed. Records the owner's request of 2026-11-27: a board with
 many outputs (the Cube Orange) can use each output as wanted, with the
 output-pin to motor/servo mapping and the visual actuator setup that PX4
@@ -517,7 +517,7 @@ at a time, as the working rules say.
 
 Each with the recommended answer. **Answered 2026-11-27:** the owner
 took every recommendation ("PX4 style, as recommended"); the answers
-below are the decisions (DL-new-ao48owner).
+below are the decisions (DL332).
 
 1. **Function codes: keep today's 1..8 motor and use MAVLink's 33.. for
    servos, or move to PX4's 101../201..?** Recommended: keep and use

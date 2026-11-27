@@ -352,6 +352,134 @@ fn schema_errors_are_rejected() {
 }
 
 #[test]
+fn a_chip_entry_generates_what_its_family_entry_generated() {
+    let old = r#"
+[[imu]]
+id = "a"
+module = "imu::a"
+bus = "spi"
+tier = 0
+[[baro]]
+id = "b"
+module = "baro::b"
+bus = "i2c"
+tier = 0
+spi_module = "baro::b_spi"
+spi_tier = 1
+[[mag]]
+id = "c"
+module = "mag::c"
+bus = "i2c"
+tier = 1
+"#;
+    let new = r#"
+[[chip]]
+id = "a"
+module = "imu::a"
+buses = ["spi"]
+measures = ["accel", "gyro"]
+tier = 0
+[[chip]]
+id = "b"
+module = "baro::b"
+buses = ["i2c", "spi"]
+measures = ["baro", "temp"]
+tier = 0
+spi_module = "baro::b_spi"
+spi_tier = 1
+[[chip]]
+id = "c"
+module = "mag::c"
+buses = ["i2c"]
+measures = ["mag"]
+tier = 1
+[set.s]
+chips = ["c", "b"]
+"#;
+    for tier in [None, Some(0), Some(1)] {
+        assert_eq!(generate(old, tier).unwrap(), generate(new, tier).unwrap());
+    }
+}
+
+#[test]
+fn chip_and_set_errors_are_rejected() {
+    let chip =
+        |extra: &str| format!("[[chip]]\nid = \"x\"\nmodule = \"x::y\"\ntier = 0\n{extra}\n");
+    let mag = "[[chip]]\nid = \"m\"\nmodule = \"mag::m\"\nbuses = [\"i2c\"]\nmeasures = [\"mag\"]\ntier = 1\n";
+    for (text, expected) in [
+        (
+            chip("buses = [\"spi\"]\nmeasures = [\"gyro\"]"),
+            "no single driver family",
+        ),
+        (
+            chip("buses = [\"spi\"]\nmeasures = [\"accel\", \"mag\"]"),
+            "no single driver family",
+        ),
+        (
+            chip("buses = [\"spi\"]\nmeasures = [\"baro\", \"mag\"]"),
+            "no single driver family",
+        ),
+        (
+            chip("buses = [\"spi\"]\nmeasures = [\"wind\"]"),
+            "unknown measurement",
+        ),
+        (
+            chip("buses = [\"spi\"]\nmeasures = [\"mag\", \"mag\"]"),
+            "twice",
+        ),
+        (
+            chip("buses = [\"uart\"]\nmeasures = [\"mag\"]"),
+            "bus must be",
+        ),
+        (
+            chip("buses = [\"i2c\", \"spi\"]\nmeasures = [\"mag\"]"),
+            "spi_module",
+        ),
+        (
+            chip("buses = [\"i2c\"]\nmeasures = [\"mag\"]\nspi_module = \"a::b\""),
+            "spi_module",
+        ),
+        (
+            chip("buses = [\"spi\"]\nmeasures = [\"accel\", \"gyro\"]\ndies = { a = [\"accel\"] }"),
+            "one die",
+        ),
+        (
+            chip(
+                "buses = [\"spi\"]\nmeasures = [\"accel\", \"gyro\"]\ndies = { a = [\"accel\"], g = [\"gyro\", \"mag\"] }",
+            ),
+            "lack",
+        ),
+        (
+            chip("buses = [\"spi\"]\nmeasures = [\"accel\", \"gyro\"]\nhosts = [\"nope\"]"),
+            "hosts",
+        ),
+        (format!("{mag}spi_via = \"m\"\n"), "spi_via"),
+        (format!("{mag}[set.Bad]\nchips = [\"m\"]\n"), "set name"),
+        (format!("{mag}[set.s]\nchips = []\n"), "no chips"),
+        (format!("{mag}[set.s]\nchips = [\"m\", \"m\"]\n"), "twice"),
+        (
+            format!("{mag}[set.s]\nchips = [\"q\"]\n"),
+            "not a compass or barometer",
+        ),
+        (
+            format!(
+                "{mag}{}[set.s]\nchips = [\"x\"]\n",
+                chip("buses = [\"spi\"]\nmeasures = [\"accel\", \"gyro\"]")
+            ),
+            "not a compass or barometer",
+        ),
+    ] {
+        let e = generate(&text, Some(1)).expect_err(&text);
+        assert!(e.contains(expected), "{text} -> {e}");
+    }
+    // A two-die chip with every measurement on one die is accepted.
+    let ok = chip(
+        "buses = [\"spi\"]\nmeasures = [\"accel\", \"gyro\"]\ndies = { accel = [\"accel\"], gyro = [\"gyro\"] }",
+    );
+    assert!(generate(&ok, Some(1)).is_ok());
+}
+
+#[test]
 fn repository_manifest_is_valid() {
     let m = include_str!("../manifest.toml");
     assert!(generate(m, Some(1)).is_ok());
