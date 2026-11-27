@@ -20,6 +20,8 @@
 #![no_std]
 #![no_main]
 
+#[cfg(oxi_traffic)]
+mod adsb;
 mod battery;
 mod bdshot;
 mod bench;
@@ -29,6 +31,8 @@ mod handover;
 mod led;
 mod log;
 mod mag;
+#[cfg(oxi_family = "stm32h7")]
+mod mag_spi;
 mod motors;
 mod notices;
 mod osd;
@@ -39,6 +43,8 @@ mod ports;
 mod rc;
 #[cfg(oxi_family = "stm32h7")]
 mod sensors_h7;
+#[cfg(oxi_family = "stm32h7")]
+mod store_h7;
 mod syslink;
 mod vtx;
 
@@ -443,6 +449,21 @@ static LOOP_HZ: AtomicU16 = AtomicU16::new(DEFAULT_LOOP_HZ);
 /// The control loop rate, Hz ([`LOOP_HZ`]).
 pub fn loop_hz() -> u16 {
     LOOP_HZ.load(Ordering::Relaxed)
+}
+
+/// Loads the stored parameter and OSD tables (a pending save first) and
+/// sets the profile flags they decide; returns the table, the bench
+/// profile and `RID_REQUIRED`.
+#[inline(always)]
+fn load_params() -> (core_autopilot::params::Params, bool, bool) {
+    let table = params::boot();
+    osd::boot();
+    let bench = table.system.bench_profile;
+    BENCH.store(bench, Ordering::Relaxed);
+    // ADR-0039: anything but a stored `false` keeps the requirement.
+    let rid_required = table.system.rid_required;
+    NO_RID.store(!bench && !rid_required, Ordering::Relaxed);
+    (table, bench, rid_required)
 }
 
 /// Checks the flashed image against its stamp (~20 ms at 168 MHz).
@@ -1072,13 +1093,8 @@ async fn main(_thread: Spawner) {
     platform_embassy::dfu::check();
     let reset = core_reset(platform_embassy::watchdog::take_reset_cause());
     // Before the watchdog: a pending save erases flash (the CPU stalls).
-    let table = params::boot();
-    osd::boot();
-    let bench = table.system.bench_profile;
-    BENCH.store(bench, Ordering::Relaxed);
-    // ADR-0039: anything but a stored `false` keeps the requirement.
-    let rid_required = table.system.rid_required;
-    NO_RID.store(!bench && !rid_required, Ordering::Relaxed);
+    #[cfg(oxi_family = "stm32f4")]
+    let (table, bench, rid_required) = load_params();
     RESET.store(reset as u8, Ordering::Relaxed);
     let image = platform_embassy::board::load();
     let hse = image.ok().map(|b| b.hse_mhz).filter(|&m| m != NONE);
@@ -1112,6 +1128,16 @@ async fn main(_thread: Spawner) {
     if let Ok(b) = &image {
         sensors_h7::power_up(b);
     }
+    // The H7's store is the board's FRAM (DL306): the parameters load once
+    // its bus has its clocks and the rails are on, still before the
+    // watchdog and the control loop.
+    #[cfg(oxi_family = "stm32h7")]
+    let (table, bench, rid_required) = {
+        if let Ok(b) = &image {
+            store_h7::attach(b);
+        }
+        load_params()
+    };
     let mut boot = BOOT_OK;
     let (imu, rotation) = match &image {
         Ok(b) => match fits_this_firmware(b).and_then(|hz| {
@@ -1399,6 +1425,13 @@ async fn io_main(
                 spawner.spawn(gnss::task(u, rx, t0_us).unwrap());
             }
         };
+        // Only in a build whose board file gives a port the traffic role.
+        (adsb) => {
+            #[cfg(oxi_traffic)]
+            if let Some((u, rx)) = ports.traffic.as_ref().and_then(adsb::setup) {
+                spawner.spawn(adsb::task(u, rx).unwrap());
+            }
+        };
         (mag) => {
             if let Some(m) = compass {
                 spawner.spawn(mag::task(m, t0_us).unwrap());
@@ -1483,6 +1516,9 @@ async fn mavlink_link(mut class: Transport) -> ! {
     loop {
         class.wait_connection().await;
         let mut tick: u32 = 0;
+        // ADS-B traffic for this connection: reports from now on only.
+        #[cfg(oxi_traffic)]
+        let mut traffic = adsb::Forward::new();
         let mut imu_errors_seen = IMU_ERRORS.load(Ordering::Relaxed);
         if stream {
             // A host (again): the stream starts over at the header, so a
@@ -1521,6 +1557,8 @@ async fn mavlink_link(mut class: Transport) -> ! {
             // stream overwrites another on a tick they share.
             let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 9] = [None; 9];
             let mut lens = [0usize; 9];
+            #[cfg(oxi_traffic)]
+            let traffic_due = due && tick % if radio { 25 } else { 5 } == 1;
             if due {
                 // On the radio the attitude only fills what the link has to
                 // spare: at most a third of the rate, and only while the
@@ -1638,6 +1676,12 @@ async fn mavlink_link(mut class: Transport) -> ! {
                     let bd = bdshot::requested();
                     let osd_on = osd::present();
                     let slots = 20 + u32::from(sys) + u32::from(bd) + u32::from(osd_on);
+                    // The ADS-B line, once a receiver was heard (a silent
+                    // port says nothing).
+                    #[cfg(oxi_traffic)]
+                    let traffic_slot = adsb::heard().then_some(slots);
+                    #[cfg(oxi_traffic)]
+                    let slots = slots + u32::from(traffic_slot.is_some());
                     // The H7: the sensor bring-up lines (ADR-0033 BC7f).
                     #[cfg(oxi_family = "stm32h7")]
                     let h7_first = slots;
@@ -1661,6 +1705,15 @@ async fn mavlink_link(mut class: Transport) -> ! {
                         #[cfg(oxi_family = "stm32h7")]
                         s if s >= h7_first && s < h7_first + sensors_h7::LINES => {
                             sensors_h7::text(s - h7_first)
+                        }
+                        #[cfg(oxi_traffic)]
+                        s if Some(s) == traffic_slot => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            adsb::text(&mut t);
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
                         }
                         s if s >= 20 => extra_text(s - 20, sys, bd),
                         19 => {
@@ -1829,6 +1882,29 @@ async fn mavlink_link(mut class: Transport) -> ! {
                     && write(&mut class, &f[..n]).await.is_err()
                 {
                     broken = true;
+                }
+            }
+            // ADS-B traffic after the telemetry, a bounded number per pass;
+            // what the ring dropped meanwhile is lost (the next reports
+            // are newer).
+            #[cfg(oxi_traffic)]
+            if !broken && traffic_due {
+                let most = if radio {
+                    adsb::PER_PASS_RADIO
+                } else {
+                    adsb::PER_PASS_USB
+                };
+                for _ in 0..most {
+                    let Some(r) = traffic.next() else {
+                        break;
+                    };
+                    let mut b = [0u8; MAX_FRAME_LEN];
+                    let n = encode(&r, seq, VEHICLE, &mut b);
+                    seq = seq.wrapping_add(1);
+                    if write(&mut class, &b[..n]).await.is_err() {
+                        broken = true;
+                        break;
+                    }
                 }
             }
             // Log download replies, for most of the 40 ms pace: the writer

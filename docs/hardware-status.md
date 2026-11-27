@@ -42,6 +42,7 @@ State of 2026-11-26, `main` at 78b1d78. Nothing has flown a real flight.
 | Compass | never run (D2 drivers and task, code only) | failed to find one 2026-11-26: no external module attached; the on-board AK09916 has no code (BC7h) |
 | Compass calibration | never run (D3) | never run |
 | GNSS | never run (D1, code only) | never run |
+| ADS-B receiver (traffic port) | n/a (no traffic role in its board file; not built) | ran 2026-11-27: UART7 at 57600, the receiver's MAVLink 1 heartbeat parses, its message 203 skipped; no `ADSB_VEHICLE` indoors, so forwarding not yet seen (bench CO9) |
 | Heater | n/a | none: driven by the IO co-processor, which has no driver; its state was not looked at (BC7h) |
 | RC (CRSF) | ran 2026-11-26: 16 channels, link quality 100 % (roadmap) | never run |
 | Battery voltage | ran 2026-11-18 and 2026-11-26: 6S, 21.92 V; `BAT_V_SCALE` 11.19 fits the meter (roadmap B1) | never run |

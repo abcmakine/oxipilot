@@ -32,6 +32,10 @@
 #             SPI (`Driver::new(bus, sensor)`), compiled from `spi_tier` on:
 #             the same id, the board file's bus kind picks the module
 #             (`ms5611`, ADR-0033 BC7f). boardlint accepts the chip on SPI.
+#   spi_via   the SPI module reaches the chip through another chip (an IMU
+#             id) that holds it: the board file lists both at the same bus
+#             and chip select, and boardlint accepts that one shared pin
+#             (`ak09916` inside an `icm20948`, ADR-0033 BC7i).
 #   other_buses  interfaces the chip also has that the driver does not use
 #             yet (`ms5611`: SPI). A board may wire the chip there; boardlint
 #             then warns that the sensor is listed but not read (ADR-0033
@@ -132,10 +136,13 @@ bus    = "i2c"
 tier   = 1
 
 [[mag]]
-id     = "ak09916"      # standalone, or an ICM-20948's with its I2C bypass on
+id     = "ak09916"      # standalone (I2C), or inside an ICM-20948 (SPI, through its I2C master)
 module = "mag::ak09916"
 bus    = "i2c"
 tier   = 1
+spi_module = "mag::icm20948_ak09916"
+spi_tier   = 1
+spi_via    = "icm20948"   # on SPI: reached through that IMU, at its chip select (ADR-0033 BC7i)
 
 [[mag]]
 id     = "rm3100"

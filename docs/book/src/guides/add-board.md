@@ -43,7 +43,8 @@ that the one firmware binary reads at boot. Background:
    - `[uart.<instance>]` for **every** UART on a pad: `tx`, `rx`, `label`,
      `rx_inverted` for a hardware inverter, and `default` only for the
      maker's suggested use (`crsf`, `sbus`, `ubx`, `mavlink2`,
-     `smartaudio`, `tramp`, `syslink`); ADR-0014. A port hard-wired to a
+     `smartaudio`, `tramp`, `syslink`, `traffic`); ADR-0014. See
+     [Defaults for what the board carries](#defaults-for-what-the-board-carries). A port hard-wired to a
      co-processor may add `flow` (flow-control input pin, `syslink` needs
      it), `flow_pull_up` and `baud` (a fixed rate);
    - `[sensor.<family><n>]` (`imu0`, `baro0`, `flash0`; the key's family
@@ -187,6 +188,20 @@ that the one firmware binary reads at boot. Background:
 9. **Document** the board: a line in [Support levels](../contributing/support-levels.md)
    (only the GEPRC F405 is run on hardware today) and in the board's file
    header.
+
+## Defaults for what the board carries
+
+Owner's rule (2026-11-27, DL316): whoever writes a board's file also
+writes the defaults for the features the board, or its standard carrier,
+brings, so the user does not have to set up what comes with the hardware.
+A port wired on the board to a known device gets that device's role as
+its `default` (the Cube Orange's UART7 is `traffic`, because its standard
+ADS-B carrier has a receiver there; the Crazyflie's syslink port is
+`syslink`). The file says when a variant may lack the device (another
+carrier), and the user overrides the default by parameter (`SERn_FUNC`),
+never by editing the file. A default for a device that may be missing
+must cost nothing when it is: a silent port gives no warning, no arming
+check and no log noise.
 
 ## Gates that catch a miss
 

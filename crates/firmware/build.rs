@@ -82,6 +82,18 @@ fn main() {
         _ => (0, String::new(), None),
     };
     write_placement(&dir, &out, def.as_ref(), &board, &mcu);
+    // The ADS-B receiver's code (`src/adsb.rs`) only for a board whose
+    // file gives a port the traffic role (DL321): a board without a
+    // receiver carries none of it.
+    println!("cargo::rustc-check-cfg=cfg(oxi_traffic)");
+    let traffic = def.as_ref().is_some_and(|d| {
+        d.uart
+            .values()
+            .any(|u| u.default.as_deref() == Some(oxi_board::ports::UartFunction::Traffic.name()))
+    });
+    if traffic {
+        println!("cargo::rustc-cfg=oxi_traffic");
+    }
 
     // ADR-0042 OB3: on a chip with a `[boot_layout]` the firmware links in
     // slot A (after the image header under OxiBoot, at the slot's start

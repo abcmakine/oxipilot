@@ -17,8 +17,9 @@
 //!
 //! The F4 family keeps its own `setup_imu` and `setup_baro` in `main.rs`,
 //! unchanged (its boards have no S1 data and one IMU each; the F405 binary
-//! stays as it was). [`text`] adds two status lines: the IMU chosen, its
-//! sample count and each probe's result; the barometer chosen.
+//! stays as it was). [`text`] adds three status lines: the IMU chosen, its
+//! sample count and each probe's result; the barometer chosen; the
+//! board compass on SPI in every state (`mag_spi::line`).
 
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
@@ -50,7 +51,7 @@ pub static IMU_PROBE: AtomicU32 = AtomicU32::new(0);
 pub static BARO_SENSOR: AtomicU8 = AtomicU8::new(NONE);
 
 /// Status lines [`text`] has.
-pub const LINES: u32 = 2;
+pub const LINES: u32 = 3;
 
 const PASSED: u32 = 1;
 const WRONG_ID: u32 = 2;
@@ -154,7 +155,7 @@ pub fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
 }
 
 /// The IMU `setup_imu` chose, from the image and [`IMU_PROBE`].
-fn chosen_imu(b: &BoardImage) -> Option<Sensor> {
+pub(crate) fn chosen_imu(b: &BoardImage) -> Option<Sensor> {
     if BOOT.load(Ordering::Relaxed) != BOOT_OK {
         return None;
     }
@@ -266,6 +267,9 @@ pub fn text(k: u32) -> StatusText {
                 _ => write!(t, " ?"),
             };
         }
+    } else if k == 2 {
+        // The board's compass on SPI (ADR-0033 BC7i), in every state.
+        crate::mag_spi::line(&mut t);
     } else {
         let i = BARO_SENSOR.load(Ordering::Relaxed);
         let found = image

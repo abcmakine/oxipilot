@@ -171,12 +171,14 @@ the board stores them across resets, by name (see
 
 | Name | Type | Default | Range | Unit | Disarmed only | Description |
 |---|---|---|---|---|---|---|
-| `SER1_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART1 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER2_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART2 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER3_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART3 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER4_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART4 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER5_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART5 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER6_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART6 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
+| `SER1_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART1 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER2_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART2 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER3_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART3 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER4_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART4 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER5_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART5 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER6_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART6 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER7_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART7 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER8_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART8 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
 | `RC_PROTO` | int32 | 0 | 0 .. 2 | - | yes | Receiver protocol on the RC port, from the next boot: 0 board default, 1 CRSF / ExpressLRS, 2 SBUS |
 
 ## Frame and outputs

@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# One bench command for the Cube Orange (boards/cube-orange.toml): regenerate
+# its board image, build the H7 firmware, pack it, and load it through the
+# Cube's serial bootloader (the coordinator's; decision of 2026-11-27).
+#
+#     bash tools/bench/cube-flash.sh               # build, pack, load
+#     bash tools/bench/cube-flash.sh --pack-only   # build and pack, no port
+#     bash tools/bench/cube-flash.sh --port COM7 --oxideck PATH/oxideck.exe
+#
+#   --port P       the port the running firmware speaks MAVLink on (COM7);
+#                  it gets the reboot-to-bootloader command
+#   --oxideck EXE  reopen OxiDeck on --port with MCP commands after the load
+#   --dry-run      load step only asks the bootloader who it is: nothing is
+#                  erased or written
+#
+# Out, in target/flash/: oxipilot-cube-orange.{bin,apj,image.bin,crc,
+# board_id,elf}; the disassembly in target/h7.dis. The load step closes any
+# running OxiDeck (it holds the port), reboots the board into its
+# bootloader, waits for the bootloader's new port, checks the board id and
+# the CRC the bootloader computes, and starts the firmware. The bootloader
+# itself is never written.
+
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+BOARD=cube-orange
+MCU=stm32h743
+PORT=COM7
+OXIDECK=""
+LOAD=1
+DRY=""
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+    --pack-only) LOAD=0 ;;
+    --dry-run) DRY=1 ;;
+    --port) PORT="$2"; shift ;;
+    --oxideck) OXIDECK="$2"; shift ;;
+    *) echo "cube-flash: unknown argument $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+# llvm-objcopy and llvm-objdump of the pinned toolchain (rust-toolchain.toml,
+# component llvm-tools), else any installed toolchain's, else PATH.
+llvm_tool() {
+    local name="$1" sysroot found
+    sysroot="$(rustc --print sysroot | tr '\\' '/')"
+    for found in "$sysroot"/lib/rustlib/*/bin/"$name"{,.exe} \
+        "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin/"$name"{,.exe}; do
+        [[ -x "$found" ]] && { echo "$found"; return; }
+    done
+    command -v "$name" || { echo "cube-flash: $name not found (rustup component add llvm-tools)" >&2; return 1; }
+}
+OBJCOPY="$(llvm_tool llvm-objcopy)"
+OBJDUMP="$(llvm_tool llvm-objdump)"
+
+OUT=target/flash
+NAME="$OUT/oxipilot-$BOARD"
+ELF="crates/firmware/target/$MCU-$BOARD/thumbv7em-none-eabihf/release/firmware"
+mkdir -p "$OUT" target/boards
+
+echo "== board image"
+cargo run -q --release -p boardlint -- --mcu-dir mcu --image-dir target/boards "boards/$BOARD.toml" 2>&1 | tail -1
+
+echo "== firmware ($MCU)"
+(cd crates/firmware && OXI_BOARD="../../boards/$BOARD.toml" cargo build --release \
+    --no-default-features --features "tier0,mcu-$MCU" --target-dir "target/$MCU-$BOARD" 2>&1 |
+    grep -E "^(error|warning: unused)|Finished" | head -20)
+[[ -f "$ELF" ]] || { echo "cube-flash: no firmware ELF at $ELF" >&2; exit 1; }
+
+echo "== pack"
+"$OBJCOPY" -O binary "$ELF" "$NAME.bin"
+cargo run -q --release -p fwstamp -- apj --board "boards/$BOARD.toml" --mcu "mcu/$MCU.toml" \
+    --image "target/boards/$BOARD.oxb" "$NAME.bin" "$NAME.apj" | tail -1
+perl tools/bench/cube-pack.pl "$NAME.apj" "$NAME.image.bin"
+cp "$ELF" "$NAME.elf"
+"$OBJDUMP" -d -C --no-show-raw-insn "$ELF" >target/h7.dis
+
+if [[ $LOAD == 0 ]]; then
+    echo "cube-flash: packed, not loaded (--pack-only): $NAME.image.bin"
+    exit 0
+fi
+
+echo "== load"
+# PowerShell takes Windows paths. The scripts are this repository's own;
+# the policy is set for this one process only (local scripts are blocked
+# by default on Windows), nothing on the system changes.
+win() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
+args=(-Port "$PORT" -Image "$(win "$NAME.image.bin")"
+    -BoardId "$(cat "$NAME.board_id")" -Crc "$(cat "$NAME.crc")")
+[[ -n "$OXIDECK" ]] && args+=(-OxiDeck "$(win "$OXIDECK")")
+[[ -n "$DRY" ]] && args+=(-DryRun)
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(win tools/bench/cube-load.ps1)" "${args[@]}"

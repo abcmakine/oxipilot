@@ -15,7 +15,7 @@
 //! |---|---|---|
 //! | [`imu`] | [`Imu`] | `icm42688p`, `bmi088`, `mpu6000`, `icm20602`, `icm20948`, `icm20649` (+ `mock` for tests) |
 //! | [`baro`] | [`Baro`] | `dps310`, `bmp280`, `bmp388`, `ms5611` |
-//! | [`mag`] | [`Mag`] | `qmc5883l`, `ist8310`, `lis3mdl`, `hmc5883l`, `ak09916`, `rm3100` (+ [`mag::probe`]) |
+//! | [`mag`] | [`Mag`] | `qmc5883l`, `ist8310`, `lis3mdl`, `hmc5883l`, `ak09916` (I2C, or SPI inside an ICM-20948), `rm3100` (+ [`mag::probe`]) |
 //!
 //! Which of them have run on a real board is the manifest's `verified`
 //! flag; the others were written from the datasheet and are tested on the
@@ -47,6 +47,7 @@ pub mod baro;
 pub mod error;
 pub mod esc;
 pub mod flash;
+pub mod fram;
 pub mod gnss;
 pub mod imu;
 pub mod mag;

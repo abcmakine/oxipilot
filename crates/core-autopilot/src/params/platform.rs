@@ -32,23 +32,37 @@ oxi_params::group! {
     /// Ports.
     pub struct PortParams in "Ports" {
         /// UART1 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC
-        /// receiver, 3 GPS, 4 VTX
-        pub ser1_func: i32 = -1 as "SER1_FUNC", range -1..=4, flags [DISARMED_ONLY];
+        /// receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station;
+        /// 5 is a board-file role and is refused)
+        pub ser1_func: i32 = -1 as "SER1_FUNC", range -1..=6, flags [DISARMED_ONLY];
         /// UART2 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC
-        /// receiver, 3 GPS, 4 VTX
-        pub ser2_func: i32 = -1 as "SER2_FUNC", range -1..=4, flags [DISARMED_ONLY];
+        /// receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station;
+        /// 5 is a board-file role and is refused)
+        pub ser2_func: i32 = -1 as "SER2_FUNC", range -1..=6, flags [DISARMED_ONLY];
         /// UART3 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC
-        /// receiver, 3 GPS, 4 VTX
-        pub ser3_func: i32 = -1 as "SER3_FUNC", range -1..=4, flags [DISARMED_ONLY];
+        /// receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station;
+        /// 5 is a board-file role and is refused)
+        pub ser3_func: i32 = -1 as "SER3_FUNC", range -1..=6, flags [DISARMED_ONLY];
         /// UART4 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC
-        /// receiver, 3 GPS, 4 VTX
-        pub ser4_func: i32 = -1 as "SER4_FUNC", range -1..=4, flags [DISARMED_ONLY];
+        /// receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station;
+        /// 5 is a board-file role and is refused)
+        pub ser4_func: i32 = -1 as "SER4_FUNC", range -1..=6, flags [DISARMED_ONLY];
         /// UART5 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC
-        /// receiver, 3 GPS, 4 VTX
-        pub ser5_func: i32 = -1 as "SER5_FUNC", range -1..=4, flags [DISARMED_ONLY];
+        /// receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station;
+        /// 5 is a board-file role and is refused)
+        pub ser5_func: i32 = -1 as "SER5_FUNC", range -1..=6, flags [DISARMED_ONLY];
         /// UART6 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC
-        /// receiver, 3 GPS, 4 VTX
-        pub ser6_func: i32 = -1 as "SER6_FUNC", range -1..=4, flags [DISARMED_ONLY];
+        /// receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station;
+        /// 5 is a board-file role and is refused)
+        pub ser6_func: i32 = -1 as "SER6_FUNC", range -1..=6, flags [DISARMED_ONLY];
+        /// UART7 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC
+        /// receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station;
+        /// 5 is a board-file role and is refused)
+        pub ser7_func: i32 = -1 as "SER7_FUNC", range -1..=6, flags [DISARMED_ONLY];
+        /// UART8 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC
+        /// receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station;
+        /// 5 is a board-file role and is refused)
+        pub ser8_func: i32 = -1 as "SER8_FUNC", range -1..=6, flags [DISARMED_ONLY];
         /// Receiver protocol on the RC port, from the next boot: 0 board default, 1 CRSF / ExpressLRS,
         /// 2 SBUS
         pub rc_proto: i32 = 0 as "RC_PROTO", range 0..=2, flags [DISARMED_ONLY];
@@ -157,7 +171,7 @@ oxi_params::group! {
 }
 
 impl PortParams {
-    /// `SERn_FUNC` of UART `n` (1-based); `None` for a UART past the sixth.
+    /// `SERn_FUNC` of UART `n` (1-based); `None` for a UART past the eighth.
     #[must_use]
     pub const fn ser_func(&self, n: usize) -> Option<i32> {
         match n {
@@ -167,6 +181,8 @@ impl PortParams {
             4 => Some(self.ser4_func),
             5 => Some(self.ser5_func),
             6 => Some(self.ser6_func),
+            7 => Some(self.ser7_func),
+            8 => Some(self.ser8_func),
             _ => None,
         }
     }
