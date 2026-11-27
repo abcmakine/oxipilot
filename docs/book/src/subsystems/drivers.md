@@ -28,6 +28,7 @@ in the one F405 image (manifest tier 0) or only in host builds (tier 1).
 | Barometer | MS5611 (`ms5611`) | I2C; SPI from tier 1 (`baro::ms5611_spi`) | host tests only | yes (I2C) | selectable from the board image; Cube Orange (H7): the one on SPI1, off the IMU's bus (BC7f) |
 | Compass | QMC5883L (`qmc5883l`), IST8310 (`ist8310`) | I2C | host tests only | yes | task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; not yet tried on the board |
 | Compass | LIS3MDL (`lis3mdl`), HMC5883L (`hmc5883l`), AK09916 (`ak09916`), RM3100 (`rm3100`) | I2C | host tests only | no | in the host probe only |
+| Compass | AK8963 (`ak8963`), AK09940A (`ak09940a`), IST8308 (`ist8308`), QMC5883P (`qmc5883p`), IIS2MDC (`iis2mdc`), LSM303AGR magnetometer (`lsm303agr`), MMC5983MA (`mmc5983ma`), BMM150 (`bmm150`) | I2C | host tests only | no | in the probe of tier 1 builds (the H7) |
 | Compass | AK09916 inside an ICM-20948 (`ak09916` on SPI, `mag::icm20948_ak09916`) | SPI, through the ICM-20948's I2C master (tier 1) | read on a board (Cube Orange, 2026-11-27: about 640 mG indoors; heading not checked) | no | Cube Orange (H7): `mag1`, read while no compass answers on I2C2 (BC7i) |
 | GNSS | u-blox UBX (`ubx`), M8, M9, M10 | UART | host tests only | yes | task on the port with the GPS role (USART6 on the GEPRC F405): baud search, configuration, `NAV-PVT` to the core; host-tested against a simulated receiver |
 | RC | CRSF (`crsf`) | UART | verified on a board | yes | USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches on the bench |
@@ -175,9 +176,40 @@ converted to the expected value, and a bus error.
   per µT), ~75 Hz, continuous mode started last and never read back
   (reading it stops the mode), 24-bit results.
 
-The compass probe tries LIS3MDL, HMC5883L, AK09916 and RM3100 too where
-they are compiled in (host builds); HMC5883L and LIS3MDL share 0x1E,
-AK09916 and IST8310 share 0x0C, and the identity check tells them apart.
+- **Compasses added on 2026-11-27** (tier 1, from PX4's drivers for the
+  register facts and the makers' datasheets as known, none fetched; each
+  module's header gives its sources). Every one reports the field in
+  its data registers' axes, made right-handed where those are not.
+  - **AK8963** (`mag::ak8963`): `WIA` 0x48 at 0x0C, fuse ROM sensitivity
+    per axis read at start, continuous mode 2 (100 Hz) in 16-bit output,
+    `HOFL` and a lost 16-bit mode dropped. Its own module: the map is
+    not the AK09916's.
+  - **AK09940A** (`mag::ak09940a`): `WIA1` 0x48, `WIA2` 0xA3, mode 3
+    (50 Hz), 18-bit data at 10 nT per count; `INV` and a saturated code
+    dropped.
+  - **IST8308** (`mag::ist8308`): `WAI` 0x08 at 0x0C, continuous 50 Hz,
+    ±200 µT (13.2 counts per µT); no overflow flag, a count at the range
+    edge is dropped.
+  - **QMC5883P** (`mag::qmc5883p`): id 0x80 at 0x2C, continuous 200 Hz,
+    ±8 G (3750 counts per G), `OVFL` dropped.
+  - **IIS2MDC and LSM303AGR** (`mag::iis2mdc`, two manifest ids): one
+    map, `WHO_AM_I` 0x40 at 0x1E, 100 Hz, 1.5 mG per count; z negated to
+    make the set right-handed. The probe reports an IIS2MDC.
+  - **MMC5983MA** (`mag::mmc5983ma`): product id 0x30 at 0x30; single
+    measurements in SET/RESET pairs whose half difference removes the
+    offset, started by `read` without waiting (25 Hz at the 50 Hz poll);
+    y negated to make the set right-handed.
+  - **BMM150** (`mag::bmm150`): chip id 0x32 at 0x10..0x13, the factory
+    trims and the hall resistance compensate every axis (Bosch's
+    published formula), 20 Hz high-accuracy preset. Out of suspend it
+    needs 3 ms, so the first start after power-up is refused and the
+    probe's next round, a second later, finds it.
+
+The compass probe tries the tier 1 compasses too where they are compiled
+in (host builds and the H7); HMC5883L, LIS3MDL and IIS2MDC share 0x1E,
+IST8310, IST8308 and the AKM chips share 0x0C, and the identity check
+tells them apart. The AK8963 shows only AKM's company code, which the
+AK09916 and AK09940A also give, so it is tried after them.
 
 **Not in the F405 image.** The four IMUs: an IMU is read in the control
 interrupt, and each extra IMU variant grows that code (with the MPU-6000
@@ -191,7 +223,13 @@ flash): a barometer is only built when the board file names it.
 every boot; including that file is a licence decision for the owner),
 SPL06 (no public datasheet could be fetched; the one copy found is a
 Goertek document marked confidential, which was not used), iBUS (no
-manufacturer document). SBUS, W25Q, u-blox UBX and the MAX7456 / AT7456E
+manufacturer document). BMM350 (its start is a sequence of power-mode
+commands and OTP word reads with waits of up to 30 ms between them,
+which a start without a clock cannot express), AF9838 (no public
+datasheet, "contact" only, and PX4's driver checks no identity value,
+so at the crowded address 0x0C it could not be told from other chips),
+VCM1193L (no datasheet found; PX4's driver contradicts itself on the
+required start pattern of `CNTL2` and has no data-ready flag). SBUS, W25Q, u-blox UBX and the MAX7456 / AT7456E
 already existed.
 
 ## Crazyflie link (`oxi-crtp`)
