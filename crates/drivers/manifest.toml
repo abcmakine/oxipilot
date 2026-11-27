@@ -103,6 +103,30 @@ module = "imu::icm20608g"
 bus    = "spi"
 tier   = 1
 [[imu]]
+id     = "icm42605"
+module = "imu::icm426xx::icm42605"   # ICM-426xx map, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "icm40609d"
+module = "imu::icm426xx::icm40609d"   # ICM-426xx map, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "iim42652"
+module = "imu::icm426xx::iim42652"   # ICM-426xx map, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "iim42653"
+module = "imu::icm426xx::iim42653"   # ICM-426xx map, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
 id     = "mpu6500"
 module = "imu::mpu6500"
 bus    = "spi"

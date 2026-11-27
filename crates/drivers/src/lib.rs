@@ -13,7 +13,7 @@
 //!
 //! | Family | Contract | Drivers |
 //! |---|---|---|
-//! | [`imu`] | [`Imu`] | `icm42688p`, `bmi088`, `mpu6000`, `icm20602`, `icm20948`, `icm20649`, `icm20608g`, `icm20689`, `iam20680hp`, `mpu6500`, `mpu9250` (+ `mock` for tests) |
+//! | [`imu`] | [`Imu`] | `icm42688p`, `bmi088`, `mpu6000`, `icm20602`, `icm20948`, `icm20649`, `icm20608g`, `icm20689`, `iam20680hp`, `mpu6500`, `mpu9250`, `icm42605`, `icm40609d`, `iim42652`, `iim42653` (+ `mock` for tests) |
 //! | [`baro`] | [`Baro`] | `dps310`, `bmp280`, `bmp388`, `ms5611` |
 //! | [`mag`] | [`Mag`] | `qmc5883l`, `ist8310`, `lis3mdl`, `hmc5883l`, `ak09916` (I2C, or SPI inside an ICM-20948), `rm3100` (+ [`mag::probe`]) |
 //!
