@@ -136,6 +136,32 @@ its "BC7f notes". The `mcu-stm32h743` feature brings the tier-1 drivers
 with it (the Cube's IMUs are tier 1), so `--features tier0,...` builds
 them too.
 
+**One bench command** (DL-new-flash). `bash tools/bench/cube-flash.sh`
+does the steps above and loads the result without a replug:
+
+1. the board image (`boardlint`), the H7 firmware, `llvm-objcopy` (from the
+   pinned toolchain's `llvm-tools`, not PATH), `fwstamp apj`;
+2. `tools/bench/cube-pack.pl`: the raw image out of the `.apj`, and the
+   CRC the bootloader will compute over its whole application area (the
+   image padded with `0xFF` to `image_maxsize`), and the board id, beside
+   it in `target/flash/oxipilot-cube-orange.*`; the ELF copy and
+   `target/h7.dis` too;
+3. `tools/bench/cube-load.ps1`: closes OxiDeck (it holds the port), sends
+   the running firmware a MAVLink 2 `COMMAND_LONG`
+   `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` with `param1 = 3` (stay in the
+   bootloader; the 45-byte frame is built in the script), and
+   `tools/bench/bl-load.ps1` takes the bootloader's new port: board id,
+   erase, program, the bootloader's CRC against the expected one, start.
+   A CRC mismatch leaves the board in its bootloader. Windows blocks local
+   PowerShell scripts by default; the command runs these two with
+   `-ExecutionPolicy Bypass` for that one process.
+
+`--pack-only` stops after step 2 and opens no port; `--dry-run` loads
+nothing (the bootloader is only asked who it is); `--port COM7` names the
+firmware's MAVLink port and `--oxideck <exe>` reopens OxiDeck on it with
+MCP commands afterwards. Loading is the coordinator's: a working session
+runs `--pack-only` at most.
+
 The firmware first started on the Cube on 2026-11-26 (ADR-0033 "BC7g
 notes"): it enumerates about 0.5 s after the bootloader hands over, the
 loop runs at 1 kHz without overruns, and a reboot command

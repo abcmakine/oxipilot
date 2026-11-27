@@ -7,8 +7,14 @@
 # ADRs are enforced here. The same script runs both on GitHub Actions and
 # locally:
 #
-#     bash tools/ci/kapilar.sh            # all gates
+#     bash tools/ci/kapilar.sh            # all gates (the tier "full")
 #     bash tools/ci/kapilar.sh bagimlilik # only one
+#     bash tools/ci/kapilar.sh firmware   # a tier: quick, core, firmware,
+#                                         # boot, boards, protocols, docs, full
+#     bash tools/ci/kapilar.sh --dry-run core   # the gates a name runs
+#
+# The tier "docs" (docs bicim) also takes the name of the docs gate: a
+# change touching only docs/ and *.md files runs it.
 #
 # Gates: bicim, lint, test, loom, nostd, bagimlilik, lisans, yasakli, unsafe, boyut, hotpath,
 # h7, senaryo, boardlint, docs, jsbsim, oxiboot
@@ -550,6 +556,15 @@ kapi_docs() {
     else
         fail "docs: mdbook not installed (cargo install mdbook --locked --version 0.4.40)"
     fi
+    # Placeholder decision-log ids: a branch may hold them, consistent; the
+    # coordinator sets DOCS_FINAL=1 before a merge, after dl-assign.sh.
+    if [[ "${DOCS_FINAL:-0}" == 1 ]]; then
+        bash tools/ci/dl-assign.sh --final ||
+            fail "docs: placeholder decision-log ids left (DOCS_FINAL=1): run tools/ci/dl-assign.sh"
+    else
+        bash tools/ci/dl-assign.sh --check ||
+            fail "docs: placeholder decision-log ids are inconsistent"
+    fi
 }
 
 kapi_jsbsim() {
@@ -657,14 +672,58 @@ kapi_oxiboot() {
 }
 
 ALL_GATES=(bicim lint test loom nostd bagimlilik lisans yasakli unsafe boyut hotpath h7 senaryo boardlint docs jsbsim oxiboot)
-SELECTED=("$@")
-[[ ${#SELECTED[@]} -eq 0 ]] && SELECTED=("${ALL_GATES[@]}")
+# Tiers: named sets of gates (decision of 2026-11-27). One per area of
+# CLAUDE.md's Areas table; `docs` is the docs gate with bicim, enough for a
+# change that touches only docs/ and *.md files; `full` is every gate.
+tier_gates() {
+    case "$1" in
+    quick) echo "bicim lint test" ;;
+    core) echo "bicim lint test nostd hotpath senaryo yasakli" ;;
+    firmware) echo "bicim lint test boyut hotpath h7 unsafe boardlint" ;;
+    boot) echo "bicim lint test oxiboot unsafe nostd" ;;
+    boards) echo "bicim lint test boardlint" ;;
+    protocols) echo "bicim lint test nostd loom" ;;
+    docs) echo "docs bicim" ;;
+    full) echo "${ALL_GATES[*]}" ;;
+    *) return 1 ;;
+    esac
+}
+TIERS="quick core firmware boot boards protocols docs full"
+
+DRY_RUN=0
+ARGS=()
+for a in "$@"; do
+    if [[ "$a" == --dry-run ]]; then DRY_RUN=1; else ARGS+=("$a"); fi
+done
+[[ ${#ARGS[@]} -eq 0 ]] && ARGS=(full)
+
+# Names expand to gates, in order, each gate once.
+SELECTED=()
+for a in "${ARGS[@]}"; do
+    if gates="$(tier_gates "$a")"; then
+        read -r -a expanded <<<"$gates"
+    else
+        expanded=("$a")
+    fi
+    for g in "${expanded[@]}"; do
+        [[ " ${SELECTED[*]} " == *" $g "* ]] || SELECTED+=("$g")
+    done
+done
+
+if [[ $DRY_RUN == 1 ]]; then
+    for k in "${SELECTED[@]}"; do
+        declare -F "kapi_$k" >/dev/null || fail "unknown gate: $k (valid: ${ALL_GATES[*]}; tiers: $TIERS)"
+    done
+    printf 'dry run: %s -> %s\n' "${ARGS[*]}" "${SELECTED[*]}"
+    [[ ${#FAILURES[@]} -eq 0 ]] || exit 1
+    exit 0
+fi
 
 for k in "${SELECTED[@]}"; do
     if declare -F "kapi_$k" >/dev/null; then
         "kapi_$k"
     else
-        fail "unknown gate: $k (valid: ${ALL_GATES[*]})"
+        fail "unknown gate: $k (valid: ${ALL_GATES[*]}; tiers: $TIERS)"
     fi
 done
 

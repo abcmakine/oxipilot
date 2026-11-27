@@ -12,7 +12,9 @@ Context is the cost: every turn re-reads the whole session. So:
    conversation with the owner, the hardware and the merges. Work that
    stands on its own goes to a worker session with a brief and is closed
    when it reports. Small things (a few commands, one file) stay where
-   they are: a new session pays to rebuild its context.
+   they are: a new session pays to rebuild its context. Consecutive jobs
+   in the same area go to the same worker session, not a new one
+   (DL-new-sessions).
 2. **A brief names its files.** Area (table below), the files or folders
    to read and to change, the ADR or decision-log row it rests on, what
    done looks like, which gates to run. A worker does not read outside
@@ -31,29 +33,42 @@ Context is the cost: every turn re-reads the whole session. So:
 5. **Keep output small.** Pipe builds, tests and gates through `tail` or
    `grep`; write long output to a file under `target/` and read the part
    that matters.
-6. **Gates.** A worker runs its area's gates. All 17 are run once, by the
-   coordinator, before a merge. Read an area's traps (below, and the
-   area's own `CLAUDE.md`) before the first run, not after it fails.
+6. **Gates.** A worker runs its area's tier: `bash tools/ci/kapilar.sh
+   <tier>` with the tier of the Areas table below (`quick` is
+   `bicim lint test`; a change touching only `docs/` and `*.md` files runs
+   `docs`, which is `docs bicim`; `--dry-run` lists the gates). All 17
+   (`full`, the default) are run once, by the coordinator, before a merge,
+   with `DOCS_FINAL=1` after `tools/ci/dl-assign.sh` (DL-new-tiers). Read
+   an area's traps (below, and the area's own `CLAUDE.md`) before the
+   first run, not after it fails.
 7. **Hardware is the coordinator's alone.** A worker never flashes, arms,
    sends a command to a board, or opens a serial or Bluetooth port.
+   **Bench before polish** (DL-new-bench): a worker whose change runs on a
+   board reports as soon as its area gates pass, so the coordinator can
+   test it on the board first; PR text and book polish come after the
+   bench result. Nothing that runs on a board is merged before it has been
+   seen on that board, or its PR says plainly that it was not. The Cube's
+   bench command is `bash tools/bench/cube-flash.sh` (`--pack-only` opens
+   no port).
 8. **A worker's report is short:** what changed (files), what was run and
    its result, what is not done or not verified. No retelling.
 
 ### Areas
 
-Every area also runs `bicim`, `lint` and `test`.
+Every area but Docs also runs `bicim`, `lint` and `test`. The tier runs them
+all: `bash tools/ci/kapilar.sh <tier>`.
 
-| Area | Paths | Its gates | Read first |
+| Area | Paths | Tier: its gates | Read first |
 |---|---|---|---|
-| Core | `crates/core-*`, `crates/params`, `crates/report`, `tools/paramgen`, `tools/magtable` | `nostd`, `hotpath`, `senaryo`, `yasakli` | the ADR in the brief; book `subsystems/` page of the topic |
-| Firmware and platform | `crates/firmware`, `crates/platform-embassy`, `crates/hal`, `crates/drivers`, `crates/osd`, `crates/esc`, `crates/platform-host` and `crates/platform-hil` (empty placeholders), `tools/fwstamp`, `tools/hotpath`, `tools/sizecheck`, `tools/blprobe` | `boyut`, `hotpath`, `h7`, `unsafe`, `boardlint` | `crates/firmware/CLAUDE.md` |
-| Bootloader | `crates/oxiboot` (own workspace; its logic is host-tested) | `oxiboot`, `unsafe`, `nostd` | ADR-0042; book `subsystems/oxiboot.md` |
-| Boards | `boards/`, `mcu/`, `crates/board`, `tools/boardlint` | `boardlint` | book `guides/add-board.md` |
-| Protocols | `crates/mavlink`, `crates/crtp`, `crates/plain*`, `crates/bus` | `nostd`, `loom` | book `reference/mavlink.md` |
-| Log and replay | `crates/log`, `tools/logdec`, `tools/logget`, `tools/replay` | - | book `subsystems/log-and-replay.md` |
-| Simulation | `sim/*`, `scenarios/`, `tools/msp-bench` | `senaryo`, `jsbsim` | book `architecture/validation.md` |
-| Docs | `docs/`, the `CLAUDE.md` files | `docs` | - |
-| Gates | `tools/ci` (the coordinator's: a worker proposes a gate change in its report) | all | book `reference/gates.md` |
+| Core | `crates/core-*`, `crates/params`, `crates/report`, `tools/paramgen`, `tools/magtable` | `core`: `nostd`, `hotpath`, `senaryo`, `yasakli` | the ADR in the brief; book `subsystems/` page of the topic |
+| Firmware and platform | `crates/firmware`, `crates/platform-embassy`, `crates/hal`, `crates/drivers`, `crates/osd`, `crates/esc`, `crates/platform-host` and `crates/platform-hil` (empty placeholders), `tools/fwstamp`, `tools/hotpath`, `tools/sizecheck`, `tools/blprobe`, `tools/bench` | `firmware`: `boyut`, `hotpath`, `h7`, `unsafe`, `boardlint` | `crates/firmware/CLAUDE.md` |
+| Bootloader | `crates/oxiboot` (own workspace; its logic is host-tested) | `boot`: `oxiboot`, `unsafe`, `nostd` | ADR-0042; book `subsystems/oxiboot.md` |
+| Boards | `boards/`, `mcu/`, `crates/board`, `tools/boardlint` | `boards`: `boardlint` | book `guides/add-board.md` |
+| Protocols | `crates/mavlink`, `crates/crtp`, `crates/plain*`, `crates/bus` | `protocols`: `nostd`, `loom` | book `reference/mavlink.md` |
+| Log and replay | `crates/log`, `tools/logdec`, `tools/logget`, `tools/replay` | `quick` | book `subsystems/log-and-replay.md` |
+| Simulation | `sim/*`, `scenarios/`, `tools/msp-bench` | `quick`, then `senaryo`, `jsbsim` | book `architecture/validation.md` |
+| Docs | `docs/`, the `CLAUDE.md` files | `docs`: `docs`, `bicim` (no `lint`, `test`) | - |
+| Gates | `tools/ci` (the coordinator's: a worker proposes a gate change in its report) | `full` | book `reference/gates.md` |
 | Ground station | separate repo `abcmakine/oxideck` (ADR-0011) | its own | contract is MAVLink 2 |
 
 ## Where to look
@@ -115,7 +130,10 @@ cd crates/firmware && cargo build --release  # F405 binary
 cargo run --release -p sim-runner -- --alt 10 --duration 3   # SITL
 cargo run --release -p sim-runner -- --scenario scenarios   # TOML scenarios (0 passed / 1 failed / 2 invalid)
 cargo run --release -p replay -- target/u.oxl   # re-run a log in the core
-bash tools/ci/kapilar.sh [gate...]           # all 17 gates, or just the named ones
+bash tools/ci/kapilar.sh [gate|tier...]    # all 17 gates (full), or the named gates and tiers
+bash tools/ci/kapilar.sh --dry-run core    # the gates a tier runs, none run
+bash tools/ci/dl-assign.sh                  # coordinator, before a merge: ids for the `DL-new` rows
+bash tools/bench/cube-flash.sh --pack-only  # Cube image built and packed (the load is the coordinator's)
 bash tools/ci/panic-lints.sh                 # panic-lint hits per core crate (a count, not a gate)
 cd crates/oxiboot && cargo test              # OxiBoot's logic on the host
 cd crates/oxiboot && cargo build --release --target thumbv7em-none-eabihf   # OxiBoot for the F405
@@ -129,7 +147,9 @@ firmware for `boards/cube-orange.toml` and checks its size). GitHub Actions is o
 
 In every work package the relevant page of the developer book is updated in
 the same PR, and every decision gets a row in `docs/decisions/` (the file of its hundred)
-and a line in the index `docs/decision-log.md`. The
+and a line in the index `docs/decision-log.md`, with the id `DL-new` (see the
+rules at the top of the log; DL-new-records); only an architectural change
+gets an ADR. The
 parameter page is generated: `cargo run -p paramgen -- --write
 docs/book/src/reference/parameters.md`. The `docs` gate checks both.
 
@@ -177,6 +197,8 @@ docs/book/src/reference/parameters.md`. The `docs` gate checks both.
   `hotpath` to ask for its baseline. The firmware reads fields
   (`table.vtx.power_mw`) and changes when a field it reads is renamed.
 - **A new `static` in the firmware or the platform layer** is listed in
-  `crates/firmware/tasks.toml`, and two tests carry the totals:
-  `tools/boardlint/tests/boards.rs` (statics) and
-  `crates/board/src/placement/tests.rs` (per class).
+  `crates/firmware/tasks.toml`, and nothing else: no test holds a total
+  (DL-new-totals). `boardlint --statics` refuses a static that is not
+  listed and a listed one that the sources do not have; the tests in
+  `tools/boardlint/tests/boards.rs` and `crates/board/src/placement/tests.rs`
+  compare its counts with the manifest.

@@ -476,11 +476,29 @@ fn the_inventory_names_every_static_of_the_firmware_and_its_platform_layer() {
         &real_sources(),
     );
     assert_eq!(code, 0, "{output}");
-    assert!(
-        output.contains("shared-state inventory: 217 statics: 16 topics,"),
-        "{output}"
-    );
     assert!(!output.contains("INCOMPLETE"), "{output}");
+    // The totals are not written here (parallel branches add statics): the
+    // summary line must agree with the manifest, and every static the
+    // sources have is a topic or a listed one (the run's exit code above
+    // says that no listed static is missing from the sources).
+    let line = output
+        .lines()
+        .find(|l| l.contains("shared-state inventory:"))
+        .unwrap_or_else(|| panic!("no inventory line: {output}"));
+    let numbers: Vec<usize> = line
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|w| !w.is_empty())
+        .map(|w| w.parse().unwrap())
+        .collect();
+    let [statics, topics, single, image, rework, constant] = numbers[..] else {
+        panic!("unexpected inventory line: {line}");
+    };
+    let text = std::fs::read_to_string(repo_root().join("crates/firmware/tasks.toml")).unwrap();
+    let m = oxi_board::placement::TaskManifest::parse(&text).unwrap();
+    let listed: usize = m.shared.iter().map(|s| s.statics.len()).sum();
+    assert_eq!(topics, m.topic.len(), "{line}");
+    assert_eq!(single + image + rework + constant, listed, "{line}");
+    assert_eq!(statics, topics + listed, "{line}");
 }
 
 #[test]

@@ -58,11 +58,25 @@ that changes is updated in place with the reason, not silently.
 The ADR files are in the repository: `docs/adr/` (file names are still
 Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).
 
-Decisions smaller than an ADR (scope, order, a choice between two ways of
-doing a package), and who took them, are listed in the decision log, one row
-each, pointing at the ADR or book page that carries the reasoning. The
+An ADR is written only for an architectural change (DL-new-records). Every
+other decision (scope, order, a choice between two ways of doing a
+package, a process rule), and who took it, is one row of the decision log,
+pointing at the ADR or book page that carries the reasoning, if any. The
 rows are in `docs/decisions/`, one file per hundred ids; `docs/decision-log.md`
 is the index and holds the rules for writing a row (DL294).
+
+A working session does not choose ids. It writes its row, the row's index
+line and every reference with the placeholder `DL-new`; a branch with more
+than one new row gives each a label, `DL-new-<label>` (lower-case letters
+and digits), the same in the row, the index line and the references. The
+coordinator runs `bash tools/ci/dl-assign.sh` on the branch before the
+merge: each placeholder row, in order, gets the next free id after the
+highest on `origin/main`, the placeholders are replaced in the rows, the
+index lines and every file the branch changed, and the rows move to their
+hundred's file and section. The `docs` gate accepts placeholders on a
+branch when they are consistent and refuses any with `DOCS_FINAL=1`, which
+the coordinator sets before the merge. A placeholder written right after a
+backtick is the placeholder's name in prose and is never replaced.
 
 Plan conformance: at the start of each work package the relevant ADRs and
 the plan are checked, and a deviation is stated **before** code is
