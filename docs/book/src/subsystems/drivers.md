@@ -27,6 +27,11 @@ in the one F405 image (manifest tier 0) or only in host builds (tier 1).
 | IMU | ICM-20608-G (`icm20608g`) | SPI | host tests only | no | - |
 | IMU | ICM-20689 (`icm20689`) | SPI | host tests only | no | - |
 | IMU | IAM-20680HP (`iam20680hp`) | SPI | host tests only | no | - |
+| IMU | ICM-42605 (`icm42605`), ICM-40609-D (`icm40609d`), IIM-42652 (`iim42652`), IIM-42653 (`iim42653`): one module, `imu::icm426xx` | SPI | host tests only | no | - |
+| IMU | ICM-42670-P (`icm42670p`) | SPI | host tests only | no | - |
+| IMU | LSM6DSV16X / LSM6DSV32X (`lsm6dsv`) | SPI | host tests only | no | - |
+| IMU | LSM9DS1 (`lsm9ds1`), accel and gyro | SPI | host tests only | no | - |
+| IMU | ADIS16470 (`adis16470`), ADIS16477 (`adis16477`), ADIS16507 (`adis16507`): one module, `imu::adis16xxx` | SPI | host tests only | no | - |
 | Barometer | DPS310 (`dps310`) | I2C | verified on a board | yes | GEPRC F405, I2C2, 32 Hz |
 | Barometer | BMP280 (`bmp280`) | I2C | host tests only | yes | selectable from the board image |
 | Barometer | BMP388 / BMP390 (`bmp388`) | I2C | host tests only | yes | Crazyflie, by the same `setup_baro` (build only) |
@@ -217,6 +222,50 @@ refused, a not-ready sample, a raw value converted to the expected one.
 - **ICM-20608-G** (`imu::icm20608g`): the MPU-6000 map; identity 0xAF, temperature raw / 326.8 + 25 °C, accel and temperature path reset.
 - **ICM-20689** (`imu::icm20689`): the MPU-6000 map; identity 0x98, temperature raw / 326.8 + 25 °C.
 - **IAM-20680HP** (`imu::iam20680hp`): the MPU-6000 map; identity 0xF8, temperature raw / 326.8 + 25 °C.
+- **ICM-426xx family** (`imu::icm426xx`, one submodule and manifest id
+  per chip): the ICM-42688-P's bank-0 map, which keeps its own tier-0
+  module. Soft reset, 1 ms, identity (ICM-42605 0x42, ICM-40609-D 0x3B,
+  IIM-42652 0x6F, IIM-42653 0x56), full-scale code 000 (each chip's
+  widest: ±2000 °/s or ±4000 °/s on the IIM-42653, ±16 g or ±32 g on the
+  ICM-40609-D and IIM-42653), 1 kHz, low-noise; data-ready flag, then 14
+  bytes; the reset value 0x8000 is not a sample.
+- **ICM-42670-P** (`imu::icm42670p`): its own map (soft reset through
+  `SIGNAL_PATH_RESET`, configuration at 0x1F..0x21, data from 0x09),
+  ±2000 °/s, ±16 g, 1600 Hz, temperature raw / 128 + 25 °C. The
+  data-ready register (`INT_STATUS_DRDY` 0x39) is from the author's
+  knowledge of the TDK map, since PX4 reads the FIFO only: to be checked
+  on a board first.
+- **LSM6DSV16X / LSM6DSV32X** (`imu::lsm6dsv`): identity 0x70 for both;
+  after a software reset (both sensors powered down first, `SW_RESET`
+  polled 1 ms apart) `CTRL8` bit 2 says which part it is: 16X ±2000 °/s
+  (70 m°/s per count) and ±16 g, 32X ±4000 °/s (140 m°/s) and ±32 g;
+  960 Hz; gyro data-ready, then 14 little-endian bytes.
+- **LSM9DS1** (`imu::lsm9ds1`): the accel and gyro part (identity 0x68)
+  behind its own chip select; reset, 100 ms, I2C off at once, 952 Hz,
+  ±2000 °/s (70 m°/s), ±16 g (0.732 mg); temperature, status and gyro in
+  one burst, then the accelerometer. Its magnetometer is not read.
+- **ADIS16470 / ADIS16477 / ADIS16507** (`imu::adis16xxx`): the 16-bit
+  word protocol (a read answers in the next word, 16 µs stall between
+  words), software reset and its recovery time, `PROD_ID` check, the
+  gyro model from `RANG_MDL` on the 16477 and 16507; one 176-bit burst
+  per sample, refused when `DATA_CNTR` did not move, the checksum does
+  not add up or `DIAG_STAT` is set. ±40 g at 800 counts per g. Tested
+  against a simulated ADIS bus in the module's tests.
+
+**Not in this batch, and why.** ICM-45686: PX4 reads its FIFO only, and
+the data-register layout and data-ready status outside the FIFO were not
+in the sources read. BMI055 and BMI085: two dies behind two chip selects
+on SPI, and the manifest's SPI factory hands a driver one device (the
+BMI088 has `new_spi` outside the factory for that reason); BMI270 as
+before (Bosch's configuration file). L3GD20, FXAS21002C (gyro only) and
+LSM303D, FXOS8701CQ (accelerometer and compass): one chip cannot fill an
+IMU sample, and pairing two chips is not something the IMU contract
+expresses. ADIS16448 (CRC-16 burst with a compass and barometer),
+ADIS16497 (320-bit burst, paged map), ADIS1650x other than the 16507 and
+ADIS1657x (32-bit bursts), SCH16T and IIM-20670 (48-bit and 32-bit
+CRC-framed protocols, the IIM-20670 with an unlock sequence for its
+ranges): each needs more than this batch had room for, not a contract
+change.
 
 ## Crazyflie link (`oxi-crtp`)
 
