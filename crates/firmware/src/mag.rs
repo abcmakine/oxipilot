@@ -145,6 +145,22 @@ fn chip_name(code: u8) -> &'static str {
         5 => "ak09916",
         #[cfg(feature = "tier1")]
         6 => "rm3100",
+        #[cfg(feature = "tier1")]
+        7 => "ak09940a",
+        #[cfg(feature = "tier1")]
+        8 => "ak8963",
+        #[cfg(feature = "tier1")]
+        9 => "ist8308",
+        #[cfg(feature = "tier1")]
+        10 => "qmc5883p",
+        #[cfg(feature = "tier1")]
+        11 => "iis2mdc",
+        #[cfg(feature = "tier1")]
+        12 => "lsm303agr",
+        #[cfg(feature = "tier1")]
+        13 => "mmc5983ma",
+        #[cfg(feature = "tier1")]
+        14 => "bmm150",
         _ => "?",
     }
 }
@@ -207,6 +223,22 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
                 MagDevice::Ak09916(_) | MagDevice::Ak09916Spi(_) => 5,
                 #[cfg(feature = "tier1")]
                 MagDevice::Rm3100(_) => 6,
+                #[cfg(feature = "tier1")]
+                MagDevice::Ak09940a(_) => 7,
+                #[cfg(feature = "tier1")]
+                MagDevice::Ak8963(_) => 8,
+                #[cfg(feature = "tier1")]
+                MagDevice::Ist8308(_) => 9,
+                #[cfg(feature = "tier1")]
+                MagDevice::Qmc5883p(_) => 10,
+                #[cfg(feature = "tier1")]
+                MagDevice::Iis2mdc(_) => 11,
+                #[cfg(feature = "tier1")]
+                MagDevice::Lsm303agr(_) => 12,
+                #[cfg(feature = "tier1")]
+                MagDevice::Mmc5983ma(_) => 13,
+                #[cfg(feature = "tier1")]
+                MagDevice::Bmm150(_) => 14,
                 MagDevice::__Never(n, _) => match *n {},
             },
             Ordering::Relaxed,

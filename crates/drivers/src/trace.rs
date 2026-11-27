@@ -10,6 +10,8 @@
 //! > D 1000000            # SPI only: a transaction that only delays 1 ms
 //! > @0x69 R 0x00 -> 0x0F # I2C only: this line is for address 0x69
 //! > @0x68 N              # I2C only: any transfer to 0x68 is not acknowledged
+//! > R 0xEF 0xC8 -> 0x08   # I2C only: write [0xEF, 0xC8], read 1 byte
+//! > R -> 0x01 0x02       # I2C only: a plain read of 2 bytes, nothing written
 //! ```
 //!
 //! The `@addr` prefix lets one I2C trace cover a chip that answers on two
@@ -34,6 +36,8 @@ use oxi_hal::spi::{self, Operation, SpiDevice};
 
 /// Maximum data bytes on one line.
 pub const MAX_BYTES: usize = 32;
+/// Maximum bytes written before an I2C read on one line.
+const MAX_WRITTEN: usize = 4;
 
 /// First deviation from the trace. `line` is the 1-based trace line.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,6 +97,9 @@ struct Step {
     /// I2C address of this line (`@addr`); `None`: the player's address.
     addr: Option<u8>,
     reg: u8,
+    /// I2C reads: the bytes written before the read (`reg` is the first).
+    written: [u8; MAX_WRITTEN],
+    written_len: usize,
     delay_ns: u32,
     data: [u8; MAX_BYTES],
     len: usize,
@@ -101,6 +108,10 @@ struct Step {
 impl Step {
     fn data(&self) -> &[u8] {
         &self.data[..self.len]
+    }
+
+    fn written(&self) -> &[u8] {
+        &self.written[..self.written_len]
     }
 }
 
@@ -191,6 +202,8 @@ fn parse(text: &str, line: usize) -> Option<Step> {
         dir,
         addr,
         reg: 0,
+        written: [0; MAX_WRITTEN],
+        written_len: 0,
         delay_ns: 0,
         data: [0; MAX_BYTES],
         len: 0,
@@ -203,9 +216,19 @@ fn parse(text: &str, line: usize) -> Option<Step> {
         Dir::Nack => return tok.next().is_none().then_some(step),
         Dir::Write | Dir::Read => {}
     }
-    step.reg = byte(tok.next()?)?;
-    if dir == Dir::Read && tok.next()? != "->" {
-        return None;
+    if dir == Dir::Read {
+        // Bytes up to `->` are written first (one for a register read).
+        loop {
+            let t = tok.next()?;
+            if t == "->" {
+                break;
+            }
+            *step.written.get_mut(step.written_len)? = byte(t)?;
+            step.written_len += 1;
+        }
+        step.reg = step.written[0];
+    } else {
+        step.reg = byte(tok.next()?)?;
     }
     for t in tok {
         *step.data.get_mut(step.len)? = byte(t)?;
@@ -342,8 +365,16 @@ impl i2c::I2c for TraceI2c<'_> {
                     (Dir::Write, [i2c::Operation::Write(w)]) => {
                         w.first() == Some(&step.reg) && &w[1..] == step.data()
                     }
+                    (Dir::Read, [i2c::Operation::Read(r)]) => {
+                        let ok = step.written_len == 0 && r.len() == step.len;
+                        if ok {
+                            source[..step.len].copy_from_slice(step.data());
+                            source_len = step.len;
+                        }
+                        ok
+                    }
                     (Dir::Read, [i2c::Operation::Write(w), i2c::Operation::Read(r)]) => {
-                        let ok = *w == [step.reg] && r.len() == step.len;
+                        let ok = *w == step.written() && r.len() == step.len;
                         if ok {
                             source[..step.len].copy_from_slice(step.data());
                             source_len = step.len;
@@ -358,7 +389,8 @@ impl i2c::I2c for TraceI2c<'_> {
             // goes on (not a deviation).
             return Err(TraceError);
         }
-        if let [i2c::Operation::Write(_), i2c::Operation::Read(r)] = ops {
+        if let [i2c::Operation::Write(_), i2c::Operation::Read(r)] | [i2c::Operation::Read(r)] = ops
+        {
             r.copy_from_slice(&source[..source_len]);
         }
         Ok(())
