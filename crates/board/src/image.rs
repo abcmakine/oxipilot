@@ -1659,7 +1659,7 @@ mod tests {
 
     #[test]
     fn the_cubes_uart7_carries_the_traffic_receiver_by_default() {
-        // DL311: the board file's default reaches the image, and the image's
+        // DL-new-adsb6: the board file's default reaches the image, and the image's
         // name resolves to the traffic role the firmware starts.
         for uid in ["cube-orange", "cube-orange-plus"] {
             let img = image_of_board(uid);

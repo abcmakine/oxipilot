@@ -126,10 +126,10 @@ makes no decision on traffic: no warning, no action, no arming check.
 | Direction | a full MAVLink link: the receiver also gets PX4's minimal stream | receive only: the receiver needs nothing from the vehicle, and the bytes stay off a 57600 link |
 | Versions | MAVLink 1 and 2 | MAVLink 1 and 2 on the traffic port (`TrafficParser`); the ground station links stay MAVLink 2 (`Parser`, without the traffic code) |
 | Forwarding | `ADSB_VEHICLE` stream, 5 Hz (1 Hz in its low-bandwidth set), every queued report while the link has room, simulated dropped; queue of 16 | the same: 5 Hz on USB, 1 Hz on the radio, at most 16 / 2 a pass, simulated dropped, ring of 16 |
-| Presence | a `MAV_TYPE_ADSB` heartbeat; reports from that receiver's component also count; silent after 3 s: "Traffic avoidance system lost" (critical), "... regained" (info); absent in its health report, warned only with `COM_TRAFF_AVOID` on (default 0) | the same rule and time, shown only in the rotation line below, and only once anything came on the port; no STATUSTEXT on loss or return, nothing to the core or the log (DL306, DL310) |
+| Presence | a `MAV_TYPE_ADSB` heartbeat; reports from that receiver's component also count; silent after 3 s: "Traffic avoidance system lost" (critical), "... regained" (info); absent in its health report, warned only with `COM_TRAFF_AVOID` on (default 0) | the same rule and time, shown only in the rotation line below, and only once anything came on the port; no STATUSTEXT on loss or return, nothing to the core or the log (DL-new-adsb1, DL-new-adsb5) |
 | Report identity | a report refreshes presence when its system id is the vehicle's own and its component the receiver's | when its system and component ids are the receiver heartbeat's: the port carries only the receiver |
-| Decisions | detect and avoid, `COM_TRAFF_AVOID` | none, for now (stages 3 to 5 of the research); whatever comes later stays off without a receiver (DL306) |
-| Boards without a receiver | the code is in every build | not built: only a board file with a `traffic` port sets `cfg(oxi_traffic)` (DL312), so the F405 carries none of it |
+| Decisions | detect and avoid, `COM_TRAFF_AVOID` | none, for now (stages 3 to 5 of the research); whatever comes later stays off without a receiver (DL-new-adsb1) |
+| Boards without a receiver | the code is in every build | not built: only a board file with a `traffic` port sets `cfg(oxi_traffic)` (DL-new-adsb7), so the F405 carries none of it |
 
 The rotation has one more line once anything came on the port:
 `adsb7 1248B ok47 fwd0 sim0 unk47 crc0 FD/10003 hb`: bytes received,
@@ -146,7 +146,7 @@ second, a message with id 203 that no published MAVLink dialect defines
 (checked: every dialect of the `mavlink` 0.19.1 crate, and the current
 `mavlink/mavlink` repository's `uAvionix.xml`, ids 10001 to 10008). PX4
 does not define it either, so its parser drops it; ours skips it whole
-and counts it in `unk`, a diagnostic only (DL309). `sim` counts
+and counts it in `unk`, a diagnostic only (DL-new-adsb4). `sim` counts
 reports flagged `ADSB_FLAGS_SIMULATED` (a receiver's test target),
 which are dropped and never forwarded, as in PX4. Forwarding end to end
 needs a real aircraft in range: PX4's only traffic injector

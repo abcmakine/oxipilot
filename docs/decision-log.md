@@ -339,11 +339,11 @@ marked "not used" was not used on `main` when the log was split
 
 | Id | Date | Who | Decision (start of the row) |
 |---|---|---|---|
-| DL306 | 2026-11-27 | Owner | ADS-B scope: observation only, for now; no burden on a user without a receiver, permanent ... |
-| DL307 | 2026-11-27 | Owner | board defaults: a board's file carries the defaults for what the board or its standard carrier brings; the user overrides by parameter ... |
-| DL308 | 2026-11-27 | Worker session adsb | a port role for an ADS-B receiver (Role::Traffic 6); SER7_FUNC and SER8_FUNC ... |
-| DL309 | 2026-11-27 | Worker session adsb | the traffic port is receive only, 57600, MAVLink 1 and 2; reports forwarded at 5 Hz / 1 Hz ... |
-| DL310 | 2026-11-27 | Worker session adsb | the receiver's presence follows PX4's rule but is not announced ... |
-| DL311 | 2026-11-27 | Worker session adsb | the Cube Orange and Orange+ give UART7 the traffic role by default ... |
-| DL312 | 2026-11-27 | Worker session adsb | the receiver's code is built only for a board with a traffic port (cfg(oxi_traffic)) ... |
-| DL313 | 2026-11-27 | Owner | other projects' board definition files may be read for facts, one file at a time, logged; lifts DL290 ... |
+| DL-new-adsb1 | 2026-11-27 | Owner | ADS-B scope: observation only, for now; no burden on a user without a receiver, permanent ... |
+| DL-new-adsb2 | 2026-11-27 | Owner | board defaults: a board's file carries the defaults for what the board or its standard carrier brings; the user overrides by parameter ... |
+| DL-new-adsb3 | 2026-11-27 | Worker session adsb | a port role for an ADS-B receiver (Role::Traffic 6); SER7_FUNC and SER8_FUNC ... |
+| DL-new-adsb4 | 2026-11-27 | Worker session adsb | the traffic port is receive only, 57600, MAVLink 1 and 2; reports forwarded at 5 Hz / 1 Hz ... |
+| DL-new-adsb5 | 2026-11-27 | Worker session adsb | the receiver's presence follows PX4's rule but is not announced ... |
+| DL-new-adsb6 | 2026-11-27 | Worker session adsb | the Cube Orange and Orange+ give UART7 the traffic role by default ... |
+| DL-new-adsb7 | 2026-11-27 | Worker session adsb | the receiver's code is built only for a board with a traffic port (cfg(oxi_traffic)) ... |
+| DL-new-adsb8 | 2026-11-27 | Owner | other projects' board definition files may be read for facts, one file at a time, logged; lifts DL290 ... |

@@ -2,7 +2,7 @@
 //! ADS-B traffic receiver on the UART with the traffic role (`traffic` in
 //! the board file, or `SERn_FUNC` 6). Built only for a board whose file
 //! gives a port that role (`cfg(oxi_traffic)`, from `build.rs`): every
-//! other board carries none of this code (DL312).
+//! other board carries none of this code (DL-new-adsb7).
 //!
 //! [`task`] owns the port's receive side: it reads MAVLink 1 and 2 frames
 //! by DMA, follows the receiver (`oxi_mavlink::Receiver`) and publishes
