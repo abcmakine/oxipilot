@@ -377,3 +377,4 @@ marked "not used" was not used on `main` when the log was split
 | DL320 | 2026-11-27 | Worker session adsb | the Cube Orange and Orange+ give UART7 the traffic role by default ... |
 | DL321 | 2026-11-27 | Worker session adsb | the receiver's code is built only for a board with a traffic port (cfg(oxi_traffic)) ... |
 | DL322 | 2026-11-27 | Owner | other projects' board definition files may be read for facts, one file at a time, logged; lifts DL290 ... |
+| DL-new-drivers1 | 2026-11-27 | Owner | ArduPilot and Betaflight sensor driver files may be read for facts, one file at a time, logged; widens DL322 ... |

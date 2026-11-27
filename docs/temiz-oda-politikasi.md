@@ -35,6 +35,19 @@ This policy is read and accepted by everyone who contributes to the project.
    every read is logged below. Driver and flight code of projects other
    than PX4 stays off limits.
 
+7. **Sensor driver files, for facts** (owner, 2026-11-27, DL-new-drivers1;
+   widens rule 6 for sensor drivers). Besides the chip maker's datasheet
+   and PX4's drivers (BSD-3-Clause), ArduPilot's and Betaflight's sensor
+   driver files may be read, one file at a time from GitHub on the web
+   (raw file URLs; no clone, no archive, nothing saved into the
+   repository), for facts only: register addresses and values, the init
+   sequence and its order, delays, rate and range settings, scale
+   factors, known errata workarounds, identity values. Both projects are
+   GPLv3: translating their code would make ours a derived work, so no
+   code structure, expression, comment or identifier is taken; every
+   driver is written in our own architecture from the facts, and every
+   read is logged below. Flight code of those projects stays off limits.
+
 ## Reading log
 
 | Date | Person | Source read | Module written | Note |
