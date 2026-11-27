@@ -372,7 +372,7 @@ static WANT_REBOOT: AtomicBool = AtomicBool::new(false);
 /// Bench test: the control loop stops (spins) so the watchdog must reset.
 static HANG_TEST: AtomicBool = AtomicBool::new(false);
 static RESET: AtomicU8 = AtomicU8::new(0);
-/// Motor outputs found in the board image.
+/// Outputs the output stage drives (one past the last; ADR-0048 AO2).
 static MOTOR_COUNT: AtomicU8 = AtomicU8::new(0);
 /// `MAV_CMD_USER_1`: bench beep on every ESC, param1 = tone 1..=5; refused
 /// while armed (Oxipilot use, not a standard MAVLink meaning).
@@ -421,6 +421,11 @@ enum Starter {
 /// `board.app_offset` of a board not on a layout.
 mod layout {
     include!(concat!(env!("OUT_DIR"), "/layout.rs"));
+}
+/// The ground station's metadata of this image's board (ADR-0048 AO1),
+/// written by `build.rs`: the general file's CRC and URI.
+mod metadata {
+    include!(concat!(env!("OUT_DIR"), "/metadata.rs"));
 }
 // Task placement (ADR-0031), written by `build.rs` from `tasks.toml`, the
 // MCU file's cores and the board's `[placement]` (or the MCU default):
@@ -1279,9 +1284,9 @@ async fn main(_thread: Spawner) {
             image.as_ref().is_ok_and(|b| b.spin_reversed),
         )),
         board_outputs: MOTOR_COUNT.load(Ordering::Relaxed),
-        board_positions: image.as_ref().map_or(
-            core_autopilot::params::NO_BOARD_POSITIONS,
-            motors::board_positions,
+        board_functions: image.as_ref().map_or(
+            core_autopilot::params::NO_BOARD_FUNCTIONS,
+            motors::board_functions,
         ),
         platform_fault: platform_fault(),
         compliance: if bench {
@@ -1317,7 +1322,7 @@ async fn main(_thread: Spawner) {
             params: header_params,
             reset_cause: config.reset_cause,
             board_outputs: config.board_outputs,
-            board_positions: config.board_positions,
+            board_functions: config.board_functions,
             platform_fault: config.platform_fault,
         },
         log::Mode::from_param(i32::from(choice.mode)),
@@ -1895,7 +1900,7 @@ async fn mavlink_link(mut class: Transport) -> ! {
                             let mut t = TextBuf { b: [0; 50], n: 0 };
                             let _ = write!(
                                 t,
-                                "motors {} dshot frames {} edge spread {} ua {}",
+                                "motors {} frames {} edge spread {} ua {}",
                                 MOTOR_COUNT.load(Ordering::Relaxed),
                                 motors::FRAMES.load(Ordering::Relaxed),
                                 motors::EDGE_SPREAD_MAX.load(Ordering::Relaxed),
@@ -2499,6 +2504,14 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
             log::stream_command(c.command == cmd::LOGGING_START);
             result::ACCEPTED
         }
+    } else if c.command == cmd::REQUEST_MESSAGE {
+        // Only COMPONENT_METADATA is sent on request (ADR-0048 AO1);
+        // the streamed messages come anyway.
+        if metadata_requested(c) {
+            result::ACCEPTED
+        } else {
+            result::UNSUPPORTED
+        }
     } else if let Some(k) = core_command(c) {
         match k {
             Ok(command) => {
@@ -2586,6 +2599,9 @@ async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
         result::UNSUPPORTED
     };
     send_ack(c.command, r, class, seq).await;
+    if c.command == cmd::REQUEST_MESSAGE && r == result::ACCEPTED {
+        send_metadata(class, seq).await;
+    }
     if save && !armed && params::fits() {
         // Across a reset: the next boot erases and writes sector 10
         // before the control loop and the watchdog start.
@@ -2684,6 +2700,27 @@ impl Done {
 /// Whether the core's latest outputs say armed (none yet: not armed).
 pub(crate) fn is_armed() -> bool {
     OUTPUTS.latest().is_some_and(|o| o.is_armed())
+}
+
+/// `MAV_CMD_REQUEST_MESSAGE` for `COMPONENT_METADATA` (param1 397).
+fn metadata_requested(c: &CommandLong) -> bool {
+    #[allow(clippy::float_cmp, reason = "exact protocol value")]
+    let asked = c.param1 == 397.0;
+    asked
+}
+
+/// `COMPONENT_METADATA`: the general metadata file of this image's board,
+/// by URI and CRC-32 (written at build, ADR-0048 AO1).
+async fn send_metadata(class: &mut Transport, seq: &mut u8) {
+    let m = oxi_mavlink::ComponentMetadata {
+        time_boot_ms: u32::try_from(embassy_time::Instant::now().as_millis()).unwrap_or(u32::MAX),
+        file_crc: metadata::GENERAL_CRC,
+        uri: oxi_mavlink::Text100::from_text(metadata::GENERAL_URI),
+    };
+    let mut b = [0u8; MAX_FRAME_LEN];
+    let n = encode(&m, *seq, VEHICLE, &mut b);
+    *seq = seq.wrapping_add(1);
+    let _ = write(class, &b[..n]).await;
 }
 
 async fn send_ack(command: u16, r: u8, class: &mut Transport, seq: &mut u8) {

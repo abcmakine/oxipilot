@@ -458,6 +458,11 @@ pub struct OutputDef {
     /// `MOT_REV`, which reverses an ESC's motor.
     #[serde(default)]
     pub spin: Option<Spin>,
+    /// The printed name of each pin, in pin order (`AUX1`, `M3`), for the
+    /// ground station's actuator page (ADR-0048 AO1). Without it the pin
+    /// names are shown.
+    #[serde(default)]
+    pub labels: Option<Vec<String>>,
 }
 
 /// The rotors' turning direction against the frame table.

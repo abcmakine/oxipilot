@@ -187,6 +187,7 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         LogData::ID => Some(LogData::CRC_EXTRA),
         LogRequestEnd::ID => Some(LogRequestEnd::CRC_EXTRA),
         LoggingData::ID => Some(LoggingData::CRC_EXTRA),
+        ComponentMetadata::ID => Some(ComponentMetadata::CRC_EXTRA),
         _ => None,
     }
 }
@@ -1278,6 +1279,56 @@ msg!(
     }
 );
 
+/// A fixed 100-byte, NUL-padded text (`char[100]`, a URI).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Text100(pub [u8; 100]);
+
+impl Default for Text100 {
+    fn default() -> Self {
+        Self([0; 100])
+    }
+}
+
+impl Text100 {
+    /// From ASCII text; longer text is cut at 100 bytes.
+    #[must_use]
+    pub fn from_text(text: &str) -> Self {
+        let mut b = [0u8; 100];
+        for (d, s) in b.iter_mut().zip(text.bytes()) {
+            *d = s;
+        }
+        Self(b)
+    }
+
+    /// The text without padding; `None` if not UTF-8.
+    #[must_use]
+    pub fn as_str(&self) -> Option<&str> {
+        let end = self.0.iter().position(|&c| c == 0).unwrap_or(100);
+        core::str::from_utf8(&self.0[..end]).ok()
+    }
+
+    const fn to_le_bytes(self) -> [u8; 100] {
+        self.0
+    }
+    const fn from_le_bytes(b: [u8; 100]) -> Self {
+        Self(b)
+    }
+}
+
+msg!(
+    /// COMPONENT_METADATA (#397): where the component's general metadata
+    /// file is and its CRC-32 (ADR-0043 6.2, ADR-0048 AO1); sent when
+    /// `MAV_CMD_REQUEST_MESSAGE` asks for it.
+    ComponentMetadata, id = 397, crc = 182, len = 108, {
+        /// Time since boot, ms.
+        time_boot_ms: u32,
+        /// CRC-32 of the general metadata file.
+        file_crc: u32,
+        /// The general metadata file's URI.
+        uri: Text100,
+    }
+);
+
 msg!(
     /// LOG_REQUEST_LIST (#117): the ground asks for the log entries
     /// `start..=end` (`0..=0xFFFF`: all); answered with LOG_ENTRY.
@@ -1491,6 +1542,8 @@ pub mod cmd {
     pub const PREFLIGHT_REBOOT_SHUTDOWN: u16 = 246;
     /// `MAV_CMD_MISSION_START` (param1: first item).
     pub const MISSION_START: u16 = 300;
+    /// `MAV_CMD_REQUEST_MESSAGE`: param1 the message id to send once.
+    pub const REQUEST_MESSAGE: u16 = 512;
     /// COMPONENT_ARM_DISARM (param1: 1 arm, 0 disarm).
     pub const COMPONENT_ARM_DISARM: u16 = 400;
     /// `MAV_CMD_LOGGING_START`: start (Oxipilot: restart, header first)

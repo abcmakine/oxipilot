@@ -171,6 +171,7 @@ default = "traffic"
 [out.motor]
 pins = ["PE14", "PE13", "PE11", "PE9", "PD13", "PD14"]
 protocol = "pwm"
+labels = ["AUX1", "AUX2", "AUX3", "AUX4", "AUX5", "AUX6"]  # the case silkscreen, for the ground station (ADR-0048)
 
 [adc]  # power brick port (hwdef: ADC1 inputs 14 and 15)
 battery = "PA2"

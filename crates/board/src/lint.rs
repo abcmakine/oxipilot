@@ -678,6 +678,9 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
 
 /// Plain values: the application offset, the loop rate, output
 /// frequencies, UART extras.
+/// Longest `[out.*] labels` entry (the ground station's column).
+pub const MAX_LABEL: usize = 16;
+
 fn check_board_values(board: &BoardDef, mcu: &McuDef, r: &mut Report) {
     // The Cortex-M vector table sits on a boundary of its size rounded up
     // to a power of two: the MCU table's `vector_table_align`.
@@ -726,6 +729,33 @@ fn check_board_values(board: &BoardDef, mcu: &McuDef, r: &mut Report) {
                     _ => r.schema(format!(
                         "out.{name}.positions: {p} is not a frame position 1..8, or appears twice"
                     )),
+                }
+            }
+        }
+        if let Some(labels) = &o.labels {
+            if labels.len() != o.pins.len() {
+                r.schema(format!(
+                    "out.{name}.labels: {} entries for {} pins",
+                    labels.len(),
+                    o.pins.len()
+                ));
+            }
+            for l in labels {
+                if l.is_empty() || l.len() > MAX_LABEL || !l.is_ascii() {
+                    r.schema(format!(
+                        "out.{name}.labels: `{l}` must be 1..={MAX_LABEL} ASCII characters"
+                    ));
+                }
+                let n = board
+                    .out
+                    .values()
+                    .flat_map(|g| g.labels.iter().flatten())
+                    .filter(|x| *x == l)
+                    .count();
+                if n > 1 {
+                    r.schema(format!(
+                        "out.{name}.labels: `{l}` names more than one output"
+                    ));
                 }
             }
         }
@@ -1206,8 +1236,15 @@ fn solve_and_report(reqs: &[Request], r: &mut Report) {
             format!("{} (held by: {})", c.label, who.join(", "))
         })
         .collect();
+    // ADR-0048 2.4: the outputs on one timer share its counter, so its
+    // protocol and rate, across the motor and servo groups.
+    let hint = if bad.name.starts_with("out.") {
+        " (the outputs on one timer share one protocol and rate, in every [out.*] group)"
+    } else {
+        ""
+    };
     r.resource(format!(
-        "{}: no timer/DMA choice without a conflict; choices: {}",
+        "{}: no timer/DMA choice without a conflict{hint}; choices: {}",
         bad.name,
         detail.join("; ")
     ));
@@ -1632,6 +1669,54 @@ current = \"PC1\"");
             "{:?}",
             r.diagnostics
         );
+    }
+
+    #[test]
+    fn two_protocols_cannot_share_a_timer_across_groups() {
+        // PA0 and PA1 are both on TIM1: DShot motors and PWM servos there
+        // would need two protocols on one counter (ADR-0048 2.4).
+        let r = run("[out.motor]\npins = [\"PA0\"]\nprotocol = \"dshot600\"\n\
+             [out.servo]\npins = [\"PA1\"]\nprotocol = \"pwm\"");
+        assert!(r.has_errors());
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.message.contains("share one protocol and rate")
+                    && d.message.contains("held by: out.motor[0] PA0")),
+            "{:?}",
+            r.diagnostics
+        );
+        // The same protocol in both groups shares the timer.
+        let r = run("[out.motor]\npins = [\"PA0\"]\nprotocol = \"pwm\"\n\
+             [out.servo]\npins = [\"PA1\"]\nprotocol = \"pwm\"");
+        assert!(!r.has_errors(), "{:?}", r.diagnostics);
+    }
+
+    #[test]
+    fn output_labels_follow_the_pins_and_are_unique() {
+        let ok = run(
+            "[out.motor]\npins = [\"PA0\", \"PA1\"]\nprotocol = \"pwm\"\n\
+             labels = [\"AUX1\", \"AUX2\"]",
+        );
+        assert!(!ok.has_errors(), "{:?}", ok.diagnostics);
+        for (labels, why) in [
+            ("[\"AUX1\"]", "1 entries for 2 pins"),
+            ("[\"AUX1\", \"AUX1\"]", "names more than one output"),
+            ("[\"AUX1\", \"\"]", "must be 1..=16 ASCII"),
+            (
+                "[\"AUX1\", \"A_VERY_LONG_LABEL_X\"]",
+                "must be 1..=16 ASCII",
+            ),
+        ] {
+            let r = run(&std::format!(
+                "[out.motor]\npins = [\"PA0\", \"PA1\"]\nprotocol = \"pwm\"\nlabels = {labels}"
+            ));
+            assert!(
+                r.diagnostics.iter().any(|d| d.message.contains(why)),
+                "{labels}: {:?}",
+                r.diagnostics
+            );
+        }
     }
 
     #[test]

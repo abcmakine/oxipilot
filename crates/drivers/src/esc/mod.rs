@@ -11,3 +11,5 @@
 pub mod bdshot;
 pub mod brushed;
 pub mod dshot;
+pub mod plan;
+pub mod pulse;

@@ -392,10 +392,12 @@ pub struct Config {
     /// Motor outputs the board has (0: not known; SITL). A motor assigned
     /// to an output beyond them blocks arming.
     pub board_outputs: u8,
-    /// The frame position each output drives by the board file (`[out.motor]
-    /// positions`, ADR-0024; 1..8, 0: the board does not say). What
+    /// The board file's default function of each output (ADR-0048 3.1,
+    /// [`params::NO_BOARD_FUNCTIONS`] when not known): a motor pin's frame
+    /// position (`[out.motor] positions`, ADR-0024; 1..8, 0: the board does
+    /// not say, the frame's default), a servo pin's servo code (33..). What
     /// `OUTn_FUNC` -1 means; a set `OUTn_FUNC` overrides it.
-    pub board_positions: [u8; params::OUTPUTS],
+    pub board_functions: [u16; params::OUTPUTS],
     /// The platform found a fault at boot that makes the vehicle unsafe to
     /// arm: the firmware image check failed, the board setup is incomplete,
     /// or the parameter store did not give the last saved table (defaults
@@ -419,7 +421,7 @@ impl Config {
             params: Params::DEFAULT,
             reset_cause: ResetCause::PowerOn,
             board_outputs: 0,
-            board_positions: [0; params::OUTPUTS],
+            board_functions: params::NO_BOARD_FUNCTIONS,
             platform_fault: false,
         }
     }
@@ -3784,7 +3786,7 @@ impl Autopilot {
                 &self.params,
                 self.config.vehicle.frame(),
                 self.config.board_outputs,
-                &self.config.board_positions,
+                &self.config.board_functions,
             )
         {
             // No mixer (the frame's motors cannot give roll, pitch, yaw and

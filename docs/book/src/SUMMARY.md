@@ -31,6 +31,7 @@
 - [Drivers](subsystems/drivers.md)
 - [Analog OSD](subsystems/osd.md)
 - [ESC link and identification](subsystems/esc-link.md)
+- [Outputs](subsystems/outputs.md)
 - [Firmware boot and watchdog](subsystems/firmware-boot.md)
 - [OxiBoot, the bootloader](subsystems/oxiboot.md)
 

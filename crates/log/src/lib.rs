@@ -52,7 +52,7 @@ use wire::{Reader, Wire, Writer};
 pub use wire::{DecodeError, UnknownParams};
 
 /// Log schema version. Increased on every backward-incompatible change in the encoding.
-pub const SCHEMA_VERSION: u16 = 27;
+pub const SCHEMA_VERSION: u16 = 28;
 
 /// The firmware's buffer for one `OUTPUTS` record (both log modes encode
 /// the outputs through it); a test keeps the largest record within it.
@@ -117,11 +117,12 @@ pub struct LogHeader {
     pub params: core_autopilot::params::Params,
     /// Why the processor started (blocks arming after a fault reset).
     pub reset_cause: core_types::ResetCause,
-    /// Motor outputs of the board (0: not known).
+    /// Outputs the board drives (0: not known).
     pub board_outputs: u8,
-    /// The frame position of each output by the board file (0: not given;
-    /// `Config::board_positions`). Schema 24.
-    pub board_positions: [u8; 8],
+    /// The board file's default function of each output (0: not given;
+    /// `Config::board_functions`, ADR-0048). Schema 28 (24..27: the frame
+    /// positions of eight outputs).
+    pub board_functions: [u16; core_autopilot::params::OUTPUTS],
     /// The platform found a fault at boot; arming is refused
     /// (`Config::platform_fault`). Schema 12.
     pub platform_fault: bool,
@@ -170,7 +171,7 @@ impl LogHeader {
             params: wire::get_params(&mut r, &mut unknown)?,
             reset_cause: Wire::get(&mut r)?,
             board_outputs: Wire::get(&mut r)?,
-            board_positions: Wire::get(&mut r)?,
+            board_functions: Wire::get(&mut r)?,
             platform_fault: Wire::get(&mut r)?,
         };
         r.finish()?;
@@ -194,7 +195,7 @@ pub fn write_header(h: &LogHeader, out: &mut [u8]) -> Result<usize, EncodeError>
         h.params.put(w);
         h.reset_cause.put(w);
         h.board_outputs.put(w);
-        h.board_positions.put(w);
+        h.board_functions.put(w);
         h.platform_fault.put(w);
     })
 }

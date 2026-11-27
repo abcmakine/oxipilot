@@ -187,7 +187,7 @@ fn header_round_trips() {
         params: core_autopilot::params::Params::DEFAULT,
         reset_cause: core_types::ResetCause::Watchdog,
         board_outputs: 4,
-        board_positions: [1, 4, 2, 3, 0, 0, 0, 0],
+        board_functions: [1, 4, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 33],
         platform_fault: true,
     };
     let mut buf = [0u8; RECOMMENDED_BUF];
@@ -213,7 +213,7 @@ fn different_schema_version_is_rejected() {
         params: core_autopilot::params::Params::DEFAULT,
         reset_cause: core_types::ResetCause::PowerOn,
         board_outputs: 0,
-        board_positions: [0; 8],
+        board_functions: [0; 16],
         platform_fault: false,
     };
     let mut buf = [0u8; RECOMMENDED_BUF];
@@ -242,7 +242,7 @@ fn header_naming(name: &str) -> Vec<u8> {
         params,
         reset_cause: core_types::ResetCause::PowerOn,
         board_outputs: 0,
-        board_positions: [0; 8],
+        board_functions: [0; 16],
         platform_fault: false,
     };
     let mut buf = [0u8; RECOMMENDED_BUF];

@@ -65,7 +65,13 @@ that the one firmware binary reads at boot. Background:
    - `[out.motor]`: `pins` in the maker's motor order (M1, M2, ...) and
      `protocol`: `dshot150` / `dshot300` / `dshot600` for ESCs, or
      `brushed` with `pwm_hz` (the PWM frequency) for brushed motors on
-     transistors; the firmware drives these two kinds.
+     transistors; the firmware drives these two kinds. An optional
+     `labels` list gives each pin its printed name (the Cube's
+     `["AUX1", ..., "AUX6"]`, at most 16 ASCII characters, one per pin,
+     unique) for the ground station's actuator page; without it the pin
+     names are shown. The outputs on one timer share its protocol and
+     rate in every `[out.*]` group: boardlint refuses a DShot motor and a
+     PWM servo on one timer ([Outputs](../subsystems/outputs.md)).
    A board whose parts need more before they answer (an STM32H7 board
    such as the Cube Orange; schema S1,
    [Board image](../subsystems/board-image.md#schema-s1-what-a-board-needs-before-its-sensors-answer-adr-0033))

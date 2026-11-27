@@ -31,7 +31,7 @@ use embassy_stm32::pac;
 use crate::gpio::Pin;
 
 /// Most PWM outputs on one board.
-pub const MAX_OUTPUTS: usize = 8;
+pub const MAX_OUTPUTS: usize = 16;
 
 /// One output from the board image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

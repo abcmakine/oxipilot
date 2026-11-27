@@ -16,7 +16,7 @@
 #                  erased or written
 #
 # Out, in target/flash/: oxipilot-cube-orange.{bin,apj,image.bin,crc,
-# board_id,elf}; the disassembly in target/h7.dis. The load step closes any
+# board_id,elf} and metadata/{general,actuators}.json; the disassembly in target/h7.dis. The load step closes any
 # running OxiDeck (it holds the port), reboots the board into its
 # bootloader, waits for the bootloader's new port, checks the board id and
 # the CRC the bootloader computes, and starts the firmware. The bootloader
@@ -77,6 +77,9 @@ cargo run -q --release -p fwstamp -- apj --board "boards/$BOARD.toml" --mcu "mcu
     --image "target/boards/$BOARD.oxb" "$NAME.bin" "$NAME.apj" | tail -1
 perl tools/bench/cube-pack.pl "$NAME.apj" "$NAME.image.bin"
 cp "$ELF" "$NAME.elf"
+# The ground station's metadata the image names by CRC (ADR-0048 AO1).
+mkdir -p "$OUT/metadata"
+cp "target/boards/$BOARD/general.json" "target/boards/$BOARD/actuators.json" "$OUT/metadata/"
 "$OBJDUMP" -d -C --no-show-raw-insn "$ELF" >target/h7.dis
 
 if [[ $LOAD == 0 ]]; then

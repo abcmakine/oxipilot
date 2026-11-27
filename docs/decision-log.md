@@ -391,3 +391,8 @@ marked "not used" was not used on `main` when the log was split
 | DL334 | 2026-11-27 | Worker | `[bus.*] external` (I2C only), boardlint set checks; GEPRC `mag-small`, Cubes `mag-common` + `baro-common` (ADR-0047 DM2) ... |
 | DL335 | 2026-11-27 | Owner + worker | chips that change by batch: `type` then `alternatives`, probed by chip id at boot; GEPRC `baro0` dps310, bmp280 (ADR-0047 DM2) ... |
 | DL336 | 2026-11-27 | Worker | `hotpath` baseline rewritten once: fewer IMU variants in the GEPRC step, 2479 to 2319 insns (ADR-0047 DM2) ... |
+| DL337 | 2026-11-27 | Worker | `actuators.json` and `general.json` written at build from the board image; `COMPONENT_METADATA` on request with the general CRC (ADR-0048 AO1) ... |
+| DL338 | 2026-11-27 | Worker | optional `[out.*] labels` (Cube AUX1..AUX6); one protocol per timer across groups, said in boardlint's refusal (ADR-0048 AO1) ... |
+| DL339 | 2026-11-27 | Worker | output stage as a boot-time table: one DShot and one timer-PWM driver; PWM pulses 1000 us disarmed, Cube AUX now driven (ADR-0048 AO2) ... |
+| DL340 | 2026-11-27 | Worker | `OUT1_FUNC`..`OUT16_FUNC` with motor codes 1..12; `Config::board_functions`; log schema 28 (ADR-0048 AO2) ... |
+| DL341 | 2026-11-27 | Worker | `hotpath` baseline rewritten once: GEPRC step 39942 to 40218 instructions (ADR-0048 AO2) ... |

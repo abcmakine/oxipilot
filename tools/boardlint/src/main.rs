@@ -18,6 +18,10 @@
 //! is its path under `DIR` (`main.rs` is `main`), after `PREFIX::` when
 //! given (`platform_embassy=crates/platform-embassy/src`).
 //!
+//! `--image-dir DIR` writes each passed board's image to `DIR/<uid>.oxb`
+//! and its ground-station metadata (ADR-0048 AO1) to
+//! `DIR/<uid>/general.json` and `DIR/<uid>/actuators.json`.
+//!
 //! A sensor's `rotation` is the chip's placement on its board only: with
 //! it, the board flat as its maker intends it mounted reads level and
 //! forward. How a user mounts the board in a vehicle is the user's
@@ -292,6 +296,30 @@ fn check(
             Ok(()) => println!("{p}: image {}", out.display()),
             Err(e) => {
                 eprintln!("{p}: image not written: {e}");
+                return Outcome::Broken;
+            }
+        }
+        // The ground station's metadata of that image (ADR-0048 AO1), in
+        // `<dir>/<uid>/`: the files the firmware built for this board
+        // names by CRC (`COMPONENT_METADATA`).
+        let meta_dir = dir.join(&def.board.uid);
+        let written = oxi_board::metadata::for_board(&def, table, &report).and_then(|m| {
+            std::fs::create_dir_all(&meta_dir).map_err(|e| e.to_string())?;
+            for (name, body) in [
+                (oxi_board::metadata::GENERAL_URI, &m.general),
+                (oxi_board::metadata::ACTUATORS_URI, &m.actuators),
+            ] {
+                std::fs::write(meta_dir.join(name), body).map_err(|e| e.to_string())?;
+            }
+            Ok(m.general_crc)
+        });
+        match written {
+            Ok(crc) => println!(
+                "{p}: metadata {} (general CRC {crc:#010x})",
+                meta_dir.display()
+            ),
+            Err(e) => {
+                eprintln!("{p}: metadata not written: {e}");
                 return Outcome::Broken;
             }
         }
