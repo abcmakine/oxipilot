@@ -33,8 +33,14 @@ before committing.
 ## Traps
 
 - **A new `static`** goes into `tasks.toml` (the shared-state inventory),
-  and the totals in `tools/boardlint/tests/boards.rs` and
-  `crates/board/src/placement/tests.rs` change with it.
+  and nothing else changes with it: the tests compute their counts from
+  the manifest and the sources, no total is written by hand
+  (DL301). A static removed from the sources is removed from
+  `tasks.toml` too, or `boardlint --statics` fails.
+- **Bench before polish** (DL303): a change that runs on a board is
+  reported as soon as the area's gates pass; the coordinator tries it on
+  the board (the Cube: `bash tools/bench/cube-flash.sh`) before the PR
+  text and the book are polished.
 - **The control step** (`TIM6_DAC` and what it reaches) is under the
   `hotpath` gate: a change there is accepted with `HOTPATH_WRITE=1` and a
   reason in the PR. The size budget is the `boyut` gate.

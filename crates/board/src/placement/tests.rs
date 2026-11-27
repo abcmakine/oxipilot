@@ -181,8 +181,9 @@ fn todays_f405(r: &Resolved) {
     assert_eq!(c.thread.spawns, Vec::<String>::new());
     assert_eq!(c.thread.root.as_deref(), Some("log_writer"));
     assert!(c.thread.started.is_empty());
-    // The 16 topics of the firmware, every one on the one core.
-    assert_eq!(r.topics.len(), 16);
+    // Every topic of the firmware, every one on the one core.
+    let m = TaskManifest::parse(REAL_TASKS).unwrap();
+    assert_eq!(r.topics.len(), m.topic.len());
     for t in &r.topics {
         assert_eq!(t.lane, TopicLane::Local, "{}", t.name);
         assert!(t.cores.len() <= 1, "{}: {:?}", t.name, t.cores);
@@ -996,16 +997,36 @@ fn shared_msgs(mcu: &str, tasks: &str, placement: &str) -> (bool, Vec<String>) {
 #[test]
 fn the_f405_inventory_has_every_class() {
     // The real manifest's shared state (every board resolves with it, see
-    // above): the counts per class, statics counted one by one.
+    // above). No totals are written here (parallel branches add statics):
+    // every class is in use, no static is listed twice, and the classes
+    // agree with `share` and `work`.
     let m = TaskManifest::parse(REAL_TASKS).unwrap();
     let mut n = BTreeMap::new();
+    let mut seen = BTreeSet::new();
     for s in &m.shared {
-        *n.entry(s.class()).or_insert(0) += s.statics.len();
+        assert!(!s.statics.is_empty(), "a [[shared]] entry without statics");
+        for st in &s.statics {
+            assert!(seen.insert(st.as_str()), "{st} is listed twice");
+        }
+        let want = match (s.share.as_str(), s.work.is_some()) {
+            ("core", false) => SharedClass::SingleCore,
+            ("core", true) => SharedClass::NeedsWork,
+            ("image", false) => SharedClass::OneImage,
+            ("const", false) => SharedClass::Const,
+            other => panic!("{:?}: share and work disagree: {other:?}", s.statics),
+        };
+        assert_eq!(s.class(), want, "{:?}", s.statics);
+        *n.entry(s.class()).or_insert(0usize) += s.statics.len();
     }
-    assert_eq!(n.get(&SharedClass::SingleCore), Some(&34), "{n:?}");
-    assert_eq!(n.get(&SharedClass::OneImage), Some(&117), "{n:?}");
-    assert_eq!(n.get(&SharedClass::NeedsWork), Some(&47), "{n:?}");
-    assert_eq!(n.get(&SharedClass::Const), Some(&3), "{n:?}");
+    for c in [
+        SharedClass::SingleCore,
+        SharedClass::OneImage,
+        SharedClass::NeedsWork,
+        SharedClass::Const,
+    ] {
+        assert!(n.get(&c).is_some_and(|&k| k > 0), "no {c:?} static: {n:?}");
+    }
+    assert_eq!(n.values().sum::<usize>(), seen.len(), "{n:?}");
 }
 
 #[test]
