@@ -321,6 +321,54 @@ module = "mag::rm3100"
 bus    = "i2c"
 tier   = 1
 
+[[mag]]
+id     = "ak09940a"
+module = "mag::ak09940a"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "ak8963"       # standalone, or inside an MPU-9250 with its bypass on
+module = "mag::ak8963"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "ist8308"
+module = "mag::ist8308"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "qmc5883p"
+module = "mag::qmc5883p"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "iis2mdc"
+module = "mag::iis2mdc"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "lsm303agr"
+module = "mag::iis2mdc"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "mmc5983ma"
+module = "mag::mmc5983ma"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "bmm150"
+module = "mag::bmm150"
+bus    = "i2c"
+tier   = 1
+
 [[gnss]]
 id     = "ubx"
 module = "gnss::ubx"
