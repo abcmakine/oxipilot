@@ -17,6 +17,7 @@ pub mod icm42688p;
 pub mod icm426xx;
 pub mod icm_bank_map;
 pub mod lsm6dsv;
+pub mod lsm9ds1;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod mpu6000;

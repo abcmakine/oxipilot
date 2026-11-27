@@ -66,6 +66,12 @@ id     = "lsm6dsv"   # LSM6DSV16X and LSM6DSV32X (CTRL8 bit 2 tells them apart)
 module = "imu::lsm6dsv"
 bus    = "spi"
 tier   = 1
+
+[[imu]]
+id     = "lsm9ds1"   # accel + gyro (AG select); its magnetometer is not read
+module = "imu::lsm9ds1"
+bus    = "spi"
+tier   = 1
 [[imu]]
 id     = "bmi088"       # Crazyflie 2.1 (ADR-0024); addr = the accelerometer's
 module = "imu::bmi088"
