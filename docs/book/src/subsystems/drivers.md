@@ -53,6 +53,60 @@ AK09916 and RM3100 were added on 2026-11-21 from the manufacturers'
 datasheets; "Common flight controller chips" below says what each one
 does and what could not be confirmed.
 
+## The manifest: chips and driver sets (ADR-0047 DM1)
+
+Every sensor chip is one `[[chip]]` entry in `crates/drivers/manifest.toml`
+that says what its driver returns and which buses it is read over:
+
+```toml
+[[chip]]
+id       = "ms5611"
+module   = "baro::ms5611"
+buses    = ["i2c", "spi"]          # the first is `module`'s; SPI by `spi_module`
+measures = ["baro", "temp"]
+tier     = 0
+spi_module = "baro::ms5611_spi"
+spi_tier   = 1
+```
+
+- `measures` lists what the driver reads (`accel`, `gyro`, `mag`, `baro`,
+  `temp`), not everything the silicon has: the LSM9DS1 and the ICM-20948
+  list `accel` and `gyro`, since their compasses are read elsewhere or not
+  at all. Until the per-measurement contracts (DM4) a chip still lands in
+  one enum, from its measurements: `accel` + `gyro` is `ImuDevice`, `baro`
+  is `BaroDevice`, `mag` is `MagDevice`; any other mix (a lone gyro, an
+  accelerometer with a compass) is refused until the stages that read it
+  (DM5-DM7).
+- `buses` is `["spi"]`, `["i2c"]` or, while a second bus needs its own
+  module, `["i2c", "spi"]` with `spi_module` (until the bus adapters, DM4).
+- `dies` (optional) gives a two-die package its die table, every
+  measurement on one die; no entry uses it yet (the BMI088 becomes two
+  dies in DM6). `hosts` names the chips reached through this one
+  (`icm20948` hosts `ak09916`); an `spi_via` must name a chip that hosts it.
+- `tier`, `test_only`, `verified`, `other_buses` mean what they meant.
+
+GNSS and RC protocols and the flash stay in their family tables
+(`[[gnss]]`, `[[rc]]`, `[[flash]]`, with `bus`), and the generator and
+boardlint still read `[[imu]]`, `[[baro]]` and `[[mag]]` until DM9. A
+chip moved from a family table to `[[chip]]` generates the same code: in
+DM1 the generated `devices.rs` of the tier 0 and tier 1 builds is byte
+for byte that of before.
+
+The manifest also names the **driver sets** a board will pick for its
+external buses (DM2; ADR-0047 §4.1):
+
+| Set | Chips |
+|---|---|
+| `mag-small` | QMC5883L, QMC5883P, IST8310, HMC5883L (the owner's choice for the F405 boards) |
+| `mag-common` | every compass driver |
+| `baro-common` | every barometer driver but the MS5837 (a water-depth sensor at the MS5611's address; a board file names it) |
+
+A set lists compass or barometer drivers only (an IMU enters through a
+board file), each once; the generator checks that. In DM1 nothing reads
+the sets to choose what an image compiles: the `tier0` / `tier1` features
+still do. `oxi_board::drivers::DriverCatalog::set` hands them to
+boardlint for DM2.
+
 **Gyro and accelerometer clipping (HL1, HL2; ADR-0010 update,
 ADR-0036).** An IMU driver sets `ImuSample::gyro_clipped` when a raw gyro
 axis is at 99.9 % of its 16-bit converter's limit or beyond, and

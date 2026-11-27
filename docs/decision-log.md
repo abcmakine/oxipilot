@@ -380,3 +380,6 @@ marked "not used" was not used on `main` when the log was split
 | DL323 | 2026-11-27 | Owner | ArduPilot and Betaflight sensor driver files may be read for facts, one file at a time, logged; widens DL322 ... |
 | DL324 | 2026-11-27 | Owner | drivers follow PX4: one driver per chip, measurements separate, bus an adapter, two dies two instances, accel and gyro paired by the board file; an image compiles the board's chips and named external sets; the tier goes (ADR-0047, Proposed) ... |
 | DL325 | 2026-11-27 | Coordinator | GEPRC keeps cw180 as the chip placement (bench GP1); the frame mounting goes into BRD_ROT; Cube imu0 cw0_flip verified ... |
+| DL-new-dm1chip | 2026-11-27 | Worker | driver manifest: sensor entries become `[[chip]]` with `buses` and `measures`, family derived; generated code unchanged (ADR-0047 DM1) ... |
+| DL-new-dm1measures | 2026-11-27 | Worker | `measures` is what the driver returns; `dies` unused before DM6; `hosts` only where read through (ADR-0047 DM1) ... |
+| DL-new-dm1sets | 2026-11-27 | Worker | manifest sets `mag-small`, `mag-common`, `baro-common` (no MS5837); compass and barometer only; unused until DM2 ... |
