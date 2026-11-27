@@ -146,6 +146,13 @@ bus    = "i2c"
 tier   = 1
 
 [[baro]]
+id     = "icp201xx"      # ICP-20100; also the first silicon, trimmed from its OTP at start
+module = "baro::icp201xx"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
 id     = "ms5837"      # the 30BA (30 bar, water); the 02BA is refused
 module = "baro::ms5837"
 bus    = "i2c"
