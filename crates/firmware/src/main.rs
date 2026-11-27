@@ -1900,7 +1900,7 @@ async fn mavlink_link(mut class: Transport) -> ! {
                             let mut t = TextBuf { b: [0; 50], n: 0 };
                             let _ = write!(
                                 t,
-                                "motors {} dshot frames {} edge spread {} ua {}",
+                                "motors {} frames {} edge spread {} ua {}",
                                 MOTOR_COUNT.load(Ordering::Relaxed),
                                 motors::FRAMES.load(Ordering::Relaxed),
                                 motors::EDGE_SPREAD_MAX.load(Ordering::Relaxed),

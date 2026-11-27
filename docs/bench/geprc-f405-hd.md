@@ -39,6 +39,7 @@ battery, GNSS, compass and its calibration) is the book's
 
 | Id | Check | Seen |
 |---|---|---|
+| AO2 | Branch `feat/ao1-ao2-outputs` (40890c4), board image and firmware through OxiBoot: `MAV_CMD_REQUEST_MESSAGE` 397 answered ACCEPTED and `COMPONENT_METADATA` uri `general.json`, CRC 0x0406a5a3 (the build's); `motors 4`, DShot frames running, `SERVO_OUTPUT_RAW` 1000 on every output, 0 overruns, worst step 451 us. Motor test per output not run (needs battery, GP6) | 2026-11-27 |
 | DM2 | Branch `feat/dm2-board-driver-sets` (03026f7), board image and firmware through OxiBoot: the barometer probe (dps310, then bmp280, 0x76 then 0x77) found the DPS310: `baro dps310 99889 Pa`, err 0; loop 1 kHz, 0 overruns, worst 433 us. The BMP280 path is host-tested only | 2026-11-27 |
 | GP15 | DPS310 temperature: the barometer reads about 22 C below the IMU while the pressure is right. The driver does what the datasheet says (host test `coefficient_source_0x2e_selects_the_internal_sensor_and_compensates`); `COEF_SRCE` reads 0x2E, so the chip uses its internal sensor, which reads low on this unit. Closed by the owner: the test stays, no override | 2026-11-27 |
 | GP3 | First run of `main` (ec14aeb, after PR 95 to PR 110) loaded through OxiBoot (`dfu-util -a firmware`, exit 74 as expected): `firmware crc ok; L1 slot A`, params from flash, loop 1 kHz, 0 overruns, 0 IMU errors, worst step 497 to 502 us (OB4: 498 us), `step max us baro 496 plain 502`, DShot frames out (ESCs unpowered). The IMU loss handling of PR 99 was not provoked | 2026-11-27 |
