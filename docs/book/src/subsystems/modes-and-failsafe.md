@@ -825,7 +825,19 @@ own end without a height keeps HL1's slow ramp.
 Position modes (PositionHold, Return, Mission) need a valid **heading** as
 well as position and velocity: a velocity command becomes a tilt in the
 body frame, so with an unknown heading the vehicle accelerates the wrong
-way. On a board without a magnetometer the heading becomes valid only
-once GNSS velocity has made it observable.
+way. The heading counts only once a heading source has aligned it
+(DL315, PX4's `heading_good_for_control`, [Estimator](estimator.md#heading-alignment));
+today that is the compass. On a board without one the yaw starts at zero
+and follows the gyro; GNSS velocity in motion corrects it but does not
+align it (PX4 aligns it there with its yaw estimator, not here). So, as
+PX4's "No heading reference" (disarmed, not aligned, a position there),
+the position modes are refused (`MissingSensorForMode`, `refused: no
+position, height or heading`) and nothing else is: arming, Stabilize,
+AltHold, Manual, the commanded take-off (an AltHold climb here, not a
+position mode as PX4's Takeoff) and Land stay allowed, so a pilot without
+a compass is not grounded. Home is not set without a heading, so the arm
+says `no position: horizontal fence and Return off`. No `SYS_HAS_MAG`-like
+switch is needed: there is no compass arming check to skip. Test
+`without_a_compass_a_pilot_arms_and_flies_stabilize_and_althold_but_no_position_mode`.
 
 Parameter details: [Parameters](../reference/parameters.md).

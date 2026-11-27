@@ -10,7 +10,8 @@ This file is the index. The rows themselves are in `docs/decisions/`, one
 file per hundred ids (DL294):
 [`dl-000-099.md`](decisions/dl-000-099.md),
 [`dl-100-199.md`](decisions/dl-100-199.md),
-[`dl-200-299.md`](decisions/dl-200-299.md). To read one row, search its id
+[`dl-200-299.md`](decisions/dl-200-299.md),
+[`dl-300-399.md`](decisions/dl-300-399.md). To read one row, search its id
 in that folder: `grep -h "^| DL155 " docs/decisions/*.md`.
 
 **Who decides.** Until 2026-11-21 every design question and every merge was
@@ -333,3 +334,10 @@ marked "not used" was not used on `main` when the log was split
 | DL297 | 2026-11-26 | Owner | the public repository starts from one squashed root commit, made on release day. Nothing ... |
 | DL298 | 2026-11-26 | Owner | a signed MAVLink frame, whose signature is not verified today, is accepted or rejected ... |
 | DL299 | 2026-11-26 | Owner | the Turkish file and gate names (ADR files 0000..0014, docs/lisanslama.md, docs/temiz-oda-politikasi.md, kapilar.sh and its ... |
+
+## DL300 to DL399: [`decisions/dl-300-399.md`](decisions/dl-300-399.md)
+
+| Id | Date | Who | Decision (start of the row) |
+|---|---|---|---|
+| DL315 | 2026-11-27 | Worker session | the InEKF follows PX4's EKF2 for a missing heading: yaw starts at 0 without a compass, ... |
+| DL316 | 2026-11-27 | Worker session | heading_valid needs the alignment, so without a compass the position modes are refused ... |
