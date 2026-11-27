@@ -54,7 +54,8 @@ const NEWER_FORMAT: u8 = 10;
 static BOOT_SKIPPED: AtomicU16 = AtomicU16::new(0);
 
 // Every slot of the MCU table holds the payload and its trailer, or the
-// table has no store (two empty slots: the H7 tables until the FRAM store).
+// table has no store (two empty slots: the H7 tables, whose store is the
+// board's FRAM, `store_h7`).
 const _: () = assert!(
     (layout::PARAM_SLOTS[0].length >= param_flash::SLOT_LEN
         && layout::PARAM_SLOTS[1].length >= param_flash::SLOT_LEN)
@@ -81,7 +82,7 @@ pub fn boot() -> Params {
         (None, Ok(_)) if found.fell_back => LOADED_FALLBACK,
         (None, Ok(_)) if legacy && found.after_downgrade => LOADED_OLDER_FIRMWARE,
         (None, Ok(_)) if legacy => LOADED_OLD,
-        (None, Ok(_)) if found.other_incomplete => LOADED_SAVE_CUT,
+        (None, Ok(_)) if param_flash::other_cut(&found) => LOADED_SAVE_CUT,
         (None, Ok(_)) => LOADED,
         (_, Err(oxi_params::StorageError::BadChecksum)) => STORE_INVALID,
         (_, Err(_)) if found.fell_back => STORE_INVALID,
@@ -216,6 +217,9 @@ pub fn boot_status(out: &mut impl core::fmt::Write, second_line: bool) {
     let skipped = BOOT_SKIPPED.load(Ordering::Relaxed);
     let _ = if second_line && skipped > 0 {
         write!(out, "params: {skipped} stored values not applied")
+    } else if second_line && param_flash::describe(out) {
+        // The store itself (the H7's FRAM: which chip, or why none).
+        Ok(())
     } else {
         out.write_str(boot_text())
     };
@@ -224,7 +228,7 @@ pub fn boot_status(out: &mut impl core::fmt::Write, second_line: bool) {
 /// Boot outcome for STATUSTEXT.
 pub fn boot_text() -> &'static str {
     match BOOT.load(Ordering::Relaxed) {
-        LOADED => "params: loaded from flash",
+        LOADED => param_flash::LOADED_TEXT,
         LOADED_OLD => "params: loaded (old format)",
         LOADED_OLDER_FIRMWARE => "params: loaded (saved by older firmware)",
         LOADED_FALLBACK => "params: newest slot unreadable, older loaded",
@@ -249,17 +253,18 @@ const _: () = assert!(
 /// Whether the table in effect can be saved (see the assertion above; kept
 /// as a run-time answer for the command handler).
 pub fn fits() -> bool {
-    // No store (two empty slots: the H7 tables until the FRAM store):
-    // a Save is refused instead of acknowledged and dropped.
-    layout::PARAM_SLOTS[0].length != 0
+    // No store (no sectors on the F4, no FRAM found on the H7): a Save is
+    // refused instead of acknowledged and dropped.
+    param_flash::available(&layout::PARAM_SLOTS)
         && TABLE
             .latest()
             .is_some_and(|p| p.encoded_len() <= param_flash::MAX_LEN)
 }
 
 /// Encodes the table in effect, with the OSD settings (ADR-0027), and
-/// saves both across a reset; returns only when there is no table yet or
-/// it does not fit. `deliberate`: the operator's Save (only that replaces
+/// saves both (across a reset on the F4; at once, then a reset, on the
+/// H7's FRAM); returns only when there is no table yet, it does not fit,
+/// or the H7's write failed (said as `SAVE_FAILED`). `deliberate`: the operator's Save (only that replaces
 /// a slot of a newer format, ADR-0034 E1b), not the automatic one.
 pub fn save(deliberate: bool) {
     let Some(p) = TABLE.latest() else { return };
@@ -275,7 +280,15 @@ pub fn save(deliberate: bool) {
         let n = p.encode(b);
         (n > 0).then_some(n)
     };
-    let _ = param_flash::request_save(encode, &o[..m], deliberate);
+    if let Err(param_flash::FlashError::SaveFailed(_)) =
+        param_flash::request_save(encode, &o[..m], deliberate)
+    {
+        // Written at once (the H7's FRAM) and failed: the slot saved
+        // before is still current and the table in effect is not stored.
+        // Said like a failed save at boot (arming refused until a Save
+        // succeeds).
+        BOOT.store(SAVE_FAILED, Ordering::Relaxed);
+    }
 }
 
 /// Read-only platform parameters after the core's: `SERn_ALLOW`, the

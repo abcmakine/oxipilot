@@ -7,6 +7,24 @@ is turned off for the repository (since 2026-11-20), although
 `.github/workflows/ci.yml` still calls each gate as one step. Gate names
 are still Turkish (`kapilar` = gates); they are migrated gradually.
 
+**Tiers** (DL302). A name on the command line is a gate or a tier, a
+named set; the gates run in order, each once. `--dry-run` prints the gates
+a command line runs and runs none.
+
+| Tier | Gates | For |
+|---|---|---|
+| `quick` | `bicim lint test` | every change, first |
+| `core` | quick, `nostd hotpath senaryo yasakli` | `crates/core-*`, `crates/params`, `crates/report`, `tools/paramgen`, `tools/magtable` |
+| `firmware` | quick, `boyut hotpath h7 unsafe boardlint` | the firmware and platform area |
+| `boot` | quick, `oxiboot unsafe nostd` | `crates/oxiboot` |
+| `boards` | quick, `boardlint` | `boards/`, `mcu/`, `crates/board`, `tools/boardlint` |
+| `protocols` | quick, `nostd loom` | `crates/mavlink`, `crates/crtp`, `crates/plain*`, `crates/bus` |
+| `docs` | `docs bicim` | a change that touches only `docs/` and `*.md` files |
+| `full` | all 17 | the coordinator, once before a merge; the default with no name |
+
+The tier `docs` takes the docs gate's name: `kapilar.sh docs` runs `bicim`
+with it.
+
 | Gate | Checks |
 |---|---|
 | `bicim` | `cargo fmt --all --check` |
@@ -21,10 +39,10 @@ are still Turkish (`kapilar` = gates); they are migrated gradually.
 | `hotpath` | The code reachable from the control interrupt (`TIM6_DAC`) in the default board's release firmware against `tools/hotpath/baseline.txt` (ADR-0026): per function at most 2 % or 8 instructions more, 1 % in total, and no new out-of-line call site. `HOTPATH_WRITE=1` rewrites the baseline; `HOTPATH_BOARDS` adds board builds. How to read it: [Timing](../architecture/timing.md#the-step-does-not-depend-on-the-rest-of-the-binary) |
 | `h7` | The firmware for the H7 reference board (`boards/cube-orange.toml`) builds: `cargo build --release --no-default-features --features tier0,mcu-<mcu>` with `OXI_BOARD` set (target directory `target/<mcu>-<board>`), the MCU feature read from the board file's `mcu`; then flash (vector table, text, rodata, data) and static RAM (data, bss, uninit) are measured with `llvm-size` against the FLASH and RAM regions of the `memory.x` its `build.rs` generated from the MCU table's `[link]` (ADR-0033 BC7c, BC7d). `H7_BOARDS` names other H7 boards. Like `boyut` and `hotpath` it runs in a git worktree too: `crates/firmware` and `crates/platform-embassy` are their own workspace roots, so Cargo does not look for a workspace above them |
 | `senaryo` | `sim-runner --scenario scenarios`: every TOML scenario passes (exit 1 a check failed, 2 an invalid file) |
-| `boardlint` | Every `boards/*.toml` against its MCU table, the driver manifest and the task manifest (`crates/firmware/tasks.toml`, placement and shared statics); with `--statics`, every `static` of `crates/firmware/src` and `crates/platform-embassy/src` must be a topic or in the manifest's `[[shared]]` inventory (ADR-0031 P5); images are written to `target/boards` |
+| `boardlint` | Every `boards/*.toml` against its MCU table, the driver manifest and the task manifest (`crates/firmware/tasks.toml`, placement and shared statics); with `--statics`, every `static` of `crates/firmware/src` and `crates/platform-embassy/src` must be a topic or in the manifest's `[[shared]]` inventory, and every listed static must exist (ADR-0031 P5); images are written to `target/boards`. No test holds a total of statics or a count per class: the tests compare the run's summary line with the manifest (DL301) |
 | `loom` | `oxi-bus`'s `Smp` cell under the loom model checker (`RUSTFLAGS="--cfg loom"`, release, `target/loom`): one writer with two and three readers, N = 1, 2, 4, wrap-around, `latest`, an overlapping second publisher, the 64-bit count's carry; the `Shm` lane over a shared region, one writer image and one reader image over N = 1 and N = 2, and an attach racing the format (ADR-0031). `LOOM_MAX_PREEMPTIONS` deepens the search |
 | `jsbsim` | Sets up `target/simvenv` with JSBSim (`JSBSIM_VERSION`, default 1.3.3), flies the hover profile through `sim-runner --external --expect-hover` and replays its log with `--tol 0` |
-| `docs` | `paramgen --check` against `docs/book/src/reference/parameters.md`, and `mdbook build docs/book` (mdBook 0.4.40 must be installed) |
+| `docs` | `paramgen --check` against `docs/book/src/reference/parameters.md`, and `mdbook build docs/book` (mdBook 0.4.40 must be installed); then the placeholder decision-log ids (DL300): on a branch they must be consistent (`tools/ci/dl-assign.sh --check`: every placeholder row has an index line, every reference a row), and with `DOCS_FINAL=1`, which the coordinator sets before a merge, none may be left |
 | `oxiboot` | OxiBoot ([its page](../subsystems/oxiboot.md), ADR-0042): in `crates/oxiboot` (its own workspace), `cargo fmt --check`, host `clippy -D warnings` and the host tests (decision table, write path with a power cut at every step, foreign images refused before erase); then for every `mcu/*.toml` with a `[boot_layout]` and an `mcu-<name>` feature in the crate, `clippy` and a release build for `thumbv7em-none-eabihf` (target directory `crates/oxiboot/target/<mcu>`), whose flash (vector table, text, rodata, data) and static RAM must fit the FLASH (the layout's OxiBoot region) and RAM of the `memory.x` its `build.rs` generated. A table with a layout and no feature is reported, not failed. It runs inside a worktree too |
 
 What each gate catches when you extend the system is listed at the end

@@ -40,6 +40,8 @@ pub enum DriverError {
     NotCompiled,
     /// The driver expects another bus kind (an SPI/I2C mix-up in the board definition).
     BusMismatch,
+    /// An address or length outside the chip (a storage chip).
+    OutOfRange,
 }
 
 impl DriverError {

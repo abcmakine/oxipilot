@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 core-types.workspace = true
 oxi-hal.workspace = true
+oxi-params.workspace = true
 
 [build-dependencies]
 serde = { workspace = true, features = ["std"] }

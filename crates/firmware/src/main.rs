@@ -41,6 +41,8 @@ mod ports;
 mod rc;
 #[cfg(oxi_family = "stm32h7")]
 mod sensors_h7;
+#[cfg(oxi_family = "stm32h7")]
+mod store_h7;
 mod syslink;
 mod vtx;
 
@@ -445,6 +447,21 @@ static LOOP_HZ: AtomicU16 = AtomicU16::new(DEFAULT_LOOP_HZ);
 /// The control loop rate, Hz ([`LOOP_HZ`]).
 pub fn loop_hz() -> u16 {
     LOOP_HZ.load(Ordering::Relaxed)
+}
+
+/// Loads the stored parameter and OSD tables (a pending save first) and
+/// sets the profile flags they decide; returns the table, the bench
+/// profile and `RID_REQUIRED`.
+#[inline(always)]
+fn load_params() -> (core_autopilot::params::Params, bool, bool) {
+    let table = params::boot();
+    osd::boot();
+    let bench = table.system.bench_profile;
+    BENCH.store(bench, Ordering::Relaxed);
+    // ADR-0039: anything but a stored `false` keeps the requirement.
+    let rid_required = table.system.rid_required;
+    NO_RID.store(!bench && !rid_required, Ordering::Relaxed);
+    (table, bench, rid_required)
 }
 
 /// Checks the flashed image against its stamp (~20 ms at 168 MHz).
@@ -1074,13 +1091,8 @@ async fn main(_thread: Spawner) {
     platform_embassy::dfu::check();
     let reset = core_reset(platform_embassy::watchdog::take_reset_cause());
     // Before the watchdog: a pending save erases flash (the CPU stalls).
-    let table = params::boot();
-    osd::boot();
-    let bench = table.system.bench_profile;
-    BENCH.store(bench, Ordering::Relaxed);
-    // ADR-0039: anything but a stored `false` keeps the requirement.
-    let rid_required = table.system.rid_required;
-    NO_RID.store(!bench && !rid_required, Ordering::Relaxed);
+    #[cfg(oxi_family = "stm32f4")]
+    let (table, bench, rid_required) = load_params();
     RESET.store(reset as u8, Ordering::Relaxed);
     let image = platform_embassy::board::load();
     let hse = image.ok().map(|b| b.hse_mhz).filter(|&m| m != NONE);
@@ -1114,6 +1126,16 @@ async fn main(_thread: Spawner) {
     if let Ok(b) = &image {
         sensors_h7::power_up(b);
     }
+    // The H7's store is the board's FRAM (DL306): the parameters load once
+    // its bus has its clocks and the rails are on, still before the
+    // watchdog and the control loop.
+    #[cfg(oxi_family = "stm32h7")]
+    let (table, bench, rid_required) = {
+        if let Ok(b) = &image {
+            store_h7::attach(b);
+        }
+        load_params()
+    };
     let mut boot = BOOT_OK;
     let (imu, rotation) = match &image {
         Ok(b) => match fits_this_firmware(b).and_then(|hz| {

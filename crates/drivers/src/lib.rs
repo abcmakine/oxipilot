@@ -47,6 +47,7 @@ pub mod baro;
 pub mod error;
 pub mod esc;
 pub mod flash;
+pub mod fram;
 pub mod gnss;
 pub mod imu;
 pub mod mag;

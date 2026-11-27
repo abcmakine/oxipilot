@@ -96,6 +96,9 @@ static CURRENT: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
 pub enum FlashError {
     /// A record longer than its room ([`MAX_LEN`], [`OSD_MAX_LEN`]).
     TooLong,
+    /// A save written at once failed (the H7's FRAM); never on this
+    /// family, whose save is written at the next boot.
+    SaveFailed(SaveError),
 }
 
 /// The F4 flash registers behind the store's trait.
@@ -255,6 +258,19 @@ pub fn open(slots: &[Sector; 2]) -> Selection {
     sel
 }
 
+/// Whether this MCU table gives the board a store a Save can write (two
+/// sectors; the H7 module answers for its FRAM).
+#[must_use]
+pub fn available(slots: &[Sector; 2]) -> bool {
+    slots[0].length != 0
+}
+
+/// A line on the store for the status text: nothing on this family (the
+/// boot line says it all), so `false`. The H7 module names its FRAM.
+pub fn describe(_out: &mut impl core::fmt::Write) -> bool {
+    false
+}
+
 /// Record `k` of the slot [`open`] chose, as the trailer placed it.
 fn current(k: usize) -> &'static [u8] {
     let w = |i: usize| CURRENT[i].load(Ordering::Relaxed);
@@ -274,4 +290,14 @@ pub fn stored() -> &'static [u8] {
 #[must_use]
 pub fn stored_osd() -> &'static [u8] {
     current(1)
+}
+
+/// The boot line when the table loaded: the store's medium.
+pub const LOADED_TEXT: &str = "params: loaded from flash";
+
+/// Whether the slot not loaded holds a save that did not complete
+/// (the store's own answer on this family).
+#[must_use]
+pub fn other_cut(found: &Selection) -> bool {
+    found.other_incomplete
 }
