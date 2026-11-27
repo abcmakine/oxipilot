@@ -276,7 +276,7 @@ marked "not used" was not used on `main` when the log was split
 | DL227 | 2026-11-26 | Worker session | the Cube's external compass is [sensor.mag0] on I2C2 (the GPS1 connector), ist8310 first, then ... |
 | DL228 | 2026-11-26 | Worker session | still no H7 hotpath baseline (the gate builds the F405 only); not done in ... |
 | DL229 | 2026-11-26 | Coordinator session | the firmware assumes nothing about the core and clock state a bootloader hands over. ... |
-| DL230 | | | not used |
+| DL230 | 2026-11-26 | Worker session | OxiBoot hands the core over as a reset leaves it, on every path into the firmware (OB4b). ... |
 | DL231 | 2026-11-26 | Coordinator session | the H7 SPI start-up sets CR1.SSI before it writes CFG2 with MASTER, and clears ... |
 | DL232 | 2026-11-26 | Coordinator session | the firmware turns CPU cycles into microseconds by dividing by SYSCLK_HZ / 1 MHz, ... |
 | DL233 | 2026-11-26 | Coordinator session | a parameter Save on a board without a parameter store is answered FAILED. |

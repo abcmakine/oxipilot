@@ -16,8 +16,10 @@ LED, and never stays on USB forever unless something asked it to.
 
 ## Start sequence
 
-1. Stretch and feed the independent watchdog (a chip whose option bytes
-   start it in hardware would otherwise reset during a 2 s sector erase).
+1. If the option bytes start the independent watchdog in hardware
+   (`FLASH_OPTCR.WDG_SW` 0), stretch and feed it (it would otherwise
+   reset during a 2 s sector erase). Otherwise it stays stopped: once
+   started it cannot be stopped short of a reset.
 2. Read the request word (RTC backup register 0).
 3. Read the board image region (sector 2): crystal, LED, button, VBUS
    pin, wait. Without an image, or with one for another MCU or damaged:
@@ -30,8 +32,9 @@ LED, and never stays on USB forever unless something asked it to.
    USB is out of its specified accuracy.
 5. Read the button and VBUS; check the firmware in slot A (header,
    identity, SHA-256, identity preview, vectors).
-6. Decide (below). Start: write the trial mark, put clocks and
-   peripherals back to reset, set VTOR and jump. DFU: run USB. Off: idle.
+6. Decide (below). Start: write the trial mark, put the core, clocks
+   and peripherals back to reset (the hand-over contract, below) and
+   jump. DFU: run USB. Off: idle.
 
 ## The decision
 
@@ -138,11 +141,55 @@ The packer copies the protected TLV area into the header's padding
 it, the hash covers it), and OxiBoot reads it from the first block
 (DL130).
 
+## Hand-over contract
+
+What the firmware finds at its reset vector when OxiBoot starts it, on
+the start path and after a DFU wait that ran out (ADR-0042, "OB4b
+notes"). The sequence is data in `oxiboot::handover` (host-tested: its
+order, the words it covers, and the values it leaves on a model of the
+F4's clock rules); `src/arm.rs` runs it and does the last core steps in
+one asm block. A firmware may rely on every "as at reset" row.
+
+| State | At entry | Note |
+|---|---|---|
+| PRIMASK, FAULTMASK | clear | as at reset |
+| BASEPRI | 0 | as at reset |
+| CONTROL | 0: privileged, main stack, FPCA clear | as at reset |
+| MSP | the firmware's word 0 | as at reset |
+| PSP, LR, other core registers | not set | UNKNOWN at reset too |
+| VTOR | the firmware's vector table (slot A) | **deliberate**: a reset leaves 0, OxiBoot's table |
+| SysTick | off, current value 0, not pending | as at reset |
+| PendSV | not pending | as at reset |
+| NVIC | all 240 lines disabled, not pending, priority 0 | as at reset |
+| SHPR1-3, SHCSR | 0 (system priorities, fault handlers off) | as at reset |
+| FPU | access off (CPACR 0), FPCCR lazy stacking on, LSPACT 0 | as at reset; the runtime enables the FPU |
+| MPU, caches (M4: none) | never touched | as at reset |
+| Clock | HSI 16 MHz; main PLL, I2S PLL, HSE, CSS off; PLL registers at reset; prescalers 1 | as at reset |
+| Flash | 0 wait states, prefetch and caches off (caches reset), controller locked, flags clear | as at reset |
+| Peripherals on AHB1, AHB2, APB1, APB2 | pulsed through their reset lines, clocks gated (AHB1: only CCM RAM) | as at reset: GPIO (SWD pins included), USB OTG FS (pull-up off, so the host sees OxiBoot leave), TIM11, PWR, SYSCFG |
+| EXTI | masks, edges, pendings clear | as at reset (no reset line; written directly) |
+| RCC flags, interrupts | ready and CSS flags clear, interrupts off | as at reset |
+| Reset flags (`RCC_CSR`) | **kept** | the firmware reads why the chip started |
+| Backup domain, RTC backup register 0 | **kept**: the trial mark just written | the request word is its purpose; PWR (DBP) itself is reset |
+| Independent watchdog | stopped, unless the option bytes start it in hardware: then running at /256, reload 0xFFF (about 22 to 62 s) | **deliberate**: it cannot be stopped; the firmware's `Iwdg::start` reprograms it |
+| DWT cycle counter, DEMCR | left as they were (enabled on the DFU path) | a system reset does not clear them either (debug domain) |
+| RAM | OxiBoot's data, bss and stack (F405: 0x20000000 to 0x200000F8, and below 0x20020000) are overwritten | no word is promised kept; see below |
+
+RAM: OxiBoot zeroes and uses its own `.data`/`.bss` at the bottom of SRAM1
+and its stack from the top of SRAM2. A firmware word meant to survive a
+reset (`platform_embassy::dfu`'s `.uninit.dfu`, the ROM-loader request)
+survives only because it lies between the two (0x20018578 on today's
+F405 build, about 31 KB below OxiBoot's stack top); nothing checks that.
+
+Not shown on a host: that the chip honours each write (an RCC reset line
+releasing USB's pull-up, the clock switch completing). The bench check
+is in ADR-0042, "OB4b notes".
+
 ## Size
 
 | Build | Flash | Static RAM |
 |---|---|---|
-| OxiBoot, F405 (gate `oxiboot`) | 29528 B of the 32768 B region | 248 B (stack excluded) |
+| OxiBoot, F405 (gate `oxiboot`) | 30160 B of the 32768 B region (29528 B before the OB4b hand-over plan) | 248 B (stack excluded) |
 | the same without the board-image reader (`measure-no-reader`) | 28156 B | 248 B |
 
 The reader, with the LED and button code it feeds, costs 1372 B. The
@@ -159,6 +206,8 @@ the HAL's clock setup, SHA-256 and the image parser.
 | `crates/oxiboot/src/writer.rs` | the write path, a simulated flash with power cuts in its tests |
 | `crates/oxiboot/src/clock.rs` | the crystal estimate, the PLL for USB |
 | `crates/oxiboot/src/ident.rs` | the identity string |
+| `crates/oxiboot/src/handover.rs` | the hand-over sequence as data: the core's steps, the F4 plan, the watchdog option |
+| `crates/oxiboot/src/arm.rs` | runs a hand-over plan, the last core steps and the branch (any Cortex-M4/M7 family) |
 | `crates/oxiboot/src/f4.rs` | the F4 family: watchdog, request word, crystal measurement, clocks, flash, USB DFU, jump |
 | `crates/oxiboot/build.rs` | `chip.rs` and `memory.x` from the MCU table of the `mcu-*` feature |
 | `crates/board/src/boot_request.rs` | the request word's values |
