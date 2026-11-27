@@ -2,9 +2,9 @@
 //! OxiBoot on the STM32F4 family (ADR-0042 OB2): the start sequence of
 //! part 3 around the library's decision and write path.
 //!
-//! 1. Stretch and feed the independent watchdog (if a hardware-watchdog
-//!    option bit started it, a 2 s sector erase would outlast its reset
-//!    value).
+//! 1. If a hardware-watchdog option bit started the independent watchdog,
+//!    stretch and feed it (a 2 s sector erase would outlast its reset
+//!    value). Otherwise leave it stopped.
 //! 2. Read the request word (RTC backup register 0).
 //! 3. Read the board image region; the crystal from it, or measured.
 //! 4. Clocks: the PLL at 168 MHz with 48 MHz for USB.
@@ -40,7 +40,7 @@ use oxi_board::boot_request::{self, Request};
 use oxiboot::chip::{CHIP, VERSION};
 use oxiboot::decide::{self, Action, Inputs};
 use oxiboot::writer::{CHUNK, Fault, Flash, Target, Writer};
-use oxiboot::{bootdata, check, clock, ident};
+use oxiboot::{bootdata, check, clock, handover, ident};
 
 bind_interrupts!(struct Irqs {
     OTG_FS => usb::InterruptHandler<peripherals::USB_OTG_FS>;
@@ -68,7 +68,13 @@ fn mapped(addr: u32, len: u32) -> &'static [u8] {
 
 // --- watchdog, request word -------------------------------------------------
 
+/// Only when the option bytes start the IWDG at reset: it cannot be
+/// stopped once started, so a watchdog OxiBoot started itself would run
+/// on in the firmware and in the ROM loader the firmware can enter.
 fn watchdog_stretch() {
+    if !handover::f4::hardware_watchdog(pac::FLASH.optcr().read().0) {
+        return;
+    }
     let w = pac::IWDG;
     w.kr().write(|k| k.set_key(pac::iwdg::vals::Key::ENABLE));
     w.pr()
@@ -354,66 +360,13 @@ impl embassy_usb::Handler for Regions<'_> {
 
 // --- start ----------------------------------------------------------------------
 
-/// Puts clocks and peripherals back to their reset state, then starts the
-/// firmware at `e`.
+/// Puts the core, clocks and peripherals back to their reset state
+/// (`oxiboot::handover`: the core's steps and the F4 plan, host-tested),
+/// then starts the firmware at `e`. (Bench, OB4: the firmware once
+/// started with PRIMASK set and served no interrupt; the contract is in
+/// the book's "Hand-over contract".)
 fn jump(e: check::Entry) -> ! {
-    cortex_m::interrupt::disable();
-    // SAFETY: interrupts are off and nothing else runs; these are the
-    // core's own registers (SysTick, NVIC) written to their reset values.
-    unsafe {
-        let p = cortex_m::Peripherals::steal();
-        p.SYST.csr.write(0);
-        for i in 0..8 {
-            p.NVIC.icer[i].write(0xFFFF_FFFF);
-            p.NVIC.icpr[i].write(0xFFFF_FFFF);
-        }
-    }
-    let rcc = pac::RCC;
-    // Every peripheral OxiBoot used (USB, GPIO, timers, PWR) through its
-    // reset line; the backup domain (the request word) is not on these.
-    rcc.ahb1rstr()
-        .write_value(pac::rcc::regs::Ahb1rstr(0xFFFF_FFFF));
-    rcc.ahb1rstr().write_value(pac::rcc::regs::Ahb1rstr(0));
-    rcc.ahb2rstr()
-        .write_value(pac::rcc::regs::Ahb2rstr(0xFFFF_FFFF));
-    rcc.ahb2rstr().write_value(pac::rcc::regs::Ahb2rstr(0));
-    rcc.apb1rstr()
-        .write_value(pac::rcc::regs::Apb1rstr(0xFFFF_FFFF));
-    rcc.apb1rstr().write_value(pac::rcc::regs::Apb1rstr(0));
-    rcc.apb2rstr()
-        .write_value(pac::rcc::regs::Apb2rstr(0xFFFF_FFFF));
-    rcc.apb2rstr().write_value(pac::rcc::regs::Apb2rstr(0));
-    // Back to the HSI, PLL and crystal off (the firmware sets its own).
-    rcc.cr().modify(|w| w.set_hsion(true));
-    while !rcc.cr().read().hsirdy() {}
-    rcc.cfgr().write_value(pac::rcc::regs::Cfgr(0));
-    while rcc.cfgr().read().sws() != pac::rcc::vals::Sw::HSI {}
-    rcc.cr().modify(|w| {
-        w.set_pllon(false);
-        w.set_hseon(false);
-        w.set_csson(false);
-    });
-    rcc.cir().write_value(pac::rcc::regs::Cir(0x00FF_0000));
-    // SAFETY: `e` passed `check::firmware`: its vector table is in slot A
-    // on the table's alignment, its stack pointer inside RAM and its reset
-    // vector a Thumb address inside the firmware. VTOR is written first so
-    // the firmware's own vectors serve its first exception; `bootload`
-    // loads the stack pointer and branches to the reset vector, never
-    // returning.
-    unsafe {
-        let p = cortex_m::Peripherals::steal();
-        p.SCB.vtor.write(e.vtor);
-        cortex_m::asm::dsb();
-        cortex_m::asm::isb();
-        // The firmware expects the core as a reset leaves it: interrupts
-        // not masked. Every interrupt line is disabled and cleared above
-        // and SysTick is off, so nothing can fire between here and the
-        // firmware's own setup. (Bench, OB4: without this the firmware
-        // started with PRIMASK set and never served an interrupt.)
-        p.SCB.icsr.write((1 << 25) | (1 << 27)); // clear pending SysTick and PendSV
-        cortex_m::interrupt::enable();
-        cortex_m::asm::bootload(e.vtor as *const u32)
-    }
+    crate::arm::hand_over(handover::f4::PLAN, e)
 }
 
 fn idle() -> ! {

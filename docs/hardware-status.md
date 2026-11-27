@@ -31,7 +31,7 @@ State of 2026-11-26, `main` at 78b1d78. Nothing has flown a real flight.
 |---|---|---|
 | Boot under its loader | ran 2026-11-26 under OxiBoot (ADR-0042 OB4 notes) | ran 2026-11-26 under the shipped bootloader (ADR-0033 BC7g, DL229) |
 | OxiBoot install and update | ran 2026-11-26: installed through the ROM loader, updated over USB DFU, 106 parameters unchanged (OB4) | none (no H7 family file in OxiBoot) |
-| OxiBoot hand-over contract (PR 93, OB4b) | never run (PR open) | none |
+| OxiBoot hand-over contract (PR 93, OB4b) | ran 2026-11-27 (bench GP2): reboot, USB replug and a 73 s ROM loader session; the firmware watchdog under it never run (GP2b) | none |
 | USB MAVLink | ran (roadmap "Where we are") | ran 2026-11-26: enumerates 0.5 s after start (BC7g) |
 | Control loop at 1 kHz | ran 2026-11-26: worst 498 us at rest, no overruns (OB4) | ran 2026-11-27 with everything merged to PR 106: no overruns; the step peaks at about 262 us with the barometer in it (bench CO3) |
 | Reboot to the loader | ran (OB4 items 2 to 5) | ran 2026-11-26 (BC7g) |
