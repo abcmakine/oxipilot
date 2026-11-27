@@ -346,3 +346,4 @@ marked "not used" was not used on `main` when the log was split
 | DL310 | 2026-11-27 | Worker session adsb | the receiver's presence follows PX4's rule but is not announced ... |
 | DL311 | 2026-11-27 | Worker session adsb | the Cube Orange and Orange+ give UART7 the traffic role by default ... |
 | DL312 | 2026-11-27 | Worker session adsb | the receiver's code is built only for a board with a traffic port (cfg(oxi_traffic)) ... |
+| DL313 | 2026-11-27 | Owner | other projects' board definition files may be read for facts, one file at a time, logged; lifts DL290 ... |

@@ -34,9 +34,11 @@ pub const PER_PASS_RADIO: usize = 2;
 static RX_BUF: StaticCell<[u8; 512]> = StaticCell::new();
 /// Every report that is not simulated, for the ground station links.
 pub static REPORTS: crate::topic::Traffic = crate::topic::Traffic::new();
-/// Reports passed on, simulated reports dropped, bytes the parser skipped.
-static COUNTS: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
-/// 1 once a receiver was heard (its heartbeat, or any report).
+/// Bytes received, reports passed on, simulated reports dropped, bytes the
+/// parser skipped.
+static COUNTS: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+/// 0 nothing came yet, 1 bytes came (no receiver heartbeat), 2 a receiver
+/// was heard (its `MAV_TYPE_ADSB` heartbeat).
 static HEARD: AtomicU8 = AtomicU8::new(0);
 /// 1 while a receiver that was heard is silent (PX4's 3 s).
 static LOST: AtomicU8 = AtomicU8::new(0);
@@ -51,8 +53,9 @@ pub fn setup(u: &oxi_board::image::Uart) -> Option<(Uart, DmaRx)> {
     Some((uart, rx))
 }
 
-/// Whether a receiver was heard since boot (until then the port says
-/// nothing at all).
+/// Whether anything came on the port since boot (until then the port says
+/// nothing at all; a byte is enough, so a wrong rate shows as bytes the
+/// parser skips).
 pub fn heard() -> bool {
     HEARD.load(Ordering::Relaxed) != 0
 }
@@ -83,12 +86,17 @@ pub async fn task(_uart: Uart, mut rx: DmaRx) -> ! {
             }
         }
         let _ = receiver.poll(now);
-        let heard = receiver.identified() || receiver.reports() > 0 || receiver.simulated() > 0;
-        HEARD.store(u8::from(heard), Ordering::Relaxed);
+        let heard = if receiver.identified() {
+            2
+        } else {
+            u8::from(rx.received() > 0)
+        };
+        HEARD.store(heard, Ordering::Relaxed);
         LOST.store(u8::from(receiver.is_lost()), Ordering::Relaxed);
-        COUNTS[0].store(receiver.reports(), Ordering::Relaxed);
-        COUNTS[1].store(receiver.simulated(), Ordering::Relaxed);
-        COUNTS[2].store(parser.dropped(), Ordering::Relaxed);
+        COUNTS[0].store(rx.received(), Ordering::Relaxed);
+        COUNTS[1].store(receiver.reports(), Ordering::Relaxed);
+        COUNTS[2].store(receiver.simulated(), Ordering::Relaxed);
+        COUNTS[3].store(parser.dropped(), Ordering::Relaxed);
         embassy_time::Timer::after_millis(5).await;
     }
 }
@@ -112,20 +120,25 @@ impl Forward {
     }
 }
 
-/// `adsb uart7: 12 fwd 0 sim 3 bad, heard` for the rotation, once a
-/// receiver was heard; `silent` while it has not been heard for 3 s.
+/// `adsb uart7: 5120 B 12 fwd 0 sim 3 bad, hb` for the rotation, once
+/// anything came: bytes received, reports passed on, simulated dropped,
+/// bytes the parser skipped, then `hb` (the receiver's heartbeat came),
+/// `no hb` (bytes but no heartbeat: a wrong rate shows here as skipped
+/// bytes) or `silent` (heard, then nothing for 3 s).
 pub fn text(t: &mut impl core::fmt::Write) {
+    let state = match (HEARD.load(Ordering::Relaxed), LOST.load(Ordering::Relaxed)) {
+        (2, 0) => "hb",
+        (2, _) => "silent",
+        _ => "no hb",
+    };
     let _ = write!(
         t,
-        "adsb uart{}: {} fwd {} sim {} bad, {}",
+        "adsb uart{}: {} B {} fwd {} sim {} bad, {}",
         INSTANCE.load(Ordering::Relaxed),
         COUNTS[0].load(Ordering::Relaxed),
         COUNTS[1].load(Ordering::Relaxed),
         COUNTS[2].load(Ordering::Relaxed),
-        if LOST.load(Ordering::Relaxed) != 0 {
-            "silent"
-        } else {
-            "heard"
-        }
+        COUNTS[3].load(Ordering::Relaxed),
+        state
     );
 }

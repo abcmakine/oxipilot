@@ -126,15 +126,18 @@ makes no decision on traffic: no warning, no action, no arming check.
 | Direction | a full MAVLink link: the receiver also gets PX4's minimal stream | receive only: the receiver needs nothing from the vehicle, and the bytes stay off a 57600 link |
 | Versions | MAVLink 1 and 2 | MAVLink 1 and 2 on the traffic port (`TrafficParser`); the ground station links stay MAVLink 2 (`Parser`, without the traffic code) |
 | Forwarding | `ADSB_VEHICLE` stream, 5 Hz (1 Hz in its low-bandwidth set), every queued report while the link has room, simulated dropped; queue of 16 | the same: 5 Hz on USB, 1 Hz on the radio, at most 16 / 2 a pass, simulated dropped, ring of 16 |
-| Presence | a `MAV_TYPE_ADSB` heartbeat; reports from that receiver's component also count; silent after 3 s: "Traffic avoidance system lost" (critical), "... regained" (info); absent in its health report, warned only with `COM_TRAFF_AVOID` on (default 0) | the same rule and time, shown only in the rotation line below, and only once a receiver was heard; no STATUSTEXT on loss or return, nothing to the core or the log (DL306, DL310) |
+| Presence | a `MAV_TYPE_ADSB` heartbeat; reports from that receiver's component also count; silent after 3 s: "Traffic avoidance system lost" (critical), "... regained" (info); absent in its health report, warned only with `COM_TRAFF_AVOID` on (default 0) | the same rule and time, shown only in the rotation line below, and only once anything came on the port; no STATUSTEXT on loss or return, nothing to the core or the log (DL306, DL310) |
 | Report identity | a report refreshes presence when its system id is the vehicle's own and its component the receiver's | when its system and component ids are the receiver heartbeat's: the port carries only the receiver |
 | Decisions | detect and avoid, `COM_TRAFF_AVOID` | none, for now (stages 3 to 5 of the research); whatever comes later stays off without a receiver (DL306) |
 | Boards without a receiver | the code is in every build | not built: only a board file with a `traffic` port sets `cfg(oxi_traffic)` (DL312), so the F405 carries none of it |
 
-The rotation has one more line once a receiver was heard:
-`adsb uart7: 12 fwd 0 sim 3 bad, heard` (reports passed on, simulated
-dropped, bytes the parser skipped; `silent` after 3 s without the
-receiver). A port that never heard one adds nothing.
+The rotation has one more line once anything came on the port:
+`adsb uart7: 5120 B 12 fwd 0 sim 3 bad, hb` (bytes received, reports
+passed on, simulated dropped, bytes the parser skipped; `hb` once the
+receiver's heartbeat came, `no hb` with bytes but no heartbeat, where a
+wrong rate shows as skipped bytes, `silent` after 3 s without the
+receiver). A port that never received a byte adds nothing. The ports
+line names the port `traffic` (`ports 2:mav- 4:ubx 7:traffic`).
 
 ## Radio transport (MAVLink in CRTP)
 
