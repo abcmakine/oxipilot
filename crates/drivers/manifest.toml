@@ -139,6 +139,12 @@ bus    = "i2c"
 tier   = 1
 other_buses = ["spi"]
 
+[[baro]]
+id     = "ms5837"      # the 30BA (30 bar, water); the 02BA is refused
+module = "baro::ms5837"
+bus    = "i2c"
+tier   = 1
+
 [[mag]]
 id     = "qmc5883l"
 module = "mag::qmc5883l"
