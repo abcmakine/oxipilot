@@ -276,7 +276,7 @@ marked "not used" was not used on `main` when the log was split
 | DL227 | 2026-11-26 | Worker session | the Cube's external compass is [sensor.mag0] on I2C2 (the GPS1 connector), ist8310 first, then ... |
 | DL228 | 2026-11-26 | Worker session | still no H7 hotpath baseline (the gate builds the F405 only); not done in ... |
 | DL229 | 2026-11-26 | Coordinator session | the firmware assumes nothing about the core and clock state a bootloader hands over. ... |
-| DL230 | | | not used |
+| DL230 | 2026-11-26 | Worker session | OxiBoot hands the core over as a reset leaves it, on every path into the firmware (OB4b). ... |
 | DL231 | 2026-11-26 | Coordinator session | the H7 SPI start-up sets CR1.SSI before it writes CFG2 with MASTER, and clears ... |
 | DL232 | 2026-11-26 | Coordinator session | the firmware turns CPU cycles into microseconds by dividing by SYSCLK_HZ / 1 MHz, ... |
 | DL233 | 2026-11-26 | Coordinator session | a parameter Save on a board without a parameter store is answered FAILED. |
@@ -385,12 +385,14 @@ marked "not used" was not used on `main` when the log was split
 | DL328 | 2026-11-27 | Worker | driver manifest: sensor entries become `[[chip]]` with `buses` and `measures`, family derived; generated code unchanged (ADR-0047 DM1) ... |
 | DL329 | 2026-11-27 | Worker | `measures` is what the driver returns; `dies` unused before DM6; `hosts` only where read through (ADR-0047 DM1) ... |
 | DL330 | 2026-11-27 | Worker | manifest sets `mag-small`, `mag-common`, `baro-common` (no MS5837); compass and barometer only; unused until DM2 ... |
-| DL-new-dm2select | 2026-11-27 | Worker | an image compiles its board file's chips and `[drivers] external` sets; tiers gone; host builds every driver (ADR-0047 DM2) ... |
-| DL-new-dm2ext | 2026-11-27 | Worker | `[bus.*] external` (I2C only), boardlint set checks; GEPRC `mag-small`, Cubes `mag-common` + `baro-common` (ADR-0047 DM2) ... |
-| DL-new-batch | 2026-11-27 | Owner + worker | chips that change by batch: `type` then `alternatives`, probed by chip id at boot; GEPRC `baro0` dps310, bmp280 (ADR-0047 DM2) ... |
-| DL-new-dm2hot | 2026-11-27 | Worker | `hotpath` baseline rewritten once: fewer IMU variants in the GEPRC step, 2479 to 2319 insns (ADR-0047 DM2) ... |
-| DL-new-ao1meta | 2026-11-27 | Worker | `actuators.json` and `general.json` written at build from the board image; `COMPONENT_METADATA` on request with the general CRC (ADR-0048 AO1) ... |
-| DL-new-ao1lint | 2026-11-27 | Worker | optional `[out.*] labels` (Cube AUX1..AUX6); one protocol per timer across groups, said in boardlint's refusal (ADR-0048 AO1) ... |
-| DL-new-ao2stage | 2026-11-27 | Worker | output stage as a boot-time table: one DShot and one timer-PWM driver; PWM pulses 1000 us disarmed, Cube AUX now driven (ADR-0048 AO2) ... |
-| DL-new-ao2func | 2026-11-27 | Worker | `OUT1_FUNC`..`OUT16_FUNC` with motor codes 1..12; `Config::board_functions`; log schema 28 (ADR-0048 AO2) ... |
-| DL-new-ao2hot | 2026-11-27 | Worker | `hotpath` baseline rewritten once: GEPRC step 39942 to 40218 instructions (ADR-0048 AO2) ... |
+| DL331 | 2026-11-27 | Owner | actuator outputs the PX4 way: any output any function, per-output values, protocol per timer group, actuator metadata for OxiDeck (ADR-0048, accepted) ... |
+| DL332 | 2026-11-27 | Owner | ADR-0048 accepted: section 10 answered with every recommendation ... |
+| DL333 | 2026-11-27 | Worker | an image compiles its board file's chips and `[drivers] external` sets; tiers gone; host builds every driver (ADR-0047 DM2) ... |
+| DL334 | 2026-11-27 | Worker | `[bus.*] external` (I2C only), boardlint set checks; GEPRC `mag-small`, Cubes `mag-common` + `baro-common` (ADR-0047 DM2) ... |
+| DL335 | 2026-11-27 | Owner + worker | chips that change by batch: `type` then `alternatives`, probed by chip id at boot; GEPRC `baro0` dps310, bmp280 (ADR-0047 DM2) ... |
+| DL336 | 2026-11-27 | Worker | `hotpath` baseline rewritten once: fewer IMU variants in the GEPRC step, 2479 to 2319 insns (ADR-0047 DM2) ... |
+| DL337 | 2026-11-27 | Worker | `actuators.json` and `general.json` written at build from the board image; `COMPONENT_METADATA` on request with the general CRC (ADR-0048 AO1) ... |
+| DL338 | 2026-11-27 | Worker | optional `[out.*] labels` (Cube AUX1..AUX6); one protocol per timer across groups, said in boardlint's refusal (ADR-0048 AO1) ... |
+| DL339 | 2026-11-27 | Worker | output stage as a boot-time table: one DShot and one timer-PWM driver; PWM pulses 1000 us disarmed, Cube AUX now driven (ADR-0048 AO2) ... |
+| DL340 | 2026-11-27 | Worker | `OUT1_FUNC`..`OUT16_FUNC` with motor codes 1..12; `Config::board_functions`; log schema 28 (ADR-0048 AO2) ... |
+| DL341 | 2026-11-27 | Worker | `hotpath` baseline rewritten once: GEPRC step 39942 to 40218 instructions (ADR-0048 AO2) ... |

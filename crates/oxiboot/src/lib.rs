@@ -14,6 +14,7 @@
 //!   region per target, identity before any erase, the first word last.
 //! - [`clock`]: the crystal estimate and the PLL for USB.
 //! - [`ident`]: the identity string the host reads before a download.
+//! - [`handover`]: the state the firmware starts in, as an ordered plan.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -22,6 +23,7 @@ pub mod bootdata;
 pub mod check;
 pub mod clock;
 pub mod decide;
+pub mod handover;
 pub mod ident;
 pub mod layout;
 pub mod writer;
