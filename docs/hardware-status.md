@@ -41,7 +41,7 @@ State of 2026-11-26, `main` at 78b1d78. Nothing has flown a real flight.
 | Barometer read outside the step | n/a (DPS310 path) | none: the MS5611 is read inside the step; the step peaks at about 262 us (2026-11-27, bench CO3) |
 | Compass | never run (D2 drivers and task, code only) | ran 2026-11-27 (PR 105): the on-board AK09916 behind the ICM-20948 on SPI4, 637 to 642 mG indoors, `err` 0; the heading matched a phone compass (the owner). External compass on I2C2: never run |
 | Compass calibration | never run (D3) | never run |
-| Yaw without a compass (branch `feat/yaw-without-compass`, DL-new-yawhold) | never run | ran 2026-11-27: yaw held at rest without a compass, aligned at start with it; the position-mode refusal while armed is not seen yet (bench CO10) |
+| Yaw without a compass (branch `feat/yaw-without-compass`, DL326) | never run | ran 2026-11-27: yaw held at rest without a compass, aligned at start with it; the position-mode refusal while armed is not seen yet (bench CO10) |
 | GNSS | never run (D1, code only) | never run |
 | ADS-B receiver (traffic port) | n/a (no traffic role in its board file; not built) | ran 2026-11-27: UART7 at 57600, the receiver's MAVLink 1 heartbeat parses, its message 203 skipped; no `ADSB_VEHICLE` indoors, so forwarding not yet seen (bench CO9) |
 | Heater | n/a | none: driven by the IO co-processor, which has no driver; its state was not looked at (BC7h) |

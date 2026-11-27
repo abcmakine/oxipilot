@@ -433,7 +433,7 @@ with the number of sources.
 
 ## Heading alignment
 
-As PX4's EKF2 (DL-new-yawhold). At the start the tilt comes from the averaged
+As PX4's EKF2 (DL326). At the start the tilt comes from the averaged
 accelerometer; the yaw from the compass when a sample is there, otherwise
 zero. A yaw from the compass is **aligned** (`Estimator::yaw_aligned`,
 EKF2's `yaw_align`); a yaw of zero is not, and only a heading source
