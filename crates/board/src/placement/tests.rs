@@ -164,6 +164,7 @@ fn todays_f405(r: &Resolved) {
             "rc",
             "vtx",
             "gnss",
+            "adsb",
             "mag",
             "baro",
             "syslink",
@@ -207,7 +208,7 @@ control = "m4"
 
 [placement.m4]
 io = ["usb", "usb_rx", "mavlink_usb", "radio_link", "log_encoder", "escid", "hover_save",
-      "bdshot", "led", "battery", "osd", "rc", "vtx", "gnss", "mag", "baro", "syslink"]
+      "bdshot", "led", "battery", "osd", "rc", "vtx", "gnss", "adsb", "mag", "baro", "syslink"]
 thread = ["log_writer"]
 "#;
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../boards");
@@ -539,8 +540,8 @@ fn every_f405_topic_is_generated_local_with_its_manifest_type_and_depth() {
     let (resolved, msgs) = run(REAL_MCU, REAL_TASKS, None);
     assert!(msgs.is_empty(), "{msgs:#?}");
     let src = topics_rs(&resolved.unwrap(), 0).unwrap();
-    assert_eq!(src.matches("pub(crate) type ").count(), 32, "{src}");
-    assert_eq!(src.matches("::oxi_bus::Local>;").count(), 32, "{src}");
+    assert_eq!(src.matches("pub(crate) type ").count(), 34, "{src}");
+    assert_eq!(src.matches("::oxi_bus::Local>;").count(), 34, "{src}");
     assert!(!src.contains("Smp"), "{src}");
     assert!(src.contains(
         "pub(crate) type GnssFix = ::oxi_bus::Topic<core_types::GnssFix, 2, ::oxi_bus::Local>;"
