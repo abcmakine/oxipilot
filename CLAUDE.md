@@ -14,7 +14,7 @@ Context is the cost: every turn re-reads the whole session. So:
    when it reports. Small things (a few commands, one file) stay where
    they are: a new session pays to rebuild its context. Consecutive jobs
    in the same area go to the same worker session, not a new one
-   (DL-new-sessions).
+   (DL305).
 2. **A brief names its files.** Area (table below), the files or folders
    to read and to change, the ADR or decision-log row it rests on, what
    done looks like, which gates to run. A worker does not read outside
@@ -38,12 +38,12 @@ Context is the cost: every turn re-reads the whole session. So:
    `bicim lint test`; a change touching only `docs/` and `*.md` files runs
    `docs`, which is `docs bicim`; `--dry-run` lists the gates). All 17
    (`full`, the default) are run once, by the coordinator, before a merge,
-   with `DOCS_FINAL=1` after `tools/ci/dl-assign.sh` (DL-new-tiers). Read
+   with `DOCS_FINAL=1` after `tools/ci/dl-assign.sh` (DL302). Read
    an area's traps (below, and the area's own `CLAUDE.md`) before the
    first run, not after it fails.
 7. **Hardware is the coordinator's alone.** A worker never flashes, arms,
    sends a command to a board, or opens a serial or Bluetooth port.
-   **Bench before polish** (DL-new-bench): a worker whose change runs on a
+   **Bench before polish** (DL303): a worker whose change runs on a
    board reports as soon as its area gates pass, so the coordinator can
    test it on the board first; PR text and book polish come after the
    bench result. Nothing that runs on a board is merged before it has been
@@ -148,7 +148,7 @@ firmware for `boards/cube-orange.toml` and checks its size). GitHub Actions is o
 In every work package the relevant page of the developer book is updated in
 the same PR, and every decision gets a row in `docs/decisions/` (the file of its hundred)
 and a line in the index `docs/decision-log.md`, with the id `DL-new` (see the
-rules at the top of the log; DL-new-records); only an architectural change
+rules at the top of the log; DL300); only an architectural change
 gets an ADR. The
 parameter page is generated: `cargo run -p paramgen -- --write
 docs/book/src/reference/parameters.md`. The `docs` gate checks both.
@@ -198,7 +198,7 @@ docs/book/src/reference/parameters.md`. The `docs` gate checks both.
   (`table.vtx.power_mw`) and changes when a field it reads is renamed.
 - **A new `static` in the firmware or the platform layer** is listed in
   `crates/firmware/tasks.toml`, and nothing else: no test holds a total
-  (DL-new-totals). `boardlint --statics` refuses a static that is not
+  (DL301). `boardlint --statics` refuses a static that is not
   listed and a listed one that the sources do not have; the tests in
   `tools/boardlint/tests/boards.rs` and `crates/board/src/placement/tests.rs`
   compare its counts with the manifest.

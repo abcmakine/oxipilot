@@ -58,7 +58,7 @@ that changes is updated in place with the reason, not silently.
 The ADR files are in the repository: `docs/adr/` (file names are still
 Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).
 
-An ADR is written only for an architectural change (DL-new-records). Every
+An ADR is written only for an architectural change (DL300). Every
 other decision (scope, order, a choice between two ways of doing a
 package, a process rule), and who took it, is one row of the decision log,
 pointing at the ADR or book page that carries the reasoning, if any. The

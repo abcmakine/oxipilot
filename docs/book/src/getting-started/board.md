@@ -136,7 +136,7 @@ its "BC7f notes". The `mcu-stm32h743` feature brings the tier-1 drivers
 with it (the Cube's IMUs are tier 1), so `--features tier0,...` builds
 them too.
 
-**One bench command** (DL-new-flash). `bash tools/bench/cube-flash.sh`
+**One bench command** (DL304). `bash tools/bench/cube-flash.sh`
 does the steps above and loads the result without a replug:
 
 1. the board image (`boardlint`), the H7 firmware, `llvm-objcopy` (from the

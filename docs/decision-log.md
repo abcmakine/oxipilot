@@ -3,7 +3,7 @@
 
 Decisions taken while the work runs. Only an architectural change gets
 its own ADR (`docs/adr/`); any other decision is one row here and nothing
-more (DL-new-records). This log records what was decided, by whom, and
+more (DL300). This log records what was decided, by whom, and
 where the reasoning is written, so that nothing decided in a working
 session lives only in that session.
 
@@ -11,7 +11,8 @@ This file is the index. The rows themselves are in `docs/decisions/`, one
 file per hundred ids (DL294):
 [`dl-000-099.md`](decisions/dl-000-099.md),
 [`dl-100-199.md`](decisions/dl-100-199.md),
-[`dl-200-299.md`](decisions/dl-200-299.md). To read one row, search its id
+[`dl-200-299.md`](decisions/dl-200-299.md),
+[`dl-300-399.md`](decisions/dl-300-399.md). To read one row, search its id
 in that folder: `grep -h "^| DL155 " docs/decisions/*.md`.
 
 **Who decides.** Until 2026-11-21 every design question and every merge was
@@ -33,7 +34,7 @@ that names the one it replaces; rows are not edited away.
 1. Ids never change. A row goes into the file of its hundred, in id order,
    and gets one line in the index below (id, date, who, the start of the
    decision). A new hundred starts a new file and a new index section.
-2. A working session does not choose ids (DL-new-records; until 2026-11-27
+2. A working session does not choose ids (DL300; until 2026-11-27
    the coordinator handed out blocks of ids, and an id that was not used
    stays unused, "not used" in the index). It writes `DL-new` in its row,
    in the row's index line and in every reference; a branch with more than
@@ -344,9 +345,14 @@ marked "not used" was not used on `main` when the log was split
 | DL297 | 2026-11-26 | Owner | the public repository starts from one squashed root commit, made on release day. Nothing ... |
 | DL298 | 2026-11-26 | Owner | a signed MAVLink frame, whose signature is not verified today, is accepted or rejected ... |
 | DL299 | 2026-11-26 | Owner | the Turkish file and gate names (ADR files 0000..0014, docs/lisanslama.md, docs/temiz-oda-politikasi.md, kapilar.sh and its ... |
-| DL-new-records | 2026-11-27 | Owner | an ADR is written only for an architectural change; every other decision is one decision-log row. Workers write ... |
-| DL-new-totals | 2026-11-27 | Owner | no test holds a hand-kept total of statics or a count per class; the boardlint and placement tests compare ... |
-| DL-new-tiers | 2026-11-27 | Owner | tools/ci/kapilar.sh takes tier names: quick (bicim lint test), one per area (core, firmware, boot, boards, ... |
-| DL-new-bench | 2026-11-27 | Owner | a worker whose change runs on a board reports as soon as its area gates pass, so the coordinator tests on ... |
-| DL-new-flash | 2026-11-27 | Owner | one bench command for the Cube, tools/bench/cube-flash.sh: board image, H7 build, pack (fwstamp apj, raw ... |
-| DL-new-sessions | 2026-11-27 | Owner | consecutive jobs in the same area go to the same worker session rather than a new one. |
+
+## DL300 to DL399: [`decisions/dl-300-399.md`](decisions/dl-300-399.md)
+
+| Id | Date | Who | Decision (start of the row) |
+|---|---|---|---|
+| DL300 | 2026-11-27 | Owner | an ADR is written only for an architectural change; every other decision is one decision-log row. Workers write ... |
+| DL301 | 2026-11-27 | Owner | no test holds a hand-kept total of statics or a count per class; the boardlint and placement tests compare ... |
+| DL302 | 2026-11-27 | Owner | tools/ci/kapilar.sh takes tier names: quick (bicim lint test), one per area (core, firmware, boot, boards, ... |
+| DL303 | 2026-11-27 | Owner | a worker whose change runs on a board reports as soon as its area gates pass, so the coordinator tests on ... |
+| DL304 | 2026-11-27 | Owner | one bench command for the Cube, tools/bench/cube-flash.sh: board image, H7 build, pack (fwstamp apj, raw ... |
+| DL305 | 2026-11-27 | Owner | consecutive jobs in the same area go to the same worker session rather than a new one. |
