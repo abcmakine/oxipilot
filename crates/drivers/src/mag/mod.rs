@@ -19,11 +19,18 @@ use oxi_hal::i2c::I2c;
 use crate::DriverError;
 
 pub mod ak09916;
+pub mod ak09940a;
+pub mod ak8963;
+pub mod bmm150;
 pub mod hmc5883l;
 pub mod icm20948_ak09916;
+pub mod iis2mdc;
+pub mod ist8308;
 pub mod ist8310;
 pub mod lis3mdl;
+pub mod mmc5983ma;
 pub mod qmc5883l;
+pub mod qmc5883p;
 pub mod rm3100;
 
 /// What a magnetometer is configured to deliver.
@@ -81,6 +88,22 @@ pub fn addresses(id: &str) -> &'static [u8] {
         "ak09916" => &[ak09916::ADDRESS],
         #[cfg(feature = "tier1")]
         "rm3100" => &rm3100::ADDRESSES,
+        #[cfg(feature = "tier1")]
+        "ak09940a" => &[ak09940a::ADDRESS],
+        #[cfg(feature = "tier1")]
+        "ak8963" => &[ak8963::ADDRESS],
+        #[cfg(feature = "tier1")]
+        "ist8308" => &[ist8308::ADDRESS],
+        #[cfg(feature = "tier1")]
+        "qmc5883p" => &[qmc5883p::ADDRESS],
+        #[cfg(feature = "tier1")]
+        "iis2mdc" => &[iis2mdc::ADDRESS],
+        #[cfg(feature = "tier1")]
+        "lsm303agr" => &[iis2mdc::ADDRESS],
+        #[cfg(feature = "tier1")]
+        "mmc5983ma" => &[mmc5983ma::ADDRESS],
+        #[cfg(feature = "tier1")]
+        "bmm150" => &bmm150::ADDRESSES,
         _ => &[],
     }
 }
@@ -98,13 +121,29 @@ const PROBE_ORDER: &[&str] = &[
     "ak09916",
     #[cfg(feature = "tier1")]
     "rm3100",
+    // After the AK09916 and the AK09940A: the AK8963 has only the company
+    // code to check, which they give too.
+    #[cfg(feature = "tier1")]
+    "ak09940a",
+    #[cfg(feature = "tier1")]
+    "ak8963",
+    #[cfg(feature = "tier1")]
+    "ist8308",
+    #[cfg(feature = "tier1")]
+    "qmc5883p",
+    #[cfg(feature = "tier1")]
+    "iis2mdc",
+    #[cfg(feature = "tier1")]
+    "mmc5983ma",
+    #[cfg(feature = "tier1")]
+    "bmm150",
 ];
 
 /// Room for every (id, address) pair [`probe`] can try.
 #[cfg(all(feature = "tier0", not(feature = "tier1")))]
 const MAX_TRIES: usize = 4;
 #[cfg(feature = "tier1")]
-const MAX_TRIES: usize = 12;
+const MAX_TRIES: usize = 32;
 
 /// Finds a magnetometer on `bus`: the board file's choice first
 /// (`preferred` id at `preferred_addr`), then every driver of this family
@@ -158,6 +197,22 @@ pub fn probe<S, B: I2c>(
             "ak09916" => attempt!(bus, addr, ak09916, Ak09916),
             #[cfg(feature = "tier1")]
             "rm3100" => attempt!(bus, addr, rm3100, Rm3100),
+            #[cfg(feature = "tier1")]
+            "ak09940a" => attempt!(bus, addr, ak09940a, Ak09940a),
+            #[cfg(feature = "tier1")]
+            "ak8963" => attempt!(bus, addr, ak8963, Ak8963),
+            #[cfg(feature = "tier1")]
+            "ist8308" => attempt!(bus, addr, ist8308, Ist8308),
+            #[cfg(feature = "tier1")]
+            "qmc5883p" => attempt!(bus, addr, qmc5883p, Qmc5883p),
+            #[cfg(feature = "tier1")]
+            "iis2mdc" => attempt!(bus, addr, iis2mdc, Iis2mdc),
+            #[cfg(feature = "tier1")]
+            "lsm303agr" => attempt!(bus, addr, iis2mdc, Lsm303agr),
+            #[cfg(feature = "tier1")]
+            "mmc5983ma" => attempt!(bus, addr, mmc5983ma, Mmc5983ma),
+            #[cfg(feature = "tier1")]
+            "bmm150" => attempt!(bus, addr, bmm150, Bmm150),
             _ => attempt!(bus, addr, ist8310, Ist8310),
         };
     }

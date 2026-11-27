@@ -36,12 +36,12 @@ State of 2026-11-26, `main` at 78b1d78. Nothing has flown a real flight.
 | Control loop at 1 kHz | ran 2026-11-26: worst 498 us at rest, no overruns (OB4) | ran 2026-11-27 with everything merged to PR 106: no overruns; the step peaks at about 262 us with the barometer in it (bench CO3) |
 | Reboot to the loader | ran (OB4 items 2 to 5) | ran 2026-11-26 (BC7g) |
 | IMU | ran: ICM-42688-P; axes seen 2026-11-26 (roadmap A2) | ran 2026-11-26: ICM-20602 on SPI4 answers, 0 errors (BC7h). ICM-20948 and ICM-20649: never run |
-| IMU rotation from the board file | `cw180` ran; under review (DL287, ADR-0045 part 5) | `imu0` (`cw0_flip`): the owner turned the board by hand on 2026-11-27 and saw nothing wrong; the board file's UNVERIFIED mark stays until the signs are recorded (bench CO2). `cw270_flip`, `cw0`: never run |
+| IMU rotation from the board file | `cw180` verified on the bare board 2026-11-27 (bench GP1); the frame's `BRD_ROT` is GP1b (DL287, ADR-0045 part 5) | `imu0` (`cw0_flip`): verified on the Cube 2026-11-27 (bench CO2: roll +, pitch +, yaw rate +). `cw270_flip`, `cw0`: never run |
 | Barometer | ran: DPS310 | ran 2026-11-26: MS5611 on SPI1, 101.07 kPa, 0 errors (BC7h); the MS5611 on SPI4 never run |
 | Barometer read outside the step | n/a (DPS310 path) | none: the MS5611 is read inside the step; the step peaks at about 262 us (2026-11-27, bench CO3) |
 | Compass | never run (D2 drivers and task, code only) | ran 2026-11-27 (PR 105): the on-board AK09916 behind the ICM-20948 on SPI4, 637 to 642 mG indoors, `err` 0; the heading matched a phone compass (the owner). External compass on I2C2: never run |
 | Compass calibration | never run (D3) | never run |
-| Yaw without a compass (branch `feat/yaw-without-compass`, DL323) | never run | never run: needs an image without the compass (bench CO10) |
+| Yaw without a compass (branch `feat/yaw-without-compass`, DL-new-yawhold) | never run | ran 2026-11-27: yaw held at rest without a compass, aligned at start with it; the position-mode refusal while armed is not seen yet (bench CO10) |
 | GNSS | never run (D1, code only) | never run |
 | ADS-B receiver (traffic port) | n/a (no traffic role in its board file; not built) | ran 2026-11-27: UART7 at 57600, the receiver's MAVLink 1 heartbeat parses, its message 203 skipped; no `ADSB_VEHICLE` indoors, so forwarding not yet seen (bench CO9) |
 | Heater | n/a | none: driven by the IO co-processor, which has no driver; its state was not looked at (BC7h) |
