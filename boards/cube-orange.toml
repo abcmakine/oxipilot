@@ -195,7 +195,7 @@ rx = "PE0"
 # The ADS-B carrier's receiver (PX4's board page: UART7, "CONSOLE/ADSB-IN").
 # PX4's start script for this board opens a MAVLink link on UART7 at 57600
 # when no console is built in; here the traffic role reads its ADSB_VEHICLE
-# reports and passes them to the ground station (DL-new-adsb6). The default is for
+# reports and passes them to the ground station (DL320). The default is for
 # the Cube's standard ADS-B carrier; another carrier may have no receiver
 # there: the user sets SER7_FUNC then (0 off, or another role). A silent
 # port costs nothing and says nothing. The receiver's rate is to be

@@ -3,7 +3,7 @@
 //! receiver sends for every aircraft it hears.
 //!
 //! The vehicle only passes these on to the ground station (decision log
-//! DL-new-adsb1 to DL-new-adsb7, research `docs/research/adsb-2026-11-26.md` stage 2);
+//! DL315 to DL321, research `docs/research/adsb-2026-11-26.md` stage 2);
 //! nothing on the vehicle decides on traffic yet.
 
 use crate::{Message, R, W};

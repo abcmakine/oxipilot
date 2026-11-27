@@ -31,7 +31,7 @@ these checks measure, and another project's file is not opened for it.
 | CO6 | **The other sensors.** The ICM-20948, the ICM-20649 and the MS5611 on SPI4 answer and give samples (ADR-0044 stage S0 reads all of them). | ADR-0044, DL280 |
 | CO7 | **The step's time with the sensors in it**, measured on the board with CO1's firmware, before any step of ADR-0044 adds SPI bursts. | ADR-0033 BC7h notes |
 | CO8 | **The registers behind the SPI fix.** The mode fault that the BC7h fix cured was inferred, not read from `SR`. Optional: read it once with the old order. | ADR-0033 BC7h notes |
-| CO9 | **ADS-B traffic forwarded.** Outdoors, with an aircraft in range: the ADS-B line's `fwd` grows and OxiDeck shows `ADSB_VEHICLE` from the vehicle (5 Hz). Indoors on 2026-11-27 no report came, so forwarding is not yet seen end to end; there is no bench injector that proves it (PX4's fake traffic is flagged simulated and never forwarded). | DL-new-adsb4, `reference/mavlink.md` *ADS-B traffic* |
+| CO9 | **ADS-B traffic forwarded.** Outdoors, with an aircraft in range: the ADS-B line's `fwd` grows and OxiDeck shows `ADSB_VEHICLE` from the vehicle (5 Hz). Indoors on 2026-11-27 no report came, so forwarding is not yet seen end to end; there is no bench injector that proves it (PX4's fake traffic is flagged simulated and never forwarded). | DL318, `reference/mavlink.md` *ADS-B traffic* |
 
 ## Done
 
@@ -40,4 +40,4 @@ these checks measure, and another project's file is not opened for it.
 | - | Bootloader read and first load (ADR-0033 BC7e B1 to B6) | 2026-11-26 (BC7e, BC7g notes) |
 | - | First start: USB 0.5 s after start, loop at 1 kHz, heartbeat and status texts in OxiDeck, reboot through the bootloader | 2026-11-26 (BC7g, DL229) |
 | - | ICM-20602 on SPI4 and the MS5611 on SPI1 answer, 0 errors, 101.07 kPa | 2026-11-26 (BC7h, DL231) |
-| - | ADS-B receiver on UART7 (the standard carrier's): ports line `7:traffic` from the board file's default; at 57600 the receiver's MAVLink 1 heartbeat (`MAV_TYPE_ADSB`) parses, CRCs pass, and its message 203 (about 1 Hz, in no published MAVLink dialect) is skipped whole: `adsb7 1274B ok49 fwd0 sim0 unk48 crc0 FE/203 hb`. No `ADSB_VEHICLE` indoors | 2026-11-27 (DL-new-adsb4) |
+| - | ADS-B receiver on UART7 (the standard carrier's): ports line `7:traffic` from the board file's default; at 57600 the receiver's MAVLink 1 heartbeat (`MAV_TYPE_ADSB`) parses, CRCs pass, and its message 203 (about 1 Hz, in no published MAVLink dialect) is skipped whole: `adsb7 1274B ok49 fwd0 sim0 unk48 crc0 FE/203 hb`. No `ADSB_VEHICLE` indoors | 2026-11-27 (DL318) |
