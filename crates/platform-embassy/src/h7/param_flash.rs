@@ -15,7 +15,7 @@
 //! the F4 does (a table taken at boot, `BRD_*` of ADR-0045, applies after
 //! the Save's restart). Nothing is carried across the reset: on the Cube
 //! the board's own bootloader runs first after every reset and RAM is not
-//! guaranteed to survive it (DL306; the carried request of DL304 was lost
+//! guaranteed to survive it (DL330; the carried request of DL304 was lost
 //! that way on the bench), so [`commit_pending`] has nothing to do. The
 //! control step is not touched: it runs in its timer interrupt above the
 //! I/O executor and feeds the watchdog; SPI2 carries only the FRAM.
