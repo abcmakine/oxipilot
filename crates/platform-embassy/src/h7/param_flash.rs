@@ -75,6 +75,9 @@ pub enum FlashError {
     TooLong,
     /// No FRAM was found at boot ([`attach`]).
     NoStore,
+    /// An automatic save (not the operator's) would overwrite a slot that
+    /// holds another program's data: only a deliberate Save does that.
+    ForeignData,
     /// The write into the FRAM failed; the slot saved before is kept.
     SaveFailed(SaveError),
 }
@@ -319,6 +322,16 @@ pub fn request_save(
     if !matches!(store_ref().state, Attach::Ready(..)) {
         return Err(FlashError::NoStore);
     }
+    // The slot the store writes: the one not loaded, slot 0 when none is
+    // (`oxi_params::store::save` for a store with no valid slot of ours).
+    let slots = store_ref().slots;
+    let target = match slots {
+        [SlotState::Loaded(_), _] => 1,
+        _ => 0,
+    };
+    if !deliberate && slots[target] == SlotState::Other {
+        return Err(FlashError::ForeignData);
+    }
     // SAFETY: the only reference to PENDING while it lives: its callers
     // (`params::save`, from the hover-save task and the MAVLink command
     // handler) all run on the one I/O executor and nothing here yields;
@@ -392,4 +405,15 @@ pub fn stored() -> &'static [u8] {
 #[must_use]
 pub fn stored_osd() -> &'static [u8] {
     current(1)
+}
+
+/// The boot line when the table loaded: the store's medium.
+pub const LOADED_TEXT: &str = "params: loaded from FRAM";
+
+/// Whether the slot not loaded holds a save of ours that did not
+/// complete (its open mark without the commit). Another program's data
+/// there is not a cut save.
+#[must_use]
+pub fn other_cut(_found: &Selection) -> bool {
+    store_ref().slots.contains(&SlotState::Cut)
 }

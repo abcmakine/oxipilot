@@ -82,7 +82,7 @@ pub fn boot() -> Params {
         (None, Ok(_)) if found.fell_back => LOADED_FALLBACK,
         (None, Ok(_)) if legacy && found.after_downgrade => LOADED_OLDER_FIRMWARE,
         (None, Ok(_)) if legacy => LOADED_OLD,
-        (None, Ok(_)) if found.other_incomplete => LOADED_SAVE_CUT,
+        (None, Ok(_)) if param_flash::other_cut(&found) => LOADED_SAVE_CUT,
         (None, Ok(_)) => LOADED,
         (_, Err(oxi_params::StorageError::BadChecksum)) => STORE_INVALID,
         (_, Err(_)) if found.fell_back => STORE_INVALID,
@@ -228,7 +228,7 @@ pub fn boot_status(out: &mut impl core::fmt::Write, second_line: bool) {
 /// Boot outcome for STATUSTEXT.
 pub fn boot_text() -> &'static str {
     match BOOT.load(Ordering::Relaxed) {
-        LOADED => "params: loaded from flash",
+        LOADED => param_flash::LOADED_TEXT,
         LOADED_OLD => "params: loaded (old format)",
         LOADED_OLDER_FIRMWARE => "params: loaded (saved by older firmware)",
         LOADED_FALLBACK => "params: newest slot unreadable, older loaded",

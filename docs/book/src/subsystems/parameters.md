@@ -369,8 +369,12 @@ refusals and the recovery above are the same on both families.
 - **Another autopilot's data.** A Cube that ran ArduPilot or PX4 holds
   their parameters in the same chip. Our first Save overwrites its first
   9312 B: keep the previous autopilot's parameter file before saving
-  (ADR-0033 BC7e, bench step B1). Until that first Save the chip is only
-  read, and foreign data loads as "nothing stored".
+  (ADR-0033 BC7e, bench step B1). The boot only reads the chip; a slot
+  holding another program's data (`other` in the status line) is
+  written only by the operator's Save, never by the automatic hover save
+  (DL307). Foreign data loads as "nothing stored", and a foreign slot
+  beside a loaded one is not taken for a cut save: the boot line is
+  `params: loaded from FRAM`.
 
 Tests (`crates/drivers/src/fram/tests.rs`): ids of the FM25V02A,
 FM25V10, MB85RS256B and MB85RS1MT (size, address bytes) and of no chip,

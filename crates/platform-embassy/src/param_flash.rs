@@ -291,3 +291,13 @@ pub fn stored() -> &'static [u8] {
 pub fn stored_osd() -> &'static [u8] {
     current(1)
 }
+
+/// The boot line when the table loaded: the store's medium.
+pub const LOADED_TEXT: &str = "params: loaded from flash";
+
+/// Whether the slot not loaded holds a save that did not complete
+/// (the store's own answer on this family).
+#[must_use]
+pub fn other_cut(found: &Selection) -> bool {
+    found.other_incomplete
+}
