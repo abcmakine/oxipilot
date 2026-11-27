@@ -168,6 +168,12 @@ module = "mag::ist8308"
 bus    = "i2c"
 tier   = 1
 
+[[mag]]
+id     = "qmc5883p"
+module = "mag::qmc5883p"
+bus    = "i2c"
+tier   = 1
+
 [[gnss]]
 id     = "ubx"
 module = "gnss::ubx"

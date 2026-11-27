@@ -90,6 +90,7 @@ fn name(d: &Dev) -> &'static str {
         MagDevice::Ak09940a(_) => "ak09940a",
         MagDevice::Ak8963(_) => "ak8963",
         MagDevice::Ist8308(_) => "ist8308",
+        MagDevice::Qmc5883p(_) => "qmc5883p",
         MagDevice::__Never(n, _) => match *n {},
     }
 }
@@ -157,7 +158,7 @@ fn an_empty_bus_gives_the_bus_back_after_trying_every_address() {
     assert_eq!(
         bus.seen,
         [
-            0x0E, 0x0D, 0x0C, 0x1E, 0x1C, 0x1E, 0x0C, 0x20, 0x21, 0x22, 0x23, 0x0C
+            0x0E, 0x0D, 0x0C, 0x1E, 0x1C, 0x1E, 0x0C, 0x20, 0x21, 0x22, 0x23, 0x0C, 0x2C
         ]
     );
 }

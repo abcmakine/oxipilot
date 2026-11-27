@@ -27,6 +27,7 @@ pub mod ist8308;
 pub mod ist8310;
 pub mod lis3mdl;
 pub mod qmc5883l;
+pub mod qmc5883p;
 pub mod rm3100;
 
 /// What a magnetometer is configured to deliver.
@@ -90,6 +91,8 @@ pub fn addresses(id: &str) -> &'static [u8] {
         "ak8963" => &[ak8963::ADDRESS],
         #[cfg(feature = "tier1")]
         "ist8308" => &[ist8308::ADDRESS],
+        #[cfg(feature = "tier1")]
+        "qmc5883p" => &[qmc5883p::ADDRESS],
         _ => &[],
     }
 }
@@ -115,6 +118,8 @@ const PROBE_ORDER: &[&str] = &[
     "ak8963",
     #[cfg(feature = "tier1")]
     "ist8308",
+    #[cfg(feature = "tier1")]
+    "qmc5883p",
 ];
 
 /// Room for every (id, address) pair [`probe`] can try.
@@ -181,6 +186,8 @@ pub fn probe<S, B: I2c>(
             "ak8963" => attempt!(bus, addr, ak8963, Ak8963),
             #[cfg(feature = "tier1")]
             "ist8308" => attempt!(bus, addr, ist8308, Ist8308),
+            #[cfg(feature = "tier1")]
+            "qmc5883p" => attempt!(bus, addr, qmc5883p, Qmc5883p),
             _ => attempt!(bus, addr, ist8310, Ist8310),
         };
     }
