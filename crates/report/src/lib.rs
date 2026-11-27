@@ -138,7 +138,7 @@ pub fn reason_text(code: u32, platform: PlatformContext) -> &'static str {
     match reject_reason(code) {
         Some(RejectReason::EstimatorNotReady) => "estimator not ready",
         Some(RejectReason::ModeUnsupportedForVehicle) => "mode not for this vehicle",
-        Some(RejectReason::MissingSensorForMode) => "no position/height for this mode",
+        Some(RejectReason::MissingSensorForMode) => "no position, height or heading",
         Some(RejectReason::ComplianceDenied) => "compliance (Remote ID/fence)",
         Some(RejectReason::FailsafeActive) => "failsafe active",
         Some(RejectReason::AlreadyInState) => "already so",
