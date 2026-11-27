@@ -1092,7 +1092,7 @@ Seen in the same run, not addressed here:
 
 ## BC7i notes (the board's own compass on the Cube Orange, 2026-11-27)
 
-Decision-log rows DL-new-compass1..DL-new-compass3. Not tried on the board; written from the
+Decision-log rows DL311..DL313. Not tried on the board; written from the
 ICM-20948 datasheet (DS-000189) and checked against PX4's behaviour
 (reading log in `docs/temiz-oda-politikasi.md`).
 
@@ -1152,7 +1152,7 @@ whether or not its samples are published.
 Second bench run (2026-11-27, a fresh image): `mag icm20948/ak09916 spi4
 probe 19 err idle`: the ICM-20948 answered, its I2C master never finished
 a slave 4 transfer. The start now follows the sequence PX4 runs on this
-chip (DL-new-compass4): `LP_CONFIG` left at its reset value (0x40) instead of 0,
+chip (DL314): `LP_CONFIG` left at its reset value (0x40) instead of 0,
 the master switched on in the same `USER_CTRL` write as its reset and
 100 ms given, gyro and accelerometer explicitly on (`PWR_MGMT_2` 0: the
 datasheet clocks the master from the gyro's rate when the gyro is on),
@@ -1172,7 +1172,7 @@ interrupts held), so the write itself did not hold: it came right after
 the wake. The start now waits 20 ms after the wake, writes `USER_CTRL`,
 reads `REG_BANK_SEL` and `USER_CTRL` straight back, and writes it again
 (without the master reset) up to three times until the master bits hold,
-as PX4 writes its configuration until it reads back (DL-new-compass4). The failure
+as PX4 writes its configuration until it reads back (DL314). The failure
 line ends with both read-backs, `b<REG_BANK_SEL> w<USER_CTRL>`; a
 `USER_CTRL` that never holds reads `r03=<value>`.
 

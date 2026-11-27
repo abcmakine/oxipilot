@@ -361,11 +361,11 @@ marked "not used" was not used on `main` when the log was split
 | DL308 | 2026-11-27 | Worker session cube-fram | the FRAM is identified by its id (FM25V, MB85RS), size from the chip, 30 MHz then slower; none: no store ... |
 | DL309 | 2026-11-27 | Worker session cube-fram | on the H7 a Save is written into the FRAM at once, then the board resets; nothing carried across the reset ... |
 | DL310 | 2026-11-27 | Worker session cube-fram | on the H7 the cut-save text needs our open mark, not foreign data; "loaded from FRAM"; foreign data written only by the operator's Save ... |
-## DL-new-compass1 to DL399: [`decisions/dl-300-399.md`](decisions/dl-300-399.md)
+## DL311 to DL399: [`decisions/dl-300-399.md`](decisions/dl-300-399.md)
 
 | Id | Date | Who | Decision (start of the row) |
 |---|---|---|---|
-| DL-new-compass1 | 2026-11-27 | Worker session | the AK09916 inside the ICM-20948 is read over SPI through the chip's I2C master, ... |
-| DL-new-compass2 | 2026-11-27 | Worker session | the external compass comes first: the board's compass is published only while none ... |
-| DL-new-compass3 | 2026-11-27 | Worker session | the board file lists the compass as its own sensor ([sensor.mag1] type = "ak09916", ... |
-| DL-new-compass4 | 2026-11-27 | Worker session | the board compass's start follows PX4's sequence on this chip: LP_CONFIG left at ... |
+| DL311 | 2026-11-27 | Worker session | the AK09916 inside the ICM-20948 is read over SPI through the chip's I2C master, ... |
+| DL312 | 2026-11-27 | Worker session | the external compass comes first: the board's compass is published only while none ... |
+| DL313 | 2026-11-27 | Worker session | the board file lists the compass as its own sensor ([sensor.mag1] type = "ak09916", ... |
+| DL314 | 2026-11-27 | Worker session | the board compass's start follows PX4's sequence on this chip: LP_CONFIG left at ... |
