@@ -1123,7 +1123,7 @@ so the control step never cuts into one; the step itself is unchanged
 | Identity | `WIA1` 0x48 (company) | `WIA2` 0x09 (device), as the plain-I2C `ak09916` |
 | AK09916 mode | continuous mode 3, 50 Hz | continuous mode 4, 100 Hz, read at 50 Hz |
 | Master pacing | gyro at 9 kHz, slaves every 32nd slot | gyro at its reset 1125 Hz, slaves every 11th slot (about 102 Hz) |
-| One-shot writes | through slave 0 | through slave 4, each checked for done and acknowledge |
+| Transfers of the start | slave 0 | slave 0 (slave 4 until the second bench run, below), each read checked in the copy |
 
 Bench (coordinator, no GNSS module on I2C2): the compass status line
 should read `mag icm20948/ak09916 spi4 rot 7 <n> mG err 0` with `<n>`
@@ -1148,3 +1148,19 @@ above, or `mag spi: not in board image (N sensors, M mag)` (the flashed
 image lacks `[sensor.mag1]`: with it the Cube has 7 sensors, 2 mag), or
 `mag spi: not started (no board image)`. Its field strength is its own,
 whether or not its samples are published.
+
+Second bench run (2026-11-27, a fresh image): `mag icm20948/ak09916 spi4
+probe 19 err idle`: the ICM-20948 answered, its I2C master never finished
+a slave 4 transfer. The start now follows the sequence PX4 runs on this
+chip (DL303): `LP_CONFIG` left at its reset value (0x40) instead of 0,
+the master switched on in the same `USER_CTRL` write as its reset and
+100 ms given, gyro and accelerometer explicitly on (`PWR_MGMT_2` 0: the
+datasheet clocks the master from the gyro's rate when the gyro is on),
+and every transfer through slave 0, each read checked in its copy. A
+failed start's line is now short and carries the registers read at the
+failing check: `mag ak09916 spi4 p<N> <why> u<USER_CTRL> p<PWR_MGMT_1>
+s<I2C_MST_STATUS>` (hex; `u30 p01` is the master on and the chip awake;
+`s01` the compass not acknowledging; `s20` lost arbitration). The
+datasheet's note that `I2C_MST_RST` should only be set on a hung master
+is kept in mind: PX4 sets it at every start and so does this one.
+

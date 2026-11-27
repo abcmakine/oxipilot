@@ -145,13 +145,18 @@ converted to the expected value, and a bus error.
 - **AK09916 inside an ICM-20948** (`mag::icm20948_ak09916`, ADR-0033
   BC7i): the compass sits on the ICM-20948's internal I2C bus, so the
   driver configures the ICM-20948 over SPI (its chip select) to reach it.
-  Reset and 100 ms, `WHO_AM_I` 0xEA, wake, `LP_CONFIG` 0, master reset;
-  master on at 345.6 kHz with a stop between reads, slaves 0 and 4 every
-  11th slot of the gyro's 1125 Hz (about 102 Hz). One-shot transfers go
-  through slave 4 (soft reset `CNTL3`, `WIA2` 0x09, `CNTL2` mode 4 and its
-  read-back), each checked in `I2C_MST_STATUS` (`SLV4_DONE`, a `SLV4_NACK`
-  is an absent compass); then slave 0 copies `ST1`..`ST2` into
-  `EXT_SLV_SENS_DATA_00` at every slot, and `read` checks `SLV0_NACK`
+  Reset and 100 ms, `WHO_AM_I` 0xEA, wake, gyro and accelerometer on
+  (the master runs at the gyro's rate), master on with its reset in the
+  same `USER_CTRL` write and 100 ms, `LP_CONFIG` left at its reset value
+  (PX4's sequence; a first start with `LP_CONFIG` 0 and slave 4 never saw
+  slave 4 finish). Master at 345.6 kHz with a stop between reads, slave
+  0 every 11th slot of the gyro's 1125 Hz (about 102 Hz). Everything goes
+  through slave 0: it reads `WIA2` (0x09), writes `CNTL2` power-down then
+  mode 4, reads `CNTL2` back, each check reading the copy in
+  `EXT_SLV_SENS_DATA_00` (`SLV0_NACK`: an absent compass; a copy that
+  stays 0: the master did not run, "idle"; `USER_CTRL`, `PWR_MGMT_1`
+  and `I2C_MST_STATUS` are kept for the status line); then slave 0
+  copies `ST1`..`ST2` at every slot, and `read` checks `SLV0_NACK`
   (a compass that stopped answering is an error, not a frozen copy) and
   fetches the 9 bytes in one burst. The start is a list of steps with
   their waits (`init_step`), so the firmware waits between them without

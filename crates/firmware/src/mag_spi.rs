@@ -46,6 +46,9 @@ pub static STARTS: AtomicU32 = AtomicU32::new(0);
 pub static ERRORS: AtomicU32 = AtomicU32::new(0);
 /// Field strength of its last sample, mG (published or not).
 pub static FIELD_MG: AtomicU32 = AtomicU32::new(0);
+/// At the last failed start: `USER_CTRL` (bits 16..), `PWR_MGMT_1`
+/// (8..), `I2C_MST_STATUS` (0..), as the driver read them.
+pub static REGS: AtomicU32 = AtomicU32::new(0);
 
 /// `setup` has not run (no board image at boot).
 const NONE: u8 = 0;
@@ -158,6 +161,11 @@ impl Internal {
                 }
                 Err(e) => {
                     FAULT.store(fault(e), Ordering::Relaxed);
+                    let [u, p, st] = self.dev.regs();
+                    REGS.store(
+                        u32::from(u) << 16 | u32::from(p) << 8 | u32::from(st),
+                        Ordering::Relaxed,
+                    );
                     let _ = STARTS.fetch_add(1, Ordering::Relaxed);
                     STATE.store(FAILED, Ordering::Relaxed);
                     self.wait = RETRY_TICKS;
@@ -247,11 +255,32 @@ pub fn line(t: &mut impl core::fmt::Write) {
         return;
     };
     let holder = holder.as_ref().map_or("?", |h| h.as_str());
-    let _ = write!(t, "mag {holder}/{} spi{inst}", s.driver.as_str());
     let starts = STARTS.load(Ordering::Relaxed);
+    if state == FAILED {
+        // Short, to keep the registers in 50 bytes:
+        // `mag ak09916 spi4 p19 idle u30 p01 s00`.
+        let f = FAULT.load(Ordering::Relaxed);
+        let (a, b) = ((f >> 8) & 0xFF, f & 0xFF);
+        let _ = write!(t, "mag {} spi{inst} p{starts} ", s.driver.as_str());
+        let _ = match f >> 16 {
+            1 => write!(t, "id {b:02x}"),
+            2 => write!(t, "reg {a:02x}={b:02x}"),
+            3 => write!(t, "no ack"),
+            4 => write!(t, "idle"),
+            _ => write!(t, "spi"),
+        };
+        let r = REGS.load(Ordering::Relaxed);
+        let _ = write!(
+            t,
+            " u{:02x} p{:02x} s{:02x}",
+            r >> 16 & 0xFF,
+            r >> 8 & 0xFF,
+            r & 0xFF
+        );
+        return;
+    }
+    let _ = write!(t, "mag {holder}/{} spi{inst}", s.driver.as_str());
     let errs = ERRORS.load(Ordering::Relaxed);
-    let f = FAULT.load(Ordering::Relaxed);
-    let (a, b) = ((f >> 8) & 0xFF, f & 0xFF);
     let _ = match state {
         RUNNING => write!(
             t,
@@ -260,13 +289,6 @@ pub fn line(t: &mut impl core::fmt::Write) {
             FIELD_MG.load(Ordering::Relaxed)
         ),
         STARTING => write!(t, " probe {starts} starting"),
-        FAILED => match f >> 16 {
-            1 => write!(t, " probe {starts} err id {b:02x}"),
-            2 => write!(t, " probe {starts} err reg {a:02x}={b:02x}"),
-            3 => write!(t, " probe {starts} err no ack"),
-            4 => write!(t, " probe {starts} err idle"),
-            _ => write!(t, " probe {starts} err spi"),
-        },
         IS_IMU => write!(t, ": the chip is the imu"),
         _ => write!(t, ": bus or cs invalid"),
     };
