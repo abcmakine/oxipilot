@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! SPI FRAM (ferroelectric RAM) for the parameter store (ADR-0034 on a
-//! board whose MCU keeps no parameter sectors, DL303).
+//! board whose MCU keeps no parameter sectors, DL-new-fram1).
 //!
 //! Two families, from their public datasheets: Cypress/Infineon (formerly
 //! Ramtron) FM25V and Fujitsu MB85RS. The chip is identified by its

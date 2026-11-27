@@ -339,8 +339,8 @@ marked "not used" was not used on `main` when the log was split
 
 | Id | Date | Who | Decision (start of the row) |
 |---|---|---|---|
-| DL303 | 2026-11-27 | Worker session cube-fram | the Cube's parameters go to the FRAM on SPI2 with the F405's two-slot store, slots at the chip's start ... |
-| DL304 | 2026-11-27 | Worker session cube-fram | on the H7 a Save still goes across a reset, every FRAM write read back ... |
-| DL305 | 2026-11-27 | Worker session cube-fram | the FRAM is identified by its id (FM25V, MB85RS), size from the chip, 30 MHz then slower; none: no store ... |
-| DL330 | 2026-11-27 | Worker session cube-fram | on the H7 a Save is written into the FRAM at once, then the board resets; nothing carried across the reset ... |
-| DL331 | 2026-11-27 | Worker session cube-fram | on the H7 the cut-save text needs our open mark, not foreign data; "loaded from FRAM"; foreign data written only by the operator's Save ... |
+| DL-new-fram1 | 2026-11-27 | Worker session cube-fram | the Cube's parameters go to the FRAM on SPI2 with the F405's two-slot store, slots at the chip's start ... |
+| DL-new-fram2 | 2026-11-27 | Worker session cube-fram | on the H7 a Save still goes across a reset, every FRAM write read back ... |
+| DL-new-fram3 | 2026-11-27 | Worker session cube-fram | the FRAM is identified by its id (FM25V, MB85RS), size from the chip, 30 MHz then slower; none: no store ... |
+| DL-new-fram4 | 2026-11-27 | Worker session cube-fram | on the H7 a Save is written into the FRAM at once, then the board resets; nothing carried across the reset ... |
+| DL-new-fram5 | 2026-11-27 | Worker session cube-fram | on the H7 the cut-save text needs our open mark, not foreign data; "loaded from FRAM"; foreign data written only by the operator's Save ... |

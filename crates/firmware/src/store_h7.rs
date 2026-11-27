@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The parameter store's chip on the H7 family (ADR-0034, DL303): the
+//! The parameter store's chip on the H7 family (ADR-0034, DL-new-fram1): the
 //! FRAM the board image lists (`[storage.params] kind = "fram"`), handed
 //! to `platform_embassy::param_flash` before the parameters are loaded.
 //! Boot only, before the watchdog and the control loop; the status line

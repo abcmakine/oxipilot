@@ -1124,7 +1124,7 @@ async fn main(_thread: Spawner) {
     if let Ok(b) = &image {
         sensors_h7::power_up(b);
     }
-    // The H7's store is the board's FRAM (DL303): the parameters load once
+    // The H7's store is the board's FRAM (DL-new-fram1): the parameters load once
     // its bus has its clocks and the rails are on, still before the
     // watchdog and the control loop.
     #[cfg(oxi_family = "stm32h7")]
