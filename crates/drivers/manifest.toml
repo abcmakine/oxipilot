@@ -54,6 +54,24 @@ bus      = "spi"
 tier     = 0
 verified = true         # GEPRC F405 (F15b)
 
+
+[[imu]]
+id     = "icm42670p"
+module = "imu::icm42670p"
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "lsm6dsv"   # LSM6DSV16X and LSM6DSV32X (CTRL8 bit 2 tells them apart)
+module = "imu::lsm6dsv"
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "lsm9ds1"   # accel + gyro (AG select); its magnetometer is not read
+module = "imu::lsm9ds1"
+bus    = "spi"
+tier   = 1
 [[imu]]
 id     = "bmi088"       # Crazyflie 2.1 (ADR-0024); addr = the accelerometer's
 module = "imu::bmi088"
@@ -84,6 +102,78 @@ module = "imu::icm20649"
 bus    = "spi"
 tier   = 1
 
+
+
+
+[[imu]]
+id     = "iam20680hp"
+module = "imu::iam20680hp"
+bus    = "spi"
+tier   = 1
+[[imu]]
+id     = "icm20689"
+module = "imu::icm20689"
+bus    = "spi"
+tier   = 1
+[[imu]]
+id     = "icm20608g"
+module = "imu::icm20608g"
+bus    = "spi"
+tier   = 1
+[[imu]]
+id     = "icm42605"
+module = "imu::icm426xx::icm42605"   # ICM-426xx map, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "icm40609d"
+module = "imu::icm426xx::icm40609d"   # ICM-426xx map, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "iim42652"
+module = "imu::icm426xx::iim42652"   # ICM-426xx map, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "iim42653"
+module = "imu::icm426xx::iim42653"   # ICM-426xx map, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "adis16470"
+module = "imu::adis16xxx::adis16470"   # ADIS 16-bit burst family, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "adis16477"
+module = "imu::adis16xxx::adis16477"   # ADIS 16-bit burst family, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "adis16507"
+module = "imu::adis16xxx::adis16507"   # ADIS 16-bit burst family, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "mpu6500"
+module = "imu::mpu6500"
+bus    = "spi"
+tier   = 1
+
+
+[[imu]]
+id     = "mpu9250"
+module = "imu::mpu9250"
+bus    = "spi"
+tier   = 1
 [[baro]]
 id       = "dps310"
 module   = "baro::dps310"
@@ -110,6 +200,87 @@ bus    = "i2c"
 tier   = 0
 spi_module = "baro::ms5611_spi"   # PS pin low selects SPI (Cube Orange: two; ADR-0033 BC7f)
 spi_tier   = 1          # not in the F405 image: its boards have no SPI barometer
+
+[[baro]]
+id     = "lps22hb"
+module = "baro::lps::lps22hb"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "lps33hw"      # the LPS22HB's registers and id (0xB1)
+module = "baro::lps::lps33hw"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "lps25h"
+module = "baro::lps::lps25h"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "bmp581"      # also accepts the BMP585
+module = "baro::bmp581"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "icp101xx"      # ICP-10100/10101/10111/10125
+module = "baro::icp101xx"
+bus    = "i2c"
+tier   = 1
+
+[[baro]]
+id     = "icp201xx"      # ICP-20100; also the first silicon, trimmed from its OTP at start
+module = "baro::icp201xx"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "ms5837"      # the 30BA (30 bar, water); the 02BA is refused
+module = "baro::ms5837"
+bus    = "i2c"
+tier   = 1
+
+[[baro]]
+id     = "spl06"
+module = "baro::spl::spl06"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "spa06"
+module = "baro::spl::spa06"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "mpc2520"
+module = "baro::spl::mpc2520"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "tcbp001ta"
+module = "baro::spl::tcbp001ta"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "mpl3115a2"
+module = "baro::mpl3115a2"
+bus    = "i2c"
+tier   = 1
 
 [[mag]]
 id     = "qmc5883l"
@@ -147,6 +318,54 @@ spi_via    = "icm20948"   # on SPI: reached through that IMU, at its chip select
 [[mag]]
 id     = "rm3100"
 module = "mag::rm3100"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "ak09940a"
+module = "mag::ak09940a"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "ak8963"       # standalone, or inside an MPU-9250 with its bypass on
+module = "mag::ak8963"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "ist8308"
+module = "mag::ist8308"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "qmc5883p"
+module = "mag::qmc5883p"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "iis2mdc"
+module = "mag::iis2mdc"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "lsm303agr"
+module = "mag::iis2mdc"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "mmc5983ma"
+module = "mag::mmc5983ma"
+bus    = "i2c"
+tier   = 1
+
+[[mag]]
+id     = "bmm150"
+module = "mag::bmm150"
 bus    = "i2c"
 tier   = 1
 

@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0047: One driver per chip, measurements published separately, drivers chosen by the board file
 
-**Status:** Proposed (2026-11-27, by a worker session for the coordinator;
-the owner accepts ADRs; decision-log row DL-new-drivermodel). Design and
-staged plan only; no code is changed. Records two owner decisions of
+**Status:** Accepted (2026-11-27, by the owner, with the three open
+questions answered as proposed: see "Owner's answers" at the end;
+written by a worker session for the coordinator; decision-log row
+DL-new-drivermodel). Design and staged plan only; no code is changed. Records two owner decisions of
 2026-11-27: driver selection "PX4's method" and the driver model "PX4's
 logic". Replaces the driver `tier` of ADR-0007's consequences and of
 `crates/drivers/manifest.toml`; keeps ADR-0007's enum dispatch. Touches
@@ -246,8 +247,8 @@ An image compiles exactly:
 Sets are defined once, in the manifest:
 
 ```toml
-[set.mag-small]      # F405: the common GNSS-module compasses (open question 1)
-chips = ["qmc5883l", "ist8310"]
+[set.mag-small]      # F405: the common GNSS-module compasses (owner's answer 1)
+chips = ["qmc5883l", "qmc5883p", "ist8310", "hmc5883l"]
 
 [set.mag-common]     # large-flash boards: every compass driver
 chips = ["qmc5883l", "ist8310", "lis3mdl", "hmc5883l", "ak09916", "rm3100", "..."]
@@ -364,7 +365,7 @@ board only where it says so. "Bench" is the coordinator's.
 | Id | Stage | Gates and what must hold | Bench |
 |---|---|---|---|
 | DM1 | Manifest: `[[chip]]` entries with `buses`, `measures`, `dies`, `hosts`; `[set.*]`; the generator reads both forms; generated code unchanged | `firmware` tier; `hotpath` and `boyut` equal to main | none (no change in the image) |
-| DM2 | Selection by board file: `[drivers] external`, `[bus.*] external`, the drivers build script reads `OXI_BOARD`; `tier`, `tier0`, `tier1` removed; board files get their sets (F405: `mag-small`, Cube: `mag-common`, `baro-common`) | `firmware`, `boards`; `hotpath` rewritten once (fewer variants in the image, reason in the PR); `boyut` smaller | GEPRC: boot, IMU, DPS310, external compass found as today; Cube: three IMUs, two barometers, compasses |
+| DM2 | Selection by board file: `[drivers] external`, `[bus.*] external`, the drivers build script reads `OXI_BOARD`; `tier`, `tier0`, `tier1` removed; board files get their sets (F405: `mag-small`, Cube: `mag-common`, `baro-common`) | `firmware`, `boards`; `hotpath` rewritten once (fewer variants in the image, reason in the PR); `boyut` within budget (the image drops other variants and gains the QMC5883P and HMC5883L of `mag-small`) | GEPRC: boot, IMU, DPS310, external compass found as today; Cube: three IMUs, two barometers, compasses |
 | DM3 | External probe on `external = true` buses from the image's sets, the board's chip first (`mag::probe` generalised; barometers on large boards) | `firmware`, `boards`; `hotpath` equal | GEPRC compass on I2C1; Cube GPS1 compass |
 | DM4 | Bus adapters (`SpiRegs`, `I2cRegs`, `Via`) and per-measurement contracts; every existing driver wrapped so it compiles unchanged; `ms5611` + `ms5611_spi` and `ak09916` + `icm20948_ak09916` merged; `spi_module`, `spi_tier`, `spi_via` gone | `firmware`, `boards`, `quick`; `hotpath` equal for GEPRC (the ICM-42688-P not yet moved) | Cube: both MS5611 on SPI, the AK09916 through the ICM-20948 |
 | DM5 | The pair in the step: pair type, two rotations, `cfg(oxi_split_imu)`; the ICM-42688-P on `SpiRegs` and the motion contract | `firmware`; `hotpath` within tolerance without a rewrite (DL66), or a rewrite with the measured difference | GEPRC: worst step and load lines equal within noise; Cube: three IMUs |
@@ -430,7 +431,15 @@ file.
 - **Two board entries for a two-die chip.** The dies are one part with one
   rotation; a die table keeps one entry and one rotation.
 
-## Open questions for the owner
+## Owner's answers (2026-11-27)
+
+1. `mag-small` is QMC5883L, QMC5883P, IST8310 and HMC5883L. The F405
+   image grows by the QMC5883P and HMC5883L drivers in DM2; the size is
+   measured there.
+2. A split pair holds the accelerometer value up to 4 steps.
+3. No parameter: the external probe always runs on `external` buses.
+
+The questions as they were asked:
 
 1. **The F405 compass set.** Proposed `mag-small` = today's tier-0 pair
    (QMC5883L, IST8310), so the F405 probe does not change. Add the
