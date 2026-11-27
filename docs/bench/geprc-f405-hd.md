@@ -21,9 +21,9 @@ battery, GNSS, compass and its calibration) is the book's
 
 | Id | Check | Precondition | Source |
 |---|---|---|---|
-| GP1 | **Board rotation `cw180`.** The bare board flat, top up, arrow forward, `BRD_ROT` 0: read `ATTITUDE` and the accelerometer; roll right, nose up, clockwise. The table of ADR-0045 part 5 says whether the file keeps `cw180` or becomes `cw0_flip` or `cw180_flip`, and which `BRD_ROT` the frame then needs. | USB only | DL287, ADR-0045 part 5 |
+| GP1b | **`BRD_ROT` for the owner's frame.** GP1 kept `cw180` for the bare board; in the frame the board sits upside down, so before it flies there `BRD_ROT` is set for that mounting and the three signs are read again in the frame. | board in its frame, USB only | GP1 (Done), ADR-0045 part 5 |
+| GP15 | **DPS310 temperature.** On 2026-11-27 the barometer read 6.8 to 7.1 C while the IMU read 29.4 to 29.7 C on the bench; the pressure (99912 Pa) looks right. Check the driver's temperature source against the chip's coefficient source and compare with room temperature. | USB only | 2026-11-27 bench |
 | GP2 | **OxiBoot hand-over (PR 93, ADR-0042 OB4b).** **WRITES.** With the PR's OxiBoot: the firmware starts after a reboot and after a power cycle; the DFU wait runs out with no download and the firmware starts; the ROM loader stays up longer than 70 s (no watchdog started by OxiBoot); the firmware's own watchdog test. | PR 93 built; USB only | PR 93 text, ADR-0042 OB4b notes |
-| GP3 | **First run of `main` after PR 95 to PR 101.** **WRITES.** Boot text, loop line (worst step against the 498 us of OB4), no overruns; the IMU loss handling of PR 99 is not provoked on the bench. | USB only | DL289 |
 | GP4 | **OxiBoot first install without a power cycle.** The ROM loader's leave request after OxiBoot was written did not bring OxiBoot up; cause not established. | **WRITES**; a board to reinstall | OB4 notes, open 1; DL198 |
 | GP5 | **Safety switches, RC loss, ground-station arming, Land, LEDs, switch setup** (roadmap A3 to A6, A9, A10). `RC_KILL_CH` and `RC_RTL_CH` are 0 today. | battery, **MOTOR** for A4 | roadmap Phase A |
 | GP6 | **Motor test and `MOT_REV`** (roadmap A7) with every motor connected. | battery, **MOTOR** | roadmap A7 |
@@ -40,6 +40,8 @@ battery, GNSS, compass and its calibration) is the book's
 
 | Id | Check | Seen |
 |---|---|---|
+| GP3 | First run of `main` (ec14aeb, after PR 95 to PR 110) loaded through OxiBoot (`dfu-util -a firmware`, exit 74 as expected): `firmware crc ok; L1 slot A`, params from flash, loop 1 kHz, 0 overruns, 0 IMU errors, worst step 497 to 502 us (OB4: 498 us), `step max us baro 496 plain 502`, DShot frames out (ESCs unpowered). The IMU loss handling of PR 99 was not provoked | 2026-11-27 |
+| GP1 | Board rotation: the bare board flat, top up, arrow forward, `BRD_ROT` 0: roll right read roll +87 deg (rate +117 deg/s), nose up pitch +78 deg (rate +153 deg/s), a clockwise turn from above yaw rate up to +219 deg/s with yaw increasing. `cw180` is the chip's placement; the file keeps it. The frame's upside-down mounting is GP1b | 2026-11-27 |
 | - | OxiBoot install, update, parameters kept (OB4 items 1 to 6) | 2026-11-26, `main` 190f492 (ADR-0042 OB4 notes) |
 | - | IMU axes after the rotation rename (roadmap A2) | 2026-11-26: right tilt roll +36 deg, nose up pitch +35 deg, clockwise yaw rate positive |
 | - | Battery voltage against a meter (roadmap B1) | 2026-11-18: 22.26 V against 22.65 V |
