@@ -84,6 +84,12 @@ module = "imu::icm20649"
 bus    = "spi"
 tier   = 1
 
+[[imu]]
+id     = "mpu6500"
+module = "imu::mpu6500"
+bus    = "spi"
+tier   = 1
+
 [[baro]]
 id       = "dps310"
 module   = "baro::dps310"

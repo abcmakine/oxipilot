@@ -22,6 +22,7 @@ in the one F405 image (manifest tier 0) or only in host builds (tier 1).
 | IMU | ICM-20602 (`icm20602`) | SPI | host tests only | no | Cube Orange (H7 build, tier 1): `imu0` on SPI4, tried first (ADR-0033 BC7f); not yet run on the board |
 | IMU | ICM-20948 (`icm20948`), accel and gyro | SPI | host tests only | no | Cube Orange: `imu1` on SPI4, tried second |
 | IMU | ICM-20649 (`icm20649`) | SPI | host tests only | no | Cube Orange: `imu2` on SPI1, tried third |
+| IMU | MPU-6500 (`mpu6500`) | SPI | host tests only | no | - |
 | Barometer | DPS310 (`dps310`) | I2C | verified on a board | yes | GEPRC F405, I2C2, 32 Hz |
 | Barometer | BMP280 (`bmp280`) | I2C | host tests only | yes | selectable from the board image |
 | Barometer | BMP388 / BMP390 (`bmp388`) | I2C | host tests only | yes | Crazyflie, by the same `setup_baro` (build only) |
@@ -193,6 +194,21 @@ SPL06 (no public datasheet could be fetched; the one copy found is a
 Goertek document marked confidential, which was not used), iBUS (no
 manufacturer document). SBUS, W25Q, u-blox UBX and the MAX7456 / AT7456E
 already existed.
+
+## Sensor drivers of 2026-11-27 (batch 1)
+
+Written from facts only (DL-new-drivers1, clean-room rule 7): register
+addresses and values, init order, delays, ranges and scales from the
+chip maker's datasheet and from PX4's drivers, cross-checked where
+needed against ArduPilot or Betaflight driver files read one at a time;
+every read is in the reading log. All are tier 1 (not in the F405
+image), none has run on a board, and each file says so. Host tests per
+driver: the boot sequence as a register trace, a wrong identity
+refused, a not-ready sample, a raw value converted to the expected one.
+
+- **MPU-6500** (`imu::mpu6500`): the MPU-6000 map (`imu::mpu_map`);
+  identity 0x70, path reset of gyro, accel and temperature, temperature
+  raw / 333.87 + 21 °C.
 
 ## Crazyflie link (`oxi-crtp`)
 

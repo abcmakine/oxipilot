@@ -14,6 +14,7 @@ pub mod icm_bank_map;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod mpu6000;
+pub mod mpu6500;
 pub mod mpu_map;
 
 /// Raw count at or beyond which a signed 16-bit axis (gyro or
