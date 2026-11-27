@@ -111,6 +111,27 @@ tier   = 0
 spi_module = "baro::ms5611_spi"   # PS pin low selects SPI (Cube Orange: two; ADR-0033 BC7f)
 spi_tier   = 1          # not in the F405 image: its boards have no SPI barometer
 
+[[baro]]
+id     = "lps22hb"
+module = "baro::lps::lps22hb"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "lps33hw"      # the LPS22HB's registers and id (0xB1)
+module = "baro::lps::lps33hw"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "lps25h"
+module = "baro::lps::lps25h"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
 [[mag]]
 id     = "qmc5883l"
 module = "mag::qmc5883l"

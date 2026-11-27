@@ -8,6 +8,7 @@ use crate::DriverError;
 pub mod bmp280;
 pub mod bmp388;
 pub mod dps310;
+pub mod lps;
 pub mod ms5611;
 pub mod ms5611_spi;
 
