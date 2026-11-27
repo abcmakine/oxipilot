@@ -826,7 +826,7 @@ Position modes (PositionHold, Return, Mission) need a valid **heading** as
 well as position and velocity: a velocity command becomes a tilt in the
 body frame, so with an unknown heading the vehicle accelerates the wrong
 way. The heading counts only once a heading source has aligned it
-(DL315, PX4's `heading_good_for_control`, [Estimator](estimator.md#heading-alignment));
+(DL-new-yaw1, PX4's `heading_good_for_control`, [Estimator](estimator.md#heading-alignment));
 today that is the compass. On a board without one the yaw starts at zero
 and follows the gyro; GNSS velocity in motion corrects it but does not
 align it (PX4 aligns it there with its yaw estimator, not here). So, as

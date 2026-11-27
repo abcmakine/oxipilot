@@ -339,5 +339,5 @@ marked "not used" was not used on `main` when the log was split
 
 | Id | Date | Who | Decision (start of the row) |
 |---|---|---|---|
-| DL315 | 2026-11-27 | Worker session | the InEKF follows PX4's EKF2 for a missing heading: yaw starts at 0 without a compass, ... |
-| DL316 | 2026-11-27 | Worker session | heading_valid needs the alignment, so without a compass the position modes are refused ... |
+| DL-new-yaw1 | 2026-11-27 | Worker session | the InEKF follows PX4's EKF2 for a missing heading: yaw starts at 0 without a compass, ... |
+| DL-new-yaw2 | 2026-11-27 | Worker session | heading_valid needs the alignment, so without a compass the position modes are refused ... |
