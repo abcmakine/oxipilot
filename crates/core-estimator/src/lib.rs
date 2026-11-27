@@ -89,6 +89,20 @@
 //! solution the latitude/longitude/height origin is fixed in such a way that
 //! the current estimate does not change.
 //!
+//! # Heading alignment
+//!
+//! Without a compass sample at initialization the yaw starts at zero and is
+//! not aligned (PX4's EKF2: `yaw_align` false). Until a heading source (today
+//! only the compass) aligns it, the yaw is held out of every update while it
+//! is not observable (PX4's `heading_observable`: no GNSS aiding, or the
+//! vehicle at rest): its correlations are cut after each covariance
+//! prediction and no measurement row sees or moves it, so it follows the
+//! gyro alone. GNSS aiding while the vehicle moves does correct it, as in
+//! PX4, but does not align it. The first compass sample resets it to the
+//! measured heading and aligns it ([`Estimator::yaw_aligned`]);
+//! [`StateFlags::heading_valid`] needs the alignment (PX4's
+//! `heading_good_for_control`).
+//!
 //! This module was written from scratch; no code was taken from reference
 //! implementations (`docs/lisanslama.md` §3). Source: only published
 //! mathematics (Barrau & Bonnabel, "The Invariant Extended Kalman Filter as a
@@ -144,7 +158,12 @@ pub struct EstimatorConfig {
     pub gate_sigma: f32,
     /// Still time required for initialization, µs.
     pub init_duration_us: i64,
-    /// An IMU gap longer than this is not integrated, µs.
+    /// An IMU gap longer than this is not integrated, µs: the sample after
+    /// it is a new start and the attitude's variance is raised by what the
+    /// gap may hide ([`GAP_RATE_MARGIN_RPS`]). The same time without any
+    /// usable sample makes the IMU silent ([`Estimator::imu_silent`]): 50 ms
+    /// is 50 missed samples at the 1 kHz step, and at 2000 °/s a tenth of a
+    /// second would already be more than half a turn.
     pub max_imu_gap_us: i64,
     /// If a measurement does not arrive for this long, the relevant flag drops, µs.
     /// For the horizontal flags it is the time after which a source no
@@ -185,7 +204,9 @@ pub struct EstimatorConfig {
     /// far below the estimate is not believed (PX4 `EKF2_GND_EFF_DZ`,
     /// ArduPilot `EK3_GND_EFF_DZ`, both 4 m). 0 off.
     pub gnd_effect_dead_zone_m: f32,
-    /// Added to the attitude variance for every saturated gyro sample, rad (1σ).
+    /// Added to the attitude variance for every saturated gyro sample, rad
+    /// (1σ). (A gap in the samples adds what it may hide instead:
+    /// [`GAP_RATE_MARGIN_RPS`].)
     pub gyro_saturation_att_sd_rad: f32,
     /// Covariance prediction every this many IMU samples (ADR-0012); the
     /// state itself is propagated on every sample. 1 = every sample. A
@@ -303,6 +324,16 @@ pub struct Estimator {
     running: bool,
     init: InitAccum,
     last_imu_t: Option<Timestamp>,
+    /// The step time at which the IMU last gave a sample the filter took
+    /// (or a plausible clipped one: the sensor answers). The step's time, not the
+    /// sample's stamp: a wrong stamp cannot make a silent sensor look alive.
+    imu_seen_t: Option<Timestamp>,
+    /// The body rate of the last sample the filter took, bias removed,
+    /// rad/s: one end of a gap in the samples ([`GAP_RATE_MARGIN_RPS`]).
+    last_rate_rps: Vec3,
+    /// IMU samples refused for a stamp after their step
+    /// ([`Estimator::imu_future_stamps`]).
+    imu_future_stamps: u32,
     gyro_raw: Vec3,
     /// Accelerometer calibration: `(raw - offset) * scale` per axis.
     accel_offset: Vec3,
@@ -347,6 +378,12 @@ pub struct Estimator {
     clip_vel_var: f32,
     /// The first moment the magnetometer was rejected continuously.
     mag_reject_since: Option<Timestamp>,
+    /// A heading source has set the yaw (PX4's `yaw_align`).
+    yaw_aligned: bool,
+    /// The yaw is not aligned and not observable this step (PX4's
+    /// `heading_observable` false): no measurement sees or moves it, it
+    /// follows the gyro alone.
+    yaw_held: bool,
     /// State at the start of the covariance interval not yet predicted.
     cov_from: Nav,
     /// Length of that interval, s, and its IMU sample count.
@@ -418,6 +455,29 @@ pub const EPH_VALID_M: f32 = 3.0;
 /// the threshold.
 pub const EPH_KEEP_FACTOR: f32 = 2.5;
 
+/// How far the body rate may have strayed, unseen, from the straight line
+/// between the rates measured at the two ends of a gap in the IMU samples,
+/// rad/s (5 °/s). Across a gap longer than `max_imu_gap_us` the attitude
+/// is turned by the mean of the two rates, and what that may miss is
+/// `gap · (|ω_after − ω_before| / 2 + GAP_RATE_MARGIN_RPS)` (1σ, each axis).
+/// A change of rate shows at the gap's ends; the margin covers only what
+/// left no trace there, and is set just above what the filter itself
+/// counts as not turning (the still detector's 0.05 rad/s, 3 °/s). At rest,
+/// or in a steady turn, it is the whole bound: the tilt then stays valid up
+/// to a gap of about 350 ms; a gap across which the rate changed by
+/// 1 rad/s invalidates it past about 60 ms (DL267). PX4's EKF2 adds nothing
+/// for a gap (it bounds each step's integration time instead).
+pub const GAP_RATE_MARGIN_RPS: f32 = 5.0 * core::f32::consts::PI / 180.0;
+
+/// The yaw variance while no heading source has aligned the yaw, rad²
+/// (1σ of 3 rad: unknown). It starts there and is held at most there,
+/// uncorrelated with the other states; no measurement sees it, so its
+/// value only says "unknown" ([`StateFlags::heading_valid`] needs the
+/// alignment anyway). PX4's EKF2 starts its yaw variance small and limits
+/// it to its heading noise while the heading is not observable; its
+/// commander reads the alignment flag, not the variance.
+pub const UNALIGNED_YAW_VAR: f32 = 3.0 * 3.0;
+
 impl Estimator {
     /// Uninitialized filter.
     #[must_use]
@@ -429,6 +489,9 @@ impl Estimator {
             running: false,
             init: InitAccum::EMPTY,
             last_imu_t: None,
+            imu_seen_t: None,
+            last_rate_rps: Vec3::ZERO,
+            imu_future_stamps: 0,
             gyro_raw: Vec3::ZERO,
             accel_offset: Vec3::ZERO,
             accel_scale: Vec3::new(1.0, 1.0, 1.0),
@@ -455,6 +518,8 @@ impl Estimator {
             acc_n: 0,
             clip_vel_var: 0.0,
             mag_reject_since: None,
+            yaw_aligned: false,
+            yaw_held: true,
             cov_from: Nav::ZERO,
             cov_dt: 0.0,
             cov_n: 0,
@@ -503,6 +568,15 @@ impl Estimator {
     #[must_use]
     pub const fn is_initialized(&self) -> bool {
         self.running
+    }
+
+    /// Whether a heading source has aligned the yaw (PX4's `yaw_align`).
+    /// Only the compass does today (PX4 also has GNSS yaw, vision yaw and
+    /// its yaw estimator from GNSS velocity, none of which is here); without
+    /// one the yaw started at zero and follows the gyro alone.
+    #[must_use]
+    pub const fn yaw_aligned(&self) -> bool {
+        self.running && self.yaw_aligned
     }
 
     /// Sets the accelerometer calibration (`ACC_OFF_*`, `ACC_SCALE_*`):
@@ -574,7 +648,7 @@ impl Estimator {
         let baro = latest_baro(input.baro);
         if !self.running {
             for s in input.imu {
-                self.on_imu(s, false);
+                self.on_imu(t, s, false);
             }
             if mag.is_some() {
                 self.last_mag = mag;
@@ -585,6 +659,11 @@ impl Estimator {
             self.try_finish_init();
             return rep;
         }
+        // PX4's `heading_observable`: a yaw not aligned is still observed
+        // by GNSS aiding while the vehicle moves (a heading error then
+        // shows in the velocity), never at rest.
+        let ne_aided = self.recent(self.t_gnss_pos, t) || self.recent(self.t_gnss_vel, t);
+        self.yaw_held = !self.yaw_aligned && (!ne_aided || self.at_rest(t));
         // What arrived waits for its turn; a newer sample replaces a
         // waiting one.
         if mag.is_some() {
@@ -619,7 +698,7 @@ impl Estimator {
             self.next_source(t)
         };
         for s in input.imu {
-            self.on_imu(s, source.is_some());
+            self.on_imu(t, s, source.is_some());
         }
         if let Some(src) = source {
             self.turn = (src + 1) % SRC_COUNT;
@@ -659,7 +738,12 @@ impl Estimator {
         }
         if !self.healthy() {
             rep.diverged = true;
+            // The filter starts again; when the IMU last answered is a fact
+            // about the sensor, not about the filter, and is kept.
+            let (seen, future) = (self.imu_seen_t, self.imu_future_stamps);
             *self = Self::new(self.cfg);
+            self.imu_seen_t = seen;
+            self.imu_future_stamps = future;
         }
         // The uncertainty's level check, with PX4's hysteresis: valid under
         // `EPH_VALID_M`, kept up to `EPH_KEEP_FACTOR` times it.
@@ -736,6 +820,50 @@ impl Estimator {
         s
     }
 
+    /// How many IMU samples were refused for a stamp after the step that
+    /// brought them (since the filter was made; a restart keeps it). They
+    /// are not usable: a driver that stamps every sample so goes silent.
+    #[must_use]
+    pub const fn imu_future_stamps(&self) -> u32 {
+        self.imu_future_stamps
+    }
+
+    /// How long ago the IMU last gave a usable sample, µs, at the step time
+    /// `t`: `i64::MAX` if it never did, 0 for a `t` before it (no step
+    /// runs with one: the core refuses a time that goes back). A sample
+    /// counts when the filter took it, or when its driver marked it clipped
+    /// and its values are plausible (the sensor answers); a non-finite one,
+    /// one beyond any gyro's range, one stamped after the step that brings
+    /// it, and one whose stamp does not advance do not.
+    #[must_use]
+    pub fn imu_age_us(&self, t: Timestamp) -> i64 {
+        match self.imu_seen_t {
+            Some(l) if t >= l => t.duration_since(l).as_micros(),
+            Some(_) => 0,
+            None => i64::MAX,
+        }
+    }
+
+    /// Whether the IMU is silent at `t`: no usable sample for longer than
+    /// [`EstimatorConfig::max_imu_gap_us`], the longest interval the filter
+    /// integrates sample by sample. Past it the rate the last sample read
+    /// is not the vehicle's any more, and the sample that ends the gap
+    /// adds what the gap may hide to the attitude's uncertainty
+    /// ([`GAP_RATE_MARGIN_RPS`]). The attitude itself stays valid through a
+    /// silence of up to `sensor_timeout_us` (1 s, the time after which PX4's
+    /// commander calls a stale attitude invalid, DL267).
+    #[must_use]
+    pub fn imu_silent(&self, t: Timestamp) -> bool {
+        self.imu_age_us(t) > self.cfg.max_imu_gap_us
+    }
+
+    /// The IMU has been still for `still_confirm_us` (PX4's
+    /// `vehicle_at_rest`).
+    fn at_rest(&self, t: Timestamp) -> bool {
+        self.still_since
+            .is_some_and(|s| t >= s && t.duration_since(s).as_micros() >= self.cfg.still_confirm_us)
+    }
+
     fn recent(&self, last: Option<Timestamp>, t: Timestamp) -> bool {
         last.is_some_and(|l| {
             t >= l && t.duration_since(l).as_micros() <= self.cfg.sensor_timeout_us
@@ -752,11 +880,16 @@ impl Estimator {
         // still fuses is followed on that velocity, and the uncertainty
         // that grows meanwhile is checked against its limit.
         let aided = self.horizontal_aided(t);
+        // The uncertainty only moves when a sample arrives, so a silent IMU
+        // is checked by time too: an attitude no sample has refreshed for
+        // `sensor_timeout_us` is not the vehicle's (PX4: stale after 1 s).
+        let fresh = self.imu_age_us(t) <= self.cfg.sensor_timeout_us;
         StateFlags {
             initialized: true,
-            // Tilt 1σ < ~3°, yaw 1σ < ~9°.
-            attitude_valid: d[IR] + d[IR + 1] < 0.05 * 0.05,
-            heading_valid: d[IR + 2] < 0.15 * 0.15,
+            // Tilt 1σ < ~3°; the yaw aligned by a heading source and its
+            // 1σ < ~9°.
+            attitude_valid: fresh && d[IR] + d[IR + 1] < 0.05 * 0.05,
+            heading_valid: self.yaw_aligned && d[IR + 2] < 0.15 * 0.15,
             horizontal_velocity_valid: aided && vel_var(0) + vel_var(1) < 1.0,
             horizontal_position_valid: aided && self.h_pos_ok,
             vertical_valid: self.recent(self.t_vert, t) && pos_var(2) < 4.0,
@@ -765,9 +898,17 @@ impl Estimator {
 
     // ------------------------------------------------------------- prediction
 
-    fn on_imu(&mut self, s: &ImuSample, fusing: bool) {
+    fn on_imu(&mut self, t: Timestamp, s: &ImuSample, fusing: bool) {
+        if s.t > t {
+            // Stamped after the step that brings it: refused. Taken, it
+            // would be the newest stamp and every sample after it would
+            // count as old until time caught up with it. Counted, so a
+            // caller that stamps wrongly can see why its IMU is silent.
+            self.imu_future_stamps = self.imu_future_stamps.saturating_add(1);
+            return;
+        }
         if !s.is_plausible() || s.gyro_clipped {
-            self.on_gyro_saturation(s);
+            self.on_gyro_saturation(t, s);
             return;
         }
         let a = s.accel_mps2 - self.accel_offset;
@@ -786,7 +927,10 @@ impl Estimator {
             None => i64::MAX,
         };
         self.last_imu_t = Some(s.t);
+        self.imu_seen_t = Some(t);
         self.gyro_raw = s.gyro_rps;
+        let rate_before = self.last_rate_rps;
+        self.last_rate_rps = s.gyro_rps - self.nav.bg;
         // A clipped accelerometer sample (HL2) is not still, whatever it
         // reads: the sensor saw more than its range.
         let still = !s.accel_clipped
@@ -802,6 +946,35 @@ impl Estimator {
             return;
         }
         if dt_us > self.cfg.max_imu_gap_us {
+            // Too long to integrate sample by sample: the rotation in the
+            // gap was not measured. The attitude is turned by the mean of
+            // the rates at its two ends, the sample is the new start, and
+            // the attitude says what that may miss, no more: a short gap
+            // at rest or in a steady turn keeps it valid, a long one, or
+            // one across which the rate changed, does not.
+            // Past 10 s the bound is far beyond any limit; the cap keeps
+            // the numbers finite.
+            #[allow(clippy::cast_precision_loss, reason = "capped at 10 s")]
+            let gap_s = dt_us.min(10_000_000) as f32 * 1e-6;
+            // The velocity and position follow on this sample's specific
+            // force, taken at the gap's middle attitude.
+            let (w0, w1) = (rate_before, self.last_rate_rps);
+            let turn = (w0 + w1) * (0.5 * gap_s);
+            if turn.is_finite() {
+                let mid = self
+                    .nav
+                    .q
+                    .compose(Quat::from_rotvec(turn * 0.5))
+                    .normalize();
+                let g = Vec3::new(0.0, 0.0, self.cfg.gravity_mps2);
+                let a_ned = mid.rotate(s.accel_mps2 - self.nav.ba) + g;
+                let n = &mut self.nav;
+                n.p = n.p + n.v * gap_s + a_ned * (0.5 * gap_s * gap_s);
+                n.v += a_ned * gap_s;
+                n.q = n.q.compose(Quat::from_rotvec(turn)).normalize();
+            }
+            let sd = gap_s * (0.5 * (w1 - w0).norm() + GAP_RATE_MARGIN_RPS);
+            self.attitude_unknown(sd);
             return;
         }
         #[allow(clippy::cast_precision_loss, reason = "dt_us ≤ max_imu_gap_us")]
@@ -864,8 +1037,25 @@ impl Estimator {
             }
         }
         self.cov.symmetrize();
+        if self.yaw_held {
+            self.hold_unaligned_yaw();
+        }
         self.cov_n = 0;
         self.cov_dt = 0.0;
+    }
+
+    /// The held yaw (not aligned, not observable) is kept out of the other
+    /// states (PX4's EKF2 while the heading is not observable): its
+    /// correlations are cut and its variance limited to
+    /// [`UNALIGNED_YAW_VAR`]. With [`Self::fuse_scalar`] ignoring it, no
+    /// measurement then moves it and it follows the gyro alone.
+    fn hold_unaligned_yaw(&mut self) {
+        let v = self.cov.get(IR + 2, IR + 2).unwrap_or(UNALIGNED_YAW_VAR);
+        for j in 0..N {
+            let _ = self.cov.set(IR + 2, j, 0.0);
+            let _ = self.cov.set(j, IR + 2, 0.0);
+        }
+        let _ = self.cov.set(IR + 2, IR + 2, v.min(UNALIGNED_YAW_VAR));
     }
 
     // ----------------------------------------------------------- initialization
@@ -907,15 +1097,19 @@ impl Estimator {
         // While still, specific force f = Rᵀ·(0, 0, -g).
         let roll = libm::atan2f(-f.y, -f.z);
         let pitch = libm::atan2f(f.x, libm::sqrtf(f.y * f.y + f.z * f.z));
-        let (yaw, yaw_var) = match self.last_mag {
+        // Without a compass the yaw starts at zero, not aligned (PX4's
+        // EKF2 starts every boot near zero the same way).
+        let (yaw, yaw_var, aligned) = match self.last_mag {
             Some(m) => {
                 // Tilt-free field, ψ = δ - heading(R_tilt·m).
                 let h = Quat::from_euler(roll, pitch, 0.0).rotate(m);
                 let yaw = wrap_pi(self.cfg.mag_declination_rad - libm::atan2f(h.y, h.x));
-                (yaw, 0.1 * 0.1)
+                (yaw, 0.1 * 0.1, true)
             }
-            None => (0.0, 3.0 * 3.0),
+            None => (0.0, UNALIGNED_YAW_VAR, false),
         };
+        self.yaw_aligned = aligned;
+        self.yaw_held = !aligned;
         self.nav = Nav {
             q: Quat::from_euler(roll, pitch, yaw),
             v: Vec3::ZERO,
@@ -944,7 +1138,19 @@ impl Estimator {
 
     /// Sequential scalar update. `r` is the innovation of this row (at prediction time),
     /// `dx` is the correction accumulated in this batch. Returns `true` if it passes the gate.
+    ///
+    /// While the yaw is held (not aligned, not observable) the row's yaw
+    /// entry is dropped and the yaw gets no gain (PX4's EKF2 zeroes the
+    /// heading gain while the heading is not observable): a height, a
+    /// zero-velocity or a fixed-position measurement says nothing about
+    /// the heading, and its tiny correlations with the yaw's large variance
+    /// turned the yaw at random (2026-11-27: 0.15 rad in 100 s at rest).
     fn fuse_scalar(&mut self, h: &[f32; N], r: f32, var: f32, dx: &mut [f32; N]) -> bool {
+        let mut h_held = *h;
+        if self.yaw_held {
+            h_held[IR + 2] = 0.0;
+        }
+        let h = &h_held;
         // Effect of the previous scalars in the batch: r_i - h·dx (linear model).
         let resid = r - dot(h, dx);
         let ph = self.cov.mul_vec(h);
@@ -959,6 +1165,9 @@ impl Estimator {
         let mut k = [0.0; N];
         for (ki, &p) in k.iter_mut().zip(ph.iter()) {
             *ki = p / s;
+        }
+        if self.yaw_held {
+            k[IR + 2] = 0.0;
         }
         for (d, &ki) in dx.iter_mut().zip(k.iter()) {
             *d += ki * resid;
@@ -995,19 +1204,37 @@ impl Estimator {
     /// The attitude flag drops and the core goes to failsafe;
     /// GNSS/pseudo-measurements make the attitude converge again. (x-io Fusion restarts the
     /// algorithm in the same situation; the idea is from its README.)
-    fn on_gyro_saturation(&mut self, s: &ImuSample) {
+    fn on_gyro_saturation(&mut self, t: Timestamp, s: &ImuSample) {
         let g = s.gyro_rps;
         // Clipped, as the driver says (only it knows the range it set), or
         // finite beyond the range of any gyro.
         let saturated = s.gyro_clipped || (g.is_finite() && g.max_abs() >= GYRO_PLAUSIBLE_RPS);
-        if !(self.running && saturated) {
+        if !saturated {
             return;
         }
+        if s.is_plausible() {
+            // Clipped as its driver says, within what a gyro can read: the
+            // sensor answers. Beyond any gyro's range it is not a reading.
+            self.imu_seen_t = Some(t);
+        }
+        if !self.running {
+            return;
+        }
+        self.attitude_unknown(self.cfg.gyro_saturation_att_sd_rad);
+        // The timestamp advances: after a saturated interval it is not integrated.
+        self.last_imu_t = Some(s.t);
+    }
+
+    /// A rotation the filter did not measure, of `sd` rad (1σ, each axis):
+    /// a saturated gyro ([`EstimatorConfig::gyro_saturation_att_sd_rad`]),
+    /// a gap in the samples longer than it integrates across
+    /// ([`GAP_RATE_MARGIN_RPS`]). The attitude's variance is raised by it
+    /// and its relation to the other states is cut.
+    fn attitude_unknown(&mut self, sd: f32) {
         self.flush_cov();
         // The missed rotation is a new error independent of the old error: the attitude's
         // relation to the other states is cut and its variance is increased. (Increasing only the
         // diagonal spoils the conditioning in f32 and makes Cholesky fail.)
-        let sd = self.cfg.gyro_saturation_att_sd_rad;
         for i in IR..IR + 3 {
             let v = self.cov.get(i, i).unwrap_or(0.0);
             for j in 0..N {
@@ -1019,11 +1246,17 @@ impl Estimator {
             // Tilt σ ≤ ~29°, yaw σ ≤ 1 rad: the attitude is clearly invalid but stays
             // below the `healthy()` limit (sum of tilt variances < 1);
             // otherwise the filter would be deemed diverged and start from scratch.
-            let cap = if i == IR + 2 { 1.0 } else { 0.25 };
+            // A yaw not aligned keeps its own limit.
+            let cap = match (i == IR + 2, self.yaw_aligned) {
+                (true, true) => 1.0,
+                (true, false) => UNALIGNED_YAW_VAR,
+                (false, _) => 0.25,
+            };
             let _ = self.cov.set(i, i, (v + sd * sd).min(cap));
         }
-        // The timestamp advances: after a saturated interval it is not integrated.
-        self.last_imu_t = Some(s.t);
+        if self.yaw_held {
+            self.hold_unaligned_yaw();
+        }
     }
 
     /// Magnetometer fusion. `Some(change of the yaw)` if the heading was
@@ -1040,6 +1273,14 @@ impl Estimator {
         h[IR + 2] = 1.0;
         let mut dx = [0.0; N];
         let sd = self.cfg.mag_heading_noise_rad;
+        if !self.yaw_aligned {
+            // The first heading after a start without one: the yaw is set
+            // to it and aligned (PX4's EKF2 resets its yaw to the compass
+            // when the compass starts, then sets `yaw_align`).
+            self.yaw_aligned = true;
+            self.yaw_held = false;
+            return Some(self.reset_yaw(t, r, sd));
+        }
         if self.fuse_scalar(&h, r, sd * sd, &mut dx) {
             self.apply(&dx);
             self.t_mag = Some(t);
@@ -1055,6 +1296,13 @@ impl Estimator {
         if t < since || t.duration_since(since).as_micros() < self.cfg.mag_reset_after_us {
             return None;
         }
+        Some(self.reset_yaw(t, r, sd))
+    }
+
+    /// Turns the attitude about the world z so that the compass heading's
+    /// innovation `r` becomes zero, with a yaw uncertainty of `sd` and no
+    /// correlations. Returns the change of the yaw.
+    fn reset_yaw(&mut self, t: Timestamp, r: f32, sd: f32) -> f32 {
         // The rotation about the world z by -r: the yaw changes by -r.
         self.nav.q = Quat::from_rotvec(Vec3::new(0.0, 0.0, -r))
             .compose(self.nav.q)
@@ -1066,7 +1314,7 @@ impl Estimator {
         let _ = self.cov.set(IR + 2, IR + 2, sd * sd);
         self.t_mag = Some(t);
         self.mag_reject_since = None;
-        Some(wrap_pi(-r))
+        wrap_pi(-r)
     }
 
     fn fuse_baro(&mut self, t: Timestamp, alt_m: f32) {
@@ -1151,10 +1399,7 @@ impl Estimator {
         self.t_pseudo = Some(t);
         let acc_n = core::mem::take(&mut self.acc_n);
         let acc_sum = core::mem::take(&mut self.acc_xy_sum);
-        let still = self.ground_hint
-            && self.still_since.is_some_and(|s| {
-                t >= s && t.duration_since(s).as_micros() >= self.cfg.still_confirm_us
-            });
+        let still = self.ground_hint && self.at_rest(t);
         let prior = self.nav;
         let mut dx = [0.0; N];
         if still {

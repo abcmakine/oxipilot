@@ -43,7 +43,8 @@ that the one firmware binary reads at boot. Background:
    - `[uart.<instance>]` for **every** UART on a pad: `tx`, `rx`, `label`,
      `rx_inverted` for a hardware inverter, and `default` only for the
      maker's suggested use (`crsf`, `sbus`, `ubx`, `mavlink2`,
-     `smartaudio`, `tramp`, `syslink`); ADR-0014. A port hard-wired to a
+     `smartaudio`, `tramp`, `syslink`, `traffic`); ADR-0014. See
+     [Defaults for what the board carries](#defaults-for-what-the-board-carries). A port hard-wired to a
      co-processor may add `flow` (flow-control input pin, `syslink` needs
      it), `flow_pull_up` and `baud` (a fixed rate);
    - `[sensor.<family><n>]` (`imu0`, `baro0`, `flash0`; the key's family
@@ -87,11 +88,17 @@ that the one firmware binary reads at boot. Background:
    `[boot_layout]`, shared by every board on the chip.
    Unknown fields are rejected, so a typo is an error, not a default.
 4. **IMU rotation.** One of `cw0`, `cw90`, `cw180`, `cw270`, `cw0_flip`,
-   `cw90_flip`, `cw180_flip`, `cw270_flip`: the chip's mounting in its own
-   z-up frame, turned clockwise seen from above, `_flip` upside down
-   (`oxi_board::image::mount_rotation` defines each). Derive it from the
-   chip's pin-1 mark and the arrow on the board (or the maker's
-   documentation), then verify it on the desk (step 8).
+   `cw90_flip`, `cw180_flip`, `cw270_flip`: the chip's placement on the
+   board in its own z-up frame, turned clockwise seen from above, `_flip`
+   upside down (`oxi_board::image::mount_rotation` defines each). Derive
+   it from the chip's pin-1 mark and the arrow on the board (or the
+   maker's documentation), then verify it on the desk (step 8) with the
+   **bare board flat, top side up, arrow forward**, `BRD_ROT` 0. Never
+   verify it in a vehicle where the board sits turned or upside down:
+   that mounting is the user's `BRD_ROT` and `BRD_*_OFF`, not the board
+   file's ([Board image](../subsystems/board-image.md#board-mounting-and-the-alignment-tool),
+   ADR-0045). A value taken from another firmware's board description is
+   marked `UNVERIFIED` until that check.
 5. **MCU table.** Every pin function the board uses must be in its MCU
    table (`mcu/stm32f405.toml`, or `mcu/family/stm32h7.toml` for the H7
    chips): alternate function numbers, timer options of motor pins, DMA
@@ -181,6 +188,20 @@ that the one firmware binary reads at boot. Background:
 9. **Document** the board: a line in [Support levels](../contributing/support-levels.md)
    (only the GEPRC F405 is run on hardware today) and in the board's file
    header.
+
+## Defaults for what the board carries
+
+Owner's rule (2026-11-27, DL316): whoever writes a board's file also
+writes the defaults for the features the board, or its standard carrier,
+brings, so the user does not have to set up what comes with the hardware.
+A port wired on the board to a known device gets that device's role as
+its `default` (the Cube Orange's UART7 is `traffic`, because its standard
+ADS-B carrier has a receiver there; the Crazyflie's syslink port is
+`syslink`). The file says when a variant may lack the device (another
+carrier), and the user overrides the default by parameter (`SERn_FUNC`),
+never by editing the file. A default for a device that may be missing
+must cost nothing when it is: a silent port gives no warning, no arming
+check and no log noise.
 
 ## Gates that catch a miss
 

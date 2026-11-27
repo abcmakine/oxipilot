@@ -1,0 +1,74 @@
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+# Hardware status
+
+What runs on which board, what was measured there, and what has never
+been seen on it (DL292). This page holds facts already written in an ADR
+note, the roadmap or the decision log, with the source next to each; it
+does not hold new measurements. The open checks per board, with ids, are
+in [`bench/`](bench/); their ids carry the board's prefix (`GP` GEPRC,
+`CO` Cube Orange, `SW` SpeedyBee Wing) so that they never read as a
+roadmap step.
+
+A cell says one of: **ran** (date, what was seen), **failed** (date,
+symptom), **never run** (the code exists, the board has not run it),
+**n/a** (the board has no such part), **none** (no code for it).
+
+State of 2026-11-26, `main` at 78b1d78. Nothing has flown a real flight.
+
+## Boards
+
+| Board | Board file | MCU | On the bench | Bench page |
+|---|---|---|---|---|
+| GEPRC GEP-F405-HD v1 | `boards/geprc-f405-hd.toml` | STM32F405 | yes, propellers off | [geprc-f405-hd.md](bench/geprc-f405-hd.md) |
+| Cube Orange | `boards/cube-orange.toml` | STM32H743 | yes, USB only | [cube-orange.md](bench/cube-orange.md) |
+| Cube Orange+ | `boards/cube-orange-plus.toml` | STM32H757 | no (data kept for the dual-core work, ADR-0033 BC8) | see the Cube page |
+| SpeedyBee F4 Wing | none | STM32F405 | in hand, never connected | [speedybee-f4-wing.md](bench/speedybee-f4-wing.md) |
+| Crazyflie 2.1+ | `boards/crazyflie-2-1.toml` | STM32F405 | set aside (DL296) | none; its record is roadmap track CF |
+
+## What runs
+
+| Code path | GEPRC F405 | Cube Orange |
+|---|---|---|
+| Boot under its loader | ran 2026-11-26 under OxiBoot (ADR-0042 OB4 notes) | ran 2026-11-26 under the shipped bootloader (ADR-0033 BC7g, DL229) |
+| OxiBoot install and update | ran 2026-11-26: installed through the ROM loader, updated over USB DFU, 106 parameters unchanged (OB4) | none (no H7 family file in OxiBoot) |
+| OxiBoot hand-over contract (PR 93, OB4b) | ran 2026-11-27 (bench GP2): reboot, USB replug and a 73 s ROM loader session; the firmware watchdog under it never run (GP2b) | none |
+| USB MAVLink | ran (roadmap "Where we are") | ran 2026-11-26: enumerates 0.5 s after start (BC7g) |
+| Control loop at 1 kHz | ran 2026-11-26: worst 498 us at rest, no overruns (OB4) | ran 2026-11-27 with everything merged to PR 106: no overruns; the step peaks at about 262 us with the barometer in it (bench CO3) |
+| Reboot to the loader | ran (OB4 items 2 to 5) | ran 2026-11-26 (BC7g) |
+| IMU | ran: ICM-42688-P; axes seen 2026-11-26 (roadmap A2) | ran 2026-11-26: ICM-20602 on SPI4 answers, 0 errors (BC7h). ICM-20948 and ICM-20649: never run |
+| IMU rotation from the board file | `cw180` verified on the bare board 2026-11-27 (bench GP1); the frame's `BRD_ROT` is GP1b (DL287, ADR-0045 part 5) | `imu0` (`cw0_flip`): verified on the Cube 2026-11-27 (bench CO2: roll +, pitch +, yaw rate +). `cw270_flip`, `cw0`: never run |
+| Barometer | ran: DPS310 | ran 2026-11-26: MS5611 on SPI1, 101.07 kPa, 0 errors (BC7h); the MS5611 on SPI4 never run |
+| Barometer read outside the step | n/a (DPS310 path) | none: the MS5611 is read inside the step; the step peaks at about 262 us (2026-11-27, bench CO3) |
+| Compass | never run (D2 drivers and task, code only) | ran 2026-11-27 (PR 105): the on-board AK09916 behind the ICM-20948 on SPI4, 637 to 642 mG indoors, `err` 0; the heading matched a phone compass (the owner). External compass on I2C2: never run |
+| Compass calibration | never run (D3) | never run |
+| Yaw without a compass (branch `feat/yaw-without-compass`, DL326) | never run | ran 2026-11-27: yaw held at rest without a compass, aligned at start with it; the position-mode refusal while armed is not seen yet (bench CO10) |
+| GNSS | never run (D1, code only) | never run |
+| ADS-B receiver (traffic port) | n/a (no traffic role in its board file; not built) | ran 2026-11-27: UART7 at 57600, the receiver's MAVLink 1 heartbeat parses, its message 203 skipped; no `ADSB_VEHICLE` indoors, so forwarding not yet seen (bench CO9) |
+| Heater | n/a | none: driven by the IO co-processor, which has no driver; its state was not looked at (BC7h) |
+| RC (CRSF) | ran 2026-11-26: 16 channels, link quality 100 % (roadmap) | never run |
+| Battery voltage | ran 2026-11-18 and 2026-11-26: 6S, 21.92 V; `BAT_V_SCALE` 11.19 fits the meter (roadmap B1) | never run |
+| Motor outputs (DShot), motor test | ran before 2026-11-21 (roadmap "bench-verified"); not repeated since | never run |
+| Bidirectional DShot (`MOT_BIDIR` 1) | never run (roadmap B11) | never run |
+| ESC identification | ran: four Bluejay ESCs (roadmap) | never run |
+| Parameter store | ran: Save and reload (roadmap); two slots on this board not recorded | ran 2026-11-27 (PR 104): two slots in the FRAM, "loaded from FRAM"; `BRD_ROLL_OFF` saved and applied after a restart. A power cut during a Save: never run |
+| On-board log, download | ran 2026-11-18 (roadmap B3) | never run |
+| Watchdog | not recorded (item 8 of the book's testing page is the check) | never run |
+| OSD (MAX7456) | never run (roadmap E21, code only) | n/a |
+| Audit fixes of PR 95 and later merges (PR 97 to 101) | never run as a whole | ran 2026-11-27 (bench CO1): an image of `main` with the FRAM store, the compass and ADS-B branches booted, no overruns, 0 IMU errors |
+
+## Unverified data
+
+- `mcu/stm32f405.toml` and `mcu/stm32h743.toml` were written without the
+  ST documents beside them; every entry is `verified = false` (roadmap E8).
+- The Cube Orange's and Orange+'s board files are to be derived again
+  from PX4's board support and bench measurement (DL290); until then
+  their pins and sensor order are not re-derived.
+
+## Rule
+
+A pull request that changes what a board runs (firmware, platform layer,
+drivers, OxiBoot, board or MCU files) updates the rows it touches here;
+code that has not run says **never run**, and the pull request names the
+bench items that will prove it. A bench run cites item ids and the commit,
+and changes the cells. Whether a gate checks this is decided a week after
+the page was added (DL292).

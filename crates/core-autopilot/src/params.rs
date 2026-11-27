@@ -426,9 +426,10 @@ mod tests {
     fn a_table_saved_before_the_groups_loads_with_every_value() {
         let mut p = Params::DEFAULT;
         assert_eq!(p.load(PM1), Ok((100, 0)));
-        // The same names and count as before the move: every entry of the
-        // image found a parameter, and there is none more.
-        assert_eq!(Params::COUNT, 100);
+        // The same names as before the move: every entry of the image found
+        // a parameter. The count is the move's 104 plus SER7_FUNC and
+        // SER8_FUNC (DL317), which the image predates.
+        assert_eq!(Params::COUNT, 106);
         for (id, v) in pm1_entries() {
             let i = p.index_of(&id).unwrap();
             assert_eq!(p.get(i), Some(v), "{id:?}");

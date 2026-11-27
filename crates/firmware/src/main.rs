@@ -20,14 +20,19 @@
 #![no_std]
 #![no_main]
 
+#[cfg(oxi_traffic)]
+mod adsb;
 mod battery;
 mod bdshot;
 mod bench;
 mod escid;
 mod gnss;
+mod handover;
 mod led;
 mod log;
 mod mag;
+#[cfg(oxi_family = "stm32h7")]
+mod mag_spi;
 mod motors;
 mod notices;
 mod osd;
@@ -38,6 +43,8 @@ mod ports;
 mod rc;
 #[cfg(oxi_family = "stm32h7")]
 mod sensors_h7;
+#[cfg(oxi_family = "stm32h7")]
+mod store_h7;
 mod syslink;
 mod vtx;
 
@@ -48,9 +55,9 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use core_autopilot::{Autopilot, Config};
 use core_math::QuatExt;
-use core_types::{FlightMode, ImuSample, Inputs, Outputs, ResetCause, Timestamp};
 #[cfg(oxi_family = "stm32f4")]
 use core_types::SensorId;
+use core_types::{FlightMode, ImuSample, Inputs, Outputs, ResetCause, Timestamp};
 use embassy_executor::Spawner;
 use embassy_stm32::pac::interrupt;
 #[cfg(oxi_family = "stm32f4")]
@@ -61,19 +68,19 @@ use embassy_stm32::rcc::{
 #[cfg(oxi_family = "stm32f4")]
 use embassy_stm32::time::Hertz;
 use embassy_stm32::{bind_interrupts, pac, peripherals, usb};
-use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::pipe::Pipe;
+use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
 use embassy_usb::driver::EndpointError;
 use oxi_board::fwstamp;
-use oxi_board::image::{BoardImage, NONE};
 #[cfg(oxi_family = "stm32f4")]
 use oxi_board::image::BusKind;
+use oxi_board::image::{BoardImage, NONE};
 use oxi_board::load::{DEFAULT_LOOP_HZ, LoadWindow, OVERLOAD_PERCENT, steps_in_ms};
-use oxi_drivers::usb::{OutState, OutWatch};
-use oxi_drivers::{Baro, BaroDevice, Imu, ImuDevice};
 #[cfg(oxi_family = "stm32f4")]
 use oxi_drivers::BusHandle;
+use oxi_drivers::usb::{OutState, OutWatch};
+use oxi_drivers::{Baro, BaroDevice, Imu, ImuDevice};
 use oxi_hal::Watchdog as _;
 use oxi_log::download::{Reply, Request};
 use oxi_mavlink::{
@@ -85,9 +92,9 @@ use oxi_mavlink::{
 #[cfg(oxi_family = "stm32f4")]
 use platform_embassy::gpio::Pin;
 use platform_embassy::i2c::I2cBus;
-use platform_embassy::spi::SpiDev;
 #[cfg(oxi_family = "stm32f4")]
 use platform_embassy::spi::SpiBus;
+use platform_embassy::spi::SpiDev;
 use platform_embassy::watchdog::Iwdg;
 use static_cell::StaticCell;
 
@@ -138,7 +145,9 @@ use sensors_h7::{setup_baro, setup_imu};
 struct Ctrl {
     ap: Autopilot,
     imu: Option<ImuDev>,
-    rotation: u8,
+    /// Chip frame to vehicle body frame: the board file's rotation, then
+    /// the user's mounting (`BRD_ROT`, `BRD_*_OFF`), as read at boot.
+    mount: oxi_board::mounting::Mounting,
     t0_us: u64,
     /// Fed after every completed step: a stalled loop resets the board.
     wdg: Iwdg,
@@ -426,6 +435,11 @@ const _: () = assert!(
     layout::BOARD_IMAGE + platform_embassy::board::IMAGE_MAX <= FLASH_BASE
         || layout::BOARD_IMAGE >= FLASH_BASE + FIRMWARE_MAX
 );
+/// Core cycles per microsecond (the cycle counter runs at the core clock):
+/// 168 on the F405, the MCU table's `sys_hz` on the H7. Every step and
+/// bench time is cycles divided by this.
+const CYCLES_PER_US: u32 = platform_embassy::SYSCLK_HZ / 1_000_000;
+
 /// The control loop rate [`start_loop_timer`] runs, Hz: the board image's
 /// `loop_hz` ([`fits_this_firmware`]), [`DEFAULT_LOOP_HZ`] without an image
 /// or with a rate this firmware does not run (that boot is a fault). Written
@@ -435,6 +449,21 @@ static LOOP_HZ: AtomicU16 = AtomicU16::new(DEFAULT_LOOP_HZ);
 /// The control loop rate, Hz ([`LOOP_HZ`]).
 pub fn loop_hz() -> u16 {
     LOOP_HZ.load(Ordering::Relaxed)
+}
+
+/// Loads the stored parameter and OSD tables (a pending save first) and
+/// sets the profile flags they decide; returns the table, the bench
+/// profile and `RID_REQUIRED`.
+#[inline(always)]
+fn load_params() -> (core_autopilot::params::Params, bool, bool) {
+    let table = params::boot();
+    osd::boot();
+    let bench = table.system.bench_profile;
+    BENCH.store(bench, Ordering::Relaxed);
+    // ADR-0039: anything but a stored `false` keeps the requirement.
+    let rid_required = table.system.rid_required;
+    NO_RID.store(!bench && !rid_required, Ordering::Relaxed);
+    (table, bench, rid_required)
 }
 
 /// Checks the flashed image against its stamp (~20 ms at 168 MHz).
@@ -809,8 +838,8 @@ fn TIM6_DAC() {
                     IMU_TEMP_DC.store((s.temp_c * 10.0) as i32, Ordering::Relaxed);
                     #[cfg(oxi_family = "stm32h7")]
                     sensors_h7::count_sample();
-                    s.gyro_rps = platform_embassy::board::rotate(c.rotation, s.gyro_rps);
-                    s.accel_mps2 = platform_embassy::board::rotate(c.rotation, s.accel_mps2);
+                    s.gyro_rps = platform_embassy::board::mount(&c.mount, s.gyro_rps);
+                    s.accel_mps2 = platform_embassy::board::mount(&c.mount, s.accel_mps2);
                     sample = Some(s);
                 }
                 Err(oxi_drivers::DriverError::DataNotReady) => {}
@@ -926,7 +955,7 @@ fn TIM6_DAC() {
         at[1] = c0.wrapping_sub(before);
         c.log.step(t, &inputs, &o);
         at[2] = cycles().wrapping_sub(c0);
-        log::FEED_MAX_US.fetch_max(at[2] / 168, Ordering::Relaxed);
+        log::FEED_MAX_US.fetch_max(at[2] / CYCLES_PER_US, Ordering::Relaxed);
         flags = u32::from(had_baro)
             | u32::from(inputs.rc.is_some()) << 1
             | u32::from(nc > 0) << 2
@@ -975,7 +1004,7 @@ fn TIM6_DAC() {
         // and the vehicle never reported its arm check (Crazyflie,
         // 2026-11-19). The telemetry task reports the answer.
         c.since_prearm = c.since_prearm.saturating_add(1);
-        let so_far_us = cycles().wrapping_sub(start) / 168;
+        let so_far_us = cycles().wrapping_sub(start) / CYCLES_PER_US;
         if c.since_prearm >= c.prearm_every
             && (so_far_us.saturating_mul(2) < LOOP_MAX_US.load(Ordering::Relaxed)
                 || so_far_us.saturating_mul(2) < 1_000_000 / u32::from(loop_hz().max(1)))
@@ -996,7 +1025,7 @@ fn TIM6_DAC() {
         }
         c.wdg.feed();
     }
-    let us = cycles().wrapping_sub(start) / 168;
+    let us = cycles().wrapping_sub(start) / CYCLES_PER_US;
     escid::note_step(us);
     if let Some(c) = slot.as_mut()
         && let Some(p) = c.load.add(us)
@@ -1010,10 +1039,10 @@ fn TIM6_DAC() {
         let parts = [
             us,
             (now_us / 1_000_000) as u32,
-            at[0].wrapping_sub(start) / 168,
-            at[1] / 168,
-            at[2] / 168,
-            at[3] / 168,
+            at[0].wrapping_sub(start) / CYCLES_PER_US,
+            at[1] / CYCLES_PER_US,
+            at[2] / CYCLES_PER_US,
+            at[3] / CYCLES_PER_US,
             flags,
         ];
         // An index loop (ADR-0026): measured, a `zip` here became a
@@ -1060,19 +1089,18 @@ async fn main(_thread: Spawner) {
                 .write(FLASH_BASE as u32);
         }
     }
+    handover::finish();
     platform_embassy::dfu::check();
     let reset = core_reset(platform_embassy::watchdog::take_reset_cause());
     // Before the watchdog: a pending save erases flash (the CPU stalls).
-    let table = params::boot();
-    osd::boot();
-    let bench = table.system.bench_profile;
-    BENCH.store(bench, Ordering::Relaxed);
-    // ADR-0039: anything but a stored `false` keeps the requirement.
-    let rid_required = table.system.rid_required;
-    NO_RID.store(!bench && !rid_required, Ordering::Relaxed);
+    #[cfg(oxi_family = "stm32f4")]
+    let (table, bench, rid_required) = load_params();
     RESET.store(reset as u8, Ordering::Relaxed);
     let image = platform_embassy::board::load();
     let hse = image.ok().map(|b| b.hse_mhz).filter(|&m| m != NONE);
+    // The sleep-mode clock enables are not the bootloader's to choose.
+    #[cfg(oxi_family = "stm32h7")]
+    platform_embassy::clock::run_in_sleep();
     let p = embassy_stm32::init(clocks(hse));
     // Flash accelerator: embassy-stm32 sets only the wait states. At
     // 168 MHz (5 wait states) code that runs from flash is slower without
@@ -1100,6 +1128,16 @@ async fn main(_thread: Spawner) {
     if let Ok(b) = &image {
         sensors_h7::power_up(b);
     }
+    // The H7's store is the board's FRAM (DL306): the parameters load once
+    // its bus has its clocks and the rails are on, still before the
+    // watchdog and the control loop.
+    #[cfg(oxi_family = "stm32h7")]
+    let (table, bench, rid_required) = {
+        if let Ok(b) = &image {
+            store_h7::attach(b);
+        }
+        load_params()
+    };
     let mut boot = BOOT_OK;
     let (imu, rotation) = match &image {
         Ok(b) => match fits_this_firmware(b).and_then(|hz| {
@@ -1208,7 +1246,7 @@ async fn main(_thread: Spawner) {
         ap: Autopilot::new(config),
         log: feed,
         imu,
-        rotation,
+        mount: oxi_board::mounting::Mounting::new(rotation, &params::board_mounting(&table)),
         t0_us: embassy_time::Instant::now().as_micros(),
         wdg: Iwdg::start(),
         motors,
@@ -1387,6 +1425,13 @@ async fn io_main(
                 spawner.spawn(gnss::task(u, rx, t0_us).unwrap());
             }
         };
+        // Only in a build whose board file gives a port the traffic role.
+        (adsb) => {
+            #[cfg(oxi_traffic)]
+            if let Some((u, rx)) = ports.traffic.as_ref().and_then(adsb::setup) {
+                spawner.spawn(adsb::task(u, rx).unwrap());
+            }
+        };
         (mag) => {
             if let Some(m) = compass {
                 spawner.spawn(mag::task(m, t0_us).unwrap());
@@ -1471,6 +1516,9 @@ async fn mavlink_link(mut class: Transport) -> ! {
     loop {
         class.wait_connection().await;
         let mut tick: u32 = 0;
+        // ADS-B traffic for this connection: reports from now on only.
+        #[cfg(oxi_traffic)]
+        let mut traffic = adsb::Forward::new();
         let mut imu_errors_seen = IMU_ERRORS.load(Ordering::Relaxed);
         if stream {
             // A host (again): the stream starts over at the header, so a
@@ -1509,6 +1557,8 @@ async fn mavlink_link(mut class: Transport) -> ! {
             // stream overwrites another on a tick they share.
             let mut frames: [Option<[u8; MAX_FRAME_LEN]>; 9] = [None; 9];
             let mut lens = [0usize; 9];
+            #[cfg(oxi_traffic)]
+            let traffic_due = due && tick % if radio { 25 } else { 5 } == 1;
             if due {
                 // On the radio the attitude only fills what the link has to
                 // spare: at most a third of the rate, and only while the
@@ -1626,6 +1676,12 @@ async fn mavlink_link(mut class: Transport) -> ! {
                     let bd = bdshot::requested();
                     let osd_on = osd::present();
                     let slots = 20 + u32::from(sys) + u32::from(bd) + u32::from(osd_on);
+                    // The ADS-B line, once a receiver was heard (a silent
+                    // port says nothing).
+                    #[cfg(oxi_traffic)]
+                    let traffic_slot = adsb::heard().then_some(slots);
+                    #[cfg(oxi_traffic)]
+                    let slots = slots + u32::from(traffic_slot.is_some());
                     // The H7: the sensor bring-up lines (ADR-0033 BC7f).
                     #[cfg(oxi_family = "stm32h7")]
                     let h7_first = slots;
@@ -1649,6 +1705,15 @@ async fn mavlink_link(mut class: Transport) -> ! {
                         #[cfg(oxi_family = "stm32h7")]
                         s if s >= h7_first && s < h7_first + sensors_h7::LINES => {
                             sensors_h7::text(s - h7_first)
+                        }
+                        #[cfg(oxi_traffic)]
+                        s if Some(s) == traffic_slot => {
+                            let mut t = TextBuf { b: [0; 50], n: 0 };
+                            adsb::text(&mut t);
+                            StatusText {
+                                severity: severity::INFO,
+                                text: Text50(t.b),
+                            }
                         }
                         s if s >= 20 => extra_text(s - 20, sys, bd),
                         19 => {
@@ -1819,6 +1884,29 @@ async fn mavlink_link(mut class: Transport) -> ! {
                     broken = true;
                 }
             }
+            // ADS-B traffic after the telemetry, a bounded number per pass;
+            // what the ring dropped meanwhile is lost (the next reports
+            // are newer).
+            #[cfg(oxi_traffic)]
+            if !broken && traffic_due {
+                let most = if radio {
+                    adsb::PER_PASS_RADIO
+                } else {
+                    adsb::PER_PASS_USB
+                };
+                for _ in 0..most {
+                    let Some(r) = traffic.next() else {
+                        break;
+                    };
+                    let mut b = [0u8; MAX_FRAME_LEN];
+                    let n = encode(&r, seq, VEHICLE, &mut b);
+                    seq = seq.wrapping_add(1);
+                    if write(&mut class, &b[..n]).await.is_err() {
+                        broken = true;
+                        break;
+                    }
+                }
+            }
             // Log download replies, for most of the 40 ms pace: the writer
             // reads them from the flash in thread mode.
             let streaming = log::download_active();
@@ -1884,8 +1972,7 @@ async fn mavlink_link(mut class: Transport) -> ! {
                         next = parser.poll();
                     }
                 }
-            } else if parser.pending() > 0 && now_ms.saturating_sub(last_rx_ms) >= STALE_FRAME_MS
-            {
+            } else if parser.pending() > 0 && now_ms.saturating_sub(last_rx_ms) >= STALE_FRAME_MS {
                 // A frame started and nothing came for a long pause: its
                 // rest is lost (bench 2026-11-21: a host write the host gave
                 // up on). A wrong length read from it would hold back
@@ -2737,8 +2824,10 @@ impl UsbRxStats {
 
     fn note_parser(&self, dropped: u32, pending: usize) {
         self.parser_dropped.store(dropped, Ordering::Relaxed);
-        self.parser_pending
-            .store(u32::try_from(pending).unwrap_or(u32::MAX), Ordering::Relaxed);
+        self.parser_pending.store(
+            u32::try_from(pending).unwrap_or(u32::MAX),
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -2826,10 +2915,8 @@ fn usb_out_regs() -> [u32; 5] {
 }
 
 /// The receive half of the USB class.
-type UsbRx = embassy_usb::class::cdc_acm::Receiver<
-    'static,
-    usb::Driver<'static, peripherals::USB_OTG_FS>,
->;
+type UsbRx =
+    embassy_usb::class::cdc_acm::Receiver<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>;
 
 /// The USB receive task: keeps the CDC OUT endpoint read whatever the link
 /// loop is doing (its writes can take up to 100 ms a packet) and hands the
@@ -2986,7 +3073,8 @@ async fn write(class: &mut Transport, bytes: &[u8]) -> Result<(), EndpointError>
 
 /// The send half of the USB serial class MAVLink runs on (the receive half
 /// is `usb_rx`'s).
-type Usb = embassy_usb::class::cdc_acm::Sender<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>;
+type Usb =
+    embassy_usb::class::cdc_acm::Sender<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>;
 
 /// A MAVLink transport (ADR-0024 D4): the same handling serves USB and the
 /// radio tunnel of a syslink co-processor; only the bytes' way in and out

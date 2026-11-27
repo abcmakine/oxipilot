@@ -46,6 +46,17 @@ fn ap(strict: bool) -> Autopilot {
 /// 10 Hz when `gnss`, a heartbeat, the transmitter with its sticks centred
 /// and the throttle low, `commands`.
 fn step(a: &mut Autopilot, k: u64, gnss: bool, commands: &[StampedCommand]) -> Outputs {
+    step_with(a, k, gnss, true, commands)
+}
+
+/// [`step`], with the compass fitted or not.
+fn step_with(
+    a: &mut Autopilot,
+    k: u64,
+    gnss: bool,
+    compass: bool,
+    commands: &[StampedCommand],
+) -> Outputs {
     let ts = t(k * 1000);
     let imu = [ImuSample {
         t: ts,
@@ -85,7 +96,7 @@ fn step(a: &mut Autopilot, k: u64, gnss: bool, commands: &[StampedCommand]) -> O
         ts,
         &Inputs {
             imu: &imu,
-            mag: &mag,
+            mag: if compass { &mag } else { &[] },
             baro: if k.is_multiple_of(20) { &baro } else { &[] },
             gnss: if gnss && k.is_multiple_of(100) {
                 &fix
@@ -177,6 +188,47 @@ fn a_pilot_without_a_position_arms_is_told_and_keeps_the_ceiling() {
         o.compliance.geofence
     );
     assert_eq!(o.mode, FlightMode::SafetyOverride);
+}
+
+#[test]
+fn without_a_compass_a_pilot_arms_and_flies_stabilize_and_althold_but_no_position_mode() {
+    // PX4: no heading source aligned the yaw, a position exists: "No
+    // heading reference" blocks the position modes and nothing else.
+    let mut a = ap(false);
+    for k in 0..3000 {
+        let _ = step_with(&mut a, k, true, false, &[]);
+    }
+    let st = a.estimator.state(t(3_000_000));
+    assert!(st.flags.horizontal_position_valid && st.flags.vertical_valid);
+    assert!(!a.estimator.yaw_aligned() && !st.flags.heading_valid);
+    assert_eq!(a.arm_refusal(t(3_000_000)), None);
+    let o = step_with(&mut a, 3000, true, false, &[gcs(Command::Arm)]);
+    assert_eq!(o.mode, FlightMode::Stabilize);
+    // Home needs a heading too: the pilot is told the fence and Return
+    // are off.
+    assert!(events(&o).any(|e| e == Event::ArmedWithoutPosition));
+    for (k, mode) in [
+        (3001, FlightMode::PositionHold),
+        (3002, FlightMode::ReturnToLaunch),
+    ] {
+        let o = step_with(&mut a, k, true, false, &[gcs(Command::SetMode(mode))]);
+        assert!(
+            events(&o).any(|e| e
+                == Event::CommandRejected {
+                    reason: RejectReason::MissingSensorForMode
+                }),
+            "{mode:?}: {:?}",
+            o.events
+        );
+    }
+    let o = step_with(
+        &mut a,
+        3003,
+        true,
+        false,
+        &[gcs(Command::SetMode(FlightMode::AltHold))],
+    );
+    assert_eq!(o.mode, FlightMode::AltHold);
 }
 
 #[test]

@@ -22,12 +22,25 @@ in the one F405 image (manifest tier 0) or only in host builds (tier 1).
 | IMU | ICM-20602 (`icm20602`) | SPI | host tests only | no | Cube Orange (H7 build, tier 1): `imu0` on SPI4, tried first (ADR-0033 BC7f); not yet run on the board |
 | IMU | ICM-20948 (`icm20948`), accel and gyro | SPI | host tests only | no | Cube Orange: `imu1` on SPI4, tried second |
 | IMU | ICM-20649 (`icm20649`) | SPI | host tests only | no | Cube Orange: `imu2` on SPI1, tried third |
+| IMU | MPU-6500 (`mpu6500`) | SPI | host tests only | no | - |
+| IMU | MPU-9250 (`mpu9250`), accel and gyro | SPI | host tests only | no | - |
+| IMU | ICM-20608-G (`icm20608g`) | SPI | host tests only | no | - |
+| IMU | ICM-20689 (`icm20689`) | SPI | host tests only | no | - |
+| IMU | IAM-20680HP (`iam20680hp`) | SPI | host tests only | no | - |
+| IMU | ICM-42605 (`icm42605`), ICM-40609-D (`icm40609d`), IIM-42652 (`iim42652`), IIM-42653 (`iim42653`): one module, `imu::icm426xx` | SPI | host tests only | no | - |
+| IMU | ICM-42670-P (`icm42670p`) | SPI | host tests only | no | - |
+| IMU | LSM6DSV16X / LSM6DSV32X (`lsm6dsv`) | SPI | host tests only | no | - |
+| IMU | LSM9DS1 (`lsm9ds1`), accel and gyro | SPI | host tests only | no | - |
+| IMU | ADIS16470 (`adis16470`), ADIS16477 (`adis16477`), ADIS16507 (`adis16507`): one module, `imu::adis16xxx` | SPI | host tests only | no | - |
 | Barometer | DPS310 (`dps310`) | I2C | verified on a board | yes | GEPRC F405, I2C2, 32 Hz |
 | Barometer | BMP280 (`bmp280`) | I2C | host tests only | yes | selectable from the board image |
 | Barometer | BMP388 / BMP390 (`bmp388`) | I2C | host tests only | yes | Crazyflie, by the same `setup_baro` (build only) |
 | Barometer | MS5611 (`ms5611`) | I2C; SPI from tier 1 (`baro::ms5611_spi`) | host tests only | yes (I2C) | selectable from the board image; Cube Orange (H7): the one on SPI1, off the IMU's bus (BC7f) |
+| Barometer | BMP581 / BMP585 (`bmp581`), ICP-101xx (`icp101xx`), ICP-20100 (`icp201xx`), LPS22HB (`lps22hb`), LPS33HW (`lps33hw`), LPS25H (`lps25h`), MS5837-30BA (`ms5837`), SPL06-001 (`spl06`), SPA06-003 (`spa06`), MPC2520 (`mpc2520`), TCBP001TA (`tcbp001ta`), MPL3115A2 (`mpl3115a2`) | I2C | host tests only | no | selectable from a board image (tier 1, so the H7 build); none on our boards |
 | Compass | QMC5883L (`qmc5883l`), IST8310 (`ist8310`) | I2C | host tests only | yes | task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; not yet tried on the board |
 | Compass | LIS3MDL (`lis3mdl`), HMC5883L (`hmc5883l`), AK09916 (`ak09916`), RM3100 (`rm3100`) | I2C | host tests only | no | in the host probe only |
+| Compass | AK8963 (`ak8963`), AK09940A (`ak09940a`), IST8308 (`ist8308`), QMC5883P (`qmc5883p`), IIS2MDC (`iis2mdc`), LSM303AGR magnetometer (`lsm303agr`), MMC5983MA (`mmc5983ma`), BMM150 (`bmm150`) | I2C | host tests only | no | in the probe of tier 1 builds (the H7) |
+| Compass | AK09916 inside an ICM-20948 (`ak09916` on SPI, `mag::icm20948_ak09916`) | SPI, through the ICM-20948's I2C master (tier 1) | read on a board (Cube Orange, 2026-11-27: about 640 mG indoors; heading not checked) | no | Cube Orange (H7): `mag1`, read while no compass answers on I2C2 (BC7i) |
 | GNSS | u-blox UBX (`ubx`), M8, M9, M10 | UART | host tests only | yes | task on the port with the GPS role (USART6 on the GEPRC F405): baud search, configuration, `NAV-PVT` to the core; host-tested against a simulated receiver |
 | RC | CRSF (`crsf`) | UART | verified on a board | yes | USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches on the bench |
 | RC | SBUS (`sbus`) | UART | host tests only | yes | no task yet |
@@ -39,6 +52,60 @@ MPU-6000, ICM-20602, ICM-20948, ICM-20649, MS5611, LIS3MDL, HMC5883L,
 AK09916 and RM3100 were added on 2026-11-21 from the manufacturers'
 datasheets; "Common flight controller chips" below says what each one
 does and what could not be confirmed.
+
+## The manifest: chips and driver sets (ADR-0047 DM1)
+
+Every sensor chip is one `[[chip]]` entry in `crates/drivers/manifest.toml`
+that says what its driver returns and which buses it is read over:
+
+```toml
+[[chip]]
+id       = "ms5611"
+module   = "baro::ms5611"
+buses    = ["i2c", "spi"]          # the first is `module`'s; SPI by `spi_module`
+measures = ["baro", "temp"]
+tier     = 0
+spi_module = "baro::ms5611_spi"
+spi_tier   = 1
+```
+
+- `measures` lists what the driver reads (`accel`, `gyro`, `mag`, `baro`,
+  `temp`), not everything the silicon has: the LSM9DS1 and the ICM-20948
+  list `accel` and `gyro`, since their compasses are read elsewhere or not
+  at all. Until the per-measurement contracts (DM4) a chip still lands in
+  one enum, from its measurements: `accel` + `gyro` is `ImuDevice`, `baro`
+  is `BaroDevice`, `mag` is `MagDevice`; any other mix (a lone gyro, an
+  accelerometer with a compass) is refused until the stages that read it
+  (DM5-DM7).
+- `buses` is `["spi"]`, `["i2c"]` or, while a second bus needs its own
+  module, `["i2c", "spi"]` with `spi_module` (until the bus adapters, DM4).
+- `dies` (optional) gives a two-die package its die table, every
+  measurement on one die; no entry uses it yet (the BMI088 becomes two
+  dies in DM6). `hosts` names the chips reached through this one
+  (`icm20948` hosts `ak09916`); an `spi_via` must name a chip that hosts it.
+- `tier`, `test_only`, `verified`, `other_buses` mean what they meant.
+
+GNSS and RC protocols and the flash stay in their family tables
+(`[[gnss]]`, `[[rc]]`, `[[flash]]`, with `bus`), and the generator and
+boardlint still read `[[imu]]`, `[[baro]]` and `[[mag]]` until DM9. A
+chip moved from a family table to `[[chip]]` generates the same code: in
+DM1 the generated `devices.rs` of the tier 0 and tier 1 builds is byte
+for byte that of before.
+
+The manifest also names the **driver sets** a board will pick for its
+external buses (DM2; ADR-0047 §4.1):
+
+| Set | Chips |
+|---|---|
+| `mag-small` | QMC5883L, QMC5883P, IST8310, HMC5883L (the owner's choice for the F405 boards) |
+| `mag-common` | every compass driver |
+| `baro-common` | every barometer driver but the MS5837 (a water-depth sensor at the MS5611's address; a board file names it) |
+
+A set lists compass or barometer drivers only (an IMU enters through a
+board file), each once; the generator checks that. In DM1 nothing reads
+the sets to choose what an image compiles: the `tier0` / `tier1` features
+still do. `oxi_board::drivers::DriverCatalog::set` hands them to
+boardlint for DM2.
 
 **Gyro and accelerometer clipping (HL1, HL2; ADR-0010 update,
 ADR-0036).** An IMU driver sets `ImuSample::gyro_clipped` when a raw gyro
@@ -112,7 +179,7 @@ converted to the expected value, and a bus error.
   start one step higher). Bank 0 reset and 100 ms, wake with the
   automatic clock, bank 2 ranges and low-pass setting 0 (1125 Hz),
   ranges read back, back to bank 0. The ICM-20948's AK09916 behind its
-  own I2C master is not read.
+  own I2C master is read by its own module (below), not by this driver.
 - **MS5611** (`baro::ms5611`, I2C): no id register, so the PROM's CRC-4
   is the identity check; the PROM is read first and the reset (which
   needs 2.8 ms an I2C transaction cannot wait) is sent only when it does
@@ -141,13 +208,73 @@ converted to the expected value, and a bus error.
   or an ICM-20948 with its bypass on); `WIA2` 0x09, continuous mode 4,
   one 9-byte burst ending at `ST2` as the datasheet requires, 0.15 µT
   per count.
+- **AK09916 inside an ICM-20948** (`mag::icm20948_ak09916`, ADR-0033
+  BC7i): the compass sits on the ICM-20948's internal I2C bus, so the
+  driver configures the ICM-20948 over SPI (its chip select) to reach it.
+  Reset and 100 ms, `WHO_AM_I` 0xEA, wake, gyro and accelerometer on
+  (the master runs at the gyro's rate), master on with its reset in the
+  same `USER_CTRL` write (20 ms after the wake, read back and written
+  again until the master bits hold) and 100 ms, `LP_CONFIG` left at its reset value
+  (PX4's sequence; a first start with `LP_CONFIG` 0 and slave 4 never saw
+  slave 4 finish). Master at 345.6 kHz with a stop between reads, slave
+  0 every 11th slot of the gyro's 1125 Hz (about 102 Hz). Everything goes
+  through slave 0: it reads `WIA2` (0x09), writes `CNTL2` power-down then
+  mode 4, reads `CNTL2` back, each check reading the copy in
+  `EXT_SLV_SENS_DATA_00` (`SLV0_NACK`: an absent compass; a copy that
+  stays 0: the master did not run, "idle"; `USER_CTRL`, `PWR_MGMT_1`
+  and `I2C_MST_STATUS` are kept for the status line); then slave 0
+  copies `ST1`..`ST2` at every slot, and `read` checks `SLV0_NACK`
+  (a compass that stopped answering is an error, not a frozen copy) and
+  fetches the 9 bytes in one burst. The start is a list of steps with
+  their waits (`init_step`), so the firmware waits between them without
+  blocking; `Mag::init` runs the same steps with SPI delays. The field is
+  reported in the ICM-20948 accelerometer's axes, `(x, -y, -z)` of the
+  AK09916's, so the board file gives `mag1` the IMU's rotation. The
+  manifest entry stays `ak09916`, with `spi_module` and `spi_tier = 1`
+  (as `ms5611`) and `spi_via = "icm20948"`: boardlint then accepts the
+  compass at the IMU's chip select, and refuses it when no `icm20948` is
+  listed there. On the Cube Orange (2026-11-27, no GNSS module) it reads
+  `mag icm20948/ak09916 spi4 rot 7 637 mG err 0` and the yaw holds still
+  on the still board; the heading against a real compass and its sign
+  when turning are not checked yet, so `cw270_flip` is still unverified.
 - **RM3100** (`mag::rm3100`): `REVID` 0x22, cycle count 200 (75 counts
   per µT), ~75 Hz, continuous mode started last and never read back
   (reading it stops the mode), 24-bit results.
 
-The compass probe tries LIS3MDL, HMC5883L, AK09916 and RM3100 too where
-they are compiled in (host builds); HMC5883L and LIS3MDL share 0x1E,
-AK09916 and IST8310 share 0x0C, and the identity check tells them apart.
+- **Compasses added on 2026-11-27** (tier 1, from PX4's drivers for the
+  register facts and the makers' datasheets as known, none fetched; each
+  module's header gives its sources). Every one reports the field in
+  its data registers' axes, made right-handed where those are not.
+  - **AK8963** (`mag::ak8963`): `WIA` 0x48 at 0x0C, fuse ROM sensitivity
+    per axis read at start, continuous mode 2 (100 Hz) in 16-bit output,
+    `HOFL` and a lost 16-bit mode dropped. Its own module: the map is
+    not the AK09916's.
+  - **AK09940A** (`mag::ak09940a`): `WIA1` 0x48, `WIA2` 0xA3, mode 3
+    (50 Hz), 18-bit data at 10 nT per count; `INV` and a saturated code
+    dropped.
+  - **IST8308** (`mag::ist8308`): `WAI` 0x08 at 0x0C, continuous 50 Hz,
+    ±200 µT (13.2 counts per µT); no overflow flag, a count at the range
+    edge is dropped.
+  - **QMC5883P** (`mag::qmc5883p`): id 0x80 at 0x2C, continuous 200 Hz,
+    ±8 G (3750 counts per G), `OVFL` dropped.
+  - **IIS2MDC and LSM303AGR** (`mag::iis2mdc`, two manifest ids): one
+    map, `WHO_AM_I` 0x40 at 0x1E, 100 Hz, 1.5 mG per count; z negated to
+    make the set right-handed. The probe reports an IIS2MDC.
+  - **MMC5983MA** (`mag::mmc5983ma`): product id 0x30 at 0x30; single
+    measurements in SET/RESET pairs whose half difference removes the
+    offset, started by `read` without waiting (25 Hz at the 50 Hz poll);
+    y negated to make the set right-handed.
+  - **BMM150** (`mag::bmm150`): chip id 0x32 at 0x10..0x13, the factory
+    trims and the hall resistance compensate every axis (Bosch's
+    published formula), 20 Hz high-accuracy preset. Out of suspend it
+    needs 3 ms, so the first start after power-up is refused and the
+    probe's next round, a second later, finds it.
+
+The compass probe tries the tier 1 compasses too where they are compiled
+in (host builds and the H7); HMC5883L, LIS3MDL and IIS2MDC share 0x1E,
+IST8310, IST8308 and the AKM chips share 0x0C, and the identity check
+tells them apart. The AK8963 shows only AKM's company code, which the
+AK09916 and AK09940A also give, so it is tried after them.
 
 **Not in the F405 image.** The four IMUs: an IMU is read in the control
 interrupt, and each extra IMU variant grows that code (with the MPU-6000
@@ -161,8 +288,126 @@ flash): a barometer is only built when the board file names it.
 every boot; including that file is a licence decision for the owner),
 SPL06 (no public datasheet could be fetched; the one copy found is a
 Goertek document marked confidential, which was not used), iBUS (no
-manufacturer document). SBUS, W25Q, u-blox UBX and the MAX7456 / AT7456E
+manufacturer document). BMM350 (its start is a sequence of power-mode
+commands and OTP word reads with waits of up to 30 ms between them,
+which a start without a clock cannot express), AF9838 (no public
+datasheet, "contact" only, and PX4's driver checks no identity value,
+so at the crowded address 0x0C it could not be told from other chips),
+VCM1193L (no datasheet found; PX4's driver contradicts itself on the
+required start pattern of `CNTL2` and has no data-ready flag). SBUS, W25Q, u-blox UBX and the MAX7456 / AT7456E
 already existed.
+
+## Sensor drivers of 2026-11-27 (batch 1)
+
+Written from facts only (DL323, clean-room rule 7): register
+addresses and values, init order, delays, ranges and scales from the
+chip maker's datasheet and from PX4's drivers, cross-checked where
+needed against ArduPilot or Betaflight driver files read one at a time;
+every read is in the reading log. All are tier 1 (not in the F405
+image), none has run on a board, and each file says so. Host tests per
+driver: the boot sequence as a register trace, a wrong identity
+refused, a not-ready sample, a raw value converted to the expected one.
+
+- **MPU-6500** (`imu::mpu6500`): the MPU-6000 map (`imu::mpu_map`);
+  identity 0x70, path reset of gyro, accel and temperature, temperature
+  raw / 333.87 + 21 °C.
+- **MPU-9250** (`imu::mpu9250`): accel and gyro on the MPU-6000 map; identity 0x71, the MPU-6500's temperature scale; its AK8963 is not read here.
+- **ICM-20608-G** (`imu::icm20608g`): the MPU-6000 map; identity 0xAF, temperature raw / 326.8 + 25 °C, accel and temperature path reset.
+- **ICM-20689** (`imu::icm20689`): the MPU-6000 map; identity 0x98, temperature raw / 326.8 + 25 °C.
+- **IAM-20680HP** (`imu::iam20680hp`): the MPU-6000 map; identity 0xF8, temperature raw / 326.8 + 25 °C.
+- **ICM-426xx family** (`imu::icm426xx`, one submodule and manifest id
+  per chip): the ICM-42688-P's bank-0 map, which keeps its own tier-0
+  module. Soft reset, 1 ms, identity (ICM-42605 0x42, ICM-40609-D 0x3B,
+  IIM-42652 0x6F, IIM-42653 0x56), full-scale code 000 (each chip's
+  widest: ±2000 °/s or ±4000 °/s on the IIM-42653, ±16 g or ±32 g on the
+  ICM-40609-D and IIM-42653), 1 kHz, low-noise; data-ready flag, then 14
+  bytes; the reset value 0x8000 is not a sample.
+- **ICM-42670-P** (`imu::icm42670p`): its own map (soft reset through
+  `SIGNAL_PATH_RESET`, configuration at 0x1F..0x21, data from 0x09),
+  ±2000 °/s, ±16 g, 1600 Hz, temperature raw / 128 + 25 °C. The
+  data-ready register (`INT_STATUS_DRDY` 0x39) is from the author's
+  knowledge of the TDK map, since PX4 reads the FIFO only: to be checked
+  on a board first.
+- **LSM6DSV16X / LSM6DSV32X** (`imu::lsm6dsv`): identity 0x70 for both;
+  after a software reset (both sensors powered down first, `SW_RESET`
+  polled 1 ms apart) `CTRL8` bit 2 says which part it is: 16X ±2000 °/s
+  (70 m°/s per count) and ±16 g, 32X ±4000 °/s (140 m°/s) and ±32 g;
+  960 Hz; gyro data-ready, then 14 little-endian bytes.
+- **LSM9DS1** (`imu::lsm9ds1`): the accel and gyro part (identity 0x68)
+  behind its own chip select; reset, 100 ms, I2C off at once, 952 Hz,
+  ±2000 °/s (70 m°/s), ±16 g (0.732 mg); temperature, status and gyro in
+  one burst, then the accelerometer. Its magnetometer is not read.
+- **ADIS16470 / ADIS16477 / ADIS16507** (`imu::adis16xxx`): the 16-bit
+  word protocol (a read answers in the next word, 16 µs stall between
+  words), software reset and its recovery time, `PROD_ID` check, the
+  gyro model from `RANG_MDL` on the 16477 and 16507; one 176-bit burst
+  per sample, refused when `DATA_CNTR` did not move, the checksum does
+  not add up or `DIAG_STAT` is set. ±40 g at 800 counts per g. Tested
+  against a simulated ADIS bus in the module's tests.
+
+**Not in this batch, and why.** ICM-45686: PX4 reads its FIFO only, and
+the data-register layout and data-ready status outside the FIFO were not
+in the sources read. BMI055 and BMI085: two dies behind two chip selects
+on SPI, and the manifest's SPI factory hands a driver one device (the
+BMI088 has `new_spi` outside the factory for that reason); BMI270 as
+before (Bosch's configuration file). L3GD20, FXAS21002C (gyro only) and
+LSM303D, FXOS8701CQ (accelerometer and compass): one chip cannot fill an
+IMU sample, and pairing two chips is not something the IMU contract
+expresses. ADIS16448 (CRC-16 burst with a compass and barometer),
+ADIS16497 (320-bit burst, paged map), ADIS1650x other than the 16507 and
+ADIS1657x (32-bit bursts), SCH16T and IIM-20670 (48-bit and 32-bit
+CRC-framed protocols, the IIM-20670 with an unlock sequence for its
+ranges): each needs more than this batch had room for, not a contract
+change.
+
+## More barometers (2026-11-27)
+
+Twelve chips, all tier 1, I2C only for now (the manifest's `other_buses`
+lists SPI where the chip has it), written from the datasheets and PX4's
+drivers (facts only; reading log in `docs/temiz-oda-politikasi.md`) and
+tested on the host against bus traces. None has run on a board. Chips
+that share a register map share a module; each keeps its own manifest id
+through a small submodule (`baro::lps::lps22hb`), a type alias of the
+family driver with the chip's `Model` constants.
+
+- **LPS22HB, LPS33HW, LPS25H** (`baro::lps`): `WHO_AM_I` 0xB1 for the
+  first two (which cannot tell each other apart), 0xBD for the LPS25H.
+  Continuous mode with block data update: 50 Hz with the low-pass filter
+  (LPS22HB/LPS33HW), 25 Hz with averaging code 01 (LPS25H, which also
+  needs address bit 7 for a burst and has its own temperature scale,
+  42.5 °C + raw / 480). One burst from `STATUS`; no pressure-ready bit,
+  no sample.
+- **BMP581 / BMP585** (`baro::bmp581`): id 0x50 or 0x51 at register
+  0x01; waits for the NVM (`DataNotReady`) and leaves a running mode
+  through standby across two `init` calls (the 2.5 ms wait). Normal mode,
+  50 Hz, pressure 16x, temperature 1x; the data-ready status is read
+  (and so cleared) before the data. The chip compensates itself.
+- **MS5837-30BA** (`baro::ms5837`): the MS5611's command set; the PROM's
+  CRC-4 (in word 0) and the version 0x1A are the identity, the 02BA is
+  refused. The datasheet's integer compensation with arithmetic shifts,
+  which reproduces its worked example (19.81 °C, 3999.8 mbar) exactly.
+- **SPL06-001, SPA06-003, MPC2520, TCBP001TA** (`baro::spl`): the DPS310's
+  register map and coefficient layout; the SPA06 adds `c31` and `c40`.
+  Ids 0x10 (SPL06, TCBP001TA), 0x11 (SPA06), product nibble 0 (MPC2520).
+  `TMP_CFG` bit 7: set (SPL06, MPC2520), clear (SPA06), from `COEF_SRCE`
+  (TCBP001TA). Pressure 32 Hz 8x, temperature 32 Hz 1x, as the DPS310.
+- **MPL3115A2** (`baro::mpl3115a2`): its continuous mode steps at a second
+  or more, so it runs one shot per `read`: `OST` still set is no sample,
+  clear means the result is taken and the next conversion started
+  (ratio 4, 18 ms).
+- **ICP-101xx** (`baro::icp101xx`): 16-bit commands, a CRC-8 per word,
+  no ready flag: `read` starts a low-noise conversion and takes it on a
+  call at least 23.8 ms later by its timestamp, then starts the next. The
+  datasheet's three-point conversion in `f32`.
+- **ICP-20100** (`baro::icp201xx`): started in steps, one per `init`
+  call, because each mode change waits for `mode_sync` and the first
+  silicon (version 0x00) is trimmed from its OTP in active mode entered
+  4 ms before; the B2 version starts in one call. Mode 2 (40 Hz) into
+  the FIFO; the first 14 samples are dropped, a read averages up to four
+  pairs.
+
+The trace format (`trace`) gained I2C reads after a multi-byte write
+(`> R 0xEF 0xC8 -> ..`) and plain reads (`> R -> ..`) for the ICP-101xx.
 
 ## Crazyflie link (`oxi-crtp`)
 
@@ -446,11 +691,13 @@ QMC5883P and the modules' IMU-integrated compasses are not written yet.
 A driver reports the field **in the chip's own axes**, in Gauss. The
 mounting goes the same way as the IMU's: the board file's `rotation`
 (`mount_rotation`, Betaflight's names) and then forward-left-up to FRD
-(`platform_embassy::board::rotate`). A compass in a GNSS module is
-mounted however the module is, which the board file cannot know:
-`MAG_ROT` overrides it (-1 the board file's, 0..7 the rotation codes, the
-names meaning what Betaflight's `align_mag` does), applied at once while
-disarmed so it can be found on the bench. That the chips' register axes
+(`platform_embassy::board::rotate`); with `MAG_ROT` -1 the compass is
+fixed to the board and the board's mounting in the vehicle (`BRD_ROT`,
+`BRD_*_OFF`, read at boot, ADR-0045) follows, as for the IMU. A compass
+in a GNSS module is mounted however the module is, which the board file
+cannot know: a `MAG_ROT` code (0..7, the names meaning what Betaflight's
+`align_mag` does) is the module's own mounting in the vehicle, applied
+alone and at once while disarmed so it can be found on the bench. That the chips' register axes
 are the z-up frame `rotate` expects is taken from the datasheets and not
 yet checked on a module.
 

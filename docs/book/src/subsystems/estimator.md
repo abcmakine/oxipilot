@@ -51,6 +51,42 @@ serves air, land and sea vehicles - only measurement models change.
   steady rate under a constant wash. No parameter: the table had two
   free slots (one since `ARM_POS_REQ`) and both references default to 4 m, which the bench's
   offset is well inside.
+- **A silent IMU (DL260, DL261, DL267):** the IMU is silent after
+  `max_imu_gap_us`, **50 ms**, without a usable sample, counted on the
+  step's time (`Estimator::imu_silent`, `imu_age_us`): the longest
+  interval the filter integrates sample by sample. Usable is: taken by the
+  filter, or marked clipped by its driver with plausible values (the
+  sensor answers). Not usable: a non-finite sample, one beyond any gyro's
+  range, one whose stamp does not advance (a driver repeating itself), and
+  one stamped after the step that brings it, which is refused and counted
+  (`imu_future_stamps`; taken, it was the newest stamp and muted every
+  sample after it until time caught up). The uncertainty only moves when a
+  sample arrives, so the attitude flag also drops by time: when no sample
+  has refreshed the attitude for `sensor_timeout_us`, **1 s** (as PX4's
+  commander calls a stale attitude invalid).
+- **A gap in the samples (DL267):** the sample after a gap longer than
+  50 ms turns the attitude through the gap at the mean of the rates at its
+  two ends (and carries the velocity and position on its specific force at
+  the middle attitude), then is the new start. What that may miss is added
+  to the attitude's variance, each axis, 1 sigma:
+  `gap * (|rate after - rate before| / 2 + GAP_RATE_MARGIN_RPS)`, the
+  margin 5 deg/s (a change of rate shows at the gap's ends; the margin is
+  what may leave no trace there, just above the still detector's 3 deg/s).
+  At rest or in a steady turn a gap up to about **350 ms** keeps the tilt
+  within its limit and the flight goes on; a gap across which the rate
+  changed by 1 rad/s invalidates it past about **60 ms**. Invalid, the flag
+  comes back on the filter's own check: in a 5 m/s turn within about
+  100 ms after gaps of 0.3 to 0.9 s (bounded at 250 ms by a test). PX4's
+  EKF2 adds nothing for a gap (it bounds each step's integration time
+  instead); ours is stricter. A restart of the filter keeps the time the
+  sensor last answered. Tests:
+  `a_silent_imu_is_silent_after_50_ms_and_its_attitude_stale_after_a_second`,
+  `a_short_gap_at_rest_keeps_the_attitude_and_a_long_one_does_not`,
+  `in_a_turn_a_gap_costs_what_the_change_of_rate_in_it_may_hide`,
+  `after_a_long_gap_in_a_turn_the_attitude_is_back_within_a_quarter_second`,
+  `a_sample_stamped_in_the_future_is_refused_and_does_not_mute_the_imu`,
+  `a_stamp_that_does_not_advance_is_not_a_sign_of_life`,
+  `a_restart_of_the_filter_does_not_forget_when_the_imu_answered`.
 - **Gyro saturation (HL1):** a sample the sensor clipped is not
   integrated: the rotation it missed is unknown, so the attitude variance
   grows and the attitude flag drops until the accelerometer finds the tilt
@@ -106,7 +142,7 @@ Two resets keep the filter running but move its estimate at once:
 | Reset | When | `Report` |
 |---|---|---|
 | Position (and velocity) to GNSS | a GNSS position refused by the gate `gnss_reset_after_us` (7 s, PX4 `reset_timeout_max`) after the last one fused (ADR-0037; at once after a longer outage) | `diverged`, `pos_reset_ned_m`: new minus old position, NED, m |
-| Heading to the compass | the compass refused for `mag_reset_after_us` (5 s) | `heading_reset`, `heading_delta_rad`: new minus old yaw, wrapped |
+| Heading to the compass | the compass refused for `mag_reset_after_us` (5 s), or its first sample after a start without one (it aligns the yaw, see [Heading alignment](#heading-alignment)) | `heading_reset`, `heading_delta_rad`: new minus old yaw, wrapped |
 
 The vehicle did not move; the estimate did. So the core carries the delta
 into what it holds "here" (review item F3, PX4's reset handlers:
@@ -395,11 +431,47 @@ measurement type (airspeed, sideslip, optical flow for a fixed wing or a
 VTOL) is one more entry in the list, and the worst step does not grow
 with the number of sources.
 
+## Heading alignment
+
+As PX4's EKF2 (DL326). At the start the tilt comes from the averaged
+accelerometer; the yaw from the compass when a sample is there, otherwise
+zero. A yaw from the compass is **aligned** (`Estimator::yaw_aligned`,
+EKF2's `yaw_align`); a yaw of zero is not, and only a heading source
+aligns it later. Today the compass is the only one: its first sample
+resets the yaw to the measured heading (`heading_reset` with the change,
+so the core turns its held heading) and aligns it. PX4 also aligns from
+GNSS yaw, vision yaw and its yaw estimator (EKF-GSF: GNSS velocity
+against the IMU in flight); none of those is here.
+
+While the yaw is not aligned and not observable (PX4's
+`heading_observable`: no GNSS aiding, or the vehicle at rest, still for
+`still_confirm_us`), it is **held**: its correlations are cut after every
+covariance prediction, its variance stays at `UNALIGNED_YAW_VAR`
+(9 rad², unknown), and every measurement row drops its yaw entry and gives
+it no gain. It then follows the gyro alone. Before this, the barometer,
+the zero-velocity and fixed-position pseudo-measurements turned it through
+their small correlations with its 9 rad² variance (host test, a still
+board without a compass: 0.05 rad in 60 s, 0.15 rad in 100 s beyond the
+gyro; the Cube bench, 2026-11-27, read another yaw at each boot). With
+GNSS aiding while the vehicle moves the yaw is observable and is corrected,
+as in PX4, but it is not aligned by it.
+
+Tests: `without_a_compass_the_yaw_starts_at_zero_and_only_the_gyro_moves_it`,
+`a_compass_at_the_start_aligns_the_yaw_at_once`,
+`a_compass_that_starts_late_resets_the_yaw_to_its_heading_and_aligns_it`,
+`without_a_compass_gnss_at_rest_does_not_turn_the_heading`,
+`without_a_compass_gnss_in_motion_corrects_the_heading_but_does_not_align_it`.
+
 ## Flags
 
-`State::flags` tells the core what it may rely on: attitude, heading,
-horizontal velocity and position (only with real GNSS, never from a
-pseudo-measurement), vertical. Modes and arming check these flags.
+`State::flags` tells the core what it may rely on: attitude (its
+uncertainty, and a sample within the last second), heading (aligned by a
+heading source and its uncertainty under 0.15 rad: PX4's
+`heading_good_for_control`), horizontal velocity and position (only with
+real GNSS, never from a pseudo-measurement), vertical. Modes and arming
+check these flags: the position modes need the heading
+(`supports_position_control`), Stabilize and AltHold do not
+([Modes](modes-and-failsafe.md)).
 
 ## The EKF2 filter (not yet in use)
 

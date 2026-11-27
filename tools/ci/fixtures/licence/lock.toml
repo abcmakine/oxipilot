@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Fixture of the lisans gate's self-test (tools/ci/kapilar.sh, DL240): not a
+# real lock file. One entry per verdict of tools/ci/licence.awk; the
+# manifests it reads are under registry/ beside this file.
+version = 4
+
+[[package]]
+name = "local-crate"
+version = "0.0.1"
+dependencies = [
+ "copyleft",
+]
+
+[[package]]
+name = "copyleft"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00"
+
+[[package]]
+name = "lgpl-arm"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "fonts"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "silent"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "slash"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "not-cached"
+version = "9.9.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "from-git"
+version = "0.1.0"
+source = "git+https://example.invalid/repo#abc"

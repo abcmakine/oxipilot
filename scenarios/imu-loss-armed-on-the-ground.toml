@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# DL262, DL267, DL269: armed on the ground at idle, the IMU goes silent for
+# 2 s. Armed, the loss is reported at once (50 ms); the mode stays with the
+# motors at idle and no torque, and a second after the last sample the
+# vehicle is disarmed. Once the samples are back and the attitude is known
+# again, it can be armed again.
+
+[scenario]
+name = "imu-loss-armed-on-the-ground"
+description = "Armed at idle on the ground, the IMU is silent for 2 s: reported at 50 ms, disarmed at 1 s, armed again once the attitude is back"
+vehicle = "quad_nano"
+duration_s = 20.0
+seed = 95
+rate_hz = 500.0
+params = { RC_NEED = 0, DISARM_IDLE_T = 10.0 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 8.0
+kind = "sensor_fault"
+target = "imu0"
+mode = "off"
+
+[[events]]
+t_s = 10.0
+kind = "sensor_restore"
+target = "imu0"
+
+[[events]]
+t_s = 16.0
+kind = "command"
+command = "arm"
+
+[[assert]]
+check = "events"
+event = "SensorTimeout"
+to_s = 8.0
+max = 0
+
+[[assert]]
+check = "events"
+event = "SensorTimeout"
+severity = "critical"
+from_s = 8.0
+to_s = 8.1
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "SensorTimeout"
+from_s = 8.1
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 5.1
+to_s = 8.99
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 9.02
+to_s = 15.99
+
+[[assert]]
+check = "max_motor_cmd"
+max = 0.1
+from_s = 5.0
+
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 16.01
+to_s = 16.5
+
+[[assert]]
+check = "dropped_events"
+max = 0

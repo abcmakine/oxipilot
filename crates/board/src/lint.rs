@@ -621,7 +621,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
     }
     check_board_values(board, mcu, &mut r);
     check_s1(board, mcu, drivers, &mut r);
-    let usages = collect_usages(board, mcu, &mut r);
+    let usages = collect_usages(board, mcu, drivers, &mut r);
     check_conflicts(&usages, mcu, &mut r);
     check_i2c_addresses(board, &mut r);
     check_adc(board, mcu, &mut r);
@@ -728,7 +728,12 @@ fn bus_kind(name: &str) -> Option<&'static str> {
     }
 }
 
-fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> {
+fn collect_usages(
+    board: &BoardDef,
+    mcu: &McuDef,
+    drivers: &DriverCatalog,
+    r: &mut Report,
+) -> Vec<Usage> {
     let mut out = Vec::new();
     let mut add = |r: &mut Report, text: &str, place: String, af: Option<String>| {
         let Some(pin) = Pin::parse(text) else {
@@ -850,8 +855,27 @@ fn collect_usages(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Usage> 
             // The bus itself already gave a schema error.
             Some(None) => {}
         }
-        if let Some(cs) = &s.cs {
-            add(r, cs, format!("sensor.{name}.cs"), None);
+        // A chip that its SPI module reaches through another chip
+        // (`spi_via`: the AK09916 inside an ICM-20948) uses that chip's
+        // select: the pin is the host's, not a second use of it.
+        let via = drivers
+            .get(family_of(name), &s.kind)
+            .and_then(|d| d.spi_via.as_deref())
+            .filter(|_| bus_kind(&s.bus) == Some("spi"));
+        match (&s.cs, via) {
+            (Some(cs), Some(v)) => {
+                let host = board.sensor.iter().any(|(n, o)| {
+                    n != name && o.kind == v && o.bus == s.bus && o.cs.as_ref() == Some(cs)
+                });
+                if !host {
+                    r.schema(format!(
+                        "sensor.{name}: \"{}\" on SPI is read through an {v}: no {v} is listed on {} at cs {cs}",
+                        s.kind, s.bus
+                    ));
+                }
+            }
+            (Some(cs), None) => add(r, cs, format!("sensor.{name}.cs"), None),
+            (None, _) => {}
         }
         if let Some(int) = &s.int {
             add(r, int, format!("sensor.{name}.int"), None);
@@ -1943,6 +1967,55 @@ verified = true
         assert!(says(&imu("\"ICM 45686\""), "a chip id is lowercase"));
         assert!(says(&imu("\"bmi088\""), "driver expects a i2c bus"));
         assert!(says(&imu("\"mock-imu\""), "test-only driver"));
+    }
+
+    #[test]
+    fn a_compass_inside_an_imu_shares_its_chip_select_and_needs_that_imu_listed() {
+        let imu = "[sensor.imu0]
+type = \"icm20948\"
+bus = \"spi1\"
+cs = \"PC0\"
+";
+        let mag = "[sensor.mag0]
+type = \"ak09916\"
+bus = \"spi1\"
+cs = \"PC0\"
+";
+        let r = run_on(
+            MUX,
+            &std::format!(
+                "supply = \"ldo\"
+{SPI1}{imu}{mag}"
+            ),
+        );
+        assert!(!r.has_errors(), "{:?}", r.diagnostics);
+        assert!(!says(&r, "used in two places"));
+        // Without the IMU that holds it, the compass cannot be reached.
+        let r = run_on(
+            MUX,
+            &std::format!(
+                "supply = \"ldo\"
+{SPI1}{mag}"
+            ),
+        );
+        assert!(says(
+            &r,
+            "\"ak09916\" on SPI is read through an icm20948: no icm20948 is listed on spi1 at cs PC0"
+        ));
+        // Any other chip at the IMU's select is still a conflict.
+        let baro = "[sensor.baro0]
+type = \"ms5611\"
+bus = \"spi1\"
+cs = \"PC0\"
+";
+        let r = run_on(
+            MUX,
+            &std::format!(
+                "supply = \"ldo\"
+{SPI1}{imu}{baro}"
+            ),
+        );
+        assert!(says(&r, "PC0 is used in two places"));
     }
 
     #[test]

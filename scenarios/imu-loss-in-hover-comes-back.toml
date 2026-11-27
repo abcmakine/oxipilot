@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# DL262, DL267: the IMU is silent for 0.2 s in a commanded hover at 3 m and
+# then answers again (a bus that recovered). The loss is reported once, 50
+# ms after the last sample; the hover goes on with no torque while it lasts
+# (PX4 acts on a stale attitude only after 1 s), and the gap, at rest, hides
+# too little to cost the attitude: the vehicle keeps its height in AltHold.
+
+[scenario]
+name = "imu-loss-in-hover-comes-back"
+description = "Nano, hover at 3 m, the IMU is silent for 0.2 s: reported once, the hover goes on"
+vehicle = "quad_nano"
+duration_s = 30.0
+seed = 92
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0, GYRO_LPF_HZ = 100.0, GYRO_DLPF_HZ = 70.0, ALLOC_AIRMODE = 1 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "takeoff"
+alt_m = 3.0
+
+[[events]]
+t_s = 18.0
+kind = "sensor_fault"
+target = "imu0"
+mode = "off"
+
+[[events]]
+t_s = 18.2
+kind = "sensor_restore"
+target = "imu0"
+
+[[assert]]
+check = "no_touchdown"
+from_s = 7.5
+
+[[assert]]
+check = "max_alt_m"
+min = 2.5
+to_s = 18.0
+
+[[assert]]
+check = "events"
+event = "SensorTimeout"
+severity = "critical"
+from_s = 18.0
+to_s = 18.1
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "SensorTimeout"
+from_s = 18.1
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "AltHold"
+from_s = 7.5
+
+[[assert]]
+check = "min_alt_m"
+min = 2.0
+from_s = 18.0
+
+[[assert]]
+check = "max_alt_m"
+max = 3.6
+from_s = 18.0
+
+[[assert]]
+check = "max_tilt_deg"
+max = 5.0
+from_s = 18.0
+
+[[assert]]
+check = "dropped_events"
+max = 0

@@ -28,7 +28,8 @@ with its tests.
 automatic modes (mode switch, SetMode). Operator mode or Mission -(link
 lost)-> SafetyOverride/Hold -(link back)-> previous mode; Hold -(over,
 home and position known, in the air)-> Return, else descend in place.
-Attitude lost (not Manual), gyro lost (Manual), position lost (Return,
+Attitude lost (not Manual; a silent IMU is a lost attitude), IMU silent
+(every mode, Manual too; disarmed after 1 s of it), position lost (Return,
 Mission; after 5 s of dead reckoning, 1 s while the receiver contradicts
 the estimate, ADR-0037), height lost (Land; AltHold/PositionHold without
 RC) -> SafetyOverride. Battery critical -> Land or Return. Fence breach ->
@@ -42,14 +43,14 @@ forced landing while the fence forces it). Any armed mode -> Disarmed.
 | Mode | Needs | Behaviour |
 |---|---|---|
 | Disarmed | - | Motors at zero |
-| Manual | RC | Rate mode: sticks give body rates (`ACRO_RATE` roll/pitch, `ACRO_YAW_RATE` yaw, shaped by `ACRO_EXPO` / `ACRO_EXPO_Y`: `(1 - e) x + e x^3`, PX4's curve) and collective thrust, passed straight through (no tilt compensation); nothing levels the vehicle (PX4's Acro). Flies on the gyro alone: losing the attitude estimate does not force it out, losing the gyro (no plausible IMU sample for 100 ms) does |
+| Manual | RC | Rate mode: sticks give body rates (`ACRO_RATE` roll/pitch, `ACRO_YAW_RATE` yaw, shaped by `ACRO_EXPO` / `ACRO_EXPO_Y`: `(1 - e) x + e x^3`, PX4's curve) and collective thrust, passed straight through (no tilt compensation); nothing levels the vehicle (PX4's Acro). Flies on the gyro alone: losing the attitude estimate does not force it out, losing the gyro (no usable IMU sample for 50 ms, see [IMU loss](#imu-loss)) does |
 | Stabilize | attitude, RC | Sticks give tilt, yaw rate and collective thrust. The yaw stick is a rate, no heading is held, see [Heading in Stabilize and AltHold](#heading-in-stabilize-and-althold). Every arm enters it; without fresh RC frames (`RC_NEED` 0) no stick is the throttle at the bottom: motors at idle on the ground, see [Without an RC transmitter](#without-an-rc-transmitter-rc_need-0). A [thrust hop](#thrust-hop) runs inside it |
 | AltHold | + vertical estimate | Throttle stick is a climb rate; tilt and yaw as in Stabilize. Also the mode a [take-off command](#commanded-take-off) flies in, sticks centred when there are none |
 | PositionHold | + horizontal position (real GNSS) | Holds position and altitude |
 | Mission | position, a valid mission | Flies the uploaded items ([Missions](missions.md)) |
 | Return | position, home | Back to home, hover, land, disarm |
 | Land | attitude, vertical estimate | "Land here, now" (PX4 Land), see [below](#land) |
-| SafetyOverride | - | Level attitude and controlled descent when RC or attitude is lost (in Manual: when the gyro is lost) |
+| SafetyOverride | - | Level attitude and controlled descent when RC or attitude is lost (in Manual: when the gyro is lost); with a silent IMU a sink thrust without torque, see [IMU loss](#imu-loss) |
 
 The MAVLink `custom_mode` numbers are in the [MAVLink contract](../reference/mavlink.md).
 
@@ -295,7 +296,7 @@ path from the ground station is in
 | 6 | `SystemOverloaded` (23) | the last 1 s window's average step load is 80 % of the period or more (`Inputs::system_overloaded`, [Timing](../architecture/timing.md#load-rule)); an armed vehicle is not disarmed | `system overloaded` | `an_overloaded_loop_refuses_the_arm_switch`, `an_overloaded_loop_refuses_the_ground_station_arm` |
 | 7 | `NoEscRpm` (26) | `MOT_BIDIR` is 1 and no sample in which every ESC output answered came within 500 ms (`Inputs::esc_rpm`, ADR-0025): an ESC without bidirectional DShot does not spin on inverted frames; a board that cannot read the replies is refused too | `no ESC rpm reply (MOT_BIDIR 1)` | `bidirectional_dshot_without_every_esc_answering_refuses_arming`, `unidirectional_dshot_needs_no_esc_reply_to_arm` |
 | 8 | `MotorOutputs` (15) | a motor position of the frame has no output or two (`OUTn_FUNC`), an output beyond the board's, or no mixer for the frame | `motor outputs (OUTn_FUNC)` | `arming_is_refused_when_a_motor_position_has_no_output`, `a_vehicle_whose_motors_give_no_mixer_cannot_arm` |
-| 9 | `EstimatorNotReady` (0) | the attitude estimate is not good enough for control | `estimator not ready` | `arming_is_refused_before_the_estimate_is_ready` |
+| 9 | `EstimatorNotReady` (0) | the attitude estimate is not good enough for control; a silent IMU is that too (no usable sample for 50 ms drops the flag, and it comes back on the filter's own check after the samples do, see [IMU loss](#imu-loss)) | `estimator not ready` | `arming_is_refused_before_the_estimate_is_ready` |
 | 10 | `NotLevel` (18) | tilted more than 30 degrees or upside down (`ARM_TILT_MAX_RAD`, fixed; not `STAB_TILT_MAX`, so a tuned-down stick tilt does not block arming on a slope); a wrong IMU rotation shows here first | `not level (or IMU rotation wrong)` | `arming_is_refused_upside_down_or_tilted_and_allowed_level`, `the_arming_tilt_limit_does_not_follow_the_stick_tilt_parameter` |
 | 11 | `ComplianceDenied` (3) | outside the geofence, or Remote ID required and not broadcasting ([Compliance](compliance.md)) | `compliance (Remote ID/fence)` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready`; SITL `required_remote_id_gates_arming` |
 | 11a | `NoPosition` (28) | `ARM_POS_REQ` 0 and no horizontal position (no GNSS fix yet); with 1 (default) the arm is accepted and says `no position: horizontal fence and Return off` (`Event::ArmedWithoutPosition`, ADR-0035 amendment) | `no position (ARM_POS_REQ 0)` | `the_strict_parameter_refuses_to_arm_without_a_position`; scenario `strict_arm_needs_position.toml` |
@@ -462,9 +463,123 @@ above 30 degrees. Tests: `a_vehicle_on_its_side_is_stopped_after_the_cut_off_tim
 `a_tilt_under_the_limit_or_too_short_does_not_stop_the_motors`,
 `the_tilt_cut_off_is_not_in_manual_nor_while_disarmed`; scenario
 `thrust_hop_tip_over.toml` (a motor dies in the hop: stopped within a
-second). A loss of attitude, of the gyro in Manual, or of position in
-Return and Mission goes to SafetyOverride without the hold. On the ground the
+second). A loss of attitude, or of position in Return and Mission, goes
+to SafetyOverride without the hold; a silent IMU disarms after 1 s (IMU
+loss, below). On the ground the
 vehicle disarms after `DISARM_IDLE_T` at idle.
+
+### IMU loss
+
+The attitude is checked **by its level, on every step, in every mode**
+(`supervise`; DL262): a mode that needs it (every mode but Manual and the
+failsafe itself) is left for SafetyOverride on the step the flag is down,
+whatever way that mode was entered. Arming asks the same flag and, in
+addition, an IMU that is not silent. The flag is the estimator's: its
+uncertainty (which a gap in the samples raises by what the gap may hide),
+and a sample within the last second (see the estimator page).
+
+A **silent IMU** (no usable sample for longer than 50 ms; a non-finite
+sample, one beyond any gyro's range, one whose stamp does not advance or
+lies after the step are not usable) is acted on by its age, as PX4 acts on
+a stale attitude (DL267):
+
+| Vehicle | 0 to 50 ms | 50 ms to 1 s | from 1 s |
+|---|---|---|---|
+| Disarmed | nothing | arming refused (`EstimatorNotReady`), no event | `SensorTimeout` once; arming refused as long as it lasts |
+| Armed on the ground, any mode | nothing | `SensorTimeout`; the mode stays, motors at idle, no torque | disarmed |
+| Any mode in the air (Manual, Stabilize, AltHold, PositionHold, Land, Return, Mission, SafetyOverride) | the mode flies on (the estimate is at most 50 ms old) | `SensorTimeout`; the mode flies on with **no torque** | disarmed (motors stop) |
+| Thrust hop | carries on | `SensorTimeout`; the hop carries on with no torque | disarmed (`ThrustHopEnded { Disarmed }`) |
+
+Samples back **before 1 s**: the step that brings them is flown on them.
+After a short gap (at rest or in a steady turn up to about 350 ms) the
+attitude is still valid and the flight goes on in its mode. After a longer
+one, or one across which the rate changed (1 rad/s: past about 60 ms), the
+attitude is invalid and the mode that needs it is left for SafetyOverride
+on that step; the attitude is valid again on measurements, within about
+100 ms in a turn.
+
+- **The event** `SensorTimeout { id, kind: Imu }` (critical) is raised
+  once per loss, naming the IMU that last answered: armed at 50 ms,
+  disarmed only once the silence passes 1 s (a pause of the step or of a
+  driver on the bench is no fault until it lasts), and once for an IMU
+  that never answered within 1 s of the first step (PX4's preflight "no
+  valid data from gyro"). It is read before the step's samples and is the
+  first event of its step, also when that step's samples end the gap, so a
+  queue filled by what follows cannot drop it (DL263, DL269).
+- **A sample stamped after its step** is refused by the estimator, which
+  counts it (`Estimator::imu_future_stamps`); the core says
+  `SensorRejected { kind: Imu }` once per run of them, so the silence they
+  make and its disarm are not unexplained (DL269).
+- **Health is evidence** (`Autopilot::imu_lost`, read after the step's
+  samples): lost from the start until the first usable sample, and after a
+  loss until the next one.
+- **The output while silent** (DL264) is defined and finite: the last gyro
+  reading is not the vehicle's rate, so the rate loop does not run on it
+  (it would hold one torque for ever): torque zero, the loop's state
+  cleared. The thrust is the mode's own. The IMU's last readings are no
+  ground cue, no sink speed and no vertical speed: nothing reads the floor
+  from them, so the motors are not idled in the air on a frozen 1 g. The
+  ground cues take plausible samples only: one bad sample does not restart
+  a blind descent's settling.
+- **After 1 s** of silence (`IMU_LOSS_CUT_US`) the vehicle is disarmed:
+  nothing can fly it, and neither the tilt cut-off nor a ground cue is left
+  to stop the motors of a crashed vehicle. In the air it falls: from a
+  3 m hover the scenario `imu-loss-in-hover-for-good` hits the ground at
+  about 7 m/s some 0.8 s after the disarm. PX4 terminates the flight at the
+  same age. The disarm has no event of its own beyond `ModeChanged` (one
+  would change the log format; DL269).
+- **Re-arming after it** needs samples again and a valid attitude: after a
+  second of silence the gap's uncertainty has made it invalid, and it comes
+  back on measurements (on the ground, a few seconds), then the arm switch
+  is cycled as after any disarm.
+- **Samples back in the air with the attitude invalid** (DL265): the
+  failsafe keeps the vehicle; it is never handed back to the mode it took
+  over from by itself. The pilot takes it back by moving the RC mode
+  switch, or with a ground station's mode command: either is a `SetMode`
+  with its own checks, so a mode that needs the attitude is refused until
+  the attitude is valid (Manual is not; PX4's takeover by the mode switch,
+  DL268). A switch that has not moved since the failsafe began does
+  nothing. Kept: the blind descent under way (its sink thrust and its time
+  bound), the estimate itself. Reset: the rate loop (integrator, filter,
+  derivative) on the step the first sample arrives, so it starts from that
+  reading and not from a jump off the old one.
+- **Other sensors** (DL266): the barometer, the compass and the GNSS
+  receiver raise no `SensorTimeout`. Their flags already drop by time
+  (`vertical_valid`, the dead reckoning time, the heading reset) and the
+  modes act on those.
+
+Reference behaviour and where we differ (DL267 to DL269, PX4):
+
+| Case | PX4 | Here |
+|---|---|---|
+| Short gap, samples back healthy | no failsafe; EKF2 bounds each step's integration time, adds no uncertainty | no failsafe; the gap's uncertainty is added (stricter: a long gap or a change of rate across it is a failsafe) |
+| Silence in the air | attitude and rates stale after 1 s: modes cannot run, flight termination (motors to failsafe values), never cleared | the mode flies on with no torque; disarm at 1 s |
+| Back from a failsafe for a lost attitude | none: termination allows no takeover. Other failsafes: mode switch or sticks, the new mode must be able to run; a mode fallback clears by itself | the mode switch (moved) or a mode command, with that mode's checks; no stick takeover; nothing by itself |
+| IMU never answered | preflight "Gyro sensor missing" / "No valid data from Gyro", arming refused | `SensorTimeout` once after 1 s, arming refused (`EstimatorNotReady`) |
+
+Tests: `a_silent_imu_in_the_air_keeps_the_mode_without_torque_then_disarms_at_a_second`,
+`a_silent_imu_in_position_hold_return_and_mission_keeps_the_mode_then_disarms`,
+`a_silence_ending_just_under_a_second_does_not_disarm`,
+`a_silence_just_over_50_ms_in_a_turn_keeps_the_flight`,
+`a_silent_imu_on_the_ground_idles_the_motors_and_disarms`,
+`an_imu_that_never_answers_is_reported_once_after_a_second`,
+`disarmed_a_short_pause_is_no_fault_and_arming_is_accepted_at_once`,
+`disarmed_a_silence_is_reported_after_a_second_and_arming_waits_for_the_attitude`,
+`samples_stamped_after_their_step_are_refused_and_said_so_once`,
+`after_a_disarm_in_the_air_arming_needs_samples_and_the_attitude_back`,
+`the_imu_loss_is_reported_even_when_the_step_overflows_its_event_queue`,
+`a_mode_that_needs_the_attitude_is_not_flown_without_it_however_it_was_entered`,
+`samples_back_after_a_long_gap_in_the_air_are_a_failsafe_that_does_not_step_the_outputs`,
+`a_moved_mode_switch_takes_the_vehicle_back_from_the_failsafe_once_the_mode_can_fly`,
+`a_late_step_that_brings_good_samples_is_flown_on_them_and_reports_the_gap_first`,
+`the_rate_loop_takes_the_first_sample_back_as_its_start_not_as_a_jump`,
+`tests_hop::a_hop_rides_out_a_short_imu_gap_and_stops_at_a_second_of_silence`,
+`tests_touchdown::one_bad_sample_does_not_restart_a_blind_landing`,
+`blind::without_a_measurement_nothing_reads_as_the_ground`; scenarios
+`imu-loss-in-hover-comes-back.toml` (0.2 s: the hover goes on),
+`imu-loss-in-hover-long-gap.toml` (0.6 s: the failsafe on the return),
+`imu-loss-in-hover-for-good.toml`, `imu-loss-on-the-ground.toml`,
+`imu-loss-armed-on-the-ground.toml`.
 
 A critical battery in the air (filtered voltage under `BAT_CRIT_V` a
 cell for 2 s) lands where it is by default (`BAT_CRIT_ACT` 1; 2 returns,
@@ -668,6 +783,7 @@ What SafetyOverride does depends on what the estimator still offers:
 | valid | valid | level (or hold position), hold then descend at `FS_DESCENT_VEL`, disarm on the ground |
 | valid | lost | level, the **blind descent** (ADR-0036, below): a sink thrust, never idle while it may be in the air, until the IMU shows the floor or a time bound passes; then idle and the disarm, a link-loss failsafe included. A height that comes back hands it to the closed-loop descent |
 | lost | - | angular-rate damping only, the same blind descent |
+| IMU silent | - | no torque, the blind descent's sink thrust with no ground cue read; disarmed after 1 s of silence ([IMU loss](#imu-loss)) |
 
 **The blind descent** (`blind.rs`). Without a height neither a descent
 rate nor a touchdown can be read from one:
@@ -709,7 +825,19 @@ own end without a height keeps HL1's slow ramp.
 Position modes (PositionHold, Return, Mission) need a valid **heading** as
 well as position and velocity: a velocity command becomes a tilt in the
 body frame, so with an unknown heading the vehicle accelerates the wrong
-way. On a board without a magnetometer the heading becomes valid only
-once GNSS velocity has made it observable.
+way. The heading counts only once a heading source has aligned it
+(DL327, PX4's `heading_good_for_control`, [Estimator](estimator.md#heading-alignment));
+today that is the compass. On a board without one the yaw starts at zero
+and follows the gyro; GNSS velocity in motion corrects it but does not
+align it (PX4 aligns it there with its yaw estimator, not here). So, as
+PX4's "No heading reference" (disarmed, not aligned, a position there),
+the position modes are refused (`MissingSensorForMode`, `refused: no
+position, height or heading`) and nothing else is: arming, Stabilize,
+AltHold, Manual, the commanded take-off (an AltHold climb here, not a
+position mode as PX4's Takeoff) and Land stay allowed, so a pilot without
+a compass is not grounded. Home is not set without a heading, so the arm
+says `no position: horizontal fence and Return off`. No `SYS_HAS_MAG`-like
+switch is needed: there is no compass arming check to skip. Test
+`without_a_compass_a_pilot_arms_and_flies_stabilize_and_althold_but_no_position_mode`.
 
 Parameter details: [Parameters](../reference/parameters.md).

@@ -1658,6 +1658,21 @@ mod tests {
     }
 
     #[test]
+    fn the_cubes_uart7_carries_the_traffic_receiver_by_default() {
+        // DL320: the board file's default reaches the image, and the image's
+        // name resolves to the traffic role the firmware starts.
+        for uid in ["cube-orange", "cube-orange-plus"] {
+            let img = image_of_board(uid);
+            let b = BoardImage::decode(&img).unwrap();
+            let u7 = b.uarts.iter().flatten().find(|u| u.instance == 7).unwrap();
+            assert_eq!(u7.function.as_str(), "traffic", "{uid}");
+            let f = crate::ports::UartFunction::from_name(u7.function.as_str()).unwrap();
+            assert_eq!(f.role(), crate::ports::Role::Traffic, "{uid}");
+            assert_eq!(crate::ports::check(f, u7.caps()), Ok(()), "{uid}");
+        }
+    }
+
+    #[test]
     fn a_damaged_boot_block_is_refused() {
         let img = image_of_board("cube-orange");
         let n = img.len();
@@ -1687,6 +1702,29 @@ mod tests {
 
     fn code(p: &str) -> u8 {
         pin_code(crate::Pin::parse(p))
+    }
+
+    #[test]
+    fn the_cube_orange_image_carries_its_board_compass_on_spi() {
+        // The compass inside the ICM-20948 (ADR-0033 BC7i): a `mag`
+        // sensor on an SPI bus, at the IMU's bus and chip select.
+        let img = image_of_board("cube-orange");
+        let b = BoardImage::decode(&img).unwrap();
+        let mag = b
+            .sensors()
+            .find(|s| {
+                s.family.as_str() == "mag" && b.bus_of(s).is_some_and(|x| x.kind == BusKind::Spi)
+            })
+            .copied()
+            .unwrap();
+        assert_eq!(mag.driver.as_str(), "ak09916");
+        assert_eq!(b.bus_of(&mag).map(|x| x.instance), Some(4));
+        let imu = b
+            .sensors()
+            .find(|s| s.driver.as_str() == "icm20948")
+            .unwrap();
+        assert_eq!((imu.bus, imu.cs), (mag.bus, mag.cs));
+        assert_eq!(mag.rotation, imu.rotation);
     }
 
     #[test]

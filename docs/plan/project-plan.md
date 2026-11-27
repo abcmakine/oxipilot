@@ -15,6 +15,9 @@
 > - **§6 (hardware), §7 Phase 1:** the first-flight vehicle is a Crazyflie 2.1+ (brushed, STM32F405) beside the GEPRC F405 ([ADR-0024](../adr/0024-crazyflie-first-flight-vehicle.md)).
 > - **§6.5 (CI):** the gates are one script run locally (`bash tools/ci/kapilar.sh`); GitHub Actions is turned off for both repositories since 2026-11-20.
 > - **§8.1 (PX4 only as reference):** PX4's algorithms are flown, written in our own code; behaviour and numbers only, never code, each read in the clean-room log ([ADR-0030](../adr/0030-px4-rate-loop.md)).
+> - **Added 2026-11-26, §8 (licence layers, the commercial licence):** the whole repository is BSD-3-Clause, one licence, no copyleft core and so no commercial-licence lever ([ADR-0040](../adr/0040-bsd-3-clause.md), 2026-11-24, supersedes [ADR-0004](../adr/0004-lisans-katmanlari.md)).
+> - **Added 2026-11-26, §3.1 (InEKF):** the estimator is being replaced by one that follows PX4's EKF2 ([ADR-0041](../adr/0041-estimator-follows-ekf2.md), 2026-11-24); the InEKF is still the one in use until that ADR's last package.
+> - **Added 2026-11-26, not in the plan:** the project writes its own bootloader, OxiBoot ([ADR-0042](../adr/0042-own-bootloader.md), 2026-11-24).
 
 ---
 

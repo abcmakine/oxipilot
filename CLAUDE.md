@@ -1,7 +1,8 @@
 # Oxipilot — working notes
 
-A Rust autopilot for air/land/sea that runs from a single core. Rust 1.94 is
-pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
+A Rust autopilot that runs from a single core, aimed at air, land and sea;
+today multirotor only (ADR-0046: the other vehicle classes are later).
+Rust 1.94 is pinned; targets: host (tests) + `thumbv7em-none-eabihf` (F405).
 
 ## Sessions and token budget (read this first)
 
@@ -11,7 +12,9 @@ Context is the cost: every turn re-reads the whole session. So:
    conversation with the owner, the hardware and the merges. Work that
    stands on its own goes to a worker session with a brief and is closed
    when it reports. Small things (a few commands, one file) stay where
-   they are: a new session pays to rebuild its context.
+   they are: a new session pays to rebuild its context. Consecutive jobs
+   in the same area go to the same worker session, not a new one
+   (DL305).
 2. **A brief names its files.** Area (table below), the files or folders
    to read and to change, the ADR or decision-log row it rests on, what
    done looks like, which gates to run. A worker does not read outside
@@ -20,47 +23,66 @@ Context is the cost: every turn re-reads the whole session. So:
    and `firmware/src/main.rs` are one file each: one writer at a time.
 4. **Read narrowly.** Search first, then read the lines around the hit.
    Never read whole: `crates/core-autopilot/src/lib.rs` (3900 lines),
-   `crates/firmware/src/main.rs` (3200), `docs/work-packages.md` (4200),
-   `docs/plan/project-plan.md`. From `docs/decision-log.md` read the row
-   by its id. The reference trees (`Desktop/referans`) only when the brief
+   `crates/firmware/src/main.rs` (3400), `docs/work-packages.md` (4200),
+   `docs/plan/project-plan.md`, and the ADRs over 900 lines (0024, 0031,
+   0033, 0041, 0042: read the section the brief names, found by its
+   heading). A decision-log row is read by its id: the rows are in
+   `docs/decisions/` (one file per hundred ids; the index is
+   `docs/decision-log.md`), a row is one long line: search `^| DLnnn `. The reference trees (`Desktop/referans`) only when the brief
    asks, and every read is logged in `docs/temiz-oda-politikasi.md`.
 5. **Keep output small.** Pipe builds, tests and gates through `tail` or
    `grep`; write long output to a file under `target/` and read the part
    that matters.
-6. **Gates.** A worker runs its area's gates. All 17 are run once, by the
-   coordinator, before a merge. Read an area's traps (below, and the
-   area's own `CLAUDE.md`) before the first run, not after it fails.
+6. **Gates.** A worker runs its area's tier: `bash tools/ci/kapilar.sh
+   <tier>` with the tier of the Areas table below (`quick` is
+   `bicim lint test`; a change touching only `docs/` and `*.md` files runs
+   `docs`, which is `docs bicim`; `--dry-run` lists the gates). All 17
+   (`full`, the default) are run once, by the coordinator, before a merge,
+   with `DOCS_FINAL=1` after `tools/ci/dl-assign.sh` (DL302). Read
+   an area's traps (below, and the area's own `CLAUDE.md`) before the
+   first run, not after it fails.
 7. **Hardware is the coordinator's alone.** A worker never flashes, arms,
    sends a command to a board, or opens a serial or Bluetooth port.
+   **Bench before polish** (DL303): a worker whose change runs on a
+   board reports as soon as its area gates pass, so the coordinator can
+   test it on the board first; PR text and book polish come after the
+   bench result. Nothing that runs on a board is merged before it has been
+   seen on that board, or its PR says plainly that it was not. The Cube's
+   bench command is `bash tools/bench/cube-flash.sh` (`--pack-only` opens
+   no port).
 8. **A worker's report is short:** what changed (files), what was run and
    its result, what is not done or not verified. No retelling.
 
 ### Areas
 
-Every area also runs `bicim`, `lint` and `test`.
+Every area but Docs also runs `bicim`, `lint` and `test`. The tier runs them
+all: `bash tools/ci/kapilar.sh <tier>`.
 
-| Area | Paths | Its gates | Read first |
+| Area | Paths | Tier: its gates | Read first |
 |---|---|---|---|
-| Core | `crates/core-*`, `crates/params`, `crates/report` | `nostd`, `hotpath`, `senaryo`, `yasakli` | the ADR in the brief; book `subsystems/` page of the topic |
-| Firmware and platform | `crates/firmware`, `crates/platform-embassy`, `crates/drivers`, `crates/osd`, `crates/esc` | `boyut`, `hotpath`, `h7`, `unsafe`, `boardlint` | `crates/firmware/CLAUDE.md` |
-| Bootloader | `crates/oxiboot` (own workspace; its logic is host-tested) | `oxiboot`, `unsafe`, `nostd` | ADR-0042; book `subsystems/oxiboot.md` |
-| Boards | `boards/`, `mcu/`, `crates/board`, `tools/boardlint` | `boardlint` | book `guides/add-board.md` |
-| Protocols | `crates/mavlink`, `crates/crtp`, `crates/plain*`, `crates/bus` | `nostd`, `loom` | book `reference/mavlink.md` |
-| Log and replay | `crates/log`, `tools/logdec`, `tools/logget`, `tools/replay` | - | book `subsystems/log-and-replay.md` |
-| Simulation | `sim/*`, `scenarios/` | `senaryo`, `jsbsim` | book `architecture/validation.md` |
-| Docs | `docs/` | `docs` | - |
-| Extras (host tools) | `extras/*` (own workspaces, outside the gates) | own `clippy` and `test` | `extras/stick-bridge/CLAUDE.md` |
+| Core | `crates/core-*`, `crates/params`, `crates/report`, `tools/paramgen`, `tools/magtable` | `core`: `nostd`, `hotpath`, `senaryo`, `yasakli` | the ADR in the brief; book `subsystems/` page of the topic |
+| Firmware and platform | `crates/firmware`, `crates/platform-embassy`, `crates/hal`, `crates/drivers`, `crates/osd`, `crates/esc`, `crates/platform-host` and `crates/platform-hil` (empty placeholders), `tools/fwstamp`, `tools/hotpath`, `tools/sizecheck`, `tools/blprobe`, `tools/bench` | `firmware`: `boyut`, `hotpath`, `h7`, `unsafe`, `boardlint` | `crates/firmware/CLAUDE.md` |
+| Bootloader | `crates/oxiboot` (own workspace; its logic is host-tested) | `boot`: `oxiboot`, `unsafe`, `nostd` | ADR-0042; book `subsystems/oxiboot.md` |
+| Boards | `boards/`, `mcu/`, `crates/board`, `tools/boardlint` | `boards`: `boardlint` | book `guides/add-board.md` |
+| Protocols | `crates/mavlink`, `crates/crtp`, `crates/plain*`, `crates/bus` | `protocols`: `nostd`, `loom` | book `reference/mavlink.md` |
+| Log and replay | `crates/log`, `tools/logdec`, `tools/logget`, `tools/replay` | `quick` | book `subsystems/log-and-replay.md` |
+| Simulation | `sim/*`, `scenarios/`, `tools/msp-bench` | `quick`, then `senaryo`, `jsbsim` | book `architecture/validation.md` |
+| Docs | `docs/`, the `CLAUDE.md` files | `docs`: `docs`, `bicim` (no `lint`, `test`) | - |
+| Gates | `tools/ci` (the coordinator's: a worker proposes a gate change in its report) | `full` | book `reference/gates.md` |
 | Ground station | separate repo `abcmakine/oxideck` (ADR-0011) | its own | contract is MAVLink 2 |
 
 ## Where to look
 
 | Question | File |
 |---|---|
-| Which work package is next | `docs/work-packages.md` (search it; do not read it whole) |
+| Which work package is next | `docs/roadmap.md` for the phases; for the packages started since 2026-11-24 the staged plan inside their ADR: 0033 (BC7a..), 0041 (E1..E10, not the roadmap's Phase E), 0042 (OB1..), 0043 (PM1..) |
+| What was done and measured up to 2026-11-21 | `docs/work-packages.md` (frozen, DL293; search it; do not read it whole) |
+| Package notes since 2026-11-26 | `docs/packages/` (one file per track) |
+| What runs on which board, open bench checks | `docs/hardware-status.md`; `docs/bench/<board>.md` (ids `GP*`, `CO*`, `SW*`) |
 | What comes next, in phases and steps | `docs/roadmap.md` |
 | How the system works today (developer book, English) | `docs/book/` (mdBook); its introduction's "Start here" lists five pages |
 | The system at a glance | `docs/book/src/diagrams/*.svg` |
-| Why a decision was made this way | `docs/adr/` (0001..0040) |
+| Why a decision was made this way | `docs/adr/` (0001..0046; index with one line each: book `contributing/decisions.md`) |
 | What was decided during the work, by whom, where it is written | `docs/decision-log.md` (a row for every decision taken in a session) |
 | Gaps against PX4, ArduPilot, Betaflight, INAV (review of 2026-11-21) | `docs/reference-comparison-2026-11-21.md` |
 | The project's licence (BSD-3-Clause) and the dependency policy | `docs/lisanslama.md` |
@@ -88,7 +110,8 @@ Every area also runs `bicim`, `lint` and `test`.
 6. **No panics in the core.** An out-of-range index returns `None`, division
    by zero produces a neutral value, a `NaN` input is pulled to the safe side.
 7. **F405 size budget.** If it is exceeded, the PR is rejected. History:
-   `docs/work-packages.md` → "Size history".
+   `docs/work-packages.md` → "Size history" (its last row is of
+   2026-11-21; later sizes are in the notes of each package's ADR).
 8. **The control loop is not async** (ADR-0002). Async is for I/O only.
 9. **The step's machine code does not depend on the rest of the binary**
    (ADR-0026): per-step driver code out of line with plain index loops, no
@@ -107,7 +130,11 @@ cd crates/firmware && cargo build --release  # F405 binary
 cargo run --release -p sim-runner -- --alt 10 --duration 3   # SITL
 cargo run --release -p sim-runner -- --scenario scenarios   # TOML scenarios (0 passed / 1 failed / 2 invalid)
 cargo run --release -p replay -- target/u.oxl   # re-run a log in the core
-bash tools/ci/kapilar.sh [gate...]           # all 17 gates, or just the named ones
+bash tools/ci/kapilar.sh [gate|tier...]    # all 17 gates (full), or the named gates and tiers
+bash tools/ci/kapilar.sh --dry-run core    # the gates a tier runs, none run
+bash tools/ci/dl-assign.sh                  # coordinator, before a merge: ids for the `DL-new` rows
+bash tools/bench/cube-flash.sh --pack-only  # Cube image built and packed (the load is the coordinator's)
+bash tools/ci/panic-lints.sh                 # panic-lint hits per core crate (a count, not a gate)
 cd crates/oxiboot && cargo test              # OxiBoot's logic on the host
 cd crates/oxiboot && cargo build --release --target thumbv7em-none-eabihf   # OxiBoot for the F405
 ```
@@ -119,12 +146,17 @@ firmware for `boards/cube-orange.toml` and checks its size). GitHub Actions is o
 2026-11-20): the gate is this script, run locally, and a PR says "locally".
 
 In every work package the relevant page of the developer book is updated in
-the same PR, and every decision gets a row in `docs/decision-log.md`. The
+the same PR, and every decision gets a row in `docs/decisions/` (the file of its hundred)
+and a line in the index `docs/decision-log.md`, with the id `DL-new` (see the
+rules at the top of the log; DL300); only an architectural change
+gets an ADR. The
 parameter page is generated: `cargo run -p paramgen -- --write
 docs/book/src/reference/parameters.md`. The `docs` gate checks both.
 
-`crates/firmware`, `crates/platform-embassy`, `crates/oxiboot` and `extras/*`
-are **outside** the main workspace (in the `exclude` list).
+`crates/firmware`, `crates/platform-embassy` and `crates/oxiboot` are
+**outside** the main workspace (in the `exclude` list). The stick bridge
+(`extras/stick-bridge`, ADR-0038) left the repository on 2026-11-26
+(DL248); it is kept on the branch `archive/stick-bridge`.
 
 ## Code style and language
 
@@ -145,8 +177,17 @@ are **outside** the main workspace (in the `exclude` list).
   shell tool's parser: write files with Write/Edit, then run them.
 - `.gitignore` has `target/` (not the root `/target`): `crates/firmware/target`
   is a separate directory.
-- The gates `boyut`, `hotpath` and `h7` fail inside `.claude/worktrees/*`
-  (`oxiboot` does not: its manifest carries its own `[workspace]`).
+- All 17 gates run inside `.claude/worktrees/*` (DL246): `crates/firmware`
+  and `crates/platform-embassy` carry their own `[workspace]`, as
+  `crates/oxiboot` does. Never remove those tables: without one, cargo
+  walks past the worktree's root manifest (which only excludes the crate)
+  up to the main checkout's workspace and refuses the build.
+- The same commit built in two checkouts gives the same `hotpath`
+  functions, instructions and call sites, but the byte totals can differ
+  by a few bytes (seen: 4 B in one function's literal pool, 8 B of flash).
+  Compare sizes between commits in the same checkout.
+- `lisans` reads the lock files against the offline registry cache: a
+  crate it prints as "not checked" was never downloaded on this machine.
 - **A new parameter** (book `guides/add-parameter.md`, ADR-0043) is one
   field line in the `group!` of the module that reads it (its crate's
   `params.rs`; a new group is also one line in the `table!` of
@@ -156,6 +197,8 @@ are **outside** the main workspace (in the `exclude` list).
   `hotpath` to ask for its baseline. The firmware reads fields
   (`table.vtx.power_mw`) and changes when a field it reads is renamed.
 - **A new `static` in the firmware or the platform layer** is listed in
-  `crates/firmware/tasks.toml`, and two tests carry the totals:
-  `tools/boardlint/tests/boards.rs` (statics) and
-  `crates/board/src/placement/tests.rs` (per class).
+  `crates/firmware/tasks.toml`, and nothing else: no test holds a total
+  (DL301). `boardlint --statics` refuses a static that is not
+  listed and a listed one that the sources do not have; the tests in
+  `tools/boardlint/tests/boards.rs` and `crates/board/src/placement/tests.rs`
+  compare its counts with the manifest.

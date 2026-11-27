@@ -3,7 +3,10 @@
 
 **Status:** Accepted (2026-11-24, owner, decision-log row DL87: the nine
 questions of the proposal answered, see part 12 "Decisions of the
-owner"). Design and staged plan only; no code yet. Supersedes the
+owner"). Written as design and staged plan; since then OB1 to OB3 are
+built ("OB1 notes" to "OB3 notes") and OB4 ran on the GEPRC F405 on
+2026-11-26 ("OB4 notes"); the staged plan's table carries the state of
+each package. Supersedes the
 bootloader parts of ADR-0033 (Decision 7, open questions 1 to 3, and the
 packer and hand-over parts of BC7e).
 
@@ -1135,6 +1138,22 @@ from this branch, firmware in slot A):
 5. If a probe is ever at hand: at the firmware's reset vector, CONTROL,
    BASEPRI, PRIMASK 0; RCC_CR 0x....83, RCC_CFGR 0, FLASH_ACR 0; NVIC
    ISER0-2 and ISPR0-2 0.
+
+Bench, GEPRC F405, 2026-11-27, by the coordinator (bench GP2): this
+branch's OxiBoot installed through the ROM loader (param 1 = 97), then
+`main`'s firmware loaded with `dfu-util -a firmware`.
+
+- Step 3 passed: the ROM loader stayed on USB for 73 s with no reset.
+- Step 1 passed: a plain reboot (param 1 = 1) came back in about 6 s
+  through the DFU wait with `reset: software`. A USB unplug and replug
+  (no battery) came back by itself with `reset: power-on` (uptime 27 s
+  when read), with no download.
+- Step 2 as written does not hold, by design: param 1 = 3 writes `STAY`,
+  and the decision table keeps OxiBoot on USB with no timeout (row 2).
+  The DFU-wait path ran in step 1's reboot (row 7), which is what step 2
+  meant to show. Leaving `STAY` takes a download.
+- Step 4 not run (no bench command for a stuck loop); step 5 not run
+  (no probe).
 
 ## Sources
 

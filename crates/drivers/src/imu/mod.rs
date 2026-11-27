@@ -5,15 +5,25 @@ use core_types::{ImuSample, Timestamp};
 
 use crate::DriverError;
 
+pub mod adis16xxx;
 pub mod bmi088;
+pub mod iam20680hp;
 pub mod icm20602;
+pub mod icm20608g;
 pub mod icm20649;
+pub mod icm20689;
 pub mod icm20948;
+pub mod icm42670p;
 pub mod icm42688p;
+pub mod icm426xx;
 pub mod icm_bank_map;
+pub mod lsm6dsv;
+pub mod lsm9ds1;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod mpu6000;
+pub mod mpu6500;
+pub mod mpu9250;
 pub mod mpu_map;
 
 /// Raw count at or beyond which a signed 16-bit axis (gyro or

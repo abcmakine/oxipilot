@@ -39,9 +39,12 @@
 # - USB VBUS sense (PA9), the PWM voltage select (PB4), IMU data ready
 #   (PD15), the safety switch and buzzer.
 #
-# The IMU rotations are not set: ArduPilot names ROTATION_YAW_90 (imu0) and
-# ROTATION_PITCH_180_YAW_90 (imu1), in its own driver's axis convention,
-# which is not this schema's (Betaflight's). They are measured on the bench.
+# The IMU rotations are each chip's placement on the board (never a
+# mounting in a vehicle: that is the user's BRD_ROT and BRD_*_OFF,
+# ADR-0045). They are derived from PX4's start script for this board
+# (boards/cubepilot/cubeorangeplus/init/rc.board_sensors, BSD-3-Clause),
+# which gives the ICM-42688-P and the ICM-45686 at one place the same
+# rotation, and are UNVERIFIED until the bench check.
 
 [board]
 name = "CubePilot Cube Orange+"
@@ -97,12 +100,14 @@ type = "icm42688p"
 alternatives = ["icm45686"]
 bus = "spi4"
 cs = "PC15"
+rotation = "cw270_flip"  # UNVERIFIED (PX4: roll 180, yaw 90)
 
 [sensor.imu1]  # instance 1, hwdef GYRO_EXT_CS
 type = "icm42688p"
 alternatives = ["icm45686"]
 bus = "spi4"
 cs = "PC13"
+rotation = "cw270"       # UNVERIFIED (PX4: yaw 270)
 
 [sensor.baro0]
 type = "ms5611"
@@ -140,15 +145,20 @@ tx = "PA0"
 rx = "PA1"
 default = "ubx"
 
-[uart.uart8]  # instance 8: the firmware's SERn_FUNC covers 1..6 only (ADR-0033 survey)
+[uart.uart8]  # SER8_FUNC
 label = "GPS2"
 tx = "PE1"
 rx = "PE0"
 
-[uart.uart7]  # instance 7: as UART8
+# The ADS-B carrier's receiver, as on the Cube Orange (PX4 opens a MAVLink
+# link on UART7 at 57600 on this board too): the traffic role by default
+# for the standard carrier (DL320); on another carrier the user sets
+# SER7_FUNC.
+[uart.uart7]
 label = "SERIAL5"
 tx = "PE8"
 rx = "PE7"
+default = "traffic"
 
 # The six AUX outputs (AUX1..AUX6): TIM1 CH4/CH3/CH2/CH1, TIM4 CH2/CH3.
 [out.motor]

@@ -171,12 +171,14 @@ the board stores them across resets, by name (see
 
 | Name | Type | Default | Range | Unit | Disarmed only | Description |
 |---|---|---|---|---|---|---|
-| `SER1_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART1 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER2_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART2 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER3_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART3 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER4_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART4 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER5_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART5 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
-| `SER6_FUNC` | int32 | -1 | -1 .. 4 | - | yes | UART6 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX |
+| `SER1_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART1 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER2_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART2 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER3_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART3 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER4_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART4 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER5_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART5 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER6_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART6 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER7_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART7 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
+| `SER8_FUNC` | int32 | -1 | -1 .. 6 | - | yes | UART8 role from the next boot: -1 board default, 0 none, 1 telemetry (MAVLink 2), 2 RC receiver, 3 GPS, 4 VTX, 6 ADS-B traffic receiver (its reports go to the ground station; 5 is a board-file role and is refused) |
 | `RC_PROTO` | int32 | 0 | 0 .. 2 | - | yes | Receiver protocol on the RC port, from the next boot: 0 board default, 1 CRSF / ExpressLRS, 2 SBUS |
 
 ## Frame and outputs
@@ -213,5 +215,9 @@ the board stores them across resets, by name (see
 
 | Name | Type | Default | Range | Unit | Disarmed only | Description |
 |---|---|---|---|---|---|---|
-| `MAG_ROT` | int32 | -1 | -1 .. 7 | - | yes | Compass mounting, the chip's axes to the vehicle's: -1 the board file's rotation, else 0 cw0, 1 cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6 cw180_flip, 7 cw270_flip, the names meaning what Betaflight's align_mag does (PX4 CAL_MAG0_ROT for the same job, with its own table). A compass in a GNSS module needs the module's own mounting. Read by the platform; takes effect at once while disarmed |
+| `MAG_ROT` | int32 | -1 | -1 .. 7 | - | yes | Compass mounting: -1 the compass is fixed to the board (the board file's rotation, then the board's mounting BRD_ROT and BRD_*_OFF, as the IMU); else the module's own mounting in the vehicle, applied alone: 0 cw0, 1 cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6 cw180_flip, 7 cw270_flip, the names meaning what Betaflight's align_mag does (PX4 CAL_MAG0_ROT for the same job, with its own table). A compass in a GNSS module needs the module's own mounting. Read by the platform; takes effect at once while disarmed |
 | `BAT_V_SCALE` | float | 11 | 1 .. 100 | - | yes | Battery voltage divider: pack volts per volt at the ADC pin (PX4 BAT1_V_DIV). Read by the board; check against a multimeter |
+| `BRD_ROT` | int32 | 0 | 0 .. 7 | - | yes | Board mounting in the vehicle from the next boot (ADR-0045; PX4 SENS_BOARD_ROT): 0 cw0, 1 cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6 cw180_flip (upside down, arrow forward), 7 cw270_flip, turned in the vehicle's frame. 0 for a board mounted as its maker intends; after a change, repeat the accelerometer and compass calibrations |
+| `BRD_ROLL_OFF` | float | 0 | -180 .. 180 | deg | yes | Board roll in the vehicle after BRD_ROT, from the next boot (ADR-0045; PX4 SENS_BOARD_X_OFF); set by the ground station's alignment tool or by hand |
+| `BRD_PITCH_OFF` | float | 0 | -180 .. 180 | deg | yes | Board pitch in the vehicle after BRD_ROT, from the next boot (ADR-0045; PX4 SENS_BOARD_Y_OFF); set by the ground station's alignment tool or by hand |
+| `BRD_YAW_OFF` | float | 0 | -180 .. 180 | deg | yes | Board yaw in the vehicle after BRD_ROT, from the next boot (ADR-0045; PX4 SENS_BOARD_Z_OFF); set by the ground station's two-pose alignment or by hand |

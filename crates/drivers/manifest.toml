@@ -1,27 +1,45 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# Driver manifest (ADR-0007, plan §6.6). build.rs turns every table into an
-# enum per driver family (`ImuDevice`, `BaroDevice`, `GnssDevice`,
-# `RcDevice`), its `create()` factory and the forwarding trait impl. The
-# enums are never written by hand. Board files (`boards/*.toml`) refer to
-# drivers by `id`; boardlint checks those ids against this file.
+# Driver manifest (ADR-0007, ADR-0047). build.rs turns the entries into an
+# enum per driver family (`ImuDevice`, `BaroDevice`, `MagDevice`,
+# `GnssDevice`, `RcDevice`, `FlashDevice`), its `create()` factory and the
+# forwarding trait impl. The enums are never written by hand. Board files
+# (`boards/*.toml`) refer to drivers by `id`; boardlint checks those ids
+# against this file.
 #
-# Families:
-#   imu, baro, mag, flash   register-mapped chips; bus = "spi" | "i2c"
-#   gnss, rc    UART byte-stream protocols; bus = "uart"
+# Two forms of entry (ADR-0047 DM1):
+#   [[chip]]    a sensor chip: what it measures and which buses it is read
+#               over. Until the per-measurement contracts (DM4) it lands in
+#               one family enum, from its `measures`: accel + gyro -> imu,
+#               baro -> baro, mag -> mag.
+#   [[gnss]], [[rc]]   UART byte-stream protocols; bus = "uart"
+#   [[flash]]   storage chips; bus = "spi" | "i2c"
+#   ([[imu]], [[baro]], [[mag]] are still read, with `bus`, until DM9.)
 #
 # Fields:
 #   id        stable id: lowercase letters, digits and single dashes
-#             (`icm42688p`, `mock-imu`). Unique across all families;
+#             (`icm42688p`, `mock-imu`). Unique across all entries;
 #             renaming one breaks board files.
 #   module    module path from the crate root (`imu::icm42688p`). The module
 #             exposes `pub struct Driver` and `Driver::new(...)`:
 #               spi:  Driver::new(bus, sensor)
 #               i2c:  Driver::new(bus, addr, sensor)
 #               uart: Driver::new(sensor)
-#   bus       see families above
+#   buses     ([[chip]]) bus kinds the chip is read over: ["spi"], ["i2c"],
+#             or ["i2c", "spi"] with `spi_module` reading the second. The
+#             first is `module`'s.
+#   bus       (family tables) the one bus kind of `module`
+#   measures  ([[chip]]) what the driver returns: "accel", "gyro", "mag",
+#             "baro", "temp" (a barometer's temperature). A measurement the
+#             silicon has but the driver does not read is not listed.
+#   dies      ([[chip]], optional) a package with two dies: die name -> its
+#             measurements, e.g. { accel = ["accel"], gyro = ["gyro"] };
+#             every measurement on one die (ADR-0047 §3.2).
+#   hosts     ([[chip]], optional) chips reached through this one
+#             (`icm20948` hosts `ak09916`).
 #   tier      0 = default F405 package, 1 = wide package. The `tier0` /
-#             `tier1` cargo features choose which tiers are compiled in.
+#             `tier1` cargo features choose which tiers are compiled in
+#             (until DM2: the board file's sets).
 #   test_only true: tier is ignored and the driver is only compiled with
 #             `cfg(test)` or the `mock` feature (never in firmware).
 #   verified  true: the driver has run on a real board (the work package
@@ -32,116 +50,426 @@
 #             SPI (`Driver::new(bus, sensor)`), compiled from `spi_tier` on:
 #             the same id, the board file's bus kind picks the module
 #             (`ms5611`, ADR-0033 BC7f). boardlint accepts the chip on SPI.
+#   spi_via   the SPI module reaches the chip through another chip that
+#             `hosts` it: the board file lists both at the same bus and chip
+#             select, and boardlint accepts that one shared pin (`ak09916`
+#             inside an `icm20948`, ADR-0033 BC7i).
 #   other_buses  interfaces the chip also has that the driver does not use
-#             yet (`ms5611`: SPI). A board may wire the chip there; boardlint
+#             yet (`lps22hb`: SPI). A board may wire the chip there; boardlint
 #             then warns that the sensor is listed but not read (ADR-0033
 #             BC7b). Not read by the generator.
+#
+# Sets ([set.<name>], ADR-0047 §4.1): the compass and barometer drivers a
+# board's external buses are probed for; a board picks them by name (DM2).
+# An IMU is never in a set: it enters through a board file. Checked by the
+# generator; they do not change what an image compiles yet.
 
-[[imu]]
+[set.mag-small]      # F405 boards: the common GNSS-module compasses
+chips = ["qmc5883l", "qmc5883p", "ist8310", "hmc5883l"]
+
+[set.mag-common]     # large-flash boards: every compass driver
+chips = [
+    "qmc5883l", "ist8310", "lis3mdl", "hmc5883l", "ak09916", "rm3100",
+    "ak09940a", "ak8963", "ist8308", "qmc5883p", "iis2mdc", "lsm303agr",
+    "mmc5983ma", "bmm150",
+]
+
+[set.baro-common]    # large-flash boards: every barometer driver but the MS5837
+                     # (a water-depth sensor at the MS5611's address: a board file names it)
+chips = [
+    "dps310", "bmp280", "bmp388", "ms5611", "lps22hb", "lps33hw", "lps25h",
+    "bmp581", "icp101xx", "icp201xx", "spl06", "spa06", "mpc2520",
+    "tcbp001ta", "mpl3115a2",
+]
+
+# --- IMUs ---
+
+[[chip]]
 id        = "mock-imu"
 module    = "imu::mock"
-bus       = "spi"
+buses     = ["spi"]
+measures  = ["accel", "gyro"]
 test_only = true
 
-[[imu]]
+[[chip]]
 id       = "icm42688p"
 module   = "imu::icm42688p"
-bus      = "spi"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
 tier     = 0
 verified = true         # GEPRC F405 (F15b)
 
-[[imu]]
-id     = "bmi088"       # Crazyflie 2.1 (ADR-0024); addr = the accelerometer's
-module = "imu::bmi088"
-bus    = "i2c"
-tier   = 0
+[[chip]]
+id       = "icm42670p"
+module   = "imu::icm42670p"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
 
-[[imu]]
-id     = "mpu6000"
-module = "imu::mpu6000"
-bus    = "spi"
-tier   = 1              # not in the F405 image: a new IMU variant grows the control step (hotpath)
+[[chip]]
+id       = "lsm6dsv"   # LSM6DSV16X and LSM6DSV32X (CTRL8 bit 2 tells them apart)
+module   = "imu::lsm6dsv"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
 
-[[imu]]
-id     = "icm20602"
-module = "imu::icm20602"
-bus    = "spi"
-tier   = 1              # same reason as mpu6000
+[[chip]]
+id       = "lsm9ds1"   # accel + gyro (AG select); its magnetometer is not read
+module   = "imu::lsm9ds1"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
 
-[[imu]]
-id     = "icm20948"     # accel + gyro; the built-in AK09916 is not read
-module = "imu::icm20948"
-bus    = "spi"
-tier   = 1
+[[chip]]
+id       = "bmi088"       # Crazyflie 2.1 (ADR-0024); addr = the accelerometer's
+module   = "imu::bmi088"  # one driver for both dies until DM6
+buses    = ["i2c"]
+measures = ["accel", "gyro"]
+tier     = 0
 
-[[imu]]
-id     = "icm20649"
-module = "imu::icm20649"
-bus    = "spi"
-tier   = 1
+[[chip]]
+id       = "mpu6000"
+module   = "imu::mpu6000"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1              # not in the F405 image: a new IMU variant grows the control step (hotpath)
 
-[[baro]]
+[[chip]]
+id       = "icm20602"
+module   = "imu::icm20602"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1              # same reason as mpu6000
+
+[[chip]]
+id       = "icm20948"     # accel + gyro; the built-in AK09916 is its own entry
+module   = "imu::icm20948"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+hosts    = ["ak09916"]
+tier     = 1
+
+[[chip]]
+id       = "icm20649"
+module   = "imu::icm20649"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
+
+[[chip]]
+id       = "iam20680hp"
+module   = "imu::iam20680hp"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
+
+[[chip]]
+id       = "icm20689"
+module   = "imu::icm20689"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
+
+[[chip]]
+id       = "icm20608g"
+module   = "imu::icm20608g"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
+
+[[chip]]
+id       = "icm42605"
+module   = "imu::icm426xx::icm42605"   # ICM-426xx map, shared module
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
+
+[[chip]]
+id       = "icm40609d"
+module   = "imu::icm426xx::icm40609d"   # ICM-426xx map, shared module
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
+
+[[chip]]
+id       = "iim42652"
+module   = "imu::icm426xx::iim42652"   # ICM-426xx map, shared module
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
+
+[[chip]]
+id       = "iim42653"
+module   = "imu::icm426xx::iim42653"   # ICM-426xx map, shared module
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
+
+[[chip]]
+id       = "adis16470"
+module   = "imu::adis16xxx::adis16470"   # ADIS 16-bit burst family, shared module
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
+
+[[chip]]
+id       = "adis16477"
+module   = "imu::adis16xxx::adis16477"   # ADIS 16-bit burst family, shared module
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
+
+[[chip]]
+id       = "adis16507"
+module   = "imu::adis16xxx::adis16507"   # ADIS 16-bit burst family, shared module
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
+
+[[chip]]
+id       = "mpu6500"
+module   = "imu::mpu6500"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
+
+[[chip]]
+id       = "mpu9250"      # accel + gyro; its AK8963 is read only with the bypass on, as its own entry
+module   = "imu::mpu9250"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+tier     = 1
+
+# --- Barometers ---
+
+[[chip]]
 id       = "dps310"
 module   = "baro::dps310"
-bus      = "i2c"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
 tier     = 0
 verified = true         # GEPRC F405 (F15f)
 
-[[baro]]
-id     = "bmp280"
-module = "baro::bmp280"
-bus    = "i2c"
-tier   = 0
+[[chip]]
+id       = "bmp280"
+module   = "baro::bmp280"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 0
 
-[[baro]]
-id     = "bmp388"       # also accepts the BMP390 (ADR-0024)
-module = "baro::bmp388"
-bus    = "i2c"
-tier   = 0
+[[chip]]
+id       = "bmp388"       # also accepts the BMP390 (ADR-0024)
+module   = "baro::bmp388"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 0
 
-[[baro]]
-id     = "ms5611"
-module = "baro::ms5611"
-bus    = "i2c"
-tier   = 0
+[[chip]]
+id       = "ms5611"
+module   = "baro::ms5611"
+buses    = ["i2c", "spi"]
+measures = ["baro", "temp"]
+tier     = 0
 spi_module = "baro::ms5611_spi"   # PS pin low selects SPI (Cube Orange: two; ADR-0033 BC7f)
 spi_tier   = 1          # not in the F405 image: its boards have no SPI barometer
 
-[[mag]]
-id     = "qmc5883l"
-module = "mag::qmc5883l"
-bus    = "i2c"
-tier   = 0
+[[chip]]
+id       = "lps22hb"
+module   = "baro::lps::lps22hb"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 1
+other_buses = ["spi"]
 
-[[mag]]
-id     = "ist8310"
-module = "mag::ist8310"
-bus    = "i2c"
-tier   = 0
+[[chip]]
+id       = "lps33hw"      # the LPS22HB's registers and id (0xB1)
+module   = "baro::lps::lps33hw"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 1
+other_buses = ["spi"]
 
-[[mag]]
-id     = "lis3mdl"      # tier 1 compasses: in the F405 image the probe would try
-module = "mag::lis3mdl" # their addresses on every board, a change for the existing ones
-bus    = "i2c"
-tier   = 1
+[[chip]]
+id       = "lps25h"
+module   = "baro::lps::lps25h"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 1
+other_buses = ["spi"]
 
-[[mag]]
-id     = "hmc5883l"
-module = "mag::hmc5883l"
-bus    = "i2c"
-tier   = 1
+[[chip]]
+id       = "bmp581"      # also accepts the BMP585
+module   = "baro::bmp581"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 1
+other_buses = ["spi"]
 
-[[mag]]
-id     = "ak09916"      # standalone, or an ICM-20948's with its I2C bypass on
-module = "mag::ak09916"
-bus    = "i2c"
-tier   = 1
+[[chip]]
+id       = "icp101xx"      # ICP-10100/10101/10111/10125
+module   = "baro::icp101xx"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 1
 
-[[mag]]
-id     = "rm3100"
-module = "mag::rm3100"
-bus    = "i2c"
-tier   = 1
+[[chip]]
+id       = "icp201xx"      # ICP-20100; also the first silicon, trimmed from its OTP at start
+module   = "baro::icp201xx"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 1
+other_buses = ["spi"]
+
+[[chip]]
+id       = "ms5837"      # the 30BA (30 bar, water); the 02BA is refused
+module   = "baro::ms5837"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 1
+
+[[chip]]
+id       = "spl06"
+module   = "baro::spl::spl06"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 1
+other_buses = ["spi"]
+
+[[chip]]
+id       = "spa06"
+module   = "baro::spl::spa06"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 1
+other_buses = ["spi"]
+
+[[chip]]
+id       = "mpc2520"
+module   = "baro::spl::mpc2520"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 1
+other_buses = ["spi"]
+
+[[chip]]
+id       = "tcbp001ta"
+module   = "baro::spl::tcbp001ta"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 1
+other_buses = ["spi"]
+
+[[chip]]
+id       = "mpl3115a2"
+module   = "baro::mpl3115a2"
+buses    = ["i2c"]
+measures = ["baro", "temp"]
+tier     = 1
+
+# --- Compasses ---
+
+[[chip]]
+id       = "qmc5883l"
+module   = "mag::qmc5883l"
+buses    = ["i2c"]
+measures = ["mag"]
+tier     = 0
+
+[[chip]]
+id       = "ist8310"
+module   = "mag::ist8310"
+buses    = ["i2c"]
+measures = ["mag"]
+tier     = 0
+
+[[chip]]
+id       = "lis3mdl"      # tier 1 compasses: in the F405 image the probe would try
+module   = "mag::lis3mdl" # their addresses on every board, a change for the existing ones
+buses    = ["i2c"]
+measures = ["mag"]
+tier     = 1
+
+[[chip]]
+id       = "hmc5883l"
+module   = "mag::hmc5883l"
+buses    = ["i2c"]
+measures = ["mag"]
+tier     = 1
+
+[[chip]]
+id       = "ak09916"      # standalone (I2C), or inside an ICM-20948 (SPI, through its I2C master)
+module   = "mag::ak09916"
+buses    = ["i2c", "spi"]
+measures = ["mag"]
+tier     = 1
+spi_module = "mag::icm20948_ak09916"
+spi_tier   = 1
+spi_via    = "icm20948"   # on SPI: reached through that IMU, at its chip select (ADR-0033 BC7i)
+
+[[chip]]
+id       = "rm3100"
+module   = "mag::rm3100"
+buses    = ["i2c"]
+measures = ["mag"]
+tier     = 1
+
+[[chip]]
+id       = "ak09940a"
+module   = "mag::ak09940a"
+buses    = ["i2c"]
+measures = ["mag"]
+tier     = 1
+
+[[chip]]
+id       = "ak8963"       # standalone, or inside an MPU-9250 with its bypass on
+module   = "mag::ak8963"
+buses    = ["i2c"]
+measures = ["mag"]
+tier     = 1
+
+[[chip]]
+id       = "ist8308"
+module   = "mag::ist8308"
+buses    = ["i2c"]
+measures = ["mag"]
+tier     = 1
+
+[[chip]]
+id       = "qmc5883p"
+module   = "mag::qmc5883p"
+buses    = ["i2c"]
+measures = ["mag"]
+tier     = 1
+
+[[chip]]
+id       = "iis2mdc"
+module   = "mag::iis2mdc"
+buses    = ["i2c"]
+measures = ["mag"]
+tier     = 1
+
+[[chip]]
+id       = "lsm303agr"
+module   = "mag::iis2mdc"
+buses    = ["i2c"]
+measures = ["mag"]
+tier     = 1
+
+[[chip]]
+id       = "mmc5983ma"
+module   = "mag::mmc5983ma"
+buses    = ["i2c"]
+measures = ["mag"]
+tier     = 1
+
+[[chip]]
+id       = "bmm150"
+module   = "mag::bmm150"
+buses    = ["i2c"]
+measures = ["mag"]
+tier     = 1
+
+# --- Protocols and storage ---
 
 [[gnss]]
 id     = "ubx"

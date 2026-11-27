@@ -30,6 +30,7 @@ const CR1: usize = 0x00;
 const CFG1: usize = 0x08;
 const CFG2: usize = 0x0C;
 const SR: usize = 0x14;
+const IFCR: usize = 0x18;
 const TXDR: usize = 0x20;
 const RXDR: usize = 0x30;
 const CR1_SPE: u32 = 1 << 0;
@@ -44,6 +45,8 @@ const CFG2_CPOL: u32 = 1 << 25;
 const CFG2_SSM: u32 = 1 << 26;
 /// Keep the pins driven while the peripheral is idle.
 const CFG2_AFCNTR: u32 = 1 << 31;
+/// Every clearable flag of IFCR (bits 3..=11).
+const IFCR_ALL: u32 = 0xFF8;
 const SR_RXP: u32 = 1 << 0;
 const SR_TXP: u32 = 1 << 1;
 const SR_TXC: u32 = 1 << 12;
@@ -118,13 +121,18 @@ impl SpiBus {
             pin.alternate(p.af);
         }
         let s = Self { base: inst.base };
+        // The internal select must read "not selected" before MASTER is
+        // set: with SSM and SSI = 0 the peripheral sees itself selected,
+        // raises a mode fault and drops MASTER, and every transfer after
+        // that times out. So SSI first, and any earlier fault cleared.
         s.wr(CR1, 0);
+        s.wr(CR1, CR1_SSI);
         s.wr(CFG1, (u32::from(mbr & 7) << CFG1_MBR_SHIFT) | CFG1_DSIZE_8);
         s.wr(
             CFG2,
             CFG2_AFCNTR | CFG2_SSM | CFG2_CPOL | CFG2_CPHA | CFG2_MASTER,
         );
-        s.wr(CR1, CR1_SSI);
+        s.wr(IFCR, IFCR_ALL);
         s.wr(CR1, CR1_SSI | CR1_SPE);
         s.wr(CR1, CR1_SSI | CR1_SPE | CR1_CSTART);
         Ok(s)

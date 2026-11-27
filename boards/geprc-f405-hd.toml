@@ -94,6 +94,10 @@ default = "ubx"
 type = "icm42688p"
 bus = "spi3"
 cs = "PA15"
+# The chip's placement on the board only (ADR-0045). Verified on the bare
+# board 2026-11-27 (bench GP1, BRD_ROT 0, top up, arrow forward): roll
+# right +, nose up +, clockwise yaw rate +. A frame that mounts the board
+# upside down sets BRD_ROT for that.
 rotation = "cw180"
 
 [sensor.baro0]

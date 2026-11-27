@@ -4,11 +4,12 @@
 **Status:** Proposed (2026-11-21, BC7a: design and data only; BC7b:
 schema S1 on the host, see "BC7b notes"; BC7c: build plumbing, see
 "BC7c notes"; BC7d: the H7 platform, see "BC7d notes"; BC7e: boot under
-the shipped bootloader, "BC7e notes"; BC7f: sensors, "BC7f notes"; nothing
-has run on the board yet). Stage P7 of
+the shipped bootloader, "BC7e notes"; BC7f: sensors, "BC7f notes"; BC7g:
+the state a bootloader hands over, "BC7g notes", with the first start on
+the board on 2026-11-26). Stage P7 of
 ADR-0031. The bench board is a Cube Orange (STM32H743): see the note of
 2026-11-21 at the end.
-The bootloader decision (Decision 7, open questions 1 to 3, the packer and hand-over parts of BC7e) is superseded by ADR-0042 (own bootloader, OxiBoot; Proposed).
+The bootloader decision (Decision 7, open questions 1 to 3, the packer and hand-over parts of BC7e) is superseded by ADR-0042 (own bootloader, OxiBoot; Accepted 2026-11-24, DL87).
 
 ## Context
 
@@ -962,3 +963,226 @@ the MS5611 over SPI (host trace only); whether the shipped bootloader
 starts the IWDG (it would reset during the 200 ms IMU resets per chip;
 the BC7e boot reached the loop without sensors, so not before then); the
 H7's I2C and UART under a real module.
+
+## BC7g notes (the hand-over state, first start on the Cube Orange, 2026-11-26)
+
+Decision-log row DL229. The first start of the firmware on the Cube
+Orange under its shipped bootloader did not enumerate on USB: the
+watchdog reset the board in a loop. Nothing could be seen from outside
+(no debugger, no UART), so the state was read with a bare-metal probe
+and a bench recorder: both wrote registers to flash, and the bench read
+them back through the bootloader's CRC command over a flash range.
+
+What was measured:
+
+1. **The core is not handed over as a reset would.** At the firmware's
+   reset vector: `CONTROL.SPSEL` 1 (thread mode on the bootloader's
+   process stack; the firmware's own stack region was never used, and the
+   bootloader's stack lies in RAM the firmware links its data into),
+   `CONTROL.FPCA` 1, `BASEPRI` 0x20, `PRIMASK` 1, and the bootloader's
+   interrupts still enabled in the NVIC (`ISER0` 0x008007c0, `ISER1`
+   0x000401c0, `ISER2` 0x00040000, `ISER3` 0x04000020 after a download,
+   0x04000000 after a watchdog reset) with IRQ 80 pending. `VTOR` already
+   pointed at the firmware and `MSP` came from its vector table.
+2. **Clocks**: PLL1 is the system clock; PLL1, PLL2, PLL3, HSE and HSI48
+   run; `USBSEL` is PLL3 Q. The USB core is clocked and soft-disconnected
+   after a download, unclocked after a watchdog reset. Nothing else
+   differs between the two paths.
+3. **The sleep-mode clock enables are cleared**: `RCC_APB1LLPENR` is 0 at
+   entry, so TIM5 (the time driver) and TIM6 (the control loop) count
+   only while the core is awake. The executor sleeps when idle: the
+   control interrupt was entered 3 times in 12 s (1 ms apart, then
+   220 ms, then never), and the 50 ms watchdog reset the board before USB
+   enumerated. With the enables set: 11795 entries in 12 s (1 kHz), the
+   longest gap 1.0 ms.
+
+What was decided (DL229):
+
+1. **The first instructions put the core where a reset puts it**
+   (`crates/firmware/src/handover.rs`, the `__pre_init` hook of the
+   runtime, before RAM is initialised): interrupts masked, `BASEPRI` 0,
+   `CONTROL` 0 (main stack, privileged, no FP context), `SP` loaded with
+   the firmware's stack top, SysTick off, the SysTick and PendSV pending
+   bits cleared, every NVIC line disabled and un-pended. `main` lets
+   interrupts through (`handover::finish`) right after it has written
+   `VTOR`; no line is enabled then, so nothing fires before a driver
+   enables its own. The code is family-independent: the F405 under
+   OxiBoot runs it too, and after a plain reset it changes nothing.
+2. **On the H7 every `RCC_xxLPENR` is set to all ones**
+   (`platform_embassy::clock::run_in_sleep`, called in `main` before
+   `embassy_stm32::init`): which peripherals keep their clock while the
+   core sleeps is the firmware's choice, not the bootloader's. The HAL
+   then clears the bits it means to (the OTG ULPI clock when the internal
+   PHY is used); nothing else in it reads or clears them.
+
+Result with both, watchdog on: the board enumerates 0.5 s after start
+(`1209:0001`) and stays up; the loop takes 55 us (last) and 73 us (most),
+0 overruns; heartbeat and status texts in OxiDeck. A reboot command
+(`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 1) resets it, the bootloader
+shows its port for about 4.7 s and the firmware comes back.
+
+Correction (2026-11-26, audit finding fw F-01, fixed in d97d54b): the
+two loop times above are what the board's status text said, and that
+firmware turned CPU cycles into microseconds with the F405's 168 MHz
+constant on a 400 MHz core, so they are 400/168 = 2.38 times too high.
+Corrected: about 23 us (last) and about 31 us (most). The step and
+overrun counts and the times taken on the PC (0.5 s, 4.7 s) are not
+affected.
+
+Assumptions that turned out wrong:
+
+1. "The bootloader hands over a reset-like core": see finding 1.
+2. "A sync command to the bootloader stops its start timeout": it does
+   not; it started the firmware about 9 s after power-on although the
+   bench sent a sync every second.
+3. Suspected and ruled out: the HAL's clock setup with PLL1 already the
+   system clock. It switches to HSI first and works.
+
+Open:
+
+- The F405 with this change has not been run on a board. OxiBoot is
+  getting a matching hand-over contract of its own (DL230, ADR-0042 "OB4b
+  notes"); the firmware does not rely on it.
+- Not normalised by `__pre_init`: the NVIC priorities and the system
+  handler priorities (a driver that enables its interrupt without
+  setting a priority gets what the bootloader left), the MPU and the
+  caches, and peripherals or DMA streams the bootloader left running.
+  None was seen to matter on the Cube; none was read either.
+- The Cube's sensors: "imu did not answer (WHO_AM_I)", the barometer at
+  "starting, err 57", no compass answer. BC7f's bring-up has not been
+  checked on the board yet; not part of this change.
+
+## BC7h notes (the sensors answer on the Cube Orange, 2026-11-26)
+
+Decision-log row DL231. With the firmware running (BC7g) no sensor
+answered: "imu did not answer (WHO_AM_I)" and a barometer that never
+left "starting", on SPI4 and SPI1 alike. The same board's ArduPilot
+parameter backup lists all five SPI parts, so the hardware and the board
+file's sensor table were not the question.
+
+Cause: the order of the H7 SPI start-up in `h7/spi.rs`. `CFG2` was
+written with `SSM` and `MASTER` while `CR1.SSI` was still 0. With
+software select management the internal select then reads "selected",
+the peripheral raises a mode fault and clears `MASTER`, and every byte
+ends in a timeout. `SSI` is now set first and `IFCR` is cleared after
+`CFG2`.
+
+Measured on the board with that one change: "imu icm20602 spi4 rot 0
+probe ok" with the sample count rising, "baro ms5611 spi1 err 0",
+101.07 kPa, IMU 41.8 C, IMU error count 0, 0 overruns.
+
+Seen in the same run, not addressed here:
+
+- The step's maximum rose from 73 us to 611 us, of which the barometer
+  step is 584 us (blocking SPI inside the step), as the board reported
+  them. These three figures are 2.38 times too high (the same wrong
+  cycles-per-microsecond constant as in the BC7g notes, audit finding
+  fw F-01, fixed in d97d54b). Corrected: from about 31 us to about
+  257 us, the barometer step about 245 us. No overrun at 1 kHz. The
+  barometer step is about a quarter of the 1 ms period and still the
+  largest single item in the step; it is still to be moved out of the
+  step, and it has to be measured again with the fix in the firmware.
+- The barometer reads 48.9 C against the IMU's 41.8 C; the heater's
+  state was not looked at.
+- "mag i2c2: no compass answers": no GNSS module was attached. The
+  board's own compass (the AK09916 inside the ICM-20948) is what
+  ArduPilot used on this unit; the firmware does not read it yet.
+- The registers were not read before the change: the mode fault is
+  inferred from the fix working, not from `SR`.
+
+## BC7i notes (the board's own compass on the Cube Orange, 2026-11-27)
+
+Decision-log rows DL311..DL313. Not tried on the board; written from the
+ICM-20948 datasheet (DS-000189) and checked against PX4's behaviour
+(reading log in `docs/temiz-oda-politikasi.md`).
+
+The Cube Orange's own compass is the AK09916 inside the ICM-20948 on
+SPI4 (`imu1`, chip select PE4). It is not on the SPI bus: it hangs off
+the ICM-20948's internal I2C master. `mag::icm20948_ak09916` configures
+the ICM-20948 over SPI to reach it (slave 4 for the one-shot transfers,
+slave 0 copying `ST1`..`ST2` at about 102 Hz; book `subsystems/drivers.md`)
+and reports the field in the ICM-20948 accelerometer's axes, so the
+board file's `[sensor.mag1]` carries the IMU's rotation (`cw270_flip`,
+still unverified).
+
+The firmware (`src/mag_spi.rs`, H7 family only) builds it at boot,
+before the control loop starts, unless the ICM-20948 is the IMU the loop
+reads (then its banks are the loop's and the compass is left alone). The
+compass task steps its start every 20 ms tick (the waits are counted in
+ticks: nothing blocks the I/O executor) and reads it at 50 Hz. Every
+transaction runs with interrupts off, as the barometer on the IMU's bus,
+so the control step never cuts into one; the step itself is unchanged
+(the samples reach it through `mag::SAMPLE`, as the external compass's).
+
+| | PX4 | Oxipilot |
+|---|---|---|
+| Both compasses present | both run; the selector takes the highest priority (external 75, internal 50) | both run; the external one is published while it answers, the board's while it does not |
+| Rotation of the board's compass | follows the board rotation (`CAL_MAGn_ROT` -1) | the image's rotation, then `BRD_ROT` / `BRD_*_OFF`; `MAG_ROT` is an external module's and does not apply |
+| Rotation given | the IMU's (`-R 10`, roll 180 yaw 90, on the `icm20948 -M` line) | the IMU's (`cw270_flip`), on its own `mag1` line |
+| Axes | the AK09916's raw axes as forward-right-down; the accelerometer's with y, z negated | the AK09916's turned into the accelerometer's, `(x, -y, -z)`; the platform's rotation then as for every compass |
+| Identity | `WIA1` 0x48 (company) | `WIA2` 0x09 (device), as the plain-I2C `ak09916` |
+| AK09916 mode | continuous mode 3, 50 Hz | continuous mode 4, 100 Hz, read at 50 Hz |
+| Master pacing | gyro at 9 kHz, slaves every 32nd slot | gyro at its reset 1125 Hz, slaves every 11th slot (about 102 Hz) |
+| Transfers of the start | slave 0 | slave 0 (slave 4 until the second bench run, below), each read checked in the copy |
+
+Bench (coordinator, no GNSS module on I2C2): the compass status line
+should read `mag icm20948/ak09916 spi4 rot 7 <n> mG err 0` with `<n>`
+about 200..600 (the Earth's field, 0.2..0.6 G) and nearly the same in
+every attitude; a failed start reads `... spi4 probe N err ...` (`id XX`:
+the identity read back; `no ack`: the AK09916 did not answer on the chip's
+bus; `idle`: the master never ran the transfer; `reg 31=XX`: the mode was
+not kept). The rotation is checked as the IMU's: level, then turn the
+board clockwise seen from above, and the heading must increase. With a
+GNSS module on I2C2 the external compass's line comes back and takes
+over.
+
+First bench run (2026-11-27, no GNSS module): the only compass line was
+the external one's (`mag i2c2: no compass answers`): the board compass
+had never started and its state had no line of its own. The compass line
+shows the board compass only while it has a state, and its module had
+none when the flashed image has no `mag` sensor on SPI (the image built
+from `boards/cube-orange.toml` does carry `mag1`: host test
+`the_cube_orange_image_carries_its_board_compass_on_spi`). The board
+compass now has its own H7 sensor line, shown in every state: the line
+above, or `mag spi: not in board image (N sensors, M mag)` (the flashed
+image lacks `[sensor.mag1]`: with it the Cube has 7 sensors, 2 mag), or
+`mag spi: not started (no board image)`. Its field strength is its own,
+whether or not its samples are published.
+
+Second bench run (2026-11-27, a fresh image): `mag icm20948/ak09916 spi4
+probe 19 err idle`: the ICM-20948 answered, its I2C master never finished
+a slave 4 transfer. The start now follows the sequence PX4 runs on this
+chip (DL314): `LP_CONFIG` left at its reset value (0x40) instead of 0,
+the master switched on in the same `USER_CTRL` write as its reset and
+100 ms given, gyro and accelerometer explicitly on (`PWR_MGMT_2` 0: the
+datasheet clocks the master from the gyro's rate when the gyro is on),
+and every transfer through slave 0, each read checked in its copy. A
+failed start's line is now short and carries the registers read at the
+failing check: `mag ak09916 spi4 p<N> <why> u<USER_CTRL> p<PWR_MGMT_1>
+s<I2C_MST_STATUS>` (hex; `u30 p01` is the master on and the chip awake;
+`s01` the compass not acknowledging; `s20` lost arbitration). The
+datasheet's note that `I2C_MST_RST` should only be set on a hung master
+is kept in mind: PX4 sets it at every start and so does this one.
+
+Third bench run (2026-11-27): `mag ak09916 spi4 p19 idle u00 p01 s00`:
+`PWR_MGMT_1` held its wake value, `USER_CTRL` read 0x00, so the master
+was never on. Another chip on SPI4 cannot change this chip's register
+bank (the bank is the chip's own, and every transaction is whole with
+interrupts held), so the write itself did not hold: it came right after
+the wake. The start now waits 20 ms after the wake, writes `USER_CTRL`,
+reads `REG_BANK_SEL` and `USER_CTRL` straight back, and writes it again
+(without the master reset) up to three times until the master bits hold,
+as PX4 writes its configuration until it reads back (DL314). The failure
+line ends with both read-backs, `b<REG_BANK_SEL> w<USER_CTRL>`; a
+`USER_CTRL` that never holds reads `r03=<value>`.
+
+Fourth bench run (2026-11-27, e4201ab): the start works: `mag
+icm20948/ak09916 spi4 rot 7 637 mG err 0`, then 642 mG, indoors (the
+Earth's field plus the building's; 0.2..0.6 G was the outdoor
+expectation); yaw steady at -1.80 rad (-103 deg) over 15 s on the still
+board. Not checked yet: the heading against a real compass and its sign
+when the board turns (the rotation `cw270_flip` stays unverified until
+then). The start's retries are bounded: up to three `USER_CTRL` writes
+per start, one start a second after a failure. Every status text of the
+board compass fits 50 bytes (the longest failure line is 49).
+

@@ -34,11 +34,14 @@ pub enum UartFunction {
     /// battery and the power button (Bitcraze's protocol, `oxi-crtp`).
     /// Needs both pins and the port's flow-control input.
     Syslink = 7,
+    /// MAVLink in from an ADS-B traffic receiver (`ADSB_VEHICLE`, MAVLink 1
+    /// or 2). Receive only: needs the RX pin, not the TX pin.
+    Traffic = 8,
 }
 
 impl UartFunction {
     /// Every function, in code order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::None,
         Self::Mavlink2,
         Self::Crsf,
@@ -47,6 +50,7 @@ impl UartFunction {
         Self::SmartAudio,
         Self::Tramp,
         Self::Syslink,
+        Self::Traffic,
     ];
 
     /// The name used in board files and the driver manifest.
@@ -61,6 +65,7 @@ impl UartFunction {
             Self::SmartAudio => "smartaudio",
             Self::Tramp => "tramp",
             Self::Syslink => "syslink",
+            Self::Traffic => "traffic",
         }
     }
 
@@ -101,23 +106,35 @@ pub enum Role {
     /// port is hard-wired, so `SERn_FUNC` does not offer it (its range
     /// stops at 4); the user can still turn the port off with 0.
     Syslink = 5,
+    /// ADS-B traffic receiver: its reports are passed on to the ground
+    /// station.
+    Traffic = 6,
 }
 
 impl Role {
     /// Every role, in code order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::None,
         Self::Telemetry,
         Self::Rc,
         Self::Gps,
         Self::Vtx,
         Self::Syslink,
+        Self::Traffic,
     ];
 
-    /// From a parameter value.
+    /// From a role code.
     #[must_use]
     pub fn from_code(c: i32) -> Option<Self> {
         Self::ALL.into_iter().find(|r| *r as i32 == c)
+    }
+
+    /// From a `SERn_FUNC` value: every role but [`Role::Syslink`], which
+    /// only a board file gives (its range reaches 6 for the traffic
+    /// receiver, so 5 is in it and is refused here).
+    #[must_use]
+    pub fn from_user_code(c: i32) -> Option<Self> {
+        Self::from_code(c).filter(|r| *r != Self::Syslink)
     }
 
     /// The protocol this role speaks on the wire; `rc` and `vtx` are the
@@ -132,6 +149,7 @@ impl Role {
             Self::Gps => UartFunction::Ubx,
             Self::Vtx => vtx,
             Self::Syslink => UartFunction::Syslink,
+            Self::Traffic => UartFunction::Traffic,
         }
     }
 }
@@ -147,6 +165,7 @@ impl UartFunction {
             Self::Ubx => Role::Gps,
             Self::SmartAudio | Self::Tramp => Role::Vtx,
             Self::Syslink => Role::Syslink,
+            Self::Traffic => Role::Traffic,
         }
     }
 }
@@ -223,7 +242,7 @@ pub const fn check(f: UartFunction, caps: PortCaps) -> Result<(), Incompatible> 
                 Ok(())
             }
         }
-        UartFunction::Crsf => {
+        UartFunction::Crsf | UartFunction::Traffic => {
             if !caps.rx {
                 Err(Incompatible::NeedsRx)
             } else if !normal_rx {
@@ -352,7 +371,36 @@ mod tests {
             UartFunction::Tramp
         );
         assert_eq!(Role::from_code(5), Some(Role::Syslink));
-        assert_eq!(Role::from_code(6), None);
+        assert_eq!(Role::from_code(6), Some(Role::Traffic));
+        assert_eq!(Role::from_code(7), None);
+    }
+
+    #[test]
+    fn the_user_cannot_pick_syslink_but_can_pick_the_traffic_receiver() {
+        assert_eq!(Role::from_user_code(5), None);
+        assert_eq!(Role::from_user_code(6), Some(Role::Traffic));
+        assert_eq!(Role::from_user_code(1), Some(Role::Telemetry));
+        assert_eq!(Role::from_user_code(-1), None);
+    }
+
+    #[test]
+    fn a_traffic_receiver_needs_only_a_plain_rx_pin() {
+        let rx_only = PortCaps { tx: false, ..FULL };
+        assert_eq!(check(UartFunction::Traffic, rx_only), Ok(()));
+        assert_eq!(
+            check(UartFunction::Traffic, PortCaps { rx: false, ..FULL }),
+            Err(Incompatible::NeedsRx)
+        );
+        assert_eq!(
+            check(
+                UartFunction::Traffic,
+                PortCaps {
+                    rx_inverted: true,
+                    ..FULL
+                }
+            ),
+            Err(Incompatible::RxBehindInverter)
+        );
     }
 
     #[test]
@@ -377,9 +425,10 @@ mod tests {
 
     #[test]
     fn a_port_without_flow_control_allows_what_it_did_before_syslink() {
-        // The GEPRC's ports have no flow pin: `SERn_ALLOW` stays as it was.
-        assert_eq!(allowed(FULL), 0b0111_0111);
-        assert_eq!(allowed(PortCaps { flow: true, ..FULL }), 0b1111_0111);
+        // The GEPRC's ports have no flow pin: `SERn_ALLOW` keeps its old
+        // bits, plus the traffic receiver (bit 8).
+        assert_eq!(allowed(FULL), 0b1_0111_0111);
+        assert_eq!(allowed(PortCaps { flow: true, ..FULL }), 0b1_1111_0111);
     }
 
     #[test]

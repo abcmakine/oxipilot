@@ -44,6 +44,8 @@ struct Scenario {
     mag_override: Option<Vec3>,
     /// No GNSS fix arrives (the receiver is gone).
     gnss_off: bool,
+    /// No magnetometer sample arrives (no compass).
+    mag_off: bool,
     /// Added to the GNSS velocity (a receiver that contradicts the IMU).
     gnss_vel_offset: Vec3,
 }
@@ -66,6 +68,7 @@ impl Scenario {
             mag_disturbance: Quat::IDENTITY,
             mag_override: None,
             gnss_off: false,
+            mag_off: false,
             gnss_vel_offset: Vec3::ZERO,
         }
     }
@@ -129,7 +132,11 @@ impl Scenario {
         let k = self.k;
         let input = Inputs {
             imu: &imu,
-            mag: if k.is_multiple_of(10) { &mag } else { &[] },
+            mag: if k.is_multiple_of(10) && !self.mag_off {
+                &mag
+            } else {
+                &[]
+            },
             baro: if k.is_multiple_of(20) { &baro } else { &[] },
             gnss: if k.is_multiple_of(100) && !self.gnss_off {
                 &gnss
@@ -174,6 +181,22 @@ impl Scenario {
     fn run(&mut self, est: &mut Estimator, n: u64) {
         for _ in 0..n {
             let _ = self.step(est, Vec3::ZERO, Vec3::ZERO);
+        }
+    }
+
+    /// `n` steps in which the vehicle moves as in [`Self::step`] but no
+    /// sample reaches the filter (an IMU gap; the filter is not stepped).
+    fn skip(&mut self, omega: Vec3, a_ned: Vec3, n: u64) {
+        let dt = DT_US as f32 * 1e-6;
+        for _ in 0..n {
+            self.truth.q = self
+                .truth
+                .q
+                .compose(Quat::from_rotvec(omega * dt))
+                .normalize();
+            self.truth.p = self.truth.p + self.truth.v * dt + a_ned * (0.5 * dt * dt);
+            self.truth.v += a_ned * dt;
+            self.k += 1;
         }
     }
 }
@@ -326,6 +349,153 @@ fn initialization_without_a_magnetometer_has_invalid_heading_and_valid_tilt() {
     assert!(f.initialized && f.attitude_valid);
     assert!(!f.heading_valid);
     assert!(!f.horizontal_position_valid && !f.vertical_valid);
+}
+
+/// The yaw of the estimate, rad.
+fn est_yaw(est: &Estimator) -> f32 {
+    est.nav.q.to_euler().z
+}
+
+/// A board on the bench without a compass: still, a small tilt, a gyro
+/// bias, sensor noise, the barometer, no GNSS, on the ground.
+fn no_compass_bench(yaw_true: f32) -> (Scenario, Estimator) {
+    let q = Quat::from_euler(0.04, -0.03, yaw_true);
+    let bg = Vec3::new(0.004, -0.003, 0.002);
+    let ba = Vec3::new(0.05, -0.04, 0.08);
+    let mut sc = Scenario::new(q, bg, ba, true);
+    sc.mag_off = true;
+    sc.gnss_off = true;
+    let mut est = Estimator::new(EstimatorConfig::default());
+    est.set_ground_hint(true);
+    (sc, est)
+}
+
+#[test]
+fn without_a_compass_the_yaw_starts_at_zero_and_only_the_gyro_moves_it() {
+    // Bench, 2026-11-27: each boot of a board without a compass reported
+    // another yaw. PX4's EKF2 starts at a yaw of about zero and, with no
+    // heading source, only integrates the gyro.
+    for yaw_true in [-2.5, 0.0, 1.3] {
+        let (mut sc, mut est) = no_compass_bench(yaw_true);
+        sc.run(&mut est, 300);
+        assert!(est.is_initialized());
+        let start = est_yaw(&est);
+        assert!(start.abs() < 1e-3, "start yaw {start}");
+        // What the gyro alone turns the yaw by: the rest of the gyro bias
+        // the start window's mean left (the vehicle does not turn; at this
+        // tilt the body z is the world z within 0.1 %).
+        let mut by_gyro = 0.0;
+        #[allow(clippy::cast_precision_loss, reason = "test constant")]
+        let dt = DT_US as f32 * 1e-6;
+        for k in 1..=60_000u32 {
+            by_gyro += (sc.truth.bg.z - est.nav.bg.z) * dt;
+            let _ = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+            if k % 1000 == 0 {
+                // Beyond the gyro, nothing turns it: the barometer, the
+                // zero-velocity and fixed-position pseudo-measurements
+                // turned it by 0.05 rad in 60 s and 0.15 rad in 100 s
+                // before (2026-11-27).
+                let other = wrap_pi(est_yaw(&est) - start) - by_gyro;
+                assert!(
+                    other.abs() < 0.003,
+                    "yaw {} from {start}, {by_gyro} of it the gyro's, at {} s",
+                    est_yaw(&est),
+                    k / 1000
+                );
+            }
+        }
+        // The gyro's own part stays small.
+        assert!(by_gyro.abs() < 0.05, "{by_gyro}");
+        let f = est.state(sc.t()).flags;
+        assert!(f.attitude_valid && !f.heading_valid);
+        assert!(!est.yaw_aligned());
+    }
+}
+
+#[test]
+fn a_compass_at_the_start_aligns_the_yaw_at_once() {
+    let q = Quat::from_euler(0.02, -0.01, 2.0);
+    let mut sc = Scenario::new(q, Vec3::ZERO, Vec3::ZERO, false);
+    sc.gnss_off = true;
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 300);
+    assert!(est.yaw_aligned());
+    assert!(est.state(sc.t()).flags.heading_valid);
+    assert!(heading_error(&est, &sc.truth) < 2e-3);
+}
+
+#[test]
+fn a_compass_that_starts_late_resets_the_yaw_to_its_heading_and_aligns_it() {
+    let (mut sc, mut est) = no_compass_bench(1.3);
+    sc.run(&mut est, 5000);
+    assert!(est.is_initialized() && !est.yaw_aligned());
+    assert!(est_yaw(&est).abs() < 0.01);
+    sc.mag_off = false;
+    let mut reset = None;
+    for _ in 0..20 {
+        let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+        if rep.heading_reset {
+            reset = Some(rep.heading_delta_rad);
+        }
+    }
+    // The core turns its held heading by the reported change.
+    let d = reset.expect("the first compass sample resets the yaw");
+    assert!((d - 1.3).abs() < 0.05, "change {d}");
+    assert!(est.yaw_aligned());
+    assert!(est.state(sc.t()).flags.heading_valid);
+    assert!(
+        wrap_pi(est_yaw(&est) - 1.3).abs() < 0.05,
+        "{}",
+        est_yaw(&est)
+    );
+}
+
+#[test]
+fn without_a_compass_gnss_at_rest_does_not_turn_the_heading() {
+    let q = Quat::from_euler(0.03, 0.02, 0.9);
+    let mut sc = Scenario::new(q, Vec3::new(0.003, 0.002, -0.001), Vec3::ZERO, true);
+    sc.mag_off = true;
+    let mut est = Estimator::new(EstimatorConfig::default());
+    est.set_ground_hint(true);
+    sc.run(&mut est, 2000);
+    let start = est_yaw(&est);
+    sc.run(&mut est, 30_000);
+    // The gyro bias left after the start window is under 1e-3 rad/s here.
+    assert!(wrap_pi(est_yaw(&est) - start).abs() < 0.03);
+    assert!(!est.yaw_aligned());
+    let f = est.state(sc.t()).flags;
+    assert!(f.horizontal_position_valid && !f.heading_valid);
+}
+
+#[test]
+fn without_a_compass_gnss_in_motion_corrects_the_heading_but_does_not_align_it() {
+    // PX4's EKF2: GNSS aiding while moving makes the heading observable
+    // (it is corrected), but only a heading source, or its yaw estimator
+    // (GNSS velocity against the IMU, not here), sets `yaw_align`; the
+    // position modes stay unavailable.
+    let q = Quat::from_euler(0.0, 0.0, 0.9);
+    let mut sc = Scenario::new(q, Vec3::ZERO, Vec3::ZERO, false);
+    sc.mag_off = true;
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 2000);
+    assert!(est.is_initialized() && !est.yaw_aligned());
+    for k in 0..20_000u32 {
+        // Accelerate north and west in turn, then back (enough not to
+        // look still): a heading error shows in the GNSS velocity.
+        let a = match (k / 1000) % 4 {
+            0 => Vec3::new(3.0, 0.0, 0.0),
+            1 => Vec3::new(0.0, -3.0, 0.0),
+            2 => Vec3::new(-3.0, 0.0, 0.0),
+            _ => Vec3::new(0.0, 3.0, 0.0),
+        };
+        let _ = sc.step(&mut est, Vec3::ZERO, a);
+    }
+    let err = heading_error(&est, &sc.truth);
+    assert!(err < 0.1, "heading error {err}");
+    assert!(!est.yaw_aligned());
+    let f = est.state(sc.t()).flags;
+    assert!(!f.heading_valid && !f.supports_position_control());
+    assert!(f.horizontal_position_valid);
 }
 
 // -------------------------------------------------------- convergence, health
@@ -744,6 +914,197 @@ fn gyro_saturation_invalidates_attitude_then_it_converges_again() {
     sc.run(&mut est, 10_000);
     assert!(est.state(sc.t()).flags.supports_attitude_control());
     assert!(heading_error(&est, &sc.truth) < 0.05);
+}
+
+/// One still, level IMU sample stamped `stamp_us`, given to the filter in
+/// the step at `step_us`.
+fn still_sample(est: &mut Estimator, step_us: u64, stamp_us: u64) {
+    let imu = [ImuSample {
+        t: Timestamp::from_micros(stamp_us),
+        id: SensorId(0),
+        gyro_rps: Vec3::ZERO,
+        accel_mps2: Vec3::new(0.0, 0.0, -G),
+        temp_c: 25.0,
+        gyro_clipped: false,
+        accel_clipped: false,
+    }];
+    let _ = est.update(Timestamp::from_micros(step_us), &Inputs::with_imu(&imu));
+}
+
+#[test]
+fn a_silent_imu_is_silent_after_50_ms_and_its_attitude_stale_after_a_second() {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    assert!(est.imu_silent(sc.t()), "never seen is silent");
+    sc.run(&mut est, 5000);
+    let last = sc.k - 1;
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+    assert!(!est.imu_silent(sc.t()));
+    // The steps go on, the samples do not: silent past the gap the filter
+    // integrates sample by sample (50 ms); the attitude is the last one,
+    // valid until it is a second old (PX4's stale attitude), not after.
+    let before = est.nav;
+    for k in 1..=1100u64 {
+        let t = Timestamp::from_micros((last + k) * DT_US);
+        let _ = est.update(t, &Inputs::empty());
+        let f = est.state(t).flags;
+        assert_eq!(f.attitude_valid, k <= 1000, "{k} ms after the last sample");
+        assert_eq!(est.imu_silent(t), k > 50);
+        assert_eq!(est.imu_age_us(t), i64::try_from(k * DT_US).unwrap_or(0));
+    }
+    assert_eq!(est.nav.q, before.q, "silence turns nothing");
+    assert!(est.covariance().cholesky().is_some());
+}
+
+#[test]
+fn a_short_gap_at_rest_keeps_the_attitude_and_a_long_one_does_not() {
+    let gap = |ms: u64| {
+        let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+        let mut est = Estimator::new(EstimatorConfig::default());
+        sc.run(&mut est, 5000);
+        assert!(est.state(sc.t()).flags.supports_attitude_control());
+        sc.k += ms;
+        let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+        assert!(!rep.diverged);
+        assert!(!est.imu_silent(sc.t()), "the sensor answers again");
+        assert!(est.nav.is_finite() && est.covariance().cholesky().is_some());
+        (est, sc)
+    };
+    // A gap the filter integrates across (40 ms), and gaps at rest up to
+    // about 350 ms: what they may hide (5 deg/s for their length) leaves
+    // the tilt within its limit. The flight goes on.
+    for ms in [40, 60, 100, 150, 300] {
+        let (est, sc) = gap(ms);
+        assert!(
+            est.state(sc.t()).flags.supports_attitude_control(),
+            "{ms} ms"
+        );
+    }
+    // Close to half a second may hide more than the limit: not valid, and
+    // the filter's own check brings it back, on measurements.
+    let (mut est, mut sc) = gap(450);
+    assert!(!est.state(sc.t()).flags.attitude_valid);
+    sc.run(&mut est, 10_000);
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+}
+
+/// A vehicle flying a level circle at 5 m/s, turning at `w0` rad/s, loses
+/// its IMU samples for `gap_ms` while its rate goes linearly to `w1`, then
+/// flies on at `w1`. Returns whether the attitude is valid on the first
+/// sample after the gap, and how many ms it then takes to be valid again.
+fn gap_in_a_turn(w0: f32, w1: f32, gap_ms: u64) -> (bool, Option<u64>) {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    sc.truth.v = Vec3::new(5.0, 0.0, 0.0);
+    let circ = |sc: &Scenario, w: f32| Vec3::new(-w * sc.truth.v.y, w * sc.truth.v.x, 0.0);
+    for _ in 0..10_000 {
+        let a = circ(&sc, w0);
+        let _ = sc.step(&mut est, Vec3::new(0.0, 0.0, w0), a);
+    }
+    assert!(est.state(sc.t()).flags.supports_attitude_control());
+    for i in 0..gap_ms {
+        #[allow(clippy::cast_precision_loss, reason = "test")]
+        let w = w0 + (w1 - w0) * (i as f32 + 0.5) / gap_ms as f32;
+        let a = circ(&sc, w);
+        sc.skip(Vec3::new(0.0, 0.0, w), a, 1);
+    }
+    let a = circ(&sc, w1);
+    let _ = sc.step(&mut est, Vec3::new(0.0, 0.0, w1), a);
+    assert!(est.nav.is_finite() && est.covariance().cholesky().is_some());
+    let valid = est.state(sc.t()).flags.attitude_valid;
+    if valid {
+        return (true, Some(0));
+    }
+    for k in 1..30_000u64 {
+        let a = circ(&sc, w1);
+        let _ = sc.step(&mut est, Vec3::new(0.0, 0.0, w1), a);
+        if est.state(sc.t()).flags.supports_attitude_control() {
+            return (false, Some(k));
+        }
+    }
+    (false, None)
+}
+
+#[test]
+fn in_a_turn_a_gap_costs_what_the_change_of_rate_in_it_may_hide() {
+    // A steady turn: the gap is turned through at the measured rate, and
+    // only the margin counts, as at rest.
+    assert_eq!(gap_in_a_turn(1.0, 1.0, 60), (true, Some(0)));
+    assert_eq!(gap_in_a_turn(1.0, 1.0, 300), (true, Some(0)));
+    // The rate changed by 1 rad/s across 100 ms: half of it, plus the
+    // margin, over the gap is more than the tilt's limit.
+    assert!(!gap_in_a_turn(0.0, 1.0, 100).0);
+}
+
+#[test]
+fn after_a_long_gap_in_a_turn_the_attitude_is_back_within_a_quarter_second() {
+    // In motion (5 m/s on a circle), the measurements bring the attitude
+    // back; the longest of these took about 100 ms when written (DL267).
+    for (w0, w1, ms) in [
+        (1.0, 1.0, 500),
+        (1.0, 1.0, 900),
+        (0.0, 1.0, 300),
+        (0.0, 1.0, 900),
+        (1.0, 0.0, 600),
+    ] {
+        let (valid, back) = gap_in_a_turn(w0, w1, ms);
+        assert!(!valid, "{w0} -> {w1} rad/s over {ms} ms");
+        let back = back.expect("it comes back");
+        assert!(back <= 250, "{w0} -> {w1} rad/s over {ms} ms: {back} ms");
+    }
+}
+
+#[test]
+fn a_sample_stamped_in_the_future_is_refused_and_does_not_mute_the_imu() {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 2000);
+    let now = sc.k * DT_US;
+    let before = est.nav;
+    // Stamped ten seconds ahead of the step that brings it.
+    still_sample(&mut est, now, now + 10_000_000);
+    assert_eq!(est.nav, before, "the future sample did not enter");
+    assert_eq!(est.imu_future_stamps(), 1, "and it is counted");
+    // The samples after it are taken as before: the attitude stays valid
+    // and the filter keeps integrating (a turn shows).
+    sc.k += 1;
+    for _ in 0..200 {
+        let _ = sc.step(&mut est, Vec3::new(0.0, 0.0, 0.5), Vec3::ZERO);
+    }
+    let t = sc.t();
+    assert!(!est.imu_silent(t));
+    assert!(est.state(t).flags.supports_attitude_control());
+    assert!(heading_error(&est, &sc.truth) < 0.02);
+}
+
+#[test]
+fn a_stamp_that_does_not_advance_is_not_a_sign_of_life() {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 2000);
+    let last = (sc.k - 1) * DT_US;
+    // A driver that repeats its last sample for ever: silent after 50 ms,
+    // and its attitude stale after a second, as with no sample at all.
+    for k in 1..=1001u64 {
+        still_sample(&mut est, last + k * DT_US, last);
+        let t = Timestamp::from_micros(last + k * DT_US);
+        assert_eq!(est.imu_silent(t), k > 50);
+    }
+    let t = Timestamp::from_micros(last + 1001 * DT_US);
+    assert!(!est.state(t).flags.attitude_valid);
+}
+
+#[test]
+fn a_restart_of_the_filter_does_not_forget_when_the_imu_answered() {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 2000);
+    let _ = est.cov.set(0, 0, f32::NAN);
+    let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+    assert!(rep.diverged);
+    assert!(!est.imu_silent(sc.t()), "the sensor did not go silent");
+    assert!(!est.state(sc.t()).flags.attitude_valid);
 }
 
 fn some_nav() -> Nav {

@@ -95,6 +95,18 @@ fn overlong_length_is_rejected_without_reading_past_the_buffer() {
 }
 
 #[test]
+fn a_start_byte_read_as_an_overlong_length_still_starts_the_real_frame() {
+    // A false start (start bytes and a type in noise), then a real frame:
+    // its first start byte lands where the length would be.
+    let mut stream = vec![0xBC, 0xCF, 0x00];
+    let f = pm::shutdown_ack();
+    stream.extend(encoded(&f));
+    let mut p = Parser::new();
+    assert_eq!(feed(&mut p, &stream), [f]);
+    assert_eq!(p.stats().too_long, 1);
+}
+
+#[test]
 fn random_bytes_never_panic() {
     // xorshift: deterministic pseudo-random garbage.
     let mut x: u32 = 0x1234_5678;

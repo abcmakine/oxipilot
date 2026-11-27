@@ -27,6 +27,10 @@
 
 /// The MAVLink 2 start byte.
 pub const STX_V2: u8 = 0xFD;
+/// The MAVLink 1 start byte (read only by [`TrafficParser`]).
+pub const STX_V1: u8 = 0xFE;
+/// MAVLink 1 header length (STX included): STX, len, seq, sysid, compid, msgid.
+const HEADER_LEN_V1: usize = 6;
 /// Header length (STX included).
 pub const HEADER_LEN: usize = 10;
 /// The largest frame (unsigned): header + 255 payload + CRC.
@@ -192,11 +196,26 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
 /// A corrupt or unknown frame is skipped and the next `0xFD` is searched for;
 /// the number of skipped bytes is reported ([`Parser::dropped`]). There is no
 /// allocation.
-pub struct Parser {
+///
+/// `TRAFFIC` (see [`TrafficParser`]) also reads MAVLink 1 frames and
+/// `ADSB_VEHICLE`, for a traffic receiver's port; the ground station links
+/// use `Parser` (MAVLink 2, the messages of [`known_crc_extra`]), whose
+/// code the traffic paths do not reach.
+pub struct Parser<const TRAFFIC: bool = false> {
     buf: [u8; MAX_FRAME_LEN + 13],
     n: usize,
     dropped: u32,
+    /// `TRAFFIC` only (never written otherwise): frames of an unknown
+    /// message skipped whole, frames whose CRC failed, and the last of
+    /// either (start byte << 24 | message id, bit 23 set for a CRC failure).
+    unknown: u32,
+    crc_failed: u32,
+    last_rejected: u32,
 }
+
+/// The parser of a traffic receiver's port: MAVLink 1 and 2, the known
+/// messages and `ADSB_VEHICLE`.
+pub type TrafficParser = Parser<true>;
 
 impl Default for Parser {
     fn default() -> Self {
@@ -208,10 +227,39 @@ impl Parser {
     /// An empty parser.
     #[must_use]
     pub const fn new() -> Self {
+        Self::empty()
+    }
+}
+
+impl TrafficParser {
+    /// An empty parser for a traffic receiver's port.
+    #[must_use]
+    pub const fn traffic() -> Self {
+        Self::empty()
+    }
+}
+
+impl<const TRAFFIC: bool> Parser<TRAFFIC> {
+    const fn empty() -> Self {
         Self {
             buf: [0; MAX_FRAME_LEN + 13],
             n: 0,
             dropped: 0,
+            unknown: 0,
+            crc_failed: 0,
+            last_rejected: 0,
+        }
+    }
+
+    const fn is_stx(b: u8) -> bool {
+        b == STX_V2 || (TRAFFIC && b == STX_V1)
+    }
+
+    const fn extra(msgid: u32) -> Option<u8> {
+        match known_crc_extra(msgid) {
+            Some(e) => Some(e),
+            None if TRAFFIC && msgid == AdsbVehicle::ID => Some(AdsbVehicle::CRC_EXTRA),
+            None => None,
         }
     }
 
@@ -219,6 +267,44 @@ impl Parser {
     #[must_use]
     pub const fn dropped(&self) -> u32 {
         self.dropped
+    }
+
+    /// Traffic port only: frames of a message this parser does not know,
+    /// skipped whole (a receiver's own status messages land here).
+    #[must_use]
+    pub const fn unknown(&self) -> u32 {
+        self.unknown
+    }
+
+    /// Traffic port only: frames whose CRC failed (a known message id with
+    /// another definition, or a corrupt frame).
+    #[must_use]
+    pub const fn crc_failed(&self) -> u32 {
+        self.crc_failed
+    }
+
+    /// Traffic port only: the last frame skipped or refused, as (start
+    /// byte, message id, CRC failed); `None` before the first.
+    #[must_use]
+    pub const fn last_rejected(&self) -> Option<(u8, u32, bool)> {
+        let v = self.last_rejected;
+        if v == 0 {
+            return None;
+        }
+        Some(((v >> 24) as u8, v & 0x7F_FFFF, v & 0x80_0000 != 0))
+    }
+
+    fn reject(&mut self, msgid: u32, crc_failed: bool) {
+        if TRAFFIC {
+            if crc_failed {
+                self.crc_failed = self.crc_failed.wrapping_add(1);
+            } else {
+                self.unknown = self.unknown.wrapping_add(1);
+            }
+            self.last_rejected = (u32::from(self.buf[0]) << 24)
+                | (msgid & 0x7F_FFFF)
+                | if crc_failed { 0x80_0000 } else { 0 };
+        }
     }
 
     /// Bytes held for a frame not complete yet (0: between frames).
@@ -229,7 +315,7 @@ impl Parser {
 
     /// Adds a byte; returns the completed valid frame.
     pub fn push(&mut self, b: u8) -> Option<Frame> {
-        if self.n == 0 && b != STX_V2 {
+        if self.n == 0 && !Self::is_stx(b) {
             self.dropped = self.dropped.saturating_add(1);
             return None;
         }
@@ -248,6 +334,7 @@ impl Parser {
             match self.try_frame() {
                 Step::Frame(f) => return Some(f),
                 Step::NeedMore => return None,
+                Step::Skipped => {}
                 // Wrong sync: shift by one byte and rescan the buffer at
                 // once (complete frames may already be inside).
                 Step::Bad => self.resync(1),
@@ -267,6 +354,7 @@ impl Parser {
             match self.try_frame() {
                 Step::Frame(f) => return Some(f),
                 Step::NeedMore if self.n == 0 => return None,
+                Step::Skipped => {}
                 Step::NeedMore | Step::Bad => self.resync(1),
             }
         }
@@ -275,6 +363,9 @@ impl Parser {
     fn try_frame(&mut self) -> Step {
         if self.n == 0 {
             return Step::NeedMore;
+        }
+        if TRAFFIC && self.buf[0] == STX_V1 {
+            return self.try_frame_v1();
         }
         if self.buf[0] != STX_V2 {
             return Step::Bad;
@@ -288,16 +379,27 @@ impl Parser {
         } else {
             0
         };
+        if self.buf[2] & !INCOMPAT_SIGNED != 0 {
+            // MAVLink 2: a frame with an incompatibility flag the receiver
+            // does not know is not to be read.
+            return Step::Bad;
+        }
         let total = HEADER_LEN + len + 2 + sig;
         if self.n < total {
             return Step::NeedMore;
         }
         let msgid = u32::from_le_bytes([self.buf[7], self.buf[8], self.buf[9], 0]);
-        let ok = known_crc_extra(msgid).is_some_and(|extra| {
-            let c = crc_accumulate(extra, crc(&self.buf[1..HEADER_LEN + len]));
-            c.to_le_bytes() == [self.buf[HEADER_LEN + len], self.buf[HEADER_LEN + len + 1]]
-        });
-        if !ok {
+        let Some(extra) = Self::extra(msgid) else {
+            // A message this build does not know cannot be checked. Stepping
+            // one byte into it takes an STX inside its payload for a header
+            // and waits for the length that claims, holding back the frames
+            // behind it. A frame-shaped run followed by the next STX is
+            // dropped whole; the byte after it decides.
+            return self.skip_unknown(total, msgid);
+        };
+        let c = crc_accumulate(extra, crc(&self.buf[1..HEADER_LEN + len]));
+        if c.to_le_bytes() != [self.buf[HEADER_LEN + len], self.buf[HEADER_LEN + len + 1]] {
+            self.reject(msgid, true);
             return Step::Bad;
         }
         let mut payload = [0u8; 255];
@@ -318,13 +420,69 @@ impl Parser {
         Step::Frame(f)
     }
 
+    /// An unknown message of `total` bytes: dropped whole when the next
+    /// byte starts a frame, else a wrong sync.
+    fn skip_unknown(&mut self, total: usize, msgid: u32) -> Step {
+        match self.buf[..self.n].get(total) {
+            // (A frame that fills the buffer has no byte after it.)
+            None if total < self.buf.len() => Step::NeedMore,
+            Some(&b) if Self::is_stx(b) => {
+                self.reject(msgid, false);
+                self.dropped = self.dropped.saturating_add(1);
+                self.buf.copy_within(total..self.n, 0);
+                self.n -= total;
+                Step::Skipped
+            }
+            _ => Step::Bad,
+        }
+    }
+
+    /// A MAVLink 1 frame at the start of the buffer: the payload is never
+    /// truncated, the message id is one byte, there are no flags.
+    fn try_frame_v1(&mut self) -> Step {
+        if self.n < HEADER_LEN_V1 {
+            return Step::NeedMore;
+        }
+        let len = usize::from(self.buf[1]);
+        let total = HEADER_LEN_V1 + len + 2;
+        if self.n < total {
+            return Step::NeedMore;
+        }
+        let msgid = u32::from(self.buf[5]);
+        let Some(extra) = Self::extra(msgid) else {
+            return self.skip_unknown(total, msgid);
+        };
+        let end = HEADER_LEN_V1 + len;
+        let c = crc_accumulate(extra, crc(&self.buf[1..end]));
+        if c.to_le_bytes() != [self.buf[end], self.buf[end + 1]] {
+            self.reject(msgid, true);
+            return Step::Bad;
+        }
+        let mut payload = [0u8; 255];
+        payload[..len].copy_from_slice(&self.buf[HEADER_LEN_V1..end]);
+        let f = Frame {
+            seq: self.buf[2],
+            from: Endpoint {
+                sysid: self.buf[3],
+                compid: self.buf[4],
+            },
+            msgid,
+            payload,
+            len: self.buf[1],
+        };
+        let rest = self.n - total;
+        self.buf.copy_within(total..self.n, 0);
+        self.n = rest;
+        Step::Frame(f)
+    }
+
     fn resync(&mut self, skip: usize) {
         let skip = skip.min(self.n);
         self.dropped = self.dropped.saturating_add(1);
         self.buf.copy_within(skip..self.n, 0);
         self.n -= skip;
         // Discard up to the next STX in the remaining bytes.
-        let next = self.buf[..self.n].iter().position(|&b| b == STX_V2);
+        let next = self.buf[..self.n].iter().position(|&b| Self::is_stx(b));
         match next {
             Some(i) => {
                 self.dropped = self
@@ -351,6 +509,8 @@ impl Parser {
 enum Step {
     Frame(Frame),
     NeedMore,
+    /// An unknown message was dropped whole: look again.
+    Skipped,
     Bad,
 }
 
@@ -509,7 +669,7 @@ impl SysStatus {
         let ca = current_a
             .filter(|a| a.is_finite())
             .map_or(-1, |a| (a * 100.0 + 0.5).clamp(0.0, 32_767.0) as i16);
-        let present = if voltage_v.is_some() {
+        let present = if mv != u16::MAX {
             Self::SENSOR_BATTERY
         } else {
             0
@@ -819,14 +979,18 @@ impl ManualControl {
     /// The joystick as four RC channels (AETR, µs, 1000..2000): roll from
     /// `y`, pitch from `x` (forward = stick up), throttle from `z`
     /// (0..1000), yaw from `r` (clockwise). Out-of-range axes are clamped.
+    /// An axis at `i16::MAX` is MAVLink's "this axis is invalid": it reads
+    /// as the stick let go (centred; the throttle at the bottom), never as
+    /// full deflection.
     #[must_use]
     pub fn sticks(&self) -> [u16; 4] {
         let ch = |v: i32| u16::try_from(v.clamp(1000, 2000)).unwrap_or(1500);
+        let axis = |v: i16| if v == i16::MAX { 0 } else { i32::from(v) };
         [
-            ch(1500 + i32::from(self.y) / 2),
-            ch(1500 + i32::from(self.x) / 2),
-            ch(1000 + i32::from(self.z)),
-            ch(1500 + i32::from(self.r) / 2),
+            ch(1500 + axis(self.y) / 2),
+            ch(1500 + axis(self.x) / 2),
+            ch(1000 + axis(self.z)),
+            ch(1500 + axis(self.r) / 2),
         ]
     }
 }
@@ -1252,6 +1416,11 @@ msg!(
 );
 
 pub mod logging;
+mod traffic;
+pub use traffic::{
+    AdsbVehicle, Callsign, Heard, MAV_TYPE_ADSB, PRESENCE_TIMEOUT_MS, Presence, Receiver,
+    adsb_flags,
+};
 
 /// `MAV_SEVERITY` values.
 pub mod severity {

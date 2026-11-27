@@ -236,8 +236,18 @@ fn run_scenarios(path: &Path, log: Option<&Path>) -> ExitCode {
         match scenario::run(&sc, w) {
             Ok(r) => {
                 print!("{}: {r}", f.display());
-                if !r.passed() {
-                    failed.push(f);
+                match r.verdict() {
+                    scenario::Verdict::Passed => {}
+                    scenario::Verdict::Failed => failed.push(f),
+                    // The checks looked at nothing that could have failed
+                    // them: not a pass, and not the core's failure.
+                    scenario::Verdict::NoEvidence => {
+                        eprintln!(
+                            "{}: invalid scenario: a check without evidence",
+                            f.display()
+                        );
+                        invalid.push(f);
+                    }
                 }
             }
             Err(e) => {
