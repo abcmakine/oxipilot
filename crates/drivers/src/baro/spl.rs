@@ -470,11 +470,7 @@ mod tests {
         let mut d = spl06::Driver::new(TraceI2c::new(&trace, 0x76), 0x76, SensorId(1));
         d.init().unwrap();
         let s = d.read(Timestamp::from_micros(3)).unwrap();
-        assert!(
-            (s.pressure_pa - 93_556.41).abs() < 0.5,
-            "{}",
-            s.pressure_pa
-        );
+        assert!((s.pressure_pa - 93_556.41).abs() < 0.5, "{}", s.pressure_pa);
         assert!((s.temp_c - 24.987_556).abs() < 1e-3);
         assert_eq!((s.id, s.t), (SensorId(1), Timestamp::from_micros(3)));
         assert_eq!(d.release().finish(), Ok(()));
@@ -491,11 +487,7 @@ mod tests {
         let mut d = spa06::Driver::new(TraceI2c::new(&trace, 0x77), 0x77, SensorId(0));
         d.init().unwrap();
         let s = d.read(Timestamp::ZERO).unwrap();
-        assert!(
-            (s.pressure_pa - 93_555.6).abs() < 0.5,
-            "{}",
-            s.pressure_pa
-        );
+        assert!((s.pressure_pa - 93_555.6).abs() < 0.5, "{}", s.pressure_pa);
         assert_eq!(d.release().finish(), Ok(()));
     }
 

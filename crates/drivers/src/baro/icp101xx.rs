@@ -303,11 +303,7 @@ mod tests {
             Err(DriverError::DataNotReady)
         );
         let s = d.read(Timestamp::from_micros(25_000)).unwrap();
-        assert!(
-            (s.pressure_pa - 96_211.86).abs() < 2.0,
-            "{}",
-            s.pressure_pa
-        );
+        assert!((s.pressure_pa - 96_211.86).abs() < 2.0, "{}", s.pressure_pa);
         assert!((s.temp_c - 24.427_49).abs() < 1e-3);
         assert_eq!((s.id, s.t), (SensorId(2), Timestamp::from_micros(25_000)));
         assert_eq!(d.release().finish(), Ok(()));
