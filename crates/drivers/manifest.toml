@@ -173,6 +173,12 @@ bus    = "i2c"
 tier   = 1
 other_buses = ["spi"]
 
+[[baro]]
+id     = "mpl3115a2"
+module = "baro::mpl3115a2"
+bus    = "i2c"
+tier   = 1
+
 [[mag]]
 id     = "qmc5883l"
 module = "mag::qmc5883l"
