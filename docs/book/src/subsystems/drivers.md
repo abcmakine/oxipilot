@@ -623,7 +623,8 @@ refused arm means the ESCs did not answer: set `MOT_BIDIR` 0 and report.
 
 A board whose `[out.motor] protocol` is `brushed` drives each motor's
 transistor straight from a timer pin (the Crazyflie 2.1, ADR-0024 §7);
-`motors.rs` picks this driver from the protocol alone. With no ESC in
+the output stage (`motors.rs`, [Outputs](outputs.md)) puts these outputs
+on its timer-PWM driver by their protocol. With no ESC in
 between, 0 % duty is the only safe state, and the flight controller
 alone holds it:
 
@@ -672,14 +673,15 @@ Nothing of this has run on a board (host tests and builds only).
 `crates/firmware/src/motors.rs`, with the rules in the core
 (`core_autopilot::params::motor_outputs`):
 
-- **Which motor an output drives** is `OUTn_FUNC` (n = the board's M1..M8):
-  -1 board default, 0 none, 1..8 the motor position of the frame (quad X:
+- **Which motor an output drives** is `OUTn_FUNC` (n = OUT1..OUT16 in the
+  board image's order, [Outputs](outputs.md)):
+  -1 board default, 0 none, 1..12 the motor position of the frame (quad X:
   1 front right, 2 rear left, 3 front left, 4 rear right; the core's
   allocation order). The default maps Betaflight's printed numbering (M1
   rear right, M2 front right, M3 rear left, M4 front left); on the other
   frames output n drives motor n (ADR-0016). The core refuses to arm
   (`MotorOutputs`) unless every motor of the frame has exactly one output
-  and none is beyond the board's motor outputs.
+  and none is beyond the board's driven outputs.
 - **Spin direction** is `MOT_REV`, a bit per output. While disarmed the
   firmware sends a burst of ten "normal"/"reversed" commands every 2 s:
   ESCs are usually powered after the board (USB first, battery later).

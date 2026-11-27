@@ -25,6 +25,59 @@ one timer across every `[out.*]` group.
 The Cube's eight MAIN outputs belong to its IO co-processor and get
 OUT7..OUT14 when it is driven (ADR-0048 AO8).
 
+## Output functions (ADR-0048 AO2)
+
+Every output has one function, `OUTn_FUNC` (n = 1..16, read at boot,
+`DISARMED_ONLY`): -1 the board default, 0 none, 1..12 the motor at that
+frame position of `FRAME_TYPE`. A board with fewer outputs has all
+sixteen parameters and ignores the rest. The servo codes (33..) and the
+per-output values (`OUTn_DIS/MIN/MAX/FAIL`, `OUT_REV`) are AO4; the
+protocol per timer group (`OUT_TIMk`) AO3.
+
+The core sees no pin (ADR-0003): its config carries `board_outputs` (the
+outputs the stage drives) and `board_functions`, the board file's default
+function per output (a motor pin its `positions` entry or 0 for the
+frame's default, a servo pin servo *k*, code 33 + k - 1).
+`params::motor_outputs_valid` resolves -1 through it at arming and
+refuses (`MotorOutputs`) when a frame position has no output or two, an
+output names a motor position the frame lacks, or a motor is on an output
+past the board's. A function that is not a motor is not counted.
+
+## The output stage
+
+`crates/firmware/src/motors.rs`, resolved once at boot from the board
+image (`oxi_drivers::esc::plan`, host-tested): per output its driver and
+its place there, with at most one DShot instance (one bit rate, the first
+DShot output's; another rate waits for AO3 and that output stays silent)
+and one timer-PWM instance for brushed, PWM and OneShot125 outputs. An
+output that cannot be driven leaves a gap; nothing after it moves. Each
+control step is one plain index loop over the table (ADR-0026), then each
+driver's write: DShot frames from `dshot::esc_frames` as before (the
+motor test, beeps and `MOT_REV` direction bursts mapped to the DShot
+instance's order), brushed duty from `brushed::duties`, and a pulse from
+`oxi_drivers::esc::pulse::pulse_us`.
+
+Pulse outputs (`pwm`, `oneshot125`) run their timer at a tick that makes
+the compare value the PWM-equivalent microseconds: 1 MHz for PWM (the
+board file's `pwm_hz`, else 400 Hz), 8 MHz at 1 kHz for OneShot125
+(125..250 us). A timer clock that is not a whole multiple of the tick is
+refused at boot and those outputs stay silent (a F405 APB1 timer cannot
+run OneShot125). Disarmed every pulse output is 1000 us, except the motor
+test's one output (1000 us + throttle); armed a motor command `[0, 1]` is
+1000..2000 us, a non-finite one 1000 us, an output without a motor
+1000 us. The timers start with every compare at 0: no pulse until the
+first step writes 1000 us; the panic handler turns them off again
+(`pwm::stop_all`), and after a watchdog reset the pins carry no pulse
+until the stage starts (ADR-0048 question 4).
+
+| Board | Default table | What goes out disarmed |
+|---|---|---|
+| GEPRC GEP-F405-HD | OUT1..OUT4 DShot600 (one instance, as before) | DShot stop, beeps and direction bursts |
+| Cube Orange / Orange+ | OUT1..OUT6 PWM at 400 Hz (TIM1, TIM4) | 1000 us on AUX1..AUX6 |
+
+`SERVO_OUTPUT_RAW` reports OUT1..OUT8 as 1000 us + the per mille given;
+the motor test (`DO_MOTOR_TEST`) takes OUT1..OUTn, any driven output.
+
 ## Ground station metadata
 
 What the ground station's actuator page needs is fixed by the board file

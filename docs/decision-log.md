@@ -391,3 +391,6 @@ marked "not used" was not used on `main` when the log was split
 | DL-new-dm2hot | 2026-11-27 | Worker | `hotpath` baseline rewritten once: fewer IMU variants in the GEPRC step, 2479 to 2319 insns (ADR-0047 DM2) ... |
 | DL-new-ao1meta | 2026-11-27 | Worker | `actuators.json` and `general.json` written at build from the board image; `COMPONENT_METADATA` on request with the general CRC (ADR-0048 AO1) ... |
 | DL-new-ao1lint | 2026-11-27 | Worker | optional `[out.*] labels` (Cube AUX1..AUX6); one protocol per timer across groups, said in boardlint's refusal (ADR-0048 AO1) ... |
+| DL-new-ao2stage | 2026-11-27 | Worker | output stage as a boot-time table: one DShot and one timer-PWM driver; PWM pulses 1000 us disarmed, Cube AUX now driven (ADR-0048 AO2) ... |
+| DL-new-ao2func | 2026-11-27 | Worker | `OUT1_FUNC`..`OUT16_FUNC` with motor codes 1..12; `Config::board_functions`; log schema 28 (ADR-0048 AO2) ... |
+| DL-new-ao2hot | 2026-11-27 | Worker | `hotpath` baseline rewritten once: GEPRC step 39942 to 40218 instructions (ADR-0048 AO2) ... |

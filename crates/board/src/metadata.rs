@@ -34,9 +34,9 @@ pub const ACTUATORS_URI: &str = "actuators.json";
 /// `COMP_METADATA_TYPE_ACTUATORS` (MAVLink).
 pub const TYPE_ACTUATORS: u8 = 5;
 /// Highest motor code of `OUTn_FUNC` (motor at frame position 1..this).
-pub const MOTOR_CODES: u16 = 8;
+pub const MOTOR_CODES: u16 = 12;
 /// Outputs that have an `OUTn_FUNC` parameter.
-pub const FUNC_OUTPUTS: usize = 8;
+pub const FUNC_OUTPUTS: usize = crate::image::MAX_OUTPUTS;
 
 /// The two files and their CRC-32s.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -405,7 +405,7 @@ mod tests {
         assert!(f.contains_key("-1") && f.contains_key("0"));
         assert!(f.contains_key(&MOTOR_CODES.to_string()));
         assert!(!f.contains_key(&(MOTOR_CODES + 1).to_string()));
-        assert!(usize::from(MOTOR_CODES) <= core_types::MAX_MOTORS);
+        assert_eq!(usize::from(MOTOR_CODES), core_types::MAX_MOTORS);
         let frames = v["mixer_v1"]["frames"].as_array().unwrap();
         assert_eq!(frames.len(), core_vehicle::Frame::ALL.len());
         // Quad X motor 1 (front right) turns counter-clockwise.

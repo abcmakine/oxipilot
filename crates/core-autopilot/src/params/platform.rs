@@ -75,30 +75,54 @@ oxi_params::group! {
         /// Multirotor frame from the next boot: 0 quad X, 1 quad +, 2 hexa X, 3 hexa +, 4 octo X, 5
         /// octo +
         pub frame_type: i32 = 0 as "FRAME_TYPE", range 0..=5, flags [DISARMED_ONLY];
-        /// Output M1 role from the next boot: -1 board default, 0 none, 1..8 motor position of the
-        /// frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
-        pub out1_func: i32 = -1 as "OUT1_FUNC", range -1..=8, flags [DISARMED_ONLY];
-        /// Output M2 role from the next boot: -1 board default, 0 none, 1..8 motor position of the
-        /// frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
-        pub out2_func: i32 = -1 as "OUT2_FUNC", range -1..=8, flags [DISARMED_ONLY];
-        /// Output M3 role from the next boot: -1 board default, 0 none, 1..8 motor position of the
-        /// frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
-        pub out3_func: i32 = -1 as "OUT3_FUNC", range -1..=8, flags [DISARMED_ONLY];
-        /// Output M4 role from the next boot: -1 board default, 0 none, 1..8 motor position of the
-        /// frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
-        pub out4_func: i32 = -1 as "OUT4_FUNC", range -1..=8, flags [DISARMED_ONLY];
-        /// Output M5 role from the next boot: -1 board default, 0 none, 1..8 motor position of the
-        /// frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
-        pub out5_func: i32 = -1 as "OUT5_FUNC", range -1..=8, flags [DISARMED_ONLY];
-        /// Output M6 role from the next boot: -1 board default, 0 none, 1..8 motor position of the
-        /// frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
-        pub out6_func: i32 = -1 as "OUT6_FUNC", range -1..=8, flags [DISARMED_ONLY];
-        /// Output M7 role from the next boot: -1 board default, 0 none, 1..8 motor position of the
-        /// frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
-        pub out7_func: i32 = -1 as "OUT7_FUNC", range -1..=8, flags [DISARMED_ONLY];
-        /// Output M8 role from the next boot: -1 board default, 0 none, 1..8 motor position of the
-        /// frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
-        pub out8_func: i32 = -1 as "OUT8_FUNC", range -1..=8, flags [DISARMED_ONLY];
+        /// Output OUT1 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out1_func: i32 = -1 as "OUT1_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT2 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out2_func: i32 = -1 as "OUT2_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT3 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out3_func: i32 = -1 as "OUT3_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT4 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out4_func: i32 = -1 as "OUT4_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT5 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out5_func: i32 = -1 as "OUT5_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT6 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out6_func: i32 = -1 as "OUT6_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT7 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out7_func: i32 = -1 as "OUT7_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT8 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out8_func: i32 = -1 as "OUT8_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT9 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out9_func: i32 = -1 as "OUT9_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT10 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out10_func: i32 = -1 as "OUT10_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT11 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out11_func: i32 = -1 as "OUT11_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT12 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out12_func: i32 = -1 as "OUT12_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT13 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out13_func: i32 = -1 as "OUT13_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT14 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out14_func: i32 = -1 as "OUT14_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT15 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out15_func: i32 = -1 as "OUT15_FUNC", range -1..=12, flags [DISARMED_ONLY];
+        /// Output OUT16 function from the next boot: -1 board default, 0 none, 1..12 motor at that
+        /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
+        pub out16_func: i32 = -1 as "OUT16_FUNC", range -1..=12, flags [DISARMED_ONLY];
         /// Motor spin reversed, a bit per output (bit 0 = M1); sent to the ESCs as DShot commands while
         /// disarmed
         pub mot_rev: i32 = 0 as "MOT_REV", range 0..=255, flags [DISARMED_ONLY];
@@ -189,7 +213,7 @@ impl PortParams {
 }
 
 impl OutputParams {
-    /// `OUT1_FUNC` .. `OUT8_FUNC` in output order.
+    /// `OUT1_FUNC` .. `OUT16_FUNC` in output order.
     #[must_use]
     pub const fn out_func(&self) -> [i32; super::OUTPUTS] {
         [
@@ -201,6 +225,14 @@ impl OutputParams {
             self.out6_func,
             self.out7_func,
             self.out8_func,
+            self.out9_func,
+            self.out10_func,
+            self.out11_func,
+            self.out12_func,
+            self.out13_func,
+            self.out14_func,
+            self.out15_func,
+            self.out16_func,
         ]
     }
 }

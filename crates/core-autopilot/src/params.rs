@@ -79,8 +79,9 @@ oxi_params::table! {
     }
 }
 
-/// Outputs a role can be given to (`OUT1_FUNC` .. `OUT8_FUNC`).
-pub const OUTPUTS: usize = 8;
+/// Outputs a function can be given to (`OUT1_FUNC` .. `OUT16_FUNC`,
+/// ADR-0048: the board image's `MAX_OUTPUTS`).
+pub const OUTPUTS: usize = 16;
 /// Positions of the mode switch (`RC_MODE1` .. `RC_MODE6`).
 pub const MODE_POSITIONS: usize = 6;
 /// The hover thrust a vehicle with no learned one starts from (normalised
@@ -255,13 +256,30 @@ fn default_out(frame: Frame, k: usize) -> i32 {
     }
 }
 
-/// No board positions: every `OUTn_FUNC` -1 is the frame's default.
-pub const NO_BOARD_POSITIONS: [u8; OUTPUTS] = [0; OUTPUTS];
+/// No board functions: every `OUTn_FUNC` -1 is the frame's default.
+pub const NO_BOARD_FUNCTIONS: [u16; OUTPUTS] = [0; OUTPUTS];
+
+/// Highest motor code of `OUTn_FUNC` (ADR-0048 2.2): motor at frame
+/// position 1..=this (`MAX_MOTORS`). Higher codes (servo 33.., the later
+/// functions) never drive a motor.
+pub const MOTOR_CODES: i32 = 12;
+
+/// The board file's default function of each output, in output order
+/// (`Config::board_functions`, ADR-0048 3.1): a `[out.motor]` pin its
+/// `positions` entry (1..8) or 0 when the board gives none (the frame's
+/// default), a `[out.servo]` pin servo *k* (`SERVO_CODE_BASE + k`).
+#[must_use]
+pub fn board_function_of_servo(k: usize) -> u16 {
+    u16::try_from(k).map_or(0, |k| SERVO_CODE_BASE.saturating_add(k))
+}
+
+/// Servo 1's function code (MAVLink's `ACTUATOR_OUTPUT_FUNCTION_SERVO1`).
+pub const SERVO_CODE_BASE: u16 = 33;
 
 /// The resolved `OUTn_FUNC` of output `k` (0-based): set, it is itself;
-/// -1, the board file's position for that output (`board`, 0: none
+/// -1, the board file's function for that output (`board`, 0: none
 /// given), else the frame's default.
-fn out_code(p: &Params, frame: Frame, k: usize, board: &[u8; OUTPUTS]) -> i32 {
+fn out_code(p: &Params, frame: Frame, k: usize, board: &[u16; OUTPUTS]) -> i32 {
     match p.outputs.out_func().get(k).copied().unwrap_or(0) {
         -1 => match board.get(k).copied().unwrap_or(0) {
             0 => default_out(frame, k),
@@ -272,40 +290,45 @@ fn out_code(p: &Params, frame: Frame, k: usize, board: &[u8; OUTPUTS]) -> i32 {
 }
 
 /// The core motor index (0-based) each output drives on `frame`, `None`
-/// for none or for a position the frame does not have.
+/// for none, a function that is not a motor, or a position the frame does
+/// not have.
 #[must_use]
-pub fn motor_outputs(p: &Params, frame: Frame, board: &[u8; OUTPUTS]) -> [Option<usize>; OUTPUTS] {
+pub fn motor_outputs(p: &Params, frame: Frame, board: &[u16; OUTPUTS]) -> [Option<usize>; OUTPUTS] {
     let mut out = [None; OUTPUTS];
     for (k, slot) in out.iter_mut().enumerate() {
-        *slot = usize::try_from(out_code(p, frame, k, board) - 1)
+        let c = out_code(p, frame, k, board);
+        *slot = usize::try_from(c - 1)
             .ok()
-            .filter(|&m| m < frame.motors());
+            .filter(|&m| c <= MOTOR_CODES && m < frame.motors());
     }
     out
 }
 
 /// Every motor position of `frame` is driven by exactly one output, no
-/// output names a position the frame does not have, and none drives a
-/// motor from an output the board does not have (`board_outputs`; 0: not
-/// known, not checked).
+/// output names a motor position the frame does not have, and none drives
+/// a motor from an output the board does not have (`board_outputs`; 0: not
+/// known, not checked). Functions that are not motors are not counted.
 #[must_use]
 pub fn motor_outputs_valid(
     p: &Params,
     frame: Frame,
     board_outputs: u8,
-    board: &[u8; OUTPUTS],
+    board: &[u16; OUTPUTS],
 ) -> bool {
     let mut seen = [0u8; MAX_FRAME_MOTORS];
     for k in 0..OUTPUTS {
-        match usize::try_from(out_code(p, frame, k, board) - 1) {
+        let c = out_code(p, frame, k, board);
+        if !(1..=MOTOR_CODES).contains(&c) {
+            continue;
+        }
+        match usize::try_from(c - 1) {
             Ok(m) if m < frame.motors() => {
                 if board_outputs != 0 && k >= usize::from(board_outputs) {
                     return false;
                 }
                 seen[m] += 1;
             }
-            Ok(_) => return false,
-            Err(_) => {}
+            _ => return false,
         }
     }
     seen[..frame.motors()].iter().all(|&n| n == 1)
@@ -428,8 +451,9 @@ mod tests {
         assert_eq!(p.load(PM1), Ok((100, 0)));
         // The same names as before the move: every entry of the image found
         // a parameter. The count is the move's 104 plus SER7_FUNC and
-        // SER8_FUNC (DL317), which the image predates.
-        assert_eq!(Params::COUNT, 106);
+        // SER8_FUNC (DL317) and OUT9_FUNC..OUT16_FUNC (ADR-0048 AO2),
+        // which the image predates.
+        assert_eq!(Params::COUNT, 114);
         for (id, v) in pm1_entries() {
             let i = p.index_of(&id).unwrap();
             assert_eq!(p.get(i), Some(v), "{id:?}");
@@ -484,11 +508,11 @@ mod tests {
             &p,
             Frame::QuadX,
             0,
-            &NO_BOARD_POSITIONS
+            &NO_BOARD_FUNCTIONS
         ));
         // M1 rear right, M2 front right, M3 rear left, M4 front left.
         assert_eq!(
-            motor_outputs(&p, Frame::QuadX, &NO_BOARD_POSITIONS),
+            motor_outputs(&p, Frame::QuadX, &NO_BOARD_FUNCTIONS)[..8],
             [Some(3), Some(0), Some(1), Some(2), None, None, None, None]
         );
     }
@@ -498,17 +522,17 @@ mod tests {
         let mut p = Params::DEFAULT;
         set_i32(&mut p, "OUT1_FUNC", 1);
         assert!(
-            !motor_outputs_valid(&p, Frame::QuadX, 0, &NO_BOARD_POSITIONS),
+            !motor_outputs_valid(&p, Frame::QuadX, 0, &NO_BOARD_FUNCTIONS),
             "front right twice, rear right none"
         );
         set_i32(&mut p, "OUT2_FUNC", 4);
         assert!(
-            motor_outputs_valid(&p, Frame::QuadX, 0, &NO_BOARD_POSITIONS),
+            motor_outputs_valid(&p, Frame::QuadX, 0, &NO_BOARD_FUNCTIONS),
             "swapped is fine"
         );
         set_i32(&mut p, "OUT3_FUNC", 0);
         assert!(
-            !motor_outputs_valid(&p, Frame::QuadX, 0, &NO_BOARD_POSITIONS),
+            !motor_outputs_valid(&p, Frame::QuadX, 0, &NO_BOARD_FUNCTIONS),
             "rear left has no output"
         );
     }
@@ -516,9 +540,9 @@ mod tests {
     #[test]
     fn other_frames_default_to_output_n_drives_motor_n_and_check_the_board() {
         let p = Params::DEFAULT;
-        assert!(motor_outputs_valid(&p, Frame::HexX, 0, &NO_BOARD_POSITIONS));
+        assert!(motor_outputs_valid(&p, Frame::HexX, 0, &NO_BOARD_FUNCTIONS));
         assert_eq!(
-            motor_outputs(&p, Frame::HexX, &NO_BOARD_POSITIONS),
+            motor_outputs(&p, Frame::HexX, &NO_BOARD_FUNCTIONS)[..8],
             [
                 Some(0),
                 Some(1),
@@ -535,19 +559,19 @@ mod tests {
             &p,
             Frame::HexX,
             4,
-            &NO_BOARD_POSITIONS
+            &NO_BOARD_FUNCTIONS
         ));
         assert!(motor_outputs_valid(
             &p,
             Frame::QuadX,
             4,
-            &NO_BOARD_POSITIONS
+            &NO_BOARD_FUNCTIONS
         ));
         assert!(motor_outputs_valid(
             &p,
             Frame::OctoPlus,
             8,
-            &NO_BOARD_POSITIONS
+            &NO_BOARD_FUNCTIONS
         ));
     }
 
@@ -583,7 +607,8 @@ mod tests {
     fn a_board_file_position_is_the_default_and_a_set_output_overrides_it() {
         // The Crazyflie's order (its board file: M1 front right, M2 rear
         // right, M3 rear left, M4 front left).
-        let board = [1, 4, 2, 3, 0, 0, 0, 0];
+        let mut board = NO_BOARD_FUNCTIONS;
+        board[..4].copy_from_slice(&[1, 4, 2, 3]);
         let mut p = Params::DEFAULT;
         assert_eq!(
             motor_outputs(&p, Frame::QuadX, &board)[..4],
@@ -592,7 +617,7 @@ mod tests {
         assert!(motor_outputs_valid(&p, Frame::QuadX, 4, &board));
         // Without the board's order: the frame's default (Betaflight's).
         assert_eq!(
-            motor_outputs(&p, Frame::QuadX, &NO_BOARD_POSITIONS)[..4],
+            motor_outputs(&p, Frame::QuadX, &NO_BOARD_FUNCTIONS)[..4],
             [Some(3), Some(0), Some(1), Some(2)]
         );
         // OUT2_FUNC set overrides the board.
@@ -602,6 +627,65 @@ mod tests {
             motor_outputs(&p, Frame::QuadX, &board)[..4],
             [Some(0), Some(2), Some(1), Some(3)]
         );
+    }
+
+    #[test]
+    fn sixteen_outputs_and_motor_codes_up_to_twelve() {
+        let mut p = Params::DEFAULT;
+        // OUT9..OUT16 exist and default to the board's function.
+        assert_eq!(p.outputs.out_func(), [-1; OUTPUTS]);
+        // Motor 4 moved from OUT1 to OUT16: valid where the board has 16.
+        set_i32(&mut p, "OUT1_FUNC", 0);
+        set_i32(&mut p, "OUT16_FUNC", 4);
+        assert_eq!(
+            motor_outputs(&p, Frame::QuadX, &NO_BOARD_FUNCTIONS)[15],
+            Some(3)
+        );
+        assert!(motor_outputs_valid(
+            &p,
+            Frame::QuadX,
+            16,
+            &NO_BOARD_FUNCTIONS
+        ));
+        // ... and not on a board with four outputs: an output past the board.
+        assert!(!motor_outputs_valid(
+            &p,
+            Frame::QuadX,
+            4,
+            &NO_BOARD_FUNCTIONS
+        ));
+        // Code 12 is a motor code, but a quad has no position 12.
+        set_i32(&mut p, "OUT16_FUNC", 12);
+        assert!(!motor_outputs_valid(
+            &p,
+            Frame::QuadX,
+            0,
+            &NO_BOARD_FUNCTIONS
+        ));
+        assert_eq!(
+            motor_outputs(&p, Frame::QuadX, &NO_BOARD_FUNCTIONS)[15],
+            None
+        );
+        assert!(
+            p.set(&ParamId::from_name("OUT1_FUNC"), ParamValue::I32(13), false)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_servo_output_of_the_board_is_not_a_motor() {
+        // Four motors, then a servo pin: the servo's default (code 33)
+        // drives no motor and does not refuse arming.
+        let mut board = NO_BOARD_FUNCTIONS;
+        board[4] = board_function_of_servo(0);
+        assert_eq!(board[4], 33);
+        let p = Params::DEFAULT;
+        assert_eq!(motor_outputs(&p, Frame::QuadX, &board)[4], None);
+        assert!(motor_outputs_valid(&p, Frame::QuadX, 5, &board));
+        // A duplicate stays a refusal with the servo there.
+        let mut p = Params::DEFAULT;
+        set_i32(&mut p, "OUT5_FUNC", 1);
+        assert!(!motor_outputs_valid(&p, Frame::QuadX, 5, &board));
     }
 
     /// A table saved by a build before storage format 2: `p` encoded with

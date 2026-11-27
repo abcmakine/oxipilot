@@ -372,7 +372,7 @@ static WANT_REBOOT: AtomicBool = AtomicBool::new(false);
 /// Bench test: the control loop stops (spins) so the watchdog must reset.
 static HANG_TEST: AtomicBool = AtomicBool::new(false);
 static RESET: AtomicU8 = AtomicU8::new(0);
-/// Motor outputs found in the board image.
+/// Outputs the output stage drives (one past the last; ADR-0048 AO2).
 static MOTOR_COUNT: AtomicU8 = AtomicU8::new(0);
 /// `MAV_CMD_USER_1`: bench beep on every ESC, param1 = tone 1..=5; refused
 /// while armed (Oxipilot use, not a standard MAVLink meaning).
@@ -1284,9 +1284,9 @@ async fn main(_thread: Spawner) {
             image.as_ref().is_ok_and(|b| b.spin_reversed),
         )),
         board_outputs: MOTOR_COUNT.load(Ordering::Relaxed),
-        board_positions: image.as_ref().map_or(
-            core_autopilot::params::NO_BOARD_POSITIONS,
-            motors::board_positions,
+        board_functions: image.as_ref().map_or(
+            core_autopilot::params::NO_BOARD_FUNCTIONS,
+            motors::board_functions,
         ),
         platform_fault: platform_fault(),
         compliance: if bench {
@@ -1322,7 +1322,7 @@ async fn main(_thread: Spawner) {
             params: header_params,
             reset_cause: config.reset_cause,
             board_outputs: config.board_outputs,
-            board_positions: config.board_positions,
+            board_functions: config.board_functions,
             platform_fault: config.platform_fault,
         },
         log::Mode::from_param(i32::from(choice.mode)),

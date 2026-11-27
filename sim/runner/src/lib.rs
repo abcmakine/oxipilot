@@ -425,7 +425,7 @@ impl Sim {
             params,
             reset_cause: c.reset_cause,
             board_outputs: c.board_outputs,
-            board_positions: c.board_positions,
+            board_functions: c.board_functions,
             platform_fault: c.platform_fault,
         };
         let mut sink = LogSink {

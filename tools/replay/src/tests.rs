@@ -59,7 +59,7 @@ fn header() -> LogHeader {
         params,
         reset_cause: core_types::ResetCause::PowerOn,
         board_outputs: 0,
-        board_positions: [0; 8],
+        board_functions: [0; 16],
         platform_fault: false,
     }
 }
@@ -83,7 +83,7 @@ fn hand_built_log(
         params: h.params,
         reset_cause: h.reset_cause,
         board_outputs: h.board_outputs,
-        board_positions: h.board_positions,
+        board_functions: h.board_functions,
         platform_fault: h.platform_fault,
     });
     for (i, (us, cmds)) in steps.iter().enumerate() {
@@ -192,7 +192,7 @@ fn replay_refuses_the_same_arm_while_the_loop_was_overloaded() {
         params: h.params,
         reset_cause: h.reset_cause,
         board_outputs: h.board_outputs,
-        board_positions: h.board_positions,
+        board_functions: h.board_functions,
         platform_fault: h.platform_fault,
     });
     let a = arm();
