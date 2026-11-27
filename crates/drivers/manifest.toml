@@ -201,6 +201,87 @@ tier   = 0
 spi_module = "baro::ms5611_spi"   # PS pin low selects SPI (Cube Orange: two; ADR-0033 BC7f)
 spi_tier   = 1          # not in the F405 image: its boards have no SPI barometer
 
+[[baro]]
+id     = "lps22hb"
+module = "baro::lps::lps22hb"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "lps33hw"      # the LPS22HB's registers and id (0xB1)
+module = "baro::lps::lps33hw"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "lps25h"
+module = "baro::lps::lps25h"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "bmp581"      # also accepts the BMP585
+module = "baro::bmp581"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "icp101xx"      # ICP-10100/10101/10111/10125
+module = "baro::icp101xx"
+bus    = "i2c"
+tier   = 1
+
+[[baro]]
+id     = "icp201xx"      # ICP-20100; also the first silicon, trimmed from its OTP at start
+module = "baro::icp201xx"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "ms5837"      # the 30BA (30 bar, water); the 02BA is refused
+module = "baro::ms5837"
+bus    = "i2c"
+tier   = 1
+
+[[baro]]
+id     = "spl06"
+module = "baro::spl::spl06"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "spa06"
+module = "baro::spl::spa06"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "mpc2520"
+module = "baro::spl::mpc2520"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "tcbp001ta"
+module = "baro::spl::tcbp001ta"
+bus    = "i2c"
+tier   = 1
+other_buses = ["spi"]
+
+[[baro]]
+id     = "mpl3115a2"
+module = "baro::mpl3115a2"
+bus    = "i2c"
+tier   = 1
+
 [[mag]]
 id     = "qmc5883l"
 module = "mag::qmc5883l"

@@ -36,6 +36,7 @@ in the one F405 image (manifest tier 0) or only in host builds (tier 1).
 | Barometer | BMP280 (`bmp280`) | I2C | host tests only | yes | selectable from the board image |
 | Barometer | BMP388 / BMP390 (`bmp388`) | I2C | host tests only | yes | Crazyflie, by the same `setup_baro` (build only) |
 | Barometer | MS5611 (`ms5611`) | I2C; SPI from tier 1 (`baro::ms5611_spi`) | host tests only | yes (I2C) | selectable from the board image; Cube Orange (H7): the one on SPI1, off the IMU's bus (BC7f) |
+| Barometer | BMP581 / BMP585 (`bmp581`), ICP-101xx (`icp101xx`), ICP-20100 (`icp201xx`), LPS22HB (`lps22hb`), LPS33HW (`lps33hw`), LPS25H (`lps25h`), MS5837-30BA (`ms5837`), SPL06-001 (`spl06`), SPA06-003 (`spa06`), MPC2520 (`mpc2520`), TCBP001TA (`tcbp001ta`), MPL3115A2 (`mpl3115a2`) | I2C | host tests only | no | selectable from a board image (tier 1, so the H7 build); none on our boards |
 | Compass | QMC5883L (`qmc5883l`), IST8310 (`ist8310`) | I2C | host tests only | yes | task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; not yet tried on the board |
 | Compass | LIS3MDL (`lis3mdl`), HMC5883L (`hmc5883l`), AK09916 (`ak09916`), RM3100 (`rm3100`) | I2C | host tests only | no | in the host probe only |
 | Compass | AK09916 inside an ICM-20948 (`ak09916` on SPI, `mag::icm20948_ak09916`) | SPI, through the ICM-20948's I2C master (tier 1) | read on a board (Cube Orange, 2026-11-27: about 640 mG indoors; heading not checked) | no | Cube Orange (H7): `mag1`, read while no compass answers on I2C2 (BC7i) |
@@ -266,6 +267,55 @@ ADIS1657x (32-bit bursts), SCH16T and IIM-20670 (48-bit and 32-bit
 CRC-framed protocols, the IIM-20670 with an unlock sequence for its
 ranges): each needs more than this batch had room for, not a contract
 change.
+
+## More barometers (2026-11-27)
+
+Twelve chips, all tier 1, I2C only for now (the manifest's `other_buses`
+lists SPI where the chip has it), written from the datasheets and PX4's
+drivers (facts only; reading log in `docs/temiz-oda-politikasi.md`) and
+tested on the host against bus traces. None has run on a board. Chips
+that share a register map share a module; each keeps its own manifest id
+through a small submodule (`baro::lps::lps22hb`), a type alias of the
+family driver with the chip's `Model` constants.
+
+- **LPS22HB, LPS33HW, LPS25H** (`baro::lps`): `WHO_AM_I` 0xB1 for the
+  first two (which cannot tell each other apart), 0xBD for the LPS25H.
+  Continuous mode with block data update: 50 Hz with the low-pass filter
+  (LPS22HB/LPS33HW), 25 Hz with averaging code 01 (LPS25H, which also
+  needs address bit 7 for a burst and has its own temperature scale,
+  42.5 °C + raw / 480). One burst from `STATUS`; no pressure-ready bit,
+  no sample.
+- **BMP581 / BMP585** (`baro::bmp581`): id 0x50 or 0x51 at register
+  0x01; waits for the NVM (`DataNotReady`) and leaves a running mode
+  through standby across two `init` calls (the 2.5 ms wait). Normal mode,
+  50 Hz, pressure 16x, temperature 1x; the data-ready status is read
+  (and so cleared) before the data. The chip compensates itself.
+- **MS5837-30BA** (`baro::ms5837`): the MS5611's command set; the PROM's
+  CRC-4 (in word 0) and the version 0x1A are the identity, the 02BA is
+  refused. The datasheet's integer compensation with arithmetic shifts,
+  which reproduces its worked example (19.81 °C, 3999.8 mbar) exactly.
+- **SPL06-001, SPA06-003, MPC2520, TCBP001TA** (`baro::spl`): the DPS310's
+  register map and coefficient layout; the SPA06 adds `c31` and `c40`.
+  Ids 0x10 (SPL06, TCBP001TA), 0x11 (SPA06), product nibble 0 (MPC2520).
+  `TMP_CFG` bit 7: set (SPL06, MPC2520), clear (SPA06), from `COEF_SRCE`
+  (TCBP001TA). Pressure 32 Hz 8x, temperature 32 Hz 1x, as the DPS310.
+- **MPL3115A2** (`baro::mpl3115a2`): its continuous mode steps at a second
+  or more, so it runs one shot per `read`: `OST` still set is no sample,
+  clear means the result is taken and the next conversion started
+  (ratio 4, 18 ms).
+- **ICP-101xx** (`baro::icp101xx`): 16-bit commands, a CRC-8 per word,
+  no ready flag: `read` starts a low-noise conversion and takes it on a
+  call at least 23.8 ms later by its timestamp, then starts the next. The
+  datasheet's three-point conversion in `f32`.
+- **ICP-20100** (`baro::icp201xx`): started in steps, one per `init`
+  call, because each mode change waits for `mode_sync` and the first
+  silicon (version 0x00) is trimmed from its OTP in active mode entered
+  4 ms before; the B2 version starts in one call. Mode 2 (40 Hz) into
+  the FIFO; the first 14 samples are dropped, a read averages up to four
+  pairs.
+
+The trace format (`trace`) gained I2C reads after a multi-byte write
+(`> R 0xEF 0xC8 -> ..`) and plain reads (`> R -> ..`) for the ICP-101xx.
 
 ## Crazyflie link (`oxi-crtp`)
 
