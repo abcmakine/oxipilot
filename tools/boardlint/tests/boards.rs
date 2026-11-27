@@ -417,7 +417,7 @@ fn a_single_core_static_touched_from_two_cores_of_one_image_is_rejected() {
     for want in [
         "static params::HOVER_AT_MS is single-core (share = \"core\") but is touched on c0 (image 0: control) and c1 (image 0: hover_save): set by the control interrupt, cleared by hover_save",
         "static escid::SAVE_PENDING is single-core",
-        "static platform_embassy::param_flash::PENDING is single-core",
+        "static platform_embassy::param_flash::PENDING, platform_embassy::h7::param_flash::PENDING, platform_embassy::h7::param_flash::STORE is single-core",
     ] {
         assert!(output.contains(want), "missing '{want}'\n{output}");
     }

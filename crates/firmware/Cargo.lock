@@ -914,6 +914,7 @@ version = "0.0.1"
 dependencies = [
  "core-types",
  "oxi-hal",
+ "oxi-params",
  "serde",
  "toml",
 ]
@@ -993,6 +994,7 @@ dependencies = [
  "cortex-m",
  "embassy-stm32",
  "oxi-board",
+ "oxi-drivers",
  "oxi-hal",
  "oxi-params",
 ]
