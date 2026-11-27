@@ -159,6 +159,8 @@ fn chip_name(code: u8) -> &'static str {
         12 => "lsm303agr",
         #[cfg(feature = "tier1")]
         13 => "mmc5983ma",
+        #[cfg(feature = "tier1")]
+        14 => "bmm150",
         _ => "?",
     }
 }
@@ -235,6 +237,8 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
                 MagDevice::Lsm303agr(_) => 12,
                 #[cfg(feature = "tier1")]
                 MagDevice::Mmc5983ma(_) => 13,
+                #[cfg(feature = "tier1")]
+                MagDevice::Bmm150(_) => 14,
                 MagDevice::__Never(n, _) => match *n {},
             },
             Ordering::Relaxed,

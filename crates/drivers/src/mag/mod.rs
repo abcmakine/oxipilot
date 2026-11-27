@@ -21,6 +21,7 @@ use crate::DriverError;
 pub mod ak09916;
 pub mod ak09940a;
 pub mod ak8963;
+pub mod bmm150;
 pub mod hmc5883l;
 pub mod icm20948_ak09916;
 pub mod iis2mdc;
@@ -101,6 +102,8 @@ pub fn addresses(id: &str) -> &'static [u8] {
         "lsm303agr" => &[iis2mdc::ADDRESS],
         #[cfg(feature = "tier1")]
         "mmc5983ma" => &[mmc5983ma::ADDRESS],
+        #[cfg(feature = "tier1")]
+        "bmm150" => &bmm150::ADDRESSES,
         _ => &[],
     }
 }
@@ -132,6 +135,8 @@ const PROBE_ORDER: &[&str] = &[
     "iis2mdc",
     #[cfg(feature = "tier1")]
     "mmc5983ma",
+    #[cfg(feature = "tier1")]
+    "bmm150",
 ];
 
 /// Room for every (id, address) pair [`probe`] can try.
@@ -206,6 +211,8 @@ pub fn probe<S, B: I2c>(
             "lsm303agr" => attempt!(bus, addr, iis2mdc, Lsm303agr),
             #[cfg(feature = "tier1")]
             "mmc5983ma" => attempt!(bus, addr, mmc5983ma, Mmc5983ma),
+            #[cfg(feature = "tier1")]
+            "bmm150" => attempt!(bus, addr, bmm150, Bmm150),
             _ => attempt!(bus, addr, ist8310, Ist8310),
         };
     }

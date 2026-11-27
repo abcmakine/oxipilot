@@ -94,6 +94,7 @@ fn name(d: &Dev) -> &'static str {
         MagDevice::Iis2mdc(_) => "iis2mdc",
         MagDevice::Lsm303agr(_) => "lsm303agr",
         MagDevice::Mmc5983ma(_) => "mmc5983ma",
+        MagDevice::Bmm150(_) => "bmm150",
         MagDevice::__Never(n, _) => match *n {},
     }
 }
@@ -169,7 +170,7 @@ fn an_empty_bus_gives_the_bus_back_after_trying_every_address() {
         bus.seen,
         [
             0x0E, 0x0D, 0x0C, 0x1E, 0x1C, 0x1E, 0x0C, 0x20, 0x21, 0x22, 0x23, 0x0C, 0x2C, 0x1E,
-            0x30
+            0x30, 0x10, 0x11, 0x12, 0x13
         ]
     );
 }
