@@ -95,6 +95,11 @@ publishes = ["gnss_fix", "gnss_raw", "gnss_status"]
 needs = ["uart"]
 
 [[task]]
+name = "adsb"           # ADS-B traffic receiver (MAVLink in); its code only with cfg(oxi_traffic)
+publishes = ["traffic"]
+needs = ["uart"]
+
+[[task]]
 name = "mag"
 publishes = ["mag"]
 reads = ["params_table"]
@@ -114,14 +119,14 @@ needs = ["uart", "gpio"]
 name = "radio_link"     # MAVLink over the syslink radio; spawned with syslink
 publishes = ["commands", "param_changes", "rc_frame", "osd_table"]
 reads = ["outputs", "params_table", "osd_table", "gnss_fix", "gnss_raw",
-         "gnss_status", "rc_device", "vtx_status", "baro"]
+         "gnss_status", "rc_device", "vtx_status", "baro", "traffic"]
 started_by = "syslink"
 
 [[task]]
 name = "mavlink_usb"    # MAVLink over USB: the I/O executor's root
 publishes = ["commands", "param_changes", "rc_frame", "osd_table"]
 reads = ["outputs", "params_table", "osd_table", "gnss_fix", "gnss_raw",
-         "gnss_status", "rc_device", "vtx_status", "baro"]
+         "gnss_status", "rc_device", "vtx_status", "baro", "traffic"]
 needs = ["usb"]
 movable = true
 root = true
@@ -141,7 +146,7 @@ publishes = ["outputs", "event_outputs", "params_table"]
 reads = ["baro", "battery", "rc_frame", "gnss_fix", "mag", "esc_rpm",
          "commands", "param_changes"]
 
-# --- topics (the 16 statics of the firmware) ---
+# --- topics (the 17 statics of the firmware) ---
 #
 # `build.rs` writes the type of every topic static from these entries and
 # the placement (`OUT_DIR/topics.rs`, the firmware's `topic` module): per
@@ -218,6 +223,10 @@ depth = 4
 type = "core_types::StampedCommand"
 depth = 4
 
+[topic.traffic]         # adsb::REPORTS: PX4 keeps 16 reports queued
+type = "oxi_mavlink::AdsbVehicle"
+depth = 16
+
 # --- shared state outside the bus (ADR-0031 P5) ---
 #
 # Every `static` item in `crates/firmware/src` and `crates/platform-embassy/src`
@@ -254,6 +263,19 @@ depth = 4
 # Any static that is not a topic is rejected when its tasks are on different
 # images: each image is its own build with its own copy, so a value written
 # in one image is never seen in the other.
+
+# adsb.rs
+
+[[shared]]
+statics = ["adsb::RX_BUF"]
+writes = ["adsb"]
+share = "core"
+
+[[shared]]
+statics = ["adsb::COUNTS", "adsb::LAST", "adsb::HEARD", "adsb::LOST", "adsb::INSTANCE"]
+writes = ["adsb"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
 
 # battery.rs
 

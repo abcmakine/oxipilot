@@ -4,7 +4,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	40555 insns	129462 bytes	186 functions
+# total	40546 insns	129446 bytes	186 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	36	92	0	<core_autopilot::battery::params::BatteryParams as oxi_params::table::Group>::put
@@ -12,14 +12,14 @@ fn	41	102	0	<core_autopilot::mag_cal::params::MagCalParams as oxi_params::table:
 fn	277	722	0	<core_autopilot::params::Params as oxi_params::table::Table>::put
 fn	95	208	0	<core_autopilot::params::RcParams as oxi_params::table::Group>::put
 fn	77	168	0	<core_autopilot::params::platform::OutputParams as oxi_params::table::Group>::put
-fn	47	104	0	<core_autopilot::params::platform::PortParams as oxi_params::table::Group>::put
+fn	59	130	0	<core_autopilot::params::platform::PortParams as oxi_params::table::Group>::put
 fn	42	106	0	<core_autopilot::params::platform::SensorParams as oxi_params::table::Group>::put
 fn	30	76	0	<core_autopilot::params::platform::SystemParams as oxi_params::table::Group>::put
 fn	54	136	0	<core_autopilot::params::platform::VtxParams as oxi_params::table::Group>::put
 fn	24	54	0	<core_mission::params::ReturnParams as oxi_params::table::Group>::put
 fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
 fn	34	128	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler
-fn	39	156	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
+fn	39	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
 fn	42	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
 fn	34	130	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
 fn	270	956	0	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
@@ -32,7 +32,7 @@ fn	13	34	0	<oxi_drivers::imu::bmi088::I2cPort<B> as oxi_drivers::imu::bmi088::Po
 fn	285	792	0	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction
 fn	93	260	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
-fn	2476	7564	0	TIM6_DAC
+fn	2479	7580	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -74,22 +74,22 @@ fn	12	34	0	core::result::Result<T,E>::map_err
 fn	156	378	0	core::str::converts::from_utf8
 fn	304	992	0	core_allocation::desaturate
 fn	253	756	0	core_autopilot::Autopilot::arm_reject_reason
-fn	122	404	0	core_autopilot::Autopilot::begin_item
+fn	119	396	0	core_autopilot::Autopilot::begin_item
 fn	38	106	0	core_autopilot::Autopilot::can_return
-fn	5541	18904	0	core_autopilot::Autopilot::control
+fn	5537	18912	0	core_autopilot::Autopilot::control
 fn	254	876	0	core_autopilot::Autopilot::end_hop
-fn	96	314	0	core_autopilot::Autopilot::enter_failsafe
-fn	161	462	0	core_autopilot::Autopilot::enter_land
-fn	122	382	0	core_autopilot::Autopilot::enter_return
-fn	1240	3928	0	core_autopilot::Autopilot::handle_command
+fn	95	310	0	core_autopilot::Autopilot::enter_failsafe
+fn	159	458	0	core_autopilot::Autopilot::enter_land
+fn	121	380	0	core_autopilot::Autopilot::enter_return
+fn	1237	3920	0	core_autopilot::Autopilot::handle_command
 fn	161	400	0	core_autopilot::Autopilot::handle_commands
-fn	1110	3856	0	core_autopilot::Autopilot::position_attitude_setpoint
+fn	1114	3864	0	core_autopilot::Autopilot::position_attitude_setpoint
 fn	88	276	0	core_autopilot::Autopilot::rc_ok
 fn	122	342	0	core_autopilot::Autopilot::set_mode
 fn	130	374	0	core_autopilot::Autopilot::start_mission
-fn	5427	17340	0	core_autopilot::Autopilot::step
+fn	5415	17300	0	core_autopilot::Autopilot::step
 fn	41	128	0	core_autopilot::Autopilot::stick
-fn	185	616	0	core_autopilot::Autopilot::stick_attitude_setpoint
+fn	184	612	0	core_autopilot::Autopilot::stick_attitude_setpoint
 fn	33	104	0	core_autopilot::Autopilot::tilt_rad
 fn	356	1208	0	core_autopilot::Autopilot::update_landed
 fn	89	324	0	core_autopilot::accel_cal::AccelCal::result
@@ -103,7 +103,7 @@ fn	64	246	0	core_control::AttitudeController::reset
 fn	27	80	0	core_control::AttitudeController::update
 fn	423	1580	0	core_control::AttitudeController::update_rate
 fn	54	180	0	core_control::AttitudeController::update_yaw_rate
-fn	64	212	0	core_control::ClimbRateController::update
+fn	59	200	0	core_control::ClimbRateController::update
 fn	12	28	0	core_control::attitude_from_euler
 fn	31	108	0	core_control::tilt_compensate
 fn	1427	5200	0	core_estimator::Estimator::flush_cov
@@ -140,7 +140,7 @@ fn	10	32	0	firmware::log::Feed::flush
 fn	75	216	0	firmware::log::FrameRing<_>::push
 fn	11	30	0	firmware::log::FrameRing<_>::used
 fn	262	610	0	firmware::motors::Motors::follow
-fn	458	1416	0	firmware::motors::Motors::update
+fn	462	1428	0	firmware::motors::Motors::update
 fn	16	38	0	firmware::params::hover_autosave
 fn	11	34	0	fmaxf
 fn	12	38	0	fminf

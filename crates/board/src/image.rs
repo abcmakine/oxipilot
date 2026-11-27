@@ -1658,6 +1658,21 @@ mod tests {
     }
 
     #[test]
+    fn the_cubes_uart7_carries_the_traffic_receiver_by_default() {
+        // DL320: the board file's default reaches the image, and the image's
+        // name resolves to the traffic role the firmware starts.
+        for uid in ["cube-orange", "cube-orange-plus"] {
+            let img = image_of_board(uid);
+            let b = BoardImage::decode(&img).unwrap();
+            let u7 = b.uarts.iter().flatten().find(|u| u.instance == 7).unwrap();
+            assert_eq!(u7.function.as_str(), "traffic", "{uid}");
+            let f = crate::ports::UartFunction::from_name(u7.function.as_str()).unwrap();
+            assert_eq!(f.role(), crate::ports::Role::Traffic, "{uid}");
+            assert_eq!(crate::ports::check(f, u7.caps()), Ok(()), "{uid}");
+        }
+    }
+
+    #[test]
     fn a_damaged_boot_block_is_refused() {
         let img = image_of_board("cube-orange");
         let n = img.len();

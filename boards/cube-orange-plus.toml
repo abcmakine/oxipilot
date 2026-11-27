@@ -145,15 +145,20 @@ tx = "PA0"
 rx = "PA1"
 default = "ubx"
 
-[uart.uart8]  # instance 8: the firmware's SERn_FUNC covers 1..6 only (ADR-0033 survey)
+[uart.uart8]  # SER8_FUNC
 label = "GPS2"
 tx = "PE1"
 rx = "PE0"
 
-[uart.uart7]  # instance 7: as UART8
+# The ADS-B carrier's receiver, as on the Cube Orange (PX4 opens a MAVLink
+# link on UART7 at 57600 on this board too): the traffic role by default
+# for the standard carrier (DL320); on another carrier the user sets
+# SER7_FUNC.
+[uart.uart7]
 label = "SERIAL5"
 tx = "PE8"
 rx = "PE7"
+default = "traffic"
 
 # The six AUX outputs (AUX1..AUX6): TIM1 CH4/CH3/CH2/CH1, TIM4 CH2/CH3.
 [out.motor]

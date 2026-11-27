@@ -369,3 +369,11 @@ marked "not used" was not used on `main` when the log was split
 | DL312 | 2026-11-27 | Worker session | the external compass comes first: the board's compass is published only while none ... |
 | DL313 | 2026-11-27 | Worker session | the board file lists the compass as its own sensor ([sensor.mag1] type = "ak09916", ... |
 | DL314 | 2026-11-27 | Worker session | the board compass's start follows PX4's sequence on this chip: LP_CONFIG left at ... |
+| DL315 | 2026-11-27 | Owner | ADS-B scope: observation only, for now; no burden on a user without a receiver, permanent ... |
+| DL316 | 2026-11-27 | Owner | board defaults: a board's file carries the defaults for what the board or its standard carrier brings; the user overrides by parameter ... |
+| DL317 | 2026-11-27 | Worker session adsb | a port role for an ADS-B receiver (Role::Traffic 6); SER7_FUNC and SER8_FUNC ... |
+| DL318 | 2026-11-27 | Worker session adsb | the traffic port is receive only, 57600, MAVLink 1 and 2; reports forwarded at 5 Hz / 1 Hz ... |
+| DL319 | 2026-11-27 | Worker session adsb | the receiver's presence follows PX4's rule but is not announced ... |
+| DL320 | 2026-11-27 | Worker session adsb | the Cube Orange and Orange+ give UART7 the traffic role by default ... |
+| DL321 | 2026-11-27 | Worker session adsb | the receiver's code is built only for a board with a traffic port (cfg(oxi_traffic)) ... |
+| DL322 | 2026-11-27 | Owner | other projects' board definition files may be read for facts, one file at a time, logged; lifts DL290 ... |

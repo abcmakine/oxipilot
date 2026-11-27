@@ -19,7 +19,8 @@ use std::vec::Vec;
 use serde::Deserialize;
 
 /// UART functions that are not drivers in the manifest.
-pub const BUILTIN_UART_FUNCTIONS: &[&str] = &["mavlink2", "smartaudio", "tramp", "syslink"];
+pub const BUILTIN_UART_FUNCTIONS: &[&str] =
+    &["mavlink2", "smartaudio", "tramp", "syslink", "traffic"];
 
 #[derive(Deserialize)]
 struct Entry {
