@@ -153,6 +153,10 @@ fn chip_name(code: u8) -> &'static str {
         9 => "ist8308",
         #[cfg(feature = "tier1")]
         10 => "qmc5883p",
+        #[cfg(feature = "tier1")]
+        11 => "iis2mdc",
+        #[cfg(feature = "tier1")]
+        12 => "lsm303agr",
         _ => "?",
     }
 }
@@ -223,6 +227,10 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
                 MagDevice::Ist8308(_) => 9,
                 #[cfg(feature = "tier1")]
                 MagDevice::Qmc5883p(_) => 10,
+                #[cfg(feature = "tier1")]
+                MagDevice::Iis2mdc(_) => 11,
+                #[cfg(feature = "tier1")]
+                MagDevice::Lsm303agr(_) => 12,
                 MagDevice::__Never(n, _) => match *n {},
             },
             Ordering::Relaxed,

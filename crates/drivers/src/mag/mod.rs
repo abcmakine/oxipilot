@@ -23,6 +23,7 @@ pub mod ak09940a;
 pub mod ak8963;
 pub mod hmc5883l;
 pub mod icm20948_ak09916;
+pub mod iis2mdc;
 pub mod ist8308;
 pub mod ist8310;
 pub mod lis3mdl;
@@ -93,6 +94,10 @@ pub fn addresses(id: &str) -> &'static [u8] {
         "ist8308" => &[ist8308::ADDRESS],
         #[cfg(feature = "tier1")]
         "qmc5883p" => &[qmc5883p::ADDRESS],
+        #[cfg(feature = "tier1")]
+        "iis2mdc" => &[iis2mdc::ADDRESS],
+        #[cfg(feature = "tier1")]
+        "lsm303agr" => &[iis2mdc::ADDRESS],
         _ => &[],
     }
 }
@@ -120,6 +125,8 @@ const PROBE_ORDER: &[&str] = &[
     "ist8308",
     #[cfg(feature = "tier1")]
     "qmc5883p",
+    #[cfg(feature = "tier1")]
+    "iis2mdc",
 ];
 
 /// Room for every (id, address) pair [`probe`] can try.
@@ -188,6 +195,10 @@ pub fn probe<S, B: I2c>(
             "ist8308" => attempt!(bus, addr, ist8308, Ist8308),
             #[cfg(feature = "tier1")]
             "qmc5883p" => attempt!(bus, addr, qmc5883p, Qmc5883p),
+            #[cfg(feature = "tier1")]
+            "iis2mdc" => attempt!(bus, addr, iis2mdc, Iis2mdc),
+            #[cfg(feature = "tier1")]
+            "lsm303agr" => attempt!(bus, addr, iis2mdc, Lsm303agr),
             _ => attempt!(bus, addr, ist8310, Ist8310),
         };
     }

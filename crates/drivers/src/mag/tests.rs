@@ -91,6 +91,8 @@ fn name(d: &Dev) -> &'static str {
         MagDevice::Ak8963(_) => "ak8963",
         MagDevice::Ist8308(_) => "ist8308",
         MagDevice::Qmc5883p(_) => "qmc5883p",
+        MagDevice::Iis2mdc(_) => "iis2mdc",
+        MagDevice::Lsm303agr(_) => "lsm303agr",
         MagDevice::__Never(n, _) => match *n {},
     }
 }
@@ -121,6 +123,13 @@ fn akm_chips_at_0x0c_are_told_apart_by_their_device_id() {
     let a8963 = Bus::default().with(0x0C, &[(0x00, 0x48), (0x01, 0x9A)]);
     let (d, a): (Dev, u8) = probe(a8963, "", 0, SensorId(0)).ok().unwrap();
     assert_eq!((name(&d), a), ("ak8963", 0x0C));
+}
+
+#[test]
+fn an_iis2mdc_at_0x1e_is_told_from_the_other_two_chips_there() {
+    let st = Bus::default().with(0x1E, &[(0x4F, 0x40)]);
+    let (d, a): (Dev, u8) = probe(st, "hmc5883l", 0x1E, SensorId(0)).ok().unwrap();
+    assert_eq!((name(&d), a), ("iis2mdc", 0x1E));
 }
 
 #[test]
@@ -158,7 +167,7 @@ fn an_empty_bus_gives_the_bus_back_after_trying_every_address() {
     assert_eq!(
         bus.seen,
         [
-            0x0E, 0x0D, 0x0C, 0x1E, 0x1C, 0x1E, 0x0C, 0x20, 0x21, 0x22, 0x23, 0x0C, 0x2C
+            0x0E, 0x0D, 0x0C, 0x1E, 0x1C, 0x1E, 0x0C, 0x20, 0x21, 0x22, 0x23, 0x0C, 0x2C, 0x1E
         ]
     );
 }
