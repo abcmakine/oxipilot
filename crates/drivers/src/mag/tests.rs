@@ -87,6 +87,8 @@ fn name(d: &Dev) -> &'static str {
         MagDevice::Ak09916(_) => "ak09916",
         MagDevice::Ak09916Spi(_) => "ak09916 over spi",
         MagDevice::Rm3100(_) => "rm3100",
+        MagDevice::Ak09940a(_) => "ak09940a",
+        MagDevice::Ak8963(_) => "ak8963",
         MagDevice::__Never(n, _) => match *n {},
     }
 }
@@ -106,6 +108,17 @@ fn an_ak09916_at_the_ist8310_address_is_not_taken_for_one() {
     let ak = Bus::default().with(0x0C, &[(0x00, 0x48), (0x01, 0x09)]);
     let (d, a): (Dev, u8) = probe(ak, "qmc5883l", 0x0D, SensorId(0)).ok().unwrap();
     assert_eq!((name(&d), a), ("ak09916", 0x0C));
+}
+
+#[test]
+fn akm_chips_at_0x0c_are_told_apart_by_their_device_id() {
+    let a940 = Bus::default().with(0x0C, &[(0x00, 0x48), (0x01, 0xA3)]);
+    let (d, a): (Dev, u8) = probe(a940, "", 0, SensorId(0)).ok().unwrap();
+    assert_eq!((name(&d), a), ("ak09940a", 0x0C));
+    // Only the company code: an AK8963 (its 0x01 is a free info byte).
+    let a8963 = Bus::default().with(0x0C, &[(0x00, 0x48), (0x01, 0x9A)]);
+    let (d, a): (Dev, u8) = probe(a8963, "", 0, SensorId(0)).ok().unwrap();
+    assert_eq!((name(&d), a), ("ak8963", 0x0C));
 }
 
 #[test]
@@ -138,11 +151,12 @@ fn an_empty_bus_gives_the_bus_back_after_trying_every_address() {
     let r: Result<(Dev, u8), Bus> = probe(Bus::default(), "ist8310", 0x0E, SensorId(0));
     let bus = r.err().unwrap();
     // ist8310 (the board's) at 0x0E, qmc5883l, ist8310's other address,
-    // then lis3mdl, hmc5883l, ak09916 and rm3100 at theirs.
+    // then lis3mdl, hmc5883l, ak09916, rm3100, ak09940a and ak8963 at
+    // theirs (one entry for consecutive tries at the same address).
     assert_eq!(
         bus.seen,
         [
-            0x0E, 0x0D, 0x0C, 0x1E, 0x1C, 0x1E, 0x0C, 0x20, 0x21, 0x22, 0x23
+            0x0E, 0x0D, 0x0C, 0x1E, 0x1C, 0x1E, 0x0C, 0x20, 0x21, 0x22, 0x23, 0x0C
         ]
     );
 }

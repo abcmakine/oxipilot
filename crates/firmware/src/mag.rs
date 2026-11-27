@@ -145,6 +145,10 @@ fn chip_name(code: u8) -> &'static str {
         5 => "ak09916",
         #[cfg(feature = "tier1")]
         6 => "rm3100",
+        #[cfg(feature = "tier1")]
+        7 => "ak09940a",
+        #[cfg(feature = "tier1")]
+        8 => "ak8963",
         _ => "?",
     }
 }
@@ -207,6 +211,10 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
                 MagDevice::Ak09916(_) | MagDevice::Ak09916Spi(_) => 5,
                 #[cfg(feature = "tier1")]
                 MagDevice::Rm3100(_) => 6,
+                #[cfg(feature = "tier1")]
+                MagDevice::Ak09940a(_) => 7,
+                #[cfg(feature = "tier1")]
+                MagDevice::Ak8963(_) => 8,
                 MagDevice::__Never(n, _) => match *n {},
             },
             Ordering::Relaxed,
