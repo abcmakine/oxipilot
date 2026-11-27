@@ -162,6 +162,12 @@ module = "mag::ak8963"
 bus    = "i2c"
 tier   = 1
 
+[[mag]]
+id     = "ist8308"
+module = "mag::ist8308"
+bus    = "i2c"
+tier   = 1
+
 [[gnss]]
 id     = "ubx"
 module = "gnss::ubx"
