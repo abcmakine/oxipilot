@@ -145,6 +145,24 @@ bus    = "spi"
 tier   = 1
 
 [[imu]]
+id     = "adis16470"
+module = "imu::adis16xxx::adis16470"   # ADIS 16-bit burst family, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "adis16477"
+module = "imu::adis16xxx::adis16477"   # ADIS 16-bit burst family, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
+id     = "adis16507"
+module = "imu::adis16xxx::adis16507"   # ADIS 16-bit burst family, shared module
+bus    = "spi"
+tier   = 1
+
+[[imu]]
 id     = "mpu6500"
 module = "imu::mpu6500"
 bus    = "spi"
