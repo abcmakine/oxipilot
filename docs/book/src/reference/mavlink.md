@@ -138,7 +138,21 @@ the parser does not know (a receiver's own status messages; skipped
 whole, harmless), frames whose CRC failed, the last of those two (start
 byte `FE` MAVLink 1 or `FD` MAVLink 2 / message id, `c` for a CRC
 failure), then `hb` once the receiver's heartbeat came, `no hb` with
-bytes but no heartbeat, `silent` after 3 s without the receiver. A port that never received a byte adds nothing. The ports
+bytes but no heartbeat, `silent` after 3 s without the receiver. A port that never received a byte adds nothing.
+
+On the Cube's standard carrier (bench, 2026-11-27) the receiver sends
+MAVLink 1 at 57600: its heartbeat (`MAV_TYPE_ADSB`) and, about once a
+second, a message with id 203 that no published MAVLink dialect defines
+(checked: every dialect of the `mavlink` 0.19.1 crate, and the current
+`mavlink/mavlink` repository's `uAvionix.xml`, ids 10001 to 10008). PX4
+does not define it either, so its parser drops it; ours skips it whole
+and counts it in `unk`, a diagnostic only (DL309). `sim` counts
+reports flagged `ADSB_FLAGS_SIMULATED` (a receiver's test target),
+which are dropped and never forwarded, as in PX4. Forwarding end to end
+needs a real aircraft in range: PX4's only traffic injector
+(`NAVIGATOR_ADSB_FAKE_TRAFFIC`, a build option for its avoidance tests)
+flags what it makes as simulated, so its own stream does not forward it
+either, and none is built here. The ports
 line names the port `traffic` (`ports 2:mav- 4:ubx 7:traffic`).
 
 ## Radio transport (MAVLink in CRTP)
