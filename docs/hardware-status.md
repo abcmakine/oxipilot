@@ -37,7 +37,7 @@ State of 2026-11-26, `main` at 78b1d78. Nothing has flown a real flight.
 | Reboot to the loader | ran (OB4 items 2 to 5) | ran 2026-11-26 (BC7g) |
 | IMU | ran: ICM-42688-P; axes seen 2026-11-26 (roadmap A2) | ran 2026-11-26: ICM-20602 on SPI4 answers, 0 errors (BC7h). ICM-20948 and ICM-20649: never run |
 | IMU rotation from the board file | `cw180` verified on the bare board 2026-11-27 (bench GP1); the frame's `BRD_ROT` is GP1b (DL287, ADR-0045 part 5) | `imu0` (`cw0_flip`): verified on the Cube 2026-11-27 (bench CO2: roll +, pitch +, yaw rate +). `cw270_flip`, `cw0`: never run |
-| Barometer | ran: DPS310 | ran 2026-11-26: MS5611 on SPI1, 101.07 kPa, 0 errors (BC7h); the MS5611 on SPI4 never run |
+| Barometer | ran: DPS310; found by the candidate probe 2026-11-27 (DM2; BMP280 candidate host-tested only) | ran 2026-11-26: MS5611 on SPI1, 101.07 kPa, 0 errors (BC7h); the MS5611 on SPI4 never run |
 | Barometer read outside the step | n/a (DPS310 path) | none: the MS5611 is read inside the step; the step peaks at about 262 us (2026-11-27, bench CO3) |
 | Compass | never run (D2 drivers and task, code only) | ran 2026-11-27 (PR 105): the on-board AK09916 behind the ICM-20948 on SPI4, 637 to 642 mG indoors, `err` 0; the heading matched a phone compass (the owner). External compass on I2C2: never run |
 | Compass calibration | never run (D3) | never run |

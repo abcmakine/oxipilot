@@ -515,6 +515,19 @@ dependencies = [
 name = "oxi-board"
 version = "0.0.1"
 dependencies = [
+ "libm",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "oxi-drivers"
+version = "0.0.1"
+dependencies = [
+ "core-types",
+ "oxi-board",
+ "oxi-hal",
+ "oxi-params",
  "serde",
  "toml",
 ]
@@ -548,6 +561,7 @@ dependencies = [
  "cortex-m",
  "embassy-stm32",
  "oxi-board",
+ "oxi-drivers",
  "oxi-hal",
  "oxi-params",
 ]

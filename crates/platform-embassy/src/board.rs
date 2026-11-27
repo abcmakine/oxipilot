@@ -41,9 +41,8 @@ pub fn load() -> Result<BoardImage, ImageError> {
 }
 
 /// The image's schema-S1 block (ADR-0033): supply, power switches, idle
-/// chip selects, the UART receive streams. No image or no block:
-/// [`BoardSetup::EMPTY`].
-#[cfg(feature = "stm32h7")]
+/// chip selects, sensor alternatives (the F4 reads those, ADR-0047 DM2),
+/// the UART receive streams. No image or no block: [`BoardSetup::EMPTY`].
 #[must_use]
 pub fn setup() -> oxi_board::image::BoardSetup {
     // SAFETY: as in `load`.

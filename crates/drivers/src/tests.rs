@@ -3,7 +3,9 @@
 
 use core_types::{SensorId, Timestamp, Vec3};
 
-use crate::generator::{generate, selected_tier};
+use std::collections::BTreeSet;
+
+use crate::generator::generate;
 use crate::imu::mock;
 use crate::trace::{Deviation, NoI2c, NoSpi, TraceI2c, TraceSpi};
 use crate::{
@@ -255,68 +257,72 @@ const SAMPLE: &str = r#"
 id = "spi-imu"
 module = "imu::a"
 bus = "spi"
-tier = 0
 
 [[imu]]
 id = "wide-imu"
 module = "imu::b"
 bus = "i2c"
-tier = 1
 
 [[rc]]
 id = "proto"
 module = "rc::p"
 bus = "uart"
-tier = 0
 "#;
 
-#[test]
-fn tier_filter_selects_variants() {
-    let t0 = generate(SAMPLE, Some(0)).unwrap();
-    assert!(t0.contains("SpiImu(crate::imu::a::Driver<S>)"));
-    assert!(!t0.contains("WideImu("));
-    // A filtered driver is still a known manifest id (NotCompiled).
-    assert!(t0.contains("\"wide-imu\", ];"));
-    assert!(t0.contains("Proto(crate::rc::p::Driver),"));
-    assert!(t0.contains("\"proto\" => Ok(Self::Proto(crate::rc::p::Driver::new(sensor)))"));
-
-    let t1 = generate(SAMPLE, Some(1)).unwrap();
-    assert!(t1.contains("WideImu(crate::imu::b::Driver<I>)"));
-    assert!(t1.contains("Driver::new(b, addr, sensor)"));
-
-    let none = generate(SAMPLE, None).unwrap();
-    assert!(!none.contains("SpiImu("));
+fn ids(list: &[&str]) -> BTreeSet<String> {
+    list.iter().map(|s| (*s).to_string()).collect()
 }
 
 #[test]
-fn an_i2c_chip_with_an_spi_module_gets_its_spi_variant_from_its_spi_tier() {
+fn the_board_selection_picks_the_sensor_variants() {
+    let one = generate(SAMPLE, Some(&ids(&["spi-imu", "w25q"]))).unwrap();
+    assert!(one.code.contains("SpiImu(crate::imu::a::Driver<S>)"));
+    assert!(!one.code.contains("WideImu("));
+    // A filtered driver is still a known manifest id (NotCompiled).
+    assert!(one.code.contains("\"wide-imu\", ];"));
+    // Protocols are always compiled: a port's role changes by parameter.
+    assert!(one.code.contains("Proto(crate::rc::p::Driver),"));
+    assert!(
+        one.code
+            .contains("\"proto\" => Ok(Self::Proto(crate::rc::p::Driver::new(sensor)))")
+    );
+    assert_eq!(one.compiled, ["spi-imu", "proto"]);
+    assert_eq!(one.all, ["spi-imu", "wide-imu", "proto"]);
+
+    // A host build (no board) compiles every driver.
+    let all = generate(SAMPLE, None).unwrap();
+    assert!(all.code.contains("WideImu(crate::imu::b::Driver<I>)"));
+    assert!(all.code.contains("Driver::new(b, addr, sensor)"));
+    assert!(all.code.contains("Self::WideImu(_) => \"wide-imu\","));
+
+    // A board with no IMU of these: the enum keeps only its never variant.
+    let none = generate(SAMPLE, Some(&BTreeSet::new())).unwrap();
+    assert!(!none.code.contains("SpiImu("));
+}
+
+#[test]
+fn an_i2c_chip_with_an_spi_module_gets_its_spi_variant_with_the_chip() {
     let m = r#"
 [[baro]]
 id = "two-bus"
 module = "baro::a"
 bus = "i2c"
-tier = 0
 spi_module = "baro::a_spi"
-spi_tier = 1
 "#;
-    let t0 = generate(m, Some(0)).unwrap();
-    assert!(t0.contains("TwoBus(crate::baro::a::Driver<I>)"));
-    assert!(!t0.contains("TwoBusSpi"), "{t0}");
-    let t1 = generate(m, Some(1)).unwrap();
-    assert!(t1.contains("TwoBusSpi(crate::baro::a_spi::Driver<S>)"));
-    assert!(t1.contains(
+    let off = generate(m, Some(&BTreeSet::new())).unwrap().code;
+    assert!(!off.contains("TwoBus"), "{off}");
+    let on = generate(m, Some(&ids(&["two-bus"]))).unwrap().code;
+    assert!(on.contains("TwoBus(crate::baro::a::Driver<I>)"));
+    assert!(on.contains("TwoBusSpi(crate::baro::a_spi::Driver<S>)"));
+    assert!(on.contains(
         "(\"two-bus\", BusHandle::Spi(b)) => Ok(Self::TwoBusSpi(crate::baro::a_spi::Driver::new(b, sensor)))"
     ));
-    assert!(t1.contains("Self::TwoBusSpi(d) => d.init(),"));
+    assert!(on.contains("Self::TwoBusSpi(d) => d.init(),"));
+    // A barometer hands its bus back (the probe), on the bus it came on.
+    assert!(on.contains("Self::TwoBus(d) => BusHandle::I2c(d.release(), addr),"));
+    assert!(on.contains("Self::TwoBusSpi(d) => BusHandle::Spi(d.release()),"));
     // One id, compiled or not.
-    assert_eq!(t1.matches("\"two-bus\", ];").count(), 1);
-}
-
-#[test]
-fn tier_features_are_additive() {
-    assert_eq!(selected_tier(false, false), None);
-    assert_eq!(selected_tier(true, false), Some(0));
-    assert_eq!(selected_tier(true, true), Some(1));
+    assert_eq!(on.matches("\"two-bus\", ];").count(), 1);
 }
 
 #[test]
@@ -325,28 +331,28 @@ fn schema_errors_are_rejected() {
         format!("[[{table}]]\nid = \"{id}\"\nmodule = \"x::y\"\nbus = \"{bus}\"\n{extra}\n")
     };
     for (text, expected) in [
-        (entry("imu", "Upper", "spi", "tier = 0"), "id"),
-        (entry("imu", "double--dash", "spi", "tier = 0"), "id"),
-        (entry("imu", "x", "uart", "tier = 0"), "bus"),
-        (entry("rc", "x", "spi", "tier = 0"), "bus"),
-        (entry("imu", "x", "spi", ""), "missing tier"),
-        (entry("imu", "x", "spi", "tier = 2"), "tier 2"),
+        (entry("imu", "Upper", "spi", ""), "id"),
+        (entry("imu", "double--dash", "spi", ""), "id"),
+        (entry("imu", "x", "uart", ""), "bus"),
+        (entry("rc", "x", "spi", ""), "bus"),
+        // The tiers are gone (ADR-0047 DM2): the board file selects.
+        (entry("imu", "x", "spi", "tier = 0"), "tier"),
         (
-            entry("imu", "x", "spi", "tier = 0\ntest_only = true"),
-            "test_only",
+            entry("imu", "x", "i2c", "spi_module = \"a::b\"\ntest_only = true"),
+            "spi_module",
         ),
-        (entry("imu", "x", "spi", "tier = 0\ncolor = 1"), "color"),
+        (entry("imu", "x", "spi", "color = 1"), "color"),
         (
             format!(
                 "{}{}",
-                entry("imu", "x", "spi", "tier = 0"),
-                entry("baro", "x", "i2c", "tier = 1")
+                entry("imu", "x", "spi", ""),
+                entry("baro", "x", "i2c", "")
             ),
             "defined twice",
         ),
         ("[[imuu]]\nid = \"x\"\n".to_string(), "imuu"),
     ] {
-        let e = generate(&text, Some(1)).expect_err(&text);
+        let e = generate(&text, None).err().expect(&text);
         assert!(e.contains(expected), "{text} -> {e}");
     }
 }
@@ -358,19 +364,15 @@ fn a_chip_entry_generates_what_its_family_entry_generated() {
 id = "a"
 module = "imu::a"
 bus = "spi"
-tier = 0
 [[baro]]
 id = "b"
 module = "baro::b"
 bus = "i2c"
-tier = 0
 spi_module = "baro::b_spi"
-spi_tier = 1
 [[mag]]
 id = "c"
 module = "mag::c"
 bus = "i2c"
-tier = 1
 "#;
     let new = r#"
 [[chip]]
@@ -378,34 +380,33 @@ id = "a"
 module = "imu::a"
 buses = ["spi"]
 measures = ["accel", "gyro"]
-tier = 0
 [[chip]]
 id = "b"
 module = "baro::b"
 buses = ["i2c", "spi"]
 measures = ["baro", "temp"]
-tier = 0
 spi_module = "baro::b_spi"
-spi_tier = 1
 [[chip]]
 id = "c"
 module = "mag::c"
 buses = ["i2c"]
 measures = ["mag"]
-tier = 1
 [set.s]
 chips = ["c", "b"]
 "#;
-    for tier in [None, Some(0), Some(1)] {
-        assert_eq!(generate(old, tier).unwrap(), generate(new, tier).unwrap());
+    for sel in [None, Some(BTreeSet::new()), Some(ids(&["a", "c"]))] {
+        assert_eq!(
+            generate(old, sel.as_ref()).unwrap().code,
+            generate(new, sel.as_ref()).unwrap().code
+        );
     }
 }
 
 #[test]
 fn chip_and_set_errors_are_rejected() {
-    let chip =
-        |extra: &str| format!("[[chip]]\nid = \"x\"\nmodule = \"x::y\"\ntier = 0\n{extra}\n");
-    let mag = "[[chip]]\nid = \"m\"\nmodule = \"mag::m\"\nbuses = [\"i2c\"]\nmeasures = [\"mag\"]\ntier = 1\n";
+    let chip = |extra: &str| format!("[[chip]]\nid = \"x\"\nmodule = \"x::y\"\n{extra}\n");
+    let mag =
+        "[[chip]]\nid = \"m\"\nmodule = \"mag::m\"\nbuses = [\"i2c\"]\nmeasures = [\"mag\"]\n";
     for (text, expected) in [
         (
             chip("buses = [\"spi\"]\nmeasures = [\"gyro\"]"),
@@ -469,18 +470,18 @@ fn chip_and_set_errors_are_rejected() {
             "not a compass or barometer",
         ),
     ] {
-        let e = generate(&text, Some(1)).expect_err(&text);
+        let e = generate(&text, None).err().expect(&text);
         assert!(e.contains(expected), "{text} -> {e}");
     }
     // A two-die chip with every measurement on one die is accepted.
     let ok = chip(
         "buses = [\"spi\"]\nmeasures = [\"accel\", \"gyro\"]\ndies = { accel = [\"accel\"], gyro = [\"gyro\"] }",
     );
-    assert!(generate(&ok, Some(1)).is_ok());
+    assert!(generate(&ok, None).is_ok());
 }
 
 #[test]
 fn repository_manifest_is_valid() {
     let m = include_str!("../manifest.toml");
-    assert!(generate(m, Some(1)).is_ok());
+    assert!(generate(m, None).is_ok());
 }

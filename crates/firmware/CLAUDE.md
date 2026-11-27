@@ -9,12 +9,15 @@ lines; search it, do not read it whole.
 cargo build --release                                            # default board (GEPRC F405)
 OXI_BOARD=../../boards/crazyflie-2-1.toml cargo build --release  # a named board
 OXI_BOARD=../../boards/cube-orange.toml cargo build --release \
-    --no-default-features --features tier0,mcu-stm32h743 \
-    --target-dir target/stm32h743-cube-orange                    # the H7 (tier 1 comes with mcu-stm32h743)
+    --no-default-features --features mcu-stm32h743 \
+    --target-dir target/stm32h743-cube-orange                    # the H7
 ```
 
-The MCU is a feature, one per `mcu/<name>.toml` (`mcu-stm32f405` by
-default); the H7's link layout, clock and peripheral numbers come from its
+The drivers an image carries are its board file's (ADR-0047 DM2: the
+`type` and `alternatives` of its sensors, the sets in `[drivers]
+external`; without `OXI_BOARD` the GEPRC F405's), so `hotpath` measures
+the default board's step only. The MCU is a feature, one per
+`mcu/<name>.toml` (`mcu-stm32f405` by default); the H7's link layout, clock and peripheral numbers come from its
 table (`[link]`, `[clock]`, `[periph.*]`).
 
 Then `llvm-objcopy -O binary`, then `cargo run --release -p fwstamp --

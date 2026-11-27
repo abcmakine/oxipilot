@@ -74,86 +74,71 @@ pub(crate) fn le_i16(b: &[u8], i: usize) -> f32 {
 }
 
 /// The addresses [`probe`] tries for `id`, its usual one first; empty for
-/// an id that is not compiled into this binary (tier filter).
+/// an id that is not compiled into this binary (the board file's choice,
+/// ADR-0047 DM2: `cfg(oxi_driver = "...")` from the build script).
 #[must_use]
 pub fn addresses(id: &str) -> &'static [u8] {
     match id {
+        #[cfg(oxi_driver = "qmc5883l")]
         "qmc5883l" => &[qmc5883l::ADDRESS],
+        #[cfg(oxi_driver = "ist8310")]
         "ist8310" => &ist8310::ADDRESSES,
-        #[cfg(feature = "tier1")]
+        #[cfg(oxi_driver = "lis3mdl")]
         "lis3mdl" => &lis3mdl::ADDRESSES,
-        #[cfg(feature = "tier1")]
+        #[cfg(oxi_driver = "hmc5883l")]
         "hmc5883l" => &[hmc5883l::ADDRESS],
-        #[cfg(feature = "tier1")]
+        #[cfg(oxi_driver = "ak09916")]
         "ak09916" => &[ak09916::ADDRESS],
-        #[cfg(feature = "tier1")]
+        #[cfg(oxi_driver = "rm3100")]
         "rm3100" => &rm3100::ADDRESSES,
-        #[cfg(feature = "tier1")]
+        #[cfg(oxi_driver = "ak09940a")]
         "ak09940a" => &[ak09940a::ADDRESS],
-        #[cfg(feature = "tier1")]
+        #[cfg(oxi_driver = "ak8963")]
         "ak8963" => &[ak8963::ADDRESS],
-        #[cfg(feature = "tier1")]
+        #[cfg(oxi_driver = "ist8308")]
         "ist8308" => &[ist8308::ADDRESS],
-        #[cfg(feature = "tier1")]
+        #[cfg(oxi_driver = "qmc5883p")]
         "qmc5883p" => &[qmc5883p::ADDRESS],
-        #[cfg(feature = "tier1")]
+        #[cfg(oxi_driver = "iis2mdc")]
         "iis2mdc" => &[iis2mdc::ADDRESS],
-        #[cfg(feature = "tier1")]
+        #[cfg(oxi_driver = "lsm303agr")]
         "lsm303agr" => &[iis2mdc::ADDRESS],
-        #[cfg(feature = "tier1")]
+        #[cfg(oxi_driver = "mmc5983ma")]
         "mmc5983ma" => &[mmc5983ma::ADDRESS],
-        #[cfg(feature = "tier1")]
+        #[cfg(oxi_driver = "bmm150")]
         "bmm150" => &bmm150::ADDRESSES,
         _ => &[],
     }
 }
 
-/// The ids [`probe`] tries after the board's choice, in order.
-#[cfg(feature = "tier0")]
+/// The ids [`probe`] tries after the board's choice, in order; an id this
+/// binary does not compile has no [`addresses`] and is skipped.
 const PROBE_ORDER: &[&str] = &[
     "qmc5883l",
     "ist8310",
-    #[cfg(feature = "tier1")]
     "lis3mdl",
-    #[cfg(feature = "tier1")]
     "hmc5883l",
-    #[cfg(feature = "tier1")]
     "ak09916",
-    #[cfg(feature = "tier1")]
     "rm3100",
     // After the AK09916 and the AK09940A: the AK8963 has only the company
     // code to check, which they give too.
-    #[cfg(feature = "tier1")]
     "ak09940a",
-    #[cfg(feature = "tier1")]
     "ak8963",
-    #[cfg(feature = "tier1")]
     "ist8308",
-    #[cfg(feature = "tier1")]
     "qmc5883p",
-    #[cfg(feature = "tier1")]
     "iis2mdc",
-    #[cfg(feature = "tier1")]
     "mmc5983ma",
-    #[cfg(feature = "tier1")]
     "bmm150",
 ];
 
-/// Room for every (id, address) pair [`probe`] can try.
-#[cfg(all(feature = "tier0", not(feature = "tier1")))]
-const MAX_TRIES: usize = 4;
-#[cfg(feature = "tier1")]
-const MAX_TRIES: usize = 32;
-
 /// Finds a magnetometer on `bus`: the board file's choice first
 /// (`preferred` id at `preferred_addr`), then every driver of this family
-/// at its usual addresses. Each candidate must answer its identity
-/// register and accept its configuration. On failure the bus is handed
-/// back.
+/// compiled into the binary at its usual addresses. Each candidate must
+/// answer its identity register and accept its configuration. On failure
+/// the bus is handed back.
 ///
 /// # Errors
 /// No chip answered; the bus comes back.
-#[cfg(feature = "tier0")]
 pub fn probe<S, B: I2c>(
     bus: B,
     preferred: &str,
@@ -161,62 +146,71 @@ pub fn probe<S, B: I2c>(
     sensor: SensorId,
 ) -> Result<(crate::MagDevice<S, B>, u8), B> {
     let mut bus = bus;
-    use crate::MagDevice as M;
-    let mut tries: [(&str, u8); MAX_TRIES] = [("", 0); MAX_TRIES];
-    let mut n = 0;
-    if !addresses(preferred).is_empty() {
-        tries[0] = (preferred, preferred_addr);
-        n = 1;
-    }
-    for &id in PROBE_ORDER {
-        for &a in addresses(id) {
-            if n < tries.len() && !tries[..n].contains(&(id, a)) {
-                tries[n] = (id, a);
-                n += 1;
-            }
-        }
-    }
-    // One arm per driver: create, identify, hand the bus back on failure.
-    macro_rules! attempt {
-        ($bus:ident, $addr:ident, $module:ident, $variant:ident) => {{
-            let mut d = $module::Driver::new($bus, $addr, sensor);
-            if d.init().is_ok() {
-                return Ok((M::$variant(d), $addr));
-            }
-            d.release()
-        }};
-    }
-    for &(id, addr) in &tries[..n] {
-        bus = match id {
-            "qmc5883l" => attempt!(bus, addr, qmc5883l, Qmc5883l),
-            #[cfg(feature = "tier1")]
-            "lis3mdl" => attempt!(bus, addr, lis3mdl, Lis3mdl),
-            #[cfg(feature = "tier1")]
-            "hmc5883l" => attempt!(bus, addr, hmc5883l, Hmc5883l),
-            #[cfg(feature = "tier1")]
-            "ak09916" => attempt!(bus, addr, ak09916, Ak09916),
-            #[cfg(feature = "tier1")]
-            "rm3100" => attempt!(bus, addr, rm3100, Rm3100),
-            #[cfg(feature = "tier1")]
-            "ak09940a" => attempt!(bus, addr, ak09940a, Ak09940a),
-            #[cfg(feature = "tier1")]
-            "ak8963" => attempt!(bus, addr, ak8963, Ak8963),
-            #[cfg(feature = "tier1")]
-            "ist8308" => attempt!(bus, addr, ist8308, Ist8308),
-            #[cfg(feature = "tier1")]
-            "qmc5883p" => attempt!(bus, addr, qmc5883p, Qmc5883p),
-            #[cfg(feature = "tier1")]
-            "iis2mdc" => attempt!(bus, addr, iis2mdc, Iis2mdc),
-            #[cfg(feature = "tier1")]
-            "lsm303agr" => attempt!(bus, addr, iis2mdc, Lsm303agr),
-            #[cfg(feature = "tier1")]
-            "mmc5983ma" => attempt!(bus, addr, mmc5983ma, Mmc5983ma),
-            #[cfg(feature = "tier1")]
-            "bmm150" => attempt!(bus, addr, bmm150, Bmm150),
-            _ => attempt!(bus, addr, ist8310, Ist8310),
+    let first = (!addresses(preferred).is_empty()).then_some((preferred, preferred_addr));
+    let rest = PROBE_ORDER
+        .iter()
+        .flat_map(|&id| addresses(id).iter().map(move |&a| (id, a)))
+        .filter(|&t| Some(t) != first);
+    for (id, addr) in first.into_iter().chain(rest) {
+        bus = match attempt(bus, id, addr, sensor) {
+            Ok(found) => return Ok((found, addr)),
+            Err(b) => b,
         };
     }
     Err(bus)
+}
+
+/// Creates the driver `id` at `addr` and identifies the chip; on failure
+/// the bus comes back (an id not compiled in hands it straight back).
+#[allow(unused_variables, reason = "a board with no compass compiles no arm")]
+fn attempt<S, B: I2c>(
+    bus: B,
+    id: &str,
+    addr: u8,
+    sensor: SensorId,
+) -> Result<crate::MagDevice<S, B>, B> {
+    use crate::MagDevice as M;
+    // One arm per driver: create, identify, hand the bus back on failure.
+    macro_rules! attempt {
+        ($module:ident, $variant:ident) => {{
+            let mut d = $module::Driver::new(bus, addr, sensor);
+            if d.init().is_ok() {
+                return Ok(M::$variant(d));
+            }
+            Err(d.release())
+        }};
+    }
+    match id {
+        #[cfg(oxi_driver = "qmc5883l")]
+        "qmc5883l" => attempt!(qmc5883l, Qmc5883l),
+        #[cfg(oxi_driver = "ist8310")]
+        "ist8310" => attempt!(ist8310, Ist8310),
+        #[cfg(oxi_driver = "lis3mdl")]
+        "lis3mdl" => attempt!(lis3mdl, Lis3mdl),
+        #[cfg(oxi_driver = "hmc5883l")]
+        "hmc5883l" => attempt!(hmc5883l, Hmc5883l),
+        #[cfg(oxi_driver = "ak09916")]
+        "ak09916" => attempt!(ak09916, Ak09916),
+        #[cfg(oxi_driver = "rm3100")]
+        "rm3100" => attempt!(rm3100, Rm3100),
+        #[cfg(oxi_driver = "ak09940a")]
+        "ak09940a" => attempt!(ak09940a, Ak09940a),
+        #[cfg(oxi_driver = "ak8963")]
+        "ak8963" => attempt!(ak8963, Ak8963),
+        #[cfg(oxi_driver = "ist8308")]
+        "ist8308" => attempt!(ist8308, Ist8308),
+        #[cfg(oxi_driver = "qmc5883p")]
+        "qmc5883p" => attempt!(qmc5883p, Qmc5883p),
+        #[cfg(oxi_driver = "iis2mdc")]
+        "iis2mdc" => attempt!(iis2mdc, Iis2mdc),
+        #[cfg(oxi_driver = "lsm303agr")]
+        "lsm303agr" => attempt!(iis2mdc, Lsm303agr),
+        #[cfg(oxi_driver = "mmc5983ma")]
+        "mmc5983ma" => attempt!(mmc5983ma, Mmc5983ma),
+        #[cfg(oxi_driver = "bmm150")]
+        "bmm150" => attempt!(bmm150, Bmm150),
+        _ => Err(bus),
+    }
 }
 
 #[cfg(test)]

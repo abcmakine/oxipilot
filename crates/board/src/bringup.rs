@@ -275,7 +275,14 @@ mod tests {
         let img = image_of_board("geprc-f405-hd");
         let b = BoardImage::decode(&img).unwrap();
         let s = BoardSetup::decode(&img).unwrap();
-        assert_eq!(s, BoardSetup::EMPTY);
+        // Its only S1 record: the barometer's alternatives (ADR-0047 DM2).
+        assert_eq!(
+            BoardSetup {
+                alternatives: BoardSetup::EMPTY.alternatives,
+                ..s
+            },
+            BoardSetup::EMPTY
+        );
         let steps: std::vec::Vec<Step> = plan(&b, &s).steps().collect();
         let spi_cs: std::vec::Vec<Step> = b
             .sensors()

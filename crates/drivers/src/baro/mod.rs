@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Barometer driver contract.
 
-use core_types::{BaroSample, Timestamp};
+use core_types::{BaroSample, SensorId, Timestamp};
 
-use crate::DriverError;
+use crate::{BusHandle, DriverError};
 
 pub mod bmp280;
 pub mod bmp388;
@@ -48,6 +48,56 @@ pub trait Baro {
     fn caps(&self) -> BaroCaps;
 }
 
+/// Finds which of the board file's barometer `candidates` (its `type`, then
+/// its `alternatives`: a maker that ships different chips by batch) sits on
+/// `bus`. On I2C every candidate at the handle's address in order, then
+/// every one at that address with its low bit flipped (the strap pin's
+/// other choice, the only other address of the DPS310, BMP280, BMP388,
+/// MS5611, SPL06 and BMP581); on SPI every candidate once. The first whose
+/// `init` succeeds (identity register, then configuration) wins. A
+/// candidate not compiled in, or an empty name, is skipped. On failure the
+/// bus comes back with the address it was given (a chip still booting
+/// fails too: the caller tries again later).
+///
+/// # Errors
+/// No candidate answered; the bus comes back.
+pub fn probe<S: oxi_hal::spi::SpiDevice, I: oxi_hal::i2c::I2c>(
+    bus: BusHandle<S, I>,
+    candidates: &[&str],
+    sensor: SensorId,
+) -> Result<crate::BaroDevice<S, I>, BusHandle<S, I>> {
+    let passes = match &bus {
+        BusHandle::I2c(_, a) => [Some(*a), Some(*a ^ 1)],
+        BusHandle::Spi(_) => [None, None],
+    };
+    let mut bus = bus;
+    for (pass, at) in passes.into_iter().enumerate() {
+        if pass > 0 && at.is_none() {
+            break;
+        }
+        for &id in candidates.iter().filter(|id| !id.is_empty()) {
+            let handle = match (bus, at) {
+                (BusHandle::I2c(b, _), Some(a)) => BusHandle::I2c(b, a),
+                (h, _) => h,
+            };
+            bus = match crate::BaroDevice::create(id, handle, sensor) {
+                Ok(mut d) => {
+                    if d.init().is_ok() {
+                        return Ok(d);
+                    }
+                    d.release(at.unwrap_or(0))
+                }
+                Err((_, h)) => h,
+            };
+        }
+    }
+    // The address the caller gave.
+    Err(match (bus, passes[0]) {
+        (BusHandle::I2c(b, _), Some(a)) => BusHandle::I2c(b, a),
+        (h, _) => h,
+    })
+}
+
 /// Sign-extends the low `bits` of `raw` (two's complement).
 pub(crate) fn sign_extend(raw: u32, bits: u32) -> i32 {
     let shift = 32 - bits;
@@ -55,3 +105,6 @@ pub(crate) fn sign_extend(raw: u32, bits: u32) -> i32 {
     let v = (raw << shift) as i32;
     v >> shift
 }
+
+#[cfg(test)]
+mod tests;

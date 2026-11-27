@@ -12,14 +12,16 @@ board") or was written from the datasheet and tested on the host only
 ("host tests only"). The manifest carries the same mark (`verified =
 true`; absent means host tests only) and boardlint warns about a board
 file that names a driver without it. **F405** says whether the driver is
-in the one F405 image (manifest tier 0) or only in host builds (tier 1).
+in the GEPRC F405 image, the default board's: since ADR-0047 DM2 an image
+carries the chips its board file names and the driver sets it picks
+("What an image compiles" below), and a host build carries every driver.
 
 | Kind | Driver | Bus | Status | F405 | On the board |
 |---|---|---|---|---|---|
 | IMU | ICM-42688-P (`icm42688p`) | SPI | verified on a board | yes | GEPRC F405, SPI3, 1 kHz |
-| IMU | BMI088 (`bmi088`) | I2C (SPI by `new_spi`) | host tests only | yes | Crazyflie (ADR-0024): `setup_imu` creates it on the I2C bus the image names (build only) |
+| IMU | BMI088 (`bmi088`) | I2C (SPI by `new_spi`) | host tests only | no | Crazyflie (ADR-0024): `setup_imu` creates it on the I2C bus the image names (build only) |
 | IMU | MPU-6000 (`mpu6000`) | SPI | host tests only | no | - |
-| IMU | ICM-20602 (`icm20602`) | SPI | host tests only | no | Cube Orange (H7 build, tier 1): `imu0` on SPI4, tried first (ADR-0033 BC7f); not yet run on the board |
+| IMU | ICM-20602 (`icm20602`) | SPI | host tests only | no | Cube Orange (H7 build): `imu0` on SPI4, tried first (ADR-0033 BC7f); not yet run on the board |
 | IMU | ICM-20948 (`icm20948`), accel and gyro | SPI | host tests only | no | Cube Orange: `imu1` on SPI4, tried second |
 | IMU | ICM-20649 (`icm20649`) | SPI | host tests only | no | Cube Orange: `imu2` on SPI1, tried third |
 | IMU | MPU-6500 (`mpu6500`) | SPI | host tests only | no | - |
@@ -33,14 +35,13 @@ in the one F405 image (manifest tier 0) or only in host builds (tier 1).
 | IMU | LSM9DS1 (`lsm9ds1`), accel and gyro | SPI | host tests only | no | - |
 | IMU | ADIS16470 (`adis16470`), ADIS16477 (`adis16477`), ADIS16507 (`adis16507`): one module, `imu::adis16xxx` | SPI | host tests only | no | - |
 | Barometer | DPS310 (`dps310`) | I2C | verified on a board | yes | GEPRC F405, I2C2, 32 Hz |
-| Barometer | BMP280 (`bmp280`) | I2C | host tests only | yes | selectable from the board image |
-| Barometer | BMP388 / BMP390 (`bmp388`) | I2C | host tests only | yes | Crazyflie, by the same `setup_baro` (build only) |
-| Barometer | MS5611 (`ms5611`) | I2C; SPI from tier 1 (`baro::ms5611_spi`) | host tests only | yes (I2C) | selectable from the board image; Cube Orange (H7): the one on SPI1, off the IMU's bus (BC7f) |
-| Barometer | BMP581 / BMP585 (`bmp581`), ICP-101xx (`icp101xx`), ICP-20100 (`icp201xx`), LPS22HB (`lps22hb`), LPS33HW (`lps33hw`), LPS25H (`lps25h`), MS5837-30BA (`ms5837`), SPL06-001 (`spl06`), SPA06-003 (`spa06`), MPC2520 (`mpc2520`), TCBP001TA (`tcbp001ta`), MPL3115A2 (`mpl3115a2`) | I2C | host tests only | no | selectable from a board image (tier 1, so the H7 build); none on our boards |
-| Compass | QMC5883L (`qmc5883l`), IST8310 (`ist8310`) | I2C | host tests only | yes | task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; not yet tried on the board |
-| Compass | LIS3MDL (`lis3mdl`), HMC5883L (`hmc5883l`), AK09916 (`ak09916`), RM3100 (`rm3100`) | I2C | host tests only | no | in the host probe only |
-| Compass | AK8963 (`ak8963`), AK09940A (`ak09940a`), IST8308 (`ist8308`), QMC5883P (`qmc5883p`), IIS2MDC (`iis2mdc`), LSM303AGR magnetometer (`lsm303agr`), MMC5983MA (`mmc5983ma`), BMM150 (`bmm150`) | I2C | host tests only | no | in the probe of tier 1 builds (the H7) |
-| Compass | AK09916 inside an ICM-20948 (`ak09916` on SPI, `mag::icm20948_ak09916`) | SPI, through the ICM-20948's I2C master (tier 1) | read on a board (Cube Orange, 2026-11-27: about 640 mG indoors; heading not checked) | no | Cube Orange (H7): `mag1`, read while no compass answers on I2C2 (BC7i) |
+| Barometer | BMP280 (`bmp280`) | I2C | host tests only | yes | GEPRC F405: the board file's alternative to the DPS310 (the maker ships either by batch), probed by chip id at boot |
+| Barometer | BMP388 / BMP390 (`bmp388`) | I2C | host tests only | no | Crazyflie, by the same `setup_baro` (build only) |
+| Barometer | MS5611 (`ms5611`) | I2C; SPI (`baro::ms5611_spi`) | host tests only | no | selectable from the board image; Cube Orange (H7): the one on SPI1, off the IMU's bus (BC7f) |
+| Barometer | BMP581 / BMP585 (`bmp581`), ICP-101xx (`icp101xx`), ICP-20100 (`icp201xx`), LPS22HB (`lps22hb`), LPS33HW (`lps33hw`), LPS25H (`lps25h`), MS5837-30BA (`ms5837`), SPL06-001 (`spl06`), SPA06-003 (`spa06`), MPC2520 (`mpc2520`), TCBP001TA (`tcbp001ta`), MPL3115A2 (`mpl3115a2`) | I2C | host tests only | no | in `baro-common` (all but the MS5837, which a board file names), so the Cube images; none on our boards |
+| Compass | QMC5883L (`qmc5883l`), IST8310 (`ist8310`), QMC5883P (`qmc5883p`), HMC5883L (`hmc5883l`): the set `mag-small` | I2C | host tests only | yes | task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; not yet tried on the board |
+| Compass | LIS3MDL (`lis3mdl`), AK09916 (`ak09916`), RM3100 (`rm3100`), AK8963 (`ak8963`), AK09940A (`ak09940a`), IST8308 (`ist8308`), IIS2MDC (`iis2mdc`), LSM303AGR magnetometer (`lsm303agr`), MMC5983MA (`mmc5983ma`), BMM150 (`bmm150`) | I2C | host tests only | no | in `mag-common`: the probe of the Cube images and of host builds |
+| Compass | AK09916 inside an ICM-20948 (`ak09916` on SPI, `mag::icm20948_ak09916`) | SPI, through the ICM-20948's I2C master | read on a board (Cube Orange, 2026-11-27: about 640 mG indoors; heading not checked) | no | Cube Orange (H7): `mag1`, read while no compass answers on I2C2 (BC7i) |
 | GNSS | u-blox UBX (`ubx`), M8, M9, M10 | UART | host tests only | yes | task on the port with the GPS role (USART6 on the GEPRC F405): baud search, configuration, `NAV-PVT` to the core; host-tested against a simulated receiver |
 | RC | CRSF (`crsf`) | UART | verified on a board | yes | USART2 (420 kbaud, DMA): channels and link to the core (`rc::FRAME`), arm and mode switches on the bench |
 | RC | SBUS (`sbus`) | UART | host tests only | yes | no task yet |
@@ -64,9 +65,7 @@ id       = "ms5611"
 module   = "baro::ms5611"
 buses    = ["i2c", "spi"]          # the first is `module`'s; SPI by `spi_module`
 measures = ["baro", "temp"]
-tier     = 0
-spi_module = "baro::ms5611_spi"
-spi_tier   = 1
+spi_module = "baro::ms5611_spi"     # compiled whenever the chip is
 ```
 
 - `measures` lists what the driver reads (`accel`, `gyro`, `mag`, `baro`,
@@ -83,17 +82,18 @@ spi_tier   = 1
   measurement on one die; no entry uses it yet (the BMI088 becomes two
   dies in DM6). `hosts` names the chips reached through this one
   (`icm20948` hosts `ak09916`); an `spi_via` must name a chip that hosts it.
-- `tier`, `test_only`, `verified`, `other_buses` mean what they meant.
+- `test_only`, `verified`, `other_buses` mean what they meant. `tier` and
+  `spi_tier` went in DM2 (the board file selects); a manifest that still
+  has them is refused.
 
 GNSS and RC protocols and the flash stay in their family tables
 (`[[gnss]]`, `[[rc]]`, `[[flash]]`, with `bus`), and the generator and
 boardlint still read `[[imu]]`, `[[baro]]` and `[[mag]]` until DM9. A
 chip moved from a family table to `[[chip]]` generates the same code: in
-DM1 the generated `devices.rs` of the tier 0 and tier 1 builds is byte
-for byte that of before.
+DM1 the generated `devices.rs` was byte for byte that of before.
 
-The manifest also names the **driver sets** a board will pick for its
-external buses (DM2; ADR-0047 §4.1):
+The manifest also names the **driver sets** a board picks for its
+external buses (ADR-0047 §4.1):
 
 | Set | Chips |
 |---|---|
@@ -102,10 +102,64 @@ external buses (DM2; ADR-0047 §4.1):
 | `baro-common` | every barometer driver but the MS5837 (a water-depth sensor at the MS5611's address; a board file names it) |
 
 A set lists compass or barometer drivers only (an IMU enters through a
-board file), each once; the generator checks that. In DM1 nothing reads
-the sets to choose what an image compiles: the `tier0` / `tier1` features
-still do. `oxi_board::drivers::DriverCatalog::set` hands them to
-boardlint for DM2.
+board file), each once; the generator checks that.
+
+## What an image compiles (ADR-0047 DM2)
+
+The board file chooses, not a cargo feature (the `tier0` / `tier1`
+features are gone). The drivers crate's build script reads the board named
+by `OXI_BOARD` (the path the firmware's build takes, relative to
+`crates/firmware`; a bare-metal build without it takes the default board,
+`boards/geprc-f405-hd.toml`) through `oxi_board::drivers::image_chips`,
+and the enums get:
+
+1. the chip of every `[sensor.*]` entry's `type` and `alternatives`, and
+2. the chips of every set in the board's `[drivers] external`.
+
+```toml
+[drivers]
+external = ["mag-small"]      # GEPRC F405; the Cubes: ["mag-common", "baro-common"]
+
+[bus.i2c1]
+scl = "PB8"
+sda = "PB9"
+external = true               # the bus leaves the board: the sets are probed here
+```
+
+A host build (tests, simulator, replay) compiles every driver. GNSS, RC
+and the flash are always compiled (a port's role changes by parameter).
+Every compiled id is also `cfg(oxi_driver = "<id>")`, which the compass
+probe's per-driver arms use; each enum has `id()`, the manifest id of the
+driver in use, for status lines. boardlint checks that every set in
+`external` exists and is listed once, that an `external` bus is I2C, and
+warns about a board with sets and no `external` bus (nothing probes them).
+In DM2 the probe itself is unchanged: the compass on the bus of the
+board's `mag0`, every compiled compass after the board's choice (DM3
+probes the `external` buses from the sets).
+
+**A chip that changes by batch.** A maker may fit different chips in
+different batches of one board. The board file names them in order,
+`type` first, then `alternatives`:
+
+```toml
+[sensor.baro0]
+type = "dps310"
+alternatives = ["bmp280"]     # GEPRC GEP-F405-HD: either, by batch
+bus = "i2c2"
+addr = 0x76
+```
+
+On the F4 the barometer task probes them (`oxi_drivers::baro::probe`):
+every candidate at the board's address in order, then every one at the
+address with its low bit flipped (the strap pin's other choice); the
+first whose `init` passes (chip identity, then configuration) is used.
+A round that finds none is counted and repeated every 100 ms (a chip still
+booting fails a round too); the status line says
+`baro i2c2: no barometer answers, probe N` and the vehicle runs without a
+barometer, as it did when its one chip did not answer. The running line
+names the chip: `baro dps310 101325 Pa 24.5 C imu 31.0 C err 0`. The
+H7 keeps its own barometer choice (`sensors_h7`, among the board's SPI and
+I2C barometers); its running line names the chip too.
 
 **Gyro and accelerometer clipping (HL1, HL2; ADR-0010 update,
 ADR-0036).** An IMU driver sets `ImuSample::gyro_clipped` when a raw gyro
@@ -193,11 +247,10 @@ converted to the expected value, and a bus error.
   interfaces, so the module carries the I2C driver's commands on an SPI
   device (`SpiPort`: one selection per command, the reply clocked out in
   it, the address ignored) and keeps all of its logic. The manifest
-  entry stays `ms5611`; its `spi_module` and `spi_tier = 1` make the
-  generator add an `Ms5611Spi` variant and a `("ms5611",
-  BusHandle::Spi(..))` arm from tier 1 on, so a board says `type =
-  "ms5611"` on either bus and the tier-0 (F405) image is unchanged (no
-  new id). Tests replay the datasheet's example over SPI and refuse a
+  entry stays `ms5611`; its `spi_module` makes the generator add an
+  `Ms5611Spi` variant and a `("ms5611", BusHandle::Spi(..))` arm wherever
+  the chip is compiled, so a board says `type = "ms5611"` on either bus
+  (no new id). Tests replay the datasheet's example over SPI and refuse a
   bus that reads zeros.
 - **LIS3MDL** (`mag::lis3mdl`): ultra-high performance, 80 Hz, ±8 G
   (3421 LSB/G), block data update, burst read with auto-increment.
@@ -230,8 +283,7 @@ converted to the expected value, and a bus error.
   blocking; `Mag::init` runs the same steps with SPI delays. The field is
   reported in the ICM-20948 accelerometer's axes, `(x, -y, -z)` of the
   AK09916's, so the board file gives `mag1` the IMU's rotation. The
-  manifest entry stays `ak09916`, with `spi_module` and `spi_tier = 1`
-  (as `ms5611`) and `spi_via = "icm20948"`: boardlint then accepts the
+  manifest entry stays `ak09916`, with `spi_module` (as `ms5611`) and `spi_via = "icm20948"`: boardlint then accepts the
   compass at the IMU's chip select, and refuses it when no `icm20948` is
   listed there. On the Cube Orange (2026-11-27, no GNSS module) it reads
   `mag icm20948/ak09916 spi4 rot 7 637 mG err 0` and the yaw holds still
@@ -241,7 +293,7 @@ converted to the expected value, and a bus error.
   per µT), ~75 Hz, continuous mode started last and never read back
   (reading it stops the mode), 24-bit results.
 
-- **Compasses added on 2026-11-27** (tier 1, from PX4's drivers for the
+- **Compasses added on 2026-11-27** (in `mag-common`, from PX4's drivers for the
   register facts and the makers' datasheets as known, none fetched; each
   module's header gives its sources). Every one reports the field in
   its data registers' axes, made right-handed where those are not.
@@ -270,19 +322,19 @@ converted to the expected value, and a bus error.
     needs 3 ms, so the first start after power-up is refused and the
     probe's next round, a second later, finds it.
 
-The compass probe tries the tier 1 compasses too where they are compiled
-in (host builds and the H7); HMC5883L, LIS3MDL and IIS2MDC share 0x1E,
+The compass probe tries every compass compiled into the image (the
+board's set; every driver in host builds); HMC5883L, LIS3MDL and IIS2MDC share 0x1E,
 IST8310, IST8308 and the AKM chips share 0x0C, and the identity check
 tells them apart. The AK8963 shows only AKM's company code, which the
 AK09916 and AK09940A also give, so it is tried after them.
 
 **Not in the F405 image.** The four IMUs: an IMU is read in the control
 interrupt, and each extra IMU variant grows that code (with the MPU-6000
-in tier 0, `TIM6_DAC` grew from 2397 to 2472 instructions and gained the
-driver's read; the `hotpath` gate refuses it). The four compasses: in
-the image, the probe would try their addresses on every board, which
-changes what the existing boards do. The MS5611 is in the image (+1320 B
-flash): a barometer is only built when the board file names it.
+in the image, `TIM6_DAC` grew from 2397 to 2472 instructions and gained
+the driver's read). Since DM2 an image has only its board's IMUs: the
+GEPRC's step lost the BMI088's I2C read (2479 to 2319 instructions, the
+`hotpath` baseline rewritten once). Of the compasses the F405 image has
+`mag-small`, of the barometers the GEPRC's two candidates.
 
 **Skipped:** BMI270 (needs Bosch's 8 KB configuration file uploaded at
 every boot; including that file is a licence decision for the owner),
@@ -303,8 +355,8 @@ Written from facts only (DL323, clean-room rule 7): register
 addresses and values, init order, delays, ranges and scales from the
 chip maker's datasheet and from PX4's drivers, cross-checked where
 needed against ArduPilot or Betaflight driver files read one at a time;
-every read is in the reading log. All are tier 1 (not in the F405
-image), none has run on a board, and each file says so. Host tests per
+every read is in the reading log. None is in the F405 image (no board
+file of ours names them), none has run on a board, and each file says so. Host tests per
 driver: the boot sequence as a register trace, a wrong identity
 refused, a not-ready sample, a raw value converted to the expected one.
 
@@ -316,7 +368,7 @@ refused, a not-ready sample, a raw value converted to the expected one.
 - **ICM-20689** (`imu::icm20689`): the MPU-6000 map; identity 0x98, temperature raw / 326.8 + 25 °C.
 - **IAM-20680HP** (`imu::iam20680hp`): the MPU-6000 map; identity 0xF8, temperature raw / 326.8 + 25 °C.
 - **ICM-426xx family** (`imu::icm426xx`, one submodule and manifest id
-  per chip): the ICM-42688-P's bank-0 map, which keeps its own tier-0
+  per chip): the ICM-42688-P's bank-0 map, which keeps its own
   module. Soft reset, 1 ms, identity (ICM-42605 0x42, ICM-40609-D 0x3B,
   IIM-42652 0x6F, IIM-42653 0x56), full-scale code 000 (each chip's
   widest: ±2000 °/s or ±4000 °/s on the IIM-42653, ±16 g or ±32 g on the
@@ -362,7 +414,7 @@ change.
 
 ## More barometers (2026-11-27)
 
-Twelve chips, all tier 1, I2C only for now (the manifest's `other_buses`
+Twelve chips, all in `baro-common` (not in the F405 image), I2C only for now (the manifest's `other_buses`
 lists SPI where the chip has it), written from the datasheets and PX4's
 drivers (facts only; reading log in `docs/temiz-oda-politikasi.md`) and
 tested on the host against bus traces. None has run on a board. Chips

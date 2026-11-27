@@ -18,6 +18,9 @@ oxi-hal.workspace = true
 oxi-params.workspace = true
 
 [build-dependencies]
+# build.rs reads the board file (OXI_BOARD) and the manifest's sets through
+# oxi-board, which reads the manifest as data (no cycle, ADR-0047 §4.1).
+oxi-board = { workspace = true, features = ["std"] }
 serde = { workspace = true, features = ["std"] }
 toml.workspace = true
 
@@ -28,12 +31,9 @@ serde = { workspace = true, features = ["std"] }
 toml.workspace = true
 
 [features]
-# Which manifest tiers go into the enum (ADR-0007). They are cumulative:
-# tier1 includes tier0. The F405 firmware enables only `tier0` with
-# `default-features = false`.
-default = ["tier1"]
-tier0 = []
-tier1 = ["tier0"]
+# Which drivers go into the enums is the board file's (ADR-0047 DM2,
+# build.rs), not a feature.
+default = []
 # Test drivers (`test_only = true` in the manifest) and the bus transaction
 # trace infrastructure. For host tests and HIL; it does not go into the
 # firmware.

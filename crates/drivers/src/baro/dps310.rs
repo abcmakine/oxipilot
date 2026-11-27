@@ -293,6 +293,43 @@ mod tests {
         assert_eq!(d.release().finish(), Ok(()));
     }
 
+    /// The GEPRC F405's chip (bench GP15): `COEF_SRCE` reads 0x2E, so the
+    /// internal sensor is selected (`TMP_CFG` 0x50, reserved bits not
+    /// copied). Coefficients and raw values are the ones `baro::spl`'s
+    /// tests evaluated in double precision: raw P -2100000 (0xDFF4E0),
+    /// raw T 154700 give 93556.41 Pa and 24.987556 C; raw T -154700
+    /// (0xFDA3B4, sign extended) gives 179.012444 C.
+    #[test]
+    fn coefficient_source_0x2e_selects_the_internal_sensor_and_compensates() {
+        let boot = "> R 0x0D -> 0x10
+> R 0x08 -> 0xC0
+> R 0x10 -> 0x0C 0xCE 0xFB 0x13 0xA8 0x0F 0x28 0xAD 0xF4 0x3C 0x04 0xD2 0xD8 0x81 0x00 0x99 0xFA 0x1D
+> W 0x08 0x00
+> W 0x0E 0xA5
+> W 0x0F 0x96
+> W 0x62 0x02
+> W 0x0E 0x00
+> W 0x0F 0x00
+> R 0x28 -> 0x2E
+> W 0x06 0x53
+> W 0x07 0x50
+> W 0x09 0x00
+> W 0x08 0x07
+";
+        let trace = format!(
+            "{boot}> R 0x08 -> 0xF7\n> R 0x00 -> 0xDF 0xF4 0xE0 0x02 0x5C 0x4C\n\
+             > R 0x08 -> 0xF7\n> R 0x00 -> 0xDF 0xF4 0xE0 0xFD 0xA3 0xB4\n"
+        );
+        let mut d = Driver::new(TraceI2c::new(&trace, 0x76), 0x76, SensorId(0));
+        d.init().unwrap();
+        let s = d.read(Timestamp::ZERO).unwrap();
+        assert!((s.temp_c - 24.987_556).abs() < 1e-3, "{}", s.temp_c);
+        assert!((s.pressure_pa - 93_556.41).abs() < 0.5, "{}", s.pressure_pa);
+        let s = d.read(Timestamp::ZERO).unwrap();
+        assert!((s.temp_c - 179.012_44).abs() < 1e-3, "{}", s.temp_c);
+        assert_eq!(d.release().finish(), Ok(()));
+    }
+
     #[test]
     fn booting_chip_is_retried_not_misconfigured() {
         let trace = "> R 0x0D -> 0x10\n> R 0x08 -> 0x40\n";

@@ -148,6 +148,39 @@ fn check_drivers(board: &BoardDef, drivers: &DriverCatalog, r: &mut Report) {
             }
         }
     }
+    check_external(board, drivers, r);
+}
+
+/// `[drivers] external` names sets of the manifest, each once; an
+/// `external` bus is an I2C bus; a board with sets and no external bus
+/// carries drivers nothing probes (a warning, ADR-0047 §4.3 check 5).
+fn check_external(board: &BoardDef, drivers: &DriverCatalog, r: &mut Report) {
+    for (name, b) in &board.bus {
+        if b.external && bus_kind(name) != Some("i2c") {
+            r.schema(format!(
+                "bus.{name}.external = true: only an I2C bus is probed for external chips"
+            ));
+        }
+    }
+    let sets = board.drivers.as_ref().map_or(&[][..], |d| &d.external[..]);
+    for (i, s) in sets.iter().enumerate() {
+        if drivers.set(s).is_none() {
+            r.schema(format!(
+                "drivers.external: no set `{s}` in the driver manifest (known: {})",
+                drivers.set_names().join(", ")
+            ));
+        } else if sets[..i].contains(s) {
+            r.schema(format!("drivers.external: `{s}` is listed twice"));
+        }
+    }
+    if !sets.is_empty() && !board.bus.values().any(|b| b.external) {
+        r.push(
+            Severity::Warning,
+            Level::Schema,
+            "drivers.external names sets, but no bus is `external = true`: nothing probes them"
+                .to_string(),
+        );
+    }
 }
 
 /// A board that names a driver no one has run on a real board yet gets a
@@ -559,7 +592,7 @@ fn check_driver(r: &mut Report, drivers: &DriverCatalog, key: &str, id: &str, bu
         Some(d) if d.test_only => r.schema(format!(
             "sensor.{key}.type = \"{id}\": test-only driver, not usable on a board"
         )),
-        Some(d) if bus == Some("spi") && d.bus == "i2c" && d.spi_tier.is_some() => {}
+        Some(d) if bus == Some("spi") && d.bus == "i2c" && d.spi_module => {}
         Some(d) => {
             if let Some(b) = bus
                 && b != d.bus
@@ -1656,6 +1689,27 @@ current = \"PC1\"");
     }
 
     #[test]
+    fn external_sets_must_exist_and_want_an_external_i2c_bus() {
+        let i2c = "[bus.i2c1]\nscl = \"PA0\"\nsda = \"PA1\"\nexternal = true\n";
+        let ok = run(&std::format!(
+            "{i2c}[drivers]\nexternal = [\"mag-small\"]\n"
+        ));
+        assert!(!says(&ok, "drivers.external") && !says(&ok, "external = true"));
+        assert!(!says(&ok, "nothing probes them"));
+        let unknown = run(&std::format!(
+            "{i2c}[drivers]\nexternal = [\"mag-huge\", \"mag-small\", \"mag-small\"]\n"
+        ));
+        assert!(says(&unknown, "no set `mag-huge`"));
+        assert!(says(&unknown, "`mag-small` is listed twice"));
+        let unprobed = run("[drivers]\nexternal = [\"baro-common\"]\n");
+        assert!(!unprobed.has_errors(), "{:?}", unprobed.diagnostics); // a warning only
+        assert!(says(&unprobed, "nothing probes them"));
+        let spi =
+            run("[bus.spi1]\nsck = \"PA0\"\nmiso = \"PA1\"\nmosi = \"PA2\"\nexternal = true\n");
+        assert!(says(&spi, "only an I2C bus is probed"));
+    }
+
+    #[test]
     fn same_board_gives_the_same_assignment() {
         let k = "[out.motor]\npins = [\"PA0\", \"PA1\"]\nprotocol = \"dshot600\"";
         assert_eq!(run(k).assignment, run(k).assignment);
@@ -2021,12 +2075,10 @@ cs = \"PC0\"
     #[test]
     fn a_chip_on_an_interface_its_driver_does_not_read_yet_is_a_warning() {
         // A manifest whose MS5611 has no SPI module (as before BC7f).
-        let manifest = include_str!("../../drivers/manifest.toml")
-            .replace(
-                "spi_module = \"baro::ms5611_spi\"",
-                "other_buses = [\"spi\"]",
-            )
-            .replace("spi_tier   = 1", "");
+        let manifest = include_str!("../../drivers/manifest.toml").replace(
+            "spi_module = \"baro::ms5611_spi\"",
+            "other_buses = [\"spi\"]",
+        );
         let drivers = crate::drivers::DriverCatalog::parse(&manifest).unwrap();
         let mcu = crate::mcu::parse(MUX).unwrap();
         let text = std::format!(

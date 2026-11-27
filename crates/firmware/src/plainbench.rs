@@ -43,9 +43,7 @@ fn time(overhead: u32, mut f: impl FnMut()) -> (u32, u32) {
     for v in &mut s {
         let c0 = DWT::cycle_count();
         f();
-        *v = DWT::cycle_count()
-            .wrapping_sub(c0)
-            .saturating_sub(overhead);
+        *v = DWT::cycle_count().wrapping_sub(c0).saturating_sub(overhead);
     }
     s.sort_unstable();
     let min = s.first().copied().unwrap_or(0);
@@ -75,7 +73,12 @@ pub fn run() {
     let v = Vec3::new(0.1, -0.2, 9.8);
     let o = Outputs::default();
     let lines = [
-        case(overhead, v, |m| VEC3_LOCAL.publish(m), || VEC3_LOCAL.latest()),
+        case(
+            overhead,
+            v,
+            |m| VEC3_LOCAL.publish(m),
+            || VEC3_LOCAL.latest(),
+        ),
         case(overhead, v, |m| VEC3_SMP.publish(m), || VEC3_SMP.latest()),
         case(
             overhead,

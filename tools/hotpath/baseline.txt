@@ -4,7 +4,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	40593 insns	129686 bytes	186 functions
+# total	39942 insns	127824 bytes	173 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	36	92	0	<core_autopilot::battery::params::BatteryParams as oxi_params::table::Group>::put
@@ -28,11 +28,9 @@ fn	15	54	0	<core_types::vec::Vec3 as core::ops::arith::Sub>::sub
 fn	10	36	0	<core_types::vec::Vec3 as core_math::ext::Vec3Ext>::norm
 fn	38	96	0	<core_types::vec::Vec3 as oxi_log::wire::Wire>::put
 fn	14	44	0	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver::Driver>::now
-fn	13	34	0	<oxi_drivers::imu::bmi088::I2cPort<B> as oxi_drivers::imu::bmi088::Port>::acc_read
-fn	285	792	0	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction
 fn	93	260	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
-fn	2479	7580	0	TIM6_DAC
+fn	2319	7028	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -70,7 +68,6 @@ fn	554	1560	0	compiler_builtins::mem::memmove
 fn	24	58	0	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
 fn	18	38	0	core::iter::range::_<impl core::iter::traits::iterator::Iterator for core::ops::range::RangeInclusive<A>>::next
 fn	23	62	0	core::ops::range::RangeInclusive<Idx>::contains
-fn	12	34	0	core::result::Result<T,E>::map_err
 fn	156	378	0	core::str::converts::from_utf8
 fn	304	992	0	core_allocation::desaturate
 fn	253	756	0	core_autopilot::Autopilot::arm_reject_reason
@@ -136,7 +133,6 @@ fn	20	52	0	core_types::vec::Vec3::is_finite
 fn	8	28	0	core_vehicle::Frame::geometry
 fn	58	136	0	core_vehicle::Vehicle::safe_state
 fn	84	222	0	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
-fn	16	38	0	embedded_hal::i2c::I2c::write_read
 fn	10	32	0	firmware::log::Feed::flush
 fn	75	216	0	firmware::log::FrameRing<_>::push
 fn	11	30	0	firmware::log::FrameRing<_>::used
@@ -180,15 +176,6 @@ fn	84	248	0	platform_embassy::dshot::Dshot::send
 fn	292	840	0	platform_embassy::dshot::Dshot::send_bidirectional
 fn	52	148	0	platform_embassy::dshot::frame
 fn	21	52	0	platform_embassy::gpio::Pin::set
-fn	9	20	0	platform_embassy::i2c::I2cBus::clear
-fn	9	24	0	platform_embassy::i2c::I2cBus::clear_addr
-fn	41	100	3	platform_embassy::i2c::I2cBus::configure
-fn	5	12	0	platform_embassy::i2c::I2cBus::rd
-fn	6	14	0	platform_embassy::i2c::I2cBus::reg
-fn	9	20	0	platform_embassy::i2c::I2cBus::set
-fn	40	104	0	platform_embassy::i2c::I2cBus::start
-fn	14	36	0	platform_embassy::i2c::I2cBus::stop
-fn	32	82	0	platform_embassy::i2c::I2cBus::wait_sr1
 fn	28	72	0	platform_embassy::pwm::TimerPwm::set
 fn	12	24	0	platform_embassy::spi::SpiBus::transfer_byte
 fn	6	12	0	platform_embassy::spi::SpiBus::wait_idle
@@ -215,17 +202,6 @@ call	3	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler	__aeabi_f2d
 call	2	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler	libm::math::atan2f::atan2f
 call	1	<core_types::vec::Vec3 as core_math::ext::Vec3Ext>::norm	libm::math::sqrt::sqrtf
 call	1	<core_types::vec::Vec3 as oxi_log::wire::Wire>::put	(cold path)
-call	1	<oxi_drivers::imu::bmi088::I2cPort<B> as oxi_drivers::imu::bmi088::Port>::acc_read	core::result::Result<T,E>::map_err
-call	1	<oxi_drivers::imu::bmi088::I2cPort<B> as oxi_drivers::imu::bmi088::Port>::acc_read	embedded_hal::i2c::I2c::write_read
-call	4	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction	platform_embassy::i2c::I2cBus::clear
-call	4	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction	platform_embassy::i2c::I2cBus::clear_addr
-call	1	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction	platform_embassy::i2c::I2cBus::configure
-call	8	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction	platform_embassy::i2c::I2cBus::rd
-call	1	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction	platform_embassy::i2c::I2cBus::reg
-call	5	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction	platform_embassy::i2c::I2cBus::set
-call	2	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction	platform_embassy::i2c::I2cBus::start
-call	2	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction	platform_embassy::i2c::I2cBus::stop
-call	8	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction	platform_embassy::i2c::I2cBus::wait_sr1
 call	1	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction	__aeabi_uldivmod
 call	2	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction	platform_embassy::gpio::Pin::set
 call	4	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction	platform_embassy::spi::SpiBus::transfer_byte
@@ -233,19 +209,16 @@ call	2	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transact
 call	1	<u32 as core::ops::arith::AddAssign>::add_assign	(cold path)
 call	1	TIM6_DAC	(cold path)
 call	3	TIM6_DAC	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver::Driver>::now
-call	3	TIM6_DAC	<oxi_drivers::imu::bmi088::I2cPort<B> as oxi_drivers::imu::bmi088::Port>::acc_read
 call	1	TIM6_DAC	__aeabi_memclr4
 call	21	TIM6_DAC	__aeabi_memcpy
 call	1	TIM6_DAC	__aeabi_memcpy4
 call	6	TIM6_DAC	__aeabi_memcpy8
 call	4	TIM6_DAC	__aeabi_uldivmod
 call	2	TIM6_DAC	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
-call	1	TIM6_DAC	core::result::Result<T,E>::map_err
 call	1	TIM6_DAC	core_autopilot::Autopilot::arm_reject_reason
 call	1	TIM6_DAC	core_autopilot::Autopilot::step
 call	2	TIM6_DAC	core_types::event::EventQueue::iter
 call	12	TIM6_DAC	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
-call	1	TIM6_DAC	embedded_hal::i2c::I2c::write_read
 call	2	TIM6_DAC	firmware::log::Feed::flush
 call	1	TIM6_DAC	firmware::log::FrameRing<_>::push
 call	1	TIM6_DAC	firmware::motors::Motors::update
@@ -253,7 +226,7 @@ call	1	TIM6_DAC	firmware::params::hover_autosave
 call	3	TIM6_DAC	fminf
 call	2	TIM6_DAC	oxi_bus::Topic<T,_>::latest
 call	1	TIM6_DAC	oxi_bus::Topic<T,_>::publish
-call	4	TIM6_DAC	oxi_drivers::imu::clipped
+call	2	TIM6_DAC	oxi_drivers::imu::clipped
 call	2	TIM6_DAC	oxi_drivers::imu::icm42688p::Driver<B>::read_regs
 call	2	TIM6_DAC	oxi_log::block::BlockWriter<_>::push
 call	1	TIM6_DAC	oxi_log::write_outputs
@@ -568,7 +541,6 @@ call	2	core_vehicle::Vehicle::safe_state	__aeabi_memcpy
 call	1	core_vehicle::Vehicle::safe_state	__aeabi_memcpy4
 call	1	core_vehicle::Vehicle::safe_state	core_vehicle::Frame::geometry
 call	7	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref	(cold path)
-call	1	embedded_hal::i2c::I2c::write_read	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction
 call	1	firmware::log::Feed::flush	firmware::log::FrameRing<_>::push
 call	1	firmware::log::Feed::flush	oxi_log::block::BlockWriter<_>::finish
 call	1	firmware::log::FrameRing<_>::push	(cold path)
@@ -675,15 +647,3 @@ call	2	platform_embassy::dshot::Dshot::send	platform_embassy::dshot::frame
 call	3	platform_embassy::dshot::Dshot::send_bidirectional	(cold path)
 call	2	platform_embassy::dshot::Dshot::send_bidirectional	platform_embassy::dshot::frame
 call	1	platform_embassy::gpio::Pin::set	(cold path)
-call	1	platform_embassy::i2c::I2cBus::clear	platform_embassy::i2c::I2cBus::rd
-call	2	platform_embassy::i2c::I2cBus::clear_addr	platform_embassy::i2c::I2cBus::rd
-call	1	platform_embassy::i2c::I2cBus::configure	(cold path)
-call	1	platform_embassy::i2c::I2cBus::rd	platform_embassy::i2c::I2cBus::reg
-call	1	platform_embassy::i2c::I2cBus::reg	(cold path)
-call	1	platform_embassy::i2c::I2cBus::set	platform_embassy::i2c::I2cBus::rd
-call	1	platform_embassy::i2c::I2cBus::start	platform_embassy::i2c::I2cBus::reg
-call	1	platform_embassy::i2c::I2cBus::start	platform_embassy::i2c::I2cBus::set
-call	2	platform_embassy::i2c::I2cBus::start	platform_embassy::i2c::I2cBus::wait_sr1
-call	1	platform_embassy::i2c::I2cBus::stop	platform_embassy::i2c::I2cBus::rd
-call	1	platform_embassy::i2c::I2cBus::stop	platform_embassy::i2c::I2cBus::set
-call	1	platform_embassy::i2c::I2cBus::wait_sr1	platform_embassy::i2c::I2cBus::rd

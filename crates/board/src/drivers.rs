@@ -58,7 +58,7 @@ struct Entry {
     #[serde(default)]
     other_buses: Vec<String>,
     #[serde(default)]
-    spi_tier: Option<u8>,
+    spi_module: Option<String>,
     #[serde(default)]
     spi_via: Option<String>,
 }
@@ -77,9 +77,9 @@ pub struct DriverInfo {
     /// (`ms5611`: `spi`): a board may wire the chip there, and boardlint
     /// warns that the sensor is listed but not read.
     pub other_buses: Vec<String>,
-    /// An I2C chip the driver also reads over SPI, from this tier on
-    /// (`spi_module` in the manifest; `ms5611`).
-    pub spi_tier: Option<u8>,
+    /// An I2C chip the driver also reads over SPI (`spi_module` in the
+    /// manifest; `ms5611`).
+    pub spi_module: bool,
     /// On SPI the chip is reached through this other chip (an IMU id) at
     /// the same bus and chip select (`spi_via` in the manifest; `ak09916`
     /// inside an `icm20948`): the one pin both use is not a conflict.
@@ -141,7 +141,7 @@ impl DriverCatalog {
                         test_only: e.test_only,
                         verified: e.verified,
                         other_buses: e.other_buses,
-                        spi_tier: e.spi_tier,
+                        spi_module: e.spi_module.is_some(),
                         spi_via: e.spi_via,
                         measures: e.measures,
                     },
@@ -210,6 +210,34 @@ impl DriverCatalog {
     }
 }
 
+/// The IMU, barometer and compass chips an image for `board` compiles
+/// (ADR-0047 §4.1): the `type` and `alternatives` of every `[sensor.*]`
+/// entry and the chips of every set its `[drivers] external` names. Ids of
+/// other families (`w25q`) are in it too; the driver generator ignores them.
+///
+/// # Errors
+/// A set name that the manifest does not define.
+pub fn image_chips(
+    board: &crate::board::BoardDef,
+    catalog: &DriverCatalog,
+) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut ids = std::collections::BTreeSet::new();
+    for s in board.sensor.values() {
+        ids.insert(s.kind.clone());
+        ids.extend(s.alternatives.iter().cloned());
+    }
+    for name in board.drivers.iter().flat_map(|d| &d.external) {
+        let chips = catalog.set(name).ok_or_else(|| {
+            format!(
+                "drivers.external: no set `{name}` in the driver manifest (known: {})",
+                catalog.set_names().join(", ")
+            )
+        })?;
+        ids.extend(chips.iter().cloned());
+    }
+    Ok(ids)
+}
+
 /// Family of a board sensor key: the key without its trailing instance
 /// number (`imu0` -> `imu`, `baro12` -> `baro`).
 #[must_use]
@@ -252,7 +280,7 @@ mod tests {
         assert!(c.ids("mag").contains(&"ak09916"));
         let ms = c.get("baro", "ms5611").unwrap();
         assert_eq!(ms.bus, "i2c");
-        assert_eq!(ms.spi_tier, Some(1));
+        assert!(ms.spi_module);
         assert_eq!(
             c.find("icm42688p").map(|d| d.measures.clone()),
             Some(std::vec!["accel".into(), "gyro".into()])
@@ -305,6 +333,76 @@ mod tests {
             assert!(c.get("baro", chip).is_some(), "{chip}");
         }
         assert!(c.set("no-such-set").is_none());
+    }
+
+    fn board(extra: &str) -> crate::board::BoardDef {
+        crate::board::parse(&std::format!(
+            "[board]\nname = \"T\"\nmcu = \"m\"\nuid = \"t\"\n{extra}"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_image_compiles_the_boards_chips_their_alternatives_and_its_sets() {
+        let c = DriverCatalog::parse(MANIFEST).unwrap();
+        let b = board(
+            "[bus.i2c1]\nscl = \"PB8\"\nsda = \"PB9\"\nexternal = true\n\
+             [drivers]\nexternal = [\"mag-small\"]\n\
+             [sensor.imu0]\ntype = \"icm42688p\"\nbus = \"spi1\"\ncs = \"PA4\"\n\
+             [sensor.baro0]\ntype = \"dps310\"\nalternatives = [\"bmp280\"]\nbus = \"i2c1\"\naddr = 0x76\n",
+        );
+        let ids = image_chips(&b, &c).unwrap();
+        let want = [
+            "bmp280",
+            "dps310",
+            "hmc5883l",
+            "icm42688p",
+            "ist8310",
+            "qmc5883l",
+            "qmc5883p",
+        ];
+        assert_eq!(ids.iter().map(String::as_str).collect::<Vec<_>>(), want);
+        // No sets: the board's own chips only.
+        let lone = board("[sensor.imu0]\ntype = \"icm42688p\"\nbus = \"spi1\"\ncs = \"PA4\"\n");
+        assert_eq!(
+            image_chips(&lone, &c)
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["icm42688p"]
+        );
+        let bad = board("[drivers]\nexternal = [\"mag-huge\"]\n");
+        assert!(
+            image_chips(&bad, &c)
+                .unwrap_err()
+                .contains("no set `mag-huge`")
+        );
+    }
+
+    #[test]
+    fn the_repository_boards_compile_what_dm2_gives_them() {
+        let c = DriverCatalog::parse(MANIFEST).unwrap();
+        let read = |name: &str| {
+            let path = std::format!("{}/../../boards/{name}.toml", env!("CARGO_MANIFEST_DIR"));
+            let b = crate::board::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+            image_chips(&b, &c).unwrap()
+        };
+        let geprc = read("geprc-f405-hd");
+        for id in [
+            "dps310", "bmp280", "qmc5883l", "qmc5883p", "ist8310", "hmc5883l",
+        ] {
+            assert!(geprc.contains(id), "{id}");
+        }
+        assert!(!geprc.contains("ms5611") && !geprc.contains("lis3mdl"));
+        let cube = read("cube-orange");
+        for id in c
+            .set("mag-common")
+            .unwrap()
+            .iter()
+            .chain(c.set("baro-common").unwrap())
+        {
+            assert!(cube.contains(id), "{id}");
+        }
     }
 
     #[test]

@@ -22,8 +22,13 @@
 //! still lands in one family enum, derived from its measurements; within a
 //! family the chips follow that family's table entries, so a mechanical
 //! move from one form to the other generates the same code. `[set.*]`
-//! tables name the driver sets a board will pick (DM2); they are checked
-//! here and generate nothing yet.
+//! tables name the driver sets a board picks; they are checked here.
+//!
+//! Which IMU, barometer and compass drivers an image compiles is the
+//! board's (ADR-0047 DM2): `build.rs` hands [`generate`] the chip ids of the
+//! board file and its external sets (`oxi_board::drivers::image_chips`), or
+//! `None` for every driver (host builds). GNSS, RC and storage drivers are
+//! always compiled.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -70,7 +75,6 @@ struct Chip {
     /// Chips this one holds behind it (`icm20948` -> `ak09916`).
     #[serde(default)]
     hosts: Vec<String>,
-    tier: Option<u8>,
     #[serde(default)]
     test_only: bool,
     #[serde(default)]
@@ -78,7 +82,6 @@ struct Chip {
     #[serde(default)]
     other_buses: Vec<String>,
     spi_module: Option<String>,
-    spi_tier: Option<u8>,
     spi_via: Option<String>,
 }
 
@@ -95,7 +98,6 @@ struct Entry {
     id: String,
     module: String,
     bus: String,
-    tier: Option<u8>,
     #[serde(default)]
     test_only: bool,
     /// Run on a real board (read by boardlint, not by the generator).
@@ -107,9 +109,8 @@ struct Entry {
     #[serde(default)]
     #[allow(dead_code)]
     other_buses: Vec<String>,
-    /// Module that reads an `i2c` chip over SPI, and from which tier.
+    /// Module that reads an `i2c` chip over SPI (compiled with the chip).
     spi_module: Option<String>,
-    spi_tier: Option<u8>,
     /// The chip the SPI module reaches this one through (read by
     /// boardlint, not by the generator).
     #[serde(default)]
@@ -131,6 +132,9 @@ struct Kind {
     enum_name: &'static str,
     trait_path: &'static str,
     attach: Attach,
+    /// Every driver of the family has `release(self) -> bus`: the enum gets
+    /// `release(self, addr)`, handing the bus back after a failed probe.
+    releases: bool,
     /// `(signature, call)` pairs forwarded by the generated trait impl.
     methods: &'static [(&'static str, &'static str)],
 }
@@ -140,6 +144,7 @@ const IMU: Kind = Kind {
     enum_name: "ImuDevice",
     trait_path: "crate::imu::Imu",
     attach: Attach::Bus,
+    releases: false,
     methods: &[
         ("fn init(&mut self) -> Result<(), DriverError>", "init()"),
         (
@@ -155,6 +160,7 @@ const BARO: Kind = Kind {
     enum_name: "BaroDevice",
     trait_path: "crate::baro::Baro",
     attach: Attach::Bus,
+    releases: true,
     methods: &[
         ("fn init(&mut self) -> Result<(), DriverError>", "init()"),
         (
@@ -170,6 +176,7 @@ const MAG: Kind = Kind {
     enum_name: "MagDevice",
     trait_path: "crate::mag::Mag",
     attach: Attach::Bus,
+    releases: false,
     methods: &[
         ("fn init(&mut self) -> Result<(), DriverError>", "init()"),
         (
@@ -185,6 +192,7 @@ const FLASH: Kind = Kind {
     enum_name: "FlashDevice",
     trait_path: "crate::flash::Flash",
     attach: Attach::Bus,
+    releases: false,
     methods: &[
         ("fn init(&mut self) -> Result<(), DriverError>", "init()"),
         ("fn capacity(&self) -> u32", "capacity()"),
@@ -209,6 +217,7 @@ const GNSS: Kind = Kind {
     enum_name: "GnssDevice",
     trait_path: "crate::gnss::Gnss",
     attach: Attach::Stream,
+    releases: false,
     methods: &[
         (
             "fn configure(&self, out: &mut [u8]) -> usize",
@@ -226,6 +235,7 @@ const RC: Kind = Kind {
     enum_name: "RcDevice",
     trait_path: "crate::rc::Rc",
     attach: Attach::Stream,
+    releases: false,
     methods: &[
         (
             "fn push(&mut self, byte: u8, t: Timestamp) -> Option<RcInput>",
@@ -235,25 +245,29 @@ const RC: Kind = Kind {
     ],
 };
 
-/// Highest supported tier.
-const MAX_TIER: u8 = 1;
+/// The families whose drivers a board selects (ADR-0047 §4.1); the others
+/// (GNSS, RC, storage) are always compiled.
+const SELECTED_FAMILIES: &[&str] = &["imu", "baro", "mag"];
 
-/// Tier selected by cargo features; `None` = only test drivers.
-pub fn selected_tier(tier0: bool, tier1: bool) -> Option<u8> {
-    if tier1 {
-        Some(1)
-    } else if tier0 {
-        Some(0)
-    } else {
-        None
-    }
+/// What [`generate`] produced.
+pub struct Generated {
+    /// `devices.rs`.
+    pub code: String,
+    /// Ids compiled into the enums (test-only drivers excluded): each
+    /// becomes `cfg(oxi_driver = "<id>")` for hand-written code that names
+    /// a driver (the compass probe).
+    pub compiled: Vec<String>,
+    /// Every id of the manifest (the cfg's allowed values).
+    pub all: Vec<String>,
 }
 
-/// Generates `devices.rs` from the manifest text.
+/// Generates `devices.rs` from the manifest text. `selected`: the IMU,
+/// barometer and compass ids the image compiles (an id of another family
+/// or of no driver is ignored); `None` compiles every driver.
 ///
 /// # Errors
 /// Schema violation, with the offending table and id in the message.
-pub fn generate(manifest: &str, max_tier: Option<u8>) -> Result<String, String> {
+pub fn generate(manifest: &str, selected: Option<&BTreeSet<String>>) -> Result<Generated, String> {
     let mut m: Manifest = toml::from_str(manifest).map_err(|e| format!("manifest.toml: {e}"))?;
 
     let mut seen = BTreeSet::new();
@@ -298,11 +312,24 @@ pub fn generate(manifest: &str, max_tier: Option<u8>) -> Result<String, String> 
     ];
 
     let mut out = String::new();
+    let (mut compiled, mut all) = (Vec::new(), Vec::new());
     out.push_str("// Generated by build.rs from manifest.toml; do not edit.\n\n");
     for (kind, entries) in kinds {
-        emit_kind(&mut out, kind, entries, max_tier);
+        let pick = |e: &Entry| {
+            e.test_only
+                || !SELECTED_FAMILIES.contains(&kind.key)
+                || selected.is_none_or(|s| s.contains(&e.id))
+        };
+        let chosen: Vec<&Entry> = entries.iter().filter(|e| pick(e)).collect();
+        compiled.extend(chosen.iter().filter(|e| !e.test_only).map(|e| e.id.clone()));
+        all.extend(entries.iter().map(|e| e.id.clone()));
+        emit_kind(&mut out, kind, entries, &chosen);
     }
-    Ok(out)
+    Ok(Generated {
+        code: out,
+        compiled,
+        all,
+    })
 }
 
 /// The family enum a chip lands in until the per-measurement contracts
@@ -393,12 +420,10 @@ fn chip_entry(c: Chip) -> Result<(&'static Kind, Entry), String> {
             id: c.id,
             module: c.module,
             bus,
-            tier: c.tier,
             test_only: c.test_only,
             verified: c.verified,
             other_buses: c.other_buses,
             spi_module: c.spi_module,
-            spi_tier: c.spi_tier,
             spi_via: c.spi_via,
         },
     ))
@@ -503,14 +528,12 @@ fn validate(table: &str, kind: &Kind, e: &Entry) -> Result<(), String> {
         };
         return Err(format!("{at}: bus must be {allowed}, got `{}`", e.bus));
     }
-    match (e.tier, e.test_only) {
-        (Some(_), true) => Err(format!("{at}: a test_only driver takes no tier")),
-        (None, false) => Err(format!("{at}: missing tier")),
-        (Some(t), false) if t > MAX_TIER => {
-            Err(format!("{at}: tier {t} is not supported (0..={MAX_TIER})"))
-        }
-        _ => Ok(()),
+    if e.spi_module.is_some() && (e.bus != "i2c" || e.test_only) {
+        return Err(format!(
+            "{at}: `spi_module` is for an i2c chip that reaches firmware"
+        ));
     }
+    Ok(())
 }
 
 fn variant_name(id: &str) -> String {
@@ -524,11 +547,7 @@ fn variant_name(id: &str) -> String {
         .collect()
 }
 
-fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<u8>) {
-    let compiled: Vec<&Entry> = entries
-        .iter()
-        .filter(|e| e.test_only || e.tier.is_some_and(|t| max_tier.is_some_and(|m| t <= m)))
-        .collect();
+fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], compiled: &[&Entry]) {
     let gate = |e: &Entry| {
         if e.test_only {
             "#[cfg(any(test, feature = \"mock\"))]\n"
@@ -538,15 +557,11 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
     };
     let en = kind.enum_name;
     let bus = kind.attach == Attach::Bus;
-    // I2C chips that a second module reads over SPI, at this tier.
+    // I2C chips that a second module reads over SPI.
     let spi_extra: Vec<(&Entry, &str)> = compiled
         .iter()
         .filter(|e| bus && e.bus == "i2c" && !e.test_only)
-        .filter_map(|e| {
-            let m = e.spi_module.as_deref()?;
-            let t = e.spi_tier?;
-            max_tier.is_some_and(|x| t <= x).then_some((*e, m))
-        })
+        .filter_map(|e| Some((*e, e.spi_module.as_deref()?)))
         .collect();
     // Generic parameters on the enum and its impls.
     let (params, bounds) = if bus {
@@ -565,7 +580,7 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
             ""
         },
     );
-    for e in &compiled {
+    for e in compiled {
         let ty = match (bus, e.bus.as_str()) {
             (true, "spi") => "<S>",
             (true, _) => "<I>",
@@ -604,7 +619,7 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
          /// Ids compiled into this binary.\n    \
          pub const IDS: &'static [&'static str] = &["
     );
-    for e in &compiled {
+    for e in compiled {
         let _ = writeln!(out, "        {}\"{}\",", gate(e).trim_end(), e.id);
     }
     out.push_str(
@@ -616,6 +631,67 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
         let _ = write!(out, "\"{}\", ", e.id);
     }
     out.push_str("];\n\n");
+    // The id of the driver in use (for status lines and logs).
+    out.push_str(
+        "    /// The manifest id of this driver.\n    \
+         #[must_use]\n    \
+         pub fn id(&self) -> &'static str {\n        match self {\n",
+    );
+    for e in compiled {
+        let _ = writeln!(
+            out,
+            "            {}Self::{}(_) => \"{}\",",
+            gate(e).trim_end(),
+            variant_name(&e.id),
+            e.id
+        );
+    }
+    for (e, _) in &spi_extra {
+        let _ = writeln!(
+            out,
+            "            Self::{}Spi(_) => \"{}\",",
+            variant_name(&e.id),
+            e.id
+        );
+    }
+    let never_id = if bus {
+        "Self::__Never(n, _)"
+    } else {
+        "Self::__Never(n)"
+    };
+    let _ = writeln!(
+        out,
+        "            {never_id} => match *n {{}},\n        }}\n    }}\n"
+    );
+    if bus && kind.releases {
+        out.push_str(
+            "    /// Ends the driver and hands its bus back; an I2C driver's with\n    \
+             /// `addr` (the address it was created at).\n    \
+             #[allow(unused_variables)]\n    \
+             pub fn release(self, addr: u8) -> BusHandle<S, I> {\n        match self {\n",
+        );
+        for e in compiled {
+            let hand = if e.bus == "spi" {
+                "BusHandle::Spi(d.release())"
+            } else {
+                "BusHandle::I2c(d.release(), addr)"
+            };
+            let _ = writeln!(
+                out,
+                "            {}Self::{}(d) => {hand},",
+                gate(e).trim_end(),
+                variant_name(&e.id)
+            );
+        }
+        for (e, _) in &spi_extra {
+            let _ = writeln!(
+                out,
+                "            Self::{}Spi(d) => BusHandle::Spi(d.release()),",
+                variant_name(&e.id)
+            );
+        }
+        out.push_str("            Self::__Never(n, _) => match n {},\n        }\n    }\n\n");
+    }
 
     if bus {
         out.push_str(
@@ -629,7 +705,7 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
              sensor: SensorId,\n    ) -> Result<Self, (DriverError, BusHandle<S, I>)> {\n        \
              match (id, bus) {\n",
         );
-        for e in &compiled {
+        for e in compiled {
             let v = variant_name(&e.id);
             let arm = if e.bus == "spi" {
                 format!(
@@ -672,7 +748,7 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
              pub fn create(id: &str, sensor: SensorId) -> Result<Self, DriverError> {\n        \
              match id {\n",
         );
-        for e in &compiled {
+        for e in compiled {
             let _ = writeln!(
                 out,
                 "            {}\"{}\" => Ok(Self::{}(crate::{}::Driver::new(sensor))),",
@@ -688,8 +764,8 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
         );
     }
 
-    // Trait impl: one match per method. With no variants (e.g. tier0 only
-    // and no tier0 driver in this family) the arguments are unused.
+    // Trait impl: one match per method. With no variants (a board with no
+    // driver of this family) the arguments are unused.
     let _ = writeln!(
         out,
         "#[allow(unused_variables)]\nimpl{bounds} {} for {en}{params} {{",
@@ -702,7 +778,7 @@ fn emit_kind(out: &mut String, kind: &Kind, entries: &[Entry], max_tier: Option<
     };
     for (sig, call) in kind.methods {
         let _ = writeln!(out, "    {sig} {{\n        match self {{");
-        for e in &compiled {
+        for e in compiled {
             let _ = writeln!(
                 out,
                 "            {}Self::{}(d) => d.{call},",

@@ -78,7 +78,7 @@ runs and cannot take one from `OXI_BOARD`:
 
 ```
 OXI_BOARD=../../boards/cube-orange.toml cargo build --release \
-    --no-default-features --features tier0,mcu-stm32h743 --target-dir target/stm32h743-cube-orange
+    --no-default-features --features mcu-stm32h743 --target-dir target/stm32h743-cube-orange
 ```
 
 The `h7` gate runs exactly that and measures the result against the
@@ -270,7 +270,7 @@ setup and the IMU, before the watchdog and the control timer:
    interrupts off around each transaction (`BaroSpi`, a few microseconds).
 4. **Compass and GNSS**: as on the F405 (`mag::setup` on the image's
    `mag0` bus, `gnss::setup` on the port with the GPS role), on the H7's
-   I2C v2 and USART v4 with DMA. The H7 build is tier 1, so the compass
+   I2C v2 and USART v4 with DMA. The Cube board files pick `mag-common`, so the compass
    probe tries every compass driver.
 
 Two status lines join the rotation (after the board's other extra

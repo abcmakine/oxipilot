@@ -22,7 +22,6 @@ battery, GNSS, compass and its calibration) is the book's
 | Id | Check | Precondition | Source |
 |---|---|---|---|
 | GP1b | **`BRD_ROT` for the owner's frame.** GP1 kept `cw180` for the bare board; in the frame the board sits upside down, so before it flies there `BRD_ROT` is set for that mounting and the three signs are read again in the frame. | board in its frame, USB only | GP1 (Done), ADR-0045 part 5 |
-| GP15 | **DPS310 temperature.** On 2026-11-27 the barometer read 6.8 to 7.1 C while the IMU read 29.4 to 29.7 C on the bench; the pressure (99912 Pa) looks right. Check the driver's temperature source against the chip's coefficient source and compare with room temperature. | USB only | 2026-11-27 bench |
 | GP2b | **Firmware watchdog under the PR 93 OxiBoot** (ADR-0042 OB4b step 4): a stuck loop trips the firmware's own watchdog and the boot text says `reset: watchdog`. Needs a bench command that stalls the loop. | USB only | GP2 (Done) |
 | GP4 | **OxiBoot first install without a power cycle.** The ROM loader's leave request after OxiBoot was written did not bring OxiBoot up; cause not established. | **WRITES**; a board to reinstall | OB4 notes, open 1; DL198 |
 | GP5 | **Safety switches, RC loss, ground-station arming, Land, LEDs, switch setup** (roadmap A3 to A6, A9, A10). `RC_KILL_CH` and `RC_RTL_CH` are 0 today. | battery, **MOTOR** for A4 | roadmap Phase A |
@@ -40,6 +39,8 @@ battery, GNSS, compass and its calibration) is the book's
 
 | Id | Check | Seen |
 |---|---|---|
+| DM2 | Branch `feat/dm2-board-driver-sets` (03026f7), board image and firmware through OxiBoot: the barometer probe (dps310, then bmp280, 0x76 then 0x77) found the DPS310: `baro dps310 99889 Pa`, err 0; loop 1 kHz, 0 overruns, worst 433 us. The BMP280 path is host-tested only | 2026-11-27 |
+| GP15 | DPS310 temperature: the barometer reads about 22 C below the IMU while the pressure is right. The driver does what the datasheet says (host test `coefficient_source_0x2e_selects_the_internal_sensor_and_compensates`); `COEF_SRCE` reads 0x2E, so the chip uses its internal sensor, which reads low on this unit. Closed by the owner: the test stays, no override | 2026-11-27 |
 | GP2 | OxiBoot hand-over (PR 93, ADR-0042 OB4b), installed through the ROM loader, `main`'s firmware in slot A: the ROM loader stayed up 73 s with no reset; a reboot came back in about 6 s through the DFU wait (`reset: software`); a USB replug came back by itself (`reset: power-on`). `STAY` (param 1 = 3) has no timeout by design. The firmware watchdog step is GP2b | 2026-11-27 |
 | GP3 | First run of `main` (ec14aeb, after PR 95 to PR 110) loaded through OxiBoot (`dfu-util -a firmware`, exit 74 as expected): `firmware crc ok; L1 slot A`, params from flash, loop 1 kHz, 0 overruns, 0 IMU errors, worst step 497 to 502 us (OB4: 498 us), `step max us baro 496 plain 502`, DShot frames out (ESCs unpowered). The IMU loss handling of PR 99 was not provoked | 2026-11-27 |
 | GP1 | Board rotation: the bare board flat, top up, arrow forward, `BRD_ROT` 0: roll right read roll +87 deg (rate +117 deg/s), nose up pitch +78 deg (rate +153 deg/s), a clockwise turn from above yaw rate up to +219 deg/s with yaw increasing. `cw180` is the chip's placement; the file keeps it. The frame's upside-down mounting is GP1b | 2026-11-27 |

@@ -28,6 +28,11 @@ uid = "geprc-f405-hd"
 hse_mhz = 8  # Betaflight reports PLLP-HSE; 8 MHz assumed, check at first flash (USB enumerates only if right)
 led = "PC14"  # LED0, lights when low
 
+# The compasses a GNSS module on the external bus may carry (ADR-0047
+# §4.1): the image compiles them and the probe tries them there.
+[drivers]
+external = ["mag-small"]
+
 # OxiBoot (ADR-0042 part 4): the ROM loader by the BOOT button held at
 # power-up (how the board is flashed today). LED: board.led. No VBUS sense
 # pin is wired that we know of (PA9 is motor 2 here): OxiBoot's default.
@@ -56,6 +61,7 @@ sda = "PB11"
 [bus.i2c1]  # SCL/SDA pads for an external compass (INAV target GEPRCF405: I2C1 PB8/PB9, its MAG_I2C_BUS; reading log 2026-11-11)
 scl = "PB8"
 sda = "PB9"
+external = true
 
 [uart.usart1]
 label = "T1/R1"
@@ -100,8 +106,11 @@ cs = "PA15"
 # upside down sets BRD_ROT for that.
 rotation = "cw180"
 
-[sensor.baro0]
+[sensor.baro0]  # the maker fits a DPS310 or a BMP280, by batch: the firmware
+                # tries `type`, then `alternatives`, by chip id at boot (the
+                # bench board answers as a DPS310).
 type = "dps310"
+alternatives = ["bmp280"]
 bus = "i2c2"
 addr = 0x76
 
