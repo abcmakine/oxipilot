@@ -1,6 +1,6 @@
 # Firmware — notes for a session working here
 
-Outside the main workspace: build from this folder. `src/main.rs` is 3400
+Outside the main workspace: build from this folder. `src/main.rs` is 3600
 lines; search it, do not read it whole.
 
 ## Build
@@ -29,9 +29,9 @@ A board with `[boot.interim]` (the Cube) links at slot A's start without
 a header; a board with `app_offset` (the Crazyflie, `0x08004000`) is not
 on a layout and is stamped with the plain `fwstamp FILE`.
 
-**Inside a worktree** the build stops ("believes it's in a workspace"):
-add a `[workspace]` table to `Cargo.toml` for the build and remove it
-before committing.
+**Inside a worktree** the build works because `Cargo.toml` carries its
+own `[workspace]` table (DL246). Never remove it: without it cargo walks
+up to the main checkout's workspace and refuses the build.
 
 ## Traps
 
@@ -51,7 +51,7 @@ before committing.
   `slots =`); the bench profile and `RID_REQUIRED` 0 take every other
   second. A text is at most 50 bytes.
 - **Events become texts in `src/notices.rs`.** An event not listed there
-  is silent on the link (as of 2026-11-24: `RcLost` and
+  is silent on the link (as of 2026-11-28: `RcLost` and
   `GroundStationLost` are).
 - No board name in the code: pins, timers, addresses and rates come from
   `boards/*.toml` only.
