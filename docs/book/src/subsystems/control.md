@@ -110,7 +110,7 @@ hover on a tilted floor it winds to its 0.3 limit (simulated motor spread
 0.44 → 0.92 in 4 s). This is known behaviour of the base values (ADR-0030),
 not mitigated in Stabilize; the hop no longer does it.
 
-The same holds on the bench and is kept as PX4 has it (DL-new): PX4's
+The same holds on the bench and is kept as PX4 has it (DL343): PX4's
 rate loop only freezes the integrator while maybe landed or landed and
 clears it only at disarm, and its land detector leaves landed as soon as
 a manual throttle is above idle + 0.01. So, armed on the ground with the
