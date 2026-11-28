@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0014: Serial ports - the board states what each port can do, the user chooses
 
-**Status:** Accepted (2026-11-14); point 3 amended the same day (roles, see "Amendment")
+**Status:** Accepted (2026-11-14); point 3 amended the same day (roles, see "Amendment"). Note (2026-11-26, ADR-0045): `MAG_ROT` -1 means the compass is fixed to the board and follows the board's mounting (`BRD_ROT`, `BRD_*_OFF`); ADR-0045 is Proposed, its parameters are built.
 
 ## Context
 ADR-0008 and plan §5.3 give every UART of a board a `default` function in

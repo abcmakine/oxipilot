@@ -3,8 +3,9 @@
 
 **Status:** Accepted (2026-11-27, the owner took every recommendation
 of section 10). Proposed the same day by a worker session for the
-coordinator; decision-log row DL331. Design and staged plan only; no
-code is changed. Records the owner's request of 2026-11-27: a board with
+coordinator; decision-log row DL331. Written as design and staged plan; done
+since: AO1 and AO2 (PR 115, DL337 to DL341), AO3 (PR 120, DL346), AO7
+in OxiDeck (its PR 41); AO4 to AO6 and AO8 open. Records the owner's request of 2026-11-27: a board with
 many outputs (the Cube Orange) can use each output as wanted, with the
 output-pin to motor/servo mapping and the visual actuator setup that PX4
 has. Extends ADR-0015 (outputs, motor test), keeps ADR-0016 (frame
