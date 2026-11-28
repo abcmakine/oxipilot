@@ -11,7 +11,7 @@ Other files hold the rest:
 - `docs/hardware-status.md` says what runs on which board and what has
   never been seen on it; `docs/bench/<board>.md` lists each board's open
   checks with ids (`GP*` GEPRC, `CO*` Cube Orange).
-- Package notes are in `docs/packages/` from 2026-11-26;
+- Package notes are in the bench pages (`docs/bench/*.md`) and in the ADRs' status lines and notes sections (DL349);
   `docs/work-packages.md` is the frozen record up to 2026-11-21 (DL293).
 - Every decision is in the decision log (`docs/decision-log.md`).
 

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0033: A second MCU family (STM32H757 on the Cube Orange+), single-core first
 
-**Status:** Proposed (2026-11-21, BC7a: design and data only; BC7b:
+**Status:** Accepted (2026-11-28, owner, DL348; BC7a to BC7i done). Proposed 2026-11-21 (BC7a: design and data only; BC7b:
 schema S1 on the host, see "BC7b notes"; BC7c: build plumbing, see
 "BC7c notes"; BC7d: the H7 platform, see "BC7d notes"; BC7e: boot under
 the shipped bootloader, "BC7e notes"; BC7f: sensors, "BC7f notes"; BC7g:

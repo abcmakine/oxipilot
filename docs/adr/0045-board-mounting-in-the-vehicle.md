@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0045: A chip's rotation on its board and the board's mounting in the vehicle
 
-**Status:** Proposed (2026-11-26, worker session for the coordinator;
+**Status:** Accepted (2026-11-28, owner, DL347; proposed 2026-11-26 by a worker session for the coordinator;
 decision-log rows DL281 to DL288). Touches ADR-0008 (board files),
 ADR-0014 (`MAG_ROT`), ADR-0022 (the calibrations), ADR-0043 (where the
 new parameters live).
@@ -175,4 +175,4 @@ baseline): `TIM6_DAC` reaches 184 functions instead of 183, 39 977
 instructions instead of 39 928. New are `board::mount` (27 instructions,
 2 call sites, replacing `board::rotate`, 37) and `SensorParams::put`
 (42 instructions, now out of line; `Params::put` shrank from 288 to 277).
-The baseline is to be accepted with this ADR as the reason.
+The baseline was accepted with this ADR as the reason.
