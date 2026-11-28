@@ -450,11 +450,11 @@ mod tests {
         let mut p = Params::DEFAULT;
         // The same names as before the move: every entry of the image found
         // a parameter but ALLOC_AIRMODE, renamed AIRMODE without its prefix
-        // (DL-new-airground): not migrated, it keeps the default.
+        // (DL351): not migrated, it keeps the default.
         assert_eq!(p.load(PM1), Ok((99, 1)));
         // The count is the move's 104 plus SER7_FUNC and
         // SER8_FUNC (DL317), OUT9_FUNC..OUT16_FUNC (ADR-0048 AO2) and
-        // OUT_TIM1..OUT_TIM8 (AO3) and LAUNCH_CTL (DL-new-airground),
+        // OUT_TIM1..OUT_TIM8 (AO3) and LAUNCH_CTL (DL351),
         // which the image predates.
         assert_eq!(Params::COUNT, 123);
         let old = ParamId::from_name("ALLOC_AIRMODE");

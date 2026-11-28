@@ -57,7 +57,7 @@ pub const I_FACTOR_RPS: f32 = 400.0 * core::f32::consts::PI / 180.0;
 /// fast yaw limit cycle (the 3-inch SITL vehicle, the motors swinging
 /// between idle and full). 2 Hz is far below the 500 Hz loop and the
 /// motors' 20..30 ms lag, and above the yaw loop's own bandwidth on every
-/// simulated vehicle (DL-new-yawlpf).
+/// simulated vehicle (DL353).
 pub const YAW_TORQUE_LPF_HZ: f32 = 2.0;
 
 /// Attitude and angular-rate controller gains.

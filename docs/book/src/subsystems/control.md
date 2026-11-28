@@ -104,7 +104,7 @@ set-point step) through its own first-order low-pass, `GYRO_DLPF_HZ`
   step while still landed;
 - a reset (disarm, idle on the ground, the start of a hop) clears it.
 
-**Yaw torque low-pass (DL-new-yawlpf).** The yaw torque the rate loop hands
+**Yaw torque low-pass (DL353).** The yaw torque the rate loop hands
 to the mixer passes a first-order low-pass at a fixed 2 Hz
 (`YAW_TORQUE_LPF_HZ`, PX4's `MC_YAW_TQ_CUTOFF` default; no parameter here).
 A rotor that speeds up or slows down pushes the frame the other way, so a
@@ -138,7 +138,7 @@ them at idle. Holding the integrator at zero until take-off and clearing
 it at landing is PX4's position controller rule for its velocity
 integrator, not its rate loop, and was not taken.
 
-**Launch control (DL-new-airground).** On the ground the vehicle can yaw,
+**Launch control (DL351).** On the ground the vehicle can yaw,
 hop or tilt to take off, with airmode in the mixer. Since 2026-11-28 the
 ground rule depends on `LAUNCH_CTL` (launch control), read only with a
 manual throttle (Stabilize, Manual) while `landed` is latched:
@@ -370,7 +370,7 @@ throttle; PX4's default, and this project's from 2026-11-24 to
 2026-11-28), 1 up or down for roll/pitch, yaw never
 raises thrust (PX4's Crazyflie airframe's), **2 the collective moves for
 yaw too (yaw is scaled to fit the spread first; the default since
-2026-11-28, DL-new-airground: full authority at zero throttle on every
+2026-11-28, DL351: full authority at zero throttle on every
 axis, the behaviour of Betaflight's default mixer)**. With 2 a large yaw
 demand is given before the collective: the thrust rises to deliver it,
 whatever the climb loop or the stick asks for. Every mode keeps

@@ -236,7 +236,7 @@ Crazyflie).
   zero-speed hint to the estimator; a plain disarm is then refused, the
   forced one is not) once the level command reaches 90 % of `THR_HOVER`.
   Airmode is `AIRMODE`; with `LAUNCH_CTL` 0 it is off while
-  the hop is still landed (DL-new-airground).
+  the hop is still landed (DL351).
 - **With the errors of a real vehicle** (SITL bench error plant, ADR-0029,
   ADR-0030): ceiling 0.72 on the nano tilts about 2 degrees, slides 0.07 m,
   turns about 13 degrees (since HL1; before it, with the integrator
@@ -766,7 +766,7 @@ torque), so with a manual throttle:
   (without one "still" means nothing, as in SafetyOverride), as PX4
   effectively requires; or the stick at the bottom for 8 s (PX4's
   minimum-thrust time), with or without a vertical estimate, unless the
-  estimate measures a fall of 1 m/s or more (DL-new-airground);
+  estimate measures a fall of 1 m/s or more (DL351);
 - **take-off** needs the stick above the bottom and one of: thrust at
   90 % of the learned hover, a climb above 0.15 m/s, or a rise of 0.5 m
   over the height the vehicle last idled at on the ground. Without a

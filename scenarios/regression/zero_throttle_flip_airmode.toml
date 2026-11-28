@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# DL-new-airground: airmode in the air. The nano climbs in AltHold, the pilot
+# DL351: airmode in the air. The nano climbs in AltHold, the pilot
 # switches to Manual (rate) and rolls through a full flip with the throttle
 # stick at the bottom. Airmode (AIRMODE 2, the default) raises the
 # thrust to give the roll at zero collective, so the vehicle turns over and

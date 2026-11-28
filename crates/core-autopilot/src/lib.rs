@@ -1798,7 +1798,7 @@ impl Autopilot {
         let suspected = self.touchdown_suspected(t);
         // `LAUNCH_CTL` 1: landed with a manual throttle, the
         // integrator is held at zero (cleared every step), not frozen, while
-        // P and D act on the sticks (DL-new-airground).
+        // P and D act on the sticks (DL351).
         let ground_hold = self.launch_control();
         if ground_hold {
             self.att_ctrl.clear_integrator();
@@ -2283,7 +2283,7 @@ impl Autopilot {
         // down with the thrust instead of raising the motors on one side
         // against the floor (ArduPilot's throttle mix at its minimum in a
         // landing descent; PX4's `MC_AIRMODE` default 0). Landed, airmode
-        // is off too unless `LAUNCH_CTL` keeps it (DL-new-airground):
+        // is off too unless `LAUNCH_CTL` keeps it (DL351):
         // only in the air does the thrust rise for the torques.
         let airmode = if suspected || (self.landed && !self.params.allocation.launch_ctl) {
             Airmode::Off
@@ -2943,7 +2943,7 @@ impl Autopilot {
 
     /// `LAUNCH_CTL` applies: landed with a manual throttle and no
     /// thrust hop. The rate integrator is held at zero, P and D act on the
-    /// sticks and airmode stays on (DL-new-airground).
+    /// sticks and airmode stays on (DL351).
     fn launch_control(&self) -> bool {
         self.landed
             && self.manual_throttle()

@@ -407,6 +407,6 @@ marked "not used" was not used on `main` when the log was split
 | DL348 | 2026-11-28 | Owner | ADR-0033 accepted: second MCU family, BC7a to BC7i done; status line only ... |
 | DL349 | 2026-11-28 | Owner | changes DL293: `docs/packages/` removed; package notes go to the bench pages and the ADRs' status lines and notes sections ... |
 | DL350 | 2026-11-28 | Owner | Turkish file, folder and gate names renamed to English: `gates.sh`, gates `fmt licence forbidden size scenarios deps`, docs, ADR-0000..0014 slugs, `example-f405` ... |
-| DL-new-airground | 2026-11-28 | Owner | changes DL343 (ground) and the `AIRMODE` default: `LAUNCH_CTL` 1 (integrator at zero, P/D and airmode on while landed), `AIRMODE` 2, 8 s manual landing path ... |
-| DL-new-bfclean | 2026-11-28 | Owner | exception to DL57: Betaflight flight code read in a separate-reader, separate-writer clean room ... |
-| DL-new-yawlpf | 2026-11-29 | Owner | yaw torque low-pass at a fixed 2 Hz (PX4 `MC_YAW_TQ_CUTOFF` default) against the small vehicle's yaw limit cycle ... |
+| DL351 | 2026-11-28 | Owner | changes DL343 (ground) and the `AIRMODE` default: `LAUNCH_CTL` 1 (integrator at zero, P/D and airmode on while landed), `AIRMODE` 2, 8 s manual landing path ... |
+| DL352 | 2026-11-28 | Owner | exception to DL57: Betaflight flight code read in a separate-reader, separate-writer clean room ... |
+| DL353 | 2026-11-29 | Owner | yaw torque low-pass at a fixed 2 Hz (PX4 `MC_YAW_TQ_CUTOFF` default) against the small vehicle's yaw limit cycle ... |
