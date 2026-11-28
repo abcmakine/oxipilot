@@ -22,8 +22,8 @@ Context is the cost: every turn re-reads the whole session. So:
 3. **Two sessions never write the same files.** `core-autopilot/src/lib.rs`
    and `firmware/src/main.rs` are one file each: one writer at a time.
 4. **Read narrowly.** Search first, then read the lines around the hit.
-   Never read whole: `crates/core-autopilot/src/lib.rs` (3900 lines),
-   `crates/firmware/src/main.rs` (3400), `docs/work-packages.md` (4200),
+   Never read whole: `crates/core-autopilot/src/lib.rs` (4100 lines),
+   `crates/firmware/src/main.rs` (3600), `docs/work-packages.md` (4200),
    `docs/plan/project-plan.md`, and the ADRs over 900 lines (0024, 0031,
    0033, 0041, 0042: read the section the brief names, found by its
    heading). A decision-log row is read by its id: the rows are in
@@ -75,14 +75,14 @@ all: `bash tools/ci/kapilar.sh <tier>`.
 
 | Question | File |
 |---|---|
-| Which work package is next | `docs/roadmap.md` for the phases; for the packages started since 2026-11-24 the staged plan inside their ADR: 0033 (BC7a..), 0041 (E1..E10, not the roadmap's Phase E), 0042 (OB1..), 0043 (PM1..) |
+| Which work package is next | `docs/roadmap.md` for the phases; for the packages started since 2026-11-24 the staged plan inside their ADR: 0033 (BC7a..), 0041 (E1..E10, not the roadmap's Phase E), 0042 (OB1..), 0043 (PM1..), 0047 (DM1..), 0048 (AO1..) |
 | What was done and measured up to 2026-11-21 | `docs/work-packages.md` (frozen, DL293; search it; do not read it whole) |
 | Package notes since 2026-11-26 | `docs/packages/` (one file per track) |
 | What runs on which board, open bench checks | `docs/hardware-status.md`; `docs/bench/<board>.md` (ids `GP*`, `CO*`, `SW*`) |
 | What comes next, in phases and steps | `docs/roadmap.md` |
 | How the system works today (developer book, English) | `docs/book/` (mdBook); its introduction's "Start here" lists five pages |
 | The system at a glance | `docs/book/src/diagrams/*.svg` |
-| Why a decision was made this way | `docs/adr/` (0001..0046; index with one line each: book `contributing/decisions.md`) |
+| Why a decision was made this way | `docs/adr/` (0001..0048; index with one line each: book `contributing/decisions.md`) |
 | What was decided during the work, by whom, where it is written | `docs/decision-log.md` (a row for every decision taken in a session) |
 | Gaps against PX4, ArduPilot, Betaflight, INAV (review of 2026-11-21) | `docs/reference-comparison-2026-11-21.md` |
 | The project's licence (BSD-3-Clause) and the dependency policy | `docs/lisanslama.md` |
