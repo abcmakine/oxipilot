@@ -31,7 +31,7 @@ code, the code is given.
 | **Rate split** | ADR-0012: state propagation every IMU sample, covariance every fourth, never in the same step as a fusion. |
 | **INDI** | Incremental nonlinear dynamic inversion: the rate law of ADR-0020, removed by ADR-0030 (PX4's rate PID replaced it). Kept here for old logs, ADRs and work-package history. |
 | **Allocation** | Torque and collective thrust to motor commands through the inverse of the effectiveness matrix, with saturation order roll/pitch, collective, yaw (`core_allocation::Mixer`, ADR-0019). |
-| **Airmode** | How far the collective thrust may move to make room for the torques when motors saturate (`ALLOC_AIRMODE`, PX4 `MC_AIRMODE`). |
+| **Airmode** | How far the collective thrust may move to make room for the torques when motors saturate (`AIRMODE`, PX4 `MC_AIRMODE`). |
 | **Effectiveness matrix** | B: what one unit of each actuator does to each control axis (torque roll/pitch/yaw, force x/y/z); built from the frame preset (`core_vehicle::Effectiveness`). |
 | **Hover thrust** | The motor command that holds the vehicle in a hover (`THR_HOVER`), learned in flight by PX4's estimator (`learn_hover`, ADR-0030); the reason no vehicle mass or motor parameters exist. It replaced the "thrust gain" of ADR-0020. |
 | **Reference vehicle** | The 2 kg quad of the simulator (`MultirotorParams::quad_x_2kg`), put on the chosen frame by `reference_on`; the firmware and SITL both run the core on it. |

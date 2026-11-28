@@ -1796,10 +1796,10 @@ impl Autopilot {
         // it while maybe landed: on the floor a held attitude error winds it
         // up against the feet.
         let suspected = self.touchdown_suspected(t);
-        // `ALLOC_AIR_GROUND` 1: landed with a manual throttle, the
+        // `LAUNCH_CTL` 1: landed with a manual throttle, the
         // integrator is held at zero (cleared every step), not frozen, while
         // P and D act on the sticks (DL-new-airground).
-        let ground_hold = self.air_on_ground();
+        let ground_hold = self.launch_control();
         if ground_hold {
             self.att_ctrl.clear_integrator();
         }
@@ -1974,12 +1974,12 @@ impl Autopilot {
                 if self.landed && !self.manual_throttle() {
                     collective = 0.0;
                 }
-                // With `ALLOC_AIR_GROUND` 1 and a manual throttle the rate
+                // With `LAUNCH_CTL` 1 and a manual throttle the rate
                 // loop runs at the bottom of the stick too (P and D, the
                 // integrator held at zero): a stick leans the vehicle on its
                 // feet, centred nothing is asked and the motors idle.
                 let idle_on_ground =
-                    self.landed && !bench && collective <= 0.0 && !self.air_on_ground();
+                    self.landed && !bench && collective <= 0.0 && !self.launch_control();
                 if self.landed {
                     if idle_on_ground {
                         self.hold_idle(st.gyro_rps, st.att);
@@ -2283,9 +2283,9 @@ impl Autopilot {
         // down with the thrust instead of raising the motors on one side
         // against the floor (ArduPilot's throttle mix at its minimum in a
         // landing descent; PX4's `MC_AIRMODE` default 0). Landed, airmode
-        // is off too unless `ALLOC_AIR_GROUND` keeps it (DL-new-airground):
+        // is off too unless `LAUNCH_CTL` keeps it (DL-new-airground):
         // only in the air does the thrust rise for the torques.
-        let airmode = if suspected || (self.landed && !self.params.allocation.air_ground) {
+        let airmode = if suspected || (self.landed && !self.params.allocation.launch_ctl) {
             Airmode::Off
         } else {
             Airmode::from_code(self.params.allocation.airmode).unwrap_or_default()
@@ -2941,14 +2941,14 @@ impl Autopilot {
         matches!(self.mode, FlightMode::Stabilize | FlightMode::Manual)
     }
 
-    /// `ALLOC_AIR_GROUND` applies: landed with a manual throttle and no
+    /// `LAUNCH_CTL` applies: landed with a manual throttle and no
     /// thrust hop. The rate integrator is held at zero, P and D act on the
     /// sticks and airmode stays on (DL-new-airground).
-    fn air_on_ground(&self) -> bool {
+    fn launch_control(&self) -> bool {
         self.landed
             && self.manual_throttle()
             && self.hop.is_none()
-            && self.params.allocation.air_ground
+            && self.params.allocation.launch_ctl
     }
 
     fn attitude_ok(&self, t: Timestamp) -> bool {

@@ -235,7 +235,7 @@ Crazyflie).
   The hover thrust is not learned during a hop. `landed` turns false (no
   zero-speed hint to the estimator; a plain disarm is then refused, the
   forced one is not) once the level command reaches 90 % of `THR_HOVER`.
-  Airmode is `ALLOC_AIRMODE`; with `ALLOC_AIR_GROUND` 0 it is off while
+  Airmode is `AIRMODE`; with `LAUNCH_CTL` 0 it is off while
   the hop is still landed (DL-new-airground).
 - **With the errors of a real vehicle** (SITL bench error plant, ADR-0029,
   ADR-0030): ceiling 0.72 on the nano tilts about 2 degrees, slides 0.07 m,

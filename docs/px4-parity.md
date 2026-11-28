@@ -76,7 +76,7 @@ index (`1` for the first battery, `0` for the first sensor).
 | `RATE_Y_I` | - | 0.1 | `MC_YAWRATE_I` | - | 0.1 | S |
 | `GYRO_LPF_HZ` | Hz | 40 | `IMU_GYRO_CUTOFF` | Hz | 40 | S; default changed (DL69) |
 | `GYRO_DLPF_HZ` | Hz | 20 | `IMU_DGYRO_CUTOFF` | Hz | 20 | S; default changed (DL69) |
-| `ALLOC_AIRMODE` | enum | 0 | `MC_AIRMODE` | enum | 0 | S (same three values: off, roll/pitch, roll/pitch/yaw); default changed (DL69) |
+| `AIRMODE` | enum | 0 | `MC_AIRMODE` | enum | 0 | S (same three values: off, roll/pitch, roll/pitch/yaw); default changed (DL69) |
 | `THR_HOVER` | - | 0.5 | `MPC_THR_HOVER` | norm | 0.5 | S (range 0.1..0.8 vs 0.1..0.9) |
 | `FRAME_TYPE` | enum | 0 | `CA_AIRFRAME`, `CA_ROTOR_COUNT`, rotor geometry | | 0 | A: PX4 describes the frame by rotor count and positions, not by a frame enum |
 | `MOT_IDLE` | - | 0.055 | `DSHOT_MIN` | norm | 0.055 | S (PX4 keeps it in the DShot driver); default changed (DL69) |
@@ -254,7 +254,7 @@ silently returns to its default on every board, so package 0 comes first.
 |---|---|---|---|
 | 0 | **Withdrawn (DL68).** Old-name aliases in the parameter load, so a board's saved table keeps its values across a rename; one test per alias | `crates/params/src/lib.rs`, `crates/params/src/tests.rs`, book `subsystems/parameters.md` | - |
 | 1 | **Withdrawn (DL67).** PX4 mode reporting: `autopilot` 12 and PX4's `custom_mode` encoding in HEARTBEAT and in `SET_MODE` / `DO_SET_MODE`; the log's mode tags stay ours (DL59) | `crates/mavlink/src/lib.rs` (`custom_mode`), `crates/mavlink/src/tests.rs`, `crates/firmware/src/main.rs` (`mode_to_custom`, heartbeat, mode command; one writer), book `reference/mavlink.md`; OxiDeck's mode decoding in the same release | owner decision on `autopilot` 12: it makes QGroundControl treat the vehicle as PX4 and expect PX4's parameters |
-| 2 | **Withdrawn (DL68).** Renames with the same meaning, rate loop and filters: `RATE_*` split into `MC_ROLLRATE_*`, `MC_PITCHRATE_*`, `MC_YAWRATE_*`; `GYRO_LPF_HZ`, `GYRO_DLPF_HZ` to `IMU_*`; `ALLOC_AIRMODE` to `MC_AIRMODE` | `params.rs`, `crates/core-allocation/src/lib.rs`, the rate controller's reader in `crates/core-autopilot/src/lib.rs` (one writer), firmware gyro filter setup in `crates/firmware/src/main.rs` (one writer) | 0 |
+| 2 | **Withdrawn (DL68).** Renames with the same meaning, rate loop and filters: `RATE_*` split into `MC_ROLLRATE_*`, `MC_PITCHRATE_*`, `MC_YAWRATE_*`; `GYRO_LPF_HZ`, `GYRO_DLPF_HZ` to `IMU_*`; `AIRMODE` to `MC_AIRMODE` | `params.rs`, `crates/core-allocation/src/lib.rs`, the rate controller's reader in `crates/core-autopilot/src/lib.rs` (one writer), firmware gyro filter setup in `crates/firmware/src/main.rs` (one writer) | 0 |
 | 3 | **Withdrawn (DL68).** Renames with the same meaning, calibration: `ACC_*`, `MAG_OFF_*`, `MAG_SCALE_*` to `CAL_ACC0_*`, `CAL_MAG0_*`; `MAG_ROT` with PX4's rotation table needs an encoding map | `params.rs`, the calibration code (where it reads them; not located here), `crates/firmware/src/main.rs` | 0 |
 | 4 | **Withdrawn (DL68).** Renames, manual flight and RC: `STAB_*`, `ALT_VEL_*`, `POS_*`, `ACRO_*` (split roll and pitch), `RC_MAP_THR`, `RC_ARM_CH`, `RC_RTL_CH`, `RC_KILL_CH`, `RC_MODE_CH` | `params.rs`, `crates/core-autopilot/src/lib.rs` (one writer), `tests*.rs`, stick bridge docs | 0 |
 | 5 | **Withdrawn (DL68).** Mode slots: `RC_MODE1..6` to `COM_FLTMODE1..6` with PX4's values | `params.rs`, mode selection in `crates/core-autopilot/src/lib.rs`, book `subsystems/modes-and-failsafe.md`, ADR-0015 | 0, 1 |

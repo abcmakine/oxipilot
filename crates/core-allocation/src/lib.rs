@@ -71,7 +71,7 @@ const DEMAND_MAX: f32 = 1e6;
 const WEAK_SHARE: f32 = 0.2;
 
 /// How the collective thrust may move to make room for the torques (PX4
-/// `MC_AIRMODE`). The parameter `ALLOC_AIRMODE` holds the code.
+/// `MC_AIRMODE`). The parameter `AIRMODE` holds the code.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[repr(u8)]
 pub enum Airmode {
@@ -88,7 +88,7 @@ pub enum Airmode {
 }
 
 impl Airmode {
-    /// From an `ALLOC_AIRMODE` value.
+    /// From an `AIRMODE` value.
     #[must_use]
     pub const fn from_code(c: i32) -> Option<Self> {
         match c {

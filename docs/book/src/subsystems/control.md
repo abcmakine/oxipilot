@@ -104,6 +104,21 @@ set-point step) through its own first-order low-pass, `GYRO_DLPF_HZ`
   step while still landed;
 - a reset (disarm, idle on the ground, the start of a hop) clears it.
 
+**Yaw torque low-pass (DL-new-yawlpf).** The yaw torque the rate loop hands
+to the mixer passes a first-order low-pass at a fixed 2 Hz
+(`YAW_TORQUE_LPF_HZ`, PX4's `MC_YAW_TQ_CUTOFF` default; no parameter here).
+A rotor that speeds up or slows down pushes the frame the other way, so a
+fast change of yaw command turns the vehicle at once through that reaction
+rather than through the slower drag torque. On a vehicle whose rotor momentum
+is large against its yaw inertia (the 3-inch SITL vehicle: about 28 per
+second, against 6.6 for the 5-inch and 5.3 for the nano), the unfiltered yaw
+loop closed a fast limit cycle: motors swinging between idle and full and
+the yaw rate up to 6.5 rad/s in a Stabilize hover. With yaw airmode that
+swing also raised the thrust and climbed the vehicle away. Filtered, the
+hover holds below 0.3 rad/s, and a full yaw stick still gives more than half
+of `STAB_YAW_RATE` within 1 s on the 3-inch quad and on the 2 kg one
+(`tests_flight::the_yaw_torque_low_pass_stops_the_small_vehicles_yaw_limit_cycle_and_keeps_the_stick`).
+
 So, as in PX4, the integrator runs on the ground once the thrust is above
 those thresholds with a pilot's throttle: held on the ground at 90 % of
 hover on a tilted floor it winds to its 0.3 limit (simulated motor spread
@@ -123,9 +138,10 @@ them at idle. Holding the integrator at zero until take-off and clearing
 it at landing is PX4's position controller rule for its velocity
 integrator, not its rate loop, and was not taken.
 
-**Airmode on the ground (DL-new-airground).** Since 2026-11-28 the ground
-rule depends on `ALLOC_AIR_GROUND`, read only with a manual throttle
-(Stabilize, Manual) while `landed` is latched:
+**Launch control (DL-new-airground).** On the ground the vehicle can yaw,
+hop or tilt to take off, with airmode in the mixer. Since 2026-11-28 the
+ground rule depends on `LAUNCH_CTL` (launch control), read only with a
+manual throttle (Stabilize, Manual) while `landed` is latched:
 
 - **1 (the default)**: the integrator is **held at zero** (cleared every
   step), P and D act on the sticks and airmode stays on in the mixer, also
@@ -348,7 +364,7 @@ idle .. 1 (motor commands: PX4's default linear thrust model,
    PX4's two-pass gain; raised is `thrust_lower`, lowered `thrust_upper`;
 3. yaw: added last and scaled into the room left (flag `yaw`).
 
-`ALLOC_AIRMODE` picks how far step 2 may go: 0 only down
+`AIRMODE` picks how far step 2 may go: 0 only down
 (roll/pitch gives way at low thrust instead, no authority at zero
 throttle; PX4's default, and this project's from 2026-11-24 to
 2026-11-28), 1 up or down for roll/pitch, yaw never
@@ -360,14 +376,14 @@ demand is given before the collective: the thrust rises to deliver it,
 whatever the climb loop or the stick asks for. Every mode keeps
 the limits and roll/pitch before yaw. PX4's 15 % yaw margin above full
 thrust is not used. Airmode is off during a suspected touchdown and, with
-`ALLOC_AIR_GROUND` 0, while landed (rate loop section above).
+`LAUNCH_CTL` 0, while landed (rate loop section above).
 `zero_throttle_flip_airmode.toml` rolls the nano through a full turn in
 Manual at zero throttle and recovers in the air; with airmode 0 it does
 not turn at all.
 
 PX4 refuses stick arming (a yaw gesture) with airmode 2, because the held
 yaw stick would spin the motors up at arming. Here arming is by switch or
-command only, whatever `ALLOC_AIRMODE`, with the throttle at the bottom (`RC_ARM_CH`); there is no
+command only, whatever `AIRMODE`, with the throttle at the bottom (`RC_ARM_CH`); there is no
 stick gesture, so no such refusal is needed.
 
 The result carries the motor commands, the saturation flags (the climb

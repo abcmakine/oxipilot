@@ -20,7 +20,7 @@ vehicle = "quad_nano"
 duration_s = 15.0
 seed = 76
 rate_hz = 500.0
-params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0, GYRO_LPF_HZ = 100.0, GYRO_DLPF_HZ = 70.0, ALLOC_AIRMODE = 1 }
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0, GYRO_LPF_HZ = 100.0, GYRO_DLPF_HZ = 70.0, AIRMODE = 1 }
 
 [[events]]
 t_s = 0.0

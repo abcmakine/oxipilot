@@ -33,7 +33,7 @@ what you see. Nothing here asks for the vehicle's mass, arm or motors.
 | Yaw oscillates | `RATE_Y_P` | lower |
 | AltHold or a commanded take-off sits on the ground, then jumps | `THR_HOVER` | set it near the hover motor command (Crazyflie 0.7); or fly step 2 first |
 | AltHold climbs hard after take-off | `THR_HOVER` | lower (a strong 5-inch hovers near 0.4) |
-| Roll authority gone at low throttle | `ALLOC_AIRMODE` | 1 lets the thrust rise for roll and pitch (default 0, PX4's), 2 for yaw too |
+| Roll authority gone at low throttle | `AIRMODE` | 1 lets the thrust rise for roll and pitch (default 0, PX4's), 2 for yaw too |
 | No GNSS, drifts and the estimated tilt lags in manoeuvres | `EKF_DRAG` | 0 (off, default) or the vehicle's drag over mass: about 0.05 for 5..10-inch, 0.2 for a 30 g nano; a wrong value is worse than none |
 | Motors rise on the ground before take-off, the vehicle tips on a foot | (none) | known behaviour of PX4's rule: the rate integrator runs once the thrust is above idle; take off briskly, do not hold near hover on the ground |
 
@@ -43,7 +43,7 @@ what you see. Nothing here asks for the vehicle's mass, arm or motors.
 |---|---|---|
 | 2 kg, 10-inch class | the defaults | PX4's base values; simulated reference plant |
 | 5-inch freestyle | `RATE_RP_P` 0.075, `RATE_RP_I` 0.1, `RATE_RP_D` 0.0015, `RATE_Y_P` 0.1, `RATE_Y_I` 0.05; `THR_HOVER` 0.4; or `GYRO_LPF_HZ` 80 with the base gains | simulated 5-inch plant (ADR-0030); not flown |
-| Crazyflie 2.1 (brushed, 30 g) | `RATE_RP_P` 0.07, `RATE_RP_D` 0.002, `GYRO_LPF_HZ` 100, `GYRO_DLPF_HZ` 70, `THR_HOVER` 0.7, `ALLOC_AIRMODE` 1 (`RATE_RP_I`, yaw gains at the base) | PX4's Crazyflie 2.1 airframe (4901) mapped to our names |
+| Crazyflie 2.1 (brushed, 30 g) | `RATE_RP_P` 0.07, `RATE_RP_D` 0.002, `GYRO_LPF_HZ` 100, `GYRO_DLPF_HZ` 70, `THR_HOVER` 0.7, `AIRMODE` 1 (`RATE_RP_I`, yaw gains at the base) | PX4's Crazyflie 2.1 airframe (4901) mapped to our names |
 
 PX4's autotune (identify the axis from injected steps, design the gains)
 is the next package (ADR-0030); until then these are set by hand.

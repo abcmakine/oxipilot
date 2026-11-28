@@ -2540,16 +2540,12 @@ fn the_mixer_comes_from_the_frame_alone_not_the_model_numbers() {
 }
 
 /// Motor spread (highest minus lowest command) after a full roll stick at
-/// a low throttle in Manual, with `ALLOC_AIRMODE` = `mode`.
+/// a low throttle in Manual, with `AIRMODE` = `mode`.
 fn roll_spread_with_airmode(mode: i32) -> f32 {
     let mut a = flying_in(FlightMode::Manual);
     assert!(
         a.params
-            .set(
-                &ParamId::from_name("ALLOC_AIRMODE"),
-                ParamValue::I32(mode),
-                false
-            )
+            .set(&ParamId::from_name("AIRMODE"), ParamValue::I32(mode), false)
             .is_ok()
     );
     let mut r = rc8(1030, 2000, 1000);
@@ -2638,7 +2634,7 @@ fn on_the_bench_a_roll_stick_moves_the_motors_at_low_throttle() {
         let mut a = on_the_desk(true);
         // At the bottom of the throttle only airmode leaves room for a
         // roll difference (PX4 MC_AIRMODE 0 lowers the thrust only).
-        set_param(&mut a, "ALLOC_AIRMODE", ParamValue::I32(1));
+        set_param(&mut a, "AIRMODE", ParamValue::I32(1));
         let (first, last) = desk_roll(&mut a, thr, 1000);
         assert!(a.landed, "{thr}: still on the ground");
         assert!(first > 0.05 && last > 0.05, "{thr}: {first} {last}");
@@ -2682,9 +2678,9 @@ fn all_at_idle(a: &Autopilot) -> bool {
 }
 
 #[test]
-fn with_air_ground_0_airmode_raises_no_motor_while_landed_with_a_held_stick_error() {
+fn with_launch_control_0_airmode_raises_no_motor_while_landed_with_a_held_stick_error() {
     let mut a = on_the_desk(false);
-    set_param(&mut a, "ALLOC_AIR_GROUND", ParamValue::Bool(false));
+    set_param(&mut a, "LAUNCH_CTL", ParamValue::Bool(false));
     let (first, last) = desk_roll(&mut a, 1000, 1000);
     assert!(a.landed);
     assert!(first.abs() < 1e-4 && last.abs() < 1e-4, "{first} {last}");
@@ -2692,7 +2688,7 @@ fn with_air_ground_0_airmode_raises_no_motor_while_landed_with_a_held_stick_erro
 }
 
 #[test]
-fn with_air_ground_1_a_held_stick_leans_through_p_and_d_and_centring_returns_to_idle() {
+fn with_launch_control_1_a_held_stick_leans_through_p_and_d_and_centring_returns_to_idle() {
     let mut a = on_the_desk(false);
     let (first, last) = desk_roll(&mut a, 1000, 1000);
     assert!(a.landed, "still on the ground");
@@ -2713,7 +2709,7 @@ fn with_air_ground_1_a_held_stick_leans_through_p_and_d_and_centring_returns_to_
 }
 
 #[test]
-fn with_air_ground_1_the_integrator_is_zero_while_landed_also_above_the_bottom() {
+fn with_launch_control_1_the_integrator_is_zero_while_landed_also_above_the_bottom() {
     // The bench GP6 case: a stick held on the ground with the throttle
     // above the bottom wound the integrator up against the feet.
     let mut a = on_the_desk(false);
@@ -2730,7 +2726,7 @@ fn with_air_ground_1_the_integrator_is_zero_while_landed_also_above_the_bottom()
 fn a_zero_throttle_dive_in_the_air_keeps_airmode_whatever_the_ground_setting() {
     for ground in [true, false] {
         let mut a = flying_in(FlightMode::Manual);
-        set_param(&mut a, "ALLOC_AIR_GROUND", ParamValue::Bool(ground));
+        set_param(&mut a, "LAUNCH_CTL", ParamValue::Bool(ground));
         let mut r = rc8(1000, 2000, 1000);
         r.channels[0] = 2000;
         let mut o = Outputs::default();
