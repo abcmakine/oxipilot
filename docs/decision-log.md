@@ -396,3 +396,4 @@ marked "not used" was not used on `main` when the log was split
 | DL339 | 2026-11-27 | Worker | output stage as a boot-time table: one DShot and one timer-PWM driver; PWM pulses 1000 us disarmed, Cube AUX now driven (ADR-0048 AO2) ... |
 | DL340 | 2026-11-27 | Worker | `OUT1_FUNC`..`OUT16_FUNC` with motor codes 1..12; `Config::board_functions`; log schema 28 (ADR-0048 AO2) ... |
 | DL341 | 2026-11-27 | Worker | `hotpath` baseline rewritten once: GEPRC step 39942 to 40218 instructions (ADR-0048 AO2) ... |
+| DL-new | 2026-11-28 | Owner | rate integrator as PX4's rate loop: frozen while maybe landed, cleared only at disarm; ground wind-up kept ... |
