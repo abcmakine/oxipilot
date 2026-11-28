@@ -260,8 +260,11 @@ kapi_lisans() {
         -f tools/ci/licence.awk "$fx/lock.toml")" &&
         diff <(tr -d '\r' <"$fx/expected.txt") <(echo "$out") ||
         fail "lisans: self-test, the verdicts differ from $fx/expected.txt"
-    awk -v regs="$fx/registry" -v accepted="MIT,Apache-2.0" -v pending="" \
-        -f tools/ci/licence.awk "$fx/lock.toml" | grep -q '^bad.fonts ' ||
+    # The verdicts are read whole before grep: `awk | grep -q` under
+    # pipefail fails at random when grep exits first and awk gets SIGPIPE.
+    out="$(awk -v regs="$fx/registry" -v accepted="MIT,Apache-2.0" -v pending="" \
+        -f tools/ci/licence.awk "$fx/lock.toml")"
+    grep -q '^bad.fonts ' <<<"$out" ||
         fail "lisans: self-test, a pending licence passed without a pending list"
     if awk -v regs="$fx/registry" -v accepted="MIT" -f tools/ci/licence.awk "$fx/expected.txt" >/dev/null; then
         fail "lisans: self-test, a file with no package was not an error"
