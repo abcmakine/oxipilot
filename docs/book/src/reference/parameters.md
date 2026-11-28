@@ -202,7 +202,15 @@ the board stores them across resets, by name (see
 | `OUT14_FUNC` | int32 | -1 | -1 .. 12 | - | yes | Output OUT14 function from the next boot: -1 board default, 0 none, 1..12 motor at that position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
 | `OUT15_FUNC` | int32 | -1 | -1 .. 12 | - | yes | Output OUT15 function from the next boot: -1 board default, 0 none, 1..12 motor at that position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
 | `OUT16_FUNC` | int32 | -1 | -1 .. 12 | - | yes | Output OUT16 function from the next boot: -1 board default, 0 none, 1..12 motor at that position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right) |
-| `MOT_REV` | int32 | 0 | 0 .. 255 | - | yes | Motor spin reversed, a bit per output (bit 0 = M1); sent to the ESCs as DShot commands while disarmed |
+| `OUT_TIM1` | int32 | 0 | -5 .. 490 | - | yes | Timer group 1 protocol from the next boot (ADR-0048; PX4 PWM_MAIN_TIM0): 0 the board file's, -5 DShot150, -4 DShot300, -3 DShot600, -1 OneShot125, 50..490 PWM at that rate (Hz). Groups are the output timers in order of their first output; a value the group cannot run keeps the board's protocol and is named in a status text |
+| `OUT_TIM2` | int32 | 0 | -5 .. 490 | - | yes | Timer group 2 protocol from the next boot, values as OUT_TIM1 |
+| `OUT_TIM3` | int32 | 0 | -5 .. 490 | - | yes | Timer group 3 protocol from the next boot, values as OUT_TIM1 |
+| `OUT_TIM4` | int32 | 0 | -5 .. 490 | - | yes | Timer group 4 protocol from the next boot, values as OUT_TIM1 |
+| `OUT_TIM5` | int32 | 0 | -5 .. 490 | - | yes | Timer group 5 protocol from the next boot, values as OUT_TIM1 |
+| `OUT_TIM6` | int32 | 0 | -5 .. 490 | - | yes | Timer group 6 protocol from the next boot, values as OUT_TIM1 |
+| `OUT_TIM7` | int32 | 0 | -5 .. 490 | - | yes | Timer group 7 protocol from the next boot, values as OUT_TIM1 |
+| `OUT_TIM8` | int32 | 0 | -5 .. 490 | - | yes | Timer group 8 protocol from the next boot, values as OUT_TIM1 |
+| `MOT_REV` | int32 | 0 | 0 .. 65535 | - | yes | Motor spin reversed, a bit per output (bit 0 = OUT1 .. bit 15 = OUT16); sent to the ESCs as DShot commands while disarmed |
 | `MOT_BIDIR` | int32 | 0 | 0 .. 1 | - | yes | Bidirectional DShot from the next boot (ADR-0025): 0 (default) normal DShot; 1 inverted frames, and the ESCs answer each frame with their motor speed (Bluejay, BLHeli_32, AM32). An ESC without it does not spin on inverted frames, so with 1 arming is refused until every ESC has answered; a board that cannot read the replies says so at boot and keeps normal DShot |
 | `MOT_POLES` | int32 | 14 | 2 .. 48 | - | no | Magnet poles of the motors (count the magnets on the bell; 14 on most 5-inch motors), to turn the ESCs' electrical rpm into motor rpm for display; does not affect flight |
 

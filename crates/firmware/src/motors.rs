@@ -24,21 +24,28 @@
 //!    within the command's own timeout.
 //!
 //! **The table** (ADR-0048 3.2), resolved once at boot from the board
-//! image (`oxi_drivers::esc::plan`, host-tested): per output OUTn (image
-//! order: motor pins, then servo pins) the driver it is on, one DShot
-//! instance (one bit rate) and one timer-PWM instance (brushed duty and
-//! PWM / OneShot125 pulses, `oxi_drivers::esc::pulse`), and which core
-//! motor it drives (`OUTn_FUNC`; the core checks that every position has
-//! one output before it arms). Each step is one plain index loop over the
-//! table, then each driver's write. Spin direction is `MOT_REV` (a bit per
-//! output), sent as DShot commands every 2 s while disarmed because the
-//! ESCs are often powered after the flight controller.
+//! image and the parameters (`oxi_drivers::esc::plan`, host-tested): the
+//! outputs of one timer are a group, and group *k* runs the board file's
+//! protocol or the one `OUT_TIMk` asks for (AO3; a choice the timer cannot
+//! make keeps the board's, named in [`groups_text`]). Per output OUTn
+//! (image order: motor pins, then servo pins) the driver it is on: one
+//! DShot instance per DShot bit rate (on a group whose pins have DMA in
+//! the image, as ADR-0048 2.4 says, though it is GPIO-timed) and one
+//! timer-PWM instance (brushed duty and PWM / OneShot125
+//! pulses at each timer's own rate, `oxi_drivers::esc::pulse`), and which
+//! core motor it drives (`OUTn_FUNC`; the core checks that every position
+//! has one output before it arms). Each step is one plain index loop over
+//! the table, then each driver's write. Spin direction is `MOT_REV` (a bit
+//! per output), sent as DShot commands every 2 s while disarmed because
+//! the ESCs are often powered after the flight controller.
 //!
 //! **Bidirectional DShot** (`MOT_BIDIR` 1, ADR-0025): the same frames,
 //! decided by the same `dshot::esc_frames`, with the checksum inverted
 //! (`oxi_drivers::esc::bdshot::to_bidirectional`) and sent inverted; the
 //! ESCs' replies are decoded in `bdshot.rs`. With `MOT_BIDIR` 0 nothing
-//! of it runs.
+//! of it runs. It needs every DShot output at one rate (one instance, one
+//! reply capture); with two rates the outputs stay plain DShot and the
+//! bidirectional line says so.
 //!
 //! **Brushed outputs** (board protocol `brushed`): the same rules, with
 //! duty instead of frames and no ESC behind the pin, so 0 % duty is the
@@ -48,6 +55,7 @@
 //! (`brushed::battery_factor`, from the core's battery monitor), so a
 //! command keeps its full-pack thrust as the pack drains.
 
+use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use core_autopilot::params::{self, Params};
@@ -56,7 +64,9 @@ use oxi_board::MotorProtocol;
 use oxi_board::image::{BoardImage, NONE, protocol_code};
 use oxi_drivers::esc::brushed;
 use oxi_drivers::esc::dshot::{self, Command, Disarmed};
-use oxi_drivers::esc::plan::{self, Drive, Slot};
+use oxi_drivers::esc::plan::{
+    self, DSHOT_RATES, Drive, DshotRun, MAX_GROUPS, NO_GROUP, Refused, Slot,
+};
 use oxi_drivers::esc::pulse;
 use platform_embassy::dshot::{Dshot, MAX_MOTORS};
 use platform_embassy::gpio::Pin;
@@ -66,6 +76,12 @@ use platform_embassy::pwm::{self as pwm_out, PwmPin, TimerPwm, timer_clock_hz};
 const OUTPUTS: usize = params::OUTPUTS;
 /// Outputs on the timer-PWM instance.
 const PWM_MAX: usize = pwm_out::MAX_OUTPUTS;
+
+// The board file's limits (boardlint) are the drivers' own.
+const _: () = assert!(oxi_board::PWM_HZ_MIN == pulse::MIN_PWM_HZ);
+const _: () = assert!(oxi_board::PWM_HZ_MAX == pulse::MAX_PWM_HZ);
+const _: () = assert!(oxi_board::MAX_DSHOT_OUTPUTS == MAX_MOTORS);
+const _: () = assert!(oxi_board::MAX_TIMER_GROUPS == MAX_GROUPS);
 
 /// Requested beep tone 1..=5 (0: none), set by the I/O task.
 pub static BEEP_TONE: AtomicU8 = AtomicU8::new(0);
@@ -90,6 +106,75 @@ pub static PINS: [AtomicU8; MAX_MOTORS] = [const { AtomicU8::new(NONE) }; MAX_MO
 /// Some outputs have ESCs behind them (DShot): beeps, direction commands
 /// and ESC link sessions apply. False without DShot outputs.
 pub static ESC_OUTPUTS: AtomicBool = AtomicBool::new(false);
+
+/// The DShot drivers, one per bit rate, made in place by
+/// [`Motors::start_dshot`] at boot. Out of `Motors` on purpose: three of
+/// them (about 1.3 KB each) inside it were copied through the boot frames
+/// and ran the stack into `.bss` (AO3 bench: USB never came up). Written
+/// once before the control timer starts; from then on only the control
+/// interrupt ([`Motors::update`]) touches it, as `main`'s `CTRL`.
+struct DshotCell(UnsafeCell<[Option<Dshot>; DSHOT_RATES]>);
+// SAFETY: a single owner at a time, as the type's documentation says: the
+// boot code before the control timer is enabled, then the control
+// interrupt, which cannot re-enter itself.
+unsafe impl Sync for DshotCell {}
+static DSHOT: DshotCell = DshotCell(UnsafeCell::new([const { None }; DSHOT_RATES]));
+
+/// Each timer group's protocol as resolved at boot ([`group_code`]; 0: no
+/// group), for [`groups_text`].
+pub static GROUPS: [AtomicU32; MAX_GROUPS] = [const { AtomicU32::new(0) }; MAX_GROUPS];
+
+/// A group's resolved protocol in one word: kind in bits 24..27 (1 DShot,
+/// 2 brushed, 3 PWM, 4 OneShot125, 5 silent), its rate below (DShot
+/// kbit/s, PWM and brushed Hz), why `OUT_TIMk` was refused in bits 28..30
+/// (1 not a protocol, 2 brushed, 3 timer, 4 the board's own protocol
+/// cannot run there either: the group is silent).
+fn group_code(d: Drive, why: u32) -> u32 {
+    let (kind, rate) = match d {
+        Drive::None => (5, 0),
+        Drive::Dshot(r) => (1, r / 1000),
+        Drive::Brushed(hz) => (2, hz),
+        Drive::Pwm(hz) => (3, hz),
+        Drive::Oneshot => (4, 0),
+    };
+    (why << 28) | (kind << 24) | (rate & 0x00FF_FFFF)
+}
+
+/// The groups line: each group's protocol in group order (`D600` DShot600,
+/// `P400` PWM 400 Hz, `O125` OneShot125, `B328k` brushed at 328 kHz, `-`
+/// silent), `!` after one whose `OUT_TIMk` was refused (the board's
+/// protocol runs). Returns whether one was refused (a warning).
+pub fn groups_text(t: &mut impl core::fmt::Write) -> bool {
+    let _ = t.write_str("OUT_TIM");
+    let mut warn = false;
+    for g in &GROUPS {
+        let c = g.load(Ordering::Relaxed);
+        if c == 0 {
+            break;
+        }
+        let rate = c & 0x00FF_FFFF;
+        let _ = match (c >> 24) & 0xF {
+            1 => write!(t, " D{rate}"),
+            2 => write!(t, " B{}k", rate / 1000),
+            3 => write!(t, " P{rate}"),
+            4 => t.write_str(" O125"),
+            _ => t.write_str(" -"),
+        };
+        if c >> 28 != 0 {
+            warn = true;
+            let _ = t.write_str("!");
+        }
+    }
+    if warn {
+        let _ = t.write_str(" (! refused)");
+    }
+    warn
+}
+
+/// Whether there is a groups line ([`groups_text`]).
+pub fn has_groups() -> bool {
+    GROUPS[0].load(Ordering::Relaxed) != 0
+}
 
 /// One beep request lasts this long, ms ([`beep_frames`] at the loop rate).
 const BEEP_MS: u32 = 50;
@@ -138,17 +223,19 @@ pub fn start_test(output: u8, permille: u16, until_ms: u32) {
 
 /// The output stage of the board.
 pub struct Motors {
-    /// The DShot outputs (one bit rate).
-    dshot: Option<Dshot>,
+    /// Each DShot instance's run of places (the drivers are [`DSHOT`]).
+    runs: [DshotRun; DSHOT_RATES],
     /// The brushed, PWM and OneShot125 outputs.
     pwm: Option<TimerPwm>,
     /// Per output, its driver and place there.
     slots: [Slot; OUTPUTS],
     /// Per timer-PWM place: a brushed output (duty) rather than a pulse.
     brushed: [bool; PWM_MAX],
-    /// Per DShot place: its output (for `MOT_REV`).
+    /// Per timer-PWM place: the pulse's compare shift (`pulse::TimerSetup`).
+    shift: [u8; PWM_MAX],
+    /// Per DShot place (all instances): its output (for `MOT_REV`).
     dshot_out: [u8; MAX_MOTORS],
-    /// Places used on each driver.
+    /// DShot places in all instances, and timer-PWM places.
     n_dshot: usize,
     n_pwm: usize,
     /// One past the last driven output.
@@ -158,8 +245,8 @@ pub struct Motors {
     /// The board file's function per output (`OUTn_FUNC` -1).
     board: [u16; OUTPUTS],
     /// `MOT_REV` (a bit per output).
-    reversed: u8,
-    /// `MOT_REV` in the DShot instance's order.
+    reversed: u16,
+    /// `MOT_REV` in DShot place order.
     dshot_reversed: u8,
     /// The frame the core flies (`FRAME_TYPE` at boot; a change waits for
     /// the next boot on both sides).
@@ -202,31 +289,99 @@ fn drive_of(o: &oxi_board::image::Output) -> Drive {
             if o.pwm_hz == 0 {
                 Drive::None
             } else {
-                Drive::Brushed
+                Drive::Brushed(o.pwm_hz)
             }
         }
-        p if p == protocol_code(MotorProtocol::Pwm) => Drive::Pulse { oneshot: false },
-        p if p == protocol_code(MotorProtocol::Oneshot125) => Drive::Pulse { oneshot: true },
+        p if p == protocol_code(MotorProtocol::Pwm) => Drive::Pwm(if o.pwm_hz == 0 {
+            pulse::DEFAULT_PWM_HZ
+        } else {
+            o.pwm_hz
+        }),
+        p if p == protocol_code(MotorProtocol::Oneshot125) => Drive::Oneshot,
         _ => Drive::None,
     }
 }
 
+/// Prescaler, period and compare shift of a timer running `d`, from its
+/// clock; `None` when the timer cannot make it. DShot is GPIO-timed: it
+/// needs no timer, so `Some` with zeros.
+fn setup_of(timer: u8, d: Drive) -> Option<(u16, u32, u8)> {
+    let clk = || timer_clock_hz(timer);
+    match d {
+        Drive::None => None,
+        Drive::Dshot(_) => Some((0, 0, 0)),
+        Drive::Brushed(hz) => brushed::timer_setup(clk()?, hz).map(|s| (s.psc, s.period, 0)),
+        Drive::Pwm(hz) => pulse::pulse_setup(clk()?, false, hz).map(|s| (s.psc, s.period, s.shift)),
+        Drive::Oneshot => pulse::pulse_setup(clk()?, true, 0).map(|s| (s.psc, s.period, s.shift)),
+    }
+}
+
+/// Each output's drive after its group's `OUT_TIMk` (ADR-0048 2.4), and
+/// each output's timer; each group's resolved protocol is published in
+/// [`GROUPS`]. A group whose board protocol its timer cannot make either
+/// is silent.
+fn group_drives(b: &BoardImage, table: &Params) -> ([Drive; OUTPUTS], [u8; OUTPUTS]) {
+    let mut drives = [Drive::None; OUTPUTS];
+    let mut timers = [0u8; OUTPUTS];
+    let mut dma = [false; OUTPUTS];
+    for (k, o) in b.outputs.iter().flatten().enumerate().take(OUTPUTS) {
+        drives[k] = drive_of(o);
+        if drives[k] != Drive::None {
+            timers[k] = o.timer;
+        }
+        dma[k] = o.dma.controller != NONE;
+    }
+    let group: [u8; OUTPUTS] = plan::groups(&timers);
+    let values = table.outputs.out_tim();
+    let mut g = 0;
+    while g < MAX_GROUPS {
+        let gu = u8::try_from(g).unwrap_or(NO_GROUP);
+        let Some(first) = group.iter().position(|&x| x == gu) else {
+            break;
+        };
+        let timer = timers[first];
+        // DShot only where every pin of the group has a DMA stream in the
+        // image (ADR-0048 2.4, as `actuators.json` offers it), though this
+        // DShot is GPIO-timed: a DMA-driven one can replace it unchanged.
+        let all_dma = group.iter().zip(&dma).all(|(x, d)| *x != gu || *d);
+        let (mut d, refused) = plan::resolve(drives[first], values[g], |d| {
+            (all_dma || !matches!(d, Drive::Dshot(_))) && setup_of(timer, d).is_some()
+        });
+        let mut why = match refused {
+            None => 0,
+            Some(Refused::NotAProtocol) => 1,
+            Some(Refused::Brushed) => 2,
+            Some(Refused::Timer) => 3,
+        };
+        if setup_of(timer, d).is_none() {
+            d = Drive::None;
+            why = 4;
+        }
+        GROUPS[g].store(group_code(d, why), Ordering::Relaxed);
+        for (k, x) in group.iter().enumerate() {
+            if *x == gu {
+                drives[k] = d;
+            }
+        }
+        g += 1;
+    }
+    (drives, timers)
+}
+
 impl Motors {
     /// From the image's outputs and the output functions of `table`;
-    /// `None` without any output that can be driven.
+    /// `None` without any output that can be driven. The DShot drivers
+    /// are made by [`Self::start_dshot`], in place in [`DSHOT`].
+    #[inline(never)]
     pub fn from_image(b: &BoardImage, table: &Params) -> Option<Self> {
         let outputs = || b.outputs.iter().flatten();
-        let mut drives = [Drive::None; OUTPUTS];
-        for (d, o) in drives.iter_mut().zip(outputs()) {
-            *d = drive_of(o);
-        }
+        let (drives, timers) = group_drives(b, table);
         let mut p: plan::Plan<OUTPUTS> = plan::plan(&drives, MAX_MOTORS, PWM_MAX);
 
-        // DShot: the pins in the instance's order.
-        let filler = Pin::from_code(0)?;
-        let mut dpins = [filler; MAX_MOTORS];
+        // DShot: the pins in place order (instance by instance).
+        Pin::from_code(0)?;
         let mut dshot_out = [0u8; MAX_MOTORS];
-        // Timer PWM: pins, their kind and frequency.
+        // Timer PWM: pins, their kind, the timer setup and compare shift.
         let none = PwmPin {
             pin: NONE,
             af: NONE,
@@ -235,17 +390,19 @@ impl Motors {
         };
         let mut ppins = [none; PWM_MAX];
         let mut brushed_at = [false; PWM_MAX];
-        let mut setup = [(0u8, 0u32, 0u32); PWM_MAX]; // (timer, tick, rate)
+        let mut shift = [0u8; PWM_MAX];
+        let mut setup = [None; PWM_MAX];
         for (k, o) in outputs().enumerate().take(OUTPUTS) {
             match p.slots[k] {
                 Slot::Dshot(s) => {
                     let s = usize::from(s);
-                    let Some(pin) = Pin::from_code(o.pin.pin) else {
+                    if Pin::from_code(o.pin.pin).is_none() {
                         p.slots[k] = Slot::None;
                         continue;
-                    };
-                    dpins[s] = pin;
-                    dshot_out[s] = u8::try_from(k).unwrap_or(u8::MAX);
+                    }
+                    if s < MAX_MOTORS {
+                        dshot_out[s] = u8::try_from(k).unwrap_or(u8::MAX);
+                    }
                     if let Some(slot) = PINS.get(s) {
                         slot.store(o.pin.pin, Ordering::Relaxed);
                     }
@@ -258,55 +415,23 @@ impl Motors {
                         timer: o.timer,
                         channel: o.channel,
                     };
-                    setup[s] = match drives[k] {
-                        Drive::Brushed => {
-                            brushed_at[s] = true;
-                            (o.timer, 0, o.pwm_hz)
-                        }
-                        Drive::Pulse { oneshot: true } => {
-                            (o.timer, pulse::ONESHOT_TICK_HZ, pulse::ONESHOT_HZ)
-                        }
-                        _ => (
-                            o.timer,
-                            pulse::PWM_TICK_HZ,
-                            if o.pwm_hz == 0 {
-                                pulse::DEFAULT_PWM_HZ
-                            } else {
-                                o.pwm_hz
-                            },
-                        ),
-                    };
+                    brushed_at[s] = matches!(drives[k], Drive::Brushed(_));
+                    setup[s] = setup_of(timers[k], drives[k]);
+                    shift[s] = setup[s].map_or(0, |x| x.2);
                 }
                 Slot::None => {}
             }
         }
 
-        let dshot = if p.dshot > 0 {
-            let mut d = Dshot::new(&dpins[..p.dshot], p.dshot_rate);
-            // `MOT_BIDIR` 1 and the image's capture: inverted frames and
-            // the ESC replies; otherwise plain DShot, unchanged.
-            crate::bdshot::setup(b, table, &mut d, p.dshot_rate);
-            ESC_OUTPUTS.store(true, Ordering::Relaxed);
-            Some(d)
-        } else {
-            crate::bdshot::not_dshot(table);
-            None
-        };
-        // One frequency per timer (boardlint checks it); the period follows
-        // from that timer's clock and the output's kind.
+        // One rate per timer (boardlint checks the board file, the group
+        // resolution the parameters); the period follows from that timer's
+        // clock and the output's kind.
         let pwm = if p.pwm > 0 {
             let used = &ppins[..p.pwm];
             TimerPwm::new(used, |timer| {
                 let k = used.iter().position(|q| q.timer == timer)?;
-                let (_, tick, rate) = *setup.get(k)?;
-                let clk = timer_clock_hz(timer)?;
-                if tick == 0 {
-                    let s = brushed::timer_setup(clk, rate)?;
-                    Some((s.psc, s.period))
-                } else {
-                    let s = pulse::timer_setup(clk, tick, rate)?;
-                    Some((s.psc, s.period))
-                }
+                let (psc, period, _) = (*setup.get(k)?)?;
+                Some((psc, period))
             })
             .ok()
         } else {
@@ -330,12 +455,13 @@ impl Motors {
             return None;
         }
         let mut m = Self {
-            n_dshot: dshot.as_ref().map_or(0, Dshot::len),
+            n_dshot: p.dshot_total.min(MAX_MOTORS),
             n_pwm: pwm.as_ref().map_or(0, TimerPwm::len),
-            dshot,
+            runs: p.dshot,
             pwm,
             slots: p.slots,
             brushed: brushed_at,
+            shift,
             dshot_out,
             len,
             map: [None; OUTPUTS],
@@ -350,6 +476,49 @@ impl Motors {
         Some(m)
     }
 
+    /// Makes the DShot drivers, one per rate, in place in [`DSHOT`] (pins
+    /// driven low). Called once, before the control timer starts.
+    /// Bidirectional DShot (one reply capture) runs only when every DShot
+    /// output has one rate.
+    #[inline(never)]
+    pub fn start_dshot(&self, b: &BoardImage, table: &Params) {
+        // SAFETY: boot, before the control timer is enabled: nothing else
+        // touches DSHOT yet (DshotCell).
+        let drivers = unsafe { &mut *DSHOT.0.get() };
+        let instances = self.runs.iter().filter(|r| r.rate != 0).count();
+        let mut i = 0;
+        while i < DSHOT_RATES {
+            let run = self.runs[i];
+            if run.rate != 0 {
+                let Some(filler) = Pin::from_code(0) else {
+                    return;
+                };
+                let mut pins = [filler; MAX_MOTORS];
+                let mut n = 0;
+                while n < run.len && run.start + n < MAX_MOTORS {
+                    let code = PINS[run.start + n].load(Ordering::Relaxed);
+                    pins[n] = Pin::from_code(code).unwrap_or(filler);
+                    n += 1;
+                }
+                drivers[i] = Some(Dshot::new(&pins[..n], run.rate));
+                if instances == 1
+                    && let Some(d) = drivers[i].as_mut()
+                {
+                    // `MOT_BIDIR` 1 and the image's capture: inverted
+                    // frames and the ESC replies; otherwise plain DShot.
+                    crate::bdshot::setup(b, table, d, run.rate);
+                }
+            }
+            i += 1;
+        }
+        match instances {
+            0 => crate::bdshot::not_dshot(table),
+            1 => {}
+            _ => crate::bdshot::two_rates(table),
+        }
+        ESC_OUTPUTS.store(instances > 0, Ordering::Relaxed);
+    }
+
     /// Takes the output functions and directions from `table`; a new
     /// direction starts a burst of direction commands at once.
     fn follow(&mut self, table: &Params) {
@@ -357,9 +526,9 @@ impl Motors {
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            reason = "0..=255"
+            reason = "0..=65535"
         )]
-        let reversed = table.outputs.mot_rev.clamp(0, 255) as u8;
+        let reversed = table.outputs.mot_rev.clamp(0, 0xFFFF) as u16;
         if reversed != self.reversed {
             self.reversed = reversed;
             self.idle_frames = 0;
@@ -367,7 +536,7 @@ impl Motors {
             let mut s = 0;
             while s < self.n_dshot && s < 8 {
                 let k = u32::from(self.dshot_out[s]);
-                if k < 8 && reversed & (1 << k) != 0 {
+                if k < 16 && reversed & (1 << k) != 0 {
                     mask |= 1 << s;
                 }
                 s += 1;
@@ -486,20 +655,33 @@ impl Motors {
             );
             k += 1;
         }
-        if let Some(d) = &mut self.dshot {
+        if self.n_dshot > 0 {
+            // One decision over every DShot place, then each instance
+            // sends its run of the frames.
             let n = self.n_dshot.min(MAX_MOTORS);
             let dd = match disarmed {
                 Disarmed::Test { .. } => d_test,
-                Disarmed::Direction(_) => Disarmed::Direction(self.dshot_reversed),
                 other => other,
             };
             let mut frames = [0u16; MAX_MOTORS];
             dshot::esc_frames(armed, &dm[..n], dd, &mut frames[..n]);
-            if d.is_bidirectional() {
-                oxi_drivers::esc::bdshot::to_bidirectional(&mut frames[..n]);
+            // SAFETY: the control interrupt, the only user after boot
+            // (DshotCell); it cannot re-enter itself.
+            let drivers = unsafe { &mut *DSHOT.0.get() };
+            let mut i = 0;
+            while i < DSHOT_RATES {
+                let r = self.runs[i];
+                if let (Some(d), Some(f)) =
+                    (&mut drivers[i], frames.get_mut(r.start..r.start + r.len))
+                {
+                    if d.is_bidirectional() {
+                        oxi_drivers::esc::bdshot::to_bidirectional(f);
+                    }
+                    let spread = d.send(f);
+                    let _ = EDGE_SPREAD_MAX.fetch_max(spread, Ordering::Relaxed);
+                }
+                i += 1;
             }
-            let spread = d.send(&frames[..n]);
-            let _ = EDGE_SPREAD_MAX.fetch_max(spread, Ordering::Relaxed);
         }
         if let Some(p) = &mut self.pwm {
             let n = self.n_pwm.min(PWM_MAX);
@@ -526,7 +708,7 @@ impl Motors {
                     brushed::compare(duty[s], p.period(s))
                 } else {
                     let test = (s == p_test).then_some(test_throttle);
-                    pulse::pulse_us(armed, pm[s], test)
+                    pulse::pulse_us(armed, pm[s], test) >> self.shift[s]
                 };
                 s += 1;
             }
@@ -563,13 +745,13 @@ impl Motors {
             return Disarmed::Beep(tone);
         }
         if self.idle_frames % self.direction_period < DIRECTION_FRAMES {
-            return Disarmed::Direction(self.reversed);
+            return Disarmed::Direction(self.dshot_reversed);
         }
         Disarmed::Stop
     }
 }
 
-/// `SERVO_OUTPUT_RAW` of the first eight outputs (1000 us + per mille).
+/// `SERVO_OUTPUT_RAW` of the sixteen outputs (1000 us + per mille).
 pub fn output_message() -> oxi_mavlink::ServoOutputRaw {
     let us = |k: usize| 1000 + OUT_PERMILLE.get(k).map_or(0, |a| a.load(Ordering::Relaxed));
     #[allow(clippy::cast_possible_truncation, reason = "wraps by design")]
@@ -585,5 +767,13 @@ pub fn output_message() -> oxi_mavlink::ServoOutputRaw {
         servo7_raw: us(6),
         servo8_raw: us(7),
         port: 0,
+        servo9_raw: us(8),
+        servo10_raw: us(9),
+        servo11_raw: us(10),
+        servo12_raw: us(11),
+        servo13_raw: us(12),
+        servo14_raw: us(13),
+        servo15_raw: us(14),
+        servo16_raw: us(15),
     }
 }

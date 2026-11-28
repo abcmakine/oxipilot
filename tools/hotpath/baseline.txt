@@ -4,14 +4,14 @@
 #     HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	40218 insns	128492 bytes	173 functions
+# total	40246 insns	128596 bytes	173 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	36	92	0	<core_autopilot::battery::params::BatteryParams as oxi_params::table::Group>::put
 fn	41	102	0	<core_autopilot::mag_cal::params::MagCalParams as oxi_params::table::Group>::put
-fn	277	740	0	<core_autopilot::params::Params as oxi_params::table::Table>::put
+fn	277	750	0	<core_autopilot::params::Params as oxi_params::table::Table>::put
 fn	95	208	0	<core_autopilot::params::RcParams as oxi_params::table::Group>::put
-fn	125	272	0	<core_autopilot::params::platform::OutputParams as oxi_params::table::Group>::put
+fn	173	390	0	<core_autopilot::params::platform::OutputParams as oxi_params::table::Group>::put
 fn	59	130	0	<core_autopilot::params::platform::PortParams as oxi_params::table::Group>::put
 fn	42	106	0	<core_autopilot::params::platform::SensorParams as oxi_params::table::Group>::put
 fn	30	76	0	<core_autopilot::params::platform::SystemParams as oxi_params::table::Group>::put
@@ -19,7 +19,7 @@ fn	54	136	0	<core_autopilot::params::platform::VtxParams as oxi_params::table::G
 fn	24	54	0	<core_mission::params::ReturnParams as oxi_params::table::Group>::put
 fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
 fn	34	128	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler
-fn	39	156	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
+fn	39	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
 fn	42	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
 fn	34	130	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
 fn	270	956	0	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
@@ -30,7 +30,7 @@ fn	38	96	0	<core_types::vec::Vec3 as oxi_log::wire::Wire>::put
 fn	14	44	0	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver::Driver>::now
 fn	93	260	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
-fn	2317	6968	0	TIM6_DAC
+fn	2300	6980	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -65,7 +65,7 @@ fn	239	776	0	compiler_builtins::float::mul::__muldf3
 fn	282	864	0	compiler_builtins::int::specialized_div_rem::u64_div_rem
 fn	276	742	0	compiler_builtins::mem::memcpy
 fn	554	1560	0	compiler_builtins::mem::memmove
-fn	24	58	0	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
+fn	16	40	0	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
 fn	18	38	0	core::iter::range::_<impl core::iter::traits::iterator::Iterator for core::ops::range::RangeInclusive<A>>::next
 fn	23	62	0	core::ops::range::RangeInclusive<Idx>::contains
 fn	156	378	0	core::str::converts::from_utf8
@@ -136,8 +136,8 @@ fn	84	222	0	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
 fn	10	32	0	firmware::log::Feed::flush
 fn	75	216	0	firmware::log::FrameRing<_>::push
 fn	11	30	0	firmware::log::FrameRing<_>::used
-fn	314	750	0	firmware::motors::Motors::follow
-fn	596	1796	0	firmware::motors::Motors::update
+fn	316	752	0	firmware::motors::Motors::follow
+fn	617	1884	0	firmware::motors::Motors::update
 fn	16	38	0	firmware::params::hover_autosave
 fn	11	34	0	fmaxf
 fn	12	38	0	fminf
@@ -172,9 +172,9 @@ fn	1362	3762	0	oxi_log::write_outputs
 fn	31	86	0	oxi_params::check
 fn	227	632	0	oxi_params::table::Table::set
 fn	27	102	0	platform_embassy::board::mount
-fn	84	248	0	platform_embassy::dshot::Dshot::send
-fn	292	840	0	platform_embassy::dshot::Dshot::send_bidirectional
-fn	52	148	0	platform_embassy::dshot::frame
+fn	80	224	0	platform_embassy::dshot::Dshot::send
+fn	283	784	0	platform_embassy::dshot::Dshot::send_bidirectional
+fn	47	124	0	platform_embassy::dshot::frame
 fn	21	52	0	platform_embassy::gpio::Pin::set
 fn	28	72	0	platform_embassy::pwm::TimerPwm::set
 fn	12	24	0	platform_embassy::spi::SpiBus::transfer_byte
@@ -244,7 +244,7 @@ call	1	__aeabi_memmove8	compiler_builtins::mem::memmove
 call	1	__aeabi_uldivmod	__udivmoddi4
 call	1	__divmoddi4	compiler_builtins::int::specialized_div_rem::u64_div_rem
 call	1	__udivmoddi4	compiler_builtins::int::specialized_div_rem::u64_div_rem
-call	3	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index	(cold path)
+call	2	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index	(cold path)
 call	8	core_allocation::desaturate	fmaxf
 call	2	core_allocation::desaturate	fminf
 call	1	core_autopilot::Autopilot::arm_reject_reason	(cold path)
@@ -551,7 +551,6 @@ call	2	firmware::motors::Motors::follow	__aeabi_memcpy4
 call	2	firmware::motors::Motors::follow	core_vehicle::Frame::geometry
 call	1	firmware::motors::Motors::update	(cold path)
 call	1	firmware::motors::Motors::update	__aeabi_memclr4
-call	1	firmware::motors::Motors::update	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
 call	2	firmware::motors::Motors::update	core::ops::range::RangeInclusive<Idx>::contains
 call	1	firmware::motors::Motors::update	firmware::motors::Motors::follow
 call	1	firmware::motors::Motors::update	oxi_drivers::esc::dshot::command_frame

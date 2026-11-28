@@ -1260,107 +1260,20 @@ async fn main(_thread: Spawner) {
         .ok()
         .map(|b| ports::assign(b, &table))
         .unwrap_or_default();
-    let motors = image
-        .as_ref()
-        .ok()
-        .and_then(|b| motors::Motors::from_image(b, &table));
-    MOTOR_COUNT.store(
-        motors
-            .as_ref()
-            .map_or(0, |m| u8::try_from(m.len()).unwrap_or(u8::MAX)),
-        Ordering::Relaxed,
-    );
-    let loop_hz = loop_hz();
-    let config = Config {
-        loop_rate_hz: f32::from(loop_hz),
-        reset_cause: reset,
-        params: table,
-        // The frame the user chose (ADR-0016) and the rotors' spin the board
-        // file states (ADR-0030): all the control path takes of a vehicle.
-        // The core learns the hover thrust in flight
-        // (`Autopilot::hover_thrust`).
-        vehicle: core_vehicle::Vehicle::Multirotor(core_autopilot::params::vehicle(
-            &table,
-            image.as_ref().is_ok_and(|b| b.spin_reversed),
-        )),
-        board_outputs: MOTOR_COUNT.load(Ordering::Relaxed),
-        board_functions: image.as_ref().map_or(
-            core_autopilot::params::NO_BOARD_FUNCTIONS,
-            motors::board_functions,
-        ),
-        platform_fault: platform_fault(),
-        compliance: if bench {
-            core_types::ComplianceConfig::bench()
-        } else if !rid_required {
-            core_types::ComplianceConfig::without_remote_id()
-        } else {
-            core_types::ComplianceConfig::regulated()
-        },
-        ..Config::multirotor_default()
-    };
-    // ADR-0028: where the log goes and in which mode, among what the board
-    // offers; a refused or lowered choice is said at every connection.
-    let choice = log::choose(
+    // Out of line: the control state (the output stage, the core and its
+    // config, about 13 KB) is built in this call's frame, which is gone
+    // before the executors start. Inline, every temporary stayed in
+    // `main`'s poll frame, which thread mode keeps for good under every
+    // interrupt (AO3 bench: the stack ran into .bss and USB never came up).
+    let (t0_us, loop_hz) = install_ctrl(
         image.as_ref().ok(),
-        table.system.log_dest,
-        table.system.log_mode,
-    );
-    // The header says the mode the log really has (replay trusts it).
-    let mut header_params = config.params;
-    let _ = core_autopilot::params::Table::set(
-        &mut header_params,
-        &core_types::ParamId::from_name("LOG_MODE"),
-        core_types::ParamValue::I32(i32::from(choice.mode)),
-        false,
-    );
-    let feed = log::Feed::new(
-        &oxi_log::LogHeader {
-            loop_rate_hz: config.loop_rate_hz,
-            rng_seed: config.rng_seed,
-            vehicle: config.vehicle,
-            compliance: config.compliance,
-            params: header_params,
-            reset_cause: config.reset_cause,
-            board_outputs: config.board_outputs,
-            board_functions: config.board_functions,
-            platform_fault: config.platform_fault,
-        },
-        log::Mode::from_param(i32::from(choice.mode)),
-        loop_hz,
-        // The bench timing test (ADR-0028): under the bench profile the
-        // USB stream carries the armed pace while disarmed. Not to the
-        // flash, whose ring the pacing protects (ADR-0013 amendment).
-        bench && log::stream_selected_by(&choice),
-    );
-    let table_every = u16::try_from(steps_in_ms(250, loop_hz)).unwrap_or(u16::MAX);
-    let ctrl = Ctrl {
-        ap: Autopilot::new(config),
-        log: feed,
+        &table,
+        reset,
+        bench,
+        rid_required,
         imu,
-        mount: oxi_board::mounting::Mounting::new(rotation, &params::board_mounting(&table)),
-        t0_us: embassy_time::Instant::now().as_micros(),
-        wdg: Iwdg::start(),
-        motors,
-        baro_seen: 0,
-        rc_seen: 0,
-        battery_seen: 0,
-        gnss_seen: 0,
-        mag_seen: 0,
-        rpm_seen: 0,
-        gcs_seen: 0,
-        param_rx: params::CHANGES.subscribe(),
-        cmd_rx: COMMANDS.subscribe(),
-        since_table: table_every,
-        table_every,
-        since_prearm: 0,
-        prearm_every: u16::try_from(steps_in_ms(100, loop_hz)).unwrap_or(u16::MAX),
-        load: LoadWindow::for_rate(loop_hz),
-        yaw_osc: YawOsc::new(loop_hz),
-    };
-    params::TABLE.publish(table);
-    let t0_us = ctrl.t0_us;
-    // SAFETY: the timer (the only other user) is not running yet.
-    unsafe { *CTRL.0.get() = Some(ctrl) };
+        rotation,
+    );
     start_loop_timer(loop_hz);
 
     // Every I/O task runs on an executor above thread mode; thread mode is
@@ -1406,6 +1319,129 @@ async fn main(_thread: Spawner) {
     }
     thread_spawns!(start);
     thread_root!(start)
+}
+
+/// Builds the control state (the output stage, the core with its config,
+/// the log feed) and puts it in [`CTRL`], before the loop timer starts.
+/// Returns the step clock's start and the loop rate. Out of line
+/// (`#[inline(never)]`) so its temporaries, about 13 KB, never sit in
+/// `main`'s poll frame, which stays on the stack under every interrupt.
+#[inline(never)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the boot state main has at this point"
+)]
+fn install_ctrl(
+    image: Option<&BoardImage>,
+    table: &core_autopilot::params::Params,
+    reset: ResetCause,
+    bench: bool,
+    rid_required: bool,
+    imu: Option<ImuDev>,
+    rotation: u8,
+) -> (u64, u16) {
+    let motors = image.and_then(|b| motors::Motors::from_image(b, table));
+    MOTOR_COUNT.store(
+        motors
+            .as_ref()
+            .map_or(0, |m| u8::try_from(m.len()).unwrap_or(u8::MAX)),
+        Ordering::Relaxed,
+    );
+    let loop_hz = loop_hz();
+    let config = Config {
+        loop_rate_hz: f32::from(loop_hz),
+        reset_cause: reset,
+        params: *table,
+        // The frame the user chose (ADR-0016) and the rotors' spin the board
+        // file states (ADR-0030): all the control path takes of a vehicle.
+        // The core learns the hover thrust in flight
+        // (`Autopilot::hover_thrust`).
+        vehicle: core_vehicle::Vehicle::Multirotor(core_autopilot::params::vehicle(
+            table,
+            image.is_some_and(|b| b.spin_reversed),
+        )),
+        board_outputs: MOTOR_COUNT.load(Ordering::Relaxed),
+        board_functions: image.map_or(
+            core_autopilot::params::NO_BOARD_FUNCTIONS,
+            motors::board_functions,
+        ),
+        platform_fault: platform_fault(),
+        compliance: if bench {
+            core_types::ComplianceConfig::bench()
+        } else if !rid_required {
+            core_types::ComplianceConfig::without_remote_id()
+        } else {
+            core_types::ComplianceConfig::regulated()
+        },
+        ..Config::multirotor_default()
+    };
+    // ADR-0028: where the log goes and in which mode, among what the board
+    // offers; a refused or lowered choice is said at every connection.
+    let choice = log::choose(image, table.system.log_dest, table.system.log_mode);
+    // The header says the mode the log really has (replay trusts it).
+    let mut header_params = config.params;
+    let _ = core_autopilot::params::Table::set(
+        &mut header_params,
+        &core_types::ParamId::from_name("LOG_MODE"),
+        core_types::ParamValue::I32(i32::from(choice.mode)),
+        false,
+    );
+    let feed = log::Feed::new(
+        &oxi_log::LogHeader {
+            loop_rate_hz: config.loop_rate_hz,
+            rng_seed: config.rng_seed,
+            vehicle: config.vehicle,
+            compliance: config.compliance,
+            params: header_params,
+            reset_cause: config.reset_cause,
+            board_outputs: config.board_outputs,
+            board_functions: config.board_functions,
+            platform_fault: config.platform_fault,
+        },
+        log::Mode::from_param(i32::from(choice.mode)),
+        loop_hz,
+        // The bench timing test (ADR-0028): under the bench profile the
+        // USB stream carries the armed pace while disarmed. Not to the
+        // flash, whose ring the pacing protects (ADR-0013 amendment).
+        bench && log::stream_selected_by(&choice),
+    );
+    let table_every = u16::try_from(steps_in_ms(250, loop_hz)).unwrap_or(u16::MAX);
+    params::TABLE.publish(*table);
+    let t0_us = embassy_time::Instant::now().as_micros();
+    // Written in place (no named copy of the whole state on the stack).
+    // SAFETY: the timer (the only other user) is not running yet.
+    let slot = unsafe { &mut *CTRL.0.get() };
+    *slot = Some(Ctrl {
+        ap: Autopilot::new(config),
+        log: feed,
+        imu,
+        mount: oxi_board::mounting::Mounting::new(rotation, &params::board_mounting(table)),
+        t0_us,
+        wdg: Iwdg::start(),
+        motors,
+        baro_seen: 0,
+        rc_seen: 0,
+        battery_seen: 0,
+        gnss_seen: 0,
+        mag_seen: 0,
+        rpm_seen: 0,
+        gcs_seen: 0,
+        param_rx: params::CHANGES.subscribe(),
+        cmd_rx: COMMANDS.subscribe(),
+        since_table: table_every,
+        table_every,
+        since_prearm: 0,
+        prearm_every: u16::try_from(steps_in_ms(100, loop_hz)).unwrap_or(u16::MAX),
+        load: LoadWindow::for_rate(loop_hz),
+        yaw_osc: YawOsc::new(loop_hz),
+    });
+    // The DShot drivers, in place in the control state.
+    if let (Some(c), Some(b)) = (slot.as_ref(), image)
+        && let Some(m) = c.motors.as_ref()
+    {
+        m.start_dshot(b, table);
+    }
+    (t0_us, loop_hz)
 }
 
 /// The I/O executor's root: starts every I/O task the generated placement
@@ -1761,12 +1797,15 @@ async fn mavlink_link(mut class: Transport) -> ! {
                     let bench = BENCH.load(Ordering::Relaxed) || no_rid;
                     let bench_warning = bench && second % 2 == 1;
                     // One more slot while a syslink port runs, one while
-                    // bidirectional DShot is asked for (`MOT_BIDIR` 1) and one
-                    // on a board with an OSD chip, in that order after slot 19.
+                    // bidirectional DShot is asked for (`MOT_BIDIR` 1), one for
+                    // the output timer groups and one on a board with an OSD
+                    // chip, in that order after slot 19.
                     let sys = syslink::running();
                     let bd = bdshot::requested();
+                    let og = motors::has_groups();
                     let osd_on = osd::present();
-                    let slots = 20 + u32::from(sys) + u32::from(bd) + u32::from(osd_on);
+                    let slots =
+                        20 + u32::from(sys) + u32::from(bd) + u32::from(og) + u32::from(osd_on);
                     // The ADS-B line, once a receiver was heard (a silent
                     // port says nothing).
                     #[cfg(oxi_traffic)]
@@ -1806,7 +1845,7 @@ async fn mavlink_link(mut class: Transport) -> ! {
                                 text: Text50(t.b),
                             }
                         }
-                        s if s >= 20 => extra_text(s - 20, sys, bd),
+                        s if s >= 20 => extra_text(s - 20, sys, bd, og),
                         19 => {
                             let mut t = TextBuf { b: [0; 50], n: 0 };
                             mag::text(&mut t);
@@ -3415,8 +3454,8 @@ impl core::fmt::Write for TextBuf {
 /// The bidirectional DShot line (`bdshot::text`), a warning while the
 /// replies are missing.
 /// Rotation slot `20 + k`: the `k`-th of the lines that are on (syslink,
-/// bidirectional DShot, OSD).
-fn extra_text(k: u32, sys: bool, bd: bool) -> StatusText {
+/// bidirectional DShot, output groups, OSD).
+fn extra_text(k: u32, sys: bool, bd: bool, og: bool) -> StatusText {
     let mut k = k;
     if sys {
         if k == 0 {
@@ -3432,6 +3471,23 @@ fn extra_text(k: u32, sys: bool, bd: bool) -> StatusText {
     if bd {
         if k == 0 {
             return bdshot_text();
+        }
+        k -= 1;
+    }
+    if og {
+        if k == 0 {
+            // The output timer groups' protocols (ADR-0048 AO3), a warning
+            // when an OUT_TIMk was refused.
+            let mut t = TextBuf { b: [0; 50], n: 0 };
+            let warn = motors::groups_text(&mut t);
+            return StatusText {
+                severity: if warn {
+                    severity::WARNING
+                } else {
+                    severity::INFO
+                },
+                text: Text50(t.b),
+            };
         }
         k -= 1;
     }

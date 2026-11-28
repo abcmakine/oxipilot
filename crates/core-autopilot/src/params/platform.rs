@@ -123,9 +123,28 @@ oxi_params::group! {
         /// Output OUT16 function from the next boot: -1 board default, 0 none, 1..12 motor at that
         /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
         pub out16_func: i32 = -1 as "OUT16_FUNC", range -1..=12, flags [DISARMED_ONLY];
-        /// Motor spin reversed, a bit per output (bit 0 = M1); sent to the ESCs as DShot commands while
-        /// disarmed
-        pub mot_rev: i32 = 0 as "MOT_REV", range 0..=255, flags [DISARMED_ONLY];
+        /// Timer group 1 protocol from the next boot (ADR-0048; PX4 PWM_MAIN_TIM0): 0 the board file's,
+        /// -5 DShot150, -4 DShot300, -3 DShot600, -1 OneShot125, 50..490 PWM at that rate (Hz). Groups
+        /// are the output timers in order of their first output; a value the group cannot run keeps
+        /// the board's protocol and is named in a status text
+        pub out_tim1: i32 = 0 as "OUT_TIM1", range -5..=490, flags [DISARMED_ONLY];
+        /// Timer group 2 protocol from the next boot, values as OUT_TIM1
+        pub out_tim2: i32 = 0 as "OUT_TIM2", range -5..=490, flags [DISARMED_ONLY];
+        /// Timer group 3 protocol from the next boot, values as OUT_TIM1
+        pub out_tim3: i32 = 0 as "OUT_TIM3", range -5..=490, flags [DISARMED_ONLY];
+        /// Timer group 4 protocol from the next boot, values as OUT_TIM1
+        pub out_tim4: i32 = 0 as "OUT_TIM4", range -5..=490, flags [DISARMED_ONLY];
+        /// Timer group 5 protocol from the next boot, values as OUT_TIM1
+        pub out_tim5: i32 = 0 as "OUT_TIM5", range -5..=490, flags [DISARMED_ONLY];
+        /// Timer group 6 protocol from the next boot, values as OUT_TIM1
+        pub out_tim6: i32 = 0 as "OUT_TIM6", range -5..=490, flags [DISARMED_ONLY];
+        /// Timer group 7 protocol from the next boot, values as OUT_TIM1
+        pub out_tim7: i32 = 0 as "OUT_TIM7", range -5..=490, flags [DISARMED_ONLY];
+        /// Timer group 8 protocol from the next boot, values as OUT_TIM1
+        pub out_tim8: i32 = 0 as "OUT_TIM8", range -5..=490, flags [DISARMED_ONLY];
+        /// Motor spin reversed, a bit per output (bit 0 = OUT1 .. bit 15 = OUT16); sent to the ESCs as
+        /// DShot commands while disarmed
+        pub mot_rev: i32 = 0 as "MOT_REV", range 0..=65535, flags [DISARMED_ONLY];
         /// Bidirectional DShot from the next boot (ADR-0025): 0 (default) normal DShot; 1 inverted
         /// frames, and the ESCs answer each frame with their motor speed (Bluejay, BLHeli_32, AM32). An
         /// ESC without it does not spin on inverted frames, so with 1 arming is refused until every ESC
@@ -233,6 +252,20 @@ impl OutputParams {
             self.out14_func,
             self.out15_func,
             self.out16_func,
+        ]
+    }
+    /// `OUT_TIM1` .. `OUT_TIM8`, timer group order.
+    #[must_use]
+    pub const fn out_tim(&self) -> [i32; 8] {
+        [
+            self.out_tim1,
+            self.out_tim2,
+            self.out_tim3,
+            self.out_tim4,
+            self.out_tim5,
+            self.out_tim6,
+            self.out_tim7,
+            self.out_tim8,
         ]
     }
 }
