@@ -77,7 +77,6 @@ all: `bash tools/ci/kapilar.sh <tier>`.
 |---|---|
 | Which work package is next | `docs/roadmap.md` for the phases; for the packages started since 2026-11-24 the staged plan inside their ADR: 0033 (BC7a..), 0041 (E1..E10, not the roadmap's Phase E), 0042 (OB1..), 0043 (PM1..), 0047 (DM1..), 0048 (AO1..) |
 | What was done and measured up to 2026-11-21 | `docs/work-packages.md` (frozen, DL293; search it; do not read it whole) |
-| Package notes since 2026-11-26 | `docs/packages/` (one file per track) |
 | What runs on which board, open bench checks | `docs/hardware-status.md`; `docs/bench/<board>.md` (ids `GP*`, `CO*`, `SW*`) |
 | What comes next, in phases and steps | `docs/roadmap.md` |
 | How the system works today (developer book, English) | `docs/book/` (mdBook); its introduction's "Start here" lists five pages |

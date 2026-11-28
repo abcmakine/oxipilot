@@ -375,5 +375,5 @@ hypothesis) are flashed, measured and reverted; only the conclusion is
 committed. Every board measurement goes into the board's bench page
 (`docs/bench/<board>.md`, by check id and commit) and changes its cells
 in `docs/hardware-status.md`; a size change goes into the notes of the
-package (`docs/packages/`). `docs/work-packages.md` is frozen as of
+package's ADR (its status line or notes section). `docs/work-packages.md` is frozen as of
 2026-11-21.
