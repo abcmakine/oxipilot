@@ -1478,3 +1478,61 @@ fn the_learned_thrust_gain_survives_a_restart() {
     println!("climb-and-hold top: first boot {top1:.3} m, after restart {top2:.3} m");
     assert!(top2 < 3.5, "after restart: overshoot to {top2:.2} m");
 }
+
+/// The yaw torque's low-pass (DL353). On the 3-inch vehicle, whose
+/// rotor momentum is large against its yaw inertia, a Stabilize hover kept a
+/// fast yaw limit cycle, with the motors swinging between idle and full and
+/// the vehicle turning at up to 4 rad/s. Filtered, the hover holds its yaw
+/// and the motors stay together; a yaw stick still turns the vehicle, and
+/// the 2 kg quad as well.
+#[test]
+fn the_yaw_torque_low_pass_stops_the_small_vehicles_yaw_limit_cycle_and_keeps_the_stick() {
+    for (name, mass, arm, thrust) in [("3 inch", 0.25, 0.065, 4.0), ("2 kg", 2.0, 0.25, 12.0)] {
+        let mut s = Sim::new(SimConfig {
+            duration_s: 0.0,
+            seed: 31,
+            quad: other_vehicle(mass, arm, thrust),
+            params: Some(table_for(mass, arm, thrust)),
+            ..SimConfig::default()
+        });
+        s.set_rc(Some([MID, MID, THROTTLE_LOW, MID]));
+        run_for(&mut s, 5.0, |_| {});
+        s.send_command(Command::Arm);
+        run_for(&mut s, 0.5, |_| {});
+        let hover_us = 1000.0 + 1000.0 * libm::sqrtf((mass * 9.806_65) / (4.0 * thrust));
+        let mut wz_max: f32 = 0.0;
+        let mut spread_max: f32 = 0.0;
+        for i in 0..8000 {
+            let thr = pilot_throttle(s.truth(), hover_us, 1.0);
+            s.set_rc(Some([MID, MID, thr, MID]));
+            let r = s.step();
+            if i > 3000 {
+                wz_max = wz_max.max(r.truth.omega_body_rps.z.abs());
+                let m = &r.outputs.actuators.motors[..4];
+                let hi = m.iter().fold(0.0f32, |h, v| h.max(*v));
+                let lo = m.iter().fold(1.0f32, |l, v| l.min(*v));
+                spread_max = spread_max.max(hi - lo);
+            }
+        }
+        assert!(
+            wz_max < 0.3,
+            "{name}: yaw rate up to {wz_max:.2} rad/s in hover"
+        );
+        assert!(
+            spread_max < 0.3,
+            "{name}: motor spread up to {spread_max:.2} in hover"
+        );
+        // Full yaw stick for 1 s: at least half the stick's 150 deg/s.
+        let mut peak: f32 = 0.0;
+        for _ in 0..1000 {
+            let thr = pilot_throttle(s.truth(), hover_us, 1.0);
+            s.set_rc(Some([MID, MID, thr, 2000]));
+            let r = s.step();
+            peak = peak.max(r.truth.omega_body_rps.z.abs());
+        }
+        assert!(
+            peak > 0.5 * 150.0_f32.to_radians(),
+            "{name}: yaw rate {peak:.2} rad/s on the stick"
+        );
+    }
+}

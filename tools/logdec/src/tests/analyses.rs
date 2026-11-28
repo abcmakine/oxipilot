@@ -219,35 +219,6 @@ fn a_slow_manoeuvre_is_not_an_oscillation() {
     assert!(o.findings.is_empty(), "{:?}", o.findings);
 }
 
-/// The truth's strongest sine on `axis` between `a` and `b` s, 5..200 Hz
-/// in 0.1 Hz steps: `(frequency, amplitude)`.
-#[allow(clippy::cast_precision_loss, reason = "test series")]
-fn true_line(t: &Truth, axis: usize, a: f64, b: f64) -> (f64, f64) {
-    let pts: Vec<(f64, f64)> = t
-        .t_s
-        .iter()
-        .zip(&t.rate)
-        .filter(|(ts, _)| **ts >= a && **ts <= b)
-        .map(|(ts, r)| (*ts, r[axis]))
-        .collect();
-    let n = pts.len() as f64;
-    let mean = pts.iter().map(|p| p.1).sum::<f64>() / n;
-    let mut best = (0.0, 0.0);
-    for k in 50..2000 {
-        let f = f64::from(k) * 0.1;
-        let (mut re, mut im) = (0.0, 0.0);
-        for (ts, v) in &pts {
-            re += (v - mean) * (TAU * f * ts).cos();
-            im += (v - mean) * (TAU * f * ts).sin();
-        }
-        let amp = 2.0 * (re * re + im * im).sqrt() / n;
-        if amp > best.1 {
-            best = (f, amp);
-        }
-    }
-    best
-}
-
 fn both(f: &Flight) -> [(&'static str, Decoded); 2] {
     [
         ("replay", decode(&f.log)),
@@ -255,16 +226,120 @@ fn both(f: &Flight) -> [(&'static str, Decoded); 2] {
     ]
 }
 
+fn both_logs(log: &[u8]) -> [(&'static str, Decoded); 2] {
+    [
+        ("replay", decode(log)),
+        ("normal", decode(&thin::thin_to_normal(log))),
+    ]
+}
+
+/// Frequency of the bench yaw cycle in [`bench_yaw_cycle`], Hz: a fast
+/// cycle, above the vibration rule's 30 Hz floor, as the props-off bench's
+/// were (a stiff yaw loop against the rotors' spin-up reaction).
+const CYCLE_HZ: f64 = 40.0;
+/// Its amplitude on the yaw rate, rad/s (about 8.6 deg/s).
+const CYCLE_RPS: f64 = 0.15;
+/// Its yaw split on the motors (spin signs +, +, -, -), at its peak.
+const CYCLE_SPLIT: f64 = 0.2;
+/// The motors' mean command on the props-off bench.
+const BENCH_MOTOR: f64 = 0.3;
+
+/// A props-off bench log with a yaw limit cycle of known frequency and
+/// amplitude, written from those numbers rather than flown: 1 kHz replay
+/// log, `GYRO_LPF_HZ` 30, sticks centred. The vehicle is disarmed until
+/// 5 s, then armed in Stabilize until 11.5 s, then disarmed until 12 s.
+/// While it is armed the yaw rate is `CYCLE_RPS` at `CYCLE_HZ`, with a
+/// little noise on every axis. The rate loop's target stays at zero, and
+/// the motors carry the loop's answer as a yaw split, a quarter period
+/// behind the rate (a loop at its stability limit). This is the bench
+/// cycle of the GEPRC props-off runs, in the form the analyser sees. The
+/// flown fixture no longer cycles since the yaw torque low-pass
+/// (DL353).
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    reason = "test signals"
+)]
+fn bench_yaw_cycle() -> Vec<u8> {
+    let mut h = replay_header();
+    h.params
+        .set(
+            &core_types::ParamId::from_name("GYRO_LPF_HZ"),
+            ParamValue::F32(30.0),
+            false,
+        )
+        .unwrap();
+    let mut log = Vec::new();
+    let mut b = vec![0u8; oxi_log::RECOMMENDED_BUF];
+    let n = write_header(&h, &mut b).unwrap();
+    log.extend_from_slice(&b[..n]);
+    let mut block: BlockWriter<512> = BlockWriter::new();
+    let mut noise = Noise(11);
+    for k in 0..12_000u64 {
+        let t = Timestamp::from_micros(k * 1000);
+        let ts = k as f64 / 1000.0;
+        let armed = (5.0..11.5).contains(&ts);
+        let phase = TAU * CYCLE_HZ * ts;
+        let mut g = [
+            0.002 * noise.gauss(),
+            0.002 * noise.gauss(),
+            0.002 * noise.gauss(),
+        ];
+        if armed {
+            g[2] += CYCLE_RPS * phase.sin();
+        }
+        let gyro = Vec3::new(g[0] as f32, g[1] as f32, g[2] as f32);
+        let imu = [ImuSample {
+            t,
+            id: SensorId(0),
+            gyro_rps: gyro,
+            accel_mps2: Vec3::new(0.0, 0.0, -9.81),
+            temp_c: 30.0,
+            gyro_clipped: false,
+            accel_clipped: false,
+        }];
+        let rc = k.is_multiple_of(20).then(|| {
+            let mut ch = [1500u16; core_types::MAX_RC_CHANNELS];
+            ch[2] = 1000;
+            RcInput {
+                t,
+                channels: ch,
+                channel_count: 8,
+                link: LinkQuality::default(),
+            }
+        });
+        let inputs = Inputs {
+            imu: &imu,
+            rc,
+            ..Inputs::empty()
+        };
+        block.push(t, &inputs).unwrap();
+        log.extend_from_slice(block.finish());
+        let mut o = Outputs::default();
+        o.state.t = t;
+        o.state.gyro_rps = gyro;
+        o.mode = if armed {
+            FlightMode::Stabilize
+        } else {
+            FlightMode::Disarmed
+        };
+        if armed {
+            let y = (CYCLE_SPLIT * (-phase).cos()) as f32;
+            let m = BENCH_MOTOR as f32;
+            o.actuators.motor_count = 4;
+            o.actuators.motors[..4].copy_from_slice(&[m + y, m + y, m - y, m - y]);
+        }
+        let n = write_outputs(&o, &mut b).unwrap();
+        log.extend_from_slice(&b[..n]);
+    }
+    log
+}
+
 #[test]
 fn the_props_off_bench_yaw_cycle_is_found_at_its_true_frequency() {
-    let f = flights::bench(true);
-    // The bench is armed from 5 s to 11.5 s; the cycle needs a moment.
-    let (hz, amp) = true_line(&f.truth, 2, 6.0, 11.0);
-    assert!(
-        amp > 3f64.to_radians(),
-        "the cycle is not there: {hz} Hz {amp}"
-    );
-    for (name, d) in both(&f) {
+    let log = bench_yaw_cycle();
+    let (hz, amp) = (CYCLE_HZ, CYCLE_RPS);
+    for (name, d) in both_logs(&log) {
         let w = analysis::window(&d, None, None);
         assert_eq!(w.source, WindowSource::Armed);
         let o = oscillation::detect(&d, &w, oscillation::Settings::default()).unwrap();
@@ -852,8 +927,8 @@ fn a_yaw_split_is_read_as_yaw_and_a_motor_at_full_as_saturated() {
 
 #[test]
 fn the_bench_yaw_cycle_is_all_yaw_on_the_motors() {
-    let f = flights::bench(true);
-    for (name, d) in both(&f) {
+    let log = bench_yaw_cycle();
+    for (name, d) in both_logs(&log) {
         let m = analysis::motors::analyse(&d, &analysis::window(&d, None, None)).unwrap();
         assert!(m.share[2] > 0.95, "{name}: {:?}", m.share);
         assert_eq!(m.motors.len(), 4);
@@ -897,8 +972,7 @@ fn the_normal_mode_copy_keeps_the_firmware_rates() {
 
 #[test]
 fn a_record_kind_of_a_newer_schema_does_not_stop_the_analysis() {
-    let f = flights::bench(true);
-    let mut log = f.log.clone();
+    let mut log = bench_yaw_cycle();
     // A frame of an unknown kind (a battery sample, say) in the middle.
     let payload = [1u8, 2, 3, 4, 5, 6];
     let mut frame = vec![0xA5, 0x4C, 99, 6, 0];
@@ -924,7 +998,7 @@ fn a_record_kind_of_a_newer_schema_does_not_stop_the_analysis() {
 
 #[test]
 fn a_given_window_overrides_the_armed_part() {
-    let d = decode(&flights::bench(true).log);
+    let d = decode(&bench_yaw_cycle());
     let w = analysis::window(&d, None, None);
     assert!(
         (w.from_s - 5.0).abs() < 0.01 && (w.to_s - 11.5).abs() < 0.01,

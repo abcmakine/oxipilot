@@ -58,12 +58,8 @@ fn nano_params() -> Params {
         p.set(&ParamId::from_name(name), ParamValue::F32(v), false)
             .expect("nano parameter refused");
     }
-    p.set(
-        &ParamId::from_name("ALLOC_AIRMODE"),
-        ParamValue::I32(1),
-        false,
-    )
-    .expect("nano parameter refused");
+    p.set(&ParamId::from_name("AIRMODE"), ParamValue::I32(1), false)
+        .expect("nano parameter refused");
     p
 }
 

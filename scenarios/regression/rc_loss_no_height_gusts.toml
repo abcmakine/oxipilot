@@ -11,7 +11,7 @@ vehicle = "quad_nano"
 duration_s = 50.0
 seed = 78
 rate_hz = 500.0
-params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, GYRO_LPF_HZ = 100.0, GYRO_DLPF_HZ = 70.0, ALLOC_AIRMODE = 1 }
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, GYRO_LPF_HZ = 100.0, GYRO_DLPF_HZ = 70.0, AIRMODE = 1 }
 wind_ned_mps = [3.0, 0.0, 0.0]
 gust = { sigma_mps = 1.5, tau_s = 1.0 }
 

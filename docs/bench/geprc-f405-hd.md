@@ -32,6 +32,7 @@ battery, GNSS, compass and its calibration) is the book's
 | GP11 | **GNSS** (book testing step 11) and **compass** with its calibration (steps 12, 13); the GEPRC has no compass of its own: the compass is the GNSS module's (`[sensor.mag0]`, probed from the `mag-small` set), so `MAG_ROT` is set to the module's mounting in the vehicle (ADR-0045; it does not depend on `BRD_ROT`, GP1b). | GNSS module; outdoors | roadmap D1 to D3 |
 | GP12 | **Hover thrust save** survives a restart. | after a flight | roadmap B5 |
 | GP13 | **OSD** draws over the camera. | camera, battery | roadmap E21 |
+| GP17 | **Airmode and launch control** (PR 125, merged without a bench run on the owner's word): (a) with `AIRMODE` 2, `LAUNCH_CTL` 1, armed at the bottom of the stick, centred sticks keep every motor at idle; (b) a roll, pitch or yaw stick spins the motors that answer it, and centring it brings them back to idle with no integrator build-up; (c) `LAUNCH_CTL` 0: the motors stay at idle whatever the sticks do; (d) 8 s at the bottom of the stick latches landed (without a vertical estimate) and clears the integrator. The saved `ALLOC_AIRMODE` 0 is dropped on load and `AIRMODE` starts at its default 2. | battery, propellers off, **MOTOR** | DL351 |
 | GP14 | **Flight configuration** (`BENCH_PROFILE` 0, calibrations saved). Last before Phase C. | owner's word | roadmap A11 |
 
 ## Done

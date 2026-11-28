@@ -448,13 +448,20 @@ mod tests {
     #[test]
     fn a_table_saved_before_the_groups_loads_with_every_value() {
         let mut p = Params::DEFAULT;
-        assert_eq!(p.load(PM1), Ok((100, 0)));
         // The same names as before the move: every entry of the image found
-        // a parameter. The count is the move's 104 plus SER7_FUNC and
+        // a parameter but ALLOC_AIRMODE, renamed AIRMODE without its prefix
+        // (DL351): not migrated, it keeps the default.
+        assert_eq!(p.load(PM1), Ok((99, 1)));
+        // The count is the move's 104 plus SER7_FUNC and
         // SER8_FUNC (DL317), OUT9_FUNC..OUT16_FUNC (ADR-0048 AO2) and
-        // OUT_TIM1..OUT_TIM8 (AO3), which the image predates.
-        assert_eq!(Params::COUNT, 122);
-        for (id, v) in pm1_entries() {
+        // OUT_TIM1..OUT_TIM8 (AO3) and LAUNCH_CTL (DL351),
+        // which the image predates.
+        assert_eq!(Params::COUNT, 123);
+        let old = ParamId::from_name("ALLOC_AIRMODE");
+        assert!(p.index_of(&old).is_none());
+        let i = p.index_of(&ParamId::from_name("AIRMODE")).unwrap();
+        assert_eq!(p.get(i), Some(Params::DEFS[i].param.default));
+        for (id, v) in pm1_entries().filter(|(id, _)| *id != old) {
             let i = p.index_of(&id).unwrap();
             assert_eq!(p.get(i), Some(v), "{id:?}");
             assert_ne!(Some(v), Some(Params::DEFS[i].param.default), "{id:?}");

@@ -49,6 +49,17 @@ pub const D_LPF_HZ: f32 = 30.0;
 /// three quarters).
 pub const I_FACTOR_RPS: f32 = 400.0 * core::f32::consts::PI / 180.0;
 
+/// Cutoff of the first-order low-pass on the yaw torque the rate loop
+/// hands to the mixer, Hz (PX4 `MC_YAW_TQ_CUTOFF` and its default). A yaw
+/// torque comes from the rotors' drag only slowly; a fast change of it is
+/// mostly the reaction of rotors speeding up and down, which on a small
+/// vehicle with a large rotor momentum against its yaw inertia closed a
+/// fast yaw limit cycle (the 3-inch SITL vehicle, the motors swinging
+/// between idle and full). 2 Hz is far below the 500 Hz loop and the
+/// motors' 20..30 ms lag, and above the yaw loop's own bandwidth on every
+/// simulated vehicle (DL353).
+pub const YAW_TORQUE_LPF_HZ: f32 = 2.0;
+
 /// Attitude and angular-rate controller gains.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct AttitudeGains {
@@ -111,6 +122,11 @@ pub struct AttitudeController {
     accel_f: Vec3,
     /// First-order coefficient of the derivative's low-pass.
     d_alpha: f32,
+    /// First-order coefficient of the yaw torque's low-pass
+    /// ([`YAW_TORQUE_LPF_HZ`]).
+    yaw_alpha: f32,
+    /// The filtered yaw torque, normalised.
+    yaw_tq_f: f32,
     integ: Vec3,
     integrating: bool,
     /// Signed torque the mixer could not deliver on the last step.
@@ -139,6 +155,7 @@ impl AttitudeController {
             D_LPF_HZ
         };
         let rc = 1.0 / (2.0 * core::f32::consts::PI * d_hz);
+        let rc_yaw = 1.0 / (2.0 * core::f32::consts::PI * YAW_TORQUE_LPF_HZ);
         Self {
             gains,
             dt_s,
@@ -146,6 +163,12 @@ impl AttitudeController {
             prev_gyro_f: Vec3::ZERO,
             accel_f: Vec3::ZERO,
             d_alpha: if dt_s > 0.0 { dt_s / (dt_s + rc) } else { 0.0 },
+            yaw_alpha: if dt_s > 0.0 {
+                dt_s / (dt_s + rc_yaw)
+            } else {
+                1.0
+            },
+            yaw_tq_f: 0.0,
             integ: Vec3::ZERO,
             integrating: false,
             unallocated: Vec3::ZERO,
@@ -197,6 +220,13 @@ impl AttitudeController {
         self.integrating = on;
     }
 
+    /// Clears the integrator alone; the filters and the targets are kept,
+    /// so P and D carry on without a jump (the integrator held at zero on
+    /// the ground, and cleared when the vehicle is landed again).
+    pub const fn clear_integrator(&mut self) {
+        self.integ = Vec3::ZERO;
+    }
+
     /// The signed torque the mixer left out on the last step (demanded
     /// minus achieved, normalised): the integrator does not grow towards
     /// that side. A non-finite component counts as zero.
@@ -214,6 +244,7 @@ impl AttitudeController {
         self.accel_f = Vec3::ZERO;
         self.integ = Vec3::ZERO;
         self.rate_sp_rps = Vec3::ZERO;
+        self.yaw_tq_f = 0.0;
         self.att_sp = None;
     }
 
@@ -309,7 +340,15 @@ impl AttitudeController {
             g.rate_p.y * e.y + self.integ.y - g.rate_d.y * a.y,
             g.rate_p.z * e.z + self.integ.z - g.rate_d.z * a.z,
         );
-        if tau.is_finite() { tau } else { Vec3::ZERO }
+        if !tau.is_finite() {
+            return Vec3::ZERO;
+        }
+        // PX4: the yaw torque through a low-pass (rotor acceleration).
+        self.yaw_tq_f += (tau.z - self.yaw_tq_f) * self.yaw_alpha;
+        if !self.yaw_tq_f.is_finite() {
+            self.yaw_tq_f = 0.0;
+        }
+        Vec3::new(tau.x, tau.y, self.yaw_tq_f)
     }
 }
 
@@ -741,10 +780,15 @@ mod tests {
             yaw_rate_ff_rps: 50.0,
             ..sp
         };
+        // The yaw torque reaches it through its low-pass (2 Hz): settled
+        // after a few time constants.
         let mut c = controller();
-        let w = c.update_yaw_rate(Quat::IDENTITY, Vec3::ZERO, &sp);
+        let mut w = Vec3::ZERO;
+        for _ in 0..1000 {
+            w = c.update_yaw_rate(Quat::IDENTITY, Vec3::ZERO, &sp);
+        }
         let g = AttitudeGains::multirotor_default();
-        assert!((w.z - g.rate_p.z * g.rate_max_rps.z).abs() < 1e-5, "{w:?}");
+        assert!((w.z - g.rate_p.z * g.rate_max_rps.z).abs() < 1e-4, "{w:?}");
     }
 
     #[test]

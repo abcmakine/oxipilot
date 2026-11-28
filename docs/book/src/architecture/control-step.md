@@ -232,7 +232,7 @@ the branch: a suspected touchdown scales the automatic thrust down
 (`touchdown`), `Mixer::allocate` (`crates/core-allocation`, the
 mixer built in `Autopilot::new`, ADR-0019) turns collective thrust and
 normalised torque into motor commands with the saturation order roll/pitch,
-collective, yaw and the airmode of `ALLOC_AIRMODE` (`ActuatorSaturated`
+collective, yaw and the airmode of `AIRMODE` (`ActuatorSaturated`
 when torque saturates), the bench profile squeezes them (`bench_scale`), and
 `ActuatorSet::sanitize` removes every non-finite value. See
 [Control](../subsystems/control.md) and

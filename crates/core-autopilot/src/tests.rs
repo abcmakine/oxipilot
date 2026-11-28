@@ -2540,16 +2540,12 @@ fn the_mixer_comes_from_the_frame_alone_not_the_model_numbers() {
 }
 
 /// Motor spread (highest minus lowest command) after a full roll stick at
-/// a low throttle in Manual, with `ALLOC_AIRMODE` = `mode`.
+/// a low throttle in Manual, with `AIRMODE` = `mode`.
 fn roll_spread_with_airmode(mode: i32) -> f32 {
     let mut a = flying_in(FlightMode::Manual);
     assert!(
         a.params
-            .set(
-                &ParamId::from_name("ALLOC_AIRMODE"),
-                ParamValue::I32(mode),
-                false
-            )
+            .set(&ParamId::from_name("AIRMODE"), ParamValue::I32(mode), false)
             .is_ok()
     );
     let mut r = rc8(1030, 2000, 1000);
@@ -2638,7 +2634,7 @@ fn on_the_bench_a_roll_stick_moves_the_motors_at_low_throttle() {
         let mut a = on_the_desk(true);
         // At the bottom of the throttle only airmode leaves room for a
         // roll difference (PX4 MC_AIRMODE 0 lowers the thrust only).
-        set_param(&mut a, "ALLOC_AIRMODE", ParamValue::I32(1));
+        set_param(&mut a, "AIRMODE", ParamValue::I32(1));
         let (first, last) = desk_roll(&mut a, thr, 1000);
         assert!(a.landed, "{thr}: still on the ground");
         assert!(first > 0.05 && last > 0.05, "{thr}: {first} {last}");
@@ -2670,6 +2666,111 @@ fn off_the_bench_the_hover_thrust_is_not_learned_on_the_ground() {
     let _ = desk_roll(&mut a, 1500, 2000);
     assert!(!a.landed);
     assert_eq!(a.hover_thrust(), params::THR_HOVER_DEFAULT);
+}
+
+/// Every active motor at the idle command.
+fn all_at_idle(a: &Autopilot) -> bool {
+    let idle = motor_idle(&a.params);
+    a.last_actuators
+        .active_motors()
+        .iter()
+        .all(|m| (*m - idle).abs() < 1e-4)
+}
+
+#[test]
+fn with_launch_control_0_airmode_raises_no_motor_while_landed_with_a_held_stick_error() {
+    let mut a = on_the_desk(false);
+    set_param(&mut a, "LAUNCH_CTL", ParamValue::Bool(false));
+    let (first, last) = desk_roll(&mut a, 1000, 1000);
+    assert!(a.landed);
+    assert!(first.abs() < 1e-4 && last.abs() < 1e-4, "{first} {last}");
+    assert!(all_at_idle(&a), "{:?}", a.last_actuators.active_motors());
+}
+
+#[test]
+fn with_launch_control_1_a_held_stick_leans_through_p_and_d_and_centring_returns_to_idle() {
+    let mut a = on_the_desk(false);
+    let (first, last) = desk_roll(&mut a, 1000, 1000);
+    assert!(a.landed, "still on the ground");
+    // One side rises at zero throttle, and it does not grow with time:
+    // nothing integrates against the feet.
+    assert!(first > 0.05, "{first}");
+    assert!((last - first).abs() < 0.1 * first, "{first} -> {last}");
+    assert_eq!(a.att_ctrl.integrator(), Vec3::ZERO);
+    let mut back_at_idle = None;
+    for k in 2502..2602 {
+        let _ = desk_step(&mut a, k, rc8(1000, 2000, 1000));
+        if back_at_idle.is_none() && all_at_idle(&a) {
+            back_at_idle = Some(k - 2502);
+        }
+    }
+    assert!(back_at_idle.is_some_and(|n| n < 50), "{back_at_idle:?}");
+    assert!(all_at_idle(&a), "{:?}", a.last_actuators.active_motors());
+}
+
+#[test]
+fn with_launch_control_1_the_integrator_is_zero_while_landed_also_above_the_bottom() {
+    // The bench GP6 case: a stick held on the ground with the throttle
+    // above the bottom wound the integrator up against the feet.
+    let mut a = on_the_desk(false);
+    let mut r = rc8(1300, 2000, 1000);
+    r.channels[0] = 2000;
+    for k in 1502..3502 {
+        let _ = desk_step(&mut a, k, r);
+        assert!(a.landed, "{k}");
+        assert_eq!(a.att_ctrl.integrator(), Vec3::ZERO, "{k}");
+    }
+}
+
+#[test]
+fn a_zero_throttle_dive_in_the_air_keeps_airmode_whatever_the_ground_setting() {
+    for ground in [true, false] {
+        let mut a = flying_in(FlightMode::Manual);
+        set_param(&mut a, "LAUNCH_CTL", ParamValue::Bool(ground));
+        let mut r = rc8(1000, 2000, 1000);
+        r.channels[0] = 2000;
+        let mut o = Outputs::default();
+        for k in 503..520 {
+            o = rc_step(&mut a, k, r);
+        }
+        assert!(!a.landed, "{ground}");
+        let m = o.actuators.active_motors();
+        let hi = m.iter().fold(0.0f32, |h, v| h.max(*v));
+        let lo = m.iter().fold(1.0f32, |l, v| l.min(*v));
+        assert!(hi - lo > 0.1, "{ground}: {}", hi - lo);
+    }
+}
+
+#[test]
+fn without_a_vertical_estimate_8_s_at_the_bottom_of_the_stick_latches_landed_and_clears_the_integrator()
+ {
+    // No barometer: nothing tells the ground from the air.
+    let mut a = flying_in(FlightMode::Stabilize);
+    let mut r = rc8(1600, 2000, 1000);
+    r.channels[0] = 2000;
+    for k in 503..1503 {
+        let _ = rc_step(&mut a, k, r);
+    }
+    assert!(!a.landed);
+    assert!(
+        a.att_ctrl.integrator().x.abs() > 0.003,
+        "{:?}",
+        a.att_ctrl.integrator()
+    );
+    // The stick at the bottom: the integrator is frozen, not reset, in
+    // the air (DL343), until 8 s say "on the ground".
+    let low = rc8(1000, 2000, 1000);
+    for k in 1503..9450 {
+        let _ = rc_step(&mut a, k, low);
+    }
+    assert!(!a.landed, "not before 8 s");
+    assert!(a.att_ctrl.integrator().x.abs() > 0.003);
+    for k in 9450..9600 {
+        let _ = rc_step(&mut a, k, low);
+    }
+    assert!(a.landed, "landed after 8 s");
+    assert_eq!(a.att_ctrl.integrator(), Vec3::ZERO);
+    assert_eq!(a.mode(), FlightMode::Stabilize);
 }
 
 /// One desk step (as [`desk_step`]) with the body turning at `yaw_rps`

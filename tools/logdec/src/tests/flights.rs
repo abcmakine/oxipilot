@@ -143,7 +143,9 @@ fn gains_times(k: f32) -> core_autopilot::params::Params {
 }
 
 /// A yaw rate loop far too stiff for the props-off frame: yaw P 2.0 (ten
-/// times PX4's default), with the 30 Hz gyro filter below.
+/// times PX4's default), with the 30 Hz gyro filter below. It cycled
+/// until the yaw torque low-pass (DL353); the analysis tests now
+/// take their bench cycle from a written log (`bench_yaw_cycle`).
 fn yaw_cycle_gains() -> core_autopilot::params::Params {
     let mut p = gains_times(1.0);
     p.set(&ParamId::from_name("RATE_Y_P"), ParamValue::F32(2.0), false)
