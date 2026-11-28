@@ -406,3 +406,5 @@ marked "not used" was not used on `main` when the log was split
 | DL347 | 2026-11-28 | Owner | ADR-0045 accepted: board mounting in the vehicle, code merged and used on the bench (GP1, GP1b) ... |
 | DL348 | 2026-11-28 | Owner | ADR-0033 accepted: second MCU family, BC7a to BC7i done; status line only ... |
 | DL349 | 2026-11-28 | Owner | changes DL293: `docs/packages/` removed; package notes go to the bench pages and the ADRs' status lines and notes sections ... |
+| DL-new-airground | 2026-11-28 | Owner | changes DL343 (ground) and the `ALLOC_AIRMODE` default: `ALLOC_AIR_GROUND` 1 (integrator at zero, P/D and airmode on while landed), `ALLOC_AIRMODE` 2, 8 s manual landing path ... |
+| DL-new-bfclean | 2026-11-28 | Owner | exception to DL57: Betaflight flight code read in a separate-reader, separate-writer clean room ... |

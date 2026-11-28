@@ -109,6 +109,13 @@ const TOUCHDOWN_RECOVER_S: f32 = 0.15;
 /// minimum thrust after 8 s without a vertical speed; here the probe still
 /// decides, so a shorter time costs nothing in the air).
 const LOW_THRUST_CUE_S: f32 = 2.0;
+/// With a manual throttle, the stick at the bottom this long latches
+/// landed whatever the height estimate says, unless it measures a fall
+/// (PX4's land detector: minimum thrust for 8 s).
+const MANUAL_LOW_LAND_S: f32 = 8.0;
+/// A vertical speed at or above this, m/s, is a fall for
+/// [`MANUAL_LOW_LAND_S`]: the stick at the bottom does not latch landed.
+const MANUAL_LOW_LAND_MAX_CLIMB_MPS: f32 = 1.0;
 /// The height estimate this far under the arming height, m, lets the IMU's
 /// ground cue start a touchdown probe (HL3). Above it (a normal descent) the
 /// estimate-based detection is left alone: a probe in the air costs a short
@@ -547,6 +554,9 @@ pub struct Autopilot {
     /// threshold does not restart it) (HL3: the bound on low thrust on a
     /// floor the estimate does not see).
     low_thrust_s: f32,
+    /// How long the manual throttle stick has been at the bottom while not
+    /// landed, s ([`MANUAL_LOW_LAND_S`]).
+    manual_low_s: f32,
     /// The last step's height estimate was [`BELOW_ARMING_M`] or more under
     /// the height the vehicle was armed at (HL3: on flat ground, a vehicle
     /// cannot be there; the estimate has run off).
@@ -718,6 +728,7 @@ impl Autopilot {
             imu_probe: false,
             landed_by_imu: false,
             low_thrust_s: 0.0,
+            manual_low_s: 0.0,
             below_arming: false,
             arm_sw: None,
             rtl_sw: None,
@@ -1785,8 +1796,15 @@ impl Autopilot {
         // it while maybe landed: on the floor a held attitude error winds it
         // up against the feet.
         let suspected = self.touchdown_suspected(t);
+        // `ALLOC_AIR_GROUND` 1: landed with a manual throttle, the
+        // integrator is held at zero (cleared every step), not frozen, while
+        // P and D act on the sticks (DL-new-airground).
+        let ground_hold = self.air_on_ground();
+        if ground_hold {
+            self.att_ctrl.clear_integrator();
+        }
         self.att_ctrl
-            .set_integrating(!maybe_landed && !hop_grounded && !suspected);
+            .set_integrating(!maybe_landed && !hop_grounded && !suspected && !ground_hold);
         self.near_ground =
             st.flags.vertical_valid && st.altitude_m() - self.home_alt_m < NEAR_GROUND_M;
         self.below_arming =
@@ -1857,6 +1875,11 @@ impl Autopilot {
                         tilt_compensate(thr, st.att)
                     };
                     let (up, down) = self.manual_takeoff_landing(&st, climb, at_min, c, hover);
+                    self.manual_low_s = if at_min && !self.landed {
+                        self.manual_low_s + dt
+                    } else {
+                        0.0
+                    };
                     (
                         c,
                         if self.mode == FlightMode::Manual {
@@ -1868,6 +1891,7 @@ impl Autopilot {
                         down,
                     )
                 } else {
+                    self.manual_low_s = 0.0;
                     let v_sp = self.althold_climb_setpoint(st.altitude_m());
                     let v_sp = self.compliance.limit_climb(&self.fence_input, v_sp);
                     let asked = v_sp;
@@ -1890,6 +1914,21 @@ impl Autopilot {
                     )
                 };
                 self.update_landed(t, climb, wants_up, wants_down);
+                if self.manual_throttle() && !self.landed && self.manual_low_s >= MANUAL_LOW_LAND_S {
+                    // PX4's minimum-thrust path: the stick at the bottom
+                    // this long is on the ground, also without a height
+                    // estimate (a bench or baro-less vehicle) or with a noisy
+                    // one; a measured fall is not.
+                    let falling = st.flags.vertical_valid
+                        && !(climb.abs() < MANUAL_LOW_LAND_MAX_CLIMB_MPS);
+                    if !falling {
+                        self.landed = true;
+                        self.landing_since = None;
+                        self.touchdown = 1.0;
+                        self.manual_low_s = 0.0;
+                        self.att_ctrl.clear_integrator();
+                    }
+                }
                 if !self.landed {
                     // Off the ground: the take-off command is done.
                     self.takeoff_pending = false;
@@ -1933,7 +1972,12 @@ impl Autopilot {
                 if self.landed && !self.manual_throttle() {
                     collective = 0.0;
                 }
-                let idle_on_ground = self.landed && !bench && collective <= 0.0;
+                // With `ALLOC_AIR_GROUND` 1 and a manual throttle the rate
+                // loop runs at the bottom of the stick too (P and D, the
+                // integrator held at zero): a stick leans the vehicle on its
+                // feet, centred nothing is asked and the motors idle.
+                let idle_on_ground =
+                    self.landed && !bench && collective <= 0.0 && !self.air_on_ground();
                 if self.landed {
                     if idle_on_ground {
                         self.hold_idle(st.gyro_rps, st.att);
@@ -2115,6 +2159,7 @@ impl Autopilot {
                             // failsafe's disarm 1 s later.
                             self.landed = true;
                             self.landed_by_imu = true;
+                            self.att_ctrl.clear_integrator();
                             self.landing_since = None;
                             None
                         }
@@ -2235,8 +2280,10 @@ impl Autopilot {
         // A suspected touchdown (ADR-0036): no airmode, so the torque comes
         // down with the thrust instead of raising the motors on one side
         // against the floor (ArduPilot's throttle mix at its minimum in a
-        // landing descent; PX4's `MC_AIRMODE` default 0).
-        let airmode = if suspected {
+        // landing descent; PX4's `MC_AIRMODE` default 0). Landed, airmode
+        // is off too unless `ALLOC_AIR_GROUND` keeps it (DL-new-airground):
+        // only in the air does the thrust rise for the torques.
+        let airmode = if suspected || (self.landed && !self.params.allocation.air_ground) {
             Airmode::Off
         } else {
             Airmode::from_code(self.params.allocation.airmode).unwrap_or_default()
@@ -2684,6 +2731,7 @@ impl Autopilot {
                 self.imu_probe = false;
                 self.landed = true;
                 self.landed_by_imu = true;
+                self.att_ctrl.clear_integrator();
                 self.landing_since = None;
                 self.touchdown = 1.0;
                 return;
@@ -2727,6 +2775,9 @@ impl Autopilot {
         self.landed = true;
         self.landing_since = None;
         self.touchdown = 1.0;
+        // Landed again: the integrator wound up in the air is not carried
+        // on the ground (it is frozen, not reset, only in the air: DL343).
+        self.att_ctrl.clear_integrator();
     }
 
     /// Take-off and landing requests with a manual throttle, as
@@ -2886,6 +2937,16 @@ impl Autopilot {
     /// The pilot's stick is the thrust (Stabilize, Manual).
     fn manual_throttle(&self) -> bool {
         matches!(self.mode, FlightMode::Stabilize | FlightMode::Manual)
+    }
+
+    /// `ALLOC_AIR_GROUND` applies: landed with a manual throttle and no
+    /// thrust hop. The rate integrator is held at zero, P and D act on the
+    /// sticks and airmode stays on (DL-new-airground).
+    fn air_on_ground(&self) -> bool {
+        self.landed
+            && self.manual_throttle()
+            && self.hop.is_none()
+            && self.params.allocation.air_ground
     }
 
     fn attitude_ok(&self, t: Timestamp) -> bool {

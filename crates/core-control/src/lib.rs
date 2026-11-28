@@ -197,6 +197,13 @@ impl AttitudeController {
         self.integrating = on;
     }
 
+    /// Clears the integrator alone; the filters and the targets are kept,
+    /// so P and D carry on without a jump (the integrator held at zero on
+    /// the ground, and cleared when the vehicle is landed again).
+    pub const fn clear_integrator(&mut self) {
+        self.integ = Vec3::ZERO;
+    }
+
     /// The signed torque the mixer left out on the last step (demanded
     /// minus achieved, normalised): the integrator does not grow towards
     /// that side. A non-finite component counts as zero.

@@ -123,6 +123,31 @@ them at idle. Holding the integrator at zero until take-off and clearing
 it at landing is PX4's position controller rule for its velocity
 integrator, not its rate loop, and was not taken.
 
+**Airmode on the ground (DL-new-airground).** Since 2026-11-28 the ground
+rule depends on `ALLOC_AIR_GROUND`, read only with a manual throttle
+(Stabilize, Manual) while `landed` is latched:
+
+- **1 (the default)**: the integrator is **held at zero** (cleared every
+  step), P and D act on the sticks and airmode stays on in the mixer, also
+  at the bottom of the stick (`idle_on_ground` then sends the P and D
+  torque, not none). A stick leans the vehicle on its feet at zero
+  throttle; centred, with no rotation, nothing is asked and every motor is
+  back at `MOT_IDLE` within a few steps. Nothing builds up against the
+  feet, so the GP6 raised idle cannot happen. A stick moved on the ground
+  spins motors up: keep clear of the propellers.
+- **0**: airmode is off while landed, so at the bottom of the stick the
+  motors stay at idle whatever the sticks do; the integrator is frozen
+  as above.
+
+With both values the integrator is cleared when `landed` latches again;
+in the air the frozen-not-reset rule of DL343 stands. With a manual
+throttle the stick at the bottom for 8 s (PX4's minimum-thrust time)
+latches landed also without a vertical estimate, unless the estimate
+measures a fall of 1 m/s or more: a bench or baro-less vehicle cannot stay
+unlatched at idle. In Stabilize on a slope a centred stick asks for level,
+so with 1 the motors on the low side rise a little at zero throttle; Manual
+(rate) asks for nothing then.
+
 ### Gyro filter (ADR-0021)
 
 The gyro passes a second-order low-pass before the rate loop; the cutoff
@@ -323,13 +348,25 @@ idle .. 1 (motor commands: PX4's default linear thrust model,
    PX4's two-pass gain; raised is `thrust_lower`, lowered `thrust_upper`;
 3. yaw: added last and scaled into the room left (flag `yaw`).
 
-`ALLOC_AIRMODE` picks how far step 2 may go: **0 only down
+`ALLOC_AIRMODE` picks how far step 2 may go: 0 only down
 (roll/pitch gives way at low thrust instead, no authority at zero
-throttle; the default, PX4's)**, 1 up or down for roll/pitch, yaw never
-raises thrust (the default until 2026-11-24, and PX4's Crazyflie
-airframe's), 2 the collective moves for yaw too (yaw is scaled
-to fit the spread first). Every mode keeps the limits and roll/pitch
-before yaw. PX4's 15 % yaw margin above full thrust is not used.
+throttle; PX4's default, and this project's from 2026-11-24 to
+2026-11-28), 1 up or down for roll/pitch, yaw never
+raises thrust (PX4's Crazyflie airframe's), **2 the collective moves for
+yaw too (yaw is scaled to fit the spread first; the default since
+2026-11-28, DL-new-airground: full authority at zero throttle on every
+axis, what an FPV pilot expects in flips and dives)**. Every mode keeps
+the limits and roll/pitch before yaw. PX4's 15 % yaw margin above full
+thrust is not used. Airmode is off during a suspected touchdown and, with
+`ALLOC_AIR_GROUND` 0, while landed (rate loop section above).
+`zero_throttle_flip_airmode.toml` rolls the nano through a full turn in
+Manual at zero throttle and recovers in the air; with airmode 0 it does
+not turn at all.
+
+PX4 refuses stick arming (a yaw gesture) with airmode 2, because the held
+yaw stick would spin the motors up at arming. Here arming is by switch or
+command only, with the throttle at the bottom (`RC_ARM_CH`); there is no
+stick gesture, so no such refusal is needed.
 
 The result carries the motor commands, the saturation flags (the climb
 PI freezes on the thrust flags, `ActuatorSaturated` on a torque flag), the
