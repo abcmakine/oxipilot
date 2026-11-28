@@ -89,25 +89,23 @@ code, the code is given.
 | **msp-bench** | Host tool: a board still running Betaflight streams its sensors over MSP, the core runs on the host. |
 | **Work packages** | `docs/work-packages.md`: what is being done, measurements, size history. |
 
-## CI gates (`tools/ci/kapilar.sh`)
+## CI gates (`tools/ci/gates.sh`)
 
-Gate names are Turkish words; `kapılar` means "gates".
-
-| Gate | Word | Checks |
-|---|---|---|
-| `bicim` | format | `cargo fmt --all --check` |
-| `lint` | - | clippy on the workspace, all targets, warnings are errors |
-| `test` | - | `cargo test --workspace` |
-| `nostd` | - | core and interface crates build for `thumbv7em-none-eabihf` |
-| `bagimlilik` | dependency | dependency direction (no HAL under the core, `core-compliance` on `core-types` only) |
-| `lisans` | license | third-party licenses are permissive |
-| `yasakli` | forbidden | no `f64`, `static mut`, clock reads or `alloc` in `crates/core-*` |
-| `unsafe` | - | the per-file `unsafe` inventory equals its baseline, and every use has a `SAFETY` note (ADR-0032) |
-| `boyut` | size | the firmware builds and fits the F405 flash and RAM budget |
-| `senaryo` | scenario | every TOML scenario passes |
-| `boardlint` | - | every board file lints and builds an image |
-| `docs` | - | the parameter page matches the code and the book builds |
-| `jsbsim` | - | a flight in JSBSim meets the hover criteria and replays with tolerance 0 |
-| `oxiboot` | - | OxiBoot's host tests pass and it builds for each chip family within its flash region |
+| Gate | Checks |
+|---|---|
+| `fmt` | `cargo fmt --all --check` |
+| `lint` | clippy on the workspace, all targets, warnings are errors |
+| `test` | `cargo test --workspace` |
+| `nostd` | core and interface crates build for `thumbv7em-none-eabihf` |
+| `deps` | dependency direction (no HAL under the core, `core-compliance` on `core-types` only) |
+| `licence` | third-party licenses are permissive |
+| `forbidden` | no `f64`, `static mut`, clock reads or `alloc` in `crates/core-*` |
+| `unsafe` | the per-file `unsafe` inventory equals its baseline, and every use has a `SAFETY` note (ADR-0032) |
+| `size` | the firmware builds and fits the F405 flash and RAM budget |
+| `scenarios` | every TOML scenario passes |
+| `boardlint` | every board file lints and builds an image |
+| `docs` | the parameter page matches the code and the book builds |
+| `jsbsim` | a flight in JSBSim meets the hover criteria and replays with tolerance 0 |
+| `oxiboot` | OxiBoot's host tests pass and it builds for each chip family within its flash region |
 
 Details: [CI gates](gates.md).

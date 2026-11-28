@@ -49,7 +49,7 @@ Bosch datasheets; each is marked with its source number from the
 "Sources" list at the end. Behaviour facts from the Crazyflie firmware
 (GPL-3.0), the nRF51 firmware (LGPL-3.0), the Python library (GPL-2.0+)
 and PX4's Crazyflie board (BSD-3) were read for facts only and are in the
-reading log of `docs/temiz-oda-politikasi.md` (2026-11-18). **Unconfirmed**
+reading log of `docs/clean-room-policy.md` (2026-11-18). **Unconfirmed**
 means not found in a public document or not legible there; nothing is
 guessed.
 

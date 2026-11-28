@@ -1,7 +1,7 @@
 # Redundant sensors for Oxipilot — research, 2026-11-26
 
 Research only: nothing here is decided, no code was changed. The reference is
-PX4 (DL57); every PX4 file read is logged in `docs/temiz-oda-politikasi.md`.
+PX4 (DL57); every PX4 file read is logged in `docs/clean-room-policy.md`.
 Statements marked **(not verified)** were not checked in a source; sizes and
 times marked *estimate* were not measured. Not part of the developer book.
 
@@ -443,7 +443,7 @@ system integrity monitoring using redundant measurements", Navigation 35(4)
 
 Reference files read (PX4, BSD-3-Clause; behaviour, names and numbers
 only; the exact files and line ranges are the 2026-11-26 "sensor redundancy
-research" rows of the reading log in `docs/temiz-oda-politikasi.md`): the
+research" rows of the reading log in `docs/clean-room-policy.md`): the
 sensor hub (voter, validator, per-kind selection modules, parameters), the
 estimator selector, the commander's consistency checks and parameters, two
 status messages, and the multi-instance part of the estimator tuning page.

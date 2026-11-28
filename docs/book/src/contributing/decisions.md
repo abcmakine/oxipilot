@@ -1,7 +1,7 @@
 # Decisions (ADRs)
 
 Every architecture decision is a short numbered file in `docs/adr/`
-(template `0000-sablon.md`): context, decision, consequences,
+(template `0000-template.md`): context, decision, consequences,
 alternatives. They answer "why did we do it this way" six months later and
 serve as requirement rationale in certification (plan §6.4). A decision
 that changes is updated in place with the reason, not silently.
@@ -57,8 +57,7 @@ that changes is updated in place with the reason, not silently.
 | 0045 | A board file's sensor rotation is the chip's placement on its board only; the board's mounting in the vehicle is the user's BRD_ROT and BRD_ROLL_OFF, BRD_PITCH_OFF, BRD_YAW_OFF, applied after it in PX4's order, read at boot; the alignment tool computes in the ground station from ATTITUDE (two poses) |
 | 0044 | Proposed: redundant sensors, stage one. Every sensor is read with the id of its board-file key; the core keeps a health state per sensor (time-out, stale value, missed samples), feeds the estimator the one primary chosen by board priority while disarmed, and reports disagreeing IMUs (refusing arming, a warning in flight); no fail-over in flight, no filter per IMU; capacity one per kind unless the `multi-sensor` feature is built |
 
-The ADR files are in the repository: `docs/adr/` (file names are still
-Turkish, e.g. `0012-kestirimci-hiz-ayrimi.md`).
+The ADR files are in the repository: `docs/adr/`.
 
 An ADR is written only for an architectural change (DL300). Every
 other decision (scope, order, a choice between two ways of doing a

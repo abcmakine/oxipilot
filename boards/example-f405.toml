@@ -7,7 +7,7 @@
 [board]
 name = "Example F405 Development Board"
 mcu = "stm32f405"
-uid = "ornek-f405"
+uid = "example-f405"
 
 # Fictional: the ROM loader by bridging two BOOT pads; a shorter wait
 # with USB power than OxiBoot's 5 s default, to exercise the override.

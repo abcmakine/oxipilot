@@ -29,14 +29,14 @@ Context is the cost: every turn re-reads the whole session. So:
    heading). A decision-log row is read by its id: the rows are in
    `docs/decisions/` (one file per hundred ids; the index is
    `docs/decision-log.md`), a row is one long line: search `^| DLnnn `. The reference trees (`Desktop/referans`) only when the brief
-   asks, and every read is logged in `docs/temiz-oda-politikasi.md`.
+   asks, and every read is logged in `docs/clean-room-policy.md`.
 5. **Keep output small.** Pipe builds, tests and gates through `tail` or
    `grep`; write long output to a file under `target/` and read the part
    that matters.
-6. **Gates.** A worker runs its area's tier: `bash tools/ci/kapilar.sh
+6. **Gates.** A worker runs its area's tier: `bash tools/ci/gates.sh
    <tier>` with the tier of the Areas table below (`quick` is
-   `bicim lint test`; a change touching only `docs/` and `*.md` files runs
-   `docs`, which is `docs bicim`; `--dry-run` lists the gates). All 17
+   `fmt lint test`; a change touching only `docs/` and `*.md` files runs
+   `docs`, which is `docs fmt`; `--dry-run` lists the gates). All 17
    (`full`, the default) are run once, by the coordinator, before a merge,
    with `DOCS_FINAL=1` after `tools/ci/dl-assign.sh` (DL302). Read
    an area's traps (below, and the area's own `CLAUDE.md`) before the
@@ -55,19 +55,19 @@ Context is the cost: every turn re-reads the whole session. So:
 
 ### Areas
 
-Every area but Docs also runs `bicim`, `lint` and `test`. The tier runs them
-all: `bash tools/ci/kapilar.sh <tier>`.
+Every area but Docs also runs `fmt`, `lint` and `test`. The tier runs them
+all: `bash tools/ci/gates.sh <tier>`.
 
 | Area | Paths | Tier: its gates | Read first |
 |---|---|---|---|
-| Core | `crates/core-*`, `crates/params`, `crates/report`, `tools/paramgen`, `tools/magtable` | `core`: `nostd`, `hotpath`, `senaryo`, `yasakli` | the ADR in the brief; book `subsystems/` page of the topic |
-| Firmware and platform | `crates/firmware`, `crates/platform-embassy`, `crates/hal`, `crates/drivers`, `crates/osd`, `crates/esc`, `crates/platform-host` and `crates/platform-hil` (empty placeholders), `tools/fwstamp`, `tools/hotpath`, `tools/sizecheck`, `tools/blprobe`, `tools/bench` | `firmware`: `boyut`, `hotpath`, `h7`, `unsafe`, `boardlint` | `crates/firmware/CLAUDE.md` |
+| Core | `crates/core-*`, `crates/params`, `crates/report`, `tools/paramgen`, `tools/magtable` | `core`: `nostd`, `hotpath`, `scenarios`, `forbidden` | the ADR in the brief; book `subsystems/` page of the topic |
+| Firmware and platform | `crates/firmware`, `crates/platform-embassy`, `crates/hal`, `crates/drivers`, `crates/osd`, `crates/esc`, `crates/platform-host` and `crates/platform-hil` (empty placeholders), `tools/fwstamp`, `tools/hotpath`, `tools/sizecheck`, `tools/blprobe`, `tools/bench` | `firmware`: `size`, `hotpath`, `h7`, `unsafe`, `boardlint` | `crates/firmware/CLAUDE.md` |
 | Bootloader | `crates/oxiboot` (own workspace; its logic is host-tested) | `boot`: `oxiboot`, `unsafe`, `nostd` | ADR-0042; book `subsystems/oxiboot.md` |
 | Boards | `boards/`, `mcu/`, `crates/board`, `tools/boardlint` | `boards`: `boardlint` | book `guides/add-board.md` |
 | Protocols | `crates/mavlink`, `crates/crtp`, `crates/plain*`, `crates/bus` | `protocols`: `nostd`, `loom` | book `reference/mavlink.md` |
 | Log and replay | `crates/log`, `tools/logdec`, `tools/logget`, `tools/replay` | `quick` | book `subsystems/log-and-replay.md` |
-| Simulation | `sim/*`, `scenarios/`, `tools/msp-bench` | `quick`, then `senaryo`, `jsbsim` | book `architecture/validation.md` |
-| Docs | `docs/`, the `CLAUDE.md` files | `docs`: `docs`, `bicim` (no `lint`, `test`) | - |
+| Simulation | `sim/*`, `scenarios/`, `tools/msp-bench` | `quick`, then `scenarios`, `jsbsim` | book `architecture/validation.md` |
+| Docs | `docs/`, the `CLAUDE.md` files | `docs`: `docs`, `fmt` (no `lint`, `test`) | - |
 | Gates | `tools/ci` (the coordinator's: a worker proposes a gate change in its report) | `full` | book `reference/gates.md` |
 | Ground station | separate repo `abcmakine/oxideck` (ADR-0011) | its own | contract is MAVLink 2 |
 
@@ -84,8 +84,8 @@ all: `bash tools/ci/kapilar.sh <tier>`.
 | Why a decision was made this way | `docs/adr/` (0001..0048; index with one line each: book `contributing/decisions.md`) |
 | What was decided during the work, by whom, where it is written | `docs/decision-log.md` (a row for every decision taken in a session) |
 | Gaps against PX4, ArduPilot, Betaflight, INAV (review of 2026-11-21) | `docs/reference-comparison-2026-11-21.md` |
-| The project's licence (BSD-3-Clause) and the dependency policy | `docs/lisanslama.md` |
-| Code copying rules | `docs/temiz-oda-politikasi.md` |
+| The project's licence (BSD-3-Clause) and the dependency policy | `docs/licensing.md` |
+| Code copying rules | `docs/clean-room-policy.md` |
 | The core's entry point (`Autopilot::step`) | `crates/core-autopilot` |
 | Shared types (`Inputs`/`Outputs`, time, events) | `crates/core-types` |
 | Hardware surface (port contract) | `crates/hal` + ADR-0010 |
@@ -129,8 +129,8 @@ cd crates/firmware && cargo build --release  # F405 binary
 cargo run --release -p sim-runner -- --alt 10 --duration 3   # SITL
 cargo run --release -p sim-runner -- --scenario scenarios   # TOML scenarios (0 passed / 1 failed / 2 invalid)
 cargo run --release -p replay -- target/u.oxl   # re-run a log in the core
-bash tools/ci/kapilar.sh [gate|tier...]    # all 17 gates (full), or the named gates and tiers
-bash tools/ci/kapilar.sh --dry-run core    # the gates a tier runs, none run
+bash tools/ci/gates.sh [gate|tier...]    # all 17 gates (full), or the named gates and tiers
+bash tools/ci/gates.sh --dry-run core    # the gates a tier runs, none run
 bash tools/ci/dl-assign.sh                  # coordinator, before a merge: ids for the `DL-new` rows
 bash tools/bench/cube-flash.sh --pack-only  # Cube image built and packed (the load is the coordinator's)
 bash tools/ci/panic-lints.sh                 # panic-lint hits per core crate (a count, not a gate)
@@ -138,8 +138,8 @@ cd crates/oxiboot && cargo test              # OxiBoot's logic on the host
 cd crates/oxiboot && cargo build --release --target thumbv7em-none-eabihf   # OxiBoot for the F405
 ```
 
-Gate names: `bicim lint test loom nostd bagimlilik lisans yasakli unsafe boyut
-hotpath h7 senaryo boardlint docs jsbsim oxiboot` (`oxiboot` tests OxiBoot on
+Gate names: `fmt lint test loom nostd deps licence forbidden unsafe size
+hotpath h7 scenarios boardlint docs jsbsim oxiboot` (`oxiboot` tests OxiBoot on
 the host and builds it for each chip family within its region; `h7` builds the STM32H743
 firmware for `boards/cube-orange.toml` and checks its size). GitHub Actions is off (since
 2026-11-20): the gate is this script, run locally, and a PR says "locally".
@@ -164,7 +164,7 @@ docs/book/src/reference/parameters.md`. The `docs` gate checks both.
   error strings. Existing Turkish content is translated when touched.
   Conversation with the owner stays Turkish.
 - The first line of every source file is an SPDX header: `BSD-3-Clause`,
-  the same for every file (ADR-0040; the `lisans` gate checks it).
+  the same for every file (ADR-0040; the `licence` gate checks it).
 - The unit is in the field name's suffix: `_rps`, `_mps2`, `_pa`, `_m`, `_mm`,
   `_1e7`; the frame too: `_ned` (world) or `_body` (body). No newtype wrappers.
 - Tests describe behavior, not field assignment: "division by zero does not
@@ -185,7 +185,7 @@ docs/book/src/reference/parameters.md`. The `docs` gate checks both.
   functions, instructions and call sites, but the byte totals can differ
   by a few bytes (seen: 4 B in one function's literal pool, 8 B of flash).
   Compare sizes between commits in the same checkout.
-- `lisans` reads the lock files against the offline registry cache: a
+- `licence` reads the lock files against the offline registry cache: a
   crate it prints as "not checked" was never downloaded on this machine.
 - **A new parameter** (book `guides/add-parameter.md`, ADR-0043) is one
   field line in the `group!` of the module that reads it (its crate's

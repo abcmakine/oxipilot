@@ -417,7 +417,7 @@ code under a new name, and the generated spawn function is today's
   `TIM6_DAC` (normalised names may change with the module path; a rename
   alone is the one allowed `HOTPATH_WRITE`, with the instruction counts
   equal and the reason stated);
-- `boyut`: flash 310092 B, RAM 98848 B, exactly (a generic parameter with a
+- `size`: flash 310092 B, RAM 98848 B, exactly (a generic parameter with a
   default monomorphises to the same code; any byte of difference is
   explained in the PR before it lands);
 - `test`: the 141 lines of `crates/bus/src/tests.rs` unchanged and passing,
@@ -731,7 +731,7 @@ first wording is kept there, marked "first written as".
    received + lost = published) and one with two publishers (every
    publish published or refused, nothing mixed). loom tests are under
    `cfg(loom)` (`tests_loom.rs`) and run by the new gate `loom` in
-   `kapilar.sh` (also a CI step); the preemption bound is 2 (1 for three
+   `gates.sh` (also a CI step); the preemption bound is 2 (1 for three
    readers), and the models that did not finish in five minutes were cut
    (two `latest` readers; two readers over N = 2 with three messages), so
    the gate takes about two minutes on the development machine (the
@@ -839,7 +839,7 @@ no new decision:
    host tests so far; no topic is `plain`, and every placement that makes a
    topic cross a core stays rejected.
 5. **Zero cost, measured.** On the F405 every topic is `Local` and the
-   aliases name exactly the types the statics had: `boyut` flash 310092 B,
+   aliases name exactly the types the statics had: `size` flash 310092 B,
    RAM 98848 B; `hotpath` 167 functions, 37085 instructions, 118226 bytes,
    1165 call sites, on the old baselines (no `HOTPATH_WRITE`).
 
@@ -902,7 +902,7 @@ decision, and no static converted:
    with the links or the control interrupt on the M7, and the I2C bus
    guard (`platform_embassy::i2c`), which masks the control interrupt in
    the NVIC and so excludes nothing on another core.
-6. **Zero cost, measured.** No firmware source changed: `boyut` flash
+6. **Zero cost, measured.** No firmware source changed: `size` flash
    310092 B, RAM 98848 B; `hotpath` 167 functions, 37085 instructions,
    118226 bytes, 1165 call sites, on the old baselines (no
    `HOTPATH_WRITE`).
@@ -1014,7 +1014,7 @@ facts of the code:
    the MPU setup and the doorbell (decision 6) are P8. The
    RP2350 is deferred ("Decided by the owner (2026-11-21)", 6).
 9. **Zero cost, measured.** The F405 is one image: no `[shared]`, no `Shm`
-   topic, `topics.rs` unchanged, `build.rs` unchanged: `boyut` flash
+   topic, `topics.rs` unchanged, `build.rs` unchanged: `size` flash
    310092 B, RAM 98848 B; `hotpath` 167 functions, 37085 instructions,
    118226 bytes, 1165 call sites, on the old baselines (no
    `HOTPATH_WRITE`).

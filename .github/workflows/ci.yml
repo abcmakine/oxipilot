@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# CI gates (plan §6.5, A10). The logic of the gates lives in tools/ci/kapilar.sh;
+# CI gates (plan §6.5, A10). The logic of the gates lives in tools/ci/gates.sh;
 # it is only called in order here, so running the same command locally
 # gives the same result.
 name: ci
@@ -23,7 +23,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  kapilar:
+  gates:
     name: Gates
     runs-on: ubuntu-24.04
     steps:
@@ -42,36 +42,36 @@ jobs:
             crates/firmware
 
       - name: Format
-        run: bash tools/ci/kapilar.sh bicim
+        run: bash tools/ci/gates.sh fmt
       - name: Dependency direction
-        run: bash tools/ci/kapilar.sh bagimlilik
+        run: bash tools/ci/gates.sh deps
       - name: Third-party licenses
-        run: bash tools/ci/kapilar.sh lisans
+        run: bash tools/ci/gates.sh licence
       - name: Forbidden patterns in the core
-        run: bash tools/ci/kapilar.sh yasakli
+        run: bash tools/ci/gates.sh forbidden
       - name: Unsafe inventory (ADR-0032)
-        run: bash tools/ci/kapilar.sh unsafe
+        run: bash tools/ci/gates.sh unsafe
       - name: Lint
-        run: bash tools/ci/kapilar.sh lint
+        run: bash tools/ci/gates.sh lint
       - name: Host testleri
-        run: bash tools/ci/kapilar.sh test
+        run: bash tools/ci/gates.sh test
       - name: Bus cell under loom (ADR-0031)
-        run: bash tools/ci/kapilar.sh loom
+        run: bash tools/ci/gates.sh loom
       - name: Regression scenarios
-        run: bash tools/ci/kapilar.sh senaryo
+        run: bash tools/ci/gates.sh scenarios
       - name: no_std (thumbv7em)
-        run: bash tools/ci/kapilar.sh nostd
+        run: bash tools/ci/gates.sh nostd
       - name: F405 size budget
-        run: bash tools/ci/kapilar.sh boyut
+        run: bash tools/ci/gates.sh size
       - name: Control-step machine code
-        run: bash tools/ci/kapilar.sh hotpath
+        run: bash tools/ci/gates.sh hotpath
       - name: Board definitions (boardlint)
-        run: bash tools/ci/kapilar.sh boardlint
+        run: bash tools/ci/gates.sh boardlint
       - name: mdBook
         run: cargo install mdbook --locked --version 0.4.40
       - name: Developer guide (docs)
-        run: bash tools/ci/kapilar.sh docs
+        run: bash tools/ci/gates.sh docs
       - name: JSBSim bridge
-        run: bash tools/ci/kapilar.sh jsbsim
+        run: bash tools/ci/gates.sh jsbsim
       - name: OxiBoot (host tests, build and size)
-        run: bash tools/ci/kapilar.sh oxiboot
+        run: bash tools/ci/gates.sh oxiboot

@@ -81,5 +81,5 @@ first; the contract the ground station relies on is the
 | Wrong `CRC_EXTRA` | `test`, if the message is in the CRC test; otherwise only a ground station that drops the frame |
 | Field order or type wrong | nothing reliable: the round trips in `crates/mavlink/src/tests.rs` pass for any order that encodes and decodes alike; check the declared order against `common.xml` by hand, and a ground station on the desk |
 | New `Command` without a log tag | build (the wire `match` is exhaustive) |
-| Scenario or SITL behaviour | `test`, `senaryo` |
+| Scenario or SITL behaviour | `test`, `scenarios` |
 | Board handling | nothing automatic: firmware is checked on the desk ([Testing](../contributing/testing.md#on-the-board)) |

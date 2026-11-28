@@ -16,7 +16,7 @@
 # (libraries/AP_HAL_ChibiOS/hwdef/CubeOrange/hwdef.dat, hwdef.inc,
 # sdcard.inc; GPL-3.0), read for facts only (which pin a part is on, which
 # bus, the crystal, the bootloader's size, which rail a pin switches), per
-# the reading log in docs/temiz-oda-politikasi.md. Alternate-function
+# the reading log in docs/clean-room-policy.md. Alternate-function
 # numbers and DMA requests come from mcu/stm32h743.toml, not from there.
 # The bench read of 2026-11-21 (ArduPilot's device ids: INS1 ICM-20602 on
 # SPI4, INS2 ICM-20948 on SPI4, INS3 ICM-20649 on SPI1, BARO1 MS5611 on

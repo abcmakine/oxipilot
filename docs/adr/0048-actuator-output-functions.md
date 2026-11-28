@@ -73,7 +73,7 @@ and the Cube's IO co-processor), ADR-0043 (parameters) and ADR-0046
 
 ### 1.3 The reference, verified
 
-Read from PX4 (logged in `docs/temiz-oda-politikasi.md`), behaviour,
+Read from PX4 (logged in `docs/clean-room-policy.md`), behaviour,
 names and numbers only:
 
 - **Output functions** (`src/lib/mixer_module/output_functions.yaml`): 0
@@ -432,7 +432,7 @@ standard asks):
 
 The F405 image is about a third of the 1 MB budget (329 176 B and
 338 464 B in the builds ADR-0041 records). Estimates, each measured by
-`boyut` at its stage:
+`size` at its stage:
 
 | Part | Flash | RAM |
 |---|---|---|
@@ -457,7 +457,7 @@ coordinator's, propellers off.
 | AO3 | `OUT_TIMk` protocol and rate per group | `firmware`; a refused choice keeps the default | GEPRC: group 2 (PC8) to PWM 400 Hz, the others DShot600; Cube: group TIM4 at 50 Hz |
 | AO4 | Servo functions 33..40, `OUTn_DIS/MIN/MAX/FAIL`, `OUT_REV`; the motor clamp of 3.3 rule 3 | `core`, `firmware`; scaling and reversal tests; a motor `DIS` above `MIN` is clamped | Cube: a servo on AUX5 at its disarmed value, moving with `MIN`/`MAX` changes while disarmed; an attempt while armed refused |
 | AO5 | `MAV_CMD_ACTUATOR_TEST` (310) beside `DO_MOTOR_TEST` (kept for older stations), with 3.3 rule 4 | `protocols`, `firmware`; refusal while armed, in the first 10 s, a second motor | GEPRC: one motor at 5 % per command, a second refused; Cube: two servos together |
-| AO6 | RC passthrough 402..405, 407..412 and peripheral 301..306 (`MAV_CMD_DO_SET_ACTUATOR`, 187, also as a mission item); the failsafe value on a lost source (2.6) | `core`, `senaryo`; RC lost → `OUTn_FAIL` | Cube: an RC AUX knob moves a servo; the receiver switched off → failsafe value |
+| AO6 | RC passthrough 402..405, 407..412 and peripheral 301..306 (`MAV_CMD_DO_SET_ACTUATOR`, 187, also as a mission item); the failsafe value on a lost source (2.6) | `core`, `scenarios`; RC lost → `OUTn_FAIL` | Cube: an RC AUX knob moves a servo; the receiver switched off → failsafe value |
 | AO7 | OxiDeck Actuators page (separate repo, its own gates): reads `actuators.json` by CRC, falls back to today's Motors page | OxiDeck's tests | both boards through OxiDeck's MCP: groups shown, protocol change and reboot, identify flow, sliders |
 | AO8 | The Cube's MAIN outputs (OUT7..OUT14) through the IO co-processor: its own ADR first (ADR-0033 question 5: protocol, its firmware, the safety switch) | - | Cube |
 

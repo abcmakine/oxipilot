@@ -4,7 +4,7 @@
 //! Written from the ST datasheets (LPS22HB DocID027083, LPS33HW
 //! DocID030162, LPS25H DocID023722) and PX4's drivers of the three chips
 //! (BSD-3-Clause, read for facts only: registers, id values, scales). No
-//! code was taken (clean room; reading log in `docs/temiz-oda-politikasi.md`).
+//! code was taken (clean room; reading log in `docs/clean-room-policy.md`).
 //!
 //! The three chips put their results at the same place: `STATUS` at 0x27,
 //! then pressure (24 bit, two's complement, 4096 LSB per hPa) and

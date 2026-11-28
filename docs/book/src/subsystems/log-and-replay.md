@@ -191,7 +191,7 @@ carries them, and the parameter `LOG_DEST` (next boot) picks one:
 
 A board file without `[log]` keeps its old behaviour: its flash, when it
 has one, is its only destination. The boards today: GEPRC flash (default)
-and USB; Crazyflie 2.1 and `ornek-f405` USB only.
+and USB; Crazyflie 2.1 and `example-f405` USB only.
 
 **Refused visibly, never silently.** A `LOG_DEST` the board does not
 offer (or this firmware cannot write) falls back to the board's default;

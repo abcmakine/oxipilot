@@ -83,7 +83,7 @@
   <text x="300" y="360" class="s">topics.rs: topic types and lanes</text>
   <text x="292" y="382" class="s">oxi-drivers build.rs: driver enums</text>
   <text x="292" y="397" class="s">and create() from the manifest (tier)</text>
-  <text x="292" y="415" class="s">gates: boyut (size), hotpath</text>
+  <text x="292" y="415" class="s">gates: size (size), hotpath</text>
   <line x1="510" y1="250" x2="548" y2="250" stroke="#0f172a" stroke-width="1.8" marker-end="url(#a)"/>
 
   <rect x="550" y="226" width="170" height="48" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="1.5"/>

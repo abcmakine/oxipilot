@@ -10,7 +10,7 @@ is the only place where the core meets the platform; `sim-runner`; and
 the host tools. The platform side (`platform-embassy`, `oxi-drivers`,
 `oxi-bus`, `oxi-log`, `oxi-report`, `oxi-osd`) uses `core-types` and the
 interfaces below it. One direction is forbidden and checked by the
-`bagimlilik` gate: a core crate reaching `oxi-hal`, a `platform-*` crate
+`deps` gate: a core crate reaching `oxi-hal`, a `platform-*` crate
 or Embassy (ADR-0003). Until ADR-0040 a licence rule also kept the
 interface crates off the core; that is why the HAL counts time in `u64`
 microseconds instead of the core's `Timestamp` (ADR-0010). The ground
@@ -110,7 +110,7 @@ crates/   core-* (no_std, no HAL)  params
           platform-embassy platform-host platform-hil  firmware (+ tasks.toml)
 sim/      physics vehicles sensors simlink  runner jsbsim/
 tools/    boardlint fwstamp hotpath logdec logget msp-bench paramgen replay sizecheck ci/
-boards/   geprc-f405-hd crazyflie-2-1 ornek-f405     mcu/  stm32f405
+boards/   geprc-f405-hd crazyflie-2-1 example-f405     mcu/  stm32f405
 scenarios/regression battery gcs  docs/  adr/ plan/ book/ roadmap work-packages
 ```
 

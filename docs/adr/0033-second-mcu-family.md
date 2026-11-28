@@ -35,7 +35,7 @@ The bootloader decision (Decision 7, open questions 1 to 3, the packer and hand-
 
 Measured by reading and grepping the tree at 3aa0ecd (`crates/platform-
 embassy/src`, `crates/firmware/{src,build.rs,link,.cargo}`, `crates/board`,
-`tools/*`, `tools/ci/kapilar.sh`); there is no root `.cargo/config.toml`.
+`tools/*`, `tools/ci/gates.sh`); there is no root `.cargo/config.toml`.
 H7 facts come from `stm32-metapac` 21.0.0's chip metadata for the
 STM32H757ZI (the data embassy-stm32 0.6.0 is built on, generated from ST's
 CubeMX database) and from embassy-stm32 0.6.0's sources; they are to be
@@ -104,8 +104,8 @@ bit positions moved into data; "per family" means a second implementation.
 | `crates/firmware/src/{main,mag}.rs` | status texts "bus is not i2c1..3" | the H757 has I2C4 (the Cube's internal compass) |
 | `crates/board/src/lib.rs:157`, `mcu.rs:104`, `lint.rs` (DMA solver) | `DmaSlot { dma, stream, channel 0..7 }`; `gpio_dma` "STM32F4: DMA2 only"; every SPI bus and every DShot output needs fixed DMA slots | a DMAMUX form: any stream of the controllers the table names, with a request number (schema S1) |
 | `crates/board/src/board.rs` | no power switches, no idle chip selects, no SDMMC, no FRAM kind, no memory regions | the Cube needs all of them to read a sensor (board file header) |
-| `tools/ci/kapilar.sh:27-30,173-213` (`boyut`) | budget 1 MB / 128 KB (F405), one firmware build, sections `.vector_table/.text/.rodata/.data`, RAM `.data/.bss/.uninit` | per-MCU budgets from the MCU table; extra RAM sections (`.dtcm`, `.dma`) counted |
-| `tools/ci/kapilar.sh:215-252`, `tools/hotpath` | one baseline (`baseline.txt`, root `TIM6_DAC`), "the default board"; `HOTPATH_BOARDS` against the same baseline | a baseline per MCU (Decision 5) |
+| `tools/ci/gates.sh:27-30,173-213` (`size`) | budget 1 MB / 128 KB (F405), one firmware build, sections `.vector_table/.text/.rodata/.data`, RAM `.data/.bss/.uninit` | per-MCU budgets from the MCU table; extra RAM sections (`.dtcm`, `.dma`) counted |
+| `tools/ci/gates.sh:215-252`, `tools/hotpath` | one baseline (`baseline.txt`, root `TIM6_DAC`), "the default board"; `HOTPATH_BOARDS` against the same baseline | a baseline per MCU (Decision 5) |
 | `tools/sizecheck` | a stub ("not implemented yet") | nothing |
 | book (`guides/flash`, F15 notes) | dfu-util to `0x08000000` and the image to `0x080E0000` | the Cube is flashed through its bootloader (Decision 7) |
 
@@ -143,7 +143,7 @@ vector-table alignment), without changing the F405 binary.
      `onewire`, `watchdog`). The F4 files stay where they are, untouched.
    - The H7 build is `OXI_BOARD=../../boards/cube-orange-plus.toml cargo
      build --release --no-default-features --features tier0,mcu-stm32h757
-     --target-dir target/stm32h757`, run by `kapilar.sh` (Cargo cannot
+     --target-dir target/stm32h757`, run by `gates.sh` (Cargo cannot
      pick a feature from an environment variable; the script reads the
      board's `mcu`, `build.rs` checks it).
 
@@ -168,12 +168,12 @@ vector-table alignment), without changing the F405 binary.
    package that adds the features and the H7 directory (BC7c) is accepted
    only if the F405 `.bin` from `llvm-objcopy -O binary` is byte for byte
    the one before (as BC2 did), `hotpath` passes on the unchanged
-   `baseline.txt`, and `boyut` reads the same flash and RAM."
+   `baseline.txt`, and `size` reads the same flash and RAM."
 
    *Amended 2026-11-24 (owner, DL66):* BC7c and every later MCU-family
    package are accepted when the F405 build passes `hotpath` on the
    existing `baseline.txt` without rewriting it, stays inside the size
-   budget (`boyut`), and has the same function set (names and sizes). The
+   budget (`size`), and has the same function set (names and sizes). The
    `.bin` need not be byte-identical: no second family can meet that,
    because the `mcu-*` feature changes the crates' metadata hashes and
    with them the link order (Decision 1, amendment). Measured on BC7c
@@ -199,7 +199,7 @@ vector-table alignment), without changing the F405 binary.
    objdump shows no `vmul.f64` without it) is a separate, measured
    package (BC7 after the end point): IEEE-754 results are the same in
    software and hardware, which keeps replay (ADR-0006), and it is the
-   first per-family rustflag, passed by `kapilar.sh` with `--config`
+   first per-family rustflag, passed by `gates.sh` with `--config`
    because `.cargo/config.toml` keys on the triple both families share.
    P7 starts without it, so the core's part of the step compiles to the
    same instructions on both MCUs.
@@ -325,8 +325,8 @@ Each package lands alone; the F405 binary stays identical throughout.
 |---|---|---|---|
 | BC7a | This ADR, `mcu/stm32h757.toml`, partial `boards/cube-orange-plus.toml` | the survey; the data the schema carries | `boardlint`, `docs` |
 | BC7b | Schema S1 (host): MCU `family`, `embassy_chip`, `vector_table_align`, `[[memory]]`, peripheral bases for the shared modules, the DMAMUX form (`dma_mux`, request numbers, stream pool); board power switches, idle chip selects, `supply`, FRAM kind; lint and image tags for them (optional, absent on the F405 boards). The Cube file completed: SPI buses, both ICM-42688-P, power switches, idle selects, AUX outputs | F405 images byte-identical (a test compares), the Cube passes, new invalid-board tests fail as meant | `boardlint`, `test` |
-| BC7c | Build plumbing: `mcu-*` features, chip feature out of `platform-embassy`, `build.rs` checks, `#[path]` skeleton for `h7/`, family constants generated from the table, `kapilar.sh` builds both (done 2026-11-24, "BC7c notes") | ~~F405 `.bin` byte-identical,~~ (superseded by DL66: a feature moves the link order) F405 hotpath on the unchanged baseline, size in budget, same function set; the H7 firmware type-checks (`cargo check`) | `boyut`, `hotpath`, a new `h7` build step |
-| BC7d | H7 platform on the host: clock and power setup (direct SMPS, 400 MHz), `init_primary`, GPIO/TIM/IWDG/reset decode through the shared modules, USART v4 + DMAMUX RX, I2C v2, SPI v4, `memory.x` from the table (AXI SRAM, DTCM stack), M4 park stub, VTOR, I-cache, DWT unlock (done 2026-11-24 for the H743, "BC7d notes"; the H757 parts, direct SMPS, `init_primary` and the M4 park stub, wait for P8) | the H7 firmware links; its size is in budget; unit tests for the data-driven parts (reset decode, DMAMUX channel index, register offsets against the metadata) | `boyut` (H7 budget), `test` |
+| BC7c | Build plumbing: `mcu-*` features, chip feature out of `platform-embassy`, `build.rs` checks, `#[path]` skeleton for `h7/`, family constants generated from the table, `gates.sh` builds both (done 2026-11-24, "BC7c notes") | ~~F405 `.bin` byte-identical,~~ (superseded by DL66: a feature moves the link order) F405 hotpath on the unchanged baseline, size in budget, same function set; the H7 firmware type-checks (`cargo check`) | `size`, `hotpath`, a new `h7` build step |
+| BC7d | H7 platform on the host: clock and power setup (direct SMPS, 400 MHz), `init_primary`, GPIO/TIM/IWDG/reset decode through the shared modules, USART v4 + DMAMUX RX, I2C v2, SPI v4, `memory.x` from the table (AXI SRAM, DTCM stack), M4 park stub, VTOR, I-cache, DWT unlock (done 2026-11-24 for the H743, "BC7d notes"; the H757 parts, direct SMPS, `init_primary` and the M4 park stub, wait for P8) | the H7 firmware links; its size is in budget; unit tests for the data-driven parts (reset decode, DMAMUX channel index, register offsets against the metadata) | `size` (H7 budget), `test` |
 | BC7e | Boot on the Cube: packer (image after the firmware, `.apj` with board id 1063; as built: the image at sector 6, board id 140, "BC7e notes"), reboot-to-bootloader by the RTC hold value, LED, watchdog and reset cause, USB CDC MAVLink heartbeat and boot STATUSTEXT, control loop running without sensors (arming refused) | **boots on the Cube, MAVLink over USB**; the hold handshake; the bootloader facts confirmed | `hotpath` baseline-stm32h757 written; owner's bench |
 | BC7f | Sensors: power switches and idle chip selects from the image, ICM-42688-P on SPI4 read in the control loop, rotation measured on the bench, external compass on I2C1/2 with the existing drivers, GNSS on GPS1 by USART v4 DMA | **sensors read** (WHO_AM_I, samples in telemetry, IMU temperature) | `hotpath` (H7) updated with the reason; bench |
 
@@ -559,16 +559,16 @@ What the package built, and where it differs from the text above.
    (an H7 stub returning embassy's defaults), the TIM6 clock enable
    (`APB1LENR` on the H7) and the F4 flash accelerator. `params.rs`: the
    size assertion above (DL63).
-6. **Gate `h7`** (`tools/ci/kapilar.sh`, after `hotpath`): for
+6. **Gate `h7`** (`tools/ci/gates.sh`, after `hotpath`): for
    `cube-orange` (or `H7_BOARDS`) it reads the board's `mcu` and runs
    `OXI_BOARD=../../boards/<board>.toml cargo check --release
    --no-default-features --features tier0,mcu-<mcu> --target-dir
    target/<mcu>`. A check, not a build: the link layout is still
    `link/memory.x` (the F405's) for every MCU, and the H7's `memory.x`
    from the table is BC7d's, so an H7 link before then means nothing. Like
-   `boyut` and `hotpath` it fails inside `.claude/worktrees/*` (DL65).
+   `size` and `hotpath` it fails inside `.claude/worktrees/*` (DL65).
 7. **The F405 keeps its code, not its bytes.** The four F405 `.bin`
-   (default, `geprc-f405-hd`, `crazyflie-2-1`, `ornek-f405`) differ from
+   (default, `geprc-f405-hd`, `crazyflie-2-1`, `example-f405`) differ from
    the ones built from `main` (same path, same size, 328080 B in the
    worktree copy), and every function has the same name and size: the
    new features and the new build script change the crates' metadata
@@ -1094,7 +1094,7 @@ Seen in the same run, not addressed here:
 
 Decision-log rows DL311..DL313. Not tried on the board; written from the
 ICM-20948 datasheet (DS-000189) and checked against PX4's behaviour
-(reading log in `docs/temiz-oda-politikasi.md`).
+(reading log in `docs/clean-room-policy.md`).
 
 The Cube Orange's own compass is the AK09916 inside the ICM-20948 on
 SPI4 (`imu1`, chip select PE4). It is not on the SPI bus: it hangs off

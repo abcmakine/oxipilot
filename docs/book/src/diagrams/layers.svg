@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- Layers and the dependency rule. Hand-written; checked against the
      Cargo.toml files of the workspace (2026-11-21), ADR-0003, ADR-0004,
-     ADR-0010 and the bagimlilik gate of tools/ci/kapilar.sh. -->
+     ADR-0010 and the deps gate of tools/ci/gates.sh. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 712" width="960" height="712" role="img" aria-labelledby="t d" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
   <title id="t">Oxipilot layers and the dependency rule</title>
   <desc id="d">The ground station talks to the vehicle over MAVLink 2 only. The firmware, sim-runner and the host tools run the core. The core crates depend on nothing below them; the platform-side crates use core-types and the interfaces; the core never depends on oxi-hal, platform crates or Embassy.</desc>
@@ -28,7 +28,7 @@
   <rect x="1" y="1" width="958" height="710" rx="12" fill="#f8fafc" stroke="#64748b" stroke-width="2"/>
 
   <text x="24" y="34" class="t">Layers and the dependency rule</text>
-  <text x="24" y="54" class="sub">Arrows point from a crate to what it may depend on (ADR-0003, ADR-0010; gate bagimlilik).</text>
+  <text x="24" y="54" class="sub">Arrows point from a crate to what it may depend on (ADR-0003, ADR-0010; gate deps).</text>
 
   <!-- Ground station -->
   <rect x="330" y="68" width="300" height="52" rx="8" fill="#e2e8f0" stroke="#475569" stroke-width="1.5"/>

@@ -2,7 +2,7 @@
 # ADR-0040: The whole of Oxipilot is BSD-3-Clause
 
 **Status:** Accepted (2026-11-24, owner; decision-log row DL56).
-Supersedes [ADR-0004](0004-lisans-katmanlari.md). Carried out in one
+Supersedes [ADR-0004](0004-license-layers.md). Carried out in one
 change: SPDX headers, manifests, the licence text, the policy, the gates.
 
 ## Context
@@ -18,7 +18,7 @@ change: SPDX headers, manifests, the licence text, the policy, the gates.
   microseconds and has its own `ResetCause` (ADR-0010), the simulation
   models carry their own vector types, and every tool that touches the
   core or the log schema had to be GPL (`logdec` was an open licence
-  question on the roadmap, G7). The `bagimlilik` gate checked the
+  question on the roadmap, G7). The `deps` gate checked the
   direction.
 - A plugin linked to a GPLv3 core is a derivative work; the policy listed
   a linking exception, to be written by a lawyer, as an open item. GPLv3
@@ -42,7 +42,7 @@ change: SPDX headers, manifests, the licence text, the policy, the gates.
    GPL text are removed.
 3. **Every source file's first line is
    `SPDX-License-Identifier: BSD-3-Clause`**, and every manifest says
-   `license = "BSD-3-Clause"`. The `lisans` gate checks both, and that
+   `license = "BSD-3-Clause"`. The `licence` gate checks both, and that
    the root `LICENSE` is the only licence text.
 4. **All rights stay with the project**, as before. Contributions still
    need the CLA (`CONTRIBUTING.md`). The copyright line of `LICENSE` is
@@ -53,9 +53,9 @@ change: SPDX headers, manifests, the licence text, the policy, the gates.
 5. **OxiDeck is not part of this decision.** The ground station is
    another repository with its own licence (ADR-0011).
 6. **The third-party dependency policy is unchanged**
-   (`docs/lisanslama.md` §3): the accepted and the rejected licences are
-   the same, and the `lisans` gate scans them as before.
-7. **The clean-room policy is unchanged** (`docs/temiz-oda-politikasi.md`).
+   (`docs/licensing.md` §3): the accepted and the rejected licences are
+   the same, and the `licence` gate scans them as before.
+7. **The clean-room policy is unchanged** (`docs/clean-room-policy.md`).
 
 ## Alternatives not chosen
 
@@ -87,7 +87,7 @@ change: SPDX headers, manifests, the licence text, the policy, the gates.
   whoever received them; this decision covers what is published from
   this change on.
 - **The rule "an Apache-2.0 crate cannot depend on a GPL crate" is
-  gone**, and so is its check in the `bagimlilik` gate. **The
+  gone**, and so is its check in the `deps` gate. **The
   architectural rule stays**: the core cannot see the HAL, the platform
   or Embassy (ADR-0003), checked by the same gate. The code that the
   licence rule shaped is not changed by this ADR: the HAL keeps `u64`
