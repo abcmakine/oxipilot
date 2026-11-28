@@ -1,6 +1,6 @@
 # ADR-0009: Tiered capability profiles (Tier 0/1/2)
 
-**Status:** Accepted. Note (2026-11-19, ADR-0030): the control row's "INDI" is now PX4's rate PID in the cascade; the tier split itself stands.
+**Status:** Accepted. Note (2026-11-19, ADR-0030): the control row's "INDI" is now PX4's rate PID in the cascade; the tier split itself stands. Note (2026-11-27, ADR-0047): the driver tiers (`tier`, `tier0`/`tier1` features) are gone since DM2 (DL333); the board file chooses the drivers.
 **Date:** 2026-09-10
 
 ## Context

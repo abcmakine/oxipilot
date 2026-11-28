@@ -9,7 +9,7 @@ ADR-0022 (values the core writes), ADR-0026 (`hotpath`), ADR-0027 (the
 OSD's own table), ADR-0034 (the two-slot store), ADR-0041 E7 (the
 estimator's parameters) and DL71 (parameters of a vehicle class that is
 not built do not exist). PM1 is implemented (part 11, DL160 to DL165),
-PM2 too (part 12, DL200 to DL207).
+PM2 too (part 12, DL200 to DL207). PM5's message part (`COMPONENT_METADATA` and the general metadata CRC) was done by ADR-0048 AO1 (DL337); PM3, PM4, PM6 and the rest of PM5 are open.
 
 **The owner's request (2026-11-25, translated).** When parameters are
 coded in one place and the functions that use them in another, a

@@ -4,7 +4,7 @@
 **Status:** Accepted (2026-11-27, by the owner, with the three open
 questions answered as proposed: see "Owner's answers" at the end;
 written by a worker session for the coordinator; decision-log row
-DL324). Design and staged plan only; no code is changed. Records two owner decisions of
+DL324). Written as design and staged plan; done since: DM1 (PR 112, DL328 to DL330) and DM2 (PR 114, DL333 to DL336); DM3 to DM9 open. Records two owner decisions of
 2026-11-27: driver selection "PX4's method" and the driver model "PX4's
 logic". Replaces the driver `tier` of ADR-0007's consequences and of
 `crates/drivers/manifest.toml`; keeps ADR-0007's enum dispatch. Touches

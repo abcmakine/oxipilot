@@ -32,8 +32,10 @@ that names the one it replaces; rows are not edited away.
 **Rules for the files (DL294).**
 
 1. Ids never change. A row goes into the file of its hundred, in id order,
-   and gets one line in the index below (id, date, who, the start of the
-   decision). A new hundred starts a new file and a new index section.
+   and gets one line in the index below (id, date, who, and the
+   decision: up to DL310 the start of the row, from DL311 a short summary
+   written with the row; a line names the rows its row corrects or
+   changes). A new hundred starts a new file and a new index section.
 2. A working session does not choose ids (DL300; until 2026-11-27
    the coordinator handed out blocks of ids, and an id that was not used
    stays unused, "not used" in the index). It writes `DL-new` in its row,
@@ -363,7 +365,7 @@ marked "not used" was not used on `main` when the log was split
 | DL310 | 2026-11-27 | Worker session cube-fram | on the H7 the cut-save text needs our open mark, not foreign data; "loaded from FRAM"; foreign data written only by the operator's Save ... |
 ## DL311 to DL399: [`decisions/dl-300-399.md`](decisions/dl-300-399.md)
 
-| Id | Date | Who | Decision (start of the row) |
+| Id | Date | Who | Decision (short summary) |
 |---|---|---|---|
 | DL311 | 2026-11-27 | Worker session | the AK09916 inside the ICM-20948 is read over SPI through the chip's I2C master, ... |
 | DL312 | 2026-11-27 | Worker session | the external compass comes first: the board's compass is published only while none ... |
@@ -387,7 +389,7 @@ marked "not used" was not used on `main` when the log was split
 | DL330 | 2026-11-27 | Worker | manifest sets `mag-small`, `mag-common`, `baro-common` (no MS5837); compass and barometer only; unused until DM2 ... |
 | DL331 | 2026-11-27 | Owner | actuator outputs the PX4 way: any output any function, per-output values, protocol per timer group, actuator metadata for OxiDeck (ADR-0048, accepted) ... |
 | DL332 | 2026-11-27 | Owner | ADR-0048 accepted: section 10 answered with every recommendation ... |
-| DL333 | 2026-11-27 | Worker | an image compiles its board file's chips and `[drivers] external` sets; tiers gone; host builds every driver (ADR-0047 DM2) ... |
+| DL333 | 2026-11-27 | Worker | an image compiles its board file's chips and `[drivers] external` sets; tiers gone (replaces DL224's `tier1` forwarding); host builds every driver (ADR-0047 DM2) ... |
 | DL334 | 2026-11-27 | Worker | `[bus.*] external` (I2C only), boardlint set checks; GEPRC `mag-small`, Cubes `mag-common` + `baro-common` (ADR-0047 DM2) ... |
 | DL335 | 2026-11-27 | Owner + worker | chips that change by batch: `type` then `alternatives`, probed by chip id at boot; GEPRC `baro0` dps310, bmp280 (ADR-0047 DM2) ... |
 | DL336 | 2026-11-27 | Worker | `hotpath` baseline rewritten once: fewer IMU variants in the GEPRC step, 2479 to 2319 insns (ADR-0047 DM2) ... |
@@ -399,5 +401,5 @@ marked "not used" was not used on `main` when the log was split
 | DL342 | 2026-11-28 | Owner | GEPRC outputs keep the common layout and default `MOT_REV`; motor test over USB on a propeller-less bench (bench GP6) ... |
 | DL343 | 2026-11-28 | Owner | rate integrator as PX4's rate loop: frozen while maybe landed, cleared only at disarm; ground wind-up kept ... |
 | DL344 | 2026-11-28 | Owner | corrects DL342: the GEPRC keeps its OUT1..4_FUNC 2/3/4/1, which match its wiring; the board file keeps the common layout ... |
-| DL345 | 2026-11-28 | Owner | GEPRC `ALLOC_AIRMODE` 0 (was 1): idle stays at `MOT_IDLE` on the ground (bench GP6) ... |
+| DL345 | 2026-11-28 | Owner | GEPRC `ALLOC_AIRMODE` 0 (was 1): idle stays at `MOT_IDLE` on the ground (bench GP6; changes DL82's props-off bench value of 1 for the GEPRC) ... |
 | DL346 | 2026-11-28 | Worker | `OUT_TIM1..8` protocol and rate per timer group, one DShot instance per rate, OneShot125 on APB1 timers (ADR-0048 AO3) ... |

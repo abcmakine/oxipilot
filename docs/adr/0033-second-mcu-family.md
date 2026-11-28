@@ -6,7 +6,7 @@ schema S1 on the host, see "BC7b notes"; BC7c: build plumbing, see
 "BC7c notes"; BC7d: the H7 platform, see "BC7d notes"; BC7e: boot under
 the shipped bootloader, "BC7e notes"; BC7f: sensors, "BC7f notes"; BC7g:
 the state a bootloader hands over, "BC7g notes", with the first start on
-the board on 2026-11-26). Stage P7 of
+the board on 2026-11-26; BC7h: the sensors answer on the Cube, "BC7h notes", DL231; BC7i: the board's own compass, "BC7i notes", DL312 to DL314). Stage P7 of
 ADR-0031. The bench board is a Cube Orange (STM32H743): see the note of
 2026-11-21 at the end.
 The bootloader decision (Decision 7, open questions 1 to 3, the packer and hand-over parts of BC7e) is superseded by ADR-0042 (own bootloader, OxiBoot; Accepted 2026-11-24, DL87).

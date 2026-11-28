@@ -1,6 +1,6 @@
 # ADR-0007: Driver dispatch uses an enum, not a vtable
 
-**Status:** Accepted
+**Status:** Accepted. Note (2026-11-27, ADR-0047): the manifest `tier` named below is gone (DM2, DL333); the board file chooses the drivers an image compiles. The enum dispatch stands.
 **Date:** 2026-09-10
 
 ## Context

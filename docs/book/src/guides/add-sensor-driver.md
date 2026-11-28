@@ -25,13 +25,21 @@ ADR-0007 (enum dispatch from a manifest).
    package top) and stamps the sample with the `t` it is given; it never
    reads a clock. "No new sample" is `DriverError::DataNotReady`, which
    the firmware does not count as an error.
-4. **Manifest.** An entry in `crates/drivers/manifest.toml`: `id` (stable,
-   lowercase, unique across families; board files name the driver by it),
-   `module`, `bus`, `tier` (0 goes into the F405 firmware). `build.rs`
+4. **Manifest.** A `[[chip]]` entry in `crates/drivers/manifest.toml`
+   (ADR-0047 DM1): `id` (stable, lowercase, unique across families; board
+   files name the driver by it), `module`, `buses` (`["spi"]`, `["i2c"]`)
+   and `measures` (`["accel", "gyro"]` is an IMU, `["baro"]` a barometer,
+   `["mag"]` a compass); `verified` once it ran on a board. There is no
+   `tier`: what an image compiles is chosen by its board file (DM2, see
+   [What an image compiles](../subsystems/drivers.md#what-an-image-compiles-adr-0047-dm2)).
+   A compass or barometer that a board should find on an external bus
+   also goes into the fitting `[set.*]` list (`mag-small`, `mag-common`,
+   `baro-common`). GNSS, RC and flash drivers stay in their family tables
+   (`[[gnss]]`, `[[rc]]`, `[[flash]]`, with `bus`). `build.rs`
    (`build/gen.rs`) turns the manifest into the family enum
-   (`ImuDevice`, `BaroDevice`, `FlashDevice`, ...), its `create(id, bus,
-   sensor)` and the forwarding trait implementation. Nothing is written by
-   hand.
+   (`ImuDevice`, `BaroDevice`, `MagDevice`, `FlashDevice`, ...), its
+   `create(id, bus, sensor)` and the forwarding trait implementation.
+   Nothing is written by hand.
 5. **Tests without hardware.** Replay the register sequence from the
    datasheet with the trace devices in `crates/drivers/src/trace.rs`
    (`mock` feature): the test fails when the driver deviates. Put the

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0015: Motor outputs, motor test, and RC arm and mode switches
 
-**Status:** Accepted (2026-11-14)
+**Status:** Accepted (2026-11-14). Extended by ADR-0048 (2026-11-27): `OUTn_FUNC` covers 16 outputs with motor codes 1..12 and per-group protocols (AO2, AO3); see book `subsystems/outputs.md`.
 
 ## Context
 The core numbers the quad-X motors by position and spin (index 0 front

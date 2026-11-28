@@ -15,9 +15,11 @@ kept identical in the core and in the simulator. Background:
    spin: +1 for a propeller turning counter-clockwise seen from above.
    List the motors in Betaflight's order for that frame, so a board wired
    for Betaflight works with the default output map. At most
-   `MAX_FRAME_MOTORS` (8) motors: the firmware drives at most 8 DShot
-   outputs (`platform_embassy::dshot::MAX_MOTORS`) and `OUTn_FUNC` exists
-   for 8 outputs.
+   `MAX_FRAME_MOTORS` (8) motors: one DShot driver drives at most 8
+   outputs (`platform_embassy::dshot::MAX_MOTORS`). `OUTn_FUNC` exists for
+   16 outputs and its motor codes go to 12 (ADR-0048 AO2; see
+   [Outputs](../subsystems/outputs.md)), but a frame table still has 8
+   motors at most.
 2. **Allocation.** Nothing to write: `MultirotorParams::effectiveness`
    builds the frame's effectiveness matrix from the table and
    `core_allocation::Mixer` inverts it at boot (ADR-0019). The tests in
