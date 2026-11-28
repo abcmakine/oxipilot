@@ -406,4 +406,4 @@ marked "not used" was not used on `main` when the log was split
 | DL347 | 2026-11-28 | Owner | ADR-0045 accepted: board mounting in the vehicle, code merged and used on the bench (GP1, GP1b) ... |
 | DL348 | 2026-11-28 | Owner | ADR-0033 accepted: second MCU family, BC7a to BC7i done; status line only ... |
 | DL349 | 2026-11-28 | Owner | changes DL293: `docs/packages/` removed; package notes go to the bench pages and the ADRs' status lines and notes sections ... |
-| DL-new-renames | 2026-11-28 | Owner | Turkish file, folder and gate names renamed to English: `gates.sh`, gates `fmt licence forbidden size scenarios deps`, docs, ADR-0000..0014 slugs, `example-f405` ... |
+| DL350 | 2026-11-28 | Owner | Turkish file, folder and gate names renamed to English: `gates.sh`, gates `fmt licence forbidden size scenarios deps`, docs, ADR-0000..0014 slugs, `example-f405` ... |
