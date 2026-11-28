@@ -254,7 +254,7 @@ const BENCH_MOTOR: f64 = 0.3;
 /// behind the rate (a loop at its stability limit). This is the bench
 /// cycle of the GEPRC props-off runs, in the form the analyser sees. The
 /// flown fixture no longer cycles since the yaw torque low-pass
-/// (DL-new-yawlpf).
+/// (DL353).
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,

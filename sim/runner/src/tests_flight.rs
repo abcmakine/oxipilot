@@ -1479,7 +1479,7 @@ fn the_learned_thrust_gain_survives_a_restart() {
     assert!(top2 < 3.5, "after restart: overshoot to {top2:.2} m");
 }
 
-/// The yaw torque's low-pass (DL-new-yawlpf). On the 3-inch vehicle, whose
+/// The yaw torque's low-pass (DL353). On the 3-inch vehicle, whose
 /// rotor momentum is large against its yaw inertia, a Stabilize hover kept a
 /// fast yaw limit cycle, with the motors swinging between idle and full and
 /// the vehicle turning at up to 4 rad/s. Filtered, the hover holds its yaw
