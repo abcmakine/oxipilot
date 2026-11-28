@@ -25,7 +25,6 @@ battery, GNSS, compass and its calibration) is the book's
 | GP2b | **Firmware watchdog under the PR 93 OxiBoot** (ADR-0042 OB4b step 4): a stuck loop trips the firmware's own watchdog and the boot text says `reset: watchdog`. Needs a bench command that stalls the loop. | USB only | GP2 (Done) |
 | GP4 | **OxiBoot first install without a power cycle.** The ROM loader's leave request after OxiBoot was written did not bring OxiBoot up; cause not established. | **WRITES**; a board to reinstall | OB4 notes, open 1; DL198 |
 | GP5 | **Safety switches, RC loss, ground-station arming, Land, LEDs, switch setup** (roadmap A3 to A6, A9, A10). `RC_KILL_CH` and `RC_RTL_CH` are 0 today. | battery, **MOTOR** for A4 | roadmap Phase A |
-| GP6 | **Motor test and `MOT_REV`** (roadmap A7) with every motor connected. | battery, **MOTOR** | roadmap A7 |
 | GP7 | **VTX** band, channel, power, pit mode (roadmap A8). | battery | roadmap A8 |
 | GP8 | **Battery** levels on a real discharge and `BAT_V_SCALE` set to 11.19 (it is 11.0); the board restarted once when the battery was plugged in with USB connected: repeat and note. | battery | roadmap B1, B2, "Where we are" |
 | GP9 | **Bidirectional DShot** (`MOT_BIDIR` 1): every ESC answers, per-motor speed in `ESC_STATUS`. | battery, **MOTOR** | roadmap B11 |
@@ -39,6 +38,7 @@ battery, GNSS, compass and its calibration) is the book's
 
 | Id | Check | Seen |
 |---|---|---|
+| GP6 | Motor test per output (ADR-0015), USB link with battery (22.3 V), propellers off, 8 % for 3 s, one owner yes per motor: every output ACCEPTED and spun. Seen by the owner: output 1 rear left counter-clockwise, 2 front left clockwise, 3 rear right clockwise, 4 front right counter-clockwise (in the ESC's printed M1..M4 order). That is the standard Betaflight layout mirrored, with every direction reversed: the stack seen from below or mounted reversed. Owner: follow the common layout, not this unit; `OUTn_FUNC` and `MOT_REV` left at their defaults. Arming with this mapping not seen | 2026-11-28 |
 | AO2 | Branch `feat/ao1-ao2-outputs` (40890c4), board image and firmware through OxiBoot: `MAV_CMD_REQUEST_MESSAGE` 397 answered ACCEPTED and `COMPONENT_METADATA` uri `general.json`, CRC 0x0406a5a3 (the build's); `motors 4`, DShot frames running, `SERVO_OUTPUT_RAW` 1000 on every output, 0 overruns, worst step 451 us. Motor test per output not run (needs battery, GP6) | 2026-11-27 |
 | DM2 | Branch `feat/dm2-board-driver-sets` (03026f7), board image and firmware through OxiBoot: the barometer probe (dps310, then bmp280, 0x76 then 0x77) found the DPS310: `baro dps310 99889 Pa`, err 0; loop 1 kHz, 0 overruns, worst 433 us. The BMP280 path is host-tested only | 2026-11-27 |
 | GP15 | DPS310 temperature: the barometer reads about 22 C below the IMU while the pressure is right. The driver does what the datasheet says (host test `coefficient_source_0x2e_selects_the_internal_sensor_and_compensates`); `COEF_SRCE` reads 0x2E, so the chip uses its internal sensor, which reads low on this unit. Closed by the owner: the test stays, no override | 2026-11-27 |

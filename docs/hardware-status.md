@@ -47,7 +47,7 @@ State of 2026-11-26, `main` at 78b1d78. Nothing has flown a real flight.
 | Heater | n/a | none: driven by the IO co-processor, which has no driver; its state was not looked at (BC7h) |
 | RC (CRSF) | ran 2026-11-26: 16 channels, link quality 100 % (roadmap) | never run |
 | Battery voltage | ran 2026-11-18 and 2026-11-26: 6S, 21.92 V; `BAT_V_SCALE` 11.19 fits the meter (roadmap B1) | never run |
-| Motor outputs (DShot), motor test | ran before 2026-11-21 (roadmap "bench-verified"); 2026-11-27 the AO2 output stage drives 4 DShot outputs, motors not spun (bench AO2) | 2026-11-27: AUX1..AUX6 driven at 1000 us disarmed (AO2, read back, no scope); motor test never run |
+| Motor outputs (DShot), motor test | ran before 2026-11-21 (roadmap "bench-verified"); 2026-11-27 the AO2 output stage drives 4 DShot outputs; 2026-11-28 motor test per output: all four spun on USB with battery, default mapping kept (bench GP6) | 2026-11-27: AUX1..AUX6 driven at 1000 us disarmed (AO2, read back, no scope); motor test never run |
 | Bidirectional DShot (`MOT_BIDIR` 1) | never run (roadmap B11) | never run |
 | ESC identification | ran: four Bluejay ESCs (roadmap) | never run |
 | Parameter store | ran: Save and reload (roadmap); two slots on this board not recorded | ran 2026-11-27 (PR 104): two slots in the FRAM, "loaded from FRAM"; `BRD_ROLL_OFF` saved and applied after a restart. A power cut during a Save: never run |
