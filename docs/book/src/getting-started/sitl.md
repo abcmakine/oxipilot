@@ -10,7 +10,7 @@ cargo run --release -p sim-runner -- --alt 10 --duration 3            # one flig
 cargo run --release -p sim-runner -- --duration 3 --log target/u.oxl # with an input-complete log
 cargo run --release -p replay -- target/u.oxl                         # re-run the log in the core
 cargo run --release -p sim-runner -- --scenario scenarios             # TOML regression scenarios
-bash tools/ci/kapilar.sh jsbsim                                       # flight in JSBSim (venv: target/simvenv)
+bash tools/ci/gates.sh jsbsim                                       # flight in JSBSim (venv: target/simvenv)
 ```
 
 Scenario exit codes: 0 passed, 1 failed, 2 invalid scenario; both 1 and 2
@@ -49,7 +49,7 @@ The **commanded** flight (ADR-0024 D2 option B, 2026-11-19): `RC_NEED`
 | ground station closed in the hover | loss seen 2.9 s after the close (3 s after the last heartbeat), landed in place, 0.65 m/s |
 | ground station silent from 2.5 s before the take-off | loss 3.00 s after the last heartbeat at 0.15 m in the climb, landed, 0.69 m/s |
 
-The same flights as TOML scenarios (`scenarios/gcs/`, the `senaryo`
+The same flights as TOML scenarios (`scenarios/gcs/`, the `scenarios`
 gate): `commanded_hop_and_land`, `link_loss_in_hover`,
 `link_loss_on_the_ground` (`command` and `gcs_link_up` / `gcs_link_down`
 events; [Testing](../contributing/testing.md#scenarios)).

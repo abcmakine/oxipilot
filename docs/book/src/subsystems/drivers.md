@@ -416,7 +416,7 @@ change.
 
 Twelve chips, all in `baro-common` (not in the F405 image), I2C only for now (the manifest's `other_buses`
 lists SPI where the chip has it), written from the datasheets and PX4's
-drivers (facts only; reading log in `docs/temiz-oda-politikasi.md`) and
+drivers (facts only; reading log in `docs/clean-room-policy.md`) and
 tested on the host against bus traces. None has run on a board. Chips
 that share a register map share a module; each keeps its own manifest id
 through a small submodule (`baro::lps::lps22hb`), a type alias of the

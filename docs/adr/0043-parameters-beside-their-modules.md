@@ -68,7 +68,7 @@ own words).
 
 ## 2. PX4's way, as read
 
-Files read are logged in `docs/temiz-oda-politikasi.md` (2026-11-25).
+Files read are logged in `docs/clean-room-policy.md` (2026-11-25).
 Behaviour and structure only; no code is taken.
 
 1. **Declared per module.** Each module has a YAML file beside its code
@@ -422,10 +422,10 @@ PM6 do not touch `core-autopilot/src/lib.rs` and can run beside E7.
 
 | Pkg | Content | Files | Tests | Gates | Done when |
 |---|---|---|---|---|---|
-| PM1 | `Group`, `Table`, `group!`, `table!` in `oxi-params`; `ParamDef.group`, `flags`; `encode`/`load` over `Table`; the `meta` feature; a fixture: today's table encoded to a file under `crates/params/tests/` (the "saved before the move" image) | `crates/params/src/*`, its tests, book `subsystems/parameters.md` | a group round-trips get/put; duplicate name, long name, default out of range fail to compile (`trybuild`-free: `compile_fail` doc tests); a table's flat index and name index agree; a saved image loads into a composed table; descriptions absent without `meta` | `bicim lint test nostd` | the macros exist with no user; `ParamSet` untouched |
+| PM1 | `Group`, `Table`, `group!`, `table!` in `oxi-params`; `ParamDef.group`, `flags`; `encode`/`load` over `Table`; the `meta` feature; a fixture: today's table encoded to a file under `crates/params/tests/` (the "saved before the move" image) | `crates/params/src/*`, its tests, book `subsystems/parameters.md` | a group round-trips get/put; duplicate name, long name, default out of range fail to compile (`trybuild`-free: `compile_fail` doc tests); a table's flat index and name index agree; a saved image loads into a composed table; descriptions absent without `meta` | `fmt lint test nostd` | the macros exist with no user; `ParamSet` untouched |
 | PM2 | The core's parameters move into groups in their modules' crates, **names unchanged**; `Params` composed by `table!`; `lib.rs` reads fields; index constants and the name-list test removed; `paramgen` on the new table | `crates/core-*/src/**/params.rs` (new), `core-autopilot/src/params.rs`, `lib.rs`, `tests.rs`, `tests_gcs.rs`, `crates/log` (tolerant decoder), `tools/paramgen`, `tools/replay`, `sim/runner` where it names indices, book `guides/add-parameter.md`, `reference/parameters.md` | the PM1 fixture loads with every value; an existing `.oxl` log replays bit-exact; every test passes; a log naming an unknown parameter decodes and says so | all 16 by the coordinator; `hotpath` baseline rewritten (reason: field access) | no `params::NAME` index constant is left in the core; possibly two sessions (groups of `core-control` and `core-failsafe` first, the rest second) |
-| PM3 | Platform parameters out of the core: `crates/platform-params`, groups in `drivers`, `board`, `log`; the firmware holds `PlatformParams`, serves it after the core's, writes both into the one record, `SERn_ALLOW` as a read-only group; the OSD's table built with `group!` | `crates/platform-params` (new), `crates/drivers`, `crates/board`, `crates/osd/src/settings.rs`, `crates/firmware/src/params.rs`, `main.rs` (one writer), `vtx.rs`, `bdshot.rs`, `mag.rs`, `battery.rs`, `motors.rs`, `tasks.toml` if a static changes | a table saved before PM3 loads into the two tables with every value; the MAVLink list is the same set of names; the store image round-trips | firmware area: `boyut hotpath h7 unsafe boardlint` (in the main checkout), plus `bicim lint test` | the core's log header holds only what the core reads; bench (coordinator): load, list and Save on the GEPRC F405 |
-| PM4 | Orphan notice and renames: `renamed` in `group!`, the STATUSTEXT, the boot status line | `crates/params`, `crates/firmware/src/params.rs`, book `subsystems/parameters.md` | a renamed parameter loads with its value converted; an unknown saved name is reported and dropped at the next Save | `bicim lint test`, firmware gates | bench: the five DL125 names, if still in a slot, are named at boot |
+| PM3 | Platform parameters out of the core: `crates/platform-params`, groups in `drivers`, `board`, `log`; the firmware holds `PlatformParams`, serves it after the core's, writes both into the one record, `SERn_ALLOW` as a read-only group; the OSD's table built with `group!` | `crates/platform-params` (new), `crates/drivers`, `crates/board`, `crates/osd/src/settings.rs`, `crates/firmware/src/params.rs`, `main.rs` (one writer), `vtx.rs`, `bdshot.rs`, `mag.rs`, `battery.rs`, `motors.rs`, `tasks.toml` if a static changes | a table saved before PM3 loads into the two tables with every value; the MAVLink list is the same set of names; the store image round-trips | firmware area: `size hotpath h7 unsafe boardlint` (in the main checkout), plus `fmt lint test` | the core's log header holds only what the core reads; bench (coordinator): load, list and Save on the GEPRC F405 |
+| PM4 | Orphan notice and renames: `renamed` in `group!`, the STATUSTEXT, the boot status line | `crates/params`, `crates/firmware/src/params.rs`, book `subsystems/parameters.md` | a renamed parameter loads with its value converted; an unknown saved name is reported and dropped at the next Save | `fmt lint test`, firmware gates | bench: the five DL125 names, if still in a slot, are named at boot |
 | PM5 | Metadata: `paramgen --json`, the CRC compiled in, `COMPONENT_METADATA` in `oxi-mavlink` and its handler in the firmware and `sim-runner`; inactive groups (`#[active]`) left out of the list | `tools/paramgen`, `crates/mavlink`, `crates/firmware/src/params.rs`, `sim/runner` | the JSON carries every field of section 6.1 (validated against MAVLink's schema if question 4 allows a copy); an inactive group is not listed and is settable by name; `param_count` matches the list | protocols: `nostd loom`; firmware gates; `docs` | OxiDeck can fetch the file by CRC from a local folder |
 | PM6 | OxiDeck (separate repository): sections 6.3 items 1 to 5 | `src-tauri/src/telemetry.rs`, `mavlink_link.rs`, `ui/js/vehicle.js`, `docs/contract.md` | metadata loader against a fixture; tuning page shows whatever the active group holds; fallback without metadata | OxiDeck's own | bench with the SITL and the GEPRC F405 (coordinator) |
 | later | Stage 2 of 6.2: FTP from flash, H7 first | | | | |
@@ -469,7 +469,7 @@ schema.
    by OxiDeck and cached by CRC, and no copy shipped inside OxiDeck.
    Also whether the project may keep a copy of MAVLink's metadata schema
    in the repository for the validation test (licence check by the
-   `lisans` gate's policy, `docs/lisanslama.md`). *Recommendation:
+   `licence` gate's policy, `docs/licensing.md`). *Recommendation:
    release assets; the schema copied only if its licence passes the
    policy, otherwise the test checks the fields we write.*
 
@@ -650,11 +650,11 @@ Decided while writing it (DL200 to DL207):
   333 260 to 318 504 B (-14 756: `.rodata` -12 028, the descriptions;
   `.text` -1 488; `.data` -1 240), RAM (data + bss) 101 772 to 99 708 B
   (-2 064: the tables of 4-byte fields instead of 8-byte values and a
-  pointer, in every copy). The `boyut` gate's own figures are the
+  pointer, in every copy). The `size` gate's own figures are the
   coordinator's.
 - **Not verified.** `hotpath` (the step's code changed: field loads in
   place of index, bounds check and tag test; its baseline is the
-  coordinator's to accept), `boyut` and `h7` in the main checkout; the
+  coordinator's to accept), `size` and `h7` in the main checkout; the
   parameter list over MAVLink on a board (no hardware in a worker
   session); the step's cycle count on the board.
 

@@ -21,7 +21,7 @@
 # Orange+ board files use, and for each pin only the signals they use plus
 # a few that show a conflict. A pin missing here is "not in the table", not
 # "not on the chip". No data is taken from another autopilot project's
-# target files (docs/temiz-oda-politikasi.md): which pins are listed follows
+# target files (docs/clean-room-policy.md): which pins are listed follows
 # the board files, every number is the metadata's.
 
 [mcu]

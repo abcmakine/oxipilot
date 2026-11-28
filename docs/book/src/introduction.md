@@ -60,7 +60,7 @@ repeated 70 % hops on 2026-11-21 tipped over during the ramp down. Since
 HL1 a hop that left the ground lands through Land (no fall), its rate
 integrator waits on the ground, and a clipped gyro is seen; whether that
 stops the tip-over is not yet seen on the vehicle. The control law is PX4's cascade (ADR-0030; INDI,
-ADR-0020, was removed); the gates run locally (`bash tools/ci/kapilar.sh`,
+ADR-0020, was removed); the gates run locally (`bash tools/ci/gates.sh`,
 GitHub Actions is off).
 
 | Phase 1 item | Status |

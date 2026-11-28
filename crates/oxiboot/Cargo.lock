@@ -84,6 +84,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "core-types"
+version = "0.0.1"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "core-vehicle"
+version = "0.0.1"
+dependencies = [
+ "core-types",
+ "libm",
+]
+
+[[package]]
 name = "cortex-m"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -535,6 +550,8 @@ dependencies = [
 name = "oxi-board"
 version = "0.0.1"
 dependencies = [
+ "core-types",
+ "core-vehicle",
  "libm",
  "serde",
  "toml",

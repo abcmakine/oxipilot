@@ -9,7 +9,7 @@ Sources. Oxipilot: `core_autopilot::params::DEFS` (through the generated
 page `docs/book/src/reference/parameters.md`, 97 parameters),
 `core_types::FlightMode`, `oxi_mavlink::custom_mode` and the firmware's
 HEARTBEAT. PX4: the parameter definition files (`*.yaml`) of the modules
-listed in the read log of `docs/temiz-oda-politikasi.md` (row of
+listed in the read log of `docs/clean-room-policy.md` (row of
 2026-11-24) and `src/modules/commander/px4_custom_mode.h`, in the shallow
 clone under `Desktop/referans`. Only names, units, defaults, ranges and
 enum values were read; no PX4 code or description text is copied. PX4
@@ -260,7 +260,7 @@ silently returns to its default on every board, so package 0 comes first.
 | 5 | **Withdrawn (DL68).** Mode slots: `RC_MODE1..6` to `COM_FLTMODE1..6` with PX4's values | `params.rs`, mode selection in `crates/core-autopilot/src/lib.rs`, book `subsystems/modes-and-failsafe.md`, ADR-0015 | 0, 1 |
 | 6 | **Withdrawn (DL68).** Failsafe and arming: `FS_HOLD_T`, `FS_DESCENT_VEL`, `DISARM_IDLE_T`, `RC_TIMEOUT_T`, `RTL_LOITER_T`, `RTL_CLIMB_VEL` renamed; `RC_NEED` to `COM_RC_IN_MODE` with its encoding; `COM_DL_LOSS_T`, `NAV_DLL_ACT`, `NAV_RCL_ACT` from today's fixed values; `ARM_POS_REQ` to `COM_ARM_WO_GPS`; `RID_REQUIRED` to `COM_ARM_ODID` | `params.rs`, `crates/core-autopilot/src/lib.rs` (one writer), `tests_gcs.rs`, `tests_fence.rs`, `crates/firmware/src/main.rs` (ground-station heartbeat check), `scenarios/gcs/*.toml` | 0 |
 | 7 | **Withdrawn (DL68).** Battery: thresholds as state of charge (`BAT_LOW_THR`, `BAT_CRIT_THR`, `BATn_V_EMPTY`, `BATn_V_CHARGED`), `BAT_CRIT_ACT` to `COM_LOW_BAT_ACT` values, `BAT_CELLS` to `BATn_N_CELLS` | `params.rs`, `crates/core-autopilot/src/battery.rs`, `crates/firmware/src/battery.rs`, ADR-0023, book `subsystems/battery.md` | 0; owner decision on the cell count |
-| 8 | Defaults: the D rows whose only difference is a default (tilt, rates, expo, `RTL_RETURN_ALT` 10 vs 60 m, `MC_AIRMODE`, filter cutoffs, `MOT_IDLE`) | `params.rs` only, then `senaryo` and `jsbsim`: scenarios tuned to today's defaults may move | owner decision per row; a hobby-sized default can stay with a decision-log row |
+| 8 | Defaults: the D rows whose only difference is a default (tilt, rates, expo, `RTL_RETURN_ALT` 10 vs 60 m, `MC_AIRMODE`, filter cutoffs, `MOT_IDLE`) | `params.rs` only, then `scenarios` and `jsbsim`: scenarios tuned to today's defaults may move | owner decision per row; a hobby-sized default can stay with a decision-log row |
 | 9 | The five application-side rows: `BENCH_PROFILE`, `FRAME_TYPE` (against `CA_*` geometry), `STAB_YAW_HOLD`, `BAT_DET_V`, `TKO_ALT_MAX` (against `MIS_TAKEOFF_ALT`) | a decision first, no code | - |
 | 10 | Estimator to EKF2, with `EKF_DRAG` to `EKF2_MCOEF` / `EKF2_DRAG_CTRL` | its own package line (DL59) | - |
 

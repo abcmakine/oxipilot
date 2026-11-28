@@ -22,7 +22,7 @@
 //!   simulated time.
 //!
 //! Written from protocol behaviour noted under the clean-room policy
-//! (`docs/temiz-oda-politikasi.md`, 2026-11-17 "ESC passthrough
+//! (`docs/clean-room-policy.md`, 2026-11-17 "ESC passthrough
 //! research"); no code was copied.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]

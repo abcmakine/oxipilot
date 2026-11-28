@@ -112,7 +112,7 @@ Background: [Parameters and storage](../subsystems/parameters.md).
 | Two parameters with one name, in a group or across the table | build (a `const` check in `table!`) |
 | A number without a range, a `bool` with one, a type other than `f32`/`i32`/`bool` | build (`group!`) |
 | Reference page not regenerated | `docs` (`paramgen --check`) |
-| Table too large for the store | `boyut` (firmware build fails on the assertion) |
+| Table too large for the store | `size` (firmware build fails on the assertion) |
 | Log header too large | `test` (`crates/log`) |
 | Step's code moved | `hotpath` (baseline) |
 

@@ -104,7 +104,7 @@
 //! `heading_good_for_control`).
 //!
 //! This module was written from scratch; no code was taken from reference
-//! implementations (`docs/lisanslama.md` §3). Source: only published
+//! implementations (`docs/licensing.md` §3). Source: only published
 //! mathematics (Barrau & Bonnabel, "The Invariant Extended Kalman Filter as a
 //! Stable Observer", 2017; Hartley et al., "Contact-Aided Invariant Extended
 //! Kalman Filtering for Robot State Estimation", 2020) and the derivation above.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Fixture of the lisans gate's self-test (tools/ci/kapilar.sh, DL240): not a
+# Fixture of the licence gate's self-test (tools/ci/gates.sh, DL240): not a
 # real lock file. One entry per verdict of tools/ci/licence.awk; the
 # manifests it reads are under registry/ beside this file.
 version = 4

@@ -4,7 +4,7 @@
 //! Written from the Bosch datasheet (BST-BMP581-DS004) and PX4's
 //! `bmp581` driver (BSD-3-Clause, read for facts only: registers, ids,
 //! measurement times). No code was taken (clean room; reading log in
-//! `docs/temiz-oda-politikasi.md`).
+//! `docs/clean-room-policy.md`).
 //!
 //! The chip compensates itself: temperature is 24 bit two's complement in
 //! 1/65536 °C, pressure 24 bit unsigned in 1/64 Pa, so there is no

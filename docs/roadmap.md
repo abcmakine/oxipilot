@@ -37,14 +37,14 @@ today; the other vehicle classes (Phase F) are later (ADR-0046).
    owner takes it up again.
 
 Before any flight on either board: the anti-windup fix and the `RATE_*_I`
-defaults decided from `senaryo` and `jsbsim` (DL291).
+defaults decided from `scenarios` and `jsbsim` (DL291).
 
 ## Where we are
 
 State of 2026-11-26. Per board, with sources, in `docs/hardware-status.md`.
 
 - Nothing has flown a real flight. The control law is PX4's cascade
-  (ADR-0030). The gates run locally (`bash tools/ci/kapilar.sh`); GitHub
+  (ADR-0030). The gates run locally (`bash tools/ci/gates.sh`); GitHub
   Actions is off.
 - **GEPRC F405** (ICM-42688-P, DPS310, CRSF, DShot, on-board log,
   parameters in flash, watchdog, board image): starts through OxiBoot
@@ -170,7 +170,7 @@ decisions D1..D8 are in ADR-0024.
 |---|---|---|---|
 | CF0 | Feasibility study, BMI088 and BMP388 drivers, `oxi-crtp` (syslink framing, CRTP codec, commander setpoint) | ADR-0024 written; drivers and crate host-tested. Done 2026-11-18 (host only) | code |
 | CF1 | Owner answers D1..D8; the model, radio (Crazyradio or BLE only) and decks known | Answers in ADR-0024. D1..D8 answered 2026-11-18 (accepted with the recommendations); the model, radio and decks are still to be confirmed on the borrowed vehicle | owner |
-| CF2 | Board schema: `brushed` protocol and `pwm_hz`, `syslink` UART function with its flow-control pin; `boards/crazyflie-2-1.toml` (and `-bl`) | boardlint green with the Crazyflie boards; the GEPRC image byte-identical. Done 2026-11-18 for the 2.1 (host only): also `flow_pull_up`, `baud`, `app_offset`, `loop_hz`, `[led.*]`, optional image records (version stays 4); GEPRC and `ornek-f405` images byte-identical; `-bl` not added (clock source and DShot pull-up unconfirmed) | code |
+| CF2 | Board schema: `brushed` protocol and `pwm_hz`, `syslink` UART function with its flow-control pin; `boards/crazyflie-2-1.toml` (and `-bl`) | boardlint green with the Crazyflie boards; the GEPRC image byte-identical. Done 2026-11-18 for the 2.1 (host only): also `flow_pull_up`, `baud`, `app_offset`, `loop_hz`, `[led.*]`, optional image records (version stays 4); GEPRC and `example-f405` images byte-identical; `-bl` not added (clock source and DShot pull-up unconfirmed) | code |
 | CF3 | Link variant at 0x08004000 (D1) | Image builds, VTOR set, boot CRC over the right range; size row in work-packages. Done 2026-11-18, build only: `OXI_BOARD=<board.toml>` moves the link by the board's `app_offset` (`build.rs`, `link/memory.x`), VTOR and the boot CRC follow `layout.rs`, a mismatching image is a boot fault; never flashed | code |
 | CF4 | IMU on I2C, syslink task (flow control, battery, RSSI, `RcInput` from setpoints and MANUAL_CONTROL), MAVLink over CRTP (D4) | Task logic host-tested; firmware builds. Done 2026-11-18 on the host, build only: `oxi_crtp::link` (session) and `oxi_crtp::tunnel` (port 10, 18-byte pieces, as OxiDeck's BLE plan) host-tested; firmware `syslink.rs` task, MAVLink on a `Transport` (USB or radio), `MANUAL_CONTROL` as virtual sticks when no receiver runs, battery over syslink into the existing battery path, I2C IMU in `setup_imu` with the bus shared with the loop; commander setpoints not mapped (MAVLink sticks instead); brushed battery compensation done after it (2026-11-18, see CF5); the board sends its height (`LOCAL_POSITION_NED`, 5 Hz, USB and radio, only with a valid height; radio telemetry about 655 B/s) and takes `SET_MODE` as `DO_SET_MODE`; the loop at the board's `loop_hz` moved to the next step and done there 2026-11-18 (host and build only: 500 or 1000 Hz from the board file, every step divisor rate-aware, GEPRC unchanged at 1 kHz); never run on a vehicle | code |
 | CF5 | Brushed PWM output (2.1+) / DShot on TIM2 (brushless) | Duty mapping, battery compensation and safe states host-tested. Brushed part done 2026-11-18 on the host: `oxi_drivers::esc::brushed` (duty, timer period, tested), `platform_embassy::pwm` (build only), chosen by the image's protocol; battery compensation done 2026-11-18 on the host (duty x cells x 4.2 V / filtered voltage, 1..1.3, none without a plausible voltage, no parameter; `THR_GAIN`, `THR_HOVER` since ADR-0030, keeps the full-pack value), never on a motor; brushless open | code |
@@ -250,7 +250,7 @@ Goal: other people can use it. Runs partly in parallel with C and D.
 | E9 | Driver set | SBUS, BMP280 on hardware, an I2C IMU and an SPI barometer (firmware types allow both buses) | code, board |
 | E10 | In-air restart policy | Decision and ADR: what happens after a watchdog reset in flight | owner, code |
 | E11 | HIL bench | `platform-hil` runs the firmware against the simulator | code, owner |
-| E12 | Firmware build in CI | The F405 image is built and size-checked on every PR. State 2026-11-26: built and size-checked by the local gates `boyut` (F405) and `h7` (H743), run by the coordinator before a merge; not on every PR by a machine, since GitHub Actions is off (2026-11-20) | code |
+| E12 | Firmware build in CI | The F405 image is built and size-checked on every PR. State 2026-11-26: built and size-checked by the local gates `size` (F405) and `h7` (H743), run by the coordinator before a merge; not on every PR by a machine, since GitHub Actions is off (2026-11-20) | code |
 | E13 | Translate the project plan | `docs/plan/project-plan.md` in English. Done: the file is in English (seen 2026-11-26) | code |
 | E14 | ESC identification (ADR-0018) | On a ground-station command each ESC is asked over its motor wire (bootloader, read-only) and reported: firmware family, version, layout, MCU, one line per ESC; arming blocked during it and 5 s after; checked with a battery (bench procedure in the ESC link page) | code, board |
 | E15 | Stock ESC tools over USB (ADR-0018) | esc-configurator and the AM32 configurator read and write ESC settings through our USB port (MSP 4-way passthrough); interlocks reviewed for writes | code, board |

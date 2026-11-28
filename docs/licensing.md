@@ -2,7 +2,7 @@
 
 Technical mistakes can be fixed; license mistakes cannot. This file is binding
 policy. Rationale for the decision: [ADR-0040](adr/0040-bsd-3-clause.md),
-which supersedes [ADR-0004](adr/0004-lisans-katmanlari.md) (two layers:
+which supersedes [ADR-0004](adr/0004-license-layers.md) (two layers:
 a GPL core with a commercial licence, Apache-2.0 interfaces).
 
 ## 1. One licence
@@ -27,12 +27,12 @@ syntax of the file's language):
 // SPDX-License-Identifier: BSD-3-Clause
 ```
 
-Every manifest says `license = "BSD-3-Clause"`. The `lisans` gate checks the
+Every manifest says `license = "BSD-3-Clause"`. The `licence` gate checks the
 headers, the manifests and the licence file.
 
 There is no licence direction between crates any more. The dependency rule
 that remains is architectural: the core cannot see the HAL, the platform or
-Embassy (ADR-0003, gate `bagimlilik`).
+Embassy (ADR-0003, gate `deps`).
 
 The ground station OxiDeck is another repository with its own licence
 (ADR-0011); this policy does not cover it.
@@ -45,14 +45,14 @@ The ground station OxiDeck is another repository with its own licence
   copyright of those parts would not be with the project, and another
   holder's notice would be carried permanently.
 - All are read **only as reference architecture**. See the
-  [clean-room policy](temiz-oda-politikasi.md).
+  [clean-room policy](clean-room-policy.md).
 
 ## 3. Third-party dependencies
 
 Accepted: MIT, Apache-2.0, BSD-2/3, Unicode, Zlib, ISC.
 Rejected: GPL, LGPL, AGPL, MPL and all commercially restricted licenses.
 
-This rule is scanned by the `lisans` gate. If a GPL/LGPL dependency comes in,
+This rule is scanned by the `licence` gate. If a GPL/LGPL dependency comes in,
 the build breaks; an exception requires writing an ADR.
 
 Deliberate choices:
@@ -72,7 +72,7 @@ the date fetched, the SHA-256, the version and validity, and the
 publisher's own statement of its terms with that statement's URL. It is
 listed here and gets a decision-log row. Accepted: public domain and the
 dependency licences above; data under terms that restrict redistribution
-or use is not committed. The `lisans` gate does not scan data files; the
+or use is not committed. The `licence` gate does not scan data files; the
 generated Rust source derived from them carries the project's SPDX header
 and names the data's origin in its header comment.
 

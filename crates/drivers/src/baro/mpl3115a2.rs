@@ -4,7 +4,7 @@
 //! Written from the NXP datasheet (MPL3115A2 rev 4) and PX4's
 //! `mpl3115a2` driver (BSD-3-Clause, read for facts only: registers, the
 //! one-shot use, the conversion time). No code was taken (clean room;
-//! reading log in `docs/temiz-oda-politikasi.md`).
+//! reading log in `docs/clean-room-policy.md`).
 //!
 //! The chip compensates itself. Its own continuous mode steps at one
 //! second or slower, so it is used one shot at a time: setting `OST` in

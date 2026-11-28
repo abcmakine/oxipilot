@@ -20,7 +20,7 @@ simulator: `sim-runner --external`.
 
     cargo run --release -p replay -- target/jsbsim.oxl --tol 0
 
-Or with a single command, as in CI: `bash tools/ci/kapilar.sh jsbsim`.
+Or with a single command, as in CI: `bash tools/ci/gates.sh jsbsim`.
 
 Profile: 5 s on the ground → arm → climb to 5 m in PositionHold → hold 15 s → descend → disarm.
 `--expect-hover` criteria: 80% of the target altitude, hold deviation < 0.5 m, horizontal < 1 m,
@@ -30,7 +30,7 @@ tilt < 5°, touchdown speed < 2 m/s, disarmed at the end.
 
 The files in this directory are BSD-3-Clause, like the rest of the repository. JSBSim is LGPL-2.1 and runs as a **separate process**,
 talking over UDP; it does not enter any Oxipilot crate as a dependency
-(docs/lisanslama.md §3 is not affected).
+(docs/licensing.md §3 is not affected).
 
 ## Limits
 

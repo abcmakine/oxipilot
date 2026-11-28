@@ -4,7 +4,7 @@
 # Counts, per core crate, the lines the panic lints of clippy would flag
 # (binding rule 6, "no panics in the core"; DL245). It measures; it is not a
 # gate. The `lint` gate denies the lints that count zero here
-# (PANIC_LINTS_DENIED in tools/ci/kapilar.sh); this script says which lint
+# (PANIC_LINTS_DENIED in tools/ci/gates.sh); this script says which lint
 # can join that list next.
 #
 #     bash tools/ci/panic-lints.sh          # table on stdout, also written

@@ -4,7 +4,7 @@
 //! Written from the datasheet MS5837-30BA and PX4's `ms5837` driver
 //! (BSD-3-Clause, read for facts only: commands, the version field, the
 //! CRC's place). No code was taken (clean room; reading log in
-//! `docs/temiz-oda-politikasi.md`). A water-pressure sensor (0 to 30 bar)
+//! `docs/clean-room-policy.md`). A water-pressure sensor (0 to 30 bar)
 //! used on submarines; in air it reads like any barometer, with coarser
 //! resolution.
 //!

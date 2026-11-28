@@ -89,7 +89,7 @@ host and in the firmware build, not run on a board
   the stream there, its only destination). This supersedes ADR-0024 D6
   for a tethered flight; a free flight still has no log.
 - The GEPRC keeps the flash as its default and gains the stream as a
-  choice; `ornek-f405` declares the stream. Their images grew by the
+  choice; `example-f405` declares the stream. Their images grew by the
   records (firmware and image are flashed together, as for every
   record).
 - Parameter room: one parameter used (header about 1968 of 2048 B,

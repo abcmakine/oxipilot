@@ -3,7 +3,7 @@
 //!
 //! Written from the protocol as publicly described; Betaflight's driver
 //! was read for the frame layout and field order (reading log in
-//! `docs/temiz-oda-politikasi.md`), no code copied.
+//! `docs/clean-room-policy.md`), no code copied.
 //!
 //! Line: one wire, half duplex, 9600 baud, 8N1. Every frame is 16 bytes:
 //! `0F cmd p0 p1 .. p11 sum 00`, `sum` the byte sum of bytes 1..=13.

@@ -24,7 +24,7 @@ that the one firmware binary reads at boot. Background:
    status LED. PX4's board configuration for the same board, where PX4
    has one, may be read as a hint for where a part is wired (the
    project's single reference, DL57); every such read goes into the
-   reading log of `docs/temiz-oda-politikasi.md` ([Clean-room policy](../contributing/clean-room.md)).
+   reading log of `docs/clean-room-policy.md` ([Clean-room policy](../contributing/clean-room.md)).
    The header comment of `boards/geprc-f405-hd.toml` shows how to record
    the sources.
 3. **Write `boards/<uid>.toml`** with the sections:

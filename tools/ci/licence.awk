@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# Third-party licence scan of one Cargo.lock, offline (gate `lisans`, DL240).
+# Third-party licence scan of one Cargo.lock, offline (gate `licence`, DL240).
 #
 #     awk -v regs="DIR;DIR" -v accepted="MIT,ISC" -v pending="BSL-1.0" \
 #         -f tools/ci/licence.awk path/to/Cargo.lock

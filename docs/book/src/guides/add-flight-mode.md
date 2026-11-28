@@ -68,7 +68,7 @@ into the catch-all and was refused with `ModeUnsupportedForVehicle`.
 
 | Miss | Caught by |
 |---|---|
-| Log, notices, scenario, SITL `custom_mode` mapping, firmware `mode_to_custom` | build (exhaustive matches): `test`, `lint`, `boyut` for the firmware |
+| Log, notices, scenario, SITL `custom_mode` mapping, firmware `mode_to_custom` | build (exhaustive matches): `test`, `lint`, `size` for the firmware |
 | No `handle_command` arm or no `control` branch | only behaviour tests: both `match`es have a catch-all |
 | Notices `ALL` without the mode | nothing: the notice prints `?` |
 | `SCHEMA_VERSION` | nothing: review it |

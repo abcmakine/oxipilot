@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
-# The unsafe inventory behind the `unsafe` gate (tools/ci/kapilar.sh).
+# The unsafe inventory behind the `unsafe` gate (tools/ci/gates.sh).
 #
 # Input: Rust source files. Output, on stdout:
 #

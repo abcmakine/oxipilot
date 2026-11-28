@@ -163,7 +163,7 @@ The rotation is applied inside the step: the control interrupt's two
 calls to `platform_embassy::board::rotate` (a match on the code) become
 two calls to `platform_embassy::board::mount`, a 3x3 product with the
 matrix held in `Ctrl` and built once at boot. Measured on the GEPRC
-F405 release build (2026-11-26, `llvm-size`, the `boyut` gate's sums):
+F405 release build (2026-11-26, `llvm-size`, the `size` gate's sums):
 
 | | flash | RAM |
 |---|---|---|

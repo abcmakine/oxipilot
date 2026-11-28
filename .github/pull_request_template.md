@@ -5,9 +5,9 @@
 
 ## Gates run locally
 
-<!-- GitHub Actions is off; the gates run with `bash tools/ci/kapilar.sh`.
+<!-- GitHub Actions is off; the gates run with `bash tools/ci/gates.sh`.
      List each gate you ran and its result, for example:
-     bicim: pass, lint: pass, test: pass, docs: pass -->
+     fmt: pass, lint: pass, test: pass, docs: pass -->
 
 ## Not verified
 

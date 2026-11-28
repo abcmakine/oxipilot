@@ -306,17 +306,17 @@ Time-outs, stale counts and the in-flight numbers are constants here.
 
 ## 13. Plan
 
-Every package also runs `bicim`, `lint`, `test`, `docs`, updates its
+Every package also runs `fmt`, `lint`, `test`, `docs`, updates its
 book page and adds its decision rows.
 
 | # | Package | Area | Files | Gates | Waits for |
 |---|---|---|---|---|---|
 | R0 | Measure the Cube's rotations and the step time with three reads (bench build, not merged) | coordinator, hardware | `boards/cube-orange.toml` | `boardlint` | the cycle-count fix `d97d54b` on `main` |
-| R1 | `priority` and "rotation measured" in the board schema and image | Boards | `crates/board`, `tools/boardlint`, `boards/*.toml`, book `guides/add-board.md` | `boardlint`, `boyut`, `h7` | - |
-| R2 | Health, primary, sub-slices, events, `Config` priorities, the feature | Core, Log | new `core-autopilot/src/sensors.rs`, hooks in `lib.rs` (one writer), `core-types/src/{event,io}.rs`, `crates/log`, `tools/logdec` | `nostd`, `hotpath`, `senaryo`, `yasakli` | audit package 3 merged; R1 |
-| R3 | Simulator instances, fault modes, targets, assertions; the scenarios of section 11 that need no comparison | Simulation | `sim/sensors`, `sim/runner/src/scenario.rs`, `scenarios/`, `tools/replay` | `senaryo`, `jsbsim` | audit package 5; R2 |
-| R4 | The H7 firmware reads every sensor with its id, barometers staggered; boot and health texts; `SYS_STATUS` from the primary | Firmware | `firmware/src/sensors.rs` (after the split), `notices.rs`, `crates/report`, `tasks.toml` | `boyut`, `hotpath`, `h7`, `unsafe`, `boardlint` | audit packages 7 and 10b (`sensors.rs`); R0, R2 |
-| R5 | Per-sensor calibration, comparison, arming check, parameters, remaining scenarios | Core, Simulation | `sensors.rs`, `accel_cal`, `params.rs`, `scenarios/`, generated parameter page | `nostd`, `hotpath`, `senaryo`, `yasakli` | R2, R3 |
+| R1 | `priority` and "rotation measured" in the board schema and image | Boards | `crates/board`, `tools/boardlint`, `boards/*.toml`, book `guides/add-board.md` | `boardlint`, `size`, `h7` | - |
+| R2 | Health, primary, sub-slices, events, `Config` priorities, the feature | Core, Log | new `core-autopilot/src/sensors.rs`, hooks in `lib.rs` (one writer), `core-types/src/{event,io}.rs`, `crates/log`, `tools/logdec` | `nostd`, `hotpath`, `scenarios`, `forbidden` | audit package 3 merged; R1 |
+| R3 | Simulator instances, fault modes, targets, assertions; the scenarios of section 11 that need no comparison | Simulation | `sim/sensors`, `sim/runner/src/scenario.rs`, `scenarios/`, `tools/replay` | `scenarios`, `jsbsim` | audit package 5; R2 |
+| R4 | The H7 firmware reads every sensor with its id, barometers staggered; boot and health texts; `SYS_STATUS` from the primary | Firmware | `firmware/src/sensors.rs` (after the split), `notices.rs`, `crates/report`, `tasks.toml` | `size`, `hotpath`, `h7`, `unsafe`, `boardlint` | audit packages 7 and 10b (`sensors.rs`); R0, R2 |
+| R5 | Per-sensor calibration, comparison, arming check, parameters, remaining scenarios | Core, Simulation | `sensors.rs`, `accel_cal`, `params.rs`, `scenarios/`, generated parameter page | `nostd`, `hotpath`, `scenarios`, `forbidden` | R2, R3 |
 | R6 | Bench checks of section 11 on the Cube, thresholds confirmed from its logs | coordinator, hardware | book `subsystems/drivers.md`, this ADR's notes | all 17 before the merge | R4, R5 |
 
 For the gate owner (audit package 2): `test` should also run

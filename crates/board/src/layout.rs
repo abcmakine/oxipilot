@@ -569,7 +569,7 @@ mod tests {
         let t = table("stm32f405");
         for b in [
             Some(board("geprc-f405-hd")),
-            Some(board("ornek-f405")),
+            Some(board("example-f405")),
             None,
         ] {
             let f = firmware_link(&t, b.as_ref()).unwrap().unwrap();

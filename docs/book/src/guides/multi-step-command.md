@@ -84,4 +84,4 @@ Rules the two calibrations follow, and a new command should too:
 |---|---|
 | Wire tags, severity, scenario names | build (exhaustive matches) |
 | An exit without an event, a result left after arming | only the behaviour tests of step 6 |
-| Reading something outside `Inputs` | `yasakli` catches clocks, globals, allocation and `f64`; replay in `jsbsim` catches the rest when the flight uses it |
+| Reading something outside `Inputs` | `forbidden` catches clocks, globals, allocation and `f64`; replay in `jsbsim` catches the rest when the flight uses it |

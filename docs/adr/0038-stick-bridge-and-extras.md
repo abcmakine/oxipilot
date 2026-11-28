@@ -109,7 +109,7 @@ limit and adds a Connect button to the mapping window.
 - A human flies through a Bluetooth link whose delay is not measured.
   OxiDeck's plan sets 50 ms at the 95th percentile as the bar for manual
   flight; SB3 measures it before SB4 is started.
-- The `lisans`, `bagimlilik` and `unsafe` gates do not cover `extras/`.
+- The `licence`, `deps` and `unsafe` gates do not cover `extras/`.
   Dependencies are still chosen from permissive licenses and named in
   the tool's README.
 

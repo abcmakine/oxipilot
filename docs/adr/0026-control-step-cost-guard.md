@@ -55,7 +55,7 @@ every PR.**
      `#[inline(always)]`;
    - a path that is off by default is out of line, so it never grows the
      plain path's function.
-3. **A host gate, `hotpath`** (`tools/hotpath`, `tools/ci/kapilar.sh
+3. **A host gate, `hotpath`** (`tools/hotpath`, `tools/ci/gates.sh
    hotpath`): disassembles the release ELF with the toolchain's
    `llvm-objdump`, takes every function reachable from `TIM6_DAC` by direct
    calls and tail branches (failure paths, i.e. panics and bounds-check
@@ -68,7 +68,7 @@ every PR.**
    - fewer, smaller or gone passes with a note.
 
    A deliberate change is accepted with
-   `HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath`; the rewritten
+   `HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath`; the rewritten
    baseline is committed with a reason in the PR (what grew, what it costs
    a step).
 
