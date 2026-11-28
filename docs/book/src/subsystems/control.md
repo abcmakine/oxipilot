@@ -355,7 +355,9 @@ throttle; PX4's default, and this project's from 2026-11-24 to
 raises thrust (PX4's Crazyflie airframe's), **2 the collective moves for
 yaw too (yaw is scaled to fit the spread first; the default since
 2026-11-28, DL-new-airground: full authority at zero throttle on every
-axis, what an FPV pilot expects in flips and dives)**. Every mode keeps
+axis, the behaviour of Betaflight's default mixer)**. With 2 a large yaw
+demand is given before the collective: the thrust rises to deliver it,
+whatever the climb loop or the stick asks for. Every mode keeps
 the limits and roll/pitch before yaw. PX4's 15 % yaw margin above full
 thrust is not used. Airmode is off during a suspected touchdown and, with
 `ALLOC_AIR_GROUND` 0, while landed (rate loop section above).
@@ -365,7 +367,7 @@ not turn at all.
 
 PX4 refuses stick arming (a yaw gesture) with airmode 2, because the held
 yaw stick would spin the motors up at arming. Here arming is by switch or
-command only, with the throttle at the bottom (`RC_ARM_CH`); there is no
+command only, whatever `ALLOC_AIRMODE`, with the throttle at the bottom (`RC_ARM_CH`); there is no
 stick gesture, so no such refusal is needed.
 
 The result carries the motor commands, the saturation flags (the climb

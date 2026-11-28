@@ -2756,7 +2756,11 @@ fn without_a_vertical_estimate_8_s_at_the_bottom_of_the_stick_latches_landed_and
         let _ = rc_step(&mut a, k, r);
     }
     assert!(!a.landed);
-    assert!(a.att_ctrl.integrator().x.abs() > 0.003, "{:?}", a.att_ctrl.integrator());
+    assert!(
+        a.att_ctrl.integrator().x.abs() > 0.003,
+        "{:?}",
+        a.att_ctrl.integrator()
+    );
     // The stick at the bottom: the integrator is frozen, not reset, in
     // the air (DL343), until 8 s say "on the ground".
     let low = rc8(1000, 2000, 1000);

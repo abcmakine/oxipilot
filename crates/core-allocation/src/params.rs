@@ -8,7 +8,8 @@ oxi_params::group! {
         /// How the collective thrust makes room for the torques when the motors saturate (PX4
         /// MC_AIRMODE): 0 thrust is only lowered, roll/pitch gives way at low thrust (PX4's default);
         /// 1 thrust moves up or down for roll/pitch, yaw never raises it; 2 thrust moves for yaw too
-        /// (default: full authority at zero throttle, the behaviour FPV pilots expect). On the
+        /// (default: full authority at zero throttle on every axis; a large yaw demand raises the
+        /// thrust whatever the stick or the climb loop asks). On the
         /// ground (landed) ALLOC_AIR_GROUND decides whether it applies
         pub airmode: i32 = 2 as "ALLOC_AIRMODE", range 0..=2, flags [DISARMED_ONLY];
         /// Airmode on the ground with a manual throttle (Stabilize, Manual), while landed. 1

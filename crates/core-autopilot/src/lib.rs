@@ -1914,13 +1914,15 @@ impl Autopilot {
                     )
                 };
                 self.update_landed(t, climb, wants_up, wants_down);
-                if self.manual_throttle() && !self.landed && self.manual_low_s >= MANUAL_LOW_LAND_S {
+                if self.manual_throttle() && !self.landed && self.manual_low_s >= MANUAL_LOW_LAND_S
+                {
                     // PX4's minimum-thrust path: the stick at the bottom
                     // this long is on the ground, also without a height
                     // estimate (a bench or baro-less vehicle) or with a noisy
                     // one; a measured fall is not.
+                    // A NaN vertical speed with an estimate counts as a fall.
                     let falling = st.flags.vertical_valid
-                        && !(climb.abs() < MANUAL_LOW_LAND_MAX_CLIMB_MPS);
+                        && (climb.is_nan() || climb.abs() >= MANUAL_LOW_LAND_MAX_CLIMB_MPS);
                     if !falling {
                         self.landed = true;
                         self.landing_since = None;
