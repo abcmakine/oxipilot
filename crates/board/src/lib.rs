@@ -125,6 +125,17 @@ pub enum Rotation {
     Cw270Flip,
 }
 
+/// Lowest rate of a `pwm` output, Hz (ADR-0048 2.4, PX4's PWM range).
+pub const PWM_HZ_MIN: u32 = 50;
+/// Highest rate of a `pwm` output, Hz: a frame still holds the longest
+/// pulse (2000 us) with a gap.
+pub const PWM_HZ_MAX: u32 = 490;
+/// DShot outputs one board can drive, all rates together (the firmware's
+/// GPIO-timed DShot, `platform_embassy::dshot::MAX_MOTORS`).
+pub const MAX_DSHOT_OUTPUTS: usize = 8;
+/// Output timer groups with a protocol parameter (`OUT_TIM1..8`).
+pub const MAX_TIMER_GROUPS: usize = 8;
+
 /// Motor/servo output protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(

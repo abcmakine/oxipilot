@@ -629,7 +629,7 @@ reads = ["escid"]
 share = "image"
 
 [[shared]]
-statics = ["motors::ESC_OUTPUTS"]
+statics = ["motors::ESC_OUTPUTS", "motors::GROUPS"]
 writes = ["boot"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"

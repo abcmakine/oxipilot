@@ -1761,12 +1761,15 @@ async fn mavlink_link(mut class: Transport) -> ! {
                     let bench = BENCH.load(Ordering::Relaxed) || no_rid;
                     let bench_warning = bench && second % 2 == 1;
                     // One more slot while a syslink port runs, one while
-                    // bidirectional DShot is asked for (`MOT_BIDIR` 1) and one
-                    // on a board with an OSD chip, in that order after slot 19.
+                    // bidirectional DShot is asked for (`MOT_BIDIR` 1), one for
+                    // the output timer groups and one on a board with an OSD
+                    // chip, in that order after slot 19.
                     let sys = syslink::running();
                     let bd = bdshot::requested();
+                    let og = motors::has_groups();
                     let osd_on = osd::present();
-                    let slots = 20 + u32::from(sys) + u32::from(bd) + u32::from(osd_on);
+                    let slots =
+                        20 + u32::from(sys) + u32::from(bd) + u32::from(og) + u32::from(osd_on);
                     // The ADS-B line, once a receiver was heard (a silent
                     // port says nothing).
                     #[cfg(oxi_traffic)]
@@ -1806,7 +1809,7 @@ async fn mavlink_link(mut class: Transport) -> ! {
                                 text: Text50(t.b),
                             }
                         }
-                        s if s >= 20 => extra_text(s - 20, sys, bd),
+                        s if s >= 20 => extra_text(s - 20, sys, bd, og),
                         19 => {
                             let mut t = TextBuf { b: [0; 50], n: 0 };
                             mag::text(&mut t);
@@ -3415,8 +3418,8 @@ impl core::fmt::Write for TextBuf {
 /// The bidirectional DShot line (`bdshot::text`), a warning while the
 /// replies are missing.
 /// Rotation slot `20 + k`: the `k`-th of the lines that are on (syslink,
-/// bidirectional DShot, OSD).
-fn extra_text(k: u32, sys: bool, bd: bool) -> StatusText {
+/// bidirectional DShot, output groups, OSD).
+fn extra_text(k: u32, sys: bool, bd: bool, og: bool) -> StatusText {
     let mut k = k;
     if sys {
         if k == 0 {
@@ -3432,6 +3435,23 @@ fn extra_text(k: u32, sys: bool, bd: bool) -> StatusText {
     if bd {
         if k == 0 {
             return bdshot_text();
+        }
+        k -= 1;
+    }
+    if og {
+        if k == 0 {
+            // The output timer groups' protocols (ADR-0048 AO3), a warning
+            // when an OUT_TIMk was refused.
+            let mut t = TextBuf { b: [0; 50], n: 0 };
+            let warn = motors::groups_text(&mut t);
+            return StatusText {
+                severity: if warn {
+                    severity::WARNING
+                } else {
+                    severity::INFO
+                },
+                text: Text50(t.b),
+            };
         }
         k -= 1;
     }

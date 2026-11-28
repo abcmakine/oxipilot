@@ -366,6 +366,14 @@ fn rc_channels_and_servo_output_round_trip() {
         servo7_raw: 1003,
         servo8_raw: 1999,
         port: 1,
+        servo9_raw: 1100,
+        servo10_raw: 0,
+        servo11_raw: 0,
+        servo12_raw: 0,
+        servo13_raw: 0,
+        servo14_raw: 0,
+        servo15_raw: 0,
+        servo16_raw: 2000,
     });
     round_trip(EscStatus {
         time_usec: 123_456_789,

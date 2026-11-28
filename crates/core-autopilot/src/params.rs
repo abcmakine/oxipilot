@@ -451,9 +451,9 @@ mod tests {
         assert_eq!(p.load(PM1), Ok((100, 0)));
         // The same names as before the move: every entry of the image found
         // a parameter. The count is the move's 104 plus SER7_FUNC and
-        // SER8_FUNC (DL317) and OUT9_FUNC..OUT16_FUNC (ADR-0048 AO2),
-        // which the image predates.
-        assert_eq!(Params::COUNT, 114);
+        // SER8_FUNC (DL317), OUT9_FUNC..OUT16_FUNC (ADR-0048 AO2) and
+        // OUT_TIM1..OUT_TIM8 (AO3), which the image predates.
+        assert_eq!(Params::COUNT, 122);
         for (id, v) in pm1_entries() {
             let i = p.index_of(&id).unwrap();
             assert_eq!(p.get(i), Some(v), "{id:?}");

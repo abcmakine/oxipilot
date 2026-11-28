@@ -37,6 +37,9 @@ const SETUP_FAILED: u8 = 2;
 const RUNNING: u8 = 3;
 /// Asked for, but the outputs are not DShot (brushed).
 const NOT_DSHOT: u8 = 4;
+/// Asked for, but the DShot outputs run at two rates (two instances, one
+/// reply capture).
+const TWO_RATES: u8 = 5;
 static STATE: AtomicU8 = AtomicU8::new(OFF);
 
 /// `MOT_POLES` at boot (display only).
@@ -74,6 +77,14 @@ pub fn running() -> bool {
 pub fn not_dshot(table: &core_autopilot::params::Params) {
     if table.outputs.mot_bidir == 1 {
         STATE.store(NOT_DSHOT, Ordering::Relaxed);
+    }
+}
+
+/// DShot outputs at more than one rate (OUT_TIMk): say so when
+/// bidirectional DShot was asked for; every output stays plain DShot.
+pub fn two_rates(table: &core_autopilot::params::Params) {
+    if table.outputs.mot_bidir == 1 {
+        STATE.store(TWO_RATES, Ordering::Relaxed);
     }
 }
 
@@ -214,6 +225,10 @@ pub fn text(t: &mut impl core::fmt::Write) -> bool {
         }
         NOT_DSHOT => {
             let _ = t.write_str("bdshot: outputs are not DShot");
+            return true;
+        }
+        TWO_RATES => {
+            let _ = t.write_str("bdshot: DShot at two rates, plain DShot");
             return true;
         }
         RUNNING => {}

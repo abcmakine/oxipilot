@@ -688,9 +688,10 @@ impl SysStatus {
 }
 
 msg!(
-    /// SERVO_OUTPUT_RAW (#36): what goes to the first eight outputs, us
-    /// (1000 = stop/idle .. 2000 = full); the extension fields are not sent.
-    ServoOutputRaw, id = 36, crc = 222, len = 21, {
+    /// SERVO_OUTPUT_RAW (#36): what goes to the sixteen outputs, us
+    /// (1000 = stop/idle .. 2000 = full); outputs 9..16 are the extension
+    /// fields (not in `CRC_EXTRA`).
+    ServoOutputRaw, id = 36, crc = 222, len = 37, {
         /// Since boot, us (wraps).
         time_usec: u32,
         /// Output 1, us.
@@ -709,8 +710,24 @@ msg!(
         servo7_raw: u16,
         /// Output 8, us.
         servo8_raw: u16,
-        /// Output bank (0: outputs 1..8).
+        /// Output bank (0: outputs 1..16).
         port: u8,
+        /// Output 9, us (extension).
+        servo9_raw: u16,
+        /// Output 10, us (extension).
+        servo10_raw: u16,
+        /// Output 11, us (extension).
+        servo11_raw: u16,
+        /// Output 12, us (extension).
+        servo12_raw: u16,
+        /// Output 13, us (extension).
+        servo13_raw: u16,
+        /// Output 14, us (extension).
+        servo14_raw: u16,
+        /// Output 15, us (extension).
+        servo15_raw: u16,
+        /// Output 16, us (extension).
+        servo16_raw: u16,
     }
 );
 

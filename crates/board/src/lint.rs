@@ -670,6 +670,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
         solve_and_report(&requests, &mut r);
         if !r.has_errors() {
             solve_capture(board, mcu, &requests, &mut r);
+            check_timer_groups(&mut r);
         }
     }
     warn_unverified(&usages, &requests, board, mcu, &mut r);
@@ -761,6 +762,16 @@ fn check_board_values(board: &BoardDef, mcu: &McuDef, r: &mut Report) {
         }
         match (o.protocol.takes_pwm_hz(), o.pwm_hz) {
             (true, Some(0)) => r.schema(format!("out.{name}.pwm_hz = 0: must be above 0")),
+            (true, Some(hz))
+                if o.protocol == crate::MotorProtocol::Pwm
+                    && !(crate::PWM_HZ_MIN..=crate::PWM_HZ_MAX).contains(&hz) =>
+            {
+                r.schema(format!(
+                    "out.{name}.pwm_hz = {hz}: a pwm output runs {}..={} Hz (one frame must hold the 2000 us pulse, ADR-0048)",
+                    crate::PWM_HZ_MIN,
+                    crate::PWM_HZ_MAX
+                ));
+            }
             (false, Some(_)) => r.schema(format!(
                 "out.{name}.pwm_hz: {:?} has its own timing; pwm_hz is for brushed and pwm outputs",
                 o.protocol
@@ -770,6 +781,18 @@ fn check_board_values(board: &BoardDef, mcu: &McuDef, r: &mut Report) {
             )),
             _ => {}
         }
+    }
+    let dshot: usize = board
+        .out
+        .values()
+        .filter(|o| o.protocol.needs_dma())
+        .map(|o| o.pins.len())
+        .sum();
+    if dshot > crate::MAX_DSHOT_OUTPUTS {
+        r.schema(format!(
+            "out: {dshot} DShot outputs; the firmware drives at most {} (all DShot rates together)",
+            crate::MAX_DSHOT_OUTPUTS
+        ));
     }
     for (name, u) in &board.uart {
         if u.baud == Some(0) {
@@ -1250,6 +1273,33 @@ fn solve_and_report(reqs: &[Request], r: &mut Report) {
     ));
 }
 
+/// ADR-0048 2.4: one `OUT_TIMk` per output timer, k = 1..8 in order of
+/// the timer's first output. A ninth timer's outputs keep the board file's
+/// protocol, which is a warning, not an error.
+fn check_timer_groups(r: &mut Report) {
+    let mut timers: Vec<&str> = Vec::new();
+    for (name, label) in &r.assignment {
+        if !name.starts_with("out.") {
+            continue;
+        }
+        if let Some(t) = label.split_whitespace().next().and_then(timer_of)
+            && !timers.contains(&t)
+        {
+            timers.push(t);
+        }
+    }
+    if timers.len() > crate::MAX_TIMER_GROUPS {
+        let extra = timers[crate::MAX_TIMER_GROUPS..].join(", ");
+        let text = format!(
+            "out: {} output timers; OUT_TIM1..{} choose the first {}, the outputs on {extra} keep the board file's protocol",
+            timers.len(),
+            crate::MAX_TIMER_GROUPS,
+            crate::MAX_TIMER_GROUPS
+        );
+        r.push(Severity::Warning, Level::Resource, text);
+    }
+}
+
 /// The request name of the bidirectional DShot capture of GPIO port
 /// `port` (`'A'`...), as it appears in [`Report::assignment`].
 #[must_use]
@@ -1622,6 +1672,37 @@ current = \"PC1\"");
         };
         assert!(warned("mpu6000"));
         assert!(!warned("icm42688p"));
+    }
+
+    #[test]
+    fn a_pwm_rate_whose_frame_cannot_hold_the_pulse_is_rejected() {
+        let r = run("[out.servo]\npins = [\"PA2\"]\nprotocol = \"pwm\"\npwm_hz = 500");
+        assert!(
+            r.diagnostics
+                .iter()
+                .any(|d| d.severity == Severity::Error && d.message.contains("50..=490 Hz")),
+            "{:?}",
+            r.diagnostics
+        );
+        let r = run("[out.servo]\npins = [\"PA2\"]\nprotocol = \"pwm\"\npwm_hz = 490");
+        assert!(!r.has_errors(), "{:?}", r.diagnostics);
+        // A brushed output is not a pulse: its frequency is the board's.
+        let r = run("[out.motor]\npins = [\"PA2\"]\nprotocol = \"brushed\"\npwm_hz = 32000");
+        assert!(!r.has_errors(), "{:?}", r.diagnostics);
+    }
+
+    #[test]
+    fn more_dshot_outputs_than_the_firmware_drives_are_rejected() {
+        let r = run(
+            "[out.motor]\npins = [\"PA0\", \"PA1\", \"PA2\", \"PA3\", \"PA4\", \"PA5\", \"PA6\", \"PA7\", \"PA8\"]\nprotocol = \"dshot600\"",
+        );
+        assert!(
+            r.diagnostics.iter().any(|d| d
+                .message
+                .contains("9 DShot outputs; the firmware drives at most 8")),
+            "{:?}",
+            r.diagnostics
+        );
     }
 
     #[test]
