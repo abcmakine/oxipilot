@@ -55,6 +55,7 @@
 //! (`brushed::battery_factor`, from the core's battery monitor), so a
 //! command keeps its full-pack thrust as the pack drains.
 
+use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use core_autopilot::params::{self, Params};
@@ -105,6 +106,19 @@ pub static PINS: [AtomicU8; MAX_MOTORS] = [const { AtomicU8::new(NONE) }; MAX_MO
 /// Some outputs have ESCs behind them (DShot): beeps, direction commands
 /// and ESC link sessions apply. False without DShot outputs.
 pub static ESC_OUTPUTS: AtomicBool = AtomicBool::new(false);
+
+/// The DShot drivers, one per bit rate, made in place by
+/// [`Motors::start_dshot`] at boot. Out of `Motors` on purpose: three of
+/// them (about 1.3 KB each) inside it were copied through the boot frames
+/// and ran the stack into `.bss` (AO3 bench: USB never came up). Written
+/// once before the control timer starts; from then on only the control
+/// interrupt ([`Motors::update`]) touches it, as `main`'s `CTRL`.
+struct DshotCell(UnsafeCell<[Option<Dshot>; DSHOT_RATES]>);
+// SAFETY: a single owner at a time, as the type's documentation says: the
+// boot code before the control timer is enabled, then the control
+// interrupt, which cannot re-enter itself.
+unsafe impl Sync for DshotCell {}
+static DSHOT: DshotCell = DshotCell(UnsafeCell::new([const { None }; DSHOT_RATES]));
 
 /// Each timer group's protocol as resolved at boot ([`group_code`]; 0: no
 /// group), for [`groups_text`].
@@ -209,9 +223,7 @@ pub fn start_test(output: u8, permille: u16, until_ms: u32) {
 
 /// The output stage of the board.
 pub struct Motors {
-    /// The DShot outputs, one instance per bit rate.
-    dshot: [Option<Dshot>; DSHOT_RATES],
-    /// Each instance's run of DShot places.
+    /// Each DShot instance's run of places (the drivers are [`DSHOT`]).
     runs: [DshotRun; DSHOT_RATES],
     /// The brushed, PWM and OneShot125 outputs.
     pwm: Option<TimerPwm>,
@@ -358,15 +370,16 @@ fn group_drives(b: &BoardImage, table: &Params) -> ([Drive; OUTPUTS], [u8; OUTPU
 
 impl Motors {
     /// From the image's outputs and the output functions of `table`;
-    /// `None` without any output that can be driven.
+    /// `None` without any output that can be driven. The DShot drivers
+    /// are made by [`Self::start_dshot`], in place in [`DSHOT`].
+    #[inline(never)]
     pub fn from_image(b: &BoardImage, table: &Params) -> Option<Self> {
         let outputs = || b.outputs.iter().flatten();
         let (drives, timers) = group_drives(b, table);
         let mut p: plan::Plan<OUTPUTS> = plan::plan(&drives, MAX_MOTORS, PWM_MAX);
 
         // DShot: the pins in place order (instance by instance).
-        let filler = Pin::from_code(0)?;
-        let mut dpins = [filler; MAX_MOTORS];
+        Pin::from_code(0)?;
         let mut dshot_out = [0u8; MAX_MOTORS];
         // Timer PWM: pins, their kind, the timer setup and compare shift.
         let none = PwmPin {
@@ -383,12 +396,11 @@ impl Motors {
             match p.slots[k] {
                 Slot::Dshot(s) => {
                     let s = usize::from(s);
-                    let Some(pin) = Pin::from_code(o.pin.pin) else {
+                    if Pin::from_code(o.pin.pin).is_none() {
                         p.slots[k] = Slot::None;
                         continue;
-                    };
+                    }
                     if s < MAX_MOTORS {
-                        dpins[s] = pin;
                         dshot_out[s] = u8::try_from(k).unwrap_or(u8::MAX);
                     }
                     if let Some(slot) = PINS.get(s) {
@@ -411,29 +423,6 @@ impl Motors {
             }
         }
 
-        // One instance per DShot rate. Bidirectional DShot (one reply
-        // capture) runs only when every DShot output has one rate.
-        let mut dshot = [const { None }; DSHOT_RATES];
-        let instances = p.dshot.iter().filter(|r| r.rate != 0).count();
-        for (slot, run) in dshot.iter_mut().zip(&p.dshot) {
-            if run.rate == 0 {
-                continue;
-            }
-            let pins = dpins.get(run.start..run.start + run.len).unwrap_or(&[]);
-            let mut d = Dshot::new(pins, run.rate);
-            if instances == 1 {
-                // `MOT_BIDIR` 1 and the image's capture: inverted frames
-                // and the ESC replies; otherwise plain DShot, unchanged.
-                crate::bdshot::setup(b, table, &mut d, run.rate);
-            }
-            *slot = Some(d);
-        }
-        match instances {
-            0 => crate::bdshot::not_dshot(table),
-            1 => {}
-            _ => crate::bdshot::two_rates(table),
-        }
-        ESC_OUTPUTS.store(instances > 0, Ordering::Relaxed);
         // One rate per timer (boardlint checks the board file, the group
         // resolution the parameters); the period follows from that timer's
         // clock and the output's kind.
@@ -468,7 +457,6 @@ impl Motors {
         let mut m = Self {
             n_dshot: p.dshot_total.min(MAX_MOTORS),
             n_pwm: pwm.as_ref().map_or(0, TimerPwm::len),
-            dshot,
             runs: p.dshot,
             pwm,
             slots: p.slots,
@@ -486,6 +474,49 @@ impl Motors {
         };
         m.follow(table);
         Some(m)
+    }
+
+    /// Makes the DShot drivers, one per rate, in place in [`DSHOT`] (pins
+    /// driven low). Called once, before the control timer starts.
+    /// Bidirectional DShot (one reply capture) runs only when every DShot
+    /// output has one rate.
+    #[inline(never)]
+    pub fn start_dshot(&self, b: &BoardImage, table: &Params) {
+        // SAFETY: boot, before the control timer is enabled: nothing else
+        // touches DSHOT yet (DshotCell).
+        let drivers = unsafe { &mut *DSHOT.0.get() };
+        let instances = self.runs.iter().filter(|r| r.rate != 0).count();
+        let mut i = 0;
+        while i < DSHOT_RATES {
+            let run = self.runs[i];
+            if run.rate != 0 {
+                let Some(filler) = Pin::from_code(0) else {
+                    return;
+                };
+                let mut pins = [filler; MAX_MOTORS];
+                let mut n = 0;
+                while n < run.len && run.start + n < MAX_MOTORS {
+                    let code = PINS[run.start + n].load(Ordering::Relaxed);
+                    pins[n] = Pin::from_code(code).unwrap_or(filler);
+                    n += 1;
+                }
+                drivers[i] = Some(Dshot::new(&pins[..n], run.rate));
+                if instances == 1
+                    && let Some(d) = drivers[i].as_mut()
+                {
+                    // `MOT_BIDIR` 1 and the image's capture: inverted
+                    // frames and the ESC replies; otherwise plain DShot.
+                    crate::bdshot::setup(b, table, d, run.rate);
+                }
+            }
+            i += 1;
+        }
+        match instances {
+            0 => crate::bdshot::not_dshot(table),
+            1 => {}
+            _ => crate::bdshot::two_rates(table),
+        }
+        ESC_OUTPUTS.store(instances > 0, Ordering::Relaxed);
     }
 
     /// Takes the output functions and directions from `table`; a new
@@ -634,11 +665,14 @@ impl Motors {
             };
             let mut frames = [0u16; MAX_MOTORS];
             dshot::esc_frames(armed, &dm[..n], dd, &mut frames[..n]);
+            // SAFETY: the control interrupt, the only user after boot
+            // (DshotCell); it cannot re-enter itself.
+            let drivers = unsafe { &mut *DSHOT.0.get() };
             let mut i = 0;
             while i < DSHOT_RATES {
                 let r = self.runs[i];
                 if let (Some(d), Some(f)) =
-                    (&mut self.dshot[i], frames.get_mut(r.start..r.start + r.len))
+                    (&mut drivers[i], frames.get_mut(r.start..r.start + r.len))
                 {
                     if d.is_bidirectional() {
                         oxi_drivers::esc::bdshot::to_bidirectional(f);

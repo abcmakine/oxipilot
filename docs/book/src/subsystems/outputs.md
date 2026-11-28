@@ -84,7 +84,13 @@ each instance sending its run of them; brushed duty from
 Bidirectional DShot (`MOT_BIDIR` 1) needs one DShot rate (one capture of
 the replies): with two, every output stays plain DShot and the
 bidirectional line says so. `MOT_REV` has a bit for each of the sixteen
-outputs.
+outputs. The DShot drivers (about 1.3 KB each) live in one static,
+`motors::DSHOT`, made in place by `Motors::start_dshot` before the loop
+timer starts and touched only by the control interrupt after it: inside
+`Motors` they were copied through the boot frames, and with `main`'s poll
+frame (which thread mode keeps under every interrupt) the F405 stack ran
+into `.bss` and USB never came up (AO3 bench). For the same reason the
+control state is built out of line (`install_ctrl` in `main.rs`).
 
 Pulse outputs (`pwm`, `oneshot125`) run their timer at a tick that makes
 the compare value the PWM-equivalent microseconds: 1 MHz for PWM (the
