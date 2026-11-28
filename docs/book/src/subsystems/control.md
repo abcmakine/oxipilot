@@ -110,6 +110,19 @@ hover on a tilted floor it winds to its 0.3 limit (simulated motor spread
 0.44 → 0.92 in 4 s). This is known behaviour of the base values (ADR-0030),
 not mitigated in Stabilize; the hop no longer does it.
 
+The same holds on the bench and is kept as PX4 has it (DL343): PX4's
+rate loop only freezes the integrator while maybe landed or landed and
+clears it only at disarm, and its land detector leaves landed as soon as
+a manual throttle is above idle + 0.01. So, armed on the ground with the
+throttle raised above that and a stick held, the integrator winds up, and
+when the throttle comes back to idle it is frozen with its value: the
+motors keep a raised, uneven idle until disarm clears it. Seen on the
+GEPRC bench on 2026-11-28 (props off, Manual): 1055 us at armed idle on
+all four outputs, after the stick test about 1136..1257 us on some of
+them at idle. Holding the integrator at zero until take-off and clearing
+it at landing is PX4's position controller rule for its velocity
+integrator, not its rate loop, and was not taken.
+
 ### Gyro filter (ADR-0021)
 
 The gyro passes a second-order low-pass before the rate loop; the cutoff

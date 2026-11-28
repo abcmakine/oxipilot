@@ -397,3 +397,4 @@ marked "not used" was not used on `main` when the log was split
 | DL340 | 2026-11-27 | Worker | `OUT1_FUNC`..`OUT16_FUNC` with motor codes 1..12; `Config::board_functions`; log schema 28 (ADR-0048 AO2) ... |
 | DL341 | 2026-11-27 | Worker | `hotpath` baseline rewritten once: GEPRC step 39942 to 40218 instructions (ADR-0048 AO2) ... |
 | DL342 | 2026-11-28 | Owner | GEPRC outputs keep the common layout and default `MOT_REV`; motor test over USB on a propeller-less bench (bench GP6) ... |
+| DL343 | 2026-11-28 | Owner | rate integrator as PX4's rate loop: frozen while maybe landed, cleared only at disarm; ground wind-up kept ... |
