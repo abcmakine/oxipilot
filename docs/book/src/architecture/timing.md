@@ -520,7 +520,7 @@ How the code is kept that way:
 
 ### The `hotpath` gate
 
-`bash tools/ci/kapilar.sh hotpath` builds the default board's release
+`bash tools/ci/gates.sh hotpath` builds the default board's release
 firmware, disassembles it with the toolchain's `llvm-objdump` and walks
 every function reachable from `TIM6_DAC` by calls and tail branches.
 Failure paths (panics, bounds-check and overflow exits) are counted as one
@@ -556,13 +556,13 @@ function share a row.
 step, a core change that grows `Autopilot::step`):
 
 ```text
-HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
+HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 ```
 
 rewrites the baseline. Commit it in the same PR and say there what grew
 and what it costs a step, ideally with the board's worst-step line.
 
-The second board (`HOTPATH_BOARDS="crazyflie-2-1" bash tools/ci/kapilar.sh
+The second board (`HOTPATH_BOARDS="crazyflie-2-1" bash tools/ci/gates.sh
 hotpath`) builds the same step code at another link address and is
 checked against the same baseline; CI checks the default board only.
 

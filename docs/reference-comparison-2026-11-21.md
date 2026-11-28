@@ -5,7 +5,7 @@ A review of the work merged on 2026-11-21 (hop landing HL1, common drivers
 DRV1, the two-slot parameter store E1, position flight D5-D7, and OxiDeck's
 terrain elevation and log viewer) against PX4, ArduPilot, Betaflight and
 INAV. Their sources were read for behaviour and design only; the reads are
-in the reading log (`docs/temiz-oda-politikasi.md`). Ground-station
+in the reading log (`docs/clean-room-policy.md`). Ground-station
 statements marked *(memory)* were not read from a page.
 
 **Result: the work is not without gaps.** Nothing found is a regression

@@ -5,7 +5,7 @@
 //! `invensense/icp201xx` driver (BSD-3-Clause, read for facts only:
 //! registers, the boot sequence of the first silicon, the mode register,
 //! the output scales). No code was taken (clean room; reading log in
-//! `docs/temiz-oda-politikasi.md`).
+//! `docs/clean-room-policy.md`).
 //!
 //! The chip compensates itself and writes pressure-temperature pairs into
 //! a FIFO. What makes it awkward is its start, which needs waits: each

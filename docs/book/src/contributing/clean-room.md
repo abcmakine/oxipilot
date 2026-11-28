@@ -1,6 +1,6 @@
 # Clean-room policy
 
-Full policy: `docs/temiz-oda-politikasi.md` (plan §8.1). Oxipilot is
+Full policy: `docs/clean-room-policy.md` (plan §8.1). Oxipilot is
 written from scratch so that its licensing and certification story is
 clean.
 

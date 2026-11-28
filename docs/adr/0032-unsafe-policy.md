@@ -37,7 +37,7 @@ two images) could go on without it, the owner decided on 2026-11-21:
 4. **A crate that needs none says so.** `#![forbid(unsafe_code)]` stays on
    the crate roots that have it. Removing it from one is allowed under
    rule 1, and is a visible line in the PR (rule 5).
-5. **The inventory is a gate.** `tools/ci/kapilar.sh unsafe` counts, per
+5. **The inventory is a gate.** `tools/ci/gates.sh unsafe` counts, per
    file, the lines that use `unsafe` or declare a `static mut`, lists the
    crate roots that forbid it, and compares both with
    `tools/ci/unsafe-baseline.txt`. More, fewer, a new file or a dropped
@@ -45,7 +45,7 @@ two images) could go on without it, the owner decided on 2026-11-21:
    (`UNSAFE_WRITE=1`) and the PR says why. The same scan rejects unsafe code
    with no `SAFETY` note within ten lines above it.
 6. **The core's own rules do not change.** No `static mut` or other global
-   state in `crates/core-*` (binding rule 3, gate `yasakli`), no panics, and
+   state in `crates/core-*` (binding rule 3, gate `forbidden`), no panics, and
    the core still cannot see the HAL. `unsafe` in the core would have to
    pass rule 2 and still keep two autopilot instances independent.
 

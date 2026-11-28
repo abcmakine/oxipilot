@@ -6,7 +6,7 @@
 //! `invensense/icp101xx` driver (BSD-3-Clause, read for facts only:
 //! commands, the OTP address, the conversion constants and times). No
 //! code was taken (clean room; reading log in
-//! `docs/temiz-oda-politikasi.md`).
+//! `docs/clean-room-policy.md`).
 //!
 //! The chip has 16-bit commands, not registers, and every 16-bit word it
 //! returns is followed by a CRC-8 (polynomial 0x31, initial 0xFF).

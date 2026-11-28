@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # The toolchain is pinned: deterministic builds and golden-log comparison
-# only make sense with a fixed compiler version (see docs/adr/0006-determinizm.md).
+# only make sense with a fixed compiler version (see docs/adr/0006-determinism-and-replay.md).
 [toolchain]
 channel = "1.94.0"
 components = ["rustfmt", "clippy", "llvm-tools"]

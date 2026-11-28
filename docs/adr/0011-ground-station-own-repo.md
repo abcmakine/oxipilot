@@ -9,7 +9,7 @@ The Tauri v2 GCS prototype was written on the `gcs/tauri-prototip` branch,
 in this repository's `gcs/` subdirectory (workspace `exclude`). Tauri's
 transitive dependencies include MPL-2.0 crates (`option-ext` at runtime;
 `selectors`, `cssparser`, `cssparser-macros`, `dtoa-short` at build time).
-`docs/lisanslama.md` §3 rejects MPL in this repository and the `lisans` gate
+`docs/licensing.md` §3 rejects MPL in this repository and the `licence` gate
 enforces that. Keeping the GCS here would either break the rule or leave the
 gate blind to the GCS.
 
@@ -32,7 +32,7 @@ audience than the autopilot.
    that acceptance is pending the project owner's approval.
 
 ## Consequences
-- The `lisans` gate has no blind spot; there is no Tauri tree here.
+- The `licence` gate has no blind spot; there is no Tauri tree here.
 - When mode numbers or the message set change, both repositories must be
   updated together. Proposal: a compatibility test in OxiDeck's CI running
   against `sim-runner --mavlink` (next work package).
@@ -41,12 +41,12 @@ audience than the autopilot.
 
 ## Update 2026-11-14: OxiDeck relicensed (owner's decision)
 OxiDeck moved from Apache-2.0 to **GPL-3.0-or-later plus a commercial
-licence**, the same model as this repository's core (`docs/lisanslama.md`
+licence**, the same model as this repository's core (`docs/licensing.md`
 §8), merged as `abcmakine/oxideck#1`. The open MPL-2.0 question is
 settled there: the only MPL crate in the shipped binary (`option-ext`) is
 replaced by a clean-room crate of OxiDeck's own, and MPL-2.0 remains only
 in four named build-time crates that never reach the executable;
-OxiDeck's own licence gate (`tools/lisans-kapisi.sh`) checks it.
+OxiDeck's own licence gate (`tools/licence-kapisi.sh`) checks it.
 Contributions to OxiDeck need a CLA. The decisions above stand: separate
 repository, MAVLink 2 as the contract, and this repository's licence policy
 unchanged. OxiDeck can still use the Apache-2.0 `oxi-mavlink`.

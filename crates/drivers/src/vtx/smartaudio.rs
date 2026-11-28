@@ -3,7 +3,7 @@
 //!
 //! Written from the public SmartAudio description; Betaflight's driver was
 //! read for the line settings and frame details (see the reading log in
-//! `docs/temiz-oda-politikasi.md`), no code copied.
+//! `docs/clean-room-policy.md`), no code copied.
 //!
 //! Line: one wire, half duplex, 4800 baud, 8 data bits, 2 stop bits.
 //! Request: `AA 55 (cmd << 1 | 1) len payload crc`, CRC-8 (poly 0xD5)

@@ -19,7 +19,7 @@ use hotpath::{Program, Summary, Tolerance, compare};
 const HEADER: &str = "hotpath baseline (ADR-0026): machine code reachable from the control
 interrupt in the default board's release firmware, by normalised name.
 Do not edit by hand. Accept a deliberate change with
-    HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath
+    HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 and give the reason (what grew, what it costs per step) in the PR.";
 
 struct Args {
@@ -173,7 +173,7 @@ fn run() -> Result<bool, String> {
     if r.failures.is_empty() {
         if !r.notes.is_empty() {
             println!(
-                "within the baseline; it can be tightened with HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath"
+                "within the baseline; it can be tightened with HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath"
             );
         }
         Ok(true)
@@ -183,7 +183,7 @@ fn run() -> Result<bool, String> {
             a.tol.fn_pct, a.tol.fn_abs, a.tol.total_pct
         );
         println!(
-            "If deliberate: HOTPATH_WRITE=1 bash tools/ci/kapilar.sh hotpath, commit the baseline, say why in the PR."
+            "If deliberate: HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath, commit the baseline, say why in the PR."
         );
         Ok(false)
     }

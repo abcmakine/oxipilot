@@ -471,7 +471,7 @@ it:
 | 8 | `TAG_MOTOR_LAYOUT` | flags (bit 0: the rotors turn the other way), then the frame position of each motor output in image order (0: not given); only with `[out.motor] positions` or `spin` |
 
 A board that uses none of them gives the same bytes as before (the GEPRC
-and `ornek-f405` images were byte-identical to those built before the
+and `example-f405` images were byte-identical to those built before the
 records, until record 5, which every DShot board whose capture can be
 placed now carries, record 6 on a board with an OSD, and record 7 on a
 board with a `[log]` section: all three board files since ADR-0028; record 8 on the Crazyflie since ADR-0030), so the version stayed 4. A decoder older than the records

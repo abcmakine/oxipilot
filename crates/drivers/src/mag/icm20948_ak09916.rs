@@ -14,7 +14,7 @@
 //! for the AK09916); the AK09916 registers are those of
 //! [`ak09916`](crate::mag::ak09916). PX4's driver for the same part was
 //! read for behaviour, register names and numbers only (reading log in
-//! `docs/temiz-oda-politikasi.md`); no vendor or third-party driver code
+//! `docs/clean-room-policy.md`); no vendor or third-party driver code
 //! was used (clean room).
 //!
 //! The AK09916 is not on the SPI bus: it sits on the ICM-20948's internal

@@ -84,4 +84,4 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Driver enums | `crates/drivers/manifest.toml`, `crates/drivers/build/gen.rs` |
 | Parameter reference page | `tools/paramgen` |
 | Scenario format | `sim/runner/src/scenario.rs` (`Scenario`, `Check`, `EventName`, `ModeName`) |
-| CI gates | `tools/ci/kapilar.sh` ([CI gates](gates.md)) |
+| CI gates | `tools/ci/gates.sh` ([CI gates](gates.md)) |

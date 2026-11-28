@@ -2,7 +2,7 @@
 //! The firmware image format (ADR-0042 part 6, Decision 7): MCUboot's
 //! header and TLV layout, written here from MCUboot's published design
 //! document (its "Image format" and "Protected TLVs" sections; read log in
-//! `docs/temiz-oda-politikasi.md`), not from its code.
+//! `docs/clean-room-policy.md`), not from its code.
 //!
 //! ```text
 //! 0            header (32 bytes), zero padding up to `hdr_size`

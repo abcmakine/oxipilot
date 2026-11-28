@@ -38,7 +38,7 @@ Dates and details: [`docs/roadmap.md`](docs/roadmap.md) ("Where we are").
 - **A `no_std` Rust core** that is a pure function of time and inputs: no
   allocation after init, no `f64`, no panics, two instances side by side.
 - **Embassy instead of an RTOS** for I/O; the control step itself runs in a
-  timer interrupt, not in async code ([ADR-0002](docs/adr/0002-kontrol-dongusu-executor-disinda.md)).
+  timer interrupt, not in async code ([ADR-0002](docs/adr/0002-control-loop-outside-executor.md)).
 - **One firmware across boards, from tables.** A new flight controller is a
   TOML file under `boards/`, checked by `boardlint` against the MCU table
   and the driver and task manifests.
@@ -53,7 +53,7 @@ Dates and details: [`docs/roadmap.md`](docs/roadmap.md) ("Where we are").
 firmware, sim-runner and host tools run the core; the core never depends
 on the HAL](docs/book/src/diagrams/layers.svg)
 
-The core (`crates/core-*`) never sees the hardware layer ([ADR-0003](docs/adr/0003-cekirdek-rtos-bagimsizligi.md)). The
+The core (`crates/core-*`) never sees the hardware layer ([ADR-0003](docs/adr/0003-core-independent-of-rtos.md)). The
 firmware, the simulator and the replay tool are the only callers of
 `Autopilot::step`. The ground station,
 [OxiDeck](https://github.com/abcmakine/oxideck), is a separate project
@@ -95,7 +95,7 @@ indexed in the book's [decisions page](docs/book/src/contributing/decisions.md).
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). In short: English everywhere, the
-gates run locally with `bash tools/ci/kapilar.sh`, code from other
+gates run locally with `bash tools/ci/gates.sh`, code from other
 autopilots is never copied, and every decision is written down.
 
 ## Licence

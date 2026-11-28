@@ -11,10 +11,10 @@ summarised in [Validation](../architecture/validation.md).
 | SITL tests | `cargo test -p sim-runner` | the core no longer flies, fails over or lands as it did |
 | Scenarios | `cargo run --release -p sim-runner -- --scenario scenarios` | exit 1: a check failed; exit 2: a scenario file is invalid |
 | Replay | `cargo run --release -p replay -- <log.oxl>` | exit 1: the core gives different outputs for the same inputs; exit 2: unreadable log, other schema version, or a normal-mode log |
-| JSBSim | `bash tools/ci/kapilar.sh jsbsim` | the core does not hover in an independent physics engine, or its log does not replay bit for bit |
+| JSBSim | `bash tools/ci/gates.sh jsbsim` | the core does not hover in an independent physics engine, or its log does not replay bit for bit |
 | Bench and board | `msp-bench`, flashing, the desk checks below | the hardware, the drivers or the timing differ from what the host assumed |
 
-`bash tools/ci/kapilar.sh` runs every gate as CI does
+`bash tools/ci/gates.sh` runs every gate as CI does
 ([CI gates](../reference/gates.md)); run it before a pull request.
 
 ## Unit tests
@@ -57,7 +57,7 @@ equivalence with the plain version.
 workspace: `cargo test` does not build them. Logic that must be tested
 lives in a host crate and the firmware calls it (`esc_frames`,
 `oxi_board::ports::check`, `params::motor_outputs`). Their build is
-checked by the `boyut` gate.
+checked by the `size` gate.
 
 ## SITL tests
 
@@ -155,7 +155,7 @@ the same GNSS faults is a Rust test (`tests_dead_reckoning.rs`: the
 format cannot upload a mission).
 
 ```sh
-cargo run --release -p sim-runner -- --scenario scenarios                          # all, the senaryo gate
+cargo run --release -p sim-runner -- --scenario scenarios                          # all, the scenarios gate
 cargo run --release -p sim-runner -- --scenario scenarios/regression/imu_dropout.toml --log target/s.oxl
 ```
 
@@ -250,7 +250,7 @@ analyses are proven on simulated flights and synthetic signals only.
 
 ## JSBSim
 
-`bash tools/ci/kapilar.sh jsbsim` creates `target/simvenv` if needed,
+`bash tools/ci/gates.sh jsbsim` creates `target/simvenv` if needed,
 installs JSBSim 1.3.3 there, starts `sim-runner --external` with
 `--expect-hover` and a log, runs the adapter `sim/jsbsim/oxi_jsbsim.py`
 for 40 s and replays the log with tolerance 0. The flight profile and

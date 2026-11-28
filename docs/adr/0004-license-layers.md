@@ -5,7 +5,7 @@
 
 ## Context
 The business model rests on GPLv3 + commercial dual licensing. This is
-possible only if the copyright is held in one hand (see docs/lisanslama.md
+possible only if the copyright is held in one hand (see docs/licensing.md
 and the CLA). At the same time, contributions of plugins, ground station and
 board definitions must not be blocked by fear of copyleft.
 

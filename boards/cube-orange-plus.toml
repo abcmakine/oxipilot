@@ -16,7 +16,7 @@
 # hwdef.dat including CubeOrange/hwdef.inc and sdcard.inc; GPL-3.0), read
 # for facts only (which pin a part is on, which bus, the crystal, the
 # bootloader's size, the supply wiring), per the reading log in
-# docs/temiz-oda-politikasi.md. Alternate-function numbers and DMA requests
+# docs/clean-room-policy.md. Alternate-function numbers and DMA requests
 # come from mcu/stm32h757.toml, not from there. Every connection is to be
 # confirmed by Oxipilot's own probe (WHO_AM_I, bus scans) before it is
 # marked verified.

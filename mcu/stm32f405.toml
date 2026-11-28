@@ -6,7 +6,7 @@
 # "Alternate function mapping" table; RM0090 (STM32F405/415, 407/417, 427/437,
 # 429/439 reference manual), DMA1/DMA2 "request mapping" tables.
 # No data is TAKEN from the target/pin files of another autopilot project
-# (Betaflight, ArduPilot, PX4, INAV) (docs/temiz-oda-politikasi.md).
+# (Betaflight, ArduPilot, PX4, INAV) (docs/clean-room-policy.md).
 #
 # STATUS (2026-11-01, A8): The ST documents could not be reached in this
 # session (st.com timed out). The entries were written from the author's
@@ -16,7 +16,7 @@
 # DS8626/RM0090 version below, compares the entry and sets `verified = true`.
 #
 # SCOPE: Deliberately narrow — only the pins and DMA requests that
-# boards/ornek-f405.toml uses. For each pin only the signals the board uses
+# boards/example-f405.toml uses. For each pin only the signals the board uses
 # are listed, and for motor pins the timer options; the other alternate
 # functions of the pin are missing (the table does not say "not on the pin",
 # it says "not in the table"). A board that needs a new pin first adds an

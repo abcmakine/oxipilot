@@ -1582,8 +1582,8 @@ mod tests {
     fn the_f405_images_are_byte_identical_to_before_schema_s1() {
         for (board, golden) in [
             (
-                "ornek-f405",
-                &include_bytes!("../tests/golden/ornek-f405.oxb")[..],
+                "example-f405",
+                &include_bytes!("../tests/golden/example-f405.oxb")[..],
             ),
             (
                 "geprc-f405-hd",
@@ -1869,7 +1869,7 @@ mod tests {
     fn a_bad_s1_block_is_rejected_and_a_missing_one_is_empty() {
         let base = image_without_boot(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../boards/ornek-f405.toml"
+            "/../../boards/example-f405.toml"
         ));
         let with = |recs: &[u8], version: u16| {
             let mut img = base.clone();
@@ -2147,7 +2147,7 @@ mod tests {
     fn a_record_with_an_unknown_tag_or_a_wrong_length_is_rejected() {
         let good = image_of(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../boards/ornek-f405.toml"
+            "/../../boards/example-f405.toml"
         ));
         let with = |rec: &[u8]| {
             let len = usize::from(u16::from_le_bytes([good[6], good[7]]));
@@ -2182,7 +2182,7 @@ mod tests {
             with(&[TAG_UART_EXTRA, 7, 9, 0x04, 1, 0, 0, 0, 0]),
             Err(ImageError::BadData)
         );
-        // `ornek-f405` declares the USB stream: a second one is refused, a
+        // `example-f405` declares the USB stream: a second one is refused, a
         // further kind is taken, a short record is refused.
         let usb = [TAG_LOG_DEST, 11, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         assert_eq!(with(&usb), Err(ImageError::BadData));
@@ -2248,7 +2248,7 @@ mod tests {
     fn corrupted_or_foreign_images_are_rejected() {
         let mut img = image_without_boot(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../boards/ornek-f405.toml"
+            "/../../boards/example-f405.toml"
         ));
         assert!(BoardImage::decode(&img).is_ok());
         let last = img.len() - 6;

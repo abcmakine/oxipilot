@@ -8,7 +8,7 @@ or about to be.
 
 - **Licence and CLA.** The whole repository is BSD-3-Clause
   ([ADR-0040](docs/adr/0040-bsd-3-clause.md),
-  [`docs/lisanslama.md`](docs/lisanslama.md)). A Contributor License
+  [`docs/licensing.md`](docs/licensing.md)). A Contributor License
   Agreement will be required for outside contributions; its text is not
   ready yet, so until it is, an outside pull request cannot be merged.
   Issues, board reports and discussion are welcome now.
@@ -16,7 +16,7 @@ or about to be.
   parameter meanings, never for code: nothing is copied or translated
   from another project's source, and every read of a
   reference tree is logged. The rules and the log are in
-  [`docs/temiz-oda-politikasi.md`](docs/temiz-oda-politikasi.md).
+  [`docs/clean-room-policy.md`](docs/clean-room-policy.md).
 
 ## How work is done
 
@@ -24,7 +24,7 @@ or about to be.
   messages, pull request text, log and error strings.
 - **An SPDX line first** in every source file, in the file's comment syntax:
   `SPDX-License-Identifier: BSD-3-Clause`. Every crate manifest says
-  `license = "BSD-3-Clause"`. The `lisans` gate checks both.
+  `license = "BSD-3-Clause"`. The `licence` gate checks both.
 - **The binding rules** of the core (no HAL dependency, time as an argument,
   no global mutable state, no allocation after init, no `f64`, no panics,
   the F405 size budget) are gates, not advice. They are listed in the book's
@@ -45,8 +45,8 @@ or about to be.
 GitHub Actions is turned off on purpose; the gates run on your machine:
 
 ```sh
-bash tools/ci/kapilar.sh                 # all of them
-bash tools/ci/kapilar.sh bicim lint test # or the ones your change touches
+bash tools/ci/gates.sh                 # all of them
+bash tools/ci/gates.sh fmt lint test # or the ones your change touches
 ```
 
 Which gates belong to which part of the tree is in the book's

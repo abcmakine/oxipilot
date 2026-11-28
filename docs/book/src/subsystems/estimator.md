@@ -385,7 +385,7 @@ itself (WGS84 geodetic to geocentric, degree 12, reference radius
 model reproduces the publisher's 112 test values and that the committed
 table equals the tool's output, so an edited table or a changed tool
 fails `cargo test`. The data's source, checksum and terms (public
-domain) are in `tools/magtable/data/README.md` and `docs/lisanslama.md`.
+domain) are in `tools/magtable/data/README.md` and `docs/licensing.md`.
 
 **The model expires.** WMM2025 (epoch 2025.0) is valid until
 2029-12-31; the table is evaluated for 2027.5, the middle of that span,
@@ -396,7 +396,7 @@ latitudes). When NOAA NCEI publishes WMM2030 (expected at the end of
 1. Download the new coefficient file and test values from NCEI (only
    from there), check the file's shape, replace the files in
    `tools/magtable/data/` and update their URL, date, SHA-256 and terms
-   in its `README.md` and in `docs/lisanslama.md`.
+   in its `README.md` and in `docs/licensing.md`.
 2. Set `TABLE_YEAR` and `EXPIRES` in `tools/magtable/src/lib.rs` (and
    the test values the tool's and the lookup's tests name).
 3. `cargo run -p magtable -- --write`, then `cargo run -p magtable --

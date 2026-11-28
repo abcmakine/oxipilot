@@ -6,7 +6,7 @@
 //! `goertek/spl06`, `goertek/spa06`, `maiertek/mpc2520` and `tcbp001ta`
 //! drivers (BSD-3-Clause, read for facts only: ids, registers, the
 //! coefficient layout, the scale factors). No code was taken (clean room;
-//! reading log in `docs/temiz-oda-politikasi.md`).
+//! reading log in `docs/clean-room-policy.md`).
 //!
 //! All four keep the register map the DPS310 has (pressure at 0x00,
 //! temperature at 0x03, `PRS_CFG` 0x06, `TMP_CFG` 0x07, `MEAS_CFG` 0x08,

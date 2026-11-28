@@ -21,7 +21,7 @@
 //! is untrusted and no function panics.
 //!
 //! Written from Bitcraze's public protocol documentation and behaviour
-//! facts noted under the clean-room policy (`docs/temiz-oda-politikasi.md`,
+//! facts noted under the clean-room policy (`docs/clean-room-policy.md`,
 //! 2026-11-18); no code was copied.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]

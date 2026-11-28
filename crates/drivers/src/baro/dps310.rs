@@ -48,7 +48,7 @@ const MEAS_CONTINUOUS: u8 = 0x07;
 /// temperature reads wrong (e.g. 3 C in a 25 C room on a GEPRC F405):
 /// writes to undocumented registers, applied by Infineon's own library and
 /// harmless on correct chips. Public vendor knowledge (see the reading log
-/// in `docs/temiz-oda-politikasi.md`).
+/// in `docs/clean-room-policy.md`).
 const TEMP_FIX: [(u8, u8); 5] = [
     (0x0E, 0xA5),
     (0x0F, 0x96),

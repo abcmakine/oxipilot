@@ -7,7 +7,7 @@ plugged into the computer as a USB game controller into `MANUAL_CONTROL`
 for a vehicle with no receiver, such as the Crazyflie. On 2026-11-26 the
 owner took it out of this repository (DL248): its dependencies carried
 licences outside the accepted list (embedded fonts under OFL-1.1 and the
-Ubuntu font licence, BSL-1.0 crates; `docs/lisanslama.md`).
+Ubuntu font licence, BSL-1.0 crates; `docs/licensing.md`).
 It is to come back later as a separate structure. Until then the tree
 with the tool, its build instructions and its bench notes is kept on the
 branch `archive/stick-bridge`.

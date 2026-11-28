@@ -10,7 +10,7 @@ ADR-0007 (enum dispatch from a manifest).
 1. **Sources.** Write it from the datasheet only, and say so in the
    module comment ([Clean-room policy](../contributing/clean-room.md)).
    If you read another project's driver for a chip quirk, record it in the
-   reading log of `docs/temiz-oda-politikasi.md`.
+   reading log of `docs/clean-room-policy.md`.
 2. **Module.** `crates/drivers/src/<family>/<chip>.rs`, declared in the
    family's `mod.rs`. It exposes `pub struct Driver` and a constructor of
    the shape the manifest's bus asks for:
@@ -93,5 +93,5 @@ stay small.
 | Driver uses `std`, `alloc` or a clock | `nostd` (thumbv7em build of `oxi-drivers`) |
 | Register sequence wrong | `test` (trace tests), if you wrote them from the datasheet |
 | Board names an unknown driver | `boardlint` |
-| Firmware size | `boyut` |
+| Firmware size | `size` |
 | Real chip behaviour | only the desk ([Testing](../contributing/testing.md#on-the-board)) |

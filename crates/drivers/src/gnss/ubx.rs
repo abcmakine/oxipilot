@@ -5,7 +5,7 @@
 //! Written from the public u-blox interface descriptions (M8 protocol
 //! 15-23.01, M9 and M10 SPG 5.x); no vendor or third-party code was used
 //! (clean room). How other autopilots find the baud rate was read as
-//! behaviour only (reading log in `docs/temiz-oda-politikasi.md`).
+//! behaviour only (reading log in `docs/clean-room-policy.md`).
 //!
 //! Frame: `0xB5 0x62 class id len_lo len_hi payload ck_a ck_b`, with an
 //! 8-bit Fletcher checksum over class..payload. `NAV-PVT` (0x01 0x07, 92

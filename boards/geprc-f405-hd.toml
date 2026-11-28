@@ -6,7 +6,7 @@
 # Source of the pin assignments: the board itself plus INAV's
 # target/GEPRCF405 used only as a hint for where each part is wired
 # (project owner's decision 2026-11-11, see the reading log in
-# docs/temiz-oda-politikasi.md). Each connection is to be confirmed on
+# docs/clean-room-policy.md). Each connection is to be confirmed on
 # hardware by Oxipilot's own probe before it is marked verified.
 #
 # The UARTs, the LEDs and the further motor pads were checked against

@@ -46,7 +46,7 @@ up to the main checkout's workspace and refuses the build.
   text and the book are polished.
 - **The control step** (`TIM6_DAC` and what it reaches) is under the
   `hotpath` gate: a change there is accepted with `HOTPATH_WRITE=1` and a
-  reason in the PR. The size budget is the `boyut` gate.
+  reason in the PR. The size budget is the `size` gate.
 - **Status texts** rotate through numbered slots in `main.rs` (search
   `slots =`); the bench profile and `RID_REQUIRED` 0 take every other
   second. A text is at most 50 bytes.
