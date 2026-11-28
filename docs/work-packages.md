@@ -4,7 +4,7 @@
 > **Frozen as of 2026-11-21 (DL293).** This file is the record of the
 > packages up to that date and is no longer written. Nothing was moved out
 > of it, so every reference to it still lands. Later work is recorded
-> elsewhere: package notes in the bench pages and the ADRs (DL-new-pkgnotes), the forward
+> elsewhere: package notes in the bench pages and the ADRs (DL349), the forward
 > plan in [`roadmap.md`](roadmap.md), the staged plans inside ADR-0033,
 > ADR-0041, ADR-0042 and ADR-0043, what ran on which board in
 > [`hardware-status.md`](hardware-status.md), and every decision in the

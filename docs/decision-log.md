@@ -403,6 +403,6 @@ marked "not used" was not used on `main` when the log was split
 | DL344 | 2026-11-28 | Owner | corrects DL342: the GEPRC keeps its OUT1..4_FUNC 2/3/4/1, which match its wiring; the board file keeps the common layout ... |
 | DL345 | 2026-11-28 | Owner | GEPRC `ALLOC_AIRMODE` 0 (was 1): idle stays at `MOT_IDLE` on the ground (bench GP6; changes DL82's props-off bench value of 1 for the GEPRC) ... |
 | DL346 | 2026-11-28 | Worker | `OUT_TIM1..8` protocol and rate per timer group, one DShot instance per rate, OneShot125 on APB1 timers (ADR-0048 AO3) ... |
-| DL-new-adr45 | 2026-11-28 | Owner | ADR-0045 accepted: board mounting in the vehicle, code merged and used on the bench (GP1, GP1b) ... |
-| DL-new-adr33 | 2026-11-28 | Owner | ADR-0033 accepted: second MCU family, BC7a to BC7i done; status line only ... |
-| DL-new-pkgnotes | 2026-11-28 | Owner | changes DL293: `docs/packages/` removed; package notes go to the bench pages and the ADRs' status lines and notes sections ... |
+| DL347 | 2026-11-28 | Owner | ADR-0045 accepted: board mounting in the vehicle, code merged and used on the bench (GP1, GP1b) ... |
+| DL348 | 2026-11-28 | Owner | ADR-0033 accepted: second MCU family, BC7a to BC7i done; status line only ... |
+| DL349 | 2026-11-28 | Owner | changes DL293: `docs/packages/` removed; package notes go to the bench pages and the ADRs' status lines and notes sections ... |
