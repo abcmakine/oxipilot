@@ -400,4 +400,4 @@ marked "not used" was not used on `main` when the log was split
 | DL343 | 2026-11-28 | Owner | rate integrator as PX4's rate loop: frozen while maybe landed, cleared only at disarm; ground wind-up kept ... |
 | DL344 | 2026-11-28 | Owner | corrects DL342: the GEPRC keeps its OUT1..4_FUNC 2/3/4/1, which match its wiring; the board file keeps the common layout ... |
 | DL345 | 2026-11-28 | Owner | GEPRC `ALLOC_AIRMODE` 0 (was 1): idle stays at `MOT_IDLE` on the ground (bench GP6) ... |
-| DL-new | 2026-11-28 | Worker | `OUT_TIM1..8` protocol and rate per timer group, one DShot instance per rate, OneShot125 on APB1 timers (ADR-0048 AO3) ... |
+| DL346 | 2026-11-28 | Worker | `OUT_TIM1..8` protocol and rate per timer group, one DShot instance per rate, OneShot125 on APB1 timers (ADR-0048 AO3) ... |
