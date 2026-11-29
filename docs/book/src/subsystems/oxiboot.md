@@ -296,8 +296,8 @@ DL-new-esp32boot records the decisions.
      (tuned after its PLL switch) read one bit late here. Then:
      - the JEDEC id, taken only if plausible;
      - the flash size for the ROM;
-     - for QIO, the chip's QE bit (only that bit, only when clear) and the
-       ROM's quad read mode, kept only if a read-back matches.
+     - nothing else at boot: OxiBoot's own header stays DIO (the ROM
+       loads OxiBoot in its header's mode before any QE bit is set).
   2. Map slot A at `0x3F400000` through the PRO CPU's cache (the ROM's
      own MMU and cache routines) and check it there.
   3. Copy the RAM segments; OxiBoot runs from IRAM
@@ -307,12 +307,17 @@ DL-new-esp32boot records the decisions.
      the cache's IRAM0 region (it holds `0x400D0000`; IROM0 is
      `0x40800000..`) and DROM0 for both. Only the PRO CPU's cache is
      turned on; esp-hal turns on the APP CPU's when it starts that core.
-  5. Set UART0's divider for the firmware's 80 MHz APB.
-  6. Jump.
+  5. If the firmware's own ESP header asks for QIO (`espflash
+     save-image -m qio`): the chip's QE bit (only that bit, only when
+     clear) and the ROM's quad read mode, kept only if read-backs match.
+     The clock stays the ROM's 40 MHz setting: 80 MHz would need OxiBoot
+     on the PLL.
+  6. Set UART0's divider for the firmware's 80 MHz APB.
+  7. Jump.
   A refused image is reported on UART0. OxiBoot then stays: the UART
   update path is OB-E2.
-- **OxiBoot's own image**: `fwstamp esp-boot [--flash-mode qio|dio]
-  [--flash-freq 80|40] <elf> <bin>` writes it from the ELF's load
+- **OxiBoot's own image**: `fwstamp esp-boot [--flash-mode dio|dout]
+  [--flash-freq 40|26|20] <elf> <bin>` writes it from the ELF's load
   segments (default DIO, 40 MHz; 4 MB). `espflash
   save-image` refuses an ELF without ESP-IDF's app descriptor.
 

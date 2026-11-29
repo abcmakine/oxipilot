@@ -62,6 +62,10 @@ pub struct Plan {
     pub irom: Option<Map>,
     /// The data bus's mapping.
     pub drom: Option<Map>,
+    /// The firmware's ESP header bytes 2 and 3 (flash mode; size and
+    /// clock): the mode the firmware asks the flash to run in
+    /// ([`crate::esp_flash::Setup::from_header`]).
+    pub flash: (u8, u8),
 }
 
 /// Code runs from the instruction bus (`0x4000_0000..0x5000_0000`).
@@ -138,6 +142,7 @@ pub fn plan(
         count: 0,
         irom: None,
         drom: None,
+        flash: (eh.flash_mode, eh.flash_size_freq),
     };
     let (mut irom, mut drom) = (None, None);
     let mut entry_ok = false;
@@ -319,6 +324,7 @@ mod tests {
         let img = sih_like();
         let p = firmware(&img, &LE1, V, OWN).unwrap();
         assert_eq!(p.entry, 0x4008_0400);
+        assert_eq!(p.flash, (2, 0x20), "the firmware's own header bytes");
         assert_eq!(p.count, 2);
         assert_eq!((p.copies[0].dst, p.copies[0].len), (0x3FFB_0000, 0x200));
         assert_eq!((p.copies[1].dst, p.copies[1].len), (0x4008_0000, 0x1000));

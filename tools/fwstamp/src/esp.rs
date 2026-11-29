@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The ESP32 family's two images (ADR-0042 "ESP32 family"):
 //!
-//! - `fwstamp esp-boot [--flash-mode qio|qout|dio|dout] [--flash-freq
-//!   80|40|26|20] <oxiboot.elf> <oxiboot.bin>`: OxiBoot's own ESP image,
+//! - `fwstamp esp-boot [--flash-mode dio|dout] [--flash-freq 40|26|20]
+//!   <oxiboot.elf> <oxiboot.bin>`: OxiBoot's own ESP image,
 //!   the one the mask ROM loads from `0x1000`, written from the ELF's load
 //!   segments (`espflash save-image` refuses an ELF without ESP-IDF's app
 //!   descriptor, which a bootloader has no use for). The mode and clock
-//!   (default DIO, 40 MHz; 4 MB) are the bytes the ROM sets the SPI flash
-//!   from, and the ones OxiBoot finishes the set-up for (QIO: the flash
-//!   chip's QE bit).
+//!   (default DIO, 40 MHz; 4 MB) are the bytes the ROM loads OxiBoot
+//!   with. QIO is the firmware's to ask for, in its own header.
 //! - [`payload`]: the firmware's payload for `fwstamp pack` on an ESP32
 //!   table, the ESP app image `espflash save-image` writes, re-laid for
 //!   its place under the MCUboot header.
@@ -18,25 +17,31 @@ use oxi_board::fwstamp::esp;
 /// 4 MB (size code 2, the high nibble of header byte 3).
 const SIZE_4MB: u8 = 0x20;
 
-/// The header's mode byte for a `--flash-mode` value.
+/// The header's mode byte for a `--flash-mode` value. Only the dual
+/// modes: the ROM reads OxiBoot in this mode before any QE bit is set, so
+/// a quad mode does not boot (OB-E1 round 4 bench). The firmware's own
+/// header asks for QIO (`espflash save-image -m qio`), and OxiBoot
+/// switches before the jump.
 fn mode_code(m: &str) -> Result<u8, String> {
     match m {
-        "qio" => Ok(0),
-        "qout" => Ok(1),
         "dio" => Ok(2),
         "dout" => Ok(3),
-        _ => Err(format!("--flash-mode {m}: qio, qout, dio or dout")),
+        "qio" | "qout" => Err(format!(
+            "--flash-mode {m}: the ROM cannot load OxiBoot in a quad mode; keep dio and ask for {m} in the firmware's header (espflash save-image -m {m})"
+        )),
+        _ => Err(format!("--flash-mode {m}: dio or dout")),
     }
 }
 
-/// The header's frequency nibble for a `--flash-freq` value (MHz).
+/// The header's frequency nibble for a `--flash-freq` value (MHz). Not
+/// 80: OxiBoot runs on the XTAL clock, where the ROM's timing for 80 MHz
+/// is not tried.
 fn freq_code(f: &str) -> Result<u8, String> {
     match f {
-        "80" => Ok(0xF),
         "40" => Ok(0),
         "26" => Ok(1),
         "20" => Ok(2),
-        _ => Err(format!("--flash-freq {f}: 80, 40, 26 or 20")),
+        _ => Err(format!("--flash-freq {f}: 40, 26 or 20")),
     }
 }
 
@@ -85,7 +90,7 @@ pub fn elf_loads(elf: &[u8]) -> Result<(u32, Loads<'_>), String> {
 
 /// `fwstamp esp-boot <oxiboot.elf> <oxiboot.bin>`.
 pub fn boot(args: &[String]) -> Result<(), String> {
-    const USAGE: &str = "usage: fwstamp esp-boot [--flash-mode qio|qout|dio|dout] [--flash-freq 80|40|26|20] <oxiboot.elf> <oxiboot.bin>";
+    const USAGE: &str = "usage: fwstamp esp-boot [--flash-mode dio|dout] [--flash-freq 40|26|20] <oxiboot.elf> <oxiboot.bin>";
     let (mut mode, mut freq) = (2u8, 0u8);
     let mut files = Vec::new();
     let mut it = args.iter();
@@ -164,11 +169,11 @@ mod tests {
 
     #[test]
     fn the_flash_flags_give_the_headers_codes() {
-        assert_eq!(mode_code("qio"), Ok(0));
         assert_eq!(mode_code("dio"), Ok(2));
+        assert!(mode_code("qio").is_err(), "the ROM cannot boot it");
         assert!(mode_code("quad").is_err());
-        assert_eq!(freq_code("80"), Ok(0xF));
         assert_eq!(freq_code("40"), Ok(0));
+        assert!(freq_code("80").is_err());
         assert!(freq_code("60").is_err());
     }
 

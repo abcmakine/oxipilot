@@ -4,17 +4,20 @@
 //! [`oxiboot::esp_flash`]. Run with the PRO CPU's cache off, before the
 //! check maps slot A:
 //!
-//! 1. Read OxiBoot's own image header (flash `0x1000`): the mode, clock
-//!    and size it was written with. The ROM applied the mode and clock
-//!    already, with its own dummy cycles; OxiBoot keeps them (they match
-//!    the XTAL clock OxiBoot runs at).
+//! At boot ([`setup`]):
+//!
+//! 1. Read OxiBoot's own image header (flash `0x1000`), always DIO: the
+//!    ROM loads OxiBoot in that mode, with its own clock and dummy cycles,
+//!    and OxiBoot keeps them (they match the XTAL clock it runs at).
 //! 2. The JEDEC id, read without a dummy cycle; a plausible one goes to
 //!    the ROM with the size, for its write routines.
-//! 3. QIO or QOUT asked and the id plausible: the chip's QE bit set if
-//!    clear (only that bit written), then the ROM switches the read mode.
-//!    A read-back through the cache must equal the ROM's own read of the
-//!    same bytes from before the change; if not, every register the
-//!    change touched is put back and the ROM's mode stays.
+//!
+//! Before the jump ([`firmware_mode`]), if the firmware's own ESP header
+//! asks for QIO or QOUT: the chip's QE bit set if clear (only that bit
+//! written), then the ROM switches the read mode. Read-backs through the
+//! cache and by the ROM must equal the ROM's reads of the same bytes from
+//! before the change; if not, every register the change touched is put
+//! back and DIO stays.
 //!
 //! Commands go out on SPI1 as user commands, the registers they use saved
 //! and restored around each.
@@ -205,9 +208,17 @@ fn cache_read(origin: u32) -> [u32; PROBE / 4] {
     b
 }
 
+/// Where the read-back looks: slot A's start and a point one page in
+/// (both read in the ROM's mode before the switch, so erased flash is a
+/// valid reference too).
+fn probes() -> [u32; 2] {
+    let o = oxiboot::chip::CHIP.slot_a.origin;
+    [o, o + oxi_board::fwstamp::esp::PAGE + 0x20]
+}
+
 /// The QIO switch, kept only if the cache and the ROM read the same bytes
-/// as before it.
-fn quad(mode: Mode, reference: [u32; PROBE / 4], origin: u32) -> bool {
+/// as before it at every probe.
+fn quad(mode: Mode, reference: &[[u32; PROBE / 4]; 2]) -> bool {
     let saved = SAVED.map(reg_read);
     let rom = if mode == Mode::Qout {
         ROM_QOUT
@@ -220,7 +231,11 @@ fn quad(mode: Mode, reference: [u32; PROBE / 4], origin: u32) -> bool {
         esp_rom_spiflash_config_readmode(rom);
         esp_rom_spiflash_select_qio_pins(WP_GPIO, DEFAULT_SPI_PINS);
     }
-    if cache_read(origin) == reference && rom_read(origin) == Some(reference) {
+    let same = probes()
+        .iter()
+        .zip(reference)
+        .all(|(&at, r)| cache_read(at) == *r && rom_read(at).as_ref() == Some(r));
+    if same {
         return true;
     }
     for (r, v) in SAVED.into_iter().zip(saved) {
@@ -229,8 +244,11 @@ fn quad(mode: Mode, reference: [u32; PROBE / 4], origin: u32) -> bool {
     false
 }
 
-/// The whole set-up; says on UART0 what it chose.
-pub fn setup() {
+/// The flash's id and size to the ROM, at boot; says on UART0 what it
+/// read. OxiBoot's own header stays DIO: the ROM reads OxiBoot in that
+/// mode before any QE bit is set (round 4 bench: a QIO header does not
+/// boot). Returns the JEDEC id when it is plausible.
+pub fn setup() -> Option<u32> {
     let mut head = [0u32; 1];
     // SAFETY: the ROM's flash read into a local word (4 bytes, aligned);
     // the cache is off, so SPI1 is free.
@@ -254,32 +272,43 @@ pub fn setup() {
         unsafe {
             esp_rom_spiflash_config_param(jedec, size, 0x1_0000, 0x1000, 0x100, 0xFFFF);
         }
+        say("\r\n");
     } else {
-        say(" (id unreadable: nothing written to the chip)");
+        say(" (id unreadable: nothing written to the chip)\r\n");
     }
-    let origin = oxiboot::chip::CHIP.slot_a.origin;
-    let mut quad_on = false;
-    if s.quad() && id_ok {
-        match (esp_flash::qe_rule(jedec), rom_read(origin)) {
-            (Some(q), Some(reference)) if quad_enable(q) => {
-                quad_on = quad(s.mode, reference, origin);
-                if !quad_on {
-                    say(" QIO read-back differs, undone;");
-                }
+    id_ok.then_some(jedec)
+}
+
+/// The read mode the firmware's own ESP header asks for (`flash`: its
+/// bytes 2 and 3), switched just before the jump, after the check and the
+/// copies, with the PRO CPU's cache off. QIO or QOUT: the chip's QE bit
+/// (only that bit, only when clear), then the ROM's switch, kept only if
+/// the read-back matches. The clock stays the ROM's: 80 MHz needs the PLL
+/// in OxiBoot, which it does not set up.
+pub fn firmware_mode(flash: (u8, u8), jedec: Option<u32>) {
+    let want = Setup::from_header(flash.0, flash.1);
+    if !want.quad() {
+        return;
+    }
+    say("oxiboot: firmware asks QIO: ");
+    let at = probes();
+    let reference = (rom_read(at[0]), rom_read(at[1]));
+    let rule = jedec.and_then(esp_flash::qe_rule);
+    let done = match (rule, reference) {
+        (Some(q), (Some(a), Some(b))) if quad_enable(q) => {
+            if quad(want.mode, &[a, b]) {
+                "on"
+            } else {
+                "read-back differs, DIO kept"
             }
-            _ => say(" QE not set;"),
         }
+        (None, _) if jedec.is_some() => "no QE rule for this chip, DIO kept",
+        (None, _) => "flash id unknown, DIO kept",
+        _ => "QE bit not set, DIO kept",
+    };
+    say(done);
+    if want.freq == esp_flash::Freq::M80 {
+        say(" (80 MHz asked: the ROM's clock kept)");
     }
-    say(match (quad_on, s.mode) {
-        (true, Mode::Qout) => " QOUT",
-        (true, _) => " QIO",
-        (false, Mode::Dout) => " DOUT",
-        (false, _) => " DIO",
-    });
-    say(match s.freq {
-        esp_flash::Freq::M80 => " 80 MHz header\r\n",
-        esp_flash::Freq::M40 => " 40 MHz header\r\n",
-        esp_flash::Freq::M26 => " 26 MHz header\r\n",
-        esp_flash::Freq::M20 => " 20 MHz header\r\n",
-    });
+    say("\r\n");
 }
