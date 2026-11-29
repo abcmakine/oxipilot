@@ -25,7 +25,7 @@ required-features = ["esp32"]
 [features]
 # The ESP32 binary. Without it the crate is the flight alone and builds
 # for the host (`cargo test`).
-esp32 = ["dep:esp-hal", "dep:esp-println", "dep:esp-backtrace", "dep:esp-bootloader-esp-idf"]
+esp32 = ["dep:esp-hal", "dep:esp-println", "dep:esp-backtrace", "dep:esp-bootloader-esp-idf", "dep:static_cell"]
 
 [dependencies]
 core-types = { path = "../../crates/core-types" }
@@ -34,10 +34,17 @@ core-vehicle = { path = "../../crates/core-vehicle" }
 sim-physics = { path = "../../sim/physics" }
 sim-sensors = { path = "../../sim/sensors" }
 sim-vehicles = { path = "../../sim/vehicles" }
-esp-hal = { version = "1.2.3", features = ["esp32"], optional = true }
+oxi-bus = { path = "../../crates/bus" }
+oxi-plain = { path = "../../crates/plain" }
+esp-hal = { version = "1.2.3", features = ["esp32", "unstable"], optional = true }
 esp-println = { version = "0.18.0", features = ["esp32"], optional = true }
 esp-backtrace = { version = "0.20.0", features = ["esp32", "panic-handler", "println"], optional = true }
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32"], optional = true }
+static_cell = { version = "2.1.1", optional = true }
+
+[dev-dependencies]
+# The host's critical section for oxi-bus (on the ESP32, esp-hal's).
+critical-section = { version = "1.2.0", features = ["std"] }
 
 [profile.release]
 opt-level = 3
