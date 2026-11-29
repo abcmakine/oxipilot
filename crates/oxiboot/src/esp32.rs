@@ -22,7 +22,7 @@ use oxiboot::chip::{CHIP, OWN_RAM, VERSION};
 use oxiboot::esp::{self, Map, Plan};
 
 /// The data bus's flash window, where slot A is read during the check.
-const DROM_BASE: u32 = 0x3F40_0000;
+pub(crate) const DROM_BASE: u32 = 0x3F40_0000;
 /// Pages the data bus window holds (4 MB).
 const DROM_PAGES: u32 = 64;
 /// The cache's page, KB, as the ROM's `cache_flash_mmu_set` takes it.
@@ -193,7 +193,7 @@ fn watchdogs_off() {
 /// other entry invalid, unmasks IRAM0 and DROM0 for both, and turns the
 /// PRO CPU's cache on. The APP CPU's cache stays off: OxiBoot runs from
 /// its cache block, and the firmware turns it on when it starts that CPU.
-fn cache_map(runs: &[Option<Map>]) -> bool {
+pub(crate) fn cache_map(runs: &[Option<Map>]) -> bool {
     let mut ok = true;
     // SAFETY: the ROM's cache and MMU routines, run from IRAM (OxiBoot
     // executes from the APP CPU's cache block, not through a cache), with
@@ -222,6 +222,16 @@ fn cache_map(runs: &[Option<Map>]) -> bool {
     // SAFETY: as above; the table is complete.
     unsafe { Cache_Read_Enable_rom(PRO) };
     ok
+}
+
+/// The PRO CPU's cache off and empty.
+pub(crate) fn cache_off() {
+    // SAFETY: the ROM's cache routines for CPU 0, run from IRAM (OxiBoot
+    // does not execute through this cache).
+    unsafe {
+        Cache_Read_Disable_rom(PRO);
+        Cache_Flush_rom(PRO);
+    }
 }
 
 /// Slot A as bytes through the data bus window.
@@ -297,13 +307,9 @@ extern "C" fn oxiboot_start() -> ! {
     say(" ");
     say(CHIP.layout_name);
     say("\r\n");
-    // SAFETY: the ROM's cache routines for CPU 0 (OxiBoot runs from IRAM):
-    // the flash set-up changes SPI0 under the cache, so the cache is off
-    // and empty until `slot` maps it again.
-    unsafe {
-        Cache_Read_Disable_rom(PRO);
-        Cache_Flush_rom(PRO);
-    }
+    // The flash set-up changes SPI0 under the cache: the cache is off and
+    // empty until `slot` maps it again.
+    cache_off();
     crate::esp32_flash::setup();
     let Some(slot) = slot() else {
         say("oxiboot: slot map refused\r\n");

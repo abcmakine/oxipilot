@@ -289,13 +289,15 @@ DL-new-esp32boot records the decisions.
   stays byte for byte as it was.
 - **Start** (`src/esp32.rs`):
   1. Turn off the ROM's flash-boot watchdogs. Mask and clear the RTC
-     interrupts. Set the SPI flash up for the mode and clock in OxiBoot's
-     own header (`src/esp32_flash.rs`, rules in `src/esp_flash.rs`):
-     - dummy cycles and the clock pad's drive for the clock;
-     - CS timing;
+     interrupts. Finish the SPI flash set-up for the mode in OxiBoot's own
+     header (`src/esp32_flash.rs`, rules in `src/esp_flash.rs`). The ROM
+     already applied the clock, the mode and its dummy cycles, and they
+     stay: they fit the XTAL clock OxiBoot runs at, and ESP-IDF's values
+     (tuned after its PLL switch) read one bit late here. Then:
+     - the JEDEC id, taken only if plausible;
      - the flash size for the ROM;
-     - for QIO, the chip's QE bit by its JEDEC id, then the ROM's quad
-       read mode.
+     - for QIO, the chip's QE bit (only that bit, only when clear) and the
+       ROM's quad read mode, kept only if a read-back matches.
   2. Map slot A at `0x3F400000` through the PRO CPU's cache (the ROM's
      own MMU and cache routines) and check it there.
   3. Copy the RAM segments; OxiBoot runs from IRAM

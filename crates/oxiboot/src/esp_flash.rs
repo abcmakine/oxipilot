@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The ESP32's SPI flash set-up (ADR-0042 "ESP32 family", OB-E1 round 3):
-//! the rules the binary (`src/esp32_flash.rs`) applies, as data and pure
-//! functions tested on the host. The facts are ESP-IDF's second-stage
-//! bootloader's (v5.3, Apache-2.0, read for behaviour; read log in
-//! `docs/clean-room-policy.md`), not its code.
+//! The ESP32's SPI flash set-up (ADR-0042 "ESP32 family", OB-E1 rounds 3
+//! and 4): the rules the binary (`src/esp32_flash.rs`) applies, as data
+//! and pure functions tested on the host. The QE-bit table is ESP-IDF's
+//! second-stage bootloader's (v5.3, Apache-2.0, read for behaviour; read
+//! log in `docs/clean-room-policy.md`), not its code.
 //!
-//! - The mask ROM sets the SPI clock and the read mode from OxiBoot's own
-//!   image header (byte 2 mode, byte 3 low nibble frequency) before it
-//!   loads OxiBoot. What is left to the second stage: the dummy cycles for
-//!   that frequency ([`dummy`]), the clock pad's drive strength
-//!   ([`drive`]), the chip-select timing, the flash size for the ROM's
-//!   write routines, and for QIO the flash chip's quad-enable bit
-//!   ([`qe_rule`]) before the read mode is switched.
+//! The mask ROM sets the SPI clock, the read mode and the dummy cycles
+//! from OxiBoot's own image header before it loads OxiBoot, for the clock
+//! the chip runs at then (the XTAL; its "clock div:2" is 20 MHz there).
+//! ESP-IDF's bootloader moves the CPU to the PLL first and then tunes the
+//! dummy cycles for 40 or 80 MHz; OxiBoot stays on the XTAL, so those
+//! values are one cycle too many for it (OB-E1 round 3 bench: the JEDEC id
+//! read one bit late, every cache read too). OxiBoot keeps the ROM's
+//! clock, dummy cycles and drive, and does only what the ROM cannot: the
+//! flash chip's quad-enable bit ([`qe_rule`]) before the ROM switches the
+//! read mode to QIO, checked by a read-back that undoes it on a mismatch.
 
 /// SPI flash read mode, the image header's byte 2.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -88,54 +91,28 @@ impl Setup {
     }
 }
 
-/// Extra dummy cycles the faster clocks need (the ROM's
-/// `g_rom_spiflash_dummy_len_plus`).
+/// A JEDEC id read back plausibly: a manufacturer byte that is neither
+/// 0x00 nor 0xFF and a capacity code of 128 KB to 256 MB (0x11..=0x1C).
+/// Anything else is a read that went wrong (OB-E1 round 3: one bit late
+/// gave 0xBC802C for 0x5E4016), and nothing is written to the chip.
 #[must_use]
-pub fn dummy_plus(f: Freq) -> u8 {
-    match f {
-        Freq::M80 => 2,
-        Freq::M40 => 1,
-        Freq::M26 | Freq::M20 => 0,
-    }
+pub fn plausible_id(jedec: u32) -> bool {
+    let mfg = (jedec >> 16) & 0xFF;
+    let cap = jedec & 0xFF;
+    mfg != 0 && mfg != 0xFF && (0x11..=0x1C).contains(&cap)
 }
 
-/// SPI0 `CTRL` bits the ROM sets for a read mode.
-pub const FASTRD_MODE: u32 = 1 << 13;
-/// Dual output read.
-pub const FREAD_DUAL: u32 = 1 << 14;
-/// Quad output read.
-pub const FREAD_QUAD: u32 = 1 << 20;
-/// Dual I/O read.
-pub const FREAD_DIO: u32 = 1 << 23;
-/// Quad I/O read.
-pub const FREAD_QIO: u32 = 1 << 24;
-
-/// SPI0's read dummy cycles (`USER1.USR_DUMMY_CYCLELEN`, the value
-/// written: cycles less one, as the ROM's tables give it) and, in DIO, the
-/// address length field (`USER1.USR_ADDR_BITLEN`), for the read mode the
-/// ROM left in `ctrl` and the clock `f`. `None`: no fast-read mode, left
-/// as the ROM set it.
+/// The capacity a JEDEC id names, bytes (`1 << code`).
 #[must_use]
-pub fn dummy(ctrl: u32, f: Freq) -> Option<(u8, Option<u8>)> {
-    if ctrl & FASTRD_MODE == 0 {
-        return None;
-    }
-    let (base, addr) = if ctrl & FREAD_QIO != 0 {
-        (3, None)
-    } else if ctrl & FREAD_DIO != 0 {
-        (1, Some(27))
-    } else if ctrl & (FREAD_QUAD | FREAD_DUAL) != 0 {
-        (7, None)
-    } else {
-        return None;
-    };
-    Some((base + dummy_plus(f), addr))
+pub fn id_size(jedec: u32) -> u32 {
+    1u32.checked_shl(jedec & 0xFF).unwrap_or(0)
 }
 
-/// The flash clock pad's drive strength (`FUN_DRV`): stronger at 80 MHz.
+/// The status value to write to set the QE bit `bit` in `now`: only that
+/// bit changes (the block-protect bits around it are kept).
 #[must_use]
-pub fn drive(f: Freq) -> u32 {
-    if f == Freq::M80 { 3 } else { 2 }
+pub fn with_qe(now: u32, bit: u8) -> u32 {
+    now | (1 << bit)
 }
 
 /// How a flash chip's QE bit is read and written.
@@ -208,21 +185,20 @@ mod tests {
     }
 
     #[test]
-    fn the_dummy_cycles_follow_the_read_mode_and_the_clock() {
-        let dio = FASTRD_MODE | FREAD_DIO;
-        assert_eq!(dummy(dio, Freq::M40), Some((2, Some(27))));
-        assert_eq!(dummy(dio, Freq::M80), Some((3, Some(27))));
-        assert_eq!(dummy(FASTRD_MODE | FREAD_QIO, Freq::M80), Some((5, None)));
-        assert_eq!(dummy(FASTRD_MODE | FREAD_DUAL, Freq::M20), Some((7, None)));
-        // A slow read has no dummy cycles to set.
-        assert_eq!(dummy(FREAD_DIO, Freq::M80), None);
-        assert_eq!(dummy(FASTRD_MODE, Freq::M80), None);
+    fn a_shifted_or_empty_id_is_not_taken_for_a_chip() {
+        assert!(plausible_id(0x5E_4016), "the bench board's flash, 4 MB");
+        assert!(plausible_id(0xEF_4016));
+        assert!(!plausible_id(0xBC_802C), "read one bit late");
+        assert!(!plausible_id(0x00_0000));
+        assert!(!plausible_id(0xFF_FFFF));
+        assert_eq!(id_size(0x5E_4016), 0x40_0000);
     }
 
     #[test]
-    fn the_clock_pad_is_driven_harder_at_80_mhz() {
-        assert_eq!(drive(Freq::M80), 3);
-        assert_eq!(drive(Freq::M40), 2);
+    fn setting_the_qe_bit_keeps_every_other_status_bit() {
+        assert_eq!(with_qe(0x001C, 9), 0x021C);
+        assert_eq!(with_qe(0x0202, 9), 0x0202);
+        assert_eq!(with_qe(0x00, 6), 0x40);
     }
 
     #[test]

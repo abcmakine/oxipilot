@@ -1,25 +1,28 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The ESP32's SPI flash set-up before the firmware runs from it (ADR-0042
-//! "ESP32 family", OB-E1 round 3), with the rules of
-//! [`oxiboot::esp_flash`]. Run with the PRO CPU's cache off, before any
-//! mapping:
+//! "ESP32 family", OB-E1 round 4), with the rules of
+//! [`oxiboot::esp_flash`]. Run with the PRO CPU's cache off, before the
+//! check maps slot A:
 //!
-//! 1. Read OxiBoot's own image header (flash `0x1000`): the mode and clock
-//!    the ROM already applied, and the flash size.
-//! 2. Chip-select hold and setup on SPI0 and SPI1; the clock pad's drive.
-//! 3. The ROM's dummy-length table and SPI0's read dummy cycles for that
-//!    clock.
-//! 4. The JEDEC id; the size and id to the ROM's flash routines.
-//! 5. QIO or QOUT asked: the chip's QE bit set if clear, then the ROM
-//!    switches the read mode and the dummy cycles follow. If the bit does
-//!    not stick, the ROM's mode stays.
+//! 1. Read OxiBoot's own image header (flash `0x1000`): the mode, clock
+//!    and size it was written with. The ROM applied the mode and clock
+//!    already, with its own dummy cycles; OxiBoot keeps them (they match
+//!    the XTAL clock OxiBoot runs at).
+//! 2. The JEDEC id, read without a dummy cycle; a plausible one goes to
+//!    the ROM with the size, for its write routines.
+//! 3. QIO or QOUT asked and the id plausible: the chip's QE bit set if
+//!    clear (only that bit written), then the ROM switches the read mode.
+//!    A read-back through the cache must equal the ROM's own read of the
+//!    same bytes from before the change; if not, every register the
+//!    change touched is put back and the ROM's mode stays.
 //!
-//! Commands go out on SPI1 as user commands, the registers it used saved
+//! Commands go out on SPI1 as user commands, the registers they use saved
 //! and restored around each.
 
+use oxiboot::esp::Map;
 use oxiboot::esp_flash::{self, Mode, Qe, Setup, Status};
 
-use crate::esp32::{hex, reg_read, reg_write, say};
+use crate::esp32::{DROM_BASE, cache_map, cache_off, hex, reg_read, reg_write, say};
 
 /// SPI1 (commands) and SPI0 (the cache's reads), ESP32 TRM as ESP-IDF's
 /// `spi_reg.h` gives them.
@@ -27,7 +30,8 @@ const SPI1: u32 = 0x3FF4_2000;
 const SPI0: u32 = 0x3FF4_3000;
 const CMD: u32 = 0x00;
 const CTRL: u32 = 0x08;
-const CTRL2: u32 = 0x14;
+const CTRL1: u32 = 0x0C;
+const CLOCK: u32 = 0x18;
 const USER: u32 = 0x1C;
 const USER1: u32 = 0x20;
 const USER2: u32 = 0x24;
@@ -40,14 +44,13 @@ const CMD_USR: u32 = 1 << 18;
 const CTRL_WP: u32 = 1 << 21;
 /// `USER` bits.
 const USR_COMMAND: u32 = 1 << 31;
-const USR_DUMMY: u32 = 1 << 29;
 const USR_MISO: u32 = 1 << 28;
 const USR_MOSI: u32 = 1 << 27;
-const CS_SETUP: u32 = 1 << 5;
-const CS_HOLD: u32 = 1 << 4;
-/// The flash clock pad (`IO_MUX_SD_CLK`), its `FUN_DRV` field at 11:10.
-const IO_MUX_SD_CLK: u32 = 0x3FF4_9060;
-const FUN_DRV_SHIFT: u32 = 10;
+/// The pads the quad pins take (`IO_MUX_SD_DATA2`, `IO_MUX_SD_DATA3`).
+const IO_MUX_SD_DATA2: u32 = 0x3FF4_9054;
+const IO_MUX_SD_DATA3: u32 = 0x3FF4_9058;
+/// Bytes compared by the read-back.
+const PROBE: usize = 64;
 
 /// Flash commands.
 const RDID: u8 = 0x9F;
@@ -83,31 +86,23 @@ unsafe extern "C" {
     ) -> i32;
     fn esp_rom_spiflash_config_readmode(mode: u32) -> i32;
     fn esp_rom_spiflash_select_qio_pins(wp_gpio: u8, spiconfig: u32);
-    static mut g_rom_spiflash_dummy_len_plus: [u8; 2];
 }
 
 /// One user command on SPI1: `cmd`, then `mosi_bits` of `mosi` (0..=32),
-/// then `miso_bits` read back (0..=32). The registers it uses are restored.
+/// then `miso_bits` read back (0..=32), no dummy cycle (the XTAL clock
+/// needs none). The registers it uses are restored.
 fn command(cmd: u8, mosi: u32, mosi_bits: u32, miso_bits: u32) -> u32 {
     let saved = [CTRL, USER, USER1, USER2].map(|r| reg_read(SPI1 + r));
-    // SAFETY: a read of the ROM's byte table, written only by OxiBoot here
-    // (single core, no interrupt).
-    let plus = u32::from(unsafe { g_rom_spiflash_dummy_len_plus[1] });
     reg_write(SPI1 + CTRL, CTRL_WP);
     let mut user = USR_COMMAND;
-    let mut user1 = 0;
     if mosi_bits > 0 {
         user |= USR_MOSI;
     }
     if miso_bits > 0 {
         user |= USR_MISO;
-        if plus > 0 {
-            user |= USR_DUMMY;
-            user1 = plus - 1;
-        }
     }
     reg_write(SPI1 + USER, user);
-    reg_write(SPI1 + USER1, user1);
+    reg_write(SPI1 + USER1, 0);
     reg_write(SPI1 + USER2, (7 << 28) | u32::from(cmd));
     reg_write(SPI1 + MOSI_DLEN, mosi_bits.saturating_sub(1));
     reg_write(SPI1 + MISO_DLEN, miso_bits.saturating_sub(1));
@@ -161,22 +156,77 @@ fn quad_enable(q: Qe) -> bool {
     if now & bit != 0 {
         return true;
     }
-    write_status(q.status, now | bit);
-    status(q.status) & bit != 0
+    let want = esp_flash::with_qe(now, q.bit);
+    write_status(q.status, want);
+    status(q.status) == want
 }
 
-/// SPI0's read dummy cycles (and DIO address length) for the mode the ROM
-/// has set and the clock.
-fn dummy(s: &Setup) {
-    let Some((cycles, addr)) = esp_flash::dummy(reg_read(SPI0 + CTRL), s.freq) else {
-        return;
+/// The registers a read-mode switch touches, to put back.
+const SAVED: [u32; 12] = [
+    SPI0 + CTRL,
+    SPI0 + CTRL1,
+    SPI0 + CLOCK,
+    SPI0 + USER,
+    SPI0 + USER1,
+    SPI1 + CTRL,
+    SPI1 + CTRL1,
+    SPI1 + CLOCK,
+    SPI1 + USER,
+    SPI1 + USER1,
+    IO_MUX_SD_DATA2,
+    IO_MUX_SD_DATA3,
+];
+
+/// The first [`PROBE`] bytes of slot A by the ROM's own SPI1 read.
+fn rom_read(origin: u32) -> Option<[u32; PROBE / 4]> {
+    let mut b = [0u32; PROBE / 4];
+    // SAFETY: the ROM's flash read into a local, aligned buffer of
+    // `PROBE` bytes; the cache is off, so SPI1 is free.
+    let ok = unsafe { esp_rom_spiflash_read(origin, b.as_mut_ptr(), PROBE as u32) } == 0;
+    ok.then_some(b)
+}
+
+/// The same bytes through the cache (one page mapped, then the cache off
+/// again).
+fn cache_read(origin: u32) -> [u32; PROBE / 4] {
+    let mut b = [0u32; PROBE / 4];
+    let page = Map {
+        vaddr: DROM_BASE,
+        paddr: origin & !(oxi_board::fwstamp::esp::PAGE - 1),
+        pages: 1,
     };
-    let mut u1 = reg_read(SPI0 + USER1);
-    u1 = (u1 & !0xFF) | u32::from(cycles);
-    if let Some(a) = addr {
-        u1 = (u1 & !(0x3F << 26)) | (u32::from(a) << 26);
+    if cache_map(&[Some(page)]) {
+        let at = DROM_BASE + (origin - page.paddr);
+        for (i, w) in b.iter_mut().enumerate() {
+            *w = reg_read(at + 4 * i as u32);
+        }
     }
-    reg_write(SPI0 + USER1, u1);
+    cache_off();
+    b
+}
+
+/// The QIO switch, kept only if the cache and the ROM read the same bytes
+/// as before it.
+fn quad(mode: Mode, reference: [u32; PROBE / 4], origin: u32) -> bool {
+    let saved = SAVED.map(reg_read);
+    let rom = if mode == Mode::Qout {
+        ROM_QOUT
+    } else {
+        ROM_QIO
+    };
+    // SAFETY: the ROM switches SPI0/SPI1's read mode with the QE bit set
+    // (just checked) on the default pins; the cache is off.
+    unsafe {
+        esp_rom_spiflash_config_readmode(rom);
+        esp_rom_spiflash_select_qio_pins(WP_GPIO, DEFAULT_SPI_PINS);
+    }
+    if cache_read(origin) == reference && rom_read(origin) == Some(reference) {
+        return true;
+    }
+    for (r, v) in SAVED.into_iter().zip(saved) {
+        reg_write(r, v);
+    }
+    false
 }
 
 /// The whole set-up; says on UART0 what it chose.
@@ -191,66 +241,45 @@ pub fn setup() {
     } else {
         Setup::from_header(2, 0x20)
     };
-    for spi in [SPI0, SPI1] {
-        reg_write(spi + USER, reg_read(spi + USER) | CS_HOLD | CS_SETUP);
-        // HOLD_TIME (7:4) 1, SETUP_TIME (3:0) 0.
-        reg_write(spi + CTRL2, (reg_read(spi + CTRL2) & !0xFF) | (1 << 4));
-    }
-    let pad = reg_read(IO_MUX_SD_CLK) & !(0x3 << FUN_DRV_SHIFT);
-    reg_write(
-        IO_MUX_SD_CLK,
-        pad | (esp_flash::drive(s.freq) << FUN_DRV_SHIFT),
-    );
-    let plus = esp_flash::dummy_plus(s.freq);
-    // SAFETY: the ROM's dummy table, read by its flash routines and by
-    // `command`; nothing runs beside OxiBoot (single core, no interrupt).
-    unsafe {
-        g_rom_spiflash_dummy_len_plus[0] = plus;
-        g_rom_spiflash_dummy_len_plus[1] = plus;
-    }
-    dummy(&s);
     let raw = command(RDID, 0, 0, 24);
     // Bytes arrive manufacturer first: reorder to mfg << 16 | type << 8 | cap.
     let jedec = ((raw & 0xFF) << 16) | (raw & 0xFF00) | ((raw >> 16) & 0xFF);
-    // SAFETY: the ROM's own bookkeeping of the flash (size, geometry, id)
-    // for its write and erase routines; no flash access.
-    unsafe {
-        esp_rom_spiflash_config_param(jedec, s.size, 0x1_0000, 0x1000, 0x100, 0xFFFF);
-    }
     say("oxiboot: flash ");
     hex(jedec);
-    let mut quad = false;
-    if s.quad() {
-        match esp_flash::qe_rule(jedec) {
-            Some(q) if quad_enable(q) => {
-                let rom = if s.mode == Mode::Qout {
-                    ROM_QOUT
-                } else {
-                    ROM_QIO
-                };
-                // SAFETY: the ROM switches SPI0/SPI1's read mode with the
-                // QE bit set (just checked) on the default pins; the cache
-                // is off.
-                unsafe {
-                    esp_rom_spiflash_config_readmode(rom);
-                    esp_rom_spiflash_select_qio_pins(WP_GPIO, DEFAULT_SPI_PINS);
+    let id_ok = esp_flash::plausible_id(jedec);
+    if id_ok {
+        let size = s.size.min(esp_flash::id_size(jedec));
+        // SAFETY: the ROM's own bookkeeping of the flash (size, geometry,
+        // id) for its write and erase routines; no flash access.
+        unsafe {
+            esp_rom_spiflash_config_param(jedec, size, 0x1_0000, 0x1000, 0x100, 0xFFFF);
+        }
+    } else {
+        say(" (id unreadable: nothing written to the chip)");
+    }
+    let origin = oxiboot::chip::CHIP.slot_a.origin;
+    let mut quad_on = false;
+    if s.quad() && id_ok {
+        match (esp_flash::qe_rule(jedec), rom_read(origin)) {
+            (Some(q), Some(reference)) if quad_enable(q) => {
+                quad_on = quad(s.mode, reference, origin);
+                if !quad_on {
+                    say(" QIO read-back differs, undone;");
                 }
-                dummy(&s);
-                quad = true;
             }
-            _ => say(" QE not set, staying"),
+            _ => say(" QE not set;"),
         }
     }
-    say(match (quad, s.mode) {
+    say(match (quad_on, s.mode) {
         (true, Mode::Qout) => " QOUT",
         (true, _) => " QIO",
         (false, Mode::Dout) => " DOUT",
         (false, _) => " DIO",
     });
     say(match s.freq {
-        esp_flash::Freq::M80 => " 80 MHz\r\n",
-        esp_flash::Freq::M40 => " 40 MHz\r\n",
-        esp_flash::Freq::M26 => " 26 MHz\r\n",
-        esp_flash::Freq::M20 => " 20 MHz\r\n",
+        esp_flash::Freq::M80 => " 80 MHz header\r\n",
+        esp_flash::Freq::M40 => " 40 MHz header\r\n",
+        esp_flash::Freq::M26 => " 26 MHz header\r\n",
+        esp_flash::Freq::M20 => " 20 MHz header\r\n",
     });
 }

@@ -1278,15 +1278,19 @@ behaviour, not copied; the read log is in `docs/clean-room-policy.md`.
 | `rtc_clk_init`: the CPU on its bootloader clock, UART divided for that APB | the CPU stays on the ROM's XTAL clock; UART0's divider set for 80 MHz at the jump (esp-hal moves the APB to 80 MHz in `init`) |
 | RTC interrupts masked and cleared | the same |
 | MMU reset for both CPUs, with `APP_CACHE_MMU_IA_CLR` held set while `mmu_init(1)` runs (a hardware-fault work-around) | the same |
-| SPI clock and read mode from its own header (the ROM applies them); dummy cycles for that clock (`g_rom_spiflash_dummy_len_plus`, SPI0 `USER1`); clock pad drive 3 at 80 MHz, else 2; CS hold and setup on SPI0 and SPI1 | the same (`esp_flash`, `src/esp32_flash.rs`) |
-| QIO/QOUT: the chip's QE bit by its JEDEC id (a vendor table), then `esp_rom_spiflash_config_readmode` and the quad pins | the same table, the bit written only when clear; a bit that does not stick keeps the ROM's mode |
+| SPI clock and read mode from its own header (the ROM applies them); dummy cycles for that clock (`g_rom_spiflash_dummy_len_plus`, SPI0 `USER1`); clock pad drive 3 at 80 MHz, else 2; CS hold and setup on SPI0 and SPI1 | the clock and mode from its own header too (the ROM applies them); **the ROM's dummy cycles, drive and CS timing kept**. ESP-IDF tunes them for the clock after its PLL switch; OxiBoot stays on the XTAL, where the ROM's "clock div:2" is 20 MHz, and ESP-IDF's values are one cycle too many (round 3 bench: the JEDEC id `0x5E4016` read as `0xBC802C`, one bit late, and every cache read wrong, so the hash failed) |
+| QIO/QOUT: the chip's QE bit by its JEDEC id (a vendor table), then `esp_rom_spiflash_config_readmode` and the quad pins | the same table, after a plausible JEDEC id only; only the QE bit written, and only when clear; then the ROM's switch, kept only if a read-back through the cache and by the ROM equals the ROM's read from before; else every register it touched is put back |
 | flash size and id to the ROM (`esp_rom_spiflash_config_param`) | the same (needed by OB-E2's writes) |
 | app mapping for both CPUs, IRAM0/DROM0 unmasked; only the PRO cache on | the same (round 2) |
 | flash unlock (block-protect bits cleared), write protect after | not done: OxiBoot writes no flash in OB-E1; OB-E2 decides |
 | eFuse-based flash pins, chip revision and rated clock checks, secure boot, flash encryption, random number setup, brown-out and glitch detectors | not done: the WROOM-32's default pins only; none of the rest is used |
 
 The mode and clock come from OxiBoot's own header, written by `fwstamp
-esp-boot --flash-mode --flash-freq` (default DIO 40 MHz). The bench
+esp-boot --flash-mode --flash-freq` (default DIO 40 MHz). An 80 MHz clock
+with ESP-IDF's tuning needs the CPU on the PLL in OxiBoot, as ESP-IDF's
+bootloader does; that is left open (the BBPLL set-up is chip-revision
+work). With the ROM's own values the header's 80 MHz is a bench
+question. The bench
 showed the difference: DIO 40 MHz gives a 3635 us core step and QIO
 80 MHz under ESP-IDF 1246 us. The second bench firmware hung after its
 first line with the round-2 OxiBoot (no panic, no reset) and printed its
