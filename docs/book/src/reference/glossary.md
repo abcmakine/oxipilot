@@ -11,7 +11,7 @@ code, the code is given.
 | **FRD** | Forward-right-down: the body frame (`_body` fields). The IMU is turned into it by `platform_embassy::board::rotate` on the board and by the simulator's sensor model in SITL. |
 | **Specific force** | What an accelerometer measures: acceleration minus gravity. Level and still it reads `(0, 0, -9.81)` m/s^2 in FRD. |
 | **Unit suffix** | The unit is the last part of a field name: `_rps` rad/s, `_mps` m/s, `_mps2` m/s^2, `_pa` Pa, `_m`, `_mm`, `_us`, `_1e7` (degrees times 10^7, latitude and longitude as integers). No newtypes. |
-| **`Timestamp`** | Microseconds since the platform's start, given to `step` as an argument; the core has no clock. The HAL uses plain `u64` microseconds instead (ADR-0010). |
+| **`Timestamp`** | Microseconds since the platform's start, given to `step` as an argument; the core has no clock. The HAL uses plain `u64` microseconds instead (ADR-0010). Its arithmetic never overflows, so a corrupt time cannot panic the core: `duration_since` is signed (negative for an out-of-order sample) and saturates at the `i64` range keeping its sign; adding a `Duration` saturates at 0 and `u64::MAX`, `checked_add` gives `None` there. |
 
 ## Core
 

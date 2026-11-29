@@ -69,31 +69,45 @@ impl Timestamp {
 
     /// Difference between `self` and `earlier`. Negative if `earlier` is larger;
     /// sensor timestamps arriving out of order is a real situation and
-    /// is not silently clipped to zero.
+    /// is not silently clipped to zero. A difference beyond the `i64` range
+    /// (a corrupt or fuzzed timestamp) saturates at [`i64::MAX`] or
+    /// [`i64::MIN`] µs, keeping its sign; it never overflows.
     #[must_use]
     pub const fn duration_since(self, earlier: Self) -> Duration {
+        // The wrapped difference is the true one unless its sign disagrees
+        // with the borrow, which happens only beyond the `i64` range.
+        let (d, borrow) = self.micros.overflowing_sub(earlier.micros);
+        #[allow(
+            clippy::cast_possible_wrap,
+            reason = "the sign is checked against the borrow below"
+        )]
+        let wrapped = d as i64;
         Duration {
-            micros: self.micros as i64 - earlier.micros as i64,
+            micros: if borrow == (wrapped < 0) {
+                wrapped
+            } else if borrow {
+                i64::MIN
+            } else {
+                i64::MAX
+            },
         }
     }
 
-    /// Adds a duration; saturates on overflow.
+    /// Adds a duration; saturates at zero and at [`u64::MAX`] µs.
     #[must_use]
     pub const fn saturating_add(self, d: Duration) -> Self {
-        let sum = self.micros as i64 + d.micros;
         Self {
-            micros: if sum < 0 { 0 } else { sum as u64 },
+            micros: self.micros.saturating_add_signed(d.micros),
         }
     }
 
-    /// Adds a duration; `None` on overflow.
+    /// Adds a duration; `None` when the sum is negative or beyond
+    /// [`u64::MAX`] µs.
     #[must_use]
     pub const fn checked_add(self, d: Duration) -> Option<Self> {
-        let sum = self.micros as i64 + d.micros;
-        if sum < 0 {
-            None
-        } else {
-            Some(Self { micros: sum as u64 })
+        match self.micros.checked_add_signed(d.micros) {
+            Some(micros) => Some(Self { micros }),
+            None => None,
         }
     }
 }
@@ -306,5 +320,70 @@ mod tests {
             Timestamp::ZERO
         );
         assert_eq!(t.checked_add(Duration::from_micros(-500)), None);
+    }
+
+    #[test]
+    fn a_timestamp_at_the_end_of_the_range_does_not_panic() {
+        let end = Timestamp::from_micros(u64::MAX);
+        let max = Duration::from_micros(i64::MAX);
+        let min = Duration::from_micros(i64::MIN);
+        assert_eq!(end.saturating_add(max), end);
+        assert_eq!(end.checked_add(max), None);
+        assert_eq!(end.checked_add(Duration::from_micros(1)), None);
+        assert_eq!(end + Duration::from_micros(1), end);
+        assert_eq!(
+            end.saturating_add(min),
+            Timestamp::from_micros(u64::MAX - (1 << 63))
+        );
+        assert_eq!(
+            end.checked_add(min),
+            Some(Timestamp::from_micros(u64::MAX - (1 << 63)))
+        );
+        assert_eq!(end.checked_add(Duration::ZERO), Some(end));
+    }
+
+    #[test]
+    fn extreme_durations_from_zero_do_not_panic() {
+        let t = Timestamp::ZERO;
+        assert_eq!(
+            t.saturating_add(Duration::from_micros(i64::MAX)),
+            Timestamp::from_micros(i64::MAX.unsigned_abs())
+        );
+        assert_eq!(
+            t.saturating_add(Duration::from_micros(i64::MIN)),
+            Timestamp::ZERO
+        );
+        assert_eq!(t.checked_add(Duration::from_micros(i64::MIN)), None);
+        // Above 2^63 µs a timestamp still adds and subtracts.
+        let high = Timestamp::from_micros(1 << 63);
+        assert_eq!(
+            high.checked_add(Duration::from_micros(i64::MAX)),
+            Some(Timestamp::from_micros(u64::MAX))
+        );
+        assert_eq!(
+            high.saturating_add(Duration::from_micros(i64::MIN)),
+            Timestamp::ZERO
+        );
+    }
+
+    #[test]
+    fn a_difference_beyond_the_range_saturates_and_keeps_its_sign() {
+        let zero = Timestamp::ZERO;
+        let end = Timestamp::from_micros(u64::MAX);
+        assert_eq!(end.duration_since(zero).as_micros(), i64::MAX);
+        assert_eq!(zero.duration_since(end).as_micros(), i64::MIN);
+        assert!(zero.duration_since(end).is_negative());
+        assert_eq!((end - zero).as_micros(), i64::MAX);
+        // Exactly at the range's ends.
+        let max = Timestamp::from_micros(i64::MAX.unsigned_abs());
+        assert_eq!(max.duration_since(zero).as_micros(), i64::MAX);
+        let half = Timestamp::from_micros(1 << 63);
+        assert_eq!(zero.duration_since(half).as_micros(), i64::MIN);
+        assert_eq!(half.duration_since(zero).as_micros(), i64::MAX);
+        // Near the end, small differences stay exact in both directions.
+        let a = Timestamp::from_micros(u64::MAX - 10);
+        assert_eq!(end.duration_since(a).as_micros(), 10);
+        assert_eq!(a.duration_since(end).as_micros(), -10);
+        assert_eq!(end.duration_since(end), Duration::ZERO);
     }
 }
