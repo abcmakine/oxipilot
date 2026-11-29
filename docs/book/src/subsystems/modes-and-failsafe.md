@@ -426,7 +426,7 @@ ground station sends, so they get the same checks:
   the motors at once, also in the air (an emergency stop from the RC
   source), and every arm is refused while it is on (`KillSwitch`), a
   ground station's too.
-- **Switch bands** (DL357, the arm switch DL-new): the arm, the kill and
+- **Switch bands** (DL357, the arm switch DL358): the arm, the kill and
   the return switch are on while `RC_ARM_LO` <= pulse < `RC_ARM_HI` (and
   `RC_KILL_LO`, `RC_KILL_HI`; `RC_RTL_LO`, `RC_RTL_HI`), in
   us; a band ending at 2100 also takes every pulse above it, so the
