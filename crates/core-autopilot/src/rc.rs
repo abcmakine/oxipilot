@@ -73,7 +73,7 @@ impl Autopilot {
         rc.raw(usize::try_from(ch - 1).ok()?)
     }
 
-    /// A band switch (kill, return): `Some(true)` while `lo <= us < hi`,
+    /// A band switch (arm, kill, return): `Some(true)` while `lo <= us < hi`,
     /// where `hi` at the top of the range (2100 us) also takes every pulse
     /// above it, so the stick's end is never lost. `None` without the
     /// channel or without a fresh frame (PX4: a lost link is no switch
@@ -110,14 +110,11 @@ impl Autopilot {
         if self.kill_switch_on() && self.mode.allows_armed() {
             self.handle_command(t, &cmd(Command::EmergencyStop { confirm: true }), events);
         }
-        // Arm switch: high above 1700 us, low below 1300 us, unchanged in
-        // between (no chatter at the edge).
-        if let Some(us) = self.rc_channel_us(self.params.rc.arm_ch) {
-            let high = match us {
-                0..1300 => false,
-                1700.. => true,
-                _ => self.switches.arm_sw.unwrap_or(false),
-            };
+        // Arm switch: high in its band (`RC_ARM_LO` .. `RC_ARM_HI`, by
+        // default 1700 us and above), low out of it. Without the channel
+        // or a fresh frame nothing changes.
+        let rc = &self.params.rc;
+        if let Some(high) = self.band_switch(rc.arm_ch, rc.arm_lo_us, rc.arm_hi_us) {
             // The first reading sets the state without an edge: a switch
             // already high at boot must be cycled. Said once, so the pilot
             // knows why the vehicle does not arm.
