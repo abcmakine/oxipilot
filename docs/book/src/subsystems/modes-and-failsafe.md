@@ -1,7 +1,7 @@
 # Modes, arming and failsafe
 
-Crate: `core-autopilot` (`crates/core-autopilot/src/lib.rs`). The
-failsafe lives there too (`supervise`, `enter_failsafe`); `core-failsafe`
+Crate: `core-autopilot` (`crates/core-autopilot/src/`, the `Autopilot` methods split by topic). The
+failsafe lives there too (`supervise.rs`, `failsafe.rs`); `core-failsafe`
 is an empty placeholder crate. Where each rule is decided:
 [Code map](../reference/code-map.md).
 
@@ -281,7 +281,7 @@ board a WARNING STATUSTEXT `arm refused: <text>` (the texts are in
 `crates/firmware/src/notices.rs`; a STATUSTEXT holds 50 characters). The
 arm switch and the ground station get the same checks: the switch is
 turned into the same `Command::Arm` (`rc_switches`). The checks run in
-the order of the table (`arm_reject_reason`, `crates/core-autopilot/src/lib.rs`)
+the order of the table (`arm_reject_reason`, `crates/core-autopilot/src/arming.rs`)
 and the first failure is the reason given. An accepted arm always enters
 **Stabilize**; the mode switch then selects its position once. The whole
 path from the ground station is in
@@ -450,7 +450,7 @@ both must be back). Tests:
 `nano_lands_when_the_ground_station_goes_silent_in_the_climb`; scenarios
 `link_loss_in_hover.toml`, `link_loss_on_the_ground.toml`.
 
-The **tilt cut-off** (`supervise_tilt`) stops the motors of a
+The **tilt cut-off** (`supervise_tilt`, `guards.rs`) stops the motors of a
 multirotor that tipped over or crashed: armed in a self-levelling mode
 (every mode but Manual, where the pilot may fly upside down) with a valid
 attitude, a tilt beyond 60 degrees (or `STAB_TILT_MAX` + 20 degrees, if

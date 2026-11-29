@@ -14,7 +14,7 @@ Three execution contexts, by priority (ADR-0002):
 
 | File | What it does |
 |---|---|
-| `main.rs` | Boot sequence below, the TIM6 handler (`TIM6_DAC`), the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters, `MANUAL_CONTROL` as virtual sticks) on a `Transport` (ADR-0024 D4: `Usb`, or `Radio` through `syslink::Tunnel`, which runs as its own task `radio_link` with a slower pace, no RC/servo/GPS streams and no log download), heartbeat contract, and the USB link's recovery from a pulled cable: `write_packet` (100 ms bound, `USB_WRITE_TIMEOUT`), `abort_usb_in_transfers` and `UsbResetHook` (an embassy-usb handler that runs it at every bus reset), see [Running on a board](../getting-started/board.md#what-the-board-reports) |
+| `main.rs` and its topic files | `main.rs`: boot sequence below, the TIM6 handler (`TIM6_DAC`); `setup.rs`: clocks, IMU and baro set-up, the loop timer; `link.rs`: the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters, `MANUAL_CONTROL` as virtual sticks) on a `Transport` (ADR-0024 D4: `Usb`, or `Radio` through `syslink::Tunnel`, which runs as its own task `radio_link` with a slower pace, no RC/servo/GPS streams and no log download), `commands.rs`: `COMMAND_LONG`; `telemetry.rs`: heartbeat contract; `usb_io.rs`: the USB link's recovery from a pulled cable: `write_packet` (100 ms bound, `USB_WRITE_TIMEOUT`), `abort_usb_in_transfers` and `UsbResetHook` (an embassy-usb handler that runs it at every bus reset), see [Running on a board](../getting-started/board.md#what-the-board-reports) |
 | `params.rs` | Parameter table at boot and save across a reset; read-only `SERn_ALLOW` served after the core's parameters |
 | `ports.rs` | Serial port roles at boot (ADR-0014): `SERn_FUNC` + `RC_PROTO` checked against the board, `Assignment` for the tasks |
 | `rc.rs` | CRSF task: DMA receive, parse, ping; `FRAME` topic to the core, `RC_CHANNELS`; `virtual_sticks`: a ground station's `MANUAL_CONTROL` (`oxi_mavlink::ManualControl::sticks`, AETR) published on `FRAME` when no receiver task runs, so the core's RC timeout is the link-loss rule (ADR-0024 D2) |
@@ -248,7 +248,7 @@ and a store that then loads valid clears the fault.
 ## Sensor bring-up (H7 family, ADR-0033 BC7f)
 
 `src/sensors_h7.rs`, compiled for the H7 family only (the F4 boards have
-no S1 data and keep their own `setup_imu` / `setup_baro` in `main.rs`;
+no S1 data and keep their own `setup_imu` / `setup_baro` in `setup.rs`;
 the F405 binary is byte for byte the one before). Between the clock
 setup and the IMU, before the watchdog and the control timer:
 

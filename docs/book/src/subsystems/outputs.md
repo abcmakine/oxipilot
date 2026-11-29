@@ -90,7 +90,7 @@ timer starts and touched only by the control interrupt after it: inside
 `Motors` they were copied through the boot frames, and with `main`'s poll
 frame (which thread mode keeps under every interrupt) the F405 stack ran
 into `.bss` and USB never came up (AO3 bench). For the same reason the
-control state is built out of line (`install_ctrl` in `main.rs`).
+control state is built out of line (`install_ctrl` in the firmware's `setup.rs`).
 
 Pulse outputs (`pwm`, `oneshot125`) run their timer at a tick that makes
 the compare value the PWM-equivalent microseconds: 1 MHz for PWM (the

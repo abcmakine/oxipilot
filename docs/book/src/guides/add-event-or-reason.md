@@ -40,7 +40,7 @@ format and the firmware's notices.
 1. **Type.** Add the variant to `RejectReason` (same file). It is used in
    `ArmRejected` and `CommandRejected`.
 2. **Use it** in `arm_reject_reason` or `handle_command`
-   (`crates/core-autopilot/src/lib.rs`). For arming, place the check in
+   (`crates/core-autopilot/src/arming.rs`, `commands.rs`). For arming, place the check in
    the order that gives the most useful first answer: `arm_reject_reason`
    stops at the first failing check.
 3. **Log wire code.** `wire_enum!(RejectReason { ... })` in

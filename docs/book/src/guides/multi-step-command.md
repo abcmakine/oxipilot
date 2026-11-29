@@ -69,7 +69,7 @@ Rules the two calibrations follow, and a new command should too:
    timed out), in its own module when it is more than a few lines.
 4. `handle_command` arm with the preconditions; the per-step feed and the
    exit checks in `step`, next to the existing calibrations.
-5. The MAVLink mapping: `core_command` in `crates/firmware/src/main.rs`
+5. The MAVLink mapping: `core_command` in `crates/firmware/src/commands.rs`
    (exact parameter values) and `MavlinkBridge::handle` in
    `sim/runner/src/mavlink_link.rs` ([Add a MAVLink message or command](add-mavlink.md)).
 6. Tests in `crates/core-autopilot/src/tests.rs`: it finishes with good

@@ -10,7 +10,7 @@ and command numbers are in the [MAVLink contract](../reference/mavlink.md).
 ```text
  ground station                    board, I/O executor                 board, TIM6 interrupt
  --------------                    -------------------                 ---------------------
- COMMAND_LONG  --USB CDC-->  mavlink_link (main.rs)
+ COMMAND_LONG  --USB CDC-->  mavlink_link (link.rs)
                                Parser::push           (oxi-mavlink: CRC with
                                                        known_crc_extra; unknown
                                                        ids are dropped)
@@ -38,7 +38,7 @@ Three things follow from this design:
   The core answers one step later; the board waits `VERDICT_WAIT_MS`
   (20 ms, the telemetry loop pauses that long) and answers ACCEPTED when
   the outputs show what was asked (`Done::after` / `Done::seen` in
-  `main.rs`: armed, disarmed, or in the mode; already in it counts) and
+  the firmware's `commands.rs`: armed, disarmed, or in the mode; already in it counts) and
   DENIED otherwise. The reason comes as a STATUSTEXT
   (`crates/firmware/src/notices.rs`). Calibrations are ACCEPTED when
   handed over; their outcome is a STATUSTEXT. SITL answers from the
@@ -191,7 +191,7 @@ the firmware:
 ### Motor test
 
 `COMMAND_LONG` 209 (`DO_MOTOR_TEST`), handled in the firmware
-(`motor_test` in `main.rs`, rules in `motors.rs`):
+(`motor_test` in the firmware's `commands.rs`, rules in `motors.rs`):
 
 1. DENIED (and any running test stopped) when armed, in the first 10 s
    after boot (`TEST_NOT_BEFORE_MS`), param2 not 0, param1 not an output
@@ -206,7 +206,7 @@ the firmware:
 
 ### Board-only commands: when they are denied
 
-`handle_command` in `main.rs` checks these first, before any core
+`handle_command` in the firmware's `commands.rs` checks these first, before any core
 command:
 
 1. While an ESC link session runs (`escid::busy`): DENIED for motor test,

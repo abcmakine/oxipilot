@@ -30,7 +30,7 @@ gathers.
 
 ### Board `SYS_STATUS` sensor bits (B7a)
 
-`sys_status` in `crates/firmware/src/main.rs` gathers the facts,
+`sys_status` in `crates/firmware/src/telemetry.rs` gathers the facts,
 `oxi_report::sys_status` sets the bits. A bit is **present and
 enabled** only when the board image has that sensor (no image: none of
 the sensor bits), **healthy** as its task reports it; absent bits are 0
@@ -371,7 +371,7 @@ WARNING `bdshot: no ESC replies (ESC without bidir DShot?)`, `bdshot:
 board has no reply capture, plain DShot`, `bdshot: capture setup failed,
 plain DShot`, `bdshot: outputs are not DShot`; ADR-0025; and one more on
 a board with an OSD record, after those: `osd pal auto cam frames N re R
-spi Mus`, [Analog OSD](../subsystems/osd.md)) (`mavlink_link` in `crates/firmware/src/main.rs`): 0 boot result
+spi Mus`, [Analog OSD](../subsystems/osd.md)) (`mavlink_link` in `crates/firmware/src/link.rs`): 0 boot result
 and reset cause (every boot line ends with the reset cause: `Oxipilot
 ready, reset: <cause>`, or a boot problem such as `board image has no
 crystal; reset: pin`, `imu did not answer (WHO_AM_I); reset: power-on`;

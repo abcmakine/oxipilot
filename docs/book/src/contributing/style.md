@@ -14,3 +14,9 @@
   does not panic", "an unknown position is not a permission".
 - `cargo fmt` and `clippy -D warnings` (pedantic set in the workspace
   lints) must be clean.
+- **Files stay small, by topic** (DL-new): a source file over about 800
+  lines is split by topic, code moved only. `core-autopilot/src/lib.rs`
+  (types, constants, `step`) and `firmware/src/main.rs` (statics, the
+  loop interrupt, `main`) are thin roots; a new topic gets its own
+  module, a new guard goes into `core-autopilot/src/guards.rs` or a
+  module beside it.
