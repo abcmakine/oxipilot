@@ -582,8 +582,8 @@ statics = ["main::FW_STAMP"]
 share = "const"
 
 [[shared]]
-statics = ["main::EP_OUT", "main::CONFIG_DESC", "main::BOS_DESC", "main::CONTROL_BUF",
-           "main::CDC_STATE", "main::RESET_HOOK"]
+statics = ["io::EP_OUT", "io::CONFIG_DESC", "io::BOS_DESC", "io::CONTROL_BUF",
+           "io::CDC_STATE", "io::RESET_HOOK"]
 writes = ["mavlink_usb"]
 share = "core"
 
@@ -602,20 +602,20 @@ share = "core"
 work = "link state written by both links: one copy per link"
 
 [[shared]]
-statics = ["main::USB_ABORTS"]
+statics = ["usb_io::USB_ABORTS"]
 writes = ["usb", "mavlink_usb", "radio_link"]
 share = "core"
 work = "counted by the USB device's reset hook and by the links' USB writes: one writer"
 
 [[shared]]
-statics = ["main::USB_RX_BYTES"]
+statics = ["usb_io::USB_RX_BYTES"]
 writes = ["usb_rx"]
 reads = ["mavlink_usb", "radio_link"]
 share = "core"
 work = "an embassy-sync Pipe (critical section and wakers) from usb_rx to the USB link, which both links' code reaches (only the USB link at run time): one consumer"
 
 [[shared]]
-statics = ["main::USB_RX"]
+statics = ["usb_io::USB_RX"]
 writes = ["usb_rx", "mavlink_usb", "radio_link"]
 share = "core"
 work = "the USB receive counters: usb_rx's and the USB link's parser fields, which both links' code reaches (only the USB link at run time): one writer per field"

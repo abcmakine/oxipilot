@@ -1,7 +1,15 @@
 # Firmware — notes for a session working here
 
-Outside the main workspace: build from this folder. `src/main.rs` is 3600
-lines; search it, do not read it whole.
+Outside the main workspace: build from this folder. `src/main.rs` (1050
+lines: the statics, boot texts, the loop interrupt `TIM6_DAC`, `main`)
+and `src/link.rs` (840) are searched, not read whole. The rest of what
+was `main.rs` is split by topic (DL-new): `setup.rs` (clocks, IMU and
+baro set-up, the loop timer, `install_ctrl`), `io.rs` (`io_main`),
+`link.rs` (the MAVLink link loop, stream, log, parameters, transport),
+`commands.rs` (`COMMAND_LONG` handling), `usb_io.rs` (USB transfers),
+`telemetry.rs` (heartbeat, `SYS_STATUS`, status texts). They reach
+`main.rs`'s items through `use super::*`, and `main.rs` re-exports them
+(`use link::*;` ...), so `crate::name` paths are unchanged.
 
 ## Build
 
@@ -47,7 +55,7 @@ up to the main checkout's workspace and refuses the build.
 - **The control step** (`TIM6_DAC` and what it reaches) is under the
   `hotpath` gate: a change there is accepted with `HOTPATH_WRITE=1` and a
   reason in the PR. The size budget is the `size` gate.
-- **Status texts** rotate through numbered slots in `main.rs` (search
+- **Status texts** rotate through numbered slots in `link.rs` (search
   `slots =`); the bench profile and `RID_REQUIRED` 0 take every other
   second. A text is at most 50 bytes.
 - **Events become texts in `src/notices.rs`.** An event not listed there
@@ -55,7 +63,7 @@ up to the main checkout's workspace and refuses the build.
   `GroundStationLost` are).
 - No board name in the code: pins, timers, addresses and rates come from
   `boards/*.toml` only.
-- **Family-dependent lines** in `main.rs` are under
+- **Family-dependent lines** in `main.rs`, `setup.rs` and `link.rs` are under
   `cfg(oxi_family = "...")`, set by `build.rs` from the MCU table; never
   branch on a board or chip name. A change to an F4 file must keep the
   F405's control step and function set (DL66). A static in
