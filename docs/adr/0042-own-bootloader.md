@@ -1298,7 +1298,7 @@ dummy cycles (`ESP_ROM_SPIFLASH_DUMMY_LEN_PLUS_*`: 80 MHz 2, 40 MHz 1,
 crystal (only when the ROM detected 40 MHz), the CPU on it at 80 MHz,
 UART0 and the ROM's delay loop following; the flash tuned for 40 MHz on
 the PLL and read back; then the SPI clock equal to the APB with the
-80 MHz tuning, read back; then QIO, read back. A mismatch puts every
+80 MHz drive and CS timing, read back; then QIO, read back. The extra dummy cycles are not ESP-IDF's: OxiBoot tries none first, up to ESP-IDF's count, and keeps the first that reads back. On the bench board (flash 0x5E4016) none was right at 40 and 80 MHz on the PLL, through the cache and by the ROM, and one or more read shifted words (ES7 diagnostic, `esp32-diag`): ESP-IDF's extra cycles are too many there, as round 3 found on the XTAL. A mismatch puts every
 register back, the CPU on the XTAL, and the 40 MHz path runs. OxiBoot
 cannot instead stay on the XTAL with SPI0 pre-set for an 80 MHz APB:
 the dummy cycles are for the speed the clock runs at, so every read

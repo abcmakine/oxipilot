@@ -23,8 +23,10 @@
 //! the speed that gives; it never changes the divider on its normal path.
 //! OxiBoot does the same just before the jump: the BBPLL at 320 MHz
 //! ([`BBPLL_320M_XTAL40`]), the CPU on it at 80 MHz, then the SPI clock
-//! equal to the APB ([`CLK_EQU_SYSCLK`]) with ESP-IDF's 80 MHz dummy
-//! cycles ([`dummy`]), drive and chip-select timing, each step read back.
+//! equal to the APB ([`CLK_EQU_SYSCLK`]) with ESP-IDF's drive and
+//! chip-select timing, each step read back. The extra dummy cycles are
+//! found by the read-back ([`plus_tries`]): ESP-IDF's values were too many
+//! on the bench board.
 
 /// SPI flash read mode, the image header's byte 2.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -209,6 +211,12 @@ pub fn dummy_plus(f: Freq) -> u8 {
 /// mode, nothing to set.
 #[must_use]
 pub fn dummy(ctrl: u32, f: Freq) -> Option<(u8, Option<u8>)> {
+    dummy_with(ctrl, dummy_plus(f))
+}
+
+/// [`dummy`] with `plus` extra cycles in place of ESP-IDF's.
+#[must_use]
+pub fn dummy_with(ctrl: u32, plus: u8) -> Option<(u8, Option<u8>)> {
     if ctrl & FASTRD_MODE == 0 {
         return None;
     }
@@ -221,7 +229,16 @@ pub fn dummy(ctrl: u32, f: Freq) -> Option<(u8, Option<u8>)> {
     } else {
         return None;
     };
-    Some((base + dummy_plus(f), addr))
+    Some((base + plus, addr))
+}
+
+/// The extra dummy cycles OxiBoot tries at the clock `f`, in order: none
+/// first, up to ESP-IDF's [`dummy_plus`]; the first that reads back is
+/// kept. The ES7 bench (ESP-WROOM-32, flash 0x5E4016) read right with
+/// none at 40 and 80 MHz on the PLL and wrong with one or more: ESP-IDF's
+/// extra cycles were one or two too many there, as on the XTAL (round 3).
+pub fn plus_tries(f: Freq) -> core::ops::RangeInclusive<u8> {
+    0..=dummy_plus(f)
 }
 
 /// `user1` with the dummy cycles and address length of [`dummy`] in place.
@@ -295,6 +312,16 @@ mod tests {
         // A slow read has no dummy cycles to set.
         assert_eq!(dummy(FREAD_DIO, Freq::M80), None);
         assert_eq!(dummy(FASTRD_MODE, Freq::M80), None);
+    }
+
+    #[test]
+    fn the_extra_dummy_cycles_are_tried_from_none_to_esp_idfs() {
+        assert_eq!(plus_tries(Freq::M80).collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!(plus_tries(Freq::M40).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(plus_tries(Freq::M20).collect::<Vec<_>>(), [0]);
+        // None extra is the ROM's own DIO timing: 28 address bits and two
+        // dummy cycles, as its 24 bits and four.
+        assert_eq!(dummy_with(FASTRD_MODE | FREAD_DIO, 0), Some((1, Some(27))));
     }
 
     #[test]

@@ -450,9 +450,11 @@ fn cpu_to_pll() {
     }
 }
 
-/// SPI0's dummy cycles for the read mode it is in, at `f`.
-fn set_dummy(f: Freq) {
-    if let Some((cycles, addr)) = esp_flash::dummy(reg_read(SPI0 + CTRL), f) {
+/// SPI0's dummy cycles for the read mode it is in, with `plus` extra
+/// cycles, and the ROM's table to match (its SPI1 reads).
+fn set_dummy(plus: u8) {
+    set_plus([plus, plus]);
+    if let Some((cycles, addr)) = esp_flash::dummy_with(reg_read(SPI0 + CTRL), plus) {
         reg_write(
             SPI0 + USER1,
             esp_flash::with_dummy(reg_read(SPI0 + USER1), cycles, addr),
@@ -460,13 +462,11 @@ fn set_dummy(f: Freq) {
     }
 }
 
-/// ESP-IDF's flash timing for the speed `f` gives on the PLL's APB: the
-/// ROM's dummy table, CS hold and setup on SPI0 and SPI1, the clock pad's
-/// drive, SPI0's dummy cycles; at 80 MHz also the SPI clock equal to the
-/// APB on both. Below 80 MHz the ROM's divider stays.
+/// ESP-IDF's flash timing for the speed `f` gives on the PLL's APB, but
+/// the dummy cycles: CS hold and setup on SPI0 and SPI1 and the clock
+/// pad's drive; at 80 MHz also the SPI clock equal to the APB on both.
+/// Below 80 MHz the ROM's divider stays.
 fn tune(f: Freq) {
-    let p = esp_flash::dummy_plus(f);
-    set_plus([p, p]);
     for spi in [SPI0, SPI1] {
         if f == Freq::M80 {
             reg_write(spi + CLOCK, esp_flash::CLK_EQU_SYSCLK);
@@ -479,7 +479,6 @@ fn tune(f: Freq) {
         IO_MUX_SD_CLK,
         (reg_read(IO_MUX_SD_CLK) & !FUN_DRV) | (esp_flash::drive(f) << 10),
     );
-    set_dummy(f);
 }
 
 /// The probes read the same through the cache and by the ROM as before.
@@ -490,16 +489,25 @@ fn same(reference: &[[u32; PROBE / 4]; 2]) -> bool {
         .all(|(&at, r)| cache_read(at) == *r && rom_read(at).as_ref() == Some(r))
 }
 
+/// The first extra dummy count of [`esp_flash::plus_tries`] at `f` that
+/// reads back; `None`: none did.
+fn settle(f: Freq, reference: &[[u32; PROBE / 4]; 2]) -> Option<u8> {
+    esp_flash::plus_tries(f).find(|&p| {
+        set_dummy(p);
+        same(reference)
+    })
+}
+
 /// The 80 MHz path: the CPU on the PLL, the flash first at the speed
-/// OxiBoot's own header gives there (ESP-IDF's tuning for it), then at
-/// 80 MHz, then (`quad`) in QIO, each read back. Any mismatch puts every
-/// register back (the CPU on the XTAL, the ROM's timing) and says where it
-/// stopped.
+/// OxiBoot's own header gives there, then at 80 MHz, then (`quad`) in
+/// QIO, each with the first extra dummy count that reads back. Any
+/// mismatch puts every register back (the CPU on the XTAL, the ROM's
+/// timing) and says where it stopped. `Ok`: the extra dummy count kept.
 fn fast(
     own: Setup,
     quad: Option<Mode>,
     reference: &[[u32; PROBE / 4]; 2],
-) -> Result<(), &'static str> {
+) -> Result<u8, &'static str> {
     if !esp_flash::xtal_40(xtal()) {
         return Err(NOT_40);
     }
@@ -508,15 +516,15 @@ fn fast(
     #[cfg(feature = "esp32-diag")]
     diag::run(&saved, reference);
     tune(own.freq);
-    if !same(reference) {
+    if settle(own.freq, reference).is_none() {
         restore(&saved);
         return Err("read-back differs on the PLL");
     }
     tune(Freq::M80);
-    if !same(reference) {
+    let Some(mut plus) = settle(Freq::M80, reference) else {
         restore(&saved);
         return Err("read-back differs at 80 MHz");
-    }
+    };
     if let Some(m) = quad {
         let rom = if m == Mode::Qout { ROM_QOUT } else { ROM_QIO };
         // SAFETY: the ROM switches SPI0/SPI1's read mode with the QE bit
@@ -525,13 +533,13 @@ fn fast(
             esp_rom_spiflash_config_readmode(rom);
             esp_rom_spiflash_select_qio_pins(WP_GPIO, DEFAULT_SPI_PINS);
         }
-        set_dummy(Freq::M80);
-        if !same(reference) {
+        let Some(p) = settle(Freq::M80, reference) else {
             restore(&saved);
             return Err("read-back differs in QIO at 80 MHz");
-        }
+        };
+        plus = p;
     }
-    Ok(())
+    Ok(plus)
 }
 
 /// The refusal [`fast`] gives for another crystal (the line then shows
@@ -597,9 +605,13 @@ pub fn firmware_mode(flash: (u8, u8), f: &Flash) {
     };
     if m80 {
         match fast(f.own, quad.then_some(want.mode), &reference) {
-            Ok(()) => {
+            Ok(plus) => {
                 say(if quad { mode_name(want.mode) } else { "DIO" });
-                say(" 80 MHz, CPU on the PLL at 80 MHz\r\n");
+                say(" 80 MHz, CPU on the PLL at 80 MHz (extra dummy ");
+                say(["0", "1", "2", "3"][usize::from(plus & 3)]);
+                say(", spi0 clock ");
+                hex(reg_read(SPI0 + CLOCK));
+                say(")\r\n");
                 return;
             }
             Err(why) => {
