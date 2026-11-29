@@ -22,6 +22,9 @@ the board stores them across resets, by name (see
 | `RATE_Y_I` | float | 0.1 | 0 .. 1 | - | no | Yaw rate I (PX4 MC_YAWRATE_I; PX4's default) |
 | `GYRO_LPF_HZ` | float | 40 | 10 .. 200 | Hz | yes | Main gyro low-pass cutoff from the next boot (second order). The rate loop's P and D act on the filtered gyro. Lower is smoother and slower (PX4 IMU_GYRO_CUTOFF and its default); small, stiff frames fly higher |
 | `GYRO_DLPF_HZ` | float | 20 | 10 .. 200 | Hz | yes | Low-pass cutoff on the rate loop's D term (the derivative of the filtered gyro), from the next boot (PX4 IMU_DGYRO_CUTOFF and its default). Lower is quieter motors and less phase margin; PX4's Crazyflie airframe flies 70 |
+| `GYRO_RPM_EN` | int32 | 0 | 0 .. 1 | - | yes | RPM notch on the gyro: 0 (default) off; 1 notches that follow each motor's speed, which needs bidirectional DShot (MOT_BIDIR 1) and MOT_POLES right. A motor without a fresh reply is not notched (PX4 IMU_GYRO_DNF_EN bit 0) |
+| `GYRO_RPM_HMC` | int32 | 3 | 1 .. 3 | - | yes | RPM notch: harmonics notched per motor, the rotor frequency and its multiples (PX4 IMU_GYRO_DNF_HMC and its default; ours stops at 3) |
+| `GYRO_RPM_MIN` | float | 25 | 10 .. 200 | Hz | no | RPM notch: lowest notch frequency; a harmonic below it (a stopped or idling motor) is not notched (PX4 IMU_GYRO_DNF_MIN and its default) |
 
 ## Manual (rate) mode
 
