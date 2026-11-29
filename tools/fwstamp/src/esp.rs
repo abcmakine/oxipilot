@@ -1,21 +1,44 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The ESP32 family's two images (ADR-0042 "ESP32 family"):
 //!
-//! - `fwstamp esp-boot <oxiboot.elf> <oxiboot.bin>`: OxiBoot's own ESP
-//!   image, the one the mask ROM loads from `0x1000`, written from the
-//!   ELF's load segments (`espflash save-image` refuses an ELF without
-//!   ESP-IDF's app descriptor, which a bootloader has no use for). DIO,
-//!   40 MHz, 4 MB: the bytes the ROM sets the SPI flash from.
+//! - `fwstamp esp-boot [--flash-mode qio|qout|dio|dout] [--flash-freq
+//!   80|40|26|20] <oxiboot.elf> <oxiboot.bin>`: OxiBoot's own ESP image,
+//!   the one the mask ROM loads from `0x1000`, written from the ELF's load
+//!   segments (`espflash save-image` refuses an ELF without ESP-IDF's app
+//!   descriptor, which a bootloader has no use for). The mode and clock
+//!   (default DIO, 40 MHz; 4 MB) are the bytes the ROM sets the SPI flash
+//!   from, and the ones OxiBoot finishes the set-up for (QIO: the flash
+//!   chip's QE bit).
 //! - [`payload`]: the firmware's payload for `fwstamp pack` on an ESP32
 //!   table, the ESP app image `espflash save-image` writes, re-laid for
 //!   its place under the MCUboot header.
 
 use oxi_board::fwstamp::esp;
 
-/// Flash mode DIO (the ROM's code 2).
-const DIO: u8 = 2;
-/// 4 MB (size code 2, high nibble), 40 MHz (frequency code 0).
-const SIZE_4MB_40MHZ: u8 = 0x20;
+/// 4 MB (size code 2, the high nibble of header byte 3).
+const SIZE_4MB: u8 = 0x20;
+
+/// The header's mode byte for a `--flash-mode` value.
+fn mode_code(m: &str) -> Result<u8, String> {
+    match m {
+        "qio" => Ok(0),
+        "qout" => Ok(1),
+        "dio" => Ok(2),
+        "dout" => Ok(3),
+        _ => Err(format!("--flash-mode {m}: qio, qout, dio or dout")),
+    }
+}
+
+/// The header's frequency nibble for a `--flash-freq` value (MHz).
+fn freq_code(f: &str) -> Result<u8, String> {
+    match f {
+        "80" => Ok(0xF),
+        "40" => Ok(0),
+        "26" => Ok(1),
+        "20" => Ok(2),
+        _ => Err(format!("--flash-freq {f}: 80, 40, 26 or 20")),
+    }
+}
 
 fn half(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
@@ -62,18 +85,30 @@ pub fn elf_loads(elf: &[u8]) -> Result<(u32, Loads<'_>), String> {
 
 /// `fwstamp esp-boot <oxiboot.elf> <oxiboot.bin>`.
 pub fn boot(args: &[String]) -> Result<(), String> {
-    let [input, output] = args else {
-        return Err("usage: fwstamp esp-boot <oxiboot.elf> <oxiboot.bin>".into());
+    const USAGE: &str = "usage: fwstamp esp-boot [--flash-mode qio|qout|dio|dout] [--flash-freq 80|40|26|20] <oxiboot.elf> <oxiboot.bin>";
+    let (mut mode, mut freq) = (2u8, 0u8);
+    let mut files = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--flash-mode" => mode = mode_code(it.next().ok_or(USAGE)?)?,
+            "--flash-freq" => freq = freq_code(it.next().ok_or(USAGE)?)?,
+            _ => files.push(a),
+        }
+    }
+    let [input, output] = files[..] else {
+        return Err(USAGE.into());
     };
     let elf = std::fs::read(input).map_err(|e| format!("{input}: {e}"))?;
     let (entry, loads) = elf_loads(&elf).map_err(|e| format!("{input}: {e}"))?;
-    let img = esp::from_segments(entry, DIO, SIZE_4MB_40MHZ, &loads)
+    let img = esp::from_segments(entry, mode, SIZE_4MB | freq, &loads)
         .map_err(|e| format!("{input}: {e}"))?;
     std::fs::write(output, &img).map_err(|e| format!("{output}: {e}"))?;
     println!(
-        "{output}: {} bytes, {} segments, entry {entry:#010x} (write it at 0x1000)",
+        "{output}: {} bytes, {} segments, entry {entry:#010x}, flash mode byte {mode}, size/freq {:#04x} (write it at 0x1000)",
         img.len(),
-        loads.len()
+        loads.len(),
+        SIZE_4MB | freq
     );
     Ok(())
 }
@@ -125,6 +160,16 @@ mod tests {
         assert_eq!(loads[0], (0x3FFF_0000, &[1u8, 2, 3, 4][..]));
         assert_eq!(loads[1].0, 0x4007_8000);
         assert_eq!(loads[1].1.len(), 8);
+    }
+
+    #[test]
+    fn the_flash_flags_give_the_headers_codes() {
+        assert_eq!(mode_code("qio"), Ok(0));
+        assert_eq!(mode_code("dio"), Ok(2));
+        assert!(mode_code("quad").is_err());
+        assert_eq!(freq_code("80"), Ok(0xF));
+        assert_eq!(freq_code("40"), Ok(0));
+        assert!(freq_code("60").is_err());
     }
 
     #[test]

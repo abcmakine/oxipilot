@@ -3,7 +3,9 @@
 //! second-stage bootloader the mask ROM loads from flash `0x1000`.
 //!
 //! 1. Clear `.bss`; turn off the flash-boot watchdogs the ROM armed (timer
-//!    group 0 and RTC). The firmware arms its own.
+//!    group 0 and RTC; the firmware arms its own); mask and clear the RTC
+//!    interrupts; set the SPI flash up for the mode and clock of OxiBoot's
+//!    own header (`esp32_flash`).
 //! 2. Map slot A into the data bus's flash window through the PRO CPU's
 //!    cache and check it there ([`oxiboot::esp::firmware`]).
 //! 3. Refused: say why on UART0 and stay (the UART update path is OB-E2).
@@ -40,6 +42,16 @@ const PRO_CACHE_CTRL1: u32 = 0x3FF0_0044;
 const APP_CACHE_CTRL1: u32 = 0x3FF0_005C;
 const MASK_IRAM0: u32 = 1 << 0;
 const MASK_DROM0: u32 = 1 << 4;
+/// `APP_CACHE_CTRL1.APP_CACHE_MMU_IA_CLR` (bit 13): held set while the APP
+/// CPU's MMU table is reset, ESP-IDF's work-around for a hardware fault of
+/// that reset.
+const APP_MMU_IA_CLR: u32 = 1 << 13;
+
+/// `RTC_CNTL_INT_ENA` and `RTC_CNTL_INT_CLR` (esp32 PAC 0.41.0,
+/// `rtc_cntl`): ESP-IDF's bootloader leaves every RTC interrupt masked and
+/// cleared.
+const RTC_INT_ENA: u32 = 0x3FF4_803C;
+const RTC_INT_CLR: u32 = 0x3FF4_8048;
 
 /// Timer group 0's watchdog: `WDTCONFIG0` and `WDTWPROTECT` (esp32 PAC
 /// 0.41.0, `timg0`); enable bit 31, flash-boot mode bit 14.
@@ -91,21 +103,21 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
     stay()
 }
 
-fn reg_write(addr: u32, v: u32) {
+pub(crate) fn reg_write(addr: u32, v: u32) {
     // SAFETY: `addr` is one of the peripheral registers named above (a
     // fixed, aligned MMIO address on every ESP32); a volatile store is the
     // only way to reach it and touches no Rust memory.
     unsafe { core::ptr::write_volatile(addr as *mut u32, v) }
 }
 
-fn reg_read(addr: u32) -> u32 {
+pub(crate) fn reg_read(addr: u32) -> u32 {
     // SAFETY: as `reg_write`, a volatile load of a fixed MMIO register.
     unsafe { core::ptr::read_volatile(addr as *const u32) }
 }
 
 // --- console ---------------------------------------------------------------
 
-fn say(s: &str) {
+pub(crate) fn say(s: &str) {
     for b in s.bytes() {
         // SAFETY: the ROM's UART0 transmit routine, at its ROM address; it
         // only waits for FIFO room and writes the byte.
@@ -115,7 +127,7 @@ fn say(s: &str) {
     }
 }
 
-fn hex(v: u32) {
+pub(crate) fn hex(v: u32) {
     let mut b = [0u8; 10];
     b[0] = b'0';
     b[1] = b'x';
@@ -191,7 +203,13 @@ fn cache_map(runs: &[Option<Map>]) -> bool {
         Cache_Read_Disable_rom(PRO);
         Cache_Flush_rom(PRO);
         for cpu in [PRO, APP] {
-            mmu_init(cpu);
+            if cpu == APP {
+                reg_write(APP_CACHE_CTRL1, reg_read(APP_CACHE_CTRL1) | APP_MMU_IA_CLR);
+                mmu_init(cpu);
+                reg_write(APP_CACHE_CTRL1, reg_read(APP_CACHE_CTRL1) & !APP_MMU_IA_CLR);
+            } else {
+                mmu_init(cpu);
+            }
             for m in runs.iter().flatten() {
                 let n = i32::try_from(m.pages).unwrap_or(0);
                 ok &= cache_flash_mmu_set_rom(cpu, 0, m.vaddr, m.paddr, PAGE_KB, n) == 0;
@@ -270,6 +288,8 @@ fn start(plan: &Plan) -> ! {
 extern "C" fn oxiboot_start() -> ! {
     clear_bss();
     watchdogs_off();
+    reg_write(RTC_INT_ENA, 0);
+    reg_write(RTC_INT_CLR, u32::MAX);
     say("\r\noxiboot ");
     hex(VERSION);
     say(" ");
@@ -277,6 +297,14 @@ extern "C" fn oxiboot_start() -> ! {
     say(" ");
     say(CHIP.layout_name);
     say("\r\n");
+    // SAFETY: the ROM's cache routines for CPU 0 (OxiBoot runs from IRAM):
+    // the flash set-up changes SPI0 under the cache, so the cache is off
+    // and empty until `slot` maps it again.
+    unsafe {
+        Cache_Read_Disable_rom(PRO);
+        Cache_Flush_rom(PRO);
+    }
+    crate::esp32_flash::setup();
     let Some(slot) = slot() else {
         say("oxiboot: slot map refused\r\n");
         stay();

@@ -31,7 +31,7 @@ use std::process::ExitCode;
 use oxi_board::fwstamp::{self, mcuboot};
 
 const USAGE: &str = "usage: fwstamp <firmware.bin>\n       fwstamp pack --mcu <mcu/chip.toml> [--version 1.2.3+4] [--vehicles copter,plane,...] [--board-class N] [--min-oxiboot 1.2.3] <firmware.bin> <out.img>\n       fwstamp apj --board <boards/x.toml> --mcu <mcu/chip.toml> --image <board.oxb> [--version 1.2.3] <firmware.bin> <out.apj>
-       fwstamp esp-boot <oxiboot.elf> <oxiboot.bin>
+       fwstamp esp-boot [--flash-mode qio|qout|dio|dout] [--flash-freq 80|40|26|20] <oxiboot.elf> <oxiboot.bin>
        fwstamp show <file>";
 
 fn main() -> ExitCode {

@@ -229,6 +229,11 @@ const ESP32_ROM: &[(&str, u32)] = &[
     ("uart_tx_wait_idle", 0x4000_9278),
     ("uart_div_modify", 0x4000_90cc),
     ("ets_delay_us", 0x4000_8534),
+    ("esp_rom_spiflash_read", 0x4006_2ed8),
+    ("esp_rom_spiflash_config_param", 0x4006_3238),
+    ("esp_rom_spiflash_config_readmode", 0x4006_2b64),
+    ("esp_rom_spiflash_select_qio_pins", 0x4006_1ddc),
+    ("g_rom_spiflash_dummy_len_plus", 0x3ffa_e290),
 ];
 
 /// A second-stage bootloader's link: the ROM copies the IRAM and DRAM

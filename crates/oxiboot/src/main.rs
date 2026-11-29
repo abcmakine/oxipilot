@@ -7,6 +7,8 @@
 mod arm;
 #[cfg(all(target_os = "none", oxi_family = "esp32"))]
 mod esp32;
+#[cfg(all(target_os = "none", oxi_family = "esp32"))]
+mod esp32_flash;
 #[cfg(all(target_os = "none", oxi_family = "stm32f4"))]
 mod f4;
 

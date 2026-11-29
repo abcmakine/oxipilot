@@ -17,6 +17,8 @@
 //! - [`handover`]: the state the firmware starts in, as an ordered plan.
 //! - [`esp`]: the ESP32 family's payload check and load plan (segments
 //!   copied to RAM, flash pages mapped through the cache).
+//! - [`esp_flash`]: the ESP32's SPI flash set-up rules (dummy cycles,
+//!   drive, the flash chips' quad-enable bits).
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -29,6 +31,8 @@ pub mod decide;
 // byte as they were.
 #[cfg(any(test, oxi_family = "esp32"))]
 pub mod esp;
+#[cfg(any(test, oxi_family = "esp32"))]
+pub mod esp_flash;
 pub mod handover;
 pub mod ident;
 pub mod layout;

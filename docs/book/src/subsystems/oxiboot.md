@@ -211,6 +211,8 @@ the HAL's clock setup, SHA-256 and the image parser.
 | `crates/oxiboot/src/f4.rs` | the F4 family: watchdog, request word, crystal measurement, clocks, flash, USB DFU, jump |
 | `crates/oxiboot/src/esp.rs` | the ESP32 family's payload check and load plan |
 | `crates/oxiboot/src/esp32.rs` | the ESP32 family: watchdogs, cache MMU, copy, UART, jump (ROM functions) |
+| `crates/oxiboot/src/esp_flash.rs` | the ESP32's SPI flash rules: header fields, dummy cycles, drive, the QE-bit table |
+| `crates/oxiboot/src/esp32_flash.rs` | the ESP32's SPI flash set-up: SPI1 commands, QE bit, read mode |
 | `crates/oxiboot/build.rs` | `chip.rs` and `memory.x` (ESP32: `oxiboot-esp32.x`) from the MCU table of the `mcu-*` feature |
 | `crates/board/src/fwstamp/esp.rs` | the ESP app image: reader, the packer's re-layout, OxiBoot's ROM image |
 | `crates/board/src/boot_request.rs` | the request word's values |
@@ -286,7 +288,14 @@ DL-new-esp32boot records the decisions.
   Every refusal of the plan is `Refusal::Vectors`, so the STM32 binary
   stays byte for byte as it was.
 - **Start** (`src/esp32.rs`):
-  1. Turn off the ROM's flash-boot watchdogs.
+  1. Turn off the ROM's flash-boot watchdogs. Mask and clear the RTC
+     interrupts. Set the SPI flash up for the mode and clock in OxiBoot's
+     own header (`src/esp32_flash.rs`, rules in `src/esp_flash.rs`):
+     - dummy cycles and the clock pad's drive for the clock;
+     - CS timing;
+     - the flash size for the ROM;
+     - for QIO, the chip's QE bit by its JEDEC id, then the ROM's quad
+       read mode.
   2. Map slot A at `0x3F400000` through the PRO CPU's cache (the ROM's
      own MMU and cache routines) and check it there.
   3. Copy the RAM segments; OxiBoot runs from IRAM
@@ -300,8 +309,9 @@ DL-new-esp32boot records the decisions.
   6. Jump.
   A refused image is reported on UART0. OxiBoot then stays: the UART
   update path is OB-E2.
-- **OxiBoot's own image**: `fwstamp esp-boot <elf> <bin>` writes it from
-  the ELF's load segments (DIO, 40 MHz, 4 MB in its header). `espflash
+- **OxiBoot's own image**: `fwstamp esp-boot [--flash-mode qio|dio]
+  [--flash-freq 80|40] <elf> <bin>` writes it from the ELF's load
+  segments (default DIO, 40 MHz; 4 MB). `espflash
   save-image` refuses an ELF without ESP-IDF's app descriptor.
 
 Build and pack (no port is opened; `PATH` needs

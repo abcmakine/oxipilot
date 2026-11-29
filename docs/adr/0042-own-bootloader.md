@@ -1264,10 +1264,35 @@ same id its own images carry). The chip has no id register, so
 7. Jump to the entry point on the ROM's stack. The firmware's startup
    code sets its own stack, `VECBASE` and clocks.
 
-The SPI flash read mode and clock stay as the ROM set them from
-OxiBoot's own image header (DIO, 40 MHz). The firmware runs from that
-configuration. ESP-IDF's bootloader tunes it further, and whether that
-matters is a bench question.
+The SPI flash read mode and clock are the ones OxiBoot's own image
+header asks for: the ROM applies them, and OxiBoot finishes the set-up
+as ESP-IDF's bootloader does (table below).
+
+**What ESP-IDF's bootloader sets up, and OxiBoot's answer** (OB-E1
+round 3). The source is ESP-IDF v5.3's `bootloader_support`, read for
+behaviour, not copied; the read log is in `docs/clean-room-policy.md`.
+
+| ESP-IDF's bootloader | OxiBoot |
+|---|---|
+| RTC watchdog's flash-boot mode off, then (option) armed again for the app; TIMG0's flash-boot mode off | both off; the firmware arms its own |
+| `rtc_clk_init`: the CPU on its bootloader clock, UART divided for that APB | the CPU stays on the ROM's XTAL clock; UART0's divider set for 80 MHz at the jump (esp-hal moves the APB to 80 MHz in `init`) |
+| RTC interrupts masked and cleared | the same |
+| MMU reset for both CPUs, with `APP_CACHE_MMU_IA_CLR` held set while `mmu_init(1)` runs (a hardware-fault work-around) | the same |
+| SPI clock and read mode from its own header (the ROM applies them); dummy cycles for that clock (`g_rom_spiflash_dummy_len_plus`, SPI0 `USER1`); clock pad drive 3 at 80 MHz, else 2; CS hold and setup on SPI0 and SPI1 | the same (`esp_flash`, `src/esp32_flash.rs`) |
+| QIO/QOUT: the chip's QE bit by its JEDEC id (a vendor table), then `esp_rom_spiflash_config_readmode` and the quad pins | the same table, the bit written only when clear; a bit that does not stick keeps the ROM's mode |
+| flash size and id to the ROM (`esp_rom_spiflash_config_param`) | the same (needed by OB-E2's writes) |
+| app mapping for both CPUs, IRAM0/DROM0 unmasked; only the PRO cache on | the same (round 2) |
+| flash unlock (block-protect bits cleared), write protect after | not done: OxiBoot writes no flash in OB-E1; OB-E2 decides |
+| eFuse-based flash pins, chip revision and rated clock checks, secure boot, flash encryption, random number setup, brown-out and glitch detectors | not done: the WROOM-32's default pins only; none of the rest is used |
+
+The mode and clock come from OxiBoot's own header, written by `fwstamp
+esp-boot --flash-mode --flash-freq` (default DIO 40 MHz). The bench
+showed the difference: DIO 40 MHz gives a 3635 us core step and QIO
+80 MHz under ESP-IDF 1246 us. The second bench firmware hung after its
+first line with the round-2 OxiBoot (no panic, no reset) and printed its
+first report under ESP-IDF's bootloader. The APP CPU's MMU reset without
+the work-around is the suspect: that firmware starts the APP core in its
+second run, and prints only after all three runs.
 
 **Chip family.** `mcu/esp32.toml` holds `family = "esp32"`, the units,
 the layout, the RAM regions, and `[rom_loader] protocol = "esp-serial"`
