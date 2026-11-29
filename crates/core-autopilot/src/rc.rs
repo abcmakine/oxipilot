@@ -26,7 +26,7 @@ impl Switches {
 impl Autopilot {
     /// The pilot's stick is the thrust (Stabilize, Manual).
     pub(crate) fn manual_throttle(&self) -> bool {
-        matches!(self.mode, FlightMode::Stabilize | FlightMode::Manual)
+        self.mode.has_manual_throttle()
     }
 
     pub(crate) fn attitude_ok(&self, t: Timestamp) -> bool {

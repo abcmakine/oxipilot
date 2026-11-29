@@ -97,10 +97,11 @@ clock fault), from `Rc` or `GroundStation` only.
 
 1. `COMMAND_LONG` 176 (`DO_SET_MODE`), param2 = `custom_mode`; a
    `SET_MODE` message is turned into this command first
-   (`CommandLong::from_set_mode`) and goes the same way. The board
-   accepts an exact integer 1..7 through `params::mode_from_code`
-   (Manual, Stabilize, AltHold, PositionHold, Mission, Return, Land). 0,
-   8, fractions and NaN are DENIED: mode 0 never disarms.
+   (`CommandLong::from_set_mode`) and goes the same way. The board and
+   the SITL accept an exact integer 1..7 through one decoder,
+   `FlightMode::from_set_mode` in `core-types` (Manual, Stabilize,
+   AltHold, PositionHold, Mission, Return, Land). 0, 8, negative values,
+   fractions and NaN are DENIED: mode 0 never disarms.
 2. The core checks per mode in `handle_command` (armed, attitude, RC,
    the sensors the mode needs, the geofence; see
    [Modes](../subsystems/modes-and-failsafe.md#modes)). Refused:
@@ -276,7 +277,7 @@ contract over UDP with these differences:
 | | Board | SITL |
 |---|---|---|
 | Arm | param1 exactly 1.0 | param1 >= 0.5 |
-| `DO_SET_MODE` | exact 1..7 | any `custom_mode` 0..8 (0 is a disarm, through the same checks) |
+| `DO_SET_MODE` | exact 1..7 (`FlightMode::from_set_mode`) | the same decoder: 0, 8, negative, fractions and NaN are DENIED |
 | `SET_MODE` | taken as the `DO_SET_MODE` it means (`CommandLong::from_set_mode`), same handler, rules and `COMMAND_ACK` (176) | the same conversion, then the SITL's `DO_SET_MODE`, with its `COMMAND_ACK` |
 | `NAV_LAND` | handed to the core (`Command::Land`) | handed to the core |
 | `NAV_TAKEOFF` | param7 > 0: handed to the core (`Command::Takeoff`); else DENIED | the same |

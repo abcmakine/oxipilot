@@ -44,22 +44,13 @@ pub(crate) fn core_command(c: &CommandLong) -> Option<Result<core_types::Command
         });
     }
     if c.command == cmd::DO_SET_MODE {
-        #[allow(clippy::cast_possible_truncation, reason = "checked to be exact below")]
-        let code = c.param2 as i32;
-        #[allow(
-            clippy::float_cmp,
-            clippy::cast_precision_loss,
-            reason = "exact integer check; NaN casts to 0 and fails it"
-        )]
-        let exact = code as f32 == c.param2;
         // 1..=7, the `custom_mode` numbers (7 is Land, the ground
-        // station's Land button).
-        let mode = if exact {
-            core_autopilot::params::mode_from_code(code)
-        } else {
-            None
-        };
-        return Some(mode.map(Command::SetMode).ok_or(result::DENIED));
+        // station's Land button); the decoder the SITL shares.
+        return Some(
+            core_types::FlightMode::from_set_mode(c.param2)
+                .map(Command::SetMode)
+                .ok_or(result::DENIED),
+        );
     }
     if c.command == cmd::NAV_LAND {
         // "Land here", as SITL and PX4/ArduPilot take it (the Land action

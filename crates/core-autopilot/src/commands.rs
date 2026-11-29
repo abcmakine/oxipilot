@@ -435,7 +435,8 @@ impl Autopilot {
                 ramp_s,
                 hold_s,
             } => self.thrust_hop(t, ceiling, ramp_s, hold_s, events),
-            Command::SetMode(_) => {
+            // SafetyOverride is forced by the core, never asked for.
+            Command::SetMode(FlightMode::SafetyOverride) => {
                 let reason = if self.attitude_ok(t) {
                     RejectReason::ModeUnsupportedForVehicle
                 } else {

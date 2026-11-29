@@ -34,7 +34,7 @@ impl Autopilot {
                 self.hop
                     .map_or(hop::Level::Fly(h.ceiling()), |h| h.level(t))
             }
-            l => l,
+            l @ (hop::Level::Fly(_) | hop::Level::Done) => l,
         };
         let hop::Level::Fly(level) = level else {
             // The ramp down reached idle.

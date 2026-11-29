@@ -236,7 +236,11 @@ impl Autopilot {
             FlightMode::SafetyOverride => !self.fs_hold,
             FlightMode::ReturnToLaunch => self.rtl_phase == RtlPhase::Descend,
             FlightMode::Mission => matches!(self.current_item(), Some(MissionItem::Land)),
-            _ => false,
+            FlightMode::Disarmed
+            | FlightMode::Manual
+            | FlightMode::Stabilize
+            | FlightMode::AltHold
+            | FlightMode::PositionHold => false,
         }
     }
 

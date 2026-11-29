@@ -10,22 +10,24 @@
 //! SITL, SIH, HIL and real flight all call this function; the only difference between them
 //! is who calls `step` and who fills `Inputs` (ADR-0003).
 //!
-//! # Phase 1: Stabilize
+//! # What it flies
 //!
-//! Chain: InEKF estimation → attitude (P) + angular-rate (PX4's PID, ADR-0030) control →
-//! effectiveness-matrix allocation (ADR-0019). The only supported flight mode is [`FlightMode::Stabilize`]:
-//! the RC sticks give tilt angle, yaw rate and collective thrust.
-//!
-//! **Arm conditions** (every rejection produces an event): the estimate is good enough
-//! for attitude control, the compliance decision allows arming, RC is connected and the throttle stick is at the bottom.
-//!
-//! **RC loss** (no frame for 0.5 s, or the receiver failsafe flag):
-//! [`FlightMode::SafetyOverride`]: level attitude, controlled descent at 0.7 m/s,
-//! automatic disarm 1 s after touchdown. The operator can select
-//! Stabilize again when RC returns. If the attitude estimate is lost in flight, the same
-//! mode is entered; without attitude (or without a height estimate) the vehicle descends on a
-//! sink thrust until the IMU finds the floor or a time bound passes, then disarms (ADR-0036,
-//! `blind.rs`; without attitude on angular-rate damping only).
+//! - Chain: InEKF estimation → attitude (P) + angular-rate (PX4's PID, ADR-0030) control →
+//!   effectiveness-matrix allocation (ADR-0019).
+//! - Modes: every [`FlightMode`]: Manual, Stabilize, AltHold, PositionHold,
+//!   Mission, ReturnToLaunch and Land, and the forced SafetyOverride. What
+//!   each needs and does: the book's `subsystems/modes-and-failsafe.md`.
+//! - **Arm conditions** (every refusal is an event): `arming.rs`
+//!   (`arm_reject_reason`): the kill switch, the reset cause, platform
+//!   faults, held outputs, an overload, the ESC rpm and motor outputs, the
+//!   estimate, the tilt, compliance, the position, the battery, RC (or
+//!   the ground station), the RC channels and the throttle stick; the
+//!   book's arming section lists them with their tests.
+//! - **Link and estimate loss**: `supervise.rs` and `failsafe.rs`
+//!   ([`FlightMode::SafetyOverride`], the hold, Return or a descent in
+//!   place); without attitude or height the vehicle descends on a sink
+//!   thrust until the IMU finds the floor (ADR-0036, `blind.rs`). The
+//!   book's failsafe sections give each rule.
 //!
 //! **Compliance** (`core-compliance`, F13) is evaluated every step after the
 //! estimator and before commands, so arming sees the current decision:
@@ -53,6 +55,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+// A new mode or variant must be decided at every match, not caught by `_`
+// (ADR-0046: more vehicle classes and modes to come). Tests may use `_`.
+#![cfg_attr(not(test), warn(clippy::wildcard_enum_match_arm))]
 
 use core_allocation::{Airmode, Axis, Limits, Mixer, MixerError};
 use core_compliance::{Compliance, FenceInput, StepResult};
@@ -1272,11 +1277,8 @@ const fn mode_switch_position(us: u16) -> usize {
 }
 
 /// Whether the mode is one the operator flies with RC (falls to failsafe on RC/estimate loss).
-fn is_operator_mode(m: FlightMode) -> bool {
-    matches!(
-        m,
-        FlightMode::Manual | FlightMode::Stabilize | FlightMode::AltHold | FlightMode::PositionHold
-    )
+const fn is_operator_mode(m: FlightMode) -> bool {
+    m.is_operator()
 }
 
 /// Whether the command stops the vehicle. The acceptance path of these commands is never
