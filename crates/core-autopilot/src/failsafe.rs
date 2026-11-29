@@ -219,27 +219,6 @@ impl Autopilot {
         self.home_ne.is_some() && self.estimator.state(t).flags.supports_position_control()
     }
 
-    /// The descent rate of an automatic landing (Return, Land, the
-    /// failsafe's descent, a mission's Land), m/s, positive down, as PX4's
-    /// landing stage: `ALT_VEL_DOWN` above `LAND_SLOW_ALT`, `FS_DESCENT_VEL`
-    /// below `LAND_FINAL_ALT`, linear in the height above home between them.
-    /// `LAND_SLOW_ALT` is read as at least `LAND_FINAL_ALT`. A height that
-    /// is not a number gives the landing rate (the slow side).
-    pub(crate) fn land_descent_mps(&self, st: &core_types::State) -> f32 {
-        let slow = self.params.failsafe.descent_vel_mps;
-        let fast = self.params.altitude.vel_down_mps;
-        let low = self.params.landing.final_alt_m;
-        let high = self.params.landing.slow_alt_m.max(low);
-        let h = st.altitude_m() - self.home_alt_m;
-        if !h.is_finite() || h <= low {
-            slow
-        } else if h >= high {
-            fast
-        } else {
-            slow + (fast - slow) * (h - low) / (high - low)
-        }
-    }
-
     /// Enters Land: descends where it is (`land_descent_mps`), holding the
     /// horizontal position when the estimate supports it, otherwise level;
     /// touchdown is detected as in the failsafe landing and the vehicle

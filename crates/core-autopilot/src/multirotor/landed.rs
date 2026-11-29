@@ -3,7 +3,7 @@
 //! landing, touchdown and ground contact. The idle disarm is in
 //! `guards.rs`.
 
-use super::*;
+use crate::*;
 
 impl Autopilot {
     /// Learns the hover thrust in flight (ADR-0030, PX4's estimator in
@@ -284,17 +284,5 @@ impl Autopilot {
             att: attitude_from_euler(0.0, 0.0, self.yaw_sp),
             yaw_rate_ff_rps: 0.0,
         }
-    }
-
-    /// Angle between the body's z axis and the vertical, rad.
-    pub(crate) fn tilt_rad(&self, t: Timestamp) -> f32 {
-        let z = self
-            .estimator
-            .state(t)
-            .att
-            .rotate(Vec3::new(0.0, 0.0, 1.0))
-            .z
-            .clamp(-1.0, 1.0);
-        libm::acosf(z)
     }
 }

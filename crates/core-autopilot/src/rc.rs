@@ -9,16 +9,6 @@ impl Autopilot {
         matches!(self.mode, FlightMode::Stabilize | FlightMode::Manual)
     }
 
-    /// `LAUNCH_CTL` applies: landed with a manual throttle and no
-    /// thrust hop. The rate integrator is held at zero, P and D act on the
-    /// sticks and airmode stays on (DL351).
-    pub(crate) fn launch_control(&self) -> bool {
-        self.landed
-            && self.manual_throttle()
-            && self.hop.is_none()
-            && self.params.allocation.launch_ctl
-    }
-
     pub(crate) fn attitude_ok(&self, t: Timestamp) -> bool {
         self.estimator.state(t).flags.supports_attitude_control()
     }

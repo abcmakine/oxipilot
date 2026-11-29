@@ -137,46 +137,6 @@ impl Autopilot {
         self.supervise_tilt(t, att_ok, events);
     }
 
-    /// Ends a running hop for `reason` (reported once; nothing without a
-    /// hop or when it has already ended), HL1:
-    /// - Counted on the ground (the level stayed under
-    ///   [`HOP_AIRBORNE_HOVER_FRACTION`] of hover; a level, not a
-    ///   measurement): its own ramp down to idle at the ramp-up rate, then
-    ///   the disarm; nothing can fall.
-    /// - Counted off the ground (`airborne`, even if the floor still holds
-    ///   it), with an attitude and a vertical estimate: Land, as the
-    ///   operator's "land here" (PX4 has no hop; its landing is the model):
-    ///   a staged descent (`land_descent_mps`) on the climb controller, touchdown
-    ///   detected and the thrust taken away before it is believed, then idle
-    ///   with no torque and the rate integrator cleared, and the disarm.
-    /// - It left, no vertical estimate: neither a descent rate nor a
-    ///   touchdown can be known; its ramp down from at most the thrust that
-    ///   sinks at [`HOP_DESCEND_ACCEL_MPS2`], hover to idle in no less than
-    ///   [`HOP_DESCEND_S`], then the disarm.
-    pub(crate) fn end_hop(&mut self, t: Timestamp, reason: HopEnd, events: &mut EventQueue) {
-        let hover = self.hover.get();
-        let idle = motor_idle(&self.params);
-        let st = self.estimator.state(t);
-        let can_land = st.flags.supports_attitude_control() && st.flags.vertical_valid;
-        let Some(h) = self.hop.as_mut() else {
-            return;
-        };
-        let (cap, rate) = if h.airborne {
-            slow_ramp(hover, idle)
-        } else {
-            (f32::INFINITY, f32::INFINITY)
-        };
-        let land = h.airborne && can_land;
-        if !h.end(t, reason, cap, rate) {
-            return;
-        }
-        events.push(t, Event::ThrustHopEnded { reason });
-        if land {
-            // The hop has said why it ended; the mode change takes it.
-            self.enter_land(t, events);
-        }
-    }
-
     /// Whether RC supervises flights (`RC_NEED` 1, the default) rather than
     /// the ground station.
     pub(crate) fn rc_needed(&self) -> bool {
@@ -234,5 +194,17 @@ impl Autopilot {
         } else {
             self.enter_failsafe(t, false, events);
         }
+    }
+
+    /// Angle between the body's z axis and the vertical, rad.
+    pub(crate) fn tilt_rad(&self, t: Timestamp) -> f32 {
+        let z = self
+            .estimator
+            .state(t)
+            .att
+            .rotate(Vec3::new(0.0, 0.0, 1.0))
+            .z
+            .clamp(-1.0, 1.0);
+        libm::acosf(z)
     }
 }

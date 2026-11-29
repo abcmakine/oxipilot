@@ -262,7 +262,7 @@ Crazyflie).
   ramping down`, `thrust hop ended: disarmed`.
 - **Bench profile**: allocated within the cap and handed to the squeeze
   through its exact inverse ([compliance](compliance.md#bench-profile)).
-- Tests: `crates/core-autopilot/src/tests_hop.rs`, `hop.rs`; SITL
+- Tests: `crates/core-autopilot/src/tests_hop.rs`, `multirotor/hop.rs`; SITL
   `a_thrust_hop_is_acknowledged_said_and_ends_by_itself`; scenarios
   `scenarios/gcs/thrust_hop.toml` (nano: ceiling 0.72, the plant hovers at
   0.70; up 3 cm, level, Land, touchdown 0.4 m/s, disarmed by itself),
@@ -450,7 +450,7 @@ both must be back). Tests:
 `nano_lands_when_the_ground_station_goes_silent_in_the_climb`; scenarios
 `link_loss_in_hover.toml`, `link_loss_on_the_ground.toml`.
 
-The **tilt cut-off** (`supervise_tilt`, `guards.rs`) stops the motors of a
+The **tilt cut-off** (`supervise_tilt`, `multirotor/guards.rs`) stops the motors of a
 multirotor that tipped over or crashed: armed in a self-levelling mode
 (every mode but Manual, where the pilot may fly upside down) with a valid
 attitude, a tilt beyond 60 degrees (or `STAB_TILT_MAX` + 20 degrees, if
@@ -709,7 +709,7 @@ vehicle; the modes use it to idle the motors and start the disarm timer.
 3. **Landed** when the ramp ends: motors idle, controllers reset, and the
    vehicle disarms after `DISARM_IDLE_T`.
 
-**The IMU's way to the touchdown** (HL3, ADR-0036 amendment, `ground.rs`).
+**The IMU's way to the touchdown** (HL3, ADR-0036 amendment, `multirotor/ground.rs`).
 Steps 1 and 2 read the height estimate's vertical speed. An uncalibrated
 accelerometer on vibrating motors (the Crazyflie bench, 2026-11-21) shifts
 it with the motors running: the estimate ran 1.6 m under the floor with
@@ -788,7 +788,7 @@ What SafetyOverride does depends on what the estimator still offers:
 | lost | - | angular-rate damping only, the same blind descent |
 | IMU silent | - | no torque, the blind descent's sink thrust with no ground cue read; disarmed after 1 s of silence ([IMU loss](#imu-loss)) |
 
-**The blind descent** (`blind.rs`). Without a height neither a descent
+**The blind descent** (`multirotor/blind.rs`). Without a height neither a descent
 rate nor a touchdown can be read from one:
 
 - The **sink thrust** starts just under hover (the thrust that sinks at

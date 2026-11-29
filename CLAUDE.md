@@ -21,8 +21,10 @@ Context is the cost: every turn re-reads the whole session. So:
    its brief; if it needs to, it says so in its report instead.
 3. **Two sessions never write the same files.** The `Autopilot` methods
    are split by topic in `core-autopilot/src/` (`lib.rs` holds the types,
-   constants and `step`; `supervise`, `guards`, `failsafe`, `control`, `landed`,
-   `rc`, `commands`, `mission`, `takeoff`, `arming`), the firmware's in
+   constants and `step`; `supervise`, `failsafe`, `control`, `rc`,
+   `commands`, `mission`, `arming` at the root, multirotor-only code in
+   `multirotor/`: `flight`, `landed`, `takeoff`, `guards`, `hop`, `hover`,
+   `ground`, `blind`), the firmware's in
    `firmware/src/` (`main.rs` holds the statics, the loop interrupt and
    `main`; `setup`, `io`, `link`, `commands`, `usb_io`, `telemetry`):
    one writer per file at a time (DL-new).
@@ -172,7 +174,9 @@ docs/book/src/reference/parameters.md`. The `docs` gate checks both.
   roots (types, constants, `step`; statics, the loop interrupt, `main`).
   A new `Autopilot` method goes into the file of its topic, a new guard
   (a supervision rule that cuts, lands or disarms) into
-  `core-autopilot/src/guards.rs` or a module of its own beside it.
+  `core-autopilot/src/multirotor/guards.rs` or a module of its own beside it.
+  Multirotor-only code lives in `core-autopilot/src/multirotor/`; a new
+  vehicle class gets its own folder beside it (ADR-0046).
 - **Everything public-facing is English** (decided 2026-11-10): names,
   identifiers, comments, `docs/`, ADRs, commit messages, PR text, log and
   error strings. Existing Turkish content is translated when touched.

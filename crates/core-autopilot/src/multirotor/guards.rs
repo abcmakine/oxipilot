@@ -4,7 +4,7 @@
 //! (for example crash protection) goes here or in a module of its own
 //! beside this one.
 
-use super::*;
+use crate::*;
 
 impl Autopilot {
     /// The tilt cut-off: armed in a self-levelling mode (every mode but

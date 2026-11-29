@@ -1,11 +1,12 @@
 # Code map: where is it decided?
 
 One row per question; each points to the file and the function that
-decides it. A bare `lib.rs`, `supervise.rs`, `guards.rs`, `failsafe.rs`,
-`control.rs`, `landed.rs`, `rc.rs`, `commands.rs`, `mission.rs`,
-`takeoff.rs` or `arming.rs` is that file in `crates/core-autopilot/src`
-(`Autopilot` methods; the methods are split by topic, `step` stays in
-`lib.rs`); "firmware" means `crates/firmware/src`. The order
+decides it. A bare `lib.rs`, `supervise.rs`, `failsafe.rs`,
+`control.rs`, `rc.rs`, `commands.rs`, `mission.rs` or `arming.rs` is that
+file in `crates/core-autopilot/src`, a `multirotor/...` path is under it
+(`Autopilot` methods split by topic, `step` stays in `lib.rs`; the
+vehicle-independent part at the root, the multirotor-only part in
+`multirotor/`); "firmware" means `crates/firmware/src`. The order
 of a step is on [Life of a control step](../architecture/control-step.md).
 
 ## Flight decisions (the core)
@@ -20,16 +21,16 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Geofence breach and restore | `crates/core-compliance` `Compliance::evaluate`, `classify`; failsafe.rs `supervise_fence`, `fence_input_from` |
 | Fence limits on climb and speed | `Compliance::limit_climb`, `Compliance::limit_velocity_ne`, `Compliance::ceiling_m` |
 | Remote ID required? | `ComplianceConfig::regulated` / `sitl` / `bench` (`crates/core-types/src/compliance.rs`); verdict in `Compliance::evaluate` |
-| Is it on the ground? (landing, take-off) | landed.rs `update_landed`, `manual_takeoff_landing`, constants (lib.rs) `LANDING_CONFIRM`, `TOUCHDOWN_RAMP_S`, `STILL_CLIMB_MPS`, `TAKEOFF_RISE_M` |
-| Disarm after idling | guards.rs `update_idle_disarm` (`DISARM_IDLE_T`; 1 s `FAILSAFE_DISARM_AFTER` in Return and SafetyOverride) |
+| Is it on the ground? (landing, take-off) | multirotor/landed.rs `update_landed`, `manual_takeoff_landing`, constants (lib.rs) `LANDING_CONFIRM`, `TOUCHDOWN_RAMP_S`, `STILL_CLIMB_MPS`, `TAKEOFF_RISE_M` |
+| Disarm after idling | multirotor/guards.rs `update_idle_disarm` (`DISARM_IDLE_T`; 1 s `FAILSAFE_DISARM_AFTER` in Return and SafetyOverride) |
 | The transmitter's switches | rc.rs `rc_switches`, `kill_switch_on`, `rc_channel_us`, lib.rs `mode_switch_position`; `params::mode_from_code` |
 | Stick mapping and channel clashes | rc.rs `stick` (`RC_MAP_*`); `params::rc_channels_valid` |
-| Hover thrust (learned in flight, PX4's estimator) | `hover.rs`; landed.rs `learn_hover` at the top of `control`; stored at disarm in arming.rs `store_hover` (`THR_HOVER`), saved by the board in `crates/firmware/src/params.rs` `gain_save_task` |
-| Rate loop (PX4's PID) and the mixer normalisation | `core-control` `AttitudeController::update_rate`; lib.rs `authority`, the maybe-landed rule and `takeoff_ramp_limit` in control.rs `control` |
+| Hover thrust (learned in flight, PX4's estimator) | `multirotor/hover.rs`; multirotor/landed.rs `learn_hover` at the top of `control`; stored at disarm in arming.rs `store_hover` (`THR_HOVER`), saved by the board in `crates/firmware/src/params.rs` `gain_save_task` |
+| Rate loop (PX4's PID) and the mixer normalisation | `core-control` `AttitudeController::update_rate`; lib.rs `authority`, the maybe-landed rule in control.rs `control`, multirotor/flight.rs `takeoff_ramp_limit` |
 | Expo in Manual | lib.rs `expo` (`ACRO_EXPO`, `ACRO_EXPO_Y`), used in the Manual branch of control.rs `control` |
 | Bench limits | lib.rs `bench_scale` (`BENCH_MOTOR_MAX`), `BENCH_ARM_LIMIT` check at the top of `step`; profile chosen in firmware `main` from `BENCH_PROFILE` |
-| Attitude and rate control | `crates/core-control` `AttitudeController::update`, `update_rate` (PX4's rate PID, ADR-0030); setpoints in control.rs `stick_attitude_setpoint`, `position_attitude_setpoint` |
-| Height and position loops | `ClimbRateController::update`, `HorizontalVelocityController::update`, `tilt_from_accel`, `tilt_compensate`; control.rs `althold_climb_setpoint` |
+| Attitude and rate control | `crates/core-control` `AttitudeController::update`, `update_rate` (PX4's rate PID, ADR-0030); setpoints in multirotor/flight.rs `stick_attitude_setpoint`, `position_attitude_setpoint` |
+| Height and position loops | `ClimbRateController::update`, `HorizontalVelocityController::update`, `tilt_from_accel`, `tilt_compensate`; multirotor/flight.rs `althold_climb_setpoint` |
 | Return phases | failsafe.rs `enter_return`, `advance_return` (`RtlPhase`) |
 | Land ("land here") | commands.rs `handle_command` arm `Command::Land` / `SetMode(Land)`, failsafe.rs `enter_land`; flown by the `SafetyOverride \| Land` branch of control.rs `control` |
 | Mission items | `crates/core-mission` `Mission::replace`, `local_target`; mission.rs `start_mission`, `begin_item`, `advance_mission` |

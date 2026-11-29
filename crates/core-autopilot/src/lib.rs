@@ -78,21 +78,17 @@ use params::{Group as _, Params, Table as _};
 mod accel_cal;
 mod arming;
 pub mod battery;
-mod blind;
 mod commands;
 mod control;
 mod failsafe;
-mod ground;
-mod guards;
-pub mod hop;
-pub mod hover;
-mod landed;
 mod mag_cal;
 mod mission;
+mod multirotor;
 pub mod params;
+use multirotor::{blind, ground};
+pub use multirotor::{hop, hover};
 mod rc;
 mod supervise;
-mod takeoff;
 
 /// RC channel order (AETR): roll, pitch, throttle, yaw.
 const RC_ROLL: usize = 0;
