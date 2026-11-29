@@ -177,7 +177,7 @@ right value for an airframe comes from its gyro spectrum
 (`logdec --gyro-spectrum`). The dynamic notch of ADR-0021 (stage 2) is
 not implemented yet.
 
-**RPM notch (ADR-0021 stage 3, DL-new).** With bidirectional DShot
+**RPM notch (ADR-0021 stage 3, DL359).** With bidirectional DShot
 (`MOT_BIDIR` 1) every ESC reports its motor's speed, and
 `core_control::rpm_notch` puts a narrow notch on the gyro at each motor's
 rotation frequency and its multiples, after the low-pass: rotor frequency

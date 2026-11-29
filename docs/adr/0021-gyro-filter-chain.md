@@ -47,7 +47,7 @@ with per-vehicle defaults.
      2026-11-24, DL69).
    - **Stage 2:** dynamic notch from a gyro spectrum computed outside the
      control interrupt; needs flight logs to tune and judge (roadmap C8).
-   - **Stage 3 (done, DL-new):** RPM notches; needs bidirectional DShot
+   - **Stage 3 (done, DL359):** RPM notches; needs bidirectional DShot
      (roadmap B11), which also gives INDI its actuator feedback (ADR-0020
      stage d). `GYRO_RPM_EN` (default 0), `GYRO_RPM_HMC`, `GYRO_RPM_MIN`;
      `core_control::rpm_notch`. Not yet on INDI's branch (there is no
