@@ -1,0 +1,47 @@
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+# Bench: ESP32 (ESP-WROOM-32, portability check)
+
+An ESP-WROOM-32 (ESP32 rev 3.0, two Xtensa LX6 cores at 240 MHz, 4 MB
+flash, CP2102 USB serial) with no sensors. There is no board file: the
+core runs with the simulated vehicle on the chip (`extras/esp32-sih`,
+its README has the commands), as a check that the core ports to a chip
+family the project has no board for (DL-new). It is not part of the
+gates. Ids carry the prefix `ES`.
+
+## Open
+
+| Id | Check | Source |
+|---|---|---|
+| ES5 | The worst tick jitter of the paced run (519 us against 4 us mean): which code still in flash causes it | ES4 |
+| ES6 | OxiBoot for the ESP32 as its second-stage bootloader, booting `esp32-sih` | owner 2026-11-29; its own session |
+
+## Done (2026-11-29)
+
+The flight: a ground station up from the start (`RC_NEED` 0), arm at 5 s,
+take-off to 2 m at 5.5 s, land at 15 s, end at 22 s; 1 kHz model time,
+22 000 steps; the 2 kg quad of `sim-vehicles`. The plant (sensor models,
+physics) and the pilot (`Autopilot::step`) exchange one plain message
+each way per step.
+
+| Id | Check | Result |
+|---|---|---|
+| ES1 | The core builds for `xtensa-esp32-none-elf` unchanged and flies on one core | Ran: the host's flight bit for bit: highest 1.977 m, 1.916 m at 14 s, touchdown 17.697 s at 0.766 m/s, Disarmed, events 5/109/0, motor sum 2.978862e4. Core step 3680 us mean (flash DIO 40 MHz), 1246 us mean, 2275 us worst (QIO 80 MHz) |
+| ES2 | The same flight on the two cores over `oxi-bus` `Smp` topics: plant on the APP core, pilot on the PRO core (the lane's first run on silicon, ADR-0031 decision 4) | Ran: the same flight bit for bit; motors to plant 11 us mean, 40 us worst |
+| ES3 | The image uses the FPU | Yes: thousands of `mul.s` and `add.s`, no soft-float calls; the cost was code fetched from flash through the 32 KB cache |
+| ES4 | The step's hot path in IRAM (`ld/rwtext_hook.x`, placement only), the pilot paced at a fixed tick | Ran: core step 261 us mean, 682 us worst; plant 93/551 us; motors to plant 2/34 us; paced at 1000 us: 22 s of flight in 22.0 s, 0 overruns, 0 late readings, tick jitter 4 us mean, 519 us worst; the flight still bit for bit the host's |
+
+For scale, the GEPRC F405 at 168 MHz: about 205 us typical, 603 us
+worst for its control step ([timing](../book/src/architecture/timing.md)).
+
+## What it shows, and what it does not
+
+- The core crates build for Xtensa with no change; the rules that made it
+  possible were already in place (no `f64`, time as an argument, no
+  allocation after init, no global state).
+- x86-64 and Xtensa give the same outputs at every step.
+- The `Smp` lane carried 44 000 messages across two cores with no torn or
+  lost message (the flight would differ).
+- At 1 kHz the pilot used 26 % of the period on average, 68 % at worst.
+- Not exercised: a real IMU driver, a sensor bus, outputs, the firmware's
+  tasks. IRAM is nearly full (all of libm overflowed it by 6.6 KB). The
+  image boots through ESP-IDF's second-stage bootloader (ES6 replaces it).

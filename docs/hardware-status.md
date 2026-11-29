@@ -6,7 +6,7 @@ been seen on it (DL292). This page holds facts already written in an ADR
 note, the roadmap or the decision log, with the source next to each; it
 does not hold new measurements. The open checks per board, with ids, are
 in [`bench/`](bench/); their ids carry the board's prefix (`GP` GEPRC,
-`CO` Cube Orange, `SW` SpeedyBee Wing) so that they never read as a
+`CO` Cube Orange, `SW` SpeedyBee Wing, `ES` ESP32) so that they never read as a
 roadmap step.
 
 A cell says one of: **ran** (date, what was seen), **failed** (date,
@@ -24,6 +24,7 @@ State of 2026-11-26, `main` at 78b1d78. Nothing has flown a real flight.
 | Cube Orange+ | `boards/cube-orange-plus.toml` | STM32H757 | no (data kept for the dual-core work, ADR-0033 BC8) | see the Cube page |
 | SpeedyBee F4 Wing | none | STM32F405 | in hand, never connected | [speedybee-f4-wing.md](bench/speedybee-f4-wing.md) |
 | Crazyflie 2.1+ | `boards/crazyflie-2-1.toml` | STM32F405 | set aside (DL296) | none; its record is roadmap track CF |
+| ESP-WROOM-32 (no sensors) | none (portability check, `extras/esp32-sih`) | ESP32, two Xtensa LX6 | yes, USB only; ran 2026-11-29: the core in a simulated flight, bit for bit the host's, two cores over `Smp`, a real 1 kHz loop (DL-new) | [esp32.md](bench/esp32.md) |
 
 ## What runs
 
