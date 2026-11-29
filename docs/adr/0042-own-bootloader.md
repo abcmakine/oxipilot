@@ -1155,6 +1155,206 @@ branch's OxiBoot installed through the ROM loader (param 1 = 97), then
 - Step 4 not run (no bench command for a stuck loop); step 5 not run
   (no probe).
 
+## ESP32 family (OB-E1..)
+
+**Why (owner, 2026-11-29).** To show that OxiBoot's contract is not
+an STM32 contract, it also runs on the classic ESP32 (ESP-WROOM-32,
+Xtensa LX6, 4 MB flash, no native USB). There it **replaces ESP-IDF's
+second-stage bootloader** (the owner's choice). The bench board has no
+sensors and runs `extras/esp32-sih` (the core in a simulated flight).
+Nothing in this section changes the STM32 builds.
+
+**Boot chain.** The mask ROM reads an ESP image from flash `0x1000`,
+copies its segments into RAM and jumps to its entry. That image is
+OxiBoot. OxiBoot checks the firmware in slot A, loads its RAM segments,
+maps its flash segments through the flash cache's MMU and jumps to its
+entry. The ROM and its UART download mode (GPIO0 low at reset) are never
+touched. They are the recovery path, as the STM32's ROM loader is, and
+`espflash` speaks to them. Section 3's table holds unchanged: the ROM
+loader row reads "ESP serial protocol on UART0", and OxiBoot's row reads
+"UART" where it says USB.
+
+**Flash layout LE1** (`mcu/esp32.toml`). The erase units are listed from
+`0x1000`, where the chip boots, so OxiBoot starts at unit 0 as part 5's
+rule says. `0x0000..0x1000` is in no unit and is never written. Every
+unit after the first is 64 KB: that is the flash cache's page, and the
+ROM erases a 64 KB block in one command.
+
+| Unit | Address | Size | Use |
+|---|---|---|---|
+| 0 | `0x001000` | 60 KB | OxiBoot (an ESP image, loaded by the ROM) |
+| 1-58 | `0x010000` | 3712 KB | slot A: the firmware (the same address ESP-IDF's app uses) |
+| 59 | `0x3B0000` | 64 KB | spare: OxiBoot's own staging (part 9.4) |
+| 60 | `0x3C0000` | 64 KB | board image |
+| 61 | `0x3D0000` | 64 KB | boot record |
+| 62-63 | `0x3E0000` | 128 KB | parameter slots 0 and 1 (reserved; `esp32-sih` keeps none) |
+
+There is no ESP-IDF partition table. Nothing reads one: the firmware's
+place is the layout's slot A, as on the STM32. A firmware that wants
+ESP-IDF's partition API is outside this ADR.
+
+**Firmware image.** It keeps part 6's MCUboot container (Decision 7)
+unchanged: the header at slot A (`hdr_size` = the table's
+`vector_table_align`, `0x100`, room for the identity preview), the
+payload, then the protected identity TLVs and the SHA-256 TLV. The
+payload is an **ESP app image**: the 24-byte common header (magic
+`0xE9`, segment count, flash mode and size, entry point) and its
+segments, each an 8-byte header (load address, length) with its data.
+The packer (`fwstamp pack` with an ESP32 table) takes the image that
+`espflash save-image` writes and **re-lays it** for its place in flash.
+The flash cache maps 64 KB pages, so every segment that runs from flash
+needs `flash address % 64 KB == load address % 64 KB`. `espflash`
+assumes the image starts on a page, but under the header it starts at
+`0x10100`. The packer moves those segments and puts padding segments
+(load address 0) in the gaps. It drops ESP-IDF's appended digest: the
+MCUboot hash covers everything. No new crate and no ELF reader are
+needed.
+
+**What `check` accepts** (host-tested, new module `esp`). It takes
+everything of part 6's S1 and S2 as it is: the header, the identity
+(device id, layout id, minimum OxiBoot), the size, the preview, the
+hash, the first word written last. The STM32 vector check is replaced by
+a **load plan**:
+
+- the ESP common header's magic, and at most 16 segments;
+- each segment is one of four kinds:
+  - RAM: inside one of the table's `[[memory]]` RAM regions, which are
+    the RAM a firmware may load into. These exclude OxiBoot's own IRAM
+    and DRAM and the ROM's data and stacks.
+  - IROM: `0x400D0000..0x40400000`.
+  - DROM: `0x3F400000..0x3F800000`.
+  - padding: load address 0.
+  Anything else is refused.
+- every mapped segment keeps the page rule, and lies inside slot A;
+- the IROM pages and the DROM pages each form one run (the cache maps
+  one run per bus);
+- the entry point is inside a code segment (IRAM or IROM).
+
+The device id is Espressif's image chip id, `0x000` for the ESP32 (the
+same id its own images carry). The chip has no id register, so
+`dev_id_register` is left out: the schema allows that now.
+
+**Hand-over** (`src/esp32/`, binary only, `unsafe` inventoried):
+
+1. Turn off the flash-boot watchdogs the ROM armed: the timer group 0
+   watchdog and the RTC watchdog. The firmware arms its own; esp-hal
+   turns them off at `init` too.
+2. Map slot A into the data bus window (`0x3F400000`) through the PRO
+   CPU's cache, using the ROM's `mmu_init`, `cache_flash_mmu_set` and
+   `Cache_Read_Enable`. The check then reads slot A as a byte slice, as
+   it does on the STM32.
+3. Run the check. Any refusal stays in OxiBoot, says why on UART0, and
+   waits for an update (OB-E2).
+4. Copy the RAM segments to their addresses. OxiBoot itself runs from
+   IRAM `0x40078000..0x40080000`, the APP CPU's cache block, which is
+   unused while that cache is off. Its data and stack are DRAM
+   `0x3FFF0000..0x40000000` and the ROM's own stack. Neither is a load
+   region.
+5. Remap: DROM and IROM runs from their flash pages, every other entry
+   invalid, in **both** CPUs' MMU tables. The cache's IRAM0 and DROM0
+   masks are cleared for both CPUs. IRAM0 covers `0x40000000..0x40400000`,
+   so it holds the code window `0x400D0000`; IROM0 is `0x40800000..`.
+   Only the PRO CPU's cache is on. esp-hal turns the APP CPU's cache on
+   when it starts that core and relies on the table. The OB-E1 bench
+   showed the first build masking IRAM0 by mistake: an IllegalInstruction
+   at the firmware's first fetch from flash.
+6. Program UART0's divider for the 80 MHz APB clock the firmware runs
+   at. ESP-IDF's bootloader leaves it that way, and `esp-println`
+   prints through the ROM's `uart_tx_one_char` without setting it.
+7. Jump to the entry point on the ROM's stack. The firmware's startup
+   code sets its own stack, `VECBASE` and clocks.
+
+The SPI flash read mode and clock are the ones OxiBoot's own image
+header asks for: the ROM applies them, and OxiBoot finishes the set-up
+as ESP-IDF's bootloader does (table below).
+
+**What ESP-IDF's bootloader sets up, and OxiBoot's answer** (OB-E1
+round 3). The source is ESP-IDF v5.3's `bootloader_support`, read for
+behaviour, not copied; the read log is in `docs/clean-room-policy.md`.
+
+| ESP-IDF's bootloader | OxiBoot |
+|---|---|
+| RTC watchdog's flash-boot mode off, then (option) armed again for the app; TIMG0's flash-boot mode off | both off; the firmware arms its own |
+| `rtc_clk_init`: the CPU on its bootloader clock, UART divided for that APB | the CPU stays on the ROM's XTAL clock; UART0's divider set for 80 MHz at the jump (esp-hal moves the APB to 80 MHz in `init`) |
+| RTC interrupts masked and cleared | the same |
+| MMU reset for both CPUs, with `APP_CACHE_MMU_IA_CLR` held set while `mmu_init(1)` runs (a hardware-fault work-around) | the same |
+| SPI clock and read mode from its own header (the ROM applies them); dummy cycles for that clock (`g_rom_spiflash_dummy_len_plus`, SPI0 `USER1`); clock pad drive 3 at 80 MHz, else 2; CS hold and setup on SPI0 and SPI1 | the clock and mode from its own header too (the ROM applies them); **the ROM's dummy cycles, drive and CS timing kept**. ESP-IDF tunes them for the clock after its PLL switch; OxiBoot stays on the XTAL, where the ROM's "clock div:2" is 20 MHz, and ESP-IDF's values are one cycle too many (round 3 bench: the JEDEC id `0x5E4016` read as `0xBC802C`, one bit late, and every cache read wrong, so the hash failed) |
+| QIO/QOUT: its own header stays DIO for the ROM; the chip's QE bit by its JEDEC id (a vendor table), then `esp_rom_spiflash_config_readmode` and the quad pins | OxiBoot's header stays DIO too (round 4 bench: with a QIO header the ROM reads OxiBoot in QIO before any QE bit is set, and it never boots). The **firmware's** ESP header asks for QIO (`espflash save-image -m qio`); OxiBoot checks and copies in DIO, then, just before the jump, sets the QE bit (after a plausible JEDEC id, only that bit, only when clear) and lets the ROM switch, kept only if read-backs through the cache and by the ROM equal the ROM's reads from before; else every register it touched is put back |
+| flash size and id to the ROM (`esp_rom_spiflash_config_param`) | the same (needed by OB-E2's writes) |
+| app mapping for both CPUs, IRAM0/DROM0 unmasked; only the PRO cache on | the same (round 2) |
+| flash unlock (block-protect bits cleared), write protect after | not done: OxiBoot writes no flash in OB-E1; OB-E2 decides |
+| eFuse-based flash pins, chip revision and rated clock checks, secure boot, flash encryption, random number setup, brown-out and glitch detectors | not done: the WROOM-32's default pins only; none of the rest is used |
+
+OxiBoot's own header, written by `fwstamp esp-boot`, is DIO at 40 MHz
+or slower; the tool refuses a quad mode and 80 MHz there. The firmware's
+header chooses QIO. An 80 MHz clock
+with ESP-IDF's tuning needs the CPU on the PLL in OxiBoot, as ESP-IDF's
+bootloader does; that is left open (the BBPLL set-up is chip-revision
+work). With the ROM's own values the header's 80 MHz is a bench
+question. The bench
+showed the difference: DIO 40 MHz gives a 3635 us core step and QIO
+80 MHz under ESP-IDF 1246 us. The second bench firmware hung after its
+first line with the round-2 OxiBoot (no panic, no reset) and printed its
+first report under ESP-IDF's bootloader. The APP CPU's MMU reset without
+the work-around is the suspect: that firmware starts the APP core in its
+second run, and prints only after all three runs.
+
+**Chip family.** `mcu/esp32.toml` holds `family = "esp32"`, the units,
+the layout, the RAM regions, and `[rom_loader] protocol = "esp-serial"`
+with `entry = ["boot0"]` (GPIO0 is the ESP32's BOOT0). OxiBoot gets a
+feature `xtensa-esp32`. `build.rs` takes the same table path for both
+families and writes `chip.rs` the same way. For this family the linker
+script it writes is an ESP bootloader's: IRAM and DRAM regions only, no
+flash. The binary is `src/esp32/`, chosen by `oxi_family`, beside
+`src/f4.rs`. `src/arm.rs` and the STM32 crates are limited to
+`target_arch = "arm"`, so the STM32 builds stay byte for byte the same.
+OxiBoot's own image is written from its ELF's load segments by
+`fwstamp esp-boot`. `espflash save-image` refuses an ELF without ESP-IDF's
+app descriptor, which a bootloader has no use for. The image's flash mode
+and size bytes (DIO, 40 MHz, 4 MB) are what the ROM reads. The load
+plan's refusals reuse `Refusal::Vectors`, and the library's `esp` module
+builds only for this family and the tests. A new variant or a split of
+`check::image` would have moved the F405 binary (by 3 and 76 bytes). The
+record is DL362.
+
+**Reused unchanged:** `decide` (no button, no VBUS, request word in an
+RTC register that survives a reset: OB-E2), `bootdata`, the MCUboot
+reader, `check`'s identity and header rules, `writer` (OB-E2), `ident`,
+`layout`. **New:** `esp` (the image format, the load plan, the packer's
+re-layout, all host-tested), `src/esp32/` (the ROM calls, the MMU, the
+copy, the jump, the UART), the `esp32` family in `build.rs` and in the
+table schema (`FAMILIES`, `ROM_PROTOCOLS`, `dev_id_register` optional).
+
+**Update transport (OB-E2).** The WROOM-32 has no native USB. Updates
+travel over UART0 through the board's USB-serial bridge, as a new front
+end of part 7's write path ("the upload path is a replaceable layer").
+It carries the same regions (firmware, board image, OxiBoot staged) and
+the same identity-before-erase rule. The framing is our own: a request
+byte, a length and a CRC-32 per block, one acknowledgement per block. No
+standard protocol fits. ESP's serial protocol is the ROM's and would let
+the host choose addresses, which section 3 forbids. SMP and `mcumgr`
+would need a CBOR encoder in OxiBoot. The host side is a small tool in
+`tools/`. OxiBoot enters update mode when the request word asks for it
+or when no valid firmware exists. It listens for a short window after
+reset, which also lets the host catch it after `espflash` resets the
+board by DTR and RTS.
+
+**Staged plan.**
+
+| Stage | What | Done when |
+|---|---|---|
+| OB-E1 | the table, the `esp` module, the packer's ESP mode, `src/esp32/` and the build; OxiBoot boots `esp32-sih` from slot A | the coordinator sees the sih report on COM13 through OxiBoot |
+| OB-E2 | the UART front end of the write path and its host tool; the request word | the coordinator updates the firmware over COM13 without `espflash` |
+| OB-E3 | the gate: `oxiboot` builds the ESP32 family too (a proposal to the gate owner) | `gates.sh oxiboot` covers it |
+
+**Not yet confirmed (bench):** that the ROM leaves SPI0 able to serve
+the cache without ESP-IDF's extra flash setup; that `esp-hal`'s
+clock init works from the XTAL clock the ROM leaves; that the ROM
+stack (`0x3FFE1320..0x3FFE3F20`, esp-hal's reservation) is the one the
+ROM jumps with. If one fails, OxiBoot says so on UART0 before it jumps,
+or the firmware's report does not come. Recovery is always `espflash`
+through the ROM.
+
 ## Sources
 
 - PX4-Autopilot, read locally for behaviour and numbers (read log in

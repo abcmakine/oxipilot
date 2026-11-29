@@ -174,7 +174,6 @@ fn a_bad_boot_layout_is_reported_for_a_board_on_its_chip() {
         boot_mcu(),
         &[
             "mcu/badlayout.toml: [mcu] dev_id = 0x1413: DEV_ID has 12 bits",
-            "[mcu] dev_id and dev_id_register are given together",
             "[rom_loader] protocol = \"xmodem\": unknown",
             "[rom_loader] entry: \"boot1\" is not a way in",
             "[rom_loader] address = 0x8000000: inside the main flash",

@@ -32,6 +32,11 @@ default = ["mcu-stm32f405"]
 # One feature per MCU table with a `[boot_layout]` (OB2: the F4 family's
 # F405). Each names the table's `embassy_chip`.
 mcu-stm32f405 = ["embassy-stm32/stm32f405rg"]
+# The ESP32 family (ADR-0042 "ESP32 family"): second-stage bootloader on
+# the classic ESP32, no crate beyond the library's. `xtensa-<table>`, not
+# `mcu-<table>`: it builds with the Espressif toolchain (`cargo +esp esp32`,
+# see .cargo/config.toml), not in the `oxiboot` gate's Arm loop (OB-E3).
+xtensa-esp32 = []
 # Size measurement only (ADR-0042 OB2, "the image reader's size is
 # measured"): the board-image reader is replaced by "no image", so the
 # binary's size difference is the reader's cost. Never released.
@@ -40,7 +45,8 @@ measure-no-reader = []
 [dependencies]
 oxi-board = { path = "../board", default-features = false }
 
-[target.'cfg(target_os = "none")'.dependencies]
+# The STM32 families' crates; the ESP32 build uses none.
+[target.'cfg(all(target_os = "none", target_arch = "arm"))'.dependencies]
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7"
 embassy-stm32 = { version = "0.6.0", features = ["unstable-pac", "rt"] }

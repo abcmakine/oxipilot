@@ -9,6 +9,10 @@
 //! - `OUT_DIR/memory.x`: FLASH is the layout's `oxiboot` region, RAM the
 //!   chip's first DMA-capable RAM and the regions that follow it.
 //! - `cfg(oxi_family = "...")` from the table's `family`.
+//! - ESP32 family (ADR-0042 "ESP32 family"): `OUT_DIR/oxiboot-esp32.x`
+//!   instead of `memory.x`, a second-stage bootloader's link (IRAM and
+//!   DRAM only, the ROM functions OxiBoot calls); `chip.rs` also names
+//!   that RAM as `OWN_RAM`, which no firmware segment may load into.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -33,7 +37,7 @@ fn main() {
     };
     let flash = mcu.flash.as_ref().expect("[flash] with a sector list");
     let family = mcu.mcu.family.clone().unwrap_or_default();
-    println!("cargo::rustc-check-cfg=cfg(oxi_family, values(\"stm32f4\", \"stm32h7\"))");
+    println!("cargo::rustc-check-cfg=cfg(oxi_family, values(\"stm32f4\", \"stm32h7\", \"esp32\"))");
     println!("cargo::rustc-cfg=oxi_family=\"{family}\"");
 
     let mut t = String::new();
@@ -55,7 +59,8 @@ fn main() {
     let _ = writeln!(
         t,
         "    dev_id_register: {:#x},",
-        mcu.mcu.dev_id_register.expect("[mcu] dev_id_register")
+        // Absent: the chip has no id register (the ESP32).
+        mcu.mcu.dev_id_register.unwrap_or(0)
     );
     let _ = writeln!(t, "    layout_name: {:?},", layout.name);
     let _ = writeln!(t, "    layout_id: {:#010x},", layout.id);
@@ -132,26 +137,47 @@ fn main() {
             | (v("CARGO_PKG_VERSION_MINOR") << 16)
             | v("CARGO_PKG_VERSION_PATCH")
     );
+    let own: &[(u32, u32)] = if family == "esp32" { ESP32_OWN } else { &[] };
+    let _ = writeln!(
+        t,
+        "/// OxiBoot's own RAM, which a firmware segment may not load into."
+    );
+    let _ = writeln!(t, "pub const OWN_RAM: &[(u32, u32)] = &[");
+    for (o, l) in own {
+        let _ = writeln!(t, "    ({o:#010x}, {l:#x}),");
+    }
+    let _ = writeln!(t, "];");
     fs::write(out.join("chip.rs"), t).expect("write chip.rs");
 
-    fs::write(out.join("memory.x"), memory_x(&mcu, &layout, &name)).expect("write memory.x");
+    if family == "esp32" {
+        fs::write(out.join("oxiboot-esp32.x"), esp32_x(&layout, &name))
+            .expect("write oxiboot-esp32.x");
+    } else {
+        fs::write(out.join("memory.x"), memory_x(&mcu, &layout, &name)).expect("write memory.x");
+    }
     println!("cargo:rustc-link-search={}", out.display());
 }
 
-/// The `mcu-*` feature that is on (exactly one).
+/// The chip feature that is on (exactly one): `mcu-<table>` for an Arm
+/// chip, `xtensa-<table>` for an Xtensa one (built with the Espressif
+/// toolchain, so the `oxiboot` gate's Arm loop does not take it).
 fn mcu_feature(dir: &Path) -> String {
     println!(
         "cargo:rerun-if-changed={}",
         dir.join("Cargo.toml").display()
     );
     let on: Vec<String> = env::vars()
-        .filter_map(|(k, _)| k.strip_prefix("CARGO_FEATURE_MCU_").map(str::to_owned))
+        .filter_map(|(k, _)| {
+            k.strip_prefix("CARGO_FEATURE_MCU_")
+                .or_else(|| k.strip_prefix("CARGO_FEATURE_XTENSA_"))
+                .map(str::to_owned)
+        })
         .map(|k| k.to_ascii_lowercase().replace('_', "-"))
         .collect();
     match on.as_slice() {
         [one] => one.clone(),
-        [] => panic!("no mcu-* feature: build with one (default mcu-stm32f405)"),
-        _ => panic!("more than one mcu-* feature: {}", on.join(", ")),
+        [] => panic!("no mcu-* or xtensa-* feature: build with one (default mcu-stm32f405)"),
+        _ => panic!("more than one chip feature: {}", on.join(", ")),
     }
 }
 
@@ -182,4 +208,68 @@ fn memory_x(mcu: &oxi_board::mcu::McuDef, l: &oxi_board::layout::Layout, name: &
         origin,
         end - origin
     )
+}
+
+/// The ESP32 family's own RAM (ADR-0042 "ESP32 family"): IRAM in the APP
+/// CPU's cache block (unused while that cache is off), DRAM at the top of
+/// SRAM1 (above every firmware load region). The same on every ESP32, so
+/// a family fact here, not a table entry.
+const ESP32_OWN: &[(u32, u32)] = &[(0x4007_8000, 0x8000), (0x3FFF_0000, 0x1_0000)];
+
+/// The ROM functions OxiBoot calls on the ESP32, at their mask-ROM
+/// addresses (esp-rom-sys 0.1.5 `ld/esp32/rom/esp32.rom*.ld`, read log in
+/// docs/clean-room-policy.md).
+const ESP32_ROM: &[(&str, u32)] = &[
+    ("Cache_Read_Enable_rom", 0x4000_9a84),
+    ("Cache_Read_Disable_rom", 0x4000_9ab8),
+    ("Cache_Flush_rom", 0x4000_9a14),
+    ("cache_flash_mmu_set_rom", 0x4000_95e0),
+    ("mmu_init", 0x4000_95a4),
+    ("uart_tx_one_char", 0x4000_9200),
+    ("uart_tx_wait_idle", 0x4000_9278),
+    ("uart_div_modify", 0x4000_90cc),
+    ("ets_delay_us", 0x4000_8534),
+    ("esp_rom_spiflash_read", 0x4006_2ed8),
+    ("esp_rom_spiflash_config_param", 0x4006_3238),
+    ("esp_rom_spiflash_config_readmode", 0x4006_2b64),
+    ("esp_rom_spiflash_select_qio_pins", 0x4006_1ddc),
+];
+
+/// A second-stage bootloader's link: the ROM copies the IRAM and DRAM
+/// segments and jumps to `oxiboot_start`. Literals before the code (the
+/// Xtensa `l32r` reads backwards); read-only data in DRAM (IRAM takes word
+/// accesses only).
+fn esp32_x(l: &oxi_board::layout::Layout, name: &str) -> String {
+    let [(iram, iram_len), (dram, dram_len)] = [ESP32_OWN[0], ESP32_OWN[1]];
+    let mut s = format!(
+        "/* Generated by OxiBoot's build.rs from mcu/{name}.toml [boot_layout] {} \
+         (flash {:#x}, {:#x} bytes). Do not edit. */\n",
+        l.name, l.oxiboot.origin, l.oxiboot.length
+    );
+    for line in [
+        "ENTRY(oxiboot_start)".to_owned(),
+        "MEMORY".into(),
+        "{".into(),
+        format!("  IRAM : ORIGIN = {iram:#010x}, LENGTH = {iram_len:#x}"),
+        format!("  DRAM : ORIGIN = {dram:#010x}, LENGTH = {dram_len:#x}"),
+        "}".into(),
+        "SECTIONS".into(),
+        "{".into(),
+        "  .text : ALIGN(4) { *(.literal .literal.*) *(.text .text.*) . = ALIGN(4); } > IRAM"
+            .into(),
+        "  .rodata : ALIGN(4) { *(.rodata .rodata.*) *(.srodata .srodata.*) . = ALIGN(4); } > DRAM"
+            .into(),
+        "  .data : ALIGN(4) { *(.data .data.*) *(.sdata .sdata.*) . = ALIGN(4); } > DRAM".into(),
+        "  .bss (NOLOAD) : ALIGN(4) { _bss_start = .; *(.bss .bss.*) *(.sbss .sbss.*) *(COMMON) \
+         . = ALIGN(4); _bss_end = .; } > DRAM"
+            .into(),
+        "  /DISCARD/ : { *(.eh_frame .eh_frame.*) }".into(),
+        "}".into(),
+    ] {
+        let _ = writeln!(s, "{line}");
+    }
+    for (sym, addr) in ESP32_ROM {
+        let _ = writeln!(s, "PROVIDE({sym} = {addr:#010x});");
+    }
+    s
 }

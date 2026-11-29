@@ -13,7 +13,8 @@ gates. Ids carry the prefix `ES`.
 | Id | Check | Source |
 |---|---|---|
 | ES5 | The worst tick jitter of the paced run (519 us against 4 us mean): which code still in flash causes it | ES4 |
-| ES6 | OxiBoot for the ESP32 as its second-stage bootloader, booting `esp32-sih` | owner 2026-11-29; its own session |
+| ES7 | Flash at 80 MHz under OxiBoot: OxiBoot moves the CPU to the PLL before the firmware runs, as ESP-IDF's bootloader does; then the paced run at 1000 us again | ES6 |
+| ES8 | Updating the firmware through OxiBoot over UART (ADR-0042 OB-E2) | ES6 |
 
 ## Done (2026-11-29)
 
@@ -28,6 +29,7 @@ each way per step.
 | ES1 | The core builds for `xtensa-esp32-none-elf` unchanged and flies on one core | Ran: the host's flight bit for bit: highest 1.977 m, 1.916 m at 14 s, touchdown 17.697 s at 0.766 m/s, Disarmed, events 5/109/0, motor sum 2.978862e4. Core step 3680 us mean (flash DIO 40 MHz), 1246 us mean, 2275 us worst (QIO 80 MHz) |
 | ES2 | The same flight on the two cores over `oxi-bus` `Smp` topics: plant on the APP core, pilot on the PRO core (the lane's first run on silicon, ADR-0031 decision 4) | Ran: the same flight bit for bit; motors to plant 11 us mean, 40 us worst |
 | ES3 | The image uses the FPU | Yes: thousands of `mul.s` and `add.s`, no soft-float calls; the cost was code fetched from flash through the 32 KB cache |
+| ES6 | OxiBoot as the second-stage bootloader (ADR-0042, DL362), booting the two-core `esp32-sih` image | Ran: flash id 0x5e4016; DIO 40 MHz: all three flights bit for bit the host's, core step 330 us mean, 1153 us worst; firmware QIO 40 MHz (OxiBoot's own header stays DIO): bit for bit, 285 us mean, 857 us worst, paced at 1500 us with 0 overruns, tick jitter 4/825 us. A QIO header on OxiBoot itself does not boot (the ROM reads it before QE is set) |
 | ES4 | The step's hot path in IRAM (`ld/rwtext_hook.x`, placement only), the pilot paced at a fixed tick | Ran: core step 261 us mean, 682 us worst; plant 93/551 us; motors to plant 2/34 us; paced at 1000 us: 22 s of flight in 22.0 s, 0 overruns, 0 late readings, tick jitter 4 us mean, 519 us worst; the flight still bit for bit the host's |
 
 For scale, the GEPRC F405 at 168 MHz: about 205 us typical, 603 us
@@ -44,4 +46,5 @@ worst for its control step ([timing](../book/src/architecture/timing.md)).
 - At 1 kHz the pilot used 26 % of the period on average, 68 % at worst.
 - Not exercised: a real IMU driver, a sensor bus, outputs, the firmware's
   tasks. IRAM is nearly full (all of libm overflowed it by 6.6 KB). The
-  image boots through ESP-IDF's second-stage bootloader (ES6 replaces it).
+  image boots through ESP-IDF's second-stage bootloader or through
+  OxiBoot (ES6); under OxiBoot the flash stays at 40 MHz until ES7.

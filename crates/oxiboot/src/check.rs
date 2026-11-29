@@ -52,7 +52,10 @@ pub enum Refusal {
     Header,
     /// Larger than the region.
     TooLarge,
-    /// Implausible stack pointer or reset vector.
+    /// An implausible entry: the stack pointer or reset vector (Cortex-M),
+    /// or an ESP32 payload whose segments are broken, load outside the
+    /// allowed RAM, break the flash cache's page rule or hold no entry
+    /// point (`esp::plan`).
     Vectors,
     /// The identity preview and the protected TLVs differ.
     PreviewMismatch,
@@ -200,6 +203,38 @@ pub fn image(
         return Err(Refusal::PreviewMismatch);
     }
     vectors(b, &img.header, kind, chip)
+}
+
+/// The rules of [`image`] but the vector table (format, hash, identity,
+/// header, size, preview), returning the header: the ESP32 family checks
+/// its payload's segments instead (`esp::firmware`). A sibling of
+/// [`image`] rather than a part of it, so the STM32 binary does not move.
+///
+/// # Errors
+/// See [`Refusal`].
+pub fn container(
+    b: &[u8],
+    kind: Kind,
+    region: &Region,
+    chip: &Chip,
+    version: u32,
+    sealed: bool,
+) -> Result<Header, Refusal> {
+    let img = if sealed {
+        mcuboot::parse(b)
+    } else {
+        mcuboot::parse_unsealed(b)
+    }
+    .map_err(Refusal::Format)?;
+    identity(&img.identity, chip, version)?;
+    header(&img.header, kind, region, chip)?;
+    if img.len > region.length as usize {
+        return Err(Refusal::TooLarge);
+    }
+    if !mcuboot::preview_matches(b, &img.header) {
+        return Err(Refusal::PreviewMismatch);
+    }
+    Ok(img.header)
 }
 
 /// The firmware in slot A, at boot.
