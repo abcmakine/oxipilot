@@ -154,8 +154,9 @@ impl Autopilot {
                 self.mis_reached
                     .is_some_and(|r| t.duration_since(r) >= hold)
             }
-            // Land ends on the ground (disarm); nothing to advance.
-            _ => false,
+            // Land ends on the ground (disarm), Return ends the mission in
+            // its own mode; nothing to advance, nor past the end.
+            Some(MissionItem::Land | MissionItem::ReturnToLaunch) | None => false,
         };
         if !done {
             return;

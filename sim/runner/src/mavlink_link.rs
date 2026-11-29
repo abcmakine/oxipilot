@@ -53,8 +53,7 @@ use oxi_mavlink::{
     MAX_FRAME_LEN, ManualControl, Message, MissionAck, MissionClearAll, MissionCount,
     MissionCurrent, MissionItemInt, MissionRequestInt, MissionRequestList, Name16,
     ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode, StatusText, Text50,
-    cmd, custom_mode, encode, frame, mission_result, mode_flag, param_type, result, severity,
-    state,
+    cmd, encode, frame, mission_result, mode_flag, param_type, result, severity, state,
 };
 
 use crate::{Sim, StepRecord};
@@ -79,39 +78,6 @@ const fn takeoff(c: &CommandLong) -> Option<Command> {
 
 /// `MAV_CMD_COMPONENT_ARM_DISARM` param2 value that forces a disarm.
 const FORCE_DISARM: f32 = 21196.0;
-
-/// Flight mode ↔ `custom_mode` (oxi-mavlink contract).
-#[must_use]
-pub const fn mode_to_custom(m: FlightMode) -> u32 {
-    match m {
-        FlightMode::Disarmed => custom_mode::DISARMED,
-        FlightMode::Manual => custom_mode::MANUAL,
-        FlightMode::Stabilize => custom_mode::STABILIZE,
-        FlightMode::AltHold => custom_mode::ALT_HOLD,
-        FlightMode::PositionHold => custom_mode::POSITION_HOLD,
-        FlightMode::Mission => custom_mode::MISSION,
-        FlightMode::ReturnToLaunch => custom_mode::RETURN_TO_LAUNCH,
-        FlightMode::Land => custom_mode::LAND,
-        FlightMode::SafetyOverride => custom_mode::SAFETY_OVERRIDE,
-    }
-}
-
-/// `custom_mode` → flight mode; `None` if undefined.
-#[must_use]
-pub const fn custom_to_mode(c: u32) -> Option<FlightMode> {
-    Some(match c {
-        custom_mode::DISARMED => FlightMode::Disarmed,
-        custom_mode::MANUAL => FlightMode::Manual,
-        custom_mode::STABILIZE => FlightMode::Stabilize,
-        custom_mode::ALT_HOLD => FlightMode::AltHold,
-        custom_mode::POSITION_HOLD => FlightMode::PositionHold,
-        custom_mode::MISSION => FlightMode::Mission,
-        custom_mode::RETURN_TO_LAUNCH => FlightMode::ReturnToLaunch,
-        custom_mode::LAND => FlightMode::Land,
-        custom_mode::SAFETY_OVERRIDE => FlightMode::SafetyOverride,
-        _ => return None,
-    })
-}
 
 /// SITL ↔ ground station bridge.
 pub struct MavlinkBridge {
@@ -247,12 +213,20 @@ impl MavlinkBridge {
                 cmd::MISSION_START => Some(Command::MissionStart {
                     from_item: c.param1.max(0.0) as u16,
                 }),
-                #[allow(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "custom_mode is a small integer in param2"
-                )]
-                cmd::DO_SET_MODE => custom_to_mode(c.param2 as u32).map(Command::SetMode),
+                // As the board, with its decoder: a param2 that is not an
+                // exact selectable code (NaN, negative, 0, 8, a fraction)
+                // is refused here; it never disarms.
+                cmd::DO_SET_MODE => {
+                    if let Some(m) = FlightMode::from_set_mode(c.param2) {
+                        Some(Command::SetMode(m))
+                    } else {
+                        self.push(&CommandAck {
+                            command: c.command,
+                            result: result::DENIED,
+                        });
+                        return;
+                    }
+                }
                 _ => None,
             };
             match command {
@@ -628,7 +602,7 @@ pub fn manual_to_rc(m: &ManualControl) -> [u16; 4] {
 fn heartbeat(o: &Outputs) -> Heartbeat {
     let armed = o.is_armed();
     Heartbeat {
-        custom_mode: mode_to_custom(o.mode),
+        custom_mode: o.mode.code(),
         mav_type: 2,  // MAV_TYPE_QUADROTOR
         autopilot: 0, // MAV_AUTOPILOT_GENERIC
         base_mode: mode_flag::CUSTOM_MODE_ENABLED | if armed { mode_flag::SAFETY_ARMED } else { 0 },

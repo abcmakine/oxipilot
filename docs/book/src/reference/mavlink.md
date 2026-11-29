@@ -6,6 +6,11 @@ project's ground station, lives in its own repository (ADR-0011).
 
 ## Flight modes (`HEARTBEAT.custom_mode`)
 
+The value is `FlightMode::code` (`core-types`, the enum's discriminant),
+the one table the board, the SITL and the `RC_MODEn` values share;
+`oxi_mavlink::custom_mode` names the same numbers, and a SITL test holds
+them equal.
+
 | Value | Mode |
 |---|---|
 | 0 | Disarmed |
@@ -229,7 +234,7 @@ DENIED.
 | Command | Meaning |
 |---|---|
 | `COMPONENT_ARM_DISARM` (400) | param1 1 arm, 0 disarm (SITL and board). On the board param1 must be exactly 1.0 or 0.0; any other value is DENIED and changes nothing. The board's COMMAND_ACK is the core's answer: it waits 20 ms after handing the command over and says ACCEPTED if the vehicle is now armed (arm) or disarmed (disarm), else DENIED; the reason follows as STATUSTEXT (`arm refused: ...`, `refused: ...`) and the state in the heartbeat. Disarm from the ground station does not depend on the RC link. **In the air** (armed and not landed) a disarm is refused by the core (`NotLanded`, `refused: in the air (force: param2 21196)`), as PX4 and ArduPilot do; **param2 21196 forces it** (param1 0, exact value): the core takes it as a confirmed emergency stop, accepted always. SITL answers with the core's verdict for the step (DENIED on `NotLanded`). Arming is refused, among others, on a platform fault (`arm refused: firmware CRC mismatch: reflash`, `... params reset to defaults: check, Save`) |
-| `DO_SET_MODE` (176) | param2 = `custom_mode`. Board: an exact integer 1..7 (Manual, Stabilize, AltHold, PositionHold, Mission, ReturnToLaunch, Land); anything else (0, 8, 0.5, NaN) is DENIED and changes nothing. Mode 0 never disarms; disarm is `COMPONENT_ARM_DISARM`. The ACK says ACCEPTED when the heartbeat shows the mode 20 ms later (already in it counts), else DENIED with a `refused: <reason>` STATUSTEXT. 7 is Land, "land here, now": refused while disarmed (`refused: not armed`), without a height estimate, or while a geofence action is in force; see [Modes](../subsystems/modes-and-failsafe.md#modes). SITL takes any `custom_mode` 0..8 (0 asks for a disarm and gets the disarm checks) |
+| `DO_SET_MODE` (176) | param2 = `custom_mode`. Board and SITL, one decoder (`FlightMode::from_set_mode`): an exact integer 1..7 (Manual, Stabilize, AltHold, PositionHold, Mission, ReturnToLaunch, Land); anything else (0, 8, a negative value, 0.5, NaN) is DENIED and changes nothing. Mode 0 never disarms; disarm is `COMPONENT_ARM_DISARM`. The ACK says ACCEPTED when the heartbeat shows the mode 20 ms later (already in it counts), else DENIED with a `refused: <reason>` STATUSTEXT. 7 is Land, "land here, now": refused while disarmed (`refused: not armed`), without a height estimate, or while a geofence action is in force; see [Modes](../subsystems/modes-and-failsafe.md#modes). SITL answers the core's verdict in the same step |
 | `DO_MOTOR_TEST` (209) | param1 output (1-based, board order), param2 0 (percent), param3 throttle %, param4 seconds (at most 3); param3 0 stops. One output while disarmed, see Drivers (board) |
 | `REQUEST_MESSAGE` (512) | Board: param1 397 (`COMPONENT_METADATA`) only: ACCEPTED, then `COMPONENT_METADATA` with `uri` `general.json` and `file_crc` the CRC-32 of the general metadata file written at build for the image's board (ADR-0048 AO1, ADR-0043 6.2). The file is not served from the vehicle: the ground station finds it by CRC beside the firmware (boardlint `--image-dir`, `target/flash/metadata/` of the Cube's bench command). Any other message id is UNSUPPORTED. See [Outputs](../subsystems/outputs.md#ground-station-metadata) |
 | `NAV_LAND` (21) | `Command::Land`, the same Land as `DO_SET_MODE` 7 (board and SITL); the position parameters are ignored, it lands where it is |

@@ -214,7 +214,13 @@ impl<const N: usize> DelayedHalf<N> {
                 self.reset_pos_ne([p.x, p.y], nn * nn);
                 self.reset_vel_ne([0.0; 2], [FAKE_POS_VEL_VAR; 2]);
             }
-            _ => {}
+            // GNSS operations: `gnss.rs` and `gnss_hgt.rs`.
+            Op::FuseGnssVel(_)
+            | Op::FuseGnssPos(_)
+            | Op::ResetGnssVel
+            | Op::ResetGnssPos
+            | Op::FuseGnssHgt
+            | Op::ResetGnssHgt => {}
         }
     }
 

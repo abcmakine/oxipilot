@@ -4,21 +4,6 @@
 
 use super::*;
 
-/// Flight mode as `custom_mode` (the contract `sim-runner` uses too).
-pub(crate) const fn mode_to_custom(m: FlightMode) -> u32 {
-    match m {
-        FlightMode::Disarmed => custom_mode::DISARMED,
-        FlightMode::Manual => custom_mode::MANUAL,
-        FlightMode::Stabilize => custom_mode::STABILIZE,
-        FlightMode::AltHold => custom_mode::ALT_HOLD,
-        FlightMode::PositionHold => custom_mode::POSITION_HOLD,
-        FlightMode::Mission => custom_mode::MISSION,
-        FlightMode::ReturnToLaunch => custom_mode::RETURN_TO_LAUNCH,
-        FlightMode::Land => custom_mode::LAND,
-        FlightMode::SafetyOverride => custom_mode::SAFETY_OVERRIDE,
-    }
-}
-
 /// The vehicle's heartbeat: armed flag and flight mode from the core's
 /// latest outputs, so the ground station never shows an armed vehicle as
 /// disarmed.
@@ -28,7 +13,9 @@ pub(crate) fn heartbeat() -> Heartbeat {
     // A board without a crystal is a warning (it arms), not a fault.
     let healthy = !boot_fault() && FW_CRC.load(Ordering::Relaxed) != 2;
     Heartbeat {
-        custom_mode: o.map_or(custom_mode::DISARMED, |o| mode_to_custom(o.mode)),
+        // The mode's code is the `custom_mode` (`FlightMode::code`, the
+        // contract the SITL shares).
+        custom_mode: o.map_or(FlightMode::Disarmed.code(), |o| o.mode.code()),
         mav_type: 2,
         autopilot: 0,
         base_mode: mode_flag::CUSTOM_MODE_ENABLED | if armed { mode_flag::SAFETY_ARMED } else { 0 },

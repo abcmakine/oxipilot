@@ -192,13 +192,18 @@ impl Compliance {
             }
             // Unknown, or inside the evaluated zone while another held one
             // cannot be evaluated: the breach stands.
-            v => self
+            v @ (GeofenceVerdict::Unknown
+            | GeofenceVerdict::Inside
+            | GeofenceVerdict::Approaching { .. }) => self
                 .held
                 .map_or(v, |zone| GeofenceVerdict::Outside { zone }),
         };
         let breached = match self.fence {
             GeofenceVerdict::Outside { zone } if !was_outside => Some(zone),
-            _ => None,
+            GeofenceVerdict::Outside { .. }
+            | GeofenceVerdict::Unknown
+            | GeofenceVerdict::Inside
+            | GeofenceVerdict::Approaching { .. } => None,
         };
         let restored = was_outside && !self.fence.is_outside();
         let escalated = self.update_backup(breached, restored, &remaining);

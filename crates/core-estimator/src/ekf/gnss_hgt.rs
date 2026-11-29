@@ -463,7 +463,13 @@ impl<const N: usize> DelayedHalf<N> {
                     self.gnss_hgt.bias.reset(h0);
                 }
             }
-            _ => {}
+            // The other aiding sources' operations.
+            Op::FuseGnssVel(_)
+            | Op::FuseGnssPos(_)
+            | Op::ResetGnssVel
+            | Op::ResetGnssPos
+            | Op::FuseFakePos(_)
+            | Op::ResetFakePos => {}
         }
     }
 }
