@@ -12,18 +12,22 @@
 //! 2. The JEDEC id, read without a dummy cycle; a plausible one goes to
 //!    the ROM with the size, for its write routines.
 //!
-//! Before the jump ([`firmware_mode`]), if the firmware's own ESP header
-//! asks for QIO or QOUT: the chip's QE bit set if clear (only that bit
-//! written), then the ROM switches the read mode. Read-backs through the
-//! cache and by the ROM must equal the ROM's reads of the same bytes from
-//! before the change; if not, every register the change touched is put
-//! back and DIO stays.
+//! Before the jump ([`firmware_mode`]), what the firmware's own ESP header
+//! asks for. QIO or QOUT: the chip's QE bit set if clear (only that bit
+//! written, on the XTAL). 80 MHz (ES7): the CPU moved to the PLL at
+//! 80 MHz, so the APB and the ROM's SPI clock divider give twice the
+//! speed, with ESP-IDF's timing for it, then the SPI clock equal to the
+//! APB (80 MHz), then QIO. Each step's read-backs through the cache and by
+//! the ROM must equal the ROM's reads of the same bytes from before any
+//! change; if not, every register the path touched is put back (the CPU
+//! on the XTAL) and the round-5 path runs: QIO or DIO at the ROM's
+//! 40 MHz, read back the same way.
 //!
 //! Commands go out on SPI1 as user commands, the registers they use saved
 //! and restored around each.
 
 use oxiboot::esp::Map;
-use oxiboot::esp_flash::{self, Mode, Qe, Setup, Status};
+use oxiboot::esp_flash::{self, Freq, Mode, Qe, Setup, Status};
 
 use crate::esp32::{DROM_BASE, cache_map, cache_off, hex, reg_read, reg_write, say};
 
@@ -216,9 +220,9 @@ fn probes() -> [u32; 2] {
     [o, o + oxi_board::fwstamp::esp::PAGE + 0x20]
 }
 
-/// The QIO switch, kept only if the cache and the ROM read the same bytes
+/// The QIO switch on the XTAL (round 5), kept only if the cache and the ROM read the same bytes
 /// as before it at every probe.
-fn quad(mode: Mode, reference: &[[u32; PROBE / 4]; 2]) -> bool {
+fn quad40(mode: Mode, reference: &[[u32; PROBE / 4]; 2]) -> bool {
     let saved = SAVED.map(reg_read);
     let rom = if mode == Mode::Qout {
         ROM_QOUT
@@ -231,11 +235,7 @@ fn quad(mode: Mode, reference: &[[u32; PROBE / 4]; 2]) -> bool {
         esp_rom_spiflash_config_readmode(rom);
         esp_rom_spiflash_select_qio_pins(WP_GPIO, DEFAULT_SPI_PINS);
     }
-    let same = probes()
-        .iter()
-        .zip(reference)
-        .all(|(&at, r)| cache_read(at) == *r && rom_read(at).as_ref() == Some(r));
-    if same {
+    if same(reference) {
         return true;
     }
     for (r, v) in SAVED.into_iter().zip(saved) {
@@ -244,11 +244,21 @@ fn quad(mode: Mode, reference: &[[u32; PROBE / 4]; 2]) -> bool {
     false
 }
 
+/// What [`setup`] learnt: OxiBoot's own header (the ROM's mode and SPI
+/// clock divider) and the flash chip's JEDEC id when plausible.
+#[derive(Clone, Copy)]
+pub struct Flash {
+    /// OxiBoot's own header.
+    pub own: Setup,
+    /// The JEDEC id, if read plausibly.
+    pub jedec: Option<u32>,
+}
+
 /// The flash's id and size to the ROM, at boot; says on UART0 what it
 /// read. OxiBoot's own header stays DIO: the ROM reads OxiBoot in that
 /// mode before any QE bit is set (round 4 bench: a QIO header does not
-/// boot). Returns the JEDEC id when it is plausible.
-pub fn setup() -> Option<u32> {
+/// boot).
+pub fn setup() -> Flash {
     let mut head = [0u32; 1];
     // SAFETY: the ROM's flash read into a local word (4 bytes, aligned);
     // the cache is off, so SPI1 is free.
@@ -276,39 +286,333 @@ pub fn setup() -> Option<u32> {
     } else {
         say(" (id unreadable: nothing written to the chip)\r\n");
     }
-    id_ok.then_some(jedec)
+    Flash {
+        own: s,
+        jedec: id_ok.then_some(jedec),
+    }
 }
 
-/// The read mode the firmware's own ESP header asks for (`flash`: its
-/// bytes 2 and 3), switched just before the jump, after the check and the
-/// copies, with the PRO CPU's cache off. QIO or QOUT: the chip's QE bit
-/// (only that bit, only when clear), then the ROM's switch, kept only if
-/// the read-back matches. The clock stays the ROM's: 80 MHz needs the PLL
-/// in OxiBoot, which it does not set up.
-pub fn firmware_mode(flash: (u8, u8), jedec: Option<u32>) {
+// --- 80 MHz: the CPU on the PLL (ES7) ----------------------------------------
+
+/// The clock registers the PLL switch touches (ESP32 TRM; esp32 PAC 0.41.0
+/// offsets): `RTC_CNTL_OPTIONS0` (the BBPLL's and the analog I2C's
+/// power-down bits 6, 8, 10 and 18), `RTC_CNTL_CLK_CONF` (`SOC_CLK_SEL`,
+/// bits 28:27, 0 XTAL, 1 PLL), `RTC_CNTL_REG` (`DIG_DBIAS_WAK`, bits
+/// 13:11), `RTC_CNTL_STORE5` (the APB clock, for the firmware), DPORT
+/// `CPU_PER_CONF` (`CPUPERIOD_SEL`, bits 1:0, 0 = PLL / 4 = 80 MHz) and
+/// APB_CTRL `SYSCLK_CONF` (`PRE_DIV_CNT`, bits 9:0, the XTAL divider).
+const RTC_OPTIONS0: u32 = 0x3FF4_8000;
+const PLL_POWER_DOWN: u32 = (1 << 6) | (1 << 8) | (1 << 10) | (1 << 18);
+const RTC_CLK_CONF: u32 = 0x3FF4_8070;
+const SOC_CLK_SEL: u32 = 0x3 << 27;
+const SOC_CLK_PLL: u32 = 1 << 27;
+const RTC_REG: u32 = 0x3FF4_807C;
+const DIG_DBIAS_WAK: u32 = 0x7 << 11;
+const RTC_STORE5: u32 = 0x3FF4_80B4;
+const CPU_PER_CONF: u32 = 0x3FF0_003C;
+const SYSCLK_CONF: u32 = 0x3FF6_6000;
+/// UART0's `CLKDIV` (its baud divider of the APB clock).
+const UART0_CLKDIV: u32 = 0x3FF4_0014;
+/// SPI `CTRL2` (CS hold and setup times) and the flash clock pad
+/// (`IO_MUX_SD_CLK`, `FUN_DRV` at bits 11:10).
+const CTRL2: u32 = 0x14;
+const CS_SETUP: u32 = 1 << 5;
+const CS_HOLD: u32 = 1 << 4;
+const IO_MUX_SD_CLK: u32 = 0x3FF4_9060;
+const FUN_DRV: u32 = 0x3 << 10;
+/// The CPU clock on the PLL (320 MHz / 4) and the APB it gives.
+const PLL_CPU_MHZ: u32 = 80;
+const PLL_APB_HZ: u32 = 80_000_000;
+const BAUD: u32 = 115_200;
+
+// SAFETY: mask-ROM functions and data at the addresses build.rs provides
+// (esp-rom-sys 0.1.5's ROM linker script); signatures as ESP-IDF's ROM
+// header declares them. Each use says why it is sound.
+unsafe extern "C" {
+    fn rom_i2c_writeReg(block: u8, host: u8, reg: u8, data: u8);
+    fn ets_update_cpu_frequency_rom(ticks_per_us: u32);
+    fn ets_get_detected_xtal_freq() -> u32;
+    fn uart_tx_wait_idle(uart: u8);
+    fn uart_div_modify(uart: u8, div: u32);
+    fn ets_delay_us(us: u32);
+    static g_ticks_per_us_pro: u32;
+    static mut g_rom_spiflash_dummy_len_plus: [u8; 2];
+}
+
+/// Every register the 80 MHz path changes, put back on a mismatch. The CPU
+/// clock select is first, so the restore moves the CPU back to the XTAL
+/// before anything else (the PLL is powered down after it).
+const SAVED_FAST: [u32; 24] = [
+    RTC_CLK_CONF,
+    CPU_PER_CONF,
+    SYSCLK_CONF,
+    RTC_REG,
+    RTC_OPTIONS0,
+    RTC_STORE5,
+    UART0_CLKDIV,
+    SPI0 + CTRL,
+    SPI0 + CTRL1,
+    SPI0 + CTRL2,
+    SPI0 + CLOCK,
+    SPI0 + USER,
+    SPI0 + USER1,
+    SPI0 + USER2,
+    SPI1 + CTRL,
+    SPI1 + CTRL1,
+    SPI1 + CTRL2,
+    SPI1 + CLOCK,
+    SPI1 + USER,
+    SPI1 + USER1,
+    SPI1 + USER2,
+    IO_MUX_SD_DATA2,
+    IO_MUX_SD_DATA3,
+    IO_MUX_SD_CLK,
+];
+
+/// What the 80 MHz path saved: the registers, the ROM's dummy table and
+/// its delay loop's ticks per us.
+struct Snapshot {
+    regs: [u32; 24],
+    plus: [u8; 2],
+    ticks: u32,
+}
+
+fn snapshot() -> Snapshot {
+    // SAFETY: the ROM's data, plain reads; nothing else runs.
+    let (plus, ticks) = unsafe {
+        (
+            core::ptr::read_volatile(&raw const g_rom_spiflash_dummy_len_plus),
+            core::ptr::read_volatile(&raw const g_ticks_per_us_pro),
+        )
+    };
+    Snapshot {
+        regs: SAVED_FAST.map(reg_read),
+        plus,
+        ticks,
+    }
+}
+
+/// Everything back as [`snapshot`] found it: the CPU on the XTAL first,
+/// then the UART divider for that clock and the ROM's SPI timing.
+fn restore(s: &Snapshot) {
+    // SAFETY: the ROM's UART drain; the divider changes below.
+    unsafe { uart_tx_wait_idle(0) };
+    for (r, v) in SAVED_FAST.into_iter().zip(s.regs) {
+        reg_write(r, v);
+    }
+    set_plus(s.plus);
+    // SAFETY: the ROM's delay-loop calibration, back to the XTAL's value.
+    unsafe { ets_update_cpu_frequency_rom(s.ticks) };
+}
+
+fn set_plus(p: [u8; 2]) {
+    // SAFETY: the ROM's dummy table, read by its flash routines; nothing
+    // runs beside OxiBoot (one core, no interrupt).
+    unsafe { core::ptr::write_volatile(&raw mut g_rom_spiflash_dummy_len_plus, p) };
+}
+
+/// The BBPLL at 320 MHz and the CPU on it at 80 MHz (APB 80 MHz), with
+/// the UART divider and the ROM's delay loop following. Runs from IRAM
+/// with the cache off: nothing reads the flash while its clock doubles.
+fn cpu_to_pll() {
+    reg_write(RTC_OPTIONS0, reg_read(RTC_OPTIONS0) & !PLL_POWER_DOWN);
+    reg_write(
+        RTC_REG,
+        (reg_read(RTC_REG) & !DIG_DBIAS_WAK) | (esp_flash::DBIAS_320M << 11),
+    );
+    for (reg, v) in esp_flash::BBPLL_320M_XTAL40 {
+        // SAFETY: the ROM's internal-I2C write to the BBPLL block, with
+        // the analog I2C powered up just above.
+        unsafe { rom_i2c_writeReg(esp_flash::BBPLL_BLOCK, esp_flash::BBPLL_HOST, reg, v) };
+    }
+    // SAFETY: the ROM's busy wait (its loop still counts the XTAL) for the
+    // lock, then its UART drain before the APB clock changes.
+    unsafe {
+        ets_delay_us(160);
+        uart_tx_wait_idle(0);
+    }
+    reg_write(SYSCLK_CONF, reg_read(SYSCLK_CONF) & !0x3FF);
+    reg_write(CPU_PER_CONF, reg_read(CPU_PER_CONF) & !0x3);
+    reg_write(
+        RTC_CLK_CONF,
+        (reg_read(RTC_CLK_CONF) & !SOC_CLK_SEL) | SOC_CLK_PLL,
+    );
+    reg_write(RTC_STORE5, esp_flash::apb_store(PLL_APB_HZ));
+    // SAFETY: the ROM's UART divider and delay-loop calibration for the
+    // clocks just set.
+    unsafe {
+        uart_div_modify(0, (PLL_APB_HZ << 4) / BAUD);
+        ets_update_cpu_frequency_rom(PLL_CPU_MHZ);
+        ets_delay_us(10);
+    }
+}
+
+/// SPI0's dummy cycles for the read mode it is in, at `f`.
+fn set_dummy(f: Freq) {
+    if let Some((cycles, addr)) = esp_flash::dummy(reg_read(SPI0 + CTRL), f) {
+        reg_write(
+            SPI0 + USER1,
+            esp_flash::with_dummy(reg_read(SPI0 + USER1), cycles, addr),
+        );
+    }
+}
+
+/// ESP-IDF's flash timing for the speed `f` gives on the PLL's APB: the
+/// ROM's dummy table, CS hold and setup on SPI0 and SPI1, the clock pad's
+/// drive, SPI0's dummy cycles; at 80 MHz also the SPI clock equal to the
+/// APB on both. Below 80 MHz the ROM's divider stays.
+fn tune(f: Freq) {
+    let p = esp_flash::dummy_plus(f);
+    set_plus([p, p]);
+    for spi in [SPI0, SPI1] {
+        if f == Freq::M80 {
+            reg_write(spi + CLOCK, esp_flash::CLK_EQU_SYSCLK);
+        }
+        reg_write(spi + USER, reg_read(spi + USER) | CS_HOLD | CS_SETUP);
+        // HOLD_TIME (7:4) 1, SETUP_TIME (3:0) 0.
+        reg_write(spi + CTRL2, (reg_read(spi + CTRL2) & !0xFF) | (1 << 4));
+    }
+    reg_write(
+        IO_MUX_SD_CLK,
+        (reg_read(IO_MUX_SD_CLK) & !FUN_DRV) | (esp_flash::drive(f) << 10),
+    );
+    set_dummy(f);
+}
+
+/// The probes read the same through the cache and by the ROM as before.
+fn same(reference: &[[u32; PROBE / 4]; 2]) -> bool {
+    probes()
+        .iter()
+        .zip(reference)
+        .all(|(&at, r)| cache_read(at) == *r && rom_read(at).as_ref() == Some(r))
+}
+
+/// The 80 MHz path: the CPU on the PLL, the flash first at the speed
+/// OxiBoot's own header gives there (ESP-IDF's tuning for it), then at
+/// 80 MHz, then (`quad`) in QIO, each read back. Any mismatch puts every
+/// register back (the CPU on the XTAL, the ROM's timing) and says where it
+/// stopped.
+fn fast(
+    own: Setup,
+    quad: Option<Mode>,
+    reference: &[[u32; PROBE / 4]; 2],
+) -> Result<(), &'static str> {
+    if !esp_flash::xtal_40(xtal()) {
+        return Err(NOT_40);
+    }
+    let saved = snapshot();
+    cpu_to_pll();
+    tune(own.freq);
+    if !same(reference) {
+        restore(&saved);
+        return Err("read-back differs on the PLL");
+    }
+    tune(Freq::M80);
+    if !same(reference) {
+        restore(&saved);
+        return Err("read-back differs at 80 MHz");
+    }
+    if let Some(m) = quad {
+        let rom = if m == Mode::Qout { ROM_QOUT } else { ROM_QIO };
+        // SAFETY: the ROM switches SPI0/SPI1's read mode with the QE bit
+        // set (checked by the caller) on the default pins; the cache is off.
+        unsafe {
+            esp_rom_spiflash_config_readmode(rom);
+            esp_rom_spiflash_select_qio_pins(WP_GPIO, DEFAULT_SPI_PINS);
+        }
+        set_dummy(Freq::M80);
+        if !same(reference) {
+            restore(&saved);
+            return Err("read-back differs in QIO at 80 MHz");
+        }
+    }
+    Ok(())
+}
+
+/// The refusal [`fast`] gives for another crystal (the line then shows
+/// the ROM's value).
+const NOT_40: &str = "crystal not 40 MHz: ";
+
+/// The crystal frequency the ROM detected.
+fn xtal() -> u32 {
+    // SAFETY: the ROM's record of the crystal it measured; no side effect.
+    unsafe { ets_get_detected_xtal_freq() }
+}
+
+fn mode_name(m: Mode) -> &'static str {
+    match m {
+        Mode::Qio => "QIO",
+        Mode::Qout => "QOUT",
+        Mode::Dio => "DIO",
+        Mode::Dout => "DOUT",
+    }
+}
+
+/// The read mode and clock the firmware's own ESP header asks for
+/// (`flash`: its bytes 2 and 3), set just before the jump, after the check
+/// and the copies, with the PRO CPU's cache off. QIO or QOUT: the chip's
+/// QE bit first (only that bit, only when clear). 80 MHz: [`fast`]. If
+/// that is refused, or 80 MHz was not asked, the round-5 path: the ROM's
+/// clock on the XTAL (40 MHz from a DIO 40 header) and, for a quad mode,
+/// the ROM's switch, kept only if the read-back matches. One line on
+/// UART0 says what was asked and what runs.
+pub fn firmware_mode(flash: (u8, u8), f: &Flash) {
     let want = Setup::from_header(flash.0, flash.1);
-    if !want.quad() {
+    let m80 = want.freq == Freq::M80;
+    if !want.quad() && !m80 {
         return;
     }
-    say("oxiboot: firmware asks QIO: ");
+    say("oxiboot: firmware asks ");
+    say(mode_name(want.mode));
+    say(if m80 { " 80 MHz: " } else { " 40 MHz: " });
     let at = probes();
-    let reference = (rom_read(at[0]), rom_read(at[1]));
-    let rule = jedec.and_then(esp_flash::qe_rule);
-    let done = match (rule, reference) {
-        (Some(q), (Some(a), Some(b))) if quad_enable(q) => {
-            if quad(want.mode, &[a, b]) {
-                "on"
-            } else {
-                "read-back differs, DIO kept"
+    let (Some(a), Some(b)) = (rom_read(at[0]), rom_read(at[1])) else {
+        say("probe read failed, the ROM's DIO 40 MHz kept\r\n");
+        return;
+    };
+    let reference = [a, b];
+    let quad = if want.quad() {
+        match f.jedec.and_then(esp_flash::qe_rule) {
+            Some(q) if quad_enable(q) => true,
+            Some(_) => {
+                say("QE bit not set; ");
+                false
+            }
+            None if f.jedec.is_some() => {
+                say("no QE rule for this chip; ");
+                false
+            }
+            None => {
+                say("flash id unknown; ");
+                false
             }
         }
-        (None, _) if jedec.is_some() => "no QE rule for this chip, DIO kept",
-        (None, _) => "flash id unknown, DIO kept",
-        _ => "QE bit not set, DIO kept",
+    } else {
+        false
     };
-    say(done);
-    if want.freq == esp_flash::Freq::M80 {
-        say(" (80 MHz asked: the ROM's clock kept)");
+    if m80 {
+        match fast(f.own, quad.then_some(want.mode), &reference) {
+            Ok(()) => {
+                say(if quad { mode_name(want.mode) } else { "DIO" });
+                say(" 80 MHz, CPU on the PLL at 80 MHz\r\n");
+                return;
+            }
+            Err(why) => {
+                say("80 MHz refused (");
+                say(why);
+                if why == NOT_40 {
+                    hex(xtal());
+                }
+                say("); ");
+            }
+        }
     }
-    say("\r\n");
+    if quad && quad40(want.mode, &reference) {
+        say(mode_name(want.mode));
+        say(" 40 MHz\r\n");
+    } else if quad {
+        say("QIO read-back differs, DIO 40 MHz\r\n");
+    } else {
+        say("DIO 40 MHz\r\n");
+    }
 }

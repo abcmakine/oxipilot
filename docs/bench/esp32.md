@@ -13,7 +13,7 @@ gates. Ids carry the prefix `ES`.
 | Id | Check | Source |
 |---|---|---|
 | ES5 | The worst tick jitter of the paced run (519 us against 4 us mean): which code still in flash causes it | ES4 |
-| ES7 | Flash at 80 MHz under OxiBoot: OxiBoot moves the CPU to the PLL before the firmware runs, as ESP-IDF's bootloader does; then the paced run at 1000 us again | ES6 |
+| ES7 | Flash at 80 MHz under OxiBoot (DL-new): a firmware header asking for 80 MHz makes OxiBoot move the CPU to the PLL at 80 MHz before the jump, as ESP-IDF's bootloader leaves it, each step read back and undone on a mismatch. Built, not yet run: `sih-d12-qio80.img` expects `oxiboot: firmware asks QIO 80 MHz: QIO 80 MHz, CPU on the PLL at 80 MHz`, then the paced run at 1000 us again; `sih-d12-dio80.img` the same in DIO | ES6 |
 | ES8 | Updating the firmware through OxiBoot over UART (ADR-0042 OB-E2) | ES6 |
 
 ## Done (2026-11-29)

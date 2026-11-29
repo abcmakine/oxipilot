@@ -15,6 +15,16 @@
 //! clock, dummy cycles and drive, and does only what the ROM cannot: the
 //! flash chip's quad-enable bit ([`qe_rule`]) before the ROM switches the
 //! read mode to QIO, checked by a read-back that undoes it on a mismatch.
+//!
+//! 80 MHz (ES7, a firmware header asking for it): the ROM's SPI clock is a
+//! divider of the APB clock, set from OxiBoot's header (2 for 40 MHz). On
+//! the XTAL the APB is 40 MHz; ESP-IDF's bootloader gets its flash speed by
+//! moving the CPU to the PLL (APB 80 MHz) and tuning the dummy cycles for
+//! the speed that gives; it never changes the divider on its normal path.
+//! OxiBoot does the same just before the jump: the BBPLL at 320 MHz
+//! ([`BBPLL_320M_XTAL40`]), the CPU on it at 80 MHz, then the SPI clock
+//! equal to the APB ([`CLK_EQU_SYSCLK`]) with ESP-IDF's 80 MHz dummy
+//! cycles ([`dummy`]), drive and chip-select timing, each step read back.
 
 /// SPI flash read mode, the image header's byte 2.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -167,9 +177,147 @@ pub fn qe_rule(jedec: u32) -> Option<Qe> {
     }
 }
 
+/// `SPI_CTRL` read-mode bits (ESP32 TRM, ESP-IDF's `spi_reg.h`).
+pub const FASTRD_MODE: u32 = 1 << 13;
+/// Dual output.
+pub const FREAD_DUAL: u32 = 1 << 14;
+/// Quad output.
+pub const FREAD_QUAD: u32 = 1 << 20;
+/// Dual I/O.
+pub const FREAD_DIO: u32 = 1 << 23;
+/// Quad I/O.
+pub const FREAD_QIO: u32 = 1 << 24;
+/// `SPI_CLOCK.CLK_EQU_SYSCLK`: the SPI clock is the APB clock, undivided.
+pub const CLK_EQU_SYSCLK: u32 = 1 << 31;
+
+/// Extra dummy cycles a clock needs on the PLL's APB (ESP-IDF's
+/// `ESP_ROM_SPIFLASH_DUMMY_LEN_PLUS_*`, the ROM's
+/// `g_rom_spiflash_dummy_len_plus`).
+#[must_use]
+pub fn dummy_plus(f: Freq) -> u8 {
+    match f {
+        Freq::M80 => 2,
+        Freq::M40 => 1,
+        Freq::M26 | Freq::M20 => 0,
+    }
+}
+
+/// SPI0's read dummy cycles (`USER1.USR_DUMMY_CYCLELEN`) and, for DIO, the
+/// address length (`USR_ADDR_BITLEN`), for the read mode in `ctrl`
+/// (`SPI_CTRL`) at the clock `f` on the PLL's APB: ESP-IDF's base (QIO 3,
+/// DIO 1, dual or quad output 7) plus [`dummy_plus`]. `None`: no fast-read
+/// mode, nothing to set.
+#[must_use]
+pub fn dummy(ctrl: u32, f: Freq) -> Option<(u8, Option<u8>)> {
+    if ctrl & FASTRD_MODE == 0 {
+        return None;
+    }
+    let (base, addr) = if ctrl & FREAD_QIO != 0 {
+        (3, None)
+    } else if ctrl & FREAD_DIO != 0 {
+        (1, Some(27))
+    } else if ctrl & (FREAD_QUAD | FREAD_DUAL) != 0 {
+        (7, None)
+    } else {
+        return None;
+    };
+    Some((base + dummy_plus(f), addr))
+}
+
+/// `user1` with the dummy cycles and address length of [`dummy`] in place.
+#[must_use]
+pub fn with_dummy(user1: u32, cycles: u8, addr: Option<u8>) -> u32 {
+    let mut u = (user1 & !0xFF) | u32::from(cycles);
+    if let Some(a) = addr {
+        u = (u & !(0x3F << 26)) | (u32::from(a) << 26);
+    }
+    u
+}
+
+/// The flash clock pad's drive strength (`FUN_DRV`): 3 at 80 MHz, else 2.
+#[must_use]
+pub fn drive(f: Freq) -> u32 {
+    if f == Freq::M80 { 3 } else { 2 }
+}
+
+/// The ROM's detected crystal is 40 MHz (`ets_get_detected_xtal_freq`, in
+/// Hz; a plain 40 is taken as MHz). The BBPLL values below are for that
+/// crystal only.
+#[must_use]
+pub fn xtal_40(v: u32) -> bool {
+    v == 40 || (39_000_000..=41_000_000).contains(&v)
+}
+
+/// The BBPLL's internal I2C block and host id.
+pub const BBPLL_BLOCK: u8 = 0x66;
+/// Host id of [`BBPLL_BLOCK`].
+pub const BBPLL_HOST: u8 = 4;
+/// `RTC_CNTL_REG.DIG_DBIAS_WAK` for a 320 MHz PLL (1.10 V).
+pub const DBIAS_320M: u32 = 4;
+/// The BBPLL's registers for 320 MHz from a 40 MHz crystal, written in
+/// this order after [`DBIAS_320M`] (esp-hal 1.2.3's ESP32 clock set-up,
+/// read for the values; the firmware writes the same ones in its own
+/// init): calibration reset (0, 1, 4, 10, 12), the 320 MHz voltage pair
+/// (11, 9), then the divider (2: reference undivided, 3: 32, 5: bandwidth
+/// 3 and current 6). The PLL locks within 160 us.
+pub const BBPLL_320M_XTAL40: [(u8, u8); 10] = [
+    (0, 0x18),
+    (1, 0x20),
+    (4, 0x9A),
+    (10, 0x00),
+    (12, 0x00),
+    (11, 0x43),
+    (9, 0x84),
+    (2, 0x00),
+    (3, 32),
+    (5, (3 << 6) | 6),
+];
+
+/// The APB clock as ESP-IDF and esp-hal keep it in `RTC_CNTL_STORE5`:
+/// `hz >> 12` in both halves.
+#[must_use]
+pub fn apb_store(hz: u32) -> u32 {
+    let v = (hz >> 12) & 0xFFFF;
+    v | (v << 16)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dummy_cycles_follow_the_read_mode_and_the_clock() {
+        let dio = FASTRD_MODE | FREAD_DIO;
+        assert_eq!(dummy(dio, Freq::M40), Some((2, Some(27))));
+        assert_eq!(dummy(dio, Freq::M80), Some((3, Some(27))));
+        assert_eq!(dummy(FASTRD_MODE | FREAD_QIO, Freq::M80), Some((5, None)));
+        assert_eq!(dummy(FASTRD_MODE | FREAD_DUAL, Freq::M20), Some((7, None)));
+        // A slow read has no dummy cycles to set.
+        assert_eq!(dummy(FREAD_DIO, Freq::M80), None);
+        assert_eq!(dummy(FASTRD_MODE, Freq::M80), None);
+    }
+
+    #[test]
+    fn the_dummy_write_keeps_the_other_user1_fields() {
+        let u = (0x17 << 26) | (0x3F << 8) | 0x01;
+        assert_eq!(with_dummy(u, 3, Some(27)), (27 << 26) | (0x3F << 8) | 3);
+        assert_eq!(with_dummy(u, 5, None), (0x17 << 26) | (0x3F << 8) | 5);
+    }
+
+    #[test]
+    fn only_a_40_mhz_crystal_gets_the_pll() {
+        assert!(xtal_40(40_000_000));
+        assert!(xtal_40(40));
+        assert!(!xtal_40(26_000_000));
+        assert!(!xtal_40(0));
+    }
+
+    #[test]
+    fn the_apb_store_holds_80_mhz_twice() {
+        assert_eq!(apb_store(80_000_000), 0x4C4B_4C4B);
+        assert_eq!(drive(Freq::M80), 3);
+        assert_eq!(drive(Freq::M40), 2);
+    }
 
     #[test]
     fn the_header_bytes_give_mode_clock_and_size() {

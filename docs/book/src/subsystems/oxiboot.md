@@ -310,8 +310,16 @@ DL362 records the decisions.
   5. If the firmware's own ESP header asks for QIO (`espflash
      save-image -m qio`): the chip's QE bit (only that bit, only when
      clear) and the ROM's quad read mode, kept only if read-backs match.
-     The clock stays the ROM's 40 MHz setting: 80 MHz would need OxiBoot
-     on the PLL.
+     If it asks for 80 MHz (`-f 80mhz`, ES7), OxiBoot first does what
+     ESP-IDF's bootloader does: the BBPLL at 320 MHz and the CPU on it at
+     80 MHz, so the APB is 80 MHz. The ROM's SPI clock divider (2, from
+     OxiBoot's 40 MHz header) then gives 40 MHz, tuned with ESP-IDF's
+     values, and read back. Then the SPI clock is set equal to the APB
+     (80 MHz) with ESP-IDF's 80 MHz dummy cycles, drive and CS timing, and
+     read back. QIO comes last, read back too. A mismatch at any step puts
+     every register back (the CPU on the XTAL, the ROM's timing) and the
+     40 MHz path above runs. The firmware's own clock init starts from the
+     state ESP-IDF's bootloader leaves.
   6. Set UART0's divider for the firmware's 80 MHz APB.
   7. Jump.
   A refused image is reported on UART0. OxiBoot then stays: the UART
