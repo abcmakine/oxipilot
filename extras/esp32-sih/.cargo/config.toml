@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# `cargo +esp esp`      builds the ESP32 image (toolchain from `espup`).
+# `cargo +esp esp-run`  builds, writes it and shows the serial output.
+# `cargo test`          runs the same flight on the host.
+[alias]
+esp = "build --release --target xtensa-esp32-none-elf -Zbuild-std=core --features esp32 --bin esp32"
+esp-run = "run --release --target xtensa-esp32-none-elf -Zbuild-std=core --features esp32 --bin esp32"
+
+[target.xtensa-esp32-none-elf]
+runner = "espflash flash --chip esp32 --monitor"
+rustflags = ["-C", "link-arg=-nostartfiles", "-C", "link-arg=-Wl,-Tlinkall.x"]

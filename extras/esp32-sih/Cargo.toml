@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: BSD-3-Clause
+[package]
+name = "esp32-sih"
+description = "The core in a simulated flight on an ESP32 (Xtensa): a portability check, not a flight controller."
+license = "BSD-3-Clause"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+repository = "https://github.com/abcmakine/oxipilot"
+publish = false
+
+# Its own workspace root, as crates/firmware has (DL246): the main
+# workspace does not list it, and nothing in it depends on this crate.
+[workspace]
+
+[lib]
+test = false
+
+[[bin]]
+name = "esp32"
+path = "src/bin/esp32.rs"
+test = false
+required-features = ["esp32"]
+
+[features]
+# The ESP32 binary. Without it the crate is the flight alone and builds
+# for the host (`cargo test`).
+esp32 = ["dep:esp-hal", "dep:esp-println", "dep:esp-backtrace", "dep:esp-bootloader-esp-idf"]
+
+[dependencies]
+core-types = { path = "../../crates/core-types" }
+core-autopilot = { path = "../../crates/core-autopilot" }
+core-vehicle = { path = "../../crates/core-vehicle" }
+sim-physics = { path = "../../sim/physics" }
+sim-sensors = { path = "../../sim/sensors" }
+sim-vehicles = { path = "../../sim/vehicles" }
+esp-hal = { version = "1.2.3", features = ["esp32"], optional = true }
+esp-println = { version = "0.18.0", features = ["esp32"], optional = true }
+esp-backtrace = { version = "0.20.0", features = ["esp32", "panic-handler", "println"], optional = true }
+esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32"], optional = true }
+
+[profile.release]
+opt-level = 3
+debug = 2
+lto = "fat"
+codegen-units = 1
+
+[profile.dev]
+opt-level = "s"
