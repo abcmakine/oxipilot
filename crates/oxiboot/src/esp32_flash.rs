@@ -29,6 +29,9 @@
 use oxiboot::esp::Map;
 use oxiboot::esp_flash::{self, Freq, Mode, Qe, Setup, Status};
 
+#[cfg(feature = "esp32-diag")]
+mod diag;
+
 use crate::esp32::{DROM_BASE, cache_map, cache_off, hex, reg_read, reg_write, say};
 
 /// SPI1 (commands) and SPI0 (the cache's reads), ESP32 TRM as ESP-IDF's
@@ -502,6 +505,8 @@ fn fast(
     }
     let saved = snapshot();
     cpu_to_pll();
+    #[cfg(feature = "esp32-diag")]
+    diag::run(&saved, reference);
     tune(own.freq);
     if !same(reference) {
         restore(&saved);

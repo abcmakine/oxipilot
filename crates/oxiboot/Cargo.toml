@@ -37,6 +37,9 @@ mcu-stm32f405 = ["embassy-stm32/stm32f405rg"]
 # `mcu-<table>`: it builds with the Espressif toolchain (`cargo +esp esp32`,
 # see .cargo/config.toml), not in the `oxiboot` gate's Arm loop (OB-E3).
 xtensa-esp32 = []
+# ES7 bench diagnostic on the ESP32: on the PLL, prints the clock and SPI
+# registers and sweeps the flash dummy cycles. Never released.
+esp32-diag = ["xtensa-esp32"]
 # Size measurement only (ADR-0042 OB2, "the image reader's size is
 # measured"): the board-image reader is replaced by "no image", so the
 # binary's size difference is the reader's cost. Never released.
