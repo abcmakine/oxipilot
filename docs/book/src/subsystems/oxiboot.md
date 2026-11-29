@@ -209,7 +209,10 @@ the HAL's clock setup, SHA-256 and the image parser.
 | `crates/oxiboot/src/handover.rs` | the hand-over sequence as data: the core's steps, the F4 plan, the watchdog option |
 | `crates/oxiboot/src/arm.rs` | runs a hand-over plan, the last core steps and the branch (any Cortex-M4/M7 family) |
 | `crates/oxiboot/src/f4.rs` | the F4 family: watchdog, request word, crystal measurement, clocks, flash, USB DFU, jump |
-| `crates/oxiboot/build.rs` | `chip.rs` and `memory.x` from the MCU table of the `mcu-*` feature |
+| `crates/oxiboot/src/esp.rs` | the ESP32 family's payload check and load plan |
+| `crates/oxiboot/src/esp32.rs` | the ESP32 family: watchdogs, cache MMU, copy, UART, jump (ROM functions) |
+| `crates/oxiboot/build.rs` | `chip.rs` and `memory.x` (ESP32: `oxiboot-esp32.x`) from the MCU table of the `mcu-*` feature |
+| `crates/board/src/fwstamp/esp.rs` | the ESP app image: reader, the packer's re-layout, OxiBoot's ROM image |
 | `crates/board/src/boot_request.rs` | the request word's values |
 
 `cd crates/oxiboot && cargo test` runs the logic on the host; `cargo
@@ -251,12 +254,77 @@ The crate has its own `[workspace]`, so both work inside a worktree.
   OxiBoot first (ADR-0042 part 9.1, and "OB3 notes" there). A firmware
   linked for slot A does not start without OxiBoot.
 
+## ESP32 family (OB-E1)
+
+On the classic ESP32 (ESP-WROOM-32, Xtensa LX6, no native USB), OxiBoot
+is the **second-stage bootloader**. The mask ROM loads it from flash
+`0x1000`, and it replaces ESP-IDF's bootloader altogether. The ROM and
+its UART download mode (GPIO0 low at reset) stay the recovery path, and
+`espflash` speaks to them. The design is in ADR-0042, "ESP32 family".
+DL-new-esp32boot records the decisions.
+
+- **Layout LE1** (`mcu/esp32.toml`):
+  - erase units from `0x1000`: OxiBoot (60 KB), then 64 KB blocks;
+  - slot A at `0x10000` (3712 KB);
+  - spare (OxiBoot's staging) `0x3B0000`, board image `0x3C0000`, boot
+    record `0x3D0000`, parameter slots `0x3E0000` and `0x3F0000`;
+  - no ESP-IDF partition table.
+- **Firmware image**: the same MCUboot container as on the STM32 (header
+  `0x100`, identity TLVs, SHA-256). The payload is an ESP app image.
+  `fwstamp pack --mcu mcu/esp32.toml` takes what `espflash save-image`
+  writes and re-lays it under the header: the flash cache maps 64 KB
+  pages, so every IROM and DROM segment lands on a flash address
+  congruent to its load address, with padding segments in the gaps. The
+  device id is Espressif's image chip id, `0x000`. The chip has no id
+  register.
+- **Check** (`src/esp.rs`, host-tested): the container's rules
+  (`check::container`), then a load plan:
+  - RAM segments only inside the table's RAM regions, outside OxiBoot's
+    own RAM, on words;
+  - one run of pages per bus;
+  - the entry point inside an IRAM or IROM segment.
+  Every refusal of the plan is `Refusal::Vectors`, so the STM32 binary
+  stays byte for byte as it was.
+- **Start** (`src/esp32.rs`):
+  1. Turn off the ROM's flash-boot watchdogs.
+  2. Map slot A at `0x3F400000` through the PRO CPU's cache (the ROM's
+     own MMU and cache routines) and check it there.
+  3. Copy the RAM segments; OxiBoot runs from IRAM
+     `0x40078000..0x40080000` (the APP CPU's cache block), with DRAM
+     `0x3FFF0000..0x40000000` and the ROM's stack.
+  4. Map the IROM and DROM runs.
+  5. Set UART0's divider for the firmware's 80 MHz APB.
+  6. Jump.
+  A refused image is reported on UART0. OxiBoot then stays: the UART
+  update path is OB-E2.
+- **OxiBoot's own image**: `fwstamp esp-boot <elf> <bin>` writes it from
+  the ELF's load segments (DIO, 40 MHz, 4 MB in its header). `espflash
+  save-image` refuses an ELF without ESP-IDF's app descriptor.
+
+Build and pack (no port is opened; `PATH` needs
+`~/.rustup/toolchains/esp/xtensa-esp-elf/bin`):
+
+```
+cd crates/oxiboot && cargo +esp esp32
+cargo run -p fwstamp -- esp-boot crates/oxiboot/target/xtensa-esp32-none-elf/release/oxiboot target/esp32/oxiboot.bin
+cd extras/esp32-sih && cargo +esp esp
+espflash save-image --chip esp32 -m dio -f 40mhz -s 4mb extras/esp32-sih/target/xtensa-esp32-none-elf/release/esp32 target/esp32/sih-app.bin
+cargo run -p fwstamp -- pack --mcu mcu/esp32.toml --min-oxiboot 0.1.0 target/esp32/sih-app.bin target/esp32/sih.img
+```
+
+`OXIBOOT_ESP_IMAGE=../../target/esp32/sih.img cargo test
+--no-default-features --features xtensa-esp32 -- --ignored` runs the
+board's check on that file on the host.
+
 ## Not done yet
 
 - `OFF` (shutdown) is not written by the firmware: it has no shutdown
   command yet.
 - OxiBoot's self-install from sector 11 (OB5), the H7 build (OB6), two
   slots and rollback (OB8), signatures (OB9).
+- ESP32: not yet on the board (OB-E1 waits for the bench); the UART
+  update path (OB-E2); the `oxiboot` gate does not build the ESP32 family
+  yet (OB-E3, a gate proposal).
 - Nothing has run on a board. Unverified against ST's documents (RM0090,
   AN2606, DS8626 not opened): reading the backup register without
   enabling the PWR clock, TIM11's `HSE_RTC` input, PA9 as the OTG VBUS

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! OxiBoot's logic (ADR-0042): everything that decides or sequences, as
 //! plain `no_std` code tested on the host. The chip-family binary
-//! (`src/main.rs`, `src/f4/`) only reads pins and registers, drives the
+//! (`src/main.rs`, `src/f4.rs`, `src/esp32.rs`) only reads pins and registers, drives the
 //! flash and USB, and calls into this library.
 //!
 //! - [`decide`]: the boot decision table (request word, button, VBUS,
@@ -15,6 +15,8 @@
 //! - [`clock`]: the crystal estimate and the PLL for USB.
 //! - [`ident`]: the identity string the host reads before a download.
 //! - [`handover`]: the state the firmware starts in, as an ordered plan.
+//! - [`esp`]: the ESP32 family's payload check and load plan (segments
+//!   copied to RAM, flash pages mapped through the cache).
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -23,6 +25,10 @@ pub mod bootdata;
 pub mod check;
 pub mod clock;
 pub mod decide;
+// Only where it runs (and in the tests): the STM32 binaries stay byte for
+// byte as they were.
+#[cfg(any(test, oxi_family = "esp32"))]
+pub mod esp;
 pub mod handover;
 pub mod ident;
 pub mod layout;

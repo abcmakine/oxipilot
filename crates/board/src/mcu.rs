@@ -88,7 +88,9 @@ pub struct McuDef {
 /// Ways a chip's ROM loader can be entered ([`RomLoaderDef::entry`]).
 pub const ROM_ENTRIES: &[&str] = &["boot0", "jump", "boot_add"];
 /// ROM loader protocols the host tool knows ([`RomLoaderDef::protocol`]).
-pub const ROM_PROTOCOLS: &[&str] = &["dfuse"];
+/// `esp-serial`: Espressif's UART download protocol (the ESP32's mask ROM,
+/// entered by GPIO0 low at reset, which the table lists as `boot0`).
+pub const ROM_PROTOCOLS: &[&str] = &["dfuse", "esp-serial"];
 
 /// The `[rom_loader]` section: the loader in the chip's system memory.
 #[derive(Debug, Deserialize, Clone, PartialEq, Eq)]
@@ -96,7 +98,7 @@ pub const ROM_PROTOCOLS: &[&str] = &["dfuse"];
 pub struct RomLoaderDef {
     /// Start of the system memory that holds it.
     pub address: u32,
-    /// Its protocol over USB ([`ROM_PROTOCOLS`]).
+    /// Its protocol over USB or UART ([`ROM_PROTOCOLS`]).
     pub protocol: String,
     /// The ways in on this chip ([`ROM_ENTRIES`]): the BOOT0 pin, a
     /// software jump, the boot-address option bytes.
@@ -217,7 +219,7 @@ pub struct LinkDef {
 
 /// MCU families the platform layer has (or is getting) an implementation
 /// for (ADR-0033 Decision 1): the value of `[mcu] family`.
-pub const FAMILIES: &[&str] = &["stm32f4", "stm32h7"];
+pub const FAMILIES: &[&str] = &["stm32f4", "stm32h7", "esp32"];
 
 /// The smallest vector-table alignment the ARMv7-M architecture allows
 /// (`VTOR.TBLOFF` starts at bit 7); used when a table gives no
@@ -621,7 +623,10 @@ pub struct McuInfo {
     /// against it.
     #[serde(default)]
     pub dev_id: Option<u16>,
-    /// Address of the register that holds [`McuInfo::dev_id`].
+    /// Address of the register that holds [`McuInfo::dev_id`]. Absent with
+    /// a `dev_id`: the chip has no such register and the id is the one its
+    /// image format names (the ESP32's image chip id, ADR-0042 "ESP32
+    /// family").
     #[serde(default)]
     pub dev_id_register: Option<u32>,
 }
@@ -813,8 +818,8 @@ fn check_boot(mcu: &McuDef, e: &mut Vec<String>) {
         e.push(format!("[mcu] dev_id = {d:#x}: DEV_ID has 12 bits"));
     }
     match (info.dev_id, info.dev_id_register) {
-        (Some(_), None) | (None, Some(_)) => {
-            e.push("[mcu] dev_id and dev_id_register are given together".into());
+        (None, Some(_)) => {
+            e.push("[mcu] dev_id_register without a dev_id".into());
         }
         (Some(_), Some(r)) if r % 4 != 0 => {
             e.push(format!("[mcu] dev_id_register = {r:#x}: not word aligned"));
@@ -1185,6 +1190,26 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn the_esp32_table_passes_and_its_layout_resolves_without_an_id_register() {
+        let m = table("esp32");
+        assert_eq!(check_table(&m), Vec::<String>::new());
+        assert_eq!((m.mcu.dev_id, m.mcu.dev_id_register), (Some(0), None));
+        let l = crate::layout::resolve(&m).unwrap().unwrap();
+        assert_eq!(l.name, "LE1");
+        assert_eq!((l.oxiboot.origin, l.oxiboot.length), (0x1000, 0xF000));
+        assert_eq!((l.slot_a.origin, l.slot_a.length), (0x10000, 58 * 0x10000));
+        assert_eq!(l.board_image.origin, 0x3C_0000);
+    }
+
+    #[test]
+    fn an_id_register_without_an_id_is_refused() {
+        finds(
+            "dev_id_register = 0x40001000\n",
+            "dev_id_register without a dev_id",
+        );
     }
 
     #[test]

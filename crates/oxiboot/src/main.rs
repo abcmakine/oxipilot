@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! OxiBoot's binary: the chip-family part (`f4`) on the MCU, nothing on the
-//! host (the logic is the library, tested there).
+//! OxiBoot's binary: the chip-family part (`f4`, `esp32`) on the MCU,
+//! nothing on the host (the logic is the library, tested there).
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", target_arch = "arm"))]
 mod arm;
+#[cfg(all(target_os = "none", oxi_family = "esp32"))]
+mod esp32;
 #[cfg(all(target_os = "none", oxi_family = "stm32f4"))]
 mod f4;
 

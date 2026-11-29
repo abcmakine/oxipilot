@@ -8,6 +8,7 @@ count crates/firmware/src/main.rs 6
 count crates/firmware/src/motors.rs 3
 count crates/firmware/src/setup.rs 2
 count crates/oxiboot/src/arm.rs 3
+count crates/oxiboot/src/esp32.rs 16
 count crates/oxiboot/src/f4.rs 2
 count crates/platform-embassy/src/bdshot.rs 17
 count crates/platform-embassy/src/board.rs 3

@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//! OxiBoot on the ESP32 family (ADR-0042 "ESP32 family", OB-E1): the
+//! second-stage bootloader the mask ROM loads from flash `0x1000`.
+//!
+//! 1. Clear `.bss`; turn off the flash-boot watchdogs the ROM armed (timer
+//!    group 0 and RTC). The firmware arms its own.
+//! 2. Map slot A into the data bus's flash window through the PRO CPU's
+//!    cache and check it there ([`oxiboot::esp::firmware`]).
+//! 3. Refused: say why on UART0 and stay (the UART update path is OB-E2).
+//! 4. Accepted: copy its RAM segments, map its IROM and DROM runs, set
+//!    UART0's divider for the firmware's 80 MHz APB clock, jump to its
+//!    entry on the ROM's stack.
+//!
+//! Every hardware access goes through the ROM's own functions or a
+//! register named below; nothing else on the chip is touched.
+
+use oxiboot::check::Refusal;
+use oxiboot::chip::{CHIP, OWN_RAM, VERSION};
+use oxiboot::esp::{self, Map, Plan};
+
+/// The data bus's flash window, where slot A is read during the check.
+const DROM_BASE: u32 = 0x3F40_0000;
+/// Pages the data bus window holds (4 MB).
+const DROM_PAGES: u32 = 64;
+/// The cache's page, KB, as the ROM's `cache_flash_mmu_set` takes it.
+const PAGE_KB: i32 = 64;
+/// The PRO CPU.
+const PRO: i32 = 0;
+
+/// DPORT `PRO_CACHE_CTRL1`: bit 2 masks IROM0, bit 4 DROM0 (esp32 PAC
+/// 0.41.0, `dport::pro_cache_ctrl1`).
+const PRO_CACHE_CTRL1: u32 = 0x3FF0_0044;
+const MASK_IROM0: u32 = 1 << 2;
+const MASK_DROM0: u32 = 1 << 4;
+
+/// Timer group 0's watchdog: `WDTCONFIG0` and `WDTWPROTECT` (esp32 PAC
+/// 0.41.0, `timg0`); enable bit 31, flash-boot mode bit 14.
+const TIMG0_WDTCONFIG0: u32 = 0x3FF5_F048;
+const TIMG0_WDTWPROTECT: u32 = 0x3FF5_F064;
+/// The RTC watchdog (`rtc_cntl`): enable bit 31, flash-boot mode bit 10.
+const RTC_WDTCONFIG0: u32 = 0x3FF4_808C;
+const RTC_WDTWPROTECT: u32 = 0x3FF4_80A4;
+/// The key that unlocks a watchdog's registers (ESP32 TRM).
+const WDT_KEY: u32 = 0x50D8_3AA1;
+
+/// The firmware's APB clock and the console's baud rate (ADR-0042 "ESP32
+/// family", hand-over step 6).
+const APB_HZ: u32 = 80_000_000;
+const BAUD: u32 = 115_200;
+
+// SAFETY: the mask ROM's functions with the signatures ESP-IDF declares
+// for them, at the addresses build.rs provides (esp-rom-sys 0.1.5's ROM
+// linker script); every call site below says why its use is sound.
+unsafe extern "C" {
+    fn Cache_Read_Enable_rom(cpu: i32);
+    fn Cache_Read_Disable_rom(cpu: i32);
+    fn Cache_Flush_rom(cpu: i32);
+    fn cache_flash_mmu_set_rom(
+        cpu: i32,
+        pid: i32,
+        vaddr: u32,
+        paddr: u32,
+        psize: i32,
+        num: i32,
+    ) -> i32;
+    fn mmu_init(cpu: i32);
+    fn uart_tx_one_char(c: u8) -> i32;
+    fn uart_tx_wait_idle(uart: u8);
+    fn uart_div_modify(uart: u8, div: u32);
+    fn ets_delay_us(us: u32);
+}
+
+// SAFETY: the link script's `.bss` bounds (build.rs `esp32_x`), only
+// used as addresses by `clear_bss`.
+unsafe extern "C" {
+    static mut _bss_start: u32;
+    static mut _bss_end: u32;
+}
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    say("oxiboot: panic\r\n");
+    stay()
+}
+
+fn reg_write(addr: u32, v: u32) {
+    // SAFETY: `addr` is one of the peripheral registers named above (a
+    // fixed, aligned MMIO address on every ESP32); a volatile store is the
+    // only way to reach it and touches no Rust memory.
+    unsafe { core::ptr::write_volatile(addr as *mut u32, v) }
+}
+
+fn reg_read(addr: u32) -> u32 {
+    // SAFETY: as `reg_write`, a volatile load of a fixed MMIO register.
+    unsafe { core::ptr::read_volatile(addr as *const u32) }
+}
+
+// --- console ---------------------------------------------------------------
+
+fn say(s: &str) {
+    for b in s.bytes() {
+        // SAFETY: the ROM's UART0 transmit routine, at its ROM address; it
+        // only waits for FIFO room and writes the byte.
+        unsafe {
+            uart_tx_one_char(b);
+        }
+    }
+}
+
+fn hex(v: u32) {
+    let mut b = [0u8; 10];
+    b[0] = b'0';
+    b[1] = b'x';
+    for i in 0..8 {
+        let n = ((v >> (28 - 4 * i)) & 0xF) as u8;
+        b[2 + i] = if n < 10 { b'0' + n } else { b'a' + n - 10 };
+    }
+    say(core::str::from_utf8(&b).unwrap_or("?"));
+}
+
+fn refusal(r: Refusal) -> &'static str {
+    match r {
+        Refusal::Format(_) => "format or hash",
+        Refusal::NoIdentity => "no identity",
+        Refusal::OtherChip => "another chip",
+        Refusal::OtherLayout => "another layout",
+        Refusal::OxiBootTooOld => "needs a newer OxiBoot",
+        Refusal::LoadAddress => "load address",
+        Refusal::Header => "header",
+        Refusal::TooLarge => "too large",
+        Refusal::Vectors => "entry point or segments",
+        Refusal::PreviewMismatch => "identity preview",
+        Refusal::BoardImage => "board image",
+    }
+}
+
+/// Nothing to start: wait (OB-E2 receives an update here).
+fn stay() -> ! {
+    loop {
+        // SAFETY: the ROM's busy wait; no side effect.
+        unsafe { ets_delay_us(1_000_000) };
+    }
+}
+
+// --- start-up ----------------------------------------------------------------
+
+fn clear_bss() {
+    // SAFETY: `_bss_start.._bss_end` is OxiBoot's own `.bss` in its DRAM
+    // (the generated link script), word aligned; nothing has read it yet
+    // and nothing else owns it.
+    unsafe {
+        let mut p = &raw mut _bss_start;
+        let end = &raw mut _bss_end;
+        while p < end {
+            core::ptr::write_volatile(p, 0);
+            p = p.add(1);
+        }
+    }
+}
+
+fn watchdogs_off() {
+    for (config, protect, flashboot) in [
+        (TIMG0_WDTCONFIG0, TIMG0_WDTWPROTECT, 1 << 14),
+        (RTC_WDTCONFIG0, RTC_WDTWPROTECT, 1 << 10),
+    ] {
+        reg_write(protect, WDT_KEY);
+        reg_write(config, reg_read(config) & !((1 << 31) | flashboot));
+        reg_write(protect, 0);
+    }
+}
+
+/// Maps `runs` (vaddr, paddr, pages) through the PRO CPU's cache, every
+/// other entry invalid, and turns the cache on for IROM0 and DROM0.
+fn cache_map(runs: &[Option<Map>]) -> bool {
+    let mut ok = true;
+    // SAFETY: the ROM's cache and MMU routines for CPU 0, run from IRAM
+    // (OxiBoot executes from the APP CPU's cache block, not through this
+    // cache), with the cache off while its table changes.
+    unsafe {
+        Cache_Read_Disable_rom(PRO);
+        Cache_Flush_rom(PRO);
+        mmu_init(PRO);
+        for m in runs.iter().flatten() {
+            let n = i32::try_from(m.pages).unwrap_or(0);
+            ok &= cache_flash_mmu_set_rom(PRO, 0, m.vaddr, m.paddr, PAGE_KB, n) == 0;
+        }
+    }
+    reg_write(
+        PRO_CACHE_CTRL1,
+        reg_read(PRO_CACHE_CTRL1) & !(MASK_IROM0 | MASK_DROM0),
+    );
+    // SAFETY: as above; the table is complete.
+    unsafe { Cache_Read_Enable_rom(PRO) };
+    ok
+}
+
+/// Slot A as bytes through the data bus window.
+fn slot() -> Option<&'static [u8]> {
+    let pages = CHIP
+        .slot_a
+        .length
+        .div_ceil(oxi_board::fwstamp::esp::PAGE)
+        .min(DROM_PAGES);
+    let run = Map {
+        vaddr: DROM_BASE,
+        paddr: CHIP.slot_a.origin,
+        pages,
+    };
+    if !cache_map(&[Some(run)]) {
+        return None;
+    }
+    // SAFETY: `DROM_BASE..DROM_BASE + slot_a.length` is now mapped (just
+    // above) onto slot A's flash and read-only; the slice is dropped
+    // before the mapping changes (`start` remaps only after the copies).
+    Some(unsafe {
+        core::slice::from_raw_parts(DROM_BASE as *const u8, CHIP.slot_a.length as usize)
+    })
+}
+
+fn copy(plan: &Plan, slot: &[u8]) {
+    for c in &plan.copies[..plan.count] {
+        let src = &slot[c.src as usize..(c.src + c.len) as usize];
+        for (i, w) in src.chunks_exact(4).enumerate() {
+            let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+            // SAFETY: `esp::plan` put `c.dst..c.dst + c.len` wholly inside
+            // a RAM region a firmware may load into and outside OxiBoot's
+            // own RAM, on words (IRAM takes word stores only); nothing of
+            // OxiBoot lives there.
+            unsafe { core::ptr::write_volatile((c.dst as *mut u32).add(i), v) };
+        }
+    }
+}
+
+fn start(plan: &Plan) -> ! {
+    if !cache_map(&[plan.drom, plan.irom]) {
+        say("oxiboot: cache map refused\r\n");
+        stay();
+    }
+    say("oxiboot: start ");
+    hex(plan.entry);
+    say("\r\n");
+    // SAFETY: the ROM's UART routines: drain the FIFO at today's divider,
+    // then set it for the 80 MHz APB the firmware switches to.
+    unsafe {
+        uart_tx_wait_idle(0);
+        uart_div_modify(0, (APB_HZ << 4) / BAUD);
+    }
+    // SAFETY: `plan.entry` lies inside a code segment just copied to IRAM
+    // or mapped from flash (`esp::plan`); the firmware's start-up code is
+    // a C-ABI function that never returns and sets its own stack, vector
+    // base and clocks. Nothing of OxiBoot is used after this call.
+    let entry: extern "C" fn() -> ! = unsafe { core::mem::transmute(plan.entry as usize) };
+    entry()
+}
+
+/// The ROM's jump target (the image header's entry, `ENTRY` in the link).
+#[unsafe(no_mangle)]
+extern "C" fn oxiboot_start() -> ! {
+    clear_bss();
+    watchdogs_off();
+    say("\r\noxiboot ");
+    hex(VERSION);
+    say(" ");
+    say(CHIP.mcu);
+    say(" ");
+    say(CHIP.layout_name);
+    say("\r\n");
+    let Some(slot) = slot() else {
+        say("oxiboot: slot map refused\r\n");
+        stay();
+    };
+    match esp::firmware(slot, &CHIP, VERSION, OWN_RAM) {
+        Ok(plan) => {
+            copy(&plan, slot);
+            start(&plan)
+        }
+        Err(r) => {
+            say("oxiboot: no firmware started: ");
+            say(refusal(r));
+            say("\r\n");
+            stay()
+        }
+    }
+}

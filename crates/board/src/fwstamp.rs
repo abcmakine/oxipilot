@@ -20,6 +20,7 @@
 //!
 //! [`format`] tells them apart.
 
+pub mod esp;
 pub mod mcuboot;
 
 /// Marks the stamp in the image.

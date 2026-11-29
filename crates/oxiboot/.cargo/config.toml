@@ -3,3 +3,12 @@
 # builds with `--target thumbv7em-none-eabihf` (gate `oxiboot`).
 [target.thumbv7em-none-eabihf]
 rustflags = ["-C", "link-arg=-Tlink.x"]
+
+# The ESP32 family (Espressif toolchain from `espup`; the Xtensa linker on
+# PATH, `~/.rustup/toolchains/esp/xtensa-esp-elf/bin`):
+#   cargo +esp esp32
+[alias]
+esp32 = "build --release --target xtensa-esp32-none-elf -Zbuild-std=core --no-default-features --features xtensa-esp32"
+
+[target.xtensa-esp32-none-elf]
+rustflags = ["-C", "link-arg=-nostartfiles", "-C", "link-arg=-Wl,-Toxiboot-esp32.x"]

@@ -16,8 +16,14 @@
 //!   firmware and writes the upload file that bootloader's uploader takes,
 //!   the board image carried at its layout address ([`apj`]).
 //! - `fwstamp show <file>`: reads either format back and prints it.
+//! - ESP32 family (ADR-0042 "ESP32 family"): `pack` on an ESP32 table
+//!   takes the ESP app image `espflash save-image` writes (no stamp, no
+//!   vector table) and re-lays it for its place under the header;
+//!   `fwstamp esp-boot <oxiboot.elf> <oxiboot.bin>` writes OxiBoot's own
+//!   image for the mask ROM ([`esp`]).
 
 mod apj;
+mod esp;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -25,6 +31,7 @@ use std::process::ExitCode;
 use oxi_board::fwstamp::{self, mcuboot};
 
 const USAGE: &str = "usage: fwstamp <firmware.bin>\n       fwstamp pack --mcu <mcu/chip.toml> [--version 1.2.3+4] [--vehicles copter,plane,...] [--board-class N] [--min-oxiboot 1.2.3] <firmware.bin> <out.img>\n       fwstamp apj --board <boards/x.toml> --mcu <mcu/chip.toml> --image <board.oxb> [--version 1.2.3] <firmware.bin> <out.apj>
+       fwstamp esp-boot <oxiboot.elf> <oxiboot.bin>
        fwstamp show <file>";
 
 fn main() -> ExitCode {
@@ -32,6 +39,7 @@ fn main() -> ExitCode {
     let r = match args.first().map(String::as_str) {
         Some("pack") => pack(&args[1..]),
         Some("apj") => upload_file(&args[1..]),
+        Some("esp-boot") => esp::boot(&args[1..]),
         Some("show") => match &args[1..] {
             [f] => show(f),
             _ => Err(USAGE.into()),
@@ -125,6 +133,56 @@ fn pack(args: &[String]) -> Result<(), String> {
         .ok_or_else(|| format!("{mcu_path}: no [boot_layout]"))?;
     let hdr_size =
         u16::try_from(link.hdr_size).map_err(|_| "vector table alignment above 64 KB")?;
+    let (fw, len, crc) = if table.mcu.family.as_deref() == Some("esp32") {
+        let base = layout.slot_a.origin + u32::from(hdr_size);
+        let fw = esp::payload(&read(input)?, base).map_err(|e| format!("{input}: {e}"))?;
+        if fw.len() > link.length as usize {
+            return Err(format!(
+                "{input}: {} bytes do not fit slot A ({:#x} bytes with header and TLVs)",
+                fw.len(),
+                layout.slot_a.length
+            ));
+        }
+        let len = fw.len();
+        (fw, len, 0)
+    } else {
+        stamped(input, &link, &layout)?
+    };
+    let img = mcuboot::pack(
+        &fw,
+        &mcuboot::Pack {
+            load_addr: layout.slot_a.origin,
+            hdr_size,
+            version,
+            identity: mcuboot::Identity {
+                dev_id: Some(u32::from(dev_id)),
+                layout_id: Some(layout.id),
+                board_class: Some(class),
+                vehicles: Some(veh),
+                min_oxiboot,
+            },
+            signature: None,
+        },
+    )
+    .map_err(|e| format!("{input}: {e:?}"))?;
+    std::fs::write(output, &img).map_err(|e| format!("{output}: {e}"))?;
+    println!(
+        "{output}: {} bytes (firmware {len} bytes, crc {crc:08x}) for layout {} {:#010x} at {:#010x}",
+        img.len(),
+        layout.name,
+        layout.id,
+        layout.slot_a.origin
+    );
+    Ok(())
+}
+
+/// An STM32 firmware stamped and checked against its link: the bytes,
+/// the stamped length and its CRC.
+fn stamped(
+    input: &str,
+    link: &oxi_board::layout::FirmwareLink,
+    layout: &oxi_board::layout::Layout,
+) -> Result<(Vec<u8>, usize, u32), String> {
     let mut fw = read(input)?;
     let s = fwstamp::stamp(&mut fw).map_err(|e| format!("{input}: stamp: {e:?}"))?;
     let room = link.length;
@@ -148,34 +206,7 @@ fn pack(args: &[String]) -> Result<(), String> {
             s.len, layout.slot_a.length
         ));
     }
-    let img = mcuboot::pack(
-        &fw,
-        &mcuboot::Pack {
-            load_addr: layout.slot_a.origin,
-            hdr_size,
-            version,
-            identity: mcuboot::Identity {
-                dev_id: Some(u32::from(dev_id)),
-                layout_id: Some(layout.id),
-                board_class: Some(class),
-                vehicles: Some(veh),
-                min_oxiboot,
-            },
-            signature: None,
-        },
-    )
-    .map_err(|e| format!("{input}: {e:?}"))?;
-    std::fs::write(output, &img).map_err(|e| format!("{output}: {e}"))?;
-    println!(
-        "{output}: {} bytes (firmware {} bytes, crc {:08x}) for layout {} {:#010x} at {:#010x}",
-        img.len(),
-        s.len,
-        s.crc,
-        layout.name,
-        layout.id,
-        layout.slot_a.origin
-    );
-    Ok(())
+    Ok((fw, s.len as usize, s.crc))
 }
 
 /// `fwstamp apj` (ADR-0033 BC7e, ADR-0042 part 9.2 stage 1).
