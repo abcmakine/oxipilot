@@ -684,7 +684,7 @@ fn failsafe_without_a_height_estimate_levels_and_does_not_cut_the_motors_at_once
 
 /// An RC frame with eight channels: sticks centred, throttle, arm switch
 /// (channel 5) and mode switch (channel 6).
-fn rc8(throttle_us: u16, arm_us: u16, mode_us: u16) -> RcInput {
+pub(super) fn rc8(throttle_us: u16, arm_us: u16, mode_us: u16) -> RcInput {
     let mut r = RcInput::default();
     r.channels[..6].copy_from_slice(&[1500, 1500, throttle_us, 1500, arm_us, mode_us]);
     r.channel_count = 8;
@@ -2596,7 +2596,7 @@ fn desk_step(a: &mut Autopilot, k: u64, r: RcInput) -> Outputs {
 
 /// Armed in Stabilize on the desk at step 1502, with or without the bench
 /// profile.
-fn on_the_desk(bench: bool) -> Autopilot {
+pub(super) fn on_the_desk(bench: bool) -> Autopilot {
     let mut cfg = Config::sitl();
     if bench {
         cfg.compliance = core_types::ComplianceConfig::bench();

@@ -961,6 +961,17 @@ impl Wire for Event {
                 37u8.put(w);
                 climbing.put(w);
             }
+            Self::RunawayTakeoff { axis } => {
+                38u8.put(w);
+                axis.put(w);
+            }
+            Self::NoTakeoff => 39u8.put(w),
+            Self::Impact { jerk_gps, disarmed } => {
+                40u8.put(w);
+                jerk_gps.put(w);
+                disarmed.put(w);
+            }
+            Self::UpsideDown => 41u8.put(w),
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -1065,6 +1076,15 @@ impl Wire for Event {
             37 => Self::ReturnStalled {
                 climbing: Wire::get(r)?,
             },
+            38 => Self::RunawayTakeoff {
+                axis: Wire::get(r)?,
+            },
+            39 => Self::NoTakeoff,
+            40 => Self::Impact {
+                jerk_gps: Wire::get(r)?,
+                disarmed: Wire::get(r)?,
+            },
+            41 => Self::UpsideDown,
             t => return Err(DecodeError::BadTag(t)),
         })
     }

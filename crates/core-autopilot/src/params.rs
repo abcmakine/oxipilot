@@ -26,6 +26,7 @@ pub use crate::accel_cal::params::AccelCalParams;
 pub use crate::battery::params::BatteryParams;
 pub use crate::hover::params::HoverParams;
 pub use crate::mag_cal::params::MagCalParams;
+pub use crate::multirotor::guards::params::CrashParams;
 pub use platform::{OutputParams, PortParams, SensorParams, SystemParams, VtxParams};
 
 oxi_params::table! {
@@ -59,6 +60,8 @@ oxi_params::table! {
         pub rc: RcParams,
         /// Arming.
         pub arming: ArmingParams,
+        /// Crash protection.
+        pub crash: CrashParams,
         /// Estimator.
         pub estimator: EstimatorParams,
         /// Accelerometer calibration.
@@ -454,9 +457,9 @@ mod tests {
         assert_eq!(p.load(PM1), Ok((99, 1)));
         // The count is the move's 104 plus SER7_FUNC and
         // SER8_FUNC (DL317), OUT9_FUNC..OUT16_FUNC (ADR-0048 AO2) and
-        // OUT_TIM1..OUT_TIM8 (AO3) and LAUNCH_CTL (DL351),
-        // which the image predates.
-        assert_eq!(Params::COUNT, 123);
+        // OUT_TIM1..OUT_TIM8 (AO3), LAUNCH_CTL (DL351) and CRASH_AIR and
+        // CRASH_GND (DL-new-crash), which the image predates.
+        assert_eq!(Params::COUNT, 125);
         let old = ParamId::from_name("ALLOC_AIRMODE");
         assert!(p.index_of(&old).is_none());
         let i = p.index_of(&ParamId::from_name("AIRMODE")).unwrap();

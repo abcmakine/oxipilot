@@ -619,6 +619,8 @@ pub struct Autopilot {
     hop: Option<hop::Hop>,
     /// Since when the tilt has been beyond the cut-off limit.
     tilt_since: Option<Timestamp>,
+    /// The crash guards (runaway take-off, `CRASH_GND`).
+    crash: multirotor::guards::crash::CrashGuards,
     /// AltHold altitude target, m.
     alt_sp: f32,
     /// Home position, local NED `[north, east]`, m. Recorded at arming (if the position is valid)
@@ -755,6 +757,7 @@ impl Autopilot {
             armed_at: None,
             hop: None,
             tilt_since: None,
+            crash: multirotor::guards::crash::CrashGuards::new(),
             alt_sp: 0.0,
             vel_ctrl: HorizontalVelocityController::multirotor_default(),
             stick_acc: StickAccelerationXy::new(),
@@ -1106,6 +1109,8 @@ impl Autopilot {
 
         // 7. Control and allocation.
         self.control(t, &mut out);
+        // 7b. The crash guards read what the control step commanded.
+        self.crash_guards(t, &mut out);
         out.mode = self.mode;
         out
     }
@@ -1285,6 +1290,8 @@ fn is_stop_command(c: Command) -> bool {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_crash;
 #[cfg(test)]
 mod tests_fence;
 #[cfg(test)]

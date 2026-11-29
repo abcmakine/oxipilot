@@ -238,6 +238,31 @@ pub enum Event {
         /// The climb stalled, not the way home.
         climbing: bool,
     },
+    /// The runaway take-off guard disarmed (always on, every mode): before
+    /// it deactivated in steady flight, an axis' rate-loop torque stayed at
+    /// 60 % of full authority or more while the vehicle turned about it
+    /// (15 deg/s roll or pitch, 50 deg/s yaw) for 75 ms. A wrong motor
+    /// order or direction, a wrong board rotation.
+    RunawayTakeoff {
+        /// The axis: 0 roll, 1 pitch, 2 yaw.
+        axis: u8,
+    },
+    /// `CRASH_GND` 1 and above: no take-off within 10 s of arming, so the
+    /// vehicle disarmed (PX4's preflight inaction).
+    NoTakeoff,
+    /// `CRASH_GND` 2 and above: an impact (a sharp accelerometer jerk with
+    /// the throttle stick at the bottom and the other sticks centred, after
+    /// the take-off). At 2 it latched landed, at 3 it disarmed.
+    Impact {
+        /// Jerk of the filtered specific force, g/s (saturates).
+        jerk_gps: u16,
+        /// It disarmed (`CRASH_GND` 3) rather than latching landed.
+        disarmed: bool,
+    },
+    /// `CRASH_GND` 2 and above: the vehicle lay upside down (tilt beyond
+    /// 90 degrees, still, at 1 g, throttle stick at the bottom) for 1 s, so
+    /// it disarmed.
+    UpsideDown,
 }
 
 /// Why a thrust hop ended. The numbers are part of the log schema.
@@ -308,6 +333,7 @@ impl Event {
                 outcome: MagCalOutcome::Done,
                 ..
             }
+            | Self::NoTakeoff
             | Self::GyroCalibration { ok: true } => Severity::Info,
             Self::ArmRejected { .. }
             | Self::CommandRejected { .. }
@@ -322,6 +348,8 @@ impl Event {
             | Self::ThrustHopEnded { .. }
             | Self::BatteryWarning { .. }
             | Self::ArmedWithoutPosition
+            | Self::Impact { .. }
+            | Self::UpsideDown
             | Self::HomeSetInAir => Severity::Warning,
             Self::SensorTimeout { .. }
             | Self::GeofenceBreach { .. }
@@ -334,6 +362,7 @@ impl Event {
             | Self::TiltCutoff { .. }
             | Self::GeofenceEscalated { .. }
             | Self::ReturnStalled { .. }
+            | Self::RunawayTakeoff { .. }
             | Self::BatteryCritical { .. } => Severity::Critical,
         }
     }
