@@ -41,7 +41,7 @@ defaults decided from `scenarios` and `jsbsim` (DL291).
 
 ## Where we are
 
-State of 2026-11-26. Per board, with sources, in `docs/hardware-status.md`.
+State of 2026-11-29. Per board, with sources, in `docs/hardware-status.md`.
 
 - Nothing has flown a real flight. The control law is PX4's cascade
   (ADR-0030). The gates run locally (`bash tools/ci/gates.sh`); GitHub
@@ -55,8 +55,10 @@ State of 2026-11-26. Per board, with sources, in `docs/hardware-status.md`.
   2026-11-21: motor order and response, arming from the RC switch, mode
   switch, accelerometer and gyro calibration, parameter save, ESC
   identification (four Bluejay ESCs), USB recovery, log download, battery
-  against a meter. Open before a flight: `RC_KILL_CH` and `RC_RTL_CH` are
-  0, `BENCH_PROFILE` is 1, `BAT_V_SCALE` 11.0 (11.19 fits the meter); the
+  against a meter. Since 2026-11-27: motor test per output, the kill switch
+  on channel 8 (the owner), the crash and runaway guards (DL355, bench GP19
+  open) and the switch bands (DL357) booted. Open before a flight: `RC_RTL_CH` is
+  0, GP17 (airmode, launch control) and GP19 are not run, `BENCH_PROFILE` is 1, `BAT_V_SCALE` 11.0 (11.19 fits the meter); the
   board restarted once when the battery was plugged in with USB connected.
   Code only on this board: GNSS, compass and its calibration, the
   hover-thrust save, battery levels on a real discharge, bidirectional
@@ -66,8 +68,10 @@ State of 2026-11-26. Per board, with sources, in `docs/hardware-status.md`.
   status texts, reboot through the bootloader. Since the SPI start-up fix
   (BC7h, DL231) the ICM-20602 on SPI4 and the MS5611 on SPI1 answer. The
   other two IMUs and the other barometer were not exercised, the compass
-  is not read, the barometer is read inside the step (about 245 us of
-  257 us). Nothing merged since PR 95 has run on it.
+  was not read then, the barometer is read inside the step (about 245 us of
+  257 us). Since 2026-11-27 it runs `main` with the FRAM parameter store
+  and the on-board compass; on 2026-11-29 `main` at e179301 booted with
+  0 overruns and a 244 us step peak.
 - **Crazyflie 2.1+**: set aside (track CF). Its last state: thrust hops
   with PX4's rate loop; a hop to 0.70 tipped the vehicle over on the ramp
   down, cause open (2026-11-21).
