@@ -139,7 +139,7 @@ index (`1` for the first battery, `0` for the first sensor).
 | `RC_MODE_CH` | ch | 6 | `RC_MAP_FLTMODE` | ch | 0 | D: default |
 | `RC_MODE1` .. `RC_MODE6` (6) | enum | 2,2,3,3,4,4 | `COM_FLTMODE1` .. `COM_FLTMODE6` | enum | -1 | D (6 rows): encoding (ours 1..7; PX4 -1 unassigned, 0 Manual, 1 Altitude, 2 Position, 3 Mission, 4 Hold, 5 Return, 6 Acro, 8 Stabilized, 11 Land, more) and default |
 | `RC_RTL_CH` | ch | 0 | `RC_MAP_RETURN_SW` | ch | 0 | S |
-| `RC_KILL_CH` | ch | 0 | `RC_MAP_KILL_SW` | ch | 0 | S; the switch's position: ours `RC_KILL_LO` .. `RC_KILL_HI` (us band, default 1700..2100, 2100 open above; DL-new), PX4 `RC_KILLSWITCH_TH` (normalised threshold 0.75, the sign inverts); the return switch likewise `RC_RTL_LO` .. `RC_RTL_HI` against `RC_RETURN_TH` |
+| `RC_KILL_CH` | ch | 0 | `RC_MAP_KILL_SW` | ch | 0 | S; the switch's position: ours `RC_KILL_LO` .. `RC_KILL_HI` (us band, default 1700..2100, 2100 open above; DL357), PX4 `RC_KILLSWITCH_TH` (normalised threshold 0.75, the sign inverts); the return switch likewise `RC_RTL_LO` .. `RC_RTL_HI` against `RC_RETURN_TH` |
 | `RC_PROTO` | enum | 0 | `RC_INPUT_PROTO` (driver) | enum | | P |
 
 ### Ports, log, video transmitter, parameter store
