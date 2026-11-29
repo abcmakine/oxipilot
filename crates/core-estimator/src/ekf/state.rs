@@ -87,9 +87,10 @@ impl Layout {
     }
 
     /// The layout of `N`; a build error for an unsupported `N` (evaluated
-    /// at compile time, never at run time).
+    /// at compile time, never at run time: private, its only caller is the
+    /// associated const `Nominal::LAYOUT`).
     #[must_use]
-    pub const fn of_const<const N: usize>() -> Self {
+    const fn of_const<const N: usize>() -> Self {
         match Self::of(N) {
             Some(l) => l,
             None => panic!("only the 24, 22, 18 and 16 state sets exist (ADR-0041 decision 3)"),

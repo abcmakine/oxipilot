@@ -14,7 +14,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Question | Where |
 |---|---|
 | May it arm, and why not? | arming.rs `arm_reject_reason` (order of checks), commands.rs `handle_command` arm `Command::Arm` (what arming resets: home, controllers, `landed`) |
-| May it change to mode X? | commands.rs `handle_command`, one arm per `Command::SetMode(..)`; catch-all refuses `ModeUnsupportedForVehicle` |
+| May it change to mode X? | commands.rs `handle_command`, one arm per `Command::SetMode(..)`; the last, `SetMode(SafetyOverride)`, refuses `ModeUnsupportedForVehicle` |
 | Disarm in the air? | commands.rs `handle_command` (`NotLanded` for ground station and onboard sources), lib.rs `is_stop_command`, `Command::EmergencyStop` |
 | RC loss, attitude loss, IMU loss, position loss | supervise.rs `supervise`, failsafe.rs `enter_failsafe`, rc.rs `rc_ok`, `attitude_ok`, lib.rs `imu_lost`, `IMU_LOSS_CUT_US`; estimator `imu_silent` |
 | What the failsafe does after the hold | supervise.rs `supervise` (end of `FS_HOLD_T`: `can_return` -> `enter_return`, else stays in SafetyOverride), control.rs `control` branch `SafetyOverride` |

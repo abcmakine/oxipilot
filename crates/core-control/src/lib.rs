@@ -706,14 +706,15 @@ pub fn tilt_compensated_thrust(mass_kg: f32, g: f32, accel_up: f32, att: Quat) -
     tilt_compensate(mass_kg * (g + accel_up), att)
 }
 
-/// Collective thrust whose vertical component is `vertical_n` (tilt limited at 45°;
-/// a negative request is pulled to zero).
+/// Collective thrust whose vertical component is `vertical` (tilt limited at 45°;
+/// a negative request is pulled to zero). Same unit in and out: newtons,
+/// or the normalised collective `core-autopilot` passes.
 #[must_use]
-pub fn tilt_compensate(vertical_n: f32, att: Quat) -> f32 {
+pub fn tilt_compensate(vertical: f32, att: Quat) -> f32 {
     // In NED, the world z component of the body -z (thrust direction) vector: -1 when level.
     let up_body_z = att.rotate(Vec3::new(0.0, 0.0, -1.0)).z;
     let cos_tilt = (-up_body_z).max(core::f32::consts::FRAC_1_SQRT_2);
-    let t = vertical_n / cos_tilt;
+    let t = vertical / cos_tilt;
     if t.is_finite() { t.max(0.0) } else { 0.0 }
 }
 

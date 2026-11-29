@@ -254,8 +254,13 @@ fn default_out(frame: Frame, k: usize) -> i32 {
     const QUAD_X: [i32; 4] = [4, 1, 2, 3];
     match frame {
         Frame::QuadX => QUAD_X.get(k).copied().unwrap_or(0),
-        f if k < f.motors() => i32::try_from(k + 1).unwrap_or(0),
-        _ => 0,
+        f @ (Frame::QuadPlus | Frame::HexX | Frame::HexPlus | Frame::OctoX | Frame::OctoPlus) => {
+            if k < f.motors() {
+                i32::try_from(k + 1).unwrap_or(0)
+            } else {
+                0
+            }
+        }
     }
 }
 

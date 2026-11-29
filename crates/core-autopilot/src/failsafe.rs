@@ -302,7 +302,7 @@ impl Autopilot {
             {
                 Some(RtlPhase::Descend)
             }
-            _ => None,
+            RtlPhase::Climb | RtlPhase::Loiter | RtlPhase::Descend => None,
         };
         if let Some(n) = next {
             self.rtl_phase = n;
@@ -355,7 +355,11 @@ impl Autopilot {
         let here = match self.mode {
             FlightMode::PositionHold | FlightMode::Land | FlightMode::SafetyOverride => true,
             FlightMode::ReturnToLaunch => self.rtl_phase == RtlPhase::Climb,
-            _ => false,
+            FlightMode::Disarmed
+            | FlightMode::Manual
+            | FlightMode::Stabilize
+            | FlightMode::AltHold
+            | FlightMode::Mission => false,
         };
         if here {
             self.pos_sp_ne[0] += d.x;

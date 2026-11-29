@@ -2,7 +2,10 @@
 
 Crate: `core-autopilot` (`crates/core-autopilot/src/`, the `Autopilot` methods split by topic). The
 failsafe lives there too (`supervise.rs`, `failsafe.rs`); `core-failsafe`
-is an empty placeholder crate. Where each rule is decided:
+holds only the failsafe's parameter group (`FailsafeParams`). Every
+safety decision over the mode (`control`, `handle_command`, the landing
+descent, the estimator-reset follow, the mission step) lists each mode,
+with no `_` arm, so a new mode is decided at each of them. Where each rule is decided:
 [Code map](../reference/code-map.md).
 
 ![Arming, modes and the failsafe chain](../diagrams/modes-failsafe.svg)

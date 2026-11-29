@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Failsafe state machine.
+//! The failsafe's parameter group ([`FailsafeParams`]). The failsafe
+//! logic itself lives in `core-autopilot` (`supervise.rs`, `failsafe.rs`).
 #![no_std]
 #![forbid(clippy::mem_forget)]
 

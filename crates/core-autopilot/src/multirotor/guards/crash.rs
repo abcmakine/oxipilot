@@ -287,7 +287,7 @@ impl CrashGuards {
         self.phase = match self.phase {
             Phase::Disarmed => Phase::OnGround { armed_at: s.t },
             Phase::OnGround { .. } if !s.landed => Phase::Flown { took_off_at: s.t },
-            p => p,
+            p @ (Phase::OnGround { .. } | Phase::Flown { .. }) => p,
         };
         if let Some(axis) = self.runaway_step(s) {
             return Verdict::Disarm(Event::RunawayTakeoff { axis });

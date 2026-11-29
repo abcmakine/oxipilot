@@ -476,8 +476,8 @@ impl Autopilot {
                     (collective, tq, ControlMode::VelocityControl)
                 }
             }
-            _ => {
-                // Disarmed (or a mode unreachable in this version): safe output.
+            FlightMode::Disarmed => {
+                // Disarmed: safe output.
                 self.takeoff_ramp = None;
                 self.att_ctrl.reset(st.gyro_rps);
                 self.last_unallocated = Vec3::ZERO;
@@ -547,7 +547,8 @@ impl Autopilot {
         // Into the mixer's units: the collective over all motors, each
         // torque axis by PX4's normalisation; the actuator values are the
         // motor commands (PX4's default linear thrust model,
-        // `THR_MDL_FAC` 0).
+        // `THR_MDL_FAC` 0). `Wrench::force_n` carries these normalised
+        // units here, not newtons.
         #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
         let n = self.unit.motors() as f32;
         let a = self.authority;
@@ -588,6 +589,8 @@ impl Autopilot {
         out.actuators = act;
         out.actuators.sanitize();
         out.control_mode = control_mode;
+        // The normalised collective (1 every motor full) in `force_n`, the
+        // rate loop's normalised torque in `torque_nm`: not SI units.
         out.demanded_wrench = Wrench {
             force_n: Vec3::new(0.0, 0.0, -collective),
             torque_nm: torque,

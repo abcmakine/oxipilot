@@ -10,29 +10,34 @@ everywhere (log, MAVLink, scenarios, notices) long before it had an arm
 in `handle_command` (`Command::Land | Command::SetMode(FlightMode::Land)`
 -> `enter_land`) and a branch in `control` (it shares SafetyOverride's
 landing instead of writing a second one). Until then every request fell
-into the catch-all and was refused with `ModeUnsupportedForVehicle`.
+into a catch-all and was refused with `ModeUnsupportedForVehicle`; those
+catch-alls are gone (every mode is named), so today a new mode does not
+compile until each match decides it.
 
 ## Steps
 
 1. **Type.** `FlightMode` in `crates/core-types/src/mode.rs`; also answer
-   `is_autonomous` and `required_control` for it.
+   `is_autonomous`, `is_operator`, `has_manual_throttle`,
+   `is_yaw_rate_only`, `is_selectable` and `required_control` for it.
 2. **Entering it.** `Autopilot::handle_command`
    (`crates/core-autopilot/src/commands.rs`): an arm `Command::SetMode(YourMode)`
    that checks, in this order as the existing modes do, attitude
    (`EstimatorNotReady`), armed (`NotArmed`), already in it
    (`AlreadyInState`), RC if the pilot flies it (`RcMissing`), the sensors
    it needs (`MissingSensorForMode`), then sets its setpoints and calls
-   `set_mode`. **Without this arm the request falls into the catch-all
-   and is refused.** If it is an operator mode the geofence may override,
-   add it to the `fence_forced` arm above (`ComplianceDenied`) and to
-   `is_operator_mode`.
+   `set_mode`. **Without this arm the match does not compile** (the last
+   arm names `SafetyOverride` only). If it is an operator mode the
+   geofence may override, add it to the `fence_forced` arm above
+   (`ComplianceDenied`) and answer `FlightMode::is_operator` for it.
 3. **Flying it.** `Autopilot::control`: a branch in the `match self.mode`
    that returns `(collective, torque, ControlMode)` and calls
-   `update_landed` and `update_idle_disarm`. **The catch-all branch
-   gives the disarmed safe output**, so a mode without a branch is armed
-   with motors at zero. Decide whether the pilot's stick is the thrust
-   (`manual_throttle`): it changes landing detection, the touchdown ramp
-   and thrust-gain learning.
+   `update_landed` and `update_idle_disarm`. The disarmed safe output is
+   `Disarmed`'s branch only, so a mode without a branch does not compile.
+   Decide whether the pilot's stick is the thrust
+   (`FlightMode::has_manual_throttle`): it changes landing detection, the
+   touchdown ramp and thrust-gain learning. Decide too whether it is a
+   landing descent (`landing_descent`) and whether its point follows an
+   estimator reset (`follow_estimator_reset`): both name every mode.
 4. **Leaving it.** `supervise`: what happens when RC, attitude, height or
    position is lost in this mode (`enter_failsafe`, or a fall back as
    PositionHold -> AltHold -> Stabilize does). RC switches: `rc_switches`
@@ -73,6 +78,6 @@ into the catch-all and was refused with `ModeUnsupportedForVehicle`.
 |---|---|
 | Log, notices, scenario, `FlightMode::is_selectable` | build (exhaustive matches): `test`, `lint`, `size` for the firmware |
 | `FlightMode::ALL` or `custom_mode` out of step with the discriminants | `test` (`every_code_decodes_to_its_mode`, `mode_codes_are_the_mavlink_contract`) |
-| No `handle_command` arm or no `control` branch | only behaviour tests: both `match`es have a catch-all |
+| No `handle_command` arm or no `control` branch, or a safety decision that does not name it (landing descent, estimator reset, mission) | build: those `match`es list every mode, and `core-autopilot` warns on a `_` arm over an enum (`clippy::wildcard_enum_match_arm`, so `lint` fails) |
 | Notices `ALL` without the mode | nothing: the notice prints `?` |
 | `SCHEMA_VERSION` | nothing: review it |
