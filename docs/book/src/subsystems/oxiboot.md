@@ -263,7 +263,7 @@ is the **second-stage bootloader**. The mask ROM loads it from flash
 `0x1000`, and it replaces ESP-IDF's bootloader altogether. The ROM and
 its UART download mode (GPIO0 low at reset) stay the recovery path, and
 `espflash` speaks to them. The design is in ADR-0042, "ESP32 family".
-DL-new-esp32boot records the decisions.
+DL362 records the decisions.
 
 - **Layout LE1** (`mcu/esp32.toml`):
   - erase units from `0x1000`: OxiBoot (60 KB), then 64 KB blocks;

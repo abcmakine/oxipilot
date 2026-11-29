@@ -1315,7 +1315,7 @@ and size bytes (DIO, 40 MHz, 4 MB) are what the ROM reads. The load
 plan's refusals reuse `Refusal::Vectors`, and the library's `esp` module
 builds only for this family and the tests. A new variant or a split of
 `check::image` would have moved the F405 binary (by 3 and 76 bytes). The
-record is DL-new-esp32boot.
+record is DL362.
 
 **Reused unchanged:** `decide` (no button, no VBUS, request word in an
 RTC register that survives a reset: OB-E2), `bootdata`, the MCUboot
