@@ -54,6 +54,24 @@ passed (exit 0), failed (1), invalid (2).
 every step of one boot, and tells erased flash from damage
 ([log and replay](../subsystems/log-and-replay.md)).
 
+**On another chip.** `extras/esp32-sih` runs the core with the simulated
+vehicle in lockstep, as `sim-runner` does but with no `std` and no
+allocation, on an ESP32 (Xtensa LX6), a chip the project has no board
+for. The flight is one ground-station take-off to 2 m, a hover and a
+landing; `cargo test` in that folder runs it on the host and the board
+prints the same report on its serial port, so the heights, the
+touchdown, the final mode and a sum of every motor command compare line
+by line, beside the time of each step on that chip. The flight is two
+halves, the plant (sensor models, physics) and the pilot (the core), that
+exchange one plain message each way per step: on the chip they run on one
+core, then on its two cores over `oxi-bus` `Smp` topics (the lane's first
+run on silicon, ADR-0031), then with the pilot paced at a fixed tick as a
+flight controller, and every run gives the host's flight bit for bit.
+With the step's hot path placed in the chip's internal RAM by a linker
+file (no source change) the paced run is a real 1 kHz loop. It
+is a portability check outside the workspace and the gates (DL361); its
+README has the commands and the bench numbers.
+
 Not covered yet (audit plan J.2, J.3): sensor delay and phase, a
 degraded GNSS fix, and checks on the estimate's height and attitude
 error.
