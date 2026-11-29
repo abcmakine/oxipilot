@@ -315,12 +315,16 @@ DL362 records the decisions.
      80 MHz, so the APB is 80 MHz. The ROM's SPI clock divider (2, from
      OxiBoot's 40 MHz header) then gives 40 MHz, read back. Then the SPI
      clock is set equal to the APB (80 MHz) with ESP-IDF's drive and CS
-     timing, and read back. At each step the extra dummy cycles are found
-     by the read-back: none first, up to ESP-IDF's count (on the bench
-     board none was right; ESP-IDF's were too many). QIO comes last, read back too. A mismatch at any step puts
-     every register back (the CPU on the XTAL, the ROM's timing) and the
-     40 MHz path above runs. The firmware's own clock init starts from the
-     state ESP-IDF's bootloader leaves.
+     timing, and read back. QIO comes last, read back too. At each step
+     the extra dummy cycles are found by the read-back: none first, up to
+     ESP-IDF's count. On the bench board none was right, and ESP-IDF's
+     were too many (ES7). A mismatch at any step puts every register back
+     (the CPU on the XTAL, the ROM's timing) and the 40 MHz path above
+     runs. The firmware's own clock init starts from the state ESP-IDF's
+     bootloader leaves. The line on UART0 says what runs, for example
+     `QIO 80 MHz, CPU on the PLL at 80 MHz (extra dummy 0, spi0 clock
+     0x80000000)`. On the bench, QIO 80 gives the same core step and
+     1 kHz paced run as under ESP-IDF's bootloader.
   6. Set UART0's divider for the firmware's 80 MHz APB.
   7. Jump.
   A refused image is reported on UART0. OxiBoot then stays: the UART
@@ -337,9 +341,16 @@ Build and pack (no port is opened; `PATH` needs
 cd crates/oxiboot && cargo +esp esp32
 cargo run -p fwstamp -- esp-boot crates/oxiboot/target/xtensa-esp32-none-elf/release/oxiboot target/esp32/oxiboot.bin
 cd extras/esp32-sih && cargo +esp esp
-espflash save-image --chip esp32 -m dio -f 40mhz -s 4mb extras/esp32-sih/target/xtensa-esp32-none-elf/release/esp32 target/esp32/sih-app.bin
+espflash save-image --chip esp32 -m qio -f 80mhz -s 4mb extras/esp32-sih/target/xtensa-esp32-none-elf/release/esp32 target/esp32/sih-app.bin
 cargo run -p fwstamp -- pack --mcu mcu/esp32.toml --min-oxiboot 0.1.0 target/esp32/sih-app.bin target/esp32/sih.img
 ```
+
+The firmware's header (`-m`, `-f`) chooses its flash mode and clock;
+`-m dio -f 40mhz` is the slowest, safest one. `cargo +esp esp32
+--features esp32-diag` builds the ES7 diagnostic: on the PLL it prints
+the clock and SPI registers and a sweep of the flash's extra dummy
+cycles, then runs as the release image does. It is for a new board or
+flash chip whose 80 MHz switch is refused; it is never released.
 
 `OXIBOOT_ESP_IMAGE=../../target/esp32/sih.img cargo test
 --no-default-features --features xtensa-esp32 -- --ignored` runs the

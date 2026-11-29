@@ -1296,14 +1296,31 @@ dummy cycles (`ESP_ROM_SPIFLASH_DUMMY_LEN_PLUS_*`: 80 MHz 2, 40 MHz 1,
 (DL-new) does the same for a firmware whose header asks for
 80 MHz, just before the jump: the BBPLL at 320 MHz from the 40 MHz
 crystal (only when the ROM detected 40 MHz), the CPU on it at 80 MHz,
-UART0 and the ROM's delay loop following; the flash tuned for 40 MHz on
-the PLL and read back; then the SPI clock equal to the APB with the
-80 MHz drive and CS timing, read back; then QIO, read back. The extra dummy cycles are not ESP-IDF's: OxiBoot tries none first, up to ESP-IDF's count, and keeps the first that reads back. On the bench board (flash 0x5E4016) none was right at 40 and 80 MHz on the PLL, through the cache and by the ROM, and one or more read shifted words (ES7 diagnostic, `esp32-diag`): ESP-IDF's extra cycles are too many there, as round 3 found on the XTAL. A mismatch puts every
-register back, the CPU on the XTAL, and the 40 MHz path runs. OxiBoot
-cannot instead stay on the XTAL with SPI0 pre-set for an 80 MHz APB:
-the dummy cycles are for the speed the clock runs at, so every read
-before the firmware's PLL switch would be wrong, and nothing could be
-read back before the jump. The bench
+UART0 and the ROM's delay loop following; the flash read back at the
+speed the ROM's divider gives there (40 MHz); then the SPI clock equal
+to the APB with ESP-IDF's 80 MHz drive and CS timing, read back; then
+QIO, read back. At each step the extra dummy cycles are found by the
+read-back, not taken from ESP-IDF: none first, up to ESP-IDF's count,
+the first that reads back kept. A mismatch puts every register back,
+the CPU on the XTAL first, and the 40 MHz path runs. OxiBoot cannot
+instead stay on the XTAL with SPI0 pre-set for an 80 MHz APB: the dummy
+cycles are for the speed the clock runs at, so every read before the
+firmware's PLL switch would be wrong, and nothing could be read back
+before the jump.
+
+ES7 on the bench board (flash `0x5E4016`): round 1, with ESP-IDF's extra
+cycles, was refused on the PLL, and the restore booted it at DIO 40 MHz
+(the fallback works on silicon). The diagnostic build (feature
+`esp32-diag`: the clock and SPI registers on the PLL, and a sweep of the
+extra cycles through the cache and by the ROM) showed the PLL and the
+80 MHz APB right and no extra cycle right at 40 and 80 MHz: ESP-IDF's
+are one or two too many there, as round 3 found on the XTAL (with none,
+its DIO timing of 28 address bits and two dummy cycles takes as many
+clocks as the ROM's 24 and four). Round 2, by read-back: DIO 80 and
+QIO 80 both run, extra dummy 0, SPI0's clock `0x80000000`; QIO 80 gives
+a core step of 260/686 us on two cores and the paced run at 1000 us
+with no overrun, as under ESP-IDF's bootloader (261/682 us). Earlier
+bench rounds The bench
 showed the difference: DIO 40 MHz gives a 3635 us core step and QIO
 80 MHz under ESP-IDF 1246 us. The second bench firmware hung after its
 first line with the round-2 OxiBoot (no panic, no reset) and printed its
