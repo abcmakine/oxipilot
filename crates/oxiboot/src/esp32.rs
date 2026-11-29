@@ -310,7 +310,7 @@ extern "C" fn oxiboot_start() -> ! {
     // The flash set-up changes SPI0 under the cache: the cache is off and
     // empty until `slot` maps it again.
     cache_off();
-    let jedec = crate::esp32_flash::setup();
+    let flash = crate::esp32_flash::setup();
     let Some(slot) = slot() else {
         say("oxiboot: slot map refused\r\n");
         stay();
@@ -320,7 +320,7 @@ extern "C" fn oxiboot_start() -> ! {
             copy(&plan, slot);
             // The slot's view ends here: the mode switch remaps the cache.
             cache_off();
-            crate::esp32_flash::firmware_mode(plan.flash, jedec);
+            crate::esp32_flash::firmware_mode(plan.flash, &flash);
             start(&plan)
         }
         Err(r) => {

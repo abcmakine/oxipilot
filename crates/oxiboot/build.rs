@@ -233,6 +233,13 @@ const ESP32_ROM: &[(&str, u32)] = &[
     ("esp_rom_spiflash_config_param", 0x4006_3238),
     ("esp_rom_spiflash_config_readmode", 0x4006_2b64),
     ("esp_rom_spiflash_select_qio_pins", 0x4006_1ddc),
+    // ES7, the PLL and 80 MHz: the internal I2C write, the delay loop's
+    // ticks per us, the detected crystal and the ROM's dummy-cycle table.
+    ("rom_i2c_writeReg", 0x4000_41a4),
+    ("ets_update_cpu_frequency_rom", 0x4000_8550),
+    ("ets_get_detected_xtal_freq", 0x4000_8588),
+    ("g_ticks_per_us_pro", 0x3ffe_01e0),
+    ("g_rom_spiflash_dummy_len_plus", 0x3ffa_e290),
 ];
 
 /// A second-stage bootloader's link: the ROM copies the IRAM and DRAM

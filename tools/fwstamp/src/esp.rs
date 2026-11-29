@@ -7,7 +7,8 @@
 //!   segments (`espflash save-image` refuses an ELF without ESP-IDF's app
 //!   descriptor, which a bootloader has no use for). The mode and clock
 //!   (default DIO, 40 MHz; 4 MB) are the bytes the ROM loads OxiBoot
-//!   with. QIO is the firmware's to ask for, in its own header.
+//!   with. QIO and 80 MHz are the firmware's to ask for, in its own
+//!   header.
 //! - [`payload`]: the firmware's payload for `fwstamp pack` on an ESP32
 //!   table, the ESP app image `espflash save-image` writes, re-laid for
 //!   its place under the MCUboot header.
@@ -34,8 +35,10 @@ fn mode_code(m: &str) -> Result<u8, String> {
 }
 
 /// The header's frequency nibble for a `--flash-freq` value (MHz). Not
-/// 80: OxiBoot runs on the XTAL clock, where the ROM's timing for 80 MHz
-/// is not tried.
+/// 80: the ROM loads OxiBoot on the XTAL clock, where its timing for
+/// 80 MHz is not tried. 80 MHz is the firmware's to ask for, in its own
+/// header (`espflash save-image -f 80mhz`): OxiBoot moves the CPU to the
+/// PLL and switches before the jump (ES7).
 fn freq_code(f: &str) -> Result<u8, String> {
     match f {
         "40" => Ok(0),
