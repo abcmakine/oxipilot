@@ -66,7 +66,9 @@ halves, the plant (sensor models, physics) and the pilot (the core), that
 exchange one plain message each way per step: on the chip they run on one
 core, then on its two cores over `oxi-bus` `Smp` topics (the lane's first
 run on silicon, ADR-0031), then with the pilot paced at a fixed tick as a
-flight controller, and every run gives the host's flight bit for bit. It
+flight controller, and every run gives the host's flight bit for bit.
+With the step's hot path placed in the chip's internal RAM by a linker
+file (no source change) the paced run is a real 1 kHz loop. It
 is a portability check outside the workspace and the gates (DL-new); its
 README has the commands and the bench numbers.
 

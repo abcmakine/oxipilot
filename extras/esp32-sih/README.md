@@ -20,21 +20,34 @@ step (`src/frame.rs`). The board flies it three times:
 
 It prints the three reports on its serial port every five seconds.
 
-## Bench (2026-11-29, flash QIO 80 MHz)
+## The hot path in IRAM
+
+The ESP32 runs code from flash through a 32 KB cache, and the step misses
+it. `ld/rwtext_hook.x` moves the step (with what LTO inlined into it), the
+estimator, the controllers and libm's trigonometry, about 124 KB, into the
+chip's internal RAM; esp-hal includes the file when
+`ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK` is set (`.cargo/config.toml`), and
+`build.rs` puts `ld/` on the linker's path. It is placement only: no
+source changes. IRAM is nearly full (the first try with all of libm
+overflowed by 6.6 KB).
+
+## Bench (2026-11-29, flash QIO 80 MHz, the hot path in IRAM)
 
 | | one core | two cores | two cores, paced |
 |---|---|---|---|
 | flight (heights, touchdown, mode, events, motor sum) | the host's, bit for bit | the same | the same |
-| core step, mean / worst | 1246 / 2275 us | 1175 / 2255 us | 1179 / 2264 us |
-| plant step, mean / worst | 286 / 581 us | 78 / 636 us | 78 / 637 us |
-| motors to plant across cores, mean / worst | - | 11 / 40 us | 11 / 46 us |
-| period, tick jitter mean / worst | - | - | 3000 us, 24 / 595 us |
+| core step, mean / worst | 263 / 770 us | 261 / 685 us | 261 / 682 us |
+| plant step, mean / worst | 81 / 490 us | 93 / 552 us | 93 / 551 us |
+| motors to plant across cores, mean / worst | - | 2 / 39 us | 2 / 34 us |
+| period, tick jitter mean / worst | - | - | 1000 us (1 kHz), 4 / 519 us |
 | overruns, late readings | - | - | 0, 0 of 22000 |
+| wall time for 22 s simulated | 7.6 s | 8.2 s | 22.0 s (real time) |
 
-With the flash at DIO 40 MHz (espflash's default) the one-core step was
-3680 us mean. The core keeps its 1 kHz model time: a real 1 kHz loop does
-not fit on this chip (the worst step is above 1 ms), so the paced run is a
-333 Hz wall clock for 1 kHz of simulated time.
+The paced run is a real 1 kHz loop: 22 s of flight in 22 s. Before the
+IRAM placement the core step was 1246 us mean, 2275 us worst (flash QIO
+80 MHz) and 3680 us mean (DIO 40 MHz, espflash's default); for scale, the
+GEPRC F405 at 168 MHz measures about 205 us typical, 603 us worst
+(book, "Timing"). The worst tick jitter (519 us) was not looked into.
 
 ## On the host
 

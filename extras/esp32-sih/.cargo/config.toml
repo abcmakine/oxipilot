@@ -7,5 +7,9 @@ esp = "build --release --target xtensa-esp32-none-elf -Zbuild-std=core --feature
 esp-run = "run --release --target xtensa-esp32-none-elf -Zbuild-std=core --features esp32 --bin esp32"
 
 [target.xtensa-esp32-none-elf]
-runner = "espflash flash --chip esp32 --monitor"
+runner = "espflash flash --chip esp32 --flash-mode qio --flash-freq 80mhz --monitor"
 rustflags = ["-C", "link-arg=-nostartfiles", "-C", "link-arg=-Wl,-Tlinkall.x"]
+
+[env]
+# esp-hal includes ld/rwtext_hook.x: the core's hot path in IRAM.
+ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK = "true"
