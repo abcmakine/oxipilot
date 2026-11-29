@@ -3,7 +3,7 @@
 name = "firmware"
 description = "Autopilot firmware binary: the only place that connects the platform layer to the core."
 license = "BSD-3-Clause"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
 repository = "https://github.com/abcmakine/oxipilot"

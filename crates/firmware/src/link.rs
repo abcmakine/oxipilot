@@ -69,8 +69,19 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                 let _ = write(&mut class, &b[..n]).await;
             }
         }
+        // Which firmware on which board, at once on every connection and
+        // again when the first ground station heartbeat of it arrives (a
+        // ground station that opened the port before listening).
+        send_version_text(&mut class, &mut seq).await;
+        let mut gcs_heard = GCS_HEARTBEATS.load(Ordering::Relaxed);
+        let mut version_resent = false;
         let mut next_tick = embassy_time::Instant::now();
         loop {
+            if !version_resent && GCS_HEARTBEATS.load(Ordering::Relaxed) != gcs_heard {
+                version_resent = true;
+                gcs_heard = GCS_HEARTBEATS.load(Ordering::Relaxed);
+                send_version_text(&mut class, &mut seq).await;
+            }
             // With the stream the loop turns every few milliseconds to
             // send it; the telemetry keeps its 40 ms pace by the clock.
             let now = embassy_time::Instant::now();
@@ -810,6 +821,15 @@ impl Transport {
 }
 
 /// One received frame, handled the same on both transports.
+/// The version line ([`crate::version::text`]), written at once.
+async fn send_version_text(class: &mut Transport, seq: &mut u8) {
+    let st = crate::version::text();
+    let mut b = [0u8; MAX_FRAME_LEN];
+    let n = encode(&st, *seq, VEHICLE, &mut b);
+    *seq = seq.wrapping_add(1);
+    let _ = write(class, &b[..n]).await;
+}
+
 pub(crate) async fn handle_frame(f: &Frame, radio: bool, class: &mut Transport, seq: &mut u8) {
     if radio {
         let _ = RADIO_UP_FRAMES.fetch_add(1, Ordering::Relaxed);

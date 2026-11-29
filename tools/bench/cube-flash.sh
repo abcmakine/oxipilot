@@ -56,6 +56,10 @@ llvm_tool() {
 }
 OBJCOPY="$(llvm_tool llvm-objcopy)"
 OBJDUMP="$(llvm_tool llvm-objdump)"
+# The firmware's version, from its Cargo.toml (the one source of the
+# number): the .apj's "version" says what the firmware's own
+# AUTOPILOT_VERSION and boot line say.
+FW_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/firmware/Cargo.toml | head -1)"
 
 OUT=target/flash
 NAME="$OUT/oxipilot-$BOARD"
@@ -74,7 +78,7 @@ echo "== firmware ($MCU)"
 echo "== pack"
 "$OBJCOPY" -O binary "$ELF" "$NAME.bin"
 cargo run -q --release -p fwstamp -- apj --board "boards/$BOARD.toml" --mcu "mcu/$MCU.toml" \
-    --image "target/boards/$BOARD.oxb" "$NAME.bin" "$NAME.apj" | tail -1
+    --image "target/boards/$BOARD.oxb" --version "$FW_VERSION" "$NAME.bin" "$NAME.apj" | tail -1
 perl tools/bench/cube-pack.pl "$NAME.apj" "$NAME.image.bin"
 cp "$ELF" "$NAME.elf"
 # The ground station's metadata the image names by CRC (ADR-0048 AO1).
